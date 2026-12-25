@@ -34,13 +34,16 @@ App := {}.{
 
 ## `lines` holds the last result and `command` the input line that made it.
 ## The game fields hold the decode challenge: status 0 none, 1 playing,
-## 2 won, 3 lost. The prev_* fields mirror the game state from before the
-## last guess or hint, for one-step undo.
+## 2 won, 3 lost. game_variant (0 to 2, from the init seed) picks which
+## set of words the rounds use. The prev_* fields mirror the game state
+## from before the last guess or hint; undo may only take back a correct
+## guess, so tries, hints and lives already spent are never refunded.
 Model : {
     lines : List(Str),
     command : Str,
     message : Str,
     ok : Bool,
+    game_variant : U64,
     game_level : U64,
     game_score : U64,
     game_lives : U64,
@@ -60,7 +63,7 @@ Model : {
 
 title = "Base Encoding Inspector"
 app_id = "base-encoding-inspect"
-help = "Decode challenge: type play to start 6 rounds of encoded words, then guess <word> (or just the word) to decode each one. hint gives up to 2 hints a round at 15 points each; undo takes back one guess or hint; score, quit and next also work. The inspector is paused while a game is running, so it cannot decode for you. Inspector: enter encode and some text, like encode hello, to see it as hex, base32, base58, base64 and base64url. Enter hex, base32, base58, base64 or base64url and encoded text to decode it, or detect and the text to see which encodings accept it."
+help = "Decode challenge: type play to start 6 rounds of encoded words, then guess <word> (or just the word) to decode each one. hint gives up to 2 hints a round at 15 points each; undo takes back a correct guess only, so tries, hints and lives spent cannot be refunded; score, quit and next also work, and reset is paused while a game is running. The inspector is paused while a game is running, so it cannot decode for you. Inspector: enter encode and some text, like encode hello, to see it as hex, base32, base58, base64 and base64url. Enter hex, base32, base58, base64 or base64url and encoded text to decode it, or detect and the text to see which encodings accept it."
 button_row = "[Play] [Guess] [Hint] [Undo] [Next] [Quit] [Reset]"
 
 limit : U64
@@ -88,11 +91,12 @@ lines : Model -> List(Str)
 lines = |model| model.lines
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
     lines: [],
     command: "",
     message: help,
     ok: Bool.True,
+    game_variant: seed % 3,
     game_level: 0,
     game_score: 0,
     game_lives: 3,
@@ -111,13 +115,41 @@ init = |_seed| {
 }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, limit) {
+update = |model, _pid, raw| match Commands.read(canonical_command(raw), limit) {
     TooLong => Commands.fail(model, "Use at most 1024 UTF-8 bytes. Enter help for an example.")
     Multiline => Commands.fail(model, "Enter one line at a time: the text cannot hold a line break.")
     Help => { ..model, ok: Bool.True, message: "Encode treats the text as UTF-8, exactly as typed after encode and one space. ${help}" }
-    Reset => init(0)
+    Reset => reset_game(model)
     Example => apply(model, "encode hello", ["encode", "hello"])
     Submit(words) => apply(model, line_of(raw), words)
+}
+
+## A whole-line help, reset or example in any case, or as a button label
+## like [Reset], reaches Commands.read in its canonical spelling. Any
+## other line is passed through exactly as typed, so encoded and plain
+## text keep their case.
+canonical_command : Str -> Str
+canonical_command = |raw| {
+    word = normalize_verb(line_of(raw))
+    if word == "reset" or word == "help" or word == "example" {
+        word
+    } else {
+        raw
+    }
+}
+
+## Reset clears the inspector and any finished game, as before, but it
+## never wipes a game in progress: quit first. The seed variant is kept
+## before the first game and advanced after one, so reset cannot be used
+## to replay the same words.
+reset_game : Model -> Model
+reset_game = |model| {
+    if model.game_status == 1 {
+        Commands.fail(model, "Reset is paused during round ${model.game_level.to_str()}/6: guess, hint, undo or quit first. Nothing was cleared.")
+    } else {
+        variant = if model.game_level > 0 { (model.game_variant + 1) % 3 } else { model.game_variant }
+        { ..init(0), game_variant: variant }
+    }
 }
 
 ## A finished inspector command, keeping the game state as it was.
@@ -158,9 +190,14 @@ decode = |codec, text| match codec {
 
 apply : Model, Str, List(Str) -> Model
 apply = |model, line, words| {
-    verb = Commands.arg(words, 0)
+    verb = normalize_verb(Commands.arg(words, 0))
+    second = normalize_verb(Commands.arg(words, 1))
+    extra = List.len(words) > 1
+    allowed_phrase = List.len(words) == 2 and ((is_start_verb(verb) and (second == "again" or second == "game" or second == "round")) or (verb == "give" and second == "up"))
     if model.game_status == 1 and is_tool_verb(verb) {
         Commands.fail(model, "Inspector paused during round ${model.game_level.to_str()}/6: guess, hint, undo or quit first. The tool will not decode for you.")
+    } else if is_no_arg_verb(verb) and extra and !allowed_phrase {
+        Commands.fail(model, "Type ${verb} on its own, with nothing after it. Nothing was changed and no try was spent.")
     } else {
         match verb {
             "play" => start_game(model)
@@ -168,12 +205,31 @@ apply = |model, line, words| {
             "begin" => start_game(model)
             "next" => start_game(model)
             "again" => start_game(model)
+            "restart" => start_game(model)
             "guess" => make_guess(model, after_words(line, 1))
             "hint" => game_hint(model)
             "clue" => game_hint(model)
             "undo" => undo_game(model)
             "quit" => quit_game(model)
+            "giveup" => quit_game(model)
+            "give-up" => quit_game(model)
+            "surrender" => quit_game(model)
+            "give" => if second == "up" {
+                quit_game(model)
+            } else if model.game_status == 1 {
+                make_guess(model, line)
+            } else {
+                Commands.fail(model, help)
+            }
+            "skip" => no_skip(model)
+            "reveal" => no_skip(model)
+            "answer" => no_skip(model)
+            "solve" => no_skip(model)
             "score" => score_game(model)
+            "status" => score_game(model)
+            "reset" => reset_game(model)
+            "help" => { ..model, ok: Bool.True, message: "Encode treats the text as UTF-8, exactly as typed after encode and one space. ${help}" }
+            "example" => apply(model, "encode hello", ["encode", "hello"])
             "encode" => {
                 bytes = Str.to_utf8(after_words(line, 1))
                 done(model, line, show(bytes), "Encoded ${size(bytes)} of UTF-8 text.")
@@ -195,6 +251,38 @@ apply = |model, line, words| {
 
 is_tool_verb : Str -> Bool
 is_tool_verb = |verb| verb == "encode" or verb == "hex" or verb == "base32" or verb == "base58" or verb == "base64" or verb == "base64url" or verb == "detect"
+
+is_start_verb : Str -> Bool
+is_start_verb = |verb| verb == "play" or verb == "start" or verb == "begin" or verb == "next" or verb == "again" or verb == "restart"
+
+## Commands that take no argument. Trailing junk after one is refused
+## outright instead of being silently ignored (or, mid-game, spending a
+## try as a bare guess).
+is_no_arg_verb : Str -> Bool
+is_no_arg_verb = |verb| is_start_verb(verb) or verb == "hint" or verb == "clue" or verb == "undo" or verb == "quit" or verb == "giveup" or verb == "give-up" or verb == "surrender" or verb == "skip" or verb == "reveal" or verb == "answer" or verb == "solve" or verb == "score" or verb == "status" or verb == "reset" or verb == "help" or verb == "example"
+
+## A verb in any case, or a button label like [Play] or [Guess], is the
+## same command. Only the verb is folded; arguments keep their case.
+normalize_verb : Str -> Str
+normalize_verb = |verb| {
+    bytes = Str.to_utf8(lower_ascii(trim_spaces(verb)))
+    if List.len(bytes) >= 2 and List.first(bytes) == Ok(91) and List.last(bytes) == Ok(93) {
+        Str.from_utf8_lossy(List.drop_last(List.drop_first(bytes, 1), 1))
+    } else {
+        Str.from_utf8_lossy(bytes)
+    }
+}
+
+## There is no skip and no reveal: the word is never given away free,
+## and asking spends no try either.
+no_skip : Model -> Model
+no_skip = |model| {
+    if model.game_status == 1 {
+        Commands.fail(model, "No skip or reveal: guess the word, take a hint, or quit. No try was spent.")
+    } else {
+        Commands.fail(model, "No game is running. Type play to start the decode challenge.")
+    }
+}
 
 ## Every encoding of `bytes`, with the bytes as text when they are
 ## printable UTF-8.
@@ -323,45 +411,110 @@ detect = |model, line, words| {
 }
 
 ## The decode challenge: 6 rounds of encoded words, from a short hex
-## word up to a longer one. Encodings checked against the inspector's
-## own codecs: 636174 is cat in hex, ZG9n is dog in base64, MZXW6===
-## is foo in base32, Cn8eVZg is hello in base58, YXJjYWRl is arcade
-## in base64 and 71756172746572 is quarter in hex.
+## word up to a longer one. The init seed picks one of three word sets
+## (variant 0, 1 or 2) with the same encodings and word lengths, and
+## each new game after the first advances to the next set, so replaying
+## does not repeat the same answers. Encodings checked against the
+## inspector's own codecs and an independent encoder: 636174 is cat in
+## hex, ZG9n is dog in base64, MZXW6=== is foo in base32, Cn8eVZg is
+## hello in base58, YXJjYWRl is arcade in base64 and 71756172746572 is
+## quarter in hex; likewise pig/hen/bar/world/planet/journey and
+## fox/owl/zip/coder/rocket/compass in the same encodings.
 Round : { label : Str, encoded : Str, answer : Str, hint1 : Str }
 
-round_info : U64 -> Round
-round_info = |level| {
-    if level == 1 {
-        { label: "Hex", encoded: "636174", answer: "cat", hint1: "hex writes each byte as two digits; lowercase letters run from 61 for a upwards." }
-    } else if level == 2 {
-        { label: "Base64", encoded: "ZG9n", answer: "dog", hint1: "base64 writes three bytes as four characters from A-Z, a-z, 0-9, + and /; four characters with no padding is three letters." }
+round_info : U64, U64 -> Round
+round_info = |variant, level| {
+    label = if level == 2 or level == 5 {
+        "Base64"
     } else if level == 3 {
-        { label: "Base32", encoded: "MZXW6===", answer: "foo", hint1: "base32 uses A-Z and 2-7, padded with = to a multiple of 8 characters; three = signs mean three bytes." }
+        "Base32"
     } else if level == 4 {
-        { label: "Base58", encoded: "Cn8eVZg", answer: "hello", hint1: "base58 is the Bitcoin alphabet with no padding, and it leaves out 0, O, I and l so nothing looks alike." }
-    } else if level == 5 {
-        { label: "Base64", encoded: "YXJjYWRl", answer: "arcade", hint1: "split it into two base64 groups of four characters: each group is three letters." }
+        "Base58"
     } else {
-        { label: "Hex", encoded: "71756172746572", answer: "quarter", hint1: "read the hex in pairs, one byte a pair; lowercase letters run from 61 for a to 7a for z." }
+        "Hex"
+    }
+    hint1 = if level == 1 {
+        "hex writes each byte as two digits; lowercase letters run from 61 for a upwards."
+    } else if level == 2 {
+        "base64 writes three bytes as four characters from A-Z, a-z, 0-9, + and /; four characters with no padding is three letters."
+    } else if level == 3 {
+        "base32 uses A-Z and 2-7, padded with = to a multiple of 8 characters; three = signs mean three bytes."
+    } else if level == 4 {
+        "base58 is the Bitcoin alphabet with no padding, and it leaves out 0, O, I and l so nothing looks alike."
+    } else if level == 5 {
+        "split it into two base64 groups of four characters: each group is three letters."
+    } else {
+        "read the hex in pairs, one byte a pair; lowercase letters run from 61 for a to 7a for z."
+    }
+    answer = if variant == 1 {
+        if level == 1 { "pig" } else if level == 2 { "hen" } else if level == 3 { "bar" } else if level == 4 { "world" } else if level == 5 { "planet" } else { "journey" }
+    } else if variant == 2 {
+        if level == 1 { "fox" } else if level == 2 { "owl" } else if level == 3 { "zip" } else if level == 4 { "coder" } else if level == 5 { "rocket" } else { "compass" }
+    } else {
+        if level == 1 { "cat" } else if level == 2 { "dog" } else if level == 3 { "foo" } else if level == 4 { "hello" } else if level == 5 { "arcade" } else { "quarter" }
+    }
+    encoded = if variant == 1 {
+        if level == 1 { "706967" } else if level == 2 { "aGVu" } else if level == 3 { "MJQXE===" } else if level == 4 { "EUYUqQf" } else if level == 5 { "cGxhbmV0" } else { "6a6f75726e6579" }
+    } else if variant == 2 {
+        if level == 1 { "666f78" } else if level == 2 { "b3ds" } else if level == 3 { "PJUXA===" } else if level == 4 { "CDfmXHT" } else if level == 5 { "cm9ja2V0" } else { "636f6d70617373" }
+    } else {
+        if level == 1 { "636174" } else if level == 2 { "ZG9n" } else if level == 3 { "MZXW6===" } else if level == 4 { "Cn8eVZg" } else if level == 5 { "YXJjYWRl" } else { "71756172746572" }
+    }
+    { label, encoded, answer, hint1 }
+}
+
+current_round : Model -> Round
+current_round = |model| round_info(model.game_variant, model.game_level)
+
+## The text of hint 1 or 2 for a round, shared by the hint command,
+## the panel (so a taken hint stays visible) and snapshot restore.
+hint_text : Round, U64 -> Str
+hint_text = |info, taken| {
+    if taken <= 1 {
+        "Hint 1: ${info.hint1}"
+    } else {
+        first = Str.from_utf8_lossy([List.get(Str.to_utf8(info.answer), 0) ?? 63])
+        "Hint 2: the word starts with '${first}' and has ${List.len(Str.to_utf8(info.answer)).to_str()} letters."
+    }
+}
+
+danger_text : U64, U64 -> Str
+danger_text = |lives, tries| {
+    if tries == 1 {
+        " DANGER: last try this round."
+    } else if lives == 1 {
+        " DANGER: last life."
+    } else {
+        ""
     }
 }
 
 game_lines : Model -> List(Str)
 game_lines = |model| {
     if model.game_status == 1 {
-        info = round_info(model.game_level)
-        [
-            "Round ${model.game_level.to_str()}/6  Score ${model.game_score.to_str()}  Lives ${model.game_lives.to_str()}  Tries ${model.game_tries.to_str()}  Streak ${model.game_streak.to_str()}  Hints ${model.game_hints.to_str()}/2",
-            "Decode this ${info.label}: ${info.encoded}",
-            "Goal: clear 6 rounds. Type guess <word>; hint costs 15.",
-        ]
+        info = current_round(model)
+        hint_lines = if model.game_hints >= 2 {
+            [hint_text(info, 1), hint_text(info, 2)]
+        } else if model.game_hints == 1 {
+            [hint_text(info, 1)]
+        } else {
+            []
+        }
+        List.concat(
+            [
+                "Round ${model.game_level.to_str()}/6  Score ${model.game_score.to_str()}  Lives ${model.game_lives.to_str()}  Tries ${model.game_tries.to_str()}  Streak ${model.game_streak.to_str()}  Hints ${model.game_hints.to_str()}/2",
+                "Decode this ${info.label}: ${info.encoded}",
+                "Goal: clear 6 rounds. Type guess <word>; hint costs 15.${danger_text(model.game_lives, model.game_tries)}",
+            ],
+            hint_lines,
+        )
     } else if model.game_status == 2 {
         [
             "YOU WIN! Final score ${model.game_score.to_str()}.",
             "Cleared all 6 rounds with ${model.game_lives.to_str()} lives left. Type next to play again, or use the inspector.",
         ]
     } else if model.game_status == 3 {
-        info = round_info(model.game_level)
+        info = current_round(model)
         [
             "Game over. Final score ${model.game_score.to_str()}.",
             "The word was ${info.answer}. Type next to play again, or use the inspector.",
@@ -376,17 +529,17 @@ game_lines = |model| {
     }
 }
 
-prompt_message : U64, U64 -> Str
-prompt_message = |level, score| {
-    info = round_info(level)
-    "Round ${level.to_str()}/6, score ${score.to_str()}: decode this ${info.label}: ${info.encoded}. Type guess <word>."
+prompt_message : U64, U64, U64, U64, U64 -> Str
+prompt_message = |variant, level, score, lives, tries| {
+    info = round_info(variant, level)
+    "Round ${level.to_str()}/6, score ${score.to_str()}: decode this ${info.label}: ${info.encoded}. Type guess <word>.${danger_text(lives, tries)}"
 }
 
 win_message : U64 -> Str
 win_message = |score| "YOU WIN! Final score ${score.to_str()}. Type next to play again, or use the inspector."
 
-lost_message : U64, U64 -> Str
-lost_message = |level, score| "Out of lives. The word was ${round_info(level).answer}. Final score ${score.to_str()}. Type next to play again, or use the inspector."
+lost_message : U64, U64, U64 -> Str
+lost_message = |variant, level, score| "Out of lives. The word was ${round_info(variant, level).answer}. Final score ${score.to_str()}. Type next to play again, or use the inspector."
 
 quit_message : U64, U64 -> Str
 quit_message = |level, score| "Game quit at round ${level.to_str()}/6 with score ${score.to_str()}. Type play to start again, or use the inspector."
@@ -395,11 +548,11 @@ quit_message = |level, score| "Game quit at round ${level.to_str()}/6 with score
 status_message : Model -> Str
 status_message = |model| {
     if model.game_status == 1 {
-        prompt_message(model.game_level, model.game_score)
+        prompt_message(model.game_variant, model.game_level, model.game_score, model.game_lives, model.game_tries)
     } else if model.game_status == 2 {
         win_message(model.game_score)
     } else if model.game_status == 3 {
-        lost_message(model.game_level, model.game_score)
+        lost_message(model.game_variant, model.game_level, model.game_score)
     } else {
         quit_message(model.game_level, model.game_score)
     }
@@ -410,8 +563,10 @@ start_game = |model| {
     if model.game_status == 1 {
         Commands.fail(model, "A game is already running at round ${model.game_level.to_str()}/6: guess, hint, undo or quit first.")
     } else {
+        variant = if model.game_level > 0 { (model.game_variant + 1) % 3 } else { model.game_variant }
         {
             ..model,
+            game_variant: variant,
             game_level: 1,
             game_score: 0,
             game_lives: 3,
@@ -428,7 +583,7 @@ start_game = |model| {
             prev_status: 0,
             has_prev: Bool.False,
             ok: Bool.True,
-            message: prompt_message(1, 0),
+            message: prompt_message(variant, 1, 0, 3, 3),
         }
     }
 }
@@ -451,12 +606,22 @@ save_prev = |model| {
 ## guess on, less 25 for each try spent and 15 for each hint taken.
 ## A clean run scores 100, 200, 310, 420, 530 and 640.
 award_for : Model -> U64
-award_for = |model| {
-    streak_bonus = if model.game_streak >= 2 { 10 * (model.game_streak - 1) } else { 0 }
-    try_penalty = if model.game_tries >= 3 { 0 } else { 25 * (3 - model.game_tries) }
-    base = 100 * model.game_level + streak_bonus
-    penalty = try_penalty + 15 * model.game_hints
+award_for = |model| award_values(model.game_level, model.game_streak, model.game_tries, model.game_hints)
+
+award_values : U64, U64, U64, U64 -> U64
+award_values = |level, streak, tries, hints| {
+    streak_bonus = if streak >= 2 { 10 * (streak - 1) } else { 0 }
+    try_penalty = if tries >= 3 { 0 } else { 25 * (3 - tries) }
+    base = 100 * level + streak_bonus
+    penalty = try_penalty + 15 * hints
     if base > penalty { base - penalty } else { 0 }
+}
+
+## The most a clean run can have scored before a round: 0, 100, 300,
+## 610, 1030, 1560. Snapshot restore uses it to refuse invented scores.
+max_score_before : U64 -> U64
+max_score_before = |level| {
+    if level <= 1 { 0 } else if level == 2 { 100 } else if level == 3 { 300 } else if level == 4 { 610 } else if level == 5 { 1030 } else { 1560 }
 }
 
 make_guess : Model, Str -> Model
@@ -466,8 +631,10 @@ make_guess = |model, raw_guess| {
         Commands.fail(model, "No game is running. Type play to start the decode challenge.")
     } else if guess == "" {
         Commands.fail(model, "Type guess <word>, or just the word you think it decodes to.")
+    } else if Str.contains(guess, " ") or List.contains(Str.to_utf8(guess), 9) {
+        Commands.fail(model, "Guess one word only: the decoded word has no spaces. No try was spent.")
     } else {
-        info = round_info(model.game_level)
+        info = current_round(model)
         saved = save_prev(model)
         answer_len = List.len(Str.to_utf8(info.answer))
         if guess == info.answer {
@@ -475,7 +642,7 @@ make_guess = |model, raw_guess| {
             if model.game_level >= 6 {
                 { ..saved, game_score: new_score, game_streak: model.game_streak + 1, game_status: 2, ok: Bool.True, message: win_message(new_score) }
             } else {
-                { ..saved, game_level: model.game_level + 1, game_score: new_score, game_tries: 3, game_hints: 0, game_streak: model.game_streak + 1, game_status: 1, ok: Bool.True, message: prompt_message(model.game_level + 1, new_score) }
+                { ..saved, game_level: model.game_level + 1, game_score: new_score, game_tries: 3, game_hints: 0, game_streak: model.game_streak + 1, game_status: 1, ok: Bool.True, message: prompt_message(model.game_variant, model.game_level + 1, new_score, model.game_lives, 3) }
             }
         } else {
             tries_left = if model.game_tries > 0 { model.game_tries - 1 } else { 0 }
@@ -491,7 +658,7 @@ make_guess = |model, raw_guess| {
             } else {
                 lives_left = if model.game_lives > 0 { model.game_lives - 1 } else { 0 }
                 if lives_left == 0 {
-                    { ..saved, game_lives: 0, game_tries: 0, game_streak: 0, game_status: 3, ok: Bool.False, message: lost_message(model.game_level, model.game_score) }
+                    { ..saved, game_lives: 0, game_tries: 0, game_streak: 0, game_status: 3, ok: Bool.False, message: lost_message(model.game_variant, model.game_level, model.game_score) }
                 } else {
                     danger = if lives_left == 1 { " DANGER: last life." } else { "" }
                     { ..saved, game_lives: lives_left, game_tries: 3, game_streak: 0, ok: Bool.False, message: "Wrong - out of tries, so a life is lost. Lives left ${lives_left.to_str()}; tries reset to 3. The word has ${answer_len.to_str()} letters.${danger}" }
@@ -509,23 +676,24 @@ game_hint = |model| {
     } else if model.game_hints >= 2 {
         Commands.fail(model, "No hints left this round: both hints are already showing. Guess, or undo.")
     } else {
-        info = round_info(model.game_level)
+        info = current_round(model)
         saved = save_prev(model)
         taken = model.game_hints + 1
-        text = if model.game_hints == 0 {
-            "Hint 1: ${info.hint1}"
-        } else {
-            first = Str.from_utf8_lossy([List.get(Str.to_utf8(info.answer), 0) ?? 63])
-            "Hint 2: the word starts with '${first}' and has ${List.len(Str.to_utf8(info.answer)).to_str()} letters."
-        }
-        { ..saved, game_hints: taken, ok: Bool.True, message: "${text} (-15 points from this round's award; hint ${taken.to_str()}/2.)" }
+        { ..saved, game_hints: taken, ok: Bool.True, message: "${hint_text(info, taken)} (-15 points from this round's award; hint ${taken.to_str()}/2.)" }
     }
 }
 
+## Undo takes back a correct guess only: the round advance, or the win.
+## A wrong guess, a hint and a loss cannot be undone, so tries, hint
+## points and lives already spent are never refunded and a lost game
+## cannot be revived for another attempt at the same try.
 undo_game : Model -> Model
 undo_game = |model| {
+    correct_step = model.prev_status == 1 and ((model.game_status == 1 and model.game_level == model.prev_level + 1) or (model.game_status == 2 and model.prev_level == 6 and model.game_level == 6))
     if !model.has_prev {
         Commands.fail(model, "Nothing to undo.")
+    } else if !correct_step {
+        Commands.fail(model, "Undo only takes back a correct guess: tries, hints and lives already spent cannot be refunded.")
     } else {
         restored = {
             ..model,
@@ -558,7 +726,8 @@ score_game = |model| {
     if model.game_status == 0 and model.game_level == 0 {
         { ..model, ok: Bool.True, message: "No game yet. Type play to start the decode challenge." }
     } else {
-        { ..model, ok: Bool.True, message: "Score ${model.game_score.to_str()}; round ${model.game_level.to_str()}/6; lives ${model.game_lives.to_str()}; tries ${model.game_tries.to_str()}; streak ${model.game_streak.to_str()}; hints ${model.game_hints.to_str()}/2; status ${status_word(model.game_status)}." }
+        danger = if model.game_status == 1 { danger_text(model.game_lives, model.game_tries) } else { "" }
+        { ..model, ok: Bool.True, message: "Score ${model.game_score.to_str()}; round ${model.game_level.to_str()}/6; lives ${model.game_lives.to_str()}; tries ${model.game_tries.to_str()}; streak ${model.game_streak.to_str()}; hints ${model.game_hints.to_str()}/2; status ${status_word(model.game_status)}.${danger}" }
     }
 }
 
@@ -640,7 +809,7 @@ drop_word = |bytes| match List.first(bytes) {
 
 game_is_default : Model -> Bool
 game_is_default = |model| {
-    model.game_level == 0 and model.game_score == 0 and model.game_lives == 3
+    model.game_variant == 0 and model.game_level == 0 and model.game_score == 0 and model.game_lives == 3
     and model.game_tries == 3 and model.game_hints == 0 and model.game_streak == 0
     and model.game_status == 0 and model.prev_level == 0 and model.prev_score == 0
     and model.prev_lives == 3 and model.prev_tries == 3 and model.prev_hints == 0
@@ -648,15 +817,56 @@ game_is_default = |model| {
 }
 
 ## The old format is the inspector command alone, when no game state
-## differs from the start. A game appends its fields after " |game ".
+## differs from the start, and that is still the whole snapshot then.
+## A game appends its fields after " |game " (the variant as a 16th
+## field, only when it is not 0, so variant-0 cores are byte-identical
+## to the previous format), then " |msg <ok> <message>" so the panel
+## message and its ok flag survive the round trip too: a hint, a wrong
+## guess or a paused-tool refusal restores exactly, not as a fresh
+## prompt. Snapshots without the |msg part still restore, with the
+## message their fields imply.
+snapshot_core : Model -> Str
+snapshot_core = |model| {
+    if game_is_default(model) {
+        model.command
+    } else {
+        has_prev = if model.has_prev { "1" } else { "0" }
+        variant_suffix = if model.game_variant == 0 { "" } else { " ${model.game_variant.to_str()}" }
+        "${model.command} |game ${model.game_level.to_str()} ${model.game_score.to_str()} ${model.game_lives.to_str()} ${model.game_tries.to_str()} ${model.game_hints.to_str()} ${model.game_streak.to_str()} ${model.game_status.to_str()} ${model.prev_level.to_str()} ${model.prev_score.to_str()} ${model.prev_lives.to_str()} ${model.prev_tries.to_str()} ${model.prev_hints.to_str()} ${model.prev_streak.to_str()} ${model.prev_status.to_str()} ${has_prev}${variant_suffix}"
+    }
+}
+
 snapshot : Model -> Str
 snapshot = |model| {
     if game_is_default(model) {
         model.command
     } else {
-        has_prev = if model.has_prev { "1" } else { "0" }
-        "${model.command} |game ${model.game_level.to_str()} ${model.game_score.to_str()} ${model.game_lives.to_str()} ${model.game_tries.to_str()} ${model.game_hints.to_str()} ${model.game_streak.to_str()} ${model.game_status.to_str()} ${model.prev_level.to_str()} ${model.prev_score.to_str()} ${model.prev_lives.to_str()} ${model.prev_tries.to_str()} ${model.prev_hints.to_str()} ${model.prev_streak.to_str()} ${model.prev_status.to_str()} ${has_prev}"
+        ok_flag = if model.ok { "1" } else { "0" }
+        "${snapshot_core(model)} |msg ${ok_flag} ${model.message}"
     }
+}
+
+## The message and ok flag a game state implies on its own, for
+## restoring snapshots written before the |msg part existed.
+restore_message : Model -> Str
+restore_message = |model| {
+    info = current_round(model)
+    answer_len = List.len(Str.to_utf8(info.answer))
+    if model.game_status == 1 and model.has_prev and model.game_level == model.prev_level and model.game_hints == model.prev_hints + 1 {
+        "${hint_text(info, model.game_hints)} (-15 points from this round's award; hint ${model.game_hints.to_str()}/2.)"
+    } else if model.game_status == 1 and model.has_prev and model.game_level == model.prev_level and model.game_lives < model.prev_lives {
+        "Wrong - out of tries, so a life is lost. Lives left ${model.game_lives.to_str()}; tries reset to 3. The word has ${answer_len.to_str()} letters.${danger_text(model.game_lives, model.game_tries)}"
+    } else if model.game_status == 1 and model.has_prev and model.game_level == model.prev_level and model.game_tries < model.prev_tries {
+        "Wrong. The word has ${answer_len.to_str()} letters. Tries left ${model.game_tries.to_str()}.${danger_text(model.game_lives, model.game_tries)}"
+    } else {
+        status_message(model)
+    }
+}
+
+restore_ok : Model -> Bool
+restore_ok = |model| {
+    wrong_step = model.game_status == 1 and model.has_prev and model.game_level == model.prev_level and (model.game_tries < model.prev_tries or model.game_lives < model.prev_lives)
+    !(model.game_status == 3 or wrong_step)
 }
 
 restore : Str -> Model
@@ -672,18 +882,31 @@ legacy_restore = |text| {
 }
 
 ## A game snapshot: replay the inspector command before the last
-## " |game ", then set the game fields and the message they imply.
-## Anything that does not round-trip is refused, so the caller can
-## fall back to the legacy reading of the same text.
+## " |game ", then set the game fields. The fields must describe a
+## state real play can reach: scores no higher than a clean run earns,
+## a streak the round allows, a prev_* state that was itself mid-game,
+## and, when has_prev is set, exactly one legal step (hint, wrong
+## guess, life lost, loss, advance or win, with the award that step
+## pays) between prev_* and the current fields. That refuses invented
+## scores and undo states no guess produced. Anything that does not
+## round-trip is refused, so the caller can fall back to the legacy
+## reading of the same text.
 restore_game : Str -> Try(Model, [Bad])
 restore_game = |text| {
-    parts = Str.split_on(text, " |game ")
+    msg_parts = Str.split_on(text, " |msg ")
+    has_msg = List.len(msg_parts) >= 2
+    core_text = if has_msg { Str.join_with(List.drop_last(msg_parts, 1), " |msg ") } else { text }
+    msg_fields = Str.split_on(List.last(msg_parts) ?? "", " ")
+    msg_flag = List.first(msg_fields) ?? ""
+    msg_text = Str.join_with(List.drop_first(msg_fields, 1), " ")
+    msg_ok = !has_msg or ((msg_flag == "0" or msg_flag == "1") and List.len(msg_fields) >= 2 and msg_text != "")
+    parts = Str.split_on(core_text, " |game ")
     if List.len(parts) < 2 {
         Err(Bad)
     } else {
         command = Str.join_with(List.drop_last(parts, 1), " |game ")
         fields = Str.split_on(List.last(parts) ?? "", " ")
-        numbers_ok = List.len(fields) == 15 and List.all(fields, |field| match parse_u64(field) {
+        numbers_ok = (List.len(fields) == 15 or List.len(fields) == 16) and List.all(fields, |field| match parse_u64(field) {
             Ok(_) => Bool.True
             Err(_) => Bool.False
         })
@@ -702,21 +925,51 @@ restore_game = |text| {
         prev_streak = num_at(fields, 12)
         prev_status = num_at(fields, 13)
         has_prev_num = num_at(fields, 14)
-        current_ok = level <= 6 and lives <= 3 and tries <= 3 and hints <= 2 and streak <= 6 and status <= 3 and has_prev_num <= 1
-        prev_ok = prev_level <= 6 and prev_lives <= 3 and prev_tries <= 3 and prev_hints <= 2 and prev_streak <= 6 and prev_status <= 3
+        variant = if List.len(fields) == 16 { num_at(fields, 15) } else { 0 }
+        has_prev = has_prev_num == 1
+        current_ok = level <= 6 and lives <= 3 and tries <= 3 and hints <= 2 and streak <= 6 and status <= 3 and has_prev_num <= 1 and variant <= 2
+        score_ok = if status == 2 {
+            score <= 2200
+        } else if level == 0 {
+            score == 0
+        } else {
+            score <= max_score_before(level)
+        }
+        streak_ok = if status == 2 {
+            streak >= 1
+        } else if status == 3 or level == 0 {
+            streak == 0
+        } else {
+            streak < level
+        }
         shape_ok = if status == 1 {
             level >= 1 and lives >= 1 and tries >= 1
         } else if status == 2 {
-            level == 6
+            level == 6 and lives >= 1 and tries >= 1 and has_prev
         } else if status == 3 {
-            level >= 1 and lives == 0 and tries == 0
+            level >= 1 and lives == 0 and tries == 0 and has_prev
+        } else if level == 0 {
+            lives == 3 and tries == 3 and hints == 0 and !has_prev
         } else {
-            Bool.True
+            lives >= 1 and tries >= 1 and !has_prev
         }
+        prev_default = prev_level == 0 and prev_score == 0 and prev_lives == 3 and prev_tries == 3 and prev_hints == 0 and prev_streak == 0 and prev_status == 0
+        prev_playing = prev_level >= 1 and prev_level <= 6 and prev_lives >= 1 and prev_lives <= 3 and prev_tries >= 1 and prev_tries <= 3 and prev_hints <= 2 and prev_streak < prev_level and prev_score <= max_score_before(prev_level) and prev_status == 1
+        prev_ok = (prev_default or prev_playing) and (!has_prev or prev_playing)
+        same_level = level == prev_level
+        award = award_values(prev_level, prev_streak, prev_tries, prev_hints)
+        hint_step = same_level and status == 1 and hints == prev_hints + 1 and tries == prev_tries and lives == prev_lives and streak == prev_streak and score == prev_score
+        wrong_try_step = same_level and status == 1 and prev_tries > 1 and tries + 1 == prev_tries and lives == prev_lives and hints == prev_hints and streak == 0 and score == prev_score
+        wrong_life_step = same_level and status == 1 and prev_tries == 1 and prev_lives > 1 and tries == 3 and lives + 1 == prev_lives and hints == prev_hints and streak == 0 and score == prev_score
+        lose_step = same_level and status == 3 and prev_tries == 1 and prev_lives == 1 and lives == 0 and tries == 0 and hints == prev_hints and streak == 0 and score == prev_score
+        advance_step = status == 1 and level == prev_level + 1 and tries == 3 and hints == 0 and lives == prev_lives and streak == prev_streak + 1 and score == prev_score + award
+        win_step = same_level and status == 2 and level == 6 and tries == prev_tries and hints == prev_hints and lives == prev_lives and streak == prev_streak + 1 and score == prev_score + award
+        transition_ok = !has_prev or hint_step or wrong_try_step or wrong_life_step or lose_step or advance_step or win_step
         base = if command == "" { init(0) } else { update(init(0), 1, command) }
         base_ok = command == "" or (base.ok and base.command == command)
         candidate = {
             ..base,
+            game_variant: variant,
             game_level: level,
             game_score: score,
             game_lives: lives,
@@ -731,12 +984,17 @@ restore_game = |text| {
             prev_hints,
             prev_streak,
             prev_status,
-            has_prev: has_prev_num == 1,
+            has_prev,
             ok: Bool.True,
             message: "",
         }
-        restored = { ..candidate, message: status_message(candidate) }
-        if numbers_ok and current_ok and prev_ok and shape_ok and base_ok and snapshot(restored) == text {
+        restored = if has_msg {
+            { ..candidate, ok: msg_flag == "1", message: msg_text }
+        } else {
+            { ..candidate, ok: restore_ok(candidate), message: restore_message(candidate) }
+        }
+        round_trip = if has_msg { snapshot(restored) == text } else { snapshot_core(restored) == text }
+        if numbers_ok and msg_ok and current_ok and score_ok and streak_ok and shape_ok and prev_ok and transition_ok and base_ok and round_trip {
             Ok(restored)
         } else {
             Err(Bad)
@@ -849,7 +1107,8 @@ expect {
 expect update(update(init(0), 1, "play"), 1, "guess CAT").game_level == 2
 expect update(update(init(0), 1, "play"), 1, "cat").game_score == 100
 # A clean run clears all 6 rounds for 100+200+310+420+530+640, and
-# next after the win starts a fresh campaign.
+# next after the win starts a fresh campaign on the next word set, so
+# the answers just used do not repeat.
 expect {
     m1 = update(init(0), 1, "play")
     m2 = update(m1, 1, "guess cat")
@@ -862,6 +1121,7 @@ expect {
     m7.game_status == 2 and m7.game_score == 2200 and Str.contains(m7.message, "YOU WIN")
     and Str.contains(view(m7), "YOU WIN! Final score 2200.")
     and m8.game_status == 1 and m8.game_level == 1 and m8.game_score == 0
+    and Str.contains(view(m8), "Decode this Hex: 706967")
 }
 # A wrong guess spends a try and breaks the streak.
 expect {
@@ -878,19 +1138,25 @@ expect {
     third = update(hinted_twice, 1, "hint")
     solved = update(hinted, 1, "guess cat")
     hinted.game_hints == 1 and Str.contains(hinted.message, "Hint 1:")
+    and Str.contains(view(hinted_twice), "Hint 1:")
+    and Str.contains(view(hinted_twice), "starts with 'c'")
     and Str.contains(hinted_twice.message, "starts with 'c'")
     and !third.ok and third.game_hints == 2
     and solved.game_score == 85 and solved.game_level == 2 and solved.game_hints == 0
 }
-# Undo takes back one guess or hint.
+# Undo takes back a correct guess only. A wrong guess or a hint
+# cannot be undone, so the try and the hint points stay spent.
 expect {
     started = update(init(0), 1, "play")
     wrong = update(started, 1, "guess dog")
-    undone = update(wrong, 1, "undo")
+    undone_wrong = update(wrong, 1, "undo")
+    hinted = update(started, 1, "hint")
+    undone_hint = update(hinted, 1, "undo")
     solved = update(started, 1, "guess cat")
     unsolved = update(solved, 1, "undo")
-    undone.game_tries == 3 and undone.game_level == 1 and !undone.has_prev
-    and unsolved.game_level == 1 and unsolved.game_score == 0 and unsolved.game_status == 1
+    !undone_wrong.ok and undone_wrong.game_tries == 2 and undone_wrong.game_level == 1
+    and !undone_hint.ok and undone_hint.game_hints == 1
+    and unsolved.game_level == 1 and unsolved.game_score == 0 and unsolved.game_status == 1 and !unsolved.has_prev
 }
 # The inspector will not decode for the player mid-game.
 expect {
@@ -917,7 +1183,8 @@ expect {
     !again.ok and again.game_level == 1 and again.game_status == 1
     and Str.contains(scored.message, "Score 0; round 1/6")
 }
-# Nine wrong guesses spend three lives of three tries and lose.
+# Nine wrong guesses spend three lives of three tries and lose. The
+# loss cannot be undone back to life, and next starts the next word set.
 expect {
     m1 = update(init(0), 1, "play")
     m2 = update(m1, 1, "guess zz")
@@ -929,9 +1196,15 @@ expect {
     m8 = update(m7, 1, "guess zz")
     m9 = update(m8, 1, "guess zz")
     m10 = update(m9, 1, "guess zz")
+    revived = update(m10, 1, "undo")
+    restarted = update(m10, 1, "next")
     m4.game_lives == 2 and m4.game_tries == 3
     and m10.game_status == 3 and m10.game_lives == 0 and m10.game_tries == 0
     and Str.contains(m10.message, "The word was cat.")
+    and !revived.ok and revived.game_status == 3 and revived.game_lives == 0
+    and restarted.game_status == 1 and restarted.game_level == 1 and restarted.game_score == 0
+    and Str.contains(view(restarted), "Decode this Hex: 706967")
+    and Str.contains(view(m9), "DANGER: last try")
 }
 # Game snapshots restore the same model, with or without a previous
 # inspector result, and legacy snapshots still restore as before.
@@ -944,3 +1217,103 @@ expect {
     and lines(started_after) == hello_lines
 }
 expect restore("encode hello") == update(init(0), 1, "encode hello")
+
+# The seed picks the word set: seed 1 opens with pig, seed 2 with fox,
+# and seed 3 wraps to the first set. Each set plays to a win.
+expect {
+    seeded = update(init(1), 1, "play")
+    seeded2 = update(init(2), 1, "play")
+    seeded3 = update(init(3), 1, "play")
+    w1 = update(seeded, 1, "guess pig")
+    w2 = update(w1, 1, "guess hen")
+    w3 = update(w2, 1, "guess bar")
+    w4 = update(w3, 1, "guess world")
+    w5 = update(w4, 1, "guess planet")
+    w6 = update(w5, 1, "guess journey")
+    Str.contains(view(seeded), "Decode this Hex: 706967")
+    and Str.contains(view(seeded2), "Decode this Hex: 666f78")
+    and Str.contains(view(seeded3), "Decode this Hex: 636174")
+    and w6.game_status == 2 and w6.game_score == 2200
+    and restore(snapshot(init(1))) == init(1)
+    and restore(snapshot(seeded)) == seeded
+}
+# Button labels and uppercase verbs work, in the game and the tool,
+# and a bracketed or capitalised Reset cannot wipe a running game.
+expect {
+    started = update(init(0), 1, "[Play]")
+    guessed = update(started, 1, "Guess CAT")
+    hinted = update(guessed, 1, "[Hint]")
+    reset_refused = update(hinted, 1, "[Reset]")
+    upper_reset_refused = update(hinted, 1, "RESET")
+    upper_started = update(init(0), 1, "PLAY")
+    tool = update(init(0), 1, "ENCODE hello")
+    cleared = update(update(init(0), 1, "encode hello"), 1, "Reset")
+    started.game_status == 1 and guessed.game_level == 2 and hinted.game_hints == 1
+    and !reset_refused.ok and reset_refused.game_status == 1 and reset_refused.game_hints == 1
+    and !upper_reset_refused.ok and upper_reset_refused.game_status == 1
+    and upper_started.game_status == 1
+    and lines(tool) == hello_lines
+    and cleared.game_status == 0 and List.is_empty(lines(cleared))
+}
+# Skip and reveal give nothing away and spend no try; restart and
+# status are aliases; give up quits without revealing the word.
+expect {
+    started = update(init(0), 1, "play")
+    skipped = update(started, 1, "skip")
+    revealed = update(started, 1, "reveal")
+    restarted = update(started, 1, "restart")
+    status = update(started, 1, "status")
+    given_up = update(started, 1, "give up")
+    !skipped.ok and skipped.game_tries == 3 and skipped.game_status == 1
+    and !revealed.ok and revealed.game_tries == 3
+    and !restarted.ok and restarted.game_tries == 3 and restarted.game_status == 1
+    and Str.contains(status.message, "Score 0; round 1/6")
+    and given_up.game_status == 0 and !Str.contains(given_up.message, "cat")
+}
+# Invalid forms are refused with feedback and no state change: a
+# multiword guess and trailing junk after a no-argument command.
+expect {
+    started = update(init(0), 1, "play")
+    multiword = update(started, 1, "guess cat dog")
+    bare_multiword = update(started, 1, "cat dog")
+    hint_junk = update(started, 1, "hint please")
+    play_junk = update(init(0), 1, "play now")
+    play_again = update(init(0), 1, "play again")
+    !multiword.ok and multiword.game_tries == 3
+    and !bare_multiword.ok and bare_multiword.game_tries == 3
+    and !hint_junk.ok and hint_junk.game_hints == 0
+    and !play_junk.ok and play_junk.game_status == 0
+    and play_again.game_status == 1
+}
+# Snapshots restore the exact model after a wrong guess, a hint, a
+# score report, help and a paused tool command, message and ok flag
+# included. A snapshot in the previous format (no |msg part) still
+# restores, with the message its fields imply.
+expect {
+    started = update(init(0), 1, "play")
+    wrong = update(started, 1, "guess dog")
+    hinted = update(started, 1, "hint")
+    scored = update(started, 1, "score")
+    helped = update(started, 1, "help")
+    paused = update(started, 1, "hex 636174")
+    legacy = restore(" |game 1 0 3 2 0 0 1 1 0 3 3 0 0 1 1")
+    restore(snapshot(wrong)) == wrong
+    and restore(snapshot(hinted)) == hinted
+    and restore(snapshot(scored)) == scored
+    and restore(snapshot(helped)) == helped
+    and restore(snapshot(paused)) == paused
+    and legacy.game_status == 1 and legacy.game_tries == 2 and !legacy.ok
+    and Str.contains(legacy.message, "Wrong.")
+}
+# Tampered snapshots are refused: invented scores, an undo state no
+# guess produced, and a round no game can be in. A hand-written state
+# that is fully consistent with real play cannot be told apart from
+# one, since a snapshot carries no signature; it is accepted as-is.
+expect {
+    inflated = restore(" |game 1 999999 3 3 0 0 1 0 0 3 3 0 0 0 0")
+    inflated_prev = restore(" |game 6 1560 3 3 0 5 1 5 999999 3 3 0 4 1 1")
+    impossible = restore(" |game 0 0 3 3 0 0 1 0 0 3 3 0 0 0 0")
+    fake_win = restore(" |game 6 2200 3 3 0 6 2 6 1560 3 3 0 5 1 1")
+    inflated == init(0) and inflated_prev == init(0) and impossible == init(0)
+    and fake_win.game_status == 2 and fake_win.game_score == 2200
+}

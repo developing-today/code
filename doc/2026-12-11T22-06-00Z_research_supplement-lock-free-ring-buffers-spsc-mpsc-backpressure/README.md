@@ -53,9 +53,9 @@ When incoming request rate exceeds service capacity, queuing indefinitely increa
 3. [Tokio `mpsc` Channel Documentation](https://docs.rs/tokio/latest/tokio/sync/mpsc/index.html)
 4. [crossbeam-channel Crate Documentation](https://docs.rs/crossbeam-channel/latest/crossbeam_channel/)
 5. [AWS Builders' Library: Using Load Shedding to Avoid Overload](https://aws.amazon.com/builders-library/using-load-shedding-to-avoid-overload/)
-| Pipeline Type | Queue Primitive & Policy | Guardrail |
-| :--- | :--- | :--- |
-| Durable writes / indexing | Bounded `tokio::sync::mpsc` + `reserve().await` backpressure | Never use unbounded channels for user-driven write streams |
-| Live presence / cursor broadcasts | `tokio::sync::broadcast` or `watch` (drop-oldest / latest-value wins) | Slow WebSocket clients lag and resync rather than stalling all peers |
-| HTTP / RPC ingress | Bounded concurrency limit + fast `503`/`429` load shedding | Keep `/healthz` and `/readyz` outside the sheddable concurrency pool |
-| Hot lock-free counters | `CachePadded<AtomicUsize>` with `Acquire`/`Release` | Prefer vetted crates (`crossbeam`, `tokio`) over hand-rolled `unsafe` atomics |
+   | Pipeline Type | Queue Primitive & Policy | Guardrail |
+   | :--- | :--- | :--- |
+   | Durable writes / indexing | Bounded `tokio::sync::mpsc` + `reserve().await` backpressure | Never use unbounded channels for user-driven write streams |
+   | Live presence / cursor broadcasts | `tokio::sync::broadcast` or `watch` (drop-oldest / latest-value wins) | Slow WebSocket clients lag and resync rather than stalling all peers |
+   | HTTP / RPC ingress | Bounded concurrency limit + fast `503`/`429` load shedding | Keep `/healthz` and `/readyz` outside the sheddable concurrency pool |
+   | Hot lock-free counters | `CachePadded<AtomicUsize>` with `Acquire`/`Release` | Prefer vetted crates (`crossbeam`, `tokio`) over hand-rolled `unsafe` atomics |

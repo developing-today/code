@@ -134,6 +134,8 @@ Model : {
     last_pos : { x : I64, y : I64 },
     recorded : Bool,
     tape : Str,
+    hints_left : U64,
+    ascension : U64,
 }
 
 PerkDef : { id : Str, cost : U64, desc : Str }
@@ -618,14 +620,17 @@ save_backup = |m| {
     next_enemy_id: m.next_enemy_id,
 }
 
-start_sector : U64, U64, RunHistory.Ledger, Progression.Profile, U64, U64, U64, Str -> Model
-start_sector = |seed, sector, ledger, profile, prev_score, best_score, total_turns, tape| {
+start_sector : U64, U64, RunHistory.Ledger, Progression.Profile, U64, U64, U64, Str, U64 -> Model
+start_sector = |seed, sector, ledger, profile, prev_score, best_score, total_turns, tape, ascension| {
     clean_seed = seed % 1000000
     tiles = build_sector_tiles(clean_seed, sector)
     spawned = build_sector_enemies(clean_seed, sector, tiles)
     mechs = make_squad(profile)
     max_gp = calc_max_grid(profile)
-    enemies = List.map(spawned.enemies, |e| orient_enemy_intent(e, tiles, mechs))
+    # Ascension (next-after-victory escalation): every enemy gains +1 HP
+    # per ascension level, applied before the turn backup is saved so
+    # undo can never strip the escalation back off.
+    enemies = List.map(spawned.enemies, |e| orient_enemy_intent({ ..e, hp: e.hp + ascension, max_hp: e.max_hp + ascension }, tiles, mechs))
     bastion = Bastion.start(sector_mission(sector))
     base : Model
     base = {
@@ -655,13 +660,15 @@ start_sector = |seed, sector, ledger, profile, prev_score, best_score, total_tur
         last_pos: { x: 2, y: 3 },
         recorded: Bool.False,
         tape,
+        hints_left: 3,
+        ascension,
     }
     { ..base, undo: save_backup(base) }
 }
 
 init : U64 -> Model
 init = |seed|
-    start_sector(seed, 1, RunHistory.empty, Progression.empty_profile, 0, 0, 0, "")
+    start_sector(seed, 1, RunHistory.empty, Progression.empty_profile, 0, 0, 0, "", 0)
 
 # ---------------------------------------------------------------------------
 # Combat, Displacement & Hazard Physics
@@ -1037,7 +1044,7 @@ handle_sector_cleared : Model, Str -> Model
 handle_sector_cleared = |m, summary| {
     saved = count_structures(m.tiles)
     speed_bonus = sat_sub(par_turns(m.sector), m.turn) * 10
-    bonus = 100 + m.grid_power * 20 + saved * 15 + speed_bonus
+    bonus = 100 + m.grid_power * 20 + saved * 15 + speed_bonus + m.ascension * 50
     speed_note = if speed_bonus > 0 { " (incl +${speed_bonus.to_str()} speed bonus)" } else { "" }
     new_score = sat_add(m.score, bonus)
     new_best = if new_score > m.best_score { new_score } else { m.best_score }
@@ -1069,7 +1076,7 @@ handle_sector_cleared = |m, summary| {
             ledger: res.ledger,
             recorded: Bool.True,
             undo: empty_backup,
-            notice: "VICTORY! All ${total_sectors.to_str()} sectors defended! +${bonus.to_str()} pts${speed_note}, +${reward.to_str()} shards. Final score ${new_score.to_str()} - Grade ${grade_for(new_score)}. Type 'retry' for another run. (${summary})",
+            notice: "VICTORY! All ${total_sectors.to_str()} sectors defended! +${bonus.to_str()} pts${speed_note}, +${reward.to_str()} shards. Final score ${new_score.to_str()} - Grade ${grade_for(new_score)}. Type 'next' for Ascension ${(m.ascension + 1).to_str()} (enemies +${(m.ascension + 1).to_str()} HP) or 'retry' to rerun this level. (${summary})",
         }
     } else {
         reward = match Progression.compute_meta_reward(m.sector, 0, Bool.False) {
@@ -1118,7 +1125,7 @@ finalize_loss = |m, cause, msg| {
         last_cause: cause,
         recorded: Bool.True,
         undo: empty_backup,
-        notice: "${msg} +${reward.to_str()} shards. Final score ${m.score.to_str()} (Best ${new_best.to_str()}). Type 'retry' or 'history'.",
+        notice: "${msg} +${reward.to_str()} shards. Final score ${m.score.to_str()} (Best ${new_best.to_str()}). Type 'next' for a rematch (ghost kept), 'retry', or 'history'.",
     }
 }
 
@@ -1130,12 +1137,19 @@ active_loadout = |profile| List.concat(["vanguard", "rammer", "mortar"], profile
 # ---------------------------------------------------------------------------
 
 tokenize : Str -> List(Str)
-tokenize = |raw|
-    raw
+tokenize = |raw| {
+    # Tabs are word separators too, so a pasted "move\t1\t2" parses the
+    # same as the spaced form instead of one unknown mega-token.
+    spaced = match Str.from_utf8(List.map(Str.to_utf8(raw), |b| if b == 9 { 32 } else { b })) {
+        Ok(out) => out
+        Err(_) => raw
+    }
+    spaced
     |> Str.trim()
     |> Str.split_on(" ")
     |> List.keep_if(|tok| tok != "")
     |> List.map(to_lower_ascii)
+}
 
 to_lower_ascii : Str -> Str
 to_lower_ascii = |s| {
@@ -1150,17 +1164,91 @@ update : Model, U64, Str -> Model
 update = |m, _seat, raw| {
     tokens = tokenize(raw)
     if List.is_empty(tokens) {
-        m
+        # Empty input is a rejected input like any other: say so instead
+        # of silently doing nothing. Not taped (nothing to replay).
+        { ..m, inspect: "", notice: "No command given. Type 'help' for commands, or tap a [Button]." }
     } else {
-        norm = Str.join_with(tokens, " ")
-        next = apply_tokens(m, tokens)
-        if model_eq(next, m) {
-            m
-        } else if norm == "reset" {
+        canon = canonical_cmd(tokens)
+        if canon == "reset" {
             init(m.seed)
         } else {
-            { ..next, tape: append_tape(m.tape, norm) }
+            next = apply_tokens(m, tokens)
+            # Every non-empty command is taped in canonical form (button
+            # labels, bare digits, and direction shorthands all record as
+            # the one typed command they mean), including rejected ones,
+            # so replay reproduces the exact same notices and state.
+            { ..next, tape: append_tape(m.tape, canon) }
         }
+    }
+}
+
+## Canonical tape form of a parsed command: aliases that mean the same
+## thing record identically, so [Fire-East], fire-east, FIRE E and
+## fire east are one tape entry. Unknown/over-long commands record
+## verbatim (lowercased) so their rejection replays identically.
+canonical_cmd : List(Str) -> Str
+canonical_cmd = |tokens| {
+    cmd = List.get(tokens, 0) ?? ""
+    arg1 = List.get(tokens, 1) ?? ""
+    arg2 = List.get(tokens, 2) ?? ""
+    argc = sat_sub(List.len(tokens), 1)
+    dir_word = |raw|
+        match parse_dir(raw) {
+            Ok(dir) => dir_label(dir)
+            Err(_) => raw
+        }
+    match cmd {
+        "1" | "[1]" => "select 1"
+        "2" | "[2]" => "select 2"
+        "3" | "[3]" => "select 3"
+        "select" => if argc == 1 { "select ${arg1}" } else { Str.join_with(tokens, " ") }
+        "fire" => if argc == 1 { "fire ${dir_word(arg1)}" } else { Str.join_with(tokens, " ") }
+        "push" => if argc == 1 { "push ${dir_word(arg1)}" } else { Str.join_with(tokens, " ") }
+        "[fire-north]" => "fire north"
+        "[fire-east]" => "fire east"
+        "[fire-south]" => "fire south"
+        "[fire-west]" => "fire west"
+        "fire-north" => "fire north"
+        "fire-east" => "fire east"
+        "fire-south" => "fire south"
+        "fire-west" => "fire west"
+        "[push-north]" => "push north"
+        "[push-east]" => "push east"
+        "[push-south]" => "push south"
+        "[push-west]" => "push west"
+        "push-north" => "push north"
+        "push-east" => "push east"
+        "push-south" => "push south"
+        "push-west" => "push west"
+        "[move-north]" => "move-north"
+        "[move-east]" => "move-east"
+        "[move-south]" => "move-south"
+        "[move-west]" => "move-west"
+        "[wait]" => "wait"
+        "[seal]" => "seal"
+        "[hint]" => "hint"
+        "[route]" => "route"
+        "[end]" => "end"
+        "[undo]" => "undo"
+        "[next]" => "next"
+        "[retry]" => "retry"
+        "[help]" => "help"
+        "[legend]" => "legend"
+        "[history]" => "history"
+        "[graph]" => "graph"
+        "[back]" | "close" | "[close]" | "play" | "[play]" => "back"
+        "seed" =>
+            if argc == 1 {
+                match U64.from_str(arg1) {
+                    Ok(n) => "seed ${n.to_str()}"
+                    Err(_) => "seed ${arg1}"
+                }
+            } else {
+                Str.join_with(tokens, " ")
+            }
+        "unlock" =>
+            if argc == 2 and arg1 == "perk" { "unlock ${arg2}" } else { Str.join_with(tokens, " ") }
+        _ => Str.join_with(tokens, " ")
     }
 }
 
@@ -1184,7 +1272,8 @@ model_eq = |a, b|
         a.ledger == b.ledger and a.profile == b.profile and
         a.inspect == b.inspect and a.notice == b.notice and
         a.last_cause == b.last_cause and a.last_pos == b.last_pos and
-        a.recorded == b.recorded and a.tape == b.tape
+        a.recorded == b.recorded and a.tape == b.tape and
+        a.hints_left == b.hints_left and a.ascension == b.ascension
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, raw| {
@@ -1201,11 +1290,52 @@ stdio_view : Model -> Str
 stdio_view = |m|
     if m.inspect == "records" { records(m) } else { view(m) }
 
+## How many argument words each command takes. Extra words are rejected
+## with a usage notice instead of being silently ignored, so a stray
+## "reset junk" / "end junk" / "retry junk" can never wipe or advance a
+## run the player did not mean to touch. Unknown commands return a large
+## allowance so they keep their dedicated unknown-command notice.
+allowed_args : Str -> U64
+allowed_args = |cmd|
+    match cmd {
+        "select" | "seed" | "fire" | "push" => 1
+        "move" | "unlock" => 2
+        "help" | "[help]" | "legend" | "[legend]" | "history" | "[history]" |
+        "graph" | "[graph]" | "back" | "[back]" | "close" | "[close]" |
+        "play" | "[play]" | "reset" | "retry" | "[retry]" | "hint" | "[hint]" |
+        "route" | "[route]" | "next" | "[next]" | "undo" | "[undo]" |
+        "1" | "[1]" | "2" | "[2]" | "3" | "[3]" |
+        "move-north" | "[move-north]" | "move-east" | "[move-east]" |
+        "move-south" | "[move-south]" | "move-west" | "[move-west]" |
+        "fire-north" | "[fire-north]" | "fire-east" | "[fire-east]" |
+        "fire-south" | "[fire-south]" | "fire-west" | "[fire-west]" |
+        "push-north" | "[push-north]" | "push-east" | "[push-east]" |
+        "push-south" | "[push-south]" | "push-west" | "[push-west]" |
+        "wait" | "[wait]" | "seal" | "[seal]" | "end" | "[end]" => 0
+        _ => 99
+    }
+
+usage_for : Str -> Str
+usage_for = |cmd|
+    match cmd {
+        "select" => "select <1|2|3>"
+        "seed" => "seed <0-999999>"
+        "fire" => "fire <north|east|south|west>"
+        "push" => "push <north|east|south|west>"
+        "move" => "move <x> <y>"
+        "unlock" => "unlock <armor|boost|railgun|capacitor>"
+        _ => cmd
+    }
+
 apply_tokens : Model, List(Str) -> Model
 apply_tokens = |m, tokens| {
     cmd = List.get(tokens, 0) ?? ""
     arg1 = List.get(tokens, 1) ?? ""
     arg2 = List.get(tokens, 2) ?? ""
+    argc = sat_sub(List.len(tokens), 1)
+    if argc > allowed_args(cmd) {
+        { ..m, inspect: "", notice: "Too many words for '${cmd}' - nothing done. Usage: ${usage_for(cmd)}" }
+    } else {
     # Every declared button label parses verbatim here (the deck sends the
     # bracketed label, the Quake terminal accepts the same text typed), and
     # the un-bracketed hyphen forms are accepted too. Legacy commands above
@@ -1215,7 +1345,7 @@ apply_tokens = |m, tokens| {
         "legend" | "[legend]" => { ..m, inspect: if m.inspect == "legend" { "" } else { "legend" } }
         "history" | "[history]" => { ..m, inspect: if m.inspect == "history" { "" } else { "history" } }
         "graph" | "[graph]" => { ..m, inspect: if m.inspect == "graph" { "" } else { "graph" } }
-        "back" | "[back]" | "close" | "play" => { ..m, inspect: "" }
+        "back" | "[back]" | "close" | "[close]" | "play" | "[play]" => { ..m, inspect: "" }
         "reset" => init(m.seed)
         "seed" => cmd_seed(m, arg1)
         "retry" | "[retry]" => cmd_retry(m)
@@ -1248,36 +1378,49 @@ apply_tokens = |m, tokens| {
         "end" | "[end]" => cmd_end(m)
         _ => { ..m, inspect: "", notice: "Unknown command '${cmd}'. Type 'help' for commands." }
     }
+    }
 }
+
+## Leaving a live run unfinished (retry / seed jump) logs it as
+## Abandoned exactly once, so escaping a doomed sector cannot dodge
+## the ledger (or farm a fresh sector-clear reward unrecorded).
+record_abandoned : Model -> RunHistory.Ledger
+record_abandoned = |m|
+    if m.phase == "in_progress" and !m.recorded and m.total_turns > 0 {
+        RunHistory.record(m.ledger, {
+            player_id: "p1",
+            seed: m.seed,
+            depth_reached: m.sector,
+            score: m.score,
+            duration_ticks: m.total_turns,
+            death_cause: "abandoned",
+            death_position: { floor: m.sector, x: m.last_pos.x, y: m.last_pos.y },
+            loadout: active_loadout(m.profile),
+            outcome: Abandoned,
+        }).ledger
+    } else {
+        m.ledger
+    }
 
 cmd_seed : Model, Str -> Model
 cmd_seed = |m, arg1|
     match U64.from_str(arg1) {
-        Ok(n) => start_sector(n, 1, m.ledger, m.profile, 0, m.best_score, 0, m.tape)
-        Err(_) => { ..m, inspect: "", notice: "Usage: seed <non-negative integer>" }
+        Ok(n) =>
+            if n >= 1000000 {
+                { ..m, inspect: "", notice: "Seed must be 0-999999 (got ${n.to_str()}); nothing changed." }
+            } else {
+                best1 = if m.score > m.best_score { m.score } else { m.best_score }
+                fresh = start_sector(n, 1, record_abandoned(m), m.profile, 0, best1, 0, m.tape, 0)
+                { ..fresh, notice: "Seed ${n.to_str()}: Sector 1/4 ${sector_name(1)}. History & unlocks preserved, ascension reset." }
+            }
+        Err(_) => { ..m, inspect: "", notice: "Usage: seed <0-999999>" }
     }
 
 cmd_retry : Model -> Model
 cmd_retry = |m| {
-    # If leaving an unfinished run after taking turns, log it as Abandoned once.
-    ledger1 =
-        if m.phase == "in_progress" and !m.recorded and m.total_turns > 0 {
-            RunHistory.record(m.ledger, {
-                player_id: "p1",
-                seed: m.seed,
-                depth_reached: m.sector,
-                score: m.score,
-                duration_ticks: m.total_turns,
-                death_cause: "abandoned",
-                death_position: { floor: m.sector, x: m.last_pos.x, y: m.last_pos.y },
-                loadout: active_loadout(m.profile),
-                outcome: Abandoned,
-            }).ledger
-        } else {
-            m.ledger
-        }
+    ledger1 = record_abandoned(m)
     best1 = if m.score > m.best_score { m.score } else { m.best_score }
-    fresh = start_sector(m.seed, 1, ledger1, m.profile, 0, best1, 0, m.tape)
+    fresh = start_sector(m.seed, 1, ledger1, m.profile, 0, best1, 0, m.tape, m.ascension)
     { ..fresh, notice: "New run started on seed ${fresh.seed.to_str()}. History & unlocks preserved." }
 }
 
@@ -1292,18 +1435,25 @@ cmd_unlock = |m, arg1, arg2| {
                 Err(InsufficientCurrency) => { ..m, notice: "Need ${def.cost.to_str()} shards for '${def.id}' (have ${m.profile.currency.to_str()})." }
                 Err(EmptyUnlockId) => { ..m, notice: "Specify a perk id." }
                 Ok(p1) => {
-                    # Apply immediate bonus if on turn 0 of sector 1.
-                    apply_now = m.sector == 1 and m.turn == 0 and m.phase == "in_progress"
+                    # Apply immediately only before the squad has done
+                    # anything this run: rebuilding the squad after mechs
+                    # have moved/acted/taken damage would refund their
+                    # actions and heal them mid-turn. A later purchase
+                    # applies from the next sector (fresh squad there).
+                    untouched = !List.any(m.mechs, |u| u.moved or u.acted or u.hp != u.max_hp)
+                    apply_now = m.sector == 1 and m.turn == 0 and m.phase == "in_progress" and untouched
                     mechs1 = if apply_now { make_squad(p1) } else { m.mechs }
                     max_gp1 = calc_max_grid(p1)
-                    gp1 = if apply_now and def.id == "capacitor" { max_gp1 } else { m.grid_power }
+                    # Capacitor grants its +1 Grid Power, never a refill
+                    # of damage already taken.
+                    gp1 = if apply_now and def.id == "capacitor" and m.grid_power < max_gp1 { m.grid_power + 1 } else { m.grid_power }
                     next_m = {
                         ..m,
                         profile: p1,
                         mechs: mechs1,
                         grid_power: gp1,
                         max_grid_power: max_gp1,
-                        notice: "Unlocked '${def.id}' (${def.desc})! Shards left: ${p1.currency.to_str()}.",
+                        notice: "Unlocked '${def.id}' (${def.desc})!${if apply_now { "" } else { " Applies from the next sector." }} Shards left: ${p1.currency.to_str()}.",
                     }
                     if apply_now { { ..next_m, undo: save_backup(next_m) } } else { next_m }
                 }
@@ -1375,6 +1525,13 @@ hint_push = |m|
 
 cmd_hint : Model -> Model
 cmd_hint = |m| {
+    # Hints are a per-sector budget (3), not a free oracle: undo does
+    # not refund them (hints_left is not in the turn backup), and the
+    # button row drops [Hint]/[Route] when the budget is spent.
+    # Navigation hints on a finished sector are free.
+    if m.phase == "in_progress" and m.hints_left == 0 {
+        { ..m, inspect: "", notice: "No hints left this sector (3 per sector). Push enemies into ~ flood / ^ chasm, seal valves +, and watch the DANGER line." }
+    } else {
     shot = hint_shot(m)
     push = hint_push(m)
     seal_ready = List.any(m.mechs, |u| u.hp > 0 and !u.acted and is_valve_tile(m, u.x, u.y))
@@ -1383,9 +1540,9 @@ cmd_hint = |m| {
         if m.phase == "sector_cleared" {
             "Hint: sector clear - 'next' advances to Sector ${(m.sector + 1).to_str()}, 'retry' starts over."
         } else if m.phase == "won" {
-            "Hint: campaign won with ${m.score.to_str()} pts (Grade ${grade_for(m.score)}). 'retry' runs it again, 'seed <N>' changes the board."
+            "Hint: campaign won with ${m.score.to_str()} pts (Grade ${grade_for(m.score)}). 'next' starts Ascension ${(m.ascension + 1).to_str()} (enemies +${(m.ascension + 1).to_str()} HP, +50 pts/sector clear), 'retry' reruns this level, 'seed <N>' changes the board."
         } else if m.phase == "lost" {
-            "Hint: run lost in Sector ${m.sector.to_str()}. 'retry' redeploys on this seed; your death ghost stays on the grid."
+            "Hint: run lost in Sector ${m.sector.to_str()}. 'next' rematches this seed (death ghost stays on the grid); 'retry' is the same redeploy."
         } else if shot != "" {
             shot
         } else if push != "" {
@@ -1401,7 +1558,10 @@ cmd_hint = |m| {
         } else {
             "Hint: push enemies into ~ flood / ^ chasm or off their intent line; Mortar arcs over buildings. 'route' shows the flood-lock path, 'legend' the symbols."
         }
-    { ..m, inspect: "", notice: text }
+    spent = if m.phase == "in_progress" { sat_sub(m.hints_left, 1) } else { m.hints_left }
+    suffix = if m.phase == "in_progress" { " (${spent.to_str()} hint(s) left this sector)" } else { "" }
+    { ..m, inspect: "", hints_left: spent, notice: "${text}${suffix}" }
+    }
 }
 
 ## Directional move for the button deck: advance up to move_range tiles in
@@ -1450,6 +1610,9 @@ cmd_move_dir = |m, dir|
 
 cmd_route : Model -> Model
 cmd_route = |m| {
+    if m.phase == "in_progress" and m.hints_left == 0 {
+        { ..m, inspect: "", notice: "No hints left this sector (3 per sector, shared with 'hint') - the lock route solver is offline until the next sector." }
+    } else {
     text = match Bastion.route(m.bastion) {
         Ok(orders) => {
             if List.is_empty(orders) {
@@ -1468,21 +1631,30 @@ cmd_route = |m| {
         }
         Err(_) => "Bastion.route: no evacuation route within remaining lock turns."
     }
-    { ..m, inspect: "", notice: text }
+    spent = if m.phase == "in_progress" { sat_sub(m.hints_left, 1) } else { m.hints_left }
+    suffix = if m.phase == "in_progress" { " (${spent.to_str()} hint(s) left this sector)" } else { "" }
+    { ..m, inspect: "", hints_left: spent, notice: "${text}${suffix}" }
+    }
 }
 
 cmd_next : Model -> Model
 cmd_next = |m|
     if m.phase == "sector_cleared" {
         if m.sector < total_sectors {
-            start_sector(m.seed, m.sector + 1, m.ledger, m.profile, m.score, m.best_score, m.total_turns, m.tape)
+            start_sector(m.seed, m.sector + 1, m.ledger, m.profile, m.score, m.best_score, m.total_turns, m.tape, m.ascension)
         } else {
-            { ..m, inspect: "", notice: "Campaign already cleared! Type 'retry' or 'seed <N>'." }
+            { ..m, inspect: "", notice: "Campaign already cleared! Type 'next' after victory for ascension, or 'retry'." }
         }
     } else if m.phase == "won" {
-        { ..m, inspect: "", notice: "Campaign won! Type 'retry' or 'seed <N>' for another run." }
+        # Escalation, not a dead end: same seed, one ascension level up
+        # (every enemy +1 HP, +50 pts per sector clear), meta kept.
+        level = m.ascension + 1
+        fresh = start_sector(m.seed, 1, m.ledger, m.profile, 0, m.best_score, 0, m.tape, level)
+        { ..fresh, notice: "ASCENSION ${level.to_str()}: Sector 1/4 ${sector_name(1)} on seed ${m.seed.to_str()} - every enemy +${level.to_str()} HP, sector clears +${(level * 50).to_str()} pts. History & unlocks preserved." }
     } else if m.phase == "lost" {
-        { ..m, inspect: "", notice: "Run lost! Type 'retry' to deploy again." }
+        # Rematch: redeploy on the same seed/ascension, ghost kept.
+        fresh = cmd_retry(m)
+        { ..fresh, notice: "Rematch on seed ${m.seed.to_str()}${if m.ascension > 0 { " at Ascension ${m.ascension.to_str()}" } else { "" }} - your death ghost stays on the grid. History & unlocks preserved." }
     } else {
         { ..m, inspect: "", notice: "Defeat all enemies in Sector ${m.sector.to_str()} first (${List.len(m.enemies).to_str()} left)." }
     }
@@ -1516,6 +1688,9 @@ cmd_undo = |m|
 
 cmd_select : Model, Str -> Model
 cmd_select = |m, arg1|
+    if m.phase != "in_progress" {
+        { ..m, inspect: "", notice: "Sector is ${m.phase} - no squad to select. Use 'next' or 'retry'." }
+    } else {
     match U64.from_str(arg1) {
         Err(_) => { ..m, inspect: "", notice: "Usage: select <1|2|3>" }
         Ok(id) =>
@@ -1528,6 +1703,7 @@ cmd_select = |m, arg1|
                         { ..m, selected: id, inspect: "", notice: "Selected #${id.to_str()} ${u.name} at (${I64.to_str(u.x)},${I64.to_str(u.y)})." }
                     }
             }
+    }
     }
 
 cmd_move : Model, Str, Str -> Model
@@ -1542,6 +1718,8 @@ cmd_move = |m, ax, ay|
                     Ok(u) =>
                         if u.hp == 0 {
                             { ..m, inspect: "", notice: "${u.name} is destroyed." }
+                        } else if tx == u.x and ty == u.y {
+                            { ..m, inspect: "", notice: "${u.name} is already at (${I64.to_str(tx)},${I64.to_str(ty)}) - move not spent." }
                         } else if u.moved {
                             { ..m, inspect: "", notice: "${u.name} already moved this turn." }
                         } else if !in_bounds(tx, ty) {
@@ -1857,7 +2035,15 @@ restore = |raw| {
                                 init(0)
                             } else {
                                 replayed = List.fold(decoded.cmds, init(seed), |cur, cmd| update(cur, 1, cmd))
-                                if snapshot(replayed) == raw { replayed } else { init(0) }
+                                # Legacy tapes recorded aliases verbatim
+                                # ([Wait], fire-east, bare digits); they
+                                # now replay to the canonical tape, so
+                                # accept a checksum-valid tape whose
+                                # replay records exactly the canonical
+                                # form of its commands. Tampering still
+                                # fails the checksum above.
+                                canon_tape = List.fold(decoded.cmds, "", |acc, cmd| append_tape(acc, canonical_cmd(tokenize(cmd))))
+                                if snapshot(replayed) == raw or replayed.tape == canon_tape { replayed } else { init(0) }
                             }
                         }
                 }
@@ -1961,6 +2147,8 @@ records = |m| {
         "\"max_grid_power\":${m.max_grid_power.to_str()}",
         "\"score\":${m.score.to_str()}",
         "\"best_score\":${m.best_score.to_str()}",
+        "\"hints_left\":${m.hints_left.to_str()}",
+        "\"ascension\":${m.ascension.to_str()}",
         "\"bastion_mission\":${json_quote(mission_label(m.bastion.mission))}",
         "\"bastion_turn\":${m.bastion.turn.to_str()}",
         "\"bastion_valves\":${valves_n.to_str()}",
@@ -2174,17 +2362,20 @@ view_help =
         "  push <dir>     Kinetic shove (n/e/s/w) - displaces & redirects",
         "  wait           Hold position and brace (-1 incoming dmg)",
         "  seal           Seal active Bastion valve (+) under selected mech",
-        "  hint           Tactical hint: killing shot, hazard push, or clock",
+        "  hint           Tactical hint (3/sector, shared with route; undo",
+        "                 does not refund hints)",
         "  route          Show Bastion.route flood-lock evacuation hint",
         "  end            End turn: resolve enemy intents & flood pulse",
         "  clock          Clear by par turn for +10/turn speed bonus; from the",
         "                 breach turn each end-turn costs 1 Grid Power",
         "  undo           Reset current turn to turn start",
-        "  next           Advance to next sector after clearing",
+        "  next           Next sector after a clear; after victory, Ascension",
+        "                 +1 (enemies +1 HP); after a loss, rematch",
         "  retry          Start new run (keeps history, ghosts & unlocks)",
         "  history        Toggle run history, death ghosts & perks",
         "  unlock <perk>  Buy perk (armor|boost|railgun|capacitor)",
-        "  seed <N>       Jump to deterministic seed N",
+        "  seed <N>       Jump to seed N (0-999999; unfinished run is logged",
+        "                 abandoned, ascension resets)",
         "  reset          Full clean reset for current seed",
         "  graph          Toggle id.bastion-turn/v1 graph triple export",
         "  legend         Toggle ASCII tactical symbol legend",
@@ -2230,12 +2421,14 @@ view = |m| {
         hdr = "=== BASTION TURN  S${m.sector.to_str()}/${total_sectors.to_str()} ${sector_name(m.sector)}  W${m.wave.to_str()}  T${m.turn.to_str()}  [${m.phase}] ==="
         best_shown = if m.score > m.best_score { m.score } else { m.best_score }
         hud = "Grid: ${grid_bar(m.grid_power, m.max_grid_power)} (${m.grid_power.to_str()}/${m.max_grid_power.to_str()})  Score: ${m.score.to_str()}  Best: ${best_shown.to_str()}  Shards: ${m.profile.currency.to_str()}  Runs: ${stats.total_runs.to_str()} (W${stats.wins.to_str()} L${stats.losses.to_str()})"
-        goal = "Goal: clear Sector ${m.sector.to_str()}/${total_sectors.to_str()} (${sector_name(m.sector)}) - defeat all enemies, keep Grid Power above 0  |  Score: ${m.score.to_str()}  |  Grid Power: ${m.grid_power.to_str()}/${m.max_grid_power.to_str()}  |  Enemies left: ${List.len(m.enemies).to_str()}  |  Par turn ${par_turns(m.sector).to_str()} (+10/turn speed bonus)  |  Lock breach from turn ${breach_turn(m.sector).to_str()} (-1 Grid/end-turn)"
+        goal = "GOAL: clear Sector ${m.sector.to_str()}/${total_sectors.to_str()} (${sector_name(m.sector)}) - defeat all enemies, keep Grid Power above 0  |  Score: ${m.score.to_str()}  |  Grid Power: ${m.grid_power.to_str()}/${m.max_grid_power.to_str()}  |  Enemies left: ${List.len(m.enemies).to_str()}  |  Par turn ${par_turns(m.sector).to_str()} (+10/turn speed bonus)  |  Lock breach from turn ${breach_turn(m.sector).to_str()} (-1 Grid/end-turn)  |  Hints: ${m.hints_left.to_str()}/3${if m.ascension > 0 { "  |  Ascension ${m.ascension.to_str()} (enemies +${m.ascension.to_str()} HP)" } else { "" }}"
         buttons =
             if m.phase == "sector_cleared" {
                 "Buttons: [Next] [Retry] [Hint] [Help]"
             } else if m.phase == "won" or m.phase == "lost" {
-                "Buttons: [Retry] [Hint] [Help]"
+                "Buttons: [Next] [Retry] [Hint] [Help]"
+            } else if m.hints_left == 0 {
+                "Buttons: [1] [2] [3] [Move-North] [Move-East] [Move-South] [Move-West] [Fire-North] [Fire-East] [Fire-South] [Fire-West] [Push-North] [Push-East] [Push-South] [Push-West] [Wait] [Seal] [End] [Undo] [Next] [Retry] [Help]"
             } else {
                 "Buttons: [1] [2] [3] [Move-North] [Move-East] [Move-South] [Move-West] [Fire-North] [Fire-East] [Fire-South] [Fire-West] [Push-North] [Push-East] [Push-South] [Push-West] [Wait] [Seal] [Hint] [Route] [End] [Undo] [Next] [Retry] [Help]"
             }
@@ -2310,8 +2503,8 @@ expect {
 # 2. Bastion package integration (mission mapping, flood forecast, route solver)
 expect {
     m1 = init(0)
-    m2 = start_sector(0, 2, RunHistory.empty, Progression.empty_profile, 0, 0, 0, "")
-    m3 = start_sector(0, 3, RunHistory.empty, Progression.empty_profile, 0, 0, 0, "")
+    m2 = start_sector(0, 2, RunHistory.empty, Progression.empty_profile, 0, 0, 0, "", 0)
+    m3 = start_sector(0, 3, RunHistory.empty, Progression.empty_profile, 0, 0, 0, "", 0)
     mission_label(m1.bastion.mission) == "Canal" and
         mission_label(m2.bastion.mission) == "Relay" and
         mission_label(m3.bastion.mission) == "Tidegate" and
@@ -2501,7 +2694,7 @@ expect {
 expect {
     e_last : Enemy
     e_last = { id: 1, kind: Raider, name: "Final", x: 3, y: 0, hp: 2, max_hp: 2, atk_dmg: 1, intent_dir: West, intent_range: 1 }
-    s4 = start_sector(0, 4, RunHistory.empty, Progression.empty_profile, 500, 500, 12, "")
+    s4 = start_sector(0, 4, RunHistory.empty, Progression.empty_profile, 500, 500, 12, "", 0)
     won = run_cmds({ ..s4, enemies: [e_last] }, ["move 1 0", "fire east"])
     stats = RunHistory.compute_stats(won.ledger)
     won.phase == "won" and won.recorded and won.profile.max_ascension == 1 and
@@ -2688,7 +2881,7 @@ expect {
 # 35. Goal/score header and declared button row are present in tactical view
 expect {
     rendered = view(init(0))
-    Str.contains(rendered, "Goal: clear Sector 1/4") and
+    Str.contains(rendered, "GOAL: clear Sector 1/4") and
         Str.contains(rendered, "Score: 0") and
         Str.contains(rendered, "Grid Power: 5/5") and
         Str.contains(rendered, "Enemies left: 2") and
@@ -2727,7 +2920,7 @@ expect {
         stats.total_runs == 1 and stats.wins == 1 and stats.losses == 0 and
         won.score > 800 and won.best_score == won.score and
         Str.contains(won.notice, "VICTORY!") and Str.contains(won.notice, "Grade ") and
-        Str.contains(view(won), "Buttons: [Retry] [Hint] [Help]") and
+        Str.contains(view(won), "Buttons: [Next] [Retry] [Hint] [Help]") and
         model_eq(restore(snapshot(won)), won) and
         retried.phase == "in_progress" and retried.sector == 1 and retried.turn == 0
 }
@@ -2742,7 +2935,7 @@ expect {
     lost.phase == "lost" and lost.recorded and lost.grid_power == 0 and
         lost.turn == 7 and Str.contains(lost.notice, "LOCK BREACH") and
         stats.total_runs == 1 and stats.losses == 1 and stats.wins == 0 and
-        Str.contains(view(lost), "Buttons: [Retry] [Hint] [Help]") and
+        Str.contains(view(lost), "Buttons: [Next] [Retry] [Hint] [Help]") and
         model_eq(restore(snapshot(lost)), lost) and
         retried.phase == "in_progress" and retried.sector == 1 and
         List.len(RunHistory.ghosts_on_floor(retried.ledger, 1)) == 1
@@ -2784,4 +2977,114 @@ expect {
         seal_after_wait.tactics.valves_sealed == 0 and
         collapsed.phase == "lost" and collapsed.grid_power == 0 and collapsed.recorded and
         Str.contains(collapsed.notice, "GRID COLLAPSED!")
+}
+
+# 40. Extra words are rejected with a usage notice and do nothing (a stray
+# "reset junk" must not wipe a run, "end junk" must not advance a turn);
+# empty input explains itself; caps/tabs/button labels canonicalise to
+# the same tape as the typed command
+expect {
+    moved = update(init(0), 1, "move 1 2")
+    reset_junk = update(moved, 1, "reset junk")
+    end_junk = update(init(0), 1, "end junk")
+    fire_junk = update(init(0), 1, "fire east junk")
+    empty = update(init(0), 1, "   ")
+    tabbed = update(init(0), 1, "move\t1\t2")
+    aliased = run_cmds(init(0), ["2", "[Wait]"])
+    typed = run_cmds(init(0), ["select 2", "wait"])
+    Str.contains(reset_junk.notice, "Too many words") and
+        reset_junk.mechs == moved.mechs and reset_junk.turn == 0 and
+        Str.contains(end_junk.notice, "Too many words") and end_junk.turn == 0 and
+        Str.contains(fire_junk.notice, "Too many words") and fire_junk.tactics.shots_fired == 0 and
+        Str.contains(empty.notice, "No command given") and
+        tabbed.mechs == moved.mechs and
+        update(init(0), 1, "SELECT 2").selected == 2 and
+        model_eq(aliased, typed) and aliased.tape == "select 2;wait"
+}
+
+# 41. Hints (and the route solver) share a 3-per-sector budget: the 4th
+# is refused with an explanation, the button row drops [Hint]/[Route],
+# and undo does not refund a spent hint
+expect {
+    hinted = run_cmds(init(0), ["hint", "hint", "route"])
+    refused = update(hinted, 1, "hint")
+    route_refused = update(hinted, 1, "route")
+    undone = run_cmds(init(0), ["hint", "undo"])
+    hinted.hints_left == 0 and
+        Str.contains(refused.notice, "No hints left") and
+        Str.contains(route_refused.notice, "No hints left") and
+        !Str.contains(view(hinted), "[Hint]") and !Str.contains(view(hinted), "[Route]") and
+        Str.contains(view(hinted), "Hints: 0/3") and
+        undone.hints_left == 2
+}
+
+# 42. Buying a perk after acting does not rebuild/heal/refund the squad,
+# and capacitor grants +1 Grid Power rather than a refill
+expect {
+    funded = { ..init(0), profile: Progression.earn_currency(Progression.empty_profile, 60) }
+    acted = update(funded, 1, "fire east")
+    bought_late = update(acted, 1, "unlock armor")
+    dented = { ..funded, grid_power: 3 }
+    bought_cap = update(dented, 1, "unlock capacitor")
+    Str.contains(bought_late.notice, "Applies from the next sector") and
+        bought_late.mechs == acted.mechs and
+        bought_cap.max_grid_power == 6 and bought_cap.grid_power == 4
+}
+
+# 43. Terminal states are not dead ends: [Next] after victory starts
+# Ascension 1 (enemies +1 HP, meta kept), [Next] after a loss rematches
+# with the ghost kept, and selecting a mech after the sector ends is
+# explained instead of silently changing selection
+expect {
+    e_last : Enemy
+    e_last = { id: 1, kind: Raider, name: "Final", x: 3, y: 0, hp: 2, max_hp: 2, atk_dmg: 1, intent_dir: West, intent_range: 1 }
+    s4 = start_sector(0, 4, RunHistory.empty, Progression.empty_profile, 500, 500, 12, "", 0)
+    won = run_cmds({ ..s4, enemies: [e_last] }, ["move 1 0", "fire east"])
+    ascended = update(won, 1, "[Next]")
+    lost = update({ ..init(0), grid_power: 1 }, 1, "end")
+    rematch = update(lost, 1, "[Next]")
+    select_late = update(lost, 1, "select 2")
+    won.phase == "won" and
+        ascended.phase == "in_progress" and ascended.sector == 1 and
+        ascended.ascension == 1 and ascended.score == 0 and
+        Str.contains(ascended.notice, "ASCENSION 1") and
+        !List.any(ascended.enemies, |e| e.hp != 3) and
+        lost.phase == "lost" and rematch.phase == "in_progress" and
+        Str.contains(rematch.notice, "Rematch") and
+        List.len(RunHistory.ghosts_on_floor(rematch.ledger, 1)) == 1 and
+        Str.contains(select_late.notice, "no squad to select") and
+        select_late.selected == lost.selected
+}
+
+# 44. Seed range is enforced (no silent wrap), jumping seed mid-run logs
+# the abandoned run, and moving onto your own tile does not spend the move
+expect {
+    played = update(init(0), 1, "end")
+    bad_seed = update(played, 1, "seed 1000000")
+    jumped = update(played, 1, "seed 42")
+    own_tile = update(init(0), 1, "move 1 1")
+    then_moved = update(own_tile, 1, "move 1 2")
+    Str.contains(bad_seed.notice, "Seed must be 0-999999") and
+        bad_seed.seed == 0 and bad_seed.turn == 1 and
+        jumped.seed == 42 and List.len(jumped.ledger.attempts) == 1 and
+        Str.contains(own_tile.notice, "already at (1,1)") and
+        match find_mech(then_moved.mechs, 1) {
+            Ok(u) => u.x == 1 and u.y == 2 and u.moved
+            Err(_) => Bool.False
+        }
+}
+
+# 45. Legacy snapshots whose tape recorded button aliases verbatim still
+# restore (replay canonicalises the tape); a tape edited without fixing
+# the checksum still falls back to init(0)
+expect {
+    legacy = "BT1:0:${fnv1a_32_hex("0:[wait]")}:[wait]"
+    restored = restore(legacy)
+    tampered = "BT1:0:${fnv1a_32_hex("0:[wait]")}:wait"
+    restored.tape == "wait" and restored.phase == "in_progress" and
+        match find_mech(restored.mechs, 1) {
+            Ok(u) => u.braced
+            Err(_) => Bool.False
+        } and
+        model_eq(restore(tampered), init(0))
 }

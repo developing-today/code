@@ -3,7 +3,7 @@
 - **Batch**: `21513-b662` (`offset-producer-seat`)
 - **Track / Cells**: Track G (`G874-G876`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: IETF RFC 9632, *Finding and Using Geofeed Data* (Standards Track, August 2024) -- https://www.rfc-editor.org/info/rfc9632/
+- **Primary Source**: IETF RFC 9632, _Finding and Using Geofeed Data_ (Standards Track, August 2024) -- https://www.rfc-editor.org/info/rfc9632/
 - **Status**: Producer-complete research supplement (`compiled_by_producer: false`); awaiting integrator review and source-link verification.
 
 ## 1. Scope and Specification Summary

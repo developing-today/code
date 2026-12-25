@@ -42,4 +42,4 @@ To guarantee that every `(Trait, SelfType, TraitTypeArgs)` tuple has at most one
   2. Verify overlapping inherent methods (`impl<T> S<T> { fn f() {} }` + `impl S<u32> { fn f() {} }`) fail duplicate-definition checks.
   3. Verify `impl ForeignTrait for Box<LocalType>` is accepted (due to `Box` being `#[fundamental]`), while `impl ForeignTrait for Vec<LocalType>` is rejected by the orphan rule.
   4. Verify `unsafe impl` on a safe trait triggers an error, and safe `impl` on an `unsafe trait` fails compilation.
-- **Primary Source**: The Rust Reference, *Implementations* -- https://doc.rust-lang.org/reference/items/implementations.html
+- **Primary Source**: The Rust Reference, _Implementations_ -- https://doc.rust-lang.org/reference/items/implementations.html

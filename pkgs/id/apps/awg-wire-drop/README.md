@@ -1,6 +1,6 @@
 # Wire Gauge Ampacity & Voltage-Drop Calculator
 
-Choose a wire size and metal, enter the one-way length, current, supply voltage and drop limit, then tap **Calculate**. You can also enter commands one at a time.
+Choose a wire size and metal, enter the one-way length, current, supply voltage and drop limit, then tap **Calculate**. You can also enter commands one at a time; commands and aliases are case-insensitive on every surface (buttons, text box and terminal), so `PLAY`, `Guess 20` and `WIRE 12AWG` work.
 
 ```text
 wire 12
@@ -39,36 +39,52 @@ Check your local code before you wire anything; this is a planning aid.
 | `+` / `-`, `up` / `down`     | Moves the pick by 1 / 10; `guess` commits it. |
 | `hint` / `clue`              | Challenge hint, −15 from the round's award.  |
 | `score`                      | Shows score, round, lives, tries and streak. |
-| `next` / `again`             | Restarts after a win or loss.                |
+| `next` / `again` / `restart` | Restarts after a win or loss (new variant).  |
+| `reset`                      | Clears the campaign; calculator setup kept.  |
 | `quit` / `stop`              | Leaves the challenge; calculator resumes.    |
 
 ## Arcade challenge
 
-The declared button row **[Play] [Guess] [Hint] [Next]** drives the same
-commands as typing them (`guess` with no number commits the current pick).
-`play` starts 8 escalating rounds drawn from the calculator's own tables and
+The declared button row is shown verbatim in the view as
+`Buttons: [Play] [Guess] [Hint] [Next]` and drives the same commands as
+typing them (`guess` with no number commits the current pick). `play`
+starts 8 escalating rounds drawn from the calculator's own tables and
 formulas — ampacity, resistance, and one-way and out-and-back voltage drops
 for copper and aluminium runs — each asking for one exact whole-number answer
-(amps, mΩ/m, mV, or tenths of a percent, as the round states). Answer with
+(amps, mΩ/m, mV, or tenths of a percent, as the round states). The seed
+picks one of three question variants (`seed % 3`; variant 0 is the original
+set), and restarting after a win or loss, or quitting, advances to the next
+variant so a memorised answer set does not simply replay. Answer with
 `guess <n>` (alias `answer <n>`) or a bare number; `+` / `-` moves the pick
-by 1 and `up` / `down` by 10 before committing it with `guess`. Each round
-allows 3 tries, with too-low/too-high (and "Close!") feedback; exhausting
-them costs one of 3 lives and replays the round, and losing the last life
-ends the campaign. A correct answer scores 60 plus 20 per try remaining, 10
-per round number and 25 per current streak, minus 15 per `hint` used that
-round (minimum award 40). The view shows the **GOAL** round, Score, Round,
-Lives, Tries, Streak and Pick, with a **DANGER** warning on the last life or
-try. While a round is live the calculator is paused — wire/run/current/volts
-commands, the form and `example` are refused until you guess, `hint` or
-`quit` — and playing never changes the calculator inputs. After round 8 you
-win; `next` or `again` then starts a fresh campaign. Challenge state rides
-in snapshots as a tenth `game …` line only while a campaign exists, so an
-idle snapshot is byte-for-byte the legacy nine-line form and legacy snapshots
-restore with no game running.
+by 1 and `up` / `down` by 10 (capped at 999999999) before committing it with
+`guess`. Each round allows 3 tries, with too-low/too-high (and "Close!")
+feedback; exhausting them costs one of 3 lives and replays the round
+*without* revealing the answer (it is only shown when the campaign ends),
+and losing the last life ends the campaign. A correct answer scores 60 plus
+20 per try remaining, 10 per round number and 25 per current streak, minus
+15 for the round's one `hint` (repeating `hint` re-shows it for no extra
+charge; hints give the method and inputs, never the rounded result). Perfect
+play scores 2020 and earns grade S (A from 1300, B from 900, C for any other
+win; a loss grades D from round 7, otherwise F). The view shows the
+**GOAL** round, Score, Round, Lives, Tries, Streak and Pick, with a
+**DANGER** warning on the last life or try. While a round is live the
+calculator is paused — wire/run/current/volts commands, the form and
+`example` are refused until you guess, `hint` or `quit` — and playing never
+changes the calculator inputs; `reset` clears only the campaign and keeps
+the calculator setup. After round 8 you win; `next`/`again`/`restart` then
+starts a fresh campaign on the next variant. Challenge state rides in
+snapshots as a tenth `game …` line whose last field is the variant; an idle
+variant-0 snapshot is byte-for-byte the legacy nine-line form, legacy
+nine-line snapshots restore with no game running, and previous ten-line
+snapshots (game line without the variant field) still restore as variant 0.
+Snapshot game fields are checked for plausibility (score at most 2020 and
+at most 375 per completed round, live streak shorter than the round, a win
+only on round 8, a loss with no lives/tries/streak), so forged wins and
+scores are rejected.
 
 ## Platforms and build
 
-`app.toml` declares `[app]` (`id = "awg-wire-drop"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/awg-wire-drop"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/awg-wire-drop-web.wasm"`, `purity = "pure"`, and `permissions = []`; `core/App.roc` implements `wants = |_model| "{}"` and 28 inline `expect` checks).
+`app.toml` declares `[app]` (`id = "awg-wire-drop"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/awg-wire-drop"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/awg-wire-drop-web.wasm"`, `purity = "pure"`, and `permissions = []`; `core/App.roc` implements `wants = |_model| "{}"` and 42 inline `expect` checks).
 
 Run these commands in the pinned ID build environment, starting in this app's directory:
 

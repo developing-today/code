@@ -45,10 +45,14 @@ Model : {
     challenge : Challenge,
 }
 
-## Arcade challenge state. Stage 0 means no game; stages 1-6 are the
+## Arcade challenge state. Stage 0 means no game; stages 1-8 are the
 ## escalating rounds. The scenario for a stage/level pair is fixed (see
 ## scenario_for), so this record alone fully determines a game in progress.
-## Level rises when `next` starts a new run after game over.
+## Level rises when `next` starts a new run after game over. `banked`
+## points are locked in (wrong answers and hints cannot touch them) and
+## carry across runs; `best` is the best banked-plus-score total seen.
+## `prev_*` snapshots the state before the last answer so `takeback`
+## (two per run, 25 pts) can undo exactly that answer.
 Challenge : {
     stage : U64,
     score : U64,
@@ -59,10 +63,18 @@ Challenge : {
     hinted : Bool,
     done : Bool,
     level : U64,
+    banked : U64,
+    best : U64,
+    takebacks : U64,
+    prev_score : U64,
+    prev_streak : U64,
+    prev_wins : U64,
+    prev_lives : U64,
+    can_undo : Bool,
 }
 
 no_challenge : Challenge
-no_challenge = { stage: 0, score: 0, streak: 0, wins: 0, lives: 0, answered: Bool.False, hinted: Bool.False, done: Bool.False, level: 0 }
+no_challenge = { stage: 0, score: 0, streak: 0, wins: 0, lives: 0, answered: Bool.False, hinted: Bool.False, done: Bool.False, level: 0, banked: 0, best: 0, takebacks: 0, prev_score: 0, prev_streak: 0, prev_wins: 0, prev_lives: 0, can_undo: Bool.False }
 
 Template : {
     name : Str,
@@ -126,17 +138,32 @@ init = |_seed| {
 }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 300, "Plan a staircase. ${help} Challenge: challenge starts 6 rounds; answer with a bare number or answer <n>; hint costs 30 pts; next advances. ${workspace_help}", { reset: init, example, apply: dispatch_submit })
+update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 300, "Plan a staircase. ${help} Challenge: challenge (play) starts 8 rounds; answer with a bare number or answer <n> (guess <n>); hint (clue) costs 30 pts; bank locks in your score; takeback undoes your last answer for 25 pts (2 per run); next (go) advances and, after game over, banks and starts a harder level; restart abandons a run back to level 1. ${workspace_help}", { reset: init, example, apply: dispatch_submit })
 
 example : Model -> Model
 example = |model| apply(model, ["calc", "2600", "13", "250"])
 
+no_args : Model, List(Str), Str, (Model -> Model) -> Model
+no_args = |model, words, name, run| if List.len(words) == 1 { run(model) } else { { ..model, ok: Bool.False, extra_lines: [], message: "Use ${name} with no arguments." } }
+
 dispatch_submit : Model, List(Str) -> Model
 dispatch_submit = |model, words| match Commands.arg(words, 0) {
-    "challenge" => if List.len(words) == 1 { start_challenge(model, 1) } else { { ..model, ok: Bool.False, extra_lines: [], message: "Use challenge with no arguments." } }
-    "next" => if List.len(words) == 1 { next_round(model) } else { { ..model, ok: Bool.False, extra_lines: [], message: "Use next with no arguments." } }
-    "hint" => if List.len(words) == 1 { use_hint(model) } else { { ..model, ok: Bool.False, extra_lines: [], message: "Use hint with no arguments." } }
+    "challenge" => no_args(model, words, "challenge", |m| start_or_refuse(m))
+    "play" => no_args(model, words, "play", |m| start_or_refuse(m))
+    "game" => no_args(model, words, "game", |m| start_or_refuse(m))
+    "restart" => no_args(model, words, "restart", |m| start_challenge(m, 1))
+    "next" => no_args(model, words, "next", next_round)
+    "go" => no_args(model, words, "go", next_round)
+    "continue" => no_args(model, words, "continue", next_round)
+    "hint" => no_args(model, words, "hint", use_hint)
+    "clue" => no_args(model, words, "clue", use_hint)
+    "bank" => no_args(model, words, "bank", bank_score)
+    "cash" => no_args(model, words, "cash", bank_score)
+    "cashout" => no_args(model, words, "cashout", bank_score)
+    "takeback" => no_args(model, words, "takeback", take_back)
+    "take-back" => no_args(model, words, "take-back", take_back)
     "answer" => answer_round(model, words)
+    "guess" => answer_round(model, words)
     "templates" => handle_templates(model, words)
     "template" => handle_template(model, words)
     "preset" => handle_preset(model, words)
@@ -158,16 +185,23 @@ dispatch_submit = |model, words| match Commands.arg(words, 0) {
 
 parse_calc_words : List(Str) -> Try(Calc, Str)
 parse_calc_words = |words| {
-    if Commands.arg(words, 0) != "calc" or List.len(words) != 4 {
-        Err("Try calc 2600 13 250: total rise in mm, step count, going in mm.")
-    } else if num_ok(Commands.arg(words, 1), 100, 10000) and num_ok(Commands.arg(words, 2), 2, 100) and num_ok(Commands.arg(words, 3), 100, 600) and num(Commands.arg(words, 1)) % num(Commands.arg(words, 2)) == 0 {
-        Ok(Stair({
-            total_rise: num(Commands.arg(words, 1)),
-            steps: num(Commands.arg(words, 2)),
-            going: num(Commands.arg(words, 3)),
-        }))
+    total = num(Commands.arg(words, 1))
+    steps = num(Commands.arg(words, 2))
+    going = num(Commands.arg(words, 3))
+    if Commands.arg(words, 0) != "calc" {
+        Err("Unknown command '${Commands.arg(words, 0)}'. Try calc 2600 13 250, challenge, templates, diagram, or help.")
+    } else if List.len(words) != 4 {
+        Err("calc needs exactly 3 numbers: calc <total rise mm> <steps> <going mm> (e.g. calc 2600 13 250); got ${(List.len(words) - 1).to_str()} argument(s). Previous plan kept.")
+    } else if !num_ok(Commands.arg(words, 1), 100, 10000) {
+        Err("Total rise '${Commands.arg(words, 1)}' is not a whole number from 100 to 10000 mm. Previous plan kept.")
+    } else if !num_ok(Commands.arg(words, 2), 2, 100) {
+        Err("Step count '${Commands.arg(words, 2)}' is not a whole number from 2 to 100. Previous plan kept.")
+    } else if !num_ok(Commands.arg(words, 3), 100, 600) {
+        Err("Going '${Commands.arg(words, 3)}' is not a whole number from 100 to 600 mm. Previous plan kept.")
+    } else if total % steps != 0 {
+        Err("Total rise ${total.to_str()} mm does not divide evenly by ${steps.to_str()} steps, so risers would differ. Previous plan kept.")
     } else {
-        Err("Use a total rise of 100 to 10000 mm that divides evenly by 2 to 100 steps, and a going of 100 to 600 mm.")
+        Ok(Stair({ total_rise: total, steps, going }))
     }
 }
 
@@ -467,17 +501,18 @@ snapshot = |model| {
         legacy_snapshot(model)
     } else {
         saved_message = if Str.contains(model.message, "\n") { "" } else { model.message }
-        "ss2\n${encode_challenge(model)}\nmsg\t${saved_message}\n${legacy_snapshot(model)}"
+        "ss3\n${encode_challenge(model)}\nmsg\t${saved_message}\n${legacy_snapshot(model)}"
     }
 }
 
 ## Legacy snapshots ("" and "calc ...") restore exactly as before, with
-## no challenge. A challenge wraps that same inner snapshot in an "ss2"
+## no challenge. A challenge wraps that same inner snapshot in an "ss3"
 ## envelope carrying the challenge record, the ok flag and the one-line
-## message, so a game survives a round trip exactly.
+## message, so a game survives a round trip exactly. First-pass "ss2"
+## envelopes still restore, with banked/best at 0 and fresh takebacks.
 restore : Str -> Model
 restore = |text| {
-    if Str.starts_with(text, "ss2\n") {
+    if Str.starts_with(text, "ss2\n") or Str.starts_with(text, "ss3\n") {
         parts = Str.split_on(text, "\n")
         inner = Str.join_with(List.drop_first(parts, 3), "\n")
         inner_ok = inner == "" or (Str.starts_with(inner, "calc ") and update(init(0), 1, inner).ok and update(init(0), 1, inner).calc != Empty)
@@ -508,7 +543,7 @@ encode_challenge : Model -> Str
 encode_challenge = |model| {
     c = model.challenge
     flag = |b| if b { "1" } else { "0" }
-    "ch ${c.stage.to_str()} ${c.score.to_str()} ${c.streak.to_str()} ${c.wins.to_str()} ${c.lives.to_str()} ${flag(c.answered)} ${flag(c.hinted)} ${flag(c.done)} ${c.level.to_str()} ${flag(model.ok)}"
+    "ch ${c.stage.to_str()} ${c.score.to_str()} ${c.streak.to_str()} ${c.wins.to_str()} ${c.lives.to_str()} ${flag(c.answered)} ${flag(c.hinted)} ${flag(c.done)} ${c.level.to_str()} ${flag(model.ok)} ${c.banked.to_str()} ${c.best.to_str()} ${c.takebacks.to_str()} ${c.prev_score.to_str()} ${c.prev_streak.to_str()} ${c.prev_wins.to_str()} ${c.prev_lives.to_str()} ${flag(c.can_undo)}"
 }
 
 decode_challenge : Str -> Try({ challenge : Challenge, ok : Bool }, [BadState])
@@ -524,16 +559,31 @@ decode_challenge = |text| {
     done = num(Commands.arg(words, 8))
     level = num(Commands.arg(words, 9))
     ok_flag = num(Commands.arg(words, 10))
-    valid = Commands.arg(words, 0) == "ch" and List.len(words) == 11 and
-        stage >= 1 and stage <= 6 and score != Portions.invalid and
-        streak <= 6 and wins <= 6 and lives <= 3 and
-        answered <= 1 and hinted <= 1 and done <= 1 and
-        level >= 1 and level <= 9 and ok_flag <= 1 and
+    legacy = List.len(words) == 11
+    banked = if legacy { 0 } else { num(Commands.arg(words, 11)) }
+    best = if legacy { 0 } else { num(Commands.arg(words, 12)) }
+    takebacks = if legacy { 2 } else { num(Commands.arg(words, 13)) }
+    prev_score = if legacy { 0 } else { num(Commands.arg(words, 14)) }
+    prev_streak = if legacy { 0 } else { num(Commands.arg(words, 15)) }
+    prev_wins = if legacy { 0 } else { num(Commands.arg(words, 16)) }
+    prev_lives = if legacy { 0 } else { num(Commands.arg(words, 17)) }
+    can_undo = if legacy { 0 } else { num(Commands.arg(words, 18)) }
+    max_stage = if legacy { 6 } else { 8 }
+    valid = Commands.arg(words, 0) == "ch" and (legacy or List.len(words) == 19) and
+        stage >= 1 and stage <= max_stage and score != Portions.invalid and
+        banked != Portions.invalid and best != Portions.invalid and prev_score != Portions.invalid and
+        streak <= max_stage and wins <= max_stage and streak <= wins and lives <= 3 and
+        answered <= 1 and hinted <= 1 and done <= 1 and can_undo <= 1 and
+        level >= 1 and level <= 9 and ok_flag <= 1 and takebacks <= 2 and
+        prev_streak <= max_stage and prev_wins <= max_stage and prev_lives <= 3 and
+        (if answered == 1 { wins <= stage } else { wins < stage }) and
         (done == 0 or answered == 1) and (lives > 0 or done == 1) and
-        (stage < 6 or answered == 0 or done == 1)
+        (done == 0 or lives == 0 or stage == max_stage) and
+        (stage < max_stage or answered == 0 or done == 1) and
+        (can_undo == 0 or (answered == 1 and prev_lives >= 1))
     if valid {
         Ok({
-            challenge: { stage, score, streak, wins, lives, answered: answered == 1, hinted: hinted == 1, done: done == 1, level },
+            challenge: { stage, score, streak, wins, lives, answered: answered == 1, hinted: hinted == 1, done: done == 1, level, banked, best, takebacks, prev_score, prev_streak, prev_wins, prev_lives, can_undo: can_undo == 1 },
             ok: ok_flag == 1,
         })
     } else {
@@ -541,14 +591,20 @@ decode_challenge = |text| {
     }
 }
 
-## Challenge mode: six deterministic rounds drawn from the calculator's
-## own math, escalating from riser height to stringer length. Answer
-## with a bare number or answer <n> (exact integer, mm where stated).
-## Correct answers earn points plus a streak bonus; wrong answers cost
-## 50 pts and a life (three lives); a hint costs 30 pts once per round.
-## Finishing with at least four wins is a WIN, anything else a LOSE.
-## `next` after game over starts a harder run at the next level, whose
-## dimensions (and point values) grow; `challenge` retries at level 1.
+## Challenge mode: eight deterministic rounds drawn from the calculator's
+## own math, escalating from riser height through the 2R+G comfort rule
+## and total run to an exact stringer length, then reversing comfort and
+## run. Answer with a bare number or answer <n> (exact integer, mm where
+## stated). Correct answers earn points plus a streak bonus; wrong answers
+## cost 50 pts and a life (three lives); a hint costs 30 pts once per
+## round and needs 30 unbanked points. `bank` locks the current score in
+## so penalties cannot touch it; `takeback` undoes the last answer for
+## 25 pts, twice per run. Finishing with at least five wins is a WIN,
+## anything else is GAME OVER. `next` after game over banks any unbanked
+## score and starts a harder run at the next level (level 9 is the cap,
+## a fresh master run); `challenge` retries at level 1 once a run is
+## over, and refuses mid-run so a stray press cannot wipe a score -
+## `restart` is the explicit abandon.
 
 Scenario : { prompt : Str, answer : U64, hint_text : Str }
 
@@ -577,10 +633,20 @@ scenario_for = |stage, level| {
             steps = 13 + d
             { prompt: "Round 5: ${steps.to_str()} steps with a 250 mm going and the landing on top. What is the total run in mm?", answer: 250 * (steps - 1), hint_text: "Total run = going * (steps - 1)." }
         }
-        _ => {
+        6 => {
             total = 1800 + 600 * d
             run = 2400 + 800 * d
             { prompt: "Round 6: a stringer spans a ${total.to_str()} mm total rise and a ${run.to_str()} mm total run. What is its exact length in mm?", answer: 3000 + 1000 * d, hint_text: "Stringer = sqrt(total rise^2 + total run^2); this one is an exact 3-4-5 triangle." }
+        }
+        7 => {
+            rise = 180 + 5 * d
+            { prompt: "Round 7: risers are ${rise.to_str()} mm and the going is 250 mm. What is the comfort value 2R+G in mm?", answer: 2 * rise + 250, hint_text: "Comfort = 2 * riser height + going." }
+        }
+        _ => {
+            steps = 13 + d
+            going = 240 + 10 * d
+            run = going * (steps - 1)
+            { prompt: "Round 8: a stair of ${steps.to_str()} steps (landing on top) has a total run of ${run.to_str()} mm. What is the going in mm?", answer: going, hint_text: "Going = total run / (steps - 1)." }
         }
     }
 }
@@ -590,21 +656,25 @@ points_for = |stage, level| 100 + (stage - 1) * 50 + (if level >= 1 { level - 1 
 
 grade_for : U64 -> Str
 grade_for = |wins| match wins {
-    6 => "S"
-    5 => "A"
-    4 => "B"
-    3 => "C"
-    2 => "D"
+    8 => "S"
+    7 => "A"
+    6 => "B"
+    5 => "C"
+    4 => "D"
     _ => "F"
 }
 
 verdict_for : Challenge -> Str
-verdict_for = |c| if c.wins >= 4 { "WIN" } else { "LOSE" }
+verdict_for = |c| if c.wins >= 5 { "WIN" } else { "GAME OVER" }
+
+best_of : U64, U64 -> U64
+best_of = |a, b| if a >= b { a } else { b }
 
 challenge_message : Challenge -> Str
 challenge_message = |c| {
     if c.done {
-        "${verdict_for(c)}! Challenge over at level ${c.level.to_str()}: score ${c.score.to_str()}, wins ${c.wins.to_str()}/6, grade ${grade_for(c.wins)}. Type next for a harder run or challenge to retry."
+        lose = if c.wins >= 5 { "" } else { " (LOSE)" }
+        "${verdict_for(c)}${lose}! Challenge over at level ${c.level.to_str()}: score ${c.score.to_str()} (banked ${c.banked.to_str()}, best ${c.best.to_str()}), wins ${c.wins.to_str()}/8, grade ${grade_for(c.wins)}. Type bank to lock in your score, next for a harder run, or challenge to retry."
     } else {
         "${scenario_for(c.stage, c.level).prompt} Worth ${points_for(c.stage, c.level).to_str()} pts."
     }
@@ -613,16 +683,16 @@ challenge_message = |c| {
 challenge_lines : Model -> List(Str)
 challenge_lines = |model| {
     c = model.challenge
-    buttons = "[Challenge] [Hint] [Next] [Help] [Reset]"
+    buttons = "[Challenge] [Hint] [Next] [Bank] [Takeback] [Help] [Reset]"
     if c.stage == 0 {
-        ["Goal: challenge = 6 rounds of stair math, exact answers win points!", buttons]
+        ["Goal: challenge = 8 rounds of stair math, exact answers win points - 5 wins is a WIN!", buttons]
     } else if c.done {
         [
-            "Goal: ${verdict_for(c)}! level ${c.level.to_str()} score ${c.score.to_str()} wins ${c.wins.to_str()}/6 grade ${grade_for(c.wins)} - next starts a harder run!",
+            "Goal: ${verdict_for(c)}! level ${c.level.to_str()} score ${c.score.to_str()} banked ${c.banked.to_str()} best ${c.best.to_str()} wins ${c.wins.to_str()}/8 grade ${grade_for(c.wins)} - bank, then next starts a harder run!",
             buttons,
         ]
     } else {
-        goal = "Goal: level ${c.level.to_str()} round ${c.stage.to_str()}/6 score ${c.score.to_str()} streak ${c.streak.to_str()} lives ${c.lives.to_str()} - answer with a number!"
+        goal = "Goal: level ${c.level.to_str()} round ${c.stage.to_str()}/8 score ${c.score.to_str()} banked ${c.banked.to_str()} streak ${c.streak.to_str()} lives ${c.lives.to_str()} takebacks ${c.takebacks.to_str()} - answer with a number!"
         danger = if c.lives == 1 { ["DANGER: one life left!"] } else { [] }
         List.concat(List.concat([goal], danger), [scenario_for(c.stage, c.level).prompt, buttons])
     }
@@ -630,13 +700,24 @@ challenge_lines = |model| {
 
 start_challenge : Model, U64 -> Model
 start_challenge = |model, level| {
-    fresh = { stage: 1, score: 0, streak: 0, wins: 0, lives: 3, answered: Bool.False, hinted: Bool.False, done: Bool.False, level }
-    warning = if model.challenge.stage > 0 and !model.challenge.done {
-        "Warning: restarting loses your score of ${model.challenge.score.to_str()}. "
+    old = model.challenge
+    fresh = { stage: 1, score: 0, streak: 0, wins: 0, lives: 3, answered: Bool.False, hinted: Bool.False, done: Bool.False, level, banked: old.banked, best: old.best, takebacks: 2, prev_score: 0, prev_streak: 0, prev_wins: 0, prev_lives: 0, can_undo: Bool.False }
+    warning = if old.stage > 0 and !old.done {
+        "Restarted: the old run's unbanked score of ${old.score.to_str()} is gone (banked ${old.banked.to_str()} kept). "
     } else {
         ""
     }
     { ..model, ok: Bool.True, extra_lines: [], challenge: fresh, message: "${warning}${challenge_message(fresh)}" }
+}
+
+start_or_refuse : Model -> Model
+start_or_refuse = |model| {
+    c = model.challenge
+    if c.stage > 0 and !c.done {
+        { ..model, ok: Bool.False, extra_lines: [], message: "A run is already in play (round ${c.stage.to_str()}/8, score ${c.score.to_str()}, banked ${c.banked.to_str()}). Answer it, or type restart to abandon it for level 1." }
+    } else {
+        start_challenge(model, 1)
+    }
 }
 
 next_round : Model -> Model
@@ -645,13 +726,49 @@ next_round = |model| {
     if c.stage == 0 {
         start_challenge(model, 1)
     } else if c.done {
-        harder = if c.level >= 9 { 9 } else { c.level + 1 }
-        start_challenge(model, harder)
+        banked = c.banked + c.score
+        settled = { ..model, challenge: { ..c, score: 0, banked, best: best_of(c.best, banked) } }
+        capped = c.level >= 9
+        harder = if capped { 9 } else { c.level + 1 }
+        started = start_challenge(settled, harder)
+        note = if c.score > 0 { "Banked ${c.score.to_str()} pts (banked total ${banked.to_str()}). " } else { "" }
+        cap_note = if capped { "Level 9 is the cap - a fresh master run. " } else { "" }
+        { ..started, message: "${note}${cap_note}${started.message}" }
     } else if !c.answered {
         { ..model, ok: Bool.False, extra_lines: [], message: "DANGER: answer round ${c.stage.to_str()} first (a bare number or answer <n>) - skipping is not allowed!" }
     } else {
-        advanced = { ..c, stage: c.stage + 1, answered: Bool.False, hinted: Bool.False }
+        advanced = { ..c, stage: c.stage + 1, answered: Bool.False, hinted: Bool.False, can_undo: Bool.False }
         { ..model, ok: Bool.True, extra_lines: [], challenge: advanced, message: "Steps get steeper, stakes rise. ${challenge_message(advanced)}" }
+    }
+}
+
+bank_score : Model -> Model
+bank_score = |model| {
+    c = model.challenge
+    if c.stage == 0 {
+        { ..model, ok: Bool.False, extra_lines: [], message: "Nothing to bank: no run in play. Type challenge to start." }
+    } else if c.score == 0 {
+        { ..model, ok: Bool.False, extra_lines: [], message: "Nothing to bank: unbanked score is 0 (banked ${c.banked.to_str()} is already locked in)." }
+    } else {
+        banked = c.banked + c.score
+        locked = { ..c, score: 0, banked, best: best_of(c.best, banked), can_undo: Bool.False }
+        { ..model, ok: Bool.True, extra_lines: [], challenge: locked, message: "Banked ${c.score.to_str()} pts - banked total ${banked.to_str()} is locked in, safe from penalties. Best ${locked.best.to_str()}." }
+    }
+}
+
+take_back : Model -> Model
+take_back = |model| {
+    c = model.challenge
+    if c.stage == 0 {
+        { ..model, ok: Bool.False, extra_lines: [], message: "Nothing to take back: no run in play. Type challenge to start." }
+    } else if !c.can_undo {
+        { ..model, ok: Bool.False, extra_lines: [], message: "Nothing to take back: only your last answer, before next or bank, can be undone." }
+    } else if c.takebacks == 0 {
+        { ..model, ok: Bool.False, extra_lines: [], message: "No takebacks left this run (2 per run). Answer stands." }
+    } else {
+        cost = if c.prev_score >= 25 { 25 } else { c.prev_score }
+        restored = { ..c, score: c.prev_score - cost, streak: c.prev_streak, wins: c.prev_wins, lives: c.prev_lives, answered: Bool.False, done: Bool.False, takebacks: c.takebacks - 1, can_undo: Bool.False }
+        { ..model, ok: Bool.True, extra_lines: [], challenge: restored, message: "Takeback (-${cost.to_str()} pts, ${restored.takebacks.to_str()} left): round ${c.stage.to_str()} is open again. Score ${restored.score.to_str()}, lives ${restored.lives.to_str()}. ${challenge_message(restored)}" }
     }
 }
 
@@ -664,19 +781,23 @@ use_hint = |model| {
     if c.stage == 0 or c.done {
         { ..model, ok: Bool.False, extra_lines: [], message: "No round in play. Type challenge to start." }
     } else if c.answered {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Round ${c.stage.to_str()} is already answered. Type next." }
+        { ..model, ok: Bool.False, extra_lines: [], message: "Round ${c.stage.to_str()} is already answered. Type next, bank, or takeback." }
     } else if c.hinted {
         { ..model, ok: Bool.True, extra_lines: [], message: "Hint (already paid): ${clue}" }
+    } else if c.score < 30 {
+        { ..model, ok: Bool.False, extra_lines: [], message: "A hint costs 30 unbanked pts and your unbanked score is ${c.score.to_str()} (banked ${c.banked.to_str()} is locked). Answer unaided to earn points first." }
     } else {
-        charged = { ..c, hinted: Bool.True, score: if c.score >= 30 { c.score - 30 } else { 0 } }
+        charged = { ..c, hinted: Bool.True, score: c.score - 30 }
         { ..model, ok: Bool.True, extra_lines: [], challenge: charged, message: "Hint (-30 pts): ${clue} Score ${charged.score.to_str()}." }
     }
 }
 
 answer_round : Model, List(Str) -> Model
 answer_round = |model, words| {
-    if List.len(words) != 2 or num(Commands.arg(words, 1)) == Portions.invalid {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Answer with a bare number or answer <n>, an exact integer." }
+    if List.len(words) != 2 {
+        { ..model, ok: Bool.False, extra_lines: [], message: "Answer with a bare number or answer <n> - exactly one exact integer." }
+    } else if num(Commands.arg(words, 1)) == Portions.invalid {
+        { ..model, ok: Bool.False, extra_lines: [], message: "Answer '${Commands.arg(words, 1)}' is not an exact whole number. Try answer <n> with digits only; the round is still open." }
     } else {
         answer_value(model, num(Commands.arg(words, 1)))
     }
@@ -687,32 +808,32 @@ answer_value = |model, guess| {
     c = model.challenge
     sc = scenario_for(c.stage, c.level)
     if c.stage == 0 or c.done {
-        { ..model, ok: Bool.False, extra_lines: [], message: "No round in play. Type challenge to start." }
+        { ..model, ok: Bool.False, extra_lines: [], message: "No round in play. Type challenge to start, or next for a harder run." }
     } else if c.answered {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Round ${c.stage.to_str()} is already answered. Type next." }
+        { ..model, ok: Bool.False, extra_lines: [], message: "Round ${c.stage.to_str()} is already answered. Type next, bank, or takeback." }
     } else if guess == sc.answer {
         bonus = c.streak * 25
         gained = points_for(c.stage, c.level) + bonus
-        won = { ..c, score: c.score + gained, streak: c.streak + 1, wins: c.wins + 1, answered: Bool.True, done: c.stage == 6 }
-        tail = if won.done {
-            "${verdict_for(won)}! Challenge complete: grade ${grade_for(won.wins)}! Type next for a harder run or challenge to retry."
+        won = { ..c, score: c.score + gained, streak: c.streak + 1, wins: c.wins + 1, answered: Bool.True, done: c.stage == 8, prev_score: c.score, prev_streak: c.streak, prev_wins: c.wins, prev_lives: c.lives, can_undo: Bool.True }
+        settled = { ..won, best: best_of(won.best, won.banked + won.score) }
+        tail = if settled.done {
+            "${challenge_message(settled)}"
         } else {
-            "Type next for round ${(c.stage + 1).to_str()}."
+            "Type next for round ${(c.stage + 1).to_str()}, bank to lock it in, or takeback to undo."
         }
-        { ..model, ok: Bool.True, extra_lines: [], challenge: won, message: "Correct! The answer is ${sc.answer.to_str()}. +${gained.to_str()} pts (streak bonus ${bonus.to_str()}). Score ${won.score.to_str()}. ${tail}" }
+        { ..model, ok: Bool.True, extra_lines: [], challenge: settled, message: "Correct! The answer is ${sc.answer.to_str()}. +${gained.to_str()} pts (streak bonus ${bonus.to_str()}). Score ${settled.score.to_str()}. ${tail}" }
     } else {
         lives = if c.lives >= 1 { c.lives - 1 } else { 0 }
-        lost = { ..c, score: if c.score >= 50 { c.score - 50 } else { 0 }, streak: 0, lives, answered: Bool.True, done: lives == 0 or c.stage == 6 }
-        tail = if lives == 0 {
-            "${verdict_for(lost)}! Game over: grade ${grade_for(lost.wins)}. Type next for a harder run or challenge to retry."
-        } else if lost.done {
-            "${verdict_for(lost)}! Challenge complete: grade ${grade_for(lost.wins)}. Type next for a harder run or challenge to retry."
+        penalty = if c.score >= 50 { 50 } else { c.score }
+        lost = { ..c, score: c.score - penalty, streak: 0, lives, answered: Bool.True, done: lives == 0 or c.stage == 8, prev_score: c.score, prev_streak: c.streak, prev_wins: c.wins, prev_lives: c.lives, can_undo: Bool.True }
+        tail = if lost.done {
+            "${challenge_message(lost)}"
         } else if lives == 1 {
-            "DANGER: one life left! Type next for round ${(c.stage + 1).to_str()}."
+            "DANGER: one life left! Type next for round ${(c.stage + 1).to_str()}, or takeback to undo."
         } else {
-            "Lives left ${lives.to_str()}. Type next for round ${(c.stage + 1).to_str()}."
+            "Lives left ${lives.to_str()}. Type next for round ${(c.stage + 1).to_str()}, or takeback to undo."
         }
-        { ..model, ok: Bool.False, extra_lines: [], challenge: lost, message: "Wrong! The answer is ${sc.answer.to_str()}. -50 pts. Score ${lost.score.to_str()}. ${tail}" }
+        { ..model, ok: Bool.False, extra_lines: [], challenge: lost, message: "Wrong! The answer is ${sc.answer.to_str()}. -${penalty.to_str()} pts. Score ${lost.score.to_str()}. ${tail}" }
     }
 }
 
@@ -834,15 +955,18 @@ expect {
 ## Challenge oracles. Level 1 answers by hand: 2600/13 = 200 mm risers;
 ## 2700/180 = 15 steps; 14 steps means 13 treads; 610 - 2*170 = 270 mm
 ## going; 250 * (13 - 1) = 3000 mm run; sqrt(1800^2 + 2400^2) = 3000 mm
-## stringer. A perfect run scores 100+150+200+250+300+350 points plus
-## streak bonuses 0+25+50+75+100+125, for 1725.
+## stringer; comfort 2*180 + 250 = 610 mm; going 2880 / (13 - 1) = 240 mm.
+## A perfect run scores 100+150+200+250+300+350+400+450 points plus streak
+## bonuses 0+25+50+75+100+125+150+175, for 2900.
 expect {
     m = update(init(0), 1, "challenge")
     m.ok and m.challenge.stage == 1 and m.challenge.level == 1 and m.challenge.lives == 3
+        and m.challenge.takebacks == 2
         and Str.contains(m.message, "Round 1")
-        and Str.contains(view(m), "Goal: level 1 round 1/6 score 0 streak 0 lives 3")
-        and Str.contains(view(m), "[Challenge] [Hint] [Next] [Help] [Reset]")
-        and Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Help] [Reset]")
+        and Str.contains(view(m), "Goal: level 1 round 1/8 score 0 banked 0 streak 0 lives 3 takebacks 2")
+        and Str.contains(view(m), "[Challenge] [Hint] [Next] [Bank] [Takeback] [Help] [Reset]")
+        and Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Bank] [Takeback] [Help] [Reset]")
+        and update(init(0), 1, "play").challenge.stage == 1
 }
 expect {
     r1 = update(update(init(0), 1, "challenge"), 1, "200")
@@ -851,29 +975,39 @@ expect {
     r4 = update(update(r3, 1, "next"), 1, "answer 270")
     r5 = update(update(r4, 1, "next"), 1, "3000")
     r6 = update(update(r5, 1, "next"), 1, "answer 3000")
+    r7 = update(update(r6, 1, "go"), 1, "guess 610")
+    r8 = update(update(r7, 1, "next"), 1, "240")
+    banked = update(r8, 1, "bank")
+    harder = update(banked, 1, "next")
+    answered = update(harder, 1, "220")
     r1.ok and r1.challenge.score == 100 and r1.challenge.streak == 1
-        and r6.challenge.done and r6.challenge.wins == 6 and r6.challenge.lives == 3
-        and r6.challenge.score == 1725 and Str.contains(r6.message, "WIN!")
-        and Str.contains(r6.message, "grade S")
-        and Str.contains(view(r6), "Goal: WIN! level 1 score 1725 wins 6/6 grade S")
+        and r8.challenge.done and r8.challenge.wins == 8 and r8.challenge.lives == 3
+        and r8.challenge.score == 2900 and Str.contains(r8.message, "WIN!")
+        and Str.contains(r8.message, "grade S")
+        and Str.contains(view(r8), "Goal: WIN! level 1 score 2900 banked 0 best 2900 wins 8/8 grade S")
+        and banked.ok and banked.challenge.score == 0 and banked.challenge.banked == 2900
+        and harder.challenge.level == 2 and harder.challenge.banked == 2900 and harder.challenge.best == 2900
+        and answered.ok and answered.challenge.score == 125
 }
 expect {
     r1 = update(update(init(0), 1, "challenge"), 1, "answer 1")
     r2 = update(update(r1, 1, "next"), 1, "1")
     r3 = update(update(r2, 1, "next"), 1, "answer 1")
     !r1.ok and r1.challenge.lives == 2 and r1.challenge.score == 0
+        and Str.contains(r1.message, "-0 pts")
         and r2.challenge.lives == 1 and Str.contains(r2.message, "DANGER: one life left!")
         and Str.contains(view(r2), "DANGER: one life left!")
         and r3.challenge.done and r3.challenge.lives == 0 and r3.challenge.wins == 0
-        and Str.contains(r3.message, "LOSE!") and Str.contains(r3.message, "Game over")
-        and Str.contains(r3.message, "grade F")
+        and Str.contains(r3.message, "GAME OVER (LOSE)!") and Str.contains(r3.message, "grade F")
 }
 expect {
+    broke = update(update(init(0), 1, "challenge"), 1, "hint")
     m1 = update(update(init(0), 1, "challenge"), 1, "200")
     m2 = update(m1, 1, "next")
-    h1 = update(m2, 1, "hint")
+    h1 = update(m2, 1, "clue")
     h2 = update(h1, 1, "hint")
-    h1.ok and h1.challenge.score == 70 and h1.challenge.hinted
+    !broke.ok and !broke.challenge.hinted and Str.contains(broke.message, "costs 30 unbanked pts")
+        and h1.ok and h1.challenge.score == 70 and h1.challenge.hinted
         and Str.contains(h1.message, "Hint (-30 pts)")
         and Str.contains(h1.message, "Step count = total rise / riser height.")
         and Str.contains(h1.message, "between 5 and 25")
@@ -898,11 +1032,17 @@ expect {
 }
 expect {
     m1 = update(update(init(0), 1, "challenge"), 1, "200")
-    m2 = update(m1, 1, "next")
+    m2 = update(update(m1, 1, "bank"), 1, "next")
     m3 = update(example(init(0)), 1, "challenge")
     m4 = update(m3, 1, "answer 200")
-    restore(snapshot(m2)) == m2 and Str.starts_with(snapshot(m2), "ss2\n")
+    legacy = restore("ss2\nch 2 100 1 1 3 0 0 0 1 1\nmsg\tRound 2\n")
+    impossible = restore("ss3\nch 1 0 0 5 3 0 0 0 1 1 0 0 2 0 0 0 0 0\nmsg\tx\n")
+    restore(snapshot(m2)) == m2 and Str.starts_with(snapshot(m2), "ss3\n")
+        and m2.challenge.banked == 100
         and restore(snapshot(m4)) == m4 and lines(restore(snapshot(m4))) == lines(m4)
+        and legacy.challenge.stage == 2 and legacy.challenge.score == 100
+        and legacy.challenge.banked == 0 and legacy.challenge.takebacks == 2
+        and impossible == init(0)
 }
 expect snapshot(init(0)) == "" and snapshot(example(init(0))) == "calc 2600 13 250"
     and restore("").challenge == no_challenge
@@ -928,4 +1068,85 @@ expect {
     r1 = update(u1, 1, "redo")
     u1.ok and legacy_snapshot(u1) == "" and u1.challenge.stage == 1
         and r1.ok and legacy_snapshot(r1) == "calc 1800 9 250" and r1.challenge.stage == 1
+}
+## Bank locks points against later penalties and ends takeback eligibility;
+## takeback restores the pre-answer state for 25 pts.
+expect {
+    r1 = update(update(init(0), 1, "challenge"), 1, "200")
+    banked = update(r1, 1, "cash")
+    refused = update(banked, 1, "takeback")
+    r2 = update(update(banked, 1, "next"), 1, "1")
+    undone = update(r2, 1, "takeback")
+    fixed = update(undone, 1, "15")
+    banked.ok and banked.challenge.banked == 100 and banked.challenge.score == 0
+        and !refused.ok and Str.contains(refused.message, "Nothing to take back")
+        and r2.challenge.lives == 2 and r2.challenge.banked == 100
+        and undone.ok and undone.challenge.lives == 3 and undone.challenge.takebacks == 1
+        and !undone.challenge.answered
+        and fixed.ok and fixed.challenge.score == 175 and fixed.challenge.banked == 100
+        and !update(init(0), 1, "bank").ok
+}
+expect {
+    r1 = update(update(init(0), 1, "challenge"), 1, "200")
+    r2 = update(update(r1, 1, "next"), 1, "1")
+    undone = update(r2, 1, "take-back")
+    fixed = update(undone, 1, "15")
+    dead1 = update(update(init(0), 1, "challenge"), 1, "1")
+    dead2 = update(update(dead1, 1, "next"), 1, "1")
+    dead3 = update(update(dead2, 1, "next"), 1, "1")
+    revived = update(dead3, 1, "takeback")
+    saved = update(revived, 1, "13")
+    r2.challenge.score == 50 and r2.challenge.lives == 2
+        and undone.ok and undone.challenge.score == 75 and undone.challenge.lives == 3
+        and undone.challenge.streak == 1 and Str.contains(undone.message, "Takeback (-25 pts, 1 left)")
+        and fixed.ok and fixed.challenge.score == 250
+        and dead3.challenge.done and revived.ok and !revived.challenge.done
+        and revived.challenge.lives == 1 and Str.contains(view(revived), "DANGER: one life left!")
+        and saved.ok and saved.challenge.wins == 1
+}
+## Invalid input names the problem and keeps state; a stray challenge
+## press cannot wipe a run, restart is the explicit abandon.
+expect {
+    planned = update(init(0), 1, "calc 2600 13 250")
+    bad_rise = update(planned, 1, "calc abc 13 250")
+    bad_steps = update(planned, 1, "calc 2600 1 250")
+    bad_going = update(planned, 1, "calc 2600 13 601")
+    uneven = update(planned, 1, "calc 2601 13 250")
+    short = update(planned, 1, "calc 2600 13")
+    unknown = update(planned, 1, "frobnicate")
+    game = update(update(init(0), 1, "challenge"), 1, "200")
+    stray = update(game, 1, "challenge")
+    restarted = update(game, 1, "restart")
+    bad_answer = update(update(init(0), 1, "challenge"), 1, "answer abc")
+    !bad_rise.ok and Str.contains(bad_rise.message, "Total rise 'abc'")
+        and Str.contains(bad_steps.message, "Step count '1'")
+        and Str.contains(bad_going.message, "Going '601'")
+        and Str.contains(uneven.message, "does not divide evenly by 13 steps")
+        and Str.contains(short.message, "calc needs exactly 3 numbers")
+        and Str.contains(unknown.message, "Unknown command 'frobnicate'")
+        and snapshot(bad_rise) == snapshot(planned)
+        and !stray.ok and stray.challenge.score == 100
+        and Str.contains(stray.message, "already in play")
+        and restarted.ok and restarted.challenge.stage == 1 and restarted.challenge.score == 0
+        and !bad_answer.ok and !bad_answer.challenge.answered
+        and Str.contains(bad_answer.message, "not an exact whole number")
+}
+## Six wins with two wrong answers still wins (grade B); level 9 next is
+## an honest capped master run that auto-banks first.
+expect {
+    r1 = update(update(init(0), 1, "challenge"), 1, "200")
+    r2 = update(update(r1, 1, "next"), 1, "15")
+    r3 = update(update(r2, 1, "next"), 1, "1")
+    r4 = update(update(r3, 1, "next"), 1, "270")
+    r5 = update(update(r4, 1, "next"), 1, "3000")
+    r6 = update(update(r5, 1, "next"), 1, "1")
+    r7 = update(update(r6, 1, "next"), 1, "610")
+    r8 = update(update(r7, 1, "next"), 1, "240")
+    capped = update(restore("ss3\nch 8 500 0 5 1 1 0 1 9 1 100 600 0 400 0 5 1 0\nmsg\tx\n"), 1, "next")
+    r8.challenge.done and r8.challenge.wins == 6 and r8.challenge.lives == 1
+        and Str.contains(r8.message, "WIN!") and Str.contains(r8.message, "grade B")
+        and capped.challenge.level == 9 and capped.challenge.stage == 1
+        and capped.challenge.banked == 600 and capped.challenge.score == 0
+        and Str.contains(capped.message, "Banked 500 pts")
+        and Str.contains(capped.message, "Level 9 is the cap")
 }

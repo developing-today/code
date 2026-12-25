@@ -84,4 +84,41 @@ for (const bad of ["refi 0.99 7 6 6000", "refi 300000 25.001 6 6000", "refi 3000
   assert.equal(result.ok, false, bad);
   assert.equal(result.lines[2], "Saves $197.26 a month", bad);
 }
-console.log("Verified", tested, "comparisons and restores");
+// Challenge mode: state-aware verbatim buttons, button-only win/lose,
+// invalid input consumes nothing, hint cap, calculator oracle paused.
+function play(command) { app.update(1, command); return app.records(); }
+app.restore("");
+let r = play("challenge");
+assert.equal(r.ok, true);
+assert.ok(r.lines.some(l => l.startsWith("GOAL: save at least")), r.lines.join("\n"));
+assert.ok(r.lines.includes("Buttons: [pick 1] [pick 2] [pick 3] [keep] [hint] [undo] [reset] [challenge] [quit] [help]"), r.lines.join("\n"));
+r = play("bogus");
+assert.equal(r.ok, false);
+assert.ok(r.message.includes("Not applied - no move, points, hint or undo used"), r.message);
+assert.ok(r.lines.some(l => l.includes("Score 100")), r.lines.join("\n"));
+r = play("example");
+assert.equal(r.ok, false, "calculator oracle paused mid-level");
+r = play("hint");
+assert.equal(r.ok, true);
+assert.ok(!r.lines.some(l => l.includes("[hint]")), "hint button withdrawn at cap");
+r = play("hint");
+assert.equal(r.ok, false);
+assert.ok(r.message.includes("Hint cap reached"), r.message);
+r = play("[PICK 1]");
+assert.equal(r.ok, true);
+assert.ok(r.lines.some(l => l.includes("WINNER! Level 1 cleared.")), r.lines.join("\n"));
+assert.ok(r.lines.includes("Buttons: [next] [challenge] [undo] [reset] [example] [quit] [help]"), r.lines.join("\n"));
+assert.equal(app.snapshot(), "v2;challenge;hint;pick 1");
+r = play("next");
+assert.ok(r.lines.some(l => l.includes("Level 2/10")), r.lines.join("\n"));
+// Button-only loss on a fresh run, then legacy + forged snapshots.
+app.restore("");
+play("challenge"); play("pick 2"); play("pick 3");
+r = play("keep");
+assert.ok(r.lines.some(l => l.includes("GAME OVER on level 1.")), r.lines.join("\n"));
+assert.ok(r.lines.some(l => l.includes("Grade F")), r.lines.join("\n"));
+app.restore("refi 300000 7 6 6000");
+assert.equal(app.records().lines[2], "Saves $197.26 a month");
+app.restore("v2;CHALLENGE;PICK 1");
+assert.equal(app.records().ok, false, "forged non-canonical snapshot rejected");
+console.log("Verified", tested, "comparisons and restores, plus challenge mode");

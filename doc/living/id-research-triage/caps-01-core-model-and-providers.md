@@ -66,17 +66,17 @@
 - **Acceptance sketch**:
   1. Define the wire/local negotiation handshake between consumers and provider pools.
   2. Implement deterministic failover selection with refusal codes when no eligible provider satisfies the capability constraints.
-| Entry ID | Tier | Disposition | Target Packet / Landed Code / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0001` | 1 | **Superseded (partially landed)** | Static used-capability derivation landed in `pkgs/id/crates/id-caps/src/used_caps.rs` (`#10923`, 2,419 lines) and diffing in `cap_diff.rs` (`#5999`). Remaining certification-exception policy is folded into Packet C1-B. |
-| `IDEA-0002` | 1 | **Clustered -> Packet C1-A** | Core v1 app model & minimum capability baseline (`id-caps/src/cap_baseline.rs`, `app_level.rs`). |
-| `IDEA-0004` | 1 | **Superseded (largely landed)** | Provider declaration lifecycle landed in `pkgs/id/crates/id-caps/src/declaration.rs` (`#5898`, 1,586 lines). Open questions (`IDEA-0062`) and registry crosswalk (`IDEA-0065`, `IDEA-0069`) are packetised below. |
-| `IDEA-0022` | 2 | **Clustered -> Packet C1-A** | First provider family (`kv`, `blob`, `http.fetch`, `notify`) completion relative to `#1062`. |
-| `IDEA-0059` | 3 | **Clustered -> Packet C1-B** | Capability-certification exception policy (recorded policy, never bypass). |
-| `IDEA-0061` | 3 | **Clustered -> Packet C1-C** | Capability-class assignment pass for newly registered names (`CLASS_UNKNOWN` in `id-caps/src/cap_class.rs`). |
-| `IDEA-0062` | 3 | **Clustered -> Packet C1-B** | Provider declaration open questions: key rotation & federation-scope admission (routed to `#5686`). |
-| `IDEA-0065` | 3 | **Clustered -> Packet C1-C** | Catalogue regeneration discipline (`CLIENT_CATALOG_ENTRIES` + host macro, rejecting duplicates/unclassified kinds). |
-| `IDEA-0069` | 3 | **Clustered -> Packet C1-C** | Generated provider-registry crosswalk from `PROVIDER_REGISTRY.entries()`. |
-| `IDEA-0072` | 3 | **Flagged: process discipline (not an issue)** | Standing doc-hygiene rule ("keep reference and research in sync on publish"); better enforced via CI/PR checklist than a standalone feature issue. |
-| `IDEA-0079` | 3 | **Clustered -> Packet C1-D** | Provider discovery, negotiation, per-capability routing, and failover (`#5899`). |
-| `IDEA-0080` | 3 | **Clustered -> Packet C1-A** | Pure-package import policy across capability tiers with compile fixtures. |
+     | Entry ID | Tier | Disposition | Target Packet / Landed Code / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0001` | 1 | **Superseded (partially landed)** | Static used-capability derivation landed in `pkgs/id/crates/id-caps/src/used_caps.rs` (`#10923`, 2,419 lines) and diffing in `cap_diff.rs` (`#5999`). Remaining certification-exception policy is folded into Packet C1-B. |
+     | `IDEA-0002` | 1 | **Clustered -> Packet C1-A** | Core v1 app model & minimum capability baseline (`id-caps/src/cap_baseline.rs`, `app_level.rs`). |
+     | `IDEA-0004` | 1 | **Superseded (largely landed)** | Provider declaration lifecycle landed in `pkgs/id/crates/id-caps/src/declaration.rs` (`#5898`, 1,586 lines). Open questions (`IDEA-0062`) and registry crosswalk (`IDEA-0065`, `IDEA-0069`) are packetised below. |
+     | `IDEA-0022` | 2 | **Clustered -> Packet C1-A** | First provider family (`kv`, `blob`, `http.fetch`, `notify`) completion relative to `#1062`. |
+     | `IDEA-0059` | 3 | **Clustered -> Packet C1-B** | Capability-certification exception policy (recorded policy, never bypass). |
+     | `IDEA-0061` | 3 | **Clustered -> Packet C1-C** | Capability-class assignment pass for newly registered names (`CLASS_UNKNOWN` in `id-caps/src/cap_class.rs`). |
+     | `IDEA-0062` | 3 | **Clustered -> Packet C1-B** | Provider declaration open questions: key rotation & federation-scope admission (routed to `#5686`). |
+     | `IDEA-0065` | 3 | **Clustered -> Packet C1-C** | Catalogue regeneration discipline (`CLIENT_CATALOG_ENTRIES` + host macro, rejecting duplicates/unclassified kinds). |
+     | `IDEA-0069` | 3 | **Clustered -> Packet C1-C** | Generated provider-registry crosswalk from `PROVIDER_REGISTRY.entries()`. |
+     | `IDEA-0072` | 3 | **Flagged: process discipline (not an issue)** | Standing doc-hygiene rule ("keep reference and research in sync on publish"); better enforced via CI/PR checklist than a standalone feature issue. |
+     | `IDEA-0079` | 3 | **Clustered -> Packet C1-D** | Provider discovery, negotiation, per-capability routing, and failover (`#5899`). |
+     | `IDEA-0080` | 3 | **Clustered -> Packet C1-A** | Pure-package import policy across capability tiers with compile fixtures. |

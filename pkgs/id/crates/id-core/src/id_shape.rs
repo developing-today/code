@@ -72,6 +72,7 @@
 //! or registry lookup (the no-map rule, S3.5).
 
 use std::fmt;
+use std::fmt::Write as _;
 
 /// The shape-encoding version this module reads and writes. Adding
 /// a shape or profile is additive within a version; a semantics
@@ -654,10 +655,11 @@ impl Id {
         let id = match shape {
             IdShape::Content => {
                 let profile_tag = reader.u8("profile tag")?;
-                let profile =
-                    HashProfile::from_tag(profile_tag).ok_or(IdShapeError::UnsupportedProfile {
+                let profile = HashProfile::from_tag(profile_tag).ok_or_else(|| {
+                    IdShapeError::UnsupportedProfile {
                         profile: format!("tag 0x{profile_tag:02x}"),
-                    })?;
+                    }
+                })?;
                 if !policy.admits(profile) {
                     return Err(IdShapeError::UnsupportedProfile {
                         profile: profile.token().to_owned(),
@@ -809,7 +811,7 @@ impl Id {
                 .split_once('.')
                 .ok_or_else(|| malformed("content text lacks the profile/digest '.'"))?;
             let profile =
-                HashProfile::from_token(token).ok_or(IdShapeError::UnsupportedProfile {
+                HashProfile::from_token(token).ok_or_else(|| IdShapeError::UnsupportedProfile {
                     profile: token.to_owned(),
                 })?;
             if !policy.admits(profile) {
@@ -922,7 +924,7 @@ fn percent_encode(bytes: &[u8]) -> String {
         if is_unreserved(byte) {
             out.push(byte as char);
         } else {
-            out.push_str(&format!("%{byte:02X}"));
+            let _ = write!(out, "%{byte:02X}");
         }
     }
     out

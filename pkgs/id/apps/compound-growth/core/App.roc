@@ -40,13 +40,25 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try an example")}\n${buttons}"
+layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try an example")}\n${buttons(model)}"
 
 stdio_view : Model -> Str
-stdio_view = |model| "${Panel.text(panel(model))}\n${buttons}"
+stdio_view = |model| "${Panel.text(panel(model))}\n${buttons(model)}"
 
 ## Declared controls for the player deck; each label is also a typed command.
-buttons = "[Challenge] [Hint] [Undo] [Next] [Reset] [Help]"
+## The row is state-aware: only controls that do something right now appear.
+buttons : Model -> Str
+buttons = |model| if model.level == 0 {
+    "Buttons: [Challenge] [Example] [Reset] [Help]"
+} else if model.status == 1 {
+    hint_part = if model.hints < 3 { " [Hint]" } else { "" }
+    undo_part = if model.undoable { " [Undo]" } else { "" }
+    "Buttons:${hint_part}${undo_part} [Restart] [Giveup] [Score] [Help]"
+} else if model.status == 2 {
+    "Buttons: [Next] [Score] [Reset] [Help]"
+} else {
+    "Buttons: [Challenge] [Restart] [Score] [Reset] [Help]"
+}
 
 records : Model -> Str
 records = |model| Panel.records(panel(model))
@@ -54,9 +66,18 @@ records = |model| Panel.records(panel(model))
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
     words = clean_words(raw)
-    routed = if List.is_empty(words) { [] } else { List.concat([canon(Commands.arg(words, 0))], List.drop_first(words, 1)) }
+    lowered = List.map(words, RocText.lowercase)
+    routed = if lowered == ["give", "up"] {
+        ["giveup"]
+    } else if List.is_empty(words) {
+        []
+    } else {
+        List.concat([canon(Commands.arg(words, 0))], List.drop_first(words, 1))
+    }
     command = Commands.arg(routed, 0)
-    if command == "challenge" {
+    if List.is_empty(words) {
+        reject(model, "Nothing typed. Type challenge to play, grow 10000 7 10 to calculate, or help.")
+    } else if command == "challenge" {
         start_challenge(model, routed)
     } else if command == "guess" {
         attempt_guess(model, routed)
@@ -72,19 +93,46 @@ update = |model, _pid, raw| {
         give_up(model, routed)
     } else if command == "score" {
         score_report(model, routed)
+    } else if command == "grow" {
+        if model.status == 1 {
+            reject(model, "Calculator locked during a challenge - it would give the answer away. Guess, take a hint, or giveup first. No move spent.")
+        } else {
+            apply(model, routed)
+        }
+    } else if command == "example" {
+        if List.len(routed) != 1 {
+            reject(model, "example takes no extra words. Try example on its own.")
+        } else if model.status == 1 {
+            reject(model, "Calculator locked during a challenge - it would give the answer away. Guess, take a hint, or giveup first. No move spent.")
+        } else {
+            example(model)
+        }
+    } else if command == "reset" {
+        if List.len(routed) != 1 {
+            reject(model, "reset takes no extra words. Try reset on its own.")
+        } else {
+            { ..init(model.seed), message: "Reset. ${help}" }
+        }
+    } else if command == "help" {
+        if List.len(routed) != 1 {
+            reject(model, "help takes no extra words. Try help on its own.")
+        } else {
+            say(model, help_text)
+        }
     } else {
-        Commands.dispatch(model, join_words(routed, " "), 160, "Challenge: type challenge, then guess <yearly> <rate> <years> to reach the target within the move budget. hint costs 30 points, undo takes back a guess, next starts a harder level after a win, restart retries a level, giveup concedes. Calculator rates are yearly percentages, like 7 or 4.5. Omit currency signs and commas. The yearly contribution is optional. ${help}", { reset: init, example, apply })
+        Commands.dispatch(model, join_words(routed, " "), 160, help_text, { reset: init, example, apply })
     }
 }
 
 ## `balances` holds the balance in cents at the end of each year. Challenge
 ## fields stay zero while idle; `status` is 0 idle, 1 playing, 2 won, 3 lost,
 ## `score` is banked points, and `target`/`last_final`/`prev_last` are cents.
-Model : { principal : U64, rate : U64, years : U64, yearly : U64, balances : List(U64), level : U64, score : U64, moves_left : U64, target : U64, guesses : U64, hints : U64, status : U64, last_final : U64, prev_moves : U64, prev_guesses : U64, prev_last : U64, undoable : Bool, message : Str, ok : Bool }
+Model : { principal : U64, rate : U64, years : U64, yearly : U64, balances : List(U64), level : U64, score : U64, moves_left : U64, target : U64, guesses : U64, hints : U64, status : U64, last_final : U64, prev_moves : U64, prev_guesses : U64, prev_last : U64, undoable : Bool, seed : U64, attempt : U64, message : Str, ok : Bool }
 
 title = "Compound Growth"
 app_id = "compound-growth"
 help = "Grow: grow 10000 7 10. Or type challenge, then guess <yearly> <rate> <years>."
+help_text = "Challenge: type challenge, then guess <yearly> <rate> <years> to reach the target within the move budget. hint costs 30 points, undo takes back a guess but the move stays spent, restart, and retrying after giveup or a loss, draw a new secret with a 25-point retry penalty, next starts a harder level after a win. The calculator (grow/example) is locked during a challenge. Calculator rates are yearly percentages, like 7 or 4.5. Omit currency signs and commas. The yearly contribution is optional. Grow: grow 10000 7 10."
 
 ## The largest balance shown, in cents: $10 trillion.
 limit : U64
@@ -94,7 +142,7 @@ max_years : U64
 max_years = 50
 
 init : U64 -> Model
-init = |_seed| { principal: 0, rate: 0, years: 0, yearly: 0, balances: [], level: 0, score: 0, moves_left: 0, target: 0, guesses: 0, hints: 0, status: 0, last_final: 0, prev_moves: 0, prev_guesses: 0, prev_last: 0, undoable: Bool.False, message: help, ok: Bool.True }
+init = |seed| { principal: 0, rate: 0, years: 0, yearly: 0, balances: [], level: 0, score: 0, moves_left: 0, target: 0, guesses: 0, hints: 0, status: 0, last_final: 0, prev_moves: 0, prev_guesses: 0, prev_last: 0, undoable: Bool.False, seed: seed % 216, attempt: 0, message: help, ok: Bool.True }
 
 example : Model -> Model
 example = |model| apply(model, ["grow", "10000", "7", "10"])
@@ -105,8 +153,10 @@ apply = |model, words| {
     rate = Portions.amount(Commands.arg(words, 2), 2)
     years = Portions.amount(Commands.arg(words, 3), 0)
     yearly = if List.len(words) == 5 { Portions.amount(Commands.arg(words, 4), 2) } else { 0 }
-    if Commands.arg(words, 0) != "grow" or List.len(words) < 4 or List.len(words) > 5 {
+    if Commands.arg(words, 0) != "grow" {
         { ..model, ok: Bool.False, message: help }
+    } else if List.len(words) < 4 or List.len(words) > 5 {
+        { ..model, ok: Bool.False, message: "Grow like: grow <principal> <rate> <years> [yearly]." }
     } else if principal == Portions.invalid or yearly == Portions.invalid {
         { ..model, ok: Bool.False, message: "Use amounts from $0 to $999999.99, without currency signs or commas." }
     } else if principal == 0 and yearly == 0 {
@@ -291,19 +341,30 @@ lines = |model| {
 ## the target from a fixed starting balance. Each guess spends a move;
 ## landing within the level tolerance wins and banks points, running out
 ## of moves loses. Levels shrink the budget and tolerance, hints reveal
-## one secret at a time for 30 points, and undo takes back one guess.
+## one secret at a time for 30 points, undo takes back one guess without
+## refunding its move, and retries draw a new secret at a 25-point penalty.
 
 level_principal : U64 -> U64
-level_principal = |level| 1000 + 500 * ((level - 1) % 5)
+level_principal = |level| if level == 0 { 1000 } else { 1000 + 500 * ((level - 1) % 5) }
 
-secret_yearly : U64 -> U64
-secret_yearly = |level| 50 + 50 * ((level - 1) % 4)
+## The secret is one of 216 (yearly, rate, years) combinations. Seed 0,
+## attempt 0 keeps the original per-level secret; the seed shifts the
+## combination and every retry shifts it again, so a revealed or hinted
+## secret never replays for full points.
+secret_index : U64, U64, U64 -> U64
+secret_index = |level, seed, attempt| {
+    base_index = ((level - 1) % 4) + 4 * ((level * 2) % 9) + 36 * ((level - 1) % 6)
+    (base_index + 53 * (seed % 216) + 37 * (attempt % 216)) % 216
+}
 
-secret_rate : U64 -> U64
-secret_rate = |level| (3 + ((level * 2) % 9)) * 100
+secret_yearly : U64, U64, U64 -> U64
+secret_yearly = |level, seed, attempt| 50 + 50 * (secret_index(level, seed, attempt) % 4)
 
-secret_years : U64 -> U64
-secret_years = |level| 5 + ((level - 1) % 6)
+secret_rate : U64, U64, U64 -> U64
+secret_rate = |level, seed, attempt| (3 + ((secret_index(level, seed, attempt) / 4) % 9)) * 100
+
+secret_years : U64, U64, U64 -> U64
+secret_years = |level, seed, attempt| 5 + (secret_index(level, seed, attempt) / 36)
 
 level_budget : U64 -> U64
 level_budget = |level| if level >= 5 { 3 } else { 8 - level }
@@ -311,20 +372,39 @@ level_budget = |level| if level >= 5 { 3 } else { 8 - level }
 level_tolerance : U64 -> U64
 level_tolerance = |level| if level >= 5 { 1 } else { 6 - level }
 
-level_target : U64 -> U64
-level_target = |level| List.last(grow(level_principal(level) * 100, secret_rate(level), secret_years(level), secret_yearly(level) * 100)) ?? 0
+level_target : U64, U64, U64 -> U64
+level_target = |level, seed, attempt| List.last(grow(level_principal(level) * 100, secret_rate(level, seed, attempt), secret_years(level, seed, attempt), secret_yearly(level, seed, attempt) * 100)) ?? 0
 
-secret_text : U64 -> Str
-secret_text = |level| "${money(secret_yearly(level) * 100)} a year at ${decimal(secret_rate(level))}% for ${secret_years(level).to_str()} years"
+secret_text : U64, U64, U64 -> Str
+secret_text = |level, seed, attempt| "${money(secret_yearly(level, seed, attempt) * 100)} a year at ${decimal(secret_rate(level, seed, attempt))}% for ${secret_years(level, seed, attempt).to_str()} years"
 
 moves_text : U64 -> Str
 moves_text = |count| if count == 1 { "1 move" } else { "${count.to_str()} moves" }
 
-potential : Model -> U64
-potential = |model| {
-    base_points = 100 * model.level + 25 * model.moves_left
-    if model.status != 1 or base_points <= 30 * model.hints { 0 } else { base_points - 30 * model.hints }
+deductions : Model -> U64
+deductions = |model| 30 * model.hints + 25 * model.attempt
+
+max_award : U64 -> U64
+max_award = |level| 100 * level + 25 * (level_budget(level) - 1)
+
+award_for : Model, U64 -> U64
+award_for = |model, moves_after| {
+    base_points = 100 * model.level + 25 * moves_after
+    if base_points <= deductions(model) { 0 } else { base_points - deductions(model) }
 }
+
+## The most this level can still bank: winning with the next guess.
+potential : Model -> U64
+potential = |model| if model.status != 1 or model.moves_left == 0 { 0 } else { award_for(model, model.moves_left - 1) }
+
+grade_for : U64, U64 -> Str
+grade_for = |award, level| {
+    pct = award * 100 / max_award(level)
+    if pct >= 90 { "S" } else if pct >= 75 { "A" } else if pct >= 60 { "B" } else if pct >= 45 { "C" } else if pct >= 30 { "D" } else { "F" }
+}
+
+current_grade : Model -> Str
+current_grade = |model| grade_for(award_for(model, model.moves_left), model.level)
 
 live_score : Model -> U64
 live_score = |model| model.score + potential(model)
@@ -344,14 +424,16 @@ not_running = |model| if model.level == 0 {
     "Level ${model.level.to_str()} lost. Type challenge to retry it."
 }
 
-setup_level : Model, U64, U64, Str -> Model
-setup_level = |model, level, score, verb| {
+setup_level : Model, U64, U64, U64, Str -> Model
+setup_level = |model, level, score, attempt, verb| {
     budget = level_budget(level)
-    target_value = level_target(level)
+    target_value = level_target(level, model.seed, attempt)
+    retry_note = if attempt > 0 { " New secret; retry penalty ${(25 * attempt).to_str()} points." } else { "" }
     {
         ..model,
         level,
         score,
+        attempt,
         moves_left: budget,
         target: target_value,
         guesses: 0,
@@ -363,7 +445,7 @@ setup_level = |model, level, score, verb| {
         prev_last: 0,
         undoable: Bool.False,
         ok: Bool.True,
-        message: "Level ${level.to_str()} ${verb}: reach ${money(target_value)} in ${moves_text(budget)}. Banked score ${score.to_str()}.",
+        message: "Level ${level.to_str()} ${verb}: reach ${money(target_value)} in ${moves_text(budget)}. Banked score ${score.to_str()}.${retry_note}",
     }
 }
 
@@ -375,9 +457,9 @@ start_challenge = |model, words| if List.len(words) != 1 {
 } else if model.status == 2 {
     reject(model, "Level ${model.level.to_str()} won and banked. Type next for level ${(model.level + 1).to_str()}.")
 } else if model.status == 3 {
-    setup_level(model, model.level, model.score, "restarted")
+    setup_level(model, model.level, model.score, model.attempt + 1, "restarted")
 } else {
-    setup_level(model, 1, model.score, "started")
+    setup_level(model, 1, model.score, 0, "started")
 }
 
 attempt_guess : Model, List(Str) -> Model
@@ -404,11 +486,10 @@ attempt_guess = |model, words| {
             diff = if final >= model.target { final - model.target } else { model.target - final }
             moved = { ..model, moves_left: moves_after, guesses: model.guesses + 1, last_final: final, prev_moves: model.moves_left, prev_guesses: model.guesses, prev_last: model.last_final, undoable: Bool.True, ok: Bool.True }
             if diff * 100 <= model.target * level_tolerance(model.level) {
-                award_base = 100 * model.level + 25 * moves_after
-                award = if award_base > 30 * model.hints { award_base - 30 * model.hints } else { 0 }
-                { ..moved, status: 2, score: model.score + award, message: "You win! ${money(final)} is within ${level_tolerance(model.level).to_str()}% of target. Banked ${award.to_str()} points. Type next." }
+                award = award_for(model, moves_after)
+                { ..moved, status: 2, score: model.score + award, message: "You win! ${money(final)} is within ${level_tolerance(model.level).to_str()}% of target. Banked ${award.to_str()} points (grade ${grade_for(award, model.level)}). Type next." }
             } else if moves_after == 0 {
-                { ..moved, status: 3, undoable: Bool.False, message: "You lose! Secret: ${secret_text(model.level)}. Retry: challenge." }
+                { ..moved, status: 3, undoable: Bool.False, message: "You lose (grade F)! Secret: ${secret_text(model.level, model.seed, model.attempt)}. Retry: challenge draws a new secret." }
             } else {
                 direction = if final < model.target { "under" } else { "over" }
                 verdict = if diff * 10 <= model.target {
@@ -433,13 +514,15 @@ use_hint = |model, words| if List.len(words) != 1 {
     reject(model, not_running(model))
 } else if model.hints >= 3 {
     reject(model, "All three hints used: years, rate and yearly are revealed.")
+} else if potential(model) < 30 {
+    reject(model, "Hint costs 30 points, but only ${potential(model).to_str()} points remain on this level. Guess, restart, or giveup.")
 } else {
     reveal = if model.hints == 0 {
-        "the secret runs for ${secret_years(model.level).to_str()} years"
+        "the secret runs for ${secret_years(model.level, model.seed, model.attempt).to_str()} years"
     } else if model.hints == 1 {
-        "the secret rate is ${decimal(secret_rate(model.level))}% a year"
+        "the secret rate is ${decimal(secret_rate(model.level, model.seed, model.attempt))}% a year"
     } else {
-        "the secret yearly contribution is ${money(secret_yearly(model.level) * 100)}"
+        "the secret yearly contribution is ${money(secret_yearly(model.level, model.seed, model.attempt) * 100)}"
     }
     remaining = 2 - model.hints
     remaining_text = if remaining == 1 { "1 hint left" } else { "${remaining.to_str()} hints left" }
@@ -454,14 +537,14 @@ undo_guess = |model, words| if List.len(words) != 1 {
 } else if !model.undoable {
     reject(model, "Nothing to undo. Undo takes back your last guess.")
 } else {
-    { ..model, moves_left: model.prev_moves, guesses: model.prev_guesses, last_final: model.prev_last, undoable: Bool.False, ok: Bool.True, message: "Undid your last guess. ${moves_text(model.prev_moves)} left. Hint costs stay spent." }
+    { ..model, guesses: model.prev_guesses, last_final: model.prev_last, undoable: Bool.False, ok: Bool.True, message: "Undid your last guess. The move stays spent - ${moves_text(model.moves_left)} left. Hint costs stay spent." }
 }
 
 next_level : Model, List(Str) -> Model
 next_level = |model, words| if List.len(words) != 1 {
     reject(model, "next takes no extra words. Try next on its own.")
 } else if model.status == 2 {
-    setup_level(model, model.level + 1, model.score, "started")
+    setup_level(model, model.level + 1, model.score, 0, "started")
 } else if model.status == 1 {
     reject(model, "Win level ${model.level.to_str()} first - ${moves_text(model.moves_left)} left. Hint costs 30, undo takes back a guess.")
 } else if model.status == 3 {
@@ -478,7 +561,7 @@ restart_level = |model, words| if List.len(words) != 1 {
 } else if model.status == 2 {
     reject(model, "Level ${model.level.to_str()} is banked. Type next instead of restarting it.")
 } else {
-    setup_level(model, model.level, model.score, "restarted")
+    setup_level(model, model.level, model.score, model.attempt + 1, "restarted")
 }
 
 give_up : Model, List(Str) -> Model
@@ -487,7 +570,7 @@ give_up = |model, words| if List.len(words) != 1 {
 } else if model.status != 1 {
     reject(model, not_running(model))
 } else {
-    { ..model, status: 3, moves_left: 0, undoable: Bool.False, ok: Bool.True, message: "You lose! Secret: ${secret_text(model.level)}. Retry: challenge." }
+    { ..model, status: 3, moves_left: 0, undoable: Bool.False, ok: Bool.True, message: "You lose (grade F)! Secret: ${secret_text(model.level, model.seed, model.attempt)}. Retry: challenge draws a new secret." }
 }
 
 score_report : Model, List(Str) -> Model
@@ -498,7 +581,7 @@ score_report = |model, words| if List.len(words) != 1 {
 } else if model.status == 1 {
     say(model, "Score ${live_score(model).to_str()}: banked ${model.score.to_str()} plus up to ${potential(model).to_str()} on level ${model.level.to_str()}. ${moves_text(model.moves_left)} left.")
 } else if model.status == 2 {
-    say(model, "Score ${model.score.to_str()} banked. Level ${model.level.to_str()} won - type next.")
+    say(model, "Score ${model.score.to_str()} banked (grade ${current_grade(model)}). Level ${model.level.to_str()} won - type next.")
 } else {
     say(model, "Score ${model.score.to_str()} banked. Level ${model.level.to_str()} lost - type challenge to retry.")
 }
@@ -506,9 +589,9 @@ score_report = |model, words| if List.len(words) != 1 {
 challenge_lines : Model -> List(Str)
 challenge_lines = |model| {
     verdict = if model.status == 2 {
-        "Verdict: you win! Type next for a harder level."
+        "Verdict: you win (grade ${current_grade(model)})! Type next for a harder level."
     } else if model.status == 3 {
-        "Verdict: you lose. Secret: ${secret_text(model.level)}."
+        "Verdict: you lose (grade F). Secret: ${secret_text(model.level, model.seed, model.attempt)}."
     } else {
         "Within ${level_tolerance(model.level).to_str()}% wins. Guess: guess <yearly> <rate> <years>"
     }
@@ -522,10 +605,10 @@ challenge_lines = |model| {
     undo_text = if model.undoable { "ready" } else { "empty" }
     last_direction = if model.last_final < model.target { "too low" } else if model.last_final > model.target { "too high" } else { "exact" }
     head_lines = [
-        "Challenge level ${model.level.to_str()}: reach ${money(model.target)} from ${money(level_principal(model.level) * 100)}",
+        "Goal: reach ${money(model.target)} from ${money(level_principal(model.level) * 100)} - level ${model.level.to_str()}",
         verdict,
         score_line,
-        "Guesses ${model.guesses.to_str()}, hints ${model.hints.to_str()}/3 (-30 points each), undo ${undo_text}",
+        "Guesses ${model.guesses.to_str()}, hints ${model.hints.to_str()}/3 (-30 points each), retries ${model.attempt.to_str()} (-25 points each), undo ${undo_text}",
     ]
     last_lines = if model.last_final > 0 { ["Last guess ${money(model.last_final)} (${last_direction})"] } else { [] }
     danger_lines = if model.status == 1 and model.moves_left == 1 {
@@ -538,11 +621,11 @@ challenge_lines = |model| {
     List.concat(List.concat(head_lines, last_lines), danger_lines)
 }
 
-## Typed input: aliases and button labels canonicalise to one command word;
-## everything else reaches the shared dispatcher exactly as typed, token by
-## token, so calculator, help, example and reset behaviour is unchanged.
+## Typed input: command words canonicalise case-insensitively, with bracket
+## and alias forms, before anything is recorded; unknown words reach the
+## shared dispatcher, which answers with the help text.
 clean_words : Str -> List(Str)
-clean_words = |raw| List.fold(Str.split_on(Str.trim(raw), " "), [], |acc, word| if word == "" { acc } else { List.append(acc, word) })
+clean_words = |raw| List.fold(Str.split_on(raw, "\t"), [], |acc, part| List.fold(Str.split_on(part, " "), acc, |inner, word| if word == "" { inner } else { List.append(inner, word) }))
 
 join_words : List(Str), Str -> Str
 join_words = |words, sep| List.fold(words, "", |acc, word| if acc == "" { word } else { "${acc}${sep}${word}" })
@@ -551,46 +634,52 @@ matches : Str, List(Str) -> Bool
 matches = |word, aliases| List.any(aliases, |alias| alias == word)
 
 canon : Str -> Str
-canon = |word| if matches(word, ["challenge", "Challenge", "CHALLENGE", "[Challenge]", "play", "Play", "start", "Start", "quest", "Quest"]) {
-    "challenge"
-} else if matches(word, ["guess", "Guess", "try", "Try", "attempt", "bid"]) {
-    "guess"
-} else if matches(word, ["hint", "Hint", "HINT", "[Hint]", "clue", "Clue"]) {
-    "hint"
-} else if matches(word, ["undo", "Undo", "UNDO", "[Undo]", "back", "Back"]) {
-    "undo"
-} else if matches(word, ["next", "Next", "NEXT", "[Next]", "advance", "continue"]) {
-    "next"
-} else if matches(word, ["restart", "Restart", "retry", "Retry"]) {
-    "restart"
-} else if matches(word, ["giveup", "surrender"]) {
-    "giveup"
-} else if matches(word, ["score", "Score", "status", "Status"]) {
-    "score"
-} else if matches(word, ["reset", "Reset", "RESET", "[Reset]"]) {
-    "reset"
-} else if matches(word, ["help", "Help", "HELP", "[Help]"]) {
-    "help"
-} else if matches(word, ["example", "Example", "EXAMPLE"]) {
-    "example"
-} else if matches(word, ["grow", "Grow", "GROW"]) {
-    "grow"
-} else {
-    word
+canon = |raw_word| {
+    word = RocText.lowercase(raw_word)
+    if matches(word, ["challenge", "[challenge]", "play", "[play]", "start", "[start]", "quest", "[quest]"]) {
+        "challenge"
+    } else if matches(word, ["guess", "[guess]", "try", "[try]", "attempt", "[attempt]", "bid", "[bid]"]) {
+        "guess"
+    } else if matches(word, ["hint", "[hint]", "clue", "[clue]"]) {
+        "hint"
+    } else if matches(word, ["undo", "[undo]", "back", "[back]"]) {
+        "undo"
+    } else if matches(word, ["next", "[next]", "advance", "[advance]", "continue", "[continue]"]) {
+        "next"
+    } else if matches(word, ["restart", "[restart]", "retry", "[retry]"]) {
+        "restart"
+    } else if matches(word, ["giveup", "[giveup]", "give-up", "give_up", "surrender", "[surrender]", "concede", "[concede]"]) {
+        "giveup"
+    } else if matches(word, ["score", "[score]", "status", "[status]"]) {
+        "score"
+    } else if matches(word, ["reset", "[reset]"]) {
+        "reset"
+    } else if matches(word, ["help", "[help]"]) {
+        "help"
+    } else if matches(word, ["example", "[example]"]) {
+        "example"
+    } else if matches(word, ["grow", "[grow]", "calc", "[calc]", "calculate", "[calculate]", "project", "[project]"]) {
+        "grow"
+    } else {
+        word
+    }
 }
 
 ## Calculator-only snapshots keep the legacy `grow ...` form byte for byte,
 ## and legacy snapshots still restore. Challenge snapshots prefix the same
-## calculator part (when present) with the game fields and append the
-## message, so a mid-game state round-trips exactly; the target is
-## recomputed from the level, and large cent amounts split at 10^6.
+## calculator part (when present) with the game fields (seed and attempt
+## appended after the original fields, so older quest snapshots still
+## restore with seed 0, attempt 0) and append the message, so a mid-game
+## state round-trips exactly; the target is recomputed from level, seed and
+## attempt, large amounts split at 10^6, and restore validates that the
+## state is reachable in play before accepting it.
 snapshot : Model -> Str
 snapshot = |m| {
     legacy = if m.years == 0 { "" } else { "grow ${decimal(m.principal)} ${decimal(m.rate)} ${m.years.to_str()} ${decimal(m.yearly)}" }
     if m.level == 0 {
         legacy
     } else {
-        quest = "quest ${m.level.to_str()} ${(m.score / 1000000).to_str()} ${(m.score % 1000000).to_str()} ${m.moves_left.to_str()} ${m.guesses.to_str()} ${m.hints.to_str()} ${m.status.to_str()} ${(m.last_final / 1000000).to_str()} ${(m.last_final % 1000000).to_str()} ${flag_text(m.undoable)} ${m.prev_moves.to_str()} ${m.prev_guesses.to_str()} ${(m.prev_last / 1000000).to_str()} ${(m.prev_last % 1000000).to_str()} ${flag_text(m.ok)}"
+        quest = "quest ${m.level.to_str()} ${(m.score / 1000000).to_str()} ${(m.score % 1000000).to_str()} ${m.moves_left.to_str()} ${m.guesses.to_str()} ${m.hints.to_str()} ${m.status.to_str()} ${(m.last_final / 1000000).to_str()} ${(m.last_final % 1000000).to_str()} ${flag_text(m.undoable)} ${m.prev_moves.to_str()} ${m.prev_guesses.to_str()} ${(m.prev_last / 1000000).to_str()} ${(m.prev_last % 1000000).to_str()} ${flag_text(m.ok)} ${m.seed.to_str()} ${m.attempt.to_str()}"
         body = if legacy == "" { quest } else { "${quest} ${legacy}" }
         "${body} | ${m.message}"
     }
@@ -615,27 +704,71 @@ restore = |text| {
     }
 }
 
+## Split amounts in snapshots: invalid when a part is unparseable, the low
+## part is not below 10^6, or the high part passes a reachable cap.
+split_amount : List(Str), U64, U64, U64 -> U64
+split_amount = |words, hi_index, lo_index, hi_cap| if snap_num(words, hi_index) == Portions.invalid or snap_num(words, lo_index) == Portions.invalid or snap_num(words, hi_index) > hi_cap or snap_num(words, lo_index) >= 1000000 {
+    Portions.invalid
+} else {
+    snap_num(words, hi_index) * 1000000 + snap_num(words, lo_index)
+}
+
+## Most points bankable by this point: every earlier level won on the first
+## guess with no hints or retries, plus this level when already won.
+banked_cap : U64, U64 -> U64
+banked_cap = |level, status| if level == 0 or level > 100000 {
+    0
+} else {
+    n = if status == 2 { level } else { level - 1 }
+    bonus = if n == 0 { 0 } else if n == 1 { 150 } else if n == 2 { 275 } else if n == 3 { 375 } else { 450 + 50 * (n - 4) }
+    50 * n * (n + 1) + bonus
+}
+
+## Largest final a legal guess can produce on this level.
+final_cap : U64 -> U64
+final_cap = |level| List.last(grow(level_principal(level) * 100, 2000, 20, 100000)) ?? 0
+
+within_tolerance : U64, U64, U64 -> Bool
+within_tolerance = |final, target, level| if final > 100000000 or target == 0 {
+    Bool.False
+} else {
+    diff = if final >= target { final - target } else { target - final }
+    diff * 100 <= target * level_tolerance(level)
+}
+
 restore_quest : List(Str), List(Str) -> Model
 restore_quest = |words, parts| {
-    level = snap_num(words, 1)
-    score = if snap_num(words, 2) == Portions.invalid or snap_num(words, 3) == Portions.invalid { 0 } else { snap_num(words, 2) * 1000000 + snap_num(words, 3) }
-    moves_left = snap_num(words, 4)
-    guesses = snap_num(words, 5)
-    hints = snap_num(words, 6)
-    status = snap_num(words, 7)
-    last_final = if snap_num(words, 8) == Portions.invalid or snap_num(words, 9) == Portions.invalid { 0 } else { snap_num(words, 8) * 1000000 + snap_num(words, 9) }
-    undoable = snap_num(words, 10) == 1
-    prev_moves = snap_num(words, 11)
-    prev_guesses = snap_num(words, 12)
-    prev_last = if snap_num(words, 13) == Portions.invalid or snap_num(words, 14) == Portions.invalid { 0 } else { snap_num(words, 13) * 1000000 + snap_num(words, 14) }
-    ok = snap_num(words, 15) == 1
-    numbers_ok = level != Portions.invalid and snap_num(words, 2) != Portions.invalid and snap_num(words, 3) != Portions.invalid and moves_left != Portions.invalid and guesses != Portions.invalid and hints != Portions.invalid and status != Portions.invalid and snap_num(words, 8) != Portions.invalid and snap_num(words, 9) != Portions.invalid and snap_num(words, 10) != Portions.invalid and prev_moves != Portions.invalid and prev_guesses != Portions.invalid and snap_num(words, 13) != Portions.invalid and snap_num(words, 14) != Portions.invalid and snap_num(words, 15) != Portions.invalid
-    snap_base = if List.len(words) == 21 { apply(init(0), List.drop_first(words, 16)) } else { init(0) }
-    message = if List.len(parts) > 1 { join_words(List.drop_first(parts, 1), " | ") } else { "Challenge restored." }
-    if !(List.len(words) == 16 or List.len(words) == 21) or !numbers_ok or level == 0 or status < 1 or status > 3 or hints > 3 or (List.len(words) == 21 and !snap_base.ok) {
+    is_new = List.len(words) == 18 or List.len(words) == 23
+    has_calc = List.len(words) == 21 or List.len(words) == 23
+    lengths_ok = List.len(words) == 16 or List.len(words) == 18 or has_calc
+    seed = if is_new { snap_num(words, 16) } else { 0 }
+    attempt = if is_new { snap_num(words, 17) } else { 0 }
+    numbers_ok = snap_num(words, 1) != Portions.invalid and snap_num(words, 4) != Portions.invalid and snap_num(words, 5) != Portions.invalid and snap_num(words, 6) != Portions.invalid and snap_num(words, 7) != Portions.invalid and snap_num(words, 10) != Portions.invalid and snap_num(words, 11) != Portions.invalid and snap_num(words, 12) != Portions.invalid and snap_num(words, 15) != Portions.invalid and seed != Portions.invalid and attempt != Portions.invalid
+    if !lengths_ok or !numbers_ok {
         init(0)
     } else {
-        { ..snap_base, level, score, moves_left, target: level_target(level), guesses, hints, status, last_final, prev_moves, prev_guesses, prev_last, undoable, ok, message }
+        level = snap_num(words, 1)
+        score = split_amount(words, 2, 3, 1000000)
+        moves_left = snap_num(words, 4)
+        guesses = snap_num(words, 5)
+        hints = snap_num(words, 6)
+        status = snap_num(words, 7)
+        last_final = split_amount(words, 8, 9, 1000)
+        undoable = snap_num(words, 10) == 1
+        prev_moves = snap_num(words, 11)
+        prev_guesses = snap_num(words, 12)
+        prev_last = split_amount(words, 13, 14, 1000)
+        ok = snap_num(words, 15) == 1
+        budget = level_budget(level)
+        target = if level >= 1 and level <= 100000 { level_target(level, seed, attempt) } else { 0 }
+        snap_base = if has_calc { apply(init(0), List.drop_first(words, if is_new { 18 } else { 16 })) } else { init(0) }
+        message = if List.len(parts) > 1 { join_words(List.drop_first(parts, 1), " | ") } else { "Challenge restored." }
+        state_ok = level >= 1 and level <= 100000 and status >= 1 and status <= 3 and hints <= 3 and seed < 216 and attempt <= 100000 and score != Portions.invalid and last_final != Portions.invalid and prev_last != Portions.invalid and snap_num(words, 10) <= 1 and snap_num(words, 15) <= 1 and moves_left <= budget and (status != 1 or moves_left >= 1) and (status != 2 or (moves_left < budget and guesses >= 1)) and (status != 3 or moves_left == 0) and guesses <= budget and (status == 3 or guesses + moves_left <= budget) and (guesses != 0 or last_final == 0) and (guesses == 0 or (last_final >= level_principal(level) * 100 and last_final <= final_cap(level))) and (status != 2 or within_tolerance(last_final, target, level)) and (status != 1 or guesses == 0 or !within_tolerance(last_final, target, level)) and (status != 3 or guesses < budget or !within_tolerance(last_final, target, level)) and score <= banked_cap(level, status) and prev_moves <= budget and prev_guesses <= budget and (prev_last == 0 or (prev_last >= level_principal(level) * 100 and prev_last <= final_cap(level))) and (!undoable or (status == 1 and guesses >= 1 and prev_moves == moves_left + 1 and prev_guesses == guesses - 1 and (prev_guesses != 0 or prev_last == 0)))
+        if !state_ok or (has_calc and !snap_base.ok) {
+            init(0)
+        } else {
+            { ..snap_base, level, score, moves_left, target, guesses, hints, status, last_final, prev_moves, prev_guesses, prev_last, undoable, seed, attempt, ok, message }
+        }
     }
 }
 
@@ -683,33 +816,66 @@ expect Str.contains(stdio_view(example(init(0))), "Year 10: $19,671.51")
 # $1,500, ending $2,966.42, in 6 moves within 4%.
 expect update(init(0), 1, "challenge").target == 155256 and update(init(0), 1, "challenge").moves_left == 7 and update(init(0), 1, "challenge").status == 1
 expect update(init(0), 1, "challenge").message == "Level 1 started: reach $1,552.56 in 7 moves. Banked score 0."
-expect Str.contains(view(update(init(0), 1, "challenge")), "[Challenge] [Hint] [Undo] [Next] [Reset] [Help]")
-expect Str.contains(view(update(init(0), 1, "challenge")), "Score 275 (banked 0 + up to 275) - moves left 7")
+expect Str.contains(view(update(init(0), 1, "challenge")), "Buttons: [Hint] [Restart] [Giveup] [Score] [Help]")
+expect Str.contains(view(update(init(0), 1, "challenge")), "Score 250 (banked 0 + up to 250) - moves left 7")
 expect update(update(init(0), 1, "challenge"), 1, "guess 50 5 5").status == 2 and update(update(init(0), 1, "challenge"), 1, "guess 50 5 5").score == 250 and update(update(init(0), 1, "challenge"), 1, "guess 50 5 5").moves_left == 6
-expect update(update(init(0), 1, "challenge"), 1, "guess 50 5 5").message == "You win! $1,552.56 is within 5% of target. Banked 250 points. Type next."
+expect update(update(init(0), 1, "challenge"), 1, "guess 50 5 5").message == "You win! $1,552.56 is within 5% of target. Banked 250 points (grade S). Type next."
 expect update(update(update(init(0), 1, "challenge"), 1, "guess 50 5 5"), 1, "next").level == 2 and update(update(update(init(0), 1, "challenge"), 1, "guess 50 5 5"), 1, "next").moves_left == 6 and update(update(update(init(0), 1, "challenge"), 1, "guess 50 5 5"), 1, "next").target == 296642 and update(update(update(init(0), 1, "challenge"), 1, "guess 50 5 5"), 1, "next").score == 250
 expect Str.contains(view(update(update(update(init(0), 1, "challenge"), 1, "guess 50 5 5"), 1, "next")), "Within 4% wins")
 expect update(update(init(0), 1, "challenge"), 1, "hint").hints == 1 and update(update(init(0), 1, "challenge"), 1, "hint").message == "Hint (-30 points): the secret runs for 5 years. 2 hints left."
-expect Str.contains(view(update(update(init(0), 1, "challenge"), 1, "hint")), "Score 245 (banked 0 + up to 245) - moves left 7")
+expect Str.contains(view(update(update(init(0), 1, "challenge"), 1, "hint")), "Score 220 (banked 0 + up to 220) - moves left 7")
 expect Str.contains(update(update(update(init(0), 1, "challenge"), 1, "hint"), 1, "hint").message, "the secret rate is 5.00% a year")
-expect update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "undo").moves_left == 7 and update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "undo").guesses == 0 and update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "undo").message == "Undid your last guess. 7 moves left. Hint costs stay spent."
+expect update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "undo").moves_left == 6 and update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "undo").guesses == 0 and update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "undo").message == "Undid your last guess. The move stays spent - 6 moves left. Hint costs stay spent."
 expect !update(update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "undo"), 1, "undo").ok
 expect update(update(init(0), 1, "challenge"), 1, "guess 10 0 1").message == "Too low: $1,010.00, 34.9% under target. 6 moves left."
 expect !update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "guess 10 0 1").ok and update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "guess 10 0 1").moves_left == 6
 expect !update(init(0), 1, "guess 50 5 5").ok and !update(init(0), 1, "hint").ok and !update(init(0), 1, "next").ok
 expect !update(update(init(0), 1, "challenge"), 1, "guess 50 25 5").ok and update(update(init(0), 1, "challenge"), 1, "guess 50 25 5").moves_left == 7
 expect !update(update(init(0), 1, "challenge"), 1, "next").ok and !update(update(init(0), 1, "challenge"), 1, "challenge").ok
-expect update(update(init(0), 1, "challenge"), 1, "score").message == "Score 275: banked 0 plus up to 275 on level 1. 7 moves left."
+expect update(update(init(0), 1, "challenge"), 1, "score").message == "Score 250: banked 0 plus up to 250 on level 1. 7 moves left."
 # Six far guesses leave one move and warn; the seventh loses and reveals.
 expect Str.contains(view(update(update(update(update(update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "guess 10 0 2"), 1, "guess 10 0 3"), 1, "guess 10 0 4"), 1, "guess 10 0 5"), 1, "guess 10 0 6")), "Last chance: one move left!")
 expect update(update(update(update(update(update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "guess 10 0 2"), 1, "guess 10 0 3"), 1, "guess 10 0 4"), 1, "guess 10 0 5"), 1, "guess 10 0 6"), 1, "guess 10 0 7").status == 3 and update(update(update(update(update(update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "guess 10 0 2"), 1, "guess 10 0 3"), 1, "guess 10 0 4"), 1, "guess 10 0 5"), 1, "guess 10 0 6"), 1, "guess 10 0 7").score == 0
-expect update(update(update(update(update(update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "guess 10 0 2"), 1, "guess 10 0 3"), 1, "guess 10 0 4"), 1, "guess 10 0 5"), 1, "guess 10 0 6"), 1, "guess 10 0 7").message == "You lose! Secret: $50.00 a year at 5.00% for 5 years. Retry: challenge."
+expect update(update(update(update(update(update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "guess 10 0 2"), 1, "guess 10 0 3"), 1, "guess 10 0 4"), 1, "guess 10 0 5"), 1, "guess 10 0 6"), 1, "guess 10 0 7").message == "You lose (grade F)! Secret: $50.00 a year at 5.00% for 5 years. Retry: challenge draws a new secret."
 expect update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "restart").moves_left == 7 and update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "restart").guesses == 0
 expect update(update(init(0), 1, "challenge"), 1, "giveup").status == 3 and update(update(update(init(0), 1, "challenge"), 1, "giveup"), 1, "challenge").status == 1
-# Aliases and button labels canonicalise; the calculator still works mid-game.
+# Aliases and button labels canonicalise; the calculator is locked mid-game.
 expect update(update(update(init(0), 1, "Play"), 1, "try 50 5 5"), 1, "Next").level == 2
 expect update(update(init(0), 1, "[Challenge]"), 1, "[Hint]").hints == 1
-expect update(update(init(0), 1, "challenge"), 1, "grow 1000 10 3 100").level == 1 and update(update(init(0), 1, "challenge"), 1, "grow 1000 10 3 100").moves_left == 7 and Str.contains(view(update(update(init(0), 1, "challenge"), 1, "grow 1000 10 3 100")), "$1,662.00 after 3 years")
+expect !update(update(init(0), 1, "challenge"), 1, "grow 1000 10 3 100").ok and update(update(init(0), 1, "challenge"), 1, "grow 1000 10 3 100").moves_left == 7 and !Str.contains(view(update(update(init(0), 1, "challenge"), 1, "grow 1000 10 3 100")), "$1,662.00 after 3 years")
 expect restore("grow 10000.00 7.00 10 0.00") == example(init(0))
 expect restore(snapshot(update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "hint"))) == update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "hint")
 expect restore(snapshot(update(example(init(0)), 1, "challenge"))) == update(example(init(0)), 1, "challenge")
+# Second pass: seed shifts the secret (seed 1 level 1 is $100 a year at 9%
+# for 6 years from $1,000, ending $2,429.43) and reset preserves the seed.
+expect update(init(1), 1, "challenge").target == 242943 and update(init(1), 1, "challenge").message == "Level 1 started: reach $2,429.43 in 7 moves. Banked score 0."
+expect update(update(update(init(1), 1, "challenge"), 1, "reset"), 1, "challenge").target == 242943 and update(update(init(1), 1, "challenge"), 1, "reset").level == 0 and update(update(init(1), 1, "challenge"), 1, "reset").score == 0
+expect Str.contains(view(init(0)), "Buttons: [Challenge] [Example] [Reset] [Help]") and Str.contains(view(update(update(init(0), 1, "challenge"), 1, "guess 50 5 5")), "Buttons: [Next] [Score] [Reset] [Help]") and Str.contains(view(update(update(init(0), 1, "challenge"), 1, "giveup")), "Buttons: [Challenge] [Restart] [Score] [Reset] [Help]")
+expect Str.contains(view(update(init(0), 1, "challenge")), "Goal: reach $1,552.56 from $1,000.00 - level 1")
+expect update(init(0), 1, "CHALLENGE").status == 1 and update(update(init(0), 1, "challenge"), 1, "[Guess] 50 5 5").status == 2 and update(update(init(0), 1, "challenge"), 1, "Give Up").status == 3 and update(update(init(0), 1, "challenge"), 1, "give-up").status == 3
+expect !update(init(0), 1, "").ok and !update(init(0), 1, "reset now").ok and !update(init(0), 1, "help me").ok and !update(init(0), 1, "example please").ok
+expect update(init(0), 1, "grow 100 7").message == "Grow like: grow <principal> <rate> <years> [yearly]."
+expect !update(update(init(0), 1, "challenge"), 1, "example").ok and update(update(update(init(0), 1, "challenge"), 1, "giveup"), 1, "grow 1000 10 3 100").ok
+# Undo cannot probe for free or resurrect a loss: guess, undo, guess spends
+# two moves in total.
+expect update(update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "undo"), 1, "guess 10 0 2").moves_left == 5 and update(update(update(update(init(0), 1, "challenge"), 1, "guess 10 0 1"), 1, "undo"), 1, "guess 10 0 2").guesses == 1
+expect !update(update(update(init(0), 1, "challenge"), 1, "giveup"), 1, "undo").ok and update(update(update(init(0), 1, "challenge"), 1, "giveup"), 1, "undo").status == 3
+# A revealed secret never replays: retry draws attempt 1 ($100 a year at 5%
+# for 6 years, target $2,020.29) with a 25-point penalty, so an exact first
+# guess banks 225 at grade S; hint-then-restart likewise changes the secret.
+expect update(update(update(init(0), 1, "challenge"), 1, "giveup"), 1, "challenge").target == 202029 and update(update(update(init(0), 1, "challenge"), 1, "giveup"), 1, "challenge").attempt == 1 and Str.contains(update(update(update(init(0), 1, "challenge"), 1, "giveup"), 1, "challenge").message, "New secret; retry penalty 25 points.")
+expect Str.contains(view(update(update(update(init(0), 1, "challenge"), 1, "giveup"), 1, "challenge")), "Score 225 (banked 0 + up to 225) - moves left 7")
+expect update(update(update(update(init(0), 1, "challenge"), 1, "giveup"), 1, "challenge"), 1, "guess 100 5 6").status == 2 and update(update(update(update(init(0), 1, "challenge"), 1, "giveup"), 1, "challenge"), 1, "guess 100 5 6").score == 225
+expect update(update(update(init(0), 1, "challenge"), 1, "hint"), 1, "restart").target == 202029 and update(update(update(init(0), 1, "challenge"), 1, "hint"), 1, "restart").hints == 0
+expect Str.contains(update(update(update(init(0), 1, "challenge"), 1, "hint"), 1, "guess 50 5 5").message, "Banked 220 points (grade A)")
+# Hints must be payable from what the level can still bank: attempt 9 leaves
+# 25 potential points, so a 30-point hint is refused without charge.
+expect restore("quest 1 0 0 7 0 0 1 0 0 0 0 0 0 0 1 0 9 | restored").attempt == 9 and !update(restore("quest 1 0 0 7 0 0 1 0 0 0 0 0 0 0 1 0 9 | restored"), 1, "hint").ok and update(restore("quest 1 0 0 7 0 0 1 0 0 0 0 0 0 0 1 0 9 | restored"), 1, "hint").hints == 0
+# Older quest snapshots (no seed/attempt) still restore; forged unreachable
+# states (inflated score, impossible moves, a winning guess still playing)
+# fall back to a fresh model.
+expect restore("quest 1 0 0 7 0 0 1 0 0 0 0 0 0 0 1 | Level 1 started.").target == 155256 and restore("quest 1 0 0 7 0 0 1 0 0 0 0 0 0 0 1 | Level 1 started.").seed == 0
+expect restore("quest 1 999 0 6 1 0 2 0 155256 0 0 0 0 0 1 0 0 | forged") == init(0)
+expect restore("quest 1 0 0 99 0 0 1 0 0 0 0 0 0 0 1 0 0 | forged") == init(0)
+expect restore("quest 1 0 0 6 1 0 1 0 155256 0 1 0 0 0 1 0 0 | forged") == init(0)
+expect restore(snapshot(update(update(init(1), 1, "challenge"), 1, "restart"))) == update(update(init(1), 1, "challenge"), 1, "restart")

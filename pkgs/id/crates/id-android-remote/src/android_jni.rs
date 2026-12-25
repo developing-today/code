@@ -37,7 +37,7 @@ use crate::text_input::{RemoteKey, grid_for_surface, key_frame, resize_frame, te
 use crate::{
     RESUME_BACKOFF, RemoteSessionUpdate, RemoteView, RemoteWorldSession,
     android_input::AndroidInputQueue, bind_public_client_endpoint, is_session_drop,
-    join_world_session, parse_endpoint_addr, resume_with_backoff,
+    join_world_session, join_world_session_from, parse_endpoint_addr, resume_with_backoff,
 };
 
 static NEXT_SESSION_ID: AtomicI64 = AtomicI64::new(1);
@@ -239,52 +239,69 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
                     // of ending the session. A refusal or contract error
                     // still ends it: joining again would meet the same
                     // answer.
-                    let result = loop {
-                        let error = match drive_session(
-                            &mut session,
-                            &session_control,
-                            &mut cancel_rx,
-                            capability.as_str(),
-                        )
-                        .await
-                        {
-                            Ok(()) => break Ok(()),
-                            Err(error) => error,
-                        };
-                        if !is_session_drop(&error) || *cancel_rx.borrow() {
-                            break Err(error);
-                        }
-                        update(
-                            &session_control,
-                            "resuming",
-                            None,
-                            Some(format!("{error:#}")),
-                        );
-                        let resumed = tokio::select! {
-                            resumed = resume_with_backoff(
-                                &RESUME_BACKOFF,
-                                |attempt| note_resume_attempt(&session_control, attempt),
-                                |_| join_world_session(
-                                    &endpoint,
-                                    addr.clone(),
-                                    world_name,
-                                    capability.as_str(),
-                                ),
-                            ) => Some(resumed),
-                            _ = wait_for_cancel(session_control.cancel.subscribe()) => None,
-                        };
-                        match resumed {
-                            None => break Ok(()),
-                            Some(Ok((resumed_session, view))) => {
-                                session = resumed_session;
-                                update(&session_control, "connected", Some(view), None);
-                                if let Ok(mut snapshot) = session_control.snapshot.lock() {
-                                    snapshot.notice = Some("resumed after a relay drop".to_owned());
-                                }
+                    // Chat and the open form outlive a resumed rejoin
+                    // (#31398); a fresh snapshot starts them afresh.
+                    let mut kept = KeptState::default();
+                    let result =
+                        loop {
+                            let error = match drive_session(
+                                &mut session,
+                                &session_control,
+                                &mut cancel_rx,
+                                capability.as_str(),
+                                &mut kept,
+                            )
+                            .await
+                            {
+                                Ok(()) => break Ok(()),
+                                Err(error) => error,
+                            };
+                            if !is_session_drop(&error) || *cancel_rx.borrow() {
+                                break Err(error);
                             }
-                            Some(Err(exhausted)) => break Err(anyhow::Error::new(exhausted)),
-                        }
-                    };
+                            update(
+                                &session_control,
+                                "resuming",
+                                None,
+                                Some(format!("{error:#}")),
+                            );
+                            // #31398: rejoin from the last applied event, so the
+                            // host replays only what the drop missed.
+                            let resume_point = session.resume_point();
+                            let resumed = tokio::select! {
+                                resumed = resume_with_backoff(
+                                    &RESUME_BACKOFF,
+                                    |attempt| note_resume_attempt(&session_control, attempt),
+                                    |_| join_world_session_from(
+                                        &endpoint,
+                                        addr.clone(),
+                                        world_name,
+                                        capability.as_str(),
+                                        resume_point.as_ref(),
+                                    ),
+                                ) => Some(resumed),
+                                _ = wait_for_cancel(session_control.cancel.subscribe()) => None,
+                            };
+                            match resumed {
+                                None => break Ok(()),
+                                Some(Ok((resumed_session, view))) => {
+                                    session = resumed_session;
+                                    if !session.resumed() {
+                                        kept = KeptState::default();
+                                    }
+                                    update(&session_control, "connected", Some(view), None);
+                                    if let Ok(mut snapshot) = session_control.snapshot.lock() {
+                                        snapshot.notice = Some(if session.resumed() {
+                                        "resumed after a relay drop, missed updates replayed"
+                                    } else {
+                                        "rejoined after a relay drop with a fresh snapshot"
+                                    }
+                                    .to_owned());
+                                    }
+                                }
+                                Some(Err(exhausted)) => break Err(anyhow::Error::new(exhausted)),
+                            }
+                        };
                     capability.zeroize();
                     endpoint.close().await;
                     result
@@ -327,11 +344,22 @@ fn note_resume_attempt(control: &SessionControl, attempt: usize) {
 
 /// Relay UI touches and host updates on one live session until the
 /// shell cancels (`Ok`) or the session fails (`Err`).
+/// Session state the app keeps across a resumed rejoin (#31398).
+#[derive(Default)]
+struct KeptState {
+    /// Answers to presented forms and the host's replies (#29878).
+    forms: FormTracker,
+    /// The world's chat (#30232): the join's snapshot seeds it, events
+    /// add to it, and a resumed rejoin's replayed events continue it.
+    chat: ChatLog,
+}
+
 async fn drive_session(
     session: &mut RemoteWorldSession,
     control: &SessionControl,
     cancel_rx: &mut watch::Receiver<bool>,
     capability: &str,
+    kept: &mut KeptState,
 ) -> anyhow::Result<()> {
     if *cancel_rx.borrow() {
         return Ok(());
@@ -342,11 +370,7 @@ async fn drive_session(
     // of as a bare release. A resumed session starts a fresh
     // translator: a press open on the dropped stream died with it.
     let mut gestures = AndroidGestures::new();
-    // Answers to presented forms and the host's replies (#29878). A
-    // resumed session took a fresh snapshot, so it starts afresh too.
-    let mut forms = FormTracker::default();
-    // The join's snapshot seeds the chat; events add to it (#30232).
-    let mut chat = ChatLog::default();
+    let KeptState { forms, chat } = kept;
     // The prefix of the records page last asked for (#30665).
     let mut records_prefix: Option<String> = None;
     // The prefix of the documents page last asked for (#30953).

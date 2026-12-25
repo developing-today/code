@@ -2,13 +2,17 @@
 
 Place one disc to surround a continuous line of rival discs between it and your own color. Diagonals count. A bracket can contain two or three rival colors. Every bracketed line flips at once. Only legal moves are selectable. If you have none, your turn passes automatically.
 
-Play ends when no seat can move. Each disc scores one point. The highest total wins and a shared lead draws. Easy chooses a legal move using the seed and turn. Normal maximizes immediate flips, while Hard prizes corners and edges and avoids giving away free corners.
+Play ends when no seat can move. Each disc scores one point. The highest total wins and a shared lead draws. Easy chooses a legal move using the seed and turn. Normal maximizes immediate flips, while Hard prizes corners and edges and avoids giving away free corners. Corners never flip back, so a move beside an empty corner can hand it to a rival — the view warns when the selected move does that.
+
+The seed rotates the opening by quarter-turns, so a new seed deals a genuinely different board. Your final score is A's discs minus 2 per assist (each Hint, Undo and Auto), graded S/A/B/C/D; the tally is part of the match and cannot be refunded by undoing or restoring. A decided match cannot be undone.
 
 ## Controls
 
-Four seats share a board. Before the first move, U cycles the number of humans from one through four. Humans take A first, then B, C and D. V cycles the computer level. A/D cycle legal moves, X plays the selection, B lets the computer play this human turn, and C advances a computer turn on hosts without automatic play. Enter `reset` to start over with the original seed.
+Four seats share a board; A is you. The view always shows `GOAL:` and `DANGER:` lines and a state-aware `Buttons: [...]` row listing exactly the commands that work right now — setup shows `[Left] [Right] [Play] [Hint] [Auto] [Humans] [Level] [Reset] [Help]`, a CPU turn shows `[Cpu] [Undo] [Reset] [Help]`, and a finished match shows `[Next] [Reset] [Help]`. Type a button label (brackets and capitals optional, e.g. `[PLAY]`, `play`, `x`) or its key: A/D or Left/Right cycle legal moves, X/Enter/Space plays the selection (its flip count is shown), Hint points at the Hard-rated move, Auto lets the computer play this human turn, Undo takes back the last turn, and Cpu advances a computer turn on hosts without automatic play. Before the first move, Humans (U) cycles one through four humans (A first, then B, C, D) and Level (V) cycles the computer level; after that setup is locked. Every rejected command explains itself in a `Notice:` line instead of failing silently, and `help` restates the goal.
 
-The pure Roc world drives the browser, program and stdio hosts. Snapshots store settings, the cursor and an ordered list of legal move indices. Restore replays those moves and checks that the snapshot is canonical. Invalid data starts a fresh game.
+`reset` (rematch) replays the same seed and round, preserving humans and level. After a match, `next` starts the next round: seed + 1 deals a rotated board, humans are preserved, and the CPU level steps up one (capped at Hard).
+
+The pure Roc world drives the browser, program and stdio hosts. Snapshots store settings, the cursor and an ordered list of legal move indices; the legacy F1 tape is unchanged for a round-1 match with no assists, and an additive F2 tape carries round and the assist tally otherwise. Restore replays those moves and checks that the snapshot is canonical, so forged boards or tallies are rejected. Invalid data starts a fresh game.
 
 ## Platforms and build
 
@@ -17,7 +21,7 @@ Declared in `app.toml` (`id = "compass-flip"`, `version = "0.1.0"`, `primary_gen
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/compass-flip-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `{"v":1,"subscribe":[],"requests":[]}` from `wants`)
-- **Tests:** 8 inline `expect` tests in `game/Game.roc` (`roc test game/main.roc`)
+- **Tests:** 12 inline `expect` tests in `game/Game.roc` (`roc test game/main.roc`), including full win and lose playthroughs
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
@@ -29,3 +33,20 @@ bash stdio/build.sh
 ```
 
 Lane SF: `[<] [>] [Play] [Hint] [Auto] [Undo]` button row (left/right/enter/space aliases), hint points at the Hard-rated move, undo replays all but the last turn, `[Next]` after a match deals seed+1 keeping humans/level, reset keeps humans/level, selected-move flip count shown.
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Inspect.stdio(Game.program)`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

@@ -34,7 +34,10 @@ Snippet : { hash : Str, text : List(Str), lang : Str, at : U64, ttl : U64 }
 
 ## `mode` picks the view: 0 none, 1 the draft, 2 the list, 3 a snippet, 4 a
 ## snippet's raw text and 5 a diff of snippets `a` and `b`. `log` holds the
-## accepted commands, which are the snapshot.
+## accepted commands, which are the snapshot. The arcade challenge overlays
+## the tool: `game` is 0 off, 1 playing, 2 won and 3 lost; `round` is 1 to 5
+## while playing, `level` rises on `next` after a win, and `hinted` records
+## whether this round's paid hint was bought.
 Model : {
     clock : U64,
     draft : List(Str),
@@ -45,12 +48,19 @@ Model : {
     log : List(Str),
     message : Str,
     ok : Bool,
+    game : U64,
+    round : U64,
+    score : U64,
+    lives : U64,
+    level : U64,
+    wrong : U64,
+    hinted : Bool,
 }
 
 title = "Pastebin & Snippet Share"
 app_id = "pastebin-snippet"
-help = "Add text with line <text>, then paste to store it under its SHA-256 hash. Try example."
-more = "Commands: line <text>, draft, clear, paste [lang <name>] [ttl <minutes>], get <hash>, raw <hash>, diff <hash> <hash>, list, wait <minutes>."
+help = "Add text with line <text>, then paste to store it under its SHA-256 hash. Try example. Or challenge for the arcade game."
+more = "Commands: line <text>, draft, clear, paste [lang <name>] [ttl <minutes>], get <hash>, raw <hash>, diff <hash> <hash>, list, wait <minutes>. Arcade: challenge, guess <number>, hint, next, restart, quit."
 draft_message = "Enter more lines, or paste to store the draft."
 
 live_max = 20
@@ -77,7 +87,7 @@ records : Model -> Str
 records = |model| Panel.records(panel(model))
 
 init : U64 -> Model
-init = |_seed| { clock: 0, draft: [], snippets: [], mode: 0, a: "", b: "", log: [], message: help, ok: Bool.True }
+init = |_seed| { clock: 0, draft: [], snippets: [], mode: 0, a: "", b: "", log: [], message: help, ok: Bool.True, game: 0, round: 0, score: 0, lives: 0, level: 0, wrong: 0, hinted: Bool.False }
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| match Commands.read(raw, 200) {
@@ -85,7 +95,7 @@ update = |model, _pid, raw| match Commands.read(raw, 200) {
     Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
     Help => { ..model, ok: Bool.True, message: "${more} ${help}" }
     Reset => init(0)
-    Example => example(model)
+    Example => if model.game != 0 { Commands.fail(model, "The pastebin is locked during the challenge. Enter quit to leave it first; reset abandons the run.") } else { example(model) }
     Submit(words) => apply(model, words, raw)
 }
 
@@ -322,7 +332,7 @@ diff_lines = |first, second| {
 }
 
 lines : Model -> List(Str)
-lines = |model| match model.mode {
+lines = |model| if model.game != 0 { challenge_lines(model) } else match model.mode {
     1 => List.concat(["Draft, ${plural(List.len(model.draft), "line")}, ${plural(byte_count(model.draft), "byte")}"], numbered(model.draft))
     2 => {
         shown = List.keep_if(model.snippets, |snip| live(model, snip))
@@ -359,7 +369,294 @@ lines = |model| match model.mode {
             List.concat(["--- ${short(left.hash)}", "+++ ${short(right.hash)}"], diff_lines(left.text, right.text))
         }
     }
-    _ => []
+    _ => [
+        "Arcade challenge: Lease Runner. Recover 5 snippets over 5 escalating rounds; wrong guesses cost integrity.",
+        "Buttons: challenge | example | help",
+    ]
+}
+
+# --- arcade challenge: Lease Runner ----------------------------------------------------
+##
+## Five escalating rounds about leases, bytes, diffs, expiry order and the
+## 20-snippet cap. The tool is locked while a run is live, so paste/get/raw
+## cannot be used as an oracle for an answer, and the correct option is never
+## named in the view or in a hint. A run starts with 50 score; a correct
+## guess pays the round's points, a wrong guess costs 25 score and 1 of 3
+## integrity, and losing all integrity loses the run. One hint per round
+## costs score and is refused when the score cannot pay it. Restart resets
+## the score, so there is nothing to farm; `next` after a win carries the
+## score into a harder level with shifted numbers. Every accepted move is
+## logged, so a snapshot can only replay moves actually made: a forged
+## snapshot cannot inject score, and any refused move in it restores the
+## empty pastebin (see `restore`).
+
+Question : { prompt : List(Str), options : List(Str), answer : U64, hint : Str, points : U64 }
+
+hint_cost : Model -> U64
+hint_cost = |model| 25 + 5 * (if model.level == 0 { 1 } else if model.level > 5 { 5 } else { model.level })
+
+make_question : List(Str), List(Str), Str, U64, U64 -> Question
+make_question = |prompt, base, hint, points, shift| {
+    count = List.len(base)
+    turn = if count == 0 { 0 } else { shift % count }
+    options = List.concat(List.drop_first(base, turn), List.take_first(base, turn))
+    answer = if turn == 0 { 1 } else { count - turn + 1 }
+    { prompt, options, answer, hint, points }
+}
+
+numbers : List(U64) -> List(Str)
+numbers = |values| List.map(values, |n| n.to_str())
+
+question : Model -> Question
+question = |model| {
+    v = if model.level == 0 { 0 } else { (model.level - 1) % 4 }
+    bonus = if model.level <= 1 { 0 } else { (model.level - 1) * 25 }
+    shift = model.round + v
+    match model.round {
+        1 => {
+            stored = 5 + v * 3
+            elapsed = 31 + v * 6
+            remaining = 60 - elapsed
+            prompt = [
+                "A snippet was stored at minute ${stored.to_str()} with a 60-minute lease. It is now minute ${(stored + elapsed).to_str()}.",
+                "How many minutes of lease remain?",
+            ]
+            make_question(prompt, numbers([remaining, elapsed, 60]), "The lease ends at stored minute + 60; subtract the current minute.", 100 + bonus, shift)
+        }
+        2 => {
+            filler = Str.repeat("x", 4 + v)
+            bytes = 10 + v
+            prompt = [
+                "Snippet lines:",
+                "  paste",
+                "  ${filler}",
+                "How many bytes is the stored text, lines joined by one newline, no trailing newline?",
+            ]
+            make_question(prompt, numbers([bytes, bytes + 1, bytes - 1, bytes + 4]), "Count both lines, then add exactly one byte for the joining newline.", 150 + bonus, shift)
+        }
+        3 => {
+            total = 5 + v
+            added = 2 + v
+            answer = total - 2 + added
+            rows = List.concat(
+                List.concat(
+                    List.map(seq(total - 2), |i| "  keep${(i + 1).to_str()}"),
+                    List.map(seq(2), |i| "- old${(i + 1).to_str()}"),
+                ),
+                List.map(seq(added), |i| "+ new${(i + 1).to_str()}"),
+            )
+            prompt = List.concat(
+                List.concat(["Diff from a ${total.to_str()}-line snippet to a second snippet:"], rows),
+                ["How many lines does the second snippet have?"],
+            )
+            make_question(prompt, numbers([answer, answer + 2, answer - 2, added]), "Start from the first count, subtract the - lines, add the + lines; space lines stay.", 200 + bonus, shift)
+        }
+        4 => {
+            names = ["alpha", "bravo", "charlie", "delta"]
+            stored_at = [12, 4, 30, 0]
+            leases = [48, 51, 31, 70]
+            rows = List.map_with_index(names, |name, i| {
+                at = (List.get(stored_at, i) ?? 0) + v * 2
+                ttl = List.get(leases, i) ?? 0
+                "${name}: stored at minute ${at.to_str()}, lease ${ttl.to_str()} minutes"
+            })
+            prompt = List.concat(rows, ["Which snippet's lease ends first?"])
+            make_question(prompt, ["bravo", "alpha", "charlie", "delta"], "Add stored minute + lease for each snippet and take the smallest end minute.", 250 + bonus, shift)
+        }
+        _ => {
+            wait = 8 + v * 3
+            room = 3 + v
+            offsets = Str.join_with(numbers(List.map(seq(5), |i| 3 + i * 3)), ", ")
+            prompt = [
+                "DANGER: the pastebin holds 19 live snippets and the cap is 20.",
+                "Five leases end in ${offsets} minutes; the rest have no lease. You wait ${wait.to_str()} minutes.",
+                "How many new snippets can you then paste before hitting the cap?",
+            ]
+            make_question(prompt, numbers([room, room + 2, room - 2, 20, room + 1]), "Count leases ending at or before the wait, subtract them from 19, then measure the room up to 20.", 400 + bonus, shift)
+        }
+    }
+}
+
+challenge_lines : Model -> List(Str)
+challenge_lines = |model| {
+    if model.game == 2 {
+        [
+            "ARCADE CHALLENGE - Lease Runner, level ${model.level.to_str()}: YOU WIN",
+            "Goal complete: all 5 snippets recovered. Final score ${model.score.to_str()}, integrity ${model.lives.to_str()}/3.",
+            "Buttons: next | restart | quit",
+            "Text commands work the same: next for a harder level (score carries), restart to replay this level from 50, quit to unlock the pastebin.",
+        ]
+    } else if model.game == 3 {
+        [
+            "ARCADE CHALLENGE - Lease Runner, level ${model.level.to_str()}: GAME OVER",
+            "Integrity ran out in round ${model.round.to_str()}/5. Final score ${model.score.to_str()}. The answer stays sealed.",
+            "Buttons: restart | quit",
+            "Text commands work the same: restart to replay this level from 50, quit to unlock the pastebin.",
+        ]
+    } else {
+        q = question(model)
+        danger = if model.lives <= 1 {
+            "DANGER: one integrity left - one more wrong guess loses the run."
+        } else if model.round == 5 {
+            "DANGER: final round - the last lease is about to end."
+        } else {
+            "Lease stable. Wrong guess: -25 score, -1 integrity."
+        }
+        head = [
+            "ARCADE CHALLENGE - Lease Runner, level ${model.level.to_str()}",
+            "Goal: recover all 5 snippets by answering each round before integrity runs out.",
+            "Round ${model.round.to_str()}/5  Score ${model.score.to_str()}  Integrity ${model.lives.to_str()}/3  Hint cost ${hint_cost(model).to_str()}",
+            danger,
+        ]
+        options = List.map_with_index(q.options, |option, i| "${(i + 1).to_str()}) ${option}")
+        buttons = Str.join_with(List.concat(List.map(seq(List.len(q.options)), |i| "guess ${(i + 1).to_str()}"), ["hint", "restart", "quit"]), " | ")
+        tail = List.concat(
+            if model.hinted { ["Hint bought: ${q.hint}"] } else { [] },
+            ["Buttons: ${buttons}", "Text: guess <number> takes the same path as the buttons."],
+        )
+        List.concat(List.concat(head, q.prompt), List.concat(options, tail))
+    }
+}
+
+is_game_command : Str -> Bool
+is_game_command = |word| word == "challenge" or word == "guess" or word == "hint" or word == "next" or word == "restart" or word == "quit"
+
+is_tool_command : Str -> Bool
+is_tool_command = |word| word == "line" or word == "draft" or word == "clear" or word == "paste" or word == "get" or word == "raw" or word == "diff" or word == "list" or word == "wait"
+
+fresh_run : Model, U64, U64, Str, Str -> Model
+fresh_run = |model, level, score, entry, message| {
+    { ..model, game: 1, round: 1, score, lives: 3, level, wrong: 0, hinted: Bool.False, log: logged(model, entry), ok: Bool.True, message }
+}
+
+challenge_apply : Model, Str, List(Str) -> Model
+challenge_apply = |model, command, words| {
+    count = List.len(words)
+    level = if model.level == 0 { 1 } else { model.level }
+    if command == "challenge" {
+        if count != 1 {
+            Commands.fail(model, "Use challenge on its own to start Lease Runner.")
+        } else if model.game != 0 {
+            Commands.fail(model, "A run is already live. Use guess <number>, hint, restart or quit.")
+        } else {
+            fresh_run(model, level, 50, "challenge", "Lease Runner level ${level.to_str()}: recover all 5 snippets. Round 1 of 5 - guess the option number.")
+        }
+    } else if command == "guess" {
+        if model.game == 0 {
+            Commands.fail(model, "No run is live. Enter challenge to start Lease Runner.")
+        } else if model.game != 1 {
+            Commands.fail(model, "The run is over. Use next (after a win), restart or quit.")
+        } else {
+            q = question(model)
+            pick = if count == 2 {
+                match parse_count(Commands.arg(words, 1)) {
+                    Count(n) => n
+                    NotCount => 0
+                }
+            } else {
+                0
+            }
+            if pick < 1 or pick > List.len(q.options) {
+                Commands.fail(model, "Invalid guess: give a whole option number from 1 to ${List.len(q.options).to_str()}, e.g. guess 1. No integrity lost.")
+            } else if pick == q.answer {
+                won = model.round >= 5
+                message = if won {
+                    "Correct (+${q.points.to_str()}). All 5 snippets recovered - YOU WIN with ${(model.score + q.points).to_str()}. Enter next, restart or quit."
+                } else {
+                    "Correct (+${q.points.to_str()}). Snippet recovered; round ${(model.round + 1).to_str()} of 5."
+                }
+                {
+                    ..model,
+                    game: if won { 2 } else { 1 },
+                    round: if won { 5 } else { model.round + 1 },
+                    score: model.score + q.points,
+                    wrong: 0,
+                    hinted: Bool.False,
+                    log: logged(model, "guess ${pick.to_str()}"),
+                    ok: Bool.True,
+                    message,
+                }
+            } else {
+                lives = if model.lives == 0 { 0 } else { model.lives - 1 }
+                score = if model.score >= 25 { model.score - 25 } else { 0 }
+                message = if lives == 0 {
+                    "Wrong (-25, integrity 0/3). GAME OVER in round ${model.round.to_str()}; the answer stays sealed. Enter restart or quit."
+                } else if lives == 1 {
+                    "Wrong (-25, integrity 1/3). DANGER: one more wrong guess loses the run."
+                } else {
+                    "Wrong (-25, integrity ${lives.to_str()}/3). The lease ticks on - guess again, or buy a hint."
+                }
+                {
+                    ..model,
+                    game: if lives == 0 { 3 } else { 1 },
+                    score,
+                    lives,
+                    wrong: model.wrong + 1,
+                    log: logged(model, "guess ${pick.to_str()}"),
+                    ok: Bool.True,
+                    message,
+                }
+            }
+        }
+    } else if command == "hint" {
+        if model.game != 1 or count != 1 {
+            Commands.fail(model, "Use hint on its own during a live round; it costs score.")
+        } else if model.hinted {
+            Commands.fail(model, "This round's hint is already bought and shown. One hint per round.")
+        } else if model.score < hint_cost(model) {
+            Commands.fail(model, "A hint costs ${hint_cost(model).to_str()} but your score is ${model.score.to_str()}; hints are never free. Earn score with a correct guess first.")
+        } else {
+            q = question(model)
+            {
+                ..model,
+                score: model.score - hint_cost(model),
+                hinted: Bool.True,
+                log: logged(model, "hint"),
+                ok: Bool.True,
+                message: "Hint (-${hint_cost(model).to_str()}): ${q.hint}",
+            }
+        }
+    } else if command == "next" {
+        if count != 1 {
+            Commands.fail(model, "Use next on its own after a win.")
+        } else if model.game != 2 {
+            Commands.fail(model, "next is only for after a win. Finish the run, or use restart or quit.")
+        } else if level >= 20 {
+            Commands.fail(model, "Level 20 is the top of Lease Runner. Use restart or quit.")
+        } else {
+            fresh_run(model, level + 1, model.score, "next", "Lease Runner level ${(level + 1).to_str()}: score ${model.score.to_str()} carries over, numbers shift, hints cost more. Round 1 of 5.")
+        }
+    } else if command == "restart" {
+        if count != 1 {
+            Commands.fail(model, "Use restart on its own to replay this level from 50.")
+        } else if model.game == 0 {
+            Commands.fail(model, "No run to restart. Enter challenge to start, or reset for the tool.")
+        } else {
+            fresh_run(model, level, 50, "restart", "Lease Runner level ${level.to_str()} restarted from 50; the old score is gone. Round 1 of 5.")
+        }
+    } else if command == "quit" {
+        if count != 1 {
+            Commands.fail(model, "Use quit on its own to leave the challenge.")
+        } else if model.game == 0 {
+            Commands.fail(model, "You are not in the challenge; the pastebin is already unlocked.")
+        } else {
+            {
+                ..model,
+                game: 0,
+                round: 0,
+                lives: 0,
+                wrong: 0,
+                hinted: Bool.False,
+                log: logged(model, "quit"),
+                ok: Bool.True,
+                message: "Left Lease Runner at level ${level.to_str()} with score ${model.score.to_str()}. The pastebin is unlocked; challenge starts a fresh run.",
+            }
+        }
+    } else if is_tool_command(command) {
+        Commands.fail(model, "The pastebin is locked during the challenge, so ${command} cannot check an answer. Enter quit to unlock it; your snippets and draft are kept.")
+    } else {
+        Commands.fail(model, "Unknown challenge command. Use guess <number>, hint, next, restart or quit.")
+    }
 }
 
 # --- commands --------------------------------------------------------------------------
@@ -475,7 +772,9 @@ apply : Model, List(Str), Str -> Model
 apply = |model, words, raw| {
     command = lower(Commands.arg(words, 0))
     count = List.len(words)
-    if command == "line" {
+    if is_game_command(command) or model.game != 0 {
+        challenge_apply(model, command, words)
+    } else if command == "line" {
         add_line(model, raw)
     } else if command == "draft" and count == 1 {
         { ..model, mode: 1, log: logged(model, "draft"), ok: Bool.True, message: draft_message }
@@ -535,7 +834,7 @@ snapshot : Model -> Str
 snapshot = |model| Str.join_with(model.log, "\n")
 
 known_word : Str -> Bool
-known_word = |word| is_view(word) or word == "line" or word == "paste" or word == "wait" or word == "clear"
+known_word = |word| is_view(word) or is_game_command(word) or word == "line" or word == "paste" or word == "wait" or word == "clear"
 
 ## Replays the logged commands; any refused or unknown command restores the
 ## empty pastebin.
@@ -626,3 +925,59 @@ expect {
 expect restore(snapshot(example(init(0)))) == example(init(0))
 expect restore("") == init(0) and restore("get beef") == init(0) and restore("help") == init(0) and restore("line a\nbogus") == init(0)
 expect Str.contains(view(example(init(0))), "Pastebin & Snippet Share") and Str.contains(records(example(init(0))), "7144754e4118") and Str.contains(stdio_view(example(init(0))), "fn main()")
+# Arcade challenge: a full win, then next carries the score into level 2.
+expect {
+    won = run(["challenge", "guess 3", "guess 3", "guess 2", "guess 1", "guess 1"])
+    won.game == 2 and won.score == 1150 and won.lives == 3 and Str.contains(view(won), "YOU WIN")
+        and Str.contains(view(won), "Buttons: next | restart | quit")
+        and restore(snapshot(won)) == won
+}
+expect {
+    level2 = run(["challenge", "guess 3", "guess 3", "guess 2", "guess 1", "guess 1", "next"])
+    level2.game == 1 and level2.level == 2 and level2.round == 1 and level2.score == 1150
+        and update(level2, 1, "guess 2").round == 2
+        and run(["challenge", "guess 3", "guess 3", "guess 2", "guess 1", "guess 1", "restart"]).score == 50
+}
+# A full loss: three wrong guesses spend all integrity, DANGER shows at one.
+expect {
+    hurt = run(["challenge", "guess 1", "guess 1"])
+    lost = update(hurt, 1, "guess 1")
+    Str.contains(hurt.message, "DANGER") and Str.contains(view(hurt), "DANGER")
+        and lost.game == 3 and lost.lives == 0 and lost.score == 0
+        and Str.contains(view(lost), "GAME OVER") and Str.contains(view(lost), "Buttons: restart | quit")
+        and !update(lost, 1, "next").ok and update(lost, 1, "restart").game == 1
+}
+# Goal, status and the verbatim Buttons row are declared; round 5 escalates.
+expect {
+    start = run(["challenge"])
+    final = run(["challenge", "guess 3", "guess 3", "guess 2", "guess 1"])
+    Str.contains(view(start), "Goal: recover all 5 snippets")
+        and Str.contains(view(start), "Round 1/5  Score 50  Integrity 3/3")
+        and Str.contains(view(start), "Buttons: guess 1 | guess 2 | guess 3 | hint | restart | quit")
+        and final.round == 5 and Str.contains(view(final), "guess 5") and Str.contains(view(final), "DANGER: final round")
+}
+# Hints cost score, once per round, and are refused when the score cannot pay.
+expect {
+    hinted = run(["challenge", "hint"])
+    broke = run(["challenge", "guess 1", "guess 1"])
+    hinted.score == 20 and hinted.hinted and !update(hinted, 1, "hint").ok
+        and broke.score == 0 and !broke.hinted and !update(broke, 1, "hint").ok and update(broke, 1, "hint").score == 0
+}
+# Invalid input and the locked tool give feedback and change nothing.
+expect {
+    start = run(["challenge"])
+    !update(start, 1, "guess 0").ok and !update(start, 1, "guess 9").ok and !update(start, 1, "guess x").ok
+        and !update(start, 1, "guess").ok and !update(start, 1, "frobnicate").ok
+        and update(start, 1, "guess 9").lives == 3 and update(start, 1, "guess 9").score == 50
+        and !update(start, 1, "line a").ok and !update(start, 1, "paste").ok and !update(start, 1, "get ca97").ok
+        and !update(start, 1, "example").ok and update(start, 1, "example").game == 1
+        and !update(init(0), 1, "guess 1").ok and !update(init(0), 1, "next").ok and !update(start, 1, "next").ok
+}
+# Quitting unlocks the tool with its snippets intact; forged snapshots fail.
+expect {
+    back = run(["line a", "paste", "challenge", "quit", "get ca97"])
+    back.ok and back.game == 0 and List.len(back.snippets) == 1
+        and restore("guess 3") == init(0) and restore("challenge\nhint\nhint") == init(0)
+        and restore("challenge\nnext") == init(0) and restore("challenge\nguess 9") == init(0)
+        and restore("challenge\nguess 3").round == 2
+}

@@ -59,6 +59,6 @@ Primary references:
 3. **Use `some` Pressure for Autoscaling & Capacity Planning**: Rising `cpu`
    `some` pressure signals runnable-queue contention even when average CPU
    utilization looks moderate across bursty intervals.
-| Line | Definition | Operational Meaning |
-| --- | --- | --- |
-| **`some`** | % of time at least one runnable task is stalled waiting for the resource | Early latency impact; other tasks may still make productive CPU progress |
+   | Line | Definition | Operational Meaning |
+   | --- | --- | --- |
+   | **`some`** | % of time at least one runnable task is stalled waiting for the resource | Early latency impact; other tasks may still make productive CPU progress |

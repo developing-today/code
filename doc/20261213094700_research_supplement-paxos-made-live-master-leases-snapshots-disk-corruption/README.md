@@ -38,8 +38,8 @@ This supplement synthesizes the production consensus engineering lessons from [C
 
 - [Paxos Made Live -- An Engineering Perspective (Chandra, Griesemer, Redstone, PODC 2007)](https://www.read.seas.harvard.edu/~kohler/class/08w-dsi/chandra07paxos.pdf)
 - [Paxos Made Live -- Papers We Love Overview](https://paperswelove.org/papers/paxos-made-live-an-engineering-perspective-5323e301/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Corrupted/wiped replica causes split-brain commit | Restarting a replica with an empty local log and immediately allowing it to participate in Phase 1/2 voting | Force disk-wiped replicas into non-voting recovery until they catch up past a newly committed instance |
-| Tail-latency spikes during log compaction | Pausing log execution while serializing a full state-machine snapshot to disk | Use handle-based asynchronous snapshots (record instance + membership handle, write snapshot concurrently, then truncate) |
-| Subtle protocol bugs survive unit tests | Non-deterministic network/crash schedules hide rare interleavings | Run deterministic simulation and runtime consistency checks (e.g., periodic state checksums across replicas) |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Corrupted/wiped replica causes split-brain commit | Restarting a replica with an empty local log and immediately allowing it to participate in Phase 1/2 voting | Force disk-wiped replicas into non-voting recovery until they catch up past a newly committed instance |
+  | Tail-latency spikes during log compaction | Pausing log execution while serializing a full state-machine snapshot to disk | Use handle-based asynchronous snapshots (record instance + membership handle, write snapshot concurrently, then truncate) |
+  | Subtle protocol bugs survive unit tests | Non-deterministic network/crash schedules hide rare interleavings | Run deterministic simulation and runtime consistency checks (e.g., periodic state checksums across replicas) |

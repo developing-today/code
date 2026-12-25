@@ -52,9 +52,9 @@ Primary references:
 3. **Pair Fan-Out Queries with Canary Probes**: Gate expensive or
    user-supplied scatter-gather queries with a 1-2 shard canary probe before
    broadcasting across all partitions.
-| Pattern | Mechanism | Cost & Primary Benefit |
-| --- | --- | --- |
-| **Hedged Requests** | Wait a short delay (typically the 95th-percentile latency) before issuing a duplicate read to a second replica; use whichever finishes first and cancel the other | Cuts 99.9th-percentile latency dramatically with only ~5% extra load when deferred to p95 |
-| **Tied Requests** | Enqueue the request on two replicas simultaneously, tagging each with the peer's identity so whichever starts execution first immediately sends a cancellation to the peer's queue | Reduces queuing delay without waiting for a p95 timer, while capping wasted execution work |
-| **Canary Requests** | Probe 1-2 leaf servers before fanning out a new or untrusted query to all shards | Prevents a deterministic crash-inducing query from taking down every replica simultaneously |
-| **Micro-Partitions** | Assign many small partitions per physical machine rather than a 1:1 shard-to-host mapping | Smooths load imbalance and speeds recovery across remaining healthy nodes |
+   | Pattern | Mechanism | Cost & Primary Benefit |
+   | --- | --- | --- |
+   | **Hedged Requests** | Wait a short delay (typically the 95th-percentile latency) before issuing a duplicate read to a second replica; use whichever finishes first and cancel the other | Cuts 99.9th-percentile latency dramatically with only ~5% extra load when deferred to p95 |
+   | **Tied Requests** | Enqueue the request on two replicas simultaneously, tagging each with the peer's identity so whichever starts execution first immediately sends a cancellation to the peer's queue | Reduces queuing delay without waiting for a p95 timer, while capping wasted execution work |
+   | **Canary Requests** | Probe 1-2 leaf servers before fanning out a new or untrusted query to all shards | Prevents a deterministic crash-inducing query from taking down every replica simultaneously |
+   | **Micro-Partitions** | Assign many small partitions per physical machine rather than a 1:1 shard-to-host mapping | Smooths load imbalance and speeds recovery across remaining healthy nodes |

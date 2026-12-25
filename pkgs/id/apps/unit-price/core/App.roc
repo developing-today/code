@@ -41,8 +41,10 @@ view = |model| layout(model, 80, 24)
 panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: display_lines(model), message: model.message, ok: model.ok }
 
+## Calculator results are hidden while a round is unanswered, so a
+## comparison entered before the game cannot leak the round's answer.
 display_lines : Model -> List(Str)
-display_lines = |model| List.concat(lines(model), challenge_lines(model))
+display_lines = |model| List.concat(if active_round(model) { [] } else { lines(model) }, challenge_lines(model))
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
@@ -63,15 +65,43 @@ records = |model| Panel.records(panel(model))
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "To compare prices per ounce, use each package’s weight in ounces. ${help} Challenge: challenge starts 5 rounds; answer a, answer b, or answer tie; hint costs 30 pts; next advances. ${workspace_help}", { reset: init, example, apply: run_words })
 
+## Canonicalise command words (case, [brackets], trailing punctuation)
+## so button labels like "Answer B" and typed "[answer b]" drive the
+## same commands as lowercase text. Only the matching copy is folded;
+## workspace arguments (preset names) keep their original case.
+canon_word : Str -> Str
+canon_word = |word| Str.from_utf8_lossy(List.map(List.keep_if(Str.to_utf8(word), |b| b != 91 and b != 93 and b != 46 and b != 33 and b != 63), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
+active_round : Model -> Bool
+active_round = |model| model.challenge.stage > 0 and !model.challenge.done and !model.challenge.answered
+
 run_words : Model, List(Str) -> Model
-run_words = |model, words| match words {
-    ["challenge"] => start_challenge(model)
-    ["next"] => next_round(model)
-    ["hint"] => use_hint(model)
-    ["answer", pick] => answer_round(model, pick)
-    _ => match apply_workspace(model, words) {
-        Handled(next) => next
-        NotWorkspace => apply(model, words)
+run_words = |model, words| {
+    canon = List.map(words, canon_word)
+    head = Commands.arg(canon, 0)
+    oracle = head == "compare" or head == "preset" or head == "presets" or head == "pin" or head == "undo" or head == "redo" or head == "export" or head == "history"
+    if oracle and active_round(model) {
+        { ..model, ok: Bool.False, message: "Danger: calculator locked during round ${model.challenge.stage.to_str()} - no oracle! Answer a, b, or tie, or pay 30 pts for hint." }
+    } else match canon {
+        ["challenge"] => start_challenge(model)
+        ["play"] => start_challenge(model)
+        ["start"] => start_challenge(model)
+        ["next"] => next_round(model)
+        ["continue"] => next_round(model)
+        ["hint"] => use_hint(model)
+        ["answer", pick] => answer_round(model, pick)
+        ["pick", pick] => answer_round(model, pick)
+        ["a"] => answer_round(model, head)
+        ["b"] => answer_round(model, head)
+        ["tie"] => answer_round(model, head)
+        _ => match apply_workspace(model, words) {
+            Handled(next) => next
+            NotWorkspace => if head == "compare" {
+                apply(model, List.concat(["compare"], List.drop_first(words, 1)))
+            } else {
+                apply(model, words)
+            }
+        }
     }
 }
 
@@ -124,7 +154,11 @@ init = |_seed| {
 }
 
 example : Model -> Model
-example = |model| apply(model, ["compare", "3.75", "12", "6.50", "24"])
+example = |model| if active_round(model) {
+    { ..model, ok: Bool.False, message: "Danger: calculator locked during round ${model.challenge.stage.to_str()} - no oracle! Answer a, b, or tie, or pay 30 pts for hint." }
+} else {
+    apply(model, ["compare", "3.75", "12", "6.50", "24"])
+}
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
@@ -132,7 +166,9 @@ apply = |model, words| {
     size_a = Portions.amount(Commands.arg(words, 2), 3)
     price_b = Portions.amount(Commands.arg(words, 3), 2)
     size_b = Portions.amount(Commands.arg(words, 4), 3)
-    if Commands.arg(words, 0) != "compare" or List.len(words) != 5 {
+    if Commands.arg(words, 0) != "compare" {
+        { ..model, ok: Bool.False, message: "Unknown command '${Commands.arg(words, 0)}'. ${help}" }
+    } else if List.len(words) != 5 {
         { ..model, ok: Bool.False, message: help }
     } else if price_a == Portions.invalid or price_b == Portions.invalid {
         { ..model, ok: Bool.False, message: "Enter prices from 0 to 999999.99." }
@@ -341,10 +377,18 @@ decode_challenge = |text| {
     hinted = num(7)
     done = num(8)
     ok_flag = num(9)
+    rounds_done = if stage >= 1 and stage <= 5 and answered <= 1 { stage - 1 + answered } else { 0 }
+    losses = if wins <= rounds_done { rounds_done - wins } else { 99 }
+    max_score = if rounds_done == 0 { 0 } else { 100 * rounds_done + 75 * rounds_done * (rounds_done - 1) / 2 }
     valid = Commands.arg(words, 0) == "ch" and List.len(words) == 10 and
         stage >= 1 and stage <= 5 and score != Portions.invalid and
         streak <= 5 and wins <= 5 and lives <= 3 and
-        answered <= 1 and hinted <= 1 and done <= 1 and ok_flag <= 1
+        answered <= 1 and hinted <= 1 and done <= 1 and ok_flag <= 1 and
+        wins <= rounds_done and losses <= 3 and lives + losses == 3 and
+        (done == 1) == (lives == 0 or (stage == 5 and answered == 1)) and
+        streak <= wins and (wins < rounds_done or streak == wins) and
+        (wins > 0 or score == 0) and score <= max_score and
+        (hinted == 0 or answered == 1 or score + 30 <= max_score)
     if valid {
         Ok({
             challenge: { stage, score, streak, wins, lives, answered: answered == 1, hinted: hinted == 1, done: done == 1 },
@@ -376,7 +420,7 @@ Scenario : { item : Str, price_a : U64, size_a : U64, price_b : U64, size_b : U6
 
 scenario_for : U64 -> Scenario
 scenario_for = |stage| match stage {
-    1 => { item: "Cereal", price_a: 375, size_a: 12000, price_b: 650, size_b: 24000 }
+    1 => { item: "Pasta", price_a: 289, size_a: 16000, price_b: 499, size_b: 32000 }
     2 => { item: "Rice", price_a: 180, size_a: 12000, price_b: 390, size_b: 24000 }
     3 => { item: "Coffee", price_a: 200, size_a: 8000, price_b: 300, size_b: 12000 }
     4 => { item: "Detergent", price_a: 749, size_a: 50000, price_b: 1099, size_b: 75000 }
@@ -428,17 +472,19 @@ challenge_message = |c| {
 challenge_lines : Model -> List(Str)
 challenge_lines = |model| {
     c = model.challenge
-    buttons = "[Challenge] [Answer A] [Answer B] [Answer Tie] [Next] [Hint] [Help] [Reset]"
+    buttons = "Buttons: [challenge] [answer a] [answer b] [answer tie] [next] [hint] [help] [reset]"
     if c.stage == 0 {
         ["Goal: challenge = 5 rounds, pick the cheaper unit price!", buttons]
     } else if c.done {
         ["Challenge over: score ${c.score.to_str()} wins ${c.wins.to_str()}/5 grade ${grade_for(c.wins)}", buttons]
     } else {
-        [
-            "Goal: round ${c.stage.to_str()}/5 score ${c.score.to_str()} streak ${c.streak.to_str()} lives ${c.lives.to_str()} - answer a, b, or tie!",
-            scenario_text(c.stage),
-            buttons,
-        ]
+        List.concat(
+            [
+                "Goal: round ${c.stage.to_str()}/5 score ${c.score.to_str()} streak ${c.streak.to_str()} lives ${c.lives.to_str()} - answer a, b, or tie! Hint costs 30 pts.",
+                scenario_text(c.stage),
+            ],
+            List.concat(if c.lives == 1 and !c.answered { ["Danger: one life left - a wrong answer ends the game!"] } else { [] }, [buttons]),
+        )
     }
 }
 
@@ -446,7 +492,7 @@ start_challenge : Model -> Model
 start_challenge = |model| {
     fresh = { stage: 1, score: 0, streak: 0, wins: 0, lives: 3, answered: Bool.False, hinted: Bool.False, done: Bool.False }
     warning = if model.challenge.stage > 0 and !model.challenge.done {
-        "Warning: restarting loses your score of ${model.challenge.score.to_str()}. "
+        "Restarted: previous score of ${model.challenge.score.to_str()} lost. "
     } else {
         ""
     }
@@ -459,7 +505,7 @@ next_round = |model| {
     if c.stage == 0 {
         start_challenge(model)
     } else if c.done {
-        { ..model, ok: Bool.True, message: challenge_message(c) }
+        start_challenge(model)
     } else if !c.answered {
         { ..model, ok: Bool.False, message: "Danger: answer round ${c.stage.to_str()} first (answer a, b, or tie) - skipping is not allowed!" }
     } else {
@@ -479,6 +525,8 @@ use_hint = |model| {
         { ..model, ok: Bool.False, message: "Round ${c.stage.to_str()} is already answered. Type next." }
     } else if c.hinted {
         { ..model, ok: Bool.True, message: "Hint (already paid): ${rates}" }
+    } else if c.score < 30 {
+        { ..model, ok: Bool.False, message: "Hint costs 30 pts; you have ${c.score.to_str()}. Bank points by answering a round first - no free hints!" }
     } else {
         charged = { ..c, hinted: Bool.True, score: if c.score >= 30 { c.score - 30 } else { 0 } }
         { ..model, ok: Bool.True, challenge: charged, message: "Hint (-30 pts): ${rates} Score ${charged.score.to_str()}." }
@@ -604,9 +652,9 @@ expect {
 expect {
     m = update(init(0), 1, "challenge")
     m.ok and m.challenge.stage == 1 and m.challenge.lives == 3 and
-        Str.contains(m.message, "Round 1 Cereal") and
+        Str.contains(m.message, "Round 1 Pasta") and
         Str.contains(view(m), "Goal: round 1/5") and
-        Str.contains(view(m), "[Challenge] [Answer A] [Answer B] [Answer Tie] [Next] [Hint] [Help] [Reset]")
+        Str.contains(view(m), "Buttons: [challenge] [answer a] [answer b] [answer tie] [next] [hint] [help] [reset]")
 }
 expect {
     m1 = update(init(0), 1, "challenge")
@@ -666,3 +714,57 @@ expect {
         Str.contains(r3.message, "Game over") and Str.contains(r3.message, "grade F")
 }
 expect snapshot(init(0)) == "" and restore("compare 3.75 12.000 6.50 24.000").challenge.stage == 0
+
+## Second-pass oracles: canonical buttons, no free hint, no oracle,
+## forged snapshots rejected, restart after done, unknown feedback.
+expect {
+    m1 = update(init(0), 1, "Challenge")
+    m2 = update(m1, 1, "Answer B")
+    m2.ok and m2.challenge.score == 100 and m2.challenge.wins == 1
+}
+expect {
+    m1 = update(init(0), 1, "challenge")
+    m2 = update(m1, 1, "[answer b]")
+    m2.ok and m2.challenge.score == 100
+}
+expect {
+    m1 = update(init(0), 1, "challenge")
+    h = update(m1, 1, "hint")
+    !h.ok and h.challenge.score == 0 and !h.challenge.hinted and
+        Str.contains(h.message, "no free hints") and !Str.contains(h.message, "/unit")
+}
+expect {
+    m1 = update(init(0), 1, "challenge")
+    calc = update(m1, 1, "compare 2.89 16 4.99 32")
+    ex = update(m1, 1, "example")
+    un = update(m1, 1, "undo")
+    !calc.ok and !ex.ok and !un.ok and
+        Str.contains(calc.message, "calculator locked") and
+        calc.challenge == m1.challenge and lines(calc) == []
+}
+expect {
+    m1 = update(example(init(0)), 1, "challenge")
+    !Str.contains(view(m1), "B costs less per unit") and
+        Str.contains(view(m1), "Round 1 Pasta")
+}
+expect restore("up2\nch 5 9999 5 5 3 0 0 0 1\nmsg\t\n") == init(0)
+expect restore("up2\nch 5 0 0 0 0 1 0 0 1\nmsg\t\n") == init(0)
+expect restore("up2\nch 1 0 0 0 3 0 1 0 1\nmsg\t\n") == init(0)
+expect restore("up2\nch 2 100 1 1 2 0 0 0 1\nmsg\t\n") == init(0)
+expect {
+    r1 = update(update(init(0), 1, "challenge"), 1, "b")
+    r2 = update(update(r1, 1, "next"), 1, "a")
+    r3 = update(update(r2, 1, "next"), 1, "tie")
+    r4 = update(update(r3, 1, "next"), 1, "b")
+    r5 = update(update(r4, 1, "next"), 1, "a")
+    again = update(r5, 1, "next")
+    r5.challenge.done and r5.challenge.score == 1250 and
+        again.challenge.stage == 1 and again.challenge.score == 0 and
+        again.challenge.lives == 3 and !again.challenge.done
+}
+expect {
+    m1 = update(init(0), 1, "challenge")
+    bad = update(m1, 1, "frobnicate")
+    !bad.ok and Str.contains(bad.message, "Unknown command 'frobnicate'") and
+        bad.challenge == m1.challenge and !bad.challenge.answered
+}

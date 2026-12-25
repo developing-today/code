@@ -6,6 +6,7 @@ spawn another session for the same task. Every attempt carries a key,
 a replay of the same key returns the original session, a key is never
 reused across tasks, and one task never gets two created sessions.
 """
+
 from __future__ import annotations
 
 import sys
@@ -33,42 +34,52 @@ def validate_attempts(attempts: list) -> list[str]:
             if prior.get("task_id") != task:
                 errors.append(
                     f"idempotency key {key!r} reused across tasks "
-                    f"{prior.get('task_id')} and {task}")
-            elif (prior.get("session_id") and session
-                  and prior["session_id"] != session):
+                    f"{prior.get('task_id')} and {task}"
+                )
+            elif prior.get("session_id") and session and prior["session_id"] != session:
                 errors.append(
                     f"replay of key {key!r} returned session {session}, "
-                    f"not original {prior['session_id']}")
+                    f"not original {prior['session_id']}"
+                )
         if outcome == "created":
             if not session:
                 errors.append(f"task {task} created without session_id")
-            elif task in created_by_task and \
-                    created_by_task[task] != session:
+            elif task in created_by_task and created_by_task[task] != session:
                 errors.append(
                     f"task {task} got duplicate sessions "
-                    f"{created_by_task[task]} and {session}")
+                    f"{created_by_task[task]} and {session}"
+                )
             else:
                 created_by_task[task] = session
         elif outcome == "failed_before_create":
             if session:
                 errors.append(
-                    f"task {task} failed_before_create yet has "
-                    f"session {session}")
+                    f"task {task} failed_before_create yet has session {session}"
+                )
         elif outcome not in ("replayed", "failed_unknown"):
             errors.append(f"task {task} unknown outcome {outcome!r}")
         if outcome == "failed_unknown" and not att.get("reconcile_by_key"):
             errors.append(
-                f"task {task} ambiguous failure not reconciled by key "
-                "before retry")
+                f"task {task} ambiguous failure not reconciled by key before retry"
+            )
     return errors
 
 
 def main() -> int:
     attempts = [
-        {"task_id": 29433, "idempotency_key": "task-29433-v1",
-         "session_id": "s1", "outcome": "created"},
-        {"task_id": 29433, "idempotency_key": "task-29433-v1",
-         "session_id": "s1", "outcome": "replayed"}]
+        {
+            "task_id": 29433,
+            "idempotency_key": "task-29433-v1",
+            "session_id": "s1",
+            "outcome": "created",
+        },
+        {
+            "task_id": 29433,
+            "idempotency_key": "task-29433-v1",
+            "session_id": "s1",
+            "outcome": "replayed",
+        },
+    ]
     errs = validate_attempts(attempts)
     print("pm_dispatch_idempotency_guard self-check:", errs or "ok")
     return 1 if errs else 0

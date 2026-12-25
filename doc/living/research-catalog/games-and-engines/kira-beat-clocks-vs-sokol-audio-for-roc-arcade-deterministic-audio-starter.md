@@ -19,21 +19,21 @@ Hosting audio for the 298-game **ROC Arcade** catalog pits two sharply different
 
 ## 2. Side-by-Side Architecture Comparison
 
-| Dimension | Kira (`0.12.6`, Rust) | `sokol_audio.h` (C99 / Zig / Rust FFI) |
-| --- | --- | --- |
-| **Abstraction Level** | Full game audio engine (`AudioManager`, `TrackBuilder`, `Clock`, `Tween`, `Modulator`, `Spatial`) | Thin OS audio-stream abstraction (32-bit float PCM `-1.0..+1.0`, tightly packed mono/stereo frames) |
-| **Execution Model** | Lock-free gameplay→audio command queues (`command_writers_and_readers`) over `cpal` backend | Two mutually exclusive modes: **Callback** (separate audio thread except Emscripten) or **Push** (main-loop ring buffer) |
-| **Asset Decoding** | Built-in `symphonia` (`mp3`, `ogg`, `vorbis`, `flac`, `wav`, `pcm`) via `StaticSoundData` & `StreamingSoundData` | None (bring your own decoder or procedural synthesizer) |
-| **Beat & Parameter Sync** | First-class `Clock` (`ClockSpeed::TicksPerMinute`), `StartTime`, `Tween`/`Easing`, `FilterBuilder` | Manual sample-counter arithmetic inside the PCM generator |
-| **Real-Time Safety** | Optional `assert_no_alloc` feature panics if audio thread allocates/deallocates; `cpal-realtime` default | Zero-allocation C99 callback by design when paired with fixed-state synth |
-| **Dev-Build Trap** | Explicit docs warning: unoptimized `dev` builds cause poor playback & slow loading; set `opt-level = 3` for `kira`, `cpal`, `symphonia*` | Minimal C99 overhead even in debug builds |
+| Dimension                 | Kira (`0.12.6`, Rust)                                                                                                                    | `sokol_audio.h` (C99 / Zig / Rust FFI)                                                                                   |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| **Abstraction Level**     | Full game audio engine (`AudioManager`, `TrackBuilder`, `Clock`, `Tween`, `Modulator`, `Spatial`)                                        | Thin OS audio-stream abstraction (32-bit float PCM `-1.0..+1.0`, tightly packed mono/stereo frames)                      |
+| **Execution Model**       | Lock-free gameplay→audio command queues (`command_writers_and_readers`) over `cpal` backend                                              | Two mutually exclusive modes: **Callback** (separate audio thread except Emscripten) or **Push** (main-loop ring buffer) |
+| **Asset Decoding**        | Built-in `symphonia` (`mp3`, `ogg`, `vorbis`, `flac`, `wav`, `pcm`) via `StaticSoundData` & `StreamingSoundData`                         | None (bring your own decoder or procedural synthesizer)                                                                  |
+| **Beat & Parameter Sync** | First-class `Clock` (`ClockSpeed::TicksPerMinute`), `StartTime`, `Tween`/`Easing`, `FilterBuilder`                                       | Manual sample-counter arithmetic inside the PCM generator                                                                |
+| **Real-Time Safety**      | Optional `assert_no_alloc` feature panics if audio thread allocates/deallocates; `cpal-realtime` default                                 | Zero-allocation C99 callback by design when paired with fixed-state synth                                                |
+| **Dev-Build Trap**        | Explicit docs warning: unoptimized `dev` builds cause poor playback & slow loading; set `opt-level = 3` for `kira`, `cpal`, `symphonia*` | Minimal C99 overhead even in debug builds                                                                                |
 
 ## 3. Mechanics & Deterministic Host Patterns
 
 ### 3.1 Kira (`0.12.6`) Building Blocks
 
 - **Cargo features**: Default features enable `cpal`, `cpal-realtime`, `cpal-realtime-dbus`, and `symphonia` (`mp3`, `ogg`, `vorbis`, `flac`, `wav`, `pcm`). Optional `serde` supports serializing settings, and `assert_no_alloc` enforces allocation-free audio-thread execution in test/CI builds ([Kira 0.12.6 Docs.rs](https://docs.rs/kira/latest/kira/)).
-- **Custom procedural synthesis inside Kira**: Kira is not limited to pre-recorded files. Implementing Kira's `Sound`, `Effect`, and `Modulator` traits with `command_writers_and_readers` lets a host run a deterministic chiptune/FM synthesizer *inside* Kira's mixer graph, gaining sub-track reverb/low-pass `FilterBuilder` effects, `Tween` ducking, and `Clock`-quantized note triggers without giving up procedural audio ([Kira 0.12.6 Docs.rs](https://docs.rs/kira/latest/kira/)).
+- **Custom procedural synthesis inside Kira**: Kira is not limited to pre-recorded files. Implementing Kira's `Sound`, `Effect`, and `Modulator` traits with `command_writers_and_readers` lets a host run a deterministic chiptune/FM synthesizer _inside_ Kira's mixer graph, gaining sub-track reverb/low-pass `FilterBuilder` effects, `Tween` ducking, and `Clock`-quantized note triggers without giving up procedural audio ([Kira 0.12.6 Docs.rs](https://docs.rs/kira/latest/kira/)).
 - **Mandatory Cargo profile rule**: Per Kira's crate documentation, workspace `Cargo.toml` must enable `[profile.dev.package.kira] opt-level = 3` (alongside `cpal` and `symphonia*`) so debug-mode arcade iteration does not crackle or stall asset loading.
 
 ### 3.2 `sokol_audio.h` Dual Modes
@@ -62,16 +62,19 @@ Hosting audio for the 298-game **ROC Arcade** catalog pits two sharply different
 ## 6. Evidence Classification
 
 ### Verified Facts
+
 - Kira `0.12.6` provides `AudioManager`, `StaticSoundData`, `StreamingSoundData`, `Tween`/`Easing`, `TrackBuilder` sub-tracks with `FilterBuilder` effects, `Clock`/`ClockSpeed::TicksPerMinute`, `StartTime`, `Modulator`, and `Spatial`, plus custom `Sound`/`Effect`/`Modulator` traits using `command_writers_and_readers` ([Kira 0.12.6 Docs.rs](https://docs.rs/kira/latest/kira/)).
 - Kira's default features include `cpal`, `cpal-realtime`, `cpal-realtime-dbus`, and `symphonia` (`mp3`, `ogg`, `vorbis`, `flac`, `wav`, `pcm`); optional features include `serde` and `assert_no_alloc` (which panics on audio-thread allocation/deallocation) ([Kira 0.12.6 Docs.rs](https://docs.rs/kira/latest/kira/)).
 - Kira's documentation explicitly warns that unoptimized `dev` profiles cause poor audio playback and slow file loading and recommends `[profile.dev.package.kira] opt-level = 3` (alongside `cpal` and `symphonia*`) ([Kira 0.12.6 Docs.rs](https://docs.rs/kira/latest/kira/)).
 - `sokol_audio.h` is a standalone C99 header offering two mutually exclusive modes—Callback (separate audio thread except Emscripten) and Push (main-loop ring buffer)—using tightly packed 32-bit float samples in `-1.0..+1.0` ([floooh/sokol `sokol_audio.h`](https://github.com/floooh/sokol/blob/master/sokol_audio.h)).
 
 ### Vendor / Project Claims
+
 - Kira positions itself as an expressive, backend-agnostic game audio library tailored for adaptive music and real-time parameter tweens ([Kira 0.12.6 Docs.rs](https://docs.rs/kira/latest/kira/)).
 - `sokol` positions `sokol_audio.h` as a minimal, cross-platform C99 audio-streaming backend designed to pair cleanly with `sokol_app.h` and `sokol_gfx.h` ([floooh/sokol](https://github.com/floooh/sokol)).
 
 ### Speculation & Open Benchmark Questions
+
 - Real-world Android AAudio/Oboe end-to-end latency delta between Kira (`cpal`) and `sokol_audio.h` on target Launchpad hardware has not yet been measured in this repo and requires a device-level loopback benchmark.
 - Whether ROC Arcade's 298-game catalog should standardize on a single hybrid Rust host (Kira + a shared custom procedural chiptune `Sound` crate) vs. maintaining a parallel `sokol_audio.h` C/Zig host for ultra-small Wasm cartridges remains an architectural choice to validate against Wasm bundle-size budgets.
 

@@ -1484,8 +1484,9 @@ mod tests {
         // narrower one — and the scope is a set: order and
         // repetition do not change the key.
         let p = SearchParametersV1::default();
-        let key =
-            |corpora: &[String]| p.result_cache_key("q", "s", "personal", corpora, None, 0, false, false);
+        let key = |corpora: &[String]| {
+            p.result_cache_key("q", "s", "personal", corpora, None, 0, false, false)
+        };
         let a = vec!["agent-memory".to_string()];
         let ab = vec!["agent-memory".to_string(), "fleet-memory".to_string()];
         let ba = vec!["fleet-memory".to_string(), "agent-memory".to_string()];
@@ -1516,16 +1517,7 @@ mod tests {
         // pre-Launchpad form.
         let p = SearchParametersV1::default();
         let unscoped = p.result_cache_key("q", "s", "personal", &[], None, 0, false, false);
-        let alice = p.result_cache_key(
-            "q",
-            "s",
-            "personal",
-            &[],
-            Some("a11ce"),
-            0,
-            false,
-            false,
-        );
+        let alice = p.result_cache_key("q", "s", "personal", &[], Some("a11ce"), 0, false, false);
         let bob = p.result_cache_key("q", "s", "personal", &[], Some("b0b"), 0, false, false);
         assert_ne!(unscoped, alice);
         assert_ne!(alice, bob);

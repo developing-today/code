@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+
 // A snapshot ends with the panel status line; the body is the app state.
 const snapshotBody = (text) => text.split("\n#status ")[0];
 
@@ -44,7 +45,12 @@ const update = (line) => {
   return app.records();
 };
 
-assert.deepEqual(app.records().lines, [], "a fresh instance has no results");
+const IDLE = [
+  "GOAL: type play, clear 8 rounds by guessing exact answers.",
+  "hint helps once a round (-15); next banks a win, harder each time.",
+  "No game running. Type play to start the 8-round challenge.",
+];
+assert.deepEqual(app.records().lines, IDLE, "a fresh instance shows the challenge goal");
 
 // The worked example: 9600 8N1 on a 16 MHz clock.
 app.update(1, "example");
@@ -59,6 +65,7 @@ assert.deepEqual(
     "1 MiB: 1092.27 s",
     "Divider: 104",
     "Baud error: +0.16%",
+    ...IDLE,
   ],
   "the worked example is the hand calculation, not a reading of the app",
 );
@@ -83,13 +90,14 @@ for (const [line, baud, data, parity, stop, clock] of cases) {
     assert.equal(record.lines[4], `Divider: ${truth.divider}`, line);
     assert.equal(record.lines[5], `Baud error: ${signed(truth.error)}%`, line);
   } else {
-    assert.equal(record.lines.length, 4, line);
+    assert.equal(record.lines.length, 4 + IDLE.length, line);
+    assert.deepEqual(record.lines.slice(4), IDLE, line);
   }
 }
 
 // Refusals leave the last good plan untouched.
 update("uart 9600 8 n 1 16000000");
-const before = app.snapshot();
+const before = snapshotBody(app.snapshot());
 const refusals = [
   "uart 0 8 n 1",
   "uart 9600 4 n 1",
@@ -103,26 +111,48 @@ const refusals = [
 for (const line of refusals) {
   const refused = update(line);
   assert.equal(refused.ok, false, line);
-  assert.deepEqual(refused.lines, [], line);
-  assert.equal(snapshotBody(app.snapshot()), snapshotBody(before), `${line} kept the prior plan`);
+  assert.deepEqual(refused.lines, IDLE, line);
+  assert.equal(snapshotBody(app.snapshot()), before, `${line} kept the prior plan`);
 }
 
 // A snapshot round-trips the plan byte for byte.
 update("uart 9600 8 n 1 16000000");
 assert.equal(app.records().ok, true);
 const saved = app.snapshot();
-assert.equal(snapshotBody(saved), "uart 9600 8 n 1 16000000");
+assert.equal(saved, "uart 9600 8 n 1 16000000");
 const resumed = await WebWasmApp.instantiate(bytes);
 resumed.restore(saved);
-assert.equal(snapshotBody(resumed.snapshot()), snapshotBody(saved));
+assert.equal(resumed.snapshot(), saved);
 assert.deepEqual(resumed.records(), app.records());
 assert.equal(resumed.view(), app.view());
 
 // Reset returns a fresh instance.
 app.update(1, "reset");
 assert.equal(snapshotBody(app.snapshot()), "");
-assert.deepEqual(app.records().lines, []);
+assert.deepEqual(app.records().lines, IDLE);
+
+// Challenge: invalid guesses and a forged saved-game line burn no try;
+// a full win banks into a harder campaign on next; a full loss retries.
+update("play");
+const live = snapshotBody(app.snapshot());
+assert.equal(live, "game 1 0 3 3 1 0 0 1");
+for (const bad of ["guess abc", "guess 0", "guess 960 extra", "game 8 100000 3 3 2 0 8 1", "example", "quit now"]) {
+  assert.equal(update(bad).ok, false, bad);
+  assert.equal(snapshotBody(app.snapshot()), live, `${bad} changed nothing`);
+}
+for (const answer of [960, 12, 11520, 1042, 104, 5760, 91, 22727]) {
+  assert.equal(update(`guess ${answer}`).ok, true, `guess ${answer}`);
+}
+assert.match(app.records().message, /YOU WIN! Final score: 2020/);
+update("next");
+assert.equal(snapshotBody(app.snapshot()), "game 1 0 3 2 1 0 0 1 2020 2", "next banks 2020, campaign 2 has 2 tries");
+const loser = await WebWasmApp.instantiate(bytes);
+loser.update(1, "play");
+for (let i = 0; i < 9; i++) loser.update(1, "guess 999999");
+assert.match(loser.records().message, /GAME OVER/);
+loser.update(1, "next");
+assert.equal(snapshotBody(loser.snapshot()), "game 1 0 3 3 1 0 0 1", "next after a loss retries campaign 1");
 
 console.log(
-  `Serial Baud Timing web WASM: worked example plus ${cases.length} independent cases matched; ${refusals.length} refusals kept prior state`,
+  `Serial Baud Timing web WASM: worked example plus ${cases.length} independent cases matched; ${refusals.length} refusals kept prior state; challenge win banks and loss retries`,
 );

@@ -284,6 +284,42 @@ Debounce := {}.{
             State.Armed(next_started, delay)
         }
     }
+
+    ## Ensure an armed debounce becomes due no earlier than `min_deadline`.
+    ## Idle stays Idle; if `min_deadline <= started`, the current delay is preserved.
+    floor_deadline : State, U64 -> State
+    floor_deadline = |state, min_deadline| match state {
+        State.Idle => State.Idle
+        State.Armed(started, delay) => {
+            if min_deadline <= started {
+                state
+            } else {
+                needed = min_deadline - started
+                next_delay = if delay < needed { needed } else { delay }
+                State.Armed(started, next_delay)
+            }
+        }
+    }
+
+    ## Monotonic ticks elapsed since an armed debounce started, or `0` when idle or `now < started`.
+    elapsed_or_zero : State, U64 -> U64
+    elapsed_or_zero = |state, now| match elapsed(state, now) {
+        Idle => 0
+        Elapsed(ticks) => ticks
+    }
+
+    ## Monotonic ticks elapsed past the deadline at `now`, or `0` when idle or not yet overdue.
+    overdue_or_zero : State, U64 -> U64
+    overdue_or_zero = |state, now| match overdue_by(state, now) {
+        Idle => 0
+        Overdue(ticks) => ticks
+    }
+
+    ## Disarm without firing when armed and already due at `now`; otherwise keep the current state.
+    cancel_if_due : State, U64 -> State
+    cancel_if_due = |state, now| {
+        if is_due(state, now) { State.Idle } else { state }
+    }
 }
 
 expect !Debounce.is_armed(Debounce.idle) and !Debounce.is_due(Debounce.idle, 100)
@@ -460,4 +496,27 @@ expect {
         and Debounce.delay_of(shifted) == Ok(25)
         and Debounce.started_at(saturated) == Ok(18446744073709551615)
         and Debounce.is_idle(Debounce.shift_start(Debounce.idle, 15))
+}
+expect {
+    raised = Debounce.floor_deadline(Debounce.arm(50, 20), 90)
+    unchanged = Debounce.floor_deadline(Debounce.arm(50, 60), 90)
+    past = Debounce.floor_deadline(Debounce.arm(50, 20), 40)
+    Debounce.deadline(raised) == Ok(90)
+        and Debounce.deadline(unchanged) == Ok(110)
+        and Debounce.deadline(past) == Ok(70)
+        and Debounce.is_idle(Debounce.floor_deadline(Debounce.idle, 90))
+}
+expect Debounce.elapsed_or_zero(Debounce.idle, 100) == 0
+expect Debounce.elapsed_or_zero(Debounce.arm(50, 25), 40) == 0
+expect Debounce.elapsed_or_zero(Debounce.arm(50, 25), 65) == 15
+expect Debounce.overdue_or_zero(Debounce.idle, 100) == 0
+expect Debounce.overdue_or_zero(Debounce.arm(50, 25), 75) == 0
+expect Debounce.overdue_or_zero(Debounce.arm(50, 25), 90) == 15
+expect {
+    armed = Debounce.arm(50, 25)
+    still_armed = Debounce.cancel_if_due(armed, 74)
+    cancelled = Debounce.cancel_if_due(armed, 75)
+    Debounce.is_armed(still_armed)
+        and Debounce.is_idle(cancelled)
+        and Debounce.is_idle(Debounce.cancel_if_due(Debounce.idle, 100))
 }

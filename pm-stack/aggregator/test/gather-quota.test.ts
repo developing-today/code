@@ -1360,9 +1360,7 @@ test("unsetting META_RENEWAL_DISABLED or setting it to 0 re-enables meta explici
       });
 
       if (result.error || result.status !== 0) {
-        throw new Error(
-          `gatherer failed (mode=${mode}): ${result.error?.message ?? result.stderr}\n${result.stdout}`,
-        );
+        throw new Error(`gatherer failed (mode=${mode}): ${result.error?.message ?? result.stderr}\n${result.stdout}`);
       }
 
       // Oracle: with META_RENEWAL_DISABLED unset or "0", explicit ask includes
@@ -1380,4 +1378,3 @@ test("unsetting META_RENEWAL_DISABLED or setting it to 0 re-enables meta explici
     }
   }
 }, 60_000);
-

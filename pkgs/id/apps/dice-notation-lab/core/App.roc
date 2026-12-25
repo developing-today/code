@@ -46,14 +46,24 @@ stdio_view : Model -> Str
 stdio_view = |model| "${Panel.text(panel(model))}\n${buttons(model)}"
 
 ## The button row: every label is a command the player can also type.
+## It is state-aware and never offers a dead button: no roll before
+## notation is chosen, no example/pool button that only re-picks the
+## dice already chosen, and no strong-notation hint button at all --
+## reading the exact table to choose keep/drop is the game.
 buttons : Model -> Str
 buttons = |model| {
     if model.finished {
         "Buttons: [again] [lab] [help]"
     } else if model.round > 0 and model.done {
         "Buttons: [next] [again] [lab] [help]"
+    } else if model.round > 0 and !model.picked {
+        "Buttons: [${pool_text(model.round)}] [again] [lab] [help]"
+    } else if model.round > 0 and model.label == pool_text(model.round) {
+        "Buttons: [roll] [again] [lab] [help]"
     } else if model.round > 0 {
-        "Buttons: [${suggestion(model.round)}] [roll] [again] [lab] [help]"
+        "Buttons: [roll] [${pool_text(model.round)}] [again] [lab] [help]"
+    } else if model.picked and canonical_dice(model.dice) == "4d6kh3" {
+        "Buttons: [challenge] [roll] [help]"
     } else if model.picked {
         "Buttons: [challenge] [roll] [example] [help]"
     } else {
@@ -64,14 +74,38 @@ buttons = |model| {
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
+## Canonicalise before anything sees the command, so the button deck,
+## the text box and a terminal all drive identical commands: case is
+## folded and bracketed button labels ("[challenge]", "[4d6kh3]") lose
+## their brackets instead of decomposing into unknown words. Only the
+## canonical form is ever recorded in a snapshot history.
+canonical_input : Str -> Str
+canonical_input = |raw| Str.from_utf8_lossy(List.map(Str.to_utf8(raw), |b| {
+    if b == 91 or b == 93 { 32 } else { lower(b) }
+}))
+
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
+update = |model, _pid, raw| match Commands.read(canonical_input(raw), 160) {
     TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
     Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
     Help => { ..model, ok: Bool.True, message: "Dice notation is NdS, then khK, klK, dhK or dlK to keep or drop dice, then +M or -M. ${help}" }
-    Reset => init(model.seed)
-    Example => if model.round > 0 { choose_dice(model, suggestion(model.round)) } else { example(model) }
+    Reset => reset_model(model)
+    Example => if model.round > 0 { choose_dice(model, pool_text(model.round)) } else { example(model) }
     Submit(words) => apply(model, words)
+}
+
+## Reset preserves the setup instead of dropping it: in a challenge it
+## is a rematch from the same seed (recorded as the canonical "again"),
+## in the lab it re-picks the same dice and seed and clears the rolls.
+reset_model : Model -> Model
+reset_model = |model| {
+    if model.round > 0 {
+        again(model)
+    } else if model.picked {
+        choose_dice(model, model.label)
+    } else {
+        settle({ ..model, rng: start_rng(model.seed), rolls: 0, last: [], history: record(model, "seed ${model.seed.to_str()}") })
+    }
 }
 
 ## One dice expression: `count` dice with `sides` faces, keeping the `keep`
@@ -90,7 +124,7 @@ Model : { picked : Bool, dice : Dice, label : Str, seed : U64, rng : U64, rolls 
 
 title = "Dice Notation & Probability Lab"
 app_id = "dice-notation-lab"
-help = "Try 4d6kh3, 2d20+5, 3d6, then roll or roll 10. Enter challenge to play five rounds for target totals, or seed 42 to restart the rolls."
+help = "GOAL: enter challenge and bank 350+ over five target rounds. DANGER: three attempts a round, and falling too far behind eliminates you early. Try 4d6kh3, 2d20+5, 3d6, then roll or roll 10, or seed 42 to restart the rolls."
 
 ## Exact tables need every outcome counted in a U64, so the dice may have
 ## at most 10^15 outcomes (8d100 is too many; 20d5 and 7d100 fit).
@@ -155,8 +189,10 @@ apply = |model, words| {
     count = List.len(words)
     if count == 1 and (command == "challenge" or command == "play" or command == "quest" or command == "start" or command == "c") {
         start_challenge(model)
-    } else if count == 1 and (command == "again" or command == "retry" or command == "a") {
+    } else if count == 1 and (command == "again" or command == "retry" or command == "rematch" or command == "a") {
         again(model)
+    } else if count == 1 and command == "restart" {
+        reset_model(model)
     } else if count == 1 and (command == "next" or command == "n") {
         next_round(model)
     } else if count == 1 and (command == "lab" or command == "free" or command == "l") {
@@ -182,11 +218,28 @@ apply = |model, words| {
         } else {
             Commands.fail(model, "Enter a seed as a whole number of at most 19 digits.")
         }
-    } else if count == 1 and parse_dice(command).ok {
+    } else if count == 1 and looks_like_dice(command) {
+        ## Notation-shaped input gets the parser's specific refusal
+        ## (wrong count, sides, keep, ...) instead of generic help.
         choose_dice(model, command)
+    } else if count == 0 {
+        Commands.fail(model, "Enter a command: challenge, 4d6kh3, roll, or help.")
+    } else if command == "dice" or command == "seed" or command == "roll" or command == "r" {
+        Commands.fail(model, "Usage: dice 4d6kh3, seed 42, roll, or roll 10. Nothing changed.")
+    } else if command == "challenge" or command == "play" or command == "quest" or command == "start" or command == "c" or command == "again" or command == "retry" or command == "rematch" or command == "a" or command == "next" or command == "n" or command == "lab" or command == "free" or command == "l" or command == "restart" {
+        Commands.fail(model, "Enter ${command} on its own, with nothing after it. Nothing changed.")
     } else {
-        Commands.fail(model, help)
+        Commands.fail(model, "Unknown command '${command}'. Enter help for the commands. Nothing changed.")
     }
+}
+
+## Notation starts with a digit count or a bare d followed by digits.
+looks_like_dice : Str -> Bool
+looks_like_dice = |command| {
+    bytes = Str.to_utf8(command)
+    first = RocText.byte_at(bytes, 0)
+    second = RocText.byte_at(bytes, 1)
+    (first >= 48 and first <= 57) or (first == 100 and second >= 48 and second <= 57)
 }
 
 ## Append a canonical command to the history, once a challenge has begun
@@ -280,19 +333,27 @@ round_target = |round_no| if round_no == 2 { 14 } else if round_no == 3 { 17 } e
 pool_text : U64 -> Str
 pool_text = |round_no| "${round_count(round_no).to_str()}d${round_sides(round_no).to_str()}"
 
-## A strong notation for the round, offered as the example and a button.
-suggestion : U64 -> Str
-suggestion = |round_no| {
-    if round_no == 2 {
-        "3d8kh2"
-    } else if round_no == 3 {
-        "5d6kh4"
-    } else if round_no == 4 {
-        "2d20kh1"
-    } else if round_no == 5 {
-        "6d6kh4"
+## The challenge generator starts from a shifted seed, so rolling the
+## same dice in the lab first cannot preview the challenge sequence.
+## A rematch from the same seed still replays the same challenge.
+challenge_rng : U64 -> U64
+challenge_rng = |seed| start_rng(seed + 1000003)
+
+## Final grade bands over the 750-point maximum (150 a round).
+grade_for : U64 -> Str
+grade_for = |score| {
+    if score >= 600 {
+        "S"
+    } else if score >= 500 {
+        "A"
+    } else if score >= 425 {
+        "B"
+    } else if score >= win_score {
+        "C"
+    } else if score >= 250 {
+        "D"
     } else {
-        "4d6kh3"
+        "F"
     }
 }
 
@@ -308,7 +369,7 @@ fresh_challenge = |model, history, message| {
     picked: Bool.False,
     dice: no_dice,
     label: "",
-    rng: start_rng(model.seed),
+    rng: challenge_rng(model.seed),
     rolls: 0,
     last: [],
     message,
@@ -371,7 +432,7 @@ choose_challenge_dice = |model, dice| {
     } else if model.done {
         Commands.fail(model, "Round ${model.round.to_str()} is banked. Enter next.")
     } else if dice.count != round_count(model.round) or dice.sides != round_sides(model.round) or dice.modifier > 0 {
-        Commands.fail(model, "Round ${model.round.to_str()} uses ${pool_text(model.round)} with keep/drop only, no modifier. Try ${suggestion(model.round)}.")
+        Commands.fail(model, "Round ${model.round.to_str()} uses ${pool_text(model.round)} with keep/drop only, no modifier. Start from ${pool_text(model.round)} and add kh, kl, dh or dl.")
     } else {
         label = canonical_dice(dice)
         left = attempts_per_round - model.attempts
@@ -402,7 +463,7 @@ challenge_roll = |model| {
     } else if model.done {
         Commands.fail(model, "Round ${model.round.to_str()} is banked. Enter next.")
     } else if !model.picked {
-        Commands.fail(model, "Choose notation first, like ${suggestion(model.round)}.")
+        Commands.fail(model, "Choose notation first: enter ${pool_text(model.round)} or a keep/drop form of it.")
     } else {
         rolled = roll_once(model.rng, model.dice)
         kept = kept_dice(model.dice, rolled.last)
@@ -416,12 +477,18 @@ challenge_roll = |model| {
         bonus = if exact { 25 * (attempts_per_round - attempts) } else { 0 }
         banked = if round_done { best + bonus } else { 0 }
         score = model.score + banked
-        finished = round_done and model.round == total_rounds
+        ## Sudden death: once even perfect remaining rounds (150 each)
+        ## cannot reach the winning mark, the challenge ends at once
+        ## instead of dragging through rounds that cannot matter.
+        reachable = score + 150 * (total_rounds - model.round)
+        finished = round_done and (model.round == total_rounds or reachable < win_score)
         left = attempts_per_round - attempts
         message = if finished and score >= win_score {
-            "Total ${total.to_str()}: banked ${banked.to_str()}. Final ${score.to_str()}/${win_score.to_str()}: you win! Enter again or lab."
+            "Total ${total.to_str()}: banked ${banked.to_str()}. Final ${score.to_str()}/${win_score.to_str()}: you win! Grade ${grade_for(score)}. Enter again or lab."
+        } else if finished and model.round < total_rounds {
+            "Total ${total.to_str()}: banked ${banked.to_str()}. Eliminated: even perfect rounds reach only ${reachable.to_str()}/${win_score.to_str()}. Grade ${grade_for(score)}. Enter again or lab."
         } else if finished {
-            "Total ${total.to_str()}: banked ${banked.to_str()}. Final ${score.to_str()}/${win_score.to_str()}: not enough. Enter again or lab."
+            "Total ${total.to_str()}: banked ${banked.to_str()}. Final ${score.to_str()}/${win_score.to_str()}: not enough. Grade ${grade_for(score)}. Enter again or lab."
         } else if exact {
             "Exact ${total.to_str()}! Banked ${banked.to_str()} (${best.to_str()} + ${bonus.to_str()} bonus). Score ${score.to_str()}. Enter next."
         } else if round_done {
@@ -659,18 +726,42 @@ challenge_lines = |model| {
     if model.finished {
         verdict = if model.score >= win_score { "you win!" } else { "not enough." }
         [
-            "Challenge finished: score ${model.score.to_str()} (win at ${win_score.to_str()}) - ${verdict}",
+            "GOAL: bank ${win_score.to_str()}+ over ${total_rounds.to_str()} rounds.",
+            "DANGER: none - the challenge is over. Final grade ${grade_for(model.score)}.",
+            "Challenge finished: score ${model.score.to_str()} (win at ${win_score.to_str()}) - ${verdict} Grade ${grade_for(model.score)}.",
             "Enter again for a rematch or lab for free rolls.",
         ]
     } else {
         live = model.score + model.best
         left = attempts_per_round - model.attempts
+        ## Best this round can still bank: an exact hit on the next
+        ## attempt (with its unused-attempt bonus) or the best so far.
+        round_max = if model.done {
+            0
+        } else if left == 0 {
+            model.best
+        } else {
+            exact_next = 100 + 25 * (left - 1)
+            if exact_next > model.best { exact_next } else { model.best }
+        }
+        reachable = model.score + round_max + 150 * (total_rounds - model.round)
+        danger = if model.score >= win_score {
+            "DANGER: the win is secured at ${model.score.to_str()}; only your grade is at risk. ${attempts_text(left)} this round."
+        } else if live >= win_score {
+            "DANGER: the live score is past ${win_score.to_str()} but not banked yet; finish the round to keep it. ${attempts_text(left)}."
+        } else if reachable < win_score {
+            "DANGER: ${win_score.to_str()} is out of reach (at most ${reachable.to_str()}); this round only sets your grade. ${attempts_text(left)}."
+        } else {
+            "DANGER: ${attempts_text(left)} this round; need ${(win_score - live).to_str()} more points, at most ${reachable.to_str()} still reachable or you are eliminated."
+        }
         status = if model.done {
             "Score: ${model.score.to_str()} banked | Round banked - enter next | Win at ${win_score.to_str()}"
         } else {
             "Score: ${live.to_str()} live (${model.score.to_str()} banked + ${model.best.to_str()} round best) | Attempts left: ${left.to_str()} | Win at ${win_score.to_str()}"
         }
         [
+            "GOAL: bank ${win_score.to_str()}+ over ${total_rounds.to_str()} rounds; round ${model.round.to_str()} target is ${round_target(model.round).to_str()} with ${pool_text(model.round)}.",
+            danger,
             "Challenge round ${model.round.to_str()}/${total_rounds.to_str()}: hit ${round_target(model.round).to_str()} with ${pool_text(model.round)} (keep/drop, no modifier)",
             status,
         ]
@@ -735,10 +826,15 @@ restore : Str -> Model
 restore = |text| {
     parts = Str.split_on(text, "; ")
     replayed = List.fold(parts, { model: init(0), good: Bool.True }, |acc, part| {
-        known = Str.starts_with(part, "seed ") or Str.starts_with(part, "dice ") or Str.starts_with(part, "roll ")
-            or part == "roll" or part == "r" or part == "challenge" or part == "play" or part == "quest"
-            or part == "start" or part == "c" or part == "again" or part == "retry" or part == "a"
-            or part == "next" or part == "n" or part == "lab" or part == "free" or part == "l"
+        ## A snapshot only ever records canonical commands and carries
+        ## no score field, so replaying it cannot forge a result;
+        ## alias/case/bracket spellings are accepted and normalized.
+        canon = Str.trim(canonical_input(part))
+        known = Str.starts_with(canon, "seed ") or Str.starts_with(canon, "dice ") or Str.starts_with(canon, "roll ")
+            or canon == "roll" or canon == "r" or canon == "challenge" or canon == "play" or canon == "quest"
+            or canon == "start" or canon == "c" or canon == "again" or canon == "retry" or canon == "rematch" or canon == "a"
+            or canon == "next" or canon == "n" or canon == "lab" or canon == "free" or canon == "l"
+            or canon == "reset" or canon == "restart" or canon == "example" or canon == "help"
         next = update(acc.model, 1, part)
         { model: next, good: acc.good and known and next.ok }
     })
@@ -814,27 +910,27 @@ expect view(restore(snapshot(seeded))) == view(seeded)
 expect Str.contains(view(fixture), "Dice Notation & Probability Lab") and Str.contains(records(fixture), "Mean: 12.2446")
 expect Str.contains(stdio_view(update(init(0), 1, "2d6")), "7: 6/36 16.67%")
 
-## Challenge fixtures. Seed 42 with the suggested notation each round
-## hits 13 at once, misses round 2 outright, hits 17 on the last
-## attempt, misses round 4, and hits 20 at once: 150 + 0 + 100 + 0 +
-## 150 = 400, a win. Seed 2026 never hits and banks only its best
-## attempts: 50 + 50 + 50 + 10 + 30 = 190, a loss.
+## Challenge fixtures (the challenge generator is seed-shifted, so
+## these differ from lab rolls of the same dice). Seed 6 banks
+## 100 + 150 + 125 + 0 + 125 = 500, a grade-A win. Seed 2 banks
+## 30 + 10 + 30 + 50 = 120 and is eliminated after round 4, when
+## even a perfect round 5 reaches only 270.
 play : Model, List(Str) -> Model
 play = |model, commands| List.fold(commands, model, |acc, command| update(acc, 1, command))
 
 won : Model
-won = play(init(42), ["play", "4d6kh3", "r", "n", "dice 3d8kh2", "roll", "roll", "roll", "next", "5d6kh4", "roll", "roll", "roll", "next", "dice 2d20kh1", "roll", "roll", "roll", "next", "6d6kh4", "roll"])
+won = play(init(6), ["play", "4d6kh3", "r", "r", "r", "n", "dice 3d8kh2", "roll", "next", "5d6kh4", "roll", "roll", "next", "dice 2d20kh1", "roll", "roll", "roll", "next", "6d6kh4", "roll", "roll"])
 
 lost : Model
-lost = play(init(2026), ["challenge", "dice 4d6kh3", "roll", "roll", "roll", "next", "dice 3d8kh2", "roll", "roll", "roll", "next", "dice 5d6kh4", "roll", "roll", "roll", "next", "dice 2d20kh1", "roll", "roll", "roll", "next", "dice 6d6kh4", "roll", "roll", "roll"])
+lost = play(init(2), ["challenge", "dice 4d6kh3", "roll", "roll", "roll", "next", "dice 3d8kh2", "roll", "roll", "roll", "next", "dice 5d6kh4", "roll", "roll", "roll", "next", "dice 2d20kh1", "roll", "roll", "roll"])
 
 expect points_for(13, 13) == 100 and points_for(12, 13) == 50 and points_for(15, 13) == 30 and points_for(10, 13) == 10 and points_for(9, 13) == 0
-expect List.take_first(lines(update(init(42), 1, "challenge")), 2) == ["Challenge round 1/5: hit 13 with 4d6 (keep/drop, no modifier)", "Score: 0 live (0 banked + 0 round best) | Attempts left: 3 | Win at 350"]
+expect List.take_first(lines(update(init(42), 1, "challenge")), 4) == ["GOAL: bank 350+ over 5 rounds; round 1 target is 13 with 4d6.", "DANGER: 3 attempts left this round; need 350 more points, at most 750 still reachable or you are eliminated.", "Challenge round 1/5: hit 13 with 4d6 (keep/drop, no modifier)", "Score: 0 live (0 banked + 0 round best) | Attempts left: 3 | Win at 350"]
 expect Str.contains(view(init(0)), "Buttons: [challenge] [example] [help]")
-expect Str.contains(stdio_view(update(init(42), 1, "challenge")), "Buttons: [4d6kh3] [roll] [again] [lab] [help]")
+expect Str.contains(stdio_view(update(init(42), 1, "challenge")), "Buttons: [4d6] [again] [lab] [help]")
 # Warnings keep the challenge state and spend no attempt.
-expect update(update(init(42), 1, "challenge"), 1, "roll").message == "Choose notation first, like 4d6kh3."
-expect update(update(init(42), 1, "challenge"), 1, "2d20+5").message == "Round 1 uses 4d6 with keep/drop only, no modifier. Try 4d6kh3."
+expect update(update(init(42), 1, "challenge"), 1, "roll").message == "Choose notation first: enter 4d6 or a keep/drop form of it."
+expect update(update(init(42), 1, "challenge"), 1, "2d20+5").message == "Round 1 uses 4d6 with keep/drop only, no modifier. Start from 4d6 and add kh, kl, dh or dl."
 expect !update(update(init(42), 1, "challenge"), 1, "4d6+1").ok and update(update(init(42), 1, "challenge"), 1, "4d6+1").attempts == 0
 expect update(update(init(42), 1, "challenge"), 1, "next").message == "Finish round 1 first: 3 attempts left."
 expect update(update(init(42), 1, "challenge"), 1, "seed 7").message == "The seed is locked during a challenge. Enter lab to change it."
@@ -843,30 +939,31 @@ expect !update(update(init(42), 1, "challenge"), 1, "challenge").ok and !update(
 # An exact first roll banks 100 plus the 50 unused-attempt bonus, and
 # aliases and shouting notation normalize into the canonical history.
 exact : Model
-exact = play(init(42), ["play", "4D6KH3", "r"])
+exact = play(init(23), ["play", "4D6KH3", "r"])
 expect exact.score == 150 and exact.done and exact.label == "4d6kh3"
 expect exact.message == "Exact 13! Banked 150 (100 + 50 bonus). Score 150. Enter next."
-expect snapshot(exact) == "seed 42; challenge; dice 4d6kh3; roll" and restore(snapshot(exact)) == exact
-expect snapshot(restore("seed 42; play; dice 4d6kh3; r")) == "seed 42; challenge; dice 4d6kh3; roll"
+expect snapshot(exact) == "seed 23; challenge; dice 4d6kh3; roll" and restore(snapshot(exact)) == exact
+expect snapshot(restore("seed 23; play; dice 4d6kh3; r")) == "seed 23; challenge; dice 4d6kh3; roll"
 expect update(exact, 1, "roll").message == "Round 1 is banked. Enter next."
-expect play(exact, ["n", "example"]).label == "3d8kh2" and play(exact, ["n"]).round == 2 and play(exact, ["n"]).attempts == 0
-expect play(init(42), ["challenge", "roll 4d6kh3"]).score == 150
+expect play(exact, ["n", "example"]).label == "3d8" and play(exact, ["n"]).round == 2 and play(exact, ["n"]).attempts == 0
+expect play(init(23), ["challenge", "roll 4d6kh3"]).score == 150
 # Changing notation between attempts keeps the generator running:
-# seed 0 rolls 1 6 6 1 (total 14, 50 points), then 1 5 5 5.
+# seed 0 rolls 4 6 1 6 (plain total 17, 0 points), then 5 4 1 5
+# keeping the highest three for 14 (50 points).
 switched : Model
 switched = play(init(0), ["challenge", "4d6", "roll", "4d6kh3", "roll"])
 expect switched.attempts == 2 and switched.best == 50 and switched.score == 0
-expect switched.message == "Total 15 vs target 13: 30 points; round best 50. 1 attempt left."
-expect List.get(lines(switched), 1) == Ok("Score: 50 live (0 banked + 50 round best) | Attempts left: 1 | Win at 350")
+expect switched.message == "Total 14 vs target 13: 50 points; round best 50. 1 attempt left."
+expect List.get(lines(switched), 3) == Ok("Score: 50 live (0 banked + 50 round best) | Attempts left: 1 | Win at 350")
 # Full playthroughs to a win and a loss, with snapshot roundtrips.
-expect won.finished and won.score == 400 and won.round == 5
-expect won.message == "Total 20: banked 150. Final 400/350: you win! Enter again or lab."
-expect List.get(lines(won), 0) == Ok("Challenge finished: score 400 (win at 350) - you win!")
+expect won.finished and won.score == 500 and won.round == 5
+expect won.message == "Total 20: banked 125. Final 500/350: you win! Grade A. Enter again or lab."
+expect List.get(lines(won), 2) == Ok("Challenge finished: score 500 (win at 350) - you win! Grade A.")
 expect Str.contains(view(won), "Buttons: [again] [lab] [help]")
-expect snapshot(won) == "seed 42; challenge; dice 4d6kh3; roll; next; dice 3d8kh2; roll; roll; roll; next; dice 5d6kh4; roll; roll; roll; next; dice 2d20kh1; roll; roll; roll; next; dice 6d6kh4; roll"
+expect snapshot(won) == "seed 6; challenge; dice 4d6kh3; roll; roll; roll; next; dice 3d8kh2; roll; next; dice 5d6kh4; roll; roll; next; dice 2d20kh1; roll; roll; roll; next; dice 6d6kh4; roll; roll"
 expect restore(snapshot(won)) == won and view(restore(snapshot(won))) == view(won)
-expect lost.finished and lost.score == 190
-expect lost.message == "Total 18: banked 30. Final 190/350: not enough. Enter again or lab."
+expect lost.finished and lost.score == 120 and lost.round == 4
+expect lost.message == "Total 18: banked 50. Eliminated: even perfect rounds reach only 270/350. Grade F. Enter again or lab."
 expect restore(snapshot(lost)) == lost
 expect !update(won, 1, "roll").ok and !update(won, 1, "next").ok
 # Again restarts the challenge; lab hands the dice back to free play,
@@ -876,3 +973,35 @@ expect snapshot(play(won, ["retry"])) == "${snapshot(won)}; again" and restore(s
 expect play(won, ["lab"]).round == 0 and restore(snapshot(play(won, ["lab"]))) == play(won, ["lab"])
 expect snapshot(play(won, ["free", "dice 2d6", "r"])) == "${snapshot(won)}; lab; dice 2d6; roll 1"
 expect restore(snapshot(play(won, ["lab", "dice 2d6", "roll"]))) == play(won, ["lab", "dice 2d6", "roll"])
+
+# Canonicalisation: caps and bracketed button labels drive the same
+# commands as typing them, and only canonical names reach the tape.
+expect update(init(42), 1, "[CHALLENGE]").round == 1
+expect play(init(23), ["Challenge", "[4D6KH3]", "[ROLL]"]).score == 150
+expect snapshot(play(init(23), ["[Play]", "4D6KH3", "R"])) == "seed 23; challenge; dice 4d6kh3; roll"
+expect update(init(0), 1, "HELP").ok and update(fixture, 1, "[example]").label == "4d6kh3"
+expect snapshot(restore("seed 23; [CHALLENGE]; dice 4D6KH3; [r]")) == "seed 23; challenge; dice 4d6kh3; roll"
+# Every rejection says what was wrong and changes nothing.
+expect update(fixture, 1, "bogus").message == "Unknown command 'bogus'. Enter help for the commands. Nothing changed."
+expect !update(fixture, 1, "challenge now").ok and Str.contains(update(fixture, 1, "challenge now").message, "on its own")
+expect !update(fixture, 1, "dice").ok and Str.contains(update(fixture, 1, "dice").message, "Usage:")
+expect update(init(0), 1, "4d6kh9").message == "Keep at least one die and no more than you roll."
+expect update(fixture, 1, "bogus").label == fixture.label and update(fixture, 1, "bogus").rolls == fixture.rolls
+# Buttons are state-aware: no roll before notation, no re-pick button
+# for the dice already chosen, and no strong-notation hint button.
+expect Str.contains(view(play(init(42), ["challenge", "4d6"])), "Buttons: [roll] [again] [lab] [help]")
+expect Str.contains(view(play(init(42), ["challenge", "4d6kh3"])), "Buttons: [roll] [4d6] [again] [lab] [help]")
+expect Str.contains(view(fixture), "Buttons: [challenge] [roll] [help]")
+expect play(init(42), ["challenge", "example"]).label == "4d6"
+# Reset preserves the setup: a challenge rematches from the same
+# seed, the lab keeps its dice and seed and only clears the rolls.
+expect play(exact, ["reset"]).round == 1 and play(exact, ["reset"]).score == 0 and play(exact, ["reset"]).seed == 23
+expect snapshot(play(exact, ["RESET"])) == "${snapshot(exact)}; again"
+expect restore(snapshot(play(exact, ["reset"]))) == play(exact, ["reset"])
+expect update(seeded, 1, "reset").label == "4d6kh3" and update(seeded, 1, "reset").seed == 42 and update(seeded, 1, "reset").rolls == 0
+expect snapshot(play(won, ["rematch"])) == "${snapshot(won)}; again"
+# Grades, and the lab cannot preview the challenge sequence: seed 23
+# rolls a lab total of 14 with these dice, the challenge hits 13.
+expect grade_for(600) == "S" and grade_for(500) == "A" and grade_for(425) == "B" and grade_for(350) == "C" and grade_for(250) == "D" and grade_for(249) == "F"
+expect List.get(lines(play(init(23), ["4d6kh3", "roll"])), 4) == Ok("Roll 1: 6 4 4 3 | kept 6 4 4 | total 14")
+expect exact.score == 150

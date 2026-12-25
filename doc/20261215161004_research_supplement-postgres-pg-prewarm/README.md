@@ -44,4 +44,4 @@ Control functions:
 ## 4. Spec-Gen and Verification Implications
 
 - Database restart and failover SLO specs should pair `shared_preload_libraries = 'pg_prewarm'` with explicit `autoprewarm_interval` bounds (avoiding `0` when crash-recovery warmups are required, since `0` dumps only on clean shutdown) and verify `pg_prewarm()` block counts against `pg_buffercache` residency metrics.
-- **Primary Reference**: PostgreSQL Documentation, *Appendix F.31: `pg_prewarm` -- preload relation data into buffer caches* (`https://www.postgresql.org/docs/current/pgprewarm.html`).
+- **Primary Reference**: PostgreSQL Documentation, _Appendix F.31: `pg_prewarm` -- preload relation data into buffer caches_ (`https://www.postgresql.org/docs/current/pgprewarm.html`).

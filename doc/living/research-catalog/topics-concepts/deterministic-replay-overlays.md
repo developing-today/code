@@ -11,13 +11,14 @@
 
 ## 1. Overview
 
-**Deterministic replay overlays** render dozens or hundreds of historical attempts or rival runs simultaneously inside a live or scrubbing game viewport (popularized by *Super Meat Boy* end-of-level death replays, *Trackmania* racing ghosts, and *Celeste* / *CelesteNET* speedrun overlays). Beyond visual spectacle, stacked replays serve as a high-leverage player-learning loop (diagnosing exact failure frames and optimal lines) and as an **auditable proof artifact** when combined with cryptographic run envelopes ([`id-run-v1.md`](../protocols-standards/id-run-v1.md), [`signed-validators-offline-audit.md`](signed-validators-offline-audit.md)).
+**Deterministic replay overlays** render dozens or hundreds of historical attempts or rival runs simultaneously inside a live or scrubbing game viewport (popularized by _Super Meat Boy_ end-of-level death replays, _Trackmania_ racing ghosts, and _Celeste_ / _CelesteNET_ speedrun overlays). Beyond visual spectacle, stacked replays serve as a high-leverage player-learning loop (diagnosing exact failure frames and optimal lines) and as an **auditable proof artifact** when combined with cryptographic run envelopes ([`id-run-v1.md`](../protocols-standards/id-run-v1.md), [`signed-validators-offline-audit.md`](signed-validators-offline-audit.md)).
 
 This refresh upgrades the baseline entry with **keyframe delta-compression math**, **cross-platform IEEE-754 determinism hazards**, **rendering-cost scaling for 100+ ghosts**, and concrete integration notes for `id-replay-overlay` and `pkgs/id-explorer/player/replay-viewer.mjs`.
 
 ## 2. Architecture / Mechanics / Specification
 
 ### 2.1 Dual Representation: Input-Stream vs Keyframe-Indexed Trace
+
 1. **Input-Only Replay (`(version_hash, seed, input_stream[])`)**:
    - **Size**: Tiny—at 60 Hz with 1–2 bytes/tick (bitmask + run-length encoding), a 5-minute run compresses to **< 5 KB**!
    - **Trade-off**: Seeking backward or scrubbing to tick $T$ requires re-simulating from tick $0 \to T$ (O($T$) latency).
@@ -27,25 +28,29 @@ This refresh upgrades the baseline entry with **keyframe delta-compression math*
    - **Delta Compression**: Storing XOR/varint deltas between consecutive keyframe snapshots or pose frames cuts memory 5–10x when overlaying 100+ historical attempts simultaneously.
 
 ### 2.2 Determinism & Build-Version Pinning Invariants
+
 Replaying an input stream across browsers, OSes, or future releases fails silently unless four invariants hold:
+
 1. **Exact Build / Content-Hash Pinning**: Every replay envelope MUST bind to the exact game logic content hash (`wasm_sha256` / `blake3` or immutable version tag). Any physics tweak invalidates input-only replays from older versions (whereas recorded visual pose traces remain watchable as legacy ghosts).
 2. **Integer / Fixed-Point Simulation Core**: Avoid platform-dependent IEEE-754 `fma`, `sin`/`cos`/`atan2` libc/JS differences, and non-deterministic `HashMap` iteration order (identical to [`ggpo-rollback-netcode.md`](ggpo-rollback-netcode.md)).
 3. **Checkpoint State Hashes**: Embedding periodic state digests inside `id-run-v1` detects desyncs immediately during offline validation or leaderboard auditing rather than letting a corrupted ghost wander off-screen.
 4. **Decoupled Ghost Rendering**: Live gameplay simulation runs once; stacked ghosts read pre-extracted or batched pose arrays and render in a single instanced/batched canvas pass with configurable opacity decay (`alpha = clamp(0.15, 0.85)`), color coding (PB, WR, last attempt, cohort), and culling beyond a configurable ghost cap.
 
 ### 2.3 User Controls & Accessibility
+
 - Playback controls: play/pause, timeline scrubber, speed multiplier (`0.25x`, `0.5x`, `1x`, `2x`, `4x`), single-frame step (`-1f` / `+1f`), attempt filter (Personal Best, World Record, Friends, Last N Attempts), and opacity/high-contrast toggle.
 - **Reduced Motion (`prefers-reduced-motion`)**: Default to showing only 1–3 high-contrast ghost outlines or static trajectory trails rather than 50+ rapidly flickering sprites (`ux-mobile-accessibility.md`).
 
 ### 2.4 Cross-Platform, Wasm & Android Implications
+
 - **Mobile WebView (`:launchpad`)**: Simulating 100 live Wasm instances in parallel will blow mobile RAM and the 8.33/16.67 ms frame budget (`latency-ladder.md`). Always pre-bake or stream lightweight **pose traces** for background ghosts while reserving full deterministic Wasm re-simulation for verification and single-run scrubbing.
 - **Offline-First Storage**: Input streams (`< 5 KB`/run) easily fit in browser IndexedDB / Android local storage and sync over Iroh/ID Graph without bloating bandwidth.
 
 ## 3. State of the Art & Prior Art
 
-- ***Super Meat Boy***: Iconic end-of-level simultaneous death-replay cascade; makes dozens of failures feel rewarding rather than frustrating.
-- ***Trackmania***: Gold-standard ghost filtering (PB, medal ghosts, regional/world records, live split deltas) with deterministic vehicle physics.
-- ***Celeste* & *CelesteNET***: Frame-accurate TAS/speedrun input playback and live multi-player ghost overlays.
+- _**Super Meat Boy**_: Iconic end-of-level simultaneous death-replay cascade; makes dozens of failures feel rewarding rather than frustrating.
+- _**Trackmania**_: Gold-standard ghost filtering (PB, medal ghosts, regional/world records, live split deltas) with deterministic vehicle physics.
+- **_Celeste_ & _CelesteNET_**: Frame-accurate TAS/speedrun input playback and live multi-player ghost overlays.
 - **Key Trade-Offs & Verified Failure Modes**:
   1. **Version-Drift Ghost Rot (Verified)**: Updating a game's physics breaks old input-only replays unless old Wasm builds are content-addressed and retained (or pose-trace fallbacks are cached alongside input logs).
   2. **Visual Clutter at High Ghost Counts (Verified)**: Overlaying > 20 opaque ghosts obscures hazards and player hitboxes; requires alpha scaling, z-ordering (active player strictly on top), and trail-only mode.

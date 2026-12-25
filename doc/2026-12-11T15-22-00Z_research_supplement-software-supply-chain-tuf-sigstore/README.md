@@ -61,9 +61,9 @@ While signing confirms _who_ published an artifact, provenance confirms _how_ it
 3. [Sigstore Documentation](https://docs.sigstore.dev/)
 4. [SLSA v1.0 Specification](https://slsa.dev/spec/v1.0/)
 5. [in-toto Framework](https://in-toto.io/)
-While signing confirms *who* published an artifact, provenance confirms *how* it was built (see [SLSA v1.0 Specification](https://slsa.dev/spec/v1.0/) and [in-toto Framework](https://in-toto.io/)).
-| Framework | Primary Threat Mitigated | Trust Anchor | Offline Verification | Key Role in ID |
-| --- | --- | --- | --- | --- |
-| TUF | Rollback, freeze, mix-and-match | Offline threshold Root metadata | Yes (with cached metadata) | Package channel updates and rollback checks |
-| Sigstore | Stolen long-lived signing keys | Fulcio CA + Rekor Merkle log | Yes (with signed bundle/SCT) | Ephemeral release and plugin signing |
-| SLSA / in-toto | Compromised build steps / tampered source | Isolated builder identity | Yes (signed attestation) | Verifying package builds match source commits |
+   While signing confirms _who_ published an artifact, provenance confirms _how_ it was built (see [SLSA v1.0 Specification](https://slsa.dev/spec/v1.0/) and [in-toto Framework](https://in-toto.io/)).
+   | Framework | Primary Threat Mitigated | Trust Anchor | Offline Verification | Key Role in ID |
+   | --- | --- | --- | --- | --- |
+   | TUF | Rollback, freeze, mix-and-match | Offline threshold Root metadata | Yes (with cached metadata) | Package channel updates and rollback checks |
+   | Sigstore | Stolen long-lived signing keys | Fulcio CA + Rekor Merkle log | Yes (with signed bundle/SCT) | Ephemeral release and plugin signing |
+   | SLSA / in-toto | Compromised build steps / tampered source | Isolated builder identity | Yes (signed attestation) | Verifying package builds match source commits |

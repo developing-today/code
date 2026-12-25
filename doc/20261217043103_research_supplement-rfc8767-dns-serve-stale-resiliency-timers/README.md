@@ -31,10 +31,11 @@ Because serving stale DNS records can delay propagation of revoked or updated `C
 ## 4. Verification Boundary
 
 This supplement is docs-only (`compiled_by_producer: false`). It summarizes RFC 8767 serve-stale resolver mechanics for DNS resilience design without modifying repository code or claiming compiled verification.
-- **Primary Source**: IETF RFC 8767, *Serving Stale Data to Improve DNS Resiliency*, March 2020 (`https://www.rfc-editor.org/info/rfc8767/`)
-| Timer / Parameter | Role in RFC 8767 | Operational Impact |
-| :--- | :--- | :--- |
-| Client response timer | Maximum time a recursive resolver waits between receiving a client query and sending a reply (triggers stale fallback if upstream refresh has not completed). | Shields stub resolvers from timing out during authoritative outages. |
-| Query resolution timer | Caps total time spent attempting upstream resolution (can continue asynchronously after stale reply is sent). | Bounds resolver state and socket resource consumption. |
-| Failure recheck timer | Minimum interval before retrying a failed upstream lookup (e.g., 5 s in Unbound). | Prevents query amplification floods against struggling authoritative servers. |
-| Maximum stale timer | Upper bound on how long past expiry a cached RRset remains eligible for stale serving (suggested cap up to 7 days). | Balances outage survivability against serving indefinitely obsolete records. |
+
+- **Primary Source**: IETF RFC 8767, _Serving Stale Data to Improve DNS Resiliency_, March 2020 (`https://www.rfc-editor.org/info/rfc8767/`)
+  | Timer / Parameter | Role in RFC 8767 | Operational Impact |
+  | :--- | :--- | :--- |
+  | Client response timer | Maximum time a recursive resolver waits between receiving a client query and sending a reply (triggers stale fallback if upstream refresh has not completed). | Shields stub resolvers from timing out during authoritative outages. |
+  | Query resolution timer | Caps total time spent attempting upstream resolution (can continue asynchronously after stale reply is sent). | Bounds resolver state and socket resource consumption. |
+  | Failure recheck timer | Minimum interval before retrying a failed upstream lookup (e.g., 5 s in Unbound). | Prevents query amplification floods against struggling authoritative servers. |
+  | Maximum stale timer | Upper bound on how long past expiry a cached RRset remains eligible for stale serving (suggested cap up to 7 days). | Balances outage survivability against serving indefinitely obsolete records. |

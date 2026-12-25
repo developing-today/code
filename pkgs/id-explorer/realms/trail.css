@@ -750,7 +750,9 @@ html[data-id-theme][data-id-theme] body {
   background-color: #0a131e;
   color: #f2f5fc;
 }
-html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
+html[data-id-theme][data-id-theme]
+  body
+  a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
   color: #8fe7c5;
 }
 html[data-id-theme][data-id-theme] body button.primary {

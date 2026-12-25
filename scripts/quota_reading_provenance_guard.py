@@ -8,6 +8,7 @@ substituted for the primary producer), and an unknown-age reading
 cannot drive a stand-down or a resume decision. Pure core; fixing
 the producer stays with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 
@@ -34,8 +35,11 @@ def validate(items) -> list:
             f.append(f"{p} reading age cannot be negative")
         if r.presented_as_fresh and r.age_seconds is None:
             f.append(f"{p} unknown-age reading presented as fresh")
-        if (r.presented_as_fresh and r.age_seconds is not None
-                and r.age_seconds > MAX_FRESH_AGE_SECONDS):
+        if (
+            r.presented_as_fresh
+            and r.age_seconds is not None
+            and r.age_seconds > MAX_FRESH_AGE_SECONDS
+        ):
             f.append(f"{p} stale reading ({r.age_seconds:.0f}s) presented as fresh")
         if r.source == "fallback" and not r.fallback_named:
             f.append(f"{p} fallback source substituted silently; name it as fallback")
@@ -43,8 +47,11 @@ def validate(items) -> list:
             f.append(f"{p} unknown-source reading cannot drive a decision")
         if r.age_seconds is None and r.drives_decision:
             f.append(f"{p} unknown-age reading cannot drive a decision")
-        if (r.drives_decision and r.age_seconds is not None
-                and r.age_seconds > MAX_FRESH_AGE_SECONDS):
+        if (
+            r.drives_decision
+            and r.age_seconds is not None
+            and r.age_seconds > MAX_FRESH_AGE_SECONDS
+        ):
             f.append(f"{p} stale reading cannot drive a decision")
     return f
 

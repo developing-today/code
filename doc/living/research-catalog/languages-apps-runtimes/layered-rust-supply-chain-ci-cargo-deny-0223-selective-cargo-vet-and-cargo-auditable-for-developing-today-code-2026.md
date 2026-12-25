@@ -58,12 +58,12 @@ Late-2026 `cargo-deny` releases (`0.21.0` through `0.22.3`) directly address CI 
 
 ## 3. Comparative Matrix: Responsibilities, Failure Modes & Trade-Offs
 
-| Dimension | Layer 1: `cargo-deny 0.22.3` | Layer 2: Selective `cargo-vet` | Layer 3: `cargo-auditable` |
-| :--- | :--- | :--- | :--- |
-| **Primary Guarantee** | Blocks known CVEs, yanked/unmaintained crates, license & duplicate drift, unexpected build binaries | Human/org-certified code review (`version`/`delta`) + hard `violation` blocks | Post-build binary SBOM embedded in `.dep-v0` (reproducible, Zlib JSON) |
-| **Execution Phase** | PR CI (`Cargo.lock` + `.config/deny.toml`) | PR CI (scoped policy) + periodic `prune`/`suggest` | Release/container build (`cargo auditable build`) + runtime/registry scan |
-| **Key Failure Mode** | Blind to malicious pure-Rust `build.rs` or `include!()` swaps; offline DB staleness (`P90D` default) | 29-day median upstream feed lag stalls urgent CVE patches unless temporary exemptions are governed | Stripping custom sections or forgetting `cargo clean` when toggling `-Z sbom` drops/corrupts `.dep-v0` |
-| **Maintenance Cost** | Low (automated expiry + `patched = "deny"` prevents silent waiver rot) | Medium–High if unscoped; manageable when restricted to crypto/auth/network/parser tiers | Near-zero once wired into release/Docker/Nix build wrappers |
+| Dimension             | Layer 1: `cargo-deny 0.22.3`                                                                         | Layer 2: Selective `cargo-vet`                                                                     | Layer 3: `cargo-auditable`                                                                             |
+| :-------------------- | :--------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------- |
+| **Primary Guarantee** | Blocks known CVEs, yanked/unmaintained crates, license & duplicate drift, unexpected build binaries  | Human/org-certified code review (`version`/`delta`) + hard `violation` blocks                      | Post-build binary SBOM embedded in `.dep-v0` (reproducible, Zlib JSON)                                 |
+| **Execution Phase**   | PR CI (`Cargo.lock` + `.config/deny.toml`)                                                           | PR CI (scoped policy) + periodic `prune`/`suggest`                                                 | Release/container build (`cargo auditable build`) + runtime/registry scan                              |
+| **Key Failure Mode**  | Blind to malicious pure-Rust `build.rs` or `include!()` swaps; offline DB staleness (`P90D` default) | 29-day median upstream feed lag stalls urgent CVE patches unless temporary exemptions are governed | Stripping custom sections or forgetting `cargo clean` when toggling `-Z sbom` drops/corrupts `.dep-v0` |
+| **Maintenance Cost**  | Low (automated expiry + `patched = "deny"` prevents silent waiver rot)                               | Medium–High if unscoped; manageable when restricted to crypto/auth/network/parser tiers            | Near-zero once wired into release/Docker/Nix build wrappers                                            |
 
 ## 4. Failure Modes & Mitigations
 

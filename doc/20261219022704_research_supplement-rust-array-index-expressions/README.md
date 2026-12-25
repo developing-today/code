@@ -26,8 +26,9 @@ An index expression `container[index]` evaluates `index` (type `usize` for built
 1. **Use inline `const { ... }` or named `const` items in `[expr; N]`** to initialize arrays of non-`Copy` types (such as `Vec`, `Option<Mutex<T>>`, or `AtomicUsize`) cleanly without `MaybeUninit` or `core::array::from_fn` overhead when the initializer is const-evaluable.
 2. **Prefer `.get(idx)` / `.get_mut(idx)` over `slice[idx]`** in library and parser code to eliminate panic paths on untrusted input indices.
 3. **Keep `Index` implementations panic-free only where infallible or document panics explicitly**, since `Index::index` returns `&Self::Output` rather than `Option<&Self::Output>`.
-- **Primary Source**: The Rust Reference, *Array and index expressions*, https://doc.rust-lang.org/reference/expressions/array-expr.html
-| Form | Syntax | Semantics & Constraints |
-| --- | --- | --- |
-| **Element List** | `[e1, e2, ..., eN]` (optional trailing comma) | Evaluates each expression of uniform type `T` in order to produce `[T; N]`. |
-| **Repeat Expression** | `[repeat_operand; length_operand]` | `length_operand` MUST be a `usize` constant expression (literal or `const`). For `N > 1`, `repeat_operand` must either have a `Copy` type or be a `const` item / inline `const { ... }` block so each slot is initialized independently without requiring `Copy` (e.g., `const EMPTY: Vec<i32> = Vec::new(); [EMPTY; 2]`). |
+
+- **Primary Source**: The Rust Reference, _Array and index expressions_, https://doc.rust-lang.org/reference/expressions/array-expr.html
+  | Form | Syntax | Semantics & Constraints |
+  | --- | --- | --- |
+  | **Element List** | `[e1, e2, ..., eN]` (optional trailing comma) | Evaluates each expression of uniform type `T` in order to produce `[T; N]`. |
+  | **Repeat Expression** | `[repeat_operand; length_operand]` | `length_operand` MUST be a `usize` constant expression (literal or `const`). For `N > 1`, `repeat_operand` must either have a `Copy` type or be a `const` item / inline `const { ... }` block so each slot is initialized independently without requiring `Copy` (e.g., `const EMPTY: Vec<i32> = Vec::new(); [EMPTY; 2]`). |

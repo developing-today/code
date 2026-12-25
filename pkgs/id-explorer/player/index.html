@@ -12,11 +12,7 @@
       content="img-src 'self'; media-src 'none'; frame-src 'none'"
     />
     <title>Launchpad player</title>
-    <link
-      rel="icon"
-      type="image/svg+xml"
-      href="/try/store/icon.svg"
-    />
+    <link rel="icon" type="image/svg+xml" href="/try/store/icon.svg" />
     <link rel="stylesheet" href="./styles.css" />
     <link rel="stylesheet" href="./player.css" />
     <link rel="stylesheet" href="./boards.css" />
@@ -35,7 +31,9 @@
           >Download games ↓</a
         >
         <button type="button" id="board-style" hidden>Arcade view</button>
-        <button type="button" id="graphics" title="Show text board" hidden>Text</button>
+        <button type="button" id="graphics" title="Show text board" hidden>
+          Text
+        </button>
         <select id="slot" aria-label="Checkpoint slot"></select>
         <button type="button" id="save">Save</button>
         <button type="button" id="resume" disabled>Load</button>
@@ -54,7 +52,9 @@
         >
           ♪
         </button>
-        <button type="button" id="focus-game" aria-pressed="false" hidden>Focus</button>
+        <button type="button" id="focus-game" aria-pressed="false" hidden>
+          Focus
+        </button>
         <button type="button" id="pause" hidden>Pause</button>
         <button type="button" id="step" hidden>Step</button>
         <button type="button" id="restart" disabled>Restart</button>
@@ -71,8 +71,12 @@
           <button type="button" id="auto-resume" class="primary" disabled>
             Open checkpoint
           </button>
-          <button type="button" id="auto-previous" hidden>Earlier session</button>
-          <button type="button" id="auto-forget" disabled>Clear on device</button>
+          <button type="button" id="auto-previous" hidden>
+            Earlier session
+          </button>
+          <button type="button" id="auto-forget" disabled>
+            Clear on device
+          </button>
         </div>
         <p id="auto-description">
           Runs and checkpoints sync automatically to Cloudflare and cache
@@ -90,9 +94,13 @@
           </p>
           <div id="auto-history" class="row"></div>
           <div class="row">
-            <button type="button" id="auto-keep" hidden>Keep this device’s copy</button>
+            <button type="button" id="auto-keep" hidden>
+              Keep this device’s copy
+            </button>
             <button type="button" id="auto-refresh">Check backups</button>
-            <button type="button" id="auto-clear" hidden>Delete checkpoint backups</button>
+            <button type="button" id="auto-clear" hidden>
+              Delete checkpoint backups
+            </button>
           </div>
         </div>
       </details>
@@ -185,7 +193,9 @@
           <div class="row">
             <button type="button" id="save-local">Save here</button>
             <button type="button" id="load-local" disabled>Restore</button>
-            <button type="button" id="forget-local" disabled>Forget save</button>
+            <button type="button" id="forget-local" disabled>
+              Forget save
+            </button>
           </div>
           <p id="progress-note" role="status">
             Cached locally and synced to Cloudflare when signed in.
@@ -231,10 +241,16 @@
           <fieldset id="copy-actions">
             <legend>In this browser</legend>
             <div class="row">
-              <button type="button" id="copy-save" class="primary">Save here</button>
+              <button type="button" id="copy-save" class="primary">
+                Save here
+              </button>
               <button type="button" id="copy-load" disabled>Open saved</button>
-              <button type="button" id="copy-backup" disabled>Download saved copy</button>
-              <button type="button" id="copy-clear" disabled>Remove saved</button>
+              <button type="button" id="copy-backup" disabled>
+                Download saved copy
+              </button>
+              <button type="button" id="copy-clear" disabled>
+                Remove saved
+              </button>
             </div>
             <p>
               Download saved copy keeps the last browser save, even after an

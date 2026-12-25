@@ -29,7 +29,7 @@ Which side a generator breeds on and what it breeds come from one stream seeded 
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
 - **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(started(m) and m.phase == "in_progress", 200)`, subscribing to `time.tick:200` after the first real action (hint and unknown presses do not count) while `m.phase == "in_progress"`.
 
-`game/Game.roc` includes 33 inline `expect` tests, and `test-web.mjs` provides the browser adapter smoke test. Run tests and build each target from `pkgs/id` inside the Nix development shell:
+`game/Game.roc` includes 40 inline `expect` tests, and `test-web.mjs` provides the browser adapter smoke test. Run tests and build each target from `pkgs/id` inside the Nix development shell:
 
 ```sh
 roc test apps/gauntlet-crawl/game/main.roc

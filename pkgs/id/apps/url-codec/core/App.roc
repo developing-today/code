@@ -55,6 +55,17 @@ ChallengeState : {
     won : Bool,
     hinted : Bool,
     last_answer : Str,
+    level : U64,
+    lives : U64,
+    banked : I64,
+    vault : I64,
+    can_undo : Bool,
+    undo_used : Bool,
+    prev_score : I64,
+    prev_attempts : U64,
+    prev_streak : U64,
+    prev_hinted : Bool,
+    prev_last : Str,
 }
 
 ChallengeRound : { task : Str, prompt : Str, answer : Str, alt : Str, clue : Str }
@@ -87,13 +98,41 @@ default_game = {
     won: Bool.False,
     hinted: Bool.False,
     last_answer: "",
+    level: 1,
+    lives: 3,
+    banked: 0,
+    vault: 0,
+    can_undo: Bool.False,
+    undo_used: Bool.False,
+    prev_score: 0,
+    prev_attempts: 0,
+    prev_streak: 0,
+    prev_hinted: Bool.False,
+    prev_last: "",
 }
 
-button_row = "[Example] [Challenge] [Hint] [Next] [Help] [Reset]"
+button_row = "[Example] [Challenge] [Hint] [Undo] [Next] [Help] [Reset]"
+
+## State-aware declared rows: every label is a real command (lowercased by
+## the host deck / text box / terminal), so no button is ever dead.
+button_row_for : Model -> Str
+button_row_for = |model| {
+    if !model.game.on {
+        button_row
+    } else if model.game.over and model.game.won and model.game.level == 1 {
+        "[Next] [Bank] [Challenge] [Lab] [Help] [Reset]"
+    } else if model.game.over {
+        "[Challenge] [Bank] [Lab] [Help] [Reset]"
+    } else if model.game.resolved {
+        "[Next] [Bank] [Status] [Lab] [Help] [Reset]"
+    } else {
+        "[Hint] [Undo] [Status] [Lab] [Help] [Reset]"
+    }
+}
 
 title = "URL and Percent-Encoding Workbench"
 app_id = "url-codec"
-help = "Enter encode, decode, encode-form, decode-form, parse, param set/del/sort, diff, save, load, presets, unsave, history, pin or unpin. Try encode a b&c, or challenge for arcade mode (answer/hint/next, lab to exit)."
+help = "Enter encode, decode, encode-form, decode-form, parse, param set/del/sort, diff, save, load, presets, unsave, history, pin or unpin. Try encode a b&c, or challenge for arcade mode: answer <text> (a), hint (h, costs points), undo (u, once/round), bank after a round, next (n), status, restart, lab/quit to exit."
 
 max_command_bytes : U64
 max_command_bytes = 4096
@@ -125,14 +164,18 @@ stdio_view = |model| Str.concat(Panel.text(panel(model)), view_suffix(model))
 view_suffix : Model -> Str
 view_suffix = |model| {
     if model.game.on {
-        danger = if !model.game.resolved and !model.game.over and model.game.attempts == 2 { " DANGER: last attempt!" } else { "" }
-        status = "Goal 300 | Score ${model.game.score.to_str()} | Round ${model.game.round.to_str()}/5 | Streak ${model.game.streak.to_str()} | Tries ${model.game.attempts.to_str()}/3${danger}"
-        prompt_line = if model.game.over {
+        game = model.game
+        danger = if !game.over and game.lives == 1 { " DANGER: 1 life left!" } else if !game.over and !game.resolved and game.attempts == 2 { " DANGER: last attempt!" } else { "" }
+        status = "Goal ${goal_for_level(game.level).to_str()} | Score ${game.score.to_str()} | Banked ${game.banked.to_str()} | Vault ${game.vault.to_str()}"
+        status2 = "Level ${game.level.to_str()} | Round ${game.round.to_str()}/5 | Streak ${game.streak.to_str()} | Lives ${game.lives.to_str()} | Tries ${game.attempts.to_str()}/3${danger}"
+        prompt_line = if game.over and game.won and game.level == 1 {
+            "Level 1 WIN - enter next or bank to bank your points and start Level 2, or lab to exit."
+        } else if game.over {
             "Challenge over - enter challenge to play again or lab to exit."
         } else {
-            round_line(model.game.round)
+            round_line(game.level, game.round)
         }
-        "\n${status}\n${prompt_line}\n${button_row}"
+        "\n${status}\n${status2}\n${prompt_line}\n${button_row_for(model)}"
     } else {
         "\n${button_row}"
     }
@@ -276,16 +319,50 @@ split_once = |text, sep| {
 shown : Str -> Str
 shown = |part| if part == "" { "(none)" } else { part }
 
+valid_scheme : Str -> Bool
+valid_scheme = |scheme| {
+    bytes = Str.to_utf8(scheme)
+    first = List.get(bytes, 0) ?? 0
+    !List.is_empty(bytes)
+    and ((first >= 97 and first <= 122) or (first >= 65 and first <= 90))
+    and List.all(bytes, |b| (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b == 43 or b == 45 or b == 46)
+}
+
+valid_host : Str -> Bool
+valid_host = |host| {
+    bytes = Str.to_utf8(host)
+    !List.is_empty(bytes)
+    and List.all(bytes, |b| (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b == 45 or b == 46 or b == 95 or b == 58)
+}
+
+## Every % in the URL must start a two-hex-digit escape.
+valid_pct_escapes : Str -> Bool
+valid_pct_escapes = |url| pct_scan(Str.to_utf8(url), 0)
+
+pct_scan : List(U8), U64 -> Bool
+pct_scan = |bytes, idx| {
+    if idx >= List.len(bytes) {
+        Bool.True
+    } else if (List.get(bytes, idx) ?? 0) == 37 {
+        match (hex_value(List.get(bytes, idx + 1) ?? 0), hex_value(List.get(bytes, idx + 2) ?? 0)) {
+            (Ok(_), Ok(_)) => pct_scan(bytes, idx + 3)
+            _ => Bool.False
+        }
+    } else {
+        pct_scan(bytes, idx + 1)
+    }
+}
+
 parse_url_parts : Str -> Try(ParsedUrl, Str)
 parse_url_parts = |url| {
     frag_split = split_once(url, "#")
     query_split = split_once(frag_split.before, "?")
     scheme_split = split_once(query_split.before, "://")
-    if !scheme_split.found or scheme_split.before == "" {
+    if !scheme_split.found or !valid_scheme(scheme_split.before) or !valid_pct_escapes(url) {
         Err("BAD")
     } else {
         host_split = split_once(scheme_split.after, "/")
-        if host_split.before == "" {
+        if host_split.before == "" or !valid_host(host_split.before) {
             Err("BAD")
         } else {
             path = if host_split.found { Str.concat("/", host_split.after) } else { "/" }
@@ -488,8 +565,23 @@ upsert_preset = |presets, name, cmd| {
 
 ## ---- Command Dispatch -------------------------------------------------------
 
+## Text aliases drive exactly the same commands as the declared buttons.
+canonical_word : Str -> Str
+canonical_word = |word| match word {
+    "play" => "challenge"
+    "start" => "challenge"
+    "a" => "answer"
+    "h" => "hint"
+    "u" => "undo"
+    "b" => "bank"
+    "n" => "next"
+    "quit" => "lab"
+    "exit" => "lab"
+    _ => word
+}
+
 apply : Model, List(Str), U64 -> Model
-apply = |model, words, depth| match Commands.arg(words, 0) {
+apply = |model, words, depth| match canonical_word(Commands.arg(words, 0)) {
     "encode" => {
         if List.len(words) < 2 {
             { ..model, ok: Bool.False, message: "Try encode a b&c to percent-encode a component." }
@@ -548,7 +640,7 @@ apply = |model, words, depth| match Commands.arg(words, 0) {
                     cmd = "parse ${url}"
                     with_ws_if_active({ ..model, command: cmd, active_url: url, result: format_parsed_url(parsed), ok: Bool.True, message: "Parsed ${url} into five parts." }, cmd)
                 }
-                Err(_) => { ..model, ok: Bool.False, message: "Enter an absolute URL with a scheme and host, e.g. parse https://x.test/p?q=1#f." }
+                Err(_) => { ..model, ok: Bool.False, message: "Invalid URL: need a letter-led scheme, a plain host, and %XX escapes with two hex digits, e.g. parse https://x.test/p?q=1#f." }
             }
         }
     }
@@ -651,11 +743,24 @@ apply = |model, words, depth| match Commands.arg(words, 0) {
     }
     "challenge" => {
         if List.len(words) == 1 {
-            start_challenge(model)
+            if model.game.on and !model.game.over {
+                fail(model, "Challenge already running (Level ${model.game.level.to_str()} round ${model.game.round.to_str()}/5, score ${model.game.score.to_str()}). Enter restart to start over, or lab to exit - nothing was reset.")
+            } else {
+                start_challenge(model)
+            }
         } else if List.len(words) == 2 and Commands.arg(words, 1) == "off" {
             exit_challenge(model)
+        } else if List.len(words) == 2 and Commands.arg(words, 1) == "restart" {
+            start_challenge(model)
         } else {
-            fail(model, "Use challenge to start, challenge off or lab to exit, answer <text>, hint, or next.")
+            fail(model, "Use challenge to start, restart to restart, challenge off or lab to exit, answer <text>, hint, undo, bank, status, or next.")
+        }
+    }
+    "restart" => {
+        if List.len(words) != 1 {
+            fail(model, "Enter restart on its own to restart the challenge from Level 1.")
+        } else {
+            start_challenge(model)
         }
     }
     "answer" => answer_challenge(model, words)
@@ -664,6 +769,27 @@ apply = |model, words, depth| match Commands.arg(words, 0) {
             fail(model, "Enter hint on its own during a challenge round.")
         } else {
             hint_challenge(model)
+        }
+    }
+    "undo" => {
+        if List.len(words) != 1 {
+            fail(model, "Enter undo on its own to undo your last wrong answer or hint (once per round, -10).")
+        } else {
+            undo_challenge(model)
+        }
+    }
+    "bank" => {
+        if List.len(words) != 1 {
+            fail(model, "Enter bank on its own after a resolved round to protect your points.")
+        } else {
+            bank_challenge(model)
+        }
+    }
+    "status" => {
+        if List.len(words) != 1 {
+            fail(model, "Enter status on its own during a challenge.")
+        } else {
+            status_challenge(model)
         }
     }
     "next" => {
@@ -680,7 +806,7 @@ apply = |model, words, depth| match Commands.arg(words, 0) {
             exit_challenge(model)
         }
     }
-    _ => { ..model, ok: Bool.False, message: "Try encode a b&c, decode a%20b%26c, parse https://x.test/p?q=1#f, or challenge." }
+    _ => { ..model, ok: Bool.False, message: "Unknown command '${Commands.arg(words, 0)}'. Try encode a b&c, decode a%20b%26c, parse https://x.test/p?q=1#f, challenge, or help." }
 }
 
 apply_param : Model, List(Str) -> Model
@@ -709,11 +835,18 @@ apply_param = |model, words| {
                         if List.len(words) != 3 {
                             { ..model, ok: Bool.False, message: "Use param del <key>." }
                         } else {
-                            key = Commands.arg(words, 2)
-                            updated = { ..parsed, query: render_query(List.keep_if(params, |p| p.key != key)) }
-                            next_url = rebuild_url(updated)
-                            cmd = "parse ${next_url}"
-                            bump_ws({ ..model, command: cmd, active_url: next_url, result: List.append(format_parsed_url(updated), "URL: ${next_url}"), ok: Bool.True, message: "Removed query parameter '${key}'." }, Str.join_with(words, " "))
+                            raw_key = Commands.arg(words, 2)
+                            ## `param set` stores the percent-encoded key, so
+                            ## accept either the raw or the stored form.
+                            key = if List.any(params, |p| p.key == raw_key) { raw_key } else { encode_text(raw_key) }
+                            if !List.any(params, |p| p.key == key) {
+                                { ..model, ok: Bool.False, message: "No query parameter named '${raw_key}' to delete. Nothing changed." }
+                            } else {
+                                updated = { ..parsed, query: render_query(List.keep_if(params, |p| p.key != key)) }
+                                next_url = rebuild_url(updated)
+                                cmd = "parse ${next_url}"
+                                bump_ws({ ..model, command: cmd, active_url: next_url, result: List.append(format_parsed_url(updated), "URL: ${next_url}"), ok: Bool.True, message: "Removed query parameter '${key}'." }, Str.join_with(words, " "))
+                            }
                         }
                     }
                     "sort" => {
@@ -735,15 +868,17 @@ apply_param = |model, words| {
 
 ## ---- Arcade Challenge -------------------------------------------------------
 ##
-## Five rotating rounds, 3 attempts each. Correct on attempt 1/2/3 scores
-## 100/60/30, plus a flat +10 streak bonus when the streak of consecutive
-## correct rounds reaches 2 or more (a failed round resets the streak).
-## `hint` costs 25 once per round. Reaching 300 points wins immediately
-## (grade S >= 320, A >= 310, B >= 301, C = 300); finishing round 5 below
-## 300 loses. Judging is exact-match after trimming (joining the answer
-## words trims and collapses whitespace); the form-encode round accepts
-## both `+` and `%20` for spaces. Challenge play never touches the lab
-## command, presets, or history tape, so exiting restores the prior lab.
+## Two levels of five rounds, 3 attempts each, 3 lives. Level 1: goal 300,
+## attempts score 100/60/30, hint -25, streak bonus +10. Banking a Level 1
+## win (next/bank) vaults the points and starts Level 2: goal 400, harder
+## rounds, 120/80/40, hint -35, streak bonus +15, +1 life (max 3). Failing
+## a round costs a life and all unbanked points (`bank` after a resolved
+## round protects them); 0 lives or finishing round 5 below goal is GAME
+## OVER, graded D/F on progress. `undo` reverts one wrong answer or hint
+## per round for -10. Judging is exact-match after trimming, except
+## percent-escape hex case is insignificant and form-encode rounds accept
+## both `+` and `%20`. Challenge play never touches the lab command,
+## presets, or history tape, so exiting restores the prior lab.
 
 challenge_rounds : List(ChallengeRound)
 challenge_rounds = [
@@ -784,26 +919,121 @@ challenge_rounds = [
     },
 ]
 
+## Level 2 (unlocked by banking a Level 1 win): harder material, goal 400,
+## attempts score 120/80/40, hint -35, streak bonus +15.
+challenge_rounds2 : List(ChallengeRound)
+challenge_rounds2 = [
+    {
+        task: "Percent-encode this string (UTF-8):",
+        prompt: "café & tea",
+        answer: "caf%C3%A9%20%26%20tea",
+        alt: "",
+        clue: "é is two UTF-8 bytes: %C3%A9. Space %20, & %26.",
+    },
+    {
+        task: "Decode this price tag:",
+        prompt: "%E2%82%AC100%20only%21",
+        answer: "€100 only!",
+        alt: "",
+        clue: "%E2%82%AC is the euro sign; %20 space, %21 !.",
+    },
+    {
+        task: "Percent-encode this string:",
+        prompt: "100% sure?",
+        answer: "100%25%20sure%3F",
+        alt: "",
+        clue: "A literal % encodes as %25; ? is %3F.",
+    },
+    {
+        task: "Double-encoded - give the fully decoded form:",
+        prompt: "a%252Fb%2520c",
+        answer: "a/b c",
+        alt: "",
+        clue: "Decode twice: %252F -> %2F -> / and %2520 -> %20 -> space.",
+    },
+    {
+        task: "Encode as a form query value:",
+        prompt: "fish & chips!",
+        answer: "fish+%26+chips%21",
+        alt: "fish%20%26%20chips%21",
+        clue: "& is %26 and ! is %21; spaces may be + or %20.",
+    },
+]
+
+goal_for_level : U64 -> I64
+goal_for_level = |level| if level >= 2 { 400 } else { 300 }
+
+hint_cost : U64 -> I64
+hint_cost = |level| if level >= 2 { 35 } else { 25 }
+
+streak_bonus_for : U64 -> I64
+streak_bonus_for = |level| if level >= 2 { 15 } else { 10 }
+
 round_at : U64 -> ChallengeRound
-round_at = |n| match List.get(challenge_rounds, if n >= 1 { n - 1 } else { 0 }) {
-    Ok(found) => found
-    Err(_) => { task: "Decode this path:", prompt: "/files/my%20report%20%28final%29.pdf", answer: "/files/my report (final).pdf", alt: "", clue: "%20 is a space." }
+round_at = |n| round_at_level(1, n)
+
+round_at_level : U64, U64 -> ChallengeRound
+round_at_level = |level, n| {
+    rounds = if level >= 2 { challenge_rounds2 } else { challenge_rounds }
+    match List.get(rounds, if n >= 1 { n - 1 } else { 0 }) {
+        Ok(found) => found
+        Err(_) => { task: "Decode this path:", prompt: "/files/my%20report%20%28final%29.pdf", answer: "/files/my report (final).pdf", alt: "", clue: "%20 is a space." }
+    }
 }
 
-round_line : U64 -> Str
-round_line = |n| {
-    current = round_at(n)
+round_line : U64, U64 -> Str
+round_line = |level, n| {
+    current = round_at_level(level, n)
     "Round ${n.to_str()}/5: ${current.task} ${current.prompt}"
 }
 
+## Percent-escape hex case is not significant: a%2f == a%2F.
+normalize_pct_hex : Str -> Str
+normalize_pct_hex = |text| Str.from_utf8_lossy(normalize_bytes(Str.to_utf8(text), 0, []))
+
+normalize_bytes : List(U8), U64, List(U8) -> List(U8)
+normalize_bytes = |bytes, idx, acc| {
+    if idx >= List.len(bytes) {
+        acc
+    } else {
+        b = List.get(bytes, idx) ?? 0
+        h1 = List.get(bytes, idx + 1) ?? 0
+        h2 = List.get(bytes, idx + 2) ?? 0
+        if b == 37 and hex_value(h1) != Err(BadHex) and hex_value(h2) != Err(BadHex) {
+            normalize_bytes(bytes, idx + 3, List.concat(acc, [37, upper_hex(h1), upper_hex(h2)]))
+        } else {
+            normalize_bytes(bytes, idx + 1, List.append(acc, b))
+        }
+    }
+}
+
+upper_hex : U8 -> U8
+upper_hex = |b| if b >= 97 and b <= 102 { b - 32 } else { b }
+
 is_correct_answer : ChallengeRound, Str -> Bool
-is_correct_answer = |current, given| given == current.answer or (current.alt != "" and given == current.alt)
+is_correct_answer = |current, given| {
+    norm = normalize_pct_hex(given)
+    norm == normalize_pct_hex(current.answer) or (current.alt != "" and norm == normalize_pct_hex(current.alt))
+}
 
 points_for_attempt : U64 -> I64
-points_for_attempt = |attempt_no| match attempt_no {
-    1 => 100
-    2 => 60
-    _ => 30
+points_for_attempt = |attempt_no| points_for(1, attempt_no)
+
+points_for : U64, U64 -> I64
+points_for = |level, attempt_no| {
+    if level >= 2 {
+        match attempt_no {
+            1 => 120
+            2 => 80
+            _ => 40
+        }
+    } else {
+        match attempt_no {
+            1 => 100
+            2 => 60
+            _ => 30
+        }
+    }
 }
 
 grade_for : I64 -> Str
@@ -819,6 +1049,36 @@ grade_for = |score| {
     }
 }
 
+## Final campaign grade over vault + banked + score (Level 2 win).
+campaign_grade : I64 -> Str
+campaign_grade = |total| {
+    if total >= 850 {
+        "S"
+    } else if total >= 780 {
+        "A"
+    } else if total >= 720 {
+        "B"
+    } else {
+        "C"
+    }
+}
+
+## A loss is graded on progress toward the level goal, not always C.
+lose_grade : I64, I64 -> Str
+lose_grade = |progress, goal| if progress * 2 >= goal { "D" } else { "F" }
+
+## Remember the pre-move state so `undo` can revert one wrong answer/hint.
+remember : ChallengeState -> ChallengeState
+remember = |game| {
+    ..game,
+    can_undo: !game.undo_used,
+    prev_score: game.score,
+    prev_attempts: game.attempts,
+    prev_streak: game.streak,
+    prev_hinted: game.hinted,
+    prev_last: game.last_answer,
+}
+
 start_challenge : Model -> Model
 start_challenge = |model| {
     game = { ..default_game, on: Bool.True, round: 1 }
@@ -826,22 +1086,122 @@ start_challenge = |model| {
         ..model,
         game,
         result: [
-            "CHALLENGE MODE - reach 300 points in 5 rounds!",
-            round_line(1),
-            "Reply answer <text>. 3 attempts (100/60/30), hint -25, streak bonus +10.",
+            "CHALLENGE MODE - reach 300 points in 5 rounds! 3 lives: failing a round costs a life and your unbanked points (bank after a round to protect them). Win to bank into Level 2 (goal 400).",
+            round_line(1, 1),
+            "Reply answer <text>. 3 attempts (100/60/30), hint -25, streak bonus +10, undo once per round (-10).",
         ],
         ok: Bool.True,
-        message: "Challenge started. ${round_line(1)}",
+        message: "Challenge started. ${round_line(1, 1)}",
     }
 }
 
 exit_challenge : Model -> Model
 exit_challenge = |model| {
-    ..model,
-    game: default_game,
-    result: ["Challenge off. Back in the lab."],
-    ok: Bool.True,
-    message: "Back in the lab. Try encode a b&c, or challenge to play again.",
+    if !model.game.on {
+        fail(model, "No challenge running - already in the lab. Enter challenge to start.")
+    } else {
+        {
+            ..model,
+            game: default_game,
+            result: ["Challenge off. Back in the lab."],
+            ok: Bool.True,
+            message: "Back in the lab. Try encode a b&c, or challenge to play again.",
+        }
+    }
+}
+
+status_challenge : Model -> Model
+status_challenge = |model| {
+    game = model.game
+    if !game.on {
+        fail(model, "No challenge running. Enter challenge to start a round.")
+    } else {
+        danger = if !game.over and game.lives == 1 { " DANGER: 1 life left!" } else { "" }
+        line = "Level ${game.level.to_str()} | Goal ${goal_for_level(game.level).to_str()} | Score ${game.score.to_str()} | Banked ${game.banked.to_str()} | Vault ${game.vault.to_str()} | Round ${game.round.to_str()}/5 | Streak ${game.streak.to_str()} | Lives ${game.lives.to_str()} | Tries ${game.attempts.to_str()}/3${danger}"
+        { ..model, result: [line, if game.over { "Challenge over." } else { round_line(game.level, game.round) }], ok: Bool.True, message: line }
+    }
+}
+
+undo_challenge : Model -> Model
+undo_challenge = |model| {
+    game = model.game
+    if !game.on {
+        fail(model, "No challenge running. Enter challenge to start a round.")
+    } else if game.over or game.resolved {
+        fail(model, "Nothing to undo: the round is already resolved. Enter next, bank, challenge, or lab.")
+    } else if game.undo_used {
+        fail(model, "Undo already used this round. Answer, hint, or lab.")
+    } else if !game.can_undo {
+        fail(model, "Nothing to undo yet this round. Undo reverts your last wrong answer or hint (-10).")
+    } else {
+        new_score = game.prev_score - 10
+        {
+            ..model,
+            game: { ..game, score: new_score, attempts: game.prev_attempts, streak: game.prev_streak, hinted: game.prev_hinted, last_answer: game.prev_last, can_undo: Bool.False, undo_used: Bool.True },
+            result: ["Undone (-10, score ${new_score.to_str()}). Tries ${game.prev_attempts.to_str()}/3.", round_line(game.level, game.round)],
+            ok: Bool.True,
+            message: "Undone (-10). ${round_line(game.level, game.round)}",
+        }
+    }
+}
+
+## Bank unbanked points after a resolved round so a later failed round
+## cannot take them; after a Level 1 win, bank starts Level 2; after the
+## final win, bank vaults the campaign total.
+bank_challenge : Model -> Model
+bank_challenge = |model| {
+    game = model.game
+    if !game.on {
+        fail(model, "No challenge running. Enter challenge to start a round.")
+    } else if game.over and game.won and game.level == 1 {
+        start_level2(model)
+    } else if game.over and game.won {
+        if game.score + game.banked == 0 {
+            fail(model, "Campaign total already banked in the vault (${game.vault.to_str()}). Enter challenge to play again or lab to exit.")
+        } else {
+            total = game.vault + game.banked + game.score
+            {
+                ..model,
+                game: { ..game, vault: total, banked: 0, score: 0 },
+                result: ["Banked! Campaign total ${total.to_str()} in the vault. Grade ${campaign_grade(total)}"],
+                ok: Bool.True,
+                message: "Banked campaign total ${total.to_str()}. Grade ${campaign_grade(total)} Enter challenge to play again or lab to exit.",
+            }
+        }
+    } else if game.over {
+        fail(model, "Challenge over - nothing to bank. Enter challenge to play again or lab to exit.")
+    } else if !game.resolved {
+        fail(model, "Bank after the round resolves: answer first, then bank to protect your points.")
+    } else if game.score <= 0 {
+        fail(model, "No unbanked points to bank (score ${game.score.to_str()}, banked ${game.banked.to_str()}). Enter next.")
+    } else {
+        new_banked = game.banked + game.score
+        {
+            ..model,
+            game: { ..game, banked: new_banked, score: 0 },
+            result: ["Banked ${game.score.to_str()} points. Banked ${new_banked.to_str()} is safe from a failed round. Enter next."],
+            ok: Bool.True,
+            message: "Banked. Banked ${new_banked.to_str()} safe. Enter next for round ${(game.round + 1).to_str()}/5.",
+        }
+    }
+}
+
+start_level2 : Model -> Model
+start_level2 = |model| {
+    game = model.game
+    vaulted = game.vault + game.banked + game.score
+    lives = if game.lives >= 3 { 3 } else { game.lives + 1 }
+    {
+        ..model,
+        game: { ..default_game, on: Bool.True, round: 1, level: 2, lives, vault: vaulted },
+        result: [
+            "Banked ${vaulted.to_str()} points in the vault. LEVEL 2 - reach 400 points in 5 harder rounds! Lives ${lives.to_str()}.",
+            round_line(2, 1),
+            "Reply answer <text>. 3 attempts (120/80/40), hint -35, streak bonus +15, undo once per round (-10).",
+        ],
+        ok: Bool.True,
+        message: "Level 2 started. Vault ${vaulted.to_str()}. ${round_line(2, 1)}",
+    }
 }
 
 answer_challenge : Model, List(Str) -> Model
@@ -852,45 +1212,57 @@ answer_challenge = |model, words| {
     } else if game.over {
         fail(model, "Challenge over. Enter challenge to play again or lab to exit.")
     } else if game.resolved {
-        fail(model, "Round already resolved. Enter next to advance.")
+        fail(model, "Round already resolved. Enter next to advance, or bank to protect your points.")
     } else if List.len(words) < 2 {
         fail(model, "Use answer <text> to answer the challenge round.")
     } else {
         given = Str.join_with(List.drop_first(words, 1), " ")
-        current = round_at(game.round)
+        current = round_at_level(game.level, game.round)
         attempt_no = game.attempts + 1
+        goal = goal_for_level(game.level)
         if is_correct_answer(current, given) {
-            base_pts = points_for_attempt(attempt_no)
+            base_pts = points_for(game.level, attempt_no)
             new_streak = game.streak + 1
-            bonus = if new_streak >= 2 { 10 } else { 0 }
+            bonus = if new_streak >= 2 { streak_bonus_for(game.level) } else { 0 }
             pts = base_pts + bonus
             new_score = game.score + pts
-            won = new_score >= 300
+            progress = game.banked + new_score
+            won = progress >= goal
             over = won or game.round >= 5
-            banner = if won {
-                "WIN! Goal 300 reached with ${new_score.to_str()} points. Grade ${grade_for(new_score)}"
+            banner = if won and game.level == 1 {
+                "WIN! Goal 300 reached with ${progress.to_str()} points. Grade ${grade_for(progress)} Enter next or bank to bank them and start Level 2 (goal 400), or lab to exit."
+            } else if won {
+                total = game.vault + progress
+                "WIN! CHAMPION - Level 2 goal 400 reached. Campaign total ${total.to_str()} points. Grade ${campaign_grade(total)} Enter bank to vault it, challenge to play again, or lab to exit."
             } else if over {
-                "LOSE - ${new_score.to_str()}/300 after 5 rounds. Grade C. Enter challenge to retry."
+                "GAME OVER - LOSE ${progress.to_str()}/${goal.to_str()} after 5 rounds. Grade ${lose_grade(progress, goal)}. Enter challenge to retry or lab to exit."
             } else {
-                "Round resolved. Enter next for round ${(game.round + 1).to_str()}/5."
+                "Round resolved. Enter bank to protect points, or next for round ${(game.round + 1).to_str()}/5."
             }
             {
                 ..model,
-                game: { ..game, score: new_score, streak: new_streak, attempts: attempt_no, resolved: Bool.True, over, won, last_answer: given },
+                game: { ..game, score: new_score, streak: new_streak, attempts: attempt_no, resolved: Bool.True, over, won, last_answer: given, can_undo: Bool.False },
                 result: ["Correct! +${pts.to_str()} points (${base_pts.to_str()} base + ${bonus.to_str()} streak bonus).", banner],
                 ok: Bool.True,
                 message: banner,
             }
         } else if attempt_no >= 3 {
-            over = game.round >= 5
-            banner = if over {
-                "LOSE - ${game.score.to_str()}/300 after 5 rounds. Grade C. Enter challenge to retry."
+            new_lives = if game.lives >= 1 { game.lives - 1 } else { 0 }
+            lost_unbanked = if game.score > 0 { game.score } else { 0 }
+            new_score = if game.score > 0 { 0 } else { game.score }
+            over = game.round >= 5 or new_lives == 0
+            progress = game.banked + new_score
+            banner = if new_lives == 0 {
+                "GAME OVER - out of lives. ${progress.to_str()}/${goal.to_str()}. Grade ${lose_grade(progress, goal)}. Enter challenge to retry or lab to exit."
+            } else if over {
+                "GAME OVER - LOSE ${progress.to_str()}/${goal.to_str()} after 5 rounds. Grade ${lose_grade(progress, goal)}. Enter challenge to retry or lab to exit."
             } else {
-                "Enter next for round ${(game.round + 1).to_str()}/5."
+                life_danger = if new_lives == 1 { " - DANGER: 1 life left!" } else { "" }
+                "Life lost (${new_lives.to_str()} left${life_danger}). Unbanked points lost: ${lost_unbanked.to_str()} (banked ${game.banked.to_str()} safe). Enter next for round ${(game.round + 1).to_str()}/5."
             }
             {
                 ..model,
-                game: { ..game, streak: 0, attempts: attempt_no, resolved: Bool.True, over, won: Bool.False, last_answer: given },
+                game: { ..game, score: new_score, lives: new_lives, streak: 0, attempts: attempt_no, resolved: Bool.True, over, won: Bool.False, last_answer: given, can_undo: Bool.False },
                 result: ["Out of attempts. The answer was: ${current.answer}", banner],
                 ok: Bool.False,
                 message: "Out of attempts. The answer was: ${current.answer} ${banner}",
@@ -898,12 +1270,13 @@ answer_challenge = |model, words| {
         } else {
             left = 3 - attempt_no
             danger = if left == 1 { " DANGER: last attempt!" } else { "" }
+            life_note = if game.lives == 1 { " DANGER: 1 life left!" } else { "" }
             {
                 ..model,
-                game: { ..game, attempts: attempt_no, last_answer: given },
-                result: ["Not quite. ${left.to_str()} attempt(s) left.${danger}", round_line(game.round)],
+                game: { ..remember(game), attempts: attempt_no, last_answer: given },
+                result: ["Not quite. ${left.to_str()} attempt(s) left.${danger}${life_note}", round_line(game.level, game.round)],
                 ok: Bool.False,
-                message: "Wrong answer. ${left.to_str()} attempt(s) left.${danger}",
+                message: "Wrong answer. ${left.to_str()} attempt(s) left.${danger}${life_note}",
             }
         }
     }
@@ -920,10 +1293,12 @@ hint_challenge = |model| {
     game = model.game
     if !game.on {
         fail(model, "No challenge running. Enter challenge to start a round.")
-    } else if game.over or game.resolved {
-        fail(model, "No hint available now. Enter next, challenge, or lab.")
+    } else if game.over {
+        fail(model, "Challenge over - no hint available. Enter challenge to play again or lab to exit.")
+    } else if game.resolved {
+        fail(model, "Round already resolved - no hint needed. Enter next, or bank to protect your points.")
     } else {
-        current = round_at(game.round)
+        current = round_at_level(game.level, game.round)
         diff_note = if game.last_answer == "" {
             ""
         } else {
@@ -933,18 +1308,19 @@ hint_challenge = |model| {
         if game.hinted {
             {
                 ..model,
-                result: ["Hint (already paid): ${current.clue}${diff_note}", round_line(game.round)],
+                result: ["Hint (already paid): ${current.clue}${diff_note}", round_line(game.level, game.round)],
                 ok: Bool.True,
                 message: "Hint: ${current.clue}${diff_note}",
             }
         } else {
-            new_score = game.score - 25
+            cost = hint_cost(game.level)
+            new_score = game.score - cost
             {
                 ..model,
-                game: { ..game, score: new_score, hinted: Bool.True },
-                result: ["Hint (-25, score ${new_score.to_str()}): ${current.clue}${diff_note}", round_line(game.round)],
+                game: { ..remember(game), score: new_score, hinted: Bool.True },
+                result: ["Hint (-${cost.to_str()}, score ${new_score.to_str()}): ${current.clue}${diff_note}", round_line(game.level, game.round)],
                 ok: Bool.True,
-                message: "Hint (-25): ${current.clue}${diff_note}",
+                message: "Hint (-${cost.to_str()}): ${current.clue}${diff_note}",
             }
         }
     }
@@ -955,6 +1331,8 @@ next_challenge = |model| {
     game = model.game
     if !game.on {
         fail(model, "No challenge running. Enter challenge to start a round.")
+    } else if game.over and game.won and game.level == 1 {
+        start_level2(model)
     } else if game.over {
         fail(model, "Challenge over. Enter challenge to play again or lab to exit.")
     } else if !game.resolved {
@@ -963,10 +1341,10 @@ next_challenge = |model| {
         next_round = game.round + 1
         {
             ..model,
-            game: { ..game, round: next_round, attempts: 0, resolved: Bool.False, hinted: Bool.False, last_answer: "" },
-            result: [round_line(next_round), "Reply answer <text>. 3 attempts (100/60/30), hint -25, streak bonus +10."],
+            game: { ..game, round: next_round, attempts: 0, resolved: Bool.False, hinted: Bool.False, last_answer: "", can_undo: Bool.False, undo_used: Bool.False, prev_last: "" },
+            result: [round_line(game.level, next_round), "Reply answer <text>. 3 attempts, hint -${hint_cost(game.level).to_str()}, streak bonus +${streak_bonus_for(game.level).to_str()}."],
             ok: Bool.True,
-            message: round_line(next_round),
+            message: round_line(game.level, next_round),
         }
     }
 }
@@ -1088,6 +1466,17 @@ snapshot = |model| {
                         { key: "won", value: RocJson.Bool(model.game.won) },
                         { key: "hinted", value: RocJson.Bool(model.game.hinted) },
                         { key: "last_answer", value: RocJson.String(model.game.last_answer) },
+                        { key: "level", value: RocJson.Number(model.game.level.to_str()) },
+                        { key: "lives", value: RocJson.Number(model.game.lives.to_str()) },
+                        { key: "banked", value: RocJson.Number(model.game.banked.to_str()) },
+                        { key: "vault", value: RocJson.Number(model.game.vault.to_str()) },
+                        { key: "can_undo", value: RocJson.Bool(model.game.can_undo) },
+                        { key: "undo_used", value: RocJson.Bool(model.game.undo_used) },
+                        { key: "prev_score", value: RocJson.Number(model.game.prev_score.to_str()) },
+                        { key: "prev_attempts", value: RocJson.Number(model.game.prev_attempts.to_str()) },
+                        { key: "prev_streak", value: RocJson.Number(model.game.prev_streak.to_str()) },
+                        { key: "prev_hinted", value: RocJson.Bool(model.game.prev_hinted) },
+                        { key: "prev_last", value: RocJson.String(model.game.prev_last) },
                     ]),
                 },
                 { key: "ch_result", value: RocJson.from_strings(model.result) },
@@ -1172,13 +1561,21 @@ parse_game = |doc| match RocJson.get(doc, "challenge") {
             round_no = clamp_u64(json_u64(ch, "round") ?? 1, 1, 5)
             score = json_i64(ch, "score") ?? 0
             attempts = clamp_u64(json_u64(ch, "attempts") ?? 0, 0, 3)
+            ## Second-pass fields default for first-pass challenge snapshots.
+            level = clamp_u64(json_u64(ch, "level") ?? 1, 1, 2)
+            lives = clamp_u64(json_u64(ch, "lives") ?? 3, 0, 3)
+            banked_raw = json_i64(ch, "banked") ?? 0
+            banked = if banked_raw < 0 { 0 } else { banked_raw }
+            vault_raw = json_i64(ch, "vault") ?? 0
+            vault = if vault_raw < 0 { 0 } else { vault_raw }
             won_raw = json_bool(ch, "won") ?? Bool.False
-            won = won_raw and score >= 300
+            won = won_raw and banked + score >= goal_for_level(level)
             over_raw = json_bool(ch, "over") ?? Bool.False
             resolved_raw = json_bool(ch, "resolved") ?? Bool.False
             resolved = resolved_raw or over_raw or won or attempts >= 3
-            over = over_raw or won or (round_no >= 5 and resolved)
+            over = over_raw or won or lives == 0 or (round_no >= 5 and resolved)
             last_raw = json_str(ch, "last_answer") ?? ""
+            prev_last_raw = json_str(ch, "prev_last") ?? ""
             {
                 on: Bool.True,
                 round: round_no,
@@ -1190,6 +1587,17 @@ parse_game = |doc| match RocJson.get(doc, "challenge") {
                 won,
                 hinted: json_bool(ch, "hinted") ?? Bool.False,
                 last_answer: if Str.count_utf8_bytes(last_raw) <= max_command_bytes { last_raw } else { "" },
+                level,
+                lives,
+                banked,
+                vault,
+                can_undo: (json_bool(ch, "can_undo") ?? Bool.False) and !resolved and !over,
+                undo_used: json_bool(ch, "undo_used") ?? Bool.False,
+                prev_score: json_i64(ch, "prev_score") ?? 0,
+                prev_attempts: clamp_u64(json_u64(ch, "prev_attempts") ?? 0, 0, 3),
+                prev_streak: clamp_u64(json_u64(ch, "prev_streak") ?? 0, 0, 5),
+                prev_hinted: json_bool(ch, "prev_hinted") ?? Bool.False,
+                prev_last: if Str.count_utf8_bytes(prev_last_raw) <= max_command_bytes { prev_last_raw } else { "" },
             }
         }
     }
@@ -1393,9 +1801,9 @@ expect {
     and m.game.round == 1
     and m.game.score == 0
     and List.contains(lines(m), "Round 1/5: Decode this path: /files/my%20report%20%28final%29.pdf")
-    and Str.contains(view(m), "Goal 300 | Score 0 | Round 1/5 | Streak 0 | Tries 0/3")
-    and Str.contains(view(m), button_row)
-    and Str.count_utf8_bytes(button_row) <= 78
+    and Str.contains(view(m), "Goal 300 | Score 0 | Banked 0 | Vault 0") and Str.contains(view(m), "Level 1 | Round 1/5 | Streak 0 | Lives 3 | Tries 0/3")
+    and Str.contains(view(m), "[Hint] [Undo] [Status] [Lab] [Help] [Reset]")
+    and Str.count_utf8_bytes("[Hint] [Undo] [Status] [Lab] [Help] [Reset]") <= 78
 }
 
 # Wrong answers consume attempts; the second wrong flags DANGER (last attempt).
@@ -1471,21 +1879,25 @@ expect {
     and restore(snapshot(m3)) == m3
 }
 
-# Lose: failing all 5 rounds ends below goal with the lose banner.
+# Lose by lives: failing 3 rounds costs all 3 lives -> GAME OVER, grade F,
+# and unbanked points from an earlier correct round are lost on a fail.
 expect {
     fail_round = |m| update(update(update(m, 1, "answer nope"), 1, "answer nope"), 1, "answer nope")
     m0 = update(init(0), 1, "challenge")
-    m1 = update(fail_round(m0), 1, "next")
+    m1 = update(update(m0, 1, "answer /files/my report (final).pdf"), 1, "next")
     m2 = update(fail_round(m1), 1, "next")
     m3 = update(fail_round(m2), 1, "next")
-    m4 = update(fail_round(m3), 1, "next")
-    m5 = fail_round(m4)
-    m4.game.round == 5
-    and m5.game.over
-    and !m5.game.won
-    and m5.game.score == 0
-    and m5.game.streak == 0
-    and Str.contains(m5.message, "LOSE")
+    m4 = fail_round(m3)
+    m1.game.score == 100
+    and m2.game.score == 0
+    and m2.game.lives == 2
+    and m4.game.lives == 0
+    and m4.game.over
+    and !m4.game.won
+    and Str.contains(m4.message, "GAME OVER")
+    and Str.contains(m4.message, "out of lives")
+    and Str.contains(m4.message, "Grade F")
+    and restore(snapshot(m4)) == m4
 }
 
 # Snapshot round-trip mid-round is exact; legacy snapshots restore game-off.
@@ -1517,4 +1929,173 @@ expect {
     and !update(init(0), 1, "answer hello").ok
     and !update(init(0), 1, "hint").ok
     and !update(init(0), 1, "next").ok
+}
+
+## ---- Second-Pass Arcade Oracles ---------------------------------------------
+
+# Banking protects points from a failed round; bank/next guards are named.
+expect {
+    fail_round = |m| update(update(update(m, 1, "answer nope"), 1, "answer nope"), 1, "answer nope")
+    m0 = update(init(0), 1, "challenge")
+    early_bank = update(m0, 1, "bank")
+    m1 = update(m0, 1, "answer /files/my report (final).pdf")
+    m2 = update(m1, 1, "bank")
+    m3 = update(update(m2, 1, "next"), 1, "answer hello world!")
+    m4 = update(m3, 1, "next")
+    m5 = fail_round(m4)
+    !early_bank.ok
+    and Str.contains(early_bank.message, "Bank after the round resolves")
+    and m2.game.banked == 100
+    and m2.game.score == 0
+    and m3.game.score == 110
+    and m5.game.banked == 100
+    and m5.game.score == 0
+    and m5.game.lives == 2
+    and Str.contains(m5.message, "Unbanked points lost: 110")
+}
+
+# Undo reverts one wrong answer or hint per round for -10, then is spent.
+expect {
+    m0 = update(init(0), 1, "challenge")
+    nothing = update(m0, 1, "undo")
+    wrong = update(m0, 1, "answer nope")
+    undone = update(wrong, 1, "undo")
+    again = update(update(undone, 1, "answer nope"), 1, "undo")
+    hinted = update(m0, 1, "hint")
+    hint_undone = update(hinted, 1, "u")
+    !nothing.ok
+    and undone.game.attempts == 0
+    and undone.game.score == -10
+    and !again.ok
+    and Str.contains(again.message, "Undo already used")
+    and hinted.game.score == -25
+    and hint_undone.game.score == -10
+    and !hint_undone.game.hinted
+    and restore(snapshot(undone)) == undone
+}
+
+# Level 2: banking a Level 1 win vaults points, harder rounds/goal/prices,
+# and playing Level 2 through wins the campaign with a grade; bank vaults it.
+expect {
+    m0 = update(init(0), 1, "challenge")
+    w1 = update(m0, 1, "answer /files/my report (final).pdf")
+    w2 = update(update(w1, 1, "next"), 1, "answer hello world!")
+    w3 = update(update(w2, 1, "next"), 1, "answer a%20b%26c%3Dd")
+    l2 = update(w3, 1, "next")
+    h = update(l2, 1, "hint")
+    a1 = update(l2, 1, "answer caf%C3%A9%20%26%20tea")
+    a2 = update(update(a1, 1, "n"), 1, "answer €100 only!")
+    a3 = update(update(a2, 1, "next"), 1, "answer 100%25%20sure%3F")
+    a4 = update(update(a3, 1, "next"), 1, "answer a/b c")
+    banked = update(a4, 1, "bank")
+    w3.game.won
+    and l2.game.level == 2
+    and l2.game.vault == 320
+    and l2.game.score == 0
+    and l2.game.lives == 3
+    and Str.contains(view(l2), "Goal 400")
+    and List.contains(lines(l2), "Round 1/5: Percent-encode this string (UTF-8): café & tea")
+    and h.game.score == -35
+    and a1.game.score == 120
+    and a2.game.score == 255
+    and a3.game.score == 390
+    and a4.game.score == 525
+    and a4.game.over
+    and a4.game.won
+    and Str.contains(a4.message, "WIN! CHAMPION")
+    and Str.contains(a4.message, "Campaign total 845")
+    and Str.contains(a4.message, "Grade A")
+    and banked.game.vault == 845
+    and banked.game.score == 0
+    and restore(snapshot(a4)) == a4
+    and !update(banked, 1, "bank").ok
+}
+
+# GAME OVER on points: reach round 5 alive but below goal (grade D), with
+# DANGER shown at 1 life along the way.
+expect {
+    fail_round = |m| update(update(update(m, 1, "answer nope"), 1, "answer nope"), 1, "answer nope")
+    m0 = update(init(0), 1, "challenge")
+    m1 = update(update(update(m0, 1, "answer /files/my report (final).pdf"), 1, "bank"), 1, "next")
+    m2 = update(fail_round(m1), 1, "next")
+    m3 = update(update(update(m2, 1, "answer a%20b%26c%3Dd"), 1, "bank"), 1, "next")
+    m4 = update(fail_round(m3), 1, "next")
+    m5 = update(update(update(m4, 1, "answer nope"), 1, "answer nope"), 1, "answer rock+%26+roll")
+    m4.game.lives == 1
+    and Str.contains(view(m4), "DANGER: 1 life left!")
+    and m5.game.over
+    and !m5.game.won
+    and m5.game.banked == 200
+    and m5.game.score == 30
+    and Str.contains(m5.message, "GAME OVER")
+    and Str.contains(m5.message, "230/300")
+    and Str.contains(m5.message, "Grade D")
+}
+
+# Dead/silent controls fixed: challenge mid-game does not reset, lab in the
+# lab and unknown commands are named, aliases and status work, restart works.
+expect {
+    m0 = update(init(0), 1, "play")
+    m1 = update(m0, 1, "a /files/my report (final).pdf")
+    again = update(m1, 1, "challenge")
+    st = update(m1, 1, "status")
+    restarted = update(m1, 1, "restart")
+    unknown = update(init(0), 1, "frobnicate x")
+    m0.game.on
+    and m1.game.score == 100
+    and !again.ok
+    and again.game.score == 100
+    and Str.contains(again.message, "already running")
+    and st.ok
+    and Str.contains(st.message, "Lives 3")
+    and restarted.game.score == 0
+    and restarted.game.round == 1
+    and !update(init(0), 1, "lab").ok
+    and !update(init(0), 1, "quit").ok
+    and !unknown.ok
+    and Str.contains(unknown.message, "Unknown command 'frobnicate'")
+    and update(m0, 1, "quit").game.on == Bool.False
+}
+
+# Percent-hex case is insignificant in answers; state-aware button rows.
+expect {
+    is_correct_answer(round_at(3), "a%20b%26c%3dd")
+    and is_correct_answer(round_at_level(2, 1), "caf%c3%a9%20%26%20tea")
+    and Str.contains(view(init(0)), button_row)
+    and Str.contains(view(update(init(0), 1, "challenge")), "[Hint] [Undo] [Status] [Lab] [Help] [Reset]")
+    and Str.count_utf8_bytes(button_row) <= 78
+}
+
+# Param del: missing key is a named no-op; raw key deletes the encoded key.
+expect {
+    m0 = update(init(0), 1, "parse https://x.test/p?a%26b=1&z=9")
+    missing = update(m0, 1, "param del nope")
+    deleted = update(m0, 1, "param del a&b")
+    !missing.ok
+    and Str.contains(missing.message, "No query parameter named 'nope'")
+    and missing.active_url == m0.active_url
+    and deleted.ok
+    and List.contains(lines(deleted), "Query: z=9")
+}
+
+# Parse validation: bad scheme, bad host, and bad percent escapes are named.
+expect {
+    !update(init(0), 1, "parse 1http://x.test/p").ok
+    and !update(init(0), 1, "parse https://x_test!.test/p").ok
+    and !update(init(0), 1, "parse https://x.test/p?q=%zz").ok
+    and Str.contains(update(init(0), 1, "parse https://x.test/p?q=%zz").message, "Invalid URL")
+    and update(init(0), 1, "parse https://x.test:8443/p?q=a%20b").ok
+}
+
+# First-pass challenge snapshot (no level/lives/banked fields) restores with
+# defaults; idle legacy snapshot stays byte-identical.
+expect {
+    old = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"url-codec\",\"command\":\"encode a b&c\",\"active_url\":\"\",\"pinned\":false,\"ws_rev\":0,\"presets\":[],\"history\":[],\"challenge\":{\"on\":true,\"round\":2,\"score\":100,\"streak\":1,\"attempts\":0,\"resolved\":false,\"over\":false,\"won\":false,\"hinted\":false,\"last_answer\":\"\"},\"ch_result\":[\"Round 2\"],\"ch_message\":\"m\",\"ch_ok\":true}")
+    old.game.on
+    and old.game.level == 1
+    and old.game.lives == 3
+    and old.game.banked == 0
+    and old.game.score == 100
+    and snapshot(example(init(0))) == "encode a b&c"
+    and snapshot(init(0)) == ""
 }

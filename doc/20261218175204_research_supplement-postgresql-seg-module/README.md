@@ -36,4 +36,4 @@ The `seg` contrib extension (`CREATE EXTENSION seg;`) provides a 1-dimensional f
   2. Verify `'5.0 .. 1.0'::seg` (inverted bounds) raises a `seg` input syntax/range error.
   3. Verify `seg_lower('1.2 .. 3.4'::seg)`, `seg_upper(...)`, `seg_center(...)`, and `seg_size(...)` return exact `float4` endpoints, midpoint, and width.
   4. Verify a `USING gist (val)` index accelerates `val && '1.5 .. 2.5'::seg` and `val @> '2.0'::seg` queries with identical results to a sequential scan.
-- **Primary Source**: PostgreSQL Documentation, *F.38. seg -- a data type for line segments or floating point intervals* -- https://www.postgresql.org/docs/current/seg.html
+- **Primary Source**: PostgreSQL Documentation, _F.38. seg -- a data type for line segments or floating point intervals_ -- https://www.postgresql.org/docs/current/seg.html
