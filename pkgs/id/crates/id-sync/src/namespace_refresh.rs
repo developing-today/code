@@ -268,7 +268,10 @@ impl NamespaceSnapshot {
                 self.bindings
                     .iter()
                     .map(|(name, binding)| {
-                        Value::Array(vec![Value::Text(name.clone()), Value::Bytes(binding.clone())])
+                        Value::Array(vec![
+                            Value::Text(name.clone()),
+                            Value::Bytes(binding.clone()),
+                        ])
                     })
                     .collect(),
             ),
@@ -279,8 +282,12 @@ impl NamespaceSnapshot {
         let Value::Array(items) = value else {
             return None;
         };
-        let [Value::UInt(SNAPSHOT_VERSION), Value::Text(registry), Value::UInt(generation), Value::Array(entries)] =
-            items.as_slice()
+        let [
+            Value::UInt(SNAPSHOT_VERSION),
+            Value::Text(registry),
+            Value::UInt(generation),
+            Value::Array(entries),
+        ] = items.as_slice()
         else {
             return None;
         };
@@ -445,9 +452,12 @@ mod tests {
         NamespaceSnapshot {
             registry: "atlas".to_owned(),
             generation,
-            bindings: [("home".to_owned(), vec![1, 2]), ("work".to_owned(), vec![3])]
-                .into_iter()
-                .collect(),
+            bindings: [
+                ("home".to_owned(), vec![1, 2]),
+                ("work".to_owned(), vec![3]),
+            ]
+            .into_iter()
+            .collect(),
         }
     }
 
@@ -457,11 +467,17 @@ mod tests {
         let mut holder = SnapshotHolder::new("atlas".to_owned(), key.verifying_key());
         let first = snapshot(1).sign(&key).unwrap();
         assert_eq!(holder.admit(&first.digest, &first).unwrap(), &snapshot(1));
-        assert_eq!(holder.admit(&first.digest, &first), Err(SnapshotError::NotNewer));
+        assert_eq!(
+            holder.admit(&first.digest, &first),
+            Err(SnapshotError::NotNewer)
+        );
         let second = snapshot(2).sign(&key).unwrap();
         assert_eq!(holder.admit(&second.digest, &second).unwrap().generation, 2);
         let older = snapshot(1).sign(&key).unwrap();
-        assert_eq!(holder.admit(&older.digest, &older), Err(SnapshotError::NotNewer));
+        assert_eq!(
+            holder.admit(&older.digest, &older),
+            Err(SnapshotError::NotNewer)
+        );
         assert_eq!(holder.held().unwrap().generation, 2);
     }
 
