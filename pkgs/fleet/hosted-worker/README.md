@@ -1,12 +1,17 @@
 # fleet-hosted
 
-The hosted fleet front door: one Cloudflare Worker whose route modules
-are the component-C front doors — stamping, query, queue, ingestion,
-sync — over one shared auth/tenancy plumbing layer.
+The hosted fleet front door: one Cloudflare Worker putting twelve live
+front doors over one shared auth/tenancy plumbing layer — the five
+original component-C doors (`stamping`, `query`, `queue`, `ingestion`,
+`sync`) plus `actions-exec` (#18230), `bridge` (#14373), `kv` (#13316),
+`kv-upload` (#13318), `secrets` (#17180), `decisions` (#18224), and
+`feed` (#18229) (inventory of record: `HOSTED_DOORS` in
+`src/capabilities.ts`).
 
 Design: `doc/2026-11-22T14-28-45Z_design_fleet-tool-workers-edition`
-(component C of epic #9078, design issue #9081), §3.1. This package is
-the service skeleton from #12583; each door is filled by its own issue.
+(component C of epic #9078, design issue #9081), §3.1. Started as the
+service skeleton from #12583; all twelve doors are now implemented (see
+`## What is a stub` below).
 
 ## Read-only live identity and RP verification (#16086)
 
