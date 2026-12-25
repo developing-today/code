@@ -21,7 +21,7 @@ Every action advances one column east (`x + 1`):
 
 Use `reset` to start a new attempt on the same seed (preserving cumulative best score, best medal, and recording the prior attempt as a ghost trace). In the terminal, `tick` advances one passive glide beat once airborne (`x > 0`).
 
-The view declares a button row — `Buttons: [Fold] [Glide] [Dive] [Boost] [Flare] [Restart] [Next]` — for the host control deck, and every button label, plain word, capital, and arrow canonicalises to the existing tape tokens, so tapes/replays/snapshots only ever store `w`/`d`/`s`/`b`/`e`:
+The view declares a button row — `Buttons: [Fold] [Glide] [Dive] [Boost] [Flare] [Restart] [Next] [Undo]` — for the host control deck, and every button label, plain word, capital, and arrow canonicalises to the existing tape tokens, so tapes/replays/snapshots only ever store `w`/`d`/`s`/`b`/`e`:
 
 | Canonical | Also accepted |
 | --- | --- |
@@ -32,9 +32,11 @@ The view declares a button row — `Buttons: [Fold] [Glide] [Dive] [Boost] [Flar
 | `e` | `E`, `flare`, `power`, `power climb` |
 | `reset` | `restart`, `retry`, `r` (same course, ghost saved) |
 | `next` | `continue`, `n` — after a win: next seeded course; after a crash: retry; ignored mid-run |
+| `undo` | `u`, `z`, `Backspace` — rewinds exactly one move by replaying the tape prefix, including after a crash or a win; attempt and ghost are preserved, banked best score/medal are preserved on later attempts (on attempt 1 best recomputes from the rewound tape, keeping the snapshot round-trip exact; redoing the move restores the win) |
+| `hint` | `h`, `?`, `help` — free, spends no move; the best-move hint is always rendered (see below) |
 | confirm | `Enter`, `space`, `start`, `launch`, `go` — launches from the perch, or acts as `next` once the run is over |
 
-The view also shows a `GOAL` line (gate row, columns left, clock state/rate), a live `SCORE` breakdown with medal pace (gold/silver/bronze pace drops permanently when burn or turbulence crosses a threshold), and a warning line: `DANGER` when no move is safe or the clock's auto-glide crashes on the next beat, `CAUTION` with the count of crashing vs safe moves, `CLOSE` within 2 columns of the gate, plus `LOW` when out of folds with fuel below flare cost, and `WIN`/`CRASH` end states with the Restart/Next options.
+The view also shows a `GOAL` line (gate row, columns left, clock state/rate), a live `SCORE` breakdown with medal pace (gold/silver/bronze pace drops permanently when burn or turbulence crosses a threshold), and a warning line: `DANGER` when no move is safe or the clock's auto-glide crashes on the next beat, `CAUTION` with the count of crashing vs safe moves, `CLOSE` within 2 columns of the gate, plus `LOW` when out of folds with fuel below flare cost, and `WIN`/`CRASH` end states with the Restart/Next options. A `HINT` line names the best-scoring safe move (goal/star/perch/pierce/thermal/tailwind landings outrank plain flight; fold/fuel costs break ties), or `WARN` when gliding would crash next or no safe move exists — pointing at Undo/Restart.
 
 ## Course Symbols
 
@@ -61,12 +63,12 @@ The view also shows a `GOAL` line (gate row, columns left, clock state/rate), a 
 
 ## Trajectory Preview, Trace Recording & Snapshots
 
-- `view` renders the `GOAL` and live `SCORE`-breakdown/medal-pace lines, the 13×9 course, ASCII fuel bar, wind label, live 3-step glide preview (`:`), last-run ghost overlay (`+`), a 1-step `NEXT` lookahead strip for all 5 actions (`W`, `D`, `S`, `B`, `E`), the danger/close warning line, and the declared button row.
+- `view` renders the `GOAL` and live `SCORE`-breakdown/medal-pace lines, the 13×9 course, ASCII fuel bar, wind label, live 3-step glide preview (`:`), last-run ghost overlay (`+`), a 1-step `NEXT` lookahead strip for all 5 actions (`W`, `D`, `S`, `B`, `E`), the danger/close warning line, the best-move `HINT`/`WARN` line, and the declared button row (including `[Undo]`).
 - `layout(m, w, h)` expands with a stage ribbon, medal par thresholds, and trace summary when `w >= 68`.
 - `records` preserves `passes`, `folds`, `stars`, `perches`, and `app_result`, and adds fuel/wind/medal telemetry, `best_score`, `best_medal`, `attempt`, `tape`, `last_tape`, `trace`, and `last_trace` (arrays of `{"p","x","y","k"}` coordinates for multi-replay overlay).
 - `snapshot` / `restore` use the canonical bounded format:
   `PC2|<seed>|<best_score>|<best_medal>|<attempt>|<last_tape>|<tape>`
-  Rejects unsupported versions, invalid bytes, out-of-range fields, non-canonical moves, and forged stats by returning `init(0)`. Legacy `PC2` saves restore unchanged. One deliberate relaxation: the ghost (`last_tape`) is re-flown on the saved seed and may end early there — that is exactly the state after **Next**, where the winning tape from the prior course becomes the ghost on new terrain — so a truncated ghost replay is accepted (ghost only; the current tape is still canonical-checked by snapshot equality).
+  Rejects unsupported versions, invalid bytes, out-of-range fields, non-canonical moves, and forged stats by returning `init(0)`. Legacy `PC2` saves restore unchanged. Undo needs no format change: it replays a tape prefix, so the rewound state snapshots and restores exactly. One deliberate relaxation: the ghost (`last_tape`) is re-flown on the saved seed and may end early there — that is exactly the state after **Next**, where the winning tape from the prior course becomes the ghost on new terrain — so a truncated ghost replay is accepted (ghost only; the current tape is still canonical-checked by snapshot equality).
 
 ## Classic Seed-0 Route (Gold Medal)
 
@@ -91,7 +93,7 @@ dddwddsdwddd
 Test and build each target from `pkgs/id`:
 
 ```sh
-# Run the 97 inline `expect` tests in game/Game.roc
+# Run the 115 inline `expect` tests in game/Game.roc
 roc test apps/paper-comet/game/main.roc
 bash apps/paper-comet/program/build.sh
 bash apps/paper-comet/web/build.sh

@@ -96,15 +96,15 @@ fn drifted_view_refuses_a_diff() {
     let mut producer = Producer::new();
     let a = located(0, 0, 10, true);
     let (_, inserted) = state
-        .fold_with_diff(&producer.snapshot(&[a.clone()]), &dispatch())
+        .fold_with_diff(&producer.snapshot(std::slice::from_ref(&a)), &dispatch())
         .unwrap();
     let (_, updated) = state
         .fold_with_diff(&producer.tombstone(TombstoneKind::Delete, &a), &dispatch())
         .unwrap();
     // A view that never saw the insert cannot take the update.
-    let mut stale = MaterializedRows::new();
-    assert!(!stale.apply(&updated));
-    assert!(stale.is_empty());
+    let mut drifted = MaterializedRows::new();
+    assert!(!drifted.apply(&updated));
+    assert!(drifted.is_empty());
     // Seeded from the full projection, it matches the scope again.
     let mut seeded = MaterializedRows::from_rows(state.rows());
     assert_eq!(seeded.rows(), state.rows());
