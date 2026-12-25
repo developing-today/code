@@ -8,13 +8,29 @@ into a wall, any trail (their own included) or the same cell as another rider
 that tick is out. The last rider left wins; if the last riders go out together
 the race is a draw.
 
-Rider A steers with `w`/`a`/`s`/`d`, B with `i`/`j`/`k`/`l`, C with
-`t`/`f`/`g`/`h` and D with `up`/`left`/`down`/`right`. A turn takes effect on
-the next tick, and a rider cannot turn straight back on themselves. Before the
-first tick, `players 3` or `players 4` adds riders (two race by default).
-`reset` starts a new race with the same riders. The riders move on
-`time.tick` events, which the program subscribes to at 100 ms; a bare `tick`
-input advances the same step without a host clock.
+The clock does not run until `[Start]` (or a first `tick`), so there is time
+to set up. Rider A steers with `w`/`a`/`s`/`d`, B with `i`/`j`/`k`/`l`, C with
+`t`/`f`/`g`/`h` and D with `up`/`left`/`down`/`right` (either case for the
+letter keys). A turn takes effect on the next tick, and a rider cannot turn
+straight back on themselves. Before the first tick, `players 3` / `[3P]` or
+`players 4` / `[4P]` adds riders (two race by default); steering a rider joins
+them as human and turns their CPU dodge off. The view's state-aware
+`Buttons: [...]` row only lists labels that work in the current state, and
+every label is exactly a typed command, so button-only play works: steer A,
+`[Start]`, `[Tick]`/`[Pause]`/`[Resume]`, then `[Rematch]` or `[Reset]`.
+`reset` reruns the same round with the same riders and humans. After the race
+(or once A is out) `rematch`/`next` starts the next one: an A win adds a rider
+up to four, speeds the clock up a step and makes the CPU react earlier, while
+a loss or draw retries the round. Changing the rider count after an escalated
+round is a new setup back at round 1. CPU riders dodge a crash they are about
+to ride into (the seed breaks an exact tie); human-steered riders do not.
+Invalid input explains itself in the view instead of being silently dropped,
+and the status line always shows the goal, the danger, or the result.
+
+Scoring is A's: 10 points per survived tick (capped at 40 ticks), 150 per
+rider outlasted, and a win bonus only when A wins, scaled by rider count and
+round. Once A's race is decided the score is graded S-F. Spectating after A
+is out earns nothing more.
 
 It is the starter library's Lightcycles-style witness for two- to four-player
 real-time lockstep (#21553): every rider's turn lands on the same tick on
@@ -22,11 +38,14 @@ every peer, all riders move together, and host timestamps never enter the
 state.
 
 Records are published as JSON: the riders, how many are left, the tick count,
-and an `app_result` block of kind `match`. A snapshot is fixed width: the
-rider count, the ticks, each rider's cell, heading and next heading, the 800
-grid cells, then the seed. One that play could not leave (a rider count
-outside two to four, a riding rider off their own trail, or a trail of a
-rider not in the race) restores a new game.
+the round, A's score, grade and survival, and an `app_result` block of kind
+`match`. A snapshot is fixed width (868 bytes): the rider count, the ticks,
+each rider's cell, heading and next heading, the 800 grid cells, the seed,
+which riders are human, the round, the notice code and the paused flag. The
+older 859-, 863- and 866-byte forms still restore. A snapshot play could not
+leave (banked ticks beyond the trails on the grid, a CPU-driven A, a queued
+reversal, disconnected trails, an off-ladder round/rider count, a seed that
+does not fit a U64, and similar) restores a new game.
 
 ## Build and test
 
@@ -45,9 +64,9 @@ Declared in `app.toml` (`id = "light-trails"`, `name = "Light Trails"`, `version
 - **Program & web interface**: `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/light-trails"` (WASM bundle `web/light-trails-web.wasm`)
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface**: `default_surface = "text"`, `line_mode = false`
-- **Capabilities & wants**: `purity = "impure"`, `permissions = ["time.tick"]`; `game/Game.roc` returns `{"v":1,"subscribe":["time.tick:100"],"requests":[]}` from `wants`
+- **Capabilities & wants**: `purity = "impure"`, `permissions = ["time.tick"]`; `game/Game.roc` returns `{}` from `wants` before `[Start]`, while paused and after the race, and otherwise subscribes to `time.tick:<interval>` (100 ms at first, faster as ticks and rounds advance, down to 20 ms)
 
-Build and test commands (all 28 inline `expect` tests live in `game/Game.roc` and run via `roc test game/main.roc`):
+Build and test commands (all 75 inline `expect` tests live in `game/Game.roc` and run via `roc test game/main.roc`):
 
 ```sh
 roc test game/main.roc
