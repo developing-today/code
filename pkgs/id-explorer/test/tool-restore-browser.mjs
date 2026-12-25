@@ -47,7 +47,7 @@ const assets = {
   },
 };
 if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
-const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
+const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || "chromium" });
 
 async function exercise() {
   // A separate context has a clean local activity store and no starter-list

@@ -6435,7 +6435,7 @@
     {
       "id": "id-explorer.tool-restore-browser",
       "paths": ["pkgs/id-explorer/test/tool-restore-browser.mjs"],
-      "invocation": "cd pkgs/id-explorer && nix-shell starter-tools.nix --arg browser true --run 'npm install --no-audit --no-fund && cd ../id && bash examples/roc-web-wasm/build-apps.sh subnet-cidr resistor-code && cd ../id-explorer && CHROME_BIN=$(command -v chromium) node --experimental-transform-types test/tool-restore-browser.mjs'",
+      "invocation": "cd pkgs/id-explorer && nix-shell starter-tools.nix --arg browser true --run 'npm install --no-audit --no-fund && cd ../id && bash examples/roc-web-wasm/build-apps.sh subnet-cidr resistor-code && cd ../id-explorer && node --experimental-transform-types test/tool-restore-browser.mjs'",
       "venue": {
         "workflow": ".github/workflows/id-explorer-deploy.yml",
         "job_step": "apps / Build and check browser apps before releasing the Worker",
