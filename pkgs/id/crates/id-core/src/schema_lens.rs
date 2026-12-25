@@ -1,5 +1,6 @@
-//! Pure v1 schema lenses for reversible top-level JSON field renames, wraps,
-//! defaulted additions and removals, and bijective value conversions.
+//! Pure v1 schema lenses for reversible JSON field renames, wraps, defaulted
+//! additions and removals, bijective value conversions, moves between a
+//! root field and a nested object, and plans scoped to a nested object.
 //!
 //! This does not select a schema, verify signatures, or write graph records.
 
@@ -370,6 +371,12 @@ pub enum SchemaStep {
     Remove(RemoveLens),
     /// Map one root field's value through a bijective table.
     Convert(ConvertLens),
+    /// Move a field out of a nested object to the root.
+    Hoist(HoistLens),
+    /// Move a root field into an existing nested object.
+    Plunge(PlungeLens),
+    /// Run a whole plan inside one nested object.
+    In(InLens),
 }
 
 impl SchemaStep {
@@ -382,6 +389,9 @@ impl SchemaStep {
             Self::Add(lens) => lens.lens_hash(),
             Self::Remove(lens) => lens.lens_hash(),
             Self::Convert(lens) => lens.lens_hash(),
+            Self::Hoist(lens) => lens.lens_hash(),
+            Self::Plunge(lens) => lens.lens_hash(),
+            Self::In(lens) => lens.lens_hash(),
         }
     }
 
@@ -399,18 +409,21 @@ impl SchemaStep {
 }
 
 /// The operation-specific cause of a step refusal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SchemaStepError {
     /// The rename could not be applied.
     Rename(RenameError),
     /// The wrap could not be applied.
     Wrap(WrapError),
-    /// An add, remove or convert could not be applied.
+    /// An add, remove, convert, hoist or plunge could not be applied, or
+    /// an `in` step's field is missing or not an object.
     Field(FieldLensError),
+    /// A step of an `in` step's nested plan refused.
+    In(Box<SchemaPlanError>),
 }
 
 /// Why a mixed schema lens plan could not be constructed or run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SchemaPlanError {
     /// The plan must contain between one and 32 operations.
     InvalidLength,
@@ -423,7 +436,7 @@ pub enum SchemaPlanError {
     },
 }
 
-/// Bounded composition of root field renaming and wrapping.
+/// Bounded, ordered composition of reversible schema steps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchemaPlan {
     steps: Vec<SchemaStep>,
@@ -469,12 +482,26 @@ impl SchemaPlan {
         *hasher.finalize().as_bytes()
     }
 
+    /// How deeply `in` steps nest: 1 for a plan with none.
+    #[must_use]
+    pub fn depth(&self) -> usize {
+        1 + self
+            .steps
+            .iter()
+            .map(|step| match step {
+                SchemaStep::In(lens) => lens.plan.depth(),
+                _ => 0,
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
     /// Apply the declared order without changing the input.
     ///
     /// # Errors
     /// Refuses non-objects and returns the first step failure.
     pub fn project(&self, input: &Value) -> Result<Value, SchemaPlanError> {
-        apply_plan(input, self.steps.iter().enumerate(), false)
+        apply_plan(input, &self.steps, false)
     }
 
     /// Apply each inverse in reverse order without changing the input.
@@ -482,59 +509,103 @@ impl SchemaPlan {
     /// # Errors
     /// Refuses non-objects and returns the first step failure.
     pub fn reverse(&self, input: &Value) -> Result<Value, SchemaPlanError> {
-        apply_plan(input, self.steps.iter().enumerate().rev(), true)
+        apply_plan(input, &self.steps, true)
     }
 }
 
-fn apply_plan<'a>(
-    input: &Value,
-    steps: impl Iterator<Item = (usize, &'a SchemaStep)>,
-    reverse: bool,
-) -> Result<Value, SchemaPlanError> {
+fn apply_plan(input: &Value, steps: &[SchemaStep], reverse: bool) -> Result<Value, SchemaPlanError> {
     let mut fields = input
         .as_object()
         .ok_or(SchemaPlanError::NotAnObject)?
         .clone();
-    for (index, step) in steps {
-        let result = match step {
-            SchemaStep::Rename(lens) => {
-                let (from, to) = if reverse {
-                    (&lens.new, &lens.old)
-                } else {
-                    (&lens.old, &lens.new)
-                };
-                rename_fields(&mut fields, from, to).map_err(SchemaStepError::Rename)
-            }
-            SchemaStep::Wrap(lens) if reverse => lens
-                .unwrap_fields(&mut fields)
-                .map_err(SchemaStepError::Wrap),
-            SchemaStep::Wrap(lens) => lens.wrap_fields(&mut fields).map_err(SchemaStepError::Wrap),
-            SchemaStep::Add(lens) if reverse => {
-                take_field(&mut fields, &lens.field).map_err(SchemaStepError::Field)
-            }
-            SchemaStep::Add(lens) => insert_field(&mut fields, &lens.field, &lens.default)
-                .map_err(SchemaStepError::Field),
-            SchemaStep::Remove(lens) if reverse => {
-                insert_field(&mut fields, &lens.field, &lens.default)
-                    .map_err(SchemaStepError::Field)
-            }
-            SchemaStep::Remove(lens) => {
-                take_field(&mut fields, &lens.field).map_err(SchemaStepError::Field)
-            }
-            SchemaStep::Convert(lens) => lens
-                .convert_fields(&mut fields, reverse)
-                .map_err(SchemaStepError::Field),
-        };
-        result.map_err(|reason| SchemaPlanError::Step { index, reason })?;
-    }
+    run_steps(&mut fields, steps, reverse)?;
     Ok(Value::Object(fields))
+}
+
+/// Runs `steps` over one object in place, forward in declared order or
+/// each inverse in reverse order.
+fn run_steps(
+    fields: &mut serde_json::Map<String, Value>,
+    steps: &[SchemaStep],
+    reverse: bool,
+) -> Result<(), SchemaPlanError> {
+    let run = |fields: &mut serde_json::Map<String, Value>, index: usize, step: &SchemaStep| {
+        run_step(fields, step, reverse).map_err(|reason| SchemaPlanError::Step { index, reason })
+    };
+    if reverse {
+        for (index, step) in steps.iter().enumerate().rev() {
+            run(fields, index, step)?;
+        }
+    } else {
+        for (index, step) in steps.iter().enumerate() {
+            run(fields, index, step)?;
+        }
+    }
+    Ok(())
+}
+
+fn run_step(
+    fields: &mut serde_json::Map<String, Value>,
+    step: &SchemaStep,
+    reverse: bool,
+) -> Result<(), SchemaStepError> {
+    match step {
+        SchemaStep::Rename(lens) => {
+            let (from, to) = if reverse {
+                (&lens.new, &lens.old)
+            } else {
+                (&lens.old, &lens.new)
+            };
+            rename_fields(fields, from, to).map_err(SchemaStepError::Rename)
+        }
+        SchemaStep::Wrap(lens) if reverse => lens
+            .unwrap_fields(fields)
+            .map_err(SchemaStepError::Wrap),
+        SchemaStep::Wrap(lens) => lens.wrap_fields(fields).map_err(SchemaStepError::Wrap),
+        SchemaStep::Add(lens) if reverse => {
+            take_field(fields, &lens.field).map_err(SchemaStepError::Field)
+        }
+        SchemaStep::Add(lens) => insert_field(fields, &lens.field, &lens.default)
+            .map_err(SchemaStepError::Field),
+        SchemaStep::Remove(lens) if reverse => {
+            insert_field(fields, &lens.field, &lens.default)
+                .map_err(SchemaStepError::Field)
+        }
+        SchemaStep::Remove(lens) => {
+            take_field(fields, &lens.field).map_err(SchemaStepError::Field)
+        }
+        SchemaStep::Convert(lens) => lens
+            .convert_fields(fields, reverse)
+            .map_err(SchemaStepError::Field),
+        SchemaStep::Hoist(lens) if reverse => {
+            plunge_field(fields, &lens.host, &lens.field).map_err(SchemaStepError::Field)
+        }
+        SchemaStep::Hoist(lens) => {
+            hoist_field(fields, &lens.host, &lens.field).map_err(SchemaStepError::Field)
+        }
+        SchemaStep::Plunge(lens) if reverse => {
+            hoist_field(fields, &lens.host, &lens.field).map_err(SchemaStepError::Field)
+        }
+        SchemaStep::Plunge(lens) => {
+            plunge_field(fields, &lens.host, &lens.field).map_err(SchemaStepError::Field)
+        }
+        SchemaStep::In(lens) => {
+            let inner = fields
+                .get_mut(&lens.field)
+                .ok_or(SchemaStepError::Field(FieldLensError::MissingSource))?
+                .as_object_mut()
+                .ok_or(SchemaStepError::Field(FieldLensError::NotAnObject))?;
+            run_steps(inner, &lens.plan.steps, reverse)
+                .map_err(|error| SchemaStepError::In(Box::new(error)))
+        }
+    }
 }
 
 const PLAN_WIRE_FORMAT: &str = "id.schema-lens.plan.v1";
 const MAX_PLAN_WIRE_BYTES: usize = 32 * 1024;
 
 /// Why a portable schema plan could not be read or written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanWireError {
     /// The declaration is larger than the format's byte budget.
     TooLarge,
@@ -581,6 +652,106 @@ enum WireStep {
         field: String,
         pairs: Vec<[Value; 2]>,
     },
+    Hoist {
+        host: String,
+        field: String,
+    },
+    Plunge {
+        host: String,
+        field: String,
+    },
+    In {
+        field: String,
+        steps: Vec<WireStep>,
+    },
+}
+
+/// Builds steps from their wire form, naming the first refused step.
+fn steps_from_wire(wire: Vec<WireStep>) -> Result<Vec<SchemaStep>, (usize, SchemaStepError)> {
+    wire.into_iter()
+        .enumerate()
+        .map(|(index, step)| step_from_wire(step).map_err(|reason| (index, reason)))
+        .collect()
+}
+
+fn step_from_wire(step: WireStep) -> Result<SchemaStep, SchemaStepError> {
+    match step {
+        WireStep::Rename { from, to } => RenameLens::new(&from, &to)
+            .map(SchemaStep::Rename)
+            .map_err(SchemaStepError::Rename),
+        WireStep::Wrap { field, wrapper } => WrapLens::new(&field, &wrapper)
+            .map(SchemaStep::Wrap)
+            .map_err(SchemaStepError::Wrap),
+        WireStep::Add { field, default } => AddLens::new(&field, default)
+            .map(SchemaStep::Add)
+            .map_err(SchemaStepError::Field),
+        WireStep::Remove { field, default } => RemoveLens::new(&field, default)
+            .map(SchemaStep::Remove)
+            .map_err(SchemaStepError::Field),
+        WireStep::Convert { field, pairs } => {
+            ConvertLens::new(&field, pairs.into_iter().map(Into::into).collect())
+                .map(SchemaStep::Convert)
+                .map_err(SchemaStepError::Field)
+        }
+        WireStep::Hoist { host, field } => HoistLens::new(&host, &field)
+            .map(SchemaStep::Hoist)
+            .map_err(SchemaStepError::Field),
+        WireStep::Plunge { host, field } => PlungeLens::new(&host, &field)
+            .map(SchemaStep::Plunge)
+            .map_err(SchemaStepError::Field),
+        WireStep::In { field, steps } => {
+            let nested = |error| SchemaStepError::In(Box::new(error));
+            if steps.is_empty() || steps.len() > MAX_RENAME_STEPS {
+                return Err(nested(SchemaPlanError::InvalidLength));
+            }
+            let steps = steps_from_wire(steps)
+                .map_err(|(index, reason)| nested(SchemaPlanError::Step { index, reason }))?;
+            InLens::new(&field, SchemaPlan { steps })
+                .map(SchemaStep::In)
+                .map_err(SchemaStepError::Field)
+        }
+    }
+}
+
+fn step_to_wire(step: &SchemaStep) -> WireStep {
+    match step {
+        SchemaStep::Rename(lens) => WireStep::Rename {
+            from: lens.old.clone(),
+            to: lens.new.clone(),
+        },
+        SchemaStep::Wrap(lens) => WireStep::Wrap {
+            field: lens.field.clone(),
+            wrapper: lens.wrapper.clone(),
+        },
+        SchemaStep::Add(lens) => WireStep::Add {
+            field: lens.field.clone(),
+            default: lens.default.clone(),
+        },
+        SchemaStep::Remove(lens) => WireStep::Remove {
+            field: lens.field.clone(),
+            default: lens.default.clone(),
+        },
+        SchemaStep::Convert(lens) => WireStep::Convert {
+            field: lens.field.clone(),
+            pairs: lens
+                .pairs
+                .iter()
+                .map(|(old, new)| [old.clone(), new.clone()])
+                .collect(),
+        },
+        SchemaStep::Hoist(lens) => WireStep::Hoist {
+            host: lens.host.clone(),
+            field: lens.field.clone(),
+        },
+        SchemaStep::Plunge(lens) => WireStep::Plunge {
+            host: lens.host.clone(),
+            field: lens.field.clone(),
+        },
+        SchemaStep::In(lens) => WireStep::In {
+            field: lens.field.clone(),
+            steps: lens.plan.steps.iter().map(step_to_wire).collect(),
+        },
+    }
 }
 
 impl SchemaPlan {
@@ -601,33 +772,8 @@ impl SchemaPlan {
         if wire.steps.is_empty() || wire.steps.len() > MAX_RENAME_STEPS {
             return Err(PlanWireError::InvalidLength);
         }
-        let steps = wire
-            .steps
-            .into_iter()
-            .enumerate()
-            .map(|(index, step)| {
-                let result = match step {
-                    WireStep::Rename { from, to } => RenameLens::new(&from, &to)
-                        .map(SchemaStep::Rename)
-                        .map_err(SchemaStepError::Rename),
-                    WireStep::Wrap { field, wrapper } => WrapLens::new(&field, &wrapper)
-                        .map(SchemaStep::Wrap)
-                        .map_err(SchemaStepError::Wrap),
-                    WireStep::Add { field, default } => AddLens::new(&field, default)
-                        .map(SchemaStep::Add)
-                        .map_err(SchemaStepError::Field),
-                    WireStep::Remove { field, default } => RemoveLens::new(&field, default)
-                        .map(SchemaStep::Remove)
-                        .map_err(SchemaStepError::Field),
-                    WireStep::Convert { field, pairs } => {
-                        ConvertLens::new(&field, pairs.into_iter().map(Into::into).collect())
-                            .map(SchemaStep::Convert)
-                            .map_err(SchemaStepError::Field)
-                    }
-                };
-                result.map_err(|reason| PlanWireError::InvalidStep { index, reason })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let steps = steps_from_wire(wire.steps)
+            .map_err(|(index, reason)| PlanWireError::InvalidStep { index, reason })?;
         Ok(Self { steps })
     }
 
@@ -637,36 +783,7 @@ impl SchemaPlan {
     /// # Errors
     /// Refuses serialization failure or bytes beyond the format's budget.
     pub fn to_json(&self) -> Result<Vec<u8>, PlanWireError> {
-        let steps = self
-            .steps
-            .iter()
-            .map(|step| match step {
-                SchemaStep::Rename(lens) => WireStep::Rename {
-                    from: lens.old.clone(),
-                    to: lens.new.clone(),
-                },
-                SchemaStep::Wrap(lens) => WireStep::Wrap {
-                    field: lens.field.clone(),
-                    wrapper: lens.wrapper.clone(),
-                },
-                SchemaStep::Add(lens) => WireStep::Add {
-                    field: lens.field.clone(),
-                    default: lens.default.clone(),
-                },
-                SchemaStep::Remove(lens) => WireStep::Remove {
-                    field: lens.field.clone(),
-                    default: lens.default.clone(),
-                },
-                SchemaStep::Convert(lens) => WireStep::Convert {
-                    field: lens.field.clone(),
-                    pairs: lens
-                        .pairs
-                        .iter()
-                        .map(|(old, new)| [old.clone(), new.clone()])
-                        .collect(),
-                },
-            })
-            .collect();
+        let steps = self.steps.iter().map(step_to_wire).collect();
         let bytes = serde_json::to_vec(&PlanWire {
             format: PLAN_WIRE_FORMAT.to_owned(),
             steps,
@@ -1026,6 +1143,196 @@ fn hash_value(hasher: &mut blake3::Hasher, value: &Value) {
             }
         }
     }
+}
+
+const HOIST_DOMAIN: &[u8] = b"id.schema-lens.hoist.v1\0";
+const PLUNGE_DOMAIN: &[u8] = b"id.schema-lens.plunge.v1\0";
+const IN_DOMAIN: &[u8] = b"id.schema-lens.in.v1\0";
+
+/// Deepest a plan may nest through `in` steps, the root plan included.
+pub const MAX_PLAN_DEPTH: usize = 4;
+
+/// Move one field out of the object at root field `host` to the root.
+///
+/// The inverse moves it back. The host object stays, even when the move
+/// leaves it empty, so the round trip is exact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HoistLens {
+    host: String,
+    field: String,
+}
+
+impl HoistLens {
+    /// # Errors
+    /// Refuses invalid names and a field named like its host.
+    pub fn new(host: &str, field: &str) -> Result<Self, FieldLensError> {
+        check_move(host, field)?;
+        Ok(Self {
+            host: host.to_owned(),
+            field: field.to_owned(),
+        })
+    }
+
+    /// The root field holding the nested object.
+    #[must_use]
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    /// The field that moves.
+    #[must_use]
+    pub fn field(&self) -> &str {
+        &self.field
+    }
+
+    /// Ordered content identity, domain-separated from [`PlungeLens`].
+    #[must_use]
+    pub fn lens_hash(&self) -> [u8; 32] {
+        move_hash(HOIST_DOMAIN, &self.host, &self.field)
+    }
+}
+
+/// Move one root field into the existing object at root field `host`.
+///
+/// The inverse moves it back out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlungeLens {
+    host: String,
+    field: String,
+}
+
+impl PlungeLens {
+    /// # Errors
+    /// Refuses invalid names and a field named like its host.
+    pub fn new(host: &str, field: &str) -> Result<Self, FieldLensError> {
+        check_move(host, field)?;
+        Ok(Self {
+            host: host.to_owned(),
+            field: field.to_owned(),
+        })
+    }
+
+    /// The root field holding the nested object.
+    #[must_use]
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    /// The field that moves.
+    #[must_use]
+    pub fn field(&self) -> &str {
+        &self.field
+    }
+
+    /// Ordered content identity, domain-separated from [`HoistLens`].
+    #[must_use]
+    pub fn lens_hash(&self) -> [u8; 32] {
+        move_hash(PLUNGE_DOMAIN, &self.host, &self.field)
+    }
+}
+
+/// Run a whole plan inside the object at one root field.
+///
+/// Every step of the nested plan sees that object as its root, so any
+/// lens reaches any depth; the nesting is bounded by [`MAX_PLAN_DEPTH`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InLens {
+    field: String,
+    plan: SchemaPlan,
+}
+
+impl InLens {
+    /// # Errors
+    /// Refuses an invalid name and a plan that would nest deeper than
+    /// [`MAX_PLAN_DEPTH`].
+    pub fn new(field: &str, plan: SchemaPlan) -> Result<Self, FieldLensError> {
+        if !valid_field(field) || plan.depth() >= MAX_PLAN_DEPTH {
+            return Err(FieldLensError::InvalidDeclaration);
+        }
+        Ok(Self {
+            field: field.to_owned(),
+            plan,
+        })
+    }
+
+    /// The root field holding the nested object.
+    #[must_use]
+    pub fn field(&self) -> &str {
+        &self.field
+    }
+
+    /// The nested plan.
+    #[must_use]
+    pub const fn plan(&self) -> &SchemaPlan {
+        &self.plan
+    }
+
+    /// Content identity of the field and the nested plan's hash.
+    #[must_use]
+    pub fn lens_hash(&self) -> [u8; 32] {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(IN_DOMAIN);
+        hash_name(&mut hasher, &self.field);
+        hasher.update(&self.plan.plan_hash());
+        *hasher.finalize().as_bytes()
+    }
+}
+
+fn check_move(host: &str, field: &str) -> Result<(), FieldLensError> {
+    if host == field || !valid_field(host) || !valid_field(field) {
+        return Err(FieldLensError::InvalidDeclaration);
+    }
+    Ok(())
+}
+
+fn move_hash(domain: &[u8], host: &str, field: &str) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(domain);
+    hash_name(&mut hasher, host);
+    hash_name(&mut hasher, field);
+    *hasher.finalize().as_bytes()
+}
+
+fn host_object<'a>(
+    fields: &'a mut serde_json::Map<String, Value>,
+    host: &str,
+) -> Result<&'a mut serde_json::Map<String, Value>, FieldLensError> {
+    fields
+        .get_mut(host)
+        .ok_or(FieldLensError::MissingSource)?
+        .as_object_mut()
+        .ok_or(FieldLensError::NotAnObject)
+}
+
+fn hoist_field(
+    fields: &mut serde_json::Map<String, Value>,
+    host: &str,
+    field: &str,
+) -> Result<(), FieldLensError> {
+    if fields.contains_key(field) {
+        return Err(FieldLensError::DestinationExists);
+    }
+    let value = host_object(fields, host)?
+        .remove(field)
+        .ok_or(FieldLensError::MissingSource)?;
+    fields.insert(field.to_owned(), value);
+    Ok(())
+}
+
+fn plunge_field(
+    fields: &mut serde_json::Map<String, Value>,
+    host: &str,
+    field: &str,
+) -> Result<(), FieldLensError> {
+    if !fields.contains_key(field) {
+        return Err(FieldLensError::MissingSource);
+    }
+    if host_object(fields, host)?.contains_key(field) {
+        return Err(FieldLensError::DestinationExists);
+    }
+    let value = fields.remove(field).ok_or(FieldLensError::MissingSource)?;
+    host_object(fields, host)?.insert(field.to_owned(), value);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1532,6 +1839,135 @@ mod tests {
             Err(PlanWireError::InvalidStep {
                 index: 0,
                 reason: SchemaStepError::Field(FieldLensError::InvalidDeclaration),
+            })
+        );
+    }
+
+    #[test]
+    fn hoist_and_plunge_move_fields_across_one_level_exactly() {
+        let hoist = SchemaPlan::new(vec![SchemaStep::Hoist(
+            HoistLens::new("meta", "title").unwrap(),
+        )])
+        .unwrap();
+        let original = json!({"meta":{"title":"t"},"body":1});
+        let view = hoist.project(&original).unwrap();
+        assert_eq!(view, json!({"meta":{},"title":"t","body":1}));
+        assert_eq!(hoist.reverse(&view), Ok(original.clone()));
+        let plunge = SchemaPlan::new(vec![SchemaStep::Plunge(
+            PlungeLens::new("meta", "title").unwrap(),
+        )])
+        .unwrap();
+        assert_eq!(plunge.project(&view), Ok(original.clone()));
+        assert_eq!(
+            hoist.project(&json!({"meta":{"title":1},"title":2})),
+            Err(SchemaPlanError::Step {
+                index: 0,
+                reason: SchemaStepError::Field(FieldLensError::DestinationExists),
+            })
+        );
+        assert_eq!(
+            hoist.project(&json!({"meta":[1]})),
+            Err(SchemaPlanError::Step {
+                index: 0,
+                reason: SchemaStepError::Field(FieldLensError::NotAnObject),
+            })
+        );
+        assert_eq!(
+            plunge.project(&json!({"meta":{"title":1},"title":2})),
+            Err(SchemaPlanError::Step {
+                index: 0,
+                reason: SchemaStepError::Field(FieldLensError::DestinationExists),
+            })
+        );
+        assert_eq!(
+            HoistLens::new("a", "a"),
+            Err(FieldLensError::InvalidDeclaration)
+        );
+        assert_ne!(
+            HoistLens::new("a", "b").unwrap().lens_hash(),
+            PlungeLens::new("a", "b").unwrap().lens_hash()
+        );
+    }
+
+    #[test]
+    fn an_in_step_runs_a_nested_plan_at_any_depth() {
+        let inner = SchemaPlan::new(vec![
+            SchemaStep::Rename(RenameLens::new("first", "given").unwrap()),
+            SchemaStep::Convert(
+                ConvertLens::new("kind", vec![(json!("p"), json!("person"))]).unwrap(),
+            ),
+        ])
+        .unwrap();
+        let deeper = SchemaPlan::new(vec![SchemaStep::In(
+            InLens::new("name", inner).unwrap(),
+        )])
+        .unwrap();
+        let plan = SchemaPlan::new(vec![SchemaStep::In(
+            InLens::new("author", deeper).unwrap(),
+        )])
+        .unwrap();
+        assert_eq!(plan.depth(), 3);
+        let original = json!({"author":{"name":{"first":"Ada","kind":"p"},"id":7},"n":1});
+        let view = plan.project(&original).unwrap();
+        assert_eq!(
+            view,
+            json!({"author":{"name":{"given":"Ada","kind":"person"},"id":7},"n":1})
+        );
+        assert_eq!(plan.reverse(&view), Ok(original));
+        assert_eq!(
+            plan.project(&json!({"author":{"name":{"first":"A","kind":"q"}}})),
+            Err(SchemaPlanError::Step {
+                index: 0,
+                reason: SchemaStepError::In(Box::new(SchemaPlanError::Step {
+                    index: 0,
+                    reason: SchemaStepError::In(Box::new(SchemaPlanError::Step {
+                        index: 1,
+                        reason: SchemaStepError::Field(FieldLensError::Unmapped),
+                    })),
+                })),
+            })
+        );
+        assert_eq!(
+            plan.project(&json!({"author":3})),
+            Err(SchemaPlanError::Step {
+                index: 0,
+                reason: SchemaStepError::Field(FieldLensError::NotAnObject),
+            })
+        );
+        let wire = plan.to_json().unwrap();
+        let read = SchemaPlan::from_json(&wire).unwrap();
+        assert_eq!(read, plan);
+        assert_eq!(read.plan_hash(), plan.plan_hash());
+    }
+
+    #[test]
+    fn nesting_is_bounded_and_nested_wire_errors_name_their_path() {
+        let leaf = || {
+            SchemaPlan::new(vec![SchemaStep::Rename(RenameLens::new("a", "b").unwrap())]).unwrap()
+        };
+        let wrap = |plan| SchemaPlan::new(vec![SchemaStep::In(InLens::new("x", plan).unwrap())]).unwrap();
+        let three = wrap(wrap(leaf()));
+        assert_eq!(three.depth(), MAX_PLAN_DEPTH - 1);
+        assert!(InLens::new("x", three.clone()).is_ok());
+        assert_eq!(
+            InLens::new("x", wrap(three)),
+            Err(FieldLensError::InvalidDeclaration)
+        );
+        assert_eq!(
+            SchemaPlan::from_json(br#"{"format":"id.schema-lens.plan.v1","steps":[{"op":"in","field":"x","steps":[{"op":"hoist","host":"h","field":"h"}]}]}"#),
+            Err(PlanWireError::InvalidStep {
+                index: 0,
+                reason: SchemaStepError::In(Box::new(SchemaPlanError::Step {
+                    index: 0,
+                    reason: SchemaStepError::Field(FieldLensError::InvalidDeclaration),
+                })),
+            })
+        );
+        assert_eq!(
+            SchemaPlan::from_json(br#"{"format":"id.schema-lens.plan.v1","steps":[{"op":"in","field":"x","steps":[]}]}"#),
+            Err(PlanWireError::InvalidStep {
+                index: 0,
+                reason: SchemaStepError::In(Box::new(SchemaPlanError::InvalidLength)),
             })
         );
     }
