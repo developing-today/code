@@ -218,7 +218,7 @@ export function createRhythmStudio(id, { send, audioPrefs } = {}) {
   let lastBeat = { beatInBar: 1, barIndex: 1, accented: true, time: 0 };
   let metroState = parseMetronomeState(null, "");
   let lastRhythmData = parseRhythmState(null, "");
-  let tapStartMs = null;
+  let tapStartMs = null, lastTapMs = null;
 
   const canvas = typeof document !== "undefined" ? document.createElement("canvas") : null;
   if (canvas) {
@@ -249,9 +249,9 @@ export function createRhythmStudio(id, { send, audioPrefs } = {}) {
           toggleAudioLoop();
         } else {
           const nowMs = Math.round(performance.now());
-          if (tapStartMs === null || nowMs - tapStartMs > 3000) tapStartMs = nowMs;
+          if (tapStartMs === null || lastTapMs === null || nowMs - lastTapMs > 3000) tapStartMs = nowMs;
+          lastTapMs = nowMs;
           send("tap " + (nowMs - tapStartMs));
-          tapStartMs = nowMs;
         }
       }
     });

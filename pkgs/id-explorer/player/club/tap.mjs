@@ -260,10 +260,11 @@ export function wireBoard(canvas,id,viewFn,send) {
   function pressStart(event) {
     if(event.pointerType==="mouse") return;
     const at=point(event);
-    press=at ? {at,time:performance.now()} : null;
+    press=at ? {at,time:performance.now(),pointerId:event.pointerId} : null;
   }
   function pressEnd(event) {
     if(event.pointerType==="mouse" || !press) return;
+    if(press.pointerId!==undefined && event.pointerId!==undefined && event.pointerId!==press.pointerId) return;
     const start=press;
     press=null;
     const at=point(event);
@@ -274,6 +275,10 @@ export function wireBoard(canvas,id,viewFn,send) {
     if(gesture.type==="swipe") send(gesture.key);
     else tap(event);
   }
+  function pressCancel(event) {
+    if(!press) return;
+    if(press.pointerId===undefined || event.pointerId===undefined || event.pointerId===press.pointerId) press=null;
+  }
   function click(event) {
     if(performance.now()<suppressClickUntil) return;
     tap(event);
@@ -282,9 +287,11 @@ export function wireBoard(canvas,id,viewFn,send) {
   canvas.addEventListener("click",click);
   canvas.addEventListener("pointerdown",pressStart);
   canvas.addEventListener("pointerup",pressEnd);
+  canvas.addEventListener("pointercancel",pressCancel);
   return ()=>{
     canvas.removeEventListener("click",click);
     canvas.removeEventListener("pointerdown",pressStart);
     canvas.removeEventListener("pointerup",pressEnd);
+    canvas.removeEventListener("pointercancel",pressCancel);
   };
 }

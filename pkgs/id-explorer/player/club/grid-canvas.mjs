@@ -1745,7 +1745,7 @@ function abyssHud(r,send,vitals){
   health.append(bar,abyssNode("strong","",r.hp+" / "+r.max_hp+" HP"));
   const stats=abyssNode("div","abyss-stats");
   for(const text of [r.shield+" shield",r.mana+" mana",r.stamina+" stamina",r.gold+" gold"])stats.append(abyssNode("span","",text));
-  const rating=abyssNode("small","abyss-rating",vitals.match(/ATK \d+\s+DEF \d+/)?.[0]+" · "+r.score+" pts · Heat "+r.heat);
+  const rating=abyssNode("small","abyss-rating",[vitals.match(/ATK \d+\s+DEF \d+/)?.[0],r.score+" pts","Heat "+r.heat].filter(Boolean).join(" · "));
   hud.append(hero,health,stats,rating);
   return hud;
 }

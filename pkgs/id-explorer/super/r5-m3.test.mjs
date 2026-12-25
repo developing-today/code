@@ -477,7 +477,7 @@ test('R5-M3 • static invariants: zero target=_blank, zero manual publish butto
   assert.doesNotMatch(scores, /book\.players\[idx\]\s*=/)
   assert.match(main, /const others=\(links\.length\?links:ids\)\.filter\(/)
   assert.match(profile, /res\.status===401 \|\| res\.status===403/)
-  assert.match(sw, /id-super-shell-44/)
+  assert.match(sw, /id-super-shell-45/)
   assert.match(rally, /api\.local\(preference\(\),true\)!==false/)
   assert.match(history, /api\.local\('history-cloud-'\+id,true\) !== false/)
   assert.match(hotel, /#panel\.game-view\.framed:not\(\.tools-open\) > header > :is\(h2, img, a\)/)

@@ -112,3 +112,22 @@ test("oracle: every subset of v2 slots inherits verbatim and new slots come from
   for(const code of ["p3:1100000060","p3:1100000008","p3:11000000000","p3:110000000","p3:110000000A"])
     assert.equal(decodePortrait(code),null);
 });
+
+test("oracle: Flower crest uses local coordinates, partial trim emits no undefined, and Wizard/Narwhal back views mirror cleanly",async()=>{
+  const { portraitBackSVG } = await import("../community/portraits.mjs");
+  const flower=portraitSVG(id,{...first,frame:"Halo",crest:"Flower"});
+  assert.ok(!flower.includes("undefined"));
+  assert.match(flower,/cx="-4"/);
+  const partial=portraitSVG(id,{...first,frame:"UnknownFrame",crest:"Flower"});
+  assert.ok(!partial.includes("undefined"));
+  const noCrest=portraitSVG(id,{...first,frame:"Halo",crest:"UnknownCrest"});
+  assert.ok(!noCrest.includes("undefined"));
+  const wizardBack=portraitBackSVG(id,{...first,base:"Otter",hat:"Wizard"});
+  assert.match(wizardBack,/scale\(-1 1\)/);
+  assert.ok(!wizardBack.includes("undefined"));
+  const narwhalBack=portraitBackSVG(id,{...first,base:"Narwhal",hat:"None"});
+  assert.match(narwhalBack,/scale\(-1 1\)/);
+  // Tusk path appears before the head ellipse (behind head).
+  assert.ok(narwhalBack.indexOf("M46 39L13 12 34 48Z") < narwhalBack.indexOf('<ellipse cx="60" cy="61"'));
+});
+

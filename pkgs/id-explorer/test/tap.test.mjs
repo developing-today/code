@@ -33,3 +33,29 @@ test("oracle: in-between travel and perfect diagonals dispatch nothing", () => {
   assert.equal(classifyGesture(at(0, 0), at(30, 30), 100), null);
   assert.equal(classifyGesture(at(0, 0), at(-30, -30), 100), null);
 });
+
+test("oracle: wireBoard ignores mismatched pointerId and clears state on pointercancel", async () => {
+  const { wireBoard } = await import("../player/club/tap.mjs");
+  const handlers = new Map();
+  const canvas = {
+    classList: { add() {} },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 480, height: 288 }),
+    addEventListener(type, fn) { handlers.set(type, fn); },
+    removeEventListener(type) { handlers.delete(type); },
+  };
+  const sent = [];
+  const detach = wireBoard(canvas, "connect-four", () => ({}), key => sent.push(key));
+  // Start pointer 1, cancel it, then fire pointerup for pointer 1 -> no phantom swipe.
+  handlers.get("pointerdown")({ pointerType: "touch", pointerId: 1, clientX: 50, clientY: 50 });
+  handlers.get("pointercancel")({ pointerType: "touch", pointerId: 1 });
+  handlers.get("pointerup")({ pointerType: "touch", pointerId: 1, clientX: 200, clientY: 50 });
+  assert.deepEqual(sent, []);
+  // Start pointer 2, mismatched pointer 3 up must be ignored; matching pointer 2 up dispatches swipe.
+  handlers.get("pointerdown")({ pointerType: "touch", pointerId: 2, clientX: 50, clientY: 50 });
+  handlers.get("pointerup")({ pointerType: "touch", pointerId: 3, clientX: 200, clientY: 50 });
+  assert.deepEqual(sent, []);
+  handlers.get("pointerup")({ pointerType: "touch", pointerId: 2, clientX: 200, clientY: 50 });
+  assert.deepEqual(sent, ["d"]);
+  detach();
+});
+
