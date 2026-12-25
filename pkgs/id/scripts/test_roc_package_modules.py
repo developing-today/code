@@ -28,6 +28,15 @@ class PackageModules(unittest.TestCase):
         self.assertEqual(guard.orphans(root), ["packages/id-demo/Lost.roc"])
         self.assertEqual(guard.main(["--root", str(root)]), 1)
 
+    def test_named_files_limit_the_report(self):
+        root = self.tree({
+            "packages/id-demo/package.roc": "package [Used] {}\n",
+            "packages/id-demo/Used.roc": "Used := {}.{}\n",
+            "packages/id-demo/Lost.roc": "Lost := {}.{}\n",
+        })
+        self.assertEqual(guard.main(["--root", str(root), "pkgs/id/packages/id-demo/Used.roc"]), 0)
+        self.assertEqual(guard.main(["--root", str(root), "pkgs/id/packages/id-demo/Lost.roc"]), 1)
+
     def test_a_module_imported_by_a_sibling_passes(self):
         root = self.tree({
             "packages/id-demo/package.roc": "package [Used] {}\n",

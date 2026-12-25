@@ -51,8 +51,12 @@ def orphans(root):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
     parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument("files", nargs="*", help="only report these module files (paths relative to the root or to pkgs/id's parent)")
     args = parser.parse_args(argv)
     found = orphans(args.root)
+    if args.files:
+        wanted = {name.removeprefix("pkgs/id/") for name in args.files}
+        found = [rel for rel in found if rel in wanted]
     for rel in found:
         print(f"{rel}: not exported by its package.roc and not imported by a sibling, so nothing compiles it")
     if found:
