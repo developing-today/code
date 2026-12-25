@@ -198,7 +198,9 @@ pub fn export(
         .collect::<Result<Vec<_>, _>>()?;
     let columns: Vec<ArrayRef> = vec![
         Arc::new(StringArray::from(vec![namespace; sorted.len()])),
-        Arc::new(StringArray::from_iter_values(sorted.iter().map(|r| r.key.as_str()))),
+        Arc::new(StringArray::from_iter_values(
+            sorted.iter().map(|r| r.key.as_str()),
+        )),
         Arc::new(StringArray::from_iter_values(
             sorted.iter().map(|r| r.value_digest.as_str()),
         )),
@@ -226,32 +228,39 @@ pub fn export(
     })
 }
 
-fn strings<'a>(batch: &'a RecordBatch, index: usize) -> Result<&'a StringArray, NamespaceSnapshotError> {
+fn strings(batch: &RecordBatch, index: usize) -> Result<&StringArray, NamespaceSnapshotError> {
     let array = batch
         .column(index)
         .as_any()
         .downcast_ref::<StringArray>()
         .ok_or_else(|| NamespaceSnapshotError::Shape(format!("{} is not UTF-8", COLUMNS[index])))?;
     if array.null_count() > 0 {
-        return Err(NamespaceSnapshotError::Shape(format!("{} has NULLs", COLUMNS[index])));
+        return Err(NamespaceSnapshotError::Shape(format!(
+            "{} has NULLs",
+            COLUMNS[index]
+        )));
     }
     Ok(array)
 }
 
-fn ints<'a>(batch: &'a RecordBatch, index: usize) -> Result<&'a Int64Array, NamespaceSnapshotError> {
+fn ints(batch: &RecordBatch, index: usize) -> Result<&Int64Array, NamespaceSnapshotError> {
     let array = batch
         .column(index)
         .as_any()
         .downcast_ref::<Int64Array>()
         .ok_or_else(|| NamespaceSnapshotError::Shape(format!("{} is not INT64", COLUMNS[index])))?;
     if array.null_count() > 0 {
-        return Err(NamespaceSnapshotError::Shape(format!("{} has NULLs", COLUMNS[index])));
+        return Err(NamespaceSnapshotError::Shape(format!(
+            "{} has NULLs",
+            COLUMNS[index]
+        )));
     }
     Ok(array)
 }
 
 fn unsigned(value: i64, what: &str) -> Result<u64, NamespaceSnapshotError> {
-    u64::try_from(value).map_err(|_error| NamespaceSnapshotError::Shape(format!("{what} is negative")))
+    u64::try_from(value)
+        .map_err(|_error| NamespaceSnapshotError::Shape(format!("{what} is negative")))
 }
 
 /// Read a snapshot file back. An empty file has no rows and so names no
@@ -262,8 +271,7 @@ fn unsigned(value: i64, what: &str) -> Result<u64, NamespaceSnapshotError> {
 /// [`NamespaceSnapshotError::Shape`] when the file is not a namespace
 /// snapshot, or names more than one namespace or head.
 pub fn read(bytes: &[u8]) -> Result<Option<SnapshotContents>, NamespaceSnapshotError> {
-    let builder =
-        ParquetRecordBatchReaderBuilder::try_new(bytes::Bytes::copy_from_slice(bytes))?;
+    let builder = ParquetRecordBatchReaderBuilder::try_new(bytes::Bytes::copy_from_slice(bytes))?;
     let names: Vec<String> = builder
         .schema()
         .fields()
@@ -277,10 +285,17 @@ pub fn read(bytes: &[u8]) -> Result<Option<SnapshotContents>, NamespaceSnapshotE
     let mut records = Vec::new();
     for batch in builder.build()? {
         let batch = batch?;
-        let (namespaces, keys, digests) = (strings(&batch, 0)?, strings(&batch, 1)?, strings(&batch, 2)?);
+        let (namespaces, keys, digests) = (
+            strings(&batch, 0)?,
+            strings(&batch, 1)?,
+            strings(&batch, 2)?,
+        );
         let (lens, seqs, heads) = (ints(&batch, 3)?, ints(&batch, 4)?, ints(&batch, 5)?);
         for row in 0..batch.num_rows() {
-            let this = (namespaces.value(row).to_owned(), unsigned(heads.value(row), "journal_head")?);
+            let this = (
+                namespaces.value(row).to_owned(),
+                unsigned(heads.value(row), "journal_head")?,
+            );
             match &scope {
                 None => scope = Some(this),
                 Some(held) if *held != this => {
@@ -396,8 +411,14 @@ mod tests {
         assert_eq!(contents.journal_head, 5);
         assert_eq!(contents.records[0], SnapshotRecord::of("a", b"uno", 3));
         assert_eq!(contents.records[1], SnapshotRecord::of("c", b"three", 4));
-        verify_rebuild(&snapshot.bytes, &snapshot.digest, "notes", 5, &rows_of(&replay(&journal(), 5)))
-            .unwrap();
+        verify_rebuild(
+            &snapshot.bytes,
+            &snapshot.digest,
+            "notes",
+            5,
+            &rows_of(&replay(&journal(), 5)),
+        )
+        .unwrap();
     }
 
     #[test]
@@ -421,11 +442,23 @@ mod tests {
             Err(NamespaceSnapshotError::DigestMismatch { .. })
         ));
         assert!(matches!(
-            verify_rebuild(&snapshot.bytes, &snapshot.digest, "notes", 5, &rows_of(&replay(&journal(), 4))),
+            verify_rebuild(
+                &snapshot.bytes,
+                &snapshot.digest,
+                "notes",
+                5,
+                &rows_of(&replay(&journal(), 4))
+            ),
             Err(NamespaceSnapshotError::RebuildMismatch { journal_head: 5 })
         ));
         assert!(matches!(
-            verify_rebuild(&snapshot.bytes, &snapshot.digest, "mail", 5, &rows_of(&replay(&journal(), 5))),
+            verify_rebuild(
+                &snapshot.bytes,
+                &snapshot.digest,
+                "mail",
+                5,
+                &rows_of(&replay(&journal(), 5))
+            ),
             Err(NamespaceSnapshotError::RebuildMismatch { .. })
         ));
     }
@@ -439,7 +472,11 @@ mod tests {
         ));
         assert!(matches!(
             export("notes", 3, &[SnapshotRecord::of("b", b"z", 4)]),
-            Err(NamespaceSnapshotError::AfterHead { last_seq: 4, journal_head: 3, .. })
+            Err(NamespaceSnapshotError::AfterHead {
+                last_seq: 4,
+                journal_head: 3,
+                ..
+            })
         ));
         let empty = export("notes", 0, &[]).unwrap();
         assert_eq!(read(&empty.bytes).unwrap(), None);

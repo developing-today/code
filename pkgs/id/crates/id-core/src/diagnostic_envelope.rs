@@ -227,16 +227,17 @@ impl DiagnosticEnvelope {
             }
             Ok(value)
         };
-        let category =
-            Category::parse(field("operation_category")?).ok_or(EnvelopeError::Invalid("operation_category"))?;
+        let category = Category::parse(field("operation_category")?)
+            .ok_or(EnvelopeError::Invalid("operation_category"))?;
         let class = field("capability_class")?;
         if !capability_class(class) {
             return Err(EnvelopeError::Invalid("capability_class"));
         }
-        let app_version = version(field("app_version")?).ok_or(EnvelopeError::Invalid("app_version"))?;
+        let app_version =
+            version(field("app_version")?).ok_or(EnvelopeError::Invalid("app_version"))?;
         let outcome = Outcome::parse(field("outcome")?).ok_or(EnvelopeError::Invalid("outcome"))?;
-        let evidence =
-            EvidenceSource::parse(field("evidence_source")?).ok_or(EnvelopeError::Invalid("evidence_source"))?;
+        let evidence = EvidenceSource::parse(field("evidence_source")?)
+            .ok_or(EnvelopeError::Invalid("evidence_source"))?;
         let time_bucket = match record.get("timestamp") {
             None => None,
             Some(text) => Some(bucket(
@@ -270,8 +271,14 @@ impl DiagnosticEnvelope {
         let (major, minor, patch) = self.app_version;
         let mut object = serde_json::Map::new();
         object.insert("operation_category".into(), self.category.as_str().into());
-        object.insert("capability_class".into(), self.capability_class.clone().into());
-        object.insert("app_version".into(), format!("{major}.{minor}.{patch}").into());
+        object.insert(
+            "capability_class".into(),
+            self.capability_class.clone().into(),
+        );
+        object.insert(
+            "app_version".into(),
+            format!("{major}.{minor}.{patch}").into(),
+        );
         object.insert("outcome".into(), self.outcome.as_str().into());
         object.insert("evidence_source".into(), self.evidence.as_str().into());
         if let Some(time_bucket) = self.time_bucket {
@@ -301,7 +308,9 @@ pub fn aggregate(
 ) -> BTreeMap<(Category, Outcome), u64> {
     let mut counts = BTreeMap::new();
     for envelope in envelopes {
-        *counts.entry((envelope.category, envelope.outcome)).or_insert(0) += 1;
+        *counts
+            .entry((envelope.category, envelope.outcome))
+            .or_insert(0) += 1;
     }
     counts.retain(|_, count| *count >= floor);
     counts
@@ -332,7 +341,11 @@ mod tests {
     #[test]
     fn unlisted_fields_are_dropped_by_name_and_never_exported() {
         let built = DiagnosticEnvelope::from_record(
-            &record(&[("timestamp", "3659"), ("resource_name", "secret-doc"), ("payload", "...")]),
+            &record(&[
+                ("timestamp", "3659"),
+                ("resource_name", "secret-doc"),
+                ("payload", "..."),
+            ]),
             DiagnosticCounts {
                 attempts: 3,
                 admitted: 2,
@@ -342,13 +355,20 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(built.dropped, vec!["payload".to_owned(), "resource_name".to_owned()]);
+        assert_eq!(
+            built.dropped,
+            vec!["payload".to_owned(), "resource_name".to_owned()]
+        );
         assert_eq!(built.envelope.time_bucket, Some(3_600));
         let json = built.envelope.to_json();
         let text = json.to_string();
         assert!(!text.contains("secret-doc"));
-        let keys: std::collections::BTreeSet<&str> =
-            json.as_object().unwrap().keys().map(String::as_str).collect();
+        let keys: std::collections::BTreeSet<&str> = json
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
         assert_eq!(
             keys,
             [
@@ -371,8 +391,11 @@ mod tests {
     fn token_like_or_unknown_values_refuse_the_record() {
         let token = "abcdefghijklmnopqrstuvwxyz0123";
         assert_eq!(
-            DiagnosticEnvelope::from_record(&record(&[("capability_class", token)]), DiagnosticCounts::default())
-                .unwrap_err(),
+            DiagnosticEnvelope::from_record(
+                &record(&[("capability_class", token)]),
+                DiagnosticCounts::default()
+            )
+            .unwrap_err(),
             EnvelopeError::TokenLike("capability_class")
         );
         for (field, value) in [
@@ -386,7 +409,10 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    DiagnosticEnvelope::from_record(&record(&[(field, value)]), DiagnosticCounts::default()),
+                    DiagnosticEnvelope::from_record(
+                        &record(&[(field, value)]),
+                        DiagnosticCounts::default()
+                    ),
                     Err(EnvelopeError::Invalid(_))
                 ),
                 "{field}={value}"
@@ -403,9 +429,12 @@ mod tests {
     #[test]
     fn aggregates_suppress_small_cells() {
         let envelope = |outcome: &str| {
-            DiagnosticEnvelope::from_record(&record(&[("outcome", outcome)]), DiagnosticCounts::default())
-                .unwrap()
-                .envelope
+            DiagnosticEnvelope::from_record(
+                &record(&[("outcome", outcome)]),
+                DiagnosticCounts::default(),
+            )
+            .unwrap()
+            .envelope
         };
         let mut envelopes: Vec<DiagnosticEnvelope> = (0..6).map(|_| envelope("ok")).collect();
         envelopes.push(envelope("refused"));
@@ -416,10 +445,15 @@ mod tests {
 
     #[test]
     fn vocabulary_words_round_trip() {
-        for word in ["sync", "share", "auth", "storage", "render", "network", "update", "other"] {
+        for word in [
+            "sync", "share", "auth", "storage", "render", "network", "update", "other",
+        ] {
             assert_eq!(Category::parse(word).unwrap().as_str(), word);
         }
-        assert_eq!(EvidenceSource::parse("self-test"), Some(EvidenceSource::SelfTest));
+        assert_eq!(
+            EvidenceSource::parse("self-test"),
+            Some(EvidenceSource::SelfTest)
+        );
         assert_eq!(bucket(7_199), 3_600);
     }
 }
