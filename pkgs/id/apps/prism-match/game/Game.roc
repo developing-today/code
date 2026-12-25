@@ -460,9 +460,71 @@ sanitize_log_cmd = |raw| {
     }
 }
 
+# Canonical verb for every alias/button/arrow spelling, so the snapshot
+# tape only ever stores one spelling per command (legacy tapes that stored
+# raw aliases are canonicalised again in `restore` before comparison).
+canonical_verb : Str -> Str
+canonical_verb = |verb| match verb {
+    "up" => "w"
+    "arrowup" => "w"
+    "arrow-up" => "w"
+    "^" => "w"
+    "↑" => "w"
+    "north" => "w"
+    "down" => "s"
+    "arrowdown" => "s"
+    "arrow-down" => "s"
+    "v" => "s"
+    "↓" => "s"
+    "south" => "s"
+    "left" => "a"
+    "arrowleft" => "a"
+    "arrow-left" => "a"
+    "<" => "a"
+    "←" => "a"
+    "west" => "a"
+    "right" => "d"
+    "arrowright" => "d"
+    "arrow-right" => "d"
+    ">" => "d"
+    "→" => "d"
+    "east" => "d"
+    "p" => "pick"
+    "select" => "pick"
+    "space" => "pick"
+    "enter" => "pick"
+    "h" => "hint"
+    "[hint]" => "hint"
+    "moves" => "hints"
+    "u" => "undo"
+    "back" => "undo"
+    "[undo]" => "undo"
+    "n" => "next"
+    "continue" => "next"
+    "[next]" => "next"
+    "restart" => "reset"
+    "r" => "reset"
+    "[reset]" => "reset"
+    "sw" => "swap"
+    "unselect" => "clear"
+    "esc" => "clear"
+    "cp" => "checkpoint"
+    "?" => "help"
+    other => other
+}
+
+canonical_cmd : Str -> Str
+canonical_cmd = |raw| {
+    parts = List.keep_if(Str.split_on(RocText.lowercase(Str.trim(raw)), " "), |p| p != "")
+    match List.get(parts, 0) {
+        Ok(verb) => Str.join_with(List.concat([canonical_verb(verb)], List.drop_first(parts, 1)), " ")
+        Err(_) => ""
+    }
+}
+
 record_cmd : Model, Str -> Model
 record_cmd = |m, raw| {
-    clean = sanitize_log_cmd(raw)
+    clean = sanitize_log_cmd(canonical_cmd(raw))
     if clean == "" or List.len(m.command_log) >= max_command_log {
         m
     } else {
@@ -524,16 +586,14 @@ commit_waves = |m, next_board, next_rng, waves, still_pending, spend_move, mode_
 
         if new_stage_score >= target {
             bonus = moves_after * move_bonus_points
-            next_stage = m.stage + 1
-            next_moves = stage_moves(next_stage)
             {
                 ..m,
                 board: playable.board,
                 rng: playable.rng,
                 score: new_score + bonus,
-                stage: next_stage,
-                stage_score: 0,
-                moves_left: next_moves,
+                stage: m.stage,
+                stage_score: new_stage_score,
+                moves_left: moves_after,
                 best_combo: new_best,
                 last_combo: scored.count,
                 last_points: scored.points,
@@ -543,10 +603,10 @@ commit_waves = |m, next_board, next_rng, waves, still_pending, spend_move, mode_
                 pending: Bool.False,
                 selected: Bool.False,
                 hint_active: Bool.False,
-                phase: "playing",
+                phase: "stage_clear",
                 inspect: "",
                 undo_stack: push_undo(m.undo_stack, prev_frame),
-                notice: "STAGE ${m.stage.to_str()} CLEAR! +${bonus.to_str()} bonus -> Stage ${next_stage.to_str()}.${shuf_note}",
+                notice: "STAGE ${m.stage.to_str()} CLEAR! +${bonus.to_str()} bonus. Type 'next'.${shuf_note}",
             }
         } else if moves_after == 0 {
             {
@@ -568,7 +628,7 @@ commit_waves = |m, next_board, next_rng, waves, still_pending, spend_move, mode_
                 phase: "out_of_moves",
                 inspect: "",
                 undo_stack: push_undo(m.undo_stack, prev_frame),
-                notice: "Out of moves! Score ${new_score.to_str()} (need ${target.to_str()}). 'undo' or 'reset'.",
+                notice: "Out of moves! Score ${new_score.to_str()} (need ${target.to_str()}). 'next' retries, 'undo'/'reset'.",
             }
         } else {
             {
@@ -598,8 +658,10 @@ commit_waves = |m, next_board, next_rng, waves, still_pending, spend_move, mode_
 
 execute_swap : Model, U64, U64, U64, U64 -> Model
 execute_swap = |m, r1, c1, r2, c2| {
-    if m.phase == "out_of_moves" {
-        { ..m, inspect: "", notice: "Out of moves! Type 'undo', 'reset', or 'seed <n>'." }
+    if m.phase == "stage_clear" {
+        { ..m, inspect: "", notice: "Stage clear! Type 'next' for the harder stage, or 'undo'." }
+    } else if m.phase == "out_of_moves" {
+        { ..m, inspect: "", notice: "Out of moves! Type 'next', 'undo', 'reset', or 'seed <n>'." }
     } else if m.pending {
         { ..m, inspect: "", notice: "Pending matches remain! Type 'resolve' or 'settle'." }
     } else if r1 >= board_rows or c1 >= board_cols or r2 >= board_rows or c2 >= board_cols {
@@ -622,8 +684,10 @@ execute_swap = |m, r1, c1, r2, c2| {
 
 execute_cascade_swap : Model, U64, U64, U64, U64 -> Model
 execute_cascade_swap = |m, r1, c1, r2, c2| {
-    if m.phase == "out_of_moves" {
-        { ..m, inspect: "", notice: "Out of moves! Type 'undo', 'reset', or 'seed <n>'." }
+    if m.phase == "stage_clear" {
+        { ..m, inspect: "", notice: "Stage clear! Type 'next' for the harder stage, or 'undo'." }
+    } else if m.phase == "out_of_moves" {
+        { ..m, inspect: "", notice: "Out of moves! Type 'next', 'undo', 'reset', or 'seed <n>'." }
     } else if m.pending {
         { ..m, inspect: "", notice: "Pending matches remain! Type 'resolve' or 'settle'." }
     } else if r1 >= board_rows or c1 >= board_cols or r2 >= board_rows or c2 >= board_cols {
@@ -692,7 +756,9 @@ cmd_move_cursor = |m, dir| {
 
 cmd_pick : Model -> Model
 cmd_pick = |m| {
-    if !m.selected {
+    if m.phase != "playing" {
+        { ..m, inspect: "", notice: "Stage over. Type 'next', 'undo', or 'reset'." }
+    } else if !m.selected {
         {
             ..m,
             selected: Bool.True,
@@ -718,7 +784,9 @@ cmd_pick = |m| {
 
 cmd_hint : Model -> Model
 cmd_hint = |m| {
-    if m.pending {
+    if m.phase != "playing" {
+        { ..m, inspect: "", notice: "Stage over. Type 'next', 'undo', or 'reset'." }
+    } else if m.pending {
         { ..m, inspect: "", notice: "Pending matches exist; type 'resolve' or 'settle'." }
     } else {
         count = legal_move_count(m.board)
@@ -730,6 +798,8 @@ cmd_hint = |m| {
                 c2 = cell_col(mv.to_cell)
                 {
                     ..m,
+                    cursor_r: r1,
+                    cursor_c: c1,
                     hint_active: Bool.True,
                     hint_from: mv.from_cell,
                     hint_to: mv.to_cell,
@@ -750,43 +820,47 @@ cmd_hint = |m| {
 
 cmd_shuffle : Model -> Model
 cmd_shuffle = |m| {
-    match Shuffle.recover(bounds, m.board, m.rng, max_shuffle_budget) {
-        Ok(lay) =>
-            if lay.attempts == 0 {
-                count = legal_move_count(m.board)
-                { ..m, inspect: "", notice: "Board is already playable (${count.to_str()} moves); kept as-is." }
-            } else {
+    if m.phase != "playing" {
+        { ..m, inspect: "", notice: "Stage over. Type 'next', 'undo', or 'reset'." }
+    } else {
+        match Shuffle.recover(bounds, m.board, m.rng, max_shuffle_budget) {
+            Ok(lay) =>
+                if lay.attempts == 0 {
+                    count = legal_move_count(m.board)
+                    { ..m, inspect: "", notice: "Board is already playable (${count.to_str()} moves); kept as-is." }
+                } else {
+                    prev = capture_undo(m)
+                    {
+                        ..m,
+                        board: lay.tiles,
+                        rng: lay.seed,
+                        shuffles: m.shuffles + 1,
+                        hint_active: Bool.False,
+                        selected: Bool.False,
+                        inspect: "",
+                        undo_stack: push_undo(m.undo_stack, prev),
+                        notice: "Shuffled deadlocked board in ${lay.attempts.to_str()} attempt(s).",
+                    }
+                }
+            Err(Shuffle.Failure.Exhausted) => {
                 prev = capture_undo(m)
+                rebuilt = fresh_playable_board(m.rng + 101, 6)
                 {
                     ..m,
-                    board: lay.tiles,
-                    rng: lay.seed,
+                    board: rebuilt.board,
+                    rng: rebuilt.rng,
                     shuffles: m.shuffles + 1,
                     hint_active: Bool.False,
                     selected: Bool.False,
                     inspect: "",
                     undo_stack: push_undo(m.undo_stack, prev),
-                    notice: "Shuffled deadlocked board in ${lay.attempts.to_str()} attempt(s).",
+                    notice: "Shuffle exhausted; dealt a fresh playable board.",
                 }
             }
-        Err(Shuffle.Failure.Exhausted) => {
-            prev = capture_undo(m)
-            rebuilt = fresh_playable_board(m.rng + 101, 6)
-            {
-                ..m,
-                board: rebuilt.board,
-                rng: rebuilt.rng,
-                shuffles: m.shuffles + 1,
-                hint_active: Bool.False,
-                selected: Bool.False,
-                inspect: "",
-                undo_stack: push_undo(m.undo_stack, prev),
-                notice: "Shuffle exhausted; dealt a fresh playable board.",
-            }
+            Err(Shuffle.Failure.NotFull) => { ..m, inspect: "", notice: "Board has empty cells; run 'settle' first." }
+            Err(Shuffle.Failure.BadBoard(_)) => { ..m, inspect: "", notice: "Resolve pending matches before shuffling." }
+            Err(Shuffle.Failure.BadBudget) => { ..m, inspect: "", notice: "Invalid shuffle budget." }
         }
-        Err(Shuffle.Failure.NotFull) => { ..m, inspect: "", notice: "Board has empty cells; run 'settle' first." }
-        Err(Shuffle.Failure.BadBoard(_)) => { ..m, inspect: "", notice: "Resolve pending matches before shuffling." }
-        Err(Shuffle.Failure.BadBudget) => { ..m, inspect: "", notice: "Invalid shuffle budget." }
     }
 }
 
@@ -809,29 +883,33 @@ cmd_resolve = |m| {
 
 cmd_settle : Model -> Model
 cmd_settle = |m| {
-    match Cascade.settle(bounds, m.board) {
-        Err(_) => { ..m, inspect: "", notice: "Board invalid; cannot settle." }
-        Ok(done) => match Refill.fill(bounds, done.tiles, m.rng) {
-            Err(_) => { ..m, inspect: "", notice: "Refill failed during settle." }
-            Ok(filled) =>
-                if List.len(done.waves) == 0 and filled.filled == 0 {
-                    { ..m, pending: Bool.False, inspect: "", notice: "Board is already full and settled." }
-                } else if List.len(done.waves) == 0 {
-                    next_p = is_pending_board(filled.tiles)
-                    playable = ensure_playable(filled.tiles, filled.next_seed)
-                    {
-                        ..m,
-                        board: playable.board,
-                        rng: playable.rng,
-                        pending: next_p,
-                        shuffles: m.shuffles + if playable.shuffled { 1 } else { 0 },
-                        inspect: "",
-                        notice: "Refilled ${filled.filled.to_str()} empty cell(s).",
+    if m.phase != "playing" {
+        { ..m, inspect: "", notice: "Stage over. Type 'next', 'undo', or 'reset'." }
+    } else {
+        match Cascade.settle(bounds, m.board) {
+            Err(_) => { ..m, inspect: "", notice: "Board invalid; cannot settle." }
+            Ok(done) => match Refill.fill(bounds, done.tiles, m.rng) {
+                Err(_) => { ..m, inspect: "", notice: "Refill failed during settle." }
+                Ok(filled) =>
+                    if List.len(done.waves) == 0 and filled.filled == 0 {
+                        { ..m, pending: Bool.False, inspect: "", notice: "Board is already full and settled." }
+                    } else if List.len(done.waves) == 0 {
+                        next_p = is_pending_board(filled.tiles)
+                        playable = ensure_playable(filled.tiles, filled.next_seed)
+                        {
+                            ..m,
+                            board: playable.board,
+                            rng: playable.rng,
+                            pending: next_p,
+                            shuffles: m.shuffles + if playable.shuffled { 1 } else { 0 },
+                            inspect: "",
+                            notice: "Refilled ${filled.filled.to_str()} empty cell(s).",
+                        }
+                    } else {
+                        next_p = is_pending_board(filled.tiles)
+                        commit_waves(m, filled.tiles, filled.next_seed, done.waves, next_p, Bool.False, "[settle] ")
                     }
-                } else {
-                    next_p = is_pending_board(filled.tiles)
-                    commit_waves(m, filled.tiles, filled.next_seed, done.waves, next_p, Bool.False, "[settle] ")
-                }
+            }
         }
     }
 }
@@ -844,6 +922,61 @@ cmd_undo = |m| {
             rest = List.take_first(m.undo_stack, List.len(m.undo_stack) - 1)
             apply_undo(m, frame, rest)
         }
+    }
+}
+
+# `next` is the arcade advance button: after a stage clear it deals a fresh
+# board for the harder next stage (score kept); after running out of moves it
+# retries the same stage on a fresh board, rolling back that stage's points.
+# The seed never changes, so the recorded `next` replays exactly from the
+# snapshot seed. Undoable like any other move.
+cmd_next : Model -> Model
+cmd_next = |m| {
+    if m.phase == "stage_clear" {
+        next_stage = m.stage + 1
+        gen = fresh_playable_board((m.rng % seed_mod) + next_stage * 7919, 8)
+        {
+            ..m,
+            board: gen.board,
+            rng: gen.rng,
+            stage: next_stage,
+            stage_score: 0,
+            moves_left: stage_moves(next_stage),
+            shuffles: m.shuffles + gen.shuffles,
+            pending: Bool.False,
+            cursor_r: 0,
+            cursor_c: 0,
+            selected: Bool.False,
+            hint_active: Bool.False,
+            phase: "playing",
+            inspect: "",
+            undo_stack: push_undo(m.undo_stack, capture_undo(m)),
+            notice: "Stage ${next_stage.to_str()}: goal ${stage_target(next_stage).to_str()} in ${stage_moves(next_stage).to_str()} moves. Fresh board!",
+        }
+    } else if m.phase == "out_of_moves" {
+        gen = fresh_playable_board((m.rng % seed_mod) + m.stage * 104729, 8)
+        rolled = if m.score >= m.stage_score { m.score - m.stage_score } else { m.score }
+        {
+            ..m,
+            board: gen.board,
+            rng: gen.rng,
+            score: rolled,
+            stage_score: 0,
+            moves_left: stage_moves(m.stage),
+            shuffles: m.shuffles + gen.shuffles,
+            pending: Bool.False,
+            cursor_r: 0,
+            cursor_c: 0,
+            selected: Bool.False,
+            hint_active: Bool.False,
+            phase: "playing",
+            inspect: "",
+            undo_stack: push_undo(m.undo_stack, capture_undo(m)),
+            notice: "Retry Stage ${m.stage.to_str()}: goal ${stage_target(m.stage).to_str()} in ${stage_moves(m.stage).to_str()} moves. Fresh board!",
+        }
+    } else {
+        remaining = if stage_target(m.stage) > m.stage_score { stage_target(m.stage) - m.stage_score } else { 0 }
+        { ..m, inspect: "", notice: "Next unlocks at stage clear (${remaining.to_str()} pts to go) or out of moves." }
     }
 }
 
@@ -888,7 +1021,7 @@ update = |m, _pid, raw| {
         lower = RocText.lowercase(trimmed)
         raw_parts = List.keep_if(Str.split_on(trimmed, " "), |p| p != "")
         parts = List.map(raw_parts, RocText.lowercase)
-        verb = List.get(parts, 0) ?? ""
+        verb = canonical_verb(List.get(parts, 0) ?? "")
         args = List.drop_first(parts, 1)
 
         if verb == "seed" {
@@ -899,7 +1032,7 @@ update = |m, _pid, raw| {
                 }
                 Err(_) => { ..m, inspect: "", notice: "Usage: seed <non-negative integer>." }
             }
-        } else if verb == "reset" or verb == "restart" {
+        } else if verb == "reset" {
             fresh = init(m.seed)
             { ..fresh, notice: "Reset seed ${m.seed.to_str()}. New Stage 1 ready." }
         } else if verb == "load" {
@@ -910,36 +1043,22 @@ update = |m, _pid, raw| {
         } else {
             next = match verb {
                 "swap" => cmd_swap_tokens(m, args, Bool.False)
-                "sw" => cmd_swap_tokens(m, args, Bool.False)
                 "cascade" => cmd_swap_tokens(m, args, Bool.True)
                 "w" => cmd_move_cursor(m, "up")
-                "up" => cmd_move_cursor(m, "up")
                 "s" => cmd_move_cursor(m, "down")
-                "down" => cmd_move_cursor(m, "down")
                 "a" => cmd_move_cursor(m, "left")
-                "left" => cmd_move_cursor(m, "left")
                 "d" => cmd_move_cursor(m, "right")
-                "right" => cmd_move_cursor(m, "right")
                 "pick" => cmd_pick(m)
-                "p" => cmd_pick(m)
-                "select" => cmd_pick(m)
-                "space" => cmd_pick(m)
                 "clear" => { ..m, selected: Bool.False, inspect: "", notice: "Selection cleared." }
-                "unselect" => { ..m, selected: Bool.False, inspect: "", notice: "Selection cleared." }
-                "esc" => { ..m, selected: Bool.False, inspect: "", notice: "Overlay closed." }
                 "hint" => cmd_hint(m)
-                "h" => cmd_hint(m)
                 "hints" => toggle_inspect(m, "hints")
-                "moves" => toggle_inspect(m, "hints")
                 "shuffle" => cmd_shuffle(m)
                 "resolve" => cmd_resolve(m)
                 "settle" => cmd_settle(m)
                 "undo" => cmd_undo(m)
-                "u" => cmd_undo(m)
+                "next" => cmd_next(m)
                 "checkpoint" => toggle_inspect(m, "checkpoint")
-                "cp" => toggle_inspect(m, "checkpoint")
                 "help" => toggle_inspect(m, "help")
-                "?" => toggle_inspect(m, "help")
                 "legend" => toggle_inspect(m, "legend")
                 "records" => toggle_inspect(m, "records")
                 _ => { ..m, inspect: "", notice: "Unknown command '${lower}'. Type 'help'." }
@@ -992,7 +1111,8 @@ status_header : Model -> Str
 status_header = |m| {
     target = stage_target(m.stage)
     banner = "=== PRISM MATCH ===  Seed ${m.seed.to_str()} | Stage ${m.stage.to_str()} | ${m.phase}"
-    stats = "Score ${m.score.to_str()} | Goal ${m.stage_score.to_str()}/${target.to_str()} | Moves ${m.moves_left.to_str()}/${stage_moves(m.stage).to_str()}"
+    remaining = if target > m.stage_score { target - m.stage_score } else { 0 }
+    stats = "Score ${m.score.to_str()} | Goal ${m.stage_score.to_str()}/${target.to_str()} (${remaining.to_str()} to go) | Moves ${m.moves_left.to_str()}/${stage_moves(m.stage).to_str()}"
     combo = "Combo best x${m.best_combo.to_str()} last x${m.last_combo.to_str()} | Cleared ${m.total_cleared.to_str()} | Legal ${legal_move_count(m.board).to_str()}"
     "${banner}\n${stats}\n${combo}"
 }
@@ -1034,9 +1154,10 @@ view_main = |m| {
     header = status_header(m)
     board_lines = render_board(m)
     note = "> ${m.notice}"
-    keys1 = "Cmd: swap r1 c1 r2 c2 | w/a/s/d + pick | hint | hints | shuffle"
-    keys2 = "     undo | reset | seed <n> | checkpoint | legend | help | records"
-    Str.join_with(List.concat([header], List.concat(board_lines, [note, keys1, keys2])), "\n")
+    buttons = "[Hint] [Undo] [Next] [Reset]"
+    keys1 = "Cmd: swap r1 c1 r2 c2 | w/a/s/d/arrows + pick | hints | shuffle"
+    keys2 = "     seed <n> | checkpoint | legend | help | records"
+    Str.join_with(List.concat([header], List.concat(board_lines, [note, buttons, keys1, keys2])), "\n")
 }
 
 view_hints : Model -> Str
@@ -1122,7 +1243,9 @@ view_help = |m| {
         "  shuffle           Recover deadlock via Shuffle.recover",
         "  resolve / settle  Finish pending waves / refill empty cells",
         "  undo / u          Undo previous move (up to 32 steps)",
+        "  next / n          Harder next stage after clear; retry if out",
         "  reset | seed <n>  Restart current seed or load a new seed",
+        "  Buttons: [Hint] [Undo] [Next] [Reset] work as typed commands",
         "  checkpoint / cp   Show board Checkpoint and PM1 replay tape",
         "  load <token>      Decode & load an id-prism-match Checkpoint",
         "  legend | records  Tile legend or JSON records export",
@@ -1140,7 +1263,7 @@ view_legend = |m| {
         "  Stage 1: 150 / 12 moves    Stage 2: 260 / 11 moves",
         "  Stage 3: 400 / 10 moves    Stage 4: 560 /  9 moves",
         "  Stage 5: 750 /  8 moves    Stage 6+: +220 goal, min 6 moves",
-        "  Stage clear bonus: moves_left * 25 points.",
+        "  Stage clear bonus: moves_left * 25, then 'next' deals fresh.",
         "Type 'legend' to close.",
     ], "\n")
 }
@@ -1194,9 +1317,12 @@ records = |m| {
         "{\"app_id\":\"prism-match\"",
         "\"seed\":${m.seed.to_str()}",
         "\"score\":${m.score.to_str()}",
+        "\"live_score\":${m.score.to_str()}",
+        "\"last_points\":${m.last_points.to_str()}",
         "\"stage\":${m.stage.to_str()}",
         "\"stage_score\":${m.stage_score.to_str()}",
         "\"stage_target\":${target.to_str()}",
+        "\"stage_remaining\":${if target > m.stage_score { (target - m.stage_score).to_str() } else { "0" }}",
         "\"moves_left\":${m.moves_left.to_str()}",
         "\"best_combo\":${m.best_combo.to_str()}",
         "\"last_combo\":${m.last_combo.to_str()}",
@@ -1239,7 +1365,8 @@ restore = |raw| {
                             init(0)
                         } else {
                             replayed = List.fold(cmds, init(seed), |acc, cmd| update(acc, 1, cmd))
-                            if snapshot(replayed) == raw { replayed } else { init(0) }
+                            canonical_tape = Str.join_with(List.map(cmds, canonical_cmd), ";")
+                            if snapshot(replayed) == "PM1:${seed.to_str()}:${count.to_str()}:${canonical_tape}" { replayed } else { init(0) }
                         }
                     }
                 }
@@ -1288,7 +1415,7 @@ first_hint_cmd = |m| match Hint.first(bounds, m.board) {
 
 play_n_hints : Model, U64 -> Model
 play_n_hints = |m, n| {
-    if n == 0 or m.phase == "out_of_moves" {
+    if n == 0 or m.phase != "playing" {
         m
     } else {
         play_n_hints(update(m, 1, first_hint_cmd(m)), n - 1)
@@ -1347,7 +1474,7 @@ matched_eq = |b, tiles, expected| match Runs.matched(b, tiles) {
 }
 
 # ---------------------------------------------------------------------------
-# Unit, Property & Integration Expect Tests (36 tests)
+# Unit, Property & Integration Expect Tests (44 tests)
 # ---------------------------------------------------------------------------
 
 # 1. Init creates a full, settled, playable 6x6 board with valid checkpoint.
@@ -1573,15 +1700,24 @@ expect {
     res.shuffled and legal_move_count(res.board) >= 1 and matched_eq(bounds, res.board, [])
 }
 
-# 26. Stage advance triggers when `stage_score >= stage_target`, adding move bonus and escalating next stage.
+# 26. Reaching the target wins the stage (`stage_clear`, move bonus paid);
+# `next` then deals a fresh board for the harder stage 2, score kept.
 expect {
     s0 = { ..init(0), board: setup_h_match, stage: 1, stage_score: 140, score: 140, moves_left: 5, rng: 3 }
     s1 = update(s0, 1, "swap 0 1 1 1")
-    s1.stage == 2 and
-        s1.stage_score == 0 and
-        s1.moves_left == stage_moves(2) and
+    s2 = update(s1, 1, "next")
+    s1.phase == "stage_clear" and
+        s1.stage == 1 and
         s1.score >= 140 + 30 + (4 * move_bonus_points) and
-        Str.contains(s1.notice, "STAGE 1 CLEAR")
+        Str.contains(s1.notice, "STAGE 1 CLEAR") and
+        s2.phase == "playing" and
+        s2.stage == 2 and
+        s2.stage_score == 0 and
+        s2.moves_left == stage_moves(2) and
+        stage_target(s2.stage) > stage_target(1) and
+        s2.score == s1.score and
+        matched_eq(bounds, s2.board, []) and
+        legal_move_count(s2.board) >= 1
 }
 
 # 27. Escalating stage targets strictly increase and move budgets tighten across stages 1..6.
@@ -1706,4 +1842,113 @@ expect {
         layout(s0, 80, 24) == v_main and
         Str.contains(wants(s0), "\"v\":1") and
         Str.contains(v_main, "PRISM MATCH")
+}
+
+# 37. Win flow end-to-end: swaps blocked at `stage_clear`, live score shown in
+# view + records, button row present, `[Next]` button advances.
+expect {
+    s0 = { ..init(0), board: setup_h_match, stage: 1, stage_score: 140, score: 140, moves_left: 5, rng: 3 }
+    won = update(s0, 1, "swap 0 1 1 1")
+    blocked = update(won, 1, first_hint_cmd(won))
+    nxt = update(won, 1, "[Next]")
+    won.phase == "stage_clear" and
+        blocked.score == won.score and
+        Str.contains(blocked.notice, "next") and
+        Str.contains(view(won), "[Hint] [Undo] [Next] [Reset]") and
+        Str.contains(view(won), "Score ${won.score.to_str()}") and
+        Str.contains(records(won), "\"live_score\":${won.score.to_str()}") and
+        Str.contains(records(won), "\"stage_remaining\":0") and
+        nxt.stage == 2 and
+        view_ok(view(nxt))
+}
+
+# 38. `next` is locked mid-stage; from `out_of_moves` it retries the same
+# stage on a fresh board with the failed stage's points rolled back.
+expect {
+    locked = update(init(0), 1, "next")
+    s0 = { ..init(0), board: setup_h_match, stage: 1, stage_score: 0, score: 500, moves_left: 1, rng: 11 }
+    out = update(s0, 1, "swap 0 1 1 1")
+    retry = update(out, 1, "next")
+    locked.stage == 1 and
+        Str.contains(locked.notice, "unlocks") and
+        out.phase == "out_of_moves" and
+        retry.phase == "playing" and
+        retry.stage == 1 and
+        retry.stage_score == 0 and
+        retry.moves_left == stage_moves(1) and
+        retry.score == 500 and
+        matched_eq(bounds, retry.board, []) and
+        legal_move_count(retry.board) >= 1
+}
+
+# 39. Arrow/word/button aliases canonicalise onto one tape spelling.
+expect {
+    a = play(init(23), ["down", "right", "enter"])
+    b = play(init(23), ["s", "d", "pick"])
+    c = play(init(23), ["[Hint]", "[Undo]"])
+    d = play(init(23), ["hint", "undo"])
+    same_model(a, b) and
+        snapshot(a) == "PM1:23:3:s;d;pick" and
+        same_model(c, d) and
+        snapshot(c) == "PM1:23:2:hint;undo" and
+        canonical_cmd("  ArrowUp ") == "w" and
+        canonical_cmd("SW 0 1 1 1") == "swap 0 1 1 1"
+}
+
+# 40. Legacy snapshot tapes with raw aliases / extra spaces still restore.
+expect {
+    legacy = restore("PM1:23:3:down;right;h")
+    modern = play(init(23), ["s", "d", "hint"])
+    spaced = restore("PM1:23:2:down;  right")
+    same_model(legacy, modern) and
+        spaced.cursor_r == 1 and
+        spaced.cursor_c == 1 and
+        snapshot(spaced) == "PM1:23:2:s;d"
+}
+
+# 41. Undo after `next` returns to the `stage_clear` win state; `next` again
+# re-deals stage 2 deterministically.
+expect {
+    s0 = { ..init(0), board: setup_h_match, stage: 1, stage_score: 140, score: 140, moves_left: 5, rng: 3 }
+    won = update(s0, 1, "swap 0 1 1 1")
+    nxt = update(won, 1, "next")
+    back = update(nxt, 1, "undo")
+    again = update(back, 1, "next")
+    back.phase == "stage_clear" and
+        back.stage == 1 and
+        back.score == won.score and
+        again.stage == 2 and
+        again.board == nxt.board and
+        again.score == nxt.score
+}
+
+# 42. Playing hint swaps to completion reaches a terminal phase (win or out
+# of moves) within the stage move budget, with consistent live score.
+expect {
+    done = play_n_hints(init(0), 12)
+    (done.phase == "stage_clear" or done.phase == "out_of_moves") and
+        done.score >= done.stage_score and
+        Str.contains(records(done), "\"live_score\":${done.score.to_str()}") and
+        view_ok(view(done))
+}
+
+# 43. `hint` parks the cursor on the hinted tile so `pick` can act on it.
+expect {
+    s1 = update(init(0), 1, "hint")
+    s1.hint_active and
+        s1.cursor_r == cell_row(s1.hint_from) and
+        s1.cursor_c == cell_col(s1.hint_from) and
+        update(s1, 1, "pick").selected
+}
+
+# 44. Snapshot/restore round-trips a tape containing locked `next`, hint and
+# undo; `[Reset]` button resets like `reset` and clears the tape.
+expect {
+    s1 = play(init(9), ["next", "hint", "undo", "down"])
+    reset = update(s1, 1, "[Reset]")
+    same_model(restore(snapshot(s1)), s1) and
+        snapshot(s1) == "PM1:9:4:next;hint;undo;s" and
+        reset.score == 0 and
+        reset.stage == 1 and
+        snapshot(reset) == "PM1:9:0:"
 }

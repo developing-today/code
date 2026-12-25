@@ -186,13 +186,27 @@ undo = |m| {
     }
 }
 
+## Best legal code for the side to move (same swing the CPU uses);
+## the hint key parks the cursor there.
+best_code : Model -> U64
+best_code = |m| {
+    sign = if turn(m) == "X" { 1 } else { 0 - 1 }
+    best = List.fold([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31], { code: 32, swing: 0 - 999 }, |acc, code|
+        if legal(m, code % 16, code >= 16) {
+            after = raw_build(m, code)
+            swing = sign * ((after.score.x.to_i64_wrap() - after.score.o.to_i64_wrap()) - (m.score.x.to_i64_wrap() - m.score.o.to_i64_wrap()))
+            if swing > acc.swing { { code: code, swing: swing } } else { acc }
+        } else { acc })
+    best.code
+}
+
 canon : Str -> Str
 canon = |ev|
     if ev == "W" or ev == "up" { "w" }
     else if ev == "S" or ev == "down" { "s" }
     else if ev == "A" or ev == "left" { "a" }
     else if ev == "D" or ev == "right" { "d" }
-    else if ev == "X" or ev == "build" or ev == "place" { "x" }
+    else if ev == "X" or ev == "build" or ev == "place" or ev == "enter" or ev == "space" { "x" }
     else if ev == "Z" or ev == "double" { "z" }
     else if ev == "C" or ev == "cpu" or ev == "solo" or ev == "2p" { "c" }
     else { ev }
@@ -207,6 +221,9 @@ update = |m, pid, raw|
             { ..init(0), cpu: m.cpu }
         } else if ev == "next" and List.len(m.moves) >= 12 {
             { ..init(0), cpu: m.cpu }
+        } else if ev == "h" or ev == "hint" {
+            code = best_code(m)
+            if code < 32 { { ..m, cursor: code % 16 } } else { m }
         } else if ev == "undo" {
             undo(m)
         } else if ev == "c" {
@@ -274,7 +291,7 @@ view = |m| {
     dx = if m.double_x { "1" } else { "0" }
     do_left = if m.double_o { "1" } else { "0" }
     mode = if m.cpu { "CPU plays O" } else { "2P hotseat" }
-    "CAIRN  ${List.len(m.moves).to_str()}/12  ${status(m)}  ${mode}\nX ${m.score.x.to_str()}   O ${m.score.o.to_str()}   +2 per line${rows}\n  ${columns}\nDoubles  X:${dx}  O:${do_left}\n[<][^][v][>] move  [build] x  [double] z  [undo]  [cpu] c toggles CPU\n${hint(m)}"
+    "CAIRN  ${List.len(m.moves).to_str()}/12  ${status(m)}  ${mode}\nX ${m.score.x.to_str()}   O ${m.score.o.to_str()}   +2 per line${rows}\n  ${columns}\nDoubles  X:${dx}  O:${do_left}\n[<][^][v][>] move  [build] x  [double] z  [hint] h  [undo]  [cpu] c toggles CPU  [next]\n${hint(m)}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -408,3 +425,10 @@ expect {
 }
 expect play(["build"]) == play(["x"]) and Str.contains(view(init(0)), "[build]")
 expect update(finish, 1, "next").moves == [] and update(init(0), 1, "next") == init(0)
+
+expect update(init(0), 1, "enter") == update(init(0), 1, "x")
+expect {
+    hinted = update(init(0), 1, "hint")
+    legal(hinted, hinted.cursor, Bool.False) or legal(hinted, hinted.cursor, Bool.True)
+}
+expect Str.contains(view(init(0)), "[next]") and Str.contains(view(init(0)), "[hint]")

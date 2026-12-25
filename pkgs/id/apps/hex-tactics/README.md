@@ -15,8 +15,13 @@ A deterministic, pure integer radius-3 axial hex skirmish built on `HexRules.roc
 - `move q1,r1 q2,r2` — move one of your units to a legal empty hex.
 - `attack q1,r1 q2,r2` — attack an enemy unit in range.
 - `end` (or `pass`) — end the current side's turn.
-- `bot` — toggle the deterministic tactical AI bot for Side B (evaluates lethal attacks, shrine capture, hill/forest positioning, and threat avoidance).
+- `bot` (or `solo`) — toggle the deterministic tactical AI bot for Side B (evaluates lethal attacks, shrine capture, hill/forest positioning, and threat avoidance).
+- `hint` — name the bot's best action for the side to act, without playing it.
+- `auto` — let the bot play the current side's whole turn.
+- `next` — after the match, start the next seed (bot setting kept).
 - `reset` — start a fresh match with the current seed.
+
+The view shows the goal, live score (10 per HP, 25 per living unit, 15 per shrine round), danger warnings (shrine about to fall, round cap near, a unit at 1 HP), and declared buttons `[End] [Hint] [Auto] [Bot] [Next] [Reset]` for the default-controls deck, text box and Quake terminal; the text commands above remain the way to move and attack specific units.
 
 Saves use `HistorySave` (`id-midway-kit`) and `records` emits `match` `app_result`, `RunGraph` proposals, and `id.backup/v2` manifests (`id-graph`).
 

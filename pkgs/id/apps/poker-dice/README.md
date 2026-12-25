@@ -29,7 +29,7 @@ The same lowercase keys work across all 8 platforms declared in `app.toml`
 `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`;
 `default_surface = "text"`, `line_mode = true`,
 `wasm_bundle = "web/poker-dice-web.wasm"`). In `game/Game.roc`, `wants`
-returns `{"v":1,"subscribe":[],"requests":[]}` and 24 inline `expect`
+returns `{"v":1,"subscribe":[],"requests":[]}` and 29 inline `expect`
 checks verify the rules and snapshot replay. Stdio takes
 one command per line and also accepts `records` to print the JSON records
 projection.
@@ -46,6 +46,15 @@ projection.
 | `u`     | Before the first roll, cycle 1 -> 2 -> 3 -> 4 -> 1 human seats (default 1)     |
 | `v`     | Before the first roll, cycle Normal -> Hard -> Easy -> Normal (default Normal) |
 | `reset` | Restart with the same seed (1 human, Normal)                                   |
+| words   | `roll`, `stand`, `hold`, `left`, `right`, `auto`, `humans`, `level` and `difficulty` are word forms of `x`, `f`, `z`, `a`, `d`, `b`, `u`, `v` and `v` |
+| `hint`  | Hold the dice the computer plan would hold; the notice names them by position (human seats, before the third roll) |
+| `advance` / `cpu` | Play a whole computer turn at once, until the seat changes or the match ends (`c` still steps one decision) |
+| `next`  | After the match ends, start the next match at seed + 1, keeping the human seats and difficulty |
+
+The view also shows a leader line (the leading seat or seats, and how
+far behind the current seat is) and a button row — `[Roll] [Hold]
+[Stand] [Hint] [Auto] [Advance CPU]`, plus `[Next match]` once the
+match is done — for hosts that render declared actions as buttons.
 
 Seats after the humans are the computer table. Easy computers stand on
 their first roll. Normal computers keep every repeated face, or the

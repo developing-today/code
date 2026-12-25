@@ -41,3 +41,7 @@ bash web/build.sh
 bash stdio/build.sh
 node test-web.mjs
 ```
+
+## Challenge campaign
+
+Type `play` for an 8-pour arcade campaign: order the exact bag count for each slab, footing and post-hole job. Three tries per job, three lives, staged `hint`s that shave the award, `undo` for one move, `next` after a win or loss, `quit` to leave. `+`/`-` sets your pick and `answer` commits it (or `answer <n>`, or a bare number); the button row and Panel actions drive the same commands as the text box. The calculator is paused mid-job so a stale result cannot answer it, and using the calculator after a campaign clears it. Campaign state rides in the snapshot after the calculator command; legacy snapshots restore unchanged.

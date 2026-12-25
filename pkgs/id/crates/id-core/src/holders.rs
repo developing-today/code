@@ -217,7 +217,7 @@ impl ProviderTable {
                 endpoint,
                 ranges,
                 last_seen: now,
-                world: world.clone(),
+                world: world,
             },
         );
     }

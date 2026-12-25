@@ -239,6 +239,10 @@ parse_step_n = |s| match U64.from_str(s) {
     _ => 0
 }
 
+## One button press / host tick (100 ms) flies six 60 Hz physics ticks.
+advance_n : Model, U64 -> Model
+advance_n = |model, n| List.fold(indices(n), model, |m, _| advance(m))
+
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
     event = Str.trim(raw)
@@ -248,22 +252,22 @@ update = |model, _pid, raw| {
         init_stage(model.seed, model.stage + 1, model.score)
     } else if model.outcome != "flying" {
         model
-    } else if event == "thrust" or event == "w" {
-        { ..model, thrusting: Bool.True }
-    } else if event == "coast" or event == "o" {
-        { ..model, thrusting: Bool.False }
-    } else if event == "left" or event == "a" {
+    } else if event == "thrust" or event == "w" or event == "\u(1b)[A" {
+        advance_n({ ..model, thrusting: Bool.True }, 6)
+    } else if event == "coast" or event == "o" or event == "\u(1b)[B" {
+        advance_n({ ..model, thrusting: Bool.False }, 6)
+    } else if event == "left" or event == "a" or event == "\u(1b)[D" {
         na = if model.angle > -2 { model.angle - 1 } else { -2 }
-        { ..model, angle: na }
-    } else if event == "right" or event == "d" {
+        advance_n({ ..model, angle: na }, 6)
+    } else if event == "right" or event == "d" or event == "\u(1b)[C" {
         na = if model.angle < 2 { model.angle + 1 } else { 2 }
-        { ..model, angle: na }
+        advance_n({ ..model, angle: na }, 6)
     } else if event == "level" or event == "s" {
-        { ..model, angle: 0 }
+        advance_n({ ..model, angle: 0 }, 6)
     } else if event == "tick" or event == "." {
         advance(model)
     } else if is_tick_event(event) {
-        advance(model)
+        advance_n(model, 6)
     } else if Str.starts_with(event, "step ") {
         arg = bytes_to_str(List.drop_first(Str.to_utf8(event), 5))
         n = parse_step_n(Str.trim(arg))
@@ -291,7 +295,7 @@ outcome_text : Model -> Str
 outcome_text = |model|
     if model.outcome == "won" { "Mission complete! All 3 stages landed." }
     else if model.outcome == "landed" { "Soft landing (${model.pad_mult.to_str()}x pad)! Send 'next' for Stage ${(model.stage + 1).to_str()}." }
-    else if model.outcome == "crashed" { "Hard landing — send 'reset' to retry." }
+    else if model.outcome == "crashed" { "Crashed! Land upright (tilt 0) on a pad (_) at <=2 m/s. [Reset] to retry." }
     else { "Flying" }
 
 pad_strip : U64, I64 -> Str
@@ -323,7 +327,7 @@ view = |model| {
         else if agl <= 15 and model.angle != 0 { "  LEVEL OUT!" }
         else if Fixed.to_int(model.fuel) <= 15 { "  LOW FUEL" }
         else { "" }
-    "LUNAR LANDER  Stage ${model.stage.to_str()}/${max_stages.to_str()}  SCORE ${model.score.to_str()}\nAltitude ${agl.to_str()} m above ground   Vertical speed ${vy.to_str()} m/s${alarm}\nDrift ${x.to_str()} m   Lateral speed ${vx.to_str()} m/s   Tilt ${model.angle.to_str()}\nFuel ${Fixed.to_int(model.fuel).to_str()}   Main engine ${thrust}\n[${strip}]\n${outcome_text(model)}\nControls: w thrust on, o coast, a/d tilt, s level, next, reset."
+    "LUNAR LANDER  Stage ${model.stage.to_str()}/${max_stages.to_str()}  SCORE ${model.score.to_str()}\nAltitude ${agl.to_str()} m above ground   Vertical speed ${vy.to_str()} m/s${alarm}\nDrift ${x.to_str()} m   Lateral speed ${vx.to_str()} m/s   Tilt ${model.angle.to_str()}\nFuel ${Fixed.to_int(model.fuel).to_str()}   Main engine ${thrust}\n[${strip}]\n${outcome_text(model)}\nButtons: [< Tilt] [^ Thrust] [v Coast] [> Tilt] [Level] [Next] [Reset] — each press flies. Keys w/a/s/d/o + arrows; text: tick, step N. (~ opens terminal)"
 }
 
 layout : Model, U64, U64 -> Str
@@ -612,7 +616,7 @@ expect Fixed.to_raw(advance(init(1)).body.velocity.x) != Fixed.to_raw(advance(in
 ## The host clock drives flight and stops at the end of the run; a
 ## time.tick event advances exactly like a manual tick.
 expect Str.contains(wants(init(0)), "time.tick:100")
-expect update(init(0), 1, "{\"cap\":\"time.tick\"}").tick == 1
+expect update(init(0), 1, "{\"cap\":\"time.tick\"}").tick == 6
 expect {
     crashed = play(1, ["step 500"])
     crashed.outcome == "crashed" and wants(crashed) == "{}"
@@ -747,4 +751,13 @@ expect {
     models_eq(restore(stage_2e18), init(0))
     and models_eq(restore(stage_2pow63), init(0))
     and models_eq(restore(stage_add_ovf), init(0))
+}
+
+## A thrust press flies immediately; holding coast crashes (endgame).
+expect {
+    burned = update(init(1), 1, "thrust")
+    coasted = update(init(1), 1, "coast")
+    fallen = List.fold(List.repeat("coast", 60), init(1), |m, c| update(m, 1, c))
+    burned.tick == 6 and Fixed.to_raw(burned.body.velocity.y) > Fixed.to_raw(coasted.body.velocity.y)
+    and fallen.outcome == "crashed"
 }

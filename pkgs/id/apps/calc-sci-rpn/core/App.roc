@@ -123,6 +123,9 @@ current = |model| match List.last(model.journal) {
     Err(_) => model.base
 }
 
+help_text : Str
+help_text = "Commands: RPN (<nums> + - * / ^ hypot swap neg inv sqrt sq abs sin cos tan asin acos atan ln log exp dup drop sum mean sd pi e sto <n> rcl <n>) | rpn | alg | deg | rad | eval <expr> | undo | redo | journal | clear | reset | help"
+
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     line = Str.trim(Line.format_line(raw_ev))
@@ -133,6 +136,7 @@ update = |model, _pid, raw_ev| {
     } else {
         match cmd.command {
             "" => model
+            "help" | "usage" => fail(model, help_text)
             "undo" => undo(model)
             "redo" => redo(model)
             "journal" => fail(model, "JOURNAL ${U64.to_str(List.len(model.journal))} entries, ${U64.to_str(List.len(model.undone))} to redo")
@@ -1013,6 +1017,7 @@ layout = |model, _w, _h| {
             Ui.card("Variables", if List.is_empty(var_items) { [Ui.text("(none)")] } else { [Ui.list("unordered", var_items)] }),
             Ui.card("Journal", if List.is_empty(journal_items) { [Ui.text("(empty)")] } else { [Ui.list("unordered", journal_items)] }),
             Ui.text("Status: ${model.last_msg}"),
+            Ui.text(help_text),
         ]),
     ])
     Ui.render_json(
@@ -1024,6 +1029,8 @@ layout = |model, _w, _h| {
             Ui.action("rad", "rad", "Angles in radians"),
             Ui.action("alg", "alg", "Algebraic mode"),
             Ui.action("rpn", "rpn", "RPN mode"),
+            Ui.action("reset", "reset", "Reset calculator"),
+            Ui.action("help", "help", "Show help"),
         ]),
     )
 }
@@ -1234,3 +1241,21 @@ expect Str.contains(view(init(0)), "\"kind\":\"semantic\"")
 expect reverse_dec([1.0, 2.0, 3.0], []) == [3.0, 2.0, 1.0]
 expect !Line.has_escape(stdio_view(run(["3\u(001b)[31m"])))
 expect Str.contains(records(run(["3 4 hypot"])), "\"stack\":[\"5\"]")
+
+## UX conformance oracle: help/usage preserve state & journal without leaking across mutations; reset clears stack & vars; semantic view exposes help and reset.
+expect {
+    m_calc = run(["deg", "5 sto r", "3 4 hypot"])
+    m_help = update(m_calc, 1, "help")
+    m_usage = update(m_calc, 1, "usage")
+    m_after = update(m_help, 1, "1 2 +")
+    m_reset = update(m_calc, 1, "reset")
+    m_help.last_msg == help_text
+    and m_usage.last_msg == help_text
+    and current(m_help) == current(m_calc)
+    and List.len(m_help.journal) == List.len(m_calc.journal)
+    and !Str.contains(m_after.last_msg, "Commands:")
+    and current(m_reset).stack == []
+    and current(m_reset).vars == []
+    and Str.contains(view(init(0)), "\"id\":\"reset\"")
+    and Str.contains(view(init(0)), "\"id\":\"help\"")
+}

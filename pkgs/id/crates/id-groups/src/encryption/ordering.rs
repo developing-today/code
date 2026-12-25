@@ -40,6 +40,7 @@ pub const MAX_PARENTS: usize = 32;
 /// One published group message: a control message with its direct messages, or an application
 /// message.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Envelope {
     /// Hash of the sequence number, the sender, the scheme, the names and the content.
     id: Hash,
@@ -53,6 +54,7 @@ pub struct Envelope {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 enum Content {
     Control {
         control: ControlMessage<VerifyingKey>,
@@ -199,6 +201,7 @@ impl Orderer {
 /// The orderer's state: our sequence, the last control message from each author, and the messages
 /// that are not delivered yet.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OrdererState {
     my_id: VerifyingKey,
     /// The scheme version of every message this device publishes.
@@ -528,5 +531,37 @@ mod tests {
         state.waiting.insert(resolved, vec![h1]);
         assert_eq!(state.waiting_count(), 1);
         assert_eq!(state.waiting().len(), 1);
+    }
+
+    #[test]
+    fn serde_rejects_unknown_fields_on_orderer_state_and_envelope() {
+        let key = SigningKey::from_bytes(&[9_u8; 32]).verifying_key();
+        let state = Orderer::init(key, 1);
+
+        let mut value = serde_json::to_value(&state).unwrap();
+        let round_trip: OrdererState = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(round_trip.is_welcomed(), state.is_welcomed());
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("injected_policy_override".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<OrdererState>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"), "{err}");
+
+        let envelope_err =
+            serde_json::from_str::<Envelope>(r#"{"unknown_envelope_field":1}"#).unwrap_err();
+        assert!(
+            envelope_err.to_string().contains("unknown field"),
+            "{envelope_err}"
+        );
+
+        let content_err =
+            serde_json::from_str::<Content>(r#"{"Application":{"unknown_content_field":1}}"#)
+                .unwrap_err();
+        assert!(
+            content_err.to_string().contains("unknown field"),
+            "{content_err}"
+        );
     }
 }

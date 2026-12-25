@@ -39,19 +39,26 @@ Every roll shows your exact hazard percentage (`16%`, `33%`, or `50%`):
 
 ## Commands
 
-Case-insensitive; invalid commands are ignored without changing state.
+The view shows the goal, live `SCORE`, round/match banners, a `Next:` hint (with a hazard `WARNING` when odds reach 33%+), and an on-screen button row:
 
-- `x` — Roll the picnic die (also starts the next round when between rounds)
-- `z` — Pack a nonempty basket, claim bonuses/milestones, and pass the turn
-- `a` — Spend `1` Golden Acorn to arm **Acorn Shield** for the current turn
-- `n` — Start the next round when `round_over`
-- `h` — Set rival mode to **Hotseat 2P** (default)
-- `c` — Set rival mode to **Cautious AI** (banks early at 10+, respects milestones, shields high hazards)
-- `g` — Set rival mode to **Greedy AI** (chases hot streaks to 20+, shields monster baskets)
-- `d` — Set rival mode to **Adaptive AI** (reads score deficit, round pressure, milestones, and hazard odds)
-- `reset` — Restart the match with the same seed and selected rival mode
+```text
+[Roll X] [Pack Z] [Shield A] [Next N] [Reset]
+[Hotseat H] [Cautious C] [Greedy G] [Adaptive D]
+```
 
-Switching to an AI rival while it is P2's turn immediately executes the AI's turn deterministically.
+Case-insensitive; invalid commands are ignored without changing state. Word and arrow aliases normalize to the canonical tape letters before recording, so text-box, terminal, and button input all produce identical `P2` saves:
+
+- `x` / `roll` / `right` / `ArrowRight` / `>` / space — Roll the picnic die (also starts the next round between rounds, or a rematch after the match)
+- `z` / `pack` / `bank` / `up` / `ArrowUp` / `^` — Pack a nonempty basket, claim bonuses/milestones, and pass the turn
+- `a` / `shield` / `acorn` / `left` / `ArrowLeft` / `<` — Spend `1` Golden Acorn to arm **Acorn Shield** for the current turn
+- `n` / `next` / `continue` / `down` / `ArrowDown` / `v` — Start the next round when `round_over`; after the match, start a rematch with the same seed/rival
+- `h` / `hotseat` / `2p` — Set rival mode to **Hotseat 2P** (default)
+- `c` / `cautious` — Set rival mode to **Cautious AI** (banks early at 10+, respects milestones, shields high hazards)
+- `g` / `greedy` — Set rival mode to **Greedy AI** (chases hot streaks to 20+, shields monster baskets)
+- `d` / `adaptive` — Set rival mode to **Adaptive AI** (reads score deficit, round pressure, milestones, and hazard odds)
+- `reset` / `restart` / `again` / `rematch` / `new` — Restart the match with the same seed and selected rival mode
+
+Solo play: pick `Cautious`, `Greedy`, or `Adaptive` at the start (the opening hint reminds you) and P2 plays itself. Rival mode can also be switched between rounds or after the match, before pressing `Next`. Switching to an AI rival while it is P2's turn immediately executes the AI's turn deterministically.
 
 ## Seed-Zero 2-Round Route
 
@@ -87,7 +94,7 @@ For a quick Hungry Pig bust, start at seed `2453` and press `x` twice. To see **
 
 Seed values repeat every `6,000` starting states using a deterministic full-period LCG (`(61 * rng + 1723) % 6000`). `layout` adapts the ledger height automatically (`4` lines compact, `8` lines when terminal height >= `22`).
 
-Saves use the strict versioned `P2` format: `P2<seed+1000: 4 digits><canonical path>` (up to `246` bytes). `restore` validates the `P2` header, strict 4-digit seed range, and exact replay match against the saved text, falling back to `init(0)` on any legacy, malformed, or tampered save.
+Saves use the strict versioned `P2` format: `P2<seed+1000: 4 digits><canonical path>` (up to `246` bytes). Word/arrow aliases are normalized to canonical letters before recording, so existing `P2` saves restore unchanged. `restore` validates the `P2` header, strict 4-digit seed range, and exact replay match against the saved text, falling back to `init(0)` on any legacy, malformed, or tampered save.
 
 ## Platforms, Manifest, and Build
 

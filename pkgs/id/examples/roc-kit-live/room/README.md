@@ -39,3 +39,7 @@ against the [`roc-web-wasm` ABI v1](../../roc-web-wasm/ABI.md)) into
 `serveLive(this, request, game)` so both browser clients and the Durable
 Object execute the same deterministic `web_*` guest boundary (14 `web_*`
 exports plus linear `memory`, with `web_abi_version() -> u32` returning `1`).
+
+## Schedule & CI registry alignment
+
+- **Worker cron triggers:** none (`wrangler.jsonc` for `id-live-__KIT_APP_ID__` declares no `triggers.crons`, serving static `ASSETS` and ephemeral `GameRoom` Durable Object sessions that close when empty or after 30 minutes). Because this template is not a scheduled fleet Worker, it has no Surface 7 row in [`doc/fleet-schedule-registry.md`](../../../../../doc/fleet-schedule-registry.md).

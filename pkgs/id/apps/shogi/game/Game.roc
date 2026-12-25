@@ -50,6 +50,7 @@ Model : {
     status : Str,
     winner : U64,
     selected : U64,
+    cpu : Bool,
 }
 
 Game := {}.{
@@ -442,6 +443,60 @@ init = |seed| {
     status: "play",
     winner: 0,
     selected: no_selection,
+    cpu: Bool.False,
+}
+
+## ---- solo CPU opponent -----------------------------------------------------
+## Greedy one-ply material play for gote: captures, promotion and
+## check/mate bonuses fall out of evaluating every legal reply
+## position. Deterministic: ties keep the first move in legal order.
+
+piece_value : U64 -> U64
+piece_value = |k| List.get([0, 100, 300, 320, 450, 550, 800, 1000, 0, 500, 500, 500, 550, 1100, 1200], k) ?? 0
+
+material : Pos, U64 -> U64
+material = |pos, side| {
+    board = List.fold(pos.board, 0, |acc, p| if side_of(p) == side { acc + piece_value(kind_of(p)) } else { acc })
+    hand = List.fold([pawn, lance, knight, silver, gold, bishop, rook], 0, |acc, k| acc + hand_count(pos, side, k) * (piece_value(k) + piece_value(k) / 10))
+    board + hand
+}
+
+evaluate : Pos, U64 -> U64
+evaluate = |pos, side| {
+    own = material(pos, side)
+    opp = material(pos, other(side))
+    base = if own >= opp { 100000 + own - opp } else { 100000 - (opp - own) }
+    if List.is_empty(legal_moves(pos)) { if pos.turn == side { 0 } else { base + 100000 } }
+    else if in_check(pos, pos.turn) and pos.turn != side { base + 50 }
+    else { base }
+}
+
+cpu_reply : Model -> Model
+cpu_reply = |model| {
+    if !model.cpu or model.status != "play" or model.pos.turn != 2 {
+        model
+    } else {
+        best = List.fold(legal_moves(model.pos), { move: { from: 81, to: 0, drop: 0, promote: Bool.False }, score: 0, found: Bool.False }, |acc, m| {
+            score = evaluate(apply_move(model.pos, m), 2)
+            if !acc.found or score > acc.score { { move: m, score: score, found: Bool.True } } else { acc }
+        })
+        if best.found { commit(model, best.move) } else { model }
+    }
+}
+
+## Take back the last move (a full round against the CPU) by
+## replaying the shortened history from the standard setup.
+undo : Model -> Model
+undo = |model| {
+    n = List.len(model.history)
+    if n == 0 {
+        model
+    } else {
+        keep = if model.cpu and n >= 2 { n - 2 } else { n - 1 }
+        moves = List.sublist(model.history, { start: 0, len: keep })
+        replayed = List.fold(moves, init(model.seed), |m, move| update(m, 0, move))
+        { ..replayed, cpu: model.cpu }
+    }
 }
 
 update : Model, U64, Str -> Model
@@ -450,21 +505,27 @@ update = |model, _player, raw| {
     command = RocText.lowercase(List.get(args, 0) ?? "")
     if command == "new" and List.len(args) == 2 {
         match U64.from_str(List.get(args, 1) ?? "") {
-            Ok(seed) => init(seed)
+            Ok(seed) => { ..init(seed), cpu: model.cpu }
             Err(_) => model
         }
-    } else if command == "restart" and List.len(args) == 1 {
-        if List.is_empty(model.history) and model.selected == no_selection { model } else { init(model.seed) }
+    } else if (command == "restart" or command == "reset") and List.len(args) == 1 {
+        if List.is_empty(model.history) and model.selected == no_selection { model } else { { ..init(model.seed), cpu: model.cpu } }
+    } else if command == "next" and List.len(args) == 1 and model.status != "play" {
+        { ..init(model.seed + 1), cpu: model.cpu }
+    } else if command == "undo" and List.len(args) == 1 {
+        undo(model)
+    } else if (command == "cpu" or command == "solo") and List.len(args) == 1 {
+        cpu_reply({ ..model, cpu: !model.cpu, selected: no_selection })
     } else if model.status != "play" {
         model
     } else if Str.contains(raw, "{") {
-        update_pointer(model, raw)
+        cpu_reply(update_pointer(model, raw))
     } else if List.len(args) != 1 {
         model
     } else if command == "resign" {
         { ..model, history: List.append(model.history, "resign"), status: "resigned", winner: other(model.pos.turn), selected: no_selection }
     } else {
-        play_text(model, command)
+        cpu_reply(play_text(model, command))
     }
 }
 
@@ -498,6 +559,7 @@ commit = |model, m| {
         status: if stuck { "checkmate" } else if seen >= 4 { "repetition" } else { "play" },
         winner: if stuck { model.pos.turn } else { 0 },
         selected: no_selection,
+        cpu: model.cpu,
     }
 }
 
@@ -624,7 +686,9 @@ view = |model| {
         " +${Str.join_with(List.repeat("---", 9), "")}+",
         "Sente hand: ${hand_text(pos, 1)}",
         "${status_line(model)} - last move ${last}",
+        "material sente ${material(pos, 1).to_str()} gote ${material(pos, 2).to_str()} - cpu ${if model.cpu { "on (you are sente)" } else { "off (two players)" }}",
         "moves: 7g7f, 8h2b+ (promote), P*5e (drop), resign, restart, new <seed>",
+        "[Cpu cpu] [Undo undo] [Resign resign] [Next next] [Reset restart]",
     ]
     Str.join_with(List.concat(lines, footer), "\n")
 }
@@ -694,6 +758,7 @@ snapshot = |model| RocJson.encode_or(
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "moves", value: RocJson.from_strings(model.history) },
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
+        { key: "cpu", value: RocJson.Number(if model.cpu { "1" } else { "0" }) },
         { key: "sfen", value: RocJson.String(sfen(model.pos, List.len(model.history))) },
     ]),
     "{}",
@@ -715,7 +780,7 @@ restore = |text| match RocJson.decode(text) {
             sel = RocJson.get_number_u64_or(doc, "selected", 0)
             sel_ok = sel == no_selection or (m.status == "play" and ((sel < 81 and side_of(cell(m.pos.board, sel)) == m.pos.turn) or (sel >= 101 and sel <= 107 and hand_count(m.pos, m.pos.turn, sel - 100) > 0)))
             consistent = replayed.ok and sel_ok and RocJson.get_string_or(doc, "sfen", "") == sfen(m.pos, List.len(m.history))
-            if consistent { { ..m, selected: sel } } else { init(0) }
+            if consistent { { ..m, selected: sel, cpu: RocJson.get_number_u64_or(doc, "cpu", 0) == 1 } } else { init(0) }
         }
     }
     Err(_) => init(0)
@@ -841,4 +906,19 @@ expect restore("{\"version\":1,\"seed\":2,\"moves\":[\"7g7f\"],\"selected\":999,
 expect {
     v = view(play(init(0), ["7g7f", "3c3d", "8h2b+", "3a2b"]))
     Str.contains(v, "Sente hand: B1") and Str.contains(v, "Gote hand:  B1") and Str.contains(v, "Sente to move") and Str.contains(v, "| l  n  s  g  k  g  .  n  l | a")
+}
+
+
+## Lane SL: solo CPU replies, undo, next, buttons; snapshot keeps cpu.
+expect {
+    solo = play(init(0), ["cpu", "7g7f"])
+    List.len(solo.history) == 2 and solo.pos.turn == 1 and solo.status == "play"
+    and restore(snapshot(solo)) == solo
+    and List.is_empty(update(solo, 0, "undo").history)
+    and update(solo, 0, "undo").cpu
+    and play(solo, ["resign"]).status == "resigned"
+    and Str.contains(view(solo), "[Cpu cpu]")
+    and Str.contains(view(solo), "cpu on")
+    and update(play(solo, ["resign"]), 0, "next").seed == 1
+    and List.is_empty(update(play(solo, ["resign"]), 0, "next").history)
 }

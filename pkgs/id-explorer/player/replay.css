@@ -254,9 +254,13 @@ main[data-run-viewer] {
   font-size: 0.82rem;
 }
 
-.overlay-controls :is(button, select):hover,
 .overlay-controls :is(button, select):focus-visible {
   border-color: var(--accent, #80f1c6);
+}
+@media (hover: hover) {
+  .overlay-controls :is(button, select):hover {
+    border-color: var(--accent, #80f1c6);
+  }
 }
 
 .overlay-status {

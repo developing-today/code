@@ -31,3 +31,5 @@ bash stdio/build.sh
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/snake-arena-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_model| "{}"`; 18 `expect` tests in `game/Game.roc`)
+
+Host tick `time.tick:400` advances both snakes; buttons [^][<][v][>] / WASD / arrows steer+step. Text input stays; ~ pops out the terminal.

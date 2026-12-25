@@ -148,9 +148,24 @@ update = |model, _pid, ev|
         Err(_) => input(model, ev)
     }
 
-## Participant input: raw terminal bytes, decoded into keys.
+## Participant input: button/text commands, or raw terminal bytes.
 input : Model, Str -> Model
-input = |model, ev| List.fold(Key.parse(ev), model, apply_key)
+input = |model, ev|
+    if ev == "left" {
+        apply_key(model, Left)
+    } else if ev == "right" {
+        apply_key(model, Right)
+    } else if ev == "fire" or ev == "space" {
+        apply_key(model, Up)
+    } else if ev == "pause" or ev == "p" {
+        if model.phase == "playing" { { ..model, phase: "paused" } }
+        else if model.phase == "paused" { { ..model, phase: "playing" } }
+        else { model }
+    } else if ev == "next" or ev == "restart" or ev == "enter" {
+        advance_after_end(model)
+    } else {
+        List.fold(Key.parse(ev), model, apply_key)
+    }
 
 apply_key : Model, Key -> Model
 apply_key = |model, key|
@@ -285,7 +300,7 @@ march = |model| {
 
 descend : Model, { count : U64, min_col : U64, max_col : U64, max_row : U64 } -> Model
 descend = |model, extent| {
-    drop_rows = if model.oy <= 1 { 1 } else { 4 }
+    drop_rows = 1
     dropped = { ..model, oy: model.oy + drop_rows, dir: if model.dir == 1 { 0 } else { 1 } }
     if dropped.oy + extent.max_row >= player_row {
         { ..dropped, lives: 0, phase: "lost" }
@@ -475,7 +490,9 @@ frame = |model| {
     }
     with_player = Screen.put_text(with_bullet, model.player_x - 1, 1 + player_row, "/A\\", { fg: 51, bg: 0, bold: Bool.True })
     grounded = Screen.rule(with_player, 0, frame_height - 1, field_width, "=", { fg: 240, bg: 0, bold: Bool.False })
-    if model.phase == "won" {
+    if model.phase == "paused" {
+        Screen.put_text(grounded, 12, 10, "PAUSED - P TO RESUME", { fg: 226, bg: 0, bold: Bool.True })
+    } else if model.phase == "won" {
         Screen.put_text(grounded, 5, 10, "WAVE CLEAR! ENTER = NEXT WAVE", { fg: 46, bg: 0, bold: Bool.True })
     } else if model.phase == "lost" {
         Screen.put_text(grounded, 7, 10, "GAME OVER - ENTER TO RETRY", { fg: 196, bg: 0, bold: Bool.True })
@@ -553,7 +570,7 @@ wants : Model -> Str
 wants = |_model| encode_or_crash(
     RocJson.Object([
         { key: "v", value: RocJson.Number("1") },
-        { key: "subscribe", value: RocJson.Array([RocJson.String("time.tick:1000")]) },
+        { key: "subscribe", value: RocJson.Array([RocJson.String("time.tick:500")]) },
         { key: "requests", value: RocJson.Array([]) },
     ]),
 )
@@ -788,7 +805,7 @@ expect Str.contains(records(playthrough), "\"app_id\":\"space-invaders\"")
 expect Str.contains(records(playthrough), "\"result_kind\":\"score\"")
 
 invaded : Model
-invaded = List.fold(List.repeat(0, 65), init(1), |model, _| tick(model))
+invaded = List.fold(List.repeat(0, 400), init(1), |model, _| tick(model))
 
 expect invaded.phase == "lost" and invaded.lives == 0
 
@@ -822,4 +839,15 @@ expect update(init(0), 0, "f").bullet_on == 1
 expect {
     thin = { ..init(0), aliens: "10000000000000000000000000000000", ox: 10, oy: 1 }
     tick(thin).ox == 12
+}
+
+# Button/text commands drive the same ship as raw keys; pause freezes.
+expect update(init(0), 0, "left").player_x == 18
+expect update(init(0), 0, "right").player_x == 22
+expect update(init(0), 0, "fire").bullet_on == 1
+expect {
+    paused = update(init(0), 0, "pause")
+    paused.phase == "paused" and tick(paused).ticks == paused.ticks
+    and update(paused, 0, "pause").phase == "playing"
+    and Str.contains(wants(init(0)), "time.tick:500")
 }

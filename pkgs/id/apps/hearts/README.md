@@ -11,7 +11,11 @@ The app is pure: it reads no clock and no random source. Each hand's deck is shu
 3. The holder of the two of clubs leads it. Players follow suit when they can, and the highest card of the suit led takes the trick and leads the next.
 4. Each heart taken is a point and the queen of spades is 13. A seat that takes all 26 shoots the moon, and every other seat takes 26 instead.
 5. When the hand ends, the journal reveals the deck, every original hand and every pass, and checks the deck against its commitment.
-6. The match ends when a seat reaches the target, 100 by default. The lowest score wins, and a tie shares the win.
+6. The match ends when a seat reaches the target, 100 by default. The lowest score wins, and a tie shares the win. `next` then rematches at seed + 1 with the same target and CPU setting; `reset` replays the same deal.
+
+## Solo play (CPU opponents)
+
+`solo` (or `cpu on`) makes e, s and w CPU opponents and you seat n; `cpu off` returns to hotseat. The CPU seats pass and play inside the same update until your pass or your play, deciding from their own hand and the public trick only: they shed the queen/ace/king of spades and high hearts in the pass, lead low, duck under the current winner when following, and dump the queen, then high hearts, when void. `hint` suggests your pass or play using the same judgement, `auto` makes that move for you, and a bare card (`QS`) plays it — the view's legal cards are bracketed buttons, alongside `[Solo] [Hint] [Auto] [Next] [Reset] [Help]`. The view also states the goal, live scores, whether hearts are broken, whether the queen of spades is still out, the trick's points and the current leader.
 
 ## Rules enforced
 
@@ -33,9 +37,12 @@ Every view is a projection for one viewer, picked with `as n`, `as e`, `as s`, `
 | Command                     | Effect                                                            |
 | --------------------------- | ----------------------------------------------------------------- |
 | `as n\|e\|s\|w\|spectator`  | Choose the viewer                                                 |
+| `solo` \| `cpu on\|off`      | CPU opponents for e/s/w (you are n), or hotseat                   |
+| `hint` \| `auto`             | Suggest a pass/play, or make the suggested move                   |
 | `pass <card> <card> <card>` | Pass three cards during the passing phase                         |
-| `play <card>`               | Play a card on your turn                                          |
-| `new <seed> [target]`       | Start a new match; the target is 1 to 1000 points, 100 by default |
+| `play <card>` or `<card>`   | Play a card on your turn                                          |
+| `next` \| `reset`            | After match over: rematch at seed + 1; replay the same deal (both keep target and CPU setting) |
+| `new <seed> [target]`       | Start a new match; the target is 1 to 1000 points, 100 by default (keeps the CPU setting) |
 | `help`, `quit`              | Show the commands, or end the session                             |
 
 Cards are written rank then suit, in either case: `2C`, `10D` or `TD`, `QS`, `AH`.
@@ -56,4 +63,4 @@ bash apps/hearts/stdio/build.sh
 - **Manifest:** `pkgs/id/apps/hearts/app.toml` (`id = "hearts"`, `name = "Hearts"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/hearts"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/hearts-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (15 `expect` checks via `roc test pkgs/id/apps/hearts/core/main.roc`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (20 `expect` checks via `roc test pkgs/id/apps/hearts/core/main.roc`)
