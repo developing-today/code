@@ -17,7 +17,7 @@ rail. The authored solution switches before moving and reaches the bonus fork.
 
 ## Platforms & Capabilities
 
-Declared in `app.toml` (`id = "copper-current"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`) and `game/Game.roc`:
+Declared in `app.toml` (`id = "copper-current"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`) and `game/Game.roc`:
 
 - **Route:** `/copper-current` (`[interfaces.web]`, `mode = "adapter"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
