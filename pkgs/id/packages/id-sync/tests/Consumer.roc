@@ -13,6 +13,8 @@ import sync.Tombstone
 import sync.LeaseClock
 import sync.Backpressure
 import sync.RetryWindow
+import sync.BatchCursor
+import sync.CheckpointWindow
 
 Consumer := {}.{}
 
@@ -452,3 +454,7 @@ expect LeaseClock.init(0, 1000, 0) == Err(InvalidTtl)
 ## Backpressure, RetryWindow: one public behaviour each, through the package.
 expect Backpressure.init(0, 80, 100) == Err(InvalidWatermarks)
 expect RetryWindow.init(0, 10_000, 3) == Err(InvalidConfig)
+
+## BatchCursor, CheckpointWindow: one public behaviour each, through the package.
+expect BatchCursor.init(100, 0) == Err(InvalidConfig)
+expect CheckpointWindow.init(0) == Err(InvalidMaxLag)
