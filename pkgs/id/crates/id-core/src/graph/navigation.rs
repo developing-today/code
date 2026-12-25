@@ -699,7 +699,7 @@ pub struct Request {
     /// leave it at 0, which binds their cursors to generation 0 only.
     pub authority_generation: u64,
     /// How many results this page may hold (clamped to
-    /// `1..=`[`Bounds::max_page_size`]).
+    /// <code>1..=[Bounds::max_page_size]</code>).
     pub page_size: usize,
 }
 
