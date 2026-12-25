@@ -112,8 +112,14 @@ fn make_checkpoint(
         .collect();
     sigs.sort_by_key(|a| a.key);
     cp.witness_sigs = sigs;
+    try_make_checkpoint_signed(cp, signer).expect("sign checkpoint")
+}
+
+fn try_make_checkpoint_signed(
+    cp: JournalCheckpoint,
+    signer: &SigningKey,
+) -> Result<OpenedJournalCheckpoint, JournalError> {
     cp.sign(graph_id(3), "test/checkpoint", "writer", signer)
-        .expect("sign checkpoint")
 }
 
 #[test]
@@ -303,9 +309,27 @@ fn checkpoint_attestations_reject_short_quorum_and_duplicate_witness() {
         Err(JournalError::BatchItemFailed { .. } | JournalError::InsufficientQuorum { .. })
     ));
 
-    let dup_witness = make_checkpoint(&genesis, &writer, &e1, acc1, None, &[&w1, &w1]);
+    // Duplicate witnesses are rejected at sign time now: checkpoint
+    // signing validates the witness set, so the duplicate case cannot
+    // be constructed for verify-time rejection anymore.
+    let mut dup_cp = JournalCheckpoint {
+        journal_id: genesis.id,
+        checkpoint_seq: e1.entry.seq,
+        entry_id: e1.id,
+        prev_checkpoint_id: None,
+        chain_acc_hash: acc1,
+        state_snapshot: None,
+        witness_sigs: Vec::new(),
+    };
+    let digest = dup_cp.attestation_digest();
+    let mut sigs: Vec<WitnessAttestation> = [&w1, &w1]
+        .iter()
+        .map(|w| WitnessAttestation::sign(w, &digest))
+        .collect();
+    sigs.sort_by_key(|a| a.key);
+    dup_cp.witness_sigs = sigs;
     assert!(matches!(
-        verify_checkpoint_attestations(&dup_witness, &genesis),
-        Err(JournalError::BatchItemFailed { .. } | JournalError::DuplicateWitness)
+        try_make_checkpoint_signed(dup_cp, &writer),
+        Err(JournalError::DuplicateWitness)
     ));
 }
