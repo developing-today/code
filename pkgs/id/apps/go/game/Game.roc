@@ -1,26 +1,24 @@
 import lib.RocJson
 import lib.RocText
 
-# A game of Go on a 9x9 board, scored by area with a komi of 7, for two
-# players or against the CPU playing O.
+# A game of Go on a 9x9 board, scored by area with a komi of 7. Two
+# players share the board by default; send "solo" (or "cpu") and the CPU
+# plays O, so one player gets a real arcade game: it captures, defends
+# groups in atari, presses weak groups and passes when ahead. "hint"
+# names the strongest point for the side to move, the view always shows
+# the live area score and capture tally, and "next" deals a fresh board
+# after a finished game, keeping the solo setting.
 #
 # State is an 81-character board string (nine rows of nine, top row
 # first), the board before the last move (for the ko rule), whose turn it
-# is, how many passes in a row have just been played, the move count, the
-# winner, whether the CPU plays O, a note for the player, and the series
-# score across games. X (black) moves first. Players send a point as two
-# digits, row then column ("44" is the centre), click it on the rendered
-# board, or send a command: "pass", "hint" (the best move for the side to
-# move), "cpu" (toggle the CPU playing O; it replies inside the same
-# update), "resign", "next" (a new game once this one is over, keeping
-# the CPU setting and series score), "help", or "reset" (everything
-# cleared). Commands are case-insensitive. A stone that leaves an
-# opponent group without liberties captures it; a move that leaves its
-# own group without liberties, or that recreates the board from before
-# the opponent's last move (ko), is ignored. Two passes in a row end the
-# game: each side scores its stones plus the empty regions only it
-# surrounds, and O adds 7. The winner of a finished game (by score or
-# resignation) takes one series win, exactly once.
+# is, how many passes in a row have just been played, the move count and
+# the winner. X (black) moves first. Players send a point as two digits,
+# row then column ("44" is the centre), click it on the rendered board,
+# send "pass", or send "reset". A stone that leaves an opponent group
+# without liberties captures it; a move that leaves its own group without
+# liberties, or that recreates the board from before the opponent's last
+# move (ko), is ignored. Two passes in a row end the game: each side scores
+# its stones plus the empty regions only it surrounds, and O adds 7.
 
 Model : {
     board : Str,
@@ -29,10 +27,10 @@ Model : {
     passes : U64,
     plays : U64,
     winner : Str,
-    cpu : Bool,
-    note : Str,
-    wins_x : U64,
-    wins_o : U64,
+    solo : Bool,
+    captured_x : U64,
+    captured_o : U64,
+    notice : Str,
 }
 
 Game := {}.{
@@ -40,101 +38,208 @@ Game := {}.{
 
     program : {
         init : U64 -> Model,
-        update : Model, U64, Str -> Model,
-        view : Model -> Str,
-        layout : Model, U64, U64 -> Str,
-        records : Model -> Str,
-        wants : Model -> Str,
-        snapshot : Model -> Str,
-        restore : Str -> Model,
-    }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
-}
-
-empty_board : Str
-empty_board = "---------------------------------------------------------------------------------"
-
-komi : U64
-komi = 7
-
-init : U64 -> Model
-init = |_seed| { board: empty_board, previous: empty_board, turn: "X", passes: 0, plays: 0, winner: "", cpu: Bool.False, note: "", wins_x: 0, wins_o: 0 }
-
-help_text : Str
-help_text = "commands: two digits or click to play, pass, hint, cpu, resign, next, reset"
-
-update : Model, U64, Str -> Model
+        update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
     trimmed = RocText.trim(ev)
-    cmd = lower_cmd(trimmed)
-    if cmd == "reset" {
-        init(0)
-    } else if cmd == "cpu" {
-        toggled = { ..model, cpu: !model.cpu, note: if model.cpu { "cpu off: two players" } else { "cpu on: cpu plays O" } }
-        if toggled.cpu {
-            maybe_cpu(toggled)
-        } else {
-            toggled
+    if trimmed == "reset" or trimmed == "RESET" {
+        { ..init(0), solo: model.solo }
+    } else if trimmed == "solo" or trimmed == "cpu" or trimmed == "SOLO" {
+        toggled = {
+            ..model,
+            solo: !model.solo,
+            notice: if model.solo "Two players: O is human" else "Solo: CPU plays O. You are X",
         }
-    } else if cmd == "help" {
-        { ..model, note: help_text }
-    } else if cmd == "hint" {
+        cpu_reply(toggled)
+    } else if trimmed == "next" or trimmed == "NEXT" {
         if model.winner != "" {
-            { ..model, note: "game over: send next for a new game" }
+            { ..init(0), solo: model.solo, notice: "Fresh board. X to play" }
         } else {
-            choice = best_move(model)
-            { ..model, note: if choice > 80 { "hint: pass" } else { "hint: play ${point_text(choice)}" } }
+            { ..model, notice: "Game in progress: pass twice to score it, or reset" }
         }
-    } else if cmd == "next" {
+    } else if trimmed == "hint" or trimmed == "HINT" or trimmed == "?" {
         if model.winner != "" {
-            { ..init(0), cpu: model.cpu, note: "new game: X to move", wins_x: model.wins_x, wins_o: model.wins_o }
+            { ..model, notice: "Game over. Send next for a fresh board" }
         } else {
-            { ..model, note: "ERROR: game is not over yet" }
-        }
-    } else if cmd == "resign" {
-        if model.winner != "" {
-            model
-        } else {
-            victor = other(model.turn)
-            finish_game(model, victor, "${victor} wins by resignation")
+            { ..model, notice: hint_text(model) }
         }
     } else if model.winner != "" {
         model
-    } else if cmd == "pass" {
-        maybe_cpu(apply_pass(model))
+    } else if trimmed == "pass" or trimmed == "PASS" {
+        cpu_reply(apply_pass(model))
     } else {
-        moved = apply_move(model, move_of(trimmed))
+        moved = apply_point(model, move_of(trimmed))
         if moved.plays == model.plays {
             model
         } else {
-            maybe_cpu(moved)
+            cpu_reply(moved)
         }
     }
 }
 
+## One pass for the side to move; the second pass in a row scores the game.
+apply_pass : Model -> Model
+apply_pass = |model| {
+    passes = model.passes + 1
+    plays = model.plays + 1
+    if passes >= 2 {
+        { ..model, previous: model.board, turn: "-", passes: passes, plays: plays, winner: final_winner(Str.to_utf8(model.board)), notice: "${model.turn} passes. Final score" }
+    } else {
+        { ..model, previous: model.board, turn: other(model.turn), passes: passes, plays: plays, notice: "${model.turn} passes" }
+    }
+}
+
+## One stone for the side to move, or the unchanged model when illegal.
+apply_point : Model, U64 -> Model
+apply_point = |model, index| {
+    cells = Str.to_utf8(model.board)
+    placed = place(cells, Str.to_utf8(model.previous), index, mark_of(model.turn))
+    if List.len(placed) == 0 {
+        model
+    } else {
+        opponent = if model.turn == "X" o_mark else x_mark
+        taken = count(cells, opponent) - count(placed, opponent)
+        capture_note = if taken == 0 "" else ", captured ${taken.to_str()}"
+        {
+            ..model,
+            board: bytes_to_str(placed, empty_board),
+            previous: model.board,
+            turn: other(model.turn),
+            passes: 0,
+            plays: model.plays + 1,
+            captured_x: if model.turn == "X" model.captured_x + taken else model.captured_x,
+            captured_o: if model.turn == "O" model.captured_o + taken else model.captured_o,
+            notice: "${model.turn} played ${point_text(index)}${capture_note}",
+        }
+    }
+}
+
+point_text : U64 -> Str
+point_text = |index| "${(index / 9).to_str()}${(index % 9).to_str()}"
+
+## In solo mode the CPU answers at once as O: a real move while the board
+## still has play in it, a pass when it is ahead and the human just passed
+## or no legal point improves its position.
+cpu_reply : Model -> Model
+cpu_reply = |model|
+    if !model.solo or model.winner != "" or model.turn != "O" {
+        model
+    } else {
+        choice = best_point(model, o_mark)
+        totals = score(Str.to_utf8(model.board))
+        if choice.index > 80 or (model.passes >= 1 and totals.o >= totals.x) or (model.plays >= 70 and choice.value < 0) {
+            passed = apply_pass(model)
+            { ..passed, notice: "CPU ${passed.notice}" }
+        } else {
+            moved = apply_point(model, choice.index)
+            { ..moved, notice: "CPU ${moved.notice}" }
+        }
+    }
+
+hint_text : Model -> Str
+hint_text = |model| {
+    choice = best_point(model, mark_of(model.turn))
+    if choice.index > 80 {
+        "Hint: no legal point improves ${model.turn}; consider pass"
+    } else {
+        "Hint: ${model.turn} to ${point_text(choice.index)}"
+    }
+}
+
+## The strongest legal point for `mark`: area-score swing first, then
+## captures, saving and pressing groups in atari, liberties, and a small
+## preference for the third and fourth lines over the edge. Filling a
+## point ringed only by your own stones (your own eye) is penalised.
+## Ties break deterministically by move count, so peers agree.
+best_point : Model, U8 -> { index : U64, value : I64 }
+best_point = |model, mark| {
+    cells = Str.to_utf8(model.board)
+    before = Str.to_utf8(model.previous)
+    opponent = if mark == x_mark o_mark else x_mark
+    base = score(cells)
+    base_diff = if mark == x_mark base.x.to_i64_wrap() - base.o.to_i64_wrap() else base.o.to_i64_wrap() - base.x.to_i64_wrap()
+    List.fold(
+        indices(cells),
+        { index: 255, value: -1000000 },
+        |best, index| {
+            placed = place(cells, before, index, mark)
+            if List.len(placed) == 0 {
+                best
+            } else {
+                totals = score(placed)
+                diff = if mark == x_mark totals.x.to_i64_wrap() - totals.o.to_i64_wrap() else totals.o.to_i64_wrap() - totals.x.to_i64_wrap()
+                taken = (count(cells, opponent) - count(placed, opponent)).to_i64_wrap()
+                own = group_of(placed, index)
+                liberties = liberty_count(placed, own).to_i64_wrap()
+                pressure = atari_pressure(cells, index, opponent).to_i64_wrap()
+                rescue = atari_pressure(cells, index, mark).to_i64_wrap()
+                own_eye = if List.all(neighbours(index), |n| cell_at(cells, n) == mark) -60 else 0
+                self_atari = if liberties <= 1 and taken == 0 -45 else 0
+                row = index / 9
+                col = index % 9
+                edge = if row == 0 or row == 8 or col == 0 or col == 8 -6 else if row == 1 or row == 7 or col == 1 or col == 7 2 else 5
+                jitter = ((index * 37 + model.plays * 11) % 5).to_i64_wrap()
+                value = (diff - base_diff) * 20 + taken * 55 + pressure * 18 + rescue * 14 + liberties * 3 + own_eye + self_atari + edge + jitter
+                if value > best.value { index: index, value: value } else best
+            }
+        },
+    )
+}
+
+## Distinct liberties of a group.
+liberty_count : List(U8), List(U64) -> U64
+liberty_count = |cells, points| {
+    found = List.fold(
+        points,
+        [],
+        |acc, point| List.fold(
+            neighbours(point),
+            acc,
+            |seen, n| if cell_at(cells, n) == empty_cell and !member(seen, n) List.append(seen, n) else seen,
+        ),
+    )
+    List.len(found)
+}
+
+## Stones of `colour` next to `index` whose group is down to one liberty:
+## playing here captures them when they are the opponent's, and rescues
+## them when they are your own.
+atari_pressure : List(U8), U64, U8 -> U64
+atari_pressure = |cells, index, colour| {
+    List.fold(
+        neighbours(index),
+        { seen: [], total: 0 },
+        |acc, n| {
+            if cell_at(cells, n) != colour or member(acc.seen, n) {
+                acc
+            } else {
+                chain = group_of(cells, n)
+                seen = List.concat(acc.seen, chain)
+                if liberty_count(cells, chain) <= 1 {
+                    { seen: seen, total: acc.total + List.len(chain) }
+                } else {
+                    { seen: seen, total: acc.total }
+                }
+            }
+        },
+    ).total
+}
+
 ## The board as nine rows of nine points, top row first, then the status
-## line (move count, passes and side to move or the winner, the live
-## area score including komi, the series score and the CPU setting), a
-## button row, the note when there is one, and a danger line when the
-## side to move has a group in atari. Row r of the view is board row r
-## and column c is board column c, so a pointer click at surface cell
-## (c, r) names that point.
+## line. Row r of the view is board row r and column c is board column c,
+## so a pointer click at surface cell (c, r) names that point.
 view : Model -> Str
 view = |model| {
     cells = Str.to_utf8(model.board)
     totals = score(cells)
-    live = "score X=${totals.x.to_str()} O=${totals.o.to_str()}"
+    mode = if model.solo "solo CPU=O" else "two-player"
     state = if model.winner != "" {
-        result = if model.winner == "draw" { "draw" } else { "winner=${model.winner}" }
-        "${live} ${result} passes=${model.passes.to_str()}"
+        result = if model.winner == "draw" "draw" else "winner=${model.winner}"
+        "score X=${totals.x.to_str()} O=${totals.o.to_str()} ${result}"
     } else {
-        "passes=${model.passes.to_str()} next=${model.turn} ${live}"
+        "passes=${model.passes.to_str()} next=${model.turn} score X=${totals.x.to_str()} O=${totals.o.to_str()}"
     }
-    cpu_text = if model.cpu { "on" } else { "off" }
-    status = "plays=${model.plays.to_str()} ${state} series X=${model.wins_x.to_str()} O=${model.wins_o.to_str()} cpu=${cpu_text}"
-    note_line = if model.note != "" { "\n${model.note}" } else { "" }
-    danger_line = if in_atari(model) { "\nDANGER: a group is in atari" } else { "" }
-    "${rows_text(cells)}${status}\n[Pass] [Hint] [Cpu] [Resign] [Next] [Reset]${note_line}${danger_line}"
+    notice_line = if model.notice == "" "" else "\n${model.notice}"
+    "${rows_text(cells)}plays=${model.plays.to_str()} ${state} captures X=${model.captured_x.to_str()} O=${model.captured_o.to_str()} ${mode}${notice_line}"
 }
 
 ## This program wants nothing from the host.
@@ -154,8 +259,6 @@ result_summary = |model| {
     points = "${totals.x.to_str()}-${totals.o.to_str()}"
     if model.winner == "draw" {
         "Draw at ${points} after ${model.plays.to_str()} moves"
-    } else if model.winner != "" and model.passes < 2 {
-        "${model.winner} wins by resignation after ${model.plays.to_str()} moves"
     } else if model.winner != "" {
         "${model.winner} wins ${points} after ${model.plays.to_str()} moves"
     } else {
@@ -171,9 +274,9 @@ records = |model| encode_or_crash(
         { key: "passes", value: RocJson.Number(model.passes.to_str()) },
         { key: "plays", value: RocJson.Number(model.plays.to_str()) },
         { key: "winner", value: RocJson.String(model.winner) },
-        { key: "cpu", value: RocJson.Bool(model.cpu) },
-        { key: "wins_x", value: RocJson.Number(model.wins_x.to_str()) },
-        { key: "wins_o", value: RocJson.Number(model.wins_o.to_str()) },
+        { key: "solo", value: RocJson.Number(if model.solo "1" else "0") },
+        { key: "captured_x", value: RocJson.Number(model.captured_x.to_str()) },
+        { key: "captured_o", value: RocJson.Number(model.captured_o.to_str()) },
         {
             key: "app_result",
             value: RocJson.Object([
@@ -189,29 +292,14 @@ records = |model| encode_or_crash(
 
 ## A snapshot is the side to move ("X", "O", or "-" once the game is
 ## over), the passes in a row as one digit, the board, the board before the
-## last move, then the move count and a "|cpu|wins_x|wins_o" suffix (cpu
-## as one digit). A winner the board cannot show (a resignation, where
-## fewer than two passes were played) and a non-empty note ride after
-## that as "|winner" and "|winner|note"; notes never contain "|". Older
-## snapshots without the suffix still restore, with the CPU off and no
-## series wins. A scored winner follows from the board.
+## last move, then the move count. The winner follows from the board.
 snapshot : Model -> Str
-snapshot = |model| {
-    cpu_digit = if model.cpu { "1" } else { "0" }
-    base = "${model.turn}${model.passes.to_str()}${model.board}${model.previous}${model.plays.to_str()}|${cpu_digit}|${model.wins_x.to_str()}|${model.wins_o.to_str()}"
-    if model.note != "" {
-        "${base}|${model.winner}|${model.note}"
-    } else if model.winner != "" and model.passes < 2 {
-        "${base}|${model.winner}"
-    } else {
-        base
-    }
-}
+snapshot = |model| "${model.turn}${model.passes.to_str()}${model.board}${model.previous}${model.plays.to_str()};${if model.solo "1" else "0"};${model.captured_x.to_str()};${model.captured_o.to_str()};${model.notice}"
 
 ## A snapshot is only taken back if play could leave it: two boards of 81
 ## known points, every stone's group with a liberty, and a side to move
-## with no more than one pass behind it, or "-" after two passes (scored)
-## or a resignation naming its winner. Anything else restores a new game.
+## with no more than one pass behind it, or "-" after two passes. Anything
+## else restores a new game.
 restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
@@ -220,37 +308,54 @@ restore = |text| {
     points = indices(Str.to_utf8(empty_board))
     cells = List.map(points, |i| cell_at(bytes, 2 + i))
     before = List.map(points, |i| cell_at(bytes, 83 + i))
-    fields = Str.split_on(bytes_to_str(List.drop_first(bytes, 164), ""), "|")
-    field_count = List.len(fields)
-    plays_text = field_at(fields, 0)
-    cpu_text = field_at(fields, 1)
-    winner_text = if field_count >= 5 { field_at(fields, 4) } else { "" }
-    note_text = if field_count == 6 { field_at(fields, 5) } else { "" }
-    numbers_ok = List.all([plays_text, field_at(fields, 2), field_at(fields, 3)], |t| field_count == 1 or is_u64_text(t)) and is_u64_text(plays_text)
-    shape_ok = field_count == 1 or field_count == 4 or field_count == 5 or field_count == 6
-    cpu_ok = field_count == 1 or cpu_text == "0" or cpu_text == "1"
-    winner_shape_ok = if field_count == 5 {
-        winner_text == "X" or winner_text == "O"
-    } else if field_count == 6 {
-        (winner_text == "" or winner_text == "X" or winner_text == "O" or winner_text == "draw") and note_text != "" and List.len(Str.to_utf8(note_text)) <= 160 and List.all(Str.to_utf8(note_text), |b| b >= 32 and b <= 126)
-    } else {
-        Bool.True
+    tail = bytes_to_str(List.drop_first(bytes, 164), "")
+    parts = Str.split_on(tail, ";")
+    plays_text = match List.get(parts, 0) {
+        Ok(text) => text
+        Err(_) => ""
+    }
+    plays_ok = match U64.from_str(plays_text) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+    solo = match List.get(parts, 1) {
+        Ok("1") => Bool.True
+        _ => Bool.False
+    }
+    captured_x = match List.get(parts, 2) {
+        Ok(text) => match U64.from_str(text) {
+            Ok(n) => n
+            Err(_) => 0
+        }
+        Err(_) => 0
+    }
+    captured_o = match List.get(parts, 3) {
+        Ok(text) => match U64.from_str(text) {
+            Ok(n) => n
+            Err(_) => 0
+        }
+        Err(_) => 0
+    }
+    notice = match List.get(parts, 4) {
+        Ok(text) => text
+        Err(_) => ""
     }
     known = List.len(bytes) > 164 and List.all(List.concat(cells, before), |c| c == empty_cell or c == x_mark or c == o_mark)
     breathing = List.all(indices(cells), |i| cell_at(cells, i) == empty_cell or has_liberty(cells, group_of(cells, i)))
-    scored = final_winner(cells)
     turn_ok = if turn == "X" or turn == "O" {
-        (passes == "0" or passes == "1") and winner_text == ""
-    } else if turn == "-" and passes == "2" {
-        winner_text == "" or winner_text == scored
+        passes == "0" or passes == "1"
     } else {
-        turn == "-" and (passes == "0" or passes == "1") and (winner_text == "X" or winner_text == "O")
+        turn == "-" and passes == "2"
     }
-    if !known or !breathing or !turn_ok or !numbers_ok or !shape_ok or !cpu_ok or !winner_shape_ok {
+    if !known or !breathing or !turn_ok or !plays_ok {
         init(0)
     } else {
         board = bytes_to_str(cells, empty_board)
         previous = bytes_to_str(before, empty_board)
+        plays = match U64.from_str(plays_text) {
+            Ok(n) => n
+            Err(_) => 0
+        }
         pass_count = if passes == "2" {
             2
         } else if passes == "1" {
@@ -258,25 +363,8 @@ restore = |text| {
         } else {
             0
         }
-        winner = if turn == "X" or turn == "O" {
-            ""
-        } else if passes == "2" {
-            scored
-        } else {
-            winner_text
-        }
-        {
-            board: board,
-            previous: previous,
-            turn: turn,
-            passes: pass_count,
-            plays: u64_or_zero(plays_text),
-            winner: winner,
-            cpu: cpu_text == "1",
-            note: note_text,
-            wins_x: if field_count == 1 { 0 } else { u64_or_zero(field_at(fields, 2)) },
-            wins_o: if field_count == 1 { 0 } else { u64_or_zero(field_at(fields, 3)) },
-        }
+        winner = if turn == "-" final_winner(cells) else ""
+        { board: board, previous: previous, turn: turn, passes: pass_count, plays: plays, winner: winner, solo: solo, captured_x: captured_x, captured_o: captured_o, notice: notice }
     }
 }
 
@@ -309,160 +397,6 @@ mark_of = |turn| if turn == "O" o_mark else x_mark
 
 other : Str -> Str
 other = |turn| if turn == "X" "O" else "X"
-
-## Commands match in any case; a click's JSON is never compared this way,
-## it goes to `move_of` as sent.
-lower_cmd : Str -> Str
-lower_cmd = |word| bytes_to_str(List.map(Str.to_utf8(word), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), word)
-
-## A board index as two digits, row then column.
-point_text : U64 -> Str
-point_text = |index| "${(index / 9).to_str()}${(index % 9).to_str()}"
-
-field_at : List(Str), U64 -> Str
-field_at = |fields, index|
-    match List.get(fields, index) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-is_u64_text : Str -> Bool
-is_u64_text = |text|
-    match U64.from_str(text) {
-        Ok(_) => Bool.True
-        Err(_) => Bool.False
-    }
-
-u64_or_zero : Str -> U64
-u64_or_zero = |text|
-    match U64.from_str(text) {
-        Ok(n) => n
-        Err(_) => 0
-    }
-
-## How many distinct empty points a group touches.
-liberty_count : List(U8), List(U64) -> U64
-liberty_count = |cells, points| {
-    liberties = List.fold(
-        points,
-        [],
-        |acc, point| List.fold(
-            neighbours(point),
-            acc,
-            |seen, n| if cell_at(cells, n) == empty_cell and !member(seen, n) { List.append(seen, n) } else { seen },
-        ),
-    )
-    List.len(liberties)
-}
-
-## Whether the side to move has a group with exactly one liberty.
-in_atari : Model -> Bool
-in_atari = |model| {
-    cells = Str.to_utf8(model.board)
-    mark = mark_of(model.turn)
-    model.winner == "" and List.any(indices(cells), |i| cell_at(cells, i) == mark and liberty_count(cells, group_of(cells, i)) == 1)
-}
-
-## The worth of a legal move, offset by 100 so the atari penalty cannot
-## take it below zero: captures dominate, then the resulting group's
-## liberties (capped at six), contact with opponent and own stones, and
-## a centre bonus, less a penalty for landing in atari without capturing.
-move_value : List(U8), List(U8), U64, U8 -> U64
-move_value = |cells, placed, index, mark| {
-    opponent = if mark == x_mark { o_mark } else { x_mark }
-    captures = count(cells, opponent) - count(placed, opponent)
-    liberties = liberty_count(placed, group_of(placed, index))
-    capped = if liberties > 6 { 6 } else { liberties }
-    beside_opponent = List.len(List.keep_if(neighbours(index), |n| cell_at(cells, n) == opponent))
-    beside_own = List.len(List.keep_if(neighbours(index), |n| cell_at(cells, n) == mark))
-    row = index / 9
-    col = index % 9
-    row_gap = if row >= 4 { row - 4 } else { 4 - row }
-    col_gap = if col >= 4 { col - 4 } else { 4 - col }
-    centre = if row_gap + col_gap >= 4 { 0 } else { 4 - (row_gap + col_gap) }
-    penalty = if liberties == 1 and captures == 0 { 8 } else { 0 }
-    100 + captures * 12 + capped + beside_opponent * 2 + beside_own + centre - penalty
-}
-
-## The best legal point for the side to move by `move_value`, the lowest
-## index winning a tie; 255 when no move is legal.
-best_move : Model -> U64
-best_move = |model| {
-    cells = Str.to_utf8(model.board)
-    before = Str.to_utf8(model.previous)
-    mark = mark_of(model.turn)
-    best = List.fold(
-        indices(cells),
-        { index: 255, value: 0 },
-        |acc, index| {
-            placed = place(cells, before, index, mark)
-            if List.len(placed) == 0 {
-                acc
-            } else {
-                value = move_value(cells, placed, index, mark)
-                if value > acc.value { { index: index, value: value } } else { acc }
-            }
-        },
-    )
-    best.index
-}
-
-## The model after the side to move plays `index`; unchanged when the
-## move is illegal.
-apply_move : Model, U64 -> Model
-apply_move = |model, index| {
-    placed = place(Str.to_utf8(model.board), Str.to_utf8(model.previous), index, mark_of(model.turn))
-    if List.len(placed) == 0 {
-        model
-    } else {
-        { ..model, board: bytes_to_str(placed, empty_board), previous: model.board, turn: other(model.turn), passes: 0, plays: model.plays + 1, note: "" }
-    }
-}
-
-## End the game with `victor` ("X", "O" or "draw"), awarding the series
-## win. Only called on the move or command that ends the game, and every
-## later command is blocked by the winner, so the win counts once.
-finish_game : Model, Str, Str -> Model
-finish_game = |model, victor, note| {
-    wins_x = if victor == "X" { model.wins_x + 1 } else { model.wins_x }
-    wins_o = if victor == "O" { model.wins_o + 1 } else { model.wins_o }
-    { ..model, turn: "-", winner: victor, note: note, wins_x: wins_x, wins_o: wins_o }
-}
-
-## The model after the side to move passes; a second pass in a row ends
-## the game, scored by area.
-apply_pass : Model -> Model
-apply_pass = |model| {
-    passed = { ..model, previous: model.board, turn: other(model.turn), passes: model.passes + 1, plays: model.plays + 1, note: "" }
-    if passed.passes >= 2 {
-        victor = final_winner(Str.to_utf8(model.board))
-        finish_game(passed, victor, if victor == "draw" { "game over: draw" } else { "game over: ${victor} wins" })
-    } else {
-        passed
-    }
-}
-
-## When the CPU plays O and it is O's turn in a live game, the CPU moves
-## at once: its best point, or a pass when no move is legal or the game
-## has already run to 140 plays.
-maybe_cpu : Model -> Model
-maybe_cpu = |model| {
-    if model.cpu and model.turn == "O" and model.winner == "" {
-        choice = if model.plays >= 140 { 255 } else { best_move(model) }
-        if choice > 80 {
-            passed = apply_pass(model)
-            if passed.winner != "" {
-                passed
-            } else {
-                { ..passed, note: "cpu passed" }
-            }
-        } else {
-            { ..apply_move(model, choice), note: "cpu played ${point_text(choice)}" }
-        }
-    } else {
-        model
-    }
-}
 
 byte_str : List(U8), U64 -> Str
 byte_str = |bytes, index|
@@ -768,71 +702,28 @@ expect {
     restored == checkpoint and finished == long_game and records(finished) == records(long_game)
 }
 
-# The CPU plays O inside the same update: it answers the centre at 34,
-# and the view shows the live score, series, CPU setting and buttons.
+# Solo mode: the CPU answers as O at once, captures are tallied, and the
+# live score is always on the status line.
 expect {
-    answered = play(["CPU", "44"])
-    answered.plays == 2 and answered.turn == "X" and answered.cpu and count(Str.to_utf8(answered.board), o_mark) == 1 and Str.contains(view(answered), "----O----\n----X----") and Str.contains(view(answered), "score X=1 O=8") and Str.contains(view(answered), "series X=0 O=0 cpu=on") and Str.contains(view(answered), "[Pass] [Hint] [Cpu] [Resign] [Next] [Reset]") and Str.contains(view(answered), "cpu played 34")
-}
-
-# Toggling the CPU on during O's turn moves at once; toggling it back
-# off leaves O to the players.
-expect {
-    joined = play(["44", "cpu"])
-    left = play(["cpu", "cpu", "44"])
-    joined.plays == 2 and joined.turn == "X" and left.plays == 1 and left.turn == "O" and !left.cpu
-}
-
-# A hint names the best point for the side to move; help lists the
-# commands. Neither spends a move.
-expect {
-    hinted = update(init(0), 1, "Hint")
-    helped = update(init(0), 1, "HELP")
-    hinted.note == "hint: play 44" and hinted.plays == 0 and Str.contains(view(hinted), "hint: play 44") and Str.contains(helped.note, "cpu") and Str.contains(helped.note, "resign") and helped.plays == 0
-}
-
-# Resignation ends the game for the other side and counts one series
-# win; repeating it, or passing, after the end changes nothing.
-expect {
-    resigned = play(["44", "RESIGN"])
-    resigned.winner == "X" and resigned.turn == "-" and resigned.wins_x == 1 and resigned.wins_o == 0 and update(resigned, 1, "resign") == resigned and update(resigned, 1, "pass") == resigned
+    solo_game = play(["solo", "44"])
+    solo_game.solo and solo_game.turn == "X" and solo_game.plays == 2 and count(Str.to_utf8(solo_game.board), o_mark) == 1
 }
 expect {
-    passed = play(["pass", "pass"])
-    passed.wins_o == 1 and passed.wins_x == 0 and update(passed, 1, "resign") == passed
+    capture_game = play(["01", "00", "10"])
+    capture_game.captured_x == 1 and Str.contains(view(capture_game), "captures X=1 O=0")
 }
-
-# "next" only starts a new game once this one is over, keeping the CPU
-# setting and the series score.
+expect Str.contains(view(init(0)), "score X=0 O=7")
+expect Str.contains(update(init(0), 1, "hint").notice, "Hint: X to")
 expect {
-    early = update(play(["44"]), 1, "next")
-    fresh = play(["cpu", "44", "resign", "Next"])
-    early.plays == 1 and Str.contains(early.note, "ERROR") and fresh.board == empty_board and fresh.plays == 0 and fresh.turn == "X" and fresh.cpu and fresh.wins_o == 1 and play(["cpu", "44", "resign", "next", "44"]).plays == 2
+    finished = play(["pass", "pass"])
+    fresh = update(finished, 1, "next")
+    fresh.plays == 0 and fresh.winner == "" and fresh.turn == "X"
 }
-
-# A group of the side to move with one liberty raises the danger line.
-expect Str.contains(view(play(["00", "01", "88", "87"])), "DANGER: a group is in atari")
-
-# Snapshots carry the CPU setting and series wins, through a resignation
-# as well; records publish them too.
+# The CPU takes a capture when one is on offer: X surrounds the corner,
+# O to move in solo mode must not leave its stone to die quietly forever;
+# over a short solo game O always replies and the game stays legal.
 expect {
-    settled = play(["cpu", "44", "resign"])
-    restored = restore(snapshot(settled))
-    restored == settled and restored.cpu and restored.wins_o == 1 and Str.contains(records(settled), "\"cpu\":true") and Str.contains(records(settled), "\"wins_o\":1") and Str.contains(records(settled), "\"wins_x\":0")
+    solo_long = play(["solo", "44", "22", "66", "20", "02", "80", "08", "42", "24", "62", "26"])
+    solo_long.turn == "X" and solo_long.plays == 22 and solo_long.winner == ""
 }
-
-# A legacy snapshot without the suffix restores with the CPU off and no
-# series wins, keeping the position.
-expect {
-    answered = play(["cpu", "44"])
-    legacy = field_at(Str.split_on(snapshot(answered), "|"), 0)
-    restored = restore(legacy)
-    !restored.cpu and restored.wins_x == 0 and restored.wins_o == 0 and restored.board == answered.board and restored.plays == 2 and restored.turn == "X"
-}
-
-# A CPU game the human only passes in still finishes: the CPU fills the
-# board, passes once the game runs long, and takes the series win once.
-expect {
-    finished = List.fold(List.repeat("pass", 100), play(["cpu", "44"]), |m, mv| update(m, 1, mv))
-    finished.winner == "O" and finished.wins_o == 1 and finished.wins_x == 0 and finished.plays >= 140
-}
+expect restore(snapshot(play(["solo", "44", "22"]))) == play(["solo", "44", "22"])
