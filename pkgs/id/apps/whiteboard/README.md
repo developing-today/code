@@ -22,20 +22,15 @@ Records carry the whole log, so a peer can ingest it. A restore replays the log 
 
 ## Challenge mode
 
-`play` starts a six-round copy-the-target challenge over the board's own commands. Each round names a target arrangement; build it with the usual `note`/`frame`/`link`/`move`/`lock`/`vote` commands, then `check` (aliases `answer`, `guess`) to have it judged. Only elements placed since the round began count, so an answer already sitting on the board does not clear the round.
+`play` starts a six-round copy-the-target challenge over the board's own commands. Each round's `GOAL:` line names a target arrangement (the exact pieces rotate through three variants picked by the seed and run count, so they cannot be memorised between runs); build it with the usual `note`/`frame`/`link`/`move`/`lock`/`vote` commands, then `check` (aliases `answer`, `guess`) to have it judged. Only elements placed since the round began count, so an answer already sitting on the board does not clear the round. The rounds escalate from a single note through linking, framing, locking/voting and moving to a finale combining all of them.
 
-| Round | Target |
-| ----- | ------ |
-| 1 | A new yellow note saying `sprint` |
-| 2 | A new blue note `idea` and green note `plan`, linked |
-| 3 | A new frame `Goals` at least 20x10, with a pink note `task` inside it |
-| 4 | A new orange note `urgent`, locked, with a dot on it |
-| 5 | A new purple note `review`, moved to exactly 30,40 |
-| 6 | Finale: a frame `Finale` at least 10x5 holding purple `ship` and yellow `done` notes, linked, a dot on `ship`, `done` locked |
+You have 3 tries per round and 3 lives at level 1: a failed `check` lists what is missing and spends a try, and running out of tries costs a life (the view's `DANGER:` line warns on your last try and last life). Clearing a round scores 100-350 base points by round, +20 per unused try (capped) and +25 per streak step; `hint` costs 15 points at level 1 (more at higher levels), at most two per round, and gets more specific the second time you ask. `next` advances a cleared round -- after round 6 it shows the win banner and an S-F grade -- and `quit` abandons the run, also graded. Losing your last life ends the challenge with a lose banner and grade.
 
-You have 3 tries per round and 3 lives: a failed `check` lists what is missing and spends a try, and running out of tries costs a life (the view warns `DANGER` on your last try and last life). Clearing a round scores 100-350 base points by round, +20 per unused try and +25 per streak step; `hint` costs 15 points and gets more specific the second time you ask in a round. `next` advances a cleared round -- after round 6 it shows the win banner and a grade (S/A/B/C/D) -- and `quit` abandons the run. Losing your last life ends the challenge with a lose banner. The view always shows the button row `[Play] [Check] [Hint] [Next] [Quit]`.
+There is no free reset: `play` during a run is refused, and quitting or losing banks restart debt (50/75 points) that is charged to the next run's starting score whoever starts it. Winning clears the debt and raises the level (fewer tries, then fewer lives, pricier hints); losing eases the retry (+1 life, +1 try) while the debt still applies.
 
-The challenge belongs to the participant who started it: only they can `check`, `hint`, `next` or `quit` it, but anyone may build on the board. It is local to this replica -- never an operation, so `ingest` and records sync the board, not the game -- and its state rides in the snapshot only once a challenge exists. With no challenge running, the board, records and snapshot are exactly as before, and a legacy snapshot restores with the challenge off.
+The view's `Buttons:` row is state-aware and every label is a verbatim command: while playing it offers the exact next build step (with real element ids), `check`, `hint` while hints remain, `quit` and `help`; once a round is clear it offers `next`; otherwise `play`/`help`. Pressing the first button repeatedly wins a clean run, and pressing `check` repeatedly loses one. Fixed-arity commands reject extra words with an `ERROR:` and change nothing.
+
+The challenge belongs to the participant who started it: only they can `check`, `hint`, `next` or `quit` it, but anyone may build on the board. It is local to this replica -- never an operation, so `ingest` and records sync the board, not the game -- and its state rides in the snapshot only once a challenge exists. With no challenge running, the board, records and snapshot are exactly as before, and a legacy snapshot restores with the challenge off. Snapshot challenge fields are additive (older strings still restore) and bounded to reachable state on restore, so a forged score/streak or a cleared flag with nothing built does not survive.
 
 ## Commands
 
@@ -53,7 +48,7 @@ The challenge belongs to the participant who started it: only they can `check`, 
 | `ingest <clock> <author> <operation>`    | Take an operation from another replica      |
 | `play` / `challenge start`               | Start the six-round challenge               |
 | `check` / `answer` / `guess`             | Judge the current challenge round           |
-| `hint`                                   | Challenge hint, costs 15 points             |
+| `hint`                                   | Challenge hint, costs points (max 2/round)  |
 | `next`                                   | Advance a cleared challenge round           |
 | `as <1-99>`                              | Choose the participant (stdio only)         |
 | `help`, `quit`                           | Show the commands; quit ends a running challenge, else the session       |
@@ -76,4 +71,4 @@ bash apps/whiteboard/stdio/build.sh
 - **Manifest:** `pkgs/id/apps/whiteboard/app.toml` (`id = "whiteboard"`, `version = "0.1.0"`, `route = "/whiteboard"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/whiteboard-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (19 `expect` checks via `roc test pkgs/id/apps/whiteboard/core/main.roc`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (25 `expect` checks via `roc test pkgs/id/apps/whiteboard/core/main.roc`)

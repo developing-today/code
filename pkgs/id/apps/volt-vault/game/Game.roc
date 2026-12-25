@@ -12,8 +12,12 @@ import kit.Tape
 # VV1 replay snapshots and midway playthroughs). Press N after winning or
 # C from start/end to challenge Tower 4: Overload Core!
 #
+# Buttons row labels are verbatim parser commands (e.g. [left] [jump]).
+# Hints, overload toggles, restarts mid-run and skipping to Tower 4 accrue
+# debt that survives restart and is deducted from score; grade runs S-F.
+#
 # AI Enemies:
-#   ! / o  Vertical Sentry (col 9) — patrols heights by difficulty, telegraphs next y.
+#   ! / o  Vertical Sentry — patrols heights by difficulty, telegraphs next y.
 #   d / q  Spark-Drone AI — patrols -> alerts on prism/proximity -> chases player x!
 #          Also responds to Overload mode and waiting (locks on when player lingers).
 #   T / t  Arc-Turret AI (Towers 3-4) — charges, telegraphs, and fires vertical arc
@@ -57,6 +61,10 @@ Model : {
     overload : Bool,
     parries : U64,
     best_score : U64,
+    debt : U64,
+    prism_banked : Bool,
+    spark_banked : Bool,
+    breaker_banked : Bool,
     cues : List(Str),
 }
 
@@ -87,6 +95,19 @@ max_cues_cap = 8
 
 max_path_bytes : U64
 max_path_bytes = 120
+
+max_debt : U64
+max_debt = 400
+
+# Reachable-state cap for snapshot restore (see restore_json).
+max_bank : U64
+max_bank = 3000
+
+sat_sub : U64, U64 -> U64
+sat_sub = |a, b| if a > b { a - b } else { 0 }
+
+add_debt : U64, U64 -> U64
+add_debt = |debt, amt| clamp_u64(debt + amt, 0, max_debt)
 
 max_turns_for_stage : U64 -> U64
 max_turns_for_stage = |stage| if stage >= 4 { 140 } else { 100 }
@@ -134,21 +155,24 @@ stage_name = |stage|
     }
 
 # Canonical key normalization; aliases never pollute VV1 replay snapshots.
+# Bracketed labels are the verbatim Buttons row commands.
 norm : Str -> Str
 norm = |raw| {
     key = RocText.trim(raw)
     lo = RocText.lowercase(key)
-    if lo == "left" or key == "A" {
+    if lo == "quit" or lo == "[quit]" {
+        "quit"
+    } else if lo == "left" or lo == "[left]" or key == "A" {
         "a"
-    } else if lo == "right" or key == "D" {
+    } else if lo == "right" or lo == "[right]" or key == "D" {
         "d"
-    } else if lo == "jump" or lo == "up" or key == "W" or lo == "space" {
+    } else if lo == "jump" or lo == "[jump]" or lo == "up" or key == "W" or lo == "space" {
         "w"
-    } else if lo == "wait" or lo == "down" or key == "S" {
+    } else if lo == "wait" or lo == "[wait]" or lo == "down" or key == "S" {
         "s"
-    } else if lo == "pulse" or lo == "fire" or key == "X" {
+    } else if lo == "pulse" or lo == "[pulse]" or lo == "fire" or key == "X" {
         "x"
-    } else if lo == "skill" or lo == "difficulty" or key == "V" {
+    } else if lo == "skill" or lo == "[skill]" or lo == "difficulty" or key == "V" {
         "v"
     } else if lo == "restart" or lo == "reset" or lo == "[restart]" or key == "R" {
         "reset"
@@ -214,13 +238,14 @@ init_stage_4 = |m| {
         ..init(m.seed),
         difficulty: m.difficulty,
         stage: 4,
+        debt: m.debt,
         best_score: RocNum.max_u64(m.best_score, score(m)),
         drone_x: sp.x,
         drone_y: sp.y,
         drone_mode: 1,
         turret_cd: 2,
         boss_hp: 3,
-        notice: "OVERLOAD CORE! Flip = (B) or EMP (X) to crack Core!",
+        notice: "OVERLOAD CORE! Flip = (breaker) or pulse to crack Core!",
         cues: add_cue([], "boss"),
     }
 }
@@ -228,29 +253,67 @@ init_stage_4 = |m| {
 hint_text : Model -> Str
 hint_text = |m|
     if m.paused {
-        "Paused — press P or Esc to resume."
+        "Paused — resume to continue."
     } else if m.phase == "won" and m.stage < 4 {
-        "Won! Press N or C for Tower 4: Overload Core!"
+        "Won! Next escalates to Tower 4: Overload Core!"
     } else if m.phase != "in_progress" {
-        "Press R to retry or C for Tower 4 Core."
+        "Restart retries easier (debt kept); challenge skips to Tower 4 at a debt cost."
     } else if m.stage >= 4 and m.boss_hp > 0 {
-        "Core HP ${m.boss_hp.to_str()}: hit B at = (col 7) or fire X near Core!"
+        "Core HP ${m.boss_hp.to_str()}: flip the breaker = or fire pulse near the Core!"
     } else if !m.prism {
-        "Jump 1 cell before ~ to grab *, opening exit H."
+        "Leap the first pit at its edge to grab *, opening exit H."
     } else if has_turret(m.stage) and !m.circuit_open and m.stun == 0 {
-        "X stuns Sentry, Drone & Turret; B on = opens circuit!"
+        "Pulse stuns Sentry, Drone & Turret; breaker on = opens circuit!"
     } else {
-        "Reach H! Q arms Phase Shield; E toggles Overload (2x)."
+        "Reach H! Shield parries one zap; Overload doubles pickups."
     }
+
+err_notice : Model, Str -> Model
+err_notice = |m, msg| { ..m, cues: add_cue([], "invalid"), notice: "ERROR: ${msg} No move made." }
+
+known_key : Str -> Bool
+known_key = |k|
+    k == "a" or k == "d" or k == "w" or k == "s" or k == "x" or k == "q"
+    or k == "e" or k == "b" or k == "v" or k == "i" or k == "p" or k == "h"
+    or k == "?" or k == "esc" or k == "resume" or k == "reset" or k == "c"
+    or k == "n" or k == "quit"
 
 update : Model, U64, Str -> Model
 update = |m, _pid, ev| {
     raw = if List.len(Str.to_utf8(ev)) <= 512 { ev } else { "" }
+    trimmed = RocText.trim(raw)
     k = norm(raw)
     cleared = { ..m, cues: [] }
-    if k == "reset" {
-        fresh = { ..init(m.seed), difficulty: m.difficulty, best_score: RocNum.max_u64(m.best_score, score(m)) }
-        { ..fresh, cues: add_cue([], "menu") }
+    if RocCap.is_beat(raw) {
+        # Clock beat: auto-step only while actively playing; never an error.
+        if m.turns > 0 and m.phase == "in_progress" and !m.paused and !m.show_help {
+            step(cleared, if m.frame == 0 { "s" } else if m.left { "a" } else { "d" })
+        } else {
+            cleared
+        }
+    } else if trimmed == "" or Str.contains(trimmed, " ") or Str.contains(trimmed, "\t") or !known_key(k) {
+        # Junk / extra-arg input: loud error, zero game-state change.
+        err_notice(cleared, "unknown command \"${sanitize_str(trimmed, 24)}\" — try help.")
+    } else if k == "reset" {
+        # Debt survives restart; abandoning a started/finished run adds more.
+        # Restarting after a loss eases difficulty one step (min Easy).
+        extra = if m.turns > 0 or m.bank > 0 or m.phase != "in_progress" { 50 } else { 0 }
+        eased = if m.phase == "lost" and m.difficulty > 1 { m.difficulty - 1 } else { m.difficulty }
+        fresh = {
+            ..init(m.seed),
+            difficulty: eased,
+            debt: add_debt(m.debt, extra),
+            best_score: RocNum.max_u64(m.best_score, score(m)),
+        }
+        note =
+            if m.phase == "lost" and eased < m.difficulty {
+                "RETRY eased to ${level(fresh)}. Debt ${fresh.debt.to_str()} kept."
+            } else if fresh.debt > 0 {
+                "RESTART. Debt ${fresh.debt.to_str()} kept against score."
+            } else {
+                "RESTART."
+            }
+        { ..fresh, notice: note, cues: add_cue([], "menu") }
     } else if k == "h" or k == "?" {
         { ..cleared, show_help: !m.show_help, cues: add_cue([], "click") }
     } else if k == "esc" {
@@ -258,80 +321,131 @@ update = |m, _pid, ev| {
             { ..cleared, show_help: Bool.False, cues: add_cue([], "click") }
         } else if m.phase == "in_progress" {
             next_p = !m.paused
-            { ..cleared, paused: next_p, notice: if next_p { "PAUSED — P or Esc to resume" } else { "RESUMED" }, cues: add_cue([], "menu") }
+            { ..cleared, paused: next_p, notice: if next_p { "PAUSED — resume to continue" } else { "RESUMED" }, cues: add_cue([], "menu") }
         } else {
-            cleared
+            err_notice(cleared, "nothing to pause or close now.")
         }
     } else if k == "p" {
         if m.phase == "in_progress" {
             next_p = !m.paused
-            { ..cleared, paused: next_p, show_help: Bool.False, notice: if next_p { "PAUSED — P or Esc to resume" } else { "RESUMED" }, cues: add_cue([], "menu") }
+            { ..cleared, paused: next_p, show_help: Bool.False, notice: if next_p { "PAUSED — resume to continue" } else { "RESUMED" }, cues: add_cue([], "menu") }
         } else {
-            cleared
+            err_notice(cleared, "pause only works during a run.")
         }
     } else if k == "resume" {
         if m.paused or m.show_help {
             { ..cleared, paused: Bool.False, show_help: Bool.False, notice: "RESUMED", cues: add_cue([], "menu") }
         } else {
-            cleared
+            err_notice(cleared, "not paused; nothing to resume.")
         }
+    } else if k == "i" and m.show_help {
+        err_notice(cleared, "help is open — resume first.")
     } else if k == "i" {
-        { ..cleared, notice: hint_text(m), cues: add_cue([], "click") }
+        # Hints are not free mid-run: +10 debt each, kept across restarts.
+        cost = if m.phase == "in_progress" and !m.paused and !m.show_help { 10 } else { 0 }
+        suffix = if cost > 0 { " (hint debt +10)" } else { "" }
+        { ..cleared, debt: add_debt(m.debt, cost), notice: "${hint_text(m)}${suffix}", cues: add_cue([], "click") }
+    } else if k == "quit" {
+        if m.phase == "in_progress" {
+            forfeit = { ..cleared, phase: "lost", lives: 0, paused: Bool.False, show_help: Bool.False, notice: "FORFEIT. Grade ${grade(cleared)} — restart retries easier, debt kept.", cues: add_cue([], "loss") }
+            { ..forfeit, best_score: RocNum.max_u64(m.best_score, score(forfeit)) }
+        } else {
+            err_notice(cleared, "run is already over.")
+        }
     } else if m.show_help or m.paused {
-        cleared
-    } else if k == "c" and (m.phase != "in_progress" or m.turns == 0) {
-        init_stage_4(cleared)
-    } else if k == "n" and m.phase == "won" and m.stage < 4 {
-        init_stage_4(cleared)
+        err_notice(cleared, "paused/help open — resume first.")
+    } else if k == "c" {
+        if m.phase == "won" and m.stage < 4 {
+            init_stage_4(cleared)
+        } else if m.phase != "in_progress" or m.turns == 0 {
+            # Skipping straight to the boss is allowed but priced: +300 debt,
+            # so it cannot farm best score / grade over a classic clear.
+            boss = init_stage_4({ ..cleared, debt: add_debt(m.debt, 300) })
+            { ..boss, notice: "OVERLOAD CORE skip! +300 debt (total ${boss.debt.to_str()})." }
+        } else {
+            err_notice(cleared, "challenge is only offered before a run or after it ends.")
+        }
+    } else if k == "n" {
+        if m.phase == "won" and m.stage < 4 {
+            init_stage_4(cleared)
+        } else if m.phase == "won" {
+            # Win escalates: Tower 4 rematch one skill harder; at Hard the
+            # rematch starts in Overload with the drone already hunting.
+            harder = if m.difficulty < 3 { m.difficulty + 1 } else { 3 }
+            rematch = init_stage_4({ ..cleared, difficulty: harder })
+            if m.difficulty >= 3 {
+                { ..rematch, overload: Bool.True, drone_mode: 2, notice: "REMATCH: Hard + Overload from the start!" }
+            } else {
+                { ..rematch, notice: "REMATCH escalated to ${level(rematch)}!" }
+            }
+        } else {
+            err_notice(cleared, "next is only offered after a win.")
+        }
     } else if m.phase != "in_progress" {
-        cleared
-    } else if m.turns > 0 and RocCap.is_beat(raw) {
-        step(cleared, if m.frame == 0 { "s" } else if m.left { "a" } else { "d" })
-    } else if k == "v" and m.path == "" {
-        { ..cleared, difficulty: 1 + m.difficulty % 3, cues: add_cue([], "click") }
+        err_notice(cleared, "run is over — restart, next, or challenge.")
+    } else if k == "v" {
+        if m.path == "" and m.turns == 0 {
+            { ..cleared, difficulty: 1 + m.difficulty % 3, cues: add_cue([], "click") }
+        } else {
+            err_notice(cleared, "skill can only change before the first move.")
+        }
     } else if k == "q" {
         if m.shield_ready and !m.shield_on {
             { ..cleared, shield_ready: Bool.False, shield_on: Bool.True, notice: "Phase Shield ARMED! Next hit parried.", cues: add_cue([], "powerup") }
         } else if m.shield_on {
-            { ..cleared, notice: "Phase Shield already active.", cues: add_cue([], "click") }
+            err_notice(cleared, "Phase Shield already active.")
         } else {
-            { ..cleared, notice: "Phase Shield spent (recharge with + or pulse saved).", cues: add_cue([], "invalid") }
+            err_notice(cleared, "Phase Shield spent (recharge with + or a pulse-saved clear).")
         }
     } else if k == "e" {
+        # Each toggle costs 25 debt, so flipping Overload on only for a
+        # pickup and straight off again nets nothing; keeping it on (and
+        # hunted) is where the 2x pays.
         next_ov = !m.overload
         {
             ..cleared,
             overload: next_ov,
+            debt: add_debt(m.debt, 25),
             drone_mode: if next_ov { 2 } else { m.drone_mode },
-            notice: if next_ov { "OVERLOAD ON: 2x pickup bonus, Drone hunting!" } else { "Overload OFF: standard clock." },
+            notice: if next_ov { "OVERLOAD ON: 2x pickup bonus, Drone hunting! (debt +25)" } else { "Overload OFF: standard clock. (debt +25)" },
             cues: add_cue([], if next_ov { "alarm" } else { "click" }),
         }
     } else if k == "b" {
         if has_breaker(m.stage) and !m.circuit_open and m.frame == 0 and m.x >= breaker_col(m.stage) - 1 and m.x <= breaker_col(m.stage) + 1 {
-            dmg = if m.stage >= 4 and m.boss_hp > 0 { 1 } else { 0 }
+            # Points and Core damage only on the first flip per tower:
+            # dying to re-flip the breaker farms nothing.
+            first_flip = !m.breaker_banked
+            dmg = if first_flip and m.stage >= 4 and m.boss_hp > 0 { 1 } else { 0 }
             next_boss = m.boss_hp - dmg
             msg =
                 if dmg > 0 and next_boss == 0 {
                     "CORE CRACKED! Exit H unlocked!"
                 } else if dmg > 0 {
                     "BREAKER FLIPPED! Core HP ${next_boss.to_str()}/3"
-                } else {
+                } else if first_flip {
                     "BREAKER FLIPPED! Turret & Drone offline +40"
+                } else {
+                    "BREAKER re-flipped: circuit open, already banked (no points)."
                 }
             {
                 ..cleared,
                 circuit_open: Bool.True,
                 breaker_hits: m.breaker_hits + 1,
+                breaker_banked: Bool.True,
                 boss_hp: next_boss,
                 drone_mode: 0,
                 turret_cd: 0,
-                bank: m.bank + 40,
+                bank: m.bank + (if first_flip { 40 } else { 0 }),
                 notice: msg,
                 cues: add_cue([], "powerup"),
             }
         } else {
-            { ..cleared, notice: "Stand on = (breaker) and press B.", cues: add_cue([], "invalid") }
+            err_notice(cleared, "stand on = (breaker) and press breaker.")
         }
+    } else if k == "w" and m.frame != 0 {
+        err_notice(cleared, "already airborne; jump needs the floor.")
+    } else if k == "x" and !m.pulse {
+        err_notice(cleared, "pulse spent.")
     } else {
         step(cleared, k)
     }
@@ -571,6 +685,8 @@ records = |m| {
             { key: "overload", value: RocJson.Bool(m.overload) },
             { key: "shield", value: RocJson.Bool(m.shield_on) },
             { key: "circuit_open", value: RocJson.Bool(m.circuit_open) },
+            { key: "grade", value: RocJson.String(grade(m)) },
+            { key: "debt", value: RocJson.Number(m.debt.to_str()) },
             { key: "audio_cues", value: cues_json },
             { key: "cues", value: cues_json },
             { key: "mml", value: RocJson.String(mml) },
@@ -607,7 +723,7 @@ play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 snapshot : Model -> Str
 snapshot = |m|
-    if m.stage <= 3 and !m.paused and !m.show_help and !m.overload and !m.shield_on and m.shield_ready and !m.circuit_open and m.parries == 0 and m.breaker_hits == 0 and m.best_score == 0 {
+    if m.stage <= 3 and !m.paused and !m.show_help and !m.overload and !m.shield_on and m.shield_ready and !m.circuit_open and m.parries == 0 and m.breaker_hits == 0 and m.best_score == 0 and m.debt == 0 {
         # Compact canonical VV1 replay snapshot for classic runs.
         "VV1${m.seed.to_str()}${m.difficulty.to_str()}${m.path}"
     } else {
@@ -646,6 +762,10 @@ snapshot = |m|
                 { key: "overload", value: RocJson.Bool(m.overload) },
                 { key: "parries", value: RocJson.Number(m.parries.to_str()) },
                 { key: "best_score", value: RocJson.Number(m.best_score.to_str()) },
+                { key: "debt", value: RocJson.Number(m.debt.to_str()) },
+                { key: "prism_banked", value: RocJson.Bool(m.prism_banked) },
+                { key: "spark_banked", value: RocJson.Bool(m.spark_banked) },
+                { key: "breaker_banked", value: RocJson.Bool(m.breaker_banked) },
             ]),
             "",
         )
@@ -657,6 +777,13 @@ digit = |bytes, offset| {
     if b >= 48 and b <= 57 { b.to_u64() - 48 } else { 0 }
 }
 
+# JSON restore is clamped to reachable states, not just field ranges:
+# lives/bank/combo/parries/breaker hits are capped at what a real run can
+# hold, boss/circuit/turret state only exists on its own towers, a win
+# needs the exit cell + prism + a plausible turn count, turns cannot run
+# ahead of the recorded path, and a fresh (0-turn) state cannot carry
+# bank/pickups/position. Legacy snapshots (no debt/banked fields) default
+# those to 0/false and restore as before.
 restore_json : Str -> Model
 restore_json = |text|
     match RocJson.decode(text) {
@@ -666,57 +793,96 @@ restore_json = |text|
                 init(0)
             } else {
                 stage = clamp_u64(safe_num_field(doc, "stage", 1), 1, 4)
-                lives = clamp_u64(safe_num_field(doc, "lives", 3), 0, 5)
+                lives = clamp_u64(safe_num_field(doc, "lives", 3), 0, 3)
                 turns_cap = max_turns_for_stage(stage)
-                turns = clamp_u64(safe_num_field(doc, "turns", 0), 0, turns_cap)
+                raw_path = sanitize_str(RocJson.get_string_or(doc, "path", ""), max_path_bytes)
+                path_bytes = List.fold(Str.to_utf8(raw_path), [], |acc, b|
+                    if b == 97 or b == 100 or b == 119 or b == 115 or b == 120 {
+                        List.append(acc, b)
+                    } else {
+                        acc
+                    })
+                path_len = List.len(path_bytes)
+                claimed_turns = clamp_u64(safe_num_field(doc, "turns", 0), 0, turns_cap)
+                # Every turn appends one path key (until the 120 cap), so
+                # turns beyond the recorded path are forged: roll back.
+                turns = if path_len < 120 and claimed_turns > path_len { path_len } else { claimed_turns }
+                path =
+                    match Str.from_utf8(List.sublist(path_bytes, { start: 0, len: if path_len > turns { turns } else { path_len } })) {
+                        Ok(t) => t
+                        Err(_) => ""
+                    }
                 raw_phase = RocJson.get_string_or(doc, "phase", "in_progress")
-                phase_norm =
-                    if raw_phase == "won" or raw_phase == "lost" {
-                        raw_phase
+                prism_raw = RocJson.get_bool_or(doc, "prism", Bool.False)
+                boss_hp = if stage >= 4 { clamp_u64(safe_num_field(doc, "boss_hp", 3), 0, 3) } else { 0 }
+                x_raw = clamp_u64(safe_num_field(doc, "x", 0), 0, 17)
+                frame = clamp_u64(safe_num_field(doc, "frame", 0), 0, 3)
+                # A real win stands on the open exit after a plausible run:
+                # >=51 turns for three towers, >=17 for a Tower 4 clear.
+                win_plausible =
+                    raw_phase == "won" and lives > 0 and prism_raw and x_raw == 17 and frame == 0
+                    and ((stage == 3 and turns >= 51) or (stage >= 4 and boss_hp == 0 and turns >= 17))
+                phase =
+                    if win_plausible {
+                        "won"
+                    } else if lives == 0 or turns >= turns_cap {
+                        "lost"
                     } else {
                         "in_progress"
                     }
-                # Enforce lives == 0 or turns >= cap never stays in playing state.
-                phase =
-                    if lives == 0 or (phase_norm == "in_progress" and turns >= turns_cap) {
-                        "lost"
-                    } else {
-                        phase_norm
-                    }
                 paused = if phase == "in_progress" { RocJson.get_bool_or(doc, "paused", Bool.False) } else { Bool.False }
+                fresh = turns == 0
+                # Unreachable in-progress cells: standing in a pit, or on an
+                # already-open exit (that state would have advanced/won).
+                x =
+                    if fresh {
+                        0
+                    } else if phase == "in_progress" and frame == 0 and pit(stage, x_raw) {
+                        0
+                    } else if phase == "in_progress" and frame == 0 and x_raw == 17 and prism_raw and (stage < 4 or boss_hp == 0) {
+                        16
+                    } else {
+                        x_raw
+                    }
+                combo_cap = if stage >= 4 { 2 } else { 2 * stage }
+                breaker_cap = if stage >= 4 { 1 } else { stage - 1 }
                 {
                     seed: safe_num_field(doc, "seed", 0) % 8,
                     difficulty: clamp_u64(safe_num_field(doc, "difficulty", 2), 1, 3),
                     stage: stage,
-                    x: clamp_u64(safe_num_field(doc, "x", 0), 0, 17),
+                    x: x,
                     left: RocJson.get_bool_or(doc, "left", Bool.False),
-                    frame: clamp_u64(safe_num_field(doc, "frame", 0), 0, 3),
+                    frame: if fresh { 0 } else { frame },
                     lives: lives,
-                    prism: RocJson.get_bool_or(doc, "prism", Bool.False),
-                    spark: RocJson.get_bool_or(doc, "spark", Bool.False),
-                    bank: clamp_u64(safe_num_field(doc, "bank", 0), 0, max_counter),
+                    prism: if fresh { Bool.False } else { prism_raw },
+                    spark: if fresh { Bool.False } else { RocJson.get_bool_or(doc, "spark", Bool.False) },
+                    bank: if fresh { 0 } else { clamp_u64(safe_num_field(doc, "bank", 0), 0, max_bank) },
                     pulse: RocJson.get_bool_or(doc, "pulse", Bool.True),
-                    stun: clamp_u64(safe_num_field(doc, "stun", 0), 0, 3),
+                    stun: clamp_u64(safe_num_field(doc, "stun", 0), 0, 2),
                     turns: turns,
                     phase: phase,
-                    path: sanitize_str(RocJson.get_string_or(doc, "path", ""), max_path_bytes),
+                    path: path,
                     notice: sanitize_str(RocJson.get_string_or(doc, "notice", ""), max_notice_bytes),
-                    combo: clamp_u64(safe_num_field(doc, "combo", 0), 0, 64),
+                    combo: if fresh { 0 } else { clamp_u64(safe_num_field(doc, "combo", 0), 0, combo_cap) },
                     paused: paused,
                     show_help: RocJson.get_bool_or(doc, "show_help", Bool.False),
                     drone_x: clamp_u64(safe_num_field(doc, "drone_x", 15), 10, 16),
-                    drone_y: clamp_u64(safe_num_field(doc, "drone_y", 2), 1, 4),
+                    drone_y: clamp_u64(safe_num_field(doc, "drone_y", 2), 1, 2),
                     drone_dir: RocJson.get_bool_or(doc, "drone_dir", Bool.True),
                     drone_mode: clamp_u64(safe_num_field(doc, "drone_mode", 0), 0, 2),
-                    turret_cd: clamp_u64(safe_num_field(doc, "turret_cd", 0), 0, 2),
-                    circuit_open: RocJson.get_bool_or(doc, "circuit_open", Bool.False),
-                    breaker_hits: clamp_u64(safe_num_field(doc, "breaker_hits", 0), 0, 10),
-                    boss_hp: clamp_u64(safe_num_field(doc, "boss_hp", if stage >= 4 { 3 } else { 0 }), 0, 3),
+                    turret_cd: if has_turret(stage) { clamp_u64(safe_num_field(doc, "turret_cd", 0), 0, 2) } else { 0 },
+                    circuit_open: has_breaker(stage) and RocJson.get_bool_or(doc, "circuit_open", Bool.False),
+                    breaker_hits: clamp_u64(safe_num_field(doc, "breaker_hits", 0), 0, breaker_cap),
+                    boss_hp: boss_hp,
                     shield_ready: RocJson.get_bool_or(doc, "shield_ready", Bool.True),
                     shield_on: RocJson.get_bool_or(doc, "shield_on", Bool.False),
                     overload: RocJson.get_bool_or(doc, "overload", Bool.False),
-                    parries: clamp_u64(safe_num_field(doc, "parries", 0), 0, max_counter),
-                    best_score: clamp_u64(safe_num_field(doc, "best_score", 0), 0, max_counter),
+                    parries: clamp_u64(safe_num_field(doc, "parries", 0), 0, 8),
+                    best_score: clamp_u64(safe_num_field(doc, "best_score", 0), 0, max_bank),
+                    debt: clamp_u64(safe_num_field(doc, "debt", 0), 0, max_debt),
+                    prism_banked: RocJson.get_bool_or(doc, "prism_banked", Bool.False),
+                    spark_banked: RocJson.get_bool_or(doc, "spark_banked", Bool.False),
+                    breaker_banked: RocJson.get_bool_or(doc, "breaker_banked", Bool.False),
                     cues: [],
                 }
             }
@@ -784,6 +950,10 @@ init = |seed| {
         overload: Bool.False,
         parries: 0,
         best_score: 0,
+        debt: 0,
+        prism_banked: Bool.False,
+        spark_banked: Bool.False,
+        breaker_banked: Bool.False,
         cues: [],
     }
 }
@@ -950,9 +1120,14 @@ advance = |m, key| {
     # Phase Shield parries one enemy zap (sentry/drone/turret), never a pit!
     parried = hit_enemy and !fell and m.shield_on
     shield_after = if parried { Bool.False } else { m.shield_on }
-    shield_recharge = if got_spark { Bool.True } else { m.shield_ready }
+    # Pickups bank only on first claim per tower: dying and re-grabbing the
+    # prism/spark reopens the exit / restores the spark, but pays nothing,
+    # adds no combo, and does not recharge the shield again.
+    claim_prism = got_prism and !m.prism_banked
+    claim_spark = got_spark and !m.spark_banked
+    shield_recharge = if claim_spark { Bool.True } else { m.shield_ready }
     # Combo & Overload 2x pickup bonus
-    picked = (if got_prism { 1 } else { 0 }) + (if got_spark { 1 } else { 0 })
+    picked = (if claim_prism { 1 } else { 0 }) + (if claim_spark { 1 } else { 0 })
     combo = m.combo + picked
     mult = if m.overload { 2 } else { 1 }
     bonus = (if picked == 0 { 0 } else { 25 * combo * mult }) + (if parried { 35 } else { 0 })
@@ -972,10 +1147,12 @@ advance = |m, key| {
             "VOLT CORE SHATTERED! Exit H open!"
         } else if core_hit_pulse {
             "EMP HIT CORE! HP ${next_boss_hp.to_str()}/3"
-        } else if got_prism {
+        } else if claim_prism {
             "Prism! Combo x${combo.to_str()} +${bonus.to_str()}"
-        } else if got_spark {
+        } else if claim_spark {
             "Spark! Combo x${combo.to_str()} +${bonus.to_str()}"
+        } else if got_prism or got_spark {
+            "Recovered (already banked this tower, no bonus)."
         } else if emp_recharged {
             "EMP RECHARGED! Fire X near Core!"
         } else if key == "x" and m.frame != 0 {
@@ -1014,6 +1191,8 @@ advance = |m, key| {
         shield_on: shield_after,
         shield_ready: shield_recharge,
         parries: m.parries + (if parried { 1 } else { 0 }),
+        prism_banked: m.prism_banked or got_prism,
+        spark_banked: m.spark_banked or got_spark,
         cues: c7,
     }
     if fell or (hit_enemy and !parried) {
@@ -1047,6 +1226,7 @@ advance = |m, key| {
         saved = if moved.pulse { " pulse saved!" } else { "" }
         charged = {
             ..moved,
+            debt: sat_sub(moved.debt, 25),
             bank: moved.bank + award,
             shield_ready: if moved.pulse { Bool.True } else { moved.shield_ready },
             notice: "Tower ${m.stage.to_str()} charged! +${award.to_str()}${saved}",
@@ -1055,7 +1235,7 @@ advance = |m, key| {
         if m.stage == 3 or m.stage >= 4 {
             { ..charged, phase: "won", best_score: RocNum.max_u64(m.best_score, score(charged)) }
         } else {
-            reenter({ ..charged, stage: m.stage + 1 })
+            reenter({ ..charged, stage: m.stage + 1, prism_banked: Bool.False, spark_banked: Bool.False, breaker_banked: Bool.False })
         }
     } else {
         moved
@@ -1076,14 +1256,38 @@ step = |m, key|
     }
 
 score : Model -> U64
-score = |m|
-    if m.phase == "won" {
-        cap = max_turns_for_stage(m.stage)
-        time_bonus = if cap > m.turns { cap - m.turns } else { 0 }
-        m.bank + 100 + m.lives * 10 + time_bonus
+score = |m| {
+    raw =
+        if m.phase == "won" {
+            cap = max_turns_for_stage(m.stage)
+            time_bonus = if cap > m.turns { cap - m.turns } else { 0 }
+            m.bank + 100 + m.lives * 10 + time_bonus
+        } else {
+            m.bank
+        }
+    sat_sub(raw, m.debt)
+}
+
+# Grade is difficulty-adjusted so Easy cannot S on a Normal line and Hard
+# is rewarded; S additionally requires actually winning. A strong loss
+# still grades up to A, a scoreless blackout is F.
+grade : Model -> Str
+grade = |m| {
+    eff = sat_sub(score(m) + (if m.difficulty >= 3 { 150 } else { 0 }), if m.difficulty <= 1 { 200 } else { 0 })
+    if eff >= 1400 and m.phase == "won" {
+        "S"
+    } else if eff >= 1100 {
+        "A"
+    } else if eff >= 800 {
+        "B"
+    } else if eff >= 500 {
+        "C"
+    } else if eff >= 250 {
+        "D"
     } else {
-        m.bank
+        "F"
     }
+}
 
 tile : Model, U64, U64 -> Str
 tile = |m, x, y|
@@ -1119,19 +1323,100 @@ help_view : Model -> Str
 help_view = |m|
     Str.join_with([
         "VOLT VAULT — CONTROLS & LEGEND",
-        "Tower ${m.stage.to_str()} (${stage_name(m.stage)}) | Skill: ${level(m)}",
-        "Goal: grab * to open H, charge all 3 towers (N/C -> Tower 4 Core!)",
-        "Controls: A/D Move | W Jump | S Wait | X Pulse/EMP",
-        "  Q Phase Shield (blocks 1 zap) | E Overload (2x pts, angry AI)",
-        "  B Breaker Switch (at =) | I Hint | V Skill (before start)",
-        "  P/Esc Pause | H/? Help | R Restart | N/C Tower 4 Core",
+        "Tower ${m.stage.to_str()} (${stage_name(m.stage)}) | Skill: ${level(m)} | Debt ${m.debt.to_str()} | Grade ${grade(m)}",
+        "GOAL: grab * to open H and charge every tower; a win escalates.",
+        "DANGER: pits, Sentry, Spark-Drone, Arc-Turret, Core, and the turn clock.",
+        "Commands: left right jump wait pulse shield overload breaker",
+        "  hint (+10 debt) skill (before start) pause resume help",
+        "  next (after a win) challenge (skip to Core, +300 debt)",
+        "  restart (debt kept; after a loss it eases skill) quit (forfeit)",
+        "  Overload toggles cost 25 debt each; clearing a tower pays 25 back.",
         "Legend: @ You  # Floor  ~ Pit  * Prism  + Spark  = Breaker",
         "  h Locked  H Open  !/o Sentry  d/q Spark-Drone  T/t Turret  C Core",
-        "Tactics: X in mid-air is a Pulse Jump; saving X earns +25.",
-        "  Flip = (B) to shut down Drone/Turret (+40) & crack Core!",
-        "Buttons: [Resume] [Hint] [Restart] [Help]",
-        "Press H, ?, or Esc to close help.",
+        "Tactics: pulse in mid-air is a Pulse Jump; saving pulse earns a bonus.",
+        "  Pickups and the breaker bank once per tower, even across deaths.",
+        if Str.starts_with(m.notice, "ERROR") { m.notice } else { "Buttons are exact commands: type or tap them as shown." },
+        "Buttons: [resume] [restart] [quit]",
     ], "\n")
+
+# Verbatim, state-aware buttons: every [label] is an exact command the
+# parser accepts, and only currently legal/useful actions are offered.
+buttons_for : Model -> Str
+buttons_for = |m|
+    if m.show_help {
+        "Buttons: [resume] [restart] [quit]"
+    } else if m.paused {
+        "Buttons: [resume] [help] [restart] [quit]"
+    } else if m.phase == "won" {
+        "Buttons: [next] [restart] [help]"
+    } else if m.phase == "lost" {
+        "Buttons: [restart] [challenge] [help]"
+    } else {
+        jump_btn = if m.frame == 0 { " [jump]" } else { "" }
+        pulse_btn = if m.pulse { " [pulse]" } else { "" }
+        shield_btn = if m.shield_ready and !m.shield_on { " [shield]" } else { "" }
+        breaker_btn =
+            if has_breaker(m.stage) and !m.circuit_open and m.frame == 0 and m.x >= breaker_col(m.stage) - 1 and m.x <= breaker_col(m.stage) + 1 {
+                " [breaker]"
+            } else {
+                ""
+            }
+        opening_btns = if m.turns == 0 and m.path == "" { " [skill] [challenge]" } else { "" }
+        "Buttons: [left] [right]${jump_btn} [wait]${pulse_btn}${shield_btn} [overload]${breaker_btn} [hint]${opening_btns} [pause] [help] [restart] [quit]"
+    }
+
+goal_line : Model -> Str
+goal_line = |m|
+    if m.phase == "won" and m.stage >= 4 {
+        "GOAL: Core cleared — next starts a harder rematch."
+    } else if m.phase == "won" {
+        "GOAL: three towers charged — next escalates to Tower 4: Overload Core."
+    } else if m.phase == "lost" {
+        "GOAL: restart retries one skill easier (debt kept), or challenge the Core at +300 debt."
+    } else if m.stage >= 4 and m.boss_hp > 0 and m.prism {
+        "GOAL: crack the Volt Core (${m.boss_hp.to_str()} HP left), then reach H."
+    } else if m.stage >= 4 and m.boss_hp > 0 {
+        "GOAL: grab * and crack the Volt Core (${m.boss_hp.to_str()} HP), then reach H."
+    } else if m.prism and m.spark {
+        "GOAL: reach open exit H."
+    } else if m.prism {
+        "GOAL: reach open exit H (spark + is a bonus)."
+    } else if m.x > first_gap(m.stage) + 1 {
+        "GOAL: prism * missed — head back and leap the first pit for it."
+    } else {
+        "GOAL: leap the first pit to grab *, opening exit H; charge all towers."
+    }
+
+danger_line : Model -> Str
+danger_line = |m| {
+    turns_cap = max_turns_for_stage(m.stage)
+    time_left = if turns_cap > m.turns { turns_cap - m.turns } else { 0 }
+    if m.phase == "won" {
+        "DANGER: none — vault charged. Grade ${grade(m)}."
+    } else if m.phase == "lost" {
+        "DANGER: blackout. Grade ${grade(m)}; debt ${m.debt.to_str()} survives restart."
+    } else if m.paused {
+        "DANGER: paused; clock frozen with ${time_left.to_str()} turns left."
+    } else {
+        drone_txt =
+            if m.stun > 0 or m.circuit_open {
+                "drone offline"
+            } else if m.drone_mode >= 2 {
+                "drone CHASING you"
+            } else if m.drone_mode == 1 {
+                "drone alert"
+            } else {
+                "drone patrolling"
+            }
+        turret_txt =
+            if has_turret(m.stage) and !m.circuit_open and m.stun == 0 and m.turret_cd == 1 {
+                "; turret about to fire at the exit column"
+            } else {
+                ""
+            }
+        "DANGER: ${time_left.to_str()} turns left, ${m.lives.to_str()} lives; Sentry ${sentry(m, m.turns).to_str()}->${sentry(m, m.turns + 1).to_str()}, ${drone_txt}${turret_txt}; pits ~ kill."
+    }
+}
 
 view : Model -> Str
 view = |m|
@@ -1149,59 +1434,35 @@ view = |m|
         spark = if m.spark { "yes" } else { "no" }
         sh = if m.shield_on { "ON" } else if m.shield_ready { "ready" } else { "spent" }
         ov = if m.overload { " ON" } else { "" }
-        drone_lbl =
-            if m.stun > 0 or m.circuit_open {
-                "off"
-            } else if m.drone_mode >= 2 {
-                "CHASE"
-            } else if m.drone_mode == 1 {
-                "alert"
-            } else {
-                "patrol"
-            }
         turns_cap = max_turns_for_stage(m.stage)
         time_left = if turns_cap > m.turns { turns_cap - m.turns } else { 0 }
         hint =
             if m.paused {
-                "PAUSED — Press P or Esc to resume | H Help"
-            } else if m.notice != "" and m.phase == "in_progress" {
+                "PAUSED — resume to continue."
+            } else if Str.starts_with(m.notice, "ERROR") or Str.starts_with(m.notice, "FORFEIT") {
                 m.notice
             } else if m.phase == "won" and m.stage >= 4 {
-                "CORE CLEARED! Score ${score(m).to_str()} Combo x${m.combo.to_str()} [R Restart]"
+                "CORE CLEARED! Score ${score(m).to_str()} Grade ${grade(m)} Combo x${m.combo.to_str()}"
             } else if m.phase == "won" {
-                "WIN! Three towers charged. Score ${score(m).to_str()}  Combo x${m.combo.to_str()}  [N Core]"
+                "WIN! Three towers charged. Score ${score(m).to_str()} Grade ${grade(m)} Combo x${m.combo.to_str()}"
             } else if m.phase == "lost" and m.turns >= turns_cap {
-                "Out of time on tower ${m.stage.to_str()}. Bank ${m.bank.to_str()} pts."
+                "Out of time on tower ${m.stage.to_str()}. Score ${score(m).to_str()} Grade ${grade(m)}."
             } else if m.phase == "lost" {
-                "Blackout on tower ${m.stage.to_str()}. Bank ${m.bank.to_str()} pts."
+                "Blackout on tower ${m.stage.to_str()}. Score ${score(m).to_str()} Grade ${grade(m)}."
+            } else if m.notice != "" {
+                m.notice
             } else if m.turns == 0 and m.stage >= 4 {
-                "Goal: grab * & crack Volt Core (3 HP) in 140 turns; EMP recharges."
+                "Crack the Core and reach H before the clock runs out; pulse recharges here."
             } else if m.turns == 0 {
-                "Goal: grab * to open H, charge all 3 towers in 100 turns."
+                "Charge all 3 towers before the clock runs out."
             } else if m.prism {
-                "Reach H. Catch + for 50 extra."
-            } else if m.x > first_gap(m.stage) + 1 {
-                "Prism missed: head back and jump the first gap."
+                "Reach H."
             } else {
-                "Jump one step before ~ for *."
-            }
-        buttons =
-            if m.paused {
-                "Buttons: [Resume] [Hint] [Restart] [Help]"
-            } else if m.phase != "in_progress" {
-                if m.phase == "won" and m.stage < 4 {
-                    "Buttons: [N Next] [R Restart] [H Help]"
-                } else {
-                    "Buttons: [R Restart]"
-                }
-            } else if m.path == "" {
-                "Buttons: [A Left] [D Right] [W Jump] [S Wait] [X Pulse] [V Skill] [P Pause] [H Help] [R Restart]"
-            } else {
-                "Buttons: [A Left] [D Right] [W Jump] [S Wait] [X Pulse] [P Pause] [H Help] [R Restart]"
+                "Grab the prism *."
             }
         stage_lbl = if m.stage >= 4 { "4/4 CORE" } else { "${m.stage.to_str()}/3" }
         core_lbl = if m.stage >= 4 and m.boss_hp > 0 { "  Core ${m.boss_hp.to_str()}/3" } else { "" }
-        "VOLT VAULT  Tower ${stage_lbl}  ${level(m)}${ov}  ${score(m).to_str()} pts\n${board}\nLives ${m.lives.to_str()}  Time ${time_left.to_str()}  Aim ${aim}  Combo x${m.combo.to_str()}  Shield ${sh}${core_lbl}\nPrism ${prism}  Spark ${spark}  Pulse ${pulse}  Sentry ${sentry(m, m.turns).to_str()}->${sentry(m, m.turns + 1).to_str()}  Drone ${drone_lbl}\n${hint}\n${buttons}\nText: left right jump wait pulse shield overload breaker hint skill pause help restart"
+        "VOLT VAULT  Tower ${stage_lbl}  ${level(m)}${ov}  ${score(m).to_str()} pts  Grade ${grade(m)}  Debt ${m.debt.to_str()}\n${board}\nLives ${m.lives.to_str()}  Time ${time_left.to_str()}  Aim ${aim}  Combo x${m.combo.to_str()}  Shield ${sh}${core_lbl}\nPrism ${prism}  Spark ${spark}  Pulse ${pulse}\n${goal_line(m)}\n${danger_line(m)}\n${hint}\n${buttons_for(m)}\nText: left right jump wait pulse shield overload breaker hint skill pause resume help next challenge restart quit"
     }
 
 # --- small pure helpers ------------------------------------------------------
@@ -1336,11 +1597,11 @@ expect update(play(init(0), "dd"), 1, "jump").frame == play(init(0), "ddw").fram
 expect update(init(0), 1, "skill").difficulty == 3 and update(init(0), 1, "V").difficulty == 3
 expect update(finish, 1, "restart").stage == 1 and update(finish, 1, "R").stage == 1
 expect snapshot(update(init(0), 1, "right")) == snapshot(play(init(0), "d"))
-expect Str.contains(view(init(0)), "[V Skill]") and Str.contains(view(init(0)), "[X Pulse]")
-expect !Str.contains(view(play(init(0), "d")), "[V Skill]") and Str.contains(view(play(init(0), "d")), "[R Restart]")
+expect Str.contains(view(init(0)), "[skill]") and Str.contains(view(init(0)), "[pulse]")
+expect !Str.contains(view(play(init(0), "d")), "[skill]") and Str.contains(view(play(init(0), "d")), "[restart]")
 expect Str.contains(view(init(0)), "Prism no") and Str.contains(view(init(0)), "Sentry 2->3")
 expect Str.contains(view(play(init(0), "ddwd")), "Prism yes")
-expect Str.contains(view(init(0)), "Goal: grab * to open H")
+expect Str.contains(view(init(0)), "GOAL:") and Str.contains(view(init(0)), "DANGER:") and Str.contains(view(init(0)), "Grade F")
 expect wants({ ..play(init(0), "d"), stage: 2 }) != wants(play(init(0), "d"))
 expect wants({ ..play(init(0), "d"), stage: 3 }) != wants({ ..play(init(0), "d"), stage: 2 })
 expect play(init(0), "ddddddddd").lives == 0 and Str.contains(view(play(init(0), "ddddddddd")), "Blackout on tower 1")
@@ -1401,7 +1662,7 @@ expect {
 expect {
     evil = "{\"v\":1,\"stage\":99,\"lives\":0,\"turns\":99999999999999999999,\"bank\":-5,\"phase\":\"in_progress\",\"x\":500,\"notice\":\"ok\\u0007\\nbad\"}"
     r = restore(evil)
-    r.stage == 4 and r.lives == 0 and r.phase == "lost" and r.x == 17 and r.bank == 0 and !Str.contains(r.notice, "\n")
+    r.stage == 4 and r.lives == 0 and r.phase == "lost" and r.x == 0 and r.bank == 0 and !Str.contains(r.notice, "\n")
 }
 
 # Oracle M8b-7: records() emits valid JSON with arcade theme, MML, cues, and declarative scene.
@@ -1460,3 +1721,106 @@ expect {
     won_c4.stage == 4 and won_c4.phase == "won" and won_c4.lives == 3 and won_c4.boss_hp == 0
     and won_c4.prism and won_c4.spark
 }
+
+# --- second pass: verbatim buttons, junk, debt, farming, grade, forge ---
+
+# Buttons are exact parser commands and state-aware.
+expect Str.contains(view(init(0)), "Buttons: [left] [right] [jump] [wait] [pulse] [shield] [overload] [hint] [skill] [challenge] [pause] [help] [restart] [quit]")
+expect !Str.contains(view(play(init(0), "d")), "[skill]") and !Str.contains(view(play(init(0), "d")), "[challenge]")
+expect !Str.contains(view(play(init(0), "ddw")), "[jump]") and Str.contains(view(play(init(0), "ddw")), "[right]")
+expect !Str.contains(view(play(init(0), "x")), "[pulse]")
+expect !Str.contains(view(update(init(0), 1, "shield")), "[shield]")
+expect !Str.contains(view(tower_one), "[breaker]") and Str.contains(view({ ..tower_one, x: 10 }), "[breaker]")
+expect Str.contains(view(update(play(init(0), "d"), 1, "pause")), "[resume]") and !Str.contains(view(update(play(init(0), "d"), 1, "pause")), "[left]")
+expect Str.contains(view(update(init(0), 1, "help")), "Buttons: [resume] [restart] [quit]")
+expect Str.contains(view(finish), "[next]") and !Str.contains(view(finish), "[left]")
+expect Str.contains(view(play(init(0), "ddddddddd")), "[restart] [challenge] [help]")
+
+# Button-only win (word commands exactly as labelled) and button-only loss.
+expect {
+    cmds = ["right", "right", "jump", "right", "right", "right", "right", "right", "pulse", "right", "right", "right", "jump", "right", "right", "right", "right", "right", "right", "right", "right", "jump", "right", "right", "right", "right", "pulse", "right", "right", "jump", "right", "right", "right", "right", "right", "right", "right", "jump", "right", "right", "right", "right", "right", "right", "pulse", "right", "right", "right", "jump", "right", "right", "right", "right", "right"]
+    out = List.fold(cmds, init(0), |m, cmd| update(m, 1, cmd))
+    out.phase == "won" and out.lives == 3 and grade(out) == "S"
+}
+expect {
+    out = List.fold(List.repeat("right", 9), init(0), |m, cmd| update(m, 1, cmd))
+    out.phase == "lost" and out.lives == 0 and grade(out) == "F"
+}
+expect update(init(0), 1, "[left]").x == 0 and update(play(init(0), "d"), 1, "[left]").x == 0
+
+# Junk / extra-arg / illegal input: loud ERROR, zero game-state change.
+expect {
+    m = play(init(0), "dd")
+    j = update(m, 1, "frobnicate")
+    Str.starts_with(j.notice, "ERROR") and j.turns == m.turns and j.x == m.x and j.bank == m.bank and j.phase == m.phase
+}
+expect Str.starts_with(update(init(0), 1, "left right").notice, "ERROR") and update(init(0), 1, "left right").x == 0
+expect Str.starts_with(update(init(0), 1, "jump now").notice, "ERROR") and update(init(0), 1, "jump now").turns == 0
+expect Str.starts_with(update(init(0), 1, "").notice, "ERROR")
+expect Str.starts_with(play(init(0), "ddww").notice, "ERROR")
+expect Str.starts_with(play(init(0), "xx").notice, "ERROR")
+expect Str.starts_with(update(play(init(0), "d"), 1, "skill").notice, "ERROR")
+expect Str.starts_with(update(init(0), 1, "next").notice, "ERROR")
+expect Str.starts_with(update(play(init(0), "d"), 1, "challenge").notice, "ERROR")
+expect Str.starts_with(update(finish, 1, "right").notice, "ERROR") and update(finish, 1, "right").phase == "won"
+expect {
+    h = update(init(0), 1, "help")
+    j = update(h, 1, "junk words")
+    j.show_help and Str.contains(view(j), "ERROR")
+}
+
+# Debt economy: hint/overload/restart/challenge priced, debt survives reset.
+expect update(init(0), 1, "hint").debt == 10
+expect update(update(init(0), 1, "hint"), 1, "restart").debt == 10
+expect update(play(init(0), "d"), 1, "restart").debt == 50
+expect update(init(0), 1, "challenge").debt == 300 and update(init(0), 1, "challenge").stage == 4
+expect update(finish, 1, "next").debt == 0 and update(finish, 1, "next").stage == 4
+expect update(init(0), 1, "overload").debt == 25 and update(update(init(0), 1, "overload"), 1, "overload").debt == 50
+expect !update(update(init(0), 1, "overload"), 1, "overload").overload
+expect restore(snapshot(update(init(0), 1, "hint"))).debt == 10
+
+# Quit forfeits; loss restart eases; win next escalates to a harder rematch.
+expect update(play(init(0), "d"), 1, "quit").phase == "lost" and update(play(init(0), "d"), 1, "quit").lives == 0
+expect Str.starts_with(update(finish, 1, "quit").notice, "ERROR")
+expect {
+    lost_hard = play(init(0), "vddddddddd")
+    retry = update(lost_hard, 1, "restart")
+    lost_hard.phase == "lost" and lost_hard.difficulty == 3 and retry.difficulty == 2 and retry.debt == 50
+}
+expect {
+    won_c4 = play(update(init(0), 1, "c"), "ddwdddbddxdddxwdddxdd")
+    rematch = update(won_c4, 1, "next")
+    won_c4.phase == "won" and rematch.stage == 4 and rematch.boss_hp == 3 and rematch.difficulty == 3
+}
+
+# Pickup farming closed: re-grabbing the prism after death pays nothing.
+expect {
+    died = play(init(0), "ddwdaad")
+    regrab = play(died, "ddwd")
+    died.lives == 2 and died.bank == 25 and regrab.prism and regrab.bank == 25 and regrab.combo == 0
+}
+# Breaker farming closed: second flip after death opens circuit, pays 0.
+expect {
+    first = play(tower_one, "dddwddddxddb")
+    died = play(first, "d")
+    second = play(died, "dddwddddxddb")
+    first.circuit_open and died.lives == 2 and second.circuit_open and second.bank == first.bank and second.breaker_hits == 2
+}
+
+# Grade reachable and difficulty-adjusted; loss graded, S needs a win.
+expect grade(finish) == "S" and grade({ ..finish, difficulty: 1 }) == "A" and grade(play(init(0), "ddddddddd")) == "F"
+expect Str.contains(view(finish), "Grade S") and Str.contains(view(finish), "GOAL:") and Str.contains(view(finish), "DANGER:")
+
+# Snapshot forge bounds: unreachable wins/bank/lives/combo are clamped,
+# legacy JSON without the new fields still restores with defaults.
+expect {
+    forged = restore("{\"v\":1,\"stage\":3,\"phase\":\"won\",\"prism\":true,\"x\":17,\"bank\":999999,\"lives\":5,\"combo\":64,\"turns\":0,\"path\":\"\"}")
+    forged.phase == "in_progress" and forged.bank == 0 and forged.lives == 3 and forged.combo == 0 and forged.x == 0
+}
+expect {
+    path54 = RocText.text_of(List.repeat(100, 54))
+    forged = restore("{\"v\":1,\"stage\":3,\"phase\":\"won\",\"prism\":true,\"x\":17,\"bank\":999999,\"lives\":5,\"combo\":64,\"turns\":54,\"path\":\"${path54}\"}")
+    forged.phase == "won" and forged.bank == 3000 and forged.lives == 3 and forged.combo == 6
+}
+expect restore("{\"v\":1,\"stage\":1,\"lives\":3}").debt == 0 and !restore("{\"v\":1,\"stage\":1,\"lives\":3}").prism_banked
+expect restore(snapshot(play(init(0), "ddwdaad"))).bank == 25 and restore(snapshot(play(init(0), "ddwdaad"))).prism_banked

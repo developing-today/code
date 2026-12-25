@@ -119,7 +119,7 @@ assert.deepEqual(app.records().lines, []);
 const game = await WebWasmApp.instantiate(bytes);
 game.restore("ch1 1 0 0 0 3 0 0 0 0 1 0 0");
 assert.match(game.view(), /GOAL: clear 5 rooms/);
-assert.match(game.view(), /Buttons: \[down5\] \[down\] \[up\] \[up5\] \[submit\] \[hint\] \[help\]/);
+assert.match(game.view(), /Buttons: \[down5\] \[down\] \[up\] \[up5\] \[submit\] \[hint\] \[quit\] \[help\]/);
 const locked = (() => {
   game.update(1, "roll 10.6 2.4 0.53 10.05 0 0");
   return game.records();
@@ -138,16 +138,20 @@ assert.match(game.records().lines.join("\n"), /YOU WIN! All 5 rooms cleared\. Sc
 assert.match(game.view(), /Buttons: \[next\] \[example\] \[help\] \[reset\]/);
 assert.equal(game.snapshot(), "ch1 1 5 700 0 3 1 1 0 5 15 0 0");
 
-// Button-only lose: submitting guess 1 three times spends all 3 lives.
+// Button-only lose: submitting guess 1 three times spends all 3 lives
+// (and 25 debt per wrong answer at score 0); next retries the same set
+// unbanked with the debt kept plus 25 retry debt.
 // A legacy 10-field snapshot still restores into the same room.
 const losing = await WebWasmApp.instantiate(bytes);
 losing.restore("ch1 1 0 0 0 3 0 0 0 0");
 for (const line of ["submit", "submit", "submit"]) {
   losing.update(1, line);
 }
-assert.match(losing.records().lines.join("\n"), /GAME OVER - out of lives\. Score: 0 Grade: D/);
-assert.equal(losing.snapshot(), "ch1 1 0 0 0 0 1 0 0 0 1 0 0");
+assert.match(losing.records().lines.join("\n"), /GAME OVER - out of lives\. Score: 0 Grade: F/);
+assert.equal(losing.snapshot(), "ch1 1 0 0 0 0 1 0 0 0 1 0 75");
+losing.update(1, "next");
+assert.equal(losing.snapshot(), "ch1 1 0 0 0 3 0 0 0 0 1 0 100");
 
 console.log(
-  `Wallpaper Rolls web WASM: worked example (${worked.rolls} rolls and ${cases.length} independent cases) matched; ${refusals.length} refusals kept prior state; button-only win (700, grade S) and lose paths matched`,
+  `Wallpaper Rolls web WASM: worked example (${worked.rolls} rolls and ${cases.length} independent cases) matched; ${refusals.length} refusals kept prior state; button-only win (700, grade S) and lose/retry paths matched`,
 );
