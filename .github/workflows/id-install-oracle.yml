@@ -1,7 +1,8 @@
 # Clean-distro Linux installation oracle (#23089, acceptance item 2;
 # pkgs/id/book/research/releases.md, "First installation oracle", row 1).
 #
-# One job builds the `id` package (the flake's default, id-web) and packs
+# One job builds the `id` package (the root flake's id-web, which the
+# root `id` app runs) and packs
 # its runtime closure with pkgs/id/scripts/linux-install-oracle.sh. Each
 # matrix leg mounts that closure at /nix in a stock distribution image
 # that has no Nix and no network, and the same script identifies the
@@ -34,7 +35,8 @@ jobs:
   install-oracle-pack:
     name: "install oracle: build and pack id"
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # A cold id-web build alone can take well over an hour on this runner.
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -55,7 +57,9 @@ jobs:
       - name: Build id and pack its closure
         run: |
           set -euo pipefail
-          out="$(nix build ./pkgs/id#id-web --no-link --print-out-paths -L)"
+          # The root flake's id-web is the runtime build the root `id` app
+          # runs (no duplicate test phase; the named flake checks keep that).
+          out="$(nix build .#id-web --no-link --print-out-paths -L)"
           bash pkgs/id/scripts/linux-install-oracle.sh pack \
             --store-path "$out" --rev "$GITHUB_SHA" install-oracle-bundle
           cp pkgs/id/scripts/linux-install-oracle.sh install-oracle-bundle/
@@ -92,7 +96,7 @@ jobs:
           (cd bundle && sha256sum -c SHA256SUMS)
           mkdir -p root
           tar -C root -xzf bundle/closure.tar.gz
-          ls root/nix/store | wc -l
+          find root/nix/store -mindepth 1 -maxdepth 1 | wc -l
 
       - name: Run the oracle in a clean image
         env:

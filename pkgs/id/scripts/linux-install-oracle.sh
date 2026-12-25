@@ -387,4 +387,4 @@ done
 printf 'journal: %s checked valid; action in journal: %s\n' "${#journals[@]}" "$([ "$in_journal" = 1 ] && echo yes || echo no)"
 
 trap - EXIT
-verdict PASS done "journals=${#journals[@]},action_in_journal=$in_journal"
+verdict PASS complete "journals=${#journals[@]},action_in_journal=$in_journal"
