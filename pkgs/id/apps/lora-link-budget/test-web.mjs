@@ -27,8 +27,14 @@ const tenth = (v) => {
   const t = Math.round(Math.abs(v) * 10);
   return `${v < 0 && t > 0 ? "-" : ""}${Math.floor(t / 10).toLocaleString("en-US")}.${t % 10}`;
 };
-const nearHalf = (v) =>
-  Math.abs(Math.abs(v) * 10 - Math.floor(Math.abs(v) * 10) - 0.5) < 1e-3;
+// A value whose tenths digit sits on a rounding edge is skipped. The
+// edge widens with the value's size: the app's logarithms agree with
+// Math.log10 to about one part in a million, which at thousands of km
+// is several hundredths of a tenth.
+const nearHalf = (v) => {
+  const tenths = Math.abs(v) * 10;
+  return Math.abs(tenths - Math.floor(tenths) - 0.5) < Math.max(1e-3, tenths * 1e-6);
+};
 const fspl = (km, mhz) => 20 * Math.log10(km) + 20 * Math.log10(mhz) + 32.4478;
 
 // The worked example from #26020.

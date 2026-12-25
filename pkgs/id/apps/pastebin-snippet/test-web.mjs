@@ -189,7 +189,12 @@ const same = (cmd, where) => {
   const got = app.records();
   assert.equal(got.ok, ref.ok, `${where}: ${JSON.stringify(cmd)} ok`);
   assert.equal(got.message, ref.message, `${where}: ${JSON.stringify(cmd)} message`);
-  assert.deepEqual(got.lines, lines(ref), `${where}: ${JSON.stringify(cmd)} lines`);
+  // The reference model covers the paste desk; the arcade's intro and
+  // button rows that sit beside it outside a challenge are the app's own.
+  const desk = got.lines.filter(
+    (line) => !line.startsWith("Arcade challenge:") && !line.startsWith("Buttons:"),
+  );
+  assert.deepEqual(desk, lines(ref), `${where}: ${JSON.stringify(cmd)} lines`);
   checks++;
 };
 const send = (cmd, where) => {

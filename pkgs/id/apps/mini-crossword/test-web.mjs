@@ -64,7 +64,11 @@ for (let p = 0; p < grids.length; p++) {
     checks++;
   }
   assert.match(app.records().message, /^Solved! A clean solve/, `puzzle ${p + 1}`);
-  const rows = app.records().lines.slice(2, 7).map(line => line.slice(2).split(/\s+/).join(""));
+  // The grid's five rows follow its column-number header (1 2 3 4 5).
+  const squash = line => line.slice(2).split(/\s+/).join("");
+  const solved = app.records().lines;
+  const header = solved.findIndex(line => squash(line) === "12345");
+  const rows = solved.slice(header + 1, header + 6).map(squash);
   assert.deepEqual(rows, g, `grid ${p + 1}`);
   checks += 3;
 }
