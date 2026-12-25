@@ -29,6 +29,15 @@ import lib.RocList
 ##
 ## Losing a life sends the digger and the burrowers back to their starts.
 ## Clearing every burrower moves on to the next level; clearing level 3 wins.
+##
+## Each level also has a tick clock (240, then 210, then 180 ticks): running
+## it out loses a life, so waiting safely on the surface cannot stall a run
+## forever. Every command answers in the view's Notice line -- blocked moves,
+## missed pumps, unknown words and out-of-range seeds included -- and the
+## view always shows the GOAL, a DANGER line, a Hint and a state-aware
+## `Buttons: [...]` row whose labels work exactly as typed (case-insensitive,
+## bracketed or not, plus word/symbol aliases). Score is finite (kills only),
+## so there is nothing to farm; the final grade is S/A/B/C/D by score.
 
 Enemy : { id : U64, x : U64, y : U64, home_x : U64, home_y : U64, inflate : U64 }
 
@@ -48,6 +57,8 @@ Model : {
     score : U64,
     phase : Str,
     log : List(U64),
+    level_tick : U64,
+    notice : Str,
 }
 
 Game := {}.{
@@ -105,6 +116,25 @@ distance = |a, b| if a < b { b - a } else { a - b }
 soil_solid : List(Bool), U64, U64 -> Bool
 soil_solid = |soil, x, y| List.get(soil, cell(x, y)) ?? Bool.True
 
+dir_name : U64 -> Str
+dir_name = |d| List.get(["Up", "Left", "Down", "Right"], d) ?? "that way"
+
+## Tick clock per level: later levels have more burrowers and less time.
+level_clock : U64 -> U64
+level_clock = |lv| if lv == 1 { 240 } else if lv == 2 { 210 } else { 180 }
+
+ticks_left : Model -> U64
+ticks_left = |m| if m.level_tick >= level_clock(m.level) { 0 } else { level_clock(m.level) - m.level_tick }
+
+grade_for : U64 -> Str
+grade_for = |score| if score >= 3200 { "S" } else if score >= 2600 { "A" } else if score >= 2000 { "B" } else if score >= 1200 { "C" } else { "D" }
+
+nearest_enemy_dist : Model -> U64
+nearest_enemy_dist = |m| List.fold(m.enemies, 999, |best, e| {
+    d = distance(e.x, m.px) + distance(e.y, m.py)
+    if d < best { d } else { best }
+})
+
 level_layout : U64, U64 -> Level
 level_layout = |seed, lv| {
     soil = List.map(RocList.range(0, width * height), |i| i >= width)
@@ -133,7 +163,8 @@ init = |seed| {
     safe = seed % 1000000
     map = level_layout(safe, 1)
     { seed: safe, level: 1, tick: 0, soil: map.soil, enemies: map.enemies, apples: map.apples,
-      px: start_x, py: 0, face: down, lives: 3, score: 0, phase: "play", log: [] }
+      px: start_x, py: 0, face: down, lives: 3, score: 0, phase: "play", log: [],
+      level_tick: 0, notice: "Dig toward a burrower, get within 3 open cells in a straight line, then Pump four times." }
 }
 
 apple_at : Model, U64, U64 -> Bool
@@ -146,7 +177,7 @@ caught = |m| List.any(m.enemies, |e| e.x == m.px and e.y == m.py and e.inflate =
 die : Model -> Model
 die = |m| {
     lives = if m.lives == 0 { 0 } else { m.lives - 1 }
-    { ..m, lives, px: start_x, py: 0, face: down, phase: if lives == 0 { "over" } else { m.phase },
+    { ..m, lives, px: start_x, py: 0, face: down, level_tick: 0, phase: if lives == 0 { "over" } else { m.phase },
       enemies: List.map(m.enemies, |e| { ..e, x: e.home_x, y: e.home_y, inflate: 0 }) }
 }
 
@@ -166,27 +197,61 @@ pump_target = |m, x, y, remaining| {
     } }
 }
 
-player_action : Model, U64 -> { model : Model, pumped : U64 }
+hint_text : Model -> Str
+hint_text = |m| {
+    if m.phase == "won" { "Hint: press [Next] for a new field, or [Reset] to replay seed ${m.seed.to_str()} for a better grade." }
+    else if m.phase == "over" { "Hint: press [Reset] to retry seed ${m.seed.to_str()}, or [Next] for a new field." }
+    else {
+        match pump_target(m, m.px, m.py, 3) {
+            Ok(hit) => "Hint: Pump now -- a burrower is in range ahead at inflate ${hit.inflate.to_str()}/3; ${(4 - hit.inflate).to_str()} more pump(s) pop it. Keep pumping: unpumped burrowers deflate every 3rd tick."
+            Err(_) => match List.get(m.enemies, 0) {
+                Err(_) => "Hint: no burrowers left on this level."
+                Ok(first) => {
+                    near = List.fold(m.enemies, { x: first.x, y: first.y, d: distance(first.x, m.px) + distance(first.y, m.py) }, |best, e| {
+                        d = distance(e.x, m.px) + distance(e.y, m.py)
+                        if d < best.d { { x: e.x, y: e.y, d } } else { best }
+                    })
+                    dir = if near.x > m.px and distance(near.x, m.px) >= distance(near.y, m.py) { "Right" }
+                        else if near.x < m.px and distance(near.x, m.px) >= distance(near.y, m.py) { "Left" }
+                        else if near.y > m.py { "Down" } else { "Up" }
+                    "Hint: dig ${dir} toward the nearest burrower (${near.d.to_str()} cells away); line up within 3 open cells and Pump x4, or dig under an apple and step aside to drop it for 500+."
+                }
+            }
+        }
+    }
+}
+
+player_action : Model, U64 -> { model : Model, pumped : U64, notice : Str }
 player_action = |m, action| {
     if action < 4 {
         turned = { ..m, face: action }
-        moved = match neighbor(m.px, m.py, action) {
-            Err(_) => turned
-            Ok(p) => if apple_at(m, p.x, p.y) or List.any(m.enemies, |e| e.x == p.x and e.y == p.y and e.inflate > 0) {
-                turned
-            } else { { ..turned, px: p.x, py: p.y, soil: set_bool(m.soil, cell(p.x, p.y), Bool.False) } }
-        }
-        { model: moved, pumped: 999 }
-    } else if action == 4 {
-        match pump_target(m, m.px, m.py, 3) {
-            Err(_) => { model: m, pumped: 999 }
-            Ok(hit) => if hit.inflate == 3 {
-                { model: { ..m, enemies: List.keep_if(m.enemies, |e| e.id != hit.id), score: m.score + 200 + 50 * (hit.y / 3) }, pumped: hit.id }
+        match neighbor(m.px, m.py, action) {
+            Err(_) => { model: turned, pumped: 999, notice: "Blocked: the field edge is ${dir_name(action)} -- you turned that way and the tick passed." }
+            Ok(p) => if apple_at(m, p.x, p.y) {
+                { model: turned, pumped: 999, notice: "Blocked: an apple is ${dir_name(action)} and cannot be dug through -- dig under it and step aside to drop it. Tick passed." }
+            } else if List.any(m.enemies, |e| e.x == p.x and e.y == p.y and e.inflate > 0) {
+                { model: turned, pumped: 999, notice: "Blocked: an inflated burrower is ${dir_name(action)} -- Pump it instead of walking into it. Tick passed." }
             } else {
-                { model: { ..m, enemies: List.map(m.enemies, |e| if e.id == hit.id { { ..e, inflate: e.inflate + 1 } } else { e }) }, pumped: hit.id }
+                dug = soil_solid(m.soil, p.x, p.y)
+                { model: { ..turned, px: p.x, py: p.y, soil: set_bool(m.soil, cell(p.x, p.y), Bool.False) }, pumped: 999,
+                  notice: if dug { "Dug ${dir_name(action)}." } else { "Stepped ${dir_name(action)}." } }
             }
         }
-    } else { { model: m, pumped: 999 } }
+    } else if action == 4 {
+        match pump_target(m, m.px, m.py, 3) {
+            Err(_) => { model: m, pumped: 999, notice: "Pump missed: no burrower within 3 open cells ${dir_name(m.face)} (soil and apples block the pump). Tick passed." }
+            Ok(hit) => if hit.inflate == 3 {
+                points = 200 + 50 * (hit.y / 3)
+                { model: { ..m, enemies: List.keep_if(m.enemies, |e| e.id != hit.id), score: m.score + points }, pumped: hit.id,
+                  notice: "Popped a burrower for +${points.to_str()} points!" }
+            } else {
+                { model: { ..m, enemies: List.map(m.enemies, |e| if e.id == hit.id { { ..e, inflate: e.inflate + 1 } } else { e }) }, pumped: hit.id,
+                  notice: "Pumped a burrower to inflate ${(hit.inflate + 1).to_str()}/3 -- ${(3 - hit.inflate).to_str()} more pump(s) pop it; do not let it deflate." }
+            }
+        }
+    } else if action == 5 {
+        { model: m, pumped: 999, notice: "Waited a tick." }
+    } else { { model: m, pumped: 999, notice: "Unknown action -- no tick used. Try the Buttons row." } }
 }
 
 replace_apple : Model, Apple -> Model
@@ -273,32 +338,57 @@ chase = |m| {
 }
 
 finish_step : Model, Model, U64 -> Model
-finish_step = |before, current, a| { ..current, tick: before.tick + 1, log: List.append(before.log, a) }
+finish_step = |before, current, a| { ..current, tick: before.tick + 1, level_tick: before.level_tick + 1, log: List.append(before.log, a) }
 
 act : Model, U64 -> Model
 act = |m, action| {
-    if m.phase != "play" { m }
-    else {
+    if m.phase != "play" {
+        { ..m, notice: "Run ended (${m.phase}) -- that command used no tick. Press [Next] for a new field or [Reset] to replay seed ${m.seed.to_str()}." }
+    } else if action > 5 {
+        { ..m, notice: "Unknown action -- no tick used. Try the Buttons row." }
+    } else {
         aimed = player_action(m, action)
-        if caught(aimed.model) { finish_step(m, die(aimed.model), action) }
-        else {
+        if caught(aimed.model) {
+            dead_model = die(aimed.model)
+            { ..finish_step(m, dead_model, action), level_tick: 0,
+              notice: "Caught: you walked into a burrower. Life lost, ${dead_model.lives.to_str()} left; digger and burrowers reset, dug tunnels and score kept." }
+        } else {
             falling = apples_stage(aimed.model)
-            if falling.killed { finish_step(m, die(falling.model), action) }
-            else {
+            if falling.killed {
+                dead_model = die(falling.model)
+                { ..finish_step(m, dead_model, action), level_tick: 0,
+                  notice: "Crushed by a falling apple. Life lost, ${dead_model.lives.to_str()} left; digger and burrowers reset, dug tunnels and score kept." }
+            } else {
                 chased = if m.tick % 2 == 0 { chase(falling.model) } else { falling.model }
-                if m.tick % 2 == 0 and caught(chased) { finish_step(m, die(chased), action) }
-                else {
+                if m.tick % 2 == 0 and caught(chased) {
+                    dead_model = die(chased)
+                    { ..finish_step(m, dead_model, action), level_tick: 0,
+                      notice: "Caught: a burrower reached you. Life lost, ${dead_model.lives.to_str()} left; digger and burrowers reset, dug tunnels and score kept." }
+                } else {
+                    deflated = m.tick % 3 == 2 and List.any(chased.enemies, |e| e.id != aimed.pumped and e.inflate > 0)
                     state = if m.tick % 3 == 2 {
                         { ..chased, enemies: List.map(chased.enemies, |e| if e.id != aimed.pumped and e.inflate > 0 { { ..e, inflate: e.inflate - 1 } } else { e }) }
                     } else { chased }
-                    after = finish_step(m, state, action)
-                    if !List.is_empty(after.enemies) { after }
-                    else if after.level == 3 { { ..after, phase: "won" } }
-                    else {
+                    crush_note = if falling.model.score > aimed.model.score {
+                        " Apple drop bonus +${(falling.model.score - aimed.model.score).to_str()}."
+                    } else { "" }
+                    deflate_note = if deflated { " Unpumped burrowers deflated by one." } else { "" }
+                    after = { ..finish_step(m, state, action), notice: "${aimed.notice}${crush_note}${deflate_note}" }
+                    if !List.is_empty(after.enemies) {
+                        if after.level_tick >= level_clock(after.level) {
+                            timed = die(after)
+                            { ..timed, level_tick: 0,
+                              notice: "Clock ran out on level ${after.level.to_str()} (${level_clock(after.level).to_str()} ticks). Life lost, ${timed.lives.to_str()} left; digger and burrowers reset, dug tunnels and score kept." }
+                        } else { after }
+                    } else if after.level == 3 {
+                        { ..after, phase: "won", level_tick: 0,
+                          notice: "${after.notice} YOU WIN! All 3 levels cleared -- score ${after.score.to_str()}, grade ${grade_for(after.score)}, ${after.lives.to_str()} lives left. [Next] new field, [Reset] replay seed ${after.seed.to_str()}." }
+                    } else {
                         level = after.level + 1
                         field_next = level_layout(after.seed, level)
-                        { ..after, level, px: start_x, py: 0, face: down,
-                          soil: field_next.soil, enemies: field_next.enemies, apples: field_next.apples }
+                        { ..after, level, level_tick: 0, px: start_x, py: 0, face: down,
+                          soil: field_next.soil, enemies: field_next.enemies, apples: field_next.apples,
+                          notice: "${after.notice} Level ${after.level.to_str()} cleared! Level ${level.to_str()}: ${List.len(field_next.enemies).to_str()} burrowers, clock ${level_clock(level).to_str()} ticks." }
                     }
                 }
             }
@@ -311,14 +401,16 @@ pointer = |m, value| {
     x = RocJson.get_number_u64_or(value, "x", 0)
     y = RocJson.get_number_u64_or(value, "y", 0)
     button = RocJson.get_string_or(value, "button", "")
-    if RocJson.get_string_or(value, "event", "") != "release" or !RocJson.has_number_u64(value, "x") or !RocJson.has_number_u64(value, "y") or x >= width or y >= height {
+    if RocJson.get_string_or(value, "event", "") != "release" {
         m
+    } else if !RocJson.has_number_u64(value, "x") or !RocJson.has_number_u64(value, "y") or x >= width or y >= height {
+        { ..m, notice: "Click ignored: that cell is off the ${width.to_str()}x${height.to_str()} field -- no tick used." }
     } else if button == "secondary" or (button == "primary" and x == m.px and y == m.py) { act(m, 4) }
     else if button == "primary" {
         d = if distance(x, m.px) >= distance(y, m.py) { if x > m.px { 3 } else { 1 } }
             else { if y > m.py { 2 } else { 0 } }
         act(m, d)
-    } else { m }
+    } else { { ..m, notice: "Click ignored: unknown button \"${button}\" -- use primary to dig/step, secondary (or clicking the digger) to Pump. No tick used." } }
 }
 
 update : Model, U64, Str -> Model
@@ -328,23 +420,32 @@ update = |m, _seat, raw| {
     } else {
         text = RocText.lowercase(Str.trim(raw))
         match text {
-            "w" | "up" | "\u(1b)[a" => act(m, 0)
-            "a" | "left" | "\u(1b)[d" => act(m, 1)
-            "s" | "down" | "\u(1b)[b" => act(m, 2)
-            "d" | "right" | "\u(1b)[c" => act(m, 3)
-            "p" | "pump" => act(m, 4)
-            "." | "wait" => act(m, 5)
-            "restart" | "reset" | "r" => init(m.seed)
-            "next" => if m.phase == "play" { m } else { init((m.seed + 1) % 1000000) }
+            "w" | "up" | "[up]" | "^" | "[^]" | "north" | "\u(1b)[a" => act(m, 0)
+            "a" | "left" | "[left]" | "<" | "[<]" | "west" | "\u(1b)[d" => act(m, 1)
+            "s" | "down" | "[down]" | "v" | "[v]" | "south" | "\u(1b)[b" => act(m, 2)
+            "d" | "right" | "[right]" | ">" | "[>]" | "east" | "\u(1b)[c" => act(m, 3)
+            "p" | "pump" | "[pump]" | "fire" | "shoot" => act(m, 4)
+            "." | "wait" | "[wait]" | "stay" | "hold" => act(m, 5)
+            "hint" | "[hint]" | "help" | "?" => { ..m, notice: hint_text(m) }
+            "restart" | "reset" | "[reset]" | "r" | "retry" | "replay" => init(m.seed)
+            "next" | "[next]" | "continue" | "new game" => if m.phase == "play" {
+                { ..m, notice: "Next is only for after a run ends -- finish level ${m.level.to_str()} first, or [Reset] to replay seed ${m.seed.to_str()}. No tick used." }
+            } else { init((m.seed + 1) % 1000000) }
+            "new" => { ..m, notice: "Usage: new <seed> with a seed from 0 to 999999 (for example: new 5). No tick used." }
+            "" => { ..m, notice: "Empty command -- no tick used. Try the Buttons row, or Hint." }
             _ => match Str.split_on(text, " ") {
                 ["new", seed_text] => match U64.from_str(seed_text) {
-                    Ok(seed) => if seed < 1000000 { init(seed) } else { m }
-                    Err(_) => m
+                    Ok(seed) => if seed < 1000000 { init(seed) } else {
+                        { ..m, notice: "Seed ${seed.to_str()} is out of range: use 0 to 999999. No tick used." }
+                    }
+                    Err(_) => { ..m, notice: "\"${seed_text}\" is not a seed number: use new <seed> with 0 to 999999. No tick used." }
                 }
                 _ => match RocJson.decode(text) {
                     Ok(value) => if RocJson.get_string_or(value, "type", "") == "pointer" { pointer(m, value) }
-                        else if RocJson.get_string_or(value, "cap", "") == "time.tick" { act(m, 5) } else { m }
-                    Err(_) => m
+                        else if RocJson.get_string_or(value, "cap", "") == "time.tick" {
+                            if m.phase == "play" { act(m, 5) } else { m }
+                        } else { { ..m, notice: "Unknown command -- no tick used. Try the Buttons row, or Hint." } }
+                    Err(_) => { ..m, notice: "Unknown command \"${text}\" -- no tick used. Try Up/Left/Down/Right, Pump, Wait, Hint or Reset." }
                 }
             }
         }
@@ -362,12 +463,20 @@ rows_text = |m| {
 
 view : Model -> Str
 view = |m| {
-    banner = if m.phase == "won" { "YOU WIN! All 3 levels cleared. [Next] new field  [Reset] replay" }
-        else if m.phase == "over" { "GAME OVER. [Next] new field  [Reset] retry" }
-        else { "Pop every burrower: pump x4, or drop an apple on them." }
+    banner = if m.phase == "won" { "YOU WIN! All 3 levels cleared -- score ${m.score.to_str()}, grade ${grade_for(m.score)}, ${m.lives.to_str()} lives left." }
+        else if m.phase == "over" { "GAME OVER -- score ${m.score.to_str()}, grade ${grade_for(m.score)}, reached level ${m.level.to_str()}." }
+        else { "Level ${m.level.to_str()}: pop all ${List.len(m.enemies).to_str()} burrowers before the clock or your lives run out." }
+    buttons = if m.phase == "play" { "Buttons: [Up] [Left] [Down] [Right] [Pump] [Wait] [Hint] [Reset]" }
+        else { "Buttons: [Next] [Reset] [Hint]" }
+    wobbling = List.len(List.keep_if(m.apples, |a| a.state != 0))
+    nearest = if List.is_empty(m.enemies) { "none left" } else { "${nearest_enemy_dist(m).to_str()} cells away" }
+    danger = if m.phase == "play" {
+        "DANGER: burrowers chase through open tunnels every 2nd tick (nearest ${nearest}), unpumped ones deflate every 3rd tick, ${wobbling.to_str()} apple(s) wobbling/falling can crush you, and the level clock has ${ticks_left(m).to_str()} ticks left."
+    } else { "DANGER: none -- the run has ended. [Next] new field, [Reset] replay seed ${m.seed.to_str()}." }
     Str.join_with(List.concat(
-        ["TUNNEL DIGGER · level ${m.level.to_str()}/3 · score ${m.score.to_str()} · lives ${m.lives.to_str()} · burrowers ${List.len(m.enemies).to_str()}"],
-        List.concat(rows_text(m), [banner, "[<][^][v][>] dig  [Pump] P/space  [Wait] .  [Reset] R"])), "\n")
+        ["TUNNEL DIGGER \u(b7) level ${m.level.to_str()}/3 \u(b7) score ${m.score.to_str()} (grade ${grade_for(m.score)}) \u(b7) lives ${m.lives.to_str()} \u(b7) burrowers ${List.len(m.enemies).to_str()} \u(b7) clock ${ticks_left(m).to_str()}",
+         "GOAL: clear all 3 levels -- pop every burrower (Pump x4 within 3 open cells, or drop an apple on them for 500+) before your 3 lives or the level clock run out. Grade S at 3200+."],
+        List.concat(rows_text(m), [banner, danger, hint_text(m), "Notice: ${m.notice}", buttons])), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -384,6 +493,10 @@ records = |m| RocJson.encode_or(RocJson.Object([
     { key: "score", value: RocJson.Number(m.score.to_str()) },
     { key: "lives", value: RocJson.Number(m.lives.to_str()) },
     { key: "phase", value: RocJson.String(m.phase) },
+    { key: "notice", value: RocJson.String(m.notice) },
+    { key: "level_tick", value: RocJson.Number(m.level_tick.to_str()) },
+    { key: "ticks_left", value: RocJson.Number(ticks_left(m).to_str()) },
+    { key: "grade", value: RocJson.String(grade_for(m.score)) },
     { key: "rows", value: RocJson.from_strings(rows_text(m)) },
     { key: "digger", value: numbers([m.px, m.py, m.face]) },
     { key: "enemies", value: RocJson.Array(List.map(m.enemies, |e| numbers([e.id, e.x, e.y, e.inflate]))) },
@@ -566,9 +679,113 @@ expect {
     over = run(0, "1112221233555555")
     dead = { ..over, lives: 1 }
     gone = die(dead)
-    gone.phase == "over" and update(gone, 0, "s") == gone and Str.contains(wants(gone), "[]") and Str.contains(wants(init(0)), "time.tick")
+    refused = update(gone, 0, "s")
+    gone.phase == "over" and refused.tick == gone.tick and refused.log == gone.log and Str.contains(refused.notice, "[Next]") and Str.contains(wants(gone), "[]") and Str.contains(wants(init(0)), "time.tick")
 }
-expect play(init(0), ["new 5"]) == init(5) and play(run(5, "22"), ["restart"]) == init(5) and play(init(0), ["dance", "new x", "new 2000000"]) == init(0)
+expect play(init(0), ["new 5"]) == init(5) and play(run(5, "22"), ["restart"]) == init(5)
+expect {
+    dance = play(init(0), ["dance"])
+    bad_seed = play(init(0), ["new x"])
+    big_seed = play(init(0), ["new 2000000"])
+    bare_new = play(init(0), ["new"])
+    empty_cmd = play(init(0), [""])
+    dance.tick == 0 and dance.log == [] and Str.contains(dance.notice, "Unknown command") and
+        Str.contains(bad_seed.notice, "not a seed") and Str.contains(big_seed.notice, "out of range") and
+        Str.contains(bare_new.notice, "Usage: new <seed>") and Str.contains(empty_cmd.notice, "Empty command") and
+        bad_seed.tick == 0 and big_seed.tick == 0
+}
 # Quarter fixes: goal/buttons in view, R restarts, next only after the run ends.
 expect Str.contains(view(init(0)), "burrowers 2") and Str.contains(view(init(0)), "[Pump]") and play(run(5, "22"), ["r"]) == init(5)
-expect play(init(0), ["next"]) == init(0) and play({ ..init(0), phase: "won" }, ["next"]) == init(1) and Str.contains(view({ ..init(0), phase: "over" }), "GAME OVER")
+expect {
+    early_next = play(init(0), ["next"])
+    early_next.tick == 0 and early_next.log == [] and Str.contains(early_next.notice, "only for after a run ends") and
+        play({ ..init(0), phase: "won" }, ["next"]) == init(1) and Str.contains(view({ ..init(0), phase: "over" }), "GAME OVER")
+}
+
+## Arcade view: GOAL, DANGER, Hint, Notice and a verbatim state-aware
+## Buttons row in play, won and over states.
+expect {
+    fresh_view = view(init(0))
+    won_view = view({ ..init(0), phase: "won" })
+    over_view = view({ ..init(0), phase: "over" })
+    Str.contains(fresh_view, "GOAL:") and Str.contains(fresh_view, "DANGER:") and
+        Str.contains(fresh_view, "Hint:") and Str.contains(fresh_view, "Notice:") and
+        Str.contains(fresh_view, "Buttons: [Up] [Left] [Down] [Right] [Pump] [Wait] [Hint] [Reset]") and
+        Str.contains(won_view, "Buttons: [Next] [Reset] [Hint]") and
+        Str.contains(over_view, "Buttons: [Next] [Reset] [Hint]") and
+        Str.contains(fresh_view, "clock 240")
+}
+
+## Every Buttons label works exactly as typed; Hint uses no tick and Reset
+## preserves the seed.
+expect {
+    btns = play(init(0), ["Up", "Left", "Down", "Right", "Pump", "Wait", "Hint"])
+    btns.log == [0, 1, 2, 3, 4, 5] and btns.tick == 6 and Str.contains(btns.notice, "Hint:") and
+        play(btns, ["Reset"]) == init(0) and
+        play({ ..init(3), phase: "won" }, ["Next"]) == init(4) and
+        play({ ..init(3), phase: "over" }, ["Reset"]) == init(3)
+}
+
+## Bracketed, symbol, capitalised and word aliases drive the same commands.
+expect {
+    aliased = play(init(0), ["[up]", "<", "[^]", "v", "[>]", "[Pump]", "[Wait]", "[Hint]"])
+    caps = play(init(0), ["PUMP", "WaIt", "NORTH", "south"])
+    aliased.log == [0, 1, 0, 2, 3, 4, 5] and aliased.lives == 3 and
+        caps.log == [4, 5, 0, 2] and play(caps, ["RESET"]) == init(0)
+}
+
+## Blocked moves and missed pumps explain themselves (and still cost a tick).
+expect {
+    edge_bump = play(init(0), ["Up"])
+    pump_miss = play(init(0), ["Pump"])
+    apple_bump = run(0, "11122210")
+    Str.contains(edge_bump.notice, "field edge") and edge_bump.tick == 1 and
+        Str.contains(pump_miss.notice, "Pump missed") and pump_miss.tick == 1 and
+        Str.contains(apple_bump.notice, "an apple is Up")
+}
+
+## Hint uses no tick; an off-field click is refused with a notice.
+expect {
+    hinted = play(run(0, "22"), ["Hint"])
+    off_field = play(init(0), [Pointer.click("primary", 30, 2)])
+    hinted.tick == 2 and hinted.log == [2, 2] and Str.contains(hinted.notice, "Hint:") and
+        off_field.tick == 0 and off_field.log == [] and Str.contains(off_field.notice, "off the")
+}
+
+## The level clock escalates and grade bands are by score.
+expect [level_clock(1), level_clock(2), level_clock(3)] == [240, 210, 180] and
+    [grade_for(3200), grade_for(2600), grade_for(2000), grade_for(1200), grade_for(0)] == ["S", "A", "B", "C", "D"]
+
+## Waiting safely on the surface cannot stall forever: the clock takes a
+## life at 240 ticks and the third timeout ends the run (lose to completion).
+expect {
+    first_timeout = List.fold(List.repeat(5.U64, 240), init(0), |acc_m, wait_a| act(acc_m, wait_a))
+    first_timeout.lives == 2 and first_timeout.phase == "play" and first_timeout.level_tick == 0 and
+        Str.contains(first_timeout.notice, "Clock ran out")
+}
+expect {
+    lost = List.fold(List.repeat(5.U64, 720), init(0), |acc_m, wait_a| act(acc_m, wait_a))
+    lost.phase == "over" and lost.lives == 0 and lost.tick == 720 and lost.score == 0 and
+        Str.contains(view(lost), "GAME OVER") and Str.contains(view(lost), "grade D") and
+        Str.contains(view(lost), "Buttons: [Next] [Reset] [Hint]") and
+        play(lost, ["Next"]) == init(1) and play(lost, ["Reset"]) == init(0)
+}
+
+## A bot winning run ends won with grade/buttons, and Next/Reset preserve
+## the seed setup (next field is seed+1, reset replays the same seed).
+expect {
+    won_game = run(3, "111111122222222111111122444422233333333444422222222234444001001114444121111222244442222444422224444014444000014444")
+    won_game.phase == "won" and won_game.score == 2500 and Str.contains(view(won_game), "YOU WIN!") and
+        Str.contains(view(won_game), "grade B") and
+        Str.contains(view(won_game), "Buttons: [Next] [Reset] [Hint]") and
+        play(won_game, ["Next"]) == init(4) and play(won_game, ["Reset"]) == init(3)
+}
+
+## Snapshot format is unchanged: a snapshot taken after a refused command
+## still restores the same tick/score/log (the transient Notice is not saved).
+expect {
+    refused_snap = play(run(0, "22"), ["dance"])
+    restored_snap = restore(snapshot(refused_snap))
+    restored_snap.tick == refused_snap.tick and restored_snap.score == refused_snap.score and
+        restored_snap.log == refused_snap.log and Str.contains(snapshot(refused_snap), "\"actions\":\"22\"")
+}
