@@ -38,7 +38,9 @@ view = |model| layout(model, 80, 24)
 panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
-buttons = "[Example] [Challenge] [Hint] [Next] [Help] [Reset]"
+## Button labels are verbatim valid commands, so a host that sends the
+## label text (default-controls) and a player typing it get the same move.
+buttons = "[example] [challenge] [hint] [next] [help] [reset]"
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try an example")}\n${buttons}"
@@ -49,8 +51,60 @@ stdio_view = |model| "${Panel.text(panel(model))}\n${buttons}"
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
+full_help = "Epochs count seconds from 1970-01-01T00:00:00Z. ${help} Arcade: challenge (or play), answer <text> (or guess), hint (-25, or clue), next after a round; goal 400 in 5 rounds, 3 attempts in rounds 1-3 and 2 in pressure rounds 4-5; no undo or free skip, challenge cannot restart mid-game, and challenge off or lab quits and forfeits the score. Commands ignore case; reset keeps the seed and question rotation."
+
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Epochs count seconds from 1970-01-01T00:00:00Z. ${help} Arcade: challenge, answer <text>, hint (-25), next; goal 300 in 5 rounds; challenge off or lab exits.", { reset: init, example, apply })
+update = |model, _pid, raw| dispatch_line(model, raw, Bool.False)
+
+## `restoring` is true only for snapshot replay inside `restore`, which is
+## the one path allowed to apply a canonical `game ...` segment. A player
+## typing that segment is refused, so score, tries and hints cannot be
+## forged. Reset preserves the seed offset and games played instead of
+## wiping rotation back to the first question set; single-word reset, help
+## and example are matched case-insensitively (brackets included) here,
+## everything else goes through Commands.dispatch for its length and
+## multiline guards.
+dispatch_line : Model, Str, Bool -> Model
+dispatch_line = |model, raw, restoring| {
+    words = tokenize(raw)
+    head = normalize_head(Commands.arg(words, 0))
+    bounded = Str.count_utf8_bytes(raw) <= 160 and !Str.contains(Str.trim(raw), "\n") and !Str.contains(Str.trim(raw), "\r")
+    if bounded and List.len(words) == 1 and (head == "reset" or head == "restart") {
+        reset_model(model)
+    } else if bounded and List.len(words) == 1 and (head == "help" or head == "?" or head == "commands") {
+        { ..model, ok: Bool.True, message: full_help }
+    } else if bounded and List.len(words) == 1 and (head == "example" or head == "demo") {
+        example(model)
+    } else {
+        Commands.dispatch(model, raw, 160, full_help, { reset: |_seed| reset_model(model), example, apply: |m, submitted| apply(m, submitted, restoring) })
+    }
+}
+
+tokenize : Str -> List(Str)
+tokenize = |raw| {
+    bytes = List.map(Str.to_utf8(raw), |b| if b == 9 or b == 10 or b == 13 { 32 } else { b })
+    parts = Str.split_on(Str.from_utf8_lossy(bytes), " ")
+    List.fold(parts, [], |acc, part| if Str.is_empty(part) { acc } else { List.append(acc, part) })
+}
+
+lower_ascii : Str -> Str
+lower_ascii = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
+## Lowercase a command head and drop button brackets, so [challenge],
+## CHALLENGE and challenge all mean the same thing.
+normalize_head : Str -> Str
+normalize_head = |word| Str.from_utf8_lossy(List.keep_if(Str.to_utf8(lower_ascii(word)), |b| b != 91 and b != 93))
+
+## Every argument in this app is a number, a keyword, an ISO stamp or an
+## answer, and all of those parsers accept lowercase, so lowercasing every
+## word is safe and makes EPOCH, duration 1D 1H and zone UTC work too.
+normalize_words : List(Str) -> List(Str)
+normalize_words = |words|
+    if List.is_empty(words) {
+        words
+    } else {
+        List.concat([normalize_head(Commands.arg(words, 0))], List.map(List.drop_first(words, 1), lower_ascii))
+    }
 
 ## `mode` is 0 before any conversion, 1 for an instant and 2 for a duration.
 ## An instant's `value` is epoch milliseconds; a duration's is seconds.
@@ -60,12 +114,14 @@ update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Epochs count sec
 ## 5 lost. `round_no` runs 1 to 5 in a game, `tries` counts attempts left
 ## in the round, `qbase` is the rotating question offset and `plays` counts
 ## games started (kept when the arcade is off so questions keep rotating).
-## Every other arcade field is cleared while `game` is 0.
-Model : { mode : U64, value : U64, east : Bool, offset : U64, message : Str, ok : Bool, game : U64, round_no : U64, score : I64, streak : U64, tries : U64, hinted : Bool, qbase : U64, plays : U64 }
+## `seed` is the host seed reduced to a question offset (0 to 7), kept in
+## `qbase` while the arcade is off so snapshots preserve it. Every other
+## arcade field is cleared while `game` is 0.
+Model : { mode : U64, value : U64, east : Bool, offset : U64, message : Str, ok : Bool, game : U64, round_no : U64, score : I64, streak : U64, tries : U64, hinted : Bool, qbase : U64, plays : U64, seed : U64 }
 
 title = "Epoch & Duration Converter"
 app_id = "epoch-time-convert"
-help = "Try epoch 0, millis 1700000000000, iso 2024-02-29T12:30:00Z, duration 90061 or duration 1d 1h. Enter zone +05:30 to also show that offset."
+help = "Try epoch 0, millis 1700000000000, iso 2024-02-29T12:30:00Z, duration 90061 or duration 1d 1h. Enter zone +05:30 to also show that offset, or challenge for arcade rounds (goal 400)."
 
 day : U64
 day = 86400
@@ -90,10 +146,15 @@ max_offset : U64
 max_offset = 14 * 60
 
 init : U64 -> Model
-init = |_seed| { mode: 0, value: 0, east: Bool.True, offset: 0, message: help, ok: Bool.True, game: 0, round_no: 0, score: 0, streak: 0, tries: 0, hinted: Bool.False, qbase: 0, plays: 0 }
+init = |seed| { mode: 0, value: 0, east: Bool.True, offset: 0, message: help, ok: Bool.True, game: 0, round_no: 0, score: 0, streak: 0, tries: 0, hinted: Bool.False, qbase: seed % 8, plays: 0, seed: seed % 8 }
+
+## Reset clears the conversion and any challenge, but keeps the seed
+## offset and games played so it cannot reroll the question rotation.
+reset_model : Model -> Model
+reset_model = |model| { ..init(model.seed), plays: model.plays }
 
 example : Model -> Model
-example = |model| apply(model, ["epoch", "0"])
+example = |model| apply(model, ["epoch", "0"], Bool.False)
 
 ## Every accepted command leaves a message that depends only on the state,
 ## so a restored snapshot reads exactly like the session that made it.
@@ -111,32 +172,35 @@ settle = |model| {
     { ..model, ok: Bool.True, message }
 }
 
-apply : Model, List(Str) -> Model
-apply = |model, words| {
+apply : Model, List(Str), Bool -> Model
+apply = |model, raw_words, restoring| {
+    words = normalize_words(raw_words)
     command = Commands.arg(words, 0)
     count = List.len(words)
-    if command == "challenge" and count == 1 {
+    if List.contains(["challenge", "play", "start"], command) and count == 1 {
         start_game(model)
     } else if command == "challenge" and count == 2 and Commands.arg(words, 1) == "off" {
         exit_game(model)
-    } else if command == "lab" and count == 1 {
+    } else if List.contains(["lab", "quit", "exit"], command) and count == 1 {
         exit_game(model)
-    } else if command == "answer" and count >= 2 {
+    } else if List.contains(["answer", "guess"], command) and count >= 2 {
         answer_game(model, List.drop_first(words, 1))
-    } else if command == "hint" and count == 1 {
+    } else if List.contains(["hint", "clue"], command) and count == 1 {
         hint_game(model)
-    } else if command == "next" and count == 1 {
+    } else if List.contains(["next", "continue"], command) and count == 1 {
         next_game(model)
-    } else if command == "game" and count == 9 {
+    } else if command == "game" and count == 9 and restoring {
         restore_game(model, words)
-    } else if command == "epoch" and count == 2 {
+    } else if command == "game" {
+        Commands.fail(model, "Challenge state is restored from a snapshot, not typed: enter challenge to play.")
+    } else if List.contains(["epoch", "seconds"], command) and count == 2 {
         instant(model, digits(Str.to_utf8(Commands.arg(words, 1)), 12), 1000)
-    } else if command == "millis" and count == 2 {
+    } else if List.contains(["millis", "milliseconds", "ms"], command) and count == 2 {
         instant(model, digits(Str.to_utf8(Commands.arg(words, 1)), 15), 1)
     } else if command == "iso" and count == 2 {
         parsed = parse_iso(Commands.arg(words, 1))
         if parsed.ok { settle({ ..model, mode: 1, value: parsed.value }) } else { Commands.fail(model, parsed.why) }
-    } else if command == "duration" and count >= 2 and count <= 5 {
+    } else if List.contains(["duration", "span"], command) and count >= 2 and count <= 5 {
         span = parse_span(List.drop_first(words, 1))
         if !span.ok {
             Commands.fail(model, "Write a duration as whole seconds, like 90061, or as parts like 1d 1h 1m 1s.")
@@ -145,12 +209,55 @@ apply = |model, words| {
         } else {
             settle({ ..model, mode: 2, value: span.value })
         }
-    } else if command == "zone" and count == 2 {
+    } else if List.contains(["zone", "offset"], command) and count == 2 {
         zone = parse_zone(Commands.arg(words, 1))
         if zone.ok { settle({ ..model, east: zone.east, offset: zone.offset }) } else { Commands.fail(model, "Write an offset like +05:30, -08:00 or Z, at most 14 hours from UTC.") }
     } else {
-        Commands.fail(model, help)
+        usage_fail(model, command)
     }
+}
+
+## Invalid input says what was wrong instead of silently repeating the
+## converter help; undo and skip are refused by name because attempts,
+## paid hints and rounds are final.
+usage_fail : Model, Str -> Model
+usage_fail = |model, command| {
+    message = if command == "" {
+        "Enter a command: epoch 0, duration 90061, challenge, or help."
+    } else if List.contains(["challenge", "play", "start"], command) {
+        "Usage: challenge (or challenge off to quit and forfeit the score)."
+    } else if List.contains(["answer", "guess"], command) {
+        "Usage: answer <text>, like answer tuesday or answer 946684800."
+    } else if List.contains(["hint", "clue"], command) {
+        "Usage: hint (costs 25, once per round)."
+    } else if List.contains(["next", "continue"], command) {
+        "Usage: next (after a round is solved or missed, or after a win or loss)."
+    } else if List.contains(["lab", "quit", "exit"], command) {
+        "Usage: lab (quits the challenge and forfeits the score)."
+    } else if List.contains(["epoch", "seconds"], command) {
+        "Usage: epoch <seconds>, like epoch 1700000000."
+    } else if List.contains(["millis", "milliseconds", "ms"], command) {
+        "Usage: millis <milliseconds>, like millis 1700000000000."
+    } else if command == "iso" {
+        "Usage: iso <rfc3339>, like iso 2024-02-29T12:30:00Z."
+    } else if List.contains(["duration", "span"], command) {
+        "Usage: duration <seconds> or duration <parts...>, like duration 1d 1h."
+    } else if List.contains(["zone", "offset"], command) {
+        "Usage: zone <offset>, like zone +05:30 or zone Z."
+    } else if List.contains(["example", "demo"], command) {
+        "Usage: example"
+    } else if List.contains(["reset", "restart"], command) {
+        "Usage: reset"
+    } else if List.contains(["help", "?", "commands"], command) {
+        "Usage: help"
+    } else if List.contains(["undo", "back"], command) {
+        "No undo: attempts and paid hints are final. Enter next after the round, or lab to quit."
+    } else if command == "skip" {
+        "No free skip: finish the round, or lab to quit and forfeit the score."
+    } else {
+        "Unknown command \"${command}\". Enter help, epoch 0, duration 90061, or challenge."
+    }
+    Commands.fail(model, message)
 }
 
 instant : Model, { ok : Bool, value : U64 }, U64 -> Model
@@ -164,11 +271,17 @@ instant = |model, parsed, scale| {
     }
 }
 
-## Arcade challenge: 5 rounds from a rotating set of 8 questions, 3 attempts
-## per round scoring 100/60/30 by attempts left, plus a streak bonus of 10
-## per prior consecutive solve (at most 40). A hint costs 25, once a round.
-## Reaching 300 wins (grade S in 3 rounds, A in 4, B in 5); finishing round
-## 5 below 300 loses. Answers ignore case, spaces, commas and underscores,
+## Arcade challenge: 5 rounds from a rotating set of 8 questions. Attempts
+## taper as the rounds escalate: 3 in rounds 1-3, then 2 in pressure
+## rounds 4-5. A solve scores 100/60/30 by wrong attempts used, plus a
+## streak bonus of 10 per prior consecutive solve (at most 40). A hint
+## costs 25, once a round; re-reading a paid hint is free, but there is no
+## undo, no free skip and no mid-game restart. Reaching 400 wins (grade S
+## in 4 rounds, A in 5 with 450+, otherwise B; perfect play is 460 in 4,
+## and solving every round on the second attempt is exactly 400);
+## finishing round 5 below 400 loses (grade D from 300, otherwise F).
+## The seed offsets the question rotation and each new game advances it.
+## Answers ignore case, spaces, commas and underscores,
 ## so "answer Tue", "answer 946,684,800" and "answer 366 days" all count;
 ## weekday/month abbreviations and ms/ns unit short forms are accepted too.
 ## Verified answers: 1700000000 is 2023-11-14 (Tuesday), 2000-01-01 midnight
@@ -238,14 +351,22 @@ normalize_answer = |text| {
     Str.from_utf8_lossy(kept)
 }
 
-## Points a solve earns from this state: 100/60/30 by attempts left, plus
-## the streak bonus. On a solved round `streak` already counts this solve,
-## so the bonus is 10 per streak step before it.
+goal_points : I64
+goal_points = 400
+
+## Attempts a round starts with: pressure rounds 4-5 allow only 2.
+max_tries : U64 -> U64
+max_tries = |round_no| if round_no >= 4 { 2 } else { 3 }
+
+## Points a solve earns from this state: 100/60/30 by wrong attempts used
+## this round, plus the streak bonus. On a solved round `streak` already
+## counts this solve, so the bonus is 10 per streak step before it.
 gain_for : Model -> U64
 gain_for = |model| {
-    base_points = match model.tries {
-        3 => 100
-        2 => 60
+    wrongs = if model.tries >= max_tries(model.round_no) { 0 } else { max_tries(model.round_no) - model.tries }
+    base_points = match wrongs {
+        0 => 100
+        1 => 60
         _ => 30
     }
     bonus_steps = if model.streak == 0 { 0 } else if model.streak - 1 > 4 { 4 } else { model.streak - 1 }
@@ -253,7 +374,10 @@ gain_for = |model| {
 }
 
 grade_text : Model -> Str
-grade_text = |model| if model.round_no <= 3 { "S" } else if model.round_no == 4 { "A" } else { "B" }
+grade_text = |model| if model.round_no <= 4 { "S" } else if model.score >= 450 { "A" } else { "B" }
+
+lose_grade_text : Model -> Str
+lose_grade_text = |model| if model.score >= 300 { "D" } else { "F" }
 
 ## The arcade message depends only on the arcade fields, so a restored
 ## snapshot reads exactly like the session that made it.
@@ -263,27 +387,39 @@ game_message = |model| match model.game {
         hint_part = if model.hinted { "${question_hint(q_index(model))} " } else { "" }
         "DANGER: last attempt! ${hint_part}Answer with answer <text>."
     } else if model.hinted {
-        "${question_hint(q_index(model))} (${model.tries.to_str()} attempts left; answer <text>.)"
-    } else if model.tries < 3 {
+        "${question_hint(q_index(model))} (hint paid -25; ${model.tries.to_str()} attempts left; answer <text>.)"
+    } else if model.tries < max_tries(model.round_no) {
         "Not quite: ${model.tries.to_str()} attempts left. Try answer <text>, or hint (-25)."
     } else {
-        "Answer with answer <text> (3 attempts); hint costs 25, next after the round."
+        "Answer with answer <text> (${max_tries(model.round_no).to_str()} attempts this round; goal 400); hint costs 25, next after the round."
     }
     2 => "Correct: ${question_reveal(q_index(model))}. +${gain_for(model).to_str()} pts (streak ${model.streak.to_str()}). Enter next."
     3 => "Out of attempts: the answer was ${question_reveal(q_index(model))}. Enter next."
     4 => "WIN! ${model.score.to_str()} pts in ${model.round_no.to_str()} rounds: grade ${grade_text(model)}. Enter challenge to play again, or lab to exit."
-    5 => "LOSE: ${model.score.to_str()} pts after 5 rounds (goal 300), grade F. The answer was ${question_reveal(q_index(model))}. Enter challenge to retry, or lab to exit."
+    5 => "LOSE: ${model.score.to_str()} pts after 5 rounds (goal 400), grade ${lose_grade_text(model)}. The answer was ${question_reveal(q_index(model))}. Enter challenge to retry, or lab to exit."
     _ => help
 }
 
+## Starting is refused mid-game so a bad round cannot be rerolled for
+## free; quitting through lab first forfeits the score and still advances
+## the rotation. `plays` is capped so snapshots stay replayable.
 start_game : Model -> Model
 start_game = |model| {
-    fresh = { ..model, game: 1, round_no: 1, score: 0, streak: 0, tries: 3, hinted: Bool.False, qbase: (model.plays % 8 * 5) % 8, plays: model.plays + 1 }
-    { ..fresh, ok: Bool.True, message: game_message(fresh) }
+    if model.game == 1 or model.game == 2 or model.game == 3 {
+        Commands.fail(model, "A challenge is already running: finish it, or lab to quit and forfeit the score.")
+    } else {
+        fresh = { ..model, game: 1, round_no: 1, score: 0, streak: 0, tries: max_tries(1), hinted: Bool.False, qbase: (model.seed + (model.plays % 8) * 5) % 8, plays: if model.plays >= 999999999 { model.plays } else { model.plays + 1 } }
+        { ..fresh, ok: Bool.True, message: game_message(fresh) }
+    }
 }
 
 exit_game : Model -> Model
-exit_game = |model| settle({ ..model, game: 0, round_no: 0, score: 0, streak: 0, tries: 0, hinted: Bool.False, qbase: 0 })
+exit_game = |model|
+    if model.game == 0 {
+        Commands.fail(model, "No challenge is running: enter challenge to start.")
+    } else {
+        settle({ ..model, game: 0, round_no: 0, score: 0, streak: 0, tries: 0, hinted: Bool.False, qbase: model.seed })
+    }
 
 answer_game : Model, List(Str) -> Model
 answer_game = |model, words| {
@@ -295,7 +431,7 @@ answer_game = |model, words| {
     } else if answer_ok(q_index(model), given) {
         solved = { ..model, streak: model.streak + 1 }
         total = model.score + U64.to_i64_wrap(gain_for(solved))
-        phase = if total >= 300 { 4 } else if model.round_no == 5 { 5 } else { 2 }
+        phase = if total >= goal_points { 4 } else if model.round_no == 5 { 5 } else { 2 }
         done = { ..solved, game: phase, score: total }
         { ..done, ok: Bool.True, message: game_message(done) }
     } else {
@@ -321,7 +457,7 @@ hint_game = |model| {
 next_game : Model -> Model
 next_game = |model| {
     if model.game == 2 or model.game == 3 {
-        fresh = { ..model, game: 1, round_no: model.round_no + 1, tries: 3, hinted: Bool.False }
+        fresh = { ..model, game: 1, round_no: model.round_no + 1, tries: max_tries(model.round_no + 1), hinted: Bool.False }
         { ..fresh, ok: Bool.True, message: game_message(fresh) }
     } else if model.game == 4 or model.game == 5 {
         start_game(model)
@@ -347,18 +483,25 @@ restore_game = |model, words| {
     score = U64.to_i64_wrap(biased.value) - 10000
     parsed = phase.ok and round_no.ok and biased.ok and streak.ok and tries.ok and hinted.ok and qbase.ok and plays.ok
     ranged = phase.value <= 5 and round_no.value <= 5 and biased.value >= 9000 and biased.value <= 11000 and streak.value <= 5 and tries.value <= 3 and hinted.value <= 1 and qbase.value <= 7
+    ## Reachable states only. The win threshold accepts 300 so a legacy
+    ## snapshot of a game won under the old goal still restores as a win,
+    ## and a legacy off state carries qbase 0 (seed offset 0).
+    floored = score + 25 * U64.to_i64_wrap(round_no.value) >= 0
     shaped = match phase.value {
-        0 => round_no.value == 0 and score == 0 and streak.value == 0 and tries.value == 0 and hinted.value == 0 and qbase.value == 0
-        1 => round_no.value >= 1 and tries.value >= 1
-        2 => round_no.value >= 1 and round_no.value < 5 and streak.value >= 1 and tries.value >= 1 and score < 300
-        3 => round_no.value >= 1 and round_no.value < 5 and streak.value == 0 and tries.value == 0
-        4 => round_no.value >= 1 and streak.value >= 1 and tries.value >= 1 and score >= 300
-        _ => round_no.value == 5 and score < 300
+        0 => round_no.value == 0 and score == 0 and streak.value == 0 and tries.value == 0 and hinted.value == 0
+        1 => plays.value >= 1 and round_no.value >= 1 and tries.value >= 1 and streak.value < round_no.value and score < goal_points and floored
+        2 => plays.value >= 1 and round_no.value >= 1 and round_no.value < 5 and streak.value >= 1 and streak.value <= round_no.value and tries.value >= 1 and score < goal_points and floored
+        3 => plays.value >= 1 and round_no.value >= 1 and round_no.value < 5 and streak.value == 0 and tries.value == 0 and score < goal_points and floored
+        4 => plays.value >= 1 and round_no.value >= 1 and streak.value >= 1 and streak.value <= round_no.value and tries.value >= 1 and score >= 300 and score <= 540
+        _ => plays.value >= 1 and round_no.value == 5 and score < goal_points and floored and ((tries.value == 0 and streak.value == 0) or (tries.value >= 1 and streak.value >= 1))
     }
+    ## Recover the seed offset: off states store it in qbase, in-game
+    ## states encode it through qbase and the games already started.
+    seed = if phase.value == 0 or plays.value == 0 { qbase.value } else { (qbase.value + 40 - ((plays.value - 1) % 8 * 5) % 8) % 8 }
     if !parsed or !ranged or !shaped {
         Commands.fail(model, "That challenge state is not valid.")
     } else {
-        restored = { ..model, game: phase.value, round_no: round_no.value, score, streak: streak.value, tries: tries.value, hinted: hinted.value == 1, qbase: qbase.value, plays: plays.value }
+        restored = { ..model, game: phase.value, round_no: round_no.value, score, streak: streak.value, tries: tries.value, hinted: hinted.value == 1, qbase: qbase.value, plays: plays.value, seed }
         if phase.value == 0 { settle(restored) } else { { ..restored, ok: Bool.True, message: game_message(restored) } }
     }
 }
@@ -576,10 +719,11 @@ lines = |model| {
 game_lines : Model -> List(Str)
 game_lines = |model| {
     danger = if model.game == 1 and model.tries == 1 { " - DANGER: last attempt!" } else { "" }
+    pressure = if model.round_no >= 4 { " - pressure round (2 attempts max)" } else { "" }
     head = [
-        "Challenge: goal 300 | score ${model.score.to_str()} | round ${model.round_no.to_str()}/5 | streak ${model.streak.to_str()}",
+        "Challenge: goal 400 | score ${model.score.to_str()} | round ${model.round_no.to_str()}/5 | streak ${model.streak.to_str()}",
         question_prompt(q_index(model)),
-        "Attempts left: ${model.tries.to_str()}${danger}",
+        "Attempts left: ${model.tries.to_str()}${danger}${pressure}",
     ]
     if model.hinted { List.append(head, question_hint(q_index(model))) } else { head }
 }
@@ -613,7 +757,7 @@ snapshot = |m| {
         _ => []
     }
     hinted = if m.hinted { "1" } else { "0" }
-    arcade = if m.game == 0 and m.plays == 0 { [] } else { ["game ${m.game.to_str()} ${m.round_no.to_str()} ${I64.to_u64_wrap(m.score + 10000).to_str()} ${m.streak.to_str()} ${m.tries.to_str()} ${hinted} ${m.qbase.to_str()} ${m.plays.to_str()}"] }
+    arcade = if m.game == 0 and m.plays == 0 and m.qbase == 0 { [] } else { ["game ${m.game.to_str()} ${m.round_no.to_str()} ${I64.to_u64_wrap(m.score + 10000).to_str()} ${m.streak.to_str()} ${m.tries.to_str()} ${hinted} ${m.qbase.to_str()} ${m.plays.to_str()}"] }
     Str.join_with(List.concat(List.concat(zone, shown), arcade), "; ")
 }
 
@@ -622,7 +766,7 @@ restore = |text| {
     parts = if text == "" { [] } else { Str.split_on(text, "; ") }
     replayed = List.fold(parts, { model: init(0), good: Bool.True }, |acc, part| {
         known = Str.starts_with(part, "zone ") or Str.starts_with(part, "millis ") or Str.starts_with(part, "duration ") or Str.starts_with(part, "game ")
-        next = update(acc.model, 1, part)
+        next = dispatch_line(acc.model, part, Bool.True)
         { model: next, good: acc.good and known and next.ok }
     })
     if replayed.good { replayed.model } else { init(0) }
@@ -691,13 +835,13 @@ expect view(restore(snapshot(example(init(0))))) == view(example(init(0)))
 expect Str.contains(view(example(init(0))), "Epoch & Duration Converter") and Str.contains(records(example(init(0))), "UTC: 1970-01-01T00:00:00Z")
 expect Str.contains(stdio_view(update(init(0), 1, "duration 90061")), "Duration: 1d 1h 1m 1s")
 # Arcade challenge: start, wrong, correct, hint, danger and next.
-expect lines(update(init(0), 1, "challenge")) == ["Challenge: goal 300 | score 0 | round 1/5 | streak 0", "Q: Epoch 1700000000 UTC falls on which weekday?", "Attempts left: 3"]
-expect update(init(0), 1, "challenge").message == "Answer with answer <text> (3 attempts); hint costs 25, next after the round."
+expect lines(update(init(0), 1, "challenge")) == ["Challenge: goal 400 | score 0 | round 1/5 | streak 0", "Q: Epoch 1700000000 UTC falls on which weekday?", "Attempts left: 3"]
+expect update(init(0), 1, "challenge").message == "Answer with answer <text> (3 attempts this round; goal 400); hint costs 25, next after the round."
 expect update(update(init(0), 1, "challenge"), 1, "answer monday").message == "Not quite: 2 attempts left. Try answer <text>, or hint (-25)."
 expect update(update(update(init(0), 1, "challenge"), 1, "answer monday"), 1, "answer TUE").score == 60
 expect update(update(update(init(0), 1, "challenge"), 1, "answer monday"), 1, "answer TUE").message == "Correct: Tuesday (2023-11-14). +60 pts (streak 1). Enter next."
 expect update(update(init(0), 1, "challenge"), 1, "hint").score == -25
-expect update(update(init(0), 1, "challenge"), 1, "hint").message == "Hint: November 2023; 2023-11-01 was a Wednesday. (3 attempts left; answer <text>.)"
+expect update(update(init(0), 1, "challenge"), 1, "hint").message == "Hint: November 2023; 2023-11-01 was a Wednesday. (hint paid -25; 3 attempts left; answer <text>.)"
 expect update(update(update(init(0), 1, "challenge"), 1, "hint"), 1, "hint").score == -25
 expect update(update(update(init(0), 1, "challenge"), 1, "answer monday"), 1, "answer friday").message == "DANGER: last attempt! Answer with answer <text>."
 expect List.last(lines(update(update(update(init(0), 1, "challenge"), 1, "answer monday"), 1, "answer friday"))) == Ok("Attempts left: 1 - DANGER: last attempt!")
@@ -705,17 +849,27 @@ expect List.fold(["challenge", "answer monday", "answer tue", "next", "answer 94
 expect List.fold(["challenge", "answer monday", "answer tue", "next", "answer 946,684,800"], init(0), |m, c| update(m, 1, c)).score == 170
 expect List.fold(["challenge", "answer nope", "answer nope", "answer nope"], init(0), |m, c| update(m, 1, c)).message == "Out of attempts: the answer was Tuesday (2023-11-14). Enter next."
 expect List.fold(["challenge", "answer nope", "answer nope", "answer nope", "next"], init(0), |m, c| update(m, 1, c)).round_no == 2
-# Perfect play wins in 3 rounds; slow play still wins in 5 with grade B,
-# which also proves the 366-days and year-2100 answers.
-expect List.fold(["challenge", "answer tuesday", "next", "answer 946684800", "next", "answer milliseconds"], init(0), |m, c| update(m, 1, c)).message == "WIN! 330 pts in 3 rounds: grade S. Enter challenge to play again, or lab to exit."
-expect List.fold(["challenge", "answer tuesday", "next", "answer 946684800", "next", "answer milliseconds"], init(0), |m, c| update(m, 1, c)).game == 4
-expect List.fold(["challenge", "answer nope", "answer nope", "answer tue", "next", "answer nope", "answer nope", "answer 946684800", "next", "answer nope", "answer nope", "answer ms", "next", "answer 366 days", "next", "answer 2100"], init(0), |m, c| update(m, 1, c)).message == "WIN! 390 pts in 5 rounds: grade B. Enter challenge to play again, or lab to exit."
-# Missing every round loses; the next game rotates to later questions,
-# proving the leap-day epoch, month and nanoseconds answers.
-expect List.fold(["challenge", "answer nope", "answer nope", "answer nope", "next", "answer nope", "answer nope", "answer nope", "next", "answer nope", "answer nope", "answer nope", "next", "answer nope", "answer nope", "answer nope", "next", "answer nope", "answer nope", "answer nope"], init(0), |m, c| update(m, 1, c)).message == "LOSE: 0 pts after 5 rounds (goal 300), grade F. The answer was 2100. Enter challenge to retry, or lab to exit."
+# Perfect play reaches 330 after 3 rounds and wins in 4 with grade S;
+# solving every round on the second attempt wins in 5 with exactly 400
+# and grade B, which also proves the 366-days and year-2100 answers.
+expect List.fold(["challenge", "answer tuesday", "next", "answer 946684800", "next", "answer milliseconds"], init(0), |m, c| update(m, 1, c)).message == "Correct: milliseconds. +120 pts (streak 3). Enter next."
+expect List.fold(["challenge", "answer tuesday", "next", "answer 946684800", "next", "answer milliseconds", "next", "answer 366 days"], init(0), |m, c| update(m, 1, c)).message == "WIN! 460 pts in 4 rounds: grade S. Enter challenge to play again, or lab to exit."
+expect List.fold(["challenge", "answer tuesday", "next", "answer 946684800", "next", "answer milliseconds", "next", "answer 366 days"], init(0), |m, c| update(m, 1, c)).game == 4
+expect List.fold(["challenge", "answer nope", "answer tue", "next", "answer nope", "answer 946684800", "next", "answer nope", "answer ms", "next", "answer nope", "answer 366 days", "next", "answer nope", "answer 2100"], init(0), |m, c| update(m, 1, c)).message == "WIN! 400 pts in 5 rounds: grade B. Enter challenge to play again, or lab to exit."
+# Hinting every early round still wins in 5, with grade A at 500.
+expect List.fold(["challenge", "hint", "answer tue", "next", "hint", "answer 946684800", "next", "hint", "answer ms", "next", "hint", "answer 366 days", "next", "answer 2100"], init(0), |m, c| update(m, 1, c)).message == "WIN! 500 pts in 5 rounds: grade A. Enter challenge to play again, or lab to exit."
+# Last-attempt solves early, then perfect pressure rounds, fall 10 short.
+expect List.fold(["challenge", "answer nope", "answer nope", "answer tue", "next", "answer nope", "answer nope", "answer 946684800", "next", "answer nope", "answer nope", "answer ms", "next", "answer 366 days", "next", "answer 2100"], init(0), |m, c| update(m, 1, c)).message == "LOSE: 390 pts after 5 rounds (goal 400), grade D. The answer was 2100. Enter challenge to retry, or lab to exit."
+# Missing every round loses (pressure rounds 4-5 allow only 2 attempts);
+# the next game rotates to later questions, proving the leap-day epoch,
+# month and nanoseconds answers.
+expect List.fold(["challenge", "answer nope", "answer nope", "answer nope", "next", "answer nope", "answer nope", "answer nope", "next", "answer nope", "answer nope", "answer nope", "next", "answer nope", "answer nope", "next", "answer nope", "answer nope"], init(0), |m, c| update(m, 1, c)).message == "LOSE: 0 pts after 5 rounds (goal 400), grade F. The answer was 2100. Enter challenge to retry, or lab to exit."
+expect List.fold(["challenge", "answer tue", "next", "answer 946684800", "next", "answer ms", "next"], init(0), |m, c| update(m, 1, c)).tries == 2
+expect List.last(lines(List.fold(["challenge", "answer tue", "next", "answer 946684800", "next", "answer ms", "next"], init(0), |m, c| update(m, 1, c)))) == Ok("Attempts left: 2 - pressure round (2 attempts max)")
+expect List.fold(["challenge", "answer tue", "next", "answer 946684800", "next", "answer ms", "next", "answer nope"], init(0), |m, c| update(m, 1, c)).message == "DANGER: last attempt! Answer with answer <text>."
 expect List.fold(["challenge", "lab", "challenge"], init(0), |m, c| update(m, 1, c)).qbase == 5
 expect List.contains(lines(List.fold(["challenge", "lab", "challenge"], init(0), |m, c| update(m, 1, c))), "Q: Epoch seconds for 2024-02-29 at midnight UTC?")
-expect List.fold(["challenge", "lab", "challenge", "answer 1709164800", "next", "answer September", "next", "answer ns"], init(0), |m, c| update(m, 1, c)).message == "WIN! 330 pts in 3 rounds: grade S. Enter challenge to play again, or lab to exit."
+expect List.fold(["challenge", "lab", "challenge", "answer 1709164800", "next", "answer September", "next", "answer ns", "next", "answer tuesday"], init(0), |m, c| update(m, 1, c)).message == "WIN! 460 pts in 4 rounds: grade S. Enter challenge to play again, or lab to exit."
 # Exiting, invalid arcade commands and converting mid-game.
 expect update(update(init(0), 1, "challenge"), 1, "challenge off").game == 0 and lines(update(update(init(0), 1, "challenge"), 1, "lab")) == []
 expect snapshot(update(update(init(0), 1, "challenge"), 1, "lab")) == "game 0 0 10000 0 0 0 0 1"
@@ -723,8 +877,8 @@ expect !update(init(0), 1, "answer tuesday").ok and !update(init(0), 1, "hint").
 expect !update(update(init(0), 1, "challenge"), 1, "next").ok
 expect List.first(lines(update(update(init(0), 1, "challenge"), 1, "epoch 0"))) == Ok("UTC: 1970-01-01T00:00:00Z")
 expect update(update(init(0), 1, "challenge"), 1, "epoch 0").game == 1
-expect Str.contains(view(init(0)), "[Example] [Challenge] [Hint] [Next] [Help] [Reset]")
-expect Str.contains(stdio_view(update(init(0), 1, "challenge")), "Challenge: goal 300 | score 0 | round 1/5 | streak 0")
+expect Str.contains(view(init(0)), "[example] [challenge] [hint] [next] [help] [reset]")
+expect Str.contains(stdio_view(update(init(0), 1, "challenge")), "Challenge: goal 400 | score 0 | round 1/5 | streak 0")
 # Arcade snapshots round-trip exactly; legacy snapshots restore arcade-off.
 expect snapshot(List.fold(["challenge", "hint", "answer monday"], init(0), |m, c| update(m, 1, c))) == "game 1 1 9975 0 2 1 0 1"
 expect restore(snapshot(List.fold(["challenge", "hint", "answer monday"], init(0), |m, c| update(m, 1, c)))) == List.fold(["challenge", "hint", "answer monday"], init(0), |m, c| update(m, 1, c))
@@ -733,3 +887,46 @@ expect restore(snapshot(List.fold(["zone +05:30", "epoch 0", "challenge", "answe
 expect restore(snapshot(update(update(init(0), 1, "challenge"), 1, "lab"))) == update(update(init(0), 1, "challenge"), 1, "lab")
 expect restore("millis 0").game == 0 and restore("zone +05:30; duration 61").game == 0 and restore("").plays == 0
 expect restore("game 9 1 10000 0 3 0 0 1") == init(0) and restore("game 1 1 10000 0 3 0 0") == init(0)
+
+# Buttons are verbatim commands; case, brackets and word aliases work on
+# the text box and terminal alike, including converter commands.
+expect update(init(0), 1, "[example]").ok and update(init(0), 1, "[challenge]").game == 1 and update(init(0), 1, "[help]").ok and lines(update(init(0), 1, "[reset]")) == []
+expect update(update(init(0), 1, "challenge"), 1, "[hint]").score == -25
+expect List.fold(["challenge", "answer tue", "[next]"], init(0), |m, c| update(m, 1, c)).round_no == 2
+expect update(init(0), 1, "CHALLENGE").game == 1 and update(update(init(0), 1, "challenge"), 1, "ANSWER TUE").score == 100
+expect lines(update(init(0), 1, "EPOCH 0")) == lines(example(init(0)))
+expect lines(update(init(0), 1, "duration 1D 1H")) == lines(update(init(0), 1, "duration 1d 1h"))
+expect update(update(init(0), 1, "zone +05:30"), 1, "zone UTC") == init(0)
+expect update(init(0), 1, "play").game == 1 and update(update(init(0), 1, "challenge"), 1, "clue").score == -25
+expect update(update(init(0), 1, "challenge"), 1, "guess tue").score == 100
+expect Str.contains(update(init(0), 1, "HELP").message, "goal 400") and update(init(0), 1, "RESET").ok
+# No free restart, skip, undo or forged snapshot state; invalid input is
+# answered specifically and leaves the round untouched.
+expect !List.fold(["challenge", "answer nope", "challenge"], init(0), |m, c| update(m, 1, c)).ok
+expect List.fold(["challenge", "answer nope", "challenge"], init(0), |m, c| update(m, 1, c)).tries == 2
+expect !update(init(0), 1, "game 4 1 10460 4 2 0 0 1").ok and update(init(0), 1, "game 4 1 10460 4 2 0 0 1").game == 0
+expect List.fold(["challenge", "hint", "answer nope", "game 1 1 10000 0 3 0 0 1"], init(0), |m, c| update(m, 1, c)).score == -25
+expect List.fold(["challenge", "hint", "answer nope", "game 1 1 10000 0 3 0 0 1"], init(0), |m, c| update(m, 1, c)).tries == 2
+expect Str.contains(update(update(init(0), 1, "challenge"), 1, "skip").message, "No free skip")
+expect Str.contains(update(update(init(0), 1, "challenge"), 1, "undo").message, "No undo")
+expect !update(init(0), 1, "lab").ok and !update(init(0), 1, "").ok
+expect update(init(0), 1, "challenge extra").message == "Usage: challenge (or challenge off to quit and forfeit the score)."
+expect update(init(0), 1, "answer").message == "Usage: answer <text>, like answer tuesday or answer 946684800."
+expect Str.contains(update(init(0), 1, "frobnicate").message, "Unknown command")
+expect List.fold(["challenge", "answer tue", "lab"], init(0), |m, c| update(m, 1, c)).score == 0
+# The seed offsets the rotation, reset keeps seed and plays, and next
+# after a win starts the rotated next game.
+expect update(init(3), 1, "challenge").qbase == 3 and update(init(11), 1, "challenge").qbase == 3
+expect List.contains(lines(update(init(3), 1, "challenge")), "Q: Days between epoch 946684800 and 978307200?")
+expect List.fold(["challenge", "lab", "reset"], init(0), |m, c| update(m, 1, c)).plays == 1
+expect List.fold(["challenge", "lab", "reset", "challenge"], init(0), |m, c| update(m, 1, c)).qbase == 5
+expect List.fold(["challenge", "answer tue", "next", "answer 946684800", "next", "answer ms", "next", "answer 366 days", "next"], init(0), |m, c| update(m, 1, c)).round_no == 1
+expect List.fold(["challenge", "answer tue", "next", "answer 946684800", "next", "answer ms", "next", "answer 366 days", "next"], init(0), |m, c| update(m, 1, c)).qbase == 5
+# Snapshots preserve the seed offset; legacy wins still restore, and
+# impossible arcade states fall back to a fresh session.
+expect snapshot(init(3)) == "game 0 0 10000 0 0 0 3 0" and restore(snapshot(init(3))) == init(3)
+expect restore(snapshot(update(init(3), 1, "challenge"))) == update(init(3), 1, "challenge")
+expect restore("game 4 3 10330 3 3 0 0 1").game == 4
+expect restore("game 4 3 10330 3 3 0 0 1").message == "WIN! 330 pts in 3 rounds: grade S. Enter challenge to play again, or lab to exit."
+expect restore("game 1 1 10400 0 3 0 0 1") == init(0) and restore("game 2 1 10100 5 3 0 0 1") == init(0)
+expect restore("game 5 5 10000 0 2 0 0 1") == init(0)
