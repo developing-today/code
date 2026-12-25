@@ -277,6 +277,60 @@ pub const CONTROL_ROWS: &[ControlRow] = &[
         windows: "settings page layout",
         gnome: "AdwPreferencesWindow",
     },
+    ControlRow {
+        kind: "preference",
+        mac: "settings row control",
+        windows: "SettingsCard control",
+        gnome: "AdwActionRow",
+    },
+    ControlRow {
+        kind: "note",
+        mac: "secondary label",
+        windows: "TextBlock (secondary)",
+        gnome: "GtkLabel (dim-label)",
+    },
+    ControlRow {
+        kind: "code",
+        mac: "label (Dynamic Type body monospaced)",
+        windows: "TextBlock (monospaced)",
+        gnome: "label (libadwaita monospace class)",
+    },
+    ControlRow {
+        kind: "pre",
+        mac: "scroll view with monospaced text view",
+        windows: "ScrollViewer with monospaced TextBlock",
+        gnome: "GtkScrolledWindow with monospace GtkTextView",
+    },
+    ControlRow {
+        kind: "divider",
+        mac: "NSBox (separator)",
+        windows: "MenuFlyoutSeparator",
+        gnome: "GtkSeparator",
+    },
+    ControlRow {
+        kind: "panel",
+        mac: "grouped box",
+        windows: "card container",
+        gnome: "card style class",
+    },
+    ControlRow {
+        kind: "split",
+        mac: "NSSplitView",
+        windows: "SplitView",
+        gnome: "GtkPaned",
+    },
+    ControlRow {
+        kind: "status-bar",
+        mac: "bottom status bar",
+        windows: "InfoBar status strip",
+        gnome: "GtkActionBar status strip",
+    },
+    ControlRow {
+        kind: "embed-slot",
+        mac: "embedded view container",
+        windows: "ContentPresenter host container",
+        gnome: "AdwBin embedded container",
+    },
 ];
 
 /// The control for a variant-driven kind on `platform` (#5852 §2,

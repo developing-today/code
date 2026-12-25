@@ -18,7 +18,9 @@
 //! - [`host`]: host mode's supervisor state for #10693 (packet P1) — the
 //!   lifecycle host file, transitions, rebuild, per-state census, and
 //!   the replaying supervisor over one data root; [`host_opener`] puts
-//!   its admission rule around a hub's storage opener.
+//!   its admission rule around a hub's storage opener; [`host_migration`]
+//!   orchestrates atomic live world migration between hosts (#20627);
+//!   [`host_replica`] manages hosted read-only world replicas (#20628).
 //! - [`creator_announcements`]: scheduled creator announcements — the
 //!   durable local schedule and its evaluator, which fires late after
 //!   downtime and records the lateness (#13743).
@@ -111,7 +113,9 @@ pub mod host;
 pub mod host_control;
 pub mod host_drill;
 pub mod host_drill_schedule;
+pub mod host_migration;
 pub mod host_opener;
+pub mod host_replica;
 pub mod host_snapshots;
 pub mod input_framing;
 pub mod instance_persistence;
