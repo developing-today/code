@@ -1356,7 +1356,7 @@ export function atmosphere(api) {
             st.synced=false
             pendingGateSounds.delete(rk)
             a.sound('gate')
-          }else if(ms>=st.nextWriteAt&&api.online?.()!==true){
+          }else if(ms>=st.nextWriteAt&&api.objects.some(o=>o.kind==='button'&&o.key===rk&&canAutoWrite(o))){
             st.nextWriteAt=ms+AUTO_CLOSE_RETRY_MS
             api.write?.(rk,true)
             if(readEffective(rk,false)===true){
