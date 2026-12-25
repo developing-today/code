@@ -23,6 +23,41 @@ jobs:
       - name: Check provenance matrix
         run: bun run provenance:check
 
+  pm-search:
+    name: PM search Worker and roster contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - name: Test and build the pm-search Worker release candidate
+        working-directory: pkgs/pm-search/worker
+        run: |
+          bun install --frozen-lockfile
+          bun test
+          bun run deploy -- --dry-run
+
+      - name: Test the PM Console Worker binding roster
+        working-directory: pm-stack/console
+        run: bun test ./test/worker-checks.test.ts
+
+      - name: Test the Platform Worker inventory
+        working-directory: pm-stack/platform
+        run: bun test
+
+      - name: Test the pm-search release workflow contract
+        run: python3 -I scripts/tests/test_pm_search_release_workflow.py
+
   test:
     name: aggregator + projector + dispatch + python suites + quota exporters
     runs-on: ubuntu-latest
