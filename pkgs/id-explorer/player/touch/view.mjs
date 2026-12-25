@@ -222,6 +222,7 @@ export function edgeAt(n, box, x, y) {
     || !Number.isFinite(x) || !Number.isFinite(y)) return null;
   const pad = 0.35, span = n + 2 * pad;
   const u = (x - box.left) / box.width * span - pad, v = (y - box.top) / box.height * span - pad;
+  if (!Number.isFinite(u) || !Number.isFinite(v) || u < -pad || u > n + pad || v < -pad || v > n + pad) return null;
   const column = Math.min(n - 1, Math.max(0, Math.floor(u))), line = Math.min(n - 1, Math.max(0, Math.floor(v)));
   const choices = [
     [Math.abs(v - line), "h", line, column], [Math.abs(v - line - 1), "h", line + 1, column],
@@ -269,7 +270,7 @@ export function createTouch(id, { send, active = () => true }) {
   let screen = null, last = null, held = null, holdEpoch = 0, stopEpoch = 0, painted = "", looping = null, checking = null, refused = false;
   let padStyle = getPadStyle();
   const sticks = new Map();
-  const swallowedNodes = new Set();
+  let swallowedNodes = new WeakSet();
   let holdAbort = null;
   const holdBag = [];
   const getDoc = () => root.ownerDocument ?? (typeof document !== "undefined" ? document : null);
@@ -315,7 +316,7 @@ export function createTouch(id, { send, active = () => true }) {
     }
   }
   function onHoldClearAll() {
-    swallowedNodes.clear();
+    swallowedNodes = new WeakSet();
     release();
   }
   function onHoldPointerEnd(event) {
@@ -326,7 +327,7 @@ export function createTouch(id, { send, active = () => true }) {
   }
   function onHoldVisibilityChange() {
     if (getDoc()?.hidden) {
-      swallowedNodes.clear();
+      swallowedNodes = new WeakSet();
       release();
     }
   }
@@ -491,12 +492,12 @@ export function createTouch(id, { send, active = () => true }) {
     checking = setTimeout(() => {
       checking = null;
       if (epoch !== stopEpoch) return;
-      if (painted === before && root.isConnected) refuse(epoch);
+      if (painted === before) refuse(epoch);
     }, 180);
   }
   function refuse(epoch = stopEpoch) {
     if (epoch !== stopEpoch) return;
-    if (root.isConnected === false) {
+    if (!root.isConnected) {
       clearTimeout(checking);
       checking = null;
       if (refused) {
@@ -511,7 +512,7 @@ export function createTouch(id, { send, active = () => true }) {
     clearTimeout(checking);
     checking = null;
     if (epoch !== stopEpoch) return;
-    if (root.isConnected === false) {
+    if (!root.isConnected) {
       if (refused) {
         refused = false;
         painted = "";
@@ -548,10 +549,11 @@ export function createTouch(id, { send, active = () => true }) {
   const itemOf = event => { const node = event.target?.closest?.("button"); return node && root.contains(node) ? live.get(node) : null; };
 
   root.addEventListener("pointerdown", event => {
+    if (event.button > 0 || getDoc()?.hidden) return;
     const node = event.target?.closest?.("button");
     if (node) swallowedNodes.delete(node);
     const item = node && root.contains(node) ? live.get(node) : null;
-    if (!item?.repeat || item.off || event.button > 0 || getDoc()?.hidden) return;
+    if (!item?.repeat || item.off) return;
     release();
     const epoch = holdEpoch;
     const pointerId = event.pointerId ?? 0;
@@ -603,12 +605,12 @@ export function createTouch(id, { send, active = () => true }) {
   root.addEventListener("contextmenu", event => { if (itemOf(event)?.repeat) event.preventDefault(); });
   root.addEventListener("click", event => {
     const node = event.target?.closest?.("button");
-    if (event.detail && node && swallowedNodes.delete(node)) return;
+    const swallowed = Boolean(event.detail && node && swallowedNodes.delete(node));
     const item = itemOf(event);
     // A held button already acted when it was touched. Keyboard clicks have no pointer.
-    if (item && !(item.repeat && event.detail)) act(item);
+    if (!swallowed && item && !(item.repeat && event.detail)) act(item);
     // Keep the keyboard on the game after a click, but not after Tab and Enter.
-    if (item && event.detail) root.parentNode?.focus?.({ preventScroll: true });
+    if ((item || swallowed) && event.detail) root.parentNode?.focus?.({ preventScroll: true });
   });
   root.addEventListener("submit", event => {
     event.preventDefault();
@@ -728,7 +730,7 @@ export function createTouch(id, { send, active = () => true }) {
     },
     stop() {
       stopEpoch++;
-      swallowedNodes.clear();
+      swallowedNodes = new WeakSet();
       release();
       stopLoop();
       clearTimeout(checking);

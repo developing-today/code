@@ -2391,3 +2391,385 @@ test("oracle: touch/view iter3 regression tests — BUG-6/BUG-A reused-button cl
     surface.remove();
   }
 });
+
+test("oracle: touch/view iter4 regression tests — BUG-7 180ms detach cleanup, BUG-10 repeat-button focus restoration, BUG-11 right-click/hidden swallowedNodes guard, and edgeAt out-of-box/overflow bounds", async t => {
+  const { setPadStyle } = await import("../player/virtual-stick.mjs");
+
+  const makeTarget = () => {
+    const listeners = new Map();
+    return {
+      addEventListener(type, fn, opts) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        const set = listeners.get(type);
+        const entry = { fn };
+        set.add(entry);
+        if (opts?.signal) {
+          if (opts.signal.aborted) set.delete(entry);
+          else opts.signal.addEventListener("abort", () => set.delete(entry), { once: true });
+        }
+      },
+      removeEventListener(type, fn) {
+        const set = listeners.get(type);
+        if (!set) return;
+        for (const entry of [...set]) if (entry.fn === fn) set.delete(entry);
+      },
+      dispatchEvent(ev) {
+        const set = listeners.get(ev.type);
+        if (set) for (const entry of [...set]) entry.fn(ev);
+        return true;
+      },
+      listenerCount() {
+        let n = 0;
+        for (const set of listeners.values()) n += set.size;
+        return n;
+      },
+    };
+  };
+
+  let nextId = 1;
+  const timeouts = new Map();
+  const intervals = new Map();
+  const fakeSetTimeout = (fn, ms) => { const id = nextId++; timeouts.set(id, { fn, ms }); return id; };
+  const fakeClearTimeout = id => { timeouts.delete(id); };
+  const fakeSetInterval = (fn, ms) => { const id = nextId++; intervals.set(id, { fn, ms }); return id; };
+  const fakeClearInterval = id => { intervals.delete(id); };
+  const flushTimeouts = () => {
+    const batch = [...timeouts.entries()];
+    timeouts.clear();
+    for (const [, entry] of batch) entry.fn();
+  };
+
+  const makeDom = () => {
+    const win = {
+      ...makeTarget(),
+      setTimeout: fakeSetTimeout,
+      clearTimeout: fakeClearTimeout,
+      setInterval: fakeSetInterval,
+      clearInterval: fakeClearInterval,
+    };
+    const doc = {
+      ...makeTarget(),
+      hidden: false,
+      defaultView: win,
+      createElement(tag) {
+        const target = makeTarget();
+        const attrs = new Map();
+        const classes = new Set();
+        let rect = { left: 0, top: 0, width: 100, height: 100 };
+        const ctx = new Proxy({}, { get: (o, k) => o[k] ?? (() => {}) });
+        const node = {
+          ...target,
+          tagName: tag.toUpperCase(),
+          nodeName: tag.toUpperCase(),
+          textContent: "",
+          dataset: {},
+          style: { setProperty() {}, removeProperty() {} },
+          childNodes: [],
+          parentNode: null,
+          ownerDocument: doc,
+          width: 360,
+          height: 200,
+          clientWidth: 360,
+          get isConnected() {
+            for (let cur = this; cur; cur = cur.parentNode) if (cur === body) return true;
+            return false;
+          },
+          get className() { return [...classes].join(" "); },
+          set className(val) {
+            classes.clear();
+            for (const part of String(val ?? "").split(/\s+/).filter(Boolean)) classes.add(part);
+          },
+          classList: {
+            toggle(c, force) {
+              const on = force === undefined ? !classes.has(c) : Boolean(force);
+              if (on) classes.add(c); else classes.delete(c);
+              return on;
+            },
+            contains: c => classes.has(c),
+          },
+          get lastChild() { return this.childNodes.at(-1) ?? null; },
+          setAttribute(k, v) { attrs.set(k, String(v)); },
+          getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+          removeAttribute(k) { attrs.delete(k); },
+          append(...kids) {
+            for (const k of kids) {
+              if (k.parentNode) k.remove();
+              k.parentNode = this;
+              this.childNodes.push(k);
+            }
+          },
+          replaceChildren(...kids) {
+            for (const c of [...this.childNodes]) c.parentNode = null;
+            this.childNodes.length = 0;
+            this.append(...kids);
+          },
+          replaceWith(fresh) {
+            const p = this.parentNode;
+            if (!p) return;
+            const idx = p.childNodes.indexOf(this);
+            if (idx >= 0) {
+              this.parentNode = null;
+              fresh.parentNode = p;
+              p.childNodes[idx] = fresh;
+            }
+          },
+          remove() {
+            if (!this.parentNode) return;
+            const idx = this.parentNode.childNodes.indexOf(this);
+            if (idx >= 0) this.parentNode.childNodes.splice(idx, 1);
+            this.parentNode = null;
+          },
+          contains(other) {
+            for (let cur = other; cur; cur = cur.parentNode) if (cur === this) return true;
+            return false;
+          },
+          closest(sel) {
+            const want = sel.toUpperCase();
+            for (let cur = this; cur; cur = cur.parentNode) if (cur.tagName === want) return cur;
+            return null;
+          },
+          querySelectorAll(sel) {
+            const wantClass = sel.startsWith(".") ? sel.slice(1) : null;
+            const wantTag = !wantClass ? sel.toUpperCase() : null;
+            const out = [];
+            const walk = n => {
+              for (const c of n.childNodes) {
+                if ((wantClass && c.classList.contains(wantClass)) || (wantTag && c.tagName === wantTag)) out.push(c);
+                walk(c);
+              }
+            };
+            walk(this);
+            return out;
+          },
+          setBoundingClientRect(r) { rect = r; },
+          getBoundingClientRect() { return rect; },
+          setPointerCapture() {},
+          releasePointerCapture() {},
+          getContext() { return ctx; },
+        };
+        return node;
+      },
+    };
+    const body = doc.createElement("body");
+    doc.body = body;
+    return { win, doc, body };
+  };
+
+  const savedGlobals = [
+    ["document", Object.getOwnPropertyDescriptor(globalThis, "document")],
+    ["window", Object.getOwnPropertyDescriptor(globalThis, "window")],
+    ["localStorage", Object.getOwnPropertyDescriptor(globalThis, "localStorage")],
+    ["setTimeout", Object.getOwnPropertyDescriptor(globalThis, "setTimeout")],
+    ["clearTimeout", Object.getOwnPropertyDescriptor(globalThis, "clearTimeout")],
+    ["setInterval", Object.getOwnPropertyDescriptor(globalThis, "setInterval")],
+    ["clearInterval", Object.getOwnPropertyDescriptor(globalThis, "clearInterval")],
+  ];
+  const store = new Map();
+  const storage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
+  const installDom = ({ win, doc }) => {
+    Object.defineProperty(globalThis, "document", { value: doc, configurable: true });
+    Object.defineProperty(globalThis, "window", { value: win, configurable: true });
+    Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true });
+    Object.defineProperty(globalThis, "setTimeout", { value: fakeSetTimeout, configurable: true });
+    Object.defineProperty(globalThis, "clearTimeout", { value: fakeClearTimeout, configurable: true });
+    Object.defineProperty(globalThis, "setInterval", { value: fakeSetInterval, configurable: true });
+    Object.defineProperty(globalThis, "clearInterval", { value: fakeClearInterval, configurable: true });
+  };
+  t.after(() => {
+    for (const [k, d] of savedGlobals) {
+      if (d) Object.defineProperty(globalThis, k, d);
+      else delete globalThis[k];
+    }
+  });
+
+  const ptr = (type, extra) => ({ type, button: 0, isPrimary: true, preventDefault() {}, ...extra });
+  const joustLive = { phase: "in_progress", wave: 1, lives: 3, score: 0 };
+  const joustOver = { phase: "lost", wave: 1, lives: 0, score: 100 };
+  const joustText = "Top\nP.\nRiders\nInfo";
+
+  // Fix 1 (BUG-7 180ms detach window): double refused tap -> detach within 180ms -> flush 180ms -> re-attach paint(same) -> 0 .touch-refused & 0 timers
+  {
+    const dom = makeDom();
+    installDom(dom);
+    setPadStyle("dpad");
+    const surface = dom.doc.createElement("div");
+    dom.body.append(surface);
+    const touch = createTouch("joust-flap", { send() {}, active: () => true });
+    touch.paint(surface, joustLive, joustText);
+    const root = surface.childNodes[0];
+    const flapBtn = surface.querySelectorAll("button").find(b => b.childNodes.some(c => c.textContent.includes("Flap")));
+    assert.ok(flapBtn);
+
+    timeouts.clear();
+    // Invalid tap #1 -> 180ms -> .touch-refused visible & 2200ms timer armed
+    root.dispatchEvent({ type: "click", detail: 1, target: flapBtn });
+    flushTimeouts();
+    assert.equal(surface.querySelectorAll(".touch-refused").length, 1);
+    assert.equal(timeouts.size, 1);
+
+    // Invalid tap #2 while connected -> cancels 2200ms timer, leaves .touch-refused visible, arms 180ms timer
+    root.dispatchEvent({ type: "click", detail: 1, target: flapBtn });
+    assert.equal(surface.querySelectorAll(".touch-refused").length, 1);
+    assert.equal(timeouts.size, 1);
+
+    // Detach root within the 180ms window (e.g. toggling to Text view without stop())
+    root.remove();
+    assert.equal(root.isConnected, false);
+
+    // Flush 180ms timer -> refuse() must execute detach-cleanup, clearing .touch-refused and painted
+    flushTimeouts();
+    assert.equal(root.querySelectorAll(".touch-refused").length, 0, "180ms callback while detached must clear stale .touch-refused");
+    assert.equal(timeouts.size, 0, "180ms callback while detached must leave 0 timers");
+
+    // Re-attach via paint(surface, sameRecords, sameText) -> 0 .touch-refused & 0 timers
+    touch.paint(surface, joustLive, joustText);
+    assert.equal(surface.querySelectorAll(".touch-refused").length, 0, "re-attaching same frame must show 0 .touch-refused banners");
+    assert.equal(timeouts.size, 0, "zero timers remain after re-attach");
+
+    touch.stop();
+    surface.remove();
+  }
+
+  // Fix 2 (BUG-10): repeat-button pointer click restores keyboard focus to root.parentNode on BOTH normal repeat clicks AND swallowed Game Over clicks, while keyboard click(detail: 0) does NOT call focus
+  {
+    const dom = makeDom();
+    installDom(dom);
+    setPadStyle("dpad");
+    const surface = dom.doc.createElement("div");
+    const focusCalls = [];
+    surface.focus = opts => focusCalls.push(opts);
+    dom.body.append(surface);
+    const sent = [];
+    let endOnNextLeft = false;
+    let touch;
+    touch = createTouch("joust-flap", {
+      send: c => {
+        sent.push(c);
+        if (endOnNextLeft && c[0] === "a") {
+          endOnNextLeft = false;
+          touch.paint(surface, joustOver, joustText);
+        }
+      },
+      active: () => true,
+    });
+    touch.paint(surface, joustLive, joustText);
+    const root = surface.childNodes[0];
+    const buttons = surface.querySelectorAll("button");
+    const leftBtn = buttons[0];
+    const flapBtn = buttons.find(b => b.childNodes.some(c => c.textContent.includes("Flap")));
+    assert.equal(leftBtn.getAttribute("aria-label"), "Left");
+    assert.ok(flapBtn);
+
+    timeouts.clear();
+    intervals.clear();
+    // 1) Non-repeat button pointer click restores focus
+    root.dispatchEvent({ type: "click", detail: 1, target: flapBtn });
+    assert.deepEqual(sent, [["f"]]);
+    assert.deepEqual(focusCalls, [{ preventScroll: true }], "non-repeat pointer click restores focus to surface");
+
+    // 2) Normal repeat button pointer click swallows duplicate act() AND still restores focus
+    root.dispatchEvent(ptr("pointerdown", { target: leftBtn, pointerId: 1 }));
+    root.dispatchEvent(ptr("pointerup", { target: leftBtn, pointerId: 1 }));
+    root.dispatchEvent({ type: "click", detail: 1, target: leftBtn });
+    assert.deepEqual(sent, [["f"], ["a"]], "repeat button pointer click must not fire act() twice");
+    assert.deepEqual(focusCalls, [{ preventScroll: true }, { preventScroll: true }], "normal repeat button pointer click must restore focus to surface");
+
+    // 3) Keyboard click(detail: 0) on repeat button fires act() and does NOT call focus
+    root.dispatchEvent({ type: "click", detail: 0, target: leftBtn });
+    assert.deepEqual(sent, [["f"], ["a"], ["a"]], "keyboard click(detail: 0) on repeat button fires act()");
+    assert.equal(focusCalls.length, 2, "keyboard click(detail: 0) must NOT call surface.focus()");
+
+    // 4) Swallowed Game Over reused-button pointer click suppresses ["reset"] AND still restores focus
+    endOnNextLeft = true;
+    root.dispatchEvent(ptr("pointerdown", { target: leftBtn, pointerId: 2 }));
+    assert.equal(surface.querySelectorAll("button")[0], leftBtn, "patch() reused button in-place as Play again");
+    root.dispatchEvent(ptr("pointerup", { target: leftBtn, pointerId: 2 }));
+    root.dispatchEvent({ type: "click", detail: 1, target: leftBtn });
+    assert.deepEqual(sent, [["f"], ["a"], ["a"], ["a"]], "swallowed Game Over click must NOT fire reset");
+    assert.deepEqual(
+      focusCalls,
+      [{ preventScroll: true }, { preventScroll: true }, { preventScroll: true }],
+      "swallowed Game Over reused-button pointer click must still restore focus to surface",
+    );
+
+    // 5) Keyboard click(detail: 0) on Play again fires ["reset"] and does NOT call focus
+    root.dispatchEvent({ type: "click", detail: 0, target: leftBtn });
+    assert.deepEqual(sent, [["f"], ["a"], ["a"], ["a"], ["reset"]]);
+    assert.equal(focusCalls.length, 3, "keyboard click(detail: 0) on Play again must NOT call surface.focus()");
+
+    touch.stop();
+    surface.remove();
+  }
+
+  // Fix 3 (BUG-11): right-click chord (button: 2) or hidden-tab pointerdown during primary repeat->Game Over press does NOT clear swallowedNodes
+  {
+    const dom = makeDom();
+    installDom(dom);
+    setPadStyle("dpad");
+    const surface = dom.doc.createElement("div");
+    dom.body.append(surface);
+    const sent = [];
+    let touch;
+    touch = createTouch("joust-flap", {
+      send: c => {
+        sent.push(c);
+        if (c[0] === "a") touch.paint(surface, joustOver, joustText);
+      },
+      active: () => true,
+    });
+    touch.paint(surface, joustLive, joustText);
+    const root = surface.childNodes[0];
+    const leftBtn = surface.querySelectorAll("button")[0];
+    assert.equal(leftBtn.getAttribute("aria-label"), "Left");
+
+    timeouts.clear();
+    intervals.clear();
+    // Primary pointerdown triggers sync Game Over (reusing leftBtn as Play again)
+    root.dispatchEvent(ptr("pointerdown", { target: leftBtn, pointerId: 1, button: 0 }));
+    assert.equal(surface.querySelectorAll("button")[0], leftBtn);
+    assert.deepEqual(sent, [["a"]]);
+
+    // Right-click chord (button: 2) before primary pointerup + click(detail: 1) must NOT clear swallowedNodes
+    root.dispatchEvent(ptr("pointerdown", { target: leftBtn, pointerId: 2, button: 2, isPrimary: false }));
+    root.dispatchEvent(ptr("pointerup", { target: leftBtn, pointerId: 1, button: 0 }));
+    root.dispatchEvent({ type: "click", detail: 1, target: leftBtn });
+    assert.deepEqual(sent, [["a"]], "right-click chord must not defeat primary click-through suppression");
+
+    // Hidden-tab pointerdown also must NOT clear swallowedNodes
+    sent.length = 0;
+    touch.paint(surface, joustLive, joustText);
+    const btn2 = surface.querySelectorAll("button")[0];
+    root.dispatchEvent(ptr("pointerdown", { target: btn2, pointerId: 3, button: 0 }));
+    dom.doc.hidden = true;
+    root.dispatchEvent(ptr("pointerdown", { target: btn2, pointerId: 4, button: 0 }));
+    dom.doc.hidden = false;
+    root.dispatchEvent(ptr("pointerup", { target: btn2, pointerId: 3, button: 0 }));
+    root.dispatchEvent({ type: "click", detail: 1, target: btn2 });
+    assert.deepEqual(sent, [["a"]], "hidden-document pointerdown must not clear swallowedNodes");
+
+    // Fresh intentional primary tap DOES fire ["reset"]
+    root.dispatchEvent(ptr("pointerdown", { target: btn2, pointerId: 5, button: 0 }));
+    root.dispatchEvent(ptr("pointerup", { target: btn2, pointerId: 5, button: 0 }));
+    root.dispatchEvent({ type: "click", detail: 1, target: btn2 });
+    assert.deepEqual(sent, [["a"], ["reset"]], "fresh primary tap after swallowed click fires reset");
+
+    touch.stop();
+    surface.remove();
+  }
+
+  // Fix 4 (Finding 2): edgeAt rejects out-of-box & finite-overflow coordinates while preserving valid outer-border margin taps
+  {
+    assert.equal(edgeAt(4, { left: 0, top: 0, width: 100, height: 100 }, 50, 5000), null, "far below canvas returns null");
+    assert.equal(edgeAt(4, { left: 0, top: 0, width: 100, height: 100 }, -500, 50), null, "far left of canvas returns null");
+    assert.equal(edgeAt(4, { left: 0, top: 0, width: 100, height: 1e-308 }, 50, 100), null, "subnormal height overflow to Infinity returns null");
+    assert.equal(edgeAt(4, { left: 0, top: -1e308, width: 100, height: 100 }, 50, 1e308), null, "y - box.top overflow to Infinity returns null");
+    assert.equal(edgeAt(4, { left: -1e308, top: 0, width: 100, height: 100 }, 1e308, 50), null, "x - box.left overflow to Infinity returns null");
+
+    // Outer-border margin taps inside [-pad, n + pad] remain preserved
+    const square = { left: 0, top: 0, width: 570, height: 570 };
+    assert.deepEqual(edgeAt(5, square, 35 + 250, 10), ["h", 0, 2], "top outer-border margin tap (v = -0.25) preserved");
+    assert.deepEqual(edgeAt(5, square, 10, 35 + 250), ["v", 2, 0], "left outer-border margin tap (u = -0.25) preserved");
+    assert.deepEqual(edgeAt(5, square, 560, 35 + 250), ["v", 2, 5], "right outer-border margin tap (u = 5.25) preserved");
+    assert.deepEqual(edgeAt(5, square, 35 + 250, 560), ["h", 5, 2], "bottom outer-border margin tap (v = 5.25) preserved");
+  }
+});
