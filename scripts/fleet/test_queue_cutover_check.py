@@ -94,9 +94,9 @@ class TimerEvidence(unittest.TestCase):
 
     def test_live_lease_mirror_and_orphan_oracle(self):
         self.db.executescript("""
-            CREATE TABLE tasks(id, status, worker_id, lease_until, priority, last_error);
+            CREATE TABLE tasks(id, status, worker_id, lease_until, priority, last_error, ready_condition);
             CREATE TABLE leases(task_id, worker_id, lease_until);
-            INSERT INTO tasks VALUES (1, 'claimed', 'a', 1, 15, NULL);
+            INSERT INTO tasks VALUES (1, 'claimed', 'a', 1, 15, NULL, NULL);
         """)
         self.assertFalse(check.live_checks(self.read)["consistent"])
         self.db.execute("INSERT INTO leases VALUES (1, 'a', 1)")
@@ -112,13 +112,40 @@ class TimerEvidence(unittest.TestCase):
     def test_sparse_marker_under_bounded_like_limit(self):
         # Oracle: only in-range priorities blocked by the retired claim validator.
         self.db.setlimit(sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 50)
-        self.db.execute("CREATE TABLE tasks(priority,status,last_error)")
+        self.db.execute("CREATE TABLE tasks(priority,status,last_error,ready_condition)")
         reason = "quarantined by claim path: packet.priority: 15 is not on the design scale"
-        self.db.executemany("INSERT INTO tasks VALUES (?,?,?)", [
-            (15, "blocked", reason), (1000, "blocked", reason),
-            (15, "done", reason), (15, "blocked", "other reason"),
+        self.db.executemany("INSERT INTO tasks VALUES (?,?,?,?)", [
+            (15, "blocked", reason, None), (1000, "blocked", reason, None),
+            (15, "done", reason, None), (15, "blocked", "other reason", None),
+            (15, "blocked", reason, '{"kind":"external"}'),
+            (15, "blocked", reason, "malformed"),
         ])
-        self.assertEqual(self.read(check.QUARANTINES), [{"priority": 15, "blocked": 1}])
+        self.assertEqual(self.read(check.QUARANTINES), [
+            {"priority": 15, "blocked": 3, "external_waits": 1}
+        ])
+
+    def test_release_remains_visible_until_a_new_claim(self):
+        # Oracle: a pre-quarantine claim cannot demonstrate post-release service.
+        self.db.executescript("""
+            ALTER TABLE events ADD COLUMN task_id INTEGER;
+            CREATE TABLE leases(task_id);
+            CREATE TABLE tasks(id,priority,status,last_error,ready_condition);
+            INSERT INTO tasks VALUES (28822,60,'queued',NULL,NULL);
+            INSERT INTO tasks VALUES (28850,60,'queued',NULL,NULL);
+            INSERT INTO tasks VALUES (28851,60,'queued',NULL,NULL);
+            INSERT INTO tasks VALUES (99,60,'queued',NULL,NULL);
+            INSERT INTO events(task_id,kind,created_at) VALUES
+              (28822,'claimed','2026-12-24'), (28822,'blocked','2026-12-24'),
+              (28822,'unblocked','2026-12-25');
+        """)
+        rows = self.read(check.TASKS)
+        self.assertEqual([r["id"] for r in rows], [28822, 28850, 28851])
+        self.assertLess(rows[0]["last_claim"], rows[0]["last_block"])
+        self.assertLess(rows[0]["last_block"], rows[0]["last_release"])
+        self.assertEqual(self.read(check.TRANSITIONS)[0]["kind"], "unblocked")
+        self.db.execute("INSERT INTO events(task_id,kind,created_at) VALUES (28822,'claimed','2026-12-25')")
+        row = self.read(check.TASKS)[0]
+        self.assertGreater(row["last_claim"], row["last_release"])
 
     def test_legacy_rejected_before_network_and_d1_needs_only_cf(self):
         with patch.object(check.parity, "_read_d1") as read:

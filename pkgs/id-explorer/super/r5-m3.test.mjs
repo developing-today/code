@@ -1651,23 +1651,23 @@ test('R5-M3 i6 • super/hotel.css overrides community/appearance.css light them
   const beats = (a, b) => a[0] !== b[0] ? a[0] > b[0] : a[1] !== b[1] ? a[1] > b[1] : a[2] > b[2]
 
   assert.match(appearanceCss, /html\[data-id-theme\]\s+body\s*\{[^}]*color:\s*var\(--id-text\)/)
-  assert.match(appearanceCss, /html\[data-id-theme\]\s+a:not\(\.button,\s*\.logo,\s*\.brand,\s*\.primary,\s*\.home\)\s*\{[^}]*color:\s*var\(--id-link\)/)
+  assert.match(appearanceCss, /html\[data-id-theme\]\s+a:not\(\.button,\s*\.logo,\s*\.brand,\s*\.primary,\s*\.home,\s*\.skip-link\)\s*\{[^}]*color:\s*var\(--id-link\)/)
   assert.match(appearanceCss, /html\[data-id-theme\]\s+:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--id-warm\)/)
 
   assert.ok(beats(spec('html[data-id-theme][data-id-theme]'), spec('html[data-id-theme]')))
   assert.ok(beats(spec('html[data-id-theme] body[data-shell-mode="super"]'), spec('html[data-id-theme] body')))
   assert.ok(beats(spec('html[data-id-theme][data-id-theme] body'), spec('html[data-id-theme] body')))
   assert.ok(beats(
-    spec('html[data-id-theme] body[data-shell-mode="super"] a:not(.button, .logo, .brand, .primary, .home, .active)'),
-    spec('html[data-id-theme] a:not(.button, .logo, .brand, .primary, .home)'),
+    spec('html[data-id-theme] body[data-shell-mode="super"] a:not(.button, .logo, .brand, .primary, .home, .active):where(:not(#id-appearance *))'),
+    spec('html[data-id-theme] a:not(.button, .logo, .brand, .primary, .home, .skip-link)'),
   ))
   assert.ok(beats(
-    spec('html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .active)'),
-    spec('html[data-id-theme] a:not(.button, .logo, .brand, .primary, .home)'),
+    spec('html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .active):where(:not(#id-appearance *))'),
+    spec('html[data-id-theme] a:not(.button, .logo, .brand, .primary, .home, .skip-link)'),
   ))
   assert.ok(beats(
     spec('html[data-id-theme][data-id-theme] body a.active'),
-    spec('html[data-id-theme] a:not(.button, .logo, .brand, .primary, .home)'),
+    spec('html[data-id-theme] a:not(.button, .logo, .brand, .primary, .home, .skip-link)'),
   ))
   assert.ok(beats(
     spec('html[data-id-theme] body[data-shell-mode="super"] :is(button, input, select, textarea, a, summary, canvas, [tabindex]):focus-visible'),
@@ -1680,7 +1680,7 @@ test('R5-M3 i6 • super/hotel.css overrides community/appearance.css light them
   assert.match(hotelCss, /html\[data-id-theme\] body\[data-shell-mode="super"\],\s*html\[data-id-theme\]\[data-id-theme\] body\s*\{[^}]*--ink:\s*#18132c;[^}]*background-color:\s*#18132c;[^}]*color:\s*#fff3d8;/s)
   assert.match(hotelCss, /^button,\s*input,\s*select,\s*textarea,\s*a\s*\{[^}]*font:\s*inherit;[^}]*color:\s*inherit;/m)
   assert.match(hotelCss, /:where\(button:active, \.active, \.control-prefs > div button:last-child, \.cabinet-scores button\[aria-pressed="true"\]\)\s*\{[^}]*color:\s*#18132c;/s)
-  assert.match(hotelCss, /body a:not\(\.button, \.logo, \.brand, \.primary, \.home, \.active\)\s*\{[^}]*color:\s*var\(--mint\);/s)
+  assert.match(hotelCss, /html\[data-id-theme\] body\[data-shell-mode="super"\] a:not\(\.button, \.logo, \.brand, \.primary, \.home, \.active\):where\(:not\(#id-appearance \*\)\),\s*html\[data-id-theme\]\[data-id-theme\] body a:not\(\.button, \.logo, \.brand, \.primary, \.home, \.active\):where\(:not\(#id-appearance \*\)\)\s*\{[^}]*color:\s*var\(--mint\);/s)
   assert.match(hotelCss, /:is\(a\.cabinet-watch-runs, a\.cabinet-drawer-runs\)\s*\{[^}]*color:\s*var\(--hot\);/s)
   assert.match(hotelCss, /body a\.active\s*\{[^}]*color:\s*#18132c;/s)
   assert.match(hotelCss, /:is\(button, input, select, textarea, a, summary, canvas, \[tabindex\]\):focus-visible\s*\{[^}]*outline:\s*3px solid var\(--hot\);/s)

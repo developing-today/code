@@ -118,11 +118,16 @@ and `extra_lines` fields. Undo and redo take the app's own
 and `pin`, `first` names the step to take before saving or pinning, such as
 "Run a rent calculation".
 
-## Graph proposals (`graph`)
+## Graph proposals and backups (`graph`)
 
-A tool app's `id.workspace/v1` proposal: `Graph.workspace_proposal({ app_id,
-snapshot, persistence_hint, rev, pinned, presets })`, with
-`graph: "../../../packages/id-graph/package.roc"`.
+Alias: `graph: "../../../packages/id-graph/package.roc"`.
+
+- A tool app's `id.workspace/v1` proposal: `Graph.workspace_proposal({ app_id,
+  snapshot, persistence_hint, rev, pinned, presets })`.
+- A single app instance's `id.backup/v2` node backup manifest (verified by
+  `crates/id-core/src/idbundle_v2.rs`): `Backup.artifact(name, media_type, text)`,
+  `Backup.manifest_json(app_id, backup_id, entries)`, and
+  `Backup.digest(backup_id, instances, entries)`.
 
 Its `id.backup/v2` manifest: `Backup.manifest_json(app_id, backup_id,
 entries)`, with each entry from `Backup.artifact(name, media_type, text)` and

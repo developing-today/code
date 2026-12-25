@@ -123,6 +123,10 @@ update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     if raw == "reset" {
         fresh(m.seed, m.size)
+    } else if raw == "next" and (won(m) or stuck(m)) {
+        fresh(m.seed + 1, m.size)
+    } else if raw == "go" {
+        if won(m) or stuck(m) { m } else { step_pos(m, hint(m)) }
     } else if raw == "hint" {
         { ..m, hint_on: !m.hint_on }
     } else if raw == "undo" {
@@ -169,27 +173,34 @@ board : Model -> Str
 board = |m|
     List.fold(range_list(m.size * m.size), "", |s, pos| {
         step = List.fold_with_index(m.visited, 0, |found, visited_pos, i| if visited_pos == pos { i + 1 } else { found })
-        cell = if step == 0 { " ." } else { pad(step) }
+        legal = legal_moves(m)
+        cell =
+            if pos == current(m) { " K" }
+            else if step != 0 { pad(step) }
+            else if List.contains(legal, pos) { " *" }
+            else { " ." }
         if col_of(m, pos) == m.size - 1 { "${s}${cell}\n" } else { "${s}${cell}" }
     })
 
 view : Model -> Str
 view = |m| {
     total = m.size * m.size
+    score = List.len(m.visited) * 10
     status =
-        if won(m) { "Tour complete! reset to replay" }
-        else if stuck(m) { "Dead end - no legal moves. undo or reset" }
-        else { "Visited ${List.len(m.visited).to_str()}/${total.to_str()}" }
-    hint_line = if m.hint_on and !won(m) and !stuck(m) { "\nHint: ${(hint(m) / m.size).to_str()}${(hint(m) % m.size).to_str()}" } else { "" }
-    "KNIGHT'S TOUR ${m.size.to_str()}x${m.size.to_str()}\n${board(m)}${status}${hint_line}\nSend two digits rc to move. hint, undo, size 5|6|8, reset"
+        if won(m) { "Tour complete! ${score.to_str()} pts. [Next] new start  [Reset]" }
+        else if stuck(m) { "Dead end at ${List.len(m.visited).to_str()}/${total.to_str()} (${score.to_str()} pts). [Undo] [Next] [Reset]" }
+        else { "Visited ${List.len(m.visited).to_str()}/${total.to_str()}  ${score.to_str()} pts  ${List.len(legal_moves(m)).to_str()} moves" }
+    moves = Str.join_with(List.map(legal_moves(m), |pos| "[${(pos / m.size).to_str()}${(pos % m.size).to_str()}]"), " ")
+    hint_line = if m.hint_on and !won(m) and !stuck(m) { "\nHint: ${(hint(m) / m.size).to_str()}${(hint(m) % m.size).to_str()} (fewest onward moves)" } else { "" }
+    "KNIGHT'S TOUR ${m.size.to_str()}x${m.size.to_str()}\n${board(m)}${status}${hint_line}\nMoves ${moves}\nSend two digits rc, or [Go] hinted move. [Hint] [Undo] size 5|6|8 [Reset]"
 }
 
 records : Model -> Str
 records = |m| {
     outcome = if won(m) { "tour_complete" } else if stuck(m) { "dead_end" } else { "in_progress" }
     summary = "Knight's Tour ${List.len(m.visited).to_str()} of ${(m.size * m.size).to_str()} squares on a ${m.size.to_str()}x${m.size.to_str()} board"
-    result = "{\"app_id\":\"knight-tour\",\"result_kind\":\"completion\",\"players\":[\"rider\"],\"outcome\":\"${outcome}\",\"summary\":\"${summary}\"}"
-    "{\"visited\":${List.len(m.visited).to_str()},\"size\":${m.size.to_str()},\"app_result\":${result}}"
+    result = "{\"app_id\":\"knight-tour\",\"result_kind\":\"completion\",\"players\":[\"rider\"],\"outcome\":\"${outcome}\",\"score\":${(List.len(m.visited) * 10).to_str()},\"summary\":\"${summary}\"}"
+    "{\"visited\":${List.len(m.visited).to_str()},\"size\":${m.size.to_str()},\"score\":${(List.len(m.visited) * 10).to_str()},\"app_result\":${result}}"
 }
 
 enc : U64 -> Str
@@ -198,7 +209,7 @@ enc = |n| "${(n / 10).to_str()}${(n % 10).to_str()}"
 snapshot : Model -> Str
 snapshot = |m| {
     moves = List.fold(List.drop_first(m.visited, 1), "", |s, pos| "${s}${enc(pos)}")
-    "K1${m.size.to_str()}:${m.seed.to_str()}:${moves}"
+    "K2${m.size.to_str()}:${m.seed.to_str()}:${if m.hint_on { "h" } else { "" }}${moves}"
 }
 
 play : Model, List(Str) -> Model
@@ -217,7 +228,7 @@ chunks = |text| {
 restore : Str -> Model
 restore = |text| {
     parts = Str.split_on(text, ":")
-    if List.len(parts) != 3 or !(List.get(parts, 0) |> with_default("") |> Str.starts_with("K1")) {
+    if List.len(parts) != 3 or !((List.get(parts, 0) |> with_default("") |> Str.starts_with("K1")) or (List.get(parts, 0) |> with_default("") |> Str.starts_with("K2"))) {
         init(0)
     } else {
         size = U64.from_str(Str.from_utf8_lossy(List.drop_first(Str.to_utf8(List.get(parts, 0) |> with_default("")), 2))) |> with_default(0)
@@ -225,8 +236,11 @@ restore = |text| {
         # Any seed is fine: a browser starts the game with the clock.
         match U64.from_str(List.get(parts, 1) |> with_default("")) {
             Ok(seed) if size == 5 or size == 6 or size == 8 => {
-                rebuilt = List.fold(List.map(chunks(moves_text), chunk_pos), fresh(seed, size), |acc, pos| step_pos(acc, pos))
-                if snapshot(rebuilt) == text { rebuilt } else { init(0) }
+                hint_on = Str.starts_with(moves_text, "h")
+                plain = if hint_on { Str.from_utf8_lossy(List.drop_first(Str.to_utf8(moves_text), 1)) } else { moves_text }
+                rebuilt0 = List.fold(List.map(chunks(plain), chunk_pos), fresh(seed, size), |acc, pos| step_pos(acc, pos))
+                rebuilt = { ..rebuilt0, hint_on: hint_on }
+                if snapshot(rebuilt) == text or (Str.starts_with(text, "K1") and snapshot({ ..rebuilt, hint_on: Bool.False }) == "K2${Str.from_utf8_lossy(List.drop_first(Str.to_utf8(text), 2))}") { rebuilt } else { init(0) }
             }
             _ => init(0)
         }
@@ -250,7 +264,7 @@ expect play(init(0), ["12", "undo"]).visited == [0]
 expect update(init(0), 1, "reset") == init(0)
 expect {
     small = update(init(0), 1, "size 5")
-    small.size == 5 and small.visited == [0] and snapshot(small) == "K15:0:"
+    small.size == 5 and small.visited == [0] and snapshot(small) == "K25:0:"
 }
 expect {
     toggled = update(init(0), 1, "hint")
@@ -259,3 +273,6 @@ expect {
 expect Str.contains(view(play(init(0), ["12"])), "Visited 2/64")
 expect Str.contains(records(play(init(0), ["12"])), "\"visited\":2")
 expect restore("K18:0:10") == play(init(0), ["12"]) and restore("K19:0:") == init(0) and restore("junk") == init(0)
+expect restore(snapshot(update(init(0), 1, "hint"))) == update(init(0), 1, "hint")
+expect update(init(0), 1, "go").visited == [0, 10]
+expect Str.contains(view(init(0)), "[12]") and Str.contains(view(init(0)), " K")

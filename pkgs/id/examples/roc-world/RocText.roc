@@ -2,10 +2,16 @@
 ##
 ## These are thin, predictable wrappers over the string operations the pinned
 ## Roc nightly builds reliably. They exist so apps stop re-deriving byte-level
-## trimming, casing, and prefix handling in every program.
+## trimming, casing, and prefix/suffix handling in every program.
 ##
 ## All helpers are total: invalid UTF-8 after a byte-level transform becomes
 ## `""` rather than a crash, and indexes outside a string read as `0`.
+##
+## ABI contract (`ABI.md`, Capability protocol): `RocText` is a pure
+## platform module exposed to Roc source, not a runtime capability
+## provider; all strings crossing the ABI remain UTF-8 byte sequences.
+## Exposed by `platform.roc`, `platform-pure.roc`, `platform-no-caps.roc`,
+## and `package.roc`.
 RocText := {}.{
 	## Remove leading and trailing ASCII space, tab, CR, and LF.
 	trim : Str -> Str
@@ -18,6 +24,38 @@ RocText := {}.{
 		} else {
 			text_of(List.sublist(bytes, { start: start, len: end - start }))
 		}
+	}
+
+	## Remove leading ASCII space, tab, CR, and LF.
+	trim_start : Str -> Str
+	trim_start = |text| {
+		bytes = Str.to_utf8(text)
+		start = leading(bytes, 0)
+		len = List.len(bytes)
+		if start >= len {
+			""
+		} else {
+			text_of(List.sublist(bytes, { start: start, len: len - start }))
+		}
+	}
+
+	## Remove trailing ASCII space, tab, CR, and LF.
+	trim_end : Str -> Str
+	trim_end = |text| {
+		bytes = Str.to_utf8(text)
+		end = trailing(bytes, List.len(bytes))
+		if end == 0 {
+			""
+		} else {
+			text_of(List.sublist(bytes, { start: 0, len: end }))
+		}
+	}
+
+	## Whether `text` is empty or contains only ASCII space, tab, CR, and LF.
+	is_blank : Str -> Bool
+	is_blank = |text| {
+		bytes = Str.to_utf8(text)
+		leading(bytes, 0) == List.len(bytes)
 	}
 
 	## Map ASCII `A`..`Z` to `a`..`z`; every other byte is unchanged.
@@ -94,6 +132,19 @@ RocText := {}.{
 	## Split on newlines and keep only lines that contain non-whitespace text.
 	non_empty_lines : Str -> List(Str)
 	non_empty_lines = |text| List.keep_if(lines(text), |line| !is_blank(line))
+	ends_with = |text, suffix| has_suffix_bytes(Str.to_utf8(text), Str.to_utf8(suffix))
+
+	## `text` without `suffix` when it ends with it, otherwise `text`.
+	drop_suffix : Str, Str -> Str
+	drop_suffix = |text, suffix| {
+		haystack = Str.to_utf8(text)
+		needle = Str.to_utf8(suffix)
+		if has_suffix_bytes(haystack, needle) {
+			text_of(List.sublist(haystack, { start: 0, len: List.len(haystack) - List.len(needle) }))
+		} else {
+			text_of(haystack)
+		}
+	}
 
 	## Whether `text` contains `needle`.
 	contains : Str, Str -> Bool
@@ -263,6 +314,22 @@ RocText := {}.{
 		Err(_) => ""
 	}
 
+	has_suffix_bytes : List(U8), List(U8) -> Bool
+	has_suffix_bytes = |haystack, needle| {
+		hay_len = List.len(haystack)
+		needle_len = List.len(needle)
+		if needle_len > hay_len {
+			Bool.False
+		} else {
+			offset = hay_len - needle_len
+			List.fold_with_index(
+				needle,
+				Bool.True,
+				|ok, byte, index| ok and byte_at(haystack, offset + index) == byte,
+			)
+		}
+	}
+
 	leading : List(U8), U64 -> U64
 	leading = |bytes, index|
 		if index < List.len(bytes) and is_space(byte_at(bytes, index)) {
@@ -330,3 +397,25 @@ expect RocText.split_first_word("a\tb c") == { first: "a\tb", rest: "c" }
 expect RocText.pad_left("7", 3) == "  7" and RocText.pad_left("1234", 3) == "1234"
 expect RocText.pad_right("ab", 4) == "ab  " and RocText.pad_right("abcd", 2) == "abcd"
 expect RocText.zero_pad(7, 3) == "007" and RocText.zero_pad(12345, 3) == "12345" and RocText.zero_pad(0, 1) == "0"
+expect RocText.trim("  hello\t\n") == "hello"
+expect RocText.trim("   \r\n\t ") == ""
+expect RocText.trim_start("  \thello  ") == "hello  "
+expect RocText.trim_start("   ") == ""
+expect RocText.trim_end("  hello\t\r\n") == "  hello"
+expect RocText.trim_end("   ") == ""
+expect RocText.is_blank("") == Bool.True
+expect RocText.is_blank(" \t\r\n ") == Bool.True
+expect RocText.is_blank("  x  ") == Bool.False
+expect RocText.lowercase("Roc-World 123!") == "roc-world 123!"
+expect RocText.uppercase("Roc-World 123!") == "ROC-WORLD 123!"
+expect RocText.starts_with("roc-world", "roc-") == Bool.True
+expect RocText.starts_with("roc", "roc-world") == Bool.False
+expect RocText.drop_prefix("roc-world", "roc-") == "world"
+expect RocText.drop_prefix("roc-world", "foo-") == "roc-world"
+expect RocText.ends_with("roc-world", "-world") == Bool.True
+expect RocText.ends_with("roc-world", "") == Bool.True
+expect RocText.ends_with("roc", "roc-world") == Bool.False
+expect RocText.drop_suffix("roc-world", "-world") == "roc"
+expect RocText.drop_suffix("roc-world", "-nope") == "roc-world"
+expect RocText.drop_suffix("roc-world", "") == "roc-world"
+expect RocText.join_lines(RocText.lines("a\nb\n")) == "a\nb\n"

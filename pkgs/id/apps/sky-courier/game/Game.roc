@@ -119,6 +119,15 @@ goal = |m| 90 + cap(m.voyage - 1, 15) * 24
 done : Model -> Bool
 done = |m| m.credits >= goal(m) and List.all(items, |i| at(m.delivered, i) >= required(m, i))
 
+# The season ends: a voyage gets a flight budget that tightens as
+# contracts grow. Waste flights on empty hops and the voyage is lost
+# (partial credit for contracts already delivered). Reset retries.
+flight_limit : Model -> U64
+flight_limit = |m| 14 - cap(m.voyage - 1, 6)
+
+lost : Model -> Bool
+lost = |m| !done(m) and m.flights >= flight_limit(m)
+
 # Free travel and a minimum sale of 3 guarantee a recovery route even
 # after selling at a loss. A single food unit always costs 3 on Fern.
 buy : Model, U64 -> Model
@@ -164,6 +173,7 @@ apply = |m, verb, i|
     if i > 2 { { ..m, notice: 16 } }
     else if verb == "pet" { { ..m, pet: i, notice: 9 } }
     else if done(m) { { ..m, notice: 15 } }
+    else if lost(m) { { ..m, notice: 17 } }
     else if verb == "buy" { buy(m, i) }
     else if verb == "sell" { sell(m, i) }
     else if verb == "fly" { fly(m, i) }
@@ -193,6 +203,7 @@ message = |m| {
     else if n == 13 { "Already docked here. Pick another port." }
     else if n == 14 { "Finish all deliveries and reach your credit goal first." }
     else if n == 16 { "Use buy, sell, fly or pet with 0, 1 or 2. Or use next or reset." }
+    else if n == 17 { "Season over - out of flights. Reset to retry this voyage." }
     else if done(m) { "Voyage complete! Choose next for new contracts." }
     else if n == 0 { "Buy food here and fly to ${station(destination(m, 0))} to sell it. Flights are free." }
     else if n < 4 { "Loaded ${good(n - 1)}. Deliver it to ${station(destination(m, n - 1))}." }
@@ -203,7 +214,10 @@ message = |m| {
 }
 
 score : Model -> U64
-score = |m| if done(m) { 1000 + (10000 / (1 + m.flights)) } else { 0 }
+score = |m|
+    if done(m) { 1000 + (10000 / (1 + m.flights)) }
+    else if lost(m) { 250 * List.fold(m.delivered, 0, |total, n| total + n) }
+    else { 0 }
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(n.to_str())
@@ -213,7 +227,7 @@ nums = |list| RocJson.Array(List.map(list, num))
 
 records : Model -> Str
 records = |m| {
-    outcome = if done(m) { "delivered" } else { "in_progress" }
+    outcome = if done(m) { "delivered" } else if lost(m) { "lost" } else { "in_progress" }
     result = RocJson.Object([
         { key: "app_id", value: RocJson.String("sky-courier") },
         { key: "result_kind", value: RocJson.String("completion") },
@@ -259,7 +273,7 @@ contract = |m, i| {
 lines : Model -> List(Str)
 lines = |m| [
     "Voyage ${m.voyage.to_str()} at ${station(m.port)} | credits ${m.credits.to_str()}/${goal(m).to_str()} | hold ${used(m).to_str()}/${capacity(m).to_str()}",
-    "Companion ${m.pet.to_str()} | growth ${tier(m).to_str()}/3 | flights ${m.flights.to_str()} | score ${score(m).to_str()}",
+    "Companion ${m.pet.to_str()} | growth ${tier(m).to_str()}/3 | flights ${m.flights.to_str()}/${flight_limit(m).to_str()} | score ${score(m).to_str()}",
     contract(m, 0),
     contract(m, 1),
     contract(m, 2),
@@ -311,7 +325,7 @@ snapshot = |m| {
 valid : Model -> Bool
 valid = |m|
     m.voyage >= 1 and m.voyage <= 99999 and m.port < 3 and m.pet < 3 and m.flights <= 9999999 and
-    m.credits <= 999999999 and m.credits <= 24 + m.flights * 112 and m.notice <= 16 and
+    m.credits <= 999999999 and m.credits <= 24 + m.flights * 112 and m.notice <= 17 and
     (m.credits >= 3 or used(m) > 0) and used(m) <= capacity(m) and
     (m.flights > 0 or (m.port == 0 and m.credits + at(m.cargo, 0) * price(m, 0, 0) + at(m.cargo, 1) * price(m, 0, 1) + at(m.cargo, 2) * price(m, 0, 2) == 24)) and
     List.all(items, |i|
@@ -375,3 +389,7 @@ expect restore("SC1 1 0 0 0 1 0 0 0 0 0 0 0 0 0 0") == fern
 expect restore("SC1 1 0 0 0 24 0 0 0 0 1 0 0 0 0 0") == fern
 expect restore("SC1 1 0 0 0 24 0 0 0 0 0 0 0 0 0 0 trailing") == fern
 expect Str.contains(records(home), "\"won\":true") and Str.contains(view(home), "Next voyage")
+expect {
+    wasted = run(fern, ["fly 1", "fly 0", "fly 1", "fly 0", "fly 1", "fly 0", "fly 1", "fly 0", "fly 1", "fly 0", "fly 1", "fly 0", "fly 1", "fly 0"])
+    lost(wasted) and wasted.flights == 14 and update(wasted, 1, "buy 0").notice == 17 and update(wasted, 1, "reset").flights == 0 and Str.contains(records(wasted), "\"outcome\":\"lost\"")
+}

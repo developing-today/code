@@ -434,3 +434,31 @@ test("live/races/race.css protects dark race surface under light themes without 
   );
 });
 
+test("super/hotel.css and crew/style.css guard base/themed link rules against #id-appearance without raising specificity (M7 oracle)", () => {
+  const superCss = stripCssComments(
+    fs.readFileSync(path.join(ROOT, "super/hotel.css"), "utf8"),
+  );
+  assert.match(
+    superCss,
+    /(^|\n)a:where\(:not\(#id-appearance\s+\*\)\)\s*\{[^}]*color:\s*var\(--mint\)/s,
+    "super/hotel.css base `a` rule must use :where(:not(#id-appearance *))",
+  );
+  assert.match(
+    superCss,
+    /html\[data-id-theme\]\s+body\[data-shell-mode="super"\]\s+a:not\([^)]*\):where\(:not\(#id-appearance\s+\*\)\)/s,
+    "super/hotel.css super-mode themed `a` rule must use :where(:not(#id-appearance *))",
+  );
+  assert.match(
+    superCss,
+    /html\[data-id-theme\]\[data-id-theme\]\s+body\s+a:not\([^)]*\):where\(:not\(#id-appearance\s+\*\)\)/s,
+    "super/hotel.css themed `a` rule must use :where(:not(#id-appearance *))",
+  );
+  const crewCss = stripCssComments(
+    fs.readFileSync(path.join(ROOT, "crew/style.css"), "utf8"),
+  );
+  assert.match(
+    crewCss,
+    /(^|\n)a:where\(:not\(#id-appearance\s+\*\)\)\s*\{[^}]*color:\s*var\(--teal\)/s,
+    "crew/style.css base `a` rule must use :where(:not(#id-appearance *))",
+  );
+});

@@ -156,10 +156,21 @@ export function readJob(line) {
 }
 
 /** The commands a filled-in job sends. */
-export function jobCommands({ commands, fields }, values = fields.map(field => field.start)) {
-  const clean = i => fields[i].large ? String(values[i]).replaceAll("\r", "") : String(values[i]).trim();
+export function jobCommands(job, values) {
+  const fields = Array.isArray(job?.fields) ? job.fields : [];
+  const commands = Array.isArray(job?.commands) ? job.commands : [];
+  const vals = values === undefined
+    ? fields.map(field => field?.start ?? "")
+    : (Array.isArray(values) ? values : []);
+  const clean = i => {
+    const field = fields[i];
+    if (!field || typeof field !== "object") return "";
+    const raw = vals[i] ?? "";
+    return field.large ? String(raw).replaceAll("\r", "") : String(raw).trim();
+  };
   return commands.flatMap(pieces => {
-    const many = pieces.find(piece => typeof piece === "number" && fields[piece].lines);
+    if (!Array.isArray(pieces)) return [];
+    const many = pieces.find(piece => typeof piece === "number" && Number.isInteger(piece) && fields[piece]?.lines);
     const build = line => {
       const text = pieces.map(piece => typeof piece !== "number" ? piece : piece === many ? line : clean(piece)).join("");
       return many === undefined ? text.trim() : text;

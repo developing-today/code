@@ -41,7 +41,10 @@ pub const MAX_ATTEMPTS: u32 = 6;
 /// argument above, which holds only when the error *actually is* a
 /// statement cancellation.
 pub fn is_retryable(err_text: &str) -> bool {
-    matches!(postgrest_code(err_text), Some("57014" | "PGRST002"))
+    matches!(
+        postgrest_code(err_text).as_deref(),
+        Some("57014" | "PGRST002")
+    )
 }
 
 /// Extract the value of the first well-formed `"code"` field in a
@@ -50,18 +53,40 @@ pub fn is_retryable(err_text: &str) -> bool {
 /// Occurrences of the digits in message/detail/hint prose are not a
 /// code field and never match; a malformed candidate (no colon, no
 /// quoted value) is skipped in favour of a later well-formed one.
-fn postgrest_code(err_text: &str) -> Option<&str> {
+/// The fallback scan only accepts a candidate in field position —
+/// at the start of the text or right after a `{` or `,` — so a
+/// `"code":"..."` fragment quoted inside prose (where it follows a
+/// word character or a quote) can never spoof a real code field.
+fn postgrest_code(err_text: &str) -> Option<String> {
+    // Prefer structured JSON parsing of the embedded PostgREST error object so
+    // escaped `"code":"57014"` fragments inside `message`/`detail`/`hint` prose
+    // can never spoof a top-level retryable code.
+    if let Some(brace) = err_text.find('{') {
+        if let Ok(serde_json::Value::Object(map)) =
+            serde_json::from_str::<serde_json::Value>(&err_text[brace..])
+        {
+            return map
+                .get("code")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string);
+        }
+    }
     let mut rest = err_text;
     while let Some(pos) = rest.find("\"code\"") {
+        let escaped = pos > 0 && rest.as_bytes().get(pos - 1) == Some(&b'\\');
+        let before = rest[..pos].trim_end().as_bytes().last().copied();
+        let in_field_position = pos == 0 || matches!(before, Some(b'{') | Some(b','));
         let after_key = &rest[pos + "\"code\"".len()..];
-        let value = after_key
-            .trim_start()
-            .strip_prefix(':')
-            .map(str::trim_start)
-            .and_then(|v| v.strip_prefix('"'))
-            .and_then(|v| v.split('"').next());
-        if let Some(value) = value {
-            return Some(value);
+        if !escaped && in_field_position {
+            let value = after_key
+                .trim_start()
+                .strip_prefix(':')
+                .map(str::trim_start)
+                .and_then(|v| v.strip_prefix('"'))
+                .and_then(|v| v.split('"').next());
+            if let Some(value) = value {
+                return Some(value.to_string());
+            }
         }
         rest = after_key;
     }
@@ -71,15 +96,25 @@ fn postgrest_code(err_text: &str) -> Option<&str> {
 /// The nominal (pre-jitter) delay after `failed_attempt` failures
 /// (0-based: the delay before the second try is delay(0)).
 pub fn nominal_delay(failed_attempt: u32) -> Duration {
-    let ms = (BASE_MS as f64 * MULTIPLIER.powi(failed_attempt as i32)).min(CAP_MS as f64);
+    // Clamp exponent before casting to i32 so high/corrupted u32 attempt counts
+    // never wrap negative and collapse backoff below BASE_MS.
+    let exp = failed_attempt.min(30) as i32;
+    let ms = (BASE_MS as f64 * MULTIPLIER.powi(exp)).min(CAP_MS as f64);
     Duration::from_millis(ms as u64)
 }
 
 /// The actual delay: full jitter, a uniform draw from [0, nominal].
 /// `unit` is the draw in [0, 1] — a parameter so tests are exact.
+/// Non-finite draws (NaN/Inf) fail safe to the full nominal delay rather than
+/// collapsing to zero-delay retry storms.
 pub fn delay(failed_attempt: u32, unit: f64) -> Duration {
     let nominal = nominal_delay(failed_attempt).as_millis() as f64;
-    Duration::from_millis((nominal * unit.clamp(0.0, 1.0)) as u64)
+    let bounded = if unit.is_finite() {
+        unit.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    Duration::from_millis((nominal * bounded) as u64)
 }
 
 /// A cheap entropy draw in [0, 1) for jitter: xorshift over the
@@ -223,5 +258,25 @@ mod tests {
             assert_eq!(delay(attempt, 1.0), nominal_delay(attempt));
             assert_eq!(delay(attempt, 0.0), Duration::ZERO);
         }
+    }
+
+    #[test]
+    fn escaped_code_inside_message_prose_cannot_spoof_retryable_status() {
+        let spoofed = r#"HTTP 400 from PostgREST: {"message":"upstream logged "code":"57014" earlier","code":"P0001"}"#;
+        assert!(!is_retryable(spoofed));
+        let truncated_spoofed = r#"HTTP 400: "message":""code":"57014"","code":"P0001""#;
+        assert!(!is_retryable(truncated_spoofed));
+    }
+
+    #[test]
+    fn high_attempt_counts_and_non_finite_jitter_fail_safe_to_cap() {
+        assert_eq!(nominal_delay(u32::MAX), Duration::from_millis(CAP_MS));
+        assert_eq!(
+            nominal_delay(i32::MAX as u32 + 1),
+            Duration::from_millis(CAP_MS)
+        );
+        assert_eq!(delay(2, f64::NAN), nominal_delay(2));
+        assert_eq!(delay(2, f64::INFINITY), nominal_delay(2));
+        assert_eq!(delay(2, f64::NEG_INFINITY), nominal_delay(2));
     }
 }

@@ -18,7 +18,10 @@ REPOS = {
     "developing-today-forks/openchamber",
     "dezren39/darwin-nix",
 }
-TASKS = """
+# Keep the original incident and the follow-up priority 15 and 60 rows
+# visible after release, including the task waiting for an external event.
+INCIDENT_IDS = "(28171,28513,28740,28822,28850,28851,28856,28870)"
+TASKS = f"""
 SELECT id, priority, status,
        coalesce(last_error LIKE '%packet.priority%not on the design scale%',0) AS sparse,
        EXISTS(SELECT 1 FROM events e WHERE e.task_id=t.id AND kind='claimed') AS claimed,
@@ -26,8 +29,9 @@ SELECT id, priority, status,
             THEN json_extract(ready_condition, '$.kind')='external' END AS external_wait,
        EXISTS(SELECT 1 FROM leases l WHERE l.task_id=t.id) AS leased,
        (SELECT max(id) FROM events e WHERE e.task_id=t.id AND kind='claimed') AS last_claim,
+       (SELECT max(id) FROM events e WHERE e.task_id=t.id AND kind='unblocked') AS last_release,
        (SELECT max(id) FROM events e WHERE e.task_id=t.id AND kind='blocked') AS last_block
-FROM tasks t WHERE id IN (28171,28513,28740,28856,28870)
+FROM tasks t WHERE id IN {INCIDENT_IDS}
    OR (status='blocked' AND priority BETWEEN 1 AND 999
        AND instr(last_error,'quarantined by claim path')=1
        AND instr(last_error,'packet.priority')>0
@@ -35,8 +39,8 @@ FROM tasks t WHERE id IN (28171,28513,28740,28856,28870)
 ORDER BY id LIMIT 100
 """
 # Correlate each release to subsequent claims and rejections. An earlier
-# claim is not evidence that the current serving build accepts priority 15.
-TRANSITIONS = """
+# claim is not evidence that the current serving build accepts priority 15 or 60.
+TRANSITIONS = f"""
 SELECT task_id, id, unixepoch(created_at) AS ts, kind,
        CASE WHEN json_valid(detail) THEN
          json_extract(detail, '$.binding_id') IS NOT NULL END AS hosted_binding,
@@ -45,7 +49,7 @@ SELECT task_id, id, unixepoch(created_at) AS ts, kind,
        CASE WHEN json_valid(detail) THEN
          json_extract(detail, '$.reason') LIKE '%not on the design scale%' END AS sparse
 FROM events
-WHERE task_id IN (28513,28740,28856,28870)
+WHERE task_id IN {INCIDENT_IDS}
   AND created_at >= '2026-12-24'
   AND kind IN ('unblocked','blocked','claimed','parked','completed')
 ORDER BY id DESC LIMIT 24
@@ -81,7 +85,10 @@ SELECT
   WHERE t.status IS NOT 'claimed') AS orphaned
 """
 QUARANTINES = """
-SELECT priority, count(*) AS blocked
+SELECT priority, count(*) AS blocked,
+       sum(CASE WHEN json_valid(ready_condition) THEN
+         CASE WHEN json_extract(ready_condition, '$.kind') = 'external' THEN 1 ELSE 0 END
+         ELSE 0 END) AS external_waits
 FROM tasks WHERE status='blocked' AND priority BETWEEN 1 AND 999
   AND instr(last_error, 'quarantined by claim path') = 1
   AND instr(last_error, 'packet.priority') > 0
@@ -230,8 +237,10 @@ def main(argv=None):
         print("live_queue", json.dumps(live))
         if not live["consistent"]:
             sys.exit("D1 lease or snapshot head check failed")
-        if live["sparse_quarantines"]:
+        if any(row["blocked"] > row["external_waits"] for row in live["sparse_quarantines"]):
             print("::warning::In-range priorities still have sparse-scale quarantines")
+        elif live["sparse_quarantines"]:
+            print("Only external waits retain the historical sparse priority error")
     report = evidence(read)
     print("snapshot_checks", json.dumps(report))
     if not report["recent_timer_series"]:

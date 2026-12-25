@@ -194,18 +194,47 @@ auto_play = |m| {
     }
 }
 
+## Fast-forward every CPU seat until a human is to play or the match ends,
+## so solo play is one press per round instead of one per CPU skater.
+cpu_round : Model, U64 -> Model
+cpu_round = |m, left|
+    if left == 0 or !cpu(m) { m } else { cpu_round(auto_play(m), left - 1) }
+
+## Undo one committed turn by replaying the rest; snapshot format unchanged.
+undo : Model -> Model
+undo = |m|
+    if List.len(m.turns) == 0 { m }
+    else {
+        start = { ..init(m.seed), humans: m.humans, difficulty: m.difficulty }
+        List.fold(List.drop_last(m.turns, 1), start, commit)
+    }
+
+dir_name : U64 -> Str
+dir_name = |move|
+    match move % 9 {
+        0 => "NW"
+        1 => "N"
+        2 => "NE"
+        3 => "W"
+        5 => "E"
+        6 => "SW"
+        7 => "S"
+        _ => "SE"
+    }
+
 update : Model, U64, Str -> Model
 update = |m, pid, key|
     if pid == 0 { m }
     else if key == "reset" { init(m.seed) }
+    else if key == "z" or key == "undo" { undo(m) }
     else if !playing(m) { m }
     else if key == "u" and List.len(m.turns) == 0 { { ..m, humans: m.humans % 4 + 1 } }
     else if key == "v" and List.len(m.turns) == 0 { { ..m, difficulty: m.difficulty % 3 + 1 } }
-    else if cpu(m) { if key == "c" { auto_play(m) } else { m } }
+    else if cpu(m) { if key == "c" or key == "f" or key == "enter" or key == "space" { cpu_round(m, 45) } else { m } }
     else if key == "b" { auto_play(m) }
-    else if key == "x" { commit(m, m.cursor) }
-    else if key == "a" { { ..m, cursor: (m.cursor + List.len(m.choices) - 1) % List.len(m.choices) } }
-    else if key == "d" { { ..m, cursor: (m.cursor + 1) % List.len(m.choices) } }
+    else if key == "x" or key == "enter" or key == "space" { commit(m, m.cursor) }
+    else if key == "a" or key == "left" { { ..m, cursor: (m.cursor + List.len(m.choices) - 1) % List.len(m.choices) } }
+    else if key == "d" or key == "right" { { ..m, cursor: (m.cursor + 1) % List.len(m.choices) } }
     else { m }
 
 status : Model -> Str
@@ -235,8 +264,8 @@ view = |m| {
     })
     scores = List.fold(seats, "", |s, side| "${s}${mark(side)} ${score(m, side).to_str()}  ")
     help = if !playing(m) { "reset for another match" }
-        else if cpu(m) { "C computer move" }
-        else { "A/D choose   X play   B auto" }
+        else if cpu(m) { "[CPU] C/F play all CPU seats   [Undo] Z" }
+        else { "[<][>] A/D choose (${dir_name(move)})   [PLAY] X/Enter   B auto   [Undo] Z${if List.len(m.choices) == 1 { "   FORCED — only one slide left!" } else { "" }}" }
     hint = if List.len(m.turns) == 0 { "U humans   V level\n" } else { "" }
     "ICE CROWN   ${status(m)}\n${setup}${grid}\n${scores}\nLast skater moving wins.\n${hint}${help}"
 }
@@ -348,7 +377,7 @@ expect {
     and restore(snapshot(prev)) == prev and update(start, 1, "c") == start
     and update(start, 0, "x") == start and update(start, 1, "?") == start
     and update(a, 1, "x") == a and update(a, 1, "u") == a and update(a, 1, "v") == a
-    and cpu(a) and Str.contains(records(a), "\"cpu\":true") and List.len(b.turns) == 2
+    and cpu(a) and Str.contains(records(a), "\"cpu\":true") and List.len(b.turns) == 4 and !cpu(b)
     and restore(snapshot(b)) == b and commit(start, 99) == start
     and layout(start, 320, 240) == view(start) and Str.contains(wants(start), "subscribe")
 }
@@ -381,4 +410,18 @@ expect {
     and restore("${snapshot(last)}00") == init(0)
     and update(last, 1, "x") == last and update(last, 1, "reset") == start
     and Str.contains(view(last), "another match") and Str.contains(records(last), last.outcome)
+}
+
+# CPU fast-forward + undo + arrow/enter controls (lane RG oracle).
+expect {
+    start = init(0)
+    mine = update(start, 1, "enter")
+    round_done = update(mine, 1, "f")
+    List.len(mine.turns) == 1 and cpu(mine)
+        and (List.len(round_done.turns) == 4 or !playing(round_done))
+        and !cpu(round_done)
+        and update(round_done, 1, "z").turns == List.drop_last(round_done.turns, 1)
+        and restore(snapshot(round_done)) == round_done
+        and update(start, 1, "right").cursor == 1
+        and Str.contains(view(start), "[PLAY]")
 }

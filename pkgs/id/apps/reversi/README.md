@@ -53,3 +53,5 @@ id serve --world --world-admin-token "$WORLD_ADMIN" --world-module program/rever
 id world invite HOST_NODE --admin-token "$WORLD_ADMIN" --name Ada
 id world join HOST_NODE --capability TOKEN       # then: /input 3233  (plays row 2, column 3)
 ```
+
+Lane RQ: legal moves show as `*` with a `hint=` suggestion; `solo`/`cpu` makes the computer play O (corner/mobility-aware), `versus` returns to two players, `next` after a result starts again keeping the mode. Snapshots append `c`/`h` for the mode; old 65-char snapshots still restore.
