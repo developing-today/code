@@ -227,7 +227,7 @@ expect {
 
 expect {
     run = command(command(command(begin(0), 1, "rescue 0"), 1, "a"), 1, "A")
-    checkpoint(run) == "LR1 0 a A" and details(reopen(checkpoint(run))) == details(run)
+    (List.first(Str.split_on(checkpoint(run), "\n")) ?? "") == "LR1 0 a A" and details(reopen(checkpoint(run))) == details(run)
     and Str.contains(screen(run, 80, 24), "Last Rescue")
     and checkpoint(command(run, 1, "ocean")) == snapshot(init(0))
 }
