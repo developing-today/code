@@ -32,7 +32,7 @@ assert.ok(rec.lines.includes("Range: ~1.2.3"));
 assert.ok(rec.lines.includes("Highest: 1.2.8"));
 assert.ok(rec.lines.includes("1.2.8: match"));
 assert.ok(rec.lines.includes("1.3.0: outside range"));
-assert.equal(snap, route[1]);
+assert.equal(snapshotBody(snap), route[1]);
 assert.ok(!app.view().includes("\x1b"), "view must have zero ANSI ESC bytes");
 
 // Reset clears the query and saved entries.
@@ -58,7 +58,7 @@ resumed.update(1, route[1]);
 assert.equal(resumed.snapshot(), direct);
 
 // Tampered or malformed snapshots reset safely to the initial state.
-for (const bad of [`${snap}q`, ...["{bad", "bad", ""]]) {
+for (const bad of [`${snapshotBody(snap)}q`, ...["{bad", "bad", ""]]) {
   resumed.restore(bad);
   assert.equal(snapshotBody(resumed.snapshot()), "", `expected reset for ${JSON.stringify(bad)}`);
 }

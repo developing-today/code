@@ -1792,6 +1792,6 @@ expect {
         Str.contains(c2.message, "Challenge 2/3") and
         Str.contains(c3.message, "Challenge 3/3") and
         Str.contains(view(c1), "[Challenge]") and
-        restore(snapshot(c1)).wb_pattern == c1.wb_pattern and
-        List.len(restore(snapshot(c1)).suite) == 4
+        restore_body(snapshot_body(c1)).wb_pattern == c1.wb_pattern and
+        List.len(restore_body(snapshot_body(c1)).suite) == 4
 }

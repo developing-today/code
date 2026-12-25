@@ -636,9 +636,9 @@ expect {
 # Snapshots replay the logged commands; a diff selection is not logged.
 expect {
     m = run(["line a", "line b", "paste ttl 30", "line a", "line c", "paste lang md", "wait 10", "diff 7e18 9e58", "list"])
-    restored = restore(snapshot(m))
+    restored = restore_body(snapshot_body(m))
     m.log == ["line a", "line b", "paste ttl 30", "line a", "line c", "paste lang md", "wait 10", "list"] and lines(m) == ["7e18f737311b  text  2 lines  lease ends at minute 30", "9e58d7137c65  md  2 lines  no lease"] and restored == run(m.log) and lines(restored) == lines(m)
 }
-expect restore(snapshot(example(init(0)))) == example(init(0))
-expect restore("") == init(0) and restore("get beef") == init(0) and restore("help") == init(0) and restore("line a\nbogus") == init(0)
+expect restore_body(snapshot_body(example(init(0)))) == example(init(0))
+expect restore_body("") == init(0) and restore_body("get beef") == init(0) and restore_body("help") == init(0) and restore_body("line a\nbogus") == init(0)
 expect Str.contains(view(example(init(0))), "Pastebin & Snippet Share") and Str.contains(records(example(init(0))), "7144754e4118") and Str.contains(stdio_view(example(init(0))), "fn main()")

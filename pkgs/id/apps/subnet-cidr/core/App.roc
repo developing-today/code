@@ -960,5 +960,5 @@ expect {
         second.command == "split 10.0.0.0/24 26" and
         hosts_step.command == "hosts 500" and
         Str.contains(view(first), "[Next]") and
-        restore(snapshot(second)).command == second.command
+        restore_body(snapshot_body(second)).command == second.command
 }

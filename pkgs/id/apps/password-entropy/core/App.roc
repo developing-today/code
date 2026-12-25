@@ -593,7 +593,7 @@ expect {
         Str.contains(view(weak), "DANGER weak") and
         Str.contains(view(up), "[Stronger]") and
         Str.contains(view(init(0)), "Goal: reach 80+ bits") and
-        snapshot(restore(snapshot(up))) == snapshot(up)
+        snapshot_body(restore_body(snapshot_body(up))) == snapshot_body(up)
 }
 
 eff_chunks : List(Str)

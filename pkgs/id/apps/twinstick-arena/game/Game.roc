@@ -886,7 +886,7 @@ expect {
     and List.len(cont.queue) == 19 and List.len(cont.hostages) == 3
     and cleared.phase == "intermission" and cleared.score == cont.score + 6000
     and next.wave == 7 and next.phase == "playing"
-    and Str.contains(snapshot(cont), ":c:go")
-    and restore("twinstick-arena v1 0 1 1:c:go") == init(0)
+    and Str.contains(snapshot_body(cont), ":c:go")
+    and restore_body("twinstick-arena v1 0 1 1:c:go") == init(0)
     and plan_for_wave(8).chasers == 18 and plan_for_wave(8).spawners == 3
 }

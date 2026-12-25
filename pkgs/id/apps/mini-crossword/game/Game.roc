@@ -1380,13 +1380,13 @@ expect {
 }
 expect {
     legacy = "{\"v\":2,\"puzzle\":1,\"cells\":\"#.......................#\",\"marks\":\"0000000000000000000000000\",\"cursor\":1,\"across\":true,\"checks\":0,\"reveals\":0,\"streak\":0,\"total_solved\":0,\"solved_counted\":false,\"seed\":0}"
-    restored = restore(legacy)
+    restored = restore_body(legacy)
     restored.puzzle == 0 and restored.hints == 0 and !restored.has_prev and
-        snapshot(restore(snapshot(restored))) == snapshot(restored)
+        snapshot_body(restore_body(snapshot_body(restored))) == snapshot_body(restored)
 }
 expect {
     hinted = play(fresh(0), ["across 1 crab", "hint"])
-    restored = restore(snapshot(hinted))
-    snapshot(restored) == snapshot(hinted) and restored.hints == 1 and
+    restored = restore_body(snapshot_body(hinted))
+    snapshot_body(restored) == snapshot_body(hinted) and restored.hints == 1 and
         update(restored, 1, "undo").hints == 0
 }

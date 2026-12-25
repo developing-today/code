@@ -65,7 +65,7 @@ resumed.update(1, route[1]);
 assert.equal(resumed.snapshot(), direct);
 
 // Tampered or malformed snapshots reset safely to the initial state.
-for (const bad of [`${snap}q`, ...["scale bad", "bad", ""]]) {
+for (const bad of [`${snapshotBody(snap)}q`, ...["scale bad", "bad", ""]]) {
   resumed.restore(bad);
   assert.equal(snapshotBody(resumed.snapshot()), "", `expected reset for ${JSON.stringify(bad)}`);
 }

@@ -1200,7 +1200,7 @@ expect {
         and Str.contains(helped.message, "challenge")
         and !update(init(0), 1, "answer 750").ok
         and !update(init(0), 1, "hint").ok
-        and restore("mode 750").value == 488
-        and restore("symbolic rwxr-x---").value == 488
-        and restore(snapshot(example(init(0)))) == example(init(0))
+        and restore_body("mode 750").value == 488
+        and restore_body("symbolic rwxr-x---").value == 488
+        and restore_body(snapshot_body(example(init(0)))) == example(init(0))
 }

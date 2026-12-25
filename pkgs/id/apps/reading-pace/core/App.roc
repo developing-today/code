@@ -540,11 +540,11 @@ expect {
 
 ## Challenge: button row in view/stdio, legacy snapshot still restores.
 expect {
-    legacy = restore("read 320 72 14 30")
+    legacy = restore_body("read 320 72 14 30")
     Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Help] [Reset]")
     and Str.contains(stdio_view(init(0)), "[Challenge] [Hint] [Next] [Help] [Reset]")
     and legacy.challenge_round == 0
     and Commands.arg(lines(legacy), 0) == "248 pages left"
-    and snapshot(legacy) == "read 320 72 14 30"
-    and restore(snapshot(legacy)) == legacy
+    and snapshot_body(legacy) == "read 320 72 14 30"
+    and restore_body(snapshot_body(legacy)) == legacy
 }

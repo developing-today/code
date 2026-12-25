@@ -1236,15 +1236,15 @@ expect {
 ## Game oracle: losing retries the same round from zero; quitting
 ## keeps the tier so play restarts that round, not round 1.
 expect {
-    lost = restore("game 3 500 0 0 1 0 0 3 0 0 0 0 1 0 0 0 0 2 2")
+    lost = restore_body("game 3 500 0 0 1 0 0 3 0 0 0 0 1 0 0 0 0 2 2")
     retry = update(lost, 1, "next")
-    playing = restore("game 1 0 3 3 1 0 0 1 0 0 0 0 1 0 0 0 0 2 2")
+    playing = restore_body("game 1 0 3 3 1 0 0 1 0 0 0 0 1 0 0 0 0 2 2")
     quit = update(playing, 1, "quit")
     again = update(quit, 1, "play")
     lost.game_status == 3 and lost.game_round == 2
         and retry.game_status == 1 and retry.game_round == 2 and retry.game_level == 1
         and retry.game_score == 0 and retry.game_lives == 3 and retry.game_tries == 3
-        and quit.game_status == 0 and quit.game_round == 2 and snapshot(quit) == ""
+        and quit.game_status == 0 and quit.game_round == 2 and snapshot_body(quit) == ""
         and again.game_status == 1 and again.game_round == 2 and again.game_score == 0
 }
 
@@ -1252,13 +1252,13 @@ expect {
 ## (undo state included) and re-saves with the additive fields, while
 ## a corrupt undo state or round falls back to a fresh model.
 expect {
-    legacy = restore("game 1 0 3 2 1 0 0 1 1 0 3 3 1 0 0 1 1")
+    legacy = restore_body("game 1 0 3 2 1 0 0 1 1 0 3 3 1 0 0 1 1")
     undone = update(legacy, 1, "undo")
     legacy.game_status == 1 and legacy.game_round == 1 and legacy.game_tries == 2
-        and snapshot(legacy) == "game 1 0 3 2 1 0 0 1 1 0 3 3 1 0 0 1 1 1 1"
+        and snapshot_body(legacy) == "game 1 0 3 2 1 0 0 1 1 0 3 3 1 0 0 1 1 1 1"
         and undone.game_tries == 3
-        and restore("game 1 0 3 2 1 0 0 1 1 0 3 0 1 0 0 1 1") == init(0)
-        and restore("game 1 0 3 3 1 0 0 1 0 0 0 0 1 0 0 0 0 9 1") == init(0)
+        and restore_body("game 1 0 3 2 1 0 0 1 1 0 3 0 1 0 0 1 1") == init(0)
+        and restore_body("game 1 0 3 3 1 0 0 1 0 0 0 0 1 0 0 0 0 9 1") == init(0)
 }
 
 ## Game oracle: button/arrow aliases drive the same moves, help states
@@ -1321,7 +1321,7 @@ expect {
 ## Game oracle: the danger line combines over-budget, last-try and
 ## last-life warnings, and round-3 hints use the scaled room and cost.
 expect {
-    danger = restore("game 1 0 1 1 99 0 0 1 0 0 0 0 1 0 0 0 0 3 3")
+    danger = restore_body("game 1 0 1 1 99 0 0 1 0 0 0 0 1 0 0 0 0 3 3")
     hinted = update(danger, 1, "hint")
     Str.contains(view(danger), "Round 3/5")
         and Str.contains(view(danger), "Goal: buy the exact boxes")
@@ -1334,7 +1334,7 @@ expect {
 ## Game oracle: winning the max tier replays round 5 at full
 ## difficulty (2 lives, 2 tries) with score and streak carried over.
 expect {
-    won5 = restore("game 8 20000 2 2 28 0 40 2 0 0 0 0 1 0 0 0 0 5 5")
+    won5 = restore_body("game 8 20000 2 2 28 0 40 2 0 0 0 0 1 0 0 0 0 5 5")
     next5 = update(won5, 1, "next")
     won5.game_status == 2 and won5.game_round == 5
         and next5.game_status == 1 and next5.game_round == 5 and next5.game_level == 1

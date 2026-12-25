@@ -737,7 +737,7 @@ expect List.contains(lines(List.fold(["challenge", "lab", "challenge"], init(0),
 expect List.fold(["challenge", "lab", "challenge", "answer 1709164800", "next", "answer September", "next", "answer ns"], init(0), |m, c| update(m, 1, c)).message == "WIN! 330 pts in 3 rounds: grade S. Enter challenge to play again, or lab to exit."
 # Exiting, invalid arcade commands and converting mid-game.
 expect update(update(init(0), 1, "challenge"), 1, "challenge off").game == 0 and lines(update(update(init(0), 1, "challenge"), 1, "lab")) == []
-expect snapshot(update(update(init(0), 1, "challenge"), 1, "lab")) == "game 0 0 10000 0 0 0 0 1"
+expect snapshot_body(update(update(init(0), 1, "challenge"), 1, "lab")) == "game 0 0 10000 0 0 0 0 1"
 expect !update(init(0), 1, "answer tuesday").ok and !update(init(0), 1, "hint").ok and !update(init(0), 1, "next").ok
 expect !update(update(init(0), 1, "challenge"), 1, "next").ok
 expect List.first(lines(update(update(init(0), 1, "challenge"), 1, "epoch 0"))) == Ok("UTC: 1970-01-01T00:00:00Z")
@@ -745,10 +745,10 @@ expect update(update(init(0), 1, "challenge"), 1, "epoch 0").game == 1
 expect Str.contains(view(init(0)), "[Example] [Challenge] [Hint] [Next] [Help] [Reset]")
 expect Str.contains(stdio_view(update(init(0), 1, "challenge")), "Challenge: goal 300 | score 0 | round 1/5 | streak 0")
 # Arcade snapshots round-trip exactly; legacy snapshots restore arcade-off.
-expect snapshot(List.fold(["challenge", "hint", "answer monday"], init(0), |m, c| update(m, 1, c))) == "game 1 1 9975 0 2 1 0 1"
-expect restore(snapshot(List.fold(["challenge", "hint", "answer monday"], init(0), |m, c| update(m, 1, c)))) == List.fold(["challenge", "hint", "answer monday"], init(0), |m, c| update(m, 1, c))
-expect snapshot(List.fold(["zone +05:30", "epoch 0", "challenge", "answer tuesday"], init(0), |m, c| update(m, 1, c))) == "zone +05:30; millis 0; game 2 1 10100 1 3 0 0 1"
-expect restore(snapshot(List.fold(["zone +05:30", "epoch 0", "challenge", "answer tuesday"], init(0), |m, c| update(m, 1, c)))) == List.fold(["zone +05:30", "epoch 0", "challenge", "answer tuesday"], init(0), |m, c| update(m, 1, c))
-expect restore(snapshot(update(update(init(0), 1, "challenge"), 1, "lab"))) == update(update(init(0), 1, "challenge"), 1, "lab")
-expect restore("millis 0").game == 0 and restore("zone +05:30; duration 61").game == 0 and restore("").plays == 0
-expect restore("game 9 1 10000 0 3 0 0 1") == init(0) and restore("game 1 1 10000 0 3 0 0") == init(0)
+expect snapshot_body(List.fold(["challenge", "hint", "answer monday"], init(0), |m, c| update(m, 1, c))) == "game 1 1 9975 0 2 1 0 1"
+expect restore_body(snapshot_body(List.fold(["challenge", "hint", "answer monday"], init(0), |m, c| update(m, 1, c)))) == List.fold(["challenge", "hint", "answer monday"], init(0), |m, c| update(m, 1, c))
+expect snapshot_body(List.fold(["zone +05:30", "epoch 0", "challenge", "answer tuesday"], init(0), |m, c| update(m, 1, c))) == "zone +05:30; millis 0; game 2 1 10100 1 3 0 0 1"
+expect restore_body(snapshot_body(List.fold(["zone +05:30", "epoch 0", "challenge", "answer tuesday"], init(0), |m, c| update(m, 1, c)))) == List.fold(["zone +05:30", "epoch 0", "challenge", "answer tuesday"], init(0), |m, c| update(m, 1, c))
+expect restore_body(snapshot_body(update(update(init(0), 1, "challenge"), 1, "lab"))) == update(update(init(0), 1, "challenge"), 1, "lab")
+expect restore_body("millis 0").game == 0 and restore_body("zone +05:30; duration 61").game == 0 and restore_body("").plays == 0
+expect restore_body("game 9 1 10000 0 3 0 0 1") == init(0) and restore_body("game 1 1 10000 0 3 0 0") == init(0)

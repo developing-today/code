@@ -721,7 +721,7 @@ expect {
     and Str.contains(Str.join_with(lines(undone), "\n"), "Tries: 3/3")
     and Str.contains(helped.message, "Challenge:")
     and !challenge_active(reset)
-    and snapshot(reset) == ""
+    and snapshot_body(reset) == ""
     and lines(reset) == []
 }
 
@@ -732,17 +732,17 @@ expect {
     m1 = update(init(0), 1, "challenge")
     calc = update(m1, 1, "DRIVE 22:15 180 60 30")
     saved = update(calc, 1, "preset save Night Run")
-    legacy = restore("drive 22:15 180 60 30")
+    legacy = restore_body("drive 22:15 180 60 30")
     plain = update(init(0), 1, "150")
     calc.ok
     and Str.contains(Str.join_with(lines(calc), "\n"), "Challenge Score: 0")
     and Str.contains(Str.join_with(lines(calc), "\n"), "Arrival: 01:45 next day")
-    and snapshot(calc) == "drive 22:15 180.00 60.00 30"
+    and snapshot_body(calc) == "drive 22:15 180.00 60.00 30"
     and saved.ok
     and challenge_active(saved)
     and !challenge_active(legacy)
     and Commands.arg(lines(legacy), 0) == "Arrival: 01:45 next day"
-    and snapshot(legacy) == "drive 22:15 180.00 60.00 30"
-    and restore(snapshot(legacy)) == legacy
+    and snapshot_body(legacy) == "drive 22:15 180.00 60.00 30"
+    and restore_body(snapshot_body(legacy)) == legacy
     and !plain.ok
 }
