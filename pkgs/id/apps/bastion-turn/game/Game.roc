@@ -1141,16 +1141,19 @@ apply_tokens = |m, tokens| {
         "seed" => cmd_seed(m, arg1)
         "retry" => cmd_retry(m)
         "unlock" => cmd_unlock(m, arg1, arg2)
-        "route" => cmd_route(m)
-        "next" => cmd_next(m)
-        "undo" => cmd_undo(m)
+        "route" | "[route]" => cmd_route(m)
+        "next" | "[next]" => cmd_next(m)
+        "undo" | "[undo]" => cmd_undo(m)
         "select" => cmd_select(m, arg1)
+        "1" | "[1]" => cmd_select(m, "1")
+        "2" | "[2]" => cmd_select(m, "2")
+        "3" | "[3]" => cmd_select(m, "3")
         "move" => cmd_move(m, arg1, arg2)
         "fire" => cmd_fire(m, arg1)
         "push" => cmd_push(m, arg1)
-        "wait" => cmd_wait(m)
-        "seal" => cmd_seal(m)
-        "end" => cmd_end(m)
+        "wait" | "[wait]" => cmd_wait(m)
+        "seal" | "[seal]" => cmd_seal(m)
+        "end" | "[end]" => cmd_end(m)
         _ => { ..m, inspect: "", notice: "Unknown command '${cmd}'. Type 'help' for commands." }
     }
 }
@@ -1838,6 +1841,43 @@ grid_bar = |cur, max_gp| {
     "[${filled}${empty}]"
 }
 
+## Arcade feedback: one DANGER line when Grid Power is low (<= 2), any living
+## mech is at half HP or less, or an enemy intent targets a building/core.
+## View-only, so snapshots and the command tape are unaffected.
+danger_lines : Model -> List(Str)
+danger_lines = |m| {
+    low_grid =
+        if m.grid_power <= 2 {
+            ["Grid Power low (${m.grid_power.to_str()}/${m.max_grid_power.to_str()})"]
+        } else {
+            []
+        }
+    low_mechs = List.map(
+        List.keep_if(m.mechs, |u| u.hp > 0 and u.hp * 2 <= u.max_hp),
+        |u| "${u.name} low HP (${u.hp.to_str()}/${u.max_hp.to_str()})"
+    )
+    struct_intents = List.keep_if(m.enemies, |e| {
+        if e.hp == 0 {
+            Bool.False
+        } else {
+            tgt = enemy_target_tile(e, m.tiles, m.mechs, m.enemies)
+            tgt.hit and is_structure(tile_at(m.tiles, tgt.x, tgt.y))
+        }
+    })
+    struct_warn =
+        if List.is_empty(struct_intents) {
+            []
+        } else {
+            ["building/core targeted (${List.len(struct_intents).to_str()} intent(s))"]
+        }
+    warns = List.concat(low_grid, List.concat(low_mechs, struct_warn))
+    if List.is_empty(warns) {
+        []
+    } else {
+        ["DANGER: ${Str.join_with(warns, "; ")}!"]
+    }
+}
+
 view_history : Model -> Str
 view_history = |m| {
     stats = RunHistory.compute_stats(m.ledger)
@@ -1881,7 +1921,8 @@ view_help : Str
 view_help =
     Str.join_with([
         "=== BASTION TURN :: COMMANDS ===",
-        "  select <1-3>   Select active squad mech",
+        "  select <1-3>   Select active squad mech (or bare 1|2|3)",
+        "  buttons        [1] [2] [3] [Wait] [Seal] [Route] [End] [Undo] [Next]",
         "  move <x> <y>   Move selected mech within move range (0..5)",
         "  fire <dir>     Fire weapon (n/e/s/w) - damages & pushes 1 tile",
         "  push <dir>     Kinetic shove (n/e/s/w) - displaces & redirects",
@@ -1939,6 +1980,7 @@ view = |m| {
         flood_txt = if List.is_empty(fcells) { "none" } else { Str.join_with(fcells, ",") }
         hdr = "=== BASTION TURN  S${m.sector.to_str()}/${total_sectors.to_str()} ${sector_name(m.sector)}  W${m.wave.to_str()}  T${m.turn.to_str()}  [${m.phase}] ==="
         hud = "Grid: ${grid_bar(m.grid_power, m.max_grid_power)} (${m.grid_power.to_str()}/${m.max_grid_power.to_str()})  Score: ${m.score.to_str()}  Best: ${m.best_score.to_str()}  Shards: ${m.profile.currency.to_str()}  Runs: ${stats.total_runs.to_str()} (W${stats.wins.to_str()} L${stats.losses.to_str()})"
+        goal = "Goal: clear Sector ${m.sector.to_str()}/${total_sectors.to_str()} (${sector_name(m.sector)}) - defeat all enemies, keep Grid Power above 0  |  Score: ${m.score.to_str()}  |  Grid Power: ${m.grid_power.to_str()}/${m.max_grid_power.to_str()}  |  Enemies left: ${List.len(m.enemies).to_str()}"
         lock = "Lock [${mission_label(m.bastion.mission)}]: flood->${flood_txt}  valves:${valves_n.to_str()}/2  turn:${m.bastion.turn.to_str()}/${Bastion.layout(m.bastion.mission).limit.to_str()}"
         squad_lines = List.map(m.mechs, |u| {
             sel = if u.id == m.selected { "*" } else { " " }
@@ -1963,19 +2005,23 @@ view = |m| {
         ghosts = RunHistory.ghosts_on_floor(m.ledger, m.sector)
         ghost_note = if List.is_empty(ghosts) { [] } else { ["Memorials: ${List.len(ghosts).to_str()} ghost(s) on Sector ${m.sector.to_str()} (type 'history')"] }
         base_lines = List.concat(
-            [hdr, hud, lock, "", render_grid(m), "", "Squad:"],
+            List.concat([hdr, hud, goal, lock], danger_lines(m)),
             List.concat(
-                squad_lines,
+                ["", render_grid(m), "", "Squad:"],
                 List.concat(
-                    ["Enemies (telegraphed intents):"],
+                    squad_lines,
                     List.concat(
-                        enemy_lines,
+                        ["Enemies (telegraphed intents):"],
                         List.concat(
-                            ghost_note,
-                            [
-                                "Notice: ${m.notice}",
-                                "Cmd: select <1-3> | move <x> <y> | fire <dir> | push <dir> | wait | end | undo | help",
-                            ]
+                            enemy_lines,
+                            List.concat(
+                                ghost_note,
+                                [
+                                    "Notice: ${m.notice}",
+                                    "Cmd: select <1-3> | move <x> <y> | fire <dir> | push <dir> | wait | end | undo | help",
+                                    "Buttons: [1] [2] [3] [Wait] [Seal] [Route] [End] [Undo] [Next]",
+                                ]
+                            )
                         )
                     )
                 )
@@ -2341,4 +2387,52 @@ expect {
     List.len(switched.ledger.attempts) == 1 and switched.seed == 99 and
         switched.profile.currency == lost.profile.currency and
         model_eq(update(switched, 1, "reset"), init(99))
+}
+
+# 33. Arcade aliases: bare digits select, bracketed button labels match bare
+# words, every button word parses, and alias tapes snapshot-round-trip
+expect {
+    m0 = init(0)
+    digit = update(m0, 1, "2")
+    spelled = update(m0, 1, "select 2")
+    bracketed = update(m0, 1, "[2]")
+    waited = update(m0, 1, "wait")
+    button_waited = update(m0, 1, "[Wait]")
+    aliased = run_cmds(m0, ["2", "[Wait]"])
+    digit.selected == 2 and spelled.selected == 2 and bracketed.selected == 2 and
+        digit.notice == spelled.notice and bracketed.notice == spelled.notice and
+        waited.mechs == button_waited.mechs and waited.notice == button_waited.notice and
+        !Str.contains(update(m0, 1, "seal").notice, "Unknown command") and
+        !Str.contains(update(m0, 1, "route").notice, "Unknown command") and
+        !Str.contains(update(m0, 1, "end").notice, "Unknown command") and
+        !Str.contains(update(m0, 1, "undo").notice, "Unknown command") and
+        !Str.contains(update(m0, 1, "next").notice, "Unknown command") and
+        model_eq(restore(snapshot(aliased)), aliased)
+}
+
+# 34. DANGER warning appears in a constructed low state (grid <= 2, mech at
+# half HP or less, building/core targeted) and stays off when all is safe
+expect {
+    m0 = init(0)
+    low = {
+        ..m0,
+        grid_power: 2,
+        mechs: List.map(m0.mechs, |u| if u.id == 1 { { ..u, hp: 1 } } else { u }),
+    }
+    rendered = view(low)
+    Str.contains(rendered, "DANGER:") and
+        Str.contains(rendered, "Grid Power low (2/5)") and
+        Str.contains(rendered, "Vanguard low HP (1/3)") and
+        Str.contains(rendered, "building/core targeted") and
+        !Str.contains(view({ ..m0, enemies: [] }), "DANGER:")
+}
+
+# 35. Goal/score header and declared button row are present in tactical view
+expect {
+    rendered = view(init(0))
+    Str.contains(rendered, "Goal: clear Sector 1/4") and
+        Str.contains(rendered, "Score: 0") and
+        Str.contains(rendered, "Grid Power: 5/5") and
+        Str.contains(rendered, "Enemies left: 2") and
+        Str.contains(rendered, "Buttons: [1] [2] [3] [Wait] [Seal] [Route] [End] [Undo] [Next]")
 }
