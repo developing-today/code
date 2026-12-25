@@ -9,11 +9,11 @@ Descend 30 rows of a clock tower before rising water seals the exit on beat 24. 
 | S     | Dive straight down two rows                              |
 | X     | Spend a gust to cross three rows, including solid grates |
 
-Collect updrafts (^) to carry up to three gusts. Empty tanks make **X** a drift. A grate (#) stops an unprotected dive even on the first of two rows. You can steer through the openings instead. Odd seeds mirror the shaft. The diver is **v**, or **V** on a gust.
+Collect updrafts (^) to carry up to three gusts. Empty tanks make **X** a drift. A grate (#) spends a held gust to cushion the hit; with no gust it ends the dive. Grate openings are two lanes wide and the view warns before each grate. Inputs queue three deep between beats, so quick steering is played instead of dropped. Odd seeds mirror the shaft. The diver is **v**, or **V** on a gust. Landing with no gust is a rough landing: you finish, but earn no soft-landing bonus. Press **R** after a dive to retry.
 
 Each row scores 10 points. Each collected gust adds 10 and each remaining gust adds 25. Landing safely awards five more points per beat left. The water wins a tie.
 
-This is a solo game. The latest command is applied on each 510 ms beat. The first command starts the clock. Use **tick** on line hosts and **reset** to restart. The R1 checkpoint stores up to 24 completed beats and any queued command.
+This is a solo game. The latest command is applied on each 510 ms beat. The first command starts the clock. Use **tick** on line hosts and **reset** to restart. The R2 checkpoint stores up to 24 completed beats and up to three queued commands; R1 checkpoints still restore.
 
 The seed-zero route `s.s.s.x.s.s.s.x.s.s.x.s.s.s.` uses a period for each tick. It collects four gusts and spends three to land on beat 14 with 415 points.
 
