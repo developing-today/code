@@ -125,64 +125,270 @@ place = |m, code| {
     }
 }
 
-## Solo arcade mode: f (drift) / g (anchor) place for X in hotseat and
-## the CPU answers for O at once. The CPU takes an immediate win, else
-## blocks X's immediate win, else maximises its own line potential after
-## the drift. Its move enters `moves` like any human move, so snapshots
-## and replays are unchanged.
-potential : List(Str), Str -> U64
-potential = |board, mark|
-    List.fold(List.map_with_index(board, |_v, i| i), 0, |acc, i|
-        if at(board, i) == mark {
-            acc + List.fold([1, 5, 6, 4], 0, |a, step|
-                if i + 3 * step < 25 and at(board, i + step) == mark { a + 1 } else { a })
-        } else {
-            acc
-        })
+## Open-window scoring, shared by the scoreboard, the threat warning and
+## the CPU. Every legal four-cell window (28 of them) that the opponent
+## has not spoiled scores for the buoys already in it: 1=1, 2=8, 3=30,
+## 4=100. Derived from the board alone, so snapshots need no new fields.
+other : Str -> Str
+other = |mark| if mark == "X" { "O" } else { "X" }
 
+window_ok : U64, U64 -> Bool
+window_ok = |i, step|
+    if step == 1 {
+        i % 5 < 2
+    } else if step == 5 {
+        i / 5 < 2
+    } else if step == 6 {
+        i / 5 < 2 and i % 5 < 2
+    } else {
+        i / 5 < 2 and i % 5 > 2
+    }
+
+window_count : List(Str), U64, U64, Str -> U64
+window_count = |board, i, step, mark|
+    List.fold([0, 1, 2, 3], 0, |acc, k|
+        if at(board, i + k * step) == mark { acc + 1 } else { acc })
+
+window_points : U64 -> U64
+window_points = |count|
+    if count == 4 {
+        100
+    } else if count == 3 {
+        30
+    } else if count == 2 {
+        8
+    } else if count == 1 {
+        1
+    } else {
+        0
+    }
+
+score_side : List(Str), Str -> U64
+score_side = |board, mark|
+    List.fold(List.map_with_index(board, |_v, i| i), 0, |acc, i|
+        acc + List.fold([1, 5, 6, 4], 0, |a, step|
+            if window_ok(i, step) and window_count(board, i, step, other(mark)) == 0 {
+                a + window_points(window_count(board, i, step, mark))
+            } else {
+                a
+            }))
+
+## Three buoys in an unspoiled window: one good tide from four.
+threat : List(Str), Str -> Bool
+threat = |board, mark|
+    List.any(List.map_with_index(board, |_v, i| i), |i|
+        List.any([1, 5, 6, 4], |step|
+            window_ok(i, step)
+            and window_count(board, i, step, mark) == 3
+            and window_count(board, i, step, other(mark)) == 0))
+
+## Solo arcade mode: f (drift) / g (anchor) place for X and the CPU
+## answers for O at once. Only legal on X's turn in an unpaired game, so
+## mixing hotseat x/z moves can never make the CPU play the wrong colour.
+## The CPU takes an immediate win, refuses moves that hand X a line or a
+## winning reply, settles for a draw only over losing, and otherwise
+## maximises its window score while suppressing X's (twice as hard from
+## move 10, so the endgame sharpens). It hoards its anchor unless the
+## anchor clearly pays. Its move enters `moves` like any human move, so
+## snapshots and replays are unchanged.
 cpu_score : Model, U64 -> U64
 cpu_score = |m, code| {
     next = place(m, code)
     if List.len(next.moves) == List.len(m.moves) {
         0
     } else if next.outcome == "O" {
-        10000
+        100000
     } else if next.outcome == "draw" {
         5000
+    } else if next.outcome == "X" {
+        1
     } else {
         replies = List.map_with_index(List.repeat(0, 50), |_v, c| c)
         x_wins = List.any(replies, |c| place(next, c).outcome == "X")
-        base = potential(next.board, "O") * 10 + 1
-        if x_wins { base } else { base + 1000 }
+        own = score_side(next.board, "O")
+        if x_wins {
+            100 + own
+        } else {
+            # own/opp are at most 28 windows * 30 here (a four would have
+            # ended the game above), so this never underflows U64.
+            weight = if List.len(next.moves) >= 10 { 20 } else { 10 }
+            anchor_cost = if code >= 25 { 200 } else { 0 }
+            centre = if code % 25 == 12 { 25 } else { 0 }
+            30000 + own * 20 - score_side(next.board, "X") * weight - anchor_cost + centre
+        }
     }
 }
 
 cpu_code : Model -> U64
 cpu_code = |m|
-    List.fold(List.map_with_index(List.repeat(0, 50), |_v, c| c), 0, |best, code|
-        if cpu_score(m, code) > cpu_score(m, best) { code } else { best })
+    List.fold(
+        List.map_with_index(List.repeat(0, 50), |_v, c| c),
+        { code: 0.U64, score: 0.U64 },
+        |best, code| {
+            score = cpu_score(m, code)
+            if score > best.score { { code: code, score: score } } else { best }
+        },
+    ).code
+
+## After a solo round the cursor jumps to the next empty water past the
+## player's buoy, so repeated f presses keep playing instead of silently
+## re-placing on an occupied cell.
+first_empty_from : List(Str), U64 -> U64
+first_empty_from = |board, start|
+    List.fold(
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25],
+        start,
+        |acc, k|
+            if acc != start or at(board, (start + k) % 25) != "." {
+                acc
+            } else {
+                (start + k) % 25
+            },
+    )
 
 solo_place : Model, U64 -> Model
-solo_place = |m, code| {
-    next = place(m, code)
-    if List.len(next.moves) == List.len(m.moves) or next.outcome != "in_progress" {
-        next
+solo_place = |m, code|
+    if turn(m) != "X" {
+        m
     } else {
-        place(next, cpu_code(next))
+        next = place(m, code)
+        if List.len(next.moves) == List.len(m.moves) or next.outcome != "in_progress" {
+            next
+        } else {
+            replied = place(next, cpu_code(next))
+            if replied.outcome != "in_progress" {
+                replied
+            } else {
+                { ..replied, cursor: first_empty_from(replied.board, code % 25) }
+            }
+        }
+    }
+
+## One command path for buttons, the auto text box and the terminal:
+## case and spacing are ignored ("PLACE", " solo drift ", "Down" all
+## work), words alias the keys, and a cell can be named directly --
+## c3 drifts there, c3! anchors, fc3 / gc3 are the solo forms. A bare
+## space places, like Enter. Unknown text is a harmless no-op.
+canonical : Str -> Str
+canonical = |ev|
+    if ev == " " {
+        "x"
+    } else {
+        bytes = List.map(
+            List.keep_if(Str.to_utf8(ev), |b| b != 32 and b != 9 and b != 10 and b != 13),
+            |b| if b >= 65 and b <= 90 { b + 32 } else { b },
+        )
+        match Str.from_utf8(bytes) {
+            Ok(text) => text
+            Err(_) => ev
+        }
+    }
+
+alias : Str -> Str
+alias = |cmd|
+    if cmd == "up" or cmd == "north" or cmd == "arrowup" {
+        "w"
+    } else if cmd == "down" or cmd == "south" or cmd == "arrowdown" {
+        "s"
+    } else if cmd == "left" or cmd == "west" or cmd == "arrowleft" {
+        "a"
+    } else if cmd == "right" or cmd == "east" or cmd == "arrowright" {
+        "d"
+    } else if cmd == "place" or cmd == "drift" or cmd == "drop" or cmd == "enter" or cmd == "return" or cmd == "confirm" {
+        "x"
+    } else if cmd == "anchor" or cmd == "hold" {
+        "z"
+    } else if cmd == "solo" or cmd == "cpu" or cmd == "solodrift" or cmd == "solo-drift" {
+        "f"
+    } else if cmd == "soloanchor" or cmd == "solo-anchor" {
+        "g"
+    } else if cmd == "pair" or cmd == "join" or cmd == "seat" {
+        "p"
+    } else if cmd == "restart" or cmd == "rematch" or cmd == "newgame" or cmd == "new-game" or cmd == "again" {
+        "reset"
+    } else {
+        cmd
+    }
+
+byte_at : List(U8), U64 -> U8
+byte_at = |bytes, i| match List.get(bytes, i) {
+    Ok(b) => b
+    Err(_) => 0
+}
+
+col_value : U8 -> U64
+col_value = |b|
+    if b == 97 {
+        0
+    } else if b == 98 {
+        1
+    } else if b == 99 {
+        2
+    } else if b == 100 {
+        3
+    } else if b == 101 {
+        4
+    } else {
+        99
+    }
+
+row_value : U8 -> U64
+row_value = |b|
+    if b == 49 {
+        0
+    } else if b == 50 {
+        1
+    } else if b == 51 {
+        2
+    } else if b == 52 {
+        3
+    } else if b == 53 {
+        4
+    } else {
+        99
+    }
+
+## Cell named at a byte offset (a1 top-left .. e5), or 99 for "cursor".
+cell_at : List(U8), U64 -> U64
+cell_at = |bytes, offset| {
+    col = col_value(byte_at(bytes, offset))
+    row = row_value(byte_at(bytes, offset + 1))
+    if col == 99 or row == 99 { 99 } else { row * 5 + col }
+}
+
+command : Str -> { key: Str, cell: U64 }
+command = |ev| {
+    cmd = canonical(ev)
+    bytes = Str.to_utf8(cmd)
+    first = byte_at(bytes, 0)
+    if List.len(bytes) == 2 and cell_at(bytes, 0) != 99 {
+        { key: "x", cell: cell_at(bytes, 0) }
+    } else if List.len(bytes) == 3 and byte_at(bytes, 2) == 33 and cell_at(bytes, 0) != 99 {
+        { key: "z", cell: cell_at(bytes, 0) }
+    } else if List.len(bytes) == 3 and (first == 102 or first == 103) and cell_at(bytes, 1) != 99 {
+        { key: if first == 102 { "f" } else { "g" }, cell: cell_at(bytes, 1) }
+    } else {
+        { key: alias(cmd), cell: 99 }
     }
 }
 
 ## Local hotseat is the default. A pair is an explicit agreement before
 ## the first move. The world supplies the participant ID, never the key.
+## Resetting a finished paired game is a rematch: the seats swap, so the
+## player who had O opens as X next time. Resetting an empty paired
+## lobby cancels the pairing; a live paired game still cannot be reset.
 update : Model, U64, Str -> Model
 update = |m, pid, ev| {
+    cmd = command(ev)
+    key = cmd.key
+    target = if cmd.cell == 99 { m.cursor } else { cmd.cell }
     empty = List.len(m.moves) == 0
     finished = m.outcome != "in_progress"
     owner = if turn(m) == "X" { m.first } else { m.second }
     paired = m.first != 0
     if pid == 0 {
         m
-    } else if ev == "p" and empty {
+    } else if key == "p" and empty {
         if !paired {
             { ..m, first: pid }
         } else if m.first != pid and m.second == 0 {
@@ -190,29 +396,33 @@ update = |m, pid, ev| {
         } else {
             m
         }
-    } else if ev == "reset" {
-        if !paired or ((empty or finished) and (pid == m.first or pid == m.second)) {
+    } else if key == "reset" {
+        if !paired {
+            init(0)
+        } else if finished and (pid == m.first or pid == m.second) {
+            { ..init(0), first: m.second, second: m.first }
+        } else if empty and (pid == m.first or pid == m.second) {
             init(0)
         } else {
             m
         }
     } else if finished or (paired and (m.second == 0 or pid != owner)) {
         m
-    } else if ev == "x" {
-        place(m, m.cursor)
-    } else if ev == "z" {
-        place(m, m.cursor + 25)
-    } else if ev == "f" and !paired {
-        solo_place(m, m.cursor)
-    } else if ev == "g" and !paired {
-        solo_place(m, m.cursor + 25)
-    } else if ev == "a" and m.cursor % 5 > 0 {
+    } else if key == "x" {
+        place(m, target)
+    } else if key == "z" {
+        place(m, target + 25)
+    } else if key == "f" and !paired {
+        solo_place(m, target)
+    } else if key == "g" and !paired {
+        solo_place(m, target + 25)
+    } else if key == "a" and m.cursor % 5 > 0 {
         { ..m, cursor: m.cursor - 1 }
-    } else if ev == "d" and m.cursor % 5 < 4 {
+    } else if key == "d" and m.cursor % 5 < 4 {
         { ..m, cursor: m.cursor + 1 }
-    } else if ev == "w" and m.cursor >= 5 {
+    } else if key == "w" and m.cursor >= 5 {
         { ..m, cursor: m.cursor - 5 }
-    } else if ev == "s" and m.cursor < 20 {
+    } else if key == "s" and m.cursor < 20 {
         { ..m, cursor: m.cursor + 5 }
     } else {
         m
@@ -220,14 +430,77 @@ update = |m, pid, ev| {
 }
 
 summary : Model -> Str
-summary = |m|
+summary = |m| {
+    sx = score_side(m.board, "X").to_str()
+    so = score_side(m.board, "O").to_str()
     if m.outcome == "in_progress" {
         "${turn(m)} to move"
     } else if m.outcome == "draw" {
-        "Draw"
+        "Draw, ${sx}-${so} on points"
     } else {
-        "${m.outcome} wins"
+        "${m.outcome} wins, ${sx}-${so} on points"
     }
+}
+
+cell_name : U64 -> Str
+cell_name = |i| {
+    col = match List.get(["a", "b", "c", "d", "e"], i % 5) {
+        Ok(text) => text
+        Err(_) => "?"
+    }
+    row = (i / 5 + 1).to_str()
+    "${col}${row}"
+}
+
+## What just happened, derived from the move list (no stored notice, so
+## old snapshots render the same feedback).
+last_text : Model -> Str
+last_text = |m| {
+    count = List.len(m.moves)
+    if count == 0 {
+        "Last: none yet - X opens."
+    } else {
+        match List.get(m.moves, count - 1) {
+            Err(_) => "Last: none yet."
+            Ok(code) => {
+                mark = if (count - 1) % 2 == 0 { "X" } else { "O" }
+                kind = if code >= 25 { "anchored" } else { "drifted" }
+                cell = cell_name(code % 25)
+                "Last: ${mark} ${kind} at ${cell}."
+            }
+        }
+    }
+}
+
+## Why the obvious press would do nothing, or what to watch for. Every
+## silent no-op in update has a visible reason here before it is pressed.
+hint_text : Model -> Str
+hint_text = |m| {
+    side = turn(m)
+    rival = other(side)
+    cursor_mark = at(m.board, m.cursor)
+    cursor_cell = cell_name(m.cursor)
+    anchor_ready = if side == "X" { m.anchor_x } else { m.anchor_o }
+    if m.outcome != "in_progress" {
+        "Game over - send reset or rematch to play again."
+    } else if m.first != 0 and m.second == 0 {
+        "Waiting for O: a second player sends p (pair) to take the seat."
+    } else if threat(m.board, side) {
+        "${side} threatens four - finish it, but mind the drift!"
+    } else if threat(m.board, rival) {
+        "${rival} threatens four - block it or break the line!"
+    } else if cursor_mark != "." {
+        "Cursor is on ${cursor_mark} at ${cursor_cell} - move to empty water first."
+    } else if !anchor_ready {
+        "${side} anchor is spent: x drifts, z will not place."
+    } else if m.first == 0 and side == "X" {
+        "x/z for hotseat, or f/g to place and let the CPU answer as O."
+    } else if m.first == 0 {
+        "O to move hotseat with x/z; f/g work again on X's turn."
+    } else {
+        "${side} to place: x drifts the row, z spends the anchor."
+    }
+}
 
 view : Model -> Str
 view = |m| {
@@ -249,7 +522,14 @@ view = |m| {
     } else {
         "Paired"
     }
-    "TIDE LINES   ${summary(m)}\n${mode}\nFour in line AFTER the drift${grid}\nAnchors  X:${ax}  O:${ao}\nWASD move  x drift  z anchor  f/g solo vs CPU"
+    played = List.len(m.moves).to_str()
+    empties = (25 - List.len(m.moves)).to_str()
+    tide_in = (2 - List.len(m.moves) % 2).to_str()
+    sx = score_side(m.board, "X").to_str()
+    so = score_side(m.board, "O").to_str()
+    last = last_text(m)
+    hint = hint_text(m)
+    "TIDE LINES   ${summary(m)}\n${mode} - move ${played}/25, ${empties} empty, tide reverses in ${tide_in}\nFour in a line AFTER the drift wins; both colours at once is a draw${grid}\nAnchors  X:${ax}  O:${ao}   Score  X:${sx}  O:${so} (open windows: two=8, three=30, four=100)\n${last} ${hint}\nButtons: [w] [a] [s] [d] [x] [z] [f] [g] [p] [reset]\nWASD/arrows move - x place/drift - z anchor - f/g solo vs CPU - p pair - reset/rematch\nText: up/down/left/right, place, anchor, solo, pair, restart - or name a cell: c3 drift, c3! anchor, fc3 solo, gc3 solo-anchor"
 }
 
 layout : Model, U64, U64 -> Str
@@ -268,6 +548,11 @@ records : Model -> Str
 records = |m| encode(RocJson.Object([
     { key: "board", value: RocJson.String(List.fold(m.board, "", |s, mark| Str.concat(s, mark))) },
     { key: "plays", value: RocJson.Number(List.len(m.moves).to_str()) },
+    { key: "score_x", value: RocJson.Number(score_side(m.board, "X").to_str()) },
+    { key: "score_o", value: RocJson.Number(score_side(m.board, "O").to_str()) },
+    { key: "anchor_x", value: RocJson.Number(if m.anchor_x { "1" } else { "0" }) },
+    { key: "anchor_o", value: RocJson.Number(if m.anchor_o { "1" } else { "0" }) },
+    { key: "cursor", value: RocJson.String(cell_name(m.cursor)) },
     { key: "app_result", value: RocJson.Object([
         { key: "app_id", value: RocJson.String("tide-lines") },
         { key: "result_kind", value: RocJson.String("match") },
@@ -372,7 +657,71 @@ solo_tide : Model
 solo_tide = run_keys(["f", "s", "f"])
 expect List.len(solo_tide.moves) == 4 and restore(snapshot(solo_tide)) == solo_tide
 expect {
-    threat = { ..init(0), board: List.concat(["O", "O", "O", ".", "."], List.repeat(".", 20)), moves: [0] }
-    place(threat, cpu_code(threat)).outcome == "O"
+    o_threat = { ..init(0), board: List.concat(["O", "O", "O", ".", "."], List.repeat(".", 20)), moves: [0] }
+    place(o_threat, cpu_code(o_threat)).outcome == "O"
 }
 expect Str.contains(view(init(0)), "solo vs CPU")
+
+# Solo games played to completion through the text path: the gc3 line
+# beats the CPU, the fc4 line loses to it, and mashing f alone (cursor
+# auto-advances to empty water) also reaches a result instead of
+# stalling on an occupied cell.
+solo_win = run_keys(["gc3", "fc2", "fe2", "fb4", "fa5", "fc4", "fe5"])
+expect solo_win.outcome == "X" and List.len(solo_win.moves) == 13 and restore(snapshot(solo_win)) == solo_win
+expect update(solo_win, 1, "f") == solo_win and update(solo_win, 1, "rematch") == init(0)
+solo_lose = run_keys(["fc4", "fe5", "gc4", "fe1"])
+expect solo_lose.outcome == "O" and List.len(solo_lose.moves) == 8 and restore(snapshot(solo_lose)) == solo_lose
+expect {
+    mashed = run_keys(["f", "f", "f", "f", "f"])
+    mashed.outcome == "O" and List.len(mashed.moves) == 10 and update(mashed, 1, "reset") == init(0)
+}
+
+# The CPU blocks an immediate X four instead of chasing its own score,
+# and f/g on O's turn are no-ops rather than the CPU playing X.
+expect {
+    threat_board = { ..init(0), board: List.concat(["X", "X", "X", ".", "."], List.repeat(".", 20)), moves: [0] }
+    blocked = place(threat_board, cpu_code(threat_board))
+    cpu_code(threat_board) == 28
+    and !List.any(List.map_with_index(List.repeat(0, 50), |_v, c| c), |c| place(blocked, c).outcome == "X")
+    and Str.contains(view(threat_board), "X threatens four")
+}
+expect {
+    o_turn = run_keys(["x"])
+    update(o_turn, 1, "f") == o_turn and update(o_turn, 1, "g") == o_turn
+}
+
+# Text commands share the button path: case, spacing, words, arrows and
+# named cells all land on the same transitions as the single keys.
+expect run_keys(["Down", "Right", " PLACE "]) == run_keys(["s", "d", "x"])
+expect run_keys(["S", "arrowright", "enter"]) == run_keys(["s", "d", "x"])
+expect run_keys(["c3"]).moves == [12] and run_keys(["C3!"]).moves == [37]
+expect {
+    anchored = run_keys(["c3!", "c3"])
+    List.len(anchored.moves) == 1 and !anchored.anchor_x and anchored.anchor_o
+}
+expect run_keys(["solo"]) == run_keys(["f"]) and run_keys(["pair"]) == run_keys(["p"])
+
+# Scoreboard, tide countdown, button row and no-op feedback are visible.
+expect score_side(run_keys(["x"]).board, "X") == 4 and score_side(init(0).board, "O") == 0
+expect Str.contains(view(init(0)), "Buttons: [w] [a] [s] [d] [x] [z] [f] [g] [p] [reset]")
+expect Str.contains(view(init(0)), "Score  X:0  O:0") and Str.contains(view(init(0)), "tide reverses in 2")
+expect Str.contains(view(run_keys(["z"])), "Cursor is on X at a1")
+expect Str.contains(view({ ..init(0), anchor_x: Bool.False }), "X anchor is spent")
+expect Str.contains(view(solo_lose), "O wins") and Str.contains(view(solo_lose), "reset or rematch")
+expect Str.contains(records(solo_win), "\"score_x\":") and Str.contains(records(solo_win), "\"cursor\":")
+
+# A finished paired game rematches with seats swapped; a stranger cannot
+# reset it, and an empty paired lobby can still be cancelled by a seat.
+expect {
+    finished_pair = { ..victory, first: 17, second: 19 }
+    lobby = update(update(init(0), 17, "p"), 19, "p")
+    update(finished_pair, 19, "reset") == { ..init(0), first: 19, second: 17 }
+    and update(finished_pair, 23, "reset") == finished_pair
+    and update(lobby, 17, "reset") == init(0)
+}
+
+# A full board with no four either way is a draw.
+expect {
+    full = List.map(Str.to_utf8("XOOXXOXXOOOOOXOOOXXXXXOXX"), |b| if b == 88 { "X" } else { "O" })
+    List.len(full) == 25 and result(full, 25) == "draw"
+}

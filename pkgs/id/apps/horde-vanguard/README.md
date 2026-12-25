@@ -126,7 +126,7 @@ DRAFT:
 
 ## Platforms & Manifest
 
-Declared in `app.toml` (`id = "horde-vanguard"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/horde-vanguard`):
+Declared in `app.toml` (`id = "horde-vanguard"`, `version = "0.1.0"`, `primary_genre = "bullet-heaven"`, `genres = ["bullet-heaven", "survivors-like", "action-roguelike"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/horde-vanguard`):
 
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/horde-vanguard-web.wasm"`
@@ -138,6 +138,6 @@ Declared in `app.toml` (`id = "horde-vanguard"`, `version = "0.1.0"`, `[program]
 From the repository root inside the `pkgs/id` Nix development shell (with `roc` on `PATH`):
 
 ```sh
-roc test pkgs/id/apps/horde-vanguard/game/main.roc   # 37 inline expect checks in game/Game.roc
+roc test pkgs/id/apps/horde-vanguard/game/main.roc   # 46 inline expect checks in game/Game.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app horde-vanguard
 ```
