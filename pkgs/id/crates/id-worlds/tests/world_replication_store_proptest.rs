@@ -50,7 +50,7 @@ proptest! {
         let parsed: Result<ReplicationRequest, _> = serde_json::from_value(json_val);
         prop_assert!(parsed.is_ok(), "valid ReplicationRequest JSON must deserialize");
         if let Ok(req) = parsed {
-            prop_assert_eq!(req.world, world);
+            prop_assert_eq!(&req.world, &world);
             prop_assert_eq!(req.admin_token.as_str(), admin_token.as_str());
             prop_assert_eq!(req.session_nonce, nonce);
 

@@ -144,7 +144,7 @@ proptest! {
             None => format!("id://{target_id}"),
         };
         prop_assert!(line.contains(&expected_ref));
-        prop_assert!(line.contains(&format!("({relation})")));
+        { let __prop_ok = (line.contains(&format!("({relation})"))); prop_assert!(__prop_ok); };
 
         match state {
             LinkState::Disputed => prop_assert!(line.ends_with(" [disputed]")),

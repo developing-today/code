@@ -177,8 +177,8 @@ proptest! {
             [0_u8; 32],
             payload.clone(),
         );
-        prop_assert!(env_opt.is_some());
-        if let Some(env) = env_opt {
+        prop_assert!(env_opt.is_ok());
+        if let Ok(env) = env_opt {
             prop_assert_eq!(env.kind, ReplicationKind::Snapshot);
             prop_assert_eq!(env.cursor_before, base);
             prop_assert_eq!(env.cursor_after, after);
@@ -195,8 +195,8 @@ proptest! {
                     prop_assert_ne!(frame_digest(&frame), [0_u8; 32]);
 
                     let decoded_res = SignedReplicationEnvelope::decode_frame(&frame);
-                    prop_assert!(decoded_res.is_ok());
-                    if let Ok(decoded) = decoded_res {
+                    prop_assert!(decoded_res.is_some());
+                    if let Some(decoded) = decoded_res {
                         prop_assert!(decoded.verify_signature().is_ok());
                         if let Ok(lines) = split_entry_payload(&decoded.envelope.payload) {
                             prop_assert_eq!(lines.len(), 1);

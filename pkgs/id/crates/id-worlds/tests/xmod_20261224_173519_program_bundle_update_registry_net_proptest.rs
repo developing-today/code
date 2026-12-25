@@ -359,7 +359,7 @@ proptest! {
         prop_assert!(is_portable_category(&valid));
         prop_assert!(!is_portable_category(""));
         prop_assert!(!is_portable_category(&valid.to_uppercase()));
-        prop_assert!(!is_portable_category(&format!("{valid} space")));
+        { let __prop_ok = (!is_portable_category(&format!("{valid} space"))); prop_assert!(__prop_ok); };
 
         let id_a1 = release_manifest_identity(&manifest_a);
         let id_a2 = release_manifest_identity(&manifest_a);

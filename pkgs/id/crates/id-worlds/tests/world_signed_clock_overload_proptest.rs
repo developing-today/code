@@ -48,7 +48,7 @@ proptest! {
         prop_assert!(chain.frontier().is_none());
 
         for (idx, payload) in steps.iter().enumerate() {
-            let seq = u64::try_from(idx).unwrap_or(0);
+            let seq = u32::try_from(idx).unwrap_or(0);
             let signed = sign_move(&key, &world_id, seq, chain.frontier(), payload);
             prop_assert!(signed.is_ok());
             if let Ok(ev) = signed {
@@ -147,7 +147,7 @@ proptest! {
             prop_assert!(!report.actions.any_active());
         }
 
-        let json = serde_json::to_string(ctrl.report());
+        let json = serde_json::to_string(&ctrl.report());
         prop_assert!(json.is_ok());
         if let Ok(encoded) = json {
             let decoded: Result<OverloadReport, _> = serde_json::from_str(&encoded);
