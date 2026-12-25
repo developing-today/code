@@ -122,12 +122,33 @@ details = |m| match m {
 checkpoint : Play -> Str
 checkpoint = |m| match m {
     Free(v) => snapshot(v)
-    Mission(v) => Rescue.snapshot(v)
-    Arcade(v) => Surf.snapshot(v)
+    Mission(v) => with_note(Rescue.snapshot(v), v.note)
+    Arcade(v) => with_note(Surf.snapshot(v), v.note)
 }
 
+## A mission's or a run's note line rides along after the snapshot body, so
+## a world host that restores the snapshot publishes the same records
+## (#32066). Older snapshots without it restore as before.
+with_note : Str, Str -> Str
+with_note = |body, note| if note == "" { body } else { "${body}\n${note}" }
+
 reopen : Str -> Play
-reopen = |s| if Str.starts_with(s, "WR1 ") { Arcade(Surf.restore(s)) }
+reopen = |s| {
+    parts = Str.split_on(s, "\n")
+    body = List.first(parts) ?? s
+    note = Str.join_with(List.drop_first(parts, 1), "\n")
+    plain = reopen_body(body)
+    kept = match plain {
+        Mission(v) => Mission({ ..v, note })
+        Arcade(v) => Arcade({ ..v, note })
+        Free(v) => Free(v)
+    }
+    # A refused snapshot restores the fresh game as it is.
+    if note != "" and checkpoint(kept) == s { kept } else { plain }
+}
+
+reopen_body : Str -> Play
+reopen_body = |s| if Str.starts_with(s, "WR1 ") { Arcade(Surf.restore(s)) }
     else if Str.starts_with(s, "LR1 ") { Mission(Rescue.restore(s)) } else { Free(restore(s)) }
 
 screen : Play, U64, U64 -> Str
