@@ -37,7 +37,7 @@ use crate::schema_lens::{SchemaPlan, SchemaPlanError};
 pub const MAX_RECORD_BYTES: usize = 4 * 1024 * 1024;
 
 /// Why a record could not be carried through the lens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LensRecordError {
     /// The record is larger than [`MAX_RECORD_BYTES`], before or after
     /// projection.
