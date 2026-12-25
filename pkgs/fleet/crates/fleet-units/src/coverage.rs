@@ -107,6 +107,18 @@ pub fn check_registry(
             }
         }
     }
+    let ignored_globs = match compile_all(&registry.defaults.ignored_globs) {
+        Ok(globs) => globs,
+        Err(err) => {
+            validation_errors.push(format!("invalid ignored glob: {err}"));
+            Vec::new()
+        }
+    };
+    let keep_ignored_globs = registry
+        .units
+        .iter()
+        .flat_map(|u| compile_all(&u.keep_ignored).unwrap_or_default())
+        .collect::<Vec<_>>();
     let mut excl_globs = Vec::new();
     for e in &registry.exclusions {
         match compile_all(&e.paths) {
@@ -144,8 +156,12 @@ pub fn check_registry(
         {
             uncovered_wrangler_configs.push(path.clone());
         }
-        if (path.ends_with(".tf") || path.ends_with(".tofu")) && !any_match(&unit_path_globs, path)
-        {
+        if is_uncovered_iac(
+            path,
+            &unit_path_globs,
+            &ignored_globs,
+            &keep_ignored_globs,
+        ) {
             uncovered_iac_files.push(path.clone());
         }
         if is_deploy_workflow(path)
@@ -207,6 +223,17 @@ pub fn check_registry(
         ignored_paths,
         mirror_paths,
     }
+}
+
+fn is_uncovered_iac(
+    path: &str,
+    unit_path_globs: &[crate::glob::Glob],
+    ignored_globs: &[crate::glob::Glob],
+    keep_ignored_globs: &[crate::glob::Glob],
+) -> bool {
+    (path.ends_with(".tf") || path.ends_with(".tofu"))
+        && !any_match(unit_path_globs, path)
+        && !(any_match(ignored_globs, path) && !any_match(keep_ignored_globs, path))
 }
 
 fn is_wrangler_config(path: &str) -> bool {
@@ -339,6 +366,25 @@ pub fn format_check_text(report: &RegistryCheckReport) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ignored_document_iac_is_not_reported_as_uncovered() {
+        let ignored = compile_all(&["doc/**".to_string()]).unwrap();
+        assert!(!is_uncovered_iac(
+            "doc/plan/supplements/staged-code/main.tf",
+            &[],
+            &ignored,
+            &[],
+        ));
+        assert!(is_uncovered_iac("infra/dns-cutover/main.tf", &[], &ignored, &[]));
+        let kept = compile_all(&["doc/plan/supplements/staged-code/**".to_string()]).unwrap();
+        assert!(is_uncovered_iac(
+            "doc/plan/supplements/staged-code/main.tf",
+            &[],
+            &ignored,
+            &kept,
+        ));
+    }
 
     #[test]
     fn parses_services_nix_targets() {
