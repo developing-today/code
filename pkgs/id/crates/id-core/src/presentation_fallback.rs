@@ -349,8 +349,7 @@ mod tests {
             let start_at = rungs[usize::from(start_idx)];
             let expected = (usize::from(start_idx)..rungs.len())
                 .find(|idx| *idx == 3 || has(*idx))
-                .map(|idx| rungs[idx])
-                .unwrap_or(Rung::Glyph);
+                .map_or(Rung::Glyph, |idx| rungs[idx]);
             let expected_art = match expected {
                 Rung::Rich => RenderedArt::Asset(asset("rich@1")),
                 Rung::Static => RenderedArt::Asset(asset("static@1")),
