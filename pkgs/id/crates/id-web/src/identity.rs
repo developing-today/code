@@ -1758,11 +1758,10 @@ mod tests {
         assert!(id_err.to_string().contains("unknown field"), "{id_err}");
 
         let injected_payload = r#"{"client_id":"abc","created_at":100,"scope":"admin"}"#;
-        let tok_err =
-            id_core::json_unique::from_slice_without_duplicate_keys::<TokenPayload>(
-                injected_payload.as_bytes(),
-            )
-            .unwrap_err();
+        let tok_err = id_core::json_unique::from_slice_without_duplicate_keys::<TokenPayload>(
+            injected_payload.as_bytes(),
+        )
+        .unwrap_err();
         assert!(tok_err.to_string().contains("unknown field"), "{tok_err}");
     }
 

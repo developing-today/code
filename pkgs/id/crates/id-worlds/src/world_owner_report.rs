@@ -158,7 +158,10 @@ impl PreflightShortfallAccumulator {
             return Err(PreflightShortfallError::TooManySamples);
         }
         self.samples_seen = self.samples_seen.saturating_add(1);
-        self.cells.entry(sample.kind).or_default().insert(sample.participant);
+        self.cells
+            .entry(sample.kind)
+            .or_default()
+            .insert(sample.participant);
         Ok(())
     }
 

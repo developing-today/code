@@ -571,7 +571,9 @@ mod tests {
         assert_eq!(tracker.retained_delta_count(), 1);
 
         tracker.register_asset(sample_asset("imm-1", true)).unwrap();
-        tracker.register_asset(sample_asset("mut-1", false)).unwrap();
+        tracker
+            .register_asset(sample_asset("mut-1", false))
+            .unwrap();
         assert_eq!(tracker.asset_count(), 2);
         assert_eq!(tracker.immutable_asset_count(), 1);
         assert_eq!(tracker.remaining_asset_slots(), MAX_CACHED_ASSETS - 2);

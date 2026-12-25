@@ -200,6 +200,36 @@ Cursor := {}.{
             { first: next_first, last: next_last }
         }
     }
+
+    ## True when `committed` is strictly ahead of `head` (peer behind local cursor).
+    is_ahead_of : U64, U64 -> Bool
+    is_ahead_of = |committed, head| committed > head
+
+    ## True when `(pruned_through, head]` is valid and `sequence` lies inside it.
+    is_retained : U64, U64, U64 -> Bool
+    is_retained = |sequence, pruned_through, head| pruned_through <= head and sequence > pruned_through and sequence <= head
+
+    ## True when two inclusive replay windows are both non-empty and share at least one sequence ID.
+    windows_overlap : { first : U64, last : U64 }, { first : U64, last : U64 } -> Bool
+    windows_overlap = |a, b| {
+        if a.last < a.first or b.last < b.first {
+            Bool.False
+        } else {
+            a.first <= b.last and b.first <= a.last
+        }
+    }
+
+    ## Inclusive intersection of two replay windows, or `{ first: 1, last: 0 }` when disjoint/empty.
+    intersect_windows : { first : U64, last : U64 }, { first : U64, last : U64 } -> { first : U64, last : U64 }
+    intersect_windows = |a, b| {
+        if !windows_overlap(a, b) {
+            { first: 1, last: 0 }
+        } else {
+            start = if a.first > b.first { a.first } else { b.first }
+            end = if a.last < b.last { a.last } else { b.last }
+            { first: start, last: end }
+        }
+    }
 }
 
 expect Cursor.lag(3, 10) == 7
@@ -273,4 +303,24 @@ expect {
     shifted.first == 7 and shifted.last == 10
         and Cursor.is_window_empty(empty)
         and sat.first == 18446744073709551615 and sat.last == 18446744073709551615
+}
+
+expect Cursor.is_ahead_of(12, 10)
+expect !Cursor.is_ahead_of(10, 10)
+expect !Cursor.is_ahead_of(9, 10)
+expect Cursor.is_retained(6, 5, 10)
+expect Cursor.is_retained(10, 5, 10)
+expect !Cursor.is_retained(5, 5, 10)
+expect !Cursor.is_retained(11, 5, 10)
+expect !Cursor.is_retained(8, 12, 10)
+expect Cursor.windows_overlap({ first: 4, last: 7 }, { first: 7, last: 10 })
+expect !Cursor.windows_overlap({ first: 4, last: 6 }, { first: 7, last: 10 })
+expect !Cursor.windows_overlap({ first: 8, last: 4 }, { first: 4, last: 10 })
+expect {
+    hit = Cursor.intersect_windows({ first: 4, last: 9 }, { first: 6, last: 12 })
+    touch = Cursor.intersect_windows({ first: 4, last: 7 }, { first: 7, last: 10 })
+    miss = Cursor.intersect_windows({ first: 4, last: 6 }, { first: 7, last: 10 })
+    hit.first == 6 and hit.last == 9
+        and touch.first == 7 and touch.last == 7
+        and Cursor.is_window_empty(miss)
 }

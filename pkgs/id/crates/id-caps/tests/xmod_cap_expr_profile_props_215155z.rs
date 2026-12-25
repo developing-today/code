@@ -10,8 +10,8 @@
 use std::collections::BTreeSet;
 
 use id_caps::cap_expr::{
-    CAP_EXPR_SCHEMA_VERSION, CapExpr, CapOfferSet, CapRequirementsDoc, EvalContext,
-    MAX_EXPR_DEPTH, MAX_OPTIONAL_CLAUSES, OptionalClause, ShortfallReason, evaluate_requirements,
+    CAP_EXPR_SCHEMA_VERSION, CapExpr, CapOfferSet, CapRequirementsDoc, EvalContext, MAX_EXPR_DEPTH,
+    MAX_OPTIONAL_CLAUSES, OptionalClause, ShortfallReason, evaluate_requirements,
     validate_requirements_doc,
 };
 use id_caps::cap_profile::{CapName, CapProfileError, TypedCapProfile};

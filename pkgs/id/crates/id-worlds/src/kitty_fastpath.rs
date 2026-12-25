@@ -198,8 +198,14 @@ impl FrameRect {
     fn validate(&self, root_width: u32, root_height: u32) -> Result<(), FastpathError> {
         let inside = self.width > 0
             && self.height > 0
-            && self.x.checked_add(self.width).is_some_and(|end| end <= root_width)
-            && self.y.checked_add(self.height).is_some_and(|end| end <= root_height);
+            && self
+                .x
+                .checked_add(self.width)
+                .is_some_and(|end| end <= root_width)
+            && self
+                .y
+                .checked_add(self.height)
+                .is_some_and(|end| end <= root_height);
         if inside {
             Ok(())
         } else {

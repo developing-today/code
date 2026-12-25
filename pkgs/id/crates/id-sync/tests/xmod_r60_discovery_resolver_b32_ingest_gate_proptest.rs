@@ -10,16 +10,19 @@
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
-use id_sync::announcement::{
-    Announcement, Occupancy, SignedAnnouncement, Subject, Visibility,
-};
+use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
 use id_sync::discovery_resolver::{Layer, Offer, Outcome, arbitrate};
 use id_sync::federation::slices::b32_ingest_gate::{
     FreshnessWindow, IngestGate, IngressPath, RejectReason, SignerAuthorization, sign_envelope,
 };
 use proptest::prelude::*;
 
-fn signed_for_world(key: &SigningKey, seq: u64, issued_at: u64, expires_at: u64) -> SignedAnnouncement {
+fn signed_for_world(
+    key: &SigningKey,
+    seq: u64,
+    issued_at: u64,
+    expires_at: u64,
+) -> SignedAnnouncement {
     let world_id = key.verifying_key().to_bytes();
     let ann = Announcement {
         world_id,

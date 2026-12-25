@@ -23,7 +23,10 @@ fn other_group_ops_are_walked_through_without_leaking_into_frontier() {
 
     assert_eq!(index.frontier(&[h(30)], g).unwrap(), vec![h(10)]);
     assert_eq!(index.frontier(&[h(30)], other).unwrap(), vec![h(20)]);
-    assert_eq!(index.frontier(&[h(30)], unseen).unwrap(), [] as [p2panda_core::Hash; 0]);
+    assert_eq!(
+        index.frontier(&[h(30)], unseen).unwrap(),
+        [] as [p2panda_core::Hash; 0]
+    );
 }
 
 #[test]

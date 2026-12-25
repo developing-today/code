@@ -118,19 +118,17 @@ fn incomplete_ceremony_resumes_with_same_key() {
     let publisher = MemPublisher::default();
     let mut entropy = Counter(6);
 
-    let first =
-        match SetupCeremony::begin(custody.clone(), publisher, &mut entropy).unwrap() {
-            Begin::Fresh(c) => *c,
-            other => panic!("expected Fresh, got {other:?}"),
-        };
+    let first = match SetupCeremony::begin(custody.clone(), publisher, &mut entropy).unwrap() {
+        Begin::Fresh(c) => *c,
+        other => panic!("expected Fresh, got {other:?}"),
+    };
     let expected_id = custody.held().unwrap();
     let (custody, publisher) = first.finish();
 
-    let incomplete =
-        match SetupCeremony::begin(custody, publisher, &mut entropy).unwrap() {
-            Begin::Incomplete(inc) => inc,
-            other => panic!("expected Incomplete, got {other:?}"),
-        };
+    let incomplete = match SetupCeremony::begin(custody, publisher, &mut entropy).unwrap() {
+        Begin::Incomplete(inc) => inc,
+        other => panic!("expected Incomplete, got {other:?}"),
+    };
     assert_eq!(incomplete.identity(), expected_id);
 
     let mut resumed = incomplete.resume();

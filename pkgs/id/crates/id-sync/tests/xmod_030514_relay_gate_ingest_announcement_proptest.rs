@@ -14,9 +14,7 @@
 //!   `succeeded()` / `contested()` aggregation semantics.
 
 use ed25519_dalek::SigningKey;
-use id_sync::announcement_relay::{
-    DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome,
-};
+use id_sync::announcement_relay::{DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome};
 use id_sync::chained_message::{ChainedContent, ChainedEnvelope, RelayedMessage};
 use id_sync::relay_gate::{AllowlistFrontier, GateDecision, GateRefusal, RelayGate};
 use id_sync::relay_ingest::{CHAINED_RELAY_ALPN, ChainedRelayProtocol};
@@ -30,10 +28,8 @@ fn sink_outcome_strategy() -> impl Strategy<Value = SinkOutcome> {
     prop_oneof![
         Just(SinkOutcome::Accepted),
         Just(SinkOutcome::Stale),
-        (400u16..599, "[a-z]{1,12}").prop_map(|(status, message)| SinkOutcome::Refused {
-            status,
-            message,
-        }),
+        (400u16..599, "[a-z]{1,12}")
+            .prop_map(|(status, message)| SinkOutcome::Refused { status, message }),
         "[a-z]{1,12}".prop_map(|error| SinkOutcome::Unreachable { error }),
     ]
 }
