@@ -1,6 +1,6 @@
 # Elevator Dispatch
 
-A seeded office tower gets a day of riders, and you tune the policy that hands each new hall call to a car. The goal is to finish with a total wait under the plain nearest-car baseline's on the same day — a tie loses. A DANGER line warns when a rider has waited 20+ ticks, when the wait already reached the baseline (the day cannot win), or when the save tape is full.
+A seeded office tower gets a day of riders, and you tune the policy that hands each new hall call to a car. The goal (`GOAL:` line) is to finish with a total wait under the plain nearest-car baseline's on the same day with every rider delivered — a tie loses, and so does a day that ends at the tick cap with riders undelivered. A `DANGER:` line warns when the wait is closing on (or has already reached) the baseline, when a rider has waited 20+ ticks, or when the save tape is full; `SCORE:`/`GRADE:` lines always show the score, grade and retry debt.
 
 When a call appears, every car gets a cost and the cheapest car takes the rider (the earlier letter wins a tie):
 
@@ -15,17 +15,17 @@ The baseline is distance weight 1 with nothing else and idle cars staying put. T
 
 ## Play
 
-Commands are case-insensitive, and every button in the declared row — `[Up] [Down] [Left] [Right] [Hint] [Step] [Run] [Edit] [Undo] [Next] [Level] [Reset] [Help]` — is an exact command the parser accepts, in bracketed or plain form, from the default controls, the text box or the terminal alike. Rejected input (unknown command, tuning after the day starts, `next` before the day ends, a setting already at its limit, nothing to undo) answers with a notice instead of failing silently.
+Commands are case-insensitive, and the declared `Buttons:` row is state-aware: every label it shows (drawn from `[Up] [Down] [Left] [Right] [Hint] [Step] [Run] [Edit] [Undo] [Next] [Level] [Reset] [Help]`) is an exact command the parser accepts right now, in bracketed or plain form, from the default controls, the text box or the terminal alike — tuning buttons only before stepping, `[Edit]`/`[Next]` only after the day ends, and spent hint/reset/edit/undo budgets drop out of the row. Junk and rejected input (unknown command, tuning after the day starts, `next` before the day ends, a setting already at its limit, nothing to undo, a spent retry budget) answer with a loud `ERROR:` notice and change no game state.
 
 - `W` / `S` (`up` / `down`): pick a setting before the day starts.
 - `A` / `D` (`left` / `right`): lower or raise it (weights 0 to 9; the park floor runs to the top floor).
-- `H` (`hint`): apply the best one-step policy nudge, found by simulating the whole day for each candidate. At most 3 hints a day; `next` refreshes them, `reset`/`level`/`edit` do not.
+- `H` (`hint`): apply the best one-step policy nudge, found by simulating the whole day for each candidate. At most 3 hints a day at 40 points of score debt each; `next` refreshes them, `reset`/`level`/`edit`/`undo` do not refund them.
 - `N` (`step`): step one tick. `G` (`run`): run the rest of the day.
-- `E` (`edit`): after a day ends, rewind it and edit the policy again.
+- `E` (`edit`): after a day ends, rewind it and edit the policy again (at most 3 edits a day, 20 points of debt each).
 - `V` (`level`): before stepping, cycle the level, keeping the tuned policy (the park floor is clamped to the new tower). Easy is 8 floors, 2 cars and 20 riders, Normal 10 floors, 3 cars and 36 riders, and Hard 12 floors, 3 cars and 54 riders.
-- `undo`: replay the tape without its last key. `reset` / `restart`: restart the same day keeping the policy. `next` / `rematch`: after a day ends, deal the next seed keeping the policy — one level harder after a win (up to Hard), the same level after a loss. `help` / `?` shows the controls without changing anything.
+- `undo`: replay the tape without its last key (at most 20 a day, 5 points of debt each; undoing a hint or edit spends it for good). `reset` / `restart`: restart the same day keeping the policy (at most 3 a day, 20 points of debt each). `next` / `rematch`: after a day ends, deal the next seed keeping the policy — one level harder after a win (up to Hard), one level easier after a loss (down to Easy). `help` / `?` shows the controls without changing anything.
 
-Beating the baseline scores 1000 plus 10 for every tick of waiting saved, graded by the share of the baseline saved (S at a quarter or more, then A, B, C; a loss grades F). Saves hold the seed, the level and the input tape (accepted keys plus hint/rejection markers), at most 600 keys, and restore replays them; the `ED1` format is unchanged and legacy saves restore exactly.
+Beating the baseline scores 500 plus 250 per difficulty level plus 10 for every tick of waiting saved, minus hint/reset/edit/undo debt (never below zero), graded by the share of the baseline saved (S at a quarter or more, then A, B, C; a loss grades F) — so farming an eased-down Easy day or retrying with hints pays less. Saves hold the seed, the level and the input tape (accepted keys plus hint/debt/rejection markers), at most 600 keys, and restore replays them, refusing any tape that does not replay to itself; the `ED1` format is unchanged and legacy saves restore exactly.
 
 ## Test
 
@@ -41,4 +41,4 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/elevator-dispatch/stdio/build.
 - **App:** `elevator-dispatch` (`Elevator Dispatch`, `0.1.0`), web adapter route `/elevator-dispatch`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/elevator-dispatch-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"`; 30 `expect` tests in `game/Game.roc`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"`; 36 `expect` tests in `game/Game.roc`)
