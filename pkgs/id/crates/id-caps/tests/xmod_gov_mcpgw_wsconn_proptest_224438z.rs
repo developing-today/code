@@ -189,9 +189,9 @@ proptest! {
         prop_assert_eq!(validate_ws_url(&format!("{scheme}://{host}.example/#frag")), None);
         prop_assert_eq!(validate_ws_url(&format!("https://{host}.example/")), None);
 
-        // Allowlist twin check admits matching origin.
-        let twin_scheme = if use_wss { "https" } else { "http" };
-        { let __prop_ok = (ws_entry_admits(&format!("{twin_scheme}://{host}.example"), &url)); prop_assert!(__prop_ok); };
+        // Allowlist check admits the matching host: the entry is a
+        // bare host and the http twin is derived from the ws URL inside.
+        { let __prop_ok = (ws_entry_admits(&format!("{host}.example"), &url)); prop_assert!(__prop_ok); };
 
         let protocols: Vec<String> = (0..proto_count).map(|i| format!("proto-{i}")).collect();
         let args = json!({

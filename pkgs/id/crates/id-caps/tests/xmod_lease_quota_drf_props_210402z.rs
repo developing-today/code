@@ -152,7 +152,7 @@ proptest! {
         prop_assert!(decoded.verify_self().is_ok());
         prop_assert_eq!(decoded.digest().unwrap(), child_tok.digest().unwrap());
 
-        let window = LocalLeaseWindow::new(granted_at, lease.granted_ttl_ms).unwrap();
+        let window = LocalLeaseWindow::from_token(&lease, granted_at).unwrap();
         let fence = LeaseFence::new(epoch);
         let chain = [root_tok, decoded];
 
@@ -412,7 +412,7 @@ proptest! {
                 &root_pk,
                 &lease_a,
                 &grantor_pk,
-                LocalLeaseWindow::new(t0, lease_a.granted_ttl_ms).unwrap(),
+                LocalLeaseWindow::from_token(&lease_a, t0).unwrap(),
                 LeaseFence::new(epoch),
                 demand,
                 t0,
@@ -425,7 +425,7 @@ proptest! {
                 &root_pk,
                 &lease_b,
                 &grantor_pk,
-                LocalLeaseWindow::new(t0, lease_b.granted_ttl_ms).unwrap(),
+                LocalLeaseWindow::from_token(&lease_b, t0).unwrap(),
                 LeaseFence::new(epoch),
                 demand,
                 t0,

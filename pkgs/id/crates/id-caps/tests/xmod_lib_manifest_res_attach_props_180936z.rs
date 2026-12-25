@@ -45,7 +45,7 @@ proptest! {
         let ver = format!("{major}.{minor}.{patch}");
         let kdl = manifest_kdl("sample-lib", &ver, has_req.then_some(1));
         let m = LibraryManifest::parse(&kdl).expect("valid KDL manifest must parse");
-        prop_assert_eq!(m.name, "sample-lib");
+        prop_assert_eq!(&m.name, "sample-lib");
         prop_assert_eq!(&m.version, &ver);
         prop_assert_eq!(m.kind, LibraryKind::SourceLibrary);
         prop_assert_eq!(m.build_mode, BuildMode::CompileIn);

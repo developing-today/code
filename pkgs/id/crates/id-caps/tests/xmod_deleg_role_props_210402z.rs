@@ -172,7 +172,7 @@ proptest! {
             Err(DelegationRefusal::RoleMismatch)
         );
 
-        let wrong_edge = EdgeScopes::parse(&format!("world:{WORLD}:role:observer")).unwrap();
+        let wrong_edge = EdgeScopes::parse(&format!("world:{WORLD} role:observer")).unwrap();
         prop_assert_eq!(
             authorize_edge(&wrong_edge, Some(&binding), Some(&token), T0),
             Err(DelegationRefusal::BadEdgeScopes)
