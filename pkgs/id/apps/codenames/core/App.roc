@@ -130,11 +130,18 @@ init = |seed| {
 wants : Model -> Str
 wants = |_model| "{}"
 
+help_text : Str
+help_text = "COMMANDS: as red-spymaster|red-agent|blue-spymaster|blue-agent|spectator | clue <word> <count> | guess <1..25> | end | reveal | reset | help | usage | quit"
+
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     cmd = Line.parse_line(raw)
-    n = apply(m, cmd.command, cmd.args)
-    if cmd.command == "" { n } else { { ..n, history: List.append(n.history, raw), steps: m.steps + 1 } }
+    if cmd.command == "reset" {
+        init(m.seed)
+    } else {
+        n = apply(m, cmd.command, cmd.args)
+        if cmd.command == "" { n } else { { ..n, history: List.append(n.history, raw), steps: m.steps + 1 } }
+    }
 }
 
 apply : Model, Str, List(Str) -> Model
@@ -163,7 +170,8 @@ apply = |m, command, args| match command {
         integrity = if board_commitment(m.seed, m.key) == m.commitment { "ok" } else { "mismatch" }
         { ..m, revealed: Bool.True, journal: add(m.journal, "key revealed ${key_text} commitment=${integrity}"), last_msg: "REVEALED ${key_text} commitment=${integrity}" }
     } else { err(m, "not_over") }
-    "help" => { ..m, last_msg: "COMMANDS: as red-spymaster|red-agent|blue-spymaster|blue-agent|spectator | clue <word> <count> | guess <1..25> | end | reveal" }
+    "help" => { ..m, last_msg: help_text }
+    "usage" => { ..m, last_msg: help_text }
     "quit" => { ..m, last_msg: "BYE codenames" }
     "" => m
     _ => err(m, "unknown_command")
@@ -451,3 +459,19 @@ sha_bytes_to_str : List(U8) -> Str
 sha_bytes_to_str = |bytes| match Str.from_utf8(bytes) { Ok(s) => s Err(_) => "" }
 
 expect Sha256.hash_bytes(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+# Interactive help/usage enumerate real commands, reset returns init(seed), invalid command reports error.
+expect {
+    m0 = init(7)
+    m1 = update(m0, 1, "as red-spymaster")
+    helped = update(m1, 1, "help")
+    used = update(m1, 1, "usage")
+    bad = update(m1, 1, "bogus")
+    Str.starts_with(helped.last_msg, "COMMANDS:")
+    and Str.contains(helped.last_msg, "clue <word> <count>")
+    and Str.contains(helped.last_msg, "reset")
+    and used.last_msg == helped.last_msg
+    and helped.viewer == m1.viewer
+    and update(m1, 1, "reset") == m0
+    and Str.contains(bad.last_msg, "unknown_command")
+}
