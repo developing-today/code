@@ -107,3 +107,43 @@ test("an item sends one command, several in order, or none for a local choice", 
   const screen = { groups: [{ items: [{ t: "On", do: "a" }, { t: "Off", do: "b", off: true }, { t: "Label" }] }] };
   assert.deepEqual(touchItems(screen).map(item => item.t), ["On"]);
 });
+
+test("oracle: F19 twinstick-arena exposes dual 8-way sticks with release stop and 11 arcade screens have stick+repeat", () => {
+  const twin = touchScreen("twinstick-arena", {
+    phase: "playing", wave: 1, waves: 5, lives: 3, score: 0, multiplier: 1,
+    enemies: 2, queued: 1, rescued: 0, hostages: 1, lost: 0,
+  }, "#..................#\n#..................#", {});
+  const twinPads = twin.groups.filter(g => g.kind === "pad");
+  assert.equal(twinPads.length, 2);
+  assert.equal(twinPads[0].label, "Move");
+  assert.equal(twinPads[0].stick, "8way");
+  assert.equal(twinPads[0].stickRelease, true);
+  assert.equal(twinPads[1].label, "Fire");
+  assert.equal(twinPads[1].stick, "8way");
+  assert.equal(twinPads[1].stickRelease, true);
+
+  // Repeat fixes on horde-survival, joust-flap, echo-spire, vaultbreak
+  const horde = touchScreen("horde-survival", {
+    phase: "in_progress", beat: 1, level: 1, kills: 0, board: ["@."], hp: 10, max_hp: 10,
+    xp: 0, wand: 1, whip: 0, garlic: 0, magnet: 0, offer: [],
+  }, "", {});
+  const hordePad = horde.groups.find(g => g.kind === "pad");
+  assert.equal(hordePad.stick, "4way");
+  assert.equal(hordePad.repeat, 150);
+  assert.ok(hordePad.items.some(i => i.do === "w" && i.repeat === 150));
+
+  const joust = touchScreen("joust-flap", { phase: "in_progress", wave: 1, lives: 3, score: 0 }, "Top\nP.\nRiders\nInfo", {});
+  assert.equal(joust.groups[0].items.find(i => i.do === "a").repeat, 150);
+  assert.equal(joust.groups[0].items.find(i => i.do === "d").repeat, 150);
+
+  const echo = touchScreen("echo-spire", { room: 1, roomName: "Gate", deaths: 0, clearedRooms: [] }, "#...............#\nDash:ready\nInfo\nEnd", {});
+  const echoPad = echo.groups.find(g => g.kind === "pad");
+  assert.equal(echoPad.stick, "4way");
+  assert.equal(echoPad.repeat, 170);
+
+  const vault = touchScreen("vaultbreak", { phase: "in_progress", vault_name: "A", trace_left: 10, score: 0, cloak_turns: 0, vault_index: 0 }, "0 #.........#\nCloak:1(1)", {});
+  const vaultPad = vault.groups.find(g => g.kind === "pad");
+  assert.equal(vaultPad.stick, "4way");
+  assert.equal(vaultPad.repeat, 190);
+});
+

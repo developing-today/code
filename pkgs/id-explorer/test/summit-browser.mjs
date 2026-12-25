@@ -8,8 +8,9 @@ try {
     const errors=[]
     page.on('pageerror',e=>errors.push(e.message))
     await page.route('https://id.test/**',r=>{
-      const f=new URL(r.request().url()).pathname.split('/').pop()||'index.html'
-      return r.fulfill({path:'live/races/'+f,contentType:f.endsWith('mjs')?'text/javascript':f.endsWith('css')?'text/css':'text/html'})
+      const p=new URL(r.request().url()).pathname
+      const local=p.startsWith('/try/player/')?p.slice('/try/'.length):'live/races/'+(p.split('/').pop()||'index.html')
+      return r.fulfill({path:local,contentType:local.endsWith('mjs')?'text/javascript':local.endsWith('css')?'text/css':'text/html'})
     })
     await page.goto('https://id.test/try/live/races/?game='+id)
     await page.evaluate(id=>{

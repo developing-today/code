@@ -27,6 +27,9 @@ let publishedId=null,parentId=null,selection=0,initialSelection=0;
 if(online)for(const id of ['galleryBtn','share','home'])$(id).hidden=false;
 const clone = obj=>structuredClone(obj);
 const defaultInk = '#ffc94c';
+const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3, 4];
+let zoomIdx = 2;
+const pixelCursor = { x: 0, y: 0, visible: false };
 let brush='Pen', ink=defaultInk, playing=false, epoch=0, frame=0;
 let base, sprite, sources, before=[], after=[], dirty=false, packs=[], pack, drag, dragFallback=null;
 function clearDragFallback(){
@@ -83,6 +86,8 @@ function select(newBase, edited=newBase, indexes, parent=ancestry.get(newBase.na
   localPilot($('removeLocal').hidden?null:base.name);
   sources=indexes??sprite.frames.map((_,i)=>i);
   frame=0;before=[];after=[];dirty=false;
+  pixelCursor.x=Math.floor(sprite.width/2);
+  pixelCursor.y=Math.floor(sprite.height/2);
   resetLook();stop();refresh();
   $('title').textContent=caption(sprite.name);
   $('name').value=freshName(sprite.name);
@@ -435,6 +440,19 @@ function restore(from,to){
   if(!from.length)return;
   stop();to.push(snapshot());({sprite,sources,frame}=from.pop());invalidate();refresh();say('Edit restored');
 }
+function updatePixelCursor(){
+  if(!sprite)return;
+  const {width,height}=sprite;
+  pixelCursor.x=Math.max(0,Math.min(width-1,pixelCursor.x));
+  pixelCursor.y=Math.max(0,Math.min(height-1,pixelCursor.y));
+  const box=$('pixelCursor');
+  if(!box)return;
+  box.hidden=!pixelCursor.visible||playing;
+  box.style.left=(pixelCursor.x/width*100)+'%';
+  box.style.top=(pixelCursor.y/height*100)+'%';
+  box.style.width=(100/width)+'%';
+  box.style.height=(100/height)+'%';
+}
 function view(){
   const {width,height}=sprite;
   paint($('draw'),sprite,frame);
@@ -442,8 +460,14 @@ function view(){
   $('ghost').hidden=!onion;if(onion)paint($('ghost'),sprite,frame-1);
   $('lines').hidden=$('linesBtn').ariaPressed!=='true' || width>96 || height>96 || playing;
   $('lines').style.backgroundSize=(100/width)+'% '+(100/height)+'%';
+  const zoom=ZOOMS[zoomIdx];
+  const baseWidth='min(100%, '+Math.min(62,51*width/height)+'dvh)';
   $('stage').style.aspectRatio=width+'/'+height;
-  $('stage').style.width='min(100%, '+Math.min(62,51*width/height)+'dvh)';
+  $('stage').style.width=zoom===1?baseWidth:'calc('+baseWidth+' * '+zoom+')';
+  $('zoomLevel').textContent=Math.round(zoom*100)+'%';
+  $('zoomOut').disabled=zoomIdx===0;
+  $('zoomIn').disabled=zoomIdx===ZOOMS.length-1;
+  updatePixelCursor();
   $('pos').textContent=(frame+1)+' / '+sprite.frames.length;
   $('ms').value=sprite.frames[frame].ms;
   for(const [i,b] of [...$('film').children].entries())b.classList.toggle('active',i===frame);
@@ -501,8 +525,64 @@ for(const id of ['linesBtn','onion'])on(id,()=>{$(id).ariaPressed=String($(id).a
 function tool(name){
   brush=name;
   for(const b of document.querySelectorAll('[data-tool]'))b.ariaPressed=String(b.dataset.tool===name);
+  $('cursorAct').textContent=name==='Pen'?'Paint':name;
 }
 for(const b of document.querySelectorAll('[data-tool]'))b.onclick=()=>tool(b.dataset.tool);
+function setZoom(nextIdx){
+  zoomIdx=Math.max(0,Math.min(ZOOMS.length-1,nextIdx));
+  if(sprite)view();
+}
+on('zoomOut',()=>setZoom(zoomIdx-1));
+on('zoomIn',()=>setZoom(zoomIdx+1));
+function movePixelCursor(dx,dy){
+  if(!sprite)return;
+  pixelCursor.visible=true;
+  $('cursorToggle').ariaPressed='true';
+  $('pixelPad').hidden=false;
+  pixelCursor.x=Math.max(0,Math.min(sprite.width-1,pixelCursor.x+dx));
+  pixelCursor.y=Math.max(0,Math.min(sprite.height-1,pixelCursor.y+dy));
+  $('xy').textContent=pixelCursor.x+', '+pixelCursor.y;
+  updatePixelCursor();
+}
+function applyBrushAt(x,y){
+  if(!sprite)return;
+  stop();
+  const w=sprite.width,i=y*w+x,p=sprite.frames[frame].pixels;
+  if(brush==='Pick'){setInk(p[i]);return;}
+  if(brush==='Fill'){
+    const target=p[i];if(target===ink)return;
+    edit(()=>{
+      const q=[i];p[i]=ink;
+      while(q.length){
+        const j=q.pop();
+        for(const k of [j-w,j+w,j%w?j-1:-1,j%w===w-1?-1:j+1]){
+          if(p[k]===target){p[k]=ink;q.push(k);}
+        }
+      }
+    });
+    return;
+  }
+  edit(()=>{
+    sprite.frames[frame].pixels[i]=brush==='Erase'?'':ink;
+  });
+}
+on('cursorToggle',()=>{
+  pixelCursor.visible=!pixelCursor.visible;
+  $('cursorToggle').ariaPressed=String(pixelCursor.visible);
+  $('pixelPad').hidden=!pixelCursor.visible;
+  if(pixelCursor.visible && sprite)$('xy').textContent=pixelCursor.x+', '+pixelCursor.y;
+  updatePixelCursor();
+});
+on('cursorUp',()=>movePixelCursor(0,-1));
+on('cursorLeft',()=>movePixelCursor(-1,0));
+on('cursorDown',()=>movePixelCursor(0,1));
+on('cursorRight',()=>movePixelCursor(1,0));
+on('cursorAct',()=>{
+  if(!sprite)return;
+  pixelCursor.visible=true;
+  updatePixelCursor();
+  applyBrushAt(pixelCursor.x,pixelCursor.y);
+});
 function setInk(color){
   if(!color){tool('Erase');return;}
   ink=color;$('hex').textContent=color;$('color').value=color.slice(0,7);tool('Pen');
@@ -520,6 +600,9 @@ function point(e){
   if(!Number.isFinite(e.clientX)||!Number.isFinite(e.clientY)||!Number.isFinite(r.left)||!Number.isFinite(r.top))return null;
   const x=Math.max(0,Math.min(w-1,Math.floor((e.clientX-r.left)/r.width*w)));
   const y=Math.max(0,Math.min(h-1,Math.floor((e.clientY-r.top)/r.height*h)));
+  pixelCursor.x=x;
+  pixelCursor.y=y;
+  if(pixelCursor.visible)updatePixelCursor();
   $('xy').textContent=x+', '+y;
   return {x,y};
 }
