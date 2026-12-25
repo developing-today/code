@@ -1,4 +1,7 @@
 import lib.RocJson
+import lib.Pointer
+import lib.RocList
+import lib.RocText
 
 ## Slitherlink: draw one closed loop along the edges of a square grid of
 ## cells. A numbered cell must have exactly that many of its four sides on
@@ -141,7 +144,7 @@ build = |seed, pref, transform, puzzle| {
 clue_grid : List(Str), U64, U64 -> List(U64)
 clue_grid = |rows, n, t| {
     bytes = List.map(rows, Str.to_utf8)
-    List.map(range(0, n * n), |i| {
+    List.map(RocList.range(0, n * n), |i| {
         r = i / n
         c = i % n
         last = n - 1
@@ -233,7 +236,7 @@ count_lines : List(U8), List(U64) -> U64
 count_lines = |edges, es| List.len(List.keep_if(es, |e| state_of(edges, e) == 1))
 
 degrees : U64, List(U8) -> List(U64)
-degrees = |n, edges| List.map(range(0, (n + 1) * (n + 1)), |p| count_lines(edges, vertex_edges(n, p)))
+degrees = |n, edges| List.map(RocList.range(0, (n + 1) * (n + 1)), |p| count_lines(edges, vertex_edges(n, p)))
 
 ## Follow loop edges from `at` until the path ends or returns to `start`.
 ## The step guard stops the walk on a malformed graph.
@@ -263,7 +266,7 @@ is_loop = |n, edges| {
     if total == 0 or !(List.all(degrees(n, edges), |d| d == 0 or d == 2)) {
         Bool.False
     } else {
-        match List.find_first(range(0, edge_count(n)), |e| state_of(edges, e) == 1) {
+        match List.find_first(RocList.range(0, edge_count(n)), |e| state_of(edges, e) == 1) {
             Ok(first) => {
                 start = edge_ends(n, first).a
                 trip = walk(n, edges, start, start, edge_count(n), 0)
@@ -275,7 +278,7 @@ is_loop = |n, edges| {
 }
 
 clues_met : U64, List(U64), List(U8) -> Bool
-clues_met = |n, clues, edges| List.all(range(0, n * n), |i| {
+clues_met = |n, clues, edges| List.all(RocList.range(0, n * n), |i| {
     k = List.get(clues, i) ?? no_clue
     k == no_clue or count_lines(edges, cell_edges(n, i)) == k
 })
@@ -307,14 +310,14 @@ solve = |n, clues, edges, budget| {
 
 deduce : U64, List(U64), List(U8) -> Try(List(U8), [Contradiction])
 deduce = |n, clues, edges| {
-    after_cells = List.fold(range(0, n * n), Ok(edges), |acc, i| match acc {
+    after_cells = List.fold(RocList.range(0, n * n), Ok(edges), |acc, i| match acc {
         Ok(cur) => {
             k = List.get(clues, i) ?? no_clue
             if k == no_clue { Ok(cur) } else { cell_rule(cur, cell_edges(n, i), k) }
         }
         Err(e) => Err(e)
     })
-    after_points = List.fold(range(0, (n + 1) * (n + 1)), after_cells, |acc, p| match acc {
+    after_points = List.fold(RocList.range(0, (n + 1) * (n + 1)), after_cells, |acc, p| match acc {
         Ok(cur) => point_rule(cur, vertex_edges(n, p))
         Err(e) => Err(e)
     })
@@ -368,7 +371,7 @@ loop_rule : U64, List(U8) -> List(U8)
 loop_rule = |n, cur| {
     deg = degrees(n, cur)
     total = List.len(List.keep_if(cur, |v| v == 1))
-    List.fold(range(0, edge_count(n)), cur, |acc, e| {
+    List.fold(RocList.range(0, edge_count(n)), cur, |acc, e| {
         ends = edge_ends(n, e)
         candidate = state_of(cur, e) == 0 and (List.get(deg, ends.a) ?? 0) == 1 and (List.get(deg, ends.b) ?? 0) == 1
         if candidate {
@@ -388,8 +391,18 @@ set_all = |list, spots, v| List.fold(spots, list, |acc, i| set_at(acc, i, v))
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
-    command = lower(List.get(args, 0) ?? "")
-    if command == "reset" and List.len(args) == 1 {
+    command = RocText.lowercase(List.get(args, 0) ?? "")
+    if command == "undo" and List.len(args) == 1 {
+        if List.is_empty(model.history) {
+            model
+        } else {
+            List.fold(List.drop_last(model.history, 1), deal(model.seed, model.size_pref), |m, move| apply_move(m, move))
+        }
+    } else if command == "hint" and List.len(args) == 1 {
+        hint_move(model)
+    } else if command == "next" and List.len(args) == 1 {
+        if model.won { deal(model.seed + 1, model.size_pref) } else { model }
+    } else if command == "reset" and List.len(args) == 1 {
         if List.is_empty(model.history) { model } else { deal(model.seed, model.size_pref) }
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
         new_game(model, List.get(args, 1) ?? "", List.get(args, 2) ?? "0")
@@ -398,7 +411,41 @@ update = |model, _player, raw| {
     } else if Str.contains(raw, "{") {
         update_pointer(model, raw)
     } else {
-        apply_move(model, Str.join_with(List.map(args, lower), " "))
+        apply_move(model, Str.join_with(List.map(args, RocText.lowercase), " "))
+    }
+}
+
+## Clues currently satisfied exactly, the live-progress count.
+clues_satisfied : Model -> U64
+clues_satisfied = |model| List.len(List.keep_if(RocList.range(0, model.size * model.size), |i| {
+    clue = List.get(model.clues, i) ?? no_clue
+    clue != no_clue and count_lines(model.edges, cell_edges(model.size, i)) == clue
+}))
+
+clue_total : Model -> U64
+clue_total = |model| List.len(List.keep_if(model.clues, |k| k != no_clue))
+
+## Live arcade score: 50 per satisfied clue, 500 for the solved loop.
+score : Model -> U64
+score = |model| clues_satisfied(model) * 50 + (if model.won { 500 } else { 0 })
+
+## Hint: fix the first edge that disagrees with the unique solution -
+## draw a missing loop edge, or clear a wrongly drawn one. Recorded as
+## the canonical move, so snapshots replay it like any other move.
+hint_move : Model -> Model
+hint_move = |model| {
+    if model.won {
+        model
+    } else {
+        wrong = List.find_first(RocList.range(0, edge_count(model.size)), |e| {
+            want = state_of(model.solution, e)
+            have = state_of(model.edges, e)
+            (want == 1 and have != 1) or (want != 1 and have == 1)
+        })
+        match wrong {
+            Ok(e) => apply_move(model, "${if state_of(model.solution, e) == 1 { "line" } else { "clear" }} ${edge_name(model.size, e)}")
+            Err(_) => model
+        }
     }
 }
 
@@ -486,10 +533,11 @@ edge_name = |n, e| {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and (button == "primary" or button == "secondary")
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        tap = Pointer.read(event)
+        button = tap.button
+        valid = tap.release and tap.is_click and (button == "primary" or button == "secondary")
+        x = tap.x
+        y = tap.y
         n = model.size
         e =
             if x > 2 * n or y > 2 * n {
@@ -533,14 +581,14 @@ clue_char = |k| if k == no_clue { " " } else { k.to_str() }
 view : Model -> Str
 view = |model| {
     n = model.size
-    numbers = "   ${Str.join_with(List.map(range(0, n), |c| "${pad_left((c + 1).to_str(), 3)} "), "")}"
+    numbers = "   ${Str.join_with(List.map(RocList.range(0, n), |c| "${RocText.pad_left((c + 1).to_str(), 3)} "), "")}"
     point_line = |r| {
-        spans = Str.join_with(List.map(range(0, n), |c| "+${h_text(state_of(model.edges, h_edge(n, r, c)))}"), "")
-        "${pad_left((r + 1).to_str(), 2)} ${spans}+"
+        spans = Str.join_with(List.map(RocList.range(0, n), |c| "+${h_text(state_of(model.edges, h_edge(n, r, c)))}"), "")
+        "${RocText.pad_left((r + 1).to_str(), 2)} ${spans}+"
     }
     cell_line = |r| {
         spans = Str.join_with(
-            List.map(range(0, n), |c| {
+            List.map(RocList.range(0, n), |c| {
                 clue = List.get(model.clues, r * n + c) ?? no_clue
                 "${v_text(state_of(model.edges, v_edge(n, r, c)))} ${clue_char(clue)} "
             }),
@@ -548,11 +596,11 @@ view = |model| {
         )
         "   ${spans}${v_text(state_of(model.edges, v_edge(n, r, n)))}"
     }
-    grid_lines = List.fold(range(0, n), [], |acc, r| List.concat(acc, [point_line(r), cell_line(r)]))
+    grid_lines = List.fold(RocList.range(0, n), [], |acc, r| List.concat(acc, [point_line(r), cell_line(r)]))
     loop_edges = List.len(List.keep_if(model.edges, |v| v == 1))
     title = "SLITHERLINK ${n.to_str()}x${n.to_str()} seed=${model.seed.to_str()}"
-    status = if model.won { "SOLVED: one loop, every clue met" } else { "Loop edges ${loop_edges.to_str()} - moves ${List.len(model.history).to_str()}" }
-    help = "line|cross|clear h <row> <col> or v <row> <col>, reset, new <seed> [5|7|10]"
+    status = if model.won { "SOLVED: one loop, every clue met - score ${score(model).to_str()} - type next" } else { "Score ${score(model).to_str()} - clues ${clues_satisfied(model).to_str()}/${clue_total(model).to_str()} - loop edges ${loop_edges.to_str()} - moves ${List.len(model.history).to_str()}" }
+    help = "[Undo] [Hint] [Next] [Reset] - line|cross|clear h <row> <col> or v <row> <col>, undo, hint, next, reset, new <seed> [5|7|10]"
     Str.join_with(List.concat(List.concat([title, numbers], grid_lines), [point_line(n), status, help]), "\n")
 }
 
@@ -565,15 +613,17 @@ wants = |_model| "{}"
 ## The public projection: the clues and the player's own edges. The
 ## solution never appears.
 records : Model -> Str
-records = |model| encode(
+records = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("slitherlink") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "size", value: RocJson.Number(model.size.to_str()) },
-        { key: "clues", value: json_strings(clue_rows(model.clues, model.size)) },
-        { key: "h_edges", value: json_strings(h_rows(model.edges, model.size)) },
-        { key: "v_edges", value: json_strings(v_rows(model.edges, model.size)) },
+        { key: "clues", value: RocJson.from_strings(clue_rows(model.clues, model.size)) },
+        { key: "h_edges", value: RocJson.from_strings(h_rows(model.edges, model.size)) },
+        { key: "v_edges", value: RocJson.from_strings(v_rows(model.edges, model.size)) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
+        { key: "clues_met", value: RocJson.Number(clues_satisfied(model).to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
         {
             key: "app_result",
@@ -586,37 +636,39 @@ records = |model| encode(
             ]),
         },
     ]),
+    "{}",
 )
 
 edge_char : U8 -> Str
 edge_char = |v| if v == 1 { "#" } else if v == 2 { "x" } else { "." }
 
 clue_rows : List(U64), U64 -> List(Str)
-clue_rows = |clues, n| List.map(range(0, n), |r| Str.join_with(List.map(List.sublist(clues, { start: r * n, len: n }), |k| if k == no_clue { "." } else { k.to_str() }), ""))
+clue_rows = |clues, n| List.map(RocList.range(0, n), |r| Str.join_with(List.map(List.sublist(clues, { start: r * n, len: n }), |k| if k == no_clue { "." } else { k.to_str() }), ""))
 
 ## Horizontal edges as n+1 rows of n characters: `#` loop, `x` crossed, `.` unknown.
 h_rows : List(U8), U64 -> List(Str)
-h_rows = |edges, n| List.map(range(0, n + 1), |r| Str.join_with(List.map(range(0, n), |c| edge_char(state_of(edges, h_edge(n, r, c)))), ""))
+h_rows = |edges, n| List.map(RocList.range(0, n + 1), |r| Str.join_with(List.map(RocList.range(0, n), |c| edge_char(state_of(edges, h_edge(n, r, c)))), ""))
 
 ## Vertical edges as n rows of n+1 characters.
 v_rows : List(U8), U64 -> List(Str)
-v_rows = |edges, n| List.map(range(0, n), |r| Str.join_with(List.map(range(0, n + 1), |c| edge_char(state_of(edges, v_edge(n, r, c)))), ""))
+v_rows = |edges, n| List.map(RocList.range(0, n), |r| Str.join_with(List.map(RocList.range(0, n + 1), |c| edge_char(state_of(edges, v_edge(n, r, c)))), ""))
 
 ## ---- snapshot and restore ------------------------------------------------------
 
 ## Canonical complete state: the seed and size choice fix the deal, and the
 ## history replays the moves. The edges are kept as a check on the replay.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "size_pref", value: RocJson.Number(model.size_pref.to_str()) },
-        { key: "history", value: json_strings(model.history) },
-        { key: "h_edges", value: json_strings(h_rows(model.edges, model.size)) },
-        { key: "v_edges", value: json_strings(v_rows(model.edges, model.size)) },
+        { key: "history", value: RocJson.from_strings(model.history) },
+        { key: "h_edges", value: RocJson.from_strings(h_rows(model.edges, model.size)) },
+        { key: "v_edges", value: RocJson.from_strings(v_rows(model.edges, model.size)) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
+    "{}",
 )
 
 ## Re-deal and replay; any move that does not apply, or an edges or won
@@ -624,18 +676,18 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        pref = number_field(doc, "size_pref")
-        well_formed = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and has_numeric_field(doc, "size_pref") and (pref == 0 or pref == 5 or pref == 7 or pref == 10)
+        pref = RocJson.get_number_u64_or(doc, "size_pref", 0)
+        well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "size_pref") and (pref == 0 or pref == 5 or pref == 7 or pref == 10)
         if !well_formed {
             init(0)
         } else {
-            base = deal(number_field(doc, "seed"), pref)
-            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+            base = deal(RocJson.get_number_u64_or(doc, "seed", 0), pref)
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            consistent = replayed.ok and strings_field(doc, "h_edges") == h_rows(m.edges, m.size) and strings_field(doc, "v_edges") == v_rows(m.edges, m.size) and bool_field(doc, "won") == m.won
+            consistent = replayed.ok and RocJson.get_strings_or(doc, "h_edges", []) == h_rows(m.edges, m.size) and RocJson.get_strings_or(doc, "v_edges", []) == v_rows(m.edges, m.size) and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
             if consistent { m } else { init(0) }
         }
     }
@@ -644,59 +696,26 @@ restore = |text| match RocJson.decode(text) {
 
 ## ---- helpers -------------------------------------------------------------------
 
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
-pad_left : Str, U64 -> Str
-pad_left = |text, width| {
-    len = List.len(Str.to_utf8(text))
-    if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
-}
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
-}
-
 set_at : List(U8), U64, U8 -> List(U8)
 set_at = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
 }
 
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
-
 ## ---- deterministic test oracle -------------------------------------------------
 
 ## One `line` move per loop edge of the solution, in edge order.
 solving_moves : Model -> List(Str)
 solving_moves = |model| {
-    spots = List.keep_if(range(0, edge_count(model.size)), |e| state_of(model.solution, e) == 1)
+    spots = List.keep_if(RocList.range(0, edge_count(model.size)), |e| state_of(model.solution, e) == 1)
     List.map(spots, |e| "line ${edge_name(model.size, e)}")
 }
 
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
-
 ## Every puzzle in the bank, under every transform, passes the check.
-expect List.all(bank, |p| List.all(range(0, 8), |t| build(0, 0, t, p).unique))
+expect List.all(bank, |p| List.all(RocList.range(0, 8), |t| build(0, 0, t, p).unique))
 
 ## A puzzle with too few clues is not unique, and contradictory clues fail.
 expect !(build(0, 0, 0, { name: "bare", rows: [".....", ".....", ".....", ".....", "....3"] }).unique)
@@ -728,8 +747,8 @@ expect point_rule([1, 1, 1], [0, 1, 2]) == Err(Contradiction)
 expect deal(11, 0) == deal(11, 0)
 expect init(3) == deal(3, 0)
 expect deal(4, 5).size == 5 and deal(4, 7).size == 7 and deal(4, 10).size == 10
-expect List.len(List.keep_if(range(0, 8), |t| deal(t * 3, 5).transform == t)) == 8
-expect List.all(range(0, 16), |s| deal(s, 0).unique)
+expect List.len(List.keep_if(RocList.range(0, 8), |t| deal(t * 3, 5).transform == t)) == 8
+expect List.all(RocList.range(0, 16), |s| deal(s, 0).unique)
 expect deal(9, 0).edges == List.repeat(0, edge_count(deal(9, 0).size))
 
 ## Illegal moves leave the state unchanged.
@@ -747,17 +766,17 @@ expect update(deal(1, 5), 0, "line h 2 3").edges == set_at(List.repeat(0, 60), 7
 expect update(deal(1, 5), 0, "Cross V 1 1").history == ["cross v 1 1"]
 expect {
     g = deal(1, 5)
-    a = update(g, 0, click("primary", 5, 2))
-    b = update(a, 0, click("primary", 5, 2))
-    c = update(b, 0, click("primary", 5, 2))
-    d = update(c, 0, click("secondary", 0, 1))
-    e = update(d, 0, click("secondary", 0, 1))
+    a = update(g, 0, Pointer.click("primary", 5, 2))
+    b = update(a, 0, Pointer.click("primary", 5, 2))
+    c = update(b, 0, Pointer.click("primary", 5, 2))
+    d = update(c, 0, Pointer.click("secondary", 0, 1))
+    e = update(d, 0, Pointer.click("secondary", 0, 1))
     a.history == ["line h 2 3"] and (state_of(b.edges, 7)) == 2 and c.edges == g.edges and d.history == ["line h 2 3", "cross h 2 3", "clear h 2 3", "cross v 1 1"] and e.edges == g.edges
 }
-expect update(deal(1, 5), 0, click("primary", 0, 0)) == deal(1, 5)
-expect update(deal(1, 5), 0, click("primary", 1, 1)) == deal(1, 5)
-expect update(deal(1, 5), 0, click("middle", 1, 0)) == deal(1, 5)
-expect update(deal(1, 5), 0, click("primary", 11, 0)) == deal(1, 5)
+expect update(deal(1, 5), 0, Pointer.click("primary", 0, 0)) == deal(1, 5)
+expect update(deal(1, 5), 0, Pointer.click("primary", 1, 1)) == deal(1, 5)
+expect update(deal(1, 5), 0, Pointer.click("middle", 1, 0)) == deal(1, 5)
+expect update(deal(1, 5), 0, Pointer.click("primary", 11, 0)) == deal(1, 5)
 
 ## Win detection, for every size, and no moves after the win.
 expect List.all([5, 7, 10], |size| {
@@ -769,8 +788,8 @@ expect List.all([5, 7, 10], |size| {
 ## Crosses do not matter for the win, and a wrong extra edge blocks it.
 expect {
     g = deal(2, 7)
-    crossed = play(g, List.map(List.keep_if(range(0, edge_count(7)), |e| state_of(g.solution, e) == 2), |e| "cross ${edge_name(7, e)}"))
-    extra = List.find_first(range(0, edge_count(7)), |e| state_of(g.solution, e) == 2) ?? 0
+    crossed = play(g, List.map(List.keep_if(RocList.range(0, edge_count(7)), |e| state_of(g.solution, e) == 2), |e| "cross ${edge_name(7, e)}"))
+    extra = List.find_first(RocList.range(0, edge_count(7)), |e| state_of(g.solution, e) == 2) ?? 0
     play(crossed, solving_moves(g)).won and !(play(update(g, 0, "line ${edge_name(7, extra)}"), solving_moves(g)).won)
 }
 
@@ -803,8 +822,27 @@ expect update(deal(2, 5), 0, "new 7 10") == deal(7, 10)
 expect {
     g = deal(8, 7)
     steps = List.fold(List.drop_last(solving_moves(g), 1), [g], |acc, move| List.append(acc, update(List.last(acc) ?? g, 0, move)))
-    List.all(steps, |s| !(Str.contains(records(s), "solution")) and Str.contains(records(s), encode(json_strings(h_rows(s.edges, 7)))) and Str.contains(records(s), "\"won\":false"))
+    List.all(steps, |s| !(Str.contains(records(s), "solution")) and Str.contains(records(s), RocJson.encode_or(RocJson.from_strings(h_rows(s.edges, 7)), "{}")) and Str.contains(records(s), "\"won\":false"))
 }
 expect Str.contains(records(play(deal(8, 7), solving_moves(deal(8, 7)))), "\"outcome\":\"won\"")
 expect Str.contains(view(play(deal(8, 7), solving_moves(deal(8, 7)))), "SOLVED: one loop")
 expect Str.contains(view(deal(0, 5)), "SLITHERLINK 5x5 seed=0")
+
+## Arcade flow: hint fixes a wrong/missing edge, undo replays one move
+## shorter (even after the win), next deals only once solved.
+expect {
+    g = deal(8, 7)
+    hinted = update(g, 0, "hint")
+    List.len(hinted.history) == 1 and update(hinted, 0, "undo") == g and update(g, 0, "next") == g and Str.contains(view(g), "[Hint]")
+}
+expect {
+    g = deal(8, 7)
+    done = play(g, solving_moves(g))
+    done.won and score(done) == clue_total(done) * 50 + 500 and update(done, 0, "next").seed == 9 and !(update(done, 0, "undo").won)
+}
+expect {
+    g = deal(8, 7)
+    wrong = update(g, 0, "line ${edge_name(7, List.get(List.keep_if(RocList.range(0, edge_count(7)), |e| state_of(g.solution, e) != 1), 0) ?? 0)}")
+    fixed = update(wrong, 0, "hint")
+    fixed.edges == g.edges and restore(snapshot(fixed)) == fixed
+}

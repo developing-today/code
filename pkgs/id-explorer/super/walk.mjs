@@ -3,7 +3,7 @@
 import {gap,avatarRadiusPx} from './play.mjs'
 import {WAREHOUSE_W,WAREHOUSE_H,WAREHOUSE_HALF_W} from './tube.mjs'
 
-const cell=16, margin=384, reach=23040, last=2147483647
+const cell=16, margin=384, reach=23040, onlineReach=230400, last=2147483647
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)
 const finite=p=>Number.isFinite(p?.x)&&Number.isFinite(p?.y)
 const height={cabinet:57,chair:20,desk:42,bar:42,shop:42,fridge:90,tube:105,terminal:67,iris:0,gate:0,button:5}
@@ -15,7 +15,8 @@ function hit(pos,objects){
   for(const o of objects){
     if(!o.label||o.kind==='wall')continue
     const dx=Math.abs(pos.x-o.x),dy=pos.y-o.y
-    if(dx>o.w/2+4||dy>o.h/2+4||dy< -o.h/2-(height[o.kind]??25))continue
+    const w=o.topW??o.w,h=o.topH??o.h
+    if(dx>w/2+4||dy>h/2+4||dy< -h/2-(height[o.kind]??25))continue
     const d=gap(pos,o)+distance(pos,o)*.001
     if(d<score){best=o;score=d}
   }
@@ -30,9 +31,10 @@ const doors=[
   ['back','arcade',-72,1310],
   ['arcade','atrium',-764,1840],
   ['atrium','hall',928,2260],
+  ['reception','atrium',280,2640],
   ['reception','hall',928,3280],
   ['bar','hall',928,3792],
-  ['den','north',2430,1300],
+  ['den','north',1956,1300],
   ['north','hall',1540,2240],
   ['south','hall',2010,3792],
   ['south','bar',928,4350],
@@ -44,7 +46,7 @@ function zone(p){
     if(p.y<2640)return 'atrium'
     return p.y<3792?'reception':'bar'
   }
-  if(p.y<1300&&p.x>1900)return 'den'
+  if(p.y<1300&&p.x>=840)return 'den'
   if(p.y<2240)return 'north'
   return p.y<3792?'hall':'south'
 }
@@ -66,32 +68,39 @@ function crossings(from,to){
 // Tube districts have a north/south aisle through x=0 and an east/west
 // aisle 112 px north of each intersection. At the final northern edge use
 // the southern lane. These are just coordinates, never extra tile loads.
-function lanes(p,q){
+function* lanes(p,q){
   const x=Math.round(p.x/WAREHOUSE_W)*WAREHOUSE_W,u=Math.round(q.x/WAREHOUSE_W)*WAREHOUSE_W
   const row=Math.round(-q.y/WAREHOUSE_H)
   const y=-row*WAREHOUSE_H+(row===last?112:-112)
-  const result=[{x,y:p.y}]
+  yield {x,y:p.y}
   let at=p.y
   while(Math.abs(y-at)>WAREHOUSE_H){
     at+=Math.sign(y-at)*WAREHOUSE_H
-    result.push({x,y:at})
+    yield {x,y:at}
   }
-  result.push({x,y})
+  yield {x,y}
   for(let i=x;i!==u;){
     i+=Math.sign(u-i)*WAREHOUSE_W
-    result.push({x:i,y})
+    yield {x:i,y}
   }
-  return result
 }
-function itinerary(p,q){
+function* itinerary(p,q){
   const from=zone(p),to=zone(q)
   const via=crossings(from,to)
-  if(!via)return null
-  if(from==='warehouse')via.unshift(...lanes(p,via[0]??q))
-  else if(to==='warehouse')via.push(...lanes(via.at(-1),q))
-  const path=via.filter((o,i)=>distance(o,i?via[i-1]:p)>1)
-  path.push(q)
-  return path
+  if(!via)return
+  // Keep one warehouse turn in memory, regardless of the number of districts.
+  function* turns(){
+    if(from==='warehouse')yield* lanes(p,via[0]??q)
+    yield* via
+    if(from!=='warehouse'&&to==='warehouse')yield* lanes(via.at(-1),q)
+  }
+  let prev=p
+  for(const point of turns()){
+    if(distance(prev,point)>1)yield point
+    prev=point
+  }
+  // Preserve the exact target object so arrival uses its interaction rules.
+  yield q
 }
 const gate=o=>o.kind==='shutter'||o.kind==='gate'||o.kind==='rail'
 const sameGame=(o,r)=>o?.game?.id===r.game&&o?.game?.seed===r.seed&&o?.game?.launch===r.launch
@@ -116,7 +125,7 @@ function available(api,p){
   if(p.y<220)return p.x>=-WAREHOUSE_HALF_W+20&&p.x<=WAREHOUSE_W*last&&p.y>=-WAREHOUSE_H*last&&(p.y<=195||Math.abs(p.x)<=49)
   if(p.x< -1440||p.x>3052||p.y>5316)return false
   if(p.x<=-60&&p.y<=1852&&api.read('arcade',false))return false
-  if(p.x>=1888&&p.y<=1312&&api.read('den',false))return false
+  if(p.x>=828&&p.y<=1312&&api.read('den',false))return false
   return true
 }
 
@@ -257,7 +266,7 @@ export function clickWalk(api,tube,interact){
     return true
   }
   function leg(r){
-    const q=r.via[r.leg],final=r.leg===r.via.length-1
+    const q=r.point,final=q===r.dest
     // Never size a grid using a stale waypoint after server correction.
     if(distance(p,q)>4096)return false
     const objects=scene(api,tube,p,q)
@@ -275,29 +284,37 @@ export function clickWalk(api,tube,interact){
       index:0,last:Infinity,stall:0})
     return true
   }
+  function advance(r){
+    r.point=r.via.next().value
+    return !!r.point&&leg(r)
+  }
   function go(pos){
     cancel()
     if(!finite(pos)||!finite(p)||tube.riding()||api.validating?.())return false
-    if(distance(p,pos)>reach||!available(api,p))return fail()
+    const length=distance(p,pos),extended=length>reach
+    if(length>onlineReach||!available(api,p))return fail()
+    if(extended&&!api.online?.())return fail()
     const tap={x:pos.x,y:pos.y}
     const target=hit(tap,tap.y<220?tube.objects(tap.x,tap.y):api.objects)
     const dest=target?{x:target.x,y:target.y}:tap
     if(!available(api,dest))return fail()
     const d=distance(p,dest),local=d<=1152
     const r={target,game:target?.game?.id,seed:target?.game?.seed,launch:target?.game?.launch,
-      tap,via:local?[dest]:itinerary(p,dest),leg:0,elapsed:0,retried:false}
-    if(!r.via||!leg(r)){
+      tap,dest,extended,elapsed:0,retried:false}
+    const start={x:p.x,y:p.y}
+    r.via=local?[dest].values():itinerary(start,dest)
+    if(!advance(r)){
       // Try the ordinary short path first, even across room lines. A fridge
       // just behind a wall should not trigger a tour of the entire hotel.
       if(!local||d<=128||zone(p)===zone(dest))return fail()
-      r.via=itinerary(p,dest)
-      if(!r.via||!leg(r))return fail()
+      r.via=itinerary(start,dest)
+      if(!advance(r))return fail()
     }
     route=r
     // Journal positions belong to actual feet. Put the requested offset in
     // dx/dy so replay never appears to jump straight to the destination.
     api.log?.('input',{action:'walk',phase:'start',dx:tap.x-p.x,dy:tap.y-p.y,kind:target?.kind})
-    return (r.path.length||r.via.length>1)?true:finish()
+    return (r.path.length||r.point!==r.dest)?true:finish()
   }
   function steer(dt,input){
     if(!route)return input
@@ -305,6 +322,12 @@ export function clickWalk(api,tube,interact){
       cancel();return input
     }
     const r=route
+    // A long automatic walk must not exhaust the bounded offline trace.
+    if(r.extended&&!api.online?.()){
+      cancel()
+      api.say('Long walk stopped. Choose a destination when back online.')
+      return input
+    }
     r.elapsed+=dt
     if(r.elapsed>30||!sameGame(r.target,r)||
        (r.target&&!r.target.station&&!api.objects.includes(r.target))){fail();return input}
@@ -320,10 +343,10 @@ export function clickWalk(api,tube,interact){
       r.index++;r.last=Infinity;r.stall=0
     }
     if(r.index===r.path.length){
-      if(++r.leg===r.via.length)finish()
+      if(r.point===r.dest)finish()
       else {
         r.elapsed=0;r.retried=false
-        if(!leg(r))fail()
+        if(!advance(r))fail()
       }
       return input
     }

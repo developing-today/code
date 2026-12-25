@@ -2,7 +2,9 @@
 id = "word-search"
 name = "Word Search"
 version = "0.1.0"
-description = "A deterministic seeded word-search puzzle playable across web, stdio, and roc-world."
+description = "A deterministic seeded word-search puzzle playable across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"
@@ -13,7 +15,7 @@ mode = "adapter"
 route = "/word-search"
 
 [platforms]
-supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
 default_surface = "text"
 line_mode = true
 wasm_bundle = "web/word-search-web.wasm"

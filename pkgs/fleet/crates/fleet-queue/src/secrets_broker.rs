@@ -1,4 +1,5 @@
 //! secrets-broker — resident Bitwarden Secrets Manager cache (code#5362).
+
 //!
 //! Fetches the vault's secrets ONCE per TTL via the `bws` CLI on the
 //! laptop and serves them to token-authed local consumers, replacing the
@@ -131,6 +132,9 @@
 //! down" and invites more restarts. When this process bound the
 //! socket itself, a watchdog re-binds it if the file disappears; if
 //! a live broker owns the path by then, the watchdog stands down.
+
+mod secrets_url;
+use secrets_url::{secrets_list_prefix, secrets_list_project, url_decode};
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -2434,13 +2438,6 @@ pub fn run() -> i32 {
     0
 }
 
-/// The `prefix` query parameter of a `GET /secrets` target (#10358
-/// D6): `Ok(None)` when absent, `Err` when present but empty. Only
-/// `%XX` decodes, as in a path segment.
-fn secrets_list_prefix(url: &str) -> Result<Option<String>, &'static str> {
-    secrets_list_param(url, "prefix", "empty prefix")
-}
-
 fn phase2_pairing_log_line(
     request: &crate::uds_http::HttpRequest,
     precheck: &str,
@@ -2478,57 +2475,6 @@ fn hex_identity(bytes: &[u8]) -> String {
 fn sha256_identity(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     hex_identity(&Sha256::digest(bytes))
-}
-
-/// The `project` query parameter of a `GET /secrets` target (#10358
-/// S3): `Ok(None)` when absent, `Err` when present but empty.
-fn secrets_list_project(url: &str) -> Result<Option<String>, &'static str> {
-    secrets_list_param(url, "project", "empty project")
-}
-
-/// One named query parameter of a request target: the first
-/// occurrence wins; `%XX` decodes, as in a path segment.
-fn secrets_list_param(
-    url: &str,
-    param: &str,
-    empty_error: &'static str,
-) -> Result<Option<String>, &'static str> {
-    let Some((_, query)) = url.split_once('?') else {
-        return Ok(None);
-    };
-    for pair in query.split('&') {
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        if key == param {
-            let decoded = url_decode(value);
-            if decoded.is_empty() {
-                return Err(empty_error);
-            }
-            return Ok(Some(decoded));
-        }
-    }
-    Ok(None)
-}
-
-fn url_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(v) =
-                u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16)
-            {
-                out.push(v);
-                i += 3;
-                continue;
-            }
-        }
-        // A path segment is not a form query: '+' is a literal plus
-        // here (RFC 3986), never a space. Only %XX decodes (issue #5584).
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).to_string()
 }
 
 #[cfg(test)]

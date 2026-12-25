@@ -1,1 +1,1 @@
-package [Consumer] { live: "../package.roc" }
+package [Consumer, SequenceDeltaConsumer] { live: "../package.roc" }

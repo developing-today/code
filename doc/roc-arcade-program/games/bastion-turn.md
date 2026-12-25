@@ -4,18 +4,18 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `bastion-turn` |
-| **Title** | Bastion Turn |
-| **Status** | `implemented-on-main` |
-| **Type** | `game` |
-| **Genre / Tags / Era** | Tactical turn-based strategy / grid defense; fog-of-war, deterministic; indie-strategy |
-| **Catalog Issue(s)** | #28437, #28449 (Set 4), #28454 (Set 9) |
-| **Program Issue(s)** | #28319 (Modern Indie Strategy, Rule-Mutation & Forensic Deduction) |
-| **Code Location** | `pkgs/id/packages/id-bastion-turn/ and pkgs/id/examples/bastion-turn-stdio/` |
-| **Drive Provenance** | ROC Arcade Program dossier `02-steam-itch-aptoide-genre-taxonomy.md` & `#28319`. Verified in opt-in native smoke runner (`#28648`, `1cd3985a0a`). |
-| **Last Verified** | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`) |
+| Field                  | Value                                                                                                                                             |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Slug**               | `bastion-turn`                                                                                                                                    |
+| **Title**              | Bastion Turn                                                                                                                                      |
+| **Status**             | `implemented-on-main`                                                                                                                             |
+| **Type**               | `game`                                                                                                                                            |
+| **Genre / Tags / Era** | Tactical turn-based strategy / grid defense; fog-of-war, deterministic; indie-strategy                                                            |
+| **Catalog Issue(s)**   | #28437, #28449 (Set 4), #28454 (Set 9)                                                                                                            |
+| **Program Issue(s)**   | #28319 (Modern Indie Strategy, Rule-Mutation & Forensic Deduction)                                                                                |
+| **Code Location**      | `pkgs/id/packages/id-bastion-turn/ and pkgs/id/examples/bastion-turn-stdio/`                                                                      |
+| **Drive Provenance**   | ROC Arcade Program dossier `02-steam-itch-aptoide-genre-taxonomy.md` & `#28319`. Verified in opt-in native smoke runner (`#28648`, `1cd3985a0a`). |
+| **Last Verified**      | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`)                                                                      |
 
 ## Core Concept
 
@@ -44,10 +44,10 @@ Turn-based tactical fortress defense built as a reusable pure Roc package (`id-b
 
 ## Numeric Values & Tuning Targets
 
-| Field | Value / Target |
-| --- | --- |
-| Package location | `pkgs/id/packages/id-bastion-turn/` |
-| Current runner | `pkgs/id/examples/bastion-turn-stdio/` |
+| Field                | Value / Target                          |
+| -------------------- | --------------------------------------- |
+| Package location     | `pkgs/id/packages/id-bastion-turn/`     |
+| Current runner       | `pkgs/id/examples/bastion-turn-stdio/`  |
 | App promotion target | `pkgs/id/apps/bastion-turn/` (`#28319`) |
 
 ## UX & Accessibility Rules

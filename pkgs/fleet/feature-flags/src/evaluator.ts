@@ -25,22 +25,11 @@ import {
   type ValidatedFlagSet,
   type ValidationIssue,
   type ValidationResult,
-} from './schema.ts';
+} from "./schema.ts";
 
-export type EvaluationReason =
-  | 'STATIC'
-  | 'DISABLED'
-  | 'TARGETING_MATCH'
-  | 'SPLIT'
-  | 'DEFAULT'
-  | 'ERROR';
+export type EvaluationReason = "STATIC" | "DISABLED" | "TARGETING_MATCH" | "SPLIT" | "DEFAULT" | "ERROR";
 
-export type EvaluationErrorCode =
-  | 'FLAG_NOT_FOUND'
-  | 'INVALID_CONTEXT'
-  | 'PARSE_ERROR'
-  | 'TYPE_MISMATCH'
-  | 'GENERAL';
+export type EvaluationErrorCode = "FLAG_NOT_FOUND" | "INVALID_CONTEXT" | "PARSE_ERROR" | "TYPE_MISMATCH" | "GENERAL";
 
 export interface EvaluationContext {
   targetingKey?: string;
@@ -59,22 +48,20 @@ export interface EvaluationOptions {
 export interface EvaluationSuccess<T extends FlagValue = FlagValue> {
   key: string;
   value: T;
-  reason: Exclude<EvaluationReason, 'ERROR'>;
+  reason: Exclude<EvaluationReason, "ERROR">;
   variant: string;
   metadata?: FlagMetadata;
 }
 
 export interface EvaluationError {
   key: string;
-  reason: 'ERROR';
+  reason: "ERROR";
   errorCode: EvaluationErrorCode;
   errorDetails: string;
   metadata?: FlagMetadata;
 }
 
-export type EvaluationResult<T extends FlagValue = FlagValue> =
-  | EvaluationSuccess<T>
-  | EvaluationError;
+export type EvaluationResult<T extends FlagValue = FlagValue> = EvaluationSuccess<T> | EvaluationError;
 
 export interface BulkEvaluationResult {
   flags: EvaluationResult[];
@@ -82,7 +69,7 @@ export interface BulkEvaluationResult {
 }
 
 export interface FlagStore {
-  readonly schemaVersion: '1.0';
+  readonly schemaVersion: "1.0";
   readonly etag: string;
   readonly keys: readonly string[];
   readonly metadata?: FlagMetadata;
@@ -93,9 +80,9 @@ export class FlagSchemaError extends Error {
   readonly issues: readonly ValidationIssue[];
 
   constructor(issues: readonly ValidationIssue[]) {
-    const summary = issues.map((issue) => `${issue.path}: ${issue.message}`).join('; ');
+    const summary = issues.map((issue) => `${issue.path}: ${issue.message}`).join("; ");
     super(`Invalid flag set schema: ${summary}`);
-    this.name = 'FlagSchemaError';
+    this.name = "FlagSchemaError";
     this.issues = issues;
   }
 }
@@ -136,7 +123,7 @@ function buildStore(flagSet: ValidatedFlagSet): FlagStore {
     keys,
     ...(metadata !== undefined ? { metadata } : {}),
     getFlag(key: string): ValidatedFlagDefinition | undefined {
-      if (typeof key !== 'string' || isForbiddenKey(key)) {
+      if (typeof key !== "string" || isForbiddenKey(key)) {
         return undefined;
       }
       const def = flags.get(key);
@@ -172,10 +159,10 @@ export function createFlagStore(raw: unknown): FlagStore {
  * Parse JSON text and build an immutable FlagStore without throwing.
  */
 export function createFlagStoreFromJson(jsonText: string): ValidationResult<FlagStore> {
-  if (typeof jsonText !== 'string') {
+  if (typeof jsonText !== "string") {
     return {
       ok: false,
-      errors: [{ path: '$', message: 'flag set JSON must be a string' }],
+      errors: [{ path: "$", message: "flag set JSON must be a string" }],
     };
   }
   let parsed: unknown;
@@ -186,7 +173,7 @@ export function createFlagStoreFromJson(jsonText: string): ValidationResult<Flag
       ok: false,
       errors: [
         {
-          path: '$',
+          path: "$",
           message: `invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
         },
       ],
@@ -195,22 +182,17 @@ export function createFlagStoreFromJson(jsonText: string): ValidationResult<Flag
   return tryCreateFlagStore(parsed);
 }
 
-function validateContextValue(
-  value: unknown,
-  path: string,
-  seen: WeakSet<object>,
-  depth: number,
-): string | null {
+function validateContextValue(value: unknown, path: string, seen: WeakSet<object>, depth: number): string | null {
   if (depth > MAX_CONTEXT_DEPTH) {
     return `context nesting depth exceeds ${MAX_CONTEXT_DEPTH} at ${path}`;
   }
-  if (value === null || value === undefined || typeof value === 'boolean' || typeof value === 'string') {
+  if (value === null || value === undefined || typeof value === "boolean" || typeof value === "string") {
     return null;
   }
-  if (typeof value === 'number') {
+  if (typeof value === "number") {
     return Number.isFinite(value) ? null : `context number must be finite at ${path}`;
   }
-  if (typeof value !== 'object') {
+  if (typeof value !== "object") {
     return `unsupported context value type "${typeof value}" at ${path}`;
   }
   if (seen.has(value)) {
@@ -249,9 +231,7 @@ function validateContextValue(
   return null;
 }
 
-export type ContextValidationResult =
-  | { ok: true; value: NormalizedEvaluationContext }
-  | { ok: false; error: string };
+export type ContextValidationResult = { ok: true; value: NormalizedEvaluationContext } | { ok: false; error: string };
 
 /**
  * Strictly validate an EvaluationContext `{ targetingKey?, attributes? }`.
@@ -263,24 +243,24 @@ export function validateEvaluationContext(raw: unknown): ContextValidationResult
     return { ok: true, value: { attributes: Object.create(null) } };
   }
   if (!isPlainObject(raw)) {
-    return { ok: false, error: 'evaluation context must be a plain object' };
+    return { ok: false, error: "evaluation context must be a plain object" };
   }
   for (const key of Object.keys(raw)) {
     if (isForbiddenKey(key)) {
       return { ok: false, error: `forbidden context key "${key}"` };
     }
     if (hasControlChars(key)) {
-      return { ok: false, error: 'control character in context key' };
+      return { ok: false, error: "control character in context key" };
     }
   }
 
   let targetingKey: string | undefined;
   if (raw.targetingKey !== undefined) {
-    if (typeof raw.targetingKey !== 'string') {
-      return { ok: false, error: 'targetingKey must be a string' };
+    if (typeof raw.targetingKey !== "string") {
+      return { ok: false, error: "targetingKey must be a string" };
     }
     if (hasControlChars(raw.targetingKey)) {
-      return { ok: false, error: 'control characters are not allowed in targetingKey' };
+      return { ok: false, error: "control characters are not allowed in targetingKey" };
     }
     targetingKey = raw.targetingKey;
   }
@@ -288,9 +268,9 @@ export function validateEvaluationContext(raw: unknown): ContextValidationResult
   const attributes: Record<string, unknown> = Object.create(null);
   if (raw.attributes !== undefined) {
     if (!isPlainObject(raw.attributes)) {
-      return { ok: false, error: 'context.attributes must be a plain object' };
+      return { ok: false, error: "context.attributes must be a plain object" };
     }
-    const err = validateContextValue(raw.attributes, 'context.attributes', new WeakSet<object>(), 0);
+    const err = validateContextValue(raw.attributes, "context.attributes", new WeakSet<object>(), 0);
     if (err !== null) {
       return { ok: false, error: err };
     }
@@ -301,7 +281,7 @@ export function validateEvaluationContext(raw: unknown): ContextValidationResult
 
   // Also reject stray unsafe values if a caller passed unexpected top-level keys directly.
   for (const key of Object.keys(raw)) {
-    if (key === 'targetingKey' || key === 'attributes') {
+    if (key === "targetingKey" || key === "attributes") {
       continue;
     }
     const err = validateContextValue(raw[key], `context.${key}`, new WeakSet<object>(), 0);
@@ -320,7 +300,7 @@ function resolveAttribute(
   context: NormalizedEvaluationContext,
   path: string,
 ): { found: true; value: unknown } | { found: false } {
-  if (path === 'targetingKey') {
+  if (path === "targetingKey") {
     if (context.targetingKey === undefined) {
       return { found: false };
     }
@@ -335,7 +315,7 @@ function resolveAttribute(
     return { found: true, value: val };
   }
 
-  const segments = path.split('.');
+  const segments = path.split(".");
   let current: unknown = context.attributes;
   for (const segment of segments) {
     if (isForbiddenKey(segment) || !isPlainObject(current) || !Object.hasOwn(current, segment)) {
@@ -349,10 +329,7 @@ function resolveAttribute(
   return { found: true, value: current };
 }
 
-function matchCondition(
-  condition: TargetingCondition,
-  context: NormalizedEvaluationContext,
-): boolean {
+function matchCondition(condition: TargetingCondition, context: NormalizedEvaluationContext): boolean {
   const resolved = resolveAttribute(context, condition.attribute);
   if (!resolved.found) {
     // Absent attributes never match, including for `neq`, avoiding fail-open bugs.
@@ -361,16 +338,16 @@ function matchCondition(
   const actual = resolved.value;
 
   switch (condition.op) {
-    case 'eq':
+    case "eq":
       return actual === condition.value;
-    case 'neq':
+    case "neq":
       return actual !== condition.value;
-    case 'in':
+    case "in":
       return Array.isArray(condition.value) && condition.value.includes(actual as string | number | boolean | null);
-    case 'startsWith':
-      return typeof actual === 'string' && typeof condition.value === 'string' && actual.startsWith(condition.value);
-    case 'endsWith':
-      return typeof actual === 'string' && typeof condition.value === 'string' && actual.endsWith(condition.value);
+    case "startsWith":
+      return typeof actual === "string" && typeof condition.value === "string" && actual.startsWith(condition.value);
+    case "endsWith":
+      return typeof actual === "string" && typeof condition.value === "string" && actual.endsWith(condition.value);
   }
 }
 
@@ -378,7 +355,7 @@ function matchRule(
   rule: TargetingRule,
   flag: ValidatedFlagDefinition,
   context: NormalizedEvaluationContext,
-): { matched: true; variant: string; reason: 'TARGETING_MATCH' | 'SPLIT' } | { matched: false } {
+): { matched: true; variant: string; reason: "TARGETING_MATCH" | "SPLIT" } | { matched: false } {
   const conditions = rule.conditions ?? [];
   for (const condition of conditions) {
     if (!matchCondition(condition, context)) {
@@ -387,25 +364,25 @@ function matchRule(
   }
 
   if (rule.variant !== undefined) {
-    return { matched: true, variant: rule.variant, reason: 'TARGETING_MATCH' };
+    return { matched: true, variant: rule.variant, reason: "TARGETING_MATCH" };
   }
 
   if (rule.rollout !== undefined) {
-    const bucketBy = rule.bucketBy ?? 'targetingKey';
+    const bucketBy = rule.bucketBy ?? "targetingKey";
     const resolved = resolveAttribute(context, bucketBy);
     if (!resolved.found) {
       return { matched: false };
     }
     let subject: string;
-    if (typeof resolved.value === 'string' && resolved.value.length > 0) {
+    if (typeof resolved.value === "string" && resolved.value.length > 0) {
       subject = resolved.value;
-    } else if (typeof resolved.value === 'number' && Number.isFinite(resolved.value)) {
+    } else if (typeof resolved.value === "number" && Number.isFinite(resolved.value)) {
       subject = String(resolved.value);
     } else {
       return { matched: false };
     }
 
-    const bucket = computeBucketPercent(flag.key, rule.salt ?? '', subject);
+    const bucket = computeBucketPercent(flag.key, rule.salt ?? "", subject);
     let cumulative = 0;
     for (const allocation of rule.rollout) {
       if (allocation.percentage <= 0) {
@@ -413,7 +390,7 @@ function matchRule(
       }
       cumulative += allocation.percentage;
       if (bucket < cumulative) {
-        return { matched: true, variant: allocation.variant, reason: 'SPLIT' };
+        return { matched: true, variant: allocation.variant, reason: "SPLIT" };
       }
     }
   }
@@ -429,7 +406,7 @@ function makeErrorResult(
 ): EvaluationError {
   const result: EvaluationError = {
     key,
-    reason: 'ERROR',
+    reason: "ERROR",
     errorCode,
     errorDetails,
   };
@@ -442,12 +419,12 @@ function makeErrorResult(
 function makeSuccessResult<T extends FlagValue>(
   flag: ValidatedFlagDefinition,
   variant: string,
-  reason: Exclude<EvaluationReason, 'ERROR'>,
+  reason: Exclude<EvaluationReason, "ERROR">,
 ): EvaluationSuccess<T> | EvaluationError {
   if (!Object.hasOwn(flag.variants, variant)) {
     return makeErrorResult(
       flag.key,
-      'GENERAL',
+      "GENERAL",
       `resolved variant "${variant}" is missing from flag definition`,
       flag.metadata,
     );
@@ -473,19 +450,19 @@ function evaluateValidatedFlag<T extends FlagValue>(
   if (options?.expectedType !== undefined && flag.type !== options.expectedType) {
     return makeErrorResult(
       flag.key,
-      'TYPE_MISMATCH',
+      "TYPE_MISMATCH",
       `flag "${flag.key}" has type "${flag.type}", expected "${options.expectedType}"`,
       flag.metadata,
     );
   }
 
-  if (flag.state === 'DISABLED') {
+  if (flag.state === "DISABLED") {
     const disabledVariant = flag.disabledVariant ?? flag.defaultVariant;
-    return makeSuccessResult<T>(flag, disabledVariant, 'DISABLED');
+    return makeSuccessResult<T>(flag, disabledVariant, "DISABLED");
   }
 
   if (flag.targeting.length === 0) {
-    return makeSuccessResult<T>(flag, flag.defaultVariant, 'STATIC');
+    return makeSuccessResult<T>(flag, flag.defaultVariant, "STATIC");
   }
 
   for (const rule of flag.targeting) {
@@ -495,7 +472,7 @@ function evaluateValidatedFlag<T extends FlagValue>(
     }
   }
 
-  return makeSuccessResult<T>(flag, flag.defaultVariant, 'DEFAULT');
+  return makeSuccessResult<T>(flag, flag.defaultVariant, "DEFAULT");
 }
 
 /**
@@ -509,34 +486,30 @@ export function evaluateFlag<T extends FlagValue = FlagValue>(
   options?: EvaluationOptions,
 ): EvaluationResult<T> {
   try {
-    if (typeof flagKey !== 'string' || !isValidFlagKey(flagKey)) {
+    if (typeof flagKey !== "string" || !isValidFlagKey(flagKey)) {
       return makeErrorResult(
-        typeof flagKey === 'string' ? flagKey : '',
-        'PARSE_ERROR',
-        'malformed or forbidden flag key',
+        typeof flagKey === "string" ? flagKey : "",
+        "PARSE_ERROR",
+        "malformed or forbidden flag key",
       );
     }
 
     const flag = store.getFlag(flagKey);
     if (flag === undefined) {
-      return makeErrorResult(
-        flagKey,
-        'FLAG_NOT_FOUND',
-        `flag "${flagKey}" was not found`,
-      );
+      return makeErrorResult(flagKey, "FLAG_NOT_FOUND", `flag "${flagKey}" was not found`);
     }
 
     const ctxResult = validateEvaluationContext(rawContext);
     if (!ctxResult.ok) {
-      return makeErrorResult(flagKey, 'INVALID_CONTEXT', ctxResult.error, flag.metadata);
+      return makeErrorResult(flagKey, "INVALID_CONTEXT", ctxResult.error, flag.metadata);
     }
 
     return evaluateValidatedFlag<T>(flag, ctxResult.value, options);
   } catch (err) {
     return makeErrorResult(
-      typeof flagKey === 'string' ? flagKey : '',
-      'GENERAL',
-      err instanceof Error ? err.message : 'unexpected evaluation error',
+      typeof flagKey === "string" ? flagKey : "",
+      "GENERAL",
+      err instanceof Error ? err.message : "unexpected evaluation error",
     );
   }
 }
@@ -545,10 +518,7 @@ export function evaluateFlag<T extends FlagValue = FlagValue>(
  * Evaluate all flags in the store in deterministic sorted key order.
  * Never throws on invalid contexts.
  */
-export function evaluateBulk(
-  store: FlagStore,
-  rawContext?: EvaluationContext,
-): BulkEvaluationResult {
+export function evaluateBulk(store: FlagStore, rawContext?: EvaluationContext): BulkEvaluationResult {
   const ctxResult = validateEvaluationContext(rawContext);
   const flags: EvaluationResult[] = [];
 
@@ -558,7 +528,7 @@ export function evaluateBulk(
       continue;
     }
     if (!ctxResult.ok) {
-      flags.push(makeErrorResult(key, 'INVALID_CONTEXT', ctxResult.error, flag.metadata));
+      flags.push(makeErrorResult(key, "INVALID_CONTEXT", ctxResult.error, flag.metadata));
       continue;
     }
     try {
@@ -567,8 +537,8 @@ export function evaluateBulk(
       flags.push(
         makeErrorResult(
           key,
-          'GENERAL',
-          err instanceof Error ? err.message : 'unexpected evaluation error',
+          "GENERAL",
+          err instanceof Error ? err.message : "unexpected evaluation error",
           flag.metadata,
         ),
       );

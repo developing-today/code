@@ -1,0 +1,403 @@
+import kit.Commands
+import kit.Panel
+import shared.Portions
+import lib.RocText
+
+App := {}.{
+    State : Model
+
+    program : {
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+
+    stdio_program : {
+        init : U64 -> Model,
+        update : Model, Str -> Model,
+        view : Model -> Str,
+    }
+    stdio_program = {
+        init: init,
+        update: |m, line| update(m, 1, line),
+        view: stdio_view,
+    }
+}
+
+## A named flat withholding rate in hundredths of a percent.
+Rate : { name : Str, pct : U64 }
+
+## `basis` is 0 before any pay is entered, 1 for a yearly salary, 2 for a
+## gross amount per cheque and 3 for an hourly wage. `amount` is in cents
+## (the salary, the cheque or the hourly rate), `hours` is hours a week in
+## hundredths and `period` indexes `periods`.
+Model : { basis : U64, amount : U64, hours : U64, period : U64, rates : List(Rate), message : Str, ok : Bool }
+
+title = "Paycheck & Withholding Estimator"
+app_id = "paycheck-estimator"
+help = "Try salary 80000 biweekly, then withhold 22. Rates are yours to enter; this is an estimate, not tax advice."
+more = "Commands: salary <yearly> [period], wage <per cheque> [period], hourly <rate> <hours a week> [period], paid <period>, withhold [name] <percent>, drop <name>, clear. Periods: weekly, biweekly, semimonthly, monthly, quarterly, annually."
+estimate = "An estimate from the rates you entered, not tax advice."
+
+## The largest yearly gross: $99,999,999.99.
+yearly_limit : U64
+yearly_limit = 9999999999
+
+wants : Model -> Str
+wants = |_model| "{}"
+
+view : Model -> Str
+view = |model| layout(model, 80, 24)
+
+panel : Model -> Panel.Data
+panel = |model| { app_id: app_id, title: title, lines: lines(model), message: model.message, ok: model.ok }
+
+layout : Model, U64, U64 -> Str
+layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
+
+stdio_view : Model -> Str
+stdio_view = |model| Panel.text(panel(model))
+
+records : Model -> Str
+records = |model| Panel.records(panel(model))
+
+init : U64 -> Model
+init = |_seed| { basis: 0, amount: 0, hours: 0, period: 1, rates: [], message: help, ok: Bool.True }
+
+update : Model, U64, Str -> Model
+update = |model, _pid, raw| Commands.dispatch(model, raw, 200, "${more} ${help}", { reset: init, example, apply })
+
+example : Model -> Model
+example = |_model| apply(apply(init(0), ["salary", "80000", "biweekly"]), ["withhold", "22"])
+
+refuse : Model, Str -> Model
+refuse = |model, text| { ..model, ok: Bool.False, message: text }
+
+# --- numbers ---------------------------------------------------------------------------
+
+lower : Str -> Str
+lower = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
+## n / d rounded half up.
+div_round : U64, U64 -> U64
+div_round = |n, d| (n * 2 + d) / (d * 2)
+
+two : U64 -> Str
+two = |n| RocText.zero_pad(n, 2)
+
+three : U64 -> Str
+three = |n| if n < 10 { "00${n.to_str()}" } else if n < 100 { "0${n.to_str()}" } else { n.to_str() }
+
+grouped : U64 -> Str
+grouped = |n| if n < 1000 { n.to_str() } else { "${grouped(n / 1000)},${three(n % 1000)}" }
+
+money : U64 -> Str
+money = |cents| "$${grouped(cents / 100)}.${two(cents % 100)}"
+
+## Hundredths without trailing zeros: 2200 is "22", 765 is "7.65", 4050 is "40.5".
+hundredths : U64 -> Str
+hundredths = |n| {
+    whole = (n / 100).to_str()
+    part = n % 100
+    if part == 0 { whole } else if part % 10 == 0 { "${whole}.${(part / 10).to_str()}" } else { "${whole}.${two(part)}" }
+}
+
+## A percent with up to two decimals and an optional % sign.
+percent : Str -> U64
+percent = |word| {
+    bytes = Str.to_utf8(word)
+    trimmed = if List.last(bytes) == Ok(37) { List.drop_last(bytes, 1) } else { bytes }
+    Portions.amount(Str.from_utf8_lossy(trimmed), 2)
+}
+
+# --- pay periods -----------------------------------------------------------------------
+
+Period : { name : Str, cheques : U64, adverb : Str }
+
+periods : List(Period)
+periods = [
+    { name: "weekly", cheques: 52, adverb: "weekly" },
+    { name: "biweekly", cheques: 26, adverb: "every two weeks" },
+    { name: "semimonthly", cheques: 24, adverb: "twice a month" },
+    { name: "monthly", cheques: 12, adverb: "monthly" },
+    { name: "quarterly", cheques: 4, adverb: "quarterly" },
+    { name: "annually", cheques: 1, adverb: "once a year" },
+]
+
+period_at : U64 -> Period
+period_at = |i| List.get(periods, i) ?? { name: "biweekly", cheques: 26, adverb: "every two weeks" }
+
+period_index : Str -> U64
+period_index = |word| {
+    key = match lower(word) {
+        "fortnightly" => "biweekly"
+        "twice-monthly" => "semimonthly"
+        "yearly" => "annually"
+        "annual" => "annually"
+        other => other
+    }
+    count = List.len(periods)
+    List.fold(List.map_with_index(periods, |p, i| if p.name == key { i } else { count }), count, |best, i| if i < best { i } else { best })
+}
+
+# --- the estimate ----------------------------------------------------------------------
+
+yearly_gross : Model -> U64
+yearly_gross = |model| match model.basis {
+    1 => model.amount
+    2 => model.amount * period_at(model.period).cheques
+    3 => div_round(model.amount * model.hours * 52, 100)
+    _ => 0
+}
+
+cheque_gross : Model -> U64
+cheque_gross = |model| if model.basis == 2 { model.amount } else { div_round(yearly_gross(model), period_at(model.period).cheques) }
+
+total_pct : List(Rate) -> U64
+total_pct = |rates| List.fold(rates, 0, |sum, r| sum + r.pct)
+
+plural : U64, Str -> Str
+plural = |n, word| if n == 1 { "1 ${word}" } else { "${n.to_str()} ${word}s" }
+
+## Subtracts without going below zero: each rate rounds to the cent on its own, so
+## rates that add up to 100 percent can round to a cent more than the gross.
+less : U64, U64 -> U64
+less = |a, b| if b > a { 0 } else { a - b }
+
+lines : Model -> List(Str)
+lines = |model| {
+    if model.basis == 0 {
+        []
+    } else {
+        period = period_at(model.period)
+        year = yearly_gross(model)
+        cheque = cheque_gross(model)
+        held_cheque = List.map(model.rates, |r| div_round(cheque * r.pct, 10000))
+        held_year = List.map(model.rates, |r| div_round(year * r.pct, 10000))
+        both = |a, b| "${money(a)} a cheque, ${money(b)} a year"
+        basis_line =
+            if model.basis == 3 {
+                ["At ${money(model.amount)} an hour for ${hundredths(model.hours)} hours a week, 52 weeks a year"]
+            } else {
+                []
+            }
+        cheques = plural(period.cheques, "cheque")
+        head = ["Paid ${period.adverb}: ${cheques} a year", "Gross: ${both(cheque, year)}"]
+        withheld = List.map_with_index(model.rates, |r, i| "${r.name} ${hundredths(r.pct)}%: ${both(List.get(held_cheque, i) ?? 0, List.get(held_year, i) ?? 0)}")
+        net_cheque = less(cheque, List.fold(held_cheque, 0, |a, b| a + b))
+        net_year = less(year, List.fold(held_year, 0, |a, b| a + b))
+        net = ["Net: ${both(net_cheque, net_year)}"]
+        paid_out = cheque * period.cheques
+        drift =
+            if paid_out != year {
+                ["Cheques round to the cent, so ${cheques} pay ${money(paid_out)} gross."]
+            } else {
+                []
+            }
+        summary =
+            if List.is_empty(model.rates) {
+                ["No withholding entered, so net pay equals gross pay."]
+            } else {
+                ["Withheld: ${hundredths(total_pct(model.rates))}% of gross"]
+            }
+        List.join([basis_line, head, withheld, net, summary, drift])
+    }
+}
+
+# --- commands --------------------------------------------------------------------------
+
+## Validates a pay basis and its period word, if one is given.
+set_pay : Model, U64, U64, U64, Str -> Model
+set_pay = |model, basis, amount, hours, period_word| {
+    period = if period_word == "" { model.period } else { period_index(period_word) }
+    next = { ..model, basis: basis, amount: amount, hours: hours, period: period, ok: Bool.True, message: estimate }
+    if period >= List.len(periods) {
+        refuse(model, "Choose a pay period: weekly, biweekly, semimonthly, monthly, quarterly or annually.")
+    } else if yearly_gross(next) == 0 {
+        refuse(model, "Enter pay above $0.")
+    } else if yearly_gross(next) > yearly_limit {
+        refuse(model, "Keep yearly pay at or below $99,999,999.99.")
+    } else {
+        next
+    }
+}
+
+name_ok : Str -> Bool
+name_ok = |name| {
+    bytes = Str.to_utf8(name)
+    List.len(bytes) >= 1 and List.len(bytes) <= 16 and List.all(bytes, |b| (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 45) and (List.first(bytes) ?? 0) >= 97
+}
+
+withhold : Model, Str, Str -> Model
+withhold = |model, name, pct_word| {
+    pct = percent(pct_word)
+    others = List.keep_if(model.rates, |r| r.name != name)
+    replaced = List.len(others) < List.len(model.rates)
+    fresh = { name: name, pct: pct }
+    updated = if replaced { List.map(model.rates, |r| if r.name == name { fresh } else { r }) } else { List.append(model.rates, fresh) }
+    if model.basis == 0 {
+        refuse(model, "Enter pay first, such as salary 80000.")
+    } else if !name_ok(name) {
+        refuse(model, "Name a rate with 1 to 16 letters, digits or dashes, starting with a letter, such as federal or state.")
+    } else if pct == Portions.invalid or pct > 10000 {
+        refuse(model, "Give a rate from 0 to 100 percent, with at most two decimals.")
+    } else if !replaced and List.len(model.rates) >= 8 {
+        refuse(model, "Up to 8 rates fit. Drop one first, or combine them.")
+    } else if total_pct(updated) > 10000 {
+        refuse(model, "The rates would add up to more than 100 percent.")
+    } else {
+        { ..model, rates: updated, ok: Bool.True, message: estimate }
+    }
+}
+
+apply : Model, List(Str) -> Model
+apply = |model, words| {
+    command = lower(Commands.arg(words, 0))
+    count = List.len(words)
+    amount = Portions.amount(Commands.arg(words, 1), 2)
+    if (command == "salary" or command == "wage") and (count == 2 or count == 3) {
+        basis = if command == "salary" { 1 } else { 2 }
+        if amount == Portions.invalid {
+            refuse(model, "Use an amount from 0 to 999999.99, without currency signs or commas.")
+        } else {
+            set_pay(model, basis, amount, 0, Commands.arg(words, 2))
+        }
+    } else if command == "hourly" and (count == 3 or count == 4) {
+        hours = Portions.amount(Commands.arg(words, 2), 2)
+        if amount == Portions.invalid {
+            refuse(model, "Use an hourly rate from 0 to 999999.99, without currency signs or commas.")
+        } else if hours == Portions.invalid or hours > 16800 {
+            refuse(model, "Give hours a week from 0 to 168, with at most two decimals.")
+        } else {
+            set_pay(model, 3, amount, hours, Commands.arg(words, 3))
+        }
+    } else if command == "paid" and count == 2 {
+        if model.basis == 0 {
+            refuse(model, "Enter pay first, such as salary 80000.")
+        } else {
+            set_pay(model, model.basis, model.amount, model.hours, Commands.arg(words, 1))
+        }
+    } else if command == "withhold" and count == 2 {
+        withhold(model, "combined", Commands.arg(words, 1))
+    } else if command == "withhold" and count == 3 {
+        withhold(model, lower(Commands.arg(words, 1)), Commands.arg(words, 2))
+    } else if command == "drop" and count == 2 {
+        name = lower(Commands.arg(words, 1))
+        kept = List.keep_if(model.rates, |r| r.name != name)
+        if List.len(kept) == List.len(model.rates) {
+            refuse(model, "No rate is named ${name}.")
+        } else {
+            { ..model, rates: kept, ok: Bool.True, message: estimate }
+        }
+    } else if command == "clear" and count == 1 {
+        if List.is_empty(model.rates) {
+            refuse(model, "No rates to clear.")
+        } else {
+            { ..model, rates: [], ok: Bool.True, message: estimate }
+        }
+    } else {
+        refuse(model, more)
+    }
+}
+
+## The pay command, then one withhold command a rate.
+snapshot : Model -> Str
+snapshot = |model| {
+    period = period_at(model.period).name
+    pay = match model.basis {
+        1 => ["salary ${hundredths_fixed(model.amount)} ${period}"]
+        2 => ["wage ${hundredths_fixed(model.amount)} ${period}"]
+        3 => ["hourly ${hundredths_fixed(model.amount)} ${hundredths_fixed(model.hours)} ${period}"]
+        _ => []
+    }
+    Str.join_with(List.concat(pay, List.map(model.rates, |r| "withhold ${r.name} ${hundredths_fixed(r.pct)}")), "\n")
+}
+
+hundredths_fixed : U64 -> Str
+hundredths_fixed = |n| "${(n / 100).to_str()}.${two(n % 100)}"
+
+## Replays the snapshot's commands; anything else restores the blank estimator.
+restore : Str -> Model
+restore = |text| {
+    entries = if text == "" { [] } else { Str.split_on(text, "\n") }
+    numbered = List.map_with_index(entries, |entry, i| { entry, i })
+    replayed = List.fold(numbered, { model: init(0), good: Bool.True }, |st, item| {
+        entry = item.entry
+        i = item.i
+        allowed = if i == 0 { Str.starts_with(entry, "salary ") or Str.starts_with(entry, "wage ") or Str.starts_with(entry, "hourly ") } else { Str.starts_with(entry, "withhold ") }
+        next = update(st.model, 1, entry)
+        kept = { model: next, good: Bool.True }
+        failed = { model: st.model, good: Bool.False }
+        if st.good and allowed and next.ok { kept } else { failed }
+    })
+    if replayed.good and !List.is_empty(entries) { replayed.model } else { init(0) }
+}
+
+# --- tests -----------------------------------------------------------------------------
+
+run : List(Str) -> Model
+run = |commands| List.fold(commands, init(0), |m, command| update(m, 1, command))
+
+# The worked example: $80,000 a year paid biweekly at a combined 22%.
+expect lines(example(init(0))) == [
+    "Paid every two weeks: 26 cheques a year",
+    "Gross: $3,076.92 a cheque, $80,000.00 a year",
+    "combined 22%: $676.92 a cheque, $17,600.00 a year",
+    "Net: $2,400.00 a cheque, $62,400.00 a year",
+    "Withheld: 22% of gross",
+    "Cheques round to the cent, so 26 cheques pay $79,999.92 gross.",
+]
+expect update(init(0), 1, "example") == example(init(0)) and example(init(0)).message == estimate
+expect lines(run(["wage 1000 weekly", "withhold federal 12", "withhold fica 7.65%", "withhold state 4.5"])) == [
+    "Paid weekly: 52 cheques a year",
+    "Gross: $1,000.00 a cheque, $52,000.00 a year",
+    "federal 12%: $120.00 a cheque, $6,240.00 a year",
+    "fica 7.65%: $76.50 a cheque, $3,978.00 a year",
+    "state 4.5%: $45.00 a cheque, $2,340.00 a year",
+    "Net: $758.50 a cheque, $39,442.00 a year",
+    "Withheld: 24.15% of gross",
+]
+expect lines(run(["hourly 25 40 monthly"])) == [
+    "At $25.00 an hour for 40 hours a week, 52 weeks a year",
+    "Paid monthly: 12 cheques a year",
+    "Gross: $4,333.33 a cheque, $52,000.00 a year",
+    "Net: $4,333.33 a cheque, $52,000.00 a year",
+    "No withholding entered, so net pay equals gross pay.",
+    "Cheques round to the cent, so 12 cheques pay $51,999.96 gross.",
+]
+expect List.first(lines(run(["salary 60000", "paid semimonthly"]))) == Ok("Paid twice a month: 24 cheques a year")
+expect List.get(lines(run(["salary 50000 Fortnightly", "withhold 100"])), 3) == Ok("Net: $0.00 a cheque, $0.00 a year")
+expect List.get(lines(run(["wage 0.01 weekly", "withhold a 50", "withhold b 50"])), 4) == Ok("Net: $0.00 a cheque, $0.00 a year")
+expect List.get(lines(run(["salary 0.01 annual"])), 1) == Ok("Gross: $0.01 a cheque, $0.01 a year")
+expect run(["salary 80000", "withhold 22", "withhold combined 20"]).rates == [{ name: "combined", pct: 2000 }]
+expect run(["salary 80000", "withhold a 10", "withhold b 10", "drop A"]).rates == [{ name: "b", pct: 1000 }]
+# Mistakes leave everything as it was and say why.
+expect !update(init(0), 1, "salary").ok and !update(init(0), 1, "salary 0").ok and !update(init(0), 1, "salary 1,000").ok
+expect !update(init(0), 1, "salary $500").ok and !update(init(0), 1, "salary 80000 daily").ok and !update(init(0), 1, "paid weekly").ok
+expect !update(init(0), 1, "hourly 25 169").ok and !update(init(0), 1, "hourly 999999 168").ok
+expect !run(["salary 1", "withhold 100.01"]).ok and !run(["salary 1", "withhold a 60", "withhold b 41"]).ok and !run(["salary 1", "withhold 1fed 5"]).ok
+expect !run(["salary 1", "drop state"]).ok and !run(["salary 1", "clear"]).ok and !update(init(0), 1, "").ok and update(init(0), 1, "help").ok
+expect {
+    full = List.fold(["a", "b", "c", "d", "e", "f", "g", "h"], run(["salary 1"]), |m, n| update(m, 1, "withhold ${n} 1"))
+    List.len(full.rates) == 8 and !update(full, 1, "withhold i 1").ok and update(full, 1, "withhold h 2").ok
+}
+expect {
+    before = run(["salary 80000", "withhold 22"])
+    after = update(before, 1, "salary 80000 daily")
+    after.rates == before.rates and after.amount == before.amount and !after.ok
+}
+# Snapshots restore the same estimate.
+expect snapshot(example(init(0))) == "salary 80000.00 biweekly\nwithhold combined 22.00"
+expect {
+    m = run(["hourly 31.5 37.5 semimonthly", "withhold federal 12", "withhold fica 7.65"])
+    restore(snapshot(m)) == m and view(restore(snapshot(m))) == view(m)
+}
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore("") == init(0) and restore("withhold 22") == init(0) and restore("help") == init(0) and restore("salary 1\nsalary 2") == init(0)
+expect Str.contains(view(example(init(0))), "Paycheck & Withholding Estimator") and Str.contains(records(example(init(0))), "2,400.00") and Str.contains(stdio_view(example(init(0))), "Net: $2,400.00")

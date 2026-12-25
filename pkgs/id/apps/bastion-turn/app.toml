@@ -1,0 +1,23 @@
+[app]
+id = "bastion-turn"
+name = "Bastion Turn"
+version = "0.1.0"
+description = "Deterministic tactical squad roguelike with telegraphed enemy intents, push combos, flood-lock hazards, and persistent run history."
+primary_genre = "tactics"
+genres = ["tactics", "roguelike", "strategy"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/bastion-turn"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/bastion-turn-web.wasm"
+purity = "pure"
+permissions = ["graph", "graph.read"]

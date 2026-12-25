@@ -226,6 +226,35 @@ impl StandingPopulation {
         self.members.get(role).map_or(0, BTreeSet::len)
     }
 
+    /// Total standing memberships across all roles.
+    #[must_use]
+    pub fn total_members(&self) -> usize {
+        self.members.values().map(BTreeSet::len).sum()
+    }
+
+    /// Number of roles that currently have at least one standing member.
+    #[must_use]
+    pub fn role_count(&self) -> usize {
+        self.members.len()
+    }
+
+    /// Whether `key` currently holds a standing place under `role`.
+    #[must_use]
+    pub fn contains(&self, role: &str, key: &str) -> bool {
+        self.members
+            .get(role)
+            .is_some_and(|members| members.contains(key))
+    }
+
+    /// Remaining standing slots available under `role`, or `None` if the
+    /// role has no population cap. Saturates at zero when at or over cap.
+    #[must_use]
+    pub fn remaining_capacity(&self, policy: &PopulationPolicy, role: &str) -> Option<usize> {
+        let cap = policy.cap(role)?;
+        let cap_usize = usize::try_from(cap).unwrap_or(usize::MAX);
+        Some(cap_usize.saturating_sub(self.count(role)))
+    }
+
     /// Roles whose standing count is now above their cap, as after the
     /// owner lowers a cap. Existing members are not evicted; the role
     /// simply admits no one until it drops below the cap.
@@ -268,6 +297,20 @@ pub enum Charge {
     },
     /// The event was refused: the window's budget is spent.
     Exhausted(ExhaustionNotice),
+}
+
+impl Charge {
+    /// Whether the event was permitted (`Unlimited` or `Charged`).
+    #[must_use]
+    pub const fn is_allowed(&self) -> bool {
+        !self.is_exhausted()
+    }
+
+    /// Whether the event was refused due to budget exhaustion.
+    #[must_use]
+    pub const fn is_exhausted(&self) -> bool {
+        matches!(self, Self::Exhausted(_))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -320,6 +363,43 @@ impl EventMeter {
         Charge::Charged {
             remaining: budget.events - slot.used,
         }
+    }
+
+    /// Remaining events `role` may still charge in its current aligned
+    /// window at `now_secs`, or `None` when `role` has no event budget.
+    #[must_use]
+    pub fn remaining(&self, policy: &PopulationPolicy, role: &str, now_secs: u64) -> Option<u32> {
+        let budget = policy.budget(role)?;
+        let window = budget.window_secs.max(1);
+        let start = now_secs - now_secs % window;
+        let used = self
+            .windows
+            .get(role)
+            .filter(|slot| slot.window_start_secs == start)
+            .map_or(0, |slot| slot.used);
+        Some(budget.events.saturating_sub(used))
+    }
+
+    /// Number of role window counters currently retained in memory.
+    #[must_use]
+    pub fn tracked_roles(&self) -> usize {
+        self.windows.len()
+    }
+
+    /// Evict window counters that are no longer active at `now_secs` or whose
+    /// role no longer carries an event budget in `policy`. Returns how many
+    /// entries were removed so long-lived hosts can bound meter memory.
+    pub fn prune_expired(&mut self, policy: &PopulationPolicy, now_secs: u64) -> usize {
+        let before = self.windows.len();
+        self.windows.retain(|role, slot| {
+            let Some(budget) = policy.budget(role) else {
+                return false;
+            };
+            let window = budget.window_secs.max(1);
+            let start = now_secs - now_secs % window;
+            slot.window_start_secs == start
+        });
+        before - self.windows.len()
     }
 
     /// The notices a visitor should see at `now_secs`: every role whose
@@ -483,7 +563,7 @@ mod tests {
             meter.charge(&policy, "visitor", 180),
             Charge::Charged { remaining: 1 }
         );
-        assert!(meter.exhausted(&policy, 181).is_empty());
+        assert_eq!(meter.exhausted(&policy, 181), Vec::new());
     }
 
     #[test]
@@ -538,5 +618,42 @@ mod tests {
             .to_string(),
             "role `visitor` is at its population cap of 1"
         );
+    }
+
+    #[test]
+    fn observability_helpers_and_meter_pruning() {
+        let pol = policy(Some(2), Some((3, 60)));
+        let mut pop = StandingPopulation::new();
+        assert_eq!(pop.total_members(), 0);
+        assert_eq!(pop.role_count(), 0);
+        assert_eq!(pop.remaining_capacity(&pol, "visitor"), Some(2));
+        assert_eq!(pop.remaining_capacity(&pol, "agent"), None);
+
+        pop.admit(&pol, "visitor", "k1").unwrap();
+        pop.admit(&pol, "agent", "a1").unwrap();
+        assert!(pop.contains("visitor", "k1"));
+        assert!(!pop.contains("visitor", "k2"));
+        assert_eq!(pop.total_members(), 2);
+        assert_eq!(pop.role_count(), 2);
+        assert_eq!(pop.remaining_capacity(&pol, "visitor"), Some(1));
+
+        let mut meter = EventMeter::new();
+        assert_eq!(meter.remaining(&pol, "visitor", 10), Some(3));
+        assert_eq!(meter.remaining(&pol, "agent", 10), None);
+        assert!(meter.charge(&pol, "visitor", 10).is_allowed());
+        assert_eq!(meter.remaining(&pol, "visitor", 15), Some(2));
+        assert_eq!(meter.tracked_roles(), 1);
+        assert_eq!(meter.prune_expired(&pol, 59), 0);
+        assert_eq!(meter.tracked_roles(), 1);
+
+        // Next window starts at 60: remaining resets and stale window prunes cleanly.
+        assert_eq!(meter.remaining(&pol, "visitor", 60), Some(3));
+        assert_eq!(meter.prune_expired(&pol, 60), 1);
+        assert_eq!(meter.tracked_roles(), 0);
+
+        // Removing a budget from policy also prunes its counter.
+        assert!(meter.charge(&pol, "visitor", 61).is_allowed());
+        assert_eq!(meter.prune_expired(&PopulationPolicy::default(), 62), 1);
+        assert_eq!(meter.tracked_roles(), 0);
     }
 }

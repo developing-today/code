@@ -80,3 +80,19 @@ or administer GitHub settings or secrets.
   any existing route fails its safe unauthenticated health probe.
 - No caller, route, binding, secret, or Worker retirement changes are included
   in this cutover.
+
+## Scheduled CI and runtime timer posture
+
+- **Nightly test workflow (`.github/workflows/id-mail-worker-tests.yml`, `#6351`):**
+  Runs `npm test` (`deploy.test.mjs` and `runtime.test.mjs`) daily at
+  `17 7 * * *` UTC and on `workflow_dispatch`; registered in
+  `doc/fleet-schedule-registry.md` Surface 4.
+- **Release workflows (`.github/workflows/id-mail-worker-publish.yml`,
+  `.github/workflows/id-mail-worker-promote.yml`):** Manual
+  `workflow_dispatch` only (no push or cron triggers); recorded in
+  `pm-stack/platform/workers.json`.
+- **Worker scheduling (`cloudflare.config.ts`, `src/limiter.js`):**
+  No Cloudflare Cron Trigger is declared. The `Limiter` SQLite Durable
+  Object uses a per-window alarm (`windowStart + windowMs`, `#5739`)
+  solely to clear expired rate-limit window state, not a recurring
+  background schedule.

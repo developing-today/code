@@ -11,7 +11,7 @@ use id_core::waiting::{
     WaitingPool,
 };
 
-fn author(id: u8) -> AuthorKey {
+const fn author(id: u8) -> AuthorKey {
     [id; 32]
 }
 
@@ -20,9 +20,9 @@ fn event_with_multiple_deps_waits_until_final_dep_arrives() {
     let mut pool = WaitingPool::<u32, &'static str>::new(WaitingLimits::new(10, 10_000));
     pool.insert(author(1), 10, [1, 2, 3], "join", 100).unwrap();
 
-    assert!(pool.arrived(1, 101).is_empty());
+    assert_eq!(pool.arrived(1, 101), [] as [&str; 0]);
     assert!(pool.contains(&10));
-    assert!(pool.arrived(2, 102).is_empty());
+    assert_eq!(pool.arrived(2, 102), [] as [&str; 0]);
     assert!(pool.contains(&10));
     assert_eq!(pool.arrived(3, 103), vec!["join"]);
     assert!(!pool.contains(&10));

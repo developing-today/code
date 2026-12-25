@@ -9,6 +9,7 @@ appear in emitted output.
 import importlib.util
 import io
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("queue_state_parity.py")
@@ -83,6 +84,8 @@ class CompareTaskIdsTests(unittest.TestCase):
                 "common_ids": 3,
                 "d1_only_ids": 1,
                 "turso_only_ids": 0,
+                "d1_only_task_statuses": {},
+                "turso_only_task_statuses": {},
             },
         )
         self.assertEqual(
@@ -95,6 +98,255 @@ class CompareTaskIdsTests(unittest.TestCase):
             parity.compare_task_ids([1, 1], [1])
         with self.assertRaises(parity.ParityError):
             parity.compare_task_ids([1, "2"], [1])
+
+    def test_task_identity_includes_status_counts_for_unshared_keys(self):
+        actual = parity.compare_task_ids(
+            [1, 2, 3],
+            [2, 4],
+            d1_only_statuses={"done": 1, "claimed": 1},
+            turso_only_statuses={"failed": 1},
+        )
+        self.assertEqual(
+            actual,
+            {
+                "d1_rows": 3,
+                "turso_rows": 2,
+                "common_ids": 1,
+                "d1_only_ids": 2,
+                "turso_only_ids": 1,
+                "d1_only_task_statuses": {"done": 1, "claimed": 1},
+                "turso_only_task_statuses": {"failed": 1},
+            },
+        )
+
+
+class CompareLeaseIdentityTests(unittest.TestCase):
+    def test_lease_key_delta_is_exact_set_membership(self):
+        result = parity.compare_lease_identity([10, 20, 30], [20, 30, 40, 50])
+        self.assertEqual(
+            result,
+            {
+                "table": "leases",
+                "key": "task_id",
+                "d1_rows": 3,
+                "turso_rows": 4,
+                "shared_keys": 2,
+                "d1_only_keys": 1,
+                "turso_only_keys": 2,
+                "d1_only_task_statuses": {},
+                "turso_only_task_statuses": {},
+                "values_compared": False,
+            },
+        )
+        self.assertEqual(
+            result["d1_rows"] - result["turso_rows"],
+            result["d1_only_keys"] - result["turso_only_keys"],
+        )
+
+    def test_task_status_counts_cover_only_requested_lease_keys(self):
+        actual = parity.task_status_counts(
+            [10, 20, 30],
+            [
+                {"task_id": 10, "status": "done"},
+                {"task_id": 20, "status": "failed"},
+            ],
+        )
+        self.assertEqual(actual, {"done": 1, "failed": 1, "missing": 1})
+        with self.assertRaises(parity.ParityError):
+            parity.task_status_counts([10], [{"task_id": 11, "status": "done"}])
+
+    def test_lease_status_reads_are_bounded_and_fail_closed(self):
+        queries = []
+
+        def read(sql):
+            queries.append(sql)
+            return []
+
+        self.assertEqual(parity.read_status_counts([], read), {})
+        self.assertEqual(queries, [])
+        result = parity.read_status_counts(list(range(501)), read)
+        self.assertEqual((len(queries), result), (2, {"missing": 501}))
+        with self.assertRaises(parity.ParityError):
+            parity._task_statuses_from_d1([{"task_id": 1}])
+        for bad in (False, 1.5, "2.3"):
+            with self.assertRaises(parity.ParityError):
+                parity._task_statuses_from_turso([[bad, "claimed"]])
+        self.assertEqual(
+            parity.task_status_counts([1], [{"task_id": 1, "status": "unexpected"}]),
+            {"unknown": 1},
+        )
+
+    def test_nonterminal_task_buckets_count_queue_priority_and_creation_age(self):
+        now = datetime(2026, 12, 24, tzinfo=timezone.utc)
+        actual = parity.nonterminal_task_buckets(
+            [10, 20, 30, 40],
+            [
+                {
+                    "task_id": 10,
+                    "status": "queued",
+                    "queue": "repo-health-code-pilot",
+                    "priority": 15,
+                    "created_at": "2026-12-23T00:00:00Z",
+                },
+                {
+                    "task_id": 20,
+                    "status": "claimed",
+                    "queue": "repo-health-code-pilot",
+                    "priority": 15,
+                    "created_at": "2026-12-23T12:00:00+00:00",
+                },
+                {
+                    "task_id": 30,
+                    "status": "blocked",
+                    "queue": "repo-health-nix-pilot",
+                    "priority": 25,
+                    "created_at": "2026-11-01T00:00:00Z",
+                },
+                {
+                    "task_id": 40,
+                    "status": "done",
+                    "queue": "repo-health-code-pilot",
+                    "priority": 15,
+                    "created_at": "2026-12-23T00:00:00Z",
+                },
+            ],
+            now=now,
+        )
+        self.assertEqual(
+            actual,
+            [
+                {
+                    "queue": "repo-health-code-pilot",
+                    "priority": 15,
+                    "creation_age": "0-1d",
+                    "status": "claimed",
+                    "count": 1,
+                },
+                {
+                    "queue": "repo-health-code-pilot",
+                    "priority": 15,
+                    "creation_age": "1-7d",
+                    "status": "queued",
+                    "count": 1,
+                },
+                {
+                    "queue": "repo-health-nix-pilot",
+                    "priority": 25,
+                    "creation_age": "30d+",
+                    "status": "blocked",
+                    "count": 1,
+                },
+            ],
+        )
+        self.assertNotIn("task_id", str(actual))
+
+    def test_nonterminal_task_buckets_reject_unexpected_or_duplicate_keys(self):
+        row = {
+            "task_id": 10,
+            "status": "claimed",
+            "queue": "repo-health-code-pilot",
+            "priority": 15,
+            "created_at": "2026-12-23T00:00:00Z",
+        }
+        with self.assertRaises(parity.ParityError):
+            parity.nonterminal_task_buckets([10], [row, row])
+        with self.assertRaises(parity.ParityError):
+            parity.nonterminal_task_buckets([10], [{**row, "task_id": 11}])
+
+    def test_nonterminal_task_bucket_queries_are_bounded_and_read_only(self):
+        query = parity.nonterminal_task_bucket_query(list(range(501)))
+        self.assertTrue(query.startswith("SELECT "))
+        self.assertEqual(query.count(","), 504)
+        self.assertIn("queue, priority, created_at FROM tasks", query)
+        self.assertEqual(parity.nonterminal_task_bucket_query([]), "")
+
+    def test_duplicate_or_non_integer_lease_keys_are_rejected(self):
+        with self.assertRaises(parity.ParityError):
+            parity.compare_lease_identity([1, 1], [1])
+        with self.assertRaises(parity.ParityError):
+            parity.compare_lease_identity([1, "2"], [1])
+
+
+class CompareWorkerIdentityTests(unittest.TestCase):
+    def test_exact_worker_key_membership_accounts_for_row_counts(self):
+        actual = parity.compare_worker_identity(["a", "b", "c"], ["b", "c", "d"])
+        self.assertEqual(
+            actual,
+            {
+                "table": "workers",
+                "key": "worker_id",
+                "d1_rows": 3,
+                "turso_rows": 3,
+                "shared_keys": 2,
+                "d1_only_keys": 1,
+                "turso_only_keys": 1,
+                "values_compared": False,
+            },
+        )
+
+    def test_worker_count_delta_equals_one_sided_key_delta(self):
+        from itertools import combinations
+
+        keys = ("a", "b", "c")
+        subsets = [
+            list(combo)
+            for size in range(len(keys) + 1)
+            for combo in combinations(keys, size)
+        ]
+        for d1_ids in subsets:
+            for turso_ids in subsets:
+                with self.subTest(d1=d1_ids, turso=turso_ids):
+                    result = parity.compare_worker_identity(d1_ids, turso_ids)
+                    self.assertEqual(
+                        result["d1_rows"] - result["turso_rows"],
+                        result["d1_only_keys"] - result["turso_only_keys"],
+                    )
+
+    def test_duplicate_or_invalid_worker_keys_are_rejected(self):
+        with self.assertRaises(parity.ParityError):
+            parity.compare_worker_identity(["a", "a"], ["a"])
+        with self.assertRaises(parity.ParityError):
+            parity.compare_worker_identity([""], [])
+
+    def test_worker_key_parsers_require_nonempty_strings(self):
+        self.assertEqual(parity._worker_ids_from_d1([{"worker_id": "a"}]), ["a"])
+        self.assertEqual(parity._worker_ids_from_turso([["a"]]), ["a"])
+        with self.assertRaises(parity.ParityError):
+            parity._worker_ids_from_d1([{"worker_id": ""}])
+        with self.assertRaises(parity.ParityError):
+            parity._worker_ids_from_turso([[None]])
+
+
+class CompareLaneIdentityTests(unittest.TestCase):
+    def test_exact_lane_key_membership_accounts_for_row_counts(self):
+        actual = parity.compare_lane_identity(["a", "b", "c"], ["b", "c", "d"])
+        self.assertEqual(
+            actual,
+            {
+                "table": "lanes",
+                "key": "lane_id",
+                "d1_rows": 3,
+                "turso_rows": 3,
+                "shared_keys": 2,
+                "d1_only_keys": 1,
+                "turso_only_keys": 1,
+                "values_compared": False,
+            },
+        )
+
+    def test_duplicate_or_invalid_lane_keys_are_rejected(self):
+        with self.assertRaises(parity.ParityError):
+            parity.compare_lane_identity(["a", "a"], ["a"])
+        with self.assertRaises(parity.ParityError):
+            parity.compare_lane_identity([""], [])
+
+    def test_d1_and_turso_lane_key_parsers_require_nonempty_strings(self):
+        self.assertEqual(parity._lane_ids_from_d1([{"lane_id": "a"}]), ["a"])
+        self.assertEqual(parity._lane_ids_from_turso([["a"]]), ["a"])
+        with self.assertRaises(parity.ParityError):
+            parity._lane_ids_from_d1([{"lane_id": ""}])
+        with self.assertRaises(parity.ParityError):
+            parity._lane_ids_from_turso([[None]])
 
     def test_count_sql_is_select_only_and_rejects_untrusted_identifiers(self):
         queries = parity.count_queries(["tasks", "repo_task_lane_ledger"])
@@ -162,6 +414,192 @@ class ParsingTests(unittest.TestCase):
 
 
 class MainTests(unittest.TestCase):
+    def test_report_explains_lane_ledger_count_delta_with_task_keys(self):
+        secrets = {
+            parity.D1_TOKEN_SECRET: "D1-PRIVATE-TOKEN",
+            parity.TURSO_TOKEN_SECRET: "TURSO-PRIVATE-TOKEN",
+        }
+        tables = ["lanes", "leases", "repo_task_lane_ledger", "tasks", "workers"]
+        lane_ids = {"d1": ["lane-a", "lane-b"], "turso": ["lane-b"]}
+        worker_ids = {"d1": ["worker-a", "worker-b"], "turso": ["worker-b", "worker-c"]}
+        d1_keys = {
+            "leases": [4, 6],
+            "repo_task_lane_ledger": [1, 2, 4, 6],
+            "tasks": [1, 2, 4, 6],
+        }
+        turso_keys = {
+            "leases": [3, 5, 6],
+            "repo_task_lane_ledger": [1, 2, 3],
+            "tasks": [1, 2, 3],
+        }
+        counts = {
+            "lanes": 2,
+            "leases": 2,
+            "repo_task_lane_ledger": 4,
+            "tasks": 4,
+            "workers": 2,
+        }
+
+        def secret_get(name):
+            return secrets[name]
+
+        def d1_response(rows):
+            return {"success": True, "result": [{"results": rows}]}
+
+        def turso_response(rows):
+            return {
+                "results": [
+                    {
+                        "type": "ok",
+                        "response": {
+                            "result": {
+                                "rows": [
+                                    [
+                                        {"type": "integer", "value": str(value)}
+                                        for value in row
+                                    ]
+                                    for row in rows
+                                ]
+                            }
+                        },
+                    }
+                ]
+            }
+
+        def post(url, token, payload):
+            sql = payload.get("sql") or payload["requests"][0]["stmt"]["sql"]
+            self.assertTrue(sql.startswith("SELECT "))
+            is_d1 = url == parity.D1_QUERY_URL
+            if "sqlite_master" in sql:
+                if is_d1:
+                    return d1_response([{"name": table} for table in tables])
+                return turso_response([[table] for table in tables])
+            if "SELECT lane_id" in sql:
+                keys = lane_ids["d1" if is_d1 else "turso"]
+                if is_d1:
+                    return d1_response([{"lane_id": key} for key in keys])
+                return turso_response([[key] for key in keys])
+            if "SELECT worker_id" in sql:
+                keys = worker_ids["d1" if is_d1 else "turso"]
+                if is_d1:
+                    return d1_response([{"worker_id": key} for key in keys])
+                return turso_response([[key] for key in keys])
+            if "AS key" in sql:
+                table = next(table for table in tables if table in sql)
+                keys = (d1_keys if is_d1 else turso_keys)[table]
+                after = 0
+                marker = " > "
+                if marker in sql:
+                    after = int(sql.split(marker, 1)[1].split()[0])
+                page = [key for key in keys if key > after][:5000]
+                if is_d1:
+                    return d1_response([{"key": key} for key in page])
+                return turso_response([[key] for key in page])
+            if "AS task_id" in sql:
+                table_ids = d1_keys["tasks"] if is_d1 else turso_keys["tasks"]
+                requested = {
+                    int(value)
+                    for value in sql.split("IN (", 1)[1].split(")", 1)[0].split(",")
+                }
+                rows = [
+                    (task_id, "done" if task_id % 2 == 0 else "parked")
+                    for task_id in table_ids
+                    if task_id in requested
+                ]
+                if is_d1:
+                    if "queue, priority, created_at" in sql:
+                        return d1_response(
+                            [
+                                {
+                                    "task_id": task_id,
+                                    "status": status,
+                                    "queue": "repo-health-code-pilot",
+                                    "priority": 15,
+                                    "created_at": "2026-12-23T00:00:00Z",
+                                }
+                                for task_id, status in rows
+                            ]
+                        )
+                    return d1_response(
+                        [
+                            {"task_id": task_id, "status": status}
+                            for task_id, status in rows
+                        ]
+                    )
+                return turso_response([[task_id, status] for task_id, status in rows])
+            if is_d1:
+                return d1_response(
+                    [
+                        {"table_name": table, "row_count": counts[table]}
+                        for table in tables
+                    ]
+                )
+            return turso_response([[table, counts[table]] for table in tables])
+
+        report = parity.build_report(
+            secret_get=secret_get,
+            post=post,
+            checked_at="2026-12-14T05:00:00Z",
+        )
+        self.assertEqual(
+            report["lane_identity"],
+            {
+                "table": "lanes",
+                "key": "lane_id",
+                "d1_rows": 2,
+                "turso_rows": 1,
+                "shared_keys": 1,
+                "d1_only_keys": 1,
+                "turso_only_keys": 0,
+                "values_compared": False,
+            },
+        )
+        self.assertEqual(
+            report["worker_identity"],
+            {
+                "table": "workers",
+                "key": "worker_id",
+                "d1_rows": 2,
+                "turso_rows": 2,
+                "shared_keys": 1,
+                "d1_only_keys": 1,
+                "turso_only_keys": 1,
+                "values_compared": False,
+            },
+        )
+        self.assertEqual(
+            report["ledger_identity"],
+            {
+                "table": "repo_task_lane_ledger",
+                "key": "task_id",
+                "d1_rows": 4,
+                "turso_rows": 3,
+                "shared_keys": 2,
+                "d1_only_keys": 2,
+                "turso_only_keys": 1,
+                "d1_only_keys_on_d1_only_tasks": 2,
+                "d1_only_keys_on_tasks_present_in_turso": 0,
+                "turso_only_keys_on_turso_only_tasks": 1,
+                "values_compared": False,
+            },
+        )
+        self.assertEqual(
+            report["lease_identity"],
+            {
+                "table": "leases",
+                "key": "task_id",
+                "d1_rows": 2,
+                "turso_rows": 3,
+                "shared_keys": 1,
+                "d1_only_keys": 1,
+                "turso_only_keys": 2,
+                "d1_only_task_statuses": {"done": 1},
+                "turso_only_task_statuses": {"parked": 1, "missing": 1},
+                "turso_only_task_statuses_on_d1": {"missing": 2},
+                "values_compared": False,
+            },
+        )
+
     def test_unexpected_argument_is_rejected_before_secret_or_network(self):
         calls = []
 
@@ -235,6 +673,46 @@ class MainTests(unittest.TestCase):
                         }
                     ]
                 }
+            if " AS task_id, status, queue, priority, created_at FROM tasks" in sql:
+                return {
+                    "success": True,
+                    "result": [
+                        {
+                            "results": [
+                                {
+                                    "task_id": 2,
+                                    "status": "done",
+                                    "queue": "repo-health-code-pilot",
+                                    "priority": 15,
+                                    "created_at": "2026-12-23T00:00:00Z",
+                                }
+                            ]
+                        }
+                    ],
+                }
+            if " AS task_id, status FROM tasks WHERE id IN (" in sql:
+                if url == parity.D1_QUERY_URL:
+                    return {
+                        "success": True,
+                        "result": [{"results": [{"task_id": 2, "status": "done"}]}],
+                    }
+                return {
+                    "results": [
+                        {
+                            "type": "ok",
+                            "response": {
+                                "result": {
+                                    "rows": [
+                                        [
+                                            {"type": "integer", "value": "3"},
+                                            {"type": "text", "value": "queued"},
+                                        ]
+                                    ]
+                                }
+                            },
+                        }
+                    ]
+                }
             if url == parity.D1_QUERY_URL:
                 return {
                     "success": True,
@@ -292,15 +770,24 @@ class MainTests(unittest.TestCase):
                 "common_ids": 1,
                 "d1_only_ids": 1,
                 "turso_only_ids": 1,
+                "d1_only_task_statuses": {"done": 1},
+                "turso_only_task_statuses": {"queued": 1},
             },
         )
-        self.assertEqual(calls[-2][2]["sql"], "SELECT id FROM tasks ORDER BY id")
+        self.assertEqual(report["d1_only_nonterminal_task_buckets"], [])
         self.assertEqual(
-            calls[-1][2]["requests"][0]["stmt"]["sql"],
-            "SELECT id FROM tasks ORDER BY id",
+            [
+                call[2]["sql"]
+                for call in calls
+                if call[0] == parity.D1_QUERY_URL
+                and "AS task_id, status, queue" in call[2]["sql"]
+            ],
+            [
+                "SELECT id AS task_id, status, queue, priority, created_at FROM tasks WHERE id IN (2) ORDER BY id"
+            ],
         )
         self.assertTrue(all(c[1] in secrets.values() for c in calls))
-        self.assertEqual(len(calls), 6)
+        self.assertEqual(len(calls), 9)
 
 
 class ClassificationReceiptTests(unittest.TestCase):
@@ -340,8 +827,7 @@ class ClassificationReceiptTests(unittest.TestCase):
         root = SCRIPT.parents[2]
         snapshot = __import__("json").loads(
             (
-                root
-                / "doc/evidence/2026-12-13_fleet-queue-d1-turso-key-snapshot.json"
+                root / "doc/evidence/2026-12-13_fleet-queue-d1-turso-key-snapshot.json"
             ).read_text()
         )
         receipt = (

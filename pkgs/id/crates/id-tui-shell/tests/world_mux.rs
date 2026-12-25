@@ -720,9 +720,19 @@ fn app_catalog_discovers_repo_apps_and_rejects_symlink_escapes_and_oversized_was
     let pure_count = catalog.entries().iter().filter(|e| e.is_pure).count();
     let impure_count = catalog.entries().iter().filter(|e| !e.is_pure).count();
     assert_eq!(pure_count + impure_count, catalog.len());
-    assert!(catalog.len() >= 260, "expected at least 260 repo apps, found {}", catalog.len());
-    assert!(pure_count >= 197, "expected at least 197 pure apps, found {pure_count}");
-    assert!(impure_count >= 63, "expected at least 63 impure apps, found {impure_count}");
+    assert!(
+        catalog.len() >= 260,
+        "expected at least 260 repo apps, found {}",
+        catalog.len()
+    );
+    assert!(
+        pure_count >= 197,
+        "expected at least 197 pure apps, found {pure_count}"
+    );
+    assert!(
+        impure_count >= 63,
+        "expected at least 63 impure apps, found {impure_count}"
+    );
 
     let ttt = catalog.get("tic-tac-toe").unwrap();
     assert!(ttt.wasm_path.is_some());

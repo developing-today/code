@@ -2,20 +2,29 @@
 //! posture; #13706).
 //!
 //! The file is JSON lines: a header line, then one [`PositionBatch`] per
-//! line, positions 1, 2, 3 and so on with no gaps. An append writes the
-//! whole line, newline included, and syncs it to disk before it returns,
-//! so a position the store has reported is durable.
+//! line. New journals use contiguous positions from one. After compaction,
+//! format 2 keeps the original creation positions needed to replay current
+//! entity mappings, then a full-state checkpoint at the old head; positions
+//! in that prefix are strictly increasing but may have gaps. New appends
+//! always continue at head + 1. An append writes the whole line, newline
+//! included, and syncs it to disk before it returns, so a reported position
+//! is durable.
 //!
-//! Opening a store checks every line. A last line without its newline is
-//! an append that never finished: nobody was told about it, so it is
-//! dropped and the file cut back to the last whole position. Anything
-//! else that is wrong (a bad header, a line that does not parse, a gap, a
-//! position out of order, a delta stamped with another position) refuses
-//! the open. Positions are never skipped, renumbered or reordered.
+//! Opening a store checks every line. A last line without its newline is an
+//! append that never finished: nobody was told about it, so it is dropped
+//! and the file cut back to the last whole position. Anything else that is
+//! wrong (a bad header, a line that does not parse, a gap in an ordinary
+//! journal, a position out of order, or a delta stamped with another
+//! position) refuses the open. A compacted journal's snapshot preserves
+//! replay state, mapping positions, and stale-intent rejection while
+//! bounding event history by the current world state.
 
-use std::fs::{File, OpenOptions};
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use id_bevy_bridge::{JournalDelta, PositionBatch};
 use serde::{Deserialize, Serialize};
@@ -23,10 +32,18 @@ use thiserror::Error;
 
 /// The journal file format this store reads and writes.
 pub const JOURNAL_FORMAT: u32 = 1;
+const COMPACTED_JOURNAL_FORMAT: u32 = 2;
+/// Default number of appended positions before the on-disk journal is compacted.
+pub const DEFAULT_COMPACTION_THRESHOLD: usize = 1_024;
+
+static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Header {
     id_bevy_journal: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    checkpoint_position: Option<u64>,
 }
 
 /// Why a journal could not be created, opened or appended to.
@@ -71,9 +88,18 @@ pub struct JournalStore {
     synced_len: u64,
     /// Positions known to be on disk, counted from the first.
     synced_count: usize,
-    /// Bumped by every roll-back, so a writer can tell its position was
-    /// undone even if a later write took the same number.
+    /// Last snapshot position, if this journal has been compacted.
+    checkpoint_position: Option<u64>,
+    /// Zero disables automatic compaction.
+    compaction_threshold: usize,
+    /// A best-effort compaction error does not reject an already durable append.
+    compaction_error: Option<String>,
+    /// File-layout generation used to invalidate stale sync marks after a
+    /// roll-back or compaction.
     generation: u64,
+    /// Logical write generation: only a rollback invalidates an accepted
+    /// write ticket, even when a later write reuses its position.
+    intent_generation: u64,
 }
 
 /// What a [`JournalStore`] had written when a group sync started. Pass
@@ -86,6 +112,14 @@ pub struct WrittenMark {
     generation: u64,
 }
 
+#[derive(Debug)]
+struct JournalEntitySnapshot {
+    mapped_at: u64,
+    last_mutated_at: u64,
+    prior_retract_at: Option<u64>,
+    values: BTreeMap<String, serde_json::Value>,
+}
+
 impl JournalStore {
     /// Create a new, empty journal at `path`. Fails if the file exists.
     ///
@@ -93,6 +127,19 @@ impl JournalStore {
     ///
     /// The file exists or could not be written.
     pub fn create(path: &Path) -> Result<Self, StoreError> {
+        Self::create_with_threshold(path, DEFAULT_COMPACTION_THRESHOLD)
+    }
+
+    /// Create a new journal that compacts after `compaction_threshold`
+    /// appended positions. Zero disables automatic compaction.
+    ///
+    /// # Errors
+    ///
+    /// The file exists or could not be written.
+    pub fn create_with_threshold(
+        path: &Path,
+        compaction_threshold: usize,
+    ) -> Result<Self, StoreError> {
         let io_error = |source| StoreError::Io {
             path: path.to_owned(),
             source,
@@ -105,22 +152,28 @@ impl JournalStore {
             .map_err(io_error)?;
         let mut line = serde_json::to_string(&Header {
             id_bevy_journal: JOURNAL_FORMAT,
+            checkpoint_position: None,
         })
         .map_err(|error| io_error(io::Error::other(error)))?;
         line.push('\n');
         file.write_all(line.as_bytes()).map_err(io_error)?;
         file.sync_all().map_err(io_error)?;
         sync_parent(path).map_err(io_error)?;
+        let len = u64::try_from(line.len()).unwrap_or(u64::MAX);
         Ok(Self {
             path: path.to_owned(),
             file,
-            len: u64::try_from(line.len()).unwrap_or(u64::MAX),
+            len,
             batches: Vec::new(),
             broken: false,
             recovered: 0,
-            synced_len: u64::try_from(line.len()).unwrap_or(u64::MAX),
+            synced_len: len,
             synced_count: 0,
+            checkpoint_position: None,
+            compaction_threshold,
+            compaction_error: None,
             generation: 0,
+            intent_generation: 0,
         })
     }
 
@@ -131,6 +184,19 @@ impl JournalStore {
     ///
     /// The file could not be read, or it is not a whole, ordered journal.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
+        Self::open_with_threshold(path, DEFAULT_COMPACTION_THRESHOLD)
+    }
+
+    /// Open a journal with an automatic compaction threshold. A threshold
+    /// of zero disables automatic compaction.
+    ///
+    /// # Errors
+    ///
+    /// The file could not be read, or it is not a whole, ordered journal.
+    pub fn open_with_threshold(
+        path: &Path,
+        compaction_threshold: usize,
+    ) -> Result<Self, StoreError> {
         let io_error = |source| StoreError::Io {
             path: path.to_owned(),
             source,
@@ -150,6 +216,8 @@ impl JournalStore {
         let mut batches: Vec<PositionBatch> = Vec::new();
         let mut len: u64 = 0;
         let mut number = 0;
+        let mut format = JOURNAL_FORMAT;
+        let mut checkpoint_position = None;
         let mut text = String::new();
         loop {
             text.clear();
@@ -165,17 +233,24 @@ impl JournalStore {
             if number == 1 {
                 let header: Header = serde_json::from_str(&text)
                     .map_err(|error| corrupt(1, format!("not a journal header: {error}")))?;
-                if header.id_bevy_journal != JOURNAL_FORMAT {
-                    return Err(corrupt(
-                        1,
-                        format!("journal format {} is not supported", header.id_bevy_journal),
-                    ));
+                format = header.id_bevy_journal;
+                checkpoint_position = header.checkpoint_position;
+                match format {
+                    JOURNAL_FORMAT if checkpoint_position.is_none() => {}
+                    COMPACTED_JOURNAL_FORMAT if checkpoint_position.is_some() => {}
+                    _ => {
+                        return Err(corrupt(
+                            1,
+                            format!("journal format {format} has an invalid checkpoint marker"),
+                        ));
+                    }
                 }
             } else {
                 let batch: PositionBatch = serde_json::from_str(&text)
                     .map_err(|error| corrupt(number, format!("not a position: {error}")))?;
-                let expected = batches.last().map_or(1, |last| last.position + 1);
-                check_batch(&batch, expected).map_err(|reason| corrupt(number, reason))?;
+                let previous = batches.last().map(|last| last.position);
+                check_batch(&batch, previous, format, checkpoint_position)
+                    .map_err(|reason| corrupt(number, reason))?;
                 batches.push(batch);
             }
             len += u64::try_from(read).unwrap_or(u64::MAX);
@@ -186,6 +261,29 @@ impl JournalStore {
         }
         if len == 0 {
             return Err(corrupt(1, "the header was never finished".to_owned()));
+        }
+        if let Some(checkpoint) = checkpoint_position {
+            if !batches.iter().any(|batch| batch.position == checkpoint) {
+                return Err(corrupt(
+                    1,
+                    format!("compaction checkpoint position {checkpoint} is missing"),
+                ));
+            }
+            if batches
+                .last()
+                .is_none_or(|batch| batch.position < checkpoint)
+            {
+                return Err(corrupt(
+                    1,
+                    format!("compaction checkpoint position {checkpoint} is past the journal head"),
+                ));
+            }
+        }
+        if len > total {
+            return Err(corrupt(
+                number.max(1),
+                format!("parsed byte length {len} exceeds file length {total}"),
+            ));
         }
         let recovered = total - len;
         if recovered > 0 {
@@ -202,7 +300,11 @@ impl JournalStore {
             recovered,
             synced_len: len,
             synced_count,
+            checkpoint_position,
+            compaction_threshold,
+            compaction_error: None,
             generation: 0,
+            intent_generation: 0,
         })
     }
 
@@ -212,10 +314,23 @@ impl JournalStore {
     ///
     /// As [`Self::open`] and [`Self::create`].
     pub fn open_or_create(path: &Path) -> Result<Self, StoreError> {
+        Self::open_or_create_with_threshold(path, DEFAULT_COMPACTION_THRESHOLD)
+    }
+
+    /// Open or create a journal with a configurable compaction threshold.
+    /// Zero disables automatic compaction.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open`] and [`Self::create`].
+    pub fn open_or_create_with_threshold(
+        path: &Path,
+        compaction_threshold: usize,
+    ) -> Result<Self, StoreError> {
         if path.exists() {
-            Self::open(path)
+            Self::open_with_threshold(path, compaction_threshold)
         } else {
-            Self::create(path)
+            Self::create_with_threshold(path, compaction_threshold)
         }
     }
 
@@ -235,6 +350,47 @@ impl JournalStore {
     #[must_use]
     pub fn head(&self) -> Option<u64> {
         self.batches.last().map(|batch| batch.position)
+    }
+
+    /// Compact a durable journal once its uncheckpointed tail reaches the
+    /// configured entry threshold. Returns `true` when a checkpoint was
+    /// written. Unsynced entries are left untouched; a later successful
+    /// sync will retry.
+    ///
+    /// # Errors
+    ///
+    /// The replacement could not be written, synced, or installed.
+    pub fn compact_if_needed(&mut self) -> Result<bool, StoreError> {
+        if self.broken {
+            return Err(StoreError::Broken(self.path.clone()));
+        }
+        if self.compaction_threshold == 0
+            || self.batches.is_empty()
+            || self.synced_count != self.batches.len()
+            || self.synced_len != self.len
+        {
+            return Ok(false);
+        }
+        let pending = self
+            .batches
+            .iter()
+            .filter(|batch| {
+                self.checkpoint_position
+                    .is_none_or(|checkpoint| batch.position > checkpoint)
+            })
+            .count();
+        if pending < self.compaction_threshold {
+            return Ok(false);
+        }
+        self.compact()?;
+        self.compaction_error = None;
+        Ok(true)
+    }
+
+    /// Take the most recent automatic compaction failure, if any.
+    #[must_use]
+    pub fn take_compaction_error(&mut self) -> Option<String> {
+        self.compaction_error.take()
     }
 
     /// Bytes of a torn last line that [`Self::open`] cut off; zero if
@@ -258,6 +414,9 @@ impl JournalStore {
         match self.file.sync_data() {
             Ok(()) => {
                 self.mark_synced(mark);
+                if let Err(error) = self.compact_if_needed() {
+                    self.compaction_error = Some(error.to_string());
+                }
                 Ok(position)
             }
             Err(source) => {
@@ -323,10 +482,11 @@ impl JournalStore {
         }
     }
 
-    /// Bumped by every roll-back of unsynced positions.
+    /// Logical generation captured by an append ticket. A rollback bumps it;
+    /// compaction does not invalidate a write that is already durable.
     #[must_use]
     pub const fn generation(&self) -> u64 {
-        self.generation
+        self.intent_generation
     }
 
     /// The last position known to be on disk.
@@ -357,9 +517,14 @@ impl JournalStore {
     }
 
     /// Record that a sync started at `mark` succeeded. A mark from before
-    /// a roll-back changes nothing.
+    /// a roll-back, from a broken store, or outside the current store bounds
+    /// changes nothing.
     pub fn mark_synced(&mut self, mark: WrittenMark) {
-        if mark.generation == self.generation {
+        if !self.broken
+            && mark.generation == self.generation
+            && mark.len <= self.len
+            && mark.count <= self.batches.len()
+        {
             self.synced_len = self.synced_len.max(mark.len);
             self.synced_count = self.synced_count.max(mark.count);
         }
@@ -374,6 +539,7 @@ impl JournalStore {
             return;
         }
         self.generation = self.generation.wrapping_add(1);
+        self.intent_generation = self.intent_generation.wrapping_add(1);
         let undone = self
             .file
             .set_len(self.synced_len)
@@ -384,6 +550,164 @@ impl JournalStore {
         }
         self.len = self.synced_len;
         self.batches.truncate(self.synced_count);
+    }
+
+    fn compact(&mut self) -> Result<(), StoreError> {
+        let Some(head) = self.head() else {
+            return Ok(());
+        };
+        let compacted = self.compacted_batches(head);
+        let header = Header {
+            id_bevy_journal: COMPACTED_JOURNAL_FORMAT,
+            checkpoint_position: Some(head),
+        };
+        let temp_path = self.compaction_temp_path();
+        let path = self.path.clone();
+        let io_error = |source| StoreError::Io {
+            path: path.clone(),
+            source,
+        };
+        let permissions = self.file.metadata().map_err(io_error)?.permissions();
+        let mut temp_created = false;
+        let replacement = (|| {
+            let mut file = OpenOptions::new()
+                .read(true)
+                .append(true)
+                .create_new(true)
+                .open(&temp_path)
+                .map_err(io_error)?;
+            temp_created = true;
+            file.set_permissions(permissions).map_err(io_error)?;
+            let mut len = 0;
+            write_json_line(&mut file, &header, &path, &mut len)?;
+            for batch in &compacted {
+                write_json_line(&mut file, batch, &path, &mut len)?;
+            }
+            file.sync_all().map_err(io_error)?;
+            Ok::<_, StoreError>((file, len))
+        })();
+        let (file, len) = match replacement {
+            Ok(replacement) => replacement,
+            Err(error) => {
+                if temp_created {
+                    let _ = fs::remove_file(&temp_path);
+                }
+                return Err(error);
+            }
+        };
+        if let Err(source) = fs::rename(&temp_path, &path) {
+            let _ = fs::remove_file(&temp_path);
+            return Err(io_error(source));
+        }
+
+        self.file = file;
+        self.len = len;
+        self.batches = compacted;
+        self.checkpoint_position = Some(head);
+        self.synced_len = len;
+        self.synced_count = self.batches.len();
+        self.recovered = 0;
+        self.generation = self.generation.wrapping_add(1);
+        if let Err(source) = sync_parent(&path) {
+            // The replacement file is synced but its directory entry is not
+            // known durable; do not append again until the journal is reopened.
+            self.broken = true;
+            return Err(io_error(source));
+        }
+        Ok(())
+    }
+
+    fn compacted_batches(&self, head: u64) -> Vec<PositionBatch> {
+        let mut live = BTreeMap::<String, JournalEntitySnapshot>::new();
+        let mut retired = BTreeMap::<String, u64>::new();
+        for batch in &self.batches {
+            for delta in &batch.deltas {
+                match delta {
+                    JournalDelta::Upsert { id, values, .. } => {
+                        let prior_retract_at = retired.remove(id);
+                        let entity =
+                            live.entry(id.clone())
+                                .or_insert_with(|| JournalEntitySnapshot {
+                                    mapped_at: batch.position,
+                                    last_mutated_at: batch.position,
+                                    prior_retract_at,
+                                    values: BTreeMap::new(),
+                                });
+                        entity.last_mutated_at = batch.position;
+                        for (predicate, value) in values {
+                            entity.values.insert(predicate.clone(), value.clone());
+                        }
+                    }
+                    JournalDelta::Retract { id, .. } => {
+                        live.remove(id);
+                        retired.insert(id.clone(), batch.position);
+                    }
+                }
+            }
+        }
+
+        // Keep actual mutation positions. Re-emitting unchanged entities at
+        // the checkpoint would make judge_intent treat them as newly touched
+        // and reject otherwise-fresh intents. A seed preserves map creation
+        // metadata; the latest upsert/tombstone remains at its real position.
+        let mut positions = BTreeMap::<u64, Vec<JournalDelta>>::new();
+        for (id, entity) in &live {
+            if let Some(retracted_at) = entity.prior_retract_at {
+                positions
+                    .entry(retracted_at)
+                    .or_default()
+                    .push(JournalDelta::Retract {
+                        position: retracted_at,
+                        id: id.clone(),
+                    });
+            }
+            if entity.mapped_at < entity.last_mutated_at {
+                positions
+                    .entry(entity.mapped_at)
+                    .or_default()
+                    .push(JournalDelta::Upsert {
+                        position: entity.mapped_at,
+                        id: id.clone(),
+                        values: Vec::new(),
+                    });
+            }
+            positions
+                .entry(entity.last_mutated_at)
+                .or_default()
+                .push(JournalDelta::Upsert {
+                    position: entity.last_mutated_at,
+                    id: id.clone(),
+                    values: entity
+                        .values
+                        .iter()
+                        .map(|(predicate, value)| (predicate.clone(), value.clone()))
+                        .collect(),
+                });
+        }
+        for (id, position) in retired {
+            positions
+                .entry(position)
+                .or_default()
+                .push(JournalDelta::Retract { position, id });
+        }
+        // Preserve the global head even when the last journal position did
+        // not change any entity. It is a no-op for state and conflict checks.
+        positions.entry(head).or_default();
+        positions
+            .into_iter()
+            .map(|(position, deltas)| PositionBatch { position, deltas })
+            .collect()
+    }
+
+    fn compaction_temp_path(&self) -> PathBuf {
+        let file_name = self
+            .path
+            .file_name()
+            .unwrap_or_else(|| OsStr::new("journal"));
+        let mut temp_name = file_name.to_os_string();
+        let sequence = NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed);
+        temp_name.push(format!(".compact-{}-{sequence}.tmp", std::process::id()));
+        self.path.with_file_name(temp_name)
     }
 
     /// Sync and close the journal.
@@ -410,12 +734,44 @@ const fn restamp(mut delta: JournalDelta, position: u64) -> JournalDelta {
     delta
 }
 
-fn check_batch(batch: &PositionBatch, expected: u64) -> Result<(), String> {
-    if batch.position != expected {
-        return Err(format!(
-            "position {} where {expected} should be",
-            batch.position
-        ));
+fn check_batch(
+    batch: &PositionBatch,
+    previous: Option<u64>,
+    format: u32,
+    checkpoint_position: Option<u64>,
+) -> Result<(), String> {
+    if batch.position == 0 {
+        return Err("journal positions start at one".to_owned());
+    }
+    if let Some(previous) = previous {
+        if batch.position <= previous {
+            return Err(format!(
+                "position {} is not above the previous position {previous}",
+                batch.position
+            ));
+        }
+        let checkpoint_prefix = format == COMPACTED_JOURNAL_FORMAT
+            && checkpoint_position.is_some_and(|checkpoint| batch.position <= checkpoint);
+        if !checkpoint_prefix {
+            let Some(expected) = previous.checked_add(1) else {
+                return Err(format!(
+                    "position {} cannot follow maximum position {previous}",
+                    batch.position
+                ));
+            };
+            if batch.position != expected {
+                return Err(format!(
+                    "position {} where {expected} should be",
+                    batch.position
+                ));
+            }
+        }
+    } else if format == JOURNAL_FORMAT && batch.position != 1 {
+        return Err(format!("position {} where 1 should be", batch.position));
+    } else if format == COMPACTED_JOURNAL_FORMAT
+        && checkpoint_position.is_none_or(|checkpoint| batch.position > checkpoint)
+    {
+        return Err("compacted journal starts after its checkpoint".to_owned());
     }
     if let Some(stray) = batch
         .deltas
@@ -428,6 +784,23 @@ fn check_batch(batch: &PositionBatch, expected: u64) -> Result<(), String> {
             batch.position
         ));
     }
+    Ok(())
+}
+
+fn write_json_line<T: Serialize>(
+    file: &mut File,
+    value: &T,
+    path: &Path,
+    length: &mut u64,
+) -> Result<(), StoreError> {
+    let io_error = |source| StoreError::Io {
+        path: path.to_owned(),
+        source,
+    };
+    let mut line = serde_json::to_vec(value).map_err(|error| io_error(io::Error::other(error)))?;
+    line.push(b'\n');
+    file.write_all(&line).map_err(io_error)?;
+    *length = length.saturating_add(u64::try_from(line.len()).unwrap_or(u64::MAX));
     Ok(())
 }
 
@@ -543,6 +916,64 @@ mod tests {
     }
 
     #[test]
+    fn compaction_bounds_the_journal_and_preserves_replay() {
+        const ENTRY_COUNT: usize = 1_100;
+        let path = temp_path("compaction");
+        let mut store = JournalStore::create(&path).unwrap();
+        let mut uncompacted = Vec::with_capacity(ENTRY_COUNT);
+        let mut full_bytes = serde_json::to_vec(&Header {
+            id_bevy_journal: JOURNAL_FORMAT,
+            checkpoint_position: None,
+        })
+        .unwrap()
+        .len()
+            + 1;
+
+        for index in 0..ENTRY_COUNT {
+            let position = u64::try_from(index + 1).unwrap();
+            let delta = match index {
+                0 => upsert("avatar", 0.0),
+                1 => upsert("retired", 1.0),
+                2 => JournalDelta::Retract {
+                    position: 0,
+                    id: "retired".to_owned(),
+                },
+                _ => upsert("avatar", index as f64),
+            };
+            let batch = PositionBatch {
+                position,
+                deltas: vec![restamp(delta.clone(), position)],
+            };
+            full_bytes += serde_json::to_vec(&batch).unwrap().len() + 1;
+            store.append(vec![delta]).unwrap();
+            uncompacted.push(batch);
+        }
+
+        let compacted = store.batches().to_vec();
+        assert!(
+            compacted.len() < ENTRY_COUNT / 4,
+            "journal still has {} batches after {ENTRY_COUNT} appends",
+            compacted.len()
+        );
+        let schema = crate::presenter_schema();
+        let head = uncompacted.last().map(|batch| batch.position).unwrap();
+        let expected = id_bevy_bridge::replay(&schema, &uncompacted, Some(head)).unwrap();
+        let actual = id_bevy_bridge::replay(&schema, &compacted, Some(head)).unwrap();
+        assert_eq!(actual, expected);
+        let compacted_bytes = std::fs::metadata(&path).unwrap().len();
+        assert!(
+            compacted_bytes < u64::try_from(full_bytes / 4).unwrap(),
+            "compacted file retained {compacted_bytes} bytes from {full_bytes}"
+        );
+
+        store.close().unwrap();
+        let reopened = JournalStore::open(&path).unwrap();
+        let after_restart =
+            id_bevy_bridge::replay(&schema, reopened.batches(), Some(head)).unwrap();
+        assert_eq!(after_restart, expected);
+    }
+
+    #[test]
     fn a_torn_last_line_is_cut_off_and_the_next_append_takes_its_place() {
         let path = temp_path("torn");
         let mut store = JournalStore::create(&path).unwrap();
@@ -637,5 +1068,63 @@ mod tests {
             JournalStore::open(&path),
             Err(StoreError::Corrupt { line: 1, .. })
         ));
+    }
+
+    #[test]
+    fn open_rejects_unknown_header_fields_and_max_position_overflow() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "id-bevy-journal-hardening-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("journal.jsonl");
+
+        write_lines(&path, &[r#"{"id_bevy_journal":1,"unexpected_field":true}"#]);
+        assert!(matches!(
+            JournalStore::open(&path),
+            Err(StoreError::Corrupt { line: 1, .. })
+        ));
+
+        let max_pos = u64::MAX;
+        let header = format!(r#"{{"id_bevy_journal":2,"checkpoint_position":{max_pos}}}"#);
+        let at_max = format!(r#"{{"position":{max_pos},"deltas":[]}}"#);
+        let after_max = r#"{"position":1,"deltas":[]}"#;
+        write_lines(&path, &[&header, &at_max, after_max]);
+        assert!(matches!(
+            JournalStore::open(&path),
+            Err(StoreError::Corrupt { line: 3, .. })
+        ));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mark_synced_ignores_out_of_bounds_foreign_mark() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "id-bevy-journal-mark-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a_path = dir.join("a.jsonl");
+        let b_path = dir.join("b.jsonl");
+
+        let mut store_a = JournalStore::create(&a_path).unwrap();
+        let mut store_b = JournalStore::create(&b_path).unwrap();
+        store_b.append(vec![]).unwrap();
+        let foreign_mark = store_b.written_mark();
+
+        store_a.mark_synced(foreign_mark);
+        assert_eq!(store_a.durable_head(), None);
+        assert_eq!(store_a.durable_batches().len(), 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

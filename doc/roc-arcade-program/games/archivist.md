@@ -4,18 +4,18 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `archivist` |
-| **Title** | Archivist's Conspiracy |
-| **Status** | `implemented-on-main` |
-| **Type** | `game` |
-| **Genre / Tags / Era** | Forensic deduction / investigation puzzle; narrative, graph-evidence, pure; indie-deduction |
-| **Catalog Issue(s)** | #28437, #28453 (Set 8), #28454 (Set 9) |
-| **Program Issue(s)** | #28319 (Modern Indie Strategy, Rule-Mutation & Forensic Deduction) |
-| **Code Location** | `pkgs/id/packages/id-archivists-conspiracy/ and pkgs/id/examples/archivists-conspiracy-stdio/` |
-| **Drive Provenance** | ROC Arcade Program dossier `02-steam-itch-aptoide-genre-taxonomy.md` & `#28319`. |
-| **Last Verified** | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`) |
+| Field                  | Value                                                                                          |
+| ---------------------- | ---------------------------------------------------------------------------------------------- |
+| **Slug**               | `archivist`                                                                                    |
+| **Title**              | Archivist's Conspiracy                                                                         |
+| **Status**             | `implemented-on-main`                                                                          |
+| **Type**               | `game`                                                                                         |
+| **Genre / Tags / Era** | Forensic deduction / investigation puzzle; narrative, graph-evidence, pure; indie-deduction    |
+| **Catalog Issue(s)**   | #28437, #28453 (Set 8), #28454 (Set 9)                                                         |
+| **Program Issue(s)**   | #28319 (Modern Indie Strategy, Rule-Mutation & Forensic Deduction)                             |
+| **Code Location**      | `pkgs/id/packages/id-archivists-conspiracy/ and pkgs/id/examples/archivists-conspiracy-stdio/` |
+| **Drive Provenance**   | ROC Arcade Program dossier `02-steam-itch-aptoide-genre-taxonomy.md` & `#28319`.               |
+| **Last Verified**      | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`)                   |
 
 ## Core Concept
 
@@ -44,10 +44,10 @@ Forensic archival deduction game built on a pure Roc package (`id-archivists-con
 
 ## Numeric Values & Tuning Targets
 
-| Field | Value / Target |
-| --- | --- |
-| Package location | `pkgs/id/packages/id-archivists-conspiracy/` |
-| Current runner | `pkgs/id/examples/archivists-conspiracy-stdio/` |
+| Field                  | Value / Target                                   |
+| ---------------------- | ------------------------------------------------ |
+| Package location       | `pkgs/id/packages/id-archivists-conspiracy/`     |
+| Current runner         | `pkgs/id/examples/archivists-conspiracy-stdio/`  |
 | Protocol parity target | telnet / SSH / Gopher / Gemini / HTML (`#28318`) |
 
 ## UX & Accessibility Rules

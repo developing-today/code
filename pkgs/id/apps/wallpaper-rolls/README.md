@@ -13,3 +13,17 @@ The strip reading counts ceil(wall length / roll width) drops, each as tall as t
 ## Oracle
 
 `apps/wallpaper-rolls/core/App.roc` carries the hand-computed expectations, and `test-web.mjs` recomputes rolls, covered area and leftover with its own reference implementation over the built WASM.
+
+## Platforms and build
+
+`app.toml` (`id = "wallpaper-rolls"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/wallpaper-rolls`) declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/wallpaper-rolls-web.wasm"` (`core/App.roc` implements `wants = |_model| "{}"` and defines 22 inline `expect` checks).
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test core/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+node test-web.mjs
+```

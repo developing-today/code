@@ -42,6 +42,32 @@ pub struct ExplainEntry {
     pub source: String,
 }
 
+impl ExplainEntry {
+    /// Returns `true` when this value came from the built-in default layer.
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        self.source == SOURCE_DEFAULT
+    }
+
+    /// Returns `true` when this value is a compiled-in fixed gate.
+    #[must_use]
+    pub fn is_fixed(&self) -> bool {
+        self.source == SOURCE_FIXED
+    }
+
+    /// Returns `true` when this value was narrowed by a scoped override layer.
+    #[must_use]
+    pub fn is_overridden(&self) -> bool {
+        self.source.starts_with("override:")
+    }
+
+    /// Returns `true` when this value was clamped by another effective ceiling or deadline.
+    #[must_use]
+    pub fn is_clamped(&self) -> bool {
+        self.source.starts_with("clamped:")
+    }
+}
+
 /// The explain output for one document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Explanation {
@@ -56,6 +82,45 @@ impl Explanation {
     #[must_use]
     pub fn entry(&self, path: &str) -> Option<&ExplainEntry> {
         self.entries.iter().find(|entry| entry.path == path)
+    }
+
+    /// Total number of explained configuration entries.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Returns `true` when there are no explained entries.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Returns all entries whose `source` matches `source` exactly.
+    #[must_use]
+    pub fn entries_by_source(&self, source: &str) -> Vec<&ExplainEntry> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.source == source)
+            .collect()
+    }
+
+    /// Returns all entries narrowed by a scoped `override:*` layer.
+    #[must_use]
+    pub fn overridden_entries(&self) -> Vec<&ExplainEntry> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.is_overridden())
+            .collect()
+    }
+
+    /// Returns all entries clamped by a `clamped:*` ceiling or deadline.
+    #[must_use]
+    pub fn clamped_entries(&self) -> Vec<&ExplainEntry> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.is_clamped())
+            .collect()
     }
 }
 
@@ -616,4 +681,63 @@ fn extensions(
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod helper_tests {
+    use super::{ExplainEntry, Explanation, SOURCE_DEFAULT, SOURCE_DOCUMENT, SOURCE_FIXED};
+
+    #[test]
+    fn explain_entry_and_explanation_filtering_helpers() {
+        let explanation = Explanation {
+            entries: vec![
+                ExplainEntry {
+                    path: "schema_version".to_owned(),
+                    value: "1".to_owned(),
+                    source: SOURCE_DOCUMENT.to_owned(),
+                },
+                ExplainEntry {
+                    path: "gates.validation".to_owned(),
+                    value: "true".to_owned(),
+                    source: SOURCE_FIXED.to_owned(),
+                },
+                ExplainEntry {
+                    path: "ceilings.max_hops".to_owned(),
+                    value: "3".to_owned(),
+                    source: "override:edge".to_owned(),
+                },
+                ExplainEntry {
+                    path: "fanout.per_peer_timeout_ms".to_owned(),
+                    value: "2500".to_owned(),
+                    source: "clamped:fanout.deadline_ms".to_owned(),
+                },
+                ExplainEntry {
+                    path: "fanout.deadline_ms".to_owned(),
+                    value: "2500".to_owned(),
+                    source: SOURCE_DEFAULT.to_owned(),
+                },
+            ],
+            digest: "00".to_owned(),
+        };
+
+        assert_eq!(explanation.len(), 5);
+        assert!(!explanation.is_empty());
+        assert_eq!(explanation.entries_by_source(SOURCE_FIXED).len(), 1);
+        assert_eq!(explanation.entries_by_source(SOURCE_DEFAULT).len(), 1);
+        assert_eq!(explanation.overridden_entries().len(), 1);
+        assert_eq!(explanation.clamped_entries().len(), 1);
+
+        if let Some(fixed) = explanation.entry("gates.validation") {
+            assert!(fixed.is_fixed());
+            assert!(!fixed.is_default());
+            assert!(!fixed.is_overridden());
+            assert!(!fixed.is_clamped());
+        }
+        if let Some(over) = explanation.entry("ceilings.max_hops") {
+            assert!(over.is_overridden());
+        }
+        if let Some(clamped) = explanation.entry("fanout.per_peer_timeout_ms") {
+            assert!(clamped.is_clamped());
+        }
+    }
 }

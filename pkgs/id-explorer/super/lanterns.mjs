@@ -309,24 +309,7 @@ export function lanterns(api,mirror=false) {
   const root=document.createElement('div')
   root.className='lantern-game'
   api.panel(mirror?'Lanterns · Mirror':'Lanterns').append(root)
-  root.innerHTML=`<style>
-  .lantern-game{max-width:580px;margin:auto;text-align:center;color:#fff0c9;--jade:#63f5d3;--amber:#ffae5b}
-  .lantern-game canvas{display:block;width:min(100%,60dvh);height:auto;aspect-ratio:1;margin:auto;border-radius:16px;touch-action:none;user-select:none;-webkit-touch-callout:none}
-  .lantern-game button{margin:0;min-height:44px;padding:8px 13px;font-size:15px;touch-action:manipulation;user-select:none;-webkit-touch-callout:none}
-  .lantern-game .pair,.lantern-game .bar{display:flex;justify-content:center;gap:9px;margin:10px auto;flex-wrap:wrap}
-  .lantern-game .pair{width:min(100%,60dvh)}
-  .lantern-game .pair button{flex:1;color:#16132c;background:var(--jade);min-height:56px;font-size:18px;touch-action:none}
-  .lantern-game .pair button:last-child{background:var(--amber)}
-  .lantern-game [data-start]{background:var(--jade);color:#16132c}
-  .lantern-game [data-start="rush"]{background:var(--amber)}
-  .lantern-game output{font-size:14px;display:block;padding:4px 0;color:#fff0c9}
-  .lantern-game input{width:100%;accent-color:var(--jade)}
-  @media(orientation:landscape) and (max-height:550px){
-    .lantern-game{max-width:none;display:grid;grid-template-columns:min(56vw,66dvh) auto;gap:12px;align-items:center}
-    .lantern-game canvas,.lantern-game .pair{width:100%}
-    .lantern-game button{font-size:14px;padding:6px 9px}
-  }
-  </style>
+  root.innerHTML=`
   <canvas width="960" height="960" tabindex="0" aria-label="Lanterns rise to the rings. Press F for the left moon, J for the right star."></canvas>
   <div>
   <output role="status"></output>
@@ -394,16 +377,34 @@ export function lanterns(api,mirror=false) {
     state=run?.state??initial(0,{mode:'drift'})
     ui()
   }
+  let completed
+  function refreshReceipt(){
+    if(!completed||closed)return
+    const {label,id,result,replay}=completed
+    const receipt=api.results?.receipt?.('lanterns',id)
+    const status=!result.ok?result.reason:receipt==='private'?'Synced to Cloudflare':
+      receipt==='pending'?'Queued offline · syncing to Cloudflare':'Cached locally'
+    noteText=label+' · '+status+(replay?'':' · Replay in memory only')
+    ui()
+  }
+  function refreshScores(){
+    const plays=api.results?.rows?.().filter(row=>row.game==='lanterns')??[]
+    const best=plays.reduce((score,row)=>Math.max(score,row.score),0)
+    list.textContent=plays.length?'Records · '+plays.length+(plays.length===1?' play':' plays')+' · Best '+best:'Records'
+    refreshReceipt()
+  }
+  refreshScores()
+  if(api.results?.watch)api.onClose(api.results.watch(refreshScores))
   function finish(){
     run.end()
     saved=run.export()
     const result=record(api,lanternGame,saved)
-    noteText='Best streak '+state.best+(off?' · Offline *':'')+(result.ok&&result.retained?' · Personal record saved':'')
+    completed={label:state.score+' pts · Best streak '+state.best,id:run.id,result,replay:false}
     try {
       api.save(slot,saved)
-      if(api.local(slot,null)?.head?.id!==run.id)throw Error('No space')
-    } catch {noteText+=' · Replay in memory only'}
-    ui()
+      completed.replay=api.local(slot,null)?.head?.id===run.id
+    } catch { /* The transcript remains in memory until the cabinet closes. */ }
+    refreshReceipt()
   }
   function start(mode,restart=false){
     audio.unlock()
@@ -420,6 +421,7 @@ export function lanterns(api,mirror=false) {
     state=run.state
     last=performance.now()
     accumulator=pending=0
+    completed=null
     noteText=''
     canvas.focus({preventScroll:true})
     ui()
@@ -524,6 +526,7 @@ export function lanterns(api,mirror=false) {
     if(clear.textContent==='Clear replay'){clear.textContent='Confirm clear';return}
     api.save(slot,null)
     saved=api.local(slot,null)
+    completed=null
     noteText=saved?'Could not clear replay':'Replay cleared · Personal scores unchanged'
     clear.textContent='Clear replay'
     ui()

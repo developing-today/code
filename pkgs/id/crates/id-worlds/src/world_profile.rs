@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 use id_sync::profile_negotiation::{SyncState, validate_room_id};
 use id_sync::rich_profile::{
-    AssetDescriptor, InterpolationCadence, MAX_PREFETCH_CABINETS, MAX_PREFETCH_ROOMS,
-    PrefetchHint, RichProfileError, RichReplicaEnvelope,
+    AssetDescriptor, InterpolationCadence, MAX_PREFETCH_CABINETS, MAX_PREFETCH_ROOMS, PrefetchHint,
+    RichProfileError, RichReplicaEnvelope,
 };
 use thiserror::Error;
 
@@ -135,6 +135,11 @@ pub struct RichReplicaTracker {
 
 impl RichReplicaTracker {
     /// Create a fresh tracker for `room_id` awaiting its first snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldProfileError::InvalidRoomId`] if `room_id` is invalid, or
+    /// [`WorldProfileError::Rich`] if `interpolation` fails cadence validation.
     pub fn new(
         room_id: String,
         interpolation: InterpolationCadence,
@@ -286,6 +291,12 @@ impl RichReplicaTracker {
     }
 
     /// Apply a validated [`RichReplicaEnvelope`] (snapshot or monotonic delta).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldProfileError`] if the envelope fails validation, targets a
+    /// different room, regresses or jumps epochs without a snapshot, or breaks
+    /// delta sequence contiguity.
     pub fn apply_replica(&mut self, env: RichReplicaEnvelope) -> Result<(), WorldProfileError> {
         env.validate()?;
         if env.room_id != self.room_id {
@@ -294,11 +305,11 @@ impl RichReplicaTracker {
                 got: env.room_id,
             });
         }
-        let sync_state = env
-            .sync_state_enum()
-            .ok_or_else(|| WorldProfileError::Rich(RichProfileError::InvalidReplica(
+        let sync_state = env.sync_state_enum().ok_or_else(|| {
+            WorldProfileError::Rich(RichProfileError::InvalidReplica(
                 "invalid sync_state".to_owned(),
-            )))?;
+            ))
+        })?;
         if self.has_snapshot && env.epoch < self.epoch {
             return Err(WorldProfileError::EpochRegression {
                 current: self.epoch,
@@ -343,7 +354,9 @@ impl RichReplicaTracker {
             ));
         }
         if env.base_seq != self.head_seq {
-            return Err(WorldProfileError::Sequence("delta base_seq is non-contiguous"));
+            return Err(WorldProfileError::Sequence(
+                "delta base_seq is non-contiguous",
+            ));
         }
         let mut hasher = blake3::Hasher::new();
         hasher.update(&self.state_blake3);
@@ -356,12 +369,17 @@ impl RichReplicaTracker {
         if self.applied_deltas.len() == MAX_RETAINED_DELTAS {
             self.applied_deltas.pop_front();
         }
-        self.applied_deltas.push_back((env.head_seq, env.payload_blake3));
+        self.applied_deltas
+            .push_back((env.head_seq, env.payload_blake3));
         Ok(())
     }
 
     /// Merge a validated [`PrefetchHint`] into bounded room/cabinet queues.
     /// When full, deterministically evicts the lowest-priority then oldest entry.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldProfileError::Rich`] if `hint` fails validation.
     pub fn enqueue_prefetch(&mut self, hint: PrefetchHint) -> Result<(), WorldProfileError> {
         hint.validate()?;
         for id in hint.room_ids {
@@ -387,6 +405,13 @@ impl RichReplicaTracker {
 
     /// Validate and cache an R2/CDN [`AssetDescriptor`], rejecting immutable digest
     /// changes, immutability downgrades, and eviction of immutable entries at capacity.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldProfileError::Rich`] if `asset` fails validation,
+    /// [`WorldProfileError::ImmutableAssetConflict`] on immutable digest/flag
+    /// conflicts, or [`WorldProfileError::AssetCacheFull`] when the cache is
+    /// full of immutable entries.
     pub fn register_asset(&mut self, asset: AssetDescriptor) -> Result<(), WorldProfileError> {
         asset.validate()?;
         if let Some(existing) = self.asset_cache.get(&asset.asset_id) {
@@ -445,12 +470,11 @@ fn insert_bounded(
         return;
     }
     if queue.len() >= cap
-        && let Some((evict_idx, _)) = queue
+        && let Some((evict_idx, victim)) = queue
             .iter()
             .enumerate()
             .min_by_key(|(_, entry)| (entry.priority, entry.order))
     {
-        let victim = &queue[evict_idx];
         if (priority, order) < (victim.priority, victim.order) {
             return;
         }

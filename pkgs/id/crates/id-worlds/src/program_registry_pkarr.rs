@@ -121,9 +121,9 @@ impl GalleryPkarrPointer {
     ///
     /// # Errors
     ///
-    /// The value is not the canonical encoding (wrong version, missing or
-    /// extra fields, malformed version) or the decoded identity fails
-    /// [`check_identity`].
+    /// The value exceeds [`PKARR_MAX_PACKET_BYTES`], is not the canonical
+    /// encoding (wrong version, missing, duplicate, or extra fields,
+    /// malformed version), or the decoded identity fails [`check_identity`].
     pub fn decode(txt: &str) -> Result<Self, BundleError> {
         if txt.len() > PKARR_MAX_PACKET_BYTES {
             return Err(BundleError::Manifest(format!(
@@ -416,6 +416,8 @@ pub fn check_fetched(
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    use proptest::prelude::*;
 
     use id_sync::bridge_http::{HttpRequest, HttpResponse};
 

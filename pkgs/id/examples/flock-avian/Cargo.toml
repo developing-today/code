@@ -6,12 +6,6 @@ license = "MIT OR Apache-2.0"
 publish = false
 description = "Headless Avian contact replay from a bounded Roc policy trace"
 
-[workspace]
-resolver = "2"
-
 [dependencies]
 avian2d = { version = "=0.7.0", default-features = false, features = ["2d", "parry-f32", "enhanced-determinism"] }
 bevy = { version = "=0.19.1", default-features = false, features = ["std"] }
-
-[profile.dev]
-debug = 0

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Operator contract: `python3 -I summarize-query.py < query-samples.ndjson`; no arguments."""
+# Offline NDJSON summarizer for `measure-query.py`; invokes no Wasm guest ABI
+# exports (see `../roc-web-wasm/ABI.md` for `roc-web-wasm` ABI v1).
 
 from collections import defaultdict
 import json
@@ -55,19 +57,21 @@ def summarize(stream):
         sys.exit("each workload and query plan requires four trials")
 
     print(json.dumps(header, separators=(",", ":")))
-    print("population replace groups lifetime cache build setup warmup create apply update query export destroy tick tick_p95 peak_kib")
+    print("population replace groups lifetime cache build setup warmup create apply update query export_sorted export_dense destroy tick tick_p95 peak_kib")
     for key in sorted(groups):
         n, rate, group_count, lifetime, cache = key
         samples = groups[key]
+        if any(len(s["median_ns"]) != 6 or len(s["p95_ns"]) != 6 for s in samples):
+            sys.exit("sample does not contain both export strategies")
         phases = [median(v) for v in zip(*(s["median_ns"] for s in samples), strict=True)]
         values = [
             median(s["build_ns"] for s in samples),
             median(s["query_setup_ns"] for s in samples),
             median(s["query_warmup_ns"] for s in samples),
             median(s["query_create_ns"] for s in samples),
-            *phases[:4],
+            *phases[:5],
             median(s["query_destroy_ns"] for s in samples),
-            phases[4],
+            phases[5],
         ]
         p95 = median(s["p95_ns"][-1] for s in samples)
         peak = median(s["peak_kib"] for s in samples)

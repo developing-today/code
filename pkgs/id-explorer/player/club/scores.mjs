@@ -1,8 +1,9 @@
-// The local scorebook is a personal-best table. Reloading a save or
-// drawing a frame twice cannot duplicate a win. Private backup never
-// submits a league result. Only the league buttons can publish a score.
+import {accountSuffix} from "./identity.mjs";
+import { competitionKey } from "./competition.mjs";
+// The local scorebook caches personal-best records. Reloading a save or
+// drawing a frame twice cannot duplicate a win. Hosted runs sync to Cloudflare automatically.
 import { hasSoloBoard, mergeHistory, scoreHistory, soloFinished, soloPoints } from "./app-services.mjs";
-import { portrait } from "./playhouse.mjs";
+import { isPoolExcludedId as isPoolApp } from "../replay-viewer.mjs";
 
 const avatars = ["fox","owl","cat","frog"];
 const tiles = ["dusk","mint","ember"];
@@ -93,6 +94,30 @@ export function finalScores(id,r) {
   return scores?.every(validScore) ? scores : [];
 }
 
+// The hotel only receives a summary for this game and the active owner.
+// A personal score is never a league receipt. Keep partial runs watchable.
+export function cabinetHistoryRow(run, appId, owner) {
+  const header=run?.header, summary=run?.summary;
+  if (!owner || header?.appId!==appId || run.appId!==appId || header.runId!==run.runId ||
+      !/^[A-Za-z0-9_-]{8,128}$/.test(run.runId) ||
+      header.participants?.[0]?.playerId!==owner || !Array.isArray(run.frames) ||
+      run.frames.length<2 || !summary || summary.frameCount!==run.frames.length) return null;
+  const ended=summary.lifecycle==="ended";
+  const records=summary.records;
+  let score=null;
+  if (ended && records) {
+    try {
+      const points=finalScores(appId,records)[0];
+      if (validScore(points)) score=points;
+      // Personal practice scores can be ineligible for public verification.
+      else if (hasSoloBoard(appId) && soloFinished(appId,records) && validScore(records.score)) score=records.score;
+    } catch { /* An unrecognized record cannot supply points. */ }
+  }
+  return {runId:run.runId,appId,owner,startedAt:run.startedAt,endedAt:ended?summary.endedAt:null,
+    frameCount:run.frames.length,score,offline:!!run.offline,local:true,
+    replayable:!summary.truncated && run.frames[0]?.kind==="start"};
+}
+
 export function recordBest(book,id,r) {
   const scores = finalScores(id,r);
   if (!scores.length) return false;
@@ -141,21 +166,13 @@ function picker(label,choices,selected,choose) {
   el.onchange=()=>choose(el.value);
   return el;
 }
-function face(avatar) {
-  const image=node("canvas");
-  image.setAttribute("aria-hidden","true");
-  image.width=image.height=80;
-  const ctx=image.getContext("2d");
-  if (ctx) portrait(ctx,avatars.includes(avatar)?avatar:avatars[0],40,40,34);
-  return image;
-}
 function ranking(rows,action) {
   const list=node("ol");
   for (const row of rows) {
     const entry=node("li");
     const name=node("bdi",row.name);
     if (row.id) name.title=row.id;
-    entry.append(node("span","#"+row.rank),face(row.avatar),name,node("strong",String(row.score)));
+    entry.append(node("span","#"+row.rank),name,node("strong",String(row.score)));
     if (action) entry.append(action(row));
     list.append(entry);
   }
@@ -165,8 +182,6 @@ function ranking(rows,action) {
 function replayLink(receipt) {
   const link=node("a","Watch replay");
   link.href="/try/runs/"+encodeURIComponent(receipt.runId)+"?format=html";
-  link.target="_blank";
-  link.rel="noopener noreferrer";
   return link;
 }
 
@@ -187,8 +202,8 @@ function releaseFilters(filters,apply) {
   const revision=field("Source revision","text",filters.revision);
   const first=field("Received from (UTC)","date",date(filters.since));
   const last=field("Through (UTC)","date",date(filters.until));
-  const trust=picker("Validation mode",[["verified_tier","Live and replay"],["audited","Live only"],
-    ["verified","Replay only"]],filters.trust || "verified_tier",()=>{});
+  const trust=picker("Validation mode",[["all","All ranked"],["verified_tier","Live and replay"],["audited","Live only"],
+    ["verified","Replay only"]],filters.trust || "all",()=>{});
   const label=node("label","Validation mode");
   label.append(trust);
   grid.append(label);
@@ -211,7 +226,7 @@ function releaseFilters(filters,apply) {
     apply(values);
   });
   const active=filters.build || filters.revision || filters.since!==undefined || filters.until!==undefined ||
-    filters.trust && filters.trust!=="verified_tier";
+    filters.trust && filters.trust!=="all";
   panel.append(node("summary","Filter by release or date"+(active?" · Active":"")),grid,submit,
     button("Clear filters",()=>apply({})),status);
   return panel;
@@ -223,7 +238,7 @@ function checkedScores(rows,narrow) {
   const groups=new Map();
   for (const row of rows) {
     const r=row.receipt;
-    const key=JSON.stringify([r.buildSha256,r.validatorSha256,r.gameMode,r.settings,row.cohort]);
+    const key=competitionKey(r,row.cohort);
     if (!groups.has(key)) groups.set(key,[]);
     groups.get(key).push(row);
   }
@@ -231,10 +246,13 @@ function checkedScores(rows,narrow) {
   for (const group of groups.values()) {
     const r=group[0].receipt;
     const meta=node("details");
-    meta.append(node("summary",r.appId+" · "+(r.gameMode || "Standard")+" · Build "+r.buildSha256.slice(0,10)),
+    meta.append(node("summary",r.appId+" · "+(r.gameMode || "Standard")+" · Build "+r.buildSha256.slice(0,10)+
+      " · Source "+(r.revision?.slice(0,10) || "unknown")+" · Validator "+r.validatorSha256.slice(0,10)),
       node("p","Build "+r.buildSha256),button("Show only this build",()=>narrow({build:r.buildSha256})),
       node("p","Source revision "+(r.revision || "unavailable")),node("p","Validator "+r.validatorSha256),
+      node("p","ABI "+(r.abi || "unavailable")+" · "+r.issuer),
       node("p","Controls and settings "+JSON.stringify(r.settings ?? {})));
+    if (r.revision) meta.append(button("Show only this revision",()=>narrow({revision:r.revision})));
     const list=node("ol");
     let rank=0,last;
     group.sort((a,b)=>b.score-a.score).forEach((row,index)=>{
@@ -279,9 +297,9 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
   turn.className="score-turn";
   turn.hidden=true;
   document.getElementById("status").after(turn);
-  const help=node("p",globalThis.idSaveStorage
-    ? "Profiles and personal bests save under this ID. League scores are public only when you choose to submit them."
-    : "Local profiles and personal bests are shared by everyone using this browser. Assign a player to a different seat before playing.");
+  const help=node("p",isPoolApp(id)
+    ? "Pool has no leaderboard — play freely in the backroom."
+    : "Runs, replays, and scores sync automatically to Cloudflare and rank under your Launchpad profile.");
   host.append(summary,help,playerList,appearance,notice,witnessPanel,local,publicPanel);
   const board= pacifism ? picker("Pacifism leaderboard", [...pacifismBoards], level, value=>{
     level=Number(value);
@@ -304,7 +322,7 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
       }
       book.history=mergeHistory(book.history,copy.history);
       storage().setItem(slot,JSON.stringify(book));
-      notice.textContent="Saved on this device.";
+      notice.textContent="Cached locally · syncing automatically to Cloudflare.";
     } catch {
       notice.textContent="Browser storage is unavailable. Changes last until you leave.";
     }
@@ -320,35 +338,46 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
     redraw();
     resetOnline();
   }
+  let realProfile=null;
+  if (services?.online && !isPoolApp(id)) {
+    fetch("/try/player/profile",{
+      headers:{Accept:"application/vnd.launchpad.badge+json"},
+      credentials:"same-origin",
+      cache:"no-store",
+    }).then(r=>r.ok?r.json():null).then(badge=>{
+      if (!host.isConnected) return;
+      if (badge?.id) {
+        realProfile=badge;
+        profiles();
+        localBoard();
+      }
+    }).catch(()=>{});
+  }
   function profiles() {
     playerList.replaceChildren();
-    for (let seat=0;seat<(solo?1:4);seat++) {
-      const person=book.order[seat], user=book.players[person];
-      const form=node("form");
-      const select=picker("Player for P"+(seat+1),book.players.map((p,i)=>[i,(i+1)+" · "+p.name]),person,value=>{
-        assignSeat(book,seat,Number(value));
-        updateProfile();
-      });
-      select.disabled=finished;
-      const edit=node("input");
-      edit.value=user.name;
-      edit.required=true;
-      edit.maxLength=24;
-      edit.setAttribute("aria-label","Name for P"+(seat+1));
-      const avatar=picker("Avatar for P"+(seat+1),avatars.map(a=>[a,a]),user.avatar,()=>{
-        form.querySelector("canvas").replaceWith(face(avatar.value));
-      });
-      const apply=node("button","Apply");
-      apply.type="submit";
-      form.onsubmit=e=>{
-        e.preventDefault();
-        const name=cleanName(edit.value);
-        if (!name) { notice.textContent="Choose a name."; return; }
-        book.players[person]={name,avatar:avatar.value};
-        updateProfile();
-      };
-      form.append(node("strong","P"+(seat+1)),select,face(user.avatar),edit,avatar,apply);
-      playerList.append(form);
+    if (isPoolApp(id)) return;
+    if (realProfile?.id) {
+      const card=node("div");
+      card.className="row";
+      const label=node("strong",realProfile.name || "Launchpad account");
+      const tail=node("small"," · "+String(realProfile.id).slice(0,10)+"…"+String(realProfile.id).slice(-6));
+      card.append(label,tail);
+      playerList.append(card);
+    }
+    if (!solo && !pacifism) {
+      for (let seat=0;seat<4;seat++) {
+        const person=book.order[seat];
+        const row=node("div");
+        row.className="row";
+        const seatLabel=seat===0 && realProfile?.name ? realProfile.name : "Seat "+(seat+1);
+        const select=picker("Seat "+(seat+1)+" player",book.players.map((_,i)=>[i,i===0 && realProfile?.name ? realProfile.name : "Seat "+(i+1)]),person,value=>{
+          assignSeat(book,seat,Number(value));
+          updateProfile();
+        });
+        select.disabled=finished;
+        row.append(node("strong","P"+(seat+1)+" · "+seatLabel),select);
+        playerList.append(row);
+      }
     }
   }
   if (game.playhouse) appearance.append(node("span","Shared tile set"),
@@ -374,12 +403,23 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
       }
       if (!rows.length) list.append(node("p",top?"No standard finishes yet.":"Finish a game to start your history."));
     }
-    panel.append(node("summary","My scores · "+book.players[index].name),toggle,list);
+    panel.append(node("summary","My scores · "+(realProfile?.name || "You")),toggle,list);
     panel.addEventListener("toggle",()=>{ if (panel.open) render(); });
     return panel;
   }
   function localBoard() {
-    const rows=standings(book,id,level);
+    if (isPoolApp(id)) {
+      local.replaceChildren();
+      summary.textContent="Backroom Pool";
+      return;
+    }
+    const rows=standings(book,id,level).map(r=>{
+      if (r.i===book.order[0] && typeof realProfile?.name==="string" && realProfile.name.trim()) {
+        return {...r,name:cleanName(realProfile.name.trim())||realProfile.name.trim()};
+      }
+      if (r.name==="Player "+(r.i+1)) return {...r,name:"Seat "+(r.i+1)};
+      return r;
+    });
     const title="High scores"+boardLabel();
     local.replaceChildren(node("h3",title),rows.length?ranking(rows):node("p","Complete a game to save a score."));
     if (["morris-mill","crown-crossing","tide-lines"].includes(id)) {
@@ -387,11 +427,11 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
     }
     if (solo) {
       const practice=book.best[boardKey(id+"-practice",2)]?.[book.order[0]];
-      if (validScore(practice)) local.append(node("p","Practice best · "+practice+" · Private"));
+      if (validScore(practice)) local.append(node("p","Practice best · "+practice+" · Tagged on leaderboard"));
       local.append(historyPanel());
     }
     const mine=rows.find(r=>r.i===book.order[0]);
-    summary.textContent=(pacifism?"Pacifism leaderboards":"Players & high scores")+(mine ? " · P1 best "+mine.score : "");
+    summary.textContent=(pacifism?"Pacifism leaderboards":"Players & high scores")+(mine ? " · Best "+mine.score : "");
   }
 
   let generation=0, refreshTimer;
@@ -401,8 +441,6 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
     for (const {label,href} of links) {
       const link=node("a",label);
       link.href=href;
-      link.target="_blank";
-      link.rel="noopener noreferrer";
       tools.append(link);
     }
   }
@@ -421,52 +459,142 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
   }
   const verified=solo || pacifism;
   let selectedFilters={};
-  async function loadVerified(friends=false, published) {
+  function provenanceLabel(raw) {
+    if (raw==="audited") return "Live verified";
+    if (raw==="verified") return "Replay verified";
+    if (raw==="self_reported" || raw==="self-reported") return "Self-reported";
+    if (raw==="step_assisted" || raw==="step-assisted") return "Step-assisted";
+    if (raw==="offline") return "Offline";
+    return "Ranked";
+  }
+  function renderTierRows(container, label, tierRows) {
+    if (!tierRows.length) return;
+    container.append(node("h4",label));
+    const list=node("ol");
+    for (const [idx,row] of tierRows.entries()) {
+      const entry=node("li");
+      const name=node("bdi",row.displayName || row.name || "Player");
+      if (row.playerId) name.title=row.playerId;
+      const badge=node("small"," · "+provenanceLabel(row.trust));
+      entry.append(node("span","#"+(row.rank ?? idx+1)),name,node("strong",String(row.score)),badge);
+      if (row.runId || row.receipt?.runId) entry.append(" ",replayLink({runId:row.runId || row.receipt.runId}));
+      list.append(entry);
+    }
+    container.append(list);
+  }
+  const rowKey=(r,fallbackTrust="")=>{
+    const rid=r?.runId || r?.receipt?.runId;
+    if (rid) return `run:${rid}`;
+    const trust=r?.trust || fallbackTrust || "";
+    const pid=r?.playerId ?? r?.owner ?? r?.userId ?? "";
+    const nm=r?.name ?? r?.alias ?? r?.displayName ?? "";
+    return `row:${trust}:${pid}:${nm}:${r?.score??""}`;
+  };
+  const mergeUnique=(prev,next,fallbackTrust="")=>{
+    const seen=new Set();
+    const out=[];
+    for (const r of [...prev,...next]) {
+      const k=rowKey(r,fallbackTrust);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(r);
+    }
+    return out;
+  };
+  const emptyAcc=()=>({verified:[],self:[],step:[],offline:[]});
+  async function loadVerified(friends=false, published, offset=0, acc=emptyAcc()) {
+    if (isPoolApp(id)) {
+      publicPanel.replaceChildren(node("p","Pool has no leaderboard — play freely in the backroom."));
+      return;
+    }
     const token=++generation;
     clearTimeout(refreshTimer);
     const controls=node("div"), standings=node("div");
     controls.className="row";
-    controls.append(button("Refresh",()=>loadVerified(friends)),button("Legacy scores",()=>load(friends)));
+    controls.append(button("Refresh",()=>loadVerified(friends,undefined,0,emptyAcc())));
     discussionLinks(controls);
     standings.className="verified-scores";
     standings.setAttribute("aria-live","polite");
-    standings.append(node("p","Checking standings…"));
-    const apply=filters=>{ selectedFilters=filters; return loadVerified(friends); };
-    publicPanel.replaceChildren(node("h3","Verified standings · "+game.name),controls,
+    standings.append(node("p","Checking Cloudflare standings…"));
+    const apply=filters=>{ selectedFilters=filters; return loadVerified(friends,undefined,0,emptyAcc()); };
+    publicPanel.replaceChildren(node("h3","Leaderboard · "+game.name),controls,
       releaseFilters(selectedFilters,apply),standings);
     if (published) {
-      const confirmation=node("p","Replay checked · "+published.score+" · ");
+      const confirmation=node("p","Replay verified · "+published.score+" · ");
       confirmation.append(replayLink(published));
       publicPanel.prepend(confirmation);
     }
     try {
-      const {rows,viewer,supported,hidden}=await services.verifiedStandings(friends,selectedFilters);
+      const activeTrust=selectedFilters.trust || "all";
+      const data=await services.verifiedStandings(friends,{...selectedFilters,trust:activeTrust,aroundViewer:true,offset});
       if (generation!==token) return;
+      const {
+        rows=[],selfReportedRows=[],stepAssistedRows=[],offlineRows=[],
+        totalPlayers,viewerRank,viewerWindow=[],hasMore=false,viewer,supported,hidden=0,
+      }=data;
       standings.replaceChildren();
-      if (!supported) {
-        standings.append(node("p","Verification unavailable. This host or browser cannot check signed receipts."));
-        return;
+      if (viewerRank) {
+        const total=(Number.isSafeInteger(viewerRank.totalPlayers) && viewerRank.totalPlayers>0)
+          ? viewerRank.totalPlayers
+          : ((Number.isSafeInteger(totalPlayers) && totalPlayers>0) ? totalPlayers : null);
+        const banner=node("p","Your rank: #"+viewerRank.rank.toLocaleString()+
+          (total ? " of "+total.toLocaleString() : "")+
+          (Number.isFinite(viewerRank.score)?" · Score "+viewerRank.score.toLocaleString():"")+
+          (viewerRank.trust?" · "+provenanceLabel(viewerRank.trust):""));
+        banner.className="viewer-rank-banner";
+        banner.setAttribute("role","status");
+        standings.append(banner);
+      } else if (Number.isSafeInteger(totalPlayers) && totalPlayers>0) {
+        standings.append(node("p",totalPlayers.toLocaleString()+" ranked players on Cloudflare."));
       }
       if (viewer) {
-        controls.append(button(friends?"Everyone":"Following",()=>loadVerified(!friends)));
-        const editor=node("div");
-        editor.className="verified-scores";
-        publicPanel.insertBefore(editor,standings);
-        publication(editor,viewer,token);
+        controls.append(button(friends?"Everyone":"Following",()=>loadVerified(!friends,undefined,0,emptyAcc())));
       } else {
-        const sign=node("a","Sign in to publish a replay");
+        const sign=node("a","Sign in to sync your rank");
         sign.href="/try/store/?signin=1";
-        sign.target="_blank";
-        sign.rel="noopener noreferrer";
         controls.append(sign);
       }
       const visible=pacifism ? rows.filter(({receipt:r})=>
-        pacifismLevel({initial:r.settings,mode:r.gameMode})===level) : rows;
-      standings.append(node("p","Receipts checked with this site’s keys. Replay checks confirm the result, not who played."));
+        r && pacifismLevel({initial:r.settings,mode:r.gameMode})===level) : rows;
+      const mergedVerified=mergeUnique(acc.verified || [],visible,"verified");
+      const mergedSelf=mergeUnique(acc.self || [],selfReportedRows,"self_reported");
+      const mergedStep=mergeUnique(acc.step || [],stepAssistedRows,"step_assisted");
+      const mergedOffline=mergeUnique(acc.offline || [],offlineRows,"offline");
+      if (!supported && !mergedSelf.length && !mergedStep.length && !mergedOffline.length) {
+        standings.append(node("p","Receipt verification unavailable on this host."));
+      }
       if (hidden) standings.append(node("p",hidden+" hidden · Missing or invalid evidence."));
-      standings.append(visible.length?checkedScores(visible,change=>apply({...selectedFilters,...change})):node("p","No verified results"+boardLabel()+" yet."));
+      if (mergedVerified.length) {
+        standings.append(checkedScores(mergedVerified,change=>apply({...selectedFilters,...change})));
+      }
+      if (activeTrust==="all") {
+        renderTierRows(standings,"Self-reported scores",mergedSelf);
+        renderTierRows(standings,"Step-assisted scores",mergedStep);
+        renderTierRows(standings,"Offline scores",mergedOffline);
+      }
+      if (viewerWindow.length) {
+        const seen=new Set([
+          ...mergedVerified.map(r=>rowKey(r,"verified")),
+          ...mergedSelf.map(r=>rowKey(r,"self_reported")),
+          ...mergedStep.map(r=>rowKey(r,"step_assisted")),
+          ...mergedOffline.map(r=>rowKey(r,"offline")),
+        ]);
+        const nearby=viewerWindow.filter(r=>!seen.has(rowKey(r,"verified")));
+        if (nearby.length) renderTierRows(standings,"Around your rank",nearby);
+      }
+      const totalShown=mergedVerified.length+mergedSelf.length+mergedStep.length+mergedOffline.length;
+      if (!totalShown && !viewerRank) {
+        standings.append(node("p","No scores"+boardLabel()+" yet. Play a round to get ranked automatically."));
+      }
+      if (hasMore) {
+        const pageLen=Number.isSafeInteger(data.rawCount) && data.rawCount>0 ? data.rawCount : (rows.length+hidden) || 50;
+        const nextOffset=(Number.isSafeInteger(data.offset)?data.offset:offset)+pageLen;
+        standings.append(button("Load more",()=>loadVerified(friends,undefined,nextOffset,{
+          verified:mergedVerified,self:mergedSelf,step:mergedStep,offline:mergedOffline,
+        })));
+      }
     } catch {
-      if (generation===token) standings.replaceChildren(node("p","Verified standings unavailable. Local scores are still saved."));
+      if (generation===token) standings.replaceChildren(node("p","Cloudflare standings unavailable right now. Cached scores are shown above."));
     }
   }
 
@@ -494,109 +622,29 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
     }
   }
 
-  function publication(editor,viewer,token) {
-    const message=node("div"), selection=node("div"), replicate=node("input");
-    selection.className="row";
-    replicate.type="checkbox";
-    const consent=node("label","Allow other servers to keep permanent public copies");
-    consent.prepend(replicate);
-    const tools=node("div");
-    tools.className="row";
-    tools.append(button("Review current run",()=>review(exportRun)),button("Saved runs",saved));
-    editor.append(tools,selection,consent,message);
-    if (restartForWitness) {
-      const live=node("details");
-      live.append(node("summary","Share a live run"),
-        node("p","Start over and send one public game to this site as you play. Anyone can copy your player ID, game and build, timestamp, seed, settings, game controls, timing and state hashes."),
-        node("p","Posting starts immediately under "+viewer+". Stopping can leave earlier frames public. A gap in play or connection may limit the result to a replay check."),
-        button("Start over & share live",()=>startWitness(viewer,token)));
-      editor.append(live);
-    }
-    let revision=0;
-    const active=n=>token===generation && n===revision && services.online;
-    replicate.onchange=()=>{
-      revision++;
-      message.replaceChildren(node("p","Review the run again to confirm the change."));
-    };
-    async function saved() {
-      const n=++revision;
-      selection.replaceChildren();
-      message.replaceChildren(node("p","Reading this device…"));
-      try {
-        const runs=await listStoredRuns();
-        if (!active(n)) return;
-        const eligible=runs.filter(r=>r.header?.appId===id && r.summary?.lifecycle==="ended" &&
-          ["local",viewer].includes(r.header.participants?.[0]?.playerId));
-        message.replaceChildren();
-        if (!eligible.length) {
-          message.append(node("p","No completed replays saved for this player."));
-          return;
-        }
-        const list=picker("Saved replay",eligible.map((r,i)=>[i,
-          new Date(r.header.startedAt).toLocaleString()+(r.header.offline?" · Offline":"")]),0,()=>{
-            revision++;
-            message.replaceChildren();
-          });
-        selection.append(list,button("Review saved run",()=>review(()=>eligible[Number(list.value)])));
-      } catch {
-        if (active(n)) message.replaceChildren(node("p","Saved replays unavailable on this device."));
-      }
-    }
-    async function review(source) {
-      const n=++revision;
-      message.replaceChildren(node("p","Preparing preview…"));
-      try {
-        const draft=await services.review(source(),viewer,replicate.checked);
-        if (!active(n)) return;
-        const {header,frames}=JSON.parse(draft.json);
-        const details=node("details");
-        details.append(node("summary","View exact public data"),node("pre",draft.json));
-        const status=node("p");
-        status.setAttribute("role","status");
-        const publish=button("Publish replay & check score",async()=>{
-          if (!active(n) || publish.disabled) return;
-          publish.disabled=true;
-          status.textContent="Publishing replay…";
-          try {
-            const receipt=await draft.publish();
-            if (active(n)) await loadVerified(false,receipt);
-          } catch (error) {
-            if (!active(n)) return;
-            status.textContent=error.message+" Some evidence may already be public.";
-            publish.disabled=false;
-          }
-        });
-        message.replaceChildren(node("h4","Review public replay · "+header.appId),
-          node("p",new Date(header.startedAt).toLocaleString()+" · "+frames.length+" frames · Build "+header.buildSha256.slice(0,10)),
-          node("p","Anyone can copy your game inputs, timing, seed, settings and state hashes. This replay will be linked to "+viewer+
-            " even if the score fails verification."),details,publish,button("Cancel",()=>{
-              revision++;
-              message.replaceChildren();
-            }),status);
-      } catch (error) {
-        if (active(n)) message.replaceChildren(node("p",error.message));
-      }
-    }
-  }
 
   function resetOnline() {
     generation++;
     clearTimeout(refreshTimer);
     publicPanel.replaceChildren();
+    if (isPoolApp(id)) {
+      publicPanel.append(node("p","Pool has no leaderboard — play freely in the backroom."));
+      return;
+    }
     if (!services?.online) {
-      if (verified) publicPanel.append(node("p","Online standings unavailable. Your personal scores remain on this device."));
+      if (verified) publicPanel.append(node("p","Cloudflare standings unavailable offline. Cached scores stay available and queued runs sync when online."));
       return;
     }
     const tools=node("div");
     tools.className="row";
     tools.append(button("Public standings",()=>verified ? loadVerified() : load(false)));
     discussionLinks(tools);
-    publicPanel.replaceChildren(tools,node("p","Use the public discussion below for this game. Local profiles, saves and scores stay on this device unless you publish a profile or score."));
+    publicPanel.replaceChildren(tools,node("p","Completed runs upload and rank automatically on Cloudflare under your Launchpad profile."));
   }
 
   async function load(friends,action,background=false) {
+    if (isPoolApp(id)) { resetOnline(); return; }
     const token=++generation;
-    const player=book.players[book.order[0]];
     const status=node("p","Loading standings…");
     status.setAttribute("role","status");
     clearTimeout(refreshTimer);
@@ -619,31 +667,20 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
         if (row.id===viewer) return node("span","You");
         const active=following.some(other=>other.id===row.id);
         const control=button(active?"Unfollow":"Follow",()=>load(friends,{action:"follow",id:row.id,follow:!active}));
-        control.setAttribute("aria-label",control.textContent+" "+row.name+" · "+row.id.slice(-8));
+        control.setAttribute("aria-label",control.textContent+" "+row.name+accountSuffix(row.id));
         return control;
       };
-      const scope=friends?"Following + you":"Public top 100";
+      const scope=friends?"Following + you":"Public leaderboard";
       publicPanel.replaceChildren(node("h3",(verified?"Legacy · ":"")+scope+(pacifism ? boardLabel() : " · "+game.name+boardLabel())),
-        node("p","Self-reported scores. Ties share rank. Following lists are private."),tools);
+        node("p","Self-reported scores. Ties share rank."),tools);
       if (!viewer) {
-        const sign=node("a","Sign in to publish or follow");
+        const sign=node("a","Sign in to sync your rank");
         sign.href="/try/store/?signin=1";
-        sign.target="_blank";
-        sign.rel="noopener noreferrer";
         tools.append(sign);
       } else {
-        const info=node("p",profile ? "Signed in as "+profile.name+" · Public best "+(best??"—") : "No public player profile yet.");
+        const info=node("p",profile ? "Signed in as "+(realProfile?.name || profile.name)+" · Best "+(best??"—") : "Runs sync automatically under your Launchpad profile.");
         const profileTools=node("div");
         profileTools.className="row";
-        if (profile?.name!==player.name || profile?.avatar!==player.avatar) {
-          profileTools.append(button("Publish P1 profile · "+player.name+" ("+player.avatar+")",
-            ()=>load(friends,{action:"profile",name:player.name,avatar:player.avatar})));
-        } else {
-          const score=book.best[boardKey(id,level)]?.[book.order[0]];
-          if (validScore(score) && (best===null || score>best)) {
-            profileTools.append(button("Publish P1 best · "+score,()=>load(friends,{action:"score",score})));
-          } else if (best===null) info.textContent+=" · Finish a game to publish a score.";
-        }
         if (profile) profileTools.append(button("Withdraw profile",()=>{
           if (confirm("Remove your public profile, scores across all games, followers and following list?")) load(false,{action:"withdraw"});
         }));
@@ -654,7 +691,7 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
           for (const person of following) {
             const entry=node("div");
             entry.className="row";
-            entry.append(face(person.avatar),node("bdi",person.name),node("small",person.id.slice(-8)),follow(person));
+            entry.append(node("bdi",person.name),node("small",accountSuffix(person.id)),follow(person));
             people.append(entry);
           }
           publicPanel.append(people);
@@ -709,13 +746,16 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
       } else if (finished && !practice && (!solo || attempt)) changed=recordBest(book,id,records);
       if (changed || attempt) save();
       localBoard();
-      for (const form of playerList.children) form.querySelector("select").disabled=finished;
+      for (const form of playerList.children) {
+        const sel=form.querySelector("select");
+        if (sel) sel.disabled=finished;
+      }
       resetOnline();
       if (solo && !finished) notice.textContent="";
       if (finished) {
         const scores=finalScores(id,records);
         if (solo && !scores.length) notice.textContent="This result is outside the leaderboard rules.";
-        else if (practice) notice.textContent="Practice · "+points+" · Assisted and restored runs stay private. Review a complete offline replay in Public standings.";
+        else if (practice) notice.textContent="Practice · "+points+" · Assisted and restored runs are tagged on the leaderboard automatically.";
         else notice.textContent=(changed?"New personal best. ":"")+scores.map((s,i)=>"P"+(i+1)+" · "+s).join("   ")+(changed?" "+notice.textContent:"");
       }
     }
@@ -724,10 +764,14 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
       lastLevel=level;
       lastHumans=records.humans;
       lastCPU=records.cpu;
-      const user=book.players[book.order[lastSeat-1]] || book.players[book.order[0]];
+      const seatIndex=book.order[lastSeat-1] ?? book.order[0];
+      const user=book.players[seatIndex] || book.players[book.order[0]];
+      const seatName=(seatIndex===book.order[0] && typeof realProfile?.name==="string" && realProfile.name.trim())
+        ? (cleanName(realProfile.name.trim())||realProfile.name.trim())
+        : (user.name==="Player "+(seatIndex+1) ? "Seat "+(seatIndex+1) : user.name);
       const text=finished?"Finished · "+finalScores(id,records).map((s,i)=>"P"+(i+1)+" "+s).join(" · ") :
-        (lastCPU?"CPU "+lastSeat+" thinking…":"P"+lastSeat+" · "+user.name);
-      turn.replaceChildren(face(user.avatar),node("bdi",text),node("span",levels[level]));
+        (lastCPU?"CPU "+lastSeat+" thinking…":"P"+lastSeat+" · "+seatName);
+      turn.replaceChildren(node("bdi",text),node("span",levels[level]));
       turn.hidden=false;
     }
   }
@@ -737,6 +781,14 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
   // Checkpoints refer to local slots, never names or public account IDs.
   return {
     style,sync,
+    openStandings() {
+      if (!services?.online || isPoolApp(id)) return false;
+      host.open=true;
+      if (verified) void loadVerified();
+      else void load(false);
+      publicPanel.scrollIntoView({block:"start"});
+      return true;
+    },
     seats:()=>[...book.order],
     restoreSeats(order) {
       if (!Array.isArray(order) || order.length!==4 || new Set(order).size!==4 ||

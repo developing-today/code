@@ -1,8 +1,11 @@
 # Crest Tricks. Jacks to aces, four suits. Hearts are trump.
+import kit.Tape
+
 Model : {
     seed : U64, pos : U64, choice : U64, journal : Str,
     hand : List(U64), rival : List(U64), lead : U64, turn : U64,
     score : U64, mine : U64, theirs : U64, result : Str, phase : Str,
+    points : U64, streak : U64,
 }
 
 Game := {}.{
@@ -102,7 +105,7 @@ init = |seed| {
         seed: deal, pos: 0, choice: 0, journal: "",
         hand: List.map([0, 1, 2, 3, 4, 5, 6, 7], |i| at(cards, i)),
         rival: List.drop_first(cards, 8), lead: 0, turn: 0,
-        score: 0, mine: 0, theirs: 0, result: "First trick", phase: "in_progress",
+        score: 0, mine: 0, theirs: 0, result: "First trick", phase: "in_progress", points: 0, streak: 0,
     }
 }
 
@@ -121,11 +124,29 @@ beats : U64, U64 -> Bool
 beats = |reply, lead|
     if reply % 4 == lead % 4 { reply > lead } else { reply % 4 == 0 }
 
+cost : U64 -> U64
+cost = |card| card + (if card % 4 == 0 { 100 } else { 0 })
+
+cheapest : List(U64) -> U64
+cheapest = |cards|
+    List.fold(cards, at(cards, 0), |best, card|
+        if cost(card) < cost(best) { card } else { best })
+
 answer : List(U64), U64 -> U64
 answer = |cards, lead| {
     options = List.keep_if(cards, |c| legal(cards, lead, c))
     wins = List.keep_if(options, |c| beats(c, lead))
-    if List.len(wins) > 0 { at(wins, 0) } else { at(options, 0) }
+    if List.len(wins) > 0 { cheapest(wins) } else { cheapest(options) }
+}
+
+cpu_lead : List(U64) -> U64
+cpu_lead = |cards| {
+    plain = List.keep_if(cards, |c| c % 4 != 0)
+    if List.len(plain) > 0 {
+        List.fold(plain, at(plain, 0), |best, card| if card > best { card } else { best })
+    } else {
+        cheapest(cards)
+    }
 }
 
 trick : Model -> Model
@@ -138,14 +159,18 @@ trick = |m| {
         took = if m.lead == 0 { !beats(theirs, mine) } else { beats(mine, theirs) }
         turn = m.turn + 1
         score = if took { m.score + 1 } else { m.score }
+        streak = if took { m.streak + 1 } else { 0 }
+        points = if took { m.points + 10 + 5 * m.streak } else { m.points }
         hand = remove(m.hand, mine)
         rival = remove(m.rival, theirs)
         phase = if turn < 8 { "in_progress" } else if score > 4 { "won" } else if score == 4 { "draw" } else { "lost" }
         {
             ..m, turn: turn, score: score, hand: hand, rival: rival,
             pos: if m.pos < List.len(hand) { m.pos } else { 0 },
-            lead: if took { 0 } else { at(rival, 0) },
-            mine: mine, theirs: theirs, result: if took { "Your trick" } else { "CPU trick" },
+            lead: if took or List.len(rival) == 0 { 0 } else { cpu_lead(rival) },
+            mine: mine, theirs: theirs, points: points, streak: streak,
+            result: if took { "Your trick: ${face(mine)} takes ${face(theirs)}" }
+                else { "CPU trick: ${face(theirs)} takes ${face(mine)}" },
             phase: phase, journal: "${m.journal}x${symbol(m.pos)}A",
         }
     }
@@ -165,21 +190,21 @@ update = |m, _pid, key| {
 view : Model -> Str
 view = |m| {
     rival = m.turn - m.score
-    title = "CREST TRICKS   You ${m.score.to_str()}  CPU ${rival.to_str()}"
+    title = "CREST TRICKS   You ${m.score.to_str()}  CPU ${rival.to_str()}   ${m.points.to_str()} pts  streak x${m.streak.to_str()}"
     previous = "Last  You ${face(m.mine)}  CPU ${face(m.theirs)}"
     table = "Lead ${face(m.lead)}  Trump H"
     hint =
         if m.phase != "in_progress" { "${m.phase}  reset" }
         else if m.lead == 0 { "Your lead" }
         else if legal(m.hand, m.lead, at(m.hand, m.pos)) { "x reply" }
-        else { "Must follow ${suit(m.lead)}" }
+        else { "Must follow ${suit(m.lead)} - ${face(at(m.hand, m.pos))} is illegal" }
     "${title}\n${previous}\n${table}\n${rack(m.hand, m.pos, 0)}\n${m.result}   ${hint}\nA K Q J high to low. H trumps.\na/d choose  x play  follow suit"
 }
 
 records : Model -> Str
 records = |m| {
     rival = m.turn - m.score
-    "{\"turn\":${m.turn.to_str()},\"score\":${m.score.to_str()},\"rival\":${rival.to_str()},\"app_result\":{\"app_id\":\"crest-tricks\",\"result_kind\":\"match\",\"players\":[\"herald\",\"cpu\"],\"score\":${m.score.to_str()},\"outcome\":\"${m.phase}\",\"summary\":\"Crest Tricks ${m.score.to_str()} to ${rival.to_str()}\"}}"
+    "{\"turn\":${m.turn.to_str()},\"score\":${m.points.to_str()},\"tricks\":${m.score.to_str()},\"rival\":${rival.to_str()},\"app_result\":{\"app_id\":\"crest-tricks\",\"result_kind\":\"match\",\"players\":[\"herald\",\"cpu\"],\"score\":${m.points.to_str()},\"outcome\":\"${m.phase}\",\"summary\":\"Crest Tricks ${m.score.to_str()} to ${rival.to_str()}\"}}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -215,10 +240,7 @@ restore = |text| {
 }
 
 play : Model, Str -> Model
-play = |start, tape| {
-    bytes = Str.to_utf8(tape)
-    List.fold(List.map_with_index(bytes, |_v, i| char_at(bytes, i)), start, |m, key| update(m, 1, key))
-}
+play = |start, tape| Tape.play(start, tape, |m, key| update(m, 1, key))
 
 expect update(init(5), 1, "?") == init(5) and play(init(0), "da") == init(0)
 expect update(init(39), 1, "reset") == init(39) and restore("wrong") == init(0)
@@ -231,13 +253,15 @@ expect won.phase == "won" and restore(snapshot(won)) == won
 expect play(won, "awdxxz") == won and update(won, 1, "reset") == init(0)
 expect restore("${snapshot(won)}xAA") == init(0)
 
-won = play(init(0), "xxxxxxxx")
+won = play(init(0), "xddxxddxdddxxxx")
 expect won.turn == 8 and won.score == 6 and won.rival == [] and won.hand == []
+expect won.points == 95 and won.phase == "won"
+expect answer([59, 47, 55], 54) == 47 and cpu_lead([52, 47, 55]) == 55
 expect beats(44, 59) and !beats(59, 44) and !beats(59, 46)
 expect answer([44, 47], 59) == 47
 expect {
     following = play(init(0), "xx")
     illegal = update(following, 1, "d")
-    following.lead == 47 and following.score == 1 and update(illegal, 1, "x") == illegal
+    following.lead == 55 and following.score == 1 and update(illegal, 1, "x") == illegal
 }
 expect List.len(Str.to_utf8(snapshot(won))) == 29

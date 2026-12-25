@@ -16,33 +16,56 @@ eight rotations and reflections. Every bank puzzle has exactly one solution
 with numbers 1 to 9: an exhaustive search checked this when the bank was
 built, and the browser test checks it again for every deal it plays. The
 same seed and size always give the same deal. `init(seed)` deals from every
-size.
+size (`size_pref = 0`).
 
 ## Controls
 
-Rows and columns are numbered from 1 in text commands.
+Rows and columns are numbered from 1 in text commands. Commands are ASCII
+case-insensitive.
 
 | Surface     | Action                                                                                                                   |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------ |
 | stdio, text | `set <row> <col> <1-9>`, `clear <row> <col>`                                                                             |
 | stdio, text | `row <row> <pattern>`: set a whole row with digits and `.` for empty; clue cells must show their clue or `.`             |
-| stdio, text | `reset` repeats the deal; `new <seed> [5\|6\|7]` deals again                                                             |
+| stdio, text | `reset` repeats the deal (no-op when history is empty); `new <seed> [0\|5\|6\|7]` deals again (`0` selects any size)     |
 | web, world  | Primary click counts a cell up (empty, 1 to 9, empty); secondary counts down. Pointer `x` is the column and `y` the row. |
 
 The view shows clues in parentheses and draws borders between cells whose
-numbers differ, so finished regions appear as outlined shapes. Illegal moves
+numbers differ, so finished regions appear as outlined shapes. Cells in a
+region that can never be completed by filling empties alone — already larger
+than its number, or smaller and sealed in by filled cells — are marked
+`!n!` and counted as `conflicts` in the status line, so a doomed region is
+visible at a glance instead of only at a full, wrong grid. `undo` takes
+back the last move (including after a win). Illegal moves
 (out of range, malformed, a clue cell, a cell already holding that value,
 or any move after the win) leave the state unchanged.
 
-## State
+## State, Wants, Records, and Snapshots
 
-`snapshot` holds the seed, the size choice, the move history and the
-cells; `restore` re-deals and replays the history, and restores a fresh
-seed-zero game if any move does not apply or the cells disagree. `records`
-shows the clues, your numbers and how many cells sit in finished regions,
-never the solution.
+- **`wants`**: Returns `"{}"` (pure; no host clock or capability requests).
+- **`records`**: Emits JSON with `app_id` (`"fillomino"`), `seed`, `size`,
+  `clues`, `cells`, `settled` (cells in finished regions), `conflicts` (cells in regions that
+  can no longer be completed), `moves`, `won`,
+  and `app_result` (`app_id: "fillomino"`, `result_kind: "completion"`,
+  `players: ["player"]`, `outcome` in `"won" | "in_progress"`, `summary`).
+  The solution never appears.
+- **`snapshot` / `restore`**: Encodes version-1 JSON
+  `{"version": 1, "seed": <u64>, "size_pref": 0|5|6|7, "history": [<canonical moves>], "cells": [<row strings>], "won": <bool>}`.
+  `restore` validates `version == 1`, numeric `seed` and `size_pref`
+  (`0`, `5`, `6`, or `7`), re-deals and replays every move (requiring history
+  length to increment on each move), verifies `cells` and `won` match the
+  replay, and falls back to `init(0)` on any failure.
 
-## Build and test
+## Platforms, Build, and Test
+
+Declared in `app.toml`:
+
+- **App ID / Route**: `fillomino` (`version = "0.1.0"`,
+  `[program] kind = "roc-world"`, `source = "program/"`, web adapter route
+  `/fillomino`, `wasm_bundle = "web/fillomino-web.wasm"`).
+- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
+  (`default_surface = "text"`, `line_mode = true`).
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `game/Game.roc`).
 
 From the repository root (remote CI is the supported verification path):
 
@@ -54,4 +77,12 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/fillomino/stdio/build.sh
 node pkgs/id/apps/fillomino/test-web.mjs
 ```
 
-All game rules live in `game/Game.roc`; the three entrypoints only expose it.
+- `roc test pkgs/id/apps/fillomino/game/main.roc` runs the 35 inline `expect`
+  tests in `game/Game.roc`.
+- `program/build.sh` outputs `program/fillomino.wasm` and `web/build.sh`
+  outputs `web/fillomino-web.wasm` (`--target=wasm32 --wasm-memory=8454144`,
+  `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`).
+- `stdio/build.sh` outputs `stdio/fillomino-stdio` (`--target=x64musl`).
+
+All game rules live in `game/Game.roc`; the three entrypoints (`program/main.roc`,
+`web/main.roc`, and `stdio/main.roc` exposing `Game.stdio_program`) only expose it.

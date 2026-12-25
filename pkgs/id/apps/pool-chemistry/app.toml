@@ -3,6 +3,8 @@ id = "pool-chemistry"
 name = "Pool Chemistry Calculator"
 version = "0.1.0"
 description = "Chlorine dosing amounts to reach a target free-chlorine level for a given pool volume, with safety ordering notes."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocText
 
 # A two-player Reversi game on an 8x8 board.
 #
@@ -15,6 +16,7 @@ Model : {
     turn : Str,
     plays : U64,
     winner : Str,
+    cpu : Bool,
 }
 
 Game := {}.{
@@ -39,13 +41,22 @@ start_board : Str
 start_board = "---------------------------OX------XO---------------------------"
 
 init : U64 -> Model
-init = |_seed| { board: start_board, turn: "X", plays: 0, winner: "" }
+init = |_seed| { board: start_board, turn: "X", plays: 0, winner: "", cpu: Bool.False }
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    trimmed = trim_ascii(ev)
+    trimmed = RocText.trim(ev)
     if trimmed == "reset" or trimmed == "RESET" {
-        init(0)
+        { ..init(0), cpu: model.cpu }
+    } else if trimmed == "next" and model.winner != "" {
+        { ..init(0), cpu: model.cpu }
+    } else if trimmed == "solo" or trimmed == "cpu" {
+        solo = { ..model, cpu: Bool.True }
+        if solo.turn == "O" and solo.winner == "" { cpu_reply(solo) } else { solo }
+    } else if trimmed == "versus" or trimmed == "2p" {
+        { ..model, cpu: Bool.False }
+    } else if trimmed == "hint" {
+        model
     } else {
         index = move_of(trimmed)
         if model.winner != "" or index > 63 {
@@ -61,16 +72,57 @@ update = |model, _pid, ev| {
                 opponent = other(me)
                 next_board = bytes_to_str(placed, start_board)
                 plays = model.plays + 1
-                if has_move(placed, opponent) {
-                    { board: next_board, turn: mark_name(opponent), plays: plays, winner: "" }
-                } else if has_move(placed, me) {
-                    # The opponent has no legal move, so they pass.
-                    { board: next_board, turn: mark_name(me), plays: plays, winner: "" }
-                } else {
-                    { board: next_board, turn: "-", plays: plays, winner: final_winner(placed) }
-                }
+                moved =
+                    if has_move(placed, opponent) {
+                        { ..model, board: next_board, turn: mark_name(opponent), plays: plays, winner: "" }
+                    } else if has_move(placed, me) {
+                        # The opponent has no legal move, so they pass.
+                        { ..model, board: next_board, turn: mark_name(me), plays: plays, winner: "" }
+                    } else {
+                        { ..model, board: next_board, turn: "-", plays: plays, winner: final_winner(placed) }
+                    }
+                if moved.cpu and moved.turn == "O" and moved.winner == "" { cpu_reply(moved) } else { moved }
             }
         }
+    }
+}
+
+## Best move for `me`: flips plus corner/edge value, minus the
+## opponent's resulting mobility (and a heavy penalty for handing
+## over a corner). Deterministic; ties keep the earliest cell.
+move_score : List(U8), U64, U8 -> U64
+move_score = |cells, index, me| {
+    flipped = flips(cells, index, me)
+    placed = set_cells(cells, List.append(flipped, index), me)
+    foe = other(me)
+    foe_moves = List.keep_if(indices(placed), |i| !List.is_empty(flips(placed, i, foe)))
+    corner = List.contains([0, 7, 56, 63], index)
+    edge = index / 8 == 0 or index / 8 == 7 or index % 8 == 0 or index % 8 == 7
+    gives_corner = List.any(foe_moves, |i| List.contains([0, 7, 56, 63], i))
+    base = 100 + List.len(flipped) * 10 + (if corner { 60 } else if edge { 8 } else { 0 })
+    penalty = List.len(foe_moves) * 3 + (if gives_corner and !corner { 50 } else { 0 })
+    if base > penalty { base - penalty } else { 0 }
+}
+
+best_move : List(U8), U8 -> U64
+best_move = |cells, me| {
+    legal_moves = List.keep_if(indices(cells), |i| !List.is_empty(flips(cells, i, me)))
+    List.fold(legal_moves, 255, |best, i|
+        if best == 255 or move_score(cells, i, me) > move_score(cells, best, me) { i } else { best })
+}
+
+## CPU plays O (repeating while X must pass) through the same update
+## path a human move takes, so pass/win rules stay in one place.
+cpu_reply : Model -> Model
+cpu_reply = |model| {
+    cells = Str.to_utf8(model.board)
+    index = best_move(cells, o_mark)
+    if index > 63 {
+        model
+    } else {
+        next = update({ ..model, cpu: Bool.False }, 1, "${(index / 8).to_str()}${(index % 8).to_str()}")
+        restored = { ..next, cpu: Bool.True }
+        if restored.turn == "O" and restored.winner == "" { cpu_reply(restored) } else { restored }
     }
 }
 
@@ -88,7 +140,14 @@ view = |model| {
         "next=${model.turn}"
     }
     counts = "X=${count(cells, x_mark).to_str()} O=${count(cells, o_mark).to_str()}"
-    "${rows_text(cells)}plays=${model.plays.to_str()} ${counts} ${state}"
+    hint =
+        if model.winner != "" { "[Next] [Reset]" }
+        else {
+            best = best_move(cells, mark_of(model.turn))
+            "hint=${(best / 8).to_str()}${(best % 8).to_str()} (* = legal)  [Solo CPU] [Versus] [Reset]"
+        }
+    mode = if model.cpu { "solo vs CPU (you are X)" } else { "two players" }
+    "${rows_text(model)}plays=${model.plays.to_str()} ${counts} ${state} ${mode}\n${hint}"
 }
 
 ## This program wants nothing from the host.
@@ -135,6 +194,7 @@ records = |model| encode_or_crash(
         { key: "turn", value: RocJson.String(model.turn) },
         { key: "plays", value: RocJson.Number(model.plays.to_str()) },
         { key: "winner", value: RocJson.String(model.winner) },
+        { key: "cpu", value: RocJson.Bool(model.cpu) },
         {
             key: "app_result",
             value: RocJson.Object([
@@ -152,7 +212,7 @@ records = |model| encode_or_crash(
 ## over) followed by the 64-cell board. Moves played and the winner follow
 ## from the board, so nothing else is stored.
 snapshot : Model -> Str
-snapshot = |model| "${model.turn}${model.board}"
+snapshot = |model| "${model.turn}${model.board}${if model.cpu { "c" } else { "h" }}"
 
 ## A snapshot is only taken back if play could leave it: 64 known cells,
 ## the four centre cells filled (a piece is never removed), and a side to
@@ -161,7 +221,8 @@ snapshot = |model| "${model.turn}${model.board}"
 restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
-    cells = List.drop_first(bytes, 1)
+    cpu = List.last(bytes) == Ok(99)
+    cells = List.drop_first(if List.len(bytes) == 66 { List.drop_last(bytes, 1) } else { bytes }, 1)
     turn_byte = match List.first(bytes) {
         Ok(b) => b
         Err(_) => empty_cell
@@ -181,9 +242,9 @@ restore = |text| {
         board = bytes_to_str(cells, start_board)
         plays = count(cells, x_mark) + count(cells, o_mark) - 4
         if turn_byte == empty_cell {
-            { board: board, turn: "-", plays: plays, winner: final_winner(cells) }
+            { board: board, turn: "-", plays: plays, winner: final_winner(cells), cpu: cpu }
         } else {
-            { board: board, turn: mark_name(turn_byte), plays: plays, winner: "" }
+            { board: board, turn: mark_name(turn_byte), plays: plays, winner: "", cpu: cpu }
         }
     }
 }
@@ -199,25 +260,6 @@ bytes_to_str : List(U8), Str -> Str
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
     Ok(text) => text
     Err(_) => fallback
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed, "")
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
 }
 
 empty_cell : U8
@@ -276,47 +318,16 @@ move_of = |ev| {
 click_cell : Str -> U64
 click_cell = |ev| match RocJson.decode(ev) {
     Ok(doc) => {
-        is_release = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release"
-        is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
-        x = u64_field(doc, "x")
-        y = u64_field(doc, "y")
+        is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
+        is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
+        x = RocJson.get_number_u64_or(doc, "x", 255)
+        y = RocJson.get_number_u64_or(doc, "y", 255)
         if is_click and y <= 7 and x <= 7 y * 8 + x else 255
     }
     Err(_) => 255
 }
 
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field : RocJson, Str -> Str
-string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-bool_field : RocJson, Str -> Bool
-bool_field = |value, key|
-    match RocJson.as_bool(field(value, key)) {
-        Ok(b) => b
-        Err(_) => Bool.False
-    }
-
 ## A non-negative integer field; 255 when absent or not a U64.
-u64_field : RocJson, Str -> U64
-u64_field = |value, key|
-    match RocJson.as_number(field(value, key)) {
-        Ok(text) =>
-            match U64.from_str(text) {
-                Ok(n) => n
-                Err(_) => 255
-            }
-
-        Err(_) => 255
-    }
 
 cell_at : List(U8), U64 -> U8
 cell_at = |cells, index|
@@ -408,11 +419,14 @@ final_winner = |cells| {
     }
 }
 
-## Eight rows of eight cells, each ending in a newline.
-rows_text : List(U8) -> Str
-rows_text = |cells| {
+## Eight rows of eight cells, each ending in a newline. Legal moves
+## for the side to move show as * so buttons/eyes can find them.
+rows_text : Model -> Str
+rows_text = |model| {
+    cells = Str.to_utf8(model.board)
+    legal_moves = tap_choices(model)
     bytes = List.fold(
-        List.map_with_index(cells, |cell, index| { cell: cell, index: index }),
+        List.map_with_index(cells, |cell, index| { cell: if List.contains(legal_moves, index) { 42 } else { cell }, index: index }),
         [],
         |acc, entry| {
             with_cell = List.append(acc, entry.cell)
@@ -428,7 +442,7 @@ play : List(Str) -> Model
 play = |moves| List.fold(moves, init(0), |m, mv| update(m, 1, mv))
 
 expect init(0).board == start_board and List.len(Str.to_utf8(start_board)) == 64
-expect view(init(0)) == "--------\n--------\n--------\n---OX---\n---XO---\n--------\n--------\n--------\nplays=0 X=2 O=2 next=X"
+expect view(init(0)) == "--------\n--------\n---*----\n--*OX---\n---XO*--\n----*---\n--------\n--------\nplays=0 X=2 O=2 next=X two players\nhint=23 (* = legal)  [Solo CPU] [Versus] [Reset]"
 
 # A move flips the line it closes, and the turn passes to the other side.
 expect play(["23"]).board == "-------------------X-------XX------XO---------------------------" and play(["23"]).turn == "O"
@@ -477,7 +491,7 @@ full = play(List.concat(opening, ending))
 
 expect full.winner == "X" and full.plays == 60 and full.turn == "-"
 expect full.board == "XXXXXXXXXXXXXXXOXXOXOXOOXXXXXOXXXXOXOXXOXXXOOOXOXXOOOXXOXOOOOOOO"
-expect Str.contains(view(full), "\nplays=60 X=40 O=24 winner=X")
+expect Str.contains(view(full), "\nplays=60 X=40 O=24 winner=X") and Str.contains(view(full), "[Next]")
 expect update(full, 1, "reset") == init(0)
 expect update(full, 1, "  reset\n") == init(0)
 
@@ -526,3 +540,24 @@ expect {
 
 # Oracle: legal opening squares from the known positions above.
 expect tap_choices(init(0)) == [19, 26, 37, 44]
+
+# Solo: CPU answers every X move, takes corners, snapshot keeps mode,
+# and a full solo game reaches a winner with X playing first-legal.
+expect {
+    solo = update(init(0), 1, "solo")
+    after = update(solo, 1, "23")
+    solo.cpu and after.plays == 2 and after.turn == "X" and restore(snapshot(after)) == after
+    and update(after, 1, "versus").cpu == Bool.False
+}
+expect {
+    end = List.fold(List.repeat("", 70), update(init(0), 1, "solo"), |m, _step|
+        if m.winner != "" { m } else {
+            moves = tap_choices(m)
+            match List.first(moves) {
+                Ok(i) => update(m, 1, "${(i / 8).to_str()}${(i % 8).to_str()}")
+                Err(_) => m
+            }
+        })
+    end.winner != "" and end.turn == "-" and update(end, 1, "next").plays == 0
+    and update(end, 1, "next").cpu
+}

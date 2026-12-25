@@ -1,5 +1,9 @@
 # Crown Crossing. Each pawn advances one rank on every legal move,
 # so even without captures there are at most 8 * 3 steps.
+# Solo arcade: you are A (moving up), the CPU plays B and replies
+# immediately, preferring a crown, then a capture, then advancing.
+import lib.RocText
+
 Model : {
     board : List(Str),
     cursor : U64,
@@ -100,6 +104,36 @@ commit = |m, code| {
     }
 }
 
+# CPU (side B) choice over every legal code: winning the game
+# dominates, then capturing, then how far down the board it lands.
+cpu_code : Model -> U64
+cpu_code = |m|
+    List.fold(List.map_with_index(m.board, |_pawn, i| i), { code: 48, score: 0 }, |best, src|
+        List.fold([0, 1, 2], best, |acc, action| {
+            dst = target(m.board, "B", src, action)
+            if dst >= 16 {
+                acc
+            } else {
+                code = src + action * 16
+                won = if commit(m, code).outcome == "B" { 100 } else { 0 }
+                took = if action > 0 { 40 } else { 0 }
+                score = won + took + dst
+                if score > acc.score { { code: code, score: score } } else { acc }
+            }
+        })).code
+
+# One player move plus the CPU reply. `commit` stays pure so
+# snapshot replay (which records both sides' moves) is unchanged.
+solo : Model, U64 -> Model
+solo = |m, code| {
+    after = commit(m, code)
+    if after.outcome != "in_progress" or turn(after) != "B" {
+        after
+    } else {
+        { ..commit(after, cpu_code(after)), cursor: after.cursor }
+    }
+}
+
 update : Model, U64, Str -> Model
 update = |m, pid, key|
     if pid == 0 { m }
@@ -109,9 +143,9 @@ update = |m, pid, key|
     else if key == "d" and m.cursor % 4 < 3 { { ..m, cursor: m.cursor + 1 } }
     else if key == "w" and m.cursor >= 4 { { ..m, cursor: m.cursor - 4 } }
     else if key == "s" and m.cursor < 12 { { ..m, cursor: m.cursor + 4 } }
-    else if key == "x" { commit(m, m.cursor) }
-    else if key == "z" { commit(m, m.cursor + 16) }
-    else if key == "f" { commit(m, m.cursor + 32) }
+    else if key == "x" { solo(m, m.cursor) }
+    else if key == "z" { solo(m, m.cursor + 16) }
+    else if key == "f" { solo(m, m.cursor + 32) }
     else { m }
 
 status : Model -> Str
@@ -151,7 +185,7 @@ view = |m| {
     a = pawns(m.board, "A")
     b = pawns(m.board, "B")
     info = if m.outcome == "in_progress" { m.note } else { "Court closed" }
-    "CROWN CROSSING  ${status(m)}\nA up ${a.to_str()}   B down ${b.to_str()}   Moves ${List.len(m.moves).to_str()}${grid}\n${info}\nWASD move []   L/R screen sides\n${hint(m)}"
+    "CROWN CROSSING vs CPU  ${status(m)}\nA up ${a.to_str()}   B down ${b.to_str()}   Moves ${List.len(m.moves).to_str()}${grid}\n${info}\nWASD move []   L/R screen sides\n${hint(m)}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -164,28 +198,19 @@ records : Model -> Str
 records = |m| {
     a = pawns(m.board, "A")
     b = pawns(m.board, "B")
-    "{\"turns\":${List.len(m.moves).to_str()},\"a_pawns\":${a.to_str()},\"b_pawns\":${b.to_str()},\"app_result\":{\"app_id\":\"crown-crossing\",\"result_kind\":\"match\",\"players\":[\"A\",\"B\"],\"outcome\":\"${m.outcome}\",\"summary\":\"${status(m)}\"}}"
+    "{\"turns\":${List.len(m.moves).to_str()},\"a_pawns\":${a.to_str()},\"b_pawns\":${b.to_str()},\"app_result\":{\"app_id\":\"crown-crossing\",\"result_kind\":\"match\",\"players\":[\"A\",\"CPU\"],\"outcome\":\"${m.outcome}\",\"summary\":\"${status(m)}\"}}"
 }
 
 # Two decimal digits per code. Replaying a canonical transcript also
 # validates moves that depend on earlier turns and rejects trailing data.
-pair : U64 -> Str
-pair = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
-
 snapshot : Model -> Str
 snapshot = |m| {
-    start = "C1${pair(m.cursor)}"
-    List.fold(m.moves, start, |s, n| "${s}${pair(n)}")
-}
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
+    start = "C1${RocText.zero_pad(m.cursor, 2)}"
+    List.fold(m.moves, start, |s, n| "${s}${RocText.zero_pad(n, 2)}")
 }
 
 number : List(U8), U64 -> U64
-number = |bytes, i| match U64.from_str(as_text(List.sublist(bytes, { start: i, len: 2 }))) {
+number = |bytes, i| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: i, len: 2 }))) {
     Ok(n) => n
     Err(_) => 99
 }
@@ -211,28 +236,31 @@ restore = |text| {
 }
 
 play : Str -> Model
-play = |keys| List.fold(Str.to_utf8(keys), init(0), |m, byte| update(m, 1, as_text([byte])))
+play = |keys| List.fold(Str.to_utf8(keys), init(0), |m, byte| update(m, 1, RocText.text_of([byte])))
 
-finish = play("xwwdddxaaasxdddxwaaaf")
+# Greedy line against the CPU: the CPU captures three pawns and
+# blocks the last one, so the match ends instead of stalling.
+finish = play("xxssdxsdzx")
 
-expect finish.outcome == "A" and Str.contains(records(finish), "\"outcome\":\"A\"")
+expect finish.outcome == "B" and Str.contains(records(finish), "\"outcome\":\"B\"")
 expect update(finish, 1, "x") == finish and update(finish, 1, "reset") == init(0)
 expect restore(snapshot(finish)) == finish and restore("${snapshot(finish)}00") == init(0)
 expect restore("junk") == init(0) and restore("C19999") == init(0)
 expect update(init(0), 0, "x") == init(0) and update(init(0), 1, "tick") == init(0)
 
-# A advances along the left file, then takes B on the top rank.
-expect finish.cursor == 1 and pawns(finish.board, "B") == 3 and pawns(finish.board, "A") == 4
-expect finish.moves == [12, 3, 8, 7, 36]
+expect finish.cursor == 5 and pawns(finish.board, "B") == 3 and pawns(finish.board, "A") == 1
+expect finish.moves == [12, 3, 8, 17, 13, 36, 30, 7, 9, 32]
+# The CPU replies inside the same keypress.
+expect List.len(play("x").moves) == 2 and turn(play("x")) == "A"
 expect play("zf") == init(0) and play("xwwx").outcome == "in_progress"
 expect {
     faced = play("xwwxs")
     update(faced, 1, "x") == faced and restore(snapshot(faced)) == faced
 }
 expect {
-    before = play("xwwdddxaaasxdddxwaaa")
+    before = play("xxs")
     update(before, 1, "z") == before and update(before, 1, "x") == before
-    and target(before.board, "A", 4, 2) == 1
+    and target(before.board, "A", 13, 0) == 9
 }
 expect !mobile([".", ".", ".", ".", "B", ".", ".", ".", "A", ".", ".", ".", ".", ".", ".", "."], "B")
 expect restore("C11244") == init(0)

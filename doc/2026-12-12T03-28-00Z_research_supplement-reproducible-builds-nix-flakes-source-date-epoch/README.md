@@ -50,3 +50,10 @@ Primary references:
 3. **Run Differential Rebuild Checks**: Periodically rebuild release artifacts on two
    distinct build hosts (different paths, clock times, and locales) and assert identical
    SHA-256 digests before publishing release checksums.
+| Property | Specification Requirement |
+| --- | --- |
+| **Canonical Format** | ASCII representation of a base-10 integer number of seconds since the Unix epoch (`1970-01-01T00:00:00Z`), excluding leap seconds |
+| **Propagation Rule** | Build processes **MUST NOT** unset `SOURCE_DATE_EPOCH` for child processes; downstream compilers, archivers, and doc generators inherit it |
+| **Tool Adoption** | Consumed directly by build scripts (Python, shell), archive tools (`tar`, `zip`), and packaging ecosystems (Nix, Debian, Rust build scripts) |
+  --numeric-owner`), sort order (`--sort=name`), and mtimes (`--mtime="@$SOURCE_DATE_EPOCH"
+  --clamp-mtime`) when packaging release tarballs.

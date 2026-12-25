@@ -19,6 +19,7 @@ Use this skill when creating a new Roc game/utility under `pkgs/id/apps/<id>/`, 
 ## 2. Standard App Layout & Multi-Host Parity
 
 Every Roc app under `pkgs/id/apps/<id>/` ships with:
+
 - `app.toml` — declares `[app]` (`id`, `name`, `version`, `description`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/<id>"`), and `[platforms]` (`supported`, `default_surface`, `line_mode`, `wasm_bundle`, `purity`, `permissions`).
 - `game/main.roc` + `game/Game.roc` (for games) OR `core/main.roc` + `core/App.roc` (for utilities/tools).
 - `program/main.roc` (`roc-world`), `web/main.roc` + executable `web/build.sh` (`roc-web-wasm`), `stdio/main.roc` (`roc-stdio`).
@@ -27,6 +28,7 @@ Every Roc app under `pkgs/id/apps/<id>/` ships with:
 ## 3. Shared Zero-Dependency Pure Roc Libraries
 
 Import from `pkgs/id/packages/` (verified zero-dependency via `roc_package_import_policy.py`):
+
 - `id-rpg-core` (`Health`, `Inventory`, `Npc`, `Quest`, `Combat`) — health/lives, equipment slots, NPCs, DAG quests, multi-phase bosses, duels, team battles.
 - `id-economy` (`Currency`, `Trade`, `Auction`) — multi-currency conservation, atomic two-phase escrow trades, auction houses with fees & outbid refunds.
 - `id-social` (`Identity`, `Chat`, `Group`) — profiles/character creation, channels/DMs, parties/guilds/ready checks.

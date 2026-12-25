@@ -33,6 +33,8 @@ export const MIGRATED_TABLES = [
   "bridge_waiting",
   "bridge_waiting_by_dep",
   "bridge_meta",
+  "bridge_log_offsets",
+  "bridge_consumer_groups",
 ] as const;
 export type MigratedTable = (typeof MIGRATED_TABLES)[number];
 

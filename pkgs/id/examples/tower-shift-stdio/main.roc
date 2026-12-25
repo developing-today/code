@@ -5,6 +5,11 @@ app [program] {
 
 import game.Tower
 
+## Pure Roc stdio guest for `../roc-stdio/platform.roc` (`roc_init`, `roc_update`,
+## `roc_view` over `x64musl`; see `../roc-stdio/README.md` and `../roc-world/ABI.md`).
+## Starts with 3 disks (ignoring the host `U64` seed/mode code), bounds `TS1`
+## checkpoints to 778 UTF-8 bytes / 256 moves, and emits plain text from `view`.
+
 Model : { state : Tower.State, history : List(Str), reply : Str }
 
 program = { init, update, view }

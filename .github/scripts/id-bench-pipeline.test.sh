@@ -26,7 +26,7 @@ bench_step="$(awk '
 grep -Fq 'continue-on-error: true' <<<"$bench_step"
 grep -Fq 'shell: bash' <<<"$bench_step"
 grep -Fq 'steps.bench.outcome' "$workflow"
-grep -Fq 'The benchmark run did not complete' "$workflow"
+grep -Fq 'id-bench-record.sh report-gate "$BENCH_OUTCOME" "$GITHUB_STEP_SUMMARY"' "$workflow"
 
 # GitHub's explicit `shell: bash` runs bash with -eo pipefail. `tee` succeeds,
 # but the benchmark's nonzero exit must remain the pipeline status.
@@ -40,14 +40,12 @@ fi
 [[ -s "$tmp/bench-output.txt" ]]
 [[ $bench_outcome == failure ]]
 
-# Exercise the same failure branch used by the comparison step and ensure it
-# emits the explicit warning rather than a successful no-regression verdict.
-if [[ $bench_outcome != success ]]; then
-  printf '%s\n' 'The benchmark run did not complete; there are no results to compare.' >"$tmp/summary.txt"
-else
-  printf '%s\n' 'No benchmark regressions.' >"$tmp/summary.txt"
+summary="$tmp/summary.txt"
+if bash "$repo_root/.github/scripts/id-bench-record.sh" report-gate "$bench_outcome" "$summary"; then
+  echo 'report-gate unexpectedly accepted a failed benchmark run' >&2
+  exit 1
 fi
 
-grep -Fq 'The benchmark run did not complete' "$tmp/summary.txt"
-! grep -Fq 'No benchmark regressions.' "$tmp/summary.txt"
+grep -Fq 'The benchmark run did not complete (step outcome: failure)' "$summary"
+! grep -Fq 'No benchmark regressions.' "$summary"
 echo 'id-bench pipeline failure regression passed'

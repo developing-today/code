@@ -14,7 +14,7 @@ file (`~/.local/state/queue-transport-alert/state.json` by default):
 
 - **Probe:** `fleet queue health` by default, `--probe-cmd` to change
   it, or `--tcp host:port` for a bare connect that needs no fleet
-  binary. Bounded by `--probe-timeout` (60s). It never uses the queue
+  binary. Bounded by `--probe-timeout` (60s CLI default; the shipped systemd service overrides this to `--probe-timeout 10`). It never uses the queue
   it watches.
 - **Alert:** on `--threshold` consecutive failures (default 2) it alerts
   once per outage window. With `--apply` it searches open issues whose
@@ -60,10 +60,16 @@ because the incident search dedupes across them:
   to the main chat. This is the only placement that sees the broker host
   itself being off.
 - **On the broker host**, `systemd/queue-transport-alert.{service,timer}`
-  as user units. They probe the Tailscale listener with `--tcp`, which
-  catches tailscaled or the broker being stopped while the host is up,
-  as on 2026-11-18. Observe-only until
-  `~/.config/queue-transport-alert/mode` reads `apply`.
+  as user units (`OnBootSec=5m`, `OnUnitActiveSec=10m`,
+  `RandomizedDelaySec=30s`). The service probes the Tailscale listener
+  with `--tcp 100.99.113.103:4801 --probe-timeout 10`, which catches
+  tailscaled or the broker being stopped while the host is up, as on
+  2026-11-18. Observe-only until `~/.config/queue-transport-alert/mode`
+  reads `apply`. Fleet-wide schedule status is tracked in
+  [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md)
+  (Surface 2b lists `queue-transport-alert.timer` as repo-shipped/not yet
+  installed per `#17365`; Surface 7 records the former Cloudflare Worker cron
+  trigger as retired per `#16242`).
 
 ## Tests
 
@@ -76,3 +82,11 @@ recording fake. Covered: one incident per window, dedupe onto an open
 incident, quiet continuing outage, one recovery note and no close,
 quiet sub-threshold blips, retry after a failed write,
 observe mode, corrupt state, and the command/TCP probes.
+
+## Schedule & CI registry alignment
+
+Cross-reference with `doc/fleet-schedule-registry.md` (Surface 2b, Surface 4, and Surface 7, #17365, #6369, #16242):
+
+- **User systemd timer (`systemd/queue-transport-alert.timer`):** `OnBootSec=5m`, `OnUnitActiveSec=10m`, `RandomizedDelaySec=30s` (`WantedBy=timers.target`), invoking `systemd/queue-transport-alert.service` (`--tcp 100.99.113.103:4801 --probe-timeout 10`, overriding the 60s CLI default, and adding `--apply` only when `~/.config/queue-transport-alert/mode` reads `apply`).
+- **Retired Cloudflare Worker sibling:** the former `*/10 * * * *` Worker cron trigger (`pkgs/queue-transport-alert/worker/`) was retired on 2026-11-27 (#16242) once the PM console edge took over broker probing (#13503 slice 2).
+- **Nightly CI (`17 7 * * *` UTC + `workflow_dispatch`):** `.github/workflows/scripts-test.yml` runs `scripts/fleet/queue-transport-alert/test_check_transport.py`.

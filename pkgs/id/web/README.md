@@ -44,13 +44,16 @@ defaults to `raw`.
 
 - `version`: u64 - Document version number
 - `doc`: JSON object - ProseMirror document JSON
-- `steps`: Array of JSON objects - ProseMirror steps
-- `clientID`: u64 - Unique client identifier
+- `mode`: String - Document editing mode (`rich`, `markdown`, `plain`, `raw`, `media`, or `binary`)
+- `steps`: Array of JSON objects - ProseMirror steps (at most `MAX_STEPS_PER_MESSAGE = 1,000` per message)
+- `clientID`: u64 - Unique numeric client identifier for Steps/Update/Cursor/CursorRemove (`AuthOk.client_id` is a `String`)
 - `clientIDs`: Array of u64 - Client IDs corresponding to steps
-- `head`: u64 - Cursor head position
-- `anchor`: u64 - Selection anchor position (equals head for cursor, differs for selection)
-- `name`: String (optional) - Display name for cursor tooltip
+- `head`: u32 - Cursor head position in `Cursor` (`Checkpointed.head` is a hex `String` of the new note head)
+- `anchor`: u32 - Selection anchor position (equals head for cursor, differs for selection)
+- `name`: String (optional) - Display name for cursor tooltip or authenticated session
 - `idleSecs`: u64 (optional) - Seconds cursor has been idle, only sent on initial load
+- `token`: String - Authentication bearer token (`Auth` required; `AuthOk` optional refreshed token)
+- `text`: String - Explicit note body text sent in `Checkpoint` (note sessions only)
 
 ### Connection Flow
 
@@ -173,26 +176,34 @@ Built assets are embedded in the Rust binary via `rust-embed`.
 ```
 web/
 ├── src/
-│   ├── main.ts         # Entry point, SPA navigation, file operations (rename, copy)
-│   ├── input.css       # TailwindCSS v4 + DaisyUI entry point (themes, CRT effects, all styles)
-│   ├── editor.ts       # ProseMirror setup, schema, menu
-│   ├── collab.ts       # WebSocket client, MessagePack protocol
-│   ├── cursors.ts      # Cursor/selection plugin with fade
-│   ├── theme.ts        # Theme switching
-│   ├── search-panel.ts # Find & replace panel (Ctrl+F / Ctrl+H)
-│   ├── highlight.ts    # Syntax highlighting via Shiki
-│   ├── cursor-utils.ts # Cursor opacity, color, tooltip clustering
-│   ├── goto-line.ts    # Go-to-line dialog (Ctrl+G)
-│   ├── indent.ts       # Tab indentation (2-space)
-│   ├── active-line.ts  # Active line highlight plugin
-│   ├── wrap.ts         # Word wrap toggle (Alt+Z)
-│   ├── home.ts         # Home page (world list, tagged documents, global chat)
-│   ├── navigation.ts   # SPA navigation
-│   ├── world.ts        # World surface (bridge client, forms, records)
-│   ├── world-*.ts      # World helpers (http, keyboard, seed, surface)
-│   └── *.test.ts       # Unit tests alongside the modules they cover
-├── dist/               # Built output (contents git-ignored; the directory itself is tracked with a .gitkeep)
-├── bun.nix             # Offline npm dependency fetching for nix sandbox
+│   ├── main.ts                  # Entry point, SPA navigation, file operations (rename, copy)
+│   ├── input.css                # TailwindCSS v4 + DaisyUI entry point (themes, CRT effects, all styles)
+│   ├── editor-compat.css        # Editor compatibility stylesheet
+│   ├── editor.ts                # ProseMirror setup, schema, menu (with editor-chrome.ts, editor-tag-load.ts)
+│   ├── collab.ts                # WebSocket client, MessagePack protocol (with collab-step-budget.ts)
+│   ├── cursors.ts               # Cursor/selection plugin with fade (with cursor-utils.ts)
+│   ├── theme.ts                 # Theme switching
+│   ├── search-panel.ts          # Find & replace panel (Ctrl+F / Ctrl+H)
+│   ├── highlight.ts             # Syntax highlighting via Shiki
+│   ├── goto-line.ts             # Go-to-line dialog (Ctrl+G)
+│   ├── indent.ts                # Tab indentation (2-space)
+│   ├── active-line.ts           # Active line highlight plugin
+│   ├── wrap.ts                  # Word wrap toggle (Alt+Z)
+│   ├── auto-save.ts             # Auto-save, save-filename.ts, save-shortcut.ts, draft-store.ts
+│   ├── documents.ts             # Document list, file-browser.ts, file-batch.ts, file-op-responses.ts, download-menu.ts
+│   ├── image-browser.ts         # Image browser, image-node-view.ts, image-upload.ts
+│   ├── identity-session.ts      # Identity session, identity-refresh.ts, settings-identity.ts, capability-grants.ts
+│   ├── home.ts                  # Home page (world list, tagged documents, global chat, header-subtitle.ts)
+│   ├── navigation.ts            # SPA navigation, asset-reload.ts, server-opener.ts, tags-response.ts
+│   ├── sw.ts                    # Service worker, sw-policy.ts, offline-working-set.ts
+│   ├── world.ts                 # World surface (bridge client, shell-contract.ts, screen-codec.ts, phaser-scene-adapter.ts)
+│   ├── world-*.ts               # World helpers (documents-list, form, http, keyboard, seed, snapshot-store, surface, test-connect, ticket, ticket-preflight, viewport)
+│   ├── repl-panel.ts            # In-browser shell-contract REPL panel (lazy-loaded on #shell-repl)
+│   ├── input/                   # Input handling helpers
+│   ├── test-fixtures/           # ProseMirror step corpus generator and fixtures
+│   └── *.test.ts                # Unit tests alongside the modules they cover
+├── dist/                        # Built output (contents git-ignored; the directory itself is tracked with a .gitkeep)
+├── bun.nix                      # Offline npm dependency fetching for nix sandbox
 └── package.json
 ```
 

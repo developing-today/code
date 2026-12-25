@@ -1,4 +1,7 @@
 //! One Roc WebAssembly guest per flight. Storage handoffs never touch it.
+//! Drives a `../../roc-web-wasm/ABI.md` (`roc-web-wasm` ABI v1) guest via
+//! `../../roc-egui/src/guest.rs` (`web_abi_version`, `web_init`, `web_view`,
+//! `web_records`, `web_alloc`/`web_update`/`web_free`) with `feedback.rs`.
 #[path = "feedback.rs"]
 mod feedback;
 use crate::hosts::Host;

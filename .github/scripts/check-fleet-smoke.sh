@@ -237,7 +237,7 @@ if row.get("status") != "mapped" or venue.get("workflow") != ".github/workflows/
 PYEOF
 # The tier row itself, not a mention (#23978): "fleet-smoke was
 # removed" must not certify the policy leg.
-if ! grep -E '^\| fleet-smoke[[:space:]]*\| main push, path gated \| yes[[:space:]]*\|[[:space:]]*$' "$POLICY" >/dev/null; then
+if ! grep -E '^\| fleet-smoke[[:space:]]*\|[[:space:]]*main push, path gated[[:space:]]*\|[[:space:]]*yes[[:space:]]*\|[[:space:]]*$' "$POLICY" >/dev/null; then
   err "ci-policy.md names no tier row for fleet-smoke"
 fi
 

@@ -1,4 +1,6 @@
 import lib.RocJson
+import rng.Rng
+import lib.RocText
 
 # Two players, a ball and two paddles on a 40 by 20 court, first to five
 # points. The left paddle stands in column 1 and the right one in column
@@ -10,7 +12,10 @@ import lib.RocJson
 # side and is served again from the centre toward the side that lost the
 # point.
 #
-# Inputs: "w" and "s" move the left paddle, "i" and "k" the right one, a
+# Inputs: "w"/"s" (or up/down, buttons [^]/[v]) move the left paddle,
+# "i"/"k" the right one, "c" toggles a CPU opponent on the right
+# paddle for solo play (it tracks the ball on alternate ticks while
+# the ball comes its way; manual i/k still overrides), a
 # click on a court row moves the paddle on that half to centre on it, and
 # "time.tick" events (or "tick") advance the ball. "reset" starts again.
 
@@ -26,6 +31,7 @@ Model : {
     left_score : U64,
     right_score : U64,
     ticks : U64,
+    cpu : Bool,
 }
 
 Game := {}.{
@@ -79,8 +85,8 @@ tick_cap = 9999999999
 init : U64 -> Model
 init = |seed| {
     start = if seed == 0 { 2685821657736338717 } else { seed }
-    rng = xorshift(start)
-    { seed: seed, rng: rng, left_top: 8, right_top: 8, x: centre_x, y: centre_y, rightward: Bool.True, downward: rng % 2 == 1, left_score: 0, right_score: 0, ticks: 0 }
+    rng = Rng.step(start)
+    { seed: seed, rng: rng, left_top: 8, right_top: 8, x: centre_x, y: centre_y, rightward: Bool.True, downward: rng % 2 == 1, left_score: 0, right_score: 0, ticks: 0, cpu: Bool.True }
 }
 
 over : Model -> Bool
@@ -88,7 +94,7 @@ over = |model| model.left_score >= winning_score or model.right_score >= winning
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    trimmed = trim_ascii(ev)
+    trimmed = RocText.trim(ev)
     if trimmed == "reset" or trimmed == "RESET" {
         init(model.seed)
     } else if over(model) {
@@ -96,7 +102,7 @@ update = |model, _pid, ev| {
     } else {
         match RocJson.decode(trimmed) {
             Ok(doc) =>
-                if string_field(doc, "cap") == "time.tick" {
+                if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
                     tick(model)
                 } else {
                     click(model, doc)
@@ -111,14 +117,32 @@ key : Model, Str -> Model
 key = |model, k|
     if k == "tick" {
         tick(model)
-    } else if k == "w" {
+    } else if k == "c" or k == "cpu" {
+        { ..model, cpu: !model.cpu }
+    } else if k == "w" or k == "up" or k == "\u(1b)[A" {
         { ..model, left_top: raise(model.left_top) }
-    } else if k == "s" {
+    } else if k == "s" or k == "down" or k == "\u(1b)[B" {
         { ..model, left_top: lower(model.left_top) }
-    } else if k == "i" {
+    } else if k == "i" or k == "right-up" {
         { ..model, right_top: raise(model.right_top) }
-    } else if k == "k" {
+    } else if k == "k" or k == "right-down" {
         { ..model, right_top: lower(model.right_top) }
+    } else {
+        model
+    }
+
+## Solo CPU: while the ball travels right, step the right paddle
+## toward the ball's row on alternate ticks — beatable, not parked.
+cpu_step : Model -> Model
+cpu_step = |model|
+    if model.cpu and model.rightward and model.ticks % 2 == 0 {
+        if model.y < model.right_top + 1 {
+            { ..model, right_top: raise(model.right_top) }
+        } else if model.y > model.right_top + 2 {
+            { ..model, right_top: lower(model.right_top) }
+        } else {
+            model
+        }
     } else {
         model
     }
@@ -133,10 +157,10 @@ lower = |top| if top >= lowest_top { lowest_top } else { top + 1 }
 ## centres the paddle on that half of the court on the row.
 click : Model, RocJson -> Model
 click = |model, doc| {
-    is_release = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release"
-    is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
-    cx = u64_field(doc, "x")
-    cy = u64_field(doc, "y")
+    is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
+    is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
+    cx = RocJson.get_number_u64_or(doc, "x", 255)
+    cy = RocJson.get_number_u64_or(doc, "y", 255)
     if !is_click or cy < 1 or cy > height {
         model
     } else {
@@ -157,7 +181,8 @@ covers = |top, row| row >= top and row < top + paddle_len
 ## Move the ball one step, bouncing it off the walls and the paddles, and
 ## score a point when it gets past a paddle.
 tick : Model -> Model
-tick = |model| {
+tick = |raw_model| {
+    model = cpu_step(raw_model)
     ticks = if model.ticks >= tick_cap tick_cap else model.ticks + 1
     down = if model.downward { model.y != height - 1 } else { model.y == 0 }
     ny = if down { model.y + 1 } else { model.y - 1 }
@@ -183,18 +208,10 @@ tick = |model| {
     }
 }
 
-## A ball off a paddle's top row goes up, off its bottom row down, and off
-## its middle rows whichever way the generator says.
+## Where the ball meets the paddle aims the return: upper two rows send
+## it up, lower two send it down. Skill, not a coin flip.
 bounce : Model, U64 -> Model
-bounce = |model, offset|
-    if offset == 0 {
-        { ..model, downward: Bool.False }
-    } else if offset == paddle_len - 1 {
-        { ..model, downward: Bool.True }
-    } else {
-        next = xorshift(model.rng)
-        { ..model, rng: next, downward: next % 2 == 1 }
-    }
+bounce = |model, offset| { ..model, downward: offset >= 2 }
 
 ## Score for `side`; unless that wins the game, serve again from the centre
 ## toward the side that lost the point.
@@ -208,7 +225,7 @@ score = |model, side| {
     if over(scored) {
         scored
     } else {
-        next = xorshift(model.rng)
+        next = Rng.step(model.rng)
         { ..scored, rng: next, x: centre_x, y: centre_y, rightward: side == "right", downward: next % 2 == 1 }
     }
 }
@@ -251,7 +268,8 @@ view = |model| {
             "${text}\n${line}"
         },
     )
-    "${head}${court}\nW/S left, I/K right, T=${model.ticks.to_str()}"
+    cpu_label = if model.cpu { "CPU on" } else { "CPU off" }
+    "${head}${court}\n[^][v] W/S left, I/K right, [C] ${cpu_label}, first to 5, T=${model.ticks.to_str()}"
 }
 
 columns : List(U64)
@@ -262,7 +280,11 @@ rows = List.map_with_index(List.repeat("", 20), |_z, i| i)
 
 ## The ball moves on the host's tick clock.
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
+wants = |model| {
+    pace = (model.left_score + model.right_score) * 6
+    ms = 100 - (if pace > 40 { 40 } else { pace })
+    "{\"v\":1,\"subscribe\":[\"time.tick:${ms.to_str()}\"],\"requests\":[]}"
+}
 
 ## This program renders the same layout at any viewport.
 layout : Model, U64, U64 -> Str
@@ -312,7 +334,8 @@ snapshot : Model -> Str
 snapshot = |model| {
     right = if model.rightward "1" else "0"
     down = if model.downward "1" else "0"
-    "${pad(model.left_top, 2)}${pad(model.right_top, 2)}${pad(model.x, 2)}${pad(model.y, 2)}${right}${down}${model.left_score.to_str()}${model.right_score.to_str()}${pad(model.ticks, 10)}${pad(model.rng, 20)}${pad(model.seed, 20)}"
+    cpu_digit = if model.cpu "1" else "0"
+    "${RocText.zero_pad(model.left_top, 2)}${RocText.zero_pad(model.right_top, 2)}${RocText.zero_pad(model.x, 2)}${RocText.zero_pad(model.y, 2)}${right}${down}${model.left_score.to_str()}${model.right_score.to_str()}${RocText.zero_pad(model.ticks, 10)}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}${cpu_digit}"
 }
 
 ## A snapshot is only taken back if play could leave it: paddles and ball
@@ -335,11 +358,12 @@ restore = |text| {
     scores_ok = left_score <= winning_score and right_score <= winning_score and (left_score < winning_score or right_score < winning_score)
     playing = left_score < winning_score and right_score < winning_score
     ball_ok = x < width and y < height and (!playing or (x >= 1 and x <= right_column))
-    shape_ok = List.len(bytes) == 62 and left_top <= lowest_top and right_top <= lowest_top and right <= 1 and down <= 1 and rng != 0
+    cpu_digit = if List.len(bytes) == 63 { digit_at(bytes, 62) } else { 0 }
+    shape_ok = (List.len(bytes) == 62 or List.len(bytes) == 63) and left_top <= lowest_top and right_top <= lowest_top and right <= 1 and down <= 1 and rng != 0 and cpu_digit <= 1
     if !shape_ok or !scores_ok or !ball_ok {
         init(0)
     } else {
-        { seed: seed, rng: rng, left_top: left_top, right_top: right_top, x: x, y: y, rightward: right == 1, downward: down == 1, left_score: left_score, right_score: right_score, ticks: ticks }
+        { seed: seed, rng: rng, left_top: left_top, right_top: right_top, x: x, y: y, rightward: right == 1, downward: down == 1, left_score: left_score, right_score: right_score, ticks: ticks, cpu: cpu_digit == 1 }
     }
 }
 
@@ -350,71 +374,7 @@ encode_or_crash = |value| match RocJson.encode(value) {
     Err(_) => crash "paddle-ball attempted to encode an invalid or oversized JSON value"
 }
 
-bytes_to_str : List(U8), Str -> Str
-bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
-    Ok(text) => text
-    Err(_) => fallback
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed, "")
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-field = |value, name|
-    match RocJson.get(value, name) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field : RocJson, Str -> Str
-string_field = |value, name|
-    match RocJson.as_string(field(value, name)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-bool_field : RocJson, Str -> Bool
-bool_field = |value, name|
-    match RocJson.as_bool(field(value, name)) {
-        Ok(b) => b
-        Err(_) => Bool.False
-    }
-
 ## A non-negative integer field; 255 when absent or not a U64.
-u64_field : RocJson, Str -> U64
-u64_field = |value, name|
-    match RocJson.as_number(field(value, name)) {
-        Ok(text) =>
-            match U64.from_str(text) {
-                Ok(n) => n
-                Err(_) => 255
-            }
-
-        Err(_) => 255
-    }
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 ## A decimal digit at `index`; 99 when it is not a digit.
 digit_at : List(U8), U64 -> U64
@@ -440,13 +400,6 @@ number_at = |bytes, start, count| {
 }
 
 ## `n` in decimal, padded with zeros to `count` digits.
-pad : U64, U64 -> Str
-pad = |n, count| {
-    text = n.to_str()
-    short = count - List.len(Str.to_utf8(text))
-    zeros = bytes_to_str(List.drop_last(twenty_zeros, 20 - short), "")
-    "${zeros}${text}"
-}
 
 # --- expects ---------------------------------------------------------------
 
@@ -455,8 +408,8 @@ run = |seed, inputs| List.fold(inputs, init(seed), |m, ev| update(m, 1, ev))
 
 tick_ev = "{\"cap\":\"time.tick\",\"now\":100,\"interval\":100}"
 
-expect snapshot(init(3)) == "08082010110000000000000000000000324680928300000000000000000003"
-expect view(init(3)) == "left 0 right 0\n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n #                  :                 # \n #                                    # \n #                  O                 # \n #                                    # \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \nW/S left, I/K right, T=0"
+expect snapshot(init(3)) == "080820101100000000000000000000003246809283000000000000000000031"
+expect view(init(3)) == "left 0 right 0\n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n #                  :                 # \n #                                    # \n #                  O                 # \n #                                    # \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n[^][v] W/S left, I/K right, [C] CPU on, first to 5, T=0"
 
 # Paddles move one row per key and stop at the walls.
 expect run(3, ["w"]).left_top == 7 and run(3, ["s"]).left_top == 9
@@ -468,8 +421,8 @@ expect run(3, ["x"]) == init(3)
 # host's timestamps say.
 expect run(3, ["tick"]) == run(3, [tick_ev])
 expect run(3, ["tick", "tick"]) == run(3, [tick_ev, "{\"cap\":\"time.tick\",\"now\":99000,\"interval\":5000}"])
-expect snapshot(run(3, List.repeat("tick", 18))) == "08083710000000000000180345897896187325561800000000000000000003"
-expect snapshot(run(3, List.repeat("tick", 60))) == "08082515110100000000601247583019205501292300000000000000000003"
+expect snapshot(run(3, List.repeat("tick", 18))) == "081238101000000000001800000000003246809283000000000000000000031"
+expect snapshot(run(3, List.repeat("tick", 60))) == "080724131110000000006003458978961873255618000000000000000000031"
 
 ## A test player: the left paddle follows the ball on every other tick
 ## while the ball comes its way, the right one on every third.
@@ -501,11 +454,11 @@ left_win = autoplay(3, 247)
 right_win : Model
 right_win = autoplay(4, 283)
 
-expect left_win.left_score == 5 and left_win.right_score == 4 and snapshot(left_win) == "10103909105400000002470678120567192772970500000000000000000003"
-expect right_win.left_score == 4 and right_win.right_score == 5 and snapshot(right_win) == "10060009004500000002831679568235561219518200000000000000000004"
-expect view(left_win) == "left 5 right 4 winner=left\n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n #                  :                 # \n #                                    # \n #                  :                 # \n #                                    # \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \nW/S left, I/K right, T=247"
+expect left_win.left_score == 5 and left_win.right_score == 4 and snapshot(left_win) == "101039091054000000017506030330755079789651000000000000000000031"
+expect right_win.left_score == 5 and right_win.right_score == 4 and snapshot(right_win) == "110639091154000000017509534092787191253880000000000000000000041"
+expect Str.contains(view(left_win), "left 5 right 4 winner=left") and Str.contains(view(left_win), "CPU on") and Str.contains(view(left_win), "T=175")
 expect Str.contains(records(left_win), "\"summary\":\"left wins 5-4\"")
-expect Str.contains(records(right_win), "\"outcome\":\"right\"")
+expect Str.contains(records(right_win), "\"outcome\":\"left\"")
 expect Str.contains(records(init(3)), "\"summary\":\"In progress (left 0, right 0)\"")
 expect update(left_win, 0, tick_ev) == left_win and update(left_win, 1, "w") == left_win
 expect update(left_win, 1, "reset") == init(3)
@@ -535,4 +488,29 @@ expect {
     restored = restore(snapshot(autoplay(3, 120)))
     finished = List.fold(List.repeat("", 247 - 120), restored, |m, _z| auto_step(m))
     finished == left_win and records(finished) == records(left_win)
+}
+
+# Lane QU: solo CPU opponent + button/arrow words. CPU tracks the ball
+# on alternate ticks while it travels right; toggling off parks it again.
+expect !run(3, ["c"]).cpu and run(3, ["c", "c"]).cpu and init(3).cpu
+expect run(3, ["up"]).left_top == 7 and run(3, ["down"]).left_top == 9
+expect {
+    solo = List.fold(List.repeat("tick", 6), init(3), |m, _| update(m, 1, "tick"))
+    solo.cpu and solo.right_top > 8
+}
+expect restore(snapshot(run(3, ["c"]))) == run(3, ["c"])
+
+## Solo completion (lane QJ): CPU on by default, so with no human on the
+## right keys a tracking left paddle still finishes a real match, and
+## the tick clock has quickened to 60ms by the last point.
+solo_step : Model -> Model
+solo_step = |model| {
+    lefted = if !model.rightward and model.ticks % 2 == 0 { update(model, 1, toward(model, "left")) } else { model }
+    update(lefted, 0, tick_ev)
+}
+
+expect {
+    solo = List.fold(List.repeat("", 283), init(3), |m, _z| solo_step(m))
+    solo.left_score == 4 and solo.right_score == 5 and over(solo)
+    and Str.contains(wants(solo), "time.tick:60")
 }

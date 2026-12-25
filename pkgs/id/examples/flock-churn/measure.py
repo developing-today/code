@@ -1,4 +1,7 @@
 """Run with python3 -I measure.py and redirect stdout to NDJSON. No arguments."""
+# ABI boundary: native CLI benchmark harness emitting NDJSON for summarize.py;
+# invokes no Wasm guest exports from ../roc-world/ABI.md (`plaza_*`, v1)
+# or ../roc-web-wasm/ABI.md (`web_*`, v1).
 
 import hashlib
 import json
@@ -32,7 +35,7 @@ def measure():
         "compiler": capture("rustc", "-V"),
         "binary_sha256": hashlib.sha256(exe.read_bytes()).hexdigest(),
         "lock_sha256": hashlib.sha256(Path("Cargo.lock").read_bytes()).hexdigest(),
-        "fields_ns": ["apply", "update", "query", "export"],
+        "fields_ns": ["apply", "update", "query", "export_sorted", "export_dense"],
     }), flush=True)
     names = ["table", "sparse", "shipyard", "flecs"]
     for n in (1000, 10000):
@@ -44,7 +47,7 @@ def measure():
                         ticks = sample["tick_ns"]
                         if (
                             len(ticks) != 120
-                            or any(len(tick) != 4 or any(t < 0 for t in tick) for tick in ticks)
+                            or any(len(tick) != 5 or any(t < 0 for t in tick) for tick in ticks)
                             or sample["accepted"] != n
                             or sample["host"] != kind
                             or sample["replace_percent"] != rate

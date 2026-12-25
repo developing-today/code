@@ -3,6 +3,8 @@ id = "sourdough-hydration"
 name = "Sourdough Hydration"
 version = "0.1.0"
 description = "Baker's-percentage and hydration calculator: flour, water and starter math, dough scaling by total weight and preferment conversion."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

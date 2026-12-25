@@ -1,0 +1,76 @@
+# Hitori
+
+A deterministic single-player shading puzzle for `roc-world`,
+`roc-web-wasm` and line-oriented `roc-stdio` (#26231).
+
+Shade cells of the digit grid so that no digit repeats among the unshaded
+cells of any row or column, no two shaded cells touch side by side, and the
+unshaded cells stay connected side by side. Any shading that meets all three
+rules wins.
+
+## Host & Manifest Contract
+
+From `app.toml`:
+
+- **App metadata:** `id = "hitori"`, `name = "Hitori"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`
+- **Program & web interface:** `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/hitori"`
+- **Supported hosts (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Default surface / Line mode:** `default_surface = "text"`, `line_mode = true`
+- **WASM bundle:** `wasm_bundle = "web/hitori-web.wasm"`
+- **Purity / Permissions:** `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)
+
+## Deals
+
+The seed builds a Latin square (each digit once per row and column) by
+seeded row, column and digit shuffles, grows a shading in a seeded order
+that keeps shaded cells apart and the rest connected, and gives each shaded
+cell a copy of another digit in its row or column. The same seed and size
+always give the same deal; `init(seed)` selects from `[5, 6, 7, 8]` via
+`seed % 4` so every size is reachable.
+
+## Controls
+
+Rows and columns are numbered from 1 in text commands.
+
+| Surface     | Action                                                                                                                                     |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| stdio, text | `shade <row> <col>`, `circle <row> <col>` (mark as kept), `clear <row> <col>`, `select <row> <col>`                                        |
+| stdio, text | On the selected cell: `s` or `#` shades, `o` circles, `.` or `0` clears                                                                    |
+| stdio, text | `reset` repeats the deal (no-op when move history is empty); `new <seed> [5\|6\|7\|8]` deals again                                         |
+| web, world  | Primary click shades a cell or clears a shade; secondary click circles it or clears the circle. `x` is the column and `y` the row, from 0. |
+
+Pointer input accepts JSON objects of the form
+`{"type":"pointer","event":"release","is_click":true,"button":"primary"|"secondary","x":<col>,"y":<row>}`
+(0-based `x`, `y`).
+
+The view marks with `!` every unshaded digit that still repeats in a line
+and every shaded cell that touches another, and the status line says whether
+the unshaded cells are connected or split. Illegal moves (out of range,
+malformed, no change, or any move after the win) leave the state unchanged.
+
+## State
+
+`snapshot` emits JSON (`{"version":1,"seed":<u64>,"size":<5|6|7|8>,"history":[...],"marks":[...],"won":<bool>}`);
+`restore` checks `version == 1`, numeric `seed`, valid `size`, re-deals and
+replays `history`, and falls back to `init(0)` if any move does not apply or
+a check field disagrees. `records` emits JSON with `app_id`, `seed`, `size`,
+`digits`, `marks`, `selected`, `duplicates`, `touching`, `connected`,
+`moves`, `won`, and `app_result` (`result_kind: "completion"`,
+`players: ["player"]`, `outcome: "won" | "in_progress"`). The generator's
+shading is never included.
+
+## Build and test
+
+From the repository root (remote CI is the supported verification path):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/hitori/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/hitori/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/hitori/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/hitori/stdio/build.sh
+node pkgs/id/apps/hitori/test-web.mjs
+```
+
+All game rules and 21 inline `expect` tests live in `game/Game.roc`; the three entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) only expose it.
+
+Lane RQ: live score, `undo`, `hint` (selects a repeat cell to shade, costs score), `next` (next seed, size up after a solve), `^ v < >`/`hjkl`/arrow-word selection navigation, bare `shade`/`circle`/`clear` on the selected cell, button footer. Snapshot also carries hints and selection.

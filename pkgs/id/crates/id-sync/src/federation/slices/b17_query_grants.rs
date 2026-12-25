@@ -133,6 +133,19 @@ pub enum QueryError {
     Expired,
 }
 
+impl QueryError {
+    /// Stable lowercase label for logs and metrics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::RequestIdMismatch => "request_id_mismatch",
+            Self::BadSignature => "bad_signature",
+            Self::HopBound => "hop_bound",
+            Self::Expired => "expired",
+        }
+    }
+}
+
 impl OriginQuery {
     /// Sign a new query as the origin.
     pub fn sign(key: &SigningKey, nonce: OriginNonce, binding: QueryBinding) -> Self {
@@ -174,7 +187,7 @@ impl OriginQuery {
         if self.binding.initial_max_hops == 0 || self.binding.initial_max_hops > HOP_CEILING {
             return Err(QueryError::HopBound);
         }
-        if now >= self.binding.expires_at {
+        if self.binding.expires_at <= self.binding.issued_at || now >= self.binding.expires_at {
             return Err(QueryError::Expired);
         }
         Ok(())
@@ -324,6 +337,44 @@ pub enum ChainError {
     },
 }
 
+impl ChainError {
+    /// Stable lowercase label for logs and metrics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Query(_) => "query",
+            Self::WrongRequest { .. } => "wrong_request",
+            Self::WrongOriginQuery { .. } => "wrong_origin_query",
+            Self::BrokenLink { .. } => "broken_link",
+            Self::RelayNotGranted { .. } => "relay_not_granted",
+            Self::HopIndex { .. } => "hop_index",
+            Self::PathMismatch { .. } => "path_mismatch",
+            Self::HopBoundExceeded { .. } => "hop_bound_exceeded",
+            Self::ExpiryWidened { .. } => "expiry_widened",
+            Self::Expired { .. } => "expired",
+            Self::BadSignature { .. } => "bad_signature",
+        }
+    }
+
+    /// Position of the offending grant in the chain, or `None` if the origin query failed.
+    #[must_use]
+    pub const fn grant_index(self) -> Option<usize> {
+        match self {
+            Self::Query(_) => None,
+            Self::WrongRequest { index }
+            | Self::WrongOriginQuery { index }
+            | Self::BrokenLink { index }
+            | Self::RelayNotGranted { index }
+            | Self::HopIndex { index }
+            | Self::PathMismatch { index }
+            | Self::HopBoundExceeded { index }
+            | Self::ExpiryWidened { index }
+            | Self::Expired { index }
+            | Self::BadSignature { index } => Some(index),
+        }
+    }
+}
+
 /// A verified chain: the relays in order and the peer holding the last
 /// grant.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -340,6 +391,18 @@ impl GrantPath {
     /// Whether `peer` signed a grant on this path.
     pub fn visits(&self, peer: &PeerKey) -> bool {
         self.relays.contains(peer)
+    }
+
+    /// Number of relays along this verified grant path.
+    #[must_use]
+    pub fn depth(&self) -> usize {
+        self.relays.len()
+    }
+
+    /// Whether the current holder still has hop budget to forward onward.
+    #[must_use]
+    pub const fn can_forward(&self) -> bool {
+        self.remaining_hops > 0
     }
 }
 
@@ -418,6 +481,22 @@ impl Completeness {
             Self::Partial => 1,
             Self::Complete => 2,
         }
+    }
+
+    /// Stable lowercase label for logs and metrics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unstated => "unstated",
+            Self::Partial => "partial",
+            Self::Complete => "complete",
+        }
+    }
+
+    /// Whether the responder explicitly claims completeness for its scope.
+    #[must_use]
+    pub const fn is_complete(self) -> bool {
+        matches!(self, Self::Complete)
     }
 }
 
@@ -574,6 +653,24 @@ pub enum ResponseError {
     },
 }
 
+impl ResponseError {
+    /// Stable lowercase label for logs and metrics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Chain(_) => "chain",
+            Self::NotTheAskedPeer => "not_the_asked_peer",
+            Self::ResponderMismatch => "responder_mismatch",
+            Self::WrongRequest => "wrong_request",
+            Self::ScopeMismatch => "scope_mismatch",
+            Self::BadResponderSignature => "bad_responder_signature",
+            Self::ReceiptCount => "receipt_count",
+            Self::ReceiptMismatch { .. } => "receipt_mismatch",
+            Self::BadReceiptSignature { .. } => "bad_receipt_signature",
+        }
+    }
+}
+
 /// A response the requester can use, with the path that carried it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedResponse {
@@ -583,6 +680,20 @@ pub struct VerifiedResponse {
     pub relays: Vec<PeerKey>,
     /// The digest of the responder's unchanged response.
     pub response_digest: Digest32,
+}
+
+impl VerifiedResponse {
+    /// Whether the response arrived directly without passing through relays.
+    #[must_use]
+    pub fn is_direct(&self) -> bool {
+        self.relays.is_empty()
+    }
+
+    /// Number of relays that forwarded this response.
+    #[must_use]
+    pub fn hop_count(&self) -> usize {
+        self.relays.len()
+    }
 }
 
 /// Verify a response received after asking `asked`, to the same
@@ -635,4 +746,105 @@ pub fn verify_response(
         relays: path.relays,
         response_digest,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn query_and_chain_error_labels_and_indices() {
+        assert_eq!(
+            QueryError::RequestIdMismatch.as_str(),
+            "request_id_mismatch"
+        );
+        assert_eq!(QueryError::BadSignature.as_str(), "bad_signature");
+        assert_eq!(QueryError::HopBound.as_str(), "hop_bound");
+        assert_eq!(QueryError::Expired.as_str(), "expired");
+
+        let q_err = ChainError::Query(QueryError::Expired);
+        assert_eq!(q_err.as_str(), "query");
+        assert_eq!(q_err.grant_index(), None);
+
+        let hop_err = ChainError::HopBoundExceeded { index: 2 };
+        assert_eq!(hop_err.as_str(), "hop_bound_exceeded");
+        assert_eq!(hop_err.grant_index(), Some(2));
+
+        let sig_err = ChainError::BadSignature { index: 0 };
+        assert_eq!(sig_err.as_str(), "bad_signature");
+        assert_eq!(sig_err.grant_index(), Some(0));
+    }
+
+    #[test]
+    fn completeness_and_response_error_labels() {
+        assert_eq!(Completeness::Unstated.as_str(), "unstated");
+        assert!(!Completeness::Unstated.is_complete());
+        assert_eq!(Completeness::Partial.as_str(), "partial");
+        assert!(!Completeness::Partial.is_complete());
+        assert_eq!(Completeness::Complete.as_str(), "complete");
+        assert!(Completeness::Complete.is_complete());
+
+        assert_eq!(
+            ResponseError::Chain(ChainError::BrokenLink { index: 1 }).as_str(),
+            "chain"
+        );
+        assert_eq!(
+            ResponseError::NotTheAskedPeer.as_str(),
+            "not_the_asked_peer"
+        );
+        assert_eq!(
+            ResponseError::ResponderMismatch.as_str(),
+            "responder_mismatch"
+        );
+        assert_eq!(ResponseError::WrongRequest.as_str(), "wrong_request");
+        assert_eq!(ResponseError::ScopeMismatch.as_str(), "scope_mismatch");
+        assert_eq!(
+            ResponseError::BadResponderSignature.as_str(),
+            "bad_responder_signature"
+        );
+        assert_eq!(ResponseError::ReceiptCount.as_str(), "receipt_count");
+        assert_eq!(
+            ResponseError::ReceiptMismatch { index: 0 }.as_str(),
+            "receipt_mismatch"
+        );
+        assert_eq!(
+            ResponseError::BadReceiptSignature { index: 1 }.as_str(),
+            "bad_receipt_signature"
+        );
+    }
+
+    #[test]
+    fn grant_path_and_verified_response_hop_helpers() {
+        let path = GrantPath {
+            relays: vec![[1u8; 32], [2u8; 32]],
+            holder: Some([3u8; 32]),
+            remaining_hops: 1,
+        };
+        assert_eq!(path.depth(), 2);
+        assert!(path.can_forward());
+
+        let exhausted = GrantPath {
+            relays: vec![[1u8; 32]],
+            holder: Some([2u8; 32]),
+            remaining_hops: 0,
+        };
+        assert_eq!(exhausted.depth(), 1);
+        assert!(!exhausted.can_forward());
+
+        let direct = VerifiedResponse {
+            responder: [4u8; 32],
+            relays: vec![],
+            response_digest: [9u8; 32],
+        };
+        assert!(direct.is_direct());
+        assert_eq!(direct.hop_count(), 0);
+
+        let relayed = VerifiedResponse {
+            responder: [4u8; 32],
+            relays: vec![[1u8; 32], [2u8; 32]],
+            response_digest: [9u8; 32],
+        };
+        assert!(!relayed.is_direct());
+        assert_eq!(relayed.hop_count(), 2);
+    }
 }

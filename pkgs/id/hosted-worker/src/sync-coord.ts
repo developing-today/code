@@ -39,6 +39,17 @@ export const SYNC_COORD_SCHEMA = [
      updated_ms INTEGER NOT NULL,
      PRIMARY KEY (tenant_id, peer_id))`,
   `CREATE INDEX IF NOT EXISTS sync_coord_session ON sync_coord(session_id)`,
+  `CREATE INDEX IF NOT EXISTS sync_coord_tenant_state_updated ON sync_coord(tenant_id, state, updated_ms DESC, peer_id ASC)`,
+  // #30582: the watermark, one row per author, so no row grows with the
+  // tenant. sync_coord.watermark holds "[]" once a peer's entries live
+  // here; a row written before keeps its JSON until its next write.
+  `CREATE TABLE IF NOT EXISTS sync_coord_heads (
+     tenant_id TEXT NOT NULL,
+     peer_id TEXT NOT NULL,
+     author TEXT NOT NULL,
+     next_seq INTEGER NOT NULL,
+     head TEXT,
+     PRIMARY KEY (tenant_id, peer_id, author))`,
 ];
 
 export const LIVE_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -62,8 +73,9 @@ export class SyncCoord {
     if (!peerId || !peerId.trim() || !sessionId || !sessionId.trim()) {
       throw new Error("invalid sync peer or session id");
     }
-    const now = this.now();
-    const prior = this.get(peerId);
+    const now = requireTimestamp(this.now());
+    const raw = this.coordRow(peerId);
+    const prior = raw === null ? null : parseSyncCoordRow({ ...raw, watermark: "[]" });
     if (
       prior &&
       prior.state === "active" &&
@@ -76,8 +88,21 @@ export class SyncCoord {
     const started = sameSession ? prior.started_ms : now;
     // A newly owned session resumes from the database's last durable
     // watermark. Only advance() may replace that point after progress.
-    const durableWatermark = prior && !sameSession ? prior.watermark : watermark;
-    return this.persistActive(peerId, sessionId, durableWatermark, started, now);
+    if (prior && !sameSession) {
+      // Its entries are already stored: only the coordinator row moves.
+      const durable = canonicalWatermark(this.storedHeads(peerId, raw?.watermark));
+      return this.persistActive(peerId, sessionId, durable, started, now, raw?.watermark, durable);
+    }
+    // With no coordinator row there are no stored entries to read.
+    return this.persistActive(
+      peerId,
+      sessionId,
+      watermark,
+      started,
+      now,
+      raw?.watermark,
+      raw === null ? [] : undefined,
+    );
   }
 
   /** Advance the durable resume point after an accepted sync message. */
@@ -85,11 +110,18 @@ export class SyncCoord {
     if (!peerId || !peerId.trim() || !sessionId || !sessionId.trim()) {
       throw new Error("invalid sync peer or session id");
     }
-    const prior = this.get(peerId);
-    if (!prior || prior.session_id !== sessionId || prior.state !== "active") {
+    const now = requireTimestamp(this.now());
+    const raw = this.coordRow(peerId);
+    const prior = raw === null ? null : parseSyncCoordRow({ ...raw, watermark: "[]" });
+    if (
+      !prior ||
+      prior.session_id !== sessionId ||
+      prior.state !== "active" ||
+      now - prior.updated_ms >= LIVE_SESSION_TTL_MS
+    ) {
       throw new SyncCoordConflict();
     }
-    return this.persistActive(peerId, sessionId, watermark, prior.started_ms, this.now());
+    return this.persistActive(peerId, sessionId, watermark, prior.started_ms, now, raw?.watermark);
   }
 
   private persistActive(
@@ -98,8 +130,11 @@ export class SyncCoord {
     watermark: SyncWatermark[],
     started: number,
     now: number,
+    legacy: unknown,
+    stored?: SyncWatermark[],
   ): SyncCoordRow {
     const canonical = canonicalWatermark(watermark);
+    this.writeHeads(peerId, canonical, legacy, stored);
     this.sql.exec(
       `INSERT INTO sync_coord (tenant_id, peer_id, session_id, state, watermark, started_ms, updated_ms)
        VALUES (?, ?, ?, 'active', ?, ?, ?)
@@ -112,7 +147,7 @@ export class SyncCoord {
       this.tenantId,
       peerId,
       sessionId,
-      JSON.stringify(canonical),
+      "[]",
       started,
       now,
     );
@@ -127,16 +162,70 @@ export class SyncCoord {
     };
   }
 
+  /** The session that owns the peer's row, if any: read without the
+   * watermark, which holds every author (#30258). */
+  ownerOf(peerId: string): string | null {
+    const rows = this.sql
+      .exec("SELECT session_id FROM sync_coord WHERE tenant_id = ? AND peer_id = ?", this.tenantId, peerId)
+      .toArray();
+    return rows.length === 0 ? null : String(rows[0].session_id);
+  }
+
+  /** Keep the caller's live session alive when its watermark has not
+   * changed (#30258): the same checks as `advance`, without rewriting
+   * the watermark. */
+  touch(peerId: string, sessionId: string): void {
+    if (!peerId || !peerId.trim() || !sessionId || !sessionId.trim()) {
+      throw new Error("invalid sync peer or session id");
+    }
+    const now = requireTimestamp(this.now());
+    const rows = this.sql
+      .exec(
+        "SELECT session_id, state, updated_ms FROM sync_coord WHERE tenant_id = ? AND peer_id = ?",
+        this.tenantId,
+        peerId,
+      )
+      .toArray();
+    const prior = rows[0];
+    if (
+      prior === undefined ||
+      String(prior.session_id) !== sessionId ||
+      prior.state !== "active" ||
+      now - Number(prior.updated_ms) >= LIVE_SESSION_TTL_MS
+    ) {
+      throw new SyncCoordConflict();
+    }
+    this.sql.exec(
+      "UPDATE sync_coord SET updated_ms = ? WHERE tenant_id = ? AND peer_id = ?",
+      now,
+      this.tenantId,
+      peerId,
+    );
+  }
+
   /** End only the caller's session, preserving its last agreed watermark. */
   end(peerId: string, sessionId: string): void {
     this.sql.exec(
       `UPDATE sync_coord SET state = 'idle', updated_ms = ?
        WHERE tenant_id = ? AND peer_id = ? AND session_id = ? AND state = 'active'`,
-      this.now(),
+      requireTimestamp(this.now()),
       this.tenantId,
       peerId,
       sessionId,
     );
+  }
+
+  /** The coordinator row as stored, its watermark column raw. */
+  private coordRow(peerId: string): Record<string, unknown> | null {
+    const rows = this.sql
+      .exec(
+        `SELECT tenant_id, peer_id, session_id, state, watermark, started_ms, updated_ms
+         FROM sync_coord WHERE tenant_id = ? AND peer_id = ?`,
+        this.tenantId,
+        peerId,
+      )
+      .toArray();
+    return rows[0] ?? null;
   }
 
   get(peerId: string): SyncCoordRow | null {
@@ -149,12 +238,71 @@ export class SyncCoord {
       )
       .toArray();
     if (rows.length === 0) return null;
-    return parseSyncCoordRow(rows[0]);
+    return this.withHeads(rows[0]);
+  }
+
+  /** The peer's stored watermark entries: the rows, or a row's JSON
+   * written before #30582. */
+  private storedHeads(peerId: string, legacy: unknown): SyncWatermark[] {
+    const json = JSON.parse(String(legacy ?? "[]")) as unknown;
+    if (!Array.isArray(json)) throw new Error("invalid SyncCoord watermark");
+    if (json.length > 0) return json as SyncWatermark[];
+    return this.sql
+      .exec(
+        "SELECT author, next_seq, head FROM sync_coord_heads WHERE tenant_id = ? AND peer_id = ?",
+        this.tenantId,
+        peerId,
+      )
+      .toArray()
+      .map((r) => ({
+        author: String(r.author),
+        next_seq: Number(r.next_seq),
+        head: r.head === null ? null : String(r.head),
+      }));
+  }
+
+  private withHeads(row: Record<string, unknown>): SyncCoordRow {
+    return parseSyncCoordRow({
+      ...row,
+      watermark: JSON.stringify(this.storedHeads(String(row.peer_id), row.watermark)),
+    });
+  }
+
+  /** Writes only the entries that changed, and removes the authors that
+   * left, so a persist costs what changed rather than every author. */
+  private writeHeads(peerId: string, watermark: SyncWatermark[], legacy: unknown, stored?: SyncWatermark[]): void {
+    // A row still holding JSON has no entry rows yet: write them all.
+    const fromJson = legacy !== undefined && legacy !== null && String(legacy) !== "[]";
+    const prior = new Map(
+      (fromJson ? [] : (stored ?? this.storedHeads(peerId, "[]"))).map((h) => [h.author, h] as const),
+    );
+    for (const h of watermark) {
+      const was = prior.get(h.author);
+      prior.delete(h.author);
+      if (was !== undefined && was.next_seq === h.next_seq && was.head === h.head) continue;
+      this.sql.exec(
+        `INSERT INTO sync_coord_heads (tenant_id, peer_id, author, next_seq, head) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (tenant_id, peer_id, author) DO UPDATE SET next_seq = excluded.next_seq, head = excluded.head`,
+        this.tenantId,
+        peerId,
+        h.author,
+        h.next_seq,
+        h.head,
+      );
+    }
+    for (const author of prior.keys()) {
+      this.sql.exec(
+        "DELETE FROM sync_coord_heads WHERE tenant_id = ? AND peer_id = ? AND author = ?",
+        this.tenantId,
+        peerId,
+        author,
+      );
+    }
   }
 
   /** Count live, non-expired active peer sessions for this tenant in O(1) memory. */
   countActive(nowMs: number = this.now()): number {
-    const cutoff = nowMs - LIVE_SESSION_TTL_MS;
+    const cutoff = requireTimestamp(nowMs) - LIVE_SESSION_TTL_MS;
     const rows = this.sql
       .exec(
         `SELECT COUNT(*) AS n FROM sync_coord
@@ -171,7 +319,7 @@ export class SyncCoord {
     const bounded = Number.isInteger(limit)
       ? Math.min(Math.max(limit, 1), MAX_ACTIVE_LIST_LIMIT)
       : DEFAULT_ACTIVE_LIST_LIMIT;
-    const cutoff = nowMs - LIVE_SESSION_TTL_MS;
+    const cutoff = requireTimestamp(nowMs) - LIVE_SESSION_TTL_MS;
     const rows = this.sql
       .exec(
         `SELECT tenant_id, peer_id, session_id, state, watermark, started_ms, updated_ms
@@ -184,7 +332,98 @@ export class SyncCoord {
         bounded,
       )
       .toArray();
-    return rows.map(parseSyncCoordRow);
+    return rows.map((row) => this.withHeads(row));
+  }
+
+  /** Count expired active sessions whose TTL has elapsed for this tenant in O(1) memory. */
+  countStale(nowMs: number = this.now()): number {
+    const cutoff = requireTimestamp(nowMs) - LIVE_SESSION_TTL_MS;
+    const rows = this.sql
+      .exec(
+        `SELECT COUNT(*) AS n FROM sync_coord
+         WHERE tenant_id = ? AND state = 'active' AND updated_ms <= ?`,
+        this.tenantId,
+        cutoff,
+      )
+      .toArray();
+    return rows.length > 0 ? Number(rows[0].n) : 0;
+  }
+
+  /**
+   * Transition expired active sessions for this tenant to `idle` while
+   * preserving their durable watermarks and last-progress timestamps.
+   * Returns the number of sessions transitioned.
+   */
+  expireStale(nowMs: number = this.now()): number {
+    const ts = requireTimestamp(nowMs);
+    const stale = this.countStale(ts);
+    if (stale === 0) return 0;
+    const cutoff = ts - LIVE_SESSION_TTL_MS;
+    this.sql.exec(
+      `UPDATE sync_coord SET state = 'idle'
+       WHERE tenant_id = ? AND state = 'active' AND updated_ms <= ?`,
+      this.tenantId,
+      cutoff,
+    );
+    return stale;
+  }
+
+  /**
+   * Transition at most `limit` (clamped to 1..500) expired active sessions to
+   * `idle`, oldest first, to bound SQLite write-lock duration on large tenants.
+   */
+  expireStaleBatch(limit: number = DEFAULT_ACTIVE_LIST_LIMIT, nowMs: number = this.now()): number {
+    const bounded = Number.isInteger(limit)
+      ? Math.min(Math.max(limit, 1), MAX_ACTIVE_LIST_LIMIT)
+      : DEFAULT_ACTIVE_LIST_LIMIT;
+    const cutoff = requireTimestamp(nowMs) - LIVE_SESSION_TTL_MS;
+    const rows = this.sql
+      .exec(
+        `SELECT peer_id FROM sync_coord
+         WHERE tenant_id = ? AND state = 'active' AND updated_ms <= ?
+         ORDER BY updated_ms ASC, peer_id ASC
+         LIMIT ?`,
+        this.tenantId,
+        cutoff,
+        bounded,
+      )
+      .toArray();
+    if (rows.length === 0) return 0;
+    const placeholders = rows.map(() => "?").join(", ");
+    this.sql.exec(
+      `UPDATE sync_coord SET state = 'idle'
+       WHERE tenant_id = ? AND state = 'active' AND updated_ms <= ? AND peer_id IN (${placeholders})`,
+      this.tenantId,
+      cutoff,
+      ...rows.map((row) => String(row.peer_id)),
+    );
+    return rows.length;
+  }
+
+  /** Single-query breakdown of live active, expired stale, and idle peer sessions. */
+  sessionCounts(nowMs: number = this.now()): { active: number; stale: number; idle: number; total: number } {
+    const cutoff = requireTimestamp(nowMs) - LIVE_SESSION_TTL_MS;
+    const rows = this.sql
+      .exec(
+        `SELECT
+           COALESCE(SUM(CASE WHEN state = 'active' AND updated_ms > ? THEN 1 ELSE 0 END), 0) AS active_n,
+           COALESCE(SUM(CASE WHEN state = 'active' AND updated_ms <= ? THEN 1 ELSE 0 END), 0) AS stale_n,
+           COALESCE(SUM(CASE WHEN state = 'idle' THEN 1 ELSE 0 END), 0) AS idle_n,
+           COUNT(*) AS total_n
+         FROM sync_coord
+         WHERE tenant_id = ?`,
+        cutoff,
+        cutoff,
+        this.tenantId,
+      )
+      .toArray();
+    if (rows.length === 0) return { active: 0, stale: 0, idle: 0, total: 0 };
+    return {
+      active: Number(rows[0].active_n),
+      stale: Number(rows[0].stale_n),
+      idle: Number(rows[0].idle_n),
+      total: Number(rows[0].total_n),
+    };
   }
 }
 
@@ -204,11 +443,21 @@ function parseSyncCoordRow(row: Record<string, unknown>): SyncCoordRow {
   };
 }
 
+function requireTimestamp(ms: number): number {
+  if (!Number.isFinite(ms)) throw new Error("invalid sync timestamp");
+  return ms;
+}
+
 function canonicalWatermark(watermark: SyncWatermark[]): SyncWatermark[] {
+  if (!Array.isArray(watermark)) throw new Error("invalid sync watermark");
   const seen = new Set<string>();
   const result = watermark.map((head) => {
     if (
+      head === null ||
+      typeof head !== "object" ||
+      Array.isArray(head) ||
       typeof head.author !== "string" ||
+      head.author.trim() === "" ||
       !Number.isSafeInteger(head.next_seq) ||
       head.next_seq < 0 ||
       (head.head !== null && typeof head.head !== "string")

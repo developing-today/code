@@ -31,3 +31,4 @@ RFC 8709 formalizes the `"ssh-ed25519"` and `"ssh-ed448"` digital signature publ
   2. Verify signature parser rejects `ssh-ed25519` signatures with length `!= 64` octets and `ssh-ed448` signatures with length `!= 114` octets.
   3. Verify algorithm name mismatch between the outer SSH auth/hostkey request and the inner encoded blob string is rejected before calling EdDSA verification.
   4. Verify `SSHFP` fingerprint generation hashes the exact wire-encoded public key blob (`string alg + string key`) and emits algorithm code `4` for Ed25519 and `6` for Ed448.
+- **Primary Source**: B. Harris and L. Velvindron, *Ed25519 and Ed448 Public Key Algorithms for the Secure Shell (SSH) Protocol*, RFC 8709 (February 2020; updates RFC 4253) -- https://www.rfc-editor.org/info/rfc8709/

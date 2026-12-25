@@ -679,16 +679,18 @@ const POOL_APP_IDS = new Set([
 const POOL_APP_IDS_FLAT = new Set([...POOL_APP_IDS].map((id) => id.replace(/-/g, "")));
 const POOL_FAST_STRIP_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]+/g;
 const POOL_STRIP_RE = /[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]+/gu;
+const POOL_SEP_RE = /[\s_./\\:\-+\p{Pd}\u2043\u2212\u3002\uff61]+/gu;
+const MAX_PERCENT_DECODE_ROUNDS = 16;
 const POOL_WORD_RE = /(?:^|[^a-z0-9])pool(?:$|[^a-z0-9])/;
 
 function stripPoolChars(text) {
   return text.replace(POOL_FAST_STRIP_RE, "").replace(POOL_STRIP_RE, "");
 }
 
-function normalizePoolToken(value, { splitCamel = false } = {}) {
-  if (typeof value !== "string") return "";
+function normalizePoolInternal(value, { splitCamel = false } = {}) {
+  if (typeof value !== "string") return { norm: "", residualPercent: false };
   let text = stripPoolChars(value);
-  for (let i = 0; i < 8 && text.includes("%"); i++) {
+  for (let i = 0; i < MAX_PERCENT_DECODE_ROUNDS && text.includes("%"); i++) {
     try {
       const decoded = decodeURIComponent(text);
       if (decoded === text) break;
@@ -697,30 +699,40 @@ function normalizePoolToken(value, { splitCamel = false } = {}) {
       break;
     }
   }
+  const residualPercent = text.includes("%");
+  text = text.replace(POOL_SEP_RE, "-").replace(/^-+|-+$/g, "");
   text = stripPoolChars(stripPoolChars(text.normalize("NFD")).normalize("NFKC"));
   if (splitCamel) {
     text = text.replace(/([a-z0-9])([A-Z])/g, "$1-$2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2");
   }
-  return text
+  const norm = text
     .trim()
     .toLowerCase()
-    .replace(/[\s_./\\-]+/g, "-")
+    .replace(POOL_SEP_RE, "-")
     .replace(/^-+|-+$/g, "");
+  return { norm, residualPercent };
 }
 
 // Strict game/app-ID exclusion: matches canonical Backroom Pool aliases only so
 // non-billiards games like "pool-chemistry", "carpool", "whirlpool", or "threadpool" pass.
+// Fails closed on lone surrogates and residual "%" to stay in parity with src/pool-id.mjs.
 export function isPoolAppId(value) {
-  const norm = normalizePoolToken(value);
+  if (typeof value !== "string") return false;
+  if (typeof value.isWellFormed === "function" && !value.isWellFormed()) return true;
+  const { norm, residualPercent } = normalizePoolInternal(value);
+  if (residualPercent) return true;
   return POOL_APP_IDS.has(norm) || POOL_APP_IDS_FLAT.has(norm.replace(/-/g, ""));
 }
 
 // Free-form achievement/proof/run/title reference exclusion: checks canonical aliases
 // plus camelCase/separator-delimited "pool" tokens (preserving existing vectors like
 // "pool_champ", "my.pool.game", "backroomPool-run", and "Backroom Pool King" while
-// allowing benign substrings like "carpool", "whirlpool", "threadpool", "spool", "poolside").
+// allowing benign substrings like "carpool", "whirlpool", "threadpool", "spool", "poolside",
+// and titles containing literal "%" such as "100% Clear").
 export function isPoolReference(value) {
-  const norm = normalizePoolToken(value, { splitCamel: true });
+  if (typeof value !== "string") return false;
+  if (typeof value.isWellFormed === "function" && !value.isWellFormed()) return true;
+  const { norm } = normalizePoolInternal(value, { splitCamel: true });
   if (!norm) return false;
   if (POOL_APP_IDS.has(norm) || POOL_APP_IDS_FLAT.has(norm.replace(/-/g, ""))) return true;
   return POOL_WORD_RE.test(norm);

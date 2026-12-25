@@ -54,3 +54,8 @@ Flatpak packages Linux GUI applications against shared freedesktop/GNOME/KDE run
 3. [Rust Edition Guide: MUSL Support for Fully Static Binaries](https://doc.rust-lang.org/edition-guide/rust-2018/platform-and-target-support/musl-support-for-fully-static-binaries.html)
 4. [Flatpak Sandbox Permissions Documentation](https://docs.flatpak.org/en/latest/sandbox-permissions.html)
 5. [XDG Desktop Portal Documentation](https://flatpak.github.io/xdg-desktop-portal/docs/)
+| Target / Format | Binary Portability | GPU / GUI Support | Sandbox Boundary | Best Fit in ID |
+| --- | --- | --- | --- | --- |
+| Static `musl` + `mimalloc` | Universal Linux | No (no dynamic GL/Vulkan) | External (container/systemd) | Headless CLI, relay, and sync daemons |
+| `cargo-zigbuild` pinned glibc | Broad (glibc >= 2.28/2.31) | Yes (system Vulkan/Wayland) | OS user boundary | Portable Linux tarballs and CI artifacts |
+| Flatpak + XDG Portals | Cross-distro GUI | Yes (runtime drivers) | Bubblewrap + per-file portals | Primary sandboxed Linux desktop package |

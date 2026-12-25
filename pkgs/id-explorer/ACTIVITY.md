@@ -17,16 +17,22 @@ It discards room names, saved state, deep links and extra parameters.
 Clear removes entries. Turning recording off removes entries and disables it.
 Explicit peer or private destinations disable the public fallback.
 
-Clients can discover filters at `/.well-known/id-graph`. Use
-`GET /try/graph/api?feed=recent&limit=10`. The response contains `items`
-and `next`. Use a non-null `next` with `before` for older events or keep
-using `after` for an ascending poll. Both bounds are exclusive. Never send
-both. A page returns at most 50 cards. A sparse query may produce an empty
-page with a continuation. Each request visits at most four database windows.
-For an app room, use `feed=room&room=checkers`. Launchpad also accepts
-`feed=target&target=id%3Aapp%2Fcheckers` and authenticated `feed=mine`.
-Explorer forwards only validated, anonymous feed filters, never an Access
-identity, account selector, cookie, target URL or destination override.
+Clients can discover filters at `/.well-known/id-graph` (which advertises
+`feeds: ["recent", "forum", "chat", "links", "connections", "room", "target"]`
+and `feedPage: { max: 50, cursors: ["before", "after"], signedIn: ["mine"] }`). Use
+`GET /try/graph/api?feed=recent&limit=10` (default `limit` is 10, max 50). The
+response contains `items` and `next`. Use a non-null `next` with `before` for
+older events or keep using `after` for an ascending poll. Both bounds are
+exclusive; never send both. When `GRAPH_SHARDS` is configured, cross-shard
+feeds (`recent`, `target`, `mine`) paginate with an opaque `cursor` parameter
+(`gs1.<base64url>`, at most 2,048 characters, encoding `{ v: 1, dir, watermarks }`)
+which cannot be combined with `before` or `after`. A sparse query may produce
+an empty page with a continuation. Each `GRAPH_HISTORY` request visits at most
+four database windows. For an app room, use `feed=room&room=checkers`.
+Launchpad also accepts `feed=target&target=id%3Aapp%2Fcheckers` and
+authenticated `feed=mine` (HTTP 401 when signed out). Explorer forwards only
+validated, anonymous feed filters, never an Access identity, account selector,
+cookie, target URL or destination override.
 
 ### My activity on a specific object
 
@@ -93,9 +99,39 @@ previous cutoff. Up to 128 windows are accepted. Omit `format` only for
 pre-indexed full GRAPH mirrors. The reader checks the primary high-water
 mark, seal for compact exports and endpoint events before serving a mirror.
 A missing binding or failed check returns an error. Removing the variable
-routes all reads back to GRAPH. Keep the primary intact and append-only.
-This offloads feed reads. It does not partition live writes, replace a
-backup or authorize primary deletion. No mirrors are provisioned by default.
+routes all reads back to GRAPH. By default keep the primary intact and
+append-only. `GRAPH_HISTORY` offloads feed reads; it does not partition live
+writes or replace a backup. No mirrors are provisioned by default.
+
+To partition live writes and reads across multiple D1 databases, configure the
+optional `GRAPH_SHARDS` variable (JSON string or object with up to 128 shards;
+bindings must be `GRAPH` or match `GRAPH_SHARD_[A-Z0-9_]{1,32}`, with per-shard
+`state` in `"active"`, `"frozen"`, or `"sealed"`, optional `id` of 1–64 chars,
+`epoch`, `preindexed`, and optional explicit `rooms` map falling back to
+`fnv1a32(room) % shards.length`). Writes to a `"frozen"` or `"sealed"` shard
+fail closed with HTTP 503 (`Graph shard is frozen for migration`), and an
+`expectedEpoch` mismatch returns HTTP 409 (`Graph shard epoch mismatch`).
+Single-room feeds (`room`, `forum`, `chat`, `links`, `connections`) without a
+composite `cursor` route directly to the owning shard (continuing to use
+`GRAPH_HISTORY` when routed to `GRAPH`), while cross-shard feeds merge pages
+via `federatedFeed` using `gs1.` watermarks.
+
+To give a sealed range back to the primary's 10 GB budget, write its anchor
+and prune statements from the same backup:
+
+```sh
+node history-snapshot.mjs GRAPH.sqlite 1 1000000 public-01.sql \
+  --emit-anchor-sql anchor-01.sql --prune-sealed
+```
+
+Apply `anchor-01.sql` to the primary only after `GRAPH_LOG_01` is bound and
+verified, and only while its backup is kept. It records the range's boundary
+events in `archived_windows`, so the reader still checks the mirror once the
+rows are gone, then deletes the range's `events` and `post_context` rows. The
+deletes run only while that exact anchor stands. Without `--prune-sealed` the
+file records the anchor alone. A pruned event no longer blocks a later repeat
+of the same room, ID and actor, and its posts are served only by the mirror,
+so removing `GRAPH_HISTORY` after a prune drops that range from the feeds.
 
 Run `node test/measure-feeds.mjs --rows 100000000 --shard-size 1000000` on
 a remote Node 24 runner to reproduce the [SQL measurement](https://github.com/dezren39/fleet/actions/runs/49050139005).

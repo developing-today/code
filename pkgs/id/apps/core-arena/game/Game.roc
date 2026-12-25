@@ -65,6 +65,7 @@ ViewMode : [Arena, Replay, History]
 Model : {
     seed : U64,
     rival_tier : U64,
+    unlocked_tier : U64,
     ticks : U64,
     match_num : U64,
     phase : Str,
@@ -363,6 +364,7 @@ init = |seed| {
     {
         seed: clean_seed,
         rival_tier: 1,
+        unlocked_tier: 1,
         ticks: 0,
         match_num: 1,
         phase: "ready",
@@ -759,7 +761,18 @@ run_bot_actions = |st, idx| {
                     Base(b) => execute_base_op(st1, idx, advanced, b)
                     IfSeen(b) =>
                         if advanced.seen {
-                            execute_base_op(st1, idx, advanced, b)
+                            # Fire/Move aim where the enemy was actually seen,
+                            # and the sighting is consumed (no stale firing).
+                            aimed = match b {
+                                Fire(_) => Fire(advanced.seen_dir)
+                                Move(_) => Move(advanced.seen_dir)
+                                other => other
+                            }
+                            st_exec = execute_base_op(st1, idx, advanced, aimed)
+                            match List.get(st_exec.bots, idx) {
+                                Ok(nb) => { ..st_exec, bots: replace_bot(st_exec.bots, idx, { ..nb, seen: Bool.False }) }
+                                Err(_) => st_exec
+                            }
                         } else {
                             { ..st1, bots: replace_bot(st1.bots, idx, { ..advanced, last_action: "skip" }) }
                         }
@@ -1012,6 +1025,7 @@ commit_match = |m| {
         }
         {
             ..m,
+            unlocked_tier: if m.phase == "won" and m.rival_tier >= m.unlocked_tier and m.unlocked_tier < 5 { m.unlocked_tier + 1 } else { m.unlocked_tier },
             committed: Bool.True,
             overlay: next_overlay,
             playhead_tick: m.ticks,
@@ -1043,11 +1057,15 @@ step_once = |m| {
         framed = record_frames(decayed, next_tick)
         next_phase = evaluate_phase(next_tick, framed, next_p1, next_rv)
         summary = if next_phase == "won" {
-            "Victory vs ${rival_tier_name(m.rival_tier)} at tick ${U64.to_str(next_tick)}!"
+            if m.rival_tier >= 5 {
+                "CHAMPION! Victory vs ${rival_tier_name(m.rival_tier)} at tick ${U64.to_str(next_tick)} - ladder cleared! [Next] for an endless rematch."
+            } else {
+                "Victory vs ${rival_tier_name(m.rival_tier)} at tick ${U64.to_str(next_tick)}! Tier ${U64.to_str(m.rival_tier + 1)} unlocked - [Next] to advance, script kept."
+            }
         } else if next_phase == "lost" {
-            "Defeated by ${rival_tier_name(m.rival_tier)} at tick ${U64.to_str(next_tick)}."
+            "Defeated by ${rival_tier_name(m.rival_tier)} at tick ${U64.to_str(next_tick)}. [Next] to retry Tier ${U64.to_str(m.rival_tier)}, script kept."
         } else if next_phase == "draw" {
-            "Draw at tick ${U64.to_str(next_tick)}."
+            "Draw at tick ${U64.to_str(next_tick)}. [Next] to retry Tier ${U64.to_str(m.rival_tier)}, script kept."
         } else {
             "Tick ${U64.to_str(next_tick)} complete."
         }
@@ -1084,6 +1102,65 @@ run_to_end = |m| step_n(m, max_ticks + 1)
 # Command handling & state transitions
 # ---------------------------------------------------------------------------
 
+# Declared buttons (see view) send their bracketed label or bare word;
+# both parse as the same command. The raw line stays in the snapshot log
+# and replays deterministically, so the snapshot format is unchanged.
+button_head : Str -> Str
+button_head = |head| match head {
+    "[step]" => "step"
+    "[run]" => "run"
+    "[reset]" => "reset"
+    "[next]" => "next"
+    "[preset]" => "preset"
+    other => other
+}
+
+script_is_preset : Model, Str -> Bool
+script_is_preset = |m, name| match preset_script(name) {
+    Ok(ops) => m.player_script == ops
+    Err(_) => Bool.False
+}
+
+# Bare `preset` / [Preset] cycles hunter -> fortress -> hacker -> swarmer
+# -> hunter (a custom script cycles to hunter), so the button needs no arg.
+next_preset_name : Model -> Str
+next_preset_name = |m| {
+    if script_is_preset(m, "hunter") { "fortress" }
+    else if script_is_preset(m, "fortress") { "hacker" }
+    else if script_is_preset(m, "hacker") { "swarmer" }
+    else { "hunter" }
+}
+
+load_preset : Model, Str -> Model
+load_preset = |m, name| match preset_script(name) {
+    Ok(ops) =>
+        reset_arena({ ..m, player_script: ops }, m.rival_tier, "Loaded preset '${name}' (${U64.to_str(List.len(ops))} ops). [Preset] cycles presets.")
+    Err(_) =>
+        { ..m, notice: "Unknown preset '${name}'. Choose: hunter, fortress, hacker, swarmer.", show_records: Bool.False }
+}
+
+# `next` after match end: a win advances the rival tier (capped at 5,
+# where it becomes an endless rematch), a loss/draw retries the same
+# tier. reset_arena carries player_script/history/overlay over via `..m`,
+# so the script is always kept. Mid-match it only explains itself.
+advance_next : Model -> Model
+advance_next = |m| {
+    if m.phase == "won" {
+        next_tier = if m.rival_tier >= 5 { 5 } else { m.rival_tier + 1 }
+        notice = if m.rival_tier >= 5 {
+            "Endless rematch: Tier 5 ${rival_tier_name(5)} again, script kept."
+        } else {
+            "Next: Tier ${U64.to_str(next_tier)} ${rival_tier_name(next_tier)}, script kept."
+        }
+        base = reset_arena(m, next_tier, notice)
+        { ..base, unlocked_tier: if m.unlocked_tier > next_tier { m.unlocked_tier } else { next_tier } }
+    } else if m.phase == "lost" or m.phase == "draw" {
+        reset_arena(m, m.rival_tier, "Retry Tier ${U64.to_str(m.rival_tier)} ${rival_tier_name(m.rival_tier)}, script kept.")
+    } else {
+        { ..m, notice: "Next unlocks after the match ends - [Step]/[Run] to finish, then [Next].", show_records: Bool.False }
+    }
+}
+
 apply_command : Model, Str -> Model
 apply_command = |m, raw| {
     line = trim_ascii(raw)
@@ -1092,10 +1169,10 @@ apply_command = |m, raw| {
     } else {
         lower = to_lower_ascii(line)
         tokens = split_spaces(line)
-        head = match List.get(tokens, 0) {
+        head = button_head(match List.get(tokens, 0) {
             Ok(h) => to_lower_ascii(h)
             Err(_) => ""
-        }
+        })
         if head == "tick" {
             m
         } else if head == "wipe" {
@@ -1103,11 +1180,20 @@ apply_command = |m, raw| {
         } else if head == "help" or head == "?" {
             {
                 ..m,
-                notice: "prog clear|add <op>|preset <hunter|fortress|hacker|swarmer>|load <s1;s2>|export | rival <1-5> | step [n] | run | reset | replay [tick n] | history | wipe",
+                notice: "prog clear|add <op>|preset <hunter|fortress|hacker|swarmer>|load <s1;s2>|export | preset [name] | rival <1-5> | step [n] | run | reset | next | replay [tick n] | history | wipe",
                 show_records: Bool.False,
             }
         } else if head == "reset" or head == "new" {
-            reset_arena(m, m.rival_tier, "Arena reset for Tier ${U64.to_str(m.rival_tier)} ${rival_tier_name(m.rival_tier)}.")
+            # reset_arena spreads `..m` and respawns from m.player_script,
+            # so reset keeps both the script and the current rival tier.
+            reset_arena(m, m.rival_tier, "Arena reset for Tier ${U64.to_str(m.rival_tier)} ${rival_tier_name(m.rival_tier)}, script kept.")
+        } else if head == "next" {
+            advance_next(m)
+        } else if head == "preset" {
+            match List.get(tokens, 1) {
+                Err(_) => load_preset(m, next_preset_name(m))
+                Ok(name) => load_preset(m, to_lower_ascii(name))
+            }
         } else if head == "step" or head == "s" {
             match List.get(tokens, 1) {
                 Err(_) => step_once(m)
@@ -1125,7 +1211,9 @@ apply_command = |m, raw| {
             match List.get(tokens, 1) {
                 Ok(t_str) => match U64.from_str(t_str) {
                     Ok(t) =>
-                        if t >= 1 and t <= 5 {
+                        if t >= 1 and t <= 5 and t > m.unlocked_tier {
+                            { ..m, notice: "Tier ${U64.to_str(t)} locked. Beat Tier ${U64.to_str(m.unlocked_tier)} (${rival_tier_name(m.unlocked_tier)}) to unlock it.", show_records: Bool.False }
+                        } else if t >= 1 and t <= 5 {
                             reset_arena(m, t, "Loaded Tier ${U64.to_str(t)} rival: ${rival_tier_name(t)}.")
                         } else {
                             { ..m, notice: "Rival tier must be 1..5.", show_records: Bool.False }
@@ -1191,12 +1279,7 @@ handle_prog = |m, tokens, full_line| {
             Ok(n) => to_lower_ascii(n)
             Err(_) => ""
         }
-        match preset_script(name) {
-            Ok(ops) =>
-                reset_arena({ ..m, player_script: ops }, m.rival_tier, "Loaded preset '${name}' (${U64.to_str(List.len(ops))} ops).")
-            Err(_) =>
-                { ..m, notice: "Unknown preset '${name}'. Choose: hunter, fortress, hacker, swarmer.", show_records: Bool.False }
-        }
+        load_preset(m, name)
     } else if sub == "add" {
         if List.len(m.player_script) >= max_script_len {
             { ..m, notice: "Script full (${U64.to_str(max_script_len)} ops max).", show_records: Bool.False }
@@ -1454,10 +1537,39 @@ render_history_panel = |m| {
     "LEDGER  runs:${U64.to_str(st.total_runs)}  W:${U64.to_str(st.wins)}  L:${U64.to_str(st.losses)}  D:${U64.to_str(st.abandoned)}  win:${U64.to_str(win_pct)}%  best:${best_t}  score:${U64.to_str(st.best_score)}  nemesis:${nem}"
 }
 
+# Feedback line: low player HP, rival nearing the control target, or the
+# player nearing a control win. Empty (and omitted from view) otherwise,
+# and once the match is over - then [Next] is the prompt that matters.
+feedback_line : Model -> Str
+feedback_line = |m| {
+    if m.phase == "won" or m.phase == "lost" or m.phase == "draw" {
+        ""
+    } else {
+        hp = player_hp(m.bots)
+        near_goal = control_goal - 5
+        parts1 = if hp > 0 and hp <= 3 {
+            ["DANGER: player bot HP ${U64.to_str(hp)}/${U64.to_str(player_max_hp)} - SHIELD or reprogram before it drops"]
+        } else {
+            []
+        }
+        parts2 = if m.rival_control >= near_goal {
+            List.append(parts1, "DANGER: rival control ${U64.to_str(m.rival_control)}/${U64.to_str(control_goal)} - capture relays (HACK) to deny the win")
+        } else {
+            parts1
+        }
+        parts3 = if m.p1_control >= near_goal and m.p1_control > m.rival_control {
+            List.append(parts2, "CLOSE: your control ${U64.to_str(m.p1_control)}/${U64.to_str(control_goal)} - hold relays to win")
+        } else {
+            parts2
+        }
+        Str.join_with(parts3, " | ")
+    }
+}
+
 view : Model -> Str
 view = |m| {
     ovl = active_overlay(m)
-    title = "CORE ARENA  T${U64.to_str(m.rival_tier)} ${rival_tier_name(m.rival_tier)}  Tick ${U64.to_str(m.ticks)}/${U64.to_str(max_ticks)}  [${m.phase}]"
+    title = "CORE ARENA  T${U64.to_str(m.rival_tier)}/5 ${rival_tier_name(m.rival_tier)} (unlocked ${U64.to_str(m.unlocked_tier)}/5)  Tick ${U64.to_str(m.ticks)}/${U64.to_str(max_ticks)}  [${m.phase}]"
     stats_line = "P1 HP ${U64.to_str(player_hp(m.bots))}/${U64.to_str(player_max_hp)}  Ctrl ${U64.to_str(m.p1_control)}/${U64.to_str(control_goal)}  |  Rival HP ${U64.to_str(rival_total_hp(m.bots))}  Ctrl ${U64.to_str(m.rival_control)}/${U64.to_str(control_goal)}  |  Score ${U64.to_str(score(m))}"
     prog_line = "PROG (${U64.to_str(List.len(m.player_script))}/${U64.to_str(max_script_len)}): ${script_to_str(m.player_script)}"
     body = match m.view_mode {
@@ -1467,8 +1579,11 @@ view = |m| {
     }
     bots_block = Str.join_with(List.map(m.bots, render_bot_line), "\n")
     footer = "${render_history_panel(m)}  |  OVL:${U64.to_str(List.len(ovl.attempts))}"
-    hint = "prog clear|add <op>|preset <name>|load <s1;s2>|export   rival <1-5>   step [n]   run   reset   replay [tick n]   history"
-    "${title}\n${stats_line}\n${prog_line}\n${body}\n${bots_block}\n${footer}\n${m.notice}\n${hint}"
+    hint = "prog clear|add <op>|preset <name>|load <s1;s2>|export   rival <1-5>   step [n]   run   reset   next   replay [tick n]   history"
+    buttons = "[Step] [Run] [Reset] [Next] [Preset]"
+    feedback = feedback_line(m)
+    feedback_part = if Str.is_empty(feedback) { "" } else { "${feedback}\n" }
+    "${title}\n${stats_line}\n${feedback_part}${prog_line}\n${body}\n${bots_block}\n${footer}\n${m.notice}\n${hint}\n${buttons}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -1595,7 +1710,7 @@ expect {
         Overlay.duration_ticks(m1.overlay) == m1.ticks
 }
 expect {
-    m0 = update(init(9), 1, "rival 5")
+    m0 = update({ ..init(9), unlocked_tier: 5 }, 1, "rival 5")
     m1 = update(m0, 1, "run")
     List.len(m0.bots) == 4 and
         List.len(m1.overlay.attempts) == 4 and
@@ -1621,10 +1736,10 @@ expect {
 expect {
     m0 = init(12)
     m1 = update(m0, 1, "run")
-    m2 = update(m1, 1, "rival 5")
+    m2 = update(m1, 1, "rival 2")
     m3 = update(m2, 1, "run")
     st = RunHistory.compute_stats(m3.history)
-    st.total_runs == 2 and List.len(m3.overlay.attempts) == 6
+    m1.phase == "won" and m1.unlocked_tier == 2 and st.total_runs == 2 and List.len(m3.overlay.attempts) == 4
 }
 
 # Stdio program handles records command cleanly.
@@ -1642,7 +1757,8 @@ expect {
 expect {
     m0 = init(777)
     m1 = update(m0, 1, "prog preset hacker")
-    m2 = update(m1, 1, "rival 3")
+    m1w = update(m1, 1, "run")
+    m2 = update(m1w, 1, "rival 2")
     m3 = update(m2, 1, "step 5")
     m4 = update(m3, 1, "replay tick 3")
     m5 = update(m4, 1, "run")
@@ -1655,9 +1771,131 @@ expect {
 
 # Determinism: same seed + same commands yield identical state and view.
 expect {
-    a = update(update(init(55), 1, "rival 4"), 1, "run")
-    b = update(update(init(55), 1, "rival 4"), 1, "run")
+    a = update(update({ ..init(55), unlocked_tier: 4 }, 1, "rival 4"), 1, "run")
+    b = update(update({ ..init(55), unlocked_tier: 4 }, 1, "rival 4"), 1, "run")
     a == b and view(a) == view(b) and records(a) == records(b)
 }
 expect layout(init(1), 80, 24) == view(init(1)) and Str.contains(wants(init(1)), "subscribe")
 expect update(init(1), 1, "tick") == init(1)
+
+# Quarter fixes: campaign ladder gates tiers; IF_SEEN aims at the seen
+# direction and consumes the sighting.
+expect {
+    update(init(0), 1, "rival 5").rival_tier == 1 and
+        Str.contains(update(init(0), 1, "rival 5").notice, "locked") and
+        { m = update(init(0), 1, "run")
+          m.phase == "won" and m.unlocked_tier == 2 and update(m, 1, "rival 2").rival_tier == 2 }
+}
+expect {
+    p1 = make_bot("p1", "Player", "p1", "@", 2, 4, 10, [Base(Scan), IfSeen(Fire(E)), IfSeen(Fire(E))])
+    north = make_bot("r1", "North", "rival", "R", 2, 2, 6, [Base(Nop)])
+    m0 = { ..init(0), bots: [p1, north], player_script: p1.script }
+    m1 = step_n(m0, 2)
+    # Tick 1 SCAN sees north; tick 2 IF_SEEN FIRE E must fire north (dir N).
+    List.any(m1.projectiles, |pr| pr.dir == N) and !List.any(m1.projectiles, |pr| pr.dir == E)
+}
+
+# Arcade buttons: the declared row is in view, and bracketed/bare button
+# words parse exactly as their text commands.
+expect Str.contains(view(init(1)), "[Step] [Run] [Reset] [Next] [Preset]")
+expect {
+    m0 = init(4)
+    apply_command(m0, "[Step]") == apply_command(m0, "step") and
+        apply_command(m0, "Step") == apply_command(m0, "step") and
+        apply_command(m0, "[Run]") == apply_command(m0, "run") and
+        { m1 = update(m0, 1, "step 2")
+          apply_command(m1, "[Reset]") == apply_command(m1, "reset") }
+}
+expect {
+    m0 = init(4)
+    cycled = apply_command(m0, "[Preset]")
+    apply_command(m0, "[Preset]") == apply_command(m0, "preset") and
+        script_is_preset(cycled, "fortress") and
+        cycled.rival_tier == 1 and
+        script_is_preset(apply_command(cycled, "preset"), "hacker") and
+        apply_command(m0, "preset hacker") == apply_command(m0, "prog preset hacker") and
+        script_is_preset(apply_command({ ..m0, player_script: [Base(Nop)] }, "preset"), "hunter")
+}
+
+# `next` after match end (states constructed directly): win advances the
+# tier and unlocks it, loss/draw retry the same tier, a Tier 5 win is an
+# endless rematch - the script is kept throughout. Mid-match it is a no-op
+# besides the explanatory notice.
+expect {
+    custom = [Base(Move(E)), Base(Hack)]
+    won = { ..init(2), phase: "won", rival_tier: 2, unlocked_tier: 2, ticks: 12, committed: Bool.True, player_script: custom }
+    nxt = update(won, 1, "next")
+    kept = match player_bot(nxt.bots) {
+        Ok(b) => b.script == custom
+        Err(_) => Bool.False
+    }
+    nxt.rival_tier == 3 and nxt.unlocked_tier == 3 and
+        nxt.player_script == custom and kept and
+        nxt.phase == "ready" and nxt.ticks == 0 and List.len(nxt.bots) == 3 and
+        apply_command(won, "[Next]") == apply_command(won, "next")
+}
+expect {
+    custom = [Base(Move(E)), Base(Hack)]
+    lost = { ..init(2), phase: "lost", rival_tier: 3, unlocked_tier: 3, ticks: 9, committed: Bool.True, player_script: custom }
+    drawn = { ..lost, phase: "draw" }
+    retry = update(lost, 1, "next")
+    retry.rival_tier == 3 and retry.player_script == custom and
+        retry.phase == "ready" and retry.ticks == 0 and
+        Str.contains(retry.notice, "Retry Tier 3") and
+        update(drawn, 1, "next").rival_tier == 3
+}
+expect {
+    custom = [Base(Shield), Base(Hack)]
+    champion = { ..init(2), phase: "won", rival_tier: 5, unlocked_tier: 5, ticks: 20, committed: Bool.True, player_script: custom }
+    rematch = update(champion, 1, "next")
+    rematch.rival_tier == 5 and rematch.unlocked_tier == 5 and
+        rematch.player_script == custom and rematch.phase == "ready" and
+        Str.contains(rematch.notice, "Endless rematch")
+}
+expect {
+    m1 = update(init(2), 1, "step")
+    early = update(m1, 1, "next")
+    early.rival_tier == 1 and early.ticks == 1 and
+        early.player_script == m1.player_script and
+        Str.contains(early.notice, "after the match ends")
+}
+# Reachable button/next flow still snapshot/restores losslessly.
+expect {
+    m1 = update(init(12), 1, "[Run]")
+    m2 = update(m1, 1, "[Next]")
+    m3 = update(m2, 1, "[Step]")
+    m1.phase == "won" and m2.rival_tier == 2 and restore(snapshot(m3)) == m3
+}
+
+# DANGER/CLOSE feedback line: low HP, rival near target, player near win;
+# absent at spawn and once the match is over.
+expect {
+    full_bot = make_bot("p1", "Player", "p1", "@", 2, 4, 10, [Base(Nop)])
+    low_bot = { ..full_bot, hp: 2 }
+    low = { ..init(1), bots: [low_bot], phase: "in_progress" }
+    rival_near = { ..init(1), phase: "in_progress", p1_control: 10, rival_control: 22 }
+    player_near = { ..init(1), phase: "in_progress", p1_control: 23, rival_control: 10 }
+    over = { ..low, phase: "won", rival_control: 24 }
+    Str.contains(view(low), "DANGER: player bot HP 2/10") and
+        Str.contains(view(rival_near), "DANGER: rival control 22/25") and
+        Str.contains(view(player_near), "CLOSE: your control 23/25") and
+        !Str.contains(view(init(1)), "DANGER") and
+        !Str.contains(view(init(1)), "CLOSE:") and
+        !Str.contains(view(over), "DANGER")
+}
+
+# Reset keeps the script and the rival tier (and unlocks), respawning the
+# player bot with that same script.
+expect {
+    custom = [Base(Move(E)), Base(Hack), Base(Shield)]
+    m0 = { ..init(6), rival_tier: 3, unlocked_tier: 5, player_script: custom, bots: spawn_bots(3, custom) }
+    m1 = update(m0, 1, "step 3")
+    m2 = update(m1, 1, "reset")
+    kept = match player_bot(m2.bots) {
+        Ok(b) => b.script == custom
+        Err(_) => Bool.False
+    }
+    m2.rival_tier == 3 and m2.unlocked_tier == 5 and
+        m2.player_script == custom and kept and
+        m2.ticks == 0 and m2.phase == "ready" and List.len(m2.bots) == 3
+}

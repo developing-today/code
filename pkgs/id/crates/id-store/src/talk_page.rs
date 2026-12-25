@@ -1038,7 +1038,7 @@ impl SignedEntry {
         for reference in &self.refs {
             if let EntryRef::OpLog(range) = reference {
                 range.validate()?;
-                op_logs += 1;
+                op_logs = op_logs.saturating_add(1);
             }
         }
         if op_logs > usize::from(self.kind == ChangeKind::Session) {
@@ -1798,7 +1798,12 @@ impl<'a> Fields<'a> {
 }
 
 fn body_commitment(salt: &[u8; 32], body: &[u8]) -> Result<ContentId, TalkPageError> {
-    let mut preimage = Vec::with_capacity(BODY_COMMITMENT_DOMAIN.len() + 32 + body.len());
+    let mut preimage = Vec::with_capacity(
+        BODY_COMMITMENT_DOMAIN
+            .len()
+            .saturating_add(32)
+            .saturating_add(body.len()),
+    );
     preimage.extend_from_slice(BODY_COMMITMENT_DOMAIN);
     preimage.extend_from_slice(salt);
     preimage.extend_from_slice(body);
@@ -1874,9 +1879,194 @@ fn optional_id(value: &Value) -> Result<Option<ContentId>, TalkPageError> {
 }
 
 fn preimage(domain: &str, unsigned: &[u8]) -> Vec<u8> {
-    let mut preimage = Vec::with_capacity(domain.len() + 1 + unsigned.len());
+    let mut preimage = Vec::with_capacity(
+        domain
+            .len()
+            .saturating_add(1)
+            .saturating_add(unsigned.len()),
+    );
     preimage.extend_from_slice(domain.as_bytes());
     preimage.push(0);
     preimage.extend_from_slice(unsigned);
     preimage
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn signing_key_from(seed: [u8; 32]) -> SigningKey {
+        SigningKey::from_bytes(&seed)
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(32))]
+
+        #[test]
+        fn body_material_canonical_round_trip_and_commitment_determinism(
+            body in "[A-Za-z0-9 _.,!?-]{1,256}",
+            salt in any::<[u8; 32]>(),
+        ) {
+            let mat = BodyMaterial::from_parts(body.clone(), salt).unwrap();
+            prop_assert_eq!(mat.body(), body.as_str());
+            let c1 = mat.commitment().unwrap();
+            let c2 = mat.commitment().unwrap();
+            prop_assert_eq!(c1, c2);
+
+            let bytes = mat.canonical_bytes().unwrap();
+            let decoded = BodyMaterial::from_canonical_bytes(&bytes).unwrap();
+            prop_assert_eq!(&decoded, &mat);
+            prop_assert_eq!(decoded.commitment().unwrap(), c1);
+        }
+
+        #[test]
+        fn body_material_rejects_empty_and_oversized_bodies(
+            extra in 1_usize..=128,
+            salt in any::<[u8; 32]>(),
+        ) {
+            prop_assert!(BodyMaterial::from_parts(String::new(), salt).is_err());
+            let oversized = "a".repeat(MAX_BODY_BYTES.saturating_add(extra));
+            prop_assert!(BodyMaterial::from_parts(oversized, salt).is_err());
+        }
+
+        #[test]
+        fn talk_post_sign_verify_and_canonical_round_trip(
+            seed in any::<[u8; 32]>(),
+            object_id in prop::collection::vec(any::<u8>(), 1..=MAX_OBJECT_ID_BYTES),
+            authored_at in any::<u64>(),
+            body in "[A-Za-z0-9 _.,!?-]{1,256}",
+        ) {
+            let key = signing_key_from(seed);
+            let post = TalkPost::sign(
+                PostDraft {
+                    object_id: object_id.clone(),
+                    parent_post_id: None,
+                    supersedes: None,
+                    authored_at,
+                    body: body.clone(),
+                },
+                &key,
+            )
+            .unwrap();
+
+            prop_assert!(post.verify().is_ok());
+            prop_assert_eq!(post.object_id(), object_id.as_slice());
+            prop_assert_eq!(post.body(), Some(body.as_str()));
+
+            let id = post.post_id().unwrap();
+            let bytes = post.canonical_bytes().unwrap();
+            let decoded = TalkPost::from_canonical_bytes(&bytes).unwrap();
+            prop_assert!(decoded.verify().is_ok());
+            prop_assert_eq!(decoded.post_id().unwrap(), id);
+            prop_assert_eq!(decoded.object_id(), object_id.as_slice());
+            prop_assert_eq!(decoded.body(), Some(body.as_str()));
+        }
+
+        #[test]
+        fn talk_post_rejects_invalid_object_id_lengths(
+            seed in any::<[u8; 32]>(),
+            extra in 1_usize..=32,
+        ) {
+            let key = signing_key_from(seed);
+            let empty_err = TalkPost::sign(
+                PostDraft {
+                    object_id: Vec::new(),
+                    parent_post_id: None,
+                    supersedes: None,
+                    authored_at: 1,
+                    body: "hello".to_owned(),
+                },
+                &key,
+            );
+            prop_assert!(empty_err.is_err());
+
+            let long_err = TalkPost::sign(
+                PostDraft {
+                    object_id: vec![0xAB; MAX_OBJECT_ID_BYTES.saturating_add(extra)],
+                    parent_post_id: None,
+                    supersedes: None,
+                    authored_at: 1,
+                    body: "hello".to_owned(),
+                },
+                &key,
+            );
+            prop_assert!(long_err.is_err());
+        }
+
+        #[test]
+        fn wire_tokens_and_op_log_range_invariants(
+            first in any::<[u8; 32]>(),
+            ops in prop::collection::vec(any::<[u8; 32]>(), 0..=8),
+        ) {
+            for kind in ChangeKind::ALL {
+                prop_assert_eq!(ChangeKind::from_token(kind.token()), Some(kind));
+            }
+            for reason in RedactionReason::ALL {
+                prop_assert_eq!(RedactionReason::from_token(reason.token()), Some(reason));
+            }
+
+            let mut range = OpLogRange::single(first);
+            prop_assert!(range.validate().is_ok());
+            prop_assert_eq!(range.count, 1);
+            for op in &ops {
+                range = range.extended(*op);
+            }
+            prop_assert_eq!(range.first, first);
+            prop_assert_eq!(range.count, (ops.len() as u64).saturating_add(1));
+            prop_assert!(range.validate().is_ok());
+
+            let saturated = OpLogRange {
+                first,
+                last: first,
+                count: u64::MAX,
+            }
+            .extended(first);
+            prop_assert_eq!(saturated.count, u64::MAX);
+        }
+
+        #[test]
+        fn changelog_chain_canonical_round_trip_and_verification(
+            seed in any::<[u8; 32]>(),
+            object_id in prop::collection::vec(any::<u8>(), 1..=32),
+            summaries in prop::collection::vec("[A-Za-z0-9 _.-]{1,64}", 1..=5),
+            base_time in 1_u64..1_000_000_u64,
+        ) {
+            let key = signing_key_from(seed);
+            let mut entries = Vec::with_capacity(summaries.len());
+            for (idx, summary) in summaries.iter().enumerate() {
+                let ts = base_time.saturating_add(idx as u64);
+                let draft = if let Some(prev) = entries.last() {
+                    EntryDraft::after(prev, ChangeKind::Edit, ts)
+                        .unwrap()
+                        .with_summary(summary.clone())
+                } else {
+                    EntryDraft::genesis(object_id.clone(), ChangeKind::Edit, ts)
+                        .with_summary(summary.clone())
+                };
+                let signed = SignedEntry::sign(draft, &key).unwrap();
+                let entry = signed.receive(ts.saturating_add(10));
+                let encoded = entry.canonical_bytes().unwrap();
+                let decoded = ChangelogEntry::from_canonical_bytes(&encoded).unwrap();
+                prop_assert_eq!(decoded.entry_hash().unwrap(), entry.entry_hash().unwrap());
+                entries.push(decoded);
+            }
+
+            let expected_head = entries.last().unwrap().checkpoint().unwrap();
+            let verified = verify_chain(&object_id, None, &entries).unwrap();
+            prop_assert_eq!(verified, Some(expected_head));
+            prop_assert_eq!(
+                verify_chain_to_head(&object_id, None, &entries, Some(expected_head)).unwrap(),
+                Some(expected_head)
+            );
+
+            let mut foreign_id = object_id;
+            foreign_id[0] ^= 0xFF;
+            prop_assert!(matches!(
+                verify_chain(&foreign_id, None, &entries),
+                Err(ChainError::ForeignEntry { seq: 0 })
+            ), "expected ForeignEntry");
+        }
+    }
 }

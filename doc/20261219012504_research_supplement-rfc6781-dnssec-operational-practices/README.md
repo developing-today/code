@@ -36,3 +36,8 @@ RFC 6781 highlights competing operational models for rolling a KSK that is not p
 1. **Separate ZSK and KSK roles unless automated `CDS`/`CDNSKEY` parent sync is proven end-to-end**, keeping routine zone-signing rollovers decoupled from parent registrar latency.
 2. **Wait at least one Maximum Zone TTL (plus propagation margin) between rollover phases** so cached old `RRSIG`/`DNSKEY`/`DS` records expire before retiring keys.
 3. **Never confuse `SOA.MINIMUM` with the minimum RR TTL** when computing rollover timing windows.
+- **Primary Source**: O. Kolkman, W. Mekking, & R. Gieben, *DNSSEC Operational Practices, Version 2*, RFC 6781 (Informational, December 2012), https://www.rfc-editor.org/info/rfc6781/
+| Key Role | What It Signs | Parent Interaction on Rollover | Operational Implication |
+| --- | --- | --- | --- |
+| **ZSK** (Zone Signing Key) | All zone RRsets except (or alongside) `DNSKEY`. | **None** (stays self-contained in the child zone). | Permits shorter key effectivity periods and frequent automated rollovers without registrar/parent coordination. |
+| **KSK** (Key Signing Key) | The zone's `DNSKEY` RRset. | **Required** (parent `DS` RRset must be updated in lockstep). | Longer effectivity period; typically generated offline (air-gapped or HSM-backed) to protect the delegation anchor. |

@@ -1,7 +1,11 @@
 //! Table, sparse tag, sparse set and relationship adapters.
+//!
+//! Pure native Rust ECS storage adapters (`bevy_ecs` Table/Sparse, `shipyard`,
+//! `flecs`); invokes no Wasm guest ABI exports (see `../../roc-web-wasm/ABI.md`
+//! for `roc-web-wasm` ABI v1).
 use bevy_ecs::prelude::*;
 
-use super::{Action, Body, QueryPlan, Row, Store};
+use super::{Action, Body, QueryPlan, Row, Store, finish_dense_export, write_dense_row};
 
 pub(super) fn open(
     name: &str,
@@ -100,12 +104,19 @@ impl<T: Component + Default> Store for Bevy<T> {
             .map(|(b, tag)| (*b, tag))
             .collect()
     }
+    fn export_dense(&mut self, slots: usize) -> Vec<Option<Row>> {
+        let mut out = vec![None; slots];
+        for (body, tagged) in self.export.iter(&self.world) {
+            write_dense_row(&mut out, (*body, tagged));
+        }
+        finish_dense_export(out)
+    }
 }
 
 mod ship {
     use shipyard::*;
 
-    use super::{Action, Body, Row, Store};
+    use super::{Action, Body, Row, Store, finish_dense_export, write_dense_row};
 
     #[derive(Component)]
     struct Tagged;
@@ -183,14 +194,24 @@ mod ship {
                     .collect()
             })
         }
+        fn export_dense(&mut self, slots: usize) -> Vec<Option<Row>> {
+            self.world.run(|bodies: View<Body>, tags: View<Tagged>| {
+                let mut out = vec![None; slots];
+                for (id, body) in (&bodies).iter().with_id() {
+                    write_dense_row(&mut out, (*body, tags.contains(id)));
+                }
+                finish_dense_export(out)
+            })
+        }
     }
 }
 
 mod pair {
-    use flecs_ecs::core::query_builder::QueryCacheKind;
+    use flecs_ecs::core::c_types::QueryCacheKind;
     use flecs_ecs::prelude::*;
 
-    use super::{Action, Body, QueryCache, QueryLifetime, QueryPlan, Row, Store};
+    use super::{Action, Body, QueryPlan, Row, Store, finish_dense_export, write_dense_row};
+    use crate::{QueryCache, QueryLifetime};
 
     #[derive(Component, Clone, Copy)]
     struct Data(Body);
@@ -323,6 +344,14 @@ mod pair {
                 out.push((d.0, e.has(self.tagged)));
             });
             out
+        }
+        fn export_dense(&mut self, slots: usize) -> Vec<Option<Row>> {
+            let mut out = vec![None; slots];
+            self.world.query::<&Data>().build().each_entity(|e, data| {
+                assert!(e.has((self.relation, self.groups[data.0.group])));
+                write_dense_row(&mut out, (data.0, e.has(self.tagged)));
+            });
+            finish_dense_export(out)
         }
 
         fn prepare_queries(&mut self) -> u128 {

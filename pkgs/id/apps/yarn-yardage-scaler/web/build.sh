@@ -19,3 +19,5 @@ mv yarn-yardage-scaler-web.wasm.opt yarn-yardage-scaler-web.wasm
 "$WASM_TOOLS" strip yarn-yardage-scaler-web.wasm -o yarn-yardage-scaler-web.wasm.stripped
 mv yarn-yardage-scaler-web.wasm.stripped yarn-yardage-scaler-web.wasm
 "$WASM_TOOLS" validate yarn-yardage-scaler-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget yarn-yardage-scaler yarn-yardage-scaler-web.wasm

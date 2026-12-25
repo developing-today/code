@@ -1,3 +1,7 @@
+// Live browser shell for `roc-kit-live` (`driftline.wasm`).
+// Drives the `web_*` guest ABI v1 defined in `../../roc-web-wasm/ABI.md`
+// via `WebWasmApp` (`../runtime.mjs`), instantiating `driftline.wasm` with
+// `web_init(seed)` and stepping inputs/snapshots through `WebWasmApp`.
 import { WebWasmApp } from "../runtime.mjs";
 import { LiveSession, Timeline, finished, validInput, replayDigest, replayBytes, verifyLiveReplay } from "./session.mjs";
 import { liveControls } from "./controls.mjs";

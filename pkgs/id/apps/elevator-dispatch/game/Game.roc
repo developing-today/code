@@ -21,6 +21,11 @@
 #
 # Easy is 8 floors, 2 cars and 20 riders, Normal 10 floors, 3 cars and 36
 # riders, and Hard 12 floors, 3 cars and 54 riders.
+import kit.Record
+import kit.Tape
+import rng.Rng
+import lib.RocList
+
 Policy : { wd : U64, wl : U64, wr : U64, park : U64 }
 Rider : { arrive : U64, origin : U64, dest : U64, car : U64, board : U64, left_at : U64 }
 Car : { floor : U64, dir : U64 }
@@ -61,27 +66,6 @@ seed_count = 90
 capacity : U64
 capacity = 8
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
-}
-
 ## ---- the tower -----------------------------------------------------------------
 
 floors : U64 -> U64
@@ -107,16 +91,16 @@ make_riders = |difficulty, mk|
         mk
     } else {
         top = floors(difficulty) - 1
-        gap = sample(mk.rng, 2 * span_of(difficulty) / rider_count(difficulty) + 1)
-        kind = sample(gap.rng, 10)
-        a = sample(kind.rng, top)
+        gap = Rng.park_miller_sample(mk.rng, 2 * span_of(difficulty) / rider_count(difficulty) + 1)
+        kind = Rng.park_miller_sample(gap.rng, 10)
+        a = Rng.park_miller_sample(kind.rng, top)
         trip =
             if kind.index < 5 {
                 { rng: a.rng, origin: 0, dest: a.index + 1 }
             } else if kind.index < 8 {
                 { rng: a.rng, origin: a.index + 1, dest: 0 }
             } else {
-                b = sample(a.rng, top - 1)
+                b = Rng.park_miller_sample(a.rng, top - 1)
                 dest = if b.index + 1 >= a.index + 1 { b.index + 2 } else { b.index + 1 }
                 { rng: b.rng, origin: a.index + 1, dest }
             }
@@ -154,12 +138,12 @@ Pick : { car : U64, cost : U64 }
 ## New calls go to the cheapest car, the lowest letter on a tie.
 assign : Policy, List(Car), List(Rider), U64 -> List(Rider)
 assign = |policy, cars, riders, clock|
-    List.fold(indices(List.len(riders)), riders, |acc, i| {
+    List.fold(RocList.indices(List.len(riders)), riders, |acc, i| {
         r = List.get(acc, i) ?? { arrive: 0, origin: 0, dest: 0, car: 0, board: 0, left_at: 0 }
         if r.arrive != clock {
             acc
         } else {
-            best = List.fold(indices(List.len(cars)), { car: missing, cost: 0 }, |pick, c| {
+            best = List.fold(RocList.indices(List.len(cars)), { car: missing, cost: 0 }, |pick, c| {
                 here = cost(policy, cars, acc, c, r)
                 if pick.car == missing or here < pick.cost { { car: c, cost: here } } else { pick }
             })
@@ -214,7 +198,7 @@ Sim : { riders : List(Rider), cars : List(Car), clock : U64 }
 advance : Policy, U64, Sim -> Sim
 advance = |policy, difficulty, s| {
     given = assign(policy, s.cars, s.riders, s.clock)
-    moved = List.fold(indices(List.len(s.cars)), { riders: given, cars: s.cars }, |acc, c| {
+    moved = List.fold(RocList.indices(List.len(s.cars)), { riders: given, cars: s.cars }, |acc, c| {
         car = List.get(acc.cars, c) ?? { floor: 0, dir: 0 }
         turn = drive(policy, s.clock, c, acc.riders, floors(difficulty), car)
         { riders: turn.riders, cars: List.set(acc.cars, c, turn.car) ?? acc.cars }
@@ -265,7 +249,7 @@ init : U64 -> Model
 init = |seed| start(seed, 2)
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 as_sim : Model -> Sim
 as_sim = |m| { riders: m.riders, cars: m.cars, clock: m.clock }
@@ -307,8 +291,21 @@ pick_row = |m, key|
     else if key == "w" and m.cursor > 0 { { ..m, cursor: m.cursor - 1, path: "${m.path}w" } }
     else { m }
 
+# Word/button aliases canonicalise to the tape keys recorded in the
+# snapshot path, so buttons/text/terminal replay identically to WASD.
+normalize : Str -> Str
+normalize = |key|
+    if key == "up" { "w" } else if key == "down" { "s" }
+    else if key == "left" { "a" } else if key == "right" { "d" }
+    else if key == "step" { "n" } else if key == "run" { "g" }
+    else if key == "edit" { "e" } else if key == "level" { "v" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, key| step(m, normalize(key))
+
+step : Model, Str -> Model
+step = |m, key|
     if key == "reset" { init(m.seed) }
     else if Str.count_utf8_bytes(m.path) >= max_path { m }
     else if m.phase != "in_progress" {
@@ -355,7 +352,7 @@ shaft = |m, c, f| {
 floor_line : Model, U64 -> Str
 floor_line = |m, f| {
     label = if f < 10 { " ${f.to_str()}" } else { f.to_str() }
-    cells = Str.join_with(List.map(indices(List.len(m.cars)), |c| shaft(m, c, f)), "|")
+    cells = Str.join_with(List.map(RocList.indices(List.len(m.cars)), |c| shaft(m, c, f)), "|")
     queued = List.count_if(m.riders, |r| r.origin == f and r.arrive < m.clock and r.board == missing)
     tail = if queued == 0 { "" } else { "  ${queued.to_str()} waiting" }
     "${label} |${cells}|${tail}"
@@ -385,53 +382,38 @@ notice = |m| {
 
 view : Model -> Str
 view = |m| {
-    tower = Str.join_with(List.map(indices(floors(m.difficulty)), |i| floor_line(m, floors(m.difficulty) - 1 - i)), "\n")
-    rules = Str.join_with(List.map(indices(4), |row| policy_line(m, row)), "\n")
-    status = "Delivered ${delivered(m).to_str()} of ${List.len(m.riders).to_str()}  Wait ${my_wait(m).to_str()}  Longest ${longest_wait(m.riders, m.clock).to_str()}  Baseline ${m.baseline.to_str()}"
+    tower = Str.join_with(List.map(RocList.indices(floors(m.difficulty)), |i| floor_line(m, floors(m.difficulty) - 1 - i)), "\n")
+    rules = Str.join_with(List.map(RocList.indices(4), |row| policy_line(m, row)), "\n")
+    status = "Delivered ${delivered(m).to_str()} of ${List.len(m.riders).to_str()}  Wait ${my_wait(m).to_str()}  Longest ${longest_wait(m.riders, m.clock).to_str()}  Baseline ${m.baseline.to_str()}  Goal beat ${m.baseline.to_str()}"
     hint =
         if m.phase != "in_progress" { "E edit policy" }
         else if m.clock != 0 { "N step  G run" }
         else if m.path == "" { "W/S pick  A/D change  N step  G run  V level" }
         else { "W/S pick  A/D change  N step  G run" }
-    "ELEVATOR DISPATCH  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${tower}\n${rules}\n${status}\n${notice(m)}\n${hint}"
+    "ELEVATOR DISPATCH  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${tower}\n${rules}\n${status}\n${notice(m)}\n${hint}\n[Up] [Down] [Left] [Right] [Step] [Run] [Edit] [Level]"
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    pts = points(m).to_str()
-    result = "{\"app_id\":\"elevator-dispatch\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Elevator Dispatch ${m.phase} on ${level(m)}, ${pts} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"wait\":${my_wait(m).to_str()},\"baseline\":${m.baseline.to_str()},\"delivered\":${delivered(m).to_str()},\"ticks\":${m.clock.to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "elevator-dispatch", title: "Elevator Dispatch", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
+    fields: [{ name: "wait", value: my_wait(m) }, { name: "baseline", value: m.baseline }, { name: "delivered", value: delivered(m) }, { name: "ticks", value: m.clock }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, as_text([b])))
+play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore rebuilds the day, the policy and the run.
 snapshot : Model -> Str
-snapshot = |m| "ED1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("ED1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("ED1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            replay = play(start(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "ED1", { seeds: seed_count, levels: 3, budget: max_path }, start, |m, key| update(m, 1, key), snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -481,6 +463,12 @@ expect update(play(init(0), route_zero), 1, "reset") == init(0) and init(95) == 
 expect restore(snapshot(play(start(3, 1), "sdnnn"))) == play(start(3, 1), "sdnnn") and restore("${snapshot(play(init(0), "sd"))}q") == init(0)
 expect restore("ED1104") == init(0) and restore("ED1002") == init(0) and restore("ED1") == init(0) and restore("bad") == init(0)
 expect Str.contains(view(init(0)), "ELEVATOR DISPATCH  Normal  tick 0  0 pts\n 9 |  .  |  .  |  .  |\n")
-expect Str.contains(view(init(0)), " 0 | A0- | B0- | C0- |\n> Distance weight 1\n  Load weight 0\n  Reverse penalty 0\n  Idle cars park at stay\nDelivered 0 of 36  Wait 0  Longest 0  Baseline 114\n")
+expect Str.contains(view(init(0)), " 0 | A0- | B0- | C0- |\n> Distance weight 1\n  Load weight 0\n  Reverse penalty 0\n  Idle cars park at stay\nDelivered 0 of 36  Wait 0  Longest 0  Baseline 114  Goal beat 114\n")
 expect Str.contains(view(play(init(0), "sssdd")), "> Idle cars park at floor 1") and Str.contains(view(play(init(0), route_zero)), "Your policy saved 50 ticks of waiting!")
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and Str.contains(records(play(init(0), route_zero)), "\"p1\":1500")
+
+# Lane SA: word/button aliases replay as the canonical tape keys.
+expect update(init(0), 1, "run") == update(init(0), 1, "g")
+    and update(init(0), 1, "down") == update(init(0), 1, "s")
+    and restore(snapshot(update(init(0), 1, "run"))) == update(init(0), 1, "g")
+    and Str.contains(view(init(0)), "[Step] [Run]")

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Usage: build.sh takes no arguments.
-if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
+if [[ $# -ne 0 ]]; then
+  echo "Usage: build.sh" >&2
+  exit 2
+fi
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -16,3 +19,5 @@ mv seed-germination-planner-web.wasm.opt seed-germination-planner-web.wasm
 $WASM_TOOLS strip seed-germination-planner-web.wasm -o seed-germination-planner-web.wasm.stripped
 mv seed-germination-planner-web.wasm.stripped seed-germination-planner-web.wasm
 $WASM_TOOLS validate seed-germination-planner-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget seed-germination-planner seed-germination-planner-web.wasm

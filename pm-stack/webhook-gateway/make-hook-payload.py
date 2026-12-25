@@ -3,6 +3,7 @@
 secret from its 600 temp file so the value never appears in argv or
 command text. Output: ~/workspace/.secrets-tmp/wg-hook-payload.json (600).
 """
+
 import json
 import pathlib
 

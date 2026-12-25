@@ -4,10 +4,10 @@ Phase 2 of the pm-stack notifications program
 ([#8569](https://github.com/developing-today/code/issues/8569)),
 built to the design record
 `doc/2026-11-17_design_pm8569_notifications_phase2.md`.
-**This package is step 1 of the design's ordered split: the relay
-skeleton + dead-man's switch.** Steps 2 (event mirror), 3 (edge
-answer intake) and 4 (cron narrowing) are separate issues; their
-routes are deliberately not routed yet.
+This package started as step 1 of the design's ordered split (relay
+skeleton + dead-man's switch) and now also routes step 2 (event mirror),
+step 3 (edge answer intake), `POST /notify` producer intake (`#14950`),
+and `GET /version` (`#15793`).
 
 **Producer intake added 2026-12-01** ([#14950](https://github.com/developing-today/code/issues/14950),
 under Drew's laptop-independence order of the same day): the
@@ -30,22 +30,25 @@ mirrors its push-subscription set here. A single Durable Object
 - The first heartbeat after silence closes the episode and sends
   exactly one **recovered** push naming the downtime.
 
-The edge sends only this one class (design invariant 2), riding
-the `incident` preference class (default-on, breakthrough — quiet
-hours never hold it). The board never moves to the edge (the
-NO-GO half of the ruling); the only read surface is `GET /status`.
+The dead-man's switch rides the `incident` preference class
+(default-on, breakthrough — quiet hours never hold it); since
+2026-12-01, `POST /notify` (`#14950`) also delivers producer-raised
+preference classes to the mirrored subscription set. The board never
+moves to the edge (the NO-GO half of the ruling); the unauthenticated
+read surfaces are `GET /status` and `GET /version` (`#15793`).
 
 ## Routes (closed list)
 
-| Route                                                            | Auth               | Lands in                                                                                 |
-| ---------------------------------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------- |
-| `POST /mirror/subscriptions`                                     | shared secret      | step 1 (this package)                                                                    |
-| `POST /heartbeat`                                                | shared secret      | step 1 (this package)                                                                    |
-| `POST /notify`                                                   | shared secret      | #14950 producer intake (2026-12-01): deliver a producer-raised event to the mirrored set |
-| `GET /status`                                                    | none (minimal)     | step 1 (this package)                                                                    |
-| `POST /mirror/event`                                             | shared secret      | step 2; append-only, deduped by `mirrorId`, pruned after 30 days, never sent at the edge |
-| `GET /answer/:ledgerId`, `POST /api/needs-drew/:ledgerId/answer` | per-question token | step 3                                                                                   |
-| `GET /answers`, `POST /answers/ack`                              | shared secret      | step 3; the aggregator's drain of answers taken at the edge, acked by answer id          |
+| Route                                                                        | Auth               | Lands in                                                                                 |
+| ---------------------------------------------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------- |
+| `POST /mirror/subscriptions`                                                 | shared secret      | step 1 (this package)                                                                    |
+| `POST /heartbeat`                                                            | shared secret      | step 1 (this package)                                                                    |
+| `POST /notify`                                                               | shared secret      | #14950 producer intake (2026-12-01): deliver a producer-raised event to the mirrored set |
+| `GET /status`                                                                | none (minimal)     | step 1 (this package)                                                                    |
+| `GET /version`                                                               | none (minimal)     | `#15793`; `{ok, service, version}` from `VERSION` var (answered by fetch, never the DO)  |
+| `POST /mirror/event`                                                         | shared secret      | step 2; append-only, deduped by `mirrorId`, pruned after 30 days, never sent at the edge |
+| `GET /answer/:ledgerId`, `POST /api/needs-drew\|needs-user/:ledgerId/answer` | per-question token | step 3                                                                                   |
+| `GET /answers`, `POST /answers/ack`                                          | shared secret      | step 3; the aggregator's drain of answers taken at the edge, acked by answer id          |
 
 Everything else 404s. The heartbeat response carries
 `pendingAnswers`, the count of answers taken at the edge and not yet
@@ -149,13 +152,13 @@ No secret value lives in this repo. Custody (design §4):
 | VAPID private key    | Signs the edge's Web Push sends       | The existing aggregator keypair (custody moves, the keypair does not change): Bitwarden `pm-aggregator.vapid-private-key`; set on the Worker as `VAPID_PRIVATE_KEY` |
 | Cloudflare API token | Deploys (wrangler)                    | Bitwarden, the existing day-to-day CF token; deploy-time only                                                                                                       |
 
-## Deploy (the step-1 remainder, not done by the build PR)
+## Scheduling, CI & production release
 
-From this directory, with the day-to-day CF API token available
-to wrangler:
+- **Scheduling (`wrangler.toml`):** No Cloudflare `[triggers]` cron is declared. The sole edge scheduler is the singleton `PmNotify` Durable Object alarm re-armed at `last-beat + 150s` by the laptop aggregator's 60s heartbeat (`doc/fleet-schedule-registry.md` Surface 6 for the laptop heartbeat; Surface 7 for the edge DO alarm).
+- **Production release (`.github/workflows/pm-notify-deploy.yml`):** Triggers on pushes to `main` touching `pm-stack/notify-relay/**` or `.github/workflows/pm-notify-deploy.yml` (and `workflow_dispatch`), delegating to `.github/workflows/cf-worker-versions-release.yml` (`worker: pm-notify`). The gate verifies `/version` and `/status` before recording the promoted commit in `pm-stack/platform/workers.json`.
+- **Secrets (one-time / rotation via wrangler):**
 
 ```sh
-bunx wrangler deploy
 bunx wrangler secret put RELAY_SHARED_SECRET   # value: the Bitwarden-named secret above
 bunx wrangler secret put VAPID_PRIVATE_KEY      # value: the Bitwarden-named key above
 ```

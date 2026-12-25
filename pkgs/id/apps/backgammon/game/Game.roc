@@ -1,4 +1,7 @@
 import lib.RocJson
+import rng.Rng
+import lib.RocText
+import lib.RocList
 
 # A two-player game of Backgammon with seeded dice.
 #
@@ -21,7 +24,13 @@ import lib.RocJson
 #
 # Inputs: "roll", a move written as from/to ("24/18", "bar/22", "3/off"),
 # clicks (on [roll]; on a point or the bar to pick a checker, then on a
-# point or "off" to move it there), and "reset".
+# point or "off" to move it there), "cpu", and "reset". "cpu" toggles a
+# solo mode in which the CPU plays O: whenever O is to move it rolls and
+# plays its whole turn inside that same update (greedily and
+# deterministically: bear off first, then hit a blot, then make a point,
+# then move the furthest checker), so at rest it is always X to move or
+# the game is over. Toggling cpu on during O's turn hands that turn to
+# the CPU at once; "reset" keeps the cpu setting for the rematch.
 
 Model : {
     seed : U64,
@@ -38,6 +47,7 @@ Model : {
     winner : Str,
     blocked : Str,
     selected : U64,
+    cpu : Bool,
 }
 
 ## One move: `src` is a point (1-24) or 25 for the bar; `dst` is a point or
@@ -92,27 +102,53 @@ start_o = [0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 3, 0, 5, 0, 0, 0, 
 init : U64 -> Model
 init = |seed| {
     rng = if seed == 0 { 2685821657736338717 } else { seed }
-    { seed: seed, rng: rng, x: start_x, o: start_o, x_bar: 0, o_bar: 0, x_off: 0, o_off: 0, turn: "X", phase: "roll", dice: [], winner: "", blocked: "", selected: 0 }
+    { seed: seed, rng: rng, x: start_x, o: start_o, x_bar: 0, o_bar: 0, x_off: 0, o_off: 0, turn: "X", phase: "roll", dice: [], winner: "", blocked: "", selected: 0, cpu: Bool.False }
 }
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    trimmed = trim_ascii(ev)
+    trimmed = RocText.trim(ev)
     if trimmed == "reset" or trimmed == "RESET" {
-        init(model.seed)
+        { ..init(model.seed), cpu: model.cpu }
+    } else if trimmed == "cpu" or trimmed == "CPU" {
+        cpu_turn({ ..model, cpu: !model.cpu })
+    } else if model.cpu and model.turn == "O" and model.winner == "" {
+        # Only reachable from a restored snapshot: the CPU takes its turn
+        # before any other input is acted on.
+        cpu_turn(model)
     } else if model.winner != "" {
         model
     } else if trimmed == "roll" or trimmed == "ROLL" {
-        if model.phase == "roll" { roll(model) } else { model }
+        if model.phase == "roll" { cpu_turn(roll(model)) } else { model }
     } else if model.phase != "move" {
         match RocJson.decode(trimmed) {
-            Ok(doc) => if click_target(doc) == "roll" { roll(model) } else { model }
+            Ok(doc) => {
+                target = click_target(doc)
+                if target == "roll" {
+                    cpu_turn(roll(model))
+                } else if target == "cpu" {
+                    cpu_turn({ ..model, cpu: !model.cpu })
+                } else if target == "reset" {
+                    { ..init(model.seed), cpu: model.cpu }
+                } else {
+                    model
+                }
+            }
             Err(_) => model
         }
     } else {
         match RocJson.decode(trimmed) {
-            Ok(doc) => click(model, click_target(doc))
-            Err(_) => typed_move(model, trimmed)
+            Ok(doc) => {
+                target = click_target(doc)
+                if target == "cpu" {
+                    cpu_turn({ ..model, cpu: !model.cpu })
+                } else if target == "reset" {
+                    { ..init(model.seed), cpu: model.cpu }
+                } else {
+                    cpu_turn(click(model, target))
+                }
+            }
+            Err(_) => cpu_turn(typed_move(model, trimmed))
         }
     }
 }
@@ -121,8 +157,8 @@ update = |model, _pid, ev| {
 ## the turn at once and is noted.
 roll : Model -> Model
 roll = |model| {
-    first = xorshift(model.rng)
-    second = xorshift(first)
+    first = Rng.step(model.rng)
+    second = Rng.step(first)
     a = 1 + first % 6
     b = 1 + second % 6
     dice = if a == b { [a, a, a, a] } else { [a, b] }
@@ -199,10 +235,10 @@ play = |model, source, target| {
     left = remove_one(model.dice, used)
     mine = board(model, model.turn)
     theirs = board(model, other(model.turn))
-    lifted = if source == bar_code { mine } else { set_at(mine, source, at(mine, source) - 1) }
-    landed = if target == off_code { lifted } else { set_at(lifted, target, at(lifted, target) + 1) }
+    lifted = if source == bar_code { mine } else { RocList.replace_at(mine, source, at(mine, source) - 1) }
+    landed = if target == off_code { lifted } else { RocList.replace_at(lifted, target, at(lifted, target) + 1) }
     hit = target != off_code and at(theirs, target) == 1
-    cleared = if hit { set_at(theirs, target, 0) } else { theirs }
+    cleared = if hit { RocList.replace_at(theirs, target, 0) } else { theirs }
     from_bar = if source == bar_code { 1 } else { 0 }
     borne = if target == off_code { 1 } else { 0 }
     sent = if hit { 1 } else { 0 }
@@ -225,6 +261,63 @@ settle = |model|
     } else {
         model
     }
+
+## Solo mode: play O's whole turn now -- roll if needed, then one greedy
+## move per remaining die -- so the model handed back is X to move or the
+## game is over. A turn needs at most a roll plus four moves; the extra
+## steps are no-ops once the turn has passed. A no-op unless cpu is on,
+## O is to move, and the game is still running.
+cpu_turn : Model -> Model
+cpu_turn = |model| List.fold([1, 2, 3, 4, 5, 6, 7, 8], model, |m, _step| cpu_step(m))
+
+cpu_step : Model -> Model
+cpu_step = |model|
+    if !model.cpu or model.winner != "" or model.turn != "O" {
+        model
+    } else if model.phase == "roll" {
+        roll(model)
+    } else if model.phase == "move" {
+        choice = cpu_choice(model)
+        if choice.src == 0 { model } else { play(model, choice.src, choice.dst) }
+    } else {
+        model
+    }
+
+## The CPU's move: the highest-scoring legal move, earliest in `legal`
+## order on a tie, so the choice is deterministic. `src` 0 when there is
+## no legal move (which `settle` normally prevents while moving).
+cpu_choice : Model -> Move
+cpu_choice = |model|
+    List.fold(
+        legal(model),
+        { src: 0, dst: 0 },
+        |best, mv| if best.src == 0 or cpu_score(model, mv) > cpu_score(model, best) { mv } else { best },
+    )
+
+## Greedy ranking, best first: bear off, hit a blot, make a point (land
+## on a lone checker of its own), stack on a point it already holds, then
+## anything else; within a class the furthest checker from home (the bar
+## counts as furthest), preferring not to leave a blot behind, then the
+## furthest landing.
+cpu_score : Model, Move -> U64
+cpu_score = |model, mv| {
+    mine = board(model, model.turn)
+    theirs = board(model, other(model.turn))
+    rank = if mv.dst == off_code {
+        4
+    } else if at(theirs, mv.dst) == 1 {
+        3
+    } else if at(mine, mv.dst) == 1 {
+        2
+    } else if at(mine, mv.dst) >= 2 {
+        1
+    } else {
+        0
+    }
+    furthest = if mv.src == bar_code { 24 } else { 24 - mv.src }
+    safe = if mv.src != bar_code and at(mine, mv.src) == 2 { 0 } else { 1 }
+    rank * 100000 + furthest * 1000 + safe * 100 + mv.dst
+}
 
 ## Every legal move for the side to move: from the bar first, else from each
 ## of its points (furthest from home first), once per distinct die.
@@ -317,13 +410,6 @@ at = |counts, index|
         Err(_) => 0
     }
 
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |counts, index, value|
-    match List.set(counts, index, value) {
-        Ok(updated) => updated
-        Err(_) => counts
-    }
-
 ## `dice` without its first `d`.
 remove_one : List(U64), U64 -> List(U64)
 remove_one = |dice, d| {
@@ -387,7 +473,7 @@ cell = |model, p| {
 left_pad : Str -> Str
 left_pad = |text| {
     short = 4 - List.len(Str.to_utf8(text))
-    spaces = bytes_to_str(List.drop_last(four_spaces, 4 - short), "")
+    spaces = RocText.text_of(List.drop_last(four_spaces, 4 - short))
     "${text}${spaces}"
 }
 
@@ -417,6 +503,7 @@ view = |model| {
     } else {
         ""
     }
+    cpu_text = if model.cpu { "on" } else { "off" }
     status = if model.winner != "" {
         "winner=${model.winner} ${win_kind(model)}"
     } else if model.phase == "roll" {
@@ -431,7 +518,7 @@ view = |model| {
     } else {
         ""
     }
-    "${top}\n${upper}\n${lower}\n${bottom}\n${counts}\n${dice}\n[roll]\n${status}${note}${moves}"
+    "${top}\n${upper}\n${lower}\n${bottom}\n${counts}\n${dice}\n[roll] [cpu] [reset] cpu=${cpu_text}\n${status}${note}${moves}"
 }
 
 ## This program wants nothing from the host.
@@ -460,6 +547,7 @@ records = |model| {
             { key: "bar", value: RocJson.Object([{ key: "X", value: RocJson.Number(model.x_bar.to_str()) }, { key: "O", value: RocJson.Number(model.o_bar.to_str()) }]) },
             { key: "off", value: RocJson.Object([{ key: "X", value: RocJson.Number(model.x_off.to_str()) }, { key: "O", value: RocJson.Number(model.o_off.to_str()) }]) },
             { key: "winner", value: RocJson.String(model.winner) },
+            { key: "cpu", value: RocJson.String(if model.cpu { "on" } else { "off" }) },
             { key: "win_kind", value: RocJson.String(how) },
             {
                 key: "app_result",
@@ -480,7 +568,9 @@ records = |model| {
 ## with 0 to four), X's and then O's checkers on points 1-24 as two digits
 ## each, the bars and the borne-off counts as two digits each, the picked
 ## checker (00 for none, 25 for the bar), then the generator state and the
-## seed as twenty digits each.
+## seed as twenty digits each. Solo mode appends one trailing digit, 1,
+## when cpu is on; with cpu off the snapshot is exactly the legacy
+## 154-digit form, and a legacy snapshot restores with cpu off.
 snapshot : Model -> Str
 snapshot = |model| {
     phase = if model.phase == "move" {
@@ -492,10 +582,11 @@ snapshot = |model| {
     }
     blocked = if model.blocked == "" { "-" } else { model.blocked }
     dice = List.fold(model.dice, "", |acc, d| "${acc}${d.to_str()}")
-    padding = bytes_to_str(List.drop_last(twenty_zeros, 16 + List.len(model.dice)), "")
-    xs = List.fold(points_asc, "", |acc, p| "${acc}${pad(at(model.x, p), 2)}")
-    os = List.fold(points_asc, "", |acc, p| "${acc}${pad(at(model.o, p), 2)}")
-    "${model.turn}${phase}${blocked}${List.len(model.dice).to_str()}${dice}${padding}${xs}${os}${pad(model.x_bar, 2)}${pad(model.o_bar, 2)}${pad(model.x_off, 2)}${pad(model.o_off, 2)}${pad(model.selected, 2)}${pad(model.rng, 20)}${pad(model.seed, 20)}"
+    padding = RocText.text_of(List.drop_last(twenty_zeros, 16 + List.len(model.dice)))
+    cpu = if model.cpu { "1" } else { "" }
+    xs = List.fold(points_asc, "", |acc, p| "${acc}${RocText.zero_pad(at(model.x, p), 2)}")
+    os = List.fold(points_asc, "", |acc, p| "${acc}${RocText.zero_pad(at(model.o, p), 2)}")
+    "${model.turn}${phase}${blocked}${List.len(model.dice).to_str()}${dice}${padding}${xs}${os}${RocText.zero_pad(model.x_bar, 2)}${RocText.zero_pad(model.o_bar, 2)}${RocText.zero_pad(model.x_off, 2)}${RocText.zero_pad(model.o_off, 2)}${RocText.zero_pad(model.selected, 2)}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}${cpu}"
 }
 
 ## A snapshot is only taken back if play could leave it: fifteen checkers a
@@ -523,6 +614,7 @@ restore = |text| {
     selected = number_at(bytes, 112, 2)
     rng = number_at(bytes, 114, 20)
     seed = number_at(bytes, 134, 20)
+    cpu_digit = digit_at(bytes, 154)
     phase = if phase_code == "m" {
         "move"
     } else if phase_code == "o" {
@@ -533,9 +625,10 @@ restore = |text| {
         ""
     }
     blocked = if blocked_code == "-" { "" } else { blocked_code }
-    candidate = { seed: seed, rng: rng, x: xs, o: os, x_bar: x_bar, o_bar: o_bar, x_off: x_off, o_off: o_off, turn: turn, phase: phase, dice: shown, winner: "", blocked: blocked, selected: selected }
+    cpu = List.len(bytes) == 155 and cpu_digit == 1
+    candidate = { seed: seed, rng: rng, x: xs, o: os, x_bar: x_bar, o_bar: o_bar, x_off: x_off, o_off: o_off, turn: turn, phase: phase, dice: shown, winner: "", blocked: blocked, selected: selected, cpu: cpu }
     digits_ok = List.all(List.drop_first(bytes, 4), |b| b >= 48 and b <= 57)
-    shape_ok = List.len(bytes) == 154 and (turn == "X" or turn == "O") and phase != "" and count <= 4 and digits_ok and rng != 0
+    shape_ok = (List.len(bytes) == 154 or (List.len(bytes) == 155 and cpu_digit <= 1)) and (turn == "X" or turn == "O") and phase != "" and count <= 4 and digits_ok and rng != 0
     dice_ok = List.all(shown, |d| d >= 1 and d <= 6) and List.all(rest, |d| d == 0)
     lead = match List.first(shown) {
         Ok(d) => d
@@ -575,89 +668,26 @@ encode_or_crash = |value| match RocJson.encode(value) {
     Err(_) => crash "backgammon attempted to encode an invalid or oversized JSON value"
 }
 
-bytes_to_str : List(U8), Str -> Str
-bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
-    Ok(text) => text
-    Err(_) => fallback
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed, "")
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-field = |value, name|
-    match RocJson.get(value, name) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field : RocJson, Str -> Str
-string_field = |value, name|
-    match RocJson.as_string(field(value, name)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-bool_field : RocJson, Str -> Bool
-bool_field = |value, name|
-    match RocJson.as_bool(field(value, name)) {
-        Ok(b) => b
-        Err(_) => Bool.False
-    }
-
 ## A non-negative integer field; 255 when absent or not a U64.
-u64_field : RocJson, Str -> U64
-u64_field = |value, name|
-    match RocJson.as_number(field(value, name)) {
-        Ok(text) =>
-            match U64.from_str(text) {
-                Ok(n) => n
-                Err(_) => 255
-            }
-
-        Err(_) => 255
-    }
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 byte_str : List(U8), U64 -> Str
 byte_str = |bytes, index|
     match List.get(bytes, index) {
-        Ok(b) => bytes_to_str([b], "")
+        Ok(b) => RocText.text_of([b])
         Err(_) => ""
     }
 
-## What a primary click hits: "roll" on the button (row 6, columns 0-5),
+## What a primary click hits: "roll", "cpu" or "reset" on the buttons
+## (row 6, columns 0-5, 7-11 and 13-19),
 ## "13" and so on for a point (rows 0-1 are points 13-24 and rows 2-3 are
 ## points 12-1, four columns a point), "bar" or "off" on row 4, or "".
 ## Only the click-classified primary `release` counts.
 click_target : RocJson -> Str
 click_target = |doc| {
-    is_release = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release"
-    is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
-    x = u64_field(doc, "x")
-    y = u64_field(doc, "y")
+    is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
+    is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
+    x = RocJson.get_number_u64_or(doc, "x", 255)
+    y = RocJson.get_number_u64_or(doc, "y", 255)
     column = x / 4
     upper = 13 + column
     lower = if column < 12 { 12 - column } else { 0 }
@@ -673,6 +703,10 @@ click_target = |doc| {
         "off"
     } else if y == 6 and x <= 5 {
         "roll"
+    } else if y == 6 and x >= 7 and x <= 11 {
+        "cpu"
+    } else if y == 6 and x >= 13 and x <= 19 {
+        "reset"
     } else {
         ""
     }
@@ -702,27 +736,20 @@ number_at = |bytes, start, count| {
 }
 
 ## `n` in decimal, padded with zeros to `count` digits.
-pad : U64, U64 -> Str
-pad = |n, count| {
-    text = n.to_str()
-    short = count - List.len(Str.to_utf8(text))
-    zeros = bytes_to_str(List.drop_last(twenty_zeros, 20 - short), "")
-    "${zeros}${text}"
-}
 
 # --- expects ---------------------------------------------------------------
 run : U64, List(Str) -> Model
 run = |seed, inputs| List.fold(inputs, init(seed), |m, ev| update(m, 1, ev))
 
 expect init(3).phase == "roll" and init(3).dice == [] and init(3).x_off == 0 and init(3).o_bar == 0
-expect view(init(3)) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX5  .   .   .   O3  .   O5  .   .   .   .   X2  \nO5  .   .   .   X3  .   X5  .   .   .   .   O2  \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O0\ndice -\n[roll]\nturn X next=roll"
+expect view(init(3)) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX5  .   .   .   O3  .   O5  .   .   .   .   X2  \nO5  .   .   .   X3  .   X5  .   .   .   .   O2  \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O0\ndice -\n[roll] [cpu] [reset] cpu=off\nturn X next=roll"
 
 # A roll shows the dice and the legal moves; anything else is ignored.
-expect view(run(3, ["roll"])) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX5  .   .   .   O3  .   O5  .   .   .   .   X2  \nO5  .   .   .   X3  .   X5  .   .   .   .   O2  \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O0\ndice 4 1\n[roll]\nturn X next=move\nmoves 24/20 24/23 13/9 8/4 8/7 6/2 6/5"
+expect view(run(3, ["roll"])) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX5  .   .   .   O3  .   O5  .   .   .   .   X2  \nO5  .   .   .   X3  .   X5  .   .   .   .   O2  \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O0\ndice 4 1\n[roll] [cpu] [reset] cpu=off\nturn X next=move\nmoves 24/20 24/23 13/9 8/4 8/7 6/2 6/5"
 expect run(3, ["roll", "1/off"]) == run(3, ["roll"]) and run(3, ["roll", "bar/22"]) == run(3, ["roll"])
 expect run(3, ["roll", "roll"]) == run(3, ["roll"]) and run(3, ["roll", "24/"]) == run(3, ["roll"]) and run(3, ["roll", "25/20"]) == run(3, ["roll"])
 expect run(3, ["24/18"]) == init(3) and run(3, ["bar/22"]) == init(3)
-expect view(run(3, ["roll", "24/20"])) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX5  .   .   .   O3  .   O5  X1  .   .   .   X1  \nO5  .   .   .   X3  .   X5  .   .   .   .   O2  \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O0\ndice 1\n[roll]\nturn X next=move\nmoves 24/23 8/7 6/5"
+expect view(run(3, ["roll", "24/20"])) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX5  .   .   .   O3  .   O5  X1  .   .   .   X1  \nO5  .   .   .   X3  .   X5  .   .   .   .   O2  \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O0\ndice 1\n[roll] [cpu] [reset] cpu=off\nturn X next=move\nmoves 24/23 8/7 6/5"
 
 # Seed 118 played by always taking the first legal move: a blot is hit to
 # the bar, which has to come back in before anything else moves.
@@ -733,22 +760,22 @@ played : U64 -> Model
 played = |n| run(118, List.take_first(game, n))
 
 expect played(11).x_bar + played(11).o_bar == 1 and played(10).x_bar + played(10).o_bar == 0
-expect view(played(15)) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX4  .   .   O1  O3  O2  O5  X1  .   X1  .   .   \nO3  .   .   .   X3  O1  X5  .   .   .   .   .   \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X1 O0  off X0 O0\ndice 3 2\n[roll]\nturn X next=move\nmoves bar/22 bar/23"
+expect view(played(15)) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX4  .   .   O1  O3  O2  O5  X1  .   X1  .   .   \nO3  .   .   .   X3  O1  X5  .   .   .   .   .   \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X1 O0  off X0 O0\ndice 3 2\n[roll] [cpu] [reset] cpu=off\nturn X next=move\nmoves bar/22 bar/23"
 expect played(16).x_bar + played(16).o_bar == 0
 
 # A higher die bears off the furthest checker when none sits further out.
-expect view(played(105)) == "13  14  15  16  17  18  19  20  21  22  23  24  \n.   .   .   .   .   .   .   .   O2  O2  O7  .   \n.   .   .   .   X1  X1  X5  X2  X4  X2  .   .   \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O4\ndice 6\n[roll]\nturn O next=move\nmoves 21/off"
+expect view(played(105)) == "13  14  15  16  17  18  19  20  21  22  23  24  \n.   .   .   .   .   .   .   .   O2  O2  O7  .   \n.   .   .   .   X1  X1  X5  X2  X4  X2  .   .   \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O4\ndice 6\n[roll] [cpu] [reset] cpu=off\nturn O next=move\nmoves 21/off"
 expect snapshot(played(106)) == "Xr-0000000000204020501010000000000000000000000000000000000000000000000000000000000000000000000000102070000000005000773206528348832701700000000000000000118"
 
 # A roll with no legal move passes the turn and says so.
-expect view(run(81, ["roll", "24/18", "24/18", "13/7", "13/7", "roll", "1/5", "1/2", "roll", "18/15", "15/14", "roll", "2/3", "5/9", "roll", "18/15", "15/10", "roll", "3/4", "4/5", "9/10", "10/11", "roll"])) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX3  X1  .   .   O3  .   O5  .   .   .   .   .   \nO5  O1  .   .   X3  X2  X5  O1  .   .   .   .   \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X1 O0  off X0 O0\ndice -\n[roll]\nturn O next=roll (X could not move)"
+expect view(run(81, ["roll", "24/18", "24/18", "13/7", "13/7", "roll", "1/5", "1/2", "roll", "18/15", "15/14", "roll", "2/3", "5/9", "roll", "18/15", "15/10", "roll", "3/4", "4/5", "9/10", "10/11", "roll"])) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX3  X1  .   .   O3  .   O5  .   .   .   .   .   \nO5  O1  .   .   X3  X2  X5  O1  .   .   .   .   \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X1 O0  off X0 O0\ndice -\n[roll] [cpu] [reset] cpu=off\nturn O next=roll (X could not move)"
 
 # The whole game: O bears off all fifteen before X bears off any.
 whole : Model
 whole = run(118, game)
 
 expect whole.winner == "O" and whole.phase == "over" and whole.o_off == 15 and whole.x_off == 0
-expect view(whole) == "13  14  15  16  17  18  19  20  21  22  23  24  \n.   .   .   .   .   .   .   .   .   .   .   .   \n.   .   .   .   .   .   .   .   X1  X8  X2  X4  \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O15\ndice -\n[roll]\nwinner=O gammon"
+expect view(whole) == "13  14  15  16  17  18  19  20  21  22  23  24  \n.   .   .   .   .   .   .   .   .   .   .   .   \n.   .   .   .   .   .   .   .   X1  X8  X2  X4  \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O15\ndice -\n[roll] [cpu] [reset] cpu=off\nwinner=O gammon"
 expect update(whole, 1, "roll") == whole and update(whole, 1, "reset") == init(118)
 expect Str.contains(records(whole), "\"summary\":\"O wins (gammon)\"") and Str.contains(records(whole), "\"outcome\":\"O\"")
 expect Str.contains(records(run(3, ["roll"])), "\"summary\":\"In progress (off X 0, O 0)\"")
@@ -774,6 +801,51 @@ expect List.fold([click_release("45", "1"), click_release("29", "1")], run(3, ["
 expect List.fold([click_release("45", "1"), click_release("41", "2")], run(3, ["roll"]), |m, ev| update(m, 1, ev)) == run(3, ["roll"])
 expect restore(snapshot(update(run(3, ["roll"]), 1, click_release("45", "1")))) == update(run(3, ["roll"]), 1, click_release("45", "1"))
 expect List.fold([click_release("2", "4"), click_release("37", "1")], played(15), |m, ev| update(m, 1, ev)) == played(16)
+
+# Solo CPU mode: "cpu" toggles O over to the CPU, which rolls and plays
+# its whole turn inside the update that hands the turn over, so play
+# comes straight back to X. Reset keeps the setting.
+expect run(3, ["cpu"]).cpu and !run(3, ["cpu", "cpu"]).cpu and run(3, ["cpu", "cpu"]) == init(3)
+expect Str.contains(view(run(3, ["cpu"])), "[roll] [cpu] [reset] cpu=on") and Str.contains(view(init(3)), "[roll] [cpu] [reset] cpu=off")
+expect run(3, ["cpu", "roll"]).turn == "X" and run(3, ["cpu", "roll"]).dice == [4, 1]
+expect {
+    replied = run(3, ["cpu", "roll", "24/20", "6/5"])
+    replied.cpu and replied.turn == "X" and replied.phase == "roll" and replied.dice == [] and replied.o != start_o
+}
+expect {
+    handed_over = run(3, ["roll", "24/20", "6/5", "cpu"])
+    handed_over.cpu and handed_over.turn == "X" and handed_over.phase == "roll"
+}
+expect run(3, ["cpu", "roll", "reset"]) == run(3, ["cpu"])
+expect update(init(3), 1, click_release("9", "6")) == run(3, ["cpu"])
+expect update(run(3, ["cpu", "roll"]), 1, click_release("16", "6")) == run(3, ["cpu"])
+expect Str.contains(records(run(3, ["cpu"])), "\"cpu\":\"on\"") and Str.contains(records(init(3)), "\"cpu\":\"off\"")
+expect restore(snapshot(run(3, ["cpu"]))) == run(3, ["cpu"])
+expect List.len(Str.to_utf8(snapshot(run(3, ["cpu"])))) == 155 and List.len(Str.to_utf8(snapshot(init(3)))) == 154
+
+## A scripted X (always the first legal move) against the CPU plays a
+## whole game to a winner; the CPU's replies happen inside `update`, so
+## each step here is one X roll or move.
+auto_play : Model, U64 -> Model
+auto_play = |model, fuel|
+    if fuel == 0 or model.winner != "" {
+        model
+    } else {
+        next = if model.phase == "roll" {
+            update(model, 1, "roll")
+        } else {
+            match List.first(legal(model)) {
+                Ok(mv) => update(model, 1, move_text(mv))
+                Err(_) => update(model, 1, "roll")
+            }
+        }
+        auto_play(next, fuel - 1)
+    }
+
+expect {
+    done = auto_play(run(118, ["cpu"]), 2000)
+    done.winner != "" and done.phase == "over" and off_of(done, done.winner) == 15
+}
 
 # Resume from a mid-game checkpoint: the rest of the game rolls the same
 # dice as the game played straight through.

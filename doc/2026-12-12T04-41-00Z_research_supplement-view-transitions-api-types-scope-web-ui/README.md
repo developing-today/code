@@ -52,3 +52,11 @@ Primary references:
    so duplicate names never abort a transition.
 3. **Never Block Urgent Edits**: Call `transition.skipTransition()` if the user starts
    typing or triggers another navigation while an animation is still running.
+| Feature | Scope | Role in UI Choreography |
+| --- | --- | --- |
+| **`Document.startViewTransition()`** | Same-document (SPA) | Captures old-state snapshot, runs DOM update callback, and animates to the live new state via `::view-transition-old()` / `::view-transition-new()` |
+| **`@view-transition` + `pagereveal` / `pageswap`** | Cross-document (MPA) | Opts multi-page navigations into smooth browser-managed transitions without requiring a full SPA router |
+| **`view-transition-name` & `view-transition-class`** | Per-element snapshots | Extracts specific elements (e.g., document title or thumbnail) into independent animated groups |
+| **`types` + `:active-view-transition-type()`** | Directional / semantic styling | Applies different animations (e.g., `forwards` vs. `backwards` slide) based on transition type without toggling ad-hoc classes on `<html>` |
+| **`view-transition-scope`** | Subtree isolation | Isolates `view-transition-name` discovery to a specific component subtree so independent widgets do not collide |
+  the `startViewTransition` update callback, fetch remote data *before* starting the

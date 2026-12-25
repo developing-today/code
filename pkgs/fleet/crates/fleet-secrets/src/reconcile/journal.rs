@@ -28,8 +28,8 @@
 //!    rejects duplicate keys, reordered keys and any other second
 //!    spelling. `event_digest = SHA-256(canonical envelope without
 //!    event_digest)`; `previous_digest` links to the predecessor
-//!    (64 zeros only for sequence 1). Sequences are contiguous from
-//!    1. Digests are over value-free envelopes: hashes of secret
+//!    (64 zeros only for sequence 1). Sequences are contiguous
+//!    from one. Digests are over value-free envelopes: hashes of secret
 //!    values are forbidden anywhere in reconciliation evidence.
 //!
 //! 3. **Allowlist serializer and canary scan** (FI22). Only typed
@@ -359,21 +359,80 @@ pub fn is_schema_ref(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
-/// True for a schema-v1 timestamp: RFC 3339 UTC ending in `Z`.
+fn parse_fixed_u32(bytes: &[u8]) -> Option<u32> {
+    if bytes.is_empty() || !bytes.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let mut val = 0u32;
+    for &b in bytes {
+        val = val.checked_mul(10)?.checked_add(u32::from(b - b'0'))?;
+    }
+    Some(val)
+}
+
+fn days_in_month(year: u32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// True for a schema-v1 timestamp: strict RFC 3339 UTC ending in `Z`
+/// (`YYYY-MM-DDTHH:MM:SS[.f{1,9}]Z`) with valid calendar and clock bounds.
 pub fn is_schema_time(s: &str) -> bool {
-    s.len() >= 20
-        && s.ends_with('Z')
-        && s.as_bytes().get(4) == Some(&b'-')
-        && s.as_bytes().get(7) == Some(&b'-')
-        && s.as_bytes().get(10) == Some(&b'T')
-        && s.as_bytes().get(13) == Some(&b':')
-        && s.as_bytes().get(16) == Some(&b':')
-        && s.bytes().enumerate().all(|(i, b)| match i {
-            4 | 7 => b == b'-',
-            10 => b == b'T',
-            13 | 16 => b == b':',
-            _ => b.is_ascii_digit() || b == b'.' || b == b'Z',
-        })
+    let bytes = s.as_bytes();
+    if bytes.len() < 20 || bytes.last() != Some(&b'Z') {
+        return false;
+    }
+    if bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[10] != b'T'
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+    {
+        return false;
+    }
+    let Some(year) = parse_fixed_u32(&bytes[0..4]) else {
+        return false;
+    };
+    let Some(month) = parse_fixed_u32(&bytes[5..7]) else {
+        return false;
+    };
+    let Some(day) = parse_fixed_u32(&bytes[8..10]) else {
+        return false;
+    };
+    let Some(hour) = parse_fixed_u32(&bytes[11..13]) else {
+        return false;
+    };
+    let Some(minute) = parse_fixed_u32(&bytes[14..16]) else {
+        return false;
+    };
+    let Some(second) = parse_fixed_u32(&bytes[17..19]) else {
+        return false;
+    };
+    if !(1..=12).contains(&month)
+        || !(1..=days_in_month(year, month)).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
+        return false;
+    }
+    let tail = &bytes[19..bytes.len() - 1];
+    if tail.is_empty() {
+        return true;
+    }
+    tail[0] == b'.'
+        && (1..=9).contains(&(tail.len() - 1))
+        && tail[1..].iter().all(u8::is_ascii_digit)
 }
 
 /// Parse a schema-v1 action (with its outcome, for the one action
@@ -1279,6 +1338,9 @@ fn check_anchor(
         });
     }
     if head.sequence == 0 {
+        if head.digest != GENESIS_DIGEST {
+            return Err(JournalError::AnchorMismatch { sequence: 0 });
+        }
         return Ok(AnchorStatus::Anchored {
             anchored_sequence: 0,
             unacknowledged_tail: present,
@@ -2219,5 +2281,70 @@ impl OutboxPort for MemOutbox {
 
     fn pending_count(&self) -> Result<u64, PortError> {
         Ok(self.lock()?.rows.values().filter(|(_, done)| !done).count() as u64)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct StaticAnchor(TailHead);
+    impl AnchorPort for StaticAnchor {
+        fn acknowledge(&self, _head: &TailHead) -> Result<(), PortError> {
+            Ok(())
+        }
+
+        fn latest(&self, _journal_id: &str) -> Result<Option<TailHead>, PortError> {
+            Ok(Some(self.0.clone()))
+        }
+    }
+
+    #[test]
+    fn schema_time_accepts_valid_rfc3339_utc_and_rejects_malformed() {
+        for good in [
+            "2026-12-23T14:26:24Z",
+            "2024-02-29T23:59:59.123456Z",
+            "2026-06-30T23:59:60.5Z",
+        ] {
+            assert!(is_schema_time(good), "expected valid timestamp: {good}");
+        }
+        for bad in [
+            "ZZZZ-ZZ-ZZTZZ:ZZ:ZZZ",
+            "2026-99-99T99:99:99Z",
+            "2025-02-29T00:00:00Z",
+            "2026-01-01T24:00:00Z",
+            "2026-01-01T00:00:00.Z",
+            "2026-01-01T00:00:00..1Z",
+            "2026-01-01T00:00:00Z123Z",
+            "2026-01-01T00:00:00.1234567890Z",
+        ] {
+            assert!(!is_schema_time(bad), "expected invalid timestamp: {bad}");
+        }
+    }
+
+    #[test]
+    fn check_anchor_rejects_non_genesis_digest_at_sequence_zero() {
+        let bad_anchor = StaticAnchor(TailHead {
+            journal_id: "j-1".to_string(),
+            sequence: 0,
+            digest: "1111111111111111111111111111111111111111111111111111111111111111".to_string(),
+        });
+        assert_eq!(
+            check_anchor("j-1", &[], Some(&bad_anchor)),
+            Err(JournalError::AnchorMismatch { sequence: 0 })
+        );
+
+        let good_anchor = StaticAnchor(TailHead {
+            journal_id: "j-1".to_string(),
+            sequence: 0,
+            digest: GENESIS_DIGEST.to_string(),
+        });
+        assert_eq!(
+            check_anchor("j-1", &[], Some(&good_anchor)),
+            Ok(AnchorStatus::Anchored {
+                anchored_sequence: 0,
+                unacknowledged_tail: 0,
+            })
+        );
     }
 }

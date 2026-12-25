@@ -15,6 +15,11 @@
 #
 # Board squares are 0 for open, 1 for a shutter and 2 for a dot, a note that
 # the room stays open. Tenants are 0 for none, else their clear diagonals.
+import kit.Record
+import kit.Tape
+import rng.Rng
+import lib.RocList
+
 Model : {
     seed : U64, difficulty : U64, side : U64, truth : List(U64), tenants : List(U64),
     row_clues : List(U64), col_clues : List(U64), board : List(U64),
@@ -43,29 +48,9 @@ max_path = 900
 seed_count : U64
 seed_count = 90
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 total : List(U64) -> U64
 total = |xs| List.fold(xs, 0, |a, v| a + v)
 
-Draw : { rng : U64, index : U64 }
-
-## Park-Miller draws, rejecting the top sliver so every index is equally likely.
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
-}
 
 ## ---- light ------------------------------------------------------------------
 
@@ -129,14 +114,14 @@ Clues : { rows : List(U64), cols : List(U64) }
 
 clues_of : U64, List(U64) -> Clues
 clues_of = |n, grid| {
-    rows = List.map(indices(n), |r| total(List.sublist(grid, { start: r * n, len: n })))
-    cols = List.map(indices(n), |c| List.fold(indices(n), 0, |a, r| a + (List.get(grid, r * n + c) ?? 0)))
+    rows = List.map(RocList.indices(n), |r| total(List.sublist(grid, { start: r * n, len: n })))
+    cols = List.map(RocList.indices(n), |c| List.fold(RocList.indices(n), 0, |a, r| a + (List.get(grid, r * n + c) ?? 0)))
     { rows, cols }
 }
 
 ## Every row pattern with no two shutters side by side.
 patterns : U64 -> List(List(U64))
-patterns = |n| List.fold(indices(n), [[]], |acc, _k| List.fold(acc, [], |out, p| {
+patterns = |n| List.fold(RocList.indices(n), [[]], |acc, _k| List.fold(acc, [], |out, p| {
     with_off = List.append(out, List.append(p, 0))
     if (List.last(p) ?? 0) == 0 { List.append(with_off, List.append(p, 1)) } else { with_off }
 }))
@@ -145,7 +130,7 @@ patterns = |n| List.fold(indices(n), [[]], |acc, _k| List.fold(acc, [], |out, p|
 tenants_hold : Puzzle, List(U64), U64 -> Bool
 tenants_hold = |pz, grid, upto| {
     n = pz.side
-    !List.any(indices(upto * n), |i| {
+    !List.any(RocList.indices(upto * n), |i| {
         want = List.get(pz.tenants, i) ?? 0
         if want == 0 {
             Bool.False
@@ -162,9 +147,9 @@ fits : Puzzle, List(U64), List(U64), U64, List(U64) -> Bool
 fits = |pz, grid, colsum, r, p| {
     n = pz.side
     count_ok = total(p) == (List.get(pz.row_clues, r) ?? 0)
-    open_tenants = !List.any(indices(n), |c| (List.get(p, c) ?? 0) == 1 and (List.get(pz.tenants, r * n + c) ?? 0) != 0)
-    apart = r == 0 or !List.any(indices(n), |c| (List.get(p, c) ?? 0) == 1 and (List.get(grid, (r - 1) * n + c) ?? 0) == 1)
-    cols_ok = !List.any(indices(n), |c| (List.get(colsum, c) ?? 0) + (List.get(p, c) ?? 0) > (List.get(pz.col_clues, c) ?? 0))
+    open_tenants = !List.any(RocList.indices(n), |c| (List.get(p, c) ?? 0) == 1 and (List.get(pz.tenants, r * n + c) ?? 0) != 0)
+    apart = r == 0 or !List.any(RocList.indices(n), |c| (List.get(p, c) ?? 0) == 1 and (List.get(grid, (r - 1) * n + c) ?? 0) == 1)
+    cols_ok = !List.any(RocList.indices(n), |c| (List.get(colsum, c) ?? 0) + (List.get(p, c) ?? 0) > (List.get(pz.col_clues, c) ?? 0))
     count_ok and open_tenants and apart and cols_ok and tenants_hold(pz, List.concat(grid, p), r + 1)
 }
 
@@ -196,7 +181,7 @@ place = |n, acc, left, tries|
     if left == 0 or tries == 0 {
         acc
     } else {
-        d = sample(acc.rng, n * n)
+        d = Rng.park_miller_sample(acc.rng, n * n)
         crowded = (List.get(acc.grid, d.index) ?? 0) == 1 or shut_beside(n, acc.grid, d.index) > 0
         if crowded {
             place(n, { rng: d.rng, grid: acc.grid }, left, tries - 1)
@@ -212,7 +197,7 @@ move_in = |pz, truth, rng, tries|
         pz
     } else {
         n = pz.side
-        d = sample(rng, n * n)
+        d = Rng.park_miller_sample(rng, n * n)
         light = daylight(n, truth, d.index)
         taken = (List.get(truth, d.index) ?? 0) == 1 or (List.get(pz.tenants, d.index) ?? 0) != 0 or light == 0
         if taken {
@@ -225,7 +210,7 @@ move_in = |pz, truth, rng, tries|
 
 ## The fixed tutorial: one shutter in every row and three tenants.
 tutorial_truth : List(U64)
-tutorial_truth = List.map(indices(25), |i| if i == 0 or i == 7 or i == 14 or i == 18 or i == 24 { 1 } else { 0 })
+tutorial_truth = List.map(RocList.indices(25), |i| if i == 0 or i == 7 or i == 14 or i == 18 or i == 24 { 1 } else { 0 })
 
 Dealt : { truth : List(U64), puzzle : Puzzle }
 
@@ -235,7 +220,7 @@ deal = |seed, difficulty| {
     if difficulty == 1 {
         truth = tutorial_truth
         clues = clues_of(n, truth)
-        tenants = List.map(indices(n * n), |i| if i == 8 or i == 12 or i == 20 { daylight(n, truth, i) } else { 0 })
+        tenants = List.map(RocList.indices(n * n), |i| if i == 8 or i == 12 or i == 20 { daylight(n, truth, i) } else { 0 })
         { truth, puzzle: { side: n, row_clues: clues.rows, col_clues: clues.cols, tenants } }
     } else {
         placed = place(n, { rng: seed + 1, grid: List.repeat(0, n * n) }, shutters_of(difficulty), 400)
@@ -286,7 +271,7 @@ col_over = |m| {
 sharing : Model -> Bool
 sharing = |m| {
     s = shut(m)
-    List.any(indices(m.side * m.side), |i| (List.get(s, i) ?? 0) == 1 and shut_beside(m.side, s, i) > 0)
+    List.any(RocList.indices(m.side * m.side), |i| (List.get(s, i) ?? 0) == 1 and shut_beside(m.side, s, i) > 0)
 }
 
 ## A tenant left with fewer clear diagonals than it shows.
@@ -297,7 +282,7 @@ too_dark = |m, i| {
 }
 
 any_over : Model -> Bool
-any_over = |m| List.any(row_over(m), |b| b) or List.any(col_over(m), |b| b) or List.any(indices(m.side * m.side), |i| too_dark(m, i))
+any_over = |m| List.any(row_over(m), |b| b) or List.any(col_over(m), |b| b) or List.any(RocList.indices(m.side * m.side), |i| too_dark(m, i))
 
 shutters : Model -> U64
 shutters = |m| total(m.truth)
@@ -338,25 +323,54 @@ mark = |m, key| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
+
+## H shutters one true room for you, at a cost of three presses of par.
+hint_mark : Model -> Model
+hint_mark = |m| match List.find_first(RocList.indices(m.side * m.side), |i| (List.get(m.truth, i) ?? 0) == 1 and (List.get(m.board, i) ?? 0) != 1) {
+    Ok(i) => {
+        board = List.set(m.board, i, 1) ?? m.board
+        marked = { ..m, board, marks: m.marks + 3, cx: i % m.side, cy: i / m.side, path: "${m.path}h" }
+        if shut(marked) == m.truth { { ..marked, phase: "won" } } else { marked }
+    }
+    Err(_) => m
+}
+
+arrow : Str -> Str
+arrow = |key|
+    if key == "up" { "w" } else if key == "down" { "s" }
+    else if key == "left" { "a" } else if key == "right" { "d" } else { key }
 
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, raw| {
+    key = arrow(raw)
     if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "next" and m.phase == "won" { start(m.seed + 1, m.difficulty) }
     else if m.phase != "in_progress" { m }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
     else if key == "w" or key == "a" or key == "s" or key == "d" { capped(step(m, key)) }
     else if key == "x" or key == "z" { capped(mark(m, key)) }
+    else if key == "h" { capped(hint_mark(m)) }
     else { m }
+}
 
 wants : Model -> Str
 wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
-## 500 for a solve, plus 25 for every shutter press under twice the shutter count.
+## Rows and columns whose shutter count already matches the clue.
+satisfied : Model -> U64
+satisfied = |m| {
+    clues = clues_of(m.side, shut(m))
+    List.count_if(RocList.indices(m.side), |r| (List.get(clues.rows, r) ?? 0) == (List.get(m.row_clues, r) ?? 0))
+    + List.count_if(RocList.indices(m.side), |c| (List.get(clues.cols, c) ?? 0) == (List.get(m.col_clues, c) ?? 0))
+}
+
+## Live: 25 a satisfied row or column. A solve pays 500, plus 25 for every
+## shutter press under twice the shutter count (hints cost three presses).
 points : Model -> U64
 points = |m| {
     par = 2 * shutters(m)
-    if m.phase != "won" { 0 } else if m.marks >= par { 500 } else { 500 + 25 * (par - m.marks) }
+    if m.phase != "won" { 25 * satisfied(m) } else if m.marks >= par { 500 } else { 500 + 25 * (par - m.marks) }
 }
 
 ## ---- view ----------------------------------------------------------------------
@@ -378,8 +392,8 @@ grid_text = |m| {
     n = m.side
     rows = row_over(m)
     cols = col_over(m)
-    lines = List.map(indices(n), |r| {
-        cells = Str.join_with(List.map(indices(n), |c| cell_text(m, r, c)), "")
+    lines = List.map(RocList.indices(n), |r| {
+        cells = Str.join_with(List.map(RocList.indices(n), |c| cell_text(m, r, c)), "")
         clue = (List.get(m.row_clues, r) ?? 0).to_str()
         if (List.get(rows, r) ?? Bool.False) { "${cells}  ${clue} !" } else { "${cells}  ${clue}" }
     })
@@ -404,51 +418,37 @@ notice = |m| {
 view : Model -> Str
 view = |m| {
     closed = total(shut(m))
-    hint = if m.path == "" { "WASD move  X shutter  Z dot  V level before play" } else { "WASD move  X shutter  Z dot" }
-    "WINDOW TAX  ${level_name(m)}  ${points(m).to_str()} pts\n${grid_text(m)}\nShutters ${closed.to_str()} of ${shutters(m).to_str()}  Presses ${m.marks.to_str()}\n${notice(m)}\n${hint}"
+    hint = if m.phase == "won" { "Next for a new facade  Reset to retry" } else if m.path == "" { "WASD/arrows move  X shutter  Z dot  H hint  V level before play" } else { "WASD/arrows move  X shutter  Z dot  H hint" }
+    buttons = "[^] [<] [v] [>]  [X shutter]  [Z dot]  [H hint]  [Reset]"
+    "WINDOW TAX  ${level_name(m)}  ${points(m).to_str()} pts\n${grid_text(m)}\nShutters ${closed.to_str()} of ${shutters(m).to_str()}  Presses ${m.marks.to_str()}  Lines right ${satisfied(m).to_str()}/${(2 * m.side).to_str()}\n${notice(m)}\n${buttons}\n${hint}"
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    pts = points(m).to_str()
-    result = "{\"app_id\":\"window-tax\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Window Tax ${m.phase} on ${level_name(m)}, ${pts} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"marks\":${m.marks.to_str()},\"shutters\":${shutters(m).to_str()},\"tenants\":${tenant_count(m).to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "window-tax", title: "Window Tax", phase: m.phase, level: level_name(m), difficulty: m.difficulty, score: points(m),
+    fields: [{ name: "marks", value: m.marks }, { name: "shutters", value: shutters(m) }, { name: "tenants", value: tenant_count(m) }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, as_text([b])))
+play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore deals the same facade and replays every mark.
 snapshot : Model -> Str
-snapshot = |m| "WT1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("WT1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("WT1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            replay = play(start(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "WT1", { seeds: seed_count, levels: 3, budget: max_path }, start, |m, key| update(m, 1, key), snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
 set_cells : List(U64) -> List(U64)
-set_cells = |cells| List.keep_if(indices(List.len(cells)), |i| (List.get(cells, i) ?? 0) != 0)
+set_cells = |cells| List.keep_if(RocList.indices(List.len(cells)), |i| (List.get(cells, i) ?? 0) != 0)
 
 ## Seed 0 on Normal, one press per shutter.
 route_zero : Str
@@ -521,3 +521,15 @@ expect init(95) == init(5) and restore(snapshot(play(init(5), "vxdz"))) == play(
 expect restore("${snapshot(play(init(0), "x"))}q") == init(0)
 expect restore("WT1104") == init(0) and restore("WT1002") == init(0) and restore("WT1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), route_zero)), "\"p1\":700") and Str.contains(view(play(init(0), route_zero)), "Assessed!")
+# Buttons/arrows, hint cost, next facade, live line score.
+expect update(init(0), 1, "right").path == "d" and update(init(0), 1, "down").path == "s"
+expect {
+    hinted = play(init(0), "h")
+    total(shut(hinted)) == 1 and hinted.marks == 3 and restore(snapshot(hinted)) == hinted
+}
+expect {
+    won = play(init(0), route_zero)
+    nxt = update(won, 1, "next")
+    nxt.seed == 1 and nxt.phase == "in_progress" and update(init(0), 1, "next") == init(0)
+}
+expect points(init(0)) > 0 and satisfied(play(init(0), route_zero)) == 12

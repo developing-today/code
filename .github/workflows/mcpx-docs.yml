@@ -22,9 +22,53 @@ name: mcpx docs
 on:
   push:
     branches: [main]
+    paths:
+      - ".github/workflows/mcpx-docs.yml"
+      - "flake.nix"
+      - "flake.lock"
+      - "lib/default.nix"
+      - "scripts/docs-check/**"
+      # Each Pages deployment replaces the site. Include every book and
+      # its Nix inputs, even if only one chapter changed.
+      - "pkgs/atlas-search/book/**"
+      - "pkgs/atlas-search/book.toml"
+      - "pkgs/atlas-search/docs.nix"
+      - "pkgs/atlas-search/docs/check_book_coverage.py"
+      - "pkgs/atlas-search/crates/atlas-core/src/lib.rs"
+      - "pkgs/atlas-search/crates/atlas-proto/query-parameters-v1.json"
+      - "pkgs/code-book/book/**"
+      - "pkgs/code-book/book.toml"
+      - "pkgs/code-book/docs.nix"
+      - "pkgs/fleet/book/**"
+      - "pkgs/fleet/book.toml"
+      - "pkgs/fleet/docs.nix"
+      - "pkgs/id/book/**"
+      - "pkgs/id/book.toml"
+      - "pkgs/id/docs.nix"
+      - "pkgs/lab/book/**"
+      - "pkgs/lab/book.toml"
+      - "pkgs/lab/docs.nix"
+      - "pkgs/mcpx/docs/**"
+      - "pkgs/mcpx/book.toml"
+      - "pkgs/mcpx/docs.nix"
+      - "pkgs/mcpx/agents-docs/**"
+      - "pkgs/mcpx/go.mod"
+      - "pkgs/mcpx/go.sum"
+      - "pkgs/mcpx/go-toolchain.nix"
+      - "pkgs/mcpx/tools/docs-history/**"
+      - "pkgs/mcpx/tools/docs-twins/**"
+      - "pm-stack/book/**"
+      - "pm-stack/book.toml"
+      - "pm-stack/docs.nix"
   schedule:
     - cron: "17 7 * * *"
   workflow_dispatch:
+
+# Let active builds and Pages publication finish. Only the latest pending
+# main push per book is needed. Manual, nightly and PR checks are independent.
+concurrency:
+  group: docs-${{ github.workflow }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.run_id }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -306,7 +350,7 @@ jobs:
 
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
 
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
         with:
           path: site
 

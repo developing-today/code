@@ -4,8 +4,9 @@
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
-  "vars": { "RUN_ISSUER_ORIGIN": "https://id-launchpad.developing-today.workers.dev" },
+  "vars": { "RUN_ISSUER_ORIGIN": "https://id-launchpad.developing-today.workers.dev", "SUPER_MOD_ACTORS": "" },
   "preview_urls": false,
+  "placement": { "mode": "smart" },
   "assets": { "directory": "./built", "binding": "STARTER", "run_worker_first": true },
   "d1_databases": [{ "binding": "GRAPH" }],
   "r2_buckets": [

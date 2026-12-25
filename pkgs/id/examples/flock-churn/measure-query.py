@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """Operator contract: `python3 -I measure-query.py`; it accepts no arguments."""
+# ABI boundary: native CLI benchmark harness driving the `flecs` host binary
+# and emitting NDJSON for summarize-query.py; invokes no Wasm guest exports
+# from ../roc-world/ABI.md (`plaza_*`, v1) or ../roc-web-wasm/ABI.md (`web_*`, v1).
 
 import hashlib
 import json
@@ -56,7 +59,7 @@ def measure():
         "lock_sha256": hashlib.sha256(Path("Cargo.lock").read_bytes()).hexdigest(),
         "query_lifetimes": lifetimes,
         "query_cache_kinds": caches,
-        "fields_ns": ["apply", "update", "query", "export"],
+        "fields_ns": ["apply", "update", "query", "export_sorted", "export_dense"],
         "query_cache_invalidation": "included in apply_ns during structural edits",
         "query_lifecycle": "per-call create/destroy are inside query_ns; held setup/destroy are separate",
     }), flush=True)
@@ -75,7 +78,7 @@ def measure():
                         ticks = record["tick_ns"]
                         if (
                             len(ticks) != 120
-                            or any(len(tick) != 4 or any(t < 0 for t in tick) for tick in ticks)
+                            or any(len(tick) != 5 or any(t < 0 for t in tick) for tick in ticks)
                             or record["accepted"] != n
                             or record["host"] != "flecs"
                             or record["replace_percent"] != rate

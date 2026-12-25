@@ -43,3 +43,4 @@ Recording every compiler query and argument can bloat trace files and perturb wa
   2. Verify unknown event names passed to `-Z self-profile-events=invalid_event` fail CLI option validation with a diagnostic error.
   3. Verify `-Z self-profile-events=none` produces a minimal/empty event stream without crashing.
   4. Verify `-Z self-profile-events=default,args` includes query key strings in the recorded event stream.
+- **Primary Source**: The Rust Unstable Book, *`self-profile`* -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/self-profile.html

@@ -383,6 +383,7 @@ mod tests {
     /// authorisation and count identically, so hosts can store
     /// both durably without changing the outcome.
     #[test]
+    #[expect(clippy::expect_used)]
     fn delegation_and_set_round_trip_through_serde() {
         let delegation = add("e1", LAPTOP, ACCOUNT);
         let json = serde_json::to_string(&delegation).expect("serialise");

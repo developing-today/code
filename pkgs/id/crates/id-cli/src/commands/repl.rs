@@ -144,7 +144,7 @@ pub(crate) fn format_peer_line(peer: &PeerAnnouncement, now_secs: u64) -> String
 /// Use [`ReplContext::new()`] to create a context. The target mode is
 /// automatically detected:
 ///
-/// ```rust,ignore
+/// ```text
 /// // Auto-detect: local serve if running, otherwise direct local
 /// let ctx = ReplContext::new(None).await?;
 ///

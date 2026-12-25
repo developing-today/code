@@ -1,5 +1,27 @@
 # fleet-queue-backup runbook
 
+## Verify without writing
+
+Run `gh workflow run fleet-queue-backup-d1.yml --ref main -f verify_only=true`.
+Omitting the input starts a real export. The read-only checks run at 10:45,
+16:45 and 22:45 UTC and after the 02:15 UTC Actions export. Check the run
+history even if the backup is fresh. The laptop timer below also runs and
+can mask a missed cloud schedule. Neither process owns a shared lock.
+
+Treat a missing, future or older-than-24-hour manifest, missing core table,
+changed generation or count mismatch as a failed backup. Check both the
+Actions log and laptop journal. If an export overlaps the check, wait for
+completion and repeat the read-only command. Preserve the last good copy
+and time-travel bookmark before any repair. A logical export traverses
+tables over time. Equal counts alone cannot prove transactional consistency.
+
+For a D1 recovery use `python3 bin/restore_drill_d1.py --create-scratch
+--scratch-name fleet-queue-restore-drill-YYYYMMDD-HHMM` from this package
+with a unique name. Keep the result. Check source and restored manifests,
+foreign keys, active leases and representative task histories before
+considering a traffic change. Never use the live name as a drill target.
+Do not select the older Turso copy as an automatic write fallback.
+
 ## What is backed up, and how fresh it must be
 
 Keep the live queue and its backup copy distinct:
@@ -12,9 +34,13 @@ Keep the live queue and its backup copy distinct:
 - **Backup D1 database:** D1 `fleet-queue-backup`, a separate copy,
   never the live queue plane.
 
-The laptop's `fleet-queue-backup-export-d1.timer` exports the live D1
-`fleet-queue` source into D1 `fleet-queue-backup` daily at 02:15 (plus
-up to 30 minutes randomized delay). The former Turso-to-D1 timer is
+The daily D1-to-D1 export from live D1 `fleet-queue` into D1
+`fleet-queue-backup` is declared both in GitHub Actions
+(`.github/workflows/fleet-queue-backup-d1.yml`, `15 2 * * *` UTC +
+`workflow_dispatch`, 45-minute timeout, keeping backups running even
+when `amd-6` is offline) and as the laptop user timer
+`fleet-queue-backup-export-d1.timer` (daily at 02:15 plus up to 30
+minutes randomized delay), tracked in `doc/fleet-schedule-registry.md`. The former Turso-to-D1 timer is
 retired and must remain disabled unless the queue is deliberately
 rolled back to Turso. On 2026-12-11 the D1 timer was enabled; its
 service completed successfully with 40 tables / 883,923 rows and

@@ -1,4 +1,7 @@
 """Summarize the benchmark stream on stdin. No command line arguments."""
+# Pure-Python NDJSON benchmark summarizer over stdin; invokes no Wasm32 guest
+# ABI exports (`../roc-web-wasm/ABI.md`, `../roc-world/ABI.md`) or stdio
+# callbacks (`../roc-stdio/platform.roc`) directly.
 
 from collections import defaultdict
 import json
@@ -24,6 +27,8 @@ def summarize(stream):
                     group = groups[(n, rate, group_count, kind)]
                     if sorted(g["trial"] for g in group) != list(range(4)):
                         sys.exit("incomplete trials")
+                    if any(len(g["median_ns"]) != 6 or len(g["p95_ns"]) != 6 for g in group):
+                        sys.exit("sample does not contain both export strategies")
                     total = [g["median_ns"][-1] for g in group]
                     us = [median(g["build_ns"] for g in group)]
                     us.extend(median(v) for v in zip(*(g["median_ns"] for g in group), strict=True))

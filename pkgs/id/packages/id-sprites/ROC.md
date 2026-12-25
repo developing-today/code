@@ -74,49 +74,57 @@ accept = |current, selected_key, reply|
 The host receives a record with `key`, `slot`, `width`, `height` and `frames` (a count). Here is the browser side for an app with a typed host adapter.
 
 ```js
-import { createCatalog, bindSprite } from '/try/sprites/sdk.mjs'
-const catalog = createCatalog()
+import { createCatalog, bindSprite } from "/try/sprites/sdk.mjs";
+const catalog = createCatalog();
 
 async function loadChoice(request) {
   try {
-    return await bindSprite(catalog, request)
+    return await bindSprite(catalog, request);
   } catch (error) {
     // Leave the current skin in place. Let the player retry or choose another.
-    console.warn(error.message)
-    return null
+    console.warn(error.message);
+    return null;
   }
 }
 ```
 
 Pass a successful reply through the app's data adapter to `accept`, with the **current** selection key. A late reply for a previous selection leaves the current appearance unchanged. The adapter must transport the typed record. For string-only hosts such as the current ID player, use the [Pacifism IDSP1 example](../../apps/sprite-studio/README.md#launchpad-public-gallery) to deliver a compact patch instead. Do not put an entire indexed asset in a size-limited text event.
 
-| Reply field | Use |
-| --- | --- |
-| `key` | Original request key, checked again at binding time |
-| `id` | Immutable public graph descriptor ID for bookmarks, links and saved preferences |
-| `sha256` | Digest of the canonical source pixels and metadata, before palette conversion |
-| `asset` | Indexed `Sprites.Asset` compatible with the requested slot, dimensions and frame count |
-| `asset.hash` | Digest of the canonical Grove-colored sprite after palette conversion |
+| Reply field  | Use                                                                                    |
+| ------------ | -------------------------------------------------------------------------------------- |
+| `key`        | Original request key, checked again at binding time                                    |
+| `id`         | Immutable public graph descriptor ID for bookmarks, links and saved preferences        |
+| `sha256`     | Digest of the canonical source pixels and metadata, before palette conversion          |
+| `asset`      | Indexed `Sprites.Asset` compatible with the requested slot, dimensions and frame count |
+| `asset.hash` | Digest of the canonical Grove-colored sprite after palette conversion                  |
 
 The browser verifies the graph bytes and hashes. The pure Roc code checks the returned identity and geometry before using a replacement. A different trusted host must perform the same integrity checks. Only an explicit public reference should trigger catalog caching. Device-only edits stay local until a player publishes them. For exact RGB output use the verified `sprite` from `catalog.resolve(key)` directly in a full-color renderer.
 
 ## Select a representation
 
-| Function | Result |
-| --- | --- |
-| `Sprites.names`, `Sprites.themes` | Available names in this build |
-| `Sprites.by_hash(digest)` | Bundled asset by 64 lowercase SHA-256 digits |
-| `Sprites.variants(base)` | Names matching slot, dimensions and frame count |
-| `Sprites.for_slot("hero")` | Every name in a slot, before checking geometry and timing |
-| `Sprites.compatible(base, candidate)` | Structural check for resolved replacements |
-| `Sprites.tile("grass", Sprites.mask(n, e, s, w))` | Terrain for matching neighbors. NESW uses bits 1, 2, 4 and 8 |
-| `Sprites.palette("grove")` | 33 strings. Zero is clear and 1–32 are six-digit RGB hex colors |
-| `Sprites.tint_rows(theme, width, frame)` | Two terminal columns per pixel and one text row per pixel row |
-| `Sprites.icon_rows(theme, width, frame)` | One column per pixel, two pixel rows per text row |
-| `Sprites.rows(width, frame)`, `Sprites.thumbnails(width, frame)` | Full or compact terminal rows with the default theme |
-| `Sprites.resolve_slot(pack, slot, base)` | Apply a festival/event `ThemePack` override via `skin`, preserving `base` if incompatible |
-| `Sprites.label_for(pack, item, fallback)` | Look up a festival/event display label with a safe fallback |
-| `Sprites.encode_slot_manifest(assets)` | Emit canonical slot geometry/hash JSON for host theme binding (`resolveThemeManifest`) |
+| Function                                                         | Result                                                                                                                                           |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Sprites.names`, `Sprites.themes`                                | Available names in this build                                                                                                                    |
+| `Sprites.by_hash(digest)`                                        | Bundled asset by 64 lowercase SHA-256 digits                                                                                                     |
+| `Sprites.variants(base)`                                         | Names matching slot, dimensions and frame count                                                                                                  |
+| `Sprites.for_slot("hero")`                                       | Every name in a slot, before checking geometry and timing                                                                                        |
+| `Sprites.valid(asset)`                                           | Structural check (`1–512` px per side, `1–256` frames, `<= 1,048,576` total pixels, non-empty `slot`, `1–60,000` ms/frame, pixel indices `0–32`) |
+| `Sprites.compatible(base, candidate)`                            | Matching `slot`, dimensions, and frame count plus `Sprites.valid(candidate)`                                                                     |
+| `Sprites.duration(asset)`                                        | Total clip period in milliseconds (each frame clamped to `1–60,000` ms)                                                                          |
+| `Sprites.frame_count(asset)`, `Sprites.is_animated(asset)` | Frame count and whether the asset has more than one frame |
+| `Sprites.pixel_count(asset)` | Pixel footprint (`width * height`) of each frame in the asset |
+| `Sprites.opaque_pixel_count(frame)`, `Sprites.has_transparency(frame)` | Non-transparent (`!= 0`) pixel count and whether any pixel is transparent (`0`) |
+| `Sprites.once_layer(asset, x, y, start_ms)` | Non-looping `Layer` anchored at `start_ms` for one-shot effects |
+| `Sprites.tile("grass", Sprites.mask(n, e, s, w))`                | Terrain for matching neighbors. NESW uses bits 1, 2, 4 and 8                                                                                     |
+| `Sprites.palette("grove")`                                       | 33 strings. Zero is clear and 1–32 are six-digit RGB hex colors (unrecognized themes fall back to `"grove"`)                                     |
+| `Sprites.tint_rows(theme, width, frame)`                         | Two terminal columns per pixel and one text row per pixel row                                                                                    |
+| `Sprites.icon_rows(theme, width, frame)`                         | One column per pixel, two pixel rows per text row                                                                                                |
+| `Sprites.rows(width, frame)`, `Sprites.thumbnails(width, frame)` | Full or compact terminal rows with the default `"grove"` theme                                                                                   |
+| `Sprites.resolve_slot(pack, slot, base)`                         | Apply a festival/event `ThemePack` override via `skin`, preserving `base` if missing or incompatible                                             |
+| `Sprites.label_for(pack, item, fallback)`                        | Look up a festival/event display label with a safe fallback                                                                                      |
+| `Sprites.encode_slot_manifest(assets)`                           | Emit a canonical JSON array (`name`, `slot`, `width`, `height`, `frames`, `hash`) for host theme binding (`resolveThemeManifest`)                |
+
+`Sprites.ThemePack` records carry `theme_id : Str`, `base_theme : Str`, `slot_overrides : List({ slot : Str, replacement : Str })`, and `item_names : List({ item : Str, label : Str })`.
 
 Each frame contains `ms` and row-major `pixels`. Read the palette by index for full RGB output, or send the rows to `Screen.render_rows_json` for xterm-256 rendering. `shift` cycles an inclusive palette band, leaving transparency intact. Keep hit boxes and action schedules in the game model. If the game's animation depends on exact timing, compare frame durations before accepting a replacement.
 

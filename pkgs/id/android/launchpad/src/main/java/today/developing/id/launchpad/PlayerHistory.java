@@ -8,7 +8,8 @@ import java.util.Set;
 
 /** Only IDs of installed apps cross an Activity restart. */
 final class PlayerHistory {
-    private static final int LIMIT = 32;
+    static final int MAX_ENTRIES = 32;
+    private static final int LIMIT = MAX_ENTRIES;
     private final Set<String> installed;
     private final ArrayList<String> ids = new ArrayList<>();
 
@@ -54,9 +55,102 @@ final class PlayerHistory {
         return id != null && id.equals(current()) ? "/try/player/?app=" + id : null;
     }
 
+    String peekPrevious() {
+        return ids.size() < 2 ? null : ids.get(ids.size() - 2);
+    }
+
     boolean canGoBack() { return ids.size() >= 2; }
+
+    boolean isEmpty() { return ids.isEmpty(); }
+
+    boolean isInstalled(String appId) { return appId != null && installed.contains(appId); }
+
+    boolean contains(String appId) { return appId != null && ids.contains(appId); }
+
+    String root() { return ids.isEmpty() ? null : ids.get(0); }
+
+    /**
+     * Removes every occurrence of {@code appId} from the stack and collapses any newly
+     * adjacent duplicate entries so consecutive stack entries remain distinct.
+     */
+    boolean removeApp(String appId) {
+        if (appId == null || ids.isEmpty()) return false;
+        boolean removed = false;
+        ArrayList<String> compacted = new ArrayList<>(ids.size());
+        for (String existing : ids) {
+            if (appId.equals(existing)) {
+                removed = true;
+                continue;
+            }
+            if (compacted.isEmpty() || !existing.equals(compacted.get(compacted.size() - 1))) {
+                compacted.add(existing);
+            }
+        }
+        if (removed) {
+            ids.clear();
+            ids.addAll(compacted);
+        }
+        return removed;
+    }
+
+    int backDepth() { return Math.max(0, ids.size() - 1); }
+
+    int remainingCapacity() { return Math.max(0, LIMIT - ids.size()); }
+
+    boolean isAtCapacity() { return ids.size() >= LIMIT; }
+
+    int distinctCount() { return new HashSet<>(ids).size(); }
+
+    String currentBrowserPath() {
+        String id = current();
+        return id == null ? null : "/try/player/?app=" + id;
+    }
+
+    String popToRoot() {
+        if (ids.isEmpty()) return null;
+        while (ids.size() > 1) {
+            ids.remove(ids.size() - 1);
+        }
+        return current();
+    }
+
+    boolean popToApp(String appId) {
+        if (appId == null) return false;
+        int idx = ids.lastIndexOf(appId);
+        if (idx < 0) return false;
+        while (ids.size() > idx + 1) {
+            ids.remove(ids.size() - 1);
+        }
+        return true;
+    }
+
+    void clear() { ids.clear(); }
 
     int size() { return ids.size(); }
 
+    int capacity() { return LIMIT; }
+
+    Set<String> installedApps() { return installed; }
+
+    boolean visitAppId(String appId) {
+        if (appId == null || !installed.contains(appId)) return false;
+        return visit(OfflineAssets.page(appId));
+    }
+
+    /** Unwind history back to the most recent occurrence of {@code appId}, or return null unchanged. */
+    String backTo(String appId) {
+        if (appId == null) return null;
+        int idx = ids.lastIndexOf(appId);
+        if (idx < 0) return null;
+        while (ids.size() - 1 > idx) {
+            ids.remove(ids.size() - 1);
+        }
+        return current();
+    }
+
     ArrayList<String> snapshot() { return new ArrayList<>(ids); }
+
+
+    boolean isAtLimit() { return ids.size() >= LIMIT; }
+
 }

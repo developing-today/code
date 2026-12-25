@@ -471,22 +471,98 @@ export async function clearLocalCache({
   };
 }
 
-// Raw runs may be archived privately. Only the scorebook's separate preview
-// and confirmation flow can publish a projected run or opt into replication.
-function privateConsent(value) {
-  return { privateArchive: value?.privateArchive === true, publicGraph: false };
+// Canonical backroom Pool exclusion mirrored from src/pool-id.mjs.
+const POOL_EXCLUDED_IDS = Object.freeze([
+  "pool",
+  "super-backroom-pool",
+  "backroom-pool",
+  "super-pool",
+  "pool-table",
+  "backroom-pool-table",
+  "super-pool-table",
+  "super-backroom-pool-table",
+]);
+const POOL_IDS = new Set(POOL_EXCLUDED_IDS);
+const POOL_IDS_FLAT = new Set(POOL_EXCLUDED_IDS.map((id) => id.replace(/-/g, "")));
+const POOL_FAST_STRIP_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]+/g;
+const POOL_STRIP_RE = /[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]+/gu;
+const POOL_SEP_RE = /[\s_./\\:\-+\p{Pd}\u2043\u2212\u3002\uff61]+/gu;
+const MAX_PERCENT_DECODE_ROUNDS = 16;
+
+function stripPoolInvisible(text) {
+  return text.replace(POOL_FAST_STRIP_RE, "").replace(POOL_STRIP_RE, "");
 }
 
-export function readRunConsent({ storage = safeStorage(), prefix = "" } = {}) {
+function normalizePoolInternal(value) {
+  if (typeof value !== "string") return { norm: "", residualPercent: false };
+  let text = stripPoolInvisible(value);
+  for (let i = 0; i < MAX_PERCENT_DECODE_ROUNDS && text.includes("%"); i++) {
+    try {
+      const decoded = decodeURIComponent(text);
+      if (decoded === text) break;
+      text = stripPoolInvisible(decoded);
+    } catch {
+      break;
+    }
+  }
+  const residualPercent = text.includes("%");
+  text = text.replace(POOL_SEP_RE, "-").replace(/^-+|-+$/g, "");
+  const norm = stripPoolInvisible(stripPoolInvisible(text.normalize("NFD")).normalize("NFKC"))
+    .trim()
+    .toLowerCase()
+    .replace(POOL_SEP_RE, "-")
+    .replace(/^-+|-+$/g, "");
+  return { norm, residualPercent };
+}
+
+export function isPoolExcludedId(value, opts = { failClosedPercent: true }) {
+  if (typeof value !== "string") return false;
+  const failClosedPercent = opts?.failClosedPercent !== false;
+  if (typeof value.isWellFormed === "function" && !value.isWellFormed()) return true;
+  const { norm, residualPercent } = normalizePoolInternal(value);
+  if (failClosedPercent && residualPercent) return true;
+  return POOL_IDS.has(norm) || POOL_IDS_FLAT.has(norm.replace(/-/g, ""));
+}
+
+// Score-eligible hosted runs sync automatically to Cloudflare (private archive +
+// public leaderboard projection unless explicitly opted out or excluded like Pool).
+export function normalizeRunConsent(value, { publicEligible = true } = {}) {
+  const privateArchive = value?.privateArchive === true;
+  const publicGraph = publicEligible && privateArchive && value?.publicGraph !== false;
+  return { privateArchive, publicGraph };
+}
+
+function privateConsent(value, opts) {
+  return normalizeRunConsent(value, opts);
+}
+
+export function readRunConsent({
+  storage = safeStorage(),
+  prefix = "",
+  defaultPrivate = false,
+  publicEligible = true,
+  defaultPublic = publicEligible,
+} = {}) {
+  const eligible = publicEligible !== false;
   try {
-    return privateConsent(JSON.parse(storage?.getItem(prefix + CONSENT_KEY) ?? "null"));
+    const value = storage?.getItem(prefix + CONSENT_KEY);
+    if (value == null) {
+      if (defaultPrivate === true) {
+        return normalizeRunConsent(
+          { privateArchive: true, publicGraph: defaultPublic !== false },
+          { publicEligible: eligible },
+        );
+      }
+      return normalizeRunConsent(null, { publicEligible: eligible });
+    }
+    return normalizeRunConsent(JSON.parse(value), { publicEligible: eligible });
   } catch {
-    return privateConsent(null);
+    return normalizeRunConsent(null, { publicEligible: eligible });
   }
 }
 
-export function writeRunConsent(next, { storage = safeStorage(), prefix = "" } = {}) {
-  const clean = privateConsent(next);
+export function writeRunConsent(next, { storage = safeStorage(), prefix = "", publicEligible = true } = {}) {
+  const clean = normalizeRunConsent(next, { publicEligible });
   try {
     storage?.setItem(prefix + CONSENT_KEY, JSON.stringify(clean));
   } catch { /* ignore quota */ }
@@ -498,12 +574,14 @@ export function createRunSyncClient({
   origin = globalThis.location?.origin ?? "https://id.test",
   enabled = () => true,
   ownerId = () => null,
+  requireOwner = false,
 } = {}) {
   async function postJson(path, bodyObj, { keepalive = false } = {}) {
     if (!enabled() || !fetchFn) return { skipped: true };
     const body = JSON.stringify(bodyObj);
     const headers = { "content-type": "application/json" };
     const viewer = ownerId();
+    if (requireOwner && !viewer) return { skipped: true };
     if (viewer) headers["x-id-viewer"] = viewer;
     const res = await fetchFn(origin + path, {
       method: "POST",
@@ -524,7 +602,8 @@ export function createRunSyncClient({
     // Old exports can carry stale permissions. The server also accepts a
     // nested header, so reject envelopes here before normalizing consent.
     if (header.header !== undefined) throw new Error("Expected a single run header.");
-    return postJson("/try/runs/start", { ...header, consent: privateConsent(header.consent) }, opts);
+    const publicEligible = !isPoolExcludedId(header.appId);
+    return postJson("/try/runs/start", { ...header, consent: privateConsent(header.consent, { publicEligible }) }, opts);
   }
 
   return {
@@ -566,6 +645,7 @@ export function createRunSyncClient({
       if (!enabled() || !fetchFn) return { ok: false };
       const headers = {};
       const viewer = ownerId();
+      if (requireOwner && !viewer) return { skipped: true };
       if (viewer) headers["x-id-viewer"] = viewer;
       const res = await fetchFn(`${origin}/try/runs/${encodeURIComponent(runId)}`, {
         method: "DELETE",
@@ -619,12 +699,14 @@ async function readGraphPack(root, signal) {
 
 const proofModulePath = "/try/player/club/score-proof.mjs";
 async function replayKeys(signal) {
-  const res = await fetch("/.well-known/id-run-keys.json", {
-    mode: "same-origin", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal,
+  const { matchesRunIssuer, readRunKeys } = await import(proofModulePath);
+  const keys = await readRunKeys(async path => {
+    const res = await fetch(path, {
+      mode: "same-origin", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store", signal,
+    });
+    if (!res.ok) throw Error("Receipt key unavailable.");
+    return res.json();
   });
-  if (!res.ok) throw Error("Receipt key unavailable.");
-  const keys = await res.json();
-  const { matchesRunIssuer } = await import(proofModulePath);
   if (!matchesRunIssuer(keys?.issuer, globalThis.location?.origin)) throw Error("Unsupported issuer.");
   return keys;
 }
@@ -751,16 +833,31 @@ export async function replayReceiptStatus(bundle, deps, signal, peerPin = null) 
   };
 }
 
+// Guest bytes can be identical across releases with different host logic.
+export function replayVerificationPlan(proof, digest, recordedDigest, selected, peer, compareRuntime) {
+  const original = digest === recordedDigest;
+  const alternate = selected && !selected.isDefault && selected.validatorId === digest;
+  const recorded = proof.revision ?? null;
+  const revision = peer && compareRuntime ? null
+    : (alternate && selected.revision) || (original ? recorded : null);
+  const comparison = !original || revision !== recorded;
+  const authoritative = proof.receiptChecked && !peer && !comparison;
+  return { revision, comparison, receiptTrust: !authoritative ? null
+    : proof.mode === "live" ? "audited" : proof.mode === "replay" ? "verified" : null };
+}
+
 export function classifyRunTrust(bundle, verification = null) {
   const header = bundle?.header;
   const frames = Array.isArray(bundle?.frames) ? bundle.frames : [];
-  const receipt = bundle?.summary?.receipt ?? null;
   const offline = Boolean(header?.offline || verification?.offline || frames.some((f) => f.offline));
-  const receiptTrust = verification?.receiptTrust ?? null;
-  if (receiptTrust === "audited" || (bundle?.summary?.trust === "audited" && (!receipt || verification?.receiptChecked))) {
+  // Imported summary metadata is never evidence of this host's decision.
+  const receiptTrust = verification?.verified === true && verification.receiptChecked && !verification.peerSigned &&
+    verification.status !== "comparison" && verification.status !== "diverged"
+    ? verification.receiptTrust : null;
+  if (receiptTrust === "audited") {
     return { key: "audited", label: "Live server-verified (audited)", tone: "ok" };
   }
-  if (receiptTrust === "verified" || (bundle?.summary?.trust === "verified" && (!receipt || verification?.receiptChecked))) {
+  if (receiptTrust === "verified") {
     return { key: "verified", label: "Server-replayed (verified)", tone: "ok" };
   }
   if (verification?.verified || verification?.status === "comparison") {
@@ -769,7 +866,7 @@ export function classifyRunTrust(bundle, verification = null) {
   if (offline) {
     return { key: "offline", label: "Offline / self-reported", tone: "warn" };
   }
-  return { key: "self_reported", label: "Offline / self-reported", tone: "neutral" };
+  return { key: "self_reported", label: "Unverified score", tone: "neutral" };
 }
 
 export function buildValidatorVersionOptions(bundle, extraVersions = []) {
@@ -829,11 +926,10 @@ function replayDetails(bundle) {
   const receipt = summary?.receipt;
   const lines = [
     header.appId + " · " + header.runId,
-    "Trust tier " + classifyRunTrust(bundle, null).label,
     "Recorded on device " + new Date(header.startedAt).toLocaleString(),
     "Build " + header.buildSha256,
     "Original validator " + (receipt?.validatorId ?? receipt?.validatorSha256 ?? header.buildSha256),
-    "Validator revision " + (receipt?.revision ?? "unpinned"),
+    "Recorded validator revision " + (receipt?.revision ?? "unpinned"),
     "Recorded score " + (receipt?.score ?? summary?.score ?? "unavailable"),
     "Mode " + (receipt?.gameMode ?? header.modeRoot ?? "unspecified"),
     "Elapsed " + (receipt?.elapsedMs ?? elapsed) + " ms",
@@ -849,6 +945,20 @@ function replayDetails(bundle) {
 }
 
 let cachedDepsPromise;
+// First-party JS reducers have no Wasm to fetch, so a standalone page could
+// only check their structure. Replay them in the page instead, but only for
+// the exact build the server re-simulates (#27951 C3C).
+// Resolve the module at run time: the offline player bundle has no Super files,
+// and there the import fails and the page keeps its structural check.
+const superModule = path => import(new URL(path, import.meta.url).href);
+const JS_REDUCERS = { rally: () => superModule("../super/rally.mjs").then(m => m.rallyGame) };
+export async function jsReducerFor(header) {
+  const load = typeof header?.appId === "string" && Object.hasOwn(JS_REDUCERS, header.appId) ? JS_REDUCERS[header.appId] : null;
+  if (!load) return null;
+  const reducer = await load();
+  return reducer?.build !== undefined && header.buildSha256 === `${header.appId}-${reducer.build}` ? reducer : null;
+}
+
 async function resolveDeps(explicit) {
   if (explicit) return explicit;
   if (!cachedDepsPromise) {
@@ -866,6 +976,108 @@ function el(doc, tag, className = "", text = "") {
   if (className) node.className = className;
   if (text !== "") node.textContent = text;
   return node;
+}
+
+// This function is embedded verbatim in the download. Keep it self-contained.
+// Only the archived first-party worker is executable. All replay data is inert.
+async function offlineReplay(pins) {
+  const byId = id => document.getElementById(id);
+  const status = byId("result");
+  let worker, timer;
+  try {
+    const read = async id => {
+      const encoded = byId(id).textContent;
+      const data = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+      const hex = Array.from(digest, n => n.toString(16).padStart(2, "0")).join("");
+      if (hex !== pins[id]) throw Error("Changed or missing " + id);
+      return id === "worker" ? encoded : data;
+    };
+    const [source, bytes, evidence] = await Promise.all(["worker", "guest", "evidence"].map(read));
+    const {bundle, peerPin} = JSON.parse(new TextDecoder().decode(evidence));
+    const receipt = bundle.summary.receipt;
+    byId("identity").textContent = [receipt.appId, "Claimed host " + receipt.issuer,
+      peerPin ? "Pinned peer key " + peerPin : "Host key checked at export", "Revision " + receipt.revision,
+      "Guest " + pins.guest, "Worker " + pins.worker, "Evidence " + receipt.evidenceSha256].join("\n");
+    // Chromium cannot load blob module workers from opaque file origins.
+    worker = new Worker("data:text/javascript;base64," + source, {type:"module"});
+    const result = await new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(Error("Simulation timed out")), 15000);
+      worker.onerror = worker.onmessageerror = event => reject(Error("Archived worker unavailable. " + (event.message || event.type)));
+      worker.onmessage = ({data}) => resolve(data);
+      worker.postMessage({bundle, bytes, digest:pins.guest, validatorRevision:receipt.revision,
+        validatorObjectId:pins.guest}, [bytes.buffer]);
+    });
+    if (result.error) throw Error(result.error);
+    const v = result.verification;
+    if (v?.verified !== true || v.original !== true || v.digest !== pins.guest ||
+        v.validatorRevision !== receipt.revision || v.score !== receipt.score ||
+        !Array.isArray(result.views) || !result.views.length) throw Error("Simulation did not match. " + (v?.error || v?.status || ""));
+    const slider = byId("frame");
+    slider.max = result.views.length - 1;
+    slider.oninput = () => {
+      byId("position").textContent = "Frame " + (+slider.value + 1) + " of " + result.views.length;
+      byId("view").textContent = result.views[+slider.value];
+    };
+    slider.value = 0;
+    slider.oninput();
+    slider.hidden = false;
+    status.textContent = "Locally reproduced score " + v.score;
+  } catch (error) {
+    status.textContent = "Unverified. " + error.message;
+  } finally {
+    clearTimeout(timer);
+    worker?.terminate();
+  }
+}
+
+function encodeReplayBytes(bytes) {
+  const chunks = [];
+  for (let i = 0; i < bytes.length; i += 24576) {
+    chunks.push(btoa(String.fromCharCode(...bytes.subarray(i, i + 24576))));
+  }
+  return chunks.join("");
+}
+
+export async function offlineReplayHtml(input, deps, peerPin = null) {
+  const signal = AbortSignal.timeout(30000);
+  const bundle = structuredClone({header:input.header, frames:input.frames,
+    summary:{receipt:input.summary?.receipt}});
+  const proof = await replayReceiptStatus(bundle, deps, signal, peerPin);
+  if (!proof.receiptChecked) throw Error("Select a run with a signed receipt.");
+  const receipt = bundle.summary.receipt;
+  const root = "/try/validators/v1/release/" + proof.revision;
+  const read = async path => archiveBytes(await fetch(path, {mode:"same-origin",
+    credentials:"omit", redirect:"error", signal}));
+  const [manifestBytes, worker, guest] = await Promise.all([
+    read(root + ".json"), read(root + "/player/replay-worker.mjs"),
+    resolveReplayValidator({header:bundle.header, source:"archive",
+      computeWasmSha256:deps.computeWasmSha256, signal}),
+  ]);
+  const manifest = JSON.parse(new TextDecoder().decode(manifestBytes));
+  const workerHash = await deps.computeWasmSha256(worker);
+  if (manifest.schema !== "id.validator.release/v1" || manifest.revision !== proof.revision ||
+      manifest.abi !== receipt.abi || !workerHash || manifest.workerSha256 !== workerHash ||
+      !manifest.apps?.some(a => a.appId === receipt.appId && a.buildSha256 === guest.digest &&
+        a.validatorSha256 === guest.digest)) throw Error("Archived release does not match this receipt.");
+  const encode = value => new TextEncoder().encode(value);
+  const evidence = encode(JSON.stringify({bundle, peerPin}));
+  const pins = {worker:workerHash, guest:guest.digest, evidence:await deps.computeWasmSha256(evidence)};
+  const script = "(" + offlineReplay.toString() + ")(" + JSON.stringify(pins) + ");";
+  const hash = encodeReplayBytes(new Uint8Array(await crypto.subtle.digest("SHA-256", encode(script))));
+  return `<!doctype html><html lang="en"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval'; worker-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline replay</title>
+<style>body{color:#e8f2ff;background:#101926;font:1rem system-ui;max-width:54rem;margin:auto;padding:1rem}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}input{width:100%}h1{color:#7be8cc;font-size:1.45rem}</style>
+<h1 id="result">Checking the recorded simulation…</h1>
+<p>${peerPin ? "Peer signature checked against the supplied key at export. The claimed host is unconfirmed." : "Launchpad checked the host signature at export."} This file checks the simulation locally. Only open files from sources you trust.</p>
+<details><summary>Run details</summary><pre id="identity"></pre></details>
+<p id="position"></p><input hidden id="frame" aria-label="Replay frame" type="range" min="0"><pre id="view"></pre>
+<script type="application/octet-stream" id="worker">${encodeReplayBytes(worker)}</script>
+<script type="application/octet-stream" id="guest">${encodeReplayBytes(guest.bytes)}</script>
+<script type="application/octet-stream" id="evidence">${encodeReplayBytes(evidence)}</script>
+<script>${script}</script></html>`;
 }
 
 function downloadBlob(doc, filename, content, type) {
@@ -1066,6 +1278,7 @@ export function mountReplayPanel({
   syncClient = null,
   storage = safeStorage(),
   consentPrefix = "",
+  defaultPrivate = false,
   hosted = false,
   canSync = () => false,
   getActiveBundle = null,
@@ -1086,22 +1299,23 @@ export function mountReplayPanel({
   const summary = el(doc, "summary", "", "Replays & Verification");
   const stack = el(doc, "div", "replay-stack");
 
-  // Consent toggles when hosted
+  // Sync toggle when hosted (enabled automatically for score-eligible apps)
   const consentRow = el(doc, "div", "replay-row");
-  let consent = readRunConsent({ storage, prefix: consentPrefix });
+  const publicEligible = !isPoolExcludedId(appId);
+  let consent = readRunConsent({ storage, prefix: consentPrefix, defaultPrivate, publicEligible, defaultPublic: defaultPrivate && publicEligible });
   const privLabel = el(doc, "label");
   const privCheck = el(doc, "input");
   privCheck.type = "checkbox";
   privCheck.id = "replay-consent-private";
   privCheck.checked = consent.privateArchive;
-  privLabel.append(privCheck, "Save private runs");
+  privLabel.append(privCheck, "Sync runs automatically to Cloudflare");
   consentRow.hidden = !hosted;
   consentRow.append(privLabel);
 
   privCheck.onchange = () => {
     consent = writeRunConsent(
-      { privateArchive: privCheck.checked },
-      { storage, prefix: consentPrefix },
+      { privateArchive: privCheck.checked, publicGraph: privCheck.checked && publicEligible },
+      { storage, prefix: consentPrefix, publicEligible },
     );
   };
 
@@ -1204,7 +1418,7 @@ export function mountReplayPanel({
   const comparison = el(doc, "p", "replay-status");
   comparison.id = "replay-comparison";
   picker.append(versionSelect, validator, digestInput, packInput, wasmFile,
-    el(doc, "small", "", "Choose a validator version or source and press Verify. Comparisons stay on this device and leave the receipt unchanged."));
+    el(doc, "small", "", "Choose a validator version or source and press Verify. Local checks leave your Cloudflare receipt unchanged."));
   picker.hidden = !hosted;
 
   // Playback controls row
@@ -1228,10 +1442,11 @@ export function mountReplayPanel({
   const verifyBtn = el(doc, "button", "", "Verify");
   verifyBtn.type = "button";
   verifyBtn.id = "replay-verify";
-  const serverVerifyBtn = el(doc, "button", "", "Upload privately & verify");
+  const serverVerifyBtn = el(doc, "button", "", "Re-verify on Cloudflare");
   serverVerifyBtn.type = "button";
   serverVerifyBtn.id = "replay-server-verify";
-  serverVerifyBtn.hidden = !hosted;
+  // A standalone run page that cannot sync has nothing to re-verify.
+  serverVerifyBtn.hidden = !hosted || Boolean(standaloneRoot && !canSync());
   const exitBtn = el(doc, "button", "", "Back to live");
   exitBtn.type = "button";
   exitBtn.id = "replay-exit";
@@ -1260,7 +1475,11 @@ export function mountReplayPanel({
   const dlPackBtn = el(doc, "button", "", "Export .idpack");
   dlPackBtn.type = "button";
   dlPackBtn.id = "replay-export-pack";
-  const dlHtmlBtn = el(doc, "button", "", "Export bundle.html");
+  const offlineBtn = el(doc, "button", "", "Save offline verifier");
+  offlineBtn.type = "button";
+  offlineBtn.id = "replay-offline-verifier";
+  offlineBtn.title = "Download this signed run with its original game and replay worker.";
+  const dlHtmlBtn = el(doc, "button", "", "Export transcript HTML");
   dlHtmlBtn.type = "button";
   dlHtmlBtn.id = "replay-export-html";
   const overlayBtn = el(doc, "button", "", "Overlay all runs");
@@ -1295,7 +1514,7 @@ export function mountReplayPanel({
       title: "Simultaneous attempts overlay",
     });
   };
-  exportRow.append(dlJsonBtn, dlPackBtn, dlHtmlBtn, overlayBtn);
+  exportRow.append(dlJsonBtn, dlPackBtn, dlHtmlBtn, offlineBtn, overlayBtn);
 
   const timelineEl = el(doc, "div", "replay-timeline");
   timelineEl.id = "replay-timeline";
@@ -1379,7 +1598,12 @@ export function mountReplayPanel({
   }
 
   let controller = null;
+  // Each open or exit takes a new generation, so an open still waiting on
+  // its dependencies or structural check cannot bring a replay back after
+  // the viewer exited or a newer open began.
+  let openGeneration = 0;
   let activeViewerBundle = null;
+  let activePeerPin = null;
   let availableRuns = [];
   let inReplayMode = false;
 
@@ -1510,7 +1734,9 @@ export function mountReplayPanel({
       const sameTick = verification?.mockedEffects?.sameTick ?? bundle.summary?.receipt?.sameTickMockResponses;
       addBadge(`Mocked effects (${mockedCount}${sameTick ? " · same-tick" : ""})`, "neutral");
     }
-    const rev = verification?.validatorRevision ?? bundle.summary?.receipt?.revision;
+    if (verification?.peerSigned) addBadge("Peer signature checked", "neutral");
+    const rev = verification && "validatorRevision" in verification
+      ? verification.validatorRevision : bundle.summary?.receipt?.revision;
     if (typeof rev === "string" && /^[0-9a-f]{40}$/.test(rev)) {
       addBadge("Validator " + rev.slice(0, 8), "neutral");
     }
@@ -1580,15 +1806,22 @@ export function mountReplayPanel({
   }
 
   async function openBundle(bundle, { enterPlayerReplay = !standaloneRoot, autoVerify = true, peerPin = null, compareRuntime = false } = {}) {
+    const generation = ++openGeneration;
+    const superseded = { ok: false, status: "superseded" };
     const resolvedDeps = await resolveDeps(deps);
+    if (generation !== openGeneration) return superseded;
     const structural = await resolvedDeps.verifyRunTranscript(bundle, { yieldAsync: false });
+    if (generation !== openGeneration) return superseded;
     if (!structural.ok) {
       if (!controller) statusEl.dataset.verifyState = "error";
       statusEl.textContent = "Could not open replay: " + (structural.error || structural.status);
       return structural;
     }
+    const reducer = !getCreateGuest && standaloneRoot ? await jsReducerFor(bundle.header).catch(() => null) : null;
+    if (generation !== openGeneration) return superseded;
     controller?.close();
     activeViewerBundle = bundle;
+    activePeerPin = peerPin;
     renderedBundleRef = null;
     renderedDivergedSeq = null;
     timelineButtons = [];
@@ -1599,8 +1832,9 @@ export function mountReplayPanel({
       if (banner) banner.hidden = false;
       exitBtn.hidden = false;
     }
-    const createGuest = getCreateGuest ? getCreateGuest(bundle.header) : null;
-    const expectedBuild = getExpectedBuildSha256 ? getExpectedBuildSha256(bundle.header) : null;
+    const createGuest = getCreateGuest ? getCreateGuest(bundle.header) : reducer ? () => reducer : null;
+    const expectedBuild = getExpectedBuildSha256 ? getExpectedBuildSha256(bundle.header)
+      : reducer ? bundle.header.buildSha256 : null;
 
     evidence.textContent = replayDetails(bundle);
     receiptStatus.textContent = "";
@@ -1609,7 +1843,7 @@ export function mountReplayPanel({
     validator.value = "original";
     wasmFile.value = digestInput.value = packInput.value = "";
     validator.onchange();
-    const isolated = hosted && (getWasmBytes || !getCreateGuest);
+    const isolated = hosted && (getWasmBytes || !getCreateGuest) && !reducer;
     const simulate = async signal => {
       const source = validator.value;
       const selectedEntry = versionOptions.find((e) => e.key === versionSelect.value) ?? null;
@@ -1623,38 +1857,30 @@ export function mountReplayPanel({
         computeWasmSha256: resolvedDeps.computeWasmSha256,
         signal: timeout,
       });
-      const isOriginalDigest = resolved.digest === bundle.header.buildSha256;
-      const comparison = peerPin && compareRuntime && proof.revision;
-      const selectedRevision = isOriginalDigest
-        ? (proof.revision ?? selectedEntry?.revision ?? null)
-        : (selectedEntry?.validatorId === resolved.digest ? selectedEntry.revision : null);
-      const workerRevision = comparison
-        ? null
-        : (isOriginalDigest ? proof.revision : selectedRevision);
+      const plan = replayVerificationPlan(proof, resolved.digest, bundle.header.buildSha256,
+        selectedEntry?.source === source ? selectedEntry : null, Boolean(peerPin), compareRuntime);
       const result = await runReplayWorker({
-        bundle,
-        ...resolved,
-        validatorRevision: workerRevision ?? selectedRevision ?? null,
-        validatorObjectId: resolved.digest,
-      }, signal, globalThis.Worker, workerRevision);
-      const receiptTrust = proof.receiptChecked
-        ? (proof.mode === "live" ? "audited" : "verified")
-        : null;
+        bundle, ...resolved, validatorRevision: plan.revision, validatorObjectId: resolved.digest,
+      }, signal, globalThis.Worker, plan.revision);
       if (result.verification) {
+        const checked = result.verification.verified === true;
         result.verification = {
           ...result.verification,
+          validatorRevision: plan.revision,
           receiptChecked: Boolean(proof.receiptChecked),
-          receiptTrust: comparison ? null : receiptTrust,
+          peerSigned: Boolean(peerPin && proof.receiptChecked),
+          receiptTrust: checked ? plan.receiptTrust : null,
+          ...(plan.comparison && checked ? { verified: false, status: "comparison" } : {}),
         };
       }
-      if (comparison && result.verification?.verified) {
-        result.verification = { ...result.verification, verified: false, status: "comparison" };
-        receiptStatus.textContent += " · compared with this player’s current runtime";
-      }
+      if (plan.comparison) receiptStatus.textContent += plan.revision
+        ? " · compared with runtime " + plan.revision
+        : " · compared with this player’s current runtime";
       return result;
     };
 
-    controller = createReplayController(bundle, {
+    let session = null;
+    session = createReplayController(bundle, {
       simulate: isolated ? simulate : null,
       deps: resolvedDeps,
       createGuest,
@@ -1713,20 +1939,26 @@ export function mountReplayPanel({
           statusEl.textContent = `Frame #${f.seq}/${state.total} · ${f.kind}${f.mode ? " (" + f.mode + ")" : ""}`;
         }
         void renderStageFrame(state, resolvedDeps).catch((err) => {
+          // A late failure from a session that was closed or replaced must
+          // not overwrite the newer session's status.
+          if (session && controller !== session) return;
           if (!controller) statusEl.dataset.verifyState = "error";
           statusEl.textContent = "Could not render replay frame: " + (err?.message || "render error");
         });
       },
     });
+    controller = session;
     if (autoVerify) {
-      await controller.verify();
+      await session.verify();
     }
   }
 
   function exitReplay() {
+    openGeneration++;
     controller?.close();
     controller = null;
     activeViewerBundle = null;
+    activePeerPin = null;
     evidence.textContent = receiptStatus.textContent = comparison.textContent = "";
     if (inReplayMode) {
       inReplayMode = false;
@@ -1830,6 +2062,23 @@ export function mountReplayPanel({
       statusEl.textContent = err.message;
     }
   };
+  offlineBtn.onclick = async () => {
+    if (offlineBtn.disabled) return;
+    offlineBtn.disabled = true;
+    offlineBtn.textContent = "Preparing verifier…";
+    try {
+      const bundle = await requireExportBundle();
+      const pin = bundle === activeViewerBundle ? activePeerPin : null;
+      const content = await offlineReplayHtml(bundle, await resolveDeps(deps), pin);
+      downloadBlob(doc, "offline-replay.html", content, "text/html");
+    } catch (err) {
+      statusEl.textContent = "Offline export unavailable. " + err.message;
+    } finally {
+      offlineBtn.disabled = false;
+      offlineBtn.textContent = "Save offline verifier";
+    }
+  };
+
   dlHtmlBtn.onclick = async () => {
     try {
       const resolvedDeps = await resolveDeps(deps);
@@ -1853,7 +2102,7 @@ export function mountReplayPanel({
       if (!up.ok) {
         statusEl.dataset.verifyState = "error";
         statusEl.textContent = up.skipped
-          ? "Server verification unavailable (sign in or enable sync)."
+          ? "Cloudflare verification unavailable (sign in to sync automatically)."
           : up.data?.error || `Server rejected upload (${up.status})`;
         return;
       }

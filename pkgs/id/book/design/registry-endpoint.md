@@ -26,9 +26,11 @@ fields of §4 (`attributed_search`, `fresh_search`, `list_freshness`);
 lists alone. `registry_view` turns those rows into the one view model every
 surface renders: rows with their keys, attribution, lookalike notices, tag
 hints and freshness, plus each served list's policy and each refused list's
-reason. The `id registry` CLI (#18468) prints it, as lines or with `--json`:
-`id registry --list <file or dir> browse`, `search [Q] --tag T --occupancy
-X` and `detail <world_id or prefix>`. The read-only HTTP routes (#18467)
+reason. The `id registry` CLI (#18468) prints it, as lines or with `--json`,
+accepting repeatable `--list <file or dir>` and optional repeatable
+`--registry-key <hex>`: `id registry --list <file or dir> browse
+[--occupancy X]`, `search [Q] [--tag T] [--occupancy X]` and `detail
+<world_id or prefix>`. The read-only HTTP routes (#18467)
 answer the same view under `/api/registry` (`worlds`, `worlds/{world}`,
 `lists` and `counters`). An operator serves them with `id serve --web
 --registry-list <file or dir>`, adding `--registry-key <hex>` to serve only

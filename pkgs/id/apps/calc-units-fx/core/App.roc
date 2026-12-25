@@ -137,12 +137,18 @@ App := {}.{
 init : U64 -> Model
 init = |_seed| { table: pinned_rates, supplied: [], tape: [], steps: 0, last_msg: "READY calc-units-fx" }
 
+help_text : Str
+help_text = "COMMANDS: convert <expr> | <expr> | rates | pinned | units | rate <code> <per-eur> | clear | reset | help | usage"
+
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     line = Str.trim(Line.format_line(raw_ev))
     cmd = Line.parse_line(line)
     match cmd.command {
         "" => model
+        "reset" => init(0)
+        "help" => with_msg(model, help_text)
+        "usage" => with_msg(model, help_text)
         "clear" => { table: model.table, supplied: model.supplied, tape: [], steps: model.steps + 1, last_msg: "CLEARED" }
         "rates" => with_msg(model, "RATES ${banner(model)}; ${U64.to_str(List.len(model.table))} currencies plus EUR")
         "pinned" => { table: pinned_rates, supplied: [], tape: model.tape, steps: model.steps + 1, last_msg: "RATES ${banner(init(0))}" }
@@ -883,6 +889,8 @@ layout = |model, _w, _h| {
             Ui.action("rates", "rates", "Show where the rates come from"),
             Ui.action("units", "units", "List unit names"),
             Ui.action("clear", "clear", "Clear the tape"),
+            Ui.action("reset", "reset", "Reset calculator"),
+            Ui.action("help", "help", "Help"),
         ]),
     )
 }
@@ -942,13 +950,13 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) => {
-        tape = List.fold(array_field(doc, "tape"), [], |acc, v| {
+        tape = List.fold(RocJson.get_array_or(doc, "tape", []), [], |acc, v| {
             input = str_field(v, "input")
             result = str_field(v, "result")
             if input == "" { acc } else { List.append(acc, { input, result }) }
         })
-        start = { table: pinned_rates, supplied: [], tape: List.take_last(tape, max_tape), steps: num_field(doc, "steps"), last_msg: "RESTORED" }
-        rated = List.fold(array_field(doc, "supplied"), start, |m, v| {
+        start = { table: pinned_rates, supplied: [], tape: List.take_last(tape, max_tape), steps: RocJson.get_number_u64_or(doc, "steps", 0), last_msg: "RESTORED" }
+        rated = List.fold(RocJson.get_array_or(doc, "supplied", []), start, |m, v| {
             next = supply_rate(m, str_field(v, "code"), str_field(v, "per_eur"))
             if next.table != m.table {
                 { table: next.table, supplied: next.supplied, tape: m.tape, steps: m.steps, last_msg: m.last_msg }
@@ -960,15 +968,6 @@ restore = |text| match RocJson.decode(text) {
     }
 }
 
-array_field : RocJson, Str -> List(RocJson)
-array_field = |doc, key| match RocJson.get(doc, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
-}
-
 str_field : RocJson, Str -> Str
 str_field = |doc, key| match RocJson.get(doc, key) {
     Ok(v) => match RocJson.as_string(v) {
@@ -976,15 +975,6 @@ str_field = |doc, key| match RocJson.get(doc, key) {
         Err(_) => ""
     }
     Err(_) => ""
-}
-
-num_field : RocJson, Str -> U64
-num_field = |doc, key| match RocJson.get(doc, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(t) => U64.from_str(t) ?? 0
-        Err(_) => 0
-    }
-    Err(_) => 0
 }
 
 encode_or_empty = |value| match RocJson.encode(value) {
@@ -1053,3 +1043,22 @@ expect Str.contains(view(init(0)), "pinned ECB 2026-12-09 (offline)")
 expect Str.contains(view(init(0)), "\"kind\":\"semantic\"")
 expect !Line.has_escape(stdio_view(run(["1 m\u(001b)[31m to cm"])))
 expect Str.contains(records(run(["2 m to cm"])), "\"rates_mode\":\"pinned\"")
+
+# Interactive help/usage enumerate real commands, reset returns init(0), invalid input reports error.
+expect {
+    m = run(["rate GBP 0.9", "1 mi to km"])
+    helped = update(m, 1, "help")
+    used = update(m, 1, "usage")
+    bad = update(m, 1, "rate EUR 1.0")
+    Str.starts_with(helped.last_msg, "COMMANDS:")
+    and Str.contains(helped.last_msg, "convert <expr>")
+    and Str.contains(helped.last_msg, "reset")
+    and Str.contains(helped.last_msg, "clear")
+    and used.last_msg == helped.last_msg
+    and helped.supplied == m.supplied
+    and helped.tape == m.tape
+    and update(m, 1, "reset") == init(0)
+    and Str.starts_with(bad.last_msg, "ERROR")
+    and Str.contains(view(init(0)), "\"help\"")
+    and Str.contains(view(init(0)), "\"reset\"")
+}

@@ -1,4 +1,7 @@
 import lib.RocCap
+import lib.RocText
+import kit.Record
+import kit.Tape
 
 # A ribbon has an oldest tip, a growing body and a head. Only
 # the oldest tip vacates on an ordinary move. Fruit keeps it in play.
@@ -34,7 +37,7 @@ wants = |m| {
 }
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -47,20 +50,13 @@ update = |m, _pid, key|
     else { step(m, key) }
 
 records : Model -> Str
-records = |m| {
-    points = score(m).to_str()
-    result = "{\"app_id\":\"ribbon-rush\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${points},\"outcome\":\"${m.phase}\",\"summary\":\"Ribbon Rush ${m.phase} on ${level(m)}, ${points} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${points},\"p1\":${points},\"turns\":${m.turns.to_str()},\"app_result\":${result}}"
-}
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
+records = |m| Record.completion({
+    app_id: "ribbon-rush", title: "Ribbon Rush", phase: m.phase, level: level(m), difficulty: m.difficulty, score: score(m),
+    fields: [{ name: "turns", value: m.turns }],
+})
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, key| update(state, 1, as_text([key])))
+play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # Only accepted turns enter the replay. A fixed header stores the seed
 # and initial difficulty independently of how often V was pressed.
@@ -68,7 +64,7 @@ snapshot : Model -> Str
 snapshot = |m| "RR1${m.seed.to_str()}${m.difficulty.to_str()}${m.path}"
 
 digit : List(U8), U64 -> U64
-digit = |bytes, offset| match U64.from_str(as_text(List.sublist(bytes, { start: offset, len: 1 }))) {
+digit = |bytes, offset| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: offset, len: 1 }))) {
     Ok(n) => n
     Err(_) => 0
 }
@@ -84,7 +80,7 @@ restore = |text| {
         if difficulty < 1 or difficulty > 3 {
             init(0)
         } else {
-            replay = play({ ..start, difficulty: difficulty }, as_text(List.drop_first(bytes, 5)))
+            replay = play({ ..start, difficulty: difficulty }, RocText.text_of(List.drop_first(bytes, 5)))
             if snapshot(replay) == text { replay } else { init(0) }
         }
     }
@@ -134,7 +130,7 @@ tangled = |tail, p| List.any(tail, |v| v == p)
 # recorded only when replay can reproduce the same boundary collision.
 heading : Model -> Str
 heading = |m| List.fold(Str.to_utf8(m.path), "d", |prior, byte|
-    if byte == 120 { prior } else { as_text([byte]) })
+    if byte == 120 { prior } else { RocText.text_of([byte]) })
 
 coast : Model -> Model
 coast = |m| {
@@ -142,8 +138,17 @@ coast = |m| {
     if move_to(m.pos, direction) == m.pos { step(m, ".") } else { step(m, direction) }
 }
 
+opposite : Str, Str -> Bool
+opposite = |a, b|
+    (a == "w" and b == "s") or (a == "s" and b == "w") or (a == "a" and b == "d") or (a == "d" and b == "a")
+
 step : Model, Str -> Model
 step = |m, key| {
+    # A reversal into your own ribbon is a mis-press, not a death:
+    # ignore it (shed with X first if you really mean to turn back).
+    if opposite(key, heading(m)) and List.len(m.tail) >= 2 and m.turns > 0 {
+        m
+    } else {
     p = move_to(m.pos, key)
     cut = key == "x" and !m.shed
     if key == "." and m.turns > 0 and move_to(m.pos, heading(m)) == m.pos {
@@ -165,6 +170,7 @@ step = |m, key| {
             ..m, pos: p, tail: tail, turns: turns, fruit: fruit, shed: m.shed or cut,
             phase: phase, path: "${m.path}${key}",
         }
+    }
     }
 }
 
@@ -208,7 +214,7 @@ finish = play(init(0), "ddddddddssssssaaaaaaaawwwdddd")
 expect finish.phase == "won" and finish.turns == 29 and score(finish) == 781
 expect List.len(finish.tail) == 8 and finish.pos == 49
 expect play(init(0), "dddd").fruit == 1 and List.len(play(init(0), "dddd").tail) == 3
-expect play(init(0), "da").phase == "lost" and play(init(0), "dxa").phase == "in_progress"
+expect play(init(0), "da") == play(init(0), "d") and play(init(0), "dxa").phase == "in_progress"
 expect play(init(0), "xx") == play(init(0), "x")
 expect play(init(0), "ddss").phase == "lost"
 expect play(init(0), "sssddddddd").phase == "lost" and play(init(0), "sssddddddd").turns == 10

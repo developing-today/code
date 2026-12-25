@@ -1,0 +1,985 @@
+import lib.RocJson
+import rng.Rng
+
+# Stunt Bike Trials: a side-view motorbike trials course. The bike is two
+# wheels held a fixed wheelbase apart, with the rider's head above the frame.
+# Throttle drives the rear wheel and lifts the front, leaning rocks the frame,
+# and a crash happens when the head touches the ground. Everything is integer
+# fixed point (256 sub-units per cell) and every tick runs four sub-steps in a
+# fixed order, so the seed and the accepted commands fix every later state.
+
+Wheel : { x : I64, y : I64, vx : I64, vy : I64 }
+
+Bike : { rear : Wheel, front : Wheel, rear_ground : Bool, front_ground : Bool, crashed : Bool }
+
+Command : [
+    Reset,
+    Step(U64),
+    Tick,
+    Running(Bool),
+    Throttle(U64),
+    Lean(I64),
+    Restart,
+    Retry,
+    Course(U64),
+    ToggleRun,
+    NextCourse,
+    Invalid,
+]
+
+Model : {
+    seed : U64,
+    course : U64,
+    heights : List(I64),
+    bike : Bike,
+    throttle : U64,
+    lean : I64,
+    state : U64,
+    time : U64,
+    checkpoint : U64,
+    faults : U64,
+    trace : List(I64),
+    best_time : U64,
+    best_faults : U64,
+    best_trace : List(I64),
+    running : Bool,
+    history : List(Str),
+}
+
+Game := {}.{
+    State : Model
+    program : {
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+    stdio_program : {
+        init : U64 -> Model,
+        update : Model, Str -> Model,
+        view : Model -> Str,
+    }
+    stdio_program = { init: init, update: |m, line| update(m, 0, line), view: view }
+}
+
+# --- constants -----------------------------------------------------------------
+
+unit : I64
+unit = 256
+
+segment : I64
+segment = 2048
+
+wheelbase : I64
+wheelbase = 512
+
+wheel_radius : I64
+wheel_radius = 96
+
+head_margin : I64
+head_margin = 32
+
+gravity : I64
+gravity = 2
+
+substeps : U64
+substeps = 4
+
+max_speed : I64
+max_speed = 48
+
+thrust : I64
+thrust = 3
+
+lift : I64
+lift = 3
+
+lean_force : I64
+lean_force = 2
+
+time_limit : U64
+time_limit = 6000
+
+max_step : U64
+max_step = 1000
+
+view_cols : I64
+view_cols = 48
+
+view_rows : I64
+view_rows = 14
+
+riding : U64
+riding = 0
+
+crashed_state : U64
+crashed_state = 1
+
+finished_state : U64
+finished_state = 2
+
+timeout_state : U64
+timeout_state = 3
+
+help_line : Str
+help_line = "D gas  A brake  S coast  Q/E lean  W center  P run/pause  R restart  T retry  N next course (words work too: gas, lean back, step [n], course 1-3, reset)"
+
+## Course profiles: one height (in half cells) per control point, 8 cells apart.
+profile : U64 -> List(I64)
+profile = |course|
+    if course == 2 {
+        [8, 8, 8, 10, 12, 12, 9, 8, 8, 12, 14, 12, 8, 8, 11, 15, 15, 11, 8, 7, 9, 12, 10, 7, 8, 13, 16, 12, 8, 8, 8]
+    } else if course == 3 {
+        [8, 8, 8, 12, 8, 8, 13, 16, 13, 9, 8, 14, 18, 14, 8, 8, 16, 12, 16, 12, 8, 10, 15, 19, 15, 10, 8, 12, 8, 8, 8]
+    } else {
+        [8, 8, 8, 8, 9, 10, 9, 8, 8, 8, 10, 12, 10, 8, 8, 9, 11, 13, 13, 11, 9, 8, 8, 10, 8, 8, 8, 8, 8, 8, 8]
+    }
+
+## Control points that carry a checkpoint flag on each course.
+checkpoints : U64 -> List(I64)
+checkpoints = |course|
+    if course == 2 {
+        [9, 18]
+    } else {
+        [10, 20]
+    }
+
+course_name : U64 -> Str
+course_name = |course| if course == 2 { "Quarry" } else if course == 3 { "Ridge" } else { "Meadow" }
+
+## The course profile with the seed's small bumps on every inner control point.
+heights_for : U64, U64 -> List(I64)
+heights_for = |course, seed| {
+    points = profile(course)
+    n = List.len(points)
+    built = List.fold(List.map_with_index(points, |h, i| { h: h, i: i }), { r: U64.bitwise_xor(seed, 11400714819323198485), out: [] }, |acc, entry| {
+        r = Rng.step(acc.r)
+        base = entry.h * 128
+        inner = entry.i >= 3 and entry.i + 3 < n
+        bump = if inner { ((r % 5).to_i64_wrap() - 2) * 16 } else { 0 }
+        { r: r, out: List.append(acc.out, base + bump) }
+    })
+    built.out
+}
+
+finish_x : List(I64) -> I64
+finish_x = |heights| (List.len(heights).to_i64_wrap() - 2) * segment
+
+## A level bike with its rear wheel at x.
+place : List(I64), I64 -> Bike
+place = |heights, x| {
+    rear = { x: x, y: ground(heights, x) + wheel_radius, vx: 0, vy: 0 }
+    front = { x: x + wheelbase, y: ground(heights, x + wheelbase) + wheel_radius, vx: 0, vy: 0 }
+    { rear: rear, front: front, rear_ground: Bool.True, front_ground: Bool.True, crashed: Bool.False }
+}
+
+start_trace : Bike -> List(I64)
+start_trace = |bike| [middle_x(bike), middle_y(bike)]
+
+new_run : Model -> Model
+new_run = |model| {
+    bike = place(model.heights, segment)
+    { ..model, bike: bike, throttle: 0, lean: 0, state: riding, time: 0, checkpoint: 0, faults: 0, trace: start_trace(bike) }
+}
+
+course_model : U64, U64 -> Model
+course_model = |seed, course| {
+    heights = heights_for(course, seed)
+    bike = place(heights, segment)
+    {
+        seed: seed,
+        course: course,
+        heights: heights,
+        bike: bike,
+        throttle: 0,
+        lean: 0,
+        state: riding,
+        time: 0,
+        checkpoint: 0,
+        faults: 0,
+        trace: start_trace(bike),
+        best_time: 0,
+        best_faults: 0,
+        best_trace: [],
+        running: Bool.False,
+        history: [],
+    }
+}
+
+init : U64 -> Model
+init = |seed| course_model(seed, 1)
+
+# --- commands --------------------------------------------------------------------
+
+update : Model, U64, Str -> Model
+update = |model, _player, raw| {
+    command = parse_command(raw)
+    next = apply(model, command)
+    if next == model {
+        model
+    } else {
+        match command {
+            Reset => next
+            Step(n) => { ..next, history: record_steps(model.history, n) }
+            Tick => { ..next, history: record_steps(model.history, 1) }
+            ToggleRun => { ..next, history: List.append(model.history, if next.running { "run" } else { "pause" }) }
+            NextCourse => { ..next, history: List.append(model.history, "course ${next.course.to_str()}") }
+            _ => { ..next, history: List.append(model.history, canonical(command)) }
+        }
+    }
+}
+
+apply : Model, Command -> Model
+apply = |model, command| match command {
+    Reset => init(model.seed)
+    Step(n) => step_many(model, n)
+    Tick => if model.running { step_many(model, 1) } else { model }
+    Running(on) => { ..model, running: on }
+    Throttle(mode) => if model.state == riding { { ..model, throttle: mode } } else { model }
+    Lean(way) => if model.state == riding { { ..model, lean: way } } else { model }
+    Restart =>
+        if model.state == riding or model.state == crashed_state {
+            bike = place(model.heights, restart_x(model))
+            { ..model, bike: bike, throttle: 0, lean: 0, state: riding, faults: model.faults + 1 }
+        } else {
+            model
+        }
+    Retry => new_run(model)
+    Course(n) =>
+        if n == model.course {
+            model
+        } else {
+            fresh = course_model(model.seed, n)
+            { ..fresh, running: model.running, history: model.history }
+        }
+    ToggleRun => if model.state == riding { { ..model, running: !model.running } } else { model }
+    NextCourse => {
+        fresh = course_model(model.seed, model.course % 3 + 1)
+        { ..fresh, running: model.running, history: model.history }
+    }
+    Invalid => model
+}
+
+## The rear wheel goes back to the last checkpoint passed, or to the start.
+restart_x : Model -> I64
+restart_x = |model| {
+    flags = checkpoints(model.course)
+    if model.checkpoint == 0 {
+        segment
+    } else {
+        (List.get(flags, model.checkpoint - 1) ?? 1) * segment
+    }
+}
+
+## Consecutive steps share one history entry, up to the time limit.
+record_steps : List(Str), U64 -> List(Str)
+record_steps = |history, n| {
+    last = List.last(history) ?? ""
+    previous = if Str.starts_with(last, "step ") { parse_u64(bytes_to_str(List.drop_first(Str.to_utf8(last), 5), "")) } else { 0 }
+    if previous >= 1 and previous + n <= time_limit {
+        List.append(List.drop_last(history, 1), "step ${(previous + n).to_str()}")
+    } else {
+        List.append(history, "step ${n.to_str()}")
+    }
+}
+
+canonical : Command -> Str
+canonical = |command| match command {
+    Reset => "reset"
+    Step(n) => "step ${n.to_str()}"
+    Tick => "step 1"
+    Running(on) => if on { "run" } else { "pause" }
+    Throttle(mode) => throttle_word(mode)
+    Lean(way) => "lean ${lean_word(way)}"
+    Restart => "restart"
+    Retry => "retry"
+    Course(n) => "course ${n.to_str()}"
+    ToggleRun => "run"
+    NextCourse => "course 1"
+    Invalid => ""
+}
+
+throttle_word : U64 -> Str
+throttle_word = |mode| if mode == 1 { "gas" } else if mode == 2 { "brake" } else { "coast" }
+
+lean_word : I64 -> Str
+lean_word = |way| if way > 0 { "forward" } else if way < 0 { "back" } else { "center" }
+
+parse_command : Str -> Command
+parse_command = |raw| {
+    if Str.count_utf8_bytes(raw) > 400 {
+        Invalid
+    } else {
+        text = lower_ascii(Str.trim(raw))
+        args = List.keep_if(Str.split_on(text, " "), |part| part != "")
+        head = List.get(args, 0) ?? ""
+        count = List.len(args)
+        first = parse_u64(List.get(args, 1) ?? "")
+        if Str.starts_with(text, "{") {
+            event(raw)
+        } else if text == "reset" {
+            Reset
+        } else if text == "step" {
+            Step(1)
+        } else if head == "step" and count == 2 {
+            if first >= 1 and first <= max_step { Step(first) } else { Invalid }
+        } else if text == "tick" {
+            Tick
+        } else if text == "run" {
+            Running(Bool.True)
+        } else if text == "pause" {
+            Running(Bool.False)
+        } else if text == "gas" {
+            Throttle(1)
+        } else if text == "coast" {
+            Throttle(0)
+        } else if text == "brake" {
+            Throttle(2)
+        } else if text == "lean back" {
+            Lean(-1)
+        } else if text == "lean forward" {
+            Lean(1)
+        } else if text == "lean center" {
+            Lean(0)
+        } else if text == "restart" {
+            Restart
+        } else if text == "retry" {
+            Retry
+        } else if head == "course" and count == 2 {
+            if first >= 1 and first <= 3 { Course(first) } else { Invalid }
+        } else if text == "next" {
+            NextCourse
+        } else if text == "d" or text == "right" {
+            Throttle(1)
+        } else if text == "a" or text == "left" {
+            Throttle(2)
+        } else if text == "s" or text == "down" {
+            Throttle(0)
+        } else if text == "q" {
+            Lean(-1)
+        } else if text == "e" {
+            Lean(1)
+        } else if text == "w" or text == "up" {
+            Lean(0)
+        } else if text == "p" or text == "space" or text == "enter" {
+            ToggleRun
+        } else if text == "r" {
+            Restart
+        } else if text == "t" {
+            Retry
+        } else if text == "1" or text == "2" or text == "3" {
+            Course(parse_u64(text))
+        } else {
+            Invalid
+        }
+    }
+}
+
+## A time.tick event advances a running ride.
+event : Str -> Command
+event = |raw| match RocJson.decode(raw) {
+    Ok(doc) => if RocJson.get_string_or(doc, "cap", "") == "time.tick" { Tick } else { Invalid }
+    Err(_) => Invalid
+}
+
+# --- the simulation ----------------------------------------------------------------
+
+step_many : Model, U64 -> Model
+step_many = |model, n| List.fold(List.repeat(0, n), model, |m, _zero| step_once(m))
+
+step_once : Model -> Model
+step_once = |model| {
+    if model.state != riding {
+        model
+    } else {
+        moved = List.fold(List.repeat(0, substeps), model.bike, |bike, _zero|
+            if bike.crashed { bike } else { substep(bike, model.heights, model.throttle, model.lean) })
+        time = model.time + 1
+        mx = middle_x(moved)
+        passed = List.count_if(checkpoints(model.course), |flag| mx >= flag * segment)
+        checkpoint = if passed > model.checkpoint { passed } else { model.checkpoint }
+        trace = if time % 4 == 0 { List.concat(model.trace, [mx, middle_y(moved)]) } else { model.trace }
+        state =
+            if moved.crashed {
+                crashed_state
+            } else if mx >= finish_x(model.heights) {
+                finished_state
+            } else if time >= time_limit {
+                timeout_state
+            } else {
+                riding
+            }
+        next = { ..model, bike: { ..moved, crashed: Bool.False }, time: time, checkpoint: checkpoint, trace: trace, state: state }
+        if state == finished_state and better(next) {
+            { ..next, best_time: time, best_faults: next.faults, best_trace: trace }
+        } else {
+            next
+        }
+    }
+}
+
+## A finished run beats the best when it is faster, or as fast with fewer faults.
+better : Model -> Bool
+better = |model| model.best_time == 0 or model.time < model.best_time or (model.time == model.best_time and model.faults < model.best_faults)
+
+## One sub-step: gravity, controls, motion, the wheelbase, ground contact and
+## the head check, in that order.
+substep : Bike, List(I64), U64, I64 -> Bike
+substep = |bike, heights, throttle, lean| {
+    r0 = { ..bike.rear, vy: bike.rear.vy - gravity }
+    f0 = { ..bike.front, vy: bike.front.vy - gravity }
+    dx = f0.x - r0.x
+    dy = f0.y - r0.y
+    driving = bike.rear_ground and throttle == 1
+    lx = (0 - dy * lift) / wheelbase
+    ly = (dx * lift) / wheelbase
+    r1 = if driving { { ..r0, vx: r0.vx + (dx * thrust) / wheelbase - lx, vy: r0.vy + (dy * thrust) / wheelbase - ly } } else { r0 }
+    f1 = if driving { { ..f0, vx: f0.vx + lx, vy: f0.vy + ly } } else { f0 }
+    braking = throttle == 2 and (bike.rear_ground or bike.front_ground)
+    r2 = if braking { slow(r1) } else { r1 }
+    f2 = if braking { slow(f1) } else { f1 }
+    k = lean * lean_force
+    px = (0 - dy * k) / wheelbase
+    py = (dx * k) / wheelbase
+    r3 = { ..r2, vx: r2.vx + px, vy: r2.vy + py }
+    f3 = { ..f2, vx: f2.vx - px, vy: f2.vy - py }
+    held = hold(move(r3), move(f3))
+    walled = wall(held.rear, held.front)
+    rear = contact(heights, walled.rear)
+    front = contact(heights, walled.front)
+    after = { rear: rear.wheel, front: front.wheel, rear_ground: rear.grounded, front_ground: front.grounded, crashed: Bool.False }
+    top = head(after)
+    { ..after, crashed: top.y < ground(heights, top.x) + head_margin }
+}
+
+slow : Wheel -> Wheel
+slow = |w| { ..w, vx: w.vx - w.vx / 8, vy: w.vy - w.vy / 8 }
+
+move : Wheel -> Wheel
+move = |w| {
+    vx = clamp(w.vx, 0 - max_speed, max_speed)
+    vy = clamp(w.vy, 0 - max_speed, max_speed)
+    { x: w.x + vx, y: w.y + vy, vx: vx, vy: vy }
+}
+
+## Pulls the wheels back to the wheelbase and cancels their relative speed
+## along the frame.
+hold : Wheel, Wheel -> { rear : Wheel, front : Wheel }
+hold = |r, f| {
+    dx = f.x - r.x
+    dy = f.y - r.y
+    dist = isqrt(dx * dx + dy * dy)
+    if dist <= 0 {
+        { rear: r, front: f }
+    } else {
+        diff = dist - wheelbase
+        cx = (dx * diff) / (2 * dist)
+        cy = (dy * diff) / (2 * dist)
+        rel = ((f.vx - r.vx) * dx + (f.vy - r.vy) * dy) / dist
+        ax = (dx * rel) / (2 * dist)
+        ay = (dy * rel) / (2 * dist)
+        {
+            rear: { x: r.x + cx, y: r.y + cy, vx: r.vx + ax, vy: r.vy + ay },
+            front: { x: f.x - cx, y: f.y - cy, vx: f.vx - ax, vy: f.vy - ay },
+        }
+    }
+}
+
+## The start of the course is a wall the bike cannot roll back through.
+wall : Wheel, Wheel -> { rear : Wheel, front : Wheel }
+wall = |r, f| {
+    if r.x >= 0 {
+        { rear: r, front: f }
+    } else {
+        shift = 0 - r.x
+        {
+            rear: { ..r, x: r.x + shift, vx: if r.vx < 0 { 0 } else { r.vx } },
+            front: { ..f, x: f.x + shift, vx: if f.vx < 0 { 0 } else { f.vx } },
+        }
+    }
+}
+
+## A wheel below the ground is lifted onto it, loses the speed that pushes
+## into the slope and a little rolling speed.
+contact : List(I64), Wheel -> { wheel : Wheel, grounded : Bool }
+contact = |heights, w| {
+    g = ground(heights, w.x)
+    if w.y >= g + wheel_radius {
+        { wheel: w, grounded: Bool.False }
+    } else {
+        i = segment_at(heights, w.x)
+        dh = (List.get(heights, i + 1) ?? 0) - (List.get(heights, i) ?? 0)
+        length = isqrt(segment * segment + dh * dh)
+        vn = (w.vx * (0 - dh) + w.vy * segment) / length
+        vx = if vn < 0 { w.vx - ((0 - dh) * vn) / length } else { w.vx }
+        vy = if vn < 0 { w.vy - (segment * vn) / length } else { w.vy }
+        { wheel: { x: w.x, y: g + wheel_radius, vx: vx - vx / 64, vy: vy - vy / 64 }, grounded: Bool.True }
+    }
+}
+
+## Ground height under x, linear between control points.
+ground : List(I64), I64 -> I64
+ground = |heights, x| {
+    first = List.get(heights, 0) ?? 0
+    last = List.last(heights) ?? 0
+    n = List.len(heights)
+    if x <= 0 {
+        first
+    } else {
+        i = (x / segment).to_u64_wrap()
+        if i + 1 >= n {
+            last
+        } else {
+            a = List.get(heights, i) ?? 0
+            b = List.get(heights, i + 1) ?? 0
+            a + ((b - a) * (x - i.to_i64_wrap() * segment)) / segment
+        }
+    }
+}
+
+segment_at : List(I64), I64 -> U64
+segment_at = |heights, x| {
+    if x <= 0 {
+        0
+    } else {
+        i = (x / segment).to_u64_wrap()
+        top = List.len(heights) - 2
+        if i > top { top } else { i }
+    }
+}
+
+middle_x : Bike -> I64
+middle_x = |bike| (bike.rear.x + bike.front.x) / 2
+
+middle_y : Bike -> I64
+middle_y = |bike| (bike.rear.y + bike.front.y) / 2
+
+## The rider's head, three quarters of a wheelbase above the middle of the frame.
+head : Bike -> { x : I64, y : I64 }
+head = |bike| {
+    dx = bike.front.x - bike.rear.x
+    dy = bike.front.y - bike.rear.y
+    { x: middle_x(bike) + ((0 - dy) * 3) / 4, y: middle_y(bike) + (dx * 3) / 4 }
+}
+
+## The best run's middle point at the current time, sampled every four ticks.
+ghost : Model -> Try({ x : I64, y : I64 }, [None])
+ghost = |model| {
+    points = List.len(model.best_trace) / 2
+    if points == 0 {
+        Err(None)
+    } else {
+        k = model.time / 4
+        index = if k >= points { points - 1 } else { k }
+        Ok({ x: List.get(model.best_trace, 2 * index) ?? 0, y: List.get(model.best_trace, 2 * index + 1) ?? 0 })
+    }
+}
+
+# --- views and records ---------------------------------------------------------------
+
+state_word : U64 -> Str
+state_word = |state|
+    if state == crashed_state {
+        "crashed"
+    } else if state == finished_state {
+        "finished"
+    } else if state == timeout_state {
+        "timeout"
+    } else {
+        "riding"
+    }
+
+seconds : U64 -> Str
+seconds = |ticks| "${(ticks / 10).to_str()}.${(ticks % 10).to_str()}s"
+
+## Tenths of a cell per second, from the mean horizontal speed of the wheels.
+speed : Bike -> I64
+speed = |bike| (abs_i64(bike.rear.vx + bike.front.vx) * 200) / 256
+
+speed_text : Bike -> Str
+speed_text = |bike| {
+    s = speed(bike)
+    "${(s / 10).to_str()}.${(s % 10).to_str()}"
+}
+
+floor_div : I64, I64 -> I64
+floor_div = |a, b| if a >= 0 { a / b } else { 0 - ((0 - a + b - 1) / b) }
+
+## The 48 by 14 window around the bike, top row first.
+board_rows : Model -> List(Str)
+board_rows = |model| {
+    bike = model.bike
+    left = floor_div(middle_x(bike), unit) - 16
+    top = floor_div(middle_y(bike), unit) + 6
+    blank = List.repeat(46, (view_cols * view_rows).to_u64_wrap())
+    terrain = List.fold(List.map_with_index(blank, |_dot, i| i), blank, |acc, i| {
+        col = (i % 48).to_i64_wrap()
+        row = (i / 48).to_i64_wrap()
+        cx = left + col
+        cy = top - row
+        centre = cx * unit + 128
+        if cy * unit + 128 < ground(model.heights, centre) { set_byte(acc, i, 35) } else { acc }
+    })
+    flags = List.concat(List.map(checkpoints(model.course), |p| { x: p * segment, mark: 80 }), [{ x: finish_x(model.heights), mark: 70 }])
+    flagged = List.fold(flags, terrain, |acc, flag| put(acc, left, top, flag.x, ground(model.heights, flag.x) + 128, flag.mark))
+    ghosted = match ghost(model) {
+        Ok(point) => put(flagged, left, top, point.x, point.y, 103)
+        Err(_) => flagged
+    }
+    wheels = put(put(ghosted, left, top, bike.rear.x, bike.rear.y, 111), left, top, bike.front.x, bike.front.y, 111)
+    top_point = head(bike)
+    face = if model.state == crashed_state { 88 } else { 64 }
+    rider = put(wheels, left, top, top_point.x, top_point.y, face)
+    List.map_with_index(List.repeat(0, view_rows.to_u64_wrap()), |_zero, row| bytes_to_str(List.sublist(rider, { start: row * 48, len: 48 }), ""))
+}
+
+## Marks the cell holding a world point, when it is inside the window.
+put : List(U8), I64, I64, I64, I64, U8 -> List(U8)
+put = |bytes, left, top, x, y, mark| {
+    col = floor_div(x, unit) - left
+    row = top - floor_div(y, unit)
+    if col >= 0 and col < view_cols and row >= 0 and row < view_rows {
+        set_byte(bytes, (row * view_cols + col).to_u64_wrap(), mark)
+    } else {
+        bytes
+    }
+}
+
+best_text : Model -> Str
+best_text = |model| if model.best_time == 0 { "none" } else { "${seconds(model.best_time)} with ${model.best_faults.to_str()} faults" }
+
+progress : Model -> I64
+progress = |model| {
+    done = clamp(middle_x(model.bike), 0, finish_x(model.heights))
+    (done * 100) / finish_x(model.heights)
+}
+
+view : Model -> Str
+view = |model| {
+    run = if model.running { "running" } else { "paused" }
+    header = "STUNT BIKE TRIALS  seed=${model.seed.to_str()}  course ${model.course.to_str()} ${course_name(model.course)}  ${seconds(model.time)}  ${state_word(model.state)}  ${run}"
+    status = "Speed ${speed_text(model.bike)} cells/s · Progress ${progress(model).to_str()}% · Checkpoint ${model.checkpoint.to_str()}/${List.len(checkpoints(model.course)).to_str()} · Faults ${model.faults.to_str()}"
+    controls = "Throttle ${throttle_word(model.throttle)} · Lean ${lean_word(model.lean)} · Best ${best_text(model)}"
+    note =
+        if model.state == crashed_state {
+            "Crashed: restart from the last checkpoint, or retry the run."
+        } else if model.state == finished_state {
+            grade = if model.faults == 0 { "S" } else if model.faults <= 2 { "A" } else if model.faults <= 5 { "B" } else { "C" }
+            "Finished in ${seconds(model.time)} with ${model.faults.to_str()} faults - grade ${grade}. [Next] course, or retry to beat the ghost."
+        } else if model.state == timeout_state {
+            "Out of time. Retry the run."
+        } else {
+            help_line
+        }
+    "${header}\n${Str.join_with(board_rows(model), "\n")}\n${status}\n${controls}\n[< brake] [gas >] [lean back] [lean fwd] [Run/Pause] [Restart] [Next]\n${note}"
+}
+
+layout : Model, U64, U64 -> Str
+layout = |model, _width, _height| view(model)
+
+## A running ride asks the host for a tick ten times a second.
+wants : Model -> Str
+wants = |model|
+    if model.running and model.state == riding {
+        "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
+    } else {
+        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    }
+
+wheel_text : Wheel -> Str
+wheel_text = |w| "${w.x.to_str()} ${w.y.to_str()} ${w.vx.to_str()} ${w.vy.to_str()}"
+
+## A deterministic digest of the run and the best result.
+hash : Model -> U64
+hash = |model| {
+    b = model.bike
+    words = [
+        model.course.to_i64_wrap(),
+        model.time.to_i64_wrap(),
+        b.rear.x,
+        b.rear.y,
+        b.rear.vx,
+        b.rear.vy,
+        b.front.x,
+        b.front.y,
+        b.front.vx,
+        b.front.vy,
+        model.state.to_i64_wrap(),
+        model.checkpoint.to_i64_wrap(),
+        model.faults.to_i64_wrap(),
+        model.best_time.to_i64_wrap(),
+    ]
+    List.fold(words, Rng.step(U64.bitwise_xor(model.seed, 6364136223846793005)), |h, word| Rng.step(U64.bitwise_xor(h, word.to_u64_wrap())))
+}
+
+outcome : U64 -> Str
+outcome = |state|
+    if state == finished_state {
+        "finished"
+    } else if state == crashed_state {
+        "crashed"
+    } else if state == timeout_state {
+        "timeout"
+    } else {
+        "in_progress"
+    }
+
+records : Model -> Str
+records = |model| {
+    top = head(model.bike)
+    ghost_value = match ghost(model) {
+        Ok(point) => RocJson.String("${point.x.to_str()} ${point.y.to_str()}")
+        Err(_) => RocJson.Null
+    }
+    RocJson.encode_or(RocJson.Object([
+        { key: "app_id", value: RocJson.String("stunt-bike-trials") },
+        { key: "seed", value: RocJson.Number(model.seed.to_str()) },
+        { key: "course", value: RocJson.Number(model.course.to_str()) },
+        { key: "state", value: RocJson.String(state_word(model.state)) },
+        { key: "time", value: RocJson.Number(model.time.to_str()) },
+        { key: "running", value: RocJson.Bool(model.running) },
+        { key: "throttle", value: RocJson.String(throttle_word(model.throttle)) },
+        { key: "lean", value: RocJson.String(lean_word(model.lean)) },
+        { key: "checkpoint", value: RocJson.Number(model.checkpoint.to_str()) },
+        { key: "faults", value: RocJson.Number(model.faults.to_str()) },
+        { key: "progress", value: RocJson.Number(progress(model).to_str()) },
+        { key: "rear", value: RocJson.String(wheel_text(model.bike.rear)) },
+        { key: "front", value: RocJson.String(wheel_text(model.bike.front)) },
+        { key: "head", value: RocJson.String("${top.x.to_str()} ${top.y.to_str()}") },
+        { key: "best_time", value: RocJson.Number(model.best_time.to_str()) },
+        { key: "best_faults", value: RocJson.Number(model.best_faults.to_str()) },
+        { key: "ghost", value: ghost_value },
+        { key: "board", value: RocJson.String(Str.join_with(board_rows(model), "")) },
+        { key: "hash", value: RocJson.String(hash(model).to_str()) },
+        { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
+        { key: "app_result", value: RocJson.Object([
+            { key: "app_id", value: RocJson.String("stunt-bike-trials") },
+            { key: "result_kind", value: RocJson.String("time_trial") },
+            { key: "players", value: RocJson.Array([RocJson.String("player")]) },
+            { key: "outcome", value: RocJson.String(outcome(model.state)) },
+            { key: "summary", value: RocJson.String("course ${model.course.to_str()}, ${seconds(model.time)}, ${model.faults.to_str()} faults, best ${best_text(model)}") },
+        ]) },
+    ]), "{}")
+}
+
+## Canonical complete state: the seed and every accepted command. The time and
+## hash are stored too and must agree with a replay, which also rebuilds the ghost.
+snapshot : Model -> Str
+snapshot = |model| RocJson.encode_or(RocJson.Object([
+    { key: "version", value: RocJson.Number("1") },
+    { key: "seed", value: RocJson.Number(model.seed.to_str()) },
+    { key: "history", value: RocJson.from_strings(model.history) },
+    { key: "time", value: RocJson.Number(model.time.to_str()) },
+    { key: "hash", value: RocJson.String(hash(model).to_str()) },
+]), "{}")
+
+restore : Str -> Model
+restore = |text| match RocJson.decode(text) {
+    Ok(doc) => {
+        fields_valid = List.all(["version", "seed", "history", "time", "hash"], |key| has_field(doc, key))
+        numbers_valid = RocJson.has_number_u64(doc, "version") and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "time")
+        history = RocJson.get_strings_or(doc, "history", [])
+        replay = List.fold(history, { model: init(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, step| {
+            next = update(acc.model, 0, step)
+            { model: next, ok: acc.ok and next != acc.model }
+        })
+        rebuilt = replay.model
+        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and RocJson.get_number_u64_or(doc, "version", 0) == 1 and replay.ok and rebuilt.history == history and rebuilt.time == RocJson.get_number_u64_or(doc, "time", 0) and hash(rebuilt).to_str() == RocJson.get_string_or(doc, "hash", "")
+        if valid { rebuilt } else { init(0) }
+    }
+    Err(_) => init(0)
+}
+
+# --- small helpers -------------------------------------------------------------------
+
+## Floor square root by Newton's method.
+isqrt : I64 -> I64
+isqrt = |n| if n <= 0 { 0 } else { newton(n, n) }
+
+newton : I64, I64 -> I64
+newton = |n, x| {
+    y = (x + n / x) / 2
+    if y >= x { x } else { newton(n, y) }
+}
+
+clamp : I64, I64, I64 -> I64
+clamp = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
+
+abs_i64 : I64 -> I64
+abs_i64 = |v| if v < 0 { 0 - v } else { v }
+
+set_byte : List(U8), U64, U8 -> List(U8)
+set_byte = |bytes, index, value| match List.set(bytes, index, value) {
+    Ok(next) => next
+    Err(_) => bytes
+}
+
+parse_u64 : Str -> U64
+parse_u64 = |text| match U64.from_str(text) { Ok(n) => n Err(_) => 100000 }
+
+bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
+lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
+
+has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
+has_array_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
+
+# --- tests -------------------------------------------------------------------------
+
+play : U64, List(Str) -> Model
+play = |seed, commands| List.fold(commands, init(seed), |m, command| update(m, 0, command))
+
+## A rider who holds the throttle open and leans into each slope.
+smart_drive : Model, U64 -> Model
+smart_drive = |start, limit| List.fold(List.repeat(0, limit), update(start, 0, "gas"), |m, _zero| {
+    if m.state != riding {
+        m
+    } else {
+        slope = m.bike.front.y - m.bike.rear.y
+        word = if slope > 150 { "lean forward" } else if slope < -150 { "lean back" } else { "lean center" }
+        update(update(m, 0, word), 0, "step")
+    }
+})
+
+wheel_is : Wheel, I64, I64, I64, I64 -> Bool
+wheel_is = |w, x, y, vx, vy| w.x == x and w.y == y and w.vx == vx and w.vy == vy
+
+expect heights_for(1, 0) == [1024, 1024, 1024, 992, 1168, 1248, 1152, 992, 1024, 1024, 1264, 1552, 1280, 992, 1040, 1168, 1376, 1664, 1648, 1408, 1152, 1024, 1040, 1296, 1040, 1024, 1040, 1040, 1024, 1024, 1024]
+expect (List.get(heights_for(3, 7), 23) ?? 0) == 2432 and (List.get(heights_for(3, 7), 3) ?? 0) == 1504
+expect isqrt(4194304) == 2048 and isqrt(4194303) == 2047 and isqrt(0) == 0 and isqrt(1) == 1 and isqrt(2) == 1 and isqrt(99) == 9
+expect floor_div(-1, 256) == -1 and floor_div(-256, 256) == -1 and floor_div(-257, 256) == -2 and floor_div(255, 256) == 0
+
+expect {
+    h = heights_for(1, 0)
+    ground(h, 9216) == 1208 and ground(h, -5) == 1024 and ground(h, 999999) == 1024 and ground(h, 0) == 1024
+}
+
+expect {
+    m = init(0)
+    wheel_is(m.bike.rear, 2048, 1120, 0, 0) and wheel_is(m.bike.front, 2560, 1120, 0, 0) and m.state == riding and m.trace == [2304, 1120]
+}
+
+# Full throttle with no lean wheelies the bike over backwards.
+expect {
+    m = play(0, ["gas", "step 30"])
+    m.state == crashed_state and m.time == 18 and wheel_is(m.bike.rear, 4487, 1121, 42, 0) and wheel_is(m.bike.front, 4124, 1483, 9, -32) and hash(m) == 5947481811851667841 and m.history == ["gas", "step 30"]
+}
+
+expect {
+    m = update(play(0, ["gas", "step 30"]), 0, "restart")
+    m.state == riding and m.faults == 1 and m.time == 18 and wheel_is(m.bike.rear, 2048, 1120, 0, 0) and m.throttle == 0
+}
+
+# Leaning forward keeps the front wheel down on the flat.
+expect {
+    m = play(0, ["gas", "lean forward", "step 40"])
+    m.state == riding and m.time == 40 and wheel_is(m.bike.rear, 8817, 1288, 48, 0) and wheel_is(m.bike.front, 9328, 1308, 47, 0) and hash(m) == 17965054249334423908
+}
+
+expect {
+    m = play(5, ["course 3", "gas", "lean forward", "step 300"])
+    m.state == crashed_state and m.time == 183 and m.checkpoint == 1 and hash(m) == 10879943560489426467
+}
+
+# A careful rider finishes the Meadow and sets the ghost.
+expect {
+    m = smart_drive(init(0), 400)
+    m.state == finished_state and m.time == 306 and m.checkpoint == 2 and m.best_time == 306 and List.len(m.best_trace) == 154 and List.len(m.history) == 44 and hash(m) == 6975899797975281224
+}
+
+expect {
+    m = smart_drive(update(init(5), 0, "course 3"), 400)
+    m.state == finished_state and m.time == 310 and m.checkpoint == 2 and hash(m) == 18329536870933045781
+}
+
+expect {
+    again = update(smart_drive(init(0), 400), 0, "retry")
+    point = ghost(again) ?? { x: 0, y: 0 }
+    later = play_on(again, ["gas", "step 20"])
+    later_point = ghost(later) ?? { x: 0, y: 0 }
+    again.time == 0 and again.best_time == 306 and point.x == 2304 and point.y == 1120 and hash(again) == 11445987915278022462 and later_point.x == 4322 and later_point.y == 1223 and (List.get(board_rows(again), 6) ?? "") == "...............ogo....................##########"
+}
+
+expect board_rows(init(0)) == [
+    "................................................",
+    "................................................",
+    "................................................",
+    "................................................",
+    "................................................",
+    "................@...............................",
+    "...............o.o....................##########",
+    "################################################",
+    "################################################",
+    "################################################",
+    "################################################",
+    "################################################",
+    "################################################",
+    "################################################",
+]
+
+expect (List.get(board_rows(play(0, ["gas", "step 30"])), 7) ?? "") == "...............X.o.............#################"
+
+# Snapshots replay to the same run, ghost included, and refuse tampering.
+expect {
+    m = update(smart_drive(init(0), 400), 0, "retry")
+    restore(snapshot(m)) == m
+}
+
+expect {
+    m = play(3, ["gas", "lean forward", "step 25", "lean center", "step 5"])
+    text = snapshot(m)
+    forged = RocJson.encode_or(RocJson.Object([
+        { key: "version", value: RocJson.Number("1") },
+        { key: "seed", value: RocJson.Number("3") },
+        { key: "history", value: RocJson.from_strings(m.history) },
+        { key: "time", value: RocJson.Number("31") },
+        { key: "hash", value: RocJson.String(hash(m).to_str()) },
+    ]), "{}")
+    restore(text) == m and restore(forged) == init(0) and restore("nonsense") == init(0)
+}
+
+# Rejected commands leave the model exactly as it was.
+expect {
+    m = init(4)
+    List.all(["", "step 0", "step 1001", "course 4", "course 1", "lean sideways", "tick", "pause", "retry", "fly", "gas please"], |bad| update(m, 0, bad) == m)
+}
+
+expect {
+    crashed = play(0, ["gas", "step 30"])
+    update(crashed, 0, "lean back") == crashed and update(crashed, 0, "step 5") == crashed and update(crashed, 0, "brake") == crashed
+}
+
+expect {
+    m = play(0, ["run"])
+    ticked = update(m, 0, "{\"cap\":\"time.tick\",\"now\":100,\"interval\":100}")
+    Str.contains(wants(m), "time.tick:100") and ticked.time == 1 and ticked.history == ["run", "step 1"] and !Str.contains(wants(play(0, ["run", "gas", "step 30"])), "time.tick")
+}
+
+expect {
+    m = play(0, ["course 2", "course 3", "brake"])
+    m.course == 3 and m.throttle == 2 and m.history == ["course 2", "course 3", "brake"] and Str.contains(view(m), "course 3 Ridge")
+}
+
+expect Str.contains(view(play(0, ["gas", "step 30"])), "Crashed: restart from the last checkpoint")
+
+play_on : Model, List(Str) -> Model
+play_on = |start, commands| List.fold(commands, start, |m, command| update(m, 0, command))
+
+## Lane RS: single keys/buttons canonicalise into history; toggle run and
+## next course round-trip through snapshot.
+expect {
+    m = play(0, ["d", "q", "p"])
+    m.throttle == 1 and m.lean == -1 and m.running
+        and m.history == ["gas", "lean back", "run"]
+        and restore(snapshot(m)) == m
+        and Str.contains(view(m), "[gas >]")
+}
+expect {
+    m = play(0, ["next"])
+    m.course == 2 and m.history == ["course 2"] and restore(snapshot(m)) == m
+        and play(0, ["2"]).course == 2
+}

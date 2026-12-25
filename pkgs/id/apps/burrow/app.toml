@@ -3,6 +3,8 @@ id = "burrow"
 name = "Burrow"
 version = "0.1.0"
 description = "A Dig-Dug class underground excavation puzzle game."
+primary_genre = "roguelike"
+genres = ["roguelike", "adventure"]
 
 [program]
 kind = "roc-world"

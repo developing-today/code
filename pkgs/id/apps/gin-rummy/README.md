@@ -1,6 +1,6 @@
 # Gin Rummy (gin-rummy)
 
-Two-player Gin Rummy for `roc-world`, `roc-web-wasm` and `roc-stdio`, part of the hidden-information game suite (#26244).
+Gin Rummy for one player against the CPU (`solo`) or two players hotseat, for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, part of the hidden-information game suite (#26244).
 
 The app is pure: it reads no clock and no random source. Each hand's deck is shuffled from the match seed and the hand number, so the same commands give the same game on every platform.
 
@@ -41,22 +41,34 @@ Every view is a projection for one viewer, picked with `as p1`, `as p2` or `as s
 
 | Command                      | Effect                                                      |
 | ---------------------------- | ----------------------------------------------------------- |
-| `as p1\|p2\|spectator`       | Choose the viewer                                           |
+| `solo [seed] [target]`       | New match as p1 against the CPU p2, which replies at once   |
+| `duo`                        | Back to two-player hotseat as p1                            |
+| `as p1\|p2\|solo\|spectator`  | Choose the viewer                                           |
+| `hint`                       | Name the best throw, or whether taking the top discard pays |
 | `take`, `pass`               | Take or pass the upcard; `take` later takes the top discard |
 | `draw`                       | Draw from the stock                                         |
-| `discard <card>`             | Discard to end your turn                                    |
-| `knock <card>`, `gin <card>` | Discard and end the hand                                    |
-| `new <seed> [target]`        | Start a new match; the target is 10 to 1000 points          |
+| `discard [card]`             | Discard to end your turn; no card throws your best          |
+| `knock [card]`, `gin [card]` | Discard and end the hand; no card throws your best          |
+| `new [seed] [target]`        | New match (target 10 to 1000); bare `new` restarts          |
 | `help`, `quit`               | Show the commands, or end the session                       |
 
 Cards are written rank then suit, in either case: `AC`, `7D`, `10H` or `TH`, `KS`.
+
+The view declares buttons — `[Take] [Pass] [Draw] [Discard] [Knock] [Gin] [Hint] [New] [Solo]` — and text aliases (`grab`, `skip`, `stock`, `throw`, `cpu`, `again`, …) canonicalise to the same commands, producing the identical model. With 11 cards the view shows your melds plus the best throw and the deadwood it leaves; the score line shows how many points each player still needs, flagging match-point range at 25 or less. The CPU takes the top discard only when it cuts its deadwood and knocks earlier as the stock runs down toward the wash.
+
+## Manifest metadata (`app.toml`)
+
+- **App ID / Route:** `gin-rummy` (`Gin Rummy`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/gin-rummy`)
+- **Supported platforms (8):** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/gin-rummy-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 23 inline `expect` tests in `core/App.roc`)
 
 ## Build and test
 
 From `pkgs/id`, inside `nix develop`:
 
 ```sh
-roc test apps/gin-rummy/program/main.roc
+roc test apps/gin-rummy/core/main.roc
 bash apps/gin-rummy/program/build.sh
 bash apps/gin-rummy/web/build.sh
 bash apps/gin-rummy/stdio/build.sh

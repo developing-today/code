@@ -118,4 +118,37 @@ public class PageExitTest {
     public void nullHostIsRejectedAtConstruction() {
         new PageExit(null);
     }
+
+    @Test public void generationAndIdleTrackLifecycleAndStatusCodesStayStrict() {
+        Editor editor = new Editor();
+        assertTrue(editor.guard.isIdle());
+        assertEquals(0, editor.guard.generation());
+
+        assertTrue(PageExit.isCleanResult("1"));
+        assertFalse(PageExit.isCleanResult("0"));
+        assertFalse(PageExit.isCleanResult(" 1 "));
+        assertFalse(PageExit.isCleanResult("\"1\""));
+        assertFalse(PageExit.isCleanResult(null));
+
+        assertTrue(PageExit.isPendingResult("0"));
+        assertFalse(PageExit.isPendingResult("1"));
+        assertFalse(PageExit.isPendingResult("-1"));
+        assertFalse(PageExit.isPendingResult(null));
+
+        editor.back();
+        int gen1 = editor.guard.generation();
+        assertEquals(1, gen1);
+        assertFalse(editor.guard.isIdle());
+
+        editor.answer.accept("-1");
+        assertFalse(editor.guard.isIdle());
+        editor.leave.run();
+        assertEquals(1, editor.exits);
+        assertTrue(editor.guard.isIdle());
+        assertEquals(gen1 + 1, editor.guard.generation());
+
+        // Duplicate confirm callback after finish is ignored.
+        editor.leave.run();
+        assertEquals(1, editor.exits);
+    }
 }

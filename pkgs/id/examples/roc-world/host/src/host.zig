@@ -1,4 +1,8 @@
 //! Prototype wasm32 host: Elm-style init/update/view over Str boundaries.
+//! Implements Plaza guest ABI v1 (`../../ABI.md`) for `../../platform.roc`:
+//! exports all 16 `plaza_*` symbols (`plaza_abi_version() -> 1`, profile
+//! getters, 4 KiB crash buffer, `plaza_{alloc,free}`, lifecycle/projection
+//! entrypoints, and the single shared `plaza_out_len` output slot).
 const std = @import("std");
 const abi = @import("roc_platform_abi.zig");
 
@@ -177,9 +181,8 @@ export fn plaza_view(model: usize) usize {
     return @intFromPtr(last_out.asSlice().ptr);
 }
 
-/// Structured records projected from the model: a JSON object the host
-/// stores and replicates. Shares the `plaza_out_len` output slot with view.
 /// Render at a connection's viewport; the program decides its own layout.
+/// Shares the `plaza_out_len` output slot with view.
 export fn plaza_layout(model: usize, width: u64, height: u64) usize {
     ensure();
     last_out.decref(&roc_host);
@@ -188,6 +191,8 @@ export fn plaza_layout(model: usize, width: u64, height: u64) usize {
     return @intFromPtr(last_out.asSlice().ptr);
 }
 
+/// Structured records projected from the model: a JSON object the host
+/// stores and replicates. Shares the `plaza_out_len` output slot with view.
 export fn plaza_records(model: usize) usize {
     ensure();
     last_out.decref(&roc_host);

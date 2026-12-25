@@ -1,6 +1,7 @@
 import lib.RocJson
 import lib.Screen
 import lib.Key
+import lib.RocText
 
 # Checkers, as a Roc world program (slice 1 of #14862).
 #
@@ -10,14 +11,23 @@ import lib.Key
 # crowned and the turn ends, and kings move and capture both ways. A
 # side with no pieces or no legal move loses.
 #
-# The AI is weak on purpose (the issue's acceptance bar): it looks
-# exactly one ply ahead, scores a move only by the material it captures
-# this turn plus a small advance/crowning bonus, adds uniform jitter to
-# every score, and one draw in four ignores the scores entirely and
-# plays a uniformly random legal move. It never checks whether the
-# piece it just moved can be recaptured. A beginner is hampered; a
-# competent child beats it easily. No search, no opening book, no
-# positional table beyond the advance bonus.
+# The AI is weak on purpose (the issue's acceptance bar) at the
+# default `easy` difficulty: it looks exactly one ply ahead, scores a
+# move only by the material it captures this turn plus a small
+# advance/crowning bonus, adds uniform jitter to every score, and one
+# draw in four ignores the scores entirely and plays a uniformly
+# random legal move. It never checks whether the piece it just moved
+# can be recaptured. A beginner is hampered; a competent child beats
+# it easily. No search, no opening book, no positional table beyond
+# the advance bonus. The `easy`/`medium`/`hard` commands switch
+# difficulty for the AI seat(s): `medium` drops the random-move draw
+# and the jitter and scores the opponent's best one-ply reply (so a
+# hanging piece counts against the move), and `hard` adds larger
+# positional/crowning weights and looks one counter-move deeper.
+# `hint` names a suggested legal move for the side to move, scored
+# the same way, without moving anything. The live score in the frame
+# and records is material (man 100, king 300) plus 100 per capture
+# made this game.
 #
 # Everything is a pure function of (model, event): keystrokes are
 # journaled like any other world input, the AI's randomness comes from
@@ -33,7 +43,10 @@ import lib.Key
 # Controls: arrow keys or WASD move the cursor, Enter (or Space)
 # selects a piece and confirms a landing square; selecting a piece
 # with a jump mid-chain must keep jumping. Enter (or R) starts a new
-# game after a win or a loss.
+# game after a win or a loss. Text commands: `easy`/`medium`/`hard`
+# set the AI difficulty, `hint` (or H) suggests a move, `reset`
+# starts over; the frame shows [hint] [reset] button hints. There is
+# no undo: the model keeps no move history.
 #
 # Two players over the id network (slice 3 of #14862): the world
 # holds two seats, red and black. A participant's first key takes the
@@ -57,7 +70,10 @@ Model : {
     chain : U64,
     rng : U64,
     plies : U64,
+    red_captures : U64,
+    black_captures : U64,
     turn : Str,
+    difficulty : Str,
     red : Seat,
     black : Seat,
     roster : List(Seat),
@@ -367,7 +383,10 @@ init = |seed| {
         chain: 0,
         rng: rng,
         plies: 0,
+        red_captures: 0,
+        black_captures: 0,
         turn: "red",
+        difficulty: "easy",
         red: open_seat,
         black: open_seat,
         roster: [],
@@ -375,10 +394,11 @@ init = |seed| {
     }
 }
 
-## A new game on the same seats. If only one side has a player and the
-## other side moves first, the AI opens at once.
+## A new game on the same seats, at the same difficulty (captures and
+## the score reset with the board). If only one side has a player and
+## the other side moves first, the AI opens at once.
 restart : Model -> Model
-restart = |model| ai_fill({ ..init(model.rng), red: model.red, black: model.black, roster: model.roster })
+restart = |model| ai_fill({ ..init(model.rng), red: model.red, black: model.black, roster: model.roster, difficulty: model.difficulty })
 
 update : Model, U64, Str -> Model
 update = |model, pid, ev|
@@ -423,15 +443,22 @@ apply_set_board = |model, event| {
         turn: turn,
         selected: 0,
         chain: 0,
+        red_captures: 0,
+        black_captures: 0,
         note: "",
     }
 }
 
 ## Participant input: supports algebraic moves (e.g. "a3b4", "d6c5", "b4d6"),
-## "reset", and raw terminal keystrokes decoded into cursor controls. The host
+## "reset", the difficulty commands "easy"/"medium"/"hard", "hint", and
+## raw terminal keystrokes decoded into cursor controls. The host
 ## (participant 0) never plays. A participant without a seat takes the
 ## first open one; with both seats held their inputs change nothing, and
-## so do inputs from the side not to move.
+## so do move inputs from the side not to move. A seated player may set
+## the difficulty at any time (it governs whichever seat the AI plays,
+## including after a leave); `hint` only answers the side to move.
+## The word commands are matched before keystroke decoding, so the
+## WASD letters inside "hard"/"easy" never move the cursor.
 input : Model, U64, Str -> Model
 input = |model, pid, ev|
     if pid == 0 {
@@ -439,12 +466,21 @@ input = |model, pid, ev|
     } else {
         seated = claim(model, pid)
         side = side_of(seated, pid)
+        trimmed = RocText.trim(ev)
+        level = difficulty_command(trimmed)
         if side == "" {
             model
+        } else if level != "" {
+            set_difficulty(seated, level)
+        } else if trimmed == "hint" or trimmed == "HINT" or trimmed == "?" {
+            if seated.phase == "playing" and side == seated.turn {
+                hint_model(seated)
+            } else {
+                seated
+            }
         } else if seated.phase == "playing" and side != seated.turn {
             seated
         } else {
-            trimmed = trim_ascii(ev)
             if trimmed == "reset" or trimmed == "RESET" {
                 restart(seated)
             } else {
@@ -467,6 +503,62 @@ input = |model, pid, ev|
             }
         }
     }
+
+## The difficulty a text command names, or "" when it names none.
+difficulty_command : Str -> Str
+difficulty_command = |text|
+    if text == "easy" or text == "EASY" or text == "difficulty easy" {
+        "easy"
+    } else if text == "medium" or text == "MEDIUM" or text == "difficulty medium" {
+        "medium"
+    } else if text == "hard" or text == "HARD" or text == "difficulty hard" {
+        "hard"
+    } else {
+        ""
+    }
+
+## A difficulty string the game can trust; anything else (including a
+## snapshot written before difficulties existed) means easy.
+normalize_difficulty : Str -> Str
+normalize_difficulty = |text|
+    if text == "medium" or text == "hard" {
+        text
+    } else {
+        "easy"
+    }
+
+set_difficulty : Model, Str -> Model
+set_difficulty = |model, level| { ..model, difficulty: level, note: "difficulty: ${level}" }
+
+## Suggest a legal move for the side to move, best by the current
+## difficulty's scoring (deterministically: no blunder draw, no
+## jitter). Mid-chain only the continuation jumps are suggested.
+## Nothing moves; only the note changes.
+hint_model : Model -> Model
+hint_model = |model|
+    if model.phase != "playing" {
+        model
+    } else {
+        options = if model.chain == 1 { current_options(model) } else { legal_moves(model.board, model.turn) }
+        if List.is_empty(options) {
+            { ..model, note: "hint: no legal moves" }
+        } else {
+            { ..model, note: hint_text(best_move(model.board, model.turn, model.difficulty, options)) }
+        }
+    }
+
+hint_text : Move -> Str
+hint_text = |move| {
+    sep = if List.is_empty(move.captured) { "-" } else { "x" }
+    extra = if List.len(move.captured) > 1 { " captures ${List.len(move.captured).to_str()}" } else { "" }
+    "hint: ${square_name(move.from)}${sep}${square_name(final_landing(move))}${extra}"
+}
+
+square_name : U64 -> Str
+square_name = |index| {
+    file = List.get(["a", "b", "c", "d", "e", "f", "g", "h"], index % 8) ?? "a"
+    "${file}${(8 - index / 8).to_str()}"
+}
 
 parse_coord_move : Str -> Try({ from : U64, to : U64 }, {})
 parse_coord_move = |text| {
@@ -509,7 +601,7 @@ apply_coord_move = |model, side, from, to| {
     match List.first(exact_full) {
         Ok(chosen) => {
             board_after = apply_move(model.board, chosen)
-            complete_turn_coord({ ..model, board: board_after, selected: 0, chain: 0, plies: model.plies + 1 })
+            complete_turn_coord(add_captures({ ..model, board: board_after, selected: 0, chain: 0, plies: model.plies + 1 }, side, List.len(chosen.captured)))
         }
 
         Err(_) => {
@@ -518,10 +610,11 @@ apply_coord_move = |model, side, from, to| {
                 Ok(chosen) => {
                     piece = cell_at(model.board, from)
                     board_after = apply_segment(model.board, from, to, piece)
+                    segment_captures = if List.is_empty(chosen.captured) { 0 } else { 1 }
                     if List.len(chosen.landings) > 1 {
-                        { ..model, board: board_after, selected: 1, sel: to, chain: 1 }
+                        add_captures({ ..model, board: board_after, selected: 1, sel: to, chain: 1 }, side, segment_captures)
                     } else {
-                        complete_turn_coord({ ..model, board: board_after, selected: 0, chain: 0, plies: model.plies + 1 })
+                        complete_turn_coord(add_captures({ ..model, board: board_after, selected: 0, chain: 0, plies: model.plies + 1 }, side, segment_captures))
                     }
                 }
 
@@ -638,6 +731,7 @@ apply_key = |model, key|
             Down | Char("s") | Char("S") => move_cursor(model, 2)
             Left | Char("a") | Char("A") => move_cursor(model, 3)
             Enter | Char(" ") => confirm(model)
+            Char("h") | Char("H") => hint_model(model)
             _ => model
         }
     } else {
@@ -686,10 +780,11 @@ confirm = |model|
             Ok(chosen) => {
                 piece = cell_at(model.board, model.sel)
                 board_after = apply_segment(model.board, model.sel, model.cursor, piece)
+                segment_captures = if List.is_empty(chosen.captured) { 0 } else { 1 }
                 if List.len(chosen.landings) > 1 {
-                    { ..model, board: board_after, sel: model.cursor, chain: 1 }
+                    add_captures({ ..model, board: board_after, sel: model.cursor, chain: 1 }, model.turn, segment_captures)
                 } else {
-                    complete_turn({ ..model, board: board_after, selected: 0, chain: 0, plies: model.plies + 1 })
+                    complete_turn(add_captures({ ..model, board: board_after, selected: 0, chain: 0, plies: model.plies + 1 }, model.turn, segment_captures))
                 }
             }
 
@@ -720,6 +815,20 @@ first_landing = |move|
     match List.first(move.landings) {
         Ok(land) => land
         Err(_) => move.from
+    }
+
+## Credit captures to the side that made them, for the live score.
+## Every path that puts a move on the board goes through here: cursor
+## confirms and coordinate moves count each jump segment as it lands,
+## the AI counts its whole move at once.
+add_captures : Model, Str, U64 -> Model
+add_captures = |model, side, count|
+    if count == 0 {
+        model
+    } else if side == "red" {
+        { ..model, red_captures: model.red_captures + count }
+    } else {
+        { ..model, black_captures: model.black_captures + count }
     }
 
 ## A player's move is on the board and the turn passes. If the side
@@ -760,8 +869,8 @@ side_beaten = |board, side| count_side(board, side) == 0 or List.is_empty(legal_
 win_phase : Str -> Str
 win_phase = |side| if side == "red" { "won" } else { "lost" }
 
-## The weak AI moves for the side to move; mid-chain it must finish the
-## chain its piece started.
+## The AI moves for the side to move at the model's difficulty;
+## mid-chain it must finish the chain its piece started.
 ai_turn : Model -> Model
 ai_turn = |model| {
     side = model.turn
@@ -775,9 +884,9 @@ ai_turn = |model| {
     if List.is_empty(moves) {
         model
     } else {
-        choice = ai_pick(model.board, model.rng, moves)
+        choice = ai_pick_at(model.board, model.rng, side, moves, model.difficulty)
         board_after = apply_move(model.board, choice.move)
-        settled = { ..model, board: board_after, rng: choice.rng, plies: model.plies + 1, turn: other_side(side), selected: 0, chain: 0 }
+        settled = add_captures({ ..model, board: board_after, rng: choice.rng, plies: model.plies + 1, turn: other_side(side), selected: 0, chain: 0 }, side, List.len(choice.move.captured))
         if side_beaten(board_after, settled.turn) {
             { ..settled, phase: win_phase(side) }
         } else {
@@ -806,6 +915,22 @@ piece_value = |cell|
         100
     }
 
+## Live score: material on the board plus 100 per capture made.
+material : Str, Str -> U64
+material = |board, side|
+    List.fold(Str.to_utf8(board), 0, |acc, cell|
+        if is_side(cell, side) {
+            acc + piece_value(cell)
+        } else {
+            acc
+        })
+
+captures_for : Model, Str -> U64
+captures_for = |model, side| if side == "red" { model.red_captures } else { model.black_captures }
+
+score_for : Model, Str -> U64
+score_for = |model, side| material(model.board, side) + captures_for(model, side) * 100
+
 ## One ply of greed, nothing more: the material captured by this move,
 ## a small bonus for crowning, and a whisper for advancing a man.
 ## Whether the moved piece hangs, whether the move opens a line, what
@@ -823,10 +948,11 @@ score_move = |board, move| {
     captured_value + crown_bonus + advance
 }
 
-## Pick a move for `side`. One draw in four plays a uniformly random
-## legal move (the blunder draw). Otherwise the highest one-ply score
-## wins, with uniform jitter of 0..40 on every score — enough that the
-## AI regularly prefers a worse capture or a pointless advance, and
+## Pick a move for `side` at easy difficulty, exactly as the game
+## always has. One draw in four plays a uniformly random legal move
+## (the blunder draw). Otherwise the highest one-ply score wins, with
+## uniform jitter of 0..40 on every score — enough that the AI
+## regularly prefers a worse capture or a pointless advance, and
 ## never enough to make it look ahead.
 ai_choose : Str, U64, Str -> { move : Move, rng : U64 }
 ai_choose = |board, rng, side| ai_pick(board, rng, legal_moves(board, side))
@@ -865,6 +991,134 @@ ai_pick = |board, rng, moves| {
     }
 }
 
+## Pick a move at a difficulty. Easy is `ai_pick` untouched, random
+## draw, jitter and RNG consumption included. Medium and hard are
+## deterministic: no random-move draw, no jitter, the RNG passes
+## through unchanged, and ties keep the first best move.
+ai_choose_at : Str, U64, Str, Str -> { move : Move, rng : U64 }
+ai_choose_at = |board, rng, side, difficulty| ai_pick_at(board, rng, side, legal_moves(board, side), difficulty)
+
+ai_pick_at : Str, U64, Str, List(Move), Str -> { move : Move, rng : U64 }
+ai_pick_at = |board, rng, side, moves, difficulty|
+    if difficulty == "medium" or difficulty == "hard" {
+        if List.is_empty(moves) {
+            { move: { from: 0, landings: [], captured: [] }, rng: rng }
+        } else {
+            { move: best_move(board, side, difficulty, moves), rng: rng }
+        }
+    } else {
+        ai_pick(board, rng, moves)
+    }
+
+## The best of `moves` by the difficulty's scoring, deterministically.
+## This is also what `hint` suggests, so a hint at easy is the greedy
+## move without the blunder draw or jitter that weaken the AI itself.
+best_move : Str, Str, Str, List(Move) -> Move
+best_move = |board, side, difficulty, moves| {
+    fallback = { from: 0, landings: [], captured: [] }
+    first_move = match List.first(moves) {
+        Ok(move) => move
+        Err(_) => fallback
+    }
+    scored = List.fold(moves, { best: first_move, best_score: 0, seen: 0 }, |acc, move| {
+        score = move_score(board, move, side, difficulty)
+        if acc.seen == 0 or score > acc.best_score {
+            { best: move, best_score: score, seen: acc.seen + 1 }
+        } else {
+            { best: acc.best, best_score: acc.best_score, seen: acc.seen + 1 }
+        }
+    })
+    scored.best
+}
+
+move_score : Str, Move, Str, Str -> U64
+move_score = |board, move, side, difficulty|
+    if difficulty == "medium" or difficulty == "hard" {
+        strong_score(board, move, side, difficulty)
+    } else {
+        score_move(board, move)
+    }
+
+## Medium/hard move value: the board evaluation after the opponent's
+## best one-ply reply, so a piece left hanging to a recapture counts
+## in full against the move. Hard then also credits our best
+## counter-move after that reply. A move that leaves the opponent
+## pieceless or stuck wins outright; a reply that does the same to
+## us loses outright.
+strong_score : Str, Move, Str, Str -> U64
+strong_score = |board, move, side, difficulty| {
+    after = apply_move(board, move)
+    opp = other_side(side)
+    if side_beaten(after, opp) {
+        100000
+    } else {
+        List.fold(legal_moves(after, opp), 100000, |worst, reply| {
+            value = reply_value(after, reply, side, difficulty)
+            if value < worst { value } else { worst }
+        })
+    }
+}
+
+reply_value : Str, Move, Str, Str -> U64
+reply_value = |board, reply, side, difficulty| {
+    after = apply_move(board, reply)
+    if side_beaten(after, side) {
+        0
+    } else if difficulty == "hard" {
+        List.fold(legal_moves(after, side), 0, |best, counter| {
+            counter_after = apply_move(after, counter)
+            value = if side_beaten(counter_after, other_side(side)) { 100000 } else { eval_board(counter_after, side, difficulty) }
+            if value > best { value } else { best }
+        })
+    } else {
+        eval_board(after, side, difficulty)
+    }
+}
+
+## Material plus positional terms, from `side`'s point of view,
+## offset by 10000 so the U64 score never underflows (the largest
+## possible deficit is well under the offset). Crowning is worth the
+## king's material at both levels; hard adds a further king bonus,
+## triple the advance weight, and a centre bonus.
+eval_board : Str, Str, Str -> U64
+eval_board = |board, side, difficulty| {
+    mine = material(board, side) + positional(board, side, difficulty)
+    theirs = material(board, other_side(side)) + positional(board, other_side(side), difficulty)
+    if mine >= theirs {
+        10000 + (mine - theirs)
+    } else {
+        10000 - (theirs - mine)
+    }
+}
+
+positional : Str, Str, Str -> U64
+positional = |board, side, difficulty|
+    List.fold(
+        List.map_with_index(Str.to_utf8(board), |cell, index| { cell: cell, index: index }),
+        0,
+        |acc, entry|
+            if is_side(entry.cell, side) {
+                acc + piece_positional(entry.cell, entry.index, difficulty)
+            } else {
+                acc
+            },
+    )
+
+piece_positional : U8, U64, Str -> U64
+piece_positional = |cell, index, difficulty| {
+    row = index / 8
+    col = index % 8
+    centre = if difficulty == "hard" and row >= 2 and row <= 5 and col >= 2 and col <= 5 { 20 } else { 0 }
+    king_bonus = if difficulty == "hard" { 60 } else { 0 }
+    per_row = if difficulty == "hard" { 6 } else { 2 }
+    if is_king(cell) {
+        king_bonus + centre
+    } else {
+        advanced = if is_red(cell) { 7 - row } else { row }
+        advanced * per_row + centre
+    }
+}
+
 ## xorshift64: shifts and xors only, so no arithmetic can overflow.
 ## (The pinned compiler puts these on the concrete type: U64.bitwise_xor,
 ## U64.shl_wrap, U64.shr_zf_wrap — there is no Num.bitwise_xor.)
@@ -897,7 +1151,7 @@ layout = |model, _width, _height| view(model)
 
 frame : Model -> Screen
 frame = |model| {
-    hud = "CHECKERS  RED ${count_side(model.board, "red").to_str()}  BLACK ${count_side(model.board, "black").to_str()}"
+    hud = "CHECKERS ${model.difficulty} R${score_for(model, "red").to_str()} B${score_for(model, "black").to_str()}"
     base = Screen.put_text(Screen.new(frame_width, frame_height), 0, 0, hud, plain)
     header = Screen.put_text(base, 0, 1, "   a  b  c  d  e  f  g  h", plain)
     ranked = List.fold([0, 1, 2, 3, 4, 5, 6, 7], header, |screen, row|
@@ -913,15 +1167,16 @@ frame = |model| {
     status = Screen.put_text(cursored, 0, 10, status_text(model), plain)
     hint = if model.note == "" { "arrows move, ENTER select" } else { model.note }
     noted = Screen.put_text(status, 0, 11, hint, plain)
-    Screen.put_text(noted, 0, 12, "R:${short(seat_label(model.red))}  B:${short(seat_label(model.black))}", plain)
+    Screen.put_text(noted, 0, 12, "R:${short(seat_label(model.red))} B:${short(seat_label(model.black))} [hint][reset]", plain)
 }
 
 ## Who plays a side: the seated player's name, or the AI.
 seat_label : Seat -> Str
 seat_label = |seat| if seat.pid == 0 { "AI" } else { seat.name }
 
+## Seat names share the last row with the [hint][reset] buttons.
 short : Str -> Str
-short = |text| Screen.fit(text, 9).text
+short = |text| Screen.fit(text, 4).text
 
 ## o/O are red (the human), x/X are black (the AI); capitals are
 ## kings. A dot marks an empty dark square.
@@ -1020,6 +1275,13 @@ records = |model| encode_or_crash(
         { key: "choices", value: RocJson.Array(List.map(tap_choices(model), |i| RocJson.Number(i.to_str()))) },
         { key: "red", value: RocJson.Number(count_side(model.board, "red").to_str()) },
         { key: "black", value: RocJson.Number(count_side(model.board, "black").to_str()) },
+        { key: "difficulty", value: RocJson.String(model.difficulty) },
+        { key: "red_score", value: RocJson.Number(score_for(model, "red").to_str()) },
+        { key: "black_score", value: RocJson.Number(score_for(model, "black").to_str()) },
+        { key: "red_material", value: RocJson.Number(material(model.board, "red").to_str()) },
+        { key: "black_material", value: RocJson.Number(material(model.board, "black").to_str()) },
+        { key: "red_captures", value: RocJson.Number(model.red_captures.to_str()) },
+        { key: "black_captures", value: RocJson.Number(model.black_captures.to_str()) },
         { key: "phase", value: RocJson.String(model.phase) },
         { key: "plies", value: RocJson.Number(model.plies.to_str()) },
         { key: "turn", value: RocJson.String(model.turn) },
@@ -1047,7 +1309,9 @@ wants = |_model| "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
 
 ## The whole model as one JSON object; `restore` reads it back with
 ## per-field defaults, so a checkpoint the game cannot parse restarts
-## the opening position rather than trapping.
+## the opening position rather than trapping. Difficulty and capture
+## counts round-trip; a snapshot written before they existed restores
+## at easy with no captures credited.
 snapshot : Model -> Str
 snapshot = |model| encode_or_crash(
     RocJson.Object([
@@ -1059,7 +1323,10 @@ snapshot = |model| encode_or_crash(
         { key: "chain", value: RocJson.Number(model.chain.to_str()) },
         { key: "rng", value: RocJson.Number(model.rng.to_str()) },
         { key: "plies", value: RocJson.Number(model.plies.to_str()) },
+        { key: "red_captures", value: RocJson.Number(model.red_captures.to_str()) },
+        { key: "black_captures", value: RocJson.Number(model.black_captures.to_str()) },
         { key: "turn", value: RocJson.String(model.turn) },
+        { key: "difficulty", value: RocJson.String(model.difficulty) },
         { key: "red_pid", value: RocJson.Number(model.red.pid.to_str()) },
         { key: "red_name", value: RocJson.String(model.red.name) },
         { key: "black_pid", value: RocJson.Number(model.black.pid.to_str()) },
@@ -1083,7 +1350,10 @@ restore = |text|
                 chain: if num_field(event, "chain", fresh.chain) == 1 { 1 } else { 0 },
                 rng: num_field(event, "rng", fresh.rng),
                 plies: num_field(event, "plies", fresh.plies),
+                red_captures: num_field(event, "red_captures", fresh.red_captures),
+                black_captures: num_field(event, "black_captures", fresh.black_captures),
                 turn: if string_field(event, "turn") == "black" { "black" } else { "red" },
+                difficulty: normalize_difficulty(string_field(event, "difficulty")),
                 red: restored_seat(event, "red_pid", "red_name"),
                 black: restored_seat(event, "black_pid", "black_name"),
                 roster: [],
@@ -1140,28 +1410,6 @@ sanitize = |name| {
         Ok(text) => Screen.fit(text, 64).text
         Err(_) => ""
     }
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    match Str.from_utf8(trimmed) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
 }
 
 ## Clamp a restored scalar into the range the game can render and
@@ -1471,3 +1719,77 @@ expect {
     typed = update(both_seated, 7, "a3b4")
     typed.plies == 1 and typed.turn == "black" and typed.black.pid == 9
 }
+
+# --- difficulty, hint, score -----------------------------------------------------
+
+# Easy is the default, and easy picks exactly what the old AI picked,
+# blunder draw, jitter and RNG consumption included.
+expect init(0).difficulty == "easy"
+expect ai_choose_at(start_board, 7, "black", "easy") == ai_choose(start_board, 7, "black")
+
+# The word commands switch difficulty without moving anything: the
+# WASD letters inside "hard" never reach the cursor.
+hard_game = update(red_seated, 7, "hard")
+
+expect hard_game.difficulty == "hard" and hard_game.note == "difficulty: hard"
+expect hard_game.board == start_board and hard_game.cursor == red_seated.cursor and hard_game.plies == 0
+expect update(hard_game, 7, "medium").difficulty == "medium"
+expect update(hard_game, 7, "easy").difficulty == "easy"
+expect update(both_seated, 11, "hard") == both_seated
+
+# Difficulty survives a reset and a snapshot; a snapshot from before
+# difficulties existed restores at easy.
+expect update(hard_game, 7, "reset").difficulty == "hard"
+expect restore(snapshot(hard_game)) == { ..hard_game, roster: [], note: "" }
+expect restore("{\"board\":\"${start_board}\"}").difficulty == "easy"
+
+# A medium AI still answers a solo player's move at once.
+medium_game = update(update(red_seated, 7, "medium"), 7, "a3b4")
+
+expect medium_game.difficulty == "medium" and medium_game.plies == 2 and medium_game.turn == "red"
+
+# Black to move can step to 26, where the red man on 33 recaptures
+# it, or to 28, where nothing can. Easy scores both steps alike;
+# medium and hard price the recapture reply and step to safety.
+hang_board = board_from_rows([
+    "........",
+    "........",
+    "...x....",
+    "........",
+    ".o......",
+    "........",
+    "........",
+    "........",
+])
+
+expect ai_choose_at(hang_board, 1, "black", "medium").move.landings == [28]
+expect ai_choose_at(hang_board, 1, "black", "hard").move.landings == [28]
+
+# Medium/hard are deterministic: no random draw, RNG untouched.
+expect ai_choose_at(hang_board, 999, "black", "medium") == { move: ai_choose_at(hang_board, 1, "black", "medium").move, rng: 999 }
+
+# Hint suggests a legal move and changes nothing but the note. At
+# easy every opening step scores alike, so the first one is named.
+hinted = update(red_seated, 7, "hint")
+
+expect hinted.note == "hint: a3-b4"
+expect hinted.board == red_seated.board and hinted.plies == red_seated.plies
+expect hinted.turn == red_seated.turn and hinted.cursor == red_seated.cursor and hinted.selected == 0
+expect update(both_seated, 9, "hint") == both_seated
+expect Str.contains(update(hard_game, 7, "hint").note, "hint: ")
+
+# Live score: material plus 100 per capture. Both sides start at
+# 1200; a capture swings the capturer up and the captured side down.
+expect score_for(init(0), "red") == 1200 and score_for(init(0), "black") == 1200
+expect won_game.red_captures == 1 and score_for(won_game, "red") == 200 and score_for(won_game, "black") == 0
+expect coord_cap.red_captures == 1 and score_for(coord_cap, "red") == 1300 and score_for(coord_cap, "black") == 1100
+expect chain_done.red_captures == 2 and score_for(chain_done, "red") == 300
+
+# The AI's captures are credited too, at any difficulty.
+ai_captured = ai_turn({ ..init(1), board: ai_board, turn: "black", difficulty: "medium" })
+
+expect ai_captured.black_captures == 1 and score_for(ai_captured, "black") == 200 and ai_captured.phase == "lost"
+
+# Records carry the difficulty and the live score.
+expect Str.contains(records(hard_game), "\"difficulty\":\"hard\"")
+expect Str.contains(records(coord_cap), "\"red_score\":1300") and Str.contains(records(coord_cap), "\"black_captures\":0")

@@ -36,3 +36,5 @@ Rather than storing per-file or per-chunk block maps on a central master (as in 
 - Confirm network-to-disk bandwidth provisioning per storage node avoids NIC bottlenecks during simultaneous client reads and replica rebuilds.
 - Verify deterministic placement tables separate hardware membership changes from per-object mutations so metadata masters never sit on the read/write critical path.
 - Ensure versioned fencing rejects stale writes from returning partitioned storage nodes.
+  - Edmund B. Nightingale et al., *Flat Datacenter Storage*, 10th USENIX Symposium on Operating Systems Design and Implementation (OSDI '12): https://www.usenix.org/system/files/conference/osdi12/osdi12-final-75.pdf
+  - Jeremy Elson et al., *Flat Datacenter Storage*, USENIX `;login:`: https://www.usenix.org/system/files/login/articles/02elson_005-015_online.pdf

@@ -36,3 +36,5 @@ Starting in **Rust 2021**, closures capture **minimal disjoint place projections
 - Use `FnOnce` for one-shot callbacks, `FnMut` for stateful iterators/accumulators, and `Fn` only when shared/concurrent invocation is required.
 - Remember that `move || ...` still satisfies `Fn` when the body only reads owned captures; do not wrap captures in unnecessary `RefCell`/`Mutex` solely because `move` was needed for `'static`.
 - Watch for Edition 2021 partial-field captures in `move` closures when an entire guard or `Drop` handle was intended to be moved into the closure (bind `let _ = &guard;` or `let guard = guard;` inside the body if full-object capture is required).
+  - The Rust Reference, *Closure types*: https://doc.rust-lang.org/reference/types/closure.html
+- **`move` does NOT downgrade `Fn`/`FnMut`**: A `move` closure can still implement `Fn` or `FnMut` even though it owns its captured values -- the callable trait depends on how the closure *uses* its captured fields inside its body, not on how it captured them.

@@ -132,7 +132,10 @@ fn corpus_truncation_named_prefix_classes_reject_as_malformed_eof() {
             err
         );
         assert!(
-            matches!(err, AdmissionRejection::Malformed(EnvelopeError::Cbor(CborError::UnexpectedEof))),
+            matches!(
+                err,
+                AdmissionRejection::Malformed(EnvelopeError::Cbor(CborError::UnexpectedEof))
+            ),
             "case {} ({}) expected Malformed(Cbor(UnexpectedEof)), got {:?}",
             case.id,
             case.contract_ref,

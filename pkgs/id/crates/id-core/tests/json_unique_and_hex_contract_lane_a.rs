@@ -93,13 +93,18 @@ fn hex_encode_covers_empty_and_all_256_byte_values() -> Result<(), String> {
         .bytes()
         .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     {
-        return Err(String::from("hex_encode must emit strictly lowercase ASCII hex"));
+        return Err(String::from(
+            "hex_encode must emit strictly lowercase ASCII hex",
+        ));
     }
     if !encoded.starts_with("000102030405060708090a0b0c0d0e0f") {
         return Err(format!("unexpected hex prefix: {}", &encoded[..32]));
     }
     if !encoded.ends_with("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff") {
-        return Err(format!("unexpected hex suffix: {}", &encoded[encoded.len() - 32..]));
+        return Err(format!(
+            "unexpected hex suffix: {}",
+            &encoded[encoded.len() - 32..]
+        ));
     }
     Ok(())
 }

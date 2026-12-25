@@ -1,6 +1,11 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import rng.Rng
+import lib.RocText
+import lib.RocList
+import hash.Sha256
+import kit.Panel
 
 ## battleship: two-player Battleship with per-viewer views and committed
 ## placements.
@@ -22,6 +27,15 @@ import lib.RocJson
 ##   commitments from the stored salts and layouts. A placement that no
 ##   longer matches its commitment is reported as a mismatch.
 ## - Every commit, shot and reveal goes into a journal that all viewers see.
+## - `cpu [seed]` (alias `solo`) gives seat p2 to a deterministic CPU for
+##   one-player games: it auto-places, commits, and fires back after every
+##   human shot that does not end the game, hunting on a checkerboard and
+##   targeting neighbours of its unsunk hits, never repeating a shot. The
+##   human stays p1 and cannot take the p2 view in cpu mode, so the CPU
+##   fleet stays hidden exactly as a human opponent's would. `cpu off`
+##   during setup returns p2 to a human; `reset` in cpu mode starts a fresh
+##   cpu game with the next seed. Without `cpu`, the two-player flow is
+##   unchanged.
 ##
 ## The SHA-256 here is a plain implementation over 32-bit words held in
 ## U64, checked against the FIPS 180-2 test vectors below.
@@ -46,6 +60,8 @@ Model : {
     journal : List(Str),
     steps : U64,
     last_msg : Str,
+    cpu : Bool,
+    cpu_seed : U64,
 }
 
 Spec : { code : Str, name : Str, size : U64 }
@@ -109,6 +125,8 @@ init = |_seed| {
     journal: [],
     steps: 0,
     last_msg: "READY battleship viewer=p1 phase=setup",
+    cpu: Bool.False,
+    cpu_seed: 0,
 }
 
 wants : Model -> Str
@@ -126,10 +144,17 @@ update = |model, _pid, raw_ev| {
         "auto" => handle_auto(model, cmd.args)
         "ready" => handle_ready(model, cmd.args)
         "fire" => handle_fire(model, cmd.args)
+        "cpu" => handle_cpu(model, cmd.args)
+        "solo" => handle_cpu(model, cmd.args)
         "reveal" => handle_reveal(model)
         "reset" => {
             fresh = init(0)
-            { ..fresh, viewer: model.viewer, last_msg: "RESET battleship" }
+            if model.cpu {
+                restarted = handle_cpu({ ..fresh, viewer: "p1" }, [U64.to_str(model.cpu_seed + 1)])
+                { ..restarted, last_msg: "RESET battleship ${restarted.last_msg}" }
+            } else {
+                { ..fresh, viewer: model.viewer, last_msg: "RESET battleship" }
+            }
         }
         "help" => { ..model, last_msg: help_text }
         "quit" => { ..model, last_msg: "BYE battleship" }
@@ -143,12 +168,14 @@ update = |model, _pid, raw_ev| {
 }
 
 help_text : Str
-help_text = "COMMANDS: as p1|p2|spectator | place <ship> <A1..J10> h|v | auto <seed> | ready <salt> | fire <A1..J10> | reveal | reset | quit. Ships: carrier 5, battleship 4, cruiser 3, submarine 3, destroyer 2"
+help_text = "COMMANDS: cpu [seed]|solo [seed]|cpu off | as p1|p2|spectator | place <ship> <A1..J10> h|v | auto <seed> | ready <salt> | fire <A1..J10> | reveal | reset | quit. Ships: carrier 5, battleship 4, cruiser 3, submarine 3, destroyer 2"
 
 handle_as : Model, List(Str) -> Model
 handle_as = |model, args| {
     who = arg(args, 0)
-    if who == "p1" or who == "p2" or who == "spectator" {
+    if who == "p2" and model.cpu {
+        { ..model, last_msg: "ERROR: cpu_seat p2 is the CPU" }
+    } else if who == "p1" or who == "p2" or who == "spectator" {
         { ..model, viewer: who, last_msg: "VIEWER ${who}" }
     } else {
         { ..model, last_msg: "ERROR: invalid_viewer" }
@@ -160,6 +187,8 @@ setup_seat : Model -> Try(Seat, Str)
 setup_seat = |model| {
     if model.phase != "setup" {
         Err("not_setup")
+    } else if model.cpu and model.viewer == "p2" {
+        Err("cpu_seat")
     } else {
         match find_seat(model, model.viewer) {
             Err(_) => Err("spectator_cannot_act")
@@ -205,20 +234,26 @@ handle_auto : Model, List(Str) -> Model
 handle_auto = |model, args| match setup_seat(model) {
     Err(reason) => { ..model, last_msg: "ERROR: ${reason}" }
     Ok(seat) => {
-        seed = parse_u64_or(arg(args, 0), 1) % 1000000007
-        offset = if seat.name == "p1" { 1 } else { 2 }
-        start = { seat: { ..seat, ships: [] }, rng: seed * 2654435761 + offset }
-        result = List.fold(fleet, start, |acc, spec| auto_place(acc.seat, spec, acc.rng, 0))
-        placed = result.seat
+        seed = RocText.digits_u64_or(arg(args, 0), 19, 1) % 1000000007
+        placed = auto_fleet(seat, seed)
         { ..put_seat(model, placed), last_msg: "AUTO ${seat.name} ships=${U64.to_str(List.len(placed.ships))}/5" }
     }
+}
+
+## Seeded auto placement for one seat, shared by `auto` and the CPU.
+auto_fleet : Seat, U64 -> Seat
+auto_fleet = |seat, seed| {
+    offset = if seat.name == "p1" { 1 } else { 2 }
+    start = { seat: { ..seat, ships: [] }, rng: seed * 2654435761 + offset }
+    result = List.fold(fleet, start, |acc, spec| auto_place(acc.seat, spec, acc.rng, 0))
+    result.seat
 }
 
 ## Draw seeded positions until one fits. On a 10 by 10 grid with five ships
 ## one always fits within a few draws; the bound only guards the recursion.
 auto_place : Seat, Spec, U64, U64 -> { seat : Seat, rng : U64 }
 auto_place = |seat, spec, rng, tries| {
-    next = xorshift(rng)
+    next = Rng.step(rng)
     if tries >= 400 {
         { seat, rng: next }
     } else {
@@ -247,15 +282,65 @@ handle_ready = |model, args| match setup_seat(model) {
         } else if !valid_salt(salt) {
             { ..model, last_msg: "ERROR: invalid_salt" }
         } else {
-            commit = commitment(salt, layout_string(seat))
-            committed = put_seat(model, { ..seat, salt: salt, commit: commit })
-            logged = { ..committed, journal: List.append(committed.journal, "${seat.name} committed ${commit}") }
-            if List.all(logged.seats, |s| s.commit != "") {
-                { ..logged, phase: "play", turn: 0, last_msg: "READY ${seat.name} commit=${short_commit(commit)} PLAY p1 fires first" }
+            result = apply_commit(model, seat, salt)
+            if result.model.phase == "play" {
+                { ..result.model, last_msg: "READY ${seat.name} commit=${short_commit(result.commit)} PLAY p1 fires first" }
             } else {
-                { ..logged, last_msg: "READY ${seat.name} commit=${short_commit(commit)}" }
+                { ..result.model, last_msg: "READY ${seat.name} commit=${short_commit(result.commit)}" }
             }
         }
+    }
+}
+
+## Commit a seat's placement, journal it, and start play once both seats
+## have committed. Shared by `ready` and the CPU; the caller sets last_msg.
+apply_commit : Model, Seat, Str -> { model : Model, commit : Str }
+apply_commit = |model, seat, salt| {
+    commit = commitment(salt, layout_string(seat))
+    committed = put_seat(model, { ..seat, salt: salt, commit: commit })
+    logged = { ..committed, journal: List.append(committed.journal, "${seat.name} committed ${commit}") }
+    if List.all(logged.seats, |s| s.commit != "") {
+        { model: { ..logged, phase: "play", turn: 0 }, commit: commit }
+    } else {
+        { model: logged, commit: commit }
+    }
+}
+
+## Solo mode: the CPU takes seat p2, auto-places from the seed and commits
+## at once, so the human only has to place (or `auto`) and `ready`. Works
+## in either order: before the human readies, or after. Refused once a
+## human p2 has committed, so it can never overwrite a two-player game.
+handle_cpu : Model, List(Str) -> Model
+handle_cpu = |model, args| {
+    if arg(args, 0) == "off" {
+        handle_cpu_off(model)
+    } else if model.cpu {
+        { ..model, last_msg: "ERROR: cpu_already_on" }
+    } else if model.phase != "setup" {
+        { ..model, last_msg: "ERROR: not_setup" }
+    } else if seat_at(model, 1).commit != "" {
+        { ..model, last_msg: "ERROR: already_ready" }
+    } else {
+        seed = RocText.digits_u64_or(arg(args, 0), 19, 1) % 1000000007
+        placed = auto_fleet({ ..seat_at(model, 1), ships: [], shots: [], salt: "", commit: "" }, seed)
+        result = apply_commit({ ..model, cpu: Bool.True, cpu_seed: seed, viewer: "p1" }, placed, "cpu-salt-${U64.to_str(seed)}")
+        if result.model.phase == "play" {
+            { ..result.model, last_msg: "CPU READY commit=${short_commit(result.commit)} PLAY p1 fires first" }
+        } else {
+            { ..result.model, last_msg: "CPU READY commit=${short_commit(result.commit)} place your fleet, then ready <salt>" }
+        }
+    }
+}
+
+handle_cpu_off : Model -> Model
+handle_cpu_off = |model| {
+    if !model.cpu {
+        { ..model, last_msg: "ERROR: cpu_not_on" }
+    } else if model.phase != "setup" {
+        { ..model, last_msg: "ERROR: not_setup" }
+    } else {
+        cleared = put_seat(model, blank_seat("p2"))
+        { ..cleared, cpu: Bool.False, cpu_seed: 0, viewer: "p1", last_msg: "CPU OFF two-player setup" }
     }
 }
 
@@ -271,25 +356,132 @@ handle_fire = |model, args| {
             Err(_) => { ..model, last_msg: "ERROR: invalid_coord" }
             Ok(cell) => {
                 shooter = seat_at(model, model.turn)
-                target = seat_at(model, 1 - model.turn)
                 if holds(shooter.shots, cell) {
                     { ..model, last_msg: "ERROR: already_fired ${fmt_coord(cell)}" }
                 } else {
-                    fired = { ..shooter, shots: List.append(shooter.shots, cell) }
-                    after = put_seat(model, fired)
-                    outcome = shot_outcome(target, fired.shots, cell)
-                    entry = "${shooter.name} fire ${fmt_coord(cell)} ${outcome}"
-                    logged = { ..after, journal: List.append(after.journal, entry) }
-                    if fleet_sunk(target, fired.shots) {
-                        { ..logged, phase: "over", winner: shooter.name, last_msg: "${upper(outcome)} ${fmt_coord(cell)} WIN ${shooter.name}" }
+                    result = apply_shot(model, model.turn, cell)
+                    if result.won {
+                        { ..result.model, last_msg: "${upper(result.outcome)} ${fmt_coord(cell)} WIN ${shooter.name}" }
+                    } else if model.cpu and model.turn == 0 {
+                        cpu_fire(result.model, "${upper(result.outcome)} ${fmt_coord(cell)}")
                     } else {
-                        { ..logged, turn: 1 - model.turn, last_msg: "${upper(outcome)} ${fmt_coord(cell)}" }
+                        { ..result.model, last_msg: "${upper(result.outcome)} ${fmt_coord(cell)}" }
                     }
                 }
             }
         }
     }
 }
+
+## Record one shot, journal its outcome, and pass the turn or end the game.
+## The caller sets last_msg. Used for human and CPU shots alike, so both go
+## through the same journal, sunk and win rules.
+apply_shot : Model, U64, U64 -> { model : Model, outcome : Str, won : Bool }
+apply_shot = |model, idx, cell| {
+    shooter = seat_at(model, idx)
+    target = seat_at(model, 1 - idx)
+    fired = { ..shooter, shots: List.append(shooter.shots, cell) }
+    after = put_seat(model, fired)
+    outcome = shot_outcome(target, fired.shots, cell)
+    entry = "${shooter.name} fire ${fmt_coord(cell)} ${outcome}"
+    logged = { ..after, journal: List.append(after.journal, entry) }
+    if fleet_sunk(target, fired.shots) {
+        { model: { ..logged, phase: "over", winner: shooter.name }, outcome: outcome, won: Bool.True }
+    } else {
+        { model: { ..logged, turn: 1 - idx }, outcome: outcome, won: Bool.False }
+    }
+}
+
+## The CPU's reply to a human shot that did not end the game. The turn
+## comes straight back to p1 unless the CPU sinks the human fleet.
+cpu_fire : Model, Str -> Model
+cpu_fire = |model, prefix| {
+    cell = cpu_choose(model)
+    result = apply_shot(model, 1, cell)
+    base = "${prefix} CPU ${upper(result.outcome)} ${fmt_coord(cell)}"
+    if result.won {
+        { ..result.model, last_msg: "${base} WIN p2" }
+    } else {
+        { ..result.model, last_msg: base }
+    }
+}
+
+## Pick the CPU's next shot from what it may legitimately know: its own
+## shot outcomes. Target mode first: line extensions and neighbours of
+## hits on ships not yet sunk. Otherwise hunt on a checkerboard (every
+## ship covers a parity cell), seeded by the cpu seed and shot count.
+## Candidates are always cells the CPU has not fired at, so it never
+## repeats a shot; unshot human ship cells are never consulted.
+cpu_choose : Model -> U64
+cpu_choose = |model| {
+    cpu = seat_at(model, 1)
+    target = seat_at(model, 0)
+    open_cells = open_hits(target, cpu.shots)
+    neighbours = List.fold(open_cells, [], |acc, cell| List.concat(acc, neighbour_cells(cell)))
+    targeted = fresh_cells(List.concat(line_extensions(open_cells), neighbours), cpu.shots)
+    if !(List.is_empty(targeted)) {
+        List.get(targeted, 0) ?? 0
+    } else {
+        parity = List.keep_if(RocList.indices(cell_count), |cell| !holds(cpu.shots, cell) and (cell / side + cell % side) % 2 == 0)
+        unknown = List.keep_if(RocList.indices(cell_count), |cell| !holds(cpu.shots, cell))
+        pool = if List.is_empty(parity) { unknown } else { parity }
+        if List.is_empty(pool) {
+            0
+        } else {
+            pick = Rng.step(model.cpu_seed + List.len(cpu.shots) * 2654435761 + 97) % List.len(pool)
+            List.get(pool, pick) ?? 0
+        }
+    }
+}
+
+## The CPU's hits on ships not yet sunk: the only ship information its
+## targeting may use, and exactly what the shot outcomes already told it.
+open_hits : Seat, List(U64) -> List(U64)
+open_hits = |target, shots| List.keep_if(shots, |cell| {
+    match ship_at(target, cell) {
+        Ok(ship) => !ship_sunk(ship, shots)
+        Err(_) => Bool.False
+    }
+})
+
+neighbour_cells : U64 -> List(U64)
+neighbour_cells = |cell| {
+    row = cell / side
+    col = cell % side
+    up = if row > 0 { [cell - side] } else { [] }
+    left = if col > 0 { [cell - 1] } else { [] }
+    right = if col + 1 < side { [cell + 1] } else { [] }
+    down = if row + 1 < side { [cell + side] } else { [] }
+    List.concat(List.concat(up, left), List.concat(right, down))
+}
+
+## Cells continuing a run of two or more adjacent open hits.
+line_extensions : List(U64) -> List(U64)
+line_extensions = |open_cells| List.fold(open_cells, [], |acc, cell| {
+    row = cell / side
+    col = cell % side
+    horiz = if col + 1 < side and holds(open_cells, cell + 1) {
+        List.concat(if col > 0 { [cell - 1] } else { [] }, if col + 2 < side { [cell + 2] } else { [] })
+    } else {
+        []
+    }
+    vert = if row + 1 < side and holds(open_cells, cell + side) {
+        List.concat(if row > 0 { [cell - side] } else { [] }, if row + 2 < side { [cell + 2 * side] } else { [] })
+    } else {
+        []
+    }
+    List.concat(List.concat(acc, horiz), vert)
+})
+
+## On-board candidates the shooter has not tried yet, de-duplicated in order.
+fresh_cells : List(U64), List(U64) -> List(U64)
+fresh_cells = |candidates, shots| List.fold(candidates, [], |acc, cell| {
+    if cell < cell_count and !holds(shots, cell) and !holds(acc, cell) {
+        List.append(acc, cell)
+    } else {
+        acc
+    }
+})
 
 handle_reveal : Model -> Model
 handle_reveal = |model| {
@@ -321,9 +513,9 @@ ship_cells = |start, size, horizontal| {
     row = start / side
     col = start % side
     if horizontal and col + size <= side {
-        Ok(List.map(seq(size), |i| start + i))
+        Ok(List.map(RocList.indices(size), |i| start + i))
     } else if !horizontal and row + size <= side {
-        Ok(List.map(seq(size), |i| start + i * side))
+        Ok(List.map(RocList.indices(size), |i| start + i * side))
     } else {
         Err(OffBoard)
     }
@@ -380,14 +572,14 @@ parse_layout = |text| {
         pieces = Str.split_on(part, ":")
         code = List.get(pieces, 0) ?? ""
         cell_text = List.get(pieces, 1) ?? ""
-        cells = if cell_text == "" { [] } else { List.map(Str.split_on(cell_text, ","), |c| parse_u64_or(c, cell_count)) }
+        cells = if cell_text == "" { [] } else { List.map(Str.split_on(cell_text, ","), |c| RocText.digits_u64_or(c, 19, cell_count)) }
         known = List.any(fleet, |s| s.code == code)
         if known and !(List.is_empty(cells)) and List.all(cells, |c| c < cell_count) { Ok({ code: code, cells: cells }) } else { Err(Invalid) }
     })
 }
 
 commitment : Str, Str -> Str
-commitment = |salt, layout_text| sha256_hex(Str.to_utf8("${salt}|${layout_text}"))
+commitment = |salt, layout_text| Sha256.hash_bytes(Str.to_utf8("${salt}|${layout_text}"))
 
 valid_salt : Str -> Bool
 valid_salt = |text| {
@@ -416,7 +608,7 @@ opponent_of = |model, name| if name == "p1" { seat_at(model, 1) } else { seat_at
 ## opponent fired at it.
 own_row : Seat, List(U64), U64 -> Str
 own_row = |seat, incoming, row| {
-    cells = List.map(seq(side), |col| {
+    cells = List.map(RocList.indices(side), |col| {
         cell = row * side + col
         shot = holds(incoming, cell)
         match ship_at(seat, cell) {
@@ -431,7 +623,7 @@ own_row = |seat, incoming, row| {
 ## unless the game is over and revealed.
 target_row : Seat, List(U64), Bool, U64 -> Str
 target_row = |target, shots, show_all, row| {
-    cells = List.map(seq(side), |col| {
+    cells = List.map(RocList.indices(side), |col| {
         cell = row * side + col
         shot = holds(shots, cell)
         match ship_at(target, cell) {
@@ -455,7 +647,7 @@ grid_header : Str
 grid_header = "  1 2 3 4 5 6 7 8 9 0"
 
 rows : List(U64)
-rows = seq(side)
+rows = RocList.indices(side)
 
 ## The lines a viewer may see. Hidden ships appear only on the viewer's own
 ## grid, or everywhere after the reveal.
@@ -465,16 +657,18 @@ projection = |model, viewer| {
     match find_seat(model, viewer) {
         Ok(seat) => {
             other = opponent_of(model, viewer)
+            other_label = if model.cpu and other.name == "p2" { "cpu (p2)" } else { other.name }
             own = List.map(rows, |r| own_row(seat, other.shots, r))
             target = List.map(rows, |r| target_row(other, seat.shots, show_all, r))
-            List.concat(grid_section("Your fleet (${seat.name})", own), grid_section("Your shots at ${other.name}", target))
+            List.concat(grid_section("Your fleet (${seat.name})", own), grid_section("Your shots at ${other_label}", target))
         }
         Err(_) => {
             p1 = seat_at(model, 0)
             p2 = seat_at(model, 1)
+            p2_label = if model.cpu { "cpu (p2)" } else { "p2" }
             a = List.map(rows, |r| target_row(p2, p1.shots, show_all, r))
             b = List.map(rows, |r| target_row(p1, p2.shots, show_all, r))
-            List.concat(grid_section("p1 shots at p2", a), grid_section("p2 shots at p1", b))
+            List.concat(grid_section("p1 shots at ${p2_label}", a), grid_section("${p2_label} shots at p1", b))
         }
     }
 }
@@ -492,8 +686,22 @@ status_line = |model| {
         "play" => "turn=${turn}"
         _ => "winner=${model.winner}"
     }
-    "BATTLESHIP viewer=${model.viewer} phase=${model.phase} ${state} shots=${U64.to_str(List.len(p1.shots))}/${U64.to_str(List.len(p2.shots))}"
+    cpu_part = if model.cpu {
+        " mode=cpu score=p1:${U64.to_str(hits_count(p1, p2))}/${U64.to_str(List.len(p1.shots))} cpu:${U64.to_str(hits_count(p2, p1))}/${U64.to_str(List.len(p2.shots))}"
+    } else {
+        ""
+    }
+    "BATTLESHIP viewer=${model.viewer} phase=${model.phase} ${state} shots=${U64.to_str(List.len(p1.shots))}/${U64.to_str(List.len(p2.shots))}${cpu_part}"
 }
+
+## Shots that hit, from outcomes both sides already know; no hidden cells.
+hits_count : Seat, Seat -> U64
+hits_count = |shooter, target| List.count_if(shooter.shots, |cell| {
+    match ship_at(target, cell) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+})
 
 ready_mark : Seat -> Str
 ready_mark = |seat| if seat.commit != "" { "R" } else { "-" }
@@ -520,6 +728,7 @@ layout = |model, width, height| {
         ]),
     ])
     Ui.render_json(Ui.doc("Battleship", root, [
+        Ui.action("cpu", "cpu 1", "Play CPU"),
         Ui.action("auto", "auto 1", "Auto place"),
         Ui.action("reveal", "reveal", "Reveal"),
         Ui.action("reset", "reset", "New game"),
@@ -527,24 +736,22 @@ layout = |model, width, height| {
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model, model.viewer), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model, model.viewer), model.last_msg)
 
 # --- Records, snapshot, restore --------------------------------------------
 
 ## Records never carry a hidden placement: only commitments, shots and the
 ## journal, until the reveal adds the layouts to the journal.
 records : Model -> Str
-records = |model| encode_json_safe(RocJson.Object([
+records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("battleship") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "phase", value: RocJson.String(model.phase) },
+    { key: "cpu", value: RocJson.Bool(model.cpu) },
     { key: "winner", value: RocJson.String(model.winner) },
     { key: "commits", value: RocJson.Array(List.map(model.seats, |s| RocJson.String(s.commit))) },
     { key: "shots", value: RocJson.Array(List.map(model.seats, |s| RocJson.Number(U64.to_str(List.len(s.shots))))) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -556,10 +763,10 @@ records = |model| encode_json_safe(RocJson.Object([
             { key: "outcome", value: RocJson.String(if model.winner == "" { "in_progress" } else { model.winner }) },
         ]),
     },
-]))
+]), "{}")
 
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("BSHIP1") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "phase", value: RocJson.String(model.phase) },
@@ -567,8 +774,10 @@ snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "winner", value: RocJson.String(model.winner) },
     { key: "revealed", value: RocJson.Bool(model.revealed) },
     { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+    { key: "cpu", value: RocJson.Bool(model.cpu) },
+    { key: "cpu_seed", value: RocJson.Number(U64.to_str(model.cpu_seed)) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     {
         key: "seats",
         value: RocJson.Array(List.map(model.seats, |s| RocJson.Object([
@@ -579,32 +788,37 @@ snapshot = |model| encode_json_safe(RocJson.Object([
             { key: "commit", value: RocJson.String(s.commit) },
         ]))),
     },
-]))
+]), "{}")
 
 restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "BSHIP1" {
+        if RocJson.get_string_or(obj, "v", "") != "BSHIP1" {
             init(0)
         } else {
             seats = List.map(json_array_or(obj, "seats"), restore_seat)
             names = List.map(seats, |s| s.name)
-            phase = json_str_or(obj, "phase", "setup")
-            viewer = json_str_or(obj, "viewer", "p1")
+            phase = RocJson.get_string_or(obj, "phase", "setup")
+            viewer = RocJson.get_string_or(obj, "viewer", "p1")
+            cpu = RocJson.get_bool_or(obj, "cpu", Bool.False)
             if names != seat_names or !(List.any(["setup", "play", "over"], |p| p == phase)) {
                 init(0)
             } else {
                 {
                     seats: seats,
-                    viewer: if viewer == "p1" or viewer == "p2" or viewer == "spectator" { viewer } else { "p1" },
+                    viewer: if cpu and viewer == "p2" { "p1" } else if viewer == "p1" or viewer == "p2" or viewer == "spectator" { viewer } else { "p1" },
                     phase: phase,
-                    turn: if json_u64_or(obj, "turn", 0) == 1 { 1 } else { 0 },
-                    winner: json_str_or(obj, "winner", ""),
-                    revealed: json_bool_or(obj, "revealed", Bool.False),
+                    # A cpu turn is transient (the reply is immediate), so a
+                    # restored cpu game in play is always p1 to fire.
+                    turn: if cpu and phase == "play" { 0 } else if json_u64_or(obj, "turn", 0) == 1 { 1 } else { 0 },
+                    winner: RocJson.get_string_or(obj, "winner", ""),
+                    revealed: RocJson.get_bool_or(obj, "revealed", Bool.False),
                     journal: List.map(json_array_or(obj, "journal"), |v| Line.format_line(json_as_str(v))),
                     steps: json_u64_or(obj, "steps", 0),
-                    last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY battleship")),
+                    cpu: cpu,
+                    cpu_seed: json_u64_or(obj, "cpu_seed", 0),
+                    last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY battleship")),
                 }
             }
         }
@@ -612,14 +826,14 @@ restore = |raw| match RocJson.decode(raw) {
 
 restore_seat : RocJson -> Seat
 restore_seat = |item| {
-    shots_text = json_str_or(item, "shots", "")
-    shots = if shots_text == "" { [] } else { List.keep_if(List.map(Str.split_on(shots_text, ","), |c| parse_u64_or(c, cell_count)), |c| c < cell_count) }
+    shots_text = RocJson.get_string_or(item, "shots", "")
+    shots = if shots_text == "" { [] } else { List.keep_if(List.map(Str.split_on(shots_text, ","), |c| RocText.digits_u64_or(c, 19, cell_count)), |c| c < cell_count) }
     {
-        name: json_str_or(item, "name", ""),
-        ships: parse_layout(json_str_or(item, "layout", "")),
+        name: RocJson.get_string_or(item, "name", ""),
+        ships: parse_layout(RocJson.get_string_or(item, "layout", "")),
         shots: shots,
-        salt: json_str_or(item, "salt", ""),
-        commit: json_str_or(item, "commit", ""),
+        salt: RocJson.get_string_or(item, "salt", ""),
+        commit: RocJson.get_string_or(item, "commit", ""),
     }
 }
 
@@ -634,129 +848,21 @@ json_as_str = |v| match RocJson.as_string(v) {
 mask32 : U64
 mask32 = 4294967295
 
-sha_k : List(U64)
-sha_k = [
-    1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221,
-    3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
-    3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986,
-    2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895,
-    666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
-    2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344,
-    430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779,
-    1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298,
-]
-
-sha_h0 : List(U64)
-sha_h0 = [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
-
-rotr : U64, U8 -> U64
-rotr = |x, n| U64.bitwise_and(U64.bitwise_or(U64.shr_zf_wrap(x, n), U64.shl_wrap(x, 32 - n)), mask32)
-
-add32 : U64, U64 -> U64
-add32 = |a, b| U64.bitwise_and(a + b, mask32)
-
 xor3 : U64, U64, U64 -> U64
 xor3 = |a, b, c| U64.bitwise_xor(U64.bitwise_xor(a, b), c)
 
 ## The message padded to a whole number of 64-byte blocks.
-sha_pad : List(U8) -> List(U8)
-sha_pad = |bytes| {
-    len = List.len(bytes)
-    r = (len + 1) % 64
-    zeros = if r <= 56 { 56 - r } else { 120 - r }
-    bits = len * 8
-    length_bytes = List.map([56, 48, 40, 32, 24, 16, 8, 0], |s| U64.bitwise_and(U64.shr_zf_wrap(bits, s), 255).to_u8_wrap())
-    List.concat(List.concat(List.append(bytes, 128), List.repeat(0, zeros)), length_bytes)
-}
-
-word_at : List(U8), U64 -> U64
-word_at = |bytes, i| {
-    b = |k| (List.get(bytes, i * 4 + k) ?? 0).to_u64()
-    b(0) * 16777216 + b(1) * 65536 + b(2) * 256 + b(3)
-}
-
-sha_schedule : List(U64) -> List(U64)
-sha_schedule = |w| {
-    n = List.len(w)
-    if n >= 64 {
-        w
-    } else {
-        g = |k| List.get(w, n - k) ?? 0
-        w15 = g(15)
-        w2 = g(2)
-        s0 = xor3(rotr(w15, 7), rotr(w15, 18), U64.shr_zf_wrap(w15, 3))
-        s1 = xor3(rotr(w2, 17), rotr(w2, 19), U64.shr_zf_wrap(w2, 10))
-        sha_schedule(List.append(w, add32(add32(g(16), s0), add32(g(7), s1))))
-    }
-}
-
-ShaState : { a : U64, b : U64, c : U64, d : U64, e : U64, f : U64, g : U64, h : U64 }
-
-sha_round : ShaState, List(U64), U64 -> ShaState
-sha_round = |st, w, i| {
-    if i >= 64 {
-        st
-    } else {
-        big_s1 = xor3(rotr(st.e, 6), rotr(st.e, 11), rotr(st.e, 25))
-        ch = U64.bitwise_xor(U64.bitwise_and(st.e, st.f), U64.bitwise_and(U64.bitwise_xor(st.e, mask32), st.g))
-        t1 = add32(add32(add32(st.h, big_s1), add32(ch, List.get(sha_k, i) ?? 0)), List.get(w, i) ?? 0)
-        big_s0 = xor3(rotr(st.a, 2), rotr(st.a, 13), rotr(st.a, 22))
-        maj = xor3(U64.bitwise_and(st.a, st.b), U64.bitwise_and(st.a, st.c), U64.bitwise_and(st.b, st.c))
-        t2 = add32(big_s0, maj)
-        next = { a: add32(t1, t2), b: st.a, c: st.b, d: st.c, e: add32(st.d, t1), f: st.e, g: st.f, h: st.g }
-        sha_round(next, w, i + 1)
-    }
-}
-
-sha_block : List(U64), List(U8) -> List(U64)
-sha_block = |hs, block| {
-    w = sha_schedule(List.map(seq(16), |i| word_at(block, i)))
-    hv = |k| List.get(hs, k) ?? 0
-    start = { a: hv(0), b: hv(1), c: hv(2), d: hv(3), e: hv(4), f: hv(5), g: hv(6), h: hv(7) }
-    out = sha_round(start, w, 0)
-    [
-        add32(hv(0), out.a),
-        add32(hv(1), out.b),
-        add32(hv(2), out.c),
-        add32(hv(3), out.d),
-        add32(hv(4), out.e),
-        add32(hv(5), out.f),
-        add32(hv(6), out.g),
-        add32(hv(7), out.h),
-    ]
-}
-
-sha_blocks : List(U64), List(U8), U64 -> List(U64)
-sha_blocks = |hs, padded, offset| {
-    if offset >= List.len(padded) {
-        hs
-    } else {
-        sha_blocks(sha_block(hs, List.sublist(padded, { start: offset, len: 64 })), padded, offset + 64)
-    }
-}
-
-hex_digits : List(U8)
-hex_digits = Str.to_utf8("0123456789abcdef")
-
-word_hex : U64 -> List(U8)
-word_hex = |word| List.map([28, 24, 20, 16, 12, 8, 4, 0], |s| List.get(hex_digits, U64.bitwise_and(U64.shr_zf_wrap(word, s), 15)) ?? 48)
-
-sha256_hex : List(U8) -> Str
-sha256_hex = |bytes| {
-    hs = sha_blocks(sha_h0, sha_pad(bytes), 0)
-    bytes_to_str(List.fold(hs, [], |acc, w| List.concat(acc, word_hex(w))))
-}
 
 # --- Formatting and parsing helpers ----------------------------------------
 
 row_letter : U64 -> Str
-row_letter = |row| bytes_to_str([(65 + row).to_u8_wrap()])
+row_letter = |row| RocText.text_of([(65 + row).to_u8_wrap()])
 
 lower : Str -> Str
-lower = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+lower = |text| RocText.text_of(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 
 upper : Str -> Str
-upper = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
+upper = |text| RocText.text_of(List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
 
 fmt_coord : U64 -> Str
 fmt_coord = |cell| "${row_letter(cell / side)}${U64.to_str(cell % side + 1)}"
@@ -782,30 +888,12 @@ parse_coord = |text| {
     }
 }
 
-xorshift : U64 -> U64
-xorshift = |s| {
-    x = if s == 0 { 88172645463325252 } else { s }
-    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
-
 
 
 # --- Small list helpers ----------------------------------------------------
 
 holds : List(U64), U64 -> Bool
 holds = |list, value| List.any(list, |x| x == value)
-
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
 
 keep_oks : List(a), (a -> Try(b, e)) -> List(b)
 keep_oks = |list, f| List.fold(list, [], |acc, x| match f(x) {
@@ -814,7 +902,7 @@ keep_oks = |list, f| List.fold(list, [], |acc, x| match f(x) {
 })
 
 short_commit : Str -> Str
-short_commit = |commit| bytes_to_str(List.take_first(Str.to_utf8(commit), 16))
+short_commit = |commit| RocText.text_of(List.take_first(Str.to_utf8(commit), 16))
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
@@ -834,56 +922,8 @@ digits = |bytes, start, count| {
     }
 }
 
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 19 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 json_array_or : RocJson, Str -> List(RocJson)
 json_array_or = |obj, key| match RocJson.get(obj, key) {
@@ -918,7 +958,7 @@ miss_cells = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 30, 31, 32, 33, 34, 35]
 
 ## p1 fires at every p2 ship cell while p2 misses in between.
 play_lines : List(Str)
-play_lines = List.fold(seq(17), [], |acc, i| {
+play_lines = List.fold(RocList.indices(17), [], |acc, i| {
     shot = ["as p1", "fire ${fmt_coord(List.get(p2_cells, i) ?? 0)}"]
     answer = if i < 16 { ["as p2", "fire ${fmt_coord(List.get(miss_cells, i) ?? 0)}"] } else { [] }
     List.concat(List.concat(acc, shot), answer)
@@ -931,9 +971,9 @@ line_at : List(Str), U64 -> Str
 line_at = |lines, idx| List.get(lines, idx) ?? ""
 
 # SHA-256 matches the FIPS 180-2 vectors, including a two-block message.
-expect sha256_hex(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-expect sha256_hex([]) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-expect sha256_hex(Str.to_utf8("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")) == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+expect Sha256.hash_bytes(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+expect Sha256.hash_bytes([]) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+expect Sha256.hash_bytes(Str.to_utf8("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")) == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
 
 # Coordinates are row letters and column numbers.
 expect parse_coord("A1") == Ok(0) and parse_coord("j10") == Ok(99) and parse_coord("C4") == Ok(23)
@@ -964,7 +1004,7 @@ expect {
     both_ready.phase == "play"
     and both_ready.turn == 0
     and layout_string(p1) == "C:0,1,2,3,4;B:20,21,22,23;R:40,41,42;S:60,61,62;D:80,81"
-    and p1.commit == sha256_hex(Str.to_utf8("salt-one-11|C:0,1,2,3,4;B:20,21,22,23;R:40,41,42;S:60,61,62;D:80,81"))
+    and p1.commit == Sha256.hash_bytes(Str.to_utf8("salt-one-11|C:0,1,2,3,4;B:20,21,22,23;R:40,41,42;S:60,61,62;D:80,81"))
     and Str.starts_with(both_ready.last_msg, "READY p2 commit=")
     and Str.ends_with(both_ready.last_msg, " PLAY p1 fires first")
 }
@@ -1033,7 +1073,7 @@ expect {
     cells = List.fold(seat_at(m, 0).ships, [], |acc, ship| List.concat(acc, ship.cells))
     m.last_msg == "AUTO p1 ships=5/5"
     and List.len(cells) == 17
-    and List.all(seq(17), |i| List.count_if(cells, |c| c == (List.get(cells, i) ?? 100)) == 1)
+    and List.all(RocList.indices(17), |i| List.count_if(cells, |c| c == (List.get(cells, i) ?? 100)) == 1)
     and layout_string(seat_at(m, 0)) == layout_string(seat_at(run(init(0), ["auto 7"]), 0))
 }
 
@@ -1056,3 +1096,125 @@ expect {
     m = run(finished, ["as p2", "reset"])
     m.phase == "setup" and m.viewer == "p2" and m.last_msg == "RESET battleship"
 }
+
+# --- Solo CPU mode ---------------------------------------------------------
+
+cpu_game : Model
+cpu_game = run(init(0), ["cpu 7", "auto 3", "ready salt-one-11"])
+
+# CPU setup auto-places and commits p2; the human readying starts play.
+expect {
+    cpu_game.cpu
+    and cpu_game.phase == "play"
+    and cpu_game.turn == 0
+    and cpu_game.viewer == "p1"
+    and List.len(seat_at(cpu_game, 1).ships) == 5
+    and seat_at(cpu_game, 1).commit != ""
+    and Str.contains(status_line(cpu_game), "mode=cpu score=p1:0/0 cpu:0/0")
+}
+# Either order works, and `solo` is the same command.
+expect {
+    m = run(init(0), List.concat(List.append(p1_layout, "ready salt-one-11"), ["solo 7"]))
+    m.cpu and m.phase == "play" and m.viewer == "p1"
+    and Str.starts_with(m.last_msg, "CPU READY commit=")
+    and Str.ends_with(m.last_msg, " PLAY p1 fires first")
+}
+# CPU cannot take over a committed human p2 or a game already in play, and
+# `cpu off` in setup hands p2 back empty.
+expect run(both_ready, ["cpu 7"]).last_msg == "ERROR: not_setup" and !run(both_ready, ["cpu 7"]).cpu
+expect run(init(0), List.concat(List.append(p2_layout, "ready salt-two-22"), ["cpu 7"])).last_msg == "ERROR: already_ready"
+expect {
+    m = run(init(0), ["cpu 7", "cpu off"])
+    !m.cpu and m.phase == "setup" and seat_at(m, 1).commit == "" and List.is_empty(seat_at(m, 1).ships)
+    and run(m, ["cpu off"]).last_msg == "ERROR: cpu_not_on"
+}
+# The human cannot take the CPU seat's view in cpu mode.
+expect {
+    m = run(cpu_game, ["as p2"])
+    m.viewer == "p1" and m.last_msg == "ERROR: cpu_seat p2 is the CPU"
+}
+
+# Hidden information: before any shot, p1's target grid is all unknown, and
+# neither the CPU layout nor its salt appears in p1's view or the records
+# (only its commitment does).
+expect {
+    lines = projection(cpu_game, "p1")
+    cpu_layout = layout_string(seat_at(cpu_game, 1))
+    line_at(lines, 12) == "Your shots at cpu (p2)"
+    and List.all(List.drop_first(lines, 14), |l| Str.ends_with(l, ". . . . . . . . . ."))
+    and !Str.contains(stdio_view(cpu_game), cpu_layout)
+    and !Str.contains(view(cpu_game), cpu_layout)
+    and !Str.contains(records(cpu_game), cpu_layout)
+    and !Str.contains(records(cpu_game), seat_at(cpu_game, 1).salt)
+    and Str.contains(records(cpu_game), seat_at(cpu_game, 1).commit)
+}
+
+# A human shot that does not end the game triggers exactly one CPU shot,
+# and the turn comes back to p1.
+expect {
+    m = run(cpu_game, ["fire A1"])
+    List.len(seat_at(m, 0).shots) == 1
+    and List.len(seat_at(m, 1).shots) == 1
+    and m.turn == 0
+    and m.phase == "play"
+    and Str.contains(m.last_msg, " CPU ")
+    and Str.starts_with(List.get(m.journal, List.len(m.journal) - 1) ?? "", "p2 fire ")
+    and Str.contains(status_line(m), "shots=1/1")
+}
+
+# Twenty human misses draw twenty CPU replies (or fewer only if the CPU
+# sinks p1 first, which itself takes at least seventeen shots), and the
+# CPU never repeats a shot.
+expect {
+    cpu_cells = List.fold(seat_at(cpu_game, 1).ships, [], |acc, ship| List.concat(acc, ship.cells))
+    misses = List.take_first(List.keep_if(RocList.indices(cell_count), |c| !holds(cpu_cells, c)), 20)
+    m = List.fold(misses, cpu_game, |acc, cell| update(acc, 1, "fire ${fmt_coord(cell)}"))
+    cpu_shots = seat_at(m, 1).shots
+    List.len(cpu_shots) >= 17
+    and List.all(RocList.indices(List.len(cpu_shots)), |i| List.count_if(cpu_shots, |c| c == (List.get(cpu_shots, i) ?? cell_count)) == 1)
+}
+
+# Target mode: with an unsunk hit at A1 the CPU fires at a neighbour, and
+# with hits at A1 A2 it extends the line to A3. Scores count known hits.
+expect {
+    base = { ..both_ready, cpu: Bool.True, cpu_seed: 7 }
+    seeded = put_seat(base, { ..seat_at(base, 1), shots: [0] })
+    m = run(seeded, ["as p1", "fire A2"])
+    seat_at(m, 1).shots == [0, 1]
+    and Str.starts_with(m.last_msg, "MISS A2 CPU HIT A2")
+    and Str.contains(status_line(m), "score=p1:0/1 cpu:2/2")
+}
+expect {
+    base = { ..both_ready, cpu: Bool.True, cpu_seed: 7 }
+    seeded = put_seat(base, { ..seat_at(base, 1), shots: [0, 1] })
+    m = run(seeded, ["as p1", "fire A3"])
+    seat_at(m, 1).shots == [0, 1, 2]
+}
+
+# A human shot that wins the game gets no CPU reply.
+expect {
+    base = { ..both_ready, cpu: Bool.True, cpu_seed: 7 }
+    seeded = put_seat(base, { ..seat_at(base, 0), shots: List.take_first(p2_cells, 16) })
+    m = run(seeded, ["as p1", "fire B9"])
+    m.phase == "over" and m.winner == "p1"
+    and m.last_msg == "SUNK DESTROYER B9 WIN p1"
+    and List.is_empty(seat_at(m, 1).shots)
+}
+
+# A cpu snapshot restores as a cpu game; reset starts a fresh cpu game
+# with the next seed, ready for the human to place and ready again.
+expect {
+    m = run(cpu_game, ["fire A1"])
+    back = restore(snapshot(m))
+    back.cpu and stdio_view(back) == stdio_view(m) and records(back) == records(m) and snapshot(back) == snapshot(m)
+}
+expect {
+    m = run(cpu_game, ["reset"])
+    m.cpu and m.cpu_seed == 8 and m.phase == "setup" and m.viewer == "p1"
+    and seat_at(m, 1).commit != "" and List.is_empty(seat_at(m, 0).ships)
+    and Str.starts_with(m.last_msg, "RESET battleship CPU READY commit=")
+    and run(m, ["auto 3", "ready salt-one-11"]).phase == "play"
+}
+
+# Two-player games carry no cpu state or status segment.
+expect !both_ready.cpu and !Str.contains(status_line(both_ready), "mode=cpu")

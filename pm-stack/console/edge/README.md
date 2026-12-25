@@ -28,6 +28,7 @@ With the switch on and both tokens there (the usual state; see
 | Actions only a machine can do, safe to do late (answers, messages to agents, …)                               | a machine, relayed at once                                                                                            | held at the edge, run once when it is back, dropped after a day and said so                                                                                                  |
 | Actions only a machine can do, not safe to do late (units, unblock, …)                                        | a machine, relayed at once                                                                                            | refused, saying why                                                                                                                                                          |
 | The dashboard's own pages, logs                                                                               | a machine                                                                                                             | a plain notice with a link to the app                                                                                                                                        |
+| Front-door directory (`/pages`), `/projects` redirect, and unknown-page 404s                                  | edge (`src/entry.ts` + `src/route-manifest.ts`)                                                                       | unchanged: `/pages` lists the 38 target PM surfaces, `/projects` redirects (302) to `/program#projects-pool` preserving filter query params (#1497), and unknown HTML paths return a hosted 404 |
 | The signed Android build (`/console/pm-console.apk`)                                                          | GitHub's release first; else the laptop, and a copy at the edge                                                       | the release is served (checked against its own description of itself); with none published, the copy is, and the app says so when the copy is older than the laptop's newest |
 
 With the switch off, or a token missing, the edge reads and does
@@ -55,9 +56,10 @@ phone / browser
 Cloudflare Access ── sign-in (email code; Google once its client exists)
       │
 pm-console-edge (this Worker, on the hostname's route)
-  ├─ src/worker.ts   wiring: the object, the app's files, the laptop
-  ├─ src/entry.ts    what to do with a request
-  ├─ src/edge.ts     the state, in one Durable Object
+  ├─ src/worker.ts          wiring: the object, the app's files, the laptop
+  ├─ src/entry.ts           what to do with a request
+  ├─ src/route-manifest.ts  38-surface target route manifest, /pages, and 404s
+  ├─ src/edge.ts            the state, in one Durable Object
   └─ src/direct.ts   the console's own classes (Ops, Work, Plan) with
                      stand-ins for the fleet binary: GitHub's REST API
                      and the queue store, called from here
@@ -708,3 +710,14 @@ open nothing.
   it, and the health answer counts them.
 - The storage is one Durable Object. A section larger than one stored
   value is kept in pieces.
+
+## Schedule & CI registry alignment
+
+Cross-reference with `doc/fleet-schedule-registry.md` (Surface 4, Surface 6, and Surface 7, #15793, #14297, #17379, #12505, #13494):
+
+- **Worker cron trigger (`wrangler.jsonc` `triggers.crons`):** `*/5 * * * *` (every 5 minutes UTC) invokes `scheduled` in `src/worker.ts`, polling all 29 platform Worker service bindings in `WORKER_BINDINGS` (`src/worker-checks.ts`, plus `self`) and probing `QUEUE_BROKER_URL` (`https://queue-broker.security.cab`, #13503 slice 2). Note: `wrangler.jsonc` currently declares 29 total `services` bindings (`BRIDGE` + 28 platform Workers); `cloudflare.config.ts` currently declares only 2 (`BRIDGE`, `DECISION_EVENTS`), omits `DECISION_PAGES`, and omits `triggers.crons`.
+- **Durable Object alarm (`src/edge.ts` `Edge.alarm`):** fires 10 minutes after the last host report when the laptop goes silent (#12505).
+- **Nightly CI (`17 7 * * *` UTC + `workflow_dispatch`):**
+  - `.github/workflows/pm-console-nightly.yml` — runs `tsc --noEmit` and `bun test` (monitored by `.github/workflows/main-broken.yml`).
+  - `.github/workflows/pm-console-android-offline.yml` — builds and runs the offline Android emulator check.
+- **Push/dispatch deploy workflows (not scheduled):** `.github/workflows/pm-console-edge-deploy.yml` (automatic main deploy) and `.github/workflows/pm-console-edge-cf-release.yml` (opt-in staged `cf` release).

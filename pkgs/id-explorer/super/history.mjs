@@ -173,7 +173,7 @@ export async function owner() {
 }
 
 export async function privatePage(id, command, body, send=fetch) {
-  if (!account(id)) throw Error('Sign in for private backups')
+  if (!account(id)) throw Error('Sign in to sync with Cloudflare')
   const header = encodeURIComponent(JSON.stringify({...command,owner:id,kind:'app'}))
   const res = await send('/try/store/saves',{...options,signal:AbortSignal.timeout(12000),
     headers:{'content-type':'application/octet-stream','x-id-save':header},body})
@@ -192,7 +192,9 @@ export async function privatePage(id, command, body, send=fetch) {
 // Each database contains one owner's records. Page keys are assigned in
 // transaction order even if two tabs or two clocks produce the same timestamp.
 export function memoryPages(limit=maxPages,retentionDays=30) {
-  let rows = [], next = 0, cap = limit, maxAgeMs = retentionDays * 86400000
+  const clampCap = v => Number.isFinite(v) ? Math.max(1, Math.min(2048, Math.round(v))) : maxPages
+  const clampAgeMs = d => (Number.isFinite(d) ? Math.max(0, Math.min(365, Math.round(d))) : 30) * 86400000
+  let rows = [], next = 0, cap = clampCap(limit), maxAgeMs = clampAgeMs(retentionDays)
   function prune(now=Date.now()) {
     let evicted = 0
     if (maxAgeMs > 0) {
@@ -219,8 +221,10 @@ export function memoryPages(limit=maxPages,retentionDays=30) {
       return prune()
     },
     add(row) {
-      rows.push({...row,at:row.at??Date.now(),key:++next})
-      return prune(row.at??Date.now()) || undefined
+      if (!row || typeof row !== 'object') return undefined
+      const ts = Number.isFinite(row.at) ? row.at : Date.now()
+      rows.push({...row,at:ts,key:++next})
+      return prune(ts) || undefined
     },
     read(before=Infinity) { return rows.filter(r=>r.key<before).at(-1) },
     pending() { return rows.find(r=>r.pending) },
@@ -317,7 +321,7 @@ export async function uploadOne(db,id,send=fetch) {
 }
 
 export function history(api) {
-  const scenes=recentScene()
+  const scenes=recentScene({windowMs:REVIEW_WINDOW_MS})
   const run = crypto.randomUUID()
   let seq=0, events=[], status='', busy=false, closed=false, generation=0
   let state={controls:{},seat:null},initial=state
@@ -342,7 +346,7 @@ export function history(api) {
     const codec = await import('../graph/pack.mjs').catch(()=>null)
     return {id,db,codec}
   })()
-  const enabled = id => sameOwner() && account(id) && api.local('history-cloud-'+id,false) === true
+  const enabled = id => sameOwner() && account(id) && api.local('history-cloud-'+id,true) !== false
   async function sync() {
     if (busy || !api.online() || !sameOwner()) return
     busy = true
@@ -351,7 +355,7 @@ export function history(api) {
       const start = generation
       for (let i=0;i<4 && enabled(id) && start===generation && api.online() && sameOwner();i++) {
         if (!await uploadOne(db,id)) break
-        status = 'Saved privately'
+        status = 'Synced to Cloudflare'
       }
     } catch (err) { status = err.message+' · upload pending' }
     finally { busy=false }
@@ -516,7 +520,7 @@ export function history(api) {
       }
       clearTimeout(tick)
       view.replaceChildren();nav.replaceChildren()
-      note.textContent=(db.volatile?'Memory only · ':'')+(row?'* Offline · movement and actions. ':'No more local pages. ')+status
+      note.textContent=(db.volatile?'Memory only · ':'')+(row?'* Offline · movement and actions. ':'No more cached pages. ')+status
       if(row) {
         try {
           play(decodeReplay(row.bytes,row.name,codec))
@@ -530,7 +534,7 @@ export function history(api) {
       }
       if(cancel||revision!==v||fenceLost())return
       if(before)button(nav,'Latest',()=>localPage())
-      if (account(id)) button(nav,'Private archive',()=>cloudPage(prefix))
+      if (account(id)) button(nav,'Cloud archive',()=>cloudPage(prefix))
     }
     async function cloudPage(cursor) {
       const v=++revision
@@ -544,7 +548,7 @@ export function history(api) {
       if(cancel||revision!==v||!sameOwner())return
       clearTimeout(tick)
       view.replaceChildren();nav.replaceChildren()
-      note.textContent='Private archive · select a route'
+      note.textContent='Cloud archive · select a route'
       for(const item of items) {
         if(item.deleted || !item.name.startsWith(prefix) || item.size>maxBytes) continue
         const {name,rev}=item
@@ -566,7 +570,7 @@ export function history(api) {
       }
       if(!view.childElementCount)node(view,'p','No recordings here.')
       if(next?.startsWith(prefix))button(nav,'Older',()=>cloudPage(next))
-      button(nav,'This device',()=>localPage())
+      button(nav,'Cached locally',()=>localPage())
     }
     ready.then(async({id,db})=>{
       if(cancel||!sameOwner()){
@@ -574,7 +578,7 @@ export function history(api) {
         return
       }
       if(account(id)) {
-        const label=()=>enabled(id)?'Pause private backup':'Back up new routes privately'
+        const label=()=>enabled(id)?'Pause Cloudflare sync':'Auto-sync routes to Cloudflare'
         button(tools,label(),async b=>{
           if(fenceLost())return
           await flush()
@@ -584,7 +588,7 @@ export function history(api) {
           if(enabled(id))void sync()
         })
       } else node(tools,'small',id==='unverified'?'Could not confirm this profile. Journal stays in memory until reload.':
-        api.place?'This room has a separate journal on this browser.':'Guest journal on this browser. Open Super signed in for private backups.')
+        api.place?'This room has a separate cached journal in this browser.':'Guest cache on this browser. Sign in to sync routes to Cloudflare.')
       button(tools,"Around me",()=>{if(fenceLost())return;reviewScene(api,scenes.read(performance.now()),show,sameOwner)})
       const stats=await db.stats?.()??{count:0,bytes:0,pendingCount:0}
       if(cancel||fenceLost())return
@@ -647,7 +651,7 @@ export function history(api) {
         api.save?.('history-cloud-'+id,false)
         if(cancel||fenceLost())return
         b.textContent='Clear local cache & journal'
-        status='Local cache & journal cleared; automatic cloud backup paused. Cloud archive, contacts and blocks unchanged.'
+        status='Local cache & journal cleared; automatic Cloudflare sync paused. Cloud archive, contacts and blocks unchanged.'
         await localPage(undefined,false)
       })
       await localPage()
@@ -661,19 +665,65 @@ export function history(api) {
 
 // A short, volatile movement review. No participant identifier, name, chat,
 // typed text, profile, shared state or replay packet enters a route page.
-export function recentScene() {
+//
+// Frames are kept as relative deltas against the previous frame, with a full
+// checkpoint every `checkpointEvery` frames and always at the front of the
+// window, so a still crowd costs almost nothing per frame and a ten-minute
+// window costs far less than ten one-minute rings (#27765). `read` decodes
+// the same full frames the review has always drawn.
+export const REVIEW_WINDOW_MS = 600000
+const CAPTURE_INTERVAL_MS = 200
+const REVIEW_ACTORS = 96
+const actorKeys = ['x','y','face','seat','jump','color','emote','playing']
+const sameSeat = (a,b)=>a===b || (!!a && !!b && a.x===b.x && a.y===b.y)
+function actorDelta(prev,next){
+  let delta=null
+  for(const k of actorKeys){
+    const same=k==='seat'?sameSeat(prev[k],next[k]):prev[k]===next[k]
+    if(same)continue
+    delta??={}
+    delta[k]=k==='seat'&&next.seat===undefined?null:next[k]
+  }
+  return delta
+}
+function applyDelta(actor,delta){
+  const out={...actor,...delta}
+  if(delta.seat===null)delete out.seat
+  return out
+}
+function frameOf(entry,actors){
+  return {at:entry.at,actors,offline:entry.offline,...(entry.controls?{controls:entry.controls}:{})}
+}
+export function recentScene({windowMs=60000,checkpointEvery=25}={}) {
+  const winMs = Number.isFinite(windowMs) && windowMs >= 0 ? windowMs : 60000
+  const every = Number.isInteger(checkpointEvery) && checkpointEvery >= 1 ? checkpointEvery : 25
   const ring=[]
-  let last=-Infinity
+  let last=-Infinity,prev=[],sinceCheckpoint=0
+  // ring[0] is always a checkpoint, so the window can be decoded from its front.
+  function decodeNext(actors,entry){
+    if(entry.actors)return entry.actors
+    const out=actors.slice(0,entry.n)
+    for(const [i,delta] of entry.set)out[i]=i<actors.length&&i<out.length?applyDelta(out[i],delta):applyDelta({},delta)
+    return out
+  }
   function expire(at) {
-    while(ring.length && at-ring[0].at>60000)ring.shift()
+    while(ring.length && at-ring[0].at>winMs){
+      if(ring.length>1 && !ring[1].actors){
+        const next=ring[1]
+        ring[1]={at:next.at,offline:next.offline,...(next.controls?{controls:next.controls}:{}),actors:decodeNext(ring[0].actors,next)}
+      }
+      ring.shift()
+    }
+    if(!ring.length){prev=[];sinceCheckpoint=0}
   }
   function capture(at,me,others,online,preferences) {
-    if(at<last+200)return
+    if(!Number.isFinite(at))return
+    if(Number.isFinite(last)&&at>=last&&at<last+CAPTURE_INTERVAL_MS)return
     last=at
     expire(at)
     const actors=[]
     for(const p of [me,...(online?others:[])]) {
-      if(actors.length===96)break
+      if(actors.length===REVIEW_ACTORS)break
       if(Math.abs(p.x-me.x)>480||Math.abs(p.y-me.y)>270)continue
       const seat=p.emote==='sit'&&!p.ride&&cushion(p,p.seat?.x,p.seat?.y)
       actors.push({x:Math.round(p.x),y:Math.round(p.y),face:p.face===-1?-1:1,
@@ -682,9 +732,34 @@ export function recentScene() {
         emote:(gestures.includes(p.emote)||stickers.includes(p.emote)||['fall','sit'].includes(p.emote))?p.emote:'',
         playing:!!p.game})
     }
-    ring.push({at,actors,offline:!online,...(preferences?{controls:controls(preferences)}:{})})
+    const head={at,offline:!online,...(preferences?{controls:controls(preferences)}:{})}
+    if(!ring.length || sinceCheckpoint+1>=every){
+      ring.push({...head,actors})
+      sinceCheckpoint=0
+    }else{
+      const set=[]
+      for(let i=0;i<actors.length;i++){
+        const delta=i<prev.length?actorDelta(prev[i],actors[i]):{...actors[i]}
+        if(delta)set.push([i,delta])
+      }
+      ring.push({...head,n:actors.length,set})
+      sinceCheckpoint++
+    }
+    prev=actors
   }
-  return {capture,read(at){expire(at);return ring.slice()},clear(){ring.length=0;last=-Infinity}}
+  function read(at){
+    if(Number.isFinite(at))expire(at)
+    const frames=[]
+    let actors=[]
+    for(const entry of ring){
+      actors=decodeNext(actors,entry)
+      frames.push(frameOf(entry,actors))
+    }
+    return frames
+  }
+  // The stored size in JSON characters, for capacity checks.
+  const size=()=>JSON.stringify(ring).length
+  return {capture,read,size,clear(){ring.length=0;last=-Infinity;prev=[];sinceCheckpoint=0}}
 }
 
 function reviewScene(api,frames,back,sameOwner) {
@@ -695,7 +770,7 @@ function reviewScene(api,frames,back,sameOwner) {
     root.append(el)
     return el
   }
-  append('small','The last minute of nearby movement in this tab. Names and chat are omitted. The room itself is still live.')
+  append('small','The last ten minutes of nearby movement in this tab. Names and chat are omitted. The room itself is still live.')
   if(!frames.length) {append('p','Walk around to start a new clip.');return}
   const canvas=append('canvas'),c=canvas.getContext('2d')
   canvas.width=960;canvas.height=540
@@ -763,4 +838,330 @@ function reviewScene(api,frames,back,sameOwner) {
   append('button','Back to journal').onclick=back
   api.onClose(pause)
   draw()
+}
+
+const zeroScope = 'u-' + '0'.repeat(64)
+const validAccountScope = id => typeof id === 'string' && id !== zeroScope && /^u-[0-9a-f]{3,64}$/.test(id)
+const IDENTITY_STORAGE_KEY_RE = /(?:^|[._-])(?:auth[-_]?changed|session|account|identity)(?:[._-]|$)/i
+
+export function isIdentityStorageKey(key) {
+  if (key === null) return true
+  if (typeof key !== 'string' || !key) return false
+  if (key === 'id.launchpad.auth-changed') return true
+  return IDENTITY_STORAGE_KEY_RE.test(key)
+}
+
+function normalizeIdentityScope(value) {
+  if (value === 'guest' || value === null) return 'guest'
+  if (validAccountScope(value)) return value
+  return null
+}
+
+function parseIdentityProbe(result) {
+  if (result === null || result === 'guest') return { ok: true, scope: 'guest' }
+  if (typeof result === 'string') {
+    const scope = normalizeIdentityScope(result)
+    return scope ? { ok: true, scope } : { ok: false, error: Error('Invalid identity scope') }
+  }
+  if (!result || typeof result !== 'object') {
+    return { ok: false, error: Error('Malformed identity response') }
+  }
+  if (result.transient === true || result.error) {
+    return {
+      ok: false,
+      error: result.error instanceof Error ? result.error : Error(String(result.error || 'Transient identity check failure')),
+    }
+  }
+  if (typeof result.status === 'number' && (result.status === 0 || result.status === 408 || result.status === 429 || result.status >= 500)) {
+    return { ok: false, error: Error('Identity check failed with HTTP ' + result.status) }
+  }
+  if (result.ok === false) {
+    return { ok: false, error: Error('Identity check returned not-ok') }
+  }
+  if (result.guest === true) return { ok: true, scope: 'guest' }
+  for (const field of ['scope', 'account', 'id']) {
+    if (Object.hasOwn(result, field)) {
+      const normalized = normalizeIdentityScope(result[field])
+      if (normalized) return { ok: true, scope: normalized }
+      return { ok: false, error: Error('Invalid identity ' + field) }
+    }
+  }
+  return { ok: false, error: Error('Missing identity field') }
+}
+
+// Bounded session-change identity recheck controller (#27781).
+// Serializes probes behind a single in-flight promise lock and enforces a
+// minIntervalMs cooldown on ambient triggers (visibility/focus/online).
+// Explicit force:true bypasses the cooldown only for real scope-signal events
+// (such as cross-tab storage broadcasts) and still serializes behind the lock.
+export function createIdentityWatcher({
+  initialScope = 'guest',
+  probe,
+  minIntervalMs = 5000,
+  now = () => Date.now(),
+  onScopeChange,
+  onTransientError,
+  onStateChange,
+} = {}) {
+  if (typeof probe !== 'function') throw TypeError('probe must be a function')
+  const intervalMs = Number.isFinite(minIntervalMs) && minIntervalMs >= 0 ? minIntervalMs : 5000
+  let currentScope = normalizeIdentityScope(initialScope) ?? 'guest'
+  let status = 'idle'
+  let privateControlsLocked = false
+  let consecutiveFailures = 0
+  let lastReason = null
+  let lastProbeAt = null
+  let disposed = false
+  let inFlight = null
+  let pendingForceReason = null
+  let pendingFollowUp = null
+  let probes = 0
+  let coalesced = 0
+  let transientErrors = 0
+  let scopeChanges = 0
+
+  function metrics() {
+    return { probes, coalesced, transientErrors, scopeChanges, lastProbeAt }
+  }
+  function state() {
+    return {
+      scope: currentScope,
+      status,
+      privateControlsLocked,
+      consecutiveFailures,
+      lastReason,
+      lastProbeAt,
+      disposed,
+      inFlight: Boolean(inFlight),
+    }
+  }
+  function emitState() {
+    try { onStateChange?.(state()) } catch { /* Listener errors must not stall the lock. */ }
+  }
+  function disposedResult() {
+    return {
+      scope: currentScope,
+      status: 'disposed',
+      changed: false,
+      coalesced: false,
+      transient: false,
+      locked: privateControlsLocked,
+      skipped: true,
+      disposed: true,
+    }
+  }
+
+  function executeProbe(safeReason, force) {
+    if (disposed) return Promise.resolve(disposedResult())
+    lastProbeAt = now()
+    lastReason = safeReason
+    probes += 1
+    if (force) privateControlsLocked = true
+    status = 'checking'
+    emitState()
+
+    const run = (async () => {
+      let raw
+      try {
+        raw = await probe(safeReason)
+      } catch (err) {
+        if (disposed) return disposedResult()
+        transientErrors += 1
+        consecutiveFailures += 1
+        status = 'transient'
+        privateControlsLocked = true
+        emitState()
+        onTransientError?.({ error: err, reason: safeReason, consecutiveFailures, scope: currentScope })
+        return {
+          scope: currentScope,
+          status: 'transient',
+          changed: false,
+          coalesced: false,
+          transient: true,
+          locked: true,
+          error: err,
+          skipped: false,
+          disposed: false,
+        }
+      }
+      if (disposed) return disposedResult()
+      const parsed = parseIdentityProbe(raw)
+      if (!parsed.ok) {
+        transientErrors += 1
+        consecutiveFailures += 1
+        status = 'transient'
+        privateControlsLocked = true
+        emitState()
+        onTransientError?.({ error: parsed.error, reason: safeReason, consecutiveFailures, scope: currentScope })
+        return {
+          scope: currentScope,
+          status: 'transient',
+          changed: false,
+          coalesced: false,
+          transient: true,
+          locked: true,
+          error: parsed.error,
+          skipped: false,
+          disposed: false,
+        }
+      }
+      const nextScope = parsed.scope
+      if (nextScope !== currentScope) {
+        const from = currentScope
+        currentScope = nextScope
+        scopeChanges += 1
+        consecutiveFailures = 0
+        status = 'changed'
+        privateControlsLocked = true
+        emitState()
+        onScopeChange?.({ from, to: nextScope, reason: safeReason })
+        return {
+          scope: currentScope,
+          from,
+          to: nextScope,
+          status: 'changed',
+          changed: true,
+          coalesced: false,
+          transient: false,
+          locked: true,
+          skipped: false,
+          disposed: false,
+        }
+      }
+      consecutiveFailures = 0
+      if (scopeChanges === 0) {
+        privateControlsLocked = false
+        status = 'ok'
+      } else {
+        privateControlsLocked = true
+        status = 'changed'
+      }
+      emitState()
+      return {
+        scope: currentScope,
+        status,
+        changed: false,
+        coalesced: false,
+        transient: false,
+        locked: privateControlsLocked,
+        skipped: false,
+        disposed: false,
+      }
+    })()
+
+    inFlight = run
+    run.finally(() => {
+      if (inFlight === run) inFlight = null
+    })
+    return run
+  }
+
+  function check(reason = 'check', opts = {}) {
+    if (disposed) return Promise.resolve(disposedResult())
+    const safeReason = typeof reason === 'string' && reason ? reason : 'check'
+    const force = opts?.force === true
+
+    if (pendingFollowUp) {
+      coalesced += 1
+      if (force) {
+        privateControlsLocked = true
+        lastReason = safeReason
+        pendingForceReason = safeReason
+        emitState()
+      }
+      return pendingFollowUp
+    }
+
+    if (inFlight) {
+      if (force) {
+        privateControlsLocked = true
+        lastReason = safeReason
+        pendingForceReason = safeReason
+        emitState()
+        pendingFollowUp = inFlight.then(() => {
+          const nextReason = pendingForceReason
+          pendingForceReason = null
+          pendingFollowUp = null
+          if (disposed || !nextReason) {
+            coalesced += 1
+            return disposed ? disposedResult() : {
+              scope: currentScope,
+              status,
+              changed: false,
+              coalesced: true,
+              transient: status === 'transient',
+              locked: privateControlsLocked,
+              skipped: true,
+              disposed: false,
+            }
+          }
+          return executeProbe(nextReason, true)
+        })
+        return pendingFollowUp
+      }
+      // If connectivity returns during a failing focus/visibility probe,
+      // wait for its result. Count the trigger only once, when we know
+      // whether it reused this result or needs a fresh check.
+      if (safeReason === 'online' && lastReason !== 'online') {
+        return inFlight.then(result => {
+          if (result.transient) return check('online')
+          coalesced += 1
+          return result
+        })
+      }
+      coalesced += 1
+      return inFlight
+    }
+
+    const elapsed = lastProbeAt === null ? Infinity : now() - lastProbeAt
+    // A brief offline foreground visit can lock the private controls. One
+    // reconnect probe can recover before cooldown, but repeated online events
+    // after a failed reconnect must still be throttled.
+    const reconnect = safeReason === 'online' && status === 'transient' && lastReason !== 'online'
+    if (!force && !reconnect && elapsed >= 0 && elapsed < intervalMs) {
+      coalesced += 1
+      return Promise.resolve({
+        scope: currentScope,
+        status,
+        changed: false,
+        coalesced: true,
+        transient: status === 'transient',
+        locked: privateControlsLocked,
+        skipped: true,
+        disposed: false,
+      })
+    }
+
+    return executeProbe(safeReason, force)
+  }
+
+  function notifyStorage(key) {
+    if (disposed) return Promise.resolve(disposedResult())
+    if (!isIdentityStorageKey(key)) {
+      return Promise.resolve({
+        scope: currentScope,
+        status,
+        changed: false,
+        coalesced: false,
+        transient: status === 'transient',
+        locked: privateControlsLocked,
+        skipped: true,
+        disposed: false,
+        ignored: true,
+      })
+    }
+    const label = key === null ? 'storage:clear' : 'storage:' + key
+    return check(label, { force: true })
+  }
+
+  function dispose() {
+    if (disposed) return
+    disposed = true
+    pendingForceReason = null
+    pendingFollowUp = null
+    status = 'disposed'
+    emitState()
+  }
+
+  return { check, notifyStorage, state, metrics, dispose }
 }

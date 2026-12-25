@@ -14,3 +14,5 @@ mv timers-web.wasm.opt timers-web.wasm
 $WASM_TOOLS strip timers-web.wasm -o timers-web.wasm.stripped
 mv timers-web.wasm.stripped timers-web.wasm
 $WASM_TOOLS validate timers-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget timers timers-web.wasm

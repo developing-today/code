@@ -41,8 +41,10 @@ export function setHoldMode(mode, storage = () => localStorage) {
   return next;
 }
 
-export function isHoldCapable(id) {
-  return movement.has(id) || toggleThrust.has(id) || arcade.has(id);
+export const DEFAULT_NAV_KEYS = Object.freeze(["ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight"]);
+
+export function isHoldCapable(id, options = {}) {
+  return Boolean(options?.defaultDeck) || movement.has(id) || toggleThrust.has(id) || arcade.has(id);
 }
 
 function resolveMode(option) {
@@ -50,44 +52,79 @@ function resolveMode(option) {
   return raw === "tap" ? "tap" : "hold";
 }
 
+function isDefaultDeckPad(pad, options) {
+  return Boolean(options?.defaultDeck || pad?.classList?.contains?.("default-deck"));
+}
+
 // Install once on the pad after its buttons have been created. The original
 // click stays available for keyboard, assistive tech, tap-per-tick mode and
 // pointerless browsers.
 export function installHold(pad, id, send, active, options = {}) {
-  const keys = movement.get(id);
+  const mappedKeys = movement.get(id);
   const thrustKeys = toggleThrust.get(id);
-  if (!keys && !thrustKeys) return () => {};
+  const customKeys = Array.isArray(options?.keys) ? options.keys : null;
+  const usingDefaultDeck = !mappedKeys && !thrustKeys && (Boolean(customKeys) || isDefaultDeckPad(pad, options));
+  const repeatSet = mappedKeys
+    ? new Set([...mappedKeys])
+    : usingDefaultDeck
+      ? new Set(customKeys ?? DEFAULT_NAV_KEYS)
+      : null;
+  if (!repeatSet && !thrustKeys) return () => {};
   const doc = pad.ownerDocument;
   const win = doc.defaultView;
   const held = new Map();
-  const modeOption = options?.mode ?? "hold";
-  const steering = keys ? !keys.includes("w") && !keys.includes("u") : false;
+  const modeOption = options?.mode ?? (() => getHoldMode());
+  const steering = mappedKeys ? !mappedKeys.includes("w") && !mappedKeys.includes("u") : false;
+  const initialDelay = Number.isFinite(options?.initialDelay) && options.initialDelay >= 0
+    ? options.initialDelay
+    : (steering ? 210 : 320);
+  const repeatDelay = Number.isFinite(options?.repeatDelay) && options.repeatDelay >= 0
+    ? options.repeatDelay
+    : (steering ? 160 : 110);
+  const directSend = Boolean(options?.directSend);
   const activeThrust = new Map();
 
-  function stop(lane) {
+  function emit(key, button) {
+    if (typeof options?.emit === "function") {
+      options.emit(key, button);
+      return;
+    }
+    if (usingDefaultDeck && !directSend && typeof button.onclick === "function" && typeof button.click === "function") {
+      // Synthetic click has detail === 0, so it passes through the capture guard
+      // and invokes the button's own encoding handler (e.g. player.mjs encode()).
+      button.click();
+      return;
+    }
+    send(key);
+  }
+
+  function stop(lane, clearHandled = false) {
     const entry = held.get(lane);
     if (!entry) return;
     win.clearTimeout(entry.timer);
+    if (clearHandled) entry.clearHandled?.();
     delete entry.button.dataset.held;
     held.delete(lane);
   }
-  function releaseThrust(key) {
+  function releaseThrust(key, clearHandled = false) {
     const entry = activeThrust.get(key);
     if (!entry) return;
     activeThrust.delete(key);
+    if (clearHandled) entry.clearHandled?.();
     delete entry.button.dataset.held;
     if (!doc.hidden && active() && entry.button.isConnected) {
       send(key);
     }
   }
   function cancel() {
-    for (const lane of held.keys()) stop(lane);
-    for (const key of [...activeThrust.keys()]) releaseThrust(key);
+    for (const lane of [...held.keys()]) stop(lane, true);
+    for (const key of [...activeThrust.keys()]) releaseThrust(key, true);
   }
 
   for (const button of pad.querySelectorAll("button[data-key]")) {
     const key = button.dataset.key;
-    if (key.length !== 1 || !button.setPointerCapture) continue;
+    if (!button.setPointerCapture) continue;
+    if (!usingDefaultDeck && key.length !== 1) continue;
 
     if (thrustKeys && thrustKeys.includes(key)) {
       button.dataset.hold = "thrust";
@@ -102,14 +139,16 @@ export function installHold(pad, id, send, active, options = {}) {
         handled = true;
         event.preventDefault();
         if (activeThrust.has(key)) return;
-        activeThrust.set(key, {button, pointer:event.pointerId});
+        activeThrust.set(key, {button, pointer:event.pointerId, clearHandled: () => { handled = false; }});
         button.dataset.held = "";
         send(key);
       });
-      for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      for (const type of ["pointerup", "pointercancel", "lostpointercapture", "pointerleave"]) {
         button.addEventListener(type, event => {
           const entry = activeThrust.get(key);
-          if (entry?.button === button && entry.pointer === event.pointerId) releaseThrust(key);
+          if (entry?.button === button && entry.pointer === event.pointerId) {
+            releaseThrust(key, type === "pointercancel" || type === "pointerleave");
+          }
         });
       }
       button.addEventListener("click", event => {
@@ -121,8 +160,8 @@ export function installHold(pad, id, send, active, options = {}) {
       continue;
     }
 
-    if (!keys || !keys.includes(key)) continue;
-    const lane = "jl".includes(key) && id !== "sokoban" ? 2 : 1;
+    if (!repeatSet || !repeatSet.has(key)) continue;
+    const lane = mappedKeys && "jl".includes(key) && id !== "sokoban" ? 2 : 1;
     button.dataset.hold = "";
     let handled = false;
     button.addEventListener("pointerdown", event => {
@@ -132,27 +171,29 @@ export function installHold(pad, id, send, active, options = {}) {
       if (doc.hidden || !active()) return;
       try { button.setPointerCapture(event.pointerId); }
       catch { return; } // A UA without capture can still click normally.
-      handled = true;
-      event.preventDefault();
       // The most recent direction wins for this player. Player two can
       // steer independently with a second finger on the same screen.
-      stop(lane);
-      const entry = {button, pointer:event.pointerId};
+      stop(lane, true);
+      handled = true;
+      event.preventDefault();
+      const entry = {button, pointer:event.pointerId, clearHandled: () => { handled = false; }};
       held.set(lane, entry);
       button.dataset.held = "";
       function press(delay) {
         if (held.get(lane) !== entry) return;
-        if (resolveMode(modeOption) !== "hold" || doc.hidden || !active() || !button.isConnected) return stop(lane);
+        if (resolveMode(modeOption) !== "hold" || doc.hidden || !active() || !button.isConnected) return stop(lane, true);
         // Never catch up a backlog of orders after a slow frame.
-        entry.timer = win.setTimeout(() => press(steering ? 160 : 110), delay);
-        send(key);
+        entry.timer = win.setTimeout(() => press(repeatDelay), delay);
+        emit(key, button);
       }
-      press(steering ? 210 : 320);
+      press(initialDelay);
     });
-    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture", "pointerleave"]) {
       button.addEventListener(type, event => {
         const entry = held.get(lane);
-        if (entry?.button === button && entry.pointer === event.pointerId) stop(lane);
+        if (entry?.button === button && entry.pointer === event.pointerId) {
+          stop(lane, type === "pointercancel" || type === "pointerleave");
+        }
       });
     }
     // A click may still follow a captured pointerup. Skip just that click.
@@ -178,10 +219,16 @@ export function installThrust(button, send, active, options = {}) {
   const unsubscribe = new AbortController();
   const listenerOptions = {signal:unsubscribe.signal};
   const modeOption = options?.mode ?? "hold";
-  let pointer = null, handled = false;
-  function cancel() {
+  let pointer = null, lastPointer = null, handled = false;
+  function cancel(clearHandled = false, rememberPointer = false) {
+    if (clearHandled) {
+      handled = false;
+      lastPointer = null;
+    }
     if (pointer === null) return;
+    const ended = pointer;
     pointer = null;
+    lastPointer = rememberPointer && !clearHandled ? ended : null;
     delete button.dataset.held;
     send("thrust-off");
   }
@@ -190,6 +237,7 @@ export function installThrust(button, send, active, options = {}) {
     if (event.button !== 0) return;
     if (pointer !== null) { event.preventDefault(); return; }
     handled = false;
+    lastPointer = null;
     if (resolveMode(modeOption) !== "hold") return;
     if (doc.hidden || !active()) return;
     try { button.setPointerCapture(event.pointerId); }
@@ -200,23 +248,37 @@ export function installThrust(button, send, active, options = {}) {
     event.preventDefault();
     send("thrust-on");
   }, listenerOptions);
-  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture", "pointerleave"]) {
     button.addEventListener(type, event => {
-      if (event.pointerId === pointer) cancel();
+      const clearHandled = type === "pointercancel" || type === "pointerleave";
+      if (event.pointerId === pointer) cancel(clearHandled, type === "lostpointercapture");
+      else if (event.pointerId === lastPointer) {
+        if (clearHandled) {
+          handled = false;
+          lastPointer = null;
+        } else if (type === "pointerup") {
+          lastPointer = null;
+        }
+      }
     }, listenerOptions);
   }
   button.addEventListener("click", event => {
-    if (handled && event.detail > 0) event.stopImmediatePropagation();
+    if (handled && event.detail > 0) {
+      handled = false;
+      lastPointer = null;
+      event.stopImmediatePropagation();
+    }
   }, {...listenerOptions,capture:true});
-  for (const type of ["blur", "pagehide"]) win.addEventListener(type, cancel, {...listenerOptions,capture:true});
-  doc.addEventListener("visibilitychange", () => { if (doc.hidden) cancel(); }, {...listenerOptions,capture:true});
-  return {cancel,destroy() { cancel(); unsubscribe.abort(); }};
+  for (const type of ["blur", "pagehide"]) win.addEventListener(type, () => cancel(true), {...listenerOptions,capture:true});
+  doc.addEventListener("visibilitychange", () => { if (doc.hidden) cancel(true); }, {...listenerOptions,capture:true});
+  return {cancel: () => cancel(true),destroy() { cancel(true); unsubscribe.abort(); }};
 }
 
 // The Roc arena is 3000 × 2000. A full throw advances 36 world units per
 // sample and partial throws allow fine adjustments. Combining keys happens
 // before normalization, so a diagonal cannot cut through a gatepost.
-export function steerVector(x,y) {
+export function steerVector(x,y,vertical=false) {
+  if (vertical) [x,y]=[-y,x];
   const k=36/Math.max(1,Math.hypot(x,y));
   const dx=Math.trunc(k*x), dy=Math.trunc(k*y);
   return dx || dy ? {cap:"steer",dx,dy} : null;
@@ -257,7 +319,7 @@ function makeStick(pad,keys) {
   return {stick,knob};
 }
 
-export function installArcade({id,pad,surface,encode,send,begin,active,response}) {
+export function installArcade({id,pad,surface,encode,send,begin,active,response,vertical=()=>false}) {
   const repeat=arcade.get(id);
   if (!repeat) return;
   const doc=pad.ownerDocument, win=doc.defaultView;
@@ -289,7 +351,7 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response}
   }
   function sample(repeated) {
     const vector=steerVector(x+Number(held.has("d"))-Number(held.has("a")),
-      y+Number(held.has("s"))-Number(held.has("w")));
+      y+Number(held.has("s"))-Number(held.has("w")),vertical());
     if (vector) send(JSON.stringify(vector),repeated);
   }
   function pulse() {
@@ -346,6 +408,12 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response}
     button.addEventListener("click",e=>{
       // Keyboard activation and a failed pointer capture still click.
       if (captured && e.detail>0) e.stopImmediatePropagation();
+      else if (analog && vertical()) {
+        // Screen-reader activation and capture fallback must fly in the
+        // same on-screen direction as a pointer press.
+        e.stopImmediatePropagation();
+        if (press("click",key)) release("click");
+      }
     },true);
   }
   if (stick) {

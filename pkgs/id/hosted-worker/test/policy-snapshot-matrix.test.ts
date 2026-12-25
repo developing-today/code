@@ -44,9 +44,9 @@ type PolicyMatrixCell = {
 };
 
 const policyMatrix = (
-  JSON.parse(
-    readFileSync(new URL("../../tests/fixtures/hosted-second-version-g1.json", import.meta.url), "utf8"),
-  ) as { bridge_policy_matrix: { events: { name: string; bytes_hex: string }[]; cells: PolicyMatrixCell[] } }
+  JSON.parse(readFileSync(new URL("../../tests/fixtures/hosted-second-version-g1.json", import.meta.url), "utf8")) as {
+    bridge_policy_matrix: { events: { name: string; bytes_hex: string }[]; cells: PolicyMatrixCell[] };
+  }
 ).bridge_policy_matrix;
 const policyMatrixEvents = new Map(policyMatrix.events.map(({ name, bytes_hex }) => [name, bytes_hex]));
 
@@ -153,10 +153,40 @@ async function makePair(limits: WaitingLimits): Promise<Pair> {
   };
 }
 
+type CanonicalProjection = {
+  chains: Record<string, { next_seq: number; head: string; frozen: boolean }>;
+  applied: Record<string, string[]>;
+  waiting: unknown[];
+  proofs: unknown[];
+};
+
+function toVisibleProjection(canonical: CanonicalProjection) {
+  const byAuthor = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
+  return {
+    chains: Object.entries(canonical.chains)
+      .sort(([left], [right]) => byAuthor(left, right))
+      .map(([author, chain]) => ({
+        author,
+        next_seq: chain.next_seq,
+        head: chain.head,
+        frozen: chain.frozen,
+      })),
+    applied: Object.entries(canonical.applied)
+      .sort(([left], [right]) => byAuthor(left, right))
+      .map(([author, ids]) => ({ author, ids })),
+    waiting: canonical.waiting,
+    proofs: canonical.proofs,
+  };
+}
+
 async function assertFixtureProjection(pair: Pair, cellName: string): Promise<void> {
   const cell = policyMatrix.cells.find((candidate) => candidate.name === cellName);
   assert.ok(cell, `shared policy fixture contains ${cellName}`);
-  assert.deepEqual(await pair.canonical(), cell.visible_projection, `${cellName}: visible projection matches fixture`);
+  assert.deepEqual(
+    toVisibleProjection((await pair.canonical()) as CanonicalProjection),
+    cell.visible_projection,
+    `${cellName}: visible projection matches fixture`,
+  );
   assert.deepEqual(
     await pair.applicationProjection(),
     cell.application_projection,

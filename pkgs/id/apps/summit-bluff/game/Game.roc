@@ -1,5 +1,9 @@
 # Liar's dice. Every challenge costs exactly one die. Ones are ordinary.
 # Bids 1..72 are ordered by count first and then by face. Zero challenges.
+import lib.RocText
+import rng.Rng
+import kit.Tape
+
 Model : {
     seed : U64, rng : U64, humans : U64, difficulty : U64, seat : U64,
     scores : List(U64), path : Str, notice : Str, done : Bool,
@@ -24,52 +28,29 @@ Game := {}.{
 seats : List(U64)
 seats = [1, 2, 3, 4]
 
-at : List(U64), U64 -> U64
-at = |items, i| match List.get(items, i) {
-    Ok(n) => n
-    Err(_) => 0
-}
-
 put : List(U64), U64, U64 -> List(U64)
 put = |items, i, n| match List.set(items, i, n) {
     Ok(changed) => changed
     Err(_) => items
 }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 char_at : Str, U64 -> Str
 char_at = |s, i| match List.get(Str.to_utf8(s), i) {
-    Ok(b) => as_text([b])
+    Ok(b) => RocText.text_of([b])
     Err(_) => ""
 }
 
 number : List(U8), U64, U64 -> U64
-number = |bytes, start, len| match U64.from_str(as_text(List.sublist(bytes, { start: start, len: len }))) {
+number = |bytes, start, len| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: start, len: len }))) {
     Ok(n) => n
     Err(_) => 0
-}
-
-# Park-Miller states 1..2147483646. Reject the short last block.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, width| {
-    next = (rng * 48271) % 2147483647
-    raw = next - 1
-    if raw >= 2147483646 - (2147483646 % width) {
-        sample(next, width)
-    } else { { rng: next, index: raw % width } }
 }
 
 roll : Model -> Model
 roll = |m| {
     initial = { rng: m.rng, dice: [] }
     rolled = List.fold(List.repeat("", 12), initial, |acc, _v| {
-        draw = sample(acc.rng, 6)
+        draw = Rng.park_miller_sample(acc.rng, 6)
         { rng: draw.rng, dice: List.append(acc.dice, draw.index + 1) }
     })
     { ..m, rng: rolled.rng, dice: rolled.dice, bid: 0, bidder: 0 }
@@ -83,7 +64,7 @@ init = |seed| roll({
 })
 
 cup : Model, U64 -> List(U64)
-cup = |m, p| List.sublist(m.dice, { start: (p - 1) * 3, len: at(m.scores, p - 1) })
+cup = |m, p| List.sublist(m.dice, { start: (p - 1) * 3, len: (List.get(m.scores, p - 1) ?? 0) })
 
 count : List(U64), U64 -> U64
 count = |dice, face| List.len(List.keep_if(dice, |die| die == face))
@@ -94,7 +75,7 @@ total = |m| List.fold(m.scores, 0, |n, size| n + size)
 following : List(U64), U64 -> U64
 following = |scores, p| {
     order = List.map(seats, |i| (p + i - 1) % 4 + 1)
-    at(List.keep_if(order, |next| at(scores, next - 1) > 0), 0)
+    (List.get(List.keep_if(order, |next| (List.get(scores, next - 1) ?? 0) > 0), 0) ?? 0)
 }
 
 quantity : U64 -> U64
@@ -129,7 +110,7 @@ policy = |mine, size, bid, level| {
     else if level == 1 { if need > 2 { 0 } else { bid + 1 } }
     else if level == 2 {
         if need > known + (others + 5) / 6 { 0 }
-        else if bid == 0 { at(mine, 0) }
+        else if bid == 0 { (List.get(mine, 0) ?? 0) }
         else { bid + 1 }
     }
     else {
@@ -154,9 +135,9 @@ challenge = |m| {
     face = pip(m.bid)
     actual = List.fold(seats, 0, |n, p| n + count(cup(m, p), face))
     loser = if actual >= quantity(m.bid) { m.seat } else { m.bidder }
-    left = at(m.scores, loser - 1) - 1
+    left = (List.get(m.scores, loser - 1) ?? 0) - 1
     scores = put(m.scores, loser - 1, left)
-    survivors = List.keep_if(seats, |p| at(scores, p - 1) > 0)
+    survivors = List.keep_if(seats, |p| (List.get(scores, p - 1) ?? 0) > 0)
     done = List.len(survivors) == 1
     opener = if left > 0 { loser } else { following(scores, loser) }
     notice = "P${m.bidder.to_str()} bid ${label(m.bid)}. Saw ${actual.to_str()}. P${loser.to_str()} -1"
@@ -230,8 +211,8 @@ outcome = |m|
     if !m.done { "in_progress" }
     else {
         best = high(m.scores)
-        leaders = List.keep_if(seats, |p| at(m.scores, p - 1) == best)
-        if List.len(leaders) > 1 { "draw" } else { "p${at(leaders, 0).to_str()}" }
+        leaders = List.keep_if(seats, |p| (List.get(m.scores, p - 1) ?? 0) == best)
+        if List.len(leaders) > 1 { "draw" } else { "p${(List.get(leaders, 0) ?? 0).to_str()}" }
     }
 
 cpu : Model -> Bool
@@ -240,7 +221,7 @@ cpu = |m| !m.done and m.seat > m.humans
 standings : Model -> Str
 standings = |m| Str.join_with(List.map(seats, |p| {
     who = if p > m.humans { "C" } else { "P" }
-    "${who}${p.to_str()} ${at(m.scores, p - 1).to_str()}"
+    "${who}${p.to_str()} ${(List.get(m.scores, p - 1) ?? 0).to_str()}"
 }), "   ")
 
 settings : Model -> Str
@@ -265,12 +246,12 @@ records = |m| {
     automatic = if cpu(m) { "true" } else { "false" }
     summary = "Summit Bluff ${phase}, ${standings(m)}"
     result = "{\"app_id\":\"summit-bluff\",\"result_kind\":\"match\",\"players\":[\"p1\",\"p2\",\"p3\",\"p4\"],\"score\":${score},\"outcome\":\"${phase}\",\"summary\":\"${summary}\"}"
-    points = "\"p1\":${at(m.scores, 0).to_str()},\"p2\":${at(m.scores, 1).to_str()},\"p3\":${at(m.scores, 2).to_str()},\"p4\":${at(m.scores, 3).to_str()}"
+    points = "\"p1\":${(List.get(m.scores, 0) ?? 0).to_str()},\"p2\":${(List.get(m.scores, 1) ?? 0).to_str()},\"p3\":${(List.get(m.scores, 2) ?? 0).to_str()},\"p4\":${(List.get(m.scores, 3) ?? 0).to_str()}"
     "{${points},\"humans\":${m.humans.to_str()},\"difficulty\":${m.difficulty.to_str()},\"seat\":${m.seat.to_str()},\"cpu\":${automatic},\"score\":${score},\"app_result\":${result}}"
 }
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |acc, b| update(acc, 1, as_text([b])))
+play = |m, keys| Tape.play(m, keys, |acc, b| update(acc, 1, b))
 
 # Recompute scores and secret information from the initial seed. Reject
 # noncanonical, invalid or trailing actions by exact round-trip equality.

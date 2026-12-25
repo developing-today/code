@@ -4,18 +4,18 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `pool` |
-| **Title** | Backroom Pool Table |
-| **Status** | `implemented-on-main` |
-| **Type** | `world-furniture` |
-| **Genre / Tags / Era** | Billiards / cue-sports simulation; persistent-world, physics, scoreless, social; tabletop |
-| **Catalog Issue(s)** | #28437, #28443 (Spec 2 Super World persistent mini-games) |
-| **Program Issue(s)** | #27657, #27684 (Backroom camera + CRT), #28315 |
-| **Code Location** | `pkgs/id-explorer/super/backroom.mjs (tests: `pkgs/id-explorer/super/backroom.test.mjs`, docs: `pkgs/id-explorer/super/backroom.md`)` |
-| **Drive Provenance** | Launchpad/Super feedback (`1TuxeCX6uve_iTQhUVsXLz2oGrQPeq554mqS75AS3dnc`, lines 81-83) — persistent shared pool table, real physics animation (not teleporting to end state), every shot/reset/player recorded in ID Graph. |
-| **Last Verified** | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`) |
+| Field                  | Value                                                                                                                                                                                                                       |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Slug**               | `pool`                                                                                                                                                                                                                      |
+| **Title**              | Backroom Pool Table                                                                                                                                                                                                         |
+| **Status**             | `implemented-on-main`                                                                                                                                                                                                       |
+| **Type**               | `world-furniture`                                                                                                                                                                                                           |
+| **Genre / Tags / Era** | Billiards / cue-sports simulation; persistent-world, physics, scoreless, social; tabletop                                                                                                                                   |
+| **Catalog Issue(s)**   | #28437, #28443 (Spec 2 Super World persistent mini-games)                                                                                                                                                                   |
+| **Program Issue(s)**   | #27657, #27684 (Backroom camera + CRT), #28315                                                                                                                                                                              |
+| **Code Location**      | `pkgs/id-explorer/super/backroom.mjs (tests: `pkgs/id-explorer/super/backroom.test.mjs`, docs: `pkgs/id-explorer/super/backroom.md`)`                                                                                       |
+| **Drive Provenance**   | Launchpad/Super feedback (`1TuxeCX6uve_iTQhUVsXLz2oGrQPeq554mqS75AS3dnc`, lines 81-83) — persistent shared pool table, real physics animation (not teleporting to end state), every shot/reset/player recorded in ID Graph. |
+| **Last Verified**      | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`)                                                                                                                                                |
 
 ## Core Concept
 
@@ -45,11 +45,11 @@ Persistent shared billiards table inside the Super World backroom. Any visitor c
 
 ## Numeric Values & Tuning Targets
 
-| Field | Value / Target |
-| --- | --- |
-| Table mode | Persistent, scoreless, multi-visitor |
-| Animation | Continuous physics substep playback (no end-state snap) |
-| Persistence target | ID Graph shot/reset history queryable via `id` CLI |
+| Field              | Value / Target                                          |
+| ------------------ | ------------------------------------------------------- |
+| Table mode         | Persistent, scoreless, multi-visitor                    |
+| Animation          | Continuous physics substep playback (no end-state snap) |
+| Persistence target | ID Graph shot/reset history queryable via `id` CLI      |
 
 ## UX & Accessibility Rules
 

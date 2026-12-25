@@ -33,7 +33,7 @@ pub struct FallbackCandidate {
 impl FallbackCandidate {
     /// Build an asset candidate for the rich, static, or tileset rung.
     #[must_use]
-    pub fn asset(
+    pub const fn asset(
         reference: AssetRef,
         retained_tags: BTreeSet<String>,
         retained_filters: Vec<FilterRef>,
@@ -166,13 +166,12 @@ fn validate_candidate(
     if !kind_matches {
         return Err(FallbackError::WrongOutputKind(rung));
     }
-    if let RenderedArt::Glyph(glyph) = &candidate.art {
-        if glyph.as_str().trim().is_empty() || glyph.as_str() == "?" {
+    if let RenderedArt::Glyph(glyph) = &candidate.art
+        && (glyph.as_str().trim().is_empty() || glyph.as_str() == "?") {
             return Err(FallbackError::BlankOrUnknownGlyph(
                 glyph.as_str().to_owned(),
             ));
         }
-    }
     if let Some(tag) = candidate.retained_tags.difference(source_tags).next() {
         return Err(FallbackError::AddsUnknownTag(tag.clone()));
     }
@@ -282,11 +281,11 @@ mod tests {
             assert_eq!(resolved.rung, expected_rung);
             match start_at {
                 Rung::Rich => {
-                    assert!(resolved.dropped_tags.is_empty());
-                    assert!(resolved.dropped_filters.is_empty());
+                    assert_eq!(resolved.dropped_tags, [] as [std::string::String; 0]);
+                    assert_eq!(resolved.dropped_filters, [] as [crate::presentation_asset::FilterRef; 0]);
                 }
                 Rung::Static => {
-                    assert!(resolved.dropped_tags.is_empty());
+                    assert_eq!(resolved.dropped_tags, [] as [std::string::String; 0]);
                     assert_eq!(resolved.dropped_filters, source_filters);
                 }
                 Rung::Tileset => {

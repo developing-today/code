@@ -174,6 +174,70 @@ pub struct GuestBurnSnapshot {
     pub accounts: BTreeMap<String, GuestBurnKeySnapshot>,
 }
 
+impl GuestBurnSnapshot {
+    /// Whether every concurrency slot is currently occupied.
+    #[must_use]
+    pub const fn is_saturated(&self) -> bool {
+        self.in_flight >= self.max_concurrent
+    }
+
+    /// Concurrency slots currently free (`max_concurrent - in_flight`, saturating at zero).
+    #[must_use]
+    pub const fn available_slots(&self) -> usize {
+        self.max_concurrent.saturating_sub(self.in_flight)
+    }
+
+    /// Current slot utilization in permille (`0..=1_000`), or `0` when `max_concurrent` is zero.
+    #[must_use]
+    pub fn utilization_permille(&self) -> u64 {
+        let cap = u128::try_from(self.max_concurrent).unwrap_or(u128::MAX);
+        if cap == 0 {
+            return 0;
+        }
+        let used = u128::try_from(self.in_flight).unwrap_or(u128::MAX);
+        let ratio = used.saturating_mul(1_000) / cap;
+        u64::try_from(ratio.min(1_000)).unwrap_or(1_000)
+    }
+
+    /// Sum of admitted calls across all keys, saturating on overflow.
+    #[must_use]
+    pub fn total_admitted(&self) -> u64 {
+        self.keys
+            .values()
+            .fold(0_u64, |acc, key| acc.saturating_add(key.admitted))
+    }
+
+    /// Sum of wait events across all keys, saturating on overflow.
+    #[must_use]
+    pub fn total_waits(&self) -> u64 {
+        self.keys
+            .values()
+            .fold(0_u64, |acc, key| acc.saturating_add(key.waits))
+    }
+
+    /// Sum of settled fuel across all keys, saturating on overflow.
+    #[must_use]
+    pub fn total_settled_fuel(&self) -> u64 {
+        self.keys
+            .values()
+            .fold(0_u64, |acc, key| acc.saturating_add(key.settled_fuel))
+    }
+
+    /// Sum of cooperative turn yields across all keys, saturating on overflow.
+    #[must_use]
+    pub fn total_yields(&self) -> u64 {
+        self.keys
+            .values()
+            .fold(0_u64, |acc, key| acc.saturating_add(key.yields))
+    }
+
+    /// Number of keys currently classified as long-call workloads.
+    #[must_use]
+    pub fn long_call_key_count(&self) -> usize {
+        self.keys.values().filter(|key| key.long_call).count()
+    }
+}
+
 #[derive(Default)]
 struct KeyCharge {
     in_flight: usize,
@@ -1722,5 +1786,67 @@ mod tests {
             blocker.settle(20_000_000);
         }
         assert_eq!(budget.snapshot().in_flight, 0);
+    }
+
+    #[test]
+    fn guest_burn_snapshot_telemetry_helpers_aggregate_and_bound_values() {
+        let budget = Arc::new(GuestBurnBudget::new(2));
+        let idle = budget.snapshot();
+        assert!(!idle.is_saturated());
+        assert_eq!(idle.available_slots(), 2);
+        assert_eq!(idle.utilization_permille(), 0);
+        assert_eq!(idle.total_admitted(), 0);
+        assert_eq!(idle.total_waits(), 0);
+        assert_eq!(idle.total_settled_fuel(), 0);
+        assert_eq!(idle.total_yields(), 0);
+        assert_eq!(idle.long_call_key_count(), 0);
+
+        let p1 = budget.acquire("world-a", 1_000);
+        let half = budget.snapshot();
+        assert!(!half.is_saturated());
+        assert_eq!(half.available_slots(), 1);
+        assert_eq!(half.utilization_permille(), 500);
+        assert_eq!(half.total_admitted(), 1);
+
+        let p2 = budget.acquire("world-b", 2_000);
+        let full = budget.snapshot();
+        assert!(full.is_saturated());
+        assert_eq!(full.available_slots(), 0);
+        assert_eq!(full.utilization_permille(), 1_000);
+        assert_eq!(full.total_admitted(), 2);
+
+        p1.settle(300);
+        p2.settle(700);
+        let done = budget.snapshot();
+        assert!(!done.is_saturated());
+        assert_eq!(done.available_slots(), 2);
+        assert_eq!(done.total_admitted(), 2);
+        assert_eq!(done.total_settled_fuel(), 1_000);
+        assert_eq!(done.total_yields(), 0);
+
+        let zero_cap = GuestBurnSnapshot {
+            max_concurrent: 0,
+            max_concurrent_per_account: None,
+            in_flight: 0,
+            in_flight_max: 0,
+            keys: BTreeMap::from([(
+                "heavy".to_owned(),
+                GuestBurnKeySnapshot {
+                    in_flight: 0,
+                    admitted: 4,
+                    waits: 2,
+                    settled_fuel: 500,
+                    yields: 3,
+                    turn_checks: 5,
+                    max_turn_fuel_spent: 100,
+                    long_call: true,
+                },
+            )]),
+            accounts: BTreeMap::new(),
+        };
+        assert_eq!(zero_cap.utilization_permille(), 0);
+        assert_eq!(zero_cap.total_waits(), 2);
+        assert_eq!(zero_cap.total_yields(), 3);
+        assert_eq!(zero_cap.long_call_key_count(), 1);
     }
 }

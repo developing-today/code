@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocText
 
 # A rescue tug drifts under inertia on a toroidal cargo yard. Centered
 # velocities 0..4 encode -2..+2. Both half-steps visit cells, so a fast
@@ -114,10 +115,24 @@ tick = |m|
 control : Str -> Bool
 control = |key| key == "w" or key == "a" or key == "s" or key == "d" or key == "x"
 
+# Arrow glyphs / words from on-screen buttons normalize to the tape
+# keys, so snapshots and replays stay canonical.
+normalize : Str -> Str
+normalize = |key|
+    if key == "^" or key == "up" or key == "north" { "w" }
+    else if key == "<" or key == "left" or key == "west" { "a" }
+    else if key == "v" or key == "down" or key == "south" { "s" }
+    else if key == ">" or key == "right" or key == "east" { "d" }
+    else if key == "stop" or key == "brake" { "x" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, raw_key| {
+    key = normalize(raw_key)
     if key == "reset" {
         init(m.shift)
+    } else if key == "next" and m.phase == "docked" {
+        init(m.shift + 1)
     } else if m.phase != "in_progress" {
         m
     } else if control(key) {
@@ -138,6 +153,7 @@ update = |m, _pid, key|
             Err(_) => m
         }
     }
+}
 
 tile : Model, U64 -> Str
 tile = |m, p| {
@@ -174,12 +190,13 @@ view = |m| {
         },
     )
     hint =
-        if m.phase == "docked" { "Docked! All cargo delivered." }
-        else if m.phase != "in_progress" { "${m.phase} - try reset" }
+        if m.phase == "docked" { "Docked! All cargo delivered. [next] new orbits" }
+        else if m.phase != "in_progress" { "${m.phase} - [reset] to retry" }
+        else if m.fuel <= 4 { "LOW FUEL - coast, burn only to dock!" }
         else if count(m) == 4 { "Return to H and stop with X" }
         else { "Collect *  Avoid O (+ next spot)" }
     time_left = 120 - m.ticks
-    "DRIFT SALVAGE   HOLD ${count(m).to_str()}/4${grid}\nFuel ${m.fuel.to_str()}   Time ${time_left.to_str()}   V ${velocity(m.vx)},${velocity(m.vy)}\n${hint}\nWASD thrust  X stop  Next ${m.pending}"
+    "DRIFT SALVAGE   HOLD ${count(m).to_str()}/4   SCORE ${(count(m) * 100).to_str()}${grid}\nFuel ${m.fuel.to_str()}   Time ${time_left.to_str()}   V ${velocity(m.vx)},${velocity(m.vy)}\n${hint}\n[^][<][v][>] thrust  [X stop]  [reset]  Next ${m.pending}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -208,12 +225,6 @@ snapshot = |m| {
     "D1${pad}${m.shift.to_str()}${m.pending}${m.logbook}"
 }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 queue_key : Model, Str -> Model
 queue_key = |m, key|
     if m.phase == "in_progress" and control(key) { { ..m, pending: key } } else { m }
@@ -224,12 +235,12 @@ restore = |text| {
     if List.len(bytes) < 5 or List.len(bytes) > 125 {
         init(0)
     } else {
-        shift = match U64.from_str(as_text(List.sublist(bytes, { start: 2, len: 2 }))) {
+        shift = match U64.from_str(RocText.text_of(List.sublist(bytes, { start: 2, len: 2 }))) {
             Ok(n) => n
             Err(_) => 0
         }
-        played = List.fold(List.drop_first(bytes, 5), init(shift), |acc, b| tick(queue_key(acc, as_text([b]))))
-        m = queue_key(played, as_text(List.sublist(bytes, { start: 4, len: 1 })))
+        played = List.fold(List.drop_first(bytes, 5), init(shift), |acc, b| tick(queue_key(acc, RocText.text_of([b]))))
+        m = queue_key(played, RocText.text_of(List.sublist(bytes, { start: 4, len: 1 })))
         if snapshot(m) == text { m } else { init(0) }
     }
 }
@@ -262,3 +273,6 @@ expect restore(snapshot(depart)) == depart and restore(snapshot(west)) == west
 expect restore(snapshot(delivered)) == delivered and restore("D101...") == init(0)
 expect restore("D115?a") == init(0) and restore("${snapshot(delivered)}.") == init(0)
 expect Str.contains(records(delivered), "\"outcome\":\"docked\"")
+expect coast(init(0), ">", 8) == east and update(init(0), 1, "brake").pending == "x"
+expect update(delivered, 1, "next") == init(1) and update(init(0), 1, "next") == init(0)
+expect Str.contains(view(delivered), "[next]") and Str.contains(view({ ..init(0), fuel: 3 }), "LOW FUEL")

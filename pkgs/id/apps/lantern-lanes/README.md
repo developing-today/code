@@ -13,3 +13,21 @@ A strike needs full power and an inward hook. Aim the final + one space left of 
 All four bowlers complete each frame in order. X is a strike and adds the next two rolls. A slash marks a spare and adds the next roll. A dash means no pins fell. Totals update as bonuses arrive. In frame ten a strike earns two extra deliveries and a spare earns one. After a strike and a partial hit, the third ball faces only the pins still standing. A perfect game scores 300. Ties for the lead are draws.
 
 A replay holds the seed, seat configuration, pending shot and up to 84 committed deliveries. Restoration recomputes the pinfalls, frame changes, bonus points and computer decisions. Reset starts over with the same seed and default settings.
+
+## Platforms and manifest
+
+Declared in `app.toml` (`id = "lantern-lanes"`, `version = "0.1.0"`, web route `/lantern-lanes`):
+
+- **Supported platforms (8):** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/lantern-lanes-web.wasm`), `roc-stdio` (`stdio/main.roc`), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` and includes 7 inline `expect` tests)
+
+## Build and test
+
+From the repository root (remote CI is the supported verification path):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/lantern-lanes/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/lantern-lanes/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/lantern-lanes/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/lantern-lanes/stdio/build.sh
+```

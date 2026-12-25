@@ -6,11 +6,11 @@ Each guess is scored with **bulls** (right digit, right position, marked `X`) an
 
 ## Difficulty Tiers
 
-| Tier | Digits | Max Guesses | Par | Hints | Base Score (unique / repeats) |
-| --- | --- | --- | --- | --- | --- |
-| `classic` | 4 | 12 (+1 repeats) | 6 (+1 repeats) | 2 | 1000 / 1200 |
-| `hard` | 5 | 14 (+1 repeats) | 8 (+1 repeats) | 3 | 1500 / 1750 |
-| `master` | 6 | 16 (+1 repeats) | 10 (+1 repeats) | 4 | 2200 / 2500 |
+| Tier      | Digits | Max Guesses     | Par             | Hints | Base Score (unique / repeats) |
+| --------- | ------ | --------------- | --------------- | ----- | ----------------------------- |
+| `classic` | 4      | 9 (+1 repeats) | 6 (+1 repeats)  | 2     | 1000 / 1200                   |
+| `hard`    | 5      | 11 (+1 repeats) | 8 (+1 repeats)  | 3     | 1500 / 1750                   |
+| `master`  | 6      | 13 (+1 repeats) | 10 (+1 repeats) | 4     | 2200 / 2500                   |
 
 ## Play & Commands
 
@@ -18,9 +18,9 @@ Commands are case-insensitive and invalid input is rejected without consuming a 
 
 - `<digits>` — Submit a guess matching the active code length and repeat policy (for example, `1234` in Classic).
 - `hint` — Reveal one unrevealed digit at its exact position (prefers positions not yet matched as a bull in previous guesses). Costs `150` pts and is limited by the tier's hint budget.
-- `next` (or `new`) — Deal a fresh round while preserving session stats (`streak`, `best_streak`, `rounds_won`, `rounds_played`, `total_score`). Forfeiting an in-progress round that already has guesses resets the active streak.
+- `next` (or `new`) — Deal a fresh round while preserving session stats (`streak`, `best_streak`, `rounds_won`, `rounds_played`, `total_score`). Forfeiting an in-progress round that already has guesses resets the active streak — the same forfeit applies to `mode`, `daily`, `repeats`, and `set` switches mid-round, and mode/repeats switches deal a fresh secret so switching back cannot reuse a known code.
 - `reset` — Restart the current round with the same secret (seeded, daily, or hotseat). Resetting after a round has finished marks it `[REPLAY]` so replaying a revealed code cannot farm streak or score.
-- `set <code>` — Hotseat mode: let another player choose a valid secret for the current mode and repeat policy.
+- `set <code>` — Hotseat mode: let another player choose a valid secret for the current mode and repeat policy. Custom rounds are unscored (no score, streak, or rounds-won credit), since the setter knows the code.
 - `mode classic|hard|master` (or `classic`, `hard`, `master`) — Switch difficulty tier and start a fresh round.
 - `repeats on|off` / `allow-repeats on|off` (or bare `repeats` / `allow-repeats` to toggle) — Toggle repeated digits in codes and guesses.
 - `daily [YYYY-MM-DD|YYYYMMDD]` — Start the deterministic daily challenge for the given date (or a seed-derived date when omitted) using the active mode and repeat setting.
@@ -33,7 +33,7 @@ Commands are case-insensitive and invalid input is rejected without consuming a 
 
 ## Scoring & Ratings
 
-Winning a non-replay round earns:
+Winning a non-replay, non-custom round earns:
 
 - Tier base score (higher when repeat digits are enabled)
 - `+120` pts per guess under par, or `-90` pts per guess over par
@@ -47,3 +47,16 @@ Ratings: `MIRACLE` (1 guess), `MASTERMIND` (2+ under par), `ON PAR`, `SOLID` (wi
 
 - Classic seed `0` deals `3572` via the stream `(61 * rng + 1723) mod 10000` over the shrinking digit pool `0–9` (exact compatibility with the original game).
 - Snapshots use the validated `B2|...` format covering mode, repeat policy, seed, round number, daily date, secret, guesses, hints, and session stats. Legacy `B1s...` / `B1c...` snapshots continue to restore cleanly; malformed or tampered snapshots fall back to `init(0)`.
+
+## Platforms and build
+
+`app.toml` declares `id = "bulls-and-cows"` (`version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/bulls-and-cows"`) and supports `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/bulls-and-cows-web.wasm"`. `game/Game.roc` emits `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` and contains 44 inline `expect` tests.
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

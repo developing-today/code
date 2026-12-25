@@ -4,18 +4,18 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `<slug>` |
-| **Title** | `<Display Name>` |
-| **Status** | `implemented-on-main` \| `branch-ci-gated` \| `prototype` \| `planned` |
-| **Type** | `game` \| `utility` \| `tool` \| `world-furniture` \| `platform-demo` |
-| **Genre / Tags / Era** | `<primary genre>`; `<tags from #28438 199-tag taxonomy>`; `<era>` |
-| **Catalog Issue(s)** | `#28437`, `<Set #28445-#28455>`, `#28438` / `#28443` / `#28444` |
-| **Program Issue(s)** | `#28315`, `<child #28316-#28324>`, `<Super #27657+>` |
-| **Code Location** | `pkgs/id/apps/<slug>/` (or branch/example path) |
-| **Drive Provenance** | Essay (`1CugsgkniYeoTeDmWuqjV7NqkcL75WQd9_AMtB0ymr1g`), Feedback (`1TuxeCX6uve_iTQhUVsXLz2oGrQPeq554mqS75AS3dnc`), Baseline (`1BaVg2Q7_RGFIbxw2ObwsYUhuToUq86xcZM6MLc_u6mM`) |
-| **Last Verified** | `YYYY-MM-DD` (commit SHA or CI run) |
+| Field                  | Value                                                                                                                                                                        |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Slug**               | `<slug>`                                                                                                                                                                     |
+| **Title**              | `<Display Name>`                                                                                                                                                             |
+| **Status**             | `implemented-on-main` \| `branch-ci-gated` \| `prototype` \| `planned`                                                                                                       |
+| **Type**               | `game` \| `utility` \| `tool` \| `world-furniture` \| `platform-demo`                                                                                                        |
+| **Genre / Tags / Era** | `<primary genre>`; `<tags from #28438 199-tag taxonomy>`; `<era>`                                                                                                            |
+| **Catalog Issue(s)**   | `#28437`, `<Set #28445-#28455>`, `#28438` / `#28443` / `#28444`                                                                                                              |
+| **Program Issue(s)**   | `#28315`, `<child #28316-#28324>`, `<Super #27657+>`                                                                                                                         |
+| **Code Location**      | `pkgs/id/apps/<slug>/` (or branch/example path)                                                                                                                              |
+| **Drive Provenance**   | Essay (`1CugsgkniYeoTeDmWuqjV7NqkcL75WQd9_AMtB0ymr1g`), Feedback (`1TuxeCX6uve_iTQhUVsXLz2oGrQPeq554mqS75AS3dnc`), Baseline (`1BaVg2Q7_RGFIbxw2ObwsYUhuToUq86xcZM6MLc_u6mM`) |
+| **Last Verified**      | `YYYY-MM-DD` (commit SHA or CI run)                                                                                                                                          |
 
 ## Core Concept
 
@@ -45,12 +45,12 @@ Summarize the player fantasy, core loop, design inspirations, and what distingui
 
 ## Numeric Values & Tuning Targets
 
-| Parameter | Value / Range | Notes |
-| --- | --- | --- |
-| Tick / frame budget | `<Hz / ms>` | Same-metro target `10 ms`, local apply `<1 ms` (`#28444`) |
-| Board / arena / run size | `<dimensions / caps>` | e.g., rooms, columns, players, episodes |
-| Score / economy / timers | `<values>` | Starting values, caps, decay, cooldowns |
-| Replay / journal budget | `<bytes / ticks>` | Checkpoint cadence and cap |
+| Parameter                | Value / Range         | Notes                                                     |
+| ------------------------ | --------------------- | --------------------------------------------------------- |
+| Tick / frame budget      | `<Hz / ms>`           | Same-metro target `10 ms`, local apply `<1 ms` (`#28444`) |
+| Board / arena / run size | `<dimensions / caps>` | e.g., rooms, columns, players, episodes                   |
+| Score / economy / timers | `<values>`            | Starting values, caps, decay, cooldowns                   |
+| Replay / journal budget  | `<bytes / ticks>`     | Checkpoint cadence and cap                                |
 
 ## UX & Accessibility Rules
 

@@ -20,6 +20,25 @@ import type { EditorView, NodeView } from "prosemirror-view";
  * presentational, so the image's own description has to be carried in
  * the button's name or screen readers lose it.
  */
+/**
+ * Meaningful default alt text derived from a file name (#26259):
+ * directory and extension dropped, separators and camelCase split
+ * into words, camera-style numeric suffixes kept. Returns "" only
+ * when the name carries no words at all, so callers can distinguish
+ * "no description available" from a deliberate decorative empty alt
+ * (the image browser's decorative option sets that explicitly).
+ */
+export function altTextFromFileName(fileName: string): string {
+  const base = fileName.split(/[\\/]/).pop() ?? "";
+  const stem = base.replace(/\.[A-Za-z0-9]{1,8}$/, "");
+  const words = stem
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return words;
+}
+
 function editLabel(alt: unknown): string {
   return typeof alt === "string" && alt.trim() !== "" ? `Edit image alt text: ${alt}` : "Edit image alt text";
 }

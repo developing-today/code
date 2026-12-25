@@ -53,7 +53,10 @@ fn tampered_signature_and_reserved_extensions_mismatch_are_refused() {
     let decl = gemini_platform_declaration(id, 1, 1_700_000_000);
     let mut signed = SignedPlatformDeclaration::sign(decl, &key);
     signed.signature[0] ^= 0xff;
-    assert_eq!(signed.verify_signature(), Err(PlatformRefusal::BadSignature));
+    assert_eq!(
+        signed.verify_signature(),
+        Err(PlatformRefusal::BadSignature)
+    );
 
     let mut bad_ext = gemini_platform_declaration(id, 2, 1_700_000_000);
     bad_ext.reserved_extensions.clear();

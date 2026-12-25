@@ -1,3 +1,9 @@
+## Reference semantic world app targeting `./platform.roc` + `../roc-world/package.roc`.
+##
+## ABI contract (`../roc-world/ABI.md`): implements the eight-hook world
+## program record (`init`, `update`, `view`, `layout`, `records`, `wants`,
+## `snapshot`, `restore`), returning a `lib.Ui` (`Ui.render_json`) document
+## for the telnet presenter.
 app [program] {
     pf: platform "./platform.roc",
     lib: "../roc-world/package.roc",

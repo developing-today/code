@@ -70,7 +70,10 @@ describe("file browser", () => {
     expect(document.getElementById("file-list-live")?.getAttribute("aria-live")).toBe("polite");
     expect(document.getElementById("file-list-live")?.textContent).toContain("alpha.md");
 
-    const key = (k: string) => rows[Number(rows.findIndex((r) => r.getAttribute("aria-selected") === "true"))].dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+    const key = (k: string) =>
+      rows[Number(rows.findIndex((r) => r.getAttribute("aria-selected") === "true"))].dispatchEvent(
+        new KeyboardEvent("keydown", { key: k, bubbles: true }),
+      );
     key("ArrowDown");
     expect(rows.map((r) => r.getAttribute("aria-selected"))).toEqual(["false", "true", "false"]);
     expect(rows.map((r) => r.tabIndex)).toEqual([-1, 0, -1]);
@@ -97,7 +100,12 @@ describe("file browser", () => {
     const unbind = bindFileListKeyboard();
     const rows = Array.from(document.querySelectorAll<HTMLElement>(".file-item"));
     const clicks: string[] = [];
-    rows.forEach((r) => r.querySelector("a")!.addEventListener("click", (e) => { e.preventDefault(); clicks.push(r.getAttribute("data-name")!); }));
+    for (const r of rows) {
+      r.querySelector("a")!.addEventListener("click", (e) => {
+        e.preventDefault();
+        clicks.push(r.getAttribute("data-name")!);
+      });
+    }
     rows[0].dispatchEvent(new KeyboardEvent("keydown", { key: "g", bubbles: true }));
     expect(document.activeElement).toBe(rows[2]);
     rows[2].dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));

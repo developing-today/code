@@ -94,6 +94,12 @@ impl WorldAccountRegistry {
         self.worlds.is_empty()
     }
 
+    /// Number of worlds configured in this registry.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.worlds.len()
+    }
+
     /// Parse a registry from its JSON file shape:
     /// `{ "worlds": { "<world-id>": { "account": "...", "mode": "creator" } } }`.
     ///
@@ -248,6 +254,28 @@ impl AccountWorldQuota {
             .is_some_and(|worlds| worlds.contains(world))
     }
 
+    /// Number of accounts currently holding at least one world.
+    #[must_use]
+    pub fn account_count(&self) -> usize {
+        self.held.len()
+    }
+
+    /// Total world holds recorded across all accounts.
+    #[must_use]
+    pub fn total_held(&self) -> usize {
+        self.held.values().map(BTreeSet::len).sum()
+    }
+
+    /// Remaining world slots available to `account`, or `None` when unbounded (`max_worlds == 0`).
+    #[must_use]
+    pub fn remaining_for(&self, account: &str) -> Option<u32> {
+        if self.max_worlds == 0 {
+            None
+        } else {
+            Some(self.max_worlds.saturating_sub(self.held_by(account)))
+        }
+    }
+
     /// Record `world` under `account`.
     ///
     /// Returns whether the world is newly held: `true` for a new
@@ -361,6 +389,31 @@ impl AccountStorageQuota {
     #[must_use]
     pub fn charged_by(&self, account: &str) -> u64 {
         self.charged.get(account).copied().unwrap_or(0)
+    }
+
+    /// Number of accounts currently carrying a non-zero storage charge.
+    #[must_use]
+    pub fn account_count(&self) -> usize {
+        self.charged.len()
+    }
+
+    /// Total storage bytes charged across all accounts, saturating on overflow.
+    #[must_use]
+    pub fn total_charged_bytes(&self) -> u64 {
+        self.charged
+            .values()
+            .copied()
+            .fold(0u64, u64::saturating_add)
+    }
+
+    /// Remaining storage bytes available to `account`, or `None` when unbounded (`max_bytes == 0`).
+    #[must_use]
+    pub fn remaining_bytes_for(&self, account: &str) -> Option<u64> {
+        if self.max_bytes == 0 {
+            None
+        } else {
+            Some(self.max_bytes.saturating_sub(self.charged_by(account)))
+        }
     }
 
     /// Charge `bytes` to `account`, or refuse the whole charge.

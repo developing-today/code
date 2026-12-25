@@ -19,3 +19,18 @@ total wins, with joint leaders drawing.
 
 The deterministic seed and replay contain private choices. The hand
 cover is for trusted pass-and-play, not cryptographic secrecy.
+
+## Platforms and build
+
+`app.toml` (`id = "harbor-auction"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/harbor-auction`) declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/harbor-auction-web.wasm"` (`game/Game.roc` returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` and includes 23 inline `expect` tests).
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```
+
+Word/button controls (`left/right/bid/hint/auto/next`) mirror A/D/X/B; `hint` (after reveal only) selects the suggested bid and `next` starts a fresh auction keeping seats and level.

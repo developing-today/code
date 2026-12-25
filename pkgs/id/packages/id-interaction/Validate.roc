@@ -43,6 +43,62 @@ Validate := {}.{
         }
     }
 
+    ## Whether text is empty or consists solely of ASCII space, tab, CR, or LF.
+    is_blank : Str -> Bool
+    is_blank = |raw| {
+        bytes = Str.to_utf8(raw)
+        List.all(bytes, |byte| byte == 32 or byte == 9 or byte == 13 or byte == 10)
+    }
+
+    ## Require non-blank UTF-8 text whose byte length is within `[min_bytes, max_bytes]`.
+    bounded_text : Str, U64, U64 -> Try(Str, [InvalidBounds, TooShort, TooLong, Blank])
+    bounded_text = |raw, min_bytes, max_bytes| {
+        if min_bytes > max_bytes {
+            Err(InvalidBounds)
+        } else {
+            len = Str.count_utf8_bytes(raw)
+            if len > max_bytes {
+                Err(TooLong)
+            } else {
+                bytes = Str.to_utf8(raw)
+                if List.all(bytes, |byte| byte == 32 or byte == 9 or byte == 13 or byte == 10) {
+                    Err(Blank)
+                } else if List.len(bytes) < min_bytes {
+                    Err(TooShort)
+                } else {
+                    # Do not reuse raw after conversion on wasm32.
+                    Ok(Str.from_utf8_lossy(bytes))
+                }
+            }
+        }
+    }
+
+    ## Validate a non-empty, bounded printable-ASCII token (`0x21..=0x7E`, no whitespace).
+    ascii_token : Str, U64 -> Try(Str, [TooLong, Blank, InvalidChar])
+    ascii_token = |raw, byte_limit| {
+        if Str.count_utf8_bytes(raw) > byte_limit {
+            Err(TooLong)
+        } else {
+            bytes = Str.to_utf8(raw)
+            if List.len(bytes) == 0 {
+                Err(Blank)
+            } else if List.any(bytes, |byte| byte < 33 or byte > 126) {
+                Err(InvalidChar)
+            } else {
+                Ok(Str.from_utf8_lossy(bytes))
+            }
+        }
+    }
+
+    ## Accept `raw` only when it exactly matches an entry in `allowed`.
+    one_of : Str, List(Str) -> Try(Str, [NotAllowed])
+    one_of = |raw, allowed| {
+        if List.any(allowed, |option| option == raw) {
+            Ok(raw)
+        } else {
+            Err(NotAllowed)
+        }
+    }
 }
 
 accumulate : List(U8), U64, U64, U64, U64 -> Try(U64, [InvalidBounds, BadDigits, OutOfRange])
@@ -57,3 +113,18 @@ accumulate = |bytes, index, value, lower, upper| match List.get(bytes, index) {
         }
     }
 }
+
+expect Validate.is_blank("")
+expect Validate.is_blank(" \t\r\n")
+expect !Validate.is_blank(" a ")
+expect Validate.bounded_text("hello", 3, 8) == Ok("hello")
+expect Validate.bounded_text("hi", 3, 8) == Err(TooShort)
+expect Validate.bounded_text("too long text", 3, 8) == Err(TooLong)
+expect Validate.bounded_text("    ", 3, 8) == Err(Blank)
+expect Validate.bounded_text("hello", 9, 4) == Err(InvalidBounds)
+expect Validate.ascii_token("v1.2-rc", 16) == Ok("v1.2-rc")
+expect Validate.ascii_token("", 16) == Err(Blank)
+expect Validate.ascii_token("has space", 16) == Err(InvalidChar)
+expect Validate.ascii_token("toolongtoken", 4) == Err(TooLong)
+expect Validate.one_of("dark", ["light", "dark"]) == Ok("dark")
+expect Validate.one_of("sepia", ["light", "dark"]) == Err(NotAllowed)

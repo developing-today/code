@@ -3,6 +3,8 @@ id = "laundry-symbols"
 name = "Laundry & Fabric Care Symbol Decoder"
 version = "0.1.0"
 description = "Offline decoder for ISO care symbols: wash, dry, iron and bleach instructions in plain language."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

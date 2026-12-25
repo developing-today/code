@@ -1,6 +1,6 @@
 # Design: the hosting-shape contract
 
-This chapter is a design record: it states the hosting-shape contract for ID worlds — the four shapes a world package can live in, what the platform owes each shape, and the rules a shape change must obey. It names its tracking issue, [#18848](https://github.com/developing-today/code/issues/18848) (IDEA-0520), and its source chapter, [Scale, hosting shapes, and the long horizon](../research/research-scale-hosting.md), which holds the measurements and reasoning behind the contract. Nothing in this chapter describes shipped behaviour: no shape checker, shape enum or per-shape obligation type exists in any crate today, and this record is the artefact later validation work checks against.
+This chapter is a design record: it states the hosting-shape contract for ID worlds — the four shapes a world package can live in, what the platform owes each shape, and the rules a shape change must obey. It names its tracking issue, [#18848](https://github.com/developing-today/code/issues/18848) (IDEA-0520), and its source chapter, [Scale, hosting shapes, and the long horizon](../research/research-scale-hosting.md), which holds the measurements and reasoning behind the contract. This chapter states the contract against which validation work is checked. The core shape enum, per-shape obligation struct, and graduation invariant checker now ship in `crates/id-worlds/src/instance_pool/mod.rs` (see "What exists today" below); end-to-end validation of every prose obligation per shape remains open under #18848.
 
 ## The discrepancy this record resolves
 
@@ -53,6 +53,16 @@ Each obligation below is stated so it can be checked: a validation run, a test o
 - **Invariant.** A world's identity, journal and capability rules do not change when its hosting does.
 - **Shape change is an operations event.** Moving a world between shapes is export, move, restore, re-announce — never an app change. An app that must be modified to survive a shape change is evidence of a platform bug.
 - **One-shape features are platform bugs.** A feature that works in only one shape violates this contract; the defect is filed against the platform, not the shape.
+
+## What exists today
+
+Grounded in `crates/id-worlds/src/instance_pool/` and `crates/id-cli/src/cli/host.rs`:
+
+- **Shape enum and wire spellings.** `id_worlds::instance_pool::HostingShape` defines the four variants `SoloLan`, `FriendTicket`, `CommunityHub`, and `HostedBackstop`, serialized as `solo_lan`, `friend_ticket`, `community_hub`, and `hosted_backstop` (`FromStr` also accepts kebab-case and the short aliases `lan`, `ticket`, `community`, and `hosted`).
+- **Per-shape obligation type.** `HostingShape::obligations(self)` returns a `ShapeObligations` struct recording `requires_endpoint_ticket`, `allows_custom_encrypted_relay`, `supports_multi_instance_pool`, `requires_central_hosted_custody`, and `preserves_world_id_on_graduation`.
+- **Graduation invariant checker.** `verify_graduation_invariants(&GraduationSnapshot, &GraduationSnapshot) -> Result<(), GraduationError>` enforces that `world_id`, `journal_schema`, and `capabilities` stay identical across shape graduations (`SoloLan -> FriendTicket -> CommunityHub -> HostedBackstop`).
+- **Controllers and CLI surface.** `LanGameHostController` and `InstancePoolOrchestrator` drive LAN hosting and multi-instance pool scaling, exposed through `id host lan` (`start`, `discover`, `ticket`, `status`) and `id host pool` (`status`, `spawn`, `route`, `scale`, `peers`, `drain`).
+- **Still open under #18848.** End-to-end validation of every prose obligation per shape (solo-shape restore-drill validation, community-hub operator-as-participant succession, and hosted backstop custody verification).
 
 ## What this contract is not
 

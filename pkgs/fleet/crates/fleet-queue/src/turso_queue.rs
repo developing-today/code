@@ -4093,6 +4093,22 @@ mod tests {
     }
 
     #[test]
+    fn priority_recheck_preserves_external_wait_23208() {
+        let mut row = claimable_row(valid_payload());
+        row["priority"] = json!(15);
+        row["status"] = json!("blocked");
+        row["last_error"] =
+            json!("quarantined by claim path: packet.priority: 15 is not on the design scale");
+        row["ready_condition"] = json!({"kind": "external", "event": "event_drain_report"});
+        assert_eq!(
+            quarantine_recheck_verdict(&row),
+            QuarantineRecheck::NotApplicable
+        );
+        row["ready_condition"] = Value::Null;
+        assert_eq!(quarantine_recheck_verdict(&row), QuarantineRecheck::Release);
+    }
+
+    #[test]
     fn quarantine_recheck_rotates_its_window_9609() {
         // #9609 oracle: rows the rechecker evaluates and leaves
         // blocked without another write get the rotation touch, so

@@ -1,4 +1,10 @@
 import lib.RocCap
+import lib.RocJson
+import lib.Pointer
+import rng.Rng
+import kit.Record
+import lib.RocList
+import kit.Tape
 
 # Pipe Puzzle: rotate tiles on a 7 x 5 grid so water from the source on
 # the left edge reaches the drain on the right edge.
@@ -72,22 +78,13 @@ seed_count = 90
 at : List(U64), U64 -> U64
 at = |items, i| List.get(items, i) ?? 0
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 ## ---- tiles ---------------------------------------------------------------------
 
 turn : U64 -> U64
 turn = |mask| (mask * 2) % 16 + mask / 8
 
 turned : U64, U64 -> U64
-turned = |mask, times| List.fold(indices(times), mask, |acc, _i| turn(acc))
+turned = |mask, times| List.fold(RocList.indices(times), mask, |acc, _i| turn(acc))
 
 opposite : U64 -> U64
 opposite = |side| turn(turn(side))
@@ -109,18 +106,6 @@ beyond = |pos, side| {
 
 ## ---- seeded grid ---------------------------------------------------------------
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
-}
-
 Route : { rng : U64, y : U64, spots : List(U64), masks : List(U64) }
 
 ## The squares of one column, from row `y` to row `target`, entered from
@@ -129,7 +114,7 @@ column : U64, U64, U64 -> { spots : List(U64), masks : List(U64) }
 column = |x, y, target| {
     lo = if y < target { y } else { target }
     hi = if y < target { target } else { y }
-    rows = List.map(indices(hi - lo + 1), |k| if y <= target { y + k } else { y - k })
+    rows = List.map(RocList.indices(hi - lo + 1), |k| if y <= target { y + k } else { y - k })
     spots = List.map(rows, |r| r * width + x)
     masks = List.map(rows, |r| {
         into = if r == y { west } else if y < target { north } else { south }
@@ -143,22 +128,22 @@ Grid : { tiles : List(U64), source : U64, drain : U64, route : List(U64) }
 
 grid_for : U64 -> Grid
 grid_for = |seed| {
-    first = sample(seed + 1, height)
-    second = sample(first.rng, height)
-    walked = List.fold(indices(width), { rng: second.rng, y: first.index, spots: [], masks: [] }, |acc, x| {
-        pick = sample(acc.rng, height)
+    first = Rng.park_miller_sample(seed + 1, height)
+    second = Rng.park_miller_sample(first.rng, height)
+    walked = List.fold(RocList.indices(width), { rng: second.rng, y: first.index, spots: [], masks: [] }, |acc, x| {
+        pick = Rng.park_miller_sample(acc.rng, height)
         target = if x == width - 1 { second.index } else { pick.index }
         part = column(x, acc.y, target)
         { rng: pick.rng, y: target, spots: List.concat(acc.spots, part.spots), masks: List.concat(acc.masks, part.masks) }
     })
-    dealt = List.fold(indices(cell_count), { rng: walked.rng, tiles: [] }, |acc, pos| {
-        on_route = List.find_first(indices(List.len(walked.spots)), |k| at(walked.spots, k) == pos)
-        kind = sample(acc.rng, 7)
+    dealt = List.fold(RocList.indices(cell_count), { rng: walked.rng, tiles: [] }, |acc, pos| {
+        on_route = List.find_first(RocList.indices(List.len(walked.spots)), |k| at(walked.spots, k) == pos)
+        kind = Rng.park_miller_sample(acc.rng, 7)
         base = match on_route {
             Ok(k) => at(walked.masks, k)
             Err(_) => if kind.index < 2 { north + south } else if kind.index < 6 { north + east } else { cross }
         }
-        spin = sample(kind.rng, 4)
+        spin = Rng.park_miller_sample(kind.rng, 4)
         { rng: spin.rng, tiles: List.append(acc.tiles, turned(base, spin.index)) }
     })
     { tiles: dealt.tiles, source: first.index, drain: second.index, route: walked.spots }
@@ -183,7 +168,7 @@ period : Model -> U64
 period = |m| if m.difficulty == 1 { 4 } else if m.difficulty == 3 { 2 } else { 3 }
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 place : U64 -> Str
 place = |pos| "column ${(pos % width + 1).to_str()}, row ${(pos / width + 1).to_str()}"
@@ -234,9 +219,12 @@ act = |m, key| {
     tile = at(m.tiles, m.cursor)
     if target != 99 {
         { ..m, cursor: target, path: "${m.path}${key}" }
+    } else if key == "u" {
+        # Undo a rotation: three more quarter turns put the tile back.
+        act(act(act(m, "x"), "x"), "x")
     } else if key == "x" and tile != cross and !filled_at(m, m.cursor) {
         tiles = List.set(m.tiles, m.cursor, turn(tile)) ?? m.tiles
-        { ..m, tiles, path: "${m.path}x" }
+        { ..m, tiles, path: "${m.path}x", notice: "Turned ${place(m.cursor)}." }
     } else if key == "f" {
         poured = { ..m, pours: m.pours + 1, path: "${m.path}f" }
         advance(poured)
@@ -249,9 +237,48 @@ act = |m, key| {
 capped : Model -> Model
 capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost", notice: "Out of time. Reset to retry." } } else { m }
 
+## A click rotates the clicked tile (walking the cursor there on the
+## tape, so restore replays it); the button row pours / changes level /
+## resets. Board rows are view rows 1-5, tiles three columns wide after
+## the source marker.
+pointer = |m, raw| match RocJson.decode(raw) {
+    Ok(event) => {
+        tap = Pointer.read(event)
+        if !(tap.release and tap.is_click and tap.button == "primary") {
+            m
+        } else if tap.y >= 9 {
+            if tap.x <= 7 { update(m, 1, "f") }
+            else if tap.x <= 16 { update(m, 1, "v") }
+            else { init(m.seed) }
+        } else if m.phase != "in_progress" {
+            m
+        } else if tap.y >= 1 and tap.y <= height and tap.x >= 1 {
+            col = (tap.x - 1) / 3
+            if col >= width {
+                m
+            } else {
+                target = (tap.y - 1) * width + col
+                walked = List.fold(RocList.indices(height), m, |acc, _i|
+                    if acc.cursor / width < target / width { act(acc, "s") }
+                    else if acc.cursor / width > target / width { act(acc, "w") }
+                    else { acc })
+                walked2 = List.fold(RocList.indices(width), walked, |acc, _i|
+                    if acc.cursor % width < target % width { act(acc, "d") }
+                    else if acc.cursor % width > target % width { act(acc, "a") }
+                    else { acc })
+                capped(act(walked2, "x"))
+            }
+        } else {
+            m
+        }
+    }
+    Err(_) => m
+}
+
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+    if Str.contains(key, "{") and !(RocCap.is_beat(key)) { pointer(m, key) }
+    else if key == "reset" { init(m.seed) }
     else if m.phase != "in_progress" { m }
     else if RocCap.is_beat(key) { if m.path == "" { m } else { capped(tick(m)) } }
     else if key == "v" and m.path == "" { { ..m, difficulty: 1 + m.difficulty % 3 } }
@@ -288,10 +315,10 @@ square = |m, pos| {
 
 board : Model -> Str
 board = |m| {
-    rows = List.map(indices(height), |y| {
+    rows = List.map(RocList.indices(height), |y| {
         left = if y == m.source { ">" } else { " " }
         right = if y == m.drain { ">" } else { " " }
-        cells = Str.join_with(List.map(indices(width), |x| square(m, y * width + x)), "")
+        cells = Str.join_with(List.map(RocList.indices(width), |x| square(m, y * width + x)), "")
         "${left}${cells}${right}"
     })
     Str.join_with(rows, "\n")
@@ -306,7 +333,7 @@ timing = |m|
 
 view : Model -> Str
 view = |m| {
-    hint = if m.path == "" { "WASD cursor  X rotate  F pour now  V level before play" } else { "WASD cursor  X rotate  F pour now" }
+    hint = if m.path == "" { "WASD cursor  X rotate  U undo  F pour  V level before play - or click a tile\n[Pour] [Level] [Reset]" } else { "WASD cursor  X rotate  U undo  F pour - or click a tile\n[Pour] [Level] [Reset]" }
     "PIPE PUZZLE  ${level(m)}  ${score(m).to_str()} pts\n${board(m)}\n${timing(m)}\n${m.notice}\n${hint}"
 }
 
@@ -314,40 +341,28 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    points = score(m).to_str()
-    result = "{\"app_id\":\"pipe-puzzle\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${points},\"outcome\":\"${m.phase}\",\"summary\":\"Pipe Puzzle ${m.phase} on ${level(m)}, ${points} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${points},\"p1\":${points},\"filled\":${List.len(m.filled).to_str()},\"pours\":${m.pours.to_str()},\"beats\":${m.beats.to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "pipe-puzzle", title: "Pipe Puzzle", phase: m.phase, level: level(m), difficulty: m.difficulty, score: score(m),
+    fields: [{ name: "filled", value: List.len(m.filled) }, { name: "pours", value: m.pours }, { name: "beats", value: m.beats }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 
 ## Replays keys, with a dot for each beat.
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, as_text([b])) })
+play = |m, keys| Tape.play(m, keys, step_key)
+
+## A dot on the tape is a manual tick.
+step_key : Model, Str -> Model
+step_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed and the starting level; the tape holds every
 # accepted input, so restore recomputes the grid, the water and the score.
 snapshot : Model -> Str
-snapshot = |m| "PP1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("PP1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("PP1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            start = init(seed - 10)
-            replay = play({ ..start, difficulty }, as_text(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "PP1", { seeds: seed_count, levels: 3, budget: max_path }, |seed, picked| { ..init(seed), difficulty: picked }, step_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -364,7 +379,7 @@ expect {
     grid = grid_for(0)
     grid.source == 0 and grid.drain == 3 and List.len(grid.route) == 18 and List.take_first(grid.tiles, 5) == [10, 3, 6, 12, 9]
 }
-expect List.all(indices(seed_count), |s| {
+expect List.all(RocList.indices(seed_count), |s| {
     grid = grid_for(s)
     List.len(grid.tiles) == cell_count and List.first(grid.route) == Ok(grid.source * width) and List.last(grid.route) == Ok(grid.drain * width + width - 1)
 })
@@ -385,7 +400,7 @@ expect {
     harder.difficulty == 3 and play(harder, "dv").difficulty == 3 and play(init(0), "vvv").difficulty == 2
 }
 expect {
-    tape = List.fold(indices(300), "", |acc, _i| "${acc}da")
+    tape = List.fold(RocList.indices(300), "", |acc, _i| "${acc}da")
     out = play(init(0), tape)
     out.phase == "lost" and Str.count_utf8_bytes(out.path) == max_path and out.notice == "Out of time. Reset to retry."
 }
@@ -395,3 +410,12 @@ expect restore("${snapshot(play(init(0), "ff"))}x") == init(0)
 expect restore("PP1104") == init(0) and restore("PP1002") == init(0) and restore("PP1") == init(0) and restore("bad") == init(0)
 expect Str.contains(view(init(0)), ">") and Str.contains(view(init(0)), "V level before play")
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"")
+
+# Click-to-rotate, undo and buttons (lane QS). A click on the first tile
+# walks the cursor there and turns it, recorded on the tape.
+expect {
+    clicked = update(init(0), 1, "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":2,\"y\":1}")
+    clicked.cursor == 0 and clicked.tiles != init(0).tiles and restore(snapshot(clicked)) == clicked
+}
+expect play(init(0), "xu").tiles == init(0).tiles
+expect Str.contains(view(init(0)), "[Pour] [Level] [Reset]")

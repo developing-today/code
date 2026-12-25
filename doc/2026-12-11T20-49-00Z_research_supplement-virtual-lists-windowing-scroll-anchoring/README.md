@@ -55,3 +55,9 @@ When true JS windowing is required (>5,000 rows), follow the W3C ARIA Feed patte
 3. [MDN: ResizeObserver API](https://developer.mozilla.org/en-US/docs/Web/API/ResizeObserver)
 4. [TanStack Virtual Documentation](https://tanstack.com/virtual/latest)
 5. [W3C WAI-ARIA Feed Pattern](https://www.w3.org/WAI/ARIA/apg/patterns/feed/)
+| List Scale | Recommended Approach in ID | Key Guardrail |
+| :--- | :--- | :--- |
+| < 300 rows | Plain semantic DOM + pagination or load-more | Preserves native `Ctrl+F`, text selection, and zero JS complexity |
+| 300 - 3,000 rows | Semantic DOM with `content-visibility: auto` and `contain-intrinsic-size` | Measure realistic average row height to avoid jumpy scrollbar thumb |
+| > 3,000 rows | JS virtualizer (`overflow-anchor: none`, shared `ResizeObserver`) + in-app search | Pin focused row in DOM even while scrolled off-screen; expose `aria-posinset`/`aria-setsize` |
+| Live tailing logs / chat | Auto-follow bottom only when user is within threshold (e.g., 48px) of bottom | Show a "Jump to latest" pill instead of yanking scroll position while reading history |

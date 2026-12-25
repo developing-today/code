@@ -12,6 +12,24 @@
 # marked corner, or removes the rectangle under the cursor. A rectangle that
 # breaks the rule is drawn with #; a good one with its own letter. The puzzle
 # is solved when the rectangles cover the grid and none shows #.
+#
+# Word aliases (up/down/left/right, mark/corner, drop/remove, difficulty,
+# hint) are normalized to the canonical path keys w/a/s/d/x/f/v/h before
+# anything is recorded, so a snapshot only ever holds canonical keys. H is a
+# hint: it jumps the cursor to the first cell of the first bad rectangle, or
+# to the first uncovered square, and each hint in the path costs 25 points.
+# After a win or a loss, `next` starts seed + 1 at the same difficulty; like
+# `reset` it is not recorded in the path, it starts a fresh model.
+#
+# Score is live, not just on a solve: 10 points per cell in a good
+# rectangle, -5 per cell in a bad (#) rectangle and -25 per hint, with that
+# live part clamped at 0. Solving adds the old bonus on top: 500, plus 10
+# for every x/f press under three times the count of numbers.
+import kit.Record
+import kit.Tape
+import lib.RocText
+import lib.RocList
+
 Rect : { r0 : U64, c0 : U64, r1 : U64, c1 : U64 }
 
 Model : {
@@ -44,15 +62,6 @@ seed_count = 90
 
 letters : List(U8)
 letters = Str.to_utf8("abcdefghijklmnopqrstuvwxyz")
-
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 easy_bank : List(Str)
 easy_bank = [
@@ -112,7 +121,7 @@ deal = |seed, difficulty| {
     bank = if difficulty == 1 { easy_bank } else if difficulty == 2 { normal_bank } else { hard_bank }
     text = Str.to_utf8(List.get(bank, seed % 12) ?? "")
     variant = (seed / 12 + seed) % 8
-    List.map(indices(n * n), |i| {
+    List.map(RocList.indices(n * n), |i| {
         r0 = i / n
         c0 = i % n
         r1 = if variant % 2 == 1 { c0 } else { r0 }
@@ -139,7 +148,7 @@ init = |seed| start(seed, 2)
 ## ---- rules -----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 holds : Rect, U64, U64 -> Bool
 holds = |q, r, c| r >= q.r0 and r <= q.r1 and c >= q.c0 and c <= q.c1
@@ -154,7 +163,7 @@ overlaps = |a, b| !(a.r1 < b.r0 or b.r1 < a.r0 or a.c1 < b.c0 or b.c1 < a.c0)
 rect_ok : Model, Rect -> Bool
 rect_ok = |m, q| {
     n = side(m.difficulty)
-    found = List.keep_if(List.map(indices(n * n), |i| if holds(q, i / n, i % n) { List.get(m.clues, i) ?? 0 } else { 0 }), |v| v != 0)
+    found = List.keep_if(List.map(RocList.indices(n * n), |i| if holds(q, i / n, i % n) { List.get(m.clues, i) ?? 0 } else { 0 }), |v| v != 0)
     List.len(found) == 1 and (List.first(found) ?? 0) == area(q)
 }
 
@@ -179,6 +188,28 @@ owner = |m, r, c| {
 
 clue_count : Model -> U64
 clue_count = |m| List.count_if(m.clues, |v| v != 0)
+
+## How many numbers a rectangle holds, good or bad.
+rect_clue_count : Model, Rect -> U64
+rect_clue_count = |m, q| {
+    n = side(m.difficulty)
+    List.count_if(RocList.indices(n * n), |i| holds(q, i / n, i % n) and (List.get(m.clues, i) ?? 0) != 0)
+}
+
+## Cells in rectangles that obey the rule, and cells in # rectangles.
+good_cells : Model -> U64
+good_cells = |m| List.fold(m.rects, 0, |acc, q| if rect_ok(m, q) { acc + area(q) } else { acc })
+
+bad_cells : Model -> U64
+bad_cells = |m| List.fold(m.rects, 0, |acc, q| if rect_ok(m, q) { acc } else { acc + area(q) })
+
+bad_count : Model -> U64
+bad_count = |m| List.count_if(m.rects, |q| !rect_ok(m, q))
+
+## Hints taken, counted from the canonical `h` keys in the path (104 is
+## `h`), so the cost replays from a snapshot with no extra state.
+hints : Model -> U64
+hints = |m| List.count_if(Str.to_utf8(m.path), |b| b == 104)
 
 ## ---- play ----------------------------------------------------------------------
 
@@ -232,27 +263,95 @@ erase = |m| {
     }
 }
 
+## Index of the first bad rectangle, or `missing`.
+first_bad : Model -> U64
+first_bad = |m| {
+    hits = List.keep_if(List.map_with_index(m.rects, |q, k| if rect_ok(m, q) { 0 } else { k + 1 }), |k| k != 0)
+    (List.first(hits) ?? (missing + 1)) - 1
+}
+
+## First uncovered square in reading order, or `missing`.
+first_uncovered : Model -> U64
+first_uncovered = |m| {
+    n = side(m.difficulty)
+    hits = List.keep_if(RocList.indices(n * n), |i| owner(m, i / n, i % n) == missing)
+    List.first(hits) ?? missing
+}
+
+## H jumps to the problem: the first cell of the first bad rectangle if
+## there is one, else the first uncovered square. It records the canonical
+## `h` in the path (so it counts toward max_path and can cap the run as
+## lost, like any other recorded key, and its 25-point cost is the count of
+## `h` keys on replay). A marked corner is left standing.
+hint_move : Model -> Model
+hint_move = |m| {
+    n = side(m.difficulty)
+    k = first_bad(m)
+    i = first_uncovered(m)
+    if k != missing {
+        q = List.get(m.rects, k) ?? { r0: 0, c0: 0, r1: 0, c1: 0 }
+        { ..m, cx: q.c0, cy: q.r0, path: "${m.path}h" }
+    } else if i != missing {
+        { ..m, cx: i % n, cy: i / n, path: "${m.path}h" }
+    } else {
+        m
+    }
+}
+
+## Word aliases fold onto the canonical path keys before anything is
+## recorded, so the path (and therefore every snapshot) only ever holds
+## w/a/s/d/x/f/h. Reset and next are commands, never path keys.
+canonical : Str -> Str
+canonical = |key|
+    if key == "up" { "w" }
+    else if key == "down" { "s" }
+    else if key == "left" { "a" }
+    else if key == "right" { "d" }
+    else if key == "mark" or key == "corner" { "x" }
+    else if key == "drop" or key == "remove" { "f" }
+    else if key == "difficulty" { "v" }
+    else if key == "hint" { "h" }
+    else { key }
+
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+update = |m, _pid, key| {
+    k = canonical(key)
+    if k == "reset" { init(m.seed) }
+    else if k == "next" {
+        # Like reset, next is not recorded: after a win or a loss it starts
+        # a fresh model at seed + 1 (wrapping in start) and the same
+        # difficulty. Mid-game it is refused.
+        if m.phase == "in_progress" { m } else { start(m.seed + 1, m.difficulty) }
+    }
     else if m.phase != "in_progress" { m }
-    else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
-    else if key == "w" or key == "a" or key == "s" or key == "d" { capped(step(m, key)) }
-    else if key == "x" { capped(corner(m)) }
-    else if key == "f" { capped(erase(m)) }
+    else if k == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
+    else if k == "w" or k == "a" or k == "s" or k == "d" { capped(step(m, k)) }
+    else if k == "x" { capped(corner(m)) }
+    else if k == "f" { capped(erase(m)) }
+    else if k == "h" { capped(hint_move(m)) }
     else { m }
+}
 
 wants : Model -> Str
 wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
+## Live score, shown and recorded during play: 10 per cell in a good
+## rectangle, -5 per cell in a bad one, -25 per hint, clamped at 0. A solve
+## adds the old bonus on top of that live part: 500, plus 10 for every x/f
+## press under par (three times the count of numbers). So a clean Normal
+## solve is 49 * 10 + 500 + 10 * (par - presses), less any hint costs.
 points : Model -> U64
 points = |m| {
     par = 3 * clue_count(m)
-    if m.phase != "won" { 0 } else if m.presses >= par { 500 } else { 500 + 10 * (par - m.presses) }
+    earned = 10 * good_cells(m)
+    penalty = 5 * bad_cells(m) + 25 * hints(m)
+    live = if earned > penalty { earned - penalty } else { 0 }
+    bonus = if m.phase != "won" { 0 } else if m.presses >= par { 500 } else { 500 + 10 * (par - m.presses) }
+    live + bonus
 }
 
 ## ---- view ----------------------------------------------------------------------
@@ -270,7 +369,7 @@ glyph = |m, r, c| {
             "."
         } else {
             q = List.get(m.rects, k) ?? { r0: 0, c0: 0, r1: 0, c1: 0 }
-            if rect_ok(m, q) { as_text([List.get(letters, k % 26) ?? 97]) } else { "#" }
+            if rect_ok(m, q) { RocText.text_of([List.get(letters, k % 26) ?? 97]) } else { "#" }
         }
     }
 }
@@ -278,62 +377,71 @@ glyph = |m, r, c| {
 board : Model -> Str
 board = |m| {
     n = side(m.difficulty)
-    Str.join_with(List.map(indices(n), |r| Str.join_with(List.map(indices(n), |c| if c == m.cx and r == m.cy { "[${glyph(m, r, c)}]" } else { " ${glyph(m, r, c)} " }), "")), "\n")
+    Str.join_with(List.map(RocList.indices(n), |r| Str.join_with(List.map(RocList.indices(n), |c| if c == m.cx and r == m.cy { "[${glyph(m, r, c)}]" } else { " ${glyph(m, r, c)} " }), "")), "\n")
+}
+
+## What a hint just landed on, named from the state: the bad rectangle's
+## size and number count, or the uncovered square.
+hint_notice : Model -> Str
+hint_notice = |m| {
+    k = owner(m, m.cy, m.cx)
+    if k == missing {
+        "Hint (-25 pts): this square is uncovered. Cover it with a rectangle holding exactly one number, equal to its size."
+    } else {
+        q = List.get(m.rects, k) ?? { r0: 0, c0: 0, r1: 0, c1: 0 }
+        if rect_ok(m, q) {
+            "Hint (-25 pts): this rectangle is already good."
+        } else {
+            "Hint (-25 pts): bad # rectangle here, size ${area(q).to_str()} holding ${rect_clue_count(m, q).to_str()} number(s). It needs exactly one number, equal to its size."
+        }
+    }
 }
 
 ## The message line is worked out from the state, so a replay shows the same.
+## A path ending in `h` means the last input was a hint, so its problem is
+## named until the next recorded key.
 notice : Model -> Str
 notice = |m|
-    if m.phase == "won" { "Every square is in a rectangle with its number!" }
-    else if m.phase == "lost" { "Out of moves. Reset to retry." }
+    if m.phase == "won" { "Every square is in a rectangle with its number! Type next for the next puzzle." }
+    else if m.phase == "lost" { "Out of moves. Reset to retry, or type next for the next puzzle." }
+    else if Str.ends_with(m.path, "h") { hint_notice(m) }
     else if m.marking { "Corner set. Move to the opposite corner and press X." }
-    else if List.any(m.rects, |q| !rect_ok(m, q)) { "A # rectangle needs exactly one number, equal to its size." }
+    else if bad_count(m) > 0 { "A # rectangle needs exactly one number, equal to its size. H jumps to it (-25 pts)." }
     else if m.path == "" { "Split the grid into rectangles. Each holds one number equal to its size." }
     else { "X marks a corner. F removes the rectangle under the cursor." }
 
 view : Model -> Str
 view = |m| {
     n = side(m.difficulty)
-    hint = if m.path == "" { "WASD move  X corner  F remove  V level before play" } else { "WASD move  X corner  F remove" }
-    "SHIKAKU  ${level(m)}  ${points(m).to_str()} pts\n${board(m)}\nCovered ${covered(m).to_str()} of ${(n * n).to_str()}\n${notice(m)}\n${hint}"
+    help = if m.path == "" { "WASD/arrows move  X/mark corner  F/drop remove  H/hint -25  V/difficulty level before play  next after win/loss" } else { "WASD/arrows move  X/mark corner  F/drop remove  H/hint -25  next after win/loss" }
+    warning = if m.phase == "in_progress" and bad_count(m) > 0 { "!! DANGER: ${bad_count(m).to_str()} bad # rectangle(s), ${bad_cells(m).to_str()} cell(s) at -5 pts each -- F removes one, H hint jumps there.\n" } else { "" }
+    "SHIKAKU  ${level(m)}  ${points(m).to_str()} pts\n${board(m)}\nCovered ${covered(m).to_str()} of ${(n * n).to_str()}  Good ${good_cells(m).to_str()}  Bad ${bad_cells(m).to_str()}  Hints ${hints(m).to_str()}\n${warning}${notice(m)}\n[^][<][v][>] [Mark x] [Drop f] [Hint h] [Next] [Reset]\n${help}"
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    pts = points(m).to_str()
-    result = "{\"app_id\":\"shikaku\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Shikaku ${m.phase} on ${level(m)}, ${pts} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"presses\":${m.presses.to_str()},\"clues\":${clue_count(m).to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "shikaku", title: "Shikaku", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
+    fields: [{ name: "presses", value: m.presses }, { name: "clues", value: clue_count(m) }, { name: "hints", value: hints(m) }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, as_text([b])))
+play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore rebuilds the puzzle, the cursor and every rectangle.
+# The tape only ever holds canonical keys (aliases are folded in update),
+# including `h` for a hint, which restore replays through update like any
+# other key; reset and next start fresh models and are never on the tape.
 snapshot : Model -> Str
-snapshot = |m| "SK1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("SK1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("SK1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            replay = play(start(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "SK1", { seeds: seed_count, levels: 3, budget: max_path }, start, |m, key| update(m, 1, key), snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -343,7 +451,8 @@ route_zero = "xdsssxdwwwxsxdwxssxdwwxssssxdwwwwxsssxdwwwxssxaaaaxsssxdwwxssxdddw
 
 expect {
     out = play(init(0), route_zero)
-    out.phase == "won" and out.presses == 30 and points(out) == 650 and restore(snapshot(out)) == out
+    # 49 good cells * 10 live, plus the 500 + 10 * (45 - 30) solve bonus.
+    out.phase == "won" and out.presses == 30 and points(out) == 1140 and restore(snapshot(out)) == out
 }
 expect List.take_first(deal(5, 3), 20) == [0, 0, 0, 6, 0, 0, 0, 0, 3, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] and List.fold(deal(7, 1), 0, |a, v| a + v) == 25
 expect clue_count(init(0)) == 15 and List.len(start(0, 3).clues) == 81 and List.len(start(0, 1).clues) == 25
@@ -363,3 +472,38 @@ expect init(95) == init(5) and restore(snapshot(play(init(5), "vxd"))) == play(i
 expect restore("${snapshot(play(init(0), "x"))}q") == init(0)
 expect restore("SK1104") == init(0) and restore("SK1002") == init(0) and restore("SK1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and Str.contains(view(play(init(0), route_zero)), "Every square is in a rectangle")
+expect {
+    # Word aliases land on exactly the canonical model and path.
+    aliased = update(update(update(update(init(0), 1, "right"), 1, "mark"), 1, "down"), 1, "corner")
+    aliased == play(init(0), "dxsx") and aliased.path == "dxsx" and update(play(init(0), "ds"), 1, "up") == play(init(0), "dsw") and update(play(init(0), "ds"), 1, "left") == play(init(0), "dsa")
+}
+expect update(init(0), 1, "difficulty") == play(init(0), "v") and update(play(init(0), "x"), 1, "drop") == play(init(0), "xf") and update(play(init(0), "xdx"), 1, "remove") == play(init(0), "xdxf") and update(init(0), 1, "hint") == play(init(0), "h") and snapshot(update(init(0), 1, "right")) == snapshot(play(init(0), "d"))
+expect {
+    # Live score mid-game: one good 8-cell rectangle is 80, in view and
+    # records; a bad 2-cell rectangle is -10, clamped to 0.
+    mid = play(init(0), "xdsssx")
+    points(mid) == 80 and points(mid) > 0 and Str.contains(view(mid), "80 pts") and Str.contains(records(mid), "\"score\":80") and points(play(init(0), "xdx")) == 0 and bad_cells(play(init(0), "xdx")) == 2
+}
+expect {
+    # Hint jumps to the first uncovered square after a good rectangle and
+    # costs 25 (80 -> 55); with a bad rectangle it jumps to its first cell
+    # and names the size and number count, under a DANGER warning.
+    after_hint = play(init(0), "xdsssxh")
+    after_hint.cx == 2 and after_hint.cy == 0 and points(after_hint) == 55 and hints(after_hint) == 1 and Str.contains(view(after_hint), "uncovered")
+}
+expect {
+    bad_hint = play(init(0), "xdxh")
+    bad_hint.cx == 0 and bad_hint.cy == 0 and points(bad_hint) == 0 and Str.contains(view(bad_hint), "bad # rectangle here, size 2 holding 1 number(s)") and Str.contains(view(bad_hint), "DANGER") and !Str.contains(view(play(init(0), "xdsssx")), "DANGER")
+}
+expect {
+    # Next is refused mid-game; after a win or a loss it starts seed + 1
+    # (wrapping past 89) at the same difficulty, unrecorded like reset.
+    won = play(init(0), route_zero)
+    update(won, 1, "next") == start(1, 2) and update({ ..won, difficulty: 3 }, 1, "next") == start(1, 3) and update({ ..won, seed: 89 }, 1, "next") == start(0, 2) and update({ ..init(0), phase: "lost" }, 1, "next") == start(1, 2) and update(init(0), 1, "next") == init(0) and update(play(init(0), "d"), 1, "next") == play(init(0), "d")
+}
+expect {
+    # A snapshot whose path holds hints round-trips exactly, and the view
+    # carries the button row and help line.
+    after_hint = play(init(0), "xdsssxh")
+    restore(snapshot(after_hint)) == after_hint and restore(snapshot(play(init(0), "xdxh"))) == play(init(0), "xdxh") and Str.contains(view(init(0)), "[^][<][v][>] [Mark x] [Drop f] [Hint h] [Next] [Reset]") and Str.contains(view(init(0)), "WASD/arrows move")
+}

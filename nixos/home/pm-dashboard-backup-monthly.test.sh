@@ -81,6 +81,7 @@ map_path() {
 }
 cmd="$1"; shift
 case "$cmd" in
+  listremotes) printf 'backupdrive:\ndrive:\n' ;;
   copyto)
     dest="$(map_path "$2")"
     mkdir -p "$(dirname "$dest")"
@@ -123,7 +124,7 @@ MONTH="$(date +%Y-%m)"
 FIRST="$(date +%Y-%m-01)"
 OLD_MONTH="2020-01"
 RECENT_MONTH="$(date -d "6 months ago" +%Y-%m)"
-R2_MONTHLY="$REMOTE/r2bak/supabase-backups/dashboard/monthly"
+R2_MONTHLY="$REMOTE/backupdrive/R2 Migration (2026-12-21)/supabase-backups/dashboard/monthly"
 DRIVE_MONTHLY="$REMOTE/drive/Cloud/cold-store/db-backups/pm-aggregator/monthly"
 
 # Seed: current month already pinned (sentinel = first-of-month
@@ -163,10 +164,10 @@ if [ "$TODAY" != "$FIRST" ]; then
       test ! -e "$base/$MONTH/dashboard-$TODAY.tar.zst"
   done
 fi
-check "log names the kept monthly generation (R2)" \
-  grep -q "monthly R2 $MONTH already pinned" "$TMP_ROOT/run-$TODAY.log"
-check "log names the monthly prune (R2)" \
-  grep -q "pruned monthly R2 $OLD_MONTH" "$TMP_ROOT/run-$TODAY.log"
+check "log names the kept monthly generation (backup Drive)" \
+  grep -q "monthly backup Drive $MONTH already pinned" "$TMP_ROOT/run-$TODAY.log"
+check "log names the monthly prune (backup Drive)" \
+  grep -q "pruned monthly backup Drive $OLD_MONTH" "$TMP_ROOT/run-$TODAY.log"
 
 # --- scenario 2: a month with no generation gets pinned ----------------------
 for base in "$R2_MONTHLY" "$DRIVE_MONTHLY"; do

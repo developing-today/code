@@ -33,13 +33,13 @@ clockwise on the radar. Every action is one tick, in this order:
    within 90 units of. Shells last 16 ticks.
 4. Reloads count down.
 
-One shell destroys an enemy, for 100 points; you can take three hits.
-Destroying all three enemies wins.
+One shell destroys an enemy in round 1, for 100 points times the round; you can take three hits. Destroying all enemies wins the round — `c` continues into the next: fresh blocks, a repaired tank (max five hits), tougher enemy tanks (extra hit per round, capped at three), a fourth tank from round 3, and faster enemy reloads.
 
 ## Commands
 
 - `w` (or `f`, `fwd`, `forward`), `s` (or `b`, `back`): drive.
-- `a` (or `l`, `left`), `d` (or `r`, `right`): turn a step.
+- `a` (or `l`, `left`), `d` (or `r`, `right`): turn a step. `q`/`e`: snap-turn 45 degrees in one tick (a plain turn is 1/32 per 200 ms tick, so a full turn otherwise takes 6.4 s).
+- `c` (or `continue`): after a win, start the next round.
 - `x` (or `fire`, `p`): fire.
 - `.` or `wait`: let a tick pass. The host clock does this every 200 ms.
 - `restart`, `new <seed>`: start again.
@@ -55,6 +55,15 @@ reload, attacking]`), every shell, the blocks, score, phase, the view and the
 radar, with an `app_result` score. A snapshot holds the seed and the actions
 so far; restoring replays them and checks the tick and score, so an edited
 snapshot restores a fresh game instead.
+
+## Platforms & Manifest
+
+Declared in `app.toml` (`id = "vector-tank"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, web route `/vector-tank`):
+
+- **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/vector-tank-web.wasm"`
+- **Purity & permissions**: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` subscribes to `time.tick:200` while `m.phase == "play"` and emits `{"v":1,"subscribe":[],"requests":[]}` otherwise)
+- **Build scripts & tests**: `program/build.sh`, `web/build.sh`, `stdio/build.sh`, and 17 `expect` checks in `game/Game.roc`
 
 ## Tests
 

@@ -29,6 +29,15 @@ public class GoogleExchangeTest {
         assertEquals("709345419199-91gorg3mupd3m093vc1v7kiu7fv6546m.apps.googleusercontent.com", GoogleExchange.WEB_CLIENT_ID);
         JSONObject options = new JSONObject().put("clientId", GoogleExchange.WEB_CLIENT_ID).put("nonce", HEX);
         JSONObject body = new JSONObject().put("ticket", HEX).put("options", options);
+        // The Worker must opt in before Android requests a credential.
+        assertTrue(assertThrows(GoogleExchange.Rejected.class,
+                () -> new GoogleExchange.Challenge(body)).needsPairing);
+        options.put("androidReady", false);
+        assertTrue(assertThrows(GoogleExchange.Rejected.class,
+                () -> new GoogleExchange.Challenge(body)).needsPairing);
+        options.put("androidReady", true);
+        assertFalse(new GoogleExchange.Rejected("google_nonce").needsPairing);
+        assertTrue(new GoogleExchange.Rejected("google_client").needsPairing);
         GoogleExchange.Challenge request = new GoogleExchange.Challenge(body);
         assertEquals(HEX, request.nonce);
         options.put("nonce", "");
@@ -64,10 +73,12 @@ public class GoogleExchangeTest {
         assertThrows(JSONException.class, () -> new GoogleExchange.Login(body, COOKIE));
     }
 
-    @Test public void nullInputsFailSafelyWithCheckedExceptionsOrFallbackMessage() {
+    @Test public void nullInputsFailSafelyWithCheckedExceptionsOrFallbackMessage() throws Exception {
         assertTrue(GoogleExchange.messageFor(null).contains("Launchpad"));
         assertThrows(JSONException.class, () -> new GoogleExchange.Challenge(null));
+        assertThrows(JSONException.class, () -> new GoogleExchange.Challenge(new JSONObject().put("ticket", 123)));
         assertThrows(JSONException.class, () -> new GoogleExchange.Login(null, COOKIE));
+        assertThrows(JSONException.class, () -> new GoogleExchange.Login(new JSONObject().put("id", 42), COOKIE));
         assertThrows(JSONException.class, () -> GoogleExchange.finish(null, "tok"));
     }
 }

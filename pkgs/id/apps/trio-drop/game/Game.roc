@@ -1,5 +1,7 @@
 import lib.RocJson
 import kit.RunEnvelope
+import rng.Rng
+import lib.RocText
 
 # Trio Drop: a one-player falling-block puzzle with pieces of three squares.
 #
@@ -109,8 +111,8 @@ shape = |kind, rot|
 init : U64 -> Model
 init = |seed| {
     start = if seed == 0 { 2685821657736338717 } else { seed }
-    first = xorshift(start)
-    second = xorshift(first)
+    first = Rng.step(start)
+    second = Rng.step(first)
     { seed: seed, rng: second, board: empty_board, kind: kind_of(first), upcoming: kind_of(second), rot: 0, px: spawn_x, py: 0, held: "", hold: 0, fall: 0, lines: 0, score: 0, ticks: 0, phase: "play" }
 }
 
@@ -119,14 +121,16 @@ kind_of = |n| if n % 2 == 0 { "I" } else { "L" }
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    trimmed = trim_ascii(ev)
+    trimmed = RocText.trim(ev)
     if trimmed == "reset" or trimmed == "RESET" {
         init(model.seed)
+    } else if trimmed == "next" and model.phase == "over" {
+        init(model.seed + 1)
     } else if model.phase == "over" {
         model
     } else {
         action = match RocJson.decode(trimmed) {
-            Ok(doc) => if string_field(doc, "cap") == "time.tick" { "tick" } else { "" }
+            Ok(doc) => if RocJson.get_string_or(doc, "cap", "") == "time.tick" { "tick" } else { "" }
             Err(_) => trimmed
         }
         act(model, action)
@@ -135,7 +139,11 @@ update = |model, _pid, ev| {
 
 act : Model, Str -> Model
 act = |model, action|
-    if action == "tick" {
+    if action == "p" or action == "pause" {
+        if model.held == "pause" { { ..model, held: "", hold: 0 } } else { { ..model, held: "pause", hold: 0 } }
+    } else if model.held == "pause" {
+        model
+    } else if action == "tick" {
         tick(model)
     } else if action == "a" or action == "left" {
         shift(model, Bool.True)
@@ -269,7 +277,7 @@ lock = |model| {
     cleared = well_depth - List.len(kept)
     rebuilt = List.fold(kept, List.repeat(0, cleared * well_width), |acc, y| List.concat(acc, List.sublist(placed, { start: y * well_width, len: well_width })))
     points = clear_points(cleared) * (level(model) + 1)
-    next_rng = xorshift(model.rng)
+    next_rng = Rng.step(model.rng)
     spawned = { ..model, board: rebuilt, lines: model.lines + cleared, score: model.score + points, kind: model.upcoming, upcoming: kind_of(next_rng), rng: next_rng, rot: 0, px: spawn_x, py: 0, fall: 0 }
     if fits(spawned, spawned.kind, 0, spawn_x, 0) {
         spawned
@@ -293,6 +301,13 @@ clear_points = |n|
 row_full : List(U64), U64 -> Bool
 row_full = |b, y| List.all(columns, |x| at(b, y * well_width + x) == 1)
 
+## Whether the ghost (where the piece would land) covers column `x`, row `y`.
+ghost_covers : Model, U64, U64 -> Bool
+ghost_covers = |model, x, y| {
+    landed = drop_row(model, model.py)
+    List.any(shape(model.kind, model.rot), |c| model.px + c.cx == x and landed + c.cy == y)
+}
+
 ## Whether the falling piece covers column `x`, row `y`.
 covers : Model, U64, U64 -> Bool
 covers = |model, x, y| List.any(shape(model.kind, model.rot), |c| model.px + c.cx == x and model.py + c.cy == y)
@@ -313,6 +328,8 @@ view = |model| {
                         "@"
                     } else if at(model.board, y * well_width + x) == 1 {
                         "#"
+                    } else if model.phase == "play" and ghost_covers(model, x, y) {
+                        ":"
                     } else {
                         "."
                     }
@@ -323,13 +340,15 @@ view = |model| {
         },
     )
     status = "next ${model.upcoming} lines ${model.lines.to_str()} level ${level(model).to_str()} score ${model.score.to_str()}"
-    tail = if model.phase == "over" { "game over" } else { "A/D move, W turn, S down, X drop" }
+    tail = if model.phase == "over" { "game over — [Reset] retry  [Next] new well" }
+        else if model.held == "pause" { "PAUSED — [Pause] P resume  [Reset]" }
+        else { "[<][>] move  [Turn] W  [Down] S  [Drop] X  [Pause] P" }
     "${lines_text}+------+\n${status}\n${tail}"
 }
 
 ## Subscribes to the host tick clock while the game is on.
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
+wants = |model| if model.phase == "over" or model.held == "pause" { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}" }
 
 ## This program renders the same layout at any viewport.
 layout : Model, U64, U64 -> Str
@@ -367,11 +386,13 @@ snapshot = |model| {
         "l"
     } else if model.held == "right" {
         "r"
+    } else if model.held == "pause" {
+        "p"
     } else {
         "-"
     }
     well = List.fold(model.board, "", |acc, n| "${acc}${n.to_str()}")
-    "${phase}${model.kind}${model.rot.to_str()}${model.px.to_str()}${pad(model.py, 2)}${model.upcoming}${held}${pad(model.hold, 2)}${pad(model.fall, 2)}${pad(model.lines, 4)}${pad(model.score, 6)}${pad(model.ticks, 8)}${well}${pad(model.rng, 20)}${pad(model.seed, 20)}"
+    "${phase}${model.kind}${model.rot.to_str()}${model.px.to_str()}${RocText.zero_pad(model.py, 2)}${model.upcoming}${held}${RocText.zero_pad(model.hold, 2)}${RocText.zero_pad(model.fall, 2)}${RocText.zero_pad(model.lines, 4)}${RocText.zero_pad(model.score, 6)}${RocText.zero_pad(model.ticks, 8)}${well}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}"
 }
 
 ## A snapshot is only taken back if play could leave it: known pieces and
@@ -408,6 +429,8 @@ restore = |text| {
         "left"
     } else if held_code == "r" {
         "right"
+    } else if held_code == "p" {
+        "pause"
     } else {
         ""
     }
@@ -415,7 +438,7 @@ restore = |text| {
     digits_ok = List.all(List.sublist(bytes, { start: 8, len: 22 }), |b| b >= 48 and b <= 57) and List.all(List.drop_first(bytes, 114), |b| b >= 48 and b <= 57)
     well_ok = List.all(List.sublist(bytes, { start: 30, len: 84 }), |b| b == 48 or b == 49) and !List.any(rows, |y| row_full(board, y))
     kinds_ok = (kind == "I" or kind == "L") and upcoming == kind_of(rng) and rot <= 3 and px <= 9
-    held_ok = (held_code == "-" or held_code == "l" or held_code == "r") and (held != "" or hold == 0)
+    held_ok = (held_code == "-" or held_code == "l" or held_code == "r" or held_code == "p") and (held != "" or hold == 0)
     shape_ok = List.len(bytes) == 154 and phase != "" and digits_ok and well_ok and kinds_ok and held_ok and rng != 0
     play_ok = if phase == "play" {
         fits(candidate, kind, rot, px, py) and fall < gravity(candidate)
@@ -426,52 +449,6 @@ restore = |text| {
 }
 
 # --- helpers ---------------------------------------------------------------
-
-bytes_to_str : List(U8), Str -> Str
-bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
-    Ok(text) => text
-    Err(_) => fallback
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed, "")
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-field = |value, name|
-    match RocJson.get(value, name) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field : RocJson, Str -> Str
-string_field = |value, name|
-    match RocJson.as_string(field(value, name)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 at : List(U64), U64 -> U64
 at = |items, index|
@@ -490,7 +467,7 @@ set_at = |items, index, value|
 byte_str : List(U8), U64 -> Str
 byte_str = |bytes, index|
     match List.get(bytes, index) {
-        Ok(b) => bytes_to_str([b], "")
+        Ok(b) => RocText.text_of([b])
         Err(_) => ""
     }
 
@@ -518,13 +495,6 @@ number_at = |bytes, start, count| {
 }
 
 ## `n` in decimal, padded with zeros to `count` digits.
-pad : U64, U64 -> Str
-pad = |n, count| {
-    text = n.to_str()
-    short = count - List.len(Str.to_utf8(text))
-    zeros = bytes_to_str(List.drop_last(twenty_zeros, 20 - short), "")
-    "${zeros}${text}"
-}
 
 # --- expects ---------------------------------------------------------------
 run : U64, List(Str) -> Model
@@ -536,7 +506,7 @@ tick_list : U64 -> List(Str)
 tick_list = |n| List.repeat("tick", n)
 
 expect init(1).kind == "L" and init(2).kind == "I" and init(1).px == 2 and init(1).phase == "play"
-expect view(init(1)) == "|..@...|\n|..@@..|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n+------+\nnext L lines 0 level 0 score 0\nA/D move, W turn, S down, X drop"
+expect view(init(1)) == "|..@...|\n|..@@..|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|..:...|\n|..::..|\n+------+\nnext L lines 0 level 0 score 0\n[<][>] move  [Turn] W  [Down] S  [Drop] X  [Pause] P"
 expect update(init(1), 1, tick_ev) == run(1, ["tick"]) and wants(init(1)) == "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
 
 # Taps move one column and stop at the walls.
@@ -552,7 +522,7 @@ expect run(1, List.concat(["right+", "left+"], tick_list(4))).px == 0 and run(1,
 # Gravity: a row every ten ticks at level 0; soft and hard drops score.
 expect run(1, tick_list(9)).py == 0 and run(1, tick_list(10)).py == 1 and run(1, tick_list(10)).fall == 0
 expect run(1, ["s", "s"]).py == 2 and run(1, ["s", "s"]).score == 2
-expect view(run(1, ["x"])) == "|..@...|\n|..@@..|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|..#...|\n|..##..|\n+------+\nnext L lines 0 level 0 score 24\nA/D move, W turn, S down, X drop"
+expect view(run(1, ["x"])) == "|..@...|\n|..@@..|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|..:...|\n|..::..|\n|..#...|\n|..##..|\n+------+\nnext L lines 0 level 0 score 24\n[<][>] move  [Turn] W  [Down] S  [Drop] X  [Pause] P"
 expect run(1, ["x"]).score == 24 and run(1, ["x"]).kind == "L"
 
 # Turning nudges off the wall when it has to; a bar at the wall stands up.
@@ -569,7 +539,7 @@ played : Model
 played = run(5, game)
 
 expect played.lines == 12 and played.score == 2806 and played.phase == "play" and level(played) == 2
-expect view(played) == "|..@@@.|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|...###|\n+------+\nnext I lines 12 level 2 score 2806\nA/D move, W turn, S down, X drop"
+expect view(played) == "|..@@@.|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|......|\n|..:::.|\n|...###|\n+------+\nnext I lines 12 level 2 score 2806\n[<][>] move  [Turn] W  [Down] S  [Drop] X  [Pause] P"
 expect snapshot(played) == "pI0200I-00030012002806000000750000000000000000000000000000000000000000000000000000000000000000000000000000000001110545252388378670462200000000000000000005"
 expect Str.contains(records(played), "\"summary\":\"In progress (2806 points, 12 lines)\"")
 
@@ -578,7 +548,7 @@ over_game : Model
 over_game = run(1, List.repeat("x", 7))
 
 expect over_game.phase == "over" and run(1, List.repeat("x", 6)).phase == "play"
-expect view(over_game) == "|..#...|\n|..##..|\n|..#...|\n|..##..|\n|..#...|\n|..##..|\n|..#...|\n|..##..|\n|..#...|\n|..##..|\n|..#...|\n|..##..|\n|..#...|\n|..##..|\n+------+\nnext L lines 0 level 0 score 84\ngame over"
+expect view(over_game) == "|..#...|\n|..##..|\n|..#...|\n|..##..|\n|..#...|\n|..##..|\n|..#...|\n|..##..|\n|..#...|\n|..##..|\n|..#...|\n|..##..|\n|..#...|\n|..##..|\n+------+\nnext L lines 0 level 0 score 84\ngame over — [Reset] retry  [Next] new well"
 expect update(over_game, 1, "x") == over_game and update(over_game, 1, tick_ev) == over_game
 expect Str.contains(records(over_game), "\"summary\":\"Game over: 84 points, 0 lines\"") and Str.contains(records(over_game), "\"outcome\":\"finished\"")
 expect update(over_game, 1, "reset") == init(1)
@@ -612,3 +582,9 @@ expect {
         Str.contains(records(played), "\"ranked\":false") and
         records(restore(snapshot(over_game))) == completed
 }
+
+# Quarter fixes: pause freezes ticks/actions and round-trips; clock stops
+# when over/paused; next deals a fresh well only after game over.
+expect run(1, ["p", "tick", "tick", "x", "a"]) == run(1, ["p"]) and run(1, ["p", "p", "tick"]).ticks == 1
+expect restore(snapshot(run(1, ["p"]))) == run(1, ["p"]) and Str.contains(wants(run(1, ["p"])), "\"subscribe\":[]") and Str.contains(wants(over_game), "\"subscribe\":[]")
+expect update(over_game, 1, "next") == init(2) and run(1, ["next"]) == init(1) and Str.contains(view(run(1, ["p"])), "PAUSED")

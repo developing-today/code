@@ -46,6 +46,7 @@ process.stdout.write(id);
     files = {
         "live-room.mjs": server,
         "public/try/runtime.mjs": read(shared / "runtime.mjs"),
+        "public/try/live/run-replay.mjs": read(shared / "run-replay.mjs"),
         "public/try/live/session.mjs": read(shared / "live-session.mjs"),
         "public/try/live/controls.mjs": read(shared / "live-controls.mjs"),
         "public/try/live/index.html": html,

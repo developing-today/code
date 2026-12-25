@@ -124,6 +124,34 @@ TickLoop := {}.{
         _ => Bool.False
     }
 
+    is_playing : State -> Bool
+    is_playing = |state| match state.run_mode {
+        Playing => Bool.True
+        _ => Bool.False
+    }
+
+    is_ended : State -> Bool
+    is_ended = |state| match state.run_mode {
+        Ended => Bool.True
+        _ => Bool.False
+    }
+
+    ## Return true while the run has not reached the terminal Ended state.
+    is_active : State -> Bool
+    is_active = |state| !is_ended(state)
+
+    ## Return true when no single-step assist, mid-run adjustment, or offline provenance is latched.
+    is_leaderboard_eligible : State -> Bool
+    is_leaderboard_eligible = |state| !state.next_tick_assisted and !state.adjusted and !state.offline
+
+    ## Toggle between Playing and Paused for single-button host pause bindings.
+    toggle_pause : State -> Try(State, [AlreadyEnded])
+    toggle_pause = |state| match state.run_mode {
+        Playing => Ok({ ..state, run_mode: Paused, seq: state.seq + 1 })
+        Paused => Ok({ ..state, run_mode: Playing, seq: state.seq + 1 })
+        Ended => Err(AlreadyEnded)
+    }
+
     run_mode_label : RunMode -> Str
     run_mode_label = |mode| match mode {
         Playing => "playing"
@@ -177,6 +205,18 @@ TickLoop := {}.{
             "\"offline\":${offline}}",
         ], ",")
     }
+
+    ## Whether the run has no next_tick assists, runtime adjustments, or offline flag.
+    is_unmodified : State -> Bool
+    is_unmodified = |state| !state.next_tick_assisted and !state.adjusted and !state.offline
+
+    ## Whether step_play is currently permitted for this state.
+    can_step_play : State -> Bool
+    can_step_play = |state| is_playing(state)
+
+    ## Whether step_next_tick is currently permitted for this state.
+    can_step_next_tick : State -> Bool
+    can_step_next_tick = |state| is_paused(state)
 }
 
 quote_json : Str -> Str
@@ -203,3 +243,34 @@ quote_json = |text| {
 
 hex_nibble : U8 -> U8
 hex_nibble = |n| if n < 10 { 48 + n } else { 87 + n }
+
+expect {
+    s0 = TickLoop.start(7, Bool.False)
+    off = TickLoop.start(7, Bool.True)
+    TickLoop.is_playing(s0) and
+        TickLoop.is_active(s0) and
+        !TickLoop.is_ended(s0) and
+        TickLoop.is_leaderboard_eligible(s0) and
+        !TickLoop.is_leaderboard_eligible(off) and
+        match TickLoop.toggle_pause(s0) {
+            Err(_) => Bool.False
+            Ok(p) =>
+                TickLoop.is_paused(p) and
+                !TickLoop.is_playing(p) and
+                TickLoop.is_active(p) and
+                p.seq == 1 and
+                match TickLoop.toggle_pause(p) {
+                    Err(_) => Bool.False
+                    Ok(r) =>
+                        TickLoop.is_playing(r) and
+                        r.seq == 2 and
+                        match TickLoop.end(r) {
+                            Err(_) => Bool.False
+                            Ok(done) =>
+                                TickLoop.is_ended(done) and
+                                !TickLoop.is_active(done) and
+                                TickLoop.toggle_pause(done) == Err(AlreadyEnded)
+                        }
+                }
+        }
+}

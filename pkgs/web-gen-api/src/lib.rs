@@ -1,9 +1,7 @@
 pub use web_gen_api_app as app;
 
-use cfg_if::cfg_if;
-
-cfg_if! {
-if #[cfg(feature = "hydrate")] {
+cfg_select! {
+    feature = "hydrate" => {
 
   use wasm_bindgen::prelude::wasm_bindgen;
 
@@ -18,5 +16,6 @@ if #[cfg(feature = "hydrate")] {
           view! { <App/> }
       });
     }
-}
+    }
+    _ => {}
 }

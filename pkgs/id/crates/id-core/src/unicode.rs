@@ -6,7 +6,7 @@
 /// hyphen, and other format controls. The predicate is shared by name
 /// validation and plain-text rendering so every surface uses the same set.
 #[must_use]
-pub fn is_format_char(c: char) -> bool {
+pub const fn is_format_char(c: char) -> bool {
     matches!(c,
         '\u{00AD}'
         | '\u{0600}'..='\u{0605}'

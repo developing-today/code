@@ -1,4 +1,7 @@
 import lib.RocJson
+import lib.Pointer
+import lib.RocText
+import lib.RocList
 
 ## Peg Solitaire on the 33-hole English cross board. A peg jumps
 ## orthogonally over a neighbouring peg into the empty hole beyond, and the
@@ -21,6 +24,7 @@ Model : {
     pegs : List(Bool),
     selected : U64,
     history : List(Str),
+    hint : Str,
 }
 
 Game := {}.{
@@ -65,7 +69,7 @@ on_board = |i| {
 
 ## The 33 holes, centre first, then the rest in reading order.
 holes : List(U64)
-holes = List.concat([centre], List.keep_if(range(0, 49), |i| on_board(i) and i != centre))
+holes = List.concat([centre], List.keep_if(RocList.range(0, 49), |i| on_board(i) and i != centre))
 
 init : U64 -> Model
 init = |seed| deal(seed)
@@ -76,9 +80,10 @@ deal = |seed| {
     {
         seed,
         start,
-        pegs: List.map(range(0, 49), |i| on_board(i) and i != start),
+        pegs: List.map(RocList.range(0, 49), |i| on_board(i) and i != start),
         selected: none,
         history: [],
+        hint: "",
     }
 }
 
@@ -128,7 +133,7 @@ jumps_from = |model, from| {
 }
 
 all_jumps : Model -> List(Jump)
-all_jumps = |model| List.fold(range(0, 49), [], |acc, i| List.concat(acc, jumps_from(model, i)))
+all_jumps = |model| List.fold(RocList.range(0, 49), [], |acc, i| List.concat(acc, jumps_from(model, i)))
 
 over : Model -> Bool
 over = |model| List.is_empty(all_jumps(model))
@@ -154,16 +159,48 @@ tier = |model| {
     }
 }
 
+## Arcade score: 100 a peg removed, plus a finish bonus by tier.
+score : Model -> U64
+score = |model| {
+    removed = 32 - peg_count(model)
+    bonus =
+        if !(over(model)) { 0 }
+        else if perfect(model) { 5000 }
+        else if peg_count(model) == 1 { 3000 }
+        else if peg_count(model) <= 3 { 1500 }
+        else if peg_count(model) <= 5 { 500 }
+        else { 0 }
+    removed * 100 + bonus
+}
+
+## The jump that leaves the most jumps open, as a hint: select its peg
+## and name it, so a stuck player has a way forward.
+hinted : Model -> Model
+hinted = |model| {
+    best = List.fold(all_jumps(model), { jump: { from: none, over: none, to: none }, open: 0 }, |acc, j| {
+        after = jump_move({ ..model, hint: "" }, j.from, j.to)
+        open = List.len(all_jumps(after))
+        if acc.jump.from == none or open > acc.open { { jump: j, open } } else { acc }
+    })
+    if best.jump.from == none {
+        { ..model, hint: "No jumps left - undo or reset." }
+    } else {
+        { ..model, selected: best.jump.from, hint: "Hint: jump ${spot(best.jump.from)} ${spot(best.jump.to)}" }
+    }
+}
+
 ## ---- moves -------------------------------------------------------------------
 
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
-    command = lower(List.get(args, 0) ?? "")
+    command = RocText.lowercase(List.get(args, 0) ?? "")
     if command == "reset" and List.len(args) == 1 {
         if List.is_empty(model.history) { model } else { deal(model.seed) }
     } else if command == "undo" and List.len(args) == 1 {
         undo(model)
+    } else if command == "hint" and List.len(args) == 1 {
+        hinted(model)
     } else if command == "new" and List.len(args) == 2 {
         match U64.from_str(List.get(args, 1) ?? "") {
             Ok(seed) => deal(seed)
@@ -186,7 +223,7 @@ jump_move = |model, from, to| match jump_between(from, to) {
     Ok(j) =>
         if legal(model, j) {
             pegs = List.map_with_index(model.pegs, |p, i| if i == j.from or i == j.over { Bool.False } else if i == j.to { Bool.True } else { p })
-            { ..model, pegs, selected: none, history: List.append(model.history, "jump ${spot(from)} ${spot(to)}") }
+            { ..model, pegs, selected: none, hint: "", history: List.append(model.history, "jump ${spot(from)} ${spot(to)}") }
         } else {
             model
         }
@@ -231,15 +268,21 @@ spot = |i| "${(i / side + 1).to_str()},${(i % side + 1).to_str()}"
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and (button == "primary" or button == "secondary")
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        tap = Pointer.read(event)
+        button = tap.button
+        valid = tap.release and tap.is_click and (button == "primary" or button == "secondary")
+        x = tap.x
+        y = tap.y
         if !valid {
             model
         } else if button == "secondary" {
             undo(model)
-        } else if x >= side or y >= side or !(on_board(y * side + x)) {
+        } else if y >= side {
+            # The button row under the board: [Undo] [Hint] [Reset]
+            if x <= 6 { undo(model) }
+            else if x <= 13 { hinted(model) }
+            else if List.is_empty(model.history) { model } else { deal(model.seed) }
+        } else if x >= side or !(on_board(y * side + x)) {
             model
         } else {
             i = y * side + x
@@ -285,21 +328,21 @@ cell_char = |model, i| {
 }
 
 board_rows : Model -> List(Str)
-board_rows = |model| List.map(range(0, side), |r| Str.join_with(List.map(range(0, side), |c| cell_char(model, r * side + c)), ""))
+board_rows = |model| List.map(RocList.range(0, side), |r| Str.join_with(List.map(RocList.range(0, side), |c| cell_char(model, r * side + c)), ""))
 
 view : Model -> Str
 view = |model| {
-    numbers = "    ${Str.join_with(List.map(range(0, side), |c| " ${(c + 1).to_str()}"), "")}"
-    line = |r| "${(r + 1).to_str()}   ${Str.join_with(List.map(range(0, side), |c| " ${cell_char(model, r * side + c)}"), "")}"
+    numbers = "    ${Str.join_with(List.map(RocList.range(0, side), |c| " ${(c + 1).to_str()}"), "")}"
+    line = |r| "${(r + 1).to_str()}   ${Str.join_with(List.map(RocList.range(0, side), |c| " ${cell_char(model, r * side + c)}"), "")}"
     title = "PEG SOLITAIRE seed=${model.seed.to_str()} start=${spot(model.start)}"
     status =
         if over(model) {
-            "GAME OVER: ${tier(model)}"
+            "GAME OVER: ${tier(model)} - score ${score(model).to_str()}"
         } else {
-            "Pegs ${peg_count(model).to_str()} - jumps available ${List.len(all_jumps(model)).to_str()} - moves ${List.len(model.history).to_str()}"
+            "Score ${score(model).to_str()} - pegs ${peg_count(model).to_str()} - jumps ${List.len(all_jumps(model)).to_str()} - moves ${List.len(model.history).to_str()}${if model.hint == "" { "" } else { " - ${model.hint}" }}"
         }
-    help = "jump <row,col> <row,col>, undo, reset, new <seed>"
-    Str.join_with(List.concat(List.concat([title, numbers], List.map(range(0, side), line)), [status, help]), "\n")
+    help = "jump <row,col> <row,col>, hint, undo, reset, new <seed>\n[Undo] [Hint] [Reset]"
+    Str.join_with(List.concat(List.concat([title, numbers], List.map(RocList.range(0, side), line)), [status, help]), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -309,18 +352,19 @@ wants : Model -> Str
 wants = |_model| "{}"
 
 records : Model -> Str
-records = |model| encode(
+records = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("peg-solitaire") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "start", value: RocJson.String(spot(model.start)) },
-        { key: "board", value: json_strings(board_rows(model)) },
+        { key: "board", value: RocJson.from_strings(board_rows(model)) },
         { key: "pegs", value: RocJson.Number(peg_count(model).to_str()) },
         { key: "jumps", value: RocJson.Number(List.len(all_jumps(model)).to_str()) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
         { key: "over", value: RocJson.Bool(over(model)) },
         { key: "perfect", value: RocJson.Bool(over(model) and perfect(model)) },
         { key: "tier", value: RocJson.String(tier(model)) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
         {
             key: "app_result",
             value: RocJson.Object([
@@ -332,6 +376,7 @@ records = |model| encode(
             ]),
         },
     ]),
+    "{}",
 )
 
 ## ---- snapshot and restore ------------------------------------------------------
@@ -339,14 +384,16 @@ records = |model| encode(
 ## Canonical complete state: the seed fixes the start, the history replays
 ## the jumps, and the board and selection are kept as checks.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "history", value: json_strings(model.history) },
+        { key: "history", value: RocJson.from_strings(model.history) },
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
-        { key: "board", value: json_strings(board_rows({ ..model, selected: none })) },
+        { key: "hint", value: RocJson.String(model.hint) },
+        { key: "board", value: RocJson.from_strings(board_rows({ ..model, selected: none })) },
     ]),
+    "{}",
 )
 
 ## Re-deal and replay; a jump that does not apply, a board that disagrees,
@@ -355,48 +402,24 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        if number_field(doc, "version") != 1 or !(has_numeric_field(doc, "seed")) or !(has_numeric_field(doc, "selected")) {
+        if RocJson.get_number_u64_or(doc, "version", 0) != 1 or !(RocJson.has_number_u64(doc, "seed")) or !(RocJson.has_number_u64(doc, "selected")) {
             init(0)
         } else {
-            base = deal(number_field(doc, "seed"))
-            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+            base = deal(RocJson.get_number_u64_or(doc, "seed", 0))
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = update(acc.model, 0, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            sel = number_field(doc, "selected")
+            sel = RocJson.get_number_u64_or(doc, "selected", 0)
             sel_ok = sel == none or (sel < 49 and peg_at(m, sel) and !(List.is_empty(jumps_from(m, sel))))
-            if replayed.ok and sel_ok and strings_field(doc, "board") == board_rows(m) { { ..m, selected: sel } } else { init(0) }
+            if replayed.ok and sel_ok and RocJson.get_strings_or(doc, "board", []) == board_rows(m) { { ..m, selected: sel, hint: RocJson.get_string_or(doc, "hint", "") } } else { init(0) }
         }
     }
     Err(_) => init(0)
 }
 
 ## ---- helpers -------------------------------------------------------------------
-
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
-}
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -408,15 +431,12 @@ solution = List.map(Str.split_on("4,2-4,4 2,3-4,3 3,5-3,3 1,5-3,5 4,5-2,5 3,2-3,
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
-
 ## The board has 33 holes and starts with 32 pegs; the seed picks the
 ## empty hole.
-expect List.len(holes) == 33 and List.len(List.keep_if(range(0, 49), on_board)) == 33
+expect List.len(holes) == 33 and List.len(List.keep_if(RocList.range(0, 49), on_board)) == 33
 expect peg_count(init(0)) == 32 and !(peg_at(init(0), centre)) and init(0).start == centre
 expect init(33) == deal(33) and init(33).start == centre and init(1).start == 2 and init(32).start == 46
-expect List.all(range(0, 33), |s| peg_count(deal(s)) == 32 and !(peg_at(deal(s), deal(s).start)))
+expect List.all(RocList.range(0, 33), |s| peg_count(deal(s)) == 32 and !(peg_at(deal(s), deal(s).start)))
 expect deal(7) == deal(7)
 
 ## From the centre start exactly four jumps are open, all into the centre.
@@ -467,19 +487,19 @@ expect {
 ## target, deselect, and undo with a secondary click.
 expect {
     g = init(0)
-    a = update(g, 0, click("primary", 1, 3))
-    b = update(a, 0, click("primary", 3, 3))
-    c = update(a, 0, click("primary", 1, 3))
-    d = update(b, 0, click("secondary", 0, 0))
+    a = update(g, 0, Pointer.click("primary", 1, 3))
+    b = update(a, 0, Pointer.click("primary", 3, 3))
+    c = update(a, 0, Pointer.click("primary", 1, 3))
+    d = update(b, 0, Pointer.click("secondary", 0, 0))
     a.selected == 22
     and List.get(board_rows(a), 3) == Ok("o@o+ooo")
     and b == update(g, 0, "jump 4,2 4,4")
     and c.selected == none
     and d == g
-    and update(g, 0, click("primary", 0, 0)) == g
-    and update(g, 0, click("primary", 3, 0)) == g
-    and update(g, 0, click("primary", 7, 3)) == g
-    and update(a, 0, click("primary", 3, 3)).selected == none
+    and update(g, 0, Pointer.click("primary", 0, 0)) == g
+    and update(g, 0, Pointer.click("primary", 3, 0)) == g
+    and update(g, 0, Pointer.click("primary", 7, 3)) == g
+    and update(a, 0, Pointer.click("primary", 3, 3)).selected == none
 }
 
 ## Mid-game: jumps remain, so the game is not over.
@@ -493,7 +513,7 @@ expect {
 expect {
     g = init(0)
     steps = List.fold(solution, [g], |acc, move| List.append(acc, update(List.last(acc) ?? g, 0, move)))
-    picked = update(g, 0, click("primary", 1, 3))
+    picked = update(g, 0, Pointer.click("primary", 1, 3))
     List.all(steps, |s| restore(snapshot(s)) == s) and restore(snapshot(picked)) == picked
 }
 expect {
@@ -509,3 +529,13 @@ expect {
 }
 expect Str.contains(view(init(0)), "PEG SOLITAIRE seed=0 start=4,4")
 expect Str.contains(records(init(0)), "\"jumps\":4")
+
+# Arcade score, hint and buttons (lane QS).
+expect score(init(0)) == 0
+expect score(play(init(0), ["jump 4,2 4,4"])) == 100
+expect {
+    h = update(init(0), 0, "hint")
+    h.hint != "" and h.selected != none and !(List.is_empty(jumps_from(h, h.selected)))
+}
+expect restore(snapshot(update(init(0), 0, "hint"))) == update(init(0), 0, "hint")
+expect Str.contains(view(init(0)), "[Undo] [Hint] [Reset]")

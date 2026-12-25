@@ -4,6 +4,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -32,9 +33,10 @@ final class OfflineAssets {
     }
     private static final String ID = "[a-z0-9][a-z0-9-]{0,79}";
     private static final Pattern VALID_ID = Pattern.compile(ID);
+    private static final Pattern VALID_SEED = Pattern.compile("[0-9]{1,16}");
     private static final Pattern PAGE = Pattern.compile("\\?app=(" + ID + ")(?:&offline=1)?(?:&seed=[0-9]{1,16})?");
     private static final Pattern MODULE = Pattern.compile("apps/(" + ID + ")-web\\.wasm");
-    private static final Pattern SCRIPT = Pattern.compile("(?:club/)?[a-z0-9-]+\\.mjs");
+    private static final Pattern SCRIPT = Pattern.compile("(?:(?:club|touch)/)?[a-z0-9-]+\\.mjs");
 
     private OfflineAssets() {}
 
@@ -42,9 +44,28 @@ final class OfflineAssets {
         return id != null && VALID_ID.matcher(id).matches();
     }
 
+    static boolean isLocalOrigin(String url) {
+        return url != null && url.startsWith(ORIGIN);
+    }
+
     static String page(String id) {
         // Preserve the web player's explicit offline choice on app switches.
+        if (!isValidId(id)) return null;
         return ROOT + "?app=" + id + "&offline=1";
+    }
+
+    static String page(String id, String seed) {
+        if (!isValidId(id) || seed == null || !VALID_SEED.matcher(seed).matches()) return null;
+        return ROOT + "?app=" + id + "&offline=1&seed=" + seed;
+    }
+
+    static String moduleUrl(String id) {
+        if (!isValidId(id)) return null;
+        return ROOT + "apps/" + id + "-web.wasm";
+    }
+
+    static boolean isCommunityAsset(String url) {
+        return url != null && COMMUNITY.containsKey(url);
     }
 
     static String pageId(String url, Set<String> catalog) {
@@ -64,6 +85,9 @@ final class OfflineAssets {
         if (!url.startsWith(ROOT)) return null;
         if (page) return pageId(url, catalog) == null ? null : PATH + "index.html";
         String file = url.substring(ROOT.length());
+        // pair.mjs pins its peer protocol for browser caches. The matching
+        // script ships under its bare asset name in this APK.
+        if ("club/peers.mjs?v=public1".equals(file)) return PATH + "club/peers.mjs";
         Matcher module = MODULE.matcher(file);
         if (catalog != null && module.matches() && catalog.contains(module.group(1))) return PATH + file;
         if (STATIC_FILES.contains(file) || SCRIPT.matcher(file).matches()) return PATH + file;
@@ -72,11 +96,41 @@ final class OfflineAssets {
 
     static String mime(String path) {
         if (path == null) return "application/octet-stream";
-        if (path.endsWith(".html") || path.endsWith(".htm")) return "text/html";
-        if (path.endsWith(".wasm")) return "application/wasm";
-        if (path.endsWith(".mjs")) return "text/javascript";
-        if (path.endsWith(".css")) return "text/css";
-        if (path.endsWith(".json")) return "application/json";
+        String lower = path.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".html") || lower.endsWith(".htm")) return "text/html";
+        if (lower.endsWith(".wasm")) return "application/wasm";
+        if (lower.endsWith(".mjs")) return "text/javascript";
+        if (lower.endsWith(".css")) return "text/css";
+        if (lower.endsWith(".json")) return "application/json";
         return "application/octet-stream";
+    }
+
+    /** Maximum decimal seed supported by the offline page URL grammar (16 digits). */
+    static final long MAX_SEED = 9_999_999_999_999_999L;
+
+    /** Builds a validated offline player URL with a deterministic seed parameter. */
+    static String pageWithSeed(String id, long seed) {
+        if (!isValidId(id)) throw new IllegalArgumentException("Invalid offline app ID");
+        if (seed < 0 || seed > MAX_SEED) throw new IllegalArgumentException("Seed out of range");
+        return page(id) + "&seed=" + seed;
+    }
+
+    /** Returns the APK asset path for an offline Roc/Wasm app module. */
+    static String modulePath(String id) {
+        if (!isValidId(id)) throw new IllegalArgumentException("Invalid offline app ID");
+        return PATH + "apps/" + id + "-web.wasm";
+    }
+
+    /** True when a URL matches one of the bundled offline community module assets. */
+    static boolean isCommunityAssetUrl(String url) {
+        return url != null && COMMUNITY.containsKey(url);
+    }
+
+    static int communityAssetCount() {
+        return COMMUNITY.size();
+    }
+
+    static int staticFileCount() {
+        return STATIC_FILES.size();
     }
 }

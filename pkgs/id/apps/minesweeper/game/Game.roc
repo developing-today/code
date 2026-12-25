@@ -8,6 +8,10 @@
 # (chording), and a wrong flag there can set off a mine. F cycles a hidden
 # square through flag, question mark and back. Unopened mines never appear
 # in the result record.
+import kit.Tape
+import rng.Rng
+import lib.RocList
+
 Model : {
     seed : U64, difficulty : U64, field : List(U64), shown : List(U64),
     cursor : U64, turns : U64, phase : Str, boom : U64, path : Str,
@@ -56,15 +60,6 @@ max_path = 1800
 seed_count : U64
 seed_count = 90
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 width : U64 -> U64
 width = |difficulty| if difficulty == 1 { 9 } else if difficulty == 2 { 16 } else { 30 }
 
@@ -104,18 +99,6 @@ value_at = |m, p| List.get(m.field, p) ?? 0
 
 ## ---- setup -------------------------------------------------------------------
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
-}
-
 start : U64, U64 -> Model
 start = |seed, difficulty| {
     s = seed % seed_count
@@ -134,14 +117,14 @@ init = |seed| start(seed, 2)
 lay : Model -> Model
 lay = |m| {
     clear = List.append(neighbors(m, m.cursor), m.cursor)
-    free = List.keep_if(indices(square_count(m)), |c| !List.any(clear, |k| k == c))
-    dealt = List.fold(indices(mine_count(m.difficulty)), { rng: m.seed + 1, left: free, mines: [] }, |acc, _i| {
-        pick = sample(acc.rng, List.len(acc.left))
+    free = List.keep_if(RocList.indices(square_count(m)), |c| !List.any(clear, |k| k == c))
+    dealt = List.fold(RocList.indices(mine_count(m.difficulty)), { rng: m.seed + 1, left: free, mines: [] }, |acc, _i| {
+        pick = Rng.park_miller_sample(acc.rng, List.len(acc.left))
         chosen = List.get(acc.left, pick.index) ?? 0
         { rng: pick.rng, left: List.keep_if(acc.left, |c| c != chosen), mines: List.append(acc.mines, chosen) }
     })
     is_mine = |c| List.any(dealt.mines, |b| b == c)
-    field = List.map(indices(square_count(m)), |c| if is_mine(c) { mine } else { List.count_if(neighbors(m, c), is_mine) })
+    field = List.map(RocList.indices(square_count(m)), |c| if is_mine(c) { mine } else { List.count_if(neighbors(m, c), is_mine) })
     { ..m, field }
 }
 
@@ -180,10 +163,10 @@ flood = |m, acc, stack|
     }
 
 safe_left : Model -> U64
-safe_left = |m| List.count_if(indices(square_count(m)), |c| state_at(m, c) != opened and value_at(m, c) != mine)
+safe_left = |m| List.count_if(RocList.indices(square_count(m)), |c| state_at(m, c) != opened and value_at(m, c) != mine)
 
 opened_safe : Model -> U64
-opened_safe = |m| List.count_if(indices(square_count(m)), |c| state_at(m, c) == opened and value_at(m, c) != mine)
+opened_safe = |m| List.count_if(RocList.indices(square_count(m)), |c| state_at(m, c) == opened and value_at(m, c) != mine)
 
 flags : Model -> U64
 flags = |m| List.count_if(m.shown, |s| s == flagged)
@@ -236,33 +219,35 @@ mark = |m| {
     }
 }
 
+# Cursor wraps around every edge, so button navigation never sticks
+# on a 30-wide board. Tape still records canonical wasd.
 steer : Model, Str -> Model
 steer = |m, key| {
     w = width(m.difficulty)
     h = height(m.difficulty)
     x = m.cursor % w
     y = m.cursor / w
-    room = if key == "w" { y > 0 } else if key == "s" { y < h - 1 } else if key == "a" { x > 0 } else { x < w - 1 }
-    if !room {
-        m
-    } else {
-        cursor = if key == "w" { m.cursor - w } else if key == "s" { m.cursor + w } else if key == "a" { m.cursor - 1 } else { m.cursor + 1 }
-        { ..m, cursor, path: "${m.path}${key}" }
-    }
+    nx = if key == "a" { (x + w - 1) % w } else if key == "d" { (x + 1) % w } else { x }
+    ny = if key == "w" { (y + h - 1) % h } else if key == "s" { (y + 1) % h } else { y }
+    { ..m, cursor: ny * w + nx, path: "${m.path}${key}" }
 }
 
 ## A run that has used every input slot times out.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+    if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "next" or key == "n" { start(m.seed + 1, m.difficulty) }
     else if m.phase != "in_progress" { m }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
-    else if key == "w" or key == "a" or key == "s" or key == "d" { capped(steer(m, key)) }
-    else if key == "x" { capped(dig(m)) }
-    else if key == "f" { capped(mark(m)) }
+    else if key == "w" or key == "^" or key == "up" or key == "k" { capped(steer(m, "w")) }
+    else if key == "s" or key == "down" or key == "j" { capped(steer(m, "s")) }
+    else if key == "a" or key == "<" or key == "left" or key == "h" { capped(steer(m, "a")) }
+    else if key == "d" or key == ">" or key == "right" or key == "l" { capped(steer(m, "d")) }
+    else if key == "x" or key == "open" or key == "dig" { capped(dig(m)) }
+    else if key == "f" or key == "flag" or key == "mark" { capped(mark(m)) }
     else { m }
 
 wants : Model -> Str
@@ -299,8 +284,8 @@ symbol = |m, c| {
 board : Model -> Str
 board = |m| {
     w = width(m.difficulty)
-    Str.join_with(List.map(indices(height(m.difficulty)), |y|
-        Str.join_with(List.map(indices(w), |x| {
+    Str.join_with(List.map(RocList.indices(height(m.difficulty)), |y|
+        Str.join_with(List.map(RocList.indices(w), |x| {
             c = y * w + x
             lead = if c == m.cursor { ">" } else { " " }
             "${lead}${symbol(m, c)}"
@@ -309,8 +294,9 @@ board = |m| {
 
 notice : Model -> Str
 notice = |m|
-    if m.phase == "won" { "WIN! Every safe square is open." }
-    else if m.phase == "lost" { "Boom! That was a mine. Reset to retry." }
+    if m.phase == "won" { "WIN! Every safe square is open. [Next] new field" }
+    else if m.phase == "lost" { "Boom! That was a mine. [Reset] retry, [Next] new field." }
+    else if mines_left(m) < 0 { "Too many flags: ${flags(m).to_str()} flags for ${mine_count(m.difficulty).to_str()} mines." }
     else if List.is_empty(m.field) { "X opens the first square, which is always clear." }
     else { "X opens a square, or the rest around a number whose flags match it." }
 
@@ -318,7 +304,7 @@ view : Model -> Str
 view = |m| {
     safe_total = square_count(m) - mine_count(m.difficulty)
     status = "Mines left ${mines_left(m).to_str()}  Opened ${opened_safe(m).to_str()} of ${safe_total.to_str()}  Turn ${m.turns.to_str()}"
-    hint = if m.path == "" { "WASD move  X open  F flag  V level before play" } else { "WASD move  X open  F flag" }
+    hint = if m.path == "" { "[^][<][down][>] move (wraps)  [X open]  [F flag]  V level before play  [Next] [Reset]" } else { "[^][<][down][>] move (wraps)  [X open]  [F flag]  [Next] [Reset]" }
     "MINE SWEEP  ${level_name(m)}  ${points(m).to_str()} pts\n${status}\n${board(m)}\n${notice(m)}\n${hint}"
 }
 
@@ -336,29 +322,15 @@ records = |m| {
 ## ---- snapshot ------------------------------------------------------------------
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, as_text([b])))
+play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore lays the same mines and replays every move.
 snapshot : Model -> Str
-snapshot = |m| "MS1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("MS1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("MS1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            replayed = play(start(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replayed) == text { replayed } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "MS1", { seeds: seed_count, levels: 3, budget: max_path }, start, |m, key| update(m, 1, key), snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -372,7 +344,7 @@ expect {
 }
 expect {
     opening = play(init(0), "x")
-    early_mines = List.take_first(List.keep_if(indices(256), |c| value_at(opening, c) == mine), 6)
+    early_mines = List.take_first(List.keep_if(RocList.indices(256), |c| value_at(opening, c) == mine), 6)
     opening.cursor == 136 and value_at(opening, 136) == 0 and opened_safe(opening) == 80 and List.count_if(opening.field, |v| v == mine) == 40 and early_mines == [3, 14, 16, 23, 29, 35]
 }
 expect List.is_empty(init(0).field) and List.len(init(0).shown) == 256 and Str.contains(view(init(0)), "Mines left 40  Opened 0 of 216  Turn 0\n # # # # # # # # # # # # # # # #")
@@ -387,7 +359,13 @@ expect {
 expect play(init(0), "xaax").phase == "lost" and play(init(0), "xaax").boom == 134 and points(play(init(0), "xaax")) == 80
 expect play(init(0), "xx").path == "x" and play(init(0), "fx").path == "f" and List.is_empty(play(init(0), "fx").field)
 expect state_at(play(init(0), "f"), 136) == flagged and state_at(play(init(0), "ff"), 136) == questioned and state_at(play(init(0), "fff"), 136) == hidden and mines_left(play(init(0), "f")) == 39
-expect play(init(0), "dddddddddddd").cursor == 143 and play(init(0), "wwwwwwwwwww").cursor == 8 and play(init(0), "dddddddddddd").path == "ddddddd"
+expect play(init(0), "dddddddd").cursor == 128 and play(init(0), "wwwwwwwwwwwwwwww").cursor == 136 and play(init(0), "dddddddd").path == "dddddddd"
+expect update(init(0), 1, "right").cursor == 137 and play(init(0), ">").path == "d" and update(init(0), 1, "open").path == "x"
+expect {
+    hard = play(init(0), "v")
+    update(hard, 1, "reset").difficulty == 3 and update(hard, 1, "next").seed == 1
+    and update(hard, 1, "next").difficulty == 3 and Str.contains(view(play(init(0), "fffff")), "Mines left")
+}
 expect {
     harder = play(init(0), "v")
     harder.difficulty == 3 and List.len(harder.shown) == 480 and harder.cursor == 255 and play(harder, "fv").difficulty == 3 and play(init(0), "vvv") == init(0) and List.len(play(init(0), "vv").shown) == 81

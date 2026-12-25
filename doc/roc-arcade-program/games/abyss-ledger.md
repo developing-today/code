@@ -6,18 +6,18 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `abyss-ledger` |
-| **Title** | Abyss Ledger |
-| **Status** | `branch-ci-gated` |
-| **Type** | `game` |
+| Field                  | Value                                                                                       |
+| ---------------------- | ------------------------------------------------------------------------------------------- |
+| **Slug**               | `abyss-ledger`                                                                              |
+| **Title**              | Abyss Ledger                                                                                |
+| **Status**             | `branch-ci-gated`                                                                           |
+| **Type**               | `game`                                                                                      |
 | **Genre / Tags / Era** | Persistent roguelike / dungeon crawler; death-ghosts, classes, bosses, ascension; roguelike |
-| **Catalog Issue(s)** | #28437, #28445 (Set 1 roguelikes), #28453 (Set 8 traditional roguelikes) |
-| **Program Issue(s)** | #28315 (Wave 4 featured title on `feat/roc-arcade-census-and-platform-upgrade`) |
-| **Code Location** | `Branch `55089d57d0`: `pkgs/id/apps/abyss-ledger/` (CI-gated awaiting Roc CI)` |
-| **Drive Provenance** | ROC Arcade Program Wave 4 (`4d1264a9`), `id-roguelike` + `id-rpg-core` shared kits. |
-| **Last Verified** | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`) |
+| **Catalog Issue(s)**   | #28437, #28445 (Set 1 roguelikes), #28453 (Set 8 traditional roguelikes)                    |
+| **Program Issue(s)**   | #28315 (Wave 4 featured title on `feat/roc-arcade-census-and-platform-upgrade`)             |
+| **Code Location**      | `Branch `55089d57d0`: `pkgs/id/apps/abyss-ledger/` (CI-gated awaiting Roc CI)`              |
+| **Drive Provenance**   | ROC Arcade Program Wave 4 (`4d1264a9`), `id-roguelike` + `id-rpg-core` shared kits.         |
+| **Last Verified**      | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`)                |
 
 ## Core Concept
 
@@ -47,11 +47,11 @@ Persistent roguelike anchored by an immutable run-history ledger. Choose charact
 
 ## Numeric Values & Tuning Targets
 
-| Field | Value / Target |
-| --- | --- |
-| Purity / perms | `pure` (`graph`, `graph.read`) |
-| Targets | `roc-world`, `roc-web-wasm`, `roc-stdio` |
-| Route | `/abyss-ledger` |
+| Field          | Value / Target                           |
+| -------------- | ---------------------------------------- |
+| Purity / perms | `pure` (`graph`, `graph.read`)           |
+| Targets        | `roc-world`, `roc-web-wasm`, `roc-stdio` |
+| Route          | `/abyss-ledger`                          |
 
 ## UX & Accessibility Rules
 

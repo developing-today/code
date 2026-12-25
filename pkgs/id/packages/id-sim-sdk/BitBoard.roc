@@ -48,6 +48,33 @@ BitBoard := { mask : U64 }.{
     difference : BitBoard, BitBoard -> BitBoard
     difference = |left, right| { mask: U64.bitwise_and(left.mask, U64.bitwise_not(right.mask)) }
 
+    is_empty : BitBoard -> Bool
+    is_empty = |board| board.mask == 0
+
+    symmetric_difference : BitBoard, BitBoard -> BitBoard
+    symmetric_difference = |left, right| { mask: U64.bitwise_xor(left.mask, right.mask) }
+
+    ## True when every occupied cell in left is also occupied in right.
+    is_subset : BitBoard, BitBoard -> Bool
+    is_subset = |left, right| U64.bitwise_and(left.mask, U64.bitwise_not(right.mask)) == 0
+
+    ## True when left and right share at least one occupied cell.
+    overlaps : BitBoard, BitBoard -> Bool
+    overlaps = |left, right| U64.bitwise_and(left.mask, right.mask) != 0
+
+    ## Return all occupied slot indices (0..63) in ascending row-major order.
+    to_slots : BitBoard -> List(U64)
+    to_slots = |board| collect_slots(board.mask, 0, [])
+
+    collect_slots : U64, U64, List(U64) -> List(U64)
+    collect_slots = |remaining, index, acc| {
+        if remaining == 0 { acc }
+        else {
+            next_acc = if U64.bitwise_and(remaining, 1) == 0 { acc } else { List.append(acc, index) }
+            collect_slots(U64.shr_zf_wrap(remaining, 1), index + 1, next_acc)
+        }
+    }
+
     count : BitBoard -> U64
     count = |board| population(board.mask, 0)
 
@@ -81,9 +108,17 @@ BitBoard := { mask : U64 }.{
     rotate_clockwise : BitBoard -> BitBoard
     rotate_clockwise = |board| { mask: remap(board.mask, 0, 0, |x, y| x * 8 + (7 - y)) }
 
+    ## Counter-clockwise quarter-turn with y increasing down the board.
+    rotate_counter_clockwise : BitBoard -> BitBoard
+    rotate_counter_clockwise = |board| { mask: remap(board.mask, 0, 0, |x, y| (7 - x) * 8 + y) }
+
     ## Reflect left/right within each row; top and bottom do not move.
     mirror_columns : BitBoard -> BitBoard
     mirror_columns = |board| { mask: remap(board.mask, 0, 0, |x, y| y * 8 + (7 - x)) }
+
+    ## Reflect top/bottom within each column; left and right do not move.
+    mirror_rows : BitBoard -> BitBoard
+    mirror_rows = |board| { mask: remap(board.mask, 0, 0, |x, y| (7 - y) * 8 + x) }
 
     remap : U64, U64, U64, (U64, U64 -> U64) -> U64
     remap = |remaining, index, output, destination| {
@@ -187,6 +222,53 @@ BitBoard := { mask : U64 }.{
                 }
             }
         }
+    }
+
+    PathFailure := [Outside, Unreachable, OverBudget].{}
+
+    ## One shortest cardinal route, including both endpoints and choosing
+    ## the lowest row-major slot at each tie. No partial path on refusal.
+    shortest_path : U64, BitBoard, BitBoard, U64 -> Try(List(U64), PathFailure)
+    shortest_path = |at, destinations, passable, max_cells| match insert(empty, at) {
+        Err(_) => Err(PathFailure.Outside)
+        Ok(start) => {
+            goals = intersect(destinations, passable)
+            if (intersect(start, passable)).mask == 0 or goals.mask == 0 { Err(PathFailure.Unreachable) }
+            else { match path_layers(start, passable, goals, goals, []) {
+                Err(reason) => Err(reason)
+                Ok(layers) => if List.len(layers) + 1 > max_cells { Err(PathFailure.OverBudget) }
+                    else { walk_path(start, layers, [at]) }
+            } }
+        }
+    }
+
+    path_layers : BitBoard, BitBoard, BitBoard, BitBoard, List(BitBoard) -> Try(List(BitBoard), PathFailure)
+    path_layers = |start, passable, frontier, seen, nearer| {
+        if frontier.mask == 0 { Err(PathFailure.Unreachable) }
+        else if (intersect(frontier, start)).mask != 0 { Ok(nearer) }
+        else {
+            next = unseen_neighbors(frontier, passable, seen)
+            path_layers(start, passable, next, union(seen, next), List.concat([frontier], nearer))
+        }
+    }
+
+    walk_path : BitBoard, List(BitBoard), List(U64) -> Try(List(U64), PathFailure)
+    walk_path = |current, layers, path| match List.get(layers, 0) {
+        Err(_) => Ok(path)
+        Ok(layer) => match first_path_slot((intersect(neighbors(current), layer)).mask, 0) {
+            Err(reason) => Err(reason)
+            Ok(next) => match insert(empty, next) {
+                Err(_) => Err(PathFailure.Unreachable)
+                Ok(point) => walk_path(point, List.drop_first(layers, 1), List.append(path, next))
+            }
+        }
+    }
+
+    first_path_slot : U64, U64 -> Try(U64, PathFailure)
+    first_path_slot = |mask, offset| {
+        if mask == 0 { Err(PathFailure.Unreachable) }
+        else if U64.bitwise_and(mask, 1) != 0 { Ok(offset) }
+        else { first_path_slot(U64.shr_zf_wrap(mask, 1), offset + 1) }
     }
 
     first_hit : BitBoard, BitBoard, BitBoard, BitBoard, U64 -> Try({ steps : U64, cells : BitBoard }, [Unreachable])

@@ -914,7 +914,7 @@ impl StreamLifecycle {
 
     /// Resolves the stream for a reader.
     #[must_use]
-    pub fn resolve(&self) -> Resolution {
+    pub const fn resolve(&self) -> Resolution {
         match (self.descriptor.state, self.descriptor.final_ref) {
             (StreamState::Completed, Some(final_id)) => Resolution::Completed { final_id },
             (state, _) => Resolution::Live { state },
@@ -1259,7 +1259,10 @@ fn check_scope(scope: &[u8]) -> Result<(), StreamError> {
     Ok(())
 }
 
-fn check_final_ref(kind: TerminalKind, final_ref: &Option<ContentId>) -> Result<(), StreamError> {
+const fn check_final_ref(
+    kind: TerminalKind,
+    final_ref: &Option<ContentId>,
+) -> Result<(), StreamError> {
     match (kind, final_ref) {
         (TerminalKind::Completed, Some(_))
         | (TerminalKind::Aborted | TerminalKind::Expired, None) => Ok(()),
