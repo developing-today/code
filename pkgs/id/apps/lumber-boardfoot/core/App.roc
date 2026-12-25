@@ -37,21 +37,24 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 panel : Model -> Panel.Data
-panel = |model| { app_id, title, lines: display_lines(model), message: model.message, ok: model.ok }
+panel = |model| {
+    message = if model.game_status == 0 { "${model.message} ${button_row(model)}" } else { model.message }
+    { app_id, title, lines: display_lines(model), message, ok: model.ok }
+}
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.with_actions(panel(model), "Try an example", [
-    { id: "play", action: "play", label: "Play" },
-    { id: "answer", action: "answer", label: "Answer" },
+layout = |model, _w, _h| Panel.with_actions(panel(model), "example", [
+    { id: "play", action: "play", label: "play" },
+    { id: "answer", action: "answer", label: "answer" },
     { id: "plus", action: "+", label: "+" },
     { id: "minus", action: "-", label: "-" },
     { id: "plusplus", action: "++", label: "++" },
     { id: "minusminus", action: "--", label: "--" },
-    { id: "hint", action: "hint", label: "Hint" },
-    { id: "undo", action: "undo", label: "Undo" },
-    { id: "next", action: "next", label: "Next" },
-    { id: "quit", action: "quit", label: "Quit" },
-    { id: "help", action: "help", label: "How to use" },
+    { id: "hint", action: "hint", label: "hint" },
+    { id: "undo", action: "undo", label: "undo" },
+    { id: "next", action: "next", label: "next" },
+    { id: "quit", action: "quit", label: "quit" },
+    { id: "help", action: "help", label: "help" },
 ])
 
 stdio_view : Model -> Str
@@ -60,8 +63,22 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
+## reset/help/example are intercepted before the row dispatcher so
+## extra words cannot wipe a campaign (`reset now`), reset keeps the
+## seeded job set (the setup), help shows the state-aware buttons,
+## and example cannot act as a mid-job calculator escape hatch.
+## Oversized or multi-line input still goes to the dispatcher, which
+## refuses it and preserves state.
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, lower_ascii(raw), 160, "Board sizes are nominal inches and feet, so a 2x6 is 2 by 6. Deck sizes are metres, and board width and gap are whole millimetres. ${help}", { reset: reset_model, example, apply: dispatch_submit })
+update = |model, _pid, raw| {
+    trimmed = lower_ascii(Str.trim(raw))
+    first = Commands.arg(Str.split_on(trimmed, " "), 0)
+    if (first == "reset" or first == "help" or first == "example") and List.len(Str.to_utf8(raw)) <= 160 and !Str.contains(raw, "\n") {
+        dispatch_submit(model, List.keep_if(Str.split_on(trimmed, " "), |w| w != ""))
+    } else {
+        Commands.dispatch(model, lower_ascii(raw), 160, "Board sizes are nominal inches and feet, so a 2x6 is 2 by 6. Deck sizes are metres, and board width and gap are whole millimetres. ${help}", { reset: reset_model, example, apply: dispatch_submit })
+    }
+}
 
 ## Commands are case-insensitive: canonicalize before dispatch so the
 ## text box, terminal and buttons all drive the same lowercase tape.
@@ -69,7 +86,12 @@ lower_ascii : Str -> Str
 lower_ascii = |text| Str.from_utf8(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) ?? text
 
 reset_model : U64 -> Model
-reset_model = |seed| { ..init(seed), message: "Reset - calculator and campaign cleared. ${help}" }
+reset_model = |seed| { ..init(seed), message: "Reset - calculator and campaign cleared; job set ${(seed % 4 + 1).to_str()}/4 kept. ${help}" }
+
+## Reset preserves the setup: the seeded job set survives, the
+## calculator result and any campaign are cleared, and it says so.
+reset_preserving : Model -> Model
+reset_preserving = |model| { ..init_variant(model.variant), message: "Reset - calculator and campaign cleared; job set ${(model.variant + 1).to_str()}/4 kept. ${help}" }
 
 ## `lines` holds the last result and `command` the input that made it.
 Model : {
@@ -94,14 +116,21 @@ Model : {
     prev_streak : U64,
     prev_status : U64,
     has_prev : Bool,
+    variant : U64,
 }
 
 title = "Lumber Board-Foot"
 app_id = "lumber-boardfoot"
-help = "Goal: clear 8 escalating lumber jobs with exact answers (awards grow each job; a flawless run scores 1980). Buttons: [Play] [Answer] [+] [-] [++] [--] [Hint] [Undo] [Next] [Quit] [Reset]. Play starts; answer <n> commits (or +/-/++/-- set a pick, then answer); hint costs 15 off the award and stays spent; undo only takes back a pick change. Or use the calculator: board thickness and width in inches, length in feet, optionally count and price per board foot, like board 2 6 8 10 4.50. For a deck, length and width in metres, then board width and gap in millimetres, like deck 4 3 140 5"
+help = "Goal: clear 8 escalating lumber jobs with exact answers (awards grow each job; a flawless run scores 1980, grade S at 1800). The Buttons row shows the commands for the current state; type them exactly, or use the deck, text box or terminal - all drive the same commands. Play starts; answer <n> commits (or +/-/++/-- set a pick, then answer); hint costs 15 off the award - debt against the award even at score 0 - and stays spent; undo only takes back a pick change. Or use the calculator: board thickness and width in inches, length in feet, optionally count and price per board foot, like board 2 4 9 10 4.50. For a deck, length and width in metres, then board width and gap in millimetres, like deck 5 2.9 140 5"
 
+## The seed picks one of 4 job sets (numbers grow with the set), so a
+## memorized or pre-calculated run does not replay; snapshots carry
+## the set as an additive suffix, legacy snapshots are set 1.
 init : U64 -> Model
-init = |_seed| {
+init = |seed| init_variant(seed % 4)
+
+init_variant : U64 -> Model
+init_variant = |variant| {
     lines: [],
     command: "",
     message: help,
@@ -123,23 +152,25 @@ init = |_seed| {
     prev_streak: 0,
     prev_status: 0,
     has_prev: Bool.False,
+    variant: variant % 4,
 }
 
 example : Model -> Model
 example = |model| if model.game_status == 1 {
     Commands.fail(model, "Example is paused during job ${model.game_level.to_str()}/8 - answer, hint, undo, or quit first.")
 } else {
-    apply(Campaign.cleared(model), ["board", "2", "6", "8"])
+    apply(model, ["board", "2", "4", "9"])
 }
 
 done : Model, List(Str), List(Str), Str -> Model
 done = |model, words, result, message| {
     note = if model.game_status == 2 or model.game_status == 3 {
-        " Campaign cleared (final score was ${model.game_score.to_str()}); type play to start again."
+        " Campaign cleared (final score was ${model.game_score.to_str()}); type play for job set ${(next_variant(model.variant) + 1).to_str()}/4, with new numbers."
     } else {
         ""
     }
-    { ..Campaign.cleared(model), lines: result, command: Str.join_with(words, " "), ok: Bool.True, message: "${message}${note}" }
+    variant = if model.game_status == 2 or model.game_status == 3 { next_variant(model.variant) } else { model.variant }
+    { ..Campaign.cleared(model), variant, lines: result, command: Str.join_with(words, " "), ok: Bool.True, message: "${message}${note}" }
 }
 
 ## A whole number of at most six digits, or `Portions.invalid`.
@@ -153,10 +184,13 @@ dispatch_submit : Model, List(Str) -> Model
 dispatch_submit = |model, words| {
     verb = Commands.arg(words, 0)
     if verb == "" {
-        Commands.fail(model, "Type a command: play, board 2 6 8, deck 4 3 140 5, or help.")
+        Commands.fail(model, "Type a command: play, board 2 4 9, deck 5 2.9 140 5, or help.")
     } else if is_single(verb) and List.len(words) != 1 {
         Commands.fail(model, "'${verb}' takes no extra words - type it on its own.")
     } else match verb {
+        "reset" => reset_preserving(model)
+        "help" => { ..model, ok: Bool.True, message: help }
+        "example" => example(model)
         "play" => handle_next(model, words)
         "start" => handle_next(model, words)
         "begin" => handle_next(model, words)
@@ -187,8 +221,12 @@ dispatch_submit = |model, words| {
         "quit" => quit_game(model)
         "stop" => quit_game(model)
         "undo" => handle_undo(model)
-        _ => if model.game_status == 1 and List.len(words) == 1 and Portions.amount(verb, 0) >= 1 and Portions.amount(verb, 0) <= 999 {
-            handle_answer(model, ["answer", verb])
+        _ => if List.len(words) == 1 and Portions.amount(verb, 0) >= 1 and Portions.amount(verb, 0) <= 999 {
+            if model.game_status == 1 {
+                handle_answer(model, ["answer", verb])
+            } else {
+                Commands.fail(model, "Type play to start a job, then a bare number answers it.")
+            }
         } else {
             apply(model, words)
         }
@@ -197,7 +235,7 @@ dispatch_submit = |model, words| {
 
 ## Verbs that stand alone; extra words are refused, never silently acted on.
 is_single : Str -> Bool
-is_single = |verb| verb == "play" or verb == "start" or verb == "begin" or verb == "next" or verb == "again" or verb == "hint" or verb == "clue" or verb == "+" or verb == "++" or verb == "-" or verb == "--" or verb == "up" or verb == "down" or verb == "right" or verb == "left" or verb == "more" or verb == "less" or verb == "w" or verb == "s" or verb == "d" or verb == "a" or verb == "score" or verb == "quit" or verb == "stop" or verb == "undo"
+is_single = |verb| verb == "reset" or verb == "help" or verb == "example" or verb == "play" or verb == "start" or verb == "begin" or verb == "next" or verb == "again" or verb == "hint" or verb == "clue" or verb == "+" or verb == "++" or verb == "-" or verb == "--" or verb == "up" or verb == "down" or verb == "right" or verb == "left" or verb == "more" or verb == "less" or verb == "w" or verb == "s" or verb == "d" or verb == "a" or verb == "score" or verb == "quit" or verb == "stop" or verb == "undo"
 
 apply : Model, List(Str) -> Model
 apply = |model, words| match Commands.arg(words, 0) {
@@ -215,7 +253,7 @@ board = |model, words| {
     pieces = if count >= 5 { whole(Commands.arg(words, 4)) } else { 1 }
     price = if count == 6 { Portions.amount(Commands.arg(words, 5), 2) } else { 0 }
     if count < 4 or count > 6 {
-        Commands.fail(model, help)
+        Commands.fail(model, "Board needs thickness width length, optionally count and price, like board 2 4 9 10 4.50. ${help}")
     } else if !within(thick, 1, 2400) {
         Commands.fail(model, "Use a thickness from 0.01 to 24 inches.")
     } else if !within(wide, 1, 4800) {
@@ -225,7 +263,7 @@ board = |model, words| {
     } else if !within(pieces, 1, 10000) {
         Commands.fail(model, "Use a whole count of boards from 1 to 10000.")
     } else if count == 6 and !within(price, 1, 100000) {
-        Commands.fail(model, "Use a price from 0.01 to 1000 per board foot.")
+        Commands.fail(model, "Use a plain-decimal price from 0.01 to 1000 per board foot, with no $ or commas.")
     } else {
         product = thick * wide * long
         each = rounded(product, 120000)
@@ -244,7 +282,7 @@ deck = |model, words| {
     face = whole(Commands.arg(words, 3))
     gap = whole(Commands.arg(words, 4))
     if List.len(words) != 5 {
-        Commands.fail(model, help)
+        Commands.fail(model, "Deck needs length width board_width_mm gap_mm, like deck 5 2.9 140 5. ${help}")
     } else if !within(long, 1, 99999) or !within(wide, 1, 99999) {
         Commands.fail(model, "Use a deck length and width from 0.01 to 999.99 metres.")
     } else if !within(face, 1, 1000) {
@@ -332,35 +370,47 @@ snapshot_base : Model -> Str
 snapshot_base = |model| model.command
 
 restore_base : Str -> Model
-restore_base = |text| if Str.starts_with(lower_ascii(text), "board ") or Str.starts_with(lower_ascii(text), "deck ") { update(init(0), 1, text) } else { init(0) }
+restore_base = |text| restore_base_variant(0, text)
+
+restore_base_variant : U64, Str -> Model
+restore_base_variant = |variant, text| if Str.starts_with(lower_ascii(text), "board ") or Str.starts_with(lower_ascii(text), "deck ") { update(init_variant(variant), 1, text) } else { init_variant(variant) }
 
 ## --- Challenge campaign ---------------------------------------------------
 ## Eight escalating jobs, exact answers only: too low falls short, too
 ## high overshoots. Three tries per job, three lives per campaign, hints
-## shave the award (and stay spent across a lost life), undo only takes
-## back a pick change - answers, hints and finished campaigns stand.
+## shave the award (debt even at score 0, spent across a lost life),
+## undo only takes back a pick change - answers, hints and finished
+## campaigns stand. Losing a life never reveals the exact answer, and
+## restarting (next, quit, or clearing a finished campaign with the
+## calculator) advances to the next job set with new numbers.
 ## Status: 0 idle, 1 playing,
 ## 2 won, 3 lost. The calculator is paused mid-job (quit first) so a
 ## stale result can never answer a job; using it after a win/loss clears
 ## the campaign. Button row + Panel actions drive the same commands as
 ## the text box and terminal.
 
-job_prompt : U64 -> Str
-job_prompt = |level| if level == 1 { "Job 1: one 2x6 board, 8 feet long. How many board feet?" } else if level == 2 { "Job 2: one 2x8 board, 12 feet long. How many board feet?" } else if level == 3 { "Job 3: 10 boards, each 2x6 and 8 feet long. Total board feet?" } else if level == 4 { "Job 4: 10 boards 2x6, 8 feet, at $4.50 per board foot. Cost in dollars?" } else if level == 5 { "Job 5: deck 4 m long, 3 m wide, 140 mm boards, 5 mm gaps. How many boards?" } else if level == 6 { "Job 6: deck 5 m long, 4.35 m wide, 140 mm boards, 5 mm gaps. Total metres of decking?" } else if level == 7 { "Job 7: 12 boards 4x6, 10 feet, at $3 per board foot. Cost in dollars?" } else if level == 8 { "Job 8: deck 6 m long, 5.9 m wide, 190 mm boards, 10 mm gaps. Total metres of decking?" } else { "" }
+## Job sets: variant 0 is the original set; higher sets grow every
+## dimension, so answers change and memorized runs do not replay.
+## All answers stay whole and within the 1-999 pick range.
+next_variant : U64 -> U64
+next_variant = |variant| (variant + 1) % 4
 
-job_answer : U64 -> U64
-job_answer = |level| if level == 1 { 8 } else if level == 2 { 16 } else if level == 3 { 80 } else if level == 4 { 360 } else if level == 5 { 21 } else if level == 6 { 150 } else if level == 7 { 720 } else if level == 8 { 180 } else { 0 }
+job_prompt : U64, U64 -> Str
+job_prompt = |level, v| if level == 1 { "Job 1: one 2x6 board, ${(8 + 2 * v).to_str()} feet long. How many board feet?" } else if level == 2 { "Job 2: one 2x8 board, ${(12 + 3 * v).to_str()} feet long. How many board feet?" } else if level == 3 { "Job 3: ${(10 + 2 * v).to_str()} boards, each 2x6 and 8 feet long. Total board feet?" } else if level == 4 { "Job 4: ${(10 + 2 * v).to_str()} boards 2x6, 8 feet, at $4.50 per board foot. Cost in dollars?" } else if level == 5 { "Job 5: deck 4 m long, ${scaled(300 + 29 * v, 2)} m wide, 140 mm boards, 5 mm gaps. How many boards?" } else if level == 6 { "Job 6: deck 5 m long, ${scaled(435 + 29 * v, 2)} m wide, 140 mm boards, 5 mm gaps. Total metres of decking?" } else if level == 7 { "Job 7: 12 boards 4x6, ${(10 + v).to_str()} feet, at $3 per board foot. Cost in dollars?" } else if level == 8 { "Job 8: deck 6 m long, ${scaled(590 + 20 * v, 2)} m wide, 190 mm boards, 10 mm gaps. Total metres of decking?" } else { "" }
+
+job_answer : U64, U64 -> U64
+job_answer = |level, v| if level == 1 { 8 + 2 * v } else if level == 2 { 16 + 4 * v } else if level == 3 { 80 + 16 * v } else if level == 4 { 360 + 72 * v } else if level == 5 { 21 + 2 * v } else if level == 6 { 150 + 10 * v } else if level == 7 { 720 + 72 * v } else if level == 8 { 180 + 6 * v } else { 0 }
 
 job_unit : U64 -> Str
 job_unit = |level| if level == 1 { "board feet" } else if level == 2 { "board feet" } else if level == 3 { "board feet" } else if level == 4 { "dollars" } else if level == 5 { "boards" } else if level == 6 { "metres" } else if level == 7 { "dollars" } else if level == 8 { "metres" } else { "" }
 
-job_hint : U64, U64 -> Str
-job_hint = |level, which| if which == 1 {
-    if level == 1 { "Board feet = thickness x width x length / 12." } else if level == 2 { "Same formula: thickness x width x length / 12." } else if level == 3 { "Work out one board first, then multiply by the count." } else if level == 4 { "Total board feet first, then multiply by the price." } else if level == 5 { "Each board plus its gap takes 140 + 5 mm across the 3 m width." } else if level == 6 { "Boards across first: width 4.35 m, pitch 140 + 5 mm." } else if level == 7 { "One board: 4 x 6 x 10 / 12 board feet." } else if level == 8 { "Pitch is 190 + 10 mm across a 5.9 m width; then total length." } else { "" }
+job_hint : U64, U64, U64 -> Str
+job_hint = |level, which, v| if which == 1 {
+    if level == 1 { "Board feet = thickness x width x length / 12." } else if level == 2 { "Same formula: thickness x width x length / 12." } else if level == 3 { "Work out one board first, then multiply by the count." } else if level == 4 { "Total board feet first, then multiply by the price." } else if level == 5 { "Each board plus its gap takes 140 + 5 mm across the ${scaled(300 + 29 * v, 2)} m width." } else if level == 6 { "Boards across first: width ${scaled(435 + 29 * v, 2)} m, pitch 140 + 5 mm." } else if level == 7 { "One board: 4 x 6 x ${(10 + v).to_str()} / 12 board feet." } else if level == 8 { "Pitch is 190 + 10 mm across a ${scaled(590 + 20 * v, 2)} m width; then total length." } else { "" }
 } else if which == 2 {
-    if level == 1 { "That is 2 x 6 x 8 / 12." } else if level == 2 { "That is 2 x 8 x 12 / 12." } else if level == 3 { "One board is 8 board feet; there are 10." } else if level == 4 { "The order is 80 board feet at $4.50 each." } else if level == 5 { "3000 mm / 145 mm is a bit over 20 - part boards still count." } else if level == 6 { "4350 / 145 = 30 boards, each 5 m long." } else if level == 7 { "That is 20 each, 240 board feet for 12, at $3 each." } else if level == 8 { "5900 / 200 = 29.5, so round up the board count; each is 6 m." } else { "" }
+    if level == 1 { "That is 2 x 6 x ${(8 + 2 * v).to_str()} / 12." } else if level == 2 { "That is 2 x 8 x ${(12 + 3 * v).to_str()} / 12." } else if level == 3 { "One board is 8 board feet; there are ${(10 + 2 * v).to_str()}." } else if level == 4 { "The order is ${(80 + 16 * v).to_str()} board feet at $4.50 each." } else if level == 5 { "${(3000 + 290 * v).to_str()} mm / 145 mm is a bit over ${(20 + 2 * v).to_str()} - part boards still count." } else if level == 6 { "${(4350 + 290 * v).to_str()} / 145 = ${(30 + 2 * v).to_str()} boards, each 5 m long." } else if level == 7 { "That is ${(20 + 2 * v).to_str()} each, ${(240 + 24 * v).to_str()} board feet for 12, at $3 each." } else if level == 8 { "${(5900 + 200 * v).to_str()} / 200 = ${scaled(295 + 10 * v, 1)}, so round up the board count; each is 6 m." } else { "" }
 } else {
-    if level == 1 { "96 / 12 - no rounding needed." } else if level == 2 { "192 / 12." } else if level == 3 { "Multiply 8 by 10." } else if level == 4 { "80 x 4.5 dollars." } else if level == 5 { "Round 3000 / 145 up to the next whole board." } else if level == 6 { "Multiply the board count by 5 m." } else if level == 7 { "Multiply 240 by 3 dollars." } else if level == 8 { "Board count rounded up, times 6 m." } else { "" }
+    if level == 1 { "${(96 + 24 * v).to_str()} / 12 - no rounding needed." } else if level == 2 { "${(192 + 48 * v).to_str()} / 12." } else if level == 3 { "Multiply 8 by ${(10 + 2 * v).to_str()}." } else if level == 4 { "${(80 + 16 * v).to_str()} x 4.5 dollars." } else if level == 5 { "Round ${(3000 + 290 * v).to_str()} / 145 up to the next whole board." } else if level == 6 { "Multiply the board count by 5 m." } else if level == 7 { "Multiply ${(240 + 24 * v).to_str()} by 3 dollars." } else if level == 8 { "Board count rounded up, times 6 m." } else { "" }
 }
 
 ## Undo is pick-only: the undo slot must differ solely in the pick, so
@@ -389,10 +439,12 @@ grade = |score| if score >= 1800 { "S" } else if score >= 1500 { "A" } else if s
 
 start_campaign : Model -> Model
 start_campaign = |m| {
+    variant = if m.game_status == 2 or m.game_status == 3 { next_variant(m.variant) } else { m.variant }
     started = Campaign.started(m)
     { ..started,
+        variant,
         ok: Bool.True,
-        message: "Job 1/8: answer exactly - no shortage, no overshoot. Jobs and awards grow from here. + / - / ++ / -- set your pick, answer commits it (or answer <n>).",
+        message: "Job set ${(variant + 1).to_str()}/4, job 1/8: answer exactly - no shortage, no overshoot. Jobs and awards grow from here; grade S at 1800. + / - / ++ / -- set your pick, answer commits it (or answer <n>).",
     }
 }
 
@@ -413,14 +465,16 @@ quit_game = |m| if m.game_status == 0 {
 } else if m.game_status == 2 or m.game_status == 3 {
     cleared = Campaign.cleared(m)
     { ..cleared,
+        variant: next_variant(m.variant),
         ok: Bool.True,
-        message: "Cleared the finished campaign (final score ${m.game_score.to_str()}, grade ${grade(m.game_score)}). Type play to start again, or use the calculator.",
+        message: "Cleared the finished campaign (final score ${m.game_score.to_str()}, grade ${grade(m.game_score)}). Type play for job set ${(next_variant(m.variant) + 1).to_str()}/4, with new numbers, or use the calculator.",
     }
 } else {
     cleared = Campaign.cleared(m)
     { ..cleared,
+        variant: next_variant(m.variant),
         ok: Bool.True,
-        message: "Left the game at job ${m.game_level.to_str()}/8 with score ${m.game_score.to_str()}. Type play to start again, or use the calculator.",
+        message: "Left the game at job ${m.game_level.to_str()}/8 with score ${m.game_score.to_str()}; that job set is retired. Type play for job set ${(next_variant(m.variant) + 1).to_str()}/4, with new numbers, or use the calculator.",
     }
 }
 
@@ -456,14 +510,14 @@ handle_hint = |model, words| {
     } else if model.game_status != 1 {
         { ..model, ok: Bool.False, message: "Type play first; hints belong to a running job." }
     } else if model.game_hints >= 3 {
-        { ..model, ok: Bool.False, message: "Hint 3/3: ${job_hint(model.game_level, 3)} No hints left on this job - answer, or quit." }
+        { ..model, ok: Bool.False, message: "Hint 3/3: ${job_hint(model.game_level, 3, model.variant)} No hints left on this job - answer, or quit." }
     } else {
         hints = model.game_hints + 1
         base = Campaign.save_prev(model)
         { ..base,
             game_hints: hints,
             ok: Bool.True,
-            message: "Hint ${hints.to_str()}/3: ${job_hint(model.game_level, hints)} Each hint takes 15 points off this job's award and stays spent, even if a life is lost.",
+            message: "Hint ${hints.to_str()}/3: ${job_hint(model.game_level, hints, model.variant)} Each hint takes 15 points off this job's award - debt against the award even at score 0 - and stays spent, even if a life is lost.",
         }
     }
 }
@@ -489,7 +543,7 @@ handle_answer = |model, words| {
 settle_answer : Model, U64 -> Model
 settle_answer = |model, pick| {
     level = model.game_level
-    exact = job_answer(level)
+    exact = job_answer(level, model.variant)
     if pick == exact {
         award = 50 + 25 * level + 25 * (model.game_tries - 1) + 10 * model.game_streak - 15 * model.game_hints
         score = model.game_score + award
@@ -500,7 +554,7 @@ settle_answer = |model, pick| {
                 game_streak: model.game_streak + 1,
                 game_status: 2,
                 ok: Bool.True,
-                message: "Exact - ${exact.to_str()} ${job_unit(level)}! +${award.to_str()} points. YOU WIN with ${score.to_str()} points - grade ${grade(score)}! Type next to play again or reset to clear.",
+                message: "Exact - ${exact.to_str()} ${job_unit(level)}! +${award.to_str()} points. YOU WIN with ${score.to_str()} points - grade ${grade(score)}! Type next for job set ${(next_variant(model.variant) + 1).to_str()}/4, with new numbers, or reset to clear.",
             }
         } else {
             { ..model,
@@ -540,7 +594,7 @@ settle_answer = |model, pick| {
                 game_streak: 0,
                 game_lives: lives,
                 ok: Bool.True,
-                message: "${miss} Out of tries - the exact answer was ${exact.to_str()} ${job_unit(level)}. That costs a life; ${lives.to_str()} left. Retry job ${level.to_str()}/8 - hints already bought stay spent.",
+                message: "${miss} Out of tries - that costs a life; ${lives.to_str()} left. The exact answer stays in the yard: retry job ${level.to_str()}/8 from the too-low/too-high clues, hints already bought stay spent, streak reset.",
             }
         } else {
             { ..model,
@@ -551,25 +605,34 @@ settle_answer = |model, pick| {
                 game_lives: 0,
                 game_status: 3,
                 ok: Bool.True,
-                message: "${miss} Out of tries and out of lives - the exact answer was ${exact.to_str()} ${job_unit(level)}. GAME OVER with ${score.to_str()} points - grade ${grade(score)}. Type next to retry or reset to clear.",
+                message: "${miss} Out of tries and out of lives. GAME OVER with ${score.to_str()} points - grade ${grade(score)}. Type next for job set ${(next_variant(model.variant) + 1).to_str()}/4, with new numbers, or reset to clear.",
             }
         }
     }
 }
 
-button_row = "Buttons: [Play] [Answer] [+] [-] [++] [--] [Hint] [Undo] [Next] [Quit] [Reset]"
+## Declared verbatim, state-aware: every label works typed exactly
+## in the state that shows it (case-insensitively, like the deck).
+button_row : Model -> Str
+button_row = |m| if m.game_status == 1 {
+    "Buttons: [Answer] [+] [-] [++] [--] [Hint] [Undo] [Quit] [Reset]"
+} else if m.game_status == 2 or m.game_status == 3 {
+    "Buttons: [Next] [Quit] [Example] [Help] [Reset]"
+} else {
+    "Buttons: [Play] [Example] [Help] [Reset]"
+}
 
 game_lines : Model -> List(Str)
 game_lines = |m| {
     if m.game_status == 1 {
         head = [
-            "Goal: clear 8/8 exact answers - jobs and awards grow each round.",
+            "Goal: clear 8/8 exact answers on job set ${(m.variant + 1).to_str()}/4 - jobs and awards grow each round; grade S at 1800.",
             "Job ${m.game_level.to_str()}/8  Score: ${m.game_score.to_str()}  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Hints: ${m.game_hints.to_str()}/3",
-            job_prompt(m.game_level),
+            job_prompt(m.game_level, m.variant),
             "Pick: ${m.game_pick.to_str()} ${job_unit(m.game_level)}. Answer exactly!",
         ]
         hinted = if m.game_hints > 0 {
-            List.append(head, "Hint ${m.game_hints.to_str()}/3: ${job_hint(m.game_level, m.game_hints)}")
+            List.append(head, "Hint ${m.game_hints.to_str()}/3: ${job_hint(m.game_level, m.game_hints, m.variant)}")
         } else {
             head
         }
@@ -585,12 +648,12 @@ game_lines = |m| {
     } else if m.game_status == 2 {
         [
             "YOU WIN! Cleared 8/8 jobs. Final score: ${m.game_score.to_str()} - grade ${grade(m.game_score)}.",
-            "Type next to play again, reset to clear, or use the calculator.",
+            "Type next for the next job set with new numbers, reset to clear, or use the calculator.",
         ]
     } else if m.game_status == 3 {
         [
             "GAME OVER on job ${m.game_level.to_str()}/8. Final score: ${m.game_score.to_str()} - grade ${grade(m.game_score)}.",
-            "Type next to retry the campaign, or reset to clear.",
+            "Type next for the next job set with new numbers, or reset to clear.",
         ]
     } else {
         [
@@ -606,48 +669,99 @@ display_lines : Model -> List(Str)
 display_lines = |m| if m.game_status == 0 {
     lines(m)
 } else {
-    List.append(game_lines(m), button_row)
+    List.append(game_lines(m), button_row(m))
 }
 
-## Beyond the kit ranges, only states this campaign can actually reach:
-## a playing job has lives/tries left, a win is at job 8, a loss has
-## neither, scores cap at the flawless 1980, and a saved undo slot was
-## taken mid-job. Tampered lines fall back to init instead of trusting
-## e.g. tries 0, which would underflow the award arithmetic.
+## Beyond the kit ranges, only states this campaign can actually
+## reach restore: a playing score cannot exceed the flawless prefix
+## before its job (misses only subtract, hints are award debt), a win
+## is bounded by its tries/hints/streak, a loss has paid at least
+## nine miss penalties from that prefix, and a saved undo slot was
+## taken mid-job under the same cap. Tampered lines (e.g. job 1 with
+## score 100, or tries 0, which would underflow the award) fall back
+## to init instead of being trusted. A flawless-looking win is the
+## bound: it is a reachable state, so it cannot be told from a save.
+max_before : U64 -> U64
+max_before = |level| if level == 2 { 125 } else if level == 3 { 285 } else if level == 4 { 480 } else if level == 5 { 710 } else if level == 6 { 975 } else if level == 7 { 1275 } else if level == 8 { 1610 } else { 0 }
+
 game_valid : List(Str) -> Bool
 game_valid = |words| {
     n = |i| Portions.amount(Commands.arg(words, i), 0)
     status_ok = if n(8) == 1 {
-        n(3) >= 1 and n(4) >= 1 and n(7) < n(1)
+        n(1) >= 1 and n(1) <= 8 and n(2) <= max_before(n(1))
+            and n(3) >= 1 and n(3) <= 3 and n(4) >= 1 and n(4) <= 3
+            and n(5) >= 1 and n(5) <= 999 and n(6) <= 3 and n(7) < n(1)
     } else if n(8) == 2 {
-        n(1) == 8 and n(3) >= 1 and n(4) >= 1 and n(7) >= 1
+        n(1) == 8 and n(3) >= 1 and n(3) <= 3 and n(4) >= 1 and n(4) <= 3
+            and (n(5) == 180 or n(5) == 186 or n(5) == 192 or n(5) == 198)
+            and n(6) <= 3 and n(7) >= 1 and n(7) <= 8
+            and n(2) <= if n(4) <= 3 and n(6) <= 3 and n(7) <= 8 { 1980 - 25 * (3 - n(4)) - 15 * n(6) - 10 * (8 - n(7)) } else { 0 }
+    } else if n(8) == 3 {
+        n(1) >= 1 and n(1) <= 8 and n(3) == 0 and n(4) == 0
+            and n(5) >= 1 and n(5) <= 999 and n(6) <= 3 and n(7) == 0
+            and n(2) <= if max_before(n(1)) >= 90 { max_before(n(1)) - 90 } else { 0 }
     } else {
-        n(3) == 0 and n(4) == 0 and n(7) == 0
+        Bool.False
     }
     prev_ok = if n(17) == 1 {
-        n(9) >= 1 and n(11) >= 1 and n(12) >= 1 and n(16) == 1 and n(10) <= 1980 and n(15) < n(9)
+        n(9) >= 1 and n(9) <= 8 and n(10) <= max_before(n(9))
+            and n(11) >= 1 and n(11) <= 3 and n(12) >= 1 and n(12) <= 3
+            and n(13) >= 1 and n(13) <= 999 and n(14) <= 3
+            and n(15) < n(9) and n(16) == 1
     } else {
-        Bool.True
+        n(17) == 0
     }
-    Campaign.valid_words(words, 999) and n(2) <= 1980 and status_ok and prev_ok
+    Campaign.valid_words(words, 999) and status_ok and prev_ok
 }
 
-with_game : Model, List(Str) -> Model
-with_game = |m, words| {
+with_game : U64, Model, List(Str) -> Model
+with_game = |variant, m, words| {
     read = Campaign.from_words(m, words)
-    { ..read, ok: Bool.True, message: Campaign.score_text(read) }
+    { ..read, variant, ok: Bool.True, message: Campaign.score_text(read) }
 }
 
+## Set 1 snapshots are byte-identical to the legacy format; other
+## sets append one additive `variant <n>` record, bounded to 0-3.
 snapshot : Model -> Str
-snapshot = |model| Campaign.attach(snapshot_base(model), model)
+snapshot = |model| {
+    base = Campaign.attach(snapshot_base(model), model)
+    if model.variant == 0 {
+        base
+    } else if base == "" {
+        "variant ${model.variant.to_str()}"
+    } else {
+        "${base} variant ${model.variant.to_str()}"
+    }
+}
 
 restore : Str -> Model
-restore = |text| Campaign.restore(lower_ascii(text), restore_base, game_valid, with_game, init(0))
+restore = |text| {
+    lower = lower_ascii(Str.trim(text))
+    parts = Str.split_on(lower, " variant ")
+    if List.len(parts) == 2 {
+        variant = whole(Commands.arg(parts, 1))
+        if variant <= 3 {
+            Campaign.restore(Commands.arg(parts, 0), |t| restore_base_variant(variant, t), game_valid, |m, w| with_game(variant, m, w), init_variant(variant))
+        } else {
+            init(0)
+        }
+    } else if Str.starts_with(lower, "variant ") {
+        words = Str.split_on(lower, " ")
+        variant = whole(Commands.arg(words, 1))
+        if List.len(words) == 2 and variant <= 3 {
+            init_variant(variant)
+        } else {
+            init(0)
+        }
+    } else {
+        Campaign.restore(lower, restore_base, game_valid, |m, w| with_game(0, m, w), init(0))
+    }
+}
 
 ## Hand-checked oracles: 2 x 6 x 8 / 12 = 8 board feet; ten of them at $4.50
 ## cost $360. A 3 m wide deck of 140 mm boards with 5 mm gaps takes
 ## ceil(3000 / 145) = 21 boards, covering 21 x 140 + 20 x 5 = 3040 mm.
-expect lines(example(init(0))) == ["8 board feet per board"]
+expect lines(example(init(0))) == ["6 board feet per board"]
 expect lines(update(init(0), 1, "board 2 6 8 10 4.50")) == ["8 board feet per board", "10 boards: 80 board feet", "At $4.50 per board foot: $360.00"]
 expect lines(update(init(0), 1, "board 1 12 1")) == ["1 board foot per board"]
 expect lines(update(init(0), 1, "board 1 12 1 1")) == ["1 board foot per board", "1 board: 1 board foot"]
@@ -678,12 +792,12 @@ expect lines(update(example(init(0)), 1, "board 2 6 -8")) == lines(example(init(
 expect lines(init(0)) == [] and init(0).ok
 expect commas("1") == "1" and commas("1000") == "1,000" and commas("123456789") == "123,456,789"
 # Snapshots restore the same state and view.
-expect snapshot(example(init(0))) == "board 2 6 8"
+expect snapshot(example(init(0))) == "board 2 4 9"
 expect restore(snapshot(example(init(0)))) == example(init(0))
 expect restore(snapshot(update(init(0), 1, "deck 4 3 140 5"))) == update(init(0), 1, "deck 4 3 140 5")
 expect restore("") == init(0) and restore("plank 1") == init(0) and snapshot(init(0)) == ""
 expect view(restore("board 2 6 8 10 4.50")) == view(update(init(0), 1, "board 2 6 8 10 4.50"))
-expect Str.contains(view(example(init(0))), "Lumber Board-Foot") and Str.contains(records(example(init(0))), "8 board feet per board")
+expect Str.contains(view(example(init(0))), "Lumber Board-Foot") and Str.contains(records(example(init(0))), "6 board feet per board")
 
 ## Challenge campaign: exact answers clear all 8 jobs and win (awards
 ## 125+160+195+230+265+300+335+370 = 1980 first-try, no hints); misses
@@ -693,7 +807,8 @@ expect {
     won = update(update(update(update(update(update(update(update(update(init(0), 1, "play"), 1, "answer 8"), 1, "answer 16"), 1, "answer 80"), 1, "answer 360"), 1, "answer 21"), 1, "answer 150"), 1, "answer 720"), 1, "answer 180")
     won.game_status == 2 and won.game_level == 8 and won.game_score == 1980
         and Str.contains(view(won), "YOU WIN")
-        and Str.contains(view(won), "Buttons: [Play] [Answer] [+] [-] [++] [--] [Hint] [Undo] [Next] [Quit] [Reset]")
+        and Str.contains(view(won), "Buttons: [Next] [Quit] [Example] [Help] [Reset]")
+        and update(won, 1, "next").variant == 1
         and Str.contains(view(won), "grade S")
         and update(won, 1, "next").game_status == 1
         and snapshot(restore(snapshot(won))) == snapshot(won)
@@ -750,7 +865,9 @@ expect {
         and update(m1, 1, "++").game_pick == 11
         and update(update(m1, 1, "++"), 1, "--").game_pick == 1
         and Str.contains(view(m1), "Goal: clear 8/8")
-        and Str.contains(view(init(0)), "Buttons: [Play]")
+        and Str.contains(view(init(0)), "Buttons: [Play] [Example] [Help] [Reset]")
+        and Str.contains(view(m1), "Buttons: [Answer] [+] [-] [++] [--] [Hint] [Undo] [Quit] [Reset]")
+        and !Str.contains(view(m1), "[Play]")
 }
 ## Undo is pick-only: a miss, a hint and a finished campaign all stand;
 ## hints stay spent when a life is lost; tampered saves are rejected
@@ -775,4 +892,42 @@ expect {
         and restore("game 1 0 3 3 1 0 0 2 0 0 0 0 1 0 0 0 0") == init(0)
         and restore("board 2 6 8 game 2 125 3 3 1 0 1 1 1 0 3 3 8 0 0 1 1").game_level == 2
         and restore("BOARD 2 6 8") == update(init(0), 1, "board 2 6 8")
+}
+
+## Third pass: the seed picks a job set and restart/quit advance it
+## (memorized answers retire), reset keeps the set, reset/help/example
+## with extra words change nothing, a lost life reveals no answer,
+## hints are award debt at score 0, forged scores beyond the reachable
+## prefix are rejected, and a button-only path clears job 1.
+expect {
+    seeded = update(init(1), 1, "play")
+    seeded.variant == 1
+        and Str.contains(view(seeded), "Job 1: one 2x6 board, 10 feet long")
+        and update(seeded, 1, "answer 10").game_level == 2
+        and restore(snapshot(update(seeded, 1, "answer 10"))).variant == 1
+        and snapshot(restore(snapshot(update(seeded, 1, "answer 10")))) == snapshot(update(seeded, 1, "answer 10"))
+        and restore("variant 2").variant == 2
+        and restore("variant 9") == init(0)
+        and update(seeded, 1, "quit").variant == 2
+        and update(update(seeded, 1, "reset"), 1, "play").variant == 1
+        and !update(seeded, 1, "reset now").ok and update(seeded, 1, "reset now").game_status == 1
+        and !update(seeded, 1, "help please").ok and update(seeded, 1, "help").game_status == 1
+        and !update(seeded, 1, "example now").ok
+}
+expect {
+    m1 = update(init(0), 1, "Play")
+    buttons = update(update(update(update(update(m1, 1, "++"), 1, "-"), 1, "-"), 1, "-"), 1, "Answer")
+    hinted = update(update(update(m1, 1, "Hint"), 1, "hint"), 1, "hint")
+    drained = update(update(update(m1, 1, "answer 1"), 1, "answer 1"), 1, "answer 1")
+    m1.game_status == 1 and buttons.game_level == 2 and buttons.game_score == 125
+        and update(hinted, 1, "answer 8").game_score == 80
+        and Str.contains(update(m1, 1, "hint").message, "even at score 0")
+        and drained.game_lives == 2 and !Str.contains(drained.message, "exact answer was")
+        and !update(m1, 1, "answer 0").ok and update(m1, 1, "answer 0").game_tries == 3
+        and !update(m1, 1, "answer 1000").ok and update(m1, 1, "answer 1000").game_tries == 3
+        and restore("game 1 100 3 3 1 0 0 1 0 0 0 0 1 0 0 0 0") == init(0)
+        and restore("game 8 1980 3 1 180 0 8 2 0 0 0 0 1 0 0 0 0") == init(0)
+        and restore("game 1 100 0 0 1 0 0 3 0 0 0 0 1 0 0 0 0") == init(0)
+        and restore("game 2 125 3 3 1 0 1 1 1 100 3 3 8 0 0 1 1") == init(0)
+        and restore("game 8 1980 3 3 180 0 8 2 0 0 0 0 1 0 0 0 0").game_status == 2
 }
