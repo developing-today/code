@@ -268,7 +268,19 @@ update = |model, _player, raw| {
         count = List.len(args)
         aiming = model.phase == "aiming"
         flying = model.phase == "flying"
-        if command == "aim" and count == 2 and aiming and arg(0) < 16 and arg(0) != model.aim {
+        if aiming and count == 1 and (command == "a" or command == "left") {
+            { ..model, aim: (model.aim + 15) % 16 }
+        } else if aiming and count == 1 and (command == "d" or command == "right") {
+            { ..model, aim: (model.aim + 1) % 16 }
+        } else if aiming and count == 1 and (command == "w" or command == "up") and model.power < 9 {
+            { ..model, power: model.power + 1 }
+        } else if aiming and count == 1 and (command == "s" or command == "down") and model.power > 1 {
+            { ..model, power: model.power - 1 }
+        } else if aiming and count == 1 and (command == "launch" or command == "space" or command == "enter" or command == "fire") {
+            launch(model)
+        } else if command == "next" and count == 1 and model.phase == "arrived" {
+            init(model.seed + 1)
+        } else if command == "aim" and count == 2 and aiming and arg(0) < 16 and arg(0) != model.aim {
             { ..model, aim: arg(0) }
         } else if command == "power" and count == 2 and aiming and arg(0) >= 1 and arg(0) <= 9 and arg(0) != model.power {
             { ..model, power: arg(0) }
@@ -377,11 +389,11 @@ view = |m| {
     body = List.map(rows_text(m), |row| "|${row}|")
     aim = "heading ${m.aim.to_str()} (of 16, 0 east, 4 north), power ${m.power.to_str()}"
     help = if m.phase == "aiming" {
-        "aim <0-15>, power <1-9>, launch, new <seed>"
+        "[<][>] aim  [^][v] power  [LAUNCH] space  |  aim <0-15>, power <1-9>, launch, new <seed>"
     } else if m.phase == "flying" {
-        "pulse <0-7> (0 east, 2 north), tick [n], reset"
+        "click/tap to pulse toward a cell  |  pulse <0-7> (0 east, 2 north), tick [n], reset"
     } else {
-        "reset to fly again, new <seed>"
+        if m.phase == "arrived" { "ARRIVED in ${m.t.to_str()} ticks — [NEXT] next course, reset to refly, new <seed>" } else { "reset to fly again, new <seed>" }
     }
     Str.join_with(List.concat(List.concat([head, edge], body), [edge, aim, help]), "\n")
 }
@@ -602,4 +614,15 @@ expect {
 expect {
     v = view(play(init(0), ["aim 2", "power 4"]))
     Str.contains(v, "GRAVITY SLALOM seed=0 course 1 - aiming") and Str.contains(v, "S") and Str.contains(v, "O") and Str.contains(v, "heading 2 (of 16, 0 east, 4 north), power 4") and Str.contains(v, ".")
+}
+
+# Single-key aiming + next-course progression (lane RG oracle).
+expect {
+    aimed = play(init(0), ["d", "d", "w"])
+    done = flight(0, 2, 4)
+    aimed.aim == (init(0).aim + 2) % 16 and aimed.power == init(0).power + 1
+        and update(done, 0, "next") == init(1)
+        and update(init(0), 0, "next") == init(0)
+        and Str.contains(view(done), "[NEXT]")
+        and Str.contains(view(init(0)), "[LAUNCH]")
 }
