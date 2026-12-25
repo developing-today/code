@@ -200,6 +200,7 @@ cpu_turn = |m, fuel|
 update : Model, U64, Str -> Model
 update = |m, _pid, key| {
     if key == "reset" { init(m.seed) }
+    else if key == "next" and m.phase != "in_progress" { init(m.seed + 1) }
     else if m.phase != "in_progress" { m }
     else if key == "x" or key == "flip" or key == "enter" or key == " " { cpu_turn(flip(m), 12) }
     else if m.missed { m }
