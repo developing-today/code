@@ -15,9 +15,8 @@ import lib.RocText
 #   1 Drafter — slipstream hunter with light rubber-banding & shield-cut tactics
 #   2 Bully   — pad/shield rusher that blocks ahead and boosts aggressively
 #
-# Classic Circuit 1 compatibility:
-#   W + I then 45 ticks in centre lane is a 72/72 draw.
-#   Both karts read the same pre-tick state for drafting.
+# Classic Circuit 1 compatibility: both karts read the same pre-tick
+# state for drafting.
 
 Kart : {
     row : U64,
@@ -49,6 +48,9 @@ Model : {
     shields_used : U64,
     notice : Str,
     cues : List(Str),
+    hint_debt : U64,
+    attempts : U64,
+    forfeited : Bool,
 }
 
 Game := {}.{
@@ -112,37 +114,61 @@ init = |_seed| {
     shields_used: 0,
     notice: "",
     cues: [],
+    hint_debt: 0,
+    attempts: 0,
+    forfeited: Bool.False,
 }
 
-fresh_race : Model, U64, U64 -> Model
-fresh_race = |m, next_circuit, next_rival| {
-    a: start,
-    b: start,
-    tape: [],
-    cpu: 1,
-    circuit: clamp_u64(next_circuit, 1, 3),
-    rival: clamp_u64(next_rival, 0, 2),
-    paused: Bool.False,
-    show_help: Bool.False,
-    ticks: 0,
-    best_score: m.best_score,
-    cup_wins: m.cup_wins,
-    drafts: 0,
-    apex_hits: 0,
-    shields_used: 0,
-    notice: "",
-    cues: add_cue([], "menu"),
+# Hint debt (capped 9) survives every fresh race; attempts penalise
+# reset / circuit / rival replays of a live or won race (docking score
+# and grade) and ease back to 0 after a loss or forfeit. Advancing with
+# next after a win is progression (harder circuit), not a replay.
+fresh_race : Model, U64, U64, Bool -> Model
+fresh_race = |m, next_circuit, next_rival, penalise| {
+    next_attempts =
+        if idle(m) {
+            m.attempts
+        } else if m.forfeited or (over(m) and winner(m) == "B") {
+            0
+        } else if penalise and m.attempts < 9 {
+            m.attempts + 1
+        } else {
+            m.attempts
+        }
+    {
+        a: start,
+        b: start,
+        tape: [],
+        cpu: 1,
+        circuit: clamp_u64(next_circuit, 1, 3),
+        rival: clamp_u64(next_rival, 0, 2),
+        paused: Bool.False,
+        show_help: Bool.False,
+        ticks: 0,
+        best_score: m.best_score,
+        cup_wins: m.cup_wins,
+        drafts: 0,
+        apex_hits: 0,
+        shields_used: 0,
+        notice: "",
+        cues: add_cue([], "menu"),
+        hint_debt: m.hint_debt,
+        attempts: next_attempts,
+        forfeited: Bool.False,
+    }
 }
 
 over : Model -> Bool
-over = |m| m.a.row >= race_len or m.b.row >= race_len
+over = |m| m.forfeited or m.a.row >= race_len or m.b.row >= race_len
 
 idle : Model -> Bool
 idle = |m| m.a.input == 64
 
 winner : Model -> Str
 winner = |m|
-    if !over(m) {
+    if m.forfeited {
+        if m.cpu == 2 { "A" } else { "B" }
+    } else if !over(m) {
         "in_progress"
     } else if m.a.row >= race_len and m.b.row >= race_len {
         "draw"
@@ -611,7 +637,7 @@ toggle_help = |m| {
 hint_text : Model -> Str
 hint_text = |m|
     if over(m) {
-        "N next circuit | R rematch | C circuit"
+        "Race over: next, circuit, rival or reset"
     } else if idle(m) {
         "W start A vs ${rival_name(m.rival)} | C track | V rival"
     } else if m.a.shield > 0 {
@@ -622,56 +648,98 @@ hint_text = |m|
         "Draft rival lane or hit * for fuel, ~ slow!"
     }
 
+# Loud refusal: notice/cues only, zero game-state change (no tick advance).
+error_notice : Model, Str -> Model
+error_notice = |m, msg| { ..m, notice: "ERROR: ${msg}", cues: add_cue([], "invalid") }
+
 update : Model, U64, Str -> Model
 update = |m, _pid, ev| {
     raw = if List.len(Str.to_utf8(ev)) <= 512 { RocText.trim(ev) } else { "" }
     key = RocText.lowercase(raw)
     cleared = { ..m, cues: [] }
-    if key == "reset" or key == "restart" or key == "[restart]" or key == "r" {
-        fresh_race(cleared, m.circuit, m.rival)
+    if is_tick_event(raw) {
+        # Host clock: advances only a live, unpaused race; a stray tick in
+        # any other state is an exact no-op, never junk.
+        if over(m) or idle(m) or m.paused or m.show_help {
+            m
+        } else {
+            a_cmd = if m.cpu == 2 { cpu_code_ai(m.circuit, m.rival, m.a, m.b) } else { m.a.input }
+            b_cmd = if m.cpu == 1 { cpu_code_ai(m.circuit, m.rival, m.b, m.a) } else { m.b.input }
+            race(cleared, a_cmd, b_cmd)
+        }
+    } else if key == "reset" or key == "restart" or key == "[restart]" or key == "r" {
+        fresh_race(cleared, m.circuit, m.rival, Bool.True)
     } else if is_help_cmd(key) {
         toggle_help(cleared)
     } else if is_esc(key) {
         if m.show_help {
             { ..cleared, show_help: Bool.False, cues: add_cue([], "click") }
+        } else if over(m) or idle(m) {
+            error_notice(m, "nothing to pause - race is not live")
         } else {
             toggle_pause(cleared)
         }
     } else if is_pause_cmd(key) {
-        toggle_pause(cleared)
+        if over(m) or idle(m) {
+            error_notice(m, "nothing to pause - race is not live")
+        } else {
+            toggle_pause(cleared)
+        }
     } else if key == "resume" or key == "[resume]" {
         if m.paused or m.show_help {
             { ..cleared, paused: Bool.False, show_help: Bool.False, notice: "RESUMED", cues: add_cue([], "menu") }
         } else {
-            cleared
+            error_notice(m, "not paused - nothing to resume")
         }
     } else if key == "hint" or key == "[hint]" or key == "t" {
-        { ..cleared, notice: hint_text(m), cues: add_cue([], "click") }
+        if over(m) {
+            error_notice(m, "race over - next, circuit, rival or reset")
+        } else if m.paused or m.show_help {
+            error_notice(m, "resume first - hint is not live while paused/help open")
+        } else if m.hint_debt >= 9 {
+            error_notice(m, "hint debt capped at 9/9 - no more hints")
+        } else {
+            debt = m.hint_debt + 1
+            { ..cleared, hint_debt: debt, notice: "${hint_text(m)} (hint debt ${debt.to_str()}/9)", cues: add_cue([], "click") }
+        }
+    } else if key == "quit" or key == "[quit]" or key == "forfeit" {
+        if idle(m) or over(m) {
+            error_notice(m, "no live race to quit")
+        } else {
+            {
+                ..cleared,
+                forfeited: Bool.True,
+                paused: Bool.False,
+                show_help: Bool.False,
+                notice: "FORFEIT - ${winner({ ..m, forfeited: Bool.True })} wins by quit. Grade F.",
+                cues: add_cue([], "loss"),
+            }
+        }
     } else if m.show_help or m.paused {
-        cleared
+        error_notice(m, "paused/help open - resume, hint, quit or reset")
     } else if key == "c" or key == "circuit" or key == "[circuit]" {
         if idle(m) or over(m) {
             next_c = (m.circuit % 3) + 1
-            { ..fresh_race(cleared, next_c, m.rival), notice: "Circuit ${next_c.to_str()}: ${circuit_name(next_c)}" }
+            { ..fresh_race(cleared, next_c, m.rival, Bool.True), notice: "Circuit ${next_c.to_str()}: ${circuit_name(next_c)}" }
         } else {
-            { ..cleared, notice: "Finish race to switch circuit", cues: add_cue([], "invalid") }
+            error_notice(m, "finish or quit the race to switch circuit")
         }
     } else if key == "v" or key == "rival" or key == "[rival]" {
         if idle(m) or over(m) {
             next_r = (m.rival + 1) % 3
-            { ..fresh_race(cleared, m.circuit, next_r), notice: "Rival AI: ${rival_name(next_r)}" }
+            { ..fresh_race(cleared, m.circuit, next_r, Bool.True), notice: "Rival AI: ${rival_name(next_r)}" }
         } else {
-            { ..cleared, notice: "Rival locked mid-race", cues: add_cue([], "invalid") }
+            error_notice(m, "rival locked mid-race")
         }
     } else if key == "n" or key == "next" or key == "[next]" or key == "enter" {
         if over(m) {
             next_c = (m.circuit % 3) + 1
-            { ..fresh_race(cleared, next_c, m.rival), notice: "Circuit ${next_c.to_str()}: ${circuit_name(next_c)}" }
+            { ..fresh_race(cleared, next_c, m.rival, Bool.False), notice: "Circuit ${next_c.to_str()}: ${circuit_name(next_c)}" }
         } else {
-            cleared
+            error_notice(m, "next is only live after a finish")
         }
     } else if over(m) {
-        cleared
+        error_notice(m, "race over - next, circuit, rival or reset")
     } else if idle(m) {
         if key == "w" or key == "i" {
             a = { ..start, input: if key == "w" { 68 } else { 65 } }
@@ -685,18 +753,22 @@ update = |m, _pid, ev| {
                 cues: add_cue([], "start"),
             }
         } else {
-            cleared
+            error_notice(m, "on the grid - w or i starts, circuit/rival/hint/help")
         }
-    } else if is_tick_event(raw) {
-        a_cmd = if m.cpu == 2 { cpu_code_ai(m.circuit, m.rival, m.a, m.b) } else { m.a.input }
-        b_cmd = if m.cpu == 1 { cpu_code_ai(m.circuit, m.rival, m.b, m.a) } else { m.b.input }
-        race(cleared, a_cmd, b_cmd)
     } else if key == "w" or key == "a" or key == "s" or key == "d" or key == "x" {
-        { ..cleared, a: steer(m.a, key), cpu: if m.cpu == 2 { 0 } else { m.cpu } }
+        if key == "x" and (m.a.fuel == 0 or m.a.skid or m.a.input >= 71) {
+            error_notice(m, "A cannot boost - needs fuel, no skid, not already boosting")
+        } else {
+            { ..cleared, a: steer(m.a, key), cpu: if m.cpu == 2 { 0 } else { m.cpu } }
+        }
     } else if key == "i" or key == "j" or key == "k" or key == "l" or key == "m" {
-        { ..cleared, b: steer(m.b, key), cpu: if m.cpu == 1 { 0 } else { m.cpu } }
+        if key == "m" and (m.b.fuel == 0 or m.b.skid or m.b.input >= 71) {
+            error_notice(m, "B cannot boost - needs fuel, no skid, not already boosting")
+        } else {
+            { ..cleared, b: steer(m.b, key), cpu: if m.cpu == 1 { 0 } else { m.cpu } }
+        }
     } else {
-        cleared
+        error_notice(m, "unknown command - w a s d x / i j k l m, hint, pause, help, quit, reset")
     }
 }
 
@@ -729,8 +801,69 @@ score = |m, car, name| {
         } else {
             0
         }
-    car.row * 10 + car.fuel * 25 + bonus + (if winner(m) == name { 500 } else { 0 })
+    raw = car.row * 10 + car.fuel * 25 + bonus + (if winner(m) == name { 500 } else { 0 })
+    dock = if name == "A" { m.hint_debt * 10 + m.attempts * 15 } else { 0 }
+    if raw > dock { raw - dock } else { 0 }
 }
+
+# Final grade S-F (a loss or forfeit is always F); projected while racing.
+grade_label : Model -> Str
+grade_label = |m| {
+    penalty = m.hint_debt + m.attempts
+    if m.forfeited or (over(m) and winner(m) == "B") {
+        "F"
+    } else if over(m) and winner(m) == "draw" {
+        if penalty >= 3 { "D" } else { "C" }
+    } else if over(m) {
+        if penalty == 0 and m.ticks <= 45 {
+            "S"
+        } else if penalty <= 1 {
+            "A"
+        } else if penalty <= 3 {
+            "B"
+        } else if penalty <= 5 {
+            "C"
+        } else {
+            "D"
+        }
+    } else if idle(m) {
+        "-"
+    } else if m.a.row > m.b.row and penalty <= 2 {
+        "B"
+    } else if m.a.row >= m.b.row {
+        "C"
+    } else {
+        "D"
+    }
+}
+
+danger_line : Model -> Str
+danger_line = |m|
+    if over(m) {
+        "DANGER: none (race over)"
+    } else if idle(m) {
+        "DANGER: none (on the grid)"
+    } else if m.b.row >= 64 {
+        "DANGER: B is ${(race_len - m.b.row).to_str()} rows from the finish!"
+    } else if m.a.skid {
+        "DANGER: A is skidding and loses a recovery tick"
+    } else if m.b.row > m.a.row {
+        "DANGER: B leads A by ${(m.b.row - m.a.row).to_str()} rows"
+    } else {
+        "DANGER: none - A is level or ahead"
+    }
+
+score_line : Model -> Str
+score_line = |m|
+    "SCORE: A ${score(m, m.a, "A").to_str()} B ${score(m, m.b, "B").to_str()} BEST ${m.best_score.to_str()} CUP ${m.cup_wins.to_str()} hint debt ${m.hint_debt.to_str()}/9 attempts ${m.attempts.to_str()}"
+
+grade_line : Model -> Str
+grade_line = |m|
+    if over(m) {
+        "GRADE: ${grade_label(m)} (hint debt ${m.hint_debt.to_str()}/9, attempts ${m.attempts.to_str()})"
+    } else {
+        "GRADE: projected ${grade_label(m)} (hint debt ${m.hint_debt.to_str()}/9, attempts ${m.attempts.to_str()})"
+    }
 
 panel : Kart, Str -> Str
 panel = |car, name| {
@@ -744,8 +877,12 @@ help_view : Model -> Str
 help_view = |m|
     Str.join_with([
         "LANTERN KARTS — CONTROLS & LEGEND",
+        if Str.starts_with(m.notice, "ERROR") { m.notice } else { "GOAL/DANGER/SCORE/GRADE below; buttons are verbatim commands." },
         "Circuit ${m.circuit.to_str()}/3: ${circuit_name(m.circuit)} | Rival: ${rival_name(m.rival)}",
-        "Goal: First to 72 (3 laps of 24) wins!",
+        "GOAL: First kart to row 72 (3 laps of 24) wins; quit forfeits (grade F).",
+        danger_line(m),
+        score_line(m),
+        grade_line(m),
         "Controls: A: WASD+X (boost) | B: IJKL+M (boost)",
         "  W/I high gear (2/tick) | S/K low gear (1/tick)",
         "  A/D or J/L steer lane  | X/M boost (+2 rows)",
@@ -755,8 +892,13 @@ help_view = |m|
         "  # oil skid  * fuel (+1)  ^ boost pad  o shield",
         "Tactics: Draft 1-2 rows behind rival for free *;",
         "  2 low-gear ~ drifts earn *! Shield blocks #/~.",
-        "Buttons: [Resume] [Hint] [Restart] [Help]",
-        "Press H, ?, or Esc to close help.",
+        if idle(m) or over(m) {
+            "Buttons: [help] [esc] [reset]"
+        } else {
+            "Buttons: [help] [esc] [quit] [reset]"
+        },
+        "Hints cost hint debt (cap 9) docking score/grade; it survives reset/next/restore.",
+        "Press h, ?, or esc to close help.",
     ], "\n")
 
 view : Model -> Str
@@ -789,7 +931,9 @@ view = |m|
                 "2P"
             }
         status =
-            if m.paused {
+            if Str.starts_with(m.notice, "ERROR") {
+                m.notice
+            } else if m.paused {
                 "PAUSED — Press P or Esc to resume | H Help"
             } else if over(m) {
                 if winner(m) == "draw" {
@@ -806,17 +950,20 @@ view = |m|
             } else {
                 "${gap}  # skid ~ slow * fuel ^ pad o shield"
             }
+        boost_a = if m.a.fuel > 0 and !m.a.skid and m.a.input < 71 { " [x]" } else { "" }
+        boost_b = if m.b.fuel > 0 and !m.b.skid and m.b.input < 71 { " [m]" } else { "" }
+        hint_btn = if m.hint_debt < 9 { " [hint]" } else { "" }
         buttons =
             if m.paused {
-                "Buttons: [Resume] [Hint] [Restart] [Help]"
+                "Buttons: [resume] [pause] [help] [quit] [reset]"
             } else if over(m) {
-                "Buttons: [Next] [Circuit] [Restart] [Help]"
+                "Buttons: [next] [circuit] [rival] [reset] [help]"
             } else if idle(m) {
-                "Buttons: [W Start] [Circuit] [Rival] [Help]"
+                "Buttons:${hint_btn} [w] [i] [circuit] [rival] [help] [reset]"
             } else {
-                "Buttons: [A] [W] [S] [D] [X] [Pause] [Help] [Restart]"
+                "Buttons: [w] [a] [s] [d]${boost_a} [i] [j] [k] [l]${boost_b}${hint_btn} [pause] [help] [quit] [reset]"
             }
-        "LANTERN KARTS C${m.circuit.to_str()} ${circuit_name(m.circuit)} | A ${score(m, m.a, "A").to_str()} B ${score(m, m.b, "B").to_str()} [${mode}] BEST ${m.best_score.to_str()}\n${a}   ${b}\n${board}\n WASD + X        IJKL + M\n${status}\n${buttons}"
+        "LANTERN KARTS C${m.circuit.to_str()} ${circuit_name(m.circuit)} [${mode}]\nGOAL: First kart to row 72 (3 laps of 24) wins; quit forfeits (grade F).\n${danger_line(m)}\n${score_line(m)}\n${grade_line(m)}\n${a}   ${b}\n${board}\n WASD + X        IJKL + M\n${status}\n${buttons}"
     }
 
 layout : Model, U64, U64 -> Str
@@ -1009,6 +1156,10 @@ records = |m| {
             { key: "help", value: RocJson.Bool(m.show_help) },
             { key: "phase", value: RocJson.String(if m.paused { "paused" } else { result }) },
             { key: "cup_wins", value: RocJson.Number(m.cup_wins.to_str()) },
+            { key: "hint_debt", value: RocJson.Number(m.hint_debt.to_str()) },
+            { key: "attempts", value: RocJson.Number(m.attempts.to_str()) },
+            { key: "forfeited", value: RocJson.Bool(m.forfeited) },
+            { key: "grade", value: RocJson.String(grade_label(m)) },
             { key: "drafts", value: RocJson.Number(m.drafts.to_str()) },
             { key: "audio_cues", value: cues_json },
             { key: "cues", value: cues_json },
@@ -1055,7 +1206,7 @@ encode_kart = |k|
 
 snapshot_body : Model -> Str
 snapshot_body = |m|
-    if m.circuit == 1 and m.rival == 0 and !m.paused and !m.show_help and m.best_score == 0 and m.cup_wins == 0 {
+    if m.circuit == 1 and m.rival == 0 and !m.paused and !m.show_help and m.best_score == 0 and m.cup_wins == 0 and m.hint_debt == 0 and m.attempts == 0 and !m.forfeited {
         # Compact K2 replay snapshot for default Circuit 1 games.
         RocText.text_of(List.concat([75, 50, (48 + m.cpu).to_u8_wrap(), m.a.input, m.b.input], m.tape))
     } else {
@@ -1073,6 +1224,9 @@ snapshot_body = |m|
                 { key: "drafts", value: RocJson.Number(m.drafts.to_str()) },
                 { key: "apex_hits", value: RocJson.Number(m.apex_hits.to_str()) },
                 { key: "shields_used", value: RocJson.Number(m.shields_used.to_str()) },
+                { key: "hint_debt", value: RocJson.Number(m.hint_debt.to_str()) },
+                { key: "attempts", value: RocJson.Number(m.attempts.to_str()) },
+                { key: "forfeited", value: RocJson.Bool(m.forfeited) },
                 { key: "notice", value: RocJson.String(sanitize_str(m.notice, max_notice_bytes)) },
                 { key: "a", value: encode_kart(m.a) },
                 { key: "b", value: encode_kart(m.b) },
@@ -1168,6 +1322,9 @@ restore_json = |text|
                     shields_used: clamp_u64(safe_num_field(doc, "shields_used", 0), 0, max_counter),
                     notice: sanitize_str(RocJson.get_string_or(doc, "notice", ""), max_notice_bytes),
                     cues: [],
+                    hint_debt: clamp_u64(safe_num_field(doc, "hint_debt", 0), 0, 9),
+                    attempts: clamp_u64(safe_num_field(doc, "attempts", 0), 0, 9),
+                    forfeited: RocJson.get_bool_or(doc, "forfeited", Bool.False) and a.input != 64 and !finished,
                 }
             }
     }
@@ -1404,8 +1561,8 @@ expect {
 # Oracle 10: Help overlay & HUD contain controls legend and goal summary.
 expect {
     hv = view(update(init(0), 1, "?"))
-    Str.contains(hv, "Controls:") and Str.contains(hv, "Goal:") and Str.contains(hv, "Shield")
-    and Str.contains(view(init(0)), "[W Start]") and Str.contains(view(init(0)), "[Help]")
+    Str.contains(hv, "Controls:") and Str.contains(hv, "GOAL:") and Str.contains(hv, "Shield")
+    and Str.contains(view(init(0)), "Buttons: [hint] [w] [i] [circuit] [rival] [help] [reset]")
 }
 
 # Oracle 11: Overflow-safe JSON restore clamps huge, negative, and malformed fields without trapping.
@@ -1533,4 +1690,107 @@ expect {
     and k1.a.row == 4 and k1.b.row == 4 and k1.cpu == 0
     and forged_k2.a.row == 0 and forged_k2.b.row == 0 and forged_k2.a.input == 65 and forged_k2.b.input == 65
     and restore("K21AA${RocText.text_of(List.repeat(68, 90))}") == init(0)
+}
+
+# Oracle 19: Win/lose to completion carry GOAL/DANGER/SCORE/GRADE (loss F)
+# and a verbatim over-state button row whose tokens all fire.
+expect {
+    won = run(List.concat(["w", "j"], List.repeat("tick", 45)))
+    wv = view(won)
+    winner(won) == "A" and grade_label(won) != "F"
+    and Str.contains(wv, "GOAL: First kart to row 72")
+    and Str.contains(wv, "DANGER: none (race over)")
+    and Str.contains(wv, "SCORE: A ") and Str.contains(wv, "GRADE: ")
+    and Str.contains(wv, "Buttons: [next] [circuit] [rival] [reset] [help]")
+    and update(won, 1, "next").circuit == 2
+    and update(won, 1, "circuit").circuit == 2
+    and update(won, 1, "rival").rival == 1
+    and winner(finish) == "B" and grade_label(finish) == "F"
+    and Str.contains(view(finish), "GRADE: F")
+}
+
+# Oracle 20: Junk/inapplicable input is a loud ERROR with zero game-state
+# change and no race advance; stray host ticks stay exact no-ops.
+expect {
+    started = run(["w", "tick", "tick"])
+    junk = update(started, 1, "banana")
+    paused = update(started, 1, "p")
+    junk_paused = update(paused, 1, "w")
+    junk.a == started.a and junk.b == started.b and junk.ticks == started.ticks
+    and junk.cpu == started.cpu and junk.circuit == started.circuit
+    and junk.hint_debt == started.hint_debt and junk.attempts == started.attempts
+    and Str.starts_with(junk.notice, "ERROR") and Str.contains(view(junk), "ERROR:")
+    and Str.starts_with(update(init(0), 1, "a").notice, "ERROR")
+    and update(init(0), 1, "a").a == init(0).a
+    and Str.starts_with(update(finish, 1, "w").notice, "ERROR")
+    and update(finish, 1, "w").a == finish.a and update(finish, 1, "w").b == finish.b
+    and Str.starts_with(update(started, 1, "next").notice, "ERROR")
+    and Str.starts_with(update(run(["w"]), 1, "x").notice, "ERROR")
+    and update(run(["w"]), 1, "x").a.input == 68
+    and Str.starts_with(junk_paused.notice, "ERROR") and junk_paused.paused
+    and junk_paused.ticks == started.ticks and junk_paused.a == started.a
+    and update(paused, 1, "tick") == paused
+    and Str.starts_with(update(init(0), 1, "quit").notice, "ERROR")
+    and !update(init(0), 1, "quit").forfeited
+    and Str.starts_with(update(finish, 1, "hint").notice, "ERROR")
+    and update(finish, 1, "hint").hint_debt == finish.hint_debt
+}
+
+# Oracle 21: Verbatim state-aware buttons in idle/racing/paused/help states;
+# boost buttons appear only when that kart can actually boost.
+expect {
+    started = run(["w"])
+    paused = update(run(["w", "tick"]), 1, "p")
+    Str.contains(view(started), "Buttons: [w] [a] [s] [d] [i] [j] [k] [l] [hint] [pause] [help] [quit] [reset]")
+    and Str.contains(view(paused), "Buttons: [resume] [pause] [help] [quit] [reset]")
+    and Str.contains(view(update(started, 1, "help")), "Buttons: [help] [esc] [quit] [reset]")
+    and Str.contains(view(init(0)), "GOAL:") and Str.contains(view(init(0)), "DANGER: none (on the grid)")
+    and Str.contains(view(init(0)), "SCORE: A 0 B 0") and Str.contains(view(init(0)), "GRADE: projected -")
+}
+
+# Oracle 22: Priced hint debt (cap 9) docks score and survives reset, quit,
+# next and restore; quit forfeits at grade F and eases attempts on reset.
+expect {
+    hinted = run(["hint", "hint"])
+    capped = run(List.repeat("hint", 10))
+    live = run(["w", "tick"])
+    live_hinted = update(live, 1, "hint")
+    quit = run(["w", "hint", "quit"])
+    restored_quit = restore(snapshot(quit))
+    hinted.hint_debt == 2 and update(hinted, 1, "reset").hint_debt == 2
+    and restore(snapshot(hinted)).hint_debt == 2
+    and capped.hint_debt == 9 and Str.starts_with(capped.notice, "ERROR")
+    and score(live, live.a, "A") == score(live_hinted, live_hinted.a, "A") + 10
+    and quit.forfeited and winner(quit) == "B" and grade_label(quit) == "F"
+    and quit.hint_debt == 1 and update(quit, 1, "reset").hint_debt == 1
+    and update(quit, 1, "reset").attempts == 0
+    and update(quit, 1, "next").hint_debt == 1
+    and restored_quit.forfeited and restored_quit.hint_debt == 1
+    and winner(restored_quit) == "B" and grade_label(restored_quit) == "F"
+}
+
+# Oracle 23: Replay attempts penalise mid-race/win resets but not next-circuit
+# progression, and a loss eases them back to zero (never escalates).
+expect {
+    won = run(List.concat(["w", "j"], List.repeat("tick", 45)))
+    run(["w", "tick", "reset"]).attempts == 1
+    and update(won, 1, "reset").attempts == 1
+    and update(won, 1, "next").attempts == 0
+    and update(won, 1, "next").circuit == 2
+    and update(finish, 1, "reset").attempts == 0
+    and update(finish, 1, "next").attempts == 0
+    and restore(snapshot(run(["w", "tick", "reset"]))).attempts == 1
+}
+
+# Oracle 24: Legacy K1/K2 and pre-debt JSON snapshots restore with zero
+# debt/attempts; fresh compact snapshot is byte-identical; forged new
+# fields are bounds-clamped before any arithmetic.
+expect {
+    legacy = restore("K21DDDD")
+    old_json = restore("{\"v\":1,\"circuit\":1,\"rival\":0,\"cpu\":1,\"a\":{\"r\":4,\"l\":1,\"f\":0,\"sh\":0,\"sk\":false,\"in\":68},\"b\":{\"r\":4,\"l\":1,\"f\":0,\"sh\":0,\"sk\":false,\"in\":64}}")
+    forged = restore("{\"v\":1,\"hint_debt\":9999999999999999999,\"attempts\":9999999999999999999,\"forfeited\":true,\"a\":{\"in\":64},\"b\":{\"in\":64}}")
+    legacy.hint_debt == 0 and legacy.attempts == 0 and !legacy.forfeited
+    and old_json.hint_debt == 0 and old_json.attempts == 0 and !old_json.forfeited
+    and snapshot_body(init(0)) == "K21@@"
+    and forged.hint_debt == 9 and forged.attempts == 9 and !forged.forfeited
 }

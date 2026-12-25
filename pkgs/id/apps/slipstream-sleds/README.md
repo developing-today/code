@@ -4,11 +4,15 @@ Slipstream Sleds is a two-rider sled race played as a three-heat campaign.
 Each round records one choice for each rider, then resolves both choices
 together. First to the finish wins the heat: heat 1 is 12 m, heat 2 is
 16 m, and heat 3 is 20 m. Winning banks P1's heat score and advances to
-the next heat against a smarter CPU; losing or tying retries the same
-heat with the banked score kept, and winning heat 3 takes the champion
+the next heat against a smarter CPU; losing, tying, or quitting retries
+the heat against an eased CPU at a priced attempt with the banked
+score kept, and winning heat 3 takes the champion
 banner. Riders crossing the line in the same round tie, even if their
 distances differ. Sleds never occupy or block one another, so a boost can
-pass a trailing sled without contact.
+pass a trailing sled without contact. The board always shows GOAL,
+DANGER (whether the CPU can finish next round), SCORE, and GRADE lines;
+a clean win grades S, priced costs step the grade down, a tie is D at
+best, and a loss or quit is F.
 
 Moves are never dead copies of each other:
 
@@ -31,7 +35,10 @@ per metre of margin plus a speed bonus, or 40 each for a tie.
 The solo CPU boosts in turns when it has heat and drafts while trailing.
 In heat 2 it also setup-drafts from a tie, corners for heat, and
 straight-boosts to steal a photo finish; in heat 3 it also boosts on
-straights to close a gap.
+straights to close a gap. Winning escalates (longer track, smarter CPU,
+fewer hints); losing, tying, or quitting retries the heat against a CPU
+eased one tier, priced by an attempt counter that docks the banked
+score and grade, so a retry is never the identical heat for free.
 
 The pure rules live in `game/Game.roc`. The `program/`, `web/`, and `stdio/`
 entrypoints import that same module for `roc-world`, `roc-web-wasm`, and
@@ -40,38 +47,56 @@ matchmaking or protected remote seats.
 
 ## Play
 
-The board declares its button row for the default-controls deck:
+The board declares its button row for the default-controls deck. Every
+label is exactly a lowercase command token that is live in the current
+state — a locked `boost`, spent `hint`, `next` mid-heat, and other dead
+controls are omitted (the opening row is):
 
 ```text
-Buttons: [1 Coast] [2 Draft] [3 Boost] [next Next/Retry] [reset Reset]
+Buttons: [coast] [draft] [hint] [quit]
 ```
 
 Tap a button, press its key, or type the same command in the text box /
-terminal — all three take the same path. Solo text commands are `coast`,
-`draft`, and `boost` (or `1`/`2`/`3`) against the CPU, resolving a full
-round at once. `next` (aliases `rematch`, `retry`, `restart`) banks a
-win and advances, or retries the heat after a loss, tie, or mid-heat
-bail-out; `reset` starts a fresh campaign. For hotseat, enter
+terminal — all three take the same path (bracketed and capitalised forms
+also fire). Solo text commands are `coast`, `draft`, and `boost` (or
+`1`/`2`/`3`) against the CPU, resolving a full round at once. `hint`
+names a strong move, capped per heat (3/2/1 by heat); each hint adds
+priced debt (cap 9) that docks the effective score and grade and
+survives `reset`, `quit`, `next`, and restore. `quit` forfeits the heat
+at grade F. `next` (aliases `rematch`, `retry`, `restart`) is live only
+once a heat is finished: it banks a win and advances, or retries the
+heat after a loss, tie, or quit at a raised attempt. `reset` starts a
+fresh campaign once there is progress to wipe, keeping the hint debt
+and raising the attempt. Junk or inapplicable input is a loud `ERROR`
+with no game-state change. For hotseat, enter
 `p1 coast`/`p1 draft`/`p1 boost` (or `a`/`s`/`d`) and the matching `p2`
 commands (or `j`/`k`/`l`); the game waits for both inputs before it
 changes either rider, so input arrival order does not decide the
 outcome, and the board shows only waiting/ready, never the locked-in
 choice. The touch controls wrap at 360 px.
 
-The versioned `S2` snapshot is an ASCII save: an eleven-byte header
+The versioned snapshot is an ASCII save: an eleven-byte `S2` header
 (`S2`, the heat digit, six banked-score digits, and two pending-choice
 digits) plus two choice digits per resolved round — at most 80 rounds
-in the slowest heat-3 race, 171 bytes total. The journal stores resolved
+in the slowest heat-3 race. `S3` is additive: the same header plus five
+priced-state digits (hint debt, hints used, attempt, forfeit flag, note
+code), emitted only when any of them is nonzero, so fresh and debt-free
+snapshots stay byte-identical to `S2`. The journal stores resolved
 action pairs; replay starts from the heat's fixed grid and re-applies
 those pairs, re-deriving distances, heat, and scores, and falls back to
-`init(0)` on malformed snapshots. Legacy `S1` snapshots (heat 1, no
-banked score) still restore. `records` publishes the current result as
-JSON with heat, finish, distances, scores, banked score, and an
-`app_result` record. Roc expects (`57` in `game/Game.roc`) cover
+`init(0)` on malformed or forged snapshots (header digits are
+bounds-checked before use). Legacy `S1` snapshots (heat 1, no banked
+score) and `S2` snapshots still restore. `records` publishes the
+current result as JSON with heat, finish, distances, scores, banked and
+effective score, hints, debt, attempt, forfeit flag, grade, and an
+`app_result` record. Roc expects (`99` in `game/Game.roc`) cover
 simultaneous input order, drafting, surging, straight and turn boosting,
 finish ties, a full solo heat played to a win and to a loss, the whole
-three-heat campaign to the champion banner, CPU escalation, reset and
-retry, replay, legacy snapshots, and snapshot bounds.
+three-heat campaign to the champion banner, CPU escalation and retry
+easing, verbatim state-aware buttons, junk-input ERRORs with zero
+change, priced hint debt surviving reset/quit/next/restore, quit
+forfeits, reset/retry pricing, replay, legacy snapshots, forged
+snapshot rejection, and snapshot bounds.
 
 ## Platforms and capabilities
 
