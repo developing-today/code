@@ -34,9 +34,13 @@ Keep the live queue and its backup copy distinct:
 - **Backup D1 database:** D1 `fleet-queue-backup`, a separate copy,
   never the live queue plane.
 
-The laptop's `fleet-queue-backup-export-d1.timer` exports the live D1
-`fleet-queue` source into D1 `fleet-queue-backup` daily at 02:15 (plus
-up to 30 minutes randomized delay). The former Turso-to-D1 timer is
+The daily D1-to-D1 export from live D1 `fleet-queue` into D1
+`fleet-queue-backup` is declared both in GitHub Actions
+(`.github/workflows/fleet-queue-backup-d1.yml`, `15 2 * * *` UTC +
+`workflow_dispatch`, 45-minute timeout, keeping backups running even
+when `amd-6` is offline) and as the laptop user timer
+`fleet-queue-backup-export-d1.timer` (daily at 02:15 plus up to 30
+minutes randomized delay), tracked in `doc/fleet-schedule-registry.md`. The former Turso-to-D1 timer is
 retired and must remain disabled unless the queue is deliberately
 rolled back to Turso. On 2026-12-11 the D1 timer was enabled; its
 service completed successfully with 40 tables / 883,923 rows and
