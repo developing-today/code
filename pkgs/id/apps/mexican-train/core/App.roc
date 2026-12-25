@@ -37,6 +37,13 @@ import kit.Panel
 ## - Every view is a projection for one viewer, picked with `as`. A seat
 ##   sees only its own hand; a spectator sees no hand. The trains, markers
 ##   and tile counts are public. Records carry no hidden tile.
+## - `solo` (or `cpu`) makes every seat after `p1` a computer seat and puts
+##   the viewer on `p1`; `solo` again returns to hotseat. A computer seat
+##   chooses from its own hand and the public trains only, and its moves go
+##   through the same move list as a human seat's, so snapshots replay a
+##   solo match exactly. `hint` names the viewer's best play, `auto` makes
+##   it (or draws, or passes), and `next` starts another match once one
+##   is done.
 
 Model : {
     seed : U64,
@@ -59,6 +66,7 @@ Model : {
     journal : List(Str),
     steps : U64,
     last_msg : Str,
+    cpu : Bool,
 }
 
 App := {}.{
@@ -136,6 +144,7 @@ new_match = |seed, players, rounds, viewer| {
         journal: [],
         steps: 0,
         last_msg: "",
+        cpu: Bool.False,
     }
     deal(blank)
 }
@@ -250,26 +259,73 @@ deal = |model| {
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
     cmd = Line.parse_line(raw)
-    next = match cmd.command {
+    acted = match cmd.command {
         "" => model
         "as" => handle_as(model, arg(cmd.args, 0))
         "play" => act(model, acting_seat(model), Str.join_with(List.prepend(cmd.args, "play"), " "))
         "draw" => act(model, acting_seat(model), "draw")
         "pass" => act(model, acting_seat(model), "pass")
+        "solo" => handle_solo(model)
+        "cpu" => handle_solo(model)
+        "hint" => handle_hint(model)
+        "auto" => handle_auto(model)
+        "next" => handle_next(model)
         "new" => handle_new(model, cmd.args)
         "help" => { ..model, last_msg: help_text }
         "quit" => { ..model, last_msg: "BYE mexican-train" }
         _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
     }
+    next = maybe_drive(acted, cmd.command)
     if cmd.command == "" { next } else { { ..next, steps: next.steps + 1 } }
 }
 
 help_text : Str
-help_text = "COMMANDS: as p1|p2|p3|p4|spectator | play <tile> [mine|mex|p1..p4] | draw | pass | new <seed> [players 2-4] [rounds 1-13] | quit. Tiles are two pips: 12-5"
+help_text = "COMMANDS: solo | as p1|p2|p3|p4|spectator | play <tile> [mine|mex|p1..p4] | draw | pass | hint | auto | next | new <seed> [players 2-4] [rounds 1-13] | quit. Tiles are two pips: 12-5"
+
+## After a move that can hand the table to a computer seat, let the
+## computer seats play until the human is needed again. A command that
+## only set the table up keeps its own message in front.
+maybe_drive : Model, Str -> Model
+maybe_drive = |model, command| {
+    drives = List.any(["play", "draw", "pass", "auto", "solo", "cpu", "new", "next"], |c| c == command)
+    if drives and model.cpu and !(Str.starts_with(model.last_msg, "ERROR")) {
+        driven = drive_cpu(model, 500)
+        setup = List.any(["solo", "cpu", "new", "next"], |c| c == command)
+        if setup and driven.last_msg != model.last_msg {
+            { ..driven, last_msg: "${model.last_msg}; ${driven.last_msg}" }
+        } else {
+            driven
+        }
+    } else {
+        model
+    }
+}
+
+handle_solo : Model -> Model
+handle_solo = |model| {
+    if model.cpu {
+        { ..model, cpu: Bool.False, last_msg: "SOLO cpu off: hotseat, every seat is human" }
+    } else {
+        { ..model, cpu: Bool.True, viewer: "p1", last_msg: "SOLO cpu on: you are p1, every other seat is cpu" }
+    }
+}
+
+handle_next : Model -> Model
+handle_next = |model| {
+    if model.phase != "done" {
+        fail(model, "match_not_over")
+    } else {
+        seed = if model.seed + 1 >= 1000000007 { 1 } else { model.seed + 1 }
+        fresh = new_match(seed, model.players, model.rounds, model.viewer)
+        { ..fresh, cpu: model.cpu, last_msg: "NEXT match ${fresh.last_msg}" }
+    }
+}
 
 handle_as : Model, Str -> Model
 handle_as = |model, who| {
-    if seat_index(who) < model.players or who == "spectator" {
+    if model.cpu and who != "p1" and who != "spectator" {
+        { ..model, last_msg: "ERROR: cpu_seat_hidden" }
+    } else if seat_index(who) < model.players or who == "spectator" {
         { ..model, viewer: who, last_msg: "VIEWER ${who}" }
     } else {
         { ..model, last_msg: "ERROR: invalid_viewer" }
@@ -288,9 +344,9 @@ handle_new = |model, args| {
     } else if rounds < 1 or rounds > max_rounds {
         { ..model, last_msg: "ERROR: invalid_rounds" }
     } else {
-        viewer = if seat_index(model.viewer) < players { model.viewer } else { "p1" }
+        viewer = if model.cpu and model.viewer != "spectator" { "p1" } else if seat_index(model.viewer) < players { model.viewer } else { "p1" }
         fresh = new_match(seed % 1000000007, players, rounds, viewer)
-        { ..fresh, last_msg: "NEW match ${fresh.last_msg}" }
+        { ..fresh, cpu: model.cpu, last_msg: "NEW match ${fresh.last_msg}" }
     }
 }
 
@@ -368,6 +424,98 @@ has_play = |model, seat| List.any(hand_of(model, seat), |t| List.any(RocList.ind
 
 next_seat : Model, U64 -> U64
 next_seat = |model, seat| (seat + 1) % model.players
+
+# --- Solo computer seats, hint and auto --------------------------------------
+
+## The best play for `seat` as a command, or "" when it has none: the
+## legal tile and train worth the most pips, with a small bonus for its
+## own train and for a double, neither enough to outweigh a pip. It reads
+## only that seat's hand and the public trains, markers and double.
+best_play : Model, U64 -> Str
+best_play = |model, seat| {
+    best = List.fold(hand_of(model, seat), { score: 0, text: "" }, |acc, tile| {
+        List.fold(RocList.indices(model.players + 1), acc, |inner, idx| {
+            own_bonus = if idx == seat { 5 } else { 0 }
+            double_bonus = if is_double(tile) { 3 } else { 0 }
+            score = pips(tile) * 10 + own_bonus + double_bonus
+            if legal(model, seat, tile, idx) and score > inner.score {
+                { score: score, text: "play ${tile_name(tile)} ${train_name(model, idx)}" }
+            } else {
+                inner
+            }
+        })
+    })
+    best.text
+}
+
+## What the viewer should do now. Nothing changes.
+handle_hint : Model -> Model
+handle_hint = |model| {
+    seat = acting_seat(model)
+    if model.phase == "done" {
+        { ..model, last_msg: "HINT match done; next starts another match" }
+    } else if seat >= model.players {
+        { ..model, last_msg: "HINT waiting for ${seat_name(model.turn)}" }
+    } else if model.turn != seat {
+        { ..model, last_msg: "HINT waiting for ${seat_name(model.turn)}" }
+    } else {
+        best = best_play(model, seat)
+        if best != "" {
+            { ..model, last_msg: "HINT best play: ${best}" }
+        } else if !(model.drew) and !(List.is_empty(model.boneyard)) {
+            { ..model, last_msg: "HINT no play: draw" }
+        } else {
+            { ..model, last_msg: "HINT no play: pass" }
+        }
+    }
+}
+
+## The viewer makes its best play, or draws, or passes. In cpu mode with
+## a computer seat to act, it simply lets the drive below take that turn.
+handle_auto : Model -> Model
+handle_auto = |model| {
+    seat = acting_seat(model)
+    if model.phase == "done" {
+        fail(model, "game_over")
+    } else if seat >= model.players {
+        fail(model, "spectators_cannot_play")
+    } else if model.turn != seat {
+        if model.cpu {
+            { ..model, last_msg: "AUTO waiting for ${seat_name(model.turn)}" }
+        } else {
+            fail(model, "not_your_turn")
+        }
+    } else {
+        best = best_play(model, seat)
+        if best != "" {
+            act(model, seat, best)
+        } else if !(model.drew) and !(List.is_empty(model.boneyard)) {
+            act(model, seat, "draw")
+        } else {
+            act(model, seat, "pass")
+        }
+    }
+}
+
+## Let computer seats play until the human seat is needed, the match is
+## done, or the fuel runs out. Every computer move goes through `act`, so
+## it lands in the move list and a snapshot replays it like any other.
+drive_cpu : Model, U64 -> Model
+drive_cpu = |model, fuel| {
+    if !(model.cpu) or fuel == 0 or model.phase != "play" or model.turn == 0 {
+        model
+    } else {
+        seat = model.turn
+        best = best_play(model, seat)
+        move = if best != "" { best } else if !(model.drew) and !(List.is_empty(model.boneyard)) { "draw" } else { "pass" }
+        acted = act(model, seat, move)
+        if Str.starts_with(acted.last_msg, "ERROR") {
+            { ..model, last_msg: acted.last_msg }
+        } else {
+            drive_cpu(acted, fuel - 1)
+        }
+    }
+}
 
 do_play : Model, U64, Str, Str -> Model
 do_play = |model, seat, tile_text, train_text| {
@@ -497,18 +645,33 @@ train_line = |model, idx| {
 held_text : Model -> Str
 held_text = |model| Str.join_with(List.map(RocList.indices(model.players), |s| "${seat_name(s)}=${U64.to_str(List.len(hand_of(model, s)))}"), " ")
 
+## Who is ahead: the seat or seats on the lowest score.
+leader_line : Model -> Str
+leader_line = |model| {
+    best = List.fold(model.scores, none, |b, s| if s < b { s } else { b })
+    lowest = List.keep_if(RocList.indices(model.players), |s| at(model.scores, s) == best)
+    names = Str.join_with(List.map(lowest, seat_name), " ")
+    if List.len(lowest) == 1 {
+        "leader: ${names} (lowest score ${U64.to_str(best)})"
+    } else {
+        "leaders: ${names} (lowest score ${U64.to_str(best)})"
+    }
+}
+
 ## The lines one viewer may see: only that seat's hand.
 projection : Model, Str -> List(Str)
 projection = |model, viewer| {
     idx = seat_index(viewer)
+    warnings = List.map(List.keep_if(RocList.indices(model.players), |s| List.len(hand_of(model, s)) == 1), |s| "warning: ${seat_name(s)} holds one tile")
     public = List.concat(
         [
             "scores: ${scores_text(model.scores)} (lowest wins)",
+            leader_line(model),
             "round ${U64.to_str(model.round)} of ${U64.to_str(model.rounds)}, centre ${tile_name(make_tile(centre_pip(model.round), centre_pip(model.round)))}",
             "boneyard: ${U64.to_str(List.len(model.boneyard))} tiles",
             "tiles held: ${held_text(model)}",
         ],
-        List.map(RocList.indices(model.players + 1), |t| train_line(model, t)),
+        List.concat(warnings, List.concat(List.map(RocList.indices(model.players + 1), |t| train_line(model, t)), ["[Solo] [Hint] [Auto] [Draw] [Pass] [Next]"])),
     )
     if idx >= model.players {
         public
@@ -557,8 +720,12 @@ layout = |model, width, height| {
         ]),
     ])
     Ui.render_json(Ui.doc("Mexican Train", root, [
+        Ui.action("solo", "solo", "Solo against the cpu"),
+        Ui.action("hint", "hint", "Hint"),
+        Ui.action("auto", "auto", "Play for me"),
         Ui.action("draw", "draw", "Draw"),
         Ui.action("pass", "pass", "Pass"),
+        Ui.action("next", "next", "Next match"),
         Ui.action("new", "new 1", "New match"),
         Ui.action("help", "help", "Help"),
     ]))
@@ -586,6 +753,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "scores", value: RocJson.Array(List.map(model.scores, num)) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
+    { key: "cpu", value: RocJson.Bool(model.cpu) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
         key: "app_result",
@@ -615,6 +783,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "rounds", value: num(model.rounds) },
     { key: "moves", value: RocJson.from_strings(model.moves) },
     { key: "viewer", value: RocJson.String(model.viewer) },
+    { key: "cpu", value: RocJson.Bool(model.cpu) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
 ]), "{}")
@@ -641,6 +810,7 @@ restore = |raw| match RocJson.decode(raw) {
             players = RocJson.get_u64_or(obj, "players", 0)
             rounds = RocJson.get_u64_or(obj, "rounds", 0)
             viewer = RocJson.get_string_or(obj, "viewer", "p1")
+            cpu = RocJson.get_bool_or(obj, "cpu", Bool.False)
             moves = RocJson.get_strings_or(obj, "moves", [])
             steps = RocJson.get_u64_or(obj, "steps", 0)
             if seed == 0 or seed >= 1000000007 or players < 2 or players > max_seats or rounds < 1 or rounds > max_rounds or List.len(moves) > max_moves or !(seat_index(viewer) < players or viewer == "spectator") {
@@ -650,7 +820,8 @@ restore = |raw| match RocJson.decode(raw) {
                 if Str.starts_with(played.last_msg, "ERROR") or List.len(played.moves) != List.len(moves) {
                     init(0)
                 } else {
-                    { ..played, viewer: viewer, steps: steps, last_msg: RocJson.get_string_or(obj, "last_msg", "") }
+                    shown = if cpu and viewer != "spectator" { "p1" } else { viewer }
+                    { ..played, viewer: shown, cpu: cpu, steps: steps, last_msg: RocJson.get_string_or(obj, "last_msg", "") }
                 }
             }
         }
@@ -919,4 +1090,68 @@ expect {
     and Str.contains(stdio_view(m), "your hand: ")
     and !(Str.contains(stdio_view(run(m, ["as spectator"])), "your hand"))
     and Str.contains(view(m), "Mexican Train")
+}
+
+# Best play is the highest-pip legal tile, on the seat's own train when
+# that train ties; hint names it and auto makes it. With no play, hint
+# and auto draw.
+expect {
+    m = table(["12-3 12-11 5-5", "3-3"], [12, 12, 12], "")
+    played = run(m, ["auto"])
+    stuck = table(["1-0", "3-3"], [12, 12, 12], "9-9 8-1")
+    best_play(m, 0) == "play 12-11 p1"
+    and run(m, ["hint"]).last_msg == "HINT best play: play 12-11 p1"
+    and run(m, ["hint"]).hands == m.hands
+    and played.ends == [11, 12, 12] and played.turn == 1 and played.moves == ["p1 play 12-11 p1"]
+    and best_play(stuck, 0) == ""
+    and run(stuck, ["hint"]).last_msg == "HINT no play: draw"
+    and List.len(hand_of(run(stuck, ["auto"]), 0)) == 2
+}
+
+# The projection names the leader, warns about a seat down to one tile,
+# and carries the button row.
+expect {
+    m = { ..table(["12-3 4-4", "3-3"], [12, 12, 12], "9-9"), scores: [10, 3] }
+    lines = projection(m, "p1")
+    List.any(lines, |l| l == "leader: p2 (lowest score 3)")
+    and List.any(lines, |l| l == "warning: p2 holds one tile")
+    and List.any(lines, |l| l == "[Solo] [Hint] [Auto] [Draw] [Pass] [Next]")
+    and List.any(projection(table(["12-3", "3-3"], [12, 12, 12], ""), "spectator"), |l| Str.starts_with(l, "leaders: p1 p2"))
+}
+
+## A whole solo match from p1's side: `auto` makes p1's move and the cpu
+## answers, until the match is done.
+auto_until_done : Model, U64 -> Model
+auto_until_done = |model, fuel| {
+    if fuel == 0 or model.phase == "done" {
+        model
+    } else {
+        auto_until_done(run(model, ["auto"]), fuel - 1)
+    }
+}
+
+# Solo: cpu mode keeps the viewer on p1, cpu hands stay out of the
+# records, a snapshot replays the cpu moves it contains, and a full
+# one-round match played with `auto` finishes. `next` then deals another
+# match with the next seed, cpu mode and viewer kept.
+expect {
+    start = run(init(1), ["new 42 2 1", "solo"])
+    stepped = run(start, ["auto"])
+    done = auto_until_done(start, 1000)
+    again = run(done, ["next"])
+    legacy = restore("{\"v\":\"MEXTRAIN-1\",\"seed\":42,\"players\":2,\"rounds\":1,\"moves\":[],\"viewer\":\"p1\",\"steps\":0,\"last_msg\":\"\"}")
+    start.cpu and start.viewer == "p1" and start.turn == 0 and hides_hands(start)
+    and run(start, ["as p2"]).last_msg == "ERROR: cpu_seat_hidden"
+    and run(start, ["next"]).last_msg == "ERROR: match_not_over"
+    and run(start, ["new 7 2 1"]).cpu
+    and !(run(start, ["solo"]).cpu)
+    and restore(snapshot(stepped)).cpu
+    and snapshot(restore(snapshot(stepped))) == snapshot(stepped)
+    and records(restore(snapshot(stepped))) == records(stepped)
+    and hides_hands(stepped)
+    and done.phase == "done" and done.cpu and done.viewer == "p1" and hides_hands(done)
+    and snapshot(restore(snapshot(done))) == snapshot(done)
+    and again.cpu and again.phase == "play" and again.round == 1 and again.seed == 43
+    and again.players == 2 and again.rounds == 1 and again.viewer == "p1"
+    and !(legacy.cpu) and legacy.phase == "play" and legacy.seed == 42
 }
