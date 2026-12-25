@@ -49,6 +49,9 @@ program : {
 }
 ```
 
+`wants` returns `"{}"` when the program needs no host capability, the
+same text that `RunEnvelope.encode_wants(RunEnvelope.wants_none)` gives; the
+`v`, `subscribe` and `requests` keys may all be left out when empty.
 `init` takes a seed and must not read a clock or entropy. `update` takes
 the participant id and one line or JSON event. `snapshot` and `restore` must
 round-trip: `restore(snapshot(m))` gives back `m`, and any text that does

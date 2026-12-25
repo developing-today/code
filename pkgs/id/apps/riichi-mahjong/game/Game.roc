@@ -2124,7 +2124,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 # ---------------------------------------------------------------------------
 # JSON Records Export
@@ -2621,7 +2621,7 @@ expect {
         Str.contains(stdio_view(m_rec), "\"app_result\"") and
         Str.contains(stdio_view(m_hlp), "RIICHI MAHJONG HELP") and
         layout(m0, 80, 24) == view(m0) and
-        Str.contains(wants(m0), "\"v\":1") and
+        Str.starts_with(wants(m0), "{") and
         List.all(all_views, |v| !has_escape(v) and max_line_len(v) <= 78)
 }
 

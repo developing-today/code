@@ -2003,7 +2003,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 # ---------------------------------------------------------------------------
 # JSON Export (`records`)
@@ -2577,7 +2577,7 @@ expect {
     view_is_clean(v_main) and view_is_clean(v_help) and
         view_is_clean(v_leg) and view_is_clean(v_ov) and
         layout(s, 78, 24) == v_main and
-        Str.contains(wants(s), "\"v\":1") and
+        Str.starts_with(wants(s), "{") and
         Str.contains(v_main, "ARC SLING") and
         Str.contains(v_main, "Y") and
         Str.contains(v_main, "T")

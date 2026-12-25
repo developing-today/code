@@ -483,7 +483,7 @@ wants = |m| {
     # 50 ms faster per endless shift down to a 300 ms floor.
     speed = if m.wave == 1 { "1000" } else if m.wave == 2 { "800" } else if m.wave >= 9 { "300" } else { (600 - 50 * (m.wave - 3)).to_str() }
     if m.outcome == "in_progress" and !m.paused { "{\"v\":1,\"subscribe\":[\"time.tick:${speed}\"],\"requests\":[]}" }
-    else { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" }
+    else { "{}" }
 }
 
 records : Model -> Str

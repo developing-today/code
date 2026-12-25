@@ -342,7 +342,7 @@ update = |m, _pid, raw_key| {
 }
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 ## Recorded score: 500 for a solve, plus 25 for every trade under twice
 ## the par, minus 50 per hint and 100 per reset, floored at 100 so a win

@@ -272,7 +272,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 # ---- Tactical helpers: Auto-lock, Scout peek, Hint -------------------------
 
@@ -1676,7 +1676,7 @@ expect view_ok(init(0))
     and view_ok(init_mode(99, 2))
 
 # 33. wants manifest & layout parity (oracle: roc-world contract)
-expect wants(init(0)) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+expect wants(init(0)) == "{}"
     and layout(init(0), 80, 24) == view(init(0))
 
 # 34. Ship status history tracks landed voyages and appears in view (oracle: panel sync)

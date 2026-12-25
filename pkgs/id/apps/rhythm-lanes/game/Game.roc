@@ -506,7 +506,7 @@ layout = |model, _width, _height| view(model)
 ## tick, then 42, then 35); the subscription clears when the song ends,
 ## win or lose.
 wants : Model -> Str
-wants = |model| if over(model) { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:${tempo_ms(model).to_str()}\"],\"requests\":[]}" }
+wants = |model| if over(model) { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:${tempo_ms(model).to_str()}\"],\"requests\":[]}" }
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(n.to_str())
@@ -716,7 +716,7 @@ idle_run : Model
 idle_run = update(seed0, 1, "step 1000")
 expect failed(idle_run) and over(idle_run) and groove(idle_run) == 0 and idle_run.outcome == "failed"
 expect count_marks(idle_run, 3) >= 7 and count_marks(idle_run, 0) > 0
-expect Str.contains(view(idle_run), "LOSE") and Str.contains(wants(idle_run), "\"subscribe\":[]")
+expect Str.contains(view(idle_run), "LOSE") and (wants(idle_run) == "{}")
 expect Str.contains(records(idle_run), "\"state\":\"failed\"") and Str.contains(records(idle_run), "\"outcome\":\"failed\"")
 expect update(idle_run, 1, "d").outcome == "refused" and update(idle_run, 1, "d").score == idle_run.score
 expect update(idle_run, 1, "tick").ticks == idle_run.ticks and update(idle_run, 1, "step 8").outcome == "refused"
