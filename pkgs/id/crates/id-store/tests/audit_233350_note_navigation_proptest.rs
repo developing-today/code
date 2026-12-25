@@ -44,7 +44,9 @@ fn doc(label: u8) -> DocumentRef {
 }
 
 fn note_node_id(id: Hash) -> NodeId {
-    NodeId::new(format!("note:{}", id.to_hex()))
+    // Production names note nodes by the bare note hash hex
+    // (note_navigation::note_id); there is no "note:" prefix.
+    NodeId::new(id.to_hex())
 }
 
 fn talk_node_id(post_id: &ContentId) -> NodeId {
