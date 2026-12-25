@@ -21,6 +21,7 @@ pub mod cross_signing;
 pub mod cursor;
 pub mod datalog;
 pub mod delegation;
+pub mod exposure_terms;
 pub mod delete_policy;
 pub mod deletion;
 pub mod external_write;
