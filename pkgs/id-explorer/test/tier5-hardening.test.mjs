@@ -1000,6 +1000,7 @@ test("RT-09/RT-10 oracle: stepAlarms guards online range & unconfirmed write; st
       write: (k, v) => { writes.push([k, v]); return false; },
     });
     env.act(arcadeBtn);
+    writes.length = 0; // act() writes shared arcadeAlarm; oracle counts stepAlarms close writes
     // Move player 453px south of button & clear occupant from arcade
     player.y = arcadeBtn.y + 453;
     occupant.x = -550;
