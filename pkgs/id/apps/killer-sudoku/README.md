@@ -79,7 +79,9 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/killer-sudoku/stdio/build.sh
 node pkgs/id/apps/killer-sudoku/test-web.mjs
 ```
 
-All game rules live in `game/Game.roc` (which includes 21 inline `expect`
+All game rules live in `game/Game.roc` (which includes 23 inline `expect`
 tests); the three entrypoints only expose it. The build scripts emit
 `program/killer-sudoku.wasm`, `web/killer-sudoku-web.wasm`, and
 `stdio/killer-sudoku-stdio`.
+
+Arcade flow (lane RR): live score (25 per correct non-given digit, -10 per mistake, +500 solved), `[Undo] [Hint] [Next] [Reset]` buttons, `undo`, `hint` places the solution digit in the selected (or first needy) cell as the canonical place move, and `next` after solving deals seed+1 one level harder.
