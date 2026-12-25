@@ -25,6 +25,7 @@ function validBalls(balls) {
 }
 
 export function place(balls,n,x,y) {
+  if (!Array.isArray(balls) || !Number.isInteger(n) || n<0 || n>=balls.length || !Number.isFinite(x) || !Number.isFinite(y)) return balls
   const p = [clamp(x,54,626),clamp(y,54,326)]
   if (holes.some(h=>dist(p,h)<17) || balls.some((b,i)=>b && i!==n && dist(p,b)<24)) return balls
   if (balls[n] && balls[n][0]===p[0] && balls[n][1]===p[1]) return balls
@@ -425,7 +426,7 @@ function pool(root,api) {
     animator.stop(false)
   })
   const accept=(s,localFrames,{keepRepeat=false}={})=>{
-    if (!validBalls(s?.balls) || s.id && last===s.id) return
+    if (closed || !validBalls(s?.balls) || s.id && last===s.id) return
     last=s.id
     finishDrag({keepRepeat:keepRepeat && !s.racked && !s.shot})
     animator.stop(false)
@@ -447,12 +448,13 @@ function pool(root,api) {
   if (validBalls(saved?.balls)) { balls=saved.balls; last=saved.id }
   api.watch('pool',s=>accept(s??rack()))
   function save(s,frames,opts) {
+    if (closed) return
     s.id=crypto.randomUUID()
     accept(s,frames,opts)
     if (api.write('pool',s)===false) accept(api.read('pool',rack()))
   }
   function strike() {
-    if (rolling || edit || !balls[0]) return
+    if (closed || rolling || edit || !balls[0]) return
     api.sound('pool')
     const power=+range.value/100
     const frames=shoot(balls,angle,power)
@@ -464,12 +466,12 @@ function pool(root,api) {
     else draw(next)
   }
   function stepAim(dir) {
-    if (rolling || edit) return
+    if (closed || rolling || edit) return
     angle+=dir*(fine ? .01 : .06)
     draw()
   }
   function nudgeBall(dx,dy) {
-    if (rolling || !edit) return
+    if (closed || rolling || !edit) return
     const [x,y]=balls[+select.value] || tray(+select.value)
     if (portrait.matches) relocate(x+dy*6,y-dx*6,true,{keepRepeat:true})
     else relocate(x+dx*6,y+dy*6,true,{keepRepeat:true})
@@ -519,6 +521,7 @@ function pool(root,api) {
   bindHoldButton(aimRight,()=>stepAim(1),75)
   if (fineButton) {
     fineButton.onclick=()=>{
+      if (closed) return
       fine=!fine
       fineButton.setAttribute('aria-pressed',String(fine))
     }
@@ -528,6 +531,7 @@ function pool(root,api) {
   bindHoldButton(nudgeDown,()=>nudgeBall(0,1),110)
   bindHoldButton(nudgeRight,()=>nudgeBall(1,0),110)
   editButton.onclick=()=>{
+    if (closed) return
     stopRepeat()
     edit=!edit
     editButton.textContent=edit ? 'Done' : 'Edit'
@@ -538,22 +542,26 @@ function pool(root,api) {
     select.hidden=!edit
     draw()
   }
-  rackButton.onclick=()=>{ if (!rolling) save({...rack(),racked:true}) }
-  range.oninput=select.onchange=()=>{ if (!rolling) draw() }
+  rackButton.onclick=()=>{ if (!closed && !rolling) save({...rack(),racked:true}) }
+  range.oninput=select.onchange=()=>{ if (!closed && !rolling) draw() }
   hit.onclick=strike
   function point(e) {
-    const rect=el.getBoundingClientRect()
-    return tablePoint((e.clientX-rect.left)/rect.width,(e.clientY-rect.top)/rect.height,portrait.matches)
+    const rect=el.getBoundingClientRect?.()
+    if (!rect || !Number.isFinite(rect.width) || !Number.isFinite(rect.height) || !(rect.width>0) || !(rect.height>0)) return null
+    if (!Number.isFinite(rect.left) || !Number.isFinite(rect.top) || !Number.isFinite(e?.clientX) || !Number.isFinite(e?.clientY)) return null
+    const p=tablePoint((e.clientX-rect.left)/rect.width,(e.clientY-rect.top)/rect.height,portrait.matches)
+    return Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? p : null
   }
   el.oncontextmenu=e=>e.preventDefault()
   el.onpointerdown=e=>{
     if (closed || hostDocument?.hidden || rolling || drag || !e.isPrimary || e.button!==0) return
+    const p=point(e)
+    if (!p) return
     activePointer=e.pointerId
     hostWindow?.addEventListener?.('pointerup',onWindowUp)
     hostWindow?.addEventListener?.('pointercancel',onWindowCancel)
     hostWindow?.addEventListener?.('blur',onWindowCancel)
     try { el.setPointerCapture(e.pointerId) } catch {}
-    const p=point(e)
     drag=p
     if (edit) {
       picked=pickBall(balls,p)
@@ -565,9 +573,10 @@ function pool(root,api) {
     }
   }
   el.onpointermove=e=>{
-    if (!e.isPrimary || !drag || rolling || (activePointer!==null && e.pointerId!==activePointer)) return
+    if (closed || !e.isPrimary || !drag || rolling || (activePointer!==null && e.pointerId!==activePointer)) return
     if (e.buttons===0) { finishDrag(); draw(); return }
     const p=point(e)
+    if (!p) return
     if (edit) {
       if (picked===-1 || dist(drag,p)>7) relocate(...p,false)
     }
@@ -578,8 +587,13 @@ function pool(root,api) {
     }
   }
   el.onpointerup=e=>{
-    if (!drag || !e.isPrimary || (activePointer!==null && e.pointerId!==activePointer)) return
+    if (closed || !drag || !e.isPrimary || (activePointer!==null && e.pointerId!==activePointer)) return
     const p=point(e)
+    if (!p) {
+      finishDrag()
+      if (!rolling) draw()
+      return
+    }
     if (edit && p[1]<354 && (picked===-1 || dist(drag,p)>7)) relocate(...p,true)
     else if (!edit && dist(p,drag)>7) {
       angle=Math.atan2(drag[1]-p[1],drag[0]-p[0])
@@ -590,13 +604,14 @@ function pool(root,api) {
     finishDrag()
   }
   el.onpointercancel=e=>{
+    if (closed) return
     if (!e || activePointer===null || e.pointerId===activePointer) {
       finishDrag()
       if (!rolling) draw()
     }
   }
   el.onkeydown=e=>{
-    if (rolling || (!e.key.startsWith('Arrow') && e.code!=='Space')) return
+    if (closed || rolling || (!e.key.startsWith('Arrow') && e.code!=='Space')) return
     e.preventDefault()
     const dx=Number(e.key==='ArrowRight')-Number(e.key==='ArrowLeft')
     const dy=Number(e.key==='ArrowDown')-Number(e.key==='ArrowUp')

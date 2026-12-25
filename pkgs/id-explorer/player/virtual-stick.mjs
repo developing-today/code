@@ -353,13 +353,23 @@ export function createVirtualStick({
 
   function scheduleRepeat(first) {
     stopTimer();
+    const tGen = timerEpoch;
     if (!onStep || !lastSector || !canRun()) return;
     const rate = resolveNumber(repeatMs, 140);
+    if (tGen !== timerEpoch || !lastSector) return;
+    if (!canRun()) {
+      reset();
+      return;
+    }
     if (rate <= 0) return;
     const delay = first
       ? Math.max(0, resolveNumber(initialDelayMs, 240))
       : rate;
-    const tGen = timerEpoch;
+    if (tGen !== timerEpoch || !lastSector) return;
+    if (!canRun()) {
+      reset();
+      return;
+    }
     timer = setTimer(() => {
       timer = null;
       if (tGen !== timerEpoch) return;
@@ -401,8 +411,9 @@ export function createVirtualStick({
       } else if (next.sector !== lastSector) {
         lastSector = next.sector;
         stopTimer();
+        const tGen = timerEpoch;
         onStep(next.sector, next);
-        if (gen !== stateEpoch) return;
+        if (tGen !== timerEpoch) return;
         if (!canRun()) {
           reset();
           return;
@@ -449,7 +460,6 @@ export function createVirtualStick({
     pointerId = null;
     wasConnected = false;
     lastSector = null;
-    lastEvent = null;
     detachGlobals();
     setHeld(false);
     if (pid !== null && typeof element.releasePointerCapture === "function") {

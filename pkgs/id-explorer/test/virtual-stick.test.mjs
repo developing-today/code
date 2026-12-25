@@ -962,3 +962,320 @@ test("oracle: createVirtualStick survives throwing repeatMs and initialDelayMs g
   assert.equal(win.pendingTimers(), 0);
   assert.equal(win.listenerCount(), 0);
 });
+
+test("oracle: re-entrant same-sector pointermove inside initial onStep preserves repeat timer while sector-change/neutral/reset/destroy invalidate cleanly", () => {
+  // (a) Same-sector pointermove inside initial onStep keeps repeat scheduling intact
+  {
+    const { win, makeNode } = makeFakeDom();
+    const container = makeNode("div");
+    let reentered = false;
+    const steps = [];
+    const stick = createVirtualStick({
+      container,
+      mode: "4way",
+      repeatMs: 60,
+      initialDelayMs: 120,
+      onStep(sector, st) {
+        steps.push({ sector, x: st.x });
+        if (!reentered) {
+          reentered = true;
+          // Still sector "e", slightly further right (215 -> 220)
+          stick.element.dispatch("pointermove", { pointerId: 1, clientX: 220, clientY: 260 });
+        }
+      },
+    });
+    stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 215, clientY: 260 });
+    assert.equal(steps.length, 1);
+    assert.equal(win.pendingTimers(), 1, "same-sector pointermove in initial onStep must arm repeat timer");
+    win.advance(120);
+    assert.equal(steps.length, 2, "first repeat fires at initialDelayMs");
+    assert.equal(steps[1].sector, "e");
+    assert.equal(steps[1].x, 1, "repeat sees updated intra-sector coordinates");
+    win.advance(60);
+    assert.equal(steps.length, 3, "subsequent repeat fires at repeatMs");
+    stick.destroy();
+    assert.equal(win.pendingTimers(), 0);
+  }
+
+  // (b) Different-sector pointermove inside initial onStep hands off cleanly to new sector's initialDelayMs
+  {
+    const { win, makeNode } = makeFakeDom();
+    const container = makeNode("div");
+    let redirected = false;
+    const steps = [];
+    const stick = createVirtualStick({
+      container,
+      mode: "4way",
+      repeatMs: 60,
+      initialDelayMs: 200,
+      onStep(sector) {
+        steps.push(sector);
+        if (!redirected) {
+          redirected = true;
+          stick.element.dispatch("pointermove", { pointerId: 1, clientX: 160, clientY: 315 }); // "s"
+        }
+      },
+    });
+    stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 215, clientY: 260 }); // "e"
+    assert.deepEqual(steps, ["e", "s"]);
+    assert.equal(win.pendingTimers(), 1, "exactly one repeat timer for new sector");
+    win.advance(199);
+    assert.deepEqual(steps, ["e", "s"]);
+    win.advance(1);
+    assert.deepEqual(steps, ["e", "s", "s"]);
+    stick.destroy();
+    assert.equal(win.pendingTimers(), 0);
+  }
+
+  // (c) Neutral pointermove inside initial onStep cancels repeat scheduling
+  {
+    const { win, makeNode } = makeFakeDom();
+    const container = makeNode("div");
+    let recentered = false;
+    const steps = [];
+    const stick = createVirtualStick({
+      container,
+      mode: "4way",
+      repeatMs: 60,
+      initialDelayMs: 120,
+      onStep(sector) {
+        steps.push(sector);
+        if (!recentered) {
+          recentered = true;
+          stick.element.dispatch("pointermove", { pointerId: 1, clientX: 160, clientY: 260 }); // neutral
+        }
+      },
+    });
+    stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 215, clientY: 260 });
+    assert.deepEqual(steps, ["e"]);
+    assert.equal(win.pendingTimers(), 0, "neutral pointermove in initial onStep must not arm repeat timer");
+    win.advance(500);
+    assert.deepEqual(steps, ["e"]);
+    stick.destroy();
+  }
+
+  // (d) reset() + synchronous same-sector pointerdown inside initial onStep leaves only the inner timer
+  {
+    const { win, makeNode } = makeFakeDom();
+    const container = makeNode("div");
+    let restarted = false;
+    const steps = [];
+    const stick = createVirtualStick({
+      container,
+      mode: "4way",
+      repeatMs: 60,
+      initialDelayMs: 120,
+      onStep(sector) {
+        steps.push(sector);
+        if (!restarted) {
+          restarted = true;
+          stick.reset();
+          stick.element.dispatch("pointerdown", { pointerId: 2, button: 0, clientX: 215, clientY: 260 });
+        }
+      },
+    });
+    stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 215, clientY: 260 });
+    assert.deepEqual(steps, ["e", "e"]);
+    assert.equal(win.pendingTimers(), 1, "restarted gesture owns single timer (outer did not overwrite)");
+    stick.destroy();
+    assert.equal(win.pendingTimers(), 0, "destroy leaves zero orphaned timers");
+  }
+});
+
+test("oracle: scheduleRepeat leaks zero timers when repeatMs/initialDelayMs getters call destroy(), reset(), reset()+pointerdown, or disable active()", () => {
+  // (a) repeatMs() calls stick.destroy()
+  {
+    const { doc, win, makeNode } = makeFakeDom();
+    const container = makeNode("div");
+    let initCalled = false;
+    let stick;
+    stick = createVirtualStick({
+      container,
+      mode: "4way",
+      repeatMs: () => { stick.destroy(); return 50; },
+      initialDelayMs: () => { initCalled = true; return 100; },
+      onStep() {},
+    });
+    stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 215, clientY: 260 });
+    assert.equal(initCalled, false, "destroyed stick does not invoke initialDelayMs getter");
+    assert.equal(win.pendingTimers(), 0, "destroyed stick arms zero timers");
+    assert.equal(win.listenerCount(), 0);
+    assert.equal(doc.listenerCount(), 0);
+    assert.equal(stick.element.listenerCount(), 0);
+  }
+
+  // (b) initialDelayMs() calls stick.reset()
+  {
+    const { doc, win, makeNode } = makeFakeDom();
+    const container = makeNode("div");
+    let stick;
+    stick = createVirtualStick({
+      container,
+      mode: "4way",
+      repeatMs: 50,
+      initialDelayMs: () => { stick.reset(); return 100; },
+      onStep() {},
+    });
+    stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 215, clientY: 260 });
+    assert.equal(win.pendingTimers(), 0, "reset inside initialDelayMs arms zero timers");
+    assert.equal(win.listenerCount(), 0);
+    assert.equal(doc.listenerCount(), 0);
+    stick.destroy();
+  }
+
+  // (c) initialDelayMs() calls stick.reset() + starts new pointerdown -> zero orphaned timer handles
+  {
+    const { win, makeNode } = makeFakeDom();
+    const container = makeNode("div");
+    let hijacked = false;
+    const steps = [];
+    let stick;
+    stick = createVirtualStick({
+      container,
+      mode: "4way",
+      repeatMs: 50,
+      initialDelayMs: () => {
+        if (!hijacked) {
+          hijacked = true;
+          stick.reset();
+          stick.element.dispatch("pointerdown", { pointerId: 2, button: 0, clientX: 160, clientY: 315 }); // "s"
+        }
+        return 100;
+      },
+      onStep(sector) {
+        steps.push(sector);
+      },
+    });
+    stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 215, clientY: 260 }); // "e"
+    assert.deepEqual(steps, ["e", "s"]);
+    assert.equal(win.pendingTimers(), 1, "outer scheduleRepeat must not overwrite inner timer handle");
+    win.advance(100);
+    assert.deepEqual(steps, ["e", "s", "s"], "inner gesture repeats cleanly");
+    stick.destroy();
+    assert.equal(win.pendingTimers(), 0, "destroy clears all timers with zero orphans");
+  }
+
+  // (d) repeatMs() calls stick.reset() + starts new pointerdown -> zero orphaned timer handles
+  {
+    const { win, makeNode } = makeFakeDom();
+    const container = makeNode("div");
+    let hijacked = false;
+    const steps = [];
+    let stick;
+    stick = createVirtualStick({
+      container,
+      mode: "4way",
+      repeatMs: () => {
+        if (!hijacked) {
+          hijacked = true;
+          stick.reset();
+          stick.element.dispatch("pointerdown", { pointerId: 2, button: 0, clientX: 160, clientY: 205 }); // "n"
+        }
+        return 50;
+      },
+      initialDelayMs: 100,
+      onStep(sector) {
+        steps.push(sector);
+      },
+    });
+    stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 215, clientY: 260 });
+    assert.deepEqual(steps, ["e", "n"]);
+    assert.equal(win.pendingTimers(), 1);
+    stick.destroy();
+    assert.equal(win.pendingTimers(), 0);
+  }
+
+  // (e) repeatMs() flips active() to false without calling reset() -> full neutral reset, zero timers
+  {
+    const { doc, win, makeNode } = makeFakeDom();
+    const container = makeNode("div");
+    let enabled = true;
+    const changes = [];
+    const stick = createVirtualStick({
+      container,
+      mode: "4way",
+      active: () => enabled,
+      repeatMs: () => { enabled = false; return 50; },
+      initialDelayMs: 100,
+      onChange: st => changes.push(st.sector),
+      onStep() {},
+    });
+    stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 215, clientY: 260 });
+    assert.equal(changes.at(-1), null, "active()=false in repeatMs triggers full neutral reset");
+    assert.equal("held" in stick.element.dataset, false);
+    assert.equal(win.pendingTimers(), 0);
+    assert.equal(win.listenerCount(), 0);
+    assert.equal(doc.listenerCount(), 0);
+    stick.destroy();
+  }
+
+  // (f) initialDelayMs() flips active() to false without calling reset() -> full neutral reset, zero timers
+  {
+    const { doc, win, makeNode } = makeFakeDom();
+    const container = makeNode("div");
+    let enabled = true;
+    const changes = [];
+    const stick = createVirtualStick({
+      container,
+      mode: "4way",
+      active: () => enabled,
+      repeatMs: 50,
+      initialDelayMs: () => { enabled = false; return 100; },
+      onChange: st => changes.push(st.sector),
+      onStep() {},
+    });
+    stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 215, clientY: 260 });
+    assert.equal(changes.at(-1), null, "active()=false in initialDelayMs triggers full neutral reset");
+    assert.equal("held" in stick.element.dataset, false);
+    assert.equal(win.pendingTimers(), 0);
+    assert.equal(win.listenerCount(), 0);
+    assert.equal(doc.listenerCount(), 0);
+    stick.destroy();
+  }
+});
+
+test("oracle: bubbling element pointermove does not replay stale event onto win after reset() + synchronous same-pointerId pointerdown", () => {
+  const { win, makeNode } = makeFakeDom();
+  const container = makeNode("div");
+  const sectors = [];
+  let restarted = false;
+
+  const dispatchBubbling = (target, type, eventObj) => {
+    const e = { type, preventDefault() {}, ...eventObj };
+    const elSet = target._listeners.get(type);
+    if (elSet) for (const entry of [...elSet]) entry.fn(e);
+    const winSet = win._listeners.get(type);
+    if (winSet) for (const entry of [...winSet]) entry.fn(e);
+  };
+
+  const stick = createVirtualStick({
+    container,
+    mode: "4way",
+    onChange(st) {
+      sectors.push(st.sector);
+      if (!restarted && st.sector === "e") {
+        restarted = true;
+        stick.reset();
+        // Synchronously start a brand-new gesture with the SAME pointerId (1) pointing north ("n")
+        stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 160, clientY: 205 });
+      }
+    },
+  });
+
+  // Start gesture at south ("s")
+  stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 160, clientY: 315 });
+  assert.equal(sectors.at(-1), "s");
+
+  // Dispatch a single bubbling pointermove to east ("e"); onChange resets & restarts north ("n") with pointerId 1.
+  // When the exact same event object bubbles to win, lastEvent deduplication must ignore it.
+  dispatchBubbling(stick.element, "pointermove", { pointerId: 1, clientX: 215, clientY: 260 });
+  assert.deepEqual(sectors, ["s", "e", null, "n"], "stale bubbling pointermove must not overwrite new gesture");
+
+  // Subsequent distinct pointermove to west ("w") works normally
+  dispatchBubbling(stick.element, "pointermove", { pointerId: 1, clientX: 105, clientY: 260 });
+  assert.equal(sectors.at(-1), "w");
+
+  stick.destroy();
+  assert.equal(win.listenerCount(), 0);
+});
+

@@ -1278,3 +1278,222 @@ test('ORA-BR-POOL-DRAG-LIFECYCLE-GUARDS • Pool canvas drag cleans up on pagehi
   assert.equal(intervals.size,0,'post-close pointerdown arms zero intervals')
   for(const [ev,set] of winListeners) assert.equal(set.size,0,`post-close pointerdown leaks zero window ${ev} listeners`)
 })
+
+test('ORA-BR-POOL-PLACE-FINITE-ZERO-DIM • place() rejects NaN/Infinity and zero-dim Pool canvas emits zero writes and zero leaked drag listeners',t=>{
+  // (a) Direct exported place() contract against non-finite coords and invalid indices
+  const base=rack().balls
+  assert.equal(place(base,0,NaN,190),base,'place rejects NaN x without mutating')
+  assert.equal(place(base,0,190,NaN),base,'place rejects NaN y without mutating')
+  assert.equal(place(base,0,Infinity,190),base,'place rejects +Infinity x')
+  assert.equal(place(base,0,190,-Infinity),base,'place rejects -Infinity y')
+  assert.equal(place(base,-1,120,120),base,'place rejects negative index')
+  assert.equal(place(base,16,120,120),base,'place rejects out-of-range index')
+  assert.equal(place(base,NaN,120,120),base,'place rejects NaN index')
+
+  // (b) Pool Edit-mode & Shoot-mode canvas interaction on zero-width, zero-height, and mid-drag resize-to-zero rects
+  const oldDoc=Object.getOwnPropertyDescriptor(globalThis,'document')
+  const oldWin=Object.getOwnPropertyDescriptor(globalThis,'window')
+  const oldMM=Object.getOwnPropertyDescriptor(globalThis,'matchMedia')
+  const oldOpt=Object.getOwnPropertyDescriptor(globalThis,'Option')
+  const oldRAF=Object.getOwnPropertyDescriptor(globalThis,'requestAnimationFrame')
+  const oldCAF=Object.getOwnPropertyDescriptor(globalThis,'cancelAnimationFrame')
+  const winListeners=new Map(), docListeners=new Map()
+  const addTo=(map,ev,fn)=>{if(!map.has(ev))map.set(ev,new Set());map.get(ev).add(fn)}
+  const rmFrom=(map,ev,fn)=>{map.get(ev)?.delete(fn)}
+  let currentRect={left:0,top:0,width:0,height:424}
+  const makeBtn=()=>({disabled:false,hidden:false,textContent:'',setAttribute(){},setPointerCapture(){}})
+  const ctx=new Proxy({canvas:{width:1360,height:848},createRadialGradient:()=>({addColorStop(){}})},{get:(o,k)=>o[k]??(()=>{})})
+  const canvas={
+    width:1360,height:848,classList:{toggle(){}},
+    getContext:()=>ctx,
+    getBoundingClientRect:()=>currentRect,
+    setPointerCapture(){throw Error('NotFoundError')}
+  }
+  const bySel={
+    canvas,
+    '[data-hit]':makeBtn(),
+    '[data-edit]':makeBtn(),
+    '[data-rack]':makeBtn(),
+    '[data-aim-controls]':{hidden:false},
+    '[data-aim="-1"]':makeBtn(),
+    '[data-aim="1"]':makeBtn(),
+    '[data-fine]':makeBtn(),
+    '[data-edit-pad]':{hidden:true},
+    '[data-nudge="up"]':makeBtn(),
+    '[data-nudge="left"]':makeBtn(),
+    '[data-nudge="down"]':makeBtn(),
+    '[data-nudge="right"]':makeBtn(),
+    input:{value:'85',parentNode:{hidden:false}},
+    select:{value:'0',hidden:true,add(){}}
+  }
+  const root={innerHTML:'',className:'',querySelector:s=>bySel[s]}
+  const closers=[],writes=[]
+  const fakeDoc={
+    hidden:false,
+    createElement:tag=>tag==='div'?root:{textContent:''},
+    addEventListener:(ev,fn)=>addTo(docListeners,ev,fn),
+    removeEventListener:(ev,fn)=>rmFrom(docListeners,ev,fn),
+  }
+  const fakeWin={
+    document:fakeDoc,
+    addEventListener:(ev,fn)=>addTo(winListeners,ev,fn),
+    removeEventListener:(ev,fn)=>rmFrom(winListeners,ev,fn),
+  }
+  Object.defineProperty(globalThis,'document',{value:fakeDoc,configurable:true})
+  Object.defineProperty(globalThis,'window',{value:fakeWin,configurable:true})
+  Object.defineProperty(globalThis,'matchMedia',{value:()=>({matches:false,addEventListener(){},removeEventListener(){}}),configurable:true})
+  Object.defineProperty(globalThis,'Option',{value:function(label,value){this.label=label;this.value=value},configurable:true})
+  Object.defineProperty(globalThis,'requestAnimationFrame',{value:()=>1,configurable:true})
+  Object.defineProperty(globalThis,'cancelAnimationFrame',{value(){},configurable:true})
+  t.after(()=>{
+    for(const fn of closers)fn()
+    for(const [k,d] of [['document',oldDoc],['window',oldWin],['matchMedia',oldMM],['Option',oldOpt],['requestAnimationFrame',oldRAF],['cancelAnimationFrame',oldCAF]]){
+      if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]
+    }
+  })
+
+  backroom('pool',{
+    panel:()=>({append(){}}),
+    read:()=>rack(),
+    write:(k,v)=>{writes.push([k,v]);return true},
+    watch(){},
+    sound(){},
+    onClose:fn=>closers.push(fn)
+  })
+  bySel['[data-edit]'].onclick()
+
+  // Zero-width rect in Edit mode: zero writes, zero drag listeners attached
+  currentRect={left:0,top:0,width:0,height:424}
+  canvas.onpointerdown({isPrimary:true,button:0,pointerId:1,clientX:0,clientY:190,buttons:1})
+  assert.equal(winListeners.get('pointerup')?.size??0,0,'zero-width pointerdown attaches zero drag listeners')
+  canvas.onpointermove({isPrimary:true,pointerId:1,clientX:10,clientY:190,buttons:1})
+  canvas.onpointerup({isPrimary:true,pointerId:1,clientX:10,clientY:190})
+  assert.equal(writes.length,0,'zero-width Edit interaction writes nothing')
+
+  // Zero-height rect in Edit mode: zero writes, zero drag listeners attached
+  currentRect={left:0,top:0,width:680,height:0}
+  canvas.onpointerdown({isPrimary:true,button:0,pointerId:2,clientX:190,clientY:0,buttons:1})
+  assert.equal(winListeners.get('pointerup')?.size??0,0,'zero-height pointerdown attaches zero drag listeners')
+  canvas.onpointerup({isPrimary:true,pointerId:2,clientX:190,clientY:0})
+  assert.equal(writes.length,0,'zero-height Edit interaction writes nothing')
+
+  // Resize-to-zero mid-drag: pointerdown succeeds on valid rect, then rect collapses to 0 before move/up -> cleans up finishDrag() cleanly with zero writes
+  currentRect={left:0,top:0,width:680,height:424}
+  canvas.onpointerdown({isPrimary:true,button:0,pointerId:3,clientX:190,clientY:190,buttons:1})
+  assert.equal(winListeners.get('pointerup')?.size??0,1,'valid pointerdown attaches drag listener')
+  currentRect={left:0,top:0,width:0,height:424}
+  canvas.onpointermove({isPrimary:true,pointerId:3,clientX:250,clientY:190,buttons:1})
+  canvas.onpointerup({isPrimary:true,pointerId:3,clientX:250,clientY:190})
+  assert.equal(writes.length,0,'mid-drag resize-to-zero emits zero NaN writes')
+  assert.equal(winListeners.get('pointerup')?.size??0,0,'mid-drag resize-to-zero still finishes drag on pointerup')
+  assert.equal(winListeners.get('pointercancel')?.size??0,0,'mid-drag resize-to-zero cleans up pointercancel listener')
+  assert.equal(winListeners.get('blur')?.size??0,1,'mid-drag resize-to-zero cleans up extra blur listener')
+})
+
+test('ORA-BR-POOL-CLOSED-ENTRYPOINTS • post-onClose watch/accept, rack, edit, fine, strike, and keydown produce zero writes and zero rAF schedules',t=>{
+  const oldDoc=Object.getOwnPropertyDescriptor(globalThis,'document')
+  const oldWin=Object.getOwnPropertyDescriptor(globalThis,'window')
+  const oldMM=Object.getOwnPropertyDescriptor(globalThis,'matchMedia')
+  const oldOpt=Object.getOwnPropertyDescriptor(globalThis,'Option')
+  const oldRAF=Object.getOwnPropertyDescriptor(globalThis,'requestAnimationFrame')
+  const oldCAF=Object.getOwnPropertyDescriptor(globalThis,'cancelAnimationFrame')
+  const makeBtn=()=>{
+    const attrs=new Map()
+    return {
+      disabled:false,hidden:false,textContent:'',
+      setAttribute(k,v){attrs.set(k,String(v))},
+      getAttribute(k){return attrs.get(k)??null},
+      setPointerCapture(){}
+    }
+  }
+  const ctx=new Proxy({canvas:{width:1360,height:848},createRadialGradient:()=>({addColorStop(){}})},{get:(o,k)=>o[k]??(()=>{})})
+  const canvas={
+    width:1360,height:848,classList:{toggle(){}},
+    getContext:()=>ctx,
+    getBoundingClientRect:()=>({left:0,top:0,width:680,height:424}),
+    setPointerCapture(){}
+  }
+  const bySel={
+    canvas,
+    '[data-hit]':makeBtn(),
+    '[data-edit]':makeBtn(),
+    '[data-rack]':makeBtn(),
+    '[data-aim-controls]':{hidden:false},
+    '[data-aim="-1"]':makeBtn(),
+    '[data-aim="1"]':makeBtn(),
+    '[data-fine]':makeBtn(),
+    '[data-edit-pad]':{hidden:true},
+    '[data-nudge="up"]':makeBtn(),
+    '[data-nudge="left"]':makeBtn(),
+    '[data-nudge="down"]':makeBtn(),
+    '[data-nudge="right"]':makeBtn(),
+    input:{value:'85',parentNode:{hidden:false}},
+    select:{value:'0',hidden:true,add(){}}
+  }
+  const root={innerHTML:'',className:'',querySelector:s=>bySel[s]}
+  const closers=[],writes=[],sounds=[]
+  let rafCalls=0, watchCb=null
+  const fakeDoc={
+    hidden:false,
+    createElement:tag=>tag==='div'?root:{textContent:''},
+    addEventListener(){},
+    removeEventListener(){},
+  }
+  const fakeWin={
+    document:fakeDoc,
+    addEventListener(){},
+    removeEventListener(){},
+  }
+  Object.defineProperty(globalThis,'document',{value:fakeDoc,configurable:true})
+  Object.defineProperty(globalThis,'window',{value:fakeWin,configurable:true})
+  Object.defineProperty(globalThis,'matchMedia',{value:()=>({matches:false,addEventListener(){},removeEventListener(){}}),configurable:true})
+  Object.defineProperty(globalThis,'Option',{value:function(label,value){this.label=label;this.value=value},configurable:true})
+  Object.defineProperty(globalThis,'requestAnimationFrame',{value:()=>{rafCalls++;return rafCalls},configurable:true})
+  Object.defineProperty(globalThis,'cancelAnimationFrame',{value(){},configurable:true})
+  t.after(()=>{
+    for(const fn of closers)fn()
+    for(const [k,d] of [['document',oldDoc],['window',oldWin],['matchMedia',oldMM],['Option',oldOpt],['requestAnimationFrame',oldRAF],['cancelAnimationFrame',oldCAF]]){
+      if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]
+    }
+  })
+
+  backroom('pool',{
+    panel:()=>({append(){}}),
+    read:()=>rack(),
+    write:(k,v)=>{writes.push([k,v]);return true},
+    watch:(k,fn)=>{if(k==='pool')watchCb=fn},
+    sound:s=>sounds.push(s),
+    onClose:fn=>closers.push(fn)
+  })
+  assert.equal(typeof watchCb,'function')
+
+  // Close the pool fixture
+  for(const fn of closers.splice(0)) fn()
+  const rafBefore=rafCalls
+  const editPressedBefore=bySel['[data-edit]'].getAttribute('aria-pressed')
+  const finePressedBefore=bySel['[data-fine]'].getAttribute('aria-pressed')
+
+  // Late api.watch callback with animated shot & racked states must NOT start rAF loop
+  const r=rack()
+  const frames=shoot(r.balls,0,.7)
+  watchCb({id:'late-shot',balls:frames.at(-1),shot:{from:r.balls,angle:0,power:.7}})
+  watchCb({id:'late-rack',balls:r.balls,racked:true})
+  assert.equal(rafCalls,rafBefore,'post-close watch/accept schedules zero rAF loops')
+
+  // Post-close UI buttons and keyboard events must be inert
+  bySel['[data-rack]'].onclick()
+  bySel['[data-hit]'].onclick()
+  bySel['[data-edit]'].onclick()
+  bySel['[data-fine]'].onclick()
+  let prevented=0
+  canvas.onkeydown({key:' ',code:'Space',preventDefault(){prevented++}})
+  canvas.onkeydown({key:'ArrowRight',code:'ArrowRight',preventDefault(){prevented++}})
+
+  assert.equal(writes.length,0,'post-close entry points perform zero api.write calls')
+  assert.equal(sounds.length,0,'post-close entry points emit zero sounds')
+  assert.equal(rafCalls,rafBefore,'post-close entry points schedule zero rAF frames')
+  assert.equal(prevented,0,'post-close keydown returns early without preventDefault')
+  assert.equal(bySel['[data-edit]'].getAttribute('aria-pressed'),editPressedBefore,'post-close edit button does not toggle')
+  assert.equal(bySel['[data-fine]'].getAttribute('aria-pressed'),finePressedBefore,'post-close fine button does not toggle')
+})
+
