@@ -186,11 +186,11 @@ update = |model, _player, raw| {
 ## Accepted spellings of the three answers; anything else maps to "".
 canonical : Str -> Str
 canonical = |command| {
-    if command == "nd" or command == "no" or command == "no double" {
+    if command == "nd" or command == "no" or command == "no double" or command == "1" {
         "nd"
-    } else if command == "dt" or command == "take" or command == "double take" or command == "double/take" {
+    } else if command == "dt" or command == "take" or command == "double take" or command == "double/take" or command == "2" {
         "dt"
-    } else if command == "dp" or command == "pass" or command == "double pass" or command == "double/pass" {
+    } else if command == "dp" or command == "pass" or command == "double pass" or command == "double/pass" or command == "3" {
         "dp"
     } else {
         ""
@@ -329,7 +329,7 @@ view = |model| {
     count = List.len(model.answers)
     total = List.len(model.order)
     title = "CUBE DRILLS seed=${model.seed.to_str()} - score ${model.score.to_str()}/${count.to_str()} - ${points(model).to_str()} pts - streak ${model.streak.to_str()} (best ${model.best_streak.to_str()})"
-    bar = "[ nd ] [ dt ] [ dp ]   no double / double, take / double, pass"
+    bar = "[ nd ] [ dt ] [ dp ]   1/2/3 or no double / double, take / double, pass   goal ${pass_mark.to_str()}/${total.to_str()}"
     body =
         if finished(model) {
             verdict = if model.score >= pass_mark { "PASSED" } else { "NOT PASSED" }
@@ -596,4 +596,11 @@ expect {
     and points(done) == 1250 and grade(done) == "S"
     and Str.contains(view(m0), "[Undo]") and Str.contains(view(m0), "Race:")
     and Str.contains(view(done), "grade S")
+}
+
+# Lane RE: 1/2/3 answer keys + goal bar.
+expect {
+    m0 = init(3)
+    update(m0, 1, "1").answers == update(m0, 1, "nd").answers and
+        Str.contains(view(m0), "goal 8/10")
 }

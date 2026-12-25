@@ -1285,10 +1285,10 @@ view_main = |m| {
         clip_ascii(".: ${letters_with_rank(m.rows, Absent)}", max_line_width),
     ]
     notice_lines = wrap_text("> ", m.notice, max_line_width)
-    hint = "Cmd: <word> | clue | undo | giveup | next | hard | sprint | replay | stats | ?"
+    hint = "Guess: type a word (text box) | [Clue] [Undo] [Giveup] [Next] [Hard] [Sprint] [Stats] [Help]"
     sections = List.concat(
         List.concat(
-            [status_header(m), "--- GUESS BOARD (${List.len(m.rows).to_str()}/6) ---"],
+            [status_header(m), "--- GUESS BOARD (${List.len(m.rows).to_str()}/6, ${(6 - List.len(m.rows)).to_str()} left${if List.len(m.rows) == 5 and m.status == Playing { " - LAST GUESS" } else { "" }}) ---"],
             board_lines,
         ),
         List.concat(
@@ -2000,3 +2000,6 @@ expect {
     level_of(s) == 2 and current_entry(s).difficulty != "easy" and
         List.all(views, |v| Str.contains(v, "[Hint]") and no_escape_bytes(v) and all_lines_within(v, 78))
 }
+
+# Lane RE: button hint + guesses-left board header.
+expect Str.contains(view(init(1)), "[Clue]") and Str.contains(view(init(1)), "6 left")
