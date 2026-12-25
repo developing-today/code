@@ -9,7 +9,7 @@ import rng.Rng
 # - 16 x 8-bit registers V0..VF, 12-bit index register I, PC starting at 0x200
 # - 16-entry call stack with clean overflow/underflow halt diagnostics
 # - 64x32 monochrome framebuffer rendered as Screen JSON v1 (64x32)
-# - JSON commands: LoadHex, Step, KeyDown, KeyUp, Reset
+# - JSON commands: LoadHex, Step, Tick, RunFrame, KeyDown, KeyUp, Pause, Resume, Reset, Restart, Eject, Help
 
 Model : {
     mem : List(U8),
@@ -26,6 +26,13 @@ Model : {
     error : Str,
     rng : U64,
     demo : U64,
+    cart_id : Str,
+    cart_digest : Str,
+    cart_profile : Str,
+    cart_rom : List(U8),
+    cart_seed : U64,
+    running : Bool,
+    tickrate : U64,
 }
 
 Game := {}.{
@@ -48,7 +55,7 @@ Game := {}.{
 }
 
 help_guide : Str
-help_guide = "Help (?/help): demo [1|2|3] load built-in ROM | next cycle demo | run (60 steps + 1 tick) | step (1 instr) | tick (timers) | key <0-f> / keyup <0-f> | load <hex> | reset | JSON: LoadHex, Step, Tick, KeyDown, KeyUp, Reset, Help"
+help_guide = "Help (?/help): demo [1|2|3] load built-in ROM | next cycle demo | run (60 steps + 1 tick) | runframe (bounded tickrate) | step (1 instr) | tick (timers) | pause/stop | resume/play | key <0-f> / keyup <0-f> | load <hex> | reset/restart (same ROM) | eject | JSON: LoadHex, Step, Tick, RunFrame, KeyDown, KeyUp, Pause, Resume, Reset, Restart, Eject, Help"
 
 mem_size : U64
 mem_size = 4096
@@ -70,6 +77,18 @@ fb_len = 2048
 
 max_stack : U64
 max_stack = 16
+
+default_tickrate : U64
+default_tickrate = 10
+
+max_tickrate : U64
+max_tickrate = 1000
+
+max_step_burst : U64
+max_step_burst = 10000
+
+max_tick_burst : U64
+max_tick_burst = 600
 
 fontset : List(U8)
 fontset = [
@@ -112,6 +131,13 @@ init = |seed| {
         error: "",
         rng: rng,
         demo: 0,
+        cart_id: "",
+        cart_digest: "",
+        cart_profile: "chip8",
+        cart_rom: [],
+        cart_seed: rng,
+        running: Bool.False,
+        tickrate: default_tickrate,
     }
 }
 
@@ -130,21 +156,38 @@ apply_json : Model, RocJson -> Model
 apply_json = |model, cmd| {
     kind = RocJson.get_string_or(cmd, "kind", "")
     if kind == "LoadHex" {
-        load_hex_rom(model, RocJson.get_string_or(cmd, "hex", ""))
+        load_hex_rom_meta(
+            model,
+            RocJson.get_string_or(cmd, "hex", ""),
+            RocJson.get_string_or(cmd, "id", ""),
+            RocJson.get_string_or(cmd, "digest", ""),
+            RocJson.get_string_or(cmd, "profile", ""),
+            u64_field(cmd, "tickrate", default_tickrate),
+        )
     } else if kind == "Step" {
-        raw_count = u64_field(cmd, "count", 1)
-        count = if raw_count > 10000 { 10000 } else { raw_count }
+        raw_count = count_field(cmd, "count", 1)
+        count = if raw_count > max_step_burst { max_step_burst } else { raw_count }
         step_n(model, count)
     } else if kind == "Tick" {
-        tick_timers(model, u64_field(cmd, "count", 1))
+        raw_count = count_field(cmd, "count", 1)
+        count = if raw_count > max_tick_burst { max_tick_burst } else { raw_count }
+        tick_timers(model, count)
+    } else if kind == "RunFrame" {
+        run_frame(model, RocJson.get_bool_or(cmd, "force", Bool.False))
     } else if kind == "KeyDown" {
         k = u64_field(cmd, "key", 16)
         if k < 16 { { ..model, keys: set_u8(model.keys, k, 1) } } else { model }
     } else if kind == "KeyUp" {
         k = u64_field(cmd, "key", 16)
         if k < 16 { { ..model, keys: set_u8(model.keys, k, 0) } } else { model }
-    } else if kind == "Reset" {
-        init(model.rng)
+    } else if kind == "Pause" {
+        { ..model, running: Bool.False }
+    } else if kind == "Resume" {
+        resume_vm(model)
+    } else if kind == "Reset" or kind == "Restart" {
+        reset_same_rom(model)
+    } else if kind == "Eject" {
+        eject_cart(model)
     } else if kind == "Help" {
         model
     } else {
@@ -169,7 +212,7 @@ demo_name = |n|
 
 load_demo : Model, U64 -> Model
 load_demo = |model, n| {
-    loaded = load_hex_rom(model, demo_hex(n))
+    loaded = load_hex_rom_meta(model, demo_hex(n), "demo/${n.to_str()}", "", "chip8", default_tickrate)
     { ..loaded, demo: n }
 }
 
@@ -181,8 +224,14 @@ apply_text = |model, ev| {
     } else if trimmed == "step" {
         step_one(model)
     } else if trimmed == "run" {
-        # One arcade frame burst: 60 instructions and one 60 Hz tick.
+        # One legacy arcade frame burst: 60 instructions and one 60 Hz tick.
         tick_timers(step_n(model, 60), 1)
+    } else if trimmed == "runframe" {
+        run_frame(model, Bool.False)
+    } else if trimmed == "pause" or trimmed == "stop" {
+        { ..model, running: Bool.False }
+    } else if trimmed == "resume" or trimmed == "play" {
+        resume_vm(model)
     } else if trimmed == "demo" {
         load_demo(model, 1)
     } else if trimmed == "demo 1" or trimmed == "demo 2" or trimmed == "demo 3" {
@@ -201,8 +250,10 @@ apply_text = |model, ev| {
         }
     } else if trimmed == "tick" {
         tick_timers(model, 1)
-    } else if trimmed == "reset" {
-        init(model.rng)
+    } else if trimmed == "reset" or trimmed == "restart" {
+        reset_same_rom(model)
+    } else if trimmed == "eject" {
+        eject_cart(model)
     } else if trimmed == "load" {
         load_hex_rom(model, "")
     } else if Str.starts_with(trimmed, "load ") {
@@ -213,23 +264,99 @@ apply_text = |model, ev| {
     }
 }
 
+clamp_tickrate : U64 -> U64
+clamp_tickrate = |rate|
+    if rate == 0 {
+        default_tickrate
+    } else if rate > max_tickrate {
+        max_tickrate
+    } else {
+        rate
+    }
+
+resume_vm : Model -> Model
+resume_vm = |model|
+    if List.is_empty(model.cart_rom) {
+        { ..model, error: "no_cartridge", running: Bool.False }
+    } else if model.halted {
+        { ..model, running: Bool.False }
+    } else {
+        { ..model, running: Bool.True, error: "" }
+    }
+
+run_frame : Model, Bool -> Model
+run_frame = |model, force|
+    if List.is_empty(model.cart_rom) or model.halted {
+        model
+    } else if model.running or force {
+        stepped = tick_timers(step_n(model, model.tickrate), 1)
+        if stepped.halted { { ..stepped, running: Bool.False } } else { stepped }
+    } else {
+        model
+    }
+
+reset_same_rom : Model -> Model
+reset_same_rom = |model|
+    if List.is_empty(model.cart_rom) {
+        init(model.rng)
+    } else {
+        base = init(model.cart_seed)
+        {
+            ..base,
+            mem: write_bytes(base.mem, rom_base, model.cart_rom),
+            demo: model.demo,
+            cart_id: model.cart_id,
+            cart_digest: model.cart_digest,
+            cart_profile: model.cart_profile,
+            cart_rom: model.cart_rom,
+            cart_seed: model.cart_seed,
+            running: Bool.False,
+            tickrate: model.tickrate,
+        }
+    }
+
+eject_cart : Model -> Model
+eject_cart = |model| init(model.rng)
+
 # Timer ticks are explicit so world, web and stdio replay have the same clock.
 tick_timers : Model, U64 -> Model
 tick_timers = |model, elapsed|
-    { ..model, dt: countdown(model.dt, elapsed), st: countdown(model.st, elapsed) }
+    if elapsed == 0 {
+        model
+    } else {
+        next_err = if model.halted { model.error } else { "" }
+        { ..model, dt: countdown(model.dt, elapsed), st: countdown(model.st, elapsed), error: next_err }
+    }
 
 countdown : U8, U64 -> U8
 countdown = |remaining, elapsed|
     if elapsed >= remaining.to_u64() { 0 } else { remaining - elapsed.to_u8_wrap() }
 
 load_hex_rom : Model, Str -> Model
-load_hex_rom = |model, text|
-    match decode_rom_hex(text) {
-        Err(InvalidHex) => { ..model, error: "invalid_rom_hex" }
-        Err(TooLarge) => { ..model, error: "rom_too_large" }
-        Ok(rom) => {
-            base = init(model.rng)
-            { ..base, mem: write_bytes(base.mem, rom_base, rom) }
+load_hex_rom = |model, text| load_hex_rom_meta(model, text, "", "", "chip8", default_tickrate)
+
+load_hex_rom_meta : Model, Str, Str, Str, Str, U64 -> Model
+load_hex_rom_meta = |model, text, cart_id, cart_digest, profile, tickrate|
+    if profile != "" and profile != "chip8" {
+        { ..model, error: "unsupported_profile" }
+    } else {
+        match decode_rom_hex(text) {
+            Err(InvalidHex) => { ..model, error: "invalid_rom_hex" }
+            Err(TooLarge) => { ..model, error: "rom_too_large" }
+            Ok(rom) => {
+                base = init(model.rng)
+                {
+                    ..base,
+                    mem: write_bytes(base.mem, rom_base, rom),
+                    cart_id: cart_id,
+                    cart_digest: cart_digest,
+                    cart_profile: "chip8",
+                    cart_rom: rom,
+                    cart_seed: base.rng,
+                    running: Bool.False,
+                    tickrate: clamp_tickrate(tickrate),
+                }
+            }
         }
     }
 
@@ -271,21 +398,24 @@ step_n = |model, remaining|
     }
 
 halt_with : Model, Str -> Model
-halt_with = |model, err| { ..model, halted: Bool.True, error: err }
+halt_with = |model, err| { ..model, halted: Bool.True, running: Bool.False, error: err }
 
 step_one : Model -> Model
 step_one = |model|
     if model.halted {
         model
-    } else if model.pc + 1 >= mem_size {
-        halt_with(model, "pc_out_of_bounds")
     } else {
-        hi = get_u8(model.mem, model.pc).to_u64()
-        lo = get_u8(model.mem, model.pc + 1).to_u64()
-        opcode = hi * 256 + lo
-        next_pc = model.pc + 2
-        m = { ..model, pc: next_pc, cycles: model.cycles + 1 }
-        exec_opcode(m, opcode)
+        cleared = if model.error == "" { model } else { { ..model, error: "" } }
+        if cleared.pc + 1 >= mem_size {
+            halt_with(cleared, "pc_out_of_bounds")
+        } else {
+            hi = get_u8(cleared.mem, cleared.pc).to_u64()
+            lo = get_u8(cleared.mem, cleared.pc + 1).to_u64()
+            opcode = hi * 256 + lo
+            next_pc = cleared.pc + 2
+            m = { ..cleared, pc: next_pc, cycles: cleared.cycles + 1 }
+            exec_opcode(m, opcode)
+        }
     }
 
 exec_opcode : Model, U64 -> Model
@@ -574,9 +704,16 @@ records = |model| {
             { key: "cycles", value: RocJson.Number(model.cycles.to_str()) },
             { key: "demo", value: RocJson.Number(model.demo.to_str()) },
             { key: "demo_name", value: RocJson.String(demo_name(model.demo)) },
+            { key: "cart_id", value: RocJson.String(model.cart_id) },
+            { key: "cart_digest", value: RocJson.String(model.cart_digest) },
+            { key: "cart_profile", value: RocJson.String(model.cart_profile) },
+            { key: "running", value: RocJson.Bool(model.running) },
+            { key: "tickrate", value: RocJson.Number(model.tickrate.to_str()) },
+            { key: "has_cart", value: RocJson.Bool(!List.is_empty(model.cart_rom)) },
+            { key: "supported_profiles", value: RocJson.Array([RocJson.String("chip8")]) },
             { key: "arcade_score", value: RocJson.Number((lit * 10 + model.cycles).to_str()) },
             { key: "goal", value: RocJson.String("demo 1|2|3 or next, run frames, key <hex> on the keypad, load <hex> for your own ROM") },
-            { key: "commands", value: RocJson.String("[Demo demo] [Next next] [Run run] [Step step] [Tick tick] [Reset reset] [Help help/?] key <0-f> keyup <0-f>") },
+            { key: "commands", value: RocJson.String("[Demo demo] [Next next] [Run run] [Step step] [Tick tick] [Pause pause] [Resume resume] [Reset reset] [Eject eject] [Help help/?] key <0-f> keyup <0-f>") },
             { key: "help", value: RocJson.String(help_guide) },
             {
                 key: "app_result",
@@ -593,13 +730,14 @@ records = |model| {
     )
 }
 
+# Pure VM: timer ticks and execution bursts are driven explicitly by the host.
 wants : Model -> Str
 wants = |_model| "{}"
 
 snapshot : Model -> Str
 snapshot = |model| encode_or_crash(
     RocJson.Object([
-        { key: "v_ver", value: RocJson.Number("1") },
+        { key: "v_ver", value: RocJson.Number("2") },
         { key: "mem", value: RocJson.String(encode_hex(trim_trailing_zeros(model.mem))) },
         { key: "v", value: RocJson.Array(List.map(model.v, |reg| RocJson.Number(reg.to_str()))) },
         { key: "i", value: RocJson.Number(model.i.to_str()) },
@@ -614,44 +752,76 @@ snapshot = |model| encode_or_crash(
         { key: "error", value: RocJson.String(model.error) },
         { key: "rng", value: RocJson.Number(model.rng.to_str()) },
         { key: "demo", value: RocJson.Number(model.demo.to_str()) },
+        { key: "cart_id", value: RocJson.String(model.cart_id) },
+        { key: "cart_digest", value: RocJson.String(model.cart_digest) },
+        { key: "cart_profile", value: RocJson.String(model.cart_profile) },
+        { key: "cart_rom", value: RocJson.String(encode_hex(model.cart_rom)) },
+        { key: "cart_seed", value: RocJson.Number(model.cart_seed.to_str()) },
+        { key: "running", value: RocJson.Bool(model.running) },
+        { key: "tickrate", value: RocJson.Number(model.tickrate.to_str()) },
     ]),
 )
 
 restore : Str -> Model
 restore = |text|
     match RocJson.decode(text) {
-        Err(_) => init(0)
-        Ok(doc) =>
-            if u64_field(doc, "v_ver", 0) != 1 {
-                init(0)
+        Err(_) => { ..init(0), error: "invalid_snapshot" }
+        Ok(doc) => {
+            ver = u64_field(doc, "v_ver", 0)
+            if ver != 1 and ver != 2 {
+                { ..init(0), error: "unsupported_snapshot_version" }
             } else {
-                raw_mem = decode_hex(RocJson.get_string_or(doc, "mem", ""))
-                padded_mem = pad_or_trim_u8(raw_mem, mem_size, 0)
-                raw_v = List.map(RocJson.get_array_or(doc, "v", []), |item| (parse_u64(item, 0) % 256).to_u8_wrap())
-                v_regs = pad_or_trim_u8(raw_v, 16, 0)
-                raw_stack = List.take_first(
-                    List.map(RocJson.get_array_or(doc, "stack", []), |item| parse_u64(item, rom_base) % mem_size),
-                    max_stack,
-                )
-                raw_keys = pad_or_trim_u8(decode_hex(RocJson.get_string_or(doc, "keys", "")), 16, 0)
-                raw_fb = unpack_fb(pad_or_trim_u8(decode_hex(RocJson.get_string_or(doc, "fb", "")), 256, 0))
-                {
-                    mem: padded_mem,
-                    v: v_regs,
-                    i: u64_field(doc, "i", 0) % mem_size,
-                    pc: u64_field(doc, "pc", rom_base) % mem_size,
-                    stack: raw_stack,
-                    dt: (u64_field(doc, "dt", 0) % 256).to_u8_wrap(),
-                    st: (u64_field(doc, "st", 0) % 256).to_u8_wrap(),
-                    keys: raw_keys,
-                    fb: raw_fb,
-                    cycles: u64_field(doc, "cycles", 0),
-                    halted: RocJson.get_bool_or(doc, "halted", Bool.False),
-                    error: RocJson.get_string_or(doc, "error", ""),
-                    rng: u64_field(doc, "rng", 2685821657736338717),
-                    demo: u64_field(doc, "demo", 0) % 4,
+                raw_profile = if ver == 2 { RocJson.get_string_or(doc, "cart_profile", "chip8") } else { "chip8" }
+                if raw_profile != "" and raw_profile != "chip8" {
+                    { ..init(0), error: "unsupported_profile" }
+                } else {
+                    raw_cart_rom_hex = if ver == 2 { RocJson.get_string_or(doc, "cart_rom", "") } else { "" }
+                    cart_rom_res = if raw_cart_rom_hex == "" { Ok([]) } else { decode_rom_hex(raw_cart_rom_hex) }
+                    match cart_rom_res {
+                        Err(TooLarge) => { ..init(0), error: "rom_too_large" }
+                        Err(InvalidHex) => { ..init(0), error: "invalid_rom_hex" }
+                        Ok(cart_rom) => {
+                            raw_mem = decode_hex(RocJson.get_string_or(doc, "mem", ""))
+                            padded_mem = pad_or_trim_u8(raw_mem, mem_size, 0)
+                            raw_v = List.map(RocJson.get_array_or(doc, "v", []), |item| (parse_u64(item, 0) % 256).to_u8_wrap())
+                            v_regs = pad_or_trim_u8(raw_v, 16, 0)
+                            raw_stack = List.take_first(
+                                List.map(RocJson.get_array_or(doc, "stack", []), |item| parse_u64(item, rom_base) % mem_size),
+                                max_stack,
+                            )
+                            raw_keys = pad_or_trim_u8(decode_hex(RocJson.get_string_or(doc, "keys", "")), 16, 0)
+                            raw_fb = unpack_fb(pad_or_trim_u8(decode_hex(RocJson.get_string_or(doc, "fb", "")), 256, 0))
+                            halted = RocJson.get_bool_or(doc, "halted", Bool.False)
+                            raw_running = if ver == 2 { RocJson.get_bool_or(doc, "running", Bool.False) } else { Bool.False }
+                            running = raw_running and !halted and !List.is_empty(cart_rom)
+                            {
+                                mem: padded_mem,
+                                v: v_regs,
+                                i: u64_field(doc, "i", 0) % mem_size,
+                                pc: u64_field(doc, "pc", rom_base) % mem_size,
+                                stack: raw_stack,
+                                dt: (u64_field(doc, "dt", 0) % 256).to_u8_wrap(),
+                                st: (u64_field(doc, "st", 0) % 256).to_u8_wrap(),
+                                keys: raw_keys,
+                                fb: raw_fb,
+                                cycles: u64_field(doc, "cycles", 0),
+                                halted: halted,
+                                error: RocJson.get_string_or(doc, "error", ""),
+                                rng: u64_field(doc, "rng", 2685821657736338717),
+                                demo: u64_field(doc, "demo", 0) % 4,
+                                cart_id: if ver == 2 { RocJson.get_string_or(doc, "cart_id", "") } else { "" },
+                                cart_digest: if ver == 2 { RocJson.get_string_or(doc, "cart_digest", "") } else { "" },
+                                cart_profile: "chip8",
+                                cart_rom: cart_rom,
+                                cart_seed: if ver == 2 { u64_field(doc, "cart_seed", u64_field(doc, "rng", 2685821657736338717)) } else { u64_field(doc, "rng", 2685821657736338717) },
+                                running: running,
+                                tickrate: clamp_tickrate(if ver == 2 { u64_field(doc, "tickrate", default_tickrate) } else { default_tickrate }),
+                            }
+                        }
+                    }
                 }
             }
+        }
     }
 
 # --- hex & bitpack helpers -------------------------------------------------
@@ -787,6 +957,22 @@ parse_u64 = |val, fallback|
 u64_field : RocJson, Str, U64 -> U64
 u64_field = |doc, key, fallback| parse_u64(RocJson.get_or_null(doc, key), fallback)
 
+count_field : RocJson, Str, U64 -> U64
+count_field = |doc, key, fallback|
+    match RocJson.as_number(RocJson.get_or_null(doc, key)) {
+        Ok(text) =>
+            if Str.starts_with(text, "-") {
+                0
+            } else {
+                match U64.from_str(text) {
+                    Ok(n) => n
+                    Err(_) => fallback
+                }
+            }
+
+        Err(_) => fallback
+    }
+
 trim_ascii : Str -> Str
 trim_ascii = |text| {
     bytes = Str.to_utf8(text)
@@ -898,3 +1084,216 @@ expect {
     and Str.contains(records(fresh), "Help (?/help):")
     and Str.contains(records(fresh), "load <hex>")
 }
+
+# Oracle (M3-B1 #31684): Reset/Restart reboots the exact pinned cart_rom bytes
+# (preserving metadata and tickrate), while Eject is separate and clears the cart.
+expect {
+    hex = "600A70051204"
+    digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    loaded = update(init(7), 1, "{\"kind\":\"LoadHex\",\"hex\":\"${hex}\",\"id\":\"chip8/sample\",\"digest\":\"${digest}\",\"profile\":\"chip8\",\"tickrate\":12}")
+    ran = update(loaded, 1, "{\"kind\":\"Step\",\"count\":4}")
+    reset_json = update(ran, 1, "{\"kind\":\"Reset\"}")
+    restart_text = update(ran, 1, "restart")
+    ejected = update(ran, 1, "eject")
+    ejected_json = update(ran, 1, "{\"kind\":\"Eject\"}")
+    re_stepped = update(reset_json, 1, "{\"kind\":\"Step\",\"count\":4}")
+    loaded.cart_id == "chip8/sample"
+    and loaded.cart_digest == digest
+    and loaded.cart_profile == "chip8"
+    and loaded.tickrate == 12
+    and loaded.running == Bool.False
+    and get_u8(ran.v, 0) == 15
+    and reset_json.pc == rom_base
+    and reset_json.cycles == 0
+    and get_u8(reset_json.v, 0) == 0
+    and reset_json.cart_id == "chip8/sample"
+    and reset_json.cart_digest == digest
+    and reset_json.cart_rom == loaded.cart_rom
+    and reset_json.tickrate == 12
+    and reset_json.running == Bool.False
+    and restart_text == reset_json
+    and re_stepped == ran
+    and ejected.cart_id == ""
+    and ejected.cart_digest == ""
+    and ejected.cart_profile == "chip8"
+    and List.is_empty(ejected.cart_rom)
+    and ejected.running == Bool.False
+    and ejected.pc == rom_base
+    and ejected == init(7)
+    and ejected_json == ejected
+}
+
+# Oracle (M3-B1 #31684): Pause/Resume toggles running without altering PC, regs,
+# timers, or framebuffer; Resume on empty console refuses non-destructively;
+# RunFrame is a strict no-op while paused and executes bounded tickrate burst when running.
+expect {
+    empty_resume = update(init(3), 1, "resume")
+    loaded = update(init(3), 1, "{\"kind\":\"LoadHex\",\"hex\":\"600170011202\",\"id\":\"chip8/counter\",\"tickrate\":4}")
+    paused_frame = update(loaded, 1, "{\"kind\":\"RunFrame\"}")
+    resumed = update(loaded, 1, "resume")
+    after_frame = update(resumed, 1, "{\"kind\":\"RunFrame\"}")
+    paused = update(after_frame, 1, "pause")
+    stopped = update(after_frame, 1, "stop")
+    after_pause_frame = update(paused, 1, "{\"kind\":\"RunFrame\"}")
+    forced_frame = update(paused, 1, "{\"kind\":\"RunFrame\",\"force\":true}")
+    empty_resume.running == Bool.False
+    and empty_resume.error == "no_cartridge"
+    and paused_frame == loaded
+    and resumed.running == Bool.True
+    and after_frame.cycles == 4
+    and get_u8(after_frame.v, 0) == 3
+    and paused.running == Bool.False
+    and paused.pc == after_frame.pc
+    and paused.v == after_frame.v
+    and paused.fb == after_frame.fb
+    and paused.cycles == after_frame.cycles
+    and stopped == paused
+    and after_pause_frame == paused
+    and forced_frame.cycles == 8
+    and forced_frame.running == Bool.False
+}
+
+# Oracle (M3-B1 #31684): Step and Tick are strictly independent (Step never decrements
+# timers; Tick never advances PC or cycles).
+expect {
+    loaded = update(init(5), 1, "load 6005F0156002F01861017101120A")
+    armed = update(loaded, 1, "{\"kind\":\"Step\",\"count\":4}")
+    stepped = update(armed, 1, "step")
+    ticked = update(stepped, 1, "tick")
+    armed.dt == 5 and armed.st == 2
+    and stepped.dt == 5 and stepped.st == 2
+    and stepped.pc == armed.pc + 2
+    and stepped.cycles == armed.cycles + 1
+    and ticked.dt == 4 and ticked.st == 1
+    and ticked.pc == stepped.pc
+    and ticked.cycles == stepped.cycles
+}
+
+# Oracle (M3-B1 #31684): Unsupported profiles ("superchip", "xochip"), invalid hex,
+# and oversized ROMs (>3584B) fail closed non-destructively without mutating VM state.
+expect {
+    loaded = update(init(9), 1, "{\"kind\":\"LoadHex\",\"hex\":\"6042\",\"id\":\"chip8/base\"}")
+    stepped = update(loaded, 1, "step")
+    refused_schip = update(stepped, 1, "{\"kind\":\"LoadHex\",\"hex\":\"00FF\",\"profile\":\"superchip\"}")
+    refused_xochip = update(stepped, 1, "{\"kind\":\"LoadHex\",\"hex\":\"5AB2\",\"profile\":\"xochip\"}")
+    refused_hex = update(stepped, 1, "{\"kind\":\"LoadHex\",\"hex\":\"ZZZZ\"}")
+    big_hex = Str.join_with(List.repeat("00", mem_size - rom_base + 1), "")
+    refused_big = update(stepped, 1, "{\"kind\":\"LoadHex\",\"hex\":\"${big_hex}\"}")
+    refused_schip == { ..stepped, error: "unsupported_profile" }
+    and refused_xochip == { ..stepped, error: "unsupported_profile" }
+    and refused_hex == { ..stepped, error: "invalid_rom_hex" }
+    and refused_big == { ..stepped, error: "rom_too_large" }
+    and get_u8(refused_schip.v, 0) == 0x42
+    and refused_schip.cart_id == "chip8/base"
+    and refused_schip.cart_profile == "chip8"
+}
+
+# Oracle (M3-B1 #31684): v_ver 2 snapshot round-trips lifecycle metadata + cart_rom,
+# v_ver 1 snapshots restore backward-compatibly with safe defaults, and unsupported
+# profile snapshots are refused without running.
+expect {
+    loaded = update(init(11), 1, "{\"kind\":\"LoadHex\",\"hex\":\"60090000\",\"id\":\"chip8/zpad\",\"digest\":\"abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789\",\"tickrate\":15}")
+    running = update(update(loaded, 1, "resume"), 1, "step")
+    snap_v2 = snapshot(running)
+    restored_v2 = restore(snap_v2)
+    v1_doc = "{\"v_ver\":1,\"mem\":\"\",\"v\":[7],\"i\":16,\"pc\":512,\"stack\":[],\"dt\":2,\"st\":1,\"keys\":\"\",\"fb\":\"\",\"cycles\":3,\"halted\":false,\"error\":\"\",\"rng\":42,\"demo\":0}"
+    restored_v1 = restore(v1_doc)
+    bad_prof = restore("{\"v_ver\":2,\"cart_profile\":\"superchip\"}")
+    bad_xochip = restore("{\"v_ver\":2,\"cart_profile\":\"xochip\"}")
+    Str.contains(snap_v2, "\"v_ver\":2")
+    and restored_v2 == running
+    and List.len(restored_v2.cart_rom) == 4
+    and restored_v2.running == Bool.True
+    and restored_v2.tickrate == 15
+    and get_u8(restored_v1.v, 0) == 7
+    and restored_v1.cart_id == ""
+    and restored_v1.cart_digest == ""
+    and restored_v1.cart_profile == "chip8"
+    and List.is_empty(restored_v1.cart_rom)
+    and restored_v1.running == Bool.False
+    and restored_v1.tickrate == default_tickrate
+    and bad_prof.error == "unsupported_profile"
+    and bad_xochip.error == "unsupported_profile"
+    and Str.contains(records(running), "\"cart_id\":\"chip8/zpad\"")
+    and Str.contains(records(running), "\"supported_profiles\":[\"chip8\"]")
+}
+
+# Oracle (M3-B1 #31684): Reset after demo 2 reboots demo 2 bytes cleanly (not empty console).
+expect {
+    d2 = update(init(1), 1, "demo 2")
+    ran = update(d2, 1, "run")
+    rebooted = update(ran, 1, "reset")
+    d2.cart_id == "demo/2"
+    and d2.cart_profile == "chip8"
+    and !List.is_empty(d2.cart_rom)
+    and rebooted.demo == 2
+    and rebooted.cart_id == "demo/2"
+    and rebooted.cart_rom == d2.cart_rom
+    and rebooted.pc == rom_base
+    and rebooted.cycles == 0
+    and update(rebooted, 1, "run") == ran
+}
+
+# Oracle (M3-B1 #31684): Reset after executing CXNN (RND) reboots deterministically
+# using the pinned cart_seed rather than the mutated post-execution rng state.
+expect {
+    loaded = update(init(12345), 1, "{\"kind\":\"LoadHex\",\"hex\":\"C0FFC1FF1200\",\"id\":\"chip8/rnd\"}")
+    run1 = update(loaded, 1, "{\"kind\":\"Step\",\"count\":6}")
+    rebooted = update(run1, 1, "{\"kind\":\"Reset\"}")
+    run2 = update(rebooted, 1, "{\"kind\":\"Step\",\"count\":6}")
+    run1.rng != loaded.rng
+    and rebooted.rng == loaded.cart_seed
+    and run2 == run1
+}
+
+# Oracle (M3-B1 fix-up): explicit restore error codes, negative Step/Tick
+# counts treated as 0 (no-op), non-halting stale error cleared on next valid
+# Step/Tick, and halted VM errors preserved.
+expect {
+    bad_snap = restore("<<<malformed>>>")
+    bad_ver = restore("{\"v_ver\":99}")
+    zero_ver = restore("{\"v_ver\":0}")
+    loaded = update(init(17), 1, "{\"kind\":\"LoadHex\",\"hex\":\"6005F015600170011206\",\"id\":\"chip8/fixup\"}")
+    armed = update(loaded, 1, "{\"kind\":\"Step\",\"count\":2}")
+    neg_step = update(armed, 1, "{\"kind\":\"Step\",\"count\":-1}")
+    zero_step = update(armed, 1, "{\"kind\":\"Step\",\"count\":0}")
+    neg_tick = update(armed, 1, "{\"kind\":\"Tick\",\"count\":-5}")
+    zero_tick = update(armed, 1, "{\"kind\":\"Tick\",\"count\":0}")
+    default_step = update(armed, 1, "{\"kind\":\"Step\"}")
+    default_tick = update(armed, 1, "{\"kind\":\"Tick\"}")
+    refused = update(armed, 1, "{\"kind\":\"LoadHex\",\"hex\":\"00FF\",\"profile\":\"superchip\"}")
+    refused_neg_step = update(refused, 1, "{\"kind\":\"Step\",\"count\":-1}")
+    refused_neg_tick = update(refused, 1, "{\"kind\":\"Tick\",\"count\":-1}")
+    cleared_by_step = update(refused, 1, "{\"kind\":\"Step\",\"count\":1}")
+    cleared_by_tick = update(refused, 1, "{\"kind\":\"Tick\",\"count\":1}")
+    halted_after_step = update(c8_bad, 1, "{\"kind\":\"Step\",\"count\":1}")
+    halted_after_tick = update(c8_bad, 1, "{\"kind\":\"Tick\",\"count\":1}")
+    bad_snap.halted == Bool.False
+    and bad_snap.error == "invalid_snapshot"
+    and bad_ver.halted == Bool.False
+    and bad_ver.error == "unsupported_snapshot_version"
+    and zero_ver.halted == Bool.False
+    and zero_ver.error == "unsupported_snapshot_version"
+    and neg_step == armed
+    and zero_step == armed
+    and neg_tick == armed
+    and zero_tick == armed
+    and default_step.cycles == armed.cycles + 1
+    and default_tick.dt == armed.dt - 1
+    and refused.error == "unsupported_profile"
+    and refused_neg_step == refused
+    and refused_neg_tick == refused
+    and cleared_by_step.error == ""
+    and cleared_by_step.cycles == armed.cycles + 1
+    and cleared_by_tick.error == ""
+    and cleared_by_tick.dt == armed.dt - 1
+    and halted_after_step.error == "invalid_opcode"
+    and halted_after_tick.error == "invalid_opcode"
+}
+
+# Oracle (M3-B1 fix-up): tickrate 0 maps to default_tickrate (10).
+expect {
+    loaded_zero = update(init(19), 1, "{\"kind\":\"LoadHex\",\"hex\":\"6001\",\"tickrate\":0}")
+    loaded_zero.tickrate == default_tickrate
+}
+

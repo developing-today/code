@@ -195,6 +195,7 @@ pub mod vm_observability;
 pub mod world;
 pub mod world_blob_authorization;
 pub mod world_cache;
+pub mod world_cache_pins;
 pub mod world_caller_context;
 pub mod world_compile;
 #[cfg(feature = "sandbox-exec")]

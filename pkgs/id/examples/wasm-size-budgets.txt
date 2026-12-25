@@ -8,7 +8,7 @@ akari-lightup 589824 # measured 456084 bytes, 2026-12-25
 aquarium-stocking 655360 # measured 576786 bytes, 2026-12-25
 archivists-conspiracy 655360 # measured 563559 bytes, 2026-12-23
 bastion-turn 1638400 # measured 1382192 bytes, 2026-12-25
-bill-split 458752 # measured 413382 bytes, 2026-12-25
+bill-split 524288 # measured 476269 bytes, 2026-12-25
 bloodline-ascent 26542080 # measured 23031081 bytes, 2026-12-25
 bookmarks 589824 # measured 490765 bytes, 2026-12-25
 bridge 524288 # measured 427301 bytes, 2026-12-25
