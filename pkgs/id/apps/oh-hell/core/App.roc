@@ -215,6 +215,9 @@ update = |model, _pid, raw| {
         "bid" => handle_bid(model, arg(cmd.args, 0))
         "play" => handle_play(model, arg(cmd.args, 0))
         "new" => handle_new(model, arg(cmd.args, 0))
+        "cpu" => handle_cpu(model)
+        "hint" => handle_hint(model)
+        "next" => handle_next(model)
         "help" => { ..model, last_msg: help_text }
         "quit" => { ..model, last_msg: "BYE oh-hell" }
         _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
@@ -223,7 +226,7 @@ update = |model, _pid, raw| {
 }
 
 help_text : Str
-help_text = "COMMANDS: as p1..p5|spectator | seats <3-5> | bid <0-hand size> | play <card> | new <seed> | quit. Cards are rank then suit: 2C, 10D or TD, QS, AH"
+help_text = "COMMANDS: as p1..p5|spectator | seats <3-5> | bid <0-hand size> | play <card> | cpu | hint | next | new <seed> | quit. Cards are rank then suit: 2C, 10D or TD, QS, AH"
 
 handle_as : Model, Str -> Model
 handle_as = |model, who| {
@@ -260,6 +263,76 @@ handle_new = |model, text| {
     } else {
         fresh = new_match(seed % 1000000007, model.seats, model.viewer)
         { ..fresh, last_msg: "NEW match seats=${U64.to_str(model.seats)} ${fresh.last_msg}" }
+    }
+}
+
+## Estimated tricks in a hand: aces and trump honours count most.
+cpu_bid : Model, U64 -> U64
+cpu_bid = |model, seat| {
+    points = List.fold(hand_of(model, seat), 0, |acc, c| acc + (if rank(c) == 12 { 2 } else if rank(c) == 11 { 1 } else if suit(c) == trump_suit(model) and rank(c) >= 9 { 1 } else { 0 }))
+    est = (points + 1) / 2
+    size = hand_size(model.hand_no)
+    if est > size { size } else { est }
+}
+
+## The card the CPU plays for `seat`: duck once its bid is made, else the
+## cheapest card that takes the trick so far, else shed low.
+cpu_card : Model, U64 -> U64
+cpu_card = |model, seat| {
+    legal = legal_cards(model, seat)
+    low = List.fold(legal, 52, |acc, c| if acc == 52 or rank(c) < rank(acc) { c } else { acc })
+    high = List.fold(legal, 52, |acc, c| if acc == 52 or rank(c) > rank(acc) { c } else { acc })
+    need = at(model.bids, seat) > at(model.won, seat)
+    winners = List.keep_if(legal, |c| trick_winner(List.append(model.trick, { seat: seat, card: c }), trump_suit(model)).seat == seat)
+    cheap_win = List.fold(winners, 52, |acc, c| if acc == 52 or rank(c) < rank(acc) { c } else { acc })
+    if !need {
+        low
+    } else if List.is_empty(model.trick) {
+        high
+    } else if cheap_win != 52 {
+        cheap_win
+    } else {
+        low
+    }
+}
+
+## Play the current seat by CPU, so one human can play solo: bid/play for
+## your own seat, `cpu` for every other seat. Viewer is restored.
+handle_cpu : Model -> Model
+handle_cpu = |model| {
+    if model.phase == "over" {
+        { ..model, last_msg: "ERROR: match_over next starts a new match" }
+    } else {
+        seat = model.turn
+        acting = { ..model, viewer: seat_name(seat) }
+        result = if model.phase == "bid" { handle_bid(acting, U64.to_str(cpu_bid(model, seat))) } else { handle_play(acting, card_name(cpu_card(model, seat))) }
+        { ..result, viewer: model.viewer, last_msg: "CPU ${result.last_msg}" }
+    }
+}
+
+## Suggest the viewer's bid/card without changing the game. Only the seat
+## on turn may ask, so no hidden hand is revealed.
+handle_hint : Model -> Model
+handle_hint = |model| {
+    seat = acting_seat(model)
+    if model.phase == "over" {
+        { ..model, last_msg: "HINT match over: next starts a new match" }
+    } else if seat != model.turn {
+        { ..model, last_msg: "ERROR: hint_only_on_your_turn ${seat_name(model.turn)}" }
+    } else if model.phase == "bid" {
+        { ..model, last_msg: "HINT bid ${U64.to_str(cpu_bid(model, seat))} (exact bid scores 10+bid, a miss scores 0)" }
+    } else {
+        { ..model, last_msg: "HINT play ${card_name(cpu_card(model, seat))} (bid ${U64.to_str(at(model.bids, seat))}, taken ${U64.to_str(at(model.won, seat))})" }
+    }
+}
+
+handle_next : Model -> Model
+handle_next = |model| {
+    if model.phase != "over" {
+        { ..model, last_msg: "ERROR: match_in_progress" }
+    } else {
+        fresh = new_match((model.seed + 1) % 1000000007, model.seats, model.viewer)
+        { ..fresh, steps: model.steps, last_msg: "NEXT match ${fresh.last_msg}" }
     }
 }
 
@@ -425,6 +498,9 @@ scores_text = |scores| Str.join_with(List.map_with_index(scores, |s, i| "${seat_
 
 # --- Projection ----------------------------------------------------------------
 
+leader_seat : Model -> U64
+leader_seat = |model| List.fold(RocList.indices(model.seats), 0, |acc, s| if at(model.scores, s) > at(model.scores, acc) { s } else { acc })
+
 ## The lines one viewer may see: only that seat's hand.
 projection : Model, Str -> List(Str)
 projection = |model, viewer| {
@@ -448,6 +524,8 @@ projection = |model, viewer| {
             "tricks won: ${won}",
             "cards held: ${counts}",
             "trick: ${trick}",
+            "goal: exact bid scores 10+bid, a miss 0; leader ${seat_name(leader_seat(model))}=${U64.to_str(at(model.scores, leader_seat(model)))}; ${U64.to_str(total_hands - model.hand_no)} hands after this",
+            "[Cpu] [Hint] [Next] [Help]",
         ],
         last,
     )
@@ -929,4 +1007,20 @@ expect {
     and snapshot(restore(stolen)) == snapshot(init(0))
     and snapshot(restore(early)) == snapshot(init(0))
     and snapshot(restore("nope")) == snapshot(init(0))
+}
+
+# Solo CPU + hint + next (lane SK): cpu bids and plays a whole hand,
+# hint only answers the seat on turn, next rematches after the match.
+expect {
+    m = List.fold(RocList.indices(8), init(7), |acc, _| update(acc, 1, "cpu"))
+    hinted = run(init(7), ["as p2", "hint"])
+    refused = run(init(7), ["as p1", "hint"])
+    over = { ..init(7), phase: "over", winners: [0] }
+    nxt = run(over, ["next"])
+    m.hand_no == 2 and m.phase == "bid"
+    and Str.starts_with(hinted.last_msg, "HINT bid ")
+    and Str.starts_with(refused.last_msg, "ERROR: hint_only_on_your_turn")
+    and nxt.seed == 8 and nxt.phase == "bid" and Str.starts_with(nxt.last_msg, "NEXT match")
+    and Str.contains(Str.join_with(projection(init(7), "p1"), "\n"), "[Cpu] [Hint] [Next]")
+    and run(init(7), ["next"]).last_msg == "ERROR: match_in_progress"
 }
