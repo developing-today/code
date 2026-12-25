@@ -21,11 +21,15 @@ const bundle = await build({
   write: false, define: { EMBEDDED_APPS: JSON.stringify(wasm) },
 });
 const css = await read("style.css", "utf8");
+// Both hosted templates include a multiline SVG favicon. Drop only that
+// embedded icon and keep rejecting unexpected links in the finished files.
+const embeddedIcon = /<link\s+rel="icon"\s+type="image\/svg\+xml"\s+href="data:image\/svg\+xml,[^"]*"\s*\/?>/;
 const page = (await read("index.html", "utf8"))
   .replace(/<link rel="stylesheet" href="\.\/style\.css"\s*\/?>/, () =>
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' \'wasm-unsafe-eval\'; style-src \'unsafe-inline\'; form-action \'none\'; base-uri \'none\'">' +
     "<style>" + css + "</style>")
   .replace('<script type="module" src="./app.mjs"></script>', "")
+  .replace(embeddedIcon, "")
   .replace(/<header>[\s\S]*?<\/header>/, "<header><strong>ID · Everyday apps</strong>Offline edition</header>")
   .replace(/<nav class="utilities"[^>]*>[\s\S]*?<\/nav\s*>/, "")
   .replace(/<p id="inspect-csv">[\s\S]*?<\/p>/, "")
@@ -42,6 +46,7 @@ const tableBundle = await build({
 });
 const tableCss = await read("tables/workshop.css", "utf8");
 const workshop = (await read("tables/index.html", "utf8"))
+  .replace(embeddedIcon, "")
   .replace(/<header>[\s\S]*?<\/header>/, "<header><strong>ID · Table Workshop</strong>Offline edition</header>")
   .replace(/<p id="get-offline">[\s\S]*?<\/p>/, "")
   .replace('<link rel="stylesheet" href="./workshop.css" />', () =>
