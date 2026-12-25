@@ -155,8 +155,7 @@ best_point = |model, mark| {
     cells = Str.to_utf8(model.board)
     before = Str.to_utf8(model.previous)
     opponent = if mark == x_mark o_mark else x_mark
-    base = score(cells)
-    base_diff = if mark == x_mark base.x.to_i64_wrap() - base.o.to_i64_wrap() else base.o.to_i64_wrap() - base.x.to_i64_wrap()
+    base_diff = position_value(cells, mark) - position_value(cells, opponent)
     List.fold(
         indices(cells),
         { index: 255, value: -1000000 },
@@ -165,8 +164,7 @@ best_point = |model, mark| {
             if List.len(placed) == 0 {
                 best
             } else {
-                totals = score(placed)
-                diff = if mark == x_mark totals.x.to_i64_wrap() - totals.o.to_i64_wrap() else totals.o.to_i64_wrap() - totals.x.to_i64_wrap()
+                diff = position_value(placed, mark) - position_value(placed, opponent)
                 taken = (count(cells, opponent) - count(placed, opponent)).to_i64_wrap()
                 own = group_of(placed, index)
                 liberties = liberty_count(placed, own).to_i64_wrap()
@@ -183,6 +181,32 @@ best_point = |model, mark| {
             }
         },
     )
+}
+
+## Stones plus small enclosed territory. Raw area score is useless as an
+## evaluator early (one stone "claims" the whole empty board), so only
+## empty regions of at most twelve points bordered solely by `mark` count.
+position_value : List(U8), U8 -> I64
+position_value = |cells, mark| {
+    opponent = if mark == x_mark o_mark else x_mark
+    regions = List.fold(
+        indices(cells),
+        { seen: [], total: 0 },
+        |acc, i| {
+            if cell_at(cells, i) != empty_cell or member(acc.seen, i) {
+                acc
+            } else {
+                region = group_of(cells, i)
+                seen = List.concat(acc.seen, region)
+                if List.len(region) <= 12 and touches(cells, region, mark) and !touches(cells, region, opponent) {
+                    { seen: seen, total: acc.total + List.len(region) }
+                } else {
+                    { seen: seen, total: acc.total }
+                }
+            }
+        },
+    )
+    (count(cells, mark) + regions.total).to_i64_wrap()
 }
 
 ## Distinct liberties of a group.
@@ -723,7 +747,7 @@ expect {
 # O to move in solo mode must not leave its stone to die quietly forever;
 # over a short solo game O always replies and the game stays legal.
 expect {
-    solo_long = play(["solo", "44", "22", "66", "20", "02", "80", "08", "42", "24", "62", "26"])
+    solo_long = play(["solo", "44", "22", "66", "20", "02", "80", "08", "42", "64", "46", "60"])
     solo_long.turn == "X" and solo_long.plays == 22 and solo_long.winner == ""
 }
 expect restore(snapshot(play(["solo", "44", "22"]))) == play(["solo", "44", "22"])
