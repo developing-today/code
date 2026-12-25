@@ -1,3 +1,4 @@
+## Superseded by id-interaction Pagination (#32030); new code should import that instead.
 ## Pure deterministic offset/page pagination arithmetic portable across CLI, desktop, web, Android, and cloud Roc hosts.
 ## Uses 1-based page numbers with saturating bounds so callers never underflow or compute invalid slice indices.
 Pagination := {}.{
