@@ -165,6 +165,15 @@ test("oracle: CHIP-8 gamepad controls cover the full keyboard keypad and actions
   for (const [button,key] of [[4,"step"],[5,"frame"],[6,"sample"],[9,"reset"]]) {
     assert.deepEqual(gamepadCommands("chip8",padWith([button])),commands("chip8",key),"button "+button);
   }
+  const pad = commandPad("chip8");
+  assert.equal(pad.layout,"chip8-debugger");
+  assert.deepEqual(pad.toolbarKeys.map(([k])=>k),["step","frame","sample"]);
+  assert.deepEqual(pad.keypadRows.map(row=>row.map(([,label])=>label)),[
+    ["1","2","3","C"],
+    ["4","5","6","D"],
+    ["7","8","9","E"],
+    ["A","0","B","F"],
+  ]);
 });
 
 test("oracle: game-specific gamepad controls cover clear, wait, borough actions, and Orbit waves", () => {

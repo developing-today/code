@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Ui
 import lib.Line
 import lib.RocJson
@@ -923,7 +924,7 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
                     Err(_) => 0
                 }
                 if ok and now > 0 {
-                    reschedule({ ..after, has_now: Bool.True, now_ms: max_u64(now, model.now_ms) })
+                    reschedule({ ..after, has_now: Bool.True, now_ms: RocNum.max_u64(now, model.now_ms) })
                 } else {
                     after
                 }
@@ -948,7 +949,7 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
                         ..model,
                         scheduled: rest,
                         has_now: Bool.True,
-                        now_ms: max_u64(model.now_ms, alarm.at),
+                        now_ms: RocNum.max_u64(model.now_ms, alarm.at),
                         fired: model.fired + 1,
                         last_msg: alarm_message(model, alarm),
                     }
@@ -2628,9 +2629,9 @@ restore = |raw| match RocJson.decode(raw) {
             stored_seed = json_u64_or(obj, "seed", 0) % 100000
             {
                 events: imported.events,
-                next_id: max_u64(json_u64_or(obj, "next_id", 1), imported.next_id),
+                next_id: RocNum.max_u64(json_u64_or(obj, "next_id", 1), imported.next_id),
                 month: if month < 12 { default_month } else { month },
-                agenda_from: max_u64(json_u64_or(obj, "agenda_from", base.agenda_from), 1),
+                agenda_from: RocNum.max_u64(json_u64_or(obj, "agenda_from", base.agenda_from), 1),
                 agenda_days: if days == 0 or days > 366 { 7 } else { days },
                 pending: pending,
                 exported: RocJson.get_bool_or(obj, "exported", Bool.False),
@@ -2639,7 +2640,7 @@ restore = |raw| match RocJson.decode(raw) {
                 cap: RocCap.from_pending(json_u64_or(obj, "counter", 0), requests),
                 has_now: RocJson.get_bool_or(obj, "has_now", Bool.False),
                 now_ms: json_u64_or(obj, "now_ms", 0),
-                next_sid: max_u64(json_u64_or(obj, "next_sid", 1), 1),
+                next_sid: RocNum.max_u64(json_u64_or(obj, "next_sid", 1), 1),
                 scheduled: scheduled,
                 fired: json_u64_or(obj, "fired", 0),
                 refused: json_u64_or(obj, "refused", 0),
@@ -2750,9 +2751,6 @@ insert_sorted_unique = |list, value| {
         List.concat(List.append(before, value), List.drop_first(list, List.len(before)))
     }
 }
-
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a > b { a } else { b }
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""

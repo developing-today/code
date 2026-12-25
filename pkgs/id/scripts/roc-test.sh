@@ -45,7 +45,7 @@ roc test scripts/roc-fixtures/mind-map-tree/package.roc
 
 echo "=== Sketch: external checkpoint, undo and attributed redo (#23194) ==="
 roc test scripts/roc-fixtures/sketch-app/package.roc
-for module in RocJson RocList RocApart RocText RocGrid Ui Line Screen Key Term RocCap Viewer Pointer; do
+for module in RocJson RocList RocNum RocApart RocText RocGrid Ui Line Screen Key Term RocCap Viewer Pointer; do
   echo "=== roc test examples/roc-world/${module}.roc ==="
   roc test "examples/roc-world/${module}.roc"
 done

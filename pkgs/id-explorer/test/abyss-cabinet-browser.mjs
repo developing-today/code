@@ -11,7 +11,7 @@ try {
   await page.route("**/*",route=>route.request().method()==="GET"?route.continue():route.abort());
   await page.route(origin+"/try/super/",route=>route.fulfill({contentType:"text/html",
     body:'<body style="margin:0"><iframe style="width:100%;height:100%;border:0" src="/try/player/?app=abyss-ledger&cabinet=1"></iframe>'}));
-  for(const path of ["player.mjs","player.css","club/grid-canvas.mjs","graph-sync.mjs"]){
+  for(const path of ["player.mjs","player.css","club/grid-canvas.mjs","club/cli-sprites.mjs","graph-sync.mjs"]){
     await page.route(origin+"/try/player/"+path,route=>route.fulfill({
       path:"player/"+path,contentType:path.endsWith(".css")?"text/css":"text/javascript"}));
   }

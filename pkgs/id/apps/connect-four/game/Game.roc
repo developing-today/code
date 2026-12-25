@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 import graph.RunGraph
 import sim.SimSnapshot
@@ -120,7 +121,7 @@ normalize_cmd = |raw| {
     trimmed = RocText.trim(raw)
     bytes = Str.to_utf8(trimmed)
     inner =
-        if List.len(bytes) >= 2 and cell_at(bytes, 0) == 91 and cell_at(bytes, sat_sub(List.len(bytes), 1)) == 93 {
+        if List.len(bytes) >= 2 and cell_at(bytes, 0) == 91 and cell_at(bytes, RocNum.sub_floor(List.len(bytes), 1)) == 93 {
             List.drop_first(List.drop_last(bytes, 1), 1)
         } else {
             bytes
@@ -367,8 +368,6 @@ parse_json_cmd = |text|
     }
 
 # Saturating subtraction for U64 tallies/penalties (never underflows).
-sat_sub : U64, U64 -> U64
-sat_sub = |a, b| if a > b { a - b } else { 0 }
 
 match_text : Model -> Str
 match_text = |model| "match X ${model.x_wins.to_str()}-${model.o_wins.to_str()} O (draws ${model.draws.to_str()})"
@@ -445,9 +444,9 @@ do_undo = |model|
             hints_used: model.hints_used,
             undos_used: model.undos_used + 1,
             round: model.round,
-            x_wins: if model.banked and model.winner == "X" { sat_sub(model.x_wins, 1) } else { model.x_wins },
-            o_wins: if model.banked and model.winner == "O" { sat_sub(model.o_wins, 1) } else { model.o_wins },
-            draws: if model.banked and model.winner == "" and model.plays >= 42 { sat_sub(model.draws, 1) } else { model.draws },
+            x_wins: if model.banked and model.winner == "X" { RocNum.sub_floor(model.x_wins, 1) } else { model.x_wins },
+            o_wins: if model.banked and model.winner == "O" { RocNum.sub_floor(model.o_wins, 1) } else { model.o_wins },
+            draws: if model.banked and model.winner == "" and model.plays >= 42 { RocNum.sub_floor(model.draws, 1) } else { model.draws },
         }
         rebuilt = replay_moves(remaining, base)
         turn = if rebuilt.plays % 2 == 0 { "X" } else { "O" }
@@ -800,7 +799,7 @@ live_score = |model| {
             raw.to_u64_wrap()
         }
     }
-    sat_sub(base, assist_cost * (model.hints_used + model.undos_used))
+    RocNum.sub_floor(base, assist_cost * (model.hints_used + model.undos_used))
 }
 
 view : Model -> Str
@@ -1072,9 +1071,9 @@ restore_v2 = |doc|
                     hints_used: saved_hints,
                     undos_used: saved_undos,
                     round: saved_round,
-                    x_wins: if saved_banked and base_board.winner == "X" { sat_sub(saved_x_wins, 1) } else { saved_x_wins },
-                    o_wins: if saved_banked and base_board.winner == "O" { sat_sub(saved_o_wins, 1) } else { saved_o_wins },
-                    draws: if saved_banked and base_board.winner == "" and base_board.plays >= 42 { sat_sub(saved_draws, 1) } else { saved_draws },
+                    x_wins: if saved_banked and base_board.winner == "X" { RocNum.sub_floor(saved_x_wins, 1) } else { saved_x_wins },
+                    o_wins: if saved_banked and base_board.winner == "O" { RocNum.sub_floor(saved_o_wins, 1) } else { saved_o_wins },
+                    draws: if saved_banked and base_board.winner == "" and base_board.plays >= 42 { RocNum.sub_floor(saved_draws, 1) } else { saved_draws },
                 }
                 replayed = replay_moves(moves, replay_base)
                 if replayed.board == board_str {

@@ -1,3 +1,4 @@
+import lib.RocNum
 import replay.Overlay
 import spatial.GridLine
 import spatial.Visibility
@@ -615,9 +616,6 @@ stdio_init = |seed| init(seed)
 # ---------------------------------------------------------------------------
 # Movement, Targeting & Simultaneous Combat Simulation
 # ---------------------------------------------------------------------------
-
-abs_diff : U64, U64 -> U64
-abs_diff = |a, b| if a >= b { a - b } else { b - a }
 
 step_coord_toward : U64, U64, U64 -> U64
 step_coord_toward = |cur, target, limit| {

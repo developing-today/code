@@ -1,0 +1,83 @@
+# PICO-8-compatible platform declaration — catalogue entry for issue #31699.
+#
+# Written in the provider declaration format family (IDEA-0524):
+# format version 1, host-attested catalogue filing, forward-only
+# version/epoch.
+#
+# Reflects the public PICO-8-compatible fantasy console contract:
+# 128x128 4bpp/16-color display (30 Hz _update or 60 Hz _update60),
+# 32 KiB mapped console RAM, 4-channel synthesized audio metadata,
+# two 6-button gamepads, and 256 bytes of persistent cartdata (64 x 32-bit
+# fixed-point slots). Clean-room implementation: no official PICO-8 binary,
+# no BBS scraper, no third-party copyleft or NC code.
+
+format_version = 1
+kind = "platform"
+name = "pico-8"
+display_name = "PICO-8-compatible fantasy console"
+version = 1
+epoch = 1
+provenance = "host-attested-catalogue"
+
+# Companion processes: none. Cartridge runtime runs inside a single
+# sandboxed host adapter with no background bridge or converter process.
+companions = []
+
+[components.display]
+kind = "framebuffer"
+width = 128
+height = 128
+bits_per_pixel = 4
+palette_colors = 16
+frame_rate_hz = 30
+alternate_frame_rate_hz = 60
+
+[components.cartridge]
+kind = "program"
+format = "p8-cartridge"
+max_bytes = 262144
+supported_script_modes = ["pico8-lua"]
+unsupported_formats = ["p8-png", "multicart-include"]
+
+[components.memory]
+kind = "ram"
+bytes = 32768
+
+[components.input]
+kind = "gamepad"
+players = 2
+buttons_per_pad = 6
+button_names = ["left", "right", "up", "down", "o", "x"]
+
+[components.audio]
+kind = "tone"
+channels = 4
+channel_kinds = ["synth", "synth", "synth", "synth"]
+
+# Persistent cartdata: 64 x 32-bit values = 256 bytes.
+[components.storage]
+kind = "disk"
+bytes = 256
+
+# Ambient host capabilities (fs.*, net.*, http.*, ws.*, time.*, random.*,
+# clipboard.*, exec.*) are excluded by design.
+[capabilities]
+required = [
+  "display.framebuffer",
+  "input.gamepad",
+  "audio.tone",
+  "storage.disk",
+  "program.cartridge",
+]
+optional = [
+  "input.pointer",
+  "input.keyboard",
+]
+
+[specializations]
+optional = ["input.pointer", "input.keyboard"]
+
+[performance]
+class = "ecs-frame-locked"
+frame_rate_hz = 30
+iteration = "full-entity-set-per-frame"

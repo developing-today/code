@@ -1,3 +1,4 @@
+import lib.RocNum
 # Knight's Tour: move a knight in L-steps to unvisited squares.
 # Goal: visit every square exactly once. A move is two digits "rc"
 # (row, column). Buttons (case/space/bracket-insensitive, same words
@@ -82,13 +83,10 @@ row_of = |m, pos| pos / m.size
 col_of : Model, U64 -> U64
 col_of = |m, pos| pos % m.size
 
-diff : U64, U64 -> U64
-diff = |a, b| if a >= b { a - b } else { b - a }
-
 is_knight_move : Model, U64, U64 -> Bool
 is_knight_move = |m, from, to| {
-    dr = diff(row_of(m, from), row_of(m, to))
-    dc = diff(col_of(m, from), col_of(m, to))
+    dr = RocNum.abs_diff(row_of(m, from), row_of(m, to))
+    dc = RocNum.abs_diff(col_of(m, from), col_of(m, to))
     (dr == 1 and dc == 2) or (dr == 2 and dc == 1)
 }
 

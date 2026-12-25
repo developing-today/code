@@ -23,6 +23,7 @@
 #
 # Easy is 8 floors, 2 cars and 20 riders, Normal 10 floors, 3 cars and 36
 # riders, and Hard 12 floors, 3 cars and 54 riders.
+import lib.RocNum
 import kit.Record
 import kit.Tape
 import rng.Rng
@@ -119,9 +120,6 @@ baseline_policy = { wd: 1, wl: 0, wr: 0, park: 0 }
 
 ## ---- the simulation ------------------------------------------------------------
 
-distance : U64, U64 -> U64
-distance = |a, b| if a > b { a - b } else { b - a }
-
 riding : Rider -> Bool
 riding = |r| r.board != missing and r.left_at == missing
 
@@ -132,7 +130,7 @@ cost : Policy, List(Car), List(Rider), U64, Rider -> U64
 cost = |policy, cars, riders, c, r| {
     car = List.get(cars, c) ?? { floor: 0, dir: 0 }
     away = (car.dir == 1 and r.origin < car.floor) or (car.dir == 2 and r.origin > car.floor)
-    policy.wd * distance(car.floor, r.origin) + policy.wl * load_of(riders, c) + (if away { policy.wr } else { 0 })
+    policy.wd * RocNum.abs_diff(car.floor, r.origin) + policy.wl * load_of(riders, c) + (if away { policy.wr } else { 0 })
 }
 
 Pick : { car : U64, cost : U64 }

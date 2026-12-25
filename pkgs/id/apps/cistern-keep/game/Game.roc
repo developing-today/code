@@ -1,5 +1,6 @@
 # Cistern Keep. The distributor can pass six units per night, split
 # evenly. Unused shares stay upstream, where only two units can wait.
+import lib.RocNum
 import lib.RocText
 
 Model : {
@@ -66,9 +67,6 @@ amount = |values, p| match List.get(values, p) {
 total : List(U64) -> U64
 total = |values| List.fold(values, 0, |acc, v| acc + v)
 
-least : U64, U64 -> U64
-least = |a, b| if a < b { a } else { b }
-
 bit : U64 -> U64
 bit = |p| if p == 0 { 1 } else if p == 1 { 2 } else if p == 2 { 4 } else { 8 }
 
@@ -97,9 +95,9 @@ weather = |m|
 route : Model -> List(U64)
 route = |m| {
     count = List.fold(sites, 0, |n, p| if opened(m.gates, p) { n + 1 } else { n })
-    share = if count == 0 { 0 } else { least(6, m.basin) / count }
+    share = if count == 0 { 0 } else { RocNum.min_u64(6, m.basin) / count }
     List.map(sites, |p|
-        if opened(m.gates, p) { least(share, 9 - amount(m.tanks, p)) } else { 0 }
+        if opened(m.gates, p) { RocNum.min_u64(share, 9 - amount(m.tanks, p)) } else { 0 }
     )
 }
 
@@ -114,9 +112,9 @@ advance = |m| {
     supply = m.basin + rain
     flow = route({ ..m, basin: supply })
     left = supply - total(flow)
-    basin = least(2, left)
+    basin = RocNum.min_u64(2, left)
     levels = List.map(sites, |p| amount(m.tanks, p) + amount(flow, p))
-    draws = List.map(sites, |p| least(need(m, p), amount(levels, p)))
+    draws = List.map(sites, |p| RocNum.min_u64(need(m, p), amount(levels, p)))
     tanks = List.map(sites, |p| amount(levels, p) - amount(draws, p))
     dry = List.fold(sites, "", |first, p|
         if first == "" and amount(draws, p) < need(m, p) { name(p) } else { first }
@@ -293,7 +291,7 @@ gate = |m, flow, p| {
     mark = if p == m.pos { "*${symbol}*" } else { " ${symbol} " }
     fest = if m.phase == "in_progress" and p == busy(m.shift, m.night) { "*" } else { "" }
     level = amount(m.tanks, p) + amount(flow, p)
-    after = level - least(need(m, p), level)
+    after = level - RocNum.min_u64(need(m, p), level)
     "${mark} ${name(p)}${fest} +${amount(flow, p).to_str()} -${need(m, p).to_str()} =${after.to_str()}"
 }
 
@@ -313,7 +311,7 @@ view = |m| {
     goal = "Goal: pay every district for 12 nights. Rain stops after night 8 - stock 5+ in every tank for the drought. Perfect score 224 (zero spill)."
     festival = if m.phase == "in_progress" { "Festival tonight: ${name(busy(m.shift, m.night))} (draws 2)" } else { "Season over" }
     left = m.basin + rain - total(flow)
-    basin_tomorrow = least(2, left)
+    basin_tomorrow = RocNum.min_u64(2, left)
     spill_tonight = left - basin_tomorrow
     basin_text =
         if m.phase == "in_progress" { "Basin ${m.basin.to_str()}/2 -> ${basin_tomorrow.to_str()} tomorrow" }

@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 import lib.Pointer
 import lib.RocList
@@ -272,9 +273,6 @@ box_of = |i| (i / 27) * 3 + (i % 9) / 3
 ## remaining total and its count of empty cells.
 Masks : { rows : List(U64), cols : List(U64), boxes : List(U64), used : List(U64), left : List(U64), open : List(U64) }
 
-minus : U64, U64 -> U64
-minus = |a, b| if a >= b { a - b } else { 0 }
-
 start_masks : List(U64), Cages -> Masks
 start_masks = |grid, cages| {
     n = List.len(cages.sums)
@@ -302,8 +300,8 @@ with_digit = |m, cages, i, d, fills| {
         cols: or_at(m.cols, i % 9),
         boxes: or_at(m.boxes, box_of(i)),
         used: or_at(m.used, k),
-        left: RocList.replace_at(m.left, k, minus(List.get(m.left, k) ?? 0, d)),
-        open: if fills { RocList.replace_at(m.open, k, minus(List.get(m.open, k) ?? 0, 1)) } else { m.open },
+        left: RocList.replace_at(m.left, k, RocNum.sub_floor(List.get(m.left, k) ?? 0, d)),
+        open: if fills { RocList.replace_at(m.open, k, RocNum.sub_floor(List.get(m.open, k) ?? 0, 1)) } else { m.open },
     }
 }
 
@@ -321,7 +319,7 @@ candidates_at = |m, cages, i| {
     k = List.get(cages.cage_of, i) ?? 0
     taken = U64.bitwise_or(U64.bitwise_or(List.get(m.rows, i / 9) ?? 0, List.get(m.cols, i % 9) ?? 0), U64.bitwise_or(List.get(m.boxes, box_of(i)) ?? 0, List.get(m.used, k) ?? 0))
     left = List.get(m.left, k) ?? 0
-    others = minus(List.get(m.open, k) ?? 0, 1)
+    others = RocNum.sub_floor(List.get(m.open, k) ?? 0, 1)
     List.fold(digit_list, 0, |mask, d| {
         free = U64.bitwise_and(taken, bit(d)) == 0
         fits =
@@ -493,7 +491,7 @@ score = |model| {
         List.all(mine, |j| (List.get(model.cells, j) ?? 0) != 0 and !(List.contains(bad, j))) and List.any(mine, |j| (List.get(model.givens, j) ?? 0) == 0)
     }))
     earned = placed * 10 + done_cages * 25 + (if model.won { model.level * 200 } else { 0 })
-    minus(earned, model.mistakes * 15 + model.hints * 30)
+    RocNum.sub_floor(earned, model.mistakes * 15 + model.hints * 30)
 }
 
 new_game : Model, Str, Str -> Model
@@ -703,7 +701,7 @@ view = |model| {
             target = List.get(model.sums, k) ?? 0
             progress = cage_progress(model, k)
             size = List.len(members(cages_of(model), k))
-            cage_text = "cage ${cage_label(k)} total ${target.to_str()} over ${size.to_str()} cells, ${progress.placed.to_str()} placed, ${minus(target, progress.placed).to_str()} to go in ${progress.open.to_str()} empty"
+            cage_text = "cage ${cage_label(k)} total ${target.to_str()} over ${size.to_str()} cells, ${progress.placed.to_str()} placed, ${RocNum.sub_floor(target, progress.placed).to_str()} to go in ${progress.open.to_str()} empty"
             "Selected row ${(model.selected / 9 + 1).to_str()} col ${(model.selected % 9 + 1).to_str()}: ${kind}; ${cage_text}"
         }
     goal = "Goal: every row, column and box holds 1-9 once each; cage digits never repeat and add up to the cage total"

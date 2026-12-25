@@ -87,8 +87,8 @@ for the wire contract and catalog (`time.now`, `time.tick`, `random.u64`,
 `players`, `players.list`, `chat.say`, `chat.history`, `records.read`,
 `schedule.at`, `schedule.cancel`, `world.info`, plus the nine exposed platform
 modules `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`,
-`Ui`, and `Line`; the sibling pure `package.roc` exposes all 13 shared modules
-by adding `RocList`, `RocApart`, `Viewer`, and `Pointer`).
+`Ui`, and `Line`; the sibling pure `package.roc` exposes all 14 shared modules
+by adding `RocList`, `RocNum`, `RocApart`, `Viewer`, and `Pointer`).
 
 `schedule.at` asks for one fire of a named schedule at a unix-millisecond time
 (a time already past fires on the next wakeup; one more than 30 days ahead is refused).
