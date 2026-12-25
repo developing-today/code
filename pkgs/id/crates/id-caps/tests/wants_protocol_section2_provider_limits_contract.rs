@@ -16,9 +16,9 @@ use std::fmt::Debug;
 
 use id_caps::http_fetch_url::MAX_HTTP_FETCH_SOURCES;
 use id_caps::http_request::{
-    MAX_HOST_HEADER_BINDINGS, MAX_HTTP_REQUEST_BODY_BYTES, MAX_HTTP_REQUEST_HEADERS,
-    MAX_HTTP_REQUEST_HEADER_VALUE_BYTES, MAX_HTTP_REQUEST_RESPONSE_BYTES,
-    MAX_HTTP_RESPONSE_HEADERS, MAX_HTTP_RESPONSE_HEADER_VALUE_BYTES, MAX_SECRET_NAME_BYTES,
+    MAX_HOST_HEADER_BINDINGS, MAX_HTTP_REQUEST_BODY_BYTES, MAX_HTTP_REQUEST_HEADER_VALUE_BYTES,
+    MAX_HTTP_REQUEST_HEADERS, MAX_HTTP_REQUEST_RESPONSE_BYTES,
+    MAX_HTTP_RESPONSE_HEADER_VALUE_BYTES, MAX_HTTP_RESPONSE_HEADERS, MAX_SECRET_NAME_BYTES,
 };
 use id_caps::portal::{MAX_PORTAL_MESSAGE_BYTES, PORTAL_RATE_LIMIT, PORTAL_RATE_WINDOW_MS};
 use id_caps::world_caps::{
@@ -95,11 +95,7 @@ fn http_request_and_fetch_source_limits_match_authoritative_code() -> Result<(),
         "MAX_HOST_HEADER_BINDINGS",
     )?;
     check_eq(&MAX_SECRET_NAME_BYTES, &64usize, "MAX_SECRET_NAME_BYTES")?;
-    check_eq(
-        &MAX_HTTP_FETCH_SOURCES,
-        &64usize,
-        "MAX_HTTP_FETCH_SOURCES",
-    )?;
+    check_eq(&MAX_HTTP_FETCH_SOURCES, &64usize, "MAX_HTTP_FETCH_SOURCES")?;
 
     let manifest = find_manifest("http.request")?;
     check_eq(
