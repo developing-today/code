@@ -102,7 +102,7 @@ apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
     kind = str_field(doc, "kind")
     if kind == "object" or kind == "UpsertObject" {
-        upsert_object(
+        m1 = upsert_object(
             model,
             str_field(doc, "id"),
             str_field(doc, "title"),
@@ -111,14 +111,18 @@ apply_json_cmd = |model, doc| {
             str_field(doc, "policy"),
             List.map(RocJson.get_array_or(doc, "parents", []), as_str_or_empty),
         )
+        { ..m1, stdio_reply: "" }
     } else if kind == "add_parent" {
-        add_parent(model, str_field(doc, "id"), str_field(doc, "parent_id"))
+        m1 = add_parent(model, str_field(doc, "id"), str_field(doc, "parent_id"))
+        { ..m1, stdio_reply: "" }
     } else if kind == "collection" {
-        upsert_collection(model, str_field(doc, "id"), str_field(doc, "title"), List.map(RocJson.get_array_or(doc, "members", []), as_str_or_empty))
+        m1 = upsert_collection(model, str_field(doc, "id"), str_field(doc, "title"), List.map(RocJson.get_array_or(doc, "members", []), as_str_or_empty))
+        { ..m1, stdio_reply: "" }
     } else if kind == "add_member" {
-        add_collection_member(model, str_field(doc, "collection_id"), str_field(doc, "member_id"))
+        m1 = add_collection_member(model, str_field(doc, "collection_id"), str_field(doc, "member_id"))
+        { ..m1, stdio_reply: "" }
     } else if kind == "transclude" {
-        add_transclusion(
+        m1 = add_transclusion(
             model,
             str_field(doc, "link_id"),
             str_field(doc, "source_id"),
@@ -126,6 +130,7 @@ apply_json_cmd = |model, doc| {
             str_field(doc, "mode"),
             str_field(doc, "pinned_body"),
         )
+        { ..m1, stdio_reply: "" }
     } else {
         model
     }
@@ -369,18 +374,28 @@ view = |model| {
             }
         })
     }
+    status_summary = "objects=${U64.to_str(List.len(pub_objs))} collections=${U64.to_str(List.len(model.collections))} transclusions=${U64.to_str(List.len(model.transclusions))}"
+    reply_nodes = if model.stdio_reply == "" or Str.starts_with(model.stdio_reply, "READY ") {
+        []
+    } else if Str.starts_with(model.stdio_reply, "GRAPH ") {
+        [Ui.text("GRAPH ${status_summary}")]
+    } else {
+        [Ui.text(model.stdio_reply)]
+    }
     doc = Ui.doc(
         "Core Graph",
         Ui.document([
-            Ui.page("Core Graph (Rummager + Cobweb)", [
-                Ui.section("Graph Objects", [Ui.list("unordered", obj_items)]),
-                Ui.section("Rummager Collections", [Ui.list("unordered", col_items)]),
-                Ui.section("Cobweb Transclusions", [Ui.list("unordered", tr_items)]),
-                Ui.status_bar_text(
-                    "core-graph",
-                    "objects=${U64.to_str(List.len(pub_objs))} collections=${U64.to_str(List.len(model.collections))} transclusions=${U64.to_str(List.len(model.transclusions))}",
+            Ui.page(
+                "Core Graph (Rummager + Cobweb)",
+                List.concat(
+                    [
+                        Ui.section("Graph Objects", [Ui.list("unordered", obj_items)]),
+                        Ui.section("Rummager Collections", [Ui.list("unordered", col_items)]),
+                        Ui.section("Cobweb Transclusions", [Ui.list("unordered", tr_items)]),
+                    ],
+                    List.append(reply_nodes, Ui.status_bar_text("core-graph", status_summary)),
                 ),
-            ]),
+            ),
         ]),
         [
             Ui.action("new_obj", "object", "New Object"),
@@ -601,4 +616,25 @@ expect {
     and Str.starts_with(stdio_view(bad), "ERR:")
     and Str.contains(view(init(0)), "\"help\"")
     and Str.contains(view(init(0)), "\"reset\"")
+}
+
+# Oracle: Semantic UI Help button renders help_text in view(model), reset clears it back to init(0),
+# valid JSON mutations clear stale help text, and list reply in view(model) never leaks private object counts (D2).
+expect {
+    m1 = update(init(0), 1, "object n1 hello")
+    helped = update(m1, 1, "help")
+    reset_after_help = update(helped, 1, "reset")
+    after_json = update(helped, 1, "{\"kind\":\"object\",\"id\":\"n2\",\"title\":\"N2\",\"body\":\"hi\",\"owner\":\"alice\",\"policy\":\"public\"}")
+    priv = upsert_object(init(1), "priv-1", "TOP-SECRET-OMEGA", "CLASSIFIED", "bob", "private", [])
+    listed_priv = update(priv, 1, "list")
+    Str.contains(view(helped), "COMMANDS:")
+    and view(helped) != view(m1)
+    and List.len(helped.objects) == 1
+    and reset_after_help == init(0)
+    and view(reset_after_help) == view(init(0))
+    and !Str.contains(view(reset_after_help), "COMMANDS:")
+    and !Str.contains(view(after_json), "COMMANDS:")
+    and List.len(after_json.objects) == 2
+    and Str.contains(view(listed_priv), "GRAPH objects=0 ")
+    and !Str.contains(view(listed_priv), "objects=1")
 }

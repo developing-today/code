@@ -300,7 +300,7 @@ lines = |m| {
         "Score ${m.score.to_str()}   Lights ${m.visits.to_str()}   Bonus in ${(8 - m.visits % 8).to_str()}",
         "Recent ports   ${port_text(m.last)}   ${port_text(m.second)}   ${port_text(m.third)}",
         notice(m),
-        "Move w a s d   Jump sail X Y   Reset reset   Last Rescue rescue",
+        "Move w a s d   Jump sail X Y   Reset reset   Help help   Last Rescue rescue",
     ]
 }
 
