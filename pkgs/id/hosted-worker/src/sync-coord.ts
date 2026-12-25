@@ -337,7 +337,7 @@ export class SyncCoord {
 
   /** Count expired active sessions whose TTL has elapsed for this tenant in O(1) memory. */
   countStale(nowMs: number = this.now()): number {
-    const cutoff = requireTimestamp(nowMs) - LIVE_SESSION_TTL_MS;
+    const cutoff = nowMs - LIVE_SESSION_TTL_MS;
     const rows = this.sql
       .exec(
         `SELECT COUNT(*) AS n FROM sync_coord
@@ -355,10 +355,9 @@ export class SyncCoord {
    * Returns the number of sessions transitioned.
    */
   expireStale(nowMs: number = this.now()): number {
-    const ts = requireTimestamp(nowMs);
-    const stale = this.countStale(ts);
+    const stale = this.countStale(nowMs);
     if (stale === 0) return 0;
-    const cutoff = ts - LIVE_SESSION_TTL_MS;
+    const cutoff = nowMs - LIVE_SESSION_TTL_MS;
     this.sql.exec(
       `UPDATE sync_coord SET state = 'idle'
        WHERE tenant_id = ? AND state = 'active' AND updated_ms <= ?`,
@@ -426,36 +425,140 @@ export class SyncCoord {
     };
   }
 
-  /** Count expired active sessions whose TTL has elapsed for this tenant in O(1) memory. */
-  countStale(nowMs: number = this.now()): number {
-    const cutoff = nowMs - LIVE_SESSION_TTL_MS;
+  /** Indexed O(1) lookup by session id using `sync_coord_session`. */
+  getBySession(sessionId: string): SyncCoordRow | null {
+    if (!sessionId || !sessionId.trim()) return null;
     const rows = this.sql
       .exec(
-        `SELECT COUNT(*) AS n FROM sync_coord
+        `SELECT tenant_id, peer_id, session_id, state, watermark, started_ms, updated_ms
+         FROM sync_coord WHERE tenant_id = ? AND session_id = ? LIMIT 1`,
+        this.tenantId,
+        sessionId,
+      )
+      .toArray();
+    if (rows.length === 0) return null;
+    return parseSyncCoordRow(rows[0]);
+  }
+
+  /**
+   * Delete at most `limit` (clamped to 1..500) long-idle peer rows whose
+   * `updated_ms <= nowMs - olderThanMs`, oldest first, to bound SQLite
+   * write-lock duration and metadata growth on high-churn tenants.
+   */
+  pruneIdleBatch(
+    olderThanMs: number,
+    limit: number = DEFAULT_ACTIVE_LIST_LIMIT,
+    nowMs: number = this.now(),
+  ): number {
+    if (!Number.isFinite(olderThanMs) || olderThanMs < 0) {
+      throw new Error("invalid idle retention window");
+    }
+    const bounded = Number.isInteger(limit)
+      ? Math.min(Math.max(limit, 1), MAX_ACTIVE_LIST_LIMIT)
+      : DEFAULT_ACTIVE_LIST_LIMIT;
+    const cutoff = requireTimestamp(nowMs) - olderThanMs;
+    const rows = this.sql
+      .exec(
+        `SELECT peer_id FROM sync_coord
+         WHERE tenant_id = ? AND state = 'idle' AND updated_ms <= ?
+         ORDER BY updated_ms ASC, peer_id ASC
+         LIMIT ?`,
+        this.tenantId,
+        cutoff,
+        bounded,
+      )
+      .toArray();
+    if (rows.length === 0) return 0;
+    const placeholders = rows.map(() => "?").join(", ");
+    this.sql.exec(
+      `DELETE FROM sync_coord
+       WHERE tenant_id = ? AND state = 'idle' AND updated_ms <= ? AND peer_id IN (${placeholders})`,
+      this.tenantId,
+      cutoff,
+      ...rows.map((row) => String(row.peer_id)),
+    );
+    return rows.length;
+  }
+
+  /** Fast O(1) primary-key check for whether `peerId` currently holds a non-expired active lease. */
+  isPeerLive(peerId: string, nowMs: number = this.now()): boolean {
+    const row = this.get(peerId);
+    return row !== null && isSessionLive(row, nowMs);
+  }
+
+  /** List expired active sessions oldest-first (clamped to 1..500) for operator inspection. */
+  listStale(limit: number = DEFAULT_ACTIVE_LIST_LIMIT, nowMs: number = this.now()): SyncCoordRow[] {
+    const bounded = Number.isInteger(limit)
+      ? Math.min(Math.max(limit, 1), MAX_ACTIVE_LIST_LIMIT)
+      : DEFAULT_ACTIVE_LIST_LIMIT;
+    const cutoff = requireTimestamp(nowMs) - LIVE_SESSION_TTL_MS;
+    const rows = this.sql
+      .exec(
+        `SELECT tenant_id, peer_id, session_id, state, watermark, started_ms, updated_ms
+         FROM sync_coord
+         WHERE tenant_id = ? AND state = 'active' AND updated_ms <= ?
+         ORDER BY updated_ms ASC, peer_id ASC
+         LIMIT ?`,
+        this.tenantId,
+        cutoff,
+        bounded,
+      )
+      .toArray();
+    return rows.map(parseSyncCoordRow);
+  }
+
+  /**
+   * Age in milliseconds of the oldest expired active session for this tenant,
+   * or null when no sessions are stale. Enables O(1) expiry-sweep SLA alerting.
+   */
+  oldestStaleAgeMs(nowMs: number = this.now()): number | null {
+    const ts = requireTimestamp(nowMs);
+    const cutoff = ts - LIVE_SESSION_TTL_MS;
+    const rows = this.sql
+      .exec(
+        `SELECT MIN(updated_ms) AS oldest_ms FROM sync_coord
          WHERE tenant_id = ? AND state = 'active' AND updated_ms <= ?`,
         this.tenantId,
         cutoff,
       )
       .toArray();
-    return rows.length > 0 ? Number(rows[0].n) : 0;
+    if (rows.length === 0 || rows[0].oldest_ms === null || rows[0].oldest_ms === undefined) {
+      return null;
+    }
+    return Math.max(0, ts - Number(rows[0].oldest_ms));
   }
 
   /**
-   * Transition expired active sessions for this tenant to `idle` while
-   * preserving their durable watermarks and last-progress timestamps.
-   * Returns the number of sessions transitioned.
+   * Delete at most `limit` (clamped to 1..500) idle peer rows whose last
+   * update is at or before `cutoffMs`, oldest first, bounding DO SQLite
+   * storage growth and write-lock duration on high-churn tenants.
    */
-  expireStale(nowMs: number = this.now()): number {
-    const stale = this.countStale(nowMs);
-    if (stale === 0) return 0;
-    const cutoff = nowMs - LIVE_SESSION_TTL_MS;
+  pruneIdleOlderThan(cutoffMs: number, limit: number = DEFAULT_ACTIVE_LIST_LIMIT): number {
+    const cutoff = requireTimestamp(cutoffMs);
+    const bounded = Number.isInteger(limit)
+      ? Math.min(Math.max(limit, 1), MAX_ACTIVE_LIST_LIMIT)
+      : DEFAULT_ACTIVE_LIST_LIMIT;
+    const rows = this.sql
+      .exec(
+        `SELECT peer_id FROM sync_coord
+         WHERE tenant_id = ? AND state = 'idle' AND updated_ms <= ?
+         ORDER BY updated_ms ASC, peer_id ASC
+         LIMIT ?`,
+        this.tenantId,
+        cutoff,
+        bounded,
+      )
+      .toArray();
+    if (rows.length === 0) return 0;
+    const placeholders = rows.map(() => "?").join(", ");
     this.sql.exec(
-      `UPDATE sync_coord SET state = 'idle'
-       WHERE tenant_id = ? AND state = 'active' AND updated_ms <= ?`,
+      `DELETE FROM sync_coord
+       WHERE tenant_id = ? AND state = 'idle' AND updated_ms <= ? AND peer_id IN (${placeholders})`,
       this.tenantId,
       cutoff,
+      ...rows.map((row) => String(row.peer_id)),
     );
-    return stale;
+    return rows.length;
   }
 }
 

@@ -78,66 +78,6 @@ export function totalUsageBytes(meter: UsageMeter): number {
   return meter.kvBytes + meter.blobBytes + meter.bridgeBytes;
 }
 
-/** The meter's three rows, or null if any is missing or corrupt (negative/non-finite). */
-export function readUsageMeter(sql: {
-  exec(query: string): { toArray(): Record<string, unknown>[] };
-}): UsageMeter | null {
-  const rows = sql.exec("SELECT plane, n, bytes FROM usage_meter").toArray();
-  const by = new Map(rows.map((r) => [String(r.plane), { n: Number(r.n), bytes: Number(r.bytes) }]));
-  const kv = by.get("kv");
-  const blobs = by.get("blobs");
-  const bridge = by.get("bridge");
-  if (!kv || !blobs || !bridge) return null;
-  if (
-    !isValidCounter(kv.n) ||
-    !isValidCounter(kv.bytes) ||
-    !isValidCounter(blobs.n) ||
-    !isValidCounter(blobs.bytes) ||
-    !isValidCounter(bridge.n) ||
-    !isValidCounter(bridge.bytes)
-  ) {
-    return null;
-  }
-  return { kvCount: kv.n, kvBytes: kv.bytes, blobCount: blobs.n, blobBytes: blobs.bytes, bridgeBytes: bridge.bytes };
-}
-
-/** Compare the trigger-maintained usage_meter against a full table recount. */
-export function reconcileUsageMeter(sql: {
-  exec(query: string): { toArray(): Record<string, unknown>[] };
-}): UsageMeterReconciliation {
-  const one = (query: string) => sql.exec(query).toArray()[0] ?? {};
-  const kv = one("SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(CAST(value AS BLOB))), 0) AS bytes FROM kv");
-  const blobs = one("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM blobs");
-  const bridge = one(
-    `SELECT (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_events)
-          + (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_waiting)
-          + (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_proof_headers) AS bytes`,
-  );
-  const actual: UsageMeter = {
-    kvCount: Number(kv.n ?? 0),
-    kvBytes: Number(kv.bytes ?? 0),
-    blobCount: Number(blobs.n ?? 0),
-    blobBytes: Number(blobs.bytes ?? 0),
-    bridgeBytes: Number(bridge.bytes ?? 0),
-  };
-  const metered = readUsageMeter(sql);
-  if (metered === null) {
-    return { ok: false, metered: null, actual, driftBytes: -totalUsageBytes(actual) };
-  }
-  const ok =
-    metered.kvCount === actual.kvCount &&
-    metered.kvBytes === actual.kvBytes &&
-    metered.blobCount === actual.blobCount &&
-    metered.blobBytes === actual.blobBytes &&
-    metered.bridgeBytes === actual.bridgeBytes;
-  return {
-    ok,
-    metered,
-    actual,
-    driftBytes: totalUsageBytes(metered) - totalUsageBytes(actual),
-  };
-}
-
 function isNonNegativeSafeInt(value: number): boolean {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
@@ -256,6 +196,43 @@ export interface UsagePlaneShares {
   kv: number;
   blobs: number;
   bridge: number;
+}
+
+/** Compare the trigger-maintained usage_meter against a full table recount. */
+export function reconcileUsageMeter(sql: {
+  exec(query: string): { toArray(): Record<string, unknown>[] };
+}): UsageMeterReconciliation {
+  const one = (query: string) => sql.exec(query).toArray()[0] ?? {};
+  const kv = one("SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(CAST(value AS BLOB))), 0) AS bytes FROM kv");
+  const blobs = one("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM blobs");
+  const bridge = one(
+    `SELECT (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_events)
+          + (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_waiting)
+          + (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_proof_headers) AS bytes`,
+  );
+  const actual: UsageMeter = {
+    kvCount: Number(kv.n ?? 0),
+    kvBytes: Number(kv.bytes ?? 0),
+    blobCount: Number(blobs.n ?? 0),
+    blobBytes: Number(blobs.bytes ?? 0),
+    bridgeBytes: Number(bridge.bytes ?? 0),
+  };
+  const metered = readUsageMeter(sql);
+  if (metered === null) {
+    return { ok: false, metered: null, actual, driftBytes: -totalUsageBytes(actual) };
+  }
+  const ok =
+    metered.kvCount === actual.kvCount &&
+    metered.kvBytes === actual.kvBytes &&
+    metered.blobCount === actual.blobCount &&
+    metered.blobBytes === actual.blobBytes &&
+    metered.bridgeBytes === actual.bridgeBytes;
+  return {
+    ok,
+    metered,
+    actual,
+    driftBytes: totalUsageBytes(metered) - totalUsageBytes(actual),
+  };
 }
 /** Combines two UsageMeter snapshots by summing every plane's count and byte totals. */
 export function addUsageMeters(a: UsageMeter, b: UsageMeter): UsageMeter {

@@ -299,6 +299,9 @@ export class PublicationService {
    *  section 6); CDN paths minted in earlier epochs stop verifying. */
   advanceCdnEpoch(opts: { now?: string } = {}): number {
     const now = opts.now ?? new Date().toISOString();
+    if (Number.isNaN(Date.parse(now))) {
+      throw new FailClosed(400, "invalid_now", "current time is not a parseable timestamp");
+    }
     const next = this.currentEpoch() + 1;
     this.sql.exec(
       `INSERT INTO publication_cdn_epoch (id, epoch, advanced_at) VALUES (1, ?, ?)

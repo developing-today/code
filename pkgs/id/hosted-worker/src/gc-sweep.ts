@@ -456,6 +456,11 @@ export class GcSweeper {
       }
     }
 
+    const existingStates = new Map<string, CandidateState>();
+    for (const row of this.sql.exec("SELECT content_id, state FROM gc_candidate").toArray()) {
+      existingStates.set(String(row.content_id), String(row.state) as CandidateState);
+    }
+
     const marked: string[] = [];
     for (const contentId of this.index.unreferencedContent()) {
       const existingState = existingStates.get(contentId);
@@ -617,7 +622,9 @@ export class GcSweeper {
       fenced: 0,
       deleted: 0,
     };
-    const rows = this.sql.exec("SELECT state, COUNT(*) AS n FROM gc_candidate GROUP BY state").toArray();
+    const rows = this.sql
+      .exec("SELECT state, COUNT(*) AS n FROM gc_candidate GROUP BY state")
+      .toArray();
     for (const row of rows) {
       const state = String(row.state) as CandidateState;
       if (state in counts) counts[state] = Number(row.n);
@@ -630,9 +637,47 @@ export class GcSweeper {
     const now = opts.now ?? new Date().toISOString();
     const nowIso = new Date(parseTime(now, "now")).toISOString();
     const rows = this.sql
-      .exec("SELECT COUNT(*) AS n FROM gc_candidate WHERE state = 'candidate' AND grace_until <= ?", nowIso)
+      .exec(
+        "SELECT COUNT(*) AS n FROM gc_candidate WHERE state = 'candidate' AND grace_until <= ?",
+        nowIso,
+      )
       .toArray();
     return rows.length > 0 ? Number(rows[0].n) : 0;
+  }
+
+  /**
+   * List active GC candidates whose grace deadline has elapsed at `now`,
+   * ordered oldest-deadline-first using `idx_gc_candidate_state_grace`.
+   * When `limit` is provided, bounds SQLite row reads to `O(limit)`.
+   */
+  listDueCandidates(opts: { now?: string; limit?: number } = {}): CandidateRow[] {
+    const now = opts.now ?? new Date().toISOString();
+    const nowIso = new Date(parseTime(now, "now")).toISOString();
+    if (opts.limit !== undefined && (!Number.isSafeInteger(opts.limit) || opts.limit < 1)) {
+      throw new FailClosed(400, "gc_invalid_limit", "due candidate limit must be a positive safe integer");
+    }
+    if (opts.limit !== undefined) {
+      return this.sql
+        .exec(
+          `SELECT * FROM gc_candidate
+           WHERE state = 'candidate' AND grace_until <= ?
+           ORDER BY grace_until, content_id
+           LIMIT ?`,
+          nowIso,
+          opts.limit,
+        )
+        .toArray()
+        .map(toCandidate);
+    }
+    return this.sql
+      .exec(
+        `SELECT * FROM gc_candidate
+         WHERE state = 'candidate' AND grace_until <= ?
+         ORDER BY grace_until, content_id`,
+        nowIso,
+      )
+      .toArray()
+      .map(toCandidate);
   }
 
   /** Return active candidates whose grace deadline has elapsed at `now`, ordered

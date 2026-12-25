@@ -162,15 +162,10 @@ export class RegistryStampCheck {
     if (!STAMP.test(stamp)) {
       throw new FailClosed(400, "invalid_registry_stamp", "registry stamp is malformed");
     }
-    const age = this.now() - this.verifiedAt;
-    if (stamp === this.verified && age >= 0 && age < Math.min(maxAgeMs, this.maxAgeMs)) {
-      this.verifiedHits++;
-      return;
-    }
+    if (stamp === this.verified && this.now() - this.verifiedAt < Math.min(maxAgeMs, this.maxAgeMs)) return;
     const epoch = this.dropEpoch;
     let pending = this.inflight;
     if (!pending || pending.epoch !== epoch) {
-      this.centralReads++;
       const readAt = this.now();
       const promise = (async () => {
         const fresh = await readStamp();
@@ -184,12 +179,9 @@ export class RegistryStampCheck {
       });
       pending = { epoch, promise };
       this.inflight = pending;
-    } else {
-      this.coalescedReads++;
     }
     const fresh = await pending.promise;
     if (fresh !== stamp) {
-      this.staleRejections++;
       throw new FailClosed(409, "registry_stale", "the request was routed on a stale registry row; retry");
     }
   }
@@ -261,12 +253,13 @@ export class RegistryRowCache {
     this.rows.delete(bindingId);
   }
 
-  /** Remove all cached rows without resetting cumulative hit/miss counters. */
+  /** Remove all cached entries unconditionally without altering hit/eviction counters. */
   clear(): void {
     this.rows.clear();
   }
 
-  /** Sweep entries older than `ttlMs` in a single pass and return how many were expired. */
+  /** Proactively sweep entries whose age is at least `ttlMs` (or all entries if `ttlMs <= 0`),
+   * incrementing `expirations` for each removed entry and returning the number pruned. */
   pruneExpired(ttlMs: number): number {
     if (ttlMs <= 0) {
       const removed = this.rows.size;
@@ -274,11 +267,11 @@ export class RegistryRowCache {
       this.expirations += removed;
       return removed;
     }
-    const cutoff = this.now() - ttlMs;
+    const now = this.now();
     let removed = 0;
-    for (const [key, entry] of this.rows) {
-      if (entry.at <= cutoff) {
-        this.rows.delete(key);
+    for (const [bindingId, entry] of this.rows) {
+      if (now - entry.at >= ttlMs) {
+        this.rows.delete(bindingId);
         this.expirations++;
         removed++;
       }

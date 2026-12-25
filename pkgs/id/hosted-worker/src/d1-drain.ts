@@ -83,18 +83,6 @@ export interface DrainSummary {
   isEmpty: boolean;
 }
 
-export type DrainReadiness =
-  | {
-      readonly ready: true;
-      readonly dueAtMs: number;
-    }
-  | {
-      readonly ready: false;
-      readonly reason: "drain_not_rehomed" | "drain_too_early";
-      readonly dueAtMs: number | null;
-      readonly remainingMs: number | null;
-    };
-
 /** One retention interval, in milliseconds. */
 export const DRAIN_RETENTION_MS = RETENTION_FLOOR_DAYS * 24 * 60 * 60 * 1000;
 
@@ -233,7 +221,7 @@ export async function drainRehomedEventLog(
       }
       throw new DrainError("drain_not_rehomed", "the registry records no readable flip time; the DO keeps its events");
     }
-    const dueIso = readiness.dueAtMs !== null ? new Date(readiness.dueAtMs).toISOString() : "unknown";
+    const dueIso = readiness.dueAt !== null ? new Date(readiness.dueAt).toISOString() : "unknown";
     throw new DrainError(
       "drain_too_early",
       `one retention interval has not passed since the flip; draining is allowed from ${dueIso}`,

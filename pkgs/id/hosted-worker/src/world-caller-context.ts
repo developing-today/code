@@ -6,7 +6,7 @@ import { parseBindingId, parseJurisdiction } from "./routing.ts";
 import { bytesToBase64Url } from "../../../hosted-primitives/src/encoding.ts";
 
 /** Internal header the hosted Rust world-session service verifies. */
-import { base64UrlToBytes, bytesToBase64Url } from "../../../hosted-primitives/src/encoding.ts";
+import { base64UrlToBytes } from "../../../hosted-primitives/src/encoding.ts";
 export const WORLD_CALLER_CONTEXT_HEADER = "x-id-world-caller-context";
 
 /** Lifetime of a minted world-caller-context JWS in seconds. */
@@ -29,7 +29,7 @@ function getCachedHmacKey(secretSnapshot: Uint8Array): Promise<CryptoKey> {
     return existing;
   }
   const keyPromise = crypto.subtle
-    .importKey("raw", secretSnapshot, { name: "HMAC", hash: "SHA-256" }, false, ["sign"])
+    .importKey("raw", new Uint8Array(secretSnapshot), { name: "HMAC", hash: "SHA-256" }, false, ["sign"])
     .catch((err) => {
       hmacKeyCache.delete(cacheKey);
       throw err;
@@ -161,7 +161,7 @@ export async function verifyWorldCallerContext(
     ["verify"],
   );
   const signingInput = `${headerPart}.${payloadPart}`;
-  const valid = await crypto.subtle.verify("HMAC", key, signatureBytes, encoder.encode(signingInput));
+  const valid = await crypto.subtle.verify("HMAC", key, new Uint8Array(signatureBytes), encoder.encode(signingInput));
   if (!valid) return null;
 
   const decoder = new TextDecoder();

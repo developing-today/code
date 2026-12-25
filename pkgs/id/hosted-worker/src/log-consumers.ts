@@ -279,7 +279,12 @@ export class LogConsumers {
 
   /** Extend a live lease held by `member` so long-running batches do not
    * expire mid-flight and trigger duplicate redelivery. */
-  async renew(group: string, member: string, leaseId: string, leaseMs = DEFAULT_LEASE_MS): Promise<RenewResult> {
+  async renew(
+    group: string,
+    member: string,
+    leaseId: string,
+    leaseMs = DEFAULT_LEASE_MS,
+  ): Promise<RenewResult> {
     checkGroup(group);
     checkMember(member);
     if (!Number.isSafeInteger(leaseMs) || leaseMs < 1 || leaseMs > MAX_LEASE_MS) {
@@ -382,7 +387,9 @@ export class LogConsumers {
   async summary(): Promise<ConsumerFleetSummary> {
     const [head, rows] = await Promise.all([
       this.log.logHead(),
-      this.sql.all(`SELECT committed, lease_until FROM bridge_consumer_groups`),
+      this.sql.all(
+        `SELECT committed, lease_until FROM bridge_consumer_groups`,
+      ),
     ]);
     const now = this.now();
     let activeLeaseCount = 0;
