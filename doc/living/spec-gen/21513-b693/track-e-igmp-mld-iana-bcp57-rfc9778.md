@@ -2,7 +2,7 @@
 
 - Batch: `21513-b693` (Track E: `E916-E918`)
 - Issues: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- Primary Source: [RFC 9778 / BCP 57](https://www.rfc-editor.org/info/rfc9778/) -- *IANA Considerations for Internet Group Management Protocols* (B. Haberman, Ed., IETF PIM WG, March 2025, Best Current Practice; obsoletes RFC 3228)
+- Primary Source: [RFC 9778 / BCP 57](https://www.rfc-editor.org/info/rfc9778/) -- _IANA Considerations for Internet Group Management Protocols_ (B. Haberman, Ed., IETF PIM WG, March 2025, Best Current Practice; obsoletes RFC 3228)
 - Companion Standards: [RFC 9776 / STD 100](https://www.rfc-editor.org/info/rfc9776/) (IGMPv3) and [RFC 9777 / STD 101](https://www.rfc-editor.org/info/rfc9777/) (MLDv2 for IPv6)
 
 ## 1. Scope and Purpose
@@ -11,11 +11,11 @@ RFC 9778 unifies IANA allocation governance across IPv4 IGMP (STD 100) and IPv6 
 
 ## 2. Type and Code Field Registries
 
-| Protocol | Registry | Allocation Policy | Normative Notes |
-|---|---|---|---|
-| **IGMP (IPv4)** | `IGMP Type Numbers` | **Standards Action** | Updated from RFC 3228; registry references updated to RFC 9778 |
-| **IGMP (IPv4)** | `"Code" Fields` (for existing Types) | **Standards Action** | Code values are scoped per Type; any document defining a new IGMP Type MUST specify its Code assignment policy |
-| **MLD (IPv6)** | ICMPv6 Parameters (`icmpv6-parameters`) | **IETF Review** (RFC 4443) | MLD Type and Code fields remain governed by the ICMPv6 Type/Code registries |
+| Protocol        | Registry                                | Allocation Policy          | Normative Notes                                                                                                |
+| --------------- | --------------------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| **IGMP (IPv4)** | `IGMP Type Numbers`                     | **Standards Action**       | Updated from RFC 3228; registry references updated to RFC 9778                                                 |
+| **IGMP (IPv4)** | `"Code" Fields` (for existing Types)    | **Standards Action**       | Code values are scoped per Type; any document defining a new IGMP Type MUST specify its Code assignment policy |
+| **MLD (IPv6)**  | ICMPv6 Parameters (`icmpv6-parameters`) | **IETF Review** (RFC 4443) | MLD Type and Code fields remain governed by the ICMPv6 Type/Code registries                                    |
 
 ## 3. Unified IGMP/MLD Flags Registries
 
