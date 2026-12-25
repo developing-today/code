@@ -75,10 +75,10 @@ proptest! {
     ) {
         let default_policy = DhtPolicy::default();
         prop_assert!(default_policy.is_off());
-        prop_assert_eq!(default_policy, DhtPolicy::Off);
         prop_assert!(!default_policy.is_on());
         prop_assert!(!default_policy.is_server_wide());
         prop_assert_eq!(default_policy.opted_in_count(), 0);
+        prop_assert_eq!(default_policy, DhtPolicy::Off);
         prop_assert!(!default_policy.has_opted_in_world(&probe));
 
         let policy = DhtPolicy::from_server(enabled);

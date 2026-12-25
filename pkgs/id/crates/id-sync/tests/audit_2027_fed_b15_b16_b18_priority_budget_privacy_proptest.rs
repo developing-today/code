@@ -14,6 +14,7 @@ use id_sync::federation::slices::b15_peer_priority::{
 use id_sync::federation::slices::b16_fanout_budget::{
     AllocError, BudgetError, ChildAllocator, Dimension, Grant, Scope, ScopedLedger, Vector,
 };
+use id_sync::federation::slices::b20_request_identity::RequestId;
 use id_sync::federation::slices::b18_query_privacy::{
     Decision, Disclose, Field, Gate, GateError, MAX_RETENTION_SECS, PolicyError, PrivacyPolicy,
     Query, ReleaseError, ScopePolicy, Withheld, release,
@@ -255,7 +256,7 @@ proptest! {
         let mut child_vec = Vector::new();
         child_vec.insert(Dimension::Hops, hops - 1);
         child_vec.insert(Dimension::Bytes, bytes / 2);
-        let granted = alloc.allocate("child-ok", child_vec.clone(), 0)?;
+        let granted = alloc.allocate("child-ok", child_vec.clone(), 0).map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
         prop_assert_eq!(granted.vector, child_vec);
         prop_assert_eq!(
             alloc.remaining().get(&Dimension::Bytes).copied().unwrap_or(0),
@@ -317,7 +318,7 @@ proptest! {
                 decision: Decision::Accepted,
             }),
         );
-        let policy = PrivacyPolicy::new(scopes)?;
+        let policy = PrivacyPolicy::new(scopes).map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
 
         let expires_at = now.saturating_add(ttl);
         let query = Query {

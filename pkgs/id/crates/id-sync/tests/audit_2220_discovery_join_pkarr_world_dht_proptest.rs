@@ -78,7 +78,9 @@ proptest! {
         prop_assert!(multi.len() <= MAX_DNS_PACKET_BYTES);
         prop_assert_eq!(txt_records(&multi, &key, "_ida").map_err(|e| TestCaseError::fail(format!("{e:?}")))?, vec![body_a]);
         prop_assert_eq!(txt_records(&multi, &key, "_idf").map_err(|e| TestCaseError::fail(format!("{e:?}")))?, vec![body_b]);
-        prop_assert!(txt_records(&multi, &key, "_missing").map_err(|e| TestCaseError::fail(format!("{e:?}")))?.is_empty());
+        let missing = txt_records(&multi, &key, "_missing")
+            .map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
+        prop_assert!(missing.is_empty());
     }
 }
 

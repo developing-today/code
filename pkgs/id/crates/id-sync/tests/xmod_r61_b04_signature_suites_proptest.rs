@@ -73,8 +73,8 @@ proptest! {
         );
         let err_unknown = empty.verify(&unknown_env, &pk).unwrap_err();
         prop_assert!(err_unknown.is_policy_rejection());
-        prop_assert_eq!(err_unknown, SuiteError::UnknownSuite(unknown_suite));
         prop_assert_eq!(err_unknown.label(), "unknown_suite");
+        prop_assert_eq!(err_unknown, SuiteError::UnknownSuite(unknown_suite));
 
         let known_env = sign_entries(
             &sk,
@@ -91,8 +91,8 @@ proptest! {
         );
         let err_disallowed = empty.verify(&known_env, &pk).unwrap_err();
         prop_assert!(err_disallowed.is_policy_rejection());
-        prop_assert_eq!(err_disallowed, SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1));
         prop_assert_eq!(err_disallowed.label(), "disallowed_suite");
+        prop_assert_eq!(err_disallowed, SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1));
     }
 
     #[test]

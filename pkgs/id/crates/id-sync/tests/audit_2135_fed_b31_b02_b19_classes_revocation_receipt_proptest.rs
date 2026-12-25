@@ -136,8 +136,8 @@ proptest! {
             RecordStatus::Quarantined { .. }
         ), "expected RecordStatus::Quarantined");
         prop_assert_eq!(
-            reg.find_record("rec-other").unwrap().status,
-            RecordStatus::Accepted
+            &reg.find_record("rec-other").unwrap().status,
+            &RecordStatus::Accepted
         );
 
         // Future admission with revoked key at t_eff is denied.

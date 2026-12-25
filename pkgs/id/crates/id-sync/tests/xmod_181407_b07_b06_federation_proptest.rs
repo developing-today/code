@@ -247,9 +247,9 @@ proptest! {
         };
         let env_right = sign_envelope(&key_b, "bob", "sync", &right_hdr.encode(), ev_right, 102);
         let outcome = store
-            .ingest(IngressPath::Remote, &env_right, 102)
+            .ingest(IngressPath::Remote, &env_right, "test-remote", 102)
             .expect("concurrent fork produces conflict report");
-        prop_assert!(matches!(outcome, IngestOutcome::ConflictReported { .. }), "expected IngestOutcome::ConflictReported");
+        prop_assert!(matches!(outcome, IngestOutcome::Conflict(_)), "expected IngestOutcome::Conflict");
         prop_assert!(store.is_diverged(&obj_a));
         prop_assert!(store.open_report(&obj_a).is_some());
         prop_assert_eq!(store.open_report_count(), 1);
@@ -263,7 +263,7 @@ proptest! {
         };
         let env_other = sign_envelope(&key_a, "alice", "sync", &other_hdr.encode(), ev_other, 103);
         prop_assert!(matches!(
-            store.ingest(IngressPath::Remote, &env_other, 103),
+            store.ingest(IngressPath::Remote, &env_other, "test-remote", 103),
             Ok(IngestOutcome::Applied)
         ), "expected Ok(IngestOutcome::Admitted)");
         prop_assert!(!store.is_diverged(&obj_b));

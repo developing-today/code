@@ -168,17 +168,17 @@ proptest! {
         prop_assert_eq!(roundtripped, env);
 
         for excl in [
-            Exclusion::ScopeMismatch,
-            Exclusion::Unauthorized,
-            Exclusion::Expired,
-            Exclusion::PolicyDenied,
-            Exclusion::CrossTrustDomain,
+            Exclusion::OutsideScope,
+            Exclusion::NotAuthorized,
+            Exclusion::ExpiredRetention,
+            Exclusion::DeletedByPolicy,
+            Exclusion::TenantBoundary,
         ] {
             let we = WireExclusion::from(&excl);
             prop_assert_eq!(Exclusion::from(we), excl);
         }
 
-        let err_res: Result<IngestOutcome, IngestError> = Err(IngestError::Gate(RejectReason::Stale));
+        let err_res: Result<IngestOutcome, IngestError> = Err(IngestError::Rejected(RejectReason::Stale));
         let wire_res = to_wire_outcome(&err_res);
         prop_assert_eq!(from_wire_outcome(wire_res), err_res);
     }

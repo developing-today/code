@@ -74,7 +74,8 @@ proptest! {
                     },
                     now,
                 )
-                .is_ok()
+                .is_ok(),
+            "first admission succeeds"
         );
         prop_assert!(matches!(
             guard.admit(
@@ -108,7 +109,7 @@ proptest! {
     ) {
         let expires_at = observed_at.saturating_add(ttl);
         let ev = Evidence {
-            status: LinkStatus::Up,
+            status: LinkStatus::Reachable,
             observed_at,
             expires_at,
         };

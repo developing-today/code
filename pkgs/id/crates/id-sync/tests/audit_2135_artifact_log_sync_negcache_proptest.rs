@@ -52,8 +52,8 @@ proptest! {
             name: tag_name,
             value: Some("ok".to_owned()),
         });
-        let tag_art = log.sign(&sk, &tag_kind)?;
-        prop_assert_eq!(log.insert(tag_art)?, Stored::New);
+        let tag_art = log.sign(&sk, &tag_kind).map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
+        prop_assert_eq!(log.insert(tag_art).map_err(|e| TestCaseError::fail(format!("{e:?}")))?, Stored::New);
 
         let expected_head = (docs.len() + 1) as u64;
         prop_assert_eq!(log.head_seq(&author), expected_head);

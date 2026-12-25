@@ -184,7 +184,7 @@ proptest! {
 
         // Unbound without facts succeeds with operator() == None.
         let ok = verify_listing(&ann, None, ListingSource::Registry, now).unwrap();
-        prop_assert_eq!(ok.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&ok.facts, &ListingFacts::Unbound);
         prop_assert_eq!(ok.operator(), None);
         if is_app {
             prop_assert_eq!(
