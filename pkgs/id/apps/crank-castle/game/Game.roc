@@ -545,6 +545,10 @@ update = |m, _pid, raw_key|
             { ..m, panel: "status" }
         } else if key == "undo" or key == "u" {
             undo_step(m)
+        } else if key == "next" {
+            if won(m) { { ..init_mode(if m.mode == 0 { 1 } else if m.mode == 1 { 2 } else { 0 }, 0, 0), solo: m.solo } }
+            else if timed_out(m) { { ..init_mode(m.mode, m.undos, m.retries + 1), solo: m.solo } }
+            else { m }
         } else if over(m) {
             m
         } else if is_amber_cmd(key) {
@@ -752,7 +756,7 @@ view = |m| {
         idx_row,
         border_split,
         box_row(status_tip(m)),
-        box_row("[left] [brake] [right] [hook] [coil] [solo] [hint] [undo]"),
+        box_row(if !over(m) and left_beats <= 5 { "DANGER: only ${left_beats.to_str()} beats left!" } else { "[left][brake][right][hook][coil][solo][hint][undo][next]" }),
     ]
     extra = panel_lines(m)
     footer = [border_heavy]
@@ -1242,3 +1246,12 @@ expect {
 expect restore(snapshot(first_floor)) == first_floor and !first_floor.solo
 expect str_contains(view(update(init(0), 1, "solo")), "BLUE: CPU (solo)")
 expect str_contains(view(init(0)), "[solo]")
+
+# Lane SF: next climbs after a win; danger warning near the limit.
+expect {
+    danger = { ..init(0), beats: 41, a: "a" }
+    update(chimes, 1, "next").mode == 1
+    and update(init(0), 1, "next") == init(0)
+    and str_contains(view(danger), "DANGER")
+    and str_contains(view(init(0)), "[next]")
+}
