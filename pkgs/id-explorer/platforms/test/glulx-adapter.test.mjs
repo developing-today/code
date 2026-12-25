@@ -259,3 +259,112 @@ test("Glulx restore() rejects 0-byte mem and invalid sp/fp atomically, and sendT
   assert.equal(adapter.getInputHistory()[0].length, 1024);
 });
 
+test("Glulx executes 3-level nested function calls preserving caller locals and eval stack (oracle: Glulx Spec §1.6)", () => {
+  // main @ 0x100: local 0 = 100, push 99, callfii addScaled(7, 5) -> local 4,
+  //               print local 4, ',', local 0, ',', pop; quit.
+  // addScaled(a, b) @ 0x180: push b, callfi double(a) -> push, add pop, pop -> local 8, return local 8.
+  // double(x) @ 0x1c0: mul local 0, 2 -> local 0, return local 0.
+  const story = buildMiniUlx(
+    [
+      0xc1, 4, 2, 0, 0, // 2 u32 locals: off 0, off 4
+      0x40, 0x91, 100, 0, // copy 100 -> local 0
+      0x40, 0x81, 99, // copy 99 -> push
+      0x81, 0x62, 0x12, 0x91, 0x01, 0x80, 7, 5, 4, // callfii 0x180, 7, 5 -> local 4
+      0x71, 0x09, 4, // streamnum local 4 (19)
+      0x70, 0x01, 44, // streamchar ','
+      0x71, 0x09, 0, // streamnum local 0 (100)
+      0x70, 0x01, 44, // streamchar ','
+      0x71, 0x08, // streamnum pop (99)
+      0x81, 0x20, // quit
+    ],
+    { startFunc: 0x100 },
+  );
+  story.set(
+    [
+      0xc1, 4, 3, 0, 0, // 3 u32 locals: off 0 (a), off 4 (b), off 8 (res)
+      0x40, 0x89, 4, // copy local 4 (b=5) -> push
+      0x81, 0x61, 0x92, 0x08, 0x01, 0xc0, 0, // callfi 0x1c0, local 0 (a=7) -> push (14)
+      0x10, 0x88, 0x09, 8, // add pop, pop -> local 8 (14 + 5 = 19)
+      0x31, 0x09, 8, // return local 8
+    ],
+    0x180,
+  );
+  story.set(
+    [
+      0xc1, 4, 1, 0, 0, // 1 u32 local: off 0 (x)
+      0x12, 0x19, 0x09, 0, 2, 0, // mul local 0, 2 -> local 0 (clobbers callee local 0)
+      0x31, 0x09, 0, // return local 0
+    ],
+    0x1c0,
+  );
+
+  const adapter = createGlulxAdapter();
+  assert.equal(adapter.load(story, { cartId: "glulx/nested-calls" }).ok, true);
+  const res = adapter.runFrame();
+  assert.equal(res.ok, true);
+  assert.equal(adapter.getTextOutput(), "19,100,99");
+  assert.equal(adapter.getDiagnostics().halted, true);
+});
+
+test("Glulx restore() rejects unaligned fp/localsPos/va, shallow fp at callDepth>=2, and >64 windows atomically (oracle: frame invariants)", () => {
+  const adapter = createGlulxAdapter();
+  assert.equal(adapter.load(beaconUlx, { cartId: "glulx/beacon-ulx" }).ok, true);
+  assert.equal(adapter.runFrame().ok, true);
+  const snap = adapter.snapshot();
+  assert.equal(snap.ok, true);
+  const priorPc = adapter.getDiagnostics().pc;
+
+  // Unaligned fp=1, localsPos=9, va=12.
+  const unaligned = structuredClone(snap.envelope);
+  unaligned.payload.fp = 1;
+  unaligned.payload.localsPos = 9;
+  unaligned.payload.va = 12;
+  unaligned.payload.sp = Math.max(unaligned.payload.sp, 16);
+  assert.equal(adapter.restore(unaligned).code, "invalid_payload");
+  assert.equal(adapter.getDiagnostics().pc, priorPc);
+
+  // Unaligned localsPos only.
+  const badLocals = structuredClone(snap.envelope);
+  badLocals.payload.localsPos = badLocals.payload.fp + 2;
+  badLocals.payload.va = badLocals.payload.localsPos + 2;
+  badLocals.payload.sp = Math.max(badLocals.payload.sp, badLocals.payload.va);
+  assert.equal(adapter.restore(badLocals).code, "invalid_payload");
+  assert.equal(adapter.getDiagnostics().pc, priorPc);
+
+  // Unaligned va only.
+  const badVa = structuredClone(snap.envelope);
+  badVa.payload.va = badVa.payload.localsPos + 2;
+  badVa.payload.sp = Math.max(badVa.payload.sp, badVa.payload.va + 2);
+  assert.equal(adapter.restore(badVa).code, "invalid_payload");
+  assert.equal(adapter.getDiagnostics().pc, priorPc);
+
+  // callDepth: 2 with fp: 0 (no space for 16-byte call stub).
+  const badDepthFp = structuredClone(snap.envelope);
+  badDepthFp.payload.callDepth = 2;
+  badDepthFp.payload.fp = 0;
+  assert.equal(adapter.restore(badDepthFp).code, "invalid_payload");
+  assert.equal(adapter.getDiagnostics().pc, priorPc);
+
+  // Too many windows (> 64).
+  const tooManyWins = structuredClone(snap.envelope);
+  tooManyWins.payload.windows = Array.from({ length: 65 }, (_, i) => i + 1);
+  assert.equal(adapter.restore(tooManyWins).code, "invalid_payload");
+  assert.equal(adapter.getDiagnostics().pc, priorPc);
+});
+
+test("Glulx sendText() caps textOutput echo as well as inputHistory on 20 KB input (oracle: GLULX_MAX_INPUT_LINE_CHARS=1024)", () => {
+  const adapter = createGlulxAdapter();
+  assert.equal(adapter.load(beaconUlx, { cartId: "glulx/beacon-ulx" }).ok, true);
+  assert.equal(adapter.runFrame().ok, true);
+  const beforeLen = adapter.getTextOutput().length;
+
+  const res = adapter.sendText("x".repeat(20_000));
+  assert.equal(res.ok, true);
+  assert.equal(adapter.getInputHistory()[0].length, 1024);
+
+  const appended = adapter.getTextOutput().slice(beforeLen);
+  assert.ok(appended.startsWith("x".repeat(1024) + "\n"), "expected echo capped to 1024 chars plus newline");
+  assert.ok(!appended.includes("x".repeat(1025)), "expected no >1024-char echo in textOutput");
+});
+
+

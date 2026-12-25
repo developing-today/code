@@ -1251,11 +1251,9 @@ export function createZmachineAdapter(systemDescriptor = ZMACHINE_SYSTEM_DESCRIP
           for (let i = 0; i < size; i++) writeByte(b + i, tmp[i]);
         } else {
           const n = -size;
-          if (b > a && b < a + n) {
-            for (let i = n - 1; i >= 0; i--) writeByte(b + i, readByte(a + i));
-          } else {
-            for (let i = 0; i < n; i++) writeByte(b + i, readByte(a + i));
-          }
+          // Z-Machine Standard 1.1 §15: when size < 0, copying MUST always proceed
+          // forwards (low to high addresses), even if overlapping regions corrupt first.
+          for (let i = 0; i < n; i++) writeByte(b + i, readByte(a + i));
         }
         break;
       }
@@ -1575,6 +1573,7 @@ export function createZmachineAdapter(systemDescriptor = ZMACHINE_SYSTEM_DESCRIP
         return { ok: false, code: "invalid_payload", reason: "Z-machine save call stack exceeds limit" };
       }
       const nextFrames = [];
+      let prevStackBase = 0;
       for (const f of p.frames) {
         if (
           !f ||
@@ -1585,17 +1584,19 @@ export function createZmachineAdapter(systemDescriptor = ZMACHINE_SYSTEM_DESCRIP
           f.returnPc > nextMem.length ||
           !(f.storeVar === null || (Number.isInteger(f.storeVar) && f.storeVar >= 0 && f.storeVar <= 255)) ||
           !Number.isInteger(f.stackBase) ||
-          f.stackBase < 0 ||
+          f.stackBase < prevStackBase ||
           f.stackBase > nextStack.length ||
           !Array.isArray(f.locals) ||
           f.locals.length > 15 ||
           !f.locals.every((x) => Number.isInteger(x)) ||
           !Number.isInteger(f.argCount) ||
-          f.argCount < 0
+          f.argCount < 0 ||
+          f.argCount > 15
         ) {
           lastErrorCode = "invalid_payload";
           return { ok: false, code: "invalid_payload", reason: "Z-machine save call frame invalid" };
         }
+        prevStackBase = f.stackBase;
         nextFrames.push({
           returnPc: f.returnPc,
           storeVar: f.storeVar,

@@ -518,15 +518,34 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
       state.halted = true;
       return;
     }
-    state.sp = state.fp;
-    const oldFp = popStk32();
-    const oldPc = popStk32();
-    const destAddr = popStk32();
-    const destType = popStk32();
+    if (state.fp < 16 || state.fp > state.stack.length || (state.fp & 3) !== 0) {
+      throw new Error("stack_underflow");
+    }
+    // Call stub layout pushed by pushCallStub(): destType, destAddr, oldPc, oldFp.
+    const stubPos = state.fp - 16;
+    const destType = readU32BE(state.stack, stubPos);
+    const destAddr = readU32BE(state.stack, stubPos + 4);
+    const oldPc = readU32BE(state.stack, stubPos + 8);
+    const oldFp = readU32BE(state.stack, stubPos + 12);
+    if ((oldFp & 3) !== 0 || oldFp + 8 > stubPos) {
+      throw new Error("stack_underflow");
+    }
+    const oldFrameLen = readU32BE(state.stack, oldFp);
+    const oldLocalsRel = readU32BE(state.stack, oldFp + 4);
+    if (
+      (oldFrameLen & 3) !== 0 ||
+      (oldLocalsRel & 3) !== 0 ||
+      oldLocalsRel < 8 ||
+      oldFrameLen < oldLocalsRel ||
+      oldFp + oldFrameLen > stubPos
+    ) {
+      throw new Error("stack_underflow");
+    }
 
+    state.sp = stubPos;
     state.fp = oldFp;
-    state.localsPos = state.fp + readU32BE(state.stack, state.fp + 4);
-    state.va = state.fp + readU32BE(state.stack, state.fp);
+    state.localsPos = oldFp + oldLocalsRel;
+    state.va = oldFp + oldFrameLen;
     state.pc = oldPc;
     state.callDepth -= 1;
 
@@ -1271,7 +1290,7 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
         }
         state.lineRequest = null;
       }
-      appendText(clean + "\n");
+      appendText(clean.slice(0, GLULX_MAX_INPUT_LINE_CHARS) + "\n");
       state.pendingSelectAddr = 0;
       state.waitingForInput = false;
       return runUntilPause();
@@ -1428,10 +1447,14 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
         p.pc >= nextMem.length ||
         p.fp < 0 ||
         p.fp > nextStack.length ||
+        (p.fp & 3) !== 0 ||
+        (p.callDepth >= 2 && p.fp < 16) ||
         p.localsPos < p.fp ||
         p.localsPos > nextStack.length ||
+        (p.localsPos & 3) !== 0 ||
         p.va < p.localsPos ||
         p.va > p.sp ||
+        (p.va & 3) !== 0 ||
         p.sp > nextStack.length ||
         (p.sp & 3) !== 0 ||
         p.callDepth < 0 ||
@@ -1442,6 +1465,7 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
         p.activeStream < 0 ||
         p.pendingSelectAddr < 0 ||
         p.pendingSelectAddr > nextMem.length ||
+        p.windows.length > 64 ||
         !lineReqValid
       ) {
         lastErrorCode = "invalid_payload";
