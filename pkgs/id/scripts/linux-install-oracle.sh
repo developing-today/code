@@ -241,6 +241,9 @@ got_sha="$(sha256sum "$id_bin" | cut -d' ' -f1)"
 printf 'identify: rev %s, %s, bin/id sha256 %s\n' "$m_rev" "$m_store" "$got_sha"
 
 run_dir="$(mktemp -d)"
+# `serve --world` keeps world directories under ./.id-worlds, so the
+# host runs from inside the run directory.
+cd "$run_dir"
 host_dir="$run_dir/host"
 serve_log="$run_dir/serve.log"
 serve_pid=""
@@ -373,7 +376,7 @@ kill "$serve_pid" 2>/dev/null || true
 wait "$serve_pid" 2>/dev/null || true
 serve_pid=""
 shopt -s globstar nullglob
-journals=("$host_dir"/**/journal.jsonl)
+journals=("$run_dir"/**/journal.jsonl "$run_dir"/.id-worlds/**/journal.jsonl)
 shopt -u globstar nullglob
 [ "${#journals[@]}" -gt 0 ] || fail journal "none-written" "$serve_log"
 in_journal=0
