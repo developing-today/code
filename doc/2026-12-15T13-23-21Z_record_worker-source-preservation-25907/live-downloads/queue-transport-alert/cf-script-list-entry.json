@@ -1,0 +1,51 @@
+{
+  "created_on": "2026-11-19T03:42:06.562527Z",
+  "modified_on": "2026-11-19T05:46:10.841353Z",
+  "id": "queue-transport-alert",
+  "tag": "d0c017c3823d4d6c921ae310c75383f4",
+  "tags": [],
+  "deployment_id": "",
+  "tail_consumers": null,
+  "logpush": false,
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "redact_query_string": false,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "persist": true,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": false,
+      "persist": true,
+      "head_sampling_rate": 1
+    }
+  },
+  "has_assets": false,
+  "has_modules": true,
+  "etag": "9c6787eca51aca30d6e65f6a0582ebfbbe7934a6dbc8aeeb745279dba00352ad",
+  "handlers": ["scheduled", "fetch"],
+  "named_handlers": [
+    {
+      "name": "TransportState",
+      "handlers": ["class"]
+    },
+    {
+      "name": "probeBroker",
+      "handlers": ["class"]
+    }
+  ],
+  "last_deployed_from": "cf_cli",
+  "migration_tag": "v1",
+  "exports": {
+    "TransportState": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    }
+  },
+  "compatibility_date": "2026-10-25",
+  "usage_model": "standard",
+  "routes": null
+}

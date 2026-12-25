@@ -22,7 +22,7 @@ func stubNixForSpawn(t *testing.T) {
 		t.Fatal(err)
 	}
 	tool := filepath.Join(bin, "faketool")
-	if err := os.WriteFile(tool, []byte("#!/bin/sh\nexec cat\n"), 0o755); err != nil {
+	if err := os.WriteFile(tool, []byte("#!/bin/sh\nwhile IFS= read -r line; do printf '%s\\n' \"$line\"; done\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	out := filepath.Dir(bin)

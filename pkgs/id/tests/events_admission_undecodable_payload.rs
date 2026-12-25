@@ -137,7 +137,12 @@ fn undecodable_event_payloads_are_refused_at_carrier_gate() {
 
     let valid = signed_event(11, 0, None);
     let truncated = valid.bytes[..valid.bytes.len() / 2].to_vec();
-    let bad_payloads = [Vec::new(), b"not-an-event".to_vec(), vec![0xff; 16], truncated];
+    let bad_payloads = [
+        Vec::new(),
+        b"not-an-event".to_vec(),
+        vec![0xff; 16],
+        truncated,
+    ];
 
     for (idx, payload) in bad_payloads.into_iter().enumerate() {
         let env = carrier("alice", 11, TENANT_A, payload);

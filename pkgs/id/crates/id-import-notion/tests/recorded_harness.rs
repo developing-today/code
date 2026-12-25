@@ -201,6 +201,9 @@ fn completed_manifest() -> Manifest {
             created_time: "2026-01-01T00:00:00.000Z".into(),
             body: "fixture comment".into(),
             resolved: false,
+            reported_attachment_count: None,
+            has_pending_attachments: None,
+            attachments: Vec::new(),
         }],
     );
 

@@ -307,22 +307,23 @@
         "commentId": 9006
       },
       "expected": {
-        "accepted": true,
-        "duplicate": false,
-        "sequence": 2,
-        "effects_after": 2
+        "accepted": false,
+        "error": "invalid_schema",
+        "effects_after": 1
       }
     }
   ],
   "known_mismatches": [
     {
       "id": "C1",
-      "detail": "the forwarded envelope carries args; operations::Command has no arguments field, so the /fleet priority argument is dropped at the Fleet boundary",
+      "detail": "the forwarded envelope carries args and operations::Command now carries them; until DSP-04 supplies the work pair for the request digest, a non-empty value is refused fail-closed (invalid_schema) instead of being dropped, so /fleet priority high is not accepted yet",
+      "status": "staged",
       "owner": "REL-03 section 3.2, DSP-02"
     },
     {
       "id": "C2",
-      "detail": "edited comments forward under the same key, so an edited /fleet priority value is accepted as a duplicate of the old one",
+      "detail": "edited comments forward under the same key; an edited /fleet priority value is now refused with the C1 refusal rather than accepted as a duplicate of the old one, and becomes a digest conflict once the section 7 move lands",
+      "status": "staged",
       "owner": "REL-03 section 7"
     }
   ]

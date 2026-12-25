@@ -1,0 +1,82 @@
+# Paper Comet
+
+Guide a folded paper swallow across dusk mountain passes by balancing **wing folds**, **fuel regeneration**, **powered boosts**, and **wind currents**.
+
+- **Seed 0 (Classic Dusk):** 3 passes with the classic line intact plus wind currents, downdrafts, and tailwinds guarding alternate lanes.
+- **Seed 1+ (Seeded Courses):** 4 procedurally generated gate courses with deterministic ridges, thermals, wind bands, and shifting gate altitudes.
+
+## Controls
+
+Every action advances one column east (`x + 1`):
+
+| Key | Action              | Cost      | Trajectory | Fuel Δ          | Effect                                                           |
+| --- | ------------------- | --------- | ---------- | --------------- | ---------------------------------------------------------------- |
+| `d` | Glide (Drift)       | free      | `y + 1`    | `+12` (cap 100) | Gentle descent; recharges boost reserve                          |
+| `s` | Dive (Steep Drift)  | free      | `y + 2`    | `+22` (cap 100) | Fast drop into thermals/stars; big fuel regen                    |
+| `w` | Fold (Climb)        | `1` fold  | `y - 1`    | `0`             | Climbs over ridges (ignored at `0` folds)                        |
+| `b` | Boost (Pierce)      | `25` fuel | `y`        | `-25`           | Level burn; **pierces** headwinds `<` and downdrafts `v`         |
+| `e` | Flare (Power Climb) | `35` fuel | `y - 1`    | `-35`           | Emergency climb without spending a fold; **pierces** `<` and `v` |
+
+Use `reset` to start a new attempt on the same seed (preserving cumulative best score, best medal, and recording the prior attempt as a ghost trace). In the terminal, `tick` advances one passive glide beat once airborne (`x > 0`).
+
+## Course Symbols
+
+- `@` / `X`: Swallow (alive / crashed)
+- `#`: Cliff wall (ends the run on landing)
+- `>`: Pass exit gate flag (advances stage or completes the run)
+- `^`: **Thermal updraft** (lifts 2 rows immediately on entry)
+- `v`: **Downdraft shear** (drops 1 row on entry unless pierced with `b` / `e`)
+- `<`: **Headwind current** (deflects down 1 row and drains `10` fuel unless pierced with `b` / `e`; piercing awards `+15` pts)
+- `~`: **Tailwind ribbon** (`+15` fuel bonus and `+5` flow pts)
+- `=`: **Perch** (restores `1` wing fold on landing)
+- `*`: **Star** (`+10` pts)
+- `:`: Live 3-step glide trajectory preview
+- `+`: Ghost trace from your previous attempt on the current pass
+
+## Scoring & Par Medals
+
+- **Score:** `100 × passes + 10 × stars + folds + 15 × pierced + 5 × tailwinds + (fuel // 5 on win) + medal_bonus`
+- **Par targets:** `par_moves = stages × 12`, `par_fuel = stages × 20` (fuel spent by boosts and unpierced headwind drag)
+- **Medals (on completion):**
+  - **Bronze (`B`, +0):** Clear all stages
+  - **Silver (`S`, +25):** Clear within `par_moves`, `fuel_spent <= par_fuel + 25`, `turbulence <= 1`
+  - **Gold (`G`, +60):** Clear within `par_moves`, `fuel_spent <= par_fuel`, `turbulence == 0`, and `stars >= stages`
+
+## Trajectory Preview, Trace Recording & Snapshots
+
+- `view` renders the 13×9 course, ASCII fuel bar, wind label, live 3-step glide preview (`:`), last-run ghost overlay (`+`), and a 1-step `NEXT` lookahead strip for all 5 actions (`W`, `D`, `S`, `B`, `E`).
+- `layout(m, w, h)` expands with a stage ribbon, medal par thresholds, and trace summary when `w >= 68`.
+- `records` preserves `passes`, `folds`, `stars`, `perches`, and `app_result`, and adds fuel/wind/medal telemetry, `best_score`, `best_medal`, `attempt`, `tape`, `last_tape`, `trace`, and `last_trace` (arrays of `{"p","x","y","k"}` coordinates for multi-replay overlay).
+- `snapshot` / `restore` use the canonical bounded format:
+  `PC2|<seed>|<best_score>|<best_medal>|<attempt>|<last_tape>|<tape>`
+  Rejects unsupported versions, invalid bytes, out-of-range fields, non-canonical moves, and forged stats by returning `init(0)`.
+
+## Classic Seed-0 Route (Gold Medal)
+
+Fly one line per pass (`dddddwddddwddsdddwddddwddddwddsdwddd`):
+
+```text
+dddddwddddwd
+dsdddwddddwd
+dddwddsdwddd
+```
+
+## Platforms & Capabilities
+
+`app.toml` declares the runtime contract for `paper-comet` (`version = "0.1.0"`, `[interfaces.web]` `mode = "adapter"`, `route = "/paper-comet"`):
+
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
+- **WebAssembly bundle:** `web/paper-comet-web.wasm`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
+- **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.x > 0 and !over(m), 650)`, subscribing to `time.tick:650` only while airborne (`m.x > 0`) and before the run ends.
+
+Test and build each target from `pkgs/id`:
+
+```sh
+# Run the 63 inline `expect` tests in game/Game.roc
+roc test apps/paper-comet/game/main.roc
+bash apps/paper-comet/program/build.sh
+bash apps/paper-comet/web/build.sh
+bash apps/paper-comet/stdio/build.sh
+```

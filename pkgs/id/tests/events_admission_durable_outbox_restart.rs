@@ -55,7 +55,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -105,12 +111,14 @@ impl Reauthorizer for AllowReauth {
     }
 }
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use id::admission::{FileOperationLedger, FileOutboxJournal, HookId, OutboxEvent, OutboxHook};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 struct FlakyOut(HookId, Arc<AtomicBool>, Arc<AtomicUsize>);
 impl OutboxHook for FlakyOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.1.load(Ordering::SeqCst) {
             Err("down".to_string())
@@ -139,10 +147,18 @@ fn events_admission_durable_outbox_recovers_after_restart() {
             Arc::new(FileOperationLedger::new(&ldir)),
             Arc::new(FileOutboxJournal::new(&odir)),
         );
-        p.register_outbox(Arc::new(FlakyOut(HookId::new("ev-dob").unwrap(), Arc::new(AtomicBool::new(true)), cnt.clone())));
+        p.register_outbox(Arc::new(FlakyOut(
+            HookId::new("ev-dob").unwrap(),
+            Arc::new(AtomicBool::new(true)),
+            cnt.clone(),
+        )));
         let admission = EventsAdmission::new(p);
-        let out = admission.admit(&mut store, op("ev-dob-1"), &env, &ctx("alice", TENANT_A), 0).unwrap();
-        assert!(matches!(out, EventsAdmissionOutcome::Committed { pending_outbox, .. } if pending_outbox.len() == 1));
+        let out = admission
+            .admit(&mut store, op("ev-dob-1"), &env, &ctx("alice", TENANT_A), 0)
+            .unwrap();
+        assert!(
+            matches!(out, EventsAdmissionOutcome::Committed { pending_outbox, .. } if pending_outbox.len() == 1)
+        );
     }
 
     let mut p = AdmissionPipeline::new(
@@ -151,7 +167,11 @@ fn events_admission_durable_outbox_recovers_after_restart() {
         Arc::new(FileOperationLedger::new(&ldir)),
         Arc::new(FileOutboxJournal::new(&odir)),
     );
-    p.register_outbox(Arc::new(FlakyOut(HookId::new("ev-dob").unwrap(), Arc::new(AtomicBool::new(false)), cnt.clone())));
+    p.register_outbox(Arc::new(FlakyOut(
+        HookId::new("ev-dob").unwrap(),
+        Arc::new(AtomicBool::new(false)),
+        cnt.clone(),
+    )));
     let admission = EventsAdmission::new(p);
     assert!(admission.pipeline().retry_outbox().unwrap().is_empty());
     assert_eq!(cnt.load(Ordering::SeqCst), 1);

@@ -169,3 +169,42 @@ console.log('PASS: principal is the gateway account; body actor fields and non-U
  const again=(await call('stores/'+xid+'/invites',{data:{email:'erin@example.com',role:'reader'}}))[1].invitation;assert.notEqual(again.id,made.id);
  assert.equal((await call('invites/'+again.id+'/respond',{user:'erin',data:{action:'accept'}}))[0],200);assert.equal((await call('stores/'+xid,{user:'erin'}))[0],200);}
 console.log('PASS: invitations expire, replays of accepted or expired invitations fail closed, and a fresh invitation replaces an expired one.');
+
+// Oracle: rejecting an authoritative malformed legacy event changes no store row or event receipt.
+{
+ const hid=(await call('stores',{data:{name:'History bounds',type:'private',initialState:state}}))[1].store.id;
+ assert.equal((await call('stores/'+hid+'/events',{data:{expectedVersion:0,event:{id:'bounds_original',after:{...state,rules:{count:1}}}}}))[0],200);
+ const original=JSON.parse(sql.prepare('SELECT payload_json FROM events WHERE id=?').get('bounds_original').payload_json);
+ let deep=null;for(let i=0;i<128;i++)deep={child:deep};
+ const wide={values:Array(100000).fill(null)};
+ const snapshots=[deep,wide,{s:'x'.repeat(4*1024*1024)},null,[]];
+ const inventory=()=>({store:sql.prepare('SELECT * FROM stores WHERE id=?').get(hid),events:sql.prepare('SELECT * FROM events WHERE store_id=? ORDER BY version').all(hid)});
+ for(let i=0;i<snapshots.length;i++){
+  sql.prepare('UPDATE events SET payload_json=? WHERE id=?').run(JSON.stringify({...original,before:snapshots[i],after:snapshots[i]}),'bounds_original');
+  const before=inventory();
+  const [status,result]=await call('stores/'+hid+'/history',{data:{expectedVersion:1,commandId:'bounds_rejected_'+i,action:'undo',targetEventId:'bounds_original'}});
+  assert.equal(status,409);assert.match(result.error,/^Invalid historical snapshot/);
+  assert.deepEqual(inventory(),before,'rejection preserves store revision, snapshot, timestamp and all immutable event rows');
+ }
+ sql.prepare('UPDATE events SET payload_json=? WHERE id=?').run(JSON.stringify(original),'bounds_original');
+ // Legacy event without a schema tag remains replayable; the same command retry is still idempotent.
+ const undo={expectedVersion:1,commandId:'bounds_legacy_undo',action:'undo',targetEventId:'bounds_original'};
+ assert.equal((await call('stores/'+hid+'/history',{data:undo}))[0],200);
+ assert.equal((await call('stores/'+hid+'/history',{data:undo}))[1].duplicate,true);
+ assert.deepEqual((await call('stores/'+hid))[1].state,state);
+}
+console.log('PASS: invalid authoritative history rejects atomically; valid legacy history and retry remain compatible.');
+{
+ const hid=(await call('stores',{data:{name:'Editor malformed access',type:'shared',initialState:state}}))[1].store.id;
+ sql.prepare("INSERT INTO memberships(store_id,user_id,email,role,created_at) VALUES(?,?,?,?,?)").run(hid,'bob','bob@example.com','editor',new Date().toISOString());
+ assert.equal((await call('stores/'+hid+'/events',{data:{expectedVersion:0,event:{id:'deep_access_original',after:{...state,rules:{count:1}}}}}))[0],200);
+ // JSON.parse can read this stored shape; the former editor snapshot gate recursively stringified access before history bounds ran.
+ const deeplyNested='{"x":'.repeat(10000)+'null'+'}'.repeat(10000);
+ const stateJson=JSON.stringify({...state,access:{schemaVersion:1,groups:{},policies:{}}}).replace('"policies":{}','"policies":{},"malformed":'+deeplyNested);
+ sql.prepare('UPDATE stores SET state_json=? WHERE id=?').run(stateJson,hid);
+ const before={store:sql.prepare('SELECT * FROM stores WHERE id=?').get(hid),events:sql.prepare('SELECT * FROM events WHERE store_id=? ORDER BY version').all(hid)};
+ const [status,result]=await call('stores/'+hid+'/history',{user:'bob',data:{expectedVersion:1,commandId:'deep_access_reject',action:'undo',targetEventId:'deep_access_original'}});
+ assert.equal(status,409);assert.match(result.error,/^Invalid historical snapshot/);
+ assert.deepEqual({store:sql.prepare('SELECT * FROM stores WHERE id=?').get(hid),events:sql.prepare('SELECT * FROM events WHERE store_id=? ORDER BY version').all(hid)},before);
+}
+console.log('PASS: non-admin history bounds malformed deeply nested access before snapshot mutation comparison.');

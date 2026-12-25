@@ -3,8 +3,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -105,7 +105,8 @@ fn rebinding_operation_id_across_payload_signer_or_tenant_is_rejected_after_rest
         Arc::new(FileOutboxJournal::new(&outbox)),
     );
     assert!(matches!(
-        p2.run(op.clone(), &env_orig, &ctx("alice", "tenant-a"), |_| Ok(())).unwrap(),
+        p2.run(op.clone(), &env_orig, &ctx("alice", "tenant-a"), |_| Ok(()))
+            .unwrap(),
         PipelineOutcome::AlreadyCommitted { .. }
     ));
 
@@ -127,7 +128,9 @@ fn failed_commit_remains_resumable_with_same_operation_id() {
     let p = AdmissionPipeline::new(
         gate(),
         Arc::new(AlwaysOk),
-        Arc::new(FileOperationLedger::new(dir.path().join("admission-ledger"))),
+        Arc::new(FileOperationLedger::new(
+            dir.path().join("admission-ledger"),
+        )),
         Arc::new(FileOutboxJournal::new(dir.path().join("admission-outbox"))),
     );
     let op = OperationId::new("op-retry-commit").unwrap();

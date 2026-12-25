@@ -33,11 +33,17 @@ fn gen1_statement(account: AuthAccount, signing_key: &SigningKey) -> BindingStat
 fn challenge_issue_verify_and_single_use_replay_rejection() {
     assert!(matches!(
         ChallengeIssuer::new("", 60),
-        Err(BindingError::Field { field: "audience", .. })
+        Err(BindingError::Field {
+            field: "audience",
+            ..
+        })
     ));
     assert!(matches!(
         ChallengeIssuer::new("https://rp.example", 0),
-        Err(BindingError::Field { field: "ttl_secs", .. })
+        Err(BindingError::Field {
+            field: "ttl_secs",
+            ..
+        })
     ));
 
     let mut registry = BindingRegistry::new();
@@ -45,7 +51,10 @@ fn challenge_issue_verify_and_single_use_replay_rejection() {
     let session = AuthenticatedAccount::from_verified_login(acct.clone());
     let sk = key(15);
     registry
-        .enrol(&session, SignedBinding::enrol(gen1_statement(acct.clone(), &sk), &sk).unwrap())
+        .enrol(
+            &session,
+            SignedBinding::enrol(gen1_statement(acct.clone(), &sk), &sk).unwrap(),
+        )
         .unwrap();
 
     let mut issuer = ChallengeIssuer::new("https://rp.example", 60).unwrap();

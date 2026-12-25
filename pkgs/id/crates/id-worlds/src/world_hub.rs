@@ -64,6 +64,17 @@ pub fn validate_world_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether a server-authenticated caller belongs to the hub's configured
+/// partition. An unpartitioned hub keeps legacy behavior; a partitioned hub
+/// admits only an exact caller match.
+#[must_use]
+pub(crate) fn caller_partition_matches(
+    partition: Option<&str>,
+    caller_jurisdiction: Option<&str>,
+) -> bool {
+    partition.is_none_or(|partition| caller_jurisdiction == Some(partition))
+}
+
 /// A boxed future, so [`WorldOpener`] stays object-safe.
 pub type OpenFuture<'a> = Pin<Box<dyn Future<Output = Result<Option<WorldService>>> + Send + 'a>>;
 
@@ -592,6 +603,25 @@ impl WorldHub {
     #[must_use]
     pub fn default_world(&self) -> &str {
         self.pin.as_deref().unwrap_or(&self.inner.default_world)
+    }
+
+    /// The server-configured storage partition, if this hub is partitioned.
+    /// This value comes from the opener configuration, never from a world
+    /// name, journal, or caller-supplied hint.
+    #[must_use]
+    pub fn partition(&self) -> Option<&str> {
+        self.inner
+            .opener
+            .as_ref()
+            .and_then(|opener| opener.partition())
+    }
+
+    /// Whether the authenticated caller belongs to this hub's configured
+    /// partition. Caller jurisdiction must be resolved by a trusted server
+    /// transport.
+    #[must_use]
+    pub fn admits_caller_jurisdiction(&self, caller_jurisdiction: Option<&str>) -> bool {
+        caller_partition_matches(self.partition(), caller_jurisdiction)
     }
 
     /// Whether `token` is the process-wide admin token.
@@ -2302,5 +2332,106 @@ impl ScheduleDelivery for HubScheduleDelivery {
                 .await
                 .unwrap_or(false)
         })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn valid_world_name_strategy() -> impl Strategy<Value = String> {
+        "[a-z0-9_-]{1,64}"
+    }
+
+    fn isolation_strategy() -> impl Strategy<Value = Isolation> {
+        prop_oneof![Just(Isolation::Isolated), Just(Isolation::Unisolated)]
+    }
+
+    proptest! {
+        #[test]
+        fn prop_validate_world_name_accepts_valid_and_rejects_oversized_or_bad_chars(
+            name in valid_world_name_strategy(),
+            extra in 1usize..=32,
+            bad_char in prop_oneof![
+                Just('/'),
+                Just('.'),
+                Just(' '),
+                Just('A'),
+                Just('Z'),
+                Just('\\'),
+                Just(':'),
+            ],
+        ) {
+            prop_assert!(validate_world_name(&name).is_ok());
+
+            let oversized = "a".repeat(MAX_WORLD_NAME_BYTES + extra);
+            prop_assert!(validate_world_name(&oversized).is_err());
+            prop_assert!(validate_world_name("").is_err());
+            prop_assert!(validate_world_name(".").is_err());
+            prop_assert!(validate_world_name("..").is_err());
+
+            let bad = format!("a{bad_char}b");
+            prop_assert!(validate_world_name(&bad).is_err());
+        }
+
+        #[test]
+        fn prop_caller_partition_matches_is_exact_when_partitioned(
+            partition in prop::option::of("[a-z0-9-]{1,16}"),
+            caller in prop::option::of("[a-z0-9-]{1,16}"),
+        ) {
+            let admitted = caller_partition_matches(partition.as_deref(), caller.as_deref());
+            match partition.as_deref() {
+                None => prop_assert!(admitted),
+                Some(p) => prop_assert_eq!(admitted, caller.as_deref() == Some(p)),
+            }
+        }
+
+        #[test]
+        fn prop_cross_world_allowed_write_implies_read_and_requires_unisolated(
+            reader in isolation_strategy(),
+            owner in isolation_strategy(),
+            owner_write in any::<bool>(),
+        ) {
+            let can_read = cross_world_allowed(CrossAccess::Read, reader, owner, owner_write);
+            let can_write = cross_world_allowed(CrossAccess::Write, reader, owner, owner_write);
+            let both_unisolated =
+                matches!((reader, owner), (Isolation::Unisolated, Isolation::Unisolated));
+
+            prop_assert_eq!(can_read, both_unisolated);
+            prop_assert_eq!(can_write, both_unisolated && owner_write);
+            if can_write {
+                prop_assert!(can_read);
+            }
+        }
+
+        #[test]
+        fn prop_directory_json_preserves_counts_flags_and_default_marker(
+            entries in prop::collection::vec(
+                (valid_world_name_strategy(), any::<bool>(), 0usize..1000),
+                0..=16,
+            ),
+            default_name in valid_world_name_strategy(),
+        ) {
+            let infos: Vec<WorldInfo> = entries
+                .iter()
+                .map(|(name, open, presence)| WorldInfo {
+                    name: name.clone(),
+                    open: *open,
+                    presence: *presence,
+                })
+                .collect();
+            let json = directory_json(&infos, &default_name);
+            prop_assert_eq!(json["default"].as_str(), Some(default_name.as_str()));
+            let arr = json["worlds"].as_array().unwrap();
+            prop_assert_eq!(arr.len(), infos.len());
+            for (item, info) in arr.iter().zip(infos.iter()) {
+                prop_assert_eq!(item["name"].as_str(), Some(info.name.as_str()));
+                prop_assert_eq!(item["loaded"].as_bool(), Some(info.open));
+                prop_assert_eq!(item["default"].as_bool(), Some(info.name == default_name));
+                prop_assert_eq!(item["presence"].as_u64(), Some(info.presence as u64));
+            }
+        }
     }
 }

@@ -22,9 +22,21 @@
 //! executed by this crate. Resolution is deterministic: the same document
 //! always resolves to the same [`ResolvedConfig`], regardless of the order
 //! overrides or allowlist entries were written in.
-//! The `negotiation` module is declared at this crate root (crate-wiring
-//! slice, #17999); the facade's downgrade integration test also includes
-//! it by path.
+//! ## Modules
+//!
+//! - [`explain`] — effective-value provenance reporting (which layer set each value).
+//! - [`links`] — link plane (`links`: control, query, send-only, and sync links).
+//! - [`namespaces`] — namespace plane (`namespaces` and registry references).
+//! - [`negotiation`] — capability negotiation and downgrade rejection (declared at
+//!   this crate root in crate-wiring slice #17999; the facade's downgrade integration
+//!   test also includes it by path).
+//! - [`peers`] — peer plane (`peers[]`, classes, and per-operation overrides).
+//! - [`planes`] — composition and authorization across configuration planes.
+//! - [`remotes`] — fan-out remote list (`fanout.remotes[]`).
+//! - [`resolve`] — layered mode and scoped behavior resolution.
+//! - [`rollout`] — staged config activation and rollback by revision.
+//! - [`storage`] — storage plane (`storage` bindings and advertised adapters).
+//! - [`tiers`] — tier map (`tiers` placement and retention policies).
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -53,7 +65,9 @@ pub use namespaces::{
     ResolvedNamespaces,
 };
 pub use peers::{OperationOverride, PeerClass, PeerEntry, PeerOperation};
-pub use planes::{Denial, LinkKind, Plane, PlaneDecision, authorize, carrier, class_allows};
+pub use planes::{
+    Denial, LinkKind, Plane, PlaneDecision, authorize, authorize_nanos, carrier, class_allows,
+};
 pub use remotes::FanoutRemote;
 pub use resolve::{LayerOverride, ResolutionInput, ResolveError, ResolvedLayers, resolve};
 pub use rollout::{

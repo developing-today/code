@@ -1,0 +1,23 @@
+[app]
+id = "grade-gpa-calc"
+name = "Grade & GPA Calculator"
+version = "0.1.0"
+description = "Solve the final-exam score needed for a target grade and compute GPA from letter grades and credits."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/grade-gpa-calc"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/grade-gpa-calc-web.wasm"
+purity = "pure"
+permissions = []

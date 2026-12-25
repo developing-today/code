@@ -232,7 +232,7 @@ pub fn validate_spec(spec: &CompileSpec) -> Result<()> {
             "{name} exceeds {MAX_COMPILE_FILE_BYTES} bytes"
         );
         std::str::from_utf8(content.as_bytes()).context("files must be UTF-8")?;
-        total += content.len();
+        total = total.saturating_add(content.len());
     }
     ensure!(
         total <= MAX_COMPILE_TOTAL_BYTES,
@@ -1104,6 +1104,11 @@ async fn compile_uncached(
 ) -> Result<(Vec<u8>, String, crate::world::ModuleProvenance)> {
     use crate::world_session::MAX_WORLD_MODULE_BYTES;
 
+    // Opt-in timing for the ignored real-Roc benchmark; no production probes.
+    #[cfg(test)]
+    let timings = std::env::var_os("ID_WORLD_COMPILE_TIMINGS").is_some();
+    #[cfg(test)]
+    let stage_started = std::time::Instant::now();
     validate_spec(spec)?;
     check_imports(spec, &compiler.modules, granted)?;
     let target = target_of(spec, compiler)?;
@@ -1133,7 +1138,11 @@ async fn compile_uncached(
     let output = PathBuf::from(&output_path);
     // The compiler is a whole LLVM process; run it on a blocking thread and
     // poll for the deadline so a hung run cannot block the runtime.
+    #[cfg(test)]
+    let staged = std::time::Instant::now();
     let run = tokio::task::spawn_blocking(move || {
+        #[cfg(test)]
+        let probe_started = std::time::Instant::now();
         // The compiler's self-reported version (#1069), probed here on
         // the blocking thread under its own deadline: a hung compiler
         // or wrapper can neither stall a Tokio worker nor outlive the
@@ -1141,6 +1150,8 @@ async fn compile_uncached(
         // rather than failing a compile whose artifact identity is
         // already pinned by `compiler_blake3`.
         let compiler_version = probe_compiler_version(&roc_bin, VERSION_PROBE_TIMEOUT);
+        #[cfg(test)]
+        let build_started = std::time::Instant::now();
         let mut command = std::process::Command::new(&roc_bin);
         let mut args = vec![
             "build".to_owned(),
@@ -1197,6 +1208,16 @@ async fn compile_uncached(
             std::thread::sleep(Duration::from_millis(25));
         };
         let captured_err = stderr_reader.join().unwrap_or_default();
+        #[cfg(test)]
+        if timings {
+            eprintln!(
+                "world compile process: stage_us={} blocking_wait_us={} probe_us={} build_us={}",
+                staged.duration_since(stage_started).as_micros(),
+                probe_started.duration_since(staged).as_micros(),
+                build_started.duration_since(probe_started).as_micros(),
+                build_started.elapsed().as_micros(),
+            );
+        }
         Ok((status, captured_err, stable_arguments, compiler_version))
     });
     let (status, captured_err, arguments, compiler_version) = run
@@ -1209,6 +1230,8 @@ async fn compile_uncached(
             tail(&captured_err, MAX_CAPTURE_BYTES)
         );
     }
+    #[cfg(test)]
+    let output_started = std::time::Instant::now();
     let provenance =
         crate::world::ModuleProvenance::SourceBuild(crate::world::SourceBuildProvenance {
             schema_version: 1,
@@ -1246,6 +1269,13 @@ async fn compile_uncached(
         },
     )
     .context("the compiled module is not a valid world module")?;
+    #[cfg(test)]
+    if timings {
+        eprintln!(
+            "world compile wasm output: read_validate_us={}",
+            output_started.elapsed().as_micros(),
+        );
+    }
     Ok((wasm, tail(&captured_err, MAX_CAPTURE_BYTES), provenance))
 }
 
@@ -1658,14 +1688,18 @@ fn apply_rlimits() -> std::io::Result<()> {
 /// The exact nightly matters: a different one produces a different module
 /// layout (found the hard way). `id world doctor` and the compile path agree
 /// on the toolchain by both going through this function.
-/// The homes under which `locate_roc` probes for the pinned nightly:
-/// exactly the non-empty `HOME`, or nothing. Pure, so the contract
-/// probe matrix (unset and empty both yield no candidate; set yields
-/// exactly that home) is unit-testable without touching the process
-/// environment.
+/// The pinned-home compiler candidate for the exactly non-empty `HOME`, or
+/// nothing. Pure, so the probe matrix is unit-testable without touching the
+/// process environment.
 fn roc_home_candidates(home: Option<String>) -> Vec<String> {
     match home {
-        Some(home) if !home.is_empty() => vec![home],
+        Some(home) if !home.is_empty() => {
+            let tag = include_str!("../../../nix/roc-version").trim();
+            let suffix = tag.strip_prefix("nightly-").unwrap_or(tag);
+            vec![format!(
+                "{home}/.local/share/plaza-tools/roc/{tag}/roc_nightly-linux_x86_64-{suffix}/roc"
+            )]
+        }
         _ => Vec::new(),
     }
 }
@@ -1675,18 +1709,10 @@ pub fn locate_roc() -> Result<String> {
     if let Ok(path) = std::env::var("ID_ROC_BIN") {
         return Ok(path);
     }
-    let tag = "nightly-2026-10-04-130536d";
-    let version = tag.trim_start_matches("nightly-");
     // Home-resolution contract (issues #5762 / #5763): the pinned-roc
-    // probe runs only under a non-empty HOME. The old candidate list
-    // probed a root-anchored path (empty HOME via unwrap_or_default)
-    // and a hardcoded "/home/user" - both are substitute directories
-    // the contract bans. With HOME unset/empty the probe is skipped
-    // and the PATH lookup below decides, so no invented home is used.
-    for home in roc_home_candidates(std::env::var("HOME").ok()) {
-        let path = format!(
-            "{home}/.local/share/plaza-tools/roc/{tag}/roc_nightly-linux_x86_64-{version}/roc"
-        );
+    // probe runs only under a non-empty HOME. With HOME unset/empty the
+    // probe is skipped and the PATH lookup below decides.
+    for path in roc_home_candidates(std::env::var("HOME").ok()) {
         if Path::new(&path).is_file() {
             return Ok(path);
         }
@@ -1704,6 +1730,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn compiler_discovery_uses_shared_roc_version() {
+        // Oracle: pkgs/id/nix/roc-version is the shared compiler tag;
+        // Nix uses its suffix (without `nightly-`) for the binary directory.
+        let tag = include_str!("../../../nix/roc-version").trim();
+        let suffix = tag.strip_prefix("nightly-").unwrap_or(tag);
+        assert_eq!(
+            roc_home_candidates(Some("/home/someone".to_owned())),
+            vec![format!(
+                "/home/someone/.local/share/plaza-tools/roc/{tag}/roc_nightly-linux_x86_64-{suffix}/roc"
+            )]
+        );
+    }
+
+    #[test]
     fn roc_home_candidates_follow_the_home_contract() {
         // Oracle: the home-resolution contract (issues #5762 / #5763) -
         // unset and empty HOME both yield no probe candidate (never a
@@ -1711,9 +1751,13 @@ mod tests {
         // exactly itself, so the pinned-roc path is unchanged.
         assert_eq!(roc_home_candidates(None), [] as [String; 0]);
         assert_eq!(roc_home_candidates(Some(String::new())), [] as [String; 0]);
+        let tag = include_str!("../../../nix/roc-version").trim();
+        let suffix = tag.strip_prefix("nightly-").unwrap_or(tag);
         assert_eq!(
             roc_home_candidates(Some("/home/someone".to_owned())),
-            vec!["/home/someone".to_owned()]
+            vec![format!(
+                "/home/someone/.local/share/plaza-tools/roc/{tag}/roc_nightly-linux_x86_64-{suffix}/roc"
+            )]
         );
     }
 
@@ -2543,6 +2587,16 @@ restore = |text| match U64.from_str(text) {
         assert_eq!(build.target, "wasm32");
         assert_eq!(build.arguments[0], "build");
         assert_eq!(build.compiler_blake3.len(), 64);
+        // #22327: the compiler's self-reported version is recorded
+        // alongside its digest in the source-build provenance, so each
+        // installed module names the compiler that built it.
+        assert_eq!(
+            build.compiler_version,
+            probe_compiler_version(
+                std::path::Path::new(&compiler.roc_bin),
+                VERSION_PROBE_TIMEOUT
+            )
+        );
         assert_eq!(build.platform_blake3.len(), 64);
         assert_eq!(build.source_blake3.len(), 64);
         // The compiled module behaves like the checked-in one.
@@ -3593,5 +3647,100 @@ mod state_only_tests {
 
         let error = locate_roc().unwrap_err();
         assert!(error.to_string().contains("world execution is unavailable"));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn safe_extra_name() -> impl Strategy<Value = String> {
+        r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,20}\.roc"
+            .prop_filter("not main.roc", |name| name != "main.roc")
+    }
+
+    proptest! {
+        #[test]
+        fn prop_validate_spec_enforces_main_roc_uniqueness_and_safe_names(
+            main_src in "[a-zA-Z0-9 \n]{0,128}",
+            extra_name in safe_extra_name(),
+            extra_src in "[a-zA-Z0-9 \n]{0,128}",
+            seed in any::<u64>(),
+            native in any::<bool>(),
+        ) {
+            let valid = CompileSpec {
+                files: vec![
+                    ("main.roc".to_owned(), main_src.clone()),
+                    (extra_name.clone(), extra_src.clone()),
+                ],
+                seed,
+                native,
+            };
+            prop_assert!(validate_spec(&valid).is_ok());
+
+            let empty = CompileSpec { files: vec![], seed, native };
+            prop_assert!(validate_spec(&empty).is_err());
+
+            let wrong_first = CompileSpec {
+                files: vec![(extra_name.clone(), extra_src.clone())],
+                seed,
+                native,
+            };
+            prop_assert!(validate_spec(&wrong_first).is_err());
+
+            let dup = CompileSpec {
+                files: vec![
+                    ("main.roc".to_owned(), main_src.clone()),
+                    (extra_name.clone(), extra_src.clone()),
+                    (extra_name, extra_src),
+                ],
+                seed,
+                native,
+            };
+            prop_assert!(validate_spec(&dup).is_err());
+
+            let dot_name = CompileSpec {
+                files: vec![
+                    ("main.roc".to_owned(), main_src.clone()),
+                    (".hidden.roc".to_owned(), "x".to_owned()),
+                ],
+                seed,
+                native,
+            };
+            prop_assert!(validate_spec(&dot_name).is_err());
+
+            let slash_name = CompileSpec {
+                files: vec![
+                    ("main.roc".to_owned(), main_src),
+                    ("sub/mod.roc".to_owned(), "x".to_owned()),
+                ],
+                seed,
+                native,
+            };
+            prop_assert!(validate_spec(&slash_name).is_err());
+        }
+
+        #[test]
+        fn prop_check_imports_blocks_ungranted_platform_modules_and_allows_granted_or_wildcard(
+            module in "[A-Z][a-zA-Z0-9]{1,12}",
+            other in "[A-Z][a-zA-Z0-9]{1,12}",
+            spaces in "[ \t]{1,4}",
+        ) {
+            prop_assume!(module != other);
+            let spec = CompileSpec {
+                files: vec![("main.roc".to_owned(), format!("import{spaces}pf.{module}"))],
+                seed: 1,
+                native: false,
+            };
+            let modules = vec![module.clone()];
+
+            prop_assert!(check_imports(&spec, &modules, &[]).is_err());
+            prop_assert!(check_imports(&spec, &modules, &[other]).is_err());
+            prop_assert!(check_imports(&spec, &modules, &[module.clone()]).is_ok());
+            prop_assert!(check_imports(&spec, &modules, &["*".to_owned()]).is_ok());
+            prop_assert!(check_imports(&spec, &[], &[]).is_ok());
+        }
     }
 }

@@ -1,0 +1,811 @@
+import lib.Ui
+import lib.Line
+import lib.RocJson
+import rng.Rng
+import lib.RocText
+import lib.RocList
+import kit.Panel
+
+## masyu: draw one loop through the centres of the cells so that it passes
+## every pearl.
+##
+## - The loop runs between the centres of side-by-side cells, never
+##   crosses itself and never branches.
+## - It goes straight through a white pearl (`o`) and turns in the cell
+##   before or the cell after it, or both.
+## - It turns on a black pearl (`*`) and goes straight through the cell
+##   before it and the cell after it.
+##
+## Pure and deterministic: each puzzle comes from the match seed and the
+## puzzle number, never from a clock, so the same commands give the same
+## puzzle on every platform.
+##
+## - `link <row> <col> <up|down|left|right>` draws a line from a cell to
+##   its neighbour, or erases it if it is there. Rows and columns count
+##   from 0. `reset` erases every line.
+## - `check` counts the pearls met, the dead ends and the branches.
+## - `hint` follows one loop that solves the puzzle: it erases the first
+##   line that loop does not use, or else draws the first line it does.
+##   Hints are counted. Any loop that meets every rule solves the puzzle.
+## - `next` deals the next puzzle once one is solved.
+## - Views and records show the pearls and the lines drawn, never the loop
+##   that hints follow.
+
+Model : {
+    seed : U64,
+    puzzle : U64,
+    rows : U64,
+    cols : U64,
+    clues : List(U8),
+    solution : List(U64),
+    right : List(Bool),
+    down : List(Bool),
+    phase : Str,
+    solved : U64,
+    hints : U64,
+    viewer : Str,
+    moves : List(Str),
+    journal : List(Str),
+    steps : U64,
+    last_msg : Str,
+}
+
+App := {}.{
+    State : Model
+
+    program : {
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+
+    stdio_program : {
+        init : U64 -> Model,
+        update : Model, Str -> Model,
+        view : Model -> Str,
+    }
+    stdio_program = {
+        init: init,
+        update: |m, line| update(m, 1, line),
+        view: stdio_view,
+    }
+}
+
+max_journal : U64
+max_journal = 40
+
+max_moves : U64
+max_moves = 5000
+
+viewers : List(Str)
+viewers = ["p1", "spectator"]
+
+## Line bits of a cell: up, right, down, left.
+up_bit : U64
+up_bit = 1
+
+right_bit : U64
+right_bit = 2
+
+down_bit : U64
+down_bit = 4
+
+left_bit : U64
+left_bit = 8
+
+## The pearls of each puzzle (`o` white, `*` black) and one loop that
+## solves it, one hex digit of line bits per cell. A deal flips them by
+## the seed.
+puzzles : List({ clues : List(Str), loop : List(Str) })
+puzzles = [
+    {
+        clues: ["......", ".*o...", ".o....", "..o...", ".....o", "..o.o."],
+        loop: ["0006c0", "06a93c", "050005", "03ac05", "06a905", "03aaa9"],
+    },
+    {
+        clues: ["*o..o.", "....o.", "...o..", "..*o..", "o.....", "*o*..."],
+        loop: ["6aaaac", "506aa9", "503aac", "506aa9", "505000", "3a9000"],
+    },
+    {
+        clues: [".*...o.", ".o....o", "..o*...", "...o...", ".......", "......o", "...*.o*"],
+        loop: ["06aaaac", "0500005", "03ac005", "0005005", "0005005", "0005005", "0003aa9"],
+    },
+    {
+        clues: [".......", "..*o..o", "..o....", "..*....", ".......", "......o", ".*...o*"],
+        loop: ["000006c", "006ac55", "0050395", "6a90005", "3c00005", "0500005", "03aaaa9"],
+    },
+    {
+        clues: ["...o....", "..o....o", "..*o....", "..*o....", "..o.....", "........", "....o..o", "....*.o."],
+        loop: ["006aaaac", "00500005", "003ac005", "006a9005", "00500005", "0056c005", "00395005", "00003aa9"],
+    },
+    {
+        clues: ["........", "....oo*.", "*o......", "........", "........", "......o.", "o.......", "*o..o..."],
+        loop: ["00000000", "0006aac0", "6aa90050", "50000050", "50000690", "500003ac", "506c0069", "3a93aa90"],
+    },
+]
+
+init : U64 -> Model
+init = |seed| new_match(if seed == 0 { 1 } else { seed % 1000000007 }, "p1")
+
+new_match : U64, Str -> Model
+new_match = |seed, viewer| {
+    blank = {
+        seed: seed,
+        puzzle: 0,
+        rows: 0,
+        cols: 0,
+        clues: [],
+        solution: [],
+        right: [],
+        down: [],
+        phase: "draw",
+        solved: 0,
+        hints: 0,
+        viewer: viewer,
+        moves: [],
+        journal: [],
+        steps: 0,
+        last_msg: "",
+    }
+    deal(blank)
+}
+
+wants : Model -> Str
+wants = |_model| "{}"
+
+# --- Puzzles -------------------------------------------------------------------
+
+hex_value : U8 -> U64
+hex_value = |b| if b >= 97 { (b - 87).to_u64() } else if b >= 48 and b <= 57 { (b - 48).to_u64() } else { 0 }
+
+## Swap two bits of a cell's line bits.
+swap_bits : U64, U64, U64 -> U64
+swap_bits = |v, a, b| {
+    has_a = U64.bitwise_and(v, a) != 0
+    has_b = U64.bitwise_and(v, b) != 0
+    rest = U64.bitwise_and(v, 15 - a - b)
+    rest + (if has_a { b } else { 0 }) + (if has_b { a } else { 0 })
+}
+
+## Deal the next puzzle: which one, and how it is flipped, come from the
+## seed and the puzzle number.
+deal : Model -> Model
+deal = |model| {
+    puzzle = model.puzzle + 1
+    pick = List.get(puzzles, (model.seed + puzzle) % List.len(puzzles)) ?? { clues: [], loop: [] }
+    variant = (Rng.step(model.seed * 2654435761 + puzzle * 40503 + 11) / 1024) % 4
+    flip_lr = variant % 2 == 1
+    flip_ud = variant >= 2
+    turn_rows = |lines| {
+        across = if flip_lr { List.map(lines, |l| backwards(Str.to_utf8(l))) } else { List.map(lines, Str.to_utf8) }
+        if flip_ud { backwards(across) } else { across }
+    }
+    clue_rows = turn_rows(pick.clues)
+    loop_rows = turn_rows(pick.loop)
+    fix = |v| {
+        a = if flip_lr { swap_bits(v, right_bit, left_bit) } else { v }
+        if flip_ud { swap_bits(a, up_bit, down_bit) } else { a }
+    }
+    height = List.len(clue_rows)
+    width = List.len(List.first(clue_rows) ?? [])
+    size = height * width
+    dealt = log(
+        {
+            ..model,
+            puzzle: puzzle,
+            rows: height,
+            cols: width,
+            clues: flat_map(clue_rows, |r| r),
+            solution: List.map(flat_map(loop_rows, |r| r), |b| fix(hex_value(b))),
+            right: List.repeat(Bool.False, size),
+            down: List.repeat(Bool.False, size),
+            phase: "draw",
+        },
+        "puzzle ${U64.to_str(puzzle)}: ${U64.to_str(height)} by ${U64.to_str(width)}",
+    )
+    { ..dealt, last_msg: "DEAL puzzle ${U64.to_str(puzzle)} ${U64.to_str(height)}x${U64.to_str(width)}" }
+}
+
+# --- Lines ---------------------------------------------------------------------
+
+## Edges are numbered twice the cell, plus 1 for the line down from it; an
+## even number is the line right from it.
+has_edge : Model, U64 -> Bool
+has_edge = |model, k| if k % 2 == 0 { List.get(model.right, k / 2) ?? Bool.False } else { List.get(model.down, k / 2) ?? Bool.False }
+
+real_edge : Model, U64 -> Bool
+real_edge = |model, k| {
+    i = k / 2
+    if i >= model.rows * model.cols { Bool.False } else if k % 2 == 0 { i % model.cols + 1 < model.cols } else { i / model.cols + 1 < model.rows }
+}
+
+all_edges : Model -> List(U64)
+all_edges = |model| List.keep_if(RocList.indices(model.rows * model.cols * 2), |k| real_edge(model, k))
+
+wanted_edge : Model, U64 -> Bool
+wanted_edge = |model, k| {
+    v = List.get(model.solution, k / 2) ?? 0
+    U64.bitwise_and(v, if k % 2 == 0 { right_bit } else { down_bit }) != 0
+}
+
+flip_edge : Model, U64 -> Model
+flip_edge = |model, k| {
+    i = k / 2
+    if k % 2 == 0 {
+        { ..model, right: List.map_with_index(model.right, |x, j| if j == i { !(x) } else { x }) }
+    } else {
+        { ..model, down: List.map_with_index(model.down, |x, j| if j == i { !(x) } else { x }) }
+    }
+}
+
+## The line bits of a cell as drawn.
+bits : Model, U64 -> U64
+bits = |model, i| {
+    up = i >= model.cols and has_edge(model, (i - model.cols) * 2 + 1)
+    left = i % model.cols > 0 and has_edge(model, (i - 1) * 2)
+    (if up { up_bit } else { 0 }) + (if has_edge(model, i * 2) { right_bit } else { 0 }) + (if has_edge(model, i * 2 + 1) { down_bit } else { 0 }) + (if left { left_bit } else { 0 })
+}
+
+degree : Model, U64 -> U64
+degree = |model, i| {
+    v = bits(model, i)
+    List.len(List.keep_if([up_bit, right_bit, down_bit, left_bit], |b| U64.bitwise_and(v, b) != 0))
+}
+
+## The cells a cell's lines lead to.
+linked : Model, U64 -> List(U64)
+linked = |model, i| {
+    v = bits(model, i)
+    steps = [{ b: up_bit, to: i - (if i >= model.cols { model.cols } else { 0 }) }, { b: right_bit, to: i + 1 }, { b: down_bit, to: i + model.cols }, { b: left_bit, to: if i > 0 { i - 1 } else { 0 } }]
+    List.map(List.keep_if(steps, |s| U64.bitwise_and(v, s.b) != 0), |s| s.to)
+}
+
+straight : Model, U64 -> Bool
+straight = |model, i| {
+    v = bits(model, i)
+    v == up_bit + down_bit or v == right_bit + left_bit
+}
+
+cells_of : Model -> List(U64)
+cells_of = |model| RocList.indices(model.rows * model.cols)
+
+pearls : Model -> List(U64)
+pearls = |model| List.keep_if(cells_of(model), |i| (List.get(model.clues, i) ?? 46) != 46)
+
+## A pearl whose rule holds for the lines drawn around it.
+pearl_met : Model, U64 -> Bool
+pearl_met = |model, i| {
+    next = linked(model, i)
+    if degree(model, i) != 2 or List.any(next, |j| degree(model, j) != 2) {
+        Bool.False
+    } else if (List.get(model.clues, i) ?? 46) == 111 {
+        straight(model, i) and List.any(next, |j| !(straight(model, j)))
+    } else {
+        !(straight(model, i)) and List.all(next, |j| straight(model, j))
+    }
+}
+
+## How long the loop through a cell is, or 0 if the walk from it does not
+## come back.
+loop_length : Model, U64 -> U64
+loop_length = |model, start| {
+    n = model.rows * model.cols
+    walked = List.fold(RocList.indices(n), { prev: start, cur: start, back: 0 }, |acc, s| {
+        if acc.back > 0 {
+            acc
+        } else {
+            ahead = List.keep_if(linked(model, acc.cur), |j| j != acc.prev or s == 0)
+            to = List.first(ahead) ?? acc.cur
+            { prev: acc.cur, cur: to, back: if to == start { s + 1 } else { 0 } }
+        }
+    })
+    walked.back
+}
+
+## Every rule holds: one loop, no dead end or branch, every pearl met.
+solved_now : Model -> Bool
+solved_now = |model| {
+    used = List.keep_if(cells_of(model), |i| degree(model, i) > 0)
+    first = List.first(used) ?? 0
+    !(List.is_empty(used))
+    and List.all(used, |i| degree(model, i) == 2)
+    and loop_length(model, first) == List.len(used)
+    and List.all(pearls(model), |i| pearl_met(model, i))
+}
+
+# --- Command dispatch --------------------------------------------------------
+
+update : Model, U64, Str -> Model
+update = |model, _pid, raw| {
+    cmd = Line.parse_line(raw)
+    next = match cmd.command {
+        "" => model
+        "as" => handle_as(model, arg(cmd.args, 0))
+        "link" => act(model, Str.join_with(List.prepend(cmd.args, "link"), " "))
+        "reset" => act(model, Str.join_with(List.prepend(cmd.args, "reset"), " "))
+        "check" => act(model, Str.join_with(List.prepend(cmd.args, "check"), " "))
+        "hint" => act(model, Str.join_with(List.prepend(cmd.args, "hint"), " "))
+        "next" => act(model, Str.join_with(List.prepend(cmd.args, "next"), " "))
+        "new" => handle_new(model, arg(cmd.args, 0))
+        "help" => { ..model, last_msg: help_text }
+        "quit" => { ..model, last_msg: "BYE masyu" }
+        _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
+    }
+    if cmd.command == "" { next } else { { ..next, steps: next.steps + 1 } }
+}
+
+help_text : Str
+help_text = "COMMANDS: as p1|spectator | link <row> <col> <up|down|left|right> | reset | check | hint | next | new <seed> | quit. Rows and columns count from 0; o is a white pearl, * a black pearl"
+
+handle_as : Model, Str -> Model
+handle_as = |model, who| {
+    if List.any(viewers, |v| v == who) {
+        { ..model, viewer: who, last_msg: "VIEWER ${who}" }
+    } else {
+        { ..model, last_msg: "ERROR: invalid_viewer" }
+    }
+}
+
+handle_new : Model, Str -> Model
+handle_new = |model, seed_text| {
+    seed = RocText.digits_u64_or(seed_text, 12, 0)
+    if seed == 0 {
+        { ..model, last_msg: "ERROR: invalid_seed" }
+    } else {
+        fresh = new_match(seed % 1000000007, model.viewer)
+        { ..fresh, last_msg: "NEW match ${fresh.last_msg}" }
+    }
+}
+
+fail : Model, Str -> Model
+fail = |model, why| { ..model, last_msg: "ERROR: ${why}" }
+
+## One move by the solver, written the way it is kept in the move list. An
+## accepted move is appended to the list, so a snapshot can replay it.
+act : Model, Str -> Model
+act = |model, text| {
+    words = List.keep_if(Str.split_on(text, " "), |w| w != "")
+    if model.viewer != "p1" {
+        fail(model, "only_p1_draws")
+    } else if List.len(model.moves) >= max_moves {
+        fail(model, "match_too_long")
+    } else {
+        moved = match arg(words, 0) {
+            "link" => do_link(model, arg(words, 1), arg(words, 2), arg(words, 3))
+            "reset" => do_reset(model)
+            "check" => do_check(model)
+            "hint" => do_hint(model)
+            "next" => do_next(model)
+            _ => fail(model, "unknown_move")
+        }
+        if Str.starts_with(moved.last_msg, "ERROR") {
+            moved
+        } else {
+            { ..moved, moves: List.append(model.moves, Str.join_with(words, " ")) }
+        }
+    }
+}
+
+spot : Model, U64 -> Str
+spot = |model, i| "row ${U64.to_str(i / model.cols)} col ${U64.to_str(i % model.cols)}"
+
+edge_name : Model, U64 -> Str
+edge_name = |model, k| "${spot(model, k / 2)} ${if k % 2 == 0 { "right" } else { "down" }}"
+
+## After a change to the lines: solved when every rule holds.
+settle : Model, Str -> Model
+settle = |model, said| {
+    if solved_now(model) {
+        done = log({ ..model, phase: "done", solved: model.solved + 1 }, "puzzle ${U64.to_str(model.puzzle)} solved")
+        { ..done, last_msg: "${said} SOLVED puzzle ${U64.to_str(model.puzzle)}" }
+    } else {
+        { ..model, last_msg: said }
+    }
+}
+
+## The edge from a cell in a direction, or none.
+edge_of : Model, U64, U64, Str -> U64
+edge_of = |model, r, c, dir| {
+    i = r * model.cols + c
+    if r >= model.rows or c >= model.cols {
+        9999
+    } else {
+        k = match dir {
+            "right" => i * 2
+            "r" => i * 2
+            "down" => i * 2 + 1
+            "d" => i * 2 + 1
+            "left" => if c > 0 { (i - 1) * 2 } else { 9999 }
+            "l" => if c > 0 { (i - 1) * 2 } else { 9999 }
+            "up" => if r > 0 { (i - model.cols) * 2 + 1 } else { 9999 }
+            "u" => if r > 0 { (i - model.cols) * 2 + 1 } else { 9999 }
+            _ => 9998
+        }
+        if k == 9998 or k == 9999 { k } else if real_edge(model, k) { k } else { 9999 }
+    }
+}
+
+do_link : Model, Str, Str, Str -> Model
+do_link = |model, row_text, col_text, dir| {
+    r = RocText.digits_u64_or(row_text, 12, 9999)
+    c = RocText.digits_u64_or(col_text, 12, 9999)
+    k = edge_of(model, r, c, dir)
+    if model.phase != "draw" {
+        fail(model, "solved_say_next")
+    } else if r >= model.rows or c >= model.cols {
+        fail(model, "not_a_cell")
+    } else if k == 9998 {
+        fail(model, "bad_direction")
+    } else if k == 9999 {
+        fail(model, "off_board")
+    } else {
+        flipped = flip_edge(model, k)
+        said = if has_edge(flipped, k) { "LINK ${edge_name(model, k)}" } else { "ERASE ${edge_name(model, k)}" }
+        settle(flipped, said)
+    }
+}
+
+do_reset : Model -> Model
+do_reset = |model| {
+    size = model.rows * model.cols
+    if model.phase != "draw" {
+        fail(model, "solved_say_next")
+    } else {
+        { ..model, right: List.repeat(Bool.False, size), down: List.repeat(Bool.False, size), last_msg: "RESET" }
+    }
+}
+
+do_check : Model -> Model
+do_check = |model| {
+    cells = cells_of(model)
+    met = List.len(List.keep_if(pearls(model), |i| pearl_met(model, i)))
+    ends = List.len(List.keep_if(cells, |i| degree(model, i) == 1))
+    branches = List.len(List.keep_if(cells, |i| degree(model, i) > 2))
+    { ..model, last_msg: "CHECK ${U64.to_str(met)} of ${U64.to_str(List.len(pearls(model)))} pearls met; ${U64.to_str(ends)} dead ends; ${U64.to_str(branches)} branches" }
+}
+
+do_hint : Model -> Model
+do_hint = |model| {
+    edges = all_edges(model)
+    extra = List.keep_if(edges, |k| has_edge(model, k) and !(wanted_edge(model, k)))
+    missing = List.keep_if(edges, |k| !(has_edge(model, k)) and wanted_edge(model, k))
+    if model.phase != "draw" {
+        fail(model, "solved_say_next")
+    } else {
+        match List.first(extra) {
+            Ok(k) => {
+                flipped = flip_edge(model, k)
+                hinted = log({ ..flipped, hints: model.hints + 1 }, "hint: erase ${edge_name(model, k)}")
+                settle(hinted, "HINT erase ${edge_name(model, k)}")
+            }
+            Err(_) => {
+                k = List.first(missing) ?? 0
+                flipped = flip_edge(model, k)
+                hinted = log({ ..flipped, hints: model.hints + 1 }, "hint: link ${edge_name(model, k)}")
+                settle(hinted, "HINT link ${edge_name(model, k)}")
+            }
+        }
+    }
+}
+
+do_next : Model -> Model
+do_next = |model| if model.phase == "draw" { fail(model, "puzzle_in_progress") } else { deal(model) }
+
+# --- Projection ----------------------------------------------------------------
+
+glyph : Model, U64 -> Str
+glyph = |model, i| {
+    clue = List.get(model.clues, i) ?? 46
+    if clue == 111 { "o" } else if clue == 42 { "*" } else if degree(model, i) > 0 { "+" } else { "." }
+}
+
+## A cell and the line to its right.
+cell_text : Model, U64 -> Str
+cell_text = |model, i| {
+    joint = if i % model.cols + 1 < model.cols { if has_edge(model, i * 2) { "--" } else { "  " } } else { "" }
+    "${glyph(model, i)}${joint}"
+}
+
+## The board at double size: cells with the lines between them.
+grid_lines : Model -> List(Str)
+grid_lines = |model| {
+    header = Str.join_with(List.map(RocList.indices(model.cols), |c| RocText.pad_left(U64.to_str(c), 2)), " ")
+    cell_row = |r| "${RocText.pad_left(U64.to_str(r), 2)}  ${Str.join_with(List.map(RocList.indices(model.cols), |col| cell_text(model, r * model.cols + col)), "")}"
+    gap_row = |r| "    ${Str.join_with(List.map(RocList.indices(model.cols), |c| if has_edge(model, (r * model.cols + c) * 2 + 1) { "|  " } else { "   " }), "")}"
+    rows_drawn = flat_map(RocList.indices(model.rows), |r| if r + 1 < model.rows { [cell_row(r), gap_row(r)] } else { [cell_row(r)] })
+    List.prepend(rows_drawn, "   ${header}")
+}
+
+tally : Model -> Str
+tally = |model| "solved ${U64.to_str(model.solved)}, hints ${U64.to_str(model.hints)}"
+
+## The lines anyone may see: the pearls, the lines drawn and the tally.
+projection : Model -> List(Str)
+projection = |model| {
+    drawn = List.len(List.keep_if(all_edges(model), |k| has_edge(model, k)))
+    state = if model.phase == "done" { "solved; say next for another puzzle" } else { "${U64.to_str(drawn)} lines drawn" }
+    List.concat(["puzzle ${U64.to_str(model.puzzle)}: ${state}", "tally: ${tally(model)}"], grid_lines(model))
+}
+
+status_line : Model -> Str
+status_line = |model| "MASYU viewer=${model.viewer} puzzle=${U64.to_str(model.puzzle)} board=${U64.to_str(model.rows)}x${U64.to_str(model.cols)} phase=${model.phase} solved=${U64.to_str(model.solved)} hints=${U64.to_str(model.hints)}"
+
+view : Model -> Str
+view = |model| layout(model, 80, 24)
+
+layout : Model, U64, U64 -> Str
+layout = |model, width, height| {
+    w = if width == 0 { 80 } else { width }
+    h = if height == 0 { 24 } else { height }
+    n = List.len(model.journal)
+    journal = List.map(List.drop_first(model.journal, if n > 12 { n - 12 } else { 0 }), Ui.item_text)
+    root = Ui.document([
+        Ui.page("Masyu", [
+            Ui.heading(1, "Masyu as seen by ${model.viewer}"),
+            Ui.alert("info", model.last_msg),
+            Ui.panel("Board", [Ui.list("unordered", List.map(projection(model), Ui.item_text))]),
+            Ui.panel("Journal", [Ui.list("ordered", journal)]),
+            Ui.status_bar_text("masyu", "${status_line(model)} vp=${U64.to_str(w)}x${U64.to_str(h)}"),
+        ]),
+    ])
+    Ui.render_json(Ui.doc("Masyu", root, [
+        Ui.action("check", "check", "Check"),
+        Ui.action("hint", "hint", "Hint"),
+        Ui.action("next", "next", "Next puzzle"),
+        Ui.action("new", "new 1", "New match"),
+        Ui.action("help", "help", "Help"),
+    ]))
+}
+
+stdio_view : Model -> Str
+stdio_view = |model| Panel.table_text(status_line(model), projection(model), model.last_msg)
+
+# --- Records, snapshot, restore ------------------------------------------------
+
+hex_digit : U64 -> U8
+hex_digit = |v| List.get(Str.to_utf8("0123456789abcdef"), v) ?? 48
+
+## Records carry the pearls, the lines drawn, the tally and the journal,
+## never the loop that hints follow.
+records : Model -> Str
+records = |model| RocJson.encode_or(RocJson.Object([
+    { key: "app_id", value: RocJson.String("masyu") },
+    { key: "viewer", value: RocJson.String(model.viewer) },
+    { key: "puzzle", value: num(model.puzzle) },
+    { key: "phase", value: RocJson.String(model.phase) },
+    { key: "rows", value: num(model.rows) },
+    { key: "cols", value: num(model.cols) },
+    { key: "pearls", value: RocJson.Array(List.map(RocList.indices(model.rows), |r| RocJson.String(RocText.text_of(List.sublist(model.clues, { start: r * model.cols, len: model.cols }))))) },
+    { key: "lines", value: RocJson.Array(List.map(RocList.indices(model.rows), |r| RocJson.String(RocText.text_of(List.map(RocList.indices(model.cols), |c| hex_digit(bits(model, r * model.cols + c))))))) },
+    { key: "solved", value: num(model.solved) },
+    { key: "hints", value: num(model.hints) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
+    { key: "steps", value: num(model.steps) },
+    { key: "last_msg", value: RocJson.String(model.last_msg) },
+    {
+        key: "app_result",
+        value: RocJson.Object([
+            { key: "app_id", value: RocJson.String("masyu") },
+            { key: "result_kind", value: RocJson.String("puzzle") },
+            { key: "players", value: RocJson.Array([RocJson.String("p1")]) },
+            { key: "outcome", value: RocJson.String(if model.phase == "done" { "solved" } else { "in_progress" }) },
+        ]),
+    },
+]), "{}")
+
+num : U64 -> RocJson
+num = |n| RocJson.Number(U64.to_str(n))
+
+## A snapshot is the seed and the accepted moves; restore replays them, so
+## every puzzle is the one the seed dealt. A move list that does not replay
+## is refused.
+snapshot : Model -> Str
+snapshot = |model| RocJson.encode_or(RocJson.Object([
+    { key: "v", value: RocJson.String("MASYU-1") },
+    { key: "seed", value: num(model.seed) },
+    { key: "moves", value: RocJson.from_strings(model.moves) },
+    { key: "viewer", value: RocJson.String(model.viewer) },
+    { key: "steps", value: num(model.steps) },
+    { key: "last_msg", value: RocJson.String(model.last_msg) },
+]), "{}")
+
+replay : Model, Str -> Model
+replay = |model, line| if Str.starts_with(model.last_msg, "ERROR") { model } else { act(model, line) }
+
+restore : Str -> Model
+restore = |raw| match RocJson.decode(raw) {
+    Err(_) => init(0)
+    Ok(obj) =>
+        if RocJson.get_string_or(obj, "v", "") != "MASYU-1" {
+            init(0)
+        } else {
+            seed = RocJson.get_u64_or(obj, "seed", 0)
+            viewer = RocJson.get_string_or(obj, "viewer", "p1")
+            moves = RocJson.get_strings_or(obj, "moves", [])
+            steps = RocJson.get_u64_or(obj, "steps", 0)
+            if seed == 0 or seed >= 1000000007 or List.len(moves) > max_moves or !(List.any(viewers, |v| v == viewer)) {
+                init(0)
+            } else {
+                played = List.fold(moves, new_match(seed, "p1"), replay)
+                if Str.starts_with(played.last_msg, "ERROR") or List.len(played.moves) != List.len(moves) {
+                    init(0)
+                } else {
+                    { ..played, viewer: viewer, steps: steps, last_msg: RocJson.get_string_or(obj, "last_msg", "") }
+                }
+            }
+        }
+}
+
+# --- Small helpers -------------------------------------------------------------
+
+log : Model, Str -> Model
+log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
+
+flat_map : List(a), (a -> List(b)) -> List(b)
+flat_map = |list, f| List.fold(list, [], |acc, x| List.concat(acc, f(x)))
+
+backwards : List(a) -> List(a)
+backwards = |list| List.fold(list, [], |acc, x| List.prepend(acc, x))
+arg : List(Str), U64 -> Str
+arg = |args, idx| List.get(args, idx) ?? ""
+
+
+# --- Tests ---------------------------------------------------------------------
+
+run : Model, List(Str) -> Model
+run = |model, lines| List.fold(lines, model, |m, line| update(m, 1, line))
+
+has_text : Str, Str -> Bool
+has_text = |hay, needle| List.len(Str.split_on(hay, needle)) > 1
+
+## The link commands that draw the loop hints follow.
+loop_lines : Model -> List(Str)
+loop_lines = |model| List.map(List.keep_if(all_edges(model), |k| wanted_edge(model, k)), |k| {
+    i = k / 2
+    "link ${U64.to_str(i / model.cols)} ${U64.to_str(i % model.cols)} ${if k % 2 == 0 { "right" } else { "down" }}"
+})
+
+## A puzzle with its hint loop drawn.
+drawn : Model -> Model
+drawn = |model| List.fold(all_edges(model), model, |m, k| if wanted_edge(m, k) { flip_edge(m, k) } else { m })
+
+# Every stored puzzle, in every flip, has a loop that meets all its rules,
+# and every pearl sits on it.
+expect List.all(RocList.indices(24), |s| {
+    m = init(s + 1)
+    d = drawn(m)
+    solved_now(d) and List.all(cells_of(m), |i| bits(d, i) == (List.get(m.solution, i) ?? 99))
+    and List.len(pearls(m)) >= 6
+})
+expect List.len(puzzles) == 6 and List.all(puzzles, |p| List.len(p.clues) == List.len(p.loop))
+
+# Flips swap the line bits with the board.
+expect swap_bits(right_bit + down_bit, right_bit, left_bit) == left_bit + down_bit and swap_bits(up_bit, up_bit, down_bit) == down_bit and swap_bits(5, 1, 4) == 5
+
+# Deals: the same seed deals the same puzzle, with no lines drawn.
+expect {
+    m = init(42)
+    m.puzzle == 1 and m.phase == "draw" and init(42).clues == m.clues and init(42).solution == m.solution
+    and Str.starts_with(m.last_msg, "DEAL puzzle 1") and List.all(all_edges(m), |k| !(has_edge(m, k)))
+    and List.len(List.keep_if(RocList.indices(12), |s| init(s + 1).clues != init(s + 2).clues)) > 0
+}
+
+# Linking and erasing lines, and reset.
+expect {
+    m = init(5)
+    a = run(m, ["link 1 1 right"])
+    b = run(a, ["link 1 2 l"])
+    c = run(a, ["link 1 1 down", "link 2 1 up"])
+    d = run(a, ["link 2 2 up", "reset"])
+    a.last_msg == "LINK row 1 col 1 right" and has_edge(a, (1 * m.cols + 1) * 2) and degree(a, 1 * m.cols + 2) == 1
+    and b.last_msg == "ERASE row 1 col 1 right" and !(has_edge(b, (1 * m.cols + 1) * 2))
+    and degree(c, 1 * m.cols + 1) == 1 and List.len(c.moves) == 3
+    and d.last_msg == "RESET" and List.all(all_edges(d), |k| !(has_edge(d, k))) and List.len(d.moves) == 3
+}
+
+# Refusals leave the puzzle as it was.
+expect {
+    m = init(5)
+    run(m, ["link 0 0 up"]).last_msg == "ERROR: off_board"
+    and run(m, ["link 0 0 left"]).last_msg == "ERROR: off_board"
+    and run(m, ["link 0 ${U64.to_str(m.cols - 1)} right"]).last_msg == "ERROR: off_board"
+    and run(m, ["link ${U64.to_str(m.rows - 1)} 0 down"]).last_msg == "ERROR: off_board"
+    and run(m, ["link 0 0 sideways"]).last_msg == "ERROR: bad_direction"
+    and run(m, ["link 99 0 down"]).last_msg == "ERROR: not_a_cell"
+    and run(m, ["link x 0 down"]).last_msg == "ERROR: not_a_cell"
+    and run(m, ["next"]).last_msg == "ERROR: puzzle_in_progress"
+    and run(m, ["as spectator", "link 1 1 right"]).last_msg == "ERROR: only_p1_draws"
+    and run(m, ["as bob"]).last_msg == "ERROR: invalid_viewer"
+    and run(m, ["new 0"]).last_msg == "ERROR: invalid_seed"
+    and run(m, ["frob"]).last_msg == "ERROR: unknown_command frob"
+    and run(m, ["link 0 0 up", "next"]).moves == []
+}
+
+# Check counts pearls met, dead ends and branches.
+expect {
+    m = init(7)
+    t = run(m, ["link 1 1 right", "link 1 1 down", "link 1 1 left", "check"])
+    full = run(drawn(m), ["check"])
+    run(m, ["check"]).last_msg == "CHECK 0 of ${U64.to_str(List.len(pearls(m)))} pearls met; 0 dead ends; 0 branches"
+    and has_text(t.last_msg, "3 dead ends; 1 branches")
+    and full.last_msg == "CHECK ${U64.to_str(List.len(pearls(m)))} of ${U64.to_str(List.len(pearls(m)))} pearls met; 0 dead ends; 0 branches"
+}
+
+# Drawing the loop by hand solves the puzzle, and next deals another.
+expect {
+    m = init(9)
+    s = run(m, loop_lines(m))
+    nxt = run(s, ["next"])
+    s.phase == "done" and s.solved == 1 and has_text(s.last_msg, "SOLVED puzzle 1") and s.hints == 0
+    and run(s, ["link 0 0 right"]).last_msg == "ERROR: solved_say_next"
+    and run(s, ["hint"]).last_msg == "ERROR: solved_say_next"
+    and run(s, ["reset"]).last_msg == "ERROR: solved_say_next"
+    and nxt.puzzle == 2 and nxt.phase == "draw" and nxt.solved == 1 and List.all(all_edges(nxt), |k| !(has_edge(nxt, k)))
+}
+
+# Solving checks the rules, not the hint loop.
+expect {
+    m = init(9)
+    blind = { ..m, solution: List.repeat(0, List.len(m.solution)) }
+    run(blind, loop_lines(m)).phase == "done"
+}
+
+# A loop that misses a pearl, or two loops, does not solve.
+expect {
+    m = init(11)
+    box = run({ ..m, clues: List.repeat(46, List.len(m.clues)) }, ["link 0 0 right", "link 0 1 down", "link 1 1 left", "link 1 0 up"])
+    two = run({ ..m, clues: List.repeat(46, List.len(m.clues)) }, ["link 0 0 right", "link 0 1 down", "link 1 1 left", "link 3 3 right", "link 3 4 down", "link 4 4 left", "link 4 3 up", "link 1 0 up"])
+    box.phase == "done" and two.phase == "draw" and loop_length(two, 0) == 4
+    and run(m, ["link 0 0 right", "link 0 1 down", "link 1 1 left", "link 1 0 up"]).phase == "draw"
+}
+
+# Hints erase wrong lines first, then draw the rest, and finish the puzzle.
+expect {
+    m = init(13)
+    wrong = List.first(List.keep_if(all_edges(m), |k| !(wanted_edge(m, k)))) ?? 0
+    bad = flip_edge(m, wrong)
+    h = run(bad, ["hint"])
+    finished = run(m, List.repeat("hint", 80))
+    !(has_edge(h, wrong)) and has_text(h.last_msg, "HINT erase") and h.hints == 1
+    and finished.phase == "done" and finished.hints == List.len(loop_lines(m))
+}
+
+# Records and views show pearls and lines, never the hint loop.
+expect {
+    m = run(init(15), ["hint", "hint"])
+    r = records(m)
+    has_text(r, "\"app_id\":\"masyu\"") and has_text(r, "\"pearls\"") and has_text(r, "\"lines\"") and !(has_text(r, "solution")) and !(has_text(r, "loop"))
+    and has_text(view(m), "Masyu") and has_text(stdio_view(m), "MASYU viewer=p1 puzzle=1") and has_text(stdio_view(m), "2 lines drawn")
+}
+
+# Snapshots restore at every step and the restored puzzle finishes.
+expect {
+    m = init(23)
+    lines = ["link 1 1 right", "hint", "check", "link 0 0 up", "as spectator", "as p1", "link 1 1 right", "reset", "hint", "hint"]
+    walked = List.fold(lines, { model: m, ok: Bool.True }, |acc, line| {
+        nxt = run(acc.model, [line])
+        { model: nxt, ok: acc.ok and restore(snapshot(nxt)) == nxt }
+    })
+    back = restore(snapshot(walked.model))
+    done = run(back, List.repeat("hint", 80))
+    walked.ok and back.seed == 23 and done.phase == "done" and run(done, ["next"]).puzzle == 2
+}
+
+# A bad snapshot gives a fresh match.
+expect restore("junk") == init(0) and restore("junk").seed == 1
+expect restore("{\"v\":\"MASYU-1\",\"seed\":5,\"moves\":[\"link 0 0 up\"],\"viewer\":\"p1\"}") == init(0)
+expect restore("{\"v\":\"MASYU-1\",\"seed\":5,\"moves\":[],\"viewer\":\"bob\"}") == init(0)
+
+# Commands: help, quit, new.
+expect {
+    m = init(3)
+    has_text(run(m, ["help"]).last_msg, "COMMANDS") and run(m, ["quit"]).last_msg == "BYE masyu"
+    and run(m, ["new 77"]).seed == 77 and Str.starts_with(run(m, ["new 77"]).last_msg, "NEW match DEAL")
+    and run(m, ["", "help"]).steps == 1
+}

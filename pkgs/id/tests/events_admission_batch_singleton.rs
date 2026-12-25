@@ -55,7 +55,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -121,21 +127,25 @@ fn singleton_batch_admits_and_replays_cleanly() {
     let env = carrier_domain(EVENTS_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
     let context = ctx("alice", TENANT_A);
 
-    let out1 = admission
-        .admit_batch(
-            &mut store,
-            &[BatchAdmissionItem::new(op("op-bs-1"), &env, &context)],
-            0,
-        );
+    let out1 = admission.admit_batch(
+        &mut store,
+        &[BatchAdmissionItem::new(op("op-bs-1"), &env, &context)],
+        0,
+    );
     assert_eq!(out1.len(), 1);
-    assert!(matches!(&out1[0], Ok(EventsAdmissionOutcome::Committed { .. })));
+    assert!(matches!(
+        &out1[0],
+        Ok(EventsAdmissionOutcome::Committed { .. })
+    ));
 
-    let out2 = admission
-        .admit_batch(
-            &mut store,
-            &[BatchAdmissionItem::new(op("op-bs-1"), &env, &context)],
-            0,
-        );
+    let out2 = admission.admit_batch(
+        &mut store,
+        &[BatchAdmissionItem::new(op("op-bs-1"), &env, &context)],
+        0,
+    );
     assert_eq!(out2.len(), 1);
-    assert!(matches!(&out2[0], Ok(EventsAdmissionOutcome::AlreadyCommitted { .. })));
+    assert!(matches!(
+        &out2[0],
+        Ok(EventsAdmissionOutcome::AlreadyCommitted { .. })
+    ));
 }

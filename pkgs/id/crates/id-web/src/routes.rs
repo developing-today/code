@@ -20,15 +20,20 @@ use super::content_mode::{ContentMode, detect_mode, detect_mode_with_content, ge
 use super::markdown::prosemirror_to_markdown;
 use super::security::{self, WebSecurity};
 use super::templates::{
-    AssetUrls, hex_encode, render_binary_viewer, render_blocks, render_editor, render_editor_page,
-    render_file_list, render_file_list_content, render_main_page_wrapper, render_media_viewer,
-    render_page, render_peers, render_peers_content, render_settings,
+    AssetUrls, hex_encode, render_binary_viewer, render_blocks, render_editor, render_editor_mode,
+    render_editor_page, render_editor_page_mode, render_file_list, render_file_list_content,
+    render_main_page_wrapper, render_media_viewer, render_page, render_peers, render_peers_content,
+    render_settings,
 };
 use id_events::event_store::{Block, BlockKind};
 use id_store::tags::TagStore;
 use id_sync::fileops::{FileOpError, FileOps, claim_archive_name, snapshot_provenance_tags};
 use iroh_base::EndpointId;
 
+pub(crate) mod blob_stream;
+use blob_stream::{blob_handler, blob_upload_handler};
+
+mod discussions;
 pub(crate) mod file_handlers;
 use file_handlers::*;
 
@@ -65,6 +70,13 @@ pub(crate) const UPLOAD_BODY_LIMIT: usize = MAX_IMAGE_SIZE + UPLOAD_MULTIPART_AL
 
 /// Request-body limit for the router as a whole (all non-upload routes).
 pub(crate) const DEFAULT_BODY_LIMIT: usize = 10 * 1024 * 1024;
+
+/// Largest message a JSON WebSocket route takes from a client (#21546):
+/// the `/v1/sessions/{id}/socket` input frames and `/ws/stream` posts carry
+/// the same JSON bodies as their HTTP routes, so a socket takes no more than
+/// [`DEFAULT_BODY_LIMIT`] would let through. Without it, axum's own 64 MiB
+/// default applied, so one message could buffer 64 MiB before any check.
+pub(crate) const MAX_JSON_WS_MESSAGE_BYTES: usize = DEFAULT_BODY_LIMIT;
 
 /// Image MIME types allowed for upload.
 const ALLOWED_IMAGE_TYPES: &[&str] = &[
@@ -612,6 +624,12 @@ fn create_router_inner(state: AppState) -> Router {
         .route("/api/talk/threads/accept", post(talk_thread_accept_handler))
         .route("/api/talk/object", get(talk_object_handler))
         .route(
+            "/api/talk/discussions",
+            get(discussions::list)
+                .post(discussions::create)
+                .layer(DefaultBodyLimit::max(16 * 1024)),
+        )
+        .route(
             "/talk/threads/accept",
             post(talk_thread_accept_page_handler),
         )
@@ -633,6 +651,12 @@ fn create_router_inner(state: AppState) -> Router {
         .route(
             "/api/upload",
             post(upload_handler).layer(DefaultBodyLimit::max(UPLOAD_BODY_LIMIT)),
+        )
+        // Generic streaming blob upload API — bypasses DEFAULT_BODY_LIMIT so
+        // arbitrary-size payloads stream directly into the store in O(1) RAM.
+        .route(
+            "/api/blobs/upload",
+            post(blob_upload_handler).layer(DefaultBodyLimit::disable()),
         )
         // Image listing API
         .route("/api/images", get(images_list_handler))
@@ -960,9 +984,22 @@ async fn file_by_name_handler(
         let escaped = html_escape_inline(&name);
         let err_html = format!("<p>File not found: {escaped}</p>");
         if is_partial {
-            return Html(render_editor("", &name, &err_html, ""));
+            return Html(render_editor_mode(
+                "",
+                &name,
+                &err_html,
+                "",
+                ContentMode::Plain,
+            ));
         }
-        return Html(render_editor_page("", &name, &err_html, "", &state.assets));
+        return Html(render_editor_page_mode(
+            "",
+            &name,
+            &err_html,
+            "",
+            ContentMode::Plain,
+            &state.assets,
+        ));
     };
 
     // Get file content bytes from store
@@ -999,16 +1036,17 @@ async fn file_by_name_handler(
                         ))
                     }
                 }
-                _ => {
+                mode => {
                     let content = get_file_content_html(&bytes);
                     if is_partial {
-                        Html(render_editor(&name, &name, &content, &hash))
+                        Html(render_editor_mode(&name, &name, &content, &hash, mode))
                     } else {
-                        Html(render_editor_page(
+                        Html(render_editor_page_mode(
                             &name,
                             &name,
                             &content,
                             &hash,
+                            mode,
                             &state.assets,
                         ))
                     }
@@ -1017,13 +1055,20 @@ async fn file_by_name_handler(
         }
         Err(err_msg) => {
             if is_partial {
-                Html(render_editor(&name, &name, &err_msg, &hash))
-            } else {
-                Html(render_editor_page(
+                Html(render_editor_mode(
                     &name,
                     &name,
                     &err_msg,
                     &hash,
+                    ContentMode::Plain,
+                ))
+            } else {
+                Html(render_editor_page_mode(
+                    &name,
+                    &name,
+                    &err_msg,
+                    &hash,
+                    ContentMode::Plain,
                     &state.assets,
                 ))
             }
@@ -1076,14 +1121,56 @@ async fn hash_redirect_handler(
     }
 }
 
-/// Handler for `/view/*name` — read-only view stub.
-///
-/// Currently redirects to the editor at `/edit/{name}`.
-/// Will be enhanced to provide a proper read-only view in the future.
-async fn view_handler(Path(name): Path<String>) -> impl IntoResponse {
-    let encoded_name = urlencoding::encode(&name);
-    let redirect_url = format!("/edit/{encoded_name}");
-    Redirect::to(&redirect_url)
+/// Maximum complete blob size rendered inline by the read-only file page.
+const MAX_READ_ONLY_PREVIEW_BYTES: u64 = 256 * 1024;
+
+/// Resolve the same tagged name as the editor without loading any edit controls.
+async fn view_handler(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    let Some(hash) = get_hash_for_name(&state.store, &name).await else {
+        return (StatusCode::NOT_FOUND, "File not found").into_response();
+    };
+    let Ok(parsed) = id_core::iroh_hash::parse_hash(&hash) else {
+        return (StatusCode::NOT_FOUND, "File not found").into_response();
+    };
+    let Ok(iroh_blobs::api::blobs::BlobStatus::Complete { size }) =
+        state.store.blobs().status(parsed).await
+    else {
+        return (StatusCode::NOT_FOUND, "File not found").into_response();
+    };
+
+    let filename = urlencoding::encode(&name);
+    let preview = if size <= MAX_READ_ONLY_PREVIEW_BYTES {
+        let Ok(bytes) = state.store.blobs().get_bytes(parsed).await else {
+            return (StatusCode::NOT_FOUND, "File not found").into_response();
+        };
+        std::str::from_utf8(&bytes)
+            .ok()
+            .filter(|text| !text.contains('\0'))
+            .map(|text| format!("<pre>{}</pre>", html_escape_inline(text)))
+    } else {
+        None
+    };
+    let content = preview.unwrap_or_else(|| {
+        format!(
+            "<p>No inline text preview. <a href=\"/blob/{hash}?filename={filename}\">Open original file</a>.</p>"
+        )
+    });
+    let title = html_escape_inline(&name);
+    let page = format!(
+        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>{title}</title><main><h1>{title}</h1>{content}</main></html>"
+    );
+    (
+        [
+            (header::CACHE_CONTROL, "private, no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; base-uri 'none'; form-action 'none'",
+            ),
+        ],
+        Html(page),
+    )
+        .into_response()
 }
 
 /// Content type a blob may be served with, and whether it may be
@@ -1170,65 +1257,6 @@ fn reconcile_upload_filename(name: &str, ext: &str) -> String {
     // Keep any directory-free parent prefix out: upload names are plain
     // file names, and `file_stem` already drops the old extension.
     format!("{stem}.{ext}")
-}
-
-/// Blob handler - serves raw file content with appropriate Content-Type.
-///
-/// Used for media files to render directly in browser (images, video, audio, PDF).
-async fn blob_handler(
-    State(state): State<AppState>,
-    Path(hash): Path<String>,
-    Query(query): Query<BlobQuery>,
-) -> Response {
-    // Parse the hash
-    let Ok(parsed_hash) = id_core::iroh_hash::parse_hash(&hash) else {
-        return (StatusCode::BAD_REQUEST, "Invalid hash format").into_response();
-    };
-
-    // Read the blob content
-    let Ok(bytes) = state.store.blobs().get_bytes(parsed_hash).await else {
-        return (StatusCode::NOT_FOUND, "File not found").into_response();
-    };
-
-    // Determine content type from filename if provided, otherwise from hash lookup
-    let filename = match query.filename {
-        Some(name) => name,
-        None => get_file_name(&state.store, &hash)
-            .await
-            .unwrap_or_else(|| "file.bin".to_owned()),
-    };
-
-    // #908: the filename — including the caller-supplied `?filename=`
-    // parameter — must never select an *active* content type. Only a
-    // fixed allowlist of passive media/text types is served inline;
-    // everything else (html, css, js, json, xml, unknown) is served as
-    // an attachment download. Every blob response also carries `nosniff`
-    // and a sandboxing CSP so even an allowlisted type that can carry
-    // script (SVG) cannot execute in this origin on a top-level visit,
-    // while `<img>` embedding of images keeps working.
-    let (content_type, inline) = safe_blob_content_type(&filename);
-
-    let mut builder = Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, content_type)
-        .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
-        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-        .header(
-            header::CONTENT_SECURITY_POLICY,
-            "default-src 'none'; sandbox",
-        );
-    if !inline {
-        builder = builder.header(header::CONTENT_DISPOSITION, "attachment");
-    }
-    builder
-        .body(Body::from(bytes.to_vec()))
-        .unwrap_or_else(|_| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to build response",
-            )
-                .into_response()
-        })
 }
 
 /// API handler for file list (partial fragment).
@@ -2329,6 +2357,30 @@ mod save_publication_tests {
     }
 
     #[tokio::test]
+    async fn test_discussion_handlers_require_local_group_membership() {
+        // Oracle: a non-member sees neither history nor a signed write,
+        // and neither refusal may be stored by a shared HTTP cache.
+        let (state, _endpoint, _docs) = state().await;
+        let group = p2panda_core::Hash::digest(b"other group").to_hex();
+        let read = serde_json::from_value(json!({ "group": group })).unwrap();
+        let write = serde_json::from_value(json!({
+            "group": group, "target": "id:app/forum", "text": "Not a member",
+        }))
+        .unwrap();
+        for response in [
+            discussions::list(State(state.clone()), Query(read)).await,
+            discussions::create(State(state), Json(write)).await,
+        ] {
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            assert_eq!(
+                response.headers()[header::CACHE_CONTROL],
+                "private, no-store"
+            );
+            assert!(response_json(response).await["error"].is_string());
+        }
+    }
+
+    #[tokio::test]
     async fn talk_threads_refuses_a_malformed_group_and_a_group_this_node_is_not_in() {
         let (state, _endpoint, _docs) = state().await;
 
@@ -2478,6 +2530,27 @@ mod save_publication_tests {
         // step and accept forms a named group brings.
         assert!(body.contains("action=\"/talk/threads\""));
         assert!(!body.contains("action=\"/talk/threads/accept\""));
+    }
+
+    #[test]
+    fn disputed_object_talk_copy_handles_one_distinct_conversation() {
+        let object = p2panda_core::Hash::digest(b"an object with competing bindings");
+        let conversation = p2panda_core::Hash::digest(b"the shared conversation");
+        let body = disputed_object_threads_content(&object, &[conversation]);
+
+        assert!(body.contains("talk-page bindings"));
+        assert!(body.contains("conflict"));
+        assert!(body.contains("none is opened"));
+        assert!(body.contains("This node can read 1 distinct conversation:"));
+        assert!(!body.contains("these distinct conversations"));
+        assert!(!body.contains("more than one conversation"));
+        assert_eq!(body.matches("/talk/threads?group=").count(), 1);
+        assert!(body.contains(&conversation.to_hex()));
+
+        let other = p2panda_core::Hash::digest(b"another distinct conversation");
+        let body = disputed_object_threads_content(&object, &[conversation, other]);
+        assert!(body.contains("This node can read 2 distinct conversations:"));
+        assert_eq!(body.matches("/talk/threads?group=").count(), 2);
     }
 
     #[tokio::test]
@@ -3889,6 +3962,69 @@ mod upload_router_tests {
     }
 
     #[tokio::test]
+    async fn seitan_reregistration_for_different_world_returns_conflict() {
+        let (_, mut state, _dir, _endpoint, _docs) = router_with_state().await;
+        let seitan = crate::SeitanState::default();
+        seitan
+            .sign_up_keyed(&seitan_account_key(), "joiner")
+            .unwrap();
+        state.seitan = seitan;
+
+        let opener = id_worlds::world_hub::testing::MemoryOpener::new(false);
+        let dyn_opener: std::sync::Arc<dyn id_worlds::world_hub::WorldOpener> = opener.clone();
+        let hub = id_worlds::world_hub::WorldHub::new(
+            dyn_opener,
+            Some("s3cret".to_owned()),
+            "arena",
+            id_worlds::world_hub::HubLimits::default(),
+        );
+        hub.create("arena").await.unwrap();
+        hub.create("vault").await.unwrap();
+        state.world = Some(hub);
+        let app = create_router(state, WebSecurity::default());
+
+        let token = id_directory::seitan::Token::generate();
+        let first = seitan_register(&app, token.as_str(), Some("s3cret")).await;
+        assert_eq!(first.status(), StatusCode::OK);
+
+        let cross_world_body = serde_json::json!({
+            "token": token.as_str(),
+            "world": "vault",
+            "expires_ms": seitan_now_ms() + 3_600_000,
+        })
+        .to_string();
+        let conflict = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/seitan/invite")
+                    .header("content-type", "application/json")
+                    .header("x-world-admin-token", "s3cret")
+                    .body(Body::from(cross_world_body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(conflict.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            seitan_response_json(conflict).await["reason"],
+            "invite_world_mismatch"
+        );
+
+        // Same-world re-registration stays idempotent and admits to the original world.
+        let same_world = seitan_register(&app, token.as_str(), Some("s3cret")).await;
+        assert_eq!(same_world.status(), StatusCode::OK);
+
+        let proof =
+            id_directory::seitan::accept::sign(&token, &seitan_account_key(), 1, seitan_now_ms())
+                .unwrap();
+        let admitted = seitan_admit(&app, &proof).await;
+        assert_eq!(admitted.status(), StatusCode::OK);
+        assert_eq!(seitan_response_json(admitted).await["world"], "arena");
+    }
+
+    #[tokio::test]
     async fn public_entry_point_honours_a_configured_binding() {
         // A host that has already read its app manifest selects the
         // binding through the public API alone (Codex P2 on PR #3894):
@@ -3972,6 +4108,45 @@ mod upload_router_tests {
         let headers = response.headers().clone();
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         (status, headers, bytes.to_vec())
+    }
+
+    #[tokio::test]
+    async fn read_only_view_renders_plain_text_without_the_editor() {
+        let (router, state, _dir, _endpoint, _docs) = router_with_state().await;
+        add_tagged_blob(&state, "notes & ideas.md", "text/markdown", b"A & B <C>").await;
+
+        let (status, headers, body) = get_blob(router, "/view/notes%20%26%20ideas.md").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!headers.contains_key(axum::http::header::LOCATION));
+        assert_eq!(
+            headers[axum::http::header::CACHE_CONTROL],
+            "private, no-store"
+        );
+        let text = String::from_utf8(body).unwrap();
+        assert!(text.contains("<h1>notes &amp; ideas.md</h1>"));
+        assert!(text.contains("<pre>A &amp; B &lt;C&gt;</pre>"));
+        assert!(!text.contains("<script"));
+        assert!(!text.contains("<form"));
+    }
+
+    #[tokio::test]
+    async fn read_only_view_handles_missing_and_nonpreviewable_files() {
+        let (router, state, _dir, _endpoint, _docs) = router_with_state().await;
+        add_tagged_blob(&state, "sample.bin", "application/octet-stream", b"\0\xff").await;
+        let large = vec![b'x'; usize::try_from(MAX_READ_ONLY_PREVIEW_BYTES).unwrap() + 1];
+        add_tagged_blob(&state, "large.txt", "text/plain", &large).await;
+
+        for name in ["sample.bin", "large.txt"] {
+            let (status, _, body) = get_blob(router.clone(), &format!("/view/{name}")).await;
+            assert_eq!(status, StatusCode::OK);
+            let text = String::from_utf8(body).unwrap();
+            assert!(text.contains("href=\"/blob/"));
+            assert!(text.contains("Open original file"));
+            assert!(!text.contains("<pre>"));
+        }
+
+        let (status, _, _) = get_blob(router, "/view/missing.md").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
     // `iroh_blobs::Hash::from_str` panics on text that is not 52 or 64
@@ -5288,7 +5463,12 @@ async fn identity_me_handler(
 ) -> impl IntoResponse {
     let Some((fresh_token, identity)) = state.identity.verify_and_refresh(&params.token).await
     else {
-        return StatusCode::UNAUTHORIZED.into_response();
+        // RFC 9457 problem details (#21544 slice 1): API clients get
+        // the standard error envelope, not a bare status.
+        return super::problem::Problem::about_blank(StatusCode::UNAUTHORIZED)
+            .with_detail("invalid or expired identity token")
+            .with_instance("/api/identity/me")
+            .into_response();
     };
 
     (

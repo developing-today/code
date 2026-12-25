@@ -1,0 +1,9 @@
+# Host effects in id.run/v1
+
+Issue [#28053](https://github.com/developing-today/code/issues/28053) requires offline replay of a pure guest making capability requests. The guest exposes outstanding requests via `wants().requests` and consumes answers via `sendHostEvent`. Keep this interface, the existing frame vocabulary, and all authority in the recording host. Never import a live handler into the verifier.
+
+An issue checkpoint names the request, capability stream, request ID, elapsed tick count and zero-based effect order in that tick. A completion host event preserves the original result packet alongside its resolve, reject or cancel marker. Frame sequence also orders these boundaries relative to user inputs. Capture a batch before dispatch so several requests may remain outstanding at once. Re-read guest requests at the boundaries. A missing or altered request, a reply to the wrong call, or an unfinished call at the end invalidates strict verification. Treat unannotated legacy host inputs as local playback only. External data has no guarantee of truth or suitability for publication. Keep rankings restricted to explicitly supported validators and do not publish private request arguments or results.
+
+The player uses this interface for clock and schedule requests. The mock runs in logical frame order, without a scheduler. A caller must pin a trusted guest or isolate an import-free module. A JavaScript callback with ambient authority cannot be made pure by this adapter.
+
+**Verified when** the checked-in Lounge Wasm issues a chat write and clock read, replay reproduces the original terminal records with no additional service calls, and mutation tests reject omitted, extra, pending and mistimed evidence. Run `node --test pkgs/id/examples/roc-web-wasm/test/run-effects.test.mjs` in Fleet.

@@ -17,7 +17,6 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 
 use id_core::frames::{read_frame_from, write_frame_to};
 use id_worlds::world_net::WorldClient;
-use id_worlds::world_store::ReplicaStatus;
 
 use crate::{
     CLIENT_KEY_FILE,
@@ -26,59 +25,32 @@ use crate::{
 };
 
 mod announce;
+mod connection;
+use connection::{client_endpoint, connect};
+mod contract_check;
+mod invitation;
+pub use invitation::{TicketRelease, TicketTarget};
+#[cfg(all(test, feature = "sandbox-exec"))]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod invitation_refusal_tests;
 mod join;
 mod journal;
+mod locks;
 mod manifest_apply;
 mod owner;
+mod preflight;
 #[cfg(feature = "sandbox-exec")]
 mod program;
+mod replica;
 mod scaffold;
 mod template;
+use contract_check::{check_contract, check_suite_file};
+use join::{check_invitation_world, invitation_matches_release, is_invitation_join_refusal};
 #[cfg(test)]
 use journal::check_journal_bytes;
 use journal::{journal_backup, print_journal_check, print_world_provenance, world_provenance};
 use manifest_apply::{apply_steps, current_world_state, parse_manifest_file};
 use scaffold::scaffold_world;
-
-/// Dial a world host and open one session.
-async fn connect(
-    node: &str,
-    addrs: &[SocketAddr],
-    no_relay: bool,
-    world: Option<&str>,
-) -> Result<(Endpoint, WorldClient)> {
-    if !is_node_id(node) {
-        bail!("`{node}` is not a node ID (expected 64 hex characters)");
-    }
-    let id: EndpointId = node.parse().context("parse node ID")?;
-    let endpoint = client_endpoint(addrs, no_relay).await?;
-    let addr = EndpointAddr::from_parts(id, addrs.iter().copied().map(TransportAddr::Ip));
-    let client = WorldClient::connect(&endpoint, addr)
-        .await?
-        .with_world(world);
-    Ok((endpoint, client))
-}
-
-/// A client endpoint for reaching a host: direct addresses need neither
-/// relay nor discovery, so keep it off the public network in that case.
-async fn client_endpoint(addrs: &[SocketAddr], no_relay: bool) -> Result<Endpoint> {
-    let key = load_or_create_keypair(CLIENT_KEY_FILE).await?;
-    let endpoint = if addrs.is_empty() {
-        id_core::connectivity::public_builder(id_core::connectivity::RelayPolicy::from_no_relay(
-            no_relay,
-        ))
-        .secret_key(key)
-        .bind()
-        .await?
-    } else {
-        Endpoint::builder(presets::Minimal)
-            .relay_mode(RelayMode::Disabled)
-            .secret_key(key)
-            .bind()
-            .await?
-    };
-    Ok(endpoint)
-}
 
 /// Renders one row of the plain (non-JSON) `id world list` output.
 ///
@@ -118,18 +90,85 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                 no_relay,
                 expires_in,
                 uses,
+                share,
+                qr_svg,
                 ..
             } = args;
             id_worlds::world_session::check_invite_bounds(expires_in, uses)
                 .map_err(anyhow::Error::msg)?;
+            let share_world = if share {
+                let named_world = world
+                    .as_deref()
+                    .filter(|world| !world.is_empty())
+                    .context("--share requires --world so the invitation names one exact world")?;
+                id_worlds::world_hub::validate_world_name(named_world)?;
+                Some(named_world.to_owned())
+            } else {
+                None
+            };
+            if share {
+                invitation::validate_endpoint_hints(&addrs).map_err(anyhow::Error::msg)?;
+            }
             let (endpoint, mut client) = connect(&node, &addrs, no_relay, world.as_deref()).await?;
-            let result = client
-                .invite_with_role(&admin_token, &name, expires_in, uses, role.as_deref())
-                .await;
+            let invite_uses = if share { Some(uses.unwrap_or(1)) } else { uses };
+            let capability = client
+                .invite_with_role(
+                    &admin_token,
+                    &name,
+                    expires_in,
+                    invite_uses,
+                    role.as_deref(),
+                )
+                .await?;
+            // Admin invite issuance may end its stream. Verify the newly minted
+            // guest capability on a fresh session; do not change its one-use
+            // default just to perform the issuer's signed-release check.
             client.close();
             endpoint.close().await;
-            // Only the capability goes to stdout, so it can be captured.
-            println!("{}", result?);
+            let (output, qr_invitation) = if share {
+                let (verify_endpoint, mut verify_client) =
+                    connect(&node, &addrs, no_relay, world.as_deref()).await?;
+                let verified = join::verified_module(&mut verify_client, &capability)
+                    .await?
+                    .context("--share requires an active signed release the host can verify")?;
+                verify_client.close();
+                verify_endpoint.close().await;
+                let invitation = invitation::WorldInvitation::new(
+                    node,
+                    share_world.context("missing named invitation world")?,
+                    capability,
+                    verified
+                        .module_hash
+                        .context("verified release did not include a module hash")?,
+                    verified
+                        .release_identity
+                        .context("verified release did not include a release identity")?,
+                    verified
+                        .publisher
+                        .context("verified release did not include a publisher")?,
+                )
+                .map_err(anyhow::Error::msg)?
+                .with_endpoint_hints(addrs.clone())
+                .encode()
+                .map_err(anyhow::Error::msg)?;
+                let output = if let Some(path) = &qr_svg {
+                    format!(
+                        "Invitation (pasteable text; QR SVG saved to {}):\n{invitation}",
+                        path.display()
+                    )
+                } else {
+                    format!("Invitation (pasteable text and QR payload):\n{invitation}")
+                };
+                (output, qr_svg.map(|path| (path, invitation)))
+            } else {
+                (capability, None)
+            };
+            if let Some((path, invitation)) = qr_invitation {
+                invitation::write_qr_svg(&path, &invitation)?;
+            }
+            // The default remains the raw capability for script compatibility;
+            // --share explicitly prints the complete paste/QR payload.
+            println!("{output}");
             Ok(())
         }
         WorldCommand::Install(args) => {
@@ -233,7 +272,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                 addrs,
                 no_relay,
             } = args;
-            cmd_replica(
+            replica::cmd_replica(
                 &node,
                 &dir,
                 &admin_token,
@@ -463,6 +502,8 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
             println!("{}", result?);
             Ok(())
         }
+        WorldCommand::Lock(args) => locks::lock(args).await,
+        WorldCommand::Tag(args) => locks::tag(args).await,
         WorldCommand::CrossWorldWrite(args) => {
             let crate::cli::WorldCrossWorldWriteArgs {
                 node,
@@ -645,6 +686,17 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
             }
             client.close();
             endpoint.close().await;
+            Ok(())
+        }
+        WorldCommand::Preflight {
+            manifest,
+            expect_manifest_digest,
+            json,
+        } => {
+            print!(
+                "{}",
+                preflight::inspect_manifest(&manifest, expect_manifest_digest.as_deref(), json)?
+            );
             Ok(())
         }
         WorldCommand::Contract {
@@ -1015,18 +1067,52 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
             let crate::cli::WorldJoinArgs {
                 node,
                 capability,
+                invitation,
+                receipt,
                 after,
                 command_mode,
                 json,
                 world,
-                addrs,
+                mut addrs,
                 no_relay,
                 via,
                 ssh_host_key,
                 module_hash,
                 release_identity,
             } = args;
-            let given = join::given_module(module_hash, release_identity);
+            let parsed_invitation = invitation
+                .as_deref()
+                .map(invitation::WorldInvitation::decode)
+                .transpose()
+                .map_err(anyhow::Error::msg)?;
+            if let Some(invite) = parsed_invitation.as_ref() {
+                addrs = invite.connection_hints(&addrs).to_vec();
+            }
+            anyhow::ensure!(
+                parsed_invitation.is_none() || node.is_none(),
+                "use either --invitation or NODE with --capability"
+            );
+            let (node, capability, world, given) = if let Some(invite) = &parsed_invitation {
+                check_invitation_world(invite, world.as_deref())?;
+                (
+                    invite.node.clone(),
+                    invite.capability.clone(),
+                    Some(invite.world.clone()),
+                    Some(join::invited_module(
+                        invite.module_hash.clone(),
+                        invite.release_identity.clone(),
+                        invite.publisher.clone(),
+                    )),
+                )
+            } else {
+                (
+                    node.context("join requires a host node ID")?,
+                    capability.context("join requires --capability")?,
+                    world,
+                    join::given_module(module_hash, release_identity),
+                )
+            };
+            let receipt_data = parsed_invitation.as_ref().map(receipt_for_invitation);
             match via {
                 WorldVia::Iroh => {
                     if ssh_host_key.is_some() {
@@ -1034,14 +1120,46 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                     }
                     let (endpoint, mut client) =
                         connect(&node, &addrs, no_relay, world.as_deref()).await?;
-                    let module = match join::bound_module(&mut client, &capability, given).await {
+                    let module_result = if parsed_invitation.is_some() {
+                        match tokio::time::timeout(
+                            std::time::Duration::from_secs(10),
+                            join::verified_module(&mut client, &capability),
+                        )
+                        .await
+                        {
+                            Ok(result) => result,
+                            Err(_) => Err(anyhow::anyhow!("join denied")),
+                        }
+                    } else {
+                        join::bound_module(&mut client, &capability, given).await
+                    };
+                    let module = match module_result {
                         Ok(module) => module,
                         Err(error) => {
                             client.close();
                             endpoint.close().await;
+                            if parsed_invitation.is_some() {
+                                bail!("{INVITATION_REFUSAL}");
+                            }
                             return Err(error);
                         }
                     };
+                    if let Some(invite) = &parsed_invitation {
+                        let Some(module) = module.as_ref() else {
+                            client.close();
+                            endpoint.close().await;
+                            bail!("{INVITATION_REFUSAL}");
+                        };
+                        if !invitation_matches_release(invite, module) {
+                            client.close();
+                            endpoint.close().await;
+                            bail!("{INVITATION_REFUSAL}");
+                        }
+                        eprintln!(
+                            "Invitation verified for world {} and publisher {}",
+                            invite.world, invite.publisher
+                        );
+                    }
                     let join = join::join_frame(&capability, after, module.as_ref());
                     let first = id_worlds::world_net::route_frame(&join, world.as_deref());
                     let (conn, send, recv) = client.into_parts();
@@ -1054,6 +1172,8 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                         command_mode,
                         json,
                         &capability,
+                        parsed_invitation.is_some(),
+                        receipt.zip(receipt_data),
                         replay,
                         presenter,
                     )
@@ -1063,6 +1183,10 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                     result
                 }
                 WorldVia::Ssh => {
+                    anyhow::ensure!(
+                        parsed_invitation.is_none(),
+                        "pasteable invitations currently use the verified Iroh join path"
+                    );
                     if !addrs.is_empty() || no_relay {
                         bail!("--addr and --no-relay apply to --via iroh only");
                     }
@@ -1232,6 +1356,8 @@ async fn join_over_ssh(
         command_mode,
         json,
         capability,
+        false,
+        None,
         replay,
         presenter,
     )
@@ -1736,35 +1862,41 @@ fn render_view_frame(
 ///
 /// The probe runs before the line pump takes stdin, so keystrokes typed while
 /// the terminal was answering are replayed here, in order, ahead of live input.
-struct PreloadedStdin {
+///
+/// The live reader is a type parameter so tests can drive it with an in-memory
+/// pipe. `poll_read` only returns `Poll::Pending` by forwarding the live
+/// reader's own `Pending`, which registered the waker it was given (#25892).
+struct PreloadedStdin<R = tokio::io::Stdin> {
     preload: std::io::Cursor<Vec<u8>>,
-    stdin: tokio::io::Stdin,
+    stdin: R,
 }
 
 impl PreloadedStdin {
     fn new(preload: Vec<u8>) -> Self {
+        Self::with_reader(preload, tokio::io::stdin())
+    }
+}
+
+impl<R> PreloadedStdin<R> {
+    const fn with_reader(preload: Vec<u8>, stdin: R) -> Self {
         Self {
             preload: std::io::Cursor::new(preload),
-            stdin: tokio::io::stdin(),
+            stdin,
         }
     }
 }
 
-impl tokio::io::AsyncRead for PreloadedStdin {
+impl<R: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for PreloadedStdin<R> {
     fn poll_read(
         mut self: std::pin::Pin<&mut Self>,
         context: &mut std::task::Context<'_>,
         buffer: &mut tokio::io::ReadBuf<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
         if (self.preload.position() as usize) < self.preload.get_ref().len() {
+            // The preload is in memory, so this read is always ready.
             let target = buffer.initialize_unfilled();
-            return match std::io::Read::read(&mut self.preload, target) {
-                Ok(read) => {
-                    buffer.advance(read);
-                    std::task::Poll::Ready(Ok(()))
-                }
-                Err(error) => std::task::Poll::Ready(Err(error)),
-            };
+            let read = std::io::Read::read(&mut self.preload, target);
+            return std::task::Poll::Ready(read.map(|read| buffer.advance(read)));
         }
         std::pin::Pin::new(&mut self.stdin).poll_read(context, buffer)
     }
@@ -1784,6 +1916,8 @@ async fn pump<R, W>(
     command_mode: bool,
     json: bool,
     capability: &str,
+    invitation_mode: bool,
+    receipt: Option<(PathBuf, JoinReceipt)>,
     replay: Vec<u8>,
     presenter: Option<id_worlds::world_terminal::TierPresenter>,
 ) -> Result<()>
@@ -1798,10 +1932,32 @@ where
     // scripted client's normal leave.
     let frames_printed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let frames_flag = frames_printed.clone();
+    let first_frame = std::sync::Arc::new(tokio::sync::Notify::new());
+    let reader_first_frame = first_frame.clone();
     let presenter = std::sync::Arc::new(std::sync::Mutex::new(presenter));
     let reader_presenter = presenter.clone();
     let mut reader = tokio::spawn(async move {
+        let mut receipt = receipt;
         while let Some(body) = read_frame_from(&mut recv).await? {
+            if invitation_mode && is_invitation_join_refusal(&body) {
+                eprintln!("{INVITATION_REFUSAL}");
+                anyhow::bail!("invitation refused; no access was granted");
+            }
+            if let Some((path, receipt_data)) = receipt.take() {
+                let frame: serde_json::Value = serde_json::from_slice(&body)
+                    .context("parse the first world response before writing the join receipt")?;
+                if frame["type"] == "snapshot" {
+                    anyhow::ensure!(
+                        frame["snapshot"]["world_id"] == receipt_data.world,
+                        "world snapshot does not match the invitation; no join receipt was written"
+                    );
+                    write_join_receipt(&path, &receipt_data)?;
+                } else if frame["type"] == "error" {
+                    anyhow::bail!("world refused the invitation; no join receipt was written");
+                } else {
+                    receipt = Some((path, receipt_data));
+                }
+            }
             let rendered = {
                 let mut guard = reader_presenter
                     .lock()
@@ -1821,14 +1977,16 @@ where
                 }
                 None => println!("{}", String::from_utf8_lossy(&body)),
             }
-            frames_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            if receipt.is_none() && !frames_flag.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                reader_first_frame.notify_one();
+            }
         }
         anyhow::Ok(())
     });
     let mut lines = BufReader::new(PreloadedStdin::new(replay)).lines();
-    // True once stdin hit EOF before the first server frame: the
-    // stdin arm is then disabled (it would return EOF forever) and
-    // the reader arm ends the pump when the stream closes.
+    // EOF before admission waits for the reader's first successfully printed
+    // frame (and any receipt write). A retained notification avoids a race
+    // between observing EOF and the reader completing that first frame.
     let mut eof_before_first_frame = false;
     let result = loop {
         tokio::select! {
@@ -1861,17 +2019,10 @@ where
                 // closing stdin (interactive users have Ctrl-C). Keeping
                 // the pump alive past EOF hung every scripted join until
                 // the server happened to close the connection first.
-                // One exception to that rule: EOF before the first server
-                // frame. The join request
-                // has been sent but its answer, a snapshot or a refusal
-                // frame such as "join denied", is still in flight, and
-                // breaking here aborts the reader before the answer can
-                // print, so a scripted join with stdin already closed
-                // (the one-shot probe shape) could never observe a
-                // refusal. A refusal closes the stream right after the
-                // error frame, so the pump waits: the stdin arm is
-                // disabled and the reader arm ends the pump when the
-                // stream closes, after the refusal has printed.
+                // EOF before the first frame must not abort an in-flight
+                // snapshot/receipt or refusal. Wait for the reader to finish
+                // the first frame or fail, rather than waiting indefinitely
+                // for a successfully joined host to close its live stream.
                 None => {
                     if frames_printed.load(std::sync::atomic::Ordering::SeqCst) {
                         break Ok(());
@@ -1883,6 +2034,7 @@ where
             ended = &mut reader => {
                 break ended.context("reader task")?;
             }
+            _ = first_frame.notified(), if eof_before_first_frame => break Ok(()),
             _ = tokio::signal::ctrl_c() => break Ok(()),
         }
     };
@@ -1906,238 +2058,47 @@ where
     result
 }
 
-/// Check a transcript against the shell contract, returning a summary.
-///
-/// # Errors
-///
-/// Fails on an unreadable transcript, or with every violation listed.
-fn check_contract(text: &str) -> Result<String> {
-    let contract =
-        id_worlds::shell_contract::ShellContract::embedded().map_err(anyhow::Error::msg)?;
-    let violations = id_worlds::shell_contract::check_transcript(contract, text)?;
-    let frames = text.lines().filter(|line| !line.trim().is_empty()).count();
-    if violations.is_empty() {
-        return Ok(format!(
-            "{frames} frames conform to shell contract v{}.{}",
-            contract.version, contract.revision
-        ));
-    }
-    let listed: Vec<String> = violations.iter().map(ToString::to_string).collect();
-    bail!(
-        "{} of {frames} frames violate shell contract v{}.{}:\n{}",
-        violations.len(),
-        contract.version,
-        contract.revision,
-        listed.join("\n")
-    )
+const INVITATION_REFUSAL: &str = "Invitation refused: it may name another world or be expired or revoked; check the invitation and ask the host for a fresh one.";
+
+#[derive(serde::Serialize)]
+struct JoinReceipt {
+    node: String,
+    world: String,
+    publisher: String,
+    module_hash: String,
+    release_identity: String,
+    command: String,
 }
 
-/// Run a conformance-suite manifest: every shell's capability
-/// statement validated, every recorded session checked, in one
-/// pass. Returns the per-shell report.
-///
-/// # Errors
-///
-/// Fails on an unreadable or invalid manifest, or with the full
-/// report as the error when any shell fails the suite.
-fn check_suite_file(path: &std::path::Path, json_report: bool) -> Result<String> {
-    use id_worlds::shell_contract::{
-        PublicShellSuite, SessionSource, ShellSuite, SuiteEntry, check_suite,
-    };
-    let manifest_bytes =
-        std::fs::read(path).with_context(|| format!("read suite manifest {}", path.display()))?;
-    let text = std::str::from_utf8(&manifest_bytes)
-        .with_context(|| format!("suite manifest {} is not UTF-8", path.display()))?;
-    let manifest_value: serde_json::Value =
-        id_core::json_unique::from_slice_without_duplicate_keys(&manifest_bytes)
-            .context("parse suite manifest for report")?;
-    let contract =
-        id_worlds::shell_contract::ShellContract::embedded().map_err(anyhow::Error::msg)?;
-    let (suite, profile) = if manifest_value["suite"] == "id-shell-conformance-suite" {
-        let public = PublicShellSuite::parse(&text, contract).map_err(anyhow::Error::msg)?;
-        (public.as_shell_suite(), "strict-public/v1")
-    } else {
-        (
-            ShellSuite::parse(&text).map_err(anyhow::Error::msg)?,
-            "legacy",
-        )
-    };
-    let base = path.parent().unwrap_or_else(|| std::path::Path::new("."));
-    let workflow_evidence_report = if profile == "strict-public/v1" {
-        let relative = manifest_value["workflow_evidence"]
-            .as_str()
-            .context("strict public suite has no workflow_evidence path")?;
-        let evidence_bytes = std::fs::read(base.join(relative))
-            .with_context(|| format!("read workflow evidence {relative}"))?;
-        let evidence_text = std::str::from_utf8(&evidence_bytes)
-            .with_context(|| format!("workflow evidence {relative} is not UTF-8"))?;
-        let evidence = id_worlds::shell_contract::PublicWorkflowEvidence::parse(evidence_text)
-            .map_err(anyhow::Error::msg)?;
-        Some(serde_json::json!({
-            "path": relative,
-            "digest": {"algorithm": "blake3", "value": blake3::hash(&evidence_bytes).to_hex().to_string()},
-            "checks": evidence.cases.iter().map(|case| serde_json::json!({
-                "id": case.id,
-                "outcome": "unverified",
-                "expected": case.expected,
-                "evidence": case.evidence,
-            })).collect::<Vec<_>>(),
-        }))
-    } else {
-        None
-    };
-    let loaded: Vec<Option<Result<Vec<u8>, String>>> = suite
-        .shells
-        .iter()
-        .map(|shell| {
-            shell.session.as_ref().map(|relative| {
-                let full = base.join(relative);
-                std::fs::read(&full).map_err(|error| format!("read {}: {error}", full.display()))
-            })
-        })
-        .collect();
-    let transcript_texts: Vec<Option<Result<String, String>>> = loaded
-        .iter()
-        .map(|loaded| {
-            loaded.as_ref().map(|loaded| match loaded {
-                Ok(bytes) => std::str::from_utf8(bytes)
-                    .map(str::to_owned)
-                    .map_err(|error| format!("transcript is not UTF-8: {error}")),
-                Err(error) => Err(error.clone()),
-            })
-        })
-        .collect();
-    let entries: Vec<SuiteEntry<'_>> = suite
-        .shells
-        .iter()
-        .zip(&transcript_texts)
-        .map(|(shell, loaded)| SuiteEntry {
-            name: &shell.name,
-            statement: shell.statement.as_ref(),
-            session: match loaded {
-                None => SessionSource::Unrecorded,
-                Some(Ok(text)) => SessionSource::Recorded(text),
-                Some(Err(why)) => SessionSource::Unreadable(why),
-            },
-        })
-        .collect();
-    let verdicts = check_suite(contract, &entries);
-    let mut lines = Vec::new();
-    let mut failed = 0_usize;
-    let mut recorded = 0_usize;
-    for verdict in &verdicts {
-        if verdict.recorded {
-            recorded += 1;
-        }
-        if verdict.passed() {
-            if verdict.recorded {
-                lines.push(format!(
-                    "{}: PASS ({} frames, recorded session)",
-                    verdict.name, verdict.frames
-                ));
-            } else {
-                lines.push(format!(
-                    "{}: UNRECORDED (capability statement ok, no recorded session yet)",
-                    verdict.name
-                ));
-            }
-        } else {
-            failed += 1;
-            lines.push(format!("{}: FAIL", verdict.name));
-            for failure in &verdict.failures {
-                lines.push(format!("  {failure}"));
-            }
-        }
+fn receipt_for_invitation(invitation: &invitation::WorldInvitation) -> JoinReceipt {
+    JoinReceipt {
+        node: invitation.node.clone(),
+        world: invitation.world.clone(),
+        publisher: invitation.publisher.clone(),
+        module_hash: invitation.module_hash.clone(),
+        release_identity: invitation.release_identity.clone(),
+        command: "id world join --invitation".to_owned(),
     }
-    lines.push(format!(
-        "suite: {} of {} shells pass, {recorded} recorded session(s) checked against shell contract v{}.{}",
-        verdicts.len() - failed,
-        verdicts.len(),
-        contract.version,
-        contract.revision
-    ));
-    if json_report {
-        let contract_json = id_worlds::shell_contract::SHELL_CONTRACT_JSON;
-        let contract_value: serde_json::Value = serde_json::from_str(contract_json)
-            .context("parse embedded shell contract for report")?;
-        let contract_digest = blake3::hash(contract_json.as_bytes()).to_hex().to_string();
-        let source_hash = {
-            let mut hasher = blake3::Hasher::new();
-            hasher.update(include_bytes!("world.rs"));
-            hasher.update(include_bytes!("../../../id-worlds/src/shell_contract.rs"));
-            hasher.finalize().to_hex().to_string()
-        };
-        let shells = suite
-            .shells
-            .iter()
-            .zip(&loaded)
-            .zip(&verdicts)
-            .map(|((shell, session), verdict)| {
-                let manifest_shell = manifest_value["shells"]
-                    .as_array()
-                    .and_then(|entries| entries.iter().find(|entry| entry["name"] == shell.name));
-                let session_evidence = match (&shell.session, session) {
-                    (Some(path), Some(Ok(bytes))) => serde_json::json!({
-                        "kind": "recorded-session",
-                        "path": path,
-                        "blake3": blake3::hash(bytes).to_hex().to_string(),
-                    }),
-                    (Some(path), Some(Err(error))) => serde_json::json!({
-                        "kind": "recorded-session",
-                        "path": path,
-                        "read_error": error,
-                    }),
-                    _ => serde_json::Value::Null,
-                };
-                serde_json::json!({
-                    "name": shell.name,
-                    "artifact": manifest_shell.map(|entry| entry["artifact"].clone()).unwrap_or(serde_json::Value::Null),
-                    "target": manifest_shell.map(|entry| entry["target"].clone()).unwrap_or(serde_json::Value::Null),
-                    "statement": manifest_shell.map(|entry| entry["statement"].clone()).unwrap_or(serde_json::Value::Null),
-                    "exclusions": manifest_shell.map(|entry| entry["exclusions"].clone()).unwrap_or(serde_json::Value::Null),
-                    "evidence": session_evidence,
-                    "checks": [{
-                        "id": "capability-statement-and-session",
-                        "outcome": if !verdict.passed() { "fail" } else if verdict.recorded { "pass" } else { "unrecorded" },
-                        "recorded": verdict.recorded,
-                        "frames": verdict.frames,
-                        "failures": verdict.failures,
-                    }],
-                })
-            })
-            .collect::<Vec<_>>();
-        let mut report = serde_json::json!({
-            "schema": "id-shell-conformance-report",
-            "schema_version": 1,
-            "profile": profile,
-            "kit": {
-                "name": "id-world-contract-checker",
-                "version": env!("CARGO_PKG_VERSION"),
-                "source_digest": {"algorithm": "blake3", "value": source_hash},
-            },
-            "contract": {
-                "name": contract_value["contract"],
-                "version": contract_value["version"],
-                "revision": contract_value["revision"],
-                "digest": {"algorithm": "blake3", "value": contract_digest},
-            },
-            "manifest": {
-                "path": path.file_name().and_then(|name| name.to_str()).unwrap_or("suite.json"),
-                "digest": {"algorithm": "blake3", "value": blake3::hash(&manifest_bytes).to_hex().to_string()},
-            },
-            "checks": shells,
-            "passed": failed == 0 && recorded == suite.shells.len(),
-        });
-        if let Some(workflow_evidence) = workflow_evidence_report {
-            report["workflow_evidence"] = workflow_evidence;
-        }
-        return serde_json::to_string_pretty(&report).context("serialize conformance report");
-    }
-    let report = lines.join("\n");
-    if failed > 0 {
-        bail!("{report}");
-    }
-    Ok(report)
+}
+
+fn write_join_receipt(path: &std::path::Path, receipt: &JoinReceipt) -> Result<()> {
+    use std::fs::OpenOptions;
+    use std::io::Write as _;
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    let bytes = serde_json::to_vec_pretty(receipt)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options
+        .open(path)
+        .with_context(|| format!("create join receipt {}", path.display()))?;
+    file.write_all(&bytes)
+        .with_context(|| format!("write join receipt {}", path.display()))?;
+    file.write_all(b"\n")
+        .with_context(|| format!("finish join receipt {}", path.display()))
 }
 
 /// What one stdin line does in the `id world join` pump.
@@ -2280,13 +2241,767 @@ fn read_presentation_policy(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    #[test]
+    fn cli_accepts_one_complete_pasteable_invitation_for_join() {
+        // Oracle: Clap accepts the invite envelope as the complete input,
+        // without requiring the legacy node and capability arguments.
+        let parsed = crate::cli::try_parse_on_big_stack([
+            "id",
+            "world",
+            "join",
+            "--invitation",
+            "idworld:invite:v1:opaque",
+            "--receipt",
+            "receipt.json",
+        ]);
+        assert!(
+            parsed.is_ok(),
+            "invitation-only join should parse: {parsed:?}"
+        );
+        let Some(crate::cli::Command::World(command)) = parsed.unwrap().command else {
+            panic!("invitation join parsed to a different command");
+        };
+        let crate::cli::WorldCommand::Join(args) = *command else {
+            panic!("invitation join parsed to a different world command");
+        };
+        assert_eq!(
+            args.receipt.as_deref(),
+            Some(std::path::Path::new("receipt.json"))
+        );
+    }
+
     use super::manifest_apply::{ordered_steps, read_compile_sources, step_is_applied};
     use super::{
-        PumpLine, check_contract, check_journal_bytes, check_suite_file, journal_backup,
+        INVITATION_REFUSAL, JoinReceipt, PumpLine, WorldClient, check_contract,
+        check_invitation_world, check_journal_bytes, check_suite_file, invitation,
+        invitation_matches_release, is_invitation_join_refusal, join, journal_backup,
         local_transcript_record, print_journal_check, pump_command, read_execution_profile,
-        read_presentation_policy, render_view_frame, scaffold_world, world_list_plain_row,
-        world_provenance,
+        read_presentation_policy, receipt_for_invitation, render_view_frame, scaffold_world,
+        world_list_plain_row, world_provenance, write_join_receipt,
     };
+
+    #[test]
+    fn join_receipt_requires_snapshot_not_replay() {
+        // Oracle: --after replaces the admission snapshot with replay frames;
+        // a snapshot receipt cannot be requested for that mode.
+        assert!(
+            crate::cli::try_parse_on_big_stack([
+                "id",
+                "world",
+                "join",
+                "--invitation",
+                "opaque",
+                "--receipt",
+                "receipt.json",
+                "--after",
+                "0",
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_second_cli_client_can_select_the_invitation_without_node_or_capability_args() {
+        let parsed = crate::cli::try_parse_on_big_stack([
+            "id",
+            "world",
+            "join",
+            "--invitation",
+            "idworld:invite:v1:opaque",
+        ])
+        .unwrap();
+        let Some(crate::cli::Command::World(command)) = parsed.command else {
+            panic!("world invitation parsed to a different command");
+        };
+        let crate::cli::WorldCommand::Join(args) = *command else {
+            panic!("world invitation parsed to a different world command");
+        };
+        assert_eq!(args.invitation.as_deref(), Some("idworld:invite:v1:opaque"));
+        assert!(args.node.is_none());
+        assert!(args.capability.is_none());
+        assert!(!format!("{args:?}").contains("opaque"));
+
+        let host_node = "11".repeat(32);
+        let legacy = crate::cli::try_parse_on_big_stack([
+            "id",
+            "world",
+            "join",
+            host_node.as_str(),
+            "--capability",
+            "capability-secret",
+        ])
+        .unwrap();
+        let Some(crate::cli::Command::World(command)) = legacy.command else {
+            panic!("legacy join parsed to a different command");
+        };
+        let crate::cli::WorldCommand::Join(args) = *command else {
+            panic!("legacy join parsed to a different world command");
+        };
+        assert_eq!(args.node.as_deref(), Some(host_node.as_str()));
+        assert!(!format!("{args:?}").contains("capability-secret"));
+    }
+
+    #[test]
+    fn invitation_join_checks_the_signed_publisher_and_gives_a_non_oracular_refusal() {
+        let invitation = super::invitation::WorldInvitation::new(
+            "11".repeat(32),
+            "arena".to_owned(),
+            "test-capability-not-a-secret".to_owned(),
+            "22".repeat(32),
+            "33".repeat(32),
+            "44".repeat(32),
+        )
+        .unwrap();
+        // Oracle: a real canonical envelope survives top-level parsing and the
+        // exact adapter used by main, then reaches existing release checks.
+        let ticket = invitation.encode().unwrap();
+        let cli = crate::cli::try_parse_on_big_stack(["id", "join", ticket.as_str()]).unwrap();
+        let Some(crate::cli::Command::Join(args)) = cli.command else {
+            panic!("expected top-level ticket join");
+        };
+        let args = args.into_world_join();
+        let decoded =
+            super::invitation::WorldInvitation::decode(args.invitation.as_deref().unwrap())
+                .unwrap();
+        assert!(decoded == invitation);
+        assert!(check_invitation_world(&invitation, Some("arena")).is_ok());
+        assert!(check_invitation_world(&invitation, Some("other-world")).is_err());
+        let release = join::invited_module(
+            invitation.module_hash.clone(),
+            invitation.release_identity.clone(),
+            invitation.publisher.clone(),
+        );
+        assert!(invitation_matches_release(&invitation, &release));
+
+        let other_publisher = super::join::JoinModule {
+            publisher: Some("55".repeat(32)),
+            ..release.clone()
+        };
+        assert!(!invitation_matches_release(&invitation, &other_publisher));
+
+        assert!(is_invitation_join_refusal(
+            br#"{"type":"error","message":"join denied"}"#
+        ));
+        assert!(!is_invitation_join_refusal(
+            br#"{"type":"snapshot","world_id":"arena"}"#
+        ));
+        assert!(INVITATION_REFUSAL.contains("another world"));
+        assert!(INVITATION_REFUSAL.contains("expired"));
+        assert!(INVITATION_REFUSAL.contains("revoked"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn join_receipt_is_release_bound_private_create_only_and_redacted() {
+        // Oracle: the receipt names the joined release and command, never the
+        // bearer capability; a selected receipt path is private and cannot be
+        // overwritten by a later run.
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("join-receipt.json");
+        let invitation = invitation::WorldInvitation::new(
+            "11".repeat(32),
+            "arena".to_owned(),
+            "test-capability-not-a-secret".to_owned(),
+            "22".repeat(32),
+            "33".repeat(32),
+            "44".repeat(32),
+        )
+        .unwrap();
+        let receipt = receipt_for_invitation(&invitation);
+        write_join_receipt(&path, &receipt).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(parsed["world"], "arena");
+        assert_eq!(parsed["publisher"], "44".repeat(32));
+        assert_eq!(parsed["module_hash"], "22".repeat(32));
+        assert_eq!(parsed["release_identity"], "33".repeat(32));
+        assert_eq!(parsed["command"], "id world join --invitation");
+        assert!(!saved.contains(&invitation.capability));
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(write_join_receipt(&path, &receipt).is_err());
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "requires ID_CLI_BIN pointing to the built normal id executable"]
+    async fn pasted_invitation_normal_cli_receipt() {
+        use std::{collections::BTreeSet, process::Stdio, time::Duration};
+
+        use ed25519_dalek::SigningKey;
+        use id_worlds::program_bundle::{
+            CapabilityReleaseInputs, ProgramSpec, export_with_capability_release,
+        };
+        use iroh::{
+            Endpoint,
+            endpoint::{RelayMode, presets},
+            protocol::Router,
+        };
+        use iroh_blobs::store::mem::MemStore;
+
+        // Oracle: the normal executable must verify the signed counter release,
+        // admit the pasted invitation and create exactly the release-bound,
+        // bearer-free private receipt. Closed stdin is a bounded one-shot join,
+        // not permission to exit before admission or hang after the snapshot.
+        let binary = std::fs::canonicalize(std::env::var("ID_CLI_BIN").unwrap()).unwrap();
+        let publisher_key = SigningKey::from_bytes(&[7; 32]);
+        let bundle = export_with_capability_release(
+            include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec(),
+            ProgramSpec {
+                name: "counter",
+                version: 1,
+                licence: None,
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            CapabilityReleaseInputs {
+                requested: BTreeSet::from(["chat.say".to_owned()]),
+                optional: BTreeSet::new(),
+            },
+            &publisher_key,
+        )
+        .unwrap();
+        let service = id_worlds::world_session::WorldService::new(
+            id_worlds::world::WorldHandle::spawn(
+                id_worlds::world::WorldCore::new("arena", Default::default()).unwrap(),
+            ),
+            Some("admin".to_owned()),
+        )
+        .with_blob_store(MemStore::new().into())
+        .with_module_trust_keys(vec![publisher_key.verifying_key().to_bytes()]);
+        service
+            .install_bundle(Some("admin"), &bundle.to_bytes(), 1)
+            .await
+            .unwrap();
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind_addr("127.0.0.1:0")
+            .unwrap()
+            .bind()
+            .await
+            .unwrap();
+        let addr = endpoint.bound_sockets()[0].to_string();
+        let node = endpoint.id().to_string();
+        let router = Router::builder(endpoint.clone())
+            .accept(
+                id_worlds::world_net::WORLD_ALPN,
+                id_worlds::world_net::WorldProtocol::new(
+                    id_worlds::world_hub::WorldHub::single_named("arena", service),
+                ),
+            )
+            .spawn();
+        let home = tempfile::tempdir().unwrap();
+        let receipt_path = std::env::var_os("ID_CLI_RECEIPT_PATH")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| home.path().join("receipt.json"));
+        let mut expected_receipt = None;
+        for overwrite in [false, true] {
+            // Exercise the normal host-side share entry point too. Its output
+            // intentionally contains a bearer: capture it privately, never log it.
+            let issued = tokio::process::Command::new(&binary)
+                .current_dir(home.path())
+                .args([
+                    "world",
+                    "invite",
+                    &node,
+                    "--admin-token",
+                    "admin",
+                    "--name",
+                    "friend",
+                    "--world",
+                    "arena",
+                    "--share",
+                    "--addr",
+                    &addr,
+                    "--no-relay",
+                ])
+                .stdin(Stdio::null())
+                .kill_on_drop(true)
+                .output();
+            let issued = tokio::time::timeout(Duration::from_secs(30), issued)
+                .await
+                .unwrap()
+                .unwrap();
+            // Keep failure diagnostics useful without publishing any long
+            // bearer-like token from the host-side command's private capture.
+            let issuer_error = String::from_utf8_lossy(&issued.stderr)
+                .split_whitespace()
+                .map(|word| if word.len() > 48 { "<redacted>" } else { word })
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(
+                issued.status.success(),
+                "normal share command failed: {issuer_error}"
+            );
+            let issued_text = String::from_utf8(issued.stdout).unwrap();
+            let paste = issued_text
+                .lines()
+                .find(|line| line.starts_with("idworld:invite:v1:"))
+                .unwrap();
+            let invitation = invitation::WorldInvitation::decode(paste).unwrap();
+            assert_eq!(invitation.publisher, bundle.manifest().author);
+            assert_eq!(invitation.module_hash, bundle.manifest().content_hash);
+            assert_eq!(
+                invitation.release_identity,
+                id_worlds::program_bundle::release_manifest_identity(&bundle.record().manifest)
+            );
+            let output = tokio::process::Command::new(&binary)
+                .current_dir(home.path())
+                .args(["world", "join", "--invitation", paste, "--receipt"])
+                .arg(&receipt_path)
+                .args(["--addr", &addr, "--no-relay", "--command-mode", "--json"])
+                .stdin(Stdio::null())
+                .kill_on_drop(true)
+                .output();
+            let output = tokio::time::timeout(Duration::from_secs(30), output)
+                .await
+                .expect("normal CLI must finish after the admission snapshot")
+                .unwrap();
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            let bytes = std::fs::read(&receipt_path).unwrap();
+            let receipt = String::from_utf8(bytes.clone()).unwrap();
+            for captured in [&stdout, &stderr, &receipt] {
+                assert!(
+                    !captured.contains(paste),
+                    "captured output leaked invitation"
+                );
+                assert!(
+                    !captured.contains(&invitation.capability),
+                    "captured output leaked capability"
+                );
+            }
+            if overwrite {
+                assert!(!output.status.success(), "existing receipt must be refused");
+                assert_eq!(Some(bytes), expected_receipt);
+                assert!(stderr.contains("create join receipt"));
+            } else {
+                assert!(output.status.success(), "normal pasted join failed");
+                let frames: Vec<serde_json::Value> = stdout
+                    .lines()
+                    .map(|line| serde_json::from_str(line).unwrap())
+                    .collect();
+                assert!(
+                    frames.iter().any(|frame| frame["type"] == "snapshot"
+                        && frame["snapshot"]["world_id"] == "arena")
+                );
+                assert!(stderr.contains(&format!(
+                    "Invitation verified for world arena and publisher {}",
+                    invitation.publisher
+                )));
+                let value: serde_json::Value = serde_json::from_str(&receipt).unwrap();
+                assert_eq!(
+                    value,
+                    serde_json::json!({
+                        "node": node, "world": "arena", "publisher": invitation.publisher,
+                        "module_hash": invitation.module_hash,
+                        "release_identity": invitation.release_identity,
+                        "command": "id world join --invitation",
+                    })
+                );
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    assert_eq!(
+                        std::fs::metadata(&receipt_path)
+                            .unwrap()
+                            .permissions()
+                            .mode()
+                            & 0o777,
+                        0o600
+                    );
+                }
+                expected_receipt = Some(bytes);
+            }
+        }
+        eprintln!(
+            "normal id CLI signed counter receipt: direct loopback; relay disabled; private create-only; bearer-free"
+        );
+        router.shutdown().await.unwrap();
+        endpoint.close().await;
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn a_second_clean_client_joins_the_named_signed_world_from_the_invitation() {
+        use std::{collections::BTreeSet, time::Duration};
+
+        use ed25519_dalek::SigningKey;
+        use id_worlds::program_bundle::{
+            CapabilityReleaseInputs, ProgramSpec, export_with_capability_release,
+        };
+        use iroh::{
+            Endpoint, EndpointAddr, TransportAddr,
+            endpoint::{RelayMode, presets},
+            protocol::Router,
+        };
+        use iroh_blobs::store::mem::MemStore;
+
+        let publisher_key = SigningKey::from_bytes(&[7; 32]);
+        let bundle = export_with_capability_release(
+            include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec(),
+            ProgramSpec {
+                name: "counter",
+                version: 1,
+                licence: None,
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            CapabilityReleaseInputs {
+                requested: BTreeSet::from(["chat.say".to_owned()]),
+                optional: BTreeSet::new(),
+            },
+            &publisher_key,
+        )
+        .unwrap();
+        let world = id_worlds::world::WorldHandle::spawn(
+            id_worlds::world::WorldCore::new("arena", id_worlds::world::WorldLimits::default())
+                .unwrap(),
+        );
+        let service = id_worlds::world_session::WorldService::new(world, Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into())
+            .with_module_trust_keys(vec![publisher_key.verifying_key().to_bytes()]);
+        service
+            .install_bundle(Some("admin"), &bundle.to_bytes(), 1)
+            .await
+            .unwrap();
+
+        let server_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind_addr("127.0.0.1:0")
+            .unwrap()
+            .bind()
+            .await
+            .unwrap();
+        let loopback = server_endpoint.bound_sockets()[0];
+        let host = EndpointAddr::from_parts(server_endpoint.id(), [TransportAddr::Ip(loopback)]);
+        let router = Router::builder(server_endpoint.clone())
+            .accept(
+                id_worlds::world_net::WORLD_ALPN,
+                id_worlds::world_net::WorldProtocol::new(
+                    id_worlds::world_hub::WorldHub::single_named("arena", service.clone()),
+                ),
+            )
+            .spawn();
+
+        let issuer_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut issuer = WorldClient::connect(&issuer_endpoint, host.clone())
+            .await
+            .unwrap()
+            .with_world(Some("arena"));
+        let capability = issuer
+            .invite_with_role("admin", "friend", Some(600), Some(1), None)
+            .await
+            .unwrap();
+        issuer.close();
+        issuer_endpoint.close().await;
+
+        let verifier_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut verifier = WorldClient::connect(&verifier_endpoint, host.clone())
+            .await
+            .unwrap()
+            .with_world(Some("arena"));
+        let release = join::verified_module(&mut verifier, &capability)
+            .await
+            .unwrap()
+            .unwrap();
+        let invitation = invitation::WorldInvitation::new(
+            server_endpoint.id().to_string(),
+            "arena".to_owned(),
+            capability.clone(),
+            release.module_hash.unwrap(),
+            release.release_identity.unwrap(),
+            release.publisher.unwrap(),
+        )
+        .unwrap();
+        let paste = invitation.encode().unwrap();
+        let parsed = invitation::WorldInvitation::decode(&paste).unwrap();
+        verifier.close();
+        verifier_endpoint.close().await;
+
+        // Keep one independent client connected as the observer while the
+        // invitation-only client disconnects and rejoins with a fresh token.
+        let observer_issuer_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut observer_issuer = WorldClient::connect(&observer_issuer_endpoint, host.clone())
+            .await
+            .unwrap()
+            .with_world(Some("arena"));
+        let observer_capability = observer_issuer
+            .invite_with_role("admin", "observer", Some(600), Some(1), None)
+            .await
+            .unwrap();
+        observer_issuer.close();
+        observer_issuer_endpoint.close().await;
+        let observer_invitation = invitation::WorldInvitation::new(
+            parsed.node.clone(),
+            parsed.world.clone(),
+            observer_capability.clone(),
+            parsed.module_hash.clone(),
+            parsed.release_identity.clone(),
+            parsed.publisher.clone(),
+        )
+        .unwrap();
+
+        // This endpoint has no issuer session and receives only the pasted
+        // payload. It verifies the signed publisher and joins the named world.
+        let second_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut second = WorldClient::connect(&second_endpoint, host.clone())
+            .await
+            .unwrap()
+            .with_world(Some(&parsed.world));
+        let verified = join::verified_module(&mut second, &parsed.capability)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(invitation_matches_release(&parsed, &verified));
+        second
+            .send_json(&join::join_frame(&parsed.capability, None, Some(&verified)))
+            .await
+            .unwrap();
+        let snapshot = second.recv_json().await.unwrap().unwrap();
+        assert_eq!(snapshot["type"], "snapshot");
+        assert_eq!(snapshot["snapshot"]["world_id"], "arena");
+
+        let observer_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut observer = WorldClient::connect(&observer_endpoint, host.clone())
+            .await
+            .unwrap()
+            .with_world(Some("arena"));
+        let observer_release = join::verified_module(&mut observer, &observer_capability)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(invitation_matches_release(
+            &observer_invitation,
+            &observer_release
+        ));
+        observer
+            .send_json(&join::join_frame(
+                &observer_capability,
+                None,
+                Some(&observer_release),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            observer.recv_json().await.unwrap().unwrap()["type"],
+            "snapshot"
+        );
+        let initial_second_view = second.recv_json().await.unwrap().unwrap();
+        let initial_observer_view = observer.recv_json().await.unwrap().unwrap();
+        assert!(
+            initial_second_view["data"]
+                .as_str()
+                .unwrap()
+                .contains("count=0")
+        );
+        assert!(
+            initial_observer_view["data"]
+                .as_str()
+                .unwrap()
+                .contains("count=0")
+        );
+
+        // The counter app treats `inc` as one visible edit. Both independent
+        // clients observe the host-committed event and the same rendered state.
+        second
+            .send_json(&serde_json::json!({ "type": "input", "data_hex": "696e63" }))
+            .await
+            .unwrap();
+        let second_event = loop {
+            let frame = second.recv_json().await.unwrap().unwrap();
+            if frame["type"] == "event" && frame["event"]["kind"]["kind"] == "input" {
+                break frame;
+            }
+        };
+        let second_view = second.recv_json().await.unwrap().unwrap();
+        let observer_event = loop {
+            let frame = observer.recv_json().await.unwrap().unwrap();
+            if frame["type"] == "event" && frame["event"]["kind"]["kind"] == "input" {
+                break frame;
+            }
+        };
+        let observer_view = observer.recv_json().await.unwrap().unwrap();
+        assert_eq!(
+            second_event["event"]["sequence"],
+            observer_event["event"]["sequence"]
+        );
+        assert_eq!(
+            second_event["event"]["kind"]["data"],
+            serde_json::json!([105, 110, 99])
+        );
+        assert!(second_view["data"].as_str().unwrap().contains("count=1"));
+        assert!(observer_view["data"].as_str().unwrap().contains("count=1"));
+        let journal = service
+            .world()
+            .events_after(
+                id_worlds::world::JoinCapability::from_wire(observer_capability.clone()),
+                0,
+            )
+            .await
+            .unwrap();
+        assert!(journal.events.iter().any(|event| {
+            event.sequence == second_event["event"]["sequence"].as_u64().unwrap()
+                && matches!(
+                    &event.kind,
+                    id_worlds::world::WorldEventKind::Input(bytes) if bytes == b"inc"
+                )
+        }));
+
+        // A new invitation admits the disconnected client again, and the
+        // current app snapshot still renders the same committed edit.
+        second.close();
+        second_endpoint.close().await;
+        let reconnect_issuer_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut reconnect_issuer = WorldClient::connect(&reconnect_issuer_endpoint, host.clone())
+            .await
+            .unwrap()
+            .with_world(Some("arena"));
+        let reconnect_capability = reconnect_issuer
+            .invite_with_role("admin", "friend", Some(600), Some(1), None)
+            .await
+            .unwrap();
+        reconnect_issuer.close();
+        reconnect_issuer_endpoint.close().await;
+        let reconnect_invitation = invitation::WorldInvitation::new(
+            parsed.node.clone(),
+            parsed.world.clone(),
+            reconnect_capability.clone(),
+            parsed.module_hash.clone(),
+            parsed.release_identity.clone(),
+            parsed.publisher.clone(),
+        )
+        .unwrap();
+        let reconnect_payload = reconnect_invitation.encode().unwrap();
+        let reconnect_parsed = invitation::WorldInvitation::decode(&reconnect_payload).unwrap();
+        let reconnected_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut reconnected = WorldClient::connect(&reconnected_endpoint, host.clone())
+            .await
+            .unwrap()
+            .with_world(Some(&reconnect_parsed.world));
+        let reconnected_release =
+            join::verified_module(&mut reconnected, &reconnect_parsed.capability)
+                .await
+                .unwrap()
+                .unwrap();
+        assert!(invitation_matches_release(
+            &reconnect_parsed,
+            &reconnected_release
+        ));
+        reconnected
+            .send_json(&join::join_frame(
+                &reconnect_parsed.capability,
+                None,
+                Some(&reconnected_release),
+            ))
+            .await
+            .unwrap();
+        let reconnect_snapshot = reconnected.recv_json().await.unwrap().unwrap();
+        assert_eq!(reconnect_snapshot["type"], "snapshot");
+        assert_eq!(reconnect_snapshot["snapshot"]["world_id"], "arena");
+        let reconnect_view = reconnected.recv_json().await.unwrap().unwrap();
+        assert!(reconnect_view["data"].as_str().unwrap().contains("count=1"));
+        eprintln!("witness transport: direct loopback; relay disabled");
+
+        let receipt_dir = tempfile::tempdir().unwrap();
+        let receipt_path = receipt_dir.path().join("remote-receipt.json");
+        super::write_join_receipt(
+            &receipt_path,
+            &super::receipt_for_invitation(&reconnect_parsed),
+        )
+        .unwrap();
+        let receipt = std::fs::read_to_string(&receipt_path).unwrap();
+        assert!(receipt.contains("\"world\": \"arena\""));
+        assert!(receipt.contains(&reconnect_parsed.publisher));
+        assert!(receipt.contains(&reconnect_parsed.release_identity));
+        assert!(!receipt.contains(&reconnect_parsed.capability));
+        observer.close();
+        observer_endpoint.close().await;
+        reconnected.close();
+        reconnected_endpoint.close().await;
+
+        // A one-second invitation is refused after expiry without admission.
+        let short_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut short_issuer = WorldClient::connect(&short_endpoint, host.clone())
+            .await
+            .unwrap()
+            .with_world(Some("arena"));
+        let expired_capability = short_issuer
+            .invite_with_role("admin", "expired", Some(1), Some(1), None)
+            .await
+            .unwrap();
+        short_issuer.close();
+        short_endpoint.close().await;
+        tokio::time::sleep(Duration::from_millis(1_100)).await;
+
+        let expired_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut expired = WorldClient::connect(&expired_endpoint, host)
+            .await
+            .unwrap()
+            .with_world(Some("arena"));
+        expired
+            .send_json(&join::join_frame(
+                &expired_capability,
+                None,
+                Some(&verified),
+            ))
+            .await
+            .unwrap();
+        let refusal = expired.recv_json().await.unwrap().unwrap();
+        assert!(is_invitation_join_refusal(
+            &serde_json::to_vec(&refusal).unwrap()
+        ));
+        assert_ne!(refusal["type"], "snapshot");
+        expired.close();
+        expired_endpoint.close().await;
+
+        let _ = router.shutdown().await;
+        server_endpoint.close().await;
+    }
 
     #[cfg(all(feature = "world-state", not(feature = "sandbox-exec")))]
     #[tokio::test]
@@ -2950,6 +3665,119 @@ mod tests {
     }
 
     #[test]
+    fn suite_manifest_file_references_stay_under_the_manifest_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let contract = id_worlds::shell_contract::ShellContract::embedded().unwrap();
+        let digest = blake3::hash(id_worlds::shell_contract::SHELL_CONTRACT_JSON.as_bytes())
+            .to_hex()
+            .to_string();
+        let evidence = r#"{"schema":"id-shell-workflow-evidence","version":1,"oracle":"fixture","cases":[{"id":"join","expected":["accepted"],"evidence":["test"]}]}"#;
+        let session = "{\"from\":\"server\",\"frame\":{\"type\":\"snapshot\",\"snapshot\":{}}}\n";
+        std::fs::write(dir.path().join("workflow-evidence.json"), evidence).unwrap();
+        std::fs::write(dir.path().join("session.jsonl"), session).unwrap();
+        std::fs::write(outside.path().join("workflow-evidence.json"), evidence).unwrap();
+        std::fs::write(outside.path().join("session.jsonl"), session).unwrap();
+        let relative_outside_evidence = std::path::Path::new("..")
+            .join(outside.path().file_name().unwrap())
+            .join("workflow-evidence.json")
+            .to_string_lossy()
+            .into_owned();
+        let relative_outside_session = std::path::Path::new("..")
+            .join(outside.path().file_name().unwrap())
+            .join("session.jsonl")
+            .to_string_lossy()
+            .into_owned();
+
+        let manifest = dir.path().join("suite.json");
+        let make_manifest = |workflow_evidence: &str, session: &str| {
+            serde_json::json!({
+                "suite": "id-shell-conformance-suite",
+                "version": 1,
+                "contract": {
+                    "version": contract.version,
+                    "revision": contract.revision,
+                    "digest": format!("blake3:{digest}"),
+                },
+                "workflow_evidence": workflow_evidence,
+                "shells": [{
+                    "name": "external",
+                    "artifact": {
+                        "name": "external-shell",
+                        "version": "0.1.0",
+                        "digest": format!("blake3:{}", "b".repeat(64)),
+                    },
+                    "target": "x86_64-unknown-linux-gnu",
+                    "statement": {
+                        "sends": ["join"],
+                        "presents": ["snapshot"],
+                        "providers": [],
+                        "workflow": ["join"],
+                    },
+                    "exclusions": ["rendering"],
+                    "session": session,
+                }]
+            })
+        };
+        let run = |workflow_evidence: &str, session: &str| {
+            std::fs::write(
+                &manifest,
+                make_manifest(workflow_evidence, session).to_string(),
+            )
+            .unwrap();
+            check_suite_file(&manifest, true)
+        };
+
+        // Oracle: any file read by a manifest must canonicalize beneath its own directory.
+        assert!(run("workflow-evidence.json", "session.jsonl").is_ok());
+        assert!(run("./workflow-evidence.json", "./session.jsonl").is_ok());
+        assert!(run(".", "session.jsonl").is_err());
+        assert!(run("workflow-evidence.json", ".").is_err());
+        assert!(
+            run(
+                "workflow-evidence.json",
+                dir.path().join("session.jsonl").to_str().unwrap(),
+            )
+            .is_err()
+        );
+        assert!(
+            run(
+                outside
+                    .path()
+                    .join("workflow-evidence.json")
+                    .to_str()
+                    .unwrap(),
+                "session.jsonl",
+            )
+            .is_err()
+        );
+        assert!(run(&relative_outside_evidence, "session.jsonl").is_err());
+        assert!(
+            run(
+                "workflow-evidence.json",
+                outside.path().join("session.jsonl").to_str().unwrap()
+            )
+            .is_err()
+        );
+        assert!(run("workflow-evidence.json", &relative_outside_session).is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(
+                outside.path().join("workflow-evidence.json"),
+                dir.path().join("escaped-evidence.json"),
+            )
+            .unwrap();
+            std::os::unix::fs::symlink(
+                outside.path().join("session.jsonl"),
+                dir.path().join("escaped-session.jsonl"),
+            )
+            .unwrap();
+            assert!(run("escaped-evidence.json", "session.jsonl").is_err());
+            assert!(run("workflow-evidence.json", "escaped-session.jsonl").is_err());
+        }
+    }
+
+    #[test]
     fn the_public_shell_external_fixture_and_negative_cases_match_the_oracle() {
         let fixture_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../contract/examples/public-shell");
@@ -3148,191 +3976,64 @@ mod tests {
         assert!(super::measure_module(wasm, 7, &["zz".to_owned()], None).is_err());
         assert!(super::measure_module(b"not wasm", 7, &[], None).is_err());
     }
-}
 
-/// Lowercase hex for status output (source keys, chain digests).
-fn hex_bytes(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
+    /// Counts wake-ups, so a test can see that a `Pending` read registered its waker.
+    struct CountingWaker(std::sync::atomic::AtomicUsize);
 
-/// Wall-clock now in unix milliseconds, for the admission gate's
-/// open-time status (`id_worlds::world::unix_ms` is crate-private).
-fn now_unix_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
-        })
-}
-
-/// The one-line JSON status a replica operator reads (acceptance
-/// item 1 of #806 phase 5): pinned source, world, the verified
-/// cursor it stands at, and its policy-B staleness — how much of the
-/// admission window remains, and whether a NEW spectator would be
-/// admitted right now.
-fn replica_status_json(
-    status: &ReplicaStatus,
-    chain: id_worlds::world::ReplicationCursor,
-) -> serde_json::Value {
-    serde_json::json!({
-        "world": status.world_id,
-        "source": hex_bytes(&status.source),
-        "cursor": {
-            "entries": status.cursor.entries,
-            "sequence": status.cursor.sequence,
-            "header_version": status.cursor.header_version,
-        },
-        "chain_cursor": {
-            "ordinal": chain.ordinal,
-            "digest": hex_bytes(&chain.digest),
-        },
-        "lease_expires_at_unix_ms": status.lease_expires_at_unix_ms,
-        "lease_remaining_ms": status.lease_remaining_ms,
-        "admits_new_spectators": status.admits_new_spectators,
-    })
-}
-
-/// `id world replica`: follow a pinned writer into a durable replica
-/// directory, open the replica under the policy-B admission gate,
-/// report its status, and serve it (F12.13 phase 5, item 1).
-///
-/// Modes: `--once` syncs and reports only; `--follow` keeps the
-/// journal current across reconnects without serving; the default
-/// syncs once, reports, then serves the replica's world sessions
-/// until interrupted. The replica never re-exports the journal feed:
-/// it cannot sign for the pinned source, so it serves sessions only.
-#[allow(clippy::too_many_arguments)]
-async fn cmd_replica(
-    node: &str,
-    dir: &std::path::Path,
-    admin_token: &str,
-    world: &str,
-    source_hex: Option<&str>,
-    lease_path: Option<&std::path::Path>,
-    once: bool,
-    follow: bool,
-    addrs: &[SocketAddr],
-    no_relay: bool,
-) -> Result<()> {
-    use id_worlds::world::{DurableReceiver, SignedAdmissionLease};
-    use iroh::protocol::Router;
-
-    if !is_node_id(node) {
-        bail!("`{node}` is not a node ID (expected 64 hex characters)");
-    }
-    let node_id: EndpointId = node.parse().context("parse node ID")?;
-    let source_hex = source_hex.unwrap_or(node);
-    if !is_node_id(source_hex) {
-        bail!("`{source_hex}` is not a source key (expected 64 hex characters)");
-    }
-    let source_id: EndpointId = source_hex.parse().context("parse source key")?;
-    let source = *source_id.as_bytes();
-
-    std::fs::create_dir_all(dir)
-        .with_context(|| format!("create replica directory {}", dir.display()))?;
-    let mut receiver = DurableReceiver::open(dir, world, source)
-        .map_err(|error| anyhow::anyhow!("open replica receiver: {error}"))?;
-
-    let endpoint = client_endpoint(addrs, no_relay).await?;
-    let addr = EndpointAddr::from_parts(node_id, addrs.iter().copied().map(TransportAddr::Ip));
-
-    if follow {
-        loop {
-            let outcome = id_worlds::world_replication_net::follow_replica_session(
-                &endpoint,
-                addr.clone(),
-                Some(world),
-                admin_token,
-                &mut receiver,
-                &mut |cursor| {
-                    println!(
-                        "{}",
-                        serde_json::json!({
-                            "event": "replica_committed",
-                            "world": world,
-                            "ordinal": cursor.ordinal,
-                            "digest": hex_bytes(&cursor.digest),
-                        })
-                    );
-                },
-            )
-            .await;
-            match outcome {
-                Ok(commits) => {
-                    eprintln!(
-                        "replica follow: session ended after {commits} commit(s); reconnecting"
-                    );
-                }
-                Err(error) => {
-                    eprintln!("replica follow: session failed: {error:#}; reconnecting");
-                }
-            }
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => break,
-                () = tokio::time::sleep(std::time::Duration::from_secs(1)) => {}
-            }
+    impl std::task::Wake for CountingWaker {
+        fn wake(self: std::sync::Arc<Self>) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
-        endpoint.close().await;
-        return Ok(());
     }
 
-    let chain = id_worlds::world_replication_net::sync_replica_once(
-        &endpoint,
-        addr,
-        Some(world),
-        admin_token,
-        &mut receiver,
-    )
-    .await?;
-    drop(receiver);
-    endpoint.close().await;
-
-    let lease = lease_path
-        .map(|path| -> Result<SignedAdmissionLease> {
-            let bytes = std::fs::read(path)
-                .with_context(|| format!("read admission lease {}", path.display()))?;
-            serde_json::from_slice(&bytes)
-                .with_context(|| format!("parse admission lease {}", path.display()))
-        })
-        .transpose()?;
-
-    let (service, _report, _cursor, status) = id_worlds::world_store::open_replica_with_admission(
-        dir,
-        world,
-        source,
-        id_worlds::world::WorldLimits::default(),
-        id_worlds::world_limits::RuntimeLimits::default(),
-        |handle| id_worlds::world_session::WorldService::new(handle, None),
-        lease,
-        now_unix_ms(),
-    )
-    .await?;
-    println!("{}", replica_status_json(&status, chain));
-    if once {
-        service.world().shutdown().await?;
-        return Ok(());
+    fn counting_waker() -> (std::sync::Arc<CountingWaker>, std::task::Waker) {
+        let counter = std::sync::Arc::new(CountingWaker(std::sync::atomic::AtomicUsize::new(0)));
+        let waker = std::task::Waker::from(counter.clone());
+        (counter, waker)
     }
 
-    let serve_endpoint = client_endpoint(&[], no_relay).await?;
-    let serve_node = serve_endpoint.id();
-    let router = Router::builder(serve_endpoint.clone())
-        .accept(
-            id_worlds::world_net::WORLD_ALPN,
-            id_worlds::world_net::WorldProtocol::new(id_worlds::world_hub::WorldHub::single_named(
-                world, service,
-            )),
-        )
-        .spawn();
-    println!(
-        "{}",
-        serde_json::json!({
-            "event": "replica_serving",
-            "world": world,
-            "node": serve_node.to_string(),
-        })
-    );
-    tokio::signal::ctrl_c().await?;
-    let _ = router.shutdown().await;
-    serve_endpoint.close().await;
-    Ok(())
+    fn poll_preloaded<R: tokio::io::AsyncRead + Unpin>(
+        reader: &mut super::PreloadedStdin<R>,
+        waker: &std::task::Waker,
+        storage: &mut [u8],
+    ) -> std::task::Poll<std::io::Result<Vec<u8>>> {
+        let mut context = std::task::Context::from_waker(waker);
+        let mut buffer = tokio::io::ReadBuf::new(storage);
+        tokio::io::AsyncRead::poll_read(std::pin::Pin::new(reader), &mut context, &mut buffer)
+            .map(|result| result.map(|()| buffer.filled().to_vec()))
+    }
+
+    /// The replayed bytes come first and are always ready, then live input.
+    /// A `Pending` read registers the waker, and new live input wakes it (#25892).
+    #[tokio::test]
+    async fn preloaded_stdin_replays_first_and_registers_the_waker_when_pending() {
+        use tokio::io::AsyncWriteExt as _;
+
+        let (mut typing, live) = tokio::io::duplex(64);
+        let mut reader = super::PreloadedStdin::with_reader(b"abcde".to_vec(), live);
+        let (counter, waker) = counting_waker();
+        let mut storage = [0_u8; 3];
+
+        let first = poll_preloaded(&mut reader, &waker, &mut storage);
+        assert!(matches!(&first, std::task::Poll::Ready(Ok(bytes)) if bytes == b"abc"));
+        let second = poll_preloaded(&mut reader, &waker, &mut storage);
+        assert!(matches!(&second, std::task::Poll::Ready(Ok(bytes)) if bytes == b"de"));
+
+        // The replay is spent and nothing has been typed: the read waits.
+        assert!(poll_preloaded(&mut reader, &waker, &mut storage).is_pending());
+        assert_eq!(counter.0.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        typing.write_all(b"xy").await.unwrap();
+        assert!(
+            counter.0.load(std::sync::atomic::Ordering::SeqCst) >= 1,
+            "new input must wake the task that saw Pending"
+        );
+        let live_read = poll_preloaded(&mut reader, &waker, &mut storage);
+        assert!(matches!(&live_read, std::task::Poll::Ready(Ok(bytes)) if bytes == b"xy"));
+
+        // End of input still reads as a ready, empty read.
+        drop(typing);
+        let end = poll_preloaded(&mut reader, &waker, &mut storage);
+        assert!(matches!(&end, std::task::Poll::Ready(Ok(bytes)) if bytes.is_empty()));
+    }
 }

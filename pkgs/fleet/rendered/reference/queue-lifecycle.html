@@ -244,8 +244,8 @@
 <tr><td><code>--worker</code></td><td>worker id</td><td><code>repo-worker-code</code></td><td>Holder identity.</td></tr>
 <tr><td><code>--lane</code></td><td>lane id</td><td>env <code>REPO_QUEUE_LANE</code>, else null</td><td>Holder lane check.</td></tr>
 <tr><td><code>--extend-seconds</code></td><td>integer seconds</td><td>900 (15 min)</td><td>Minimum renewal window from now. Range 1..=86400, exit 2 outside.</td></tr>
-<tr><td><code>--progress</code></td><td>text/JSON</td><td>unset</td><td>Progress value merged into the row. Mutually exclusive with <code>--progress-file</code>.</td></tr>
-<tr><td><code>--progress-file</code></td><td>file path</td><td>unset</td><td>File whose text is read as the progress value. Mutually exclusive with <code>--progress</code>.</td></tr>
+<tr><td><code>--progress</code></td><td>JSON object</td><td>unset</td><td>Progress value merged into the row. Mutually exclusive with <code>--progress-file</code>.</td></tr>
+<tr><td><code>--progress-file</code></td><td>file path</td><td>unset</td><td>File whose text must be a JSON object, used as the progress value. Mutually exclusive with <code>--progress</code>.</td></tr>
 </tbody>
 </table>
 </div>
@@ -267,8 +267,8 @@
 <tr><td><code>--worker</code></td><td>worker id</td><td><code>repo-worker-code</code></td><td>Holder identity.</td></tr>
 <tr><td><code>--lane</code></td><td>lane id</td><td>env <code>REPO_QUEUE_LANE</code>, else null</td><td>Holder lane check.</td></tr>
 <tr><td><code>--stage</code></td><td>stage name</td><td><strong>required</strong></td><td>The checkpoint stage. Missing → exit 2.</td></tr>
-<tr><td><code>--progress</code></td><td>text/JSON</td><td>unset</td><td>Progress value merged into the row. Mutually exclusive with <code>--progress-file</code>.</td></tr>
-<tr><td><code>--progress-file</code></td><td>file path</td><td>unset</td><td>File whose text is read as the progress value. Mutually exclusive with <code>--progress</code>.</td></tr>
+<tr><td><code>--progress</code></td><td>JSON object</td><td>unset</td><td>Progress value merged into the row. Mutually exclusive with <code>--progress-file</code>.</td></tr>
+<tr><td><code>--progress-file</code></td><td>file path</td><td>unset</td><td>File whose text must be a JSON object, used as the progress value. Mutually exclusive with <code>--progress</code>.</td></tr>
 </tbody>
 </table>
 </div>
@@ -293,8 +293,8 @@
 <tr><td><code>--reason</code></td><td>text</td><td><strong>required</strong></td><td>Why the task is parked. Missing → exit 2.</td></tr>
 <tr><td><code>--delay-seconds</code></td><td>integer seconds</td><td>broker default 1200 when neither delay nor not-before is given</td><td>Relative wait. Range 1..=604800 (7 days); 0 is rejected by design — “a park that waits zero seconds is a requeue, and a requeue already has its own verb (<code>release</code>)”. Mutually exclusive with <code>--not-before</code>.</td></tr>
 <tr><td><code>--not-before</code></td><td>RFC 3339 timestamp</td><td>unset</td><td>Absolute wake time; must be non-empty and ≤366 days in the future. Mutually exclusive with <code>--delay-seconds</code>.</td></tr>
-<tr><td><code>--progress</code></td><td>text/JSON</td><td>unset</td><td>Progress merged into the row; may carry <code>ready_condition</code> (see Behaviour). Mutually exclusive with <code>--progress-file</code>.</td></tr>
-<tr><td><code>--progress-file</code></td><td>file path</td><td>unset</td><td>File whose text is read as the progress value.</td></tr>
+<tr><td><code>--progress</code></td><td>JSON object</td><td>unset</td><td>Progress merged into the row; may carry <code>ready_condition</code> (see Behaviour). Mutually exclusive with <code>--progress-file</code>.</td></tr>
+<tr><td><code>--progress-file</code></td><td>file path</td><td>unset</td><td>File whose text must be a JSON object, used as the progress value.</td></tr>
 <tr><td><code>--ready-condition</code></td><td>JSON object</td><td>derived (see Behaviour)</td><td>What “done waiting” means. Non-JSON → exit 2; non-object JSON → exit 2.</td></tr>
 <tr><td><code>--execution</code></td><td>execution id</td><td>unset</td><td>Folded into an execution record <code>{lane, lane_id?, session_id, fallback_reason?}</code>.</td></tr>
 <tr><td><code>--required-budget-minutes</code></td><td>integer minutes</td><td>broker-derived for capacity waits (see Behaviour)</td><td>The minimum remaining shift budget a future claimer must declare. Non-positive values record no requirement.</td></tr>
@@ -352,8 +352,8 @@
 <tr><td><code>--lane</code></td><td>lane id</td><td>env <code>REPO_QUEUE_LANE</code>, else null</td><td>Holder lane check.</td></tr>
 <tr><td><code>--reason-class</code></td><td>class name</td><td><strong>required</strong></td><td>Free-form block class (contrast <code>fail</code>, whose <code>--reason-class</code> is a closed enum). Missing → exit 2.</td></tr>
 <tr><td><code>--blocker</code></td><td>text</td><td><strong>required</strong></td><td>What blocks the task. Missing → exit 2.</td></tr>
-<tr><td><code>--progress</code></td><td>text/JSON</td><td>unset</td><td>Progress merged into the row. Mutually exclusive with <code>--progress-file</code>.</td></tr>
-<tr><td><code>--progress-file</code></td><td>file path</td><td>unset</td><td>File whose text is read as the progress value.</td></tr>
+<tr><td><code>--progress</code></td><td>JSON object</td><td>unset</td><td>Progress merged into the row. Mutually exclusive with <code>--progress-file</code>.</td></tr>
+<tr><td><code>--progress-file</code></td><td>file path</td><td>unset</td><td>File whose text must be a JSON object, used as the progress value.</td></tr>
 <tr><td><code>--ledger-id</code></td><td>id</td><td>unset</td><td>Needs-drew payload: the PM ledger id (see Behaviour).</td></tr>
 <tr><td><code>--question</code></td><td>text</td><td>unset</td><td>Needs-drew payload: the question for the owner. A hands item’s <code>--action</code> serves as the question when none is given.</td></tr>
 <tr><td><code>--context</code></td><td>text</td><td>unset</td><td>Needs-drew payload: optional context.</td></tr>

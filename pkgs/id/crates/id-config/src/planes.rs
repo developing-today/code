@@ -29,7 +29,7 @@
 //! §5: "past expiry evaluates as unknown"), so the decision takes the
 //! evaluation instant explicitly rather than reading a clock.
 
-use crate::peers::parse_rfc3339;
+use crate::peers::{PeerInstant, parse_rfc3339};
 use crate::{PeerClass, PeerEntry, PeerOperation, ResolvedConfig, ResolvedLinks};
 
 /// A plane of the config document (record §7.4). The planes stay
@@ -184,6 +184,18 @@ impl Denial {
             Self::NotConfigured => "not_configured",
         }
     }
+
+    /// Whether the denial is caused by the policy's validity window (`NotYetValid` or `Expired`).
+    #[must_use]
+    pub const fn is_temporal(self) -> bool {
+        matches!(self, Self::NotYetValid | Self::Expired)
+    }
+
+    /// Whether the peer or its class is unrecognized (`UnknownPeer` or `UnknownClass`).
+    #[must_use]
+    pub const fn is_unknown(self) -> bool {
+        matches!(self, Self::UnknownPeer | Self::UnknownClass)
+    }
 }
 
 /// Whether a class can ever grant an operation.
@@ -221,14 +233,35 @@ pub fn authorize(
     operation: PeerOperation,
     now_unix: i64,
 ) -> Result<(), Denial> {
+    authorize_nanos(
+        peers,
+        peer_id,
+        operation,
+        i128::from(now_unix) * 1_000_000_000,
+    )
+}
+
+/// Decide a peer operation at signed nanoseconds since the Unix epoch.
+/// Policy bounds retain all their decimal digits, including sub-nanosecond
+/// precision. The start is inclusive and expiry is exclusive.
+///
+/// # Errors
+/// Returns the [`Denial`] naming the first rule that refuses the operation.
+pub fn authorize_nanos(
+    peers: &[PeerEntry],
+    peer_id: &str,
+    operation: PeerOperation,
+    now_unix_nanos: i128,
+) -> Result<(), Denial> {
+    let now = PeerInstant::from_unix_nanos(now_unix_nanos);
     let Some(entry) = peers.iter().find(|entry| entry.peer_id == peer_id) else {
         return Err(Denial::UnknownPeer);
     };
     let instant = |text: Option<&str>| text.and_then(parse_rfc3339);
-    if instant(entry.valid_from.as_deref()).is_some_and(|from| now_unix < from) {
+    if instant(entry.valid_from.as_deref()).is_some_and(|from| now < from) {
         return Err(Denial::NotYetValid);
     }
-    if instant(entry.expires_at.as_deref()).is_some_and(|until| now_unix >= until) {
+    if instant(entry.expires_at.as_deref()).is_some_and(|until| now >= until) {
         return Err(Denial::Expired);
     }
     if entry.class == PeerClass::Unknown {
@@ -277,6 +310,33 @@ impl PlaneDecision {
     pub const fn allowed(&self) -> bool {
         self.authorization.is_ok() && self.carrier.is_some()
     }
+
+    /// Whether the peer plane authorized the operation (independent of link availability).
+    #[must_use]
+    pub const fn is_authorized(&self) -> bool {
+        self.authorization.is_ok()
+    }
+
+    /// Whether at least one enabled link kind can carry the operation.
+    #[must_use]
+    pub const fn has_carrier(&self) -> bool {
+        self.carrier.is_some()
+    }
+
+    /// The peer-plane denial reason, if authorization failed.
+    #[must_use]
+    pub const fn denial(&self) -> Option<Denial> {
+        match self.authorization {
+            Ok(()) => None,
+            Err(denial) => Some(denial),
+        }
+    }
+
+    /// Whether the peer is authorized but blocked solely because every carrying link is off.
+    #[must_use]
+    pub const fn is_transport_blocked(&self) -> bool {
+        self.authorization.is_ok() && self.carrier.is_none()
+    }
 }
 
 impl ResolvedConfig {
@@ -285,9 +345,71 @@ impl ResolvedConfig {
     /// Storage, tiers, namespaces and the mode are not consulted.
     #[must_use]
     pub fn decide(&self, peer_id: &str, operation: PeerOperation, now_unix: i64) -> PlaneDecision {
+        self.decide_nanos(peer_id, operation, i128::from(now_unix) * 1_000_000_000)
+    }
+
+    /// Decide an operation at signed nanoseconds since the Unix epoch.
+    /// Like [`Self::decide`], this keeps peer authorization separate from
+    /// the carrying link, but permits sub-second evaluation instants.
+    #[must_use]
+    pub fn decide_nanos(
+        &self,
+        peer_id: &str,
+        operation: PeerOperation,
+        now_unix_nanos: i128,
+    ) -> PlaneDecision {
         PlaneDecision {
-            authorization: authorize(&self.peers, peer_id, operation, now_unix),
+            authorization: authorize_nanos(&self.peers, peer_id, operation, now_unix_nanos),
             carrier: carrier(&self.links, operation),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plane_section_roundtrips_all_planes() {
+        for plane in Plane::ALL {
+            assert_eq!(Plane::of_section(plane.section()), Some(plane));
+        }
+        assert_eq!(Plane::of_section("identity"), None);
+    }
+
+    #[test]
+    fn denial_classification_distinguishes_temporal_and_unknown() {
+        assert!(Denial::NotYetValid.is_temporal());
+        assert!(Denial::Expired.is_temporal());
+        assert!(!Denial::UnknownPeer.is_temporal());
+        assert!(Denial::UnknownPeer.is_unknown());
+        assert!(Denial::UnknownClass.is_unknown());
+        assert!(!Denial::RelayNotGranted.is_unknown());
+    }
+
+    #[test]
+    fn plane_decision_separates_authorization_from_transport() {
+        let ok = PlaneDecision {
+            authorization: Ok(()),
+            carrier: Some(LinkKind::Sync),
+        };
+        assert!(ok.allowed() && ok.is_authorized() && ok.has_carrier());
+        assert_eq!(ok.denial(), None);
+        assert!(!ok.is_transport_blocked());
+
+        let blocked = PlaneDecision {
+            authorization: Ok(()),
+            carrier: None,
+        };
+        assert!(!blocked.allowed() && blocked.is_authorized() && !blocked.has_carrier());
+        assert!(blocked.is_transport_blocked());
+
+        let denied = PlaneDecision {
+            authorization: Err(Denial::Expired),
+            carrier: Some(LinkKind::Query),
+        };
+        assert!(!denied.allowed() && !denied.is_authorized() && denied.has_carrier());
+        assert_eq!(denied.denial(), Some(Denial::Expired));
+        assert!(!denied.is_transport_blocked());
     }
 }

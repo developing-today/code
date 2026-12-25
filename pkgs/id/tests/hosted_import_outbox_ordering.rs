@@ -1,7 +1,13 @@
 //! 4-hook deterministic outbox ordering oracle for HostedImportAdmission
 //! (P-ING-05, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -130,7 +136,9 @@ struct OrderOutbox {
 }
 
 impl OutboxHook for OrderOutbox {
-    fn id(&self) -> &HookId { &self.id }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.log.lock().unwrap().push(self.id.as_str().to_string());
         Ok(())
@@ -154,10 +162,23 @@ fn hosted_import_four_outbox_hooks_deliver_in_deterministic_id_order() {
     }
     let admission = HostedImportAdmission::new(pipeline);
     let alice = signing_key(21);
-    let env = carrier_envelope("alice", &alice, serde_json::to_vec(&sample_export(21, "exp-oo-1")).unwrap());
+    let env = carrier_envelope(
+        "alice",
+        &alice,
+        serde_json::to_vec(&sample_export(21, "exp-oo-1")).unwrap(),
+    );
     let outcome = admission
-        .admit_import(OperationId::new("hi-ord-o-1").unwrap(), &env, false, &ctx(), |_e, _v| Ok(()))
+        .admit_import(
+            OperationId::new("hi-ord-o-1").unwrap(),
+            &env,
+            false,
+            &ctx(),
+            |_e, _v| Ok(()),
+        )
         .unwrap();
-    assert!(matches!(outcome, HostedImportAdmissionOutcome::Committed { .. }));
+    assert!(matches!(
+        outcome,
+        HostedImportAdmissionOutcome::Committed { .. }
+    ));
     assert_eq!(*log.lock().unwrap(), ["ho1", "ho2", "ho3", "ho4"]);
 }

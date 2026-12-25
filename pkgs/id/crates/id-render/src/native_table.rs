@@ -53,7 +53,7 @@ impl ControlRow {
 }
 
 /// #5852 §2 rows. Kinds whose control depends on a variant
-/// attribute (`field`) are resolved by [`variant_control`]; kinds
+/// attribute (`field`, `preference` or `split`) are resolved by [`variant_control`]; kinds
 /// with no row at all lower to the platform's standard container
 /// and are reported (see [`crate::lower_native`]). Rows the record
 /// groups (card / media / page-section / master-detail, §2 last
@@ -74,6 +74,31 @@ pub const CONTROL_ROWS: &[ControlRow] = &[
     },
     ControlRow {
         kind: "section",
+        mac: "grouped box composition",
+        windows: "card container composition",
+        gnome: "card style class composition",
+    },
+    ControlRow {
+        kind: "divider",
+        mac: "separator rule",
+        windows: "separator line",
+        gnome: "GtkSeparator",
+    },
+    ControlRow {
+        kind: "status-bar",
+        mac: "status text region",
+        windows: "TextBlock status region",
+        gnome: "GtkLabel status region",
+    },
+    // Source-to-artifact fallback only, not a native guest host.
+    ControlRow {
+        kind: "embed-slot",
+        mac: "grouped box fallback",
+        windows: "card container fallback",
+        gnome: "card style class fallback",
+    },
+    ControlRow {
+        kind: "panel",
         mac: "grouped box composition",
         windows: "card container composition",
         gnome: "card style class composition",
@@ -103,6 +128,12 @@ pub const CONTROL_ROWS: &[ControlRow] = &[
         gnome: "label (libadwaita typography style class)",
     },
     ControlRow {
+        kind: "note",
+        mac: "label (Dynamic Type text style)",
+        windows: "TextBlock",
+        gnome: "label (libadwaita typography style class)",
+    },
+    ControlRow {
         kind: "strong",
         mac: "label (Dynamic Type text style)",
         windows: "TextBlock",
@@ -113,6 +144,18 @@ pub const CONTROL_ROWS: &[ControlRow] = &[
         mac: "label (Dynamic Type text style)",
         windows: "TextBlock",
         gnome: "label (libadwaita typography style class)",
+    },
+    ControlRow {
+        kind: "code",
+        mac: "label (Dynamic Type body, monospaced)",
+        windows: "TextBlock (monospaced theme font)",
+        gnome: "label (libadwaita monospace class)",
+    },
+    ControlRow {
+        kind: "pre",
+        mac: "label (Dynamic Type body, monospaced)",
+        windows: "TextBlock (monospaced theme font)",
+        gnome: "label (libadwaita monospace class)",
     },
     ControlRow {
         kind: "card",
@@ -301,8 +344,14 @@ pub fn variant_control(kind: &str, variant: Option<&str>, platform: &str) -> Opt
         ("field", Some("text" | "password" | "number" | "date" | "file")) => {
             ("text field", "TextBox", "GtkEntry")
         }
-        ("field", Some("checkbox")) => ("checkbox", "CheckBox", "GtkCheckButton"),
-        ("field", Some("choice")) => ("pop-up button", "ComboBox", "GtkDropDown"),
+        ("field", Some("checkbox")) | ("preference", Some("toggle")) => {
+            ("checkbox", "CheckBox", "GtkCheckButton")
+        }
+        ("field" | "preference", Some("choice")) => ("pop-up button", "ComboBox", "GtkDropDown"),
+        ("preference", Some("text")) => ("text field", "TextBox", "GtkEntry"),
+        ("preference", Some("number")) => ("number field", "NumberBox", "GtkSpinButton"),
+        ("split", None | Some("h")) => ("HStack", "horizontal StackPanel", "horizontal GtkBox"),
+        ("split", Some("v")) => ("VStack", "vertical StackPanel", "vertical GtkBox"),
         _ => return None,
     };
     Some(match platform {
@@ -316,6 +365,13 @@ pub fn variant_control(kind: &str, variant: Option<&str>, platform: &str) -> Opt
 #[must_use]
 pub fn control_row(kind: &str) -> Option<&'static ControlRow> {
     CONTROL_ROWS.iter().find(|r| r.kind == kind)
+}
+
+/// Whether `kind` has either a fixed control row in [`CONTROL_ROWS`] or a
+/// variant-driven mapping in [`variant_control`].
+#[must_use]
+pub fn supports_kind(kind: &str) -> bool {
+    control_row(kind).is_some() || matches!(kind, "field" | "preference" | "split")
 }
 
 /// One assertion-role row of #5852 §3, keyed by the #5850
@@ -347,6 +403,12 @@ impl RoleRow {
             "gnome" => self.gnome,
             _ => self.mac,
         }
+    }
+
+    /// Whether this role is an explicit §3.1 platform-default marker on `platform`.
+    #[must_use]
+    pub fn is_platform_default_on(&self, platform: &str) -> bool {
+        self.rendering_on(platform).is_none()
     }
 }
 
@@ -670,10 +732,78 @@ pub fn spacing_rendering(property: &str, token: &str, platform: &str) -> Option<
     Some(format!("space-{n} in {unit}"))
 }
 
+/// Iterates over every role row registered for `property` (e.g. `"tone"`, `"density"`).
+pub fn roles_for_property(property: &str) -> impl Iterator<Item = &'static RoleRow> + '_ {
+    ROLE_ROWS.iter().filter(move |r| r.property == property)
+}
+
+/// Number of role rows in [`ROLE_ROWS`] that are explicit platform-default
+/// markers (`None`) on `platform`.
+#[must_use]
+pub fn platform_default_count(platform: &str) -> usize {
+    ROLE_ROWS
+        .iter()
+        .filter(|r| r.is_platform_default_on(platform))
+        .count()
+}
+
 /// Looks up one assertion in the role table.
 #[must_use]
 pub fn role_row(property: &str, token: &str) -> Option<&'static RoleRow> {
     ROLE_ROWS
         .iter()
         .find(|r| r.property == property && r.token == token)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    #[test]
+    fn control_rows_and_variant_controls_cover_all_platforms() {
+        for platform in PLATFORMS {
+            assert!(is_platform(platform));
+        }
+        assert!(!is_platform("web"));
+
+        let mut seen = HashSet::new();
+        for row in CONTROL_ROWS {
+            assert!(seen.insert(row.kind), "duplicate kind {}", row.kind);
+            assert!(supports_kind(row.kind));
+            for platform in PLATFORMS {
+                assert!(!row.control_on(platform).is_empty());
+            }
+        }
+        assert!(supports_kind("field"));
+        assert!(supports_kind("split"));
+        assert!(!supports_kind("unknown-kind"));
+        assert_eq!(
+            variant_control("field", Some("choice"), "gnome"),
+            Some("GtkDropDown")
+        );
+        assert_eq!(variant_control("split", Some("v"), "mac"), Some("VStack"));
+    }
+
+    #[test]
+    fn platform_default_helpers_and_spacing_rendering_match_spec() {
+        let focus = role_row("tone", "border-focus").unwrap();
+        for platform in PLATFORMS {
+            assert!(focus.is_platform_default_on(platform));
+        }
+        let destructive = role_row("emphasis", "destructive").unwrap();
+        assert!(destructive.is_platform_default_on("windows"));
+        assert!(!destructive.is_platform_default_on("mac"));
+        assert!(!destructive.is_platform_default_on("gnome"));
+
+        assert!(platform_default_count("gnome") > platform_default_count("mac"));
+        assert_eq!(roles_for_property("density").count(), 2);
+        assert_eq!(
+            spacing_rendering("pad", "space-3", "mac").as_deref(),
+            Some("space-3 in points")
+        );
+        assert_eq!(spacing_rendering("margin", "space-3", "mac"), None);
+    }
 }

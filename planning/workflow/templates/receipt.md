@@ -1,6 +1,6 @@
 # Receipt template
 
-The receiver's answer to one [note](note.md). `resolve-note` creates `receipts/<note-id>.md` exclusively, so a note can be resolved only once. The receiver writes it, or the reconciler (`notes-reconcile`) on the receiver's behalf with `by` naming the reconciler. Reconcile receipts also record the remote refs they scanned (`check --remote-notes`).
+The receiver's answer to one [note](note.md). `resolve-note` creates `receipts/<note-id>.md` exclusively, so a note can be resolved only once. The receiver writes it with their agent name, or the reconciler (`notes-reconcile`) writes it on the receiver's behalf with `by` naming the reconciler followed by `for <concept>`. Pass every scanned ref and SHA as a repeatable `--scanned <ref>=<sha>` argument; the receipt records the full reconciliation scan.
 
 ````markdown
 # Receipt: C001__to__C002__<id>
@@ -8,7 +8,7 @@ The receiver's answer to one [note](note.md). `resolve-note` creates `receipts/<
 ```workflow-receipt
 {
   "at": "<UTC>",
-  "by": "<receiver concept, or the reconciler's name>",
+  "by": "<receiver agent, or reconciler name for C002>",
   "disposition": "<incorporated, acknowledged, declined, deferred or superseded>",
   "note": "notes/C001__to__C002__<id>.md",
   "reason": "<why>",

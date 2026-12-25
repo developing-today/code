@@ -2589,7 +2589,6 @@ fu,symlink,26,0df19e3d37c83ee0dcc787ebd4ffc853594e4e48,history,no
 ful,symlink,26,0df19e3d37c83ee0dcc787ebd4ffc853594e4e48,history,no
 full,symlink,26,0df19e3d37c83ee0dcc787ebd4ffc853594e4e48,current,yes
 full.sh,symlink,26,0df19e3d37c83ee0dcc787ebd4ffc853594e4e48,current,yes
-generate_gpg_key.sh,file,708,f5af80b72ed105efe28ee2ca2a339768ad5cef15,current,yes
 home/backup/default.nix,file,310,15289d9268e39b7be15206ef3fbc907b0825a6f0,current,yes
 home/common/default.nix,file,97866,474ba31c9f5ad07a9baeaafdaf427365480d8ee3,history,yes
 home/common/mcpx-settings.nix,file,4593,68fa7b0df4e64771f30c9bef93eadf75ccb98d09,history,yes

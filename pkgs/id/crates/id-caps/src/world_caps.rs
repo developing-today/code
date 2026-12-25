@@ -235,6 +235,8 @@ pub enum ArgumentType {
     UnsignedInteger,
     /// JSON object payload.
     Object,
+    /// JSON array payload.
+    Array,
 }
 
 /// A recognized field in a provider's request arguments.
@@ -362,6 +364,20 @@ pub use purity::{
 };
 
 impl ProviderManifest {
+    /// Proven scalar success payloads for the bounded Roc result experiment.
+    /// Compare the v1 host reply shapes in id-worlds' request execution.
+    /// Missing metadata must not be guessed from request arguments.
+    pub(crate) fn roc_success_u64_field(&self) -> Option<&'static str> {
+        if self.kind != ProviderKind::Request || self.side != ProviderSide::Host {
+            return None;
+        }
+        match (self.name, self.version) {
+            ("time.now", 1) => Some("now"),
+            ("random.u64", 1) => Some("value"),
+            _ => None,
+        }
+    }
+
     /// The F13.7 side contract, enforced by the registry conformance
     /// fixtures: a client-side provider must live in the `client.`
     /// namespace and must stay out of every default ceiling (a world
@@ -583,6 +599,15 @@ pub const NOTIFY_RATE_WINDOW_MS: u64 = 60_000;
 /// `records.read` result is delivered through `result_event` and is
 /// bounded by [`MAX_RECORDS_RESULT_PAGE_BYTES`] instead (#4888).
 pub const MAX_RECORDS_PAGE_BYTES: usize = 768 * 1024;
+
+/// Largest number of IDs one `selected_records` request may name. The
+/// request is a bounded explicit working set, not a bulk read: ordinary
+/// callers page the unfiltered records frame instead.
+pub const MAX_SELECTED_RECORDS: usize = 64;
+
+/// Largest UTF-8 ID allowed in a selected request; also bounds escaped
+/// status-only response overhead independently of the values budget.
+pub const MAX_SELECTED_RECORD_ID_BYTES: usize = 256;
 
 /// Bytes of [`MAX_EVENT_BYTES`] reserved for the `result_event`
 /// envelope around a `records.read` value: the outer
@@ -1615,25 +1640,26 @@ impl CapLedger {
         // controls requested names, so one map entry per distinct unknown
         // name would be unbounded host memory (and CapsReport size).
         if !is_known(cap) {
-            self.usage
+            let entry = self
+                .usage
                 .entry(UNKNOWN_CAP_USAGE_KEY.to_owned())
-                .or_default()
-                .denied += 1;
+                .or_default();
+            entry.denied = entry.denied.saturating_add(1);
             return Decision::Deny(CapError::unknown());
         }
         let entry = self.usage.entry(cap.to_owned()).or_default();
         // A ceiling is checked before anything else, so grant-on-use can
         // never add a name the server or the world excludes.
         if !self.allowed.contains(cap) {
-            entry.denied += 1;
+            entry.denied = entry.denied.saturating_add(1);
             return Decision::Deny(CapError::outside_ceiling());
         }
         if !actor_permits {
-            entry.denied += 1;
+            entry.denied = entry.denied.saturating_add(1);
             return Decision::Deny(CapError::actor_denied());
         }
         if self.granted.contains(cap) || (self.granted.contains("*") && !is_sensor_cap(cap)) {
-            entry.allowed += 1;
+            entry.allowed = entry.allowed.saturating_add(1);
             return Decision::Allow;
         }
         if is_sensor_cap(cap) {
@@ -1641,15 +1667,15 @@ impl CapLedger {
             // wildcard grant nor grant-on-use reaches them, so an
             // ungranted use is a consent refusal — never a silently
             // minted durable grant.
-            entry.denied += 1;
+            entry.denied = entry.denied.saturating_add(1);
             return Decision::Deny(CapError::consent_required());
         }
         if self.grant_on_use {
-            entry.allowed += 1;
+            entry.allowed = entry.allowed.saturating_add(1);
             self.granted.insert(cap.to_owned());
             return Decision::AllowAndGrant;
         }
-        entry.denied += 1;
+        entry.denied = entry.denied.saturating_add(1);
         Decision::Deny(CapError::denied())
     }
 
@@ -1886,7 +1912,7 @@ mod tests {
         let long_cap = "x".repeat(MAX_NAME_BYTES + 1);
         let hidden_cap = format!(r#"{{"requests":[{{"id":"r1","cap":"{long_cap}","cap":"ok"}}]}}"#);
         assert!(parse_wants(&hidden_cap).is_err(), "{hidden_cap:?}");
-        let hidden_id = "{\"requests\":[{\"id\":\"a\\u0001b\",\"id\":\"ok\",\"cap\":\"x\"}]}";
+        let hidden_id = "{\"requests\":[{\"id\":\"a\\^Ab\",\"id\":\"ok\",\"cap\":\"x\"}]}";
         assert!(parse_wants(hidden_id).is_err(), "{hidden_id:?}");
         // #6499 pin: a whole non-conforming requests array hidden behind
         // a duplicate top-level "requests" key.
@@ -2577,6 +2603,7 @@ mod tests {
                 "speech.transcribe",
                 "speech.capture",
                 "speech.synthesize",
+                "AudioOut",
                 "Key",
                 "Screen",
                 "RocJson",
@@ -2595,6 +2622,12 @@ mod tests {
                 "layout.inspect.pages",
                 "layout.inspect.background",
                 "net.connect",
+                "net.send",
+                "net.close",
+                "http.request",
+                "ws.connect",
+                "ws.send",
+                "ws.close",
                 "exec.python",
                 "ipc.call",
                 "ipc.subscribe",
@@ -2667,6 +2700,7 @@ mod tests {
         // provider whose effect lands on the world's users, with a
         // per-world rate bound in its executor instead of a list.
         let excluded_from_ceiling = names(&[
+            "AudioOut",
             "loc.position",
             "loc.watch",
             "speech.transcribe",
@@ -2677,6 +2711,12 @@ mod tests {
             "layout.inspect.pages",
             "layout.inspect.background",
             "net.connect",
+            "net.send",
+            "net.close",
+            "http.request",
+            "ws.connect",
+            "ws.send",
+            "ws.close",
             "exec.python",
             "ipc.call",
             "ipc.subscribe",
@@ -3394,5 +3434,71 @@ mod tests {
             err.reason().map(String::as_str),
             Some("isolation_boundary_violation")
         );
+    }
+
+    #[test]
+    fn usage_counters_saturate_at_u64_max() {
+        // Oracle: telemetry counters must saturate at u64::MAX instead of
+        // panicking in debug builds or wrapping around in release builds.
+        let mut ledger = CapLedger::new(names(&["time.now"]), false);
+        let max_usage = CapUsage {
+            allowed: u64::MAX,
+            denied: u64::MAX,
+        };
+        ledger
+            .usage
+            .insert(UNKNOWN_CAP_USAGE_KEY.to_owned(), max_usage);
+        ledger.usage.insert("time.now".to_owned(), max_usage);
+        ledger.usage.insert("chat.say".to_owned(), max_usage);
+        ledger
+            .usage
+            .insert("layout.inspect.background".to_owned(), max_usage);
+
+        // Unknown cap denied path.
+        assert_eq!(
+            ledger.decide("no.such.cap"),
+            Decision::Deny(CapError::unknown())
+        );
+        // Actor denied path on a known cap.
+        assert_eq!(
+            ledger.decide_for("time.now", false),
+            Decision::Deny(CapError::actor_denied())
+        );
+        // Already-granted allowed path.
+        assert_eq!(ledger.decide("time.now"), Decision::Allow);
+        // Ungranted denied path.
+        assert_eq!(
+            ledger.decide("chat.say"),
+            Decision::Deny(CapError::denied())
+        );
+
+        // Outside-ceiling denied path and sensor consent denied path.
+        let mut ceiling = default_ceiling_names();
+        ceiling.insert("layout.inspect.background".to_owned());
+        ceiling.remove("chat.say");
+        ledger.set_allowed(ceiling);
+        assert_eq!(
+            ledger.decide("chat.say"),
+            Decision::Deny(CapError::outside_ceiling())
+        );
+        assert_eq!(
+            ledger.decide("layout.inspect.background"),
+            Decision::Deny(CapError::consent_required())
+        );
+
+        for key in [
+            UNKNOWN_CAP_USAGE_KEY,
+            "time.now",
+            "chat.say",
+            "layout.inspect.background",
+        ] {
+            assert_eq!(ledger.usage()[key], max_usage, "counter wrapped for {key}");
+        }
+
+        // Grant-on-use allowed path.
+        let mut gou_ledger = CapLedger::new(BTreeSet::new(), true);
+        gou_ledger.usage.insert("time.now".to_owned(), max_usage);
+        assert_eq!(gou_ledger.decide("time.now"), Decision::AllowAndGrant);
+        assert_eq!(gou_ledger.usage()["time.now"], max_usage);
     }
 }

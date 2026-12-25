@@ -51,3 +51,74 @@ portable_go = |wire| match Transcript.decode(wire) {
     }
 }
 expect portable_go("go9-v1|15|A9,J1,pass,pass|J1")
+
+computer_trace : Go9.State, U64, List(Go9.Action) -> Try(List(Go9.Action), [Unexpected])
+computer_trace = |state, remaining, moves| {
+    if remaining == 0 { Ok(moves) }
+    else {
+        match Go9.suggest_action(state) {
+            Ok(Go9.Action.Place(move)) => {
+                action = Go9.Action.Place(move)
+                match Go9.apply(state, action) {
+                    Ok(next) => computer_trace(next.state, remaining - 1, List.append(moves, action))
+                    Err(_) => Err(Unexpected)
+                }
+            }
+            _ => Err(Unexpected)
+        }
+    }
+}
+
+expect match computer_trace(Go9.start, 12, []) {
+    Err(Unexpected) => Bool.False
+    Ok(moves) => match Transcript.export_typed({ komi_half: 13, moves: moves, dead: [] }) {
+        Err(Transcript.TypedFailure.Score(Go9.ScoreFailure.NotReady)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match computer_trace(Go9.start, 12, []) {
+    Err(Unexpected) => Bool.False
+    Ok(moves) => {
+        completed = List.concat(moves, [Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.Player.White)])
+        match Transcript.export_typed({ komi_half: 13, moves: completed, dead: [] }) {
+            Err(_) => Bool.False
+            Ok(wire) => match (Transcript.decode_typed(wire), Transcript.inspect_ordered(wire, [0, 12, 13, 14])) {
+                (Ok(decoded), Ok(positions)) => match (List.get(positions, 1), List.get(positions, 2), List.get(positions, 3)) {
+                    (Ok(before_passes), Ok(after_first), Ok(final_board)) =>
+                        before_passes.state.ply == 12 and after_first.state.ply == 13 and final_board.state.ply == 14 and
+                        decoded.trace.komi_half == 13 and List.len(decoded.trace.moves) == 14 and
+                        final_board.state.board == decoded.state.board and final_board.score == Ok(decoded.score) and
+                        before_passes.score == Err(NotAtEnd) and after_first.score == Err(NotAtEnd) and
+                        match (before_passes.next, after_first.next, final_board.next, Transcript.export_typed(decoded.trace)) {
+                            (Ok(Go9.Action.Pass(Go9.Player.Black)), Ok(Go9.Action.Pass(Go9.Player.White)), Err(AtEnd), Ok(reencoded)) => reencoded == wire
+                            _ => Bool.False
+                        }
+                    _ => Bool.False
+                }
+                _ => Bool.False
+            }
+        }
+    }
+}
+
+expect match Transcript.inspect_range("go9-v1|15|A9,J1,pass,pass|J1", 2, 4) {
+    Ok([first, middle, last]) => match (first.score, middle.score, last.score) {
+        (Err(NotAtEnd), Err(NotAtEnd), Ok(_)) => match (first.next, middle.next, last.next) {
+            (Ok(_), Ok(_), Err(AtEnd)) => Bool.True
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Transcript.inspect_range("not inspected", 0, 18446744073709551615) {
+    Err(Transcript.CheckpointFailure.TooManyCheckpoints) => Bool.True
+    _ => Bool.False
+}
+
+expect match Transcript.inspect_range("not inspected", 3, 2) {
+    Err(Transcript.CheckpointFailure.NonIncreasing) => Bool.True
+    _ => Bool.False
+}

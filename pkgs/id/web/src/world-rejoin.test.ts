@@ -121,12 +121,12 @@ describe("world page rejoin (ghost WebSocket, #1461)", () => {
     await vi.waitFor(() => expect(q<HTMLButtonElement>("[data-world-connect-once]").disabled).toBe(false));
     expect(q("[data-world-release-summary]").textContent).toContain("This tab has not accepted this publisher key.");
     expect(q("[data-world-release-summary]").textContent).toContain(
-      "Publisher key: 3598a68ff4c536cfd8cdc2bd4953141df682065786cf73fded930b498b2e7a2f",
+      "Publisher key: 2b2d6e752cf9ac96bb7372560943765048be42cd581b107051bd8548673218e1",
     );
     expect(q<HTMLButtonElement>("[data-world-connect-once]").textContent).toBe("Accept publisher and connect once");
     q<HTMLButtonElement>("[data-world-connect-once]").click();
     expect(sessionStorage.getItem(`id-world-accepted-publisher:${window.location.host}:default`)).toBe(
-      "3598a68ff4c536cfd8cdc2bd4953141df682065786cf73fded930b498b2e7a2f",
+      "2b2d6e752cf9ac96bb7372560943765048be42cd581b107051bd8548673218e1",
     );
     await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(1));
     const first = FakeSocket.all[0];
@@ -198,7 +198,7 @@ describe("world page rejoin (ghost WebSocket, #1461)", () => {
     expect(FakeSocket.all).toHaveLength(0);
     sessionStorage.setItem(
       `id-world-accepted-publisher:${window.location.host}:default`,
-      "3598a68ff4c536cfd8cdc2bd4953141df682065786cf73fded930b498b2e7a2f",
+      "2b2d6e752cf9ac96bb7372560943765048be42cd581b107051bd8548673218e1",
     );
   });
 
@@ -207,7 +207,7 @@ describe("world page rejoin (ghost WebSocket, #1461)", () => {
     const first: VerifiedWorldRelease = {
       moduleHash: "ab".repeat(32),
       releaseIdentity: TEST_RELEASE_IDENTITY,
-      publisher: "3598a68ff4c536cfd8cdc2bd4953141df682065786cf73fded930b498b2e7a2f",
+      publisher: "2b2d6e752cf9ac96bb7372560943765048be42cd581b107051bd8548673218e1",
       messageSet: ["chat.read"],
       tableVersion: 3,
     };
@@ -339,6 +339,79 @@ describe("world page rejoin (ghost WebSocket, #1461)", () => {
       await flushAsync();
       expect(FakeSocket.all).toHaveLength(previousCount);
     } finally {
+      vi.stubGlobal("fetch", realFetch);
+    }
+  });
+
+  it("grant-page times out after a single POST attempt with a clear timeout status", async () => {
+    const realFetch = globalThis.fetch;
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(
+      (_input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      q<HTMLButtonElement>("[data-world-grant-page-refresh]").click();
+      await vi.advanceTimersByTimeAsync(worldHttp.WORLD_REQUEST_TIMEOUT_MS);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(String(fetchMock.mock.calls[0][0])).toBe("/api/world/grant-page");
+      expect(q("[data-world-grant-page-status]").textContent).toBe(
+        "Remembered permissions timed out. Refresh to try again.",
+      );
+      expect(q<HTMLButtonElement>("[data-world-grant-page-refresh]").disabled).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      vi.stubGlobal("fetch", realFetch);
+    }
+  });
+
+  it("invite times out after a single POST attempt without duplicating invite creation", async () => {
+    const realFetch = globalThis.fetch;
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(
+      (_input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      q<HTMLInputElement>("[data-world-admin]").value = "admin-secret";
+      q<HTMLButtonElement>("[data-world-invite]").click();
+      await vi.advanceTimersByTimeAsync(worldHttp.WORLD_REQUEST_TIMEOUT_MS);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(String(fetchMock.mock.calls[0][0])).toBe("/api/world/invite");
+      expect(status()).toBe("Invite request timed out after 10s. Check before retrying.");
+      expect(q<HTMLButtonElement>("[data-world-invite]").disabled).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      vi.stubGlobal("fetch", realFetch);
+    }
+  });
+
+  it("host view retries once on timeout and reports a clear timeout status", async () => {
+    const realFetch = globalThis.fetch;
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(
+      (_input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      q<HTMLInputElement>("[data-world-admin]").value = "admin-secret";
+      q<HTMLButtonElement>("[data-world-host-view]").click();
+      await vi.advanceTimersByTimeAsync(worldHttp.WORLD_REQUEST_TIMEOUT_MS * 2);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(String(fetchMock.mock.calls[0][0])).toContain("/api/world/host-view?");
+      expect(status()).toBe("Host view timed out after 10s. Refresh to try again.");
+      expect(q<HTMLButtonElement>("[data-world-host-view]").disabled).toBe(false);
+    } finally {
+      vi.useRealTimers();
       vi.stubGlobal("fetch", realFetch);
     }
   });

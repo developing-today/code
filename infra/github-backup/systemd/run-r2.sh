@@ -8,7 +8,14 @@ if [[ $# -ne 0 ]]; then
   exit 2
 fi
 set -euo pipefail
-GB_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# Anchor on the resolved script path (#24250): invoking through a
+# symlink must use the real tree, never the symlink's decoy tree.
+script_path="$(readlink -f -- "$0" 2>/dev/null)" || script_path=""
+if [[ -z $script_path ]]; then
+  printf 'run-r2.sh: cannot resolve script path\n' >&2
+  exit 1
+fi
+GB_DIR="$(cd "$(dirname "$script_path")/.." && pwd -P)"
 # Match atlas-backup.sh: fetch secrets at runtime by key name and expose them
 # only to this process tree via rclone's environment-based remote config.
 if [[ -z ${BWS_ACCESS_TOKEN:-} && -r "$HOME/.config/bws/access-token" ]]; then

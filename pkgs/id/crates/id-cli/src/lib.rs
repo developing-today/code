@@ -2,13 +2,17 @@
 //! `commands` (subcommand implementations), `repl`, and
 //! `server_config`, plus the support modules they share (`local`,
 //! `protocol`, `meta_client`, `helpers`, `chat_presence`,
-//! `app_manifest`, `match_audit`, `aliases`, `publications`).
+//! `app_manifest`, `asset_performance`, `boundary_evidence`,
+//! `boundary_gate`, `match_audit`, `aliases`, `publications`,
+//! `publications_runtime`, `schema_roc`).
 //!
 //! Extracted from the facade in split step 7b (#4411). The facade
 //! re-exports these modules at their historical `id::` paths and
 //! keeps `main.rs`; this crate depends only downward on the member
-//! crates (id-core, id-caps, id-store, id-events, id-groups,
-//! id-sync, id-worlds, id-directory, and id-web under `web`).
+//! crates (`id-core`, `id-caps`, `id-store`, `id-events`, `id-groups`,
+//! `id-sync`, `id-worlds`, `id-directory`, plus `id-platform-gemini`,
+//! `id-platform-gopher`, and `id-platform-html` under `world-state`,
+//! and `id-web` under `web`).
 
 use anyhow::Result;
 use std::path::PathBuf;
@@ -21,7 +25,9 @@ pub mod aliases;
 pub mod blob_gate {
     pub use id_groups::blob_gate::{
         BlobPolicy, Request, blob_events, blob_events_with_blocks,
-        blob_events_with_blocks_and_range_budgets, decide, decide_with_blocks, decide_with_local,
+        blob_events_with_blocks_and_range_budgets,
+        blob_events_with_blocks_and_range_budgets_and_activity, decide, decide_with_blocks,
+        decide_with_local,
     };
     pub use id_worlds::blob_gate::{
         FoldedWorlds, RefreshingWorlds, build_reference_index, fold_group_events, hashseq_children,
@@ -39,6 +45,7 @@ pub mod local_events {
     pub use id_events::local_events::LocalEvents;
 }
 pub mod app_manifest;
+pub mod asset_performance;
 pub mod boundary_evidence;
 pub mod boundary_gate;
 pub mod chat_presence;
@@ -53,6 +60,7 @@ pub mod protocol;
 pub mod publications;
 pub mod publications_runtime;
 pub mod repl;
+pub mod schema_roc;
 pub mod server_config;
 
 #[cfg(test)]
@@ -149,7 +157,7 @@ pub fn parse_stdin_items() -> Result<Vec<String>> {
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```rust,no_run
 /// use id_cli::read_input;
 ///
 /// # async fn example() -> anyhow::Result<()> {
@@ -174,11 +182,47 @@ pub async fn read_input(input: &str) -> Result<Vec<u8>> {
     }
 }
 
+/// Streams `hash` from `store` into any async writer in Bao-verified chunks,
+/// returning the total number of bytes written.
+pub async fn export_blob_to_writer<W>(
+    store: &iroh_blobs::api::Store,
+    hash: iroh_blobs::Hash,
+    mut writer: W,
+) -> Result<u64>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    use futures_lite::StreamExt as _;
+    use tokio::io::AsyncWriteExt as _;
+
+    let size = id_store::store::blob_size(store.blobs(), hash)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("blob not found: {hash}"))?;
+    if size == 0 {
+        writer.flush().await?;
+        return Ok(0);
+    }
+    let mut stream = id_store::store::export_bao_range_stream(store.blobs(), hash, 0, size);
+    let mut written: u64 = 0;
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk?;
+        writer.write_all(&bytes).await?;
+        written = written.saturating_add(bytes.len() as u64);
+    }
+    writer.flush().await?;
+    if written != size {
+        anyhow::bail!(
+            "blob export length mismatch for {hash}: wrote {written} bytes, expected {size}"
+        );
+    }
+    Ok(written)
+}
+
 /// Exports a blob to a file or stdout.
 ///
 /// Retrieves the blob data by hash from the store and writes it to the
-/// specified output. If output is "-", writes to stdout. Otherwise,
-/// writes to a file at the given path (converting to absolute if needed).
+/// specified output. If output is "-", streams Bao-verified chunks to stdout.
+/// Otherwise, writes to a file at the given path (converting to absolute if needed).
 ///
 /// # Arguments
 ///
@@ -188,7 +232,7 @@ pub async fn read_input(input: &str) -> Result<Vec<u8>> {
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```rust,no_run
 /// use id_cli::{open_store, export_blob};
 /// use iroh_blobs::Hash;
 ///
@@ -210,11 +254,9 @@ pub async fn export_blob(
     hash: iroh_blobs::Hash,
     output: &str,
 ) -> Result<()> {
-    use std::io::Write;
-
     if output == "-" {
-        let data = store.blobs().get_bytes(hash).await?;
-        std::io::stdout().write_all(&data)?;
+        let stdout = tokio::io::stdout();
+        export_blob_to_writer(store, hash, stdout).await?;
     } else {
         let path = to_absolute(&PathBuf::from(output))?;
         store.blobs().export(hash, &path).await?;
@@ -254,5 +296,86 @@ pub fn to_absolute(path: &PathBuf) -> Result<PathBuf> {
         Ok(path.clone())
     } else {
         Ok(std::env::current_dir()?.join(path))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod streaming_export_tests {
+    use super::*;
+    use id_store::store::open_store_at;
+
+    #[tokio::test]
+    async fn export_blob_to_writer_streams_fs_store_without_get_bytes() {
+        // Oracle: streamed Bao chunks written to sink match input bytes verbatim, and missing hash fails.
+        let dir = tempfile::tempdir().unwrap();
+        let store_type = open_store_at(dir.path().join("blobs")).await.unwrap();
+        let payload: Vec<u8> = (0..40_000usize)
+            .map(|i| ((i.wrapping_mul(19)) ^ (i >> 3)) as u8)
+            .collect();
+        let tag = store_type
+            .add_reader_temp(std::io::Cursor::new(payload.clone()))
+            .await
+            .unwrap();
+        let mut sink = Vec::new();
+        let written = export_blob_to_writer(&store_type.as_store(), tag.hash(), &mut sink)
+            .await
+            .unwrap();
+        assert_eq!(written, payload.len() as u64);
+        assert_eq!(sink, payload);
+
+        // Missing blob returns an error instead of empty bytes.
+        let missing = iroh_blobs::Hash::new(b"not-present");
+        assert!(
+            export_blob_to_writer(&store_type.as_store(), missing, Vec::new())
+                .await
+                .is_err()
+        );
+        // Zero-byte blob exports cleanly as 0 bytes.
+        let empty_tag = store_type
+            .add_reader_temp(std::io::Cursor::new(Vec::<u8>::new()))
+            .await
+            .unwrap();
+        let mut empty_sink = Vec::new();
+        assert_eq!(
+            export_blob_to_writer(&store_type.as_store(), empty_tag.hash(), &mut empty_sink)
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(empty_sink.is_empty());
+        drop(empty_tag);
+
+        // Failing writer (e.g. broken pipe) surfaces as Err.
+        struct BrokenPipeWriter;
+        impl tokio::io::AsyncWrite for BrokenPipeWriter {
+            fn poll_write(
+                self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+                _buf: &[u8],
+            ) -> std::task::Poll<std::io::Result<usize>> {
+                std::task::Poll::Ready(Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe)))
+            }
+            fn poll_flush(
+                self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                std::task::Poll::Ready(Ok(()))
+            }
+            fn poll_shutdown(
+                self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                std::task::Poll::Ready(Ok(()))
+            }
+        }
+        assert!(
+            export_blob_to_writer(&store_type.as_store(), tag.hash(), BrokenPipeWriter)
+                .await
+                .is_err()
+        );
+
+        drop(tag);
+        store_type.shutdown().await.unwrap();
     }
 }

@@ -22,7 +22,14 @@ if [[ $# -ne 0 ]]; then
   exit 2
 fi
 set -euo pipefail
-FQ_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# Anchor on the resolved script path (#24250): invoking through a
+# symlink must use the real tree, never the symlink's decoy tree.
+script_path="$(readlink -f -- "$0" 2>/dev/null)" || script_path=""
+if [[ -z $script_path ]]; then
+  printf 'update-checkout.sh: cannot resolve script path\n' >&2
+  exit 1
+fi
+FQ_DIR="$(cd "$(dirname "$script_path")/.." && pwd -P)"
 ROOT="$(git -C "$FQ_DIR" rev-parse --show-toplevel)"
 if ! git -C "$ROOT" fetch --quiet origin main; then
   echo "fleet-queue-backup: warning: fetch of origin/main failed; running with the current checkout" >&2

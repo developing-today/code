@@ -336,7 +336,13 @@ export interface SectionMatch {
 export function tierEntry(e: AttentionEntry, match?: SectionMatch | null): TieredEntry {
   if (match && e.state !== "in-motion") {
     if (match.tier === "needs-drew")
-      return { ...e, tier: "needs-drew", tierSince: match.item.since, drewReason: match.item.reason };
+      return {
+        ...e,
+        tier: "needs-drew",
+        tierSince: match.item.since,
+        drewReason: match.item.reason,
+        publishedTierItem: match.item,
+      };
     const next = match.item.recommendedAction ? ` Next: ${match.item.recommendedAction}` : "";
     return { ...e, tier: "needs-orchestrator", orchestratorNote: `${match.item.reason}${next}` };
   }

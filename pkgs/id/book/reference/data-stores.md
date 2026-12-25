@@ -1,6 +1,6 @@
 # Data stores and schemas
 
-Source: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-store/src/event_types.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-events/src/event_store/mod.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-store/src/tags.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-sync/src/fileops.rs, https://github.com/developing-today/code/blob/main/pkgs/id/test-vectors/schema.json, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0001_tenancy_baseline.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0002_identity_link.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/src/identity-link.ts
+Source: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-store/src/event_types.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-events/src/event_store/mod.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-store/src/tags.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-sync/src/fileops.rs, https://github.com/developing-today/code/blob/main/pkgs/id/test-vectors/schema.json, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0001_tenancy_baseline.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0002_identity_link.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0003_d1_database_id.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0004_event_log_residency.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0005_tenant_worker_activation.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/src/identity-link.ts
 
 This chapter is the inventory of named, versioned formats a reader, operator or implementer will meet on disk or on the wire: about 35 of them. Paths are relative to the data directory unless stated; the data directory itself is covered in [Configuration and environment](configuration.md).
 
@@ -15,6 +15,8 @@ This chapter is the inventory of named, versioned formats a reader, operator or 
 | Node key       | The `.iroh-key` file family sits alongside the store, in the data directory.         |
 
 A "file" in ID is a name (an iroh-blobs tag) pointing at an immutable blob hash, plus TagStore metadata. That model is implemented once, in FileOps (below), and shared by the CLI, the REPL, the meta protocol and the web layer.
+
+When `id serve` has an explicit `[storage] fetched_blob_cache_bytes` cap, it runs periodic mark/sweep GC over untagged fetched blobs; tagged files are outside the cache cap and remain ordinary Iroh GC roots. The LRU uses successful range-transfer starts as touches. The active blob-gate reference index is a conservative GC root: all world-referenced content is retained, and the pass aborts if that index is unavailable. Since runtime holder discovery is not wired into serve, this retains more referenced content than just a public world's sole copy.
 
 ## The tag store and registry
 
@@ -36,6 +38,26 @@ Other named hash domains in `id-store`: `id.name-candidate/v1`, `id.name-curatio
 | Tables: 8      | Primary triple indexes: `graph_spo`, `graph_pos`, `graph_osp`; secondary covering indexes: `graph_type_time`, `graph_author_seq`, `graph_willow_3d`; incremental tombstones: `graph_retractions`; metadata: `graph_index_meta` (11 meta keys covering schema plus per-family counts and BLAKE3 digests). |
 | Sort profile   | `address-asc/v1` (big-endian `u64` key encoding across secondary indexes; `Null` vs `Int(u32)` assertion/whole-record retraction keys; O(log N) zig-zag seek on `graph_willow_3d`).                      |
 
+## The blob object and migration store (`id-store::blob_object_store`)
+
+| Item                 | Value                                                                                                                                                                                                                                                        |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Backing              | `redb` (`crates/id-store/src/blob_object_store.rs` and `crates/id-store/src/blob_migration/mod.rs`).                                                                                                                                                         |
+| Schema marker        | `BLOB_STORE_SCHEMA_VERSION = 1`, stored under key `"schema_version"` in `blob_meta_v1`.                                                                                                                                                                      |
+| Core tables (7)      | `blob_meta_v1`, `blob_objects_v1`, `blob_by_content_v1` (content-digest refcount index across sibling `BlobObjectV1` envelopes), `blob_by_logical_v1`, `blob_lineage_v1`, `blob_payloads_v1`, `blob_pins_v1` (reserves `migration:` pins).                   |
+| Migration tables (3) | Additive Pass 4 `id-store::blob_migration` tables (v1-compatible, 10 tables total): `blob_migrations_v1` (`id.blob-migration-record/v1`), `blob_migration_staged_v1` (`id.blob-migration-staged/v1`), `blob_migration_pins_v1` (`id.blob-migration-pin/v1`). |
+| Sealed framing       | `IDBM` v1 (`SEALED_BLOB_VERSION = 1`, `SEALED_CIPHER_XCHACHA20_POLY1305 = 1`, XChaCha20Poly1305 + HKDF-SHA256 in `id-core::graph::blob_migration`).                                                                                                          |
+| Partition-safe GC    | `id-store::graph_gc` (`BlobGcStorage` trait + `PartitionGcBarrier` with 6 `PinHoldReason` variants, wired into `BlobObjectStore::gc_delete_blobs` and atomic `delete_unpinned_blob`).                                                                        |
+
+## The graph-native journal and maintenance store (`id-store::graph_journal_store`)
+
+| Item                   | Value                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backing                | `redb` (`crates/id-store/src/graph_journal_store.rs` and `crates/id-store/src/graph_journal_maintenance/mod.rs`).                                                                                                                                                                                                                                                                                                |
+| Schema marker          | `JOURNAL_STORE_SCHEMA_VERSION = 1`, stored under key `"schema_version"` in `gj_meta_v1`.                                                                                                                                                                                                                                                                                                                         |
+| Core tables (6)        | `gj_meta_v1`, `gj_genesis_v1`, `gj_entries_v1`, `gj_by_writer_prev_v1`, `gj_checkpoints_v1`, `gj_high_water_v1`.                                                                                                                                                                                                                                                                                                 |
+| Maintenance tables (6) | Additive Pass 4 `id-store::graph_journal_maintenance` tables (v1-compatible, 12 tables total): `gj_handovers_v1` (`id.gj-handover-record/v1`), `gj_prune_tombstones_v1` (`id.gj-prune-tombstone/v1`), `gj_retention_pins_v1` (`id.gj-retention-pin/v1`), `gj_writer_fences_v1` (`id.gj-writer-fence/v1`), `gj_fork_resolutions_v1` (`id.gj-fork-resolution/v1`), `gj_fork_archive_v1` (`id.gj-fork-archive/v1`). |
+
 ## Sidecar snapshots
 
 | Item           | Value                                       |
@@ -44,6 +66,14 @@ Other named hash domains in `id-store`: `id.name-candidate/v1`, `id.name-curatio
 | Snapshot files | `hash.metadata.<hex digest of content id>`. |
 | Record format  | CBOR records with `RECORD_VERSION = 1`.     |
 | Head domain    | `id.sidecar-head/v1`.                       |
+
+Related links are stored in the sidecar payload addressed by `hash.metadata`,
+with no separate index required to preserve them. The public
+`id_store::related_links` module orders links canonically so input order
+does not change the snapshot ID. Path references are normalized relative to
+their namespace, and unresolved targets remain explicit dangling links on
+rewrite. The [shipped implementation](https://github.com/developing-today/code/pull/13801)
+has conformance coverage for these rules.
 
 ## The event store (id-events)
 
@@ -54,15 +84,18 @@ Other named hash domains in `id-store`: `id.name-candidate/v1`, `id.name-curatio
 | Key encoding  | Big-endian, so one author's events sort in sequence order.                                                                                                               |
 | Chain rows    | A fixed 41-byte encoding: next sequence (big-endian `u64`) ‖ head hash (32 bytes) ‖ frozen flag (`0`/`1`).                                                               |
 
-### Tables: 17
+### Tables: 20
 
 ```text
 events            hashes            chains            forks
 groups (multimap) proof_ids         proof_headers     waiting
 waiting_by_dep (multimap)           meta              blocks
 writer_set_bodies actions           device_ops        applied
-bodies            tag_fold
+bodies            talk_body_material                  tag_fold
+compacted         first_receipts
 ```
+
+`talk_body_material` (`crates/id-events/src/event_store/body_material.rs`) stores opaque commitment-keyed talk salt/body material independently of event payload bodies and is added on open without a format version bump. `compacted` and `first_receipts` are created lazily on first compaction or receipt write (`crates/id-events/src/event_store/mod.rs`), so older v9 stores gain them without a format version bump.
 
 The `blocks` table holds the operator block list. It is data, not configuration: no server-config key writes it (see [Configuration and environment](configuration.md)).
 
@@ -105,6 +138,23 @@ In addition, the group operation kinds are carried by `id_events::groups` — gr
 | File         | `directory.jsonl`, in the server-config directory.                                                                                                                                             |
 | Format       | One JSON `DirectoryEntry` per line. Serde-tagged on the field `entry`, snake_case. Replayed through the same `apply` path as live changes, so replay and live writes cannot diverge in effect. |
 | Secrets rule | Account secrets enter only as SHA-256 digests. The account key domain is `id-account-v1`.                                                                                                      |
+
+### Signed replica log records
+
+The separate [signed directory log](../../crates/id-directory/src/directory_log.rs)
+wraps an entry with its author, Lamport counter, digest, and signature. Its
+JSONL loader parses the outer line, then recomputes the signed body from the
+typed `author`, `lamport`, and `entry` fields. SHA-256 and Ed25519 cover that
+body, not whitespace, key order, or the newline in the outer JSONL record.
+A byte-for-byte copy is still useful for archival provenance; it is not the
+signature check used by this log.
+
+[RFC 7464 JSON text sequences](https://www.rfc-editor.org/rfc/rfc7464.html) use a
+record-separator byte before each JSON text. That is a different framing
+choice from this line-wise loader. Keep the existing signed-body format;
+changing framing would require an explicit adapter and must not silently
+change what a signature covers. This is not a claim that every ID journal uses
+the same signing format.
 
 ### DirectoryEntry kinds: 17
 
@@ -201,10 +251,11 @@ Covered above with the tag store: `.iroh-meta/registry.json`, format **`registry
 
 The hosted Worker's `UserDO` (see [The hosted Worker API](hosted-worker.md)) uses SQLite with **`SCHEMA_VERSION = 3`**:
 
-| Tables                                                                                                                                                 | Group                                                                                                |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| `meta`, `kv`, `blobs`                                                                                                                                  | Core object state: metadata, per-user KV, blob references.                                           |
-| `bridge_events`, `bridge_chains`, `bridge_forks`, `bridge_proof_ids`, `bridge_proof_headers`, `bridge_waiting`, `bridge_waiting_by_dep`, `bridge_meta` | The bridge store: the signed-object sync peer state, mirroring the native event store's table roles. |
+| Tables                                                                                                                                                                                                                                                                                                 | Group                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `meta`, `kv`, `blobs`, `blob_content`, `blob_content_unknown`, `usage_meter`                                                                                                                                                                                                                           | Core object state: metadata, per-user KV, blob references, SHA-256-to-BLAKE3 content-hash mapping (`blob_content` and trigger-maintained `blob_content_unknown`), and trigger-maintained per-plane `kv`/`blobs`/`bridge` usage counters (`usage_meter`).                                                                                                                                                                                     |
+| `bridge_events`, `bridge_chains`, `bridge_forks`, `bridge_proof_ids`, `bridge_proof_headers`, `bridge_waiting`, `bridge_waiting_by_dep`, `bridge_meta`, `bridge_event_count`, `bridge_author_tops`, `bridge_author_tops_state`, `bridge_heads_version`, `bridge_log_offsets`, `bridge_consumer_groups`, `bridge_range_buckets`, `bridge_range_index_state`, `bridge_ws_sessions` | The bridge store: signed-object sync peer state (mirroring the native event store's table roles), trigger-maintained event counter (`bridge_event_count`), per-author highest-sequence index (`bridge_author_tops`, `bridge_author_tops_state`) and heads-change counter (`bridge_heads_version`), dense tenant-wide commit order and fan-out consumer-group cursors (`bridge_log_offsets`, `bridge_consumer_groups`, #22870), range-reconciliation index (`bridge_range_buckets`, `bridge_range_index_state`), and persisted bridge WebSocket session state (`bridge_ws_sessions`). |
+| `sync_coord`, `sync_coord_heads`                                                                                                                                                                                                                                                                       | Per-`(tenant_id, peer_id)` live sync session ownership and per-`(tenant_id, peer_id, author)` watermark rows (`sync_coord_heads`, #30582), committed alongside tenant data.                                                                                                                                                                                                                                                                |
 
 Two related proof-of-concept schemas, neither a production format:
 
@@ -215,7 +266,7 @@ Two related proof-of-concept schemas, neither a production format:
 
 ## The central tenancy database
 
-The hosted control plane's database (schema home: `pkgs/id/hosted-worker/tenancy/`): one Turso/SQLite database holding the account registry, the binding pointers, the tenant/database registry, role grants, peer policy, publish records, credential metadata and the SSO identity links — and nothing else. The standing invariant (tenancy design §2.3, "never central") is that it holds no user content, no keys and no token values; `test/tenancy-schema.test.ts` applies the migrations and fails if a content/key/token column ever appears. The schema is numbered, append-only migrations applied in order; `meta` is a name/value table whose `schema_version` records the applied version — `2` once both migrations below have run. In the scaffold, the `TenantOpsDO`'s own SQLite storage with these migrations applied is the local model of the database (see [The hosted edition](../concepts/hosted.md)).
+The hosted control plane's database (schema home: `pkgs/id/hosted-worker/tenancy/`): a Cloudflare D1 SQLite database (`TENANCY_DB` / `id-hosted-tenancy` in `wrangler.toml` and `wrangler.deploy.toml`, with legacy Turso compatibility columns preserved) holding the account registry, the binding pointers, the tenant/database registry, role grants, peer policy, publish records, credential metadata and the SSO identity links — and nothing else. The standing invariant (tenancy design §2.3, "never central") is that it holds no user content, no keys and no token values; `test/tenancy-schema.test.ts` applies the migrations and fails if a content/key/token column ever appears. The schema is numbered, append-only migrations applied in order; `meta` is a name/value table whose `schema_version` records the applied version — `5` once all five migrations below have run. In production (`wrangler.deploy.toml`, #27686), these five migrations are applied to the provisioned `TENANCY_DB` D1 database; in local scaffold tests, `TenantOpsDO`'s own SQLite storage with these migrations applied remains the local model of the database (see [The hosted edition](../concepts/hosted.md)).
 
 Migration `0001_tenancy_baseline.sql` (E1 of #9083):
 
@@ -245,6 +296,14 @@ The table-level `UNIQUE (door, provider_sub)` spans **all** rows, active and his
 
 `identity_link_event` is the append-only audit trail: one row per link and per unlink (`event_id`, `link_id`, `account_id`, `door`, `action` — `linked` or `unlinked` — `actor_binding_id`, `at`). Rows are never updated or deleted. The link/unlink API that maintains both tables, and the ceremony it enforces, are covered in [The hosted edition](../concepts/hosted.md) and [The hosted Worker API](hosted-worker.md).
 
+Migrations `0003` through `0005` extend `tenant_db` additively (preserving the never-central invariant — identifiers, residency states, timestamps, and activation proofs only, never user content or credentials):
+
+| Migration                                    | Column(s) added to `tenant_db`                                                                        | Purpose                                                                                                                                   |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `0003_d1_database_id.sql` (#15538)           | `database_id TEXT`                                                                                    | Records the per-tenant Cloudflare D1 database ID when `backend = 'd1'` (leaving `turso_db_id`/`turso_db_url` NULL).                       |
+| `0004_event_log_residency.sql` (#15538)      | `event_log TEXT NOT NULL DEFAULT 'do' CHECK (event_log IN ('do', 'd1'))`, `event_log_rehomed_at TEXT` | Tracks whether a tenant's event log is Durable Object-resident (`do`) or D1-resident (`d1`) and when a verified rehome flipped residency. |
+| `0005_tenant_worker_activation.sql` (#20353) | `tenant_worker_activation TEXT`                                                                       | Records the verified target activation proof required before front-door dispatch switches to a Workers for Platforms `UserDO`.            |
+
 ## Program bundles and world formats
 
 | Format                         | Magic / version                                                      |
@@ -266,15 +325,79 @@ The table-level `UNIQUE (door, provider_sub)` spans **all** rows, active and his
 
 ## Remaining named domains and versions
 
-| Format                           | Value                                                                                                                                                         |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Match-audit format               | Version `0`; domains `id.match-audit.v0/header`, `id.match-audit.v0/entry`, `id.match-audit.v0/footer`.                                                       |
-| Boundary evidence domain         | `id.boundary.evidence.v1`.                                                                                                                                    |
-| Boundary declaration hash domain | `id.boundary.declaration.v1`.                                                                                                                                 |
-| Currency receipt domain          | `id.currency.receipt.v1`.                                                                                                                                     |
-| Array address format (id-core)   | `FORMAT_VERSION 0x01`.                                                                                                                                        |
-| Typed value format (id-core)     | `FORMAT_VERSION 0x02`.                                                                                                                                        |
-| Config schema                    | `id-config` version `1`, plus the negotiation transcript domain `id-config/negotiation-transcript/v1`; see [Configuration and environment](configuration.md). |
+| Format                                                                               | Value                                                                                                                                                                                                                                                            |
+| ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Match-audit format                                                                   | Version `0`; domains `id.match-audit.v0/header`, `id.match-audit.v0/entry`, `id.match-audit.v0/footer`.                                                                                                                                                          |
+| Boundary evidence domain                                                             | `id.boundary.evidence.v1`.                                                                                                                                                                                                                                       |
+| Boundary declaration hash domain                                                     | `id.boundary.declaration.v1`.                                                                                                                                                                                                                                    |
+| Currency receipt domain                                                              | `id.currency.receipt.v1`.                                                                                                                                                                                                                                        |
+| Array address format (id-core)                                                       | `FORMAT_VERSION 0x01`.                                                                                                                                                                                                                                           |
+| Typed value format (id-core)                                                         | `FORMAT_VERSION 0x02`.                                                                                                                                                                                                                                           |
+| Config schema                                                                        | `id-config` version `1`, plus the negotiation transcript domain `id-config/negotiation-transcript/v1`; see [Configuration and environment](configuration.md).                                                                                                    |
+| Distributed lease & `QuotaCap` domains (`id-core::jini_lease`, `id-caps::quota_cap`) | NUL-terminated signing/digest domains `id.lease.v1`, `id.lease.cancel.v1`, `id.lease.delegate.v1` (plus digest domains) and `id.quota_cap.{v1,digest.v1}`.                                                                                                       |
+| Blob migration framing & domains (`id-core::graph::blob_migration`)                  | Magic `IDBM` v1 (`SEALED_BLOB_VERSION = 1`, `SEALED_CIPHER_XCHACHA20_POLY1305 = 1`); NUL-terminated domains `id.blob-migration.{plan,waiver,receipt,plan-digest,waiver-digest,receipt-digest,aead-salt,aead-key-info,aead-nonce-info,aead-aad,coaf-locator}.v1`. |
+| Journal handover domains (`id-core::graph::journal_handover`)                        | NUL-terminated domains `id.journal-handover.{outgoing-auth,incoming-ack,prune-tombstone,handover-id,tombstone-id,policy-digest,anchor-digest}.v1`.                                                                                                               |
+| Journal reconciliation domains (`id-core::graph::journal_reconcile`)                 | NUL-terminated domains `id.journal-reconcile.{fork-proof-digest,branch-digest,report-digest,scope-digest,archived-receipt-digest,reintegration-plan-digest,resolution,resolution-id}.v1`.                                                                        |
+| Pre-flight synthesis media type & domains (`id-caps::session_synth`)                 | HTTP/Gemini JSON media type `application/vnd.id.preflight+json; version=1`, plus 5 NUL-terminated digest/signing domains.                                                                                                                                        |
+
+## Distributed lease conformance
+
+The [lease codec](../../crates/id-core/src/jini_lease/codec.rs) accepts closed,
+canonical CBOR maps. Wire records express durations in milliseconds, not a
+wall-clock expiration timestamp. After receipt, anchor the granted duration
+once to the caller's local monotonic clock. Do not interpret its deadline as a
+portable timestamp.
+
+| Boundary                                                                       | Expected result                                                                                                            |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| Canonical signed token                                                         | Verify, decode and re-encode to the same bytes. Cancellation records and renewal delegates have separate round-trip cases. |
+| Noncanonical CBOR or trailing bytes                                            | Return `LeaseError::Cbor` with the canonical codec's reason, such as `KeysOutOfOrder` or `TrailingBytes`.                  |
+| Well-formed unsigned schema version other than 1                               | Return `LeaseError::UnsupportedVersion`, not a framing error.                                                              |
+| Additional field in a closed map                                               | Return `LeaseError::UnknownField`; a receiver does not silently ignore an unsupported field.                               |
+| Optional renewal delegate absent vs. explicit null                             | Omission is valid. An explicitly null value returns `LeaseError::InvalidField`.                                            |
+| Monotonic instant at the grant or just before the deadline                     | Active. The interval includes the grant and excludes the deadline.                                                         |
+| Monotonic instant at the deadline                                              | Expired, with zero remaining milliseconds.                                                                                 |
+| Monotonic instant before the grant                                             | Not active. Remaining time is capped at the granted duration; renewal reports `MonotonicClockRegression`.                  |
+| Deadline addition overflows                                                    | Saturate at `u64::MAX`; that instant is still outside the active interval.                                                 |
+| Fence epoch at zero, behind the current epoch, or incremented past the maximum | Return `InvalidEpoch`, `StaleEpoch`, or `EpochOverflow`, respectively.                                                     |
+
+The exact witnesses are in the [lease tests](../../crates/id-core/src/jini_lease/tests.rs):
+`canonical_cbor_strict_decoding_and_tamper_detection`,
+`local_lease_window_boundaries_saturation_and_regression`,
+`wire_format_has_zero_wall_clock_timestamps_and_clock_skew_immunity`, and
+`lease_fence_monotonicity_stale_rejection_and_u64_max_overflow`. Run
+`cargo test --locked -p id-core --lib jini_lease::` from `pkgs/id` on the
+[Fleet runner](../../../../pkgs/fleet/doc/agents/remote-build-and-test.md).
+These cases describe the library boundary, not live host lease enforcement
+or a guarantee that network delays are bounded.
+
+## Sealed blob migration conformance
+
+The [IDBM payload codec](../../crates/id-core/src/graph/blob_migration/crypto.rs)
+is distinct from the [store's migration metadata codec](../../crates/id-store/src/blob_migration/codec.rs).
+The former is a binary authenticated payload; the latter stores plans, staged
+artifacts and pins as closed canonical CBOR records. Do not parse one as the
+other.
+
+| Wire region  | Meaning                                                                  |
+| ------------ | ------------------------------------------------------------------------ |
+| Bytes 0–7    | IDBM magic, version, cipher suite, encryption profile and reserved byte. |
+| Bytes 8–39   | Big-endian encryption epoch and 24-byte nonce.                           |
+| From byte 40 | Ciphertext followed by its 16-byte authentication tag.                   |
+
+| Boundary                                                              | Expected result and witness                                                                                                                                                              |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Header too short or inconsistent with the expected encryption binding | `InvalidSealedFormat`, not an unsupported migration-plan schema. See `zero_key_receipt_and_verify_reject_plaintext_substitution_and_framing_violations`.                                 |
+| Well-framed ciphertext or associated context fails authentication     | Reject opening. The authentication tag is not an independent checksum, and a content hash does not replace context authentication. See `aead_tamper_aad_mismatch_and_zero_key_rejected`. |
+| Multiple authorized epoch rotations                                   | Each verified migration keeps its own lineage link and preserves the logical object. See `multi_hop_aead_rotation_chain_and_lineage_graph`.                                              |
+| Restart after plan or stage, before commit                            | The source remains intact and the migration can be recovered. See `crash_after_planned_and_crash_after_staged_recover_cleanly`.                                                          |
+| Staged payload bytes fail verification                                | Refuse commit without writing the target. See `commit_migration_rejects_corrupted_staged_payload_bytes_without_writing_target`.                                                          |
+
+The first three cases live in the [core migration tests](../../crates/id-core/src/graph/blob_migration/tests.rs);
+the last two are in the [store migration tests](../../crates/id-store/src/blob_migration/tests.rs).
+Run the `blob_migration::` library filter in `id-core` and `id-store` separately
+on Fleet. These tests cover codec and local durable state boundaries, not live
+cross-host key rotation or the deletion of previously distributed copies.
 
 ## Test vectors
 

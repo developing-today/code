@@ -37,11 +37,9 @@ struct EcTestIssuer {
 impl EcTestIssuer {
     fn new() -> Self {
         let rng = SystemRandom::new();
-        let pkcs8 =
-            EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
-        let pair =
-            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng)
-                .unwrap();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng)
+            .unwrap();
         Self { pair, rng }
     }
 
@@ -95,23 +93,41 @@ fn multi_audience_requires_matching_azp_claim() {
     let mut missing_azp = valid_claims("n-aud");
     missing_azp["aud"] = json!([CLIENT, "other-client"]);
     assert_eq!(
-        validate_id_token(&issuer.sign(&hdr, &missing_azp), &jwks, &default_policy(), "n-aud", NOW)
-            .unwrap_err(),
+        validate_id_token(
+            &issuer.sign(&hdr, &missing_azp),
+            &jwks,
+            &default_policy(),
+            "n-aud",
+            NOW
+        )
+        .unwrap_err(),
         OidcError::Claim("azp")
     );
 
     let mut with_azp = missing_azp;
     with_azp["azp"] = json!(CLIENT);
     assert!(
-        validate_id_token(&issuer.sign(&hdr, &with_azp), &jwks, &default_policy(), "n-aud", NOW)
-            .is_ok()
+        validate_id_token(
+            &issuer.sign(&hdr, &with_azp),
+            &jwks,
+            &default_policy(),
+            "n-aud",
+            NOW
+        )
+        .is_ok()
     );
 
     let mut wrong_aud = valid_claims("n-aud");
     wrong_aud["aud"] = json!("someone-else");
     assert_eq!(
-        validate_id_token(&issuer.sign(&hdr, &wrong_aud), &jwks, &default_policy(), "n-aud", NOW)
-            .unwrap_err(),
+        validate_id_token(
+            &issuer.sign(&hdr, &wrong_aud),
+            &jwks,
+            &default_policy(),
+            "n-aud",
+            NOW
+        )
+        .unwrap_err(),
         OidcError::Claim("aud")
     );
 }

@@ -156,11 +156,13 @@ fn start() -> Harness {
                 name: "sandbox-scripts".to_string(),
                 token: PERSONAL_TOKEN.to_string(),
                 ceiling_cap: atlas_proto_sensitivity("personal"),
+                launchpad: false,
             },
             ClientConfig {
                 name: "drew-cli".to_string(),
                 token: SECRET_TOKEN.to_string(),
                 ceiling_cap: atlas_proto_sensitivity("secret-bearing"),
+                launchpad: false,
             },
         ],
         vec_table: atlas_core::DEFAULT_VEC_TABLE.to_string(),

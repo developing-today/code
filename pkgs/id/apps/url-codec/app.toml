@@ -1,0 +1,23 @@
+[app]
+id = "url-codec"
+name = "URL and Percent-Encoding Workbench"
+version = "0.1.0"
+description = "Parse a URL into scheme, host, path, query and fragment, and percent-encode or decode components."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/url-codec"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/url-codec-web.wasm"
+purity = "pure"
+permissions = []

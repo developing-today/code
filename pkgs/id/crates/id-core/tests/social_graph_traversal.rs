@@ -21,7 +21,7 @@ use id_core::graph::version::ref_order_key;
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::EnvelopeId;
 
-fn oid(n: u8) -> ObjectRef {
+const fn oid(n: u8) -> ObjectRef {
     ObjectRef::Envelope(EnvelopeId::from_content_id(ContentId::new(
         HashProfile::RawBlake3_256,
         [n; 32],

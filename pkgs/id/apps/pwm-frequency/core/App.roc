@@ -1,0 +1,431 @@
+import kit.Commands
+import kit.Panel
+
+## PWM, Duty Cycle & Frequency Calculator: frequency and duty to period, high
+## and low times and average voltage; a period and high time back to
+## frequency and duty; and the prescaler and compare values a hardware timer
+## needs for a target PWM frequency.
+##
+## Pure fixed point, never floating point: frequencies are kept in
+## millihertz, times in picoseconds, duty in hundredths of a percent and
+## voltages in millivolts, and every division rounds half up.
+App := {}.{
+    State : Model
+
+    program : {
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+
+    stdio_program : {
+        init : U64 -> Model,
+        update : Model, Str -> Model,
+        view : Model -> Str,
+    }
+    stdio_program = {
+        init: init,
+        update: |m, line| update(m, 1, line),
+        view: stdio_view,
+    }
+}
+
+## `command` is the last accepted command, written back in a standard form,
+## and `lines` its results.
+Model : { command : Str, lines : List(Str), message : Str, ok : Bool }
+
+title = "PWM Calculator"
+app_id = "pwm-frequency"
+help = "Enter pwm <frequency> <duty %> [volts], period <period> <high time>, or timer <clock> <frequency> [bits] [duty %]. Frequencies take Hz, kHz or MHz, times s, ms, us or ns. Try pwm 1kHz 25 5"
+
+wants : Model -> Str
+wants = |_model| "{}"
+
+view : Model -> Str
+view = |model| layout(model, 80, 24)
+
+panel : Model -> Panel.Data
+panel = |model| { app_id, title, lines: model.lines, message: model.message, ok: model.ok }
+
+layout : Model, U64, U64 -> Str
+layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
+
+stdio_view : Model -> Str
+stdio_view = |model| Panel.text(panel(model))
+
+records : Model -> Str
+records = |model| Panel.records(panel(model))
+
+init : U64 -> Model
+init = |_seed| { command: "", lines: [], message: help, ok: Bool.True }
+
+update : Model, U64, Str -> Model
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, help, { reset: init, example, apply })
+
+example : Model -> Model
+example = |model| apply(model, ["pwm", "1kHz", "25", "5"])
+
+apply : Model, List(Str) -> Model
+apply = |model, words| match Commands.arg(words, 0) {
+    "pwm" => pwm(model, words)
+    "period" => from_period(model, words)
+    "timer" => timer(model, words)
+    _ => refuse(model, help)
+}
+
+refuse : Model, Str -> Model
+refuse = |model, why| { ..model, ok: Bool.False, message: why }
+
+accept : Str, List(Str), Str -> Model
+accept = |command, lines, note| { command, lines, message: note, ok: Bool.True }
+
+# --- Fixed point ---------------------------------------------------------------
+
+## Above every valid quantity.
+bad : U64
+bad = 18446744073709551615
+
+## `a / b`, rounded half up.
+div_round : U64, U64 -> U64
+div_round = |a, b| (a + b / 2) / b
+
+ten_to : U64 -> U64
+ten_to = |n| List.fold(List.repeat(10, n), 1, |acc, k| acc * k)
+
+## A decimal number then a unit, as `units` lists them: each unit's spelling
+## and how many base units one of it is. At most nine digits and six
+## after the point. `bad` when the text is not one, or rounds to zero.
+quantity : Str, List({ unit : Str, scale : U64 }) -> U64
+quantity = |text, units| {
+    bytes = Str.to_utf8(text)
+    numeric = List.len(List.take_first(bytes, first_unit_byte(bytes)))
+    unit = Str.from_utf8(List.drop_first(bytes, numeric)) ?? "?"
+    scale = List.fold(units, 0, |found, u| if u.unit == unit { u.scale } else { found })
+    parsed = List.fold(List.take_first(bytes, numeric), { value: 0, digits: 0, dot: Bool.False, fraction: 0, ok: Bool.True }, |acc, b| {
+        if !acc.ok {
+            acc
+        } else if b == 46 {
+            if acc.dot or acc.digits == 0 { { ..acc, ok: Bool.False } } else { { ..acc, dot: Bool.True } }
+        } else {
+            value = acc.value * 10 + (b - 48).to_u64()
+            next = { ..acc, value, digits: acc.digits + 1 }
+            if acc.dot { { ..next, fraction: acc.fraction + 1 } } else { next }
+        }
+    })
+    if !parsed.ok or parsed.digits == 0 or parsed.digits > 9 or parsed.fraction > 6 or (parsed.dot and parsed.fraction == 0) or scale == 0 {
+        bad
+    } else if parsed.value > 18000000000000000000 / scale {
+        bad
+    } else {
+        result = div_round(parsed.value * scale, ten_to(parsed.fraction))
+        if result == 0 { bad } else { result }
+    }
+}
+
+## Where the number ends and the unit starts.
+first_unit_byte : List(U8) -> U64
+first_unit_byte = |bytes| {
+    walked = List.fold(bytes, { at: 0, done: Bool.False }, |acc, b| {
+        if acc.done or !((b >= 48 and b <= 57) or b == 46) { { ..acc, done: Bool.True } } else { { ..acc, at: acc.at + 1 } }
+    })
+    walked.at
+}
+
+## Frequencies in millihertz.
+hertz : List({ unit : Str, scale : U64 })
+hertz = [
+    { unit: "", scale: 1000 },
+    { unit: "Hz", scale: 1000 },
+    { unit: "hz", scale: 1000 },
+    { unit: "k", scale: 1000000 },
+    { unit: "kHz", scale: 1000000 },
+    { unit: "khz", scale: 1000000 },
+    { unit: "M", scale: 1000000000 },
+    { unit: "MHz", scale: 1000000000 },
+    { unit: "mhz", scale: 1000000000 },
+]
+
+## Times in picoseconds.
+seconds : List({ unit : Str, scale : U64 })
+seconds = [
+    { unit: "s", scale: 1000000000000 },
+    { unit: "ms", scale: 1000000000 },
+    { unit: "us", scale: 1000000 },
+    { unit: "ns", scale: 1000 },
+]
+
+## Duty in hundredths of a percent.
+percent : List({ unit : Str, scale : U64 })
+percent = [{ unit: "", scale: 100 }, { unit: "%", scale: 100 }]
+
+## Voltages in millivolts.
+volts : List({ unit : Str, scale : U64 })
+volts = [{ unit: "", scale: 1000 }, { unit: "V", scale: 1000 }, { unit: "v", scale: 1000 }]
+
+## The highest frequency: 1 GHz in millihertz. The longest time: 1000 s.
+max_hertz : U64
+max_hertz = 1000000000000
+
+max_time : U64
+max_time = 1000000000000000
+
+# --- Formatting ----------------------------------------------------------------
+
+## A number in thousandths, with trailing zeros dropped.
+thousandths : U64 -> Str
+thousandths = |n| {
+    whole = (n / 1000).to_str()
+    fraction = n % 1000
+    if fraction == 0 { whole } else { "${whole}.${trim(pad(fraction.to_str(), 3))}" }
+}
+
+pad : Str, U64 -> Str
+pad = |text, width| if List.len(Str.to_utf8(text)) >= width { text } else { pad("0${text}", width) }
+
+trim : Str -> Str
+trim = |text| {
+    bytes = Str.to_utf8(text)
+    if (List.last(bytes) ?? 0) == 48 { trim(Str.from_utf8(List.drop_last(bytes, 1)) ?? "") } else { text }
+}
+
+## A value in base units, shown in the largest unit it reaches, to three
+## decimals.
+shown : U64, List({ unit : Str, scale : U64 }) -> Str
+shown = |value, units| {
+    pick = List.fold(units, { unit: "", scale: 0 }, |best, u| if value >= u.scale and u.scale > best.scale { u } else { best })
+    chosen = if pick.scale == 0 { List.last(units) ?? { unit: "", scale: 1 } } else { pick }
+    count = if chosen.scale >= 1000 { div_round(value, chosen.scale / 1000) } else { value * 1000 / chosen.scale }
+    "${thousandths(count)} ${chosen.unit}"
+}
+
+freq_units : List({ unit : Str, scale : U64 })
+freq_units = [{ unit: "mHz", scale: 1 }, { unit: "Hz", scale: 1000 }, { unit: "kHz", scale: 1000000 }, { unit: "MHz", scale: 1000000000 }]
+
+time_units : List({ unit : Str, scale : U64 })
+time_units = [{ unit: "ps", scale: 1 }, { unit: "ns", scale: 1000 }, { unit: "us", scale: 1000000 }, { unit: "ms", scale: 1000000000 }, { unit: "s", scale: 1000000000000 }]
+
+freq_text : U64 -> Str
+freq_text = |mhz| shown(mhz, freq_units)
+
+time_text : U64 -> Str
+time_text = |ps| shown(ps, time_units)
+
+duty_text : U64 -> Str
+duty_text = |bp| "${thousandths(bp * 10)}%"
+
+volt_text : U64 -> Str
+volt_text = |mv| "${thousandths(mv)} V"
+
+## One period in picoseconds for a frequency in millihertz, and back.
+period_of : U64 -> U64
+period_of = |mhz| div_round(1000000000000000, mhz)
+
+freq_of : U64 -> U64
+freq_of = |ps| div_round(1000000000000000, ps)
+
+# --- Commands ------------------------------------------------------------------
+
+## `pwm <frequency> <duty> [volts]`
+pwm : Model, List(Str) -> Model
+pwm = |model, words| {
+    count = List.len(words)
+    f = quantity(Commands.arg(words, 1), hertz)
+    duty = quantity(Commands.arg(words, 2), percent)
+    supply = if count == 4 { quantity(Commands.arg(words, 3), volts) } else { 0 }
+    if count < 3 or count > 4 {
+        refuse(model, "Enter pwm <frequency> <duty %> [volts], such as pwm 1kHz 25 5.")
+    } else if f == bad or f > max_hertz {
+        refuse(model, "Use a frequency above 0 and up to 1 GHz, such as 50, 1.5k or 16MHz.")
+    } else if duty == bad or duty > 10000 {
+        refuse(model, "Choose a duty cycle above 0 and up to 100 percent.")
+    } else if supply == bad or supply > 1000000 {
+        refuse(model, "Use a supply voltage above 0 and up to 1000 V.")
+    } else {
+        period = period_of(f)
+        high = div_round(period * duty, 10000)
+        base = [
+            "Period ${time_text(period)} at ${freq_text(f)}",
+            "High ${time_text(high)}, low ${time_text(period - high)} (${duty_text(duty)} duty)",
+        ]
+        lines = if supply == 0 { base } else { List.append(base, "Average ${volt_text(div_round(supply * duty, 10000))} from ${volt_text(supply)}") }
+        volts_word = if supply == 0 { "" } else { " ${thousandths(supply)}V" }
+        accept("pwm ${word_in(f, hertz_words)} ${thousandths(duty * 10)}%${volts_word}", lines, "Average voltage assumes an ideal switch and a resistive load.")
+    }
+}
+
+## `period <period> <high time>`
+from_period : Model, List(Str) -> Model
+from_period = |model, words| {
+    period = quantity(Commands.arg(words, 1), seconds)
+    high = quantity(Commands.arg(words, 2), seconds)
+    if List.len(words) != 3 {
+        refuse(model, "Enter period <period> <high time>, such as period 20ms 1.5ms.")
+    } else if period == bad or period > max_time or period < 1000 {
+        refuse(model, "Use a period from 1 ns to 1000 s, with a unit: s, ms, us or ns.")
+    } else if high == bad or high > period {
+        refuse(model, "The high time needs a unit and must not be longer than the period.")
+    } else {
+        duty = div_round(high * 10000, period)
+        lines = [
+            "Frequency ${freq_text(freq_of(period))} (period ${time_text(period)})",
+            "Duty ${duty_text(duty)}: high ${time_text(high)}, low ${time_text(period - high)}",
+        ]
+        accept("period ${word_in(period, seconds)} ${word_in(high, seconds)}", lines, "Frequency is one over the period; duty is the high time over the period.")
+    }
+}
+
+## A value written back as input, in the largest unit that keeps it exact.
+word_in : U64, List({ unit : Str, scale : U64 }) -> Str
+word_in = |value, units| {
+    exact = List.keep_if(units, |u| u.scale >= 1000 and value >= u.scale and value % (u.scale / 1000) == 0)
+    smallest = List.first(List.keep_if(units, |u| u.scale == 1000)) ?? { unit: "", scale: 1000 }
+    chosen = List.fold(exact, smallest, |best, u| if u.scale > best.scale { u } else { best })
+    "${thousandths(value / (chosen.scale / 1000))}${chosen.unit}"
+}
+
+## The units a value is written back in.
+hertz_words : List({ unit : Str, scale : U64 })
+hertz_words = [{ unit: "Hz", scale: 1000 }, { unit: "kHz", scale: 1000000 }, { unit: "MHz", scale: 1000000000 }]
+
+## Prescalers a typical 8-bit microcontroller timer offers.
+prescalers : List(U64)
+prescalers = [1, 8, 64, 256, 1024]
+
+Fit : { prescaler : U64, counts : U64, actual : U64, ppm : U64 }
+
+## The prescaler and count giving the frequency closest to `target`, the
+## smaller prescaler on a tie for the finer duty steps. Counts reach from 2
+## to 2^bits.
+best_fit : U64, U64, U64 -> Try(Fit, [NoFit])
+best_fit = |clock, target, bits| {
+    limit = two_to(bits)
+    List.fold(prescalers, Err(NoFit), |found, p| {
+        counts = div_round(clock, p * target)
+        if counts < 2 or counts > limit {
+            found
+        } else {
+            actual = div_round(clock, p * counts)
+            diff = if actual > target { actual - target } else { target - actual }
+            fit = { prescaler: p, counts, actual, ppm: div_round(diff * 1000000, target) }
+            match found {
+                Ok(old) => if fit.ppm < old.ppm { Ok(fit) } else { found }
+                Err(_) => Ok(fit)
+            }
+        }
+    })
+}
+
+## 2 to the power `bits`.
+two_to : U64 -> U64
+two_to = |bits| List.fold(List.repeat(2, bits), 1, |acc, k| acc * k)
+
+## `timer <clock> <frequency> [bits] [duty]`
+timer : Model, List(Str) -> Model
+timer = |model, words| {
+    count = List.len(words)
+    clock = quantity(Commands.arg(words, 1), hertz)
+    target = quantity(Commands.arg(words, 2), hertz)
+    bits_text = if count >= 4 { Commands.arg(words, 3) } else { "16" }
+    bits = quantity(bits_text, [{ unit: "", scale: 1 }])
+    duty = if count == 5 { quantity(Commands.arg(words, 4), percent) } else { 5000 }
+    if count < 3 or count > 5 {
+        refuse(model, "Enter timer <clock> <frequency> [bits] [duty %], such as timer 16MHz 1kHz 16 25.")
+    } else if clock == bad or clock > max_hertz {
+        refuse(model, "Use a timer clock above 0 and up to 1 GHz, such as 16MHz.")
+    } else if target == bad or target > clock {
+        refuse(model, "Use a PWM frequency above 0 and no higher than the clock.")
+    } else if bits == bad or bits < 2 or bits > 32 {
+        refuse(model, "Use a counter width from 2 to 32 bits.")
+    } else if duty == bad or duty > 10000 {
+        refuse(model, "Choose a duty cycle above 0 and up to 100 percent.")
+    } else {
+        command = "timer ${word_in(clock, hertz_words)} ${word_in(target, hertz_words)} ${bits.to_str()} ${thousandths(duty * 10)}%"
+        match best_fit(clock, target, bits) {
+            Err(NoFit) => refuse(model, "No prescaler from 1 to 1024 reaches ${freq_text(target)} from ${freq_text(clock)} with ${bits.to_str()} counter bits.")
+            Ok(fit) => {
+                compare = div_round(fit.counts * duty, 10000)
+                got = div_round(compare * 10000, fit.counts)
+                asked = if got == duty { "" } else { " (asked ${duty_text(duty)})" }
+                lines = [
+                    "Prescaler ${fit.prescaler.to_str()}, TOP ${(fit.counts - 1).to_str()} (${fit.counts.to_str()} counts per period)",
+                    "Actual ${freq_text(fit.actual)}, ${error_text(fit.ppm)}",
+                    "Compare ${compare.to_str()} gives ${duty_text(got)} duty${asked}",
+                    "Duty resolution: ${fit.counts.to_str()} steps",
+                ]
+                accept(command, lines, "Fast PWM: the counter runs from 0 to TOP, and the output is high while it is below the compare value.")
+            }
+        }
+    }
+}
+
+error_text : U64 -> Str
+error_text = |ppm| if ppm == 0 { "exactly the target" } else { "off by ${thousandths(div_round(ppm, 10))}% (${ppm.to_str()} ppm)" }
+
+snapshot : Model -> Str
+snapshot = |model| model.command
+
+restore : Str -> Model
+restore = |text| {
+    if Str.starts_with(text, "pwm ") or Str.starts_with(text, "period ") or Str.starts_with(text, "timer ") {
+        restored = update(init(0), 1, text)
+        if restored.ok { restored } else { init(0) }
+    } else {
+        init(0)
+    }
+}
+
+run : Str -> Model
+run = |line| update(init(0), 1, line)
+
+# Quantities: units, decimals and refusals, never floating point.
+expect quantity("1.5k", hertz) == 1500000 and quantity("16MHz", hertz) == 16000000000 and quantity("50", hertz) == 50000 and quantity("0.001", hertz) == 1
+expect quantity("20ms", seconds) == 20000000000 and quantity("0.5ns", seconds) == 500 and quantity("1000s", seconds) == 1000000000000000
+expect quantity("33.33", percent) == 3333 and quantity("25%", percent) == 2500 and quantity("3.3V", volts) == 3300
+expect quantity("0", hertz) == bad and quantity("1.", hertz) == bad and quantity(".5", hertz) == bad and quantity("-1", hertz) == bad
+expect quantity("2GHz", hertz) == bad and quantity("1x", hertz) == bad and quantity("1234567890", hertz) == bad and quantity("1.1234567", hertz) == bad
+expect quantity("20", seconds) == bad and quantity("", hertz) == bad and quantity("1.2.3", hertz) == bad
+expect thousandths(1250) == "1.25" and thousandths(5) == "0.005" and thousandths(7000) == "7" and thousandths(0) == "0"
+expect freq_text(3012048) == "3.012 kHz" and time_text(62500) == "62.5 ns" and time_text(20000000000) == "20 ms" and duty_text(3333) == "33.33%"
+
+# pwm: worked by hand. 1 kHz is 1 ms; a quarter of it is 250 us, and a
+# quarter of 5 V is 1.25 V.
+expect example(init(0)).lines == ["Period 1 ms at 1 kHz", "High 250 us, low 750 us (25% duty)", "Average 1.25 V from 5 V"]
+expect run("pwm 50 7.5").lines == ["Period 20 ms at 50 Hz", "High 1.5 ms, low 18.5 ms (7.5% duty)"]
+expect run("pwm 16MHz 33.33 3.3").lines == ["Period 62.5 ns at 16 MHz", "High 20.831 ns, low 41.669 ns (33.33% duty)", "Average 1.1 V from 3.3 V"]
+expect run("pwm 1k 100").lines == ["Period 1 ms at 1 kHz", "High 1 ms, low 0 s (100% duty)"]
+
+# period: 1.5 ms of 20 ms is 7.5% at 50 Hz.
+expect run("period 20ms 1.5ms").lines == ["Frequency 50 Hz (period 20 ms)", "Duty 7.5%: high 1.5 ms, low 18.5 ms"]
+expect run("period 1us 250ns").lines == ["Frequency 1 MHz (period 1 us)", "Duty 25%: high 250 ns, low 750 ns"]
+
+# timer: 16 MHz / 1 kHz is 16000 counts with no prescaler; with an 8-bit
+# counter it takes /64 and 250 counts. 3 kHz from 16 MHz on 8 bits is best
+# at /64 and 83 counts: 16 MHz / 5312 = 3012.048 Hz, 4016 ppm high.
+expect run("timer 16MHz 1kHz 16 25").lines == ["Prescaler 1, TOP 15999 (16000 counts per period)", "Actual 1 kHz, exactly the target", "Compare 4000 gives 25% duty", "Duty resolution: 16000 steps"]
+expect List.first(run("timer 16MHz 1kHz 8").lines) == Ok("Prescaler 64, TOP 249 (250 counts per period)")
+expect run("timer 16MHz 3kHz 8").lines == ["Prescaler 64, TOP 82 (83 counts per period)", "Actual 3.012 kHz, off by 0.402% (4016 ppm)", "Compare 42 gives 50.6% duty (asked 50%)", "Duty resolution: 83 steps"]
+expect List.first(run("timer 16MHz 50Hz").lines) == Ok("Prescaler 8, TOP 39999 (40000 counts per period)")
+expect run("timer 16MHz 50Hz 8").message == "No prescaler from 1 to 1024 reaches 50 Hz from 16 MHz with 8 counter bits."
+
+# Errors say what to fix and keep the previous result.
+expect !(run("pwm 0 50").ok) and !(run("pwm 1k 0").ok) and !(run("pwm 1k 101").ok) and !(run("pwm 2GHz 50").ok) and !(run("pwm 1k 50 0").ok) and !(run("pwm 1k").ok)
+expect !(run("period 20 1.5").ok) and !(run("period 1ms 2ms").ok) and !(run("period 0.5ns 0.1ns").ok)
+expect !(run("timer 16MHz 32MHz").ok) and !(run("timer 16MHz 1kHz 40").ok) and !(run("timer 16MHz 1kHz 1").ok) and !(run("timer 16MHz").ok)
+expect !(run("frobnicate 1 2").ok) and run("frobnicate").message == help
+expect update(example(init(0)), 1, "pwm 0 50").lines == example(init(0)).lines and !(update(example(init(0)), 1, "pwm 0 50").ok)
+expect run("help").message == help and init(0).lines == [] and init(0).ok
+
+# Snapshots restore the same state and view.
+expect snapshot(example(init(0))) == "pwm 1kHz 25% 5V" and snapshot(run("pwm 1.5k 50")) == "pwm 1.5kHz 50%"
+expect snapshot(run("period 20ms 1.5ms")) == "period 20ms 1.5ms" and snapshot(run("timer 16MHz 1kHz 16 25")) == "timer 16MHz 1kHz 16 25%"
+expect List.all(["pwm 1k 25 5", "pwm 16MHz 33.33 3.3", "pwm 0.001 50", "period 1us 250ns", "period 1000s 0.5ns", "timer 16MHz 3kHz 8", "timer 1000MHz 1Hz 32 0.01"], |line| restore(snapshot(run(line))) == run(line))
+expect restore("") == init(0) and restore("pwm 0 50") == init(0) and restore("battery 1 2") == init(0) and snapshot(init(0)) == ""
+expect view(restore(snapshot(example(init(0))))) == view(example(init(0)))
+expect Str.contains(view(example(init(0))), "PWM Calculator") and Str.contains(records(example(init(0))), "Average 1.25 V from 5 V")
+expect Str.contains(stdio_view(example(init(0))), "High 250 us, low 750 us (25% duty)")

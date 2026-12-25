@@ -99,6 +99,15 @@ pub enum CuePhase {
     Finished,
 }
 
+impl CuePhase {
+    /// Whether the cue is currently audible (either one-shot sounding or
+    /// repeating).
+    #[must_use]
+    pub const fn is_audible(self) -> bool {
+        matches!(self, Self::Sounding { .. } | Self::Looping { .. })
+    }
+}
+
 /// FNV-1a over the cue id's bytes: the stable hash the tone
 /// derivation steps pitch with. Deterministic across runs,
 /// platforms and shells — the same document derives the same tones
@@ -200,6 +209,30 @@ impl AudioModel {
             CuePhase::Finished
         }
     }
+
+    /// Whether the schedule is open-ended because at least one cue repeats.
+    #[must_use]
+    pub const fn is_open_ended(&self) -> bool {
+        self.total_ms.is_none()
+    }
+
+    /// Number of scheduled cues in document order.
+    #[must_use]
+    pub fn cue_count(&self) -> usize {
+        self.cues.len()
+    }
+
+    /// Look up a scheduled cue by its contract identifier.
+    #[must_use]
+    pub fn find_cue(&self, id: &str) -> Option<&AudioCueModel> {
+        self.cues.iter().find(|cue| cue.id == id)
+    }
+
+    /// Index of the cue currently audible at `playhead_ms`, if any.
+    #[must_use]
+    pub fn audible_cue_index(&self, playhead_ms: u64) -> Option<usize> {
+        (0..self.cues.len()).find(|&index| self.cue_phase(index, playhead_ms).is_audible())
+    }
 }
 
 /// The deterministic example world's audio.
@@ -222,6 +255,10 @@ pub fn example_audio() -> AudioSurface {
                 format: AudioFormat::Wav,
                 duration_ms: 1_200,
                 repeat: false,
+                bus: None,
+                gain_percent: None,
+                spatial: None,
+                tempo_bpm: None,
             },
             AudioCue {
                 id: "gulls".to_owned(),
@@ -229,6 +266,10 @@ pub fn example_audio() -> AudioSurface {
                 format: AudioFormat::Mp3,
                 duration_ms: 2_400,
                 repeat: false,
+                bus: None,
+                gain_percent: None,
+                spatial: None,
+                tempo_bpm: None,
             },
             AudioCue {
                 id: "waves".to_owned(),
@@ -236,6 +277,10 @@ pub fn example_audio() -> AudioSurface {
                 format: AudioFormat::Ogg,
                 duration_ms: 6_000,
                 repeat: true,
+                bus: None,
+                gain_percent: None,
+                spatial: None,
+                tempo_bpm: None,
             },
         ],
     }
@@ -352,10 +397,7 @@ fn mark_sounding(
     let playhead_ms =
         u64::try_from(time.elapsed().saturating_sub(clock.start).as_millis()).unwrap_or(u64::MAX);
     for (entity, schedule, marked) in &cues {
-        let audible = matches!(
-            model.0.cue_phase(schedule.index, playhead_ms),
-            CuePhase::Sounding { .. } | CuePhase::Looping { .. }
-        );
+        let audible = model.0.cue_phase(schedule.index, playhead_ms).is_audible();
         if audible && !marked {
             commands.entity(entity).insert(Sounding);
         }
@@ -568,5 +610,29 @@ mod tests {
         let surface = WorldSurface::Audio(example_audio());
         let grid = ScreenGrid::from_surface(&surface);
         assert_eq!(grid.text_projection(), example_audio().text_projection());
+    }
+
+    #[test]
+    fn cue_phase_and_model_queries_track_audible_cues() {
+        assert!(!CuePhase::Waiting.is_audible());
+        assert!(!CuePhase::Finished.is_audible());
+        assert!(CuePhase::Sounding { offset_ms: 0 }.is_audible());
+        assert!(CuePhase::Looping { offset_ms: 10 }.is_audible());
+
+        let model = AudioModel::from_surface(&example_audio());
+        assert!(model.is_open_ended());
+        assert_eq!(model.cue_count(), 3);
+        assert_eq!(model.find_cue("gulls").unwrap().start_ms, 1_200);
+        assert!(model.find_cue("missing").is_none());
+        assert_eq!(model.audible_cue_index(0), Some(0));
+        assert_eq!(model.audible_cue_index(1_200), Some(1));
+        assert_eq!(model.audible_cue_index(3_600), Some(2));
+        assert_eq!(model.audible_cue_index(50_000), Some(2));
+
+        let mut finite = example_audio();
+        finite.cues[2].repeat = false;
+        let finite_model = AudioModel::from_surface(&finite);
+        assert!(!finite_model.is_open_ended());
+        assert_eq!(finite_model.audible_cue_index(9_600), None);
     }
 }

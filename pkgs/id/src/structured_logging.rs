@@ -12,9 +12,10 @@
 //!
 //! - `ID_LOG_FORMAT` — `text` (default) or `json`. `json` emits one
 //!   JSON object per line (JSON-lines) including the event's fields and,
-//!   for events inside a span, the current span's name and fields as
-//!   trace context. An unrecognized value falls back to `text` and the
-//!   caller warns about the fallback (as `ID_LOG_TZ` does).
+//!   for events inside a span, the current span's name and fields plus
+//!   process-local `trace_id` and `span_id` values. Events without a span
+//!   carry explicit `null` IDs. An unrecognized value falls back to `text`
+//!   and the caller warns about the fallback (as `ID_LOG_TZ` does).
 //! - `ID_LOG_FILE` — path of a second destination. Events are appended
 //!   to the file in the same format as the console destination, without
 //!   ANSI escapes. The default is no file destination (stderr only),
@@ -51,13 +52,96 @@ use std::{
 };
 
 use chrono::{DateTime, FixedOffset, Local, SecondsFormat, Utc};
+use tracing::Subscriber;
 use tracing_subscriber::{
     field::RecordFields,
     fmt::{
-        format::{DefaultFields, FormatFields, Writer},
+        FmtContext,
+        format::{DefaultFields, Format, FormatEvent, FormatFields, Json, Writer},
         time::FormatTime,
     },
+    registry::LookupSpan,
 };
+
+/// JSON event formatter that adds stable in-process trace and span IDs.
+///
+/// `tracing-subscriber`'s standard JSON formatter includes span names and
+/// fields, but not the registry IDs that distinguish nested spans. The root
+/// span ID is the trace ID for this process-local format; no IDs are emitted
+/// when an event has no request span context.
+#[derive(Clone)]
+pub struct JsonTraceIds<T> {
+    inner: Format<Json, T>,
+}
+
+impl<T> std::fmt::Debug for JsonTraceIds<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JsonTraceIds").finish_non_exhaustive()
+    }
+}
+
+impl<T: FormatTime> JsonTraceIds<T> {
+    /// Build a JSON formatter with the existing timestamp and span context.
+    pub fn new(timer: T) -> Self {
+        Self {
+            inner: tracing_subscriber::fmt::format()
+                .json()
+                .with_current_span(true)
+                .with_span_list(true)
+                .with_timer(timer),
+        }
+    }
+}
+
+impl<S, N, T> FormatEvent<S, N> for JsonTraceIds<T>
+where
+    S: Subscriber + for<'lookup> LookupSpan<'lookup>,
+    N: for<'writer> FormatFields<'writer> + 'static,
+    T: FormatTime,
+{
+    fn format_event(
+        &self,
+        ctx: &FmtContext<'_, S, N>,
+        mut writer: Writer<'_>,
+        event: &tracing::Event<'_>,
+    ) -> std::fmt::Result {
+        let mut line = String::new();
+        self.inner
+            .format_event(ctx, Writer::new(&mut line), event)?;
+
+        let current = event
+            .parent()
+            .and_then(|id| ctx.span(id))
+            .or_else(|| ctx.lookup_current());
+        let ids = current.map(|span| {
+            let span_id = span.id().into_u64();
+            let mut root_id = span_id;
+            let mut ancestor = span.parent();
+            while let Some(parent) = ancestor {
+                root_id = parent.id().into_u64();
+                ancestor = parent.parent();
+            }
+            (root_id.to_string(), span_id.to_string())
+        });
+
+        let mut value: serde_json::Value =
+            serde_json::from_str(line.trim_end()).map_err(|_| std::fmt::Error)?;
+        if let Some(object) = value.as_object_mut() {
+            match ids {
+                Some((trace_id, span_id)) => {
+                    object.insert("trace_id".into(), serde_json::Value::String(trace_id));
+                    object.insert("span_id".into(), serde_json::Value::String(span_id));
+                }
+                None => {
+                    object.insert("trace_id".into(), serde_json::Value::Null);
+                    object.insert("span_id".into(), serde_json::Value::Null);
+                }
+            }
+        }
+        let line = serde_json::to_string(&value).map_err(|_| std::fmt::Error)?;
+        writeln!(writer, "{line}")
+    }
+}
 
 /// Output format for a log destination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,12 +155,10 @@ pub enum LogFormat {
 impl LogFormat {
     /// Parse the `ID_LOG_FORMAT` value; anything unrecognized is `Text`.
     pub fn parse(raw: Option<&str>) -> Self {
-        match raw
-            .map(|value| value.trim().to_ascii_lowercase())
-            .as_deref()
-        {
-            Some("json") => Self::Json,
-            _ => Self::Text,
+        if raw.is_some_and(|value| value.trim().eq_ignore_ascii_case("json")) {
+            Self::Json
+        } else {
+            Self::Text
         }
     }
 }
@@ -231,8 +313,10 @@ impl LogConfig {
         Self {
             format: LogFormat::parse(format),
             format_fell_back: format.is_some_and(|value| {
-                let value = value.trim().to_ascii_lowercase();
-                !value.is_empty() && value != "text" && value != "json"
+                let trimmed = value.trim();
+                !trimmed.is_empty()
+                    && !trimmed.eq_ignore_ascii_case("text")
+                    && !trimmed.eq_ignore_ascii_case("json")
             }),
             file: file
                 .map(str::trim)
@@ -389,14 +473,14 @@ impl Drop for SharedFileWriter {
 impl io::Write for SharedFileWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         self.pending.extend_from_slice(buf);
-        while let Some(end) = self.pending.iter().position(|byte| *byte == b'\n') {
-            let line: Vec<_> = self.pending.drain(..=end).collect();
+        if let Some(last_newline) = self.pending.iter().rposition(|byte| *byte == b'\n') {
             let mut state = self
                 .inner
                 .lock()
                 .map_err(|_| io::Error::other("log file lock poisoned"))?;
             Self::reopen_if_rotated(&mut state)?;
-            state.file.write_all(&line)?;
+            state.file.write_all(&self.pending[..=last_newline])?;
+            self.pending.drain(..=last_newline);
         }
         Ok(buf.len())
     }
@@ -407,8 +491,10 @@ impl io::Write for SharedFileWriter {
             .lock()
             .map_err(|_| io::Error::other("log file lock poisoned"))?;
         Self::reopen_if_rotated(&mut state)?;
-        state.file.write_all(&self.pending)?;
-        self.pending.clear();
+        if !self.pending.is_empty() {
+            state.file.write_all(&self.pending)?;
+            self.pending.clear();
+        }
         state.file.flush()
     }
 }
@@ -690,32 +776,52 @@ mod tests {
 
     #[test]
     fn structured_logging_json_line_carries_timestamp_fields_and_span() {
-        use tracing_subscriber::{Layer, layer::SubscriberExt};
+        use tracing::Instrument;
+        use tracing_subscriber::{Layer, fmt::format::JsonFields, layer::SubscriberExt};
 
         let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
         let writer = buffer.clone();
         let layer = tracing_subscriber::fmt::layer()
-            .json()
+            .fmt_fields(JsonFields::new())
+            .event_format(JsonTraceIds::new(Rfc3339TzTimer { zone: LogZone::Utc }))
             .with_writer(move || SharedVecWriter(writer.clone()))
-            .with_timer(Rfc3339TzTimer { zone: LogZone::Utc })
-            .with_current_span(true)
-            .with_span_list(true)
             .with_filter(tracing_subscriber::EnvFilter::new("trace"));
         let subscriber = tracing_subscriber::registry().with(layer);
 
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
         tracing::subscriber::with_default(subscriber, || {
-            let span = tracing::info_span!("probe_span", probe_id = 42);
-            let _entered = span.enter();
-            tracing::info!(answer = 42, "structured logging probe");
+            runtime.block_on(async {
+                let span = tracing::info_span!("probe_span", probe_id = 42);
+                let nested = {
+                    let _entered = span.enter();
+                    tracing::info!(answer = 42, "structured logging root probe");
+                    let nested = tracing::info_span!("nested_probe");
+                    {
+                        let _nested_entered = nested.enter();
+                        tracing::info!(answer = 43, "structured logging nested probe");
+                    }
+                    nested
+                };
+                async {
+                    tracing::info!(answer = 44, "structured logging async probe");
+                }
+                .instrument(nested)
+                .await;
+            });
         });
 
-        let bytes = buffer.lock().expect("buffer lock").clone();
-        let line = String::from_utf8(bytes).expect("utf8 log line");
-        let line = line.trim();
-        let value: serde_json::Value = serde_json::from_str(line).expect("json log line");
-        let timestamp = value["timestamp"].as_str().expect("timestamp field");
+        let lines: Vec<serde_json::Value> =
+            String::from_utf8(buffer.lock().expect("buffer lock").clone())
+                .expect("utf8 log lines")
+                .lines()
+                .map(|line| serde_json::from_str(line).expect("json log line"))
+                .collect();
+        assert_eq!(lines.len(), 3, "all span events are recorded");
+        let timestamp = lines[0]["timestamp"].as_str().expect("timestamp field");
         assert!(timestamp.ends_with('Z'), "timestamp: {timestamp}");
-        // RFC 3339 nanoseconds: exactly 9 fractional digits.
         let fraction = timestamp
             .split('.')
             .nth(1)
@@ -725,15 +831,38 @@ mod tests {
             9,
             "timestamp: {timestamp}"
         );
-        assert_eq!(value["level"], "INFO");
-        assert_eq!(value["fields"]["answer"], 42);
-        // Span context rides along as trace context.
-        let span = &value["span"];
-        let spans = &value["spans"];
-        assert!(
-            span["name"] == "probe_span" || spans.to_string().contains("probe_span"),
-            "span context in line: {line}"
+        assert_eq!(lines[0]["level"], "INFO");
+        let root_trace = lines[0]["trace_id"].as_str().expect("root trace id");
+        let root_span = lines[0]["span_id"].as_str().expect("root span id");
+        assert_eq!(root_trace, root_span, "root span is its trace ID");
+        assert_eq!(lines[0]["fields"]["answer"], 42);
+        assert_eq!(lines[0]["span"]["name"], "probe_span");
+        assert_eq!(lines[1]["trace_id"], root_trace, "nested trace is stable");
+        assert_ne!(lines[1]["span_id"], root_span, "nested span has its own ID");
+        assert_eq!(lines[1]["span"]["name"], "nested_probe");
+        assert_eq!(lines[2]["trace_id"], root_trace, "async trace is inherited");
+        assert_eq!(
+            lines[2]["span_id"], lines[1]["span_id"],
+            "async span is inherited"
         );
+        assert_eq!(lines[2]["fields"]["answer"], 44);
+
+        let no_context = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let writer = no_context.clone();
+        let layer = tracing_subscriber::fmt::layer()
+            .fmt_fields(JsonFields::new())
+            .event_format(JsonTraceIds::new(Rfc3339TzTimer { zone: LogZone::Utc }))
+            .with_writer(move || SharedVecWriter(writer.clone()))
+            .with_filter(tracing_subscriber::EnvFilter::new("trace"));
+        let subscriber = tracing_subscriber::registry().with(layer);
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!("event without span");
+        });
+        let line = String::from_utf8(no_context.lock().expect("buffer lock").clone())
+            .expect("utf8 log line");
+        let value: serde_json::Value = serde_json::from_str(line.trim()).expect("json log line");
+        assert!(value["trace_id"].is_null());
+        assert!(value["span_id"].is_null());
     }
 
     #[test]
@@ -789,6 +918,33 @@ mod tests {
             !file_text.contains('\u{1b}'),
             "file output must not contain ANSI escapes: {file_text:?}"
         );
+    }
+
+    #[test]
+    fn shared_file_writer_batches_multiline_writes_and_retains_partial_tail() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("batched.log");
+        let mut writer = SharedFileWriter::open(&path).expect("open shared log");
+        writer
+            .write_all(b"line-1\nline-2\nline-3\npartial")
+            .expect("write multiline batch");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read after batch"),
+            "line-1\nline-2\nline-3\n"
+        );
+        writer.write_all(b"-tail\n").expect("complete partial tail");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read after tail"),
+            "line-1\nline-2\nline-3\npartial-tail\n"
+        );
+        writer.flush().expect("empty flush succeeds");
+    }
+
+    #[test]
+    fn json_trace_ids_implements_debug() {
+        let formatter = JsonTraceIds::new(Rfc3339TzTimer { zone: LogZone::Utc });
+        let rendered = format!("{formatter:?}");
+        assert!(rendered.contains("JsonTraceIds"), "got {rendered}");
     }
 
     /// Minimal `io::Write` over a shared byte buffer, for the JSON

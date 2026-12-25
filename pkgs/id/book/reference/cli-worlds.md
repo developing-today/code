@@ -1,6 +1,6 @@
 # World commands: joining and playing
 
-Source: `pkgs/id/crates/id-cli/src/cli/world.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-cli/src/cli/world.rs — provenance only; this chapter is complete without following it.
+Source: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-cli/src/cli/world.rs — provenance only; this chapter is complete without following it.
 
 Every `id world` subcommand is a client. No `world` subcommand hosts a world: hosting is `id serve --world`, covered in [serve and publications](cli-serve.md). The commands in this chapter are the participant and authoring side: minting an invite, installing and compiling a program, reading records, joining and chatting, mirroring and downloading, and the local-only commands that scaffold, fork and inspect world directories on disk. The operator side — changing capabilities and profiles, drift, fixtures, replicas and journal files — is in [World commands: administering and verifying](cli-worlds-admin.md). The runtime model behind these commands is in [Worlds and the Roc guest runtime](../concepts/worlds.md) and [Capabilities, ceilings and providers](../concepts/capabilities.md).
 
@@ -41,8 +41,12 @@ id world invite <NODE> --name <NAME> [--admin-token <TOKEN>] [OPTIONS]
 | `--role`        | `spectator\|observer\|player\|guest\|delegator\|builder\|moderator` | `guest`                        | Role preset. `spectator` sees the world but not the chat; `observer` also reads chat; `player` also inputs; `guest` also chats; `delegator` may also mint narrower capabilities. `builder` and `moderator` complete the set of seven accepted values. Any other value is a clap error, exit `2`. |
 | `--expires-in`  | duration, e.g. `12h`, `3d`                                          | `7 days`                       | How long the invite works. The maximum is `30 days`.                                                                                                                                                                                                                                             |
 | `--uses`        | integer                                                             | unlimited                      | How many committed actions the invite may take. Must be at least `1` when given.                                                                                                                                                                                                                 |
+| `--world`       | world name                                                          | host default                   | Select the exact named world; required with `--share`.                                                                                                                                                                                                                                           |
+| `--addr`        | `IP:PORT`                                                           | —                              | Direct host address; repeatable. With `--share`, at most 16 are embedded as the ticket's default dial hints.                                                                                                                                                                                     |
+| `--share`       | switch                                                              | off                            | Print a complete `id://ticket/<base32>` invitation instead of the raw capability; requires `--world` and a verifiable signed release, and defaults to one use.                                                                                                                                   |
+| `--qr-svg`      | file path                                                           | —                              | Write the same invitation payload to a private, create-only SVG file; requires `--share`.                                                                                                                                                                                                        |
 
-Behaviour: only the capability goes to stdout, so it can be captured into a variable or a file. Give that string to the participant; it is the `--capability` value (or the `ID_WORLD_CAPABILITY` environment value) for `records`, `mirror`, `download` and `join`. Losing it is losing the invite: re-invite rather than trying to recover it. The `--expires-in` and `--uses` bounds are checked locally, before the host is contacted.
+Behaviour: without `--share`, only the capability goes to stdout, so it can be captured into a variable or a file. Give that string to the participant; it is the `--capability` value (or the `ID_WORLD_CAPABILITY` environment value) for `records`, `mirror`, `download` and `join`. With `--share`, the printed ticket carries any supplied direct address hints; the joiner uses them by default and can override them with `id join --addr`. More than 16 hints fails locally before the host is contacted. Losing the invite is losing the capability: re-invite rather than trying to recover it. The `--expires-in` and `--uses` bounds are checked locally, before the host is contacted.
 
 Example — invite a toy participant named `toy-guest` as a player for 12 hours:
 
@@ -150,6 +154,59 @@ $ id world download 0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab
 
 Failures: a world with no installed module fails with `world has no installed module to download`, exit `1`. A hash mismatch fails the command, exit `1`. An invalid capability is refused by the host, exit `1`.
 
+## `preflight` (offline preview)
+
+Use a saved JSON preflight manifest to see the parity card for the CLI
+terminal without connecting to a world:
+
+```sh
+id world preflight --manifest ./preflight.json
+```
+
+Use the manifest object itself, not the surrounding `preflight_manifest`
+session frame. For an authorized HTTP surface that publishes the manifest,
+the body of `/.well-known/id/world/{world_id}/preflight` is already in that
+form. Save it first; the preview command accepts a local file, not a URL.
+
+This command needs a build with `world-state`, which the default CLI
+includes. A minimal build without it prints `this build has no world-state
+support` and produces no report. Use a world-enabled binary before
+changing the fixture; that message is about the binary, not the manifest.
+[Both build profiles were checked through Fleet](https://github.com/developing-today/fleet/actions/runs/50370461020).
+
+The command verifies the manifest's structure and digest, then prints the
+offline card. A malformed, altered, or oversized file fails without printing a
+card. The preview does not check a live host or release trust, grant consent,
+or admit a player. Use the normal [join](#join) for those live checks. No
+capability or admin token is required for the local preview.
+
+Add `--json` to receive one versioned report with the world ID, manifest
+digest, CLI surface and the same card text. A report says
+`verification: "local_manifest_integrity"` and
+`live_checks_performed: false`; it is not a join receipt or a trust decision.
+Invalid manifests produce no JSON on stdout.
+
+To compare the file with a digest obtained separately, add
+`--expect-manifest-digest HEX` (64 lowercase hex characters). A mismatch
+produces no report in either mode, even for an internally valid file.
+Matching this pin does not check who supplied the digest or authorize a join.
+
+### Inspect an asset cutoff offline
+
+The repository's `asset_budget_probe` example previews a declared asset slot using measurements you supply. It is not an `id world` subcommand, does not load assets, and does not change or prove the behavior of a deployed shell. Run the example binary from a Fleet build for the revision that owns the manifest:
+
+```sh
+"$PROBE" app.toml example-world main costs.json shell-cutoff.json
+```
+
+The arguments are manifest path, app ID, requested slot ID, costs file, then an optional shell cutoff file. Each input must be a regular file of at most 256 KiB. In this illustrative observation file, `main` and `lite` must correspond to declared slots, and `lite` must be the manifest's fallback for `main`:
+
+```json
+{ "main": { "blob_bytes": 120 }, "lite": { "blob_bytes": 40 } }
+```
+
+With a shell cutoff file containing `{"max_blob_bytes":90}` and no other active cutoffs, the nested `choice.choice` is `fallback` and `primary_shortfalls` records the primary excess. The report says `observations: caller_supplied` and `assets_loaded: false`. App and shell limits apply to both candidates, each with its own slot limit. An omitted observation field is unknown, not zero. If an active limit cannot be assessed for the primary and no definite excess is known, the result is `no_qualified_asset`; the fallback is not used to guess past missing primary evidence. A missing primary observation object or an unknown requested slot is an input error, not a selection result.
+
 ## `join`
 
 Joins a world and chats. Stdin lines are chat; `/input <hex>` sends opaque input. Server frames print as JSON lines on stdout.
@@ -158,19 +215,22 @@ A host with an active module admits only joins that name it. Over iroh the comma
 
 ```
 id world join <NODE> --capability <CAP> [OPTIONS]
+id world join --invitation <TEXT> [--receipt <PATH>] [OPTIONS]
 ```
 
-| Flag                 | Argument                                             | Default                              | Meaning                                                                                                                                                                 |
-| -------------------- | ---------------------------------------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `<NODE>`             | 64 hex characters, or an SSH target with `--via ssh` | required                             | With `iroh`, the host's node ID. With `ssh`, `[user@]host[:port]` of the host's world SSH server.                                                                       |
-| `--capability`       | capability string                                    | required (env `ID_WORLD_CAPABILITY`) | A guest capability for the world. With `--via ssh` it is presented over the SSH channel.                                                                                |
-| `--after`            | integer (sequence)                                   | — (none)                             | Replay events after this sequence instead of receiving a full snapshot.                                                                                                 |
-| `--command-mode`     | switch                                               | off                                  | Parse stdin lines as commands (`/chat`, `/records`, `/stats`, `/caps`, `/quit`, and the rest of the in-session command set) instead of sending every line as chat.      |
-| `--json`             | switch                                               | off                                  | Emit local command responses as JSONL records on stdout. Requires `--command-mode`; giving it alone is a clap error, exit `2`.                                          |
-| `--via`              | `iroh\|ssh`                                          | `iroh`                               | How to reach the host: an iroh QUIC stream to the node ID, or an exec channel on the host's world SSH server, for networks and jump hosts that only pass SSH.           |
-| `--ssh-host-key`     | fingerprint, `SHA256:...`                            | — (none)                             | With `--via ssh`: the host key fingerprint `id serve` prints. Without it, the key must be in `~/.ssh/known_hosts`.                                                      |
-| `--module-hash`      | module hash                                          | — (none)                             | Bind the join to this module instead of verifying the world's signed release first. For a module you trust some other way, such as a raw module you installed yourself. |
-| `--release-identity` | SHA-256 of the signed manifest, hex                  | — (none)                             | With `--module-hash`: the release identity to bind the join to as well.                                                                                                 |
+| Flag                 | Argument                                             | Default                                                             | Meaning                                                                                                                                                                 |
+| -------------------- | ---------------------------------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<NODE>`             | 64 hex characters, or an SSH target with `--via ssh` | required unless `--invitation` is given                             | With `iroh`, the host's node ID. With `ssh`, `[user@]host[:port]` of the host's world SSH server.                                                                       |
+| `--capability`       | capability string                                    | required unless `--invitation` is given (env `ID_WORLD_CAPABILITY`) | A guest capability for the world. With `--via ssh` it is presented over the SSH channel.                                                                                |
+| `--invitation`       | invitation text                                      | — (none)                                                            | One complete text invitation from `id world invite --share`; supplies target and capability without `<NODE>` / `--capability`.                                          |
+| `--receipt`          | file path                                            | — (none)                                                            | Write a private, create-only JSON receipt after the invitation joins and receives the world's first snapshot. Requires `--invitation`; conflicts with `--after`.        |
+| `--after`            | integer (sequence)                                   | — (none)                                                            | Replay events after this sequence instead of receiving a full snapshot.                                                                                                 |
+| `--command-mode`     | switch                                               | off                                                                 | Parse stdin lines as commands (`/chat`, `/records`, `/stats`, `/caps`, `/quit`, and the rest of the in-session command set) instead of sending every line as chat.      |
+| `--json`             | switch                                               | off                                                                 | Emit local command responses as JSONL records on stdout. Requires `--command-mode`; giving it alone is a clap error, exit `2`.                                          |
+| `--via`              | `iroh\|ssh`                                          | `iroh`                                                              | How to reach the host: an iroh QUIC stream to the node ID, or an exec channel on the host's world SSH server, for networks and jump hosts that only pass SSH.           |
+| `--ssh-host-key`     | fingerprint, `SHA256:...`                            | — (none)                                                            | With `--via ssh`: the host key fingerprint `id serve` prints. Without it, the key must be in `~/.ssh/known_hosts`.                                                      |
+| `--module-hash`      | module hash                                          | — (none)                                                            | Bind the join to this module instead of verifying the world's signed release first. For a module you trust some other way, such as a raw module you installed yourself. |
+| `--release-identity` | SHA-256 of the signed manifest, hex                  | — (none)                                                            | With `--module-hash`: the release identity to bind the join to as well.                                                                                                 |
 
 Example — join in command mode with JSONL responses, over SSH:
 
@@ -186,7 +246,81 @@ $ id world join 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
     --capability toy-cap-0001 --after 40
 ```
 
-Failures: `--json` without `--command-mode` is a clap error, exit `2`. An unknown `--via` value is a clap error, exit `2`. An invalid capability is refused by the host, exit `1`. With `--via ssh`, a host key that matches neither `--ssh-host-key` nor `~/.ssh/known_hosts` fails the connection, exit `1`. Over iroh, a world whose module has no verifiable signed release fails before the join, exit `1`; pass `--module-hash` to join a module you trust. `--release-identity` without `--module-hash` is a clap error, exit `2`.
+Failures: `--json` without `--command-mode` is a clap error, exit `2`. An unknown `--via` value is a clap error, exit `2`. An invalid capability is refused by the host, exit `1`. With `--via ssh`, a host key that matches neither `--ssh-host-key` nor `~/.ssh/known_hosts` fails the connection, exit `1`. Over iroh, a world whose module has no verifiable signed release fails before the join, exit `1`; pass `--module-hash` to join a module you trust. `--release-identity` without `--module-hash`, `--receipt` without `--invitation`, or `--receipt` together with `--after` is a clap error, exit `2`.
+
+## `id share`
+
+Mint a complete `id://ticket/<base32>` invitation through the same signed-release path as `id world invite --share`. This command is a client of an already-running host, not a hosting command. It never falls back to printing a raw capability.
+
+```sh
+id share <NODE> --name <NAME> --world <WORLD> [--admin-token <TOKEN>] [OPTIONS]
+```
+
+| Argument/flag   | Default                | Meaning                                                                                                                                    |
+| --------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `<NODE>`        | required               | Host node ID (64 hex characters).                                                                                                          |
+| `--name`        | required               | Participant display name.                                                                                                                  |
+| `--world`       | required               | Exact named world; no host-default or `ID_WORLD` fallback.                                                                                 |
+| `--admin-token` | `ID_WORLD_ADMIN_TOKEN` | Host admin secret; required from the flag or environment.                                                                                  |
+| `--role`        | guest                  | `spectator`, `observer`, `player`, `guest`, `delegator`, `builder` or `moderator`.                                                         |
+| `--expires-in`  | 7 days                 | Duration such as `12h`; maximum 30 days.                                                                                                   |
+| `--uses`        | 1                      | Maximum committed actions; at least 1.                                                                                                     |
+| `--addr`        | none                   | Repeatable direct `IP:PORT` address hints (maximum 16). When sharing, these are embedded in the ticket as the joiner's default dial hints. |
+| `--no-relay`    | false                  | Direct-only connection.                                                                                                                    |
+| `--qr-svg`      | none                   | Write the identical ticket payload as a private, create-only SVG QR file.                                                                  |
+
+```sh
+id share "$NODE" --name Friend --world garden --expires-in 12h --qr-svg invite.svg
+# Send the printed id://ticket/... invitation to the friend, who runs:
+id join 'id://ticket/XYZ...'
+```
+
+The host must have an active release signed by a trusted publisher. Bounds and named-world validation run before connecting; authorization and signed-release verification use the existing invite handler. A missing/unverifiable signed release fails instead of emitting a raw capability. The QR file is never overwritten. No extra `--share` flag is needed or accepted. Unknown identity/release overrides, extra positional nodes and alternate transport flags fail in the parser. `world invite` keeps its raw-capability default and explicit `--share` mode.
+
+## `id join`
+
+A one-argument shorthand for a complete `id://ticket/<base32>` invitation. It accepts no node or capability arguments: the ticket carries both, plus the exact world, signed-release identity, and any direct address hints supplied when it was minted. The command verifies it with the same path as `world join --invitation`.
+
+```
+id join <TICKET> [--addr IP:PORT] [--no-relay] [--after N] [--receipt PATH] [--command-mode [--json]]
+```
+
+| Flag             | Argument  | Default  | Meaning                                                                                                       |
+| ---------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------- |
+| `<TICKET>`       | string    | required | The complete invitation from `id share` or `id world invite --share`.                                         |
+| `--addr`         | `IP:PORT` | —        | Direct host address; repeatable, skips discovery. These explicit values override address hints in the ticket. |
+| `--no-relay`     | switch    | off      | Direct connections only.                                                                                      |
+| `--after`        | integer   | —        | Replay events after this sequence instead of receiving a snapshot.                                            |
+| `--receipt`      | path      | —        | Write a private JSON receipt after the first snapshot.                                                        |
+| `--command-mode` | switch    | off      | Parse stdin as commands rather than sending every line as chat.                                               |
+| `--json`         | switch    | off      | JSONL local responses; requires `--command-mode`.                                                             |
+
+With no `--addr`, `id join` tries the ticket's direct address hints before Iroh discovery. Older tickets without hints continue to use discovery. Use `--addr` to choose a different route explicitly.
+
+Examples:
+
+```
+id join 'id://ticket/XYZ...'
+id join 'id://ticket/XYZ...' --addr 127.0.0.1:17001 --no-relay --command-mode --json
+```
+
+Failures: a non-ticket positional is decoded and refused as an invalid invitation, exit `1`. `--json` without `--command-mode` is a clap error, exit `2`. Explicit `NODE`, `--capability`, `--module-hash`, `--release-identity`, `--via`, `--ssh-host-key` and `--world` are unknown arguments at this surface, so the parser rejects them rather than letting them override the ticket. `id world join` keeps its full existing interface.
+
+### If the host cannot be reached
+
+A connection failure does not establish that the host is asleep. Confirm
+with the host operator that the named world is running and reachable. If a
+ticket's embedded address is stale, retry with the host's current `--addr`;
+an explicit address changes where the client dials, not the world or signed
+release the ticket requires. Do not add `--no-relay` unless a direct route
+works or relay use is intentionally disabled.
+
+If the ticket itself has expired or the release cannot be verified, a
+different address does not fix it. Ask the host to confirm the release and
+issue a fresh invitation if needed. Share the ticket only with its intended
+recipient; redact it and any receipt from logs or screenshots. This terminal
+flow needs a reachable host to join. It does not queue turns for offline
+delivery or start a substitute host.
 
 ## `ssh-tunnel`
 
@@ -513,6 +647,33 @@ $ id world owner ./toy-world-dir --since 12h --json
 
 Failures: a directory the invoking user does not own (and is not root for) fails the command, exit `1`. A directory without a `journal.jsonl` fails the command, exit `1`.
 
+## `program`
+
+Owner actions on a durable world directory's installed program bundle (`WorldProgramArgs` / `ProgramCommand` in `cli/world.rs`). Requires `sandbox-exec`.
+
+```
+id world program updates <DIR> [--bundle <FILE>]... [--json]
+id world program update <DIR> --bundle <FILE> [--trust-key <HEX>]... [--seed <N>] [--approve] [--json]
+id world program history <DIR> [--json]
+id world program policy <DIR> <pinned|tracking> [--json]
+```
+
+| Subcommand | Flags and arguments                                                                                           | Behaviour                                                                                                                                                                                               |
+| ---------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `updates`  | `<DIR>`, repeatable `--bundle <FILE>`, `--json`                                                               | Lists which given bundle files are later releases on the world's installed program line. Changes nothing.                                                                                               |
+| `update`   | `<DIR>`, `--bundle <FILE>`, repeatable `--trust-key <HEX>`, `--seed <N>` (default `1`), `--approve`, `--json` | Updates the installed program to a later release while carrying running state forward. An update outside the envelope (new ABI or wider capabilities) requires `--approve`; without it nothing changes. |
+| `history`  | `<DIR>`, `--json`                                                                                             | Lists the world's bundle installs oldest first from `journal.jsonl` (version, journal sequence, policy). Read-only; does not open the world.                                                            |
+| `policy`   | `<DIR>`, `<pinned\|tracking>`, `--json`                                                                       | Sets how the world's bundle install follows later versions (`pinned` keeps the exact content hash; `tracking` discovers later versions on the same `(author, name)` line). Journaled across restarts.   |
+
+Example:
+
+```
+$ id world program updates ./toy-world-dir --bundle ./release-v2.bundle
+$ id world program update ./toy-world-dir --bundle ./release-v2.bundle --approve --json
+```
+
+Failures: missing `journal.jsonl`, untrusted or incompatible bundles, or an out-of-envelope update without `--approve` fail the command, exit `1`.
+
 ## `list` (public directory form)
 
 Lists the worlds a host serves. The admin form is in [World commands: administering and verifying](cli-worlds-admin.md).
@@ -535,4 +696,31 @@ Example:
 $ id world list 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 ```
 
+Failures: `--json` without `--command-mode` is a clap error, exit `2`. An unknown `--via` value is a clap error, exit `2`. An invalid capability is refused by the host, exit `1`. With `--via ssh`, a host key that matches neither `--ssh-host-key` nor `~/.ssh/known_hosts` fails the connection, exit `1`. Over iroh, a world whose module has no verifiable signed release fails before the join, exit `1`; pass `--module-hash` to join a module you trust. `--release-identity` without `--module-hash`, `--receipt` without `--invitation`, or `--receipt` combined with `--after` are clap errors, exit `2`.
 Failures: an unreachable host fails the command, exit `1`.
+Inspects, updates, and configures the update policy of a durable world's installed program bundle (`#8546`). Local only: the world is opened offline for one owner act, and no host or registry is contacted. Requires the `sandbox-exec` (alias `sandbox`) feature.
+id world program <ACTION> <DIR> [OPTIONS]
+Subcommands (`ProgramCommand` in `crates/id-cli/src/cli/world.rs`):
+| Subcommand | Positional / Flags | Default | Meaning |
+| --- | --- | --- | --- |
+| `updates` | `<DIR>`, `--bundle <FILE>` (repeatable), `--json` | text output | List which of the given bundle files are later releases of the world's installed program line. Changes nothing. |
+| `update` | `<DIR>`, `--bundle <FILE>` (required), `--trust-key <HEX>` (repeatable, 64 hex chars), `--seed <U64>`, `--approve`, `--json` | `--seed 1`, no trust list, `--approve` off | Update the world's installed program to a later release from a bundle file while carrying running state forward. An update outside the envelope (new ABI or wider capabilities) applies only with `--approve`; without it, nothing changes. |
+| `history` | `<DIR>`, `--json` | text output | List the world's bundle installs, oldest first, as recorded in `journal.jsonl` (version, journal sequence, and policy). Read-only; does not open the world. |
+| `policy` | `<DIR>`, `<POLICY>` (`pinned` or `tracking`), `--json` | required `<POLICY>` | Set how the world's bundle install follows later versions (`pinned` keeps the exact content hash; `tracking` discovers later releases on the same `(author, name)` line). Journaled and survives restart. |
+Example — check candidate bundles and inspect install history:
+$ id world program updates ./toy-world-dir --bundle ./next-release.idbundle --json
+$ id world program history ./toy-world-dir --json
+Failures: a missing `journal.jsonl`, an untrusted or invalid bundle, or an out-of-envelope update without `--approve` fails the command, exit `1`. An unknown subcommand or policy value is a clap error, exit `2`.
+## `lookup`
+Fetches a world's signed announcement from pkarr relays by its world ID, verifies the signature, and prints it as JSON (`#10706`). Pairs with `id world announce` (covered in [World commands: administering and verifying](cli-worlds-admin.md)).
+id world lookup <WORLD_ID> [--relay <URL>...]
+| Flag | Argument | Default | Meaning |
+| --- | --- | --- | --- |
+| `<WORLD_ID>` | 64 hex characters | required positional | The world ID to look up on pkarr relays. |
+| `--relay` | URL | developing-today default relay | A pkarr relay base URL; repeatable. |
+$ id world lookup 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+Failures: a malformed world ID, an unreachable relay, a missing announcement, or a failed signature verification exits `1`.
+| `<NODE>`             | 64 hex characters, or an SSH target with `--via ssh` | required unless `--invitation`       | With `iroh`, the host's node ID. With `ssh`, `[user@]host[:port]` of the host's world SSH server.                                                                       |
+| `--capability`       | capability string                                    | required unless `--invitation` (env `ID_WORLD_CAPABILITY`) | A guest capability for the world. With `--via ssh` it is presented over the SSH channel.                                                                                |
+| `--invitation`       | text invitation                                      | — (none)                             | One complete text invitation from `id world invite --share`; makes `<NODE>` and `--capability` optional.                                                                |
+| `--receipt`          | file path                                            | — (none)                             | Write a private, create-only JSON receipt after the invitation joins and receives the world's first snapshot. Requires `--invitation` and conflicts with `--after`.     |

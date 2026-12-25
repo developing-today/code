@@ -142,14 +142,19 @@ where
     (stats, sched.provenance.clone())
 }
 
-fn sched_group_count(blob_size: u64) -> u64 {
+const fn sched_group_count(blob_size: u64) -> u64 {
     blob_size.div_ceil(crate::swarm::CHUNK_GROUP_BYTES)
 }
 
 /// Convert a scheduler [`ByteRange`] to bao chunk numbers
 /// `(first_chunk, one_past_last_chunk)` for a range request.
-pub fn byte_range_to_chunks(range: ByteRange) -> (u64, u64) {
-    (range.start / CHUNK_BYTES, range.end.div_ceil(CHUNK_BYTES))
+/// Empty ranges map to an empty chunk interval at the start offset.
+pub const fn byte_range_to_chunks(range: ByteRange) -> (u64, u64) {
+    let first = range.start / CHUNK_BYTES;
+    if range.end == range.start {
+        return (first, first);
+    }
+    (first, range.end.div_ceil(CHUNK_BYTES))
 }
 
 #[cfg(test)]
@@ -169,8 +174,8 @@ mod tests {
         Scheduler::new(
             blob_size,
             vec![
-                ("a".to_string(), HeldRanges::Complete),
-                ("b".to_string(), HeldRanges::Complete),
+                ("a".to_owned(), HeldRanges::Complete),
+                ("b".to_owned(), HeldRanges::Complete),
             ],
         )
     }

@@ -17,7 +17,13 @@ fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }
 
-fn signed_env(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn signed_env(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_string(),
         context: tenant.to_string(),
@@ -52,7 +58,9 @@ fn admit_and_admit_canonical_produce_identical_receipt_fields() {
     let wire = env.canonical_bytes().unwrap();
 
     let r_direct = gate.admit(&env, &ctx("alice", TENANT_A)).unwrap();
-    let r_wire = gate.admit_canonical(&wire, &ctx("alice", TENANT_A)).unwrap();
+    let r_wire = gate
+        .admit_canonical(&wire, &ctx("alice", TENANT_A))
+        .unwrap();
 
     assert_eq!(r_direct.envelope_id(), r_wire.envelope_id());
     assert_eq!(r_direct.signer_id(), r_wire.signer_id());

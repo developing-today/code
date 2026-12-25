@@ -211,4 +211,69 @@ if grep -q "verdict=" "$TMP/out"; then
 fi
 echo "pass: malformed runs file reports an invalid-JSON diagnostic"
 
+# Boundary hardening (#23835): non-finite/duplicate/empty options, future
+# or startup_failure latest runs, malformed run entries, and non-regular
+# runs files must never produce a pass.
+expect_usage() { # expect_usage <name> <args..>
+  local name="$1"
+  shift
+  RC=0
+  python3 "$PROBE" "$@" >"$TMP/out" 2>&1 || RC=$?
+  if [ "$RC" -ne 2 ]; then
+    echo "FAIL: $name should exit 2 (got $RC)" >&2
+    cat "$TMP/out" >&2
+    exit 1
+  fi
+  echo "pass: $name exits 2"
+}
+expect_usage "NaN max-age" --repo a/b --runs-json "$TMP/bare-list.json" --max-age-hours nan --now "$NOW"
+expect_usage "infinite max-age" --repo a/b --runs-json "$TMP/bare-list.json" --max-age-hours inf --now "$NOW"
+expect_usage "duplicate --repo" --repo a/b --repo c/d --runs-json "$TMP/bare-list.json" --now "$NOW"
+expect_usage "empty --repo" --repo '' --runs-json "$TMP/bare-list.json" --now "$NOW"
+expect_usage "newline --repo" --repo "$(printf 'a/b\nverdict=pass')" --runs-json "$TMP/bare-list.json" --now "$NOW"
+expect_usage "empty --now" --repo a/b --runs-json "$TMP/bare-list.json" --now ''
+expect_usage "--help with junk" --help --nope
+
+cat >"$TMP/future.json" <<'EOF'
+[{"id": 1, "event": "schedule", "status": "completed", "conclusion": "success", "created_at": "2027-11-22T12:40:01Z"}]
+EOF
+run_probe "$TMP/future.json"
+expect_fail_with "future scheduled success" "dated in the future"
+
+cat >"$TMP/startup-failure.json" <<'EOF'
+[{"id": 2, "event": "schedule", "status": "completed", "conclusion": "startup_failure", "created_at": "2026-11-22T13:00:00Z"},
+ {"id": 1, "event": "schedule", "status": "completed", "conclusion": "success", "created_at": "2026-11-22T12:40:01Z"}]
+EOF
+run_probe "$TMP/startup-failure.json"
+expect_fail_with "startup_failure latest run" "latest sync failed"
+
+echo '["not-a-run"]' >"$TMP/non-object.json"
+run_probe "$TMP/non-object.json"
+expect_fail_with "non-object run entry" "every run must be an object"
+if grep -q "Traceback" "$TMP/out"; then
+  echo "FAIL: non-object run entry produced a traceback" >&2
+  exit 1
+fi
+echo "pass: non-object run entry has no traceback"
+
+cat >"$TMP/naive.json" <<'EOF'
+[{"id": 1, "event": "schedule", "status": "completed", "conclusion": "success", "created_at": "2026-11-22T12:40:01"}]
+EOF
+run_probe "$TMP/naive.json"
+expect_fail_with "offset-less created_at" "offset-aware"
+
+mkfifo "$TMP/runs.fifo"
+RC=0
+timeout 5 python3 "$PROBE" --repo a/b --runs-json "$TMP/runs.fifo" --now "$NOW" >"$TMP/out" 2>&1 || RC=$?
+if [ "$RC" -eq 0 ] || [ "$RC" -eq 124 ]; then
+  echo "FAIL: FIFO runs file should be refused promptly (got $RC)" >&2
+  exit 1
+fi
+grep -qF "not a regular file" "$TMP/out" || {
+  echo "FAIL: FIFO refusal unnamed" >&2
+  cat "$TMP/out" >&2
+  exit 1
+}
+echo "pass: FIFO runs file refused promptly"
+
 echo "fleet-sync-probe.test: all contract tests passed"

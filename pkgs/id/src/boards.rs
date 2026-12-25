@@ -384,15 +384,14 @@ impl BoardGraph {
     }
 
     /// Every object for `board` that an active supersede record has
-    /// superseded. A supersede record can itself be superseded, so the
-    /// active records are a frontier, resolved to a fixed point: a
-    /// record stays active while no active record names it as its
-    /// previous version. (Supersede cycles cannot exist — insertion
-    /// rejects an edge that would close one — so this terminates
-    /// with the true frontier.) Only active records contribute their
-    /// edges to the superseded set. Shared by [`Self::compose_view`]
-    /// and [`Self::resolve_rules`] so every projection follows the
-    /// same active-records rule (#4114).
+    /// superseded. A supersede record can itself be superseded, so resolve
+    /// the frontier from newest records toward their predecessors. Records
+    /// become ready after every record that names them has been considered;
+    /// only active records propagate their edge. This lets a predecessor
+    /// reactivate when its suppressor is itself superseded. Supersede cycles
+    /// cannot exist because insertion rejects an edge that would close one.
+    /// Shared by [`Self::compose_view`] and [`Self::resolve_rules`] so every
+    /// projection follows the same active-records rule (#4114).
     fn superseded_objects(&self, board: &ArtifactHash) -> BTreeSet<ArtifactHash> {
         let supersede_records: Vec<(ArtifactHash, ArtifactHash)> = self
             .objects
@@ -404,22 +403,40 @@ impl BoardGraph {
                 _ => None,
             })
             .collect();
-        let mut active_records: BTreeSet<ArtifactHash> = supersede_records
+        let mut remaining_suppressors: BTreeMap<ArtifactHash, usize> = supersede_records
             .iter()
-            .map(|(hash, _)| hash.clone())
+            .map(|(hash, _)| (hash.clone(), 0))
             .collect();
-        loop {
-            let named: BTreeSet<ArtifactHash> = supersede_records
-                .iter()
-                .filter(|(hash, _)| active_records.contains(hash))
-                .map(|(_, previous)| previous.clone())
-                .collect();
-            let next: BTreeSet<ArtifactHash> = active_records.difference(&named).cloned().collect();
-            if next == active_records {
-                break;
+        for (_, previous) in &supersede_records {
+            if let Some(remaining) = remaining_suppressors.get_mut(previous) {
+                *remaining += 1;
             }
-            active_records = next;
         }
+        let mut ready_records: BTreeSet<ArtifactHash> = remaining_suppressors
+            .iter()
+            .filter_map(|(hash, remaining)| (*remaining == 0).then_some(hash.clone()))
+            .collect();
+        let previous_by_record: BTreeMap<ArtifactHash, ArtifactHash> =
+            supersede_records.iter().cloned().collect();
+        let mut active_records = BTreeSet::new();
+        let mut superseded = BTreeSet::new();
+
+        while let Some(hash) = ready_records.pop_first() {
+            let Some(previous) = previous_by_record.get(&hash) else {
+                continue;
+            };
+            if !superseded.contains(&hash) {
+                active_records.insert(hash);
+                superseded.insert(previous.clone());
+            }
+            if let Some(remaining) = remaining_suppressors.get_mut(previous) {
+                *remaining -= 1;
+                if *remaining == 0 {
+                    ready_records.insert(previous.clone());
+                }
+            }
+        }
+
         supersede_records
             .iter()
             .filter(|(hash, _)| active_records.contains(hash))
@@ -4122,6 +4139,56 @@ mod tests {
         // The first supersede was itself superseded: post A is current
         // again. The second supersede is active: post C is replaced.
         assert!(view.objects.contains(&posts[0]));
+        assert!(view.objects.contains(&posts[1]));
+        assert!(!view.objects.contains(&posts[2]));
+        assert!(view.objects.contains(&posts[3]));
+    }
+
+    #[test]
+    fn supersede_frontier_reactivates_when_suppressor_is_superseded() {
+        let owner = key(90);
+        let author = key(91);
+        let mut graph = BoardGraph::default();
+        let root_hash = graph.insert(board(&owner)).unwrap();
+        let thread_hash = graph
+            .insert(thread(&owner, root_hash.clone(), "General"))
+            .unwrap();
+        let mut posts = Vec::new();
+        for body in ["a", "b", "c", "d"] {
+            posts.push(
+                graph
+                    .insert(post(&author, root_hash.clone(), thread_hash.clone(), body))
+                    .unwrap(),
+            );
+        }
+        let supersede = |seq: u64, previous: ArtifactHash, replacement: ArtifactHash| {
+            SignedBoardObject::sign(
+                &author,
+                seq,
+                "",
+                BoardObject::Supersede(Supersede {
+                    board: root_hash.clone(),
+                    previous,
+                    replacement,
+                }),
+            )
+            .unwrap()
+        };
+        let s1 = graph
+            .insert(supersede(2, posts[0].clone(), posts[1].clone()))
+            .unwrap();
+        let s2 = graph
+            .insert(supersede(3, posts[2].clone(), posts[3].clone()))
+            .unwrap();
+        let s3 = graph.insert(supersede(4, s1, s2.clone())).unwrap();
+        graph.insert(supersede(5, s3, s2)).unwrap();
+
+        let view = graph
+            .compose_view(&root_hash, &ViewLayers::default())
+            .unwrap();
+        // S4 disables S3, so S1 reactivates and still supersedes A; S2
+        // remains active and supersedes C.
+        assert!(!view.objects.contains(&posts[0]));
         assert!(view.objects.contains(&posts[1]));
         assert!(!view.objects.contains(&posts[2]));
         assert!(view.objects.contains(&posts[3]));

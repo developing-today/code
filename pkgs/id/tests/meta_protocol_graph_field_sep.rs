@@ -1,11 +1,17 @@
 //! LogicalGraphId envelope separation oracle for MetaProtocolAdmission
 //! (P-ING-03, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -71,26 +77,57 @@ fn gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 #[test]
 fn meta_distinct_graph_fields_produce_distinct_envelope_ids() {
     let pipeline = AdmissionPipeline::new(
-        gate(), Arc::new(AllowReauth), Arc::new(MemoryOperationLedger::new()), Arc::new(MemoryOutboxJournal::new()),
+        gate(),
+        Arc::new(AllowReauth),
+        Arc::new(MemoryOperationLedger::new()),
+        Arc::new(MemoryOutboxJournal::new()),
     );
     let admission = MetaProtocolAdmission::new(pipeline);
     let alice = key(11);
     let payload = postcard::to_allocvec(&MetaRequest::List).unwrap();
-    let env_a = carrier_with_graph("alice", &alice, Some(LogicalGraphId::new([1u8; 32])), payload.clone());
-    let env_b = carrier_with_graph("alice", &alice, Some(LogicalGraphId::new([2u8; 32])), payload);
+    let env_a = carrier_with_graph(
+        "alice",
+        &alice,
+        Some(LogicalGraphId::new([1u8; 32])),
+        payload.clone(),
+    );
+    let env_b = carrier_with_graph(
+        "alice",
+        &alice,
+        Some(LogicalGraphId::new([2u8; 32])),
+        payload,
+    );
 
     let MetaProtocolAdmissionOutcome::Committed { receipt: r1, .. } = admission
-        .admit_request(OperationId::new("mp-g-1").unwrap(), &env_a, &ctx(), |_| Ok(())).unwrap()
-    else { panic!("expected Committed"); };
+        .admit_request(OperationId::new("mp-g-1").unwrap(), &env_a, &ctx(), |_| {
+            Ok(())
+        })
+        .unwrap()
+    else {
+        panic!("expected Committed");
+    };
     let MetaProtocolAdmissionOutcome::Committed { receipt: r2, .. } = admission
-        .admit_request(OperationId::new("mp-g-2").unwrap(), &env_b, &ctx(), |_| Ok(())).unwrap()
-    else { panic!("expected Committed"); };
+        .admit_request(OperationId::new("mp-g-2").unwrap(), &env_b, &ctx(), |_| {
+            Ok(())
+        })
+        .unwrap()
+    else {
+        panic!("expected Committed");
+    };
     assert_ne!(r1.envelope_id(), r2.envelope_id());
 }

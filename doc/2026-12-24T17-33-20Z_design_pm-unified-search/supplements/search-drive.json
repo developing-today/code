@@ -1,0 +1,189 @@
+{
+  "query": "id caps conformance",
+  "generatedAt": "2026-12-24T17:42:29.216Z",
+  "groups": [
+    {
+      "source": "atlas",
+      "label": "Atlas",
+      "status": "ok",
+      "note": "Atlas snapshot: 2026-11-05",
+      "results": [
+        {
+          "title": "ops/quota-view.md",
+          "snippet": ". **Dated update (stewardship cycle 96 daily refresh, 2026-10-28): Meta console refresh via the laptop route was NOT possible today — the laptop is unreachable fleet-wide (SSH drops \"Connection closed by UNKNOWN port 65535\" across babysitter, dispatcher, pool-quota-steward and t…",
+          "text": ". **Dated update (stewardship cycle 96 daily refresh, 2026-10-28): Meta console refresh via the laptop route was NOT possible today — the laptop is unreachable fleet-wide (SSH drops \"Connection closed by UNKNOWN port 65535\" across babysitter, dispatcher, pool-quota-steward and this cycle, 06:19–06:40 CDT; laptop asleep/offline raised as an alternate cause by another lane). The laptop /api/quota/meta read is also failing \"No quota data in response\" since the 00:01 CDT window roll (last verified picture 05:58 CDT: meta unreadable). Per the hub rule the pool is recorded STALE with that reason — freshest console read remains 2026-10-27 00:03 CDT (5h 1.02%, weekly 8.83%, free credits $148.57, PAYG $0); no probe or other machine's cookies were substituted.** **Verification update (2026-10-27, later): the API door is proven working end-to-end.** A direct probe with the laptop's stored `meta` key (2026-10-27 ~15:35 CDT) returned HTTP 200 with a real chat completion on `muse-spark-1.3-contributor`, and the laptop server's own route telemetry (route_attempt table) records **147 successful meta attempts and 0 failures on 2026-10-27** (784K input tokens; last at 14:22 CDT), 648 successes all-time against exactly **10** 402 QuotaExceeded failures (the 2026-10-26 probe batch) and one 60-second cooldown (2026-10-27 03:27 CDT, expired normally). The 402/BLOCKED status is historical and closed; do not carry it as this pool **Dated update (stewardship cycle 120 daily refresh, 2026-10-29): Meta console refresh via the laptop Helium/CDP route was not performed by this detached cycle — that route is owned by the console-read lane (laptop-side exporter filed as code#1301). The laptop itself is verified reachable today (SSH + deployed-config read, 06:40 CDT), unlike the 2026-10-28 outage. Freshest console read remains 2026-10-27 00:03 CDT (5h 1.02%, weekly 8.83% resetting Nov 1 18:00 CT, free credits $148.57, PAYG $0.00); the pool is recorded STALE past daily cadence and counts as unmeasured for the measurement gate; no probe or other machine’s cookies were substituted.**'s state.\n- **PAYG estimate: not estimable from local records.** Every observation is a status (402 blocked, funded-key reported, headroom until a time) with no token counts and no reconciled entitlement; a low/high pair here would be invented. Counted as used: unknown, not 1.2 × high.\n- **Measurable from this host?** Capabilities does not verify a Meta quota-meter route.",
+          "url": null,
+          "score": 0.49555555,
+          "updatedAt": "2026-11-05T15:46:00.000Z"
+        },
+        {
+          "title": "ops/provider-quota-registry.md",
+          "snippet": "| provider | dialect | vendor runtime at inference | emit | streaming deltas | parallel | result return | tool_choice | argument fidelity | live verdict | |---|---|---|---|---|---|---|---|---|---| | vibe-direct | Mistral Chat (emulation) | no (binary only provisioned the keyring…",
+          "text": "| provider | dialect | vendor runtime at inference | emit | streaming deltas | parallel | result return | tool_choice | argument fidelity | live verdict |\n|---|---|---|---|---|---|---|---|---|---|\n| vibe-direct | Mistral Chat (emulation) | no (binary only provisioned the keyring login) | ✓ | ✓ index/id-keyed | ✓ TRUE one-message parallel (mistral-medium) | ✓ role:tool + name + 9-char id | full (any/specific) | byte-exact (live) | **PASS** |\n| mistral | Mistral Chat | n/a (API key) | ✓ | ✓ | ✓ | ✓ | full | code-verified | code PASS; live not run (PAYG, $0 rule; protocol covered live via vibe-direct) |\n| antigravity-direct | Gemini v1internal (emulation) | no | ✗ 404 before any emit | n/a (atomic parts by design) | wire multi-part; result correlation name-only | functionResponse by name | AUTO/NONE/ANY+names; no disableParallel map | schema converter degrades (anyOf/array/union fixes merged; residuals: silent-{} args, signature borrowing — recorded in scratch antigravity-diagnosis.md; const = opencode#1557) | **FAIL live → FIXED in code** (wire model id was unconditionally effort-suffixed; PR #1716 merged d91f5a4964; live after next switch; opencode#1704 closed) |\n| opencode-route | façade (leaf protocol) | n/a | = leaf | = leaf | serialized across messages on openai.main leaf | = leaf | pass-through | byte-exact via openai.main leaf (live) | **PASS**, cross-leaf signature caveat opencode#1705 |\n| muse-direct | OpenAI Responses via muse-proxy direct | no in direct mode; **YES on warm/exec fallback — doctrine defect** | ✓ | ✓ | ✓ | ✓ function_call_output | ✓ | opaque strings ✓; aliasing edges code#6118 | BLOCKED-BY-WALL → 2026-11-09T00:00Z |\n| meta (config) | Meta Responses (HOSTS rewrite) | n/a | ✓ shared machinery | ✓ | ✓ | ✓ | ✓ | ✓ shared; no Meta-specific tool tests | disabled deliberately (wired, $150 PAYG note) — not tested |\n| claude-code | CLI transcript — NOT emulation | **YES — defect** | ✗ never | text only | ✗ | transcript prose | ignored | inert text only | disabled; CRITICAL if enabled — code#6117 |\n| commandcode | CLI ACP — NOT emulation | **YES — defect** | ✗ agency substitution | text only | ✗ | transcript prose | ignored | schemas dropped to prose | disabled; CRITICAL if enabled — code#6117 |\n| deepseek | OpenAI Chat (fork-native pins) | n/a | ✓ | ✓ | ✓ index/id recovery | ✓ | full | ✓; no provider fixtures (opencode#1707) | disabled + PAYG — not tested live |\n| cline-pass | OpenAI Chat via multi-family gateway | n/a | ✓ heuristics | ✓ | heuristic recovery | ✓ | ✓ | gateway-dependent; no per-family adaptation (opencode#1706) | BLOCKED-BY-WALL → 2026-11-06T01:22Z |\n| opendesign | OpenAI Chat via multi-family gateway | n/a | ✓ heuristics | ✓ | heuristic recovery | ✓ | ✓ | same gateway caveat | BLOCKED-BY-WALL → 2026-11-10T12:02:21Z |\n| opencode-go | catalog-pinned per model (mostly OA Chat) | n/a | ✓ | ✓ | heuristic recovery | ✓ | ✓ | dialect is catalog data (opencode#1706) | BLOCKED-BY-WALL (weekly 100%; Go weekly cycle) |\n\n",
+          "url": null,
+          "score": 0.4834337,
+          "updatedAt": "2026-11-05T15:46:00.000Z"
+        },
+        {
+          "title": "ops/quota-view.md",
+          "snippet": "# LLM & SaaS quota / API-use visibility v2 Built: 2026-10-25. Supersedes v1 (2026-10-25). **Restructured per Decision 004** (`hidden_files/DECISIONS.md`, Drew, 2026-10-25): two separated views — **(a) LLM/AI plan quotas** and **(b) subscriptions & SaaS/infrastructure**. The ~45 …",
+          "text": "# LLM & SaaS quota / API-use visibility v2\n\nBuilt: 2026-10-25. Supersedes v1 (2026-10-25). **Restructured per Decision 004** (`hidden_files/DECISIONS.md`, Drew, 2026-10-25): two separated views — **(a) LLM/AI plan quotas** and **(b) subscriptions & SaaS/infrastructure**. The ~45 Student Pack offer mini-sections are collapsed to one catalog table. PAYG estimates added where local records support them. No live billing/quota checks were performed for this build.\n\nLocal-record snapshot; no live checks performed. Historical usage is not current usage. “unknown” means the supplied records do not establish the value. Offers are not subscriptions held.\n\n## How to refresh this view\n\n",
+          "url": null,
+          "score": 0.46772337,
+          "updatedAt": "2026-11-05T15:46:00.000Z"
+        },
+        {
+          "title": "ops/quota-view.md",
+          "snippet": "Source shorthand below: **Tracker** = `master-tracker.md`; **AI** = `ai-plans-2026-10-20.md`; **CF** = `cloudflare-and-fly-2026-10-20.md`; **Infra** = `infra-stack-turso-oci-b2-2026-10-20.md`; **Free** = `free-services-to-check.md`; **Capabilities** = `../CAPABILITIES.md` (last …",
+          "text": "Source shorthand below: **Tracker** = `master-tracker.md`; **AI** = `ai-plans-2026-10-20.md`; **CF** = `cloudflare-and-fly-2026-10-20.md`; **Infra** = `infra-stack-turso-oci-b2-2026-10-20.md`; **Free** = `free-services-to-check.md`; **Capabilities** = `../CAPABILITIES.md` (last full check 2026-10-24; Open Design/Cline rows checked 2026-10-25); **Memory** = `/home/hatch/MEMORY.md`. Figures inherit the explicitly named source in each section.\n\nPlacement rule applied below: a service goes in (a) when the quota being tracked is a model/LLM allowance attached to a consumer or plan subscription; it goes in (b) when the spend is infrastructure, compute, storage, delivery, or account tooling. Modal and Baseten sit in (b) as metered compute/model-hosting infrastructure — AI-adjacent, but not plan quotas; the placement is a judgment call and is flagged here so a later refresh can move them if Drew prefers.\n\n---\n\n# Part (a) — LLM / AI plan quotas\n\n## Summary (a) — AI plans\n\n",
+          "url": null,
+          "score": 0.4615879,
+          "updatedAt": "2026-11-05T15:46:00.000Z"
+        },
+        {
+          "title": "ops/quota-view.md",
+          "snippet": "### Meta Model API - **Plan / price / allowance:** **Conflict:** Tracker/AI record unfunded PAYG, key works for model listing but inference 402, no card; rates Wonder $4 input/$20 output per million, cached input $0.20/M. Memory clarification 2026-10-25 instead says this is a pl…",
+          "text": "### Meta Model API\n- **Plan / price / allowance:** **Conflict:** Tracker/AI record unfunded PAYG, key works for model listing but inference 402, no card; rates Wonder $4 input/$20 output per million, cached input $0.20/M. Memory clarification 2026-10-25 instead says this is a plan-attached **token quota**, not a PAYG cash balance; sandbox 402 means that key lacks the quota entitlement. Numerical entitlement cap and plan price unknown. Do not infer that consumer Muse funds this API.\n- **Usage / dates:** **Freshest dated read (2026-11-03, live via the OpenCode/OpenChamber quota gatherer on the laptop, aggregator /api/quota.json): weekly 98% used at 11:56 CDT; 5h window 20% used (resets 12:51 CST); weekly resets Sun Nov 8 18:00 CST; free credits $148.57 (last console read).",
+          "url": null,
+          "score": 0.43580872,
+          "updatedAt": "2026-11-05T15:46:00.000Z"
+        }
+      ]
+    },
+    {
+      "source": "drive",
+      "label": "Drive — patch exchange",
+      "status": "ok",
+      "note": "Name match over the drive-door exchange roots",
+      "results": [
+        {
+          "title": "20261223-150625z-id-caps-conformance-query-surface-proptest-v1",
+          "snippet": "published · folder",
+          "url": "https://drive.google.com/drive/folders/1r8Zwj0yt6z-rs1omxHNFR3ztAoa24r81",
+          "score": null,
+          "updatedAt": "2026-12-23T15:11:00.029Z"
+        },
+        {
+          "title": "20261223-150625z-id-caps-conformance-query-surface-proptest-v2",
+          "snippet": "published · folder",
+          "url": "https://drive.google.com/drive/folders/10V_pBjExFXsdAC4NQJ0cHDQoAp4vxktz",
+          "score": null,
+          "updatedAt": "2026-12-23T15:19:33.543Z"
+        },
+        {
+          "title": "id-caps-audit-20261222-071348z-conformance-kit-hardening-proptest-v1",
+          "snippet": "published · folder",
+          "url": "https://drive.google.com/drive/folders/1s77FVmB20gP7xrqHWSgXoZJDV0LxzOiG",
+          "score": null,
+          "updatedAt": "2026-12-22T07:18:04.238Z"
+        },
+        {
+          "title": "id-caps-audit-20261222-230835z-xmod-conformance-kit-lock-diff-world-facts-proptest-v1",
+          "snippet": "published · folder",
+          "url": "https://drive.google.com/drive/folders/19LV2uyQrPjcDDs9ONXxsMCCroqNJ7fht",
+          "score": null,
+          "updatedAt": "2026-12-22T23:11:09.727Z"
+        },
+        {
+          "title": "id-caps-conformance-factory-creation-cap-props-20261223-034941z-v1",
+          "snippet": "published · folder",
+          "url": "https://drive.google.com/drive/folders/1nKx6jKzDW2CcHse6FG7HkoiYyyw3DUPM",
+          "score": null,
+          "updatedAt": "2026-12-23T03:52:23.254Z"
+        }
+      ]
+    },
+    {
+      "source": "github",
+      "label": "GitHub — developing-today/code",
+      "status": "ok",
+      "note": null,
+      "results": [
+        {
+          "title": "#21467 id(conformance): 6-suite Platform Conformance Test Kit (id-platform-conformance) and id world test-matrix app shortfall runner",
+          "snippet": "[IDEA-0539] Consolidates Track D 6-suite id-platform-conformance kit and preflight diff CLI (IDEA-0539) with Track I id world test-matrix cross-platform app harness and capability-shortfall matrix runner (IDEA-0634). Core specification: Build id-platform-conformance (extending s…",
+          "url": "https://github.com/developing-today/code/issues/21467",
+          "score": null,
+          "updatedAt": "2026-12-19T11:50:25Z"
+        },
+        {
+          "title": "#22903 feat(id-caps): complete platform conformance kit fixture corpus and self-certification report format",
+          "snippet": "Suggested by the Drive producer (no GitHub access) in `SUGGESTED_ISSUES-20788-b10.md`, item 7; transcribed and filed by the integrator after dedupe against open and closed issues. --- 7. P1-C * title: feat(id-caps): complete platform conformance kit fixture corpus and self-certi…",
+          "url": "https://github.com/developing-today/code/issues/22903",
+          "score": null,
+          "updatedAt": "2026-12-16T23:21:11Z"
+        },
+        {
+          "title": "#21853 id(caps): expose measured ECS workload classes through signed platform preflight (IDEA-0528)",
+          "snippet": "The [v1 platform declaration](https://github.com/developing-today/code/blob/5ce210fd622b6f04fde6cc5181f67118a1690e5b/pkgs/id/crates/id-caps/src/platform_declaration.rs) reserves `performance-class` but does not encode a workload class. A game can match every required capability …",
+          "url": "https://github.com/developing-today/code/issues/21853",
+          "score": null,
+          "updatedAt": "2026-12-18T04:35:25Z"
+        },
+        {
+          "title": "#22923 feat(id-caps,id-worlds): unify platform specialization declarations (#18744/#18746) and add gatherer pipeline phase records",
+          "snippet": "Suggested by the Drive producer (no GitHub access) in `SUGGESTED_ISSUES-20788-b7.md`, item 10; transcribed and filed by the integrator after dedupe against open and closed issues. --- 10. P2-A * title: feat(id-caps,id-worlds): unify platform specialization declarations (#18744/#…",
+          "url": "https://github.com/developing-today/code/issues/22923",
+          "score": null,
+          "updatedAt": "2026-12-16T07:24:52Z"
+        },
+        {
+          "title": "#27649 research(id): investigate WASI 0.2/WIT capability sandboxing, fuel/epoch preemption, and deterministic Roc Wasm guest host-ABI conformance",
+          "snippet": "## Why This Matters for `pkgs/id` `pkgs/id` ships `roc-world` guest apps (`pkgs/id/apps/eights`, `pkgs/id/apps/harbor-hex`, `pkgs/id/examples/`), `id-caps/src/fuel_budget.rs`, `id-caps/src/roc_cap_req.rs`, and `id-worlds` sandbox execution, while `#18437` / `doc/` Phase 12 explo…",
+          "url": "https://github.com/developing-today/code/issues/27649",
+          "score": null,
+          "updatedAt": "2026-12-18T18:00:21Z"
+        },
+        {
+          "title": "pkgs/id/web/src/shell-contract.ts",
+          "snippet": "code · developing-today/code",
+          "url": "https://github.com/developing-today/code/blob/590ab5baed0959175f75b24a5218d19c7579cc7b/pkgs/id/web/src/shell-contract.ts",
+          "score": null,
+          "updatedAt": null
+        },
+        {
+          "title": "pkgs/id/crates/id-caps/examples/platform_conformance_fixture.rs",
+          "snippet": "code · developing-today/code",
+          "url": "https://github.com/developing-today/code/blob/590ab5baed0959175f75b24a5218d19c7579cc7b/pkgs/id/crates/id-caps/examples/platform_conformance_fixture.rs",
+          "score": null,
+          "updatedAt": null
+        },
+        {
+          "title": "pkgs/id/crates/id-caps/src/conformance_kit.rs",
+          "snippet": "code · developing-today/code",
+          "url": "https://github.com/developing-today/code/blob/590ab5baed0959175f75b24a5218d19c7579cc7b/pkgs/id/crates/id-caps/src/conformance_kit.rs",
+          "score": null,
+          "updatedAt": null
+        },
+        {
+          "title": "doc/living/id-research-triage/platforms-01-declarations-preflight-and-conformance.md",
+          "snippet": "code · developing-today/code",
+          "url": "https://github.com/developing-today/code/blob/590ab5baed0959175f75b24a5218d19c7579cc7b/doc/living/id-research-triage/platforms-01-declarations-preflight-and-conformance.md",
+          "score": null,
+          "updatedAt": null
+        },
+        {
+          "title": "doc/living/id-research-triage/caps-01-core-model-and-providers.md",
+          "snippet": "code · developing-today/code",
+          "url": "https://github.com/developing-today/code/blob/590ab5baed0959175f75b24a5218d19c7579cc7b/doc/living/id-research-triage/caps-01-core-model-and-providers.md",
+          "score": null,
+          "updatedAt": null
+        }
+      ]
+    },
+    {
+      "source": "idgraph",
+      "label": "ID graph",
+      "status": "not_wired",
+      "note": "Not wired yet: the hosted ID graph has no HTTP search door. Follow-up in #30595.",
+      "results": []
+    },
+    {
+      "source": "fleet",
+      "label": "Fleet queue & decisions",
+      "status": "not_wired",
+      "note": "Not wired yet: fleet-hosted has no PM-scoped search surface. Follow-up in #30595.",
+      "results": []
+    }
+  ]
+}

@@ -34,6 +34,23 @@
 //!
 //! [`verify_setup`] runs the five offline checks of #5884 §8, and
 //! [`GenesisIndex`] holds invariant 6 (one genesis per identity).
+//!
+//! # Genesis record
+//!
+//! A publisher stores both artefacts as one canonical CBOR map, the
+//! genesis record ([`GenesisArtefacts::to_record_bytes`]). Each object
+//! keeps its own canonical encoding inside it as a byte string, so the
+//! hashes and signatures are checked over exactly the bytes that were
+//! signed:
+//!
+//! ```text
+//! { "version": 1,
+//!   "setup": bstr(canonical_cbor(SetupStatement)), "setup_hash": bstr(32), "setup_sig": bstr(64),
+//!   "recovery_set": bstr(canonical_cbor(RecoverySet)), "recovery_set_sig": bstr(64) }
+//! ```
+//!
+//! This record is this repo's choice; #5884 and #5888 fix the two
+//! objects but not a combined wire form.
 
 use std::collections::HashMap;
 
@@ -57,6 +74,17 @@ pub const RECOVERY_SET_VERSION: u64 = 1;
 pub const GENESIS_SET_GENERATION: u64 = 1;
 /// Seconds in a UTC day, the granularity of `created_at`.
 pub const SECONDS_PER_DAY: u64 = 86_400;
+/// The only genesis-record `version` this reader knows.
+pub const GENESIS_RECORD_VERSION: u64 = 1;
+
+const GENESIS_RECORD_FIELDS: &[&str] = &[
+    "recovery_set",
+    "recovery_set_sig",
+    "setup",
+    "setup_hash",
+    "setup_sig",
+    "version",
+];
 
 const RECOVERY_SET_FIELDS: &[&str] = &[
     "created_at",
@@ -458,6 +486,63 @@ impl GenesisArtefacts {
             recovery_set,
         })
     }
+
+    /// Run the #5884 §8 offline checks on both artefacts.
+    pub fn verify(&self) -> Result<VerifiedSetup, SetupCheckFailure> {
+        verify_setup(&self.setup, &self.recovery_set)
+    }
+
+    /// The genesis record: both artefacts with their hash and signatures,
+    /// the unit a publisher stores (see [`GENESIS_RECORD_VERSION`]).
+    pub fn to_record_bytes(&self) -> Result<Vec<u8>, SetupError> {
+        let value = Value::Map(vec![
+            (text("version"), Value::UInt(GENESIS_RECORD_VERSION)),
+            (
+                text("setup"),
+                Value::Bytes(self.setup.statement.canonical_bytes()?),
+            ),
+            (
+                text("setup_hash"),
+                Value::Bytes(self.setup.setup_hash.to_vec()),
+            ),
+            (
+                text("setup_sig"),
+                Value::Bytes(self.setup.signature.to_vec()),
+            ),
+            (
+                text("recovery_set"),
+                Value::Bytes(self.recovery_set.set.canonical_bytes()?),
+            ),
+            (
+                text("recovery_set_sig"),
+                Value::Bytes(self.recovery_set.signature.to_vec()),
+            ),
+        ]);
+        Ok(encode_canonical(&value)?)
+    }
+
+    /// Strictly decode a genesis record. Decoding checks shape only:
+    /// call [`Self::verify`] before trusting what it says.
+    pub fn from_record_bytes(bytes: &[u8]) -> Result<Self, SetupError> {
+        let fields = Fields::decode(bytes, GENESIS_RECORD_FIELDS)?;
+        let version = fields.uint("version")?;
+        if version != GENESIS_RECORD_VERSION {
+            return Err(SetupError::UnsupportedVersion(version));
+        }
+        let statement = SetupStatement::from_canonical_bytes(fields.bytes("setup")?)?;
+        let set = RecoverySet::from_canonical_bytes(fields.bytes("recovery_set")?)?;
+        Ok(Self {
+            setup: SignedSetupStatement {
+                statement,
+                setup_hash: fields.bytes32("setup_hash")?,
+                signature: fields.bytes64("setup_sig")?,
+            },
+            recovery_set: SignedRecoverySet {
+                set,
+                signature: fields.bytes64("recovery_set_sig")?,
+            },
+        })
+    }
 }
 
 /// The first of the #5884 §8 checks that failed.
@@ -663,6 +748,19 @@ impl Fields {
 
     fn bytes32(&self, name: &'static str) -> Result<[u8; 32], SetupError> {
         bytes32(self.get(name)?).ok_or(SetupError::MalformedField(name))
+    }
+
+    fn bytes(&self, name: &'static str) -> Result<&[u8], SetupError> {
+        match self.get(name)? {
+            Value::Bytes(bytes) => Ok(bytes.as_slice()),
+            _ => Err(SetupError::MalformedField(name)),
+        }
+    }
+
+    fn bytes64(&self, name: &'static str) -> Result<[u8; 64], SetupError> {
+        self.bytes(name)?
+            .try_into()
+            .map_err(|_err| SetupError::MalformedField(name))
     }
 }
 
@@ -1027,6 +1125,113 @@ mod tests {
         }
     }
 
+    /// The genesis record carries both artefacts byte-exactly: decoding
+    /// gives back the same objects, and they still pass every check.
+    #[test]
+    fn genesis_record_round_trips_and_verifies() {
+        let artefacts = genesis(9);
+        let bytes = artefacts.to_record_bytes().unwrap();
+        let decoded = GenesisArtefacts::from_record_bytes(&bytes).unwrap();
+        assert_eq!(decoded, artefacts);
+        assert_eq!(
+            decoded.verify().unwrap().setup_hash,
+            artefacts.setup.setup_hash
+        );
+        assert_eq!(decoded.to_record_bytes().unwrap(), bytes);
+    }
+
+    /// Oracle: a record holds no secret, only the public artefacts
+    /// (#20411 acceptance: no signing secret or code in public form).
+    #[test]
+    fn genesis_record_holds_no_secret() {
+        let identity_key = key(9);
+        let codes = codes_for(&identity_key, 9);
+        let bytes = genesis(9).to_record_bytes().unwrap();
+        let holds = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+        assert!(!holds(&identity_key.to_bytes()));
+        for slot in RecoverySlot::all() {
+            let code = codes.code(slot);
+            assert!(!holds(code.seed().as_bytes()));
+            assert!(!holds(code.canonical().as_bytes()));
+        }
+    }
+
+    /// Decoding is strict, and a record that decodes is still only
+    /// trusted after the §8 checks.
+    #[test]
+    fn genesis_record_decoding_is_strict() {
+        let artefacts = genesis(9);
+        let record = |edit: &dyn Fn(&mut Vec<(Value, Value)>)| {
+            let Value::Map(mut entries) =
+                decode_canonical(&artefacts.to_record_bytes().unwrap()).unwrap()
+            else {
+                panic!("record is a map");
+            };
+            edit(&mut entries);
+            encode_canonical(&Value::Map(entries)).unwrap()
+        };
+        let set_field = |name: &'static str, value: Value| {
+            record(&move |entries: &mut Vec<(Value, Value)>| {
+                for (key, slot) in entries.iter_mut() {
+                    if *key == text(name) {
+                        *slot = value.clone();
+                    }
+                }
+            })
+        };
+
+        assert_eq!(
+            GenesisArtefacts::from_record_bytes(&set_field("version", Value::UInt(2))),
+            Err(SetupError::UnsupportedVersion(2))
+        );
+        assert_eq!(
+            GenesisArtefacts::from_record_bytes(&record(&|entries| {
+                entries.push((text("extra"), Value::Null));
+            })),
+            Err(SetupError::UnknownField("extra".to_owned()))
+        );
+        assert_eq!(
+            GenesisArtefacts::from_record_bytes(&record(&|entries| {
+                entries.retain(|(key, _)| *key != text("setup_sig"));
+            })),
+            Err(SetupError::MissingField("setup_sig"))
+        );
+        assert_eq!(
+            GenesisArtefacts::from_record_bytes(&set_field(
+                "recovery_set_sig",
+                Value::Bytes(vec![0; 63])
+            )),
+            Err(SetupError::MalformedField("recovery_set_sig"))
+        );
+        assert_eq!(
+            GenesisArtefacts::from_record_bytes(&set_field("setup", Value::Text("x".to_owned()))),
+            Err(SetupError::MalformedField("setup"))
+        );
+        // A non-canonical inner statement (a trailing byte) is refused.
+        let mut inner = artefacts.setup.statement.canonical_bytes().unwrap();
+        inner.push(0);
+        assert!(matches!(
+            GenesisArtefacts::from_record_bytes(&set_field("setup", Value::Bytes(inner))),
+            Err(SetupError::Encoding(_))
+        ));
+        // A substituted recovery set decodes but fails check 4.
+        let other = genesis(10).recovery_set.set.canonical_bytes().unwrap();
+        let substituted =
+            GenesisArtefacts::from_record_bytes(&set_field("recovery_set", Value::Bytes(other)))
+                .unwrap();
+        assert_eq!(
+            substituted.verify(),
+            Err(SetupCheckFailure::RecoverySetMismatch)
+        );
+        // A flipped setup signature decodes but fails check 2.
+        let mut sig = artefacts.setup.signature.to_vec();
+        sig[0] ^= 1;
+        let tampered =
+            GenesisArtefacts::from_record_bytes(&set_field("setup_sig", Value::Bytes(sig)))
+                .unwrap();
+        assert_eq!(tampered.verify(), Err(SetupCheckFailure::BadSetupSignature));
+    }
+
     fn arb_variant() -> impl Strategy<Value = CustodyVariant> {
         prop_oneof![
             Just(CustodyVariant::A),
@@ -1080,6 +1285,17 @@ mod tests {
             let decoded = RecoverySet::from_canonical_bytes(&set.canonical_bytes().unwrap()).unwrap();
             prop_assert_eq!(decoded.hash().unwrap(), set.hash().unwrap());
             prop_assert_eq!(decoded, set);
+        }
+
+        /// Every valid genesis record round-trips byte for byte.
+        #[test]
+        fn genesis_record_round_trips(seed in 1u8..=255) {
+            let artefacts = genesis(seed);
+            let bytes = artefacts.to_record_bytes().unwrap();
+            let decoded = GenesisArtefacts::from_record_bytes(&bytes).unwrap();
+            prop_assert!(decoded.verify().is_ok());
+            prop_assert_eq!(decoded.to_record_bytes().unwrap(), bytes);
+            prop_assert_eq!(decoded, artefacts);
         }
 
         /// Oracle: any change to the set breaks the statement's

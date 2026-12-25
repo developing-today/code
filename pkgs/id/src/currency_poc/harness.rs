@@ -62,7 +62,20 @@ pub fn verify_pinned_version(binary: &PathBuf) -> Result<()> {
                 .strip_prefix(TIGERBEETLE_PINNED_VERSION)
                 .is_some_and(|suffix| suffix.starts_with('+'))
     });
-    if !output.status.success() || !version_matches {
+    // The failure legs stay distinct (#25138): a spawn failure is
+    // reported by the `with_context` above, a non-zero exit is
+    // reported here as an execution failure, and only a clean exit
+    // with unexpected output is a version mismatch. Collapsing them
+    // into one message hid which leg a flaky runner tripped.
+    if !output.status.success() {
+        bail!(
+            "tigerbeetle binary at {} exited with {} on `version` (stderr: {:?})",
+            binary.display(),
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    if !version_matches {
         bail!(
             "tigerbeetle binary at {} reports {:?}, expected exact pinned version {} \
              (acquire it from {})",
@@ -186,12 +199,23 @@ mod tests {
         (dir, binary)
     }
 
+    /// Assert acceptance with the underlying error in the failure
+    /// message (#25138): a bare `assert!(... .is_ok())` discarded the
+    /// error, so a one-off runner failure could not be attributed to
+    /// the spawn, exit-status, or version-parse leg.
+    #[cfg(unix)]
+    #[expect(clippy::panic)]
+    fn assert_accepted(binary: &PathBuf) {
+        verify_pinned_version(binary)
+            .unwrap_or_else(|err| panic!("expected the pinned version to verify: {err:#}"));
+    }
+
     #[cfg(unix)]
     #[test]
     fn accepts_exact_reported_version() {
         let (_dir, binary) = stub_binary("TigerBeetle version 0.17.9\n", 0);
 
-        assert!(verify_pinned_version(&binary).is_ok());
+        assert_accepted(&binary);
     }
 
     #[cfg(unix)]
@@ -200,7 +224,36 @@ mod tests {
         // The real 0.17.9 release binary reports "0.17.9+cc1c06a".
         let (_dir, binary) = stub_binary("TigerBeetle version 0.17.9+cc1c06a\n", 0);
 
-        assert!(verify_pinned_version(&binary).is_ok());
+        assert_accepted(&binary);
+    }
+
+    /// The failure legs are distinguishable from the error text
+    /// alone (#25138): spawn failure, non-zero exit, and version
+    /// mismatch each name their leg.
+    #[cfg(unix)]
+    #[test]
+    fn version_failure_legs_are_distinguishable() {
+        // Spawn failure: the binary does not exist.
+        let missing = PathBuf::from("/nonexistent/tigerbeetle");
+        let err = verify_pinned_version(&missing).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("running"),
+            "spawn leg should name the run attempt: {err:#}"
+        );
+        // Non-zero exit with a matching version: execution leg.
+        let (_dir, binary) = stub_binary("TigerBeetle version 0.17.9\n", 1);
+        let err = verify_pinned_version(&binary).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("exited with"),
+            "exit leg should name the status: {err:#}"
+        );
+        // Clean exit with the wrong version: mismatch leg.
+        let (_dir, binary) = stub_binary("TigerBeetle version 0.16.0\n", 0);
+        let err = verify_pinned_version(&binary).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("expected exact pinned version"),
+            "mismatch leg should name the expectation: {err:#}"
+        );
     }
 
     #[cfg(unix)]

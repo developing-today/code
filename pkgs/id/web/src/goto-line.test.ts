@@ -476,6 +476,84 @@ describe("go-to-line across textblocks (#745)", () => {
   });
 });
 
+// ── Boundary behaviour (#26287) ────────────────────────────────────
+//
+// Oracle: the dialog's documented rule in goto-line.ts (#712/#2776) —
+// a value is accepted only when it is a run of decimal digits naming a
+// line inside 1..lineCount; acceptance moves the cursor to that line's
+// start and closes the dialog, rejection never moves the cursor, keeps
+// the dialog open, and explains itself. Fixture: one raw code_block
+// "first\nsecond\nthird" — line starts are doc positions 1, 7, 14.
+
+describe("goto-line boundary behaviour (#26287)", () => {
+  function openThreeLineDialog(): {
+    view: EditorView;
+    container: HTMLElement;
+    input: HTMLInputElement;
+    dialog: HTMLElement;
+  } {
+    const { view, container } = createViewWithGotoLine("first\nsecond\nthird");
+    views.push(view);
+    containers.push(container);
+    triggerGotoLine(view);
+    const input = container.querySelector(".goto-line-input") as HTMLInputElement;
+    const dialog = container.querySelector(".goto-line-dialog") as HTMLElement;
+    return { view, container, input, dialog };
+  }
+
+  it.each([
+    ["3", 14, "last line"],
+    ["02", 7, "leading zero"],
+    ["003", 14, "leading zeros to the last line"],
+  ])("Enter with %s (%s) moves the cursor to that line start and closes the dialog", (value, expectedPos) => {
+    const { view, input, dialog } = openThreeLineDialog();
+    input.value = value;
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(view.state.selection.from).toBe(expectedPos);
+    expect(dialog.style.display).toBe("none");
+  });
+
+  it.each([
+    ["4", "Enter a line between 1 and 3.", "one past the last line"],
+    ["999999999999999999999999", "Enter a line between 1 and 3.", "digits beyond Number precision"],
+    [" ", "Enter a line number.", "whitespace only (trims to empty)"],
+  ])("Enter with %j (%s) never moves the cursor and explains the rejection", (value, message) => {
+    const { view, container, input, dialog } = openThreeLineDialog();
+    // Park the cursor on line 2 first: "does not move" must mean it stays
+    // here, not merely that it stays at the default position.
+    input.value = "2";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(view.state.selection.from).toBe(7);
+
+    triggerGotoLine(view);
+    input.value = value;
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+
+    expect(view.state.selection.from).toBe(7);
+    expect(dialog.style.display).not.toBe("none");
+    expect(container.querySelector("#goto-line-error")?.textContent).toBe(message);
+  });
+
+  it("single-line document: line 1 is accepted and line 2 is out of range", () => {
+    const { view, container } = createViewWithGotoLine("only");
+    views.push(view);
+    containers.push(container);
+    triggerGotoLine(view);
+    const input = container.querySelector(".goto-line-input") as HTMLInputElement;
+    const dialog = container.querySelector(".goto-line-dialog") as HTMLElement;
+
+    input.value = "2";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(dialog.style.display).not.toBe("none");
+    expect(container.querySelector("#goto-line-error")?.textContent).toBe("Enter a line between 1 and 1.");
+
+    input.value = "1";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(view.state.selection.from).toBe(1);
+    expect(dialog.style.display).toBe("none");
+  });
+});
+
 // ── Editor recreation (#718) ───────────────────────────────────────
 
 describe("goto-line dialog across editor recreation", () => {

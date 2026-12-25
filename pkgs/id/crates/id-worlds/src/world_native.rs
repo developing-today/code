@@ -13,6 +13,26 @@
 //!   violation or oversize reply poisons the program, exactly like a Wasm
 //!   trap.
 //!
+//! ## Wire protocol
+//!
+//! Requests and replies share big-endian length-prefixed framing on stdin and
+//! stdout (`[u32 len][u8 op][payload]` / `[u32 len][u8 ok][payload]`, where
+//! `len` counts the leading opcode or status byte plus the payload):
+//!
+//! - `1` (`OP_INIT`): 8-byte big-endian `u64` seed.
+//! - `2` (`OP_UPDATE`): 4-byte big-endian `u32` participant ID + UTF-8 event.
+//! - `3` (`OP_VIEW`), `4` (`OP_RECORDS`), `5` (`OP_WANTS`), `6` (`OP_SNAPSHOT`):
+//!   empty payload.
+//! - `7` (`OP_RESTORE`): UTF-8 snapshot bytes.
+//! - `8` (`OP_LAYOUT`): 8-byte `u64` width + 8-byte `u64` height (big-endian).
+//!
+//! Reply payloads are capped at [`crate::world_session::MAX_FRAME_BYTES`]
+//! (1 MiB, excluding the `ok` byte). Because native workers are compiled
+//! directly against `examples/roc-world/host/src/native_worker.zig`, they do
+//! not run the Wasm startup getters (`plaza_abi_version`,
+//! `plaza_compiler_dialect_version`, `plaza_state_codec_version`) documented
+//! in `examples/roc-world/ABI.md`.
+//!
 //! Unlike Wasm, the guarantee is the OS sandbox, not an import-free format:
 //! native modules are admin-installed and opt-in (`--world-native`).
 //! A native module stays downloadable by join-capability holders like any
@@ -502,9 +522,9 @@ fn apply_native_sandbox(
     // touch the heap (the parent's other threads may hold its locks).
     let (program_len, program) = native_seccomp_filter();
     let filter = libc::sock_fprog {
-        len: u16::try_from(program_len).map_err(|_| {
-            std::io::Error::new(std::io::ErrorKind::InvalidInput, "filter too long")
-        })?,
+        // A raw OS error code, not `io::Error::new`: this hook runs between
+        // fork and exec, where allocating is not async-signal-safe.
+        len: u16::try_from(program_len).map_err(|_| std::io::Error::from_raw_os_error(2006))?,
         filter: program.as_ptr().cast_mut(),
     };
     // Safety: between fork and exec; `prctl(PR_SET_SECCOMP)` with a valid

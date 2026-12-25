@@ -1,0 +1,23 @@
+[app]
+id = "street-brawler"
+name = "Street Brawler"
+version = "0.1.0"
+description = "Classic arcade 2.5D beat-'em-up with combos, parries, pickups, 3 fighters, boss duels, and replay overlays."
+primary_genre = "beat-em-up"
+genres = ["beat-em-up", "arcade", "fighting"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/street-brawler"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/street-brawler-web.wasm"
+purity = "pure"
+permissions = ["graph", "graph.read"]

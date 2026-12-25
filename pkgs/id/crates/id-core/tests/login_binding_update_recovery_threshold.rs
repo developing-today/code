@@ -73,5 +73,8 @@ fn recovery_threshold_rejects_unconfigured_or_bad_proof_and_admits_valid_proof()
         expected_proof: b"valid-proof".to_vec(),
     };
     let stored = registry.update(signed, &verifier).unwrap();
-    assert_eq!(stored.statement.id_public_key, k2.verifying_key().to_bytes());
+    assert_eq!(
+        stored.statement.id_public_key,
+        k2.verifying_key().to_bytes()
+    );
 }

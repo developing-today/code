@@ -36,8 +36,26 @@ function worldPageMarkup(): string {
   return source.slice(open + 3, close);
 }
 
+function touchPointer(type: string, pointerId: number, clientX: number, clientY: number): Event {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperties(event, {
+    pointerId: { value: pointerId },
+    pointerType: { value: "touch" },
+    clientX: { value: clientX },
+    clientY: { value: clientY },
+  });
+  return event;
+}
+
 describe("shell contract validator", () => {
   const cap = "cap";
+
+  it("recognizes the declared blob class without accepting unknown classes", () => {
+    expect(contract.client_frames.blob_put?.class).toBe("blob");
+    const malformed = structuredClone(contract);
+    (malformed.client_frames.blob_put as { class: string }).class = "unknown-blob-class";
+    expect(() => parseShellContract(malformed)).toThrow("blob_put: unknown frame class `unknown-blob-class`");
+  });
 
   it("validates every client and server field spec when loading a contract", () => {
     expect(parseShellContract(contractDocument)).toEqual(contract);
@@ -527,20 +545,31 @@ describe("web shell conformance", () => {
       }
     }
     expect(report).toEqual([]);
-    expect([...exercised].sort()).toEqual(
-      [
-        "chat",
-        "compile",
-        "input",
-        "install_begin",
-        "install_chunk",
-        "install_end",
-        "join",
-        "paste",
-        "records",
-        "resize",
-      ].sort(),
+    // The suite names world-protocol sends, not every command in the CLI.
+    // Compare against the actual frames above, rather than a second copy of
+    // the browser declaration that can silently drift.
+    const suite = JSON.parse(readFileSync(resolve(here, "../../contract/shell-suite.v1.json"), "utf8")) as {
+      shells: { name: string; statement: { sends: string[] } }[];
+    };
+    const sendsFor = (name: "browser" | "terminal"): string[] => {
+      const matching = suite.shells.filter((shell) => shell.name === name);
+      expect(matching, `expected one ${name} shell statement`).toHaveLength(1);
+      return matching[0]!.statement.sends;
+    };
+    const browserSends = sendsFor("browser");
+    const terminalSends = sendsFor("terminal");
+    expect([...exercised].sort(), "browser declaration differs from exercised client frames").toEqual(
+      [...browserSends].sort(),
     );
+
+    const terminalOnly: Readonly<Record<string, string>> = {
+      info: "The world page does not open a standalone WebSocket info query; its join flow receives metadata in the snapshot.",
+    };
+    const observedTerminalOnly = terminalSends.filter((name) => !exercised.has(name));
+    expect(observedTerminalOnly.sort(), "terminal-only sends need a reviewed reason or browser evidence").toEqual(
+      Object.keys(terminalOnly).sort(),
+    );
+    expect(Object.values(terminalOnly).every((reason) => reason.trim().length > 0)).toBe(true);
 
     // The main world session is the browser shell's recorded session in
     // the conformance suite (#10931): the committed transcript must stay
@@ -557,6 +586,60 @@ describe("web shell conformance", () => {
     expect(committed, `browser session drifted; the browser shell's session is now:\n${recorded}`).toEqual(
       session.transcript,
     );
+  });
+
+  it("zooms the browser graph locally without emitting remote input", async () => {
+    root = document.querySelector<HTMLElement>("[data-world-app]") as HTMLElement;
+    const session = FakeSocket.all.find((candidate) => candidate.sent("join").length > 0);
+    if (!session) throw new Error("the browser world session was not opened");
+    const view = q<HTMLElement>("[data-world-view]");
+    const cell = { symbol: "a", fg: 0, bg: 0, bold: false, columns: 1 };
+    session.deliver({
+      type: "view",
+      sequence: 7,
+      view_revision: 2,
+      surface: { kind: "screen", version: 1, width: 2, height: 1, cells: [cell, { ...cell, symbol: "b" }] },
+    });
+    const screen = view.querySelector<HTMLElement>(".id-world-screen");
+    if (!screen) throw new Error("the graph screen was not rendered");
+    expect(view.style.touchAction).toBe("pan-x pan-y");
+    const initialTransform = screen.style.transform;
+    const sentBeforeGesture = session.transcript.filter((entry) => entry.from === "client").length;
+
+    view.dispatchEvent(touchPointer("pointerdown", 1, 20, 20));
+    const oneContactMove = touchPointer("pointermove", 1, 24, 20);
+    view.dispatchEvent(oneContactMove);
+    expect(oneContactMove.defaultPrevented).toBe(false);
+    expect(screen.style.transform).toBe(initialTransform);
+
+    view.dispatchEvent(touchPointer("pointerdown", 2, 44, 20));
+    const pinchMove = touchPointer("pointermove", 2, 64, 20);
+    view.dispatchEvent(pinchMove);
+    expect(pinchMove.defaultPrevented).toBe(true);
+    expect(screen.style.transform).not.toBe(initialTransform);
+    expect(q("[data-world-zoom-level]").textContent).not.toBe("100%");
+    expect(session.transcript.filter((entry) => entry.from === "client").length).toBe(sentBeforeGesture);
+
+    const pinchClick = new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 });
+    view.dispatchEvent(pinchClick);
+    expect(pinchClick.defaultPrevented).toBe(true);
+    expect(session.transcript.filter((entry) => entry.from === "client").length).toBe(sentBeforeGesture);
+
+    view.dispatchEvent(touchPointer("pointerup", 2, 64, 20));
+    view.dispatchEvent(touchPointer("pointerup", 1, 24, 20));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const pinchedTransform = screen.style.transform;
+    q<HTMLButtonElement>("[data-world-zoom-in]").click();
+    expect(q("[data-world-zoom-level]").textContent).toBe("240%");
+    expect(screen.style.transform).not.toBe(pinchedTransform);
+    expect(session.transcript.filter((entry) => entry.from === "client").length).toBe(sentBeforeGesture);
+    q<HTMLButtonElement>("[data-world-zoom-reset]").click();
+    expect(q("[data-world-zoom-level]").textContent).toBe("100%");
+    expect(screen.style.transform).toBe(initialTransform);
+    const ordinaryClick = new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 });
+    view.dispatchEvent(ordinaryClick);
+    expect(ordinaryClick.defaultPrevented).toBe(false);
+    expect(session.transcript.filter((entry) => entry.from === "client").length).toBe(sentBeforeGesture);
   });
 
   it("rejects malformed frames and bad chunk_bytes in the upload handler (#5034)", async () => {

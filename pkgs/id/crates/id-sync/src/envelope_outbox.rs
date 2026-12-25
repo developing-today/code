@@ -91,6 +91,21 @@ pub struct Entry {
     pub finish: Option<Finish>,
 }
 
+impl Entry {
+    /// Whether delivery of this entry has reached a terminal outcome.
+    #[must_use]
+    pub const fn is_finished(&self) -> bool {
+        self.finish.is_some()
+    }
+
+    /// Whether this entry is still pending and eligible for a delivery attempt
+    /// at `now`.
+    #[must_use]
+    pub const fn is_due(&self, now: u64) -> bool {
+        self.finish.is_none() && self.next_at <= now
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Record {
@@ -146,6 +161,8 @@ impl Outbox {
             finished_order: VecDeque::new(),
             boundary_gate: None,
         };
+        recover_compaction(&outbox.path)
+            .context("recovering an interrupted envelope outbox compaction")?;
         let bytes = match fs::read(&outbox.path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(outbox),
@@ -228,8 +245,12 @@ impl Outbox {
     }
 
     /// Queue a batch after checking every target and current boundary outcome.
-    /// Boundary denials are found before the first journal write.
+    /// Boundary denials are found before the first journal write, and all
+    /// validated records are persisted in a single journal write and sync.
     pub fn enqueue_many(&mut self, payloads: Vec<(String, Payload)>) -> Result<Vec<String>> {
+        if payloads.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut keys = Vec::with_capacity(payloads.len());
         let mut unique = BTreeSet::new();
         for (target, payload) in &payloads {
@@ -244,20 +265,14 @@ impl Outbox {
             keys.push(key);
         }
 
-        let mut committed: Vec<String> = Vec::new();
-        for ((target, payload), key) in payloads.into_iter().zip(&keys) {
-            let record = match payload {
+        let mut records = Vec::with_capacity(payloads.len());
+        for (target, payload) in payloads {
+            records.push(match payload {
                 Payload::Envelope(envelope) => Record::Queued { target, envelope },
                 Payload::Artifact(artifact) => Record::QueuedArtifact { target, artifact },
-            };
-            if let Err(error) = self.commit(record) {
-                for id in &committed {
-                    let _ = self.withdraw(id);
-                }
-                return Err(error);
-            }
-            committed.push(key.clone());
+            });
         }
+        self.commit_many(records)?;
         Ok(keys)
     }
 
@@ -327,16 +342,17 @@ impl Outbox {
     ) -> (Vec<String>, Vec<String>) {
         let mut admitted = Vec::new();
         let mut denied = Vec::new();
-        for id in self.due(now) {
-            if let Some(entry) = self.entries.get(&id) {
-                let boundary_allows = self
-                    .boundary_outcome(&entry.payload)
-                    .is_none_or(|outcome| outcome.is_allow());
-                if check(entry) && boundary_allows {
-                    admitted.push(id);
-                } else {
-                    denied.push(id);
-                }
+        for (id, entry) in &self.entries {
+            if entry.finish.is_some() || entry.next_at > now {
+                continue;
+            }
+            let boundary_allows = self
+                .boundary_outcome(&entry.payload)
+                .is_none_or(|outcome| outcome.is_allow());
+            if check(entry) && boundary_allows {
+                admitted.push(id.clone());
+            } else {
+                denied.push(id.clone());
             }
         }
         (admitted, denied)
@@ -407,9 +423,56 @@ impl Outbox {
         self.entries.values()
     }
 
+    /// Total entries currently retained in the outbox (pending plus finished).
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether the outbox currently retains no entries.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Number of entries still awaiting delivery without allocating an ID list.
+    #[must_use]
+    pub fn pending_count(&self) -> usize {
+        self.entries
+            .values()
+            .filter(|entry| !entry.is_finished())
+            .count()
+    }
+
+    /// Number of retained finished entries.
+    #[must_use]
+    pub fn finished_count(&self) -> usize {
+        self.finished_order.len()
+    }
+
+    /// Number of pending entries due for delivery at `now`, without allocating.
+    #[must_use]
+    pub fn due_count(&self, now: u64) -> usize {
+        self.entries
+            .values()
+            .filter(|entry| entry.is_due(now))
+            .count()
+    }
+
     fn commit(&mut self, record: Record) -> Result<()> {
         commit_with_parent_sync(&self.path, &record, sync_parent_dir)?;
         self.apply(record)?;
+        Ok(())
+    }
+
+    fn commit_many(&mut self, records: Vec<Record>) -> Result<()> {
+        if records.is_empty() {
+            return Ok(());
+        }
+        commit_many_with_parent_sync(&self.path, &records, sync_parent_dir)?;
+        for record in records {
+            self.apply(record)?;
+        }
         Ok(())
     }
 
@@ -511,9 +574,7 @@ impl Outbox {
 
     /// Rewrites the journal as a snapshot of the retained entries.
     fn compact_journal(&self) -> Result<()> {
-        let mut temporary_path = self.path.as_os_str().to_owned();
-        temporary_path.push(".compact.tmp");
-        let temporary_path = PathBuf::from(temporary_path);
+        let temporary_path = compaction_path(&self.path);
         let permissions = fs::metadata(&self.path)?.permissions();
         let mut file = OpenOptions::new()
             .create(true)
@@ -531,16 +592,7 @@ impl Outbox {
         drop(file);
         replace_journal(&temporary_path, &self.path)
             .context("replacing the envelope outbox with its compacted journal")?;
-
-        #[cfg(unix)]
-        {
-            let parent = self
-                .path
-                .parent()
-                .filter(|parent| !parent.as_os_str().is_empty())
-                .unwrap_or_else(|| Path::new("."));
-            File::open(parent)?.sync_all()?;
-        }
+        sync_parent(&self.path)?;
         Ok(())
     }
 
@@ -651,6 +703,53 @@ fn push_attempt_increments(records: &mut Vec<Record>, id: &str, below: u32) {
     }
 }
 
+/// The sibling file a compaction writes before it replaces the journal.
+fn compaction_path(journal: &Path) -> PathBuf {
+    let mut path = journal.as_os_str().to_owned();
+    path.push(".compact.tmp");
+    PathBuf::from(path)
+}
+
+/// Makes a rename or removal in the journal's directory durable.
+fn sync_parent(journal: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let parent = journal
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        File::open(parent)?.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    let _ = journal;
+    Ok(())
+}
+
+/// Settles a compaction that a crash interrupted, before the journal is read.
+///
+/// Compaction writes the whole snapshot to the `.compact.tmp` sibling and
+/// syncs it before it touches the journal, so the two leftovers mean:
+///
+/// - Journal missing, `.compact.tmp` present: the crash fell between the
+///   Windows remove and rename (#21434). The snapshot is complete, so it is
+///   renamed into place instead of opening an empty outbox.
+/// - Both present: the crash came before the journal was replaced, and the
+///   snapshot may be partly written. The journal is still complete and is
+///   the one that counts; the leftover snapshot is removed, and the next
+///   replay compacts again if it still needs to.
+fn recover_compaction(journal: &Path) -> io::Result<()> {
+    let temporary = compaction_path(journal);
+    if !temporary.exists() {
+        return Ok(());
+    }
+    if journal.exists() {
+        fs::remove_file(&temporary)?;
+    } else {
+        fs::rename(&temporary, journal)?;
+    }
+    sync_parent(journal)
+}
+
 /// Replaces the journal at `destination` with the compacted file at
 /// `temporary`, as atomically as the platform allows.
 #[cfg(not(windows))]
@@ -668,9 +767,8 @@ fn replace_journal(temporary: &Path, destination: &Path) -> io::Result<()> {
     // would fail every compaction there (Copilot review on PR #4710).
     // Remove-then-rename is the fallback: it is NOT atomic — a crash
     // between the two calls leaves the journal missing and only the
-    // `.compact.tmp` file behind — but compaction only runs after a full
-    // successful replay, and the alternative on Windows is that
-    // compaction (and with it `Outbox::open`) never succeeds at all.
+    // `.compact.tmp` file behind. `recover_compaction` renames that
+    // complete snapshot into place on the next `Outbox::open` (#21434).
     if destination.exists() {
         fs::remove_file(destination)?;
     }
@@ -764,11 +862,27 @@ fn commit_with_parent_sync(
     record: &Record,
     sync_parent: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<()> {
-    let mut line = serde_json::to_string(record)?;
-    line.push('\n');
+    commit_many_with_parent_sync(path, std::slice::from_ref(record), sync_parent)
+}
+
+/// Appends a non-empty slice of journal records in a single write and data
+/// sync, syncing the parent directory once when this call creates the journal.
+fn commit_many_with_parent_sync(
+    path: &Path,
+    records: &[Record],
+    sync_parent: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<()> {
+    if records.is_empty() {
+        return Ok(());
+    }
+    let mut buffer = String::new();
+    for record in records {
+        buffer.push_str(&serde_json::to_string(record)?);
+        buffer.push('\n');
+    }
     let created = !path.exists();
     let mut file = OpenOptions::new().create(true).append(true).open(path)?;
-    file.write_all(line.as_bytes())?;
+    file.write_all(buffer.as_bytes())?;
     file.sync_data()?;
     if created {
         let dir = path
@@ -1192,6 +1306,61 @@ mod tests {
         assert_eq!(outbox.due(NOW), vec!["pending".to_owned()]);
     }
 
+    /// Builds a journal whose replay compacts, and returns it with the
+    /// entries that survive compaction.
+    fn compactable_journal(dir: &tempfile::TempDir) -> (PathBuf, BTreeMap<String, Entry>) {
+        let journal = path(dir);
+        let mut outbox = Outbox::open(&journal).unwrap();
+        for index in 0..MAX_FINISHED_ENTRIES + 3 {
+            let id = format!("e{index:03}");
+            outbox.enqueue(&target(), envelope(&id)).unwrap();
+            outbox.record(&id, NOW, Outcome::Delivered).unwrap();
+        }
+        outbox.enqueue(&target(), envelope("pending")).unwrap();
+        let expected = outbox.entries.clone();
+        drop(outbox);
+        (journal, expected)
+    }
+
+    #[test]
+    fn open_recovers_a_compacted_journal_left_by_a_crash_mid_replace() {
+        let dir = tempfile::tempdir().unwrap();
+        let (journal, expected) = compactable_journal(&dir);
+        // Replay compacts the journal; keep that complete snapshot.
+        drop(Outbox::open(&journal).unwrap());
+        let snapshot = fs::read(&journal).unwrap();
+
+        // The Windows crash window: the journal was removed and the
+        // compacted snapshot was never renamed into place.
+        fs::remove_file(&journal).unwrap();
+        fs::write(compaction_path(&journal), &snapshot).unwrap();
+
+        let reopened = Outbox::open(&journal).unwrap();
+        assert_eq!(reopened.entries, expected);
+        assert!(reopened.entry("pending").is_some());
+        assert_eq!(fs::read(&journal).unwrap(), snapshot);
+        assert!(!compaction_path(&journal).exists());
+    }
+
+    #[test]
+    fn open_keeps_the_journal_over_a_leftover_partial_compaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let (journal, expected) = compactable_journal(&dir);
+        // A crash before the replace: the journal is whole and the snapshot
+        // beside it is cut short. The journal wins and is compacted again.
+        fs::write(
+            compaction_path(&journal),
+            &queued_line("partial").as_bytes()[..10],
+        )
+        .unwrap();
+
+        let reopened = Outbox::open(&journal).unwrap();
+        assert_eq!(reopened.entries, expected);
+        assert!(reopened.entry("partial").is_none());
+        assert!(!compaction_path(&journal).exists());
+        assert!(!fs::read_to_string(&journal).unwrap().contains("e000"));
+    }
+
     #[test]
     fn replay_compacts_finished_history_and_preserves_state_and_finish_order() {
         let dir = tempfile::tempdir().unwrap();
@@ -1577,6 +1746,97 @@ mod tests {
         assert!(
             format!("{error:#}").contains("not durable"),
             "creation sync failure must propagate, got {error:#}"
+        );
+    }
+
+    #[test]
+    fn outbox_and_entry_observability_helpers_track_queue_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut outbox = Outbox::open(path(&dir)).unwrap();
+        assert!(outbox.is_empty());
+        assert_eq!(outbox.len(), 0);
+        assert_eq!(outbox.pending_count(), 0);
+        assert_eq!(outbox.finished_count(), 0);
+        assert_eq!(outbox.due_count(0), 0);
+
+        outbox.enqueue(&target(), envelope("obs-1")).unwrap();
+        outbox.enqueue(&target(), envelope("obs-2")).unwrap();
+        assert!(!outbox.is_empty());
+        assert_eq!(outbox.len(), 2);
+        assert_eq!(outbox.pending_count(), 2);
+        assert_eq!(outbox.finished_count(), 0);
+        assert_eq!(outbox.due_count(1_000), 2);
+        assert!(outbox.entry("obs-1").unwrap().is_due(1_000));
+        assert!(!outbox.entry("obs-1").unwrap().is_finished());
+
+        outbox.record("obs-1", 1_000, Outcome::Delivered).unwrap();
+        assert_eq!(outbox.len(), 2);
+        assert_eq!(outbox.pending_count(), 1);
+        assert_eq!(outbox.finished_count(), 1);
+        assert_eq!(outbox.due_count(1_000), 1);
+        assert!(outbox.entry("obs-1").unwrap().is_finished());
+        assert!(!outbox.entry("obs-1").unwrap().is_due(1_000));
+    }
+
+    #[test]
+    fn batch_commit_syncs_parent_once_on_creation_and_replays_all_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = path(&dir);
+
+        let syncs = std::cell::Cell::new(0_u32);
+        let batch = vec![
+            queued_record("batch-1"),
+            queued_record("batch-2"),
+            queued_record("batch-3"),
+        ];
+        commit_many_with_parent_sync(&journal, &batch, |synced_dir| {
+            assert_eq!(synced_dir, dir.path());
+            assert!(journal.exists());
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            syncs.get(),
+            1,
+            "batch creation must sync parent directory once"
+        );
+
+        commit_many_with_parent_sync(&journal, &[], |_| {
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(syncs.get(), 1, "empty batch must be a no-op");
+
+        let append_batch = vec![queued_record("batch-4"), queued_record("batch-5")];
+        commit_many_with_parent_sync(&journal, &append_batch, |_| {
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            syncs.get(),
+            1,
+            "appending a batch must not re-sync parent directory"
+        );
+
+        let reopened = Outbox::open(journal).unwrap();
+        assert_eq!(reopened.entries().count(), 5);
+    }
+
+    #[test]
+    fn batch_commit_propagates_parent_sync_failure_on_creation() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = path(&dir);
+        let batch = vec![queued_record("b-err-1"), queued_record("b-err-2")];
+        let error = commit_many_with_parent_sync(&journal, &batch, |_| {
+            Err(io::Error::other("injected batch directory sync failure"))
+        })
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("not durable"),
+            "batch creation sync failure must propagate, got {error:#}"
         );
     }
 }

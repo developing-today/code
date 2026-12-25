@@ -1,6 +1,6 @@
 import Reversi
 
-## Pure command and fixed-width ASCII display for a local two-player match.
+## Pure commands and fixed-width ASCII display for local human and computer play.
 ## A1 is the top left. "*" marks a legal move only for the side to move.
 ReversiText := {}.{
     Failure := [InvalidCoordinate, Refused(Reversi.Failure), Finished].{}
@@ -32,6 +32,24 @@ ReversiText := {}.{
             }
         }
         _ => Err(Failure.Finished)
+    }
+
+    ComputerTurn := { command : Str, transition : Reversi.Accepted }.{}
+
+    ## Make one computer turn for the active side. The coordinate can be
+    ## recorded and replayed through apply, without the policy or any I/O.
+    computer : Reversi.State, Reversi.Policy -> Try(ComputerTurn, Failure)
+    computer = |state, policy| match Reversi.suggest(state, policy) {
+        Err(Reversi.Failure.Finished) => Err(Failure.Finished)
+        Err(reason) => Err(Failure.Refused(reason))
+        Ok(move) => {
+            column = List.get(["a", "b", "c", "d", "e", "f", "g", "h"], move.position.x.to_u64_wrap()) ?? ""
+            command = Str.concat(column, (move.position.y + 1).to_str())
+            match apply(state, command) {
+                Err(reason) => Err(reason)
+                Ok(transition) => Ok({ command, transition })
+            }
+        }
     }
 
     render : Reversi.State -> Str
@@ -168,3 +186,31 @@ expect match ReversiText.apply(pass_fixture, "a1") {
 expect Str.ends_with(ReversiText.render({
     board: List.concat(List.repeat(1, 32), List.repeat(2, 32)), status: Reversi.Status.Draw, ply: 60,
 }), "Black 32 | White 32\nDraw.")
+
+expect match ReversiText.computer(Reversi.start, Reversi.Policy.Greedy) {
+    Err(_) => Bool.False
+    Ok(turn) => match ReversiText.apply(Reversi.start, turn.command) {
+        Err(_) => Bool.False
+        Ok(replayed) => turn.command == "d3" and replayed.state.board == turn.transition.state.board
+            and replayed.state.ply == 1 and turn.transition.flipped == 1
+            and Str.ends_with(ReversiText.render_after(turn.transition), "White to move.")
+    }
+}
+
+expect match ReversiText.computer(pass_fixture, Reversi.Policy.CornerAware) {
+    Err(_) => Bool.False
+    Ok(turn) => match ReversiText.computer(turn.transition.state, Reversi.Policy.CornerAware) {
+        Err(_) => Bool.False
+        Ok(last) => turn.command == "a1" and turn.transition.opponent_passed
+            and Str.ends_with(ReversiText.render_after(turn.transition), "White passes.")
+            and last.command == "a8"
+            and Str.ends_with(ReversiText.render_after(last.transition), "Black wins.")
+    }
+}
+
+expect match ReversiText.computer({
+    board: List.repeat(1, 64), status: Reversi.Status.Won(Reversi.Player.Black), ply: 60,
+}, Reversi.Policy.Greedy) {
+    Err(ReversiText.Failure.Finished) => Bool.True
+    _ => Bool.False
+}

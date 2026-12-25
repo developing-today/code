@@ -51,7 +51,10 @@ func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("session is required"))
 		return
 	}
-	n := s.reg.ResumeSession(req.Session)
+	// A per-user key renews only the instances it created; another key's
+	// session reads as having no warm instances, so resume neither renews
+	// nor confirms it (#21056).
+	n := s.reg.ResumeSessionFor(req.Session, keyOwner(r.Context()))
 	if n == 0 {
 		writeErr(w, http.StatusNotFound, fmt.Errorf("no warm instances for session %q", req.Session))
 		return
@@ -61,10 +64,28 @@ func (s *Server) handleResume(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleSessions(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"sessions": sessionInventory(s.reg.Status()),
+		"sessions": ownedInventory(sessionInventory(s.reg.Status()), keyOwner(r.Context())),
 	})
+}
+
+// ownedInventory keeps the instances a per-user key created, so the
+// inventory never discloses another key's session handles (#21056). The
+// daemon owner (empty owner) sees every instance, as `mcpx status` does.
+// An instance a shared scope serves is listed only to the key that
+// created it.
+func ownedInventory(all []pool.InstanceStatus, owner string) []pool.InstanceStatus {
+	if owner == "" {
+		return all
+	}
+	out := []pool.InstanceStatus{}
+	for _, in := range all {
+		if in.Owner == owner {
+			out = append(out, in)
+		}
+	}
+	return out
 }
 
 // sessionInventory flattens every pool's instances into one list. The

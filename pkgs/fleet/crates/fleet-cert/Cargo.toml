@@ -31,6 +31,13 @@ x509-parser = "0.18"
 openssl = "0.10"
 serde = { workspace = true }
 serde_json = { workspace = true }
+# HTTP client for the live publication backends (publish_live.rs: R2
+# PUT/GET and live-host verification); the same ureq pin as the rest
+# of the fleet (rustls, no native-tls).
+ureq = { version = "3", default-features = false, features = [
+  "rustls",
+  "platform-verifier",
+] }
 sha2 = { workspace = true }
 time = { version = "0.3", features = ["parsing", "formatting"] }
 # PKCS#8 key wrapper rcgen's loader takes (rustls-pki-types).

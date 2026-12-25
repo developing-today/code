@@ -39,6 +39,10 @@ pub const STATE_SETS: &[(&str, &[&str])] = &[
         "field",
         &["default", "hover", "focus", "active", "disabled", "error"],
     ),
+    (
+        "preference",
+        &["default", "hover", "focus", "active", "disabled"],
+    ),
     ("link", &["default", "hover", "focus", "active", "disabled"]),
     ("tab", &["default", "hover", "focus", "active", "disabled"]),
     (
@@ -61,4 +65,69 @@ pub fn state_set(kind: &str) -> &'static [&'static str] {
         .iter()
         .find(|(k, _)| *k == kind)
         .map_or(DEFAULT_STATES, |(_, states)| *states)
+}
+
+/// Whether `kind` has an interactive state contract beyond [`DEFAULT_STATES`].
+#[must_use]
+pub fn is_interactive_kind(kind: &str) -> bool {
+    STATE_SETS.iter().any(|(k, _)| *k == kind)
+}
+
+/// Required interaction states for `kind` that are absent from `covered`,
+/// returned in table order (#5853 §2.3).
+#[must_use]
+pub fn missing_states(kind: &str, covered: &[&str]) -> Vec<&'static str> {
+    state_set(kind)
+        .iter()
+        .copied()
+        .filter(|required| !covered.contains(required))
+        .collect()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_sets_are_unique_and_include_default() {
+        let mut seen_kinds = std::collections::BTreeSet::new();
+        for (kind, states) in STATE_SETS {
+            assert!(
+                seen_kinds.insert(*kind),
+                "duplicate interactive kind {kind}"
+            );
+            assert!(
+                states.contains(&"default"),
+                "interactive kind {kind} must include default state"
+            );
+            let mut seen_states = std::collections::BTreeSet::new();
+            for state in *states {
+                assert!(
+                    seen_states.insert(*state),
+                    "duplicate state {state} in {kind}"
+                );
+            }
+            assert!(is_interactive_kind(kind));
+        }
+        assert!(!is_interactive_kind("text"));
+        assert_eq!(state_set("text"), DEFAULT_STATES);
+    }
+
+    #[test]
+    fn missing_states_reports_uncovered_required_states_in_table_order() {
+        assert_eq!(
+            missing_states("field", &["default", "hover", "focus"]),
+            vec!["active", "disabled", "error"]
+        );
+        assert!(
+            missing_states(
+                "button",
+                &["default", "hover", "focus", "active", "disabled"]
+            )
+            .is_empty()
+        );
+        assert_eq!(missing_states("card", &[]), vec!["default"]);
+        assert!(missing_states("card", &["default"]).is_empty());
+    }
 }

@@ -183,7 +183,15 @@ let
   # swapped in for the nixpkgs bun. Shells run on fleet hosts, where
   # the system loader exists and the repacked bun segfaults vitest;
   # sandbox derivations must never see bunPinned (#13751).
-  shellNativeBuildInputs = map (p: if p == pkgs.bun then bunPinned else p) nativeBuildInputs;
+  shellNativeBuildInputs = map (p: if p == pkgs.bun then bunPinned else p) nativeBuildInputs ++ [
+    # Playwright's TypeScript config loader uses Node ESM hooks; Bun installs
+    # the package but does not load that config path yet.
+    pkgs.nodejs
+  ]
+  # cachegrind counts instructions for the id-core hot-path gate
+  # (scripts/core_icount.py, #23063). Shell only: no check derivation
+  # needs it, and Valgrind supports Linux hosts only.
+  ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.valgrind ];
 in
 {
   inherit
@@ -265,6 +273,8 @@ in
     # Playwright E2E testing: use Nix-provided browsers
     export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
     export PLAYWRIGHT_BROWSERS_PATH="${pkgs.playwright-driver.browsers}"
+    export FONTCONFIG_FILE="${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}"
+    export FONTCONFIG_PATH="${pkgs.fontconfig}/etc/fonts"
 
     # nix develop reconstructs PATH, losing HM session paths.
     # Restore them: devshell → HM → system

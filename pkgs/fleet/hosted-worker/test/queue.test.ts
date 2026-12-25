@@ -820,6 +820,51 @@ test("block with a task dep rechecks through the store and unblocks when the dep
   assert.equal((await store.getTask(id))?.status, "queued");
 });
 
+test("dep-recheck rejects a negative limit before the store scan (#22827)", async () => {
+  const { store } = setup();
+  const depEnq = await enqueue(store, nativeEnv(), triagePacket(557));
+  const depId = (depEnq["row"] as JsonObject)["id"] as number;
+  await enqueue(store, nativeEnv(), fixPacket(558));
+  const claimed = await claim(store, nativeEnv(), { filter: "kind = small_fix" });
+  const id = (claimed["row"] as JsonObject)["id"] as number;
+  const blocked = await verb(store, nativeEnv(), "block", {
+    task_id: id,
+    worker: "worker-a",
+    blocker: "waiting on the triage",
+    reason_class: "dependency",
+    deps: [{ kind: "task", task_id: depId }],
+  });
+  assert.equal((blocked["row"] as JsonObject)["status"], "blocked");
+
+  // Count store scans: a negative limit must be refused before any
+  // listTasksPage call, so no unbounded D1/SQLite read can happen
+  // (a negative LIMIT means "no limit" there).
+  let scans = 0;
+  const listTasksPage = store.listTasksPage.bind(store);
+  store.listTasksPage = async (filter) => {
+    scans++;
+    return listTasksPage(filter);
+  };
+
+  const refused = await verb(store, nativeEnv(), "dep-recheck", { limit: -1 });
+  assert.equal(refused["exit"], 2);
+  assert.ok(String(refused["error"]).includes("limit"));
+  assert.equal(scans, 0);
+
+  // Default and positive limits keep their existing semantics.
+  const byDefault = await verb(store, nativeEnv(), "dep-recheck", {});
+  assert.equal(byDefault["ok"], true);
+  assert.equal((byDefault["row"] as JsonObject)["checked"] as number, 1);
+  assert.equal(scans, 1);
+  // The still-blocked recheck reschedules the row +900s; advance
+  // the clock so it is due again for the bounded scan.
+  clock += 901;
+  const bounded = await verb(store, nativeEnv(), "dep-recheck", { limit: 1 });
+  assert.equal(bounded["ok"], true);
+  assert.equal((bounded["row"] as JsonObject)["checked"] as number, 1);
+  assert.equal(scans, 2);
+});
+
 test("lane assignment, platform limits, and session binding follow the native rules", async () => {
   const { store } = setup();
   await enqueue(store, nativeEnv(), fixPacket());
@@ -1111,6 +1156,54 @@ test("triage completion enqueues the fix follow-on once and reuses it live", asy
   const secondId = (second["row"] as JsonObject)["id"] as number;
   const done2 = await verb(store, nativeEnv(), "complete", { task_id: secondId, worker: "worker-a", result: {} });
   assert.equal(done2["follow_on_task_id"], followOnId);
+});
+
+test("triage completion with a recorded follow_up successor does not clone a fix packet", async () => {
+  const { store } = setup();
+  await enqueue(store, nativeEnv(), triagePacket(777));
+  const claimed = await claim(store, nativeEnv(), {});
+  const triageId = (claimed["row"] as JsonObject)["id"] as number;
+  // The successor the triage filed: a live fix task for the same issue
+  // under its own dispatch-suffixed key (the 28470 shape: the triage
+  // filed #23275 and enqueued task 28469 for #23270).
+  await enqueue(
+    store,
+    nativeEnv(),
+    fixPacket(
+      777,
+      {},
+      {
+        dedupe_key: "repo-health:v1:fix:developing-today/code:issue:777:dispatch:abc12345",
+      },
+    ),
+  );
+  const successorId = (await store.allTasks()).sort((a, b) => b.id - a.id)[0].id;
+  assert.ok(successorId > triageId, "successor task exists");
+  const done = await verb(store, nativeEnv(), "complete", {
+    task_id: triageId,
+    worker: "worker-a",
+    result: {
+      triage_outcome: "follow_on",
+      disposition: {
+        checked_at: iso(clock),
+        source: "test",
+        issue: { number: 777, state: "open" },
+        pulls: [{ number: 999, state: "open" }],
+        verdict: "open_draft_with_followup",
+        follow_up: { task_id: successorId, reason: "the dispatch task owns the remaining fix" },
+      },
+    },
+  });
+  assert.equal(done["ok"], true, JSON.stringify(done));
+  assert.equal(done["follow_on_task_id"], undefined, "no fix clone is made when a follow_up is recorded");
+  const baseKey = "repo-health:v1:fix:developing-today/code:issue:777";
+  const baseRows = await store.tasksByDedupe("repo-health", baseKey);
+  assert.equal(baseRows.length, 0, "the triage key's base fix key holds no clone");
+  const events = await store.eventsForTask(triageId);
+  assert.ok(
+    events.some((e) => e.kind === "triage_follow_on_skipped"),
+    "skip is on the timeline",
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -1946,6 +2039,48 @@ test("reprioritize: no-op, queue-only sync note, invalid-type and terminal refus
   const terminal = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority: 20 });
   assert.equal(terminal["ok"], false);
   assert.ok(String(terminal["error"]).includes("is terminal (done)"), String(terminal["error"]));
+});
+
+test("quarantine-recheck: priority 15 is claimable but an external wait still owns the row (#23208)", async () => {
+  const { store } = setup();
+  const packet = fixPacket(23208, {}, { priority: 15 });
+  const enq = await enqueue(store, nativeEnv(), packet);
+  const id = (enq["row"] as JsonObject)["id"] as number;
+  const reason =
+    "quarantined by claim path: packet failed validation (#5444): packet.priority: 15 is not on the design scale [10, 20, 30, 40, 50, 70, 90]";
+  await store.updateTask(id, {
+    status: "blocked",
+    last_error: reason,
+    ready_condition: { kind: "external", event: "event_drain_report" },
+  });
+  await store.appendEvent(null, id, "blocked", { reason, via: "claim_payload_quarantine" }, iso(clock));
+  const held = await verb(store, hostedEnv(), "quarantine-recheck", { task_id: id });
+  assert.equal((held["row"] as JsonObject)["outcome"], "not_applicable");
+  assert.equal((await store.getTask(id))!.status, "blocked");
+  assert.equal(
+    (await store.eventsForTask(id)).some((e) => e.kind === "unblocked"),
+    false,
+  );
+
+  // A new wait can land between selection and write within one timestamp.
+  await store.updateTask(id, { ready_condition: null });
+  const update = store.conditionalUpdateTask.bind(store);
+  store.conditionalUpdateTask = async (taskId, guard, patch) => {
+    await store.updateTask(taskId, { ready_condition: { kind: "external", event: "new_report" } });
+    return update(taskId, guard, patch);
+  };
+  const raced = await verb(store, hostedEnv(), "quarantine-recheck", { task_id: id });
+  assert.equal((raced["row"] as JsonObject)["outcome"], "release_raced");
+  assert.equal((await store.getTask(id))!.status, "blocked");
+  store.conditionalUpdateTask = update;
+
+  // Simulate the external owner clearing its condition.
+  await store.updateTask(id, { ready_condition: null });
+  const released = await verb(store, hostedEnv(), "quarantine-recheck", { task_id: id });
+  assert.equal((released["row"] as JsonObject)["outcome"], "released");
+  const taken = await claim(store, hostedEnv(), { worker: "priority-test" });
+  assert.equal((taken["row"] as JsonObject)["id"], id);
+  assert.equal((taken["row"] as JsonObject)["priority"], 15);
 });
 
 test("quarantine-recheck: a quarantine that no longer reproduces releases the row (#18274)", async () => {

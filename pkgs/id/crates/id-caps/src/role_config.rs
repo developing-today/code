@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use crate::agent_delegation::{AgentId, MAX_LIFETIME_SECS, MIN_LIFETIME_SECS};
 use crate::mcp_policy::Quota;
 use crate::world_caps::MAX_NAME_BYTES;
+use crate::world_powers::WorldPowers;
 use crate::world_scopes::WorldScopes;
 
 /// Audit event kind for creating a role definition.
@@ -127,6 +128,11 @@ pub struct RoleDefinition {
     pub quota_class: QuotaClass,
     /// Review policy for agents holding the role.
     pub review: ReviewPolicy,
+    /// Operator powers granted with the role (#21488 §5). Admin-issued
+    /// only; empty by default, so configuration written before powers
+    /// existed loads unchanged. Only recognized power bits.
+    #[serde(default, skip_serializing_if = "crate::world_powers::powers_are_empty")]
+    pub powers: WorldPowers,
 }
 
 impl RoleDefinition {
@@ -145,6 +151,9 @@ impl RoleDefinition {
         }
         if WorldScopes::from_bits(self.ceiling.bits()).is_none() {
             return Err(RoleConfigError::BadCeilingBits);
+        }
+        if WorldPowers::from_bits(self.powers.bits()).is_none() {
+            return Err(RoleConfigError::BadPowerBits);
         }
         if !(MIN_LIFETIME_SECS..=MAX_LIFETIME_SECS).contains(&self.lifetime_min_secs)
             || !(MIN_LIFETIME_SECS..=MAX_LIFETIME_SECS).contains(&self.lifetime_max_secs)
@@ -196,6 +205,7 @@ pub fn starter_roles() -> Vec<RoleDefinition> {
                 queue_above_ceiling: false,
                 digest_every_refusals: 10,
             },
+            powers: WorldPowers::EMPTY,
         },
         RoleDefinition {
             name: "participant".to_owned(),
@@ -221,6 +231,7 @@ pub fn starter_roles() -> Vec<RoleDefinition> {
                 queue_above_ceiling: false,
                 digest_every_refusals: 10,
             },
+            powers: WorldPowers::EMPTY,
         },
         RoleDefinition {
             name: "archivist-editor".to_owned(),
@@ -246,6 +257,7 @@ pub fn starter_roles() -> Vec<RoleDefinition> {
                 queue_above_ceiling: true,
                 digest_every_refusals: 5,
             },
+            powers: WorldPowers::EMPTY,
         },
     ]
 }
@@ -322,6 +334,8 @@ pub enum RoleConfigError {
     /// The ceiling names scope bits the vocabulary does not
     /// recognize.
     BadCeilingBits,
+    /// The powers name bits the power vocabulary does not recognize.
+    BadPowerBits,
     /// The lifetime bounds fall outside the v1 §9.2 range, or min
     /// exceeds max.
     BadLifetimeBounds,
@@ -344,6 +358,7 @@ impl RoleConfigError {
         match self {
             Self::BadName => "bad_name",
             Self::BadCeilingBits => "bad_ceiling_bits",
+            Self::BadPowerBits => "bad_power_bits",
             Self::BadLifetimeBounds => "bad_lifetime_bounds",
             Self::BadReplenishment => "bad_replenishment",
             Self::UnknownRole => "unknown_role",
@@ -857,5 +872,38 @@ mod tests {
         assert!(
             matches!(session.refresh_ceiling(foreign), Err(refusal) if matches!(refusal.kind, RefusalKind::Ceiling))
         );
+    }
+
+    /// #21488 slice 2: a role definition written before `powers` existed
+    /// loads with no powers and serializes byte-for-byte as before; a
+    /// definition with powers round-trips them; unknown power bits are
+    /// refused by `validate`.
+    #[test]
+    fn powers_are_optional_round_trip_and_validate() {
+        let legacy = participant();
+        let mut value = serde_json::to_value(&legacy).unwrap();
+        assert!(
+            value.get("powers").is_none(),
+            "empty powers are not written"
+        );
+        value.as_object_mut().unwrap().remove("powers");
+        let loaded: RoleDefinition = serde_json::from_value(value).unwrap();
+        assert_eq!(loaded.powers, WorldPowers::EMPTY);
+        assert_eq!(loaded, legacy);
+
+        let mut steward = participant();
+        steward.name = "steward".to_owned();
+        steward.powers = WorldPowers::MUTE.union(WorldPowers::SEE_LOCKS);
+        assert_eq!(steward.validate(), Ok(()));
+        let json = serde_json::to_value(&steward).unwrap();
+        assert_eq!(json["powers"], json!(72));
+        let back: RoleDefinition = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(back.powers, steward.powers);
+
+        let mut bad = json;
+        bad["powers"] = json!(1 << 12);
+        let bad: RoleDefinition = serde_json::from_value(bad).unwrap();
+        assert_eq!(bad.validate(), Err(RoleConfigError::BadPowerBits));
+        assert_eq!(RoleConfigError::BadPowerBits.code(), "bad_power_bits");
     }
 }

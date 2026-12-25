@@ -433,17 +433,21 @@ function isProvenance(v: unknown): boolean {
 }
 
 /**
- * The first structural check an orchestration section fails, as a short
+ * The first validation check an orchestration section fails, as a short
  * field name — or null when the section is valid (#1140: a present-but-
  * invalid section must be diagnosable, not silently "absent"). This is
  * the single source of truth behind isOrchestrationSection, so the
  * diagnosis can never drift from the gate itself.
  */
-export function orchestrationSectionProblem(v: unknown): string | null {
+/** Future-skew tolerance for generatedAt stamps (#1564; the aggregator-wide 60s convention ruled for #1541). */
+export const GENERATED_AT_FUTURE_SKEW_MS = 60_000;
+
+export function orchestrationSectionProblem(v: unknown, now = Date.now()): string | null {
   if (typeof v !== "object" || v === null) return "not an object";
   const s = v as Partial<OrchestrationSection>;
   if (s.version !== 1) return "version";
   if (!isIsoDate(s.generatedAt)) return "generatedAt";
+  if (Date.parse(s.generatedAt) - now > GENERATED_AT_FUTURE_SKEW_MS) return "generatedAt";
   if (typeof s.runId !== "string") return "runId";
   if (!isProvenance(s.provenance)) return "provenance";
   if (typeof s.tiers !== "object" || s.tiers === null) return "tiers";
@@ -482,9 +486,6 @@ export const ORCHESTRATION_STALE_MS = 90 * 60_000;
 export const FEED_COLLECTOR_CADENCE_MS = 5 * 60_000;
 export const FEED_STALE_MS = 2 * FEED_COLLECTOR_CADENCE_MS;
 
-/** Future-skew tolerance for generatedAt stamps (#1564; the aggregator-wide 60s convention ruled for #1541). */
-export const GENERATED_AT_FUTURE_SKEW_MS = 60_000;
-
 /**
  * The diagnosis behind the honesty surfaces (#1139/#1140): a section
  * the aggregator holds is in exactly one of these states. "invalid"
@@ -504,13 +505,22 @@ export interface SectionDiagnosis {
 
 export function diagnoseOrchestrationSection(v: unknown, now = Date.now()): SectionDiagnosis {
   if (v === null || v === undefined) return { state: "absent" };
-  const problem = orchestrationSectionProblem(v);
-  if (problem !== null) return { state: "invalid", failedChecks: [problem] };
+  const problem = orchestrationSectionProblem(v, now);
+  if (problem !== null) {
+    const section = v as Partial<OrchestrationSection>;
+    const hasValidFutureStamp =
+      problem === "generatedAt" &&
+      isIsoDate(section.generatedAt) &&
+      Date.parse(section.generatedAt) - now > GENERATED_AT_FUTURE_SKEW_MS;
+    return {
+      state: "invalid",
+      failedChecks: [problem],
+      ...(hasValidFutureStamp && typeof section.generatedAt === "string" ? { generatedAt: section.generatedAt } : {}),
+      ...(hasValidFutureStamp && typeof section.runId === "string" ? { runId: section.runId } : {}),
+    };
+  }
   const s = v as OrchestrationSection;
   const parsedAt = Date.parse(s.generatedAt);
-  if (parsedAt - now > GENERATED_AT_FUTURE_SKEW_MS) {
-    return { state: "invalid", failedChecks: ["generatedAt"], generatedAt: s.generatedAt, runId: s.runId };
-  }
   const ageMs = Math.max(0, now - parsedAt);
   return {
     state: ageMs > ORCHESTRATION_STALE_MS ? "stale" : "live",
@@ -918,6 +928,12 @@ export function sanitizeQuotaView(quota: QuotaView): QuotaSanitization {
     pools: keptPools,
     burn: burn?.values ?? [],
     choices,
+    // Fail closed on a present-but-non-array credentialLifecycle
+    // (#25920): arrayOf returned null, the drop is counted above,
+    // and the raw value must not ride through on the ...quota
+    // spread — the same shape activeSessions uses for a malformed
+    // section.
+    ...(quota.credentialLifecycle !== undefined && !lifecycleRows ? { credentialLifecycle: [] } : {}),
     ...(lifecycleRows
       ? {
           credentialLifecycle: lifecycleRows.values.map((row) => ({

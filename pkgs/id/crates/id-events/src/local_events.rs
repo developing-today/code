@@ -36,6 +36,7 @@ use id_core::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
+use id_core::id_shape::ContentId;
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_core::waiting::{AuthorKey, WaitingLimits};
@@ -61,11 +62,13 @@ use id_store::tag_claims::{
     CLEAR_KIND, Claim, LocalClaim, MAX_CLEAR_CLAIMS, SET_KIND, TagOp, TagScope, check_op,
 };
 
+mod discussions;
 mod navigation;
 mod talk;
 mod talk_binding;
 mod threads;
 
+pub use discussions::{DiscussionDraft, DiscussionError, DiscussionPost, discussion_target};
 pub use navigation::LEGACY_RECEIPT;
 pub use talk::{NOT_VISIBLE as OBJECT_NOT_VISIBLE, TalkEntry};
 pub use talk_binding::ObjectTalk;
@@ -447,7 +450,10 @@ impl LocalEvents {
     /// Signs a local event into its fixed `id/events` carrier and admits it before the store
     /// commit. The stable operation ID is the signed event ID, so a retry resolves through the
     /// durable ledger instead of executing the commit step a second time.
-    fn admit_local_event(&self, event: &Event, body: Option<&[u8]>) -> Result<Hash> {
+    /// The signed carrier envelope [`LocalEvents::admit_local_event`] wraps
+    /// `event` in, built without admitting anything: the same body, payload
+    /// and signature the admission path produces for this event.
+    fn envelope_for(&self, event: &Event) -> Result<Envelope> {
         let payload_id = PayloadId::of(HashProfile::RawBlake3_256, &event.bytes)?;
         let payload_length = u64::try_from(event.bytes.len())?;
         let envelope_body = Body {
@@ -463,25 +469,58 @@ impl LocalEvents {
             payload_length,
         };
         let carrier_key = ed25519_dalek::SigningKey::from_bytes(self.key.as_bytes());
-        let envelope = Envelope::sign(envelope_body, event.bytes.clone(), &carrier_key)?;
+        Ok(Envelope::sign(
+            envelope_body,
+            event.bytes.clone(),
+            &carrier_key,
+        )?)
+    }
+
+    fn admit_local_event(&self, event: &Event, body: Option<&[u8]>) -> Result<Hash> {
+        self.admit_local_event_with_talk_body_material(event, body, None)
+    }
+
+    fn admit_local_event_with_talk_body_material(
+        &self,
+        event: &Event,
+        body: Option<&[u8]>,
+        talk_material: Option<(&ContentId, &[u8])>,
+    ) -> Result<Hash> {
+        if body.is_none() && talk_material.is_some() {
+            bail!("talk body material requires an event body");
+        }
+        let envelope = self.envelope_for(event)?;
         let operation_id = OperationId::new(format!("local-event-{}", event.id.to_hex()))?;
 
         let mut rejection = None;
         let outcome = match self.store.write(|store| {
-            self.admission
-                .events
-                .admit_with_body(
+            let outcome = match (body, talk_material) {
+                (Some(body), Some((commitment, material))) => {
+                    self.admission.events.admit_with_talk_body_material(
+                        store,
+                        operation_id,
+                        &envelope,
+                        body,
+                        commitment,
+                        material,
+                        &self.admission.context,
+                        now_ms(),
+                    )
+                }
+                (None, Some(_)) => unreachable!("validated before entering the store"),
+                (body, None) => self.admission.events.admit_with_body(
                     store,
                     operation_id,
                     &envelope,
                     body,
                     &self.admission.context,
                     now_ms(),
-                )
-                .map_err(|error| {
-                    rejection = Some(error.to_string());
-                    TraitStoreError::Unsupported("local producer admission refused")
-                })
+                ),
+            };
+            outcome.map_err(|error| {
+                rejection = Some(error.to_string());
+                TraitStoreError::Unsupported("local producer admission refused")
+            })
         }) {
             Ok(outcome) => outcome,
             Err(error) => {
@@ -715,6 +754,90 @@ impl LocalEvents {
         })
     }
 
+    /// The bytes one [`LocalEvents::publish`] of `content` would add to the
+    /// store's directory, projected before anything is written: the signed
+    /// carrier envelope of the document event and of each tag-claim event
+    /// the publish would record, exactly as the admission path encodes
+    /// them, plus the content bytes the document names. Callers enforcing
+    /// a storage budget refuse a publish whose projected post-save size
+    /// would cross the budget instead of discovering the overrun after
+    /// the write (#23571). The projection builds and signs the very
+    /// events the publish would record, against the current chain, and
+    /// mutates nothing.
+    ///
+    /// # Errors
+    ///
+    /// Fails exactly where the publish itself would fail before recording
+    /// anything: a refused media type or tag, a duplicated tag, or a
+    /// store read that cannot be completed.
+    pub fn publish_projected_bytes(
+        &self,
+        media_type: &str,
+        content: &[u8],
+        tags: &[(String, Option<String>)],
+    ) -> Result<u64> {
+        let document = DocumentRef::for_bytes(media_type, content)?;
+        let mut seen = HashSet::with_capacity(tags.len());
+        for (name, value) in tags {
+            check_tag(name, value.as_deref())?;
+            if !seen.insert((name, value)) {
+                bail!("a publish names the same tag twice");
+            }
+        }
+        let after = self.bounded_after(&[])?;
+        let author = self.author();
+        let chain = self
+            .read_store(|store| store.chain(&author))?
+            .unwrap_or_default();
+        let mut seq = chain.next_seq;
+        let mut backlink = chain.head;
+        let mut total = u64::try_from(content.len())?;
+        let document_event = self.build_event_at(
+            after.clone(),
+            seq,
+            backlink,
+            DOCUMENT_KIND,
+            None,
+            None,
+            Some(document),
+            None,
+            None,
+            None,
+            None,
+        )?;
+        total = total.saturating_add(u64::try_from(
+            self.envelope_for(&document_event)?.canonical_bytes()?.len(),
+        )?);
+        seq += 1;
+        backlink = Some(document_event.id);
+        for (name, value) in tags {
+            let op = TagOp::Set {
+                subject: document_event.id,
+                name: name.clone(),
+                value: value.clone(),
+            };
+            let claim_event = self.build_event_at(
+                after.clone(),
+                seq,
+                backlink,
+                SET_KIND,
+                None,
+                Some(op),
+                None,
+                None,
+                None,
+                None,
+                None,
+            )?;
+            total = total.saturating_add(u64::try_from(
+                self.envelope_for(&claim_event)?.canonical_bytes()?.len(),
+            )?);
+            seq += 1;
+            backlink = Some(claim_event.id);
+        }
+        Ok(total)
+    }
+
     /// Sends `message` as a `chat.message.v1` event in the channel `group`, and returns
     /// the event's ID.
     ///
@@ -728,6 +851,15 @@ impl LocalEvents {
     /// Fails if the message is refused by [`ChatMessage::check`], the node is not a
     /// member, the send rate is exhausted, or the store cannot record the event.
     pub fn send_chat(&mut self, group: Hash, message: ChatMessage) -> Result<Hash> {
+        self.send_chat_after(group, message, &[])
+    }
+
+    fn send_chat_after(
+        &mut self,
+        group: Hash,
+        message: ChatMessage,
+        required: &[Hash],
+    ) -> Result<Hash> {
         message.check()?;
         let author = self.author();
         if !self
@@ -754,7 +886,7 @@ impl LocalEvents {
             None,
             Some(message),
             None,
-            &[],
+            required,
         )
     }
 
@@ -1465,11 +1597,67 @@ impl LocalEvents {
         anchor: Option<ChatAnchor>,
         required: &[Hash],
     ) -> Result<Hash> {
+        let event = self.build_event(
+            kind, group, tag, document, removes, note, chat, anchor, required,
+        )?;
+        self.admit_local_event(&event, None)
+    }
+
+    /// Builds and signs the event [`LocalEvents::record`] would admit,
+    /// without admitting it: the chain state and the `after` frontier are
+    /// read exactly as the record path reads them.
+    #[allow(clippy::too_many_arguments)]
+    fn build_event(
+        &self,
+        kind: &str,
+        group: Option<Hash>,
+        tag: Option<TagOp>,
+        document: Option<DocumentRef>,
+        removes: Option<Hash>,
+        note: Option<NoteOp>,
+        chat: Option<ChatMessage>,
+        anchor: Option<ChatAnchor>,
+        required: &[Hash],
+    ) -> Result<Event> {
         let author = self.author();
         let after = self.bounded_after(required)?;
         let chain = self
             .read_store(|store| store.chain(&author))?
             .unwrap_or_default();
+        self.build_event_at(
+            after,
+            chain.next_seq,
+            chain.head,
+            kind,
+            group,
+            tag,
+            document,
+            removes,
+            note,
+            chat,
+            anchor,
+        )
+    }
+
+    /// Signs one event at an explicit chain position, with an explicit
+    /// `after` frontier: the shared construction behind
+    /// [`LocalEvents::build_event`] and the publish projection, so a
+    /// projected event is byte-identical to the recorded one.
+    #[allow(clippy::too_many_arguments)]
+    fn build_event_at(
+        &self,
+        after: Vec<Hash>,
+        seq: p2panda_core::SeqNum,
+        backlink: Option<Hash>,
+        kind: &str,
+        group: Option<Hash>,
+        tag: Option<TagOp>,
+        document: Option<DocumentRef>,
+        removes: Option<Hash>,
+        note: Option<NoteOp>,
+        chat: Option<ChatMessage>,
+        anchor: Option<ChatAnchor>,
+    ) -> Result<Event> {
         let ext = ChainExt {
             kind: kind.to_owned(),
             group,
@@ -1485,8 +1673,7 @@ impl LocalEvents {
             anchor,
             thread: None,
         };
-        let event = sign(&self.key, chain.next_seq, chain.head, None, ext)?;
-        self.admit_local_event(&event, None)
+        Ok(sign(&self.key, seq, backlink, None, ext)?)
     }
 }
 
@@ -1689,6 +1876,57 @@ mod tests {
             events.set_tag(published.id, "topic", Some("mine")).unwrap();
             let (cleared, _) = events.clear_tag(published.id, "topic").unwrap();
             assert_eq!(cleared, 1);
+        }
+    }
+
+    #[test]
+    fn test_reopened_writer_preserves_backlink_at_the_after_boundary() {
+        // The v1 after cap trims dependency names, not stored author heads.
+        // The writer's own latest event must survive separately as its backlink.
+        for foreign in [32u8, 33] {
+            let dir = tempfile::TempDir::new().unwrap();
+            for byte in 1..=foreign {
+                foreign_claim(dir.path(), byte, id(200), "topic");
+            }
+            let mut writer = LocalEvents::open(dir.path(), key(0)).unwrap();
+            let first = writer.create_note("text/plain", b"first").unwrap();
+            let author = writer.author();
+            let before: Vec<_> = writer
+                .frontier()
+                .unwrap()
+                .into_iter()
+                .filter(|head| head.author != author)
+                .collect();
+            assert_eq!(before.len(), usize::from(foreign));
+            let expected: Vec<_> = before
+                .iter()
+                .take(MAX_AFTER)
+                .map(|head| head.event)
+                .collect();
+            drop(writer);
+
+            let mut writer = LocalEvents::open(dir.path(), key(0)).unwrap();
+            let second = writer.create_note("text/plain", b"second").unwrap();
+            let applied = writer
+                .read_store(|store| store.applied_events(&author, None, None, usize::MAX))
+                .unwrap();
+            let event = applied.iter().find(|event| event.id == second).unwrap();
+            assert_eq!(event.header.backlink, Some(first));
+            assert_eq!(event.header.extensions.after, expected);
+            assert!(!event.header.extensions.after.contains(&first));
+            let frontier = writer.frontier().unwrap();
+            assert!(
+                frontier
+                    .iter()
+                    .any(|head| head.author == author && head.event == second)
+            );
+            assert_eq!(
+                frontier
+                    .into_iter()
+                    .filter(|head| head.author != author)
+                    .collect::<Vec<_>>(),
+                before
+            );
         }
     }
 
@@ -2472,6 +2710,97 @@ mod chat_tests {
     fn about_anchor(object: Hash, author: AuthorKey) -> ChatAnchor {
         use id_store::chat_anchor::{AnchorRelation, ObjectRef};
         ChatAnchor::bind(ObjectRef::new(object, author), AnchorRelation::About, None).unwrap()
+    }
+
+    impl LocalEvents {
+        /// Two members with independent stores and the same signed group.
+        pub(crate) fn discussion_pair(a: &Path, b: &Path) -> (Self, Self, Hash) {
+            let (alice, bob) = (key(71), key(72));
+            let (create, body) = create_event(&alice, &bob);
+            (
+                node(a, alice, &create, &body),
+                node(b, bob, &create, &body),
+                create.id,
+            )
+        }
+    }
+
+    // Oracle: two replicas of the signed log produce the same graph. Unknown,
+    // wrong-target and cross-group references never become local posts.
+    #[test]
+    fn test_discussion_exchange_and_audience() {
+        let (alice, bob) = (key(61), key(62));
+        let (create, body) = create_event(&alice, &bob);
+        let group = create.id;
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let c = tempfile::tempdir().unwrap();
+        let mut first = node(a.path(), alice, &create, &body);
+        let mut second = node(b.path(), bob, &create, &body);
+        let mut outsider = node(c.path(), key(63), &create, &body);
+        let image = Hash::digest(b"image");
+        let mut draft = DiscussionDraft {
+            target: "https://EXAMPLE.org:443/note#p1".into(),
+            text: "  From the editor  ".into(),
+            category: Some("design".into()),
+            image: Some(format!("content/raw-blake3-256.{}", image.to_hex())),
+            reply_to: None,
+            quote: None,
+        };
+        assert!(matches!(
+            outsider.discussions(group),
+            Err(DiscussionError::Forbidden)
+        ));
+        assert!(matches!(
+            outsider.send_discussion(group, draft.clone()),
+            Err(DiscussionError::Forbidden)
+        ));
+        let source = first.send_discussion(group, draft.clone()).unwrap();
+        assert_eq!(source.draft.text, "From the editor");
+        assert_eq!(source.draft.target, "https://example.org/note#p1");
+        assert_eq!(
+            first.chat_timeline(group).unwrap()[0].message.links[0].hash,
+            image
+        );
+        draft.image = None;
+        draft.text = "A reply".into();
+        draft.reply_to = Some(source.id);
+        assert!(matches!(
+            second.send_discussion(group, draft.clone()),
+            Err(DiscussionError::Reference)
+        ));
+        exchange(&first, &mut second);
+        let reply = second.send_discussion(group, draft.clone()).unwrap();
+        draft.target = "id:app/forum".into();
+        assert!(matches!(
+            second.send_discussion(group, draft.clone()),
+            Err(DiscussionError::Reference)
+        ));
+        draft.reply_to = None;
+        draft.quote = Some(reply.id);
+        draft.text = "Cross-app quote".into();
+        let quote = second.send_discussion(group, draft.clone()).unwrap();
+        // Simulate a peer that sends a valid signed chat payload without
+        // its required typed quote link. It must not enter the projection.
+        let row = second.chat_timeline(group).unwrap().pop().unwrap();
+        assert_eq!(row.message.links[0].hash, reply.id);
+        assert_eq!(row.message.links[0].author, second.author());
+        second
+            .send_chat(group, ChatMessage::new(&row.message.text, vec![]).unwrap())
+            .unwrap();
+        exchange(&second, &mut first);
+        assert_eq!(first.discussions(group).unwrap(), [source, reply, quote]);
+        assert_eq!(
+            first.discussions(group).unwrap(),
+            second.discussions(group).unwrap()
+        );
+        let (other, bytes) = create_event(&key(64), &key(62));
+        second.store.ingest(&other.bytes, Some(&bytes), 0).unwrap();
+        assert!(matches!(
+            second.send_discussion(other.id, draft),
+            Err(DiscussionError::Reference)
+        ));
+        assert!(second.discussions(other.id).unwrap().is_empty());
     }
 
     #[test]

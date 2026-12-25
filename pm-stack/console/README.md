@@ -691,3 +691,18 @@ that is checked on a device in CI, not only in a desktop browser: the
 `pm-console-android-offline` workflow starts an emulator, installs the
 built APK, and drives it against the demo edge with the network off
 and on again.
+
+## Process intervals
+
+While the console process is alive, it owns three recurring intervals inventoried in
+`doc/fleet-schedule-registry.md` (Surface 6):
+
+- **State refresh (`pm-stack/console/src/docs.ts`, `Docs.start`):** polls every 5 seconds
+  (`everyMs = 5_000`) while the app was opened within the last 10 minutes (`WATCH_MS`).
+- **Notifier (`pm-stack/console/src/notify.ts`, `Notifier.start`):** polls every 60 seconds
+  (`everyMs = 60_000`) while at least one device is subscribed.
+- **Edge sync (`pm-stack/console/src/sync.ts`, `EdgeLink.start`):** reports every 5 to 30
+  seconds (`FAST_MS = 5_000`, `IDLE_MS = 30_000`) when `PM_CONSOLE_EDGE_URL` is configured.
+
+Update `doc/fleet-schedule-registry.md` (Surface 6) in the same pass whenever these
+cadences or entrypoints change.

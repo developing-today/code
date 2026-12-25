@@ -55,7 +55,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -121,10 +127,18 @@ fn five_event_replays_return_identical_already_committed_receipt() {
     let env = carrier_domain(EVENTS_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
 
     let first = admission
-        .admit(&mut store, op("op-ev-idem"), &env, &ctx("alice", TENANT_A), 0)
+        .admit(
+            &mut store,
+            op("op-ev-idem"),
+            &env,
+            &ctx("alice", TENANT_A),
+            0,
+        )
         .unwrap();
     let first_id = match first {
-        EventsAdmissionOutcome::Committed { receipt, ingest, .. } => {
+        EventsAdmissionOutcome::Committed {
+            receipt, ingest, ..
+        } => {
             assert!(matches!(ingest, Ingest::Accepted { .. }));
             *receipt.envelope_id()
         }
@@ -133,7 +147,13 @@ fn five_event_replays_return_identical_already_committed_receipt() {
 
     for _ in 0..5 {
         let replay = admission
-            .admit(&mut store, op("op-ev-idem"), &env, &ctx("alice", TENANT_A), 0)
+            .admit(
+                &mut store,
+                op("op-ev-idem"),
+                &env,
+                &ctx("alice", TENANT_A),
+                0,
+            )
             .unwrap();
         match replay {
             EventsAdmissionOutcome::AlreadyCommitted { receipt } => {

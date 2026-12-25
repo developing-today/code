@@ -1,6 +1,7 @@
 package elicit
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -31,10 +32,10 @@ func StorePath(stateDir string) string {
 // CLI: <effective logging.dir>/elicit.db — the logging directory is
 // honoured as a migration source only; the destination is always
 // StorePath). Migration preserves pending questions: files are renamed
-// into place, with a copy-then-delete fallback when a rename cannot
-// cross filesystems. If migration fails outright, the legacy store is
-// opened where it lies, tightened in place, rather than leaving the
-// broker unusable or stranding its questions.
+// into temporary files and published together only after every copy
+// succeeds. If migration fails, partial destination files are removed
+// and the intact legacy store is opened where it lies, tightened in
+// place, rather than leaving the broker unusable or stranding questions.
 //
 // The store directory is created and held at defaults.DirMode (0700)
 // and the database files at 0600. Tightening is chmod-if-looser and
@@ -89,27 +90,36 @@ func lockStoreDir(dir string) (func(), error) {
 // openAt is OpenAt under the store lock: migrate (if needed), open,
 // tighten.
 func openAt(dest, legacyPath string) (*Broker, error) {
+	return openAtWithMigration(dest, legacyPath, migrateStore)
+}
+
+// openAtWithMigration is openAt with the migration step injected so its
+// failure behavior can be tested without relying on filesystem-specific
+// cross-device rename failures.
+func openAtWithMigration(dest, legacyPath string, migrate func(string, string) error) (*Broker, error) {
 	if legacyPath != "" && legacyPath != dest {
 		_, destErr := os.Stat(dest)
 		_, legacyErr := os.Stat(legacyPath)
 		if os.IsNotExist(destErr) && legacyErr == nil {
-			if err := migrateStore(legacyPath, dest); err != nil {
-				if _, derr := os.Stat(dest); derr != nil {
-					// Migration failed and no store appeared (a
-					// concurrent opener that won the rename leaves
-					// dest in place, handled by the stat above):
-					// fall back to the legacy store, tightened in
-					// place.
-					b, oerr := Open(legacyPath)
-					if oerr != nil {
-						return nil, oerr
-					}
-					if terr := tightenFiles(legacyPath); terr != nil {
-						_ = b.Close()
-						return nil, fmt.Errorf("tightening legacy elicitation store: %w", terr)
-					}
-					return b, nil
+			if err := migrate(legacyPath, dest); err != nil {
+				if cleanupErr := removeStoreFiles(dest); cleanupErr != nil {
+					return nil, fmt.Errorf("migration failed: %v; removing partial destination: %w", err, cleanupErr)
 				}
+				if _, legacyErr := os.Stat(legacyPath); legacyErr != nil {
+					return nil, fmt.Errorf("migration failed and legacy store is unavailable: %w", err)
+				}
+				// Never open a destination after a failed migration,
+				// even when the main database file was copied. Its WAL
+				// may still be the only copy of a pending request.
+				b, oerr := Open(legacyPath)
+				if oerr != nil {
+					return nil, fmt.Errorf("migration failed (%v); opening legacy store: %w", err, oerr)
+				}
+				if terr := tightenFiles(legacyPath); terr != nil {
+					_ = b.Close()
+					return nil, fmt.Errorf("tightening legacy elicitation store: %w", terr)
+				}
+				return b, nil
 			}
 		}
 	}
@@ -131,8 +141,9 @@ func openAt(dest, legacyPath string) (*Broker, error) {
 	return b, nil
 }
 
-// migrateStore moves the legacy database (and any WAL/SHM sidecars)
-// to dest, preserving every stored question.
+// migrateStore copies the legacy database and any WAL/SHM sidecars to
+// temporary files first. It publishes the destination only after every
+// source file has been copied successfully, then removes the legacy files.
 func migrateStore(legacyPath, dest string) error {
 	dir := filepath.Dir(dest)
 	if err := os.MkdirAll(dir, defaults.DirMode); err != nil {
@@ -141,31 +152,82 @@ func migrateStore(legacyPath, dest string) error {
 	if err := tighten(dir, defaults.DirMode); err != nil {
 		return err
 	}
+	type stagedFile struct {
+		source string
+		dest   string
+		temp   string
+	}
+	staged := make([]stagedFile, 0, 3)
+	cleanupTemps := func() error {
+		var cleanupErr error
+		for _, file := range staged {
+			if err := os.Remove(file.temp); err != nil && !os.IsNotExist(err) {
+				cleanupErr = errors.Join(cleanupErr, err)
+			}
+		}
+		return cleanupErr
+	}
 	for _, suffix := range []string{"", "-wal", "-shm"} {
 		src, dst := legacyPath+suffix, dest+suffix
 		if _, err := os.Stat(src); err != nil {
 			if os.IsNotExist(err) {
 				continue
 			}
+			_ = cleanupTemps()
 			return err
 		}
-		if err := os.Rename(src, dst); err == nil {
-			continue
+		if _, err := os.Lstat(dst); err == nil {
+			_ = cleanupTemps()
+			return fmt.Errorf("migration destination already exists: %s", dst)
+		} else if !os.IsNotExist(err) {
+			_ = cleanupTemps()
+			return err
 		}
-		// A rename can fail across filesystems, or because a
-		// concurrent opener already moved the file. Copy, then
-		// delete the original.
-		if err := copyFile(src, dst); err != nil {
-			if suffix == "" {
-				if _, derr := os.Stat(dest); derr == nil {
-					continue // a concurrent opener won; its copy stands
-				}
+		file, err := os.CreateTemp(dir, ".elicit-migration-*")
+		if err != nil {
+			_ = cleanupTemps()
+			return err
+		}
+		temp := file.Name()
+		if err := file.Close(); err != nil {
+			_ = os.Remove(temp)
+			_ = cleanupTemps()
+			return err
+		}
+		staged = append(staged, stagedFile{source: src, dest: dst, temp: temp})
+		if err := copyFile(src, temp); err != nil {
+			_ = cleanupTemps()
+			return err
+		}
+	}
+
+	published := make([]string, 0, len(staged))
+	for _, file := range staged {
+		if err := os.Rename(file.temp, file.dest); err != nil {
+			for _, path := range published {
+				_ = os.Remove(path)
 			}
+			_ = cleanupTemps()
 			return err
 		}
-		_ = os.Remove(src)
+		published = append(published, file.dest)
+	}
+	for _, file := range staged {
+		// A complete destination is already published. Leaving an old
+		// source file behind is safe; a later opener uses the destination.
+		_ = os.Remove(file.source)
 	}
 	return nil
+}
+
+func removeStoreFiles(path string) error {
+	var cleanupErr error
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if err := os.Remove(path + suffix); err != nil && !os.IsNotExist(err) {
+			cleanupErr = errors.Join(cleanupErr, err)
+		}
+	}
+	return cleanupErr
 }
 
 func copyFile(src, dst string) error {

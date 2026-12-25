@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="connect-src 'none'; img-src 'none'; media-src 'none'; frame-src 'none'; form-action 'none'"
+    />
+    <title>Table Workshop · ID</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231b2434'/%3E%3Crect x='4' y='4' width='24' height='24' rx='5' fill='none' stroke='%23ffd58a' stroke-width='2'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='monospace' font-size='18' font-weight='bold' fill='%23fff4dc'%3ET%3C/text%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="./workshop.css" />
+    <script type="module" src="./app.mjs"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <header>
+      <strong><b>ID</b> Explorer</strong>
+      <a href="/try/store/">Open Launchpad</a>
+    </header>
+    <main id="main-content" tabindex="-1">
+      <h1>Table Workshop</h1>
+      <p class="intro">
+        Clean a spreadsheet, keep the columns you need and download a new copy.
+        Pasted text and filters are cached locally offline and sync privately to
+        Cloudflare when opened on Launchpad while signed in. Imported files stay
+        in this tab unless you choose to save them.
+      </p>
+      <div class="buttons">
+        <input
+          type="file"
+          accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain"
+          id="file"
+          hidden
+        />
+        <button type="button" class="primary" id="open">Open file</button>
+        <button type="button" id="paste">Paste text</button>
+        <button type="button" id="sample">Pantry template</button>
+        <button type="button" id="clear">Reset</button>
+      </div>
+      <div class="workspace">
+        <p id="storage" role="status"></p>
+        <div class="buttons">
+          <button type="button" id="keep-file" hidden>Cache file locally</button>
+          <button type="button" id="resume" hidden>Open saved workspace</button>
+        </div>
+      </div>
+      <noscript
+        >Enable JavaScript to read files locally in your browser.</noscript
+      >
+      <section id="importer" aria-labelledby="source" hidden>
+        <h2 id="source">Paste a table</h2>
+        <label id="paste-label"
+          >CSV or tab-separated text
+          <textarea
+            id="text"
+            rows="6"
+            placeholder="Paste a range from your spreadsheet"
+            spellcheck="false"
+            autocomplete="off"
+            autocapitalize="off"
+          ></textarea>
+        </label>
+        <div class="line">
+          <label
+            >Separator
+            <select id="separator">
+              <option value="auto">Detect from first row</option>
+              <option value=",">Comma</option>
+              <option value="tab">Tab</option>
+              <option value=";">Semicolon</option>
+            </select>
+          </label>
+          <label class="check"
+            ><input type="checkbox" id="headings" checked /> First row has
+            column names</label
+          >
+        </div>
+        <p>
+          Use a UTF-8 text file up to 2 MiB. Choose up to 64 columns, 20,000
+          rows and 100,000 data cells.
+        </p>
+        <div class="buttons">
+          <button type="button" class="primary" id="apply">Preview table</button>
+          <button type="button" id="cancel">Cancel</button>
+        </div>
+      </section>
+      <p id="error" role="alert"></p>
+      <p id="empty" hidden>
+        Open a CSV or TSV file, paste rows from a spreadsheet or start with the
+        pantry template.
+      </p>
+      <section id="workshop" aria-labelledby="name" hidden>
+        <div class="line">
+          <div>
+            <h2 id="name"></h2>
+            <span id="size"></span>
+          </div>
+          <button type="button" id="options">Read options</button>
+        </div>
+        <div class="line filters">
+          <label class="search"
+            >Find in selected columns
+            <input
+              id="find"
+              type="search"
+              autocomplete="off"
+              spellcheck="false"
+              maxlength="256"
+              placeholder="Type to filter rows"
+            />
+          </label>
+          <label class="check"
+            ><input type="checkbox" id="dedup" /> Remove duplicate rows</label
+          >
+        </div>
+        <details id="chooser">
+          <summary id="selection">Choose columns</summary>
+          <div class="buttons">
+            <button type="button" id="all">Include all</button>
+            <button type="button" id="none">Clear selection</button>
+          </div>
+          <div id="columns"></div>
+        </details>
+        <div class="results">
+          <strong id="summary" role="status"></strong>
+          <div
+            id="scroll"
+            tabindex="0"
+            role="region"
+            aria-label="Table preview. Scroll for more columns."
+          >
+            <table aria-label="Selected data">
+              <thead></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="line" id="pages">
+            <button type="button" id="previous">Previous</button>
+            <span id="range"></span>
+            <button type="button" id="next">Next</button>
+          </div>
+          <p id="clipped" hidden>
+            Long cells are shortened in the preview. Downloads include the full
+            text.
+          </p>
+        </div>
+        <h3>Download all matching rows</h3>
+        <div class="buttons">
+          <button type="button" id="csv" class="primary">Download CSV</button>
+          <button type="button" id="json">Download JSON</button>
+        </div>
+        <p role="status" id="csv-note" hidden></p>
+        <p>
+          Duplicates are exact matches across the columns you keep. CSV adds an
+          apostrophe to values that could act as formulas, including signed
+          numbers. JSON keeps the original text.
+        </p>
+      </section>
+      <p id="get-offline">
+        <a href="../tables.download" download="ID-Tables.html"
+          >Download Table Workshop for offline use</a
+        >. Open the HTML file in a browser. The offline edition keeps your data
+        in that browser.
+      </p>
+    </main>
+  </body>
+</html>

@@ -580,7 +580,63 @@ pub(crate) fn claim_preamble(
     Ok(())
 }
 
+/// What one default pick spent on contention (#26841, design
+/// `doc/2026-12-16T20-05-00Z_design_fleet-scheduler-optimistic-commits/`).
+/// Lost races stay event-free; their count rides the claim response
+/// instead, so a client can tell an empty stream from one it lost to
+/// other claimers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PickStats {
+    /// Conditional claim UPDATEs that matched no row because another
+    /// claimer took the picked row first.
+    pub race_losses: u32,
+    /// The pick stopped because the race budget ran out, not because
+    /// no eligible row was left.
+    pub contention_exhausted: bool,
+}
+
+impl PickStats {
+    /// Add this pick's contention fields to a claim response.
+    pub(crate) fn annotate(self, resp: &mut Value) {
+        if let Some(obj) = resp.as_object_mut() {
+            obj.insert("race_losses".to_string(), json!(self.race_losses));
+            if self.contention_exhausted {
+                obj.insert("outcome".to_string(), json!("contention_exhausted"));
+            }
+        }
+    }
+}
+
+/// Add one claim call's outcome to the durable contention
+/// counters (#26841 item 3). Called once per default-pick claim
+/// call — never per lost race — so coordinator_sweep can report
+/// the interval's conflict fraction without the event store
+/// flooding exactly when contention is worst. Telemetry must
+/// never fail a claim: a counter write error is swallowed (the
+/// response still carries race_losses), matching the fail-open
+/// posture of the other claim-path summaries.
+pub(crate) fn record_claim_contention(t: &TursoBackend, claims: i64, losses: u32) {
+    if claims <= 0 && losses == 0 {
+        return;
+    }
+    let _ = t.exec(
+        "INSERT INTO claim_contention_counters \
+         (id, claims, losses, updated_at) VALUES (1, ?, ?, ?) \
+         ON CONFLICT(id) DO UPDATE SET \
+           claims = claims + excluded.claims, \
+           losses = losses + excluded.losses, \
+           updated_at = excluded.updated_at",
+        &[
+            Arg::Int(claims.max(0)),
+            Arg::Int(i64::from(losses)),
+            Arg::Text(now_iso()),
+        ],
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn claim_pick_once(
+    stats: &mut PickStats,
     t: &TursoBackend,
     scope: &ClaimScope,
     worker: String,
@@ -711,7 +767,9 @@ pub(crate) fn claim_pick_once(
         if upd.affected == 0 {
             // Lost the race for the picked row; re-pick.
             skipped += 1;
+            stats.race_losses = stats.race_losses.saturating_add(1);
             if skipped >= 32 {
+                stats.contention_exhausted = true;
                 return Ok(None);
             }
             continue;
@@ -1020,6 +1078,7 @@ pub(crate) fn verb_claim_batch(
     remaining_budget_minutes: Option<i64>,
     count: i64,
 ) -> Value {
+    let mut stats = PickStats::default();
     let work = (|| -> Result<Vec<Value>, TErr> {
         claim_preamble(t, queue, worker, lane)?;
         // #11333: a batch may not carry a launch past its
@@ -1042,6 +1101,7 @@ pub(crate) fn verb_claim_batch(
         let mut rows = Vec::new();
         for _ in 0..take {
             let Some(row) = claim_pick_once(
+                &mut stats,
                 t,
                 scope,
                 worker.to_string(),
@@ -1064,11 +1124,15 @@ pub(crate) fn verb_claim_batch(
     match work {
         Ok(rows) => {
             let claimed = rows.len();
+            if !handoff_pick {
+                record_claim_contention(t, claimed as i64, stats.race_losses);
+            }
             let mut env = json!({
                 "rows": rows,
                 "claimed": claimed,
                 "requested": count,
             });
+            stats.annotate(&mut env);
             // #8154: an empty batch names why, same as a single claim.
             if claimed == 0 {
                 let counts = no_claim_counts(t, &iso(now_unix()), scope);
@@ -1082,8 +1146,19 @@ pub(crate) fn verb_claim_batch(
             }
             ok(env)
         }
-        Err(e) if e.starts_with("claim_repo_task:") => fail(4, e),
-        Err(e) => terr(e),
+        Err(e) => {
+            // Losses spent before the failure still happened;
+            // claims made before it are already on claimed events
+            // but uncounted here rather than guessed.
+            if !handoff_pick {
+                record_claim_contention(t, 0, stats.race_losses);
+            }
+            if e.starts_with("claim_repo_task:") {
+                fail(4, e)
+            } else {
+                terr(e)
+            }
+        }
     }
 }
 
@@ -1534,6 +1609,10 @@ pub(crate) fn verb_claim(t: &TursoBackend, req: &Value) -> Value {
         );
     }
 
+    // #26841: set when the pick path (not a by-id or transfer claim)
+    // ran, so only a pick's response carries its contention fields.
+    let mut stats = PickStats::default();
+    let mut picked = false;
     let work = (|| -> Result<Option<Value>, TErr> {
         claim_preamble(t, queue.as_deref(), &worker, &lane)?;
         // By-id claim — the SPECIAL CASE (#8097 Rule 1): when the
@@ -1577,7 +1656,9 @@ pub(crate) fn verb_claim(t: &TursoBackend, req: &Value) -> Value {
                 req_str(req, "manual_override"),
             );
         }
+        picked = true;
         claim_pick_once(
+            &mut stats,
             t,
             &scope,
             worker.clone(),
@@ -1592,13 +1673,28 @@ pub(crate) fn verb_claim(t: &TursoBackend, req: &Value) -> Value {
         )
     })();
     match work {
-        Ok(Some(row)) => ok(json!({"row": row})),
+        Ok(Some(row)) => {
+            let mut resp = json!({"row": row});
+            if picked {
+                stats.annotate(&mut resp);
+                if !handoff_pick {
+                    record_claim_contention(t, 1, stats.race_losses);
+                }
+            }
+            ok(resp)
+        }
         Ok(None) => {
+            if picked && !handoff_pick {
+                record_claim_contention(t, 0, stats.race_losses);
+            }
             // #3418 (#4712): surface the budget-skip summary on an
             // empty default pick so impossible-fit work escalates
             // instead of skipping silently forever. By-id and
             // handoff picks name their row/mode, so no summary.
             let mut resp = json!({"row": Value::Null});
+            if picked {
+                stats.annotate(&mut resp);
+            }
             if !handoff_pick && req_i64(req, "task_id").is_none() {
                 let summary =
                     budget_skip_summary(t, &iso(now_unix()), &scope, remaining_budget_minutes);
@@ -1625,8 +1721,16 @@ pub(crate) fn verb_claim(t: &TursoBackend, req: &Value) -> Value {
             }
             ok(resp)
         }
-        Err(e) if e.starts_with("claim_repo_task:") => fail(4, e),
-        Err(e) => terr(e),
+        Err(e) => {
+            if picked && !handoff_pick {
+                record_claim_contention(t, 0, stats.race_losses);
+            }
+            if e.starts_with("claim_repo_task:") {
+                fail(4, e)
+            } else {
+                terr(e)
+            }
+        }
     }
 }
 

@@ -12,7 +12,7 @@ pub const MAX_FLING_SAMPLES: usize = 32;
 pub const MAX_FLING_DELTA: i64 = 32;
 
 /// Ordered bridge queue. Contact samples are never converted into scroll.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct AndroidInputQueue {
     samples: VecDeque<TouchInput>,
     contacts: HashSet<u32>,
@@ -80,11 +80,57 @@ impl AndroidInputQueue {
             vx *= 0.75;
             vy *= 0.75;
         }
-        if batch.is_empty() || self.samples.len() + batch.len() > MAX_INPUT_SAMPLES {
+        if batch.is_empty() || self.samples.len().saturating_add(batch.len()) > MAX_INPUT_SAMPLES {
             return false;
         }
         self.samples.extend(batch);
         true
+    }
+
+    /// Number of currently queued samples awaiting drain.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.samples.len()
+    }
+
+    /// True when no samples are currently queued.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.samples.is_empty()
+    }
+
+    /// True when capacity overflow has latched cancellation until the next drain.
+    #[must_use]
+    pub fn is_overflowed(&self) -> bool {
+        self.overflowed
+    }
+
+    /// Number of currently active (pressed) touch contacts tracked by the queue.
+    #[must_use]
+    pub fn active_contacts(&self) -> usize {
+        self.contacts.len()
+    }
+
+    /// Remaining sample slots before the queue reaches [`MAX_INPUT_SAMPLES`].
+    #[must_use]
+    pub fn remaining_capacity(&self) -> usize {
+        MAX_INPUT_SAMPLES.saturating_sub(self.samples.len())
+    }
+
+    /// True when multi-touch or capacity overflow has latched fling suppression
+    /// until the next clean single-contact press.
+    #[must_use]
+    pub fn is_multitouch(&self) -> bool {
+        self.multitouch
+    }
+
+    /// True when the queue is in a state that can accept a new finite fling batch.
+    #[must_use]
+    pub fn can_push_fling(&self) -> bool {
+        !self.overflowed
+            && self.contacts.is_empty()
+            && !self.multitouch
+            && self.samples.len() < MAX_INPUT_SAMPLES
     }
 
     /// Drain samples in producer order for the gesture translator.
@@ -212,6 +258,111 @@ mod tests {
                 .drain()
                 .flat_map(|sample| gestures.handle(sample))
                 .any(|output| matches!(output, AndroidGestureOutput::Refused { .. }))
+        );
+    }
+
+    #[test]
+    fn test_gesture_translator_tap_pinch_and_cancelled_touch() {
+        // Oracle (issue #26042): the design's gesture contract, driven
+        // through this crate's queue exactly as the JNI worker drives it —
+        // a tap is press + release classified as a click, a pinch is
+        // refused by name (never merged, never queued as a contact), and
+        // a cancelled touch ends the press with a cancel frame at the
+        // last known cell, leaving no pressed state behind.
+        let mut queue = AndroidInputQueue::default();
+        assert!(queue.push_touch(TouchInput::Down {
+            pointer_id: 0,
+            x: 3,
+            y: 4,
+            at_ms: 1_000,
+        }));
+        assert!(queue.push_touch(TouchInput::Up {
+            pointer_id: 0,
+            x: 3,
+            y: 4,
+            at_ms: 1_100,
+        }));
+        // A pinch sample is not a contact sample: the queue refuses it
+        // outright, so it can never reach the translator as a press.
+        assert!(!queue.push_touch(TouchInput::PinchStart));
+        assert!(queue.push_touch(TouchInput::Down {
+            pointer_id: 0,
+            x: 5,
+            y: 5,
+            at_ms: 2_000,
+        }));
+        assert!(queue.push_touch(TouchInput::Move {
+            pointer_id: 0,
+            x: 6,
+            y: 5,
+        }));
+        assert!(queue.push_touch(TouchInput::Cancel { pointer_id: 0 }));
+
+        let mut gestures = AndroidGestures::new();
+        let outputs: Vec<_> = queue
+            .drain()
+            .flat_map(|sample| gestures.handle(sample))
+            .collect();
+        let frames: Vec<_> = outputs
+            .iter()
+            .map(|output| match output {
+                AndroidGestureOutput::Frame(frame) => frame.clone(),
+                AndroidGestureOutput::Refused { gesture, reason } => {
+                    unreachable!("tap/cancel path must not refuse: {gesture} {reason}")
+                }
+            })
+            .collect();
+        assert_eq!(frames.len(), 5);
+        assert_eq!(frames[0]["event"], "press");
+        assert_eq!(frames[1]["event"], "release");
+        assert_eq!(frames[1]["is_click"], true);
+        assert_eq!(frames[1]["held_duration_ms"], 100);
+        assert_eq!(frames[2]["event"], "press");
+        assert_eq!(frames[3]["event"], "drag_move");
+        assert_eq!(frames[4]["event"], "cancel");
+        assert_eq!(
+            (frames[4]["x"].as_u64(), frames[4]["y"].as_u64()),
+            (Some(6), Some(5)),
+            "cancel lands on the last moved-to cell"
+        );
+        assert!(
+            gestures.disconnect().is_empty(),
+            "a cancelled touch leaves no pressed contact"
+        );
+
+        // Pinch itself, fed to the translator as the design names it:
+        // refused as gesture_not_in_subset, producing no frame.
+        let mut gestures = AndroidGestures::new();
+        assert_eq!(
+            gestures.handle(TouchInput::PinchStart),
+            vec![AndroidGestureOutput::Refused {
+                gesture: "pinch",
+                reason: "gesture_not_in_subset".to_owned(),
+            }]
+        );
+        // And a second simultaneous contact (the start of a two-finger
+        // pinch through the contact path) is refused multi_touch_deferred
+        // without disturbing the primary press.
+        assert!(matches!(
+            gestures.handle(TouchInput::Down {
+                pointer_id: 0,
+                x: 1,
+                y: 1,
+                at_ms: 3_000,
+            })[0],
+            AndroidGestureOutput::Frame(_)
+        ));
+        assert_eq!(
+            gestures.handle(TouchInput::Down {
+                pointer_id: 1,
+                x: 2,
+                y: 2,
+                at_ms: 3_010,
+            }),
+            vec![AndroidGestureOutput::Refused {
+                gesture: "press",
+                reason: "multi_touch_deferred".to_owned(),
+            }]
         );
     }
 
@@ -387,5 +538,72 @@ mod tests {
         let samples: Vec<_> = queue.drain().collect();
         assert!(samples.len() <= MAX_INPUT_SAMPLES);
         assert_eq!(samples.len() % accepted, 0);
+    }
+
+    #[test]
+    fn test_queue_introspection_tracks_contacts_capacity_and_fling_readiness() {
+        let mut queue = AndroidInputQueue::default();
+        assert_eq!(queue.active_contacts(), 0);
+        assert_eq!(queue.remaining_capacity(), MAX_INPUT_SAMPLES);
+        assert!(!queue.is_multitouch());
+        assert!(queue.can_push_fling());
+
+        assert!(queue.push_touch(TouchInput::Down {
+            pointer_id: 0,
+            x: 1,
+            y: 2,
+            at_ms: 10,
+        }));
+        assert_eq!(queue.active_contacts(), 1);
+        assert_eq!(queue.remaining_capacity(), MAX_INPUT_SAMPLES - 1);
+        assert!(!queue.is_multitouch());
+        assert!(!queue.can_push_fling());
+
+        assert!(queue.push_touch(TouchInput::Down {
+            pointer_id: 1,
+            x: 2,
+            y: 2,
+            at_ms: 20,
+        }));
+        assert_eq!(queue.active_contacts(), 2);
+        assert!(queue.is_multitouch());
+        assert!(!queue.can_push_fling());
+
+        assert!(queue.push_touch(TouchInput::Up {
+            pointer_id: 1,
+            x: 2,
+            y: 2,
+            at_ms: 30,
+        }));
+        assert!(queue.push_touch(TouchInput::Up {
+            pointer_id: 0,
+            x: 1,
+            y: 2,
+            at_ms: 40,
+        }));
+        assert_eq!(queue.active_contacts(), 0);
+        assert!(
+            queue.is_multitouch(),
+            "multitouch latch stays set until next clean press"
+        );
+        assert!(!queue.can_push_fling());
+
+        queue.drain().for_each(drop);
+        assert_eq!(queue.remaining_capacity(), MAX_INPUT_SAMPLES);
+
+        assert!(queue.push_touch(TouchInput::Down {
+            pointer_id: 2,
+            x: 0,
+            y: 0,
+            at_ms: 50,
+        }));
+        assert!(!queue.is_multitouch());
+        assert!(queue.push_touch(TouchInput::Up {
+            pointer_id: 2,
+            x: 0,
+            y: 0,
+            at_ms: 60,
+        }));
+        assert!(queue.can_push_fling());
     }
 }

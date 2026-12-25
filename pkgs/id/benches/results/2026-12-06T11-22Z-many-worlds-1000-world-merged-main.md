@@ -12,16 +12,16 @@ What is left is a plain capacity ceiling of about 6,000 to 9,000
 inputs/s on this host class. Below it, p99 stays at or near the 50 ms
 target up to 2,000 worlds. Above it, commands queue.
 
-| Active worlds | Offered inputs/s | Acknowledged inputs/s | Command p50 / p99 | Met 50 ms p99 |
-| ------------: | ---------------: | --------------------: | ----------------: | :-----------: |
-| 400 | 10,000 | 9,998.8 | 1.8 ms / 3.1 ms | yes |
-| 1,000 | 5,000 | 4,999.0 | 1.9 ms / 33.0 ms | yes |
-| 1,000 | 8,000 | 6,016.2 | 1.7 s / 4.2 s | no (over capacity) |
-| 1,000 | 20,000 | 9,199.7 | 5.8 s / 11.9 s | no (over capacity) |
-| 1,500 | 6,000 | 5,999.1 | 2.2 ms / 94.2 ms | no |
-| 1,500 | 30,000 | 8,227.6 | 13.0 s / 26.2 s | no (over capacity) |
-| 2,000 | 6,000 | 5,998.8 | 2.3 ms / 68.6 ms | no |
-| 2,000 | 40,000 | 8,378.0 | 18.9 s / 37.4 s | no (over capacity) |
+| Active worlds | Offered inputs/s | Acknowledged inputs/s | Command p50 / p99 |   Met 50 ms p99    |
+| ------------: | ---------------: | --------------------: | ----------------: | :----------------: |
+|           400 |           10,000 |               9,998.8 |   1.8 ms / 3.1 ms |        yes         |
+|         1,000 |            5,000 |               4,999.0 |  1.9 ms / 33.0 ms |        yes         |
+|         1,000 |            8,000 |               6,016.2 |     1.7 s / 4.2 s | no (over capacity) |
+|         1,000 |           20,000 |               9,199.7 |    5.8 s / 11.9 s | no (over capacity) |
+|         1,500 |            6,000 |               5,999.1 |  2.2 ms / 94.2 ms |         no         |
+|         1,500 |           30,000 |               8,227.6 |   13.0 s / 26.2 s | no (over capacity) |
+|         2,000 |            6,000 |               5,998.8 |  2.3 ms / 68.6 ms |         no         |
+|         2,000 |           40,000 |               8,378.0 |   18.9 s / 37.4 s | no (over capacity) |
 
 ## Read
 

@@ -749,14 +749,7 @@ impl<'a> BitReader<'a> {
     }
 }
 
-/// Decode a raw `size × size` row-major QR module grid (`true` = dark,
-/// `false` = light) across Normal Versions 1..=40 with full Reed-Solomon
-/// verification.
-///
-/// Supports Numeric, Alphanumeric, and Byte segments (including multi-segment
-/// payloads). Rejects invalid dimensions, invalid format info, or any
-/// Reed-Solomon checksum mismatch.
-pub fn decode_matrix(modules: &[bool], size: usize) -> Result<String> {
+fn qr_version_for_dimension(size: usize) -> Result<u8> {
     ensure!(
         size >= 21 && (size - 17).is_multiple_of(4),
         "invalid QR matrix dimension {size}"
@@ -767,6 +760,18 @@ pub fn decode_matrix(modules: &[bool], size: usize) -> Result<String> {
         (1..=40).contains(&version),
         "unsupported QR version {version}"
     );
+    Ok(version)
+}
+
+/// Decode a raw `size × size` row-major QR module grid (`true` = dark,
+/// `false` = light) across Normal Versions 1..=40 with full Reed-Solomon
+/// verification.
+///
+/// Supports Numeric, Alphanumeric, and Byte segments (including multi-segment
+/// payloads). Rejects invalid dimensions, invalid format info, or any
+/// Reed-Solomon checksum mismatch.
+pub fn decode_matrix(modules: &[bool], size: usize) -> Result<String> {
+    let version = qr_version_for_dimension(size)?;
     ensure!(
         size.checked_mul(size) == Some(modules.len()),
         "QR modules length {} does not match {size}x{size}",
@@ -1083,6 +1088,10 @@ pub fn decode_svg(svg_text: &str) -> Result<String> {
         "SVG viewBox {vb_size} too small for quiet zone {qz}"
     );
     let size = vb_size - border;
+    qr_version_for_dimension(size)?;
+    let module_count = size
+        .checked_mul(size)
+        .ok_or_else(|| anyhow!("SVG QR matrix size overflow"))?;
 
     let path = svg_text
         .split_once(" d=\"")
@@ -1092,7 +1101,7 @@ pub fn decode_svg(svg_text: &str) -> Result<String> {
         .next()
         .ok_or_else(|| anyhow!("unterminated SVG path d attribute"))?;
 
-    let mut modules = vec![false; size.saturating_mul(size)];
+    let mut modules = vec![false; module_count];
     for square in path.split('M').filter(|segment| !segment.is_empty()) {
         let (x_str, rest) = square
             .split_once(' ')
@@ -1175,6 +1184,34 @@ mod tests {
         assert!(svg_out.starts_with("<svg "));
         assert_eq!(rqrr_decode_svg(&svg_out), url);
         assert_eq!(decode_svg(&svg_out).unwrap(), url);
+    }
+
+    #[test]
+    fn test_qr_dimension_mapping_and_valid_svg_boundary_versions() {
+        for version in 1_u8..=40 {
+            let size = 17 + 4 * usize::from(version);
+            assert_eq!(qr_version_for_dimension(size).unwrap(), version);
+        }
+        for size in [20, 22, 178, 181] {
+            assert!(qr_version_for_dimension(size).is_err());
+        }
+        // The inner dimension derived from the issue's extreme SVG viewBox
+        // is rejected by the pure guard, without allocating a module grid or
+        // sending a crash-sized SVG through the decoder.
+        if let Ok(size) = usize::try_from(4_294_967_287_u64) {
+            assert!(qr_version_for_dimension(size).is_err());
+        }
+
+        let samples = [(Version::Normal(1), 21), (Version::Normal(40), 177)];
+        for (version, size) in samples {
+            let mut bits = Bits::new(version);
+            bits.push_byte_data(b"QR boundary").unwrap();
+            bits.push_terminator(EcLevel::L).unwrap();
+            let code = QrCode::with_bits(bits, EcLevel::L).unwrap();
+            let matrix = qr_code_to_matrix(&code, EcLevel::L).unwrap();
+            assert_eq!(matrix.size, size);
+            assert_eq!(decode_svg(&matrix.to_svg()).unwrap(), "QR boundary");
+        }
     }
 
     #[test]

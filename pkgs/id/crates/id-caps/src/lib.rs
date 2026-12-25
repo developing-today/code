@@ -8,11 +8,15 @@
 //! module at its historical `id::` path, so no call site outside the
 //! moved modules changed.
 //!
-//! This crate depends on `id-core` for [`id_core::json_unique`] only;
-//! the dependency points one way — `id-core` never names this crate.
+//! This crate depends on `id-core` for shared leaf primitives
+//! (`abuse`, `canonical_cbor`, `freshness`, `graph`, `id_shape`,
+//! `jini_lease`, [`id_core::json_unique`], `presentation_policy`, and
+//! `signed_envelope`); the dependency points one way — `id-core` never
+//! names this crate.
 
 pub mod abuse_terms;
 pub mod account_quota;
+pub mod admission_lock;
 pub mod agent_delegation;
 pub mod agent_majority;
 pub mod agent_quota_ledger;
@@ -21,34 +25,60 @@ pub mod cap_agreement;
 pub mod cap_baseline;
 pub mod cap_class;
 pub mod cap_diff;
+pub mod cap_disclosure;
 pub mod cap_expr;
 pub mod cap_notice;
+pub mod cap_profile;
+pub mod cap_state;
 pub mod ceiling_audit;
 pub mod composition_purity;
 pub mod conformance_kit;
+pub mod constitution;
+pub mod constitution_workflow;
 pub mod creation_cap;
 pub mod declaration;
+pub mod embed_coupling;
+pub mod factory_discreetness;
+pub mod fuel_budget;
 pub mod governance;
 pub mod http_fetch_url;
+pub mod http_request;
+pub mod lease_policy;
 pub mod library_attach;
 pub mod library_gate;
 pub mod library_manifest;
 pub mod library_resolution;
+pub mod lock_diff;
 pub mod mcp_attach;
 pub mod mcp_bridge;
 pub mod mcp_gateway;
 pub mod mcp_policy;
+pub mod membrane;
 pub mod owner_review;
+pub mod parcel;
+pub mod performance_rank;
 pub mod platform_declaration;
+pub mod platform_performance;
+pub mod platform_performance_fixture;
+pub mod population_budget;
 pub mod portal;
 pub mod preflight;
+pub mod preflight_text;
 pub mod query_cap;
 pub mod query_ceiling;
+pub mod query_policy;
+pub mod quota_cap;
+pub mod revocation_freshness;
+pub mod roc_cap_req;
 pub mod role_config;
+pub mod session_synth;
 pub mod shared_review;
 pub mod specialization;
+pub mod storage_binding;
+pub mod storage_needs;
 pub mod surface_host;
 pub mod task_delegation;
+pub mod transport_suitability;
 pub mod used_caps;
 pub mod work_surfaces;
 pub mod world_agents;
@@ -56,4 +86,6 @@ pub mod world_caps;
 pub mod world_facts;
 pub mod world_limits;
 pub mod world_manifest;
+pub mod world_powers;
 pub mod world_scopes;
+pub mod ws_connect;

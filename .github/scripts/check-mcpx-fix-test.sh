@@ -42,38 +42,97 @@ TITLE=""
 BODY_FILE=""
 FILES_FILE=""
 LINKED_BUG="false"
+SEEN_TITLE=0
+SEEN_BODY_FILE=0
+SEEN_FILES_FILE=0
+SEEN_LINKED_BUG=0
+
+# Argument contract (#3352, #23736): every flag takes exactly one
+# value, no flag repeats, and --linked-bug is exactly true/false.
+# Anything else is a usage error (exit 2) before any file is read:
+# a duplicate --files-file silently overwriting the first, or a
+# --linked-bug spelling other than "true" silently reading as
+# false, would pass a fix PR this guard exists to stop.
+usage_error() {
+  echo "::error::check-mcpx-fix-test: usage error: $1" >&2
+  echo "usage: check-mcpx-fix-test.sh --title <title> --body-file <file> --files-file <file> [--linked-bug true|false]" >&2
+  exit 2
+}
 
 while [ $# -gt 0 ]; do
   case "$1" in
-  --title)
-    TITLE="$2"
-    shift 2
-    ;;
-  --body-file)
-    BODY_FILE="$2"
-    shift 2
-    ;;
-  --files-file)
-    FILES_FILE="$2"
-    shift 2
-    ;;
-  --linked-bug)
-    LINKED_BUG="$2"
+  --title | --body-file | --files-file | --linked-bug)
+    [ $# -ge 2 ] || usage_error "$1 requires a value"
+    case "$1" in
+    --title)
+      [ "$SEEN_TITLE" -eq 0 ] || usage_error "duplicate --title"
+      SEEN_TITLE=1
+      TITLE="$2"
+      ;;
+    --body-file)
+      [ "$SEEN_BODY_FILE" -eq 0 ] || usage_error "duplicate --body-file"
+      SEEN_BODY_FILE=1
+      BODY_FILE="$2"
+      ;;
+    --files-file)
+      [ "$SEEN_FILES_FILE" -eq 0 ] || usage_error "duplicate --files-file"
+      SEEN_FILES_FILE=1
+      FILES_FILE="$2"
+      ;;
+    --linked-bug)
+      [ "$SEEN_LINKED_BUG" -eq 0 ] || usage_error "duplicate --linked-bug"
+      SEEN_LINKED_BUG=1
+      LINKED_BUG="$2"
+      ;;
+    esac
     shift 2
     ;;
   *)
-    echo "::error::check-mcpx-fix-test: unknown argument: $1" >&2
+    printf '::error::check-mcpx-fix-test: unknown argument: %q\n' "$1" >&2
     exit 2
     ;;
   esac
 done
 
+case "$LINKED_BUG" in
+true | false) ;;
+*) usage_error "--linked-bug must be true or false, got: $(printf '%q' "$LINKED_BUG")" ;;
+esac
+
+# Required inputs (#23780): a missing or blank --title silently
+# reads as "not a fix PR", and a missing --body-file drops the
+# attestation context — both fail open. The usage line names all
+# three flags required; enforce it before any verdict.
+if [ "$SEEN_TITLE" -ne 1 ]; then
+  usage_error "--title <title> is required"
+fi
+case "$TITLE" in
+*[![:space:]]*) ;;
+*) usage_error "--title must not be empty" ;;
+esac
+if [ "$SEEN_BODY_FILE" -ne 1 ]; then
+  usage_error "--body-file <file> is required"
+fi
+
 if [ -z "$FILES_FILE" ] || [ ! -f "$FILES_FILE" ]; then
   echo "::error::check-mcpx-fix-test: --files-file <file> is required and must exist" >&2
   exit 2
 fi
+# An empty (or all-blank) changed-file list silently reads as
+# out-of-scope (#23780): a PR always changes something, so an empty
+# list is a wiring slip, not a pass.
+if ! grep -q '[^[:space:]]' "$FILES_FILE"; then
+  usage_error "--files-file must list at least one changed file: $(printf '%q' "$FILES_FILE")"
+fi
+# A named --body-file must be a regular file: silently reading a
+# missing or FIFO body as empty would drop the `No test:`
+# attestation (or the bug link context) without naming the cause.
+if [ "$SEEN_BODY_FILE" -eq 1 ] && [ ! -f "$BODY_FILE" ]; then
+  printf '::error::check-mcpx-fix-test: --body-file must name a regular file: %q\n' "$BODY_FILE" >&2
+  exit 2
+fi
 BODY=""
-if [ -n "$BODY_FILE" ] && [ -f "$BODY_FILE" ]; then
+if [ -n "$BODY_FILE" ]; then
   BODY="$(cat "$BODY_FILE")"
 fi
 
@@ -85,8 +144,13 @@ summary() {
   fi
 }
 
+# Normalise the changed-file list before any matching (#23947): a
+# padded entry (` pkgs/mcpx/foo.go`) or a CRLF line ending must not
+# read as out-of-scope, and a padded test path must still count.
+NORMALISED_FILES="$(sed -e 's/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$FILES_FILE")"
+
 # Scope: any changed file under pkgs/mcpx/**?
-if ! grep -q '^pkgs/mcpx/' "$FILES_FILE"; then
+if ! printf '%s\n' "$NORMALISED_FILES" | grep -q '^pkgs/mcpx/'; then
   echo "mcpx-fix-test: OK - no changed file under pkgs/mcpx/, check not applicable (#1969)"
   exit 0
 fi
@@ -97,14 +161,14 @@ while IFS= read -r file; do
   case "$file" in
   pkgs/mcpx/*_test.go | pkgs/mcpx/*.test.ts) HAS_TEST=1 ;;
   esac
-done <"$FILES_FILE"
+done <<<"$NORMALISED_FILES"
 
 # Fix rule 1: title starts with "fix" (see header for the exact shape).
 IS_FIX=0
 FIX_WHY=""
 lower_title="$(printf '%s' "$TITLE" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//')"
 case "$lower_title" in
-fix:* | fix\(* | fix/* | fix\!* | fix\ * | fix)
+fix:* | fix\(* | fix/* | fix\!* | fix[[:space:]]* | fix)
   IS_FIX=1
   FIX_WHY="title starts with 'fix'"
   ;;
@@ -127,7 +191,20 @@ if [ "$HAS_TEST" -eq 1 ]; then
 fi
 
 # The attested skip: `No test: <reason>` with a non-empty reason.
-NO_TEST_REASON="$(printf '%s\n' "$BODY" | sed -n 's/^[[:space:]]*No test:[[:space:]]*//p' | head -n 1)"
+# Quoted text attests nothing (#23947): a `No test:` line inside a
+# fenced code block, an HTML comment, or a 4-space indented code
+# block is an example, not the author's attestation, so strip those
+# before searching. The attestation line itself may be indented by
+# up to 3 spaces (list continuation), never 4+ (code block).
+ATTESTATION_BODY="$(printf '%s\n' "$BODY" | awk '
+  /^[[:space:]]*(```|~~~)/ { infence = !infence; next }
+  infence { next }
+  /<!--/ { incomment = 1 }
+  incomment { if (/-->/) incomment = 0; next }
+  /^(    |\t)/ { next }
+  { print }')"
+NO_TEST_REASON="$(printf '%s
+' "$ATTESTATION_BODY" | sed -n 's/^[[:space:]]*No test:[[:space:]]*//p' | head -n 1)"
 if [ -n "$NO_TEST_REASON" ]; then
   summary "mcpx-fix-test: OK - fix PR ($FIX_WHY) carries no test, attested in the PR body: No test: $NO_TEST_REASON (#1969)"
   exit 0

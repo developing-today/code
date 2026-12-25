@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -96,8 +96,12 @@ impl Reauthorizer for FlexReauth {
 
 struct CntPrep(HookId, Arc<AtomicUsize>);
 impl PrepareHook for CntPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "cnt" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "cnt"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.1.fetch_add(1, Ordering::SeqCst);
         PrepareDecision::Proceed
@@ -119,10 +123,13 @@ fn gate_refusal_short_circuits_before_prepare_and_commit() {
     let mut env = signed_env("alice", &key(11), TENANT_A, b"bad-sig".to_vec());
     env.signature[0] ^= 0xff;
     let ccc = cc.clone();
-    assert!(p.run(op("st-gsc-1"), &env, &ctx("alice", TENANT_A), move |_| {
-        ccc.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    }).is_err());
+    assert!(
+        p.run(op("st-gsc-1"), &env, &ctx("alice", TENANT_A), move |_| {
+            ccc.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .is_err()
+    );
     assert_eq!(pc.load(Ordering::SeqCst), 0);
     assert_eq!(cc.load(Ordering::SeqCst), 0);
 }

@@ -1,0 +1,152 @@
+# Star Sector BBS
+
+A Trade Wars 2002-inspired sector-trading BBS door game built in pure, deterministic Roc.
+Wraps three zero-dependency packages:
+
+- [`id-star-sector`](../../packages/id-star-sector/package.roc) — Core triangle (`Sol Hub`, `Ceres Mine`, `Eden Garden`) pricing, fuel costs, `Sector.opportunities`, `Sector.milestone`, and `Sector.replay_ledger` verification.
+- [`id-economy`](../../packages/id-economy/package.roc) — Conserved `Currency.Bank` integer ledger (`CR`) across `pilot`, `savings`, `market`, `stardock`, and `treasury` accounts with zero post-init mints or burns (`Currency.conserved`).
+- [`id-social`](../../packages/id-social/package.roc) — Pilot handle validation (`Identity.validate_handle`) and global subspace comms (`Chat.post` with bounded retention and rate limits).
+
+## Controls
+
+| Command                            | Alias                   | Turns | Description                                                                              |
+| ---------------------------------- | ----------------------- | ----- | ---------------------------------------------------------------------------------------- |
+| `warp <sector>`                    | `w`, `jump`, `go`       | 1     | Warp along a direct lane (`1..12`), consuming fuel and checking hazards/beacons          |
+| `buy <good> <qty>`                 | `b`                     | 1     | Buy `ore`, `organics` (`food`), or `equipment` (`eq`)                                    |
+| `sell <good> <qty>`                | `s`                     | 1     | Sell cargo aboard at the current port's bid price                                        |
+| `market`                           | `mkt`, `prices`, `port` | 0     | Show current port prices and best adjacent arbitrage spread                              |
+| `scan`                             | `sc`                    | 0     | Long-range scan of adjacent sectors + `id-star-sector` core hints                        |
+| `map`                              | `m`                     | 0     | Full 12-sector ASCII constellation map and shortcut lane note                            |
+| `route <sector>`                   | `r`                     | 0     | Shortest BFS warp path and total fuel estimate                                           |
+| `refuel [qty]`                     | `fuel`                  | 1     | Refill fuel tank (defaults to full tank)                                                 |
+| `repair [hp]`                      | `rep`                   | 1     | Repair hull (`2 CR/HP` at Stardock S4, `3 CR/HP` elsewhere)                              |
+| `upgrade <part>`                   | `up`                    | 1     | Upgrade `cargo`, `hull`, `engine`, or `shields` (`L1..L5`; base cost at S4, +25% remote) |
+| `bank [deposit \| withdraw <amt>]` | —                       | 0     | Galactic Bank savings with 0.25%/day interest (conserved from `treasury`); contract goal due by day 14 or the charter is revoked                   |
+| `callsign <name>`                  | `nick`                  | 0     | Change pilot handle (validated by `Identity.validate_handle`)                            |
+| `say <msg>`                        | `chat`                  | 0     | Post to Global subspace comms (`Chat.post`)                                              |
+| `nextday`                          | `day`                   | 0     | Advance day, refresh 24 turns, pay savings interest, drift markets                       |
+| `status`                           | `st`                    | 0     | Ship upgrade levels, bank, core replay stats, recent comms & log                         |
+| `graph`                            | —                       | 0     | Emit newline-delimited `id.star-sector-bbs/v1:...` graph triples                         |
+| `legend`                           | —                       | 0     | Display map & symbol legend                                                              |
+| `help`                             | `?`                     | 0     | Display concise command reference                                                        |
+| `records`                          | —                       | 0     | Toggle JSON records output (`stdio_program` / `view`)                                    |
+| `reset`                            | —                       | 0     | Restart fresh voyage on the same seed                                                    |
+
+## Sector Map Legend
+
+| Symbol | Sector Type           | Notes                                                                         |
+| ------ | --------------------- | ----------------------------------------------------------------------------- |
+| `@`    | Ship location         | Current sector marker on `map`                                                |
+| `H`    | Sol Hub (`S1`)        | Core starport (`Sector.Port.Hub`), safe launch zone                           |
+| `M`    | Ceres Mine (`S2`)     | Core mining port (`Sector.Port.Mine`), cheap ore                              |
+| `G`    | Eden Garden (`S3`)    | Core agri port (`Sector.Port.Garden`), cheap organics                         |
+| `D`    | Terra Stardock (`S4`) | Discount ship upgrades (`200 * level`) and repairs (`2 CR/HP`)                |
+| `$`    | Frontier Trade Port   | `S5` Valkyrie, `S7` Ironclad, `S8` Verdant, `S10` Orion                       |
+| `*`    | Asteroid Belt         | `S6` Kestrel Drift, `S11` Redline Belt (hazard + ore + salvage beacon)        |
+| `!`    | Rival Patrol Zone     | `S9` Saffron Nebula, `S12` Apex Terminus (skirmish risk + high beacon bounty) |
+
+Every non-zero seed deterministically adds a rim shortcut lane, adjusts hazard/beacon rolls, and drifts daily market quotes while keeping all 12 sectors connected and strictly enforcing `sell < buy` at every port.
+
+## Arbitrage Strategy & Progression
+
+1. **Core Triangle (`S1 -> S2 -> S3 -> S1`)**: Start at Sol Hub (`400 CR`, `20` hold). Buy `ore` at Ceres Mine (`15 CR` seed-0 day-1) and sell at Eden Garden (`40 CR`). Return with `organics` (`10 CR` -> `30 CR` at Sol Hub).
+2. **Stardock Upgrades (`S4`)**: Upgrade `cargo` early (`20 -> 35 -> 50 -> 65 -> 80` hold) at Terra Stardock (`S4`) to avoid the 25% remote surcharge and multiply per-turn profit.
+3. **Outer Rim Equipment Runs (`S10 <-> S12`)**: Once `shields` and `engine` are upgraded, buy `equipment` cheaply at `Orion Exchange [S10]` or `Ironclad Foundry [S7]` and haul it to `Apex Terminus [S12]` or `Eden Garden [S3]`.
+4. **Goal Contract & Endless Trading**: Reach `2,500 CR` net worth for **Free Trader** rank (contract complete!). Endless trading continues through **Syndicate Captain** (`5,000 CR`) and **Sector Mogul** (`10,000 CR`).
+
+Ranks: `Deckhand` (`<1000`), `Courier` (`>=1000`), `Free Trader` (`>=2500`), `Syndicate Captain` (`>=5000`), `Sector Mogul` (`>=10000`).
+
+## Multi-Host BBS Fit & Manifest
+
+All views are pure ASCII, <= 76 columns wide, line-mode friendly, and require zero host clocks, RNG, or network calls. Declared in `app.toml`:
+
+- `[app]`: `id = "star-sector-bbs"`, `name = "Star Sector BBS"`, `version = "0.1.0"`, `primary_genre = "bbs-door"`, `genres = ["bbs-door", "economy", "strategy"]`
+- `[program]` & `[interfaces.web]`: `kind = "roc-world"`, `source = "program/"`, `mode = "adapter"`, `route = "/star-sector-bbs"`
+- Surface & bundle: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/star-sector-bbs-web.wasm"`
+- Purity & permissions: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants` returns `{"v":1,"subscribe":[],"requests":[]}`)
+- Supported platforms (8): `roc-world` (`program/main.roc`; no `program/build.sh`), `roc-web-wasm` (`web/main.roc`, `web/build.sh` delegating to `pkgs/id/scripts/build-midway.sh`), `roc-stdio` (`stdio/main.roc`; no `stdio/build.sh`), and text/BBS surfaces (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
+
+## Export Schemas
+
+### `records` JSON
+
+Emitted by `Game.program.records` and via the `"records"` toggle in `Game.stdio_program`:
+
+- `app_result`: `{ "app_id": "star-sector-bbs", "result_kind": "score", "players": ["p1"], "score": <net_worth>, "outcome": <phase>, "summary": <str> }`
+- `conserved`: boolean from `Currency.conserved(bank)`
+- `market`: current sector quotes (`sector`, `name`, `fuel_price`, `ore`/`organics`/`equipment` `{ buy, sell }`)
+- `day`, `turns_left`, `net_worth`, `credits`, `savings`, `sector`, `fuel`, `max_fuel`, `hull`, `max_hull`, `cargo_used`, `cargo_cap`, `rank`, `contract_met`, `callsign`, `warps`, `trades`, `chat_count`, `core_milestone`, `core_replay_ok`
+- `graph_records`: array of `id.star-sector-bbs/v1:...` triples (trade history retains up to `max_trade_history = 24` entries; ship log retains `max_log_entries = 8` entries)
+
+### Graph Triples (`graph` view)
+
+- `id.star-sector-bbs/v1:sector:<id>|kind=<kind>|name=<name>`
+- `id.star-sector-bbs/v1:port:<id>|fuel=<p>|ore=<b>/<s>|org=<b>/<s>|eq=<b>/<s>`
+- `id.star-sector-bbs/v1:route:<a>-<b>|fuel=<cost>`
+- `id.star-sector-bbs/v1:trade:<n>|day=<d>|s=<id>|<buy|sell>=<qty>x<good>|total=<cr>`
+
+### Canonical Snapshot (`SS1:...`)
+
+- Format: `SS1:<seed>:<pct_encoded_cmd1>;<pct_encoded_cmd2>;...`
+- Only accepted state-changing commands are stored; `;`, `%`, `\n`, and `\r` are percent-encoded.
+- `restore` validates the `SS1:` prefix, canonical 1–6 digit decimal `seed` (`< 1000000`), percent-escapes, and canonical replay equality (`snapshot(replayed) == s`), falling back to `init(0)` on any malformed input.
+
+## Verification
+
+From the repository root (`game/Game.roc` defines 34 inline `expect` tests; only `web/build.sh` is provided for bundle builds):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/star-sector-bbs/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/star-sector-bbs/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/star-sector-bbs/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/star-sector-bbs/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/star-sector-bbs/web/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app star-sector-bbs
+```
+
+## Verified Seed-0 Run
+
+Executed via `roc run pkgs/id/apps/star-sector-bbs/stdio/main.roc`:
+
+```text
++--------------------------------------------------------------------------+
+| STAR SECTOR BBS | Day  1 | Turns 24/24 | @rookie-pilot  | Ledger:OK      |
+| S 1 Sol Hub          [H] | Rank: Deckhand          | NW:     400 CR      |
+| CR:   400 Bank:     0 Fuel:30/30 Hull:100/100 Hold: 0/20                 |
++--------------------------------------------------------------------------+
+WARP LINKS: S2[M] Ceres Mine | S3[G] Eden Garden | S4[D] Terra Stardock | S5[$] Valkyrie Outpost
+MARKET @ S1 Sol Hub  (Fuel: 2 CR/u | Warp cost: 3 fuel)
+  Commodity    Buy(Ask)  Sell(Bid)  Cargo
+  -----------  --------  ---------  -----
+  ore                30         25      0
+  organics           35         30      0
+  equipment          58         52      0
+COMMS <trader-vega> Ore cheap at Ceres Mine [S2], sells high at Eden Garden [S3].
+>> Docked at Sol Hub [S1]. Reach 2500 CR net worth (or trade endlessly). Type help.
+```
+
+Command sequence: `warp 2`, `buy ore 20`, `warp 3`, `sell ore 20`, `buy organics 20`, `warp 1`, `sell organics 20`, `records` (abridged excerpt; the actual JSON emits the full `graph_records` array of 53 triples rather than a count field):
+
+```json
+{
+  "day": 1,
+  "turns_left": 17,
+  "net_worth": 1300,
+  "credits": 1300,
+  "sector": 1,
+  "rank": "Courier",
+  "conserved": true,
+  "trades": 4,
+  "warps": 3,
+  "core_replay_ok": true,
+  "graph_records": ["... 53 id.star-sector-bbs/v1 triples ..."],
+  "app_result": {
+    "app_id": "star-sector-bbs",
+    "result_kind": "score",
+    "players": ["p1"],
+    "score": 1300,
+    "outcome": "in_progress",
+    "summary": "Star Sector BBS Day 1, Courier, 1300 CR net worth"
+  }
+}
+```

@@ -1,0 +1,56 @@
+# Rummy 500 (rummy-500)
+
+Two-seat Rummy 500 across all 8 platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), played to 500. Cards go on the table in sets and runs, any card can be laid off onto any meld, and the cards left in a hand count against it, so a round can score below zero. Part of the card games in the hidden-information game suite (#21455).
+
+The app is pure (`purity = "pure"`, `permissions = []`, `wants = |_model| "{}"`, web route `/rummy-500`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/rummy-500-web.wasm"`, 22 inline `expect` tests in `core/App.roc`): it reads no clock and no random source. Each round's deck is shuffled from the match seed and the round number, so the same commands give the same game on every platform. The deal seed is the world seed, or the number given to `new <seed>`.
+
+## How a round goes
+
+1. Seats `p1` and `p2` each get thirteen cards. One card starts the discard pile and the other twenty-five are the stock. `p1` deals the first round, the deal alternates, and the non-dealer plays first.
+2. A turn starts with a draw: `draw` takes the top of the stock, and `take <card>` takes that card from the discard pile together with every card above it.
+3. A card dug out from under other cards must go on the table that same turn, so the pile may only be dug into when that card can be melded with cards in hand (the other taken cards count) or laid off onto a meld already down. The top card taken alone has no such duty, but it may not be thrown straight back.
+4. The seat may then meld with `meld <card> <card> <card>...` and lay single cards off with `lay <card> [meld number]`, onto its own melds or the other seat's.
+5. The turn ends with `discard <card>`. A seat that has put every card on the table, or discards its last card, goes out.
+6. The round ends when a seat goes out, or after the discard of the turn that drew the last stock card.
+
+## Melds and scoring
+
+- A set is three or four cards of one rank. A run is three or more cards of one suit in sequence. The ace is high after the king or low before the two, never both, so K-A-2 is no run.
+- Each seat scores every card it put on the table, its lay-offs included, and loses every card still in its hand.
+- Two to nine count face value, ten and court cards 10, aces 15. An ace in a run below the two counts 1 on the table.
+- After a round, a seat at 500 or more with the higher total wins. When the totals are level, another round is dealt.
+
+## Hidden information
+
+Every view is a projection for one viewer, picked with `as p1`, `as p2` or `as spectator`.
+
+- A seat sees its own hand. The other hand appears only as a card count. A spectator sees no hand at all.
+- The discard pile and the melds are public, with the seat that laid each card.
+- Records carry the pile, the table, counts, scores and the journal, never a card still in a hand. A drawn card is never named outside its own hand. The journal lists the hands only once a round is scored.
+- A snapshot is the seed and the accepted moves. A restore replays them, so every hand is always the one the seed dealt, and a move list that does not replay is refused.
+
+## Commands
+
+| Command                        | Effect                                                           |
+| ------------------------------ | ---------------------------------------------------------------- |
+| `as p1\|p2\|spectator`         | Choose the viewer                                                |
+| `draw`                         | Take the top card of the stock                                   |
+| `take <card>`                  | Take that card and all above it from the pile                    |
+| `meld <card> <card> <card>...` | Put a set or a run on the table                                  |
+| `lay <card> [meld number]`     | Lay a card off onto a meld (the first it fits, or the one named) |
+| `discard <card>`               | End the turn                                                     |
+| `new <seed>`                   | Start a new match                                                |
+| `help`, `quit`                 | Show the commands, or end the session                            |
+
+Cards are written rank then suit, in either case: `AC`, `10D` or `TD`, `QS`, `5H`.
+
+## Build and test
+
+From `pkgs/id`, inside `nix develop`:
+
+```sh
+roc test apps/rummy-500/core/main.roc
+bash apps/rummy-500/program/build.sh
+bash apps/rummy-500/web/build.sh
+bash apps/rummy-500/stdio/build.sh
+```

@@ -219,21 +219,21 @@ local source you don't commit.
 
 ### Endpoints
 
-| Route                                         | Method | Auth   | Purpose                                                           |
-| --------------------------------------------- | ------ | ------ | ----------------------------------------------------------------- |
-| `/health`                                     | GET    | none   | ok + row counts                                                   |
-| `/github/webhook`                             | POST   | HMAC   | GitHub App webhook intake                                         |
-| `/items?refs=a/b#1,c/d#2`                     | GET    | none   | items (or `?repo=`, `?state=`, `?kind=`, `?limit=`)               |
-| `/comments?refs=…`                            | GET    | none   | unified comment stream, newest first                              |
-| `/comments?subject=…`                         | GET    | none   | comment stream across everything linked to a subject              |
-| `/links?subject=…`                            | GET    | none   | registry rows (or `?ref=`)                                        |
-| `/links`                                      | POST   | bearer | create/update a link                                              |
-| `/links?subject=…&ref=…`                      | DELETE | bearer | remove a link                                                     |
-| `/subjects/<subject>`                         | GET    | none   | joined view: links + live item state + activity                   |
-| `/hot?after=<seq>&limit=<n>&high_water=<seq>` | GET    | none   | hot-list page (ascending, exclusive cursor) + issued `high_water` |
-| `/hot/checkpoints?consumer=<id>`              | GET    | none   | a consumer's acked checkpoint cursor                              |
-| `/hot/checkpoints`                            | POST   | bearer | ack a checkpoint `{consumer, cursor, highWater}`                  |
-| `/reconcile`                                  | POST   | bearer | trigger a reconciliation poll                                     |
+| Route                                         | Method | Auth   | Purpose                                                                                                                      |
+| --------------------------------------------- | ------ | ------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `/health`                                     | GET    | none   | ok + cached row counts (`HEALTH_REFRESH_MS = 15_000` in `src/server.ts`, #9850; tracked in `doc/fleet-schedule-registry.md`) |
+| `/github/webhook`                             | POST   | HMAC   | GitHub App webhook intake                                                                                                    |
+| `/items?refs=a/b#1,c/d#2`                     | GET    | none   | items (or `?repo=`, `?state=`, `?kind=`, `?limit=`)                                                                          |
+| `/comments?refs=…`                            | GET    | none   | unified comment stream, newest first                                                                                         |
+| `/comments?subject=…`                         | GET    | none   | comment stream across everything linked to a subject                                                                         |
+| `/links?subject=…`                            | GET    | none   | registry rows (or `?ref=`)                                                                                                   |
+| `/links`                                      | POST   | bearer | create/update a link                                                                                                         |
+| `/links?subject=…&ref=…`                      | DELETE | bearer | remove a link                                                                                                                |
+| `/subjects/<subject>`                         | GET    | none   | joined view: links + live item state + activity                                                                              |
+| `/hot?after=<seq>&limit=<n>&high_water=<seq>` | GET    | none   | hot-list page (ascending, exclusive cursor) + issued `high_water`                                                            |
+| `/hot/checkpoints?consumer=<id>`              | GET    | none   | a consumer's acked checkpoint cursor                                                                                         |
+| `/hot/checkpoints`                            | POST   | bearer | ack a checkpoint `{consumer, cursor, highWater}`                                                                             |
+| `/reconcile`                                  | POST   | bearer | trigger a reconciliation poll                                                                                                |
 
 ### Integrated queue/PM view — machine + human faces (#7078, #2072 slice 3)
 
@@ -334,18 +334,20 @@ pm-stack/projector/
 │   └── setup-deps.sh      # offline @libsql/client provisioning
 ├── fixtures/              # realistic webhook payload sequence (E2E proof)
 ├── src/
-│   ├── index.ts           # entry point
-│   ├── cli.ts             # one-off reconcile
-│   ├── server.ts          # HTTP routes + HMAC-gated webhook
-│   ├── webhook.ts         # HMAC-SHA256 verification (edge-gateway pattern)
-│   ├── projector.ts       # event -> store rows (pure)
-│   ├── reconcile.ts       # GitHub API reconciliation
-│   ├── github.ts          # App JWT + installation token + pagination
-│   └── store.ts           # libSQL store + queries
-└── test/
-    ├── store.test.ts
-    ├── projector.test.ts
-    └── e2e.test.ts        # fixture webhook sequence -> registry + read model
+│   ├── index.ts                # entry point
+│   ├── cli.ts                  # one-off reconcile + queue-view CLI
+│   ├── config.ts               # env/runtime configuration parsing
+│   ├── server.ts               # HTTP routes + HMAC-gated webhook + 15s health refresh (#9850)
+│   ├── webhook.ts              # HMAC-SHA256 verification (edge-gateway pattern)
+│   ├── operation-forwarder.ts  # webhook operation forwarding
+│   ├── projector.ts            # event -> store rows (pure)
+│   ├── reconcile.ts            # GitHub API reconciliation
+│   ├── github.ts               # App JWT + installation token + pagination
+│   ├── queue-view.ts           # integrated queue/PM JSON read model (#7078)
+│   ├── queue-view-html.ts      # integrated queue/PM standalone HTML renderer
+│   ├── store.ts                # libSQL store + queries
+│   └── bun.d.ts                # Bun type declarations
+└── test/                       # 20 test suites (store, projector, e2e, hot, queue-view, health-isolation, webhook, reconcile, bounds)
 ```
 
 ## Dependency provisioning (offline)

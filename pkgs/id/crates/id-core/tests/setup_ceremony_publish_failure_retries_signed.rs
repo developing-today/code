@@ -131,9 +131,7 @@ fn publish_failure_leaves_ceremony_signed_and_retry_succeeds() {
     ceremony.prove_transcription(&typed).unwrap();
 
     *publisher.fail_next.borrow_mut() = true;
-    let err = ceremony
-        .publish(AdvisoryDay::containing(DAY))
-        .unwrap_err();
+    let err = ceremony.publish(AdvisoryDay::containing(DAY)).unwrap_err();
     assert!(matches!(err, CeremonyError::Publish(_)));
     assert_eq!(ceremony.stage(), CeremonyStage::Signed);
     assert_eq!(ceremony.created(), None);

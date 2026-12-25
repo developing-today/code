@@ -7,18 +7,15 @@ use std::sync::Arc;
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    Reauthorizer,
+    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id::chain::{ChainExt, Event, sign};
-use id::event_store::{EventStore};
-use id::events_admission::{
-    EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome,
-};
+use id::event_store::EventStore;
+use id::events_admission::{EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome};
 use id::waiting::WaitingLimits;
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
@@ -55,7 +52,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -130,14 +133,32 @@ fn events_admission_multi_signer_directory_isolates_principals() {
     let ea = carrier_domain(EVENTS_DOMAIN, "alice", 11, TENANT_A, eva.bytes.clone());
     let eb = carrier_domain(EVENTS_DOMAIN, "bob", 12, TENANT_A, evb.bytes.clone());
 
-    assert!(admission.admit(&mut store, op("ev-ms-bad1"), &ea, &ctx("bob", TENANT_A), 0).is_err());
-    assert!(admission.admit(&mut store, op("ev-ms-bad2"), &eb, &ctx("alice", TENANT_A), 0).is_err());
+    assert!(
+        admission
+            .admit(&mut store, op("ev-ms-bad1"), &ea, &ctx("bob", TENANT_A), 0)
+            .is_err()
+    );
+    assert!(
+        admission
+            .admit(
+                &mut store,
+                op("ev-ms-bad2"),
+                &eb,
+                &ctx("alice", TENANT_A),
+                0
+            )
+            .is_err()
+    );
     assert!(matches!(
-        admission.admit(&mut store, op("ev-ms-ok1"), &ea, &ctx("alice", TENANT_A), 0).unwrap(),
+        admission
+            .admit(&mut store, op("ev-ms-ok1"), &ea, &ctx("alice", TENANT_A), 0)
+            .unwrap(),
         EventsAdmissionOutcome::Committed { .. }
     ));
     assert!(matches!(
-        admission.admit(&mut store, op("ev-ms-ok2"), &eb, &ctx("bob", TENANT_A), 0).unwrap(),
+        admission
+            .admit(&mut store, op("ev-ms-ok2"), &eb, &ctx("bob", TENANT_A), 0)
+            .unwrap(),
         EventsAdmissionOutcome::Committed { .. }
     ));
 }

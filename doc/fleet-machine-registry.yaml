@@ -98,52 +98,29 @@ machines:
       # scripts/fleet-machine-watchdog.py; never hand-edited (the
       # validator requires the earned checks record below).
       source: watchdog
-      last_seen: "2026-12-07T15:24:04Z"
-      status: unknown
+      last_seen: '2026-12-24T12:54:22Z'
+      status: unreachable
       checks:
-        reported_at: "2026-12-07T15:54:09Z"
+        reported_at: '2026-12-25T00:32:53Z'
         reachable:
-          state: unknown
-          reason: "probe exited 2: error: unrecognized subcommand 'shell'
-
-
-            Usage: fleet <domain> [args...]
-
-
-            For the full domain registry, run: fleet --help"
+          state: failed
+          ssh: true
+          opencode_server_http: null
         load_headroom:
-          state: unknown
-          reason: "probe exited 2: error: unrecognized subcommand 'shell'
-
-
-            Usage: fleet <domain> [args...]
-
-
-            For the full domain registry, run: fleet --help"
+          state: ok
+          load15: 6.78
+          cpu_cores: 16
+          load15_per_core: 0.424
         disk_headroom:
-          state: unknown
-          reason: "probe exited 2: error: unrecognized subcommand 'shell'
-
-
-            Usage: fleet <domain> [args...]
-
-
-            For the full domain registry, run: fleet --help"
+          state: ok
+          volume: worktree (home)
+          total_gb: 250
+          free_gb: 38
+          free_pct: 15.1
         sessions:
           state: unknown
-          reason: "probe exited 2: error: unrecognized subcommand 'shell'
-
-
-            Usage: fleet <domain> [args...]
-
-
-            For the full domain registry, run: fleet --help"
+          reason: attach API HTTP None
+          source: openchamber attach api
         last_queue_job:
           state: unknown
-          reason: "probe exited 2: error: unrecognized subcommand 'shell'
-
-
-            Usage: fleet <domain> [args...]
-
-
-            For the full domain registry, run: fleet --help"
+          reason: queue store unavailable

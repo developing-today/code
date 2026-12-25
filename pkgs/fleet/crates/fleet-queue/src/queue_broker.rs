@@ -26,11 +26,11 @@
 //!      and POST /overlay (the selection read path: one host's
 //!      fresh offers).
 //!
-//! Backend: the queue core on the dedicated Turso DB `fleet-queue`
-//! (crate::turso_queue), at QUEUE_BROKER_TURSO_URL with the token
-//! from QUEUE_BROKER_TURSO_TOKEN_FILE or the secrets broker. Turso is
-//! the only backend: QUEUE_BROKER_BACKEND may be unset or `turso`;
-//! any other value is a startup config error (exit 3).
+//! QUEUE_BROKER_DOOR_LIVE=1 opts the core lifecycle into the hosted
+//! D1 door after shadow verification. Unset or 0 keeps the native
+//! path. Native-only verbs and coordinator work use the D1 gateway
+//! through the existing Hrana adapter. Never retry a door operation
+//! against another backend after an ambiguous failure.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
@@ -45,11 +45,10 @@ struct State {
     secrets_url: String,
     secrets_token: String,
     agent: ureq::Agent,
-    /// Optional hosted-door probes (#14987 CF-2b shadow
-    /// comparison). Queue traffic continues to use Turso until a later
-    /// cutover explicitly routes verbs through this client; /door-enqueue
-    /// is the first write probe and is diagnostic only.
+    /// Explicit probes work in both modes. Live forwarding requires
+    /// a separate, startup-validated switch (#14987).
     hosted_door: Option<HostedQueueDoor>,
+    door_live: bool,
     /// Filled by the startup thread once the Turso token resolves and
     /// the schema is ensured (#12247); until then queue verbs answer
     /// exit 3 with `turso_pending`.
@@ -77,19 +76,42 @@ struct TrustBundleClientReport {
     last_seen_unix: u64,
 }
 
-/// Authenticated client for the hosted queue door. This slice
-/// exposes diagnostic probes (`/door-health`,
-/// `/door-list`, `/door-show`, the `/door-shadow` dual-read
-/// comparison, `/door-timeline` per-task event history, and the
-/// `/door-enqueue` and `/door-claim` write probes)
-/// for the CF-2b shadow
-/// comparison; it deliberately does not switch the broker's
-/// authoritative store or forward live queue writes — only explicit
-/// diagnostic probe calls reach the door.
+/// Hosted lifecycle calls and diagnostic probes share this client.
 struct HostedQueueDoor {
     base_url: String,
     token: String,
     agent: ureq::Agent,
+}
+
+// Probes may point at staging. Live traffic and the native coordinator
+// must use the same production D1 plane.
+fn live_door_config(mode: &str, door: Option<&str>, gateway: &str) -> Result<bool, String> {
+    match mode.trim() {
+        "" | "0" => Ok(false),
+        "1" if door == Some("https://fleet-hosted.developing-today.workers.dev")
+            && gateway.trim_end_matches('/') == crate::turso_queue::DEFAULT_TURSO_URL =>
+        {
+            Ok(true)
+        }
+        "1" => {
+            Err("live queue routing needs the fleet-hosted door and fleet-queue D1 gateway".into())
+        }
+        _ => Err("QUEUE_BROKER_DOOR_LIVE must be 0 or 1".into()),
+    }
+}
+
+// Never exchange an Actions agent JWT for a broker service credential.
+// Native placement, outbox and reprioritization keep their local hooks.
+fn live_door_verb(path: &str) -> Option<&str> {
+    let verb = path.strip_prefix('/')?;
+    match verb {
+        "health" | "list" | "show" | "events-list" | "timeline" | "enqueue" | "claim" | "lane"
+        | "bind" | "heartbeat" | "checkpoint" | "park" | "wake" | "release" | "block"
+        | "unblock" | "quarantine-recheck" | "cancel" | "fail" | "revive" | "complete" => {
+            Some(verb)
+        }
+        _ => None,
+    }
 }
 
 impl HostedQueueDoor {
@@ -123,14 +145,7 @@ impl HostedQueueDoor {
         self.forward("health", request)
     }
 
-    /// Forward one verb to the hosted door (#14987 CF-2b):
-    /// POST /v1/queue/<verb> with a Bearer service token and the
-    /// original JSON request; the door's broker-envelope response is
-    /// returned intact so a shadow comparison can diff it against the
-    /// Turso plane. `health`, `list`, `show`, `shadow`, and
-    /// `timeline` are read-only; `enqueue` and `claim` are write probes
-    /// exposed only through their explicit `/door-*` routes — live
-    /// traffic still uses Turso.
+    /// HTTP 200 carries both success and broker refusals.
     fn forward(&self, verb: &str, request: &Value) -> Result<Value, String> {
         let url = format!("{}/v1/queue/{verb}", self.base_url);
         let mut response = self
@@ -139,10 +154,22 @@ impl HostedQueueDoor {
             .header("Authorization", &format!("Bearer {}", self.token))
             .send_json(request.clone())
             .map_err(|e| format!("hosted queue door {verb} request failed: {e}"))?;
-        response
+        if response.status().as_u16() != 200 {
+            return Err(format!(
+                "hosted queue door {verb} returned HTTP {}",
+                response.status()
+            ));
+        }
+        let envelope = response
             .body_mut()
             .read_json::<Value>()
-            .map_err(|e| format!("hosted queue door {verb} response was invalid JSON: {e}"))
+            .map_err(|e| format!("hosted queue door {verb} response was invalid JSON: {e}"))?;
+        if !envelope.get("ok").is_some_and(Value::is_boolean) {
+            return Err(format!(
+                "hosted queue door {verb} returned no broker envelope"
+            ));
+        }
+        Ok(envelope)
     }
 }
 
@@ -980,15 +1007,33 @@ impl BrokerCoordGh {
         let v = self.get_json(&format!(
             "/repos/{repo}/actions/runs?status={status}&per_page=100"
         ))?;
+        let total = v
+            .get("total_count")
+            .and_then(|n| n.as_i64())
+            .ok_or_else(|| format!("{repo} ({status}): run list without total_count"))?;
         let runs = v
             .get("workflow_runs")
             .and_then(|r| r.as_array())
-            .cloned()
-            .unwrap_or_default();
-        Ok(runs
-            .iter()
-            .filter_map(|r| r.get("id").and_then(|i| i.as_i64()))
-            .collect())
+            .ok_or_else(|| format!("{repo} ({status}): run list without workflow_runs"))?;
+        // This request deliberately reads one page. If GitHub says more
+        // rows exist than it returned, treat the owner live set as partial;
+        // the coordinator must not infer completion from an omitted ID.
+        if total < 0 || total as usize != runs.len() {
+            return Err(format!(
+                "{repo} ({status}): incomplete run list ({}/{total})",
+                runs.len()
+            ));
+        }
+        let mut ids = Vec::with_capacity(runs.len());
+        for run in runs {
+            let id = run
+                .get("id")
+                .and_then(|i| i.as_i64())
+                .filter(|id| *id > 0)
+                .ok_or_else(|| format!("{repo} ({status}): run list contains an invalid id"))?;
+            ids.push(id);
+        }
+        Ok(ids)
     }
 }
 
@@ -1006,6 +1051,29 @@ impl crate::turso_queue::CoordGh for BrokerCoordGh {
         ids.sort_unstable();
         ids.dedup();
         Ok(ids)
+    }
+
+    fn run_state(
+        &self,
+        repo: &str,
+        run_id: i64,
+    ) -> Result<crate::turso_queue::CoordRunState, String> {
+        use crate::turso_queue::CoordRunState;
+        let v = self.get_json(&format!("/repos/{repo}/actions/runs/{run_id}"))?;
+        if v.get("id").and_then(|id| id.as_i64()) != Some(run_id) {
+            return Ok(CoordRunState::Unknown);
+        }
+        match v.get("status").and_then(|s| s.as_str()) {
+            Some("queued" | "in_progress" | "waiting" | "pending" | "requested") => {
+                Ok(CoordRunState::Live)
+            }
+            Some("completed") => match v.get("conclusion").and_then(|s| s.as_str()) {
+                Some("success") => Ok(CoordRunState::Succeeded),
+                Some(_) => Ok(CoordRunState::OtherTerminal),
+                None => Ok(CoordRunState::Unknown),
+            },
+            _ => Ok(CoordRunState::Unknown),
+        }
     }
 
     fn run_actual_minutes(&self, repo: &str, run_id: i64) -> Result<Option<f64>, String> {
@@ -1544,7 +1612,9 @@ fn queue_broker_health(st: &State) -> Value {
         .trust_bundle_clients
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    trust_bundle_health_payload(&clients, now_unix_seconds())
+    let mut health = trust_bundle_health_payload(&clients, now_unix_seconds());
+    health["door_live"] = json!(st.door_live);
+    health
 }
 
 fn now_unix_seconds() -> u64 {
@@ -1630,6 +1700,18 @@ fn dispatch(st: &State, path: &str, req: &Value) -> Value {
     }
     if let Err(e) = validate_request_not_before(path, req) {
         return fail(2, e);
+    }
+    if st.door_live {
+        if let Some(verb) = live_door_verb(path) {
+            let Some(door) = &st.hosted_door else {
+                return fail(3, "live queue door is not configured");
+            };
+            let response = door.forward(verb, req).unwrap_or_else(|e| fail(3, e));
+            if path == "/block" {
+                maybe_raise_needs_user(st, req, &response);
+            }
+            return response;
+        }
     }
     match path {
         "/validate" => {
@@ -1944,6 +2026,25 @@ pub fn run() -> i32 {
     // missing or unreadable file stays a startup config error.
     let turso_url = std::env::var("QUEUE_BROKER_TURSO_URL")
         .unwrap_or_else(|_| crate::turso_queue::DEFAULT_TURSO_URL.to_string());
+    let mode = match std::env::var("QUEUE_BROKER_DOOR_LIVE") {
+        Ok(value) => value,
+        Err(std::env::VarError::NotPresent) => String::new(),
+        Err(_) => {
+            crate::log::info("queue-broker", "invalid QUEUE_BROKER_DOOR_LIVE");
+            return 3;
+        }
+    };
+    let door_live = match live_door_config(
+        &mode,
+        hosted_door.as_ref().map(|door| door.base_url.as_str()),
+        &turso_url,
+    ) {
+        Ok(live) => live,
+        Err(error) => {
+            crate::log::info("queue-broker", &error);
+            return 3;
+        }
+    };
     let turso_token_from_file = match std::env::var("QUEUE_BROKER_TURSO_TOKEN_FILE") {
         Ok(f) => match crate::token_file::load_token_file(&f) {
             Ok(v) => Some(v),
@@ -1960,6 +2061,7 @@ pub fn run() -> i32 {
         secrets_token,
         agent,
         hosted_door,
+        door_live,
         turso: std::sync::OnceLock::new(),
         turso_pending: Mutex::new("starting".to_string()),
         trust_bundle_clients: Mutex::new(BTreeMap::new()),
@@ -2191,6 +2293,92 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    #[test]
+    fn coordinator_sweep_run_detail_parser_requires_correlated_success() {
+        use crate::turso_queue::{CoordGh, CoordRunState};
+        // Oracle: cached GitHub response fixtures exercise the production
+        // adapter without credentials or a network. Only the requested ID
+        // with completed/success proves a successful terminal run.
+        for (body, expected) in [
+            (
+                json!({"id": 7, "status": "completed", "conclusion": "success"}),
+                CoordRunState::Succeeded,
+            ),
+            (
+                json!({"id": 8, "status": "completed", "conclusion": "success"}),
+                CoordRunState::Unknown,
+            ),
+            (
+                json!({"status": "completed", "conclusion": "success"}),
+                CoordRunState::Unknown,
+            ),
+            (
+                json!({"id": 7, "status": "in_progress"}),
+                CoordRunState::Live,
+            ),
+            (json!({"id": 7, "status": "queued"}), CoordRunState::Live),
+            (
+                json!({"id": 7, "status": "completed", "conclusion": "failure"}),
+                CoordRunState::OtherTerminal,
+            ),
+            (
+                json!({"id": 7, "status": "completed", "conclusion": null}),
+                CoordRunState::Unknown,
+            ),
+            (
+                json!({"id": 7, "status": "unexpected"}),
+                CoordRunState::Unknown,
+            ),
+        ] {
+            let gh = BrokerCoordGh {
+                secrets_url: String::new(),
+                secrets_token: String::new(),
+                agent: ureq::agent(),
+                token: Mutex::new(None),
+                pass: Mutex::new(std::collections::HashMap::from([(
+                    "/repos/test/runner/actions/runs/7".to_string(),
+                    body.clone(),
+                )])),
+            };
+            assert_eq!(gh.run_state("test/runner", 7), Ok(expected), "{body}");
+        }
+    }
+
+    #[test]
+    fn coordinator_sweep_live_list_parser_rejects_partial_or_malformed_evidence() {
+        // Oracle: each count and every positive ID must match the complete
+        // page; missing/truncated/malformed data is not an empty live set.
+        for (body, expected) in [
+            (json!({"total_count": 0, "workflow_runs": []}), Some(vec![])),
+            (
+                json!({"total_count": 1, "workflow_runs": [{"id": 7}]}),
+                Some(vec![7]),
+            ),
+            (
+                json!({"total_count": 101, "workflow_runs": [{"id": 7}]}),
+                None,
+            ),
+            (json!({"workflow_runs": []}), None),
+            (json!({"total_count": 0}), None),
+            (
+                json!({"total_count": 1, "workflow_runs": [{"id": 0}]}),
+                None,
+            ),
+        ] {
+            let gh = BrokerCoordGh {
+                secrets_url: String::new(),
+                secrets_token: String::new(),
+                agent: ureq::agent(),
+                token: Mutex::new(None),
+                pass: Mutex::new(std::collections::HashMap::from([(
+                    "/repos/test/runner/actions/runs?status=queued&per_page=100".to_string(),
+                    body.clone(),
+                )])),
+            };
+            assert_eq!(gh.ids_for("test/runner", "queued").ok(), expected, "{body}");
+        }
+    }
+
     fn test_state() -> State {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
@@ -2201,12 +2389,273 @@ mod tests {
             secrets_token: String::new(),
             agent,
             hosted_door: None,
+            door_live: false,
             turso: std::sync::OnceLock::new(),
             turso_pending: Mutex::new("test backend".to_string()),
             trust_bundle_clients: Mutex::new(BTreeMap::new()),
             coord_sweep_running: Mutex::new(false),
             live_overlay: Mutex::new(crate::live_overlay::LiveOverlay::new()),
         }
+    }
+
+    fn claim_test_agent() -> ureq::Agent {
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(30)))
+            .build()
+            .into()
+    }
+
+    // tcp_http::serve and the reused Hrana double have no shutdown seam, so
+    // their loopback listeners/threads remain until test-process exit. The
+    // Hrana double's SQLite file is left in the system temp directory because
+    // it cannot be safely removed while its unjoinable server thread runs.
+    // Avoid adding production shutdown APIs solely for this fixture.
+    fn start_test_broker(
+        fixture: &crate::turso_queue::hrana_double::Double,
+    ) -> (String, Arc<State>) {
+        let state = Arc::new(test_state());
+        state
+            .turso
+            .set(crate::turso_queue::TursoBackend::new(
+                fixture.url.clone(),
+                "test".to_string(),
+                claim_test_agent(),
+            ))
+            .ok()
+            .expect("install disposable backend");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handler_state = Arc::clone(&state);
+        std::thread::spawn(move || {
+            crate::tcp_http::serve(
+                listener,
+                |head| {
+                    pre_body_refusal(
+                        &head.method,
+                        &head.target,
+                        head.header("X-Agent-Token"),
+                        "broker-test-token",
+                        head.header("Content-Length").and_then(|v| v.parse().ok()),
+                    )
+                    .map(|(status, value)| (status, serde_json::to_vec(&value).unwrap()))
+                },
+                move |req| {
+                    let (status, value) = handle_request(&handler_state, "broker-test-token", req);
+                    (status, serde_json::to_vec(&value).unwrap())
+                },
+            );
+        });
+        (format!("http://{addr}"), state)
+    }
+
+    fn concurrent_claim_requests(
+        endpoint: &str,
+        count: usize,
+        token: &'static str,
+    ) -> Vec<(String, u16, Value)> {
+        let start = Arc::new(std::sync::Barrier::new(count));
+        let threads: Vec<_> = (0..count)
+            .map(|i| {
+                let endpoint = endpoint.to_string();
+                let start = Arc::clone(&start);
+                std::thread::spawn(move || {
+                    let agent = claim_test_agent();
+                    let worker = format!("worker-{i}");
+                    start.wait();
+                    let response = agent
+                        .post(&format!("{endpoint}/claim"))
+                        .header("X-Agent-Token", token)
+                        .send_json(json!({
+                            "worker": worker.clone(),
+                            "queue": "repo",
+                            "lease_seconds": 3600,
+                        }))
+                        .expect("claim HTTP response");
+                    let status = response.status().as_u16();
+                    let body = response.into_body().read_json::<Value>().unwrap();
+                    (worker, status, body)
+                })
+            })
+            .collect();
+        threads
+            .into_iter()
+            .map(|thread| thread.join().expect("claim request thread"))
+            .collect()
+    }
+
+    fn assert_durable_claim(
+        fixture: &crate::turso_queue::hrana_double::Double,
+        id: i64,
+        worker: &str,
+        response_lease_until: &str,
+    ) {
+        let conn = crate::turso_queue::hrana_double::direct(fixture);
+        let (status, holder, task_lease): (String, Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT status, worker_id, lease_until FROM tasks WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("durable task row");
+        assert_eq!(status, "claimed");
+        assert_eq!(holder.as_deref(), Some(worker));
+        assert_eq!(task_lease.as_deref(), Some(response_lease_until));
+
+        let (lease_task_id, lease_worker, lease_until): (i64, String, String) = conn
+            .query_row(
+                "SELECT task_id, worker_id, lease_until FROM leases WHERE task_id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("durable lease row");
+        assert_eq!(lease_task_id, id);
+        assert_eq!(lease_worker, worker);
+        assert_eq!(lease_until, response_lease_until);
+
+        let (event_count, event_worker): (i64, Option<String>) = conn
+            .query_row(
+                "SELECT COUNT(*), MIN(worker_id) FROM events \
+                 WHERE task_id = ?1 AND kind = 'claimed'",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("claimed-event row");
+        assert_eq!(event_count, 1, "one durable claimed event");
+        assert_eq!(event_worker.as_deref(), Some(worker));
+    }
+
+    #[test]
+    fn concurrent_http_claims_have_exactly_one_durable_winner_13602() {
+        // Oracle (#13602): count response task envelopes, not HTTP success
+        // statuses or affected-row counts. Concurrent requests must claim
+        // each eligible task at most once, and the committed lease and event
+        // must agree with grants returned over the actual broker socket. The
+        // Hrana test double serializes transport requests; this is a
+        // correctness oracle, not a throughput measurement.
+        let fixture = crate::turso_queue::hrana_double::start(
+            "broker-13602-single",
+            crate::turso_queue::hrana_double::Fault::None,
+        );
+        let id = crate::turso_queue::hrana_double::seed_claimable(
+            &fixture,
+            "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:13602001",
+        );
+        let (base, _state) = start_test_broker(&fixture);
+        let responses = concurrent_claim_requests(&base, 8, "broker-test-token");
+        let mut grants = Vec::new();
+        let mut no_task_count = 0;
+        for (caller, status, body) in &responses {
+            assert_eq!(*status, 200, "claim response: {body}");
+            assert_eq!(body["ok"], true, "claim envelope: {body}");
+            assert!(body.get("row").is_some(), "claim row envelope: {body}");
+            if body["row"].is_null() {
+                no_task_count += 1;
+                continue;
+            }
+            assert_eq!(
+                body["row"]["worker_id"],
+                caller.as_str(),
+                "grant holder matches caller"
+            );
+            let lease_until = body["row"]["lease_until"]
+                .as_str()
+                .expect("grant includes lease expiry")
+                .to_string();
+            grants.push((
+                caller.clone(),
+                body["row"]["id"].as_i64().expect("grant id"),
+                lease_until,
+            ));
+        }
+        assert_eq!(grants.len(), 1, "one task produces exactly one grant");
+        assert_eq!(grants[0].1, id);
+        assert_eq!(no_task_count, 7, "seven explicit no-task envelopes");
+        assert_durable_claim(&fixture, id, &grants[0].0, &grants[0].2);
+    }
+
+    #[test]
+    fn concurrent_http_claims_grant_eight_distinct_durable_tasks_13602() {
+        // Oracle: with eight eligible tasks, each response grants one
+        // different task and every returned row has a committed lease/event.
+        let fixture = crate::turso_queue::hrana_double::start(
+            "broker-13602-eight",
+            crate::turso_queue::hrana_double::Fault::None,
+        );
+        let ids: Vec<_> = (1..=8)
+            .map(|suffix| {
+                crate::turso_queue::hrana_double::seed_claimable(
+                    &fixture,
+                    &format!("repo-health:v1:fix:developing-today/code:issue:7709:dispatch:13602{suffix:03}"),
+                )
+            })
+            .collect();
+        let (base, _state) = start_test_broker(&fixture);
+        let responses = concurrent_claim_requests(&base, 8, "broker-test-token");
+        let grants: Vec<_> = responses
+            .iter()
+            .map(|(caller, status, body)| {
+                assert_eq!(*status, 200, "claim response: {body}");
+                assert_eq!(body["ok"], true, "claim envelope: {body}");
+                assert_eq!(
+                    body["row"]["worker_id"],
+                    caller.as_str(),
+                    "grant holder matches caller"
+                );
+                let id = body["row"]["id"].as_i64().expect("one granted row");
+                let lease_until = body["row"]["lease_until"]
+                    .as_str()
+                    .expect("grant includes lease expiry")
+                    .to_string();
+                (caller.clone(), id, lease_until)
+            })
+            .collect();
+        let distinct: std::collections::BTreeSet<_> = grants.iter().map(|grant| grant.1).collect();
+        assert_eq!(grants.len(), 8, "eight response-level grants");
+        assert_eq!(distinct.len(), 8, "no task is granted twice");
+        assert_eq!(distinct, ids.iter().copied().collect());
+        for (caller, id, lease_until) in grants {
+            assert_durable_claim(&fixture, id, &caller, &lease_until);
+        }
+    }
+
+    #[test]
+    fn unauthorized_http_claim_does_not_mutate_queue_13602() {
+        // Oracle: actual TCP admission rejects an unauthorized claim with
+        // HTTP 401 before any queue state or event is written.
+        let fixture = crate::turso_queue::hrana_double::start(
+            "broker-13602-unauthorized",
+            crate::turso_queue::hrana_double::Fault::None,
+        );
+        let id = crate::turso_queue::hrana_double::seed_claimable(
+            &fixture,
+            "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:13602099",
+        );
+        let (base, _state) = start_test_broker(&fixture);
+        let before = crate::turso_queue::hrana_double::direct(&fixture);
+        let before: (String, i64) = before
+            .query_row(
+                "SELECT status, (SELECT COUNT(*) FROM events WHERE task_id = tasks.id) FROM tasks WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let agent = claim_test_agent();
+        let response = agent
+            .post(&format!("{base}/claim"))
+            .header("X-Agent-Token", "wrong-token")
+            .send_json(json!({"worker": "unauthorized", "queue": "repo", "lease_seconds": 3600}))
+            .expect("unauthorized HTTP response");
+        assert_eq!(response.status().as_u16(), 401);
+        let after = crate::turso_queue::hrana_double::direct(&fixture);
+        let after: (String, i64) = after
+            .query_row(
+                "SELECT status, (SELECT COUNT(*) FROM events WHERE task_id = tasks.id) FROM tasks WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(after, before, "unauthorized request leaves DB unchanged");
     }
 
     #[test]
@@ -3072,10 +3521,44 @@ mod tests {
 
     #[test]
     fn door_claim_forwards_authenticated_hosted_queue_contract() {
-        // Oracle (#14987 CF-2b claim slice): an explicit /door-claim
-        // diagnostic reaches POST /v1/queue/claim with the broker's
-        // authenticated caller payload intact; the response envelope is
-        // returned without changing live /claim routing.
+        // Oracle: probes and opted-in live traffic carry the same claim.
+        check_door_claim(false, "/door-claim", "200 OK");
+        check_door_claim(true, "/claim", "200 OK");
+        check_door_claim(true, "/claim", "503 Service Unavailable");
+    }
+
+    #[test]
+    fn live_door_requires_matching_plane_and_only_forwards_shared_verbs() {
+        // Oracle: startup rejects split planes and anonymous agent routes stay local.
+        let door = Some("https://fleet-hosted.developing-today.workers.dev");
+        let gateway = crate::turso_queue::DEFAULT_TURSO_URL;
+        assert_eq!(live_door_config("", door, gateway), Ok(false));
+        assert_eq!(live_door_config("0", None, gateway), Ok(false));
+        assert_eq!(live_door_config("1", door, gateway), Ok(true));
+        assert!(live_door_config("1", None, gateway).is_err());
+        assert!(live_door_config("1", door, "https://legacy.invalid").is_err());
+        assert!(live_door_config("yes", door, gateway).is_err());
+        for path in ACTIONS_EXEC_AGENT_PATHS {
+            assert_eq!(live_door_verb(path), None);
+        }
+        for path in [
+            "/overlay",
+            "/healthz",
+            "/door-shadow",
+            "//claim",
+            "/unknown",
+        ] {
+            assert_eq!(live_door_verb(path), None);
+        }
+        let mut state = test_state();
+        assert_eq!(queue_broker_health(&state)["door_live"], false);
+        state.door_live = true;
+        assert_eq!(dispatch(&state, "/healthz", &json!({}))["door_live"], true);
+        let refused = dispatch(&state, "/claim", &json!({}));
+        assert_eq!(refused["error"], "live queue door is not configured");
+    }
+
+    fn check_door_claim(live: bool, target: &str, http: &'static str) {
         use std::io::{Read, Write};
         use std::net::TcpListener;
 
@@ -3108,7 +3591,7 @@ mod tests {
             let body = r#"{"ok":true,"claimed":{"id":23710}}"#;
             write!(
                 stream,
-                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {http}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                 body.len()
             )
             .unwrap();
@@ -3119,6 +3602,7 @@ mod tests {
             .build()
             .into();
         let mut state = test_state();
+        state.door_live = live;
         state.hosted_door = Some(HostedQueueDoor {
             base_url: format!("http://{address}"),
             token: "service-token".into(),
@@ -3126,7 +3610,7 @@ mod tests {
         });
         let request = crate::uds_http::HttpRequest {
             method: "POST".to_string(),
-            target: "/door-claim".to_string(),
+            target: target.to_string(),
             headers: vec![("X-Agent-Token".to_string(), "token".to_string())],
             body: br#"{"worker":"worker-1","lane":"oc-code-02","repo":"code"}"#.to_vec(),
             transport: crate::uds_http::RequestTransport {
@@ -3153,7 +3637,14 @@ mod tests {
             forwarded.contains("oc-code-02"),
             "lane forwarded: {forwarded:?}"
         );
-        assert_eq!(response, json!({"ok": true, "claimed": {"id": 23710}}));
+        if http == "200 OK" {
+            assert_eq!(response, json!({"ok": true, "claimed": {"id": 23710}}));
+        } else {
+            // A failed claim must surface the upstream failure, never fall
+            // through to the local backend (which would say "not ready").
+            assert_eq!(response["exit"], 3);
+            assert!(response["error"].as_str().unwrap().contains("HTTP 503"));
+        }
     }
 
     #[test]
@@ -3866,6 +4357,8 @@ mod bt2_secrets_tls {
         let root_dir = tmp.path().join(format!("{tag}-roots"));
         engine::create_root_set(
             &RootCreateRequest {
+                set_name: None,
+                base_domain: None,
                 organization: org.into(),
                 country: "US".into(),
                 algorithms: vec![AlgorithmId::P256],

@@ -59,12 +59,14 @@ pub trait FsRead {
     /// The underlying I/O error; `NotFound` when the path vanished.
     fn kind(&self, path: &Path) -> io::Result<EntryKind>;
 
-    /// The entries of directory `path`, as full paths.
+    /// The entries of directory `path`, as full paths: at most `cap` of
+    /// them, read in the filesystem's own order and cut at `cap`, so a
+    /// very wide directory is never listed in full.
     ///
     /// # Errors
     ///
     /// The underlying I/O error; `NotFound` when the directory vanished.
-    fn list(&self, path: &Path) -> io::Result<Vec<PathBuf>>;
+    fn list(&self, path: &Path, cap: usize) -> io::Result<Vec<PathBuf>>;
 }
 
 /// The real filesystem.
@@ -89,8 +91,9 @@ impl FsRead for RealFs {
         })
     }
 
-    fn list(&self, path: &Path) -> io::Result<Vec<PathBuf>> {
+    fn list(&self, path: &Path, cap: usize) -> io::Result<Vec<PathBuf>> {
         std::fs::read_dir(path)?
+            .take(cap)
             .map(|entry| entry.map(|entry| entry.path()))
             .collect()
     }
@@ -254,6 +257,12 @@ pub fn inventory_with(
     root: &Path,
     limits: WalkLimits,
 ) -> Result<StorageInventory, StorageError> {
+    // A trailing separator makes `symlink_metadata` resolve through a
+    // directory symlink, so `/world-link/` would read as a directory and
+    // the walk would enter the linked tree. Rebuilding the path from its
+    // components drops trailing separators before the root is checked.
+    let root_path: PathBuf = root.components().collect();
+    let root = root_path.as_path();
     let as_of_unix_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
@@ -285,37 +294,48 @@ pub fn inventory_with(
         as_of_unix_ms,
     };
     let mut seen: u64 = 0;
-    // Depth-first, one directory listing held per level: memory is bounded
-    // by depth times the widest directory, not by the tree.
+    // Depth-first, one directory listing held per level, and each listing
+    // is cut at the entries the walk may still examine plus one (the one
+    // that shows the bound was hit). Memory is bounded by depth times
+    // `max_entries`, however wide a directory is.
     let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_owned(), 0)];
     'walk: while let Some((dir, depth)) = stack.pop() {
-        let mut entries = match fs.list(&dir) {
+        let cap = usize::try_from(limits.max_entries.saturating_sub(seen))
+            .unwrap_or(usize::MAX)
+            .saturating_add(1);
+        let mut entries = match fs.list(&dir, cap) {
             Ok(entries) => entries,
             Err(e) if e.kind() == io::ErrorKind::NotFound && dir != root => {
-                report.vanished += 1;
+                report.vanished = report.vanished.saturating_add(1);
                 continue;
             }
             Err(source) => return Err(StorageError::Io { path: dir, source }),
         };
-        // A stable order makes a truncated walk deterministic.
+        // A stable order makes an untruncated walk deterministic. When a
+        // listing was cut, which entries it holds is the filesystem's
+        // order, and the report says `truncated` either way.
         entries.sort();
         for path in entries {
             if seen >= limits.max_entries {
                 report.truncated = true;
                 break 'walk;
             }
-            seen += 1;
+            seen = seen.saturating_add(1);
             let kind = match fs.kind(&path) {
                 Ok(kind) => kind,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    report.vanished += 1;
+                    report.vanished = report.vanished.saturating_add(1);
                     continue;
                 }
                 Err(source) => return Err(StorageError::Io { path, source }),
             };
             match kind {
-                EntryKind::Symlink => report.symlinks_skipped += 1,
-                EntryKind::Other => report.special_files += 1,
+                EntryKind::Symlink => {
+                    report.symlinks_skipped = report.symlinks_skipped.saturating_add(1);
+                }
+                EntryKind::Other => {
+                    report.special_files = report.special_files.saturating_add(1);
+                }
                 EntryKind::File(bytes) => {
                     let relative = path.strip_prefix(root).unwrap_or(&path);
                     match classify(relative) {
@@ -325,15 +345,16 @@ pub fn inventory_with(
                     }
                 }
                 EntryKind::Dir => {
-                    if depth + 1 > limits.max_depth {
+                    if depth >= limits.max_depth {
                         report.truncated = true;
                         continue;
                     }
                     match fs.kind(&path.join(JOURNAL_FILE)) {
                         Ok(EntryKind::File(_) | EntryKind::Symlink) => {
-                            report.nested_worlds_skipped += 1;
+                            report.nested_worlds_skipped =
+                                report.nested_worlds_skipped.saturating_add(1);
                         }
-                        _ => stack.push((path, depth + 1)),
+                        _ => stack.push((path, depth.saturating_add(1))),
                     }
                 }
             }
@@ -348,9 +369,10 @@ pub fn inventory_with(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
     use std::collections::BTreeMap;
     use std::fs;
 
@@ -441,6 +463,95 @@ mod tests {
         ));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_root_with_a_trailing_separator_is_still_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "journal.jsonl", 10);
+        let link = tempfile::tempdir().unwrap();
+        let root_link = link.path().join("world");
+        std::os::unix::fs::symlink(dir.path(), &root_link).unwrap();
+        for form in ["world/", "world//", "world/."] {
+            let path = PathBuf::from(format!("{}/{form}", link.path().display()));
+            assert!(
+                matches!(
+                    inventory(&path, WalkLimits::default()),
+                    Err(StorageError::RootIsSymlink(_))
+                ),
+                "{form}"
+            );
+        }
+        // A real directory with a trailing separator is still walked.
+        let trailing = PathBuf::from(format!("{}/", dir.path().display()));
+        assert_eq!(
+            inventory(&trailing, WalkLimits::default())
+                .unwrap()
+                .total_bytes,
+            10
+        );
+    }
+
+    /// A directory far wider than the walk's bound, counting how many
+    /// entries each listing was asked for.
+    struct Wide {
+        width: usize,
+        asked: std::cell::Cell<usize>,
+    }
+
+    impl FsRead for Wide {
+        fn kind(&self, path: &Path) -> io::Result<EntryKind> {
+            Ok(if path == Path::new("/w") {
+                EntryKind::Dir
+            } else {
+                EntryKind::File(1)
+            })
+        }
+
+        fn list(&self, path: &Path, cap: usize) -> io::Result<Vec<PathBuf>> {
+            self.asked.set(self.asked.get().max(cap.min(self.width)));
+            Ok((0..self.width)
+                .take(cap)
+                .map(|i| path.join(format!("f{i}")))
+                .collect())
+        }
+    }
+
+    #[test]
+    fn a_wide_directory_is_listed_only_up_to_the_entry_bound() {
+        let fs = Wide {
+            width: 1_000_000,
+            asked: std::cell::Cell::new(0),
+        };
+        let report = inventory_with(
+            &fs,
+            Path::new("/w"),
+            WalkLimits {
+                max_entries: 5,
+                max_depth: 32,
+            },
+        )
+        .unwrap();
+        assert!(report.truncated);
+        assert_eq!(report.other.files, 5);
+        assert_eq!(fs.asked.get(), 6, "listing cut at the bound plus one");
+
+        let exact = Wide {
+            width: 5,
+            asked: std::cell::Cell::new(0),
+        };
+        let report = inventory_with(
+            &exact,
+            Path::new("/w"),
+            WalkLimits {
+                max_entries: 5,
+                max_depth: 32,
+            },
+        )
+        .unwrap();
+        assert!(!report.truncated, "exactly max_entries is not truncated");
+        assert_eq!(report.other.files, 5);
+    }
+
     #[test]
     fn a_nested_world_is_not_traversed() {
         let dir = tempfile::tempdir().unwrap();
@@ -519,10 +630,10 @@ mod tests {
                 .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
         }
 
-        fn list(&self, path: &Path) -> io::Result<Vec<PathBuf>> {
+        fn list(&self, path: &Path, cap: usize) -> io::Result<Vec<PathBuf>> {
             self.listings
                 .get(path)
-                .cloned()
+                .map(|entries| entries.iter().take(cap).cloned().collect())
                 .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
         }
     }
@@ -557,7 +668,7 @@ mod tests {
             fn kind(&self, _: &Path) -> io::Result<EntryKind> {
                 Ok(EntryKind::Dir)
             }
-            fn list(&self, _: &Path) -> io::Result<Vec<PathBuf>> {
+            fn list(&self, _: &Path, _: usize) -> io::Result<Vec<PathBuf>> {
                 Err(io::Error::from(io::ErrorKind::PermissionDenied))
             }
         }
@@ -589,5 +700,213 @@ mod tests {
         }
         assert_eq!(value["journal"]["bytes"], 3);
         assert_eq!(value["exact"], false);
+    }
+
+    #[test]
+    fn extreme_walk_limits_do_not_overflow() {
+        let root = PathBuf::from("/w");
+        let sub = root.join("sub");
+        let kinds = BTreeMap::from([
+            (root.clone(), EntryKind::Dir),
+            (root.join(JOURNAL_FILE), EntryKind::File(12)),
+            (root.join("link"), EntryKind::Symlink),
+            (root.join("sock"), EntryKind::Other),
+            (sub.clone(), EntryKind::Dir),
+            (sub.join("deep.bin"), EntryKind::File(34)),
+        ]);
+        let listings = BTreeMap::from([
+            (
+                root.clone(),
+                vec![
+                    root.join(JOURNAL_FILE),
+                    root.join("link"),
+                    root.join("sock"),
+                    sub.clone(),
+                ],
+            ),
+            (sub.clone(), vec![sub.join("deep.bin")]),
+        ]);
+        let fs = Racy { kinds, listings };
+
+        let max_report = inventory_with(
+            &fs,
+            &root,
+            WalkLimits {
+                max_entries: u64::MAX,
+                max_depth: usize::MAX,
+            },
+        )
+        .unwrap();
+        assert!(!max_report.truncated);
+        assert_eq!(max_report.total_bytes, 46);
+        assert_eq!(max_report.symlinks_skipped, 1);
+        assert_eq!(max_report.special_files, 1);
+
+        let zero_depth = inventory_with(
+            &fs,
+            &root,
+            WalkLimits {
+                max_entries: 100,
+                max_depth: 0,
+            },
+        )
+        .unwrap();
+        assert!(zero_depth.truncated);
+        assert_eq!(zero_depth.total_bytes, 12);
+
+        let zero_entries = inventory_with(
+            &fs,
+            &root,
+            WalkLimits {
+                max_entries: 0,
+                max_depth: 32,
+            },
+        )
+        .unwrap();
+        assert!(zero_entries.truncated);
+        assert_eq!(zero_entries.total_bytes, 0);
+    }
+
+    proptest! {
+        #[test]
+        fn total_bytes_matches_saturating_sum_and_serializes_consistently(
+            journal_sizes in prop::collection::vec(
+                prop_oneof![Just(0u64), Just(u64::MAX / 2), Just(u64::MAX), 0u64..=10_000],
+                0..=6,
+            ),
+            module_sizes in prop::collection::vec(
+                prop_oneof![Just(0u64), Just(u64::MAX / 2), Just(u64::MAX), 0u64..=10_000],
+                0..=6,
+            ),
+            other_sizes in prop::collection::vec(
+                prop_oneof![Just(0u64), Just(u64::MAX / 2), Just(u64::MAX), 0u64..=10_000],
+                0..=6,
+            ),
+        ) {
+            let root = PathBuf::from("/w");
+            let modules_dir = root.join(MODULES_DIR);
+            let mut kinds = BTreeMap::from([(root.clone(), EntryKind::Dir)]);
+            let mut root_entries = Vec::new();
+
+            for (i, &size) in journal_sizes.iter().enumerate() {
+                let name = if i == 0 {
+                    JOURNAL_FILE.to_owned()
+                } else {
+                    format!("{JOURNAL_FILE}.part{i}")
+                };
+                let p = root.join(name);
+                kinds.insert(p.clone(), EntryKind::File(size));
+                root_entries.push(p);
+            }
+
+            let mut module_entries = Vec::new();
+            if !module_sizes.is_empty() {
+                kinds.insert(modules_dir.clone(), EntryKind::Dir);
+                root_entries.push(modules_dir.clone());
+                for (i, &size) in module_sizes.iter().enumerate() {
+                    let hash = format!("{i:064x}");
+                    let p = modules_dir.join(format!("{hash}.wasm"));
+                    kinds.insert(p.clone(), EntryKind::File(size));
+                    module_entries.push(p);
+                }
+            }
+
+            for (i, &size) in other_sizes.iter().enumerate() {
+                let p = root.join(format!("misc_{i}.dat"));
+                kinds.insert(p.clone(), EntryKind::File(size));
+                root_entries.push(p);
+            }
+
+            let mut listings = BTreeMap::from([(root.clone(), root_entries)]);
+            if !module_entries.is_empty() {
+                listings.insert(modules_dir, module_entries);
+            }
+
+            let report = inventory_with(
+                &Racy { kinds, listings },
+                &root,
+                WalkLimits::default(),
+            )
+            .unwrap();
+
+            let expected_journal = journal_sizes
+                .iter()
+                .copied()
+                .fold(0u64, u64::saturating_add);
+            let expected_modules = module_sizes
+                .iter()
+                .copied()
+                .fold(0u64, u64::saturating_add);
+            let expected_other = other_sizes
+                .iter()
+                .copied()
+                .fold(0u64, u64::saturating_add);
+
+            prop_assert_eq!(report.journal.bytes, expected_journal);
+            prop_assert_eq!(report.journal.files, journal_sizes.len() as u64);
+            prop_assert_eq!(report.modules.bytes, expected_modules);
+            prop_assert_eq!(report.modules.files, module_sizes.len() as u64);
+            prop_assert_eq!(report.other.bytes, expected_other);
+            prop_assert_eq!(report.other.files, other_sizes.len() as u64);
+            prop_assert_eq!(
+                report.total_bytes,
+                expected_journal
+                    .saturating_add(expected_modules)
+                    .saturating_add(expected_other)
+            );
+            prop_assert!(!report.exact);
+            prop_assert!(!report.truncated);
+
+            let serialized = serde_json::to_value(&report).unwrap();
+            prop_assert_eq!(serialized["total_bytes"].as_u64(), Some(report.total_bytes));
+            prop_assert_eq!(serialized["journal"]["bytes"].as_u64(), Some(report.journal.bytes));
+            prop_assert_eq!(serialized["modules"]["bytes"].as_u64(), Some(report.modules.bytes));
+            prop_assert_eq!(serialized["other"]["bytes"].as_u64(), Some(report.other.bytes));
+            prop_assert_eq!(serialized["exact"].as_bool(), Some(false));
+            prop_assert_eq!(serialized["truncated"].as_bool(), Some(false));
+        }
+
+        #[test]
+        fn flat_directory_truncation_matches_max_entries_bound(
+            width in 0usize..=48,
+            max_entries in 0u64..=48,
+        ) {
+            let fs = Wide {
+                width,
+                asked: std::cell::Cell::new(0),
+            };
+            let report = inventory_with(
+                &fs,
+                Path::new("/w"),
+                WalkLimits {
+                    max_entries,
+                    max_depth: 32,
+                },
+            )
+            .unwrap();
+            let width_u64 = width as u64;
+            prop_assert_eq!(report.truncated, width_u64 > max_entries);
+            prop_assert_eq!(report.other.files, width_u64.min(max_entries));
+            prop_assert_eq!(report.total_bytes, report.other.files);
+            let max_entries_usize = usize::try_from(max_entries).unwrap_or(usize::MAX);
+            prop_assert!(fs.asked.get() <= max_entries_usize.saturating_add(1).min(width));
+        }
+
+        #[test]
+        fn classify_only_accepts_64_hex_wasm_in_modules_dir(
+            stem in "[0-9a-fA-F]{0,70}",
+            ext in prop_oneof![Just(".wasm"), Just(".tmp"), Just("")],
+        ) {
+            let path = PathBuf::from(MODULES_DIR).join(format!("{stem}{ext}"));
+            let expected = if ext == ".wasm"
+                && stem.len() == 64
+                && stem.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                Class::Module
+            } else {
+                Class::Other
+            };
+            prop_assert_eq!(classify(&path), expected);
+        }
     }
 }

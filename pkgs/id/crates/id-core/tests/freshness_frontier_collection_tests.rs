@@ -18,12 +18,18 @@ fn frontier_insert_replace_get_and_len() {
     assert!(prev.is_none());
     assert!(!f.is_empty());
     assert_eq!(f.len(), 1);
-    assert_eq!(f.get(&InputId::new("topics")), Some(InputFrontier::list(3, 0)));
+    assert_eq!(
+        f.get(&InputId::new("topics")),
+        Some(InputFrontier::list(3, 0))
+    );
 
     let replaced = f.insert(InputId::new("topics"), InputFrontier::list(4, 1));
     assert_eq!(replaced, Some(InputFrontier::list(3, 0)));
     assert_eq!(f.len(), 1);
-    assert_eq!(f.get(&InputId::new("topics")), Some(InputFrontier::list(4, 1)));
+    assert_eq!(
+        f.get(&InputId::new("topics")),
+        Some(InputFrontier::list(4, 1))
+    );
     assert_eq!(f.get(&InputId::new("missing")), None);
 }
 

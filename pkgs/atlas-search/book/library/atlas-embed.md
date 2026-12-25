@@ -25,6 +25,14 @@ The model is Snowflake `snowflake-arctic-embed-m-v2.0`, at the pinned revision `
 
 A model snapshot directory must contain `tokenizer.json` at its root and `onnx/model.onnx`, the fp32 graph. The pinned files are hash-verified at install time by the `fetch-model` verb: `onnx/model.onnx` has SHA-256 `c0c53d7f49a2db60761b92b7bbf5be87a7b3cf5d92dbbd7f1b5028bd5a40aa39` and `tokenizer.json` has SHA-256 `f1cc44ad7faaeec47241864835473fd5403f2da94673f3f764a77ebcb0a803ec`. For how the snapshot gets onto a machine, see [Configuration and environment](../reference/configuration.md).
 
+## ID graph helper
+
+The optional `atlas-graph-embed` binary in `atlas-core` encodes one collection search per process. Build it from this workspace with `cargo build --locked --release -p atlas-core --bin atlas-graph-embed`. Run `atlas-graph-embed MODEL_DIR ORT_LIB` with the pinned model directory and the absolute path to the trusted ONNX Runtime library. The helper verifies the two model files, opens one Atlas session and reads no corpus or service configuration. It has no network or download step.
+
+Standard input is one JSON object with a nonempty `query` string and a `documents` array of strings. The caller may omit cache hits from the array. The wire limit is 50 MiB including JSON escapes. The query limit is 4,096 UTF-8 bytes. Supply at most 1,024 documents of at most 1 MiB each and 8 MiB in total. The 8,192-token model bound still applies. The helper uses the shared query prompt and prompt-free document path, with no truncation.
+
+The JSON reply carries `model` as the repository and pinned revision joined by `@`, `query_sha256` over the original query, `query` as the 768-component query vector, and `documents` as a map from lowercase SHA-256 of exact UTF-8 text to its 768-component vector. Duplicate document text shares one row. The [ID graph CLI](https://github.com/developing-today/code/blob/main/pkgs/id/scripts/graph/README.md) checks these bindings before caching document vectors. Treat the response as private data.
+
 ## The public API
 
 The whole surface is one struct, three entry points around it, one helper, and one error type.

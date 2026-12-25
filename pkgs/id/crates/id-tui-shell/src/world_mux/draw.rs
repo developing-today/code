@@ -42,17 +42,10 @@ pub(super) fn draw_explore_mux_region(
     if inner.width == 0 || inner.height == 0 {
         return;
     }
-    let workspace_rect = if mux.is_explorer_open() && inner.width >= MIN_SIDEBAR_WORKSPACE_WIDTH {
-        let [sidebar, ws] = Layout::horizontal([
-            Constraint::Length(EXPLORER_SIDEBAR_COLS),
-            Constraint::Fill(1),
-        ])
-        .areas(inner);
+    let (sidebar, workspace_rect) = explorer_regions(inner, mux.is_explorer_open());
+    if let Some(sidebar) = sidebar {
         draw_explorer_sidebar(frame, sidebar, mux);
-        ws
-    } else {
-        inner
-    };
+    }
     if workspace_rect.width == 0 || workspace_rect.height == 0 {
         return;
     }
@@ -63,6 +56,31 @@ pub(super) fn draw_explore_mux_region(
         );
     } else {
         draw_workspace_tree(frame, workspace_rect, mux);
+    }
+}
+
+/// Draw the three-pane layout (#26048): tree | list | detail at wide
+/// widths, collapsing to the focused pane alone when narrow. The focused
+/// pane's border is highlighted via `region_block`.
+pub fn draw_three_pane(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    focus: ThreePaneFocus,
+    lines: [&[String]; 3],
+) {
+    let panes = [
+        ThreePaneFocus::Tree,
+        ThreePaneFocus::List,
+        ThreePaneFocus::Detail,
+    ];
+    for (pane, region) in panes.into_iter().zip(three_pane_regions(area, focus)) {
+        let Some(region) = region else { continue };
+        frame.render_widget(
+            Paragraph::new(lines_text(lines[pane.index()]))
+                .wrap(Wrap { trim: false })
+                .block(region_block(pane.title(), pane == focus)),
+            region,
+        );
     }
 }
 
@@ -138,13 +156,7 @@ pub(super) fn draw_single_pane(
     let focused = mux.focused_slot_id() == Some(slot.slot_id.as_str());
     let input_active = session
         .is_some_and(|s| *mux.input_target() == InputTarget::ChildPane(s.session_id.clone()));
-    let badge = if input_active {
-        " [INPUT]"
-    } else if focused {
-        " *"
-    } else {
-        ""
-    };
+    let badge = pane_title_badge(focused, input_active);
     let title = session.map_or_else(
         || format!(" (empty) [{}]{badge} ", escape_free(&slot.slot_id)),
         |s| {
@@ -215,16 +227,8 @@ pub fn render_screen_surface(frame: &mut Frame<'_>, inner: Rect, screen: &Screen
             let (fg_idx, bold) = cell
                 .token
                 .map_or((cell.fg, cell.bold), StyleToken::ansi_style);
-            let fg = if fg_idx == 0 {
-                Color::Reset
-            } else {
-                Color::Indexed(fg_idx)
-            };
-            let bg = if cell.bg == 0 {
-                Color::Reset
-            } else {
-                Color::Indexed(cell.bg)
-            };
+            let fg = palette_index_to_color(fg_idx);
+            let bg = palette_index_to_color(cell.bg);
             let mut style = Style::new().fg(fg).bg(bg);
             if bold {
                 style = style.add_modifier(Modifier::BOLD);
@@ -282,4 +286,51 @@ pub(super) fn draw_apps_strip_with_mux(
         )),
         area,
     );
+}
+
+/// Format the focus/input badge suffix for a workspace pane title.
+///
+/// Active child-pane input takes precedence over passive focus.
+#[must_use]
+pub fn pane_title_badge(focused: bool, input_active: bool) -> &'static str {
+    if input_active {
+        " [INPUT]"
+    } else if focused {
+        " *"
+    } else {
+        ""
+    }
+}
+
+/// Map a `ScreenSurface` xterm-256 palette index to a Ratatui [`Color`].
+///
+/// Index `0` maps to [`Color::Reset`] so default terminal backgrounds remain transparent.
+#[must_use]
+pub fn palette_index_to_color(index: u8) -> Color {
+    if index == 0 {
+        Color::Reset
+    } else {
+        Color::Indexed(index)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pane_title_badge_prioritizes_input_over_focus() {
+        assert_eq!(pane_title_badge(false, false), "");
+        assert_eq!(pane_title_badge(true, false), " *");
+        assert_eq!(pane_title_badge(false, true), " [INPUT]");
+        assert_eq!(pane_title_badge(true, true), " [INPUT]");
+    }
+
+    #[test]
+    fn palette_index_to_color_maps_zero_to_reset_and_nonzero_to_indexed() {
+        assert_eq!(palette_index_to_color(0), Color::Reset);
+        assert_eq!(palette_index_to_color(1), Color::Indexed(1));
+        assert_eq!(palette_index_to_color(196), Color::Indexed(196));
+        assert_eq!(palette_index_to_color(255), Color::Indexed(255));
+    }
 }

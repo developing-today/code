@@ -203,6 +203,25 @@ class DaemonSubprocessTests(unittest.TestCase):
             out, err = proc.communicate(timeout=10)
             return proc.returncode, out, err, False
 
+    def wait_for_marker(self, env, seconds=10):
+        deadline = time.time() + seconds
+        proc = subprocess.Popen(
+            [sys.executable, str(DAEMON)],
+            env=env,
+            cwd=self.tmp.name,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            while time.time() < deadline and not self.marker.exists():
+                if proc.poll() is not None:
+                    break
+                time.sleep(0.05)
+        finally:
+            proc.terminate()
+            proc.communicate(timeout=10)
+
     def test_invalid_overrides_exit_nonzero_named_no_traceback_no_fire(self):
         cases = [
             {"POWER_GUARD_CONFIRM": "0"},
@@ -243,26 +262,54 @@ class DaemonSubprocessTests(unittest.TestCase):
         self.assertFalse(self.marker.exists())
 
     def test_valid_small_confirm_still_fires_after_sustained_critical(self):
-        # Valid overrides behave as before: a genuinely sustained
-        # critical state (CONFIRM=0.3s of continuous 3% samples) fires.
-        env = self.daemon_env(POWER_GUARD_POLL="0.05", POWER_GUARD_CONFIRM="0.3")
-        deadline = time.time() + 10
-        proc = subprocess.Popen(
-            [sys.executable, str(DAEMON)],
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
+        # Oracle: sustained critical readings release the real inhibitor
+        # subprocess before running the configured confirmed-sleep command.
+        bin_dir = Path(self.tmp.name) / "bin"
+        bin_dir.mkdir()
+        inhibitor_marker = Path(self.tmp.name) / "inhibitor-held"
+        inhibitor_started = Path(self.tmp.name) / "inhibitor-started"
+        fake_inhibitor = bin_dir / "systemd-inhibit"
+        fake_inhibitor.write_text(
+            "#!/bin/sh\n"
+            'printf started > "$POWER_GUARD_INHIBITOR_STARTED"\n'
+            'printf held > "$POWER_GUARD_INHIBITOR_MARKER"\n'
+            "sleep infinity &\n"
+            "child=$!\n"
+            'trap \'kill "$child" 2>/dev/null || true; '
+            'wait "$child" 2>/dev/null || true; '
+            'rm -f "$POWER_GUARD_INHIBITOR_MARKER"; exit 0\' TERM INT\n'
+            'wait "$child"\n'
         )
-        try:
-            while time.time() < deadline and not self.marker.exists():
-                if proc.poll() is not None:
-                    break
-                time.sleep(0.05)
-        finally:
-            proc.terminate()
-            proc.communicate(timeout=10)
+        fake_inhibitor.chmod(0o755)
+        sleeper = (
+            "import os, sys; "
+            "released = os.path.exists(sys.argv[2]) and "
+            "not os.path.exists(sys.argv[3]); "
+            "open(sys.argv[1], 'w').write("
+            "'released' if released else 'sleep-before-release')"
+        )
+        env = self.daemon_env(
+            POWER_GUARD_POLL="0.05",
+            POWER_GUARD_CONFIRM="0.3",
+            POWER_GUARD_SLEEP_CMD=" ".join(
+                shlex.quote(part)
+                for part in (
+                    sys.executable,
+                    "-c",
+                    sleeper,
+                    str(self.marker),
+                    str(inhibitor_started),
+                    str(inhibitor_marker),
+                )
+            ),
+        )
+        env.pop("POWER_GUARD_NO_INHIBIT")
+        env["POWER_GUARD_INHIBITOR_MARKER"] = str(inhibitor_marker)
+        env["POWER_GUARD_INHIBITOR_STARTED"] = str(inhibitor_started)
+        env["PATH"] = f"{bin_dir}:{env['PATH']}"
+        self.wait_for_marker(env)
         self.assertTrue(self.marker.exists(), "sustained critical state never fired")
+        self.assertEqual(self.marker.read_text(), "released")
 
 
 class FakeProc:
@@ -494,25 +541,7 @@ class SleepCmdDaemonTests(unittest.TestCase):
     setUp = DaemonSubprocessTests.setUp
     daemon_env = DaemonSubprocessTests.daemon_env
     run_daemon = DaemonSubprocessTests.run_daemon
-
-    def wait_for_marker(self, env, seconds=10):
-        deadline = time.time() + seconds
-        proc = subprocess.Popen(
-            [sys.executable, str(DAEMON)],
-            env=env,
-            cwd=self.tmp.name,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        try:
-            while time.time() < deadline and not self.marker.exists():
-                if proc.poll() is not None:
-                    break
-                time.sleep(0.05)
-        finally:
-            proc.terminate()
-            proc.communicate(timeout=10)
+    wait_for_marker = DaemonSubprocessTests.wait_for_marker
 
     def test_invalid_sleep_cmd_exits_named_before_polling(self):
         for raw in ("", "   ", "systemctl 'hybrid-sleep"):

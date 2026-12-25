@@ -27,6 +27,10 @@
 #[allow(dead_code)]
 mod canonical_cbor;
 
+#[path = "../src/cap_area.rs"]
+#[allow(dead_code)]
+mod cap_area;
+
 #[path = "../src/id_shape.rs"]
 #[allow(dead_code)]
 mod id_shape;
@@ -283,6 +287,55 @@ fn a_child_cannot_exceed_its_parent() {
 }
 
 #[test]
+fn a_child_cannot_widen_its_parent_time_window() {
+    let mut set = DelegationSet::new();
+    let mut root = GrantSpec::new(0, 1, None);
+    root.perms = Permissions::of(&[Permission::Read, Permission::Delegate]);
+    root.scope = scope(&[&[1]]);
+    root.window = (500, 1_500);
+    let root = admit(&mut set, &root);
+
+    let mut earlier_start = GrantSpec::new(1, 2, Some(root));
+    earlier_start.perms = Permissions::of(&[Permission::Read]);
+    earlier_start.scope = scope(&[&[1, 2]]);
+    earlier_start.window = (499, 1_500);
+    earlier_start.nonce = 1;
+    let earlier_start = admit(&mut set, &earlier_start);
+
+    let mut later_expiry = GrantSpec::new(1, 2, Some(root));
+    later_expiry.perms = Permissions::of(&[Permission::Read]);
+    later_expiry.scope = scope(&[&[1, 2]]);
+    later_expiry.window = (500, 1_501);
+    later_expiry.nonce = 2;
+    let later_expiry = admit(&mut set, &later_expiry);
+
+    let mut narrowed = GrantSpec::new(1, 2, Some(root));
+    narrowed.perms = Permissions::of(&[Permission::Read]);
+    narrowed.scope = scope(&[&[1, 2]]);
+    narrowed.window = (600, 1_400);
+    narrowed.nonce = 3;
+    let narrowed = admit(&mut set, &narrowed);
+
+    let p = Profile::INITIAL;
+    let read = request(2, &[1, 2], Permission::Read);
+    assert_eq!(
+        set.authorize(&read, Some(&earlier_start), NOW, &p),
+        Err(DelegationError::ScopeExceeded)
+    );
+    assert_eq!(
+        set.authorize(&read, Some(&later_expiry), NOW, &p),
+        Err(DelegationError::ScopeExceeded)
+    );
+    assert_eq!(
+        set.authorize(&read, Some(&narrowed), NOW, &p),
+        Ok(Authority::Delegated {
+            depth: 2,
+            stale: false,
+        })
+    );
+}
+
+#[test]
 fn a_root_must_come_from_the_space_key() {
     let mut set = DelegationSet::new();
     let root = admit(&mut set, &GrantSpec::new(1, 2, None));
@@ -437,6 +490,64 @@ fn a_stale_frontier_blocks_writes_and_marks_reads() {
         set.authorize(&request(0, &[], Permission::Edit), None, old, &p),
         Ok(Authority::Owner)
     );
+}
+
+fn exposure_grant(lifetime_secs: u64, permissions: Permissions) -> Grant {
+    let mut spec = GrantSpec::new(0, 1, None);
+    spec.window = (1_000, 1_000 + lifetime_secs);
+    spec.scope = scope(&[&[7, 9]]);
+    spec.perms = permissions;
+    spec.grant()
+}
+
+#[test]
+fn offline_exposure_is_reported_per_permission_and_scope() {
+    // Oracle: the signed validity interval bounds every permission; the
+    // existing stale-frontier rule additionally bounds non-read actions.
+    let grant = exposure_grant(
+        30,
+        Permissions::of(&[Permission::Read, Permission::Append, Permission::Delegate]),
+    );
+    let profile = Profile {
+        max_revocation_staleness_secs: 20,
+        ..Profile::INITIAL
+    };
+    let bounds = grant.offline_exposure_bounds(&profile);
+    assert_eq!(bounds.len(), 3);
+    assert_eq!(bounds[0].permission, Permission::Read);
+    assert_eq!(bounds[0].max_after_revocation_secs, 30);
+    assert_eq!(bounds[1].permission, Permission::Append);
+    assert_eq!(bounds[1].max_after_revocation_secs, 20);
+    assert_eq!(bounds[2].permission, Permission::Delegate);
+    assert_eq!(bounds[2].max_after_revocation_secs, 20);
+    assert!(bounds.iter().all(|bound| bound.scope == grant.scope));
+}
+
+proptest! {
+    #[test]
+    fn offline_exposure_bounds_match_the_independent_cap_oracle(
+        lease_secs in 1u64..1_000_000,
+        stale_secs in 0u64..1_000_000,
+    ) {
+        let all = Permissions::from_bits(Permissions::ALL_BITS).unwrap();
+        let grant = exposure_grant(lease_secs, all);
+        let profile = Profile {
+            max_revocation_staleness_secs: stale_secs,
+            ..Profile::INITIAL
+        };
+        let bounds = grant.offline_exposure_bounds(&profile);
+        prop_assert_eq!(bounds.len(), 5);
+        for bound in bounds {
+            let expected = if bound.permission == Permission::Read {
+                lease_secs
+            } else {
+                lease_secs.min(stale_secs)
+            };
+            prop_assert_eq!(bound.max_after_revocation_secs, expected);
+            prop_assert!(bound.max_after_revocation_secs <= lease_secs);
+            prop_assert_eq!(bound.scope, grant.scope.clone());
+        }
+    }
 }
 
 #[test]
@@ -952,7 +1063,10 @@ fn model(grants: &[MGrant], r: &MRequest) -> Result<Option<(usize, bool)>, &'sta
             if c.perms & !g.perms != 0 {
                 return Err("permission_exceeded");
             }
-            if !c.prefixes.iter().all(|p| m_covers(&g.prefixes, p)) {
+            if !c.prefixes.iter().all(|p| m_covers(&g.prefixes, p))
+                || c.nb < g.nb
+                || c.exp > g.exp
+            {
                 return Err("scope_exceeded");
             }
         }

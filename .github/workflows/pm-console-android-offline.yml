@@ -31,6 +31,10 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - name: Build the APK against the demo edge
         # The emulator reaches this machine as 10.0.2.2. The site is
@@ -40,6 +44,8 @@ jobs:
         env:
           PM_CONSOLE_SITE: http://10.0.2.2:4897
         run: bash pm-stack/console/android/build.sh
+      - name: Test site-settings shortcut capacity fallback
+        run: pm-stack/console/android/gradle-dist/gradle-8.11.1/bin/gradle -p pm-stack/console/android --no-daemon --console=plain :app:testDebugUnitTest
       # The build above is unsigned (the signing key is not in CI, by
       # design) and Android will not install an unsigned APK, so sign
       # it with a throwaway key made on the runner and give it the

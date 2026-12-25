@@ -66,9 +66,7 @@ impl CheckedPeer {
         // host verifies the bundle and compiles its program before it
         // replies); only the quiet window between frames is short.
         let mut wait = Duration::from_secs(10);
-        while let Ok(Some(text)) =
-            tokio::time::timeout(wait, self.from_server.recv()).await
-        {
+        while let Ok(Some(text)) = tokio::time::timeout(wait, self.from_server.recv()).await {
             wait = Duration::from_millis(300);
             let frame: Value = serde_json::from_str(&text).unwrap();
             self.check.server(&frame);
@@ -258,7 +256,7 @@ async fn the_journaled_vs_ephemeral_boundary_is_what_the_contract_says() {
                 )
             }
             FrameClass::Event => assert_eq!(after, before + 1, "{kind} must commit one event"),
-            FrameClass::Ephemeral | FrameClass::Query | FrameClass::Control => {
+            FrameClass::Ephemeral | FrameClass::Query | FrameClass::Control | FrameClass::Blob => {
                 assert_eq!(after, before, "{kind} must not touch the journal");
             }
             // Authority-bearing frames may journal configuration; the sample's
@@ -538,5 +536,46 @@ async fn apply_update_transcript_conforms_to_the_shell_contract() {
     assert_eq!(frames.len(), 1, "{frames:?}");
     assert_eq!(frames[0]["type"], "error");
     assert_eq!(frames[0]["message"], "admin denied");
+    peer.assert_conforms();
+}
+
+#[tokio::test]
+async fn preflight_query_and_agreement_confirmed_join_conform() {
+    let svc = service();
+    let world = svc.world().clone();
+    let (_, guest) = world.issue("ada", WorldScopes::GUEST).await.unwrap();
+    let cap = guest.expose().to_owned();
+
+    let mut peer = CheckedPeer::connect(svc);
+    peer.say(json!({
+        "type": "preflight_query",
+        "capability": cap,
+        "surface": "cli_terminal",
+    }))
+    .await;
+    let frames = peer.drain().await;
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    assert_eq!(frames[0]["type"], "preflight_manifest");
+    assert_eq!(peer.check.phase(), Phase::Query);
+    let digest = frames[0]["agreement_digest"]
+        .as_str()
+        .expect("preflight_manifest includes agreement_digest")
+        .to_owned();
+
+    peer.say(json!({
+        "type": "join",
+        "capability": cap,
+        "expected_agreement_digest": digest,
+        "preflight_surface": "cli_terminal",
+    }))
+    .await;
+    let join_frames = peer.drain().await;
+    assert_eq!(peer.check.phase(), Phase::Joined);
+    assert!(
+        join_frames
+            .iter()
+            .any(|f| f["type"] == "snapshot" && f["agreement_digest"] == digest),
+        "expected snapshot echoing agreement_digest: {join_frames:?}"
+    );
     peer.assert_conforms();
 }

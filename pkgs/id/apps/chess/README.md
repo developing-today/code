@@ -111,30 +111,63 @@ artifact-reuse check, not a live game or a server restart. The artifact
 still contains wasm bundles, not an `id` executable; runtime provisioning
 and the Actions/Blacksmith/laptop game remain outstanding under #15112.
 
-## Build
+## Build and test
 
 ```sh
+# Run the 77 inline `expect` tests in game/Game.roc
+roc test game/main.roc
+
 cd program
 ROC=/path/to/roc ZIG=zig ./build.sh
 ```
 
 ## Run
 
+The usual local launcher is `id serve`. The simple raw-Wasm command below is
+for local play; invitation sharing requires a signed app release to be active
+in the named world. The share command fails closed if the host cannot verify
+that release.
+
 ```sh
-id serve --world --world-admin-token "$WORLD_ADMIN" --world-module program/chess.wasm
-id world invite HOST_NODE --admin-token "$WORLD_ADMIN" --name Ada
-id world join HOST_NODE --capability TOKEN       # then: arrows/WASD, Enter to select and move
+id serve --world --world-name chess --world-admin-token "$WORLD_ADMIN" --world-module program/chess.wasm
 ```
 
-## Standalone browser WASM (`roc-web-wasm`)
+From the host's normal CLI, mint an invitation for that exact named world.
+The command prints pasteable text and writes an equivalent QR SVG to the
+user-selected path. A second client joins with only the invitation and can
+write a private receipt after receiving the first snapshot:
+
+```sh
+id world invite "$HOST_NODE" --world chess --admin-token "$WORLD_ADMIN" \
+  --name Ada --share --qr-svg ./chess-invitation.svg
+id world join --invitation '<paste the invitation text>' --receipt ./join-receipt.json
+# then: arrows/WASD, Enter to select and move
+```
+
+The create-only receipt records the world, publisher, signed release and join
+command. It omits the bearer invitation and uses mode `0600` on Unix.
+
+## Platforms, stdio, and browser WASM (`app.toml`)
+
+`app.toml` declares `id = "chess"` (`version = "0.1.0"`), `[interfaces.web]`
+with `mode = "adapter"` and `route = "/chess"`, and all 8 supported platforms
+(`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`,
+`roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "screen"`,
+`line_mode = true`, `wasm_bundle = "web/chess-web.wasm"`, `purity = "impure"`,
+and `permissions = ["players"]`.
 
 All game logic lives in the platform-agnostic Roc package `game/` (`game/Game.roc`),
-shared between `program/main.roc` (`roc-world` for `id` CLI/server) and
+shared across `program/main.roc` (`roc-world` for `id` CLI/server),
+`stdio/main.roc` (`roc-stdio` standalone CLI via `stdio/build.sh`), and
 `web/main.roc` (`../../examples/roc-web-wasm/` for direct browser execution):
 
 ```sh
 cd web
 ROC=/path/to/roc ZIG=zig ./build.sh
-# Or build and stage all four browser games together:
-bash ../../examples/roc-web-wasm/build-apps.sh
+# Or build and stage chess via the multi-app browser builder (omit `chess` to build all apps):
+bash ../../examples/roc-web-wasm/build-apps.sh chess
+
+# Standalone stdio binary:
+cd ../stdio
+ROC=/path/to/roc ZIG=zig ./build.sh
 ```

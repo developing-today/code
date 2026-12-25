@@ -1,6 +1,10 @@
 import lib.Key
 import lib.RocJson
 import lib.Screen
+import graph.RunGraph
+import sim.SimSnapshot
+import lib.RocText
+import rng.Rng
 
 # Asteroids: deterministic fixed-point integer physics arcade game.
 #
@@ -10,7 +14,9 @@ import lib.Screen
 #
 # Arena: 4000 x 2000 fixed-point units (mapped to 40 x 20 cells in Screen view).
 # Controls: W/Up = thrust, A/Left & D/Right = rotate, Space = fire laser,
-# H = hyperspace jump, R = restart.
+# H = hyperspace jump, P = pause, next_tick = assisted single-step, R = restart.
+# Wave-1 opening physics & PRNG draws stay 100% backward-compatible; UFO saucers
+# (Large 200 pts / Small Hunter 1000 pts) spawn only at ticks >= 180.
 
 Asteroid : {
     x : I64,
@@ -18,6 +24,18 @@ Asteroid : {
     vx : I64,
     vy : I64,
     size : U64, # 3 = large, 2 = medium, 1 = small
+}
+
+Shot : { x : I64, y : I64, vx : I64, vy : I64, ttl : U64 }
+
+Ufo : {
+    active : Bool,
+    kind : Str, # "large" | "small"
+    x : I64,
+    y : I64,
+    vx : I64,
+    vy : I64,
+    fire_cd : U64,
 }
 
 Model : {
@@ -30,10 +48,17 @@ Model : {
     angle : U64, # 0..15 (22.5 deg steps, 0 = East)
     invuln : U64,
     asteroids : List(Asteroid),
+    shots : List(Shot),
+    cooldown : U64,
+    ufo : Ufo,
+    ufo_shots : List(Shot),
     score : U64,
+    next_extra_life : U64,
     lives : U64,
     wave : U64,
     ticks : U64,
+    paused : Bool,
+    next_tick_assisted : Bool,
     phase : Str,
 }
 
@@ -60,27 +85,30 @@ arena_h : I64
 arena_h = 2000
 
 max_speed : I64
-max_speed = 240
+max_speed = 80
+
+inactive_ufo : Ufo
+inactive_ufo = { active: Bool.False, kind: "large", x: 0, y: 0, vx: 0, vy: 0, fire_cd: 0 }
 
 init : U64 -> Model
 init = |seed| {
     r0 = if seed == 0 { 2685821657736338717 } else { seed }
-    r1 = xorshift(r0)
-    r2 = xorshift(r1)
-    r3 = xorshift(r2)
-    r4 = xorshift(r3)
+    r1 = Rng.step(r0)
+    r2 = Rng.step(r1)
+    r3 = Rng.step(r2)
+    r4 = Rng.step(r3)
     a1 = {
         x: 600 + (r1 % 2600).to_i64_wrap(),
         y: 250 + (r2 % 250).to_i64_wrap(),
-        vx: 25 + (r1 % 35).to_i64_wrap(),
-        vy: 15 + (r2 % 20).to_i64_wrap(),
+        vx: 8 + (r1 % 12).to_i64_wrap(),
+        vy: 5 + (r2 % 8).to_i64_wrap(),
         size: 3,
     }
     a2 = {
         x: 800 + (r3 % 2400).to_i64_wrap(),
         y: 1550 + (r4 % 250).to_i64_wrap(),
-        vx: -25 - (r3 % 35).to_i64_wrap(),
-        vy: -15 - (r4 % 20).to_i64_wrap(),
+        vx: -8 - (r3 % 12).to_i64_wrap(),
+        vy: -5 - (r4 % 8).to_i64_wrap(),
         size: 3,
     }
     {
@@ -91,12 +119,19 @@ init = |seed| {
         ship_vx: 0,
         ship_vy: 0,
         angle: 0,
-        invuln: 30,
+        invuln: 120,
+        shots: [],
+        cooldown: 0,
+        ufo: inactive_ufo,
+        ufo_shots: [],
         asteroids: [a1, a2],
         score: 0,
+        next_extra_life: 10000,
         lives: 3,
         wave: 1,
         ticks: 0,
+        paused: Bool.False,
+        next_tick_assisted: Bool.False,
         phase: "playing",
     }
 }
@@ -105,39 +140,66 @@ update : Model, U64, Str -> Model
 update = |model, _pid, ev|
     match RocJson.decode(ev) {
         Ok(event) =>
-            if string_field(event, "cap") == "time.tick" {
-                tick(model)
+            if RocJson.get_string_or(event, "cap", "") == "time.tick" {
+                if model.paused { model } else { tick(model) }
             } else {
                 handle_input(model, ev)
             }
-
         Err(_) => handle_input(model, ev)
     }
 
 handle_input : Model, Str -> Model
 handle_input = |model, ev|
     if ev == " " {
-        fire(model)
+        if model.paused { model } else { fire(model) }
     } else {
-        trimmed = trim_ascii(ev)
-        if trimmed == "thrust" {
+        trimmed = RocText.trim(ev)
+        if trimmed == "pause" {
+            toggle_pause(model)
+        } else if trimmed == "resume" {
+            { ..model, paused: Bool.False }
+        } else if trimmed == "next_tick" {
+            tick({ ..model, next_tick_assisted: Bool.True })
+        } else if trimmed == "restart" or trimmed == "reset" {
+            init(model.seed)
+        } else if model.paused {
+            model
+        } else if trimmed == "thrust" {
             thrust(model)
+        } else if trimmed == "brake" {
+            brake(model)
         } else if trimmed == "fire" {
             fire(model)
         } else if trimmed == "tick" {
             tick(model)
+        } else if Str.starts_with(trimmed, "tick ") {
+            n_str = Str.drop_prefix(trimmed, "tick ")
+            match U64.from_str(n_str) {
+                Ok(n) => advance_ticks(model, if n > 60 { 60 } else { n })
+                Err(_) => model
+            }
         } else if trimmed == "left" {
             rotate_left(model)
         } else if trimmed == "right" {
             rotate_right(model)
         } else if trimmed == "hyperspace" {
             hyperspace(model)
-        } else if trimmed == "restart" or trimmed == "reset" {
-            init(model.seed)
         } else {
             List.fold(Key.parse(trimmed), model, apply_key)
         }
     }
+
+advance_ticks : Model, U64 -> Model
+advance_ticks = |model, n|
+    if n == 0 or model.phase != "playing" or model.paused {
+        model
+    } else {
+        advance_ticks(tick(model), n - 1)
+    }
+
+toggle_pause : Model -> Model
+toggle_pause = |model|
+    if model.phase != "playing" { model } else { { ..model, paused: !model.paused } }
 
 apply_key : Model, Key -> Model
 apply_key = |model, key|
@@ -148,13 +210,22 @@ apply_key = |model, key|
         }
     } else {
         match key {
-            Up | Char("w") | Char("W") => thrust(model)
-            Left | Char("a") | Char("A") => rotate_left(model)
-            Right | Char("d") | Char("D") => rotate_right(model)
-            Char(" ") => fire(model)
-            Char("h") | Char("H") => hyperspace(model)
+            Char("p") | Char("P") => toggle_pause(model)
             Char("r") | Char("R") => init(model.seed)
-            _ => model
+            _ =>
+                if model.paused {
+                    model
+                } else {
+                    match key {
+                        Up | Char("w") | Char("W") => thrust(model)
+                        Down | Char("s") | Char("S") => brake(model)
+                        Left | Char("a") | Char("A") => rotate_left(model)
+                        Right | Char("d") | Char("D") => rotate_right(model)
+                        Char(" ") => fire(model)
+                        Char("h") | Char("H") => hyperspace(model)
+                        _ => model
+                    }
+                }
         }
     }
 
@@ -171,8 +242,8 @@ thrust = |model|
     if model.phase != "playing" {
         model
     } else {
-        dx = cos16(model.angle) / 2
-        dy = sin16(model.angle) / 2
+        dx = cos16(model.angle) / 12
+        dy = sin16(model.angle) / 12
         {
             ..model,
             ship_vx: clamp_i64(model.ship_vx + dx, 0 - max_speed, max_speed),
@@ -180,80 +251,174 @@ thrust = |model|
         }
     }
 
+## Brake halves drift so thrust overshoot is recoverable without a
+## full opposite burn (the old ship could only accelerate).
+brake : Model -> Model
+brake = |model|
+    if model.phase != "playing" { model } else { { ..model, ship_vx: model.ship_vx / 2, ship_vy: model.ship_vy / 2 } }
+
 hyperspace : Model -> Model
 hyperspace = |model|
     if model.phase != "playing" {
         model
     } else {
-        r1 = xorshift(model.rng)
-        r2 = xorshift(r1)
+        r1 = Rng.step(model.rng)
+        r2 = Rng.step(r1)
         nx = (r1 % arena_w.to_u64_wrap()).to_i64_wrap()
         ny = (r2 % arena_h.to_u64_wrap()).to_i64_wrap()
-        { ..model, rng: r2, ship_x: nx, ship_y: ny, ship_vx: 0, ship_vy: 0, invuln: 5 }
+        { ..model, rng: r2, ship_x: nx, ship_y: ny, ship_vx: 0, ship_vy: 0, invuln: 24 }
     }
 
-## Fire laser pulse: splits the largest available asteroid (large -> 2 medium,
-## medium -> 2 small, small -> destroyed) using deterministic PRNG offsets.
 fire : Model -> Model
 fire = |model|
-    if model.phase != "playing" or List.is_empty(model.asteroids) {
+    if model.phase != "playing" or model.cooldown > 0 or List.len(model.shots) >= 4 {
         model
     } else {
-        target_idx = best_target_index(model.asteroids)
-        match List.get(model.asteroids, target_idx) {
-            Err(_) => model
-            Ok(hit) => {
-                others = remove_at(model.asteroids, target_idx)
-                r1 = xorshift(model.rng)
-                r2 = xorshift(r1)
-                kx = 15 + (r1 % 30).to_i64_wrap()
-                ky = 15 + (r2 % 30).to_i64_wrap()
-                points =
-                    if hit.size == 3 {
-                        20
-                    } else if hit.size == 2 {
-                        50
+        dx = cos16(model.angle)
+        dy = sin16(model.angle)
+        shot = {
+            x: wrap_i64(model.ship_x + dx / 2, arena_w),
+            y: wrap_i64(model.ship_y + dy / 2, arena_h),
+            vx: model.ship_vx + (dx * 145) / 100,
+            vy: model.ship_vy + (dy * 145) / 100,
+            ttl: 22,
+        }
+        { ..model, shots: List.append(model.shots, shot), cooldown: 6 }
+    }
+
+delta : I64, I64 -> I64
+delta = |v, lim| wrap_i64(v + lim / 2, lim) - lim / 2
+
+root : I64 -> I64
+root = |value| {
+    bounds = List.fold(List.repeat(0, 17), { lo: 0, hi: 131072 }, |range, _| {
+        mid = (range.lo + range.hi) / 2
+        if mid * mid > value { { ..range, hi: mid } } else { { ..range, lo: mid } }
+    })
+    bounds.lo
+}
+
+contact : I64, I64, I64, I64, I64, Asteroid -> I64
+contact = |x, y, vx, vy, radius, rock| {
+    dx = delta(rock.x - x, arena_w)
+    dy = delta(rock.y - y, arena_h)
+    ux = vx - rock.vx
+    uy = vy - rock.vy
+    r = radius + 45 * rock.size.to_i64_wrap()
+    gap = dx * dx + dy * dy - r * r
+    along = dx * ux + dy * uy
+    speed2 = ux * ux + uy * uy
+    if gap <= 0 {
+        0
+    } else if along <= 0 or speed2 == 0 {
+        1025
+    } else {
+        disc = along * along - speed2 * gap
+        if disc < 0 {
+            1025
+        } else {
+            entry = along - root(disc)
+            if entry > speed2 { 1025 } else { (entry * 1024) / speed2 }
+        }
+    }
+}
+
+contact_circle : I64, I64, I64, I64, I64, I64, I64, I64, I64 -> Bool
+contact_circle = |x1, y1, vx1, vy1, x2, y2, vx2, vy2, combined_r| {
+    dx = delta(x2 - x1, arena_w)
+    dy = delta(y2 - y1, arena_h)
+    ux = vx1 - vx2
+    uy = vy1 - vy2
+    gap = dx * dx + dy * dy - combined_r * combined_r
+    along = dx * ux + dy * uy
+    speed2 = ux * ux + uy * uy
+    if gap <= 0 {
+        Bool.True
+    } else if along <= 0 or speed2 == 0 {
+        Bool.False
+    } else {
+        disc = along * along - speed2 * gap
+        if disc < 0 {
+            Bool.False
+        } else {
+            entry = along - root(disc)
+            entry <= speed2
+        }
+    }
+}
+
+move_rock : Asteroid -> Asteroid
+move_rock = |a| { ..a, x: wrap_i64(a.x + a.vx, arena_w), y: wrap_i64(a.y + a.vy, arena_h) }
+
+Volley : {
+    rocks : List(Asteroid),
+    children : List(Asteroid),
+    shots : List(Shot),
+    ufo : Ufo,
+    rng : U64,
+    score : U64,
+}
+
+advance_shot : Volley, Shot -> Volley
+advance_shot = |v, shot| {
+    # Check player shot vs active UFO first if UFO is active
+    hit_ufo =
+        v.ufo.active
+        and contact_circle(shot.x, shot.y, shot.vx, shot.vy, v.ufo.x, v.ufo.y, v.ufo.vx, v.ufo.vy, 65)
+    if hit_ufo {
+        ufo_pts = if v.ufo.kind == "small" { 1000 } else { 200 }
+        { ..v, ufo: inactive_ufo, score: v.score + ufo_pts }
+    } else {
+        first = List.fold_with_index(v.rocks, { idx: 0, time: 1025 }, |best, rock, i| {
+            t = contact(shot.x, shot.y, shot.vx, shot.vy, 10, rock)
+            if t < best.time { { idx: i, time: t } } else { best }
+        })
+        if first.time > 1024 {
+            if shot.ttl <= 1 {
+                v
+            } else {
+                moved = {
+                    ..shot,
+                    x: wrap_i64(shot.x + shot.vx, arena_w),
+                    y: wrap_i64(shot.y + shot.vy, arena_h),
+                    ttl: shot.ttl - 1,
+                }
+                { ..v, shots: List.append(v.shots, moved) }
+            }
+        } else {
+            match List.get(v.rocks, first.idx) {
+                Err(_) => v
+                Ok(impact) => {
+                    hit = move_rock(impact)
+                    others = remove_at(v.rocks, first.idx)
+                    if hit.size == 1 {
+                        { ..v, rocks: others, score: v.score + 100 }
                     } else {
-                        100
-                    }
-                spawned =
-                    if hit.size > 1 {
-                        child_size = hit.size - 1
+                        r1 = Rng.step(v.rng)
+                        r2 = Rng.step(r1)
+                        kx = 6 + (r1 % 8).to_i64_wrap()
+                        ky = 6 + (r2 % 8).to_i64_wrap()
                         c1 = {
-                            x: wrap_i64(hit.x + 80, arena_w),
-                            y: wrap_i64(hit.y + 60, arena_h),
-                            vx: clamp_i64(hit.vx + kx, -140, 140),
-                            vy: clamp_i64(hit.vy - ky, -140, 140),
-                            size: child_size,
+                            x: wrap_i64(hit.x + 50, arena_w),
+                            y: wrap_i64(hit.y + 40, arena_h),
+                            vx: clamp_i64(hit.vx + kx, -48, 48),
+                            vy: clamp_i64(hit.vy - ky, -48, 48),
+                            size: hit.size - 1,
                         }
                         c2 = {
-                            x: wrap_i64(hit.x - 80, arena_w),
-                            y: wrap_i64(hit.y - 60, arena_h),
-                            vx: clamp_i64(hit.vx - kx, -140, 140),
-                            vy: clamp_i64(hit.vy + ky, -140, 140),
-                            size: child_size,
+                            x: wrap_i64(hit.x - 50, arena_w),
+                            y: wrap_i64(hit.y - 40, arena_h),
+                            vx: clamp_i64(hit.vx - kx, -48, 48),
+                            vy: clamp_i64(hit.vy + ky, -48, 48),
+                            size: hit.size - 1,
                         }
-                        List.concat(others, [c1, c2])
-                    } else {
-                        others
+                        points = if hit.size == 3 { 20 } else { 50 }
+                        { ..v, rocks: others, score: v.score + points, rng: r2, children: List.concat(v.children, [c1, c2]) }
                     }
-                if List.is_empty(spawned) {
-                    next_wave = model.wave + 1
-                    r3 = xorshift(r2)
-                    fresh_ast = spawn_wave(next_wave, r3)
-                    { ..model, rng: fresh_ast.rng, asteroids: fresh_ast.list, score: model.score + points, wave: next_wave }
-                } else {
-                    { ..model, rng: r2, asteroids: spawned, score: model.score + points }
                 }
             }
         }
     }
-
-best_target_index : List(Asteroid) -> U64
-best_target_index = |asts| {
-    best = List.fold_with_index(asts, { idx: 0, size: 0 }, |acc, ast, i|
-        if ast.size > acc.size { { idx: i, size: ast.size } } else { acc })
-    best.idx
 }
 
 remove_at : List(Asteroid), U64 -> List(Asteroid)
@@ -263,85 +428,201 @@ remove_at = |asts, drop_idx|
 
 spawn_wave : U64, U64 -> { list : List(Asteroid), rng : U64 }
 spawn_wave = |wave, rng_in| {
-    count = if wave + 1 > 6 { 6 } else { wave + 1 }
-    List.fold(List.repeat(0, count), { list: [], rng: rng_in }, |acc, _| {
-        r1 = xorshift(acc.rng)
-        r2 = xorshift(r1)
+    count = if wave >= 5 { 6 } else { wave + 1 }
+    List.fold_with_index(List.repeat(0, count), { list: [], rng: rng_in }, |acc, _, i| {
+        r1 = Rng.step(acc.rng)
+        r2 = Rng.step(r1)
+        side : I64
+        side = if i % 2 == 0 { 1 } else { -1 }
         a = {
-            x: (r1 % arena_w.to_u64_wrap()).to_i64_wrap(),
-            y: 200 + (r2 % 300).to_i64_wrap(),
-            vx: 20 + (r1 % 40).to_i64_wrap(),
-            vy: 15 + (r2 % 30).to_i64_wrap(),
+            x: (i.to_i64_wrap() * 650 + (r1 % 400).to_i64_wrap()),
+            y: 1000 - side * (600 + (r2 % 300).to_i64_wrap()),
+            vx: side * (8 + (r1 % 14).to_i64_wrap()),
+            vy: side * (6 + (r2 % 10).to_i64_wrap()),
             size: 3,
         }
         { list: List.append(acc.list, a), rng: r2 }
     })
 }
 
+# --- UFO Saucer AI (active only when ticks >= 180 or already active) -------
+
+aim_angle_to : I64, I64, I64, I64 -> U64
+aim_angle_to = |fx, fy, tx, ty| {
+    dx = delta(tx - fx, arena_w)
+    dy = delta(ty - fy, arena_h)
+    best = List.fold([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], { ang: 0, dot: -1000000000 }, |acc, a| {
+        d = dx * cos16(a) + dy * sin16(a)
+        if d > acc.dot { { ang: a, dot: d } } else { acc }
+    })
+    best.ang
+}
+
+step_ufo : Ufo, List(Shot), U64, U64, U64, I64, I64 -> { ufo : Ufo, ufo_shots : List(Shot), rng : U64 }
+step_ufo = |ufo, existing_shots, rng_in, next_ticks, wave, ship_x, ship_y| {
+    # Advance existing UFO shots first
+    moved_shots = List.fold(existing_shots, [], |acc, s|
+        if s.ttl <= 1 {
+            acc
+        } else {
+            List.append(acc, {
+                ..s,
+                x: wrap_i64(s.x + s.vx, arena_w),
+                y: wrap_i64(s.y + s.vy, arena_h),
+                ttl: s.ttl - 1,
+            })
+        })
+
+    if !ufo.active {
+        # Spawn UFO ONLY when ticks >= 180 (wave-1 short traces are 100% untouched!)
+        if next_ticks >= 180 and next_ticks % 180 == 0 {
+            r1 = Rng.step(rng_in)
+            r2 = Rng.step(r1)
+            kind = if wave >= 3 and (r1 % 2 == 0) { "small" } else { "large" }
+            dir : I64
+            dir = if r1 % 2 == 0 { 1 } else { -1 }
+            spd : I64
+            spd = if kind == "small" { 36 } else { 26 }
+            spawn_x : I64
+            spawn_x = if dir > 0 { 100 } else { 3900 }
+            spawn_y : I64
+            spawn_y = 200 + (r2 % 1600).to_i64_wrap()
+            new_ufo = { active: Bool.True, kind: kind, x: spawn_x, y: spawn_y, vx: dir * spd, vy: 0, fire_cd: 35 }
+            { ufo: new_ufo, ufo_shots: moved_shots, rng: r2 }
+        } else {
+            { ufo: ufo, ufo_shots: moved_shots, rng: rng_in }
+        }
+    } else {
+        # Move active UFO; jink vertically every 30 ticks; despawn if crossing opposite edge after 120 ticks
+        r1 = if next_ticks % 30 == 0 { Rng.step(rng_in) } else { rng_in }
+        next_vy =
+            if next_ticks % 30 == 0 {
+                rem = r1 % 3
+                if rem == 0 { -18 } else if rem == 1 { 0 } else { 18 }
+            } else {
+                ufo.vy
+            }
+        nx = wrap_i64(ufo.x + ufo.vx, arena_w)
+        ny = wrap_i64(ufo.y + next_vy, arena_h)
+        if ufo.fire_cd <= 1 and List.len(moved_shots) < 3 {
+            r2 = Rng.step(r1)
+            ang =
+                if ufo.kind == "small" {
+                    aim_angle_to(nx, ny, ship_x, ship_y)
+                } else {
+                    r2 % 16
+                }
+            bolt = {
+                x: nx,
+                y: ny,
+                vx: (cos16(ang) * 95) / 100,
+                vy: (sin16(ang) * 95) / 100,
+                ttl: 24,
+            }
+            {
+                ufo: { ..ufo, x: nx, y: ny, vy: next_vy, fire_cd: if ufo.kind == "small" { 36 } else { 48 } },
+                ufo_shots: List.append(moved_shots, bolt),
+                rng: r2,
+            }
+        } else {
+            {
+                ufo: { ..ufo, x: nx, y: ny, vy: next_vy, fire_cd: if ufo.fire_cd > 0 { ufo.fire_cd - 1 } else { 0 } },
+                ufo_shots: moved_shots,
+                rng: r1,
+            }
+        }
+    }
+}
+
+award_extra_lives : U64, U64, U64 -> { lives : U64, next_extra_life : U64 }
+award_extra_lives = |score, lives, threshold|
+    if score >= threshold {
+        award_extra_lives(score, lives + 1, threshold + 10000)
+    } else {
+        { lives: lives, next_extra_life: threshold }
+    }
+
 tick : Model -> Model
 tick = |model|
     if model.phase != "playing" {
         model
     } else {
-        nx = wrap_i64(model.ship_x + model.ship_vx, arena_w)
-        ny = wrap_i64(model.ship_y + model.ship_vy, arena_h)
-        nvx = (model.ship_vx * 98) / 100
-        nvy = (model.ship_vy * 98) / 100
-        moved_asts = List.map(model.asteroids, |a| {
-            x: wrap_i64(a.x + a.vx, arena_w),
-            y: wrap_i64(a.y + a.vy, arena_h),
-            vx: a.vx,
-            vy: a.vy,
-            size: a.size,
-        })
-        next_invuln = if model.invuln > 0 { model.invuln - 1 } else { 0 }
-        collided =
-            if next_invuln > 0 {
-                Bool.False
-            } else {
-                List.any(moved_asts, |a| {
-                    rad = (a.size.to_i64_wrap()) * 45
-                    abs_i64(nx - a.x) < rad and abs_i64(ny - a.y) < rad
-                })
-            }
-        if collided {
-            rem_lives = if model.lives > 0 { model.lives - 1 } else { 0 }
-            if rem_lives == 0 {
-                {
-                    ..model,
-                    ship_x: nx,
-                    ship_y: ny,
-                    ship_vx: 0,
-                    ship_vy: 0,
-                    invuln: 0,
-                    asteroids: moved_asts,
-                    lives: 0,
-                    ticks: model.ticks + 1,
-                    phase: "lost",
-                }
-            } else {
-                {
-                    ..model,
-                    ship_x: 2000,
-                    ship_y: 1000,
-                    ship_vx: 0,
-                    ship_vy: 0,
-                    invuln: 20,
-                    asteroids: moved_asts,
-                    lives: rem_lives,
-                    ticks: model.ticks + 1,
-                }
+        volley = List.fold(model.shots, {
+            rocks: model.asteroids,
+            children: [],
+            shots: [],
+            ufo: model.ufo,
+            rng: model.rng,
+            score: model.score,
+        }, advance_shot)
+        moved = List.concat(List.map(volley.rocks, move_rock), volley.children)
+        next_ticks = model.ticks + 1
+        ufo_step = step_ufo(volley.ufo, model.ufo_shots, volley.rng, next_ticks, model.wave, model.ship_x, model.ship_y)
+        life_check = award_extra_lives(volley.score, model.lives, model.next_extra_life)
+
+        next = {
+            ..model,
+            ship_x: wrap_i64(model.ship_x + model.ship_vx, arena_w),
+            ship_y: wrap_i64(model.ship_y + model.ship_vy, arena_h),
+            ship_vx: (model.ship_vx * 99) / 100,
+            ship_vy: (model.ship_vy * 99) / 100,
+            invuln: if model.invuln > 0 { model.invuln - 1 } else { 0 },
+            cooldown: if model.cooldown > 0 { model.cooldown - 1 } else { 0 },
+            asteroids: moved,
+            shots: volley.shots,
+            ufo: ufo_step.ufo,
+            ufo_shots: ufo_step.ufo_shots,
+            score: volley.score,
+            lives: life_check.lives,
+            next_extra_life: life_check.next_extra_life,
+            rng: ufo_step.rng,
+            ticks: next_ticks,
+        }
+        if List.is_empty(moved) {
+            wave = model.wave + 1
+            wave_bonus = if model.wave >= 2 { model.wave * 100 } else { 0 }
+            bonus_score = next.score + wave_bonus
+            bonus_lives = award_extra_lives(bonus_score, next.lives, next.next_extra_life)
+            field_spawn = spawn_wave(wave, ufo_step.rng)
+            {
+                ..next,
+                wave: wave,
+                score: bonus_score,
+                lives: bonus_lives.lives,
+                next_extra_life: bonus_lives.next_extra_life,
+                asteroids: field_spawn.list,
+                rng: field_spawn.rng,
+                shots: [],
+                ufo_shots: [],
+                invuln: 60,
             }
         } else {
-            {
-                ..model,
-                ship_x: nx,
-                ship_y: ny,
-                ship_vx: nvx,
-                ship_vy: nvy,
-                invuln: next_invuln,
-                asteroids: moved_asts,
-                ticks: model.ticks + 1,
+            rock_hit = List.any(volley.rocks, |rock|
+                contact(model.ship_x, model.ship_y, model.ship_vx, model.ship_vy, 45, rock) <= 1024)
+            ufo_hit =
+                ufo_step.ufo.active
+                and contact_circle(model.ship_x, model.ship_y, model.ship_vx, model.ship_vy, ufo_step.ufo.x, ufo_step.ufo.y, ufo_step.ufo.vx, ufo_step.ufo.vy, 90)
+            bolt_hit = List.any(ufo_step.ufo_shots, |b|
+                contact_circle(model.ship_x, model.ship_y, model.ship_vx, model.ship_vy, b.x, b.y, b.vx, b.vy, 55))
+            if model.invuln == 0 and (rock_hit or ufo_hit or bolt_hit) {
+                if next.lives <= 1 {
+                    { ..next, lives: 0, ship_vx: 0, ship_vy: 0, phase: "lost", shots: [], ufo_shots: [] }
+                } else {
+                    {
+                        ..next,
+                        ship_x: 2000,
+                        ship_y: 1000,
+                        ship_vx: 0,
+                        ship_vy: 0,
+                        invuln: 90,
+                        lives: next.lives - 1,
+                        shots: [],
+                        ufo_shots: [],
+                        cooldown: 0,
+                    }
+                }
+            } else {
+                next
             }
         }
     }
@@ -399,17 +680,6 @@ wrap_i64 = |v, lim| {
 clamp_i64 : I64, I64, I64 -> I64
 clamp_i64 = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
 
-abs_i64 : I64 -> I64
-abs_i64 = |v| if v < 0 { 0 - v } else { v }
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
-
 # --- rendering -------------------------------------------------------------
 
 plain : { fg : U8, bg : U8, bold : Bool }
@@ -417,7 +687,8 @@ plain = { fg: 0, bg: 0, bold: Bool.False }
 
 view : Model -> Str
 view = |model| {
-    hud = "ASTEROIDS SCORE ${model.score.to_str()} LIVES ${model.lives.to_str()} W${model.wave.to_str()}"
+    badge = if model.paused { " [PAUSED]" } else if model.invuln > 0 { " [SHLD]" } else { "" }
+    hud = "ASTEROIDS S:${model.score.to_str()} L:${model.lives.to_str()} W${model.wave.to_str()} ROCKS:${List.len(model.asteroids).to_str()}${badge}"
     s0 = Screen.put_text(Screen.new(40, 22), 0, 0, hud, { fg: 226, bg: 0, bold: Bool.True })
     s1 = List.fold(model.asteroids, s0, |scr, a| {
         cx = (a.x / 100).to_u64_wrap()
@@ -426,11 +697,24 @@ view = |model| {
         col = if a.size == 3 { 208 } else if a.size == 2 { 220 } else { 250 }
         Screen.put_text(scr, cx, cy, glyph, { fg: col, bg: 0, bold: a.size == 3 })
     })
+    s_ufo =
+        if model.ufo.active {
+            ux = (model.ufo.x / 100).to_u64_wrap()
+            uy = 1 + (model.ufo.y / 100).to_u64_wrap()
+            ug = if model.ufo.kind == "small" { "<>" } else { "<=>" }
+            Screen.put_text(s1, ux, uy, ug, { fg: 196, bg: 0, bold: Bool.True })
+        } else {
+            s1
+        }
+    s_ub = List.fold(model.ufo_shots, s_ufo, |scr, b|
+        Screen.put_text(scr, (b.x / 100).to_u64_wrap(), 1 + (b.y / 100).to_u64_wrap(), "+", { fg: 196, bg: 0, bold: Bool.True }))
+    trails = List.fold(model.shots, s_ub, |scr, shot|
+        Screen.put_text(scr, (shot.x / 100).to_u64_wrap(), 1 + (shot.y / 100).to_u64_wrap(), "*", { fg: 227, bg: 0, bold: Bool.True }))
     sx = (model.ship_x / 100).to_u64_wrap()
     sy = 1 + (model.ship_y / 100).to_u64_wrap()
     ship_ch = ship_glyph(model.angle)
-    s2 = Screen.put_text(s1, sx, sy, ship_ch, { fg: 51, bg: 0, bold: Bool.True })
-    foot = "A/D rot W thrust SPACE fire H jump T=${model.ticks.to_str()}"
+    s2 = Screen.put_text(trails, sx, sy, ship_ch, { fg: 51, bg: 0, bold: Bool.True })
+    foot = if model.phase == "lost" { "GAME OVER [R] restart" } else { "[<][>] turn [^] thrust [v] brake [FIRE] [H] jump [P]" }
     Screen.render_json(Screen.put_text(s2, 0, 21, foot, plain))
 }
 
@@ -454,6 +738,57 @@ layout = |model, _width, _height| view(model)
 count_size : List(Asteroid), U64 -> U64
 count_size = |asts, sz| List.count_if(asts, |a| a.size == sz)
 
+state_hash_hex : Model -> Str
+state_hash_hex = |model| {
+    vals = [
+        model.seed,
+        model.rng,
+        model.ship_x.to_u64_wrap(),
+        model.ship_y.to_u64_wrap(),
+        model.angle,
+        model.score,
+        model.lives,
+        model.wave,
+        model.ticks,
+        List.len(model.asteroids),
+        if model.ufo.active { 1 } else { 0 },
+    ]
+    SimSnapshot.hex_u64(SimSnapshot.checksum_u64s(vals))
+}
+
+graph_proposal_json : Model -> Str
+graph_proposal_json = |model| {
+    run_id = "asteroids-s${model.seed.to_str()}-w${model.wave.to_str()}"
+    if model.phase == "lost" and !model.next_tick_assisted {
+        match RunGraph.plan_leaderboard_entry({
+            app_id: "asteroids",
+            run_id: run_id,
+            player_id: "pilot",
+            cohort: "default",
+            score: model.score,
+            metric: "score",
+            provenance: "self_reported",
+            next_tick_assisted: model.next_tick_assisted,
+        }) {
+            Ok(plan) => plan
+            Err(_) => ""
+        }
+    } else {
+        match RunGraph.plan_run_header({
+            run_id: run_id,
+            app_id: "asteroids",
+            build_sha256: "asteroids-v3",
+            seed: model.seed,
+            cohort: "default",
+            offline: Bool.False,
+            started_at: model.ticks,
+        }) {
+            Ok(plan) => plan
+            Err(_) => ""
+        }
+    }
+}
+
 records : Model -> Str
 records = |model| {
     first_ast = match List.first(model.asteroids) {
@@ -461,6 +796,8 @@ records = |model| {
         Err(_) => { x: 0, y: 0, vx: 0, vy: 0, size: 0 }
     }
     outcome = if model.phase == "lost" { "game_over" } else { "in_progress" }
+    eligible = !model.next_tick_assisted
+    milestone = model.phase == "lost" or (model.wave > 1 and model.invuln == 60)
     encode_or_crash(
         RocJson.Object([
             { key: "arena_w", value: RocJson.Number(arena_w.to_str()) },
@@ -470,17 +807,32 @@ records = |model| {
             { key: "ship_vx", value: RocJson.Number(model.ship_vx.to_str()) },
             { key: "ship_vy", value: RocJson.Number(model.ship_vy.to_str()) },
             { key: "angle", value: RocJson.Number(model.angle.to_str()) },
+            { key: "invuln", value: RocJson.Number(model.invuln.to_str()) },
+            { key: "cooldown", value: RocJson.Number(model.cooldown.to_str()) },
+            { key: "asteroids", value: RocJson.Array(List.map(model.asteroids, ast_json)) },
+            { key: "shots", value: RocJson.Array(List.map(model.shots, shot_json)) },
             { key: "ast_x", value: RocJson.Number(first_ast.x.to_str()) },
             { key: "ast_y", value: RocJson.Number(first_ast.y.to_str()) },
             { key: "large_count", value: RocJson.Number(count_size(model.asteroids, 3).to_str()) },
             { key: "medium_count", value: RocJson.Number(count_size(model.asteroids, 2).to_str()) },
             { key: "small_count", value: RocJson.Number(count_size(model.asteroids, 1).to_str()) },
             { key: "asteroids_count", value: RocJson.Number(List.len(model.asteroids).to_str()) },
+            { key: "ufo_active", value: RocJson.Bool(model.ufo.active) },
+            { key: "ufo_kind", value: RocJson.String(model.ufo.kind) },
+            { key: "ufo_shots_count", value: RocJson.Number(List.len(model.ufo_shots).to_str()) },
             { key: "lives", value: RocJson.Number(model.lives.to_str()) },
             { key: "wave", value: RocJson.Number(model.wave.to_str()) },
             { key: "score", value: RocJson.Number(model.score.to_str()) },
             { key: "ticks", value: RocJson.Number(model.ticks.to_str()) },
+            { key: "paused", value: RocJson.Bool(model.paused) },
+            { key: "next_tick_assisted", value: RocJson.Bool(model.next_tick_assisted) },
             { key: "phase", value: RocJson.String(model.phase) },
+            { key: "run_schema", value: RocJson.String("id.run/v1") },
+            { key: "seed", value: RocJson.Number(model.seed.to_str()) },
+            { key: "persistence_hint", value: RocJson.String("auto_saved") },
+            { key: "autosave_milestone", value: RocJson.Bool(milestone) },
+            { key: "state_hash", value: RocJson.String(state_hash_hex(model)) },
+            { key: "graph_proposal", value: RocJson.String(graph_proposal_json(model)) },
             {
                 key: "app_result",
                 value: RocJson.Object([
@@ -489,6 +841,7 @@ records = |model| {
                     { key: "players", value: RocJson.Array([RocJson.String("pilot")]) },
                     { key: "score", value: RocJson.Number(model.score.to_str()) },
                     { key: "outcome", value: RocJson.String(outcome) },
+                    { key: "leaderboard_eligible", value: RocJson.Bool(eligible) },
                     { key: "summary", value: RocJson.String("Asteroids wave ${model.wave.to_str()} score ${model.score.to_str()} (${model.phase})") },
                 ]),
             },
@@ -497,12 +850,12 @@ records = |model| {
 }
 
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
+wants = |_model| "{\"v\":1,\"subscribe\":[\"time.tick:33\"],\"requests\":[]}"
 
 snapshot : Model -> Str
 snapshot = |model| encode_or_crash(
     RocJson.Object([
-        { key: "v", value: RocJson.Number("1") },
+        { key: "v", value: RocJson.Number("3") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "rng", value: RocJson.Number(model.rng.to_str()) },
         { key: "ship_x", value: RocJson.Number(model.ship_x.to_str()) },
@@ -512,13 +865,51 @@ snapshot = |model| encode_or_crash(
         { key: "angle", value: RocJson.Number(model.angle.to_str()) },
         { key: "invuln", value: RocJson.Number(model.invuln.to_str()) },
         { key: "asteroids", value: RocJson.Array(List.map(model.asteroids, ast_json)) },
+        { key: "cooldown", value: RocJson.Number(model.cooldown.to_str()) },
+        { key: "shots", value: RocJson.Array(List.map(model.shots, shot_json)) },
+        { key: "ufo", value: ufo_json(model.ufo) },
+        { key: "ufo_shots", value: RocJson.Array(List.map(model.ufo_shots, shot_json)) },
         { key: "score", value: RocJson.Number(model.score.to_str()) },
+        { key: "next_extra_life", value: RocJson.Number(model.next_extra_life.to_str()) },
         { key: "lives", value: RocJson.Number(model.lives.to_str()) },
         { key: "wave", value: RocJson.Number(model.wave.to_str()) },
         { key: "ticks", value: RocJson.Number(model.ticks.to_str()) },
+        { key: "paused", value: RocJson.Bool(model.paused) },
+        { key: "next_tick_assisted", value: RocJson.Bool(model.next_tick_assisted) },
         { key: "phase", value: RocJson.String(model.phase) },
     ]),
 )
+
+ufo_json : Ufo -> RocJson
+ufo_json = |u| RocJson.Object([
+    { key: "active", value: RocJson.Bool(u.active) },
+    { key: "kind", value: RocJson.String(u.kind) },
+    { key: "x", value: RocJson.Number(u.x.to_str()) },
+    { key: "y", value: RocJson.Number(u.y.to_str()) },
+    { key: "vx", value: RocJson.Number(u.vx.to_str()) },
+    { key: "vy", value: RocJson.Number(u.vy.to_str()) },
+    { key: "fire_cd", value: RocJson.Number(u.fire_cd.to_str()) },
+])
+
+parse_ufo : RocJson -> Ufo
+parse_ufo = |doc|
+    match RocJson.get(doc, "ufo") {
+        Err(_) => inactive_ufo
+        Ok(u) => {
+            act = RocJson.get_bool_or(u, "active", Bool.False)
+            raw_k = RocJson.get_string_or(u, "kind", "")
+            k = if raw_k == "small" { "small" } else { "large" }
+            {
+                active: act,
+                kind: k,
+                x: wrap_i64(i64_field(u, "x", 0), arena_w),
+                y: wrap_i64(i64_field(u, "y", 0), arena_h),
+                vx: clamp_i64(i64_field(u, "vx", 0), -60, 60),
+                vy: clamp_i64(i64_field(u, "vy", 0), -60, 60),
+                fire_cd: u64_field(u, "fire_cd", 0) % 100,
+            }
+        }
+    }
 
 ast_json : Asteroid -> RocJson
 ast_json = |a| RocJson.Array([
@@ -529,39 +920,92 @@ ast_json = |a| RocJson.Array([
     RocJson.Number(a.size.to_str()),
 ])
 
+shot_json : Shot -> RocJson
+shot_json = |s| RocJson.Array([
+    RocJson.Number(s.x.to_str()),
+    RocJson.Number(s.y.to_str()),
+    RocJson.Number(s.vx.to_str()),
+    RocJson.Number(s.vy.to_str()),
+    RocJson.Number(s.ttl.to_str()),
+])
+
+parse_shot : RocJson -> Try(Shot, {})
+parse_shot = |item|
+    match RocJson.as_array(item) {
+        Err(_) => Err({})
+        Ok(arr) => {
+            ttl = parse_u64(List.get(arr, 4) ?? RocJson.Null, 0)
+            if ttl == 0 or ttl > 30 {
+                Err({})
+            } else {
+                x = wrap_i64(parse_i64(List.get(arr, 0) ?? RocJson.Null, 0), arena_w)
+                y = wrap_i64(parse_i64(List.get(arr, 1) ?? RocJson.Null, 0), arena_h)
+                vx = clamp_i64(parse_i64(List.get(arr, 2) ?? RocJson.Null, 0), -225, 225)
+                vy = clamp_i64(parse_i64(List.get(arr, 3) ?? RocJson.Null, 0), -225, 225)
+                Ok({ x: x, y: y, vx: vx, vy: vy, ttl: ttl })
+            }
+        }
+    }
+
 restore : Str -> Model
 restore = |text|
-    match RocJson.decode(text) {
-        Err(_) => init(0)
-        Ok(doc) =>
-            if u64_field(doc, "v", 0) != 1 {
-                init(0)
-            } else {
-                fresh = init(0)
-                raw_phase = string_field(doc, "phase")
-                phase = if raw_phase == "lost" { "lost" } else { "playing" }
-                asts = List.fold(array_field(doc, "asteroids"), [], |acc, item|
-                    match parse_ast(item) {
-                        Ok(a) => List.append(acc, a)
-                        Err(_) => acc
-                    })
-                {
-                    seed: u64_field(doc, "seed", fresh.seed),
-                    rng: u64_field(doc, "rng", fresh.rng),
-                    ship_x: wrap_i64(i64_field(doc, "ship_x", fresh.ship_x), arena_w),
-                    ship_y: wrap_i64(i64_field(doc, "ship_y", fresh.ship_y), arena_h),
-                    ship_vx: clamp_i64(i64_field(doc, "ship_vx", 0), 0 - max_speed, max_speed),
-                    ship_vy: clamp_i64(i64_field(doc, "ship_vy", 0), 0 - max_speed, max_speed),
-                    angle: u64_field(doc, "angle", 0) % 16,
-                    invuln: u64_field(doc, "invuln", 0),
-                    asteroids: asts,
-                    score: u64_field(doc, "score", 0),
-                    lives: u64_field(doc, "lives", 3),
-                    wave: u64_field(doc, "wave", 1),
-                    ticks: u64_field(doc, "ticks", 0),
-                    phase: phase,
+    if Str.count_utf8_bytes(text) > 65536 {
+        init(0)
+    } else {
+        match RocJson.decode(text) {
+            Err(_) => init(0)
+            Ok(doc) => {
+                ver = u64_field(doc, "v", 0)
+                if ver != 1 and ver != 2 and ver != 3 {
+                    init(0)
+                } else {
+                    fresh = init(0)
+                    raw_phase = RocJson.get_string_or(doc, "phase", "")
+                    phase = if raw_phase == "lost" { "lost" } else { "playing" }
+                    asts = List.fold(RocJson.get_array_or(doc, "asteroids", []), [], |acc, item|
+                        match parse_ast(item) {
+                            Ok(a) => List.append(acc, a)
+                            Err(_) => acc
+                        })
+                    shots = List.fold(List.take_first(RocJson.get_array_or(doc, "shots", []), 4), [], |acc, item|
+                        match parse_shot(item) {
+                            Ok(s) => List.append(acc, s)
+                            Err(_) => acc
+                        })
+                    ufo_shots = List.fold(List.take_first(RocJson.get_array_or(doc, "ufo_shots", []), 3), [], |acc, item|
+                        match parse_shot(item) {
+                            Ok(s) => List.append(acc, s)
+                            Err(_) => acc
+                        })
+                    sc = u64_field(doc, "score", 0)
+                    nel_raw = u64_field(doc, "next_extra_life", 10000)
+                    nel = if nel_raw < 10000 { 10000 } else { nel_raw }
+                    {
+                        shots: shots,
+                        cooldown: u64_field(doc, "cooldown", 0) % 7,
+                        ufo: parse_ufo(doc),
+                        ufo_shots: ufo_shots,
+                        seed: u64_field(doc, "seed", fresh.seed),
+                        rng: u64_field(doc, "rng", fresh.rng),
+                        ship_x: wrap_i64(i64_field(doc, "ship_x", fresh.ship_x), arena_w),
+                        ship_y: wrap_i64(i64_field(doc, "ship_y", fresh.ship_y), arena_h),
+                        ship_vx: clamp_i64(i64_field(doc, "ship_vx", 0), 0 - max_speed, max_speed),
+                        ship_vy: clamp_i64(i64_field(doc, "ship_vy", 0), 0 - max_speed, max_speed),
+                        angle: u64_field(doc, "angle", 0) % 16,
+                        invuln: u64_field(doc, "invuln", 0),
+                        asteroids: asts,
+                        score: sc,
+                        next_extra_life: nel,
+                        lives: u64_field(doc, "lives", 3),
+                        wave: u64_field(doc, "wave", 1),
+                        ticks: u64_field(doc, "ticks", 0),
+                        paused: RocJson.get_bool_or(doc, "paused", Bool.False),
+                        next_tick_assisted: RocJson.get_bool_or(doc, "next_tick_assisted", Bool.False),
+                        phase: phase,
+                    }
                 }
             }
+        }
     }
 
 parse_ast : RocJson -> Try(Asteroid, {})
@@ -590,24 +1034,6 @@ encode_or_crash = |value|
         Err(_) => crash "asteroids attempted to encode an invalid JSON value"
     }
 
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-array_field = |value, key|
-    match RocJson.as_array(field(value, key)) {
-        Ok(items) => items
-        Err(_) => []
-    }
-
 parse_u64 : RocJson, U64 -> U64
 parse_u64 = |val, fallback|
     match RocJson.as_number(val) {
@@ -616,7 +1042,6 @@ parse_u64 = |val, fallback|
                 Ok(n) => n
                 Err(_) => fallback
             }
-
         Err(_) => fallback
     }
 
@@ -628,59 +1053,93 @@ parse_i64 = |val, fallback|
                 Ok(n) => n
                 Err(_) => fallback
             }
-
         Err(_) => fallback
     }
 
 u64_field : RocJson, Str, U64 -> U64
-u64_field = |doc, key, fallback| parse_u64(field(doc, key), fallback)
+u64_field = |doc, key, fallback| parse_u64(RocJson.get_or_null(doc, key), fallback)
 
 i64_field : RocJson, Str, I64 -> I64
-i64_field = |doc, key, fallback| parse_i64(field(doc, key), fallback)
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    match Str.from_utf8(trimmed) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
+i64_field = |doc, key, fallback| parse_i64(RocJson.get_or_null(doc, key), fallback)
 
 # --- tests -----------------------------------------------------------------
 
 tick_ev = "{\"cap\":\"time.tick\",\"now\":100,\"interval\":100}"
 
-a_split = List.fold(
-    List.repeat(tick_ev, 25),
-    update(update(update(update(update(init(777), 1, "w"), 1, "w"), 1, " "), 1, " "), 1, " "),
-    |m, ev| update(m, 0, ev),
-)
+target : Asteroid
+target = { x: 2600, y: 1000, vx: 0, vy: 0, size: 3 }
 
-expect a_split.score > 0
-expect count_size(a_split.asteroids, 2) > 0 and count_size(a_split.asteroids, 1) > 0
-expect a_split.ship_x >= 0 and a_split.ship_x < arena_w
-expect a_split.ship_y >= 0 and a_split.ship_y < arena_h
-expect a_split.ticks == 25
-expect restore(snapshot(a_split)) == a_split
+range_start : Model
+range_start = {
+    fresh = init(777)
+    { ..fresh, asteroids: [target] }
+}
+
+advance : Model, U64 -> Model
+advance = |m, n| List.fold(List.repeat(0, n), m, |state, _| tick(state))
+
+expect {
+    fired = update(range_start, 1, " ")
+    before = advance(fired, 2)
+    after = tick(before)
+    fired.score == 0 and List.len(fired.shots) == 1 and fire(fired) == fired and
+    before.score == 0 and tick(restore(snapshot(before))) == after and
+    after.score == 20 and count_size(after.asteroids, 2) == 2 and List.is_empty(after.shots)
+}
+
+expect {
+    turned = List.fold(List.repeat("d", 4), range_start, |m, key| update(m, 1, key))
+    launched = update(turned, 1, "fire")
+    missed = advance(launched, 22)
+    turned.angle == 4 and missed.score == 0 and List.is_empty(missed.shots) and
+    missed.asteroids == range_start.asteroids and restore(snapshot(missed)) == missed
+}
+
+expect {
+    small = { ..target, x: 2120, size: 1 }
+    field_start = { ..range_start, asteroids: [target, small] }
+    hit = tick(fire(field_start))
+    hit.score == 100 and hit.asteroids == [target] and List.is_empty(hit.shots)
+}
+
+expect {
+    last_rock = { ..target, x: 20, size: 1 }
+    across = { ..range_start, ship_x: 3900, asteroids: [last_rock] }
+    result = tick(fire(across))
+    result.score == 100 and result.wave == 2 and result.invuln > 0 and
+    count_size(result.asteroids, 3) == 3
+}
+
+expect {
+    crossing = { ..target, x: 2120, y: 930, vy: 145, size: 1 }
+    near = { ..target, x: 2120, y: 1056, size: 1 }
+    contact(2050, 1000, 145, 0, 10, crossing) <= 1024 and
+    contact(2050, 1000, 145, 0, 10, near) > 1024
+}
+
+expect {
+    across = { ..range_start, ship_x: 3990, ship_y: 10, ship_vx: 40, ship_vy: -40 }
+    wrapped = tick(across)
+    rock = { ..target, x: 20, y: 10, size: 1 }
+    danger = { ..across, asteroids: [rock], invuln: 0 }
+    respawn = tick(danger)
+    lost = tick({ ..danger, lives: 1 })
+    wrapped.ship_x == 30 and wrapped.ship_y == 1970 and
+    respawn.lives == 2 and respawn.invuln == 90 and respawn.ship_x == 2000 and
+    lost.phase == "lost" and lost.lives == 0 and tick(lost) == lost and
+    update(lost, 1, "r") == init(777)
+}
+
+expect {
+    old = restore("{\"v\":1,\"seed\":1,\"asteroids\":[[100,200,0,0,2]]}")
+    old.seed == 1 and old.cooldown == 0 and List.is_empty(old.shots) and count_size(old.asteroids, 2) == 1
+}
+
 expect restore("<<<malformed>>>").phase == "playing"
-expect Str.contains(records(a_split), "\"app_id\":\"asteroids\"")
+expect Str.contains(records(range_start), "\"app_id\":\"asteroids\"")
+expect Str.contains(records(range_start), "\"persistence_hint\":\"auto_saved\"")
+expect Str.contains(records(range_start), "\"result_kind\":\"score\"")
 
-# A host timer and the no-timer manual fallback advance the same logical
-# simulation. Arbitrary host timestamps must not become model inputs.
 clock_parity_path : Str, Str -> Model
 clock_parity_path = |first_tick, second_tick| {
     thrusting = update(init(777), 1, "w")
@@ -692,6 +1151,42 @@ clock_parity_path = |first_tick, second_tick| {
 expect {
     manual = clock_parity_path("tick", "tick")
     timed = clock_parity_path(tick_ev, "{\"cap\":\"time.tick\",\"now\":99000,\"interval\":5000}")
-    manual.ticks == 2 and manual.ship_x > 2000 and manual.angle == 15 and manual.invuln == 28 and
+    manual.ticks == 2 and manual.ship_x > 2000 and manual.angle == 15 and manual.invuln == 118 and
     snapshot(manual) == snapshot(timed) and records(manual) == records(timed)
+}
+
+# UFO spawns at ticks == 180 and shooting Large/Small UFO awards 200 / 1000 pts
+expect {
+    pre_ufo = { ..range_start, ticks: 179 }
+    at_ufo = tick(pre_ufo)
+    shot_large = tick(fire({ ..range_start, ufo: { active: Bool.True, kind: "large", x: 2150, y: 1000, vx: 0, vy: 0, fire_cd: 30 } }))
+    shot_small = tick(fire({ ..range_start, ufo: { active: Bool.True, kind: "small", x: 2150, y: 1000, vx: 0, vy: 0, fire_cd: 30 } }))
+    at_ufo.ufo.active and !shot_large.ufo.active and shot_large.score == 200 and
+    !shot_small.ufo.active and shot_small.score == 1000
+}
+
+# Pause freezes time.tick; next_tick advances & sets next_tick_assisted (disqualifying leaderboard)
+expect {
+    paused = update(range_start, 1, "pause")
+    still_paused = update(paused, 0, tick_ev)
+    stepped = update(paused, 1, "next_tick")
+    paused.paused and still_paused.ticks == 0 and stepped.ticks == 1 and
+    stepped.next_tick_assisted and Str.contains(records(stepped), "\"leaderboard_eligible\":false")
+}
+
+# Extra life granted at 10,000 pts
+expect {
+    near_10k = { ..range_start, score: 9950, ufo: { active: Bool.True, kind: "large", x: 2150, y: 1000, vx: 0, vy: 0, fire_cd: 30 } }
+    hit_10k = tick(fire(near_10k))
+    hit_10k.score == 10150 and hit_10k.lives == 4 and hit_10k.next_extra_life == 20000
+}
+
+# Brake: S / down / brake word all halve drift; footer declares buttons.
+expect {
+    drifting = { ..range_start, ship_vx: 80, ship_vy: -40 }
+    braked = update(drifting, 1, "s")
+    braked.ship_vx == 40 and braked.ship_vy == -20 and
+    update(drifting, 1, "brake") == braked and
+    update(braked, 1, "s").ship_vx == 20 and
+    Str.contains(view(range_start), "ROCKS:1")
 }

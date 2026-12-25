@@ -1,0 +1,23 @@
+[app]
+id = "spider-solitaire"
+name = "Spider Solitaire"
+version = "0.1.0"
+description = "Two-deck Spider solitaire in one, two or four suits: build down, move runs of one suit, deal from the stock and clear eight king-to-ace runs, from a seeded shuffle."
+primary_genre = "card"
+genres = ["card", "tabletop"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/spider-solitaire"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/spider-solitaire-web.wasm"
+purity = "pure"
+permissions = []

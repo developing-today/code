@@ -14,6 +14,7 @@ and regenerated (``UPDATE_GOLDEN=1`` in the environment regenerates).
 import importlib.util
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -53,6 +54,44 @@ def applied_client(test_case):
 
 
 class TranslationTests(unittest.TestCase):
+    def test_force_rls_migration_covers_exactly_the_shared_schema_rls_tables(self):
+        enabled = set()
+        for path in (HERE / "migrations").glob("*.up.sql"):
+            enabled.update(
+                re.findall(
+                    r"^\s*ALTER\s+TABLE\s+public\.([a-z_][a-z_0-9]*)"
+                    r"\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY\s*;",
+                    path.read_text(),
+                    re.IGNORECASE | re.MULTILINE,
+                )
+            )
+
+        migration = HERE / "migrations" / "20261213_0001_force_rls.up.sql"
+        forced = set(
+            re.findall(
+                r"^\s*ALTER\s+TABLE\s+public\.([a-z_][a-z_0-9]*)"
+                r"\s+FORCE\s+ROW\s+LEVEL\s+SECURITY\s*;",
+                migration.read_text(),
+                re.IGNORECASE | re.MULTILINE,
+            )
+        )
+
+        self.assertEqual(enabled, forced)
+        self.assertEqual(23, len(enabled))
+
+    def test_force_rls_migration_checks_table_owner_bypass(self):
+        migration = (
+            (HERE / "migrations" / "20261213_0001_force_rls.up.sql").read_text().lower()
+        )
+
+        self.assertIn("pg_roles owner", migration)
+        self.assertIn("owner.rolsuper or owner.rolbypassrls", migration)
+        self.assertIn("would block table-owner access", migration)
+
+    def test_force_rls_migration_is_postgres_only_for_turso(self):
+        migration = (HERE / "migrations" / "20261213_0001_force_rls.up.sql").read_text()
+        self.assertEqual([], tm.translate(migration))
+
     def test_golden_translations(self):
         for mid, sql in tm.load_migrations():
             golden = (HERE / "golden" / f"{mid}.sqlite.sql").read_text()

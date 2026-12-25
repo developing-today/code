@@ -4,11 +4,12 @@
 // three things only a Worker on the hostname's own route has: the object
 // that holds the state, the app's files, and the host behind the tunnel.
 //
-// If anything here throws, the request goes to the host exactly as it
+// Except for browser authentication, if anything here throws, the request goes to the host exactly as it
 // did before this Worker existed. The worst this layer can do is add
 // nothing.
 import { DurableObject } from "cloudflare:workers";
 import { Edge } from "./edge.ts";
+import { browserAuthRoute } from "./browser-auth.ts";
 import { route, stripTailscaleIdentity } from "./entry.ts";
 import { targetRouteForPath } from "./route-manifest.ts";
 import { routeState } from "./route-state.ts";
@@ -32,6 +33,9 @@ interface Env {
    * secrets, put there by scripts/expose.py on a machine that holds the
    * secret store; the flag is the switch, off unless it reads `on`. */
   GITHUB_TOKEN?: string;
+  GITHUB_APP_ID?: string;
+  GITHUB_APP_PRIVATE_KEY?: string;
+  GITHUB_APP_INSTALLATION_ID?: string;
   QUEUE_TOKEN?: string;
   EDGE_DIRECT?: string;
   /** The message bridge, by service binding (#14373), and the PM
@@ -63,6 +67,9 @@ interface Env {
   MUSE_AGENT_HANDOFF?: WorkerBinding;
   DESKTOP_COMMANDER?: WorkerBinding;
   FLEET_HOSTED?: WorkerBinding;
+  FLEET_CONDUCTOR_HOSTED?: WorkerBinding;
+  DRIVE_DOOR?: WorkerBinding;
+  ID_EXPLORER?: WorkerBinding;
   ATLAS_SEARCH?: WorkerBinding;
   D1_GATEWAY?: WorkerBinding;
   COLD_STORE_REHYDRATOR?: WorkerBinding;
@@ -178,6 +185,9 @@ export class PmEdge extends DurableObject<Env> {
       direct: {
         enabled: env.EDGE_DIRECT === "on",
         githubToken: env.GITHUB_TOKEN,
+        githubAppId: env.GITHUB_APP_ID,
+        githubAppPrivateKey: env.GITHUB_APP_PRIVATE_KEY,
+        githubAppInstallationId: env.GITHUB_APP_INSTALLATION_ID,
         queueToken: env.QUEUE_TOKEN,
         bridgeToken: env.BRIDGE_TOKEN,
         // Questions (#13491) are read from decision-events: over the
@@ -351,6 +361,8 @@ async function hosted(request: Request, env: Env, ms: number): Promise<Response 
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const auth = await browserAuthRoute(request, env.PUBLIC_HOST, env.PM_SERVICE);
+    if (auth) return auth;
     ctx.passThroughOnException();
     const stub = env.PM.get(env.PM.idFromName("pm"));
     const deployFlip = await handleDeployRouteFlip(request, {

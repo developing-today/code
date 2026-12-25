@@ -1,0 +1,461 @@
+import lib.RocCap
+import kit.Record
+import kit.Tape
+import rng.Rng
+import lib.RocList
+
+# Marble Roll: tilt a marble down a seeded course to the goal.
+#
+# The course is a heightfield: a winding track of floor tiles that steps
+# down from height 3 to 0, with checkpoints along it and the goal at the far
+# end. Rims hold the marble on the track; open edges let it fall. On Normal
+# and Hard a two-tile gap is crossed by a moving platform that carries the
+# marble when it moves.
+#
+# Positions and speeds are whole numbers in sixteenths of a tile. Each beat
+# the tilt adds 1 to the speed on each tilted axis, friction takes an
+# eighth, and the speed is capped at 8. A step down is fine, but a step up
+# or a rim bounces the marble back at half speed, one axis at a time. A
+# fall puts the marble back on the last checkpoint, still and level.
+Model : {
+    seed : U64, difficulty : U64, kind : List(U64), height : List(U64), gap : List(U64), length : U64, start : U64, check : U64,
+    x : I64, y : I64, vx : I64, vy : I64, tx : I64, ty : I64, clock : U64, falls : U64, running : Bool, phase : Str, path : Str,
+}
+
+Game := {}.{
+    State : Model
+
+    program : {
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+}
+
+missing : U64
+missing = 9999
+
+max_path : U64
+max_path = 900
+
+seed_count : U64
+seed_count = 90
+
+columns : U64
+columns = 20
+
+rows : U64
+rows = 9
+
+unit : I64
+unit = 16
+
+top_speed : I64
+top_speed = 8
+
+time_limit : U64
+time_limit = 600
+
+## Tile codes. An open edge becomes a hole once the course is built.
+hole : U64
+hole = 0
+
+ground : U64
+ground = 1
+
+rim : U64
+rim = 2
+
+checkpoint : U64
+checkpoint = 3
+
+goal : U64
+goal = 4
+
+track : U64
+track = 5
+
+open_edge : U64
+open_edge = 6
+
+## Division that drops the fraction toward zero for either sign.
+cut : I64, I64 -> I64
+cut = |a, d| if a < 0 { 0 - ((0 - a) / d) } else { a / d }
+
+clamp : I64 -> I64
+clamp = |v| if v > top_speed { top_speed } else if v < 0 - top_speed { 0 - top_speed } else { v }
+
+## ---- the course ----------------------------------------------------------------
+
+## Edges: 0 all rims, 1 half rims and half open, 2 all open.
+edges : U64 -> U64
+edges = |difficulty| difficulty - 1
+
+## How many beats the platform waits at each end of its gap.
+period : U64 -> U64
+period = |difficulty| if difficulty == 1 { 12 } else if difficulty == 2 { 10 } else { 7 }
+
+Walk : { rng : U64, x : U64, y : U64, cells : List(U64) }
+
+## Heads right a run of 2 to 4 tiles, then up or down up to 3, until it
+## nears the right side.
+climb : Walk, I64 -> Walk
+climb = |w, dy|
+    if dy == 0 { w }
+    else {
+        ny = if dy > 0 { w.y + 1 } else { w.y - 1 }
+        if (dy < 0 and w.y <= 1) or (dy > 0 and w.y + 2 >= rows) { w }
+        else { climb({ ..w, y: ny, cells: List.append(w.cells, ny * columns + w.x) }, if dy > 0 { dy - 1 } else { dy + 1 }) }
+    }
+
+stride : Walk, U64 -> Walk
+stride = |w, left|
+    if left == 0 { w }
+    else if w.x < columns - 2 { stride({ ..w, x: w.x + 1, cells: List.append(w.cells, w.y * columns + w.x + 1) }, left - 1) }
+    else { stride(w, left - 1) }
+
+wander : Walk -> Walk
+wander = |w|
+    if w.x >= columns - 2 { w }
+    else {
+        run = Rng.park_miller_sample(w.rng, 3)
+        ran = stride({ ..w, rng: run.rng }, run.index + 2)
+        if ran.x >= columns - 2 { ran }
+        else {
+            turn = Rng.park_miller_sample(ran.rng, 7)
+            wander(climb({ ..ran, rng: turn.rng }, turn.index.to_i64_wrap() - 3))
+        }
+    }
+
+Rimming : { rng : U64, kind : List(U64) }
+
+neighbours : U64 -> List(U64)
+neighbours = |c| {
+    x = c % columns
+    y = c / columns
+    east = if x + 1 < columns { [c + 1] } else { [] }
+    west = if x > 0 { [c - 1] } else { [] }
+    south = if y + 1 < rows { [c + columns] } else { [] }
+    north = if y > 0 { [c - columns] } else { [] }
+    List.concat(List.concat(east, west), List.concat(south, north))
+}
+
+rim_one : U64, Rimming, U64 -> Rimming
+rim_one = |difficulty, acc, q|
+    if (List.get(acc.kind, q) ?? 1) != hole { acc }
+    else if edges(difficulty) == 0 { { ..acc, kind: List.set(acc.kind, q, rim) ?? acc.kind } }
+    else if edges(difficulty) == 1 {
+        r = Rng.park_miller_sample(acc.rng, 2)
+        { rng: r.rng, kind: List.set(acc.kind, q, if r.index == 0 { rim } else { open_edge }) ?? acc.kind }
+    } else { { ..acc, kind: List.set(acc.kind, q, open_edge) ?? acc.kind } }
+
+cell_of : List(U64), U64 -> U64
+cell_of = |cells, i| List.get(cells, i) ?? missing
+
+## The platform's gap: two tiles of a straight level stretch in the middle
+## third of the track.
+find_gap : List(U64), List(U64), List(U64) -> List(U64)
+find_gap = |cells, kind, height| {
+    n = List.len(cells)
+    tries = List.keep_if(RocList.indices(2 * n / 3), |i| i >= n / 3)
+    fits = List.keep_if(tries, |i| {
+        a = cell_of(cells, i)
+        b = cell_of(cells, i + 1)
+        c = cell_of(cells, i + 2)
+        a / columns == b / columns and b / columns == c / columns and (List.get(kind, b) ?? 0) == ground and (List.get(kind, c) ?? 0) == ground
+        and (List.get(height, a) ?? 0) == (List.get(height, c) ?? 9)
+    })
+    match List.first(fits) {
+        Ok(i) => [cell_of(cells, i + 1), cell_of(cells, i + 2)]
+        Err(_) => []
+    }
+}
+
+Laying : { kind : List(U64), height : List(U64), level : U64 }
+
+start : U64, U64 -> Model
+start = |seed, difficulty| {
+    s = seed % seed_count
+    first_cell = (rows / 2) * columns + 1
+    walked = wander({ rng: s + 1, x: 1, y: rows / 2, cells: [first_cell] })
+    cells = walked.cells
+    n = List.len(cells)
+    blank = List.repeat(0, columns * rows)
+    laid = List.fold(List.map_with_index(cells, |c, i| { c, i }), { kind: blank, height: blank, level: 3 }, |acc, e| {
+        lv = if e.i > 0 and e.i % 6 == 0 and acc.level > 0 { acc.level - 1 } else { acc.level }
+        code = if e.i > 0 and e.i % 8 == 0 and e.i + 3 < n { checkpoint } else { ground }
+        { kind: List.set(acc.kind, e.c, code) ?? acc.kind, height: List.set(acc.height, e.c, lv) ?? acc.height, level: lv }
+    })
+    ends = List.set(List.set(laid.kind, first_cell, checkpoint) ?? laid.kind, cell_of(cells, n - 1), goal) ?? laid.kind
+    rimmed = List.fold(cells, { rng: walked.rng, kind: ends }, |acc, c| List.fold(neighbours(c), acc, |inner, q| rim_one(difficulty, inner, q)))
+    level_kind = List.map(rimmed.kind, |k| if k == open_edge { hole } else { k })
+    gap = if difficulty == 1 { [] } else { find_gap(cells, level_kind, laid.height) }
+    kind = List.map_with_index(level_kind, |k, c| if List.any(gap, |g| g == c) { track } else { k })
+    centre_x = (first_cell % columns).to_i64_wrap() * unit + 8
+    centre_y = (first_cell / columns).to_i64_wrap() * unit + 8
+    {
+        seed: s, difficulty, kind, height: laid.height, gap, length: n, start: first_cell, check: first_cell,
+        x: centre_x, y: centre_y, vx: 0, vy: 0, tx: 0, ty: 0, clock: 0, falls: 0, running: Bool.False, phase: "in_progress", path: "",
+    }
+}
+
+init : U64 -> Model
+init = |seed| start(seed, 2)
+
+## ---- rolling -------------------------------------------------------------------
+
+par : Model -> U64
+par = |m| 4 * m.length
+
+lift_at : Model, U64 -> U64
+lift_at = |m, t| if List.is_empty(m.gap) { missing } else { List.get(m.gap, (t / period(m.difficulty)) % 2) ?? missing }
+
+tile : I64, I64 -> U64
+tile = |px, py|
+    if px < 0 or py < 0 or px >= columns.to_i64_wrap() * unit or py >= rows.to_i64_wrap() * unit { missing }
+    else { (py / unit).to_u64_wrap() * columns + (px / unit).to_u64_wrap() }
+
+kind_at : Model, U64 -> U64
+kind_at = |m, c| List.get(m.kind, c) ?? hole
+
+height_at : Model, U64 -> U64
+height_at = |m, c| List.get(m.height, c) ?? 0
+
+## Rims, walls and higher ground stop the marble.
+blocked : Model, U64, U64 -> Bool
+blocked = |m, from_tile, to_tile|
+    if to_tile == missing { Bool.True }
+    else {
+        k = kind_at(m, to_tile)
+        k == rim or ((k == ground or k == checkpoint or k == goal) and height_at(m, to_tile) > height_at(m, from_tile))
+    }
+
+centre : U64 -> I64
+centre = |cell| cell.to_i64_wrap() * unit + 8
+
+tick : Model -> Model
+tick = |m| {
+    t = m.clock
+    here = tile(m.x, m.y)
+    p0 = lift_at(m, t)
+    p1 = lift_at(m, t + 1)
+    vx0 = clamp(m.vx + m.tx - cut(m.vx + m.tx, 8))
+    vy0 = clamp(m.vy + m.ty - cut(m.vy + m.ty, 8))
+    across = tile(m.x + vx0, m.y)
+    x_hit = blocked(m, here, across) and across != here
+    nx0 = if x_hit { m.x } else { m.x + vx0 }
+    vx = if x_hit { 0 - cut(vx0, 2) } else { vx0 }
+    mid = tile(nx0, m.y)
+    down = tile(nx0, m.y + vy0)
+    y_hit = blocked(m, mid, down) and down != mid
+    ny0 = if y_hit { m.y } else { m.y + vy0 }
+    vy = if y_hit { 0 - cut(vy0, 2) } else { vy0 }
+    c0 = tile(nx0, ny0)
+    carried = p0 != missing and c0 == p0 and p1 != p0
+    shift_x = if carried { ((p1 % columns).to_i64_wrap() - (p0 % columns).to_i64_wrap()) * unit } else { 0 }
+    shift_y = if carried { ((p1 / columns).to_i64_wrap() - (p0 / columns).to_i64_wrap()) * unit } else { 0 }
+    c = if carried { p1 } else { c0 }
+    k = kind_at(m, c)
+    rolled = { ..m, x: nx0 + shift_x, y: ny0 + shift_y, vx, vy, clock: t + 1 }
+    landed =
+        if k == hole or (k == track and c != p1) {
+            { ..rolled, falls: m.falls + 1, x: centre(m.check % columns), y: centre(m.check / columns), vx: 0, vy: 0, tx: 0, ty: 0 }
+        } else if k == checkpoint { { ..rolled, check: c } }
+        else if k == goal { { ..rolled, phase: "won" } }
+        else { rolled }
+    if landed.phase == "in_progress" and landed.clock >= time_limit { { ..landed, phase: "lost" } } else { landed }
+}
+
+## ---- play ----------------------------------------------------------------------
+
+## W, A, S and D tilt the course; X levels it. The first tilt starts the clock.
+## B brakes: it halves the speed at once, so an overshoot can be caught
+## without levelling and waiting for friction. A tilt press that changes
+## nothing is not recorded, so leaning on a key cannot fill the tape and
+## freeze the run; beats are always processed, so the clock always ends it.
+update : Model, U64, Str -> Model
+update = |m, _pid, key|
+    if key == "reset" { init(m.seed) }
+    else if m.phase != "in_progress" { m }
+    else if RocCap.is_beat(key) { if m.running { tick({ ..m, path: if Str.count_utf8_bytes(m.path) < max_path { "${m.path}." } else { m.path } }) } else { m } }
+    else if Str.count_utf8_bytes(m.path) >= max_path { m }
+    else if key == "v" { if m.path == "" { start(m.seed, 1 + m.difficulty % 3) } else { m } }
+    else if key == "b" { if m.vx == 0 and m.vy == 0 { m } else { { ..m, vx: cut(m.vx, 2), vy: cut(m.vy, 2), running: Bool.True, path: "${m.path}b" } } }
+    else if key == "x" { if m.tx == 0 and m.ty == 0 { m } else { { ..m, tx: 0, ty: 0, running: Bool.True, path: "${m.path}x" } } }
+    else if key == "a" { if m.tx == -1 { m } else { { ..m, tx: -1, running: Bool.True, path: "${m.path}a" } } }
+    else if key == "d" { if m.tx == 1 { m } else { { ..m, tx: 1, running: Bool.True, path: "${m.path}d" } } }
+    else if key == "w" { if m.ty == -1 { m } else { { ..m, ty: -1, running: Bool.True, path: "${m.path}w" } } }
+    else if key == "s" { if m.ty == 1 { m } else { { ..m, ty: 1, running: Bool.True, path: "${m.path}s" } } }
+    else { m }
+
+wants : Model -> Str
+wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 120)
+
+## A finish scores 1000, plus 5 for every beat under par or less 2 for every
+## beat over, less 100 for every fall.
+points : Model -> U64
+points = |m|
+    if m.phase != "won" { 0 }
+    else {
+        timed = if m.clock <= par(m) { 1000 + 5 * (par(m) - m.clock) } else if 2 * (m.clock - par(m)) >= 1000 { 0 } else { 1000 - 2 * (m.clock - par(m)) }
+        if 100 * m.falls >= timed { 0 } else { timed - 100 * m.falls }
+    }
+
+## Live arcade score while rolling, so every beat and fall shows at once;
+## the finish points above replace it on the win.
+live_points : Model -> U64
+live_points = |m| {
+    spent = m.clock + 100 * m.falls
+    if m.phase == "won" { points(m) } else if spent >= 500 { 0 } else { 500 - spent }
+}
+
+speed : Model -> I64
+speed = |m| I64.abs(m.vx) + I64.abs(m.vy)
+
+goal_arrow : Model -> Str
+goal_arrow = |m| {
+    goals = of_kind(m, goal)
+    g = List.first(goals) ?? tile(m.x, m.y)
+    dx = (g % columns).to_i64_wrap() - (tile(m.x, m.y) % columns).to_i64_wrap()
+    dy = (g / columns).to_i64_wrap() - (tile(m.x, m.y) / columns).to_i64_wrap()
+    if dx == 0 and dy == 0 { "on the goal" }
+    else if I64.abs(dx) >= I64.abs(dy) { if dx > 0 { "goal east" } else { "goal west" } }
+    else if dy > 0 { "goal south" } else { "goal north" }
+}
+
+## ---- view ----------------------------------------------------------------------
+
+level : Model -> Str
+level = |m| Record.level_name(m.difficulty)
+
+## Floor shows its height, # a rim, C a checkpoint, G the goal, = the moving
+## platform and O the marble. Rows are skewed for an isometric look.
+glyph : Model, U64 -> Str
+glyph = |m, c| {
+    k = kind_at(m, c)
+    if c == tile(m.x, m.y) { "O" }
+    else if c == lift_at(m, m.clock) { "=" }
+    else if k == ground { height_at(m, c).to_str() }
+    else if k == rim { "#" }
+    else if k == checkpoint { "C" }
+    else if k == goal { "G" }
+    else { " " }
+}
+
+course : Model -> Str
+course = |m| Str.join_with(List.map(RocList.indices(rows), |y| {
+    lead = Str.join_with(List.repeat(" ", rows - 1 - y), "")
+    "${lead}${Str.join_with(List.map(RocList.indices(columns), |x| glyph(m, y * columns + x)), "")}"
+}), "\n")
+
+tilt_name : Model -> Str
+tilt_name = |m| {
+    ns = if m.ty < 0 { "up" } else if m.ty > 0 { "down" } else { "" }
+    ew = if m.tx < 0 { "left" } else if m.tx > 0 { "right" } else { "" }
+    if ns == "" and ew == "" { "level" } else if ns == "" { ew } else if ew == "" { ns } else { "${ns} and ${ew}" }
+}
+
+notice : Model -> Str
+notice = |m|
+    if m.phase == "won" { "The marble reached the goal!" }
+    else if m.phase == "lost" { "Out of time. Reset to try again." }
+    else if m.clock == 0 { "Tilt with WASD to start rolling." }
+    else if speed(m) >= 10 { "Too fast! B brakes, X levels the course." }
+    else { "Rolling. B brakes, X levels the course." }
+
+view : Model -> Str
+view = |m| {
+    status = "Tilt ${tilt_name(m)}  Falls ${m.falls.to_str()}  Par ${par(m).to_str()}  Speed ${speed(m).to_str()}  ${goal_arrow(m)}  Live ${live_points(m).to_str()}"
+    hint =
+        if m.phase != "in_progress" { "Reset to try again" }
+        else if m.path == "" { "WASD tilt  B brake  X level  V level choice" }
+        else { "WASD tilt  B brake  X level" }
+    "MARBLE ROLL  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${status}\n${course(m)}\n${notice(m)}\n${hint}"
+}
+
+layout : Model, U64, U64 -> Str
+layout = |m, _width, _height| view(m)
+
+records : Model -> Str
+records = |m| Record.completion({
+    app_id: "marble-roll", title: "Marble Roll", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
+    fields: [{ name: "falls", value: m.falls }, { name: "par", value: par(m) }, { name: "ticks", value: m.clock }],
+})
+
+## ---- snapshot ------------------------------------------------------------------
+
+## Replays keys, with a dot for each beat.
+play : Model, Str -> Model
+play = |m, keys| Tape.play(m, keys, tape_key)
+
+## A dot on the tape is a manual tick.
+tape_key : Model, Str -> Model
+tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
+
+# The header holds the seed and the level; the tape holds every tilt and
+# beat, so restore rebuilds the course and replays the run.
+snapshot : Model -> Str
+snapshot = |m| Tape.write("MR1", m.seed, m.difficulty, m.path)
+
+restore : Str -> Model
+restore = |text| Tape.replay(text, "MR1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
+
+## ---- tests -------------------------------------------------------------------
+
+of_kind : Model, U64 -> List(U64)
+of_kind = |m, code| List.keep_if(RocList.indices(columns * rows), |c| kind_at(m, c) == code)
+
+## Seed 0 on Normal, timed across the platform.
+route_zero : Str
+route_zero = "ds.x.dw.xd.s.xd.a..s.xs.d.a.d..w.xd....w..xd.xw..x.d.x.d.x................d.w.xd.a.d....w.....a."
+
+expect {
+    out = play(init(0), route_zero)
+    out.phase == "won" and out.clock == 58 and out.falls == 0 and points(out) == 1170 and out.check == 154 and restore(snapshot(out)) == out
+}
+expect {
+    m = init(0)
+    m.length == 23 and m.gap == [147, 148] and m.start == 81 and of_kind(m, checkpoint) == [81, 146, 154] and of_kind(m, goal) == [118]
+    and List.len(of_kind(m, rim)) == 26 and List.fold(m.height, 0, |sum, h| sum + h) == 36 and par(m) == 92
+}
+expect List.is_empty(start(0, 1).gap) and List.len(of_kind(start(0, 1), rim)) == 44 and List.is_empty(of_kind(start(0, 3), rim))
+expect start(0, 3).gap == [147, 148] and init(5).length == 21 and of_kind(init(5), goal) == [158] and init(37).gap == [148, 149]
+expect {
+    out = play(init(0), "d.....")
+    out.x == 39 and out.y == 72 and out.vx == 5 and out.vy == 0 and out.clock == 5
+}
+expect {
+    out = play(init(0), "w.....")
+    out.x == 24 and out.y == 67 and out.vy == 1 and out.falls == 0
+}
+expect {
+    out = play(init(0), "a....")
+    out.x == 18 and out.vx == 2
+}
+expect play(init(0), "dx...").x == 24 and play(init(0), ".").path == ""
+expect play(init(0), "dv").difficulty == 2 and update(init(0), 1, "v").difficulty == 3
+expect restore("MR1") == init(0) and restore("MR1994") == init(0) and restore("MR1992") == init(89) and restore("XX1102") == init(0)
+expect {
+    out = play(init(0), route_zero)
+    update(out, 1, "x") == out and update(out, 1, "tick") == out and wants(out) == wants(init(0))
+}
+expect Str.contains(view(init(0)), "Tilt level  Falls 0  Par 92")
+expect Str.contains(records(play(init(0), route_zero)), "\"p1\":1170")
+## Brake halves speed at once; leaning on a tilt key records nothing extra.
+expect {
+    fast = play(init(0), "d.....")
+    braked = play(init(0), "d.....b")
+    fast.vx == 5 and braked.vx == 2 and braked.x == fast.x and play(init(0), "dd").path == "d"
+    and play(init(0), "xx").path == "" and live_points(fast) == 495 and speed(fast) == 5
+}
+## A full tape can no longer freeze the run: beats still run the clock out.
+expect {
+    full = { ..play(init(0), "d"), path: Str.join_with(List.repeat("d", max_path), "") }
+    play(full, Str.join_with(List.repeat(".", time_limit), "")).phase == "lost"
+}

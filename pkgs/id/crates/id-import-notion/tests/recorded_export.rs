@@ -753,3 +753,73 @@ proptest::proptest! {
         }
     }
 }
+
+/// #22138 regression. Oracle: every absent local image target is
+/// represented in missing-file accounting and prevents a clean
+/// Files/Content result; a present local image and an external image
+/// on the same page are unaffected controls.
+#[test]
+fn export_missing_local_image_is_accounted_not_paragraphised() {
+    let alpha_md = "# Alpha\n\
+         \n\
+         ![Present](present.png)\n\
+         \n\
+         ![Pic](missing.png)\n\
+         \n\
+         ![Ext](https://example.com/ext.png)\n";
+    let archive = ExportArchive::from_files(BTreeMap::from([
+        (
+            format!("Alpha {ALPHA_HEX}.md"),
+            alpha_md.as_bytes().to_vec(),
+        ),
+        ("present.png".to_owned(), PICTURE.to_vec()),
+    ]))
+    .unwrap();
+    let mut manifest = manifest_for(vec![page(ALPHA, "Alpha", None)], &["export"]);
+    assert_eq!(manifest.assign_page_identities(&mut mint).unwrap(), 1);
+    record_export_matches(&mut manifest, &archive);
+    let mut api = ExportApi::new(&archive, &manifest).unwrap();
+    let converted = convert_page(
+        &mut api,
+        &mut ExportFileFetcher::new(&archive),
+        &mut manifest,
+        ALPHA,
+    )
+    .unwrap();
+
+    // All three image lines stay image blocks; none becomes a paragraph.
+    let kinds: Vec<&str> = converted
+        .content
+        .blocks
+        .iter()
+        .map(|b| b.block_type.as_str())
+        .collect();
+    assert_eq!(kinds, ["image", "image", "image"]);
+
+    // Control: the present image fetched its bytes and is not missing.
+    let present = &converted.content.blocks[0];
+    assert_eq!(
+        present.blob_hash.as_deref(),
+        Some(blake3::hash(PICTURE).to_hex().as_str())
+    );
+    assert!(present.missing_file.is_none());
+
+    // The absent image keeps its media node, carries the missing-file
+    // reason, and is the page's single missing-file entry — in the
+    // conversion and in the manifest's persisted accounting alike.
+    let missing = &converted.content.blocks[1];
+    assert!(missing.blob_hash.is_none());
+    assert!(missing.missing_file.is_some());
+    assert_eq!(converted.missing_files.len(), 1);
+    assert_eq!(converted.missing_files[0].block_id, missing.block_id);
+    assert_eq!(manifest.page_missing_files[ALPHA].len(), 1);
+    assert_eq!(
+        manifest.page_missing_files[ALPHA][0].block_id,
+        missing.block_id
+    );
+
+    // Control: the external image keeps its URL and is not missing.
+    let external = &converted.content.blocks[2];
+    assert_eq!(external.url.as_deref(), Some("https://example.com/ext.png"));
+    assert!(external.missing_file.is_none());
+}

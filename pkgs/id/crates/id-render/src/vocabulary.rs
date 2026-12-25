@@ -1,14 +1,13 @@
 //! The semantic markup vocabulary v1, as data.
 //!
 //! Every entry is transcribed from decision record #5849
-//! (`doc/2026-11-08_decision_id5849_semantic_markup_vocabulary_v1.md`)
-//! and reconciled with the runtime `semantic/1` portable vocabulary
-//! (`IDEA-0577`): thirty-nine portable elements (thirty-two `#5849` §4
-//! elements plus the seven runtime elements `code`, `pre`, `divider`,
-//! `panel`, `split`, `status-bar`, `embed-slot`) alongside two
-//! compile-time-only non-portable directives (`conditional` of #5854 §5
-//! and `raw` of #5849 §3.1), the binding slots of §8, and the
-//! field/preference constraint sets of §4.3.1/§4.4.1.
+//! (`doc/2026-11-08_decision_id5849_semantic_markup_vocabulary_v1.md`):
+//! the element registry of §4 (thirty-two elements in four groups, plus
+//! the `raw` escape region of §3.1), the binding slots of §8, and the
+//! field/preference constraint sets of §4.3.1/§4.4.1. Seven wire-format
+//! elements (`code`, `pre`, `divider`, `panel`, `split`, `status-bar`,
+//! `embed-slot`) joined in #21535, so the registry's rendered elements
+//! are the same 39 the `semantic/1` wire format accepts.
 //!
 //! Per #5855 invariant 6 ("tables are data"), a vocabulary change is a
 //! change to this table, never a change to parser or validator code.
@@ -38,15 +37,13 @@ pub struct ElementSpec {
     pub enums: &'static [(&'static str, &'static [&'static str])],
 }
 
-/// Compile-time-only registry directives that are excluded from the
-/// 39-element portable runtime `semantic/1` vocabulary (`IDEA-0577`).
+/// Compile-time-only registry directives excluded from the 39-element
+/// portable runtime `semantic/1` vocabulary (`IDEA-0577`).
 pub const NON_PORTABLE_KINDS: &[&str] = &["conditional", "raw"];
 
-/// The full v1 semantic markup element registry (41 entries total).
-///
-/// Combines the 39 portable elements (`#5849` §4.1–§4.4 plus the 7 reconciled
-/// `semantic/1` runtime kinds) with the 2 compile-time-only directives
-/// (`conditional` of `#5854` §5, see [`CONDITIONAL`], and `raw` of `#5849` §3.1).
+/// The full registry: #5849 §4.1–§4.4, the seven wire elements of
+/// #21535, `raw` (§3.1), and the `conditional` block of #5854 §5 (see
+/// [`CONDITIONAL`]).
 pub const REGISTRY: &[ElementSpec] = &[
     // §4.1 Document and structure.
     ElementSpec {
@@ -336,11 +333,14 @@ pub const REGISTRY: &[ElementSpec] = &[
         optional: &[],
         enums: &[],
     },
-    // Reconciled semantic/1 portable elements (7 runtime kinds aligned with
-    // id-core::world_presentation::ALLOWED_SEMANTIC_KINDS, IDEA-0577).
+    // #21535 slice 4: the seven elements the `semantic/1` wire format
+    // carried before the source registry did. With them, source and
+    // wire name the same 39 elements; `id-platform-html`'s vocabulary
+    // test keeps the two lists equal. Attributes are the ones `Ui.roc`
+    // emits and `lower_semantic` reads.
     ElementSpec {
         name: "code",
-        purpose: "Inline monospace code fragment",
+        purpose: "Inline program text",
         role: "code",
         required: &[],
         optional: &["bind"],
@@ -348,15 +348,15 @@ pub const REGISTRY: &[ElementSpec] = &[
     },
     ElementSpec {
         name: "pre",
-        purpose: "Preformatted monospace text block",
-        role: "code",
+        purpose: "Block of preformatted text, whitespace kept",
+        role: "generic (preformatted)",
         required: &[],
         optional: &["lang"],
         enums: &[],
     },
     ElementSpec {
         name: "divider",
-        purpose: "Thematic separator between sections",
+        purpose: "Thematic break between blocks",
         role: "separator",
         required: &[],
         optional: &[],
@@ -364,7 +364,7 @@ pub const REGISTRY: &[ElementSpec] = &[
     },
     ElementSpec {
         name: "panel",
-        purpose: "Titled layout container pane",
+        purpose: "Titled pane of a layout",
         role: "region with label",
         required: &[],
         optional: &["title"],
@@ -372,29 +372,26 @@ pub const REGISTRY: &[ElementSpec] = &[
     },
     ElementSpec {
         name: "split",
-        purpose: "Multi-pane spatial split layout",
-        role: "region",
+        purpose: "Panes laid side by side (h) or stacked (v)",
+        role: "group",
         required: &[],
         optional: &["dir", "direction", "weights"],
-        enums: &[
-            ("dir", &["h", "v", "horizontal", "vertical"]),
-            ("direction", &["h", "v", "horizontal", "vertical"]),
-        ],
+        enums: &[("dir", &["h", "v"]), ("direction", &["h", "v"])],
     },
     ElementSpec {
         name: "status-bar",
-        purpose: "Persistent session or mode status bar",
-        role: "status",
+        purpose: "Status line at the edge of a screen",
+        role: "status (live region)",
         required: &[],
         optional: &["title"],
         enums: &[],
     },
     ElementSpec {
         name: "embed-slot",
-        purpose: "Isolated or integrated child app container slot",
-        role: "region",
-        required: &["kind", "app"],
-        optional: &["slot", "mode", "src", "caps", "fallback"],
+        purpose: "Region an app or WASM module fills, with a text fallback",
+        role: "region with label",
+        required: &["app", "slot"],
+        optional: &["kind", "mode", "src", "caps", "fallback"],
         enums: &[
             ("kind", &["wasm", "app"]),
             ("mode", &["embed", "integrate"]),
@@ -545,4 +542,24 @@ pub const CONDITIONAL_EMBELLISHMENT: &[&str] =
 pub fn is_embellishment(el: &crate::Element) -> bool {
     CONDITIONAL_EMBELLISHMENT.contains(&el.name.as_str())
         || (el.name == "raw" && el.attr("kind") == Some("css"))
+}
+
+// Shared by the native and web source artifact projections.
+pub(crate) fn cell_role(variant: Option<&str>) -> Option<&'static str> {
+    match variant {
+        Some("header") => Some("columnheader"),
+        Some("data") => Some("cell"),
+        _ => None,
+    }
+}
+
+// Shared by the native and web source artifact projections.
+pub(crate) fn preference_role(variant: Option<&str>) -> Option<&'static str> {
+    match variant {
+        Some("toggle") => Some("checkbox"),
+        Some("choice") => Some("combobox"),
+        Some("text") => Some("textbox"),
+        Some("number") => Some("spinbutton"),
+        _ => None,
+    }
 }

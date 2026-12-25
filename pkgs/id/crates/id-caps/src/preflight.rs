@@ -27,16 +27,21 @@
 //! apps with #18744's scan and runs this checker over the three real
 //! sides.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::cap_agreement::{
     PreflightRefusal, SessionAgreementError, SessionCapabilityAgreement, remediate_shortfall,
     specialization_refusals,
 };
 use crate::cap_expr::{
-    CapRequirementsDoc, EvalContext, EvalOutcome, collect_referenced_caps, evaluate_requirements,
+    CapRequirementsDoc, EvalContext, EvalOutcome, NarrowedCapGrant, ParamVal,
+    collect_referenced_caps, evaluate_requirements,
 };
-use crate::platform_declaration::PlatformDeclaration;
+use crate::cap_profile::{CapName, CapProfileError, TypedCapProfile};
+use crate::platform_declaration::{PlatformDeclaration, SignedPlatformDeclaration};
+use crate::platform_performance::{
+    PerformanceBudgetStatus, SignedPlatformPerformanceEvidence, assess_update_budget,
+};
 use crate::specialization::SpecializationPreflight;
 use crate::used_caps::UsedCaps;
 
@@ -51,6 +56,25 @@ pub struct DeclaredSide {
     pub capabilities: BTreeSet<String>,
     /// Platform components the app declares it needs.
     pub components: BTreeSet<String>,
+}
+
+impl DeclaredSide {
+    /// Build the declared side from a typed capability profile (#26114):
+    /// every name was checked against the provider registry at parse
+    /// time, so a misspelled capability can never reach pre-flight as a
+    /// silent disagreement. Components stay plain names; they are not
+    /// capabilities and have no registry.
+    #[must_use]
+    pub fn from_typed_profile(profile: &TypedCapProfile, components: BTreeSet<String>) -> Self {
+        Self {
+            capabilities: profile
+                .names()
+                .iter()
+                .map(|name| name.as_str().to_owned())
+                .collect(),
+            components,
+        }
+    }
 }
 
 /// The scanned side: what the app's code actually reaches.
@@ -77,6 +101,16 @@ impl ScannedSide {
             certified: scan.certified(),
         }
     }
+
+    /// The scanned names as checked [`CapName`]s (#26114). A scanned
+    /// name outside the provider registry is an error naming it as
+    /// written, not a pre-flight disagreement against every side.
+    pub fn typed_capabilities(&self) -> Result<BTreeSet<CapName>, CapProfileError> {
+        self.capabilities
+            .iter()
+            .map(|name| CapName::parse(name))
+            .collect()
+    }
 }
 
 /// The offered side: what the platform declares it provides.
@@ -90,6 +124,24 @@ pub struct OfferedSide {
     pub capabilities: BTreeSet<String>,
     /// Components the platform provides.
     pub components: BTreeSet<String>,
+}
+
+impl OfferedSide {
+    /// Build the offered side from checked capability names (#26114),
+    /// for platforms that state their offer in typed form.
+    #[must_use]
+    pub fn from_cap_names(
+        capabilities: impl IntoIterator<Item = CapName>,
+        components: BTreeSet<String>,
+    ) -> Self {
+        Self {
+            capabilities: capabilities
+                .into_iter()
+                .map(|name| name.as_str().to_owned())
+                .collect(),
+            components,
+        }
+    }
 }
 
 impl From<&PlatformDeclaration> for OfferedSide {
@@ -164,12 +216,115 @@ pub struct Disagreement {
     pub present_on: Option<Side>,
 }
 
+/// Advisory compound-capability disclosure (IDEA-0582 / #21498).
+///
+/// These notices neither grant authority nor block execution. Consumers should
+/// display them before consent, separately from compatibility disagreements.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompoundDisclosure {
+    /// Scoped file access and outbound HTTP compose in the same capability set.
+    /// This does not assert cross-world/per-user scope or unrestricted HTTP.
+    ScopedFsPlusHttp,
+    /// A granted per-user filesystem scope composes with HTTP access.
+    /// The hosts are taken from the effective narrowed HTTP grant.
+    UserScopedFsPlusHttp { http_hosts: Vec<String> },
+}
+
+impl CompoundDisclosure {
+    /// Stable disclosure identifier; not a capability grant or denial code.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::ScopedFsPlusHttp => "compound.exfiltration.scoped_fs_plus_http",
+            Self::UserScopedFsPlusHttp { .. } => "compound.exfiltration.user_fs_plus_http",
+        }
+    }
+
+    /// Explicit text suitable for a pre-connect notice, including the
+    /// effective HTTP hosts for an elevated per-user scope.
+    #[must_use]
+    pub fn message(&self) -> String {
+        match self {
+            Self::ScopedFsPlusHttp => {
+                "This app combines fs.scoped file access with outbound http.fetch requests. \
+                 Scoped file contents can be sent to allowed HTTP destinations, including \
+                 in GET query parameters, subject to granted filesystem and HTTP restrictions. \
+                 This is a disclosure, not exfiltration prevention."
+                    .to_owned()
+            }
+            Self::UserScopedFsPlusHttp { http_hosts } => {
+                let destinations = if http_hosts.is_empty() {
+                    "the destinations allowed by the effective HTTP grant".to_owned()
+                } else {
+                    http_hosts.join(", ")
+                };
+                format!(
+                    "This app can read your cross-world personal folder and make outbound HTTP requests to {destinations}. \
+                     Scoped file contents can be sent to those destinations, including in GET query parameters. \
+                     This elevated disclosure does not prevent exfiltration."
+                )
+            }
+        }
+    }
+}
+
+fn compound_disclosures(caps: &BTreeSet<String>) -> Vec<CompoundDisclosure> {
+    if caps.contains("fs.scoped") && caps.contains("http.fetch") {
+        vec![CompoundDisclosure::ScopedFsPlusHttp]
+    } else {
+        Vec::new()
+    }
+}
+
+fn compound_disclosures_for_grants(
+    grants: &BTreeMap<String, NarrowedCapGrant>,
+) -> Vec<CompoundDisclosure> {
+    let (Some(fs), Some(http)) = (grants.get("fs.scoped"), grants.get("http.fetch")) else {
+        return Vec::new();
+    };
+    if !matches!(fs.params.get("scope"), Some(ParamVal::Str(scope)) if scope == "per-user") {
+        return vec![CompoundDisclosure::ScopedFsPlusHttp];
+    }
+    let http_hosts = match http.params.get("allow") {
+        Some(ParamVal::StrList(hosts)) => hosts.clone(),
+        _ => Vec::new(),
+    };
+    vec![CompoundDisclosure::UserScopedFsPlusHttp { http_hosts }]
+}
+
 /// The outcome of a pre-flight check: every disagreement found, in
-/// deterministic (sorted) order.
+/// deterministic (sorted) order, plus non-blocking compound disclosures.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PreflightReport {
     /// All disagreements, sorted by (subject, kind).
     pub disagreements: Vec<Disagreement>,
+    /// Advisory risks in prospective (declared or scanned) capabilities that
+    /// the platform offers. Not grants, consent, or additional pass/fail gates.
+    pub disclosures: Vec<CompoundDisclosure>,
+}
+
+/// Functional compatibility and measured performance are separate preflight
+/// dimensions. Missing evidence leaves performance unknown, not satisfied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlatformPreflightAssessment {
+    /// Capability/component compatibility against the signed declaration.
+    pub functional: PreflightReport,
+    /// Measured update-throughput status for the requested host and budget.
+    pub performance: PerformanceBudgetStatus,
+}
+
+impl PlatformPreflightAssessment {
+    /// Whether the app is functionally compatible, independent of its measured budget.
+    #[must_use]
+    pub fn functional_compatible(&self) -> bool {
+        self.functional.passes()
+    }
+
+    /// Whether both functional compatibility and the requested update budget pass.
+    #[must_use]
+    pub fn passes(&self) -> bool {
+        self.functional_compatible() && self.performance.meets_budget()
+    }
 }
 
 impl PreflightReport {
@@ -273,7 +428,42 @@ pub fn preflight(
 
     disagreements.sort();
     disagreements.dedup();
-    PreflightReport { disagreements }
+    let prospective_caps = declared
+        .capabilities
+        .union(&scanned.capabilities)
+        .filter(|cap| offered.capabilities.contains(*cap))
+        .cloned()
+        .collect();
+    PreflightReport {
+        disagreements,
+        disclosures: compound_disclosures(&prospective_caps),
+    }
+}
+
+/// Run functional preflight and a separate signed update-throughput assessment.
+/// The platform declaration stays v1; performance remains unknown when no
+/// sidecar is supplied.
+#[must_use]
+pub fn preflight_with_update_budget(
+    declared: &DeclaredSide,
+    scanned: &ScannedSide,
+    declaration: &SignedPlatformDeclaration,
+    evidence: Option<&SignedPlatformPerformanceEvidence>,
+    expected_host_profile: &str,
+    required_updates_per_second: u64,
+) -> PlatformPreflightAssessment {
+    let offered = OfferedSide::from(&declaration.declaration);
+    let functional = preflight(declared, scanned, &offered);
+    let performance = assess_update_budget(
+        declaration,
+        evidence,
+        expected_host_profile,
+        required_updates_per_second,
+    );
+    PlatformPreflightAssessment {
+        functional,
+        performance,
+    }
 }
 
 /// Pre-flight verdict combining a [`CapRequirementsDoc`] expression evaluation
@@ -294,6 +484,9 @@ pub struct ExprPreflightReport {
     pub scanned_exceeds_declared: BTreeSet<String>,
     /// Scanned capabilities absent from the granted set (populated when satisfied).
     pub scanned_not_granted: BTreeSet<String>,
+    /// Advisory compound risks in actual satisfied grants, not unchosen
+    /// alternatives or dropped optional requirements. Empty when unsatisfied.
+    pub disclosures: Vec<CompoundDisclosure>,
 }
 
 impl ExprPreflightReport {
@@ -417,11 +610,17 @@ pub fn preflight_with_expr(
         EvalOutcome::Unsatisfied { .. } => BTreeSet::new(),
     };
 
+    let disclosures = match &outcome {
+        EvalOutcome::Satisfied { granted, .. } => compound_disclosures_for_grants(granted),
+        EvalOutcome::Unsatisfied { .. } => Vec::new(),
+    };
+
     ExprPreflightReport {
         outcome,
         scanned_uncertified: !scanned.certified,
         scanned_exceeds_declared,
         scanned_not_granted,
+        disclosures,
     }
 }
 
@@ -453,6 +652,13 @@ pub fn negotiate_preflight(
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use crate::declaration::ProviderIdentity;
+    use crate::platform_declaration::gemini_platform_declaration;
+    use crate::platform_performance::{
+        PERFORMANCE_EVIDENCE_FORMAT_VERSION, PerformanceEvidenceRefusal, PerformanceLimitDimension,
+        PlatformPerformanceEvidence, SignedPlatformPerformanceEvidence,
+    };
+    use ed25519_dalek::{Signer as _, SigningKey};
 
     fn side(caps: &[&str], components: &[&str]) -> (BTreeSet<String>, BTreeSet<String>) {
         (
@@ -482,6 +688,528 @@ mod tests {
             capabilities,
             components,
         }
+    }
+
+    fn performance_key() -> SigningKey {
+        SigningKey::from_bytes(&[29_u8; 32])
+    }
+
+    fn signed_platform() -> SignedPlatformDeclaration {
+        SignedPlatformDeclaration::sign(
+            gemini_platform_declaration(
+                ProviderIdentity::from_verifying_key(&performance_key().verifying_key()),
+                1,
+                1_700_000_000,
+            ),
+            &performance_key(),
+        )
+    }
+
+    fn signed_performance(
+        declaration: &SignedPlatformDeclaration,
+        host_profile: &str,
+        minimum_updates_per_second: u64,
+    ) -> SignedPlatformPerformanceEvidence {
+        let evidence = PlatformPerformanceEvidence {
+            format_version: PERFORMANCE_EVIDENCE_FORMAT_VERSION,
+            base_declaration_digest: declaration.declaration.digest(),
+            guest: "ecs-fixture-guest".to_string(),
+            guest_version: "sha256:fixture-guest-v1".to_string(),
+            runtime: "ecs-reference-runtime".to_string(),
+            runtime_version: "1.0.0".to_string(),
+            fixture: "entity-iteration-query".to_string(),
+            fixture_version: "1".to_string(),
+            fixture_digest: "a".repeat(64),
+            entity_count: 10_000,
+            update_count: 100_000,
+            query_profile: vec!["position.iter".to_string(), "velocity.read".to_string()],
+            component_access: vec!["position:write".to_string(), "velocity:read".to_string()],
+            host_profile: host_profile.to_string(),
+            cpu_model: "reference CPU".to_string(),
+            cpu_cores: 8,
+            memory_bytes: 16 * 1024 * 1024 * 1024,
+            os_release: "linux-6.1".to_string(),
+            minimum_updates_per_second,
+            sample_count: 5,
+            measurement_window_ms: 1_000,
+        };
+        SignedPlatformPerformanceEvidence::sign(evidence, &performance_key())
+    }
+
+    fn matching_platform_sides(
+        declaration: &SignedPlatformDeclaration,
+    ) -> (DeclaredSide, ScannedSide) {
+        let capabilities: BTreeSet<String> = declaration
+            .declaration
+            .offered_capabilities
+            .iter()
+            .cloned()
+            .collect();
+        let components: BTreeSet<String> =
+            declaration.declaration.components.iter().cloned().collect();
+        (
+            DeclaredSide {
+                capabilities: capabilities.clone(),
+                components,
+            },
+            ScannedSide {
+                capabilities,
+                certified: true,
+            },
+        )
+    }
+
+    #[test]
+    fn update_budget_is_separate_from_functional_capability_compatibility() {
+        let declaration = signed_platform();
+        let (declared, scanned) = matching_platform_sides(&declaration);
+        let high = signed_performance(&declaration, "host-a", 60_000);
+        let exact = signed_performance(&declaration, "host-a", 50_000);
+        let low = signed_performance(&declaration, "host-a", 40_000);
+
+        let meets = preflight_with_update_budget(
+            &declared,
+            &scanned,
+            &declaration,
+            Some(&high),
+            "host-a",
+            50_000,
+        );
+        let below = preflight_with_update_budget(
+            &declared,
+            &scanned,
+            &declaration,
+            Some(&low),
+            "host-a",
+            50_000,
+        );
+        let at_threshold = preflight_with_update_budget(
+            &declared,
+            &scanned,
+            &declaration,
+            Some(&exact),
+            "host-a",
+            50_000,
+        );
+
+        // Oracle: identical functional declarations remain compatible; only
+        // the separate signed throughput measurement changes the budget result.
+        assert!(meets.functional_compatible());
+        assert!(below.functional_compatible());
+        assert_eq!(
+            at_threshold.performance,
+            PerformanceBudgetStatus::MeetsBudget {
+                required_updates_per_second: 50_000,
+                observed_updates_per_second: 50_000,
+            }
+        );
+        assert_eq!(
+            meets.performance,
+            PerformanceBudgetStatus::MeetsBudget {
+                required_updates_per_second: 50_000,
+                observed_updates_per_second: 60_000,
+            }
+        );
+        assert_eq!(
+            below.performance,
+            PerformanceBudgetStatus::BelowBudget {
+                required_updates_per_second: 50_000,
+                observed_updates_per_second: 40_000,
+                limiting_dimension: PerformanceLimitDimension::UpdateThroughput,
+            }
+        );
+        assert!(meets.passes());
+        assert!(!below.passes());
+    }
+
+    #[test]
+    fn functional_incompatibility_stays_separate_when_budget_meets() {
+        let declaration = signed_platform();
+        let (_, scanned) = matching_platform_sides(&declaration);
+        let mut declared = declared(
+            &declaration
+                .declaration
+                .offered_capabilities
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            &declaration
+                .declaration
+                .components
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+        );
+        declared.capabilities.insert("cap.not-offered".to_string());
+        let evidence = signed_performance(&declaration, "host-a", 60_000);
+
+        let assessment = preflight_with_update_budget(
+            &declared,
+            &scanned,
+            &declaration,
+            Some(&evidence),
+            "host-a",
+            50_000,
+        );
+
+        // Oracle: a passing measured rate cannot erase a functional mismatch.
+        assert!(!assessment.functional_compatible());
+        assert!(assessment.performance.meets_budget());
+        assert!(!assessment.passes());
+    }
+
+    #[test]
+    fn missing_or_untrusted_performance_evidence_does_not_pass_the_budget() {
+        let declaration = signed_platform();
+        let (declared, scanned) = matching_platform_sides(&declaration);
+        let missing =
+            preflight_with_update_budget(&declared, &scanned, &declaration, None, "host-a", 50_000);
+        assert!(missing.functional_compatible());
+        assert_eq!(missing.performance, PerformanceBudgetStatus::Unknown);
+        assert!(!missing.passes());
+
+        let zero_budget_evidence = signed_performance(&declaration, "host-a", 60_000);
+        let zero_budget = preflight_with_update_budget(
+            &declared,
+            &scanned,
+            &declaration,
+            Some(&zero_budget_evidence),
+            "host-a",
+            0,
+        );
+        assert_eq!(
+            zero_budget.performance,
+            PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::InvalidRequiredThroughput)
+        );
+        assert!(!zero_budget.passes());
+
+        let mut bad_signature = signed_performance(&declaration, "host-a", 60_000);
+        bad_signature.signature = [0; 64];
+        let invalid = preflight_with_update_budget(
+            &declared,
+            &scanned,
+            &declaration,
+            Some(&bad_signature),
+            "host-a",
+            50_000,
+        );
+        assert_eq!(
+            invalid.performance,
+            PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::BadSignature)
+        );
+        assert!(!invalid.passes());
+    }
+
+    #[test]
+    fn mismatched_base_and_host_profiles_do_not_pass() {
+        let declaration = signed_platform();
+        let (declared, scanned) = matching_platform_sides(&declaration);
+        let mut wrong_base = signed_performance(&declaration, "host-a", 60_000);
+        wrong_base.evidence.base_declaration_digest = "b".repeat(64);
+        wrong_base.signature = performance_key()
+            .sign(&wrong_base.evidence.canonical_bytes())
+            .to_bytes();
+        let base_mismatch = preflight_with_update_budget(
+            &declared,
+            &scanned,
+            &declaration,
+            Some(&wrong_base),
+            "host-a",
+            50_000,
+        );
+        assert_eq!(
+            base_mismatch.performance,
+            PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::BaseDeclarationMismatch)
+        );
+        assert!(!base_mismatch.passes());
+
+        let wrong_host = signed_performance(&declaration, "host-b", 60_000);
+        let host_mismatch = preflight_with_update_budget(
+            &declared,
+            &scanned,
+            &declaration,
+            Some(&wrong_host),
+            "host-a",
+            50_000,
+        );
+        assert_eq!(
+            host_mismatch.performance,
+            PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::HostProfileMismatch {
+                expected: "host-a".to_string(),
+                observed: "host-b".to_string(),
+            })
+        );
+        assert!(!host_mismatch.passes());
+    }
+
+    #[test]
+    fn test_compound_fs_http_disclosure_smoke() {
+        // Oracle: Track D §4.3 requires an explicit compound disclosure,
+        // independent of whether the three capability sets agree.
+        let caps = &["fs.scoped", "http.fetch"];
+        let report = preflight(
+            &declared(caps, &[]),
+            &scanned(caps, true),
+            &offered(caps, &[]),
+        );
+        assert!(report.passes());
+        assert!(format!("{report:?}").contains("ScopedFsPlusHttp"));
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn test_compound_disclosure_exact_set_oracle(
+            declared_mask in 0_u8..32,
+            scanned_mask in 0_u8..32,
+            offered_mask in 0_u8..32,
+            certified in proptest::bool::ANY,
+        ) {
+            // Oracle: Boolean set model over independently varied inputs;
+            // near-miss names never stand in for the two exact capability IDs.
+            let names = ["fs.scoped", "http.fetch", "fs.scoped.extra", "http.fetch.extra", "chat.say"];
+            let caps = |mask: u8| -> Vec<&str> {
+                names.iter().enumerate()
+                    .filter(|(bit, _)| mask & (1 << bit) != 0)
+                    .map(|(_, name)| *name).collect()
+            };
+            let d = caps(declared_mask);
+            let s = caps(scanned_mask);
+            let o = caps(offered_mask);
+            let report = preflight(&declared(&d, &[]), &scanned(&s, certified), &offered(&o, &[]));
+            let prospective = (declared_mask | scanned_mask) & offered_mask;
+            let expected = if prospective & 3 == 3 {
+                vec![CompoundDisclosure::ScopedFsPlusHttp]
+            } else {
+                vec![]
+            };
+            proptest::prop_assert_eq!(&report.disclosures, &expected);
+            // Advisory status never changes the compatibility verdict.
+            let passes = certified && scanned_mask & !declared_mask == 0
+                && (declared_mask | scanned_mask) & !offered_mask == 0;
+            proptest::prop_assert_eq!(report.passes(), passes);
+            let reversed: Vec<_> = d.iter().rev().copied().chain(d.iter().copied()).collect();
+            proptest::prop_assert_eq!(report,
+                preflight(&declared(&reversed, &[]), &scanned(&s, certified), &offered(&o, &[])));
+        }
+    }
+
+    #[test]
+    fn test_compound_disclosure_uses_grants_not_expression_references() {
+        use crate::cap_expr::{CapExpr, CapOfferSet, OptionalClause};
+        use crate::world_caps::{CATALOG_ENTRIES, ProviderManifest, ProviderRegistry};
+
+        // Oracle: a synthetic registered platform makes exact named grants;
+        // no production fs.scoped provider is implied by this fixture.
+        static ENTRIES: [ProviderManifest; 2] = [
+            ProviderManifest {
+                name: "fs.scoped",
+                ..CATALOG_ENTRIES[0]
+            },
+            ProviderManifest {
+                name: "http.fetch",
+                ..CATALOG_ENTRIES[0]
+            },
+        ];
+        let registry = ProviderRegistry::new(&ENTRIES);
+        let offers = CapOfferSet::from_names(["fs.scoped", "http.fetch"]);
+        let denied = BTreeSet::new();
+        let ctx = EvalContext {
+            registry: &registry,
+            host_ceiling: &offers,
+            client_offers: &offers,
+            user_denied: &denied,
+            release_digest: "compound-disclosure-test",
+        };
+        let mut doc = CapRequirementsDoc {
+            schema_version: 1,
+            required: CapExpr::Prefer(vec![
+                CapExpr::atom("fs.scoped"),
+                CapExpr::atom("http.fetch"),
+            ]),
+            optional: vec![],
+        };
+        let one_scan = scanned(&["fs.scoped"], true);
+        let one = preflight_with_expr(&doc, &one_scan, &ctx);
+        assert!(one.passes());
+        assert!(one.disclosures.is_empty());
+        doc.required = CapExpr::AnyOf(vec![
+            CapExpr::atom("fs.scoped"),
+            CapExpr::atom("http.fetch"),
+        ]);
+        let alternative = preflight_with_expr(&doc, &scanned(&[], true), &ctx);
+        assert!(alternative.passes());
+        assert!(alternative.disclosures.is_empty());
+        doc.required = CapExpr::atom("fs.scoped");
+
+        doc.optional.push(OptionalClause {
+            id: "network".into(),
+            expr: CapExpr::atom("http.fetch"),
+            degrade_note: None,
+        });
+        let both = preflight_with_expr(&doc, &scanned(&["fs.scoped", "http.fetch"], true), &ctx);
+        assert!(both.passes());
+        assert_eq!(both.disclosures, vec![CompoundDisclosure::ScopedFsPlusHttp]);
+        assert_eq!(
+            both.disclosures[0].code(),
+            "compound.exfiltration.scoped_fs_plus_http"
+        );
+        assert!(
+            both.disclosures[0]
+                .message()
+                .contains("GET query parameters")
+        );
+        assert!(
+            both.disclosures[0]
+                .message()
+                .contains("not exfiltration prevention")
+        );
+
+        let denied_http = BTreeSet::from(["http.fetch".to_owned()]);
+        let denied_ctx = EvalContext {
+            user_denied: &denied_http,
+            ..ctx
+        };
+        let dropped = preflight_with_expr(&doc, &one_scan, &denied_ctx);
+        assert!(dropped.passes());
+        assert!(dropped.disclosures.is_empty());
+        doc.required = CapExpr::AllOf(vec![
+            CapExpr::atom("fs.scoped"),
+            CapExpr::atom("http.fetch"),
+        ]);
+        let refused = preflight_with_expr(&doc, &one_scan, &denied_ctx);
+        assert!(!refused.passes());
+        assert!(refused.disclosures.is_empty());
+    }
+
+    #[test]
+    fn per_user_fs_http_notice_elevates_with_granted_hosts_only() {
+        use crate::cap_expr::{CapExpr, CapOfferSet, ParamVal};
+        use crate::world_caps::{CATALOG_ENTRIES, ProviderManifest, ProviderRegistry};
+
+        static ENTRIES: [ProviderManifest; 2] = [
+            ProviderManifest {
+                name: "fs.scoped",
+                ..CATALOG_ENTRIES[0]
+            },
+            ProviderManifest {
+                name: "http.fetch",
+                ..CATALOG_ENTRIES[0]
+            },
+        ];
+        let registry = ProviderRegistry::new(&ENTRIES);
+        let hosts = vec![
+            "api.weather.gov:443".to_owned(),
+            "maps.example.test".to_owned(),
+        ];
+        let offered_hosts = hosts
+            .iter()
+            .cloned()
+            .chain(std::iter::once("unrequested.example".to_owned()))
+            .collect();
+        let offered = CapOfferSet::from_names(["fs.scoped", "http.fetch"])
+            .with_param("fs.scoped", "scope", ParamVal::Str("per-user".to_owned()))
+            .with_param("http.fetch", "allow", ParamVal::StrList(offered_hosts));
+        let denied = BTreeSet::new();
+        let ctx = EvalContext {
+            registry: &registry,
+            host_ceiling: &offered,
+            client_offers: &offered,
+            user_denied: &denied,
+            release_digest: "compound-user-scope-test",
+        };
+        let mut doc = CapRequirementsDoc {
+            schema_version: 1,
+            required: CapExpr::AllOf(vec![
+                CapExpr::atom_with_params(
+                    "fs.scoped",
+                    BTreeMap::from([("scope".to_owned(), ParamVal::Str("per-user".to_owned()))]),
+                ),
+                CapExpr::atom_with_params(
+                    "http.fetch",
+                    BTreeMap::from([("allow".to_owned(), ParamVal::StrList(hosts.clone()))]),
+                ),
+            ]),
+            optional: vec![],
+        };
+        let report = preflight_with_expr(&doc, &scanned(&["fs.scoped", "http.fetch"], true), &ctx);
+
+        // Oracle: only the actual narrowed per-user + HTTP grants receive the
+        // elevated code and the exact hosts retained in the effective grants.
+        assert!(report.passes());
+        assert_eq!(report.disclosures.len(), 1);
+        assert_eq!(
+            report.disclosures[0].code(),
+            "compound.exfiltration.user_fs_plus_http"
+        );
+        for host in &hosts {
+            assert!(report.disclosures[0].message().contains(host));
+        }
+        assert!(
+            !report.disclosures[0]
+                .message()
+                .contains("unrequested.example")
+        );
+
+        // The default per-world-user scope composes with HTTP without a
+        // cross-world personal-data elevation.
+        doc.required = CapExpr::AllOf(vec![
+            CapExpr::atom_with_params(
+                "fs.scoped",
+                BTreeMap::from([(
+                    "scope".to_owned(),
+                    ParamVal::Str("per-world-user".to_owned()),
+                )]),
+            ),
+            CapExpr::atom_with_params(
+                "http.fetch",
+                BTreeMap::from([("allow".to_owned(), ParamVal::StrList(hosts.clone()))]),
+            ),
+        ]);
+        let standard =
+            preflight_with_expr(&doc, &scanned(&["fs.scoped", "http.fetch"], true), &ctx);
+        assert!(standard.passes());
+        assert_eq!(standard.disclosures.len(), 1);
+        assert_eq!(
+            standard.disclosures[0].code(),
+            "compound.exfiltration.scoped_fs_plus_http"
+        );
+        assert!(
+            !standard.disclosures[0]
+                .message()
+                .contains("api.weather.gov")
+        );
+
+        // An unselected per-user alternative is not a granted capability and
+        // therefore does not raise the notice level.
+        doc.required = CapExpr::Prefer(vec![
+            CapExpr::AllOf(vec![
+                CapExpr::atom_with_params(
+                    "fs.scoped",
+                    BTreeMap::from([(
+                        "scope".to_owned(),
+                        ParamVal::Str("per-world-user".to_owned()),
+                    )]),
+                ),
+                CapExpr::atom_with_params(
+                    "http.fetch",
+                    BTreeMap::from([("allow".to_owned(), ParamVal::StrList(hosts.clone()))]),
+                ),
+            ]),
+            CapExpr::AllOf(vec![
+                CapExpr::atom_with_params(
+                    "fs.scoped",
+                    BTreeMap::from([("scope".to_owned(), ParamVal::Str("per-user".to_owned()))]),
+                ),
+                CapExpr::atom_with_params(
+                    "http.fetch",
+                    BTreeMap::from([("allow".to_owned(), ParamVal::StrList(hosts))]),
+                ),
+            ]),
+        ]);
+        let unselected_user =
+            preflight_with_expr(&doc, &scanned(&["fs.scoped", "http.fetch"], true), &ctx);
+        assert!(unselected_user.passes());
+        assert_eq!(unselected_user.disclosures, standard.disclosures);
     }
 
     #[test]
@@ -648,6 +1376,18 @@ mod tests {
         "chess",
         "checkers",
         "tic-tac-toe",
+        "connect-four",
+        "reversi",
+        "mancala",
+        "go",
+        "yacht",
+        "farkle",
+        "craps",
+        "backgammon",
+        "paddle-ball",
+        "bricks",
+        "light-trails",
+        "trio-drop",
         "asteroids",
         "space-invaders",
         "pacifism",
@@ -657,6 +1397,43 @@ mod tests {
         "orbit",
         "chip8",
     ];
+
+    /// The file system, plus a stand-in for each generated module that a
+    /// plain checkout lacks. `id-sprites/Gallery.roc` is produced by
+    /// `ensure-gallery.sh` during app builds and is git-ignored, so a
+    /// fresh `cargo test` would fail to resolve `import Gallery` in
+    /// `Sprites.roc`. The stand-in has the same members as the generated
+    /// catalogue and, like it, is plain data that uses no capability, so
+    /// the scan reaches the same verdict. A real generated file wins.
+    struct StarterSources;
+
+    const GALLERY_STUB: &str = r#"# Test stand-in for the generated id-sprites catalogue.
+Gallery := {}.{
+    names : List(Str)
+    names = []
+    themes : List(Str)
+    themes = []
+    palette : Str -> List(Str)
+    palette = |_theme| []
+    ansi : Str -> List(U8)
+    ansi = |_theme| []
+    for_slot : Str -> List(Str)
+    for_slot = |_slot| []
+    by_hash : Str -> Str
+    by_hash = |_digest| ""
+    lookup : Str -> Try({ slot : Str, hash : Str, width : U64, height : U64, frames : List({ ms : U64, data : Str }) }, [Missing])
+    lookup = |_name| Err(Missing)
+}
+"#;
+
+    impl crate::used_caps::RocSources for StarterSources {
+        fn read(&self, path: &std::path::Path) -> Option<String> {
+            std::fs::read_to_string(path).ok().or_else(|| {
+                path.ends_with("packages/id-sprites/Gallery.roc")
+                    .then(|| GALLERY_STUB.to_owned())
+            })
+        }
+    }
 
     /// The declared side of one starter app, read from its manifest:
     /// the `[platforms] permissions` list is the app's stated
@@ -693,12 +1470,13 @@ mod tests {
     fn starter_expected(app: &str) -> Option<&'static str> {
         match app {
             "chess" | "checkers" => Some("players"),
-            "asteroids" | "space-invaders" | "pacifism" => Some("time.tick"),
+            "asteroids" | "space-invaders" | "pacifism" | "paddle-ball" | "bricks"
+            | "light-trails" | "trio-drop" => Some("time.tick"),
             _ => None,
         }
     }
 
-    // The starter-library fixture acceptance of #18877: the twelve
+    // The starter-library fixture acceptance of #18877: the twenty-four
     // in-tree starter apps, scanned for real and checked three ways
     // against the one filed platform declaration (gemini, #18876).
     //
@@ -706,18 +1484,18 @@ mod tests {
     // *is*: a presentation platform for pure Roc apps, offering only
     // the presentation family (`layout.self`, `embed.slot`,
     // `layout.inspect.page`). So the capability-free apps pass, and
-    // the five apps that reach a subscription capability are blocked
+    // the nine apps that reach a subscription capability are blocked
     // for exactly that one capability — `players` for the two-player
     // games, `time.tick` for the real-time games — and nothing else:
     // no manifest over- or under-declares, and no scan is uncertified.
-    // The companion fixture below runs the same twelve apps against
+    // The companion fixture below runs the same twenty-four apps against
     // the roc-world declaration, the platform these apps are actually
-    // written for, under which all twelve pass.
+    // written for, under which all twenty-four pass.
     #[test]
     fn starter_apps_fixture_acceptance() {
         use crate::declaration::ProviderIdentity;
         use crate::platform_declaration::gemini_platform_declaration;
-        use crate::used_caps::{FsSources, derive_used_caps};
+        use crate::used_caps::derive_used_caps;
         use ed25519_dalek::SigningKey;
 
         let apps_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
@@ -731,7 +1509,7 @@ mod tests {
         for app in STARTER_APPS {
             let app_dir = apps_dir.join(app);
             let entry = app_dir.join("program/main.roc");
-            let scan = derive_used_caps(&FsSources, &entry, None)
+            let scan = derive_used_caps(&StarterSources, &entry, None)
                 .unwrap_or_else(|error| panic!("{app}: scan failed: {error:?}"));
             assert!(scan.certified(), "{app}: scan not certified");
             let declared = starter_declared(&app_dir);
@@ -766,7 +1544,7 @@ mod tests {
         }
     }
 
-    // The roc-world half of the #18877 fixture acceptance: the twelve
+    // The roc-world half of the #18877 fixture acceptance: the twenty-four
     // starter apps are roc-world programs (their `program/main.roc`
     // headers name `examples/roc-world/platform.roc` as their
     // platform, and their manifests list `roc-world` first among
@@ -786,7 +1564,7 @@ mod tests {
     fn starter_apps_fixture_acceptance_roc_world() {
         use crate::declaration::ProviderIdentity;
         use crate::platform_declaration::roc_world_platform_declaration;
-        use crate::used_caps::{FsSources, derive_used_caps};
+        use crate::used_caps::derive_used_caps;
         use ed25519_dalek::SigningKey;
 
         let apps_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
@@ -800,7 +1578,7 @@ mod tests {
         for app in STARTER_APPS {
             let app_dir = apps_dir.join(app);
             let entry = app_dir.join("program/main.roc");
-            let scan = derive_used_caps(&FsSources, &entry, None)
+            let scan = derive_used_caps(&StarterSources, &entry, None)
                 .unwrap_or_else(|error| panic!("{app}: scan failed: {error:?}"));
             assert!(scan.certified(), "{app}: scan not certified");
             let declared = starter_declared(&app_dir);
@@ -928,6 +1706,46 @@ mod tests {
                 .disagreements
                 .iter()
                 .any(|d| d.kind == DisagreementKind::ScanUncertified)
+        );
+    }
+
+    #[test]
+    fn typed_profile_builds_declared_side_without_raw_strings() {
+        let profile = TypedCapProfile::parse_toml(
+            "schema_version = 1\nrequired = { op = \"all_of\", items = [{ cap = \"time.now\" }, { cap = \"http.fetch\" }] }\n",
+        )
+        .unwrap();
+        let side =
+            DeclaredSide::from_typed_profile(&profile, BTreeSet::from(["screen".to_owned()]));
+        assert_eq!(
+            side.capabilities,
+            BTreeSet::from(["http.fetch".to_owned(), "time.now".to_owned()])
+        );
+        assert_eq!(side.components, BTreeSet::from(["screen".to_owned()]));
+        let offered = OfferedSide::from_cap_names(
+            [
+                CapName::parse("time.now").unwrap(),
+                CapName::parse("http.fetch").unwrap(),
+            ],
+            BTreeSet::from(["screen".to_owned()]),
+        );
+        let report = preflight(&side, &scanned(&["time.now", "http.fetch"], true), &offered);
+        assert!(report.passes(), "{:?}", report.disagreements);
+    }
+
+    #[test]
+    fn scanned_typo_is_a_typed_error_not_a_disagreement() {
+        let scan = scanned(&["time.now", "time.nwo"], true);
+        assert_eq!(
+            scan.typed_capabilities(),
+            Err(CapProfileError::UnknownCapability {
+                name: "time.nwo".to_owned()
+            })
+        );
+        let clean = scanned(&["time.now"], true);
+        assert_eq!(
+            clean.typed_capabilities().unwrap(),
+            BTreeSet::from([CapName::parse("time.now").unwrap()])
         );
     }
 }

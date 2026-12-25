@@ -17,7 +17,13 @@ fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }
 
-fn signed_env(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn signed_env(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_string(),
         context: tenant.to_string(),
@@ -42,7 +48,11 @@ fn large_64kib_payload_roundtrips_through_wire_and_gate() {
     let k = key(35);
     let mut dir = StaticSignerDirectory::new();
     dir.register("alice", k.verifying_key().to_bytes());
-    let gate = AdmissionGate::new(GatePolicy::admitting([DOMAIN.to_string()]), dir, ScopeBindingAuthorizer);
+    let gate = AdmissionGate::new(
+        GatePolicy::admitting([DOMAIN.to_string()]),
+        dir,
+        ScopeBindingAuthorizer,
+    );
 
     let payload: Vec<u8> = (0..65_536u32).map(|i| (i % 251) as u8).collect();
     let env = signed_env(DOMAIN, "alice", &k, TENANT_A, payload.clone());

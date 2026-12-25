@@ -287,7 +287,7 @@ impl Membership {
     /// and every later decision is rebuilt on the winner.
     fn rebuild_canonical(&mut self) -> Result<Vec<(Hash, Outcome)>, MembershipError> {
         let history = std::mem::take(&mut self.history);
-        let mut fresh = Membership::new();
+        let mut fresh = Self::new();
         fresh.rebuilding = true;
         // The replayed feeds return an event more than once (a decision releases the held events
         // waiting on it), so the latest outcome per event is kept. Positions are indexed by

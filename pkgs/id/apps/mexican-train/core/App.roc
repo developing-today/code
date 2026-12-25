@@ -1,0 +1,922 @@
+import lib.Ui
+import lib.Line
+import lib.RocJson
+import rng.Rng
+import lib.RocList
+import lib.RocText
+import kit.Panel
+
+## mexican-train: Mexican Train dominoes with a double-twelve set for two to
+## four seats, personal trains, the Mexican train, train markers, doubles
+## that must be covered and pip scores where the lowest total wins.
+##
+## Pure and deterministic: each round's boneyard is shuffled from the match
+## seed and the round number, never from a clock, so the same commands give
+## the same game on every platform.
+##
+## - A double-twelve set has 91 tiles. Round one starts from the 12-12 in
+##   the centre, round two from the 11-11, and so on down to the 0-0 in
+##   round thirteen. A match has thirteen rounds unless `new` asks for fewer.
+## - Each seat draws fifteen tiles; the rest is the boneyard. The first seat
+##   to play moves on by one each round.
+## - Every seat owns a train that starts at the centre double, and there is
+##   one Mexican train (`mex`) that anyone may play on. A seat may always
+##   play on its own train, on the Mexican train, and on any other seat's
+##   train that carries a marker.
+## - A turn plays one tile whose end matches the end of a train. A double
+##   must be covered before any other tile is played anywhere, and the seat
+##   that played it plays again to cover it.
+## - A seat with no play draws one tile; if it still cannot play it passes
+##   and puts a marker on its own train, which stays open until that seat
+##   plays on it again. With an empty boneyard a seat with no play passes
+##   at once.
+## - The round ends when a seat plays its last tile, or when the boneyard
+##   is empty and no seat can play. Every seat adds the pips left in its
+##   hand to its score. After the last round the lowest total wins; equal
+##   lowest totals tie.
+## - Every view is a projection for one viewer, picked with `as`. A seat
+##   sees only its own hand; a spectator sees no hand. The trains, markers
+##   and tile counts are public. Records carry no hidden tile.
+
+Model : {
+    seed : U64,
+    players : U64,
+    rounds : U64,
+    round : U64,
+    boneyard : List(U64),
+    hands : List(List(U64)),
+    trains : List(List(Str)),
+    ends : List(U64),
+    open : List(Bool),
+    pending : U64,
+    drew : Bool,
+    phase : Str,
+    turn : U64,
+    scores : List(U64),
+    winner : U64,
+    viewer : Str,
+    moves : List(Str),
+    journal : List(Str),
+    steps : U64,
+    last_msg : Str,
+}
+
+App := {}.{
+    State : Model
+
+    program : {
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+
+    stdio_program : {
+        init : U64 -> Model,
+        update : Model, Str -> Model,
+        view : Model -> Str,
+    }
+    stdio_program = {
+        init: init,
+        update: |m, line| update(m, 1, line),
+        view: stdio_view,
+    }
+}
+
+seat_names : List(Str)
+seat_names = ["p1", "p2", "p3", "p4"]
+
+max_seats : U64
+max_seats = 4
+
+max_rounds : U64
+max_rounds = 13
+
+hand_size : U64
+hand_size = 15
+
+max_journal : U64
+max_journal = 200
+
+max_moves : U64
+max_moves = 20000
+
+## No tile, no train.
+none : U64
+none = 999
+
+init : U64 -> Model
+init = |seed| new_match(if seed == 0 { 1 } else { seed % 1000000007 }, 2, max_rounds, "p1")
+
+new_match : U64, U64, U64, Str -> Model
+new_match = |seed, players, rounds, viewer| {
+    blank = {
+        seed: seed,
+        players: players,
+        rounds: rounds,
+        round: 0,
+        boneyard: [],
+        hands: [],
+        trains: [],
+        ends: [],
+        open: [],
+        pending: none,
+        drew: Bool.False,
+        phase: "play",
+        turn: 0,
+        scores: List.repeat(0, players),
+        winner: none,
+        viewer: viewer,
+        moves: [],
+        journal: [],
+        steps: 0,
+        last_msg: "",
+    }
+    deal(blank)
+}
+
+wants : Model -> Str
+wants = |_model| "{}"
+
+# --- Tiles -------------------------------------------------------------------
+
+## A tile is `high * 13 + low` with `high >= low`.
+high : U64 -> U64
+high = |tile| tile / 13
+
+low : U64 -> U64
+low = |tile| tile % 13
+
+pips : U64 -> U64
+pips = |tile| high(tile) + low(tile)
+
+is_double : U64 -> Bool
+is_double = |tile| high(tile) == low(tile)
+
+make_tile : U64, U64 -> U64
+make_tile = |a, b| if a >= b { a * 13 + b } else { b * 13 + a }
+
+## The 91 tiles of a double-twelve set.
+all_tiles : List(U64)
+all_tiles = List.fold(RocList.indices(13), [], |acc, h| List.concat(acc, List.map(RocList.indices(h + 1), |l| h * 13 + l)))
+
+tile_name : U64 -> Str
+tile_name = |tile| "${U64.to_str(high(tile))}-${U64.to_str(low(tile))}"
+
+## `12-5` or `5-12`. `none` when it is not a tile.
+parse_tile : Str -> U64
+parse_tile = |text| {
+    parts = Str.split_on(text, "-")
+    if List.len(parts) != 2 {
+        none
+    } else {
+        a = RocText.digits_u64_or(arg(parts, 0), 12, none)
+        b = RocText.digits_u64_or(arg(parts, 1), 12, none)
+        if a <= 12 and b <= 12 { make_tile(a, b) } else { none }
+    }
+}
+
+sort_tiles : List(U64) -> List(U64)
+sort_tiles = |tiles| List.keep_if(all_tiles, |t| holds(tiles, t))
+
+hand_pips : List(U64) -> U64
+hand_pips = |tiles| List.fold(tiles, 0.U64, |acc, t| acc + pips(t))
+
+## Does `tile` match a train that ends in `end`?
+fits : U64, U64 -> Bool
+fits = |tile, end| high(tile) == end or low(tile) == end
+
+other_end : U64, U64 -> U64
+other_end = |tile, end| if high(tile) == end { low(tile) } else { high(tile) }
+
+## The tiles in the seeded order for one round, without the centre double.
+shuffled : U64, U64, U64 -> List(U64)
+shuffled = |seed, round, centre| {
+    pool = List.keep_if(all_tiles, |t| t != centre)
+    start = { left: pool, out: [], rng: Rng.step(seed * 2654435761 + round * 40503 + 707) }
+    done_shuffle = List.fold(pool, start, |acc, _| {
+        next = Rng.step(acc.rng)
+        n = List.len(acc.left)
+        pick = (next / 1024) % n
+        tile = List.get(acc.left, pick) ?? 0
+        rest = List.concat(List.take_first(acc.left, pick), List.drop_first(acc.left, pick + 1))
+        { left: rest, out: List.append(acc.out, tile), rng: next }
+    })
+    done_shuffle.out
+}
+
+## The pip of the centre double in `round`: 12 in round one, down to 0.
+centre_pip : U64 -> U64
+centre_pip = |round| if round >= max_rounds { 0 } else { max_rounds - round }
+
+## The seat that plays first in `round`.
+leader_of : U64, U64 -> U64
+leader_of = |players, round| if round == 0 { 0 } else { (round - 1) % players }
+
+## Deal the next round: fifteen tiles to each seat from the shuffled set,
+## the centre double in the middle and every train starting at its pip.
+deal : Model -> Model
+deal = |model| {
+    round = model.round + 1
+    c = centre_pip(round)
+    deck = shuffled(model.seed, round, make_tile(c, c))
+    n = model.players
+    lead = leader_of(n, round)
+    hands = List.map(RocList.indices(n), |s| sort_tiles(List.sublist(deck, { start: s * hand_size, len: hand_size })))
+    base = {
+        ..model,
+        round: round,
+        boneyard: List.drop_first(deck, n * hand_size),
+        hands: hands,
+        trains: List.repeat([], n + 1),
+        ends: List.repeat(c, n + 1),
+        open: List.repeat(Bool.False, n),
+        pending: none,
+        drew: Bool.False,
+        phase: "play",
+        turn: lead,
+    }
+    logged = log(base, "round ${U64.to_str(round)} starts from the ${tile_name(make_tile(c, c))}")
+    { ..logged, last_msg: "DEAL round ${U64.to_str(round)} centre ${tile_name(make_tile(c, c))} TURN ${seat_name(lead)}" }
+}
+
+# --- Command dispatch --------------------------------------------------------
+
+update : Model, U64, Str -> Model
+update = |model, _pid, raw| {
+    cmd = Line.parse_line(raw)
+    next = match cmd.command {
+        "" => model
+        "as" => handle_as(model, arg(cmd.args, 0))
+        "play" => act(model, acting_seat(model), Str.join_with(List.prepend(cmd.args, "play"), " "))
+        "draw" => act(model, acting_seat(model), "draw")
+        "pass" => act(model, acting_seat(model), "pass")
+        "new" => handle_new(model, cmd.args)
+        "help" => { ..model, last_msg: help_text }
+        "quit" => { ..model, last_msg: "BYE mexican-train" }
+        _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
+    }
+    if cmd.command == "" { next } else { { ..next, steps: next.steps + 1 } }
+}
+
+help_text : Str
+help_text = "COMMANDS: as p1|p2|p3|p4|spectator | play <tile> [mine|mex|p1..p4] | draw | pass | new <seed> [players 2-4] [rounds 1-13] | quit. Tiles are two pips: 12-5"
+
+handle_as : Model, Str -> Model
+handle_as = |model, who| {
+    if seat_index(who) < model.players or who == "spectator" {
+        { ..model, viewer: who, last_msg: "VIEWER ${who}" }
+    } else {
+        { ..model, last_msg: "ERROR: invalid_viewer" }
+    }
+}
+
+handle_new : Model, List(Str) -> Model
+handle_new = |model, args| {
+    seed = RocText.digits_u64_or(arg(args, 0), 12, 0)
+    players = if arg(args, 1) == "" { 2 } else { RocText.digits_u64_or(arg(args, 1), 12, 0) }
+    rounds = if arg(args, 2) == "" { max_rounds } else { RocText.digits_u64_or(arg(args, 2), 12, 0) }
+    if seed == 0 {
+        { ..model, last_msg: "ERROR: invalid_seed" }
+    } else if players < 2 or players > max_seats {
+        { ..model, last_msg: "ERROR: invalid_players" }
+    } else if rounds < 1 or rounds > max_rounds {
+        { ..model, last_msg: "ERROR: invalid_rounds" }
+    } else {
+        viewer = if seat_index(model.viewer) < players { model.viewer } else { "p1" }
+        fresh = new_match(seed % 1000000007, players, rounds, viewer)
+        { ..fresh, last_msg: "NEW match ${fresh.last_msg}" }
+    }
+}
+
+acting_seat : Model -> U64
+acting_seat = |model| seat_index(model.viewer)
+
+fail : Model, Str -> Model
+fail = |model, why| { ..model, last_msg: "ERROR: ${why}" }
+
+## One move by `seat`, written the way it is kept in the move list. An
+## accepted move is appended to the list, so a snapshot can replay it.
+act : Model, U64, Str -> Model
+act = |model, seat, text| {
+    words = List.keep_if(Str.split_on(text, " "), |w| w != "")
+    verb = arg(words, 0)
+    if seat >= model.players {
+        fail(model, "spectators_cannot_play")
+    } else if model.phase == "done" {
+        fail(model, "game_over")
+    } else if model.turn != seat {
+        fail(model, "not_your_turn")
+    } else if List.len(model.moves) >= max_moves {
+        fail(model, "match_too_long")
+    } else {
+        moved = match verb {
+            "play" => do_play(model, seat, arg(words, 1), arg(words, 2))
+            "draw" => do_draw(model, seat)
+            "pass" => do_pass(model, seat)
+            _ => fail(model, "unknown_move")
+        }
+        if Str.starts_with(moved.last_msg, "ERROR") {
+            moved
+        } else {
+            { ..moved, moves: List.append(model.moves, "${seat_name(seat)} ${Str.join_with(words, " ")}") }
+        }
+    }
+}
+
+# --- Rules -------------------------------------------------------------------
+
+## The train a name points at: a seat's own, `mex`, or `mine` for the
+## seat's own. `none` when there is no such train.
+train_index : Model, U64, Str -> U64
+train_index = |model, seat, name| {
+    if name == "mine" {
+        seat
+    } else if name == "mex" {
+        model.players
+    } else if seat_index(name) < model.players {
+        seat_index(name)
+    } else {
+        none
+    }
+}
+
+train_name : Model, U64 -> Str
+train_name = |model, idx| if idx == model.players { "mex" } else { seat_name(idx) }
+
+## May `seat` put a tile on train `idx` now? While a double waits to be
+## covered only its train is playable.
+may_use : Model, U64, U64 -> Bool
+may_use = |model, seat, idx| {
+    if model.pending < none {
+        idx == model.pending
+    } else {
+        idx == seat or idx == model.players or bool_at(model.open, idx)
+    }
+}
+
+legal : Model, U64, U64, U64 -> Bool
+legal = |model, seat, tile, idx| idx <= model.players and may_use(model, seat, idx) and fits(tile, at(model.ends, idx))
+
+has_play : Model, U64 -> Bool
+has_play = |model, seat| List.any(hand_of(model, seat), |t| List.any(RocList.indices(model.players + 1), |idx| legal(model, seat, t, idx)))
+
+next_seat : Model, U64 -> U64
+next_seat = |model, seat| (seat + 1) % model.players
+
+do_play : Model, U64, Str, Str -> Model
+do_play = |model, seat, tile_text, train_text| {
+    tile = parse_tile(tile_text)
+    hand = hand_of(model, seat)
+    idx = if train_text == "" { if model.pending < none { model.pending } else { seat } } else { train_index(model, seat, train_text) }
+    if tile == none {
+        fail(model, "unknown_tile")
+    } else if !(holds(hand, tile)) {
+        fail(model, "not_in_hand")
+    } else if idx == none {
+        fail(model, "unknown_train")
+    } else if !(may_use(model, seat, idx)) {
+        if model.pending < none { fail(model, "double_must_be_covered") } else { fail(model, "train_closed") }
+    } else if !(fits(tile, at(model.ends, idx))) {
+        fail(model, "does_not_match")
+    } else {
+        end = at(model.ends, idx)
+        out = other_end(tile, end)
+        left = List.keep_if(hand, |t| t != tile)
+        opened = if idx == seat { RocList.replace_at(model.open, seat, Bool.False) } else { model.open }
+        waiting = if is_double(tile) { idx } else { none }
+        placed = {
+            ..model,
+            hands: RocList.replace_at(model.hands, seat, left),
+            trains: RocList.replace_at(model.trains, idx, List.append(train_at(model.trains, idx), "${U64.to_str(end)}-${U64.to_str(out)}")),
+            ends: RocList.replace_at(model.ends, idx, out),
+            open: opened,
+            pending: waiting,
+            drew: Bool.False,
+        }
+        said = "${seat_name(seat)} plays ${tile_name(tile)} on ${train_name(model, idx)}"
+        logged = log(placed, said)
+        if List.is_empty(left) {
+            end_round(logged, "${seat_name(seat)} went out")
+        } else if is_double(tile) {
+            { ..logged, last_msg: "PLAY ${said} DOUBLE ${seat_name(seat)} covers it" }
+        } else {
+            nxt = next_seat(model, seat)
+            { ..logged, turn: nxt, last_msg: "PLAY ${said} TURN ${seat_name(nxt)}" }
+        }
+    }
+}
+
+do_draw : Model, U64 -> Model
+do_draw = |model, seat| {
+    if model.drew {
+        fail(model, "already_drew")
+    } else if has_play(model, seat) {
+        fail(model, "has_a_play")
+    } else {
+        match List.first(model.boneyard) {
+            Err(_) => fail(model, "boneyard_empty")
+            Ok(tile) => {
+                drawn = {
+                    ..model,
+                    boneyard: List.drop_first(model.boneyard, 1),
+                    hands: RocList.replace_at(model.hands, seat, sort_tiles(List.append(hand_of(model, seat), tile))),
+                    drew: Bool.True,
+                }
+                logged = log(drawn, "${seat_name(seat)} draws")
+                { ..logged, last_msg: "DRAW ${seat_name(seat)} drew a tile" }
+            }
+        }
+    }
+}
+
+do_pass : Model, U64 -> Model
+do_pass = |model, seat| {
+    if has_play(model, seat) {
+        fail(model, "has_a_play")
+    } else if !(model.drew) and !(List.is_empty(model.boneyard)) {
+        fail(model, "draw_first")
+    } else {
+        nxt = next_seat(model, seat)
+        passed = { ..model, open: RocList.replace_at(model.open, seat, Bool.True), drew: Bool.False, turn: nxt }
+        logged = log(passed, "${seat_name(seat)} passes and opens its train")
+        stuck = List.is_empty(model.boneyard) and List.all(RocList.indices(model.players), |s| !(has_play(logged, s)))
+        if stuck {
+            end_round(logged, "nobody can play")
+        } else {
+            { ..logged, last_msg: "PASS ${seat_name(seat)} TURN ${seat_name(nxt)}" }
+        }
+    }
+}
+
+## Score the round: every seat adds the pips left in its hand. Then deal
+## the next round or, after the last one, name the lowest total.
+end_round : Model, Str -> Model
+end_round = |model, why| {
+    scores = List.map_with_index(model.scores, |s, i| s + hand_pips(hand_of(model, i)))
+    shown = List.map(RocList.indices(model.players), |s| "${seat_name(s)}+${U64.to_str(hand_pips(hand_of(model, s)))}")
+    scored = log({ ..model, scores: scores }, "round ${U64.to_str(model.round)}: ${why}, ${Str.join_with(shown, " ")}")
+    if model.round >= model.rounds {
+        best = List.fold(scores, none, |b, s| if s < b { s } else { b })
+        lowest = List.keep_if(RocList.indices(model.players), |s| at(scores, s) == best)
+        winner = if List.len(lowest) == 1 { List.first(lowest) ?? none } else { none }
+        result = if winner < none { "${seat_name(winner)} wins" } else { "tie between ${Str.join_with(List.map(lowest, seat_name), " ")}" }
+        done = log({ ..scored, phase: "done", winner: winner, pending: none }, "game over: ${result}")
+        { ..done, last_msg: "GAME ${result} ${scores_text(scores)}" }
+    } else {
+        dealt = deal(scored)
+        { ..dealt, last_msg: "ROUND ${U64.to_str(model.round)} ${why} ${scores_text(scores)} ${dealt.last_msg}" }
+    }
+}
+
+scores_text : List(U64) -> Str
+scores_text = |scores| Str.join_with(List.map_with_index(scores, |s, i| "${seat_name(i)}=${U64.to_str(s)}"), " ")
+
+# --- Projection ----------------------------------------------------------------
+
+## A train as it stands, its last eight tiles at most.
+train_line : Model, U64 -> Str
+train_line = |model, idx| {
+    tiles = train_at(model.trains, idx)
+    n = List.len(tiles)
+    shown = if n > 8 { List.drop_first(tiles, n - 8) } else { tiles }
+    start = if n > 8 { "... ${U64.to_str(n - 8)} more" } else { U64.to_str(centre_pip(model.round)) }
+    open_mark = if idx < model.players and bool_at(model.open, idx) { ["open"] } else { [] }
+    double_mark = if model.pending == idx { ["double to cover"] } else { [] }
+    marks = List.concat(open_mark, double_mark)
+    tail = if List.is_empty(marks) { "" } else { " (${Str.join_with(marks, ", ")})" }
+    body = if List.is_empty(shown) { "" } else { " ${Str.join_with(shown, " ")}" }
+    "${train_name(model, idx)}: ${start} |${body} -> ${U64.to_str(at(model.ends, idx))}${tail}"
+}
+
+held_text : Model -> Str
+held_text = |model| Str.join_with(List.map(RocList.indices(model.players), |s| "${seat_name(s)}=${U64.to_str(List.len(hand_of(model, s)))}"), " ")
+
+## The lines one viewer may see: only that seat's hand.
+projection : Model, Str -> List(Str)
+projection = |model, viewer| {
+    idx = seat_index(viewer)
+    public = List.concat(
+        [
+            "scores: ${scores_text(model.scores)} (lowest wins)",
+            "round ${U64.to_str(model.round)} of ${U64.to_str(model.rounds)}, centre ${tile_name(make_tile(centre_pip(model.round), centre_pip(model.round)))}",
+            "boneyard: ${U64.to_str(List.len(model.boneyard))} tiles",
+            "tiles held: ${held_text(model)}",
+        ],
+        List.map(RocList.indices(model.players + 1), |t| train_line(model, t)),
+    )
+    if idx >= model.players {
+        public
+    } else {
+        hand = hand_of(model, idx)
+        prompt = if model.phase == "done" {
+            []
+        } else if model.turn != idx {
+            ["waiting for ${seat_name(model.turn)}"]
+        } else if model.pending < none {
+            ["your turn: cover the double on ${train_name(model, model.pending)}"]
+        } else if has_play(model, idx) {
+            ["your turn: play <tile> [mine|mex|p1..p4]"]
+        } else if !(model.drew) and !(List.is_empty(model.boneyard)) {
+            ["your turn: no play, draw"]
+        } else {
+            ["your turn: no play, pass"]
+        }
+        hand_text = if List.is_empty(hand) { "(empty)" } else { Str.join_with(List.map(hand, tile_name), " ") }
+        List.concat(List.concat(["your hand: ${hand_text}"], prompt), public)
+    }
+}
+
+status_line : Model -> Str
+status_line = |model| {
+    state = if model.phase != "done" { "turn=${seat_name(model.turn)}" } else if model.winner < none { "winner=${seat_name(model.winner)}" } else { "winner=tie" }
+    "MEXTRAIN viewer=${model.viewer} round=${U64.to_str(model.round)}/${U64.to_str(model.rounds)} phase=${model.phase} ${state} ${scores_text(model.scores)}"
+}
+
+view : Model -> Str
+view = |model| layout(model, 80, 24)
+
+layout : Model, U64, U64 -> Str
+layout = |model, width, height| {
+    w = if width == 0 { 80 } else { width }
+    h = if height == 0 { 24 } else { height }
+    n = List.len(model.journal)
+    journal = List.map(List.drop_first(model.journal, if n > 12 { n - 12 } else { 0 }), Ui.item_text)
+    root = Ui.document([
+        Ui.page("Mexican Train", [
+            Ui.heading(1, "Mexican Train as seen by ${model.viewer}"),
+            Ui.alert("info", model.last_msg),
+            Ui.panel("Table", [Ui.list("unordered", List.map(projection(model, model.viewer), Ui.item_text))]),
+            Ui.panel("Journal", [Ui.list("ordered", journal)]),
+            Ui.status_bar_text("mexican-train", "${status_line(model)} vp=${U64.to_str(w)}x${U64.to_str(h)}"),
+        ]),
+    ])
+    Ui.render_json(Ui.doc("Mexican Train", root, [
+        Ui.action("draw", "draw", "Draw"),
+        Ui.action("pass", "pass", "Pass"),
+        Ui.action("new", "new 1", "New match"),
+        Ui.action("help", "help", "Help"),
+    ]))
+}
+
+stdio_view : Model -> Str
+stdio_view = |model| Panel.table_text(status_line(model), projection(model, model.viewer), model.last_msg)
+
+# --- Records, snapshot, restore ------------------------------------------------
+
+## Records carry only public facts: the trains, markers, counts, scores and
+## the journal. No hand and no boneyard tile appears.
+records : Model -> Str
+records = |model| RocJson.encode_or(RocJson.Object([
+    { key: "app_id", value: RocJson.String("mexican-train") },
+    { key: "viewer", value: RocJson.String(model.viewer) },
+    { key: "players", value: num(model.players) },
+    { key: "round", value: num(model.round) },
+    { key: "rounds", value: num(model.rounds) },
+    { key: "phase", value: RocJson.String(model.phase) },
+    { key: "turn", value: RocJson.String(seat_name(model.turn)) },
+    { key: "boneyard_size", value: num(List.len(model.boneyard)) },
+    { key: "trains", value: RocJson.Array(List.map(RocList.indices(model.players + 1), |t| RocJson.String(train_line(model, t)))) },
+    { key: "tiles_held", value: RocJson.Array(List.map(RocList.indices(model.players), |s| num(List.len(hand_of(model, s))))) },
+    { key: "scores", value: RocJson.Array(List.map(model.scores, num)) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
+    { key: "steps", value: num(model.steps) },
+    { key: "last_msg", value: RocJson.String(model.last_msg) },
+    {
+        key: "app_result",
+        value: RocJson.Object([
+            { key: "app_id", value: RocJson.String("mexican-train") },
+            { key: "result_kind", value: RocJson.String("match") },
+            { key: "players", value: RocJson.Array(List.map(RocList.indices(model.players), |s| RocJson.String(seat_name(s)))) },
+            { key: "outcome", value: RocJson.String(outcome(model)) },
+        ]),
+    },
+]), "{}")
+
+outcome : Model -> Str
+outcome = |model| if model.phase != "done" { "in_progress" } else if model.winner < none { seat_name(model.winner) } else { "tie" }
+
+num : U64 -> RocJson
+num = |n| RocJson.Number(U64.to_str(n))
+
+## A snapshot is the seed, the table size and the accepted moves; restore
+## replays them, so every hand is always the one the seed dealt and no
+## snapshot can move a tile. A move list that does not replay is refused.
+snapshot : Model -> Str
+snapshot = |model| RocJson.encode_or(RocJson.Object([
+    { key: "v", value: RocJson.String("MEXTRAIN-1") },
+    { key: "seed", value: num(model.seed) },
+    { key: "players", value: num(model.players) },
+    { key: "rounds", value: num(model.rounds) },
+    { key: "moves", value: RocJson.from_strings(model.moves) },
+    { key: "viewer", value: RocJson.String(model.viewer) },
+    { key: "steps", value: num(model.steps) },
+    { key: "last_msg", value: RocJson.String(model.last_msg) },
+]), "{}")
+
+replay : Model, Str -> Model
+replay = |model, line| {
+    if Str.starts_with(model.last_msg, "ERROR") {
+        model
+    } else {
+        words = Str.split_on(line, " ")
+        seat = seat_index(arg(words, 0))
+        act(model, seat, Str.join_with(List.drop_first(words, 1), " "))
+    }
+}
+
+restore : Str -> Model
+restore = |raw| match RocJson.decode(raw) {
+    Err(_) => init(0)
+    Ok(obj) =>
+        if RocJson.get_string_or(obj, "v", "") != "MEXTRAIN-1" {
+            init(0)
+        } else {
+            seed = RocJson.get_u64_or(obj, "seed", 0)
+            players = RocJson.get_u64_or(obj, "players", 0)
+            rounds = RocJson.get_u64_or(obj, "rounds", 0)
+            viewer = RocJson.get_string_or(obj, "viewer", "p1")
+            moves = RocJson.get_strings_or(obj, "moves", [])
+            steps = RocJson.get_u64_or(obj, "steps", 0)
+            if seed == 0 or seed >= 1000000007 or players < 2 or players > max_seats or rounds < 1 or rounds > max_rounds or List.len(moves) > max_moves or !(seat_index(viewer) < players or viewer == "spectator") {
+                init(0)
+            } else {
+                played = List.fold(moves, new_match(seed, players, rounds, "p1"), replay)
+                if Str.starts_with(played.last_msg, "ERROR") or List.len(played.moves) != List.len(moves) {
+                    init(0)
+                } else {
+                    { ..played, viewer: viewer, steps: steps, last_msg: RocJson.get_string_or(obj, "last_msg", "") }
+                }
+            }
+        }
+}
+
+# --- Seats and small helpers ---------------------------------------------------
+
+seat_index : Str -> U64
+seat_index = |name| List.fold(RocList.indices(max_seats), max_seats, |found, i| if (List.get(seat_names, i) ?? "") == name { i } else { found })
+
+seat_name : U64 -> Str
+seat_name = |idx| List.get(seat_names, idx) ?? "?"
+
+hand_of : Model, U64 -> List(U64)
+hand_of = |model, seat| List.get(model.hands, seat) ?? []
+
+train_at : List(List(Str)), U64 -> List(Str)
+train_at = |trains, idx| List.get(trains, idx) ?? []
+
+## The list with the item at `idx` replaced.
+
+at : List(U64), U64 -> U64
+at = |list, idx| List.get(list, idx) ?? 0
+
+bool_at : List(Bool), U64 -> Bool
+bool_at = |list, idx| List.get(list, idx) ?? Bool.False
+
+holds : List(U64), U64 -> Bool
+holds = |list, value| List.any(list, |x| x == value)
+
+log : Model, Str -> Model
+log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
+
+arg : List(Str), U64 -> Str
+arg = |args, idx| List.get(args, idx) ?? ""
+
+# --- Tests ---------------------------------------------------------------------
+
+run : Model, List(Str) -> Model
+run = |model, lines| List.fold(lines, model, |m, line| update(m, 1, line))
+
+tiles : Str -> List(U64)
+tiles = |text| {
+    parts = if text == "" { [] } else { Str.split_on(text, " ") }
+    List.keep_if(List.map(parts, parse_tile), |t| t < none)
+}
+
+## A two-seat table at a chosen moment: hands, train ends and boneyard.
+table : List(Str), List(U64), Str -> Model
+table = |hand_texts, ends, bone| {
+    m = init(7)
+    { ..m, hands: List.map(hand_texts, |h| sort_tiles(tiles(h))), ends: ends, boneyard: tiles(bone), turn: 0, pending: none, drew: Bool.False, open: List.repeat(Bool.False, 2) }
+}
+
+## The first legal play for the seat on turn, as a command.
+first_play : Model -> Str
+first_play = |m| {
+    s = m.turn
+    found = List.fold(hand_of(m, s), "", |acc, t| {
+        if acc != "" {
+            acc
+        } else {
+            List.fold(RocList.indices(m.players + 1), "", |inner, idx| if inner == "" and legal(m, s, t, idx) { "play ${tile_name(t)} ${train_name(m, idx)}" } else { inner })
+        }
+    })
+    found
+}
+
+## One move by the seat on turn: its first legal tile, else a draw, else a
+## pass.
+bot_step : Model -> Model
+bot_step = |m| {
+    who = seat_name(m.turn)
+    if m.phase == "done" {
+        m
+    } else {
+        p = first_play(m)
+        if p != "" {
+            run(m, ["as ${who}", p])
+        } else if !(m.drew) and !(List.is_empty(m.boneyard)) {
+            run(m, ["as ${who}", "draw"])
+        } else {
+            run(m, ["as ${who}", "pass"])
+        }
+    }
+}
+
+bot_steps : Model, U64 -> Model
+bot_steps = |model, count| List.fold(RocList.indices(count), model, |m, _| bot_step(m))
+
+## A tile name standing alone in a text, either way round.
+names_tile : Str, U64 -> Bool
+names_tile = |text, tile| {
+    forms = ["${U64.to_str(high(tile))}-${U64.to_str(low(tile))}", "${U64.to_str(low(tile))}-${U64.to_str(high(tile))}"]
+    List.any(forms, |f| List.any([" ${f} ", " ${f}\"", "\"${f} ", "\"${f}\""], |p| Str.contains(text, p)))
+}
+
+## Hidden tiles: no tile of any hand or of the boneyard is in the records.
+hides_hands : Model -> Bool
+hides_hands = |model| {
+    text = records(model)
+    hidden = List.concat(model.boneyard, List.fold(model.hands, [], |acc, h| List.concat(acc, h)))
+    List.all(hidden, |t| !(names_tile(text, t)))
+}
+
+# Tiles: a double-twelve set has 91 tiles, names round-trip either way round.
+expect List.len(all_tiles) == 91 and List.all(all_tiles, |t| parse_tile(tile_name(t)) == t)
+expect parse_tile("5-12") == parse_tile("12-5") and parse_tile("13-1") == none and parse_tile("12") == none and parse_tile("a-b") == none
+expect hand_pips(tiles("12-12 0-0 6-3")) == 33 and is_double(parse_tile("4-4")) and !(is_double(parse_tile("4-3")))
+
+# A deal: fifteen tiles each, the centre double set aside, every tile once,
+# and the same seed deals the same tiles.
+expect {
+    m = init(42)
+    every = List.concat(List.fold(m.hands, [], |acc, h| List.concat(acc, h)), m.boneyard)
+    List.all(m.hands, |h| List.len(h) == 15) and List.len(m.boneyard) == 60
+    and sort_tiles(every) == List.keep_if(all_tiles, |t| t != make_tile(12, 12))
+    and List.len(every) == 90
+    and m.ends == [12, 12, 12] and m.round == 1 and m.turn == 0
+    and snapshot(init(42)) == snapshot(m) and init(42).hands == m.hands and init(43).hands != m.hands
+}
+
+# Four seats deal sixty tiles and leave thirty in the boneyard.
+expect {
+    m = run(init(1), ["new 9 4"])
+    m.players == 4 and List.len(m.hands) == 4 and List.len(m.boneyard) == 30 and List.len(m.ends) == 5
+    and run(init(1), ["new 9 5"]).last_msg == "ERROR: invalid_players"
+    and run(init(1), ["new 9 3 14"]).last_msg == "ERROR: invalid_rounds"
+    and run(init(1), ["new 9 3 2"]).rounds == 2
+}
+
+# Illegal moves change nothing.
+expect {
+    m = table(["12-3 4-4 5-1", "3-3 6-2"], [12, 12, 12], "9-9 8-1")
+    bad = [
+        run(m, ["as spectator", "play 12-3"]),
+        run(m, ["as p2", "play 3-3"]),
+        run(m, ["play 6-2"]),
+        run(m, ["play 5-1"]),
+        run(m, ["play 12-3 p2"]),
+        run(m, ["play 12-3 p9"]),
+        run(m, ["play 99"]),
+        run(m, ["draw"]),
+        run(m, ["pass"]),
+    ]
+    List.map(bad, |b| b.last_msg) == ["ERROR: spectators_cannot_play", "ERROR: not_your_turn", "ERROR: not_in_hand", "ERROR: does_not_match", "ERROR: train_closed", "ERROR: unknown_train", "ERROR: unknown_tile", "ERROR: has_a_play", "ERROR: has_a_play"]
+    and List.all(bad, |b| b.hands == m.hands and b.ends == m.ends and b.moves == m.moves and b.turn == m.turn)
+}
+
+# A tile goes on the seat's own train by default and passes the turn.
+expect {
+    m = table(["12-3 4-4 5-1", "3-3 6-2"], [12, 12, 12], "9-9 8-1")
+    played = run(m, ["play 12-3"])
+    mex = run(m, ["play 3-12 mex"])
+    played.ends == [3, 12, 12] and played.turn == 1 and played.hands == [tiles("4-4 5-1"), tiles("3-3 6-2")]
+    and played.trains == [["12-3"], [], []] and played.moves == ["p1 play 12-3"]
+    and mex.ends == [12, 12, 3] and mex.trains == [[], [], ["12-3"]]
+}
+
+# A double must be covered: its player goes again, and nothing else may be
+# played until it is.
+expect {
+    m = table(["4-4 4-2 7-7", "3-3 6-2"], [4, 12, 7], "9-9 8-1")
+    doubled = run(m, ["play 4-4"])
+    blocked = run(doubled, ["play 7-7 mex"])
+    covered = run(doubled, ["play 4-2"])
+    doubled.pending == 0 and doubled.turn == 0
+    and blocked.last_msg == "ERROR: double_must_be_covered"
+    and covered.pending == none and covered.turn == 1 and covered.ends == [2, 12, 7]
+}
+
+# A seat that cannot cover a double draws, passes and opens its train, and
+# the next seat must cover it.
+expect {
+    m = table(["4-4 9-1", "4-0 6-2"], [4, 12, 7], "11-11 8-8")
+    passed = run(m, ["play 4-4", "draw", "pass"])
+    passed.turn == 1 and passed.open == [Bool.True, Bool.False] and passed.pending == 0
+    and run(passed, ["as p2", "play 6-2 mex"]).last_msg == "ERROR: double_must_be_covered"
+    and run(passed, ["as p2", "play 4-0"]).ends == [0, 12, 7]
+}
+
+# No play: draw first, once, then pass; the marker lets others in and goes
+# when the seat plays on its own train again.
+expect {
+    m = table(["1-0", "12-2 2-1"], [12, 12, 12], "9-9 8-1")
+    first = run(m, ["pass"])
+    drew = run(m, ["draw"])
+    twice = run(drew, ["draw"])
+    passed = run(drew, ["pass"])
+    onto = run(passed, ["as p2", "play 12-2 p1"])
+    first.last_msg == "ERROR: draw_first" and List.len(hand_of(drew, 0)) == 2 and List.len(drew.boneyard) == 1
+    and !(Str.contains(drew.last_msg, "9-9")) and twice.last_msg == "ERROR: already_drew"
+    and passed.open == [Bool.True, Bool.False] and passed.turn == 1
+    and onto.ends == [2, 12, 12] and onto.open == [Bool.True, Bool.False]
+}
+
+expect {
+    m = table(["2-1 9-9", "5-5 6-2"], [2, 12, 12], "")
+    marked = { ..m, open: [Bool.True, Bool.False] }
+    run(marked, ["play 2-1"]).open == [Bool.False, Bool.False]
+}
+
+# Going out ends the round: every seat adds its pips and the next round
+# starts from the next double down.
+expect {
+    m = table(["12-3", "6-2 5-5"], [12, 12, 12], "9-9")
+    next = run(m, ["play 12-3"])
+    next.scores == [0, 18] and next.round == 2 and next.ends == [11, 11, 11] and next.turn == 1
+    and List.all(next.hands, |h| List.len(h) == 15) and Str.starts_with(next.last_msg, "ROUND 1 p1 went out")
+}
+
+# An empty boneyard and no play anywhere ends the round.
+expect {
+    m = table(["1-0", "2-0 3-1"], [12, 12, 12], "")
+    next = run(m, ["pass"])
+    next.scores == [1, 6] and next.round == 2 and Str.contains(next.last_msg, "nobody can play")
+}
+
+# The last round ends the match: the lowest total wins, equal totals tie.
+expect {
+    m = table(["12-3", "6-2 5-5"], [12, 12, 12], "9-9")
+    last = { ..m, rounds: 1, scores: [40, 30] }
+    won = run(last, ["play 12-3"])
+    tied = run({ ..last, scores: [48, 30] }, ["play 12-3"])
+    won.phase == "done" and won.winner == 0 and won.scores == [40, 48] and Str.starts_with(won.last_msg, "GAME p1 wins")
+    and run(won, ["play 6-2"]).last_msg == "ERROR: game_over"
+    and tied.phase == "done" and tied.winner == none and Str.contains(tied.last_msg, "tie between p1 p2")
+    and outcome(tied) == "tie" and outcome(won) == "p1"
+}
+
+# Whole matches between simple players finish, the hands never show up in
+# the records, and snapshot and restore keep the game at every step.
+expect {
+    start = run(init(1), ["new 42 3 2"])
+    first = List.fold(RocList.indices(60), [start], |acc, _| List.append(acc, bot_step(List.last(acc) ?? start)))
+    last = bot_steps(start, 3000)
+    List.all(first, |s| snapshot(restore(snapshot(s))) == snapshot(s) and records(restore(snapshot(s))) == records(s))
+    and List.all(first, hides_hands)
+    and last.phase == "done" and last.round == 2
+    and snapshot(restore(snapshot(last))) == snapshot(last)
+    and records(restore(snapshot(last))) == records(last)
+}
+
+expect {
+    last = bot_steps(run(init(1), ["new 5 4 1"]), 3000)
+    last.phase == "done" and List.len(last.scores) == 4 and hides_hands(last)
+}
+
+# Restore refuses a move list that does not replay and anything else.
+expect {
+    m = bot_steps(init(42), 6)
+    forged = snapshot({ ..m, moves: RocList.replace_at(m.moves, 0, "p2 pass") })
+    snapshot(restore(forged)) == snapshot(init(0))
+    and snapshot(restore("nope")) == snapshot(init(0))
+    and snapshot(restore(snapshot(m))) == snapshot(m)
+}
+
+# Commands: help, viewers, new matches and unknown words.
+expect {
+    m = init(42)
+    Str.starts_with(run(m, ["help"]).last_msg, "COMMANDS:")
+    and run(m, ["as p3"]).last_msg == "ERROR: invalid_viewer"
+    and run(m, ["new 0"]).last_msg == "ERROR: invalid_seed"
+    and Str.starts_with(run(m, ["new 5"]).last_msg, "NEW match DEAL round 1")
+    and run(m, ["fly"]).last_msg == "ERROR: unknown_command fly"
+    and Str.contains(stdio_view(m), "your hand: ")
+    and !(Str.contains(stdio_view(run(m, ["as spectator"])), "your hand"))
+    and Str.contains(view(m), "Mexican Train")
+}

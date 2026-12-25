@@ -50,6 +50,7 @@ import { SpendRollupStore } from "./spend-rollups.ts";
 import { costAnomalyCensusSeams, productionCostAnomalyEvidence } from "./cost-anomaly-activation.ts";
 import { CostAnomalyCensusStore } from "./cost-anomaly-census-store.ts";
 import { productionSpendIngestion } from "./spend-ingestion.ts";
+import { productionClosureRead } from "./cost-anomaly-closure-read.ts";
 import { buildSpendCards, type SpendCardsView } from "./spend-cards.ts";
 import { identitiesFromRecords, type AuthorIdentity } from "./registry.ts";
 import { type CommentFormOpts } from "./render.ts";
@@ -61,6 +62,11 @@ import { createDashboardResponseDeadline } from "./assembly-deadline.ts";
 import { dispatchStateFor, fetchRfaState, RFA_NOT_PICKED_UP } from "./sources/ready-for-agent.ts";
 import { TodayCache, TODAY_CACHE_TTL_MS } from "./today-cache.ts";
 import { ItemHistoryStore } from "./item-history.ts";
+import {
+  captureWeeklyItemHistory,
+  weeklyItemHistoryCutoff,
+  type ItemHistoryWriterStore,
+} from "./item-history-writer.ts";
 import { SloJournal } from "./slo-journal.ts";
 import { fireOpenCodeWorkingHook } from "./health-hook-fire.ts";
 import { defaultReportRecordsFile } from "./report-records.ts";
@@ -130,6 +136,10 @@ export const spendRollupIngestion = productionSpendIngestion(
   spendRollupStore,
   undefined,
   costAnomalyCensus,
+  // #4825: GitHub closure-census read (epic sub-issue trees), built
+  // only when a GitHub token is configured; absent token = no
+  // closure entries recorded, burn-without-progress suppressed.
+  productionClosureRead(process.env),
 );
 
 export async function readyAgentDispatchStates(items: Map<RefKey, GhItem>) {
@@ -179,14 +189,44 @@ export async function readyAgentDispatchStates(items: Map<RefKey, GhItem>) {
 
 /** #1220: the coverage snapshot behind the /projects panel — computed
  * from the feed's items + the Project pool, rotated weekly by
- * nextCoverageSnapshot, persisted only when it actually changes. */
+ * nextCoverageSnapshot, persisted only when it actually changes.
+ *
+ * #23272: the same call is the weekly item-history writer's clock.
+ * When the rotation establishes a new anchor, the pool this request
+ * already fetched is captured into the item-history store at the
+ * cutoff the rotation closes (see item-history-writer.ts). No second
+ * collector and no new schedule: the capture rides this lifecycle.
+ * A failed capture defers the rotation (the stored snapshot is
+ * returned unpersisted) so the next request retries the SAME cutoff,
+ * and the failure is logged — a failed week is never claimed as
+ * captured. The panel itself is never broken by a writer failure.
+ * `deps` exists for tests; production callers omit it. */
 export async function coverageSnapshot(
   census: RepoCensus[] | null,
   pool: ProjectPoolItem[],
   poolAvailable: boolean,
+  deps: {
+    coverageStore?: Pick<CoverageSnapshotStore, "read" | "write">;
+    itemHistoryStore?: ItemHistoryWriterStore;
+  } = {},
 ): Promise<CoverageSnapshotFile> {
-  const stored = await coverageStore.read();
+  const cStore = deps.coverageStore ?? coverageStore;
+  const hStore = deps.itemHistoryStore ?? itemHistoryStore;
+  const stored = await cStore.read();
   const next = nextCoverageSnapshot(stored, computeCoverage(census, poolAvailable ? pool : null));
+  const cutoffAt = weeklyItemHistoryCutoff(stored, next);
+  if (cutoffAt) {
+    const result = await captureWeeklyItemHistory(hStore, {
+      pool: poolAvailable ? pool : [],
+      poolAvailable,
+      cutoffAt,
+      fetchedAt: new Date().toISOString(),
+    });
+    if (result.error) {
+      console.error(`[item-history-writer] weekly capture failed for cutoff ${cutoffAt}: ${result.error}`);
+      return stored ?? next;
+    }
+  }
   const strip = (s: CoverageSnapshotFile | null): string =>
     s
       ? JSON.stringify({
@@ -197,7 +237,7 @@ export async function coverageSnapshot(
         })
       : "";
   if (strip(next) !== strip(stored)) {
-    await coverageStore.write(next).catch(() => {});
+    await cStore.write(next).catch(() => {});
   }
   return next;
 }
@@ -393,7 +433,29 @@ export function pickSource(): Source {
     : fixtureSource();
 }
 
-export const source = pickSource();
+function failFixtureSourceFacetForTest(source: Source): Source {
+  const facet = process.env.PM_AGG_TEST_FAIL_SOURCE_FACET;
+  if (!facet) return source;
+  if (cfg.source !== "fixtures" || process.env.PM_AGG_DEV !== "1") {
+    throw new Error("PM_AGG_TEST_FAIL_SOURCE_FACET requires fixture source and PM_AGG_DEV=1");
+  }
+  const facets = new Set(["board", "roadmap", "items", "attention", "orchestration", "quota", "usage"]);
+  if (!facets.has(facet)) throw new Error(`unsupported test source facet: ${facet}`);
+  return new Proxy(source, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target);
+      if (property === facet && typeof value === "function") {
+        return () => Promise.reject(new Error(`test source failure: ${facet}`));
+      }
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+// Test-only boot seam: a subprocess can make one fixture facet throw to
+// exercise the real HTTP routes' fail-soft context assembly. It adds no
+// route and is rejected outside the fixture-backed dev server.
+export const source = failFixtureSourceFacetForTest(pickSource());
 
 /** Lazy quota refresh (#1171): stale page/API loads ask the deployed
  *  gatherer unit to run again; single-flight + cooldown live in the module. */
@@ -420,7 +482,26 @@ export async function assembleConflicts(): Promise<ConflictInbox> {
   // #1282 slice 3: the Kaneo-vs-GitHub facet reads each Kaneo card's
   // linked GitHub items, the same read the Today view's status note uses.
   const items = await source.items(allRefs(board)).catch(() => new Map<RefKey, GhItem>());
-  return conflictInbox({ pool, orchestration, services: usage.services, rulings, board, items });
+  const additionalInProgressRefs = new Set<RefKey>();
+  for (const card of board) {
+    const openPr = card.links.some((link) => {
+      const item = items.get(link.ref);
+      return item?.kind === "pr" && item.state === "open";
+    });
+    const canonical = card.links.find((link) => items.get(link.ref)?.kind !== "pr") ?? card.links[0];
+    if (canonical && ((card.source === "orchestrator" && card.orchStatus === "in-progress") || openPr)) {
+      additionalInProgressRefs.add(canonical.ref);
+    }
+  }
+  return conflictInbox({
+    pool,
+    orchestration,
+    services: usage.services,
+    rulings,
+    board,
+    items,
+    additionalInProgressRefs,
+  });
 }
 
 /** The identities half of the comment form options, behind a

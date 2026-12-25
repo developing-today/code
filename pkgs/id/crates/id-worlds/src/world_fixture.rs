@@ -13,7 +13,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value};
 
 #[cfg(feature = "sandbox-exec")]
-use crate::sandbox::Sandbox;
+use crate::sandbox::{Sandbox, WorldInstance};
 #[cfg(feature = "sandbox-exec")]
 use crate::world::WorldProgram;
 use crate::world::{Records, WorldEvent, WorldEventKind, parse_records};
@@ -238,40 +238,64 @@ pub fn first_divergence(first: &[RecordSnapshot], second: &[RecordSnapshot]) -> 
     for index in 0..steps {
         let (Some(a), Some(b)) = (first.get(index), second.get(index)) else {
             // One sequence ended: the extra step is the divergence.
-            let extra = first.get(index).or(second.get(index))?;
-            let key = extra
-                .records
-                .keys()
-                .next()
-                .cloned()
-                .unwrap_or_else(|| "<records>".to_owned());
-            return Some(Divergence {
-                sequence: extra.sequence,
-                key: key.clone(),
-                first: first.get(index).and_then(|s| s.records.get(&key)).cloned(),
-                second: second.get(index).and_then(|s| s.records.get(&key)).cloned(),
-            });
+            return Some(missing_step_divergence(
+                first.get(index),
+                second.get(index),
+            )?);
         };
-        if a.records == b.records {
-            continue;
-        }
-        // First key, in sorted order, whose value differs (or is absent).
-        let mut keys: Vec<&String> = a.records.keys().chain(b.records.keys()).collect();
-        keys.sort();
-        keys.dedup();
-        for key in keys {
-            let (va, vb) = (a.records.get(key), b.records.get(key));
-            if va != vb {
-                return Some(Divergence {
-                    sequence: a.sequence.max(b.sequence),
-                    key: key.clone(),
-                    first: va.cloned(),
-                    second: vb.cloned(),
-                });
-            }
+        if let Some(divergence) = step_divergence(a, b) {
+            return Some(divergence);
         }
     }
     None
+}
+
+/// Compare one pair of snapshots taken at the same step of two replays and
+/// report how they diverge, if they do.
+///
+/// Within the step, record keys are compared in sorted (map) order, so the
+/// reported divergence is the first differing key.
+fn step_divergence(a: &RecordSnapshot, b: &RecordSnapshot) -> Option<Divergence> {
+    if a.records == b.records {
+        return None;
+    }
+    // First key, in sorted order, whose value differs (or is absent).
+    let mut keys: Vec<&String> = a.records.keys().chain(b.records.keys()).collect();
+    keys.sort();
+    keys.dedup();
+    for key in keys {
+        let (va, vb) = (a.records.get(key), b.records.get(key));
+        if va != vb {
+            return Some(Divergence {
+                sequence: a.sequence.max(b.sequence),
+                key: key.clone(),
+                first: va.cloned(),
+                second: vb.cloned(),
+            });
+        }
+    }
+    None
+}
+
+/// The divergence reported when one replay has a step the other lacks: the
+/// extra step diverges at its first record key.
+fn missing_step_divergence(
+    first: Option<&RecordSnapshot>,
+    second: Option<&RecordSnapshot>,
+) -> Option<Divergence> {
+    let extra = first.or(second)?;
+    let key = extra
+        .records
+        .keys()
+        .next()
+        .cloned()
+        .unwrap_or_else(|| "<records>".to_owned());
+    Some(Divergence {
+        sequence: extra.sequence,
+        key: key.clone(),
+        first: first.and_then(|s| s.records.get(&key)).cloned(),
+        second: second.and_then(|s| s.records.get(&key)).cloned(),
+    })
 }
 
 /// Serialize a fixture: the header line, then one line per event.
@@ -407,6 +431,42 @@ pub fn replay(
     })
 }
 
+/// Compare two snapshot streams in lockstep, retaining at most the current
+/// snapshot from each side (plus the first divergence). Both streams are
+/// consumed to completion even after a divergence, and the earliest
+/// divergence is never overwritten by a later one (#24453).
+fn compare_snapshot_streams<F, G>(
+    mut next_first: F,
+    mut next_second: G,
+) -> Result<(usize, Option<Divergence>)>
+where
+    F: FnMut() -> Result<Option<RecordSnapshot>>,
+    G: FnMut() -> Result<Option<RecordSnapshot>>,
+{
+    let mut steps = 0usize;
+    let mut divergence = None;
+    loop {
+        let first_step = next_first()?;
+        let second_step = next_second()?;
+        match (&first_step, &second_step) {
+            (None, None) => break,
+            (Some(a), Some(b)) => {
+                steps += 1;
+                if divergence.is_none() {
+                    divergence = step_divergence(a, b);
+                }
+            }
+            _ => {
+                steps += 1;
+                if divergence.is_none() {
+                    divergence = missing_step_divergence(first_step.as_ref(), second_step.as_ref());
+                }
+            }
+        }
+    }
+    Ok((steps, divergence))
+}
+
 /// Verify a fixture's determinism: replay it twice under `seed` and compare
 /// the records after every event the program sees, plus the final records.
 ///
@@ -430,10 +490,18 @@ pub fn verify(
     fixture: &Fixture,
     allow_partial: bool,
 ) -> Result<Verification> {
-    let (first, first_steps) = replay_collecting(runner, seed, fixture, allow_partial)?;
-    let (second, second_steps) = replay_collecting(runner, seed, fixture, allow_partial)?;
-    let steps = first_steps.len().max(second_steps.len());
-    let divergence = first_divergence(&first_steps, &second_steps);
+    // The two replays advance in lockstep and only the current step of each
+    // is retained, so verification memory stays bounded by the size of one
+    // step's records instead of growing with the event count (#24432).
+    // Both replays still run to completion: their final records, views and
+    // verdicts are part of the result, and a divergence that later
+    // reconverges must not cut the comparison short.
+    let mut first_run = CollectingReplay::new(runner, seed, fixture, allow_partial)?;
+    let mut second_run = CollectingReplay::new(runner, seed, fixture, allow_partial)?;
+    let (steps, divergence) =
+        compare_snapshot_streams(|| first_run.next_snapshot(), || second_run.next_snapshot())?;
+    let first = first_run.finish()?;
+    let second = second_run.finish()?;
     Ok(Verification {
         first,
         second,
@@ -442,72 +510,145 @@ pub fn verify(
     })
 }
 
-/// Replay a fixture exactly as [`replay`] does, also collecting the records
-/// after every event the program sees (and at the head) as snapshots.
+/// One replay in progress, stepped event by event exactly as [`replay`]
+/// runs it, yielding the records after every event the program sees (and at
+/// the head) one snapshot at a time.
+///
 /// `records` is documented as a pure function of state and the sandbox resets
 /// fuel per guest call, so reading it per step cannot disturb the replay.
 #[cfg(feature = "sandbox-exec")]
-fn replay_collecting(
-    runner: &Sandbox,
+struct CollectingReplay<'f> {
+    runner: &'f Sandbox,
     seed: u64,
-    fixture: &Fixture,
-    allow_partial: bool,
-) -> Result<(Replayed, Vec<RecordSnapshot>)> {
-    let header = &fixture.header;
-    ensure!(
-        header.complete || allow_partial,
-        "the fixture is partial: its history does not start at sequence 1, so a fresh replay cannot reproduce it; pass --allow-partial to replay the retained window; its records are compared only when the window still covers the final program epoch"
-    );
-    ensure!(
-        header.module_hash.is_some(),
-        "the fixture records no active module, so there is nothing to replay"
-    );
-    let segments = segments(&fixture.events)?;
-    let mut world = runner.instantiate(seed)?;
-    let mut snapshots = Vec::new();
-    for (index, segment) in segments.iter().enumerate() {
-        if index > 0 {
-            world = runner.instantiate(seed)?;
-        }
-        for event in *segment {
+    header: &'f FixtureHeader,
+    events: &'f [FixtureEvent],
+    segments: Vec<&'f [FixtureEvent]>,
+    segment: usize,
+    event: usize,
+    world: WorldInstance,
+    entered_segment: bool,
+    last_sequence: Option<u64>,
+    tail: Option<(Replayed, Records)>,
+    final_snapshot_yielded: bool,
+}
+
+#[cfg(feature = "sandbox-exec")]
+impl<'f> CollectingReplay<'f> {
+    fn new(
+        runner: &'f Sandbox,
+        seed: u64,
+        fixture: &'f Fixture,
+        allow_partial: bool,
+    ) -> Result<Self> {
+        let header = &fixture.header;
+        ensure!(
+            header.complete || allow_partial,
+            "the fixture is partial: its history does not start at sequence 1, so a fresh replay cannot reproduce it; pass --allow-partial to replay the retained window; its records are compared only when the window still covers the final program epoch"
+        );
+        ensure!(
+            header.module_hash.is_some(),
+            "the fixture records no active module, so there is nothing to replay"
+        );
+        let segments = segments(&fixture.events)?;
+        let world = runner.instantiate(seed)?;
+        Ok(Self {
+            runner,
+            seed,
+            header,
+            events: &fixture.events,
+            segments,
+            segment: 0,
+            event: 0,
+            world,
+            entered_segment: false,
+            last_sequence: None,
+            tail: None,
+            final_snapshot_yielded: false,
+        })
+    }
+
+    /// The next step's snapshot, or `None` once every step (including the
+    /// final head snapshot, when one is owed) has been yielded.
+    fn next_snapshot(&mut self) -> Result<Option<RecordSnapshot>> {
+        loop {
+            if self.segment >= self.segments.len() {
+                let (_, final_records) = self.tail()?;
+                if self.final_snapshot_yielded {
+                    return Ok(None);
+                }
+                self.final_snapshot_yielded = true;
+                if self.last_sequence != Some(self.header.current_sequence) {
+                    return Ok(Some(RecordSnapshot {
+                        sequence: self.header.current_sequence,
+                        records: final_records.clone(),
+                    }));
+                }
+                return Ok(None);
+            }
+            if !self.entered_segment {
+                self.entered_segment = true;
+                if self.segment > 0 {
+                    // A recording that spans an install replays segmented at
+                    // the install boundaries, one fresh instance per epoch.
+                    self.world = self.runner.instantiate(self.seed)?;
+                }
+            }
+            let segment = self.segments[self.segment];
+            if self.event >= segment.len() {
+                self.segment += 1;
+                self.event = 0;
+                self.entered_segment = false;
+                continue;
+            }
+            let event = &segment[self.event];
+            self.event += 1;
             if let Some(world_event) = replay_event(event) {
-                WorldProgram::update(&mut world, &world_event)
+                WorldProgram::update(&mut self.world, &world_event)
                     .with_context(|| format!("replay sequence {}", world_event.sequence))?;
-                snapshots.push(RecordSnapshot {
+                let snapshot = RecordSnapshot {
                     sequence: world_event.sequence,
-                    records: snapshot_records(&mut world)?,
-                });
+                    records: snapshot_records(&mut self.world)?,
+                };
+                self.last_sequence = Some(snapshot.sequence);
+                return Ok(Some(snapshot));
             }
         }
     }
-    let records = WorldProgram::records(&mut world).context("replay records")?;
-    let view = String::from_utf8(world.view()?).context("the replayed view is not UTF-8")?;
-    let verdict = verdict(
-        header,
-        records.as_deref(),
-        final_epoch_covered(header, &fixture.events),
-    )?;
-    let final_records = match records.as_deref() {
-        Some(text) => parse_records(text).context("the replayed records")?,
-        None => Records::new(),
-    };
-    if snapshots
-        .last()
-        .is_none_or(|snapshot| snapshot.sequence != header.current_sequence)
-    {
-        snapshots.push(RecordSnapshot {
-            sequence: header.current_sequence,
-            records: final_records,
-        });
+
+    /// The replay's final result, as [`replay`] would return it. Drives any
+    /// remaining steps first, discarding their snapshots.
+    fn finish(&mut self) -> Result<Replayed> {
+        while self.next_snapshot()?.is_some() {}
+        let (replayed, _) = self.tail()?;
+        Ok(replayed)
     }
-    Ok((
-        Replayed {
+
+    /// The final records, view and verdict of the replay, computed once from
+    /// the world state after the last event, plus the final records parsed.
+    fn tail(&mut self) -> Result<(Replayed, Records)> {
+        if let Some((replayed, final_records)) = &self.tail {
+            return Ok((replayed.clone(), final_records.clone()));
+        }
+        let records = WorldProgram::records(&mut self.world).context("replay records")?;
+        let view =
+            String::from_utf8(self.world.view()?).context("the replayed view is not UTF-8")?;
+        let verdict = verdict(
+            self.header,
+            records.as_deref(),
+            final_epoch_covered(self.header, self.events),
+        )?;
+        let final_records = match records.as_deref() {
+            Some(text) => parse_records(text).context("the replayed records")?,
+            None => Records::new(),
+        };
+        let replayed = Replayed {
             records,
             view: Some(view),
             verdict,
-        },
-        snapshots,
-    ))
+        };
+        self.tail = Some((replayed.clone(), final_records.clone()));
+        Ok((replayed, final_records))
+    }
 }
 
 /// The records of a replay in progress; a program that keeps none reads as
@@ -1107,6 +1248,107 @@ mod tests {
         let divergence = first_divergence(&first, &second).unwrap();
         assert_eq!(divergence.sequence, 2);
         assert_eq!(divergence.key, "plays");
+        assert_eq!(divergence.second, None);
+    }
+
+    #[test]
+    fn long_equal_record_sequences_have_no_divergence() {
+        // #24432: verification must stay correct over sequences far longer
+        // than any retained-history bound; equality holds at every step.
+        let steps: Vec<RecordSnapshot> = (1..=4096)
+            .map(|sequence| {
+                snapshot(
+                    sequence,
+                    &format!(r#"{{"plays":{sequence},"board":"---------"}}"#),
+                )
+            })
+            .collect();
+        assert_eq!(first_divergence(&steps, &steps.clone()), None);
+    }
+
+    #[test]
+    fn verify_streams_snapshots_with_bounded_retention_and_keeps_earliest_divergence() {
+        // #24453 oracle: the comparator pulls one snapshot per side per
+        // step, so neither stream is ever drained ahead of the other
+        // (retention bounded by two snapshots, independent of length),
+        // both streams are consumed fully, and an early divergence that
+        // later reconverges is the one reported.
+        use std::cell::Cell;
+        const N: u64 = 4096;
+        let produced_first = Cell::new(0u64);
+        let produced_second = Cell::new(0u64);
+        let max_skew = Cell::new(0u64);
+        let make =
+            |sequence: u64, plays: u64| snapshot(sequence, &format!(r#"{{"plays":{plays}}}"#));
+        let (steps, divergence) = compare_snapshot_streams(
+            || {
+                let next = produced_first.get() + 1;
+                if next > N {
+                    return Ok(None);
+                }
+                produced_first.set(next);
+                max_skew.set(
+                    max_skew
+                        .get()
+                        .max(produced_first.get().abs_diff(produced_second.get())),
+                );
+                Ok(Some(make(next, next)))
+            },
+            || {
+                let next = produced_second.get() + 1;
+                if next > N {
+                    return Ok(None);
+                }
+                produced_second.set(next);
+                // Diverge early (step 3), reconverge, diverge again late.
+                let plays = if next == 3 || next == N {
+                    next + 100
+                } else {
+                    next
+                };
+                Ok(Some(make(next, plays)))
+            },
+        )
+        .unwrap();
+        assert_eq!(steps, N as usize);
+        assert_eq!(produced_first.get(), N, "first stream fully consumed");
+        assert_eq!(produced_second.get(), N, "second stream fully consumed");
+        assert!(
+            max_skew.get() <= 1,
+            "streams advanced in lockstep (max skew {}), so retained snapshots stay bounded by two",
+            max_skew.get()
+        );
+        let divergence = divergence.unwrap();
+        assert_eq!(divergence.sequence, 3, "earliest divergence kept");
+        assert_eq!(divergence.key, "plays");
+    }
+
+    #[test]
+    fn long_sequences_report_the_first_divergence_despite_reconvergence() {
+        // #24432: a divergence deep in a long sequence is reported even
+        // though the replays agree again at every later step.
+        let first: Vec<RecordSnapshot> = (1..=4096)
+            .map(|sequence| snapshot(sequence, &format!(r#"{{"plays":{sequence}}}"#)))
+            .collect();
+        let mut second = first.clone();
+        second[3000] = snapshot(3001, r#"{"plays":0}"#);
+        let divergence = first_divergence(&first, &second).unwrap();
+        assert_eq!(divergence.sequence, 3001);
+        assert_eq!(divergence.key, "plays");
+        assert_eq!(divergence.first, Some(serde_json::json!(3001)));
+        assert_eq!(divergence.second, Some(serde_json::json!(0)));
+    }
+
+    #[test]
+    fn long_sequences_report_an_extra_final_step() {
+        let first: Vec<RecordSnapshot> = (1..=4096)
+            .map(|sequence| snapshot(sequence, &format!(r#"{{"plays":{sequence}}}"#)))
+            .collect();
+        let second = first[..4095].to_vec();
+        let divergence = first_divergence(&first, &second).unwrap();
+        assert_eq!(divergence.sequence, 4096);
+        assert_eq!(divergence.key, "plays");
+        assert_eq!(divergence.first, Some(serde_json::json!(4096)));
         assert_eq!(divergence.second, None);
     }
 
@@ -1789,6 +2031,130 @@ mod tests {
             client.close();
             client_ep.close().await;
             router.shutdown().await.unwrap();
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn fixture_encode_decode_roundtrips_complete_contiguous_windows(
+            world_id in "[a-z0-9_-]{1,24}",
+            module_hash in prop::option::of("[0-9a-f]{64}"),
+            chat_texts in prop::collection::vec("[a-zA-Z0-9 ._-]{0,48}", 0..8),
+            participant_id in 1_u64..1000_u64,
+        ) {
+            let events: Vec<FixtureEvent> = chat_texts
+                .iter()
+                .enumerate()
+                .map(|(i, text)| FixtureEvent::Chat {
+                    sequence: (i as u64) + 1,
+                    participant_id,
+                    text: text.clone(),
+                })
+                .collect();
+            let header = FixtureHeader {
+                world_id,
+                module_hash,
+                current_sequence: events.len() as u64,
+                complete: true,
+                records: None,
+            };
+            let encoded = encode(&header, &events);
+            let decoded = decode(&encoded).unwrap();
+            prop_assert_eq!(decoded.header, header);
+            prop_assert_eq!(decoded.events, events);
+        }
+
+        #[test]
+        fn check_module_accepts_matching_hash_and_rejects_mismatch_or_none(
+            wasm in prop::collection::vec(any::<u8>(), 0..128),
+            world_id in "[a-z0-9_-]{1,16}",
+        ) {
+            let expected_hash = module_hash(&wasm);
+            let matching_header = FixtureHeader {
+                world_id: world_id.clone(),
+                module_hash: Some(expected_hash.clone()),
+                current_sequence: 0,
+                complete: true,
+                records: None,
+            };
+            prop_assert!(check_module(&matching_header, &wasm).is_ok());
+
+            let none_header = FixtureHeader {
+                world_id: world_id.clone(),
+                module_hash: None,
+                current_sequence: 0,
+                complete: true,
+                records: None,
+            };
+            prop_assert!(check_module(&none_header, &wasm).is_err());
+
+            let mut altered = wasm;
+            altered.push(0xFF);
+            if module_hash(&altered) != expected_hash {
+                prop_assert!(check_module(&matching_header, &altered).is_err());
+            }
+        }
+
+        #[test]
+        fn first_divergence_is_reflexive_and_reports_sorted_first_key(
+            seq in 1_u64..100_u64,
+            k1 in "[a-m]{1,8}",
+            k2 in "[n-z]{1,8}",
+            v1 in any::<i64>(),
+            v2 in any::<i64>(),
+        ) {
+            let mut rec_a = Records::new();
+            rec_a.insert(k1.clone(), serde_json::json!(v1));
+            rec_a.insert(k2.clone(), serde_json::json!(v2));
+            let snap_a = RecordSnapshot {
+                sequence: seq,
+                records: rec_a.clone(),
+            };
+            prop_assert_eq!(first_divergence(&[snap_a.clone()], &[snap_a.clone()]), None);
+
+            let mut rec_b = rec_a;
+            rec_b.insert(k1.clone(), serde_json::json!(v1.wrapping_add(1)));
+            rec_b.insert(k2, serde_json::json!(v2.wrapping_add(1)));
+            let snap_b = RecordSnapshot {
+                sequence: seq,
+                records: rec_b,
+            };
+            let div = first_divergence(&[snap_a], &[snap_b]).unwrap();
+            prop_assert_eq!(div.sequence, seq);
+            prop_assert_eq!(div.key, k1);
+            prop_assert_ne!(div.first, div.second);
+        }
+
+        #[test]
+        fn first_divergence_detects_extra_trailing_step(
+            seq in 1_u64..100_u64,
+            key in "[a-z]{1,8}",
+            val in any::<i64>(),
+        ) {
+            let mut rec = Records::new();
+            rec.insert(key.clone(), serde_json::json!(val));
+            let snap = RecordSnapshot {
+                sequence: seq,
+                records: rec,
+            };
+            let div = first_divergence(&[snap.clone()], &[]).unwrap();
+            prop_assert_eq!(div.sequence, seq);
+            prop_assert_eq!(div.key, key);
+            prop_assert!(div.first.is_some());
+            prop_assert!(div.second.is_none());
+
+            let rev = first_divergence(&[], &[snap]).unwrap();
+            prop_assert_eq!(rev.sequence, seq);
+            prop_assert!(rev.first.is_none());
+            prop_assert!(rev.second.is_some());
         }
     }
 }

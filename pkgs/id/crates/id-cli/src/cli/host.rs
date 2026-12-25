@@ -233,6 +233,40 @@ pub enum HostCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Hand a world on the running host to another host (#20627): stop
+    /// it if live, fence it archived so nothing wakes or writes it, export
+    /// it signed to a new file, and record the handoff head. Carry the file
+    /// to the target and `id host import` it there with this host's key.
+    /// Running it again re-exports the same head to a new file.
+    MigrateOut {
+        /// The data root the host runs on.
+        root: PathBuf,
+        /// The world.
+        world: String,
+        /// The export file to write; it must not exist.
+        file: PathBuf,
+        /// The actor recorded on the transitions.
+        #[arg(long, default_value = "operator")]
+        actor: String,
+        /// Print the handoff record as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Take back a migration on the running host (#20627): clear its
+    /// record and restore the world asleep here. Only correct when the
+    /// target host never imported the world.
+    AbortMigration {
+        /// The data root the host runs on.
+        root: PathBuf,
+        /// The world.
+        world: String,
+        /// The actor recorded on the transition.
+        #[arg(long, default_value = "operator")]
+        actor: String,
+        /// Print the host's answer as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
     /// Restore an export file as a new asleep world in a data root,
     /// verifying every frame against the signing key you pin. Goes
     /// through the running host when one answers; otherwise writes the
@@ -377,7 +411,22 @@ pub enum HostCommand {
     /// structurally read-only and never promoted in place.
     #[command(subcommand)]
     Replica(HostReplicaCommand),
+    /// Host, discover, and inspect LAN games with signed Shape 2 tickets and
+    /// validated encrypted custom relays (#23029).
+    Lan {
+        /// LAN game hosting action.
+        #[command(subcommand)]
+        command: HostLanCommand,
+    },
+    /// Operate and scale a multi-instance game/utility pool across local and
+    /// online spillover nodes (#6285).
+    Pool {
+        /// Instance pool action.
+        #[command(subcommand)]
+        command: HostPoolCommand,
+    },
 }
+
 
 /// Subcommands for `id host migrate` (#20627).
 #[derive(Subcommand, Debug)]
@@ -555,6 +604,182 @@ pub enum HostReplicaCommand {
         /// The replica placement name to remove.
         name: String,
         /// Print the removal confirmation as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+
+/// Subcommands for `id host lan`.
+#[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
+pub enum HostLanCommand {
+    /// Start hosting a game or utility on LAN, minting a signed Shape 2 ticket.
+    Start {
+        /// Host data root directory.
+        root: PathBuf,
+        /// Packaged game or utility app ID (e.g. `chess`).
+        app_id: String,
+        /// Optional explicit world identifier (defaults to generated ID).
+        #[arg(long)]
+        world_id: Option<String>,
+        /// Optional human-readable game title.
+        #[arg(long)]
+        title: Option<String>,
+        /// Maximum concurrent players for this instance.
+        #[arg(long, default_value_t = 4)]
+        max_players: u32,
+        /// Self-hosted or community encrypted relay URL (`https://` or loopback `http://`).
+        #[arg(long = "relay-url")]
+        relay_urls: Vec<String>,
+        /// Direct LAN socket address hints (e.g. `192.168.1.50:4433`).
+        #[arg(long = "lan-addr")]
+        lan_addrs: Vec<String>,
+        /// Hosting shape (`solo-lan`, `friend-ticket`, `community-hub`, `hosted-backstop`).
+        #[arg(long, default_value = "solo-lan")]
+        shape: String,
+        /// Persistence class (`ephemeral`, `autosaved`, `pinned`).
+        #[arg(long, default_value = "autosaved")]
+        persistence: String,
+        /// Ticket validity TTL in seconds.
+        #[arg(long, default_value_t = 300)]
+        ttl_secs: u64,
+        /// Print output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List verified LAN game advertisements discovered in this host's directory.
+    Discover {
+        /// Host data root directory.
+        root: PathBuf,
+        /// Optional filter by app ID.
+        #[arg(long)]
+        app_id: Option<String>,
+        /// Print output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print or verify the signed `id-ticket://v2/...` URI for a hosted LAN instance.
+    Ticket {
+        /// Host data root directory.
+        root: PathBuf,
+        /// Instance identifier to fetch the ticket for.
+        instance_id: String,
+        /// Verify the ticket signature, relay URLs, and TTL against current time.
+        #[arg(long)]
+        verify: bool,
+        /// Print output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show LAN host controller status, hosted instances, and path telemetry.
+    Status {
+        /// Host data root directory.
+        root: PathBuf,
+        /// Print output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// Subcommands for `id host pool`.
+#[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
+pub enum HostPoolCommand {
+    /// Show live instances, utilization, overload level, and spillover peers.
+    Status {
+        /// Host data root directory.
+        root: PathBuf,
+        /// Optional filter by app ID.
+        #[arg(long)]
+        app_id: Option<String>,
+        /// Print output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Spawn a new local instance in the pool.
+    Spawn {
+        /// Host data root directory.
+        root: PathBuf,
+        /// Packaged game or utility app ID.
+        app_id: String,
+        /// Optional explicit world identifier.
+        #[arg(long)]
+        world_id: Option<String>,
+        /// Optional human-readable game title.
+        #[arg(long)]
+        title: Option<String>,
+        /// Maximum concurrent players.
+        #[arg(long, default_value_t = 4)]
+        max_players: u32,
+        /// Hosting shape (`solo-lan`, `friend-ticket`, `community-hub`, `hosted-backstop`).
+        #[arg(long, default_value = "community-hub")]
+        shape: String,
+        /// Persistence class (`ephemeral`, `autosaved`, `pinned`).
+        #[arg(long, default_value = "autosaved")]
+        persistence: String,
+        /// Print output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Route a player or spectator onto a local instance, replica, or spill peer.
+    Route {
+        /// Host data root directory.
+        root: PathBuf,
+        /// Packaged game or utility app ID.
+        app_id: String,
+        /// Participant role (`player` or `spectator`).
+        #[arg(long, default_value = "player")]
+        role: String,
+        /// Current authoritative journal tip used for spillover eligibility.
+        #[arg(long, default_value_t = 0)]
+        journal_tip: u64,
+        /// Print output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Evaluate deterministic scaling decisions for an app.
+    Scale {
+        /// Host data root directory.
+        root: PathBuf,
+        /// Packaged game or utility app ID.
+        app_id: String,
+        /// Current authoritative journal tip.
+        #[arg(long, default_value_t = 0)]
+        journal_tip: u64,
+        /// Optional overload override (`healthy`, `warning`, `critical`, `refusing_new_work`).
+        #[arg(long)]
+        overload: Option<String>,
+        /// Print output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List or register configured spillover peers.
+    Peers {
+        /// Host data root directory.
+        root: PathBuf,
+        /// Optional peer identity to register.
+        #[arg(long)]
+        add: Option<String>,
+        /// 64-char hex Ed25519 verifying key for `--add`.
+        #[arg(long)]
+        key_hex: Option<String>,
+        /// Current authoritative journal tip for eligibility checks.
+        #[arg(long, default_value_t = 0)]
+        journal_tip: u64,
+        /// Print output as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Drain idle non-permanent instances (or one explicit non-permanent instance).
+    Drain {
+        /// Host data root directory.
+        root: PathBuf,
+        /// Optional specific instance ID to drain.
+        #[arg(long)]
+        instance_id: Option<String>,
+        /// Optional simulated idle age override in milliseconds for idle sweep.
+        #[arg(long)]
+        idle_ms: Option<u64>,
+        /// Print output as JSON.
         #[arg(long)]
         json: bool,
     },

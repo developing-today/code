@@ -24,13 +24,13 @@
 // is #13710), so control-plane writes beyond owner scope fail closed
 // inside the DO's own role check.
 
+import { parseTenantWorkerLimits, TENANT_WORKER_RETRY_AFTER_SECONDS } from "./tenant-worker-limits.ts";
 import {
   FailClosed,
   SUPPORTED_JURISDICTIONS,
   publicPlaneStub,
   tenantOpsStub,
   userStub,
-  type BlobsEnv,
   type ObjectNamespaceLike,
   type TenantWorkerNamespaceLike,
   parseBindingId,
@@ -38,8 +38,24 @@ import {
   tenantWorkerStub,
 } from "./routing.ts";
 import { HDR_PUBLICATION_PUBLISHER, HDR_PUBLICATION_SWEEP } from "./public-plane-do.ts";
-import { authenticateFrontDoor, frontDoorCallersFromEnv } from "./front-door-auth.ts";
+import { authenticateFrontDoor, cachedFrontDoorCallersFromEnv, type FrontDoorCaller } from "./front-door-auth.ts";
+import {
+  mintWorldCallerContext,
+  WORLD_CALLER_CONTEXT_HEADER,
+  type WorldCallerContextConfig,
+} from "./world-caller-context.ts";
 import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
+import {
+  HDR_REGISTRY_DROP,
+  HDR_REGISTRY_STAMP,
+  HDR_REGISTRY_VERIFIED,
+  RegistryRowCache,
+  dropRegistryStamp,
+  HDR_REGISTRY_CACHED,
+  REGISTRY_REPLAY_BODY_MAX,
+  registryCacheTtl,
+  registryStamp,
+} from "./registry-stamp.ts";
 import { PersistentHostedAccountDirectory, type HostedDirectoryDatabase } from "./persistent-account-directory.ts";
 import { handleMigrationOperatorRequest, migrationOperatorEnabled } from "./migration-operator.ts";
 import { workerMigrationPorts } from "./migration-coordinator.ts";
@@ -56,6 +72,9 @@ import {
 import { FENCE_RETRY_AFTER_SECONDS, HDR_MIGRATION } from "./migration-fence.ts";
 import { HDR_ACTOR_ID, HDR_ACTOR_ROLE, HDR_TRIGGER } from "./tenant-ops.ts";
 import type { D1Binding } from "./d1-bridge-store.ts";
+import { handleInitialBindingRequest } from "./initial-binding-route.ts";
+import { handleRebindRequest } from "./rebind-route.ts";
+import { handleCapabilitiesRequest, type CapabilitiesEnv } from "./capabilities.ts";
 
 export { UserDO } from "./user-do.ts";
 // The tenancy control plane's per-tenant operations object (E2 of
@@ -69,12 +88,25 @@ export { TenantOpsDO } from "./tenant-ops.ts";
 // behind the same authenticated edge as the tenancy routes, and
 // the scheduled handler drives its GC sweep.
 export { PublicPlaneDO } from "./public-plane-do.ts";
+// The plaintext blob holder ledger (#29536): one object per
+// (jurisdiction, hash shard), called only by UserDO and the scheduled
+// handler with an internal header the front door never forwards.
+export { BlobHolderDO } from "./blob-holder-do.ts";
+/** The hourly trigger that runs only the holder and meter steps;
+ * `23 *\/6 * * *` also runs the publication sweep (wrangler.toml). */
+const BACKGROUND_CRON = "41 * * * *";
+import { HDR_BLOB_HOLDER } from "./blob-holder-do.ts";
+import { holderTick, type HolderDriverEnv } from "./blob-holder-backfill.ts";
+import { HDR_METER_ROLLUP, meterTick, type MeterDriverEnv } from "./meter-rollup.ts";
 
-interface Env extends BlobsEnv {
+interface Env extends CapabilitiesEnv {
   USERS: ObjectNamespaceLike;
   /** Workers for Platforms namespace containing one script per D1
    * tenant. The script name is derived only from the registry id. */
   TENANT_WORKERS?: TenantWorkerNamespaceLike;
+  /** Per-request limits for tenant Worker scripts, as JSON with
+   * `cpuMs` and `subRequests` (#30975). Unset means none. */
+  TENANT_WORKER_LIMITS?: string;
   /** Present only inside a tenant-specific WFP script; used to reject
    * a request routed with another tenant's registry id. */
   TENANT_DB_ID?: string;
@@ -87,10 +119,21 @@ interface Env extends BlobsEnv {
   /** Per-jurisdiction public plane objects (#12807). A missing
    * binding fails closed like every other unconfigured seam. */
   PUBLIC_PLANE?: ObjectNamespaceLike;
+  /** #29536: the plaintext blob holder ledger, swept by `scheduled`. */
+  BLOB_HOLDERS?: ObjectNamespaceLike;
+  /** "live" lets the scheduled driver promote holder shards to delete. */
+  BLOB_HOLDER_GC?: string;
   /** Dedicated operator credential; unset keeps migration control disabled. */
   MIGRATION_OPERATOR_TOKEN?: string;
   /** The central account/binding registry. Missing configuration fails closed. */
   TENANCY_DB?: TenancyDatabase;
+  /** #29625: how long, in ms, the front door may route a bodyless
+   * data-plane request on a cached registry row. Absent or 0 is off. */
+  REGISTRY_CACHE_TTL_MS?: string;
+  /** Pinned binding-service key for signed central-registry rebind writes. */
+  REBIND_SERVICE_PUBLIC_KEY?: string;
+  /** Shared write token for the login service's verified initial account/binding records. */
+  TENANCY_REGISTRY_WRITE_TOKEN?: string;
   /** Transitional route projection; consulted only for migration state. */
   HOSTED_DIRECTORY?: HostedDirectoryDatabase;
   /** The front-door caller directory (#15479): a JSON array of
@@ -98,10 +141,20 @@ interface Env extends BlobsEnv {
    * records. Absent means NO callers are admitted — the front door
    * fails closed for every non-operator request. */
   FRONT_DOOR_CALLERS?: string;
+  /** Authenticated Rust world-session service. Optional until the
+   * service is provisioned; a missing binding denies world sessions. */
+  WORLD_SESSION_SERVICE?: { fetch(request: Request): Promise<Response> };
+  /** Dedicated HMAC key and fixed claims for the short-lived service context.
+   * These are secrets/configuration, not caller-controlled request fields. */
+  WORLD_CALLER_CONTEXT_SECRET?: string;
+  WORLD_CALLER_CONTEXT_ISSUER?: string;
+  WORLD_CALLER_CONTEXT_AUDIENCE?: string;
   USER_CEILING_BYTES?: string;
 }
 
-export { HDR_TENANT_DATABASE_ID } from "./tenant-worker-binding.ts";
+// The routing header constant is imported from tenant-worker-binding.ts
+// by whoever needs it. The Worker entry module exports only handlers and
+// Durable Object classes: workerd refuses any other export at startup.
 
 /** Tenant WFP scripts are reachable only through the authenticated
  * platform front door. The front door consumes caller auth and sets
@@ -110,7 +163,11 @@ export { HDR_TENANT_DATABASE_ID } from "./tenant-worker-binding.ts";
 async function tenantWorkerFetch(req: Request, env: Env): Promise<Response> {
   const databaseId = env.TENANT_DB_ID;
   if (!databaseId || req.headers.get(HDR_TENANT_DATABASE_ID) !== databaseId) {
-    throw new FailClosed(503, "tenant_worker_mismatch", "tenant Worker binding does not match the routed database; failing closed");
+    throw new FailClosed(
+      503,
+      "tenant_worker_mismatch",
+      "tenant Worker binding does not match the routed database; failing closed",
+    );
   }
   if (req.headers.has("authorization") || req.headers.get(HDR_ROUTED) !== "restricted") {
     throw new FailClosed(403, "invalid_tenant_worker_route", "tenant Worker accepts only front-door routed requests");
@@ -167,6 +224,8 @@ async function tenantOpsFetch(
   headers.delete(HDR_ACTOR_ROLE);
   headers.delete(HDR_ACTOR_ID);
   headers.delete(HDR_TRIGGER);
+  headers.delete("x-hosted-front-door");
+  headers.set("x-hosted-front-door", "1");
   headers.set(HDR_ACTOR_ROLE, "owner");
   headers.set(HDR_ACTOR_ID, bindingId);
   const forwarded = new Request(req.url, {
@@ -183,7 +242,7 @@ async function tenantOpsFetch(
  * export stays open); everything else is a write. The bridge
  * WebSocket counts as a write: a session can push. */
 function isDataPlaneRead(method: string, path: string): boolean {
-  if (method === "GET" || method === "HEAD") return path !== "/v1/bridge/ws";
+  if (method === "GET" || method === "HEAD") return path !== "/v1/bridge/ws" && path !== "/ws/world";
   return method === "POST" && path === "/v1/bridge/pull";
 }
 
@@ -247,11 +306,210 @@ async function publicationFetch(
   return await stub.fetch(forwarded);
 }
 
-export default {
+function isWorldSessionPath(pathname: string): boolean {
+  return pathname === "/ws/world" || pathname === "/id/session" || pathname.startsWith("/id/session/");
+}
+
+function validWorldSessionTransport(request: Request): boolean {
+  const url = new URL(request.url);
+  if (url.pathname === "/ws/world") {
+    return request.method === "GET" && request.headers.get("upgrade")?.toLowerCase() === "websocket";
+  }
+  const sessionPath = /^\/id\/session\/[^/]+$/.test(url.pathname);
+  const streamPath = /^\/id\/session\/[^/]+\/stream$/.test(url.pathname);
+  return (
+    (sessionPath && (request.method === "POST" || request.method === "DELETE")) ||
+    (streamPath && request.method === "GET")
+  );
+}
+
+function worldCallerContextConfig(env: Env): WorldCallerContextConfig {
+  const secret = env.WORLD_CALLER_CONTEXT_SECRET;
+  const issuer = env.WORLD_CALLER_CONTEXT_ISSUER;
+  const audience = env.WORLD_CALLER_CONTEXT_AUDIENCE;
+  if (
+    typeof secret !== "string" ||
+    new TextEncoder().encode(secret).byteLength < 32 ||
+    typeof issuer !== "string" ||
+    issuer.trim() === "" ||
+    typeof audience !== "string" ||
+    audience.trim() === ""
+  ) {
+    throw new FailClosed(503, "world_session_unavailable", "world caller context is not configured; failing closed");
+  }
+  return { secret: new TextEncoder().encode(secret), issuer, audience };
+}
+
+function withoutCallerOverrides(url: URL): URL {
+  const stripped = new URL(url);
+  for (const key of [...stripped.searchParams.keys()]) {
+    const normalized = key.toLowerCase().replace(/[-_]/g, "");
+    if (
+      normalized.includes("jurisdiction") ||
+      normalized.includes("binding") ||
+      normalized.includes("caller") ||
+      normalized.includes("partition") ||
+      normalized === "region"
+    ) {
+      stripped.searchParams.delete(key);
+    }
+  }
+  return stripped;
+}
+
+/** Forward the existing Rust session transports only after the trusted
+ * front door has authenticated the bearer and checked the active binding.
+ * The service binding is optional and this module never provisions it. */
+async function worldSessionFetch(
+  request: Request,
+  env: Env,
+  caller: FrontDoorCaller,
+  jurisdiction: FrontDoorCaller["jurisdiction"],
+): Promise<Response> {
+  const service = env.WORLD_SESSION_SERVICE;
+  if (!service || typeof service.fetch !== "function") {
+    throw new FailClosed(503, "world_session_unavailable", "world session service is not configured; failing closed");
+  }
+  if (!validWorldSessionTransport(request)) {
+    throw new FailClosed(404, "world_session_not_found", "world session not found");
+  }
+
+  const config = worldCallerContextConfig(env);
+  let callerContext: string;
+  try {
+    callerContext = await mintWorldCallerContext({ ...caller, jurisdiction }, config, Math.floor(Date.now() / 1000));
+  } catch {
+    throw new FailClosed(503, "world_session_unavailable", "world caller context could not be minted; failing closed");
+  }
+
+  const headers = new Headers(request.headers);
+  for (const name of [
+    "authorization",
+    "x-binding-id",
+    "x-jurisdiction",
+    "x-iroh-id",
+    HDR_IROH,
+    "x-client-side-encryption",
+    HDR_CSE,
+    HDR_MIGRATION,
+    HDR_ROUTED,
+    HDR_TENANT_DATABASE_ID,
+    WORLD_CALLER_CONTEXT_HEADER,
+    "x-world-caller-context",
+    "x-caller-context",
+    "x-caller-jurisdiction",
+  ]) {
+    headers.delete(name);
+  }
+  for (const name of [...headers.keys()]) {
+    const normalized = name.toLowerCase().replace(/[-_]/g, "");
+    if (
+      normalized.includes("jurisdiction") ||
+      normalized.includes("binding") ||
+      normalized.includes("caller") ||
+      normalized.includes("partition")
+    ) {
+      headers.delete(name);
+    }
+  }
+  headers.delete("host");
+  headers.set(WORLD_CALLER_CONTEXT_HEADER, callerContext);
+
+  const targetUrl = withoutCallerOverrides(new URL(request.url));
+  targetUrl.protocol = "https:";
+  targetUrl.hostname = "world-session.internal";
+  targetUrl.port = "";
+  targetUrl.username = "";
+  targetUrl.password = "";
+  const hasBody = request.method !== "GET" && request.method !== "HEAD";
+  const forwarded = new Request(targetUrl.toString(), {
+    method: request.method,
+    headers,
+    body: hasBody ? (request.body ?? undefined) : undefined,
+    redirect: "manual",
+    duplex: "half",
+  } as RequestInit);
+  try {
+    return await service.fetch(forwarded);
+  } catch {
+    throw new FailClosed(503, "world_session_unavailable", "world session service is unavailable; failing closed");
+  }
+}
+
+/** Registry rows this isolate has routed on (#29625). */
+const registryRows = new RegistryRowCache();
+/** Requests being retried after a stale cached row: they read fresh. */
+const freshRegistryRead = new WeakSet<Request>();
+
+/** Data-plane routes, the only ones that may route on a cached row:
+ * every other branch reaches an object that does not verify a stamp. */
+function registryCacheableRoute(pathname: string): boolean {
+  if (pathname === "/v1/tenant" || pathname.startsWith("/v1/tenant/")) return false;
+  if (pathname === "/v1/publications" || pathname.startsWith("/v1/publications/")) return false;
+  if (pathname.startsWith("/v1/internal/")) return false;
+  return !isWorldSessionPath(pathname);
+}
+
+/** Whether a request's body, if any, can be held for one retry: no
+ * body, or a declared length within `REGISTRY_REPLAY_BODY_MAX`
+ * (#30040). A body of unknown length is streamed and never held. */
+function replayableBody(req: Request): boolean {
+  if (req.method === "GET" || req.method === "HEAD") return true;
+  const declared = req.headers.get("content-length")?.trim();
+  if (declared === undefined || !/^\d+$/.test(declared)) return false;
+  return Number(declared) <= REGISTRY_REPLAY_BODY_MAX;
+}
+
+async function isRegistryStale(response: Response): Promise<boolean> {
+  if (response.status !== 409) return false;
+  try {
+    return ((await response.clone().json()) as { error?: unknown }).error === "registry_stale";
+  } catch {
+    return false;
+  }
+}
+
+/** After a rebind commits (#29625), forget this isolate's cached row
+ * and tell the binding's UserDO to verify its next request against the
+ * central row, so the new ID key takes effect at once rather than
+ * after the verify age. Only the jurisdiction the central tenant row
+ * names is called, so no object is created anywhere else. A failure
+ * here leaves the verify age as the bound; the rebind stands. */
+async function dropRegistryStampAfterRebind(env: Env, response: Response): Promise<void> {
+  try {
+    const bindingId = ((await response.clone().json()) as { binding_id?: unknown }).binding_id;
+    if (typeof bindingId !== "string") return;
+    registryRows.delete(bindingId);
+    const row = await new TenancyRegistry(env.TENANCY_DB).binding(bindingId);
+    await dropRegistryStamp(env.USERS, bindingId, row?.tenantJurisdiction);
+  } catch (e) {
+    console.error("registry stamp drop failed", e instanceof Error ? e.message : String(e));
+  }
+}
+
+const frontDoor = {
   async fetch(req: Request, env: Env): Promise<Response> {
     try {
       if (env.TENANT_DB_ID !== undefined) return await tenantWorkerFetch(req, env);
       const url = new URL(req.url);
+      // Read-only, non-secret runtime capability diagnostics (#28660):
+      // stays reachable even when FRONT_DOOR_CALLERS is unconfigured so
+      // operators can distinguish unentitled tiers from outages.
+      if (url.pathname === "/v1/capabilities") {
+        return handleCapabilitiesRequest(req, env, {
+          hasPrimaryUserNamespace: Boolean(
+            env.USERS && typeof env.USERS.get === "function" && typeof env.USERS.jurisdiction === "function",
+          ),
+        });
+      }
+      if (url.pathname.startsWith("/v1/internal/bindings/")) {
+        const response = await handleRebindRequest(req, env);
+        if (response.status === 200) await dropRegistryStampAfterRebind(env, response);
+        return response;
+      }
+      if (url.pathname.startsWith("/v1/internal/tenancy/")) {
+        return await handleInitialBindingRequest(req, env);
+      }
       if (url.pathname.startsWith("/v1/internal/migrations/")) {
         if (!migrationOperatorEnabled(env)) {
           throw new FailClosed(503, "migration_operator_disabled", "migration operator route is disabled");
@@ -269,10 +527,41 @@ export default {
       // routing input for everything below. The migration-operator
       // branch above is exempt: it carries its own dedicated
       // operator credential (MIGRATION_OPERATOR_TOKEN).
-      const caller = authenticateFrontDoor(req, frontDoorCallersFromEnv(env.FRONT_DOOR_CALLERS));
+      const caller = authenticateFrontDoor(req, cachedFrontDoorCallersFromEnv(env.FRONT_DOOR_CALLERS));
       const bindingId = caller.bindingId;
-      const jurisdiction = caller.jurisdiction;
-      const binding = await new TenancyRegistry(env.TENANCY_DB).binding(bindingId);
+      // #29625: the central registry read and the migration directory
+      // reads are independent, so all three start together and a
+      // request pays one round trip, not two. Their results are still
+      // checked in the same order: the registry refusals come first.
+      // A data-plane request may route on a cached row when the cache
+      // is on: the UserDO verifies the forwarded stamp, and a stale
+      // one is retried once below on a fresh read. A request with a
+      // body qualifies only when its declared length is small enough
+      // to hold for that retry (#30040); others read fresh and stream.
+      const registryTtl = registryCacheTtl(env.REGISTRY_CACHE_TTL_MS);
+      const registryCacheable =
+        registryTtl > 0 &&
+        !env.HOSTED_DIRECTORY &&
+        replayableBody(req) &&
+        !freshRegistryRead.has(req) &&
+        registryCacheableRoute(url.pathname);
+      const cachedRow = registryCacheable ? registryRows.get(bindingId, registryTtl) : null;
+      const registryRead = cachedRow
+        ? Promise.resolve(cachedRow.binding)
+        : new TenancyRegistry(env.TENANCY_DB).binding(bindingId);
+      const directoryRead = env.HOSTED_DIRECTORY
+        ? (async () => {
+            const directory = new PersistentHostedAccountDirectory(env.HOSTED_DIRECTORY!);
+            return await Promise.all([
+              directory.findRoutingMetadataByBindingId(bindingId),
+              directory.findLegacyByBindingId(bindingId),
+            ]);
+          })()
+        : null;
+      // A refused request never awaits the directory read; keep its
+      // failure from surfacing as an unhandled rejection.
+      directoryRead?.catch(() => {});
+      const binding = await registryRead;
       if (binding === null) {
         throw new FailClosed(403, "registry_binding_missing", "no central binding record exists; failing closed");
       }
@@ -282,43 +571,55 @@ export default {
       if (binding.accountState !== "active") {
         throw new FailClosed(403, "registry_account_inactive", "central account is not active; failing closed");
       }
-      if (env.HOSTED_DIRECTORY) {
-        // The central registry decides whether the binding/account exists
-        // and is active. The legacy directory is only a migration routing
-        // projection; it cannot grant access without the central row.
-        const directory = new PersistentHostedAccountDirectory(env.HOSTED_DIRECTORY);
+      // The central tenant row owns the active routing jurisdiction. The
+      // authenticated caller's jurisdiction is a consistency check and the
+      // pre-tenant-row fallback; HOSTED_DIRECTORY never chooses the route.
+      if (
+        binding.tenantJurisdiction !== null &&
+        binding.tenantJurisdiction !== undefined &&
+        binding.tenantJurisdiction !== caller.jurisdiction
+      ) {
+        throw new FailClosed(
+          403,
+          "registry_jurisdiction_mismatch",
+          "authenticated caller jurisdiction differs from the central tenant registry; failing closed",
+        );
+      }
+      const jurisdiction = binding.tenantJurisdiction ?? caller.jurisdiction;
+      if (directoryRead) {
+        // Central TENANCY_DB owns account/binding identity, status and the
+        // active jurisdiction. HOSTED_DIRECTORY retains only operational
+        // migration phase and unknown-residency legacy inventory: those
+        // facts have no central equivalent yet. Its copied subject key is
+        // never used to select or authorize a route.
         try {
-          const routeRecord = await directory.findByBindingId(bindingId);
-          if (routeRecord) {
-            if (
-              (await directory.legacyInventory(routeRecord.subjectKey)) ||
-              (await directory.findLegacyByBindingId(bindingId))
-            ) {
-              throw new FailClosed(
-                503,
-                "invalid_directory_record",
-                "account conflicts with legacy inventory; failing closed",
-              );
-            }
-            if (routeRecord.phase === "switched") {
-              return json(
-                { error: "migration_switching", message: "account is switching jurisdiction; retry shortly" },
-                503,
-                { "retry-after": String(FENCE_RETRY_AFTER_SECONDS) },
-              );
-            }
-            if (routeRecord.jurisdiction !== jurisdiction) {
-              throw new FailClosed(
-                403,
-                "directory_jurisdiction_mismatch",
-                "request jurisdiction does not match the migration route projection; failing closed",
-              );
-            }
-          } else if (await directory.findLegacyByBindingId(bindingId)) {
+          const [routeMetadata, legacyRecord] = await directoryRead;
+          if (legacyRecord && routeMetadata) {
+            throw new FailClosed(
+              503,
+              "invalid_directory_record",
+              "binding appears in both the routing projection and legacy inventory; failing closed",
+            );
+          }
+          if (legacyRecord) {
             throw new FailClosed(
               403,
               "legacy_subject_requires_migration",
               "legacy binding has no central account record; failing closed",
+            );
+          }
+          if (routeMetadata?.phase === "switched") {
+            return json(
+              { error: "migration_switching", message: "account is switching jurisdiction; retry shortly" },
+              503,
+              { "retry-after": String(FENCE_RETRY_AFTER_SECONDS) },
+            );
+          }
+          if (routeMetadata && routeMetadata.jurisdiction !== jurisdiction) {
+            throw new FailClosed(
+              403,
+              "directory_jurisdiction_mismatch",
+              "migration projection jurisdiction disagrees with the central route; failing closed",
             );
           }
         } catch (error) {
@@ -334,7 +635,12 @@ export default {
         // bound memory for chunked bodies too.
         const limit = requestBodyLimit(env.USER_CEILING_BYTES);
         const declared = req.headers.get("content-length");
-        if (declared !== null && Number(declared) > limit) throw bodyTooLarge(limit);
+        if (declared !== null) {
+          if (!/^\d+$/.test(declared.trim())) {
+            throw new FailClosed(400, "invalid_content_length", "content-length must be a non-negative integer");
+          }
+          if (Number(declared.trim()) > limit) throw bodyTooLarge(limit);
+        }
       }
       // Owner-scoped tenancy routes ride the same authenticated
       // edge: the registry check above already gated them, and the
@@ -357,6 +663,9 @@ export default {
       // above stay open so the state stays readable in every state.
       const lifecycleRefusal = tenantStateRefusal(binding.tenantState ?? null, req.method, url.pathname);
       if (lifecycleRefusal !== null) throw lifecycleRefusal;
+      if (isWorldSessionPath(url.pathname)) {
+        return await worldSessionFetch(req, env, caller, jurisdiction);
+      }
       // Publication routes ride the same authenticated edge: caller
       // authentication (#15479) and the registry check above
       // already gated them, and the publisher is minted from the
@@ -378,7 +687,11 @@ export default {
         throw new FailClosed(503, "tenant_d1_database_missing", "D1 tenant has no database id in the central registry");
       }
       if (tenantDatabaseId !== null && binding.tenantBackend !== "d1") {
-        throw new FailClosed(503, "invalid_tenant_database_record", "central registry associates a D1 id with a non-D1 tenant");
+        throw new FailClosed(
+          503,
+          "invalid_tenant_database_record",
+          "central registry associates a D1 id with a non-D1 tenant",
+        );
       }
       // A D1 database id selects the script identity, but does not
       // prove that its script-local UserDO contains this tenant's
@@ -388,7 +701,7 @@ export default {
       const useTenantWorker =
         tenantDatabaseId !== null && activation !== null && activation.databaseId === tenantDatabaseId.toLowerCase();
       const stub = useTenantWorker
-        ? tenantWorkerStub(env.TENANT_WORKERS, tenantDatabaseId)
+        ? tenantWorkerStub(env.TENANT_WORKERS, tenantDatabaseId, parseTenantWorkerLimits(env.TENANT_WORKER_LIMITS))
         : userStub(env.USERS, bindingId, jurisdiction);
       const headers = new Headers(req.headers);
       headers.delete("x-binding-id");
@@ -403,7 +716,8 @@ export default {
       // closed on it.
       headers.delete("x-iroh-id");
       headers.delete(HDR_IROH);
-      if (caller.irohId !== undefined) headers.set(HDR_IROH, caller.irohId);
+      const effectiveIrohId = binding.irohId ?? caller.irohId;
+      if (effectiveIrohId !== undefined) headers.set(HDR_IROH, effectiveIrohId);
       // The binding's client-side-encryption choice (§7 of the
       // #2258 spec): resolved from the authenticated caller record
       // like the ID key (#15479) — the record is its source —
@@ -419,18 +733,64 @@ export default {
       // The migration principal (#3404) is set only by the migration
       // coordinator on its own stub calls, never through this door.
       headers.delete(HDR_MIGRATION);
+      // The blob holder principal (#29536) is set only by the worker's
+      // own holder calls, never through this door.
+      headers.delete(HDR_BLOB_HOLDER);
+      // So is the meter rollup principal (#23109).
+      headers.delete(HDR_METER_ROLLUP);
       headers.set(HDR_BINDING, bindingId);
       headers.set(HDR_JURISDICTION, jurisdiction);
       headers.set(HDR_ROUTED, "restricted");
       headers.delete(HDR_TENANT_DATABASE_ID);
       if (useTenantWorker) headers.set(HDR_TENANT_DATABASE_ID, tenantDatabaseId);
+      // #29625: the stamp of the registry row this route was chosen
+      // from, for the UserDO to verify. A tenant Worker's UserDO reads
+      // its stamp from TenantOpsDO (#30203); its row is cached only
+      // once its script has answered that it verified one, so a
+      // script uploaded before that never serves a cached route.
+      headers.delete(HDR_REGISTRY_STAMP);
+      headers.delete(HDR_REGISTRY_DROP);
+      headers.delete(HDR_REGISTRY_CACHED);
+      const stamp = cachedRow?.stamp ?? (await registryStamp(binding));
+      headers.set(HDR_REGISTRY_STAMP, stamp);
+      if (cachedRow) headers.set(HDR_REGISTRY_CACHED, "1");
+      if (registryCacheable && !cachedRow && !useTenantWorker) registryRows.set(bindingId, binding, stamp);
+      // #30040: a body routed on a cached row is held, so the retry on
+      // a stale row can send it again. Its declared length bounds it.
+      const heldBody = cachedRow && hasBody ? await req.arrayBuffer() : null;
       const forwarded = new Request(req.url, {
         method: req.method,
         headers,
-        body: hasBody ? (req.body ?? undefined) : undefined,
+        body: heldBody ?? (hasBody ? (req.body ?? undefined) : undefined),
         duplex: "half",
       } as RequestInit);
-      return await stub.fetch(forwarded);
+      let response: Response;
+      try {
+        response = await stub.fetch(forwarded);
+      } catch (e) {
+        if (!useTenantWorker) throw e;
+        // #30975: a tenant script that threw, including one stopped
+        // by its CPU or subrequest limit, is answered by name.
+        console.error("tenant worker failed", e instanceof Error ? e.message : String(e));
+        return json(
+          { error: "tenant_worker_failed", message: "the tenant's Worker could not answer this request" },
+          503,
+          { "retry-after": String(TENANT_WORKER_RETRY_AFTER_SECONDS) },
+        );
+      }
+      if (useTenantWorker && registryCacheable && !cachedRow && response.headers.get(HDR_REGISTRY_VERIFIED) === "1") {
+        registryRows.set(bindingId, binding, stamp);
+      }
+      if (cachedRow && (await isRegistryStale(response))) {
+        // The cached row is stale: forget it and route once more on a
+        // fresh read. A retry that is refused again is answered as is.
+        registryRows.delete(bindingId);
+        const retry =
+          heldBody === null ? req : new Request(req.url, { method: req.method, headers: req.headers, body: heldBody });
+        freshRegistryRead.add(retry);
+        return await frontDoor.fetch(retry, env);
+      }
+      return response;
     } catch (e) {
       if (e instanceof FailClosed) return json({ error: e.code, message: e.message }, e.status);
       throw e;
@@ -445,8 +805,33 @@ export default {
    * calls, the one place the sweep header is ever set. An
    * unconfigured public plane skips the tick; a configured plane
    * whose sweep fails fails the invocation loudly. */
-  async scheduled(_event: { cron: string }, env: Env): Promise<void> {
-    if (!env.PUBLIC_PLANE || typeof env.PUBLIC_PLANE.get !== "function") return;
+  async scheduled(event: { cron: string }, env: Env): Promise<void> {
+    // #29536: one bounded step of the plaintext blob holder backfill
+    // and sweeps. Its failures are its own and never stop the
+    // publication sweep below.
+    const holders = holderTick(env as unknown as HolderDriverEnv, (bindingId, jurisdiction) =>
+      userStub(env.USERS, bindingId, jurisdiction),
+    ).catch((e: unknown) => {
+      console.error("blob holder tick failed", e instanceof Error ? e.message : String(e));
+    });
+    // #23109: one page of today's content-free metering rollup.
+    const meters = meterTick(env as unknown as MeterDriverEnv, (bindingId, jurisdiction) =>
+      userStub(env.USERS, bindingId, jurisdiction),
+    ).catch((e: unknown) => {
+      console.error("meter rollup tick failed", e instanceof Error ? e.message : String(e));
+    });
+    const background = Promise.all([holders, meters]);
+    // The holder and meter steps run on every trigger (hourly, so a
+    // pass reaches 4,800 bindings a day); the publication sweep keeps
+    // its own six-hourly trigger.
+    if (event.cron === BACKGROUND_CRON) {
+      await background;
+      return;
+    }
+    if (!env.PUBLIC_PLANE || typeof env.PUBLIC_PLANE.get !== "function") {
+      await background;
+      return;
+    }
     await Promise.all(
       SUPPORTED_JURISDICTIONS.map(async (jurisdiction) => {
         const stub = publicPlaneStub(env.PUBLIC_PLANE!, jurisdiction);
@@ -461,6 +846,8 @@ export default {
           throw new FailClosed(503, "gc_sweep_failed", `GC sweep for ${jurisdiction} failed with status ${res.status}`);
         }
       }),
-    );
+    ).finally(() => background);
   },
 };
+
+export default frontDoor;

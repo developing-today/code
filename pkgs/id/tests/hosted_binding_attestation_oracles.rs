@@ -17,7 +17,9 @@ fn valid_binding_verifies_and_tampering_key_or_service_attestation_fails() {
 
     let svc_pub = svc.service_public_key();
     assert!(HostedBindingService::verify_key_signature(&binding));
-    assert!(HostedBindingService::verify_service_attestation(&svc_pub, &binding));
+    assert!(HostedBindingService::verify_service_attestation(
+        &svc_pub, &binding
+    ));
 
     // Wrong service public key must fail attestation.
     let other_svc = HostedBindingService::with_seed("hosted.example", [8u8; 32]);
@@ -29,10 +31,14 @@ fn valid_binding_verifies_and_tampering_key_or_service_attestation_fails() {
     // Tampering sub invalidates both key signature and service attestation.
     let mut bad_sub = binding.clone();
     bad_sub.sub = "google-sub-tampered".to_string();
-    assert!(!HostedBindingService::verify_service_attestation(&svc_pub, &bad_sub));
+    assert!(!HostedBindingService::verify_service_attestation(
+        &svc_pub, &bad_sub
+    ));
 
     // Tampering CSE choice invalidates service attestation.
     let mut bad_cse = binding;
     bad_cse.client_side_encryption = false;
-    assert!(!HostedBindingService::verify_service_attestation(&svc_pub, &bad_cse));
+    assert!(!HostedBindingService::verify_service_attestation(
+        &svc_pub, &bad_cse
+    ));
 }

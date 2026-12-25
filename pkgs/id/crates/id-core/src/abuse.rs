@@ -61,6 +61,9 @@ pub type EndpointId = [u8; 32];
 /// The local node's identity, same representation as [`EndpointId`].
 pub type NodeId = [u8; 32];
 
+/// Keep operator-visible abuse counters for the most recent day.
+pub const ABUSE_COUNTER_RETENTION_MS: u64 = 24 * 60 * 60 * 1_000;
+
 /// A connection opened through the evaluator. Ids are unique per
 /// evaluator and never reused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -132,7 +135,7 @@ impl Refusal {
 
     /// A permanent operator block: no retry is offered.
     #[must_use]
-    pub fn blocked_by_operator() -> Self {
+    pub const fn blocked_by_operator() -> Self {
         Self {
             reason: RefusalReason::BlockedByOperator,
             retry_after_ms: None,
@@ -143,7 +146,7 @@ impl Refusal {
     /// exceeds the bucket's burst capacity and can never be
     /// admitted, so no retry is offered.
     #[must_use]
-    pub fn request_too_large() -> Self {
+    pub const fn request_too_large() -> Self {
         Self {
             reason: RefusalReason::RequestTooLarge,
             retry_after_ms: None,
@@ -187,7 +190,7 @@ struct TokenBucket {
 }
 
 impl TokenBucket {
-    fn new(capacity: u64, rate_per_sec: u64, now_ms: u64) -> Self {
+    const fn new(capacity: u64, rate_per_sec: u64, now_ms: u64) -> Self {
         Self {
             capacity_milli: capacity.saturating_mul(1_000),
             rate_per_sec,
@@ -237,7 +240,7 @@ impl TokenBucket {
     /// Whether `cost` exceeds the bucket's capacity. Refill caps
     /// `tokens_milli` at `capacity_milli`, so such a cost is
     /// unreachable at any future time (#3927).
-    fn exceeds_capacity(&self, cost: u64) -> bool {
+    const fn exceeds_capacity(&self, cost: u64) -> bool {
         cost.saturating_mul(1_000) > self.capacity_milli
     }
 
@@ -463,7 +466,7 @@ impl WindowCounter {
         }
     }
 
-    fn roll(&mut self, now_ms: u64) {
+    const fn roll(&mut self, now_ms: u64) {
         let elapsed = now_ms.saturating_sub(self.cur_start_ms);
         if elapsed >= self.window_ms {
             if elapsed >= self.window_ms.saturating_mul(2) {
@@ -496,7 +499,7 @@ impl WindowCounter {
     /// Rolling a copy keeps the read path `&self`; a second roll at
     /// the same `now_ms` is a no-op, so `can_admit` results on an
     /// already-rolled counter are unchanged.
-    fn rolled(&self, now_ms: u64) -> Self {
+    const fn rolled(&self, now_ms: u64) -> Self {
         let mut rolled = *self;
         rolled.roll(now_ms);
         rolled
@@ -533,14 +536,14 @@ impl WindowCounter {
         self.window_ms.saturating_sub(elapsed).max(1)
     }
 
-    fn record(&mut self, bytes: u64) {
+    const fn record(&mut self, bytes: u64) {
         self.cur_bytes = self.cur_bytes.saturating_add(bytes);
         self.cur_messages = self.cur_messages.saturating_add(1);
     }
 
     /// True when both fixed windows are empty, so the state carries
     /// no information and may be dropped.
-    fn is_empty(&self) -> bool {
+    const fn is_empty(&self) -> bool {
         self.cur_bytes == 0
             && self.cur_messages == 0
             && self.prev_bytes == 0
@@ -550,7 +553,7 @@ impl WindowCounter {
     /// True when, rolled to `now_ms`, this counter would be empty:
     /// both windows have aged out, or the one window that would
     /// survive a roll is the empty current one. Non-mutating.
-    fn aged_out(&self, now_ms: u64) -> bool {
+    const fn aged_out(&self, now_ms: u64) -> bool {
         let elapsed = now_ms.saturating_sub(self.cur_start_ms);
         if elapsed >= self.window_ms.saturating_mul(2) {
             return true;
@@ -601,7 +604,7 @@ pub struct DirectionalCounters {
 impl DirectionalCounters {
     /// The aggregate counters across every direction.
     #[must_use]
-    pub fn total(&self) -> Counters {
+    pub const fn total(&self) -> Counters {
         Counters {
             frames: self
                 .inbound
@@ -616,7 +619,7 @@ impl DirectionalCounters {
         }
     }
 
-    fn for_direction(&mut self, direction: Option<Direction>) -> &mut Counters {
+    const fn for_direction(&mut self, direction: Option<Direction>) -> &mut Counters {
         match direction {
             Some(Direction::Inbound) => &mut self.inbound,
             Some(Direction::Outbound) => &mut self.outbound,
@@ -847,7 +850,7 @@ impl AbuseEvaluator {
 
     /// The configured #2247 budget policy, if any.
     #[must_use]
-    pub fn budgets(&self) -> Option<&BudgetPolicy> {
+    pub const fn budgets(&self) -> Option<&BudgetPolicy> {
         self.budgets.as_ref()
     }
 
@@ -1081,6 +1084,7 @@ impl AbuseEvaluator {
             return Err(Refusal::request_too_large());
         }
         if let Some(retry) = frame_retry {
+            let retry = byte_retry.map_or(retry, |byte_retry| retry.max(byte_retry));
             return Err(Refusal::new(RefusalReason::RateLimited, retry));
         }
         if let Some(retry) = byte_retry {
@@ -1382,6 +1386,7 @@ impl AbuseEvaluator {
         }
 
         if let Some(retry) = frame_retry {
+            let retry = byte_retry.map_or(retry, |byte_retry| retry.max(byte_retry));
             return Err(Refusal::new(RefusalReason::RateLimited, retry));
         }
         if let Some(retry) = byte_retry {
@@ -1411,13 +1416,13 @@ impl AbuseEvaluator {
     /// buckets enforce, shown alongside the counters on the operator
     /// surface.
     #[must_use]
-    pub fn policy(&self) -> &AbusePolicy {
+    pub const fn policy(&self) -> &AbusePolicy {
         &self.policy
     }
 
     /// The counter registry this evaluator records into.
     #[must_use]
-    pub fn counters(&self) -> &CounterRegistry {
+    pub const fn counters(&self) -> &CounterRegistry {
         &self.registry
     }
 
@@ -1493,7 +1498,7 @@ mod tests {
     ) -> Arc<StubBlocks> {
         Arc::new(StubBlocks {
             peers: peers.iter().copied().collect(),
-            ips: ips.iter().map(|ip| ip.to_string()).collect(),
+            ips: ips.iter().map(std::string::ToString::to_string).collect(),
         })
     }
 
@@ -1764,6 +1769,76 @@ mod tests {
         assert_eq!(refused.retry_after_ms, None);
     }
 
+    fn assert_combined_retry_contract(
+        mut check: impl FnMut(&mut AbuseEvaluator, EndpointId, u64, u64) -> Result<(), Refusal>,
+    ) {
+        let limits = BucketLimits {
+            frames_per_sec: 1,
+            frame_burst: 1,
+            bytes_per_sec: 1,
+            byte_burst: 10,
+        };
+        let policy = AbusePolicy {
+            authorized: limits,
+            pre_authorization: limits,
+            max_connections_per_peer: 4,
+        };
+
+        let mut both_exhausted = AbuseEvaluator::new(policy, [1; 32]);
+        let both_endpoint = endpoint(25);
+        both_exhausted
+            .check_frame(both_endpoint, true, 0)
+            .expect("drain frame bucket");
+        both_exhausted
+            .check_bytes(both_endpoint, true, 10, 0)
+            .expect("drain byte bucket");
+        let refused = check(&mut both_exhausted, both_endpoint, 10, 0)
+            .expect_err("both exhausted buckets refuse");
+        assert_eq!(refused.reason, RefusalReason::RateLimited);
+        assert_eq!(refused.retry_after_ms, Some(10_000));
+
+        let mut frames_exhausted = AbuseEvaluator::new(policy, [1; 32]);
+        let frame_endpoint = endpoint(26);
+        frames_exhausted
+            .check_frame(frame_endpoint, true, 0)
+            .expect("drain frame bucket");
+        let refused =
+            check(&mut frames_exhausted, frame_endpoint, 1, 0).expect_err("frame bucket refuses");
+        assert_eq!(refused.reason, RefusalReason::RateLimited);
+        assert_eq!(refused.retry_after_ms, Some(1_000));
+
+        let mut bytes_exhausted = AbuseEvaluator::new(policy, [1; 32]);
+        let byte_endpoint = endpoint(27);
+        bytes_exhausted
+            .check_bytes(byte_endpoint, true, 10, 0)
+            .expect("drain byte bucket");
+        let refused =
+            check(&mut bytes_exhausted, byte_endpoint, 10, 0).expect_err("byte bucket refuses");
+        assert_eq!(refused.reason, RefusalReason::BudgetExhausted);
+        assert_eq!(refused.retry_after_ms, Some(10_000));
+    }
+
+    #[test]
+    fn combined_check_returns_sufficient_retry_without_changing_single_bucket_refusals() {
+        assert_combined_retry_contract(|eval, endpoint, bytes, now_ms| {
+            eval.check_frame_and_bytes(endpoint, true, bytes, now_ms)
+        });
+    }
+
+    #[test]
+    fn budgeted_combined_check_returns_sufficient_retry_without_changing_single_bucket_refusals() {
+        assert_combined_retry_contract(|eval, endpoint, bytes, now_ms| {
+            eval.check_frame_and_bytes_budgeted(
+                endpoint,
+                true,
+                bytes,
+                Direction::Inbound,
+                None,
+                now_ms,
+            )
+        });
+    }
+
     #[test]
     fn request_too_large_refusal_never_carries_a_retry() {
         // #3927 oracle: the permanent shape holds through the
@@ -2003,8 +2078,8 @@ mod budget_tests {
         let mut eval = budgeted(policy);
         let first_peer = endpoint(30);
         let second_peer = endpoint(31);
-        let world_a = "world-a".to_string();
-        let world_b = "world-b".to_string();
+        let world_a = "world-a".to_owned();
+        let world_b = "world-b".to_owned();
 
         eval.check_range_budget(first_peer, &[world_a.clone()], 700, 0)
             .expect("first peer is within both scopes");
@@ -2015,7 +2090,10 @@ mod budget_tests {
             .expect_err("world cap is shared across peers");
         assert_eq!(refusal.reason, RefusalReason::BudgetExhausted);
 
-        eval.check_range_budget(second_peer, &[world_b.clone()], 1_000, 0)
+        // World B's own 800-byte cap is untouched by world A's usage;
+        // 800 more bytes also keeps the second peer within its
+        // 1_000-byte peer cap (100 + 800).
+        eval.check_range_budget(second_peer, &[world_b.clone()], 800, 0)
             .expect("another world has an independent cap");
         let usage = eval.budget_usage(0);
         let world_a_usage = usage
@@ -2027,7 +2105,7 @@ mod budget_tests {
             .iter()
             .find(|(scope, _, _)| scope == &BudgetScope::Peer(second_peer))
             .expect("peer usage is visible");
-        assert_eq!(second_peer_usage.2.bytes, 1_100);
+        assert_eq!(second_peer_usage.2.bytes, 900);
     }
 
     #[test]

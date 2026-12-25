@@ -1,0 +1,237 @@
+/* Content inside Bell Hollow's shared dialog. Keep two-column shop
+   spreads only when there is room for the price plus deficit text. */
+.bh-panel {
+  --bh-muted: #b9ccd4;
+  --bh-edge: #355464;
+  --bh-tint: #8be1bd;
+  color: #fff0cf;
+  font:
+    400 15px / 1.45 system-ui,
+    sans-serif;
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.bh-panel *,
+.bh-panel *::before,
+.bh-panel *::after {
+  box-sizing: border-box;
+}
+.bh-panel h3,
+.bh-panel p {
+  margin: 0;
+  padding: 0;
+}
+.bh-panel h3 {
+  font:
+    bold 19px / 1.18 Georgia,
+    serif;
+  color: #fff0cf;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.bh-panel p {
+  font: inherit;
+  color: var(--bh-muted);
+}
+.bh-panel h3 + p {
+  margin-top: 4px;
+}
+.bh-panel .bh-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+}
+.bh-panel .bh-list {
+  display: grid;
+  gap: 10px;
+}
+.bh-panel .bh-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #1a303e, #172939);
+  border: 1px solid var(--bh-edge);
+  padding: clamp(10px, 3vw, 16px);
+  min-width: 0;
+  margin: 0;
+}
+.bh-panel .bh-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bh-panel .bh-card > .bh-line:first-child {
+  gap: 12px;
+}
+.bh-panel .bh-chip,
+.bh-panel .bh-label {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+.bh-panel .bh-label {
+  font-size: 12px;
+  letter-spacing: 0.07em;
+  color: var(--bh-muted);
+  text-transform: uppercase;
+  padding-right: 2px;
+}
+.bh-panel .bh-chip {
+  display: inline-flex;
+  align-items: center;
+  background: #102330;
+  color: #adecd4;
+  padding: 4px 8px 4px 5px;
+  border-radius: 6px;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.bh-panel .bh-short {
+  background: #392f27;
+  color: #ffd198;
+}
+.bh-panel .bh-complete {
+  margin-top: auto;
+  padding: 10px;
+  color: var(--bh-tint);
+  text-align: center;
+}
+.bh-panel .bh-text {
+  flex: 1 1 110px;
+}
+.bh-panel .bh-art,
+.bh-panel .bh-icon {
+  margin: 0;
+  flex: none;
+  padding: 0;
+  display: block;
+  border: 0;
+  box-shadow: none;
+  width: 64px;
+  height: 64px;
+  background: #102330;
+  image-rendering: pixelated;
+  border-radius: 10px;
+}
+.bh-panel .bh-icon {
+  width: 20px;
+  height: 20px;
+  background: none;
+  border-radius: 0;
+}
+.bh-panel .bh-line > .bh-icon {
+  width: 36px;
+  height: 36px;
+}
+.bh-panel .bh-info {
+  color: var(--bh-muted);
+  font-size: 14px;
+  line-height: 1.42;
+}
+.bh-panel .bh-line .bh-info {
+  flex: 1 1 180px;
+}
+.bh-panel .bh-speech {
+  color: #fff0cf;
+  font:
+    17px / 1.42 Georgia,
+    serif;
+  border-left: 3px solid var(--bh-tint);
+  padding: 2px 0 2px 12px;
+}
+.bh-panel .bh-quest {
+  color: var(--bh-tint);
+}
+.bh-panel .bh-questions {
+  background: #102330;
+  border-radius: 10px;
+  padding: 0 12px;
+}
+.bh-panel details {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: none;
+}
+.bh-panel details + details {
+  border-top: 1px solid var(--bh-edge);
+}
+.bh-panel summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--bh-tint);
+  min-height: 44px;
+  padding: 11px 0;
+}
+.bh-panel details p {
+  padding: 0 0 12px;
+  color: #e5edf3;
+}
+.bh-panel button {
+  display: block;
+  flex: 0 0 auto;
+  cursor: pointer;
+  font:
+    700 15px / 1.25 system-ui,
+    sans-serif;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  margin: 0;
+  white-space: normal;
+  text-transform: none;
+  letter-spacing: normal;
+  touch-action: manipulation;
+  overflow-wrap: anywhere;
+}
+.bh-panel .bh-cta {
+  background: #8be1bd;
+  color: #0f2830;
+}
+.bh-panel .bh-go {
+  background: #223d4c;
+  border-color: #496779;
+  color: #f8e6be;
+}
+.bh-panel .bh-locked:disabled {
+  background: #182532;
+  color: #aec1cb;
+  border-color: #314757;
+  cursor: default;
+  opacity: 1;
+}
+.bh-panel .bh-card > button:last-child {
+  margin-top: auto;
+}
+.bh-panel button:enabled:hover,
+.bh-panel button:enabled:active {
+  filter: brightness(1.13);
+}
+.bh-panel :is(button, summary):focus-visible {
+  outline: 3px solid #fac267;
+  outline-offset: 2px;
+}
+.bh-panel .bh-foot {
+  gap: 8px;
+}
+.bh-panel .bh-foot button {
+  flex: 1 1 118px;
+}
+@media (max-width: 540px) {
+  .bh-panel {
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .bh-panel button {
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+}

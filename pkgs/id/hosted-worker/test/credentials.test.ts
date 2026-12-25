@@ -166,3 +166,36 @@ test("refuses a D1 tenant without calling the signer (#15538)", async () => {
   db.prepare("UPDATE tenant_db SET state = 'suspended'").run();
   assert.deepEqual(await issueCredential(sql, session, "read", deps), { ok: false, reason: "tenant_not_active" });
 });
+
+test("clamps non-finite/fractional ttlSeconds and preserves SQL error when rollback revoke throws", async () => {
+  const { sql, deps, calls } = setup();
+  const nanRes = await issueCredential(sql, session, "read", { ...deps, ttlSeconds: Number.NaN });
+  assert.equal(nanRes.ok, true);
+  assert.equal(calls[0]?.ttlSeconds, 900);
+
+  const fracRes = await issueCredential(sql, session, "read", { ...deps, ttlSeconds: 42.9 });
+  assert.equal(fracRes.ok, true);
+  assert.equal(calls[1]?.ttlSeconds, 42);
+
+  const failingSql: CredentialSql = {
+    exec(query, ...params) {
+      if (/^\s*insert/i.test(query)) throw new Error("disk full");
+      return sql.exec(query, ...params);
+    },
+  };
+  await assert.rejects(
+    issueCredential(failingSql, session, "read", {
+      ...deps,
+      issuer: {
+        async issue() {
+          return "ephemeral-token";
+        },
+        async revoke() {
+          throw new Error("issuer timeout");
+        },
+      },
+    }),
+    /disk full/,
+  );
+  assert.equal(await revokeCredential(sql, "", deps.issuer, at), false);
+});

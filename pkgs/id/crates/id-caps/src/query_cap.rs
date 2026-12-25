@@ -47,7 +47,12 @@ use id_core::graph::cursor::Frontier;
 use id_core::graph::query::{
     GraphReadPolicy, Profile, Query, QueryError, QueryPage, Snapshot, run,
 };
+use id_core::graph::query_budget::{
+    BudgetedError, BudgetedSession, ExhaustionJournal, QueryBudget,
+};
 use id_core::signed_envelope::LogicalGraphId;
+
+use crate::query_policy::ClassifiedQueryContext;
 
 /// An attenuable reference naming one graph read: one logical graph,
 /// one declared query by digest, one pinned snapshot frontier, and an
@@ -502,6 +507,129 @@ pub fn serve(
     Ok(run(query, snapshot, &cap.policy(), profile)?)
 }
 
+const CAP_ID_DOMAIN: &[u8] = b"id/query-cap-id/v1\0";
+
+impl QueryCap {
+    /// A stable id for this cap: the capability a [`QueryBudget`] is
+    /// charged to and its exhaustion records name. Two caps differing in
+    /// any field, an attenuated expiry included, have different ids.
+    #[must_use]
+    pub fn id(&self) -> [u8; 32] {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(CAP_ID_DOMAIN);
+        hasher.update(self.graph.as_bytes());
+        hasher.update(&self.query_digest);
+        hasher.update(&self.frontier_pin.0);
+        hasher.update(&self.expires_at.to_le_bytes());
+        *hasher.finalize().as_bytes()
+    }
+}
+
+/// A budget account for reads under `cap` (IDEA-0541, #22865).
+#[must_use]
+pub fn budget_session(cap: &QueryCap, budget: QueryBudget) -> BudgetedSession {
+    BudgetedSession::new(cap.id(), budget)
+}
+
+/// Why [`serve_budgeted`] returned no page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BudgetedServeError {
+    /// The cap refused the read before the engine or the budget was touched.
+    Cap(ServeError),
+    /// The budget refused or ran out; an exhaustion is journaled.
+    Budget(BudgetedError),
+}
+
+impl fmt::Display for BudgetedServeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Cap(error) => write!(f, "{error}"),
+            Self::Budget(BudgetedError::InvalidBudget) => {
+                write!(f, "the query budget allows nothing")
+            }
+            Self::Budget(BudgetedError::Query(error)) => write!(f, "{error}"),
+            Self::Budget(BudgetedError::Exhausted(record)) => write!(
+                f,
+                "query budget exhausted: {} {} of {}",
+                record.dimension.name(),
+                record.used,
+                record.limit
+            ),
+        }
+    }
+}
+
+impl std::error::Error for BudgetedServeError {}
+
+/// Serve the read `cap` names under its declared budget.
+///
+/// The cap checks of [`serve`] run first, then the page runs through
+/// `session` (made with [`budget_session`]), which narrows the engine's
+/// limits to what is left of the budget and journals any exhaustion in
+/// `journal`.
+///
+/// # Errors
+///
+/// [`BudgetedServeError::Cap`] for an expired cap or a digest or frontier
+/// mismatch, or [`BudgetedServeError::Budget`] for the budget's refusal or
+/// the engine's own.
+#[allow(clippy::too_many_arguments)]
+pub fn serve_budgeted(
+    cap: &QueryCap,
+    query: &Query,
+    snapshot: &Snapshot,
+    profile: &Profile,
+    now: u64,
+    session: &mut BudgetedSession,
+    clock: &mut dyn FnMut() -> u64,
+    journal: &mut ExhaustionJournal,
+) -> Result<QueryPage, BudgetedServeError> {
+    if cap.is_expired(now) {
+        return Err(BudgetedServeError::Cap(ServeError::Expired));
+    }
+    if query.digest() != cap.query_digest {
+        return Err(BudgetedServeError::Cap(ServeError::DigestMismatch));
+    }
+    if snapshot.graph_frontier(&cap.graph) != cap.frontier_pin {
+        return Err(BudgetedServeError::Cap(ServeError::FrontierMismatch));
+    }
+    session
+        .run_page(query, snapshot, &cap.policy(), profile, clock, journal)
+        .map_err(BudgetedServeError::Budget)
+}
+
+/// Serve a query cap under server-resolved graph classifications.
+///
+/// The cap remains the graph authority; `context` can only narrow that
+/// authority by applying its classification, clearance, and origin rules.
+/// The ordinary cap checks run before the evaluator, as in [`serve`].
+///
+/// # Errors
+///
+/// [`ServeError`] for an expired cap, a digest or frontier mismatch,
+/// or the engine's own refusal of the read.
+pub fn serve_classified(
+    cap: &QueryCap,
+    query: &Query,
+    snapshot: &Snapshot,
+    profile: &Profile,
+    now: u64,
+    context: &ClassifiedQueryContext<'_>,
+) -> Result<QueryPage, ServeError> {
+    if cap.is_expired(now) {
+        return Err(ServeError::Expired);
+    }
+    if query.digest() != cap.query_digest {
+        return Err(ServeError::DigestMismatch);
+    }
+    if snapshot.graph_frontier(&cap.graph) != cap.frontier_pin {
+        return Err(ServeError::FrontierMismatch);
+    }
+    let authority = cap.policy();
+    let policy = context.policy(&authority);
+    Ok(run(query, snapshot, &policy, profile)?)
+}
+
 /// Serve a read under a path cap: check the cap against the
 /// presented query, snapshot, and instant, then run the engine
 /// under the cap's read policy.
@@ -537,13 +665,50 @@ pub fn serve_path(
     Ok(run(query, snapshot, &cap.policy(), profile)?)
 }
 
+/// Serve a read under a path cap and server-resolved graph classifications.
+///
+/// The cap remains the graph authority; `context` can only narrow that
+/// authority by applying its classification, clearance, and origin rules.
+/// Expiry, membership, and frontier checks run before the evaluator, as in
+/// [`serve_path`].
+///
+/// # Errors
+///
+/// [`ServeError`] for an expired cap, a digest outside the set, a frontier
+/// mismatch, or the engine's own refusal of the read.
+pub fn serve_path_classified(
+    cap: &QueryPathCap,
+    query: &Query,
+    snapshot: &Snapshot,
+    profile: &Profile,
+    now: u64,
+    context: &ClassifiedQueryContext<'_>,
+) -> Result<QueryPage, ServeError> {
+    if cap.is_expired(now) {
+        return Err(ServeError::Expired);
+    }
+    if !cap.names(query) {
+        return Err(ServeError::DigestNotInSet);
+    }
+    if snapshot.graph_frontier(&cap.graph) != cap.frontier_pin {
+        return Err(ServeError::FrontierMismatch);
+    }
+    let authority = cap.policy();
+    let policy = context.policy(&authority);
+    Ok(run(query, snapshot, &policy, profile)?)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    use std::collections::HashMap;
+
     use id_core::graph::query::{StoredAssertion, TermPattern, TriplePattern, Variable};
     use id_core::graph::term::{Term, Triple};
     use id_core::id_shape::{ContentId, HashProfile};
     use id_core::signed_envelope::EnvelopeId;
+
+    use crate::query_policy::{QueryOrigin, QuerySensitivity};
 
     use super::*;
 
@@ -606,6 +771,170 @@ mod tests {
         // policy never visits it, so exactly one row comes back.
         assert_eq!(page.rows.len(), 1);
         assert!(page.complete);
+    }
+
+    #[test]
+    fn budgeted_serve_charges_the_cap_and_journals_exhaustion() {
+        let snapshot = snapshot();
+        let query = query_for(7);
+        let cap = cap_for(&snapshot, &query, 1_000);
+        let budget = QueryBudget {
+            max_scanned: 1_000,
+            max_rows: 100,
+            max_pages: 1,
+            max_elapsed_ms: 1_000,
+        };
+        let mut session = budget_session(&cap, budget);
+        let mut journal = ExhaustionJournal::new();
+        let mut clock = || 0_u64;
+        let page = serve_budgeted(
+            &cap,
+            &query,
+            &snapshot,
+            &Profile::INITIAL,
+            500,
+            &mut session,
+            &mut clock,
+            &mut journal,
+        )
+        .unwrap();
+        assert_eq!(page.rows.len(), 1);
+
+        let Err(BudgetedServeError::Budget(BudgetedError::Exhausted(record))) = serve_budgeted(
+            &cap,
+            &query,
+            &snapshot,
+            &Profile::INITIAL,
+            500,
+            &mut session,
+            &mut clock,
+            &mut journal,
+        ) else {
+            panic!("a one-page budget refuses the second page");
+        };
+        assert_eq!(record.capability, cap.id());
+        assert_eq!(record.query, query.digest());
+        assert_eq!(journal.appended(), 1);
+
+        // Cap checks come first: an expired cap is refused without touching
+        // the budget or the journal.
+        let mut fresh = budget_session(&cap, budget);
+        assert_eq!(
+            serve_budgeted(
+                &cap,
+                &query,
+                &snapshot,
+                &Profile::INITIAL,
+                1_000,
+                &mut fresh,
+                &mut clock,
+                &mut journal,
+            ),
+            Err(BudgetedServeError::Cap(ServeError::Expired))
+        );
+        assert_eq!(journal.appended(), 1);
+        assert_ne!(cap.id(), cap.attenuate(900).unwrap().id());
+    }
+
+    #[test]
+    fn classified_serve_composes_clearance_with_cap_authority() {
+        let snapshot = snapshot();
+        let query = query_for(7);
+        let cap = cap_for(&snapshot, &query, 1_000);
+        let classifications = HashMap::from([
+            (graph(7), QuerySensitivity::S1),
+            (graph(8), QuerySensitivity::S0),
+        ]);
+        let allowed =
+            ClassifiedQueryContext::new(&classifications, QuerySensitivity::S1, QueryOrigin::Local);
+
+        let page =
+            serve_classified(&cap, &query, &snapshot, &Profile::INITIAL, 500, &allowed).unwrap();
+        // The cap grants graph 7 only; public graph 8 remains outside its
+        // authority even though it is classified below the caller's clearance.
+        assert_eq!(page.rows.len(), 1);
+        assert!(page.complete);
+
+        let unclassified = HashMap::new();
+        let denied =
+            ClassifiedQueryContext::new(&unclassified, QuerySensitivity::S1, QueryOrigin::Local);
+        let page =
+            serve_classified(&cap, &query, &snapshot, &Profile::INITIAL, 500, &denied).unwrap();
+        // Missing classifications default to S2, so the cap's graph is hidden
+        // from an S1 caller under low disclosure.
+        assert!(page.rows.is_empty());
+        assert!(page.complete);
+    }
+
+    #[test]
+    fn classified_path_serve_applies_the_same_clearance() {
+        let snapshot = snapshot();
+        let query = query_named(7, "s");
+        let cap = path_cap_for(&snapshot, std::slice::from_ref(&query), 1_000);
+        let classifications = HashMap::from([(graph(7), QuerySensitivity::S2)]);
+        let denied =
+            ClassifiedQueryContext::new(&classifications, QuerySensitivity::S1, QueryOrigin::Local);
+
+        let page = serve_path_classified(&cap, &query, &snapshot, &Profile::INITIAL, 500, &denied)
+            .unwrap();
+        assert!(page.rows.is_empty());
+        assert!(page.complete);
+    }
+
+    #[test]
+    fn classified_serving_keeps_cap_refusal_precedence() {
+        let snapshot = snapshot();
+        let query = query_for(7);
+        let mut cap = cap_for(&snapshot, &query, 1_000);
+        let classifications = HashMap::new();
+        let context =
+            ClassifiedQueryContext::new(&classifications, QuerySensitivity::S3, QueryOrigin::Local);
+
+        assert_eq!(
+            serve_classified(&cap, &query, &snapshot, &Profile::INITIAL, 1_000, &context)
+                .unwrap_err(),
+            ServeError::Expired
+        );
+        assert_eq!(
+            serve_classified(
+                &cap,
+                &query_for(8),
+                &snapshot,
+                &Profile::INITIAL,
+                500,
+                &context,
+            )
+            .unwrap_err(),
+            ServeError::DigestMismatch
+        );
+
+        cap.frontier_pin = Frontier([9; 32]);
+        assert_eq!(
+            serve_classified(&cap, &query, &snapshot, &Profile::INITIAL, 500, &context)
+                .unwrap_err(),
+            ServeError::FrontierMismatch
+        );
+
+        let mut path = path_cap_for(&snapshot, std::slice::from_ref(&query), 1_000);
+        path.frontier_pin = Frontier([9; 32]);
+        // Membership refusal precedes a wrong frontier, just as in `serve_path`.
+        assert_eq!(
+            serve_path_classified(
+                &path,
+                &query_for(8),
+                &snapshot,
+                &Profile::INITIAL,
+                500,
+                &context,
+            )
+            .unwrap_err(),
+            ServeError::DigestNotInSet
+        );
+        assert_eq!(
+            serve_path_classified(&path, &query, &snapshot, &Profile::INITIAL, 500, &context,)
+                .unwrap_err(),
+            ServeError::FrontierMismatch
+        );
     }
 
     #[test]

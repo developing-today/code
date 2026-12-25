@@ -57,6 +57,15 @@ fn base_eligible(surface: &Value, job: &Job) -> (bool, String) {
             format!("{} is not in this surface's targets", job.repo),
         );
     }
+    if job.laptop_tiers.is_some()
+        && (surf_str(surface, "workflow") != "fleet-command.yml"
+            || surface.get("laptop_tiers_input").and_then(Value::as_bool) != Some(true))
+    {
+        return (
+            false,
+            "this surface does not declare the fleet-command laptop_tiers input".to_string(),
+        );
+    }
     (true, "eligible".to_string())
 }
 
@@ -296,6 +305,26 @@ pub(super) fn reject_proxy_credential_in_command(command: &str, proxy_url: Optio
     Ok(())
 }
 
+/// #30376: an empty/whitespace command must die here, before any
+/// network call — dispatched verbatim it only fails in the
+/// workflow's setup job (org-run run 51655553112), burning a run
+/// and naming no producer. The caller that built the job owns the
+/// fix; this refusal names the repo/ref it targeted.
+pub(super) fn reject_empty_command(job: &Job) -> R<()> {
+    if job.command.trim().is_empty() {
+        return Err(Die(format!(
+            "refusing dispatch: empty command for {}@{} — the dispatch producer must supply a non-empty command (#30376)",
+            job.repo,
+            if job.git_ref.is_empty() {
+                "(default branch)"
+            } else {
+                &job.git_ref
+            }
+        )));
+    }
+    Ok(())
+}
+
 impl GithubActionsAdapter {
     /// The fleet-run workflow inputs for a job. Cache options travel
     /// in a `jobs` entry (the workflows that accept bare repo/command
@@ -344,6 +373,16 @@ impl GithubActionsAdapter {
             }
             if let Some(minutes) = job.timeout_minutes {
                 inputs.insert("timeout_minutes".into(), json!(minutes.to_string()));
+            }
+            if let Some(tiers) = &job.laptop_tiers {
+                if self
+                    .surface
+                    .get("laptop_tiers_input")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                {
+                    inputs.insert("laptop_tiers".into(), json!(tiers));
+                }
             }
             if let Some(id) = dispatch_id {
                 inputs.insert("dispatch_id".into(), json!(id));
@@ -428,6 +467,12 @@ impl GithubActionsAdapter {
             // dispatch does not silently consume Blacksmith
             // minutes outside the budget/ledger (Codex P2).
             inputs.insert("setup_runner".into(), json!(self.runner_name(job)));
+            // #30376: name this producer on every org-run dispatch.
+            // Malformed dispatches (empty command, run 51655553112)
+            // arrived with producer=<unset>, so the setup job could
+            // not attribute them; fleet placement is the producer
+            // for every dispatch this adapter sends.
+            inputs.insert("producer".into(), json!("fleet-queue-placement"));
         }
         if self.runner_name(job) == "blacksmith" {
             inputs.insert("runner".into(), json!("blacksmith"));
@@ -446,6 +491,7 @@ impl GithubActionsAdapter {
     }
 
     fn dispatch_workflow(&self, job: &Job, gh: &dyn Gh) -> R<DispatchResult> {
+        reject_empty_command(job)?;
         // #15651 leak boundary: the command below becomes GitHub
         // run metadata the moment it is POSTed, so a command
         // carrying a locally-resolvable credential value dies here
@@ -857,17 +903,16 @@ impl Adapter for BlacksmithAdapter {
 
 pub struct CodespaceAdapter {
     surface: Value,
-    scope: RefCell<Option<bool>>,
+    scope: std::cell::Cell<Option<bool>>,
 }
 
 impl CodespaceAdapter {
     fn scope_ok(&self, gh: &dyn Gh) -> bool {
-        let mut slot = self.scope.borrow_mut();
-        if let Some(v) = *slot {
+        if let Some(v) = self.scope.get() {
             return v;
         }
         let ok = gh.codespace_list().is_ok();
-        *slot = Some(ok);
+        self.scope.set(Some(ok));
         ok
     }
 }
@@ -1064,7 +1109,7 @@ pub(super) fn adapter_for(surface: &Value) -> Option<Box<dyn Adapter>> {
         })),
         "codespace" => Some(Box::new(CodespaceAdapter {
             surface: surface.clone(),
-            scope: RefCell::new(None),
+            scope: std::cell::Cell::new(None),
         })),
         "laptop" => Some(Box::new(LaptopAdapter {
             surface: surface.clone(),

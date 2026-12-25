@@ -17,11 +17,55 @@ name: id docs
 # pkgs/id/book/operations/deploying-this-book.md.
 
 on:
+  pull_request:
+    paths:
+      - ".github/workflows/id-docs.yml"
+      - "pkgs/id/apps/**/app.toml"
+      - "pkgs/id/apps/**/web/build.sh"
+      - "pkgs/id/examples/tutorials/notes-wall/app.toml"
+      - "pkgs/id/examples/tutorials/notes-wall/web/build.sh"
+      - "pkgs/id-explorer/catalog.py"
+      - "pkgs/id-explorer/services/**/index.html"
+      - "pkgs/id/book/reference/app-roster.md"
+      - "pkgs/id/scripts/app_roster.py"
+      - "pkgs/id/scripts/test_app_roster.py"
   push:
     branches: [main]
+    paths:
+      - ".github/workflows/id-docs.yml"
+      - "flake.nix"
+      - "flake.lock"
+      - "lib/default.nix"
+      - "scripts/docs-check/**"
+      - "pkgs/id/book/**"
+      - "pkgs/id/book.toml"
+      - "pkgs/id/docs.nix"
+      # Main also validates the generated roster, browser targets and ID contracts.
+      - "pkgs/id/apps/**/app.toml"
+      - "pkgs/id/apps/**/web/build.sh"
+      - "pkgs/id/examples/tutorials/notes-wall/app.toml"
+      - "pkgs/id/examples/tutorials/notes-wall/web/build.sh"
+      - "pkgs/id-explorer/catalog.py"
+      - "pkgs/id-explorer/services/**/index.html"
+      - "pkgs/id-explorer/src/app-metadata.json"
+      - "pkgs/id-explorer/store/cabinet-icons/**/*.svg"
+      - "pkgs/id/scripts/app_roster.py"
+      - "pkgs/id/scripts/test_app_roster.py"
+      - "pkgs/id/contract/shell-contract.v1.json"
+      - "pkgs/id/examples/roc-gemini/platform.roc"
+      - "pkgs/id/examples/roc-gemini/demo.roc"
+      - "pkgs/id/examples/roc-world/platform.roc"
+      - "pkgs/id/crates/id-core/src/world_presentation.rs"
+      - "pkgs/id/web/src/world.ts"
   schedule:
     - cron: "17 7 * * *"
   workflow_dispatch:
+
+# Let active builds and Pages publication finish. Only the latest pending
+# main push per book is needed. Manual, nightly and PR checks are independent.
+concurrency:
+  group: docs-${{ github.workflow }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.run_id }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -39,6 +83,18 @@ jobs:
 
       - name: Validate book structure, links, tables, headings, and Mermaid
         run: PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/docs-check/check_books.py --book id
+
+      - name: Test manifest-derived app roster
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s pkgs/id/scripts -p "test_app_roster.py"
+
+      - name: Check manifest-derived app roster
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -B pkgs/id/scripts/app_roster.py --check
+
+      # Use the actual release generator. Its output stays in the CI checkout:
+      # this validates browser target presence without publishing or comparing
+      # against the deliberately regenerated release catalog.
+      - name: Validate Launchpad browser target declarations
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -B pkgs/id-explorer/catalog.py --write
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
 

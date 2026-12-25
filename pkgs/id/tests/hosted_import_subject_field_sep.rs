@@ -1,17 +1,22 @@
 //! Body.subject ContentId separation oracle for HostedImportAdmission
 //! (P-ING-05, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MAX_ANNOTATION_BYTES_PER_HOOK,
-    MAX_ANNOTATIONS_PER_HOOK, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MAX_ANNOTATION_BYTES_PER_HOOK, MAX_ANNOTATIONS_PER_HOOK,
+    MemoryOperationLedger, MemoryOutboxJournal, OperationId, OperationLedger, OutboxEvent,
+    OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -131,8 +136,16 @@ fn gate_with_budget(max_bytes: u64) -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 #[test]
@@ -161,20 +174,38 @@ fn hosted_distinct_body_subjects_produce_distinct_envelopes_and_refuse_rebind() 
     );
 
     let HostedImportAdmissionOutcome::Committed { receipt: r1, .. } = admission
-        .admit_import(OperationId::new("hi-subj-1").unwrap(), &env_a, false, &ctx(), |_e, _v| Ok(()))
+        .admit_import(
+            OperationId::new("hi-subj-1").unwrap(),
+            &env_a,
+            false,
+            &ctx(),
+            |_e, _v| Ok(()),
+        )
         .unwrap()
     else {
         panic!("expected Committed");
     };
 
     let err = admission
-        .admit_import(OperationId::new("hi-subj-1").unwrap(), &env_b, false, &ctx(), |_e, _v| Ok(()))
+        .admit_import(
+            OperationId::new("hi-subj-1").unwrap(),
+            &env_b,
+            false,
+            &ctx(),
+            |_e, _v| Ok(()),
+        )
         .unwrap_err();
     assert_eq!(err.stage(), "replay");
     assert_eq!(err.class(), "replay");
 
     let HostedImportAdmissionOutcome::Committed { receipt: r2, .. } = admission
-        .admit_import(OperationId::new("hi-subj-2").unwrap(), &env_b, false, &ctx(), |_e, _v| Ok(()))
+        .admit_import(
+            OperationId::new("hi-subj-2").unwrap(),
+            &env_b,
+            false,
+            &ctx(),
+            |_e, _v| Ok(()),
+        )
         .unwrap()
     else {
         panic!("expected Committed");

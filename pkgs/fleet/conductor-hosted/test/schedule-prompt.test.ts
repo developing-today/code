@@ -30,3 +30,19 @@ test("the laptop conductor holds the hosted lease around its session cycle", () 
   expect(record).toBeGreaterThan(finalize);
   expect(release).toBeGreaterThan(record);
 });
+
+test("conductor queue claims derive a fresh worker and lane from the current session", () => {
+  // Oracle: every scheduled session must claim under the identity returned
+  // for its own OpenCode session, never the shared/stale `conductor` lane.
+  const identity = prompt.indexOf("SESSION-BOUND QUEUE CLAIM IDENTITY");
+  const dispatch = prompt.indexOf("PHASE 2 — DISPATCH");
+
+  expect(identity).toBeGreaterThanOrEqual(0);
+  expect(identity).toBeLessThan(dispatch);
+  expect(prompt).toContain("conductor.ts identity");
+  expect(prompt).toContain("OPENCODE_SESSION_ID");
+  expect(prompt).toContain("--worker");
+  expect(prompt).toContain("--lane");
+  expect(prompt).toContain("--session-id");
+  expect(prompt).toContain("Do not use the bare `conductor` identity");
+});

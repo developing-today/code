@@ -689,7 +689,26 @@ def _judge_a_label(label, host):
     # fullwidth solidus U+FF0F, a space-class character such as
     # U+2000, or an ignored codepoint) passed every check while the
     # Worker's WHATWG validator refuses the label outright (#588).
-    mapped = unicodedata.normalize("NFKC", decoded).lower()
+    normalized = unicodedata.normalize("NFKC", decoded)
+    lowered = normalized.lower()
+    # UTS-46 preserves the Cherokee uppercase letters U+13A0-U+13F4:
+    # they are PVALID there and the Worker's WHATWG validator accepts
+    # a label carrying one, but Python's lower() maps each of them to
+    # the Cherokee lowercase block (U+AB70-U+ABC4), so the plain
+    # lower() above would refuse every such label (#24047, from the
+    # Codex review of PR #3774). Restore each Cherokee uppercase
+    # letter the full-string lower() folded, walking the two strings
+    # in step (a character's lower() can expand, e.g. U+0130, so the
+    # spans are aligned per character, not by index).
+    mapped_chars = []
+    pos = 0
+    for c in normalized:
+        span = lowered[pos : pos + len(c.lower())]
+        pos += len(span)
+        if 0x13A0 <= ord(c) <= 0x13F4:
+            span = c
+        mapped_chars.append(span)
+    mapped = "".join(mapped_chars)
     mapped = mapped.translate({cp: None for cp in _UTS46_IGNORED})
     if mapped != decoded:
         raise ValueError(
@@ -1343,7 +1362,7 @@ def _split_userinfo(url):
     return stripped, f"Basic {token.decode('ascii')}"
 
 
-def _apply_userinfo_auth(req):
+def _apply_userinfo_auth(req, relative_base=None):
     # Point a Request at its userinfo-stripped URL and (re)derive its
     # Authorization header from that URL's own userinfo (#622).
     # Redirect handling needs the re-derivation, not just the strip:
@@ -1352,7 +1371,30 @@ def _apply_userinfo_auth(req):
     # Authorization would leak to a redirect target that carries no
     # credentials of its own, and a credentialed target would be
     # fetched with the previous hop's credentials (or none).
+    # The request's credentialed form is remembered on the request
+    # itself: urllib resolves a relative Location against full_url —
+    # the stripped form — while the Worker resolves it against the
+    # credentialed URL (new URL(location, current) in src/lib.ts),
+    # whose userinfo a relative reference retains (#23203). A target
+    # reached by a relative reference from a credentialed same-origin
+    # URL therefore inherits that URL's credentials; an absolute
+    # target (relative_base=None) inherits nothing.
+    req._credentialed_url = req.full_url
     stripped, auth = _split_userinfo(req.full_url)
+    if auth is None and relative_base is not None:
+        base_stripped, base_auth = _split_userinfo(relative_base)
+        base_parts = urlsplit(base_stripped)
+        parts = urlsplit(stripped)
+        if (
+            base_auth is not None
+            and parts.scheme == base_parts.scheme
+            and parts.netloc == base_parts.netloc
+        ):
+            auth = base_auth
+            base_userinfo = urlparse(relative_base).netloc.rpartition("@")[0]
+            req._credentialed_url = parts._replace(
+                netloc=f"{base_userinfo}@{parts.netloc}"
+            ).geturl()
     if stripped != req.full_url:
         req.full_url = stripped
     if req.has_header("Authorization"):
@@ -1360,6 +1402,23 @@ def _apply_userinfo_auth(req):
     if auth is not None:
         req.add_header("Authorization", auth)
     return req
+
+
+def _relative_redirect_base(req, headers):
+    # The credentialed URL a redirect's Location resolves against when
+    # the Location is a relative reference (no scheme, no authority):
+    # WHATWG resolution retains the base's userinfo for such targets
+    # (#23203). An absolute or protocol-relative Location carries its
+    # own authority and inherits nothing — None.
+    if not headers:
+        return None
+    location = headers.get("location") or headers.get("uri")
+    if not location:
+        return None
+    parts = urlsplit(location)
+    if parts.scheme or parts.netloc:
+        return None
+    return getattr(req, "_credentialed_url", req.full_url)
 
 
 class _ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -1377,8 +1436,11 @@ class _ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
         followed = super().redirect_request(req, fp, code, msg, headers, newurl)
         if followed is not None:
             # A redirect target carrying userinfo fetches the same way
-            # as a start URL with userinfo (#622).
-            _apply_userinfo_auth(followed)
+            # as a start URL with userinfo (#622); a target reached by
+            # a relative Location from a credentialed URL inherits
+            # that URL's credentials, as the Worker's resolution
+            # against the credentialed URL does (#23203).
+            _apply_userinfo_auth(followed, _relative_redirect_base(req, headers))
         return followed
 
 

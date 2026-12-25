@@ -25,3 +25,36 @@ expect match Pig.start(2) {
         }
     }
 }
+
+expect {
+    tape = [Pig.Action.Roll(Pig.Player.First), Pig.Action.Roll(Pig.Player.Second)]
+    match (Pig.replay_bounded(37, tape, 2), Pig.replay(37, tape)) {
+        (Ok(bounded), Ok(original)) =>
+            bounded.state.rng == original.state.rng and
+            bounded.state.sequence == original.state.sequence and
+            bounded.state.held == original.state.held and
+            match bounded.accepted {
+                [first, second] => match (first.result, second.result) {
+                    (Pig.Result.Rolled(1), Pig.Result.Rolled(3)) => first.ordinal == 1 and second.ordinal == 2
+                    _ => Bool.False
+                }
+                _ => Bool.False
+            }
+        _ => Bool.False
+    }
+}
+
+expect match Pig.replay_bounded(37, [Pig.Action.Roll(Pig.Player.First), Pig.Action.Roll(Pig.Player.Second)], 1) {
+    Err(TooManyActions) => Bool.True
+    _ => Bool.False
+}
+
+expect match Pig.replay_bounded(37, [Pig.Action.Roll(Pig.Player.Second)], 1) {
+    Err(InvalidReplay(Pig.ReplayFailure.Rejected({ ordinal: 1, reason: Pig.Failure.WrongPlayer }))) => Bool.True
+    _ => Bool.False
+}
+
+expect match Pig.replay_bounded(37, [], 0) {
+    Ok(initial) => initial.state.sequence == 0 and List.is_empty(initial.accepted)
+    _ => Bool.False
+}

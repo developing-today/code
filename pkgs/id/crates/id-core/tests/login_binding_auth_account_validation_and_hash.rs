@@ -39,19 +39,31 @@ fn auth_account_validation_and_oidc_subject_hashing() {
 
     assert!(matches!(
         AuthAccount::oidc("", "sub"),
-        Err(BindingError::Field { field: "issuer", .. })
+        Err(BindingError::Field {
+            field: "issuer",
+            ..
+        })
     ));
     assert!(matches!(
         AuthAccount::oidc("https://idp.example", ""),
-        Err(BindingError::Field { field: "subject", .. })
+        Err(BindingError::Field {
+            field: "subject",
+            ..
+        })
     ));
     let long = "x".repeat(MAX_TEXT_BYTES + 1);
     assert!(matches!(
         AuthAccount::opaque(&long),
-        Err(BindingError::Field { field: "account_id", .. })
+        Err(BindingError::Field {
+            field: "account_id",
+            ..
+        })
     ));
     assert!(matches!(
         AuthAccount::opaque(""),
-        Err(BindingError::Field { field: "account_id", .. })
+        Err(BindingError::Field {
+            field: "account_id",
+            ..
+        })
     ));
 }

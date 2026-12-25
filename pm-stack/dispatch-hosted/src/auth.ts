@@ -55,7 +55,7 @@ export function callerTableState(raw: unknown): CallerTableState {
     table.set(sha, {
       label: typeof r.label === "string" ? r.label : undefined,
       routes: Array.isArray(r.routes) ? r.routes.filter((x): x is string => typeof x === "string") : [],
-      active: r.active !== false,
+      active: r.active === true,
     });
   }
   return table.size > 0 ? { kind: "ready", table } : { kind: "unconfigured" };

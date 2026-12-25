@@ -381,6 +381,23 @@ mod tests {
         )];
         assert_eq!(run_cache_status(&[], &tiers, &config), EXIT_UNRESOLVED);
     }
+
+    // Oracle: #26144 — the status line carries the mint path's
+    // health as `mint=<word>`, which the init-ensure gate reads; a
+    // status object without it (an older daemon, the CF tier)
+    // leaves the line as it was.
+    #[test]
+    fn status_line_carries_the_mint_health() {
+        let resp = serde_json::json!({"status": {
+            "live_entries": 0, "hits": 0, "misses": 3, "min_ttl_secs": 0,
+            "uptime_secs": 40, "kinds": {},
+            "mint": {"health": "dead", "consecutive_failures": 3},
+        }});
+        let line = summarize_status(&resp);
+        assert!(line.ends_with(" uptime=40s mint=dead"), "{line}");
+        let older = serde_json::json!({"status": {"uptime_secs": 40}});
+        assert!(summarize_status(&older).ends_with(" uptime=40s"));
+    }
 }
 
 /// One daemon's status object as a single tab-separated line:
@@ -397,8 +414,17 @@ fn summarize_status(resp: &serde_json::Value) -> String {
             rows.join(" ")
         })
         .unwrap_or_default();
+    // The mint path's health (#26144), when the daemon reports it:
+    // the init-ensure gate restarts a daemon whose line says
+    // `mint=dead` even though its status plane answers.
+    let mint = status
+        .get("mint")
+        .and_then(|m| m.get("health"))
+        .and_then(|h| h.as_str())
+        .map(|h| format!(" mint={h}"))
+        .unwrap_or_default();
     format!(
-        "entries={} kinds:[{kinds}] hits={} misses={} min_ttl={}s uptime={}s",
+        "entries={} kinds:[{kinds}] hits={} misses={} min_ttl={}s uptime={}s{mint}",
         status
             .get("live_entries")
             .and_then(|v| v.as_u64())

@@ -6,16 +6,16 @@ ID worlds name governance actions as attenuable capabilities. Tracking issue [#1
 
 `id-caps::governance::GovernanceScopes` recognizes eight action bits plus `DELEGATE`. Its moderator preset is actions 1–5 only. No action implies another, particularly **succeed**. Attenuation requires `DELEGATE` and a subset of the holder's bits.
 
-| Action | Meaning | Current runtime |
-| --- | --- | --- |
-| **flag** | Raise a safety report | In-world safety report facts exist; existing entry-point authorization is not migrated to explicit bearer governance grants |
-| **hide** | Suppress content pending decision | No explicit bearer-governance hide operation |
-| **close-report** | Decide a report (`Actioned`, `NoAction`, `Duplicate`) | Signed `SignedClosure` / `ClosureLog` in the operator directory; not an explicit bearer governance use |
-| **decide-appeal** | Decide a contested action | Signed `SignedAppeal` / `AppealLog`; reversal remains a separate authorized operation |
-| **revoke** | Remove a capability tree | World journal `Revoked`; existing role/admin and participant moderation paths remain |
-| **admit** | Lift an account's expulsion | `WorldHandle::admit`, journal `Admitted`, persist-before-apply; existing `Authority` gate |
-| **expel** | Remove an account and revoke its live capability trees | `WorldHandle::expel`, journal `Expelled` plus revocations, mint refusal until readmission; existing `Authority` gate |
-| **succeed** | Transfer world succession | Explicit SUCCEED grants can be provisioned and authenticated; **no succession-transfer runtime yet** |
+| Action            | Meaning                                                | Current runtime                                                                                                             |
+| ----------------- | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| **flag**          | Raise a safety report                                  | In-world safety report facts exist; existing entry-point authorization is not migrated to explicit bearer governance grants |
+| **hide**          | Suppress content pending decision                      | No explicit bearer-governance hide operation                                                                                |
+| **close-report**  | Decide a report (`Actioned`, `NoAction`, `Duplicate`)  | Signed `SignedClosure` / `ClosureLog` in the operator directory; not an explicit bearer governance use                      |
+| **decide-appeal** | Decide a contested action                              | Signed `SignedAppeal` / `AppealLog`; reversal remains a separate authorized operation                                       |
+| **revoke**        | Remove a capability tree                               | World journal `Revoked`; existing role/admin and participant moderation paths remain                                        |
+| **admit**         | Lift an account's expulsion                            | `WorldHandle::admit`, journal `Admitted`, persist-before-apply; existing `Authority` gate                                   |
+| **expel**         | Remove an account and revoke its live capability trees | `WorldHandle::expel`, journal `Expelled` plus revocations, mint refusal until readmission; existing `Authority` gate        |
+| **succeed**       | Transfer world succession                              | Explicit SUCCEED grants can be provisioned and authenticated; **no succession-transfer runtime yet**                        |
 
 Expulsion differs from revocation: expel blocks new capabilities acting for the account, whereas revoke disables one capability tree. Readmission does not resurrect revoked capabilities.
 

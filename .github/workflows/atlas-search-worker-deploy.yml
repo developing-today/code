@@ -3,6 +3,7 @@ name: Atlas Search automatic Worker release
 # Atlas remains owned by its programme (#14866); its releases therefore use
 # the Atlas cf configuration rather than the shared generic Worker workflow.
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths:

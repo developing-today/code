@@ -8,6 +8,8 @@
  * - Escape: close panel
  * - Enter / F3: find next
  * - Shift+Enter / Shift+F3: find previous
+ * - ArrowDown / ArrowUp: find next / previous (from the search field)
+ * - Tab / Shift+Tab: cycle focus within the open panel
  */
 
 import { keymap } from "prosemirror-keymap";
@@ -138,6 +140,51 @@ function createPanel(container: HTMLElement): HTMLElement {
   return panel;
 }
 
+/** Focusable controls inside the panel, in DOM order, skipping disabled
+ * controls and anything inside a hidden row (e.g. the replace row when
+ * only find is open). */
+function panelFocusables(panelEl: HTMLElement): HTMLElement[] {
+  const selector = "input, button, select, textarea, [tabindex]";
+  return Array.from(panelEl.querySelectorAll<HTMLElement>(selector)).filter((el) => {
+    if (el instanceof HTMLInputElement || el instanceof HTMLButtonElement) {
+      if (el.disabled) return false;
+    }
+    if (el.getAttribute("tabindex") === "-1") return false;
+    // Walk up to the panel: a row hidden with display:none or hidden hides its controls.
+    let node: HTMLElement | null = el;
+    while (node && node !== panelEl) {
+      if (node.hidden || node.style.display === "none") return false;
+      if (typeof window !== "undefined" && window.getComputedStyle(node).display === "none") return false;
+      node = node.parentElement;
+    }
+    return true;
+  });
+}
+
+/**
+ * Keep Tab / Shift+Tab cycling inside the open panel (#26284). Without a
+ * trap, keyboard focus walks out into the document behind the panel while
+ * the panel is still open, and the search flow is no longer operable by
+ * keyboard alone. Focus still leaves the panel the moment it closes:
+ * Escape restores focus to the editor via closeSearchPanel.
+ */
+function trapPanelTab(panelEl: HTMLElement, e: KeyboardEvent): void {
+  const focusables = panelFocusables(panelEl);
+  if (focusables.length === 0) return;
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const active = document.activeElement as HTMLElement | null;
+  if (e.shiftKey) {
+    if (active === first || !active || !panelEl.contains(active)) {
+      e.preventDefault();
+      last.focus();
+    }
+  } else if (active === last || !active || !panelEl.contains(active)) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+
 /** Wire up the search panel event handlers. */
 function setupPanelEvents(): void {
   const { panelEl, searchInput, replaceInput } = panelState;
@@ -146,21 +193,35 @@ function setupPanelEvents(): void {
   const view = panelState.view;
   if (!view) return;
 
+  // Tab cycles within the panel and Escape closes it from any control (#26284).
+  panelEl.addEventListener("keydown", (e: KeyboardEvent) => {
+    if (e.key === "Tab") {
+      trapPanelTab(panelEl, e);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeSearchPanel(view);
+    }
+  });
+
   // Search input: live update on typing
   searchInput.addEventListener("input", () => syncQuery(view));
 
-  // Enter = next, Shift+Enter = prev
+  // Enter / ArrowDown = next, Shift+Enter / ArrowUp = prev
   searchInput.addEventListener("keydown", (e: KeyboardEvent) => {
-    if (e.key === "Enter") {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      findNext(view.state, view.dispatch, view);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      findPrev(view.state, view.dispatch, view);
+    } else if (e.key === "Enter") {
       e.preventDefault();
       if (e.shiftKey) {
         findPrev(view.state, view.dispatch, view);
       } else {
         findNext(view.state, view.dispatch, view);
       }
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      closeSearchPanel(view);
     } else if (e.key === "F3") {
       e.preventDefault();
       if (e.shiftKey) {
@@ -174,10 +235,7 @@ function setupPanelEvents(): void {
   if (replaceInput) {
     replaceInput.addEventListener("input", () => syncQuery(view));
     replaceInput.addEventListener("keydown", (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        closeSearchPanel(view);
-      } else if (e.key === "Enter") {
+      if (e.key === "Enter") {
         e.preventDefault();
         replaceNext(view.state, view.dispatch, view);
         updateMatchCount(view);

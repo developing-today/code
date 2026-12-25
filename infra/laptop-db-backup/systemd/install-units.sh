@@ -10,7 +10,14 @@ if [[ $# -ne 0 ]]; then
   exit 2
 fi
 set -euo pipefail
-LDB_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# Anchor on the resolved script path (#24250): invoking through a
+# symlink must use the real tree, never the symlink's decoy tree.
+script_path="$(readlink -f -- "$0" 2>/dev/null)" || script_path=""
+if [[ -z $script_path ]]; then
+  printf 'install-units.sh: cannot resolve script path\n' >&2
+  exit 1
+fi
+LDB_DIR="$(cd "$(dirname "$script_path")/.." && pwd -P)"
 UNIT_DIR="$HOME/.config/systemd/user"
 mkdir -p "$UNIT_DIR"
 for u in laptop-db-backup-pm-projector.service laptop-db-backup-pm-projector.timer laptop-db-backup-fleet-metadata.service laptop-db-backup-fleet-metadata.timer laptop-db-backup-user-prompts.service laptop-db-backup-user-prompts.timer laptop-db-backup-t3code-statev2.service laptop-db-backup-t3code-statev2.timer laptop-db-backup-ready-for-agent.service laptop-db-backup-ready-for-agent.timer; do

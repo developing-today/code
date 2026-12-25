@@ -19,7 +19,34 @@ The [capability catalogue](evidence/capability-catalogue.csv) describes **36 pro
 
 **Fuel, fees and bounds.** Wasmtime guest calls use instruction fuel under the configured engine. The provider manifest exposes operational bounds and no fee field. The `host_unit_proposal` column proposes what a host might count, such as bytes hashed, active watches or rows visited. These quantities are neither measured instruction fuel nor currently assessed token charges. The CSV retains the Rust bound expressions by name, including dynamic world limits. A reserved price or fee schedule would need a version, refusal behavior, a settlement rule and a calibration fixture. [Sandbox][sandbox] · [Registry bounds][reg] · [Guest settlement][burn]
 
-**Keeping it current.** On the authorized laptop, extend the production manifest, executor or explicit unsupported disposition, Roc declaration if applicable, and the two-provider-aware exit proof together. Regenerate from the host macro plus `CLIENT_CATALOG_ENTRIES`, resolve the referenced argument and bound declarations, and compare the ordered names, public kind, class and ceiling against the assembled registry. Reject duplicate rows, new unclassified kinds and missing evidence links. Attach separate test evidence before a per-target cell changes from unverified to supported. Keep discovery, failed execution, successful execution and hardware evidence distinguishable. The proposed cross-host oracle feeds the same request to two equivalent profiles with the same grants and asserts the same protocol disposition, payload contract and visible effect count. The [existing exit proof][exit] and [authority-boundary test][audit] provide independent local expectations. Use the current tracking issue and book identifiers for subsequent additions.
+**Keeping it current.** In the same reviewed change, extend the production manifest, executor or explicit unsupported disposition, Roc declaration if applicable, and the two-provider-aware exit proof together. Regenerate from the host macro plus `CLIENT_CATALOG_ENTRIES`, resolve the referenced argument and bound declarations, and compare the ordered names, public kind, class and ceiling against the assembled registry. Reject duplicate rows, new unclassified kinds and missing evidence links. Attach separate test evidence before a per-target cell changes from unverified to supported. Keep discovery, failed execution, successful execution and hardware evidence distinguishable. The proposed cross-host oracle feeds the same request to two equivalent profiles with the same grants and asserts the same protocol disposition, payload contract and visible effect count. The [existing exit proof][exit] and [authority-boundary test][audit] provide independent local expectations. Use the current tracking issue and book identifiers for subsequent additions.
+
+Validate the historical CSV and compare it with the compiled registry on a
+Fleet runner. Set `ref` to the full SHA you pushed, not a moving branch. The
+temporary export is created on the runner; neither source file is changed.
+
+```sh
+command=$(cat <<'FLEET'
+set -eu
+registry=$(mktemp)
+trap 'rm -f "$registry"' EXIT
+nix develop --accept-flake-config ./pkgs/id --command bash -c '
+  set -eu
+  cd pkgs/id
+  cargo run --locked --quiet -p id-caps --example export_provider_catalogue > "$1"
+' bash "$registry" >&2
+python3 -I pkgs/id/scripts/check_capability_catalogue.py --registry "$registry"
+FLEET
+)
+fleet queue dispatch --repo developing-today/code --ref "$ref" \
+  --command "$command" --dispatch --json
+```
+
+Save the returned [Fleet run](../../../fleet/doc/agents/remote-build-and-test.md)
+and read its JSON report. Added, removed, reordered, or changed providers
+are review findings, not automatic changes to the CSV. A successful run
+means the comparison was valid, not that drift was absent. The comparison
+does not prove executor availability, grant changes, or target support.
 
 [reg]: https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/crates/id-caps/src/world_caps.rs
 [dispatch]: https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/crates/id-worlds/src/world/actor/execution.rs#L1204

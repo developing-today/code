@@ -8,6 +8,15 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+/// Resolves the `fleet` binary under test (#24851): a runtime
+/// `CARGO_BIN_EXE_fleet` (set when the test package has been
+/// relocated) wins over the compile-time path Cargo baked in.
+fn fleet_bin() -> std::path::PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_fleet")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_BIN_EXE_fleet")))
+}
+
 struct TestDir(PathBuf);
 
 impl TestDir {
@@ -99,7 +108,7 @@ fn run_fleet(
     args: &[&str],
     recheck_attached: bool,
 ) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_fleet"))
+    Command::new(fleet_bin())
         .args(args)
         .env("PATH", path)
         .env("HOME", &dir.0)
@@ -116,7 +125,7 @@ fn run_fleet(
 
 #[test]
 fn ssh_registry_help_lists_sessions_and_sweep() {
-    let output = Command::new(env!("CARGO_BIN_EXE_fleet"))
+    let output = Command::new(fleet_bin())
         .args(["help", "ssh"])
         .output()
         .expect("run fleet help");

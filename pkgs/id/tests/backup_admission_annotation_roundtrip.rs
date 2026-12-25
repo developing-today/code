@@ -87,10 +87,16 @@ use id::admission::Annotation;
 
 struct TagPrep(HookId);
 impl PrepareHook for TagPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "bk" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "bk"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        PrepareDecision::Annotate(vec![Annotation::new("bk", "tier", b"cold".to_vec()).unwrap()])
+        PrepareDecision::Annotate(vec![
+            Annotation::new("bk", "tier", b"cold".to_vec()).unwrap(),
+        ])
     }
 }
 
@@ -113,11 +119,37 @@ fn backup_admission_preserves_prepare_annotations_on_commit_and_replay() {
     let sig = sign_upload(&alice, &blob, 1).unwrap();
     let env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob);
 
-    match admission.admit_upload(&mut store, op("bk-ann-1"), &env, &alice_pub, 1, &sig, &ctx("alice", TENANT_A), 1000).unwrap() {
-        BackupAdmissionOutcome::Committed { annotations, .. } => assert_eq!(annotations[0].value(), b"cold"),
+    match admission
+        .admit_upload(
+            &mut store,
+            op("bk-ann-1"),
+            &env,
+            &alice_pub,
+            1,
+            &sig,
+            &ctx("alice", TENANT_A),
+            1000,
+        )
+        .unwrap()
+    {
+        BackupAdmissionOutcome::Committed { annotations, .. } => {
+            assert_eq!(annotations[0].value(), b"cold")
+        }
         other => panic!("expected Committed, got {other:?}"),
     }
-    match admission.admit_upload(&mut store, op("bk-ann-1"), &env, &alice_pub, 1, &sig, &ctx("alice", TENANT_A), 1000).unwrap() {
+    match admission
+        .admit_upload(
+            &mut store,
+            op("bk-ann-1"),
+            &env,
+            &alice_pub,
+            1,
+            &sig,
+            &ctx("alice", TENANT_A),
+            1000,
+        )
+        .unwrap()
+    {
         BackupAdmissionOutcome::AlreadyCommitted { .. } => {
             let entry = ledger.entry(&op("bk-ann-1")).unwrap();
             assert_eq!(entry.annotations[0].value(), b"cold");

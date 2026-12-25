@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use redb::TableDefinition;
+use redb::{Durability, TableDefinition};
 
 use super::{OSP, POS, SPO};
 
@@ -239,6 +239,51 @@ pub struct FullIndexState {
     pub willow_3d: IndexState,
     /// `graph_retractions` state.
     pub retractions: IndexState,
+}
+
+/// Per-graph live count, XOR digest, and monotonic graph epoch (`graph_frontiers`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GraphFrontier {
+    /// Active non-retracted assertions in this graph.
+    pub count: u64,
+    /// Order-independent XOR digest of active assertions in this graph.
+    pub digest: [u8; 32],
+    /// Monotonic mutation counter for this graph.
+    pub graph_epoch: u64,
+}
+
+/// Commit durability mode for [`super::GraphIndex::commit_batch`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum IndexDurability {
+    /// Flush durably to disk before returning (`redb::Durability::Immediate`).
+    #[default]
+    Immediate,
+    /// Defer fsync until a subsequent immediate commit or [`super::GraphIndex::flush_durable`].
+    Eventual,
+}
+
+impl IndexDurability {
+    pub(super) const fn as_redb(self) -> Durability {
+        match self {
+            Self::Immediate => Durability::Immediate,
+            Self::Eventual => Durability::None,
+        }
+    }
+}
+
+/// Outcome of [`super::GraphIndex::commit_batch`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexCommitResult {
+    /// Monotonic index epoch before commit.
+    pub prev_epoch: u64,
+    /// Monotonic index epoch after commit.
+    pub new_epoch: u64,
+    /// Full index state after commit.
+    pub state: FullIndexState,
+    /// Newly inserted active assertions.
+    pub applied: Vec<IndexedTriple>,
+    /// Assertions newly hidden/retracted by this commit's tombstones.
+    pub retracted: Vec<IndexedTriple>,
 }
 
 /// Scan direction for ordered secondary range queries.

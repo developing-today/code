@@ -1,0 +1,23 @@
+[app]
+id = "masyu"
+name = "Masyu"
+version = "0.1.0"
+description = "Draw one loop through every pearl: straight through white pearls with a turn beside them, turning on black pearls with straight runs beside them, with a single-loop check, dead-end and branch counts, counted hints and seeded puzzles."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/masyu"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/masyu-web.wasm"
+purity = "pure"
+permissions = []

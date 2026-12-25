@@ -1,11 +1,17 @@
 //! Mixed-priority and tie-break PrepareHook ordering oracle for HostedImportAdmission
 //! (P-ING-05, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -111,8 +117,16 @@ fn gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct MixedPrioPrepare {
@@ -122,9 +136,15 @@ struct MixedPrioPrepare {
     log: Arc<Mutex<Vec<String>>>,
 }
 impl PrepareHook for MixedPrioPrepare {
-    fn id(&self) -> &HookId { &self.id }
-    fn namespace(&self) -> &str { self.ns }
-    fn priority(&self) -> i32 { self.prio }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
+    fn namespace(&self) -> &str {
+        self.ns
+    }
+    fn priority(&self) -> i32 {
+        self.prio
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.log.lock().unwrap().push(self.id.as_str().to_string());
         PrepareDecision::Proceed
@@ -135,18 +155,53 @@ impl PrepareHook for MixedPrioPrepare {
 fn hosted_mixed_priorities_and_ties_sort_by_priority_then_hook_id() {
     let log = Arc::new(Mutex::new(Vec::new()));
     let mut pipeline = AdmissionPipeline::new(
-        gate(), Arc::new(AllowReauth), Arc::new(MemoryOperationLedger::new()), Arc::new(MemoryOutboxJournal::new()),
+        gate(),
+        Arc::new(AllowReauth),
+        Arc::new(MemoryOperationLedger::new()),
+        Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_prepare(Arc::new(MixedPrioPrepare { id: HookId::new("z-pos").unwrap(), ns: "ns/zp", prio: 5, log: log.clone() }));
-    pipeline.register_prepare(Arc::new(MixedPrioPrepare { id: HookId::new("a-pos").unwrap(), ns: "ns/ap", prio: 5, log: log.clone() }));
-    pipeline.register_prepare(Arc::new(MixedPrioPrepare { id: HookId::new("m-zero").unwrap(), ns: "ns/mz", prio: 0, log: log.clone() }));
-    pipeline.register_prepare(Arc::new(MixedPrioPrepare { id: HookId::new("x-neg").unwrap(), ns: "ns/xn", prio: -10, log: log.clone() }));
+    pipeline.register_prepare(Arc::new(MixedPrioPrepare {
+        id: HookId::new("z-pos").unwrap(),
+        ns: "ns/zp",
+        prio: 5,
+        log: log.clone(),
+    }));
+    pipeline.register_prepare(Arc::new(MixedPrioPrepare {
+        id: HookId::new("a-pos").unwrap(),
+        ns: "ns/ap",
+        prio: 5,
+        log: log.clone(),
+    }));
+    pipeline.register_prepare(Arc::new(MixedPrioPrepare {
+        id: HookId::new("m-zero").unwrap(),
+        ns: "ns/mz",
+        prio: 0,
+        log: log.clone(),
+    }));
+    pipeline.register_prepare(Arc::new(MixedPrioPrepare {
+        id: HookId::new("x-neg").unwrap(),
+        ns: "ns/xn",
+        prio: -10,
+        log: log.clone(),
+    }));
     let admission = HostedImportAdmission::new(pipeline);
 
     let alice = signing_key(21);
-    let env = carrier_envelope("alice", &alice, serde_json::to_vec(&sample_export(21, "exp-mix")).unwrap());
+    let env = carrier_envelope(
+        "alice",
+        &alice,
+        serde_json::to_vec(&sample_export(21, "exp-mix")).unwrap(),
+    );
     assert!(matches!(
-        admission.admit_import(OperationId::new("hi-mix-p").unwrap(), &env, false, &ctx(), |_e, _v| Ok(())).unwrap(),
+        admission
+            .admit_import(
+                OperationId::new("hi-mix-p").unwrap(),
+                &env,
+                false,
+                &ctx(),
+                |_e, _v| Ok(())
+            )
+            .unwrap(),
         HostedImportAdmissionOutcome::Committed { .. }
     ));
     assert_eq!(*log.lock().unwrap(), ["x-neg", "m-zero", "a-pos", "z-pos"]);

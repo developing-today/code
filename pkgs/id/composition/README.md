@@ -24,6 +24,7 @@ Predecessor record: `doc/2026-11-09T04-43-05Z_design_id5788_build_variants.md`
 | `golden/`                        | `inputs.json` (worked-example inputs), `make_vector.py` (stdlib canonical encoder), `canonical.hex` (464 bytes), `hash.hex` (BLAKE3 identity), `recheck.sh` (reproduce both).     |
 | `validate.py`                    | S1 catalogue/tree checks plus the S2 variant-source pin (check 8). Run `python3 -I validate.py` here.                                                                             |
 | `variants.toml`                  | S2 single source for the `web` and `lib` shipped build feature sets and root defaults.                                                                                            |
+| `s2-feature-hygiene.md`          | S2 feature-hygiene record (workspace resolver pin, `id-web/sandbox` removal, single variant source).                                                                              |
 | `../scripts/variant-features.sh` | Strict reader used by just/build.sh to obtain a variant's feature set.                                                                                                            |
 
 ## The five amendments, and where each landed
@@ -53,17 +54,18 @@ Predecessor record: `doc/2026-11-09T04-43-05Z_design_id5788_build_variants.md`
    work), in `roles = ["compile"]` and in `roc-composer`'s `requires`,
    alongside its per-capability role.
 
-## Validation (2026-11-24, against origin/main 0dd1567e)
+## Validation
 
-`python3 -I validate.py` passes: all 6 root features accounted for
-(5 shipped catalogued — `sandbox→sandbox-exec`, `world→world-state`,
-`ssh→ssh-serve`, `web`, `dht` — plus `currency-poc-tb` declared
-unrepresentable); every shipped forwarding exists in its seam crate today
-(`id-web/sandbox` test-only gate removed in S2);
-requires acyclic; groups consistent; all 7 profiles resolve with at
-most one selected member per group; the golden vector's feature set
-equals the catalogue resolution of `basement-store-node.toml` with
-owning-crate versions matching today's workspace (`0.1.0`).
+`python3 -I validate.py` passes against the current tree: all 9 non-default
+root Cargo features are accounted for (6 shipped catalogued — `world-state`
+with compatibility alias `world`, `sandbox-exec` with compatibility alias
+`sandbox`, `ssh→ssh-serve`, `web`, `dht`, and `currency-registry-postgres` —
+plus `currency-poc-tb` declared unrepresentable); every shipped forwarding
+exists in its seam crate today (`id-web/sandbox` test-only gate removed in
+S2); `requires` acyclic; groups consistent; all 7 profiles resolve with at
+most one selected member per group; the golden vector's feature set equals
+the catalogue resolution of `basement-store-node.toml` with owning-crate
+versions matching today's workspace (`0.1.0`).
 
 ## S2 feature hygiene (2026-11-24)
 
@@ -71,10 +73,11 @@ owning-crate versions matching today's workspace (`0.1.0`).
 feature was removed rather than forwarded: all eight cfg sites gated only
 test helpers in `world_ws.rs`; production code used no such cfg, and the
 web crate's `id-worlds` dev-dependency already enables `sandbox` and
-`test-utils` for its tests. Member defaults intentionally remain divergent:
-`id-caps` defaults to `sandbox`, `id-cli` to `sandbox,world`, and `id-core`
-to `world,sandbox`; the root facade opts out with `default-features = false`
-for each member and owns the effective defaults (`sandbox,world`). The
+`test-utils` for its tests. Member defaults remain scoped per crate (`id-caps` defaults to `sandbox`,
+while `id-cli`, `id-core`, and the root facade default to
+`world-state,sandbox-exec`, with `world`/`sandbox` retained as compatibility
+aliases); the root facade opts out with `default-features = false` for each
+member and owns the effective defaults (`world-state,sandbox-exec`). The
 legacy, unreferenced `default.nix` is not a shipped variant consumer.
 
 Nix, just recipes and `scripts/build.sh` now read `variants.toml`; validation
@@ -84,9 +87,11 @@ blocked by the upstream `cargo check -p id-store` failure tracked in #14315.
 
 ## For later slices
 
-- S2 consumes the `known_gap` note and the unrepresentable rule.
-- S3 performs the `world` split this catalogue anticipates
-  (`world-state` → core, `sandbox-exec` rename).
+- S2 (landed) consumed the `known_gap` note and the unrepresentable rule,
+  and pinned `variants.toml` via `validate.py` check 8.
+- S3 (landed for canonical naming) split `world-state` and `sandbox-exec`
+  across the workspace with `world` and `sandbox` kept as compatibility
+  aliases (`world-state` remains a catalogue feature until moved into core).
 - S4/S5 build the `plain`/`full` composition crates from these
   profiles; the `embedded` note constrains S5's library composition.
 - S6 wires the store groups and hardens the core-default overlap

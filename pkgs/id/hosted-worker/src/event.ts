@@ -89,7 +89,20 @@ export interface SignedEvent {
   checkpoint: CheckpointInfo | null;
 }
 
-const PAYLOAD_KEYS = ["tag", "document", "removes", "note", "link", "checkpoint", "rotation", "chat", "anchor"];
+const TEXT_ENCODER = new TextEncoder();
+const PAYLOAD_KEYS = [
+  "tag",
+  "document",
+  "removes",
+  "note",
+  "link",
+  "checkpoint",
+  "rotation",
+  "chat",
+  "anchor",
+] as const;
+const REQUIRED_EXTENSION_KEYS = ["domain", "kind", "group", "after"] as const;
+const KNOWN_EXTENSION_KEYS: ReadonlySet<string> = new Set([...REQUIRED_EXTENSION_KEYS, ...PAYLOAD_KEYS]);
 
 const KIND_FAMILY: Record<string, string> = {
   "tag.set": "tag",
@@ -110,7 +123,7 @@ function malformed(message: string): never {
 }
 
 function utf8Length(text: string): number {
-  return new TextEncoder().encode(text).length;
+  return TEXT_ENCODER.encode(text).length;
 }
 
 function isNfc(text: string): boolean {
@@ -201,10 +214,10 @@ interface EventParts {
   event: SignedEvent;
   author: Uint8Array;
   signature: Uint8Array;
-  signingBytes: Uint8Array;
+  signingBytes: Uint8Array | null;
 }
 
-function parseEventParts(bytes: Uint8Array): EventParts {
+function parseEventParts(bytes: Uint8Array, includeSigningBytes: boolean): EventParts {
   let root: CborValue;
   try {
     root = decodeCanonical(bytes);
@@ -246,39 +259,39 @@ function parseEventParts(bytes: Uint8Array): EventParts {
   if (ext === undefined) malformed("the header has no extensions");
 
   if (ext.kind !== "map") malformed("extensions must be a map");
-  const seenKeys = new Set<string>();
-  for (const [k] of ext.value) {
+  const extMap = new Map<string, CborValue>();
+  for (const [k, v] of ext.value) {
     if (k.kind !== "text") malformed("extension keys must be text");
-    if (seenKeys.has(k.value)) malformed(`extension key ${k.value} repeats`);
-    seenKeys.add(k.value);
+    if (extMap.has(k.value)) malformed(`extension key ${k.value} repeats`);
+    extMap.set(k.value, v);
   }
-  const known = new Set(["domain", "kind", "group", "after", ...PAYLOAD_KEYS]);
-  for (const key of seenKeys) {
-    if (!known.has(key)) malformed(`unknown extension key ${key}`);
+  for (const key of extMap.keys()) {
+    if (!KNOWN_EXTENSION_KEYS.has(key)) malformed(`unknown extension key ${key}`);
   }
-  for (const required of ["domain", "kind", "group", "after"]) {
-    if (!seenKeys.has(required)) malformed(`extension is missing ${required}`);
+  for (const required of REQUIRED_EXTENSION_KEYS) {
+    if (!extMap.has(required)) malformed(`extension is missing ${required}`);
   }
-  const domain = asText(mapGet(ext, "domain"));
+  const domain = asText(extMap.get("domain"));
   if (domain !== DOMAIN_TAG) malformed(`domain tag ${domain} is not ${DOMAIN_TAG}`);
-  const kind = asText(mapGet(ext, "kind"));
+  const kind = asText(extMap.get("kind"));
   if (kind === null) malformed("kind must be text");
   const kindBytes = utf8Length(kind);
   if (kindBytes < 1 || kindBytes > MAX_KIND_BYTES) {
     malformed(`kind is ${kindBytes} bytes, it must be 1 to ${MAX_KIND_BYTES} bytes`);
   }
-  const groupRaw = mapGet(ext, "group");
+  const groupRaw = extMap.get("group");
   let group: Uint8Array | null = null;
   if (groupRaw !== undefined) {
     if (groupRaw.kind === "null") group = null;
     else group = asHash32(groupRaw, "group");
   }
-  const afterRaw = mapGet(ext, "after");
+  const afterRaw = extMap.get("after");
   if (!afterRaw || afterRaw.kind !== "array") malformed("after must be an array");
   if (afterRaw.value.length > MAX_AFTER) {
     malformed(`after holds ${afterRaw.value.length} hashes, the most allowed is ${MAX_AFTER}`);
   }
   const after: Uint8Array[] = [];
+  const afterHex: string[] = [];
   const afterSeen = new Set<string>();
   for (const item of afterRaw.value) {
     const hash = asHash32(item, "after");
@@ -286,21 +299,22 @@ function parseEventParts(bytes: Uint8Array): EventParts {
     if (afterSeen.has(hex)) malformed("after names the same hash twice");
     afterSeen.add(hex);
     after.push(hash);
+    afterHex.push(hex);
   }
   // One payload key per kind family, and no payload key for a kind
   // outside every family (chain.rs `ChainExt::validate`).
   const expected = KIND_FAMILY[kind] ?? null;
   for (const key of PAYLOAD_KEYS) {
-    const present = seenKeys.has(key);
+    const present = extMap.has(key);
     if (key === expected && !present) malformed(`kind ${kind} needs its ${key} payload`);
     if (key !== expected && present) malformed(`kind ${kind} carries a ${key} payload`);
   }
   let checkpoint: CheckpointInfo | null = null;
   if (expected === "checkpoint") {
-    checkpoint = checkpointInfo(mapGet(ext, "checkpoint") as CborValue);
+    checkpoint = checkpointInfo(extMap.get("checkpoint") as CborValue);
   }
   if (expected === "removes") {
-    asHash32(mapGet(ext, "removes"), "removes");
+    asHash32(extMap.get("removes"), "removes");
   }
   if (
     expected === "document" ||
@@ -311,7 +325,7 @@ function parseEventParts(bytes: Uint8Array): EventParts {
     expected === "anchor" ||
     expected === "tag"
   ) {
-    const payload = mapGet(ext, expected);
+    const payload = extMap.get(expected);
     if (!payload || payload.kind !== "map") malformed(`${expected} payload must be a map`);
   }
 
@@ -332,9 +346,12 @@ function parseEventParts(bytes: Uint8Array): EventParts {
     kind,
     group,
     after,
-    afterHex: after.map(bytesToHex),
+    afterHex,
     checkpoint,
   };
+  if (!includeSigningBytes) {
+    return { event, author, signature, signingBytes: null };
+  }
   // The signature covers the header array without its signature
   // element; the canonical re-encoding of the remaining elements is
   // the signing bytes (p2panda AnyHeader::decode).
@@ -351,7 +368,7 @@ function parseEventParts(bytes: Uint8Array): EventParts {
  * signature-verified when they first arrived, and their bytes have
  * not changed since. Fresh arrivals go through `decodeEvent`. */
 export function parseEvent(bytes: Uint8Array): SignedEvent {
-  return parseEventParts(bytes).event;
+  return parseEventParts(bytes, false).event;
 }
 
 /** Decodes and verifies received event bytes exactly as chain.rs
@@ -359,8 +376,8 @@ export function parseEvent(bytes: Uint8Array): SignedEvent {
  * signature over the signing bytes. Throws `Malformed` with a named
  * reason; never returns a partial event. */
 export async function decodeEvent(bytes: Uint8Array): Promise<SignedEvent> {
-  const parts = parseEventParts(bytes);
-  if (!(await verifyEd25519(parts.author, parts.signature, parts.signingBytes))) {
+  const parts = parseEventParts(bytes, true);
+  if (!parts.signingBytes || !(await verifyEd25519(parts.author, parts.signature, parts.signingBytes))) {
     malformed("signature does not verify");
   }
   return parts.event;

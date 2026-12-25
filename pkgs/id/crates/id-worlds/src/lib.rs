@@ -2,7 +2,7 @@
 //!
 //! Step 5 of the pkgs/id crate split (#3447 umbrella, #4408): the
 //! world family lives here, over `id-core`, `id-caps`, `id-store`,
-//! `id-events`, `id-groups` and `id-sync`.
+//! `id-events`, `id-groups`, `id-sync`, and `id-directory`.
 //!
 //! Contents:
 //!
@@ -70,6 +70,14 @@
 //!   folds through the bridge above (step 4 parked it in the facade
 //!   to move together with the bridge; it cannot live in `id-groups`,
 //!   which is below this crate and must not name world types).
+//! - [`capacity_honesty`]: the operator's capacity report — distance
+//!   to cap, measured trend and time-to-cap for members, storage and
+//!   fan-out, with unmeasured or stale dimensions reported as
+//!   unavailable (#23054).
+//! - [`capture_bridge`]: the flat-file high-frequency capture bridge —
+//!   a MAC-chained local ring whose frames seal into compressed
+//!   `id.blob/v1` segments, each committed by one signed journal entry
+//!   and replayed with exact equivalence (#21503).
 //! - The directory cluster — [`directory`], [`directory_auth`],
 //!   [`directory_view`], [`directory_mail`] — is owned by `id-directory`.
 //!   This crate re-exports those modules for compatibility; `WorldCore`
@@ -88,6 +96,8 @@ pub use id_core::port;
 pub mod account_charge;
 pub mod attachment_dispatch;
 pub mod blob_gate;
+pub mod capacity_honesty;
+pub mod capture_bridge;
 pub mod chat_anchor_render;
 pub mod creator_announcements;
 pub mod creator_dashboard;
@@ -102,13 +112,18 @@ pub mod host;
 #[cfg(unix)]
 pub mod host_control;
 pub mod host_drill;
+pub mod host_drill_schedule;
 pub mod host_migration;
 pub mod host_opener;
 pub mod host_replica;
 pub mod host_snapshots;
 pub mod input_framing;
+pub mod instance_persistence;
+pub mod instance_pool;
+pub mod kitty_fastpath;
 pub mod kitty_graphics;
 pub mod kitty_still;
+pub mod multi_node_session;
 pub mod multi_transport;
 #[cfg(unix)]
 pub mod node_control;
@@ -123,6 +138,7 @@ pub mod program_registry_pkarr;
 pub mod program_update;
 pub mod release_manifest;
 pub mod release_preflight;
+pub mod runtime_memo;
 pub mod safety_appeal;
 pub mod safety_report;
 pub mod safety_review_queue;
@@ -133,7 +149,9 @@ mod session_host;
 pub mod shell_contract;
 pub mod shell_listing;
 pub mod world;
+pub mod world_blob_authorization;
 pub mod world_cache;
+pub mod world_caller_context;
 pub mod world_compile;
 #[cfg(feature = "sandbox-exec")]
 pub mod world_dev;
@@ -149,9 +167,11 @@ pub mod world_hub;
 pub mod world_intent;
 pub mod world_line;
 pub mod world_memo;
+pub mod world_memo_shared;
 pub mod world_native;
 pub mod world_net;
 pub mod world_owner_report;
+pub mod world_profile;
 pub mod world_records;
 pub mod world_replication_net;
 pub mod world_session;

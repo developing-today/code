@@ -47,6 +47,9 @@ Quota-file oracles (#17131 — live-mode quota sourcing):
 - test_quota_file_malformed_is_a_usage_error — an unreadable or
   malformed quota file exits 2 with a named error, never a silent
   fall back to the unavailable lines.
+- test_report_names_configured_store_endpoint — issue #22556: the next
+  read-only event-drain report exposes the configured route identity
+  (scheme/host/path) without credential, query, or fragment material.
 """
 
 from __future__ import annotations
@@ -54,6 +57,8 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -283,8 +288,64 @@ class TestHighWater(unittest.TestCase):
         self.assertEqual(entry["read"], 2)
         self.assertEqual(entry["cursor_after"], 2)
         self.assertEqual(store.get_watermark("drain:issue_new"), "2")
+        self.assertFalse(entry["signal_cleared"])
+        self.assertEqual(due_kinds(store, ["issue_new"]), ["issue_new"])
         # The mid-drain row was NOT handled this drain.
         self.assertNotIn(f"repo-health:v1:triage:{REPO}:issue:103", enqueuer.calls)
+
+
+class TestConcurrentDrain(unittest.TestCase):
+    def test_gateway_pages_stay_inside_start_high_water(self):
+        # Oracle: each page resumes at the previous ID even when the
+        # gateway returns short pages and other kinds interleave.
+        store = TursoStore("https://gateway.example/db/fleet-queue", "fixture")
+        seen = []
+
+        def page(sql, args):
+            self.assertIn("LIMIT 100", sql)
+            cursor, high = (int(a["value"]) for a in args[1:])
+            seen.append((cursor, high))
+            return [
+                [{"value": i}, {"value": "issue_new"}, {"value": "{}"}, {"value": NOW}]
+                for i in [2, 4, 7, 9] if cursor < i <= high
+            ][:2]
+
+        with patch.object(store, "_rows", side_effect=page):
+            rows = list(store.events_between("issue_new", 0, 7))
+        self.assertEqual([r["id"] for r in rows], [2, 4, 7])
+        self.assertEqual(seen, [(0, 7), (4, 7)])
+        with patch.object(store, "_rows", return_value=[]), self.assertRaises(StoreError):
+            list(store.events_between("issue_new", 0, 7))
+
+    def test_sql_keeps_new_work_and_prevents_cursor_regression(self):
+        # Oracle: an old runner cannot move the cursor back or erase the
+        # signal for an event above the high water it processed.
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE agent_watermarks(key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
+            CREATE TABLE events(id INTEGER PRIMARY KEY, kind TEXT);
+            INSERT INTO events VALUES (11, 'issue_new'), (12, 'pr_review');
+            INSERT INTO agent_watermarks VALUES ('drain-due:issue_new','due','now');
+        """)
+
+        class SqlStore(TursoStore):
+            def _pipeline(self, stmts):
+                (stmt,) = stmts
+                args = [a["value"] for a in stmt["args"]]
+                rows = db.execute(stmt["sql"], args).fetchall()
+                cells = [[{"type": "text", "value": v} for v in r] for r in rows]
+                return [{"response": {"result": {"rows": cells}}}]
+
+        store = SqlStore("https://gateway.example/db/fleet-queue", "fixture")
+        for cursor in ("9", "10", "9"):
+            store.set_watermark("drain:issue_new", cursor, NOW)
+        self.assertEqual(store.get_watermark("drain:issue_new"), "10")
+        self.assertFalse(store.clear_if_caught_up("issue_new", 10))
+        self.assertEqual(store.get_watermark("drain-due:issue_new"), "due")
+        store.set_watermark("drain:issue_new", "11", NOW)
+        self.assertTrue(store.clear_if_caught_up("issue_new", 11))
+        self.assertIsNone(store.get_watermark("drain-due:issue_new"))
 
 
 class TestFailureMidDrain(unittest.TestCase):
@@ -528,6 +589,45 @@ class TestOtherKindsDrain(unittest.TestCase):
         )
         self.assertIn("no C4 prediction available yet", format_report(report2))
 
+    def test_report_names_configured_store_endpoint_without_credentials(self):
+        # Oracle: the report exposes the validated D1 gateway route needed for
+        # #22556's next live invocation check, but never the separate token.
+        token = "fixture-only-event-drain-token"
+        store = TursoStore(
+            "https://d1-gateway.example/db/fleet-queue",
+            token,
+        )
+        report = run_drain(store, RecordingEnqueuer(), NOW, run=False, kinds=[])
+        text = format_report(report)
+        self.assertIn(
+            "store endpoint: https://d1-gateway.example/db/fleet-queue",
+            text,
+        )
+        self.assertNotIn(token, text)
+
+        # Oracle: nonstandard paths are not echoed even if a URL carries a
+        # path segment that looks like a credential.
+        private_path_store = TursoStore(
+            "https://queue.example/customer-secret/opaque-value", token
+        )
+        private_path_report = run_drain(
+            private_path_store, RecordingEnqueuer(), NOW, run=False, kinds=[]
+        )
+        private_path_text = format_report(private_path_report)
+        self.assertIn(
+            "store endpoint: https://queue.example/<redacted-path>", private_path_text
+        )
+        self.assertNotIn("customer-secret", private_path_text)
+        self.assertNotIn("opaque-value", private_path_text)
+
+        # Oracle: query parameters are rejected by the existing URL boundary,
+        # so report serialization cannot reveal URL-carried credentials.
+        with self.assertRaisesRegex(StoreError, "invalid turso URL"):
+            TursoStore(
+                "https://d1-gateway.example/db/fleet-queue?token=fixture-secret",
+                token,
+            )
+
 
 class TestQuotaFile(unittest.TestCase):
     """#17131: live-mode quota lines source from a quota record
@@ -608,6 +708,108 @@ class TestQuotaFile(unittest.TestCase):
                 ]
             )
         self.assertEqual(rc, 2)
+
+
+class TestMalformedInputsFailClosed(unittest.TestCase):
+    """#23869: malformed fixtures crashed with tracebacks; garbage or
+    future --now stamps, duplicate kinds/options, and newline quota
+    values were accepted into the report."""
+
+    def _write(self, obj) -> str:
+        tmp = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        tmp.write(obj if isinstance(obj, str) else json.dumps(obj))
+        tmp.close()
+        self.addCleanup(Path(tmp.name).unlink, missing_ok=True)
+        return tmp.name
+
+    def _main(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = main(argv)
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_malformed_fixtures_are_usage_errors(self):
+        for fixture in (
+            [1, 2],
+            {"events": "x", "watermarks": {}},
+            {"events": [{"kind": "issue_new"}], "watermarks": {}},
+            {"events": [{"id": "abc", "kind": "issue_new"}], "watermarks": {}},
+            {"events": [{"id": -5, "kind": "issue_new"}], "watermarks": {}},
+            {"events": [], "watermarks": {"drain:issue_new": 3}},
+        ):
+            rc, out, err = self._main(["--fixture", self._write(fixture), "--now", NOW])
+            self.assertEqual(rc, 2, fixture)
+            self.assertEqual(out, "", fixture)
+            self.assertIn("fixture malformed", err)
+
+    def test_garbage_and_future_now_are_usage_errors(self):
+        fixture = self._write({"events": [], "watermarks": {}})
+        for now in ("garbage", "2999-01-01T00:00:00Z", "2026-11-30T00:00:00"):
+            rc, out, _ = self._main(["--fixture", fixture, "--now", now])
+            self.assertEqual(rc, 2, now)
+            self.assertEqual(out, "", now)
+
+    def test_duplicate_kind_and_all_kinds_conflict(self):
+        fixture = self._write({"events": [], "watermarks": {}})
+        for argv in (
+            ["--fixture", fixture, "--kind", "issue_new", "--kind", "issue_new"],
+            ["--fixture", fixture, "--all-kinds", "--kind", "issue_new"],
+            ["--fixture", ""],
+        ):
+            rc, out, _ = self._main(argv + ["--now", NOW])
+            self.assertEqual(rc, 2, argv)
+            self.assertEqual(out, "", argv)
+
+    def test_newline_quota_value_is_refused_and_zero_prints(self):
+        with self.assertRaises(QuotaError):
+            load_quota_record(self._write({"current": "x\ntotals: forged"}))
+        lines = quota_lines({"current": 0, "projected": 0})
+        self.assertIn("quota current: 0", lines)
+        self.assertIn("quota projected: 0", lines)
+
+
+class DetectorRetryTests(unittest.TestCase):
+    def test_unchanged_signals_retry_after_cooldown(self):
+        # Oracle: one wake per set and cooldown. Neither dry runs nor
+        # inconclusive polls consume the next retry or clear a pending set.
+        detector = Path(__file__).parent / "detector/event-drain-detect.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp) / "runtime"
+            runtime.write_text(
+                'curl() { printf "%s" "$REPLY_JSON"; }\n'
+                "log() { :; }\nsilent() { echo silent; }\nwake() { echo wake; }\n"
+            )
+            state = Path(tmp) / "hooks/state/event-drain-due-kinds"
+
+            def poll(kind, dry="0"):
+                rows = (
+                    [[{"type": "text", "value": "drain-due:" + kind}]] if kind else []
+                )
+                reply = {"results": [{"response": {"result": {"rows": rows}}}]}
+                env = dict(
+                    os.environ,
+                    HOME=tmp,
+                    HATCH_HOOK_RUNTIME=str(runtime),
+                    TURSO_QUEUE_URL="https://fixture.invalid",
+                    TURSO_QUEUE_TOKEN="fixture",
+                    HATCH_HOOK_DRY_RUN=dry,
+                    REPLY_JSON=json.dumps(reply),
+                )
+                return subprocess.check_output(
+                    ["bash", str(detector)], env=env, text=True
+                ).strip()
+
+            self.assertEqual(poll("pr_open"), "wake")
+            self.assertEqual(poll("pr_open"), "silent")
+            os.utime(state, (1, 1))
+            self.assertEqual(poll("unknown"), "silent")
+            self.assertEqual(poll("pr_open", "1"), "wake")
+            self.assertEqual(state.stat().st_mtime, 1)
+            self.assertEqual(poll("pr_open"), "wake")
+            self.assertEqual(poll("pr_open"), "silent")
+            self.assertEqual(poll("mention"), "wake")
+            self.assertEqual(poll(""), "silent")
+            self.assertEqual(poll("mention"), "wake")
 
 
 if __name__ == "__main__":

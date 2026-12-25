@@ -35,6 +35,8 @@ The registry record permits immutable content addressing and mutable array addre
 
 **Proposed resolution contract.** Carry authority, namespace identity, handler/schema version and registry context in resolution caches. A mutable path can be re-resolved after a registry generation changes, while its prior signed content reference remains historical evidence. Preserve an unknown handler reference and its original bytes in offline documents. Surface an unresolved resource with enough information to retry after an upgrade. A process unable to enforce the registered write policy cannot accept writes through its local adapter.
 
+**Implementation status, 2026-12-11.** [PR #22158](https://github.com/developing-today/code/pull/22158) adds handler-aware record admission and retry: a reader without the named handler keeps the original record bytes unresolved, and a reader with support can resolve them later. Authority and registry-generation cache context, and write-policy enforcement at local adapters, remain open.
+
 **Oracle — two registry writers.** Two authorized writers target generation g. Exactly one succeeds, reaching g+1 with one mutation audit entry. The other rereads/rebases. An unauthorized request with either generation gets the same denial. Two authorities can assign the same label differently without polluting one another’s caches. Include legacy-reference round trips, an unknown handler, forbidden userinfo and undeclared query parameters. [Registry test][nstest] · [URI parser][parser]
 
 ## App distribution, migration and rollback

@@ -42,10 +42,91 @@ pub enum Value {
     /// Text string (major type 3), always valid UTF-8.
     Text(String),
     /// Array (major type 4).
-    Array(Vec<Value>),
+    Array(Vec<Self>),
     /// Map (major type 5); keys are text or integer values,
     /// stored in canonical (encoded-byte sorted) order.
-    Map(Vec<(Value, Value)>),
+    Map(Vec<(Self, Self)>),
+}
+
+impl Value {
+    /// Whether this value is CBOR `null`.
+    #[must_use]
+    pub const fn is_null(&self) -> bool {
+        matches!(self, Self::Null)
+    }
+
+    /// Returns the boolean value if this is [`Value::Bool`].
+    #[must_use]
+    pub const fn as_bool(&self) -> Option<bool> {
+        match self {
+            Self::Bool(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// Returns the non-negative integer if this is [`Value::UInt`].
+    #[must_use]
+    pub const fn as_u64(&self) -> Option<u64> {
+        match self {
+            Self::UInt(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// Returns the negative integer if this is [`Value::Int`].
+    #[must_use]
+    pub const fn as_i64(&self) -> Option<i64> {
+        match self {
+            Self::Int(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// Returns the byte slice if this is [`Value::Bytes`].
+    #[must_use]
+    pub const fn as_bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::Bytes(bytes) => Some(bytes.as_slice()),
+            _ => None,
+        }
+    }
+
+    /// Returns the UTF-8 string slice if this is [`Value::Text`].
+    #[must_use]
+    pub const fn as_text(&self) -> Option<&str> {
+        match self {
+            Self::Text(text) => Some(text.as_str()),
+            _ => None,
+        }
+    }
+
+    /// Returns the element slice if this is [`Value::Array`].
+    #[must_use]
+    pub const fn as_array(&self) -> Option<&[Self]> {
+        match self {
+            Self::Array(items) => Some(items.as_slice()),
+            _ => None,
+        }
+    }
+
+    /// Returns the key-value entry slice if this is [`Value::Map`].
+    #[must_use]
+    pub const fn as_map(&self) -> Option<&[(Self, Self)]> {
+        match self {
+            Self::Map(entries) => Some(entries.as_slice()),
+            _ => None,
+        }
+    }
+
+    /// Looks up a text-keyed field inside a [`Value::Map`].
+    ///
+    /// Returns `None` if this value is not a map or does not contain `key`.
+    #[must_use]
+    pub fn get_text(&self, key: &str) -> Option<&Self> {
+        self.as_map()?.iter().find_map(|(entry_key, entry_val)| {
+            (entry_key.as_text() == Some(key)).then_some(entry_val)
+        })
+    }
 }
 
 /// Typed profile errors. Every rejection of a signed encoding is
@@ -83,6 +164,33 @@ pub enum CborError {
     },
     /// Nesting exceeded `MAX_NESTING_DEPTH`.
     TooDeeplyNested,
+    /// A record map (see [`validate_record`]) carried a key that is
+    /// not text. Record fields are named by text; a reader cannot
+    /// tell whether an integer-keyed field is critical, so it
+    /// rejects rather than proceed on a partial understanding.
+    NonTextRecordKey,
+}
+
+impl CborError {
+    /// Stable lowercase diagnostic code for this canonical CBOR error.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::UnexpectedEof => "unexpected_eof",
+            Self::NonShortestForm => "non_shortest_form",
+            Self::IndefiniteLength => "indefinite_length",
+            Self::UnsupportedType { .. } => "unsupported_type",
+            Self::Overflow => "overflow",
+            Self::InvalidUtf8 => "invalid_utf8",
+            Self::InvalidMapKey => "invalid_map_key",
+            Self::DuplicateKey => "duplicate_key",
+            Self::KeysOutOfOrder => "keys_out_of_order",
+            Self::TrailingBytes => "trailing_bytes",
+            Self::UnknownCriticalField { .. } => "unknown_critical_field",
+            Self::TooDeeplyNested => "too_deeply_nested",
+            Self::NonTextRecordKey => "non_text_record_key",
+        }
+    }
 }
 
 impl fmt::Display for CborError {
@@ -104,6 +212,7 @@ impl fmt::Display for CborError {
                 write!(f, "unknown critical field: {field}")
             }
             Self::TooDeeplyNested => write!(f, "nesting exceeds the profile's depth limit"),
+            Self::NonTextRecordKey => write!(f, "record keys must be text"),
         }
     }
 }
@@ -299,7 +408,7 @@ impl<'a> Reader<'a> {
                     .map_err(|_| CborError::UnexpectedEof)?;
                 let bytes = self.take(len)?;
                 let text = std::str::from_utf8(bytes).map_err(|_| CborError::InvalidUtf8)?;
-                Ok(Value::Text(text.to_string()))
+                Ok(Value::Text(text.to_owned()))
             }
             4 => {
                 let len = self.argument(additional)?;
@@ -382,16 +491,37 @@ pub struct RecordSpec {
     pub critical_fields: &'static [&'static str],
 }
 
-/// Validate a decoded record map against `spec`: every critical
-/// field present in the record must be known to the reader.
-/// Unknown non-critical fields are tolerated.
+impl RecordSpec {
+    /// Whether `field` is listed in [`Self::known_fields`].
+    #[must_use]
+    pub fn is_known(&self, field: &str) -> bool {
+        self.known_fields.contains(&field)
+    }
+
+    /// Whether `field` is listed in [`Self::critical_fields`].
+    #[must_use]
+    pub fn is_critical(&self, field: &str) -> bool {
+        self.critical_fields.contains(&field)
+    }
+}
+
+/// Validate a decoded record map against `spec`: every key must be
+/// text, and every critical field present in the record must be
+/// known to the reader. Unknown non-critical fields are tolerated.
+///
+/// A non-text key rejects with [`CborError::NonTextRecordKey`]
+/// whatever the spec says: record fields are named by text, so a
+/// reader cannot tell whether an integer-keyed entry is critical.
+/// This is the same rule the signed-envelope readers apply ("keys
+/// must be text"), so a record that passes here is never refused
+/// there for its keys (#21556).
 pub fn validate_record(record: &Value, spec: &RecordSpec) -> Result<(), CborError> {
     let Value::Map(entries) = record else {
         return Err(CborError::InvalidMapKey);
     };
     for (key, _) in entries {
         let Value::Text(field) = key else {
-            continue;
+            return Err(CborError::NonTextRecordKey);
         };
         if spec.critical_fields.contains(&field.as_str())
             && !spec.known_fields.contains(&field.as_str())
@@ -402,4 +532,95 @@ pub fn validate_record(record: &Value, spec: &RecordSpec) -> Result<(), CborErro
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn value_typed_accessors_and_get_text() {
+        assert!(Value::Null.is_null());
+        assert_eq!(Value::Bool(true).as_bool(), Some(true));
+        assert_eq!(Value::UInt(42).as_u64(), Some(42));
+        assert_eq!(Value::Int(-7).as_i64(), Some(-7));
+        assert_eq!(Value::Bytes(vec![1, 2]).as_bytes(), Some(&[1u8, 2][..]));
+        assert_eq!(Value::Text("id".into()).as_text(), Some("id"));
+        assert_eq!(
+            Value::Array(vec![Value::Null])
+                .as_array()
+                .map(<[Value]>::len),
+            Some(1)
+        );
+
+        let record = Value::Map(vec![
+            (Value::Text("b".into()), Value::UInt(2)),
+            (Value::Text("a".into()), Value::Text("ok".into())),
+        ]);
+        assert_eq!(record.as_map().map(<[(Value, Value)]>::len), Some(2));
+        assert_eq!(record.get_text("a"), Some(&Value::Text("ok".into())));
+        assert_eq!(record.get_text("missing"), None);
+        assert_eq!(Value::Null.get_text("a"), None);
+    }
+
+    #[test]
+    fn canonical_map_round_trip_sorts_keys() {
+        let input = Value::Map(vec![
+            (Value::Text("longer".into()), Value::Bool(false)),
+            (Value::Text("b".into()), Value::UInt(1)),
+            (Value::Text("a".into()), Value::Int(-3)),
+        ]);
+        let bytes = encode_canonical(&input).unwrap();
+        let decoded = decode_canonical(&bytes).unwrap();
+        let entries = decoded.as_map().unwrap();
+        let keys: Vec<&str> = entries.iter().map(|(k, _)| k.as_text().unwrap()).collect();
+        assert_eq!(keys, vec!["a", "b", "longer"]);
+    }
+
+    #[test]
+    fn cbor_error_codes_and_record_spec_predicates() {
+        assert_eq!(CborError::UnexpectedEof.code(), "unexpected_eof");
+        assert_eq!(CborError::NonShortestForm.code(), "non_shortest_form");
+        assert_eq!(CborError::IndefiniteLength.code(), "indefinite_length");
+        assert_eq!(
+            CborError::UnsupportedType { byte: 0xf9 }.code(),
+            "unsupported_type"
+        );
+        assert_eq!(CborError::Overflow.code(), "overflow");
+        assert_eq!(CborError::InvalidUtf8.code(), "invalid_utf8");
+        assert_eq!(CborError::InvalidMapKey.code(), "invalid_map_key");
+        assert_eq!(CborError::DuplicateKey.code(), "duplicate_key");
+        assert_eq!(CborError::KeysOutOfOrder.code(), "keys_out_of_order");
+        assert_eq!(CborError::TrailingBytes.code(), "trailing_bytes");
+        assert_eq!(
+            CborError::UnknownCriticalField { field: "x".into() }.code(),
+            "unknown_critical_field"
+        );
+        assert_eq!(CborError::TooDeeplyNested.code(), "too_deeply_nested");
+        assert_eq!(CborError::NonTextRecordKey.code(), "non_text_record_key");
+
+        let spec = RecordSpec {
+            known_fields: &["v", "domain"],
+            critical_fields: &["v", "crit_ext"],
+        };
+        assert!(spec.is_known("v"));
+        assert!(!spec.is_known("crit_ext"));
+        assert!(spec.is_critical("crit_ext"));
+        assert!(!spec.is_critical("domain"));
+
+        let ok_rec = Value::Map(vec![
+            (Value::Text("v".into()), Value::UInt(1)),
+            (Value::Text("future".into()), Value::Bool(true)),
+        ]);
+        assert_eq!(validate_record(&ok_rec, &spec), Ok(()));
+
+        let bad_crit = Value::Map(vec![(Value::Text("crit_ext".into()), Value::UInt(1))]);
+        assert_eq!(
+            validate_record(&bad_crit, &spec),
+            Err(CborError::UnknownCriticalField {
+                field: "crit_ext".into(),
+            })
+        );
+    }
 }

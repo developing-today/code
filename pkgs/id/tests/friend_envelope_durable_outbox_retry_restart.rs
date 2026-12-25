@@ -1,11 +1,17 @@
 //! Durable FileOutboxJournal retry-after-restart oracle for FriendEnvelopeAdmission
 //! (P-ING-01, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -90,8 +96,16 @@ fn default_policy_gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct ToggleOutbox {
@@ -100,7 +114,9 @@ struct ToggleOutbox {
     delivered: Arc<AtomicUsize>,
 }
 impl OutboxHook for ToggleOutbox {
-    fn id(&self) -> &HookId { &self.id }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.fail.load(Ordering::SeqCst) {
             Err("outbox unavailable".to_string())
@@ -111,7 +127,11 @@ impl OutboxHook for ToggleOutbox {
     }
 }
 
-fn build(dir: &Path, fail: Arc<AtomicBool>, delivered: Arc<AtomicUsize>) -> FriendEnvelopeAdmission {
+fn build(
+    dir: &Path,
+    fail: Arc<AtomicBool>,
+    delivered: Arc<AtomicUsize>,
+) -> FriendEnvelopeAdmission {
     let mut pipeline = AdmissionPipeline::new(
         gate(),
         Arc::new(AllowReauth),
@@ -133,14 +153,22 @@ fn durable_pending_outbox_recovers_after_restart() {
     let delivered = Arc::new(AtomicUsize::new(0));
     let alice = key(11);
     let bob = key(22);
-    let env = carrier("alice", &alice, serde_json::to_vec(&signed_friend(&alice, &bob, 402)).unwrap());
+    let env = carrier(
+        "alice",
+        &alice,
+        serde_json::to_vec(&signed_friend(&alice, &bob, 402)).unwrap(),
+    );
 
     {
         let admission = build(dir.path(), fail.clone(), delivered.clone());
         let FriendEnvelopeAdmissionOutcome::Committed { pending_outbox, .. } = admission
-            .admit(OperationId::new("fe-dob-1").unwrap(), &env, &ctx(), |_| Ok(()))
+            .admit(OperationId::new("fe-dob-1").unwrap(), &env, &ctx(), |_| {
+                Ok(())
+            })
             .unwrap()
-        else { panic!("expected Committed"); };
+        else {
+            panic!("expected Committed");
+        };
         assert_eq!(pending_outbox.len(), 1);
         assert_eq!(delivered.load(Ordering::SeqCst), 0);
     }

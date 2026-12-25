@@ -17,7 +17,13 @@ fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }
 
-fn signed_env(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn signed_env(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_string(),
         context: tenant.to_string(),
@@ -42,17 +48,36 @@ fn wire_byte_flips_are_rejected_at_decode_or_gate() {
     let k = key(32);
     let mut dir = StaticSignerDirectory::new();
     dir.register("alice", k.verifying_key().to_bytes());
-    let gate = AdmissionGate::new(GatePolicy::admitting([DOMAIN.to_string()]), dir, ScopeBindingAuthorizer);
-    let env = signed_env(DOMAIN, "alice", &k, TENANT_A, b"wire-integrity-check".to_vec());
+    let gate = AdmissionGate::new(
+        GatePolicy::admitting([DOMAIN.to_string()]),
+        dir,
+        ScopeBindingAuthorizer,
+    );
+    let env = signed_env(
+        DOMAIN,
+        "alice",
+        &k,
+        TENANT_A,
+        b"wire-integrity-check".to_vec(),
+    );
     let wire = env.canonical_bytes().unwrap();
 
-    for offset in [0, wire.len() / 4, wire.len() / 2, (wire.len() * 3) / 4, wire.len() - 1] {
+    for offset in [
+        0,
+        wire.len() / 4,
+        wire.len() / 2,
+        (wire.len() * 3) / 4,
+        wire.len() - 1,
+    ] {
         let mut mutated = wire.clone();
         mutated[offset] ^= 0x01;
         let accepted = Envelope::decode(&mutated)
             .ok()
             .and_then(|e| gate.admit(&e, &ctx("alice", TENANT_A)).ok())
             .is_some();
-        assert!(!accepted, "mutated wire byte at offset {offset} must not be admitted");
+        assert!(
+            !accepted,
+            "mutated wire byte at offset {offset} must not be admitted"
+        );
     }
 }

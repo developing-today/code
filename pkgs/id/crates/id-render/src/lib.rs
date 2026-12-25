@@ -94,7 +94,18 @@
 //!   `semantic/1` element kind across all 7 canonical target
 //!   platform families, with structural bijection auditing against
 //!   [`vocabulary::REGISTRY`].
+//! * **Custom-GUI state table** ([`gui_table`]): #5853 per-kind
+//!   interaction state sets consumed as data by [`lower_gui`].
+//! * **Semantic lowering & v2 degradation** ([`lower_semantic`],
+//!   [`semantic_v2`]): multi-platform `semantic/1` lowerers over
+//!   `SemanticDoc`, plus #21537 `semantic/2` component kinds and
+//!   their deterministic degradation into `semantic/1`.
+//! * **AccessKit preview** (`accesskit_preview`, behind the
+//!   `accesskit-preview` feature): converts a native accessibility
+//!   artefact into a headless initial AccessKit snapshot.
 //!
+#[cfg(feature = "accesskit-preview")]
+pub mod accesskit_preview;
 pub mod assertion_vocabulary;
 pub mod compose;
 pub mod gui_table;
@@ -104,6 +115,7 @@ pub mod lower_native;
 pub mod lower_semantic;
 pub mod native_table;
 mod parse;
+pub mod semantic_v2;
 pub mod tooling;
 pub mod translatability;
 mod validate;

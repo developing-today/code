@@ -180,7 +180,7 @@ A template is a named preset written into the create event. The resolver works o
 
 - Friendship ID: BLAKE3 over the label "friendship", the sorted account pair, and a counter. The counter starts at 0 and increments when a friendship dissolves. Two concurrent requests for one pair produce the same ID, so they collapse into one object.
 - A request is a `group.create` with the friendship template. The friendship is active when both members have an applied event in the group. The other side's request or `group.join` completes it. A request in each direction therefore becomes one active friendship, instead of the current "already pending" refusal.
-- Dissolve: either side's removal (or leave) dissolves the group. A mutual removal removes both, which gives the same result.
+- Dissolve: either side's removal (or leave) dissolves the group. When both removals are authorized, both members are removed (§6.2).
 - Re-friending creates a new group with the counter incremented.
 - `MAX_PENDING_FRIEND_REQUESTS` stays a receiver's local limit. It refuses requests and never changes state, so it does not need to converge.
 - Expiry is not a state rule. Events do not expire. Delivery retries expire. A request that should lapse carries an explicit expiry in its signed body.
@@ -205,14 +205,18 @@ R voids:
 1. Every membership, permission, and delegation event by M that is concurrent with R.
 2. Every concurrent re-add of M.
 3. Every event that depends on a voided event, transitively.
-4. In a mutual removal cycle (A removes B while B removes A, concurrently), every member of the cycle.
+4. Every member of a concurrent removal cycle whose removals are authorized. For example, two managers who concurrently remove each other both lose membership.
+
+The event store checks authority before counting a removal toward a cycle (#24636, #29838). The creator starts as Admin. A non-Admin cannot remove an Admin, even concurrently with their own removal. Otherwise a removed manager could evict the Admin by omitting the removal from their event history.
+
+For example, Admin Alice removes manager Bob, Bob removes manager Claire, and Claire attempts to remove Alice, all concurrently. Claire lacks authority to remove Alice, so there is no cycle. Alice's removal of Bob stands and voids Bob's removal of Claire under rule 1. Alice and Claire remain members in every delivery order.
 
 R does not void:
 
 - Events by M in R's causal past. The remover had seen them, so they stand. Delegations included, subject to §7.3.
 - Content (documents and tags). See §6.5.
 
-Rules 1 to 4 are the StrongRemove rules in p2panda-auth's resolver. Rule 4 is its mutual-cycle rule, and rule 3 is its dependency filter. p2panda-auth does not cascade causally prior adds. Our one addition is the delegation rule in §7.3.
+Rules 1 to 4 are the StrongRemove rules in p2panda-auth's resolver. Rule 4 is its mutual-cycle rule, and rule 3 is its dependency filter. p2panda-auth does not cascade causally prior adds. ID also applies the authority check above and the delegation rule in §7.3.
 
 ### 6.3 Weak remove
 

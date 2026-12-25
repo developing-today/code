@@ -82,6 +82,12 @@ jobs:
           fi
           bun test
 
+      # Run this HTTP integration in a fresh Bun process: it configures
+      # server.ts before import, while the main suite has shared fixtures.
+      - name: Test dispatch session idempotency HTTP
+        working-directory: pm-stack/dispatch
+        run: bun test ./test/session_idempotency_http.integration.ts
+
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -630,6 +636,17 @@ jobs:
             exit 1
           fi
           python3 -m unittest test_push_quarantine
+
+      # Exercise the original PostgreSQL migration in a disposable database;
+      # the active Turso table must not receive PostgreSQL-only RLS DDL.
+      - name: Test external-comms FORCE RLS migration
+        run: |
+          t=pm-stack/external-comms/test-force-rls.sh
+          if [ ! -f "$t" ]; then
+            echo "::error::Missing suite file $t — external-comms FORCE RLS was not tested."
+            exit 1
+          fi
+          bash "$t"
 
       # The quota exporter suites need Node 24: opencode-usage-export
       # imports node:sqlite, which under the runner's default Node 22

@@ -311,9 +311,10 @@ required? (default true), covers (mandatory) }`. Answering posts
   legible error.
 - `delegation` — `{ mode: user|first-pass|auto, status:
 idle|working|proposal-ready|unable|done, updatedAt, runId?,
-proposal?, unable? }`, validated as a unit: `proposal` is present
-  exactly when the status is `proposal-ready`, `unable` exactly when
-  `unable` (with a non-empty `whatItTried`). An `auto` delegation on
+proposal?, unable? }`, validated as a unit: `runId` is required when
+  the status is `proposal-ready`; `proposal` is present exactly when
+  that status is set, `unable` exactly when `unable` (with a non-empty
+  `whatItTried`). An `auto` delegation on
   an `access`/`policy` item drops — those classes never auto.
 
 **Delegation default (the standing toggle).** When an item carries
@@ -977,7 +978,12 @@ counts over the full roadmap set.
 
 The sandbox OpenCode server binds its own loopback and the quota
 sources of record live on the sandbox, so those two facets travel as
-a file. `scripts/collect-fleet-feed.ts` runs on the sandbox:
+a file. Live feed collection now runs **in-process inside
+`pm-aggregator.service`** on the laptop every 5 minutes (plus a startup
+refresh via `startPmCoreSchedulers`, `#8570`); `scripts/collect-fleet-feed.ts`
+remains the manual CLI entrypoint (the original sandbox timer was retired
+in `#3362`, and the intermediate laptop `fleet-feed-collector.timer` was
+retired in `#8570`):
 
 - **Quota** — per-pool extractors (`src/quota-extract.ts`) over the
   stewardship quota view's dated reads. Fail-soft by design: a pool
@@ -1015,13 +1021,17 @@ a file. `scripts/collect-fleet-feed.ts` runs on the sandbox:
 
 ## The quota gatherer (Stage 2 — #1151)
 
-`scripts/gather-quota.ts` is the quota plane's 15-minute tick. It
-runs on the **laptop** (nothing executes on the sandbox), as the
-`quota-gatherer` systemd **user** timer (units in this package's
-`systemd/`, installed by `install.sh`; linger keeps it
-boot-persistent). The unit runs the script from the laptop's repo
-clone (`~/git/code`) and writes its outputs under
-`~/.local/state/pm-aggregator`, outside the checkout.
+`scripts/gather-quota.ts` implements the quota plane's 15-minute tick on
+the **laptop** (nothing executes on the sandbox). Since `#8570`
+(verified 2026-12-04), the scheduled 15-minute cadence runs
+**in-process inside `pm-aggregator.service`** (via
+`startPmCoreSchedulers`, with `QUOTA_HEARTBEAT_PATH` and
+`QUOTA_GATHERER_STATE_PATH` preserved under
+`~/.local/state/pm-aggregator`). The legacy `quota-gatherer.timer` was
+disabled and uninstalled on 2026-12-04 (do not reinstall it while the
+in-process scheduler is active); `systemd/quota-gatherer.service` and
+the NixOS `quota-gatherer` oneshot unit remain for manual invocations
+only.
 
 Each tick:
 
@@ -1115,17 +1125,17 @@ developing-today-forks/opencode#566.
   `scripts/record-claude-launch.ts`). The aggregator merges them with
   live laptop records into its durable registry.
 
-The collector runs on the laptop: the `fleet-feed-collector` user
-timer (declared in the pm-stack NixOS module, #3363/#3368) runs
-`scripts/collect-fleet-feed.ts` every ~5 minutes and writes the feed
-straight to `~/.local/state/pm-aggregator`. The aggregator states the
-feed's age in the page provenance; a stale feed keeps rendering.
-The collector originally ran on the sandbox and pushed the feed
-over the tailnet proxy route (`scripts/push-fleet-feed.sh`); that
-sandbox timer is retired (#3362) — a stale sandbox copy kept
-overwriting the laptop feed (its AA section 403'd against the
-retired muse-dev project). The push script remains for manual use
-only.
+Feed collection runs on the laptop **in-process inside
+`pm-aggregator.service`** (`startPmCoreSchedulers`, 5-minute cadence
+plus startup refresh, `#8570`), writing the feed straight to
+`~/.local/state/pm-aggregator`. The aggregator states the feed's age in
+the page provenance; a stale feed keeps rendering. Both earlier external
+timers are retired: the original sandbox push timer (`#3362`;
+`scripts/push-fleet-feed.sh` remains for manual use only) and the
+intermediate laptop `fleet-feed-collector.timer` (`#3363`/`#3368`,
+retired by `#8570`, verified absent 2026-12-04 — do not reinstall it
+while the in-process feed scheduler is active). `scripts/collect-fleet-feed.ts`
+remains available for manual runs.
 
 **Deployment (laptop):** run `install.sh` from the `~/git/code`
 checkout. The service runs directly from
@@ -1254,7 +1264,8 @@ opencode-tools/
   session-identity.ts  OpenCode tool: a session reports its own id (#906)
 scripts/
   collect-fleet-feed.ts  collector: quota + attention + dns + registry
-                         records -> feed (runs on the laptop, ~5 min timer)
+                         records -> feed (manual CLI; live 5 min cadence
+                         runs in-process in pm-aggregator.service, #8570)
   push-fleet-feed.sh     RETIRED sandbox producer: collect + push the feed
                          to the laptop (manual use only, #3362)
   record-claude-launch.ts append a Muse launch record to the JSONL (#906)
@@ -1329,3 +1340,34 @@ Tick duration and sanitized failure reasons appear in the existing quota UI.
 Heartbeat-only provider failures have no measurement timestamp; successes do
 not invent fresh measurements or pools. Quota measurement precedence, refresh
 behavior and the existing current-file read retry remain unchanged.
+
+## Schedule Registry
+
+All recurring loops owned by the live aggregator process are inventoried in
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) under
+**Surface 6** (live-mode intervals only):
+
+- **SLO journal sampler** (`60s`, `src/server-schedulers.ts`, started in `src/server.ts`)
+- **PM-core quota refresh** (`15m` + startup, `src/pm-core-scheduler.ts` via `src/pm-core-wiring.ts`)
+- **PM-core fleet-feed collection** (`5m` + startup, `src/pm-core-scheduler.ts` via `src/pm-core-wiring.ts`)
+- **Freshness reconciler** (`5m` + startup, `src/freshness-reconcile.ts`)
+- **Snapshot ingest** (`5m` + startup, `src/server-schedulers.ts`)
+- **GitHub hot-list sync** (`60s` + startup, `src/server.ts`)
+- **Watchdog derivation** (`5m` + startup, `src/server.ts`)
+- **Alert engine tick** (`cfg.alerts.tickMs`, default `60s`, `src/alerts.ts`)
+- **Actions-exec applier** (`60s`, first pass `10s`, `src/actions-exec-apply.ts`)
+- **Notify-relay heartbeat** (`60s` when `PM_AGG_NOTIFY_RELAY_URL` is set, `src/notify-relay.ts`)
+- **C7 daily report publisher** (`5m` + startup, `src/report-scheduler.ts`)
+- **Spend rollup ingestion** (`cfg.alerts.tickMs`, default `60s` + startup when `PM_SPEND_INGESTION_ENABLED` is `1`/`true`, `src/spend-ingestion.ts` via `src/server-wiring.ts`)
+
+Companion laptop systemd timers under `pm-stack/aggregator/systemd/` are tracked
+in **Surface 2b** of [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md):
+
+- [`systemd/age-feed-drill.timer`](systemd/age-feed-drill.timer) (`OnCalendar=Wed 03:43`, `RandomizedDelaySec=15min`, `Persistent=false`, `#1283`)
+- [`systemd/design-register-audit.timer`](systemd/design-register-audit.timer) (`OnCalendar=Sun *-*-* 03:45:00`, `RandomizedDelaySec=10min`, `Persistent=true`, `#8986`)
+- [`systemd/digest-daily.timer`](systemd/digest-daily.timer) (`OnCalendar=*-*-* 07:00:00`, `RandomizedDelaySec=60`, `Persistent=true`, `#1278`)
+- [`systemd/digest-weekly.timer`](systemd/digest-weekly.timer) (`OnCalendar=Mon *-*-* 07:05:00`, `RandomizedDelaySec=60`, `Persistent=true`, `#1278`)
+- [`systemd/drop-service-drill.timer`](systemd/drop-service-drill.timer) (`OnCalendar=Fri 04:07`, `RandomizedDelaySec=15min`, `Persistent=false`, `#1283`)
+- [`systemd/standing-refresh.timer`](systemd/standing-refresh.timer) (`OnCalendar=hourly`, `RandomizedDelaySec=120`, `Persistent=true`, `#13983`)
+
+Update the registry whenever any interval, timer cadence, or gating condition changes.

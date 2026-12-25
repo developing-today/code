@@ -101,7 +101,16 @@ fn five_backup_upload_replays_return_identical_receipt() {
     let env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob);
 
     let first = admission
-        .admit_upload(&mut store, op("op-bk-idem"), &env, &alice_pub, 1, &sig, &ctx("alice", TENANT_A), 1000)
+        .admit_upload(
+            &mut store,
+            op("op-bk-idem"),
+            &env,
+            &alice_pub,
+            1,
+            &sig,
+            &ctx("alice", TENANT_A),
+            1000,
+        )
         .unwrap();
     let id1 = match first {
         BackupAdmissionOutcome::Committed { receipt, .. } => *receipt.envelope_id(),
@@ -110,10 +119,21 @@ fn five_backup_upload_replays_return_identical_receipt() {
 
     for _ in 0..5 {
         let replay = admission
-            .admit_upload(&mut store, op("op-bk-idem"), &env, &alice_pub, 1, &sig, &ctx("alice", TENANT_A), 1000)
+            .admit_upload(
+                &mut store,
+                op("op-bk-idem"),
+                &env,
+                &alice_pub,
+                1,
+                &sig,
+                &ctx("alice", TENANT_A),
+                1000,
+            )
             .unwrap();
         match replay {
-            BackupAdmissionOutcome::AlreadyCommitted { receipt } => assert_eq!(receipt.envelope_id(), &id1),
+            BackupAdmissionOutcome::AlreadyCommitted { receipt } => {
+                assert_eq!(receipt.envelope_id(), &id1)
+            }
             BackupAdmissionOutcome::Committed { .. } => panic!("expected AlreadyCommitted"),
         }
     }

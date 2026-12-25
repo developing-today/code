@@ -41,7 +41,7 @@ if (ep) {
   process.on('SIGTERM', () => { try { fs.unlinkSync(ep); } catch {} process.exit(0); });
 }
 http.createServer((req, res) => {
-  if (req.url === '/health') { res.writeHead(200, {'content-type':'application/json'}); res.end(JSON.stringify({status:'ok', marker:${JSON.stringify(marker)}})); }
+  if (req.url === '/health') { res.writeHead(200, {'content-type':'application/json'}); res.end(JSON.stringify({status:'ok', marker:${JSON.stringify(marker)}, build:process.env.BUILD, args:process.argv.slice(2)})); }
   else { res.writeHead(404); res.end(); }
 }).listen(port, '127.0.0.1');
 `;
@@ -351,6 +351,61 @@ test('swap final-start failure restarts the previous build on canonical', async 
   const endpoint = JSON.parse(fs.readFileSync(path.join(w.endpointDir, 'fake-proxy', 'endpoint.json'), 'utf8'));
   assert.equal(endpoint.port, w.canonicalPort);
   assert.equal(endpoint.pid, r2.pid);
+});
+
+test('swap recovery preserves the previous hash environment', async (t) => {
+  const w = await makeWorld(t, { strategy: 'swap' });
+  const oldFile = path.join(w.root, 'old-build.mjs');
+  fs.copyFileSync(w.scriptPath, oldFile);
+  w.proxy.command = [process.execPath, oldFile];
+  w.proxy.hashFiles = [oldFile];
+  w.proxy.hashEnv = ['BUILD'];
+  w.proxy.env.BUILD = 'old';
+  const first = await w.run();
+  const oldHash = JSON.parse(fs.readFileSync(path.join(w.stateDir, 'fake-proxy.json'), 'utf8')).current.hash;
+
+  w.proxy.env.BUILD = 'new';
+  useBuild(w, 'new-build.mjs', FAKE_FAIL_ON_PORT('v2', w.canonicalPort));
+  const recovered = await w.run();
+  assert.equal(recovered.action, 'swap-failed-old-restarted');
+  assert.notEqual(recovered.pid, first.pid);
+  const health = JSON.parse((await getHealth(w.canonicalPort)).body);
+  assert.equal(health.build, 'old');
+  const state = JSON.parse(fs.readFileSync(path.join(w.stateDir, 'fake-proxy.json'), 'utf8'));
+  assert.equal(state.current.hash, oldHash);
+});
+
+test('swap recovery preserves empty command arguments', async (t) => {
+  const w = await makeWorld(t, { strategy: 'swap' });
+  const oldFile = path.join(w.root, 'old-build.mjs');
+  fs.copyFileSync(w.scriptPath, oldFile);
+  w.proxy.command = [process.execPath, oldFile, '', 'after-empty'];
+  w.proxy.hashFiles = [oldFile];
+  await w.run();
+
+  useBuild(w, 'new-build.mjs', FAKE_FAIL_ON_PORT('v2', w.canonicalPort));
+  const recovered = await w.run();
+  assert.equal(recovered.action, 'swap-failed-old-restarted');
+  const health = JSON.parse((await getHealth(w.canonicalPort)).body);
+  assert.deepEqual(health.args, ['', 'after-empty']);
+});
+
+test('missing previous executable spawn falls back to the validated candidate', async (t) => {
+  const w = await makeWorld(t, { strategy: 'swap' });
+  const oldFile = path.join(w.root, 'old-build');
+  fs.writeFileSync(oldFile, `#!/usr/bin/env node\n${FAKE('v1')}`);
+  fs.chmodSync(oldFile, 0o755);
+  w.proxy.command = [oldFile];
+  w.proxy.hashFiles = [oldFile];
+  await w.run();
+
+  fs.unlinkSync(oldFile);
+  useBuild(w, 'new-build.mjs', FAKE_FAIL_ON_PORT('v2', w.canonicalPort));
+  const recovered = await w.run();
+  assert.equal(recovered.action, 'swap-failed-new-on-alternate');
+  assert.equal(recovered.port, w.altPort);
+  assert.match((await getHealth(w.altPort)).body, /v2/);
+  assert.equal((await getHealth(w.canonicalPort)).status, 0);
 });
 
 test('swap final-start failure falls back to the validated build on alternate', async (t) => {

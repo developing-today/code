@@ -604,3 +604,54 @@ test("hosted README discloses the shared directory residency exception and its l
   assert.match(readme, /request\s+processing/i);
   assert.match(readme, /backup\s+placement/i);
 });
+
+test("acquireLease and leaseHeld fail closed on negative or overflowing timestamps", async () => {
+  const { db, directory } = await createTestDirectory();
+  try {
+    await assert.rejects(
+      directory.acquireLease("subject-lease", "coord-1", -1, 1000),
+      (error: unknown) => error instanceof FailClosed && error.code === "invalid_lease_ttl",
+    );
+    await assert.rejects(
+      directory.acquireLease("subject-lease", "coord-1", Number.MAX_SAFE_INTEGER, 1),
+      (error: unknown) => error instanceof FailClosed && error.code === "invalid_lease_ttl",
+    );
+    const lease = await directory.acquireLease("subject-lease", "coord-1", 1000, 5000);
+    await assert.rejects(
+      directory.leaseHeld("subject-lease", lease, -10),
+      (error: unknown) => error instanceof FailClosed && error.code === "invalid_lease_ttl",
+    );
+    await assert.rejects(
+      directory.leaseHeld("subject-lease", lease, Number.NaN),
+      (error: unknown) => error instanceof FailClosed && error.code === "invalid_lease_ttl",
+    );
+    assert.equal(await directory.leaseHeld("subject-lease", lease, 2000), true);
+  } finally {
+    db.close();
+  }
+});
+
+test("transition fails closed on invalid lease nowMs before touching D1", async () => {
+  const { db, directory } = await createTestDirectory();
+  try {
+    const stable = await directory.signup({
+      subjectKey: "subject-lease-transition",
+      bindingId: BINDING,
+      jurisdiction: "us",
+    });
+    const lease = await directory.acquireLease("subject-lease-transition", "coord-1", 1000, 5000);
+    for (const badNow of [-1, Number.NaN, Number.POSITIVE_INFINITY, 1.5]) {
+      await assert.rejects(
+        directory.transition(
+          stable,
+          { type: "begin", migrationId: "m-bad-now", targetJurisdiction: "eu" },
+          { lease, nowMs: badNow },
+        ),
+        (error: unknown) => error instanceof FailClosed && error.status === 400 && error.code === "invalid_lease_ttl",
+      );
+    }
+    assert.deepEqual(await directory.get("subject-lease-transition"), stable);
+  } finally {
+    db.close();
+  }
+});

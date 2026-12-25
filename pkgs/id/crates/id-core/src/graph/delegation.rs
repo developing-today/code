@@ -59,6 +59,7 @@ use ed25519_dalek::SigningKey;
 use super::space_binding::SpaceAddress;
 use super::term::{ObjectRef, Term};
 use crate::canonical_cbor::{Value, decode_canonical, encode_canonical};
+use crate::cap_area::Area;
 use crate::hash_profile::ProfileDispatch;
 use crate::id_shape::HashProfile;
 use crate::signed_envelope::{Body, Envelope, EnvelopeError, EnvelopeId, PayloadId, SUITE_ED25519};
@@ -295,6 +296,62 @@ pub struct Grant {
     pub predecessor: Option<EnvelopeId>,
 }
 
+/// Whether an IdCapChain v2 capability names a communal or owned namespace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NamespaceKind {
+    /// A shared namespace whose authority is communal.
+    Communal,
+    /// A namespace controlled by its owner.
+    Owned,
+}
+
+impl NamespaceKind {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Communal => "communal",
+            Self::Owned => "owned",
+        }
+    }
+
+    fn from_value(value: &Value) -> Result<Self, DelegationError> {
+        match value {
+            Value::Text(kind) if kind == "communal" => Ok(Self::Communal),
+            Value::Text(kind) if kind == "owned" => Ok(Self::Owned),
+            _ => Err(DelegationError::Malformed("unknown namespace kind")),
+        }
+    }
+}
+
+/// Version two of a signed grant, adding a Meadowcap namespace kind and
+/// the canonical 3D Willow area while preserving the existing delegation
+/// fields and envelope signing domain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrantV2 {
+    /// The common signed delegation fields.
+    pub grant: Grant,
+    /// Communal or owned namespace semantics.
+    pub namespace_kind: NamespaceKind,
+    /// Namespace, typed path and time area carried by `id-willow/v1`.
+    pub area: Area,
+}
+
+/// A per-permission upper bound on offline use of one signed grant.
+///
+/// `scope` keeps the resource boundary attached to the permission, so a
+/// caller can disclose the interval for the affected capability/resource
+/// class without consulting a global online verifier. It can contain
+/// private resource terms; do not log or serialize it as diagnostic data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfflineExposureBound {
+    /// The permission whose stale-use window is bounded.
+    pub permission: Permission,
+    /// The exact resources this grant covers.
+    pub scope: Scope,
+    /// Maximum seconds of offline use after a remote revocation, assuming
+    /// the local authority frontier was current when the revocation occurred.
+    pub max_after_revocation_secs: u64,
+}
+
 /// Why a delegation record or request was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DelegationError {
@@ -458,6 +515,43 @@ fn require_canonical(payload: &[u8], value: &Value) -> Result<(), DelegationErro
 }
 
 impl Grant {
+    /// Bounds stale offline use per permission for this signed grant.
+    ///
+    /// Reads remain eligible on a stale frontier under this profile, so
+    /// their bound is the full signed grant lifetime. Other permissions are
+    /// refused once the authority frontier exceeds
+    /// [`Profile::max_revocation_staleness_secs`], so their upper bound is
+    /// the lesser of that interval and the grant lifetime. If the frontier
+    /// is already stale when a revocation occurs, the remaining exposure is
+    /// lower. Ancestor grants can also expire sooner, so callers evaluating
+    /// a chain should intersect the reported upper bounds along that chain.
+    ///
+    /// This is reporting only: it neither authorizes a request nor changes
+    /// the signed grant or the rules in [`DelegationSet::authorize`].
+    #[must_use]
+    pub fn offline_exposure_bounds(&self, profile: &Profile) -> Vec<OfflineExposureBound> {
+        let lease_secs = self.expires.saturating_sub(self.not_before);
+        [
+            Permission::Read,
+            Permission::Append,
+            Permission::Edit,
+            Permission::Moderate,
+            Permission::Delegate,
+        ]
+        .into_iter()
+        .filter(|permission| self.permissions.has(*permission))
+        .map(|permission| OfflineExposureBound {
+            permission,
+            scope: self.scope.clone(),
+            max_after_revocation_secs: if permission == Permission::Read {
+                lease_secs
+            } else {
+                lease_secs.min(profile.max_revocation_staleness_secs)
+            },
+        })
+        .collect()
+    }
+
     fn to_value(&self) -> Result<Value, DelegationError> {
         Ok(Value::Array(vec![
             Value::UInt(PAYLOAD_VERSION),
@@ -541,6 +635,158 @@ impl Grant {
     }
 }
 
+impl GrantV2 {
+    fn to_value(&self) -> Result<Value, DelegationError> {
+        if self.area.time.intersect(&self.area.time).is_none() {
+            return Err(DelegationError::Malformed("empty area time range"));
+        }
+        let Value::Array(mut fields) = self.grant.to_value()? else {
+            return Err(DelegationError::Malformed("grant encoding"));
+        };
+        // Retain the v1 grant field order after replacing its version, then
+        // append the new IdCapChain v2 fields.
+        let mut fields = fields.drain(1..).collect::<Vec<_>>();
+        let area = decode_canonical(
+            &self
+                .area
+                .to_canonical_bytes()
+                .map_err(|_error| DelegationError::Malformed("area encoding"))?,
+        )
+        .map_err(|_error| DelegationError::Malformed("area encoding"))?;
+        let mut value = Vec::with_capacity(12);
+        value.push(Value::UInt(2));
+        value.append(&mut fields);
+        value.push(Value::Text(self.namespace_kind.as_str().to_owned()));
+        value.push(area);
+        Ok(Value::Array(value))
+    }
+
+    /// The canonical v2 grant payload.
+    ///
+    /// # Errors
+    ///
+    /// [`DelegationError::Malformed`] when a field cannot be encoded.
+    pub fn payload_bytes(&self) -> Result<Vec<u8>, DelegationError> {
+        encode_canonical(&self.to_value()?)
+            .map_err(|_error| DelegationError::Malformed("v2 grant encoding"))
+    }
+
+    /// Decodes the canonical v2 grant payload.
+    ///
+    /// # Errors
+    ///
+    /// [`DelegationError::Malformed`] for another version, malformed area,
+    /// field shape, or non-canonical payload.
+    pub fn from_payload(payload: &[u8]) -> Result<Self, DelegationError> {
+        let items = payload_items(payload, 12)?;
+        if uint(&items[0], "grant version")? != 2 {
+            return Err(DelegationError::Malformed("unsupported grant version"));
+        }
+        let mut legacy_fields = Vec::with_capacity(10);
+        legacy_fields.push(Value::UInt(1));
+        legacy_fields.extend(items[1..10].iter().cloned());
+        let legacy_payload = encode_canonical(&Value::Array(legacy_fields))
+            .map_err(|_error| DelegationError::Malformed("grant encoding"))?;
+        let grant = Grant::from_payload(&legacy_payload)?;
+        let namespace_kind = NamespaceKind::from_value(&items[10])?;
+        let area_bytes = encode_canonical(&items[11])
+            .map_err(|_error| DelegationError::Malformed("area encoding"))?;
+        let area = Area::from_canonical_bytes(&area_bytes)
+            .map_err(|_error| DelegationError::Malformed("area encoding"))?;
+        let grant = Self {
+            grant,
+            namespace_kind,
+            area,
+        };
+        require_canonical(payload, &grant.to_value()?)?;
+        Ok(grant)
+    }
+
+    /// Signs the v2 payload with the grantor's key.
+    ///
+    /// # Errors
+    ///
+    /// [`DelegationError::WrongSigner`] when `key` is not the grantor's.
+    pub fn sign(&self, signer_id: &str, key: &SigningKey) -> Result<Envelope, DelegationError> {
+        if key.verifying_key().to_bytes() != self.grant.grantor_key {
+            return Err(DelegationError::WrongSigner);
+        }
+        sign_record(GRANT_DOMAIN, self.payload_bytes()?, signer_id, key)
+    }
+
+    /// Verifies and opens a signed v2 grant envelope.
+    ///
+    /// # Errors
+    ///
+    /// [`DelegationError::WrongDomain`], [`DelegationError::Envelope`],
+    /// [`DelegationError::WrongSigner`], or [`DelegationError::Malformed`]
+    /// when the signed record or its v2 payload is invalid.
+    pub fn open(envelope: &Envelope, dispatch: &ProfileDispatch) -> Result<Self, DelegationError> {
+        check_record(envelope, GRANT_DOMAIN, dispatch)?;
+        let grant = Self::from_payload(&envelope.payload)?;
+        if envelope.body.key != grant.grant.grantor_key {
+            return Err(DelegationError::WrongSigner);
+        }
+        Ok(grant)
+    }
+
+    /// Checks that this grant is a valid attenuation of `parent`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same chain errors as the v1 authorization path when the
+    /// parent link, namespace, permission set, scope, time window, or 3D
+    /// area widens authority.
+    pub fn validate_child(
+        &self,
+        parent: &Self,
+        parent_id: EnvelopeId,
+    ) -> Result<(), DelegationError> {
+        if self.grant.expires < self.grant.not_before
+            || parent.grant.expires < parent.grant.not_before
+        {
+            return Err(DelegationError::Malformed("grant expires before it starts"));
+        }
+        if self.area.time.intersect(&self.area.time).is_none()
+            || parent.area.time.intersect(&parent.area.time).is_none()
+        {
+            return Err(DelegationError::Malformed("empty area time range"));
+        }
+        if self.grant.grantor_key == self.grant.grantee_key
+            || parent.grant.grantor_key == parent.grant.grantee_key
+        {
+            return Err(DelegationError::DelegationCycle);
+        }
+        if self.grant.predecessor != Some(parent_id)
+            || parent.grant.grantee_key != self.grant.grantor_key
+        {
+            return Err(DelegationError::BrokenChain);
+        }
+        if self.grant.grantor_key == self.grant.grantee_key
+            || self.grant.grantee_key == parent.grant.grantor_key
+        {
+            return Err(DelegationError::DelegationCycle);
+        }
+        if self.grant.space != parent.grant.space || self.namespace_kind != parent.namespace_kind {
+            return Err(DelegationError::WrongSpace);
+        }
+        if !parent.grant.permissions.has(Permission::Delegate) {
+            return Err(DelegationError::NotDelegable);
+        }
+        if !parent.grant.permissions.covers(self.grant.permissions) {
+            return Err(DelegationError::PermissionExceeded);
+        }
+        if !parent.grant.scope.contains(&self.grant.scope)
+            || !parent.area.contains(&self.area)
+            || self.grant.not_before < parent.grant.not_before
+            || self.grant.expires > parent.grant.expires
+        {
+            return Err(DelegationError::ScopeExceeded);
+        }
+        Ok(())
+    }
+}
+
 fn sign_record(
     domain: &str,
     payload: Vec<u8>,
@@ -572,6 +818,26 @@ fn check_record(
     }
     if envelope.body.context != DELEGATION_PROFILE {
         return Err(DelegationError::WrongDomain(envelope.body.context.clone()));
+    }
+    if envelope.body.subject.is_some() {
+        return Err(DelegationError::Malformed(
+            "delegation envelope must omit subject",
+        ));
+    }
+    if envelope.body.graph.is_some() {
+        return Err(DelegationError::Malformed(
+            "delegation envelope must omit graph",
+        ));
+    }
+    if envelope.body.predecessor.is_some() {
+        return Err(DelegationError::Malformed(
+            "delegation envelope must omit predecessor",
+        ));
+    }
+    if envelope.body.payload_id.content_id().profile() != ID_PROFILE {
+        return Err(DelegationError::Malformed(
+            "delegation payload must use raw-blake3-256",
+        ));
     }
     envelope.verify(dispatch)?;
     Ok(())
@@ -774,7 +1040,10 @@ impl DelegationSet {
                     if !grant.permissions.covers(child.permissions) {
                         return Err(DelegationError::PermissionExceeded);
                     }
-                    if !grant.scope.contains(&child.scope) {
+                    if !grant.scope.contains(&child.scope)
+                        || child.not_before < grant.not_before
+                        || child.expires > grant.expires
+                    {
                         return Err(DelegationError::ScopeExceeded);
                     }
                 }
@@ -846,6 +1115,11 @@ impl TransferStatement {
         let Value::Bytes(challenge) = &items[7] else {
             return Err(DelegationError::Malformed("challenge must be bytes"));
         };
+        if challenge.is_empty() || challenge.len() > MAX_NONCE_BYTES {
+            return Err(DelegationError::Malformed(
+                "challenge must be 1 to 64 bytes",
+            ));
+        }
         let statement = Self {
             space: space_from(&items[2])?,
             old_key: key_from(&items[3], "old key")?,
@@ -928,8 +1202,163 @@ pub fn verify_transfer(
     if statement.old_key == statement.new_key {
         return Err(DelegationError::SameKey);
     }
+    if clock.frontier_age_secs > profile.max_revocation_staleness_secs {
+        return Err(DelegationError::StaleFrontier);
+    }
     if statement.expires.saturating_add(profile.clock_skew_secs) < clock.verifier_utc {
         return Err(DelegationError::Expired);
     }
     Ok(statement)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use ed25519_dalek::SigningKey;
+
+    use super::*;
+    use crate::cap_area::TimeRange;
+
+    fn sk(seed: u8) -> SigningKey {
+        SigningKey::from_bytes(&[seed; 32])
+    }
+
+    fn v2_grant(
+        space: SpaceAddress,
+        grantor: &SigningKey,
+        grantee: &SigningKey,
+        predecessor: Option<EnvelopeId>,
+    ) -> GrantV2 {
+        GrantV2 {
+            grant: Grant {
+                space,
+                grantor_key: grantor.verifying_key().to_bytes(),
+                grantee_key: grantee.verifying_key().to_bytes(),
+                scope: Scope::new(vec![Vec::new()]).unwrap(),
+                permissions: Permissions::of(&[Permission::Read, Permission::Delegate]),
+                not_before: 1_000,
+                expires: 2_000,
+                nonce: vec![1, 2, 3],
+                predecessor,
+            },
+            namespace_kind: NamespaceKind::Owned,
+            area: Area {
+                namespace: "space".to_owned(),
+                path_prefix: vec!["docs".to_owned()],
+                time: TimeRange {
+                    start: Some(1_000),
+                    end: Some(2_000),
+                },
+            },
+        }
+    }
+
+    #[test]
+    fn grant_v2_validate_child_rejects_self_delegation_and_parent_cycle() {
+        let owner = sk(51);
+        let bob = sk(52);
+        let space = SpaceAddress::for_key(owner.verifying_key().to_bytes()).unwrap();
+        let parent = v2_grant(space.clone(), &owner, &bob, None);
+        let parent_id = parent
+            .sign("owner", &owner)
+            .unwrap()
+            .id(ID_PROFILE)
+            .unwrap();
+
+        let self_child = v2_grant(space.clone(), &bob, &bob, Some(parent_id));
+        assert_eq!(
+            self_child.validate_child(&parent, parent_id),
+            Err(DelegationError::DelegationCycle)
+        );
+
+        let cycle_child = v2_grant(space, &bob, &owner, Some(parent_id));
+        assert_eq!(
+            cycle_child.validate_child(&parent, parent_id),
+            Err(DelegationError::DelegationCycle)
+        );
+    }
+
+    #[test]
+    fn verify_transfer_rejects_empty_oversized_challenge_and_stale_frontier() {
+        let dispatch = ProfileDispatch::default();
+        let old_k = sk(61);
+        let new_k = sk(62);
+        let space = SpaceAddress::for_key(old_k.verifying_key().to_bytes()).unwrap();
+        let profile = Profile {
+            max_depth: 4,
+            clock_skew_secs: 30,
+            max_revocation_staleness_secs: 600,
+        };
+        let fresh = Clock {
+            verifier_utc: 2_000,
+            frontier_age_secs: 600,
+        };
+        let stale = Clock {
+            verifier_utc: 2_000,
+            frontier_age_secs: 601,
+        };
+
+        let stmt = TransferStatement {
+            space,
+            old_key: old_k.verifying_key().to_bytes(),
+            new_key: new_k.verifying_key().to_bytes(),
+            scope: Scope::new(vec![Vec::new()]).unwrap(),
+            nonce: b"n-1".to_vec(),
+            challenge: b"chal-1".to_vec(),
+            expires: 2_100,
+        };
+        let offer = stmt.sign_offer("old", &old_k).unwrap();
+        let accept = stmt.sign_acceptance("new", &new_k).unwrap();
+        assert_eq!(
+            verify_transfer(
+                &offer,
+                &accept,
+                &old_k.verifying_key().to_bytes(),
+                stale,
+                &profile,
+                &dispatch,
+            ),
+            Err(DelegationError::StaleFrontier)
+        );
+
+        let empty_chal = TransferStatement {
+            challenge: Vec::new(),
+            ..stmt.clone()
+        };
+        let e_offer = empty_chal.sign_offer("old", &old_k).unwrap();
+        let e_accept = empty_chal.sign_acceptance("new", &new_k).unwrap();
+        assert_eq!(
+            verify_transfer(
+                &e_offer,
+                &e_accept,
+                &old_k.verifying_key().to_bytes(),
+                fresh,
+                &profile,
+                &dispatch,
+            ),
+            Err(DelegationError::Malformed(
+                "challenge must be 1 to 64 bytes"
+            ))
+        );
+
+        let huge_chal = TransferStatement {
+            challenge: vec![0xAA; MAX_NONCE_BYTES + 1],
+            ..stmt
+        };
+        let h_offer = huge_chal.sign_offer("old", &old_k).unwrap();
+        let h_accept = huge_chal.sign_acceptance("new", &new_k).unwrap();
+        assert_eq!(
+            verify_transfer(
+                &h_offer,
+                &h_accept,
+                &old_k.verifying_key().to_bytes(),
+                fresh,
+                &profile,
+                &dispatch,
+            ),
+            Err(DelegationError::Malformed(
+                "challenge must be 1 to 64 bytes"
+            ))
+        );
+    }
 }

@@ -38,8 +38,25 @@ Breaker := {}.{
     replay : List(Position), U64, List(Move) -> Try(Replay, ReplayFailure)
     replay = |bricks, lives, moves| match start(bricks, lives) {
         Err(reason) => Err(ReplayFailure.BadStart(reason))
-        Ok(state) => replay_from(state, moves, 0, [])
+        Ok(state) => resume(state, moves)
     }
+
+    ## Continue from a state returned by start, tick, or replay.
+    ## Receipts cover only the supplied moves and keep their original ordinals.
+    resume : State, List(Move) -> Try(Replay, ReplayFailure)
+    resume = |state, moves| replay_from(state, moves, 0, [])
+
+    ## Bound receipt allocation for a caller-supplied checkpoint continuation.
+    ## This does not validate serialized states or reset the game clock.
+    resume_bounded : State, List(Move), U64 -> Try(Replay, [TooManyMoves, RejectedReplay(ReplayFailure)])
+    resume_bounded = |state, moves, limit| {
+        if List.len(moves) > limit { Err(TooManyMoves) }
+        else match resume(state, moves) {
+            Ok(result) => Ok(result)
+            Err(reason) => Err(RejectedReplay(reason))
+        }
+    }
+
 }
 
 serve : Breaker.Ball
@@ -113,7 +130,7 @@ replay_from : Breaker.State, List(Breaker.Move), U64, List(Breaker.Tick) -> Try(
 replay_from = |state, moves, cursor, receipts| match List.get(moves, cursor) {
     Err(_) => Ok({ state, accepted: receipts })
     Ok(move) => match Breaker.tick(state, move) {
-        Err(reason) => Err(Breaker.ReplayFailure.Rejected({ ordinal: cursor + 1, reason }))
+        Err(reason) => Err(Breaker.ReplayFailure.Rejected({ ordinal: state.sequence + 1, reason }))
         Ok(entry) => replay_from(entry.state, moves, cursor + 1, List.append(receipts, entry))
     }
 }

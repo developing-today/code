@@ -1,8 +1,10 @@
 [app]
 id = "irc"
-name = "IRC Chat"
+name = "Chat"
 version = "0.1.0"
-description = "Multi-channel IRC chat with D3 links, topics, unread tracking, and composable id-layout."
+description = "Join rooms, catch up on unread messages and reply to a conversation."
+primary_genre = "social"
+genres = ["social", "collaboration"]
 
 [program]
 kind = "roc-world"

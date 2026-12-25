@@ -1,0 +1,471 @@
+// Only repeat cursor travel, directional navigation and steering that preserves
+// queued boosts/jumps. Faultline, loomdeep, drift-salvage and action buttons
+// remain tap-only unless a game explicitly opts in.
+const movement = new Map([
+  ["delta-works", "wasd"], ["glass-orchard", "wasd"], ["cairn", "wasd"],
+  ["prism-quay", "wasd"], ["tide-lines", "wasd"], ["cistern-keep", "wasd"],
+  ["switchback", "ad"], ["lantern-karts", "adjl"], ["dockyard-dash", "adjl"],
+  ["sokoban", "udlr"], ["rune-caverns", "wasd"],
+  ["maze-race", "wasd"], ["river-crossing", "wasd"], ["burrow-bell", "wasd"],
+  ["minesweeper", "wasd"], ["binairo", "wasd"], ["tents-and-trees", "wasd"],
+  ["shikaku", "wasd"], ["window-tax", "wasd"], ["lantern-logic", "wasd"],
+  ["pipe-puzzle", "wasd"], ["tower-defense-grid", "wasd"], ["domino-topple", "wasd"],
+  ["particle-playground", "wasd"], ["wildfire-spread", "wasd"], ["epidemic-grid", "wasd"],
+  ["bridge-builder", "wasd"], ["reef-rush", "wasd"], ["marble-roll", "wasd"],
+  ["ribbon-rush", "wasd"], ["orbit-sweep", "ad"], ["rain-diver", "ad"],
+  ["comet-rally", "ad"], ["honey-run", "wasd"], ["glimmer-otter", "wasd"],
+]);
+
+// Toggle-based continuous thrust games: press down engages, release cuts off.
+const toggleThrust = new Map([
+  ["cave-copter", "x"],
+]);
+
+export const HOLD_MODE_KEY = "id.player.hold-mode.v1";
+export const HOLD_MODES = ["hold", "tap"];
+
+export function getHoldMode(storage = () => localStorage) {
+  try {
+    const value = storage()?.getItem(HOLD_MODE_KEY);
+    return value === "tap" ? "tap" : "hold";
+  } catch {
+    return "hold";
+  }
+}
+
+export function setHoldMode(mode, storage = () => localStorage) {
+  const next = mode === "tap" ? "tap" : "hold";
+  try {
+    storage()?.setItem(HOLD_MODE_KEY, next);
+  } catch { /* Private/unavailable storage keeps the in-memory preference. */ }
+  return next;
+}
+
+export const DEFAULT_NAV_KEYS = Object.freeze(["ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight"]);
+
+export function isHoldCapable(id, options = {}) {
+  return Boolean(options?.defaultDeck) || movement.has(id) || toggleThrust.has(id) || arcade.has(id);
+}
+
+function resolveMode(option) {
+  const raw = typeof option === "function" ? option() : option;
+  return raw === "tap" ? "tap" : "hold";
+}
+
+function isDefaultDeckPad(pad, options) {
+  return Boolean(options?.defaultDeck || pad?.classList?.contains?.("default-deck"));
+}
+
+// Install once on the pad after its buttons have been created. The original
+// click stays available for keyboard, assistive tech, tap-per-tick mode and
+// pointerless browsers.
+export function installHold(pad, id, send, active, options = {}) {
+  const mappedKeys = movement.get(id);
+  const thrustKeys = toggleThrust.get(id);
+  const customKeys = Array.isArray(options?.keys) ? options.keys : null;
+  const usingDefaultDeck = !mappedKeys && !thrustKeys && (Boolean(customKeys) || isDefaultDeckPad(pad, options));
+  const repeatSet = mappedKeys
+    ? new Set([...mappedKeys])
+    : usingDefaultDeck
+      ? new Set(customKeys ?? DEFAULT_NAV_KEYS)
+      : null;
+  if (!repeatSet && !thrustKeys) return () => {};
+  const doc = pad.ownerDocument;
+  const win = doc.defaultView;
+  const held = new Map();
+  const modeOption = options?.mode ?? (() => getHoldMode());
+  const steering = mappedKeys ? !mappedKeys.includes("w") && !mappedKeys.includes("u") : false;
+  const initialDelay = Number.isFinite(options?.initialDelay) && options.initialDelay >= 0
+    ? options.initialDelay
+    : (steering ? 210 : 320);
+  const repeatDelay = Number.isFinite(options?.repeatDelay) && options.repeatDelay >= 0
+    ? options.repeatDelay
+    : (steering ? 160 : 110);
+  const directSend = Boolean(options?.directSend);
+  const activeThrust = new Map();
+
+  function emit(key, button) {
+    if (typeof options?.emit === "function") {
+      options.emit(key, button);
+      return;
+    }
+    if (usingDefaultDeck && !directSend && typeof button.onclick === "function" && typeof button.click === "function") {
+      // Synthetic click has detail === 0, so it passes through the capture guard
+      // and invokes the button's own encoding handler (e.g. player.mjs encode()).
+      button.click();
+      return;
+    }
+    send(key);
+  }
+
+  function stop(lane, clearHandled = false) {
+    const entry = held.get(lane);
+    if (!entry) return;
+    win.clearTimeout(entry.timer);
+    if (clearHandled) entry.clearHandled?.();
+    delete entry.button.dataset.held;
+    held.delete(lane);
+  }
+  function releaseThrust(key, clearHandled = false) {
+    const entry = activeThrust.get(key);
+    if (!entry) return;
+    activeThrust.delete(key);
+    if (clearHandled) entry.clearHandled?.();
+    delete entry.button.dataset.held;
+    if (!doc.hidden && active() && entry.button.isConnected) {
+      send(key);
+    }
+  }
+  function cancel() {
+    for (const lane of [...held.keys()]) stop(lane, true);
+    for (const key of [...activeThrust.keys()]) releaseThrust(key, true);
+  }
+
+  for (const button of pad.querySelectorAll("button[data-key]")) {
+    const key = button.dataset.key;
+    if (!button.setPointerCapture) continue;
+    if (!usingDefaultDeck && key.length !== 1) continue;
+
+    if (thrustKeys && thrustKeys.includes(key)) {
+      button.dataset.hold = "thrust";
+      let handled = false;
+      button.addEventListener("pointerdown", event => {
+        if (event.button !== 0) return;
+        handled = false;
+        if (resolveMode(modeOption) !== "hold") return;
+        if (doc.hidden || !active()) return;
+        try { button.setPointerCapture(event.pointerId); }
+        catch { return; }
+        handled = true;
+        event.preventDefault();
+        if (activeThrust.has(key)) return;
+        activeThrust.set(key, {button, pointer:event.pointerId, clearHandled: () => { handled = false; }});
+        button.dataset.held = "";
+        send(key);
+      });
+      for (const type of ["pointerup", "pointercancel", "lostpointercapture", "pointerleave"]) {
+        button.addEventListener(type, event => {
+          const entry = activeThrust.get(key);
+          if (entry?.button === button && entry.pointer === event.pointerId) {
+            releaseThrust(key, type === "pointercancel" || type === "pointerleave");
+          }
+        });
+      }
+      button.addEventListener("click", event => {
+        if (handled && event.detail > 0) {
+          handled = false;
+          event.stopImmediatePropagation();
+        }
+      }, true);
+      continue;
+    }
+
+    if (!repeatSet || !repeatSet.has(key)) continue;
+    const lane = mappedKeys && "jl".includes(key) && id !== "sokoban" ? 2 : 1;
+    button.dataset.hold = "";
+    let handled = false;
+    button.addEventListener("pointerdown", event => {
+      if (event.button !== 0) return;
+      handled = false;
+      if (resolveMode(modeOption) !== "hold") return;
+      if (doc.hidden || !active()) return;
+      try { button.setPointerCapture(event.pointerId); }
+      catch { return; } // A UA without capture can still click normally.
+      // The most recent direction wins for this player. Player two can
+      // steer independently with a second finger on the same screen.
+      stop(lane, true);
+      handled = true;
+      event.preventDefault();
+      const entry = {button, pointer:event.pointerId, clearHandled: () => { handled = false; }};
+      held.set(lane, entry);
+      button.dataset.held = "";
+      function press(delay) {
+        if (held.get(lane) !== entry) return;
+        if (resolveMode(modeOption) !== "hold" || doc.hidden || !active() || !button.isConnected) return stop(lane, true);
+        // Never catch up a backlog of orders after a slow frame.
+        entry.timer = win.setTimeout(() => press(repeatDelay), delay);
+        emit(key, button);
+      }
+      press(initialDelay);
+    });
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture", "pointerleave"]) {
+      button.addEventListener(type, event => {
+        const entry = held.get(lane);
+        if (entry?.button === button && entry.pointer === event.pointerId) {
+          stop(lane, type === "pointercancel" || type === "pointerleave");
+        }
+      });
+    }
+    // A click may still follow a captured pointerup. Skip just that click.
+    button.addEventListener("click", event => {
+      if (handled && event.detail > 0) {
+        handled = false;
+        event.stopImmediatePropagation();
+      }
+    }, true);
+  }
+
+  win.addEventListener("blur", cancel);
+  win.addEventListener("pagehide", cancel);
+  doc.addEventListener("visibilitychange", cancel);
+  return cancel;
+}
+
+// A momentary engine button is edge-triggered, never auto-repeated.
+export function installThrust(button, send, active, options = {}) {
+  if (!button?.setPointerCapture) return;
+  const doc = button.ownerDocument;
+  const win = doc.defaultView;
+  const unsubscribe = new AbortController();
+  const listenerOptions = {signal:unsubscribe.signal};
+  const modeOption = options?.mode ?? "hold";
+  let pointer = null, lastPointer = null, handled = false;
+  function cancel(clearHandled = false, rememberPointer = false) {
+    if (clearHandled) {
+      handled = false;
+      lastPointer = null;
+    }
+    if (pointer === null) return;
+    const ended = pointer;
+    pointer = null;
+    lastPointer = rememberPointer && !clearHandled ? ended : null;
+    delete button.dataset.held;
+    send("thrust-off");
+  }
+  button.dataset.hold = "";
+  button.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+    if (pointer !== null) { event.preventDefault(); return; }
+    handled = false;
+    lastPointer = null;
+    if (resolveMode(modeOption) !== "hold") return;
+    if (doc.hidden || !active()) return;
+    try { button.setPointerCapture(event.pointerId); }
+    catch { return; } // Keep click/keyboard toggle as the fallback.
+    handled = true;
+    pointer = event.pointerId;
+    button.dataset.held = "";
+    event.preventDefault();
+    send("thrust-on");
+  }, listenerOptions);
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture", "pointerleave"]) {
+    button.addEventListener(type, event => {
+      const clearHandled = type === "pointercancel" || type === "pointerleave";
+      if (event.pointerId === pointer) cancel(clearHandled, type === "lostpointercapture");
+      else if (event.pointerId === lastPointer) {
+        if (clearHandled) {
+          handled = false;
+          lastPointer = null;
+        } else if (type === "pointerup") {
+          lastPointer = null;
+        }
+      }
+    }, listenerOptions);
+  }
+  button.addEventListener("click", event => {
+    if (handled && event.detail > 0) {
+      handled = false;
+      lastPointer = null;
+      event.stopImmediatePropagation();
+    }
+  }, {...listenerOptions,capture:true});
+  for (const type of ["blur", "pagehide"]) win.addEventListener(type, () => cancel(true), {...listenerOptions,capture:true});
+  doc.addEventListener("visibilitychange", () => { if (doc.hidden) cancel(true); }, {...listenerOptions,capture:true});
+  return {cancel: () => cancel(true),destroy() { cancel(true); unsubscribe.abort(); }};
+}
+
+// The Roc arena is 3000 × 2000. A full throw advances 36 world units per
+// sample and partial throws allow fine adjustments. Combining keys happens
+// before normalization, so a diagonal cannot cut through a gatepost.
+export function steerVector(x,y,vertical=false) {
+  if (vertical) [x,y]=[-y,x];
+  const k=36/Math.max(1,Math.hypot(x,y));
+  const dx=Math.trunc(k*x), dy=Math.trunc(k*y);
+  return dx || dy ? {cap:"steer",dx,dy} : null;
+}
+
+// Initial delay and repeat period in 25 ms samples. Keep rotation and hard
+// drop edge-triggered. Only these games accept repeated real-time commands.
+const arcade = new Map([
+  ["pacifism", {a:1,d:1,w:1,s:1}],
+  ["bricks", {a:3,d:3}],
+  ["paddle-ball", {w:3,s:3,i:3,k:3}],
+  ["space-invaders", {a:3,d:3," ":6}],
+  ["trio-drop", {a:4,d:4,s:3}],
+]);
+const opposite={a:"d",d:"a",w:"s",s:"w",i:"k",k:"i"};
+
+function makeStick(pad,keys) {
+  const doc=pad.ownerDocument;
+  const controls=doc.createElement("div");
+  controls.className="flight-deck";
+  const stick=doc.createElement("div");
+  stick.className="thumbstick";
+  // Each direction has a real button as a keyboard and screen-reader
+  // equivalent. Avoid presenting a second set of unlabelled controls.
+  stick.setAttribute("aria-hidden","true");
+  const knob=doc.createElement("span");
+  stick.append(knob);
+  const arrows=doc.createElement("div");
+  arrows.className="direction-pad";
+  for (const [key,label] of [["w","Up"],["a","Left"],["s","Down"],["d","Right"]]) {
+    const button=keys.get(key);
+    button.setAttribute("aria-label","Fly "+label);
+    arrows.append(button);
+  }
+  controls.append(stick,arrows);
+  pad.prepend(controls);
+  stick.addEventListener("contextmenu",e=>e.preventDefault());
+  return {stick,knob};
+}
+
+export function installArcade({id,pad,surface,encode,send,begin,active,response,vertical=()=>false}) {
+  const repeat=arcade.get(id);
+  if (!repeat) return;
+  const doc=pad.ownerDocument, win=doc.defaultView;
+  const keys=new Map([...pad.querySelectorAll("button[data-key]")].map(b=>[b.dataset.key,b]));
+  const analog=id==="pacifism";
+  const {stick,knob}=analog ? makeStick(pad,keys) : {};
+  // Multiple sources may own the same key. Releasing a finger cannot
+  // release the other finger or a keyboard direction held at the same time.
+  const owners=new Map(), held=new Map();
+  let pointer, x=0, y=0, timer;
+  function resetStick() {
+    pointer=undefined;
+    x=y=0;
+    if (stick) {
+      delete stick.dataset.held;
+      knob.style.transform="";
+    }
+  }
+  function stop() {
+    win.clearInterval(timer);
+    timer=undefined;
+  }
+  function cancel() {
+    stop();
+    for (const key of held.keys()) delete keys.get(key).dataset.held;
+    held.clear();
+    owners.clear();
+    resetStick();
+  }
+  function sample(repeated) {
+    const vector=steerVector(x+Number(held.has("d"))-Number(held.has("a")),
+      y+Number(held.has("s"))-Number(held.has("w")),vertical());
+    if (vector) send(JSON.stringify(vector),repeated);
+  }
+  function pulse() {
+    if (!active() || doc.hidden || !pad.isConnected) return cancel();
+    if (analog) return sample(true);
+    for (const [key,delay] of held) {
+      if (delay>1) held.set(key,delay-1);
+      else {
+        held.set(key,repeat[key]);
+        if (!held.has(opposite[key])) send(key,true);
+      }
+    }
+  }
+  function start() {
+    if (timer!==undefined) return;
+    timer=win.setInterval(pulse,25);
+    if (analog) sample(false);
+  }
+  function press(source,key) {
+    if (owners.has(source) || doc.hidden || !begin()) return false;
+    owners.set(source,key);
+    if (held.has(key)) return true;
+    keys.get(key).dataset.held="";
+    held.set(key,id==="trio-drop" && key!=="s" ? 12 : repeat[key]);
+    start();
+    if (!analog && !held.has(opposite[key])) send(key,false);
+    return true;
+  }
+  function release(source) {
+    const key=owners.get(source);
+    if (!key) return;
+    owners.delete(source);
+    if ([...owners.values()].includes(key)) return;
+    held.delete(key);
+    delete keys.get(key).dataset.held;
+    if (!held.size && pointer===undefined) stop();
+  }
+  for (const [key,button] of keys) {
+    if (!Object.hasOwn(repeat,key) || !button.setPointerCapture) continue;
+    button.dataset.hold="";
+    let captured=false;
+    button.addEventListener("pointerdown",e=>{
+      if (e.button!==0) return;
+      captured=false;
+      try { button.setPointerCapture(e.pointerId); } catch { return; }
+      if (!press(e.pointerId,key)) return;
+      captured=true;
+      e.preventDefault();
+      surface.focus({preventScroll:true});
+    });
+    for (const type of ["pointerup","pointercancel","lostpointercapture"]) {
+      button.addEventListener(type,e=>release(e.pointerId));
+    }
+    button.addEventListener("click",e=>{
+      // Keyboard activation and a failed pointer capture still click.
+      if (captured && e.detail>0) e.stopImmediatePropagation();
+      else if (analog && vertical()) {
+        // Screen-reader activation and capture fallback must fly in the
+        // same on-screen direction as a pointer press.
+        e.stopImmediatePropagation();
+        if (press("click",key)) release("click");
+      }
+    },true);
+  }
+  if (stick) {
+    function aim(e) {
+      if (e.pointerId!==pointer) return;
+      const rect=stick.getBoundingClientRect();
+      const dx=e.clientX-rect.left-rect.width/2, dy=e.clientY-rect.top-rect.height/2;
+      const range=rect.width*0.33, distance=Math.hypot(dx,dy);
+      const travel=Math.min(1,distance/range);
+      const normal=Math.max(0,(travel-.12)/.88);
+      const curve=response?.();
+      // Leave dead zone, diagonal normalization and maximum speed identical.
+      const amount=curve==="fine" ? normal*normal : curve==="fast" ? Math.sqrt(normal) : normal;
+      const scale=amount/(distance || 1);
+      x=scale*dx;
+      y=scale*dy;
+      knob.style.transform="translate("+(x*range)+"px,"+(y*range)+"px)";
+      if ((x || y) && timer===undefined && begin()) start();
+    }
+    stick.addEventListener("pointerdown",e=>{
+      if (e.button!==0 || pointer!==undefined || doc.hidden) return;
+      try { stick.setPointerCapture(e.pointerId); } catch { return; }
+      e.preventDefault();
+      pointer=e.pointerId;
+      stick.dataset.held="";
+      surface.focus({preventScroll:true});
+      aim(e);
+    });
+    stick.addEventListener("pointermove",aim);
+    stick.addEventListener("touchstart",e=>{
+      if (pointer!==undefined && e.cancelable) e.preventDefault();
+    },{passive:false});
+    for (const type of ["pointerup","pointercancel","lostpointercapture"]) {
+      stick.addEventListener(type,e=>{
+        if (pointer!==e.pointerId) return;
+        resetStick();
+        if (!held.size) stop();
+      });
+    }
+  }
+  const lifetime=new AbortController();
+  const signal=lifetime.signal;
+  win.addEventListener("keydown",e=>{
+    if (e.defaultPrevented || e.isComposing || e.metaKey || e.altKey || e.ctrlKey ||
+        (e.target!==surface && e.target!==doc.body) || doc.querySelector("dialog[open]")) return;
+    const key=encode(e.key.length===1 ? e.key.toLowerCase() : e.key);
+    if (!Object.hasOwn(repeat,key)) return;
+    if (e.repeat || press(e.code || e.key,key)) e.preventDefault();
+  },{capture:true,signal});
+  win.addEventListener("keyup",e=>release(e.code || e.key),{signal});
+  win.addEventListener("blur",cancel,{signal});
+  win.addEventListener("pagehide",cancel,{signal});
+  doc.addEventListener("visibilitychange",cancel,{signal});
+  return {cancel,destroy(){ cancel(); lifetime.abort(); }};
+}

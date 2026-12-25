@@ -37,13 +37,21 @@ fn binding_statement_rejects_invalid_generation_and_prev_shapes() {
     let bytes = valid.canonical_bytes().unwrap();
     assert_eq!(BindingStatement::decode(&bytes).unwrap(), valid);
     assert_eq!(valid.hash().unwrap(), valid.hash().unwrap());
-    assert!(valid.signing_preimage().unwrap().starts_with(b"id/login-binding/v1\0"));
+    assert!(
+        valid
+            .signing_preimage()
+            .unwrap()
+            .starts_with(b"id/login-binding/v1\0")
+    );
 
     let mut gen0 = valid.clone();
     gen0.generation = 0;
     assert!(matches!(
         BindingStatement::decode(&gen0.canonical_bytes().unwrap()),
-        Err(BindingError::Field { field: "generation", .. })
+        Err(BindingError::Field {
+            field: "generation",
+            ..
+        })
     ));
 
     let mut gen1_with_prev = valid.clone();

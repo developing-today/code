@@ -792,3 +792,61 @@ func TestReleaseKeyStopsOnlyThatKey(t *testing.T) {
 		t.Fatalf("releasing one key must not touch the other: %d live", st.Live)
 	}
 }
+
+func TestAcquireDoesNotLeakInstanceWhenClosedDuringStart(t *testing.T) {
+	// Regression for #26579: if Close/CloseDrainedWithin runs while an acquire
+	// is inside startLane (e.g. background WarmAsync during daemon shutdown),
+	// the newly started instance must be closed and rejected rather than
+	// appended to the closed pool.
+	bin := testsupport.FakeMCPBinary(t)
+	dir := t.TempDir()
+	started := filepath.Join(dir, "started")
+	release := filepath.Join(dir, "release")
+	wrapper := filepath.Join(dir, "slow-fake.sh")
+	script := fmt.Sprintf("#!/bin/sh\ntouch %q\nwhile [ ! -f %q ]; do sleep 0.02; done\nexec %q \"$@\"\n",
+		started, release, bin)
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := pool.New(resolved(t, wrapper, &config.Extras{
+		Sharing: config.SharingShared,
+		Scope:   config.ScopeGlobal,
+		Max:     1,
+	}))
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := p.Call(context.Background(), config.ResolvedScope{Key: ""}, "echo", map[string]any{"message": "hi"})
+		errCh <- err
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(started); err != nil {
+		t.Fatal("wrapper never started")
+	}
+
+	// Close the pool while startLane is still in flight, then let the child proceed.
+	p.CloseDrainedWithin(time.Second)
+	p.WaitDrained()
+	if err := os.WriteFile(release, []byte("go\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case err := <-errCh:
+		if err == nil {
+			t.Fatal("expected acquire on closed pool to fail")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("acquire did not return after pool closed")
+	}
+	if st := p.Status(); st.Live != 0 {
+		t.Fatalf("closed pool leaked %d live instance(s)", st.Live)
+	}
+}

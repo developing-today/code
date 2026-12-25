@@ -102,7 +102,10 @@ pub fn family_fingerprints(namespaces: &[&str], raw_key: &str) -> Vec<String> {
 /// The correlation prefix logs may carry (§2.1): the first 12 hex
 /// characters of a fingerprint. Never log more than this.
 pub fn fingerprint_log_prefix(fingerprint: &str) -> &str {
-    &fingerprint[..fingerprint.len().min(12)]
+    match fingerprint.char_indices().nth(12) {
+        Some((idx, _)) => &fingerprint[..idx],
+        None => fingerprint,
+    }
 }
 
 fn hex_encode(bytes: &[u8]) -> String {
@@ -155,6 +158,11 @@ pub enum RegisterRejection {
     /// existed under this family; presentations are rejected at
     /// §2.3 step 3.
     RevokedByPublisher { existing: RegistryEntry },
+    /// The presentation carried no fingerprint. A row without one could
+    /// never be looked up, and could never conflict with a later
+    /// presentation, so the registry refuses it and changes nothing
+    /// (#26576).
+    EmptyFingerprintSet,
 }
 
 impl RegisterRejection {
@@ -166,6 +174,7 @@ impl RegisterRejection {
         let existing = match self {
             RegisterRejection::AlreadyGranted { existing } => existing,
             RegisterRejection::RevokedByPublisher { existing } => existing,
+            RegisterRejection::EmptyFingerprintSet => return false,
         };
         matches!(
             existing.key_state,
@@ -273,7 +282,8 @@ impl KeyRegistry {
     /// `fingerprints` is the key's full family set ([`family_fingerprints`]).
     /// First registration wins: if ANY fingerprint in the set already
     /// identifies a row, the presentation rejects and the existing row
-    /// and grant are untouched.
+    /// and grant are untouched. An empty set is refused before anything
+    /// is written: its row would be unreachable by [`lookup`](Self::lookup).
     pub(crate) fn register(
         &mut self,
         storefront_id: &str,
@@ -282,6 +292,9 @@ impl KeyRegistry {
         registering_id: &str,
         registered_at: u64,
     ) -> Result<RegistryEntry, RegisterRejection> {
+        if fingerprints.is_empty() || fingerprints.iter().any(|fp| fp.trim().is_empty()) {
+            return Err(RegisterRejection::EmptyFingerprintSet);
+        }
         for fp in fingerprints {
             if let Some(existing) = self.lookup(fp) {
                 let existing = existing.clone();
@@ -370,7 +383,7 @@ impl KeyRegistry {
         let mut by_fingerprint = HashMap::new();
         for (idx, row) in rows.iter().enumerate() {
             for fp in &row.fingerprints {
-                by_fingerprint.insert(fp.clone(), idx);
+                by_fingerprint.entry(fp.clone()).or_insert(idx);
             }
         }
         Self {
@@ -406,7 +419,8 @@ impl WindowSnapshot {
     /// The pending transfer's ledger `timeout` (§1.2):
     /// `refund_window + posting_grace`, seconds, set at creation.
     pub fn pending_timeout_secs(&self) -> u64 {
-        self.refund_window_secs + self.posting_grace_secs
+        self.refund_window_secs
+            .saturating_add(self.posting_grace_secs)
     }
 }
 
@@ -419,7 +433,7 @@ pub enum GrantState {
     Presented,
     /// §1: verified, issued as a ledger pending transfer.
     PendingHold,
-    /// §1.3: window lapsed clean, hold posted.
+    /// §1.3: phase-4 activation state; phase 3 deliberately withholds it.
     Active,
     /// §2.2/§2.3: already granted, or publisher-revoked before grant.
     Rejected,
@@ -452,15 +466,14 @@ impl GrantState {
         )
     }
 
-    /// The §7 transition table — the only legal moves. Anything not
-    /// listed here does not exist.
+    /// The phase-3-safe subset of the §7 transition table. Activation
+    /// is withheld until the phase-4 clawback path exists.
     pub fn can_transition(&self, to: GrantState) -> bool {
         use GrantState::*;
         matches!(
             (self, to),
             (Presented, Rejected)
                 | (Presented, PendingHold)
-                | (PendingHold, Active)
                 | (PendingHold, Revoked)
                 | (PendingHold, Expired)
                 | (Active, Spent)
@@ -545,6 +558,32 @@ mod tests {
         assert!(!err.is_re_presentation_attempt());
         assert_eq!(reg.len(), 1);
         assert_eq!(reg.lookup(&set[0]).unwrap().grant_id, "grant-1");
+    }
+
+    /// An empty family set is refused before any row or index entry is
+    /// written, every time, and a valid key still registers after it
+    /// (#26576).
+    #[test]
+    fn registry_refuses_an_empty_fingerprint_set() {
+        let mut reg = KeyRegistry::new();
+        let empty = family_fingerprints(&[], STEAM_KEY);
+        assert!(empty.is_empty());
+        for grant_id in ["grant-1", "grant-2"] {
+            let err = reg
+                .register("steam", &empty, grant_id, "id-alice", 100)
+                .expect_err("an empty fingerprint set is refused");
+            assert_eq!(err, RegisterRejection::EmptyFingerprintSet);
+            assert!(!err.is_re_presentation_attempt());
+            assert_eq!(reg.len(), 0);
+        }
+        let set = family_fingerprints(&["steam"], STEAM_KEY);
+        assert!(reg.lookup(&set[0]).is_none());
+        let entry = reg
+            .register("steam", &set, "grant-3", "id-alice", 200)
+            .expect("a valid set still registers");
+        assert_eq!(entry.grant_id, "grant-3");
+        assert_eq!(reg.len(), 1);
+        assert_eq!(reg.lookup(&set[0]).unwrap().grant_id, "grant-3");
     }
 
     #[test]
@@ -661,15 +700,57 @@ mod tests {
             posting_grace_secs: 3600,
         };
         assert_eq!(snap.pending_timeout_secs(), 14 * 24 * 60 * 60 + 3600);
+        let max_snap = WindowSnapshot {
+            refund_window_secs: u64::MAX,
+            posting_grace_secs: 60,
+        };
+        assert_eq!(max_snap.pending_timeout_secs(), u64::MAX);
     }
 
     #[test]
-    fn state_machine_implements_exactly_the_spec_table() {
+    fn restore_preserves_first_wins_and_register_rejects_blank_fingerprints() {
+        let mut reg = KeyRegistry::new();
+        assert_eq!(
+            reg.register("steam", &[String::new()], "grant-blank", "id-a", 10),
+            Err(RegisterRejection::EmptyFingerprintSet)
+        );
+        assert_eq!(
+            reg.register("steam", &["   ".to_owned()], "grant-ws", "id-a", 10),
+            Err(RegisterRejection::EmptyFingerprintSet)
+        );
+        assert!(reg.is_empty());
+
+        let fp = fingerprint("steam", STEAM_KEY);
+        let first = RegistryEntry {
+            fingerprints: vec![fp.clone()],
+            storefront_id: "steam".to_owned(),
+            grant_id: "grant-first".to_owned(),
+            registering_id: "id-alice".to_owned(),
+            registered_at: 100,
+            key_state: KeyState::Granted,
+        };
+        let dup_later = RegistryEntry {
+            fingerprints: vec![fp.clone()],
+            storefront_id: "steam".to_owned(),
+            grant_id: "grant-second".to_owned(),
+            registering_id: "id-mallory".to_owned(),
+            registered_at: 200,
+            key_state: KeyState::Granted,
+        };
+        let restored = KeyRegistry::restore(HashMap::new(), vec![first, dup_later]);
+        assert_eq!(restored.lookup(&fp).unwrap().grant_id, "grant-first");
+
+        // Non-ASCII prefix truncation must not panic at UTF-8 byte boundaries.
+        let non_ascii = "€€€€€€€€€€€€€";
+        assert_eq!(fingerprint_log_prefix(non_ascii).chars().count(), 12);
+    }
+
+    #[test]
+    fn phase3_state_machine_withholds_activation_until_clawback_exists() {
         use GrantState::*;
         let legal = [
             (Presented, Rejected),
             (Presented, PendingHold),
-            (PendingHold, Active),
             (PendingHold, Revoked),
             (PendingHold, Expired),
             (Active, Spent),
@@ -685,6 +766,7 @@ mod tests {
         }
         // The §0 rule: nothing skips PendingHold.
         assert!(!Presented.can_transition(Active));
+        assert!(!PendingHold.can_transition(Active));
         // No resurrection, no skipping the clawback choreography.
         assert!(!Revoked.can_transition(Active));
         assert!(!Active.can_transition(Revoked));
@@ -791,6 +873,9 @@ mod property_tests {
                                     RegisterRejection::RevokedByPublisher { existing } => {
                                         (existing, true)
                                     }
+                                    RegisterRejection::EmptyFingerprintSet => {
+                                        unreachable!("the model presents non-empty sets")
+                                    }
                                 };
                                 prop_assert_eq!(&existing.grant_id, model_grant);
                                 prop_assert_eq!(existing.key_state, *model_state);
@@ -862,10 +947,12 @@ mod property_tests {
                 GrantState::Expired,
             ];
             let (from, to) = (STATES[from_idx], STATES[to_idx]);
+            // The phase-3-safe subset of the §7 table: activation
+            // (PendingHold -> Active) is withheld until the phase-4
+            // clawback path exists, as `can_transition` documents.
             let table = [
                 (GrantState::Presented, GrantState::Rejected),
                 (GrantState::Presented, GrantState::PendingHold),
-                (GrantState::PendingHold, GrantState::Active),
                 (GrantState::PendingHold, GrantState::Revoked),
                 (GrantState::PendingHold, GrantState::Expired),
                 (GrantState::Active, GrantState::Spent),

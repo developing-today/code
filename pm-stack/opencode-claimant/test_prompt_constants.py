@@ -39,7 +39,7 @@ EXEMPT (in the code, deliberately not restated in prompt.md):
 - BROKER_URL_FILE / BROKER_TOKEN_FILE / AUTH_FILE paths:
   credential-adjacent; the prompt states the rule (no credential
   value or path enters a prompt) instead of the paths.
-- LIST_LIMIT, SESSION_FETCH_LIMITS, LEDGER_DB, TURSO_EXEC, the
+- LIST_LIMIT, SESSION_FETCH_LIMITS, D1 ledger route/token names, the
   UUID-lane regex: poll.py implementation tuning with no
   operator-facing restatement to drift.
 

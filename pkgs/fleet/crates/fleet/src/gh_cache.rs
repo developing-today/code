@@ -151,6 +151,72 @@ struct State {
     hits: u64,
     misses: u64,
     started: Instant,
+    /// The mint path's own health, apart from the status plane
+    /// (#26144): when the last upstream mint succeeded and failed,
+    /// and how many failed in a row since the last success.
+    mint: MintRecord,
+}
+
+/// Consecutive mint failures, with no success inside
+/// [`MINT_DEAD_STALE_SECS`], that make a daemon mint-dead (#26144).
+pub const MINT_DEAD_FAILURES: u32 = 3;
+
+/// How recent a success keeps a failing daemon from counting as
+/// mint-dead (#26144): a run of failures right after a good mint
+/// is an upstream blip, not a daemon that can never mint.
+pub const MINT_DEAD_STALE_SECS: u64 = 300;
+
+/// When the daemon last minted, and how its mints have gone since
+/// (#26144). Value-free: instants and a count only.
+#[derive(Default, Clone, Copy)]
+struct MintRecord {
+    last_ok: Option<Instant>,
+    last_failure: Option<Instant>,
+    consecutive_failures: u32,
+}
+
+impl MintRecord {
+    fn record(&mut self, ok: bool, at: Instant) {
+        if ok {
+            self.last_ok = Some(at);
+            self.consecutive_failures = 0;
+        } else {
+            self.last_failure = Some(at);
+            self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        }
+    }
+}
+
+/// The mint path's health word (#26144), which the status line
+/// carries as `mint=<word>` for the init-ensure gate:
+///
+/// - `untested`: no mint has landed since the daemon started;
+/// - `ok`: the last mint succeeded;
+/// - `failing`: the last mint failed, but not yet enough in a row,
+///   or a success landed within [`MINT_DEAD_STALE_SECS`];
+/// - `dead`: [`MINT_DEAD_FAILURES`] or more failed in a row and no
+///   success within [`MINT_DEAD_STALE_SECS`] (a stale proxy
+///   credential or a dead upstream). The gate restarts the daemon.
+pub fn mint_health(
+    consecutive_failures: u32,
+    secs_since_ok: Option<u64>,
+    any_failure: bool,
+) -> &'static str {
+    if consecutive_failures == 0 {
+        if secs_since_ok.is_some() {
+            "ok"
+        } else if any_failure {
+            "failing"
+        } else {
+            "untested"
+        }
+    } else if consecutive_failures >= MINT_DEAD_FAILURES
+        && secs_since_ok.is_none_or(|secs| secs > MINT_DEAD_STALE_SECS)
+    {
+        "dead"
+    } else {
+        "failing"
+    }
 }
 
 /// Land one mint's result (#20484). A success always fills the
@@ -170,6 +236,10 @@ fn land(
     let mut state = mu.lock().expect("gh cache lock");
     let current = state.inflight.get(key) == Some(&generation);
     let minted = minted.map(|(value, ttl)| (value, ttl.max(MIN_TOKEN_TTL_SECS)));
+    // Every landed mint counts toward the mint path's health, a
+    // late one from an abandoned flight included: it is still an
+    // upstream answer (#26144).
+    state.mint.record(minted.is_ok(), Instant::now());
     match &minted {
         Ok((value, ttl)) => {
             if current {
@@ -224,6 +294,7 @@ impl<B: Backend + 'static> Cache<B> {
                 hits: 0,
                 misses: 0,
                 started: Instant::now(),
+                mint: MintRecord::default(),
             })),
             cv: Arc::new(Condvar::new()),
         }
@@ -471,8 +542,27 @@ impl<B: Backend + 'static> Cache<B> {
             "inflight": state.inflight.len(),
             "kinds": kinds,
             "min_ttl_secs": min_ttl.unwrap_or(0),
+            "mint": mint_status(&state.mint, now),
         })
     }
+}
+
+/// The status snapshot's `mint` object (#26144): the health word,
+/// the failure run, and how long ago the last success and failure
+/// landed. Value-free, like the rest of the snapshot.
+fn mint_status(record: &MintRecord, now: Instant) -> serde_json::Value {
+    let ago = |at: Option<Instant>| at.map(|t| now.saturating_duration_since(t).as_secs());
+    let secs_since_ok = ago(record.last_ok);
+    serde_json::json!({
+        "health": mint_health(
+            record.consecutive_failures,
+            secs_since_ok,
+            record.last_failure.is_some(),
+        ),
+        "consecutive_failures": record.consecutive_failures,
+        "last_ok_secs_ago": secs_since_ok,
+        "last_failure_secs_ago": ago(record.last_failure),
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1351,6 +1441,104 @@ mod tests {
             1,
             "the second call was served by the failure cache, not a re-mint"
         );
+    }
+
+    // Oracle: #26144 — the health word the init-ensure gate reads.
+    // Three failures in a row with no success inside the staleness
+    // window is dead; a recent success keeps a failure run at
+    // failing; a daemon that has never minted is untested.
+    #[test]
+    fn mint_health_words() {
+        assert_eq!(mint_health(0, None, false), "untested");
+        assert_eq!(mint_health(0, Some(10), false), "ok");
+        assert_eq!(mint_health(0, Some(10), true), "ok");
+        assert_eq!(mint_health(1, None, true), "failing");
+        assert_eq!(mint_health(MINT_DEAD_FAILURES - 1, None, true), "failing");
+        assert_eq!(mint_health(MINT_DEAD_FAILURES, None, true), "dead");
+        assert_eq!(
+            mint_health(MINT_DEAD_FAILURES, Some(MINT_DEAD_STALE_SECS), true),
+            "failing",
+            "a success inside the window is an upstream blip, not a dead daemon"
+        );
+        assert_eq!(
+            mint_health(MINT_DEAD_FAILURES, Some(MINT_DEAD_STALE_SECS + 1), true),
+            "dead"
+        );
+    }
+
+    /// A backend whose secret resolution fails while `down` is set:
+    /// the stale-proxy-credential daemon of #26144.
+    struct Switchable {
+        down: std::sync::atomic::AtomicBool,
+    }
+
+    impl Backend for Switchable {
+        fn resolve_secret(&self, _n: &str) -> Result<String, String> {
+            if self.down.load(Ordering::SeqCst) {
+                Err("egress: HTTP 407 proxy authentication required".to_string())
+            } else {
+                Ok("tok-switch".to_string())
+            }
+        }
+        fn sign_jwt(&self, _a: &str) -> Result<(String, u64), String> {
+            unreachable!()
+        }
+        fn list_installations(&self, _a: &str) -> Result<Vec<(String, i64)>, String> {
+            unreachable!()
+        }
+        fn mint_token(&self, _a: &str, _i: i64) -> Result<(String, u64), String> {
+            unreachable!()
+        }
+    }
+
+    fn switchable(down: bool) -> Cache<Switchable> {
+        Cache::new(Switchable {
+            down: std::sync::atomic::AtomicBool::new(down),
+        })
+    }
+
+    // Oracle: #26144 acceptance — a daemon spawned under a stale
+    // proxy credential answers status but every mint fails; its
+    // status snapshot says mint dead once the failure run is long
+    // enough, while the status plane itself still answers.
+    #[test]
+    fn status_reports_a_mint_dead_daemon() {
+        let cache = switchable(true);
+        assert_eq!(cache.snapshot()["mint"]["health"], "untested");
+        cache.secret("a").unwrap_err();
+        let snap = cache.snapshot();
+        assert_eq!(snap["mint"]["health"], "failing");
+        assert_eq!(snap["mint"]["consecutive_failures"], 1);
+        cache.secret("b").unwrap_err();
+        cache.secret("c").unwrap_err();
+        let snap = cache.snapshot();
+        assert_eq!(snap["mint"]["health"], "dead", "{snap}");
+        assert_eq!(snap["mint"]["consecutive_failures"], 3);
+        assert!(snap["mint"]["last_ok_secs_ago"].is_null());
+        assert_eq!(snap["mint"]["last_failure_secs_ago"], 0);
+        let text = serde_json::to_string(&snap).unwrap();
+        assert!(!text.contains("407"), "no error text in status: {text}");
+    }
+
+    // Oracle: #26144 — one good mint clears the failure run, and a
+    // run of failures right after a good mint stays failing.
+    #[test]
+    fn a_good_mint_clears_the_dead_signal() {
+        let cache = switchable(true);
+        for name in ["a", "b", "c"] {
+            cache.secret(name).unwrap_err();
+        }
+        assert_eq!(cache.snapshot()["mint"]["health"], "dead");
+        cache.backend.down.store(false, Ordering::SeqCst);
+        assert_eq!(cache.secret("d").unwrap(), "tok-switch");
+        let snap = cache.snapshot();
+        assert_eq!(snap["mint"]["health"], "ok");
+        assert_eq!(snap["mint"]["consecutive_failures"], 0);
+        cache.backend.down.store(true, Ordering::SeqCst);
+        for name in ["e", "f", "g"] {
+            cache.secret(name).unwrap_err();
+        }
+        assert_eq!(cache.snapshot()["mint"]["health"], "failing");
     }
 
     // Oracle: code#16826 design §5/§10 — a daemon that accepts

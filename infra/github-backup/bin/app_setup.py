@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """app_setup.py — GitHub App (developing-today-backup) lifecycle helper.
 
+Arguments are strict: manifest, install-report and webhook-secret take no
+arguments; convert takes exactly one CODE. Unknown flags and extra positionals
+are usage errors before any operator action.
+
 Subcommands:
   manifest   Print the App Manifest JSON + the exact click-path to create
              the App (GitHub requires a human to submit the manifest form;
@@ -26,7 +30,7 @@ environment (source ~/tools/bws-env.sh first). bws project: the one
 ~/tools/bws-env.sh defaults to.
 """
 
-import json, os, secrets as secrets_mod, subprocess, sys, time
+import argparse, json, os, secrets as secrets_mod, subprocess, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ghb_common import load_config
@@ -276,16 +280,24 @@ def cmd_install_report():
     return 0
 
 
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    subcommands = parser.add_subparsers(dest="command", required=True)
+    subcommands.add_parser("manifest", allow_abbrev=False)
+    convert = subcommands.add_parser("convert", allow_abbrev=False)
+    convert.add_argument("code")
+    subcommands.add_parser("install-report", allow_abbrev=False)
+    subcommands.add_parser("webhook-secret", allow_abbrev=False)
+    return parser.parse_args(argv)
+
+
 if __name__ == "__main__":
-    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    if cmd == "manifest":
+    args = parse_args()
+    if args.command == "manifest":
         cmd_manifest()
-    elif cmd == "convert" and len(sys.argv) == 3:
-        cmd_convert(sys.argv[2])
-    elif cmd == "webhook-secret":
+    elif args.command == "convert":
+        cmd_convert(args.code)
+    elif args.command == "webhook-secret":
         cmd_webhook_secret()
-    elif cmd == "install-report":
+    elif args.command == "install-report":
         sys.exit(cmd_install_report())
-    else:
-        print(__doc__)
-        sys.exit(2)

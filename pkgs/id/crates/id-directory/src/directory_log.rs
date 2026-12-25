@@ -130,10 +130,7 @@ impl Log {
     ///
     /// Fails if the counter overflows or the record cannot be signed.
     pub fn append(&mut self, key: &SigningKey, entry: DirectoryEntry) -> Result<LogRecord> {
-        let highest = self
-            .records
-            .last_key_value()
-            .map_or(0, |(order, _)| order.0);
+        let highest = self.highest_lamport();
         let lamport = highest.checked_add(1).context("lamport counter overflow")?;
         let record = LogRecord::sign(key, lamport, entry)?;
         self.insert(record.clone())?;
@@ -143,6 +140,26 @@ impl Log {
     /// The records in merged order.
     pub fn records(&self) -> impl Iterator<Item = &LogRecord> {
         self.records.values()
+    }
+
+    /// Number of verified records currently held in the log.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.records.len()
+    }
+
+    /// Whether the log holds no records.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.records.is_empty()
+    }
+
+    /// Highest Lamport clock value among held records, or `0` when empty.
+    #[must_use]
+    pub fn highest_lamport(&self) -> u64 {
+        self.records
+            .last_key_value()
+            .map_or(0, |(order, _)| order.0)
     }
 }
 
@@ -188,6 +205,20 @@ pub struct Loaded {
     pub log: Log,
     /// Lines that were not loaded, in file order.
     pub skipped: Vec<Skipped>,
+}
+
+impl Loaded {
+    /// Whether every non-empty line verified and loaded without skips.
+    #[must_use]
+    pub fn is_clean(&self) -> bool {
+        self.skipped.is_empty()
+    }
+
+    /// Number of lines skipped while loading the log.
+    #[must_use]
+    pub fn skipped_count(&self) -> usize {
+        self.skipped.len()
+    }
 }
 
 /// Read a log written by [`to_jsonl`]. A truncated final line is reported in
@@ -263,6 +294,26 @@ pub struct Applied {
     pub applied: usize,
     /// The records it refused, in merged order.
     pub refused: Vec<Refused>,
+}
+
+impl Applied {
+    /// Whether every record in the log was accepted without refusals.
+    #[must_use]
+    pub fn is_clean(&self) -> bool {
+        self.refused.is_empty()
+    }
+
+    /// Number of records refused by the directory.
+    #[must_use]
+    pub fn refused_count(&self) -> usize {
+        self.refused.len()
+    }
+
+    /// Total records processed (accepted plus refused).
+    #[must_use]
+    pub fn total_processed(&self) -> usize {
+        self.applied.saturating_add(self.refused.len())
+    }
 }
 
 /// Feed the log through [`Directory::apply`] in merged order.
@@ -455,6 +506,34 @@ mod tests {
     }
 
     #[test]
+    fn signed_directory_record_survives_outer_jsonl_reformatting() {
+        let record = LogRecord::sign(
+            &key(1),
+            4,
+            DirectoryEntry::AccountKeyed {
+                id: public(1),
+                name: "Ann".to_owned(),
+            },
+        )
+        .unwrap();
+        let original = format!("{}\n", serde_json::to_string(&record).unwrap());
+        // Change only framing syntax: signature comes first, fields are spaced,
+        // and the same entry is carried in a CRLF-terminated record.
+        let json = serde_json::to_value(&record).unwrap();
+        let reformatted = format!(
+            "  {{ \"signature\": {}, \"hash\": {}, \"entry\": {}, \"lamport\": {}, \"author\": {} }}  \r\n",
+            json["signature"], json["hash"], json["entry"], json["lamport"], json["author"]
+        );
+        assert_ne!(original, reformatted);
+        let a = load(&original);
+        let b = load(&reformatted);
+        assert!(a.skipped.is_empty());
+        assert!(b.skipped.is_empty());
+        assert_eq!(a.log.records().collect::<Vec<_>>(), vec![&record]);
+        assert_eq!(a.log, b.log);
+    }
+
+    #[test]
     fn a_record_with_a_bad_signature_is_rejected_and_changes_nothing() {
         let mut log = Log::default();
         let good = LogRecord::sign(
@@ -641,5 +720,45 @@ mod tests {
             signature: hex_encode(&identity_forgery()),
         };
         assert!(record.verify().is_err());
+    }
+
+    #[test]
+    fn observability_helpers_report_log_loaded_and_applied_counts() {
+        let mut log = Log::default();
+        assert!(log.is_empty());
+        assert_eq!(log.len(), 0);
+        assert_eq!(log.highest_lamport(), 0);
+
+        let ann = key(1);
+        log.append(
+            &ann,
+            DirectoryEntry::AccountKeyed {
+                id: public(1),
+                name: "Ann".to_owned(),
+            },
+        )
+        .unwrap();
+        log.append(&ann, DirectoryEntry::AccountVerified { id: public(1) })
+            .unwrap();
+        assert!(!log.is_empty());
+        assert_eq!(log.len(), 2);
+        assert_eq!(log.highest_lamport(), 2);
+
+        let text = to_jsonl(&log).unwrap();
+        let clean = load(&text);
+        assert!(clean.is_clean());
+        assert_eq!(clean.skipped_count(), 0);
+
+        let damaged = load(&format!(
+            "{text}{{bad json
+"
+        ));
+        assert!(!damaged.is_clean());
+        assert_eq!(damaged.skipped_count(), 1);
+
+        let (_, applied) = rebuild(&log);
+        assert!(applied.is_clean());
+        assert_eq!(applied.refused_count(), 0);
+        assert_eq!(applied.total_processed(), 2);
     }
 }

@@ -14,7 +14,8 @@ since: **bridge** (#14373) and **kv-upload** (#13318, both covered by
 their own section in this chapter below), **kv** (#13316, covered by
 the kv reference chapter), **secrets** (#17180, covered by its own
 section in this chapter below), **decisions** (#18224, covered by
-its own section in this chapter below), **feed** (#18229), and
+its own section in this chapter below), **feed** (#18229, covered by
+its own section in this chapter below), and
 **actions-exec** (#18230, covered by its own section in this chapter
 below). The door inventory of record is `HOSTED_DOORS` in
 `src/capabilities.ts`, mirrored by the `/health` door list. Work enqueued at the hosted queue door is claimed at the native
@@ -40,8 +41,8 @@ D1 queue store of #14868, over the fleet-queue D1 database), while
 the other doors' production wiring (RP issuer, tenancy DB, GitHub
 App material) is still owned elsewhere — absent that config they
 fail closed. The package documentation's phrase "every door is live"
-is true of the code — `/capabilities` reports all ten doors
-`state: "live"` and an in-process smoke run answers the acceptance
+is true of the code — `/capabilities` reports all eleven `HOSTED_DOORS` entries
+`state: "live"` (with `actions-exec` riding on the `queue` door plus public `/actions-exec-*` routes) and an in-process smoke run answers the acceptance
 checks end to end — and, since 2026-11-25, true of the service for
 the queue door only. This chapter follows the code, the config and
 the registry, not the shorter phrase (disagreement D35 in the survey
@@ -73,8 +74,8 @@ is refused with its own code, `data_plane_credential_refused` — design
 §3.3 rule 3: a data-plane credential is never a service credential.
 
 Configuration is by name only. The environment names are verified in
-`src/config.ts` (`HostedEnv`): `RP_ISSUER`, `RP_AUDIENCE` (the one
-`[vars]` entry in `wrangler.toml`, value `fleet-hosted`), `RP_JWKS_URI`,
+`src/config.ts` (`HostedEnv`): `RP_ISSUER`, `RP_AUDIENCE` (declared in
+`[vars]` in `wrangler.toml` alongside `DECISION_EVENTS_WEBHOOK_URL`, value `fleet-hosted`), `RP_JWKS_URI`,
 `TENANCY_FIXTURE_JSON`, `TENANCY_EXTRA_JSON` (the additive tenancy
 source: records issued after the primary fixture — per-caller service
 tokens above all — consulted after it, the primary winning on a key
@@ -83,8 +84,9 @@ collision, so issuance and revocation never rewrite the primary),
 issued from the secrets-door deployment on — a new
 issuance generation opens a new source rather than rewriting an
 older one whose full contents cannot be read back),
-`TENANCY_EXTRA_3_JSON` (the third additive source, #18224: records
-issued from the decisions-door deployment on, consulted last),
+`TENANCY_EXTRA_3_JSON` through `TENANCY_EXTRA_6_JSON` (later additive
+tenancy sources in `src/config.ts`, consulted in order after `TENANCY_EXTRA_2_JSON`),
+`TENANCY_D1` (authoritative D1 binding for KV tenancy/membership checks),
 `STAMP_SIGNING_KEY_PKCS8`,
 `STAMP_SIGNING_KEY_ID`, `STAMP_VERIFY_KEYS_JSON`, `GITHUB_APP_ID`,
 `GITHUB_APP_PRIVATE_KEY_PKCS8`, `GITHUB_APP_INSTALLATION_IDS`,
@@ -98,10 +100,9 @@ open.
 ## The original five doors
 
 The five doors of the original design set, in the order the design
-record names them. The five later doors are covered below the five:
-bridge and kv-upload in their own section, kv by the kv reference
-chapter, and secrets and decisions in their own sections in this
-chapter.
+record names them. The seven later doors are covered below the five:
+secrets, decisions, feed, actions-exec, and bridge/kv-upload in their
+own sections in this chapter, and kv by the kv reference chapter.
 
 ### Stamping — the hosted world's only stamping authority
 
@@ -181,7 +182,10 @@ Two triggers run that one check:
    handler used to run the same sweep on a cron trigger
    (`*/15 * * * *`); it is retired (C2-S4, #17079; design D8 —
    it ran inert, its scope never populated in production), and
-   the Worker declares no cron trigger now.
+   that trigger is gone. The one cron trigger the Worker
+   declares now is the feed builder's (`*/5 * * * *`, #20764;
+   see The feed door, below) — not a revival of the sweep,
+   which stays an on-demand door only.
 
 The check is idempotent by construction: duplicate deliveries
 converge on one database row and at most one triage task, and a create
@@ -277,6 +281,36 @@ leg's webhook URL is a plain var and its shared secret a Worker
 secret; the calls ride the `DECISION_EVENTS` service binding,
 because a Worker's public fetch to another Worker's workers.dev
 URL in the same account never reaches it.
+
+## The feed door
+
+The feed door (#18229, `src/feed-door.ts`, store on the `FEED_KV`
+KV namespace binding when declared) serves the one published
+fleet-feed consumer projection — `{generatedAt, answers,
+decisionResolutions, sections}` — that off-laptop consumers read.
+Until 2026-12-08 its only producer was the laptop PM aggregator:
+its collector assembled the document from laptop-local sources
+and published it beside its local write, so with the laptop leg
+down the door went stale or stayed absent. The hosted feed
+builder (#20764, `src/feed-builder.ts`, the producer half of the
+#14866 Cloudflare-first cutover) is the Cloudflare-side producer
+for the projection's hosted-owned sections. On the Worker's one
+cron trigger (`*/5 * * * *` — the collector's own cadence, declared
+in `wrangler.toml`) its scheduled handler regenerates the
+projection from hosted state: `decisionResolutions` is built
+fresh from the decisions door's D1 store (the door is the store
+of record for door-raised sets, so its record wins a
+`setId`:`qid` collision with a carried record), the `decisions`
+and `feed-hosted` sections are restamped fresh, and the sections
+the builder owns no hosted source for — `answers`,
+`decisionDrafts`, the remaining sections — are carried from the
+stored projection verbatim, never edited and never invented.
+The built projection is validated through the feed door's own
+`parseFeedPublish` before anything is written, so the builder
+can never park a document the door itself would refuse; with no
+decisions store or no feed store wired the build refuses and
+the scheduled handler logs and skips — fail closed, never a
+partial write.
 
 ## The actions-exec door
 
@@ -412,15 +446,16 @@ same `QUEUE_D1` binding:
 
 | Seam in the Worker                                                                                                                                                                 | Production home                                                                                                                                                                                                  |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `FixtureSessionRegistry`                                                                                                                                                           | The session registry's production store                                                                                                                                                                          |
-| `FixtureMetadataStore`                                                                                                                                                             | The #9074 metadata database                                                                                                                                                                                      |
+| `FixtureSessionRegistry`                                                                                                                                                           | The fleet-queue D1 database, behind `D1SessionRegistry` (`src/d1-session-registry.ts`) — resolved whenever `QUEUE_D1` is bound; the fixture remains the unbound local/test wiring                                |
+| `FixtureMetadataStore`                                                                                                                                                             | The fleet-queue D1 database, behind `D1MetadataStore` / `D1BackfillRunStore` (`src/d1-metadata-stores.ts`, #15456) — resolved whenever `QUEUE_D1` is bound; the fixture remains the unbound local/test wiring    |
 | `FixtureQueueStore`                                                                                                                                                                | The fleet-queue D1 database, behind the D1 queue store (#14868) — replaced in production by the `QUEUE_D1` binding (#14870); the fixture remains the local and test wiring                                       |
 | `FixtureDecisionsStore`                                                                                                                                                            | The same fleet-queue D1 database, behind the D1 decisions store in namespaced `decisions_*` tables (#18224) — resolved whenever the `QUEUE_D1` binding is present; the fixture remains the local and test wiring |
-| The fixture tenancy directory (`TENANCY_FIXTURE_JSON`, plus the additive `TENANCY_EXTRA_JSON`, `TENANCY_EXTRA_2_JSON` and `TENANCY_EXTRA_3_JSON` sources for later-issued records) | Component E's tenancy database, which does not exist yet                                                                                                                                                         |
+| The fixture tenancy directory (`TENANCY_FIXTURE_JSON`, plus the additive `TENANCY_EXTRA_JSON` through `TENANCY_EXTRA_6_JSON` sources for later-issued records)                     | Component E's tenancy database (with `TENANCY_D1` providing authoritative KV tenancy/membership storage)                                                                                                         |
 
-`wrangler.toml` declares the `QUEUE_D1` binding, the bridge
-service binding, and the secrets door's `SECRETS_KV` KV namespace
-binding (#17141); it declares no R2, Durable Objects or queues,
+`wrangler.toml` declares the `QUEUE_D1` and `FLEET_CONFIG_D1` D1 bindings,
+the `BRIDGE` and `DECISION_EVENTS` service bindings, the `SECRETS_KV`
+(#17141) and `FEED_KV` (#18229) KV namespace bindings, and the feed
+builder's `*/5 * * * *` cron trigger (#20764); it declares no R2, Durable Objects or queues,
 and `INGESTION_REPOS` is commented out, so a scope-less sweep
 call fails closed. The first production deployment was
 #14870; the remaining doors' production wiring is owned elsewhere.
@@ -428,7 +463,7 @@ call fails closed. The first production deployment was
 Verification is in-package, and deployment runs through GitHub
 Actions: the `cf-worker-versions-release.yml` workflow publishes the
 Worker by Cloudflare versions, the registry's recorded deploy route.
-`npm test` runs node --test over 47 test files with no network and
+`npm test` runs node --test over 56 test files with no network and
 no wrangler, `npm run smoke` runs the acceptance checks end to end
 in-process, and `npm run typecheck` covers the types.
 
@@ -482,6 +517,15 @@ the laptop conductor is a fallback claimant through the same
 door. Its own README is the package record; deployment runs
 through the CF-1 versions workflow, with caller provisioning by
 hash only (the token's plaintext lives in the vault by name).
+
+A third hosted Worker landed in the package on 2026-12-08:
+`pkgs/fleet/drive-door/`, the hosted read door to the Google
+Drive patch-exchange folders — a standalone Worker in the
+fleet-conductor-hosted shape (CF-1 versions deployment,
+fleet-hosted-style caller auth, both gates fail-closed) whose
+service account reads the four exchange roots so seat egress
+never has to. Its own README is the package record; the
+package map is in [Repository layout](../development/layout.md).
 
 ## Sources
 

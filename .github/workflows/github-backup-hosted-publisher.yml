@@ -6,6 +6,16 @@ name: github-backup hosted publisher
 
 on:
   workflow_dispatch:
+    inputs:
+      bundle_target:
+        description: "Cold-bundle destination leg (drive since the 2026-12-24 proof run 51640713077; r2 is the retired leg)"
+        type: choice
+        options:
+          - r2
+          - drive
+          - both
+        default: drive
+        required: true
   schedule:
     - cron: "17 4 * * *"
 
@@ -30,7 +40,7 @@ jobs:
 
       - name: Create least-privilege backup App token
         id: mirror-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: "5562183"
           private-key: ${{ secrets.BACKUP_APP_PRIVATE_KEY }}
@@ -58,7 +68,7 @@ jobs:
         # the publish. When the token exists, the guard's loud-failure
         # doctrine (#18167) applies unchanged.
         continue-on-error: true
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: "5562183"
           private-key: ${{ secrets.BACKUP_APP_PRIVATE_KEY }}
@@ -97,11 +107,20 @@ jobs:
           python3 infra/github-backup/bin/plain_mirror_all.py --root "$HOSTED_BACKUP_ROOT"
 
       - name: Install rclone for R2 bundles
+        id: install-rclone
+        # Run this independent backup toolchain after a prior mirror failure,
+        # but not after cancellation or when setup never created its root.
+        if: ${{ !cancelled() && steps.root.outputs.path != '' }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq rclone
 
       - name: Upload verified R2 bundles
+        # This upload is independent of the plain-mirror publish, but depends
+        # on both the reconstructed source root and a successful rclone install.
+        # Retired leg: runs only when a dispatch explicitly asks for r2
+        # or both; scheduled runs use the default, drive.
+        if: ${{ !cancelled() && steps.root.outputs.path != '' && steps.install-rclone.outcome == 'success' && (inputs.bundle_target == 'r2' || inputs.bundle_target == 'both') }}
         env:
           HOSTED_BACKUP_ROOT: ${{ steps.root.outputs.path }}
           RCLONE_CONFIG_R2BAK_TYPE: s3
@@ -114,6 +133,34 @@ jobs:
           RCLONE_CONFIG_R2BAK_REGION: auto
           RCLONE_CONFIG_R2BAK_NO_CHECK_BUCKET: "true"
         run: python3 infra/github-backup/bin/bundle_r2_all.py --bucket supabase-backups --root "$HOSTED_BACKUP_ROOT"
+
+      - name: Upload verified Drive bundles
+        # R2 → Drive migration phase 2: the same verified cold bundles,
+        # published to the dedicated backup Drive (0x111dev grant held in
+        # repo secrets) under the migration tree, with the same read-back
+        # SHA-256 verification as the R2 leg. The default path since
+        # the 2026-12-24 proof (run 51640713077, all four bundles
+        # verified in Drive); failure-isolated like the rehost leg so
+        # one leg's failure never hides the other's.
+        if: ${{ !cancelled() && steps.root.outputs.path != '' && steps.install-rclone.outcome == 'success' && inputs.bundle_target != 'r2' }}
+        env:
+          HOSTED_BACKUP_ROOT: ${{ steps.root.outputs.path }}
+          BACKUP_DRIVE_CLIENT_ID: ${{ secrets.BACKUP_DRIVE_CLIENT_ID }}
+          BACKUP_DRIVE_CLIENT_SECRET: ${{ secrets.BACKUP_DRIVE_CLIENT_SECRET }}
+          BACKUP_DRIVE_REFRESH_TOKEN: ${{ secrets.BACKUP_DRIVE_REFRESH_TOKEN }}
+        run: |
+          access_token="$(curl -s --max-time 30 -X POST \
+            -d "client_id=$BACKUP_DRIVE_CLIENT_ID&client_secret=$BACKUP_DRIVE_CLIENT_SECRET&refresh_token=$BACKUP_DRIVE_REFRESH_TOKEN&grant_type=refresh_token" \
+            https://oauth2.googleapis.com/token \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')"
+          expiry="$(date -u -d '+3500 seconds' +%Y-%m-%dT%H:%M:%SZ)"
+          export RCLONE_CONFIG_GDRIVE_TYPE=drive
+          export RCLONE_CONFIG_GDRIVE_CLIENT_ID="$BACKUP_DRIVE_CLIENT_ID"
+          export RCLONE_CONFIG_GDRIVE_CLIENT_SECRET="$BACKUP_DRIVE_CLIENT_SECRET"
+          export RCLONE_CONFIG_GDRIVE_SCOPE=drive
+          RCLONE_CONFIG_GDRIVE_TOKEN="$(python3 -c 'import json,sys; print(json.dumps({"access_token": sys.argv[1], "token_type": "Bearer", "refresh_token": sys.argv[2], "expiry": sys.argv[3]}))' "$access_token" "$BACKUP_DRIVE_REFRESH_TOKEN" "$expiry")"
+          export RCLONE_CONFIG_GDRIVE_TOKEN
+          python3 infra/github-backup/bin/bundle_drive_all.py --root "$HOSTED_BACKUP_ROOT"
 
       - name: Publish verified rehost packs
         # Failure isolation (#15515): the R2 and rehost legs are

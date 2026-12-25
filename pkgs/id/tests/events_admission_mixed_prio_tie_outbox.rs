@@ -1,7 +1,13 @@
 //! Mixed-sign priority and lexicographic tie-break OutboxHook oracle for EventsAdmission
 //! (P-ING-04, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 mod common;
 
@@ -137,10 +143,17 @@ struct PrioOutbox {
 }
 
 impl OutboxHook for PrioOutbox {
-    fn id(&self) -> &HookId { &self.id }
-    fn priority(&self) -> i32 { self.prio }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
+    fn priority(&self) -> i32 {
+        self.prio
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
-        self.trace.lock().unwrap().push(self.id.as_str().to_string());
+        self.trace
+            .lock()
+            .unwrap()
+            .push(self.id.as_str().to_string());
         Ok(())
     }
 }
@@ -154,12 +167,7 @@ fn outbox_hooks_order_by_signed_priority_then_hook_id() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    for (id, prio) in [
-        ("pos-b", 5),
-        ("tie-z", 0),
-        ("neg-a", -10),
-        ("tie-a", 0),
-    ] {
+    for (id, prio) in [("pos-b", 5), ("tie-z", 0), ("neg-a", -10), ("tie-a", 0)] {
         pipeline.register_outbox(Arc::new(PrioOutbox {
             id: HookId::new(id).unwrap(),
             prio,
@@ -178,7 +186,13 @@ fn outbox_hooks_order_by_signed_priority_then_hook_id() {
             &env,
             &context("alice", TENANT_A),
             1000,
-        ).unwrap();
-    assert!(matches!(res, EventsAdmissionOutcome::Committed { ref pending_outbox, .. } if pending_outbox.is_empty()));
-    assert_eq!(*trace.lock().unwrap(), vec!["neg-a", "tie-a", "tie-z", "pos-b"]);
+        )
+        .unwrap();
+    assert!(
+        matches!(res, EventsAdmissionOutcome::Committed { ref pending_outbox, .. } if pending_outbox.is_empty())
+    );
+    assert_eq!(
+        *trace.lock().unwrap(),
+        vec!["neg-a", "tie-a", "tie-z", "pos-b"]
+    );
 }

@@ -31,11 +31,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795928430,
-        "narHash": "sha256-O+tNq2ZQntRRznvX5n2refeSfwC3rETrvsGEivITIaE=",
+        "lastModified": 1796468422,
+        "narHash": "sha256-a+DP4Li7xHZEspG52pWDSF4c9hAnEV1kJVUlbI27AZ8=",
         "owner": "selfhost-it",
         "repo": "antigravity-cli-nix",
-        "rev": "9fdbb3dcdd1db60b59973cff3b8a294653c89366",
+        "rev": "ffb9907617d9462318b0931644fe3d678cec78c9",
         "type": "github"
       },
       "original": {
@@ -1726,11 +1726,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796710293,
-        "narHash": "sha256-f3H+LDPttbjZHig6S8k4eZuwmdj9zQoKiMKrwQSbtz4=",
+        "lastModified": 1798122529,
+        "narHash": "sha256-w1QIoyMD+QZ1fF6wyODJsEYtQkSBn93YiWf9fk4g5vo=",
         "owner": "developing-today-forks",
         "repo": "openchamber",
-        "rev": "6e5e6ea9073d63b241b930a184f61340a384b0ab",
+        "rev": "37e79464f51ff0ee8bd5214990775f298d6676d9",
         "type": "github"
       },
       "original": {
@@ -1750,11 +1750,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796751722,
-        "narHash": "sha256-now92A4rqL4LuO9QCsawHffkwh+RIior5NhVkdhJoTE=",
+        "lastModified": 1798123584,
+        "narHash": "sha256-JASTFYmsl4hsvzdtBnwrYkY+BFbXq/MavkQb+yDMSHw=",
         "owner": "developing-today-forks",
         "repo": "opencode",
-        "rev": "87b6bc632e93c3d9f8eefeb72cfbb8119c26434d",
+        "rev": "12bf42dcf3eeff404f490771976a336c19ce7943",
         "type": "github"
       },
       "original": {

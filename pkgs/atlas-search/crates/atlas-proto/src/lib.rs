@@ -710,15 +710,25 @@ impl SearchParametersV1 {
         snapshot_id: &str,
         ceiling: &str,
         corpora: &[String],
+        launchpad_user: Option<&str>,
         expand: usize,
         group_by_session: bool,
         with_message: bool,
     ) -> String {
-        let material = format!(
+        // The Launchpad scope is key material like the ceiling
+        // and the corpus scope (#30921): one user's scoped page
+        // must never be served to another user, or to an
+        // unscoped caller. The segment is appended only when a
+        // scope is present, so unscoped keys stay byte-identical
+        // to their pre-Launchpad values.
+        let mut material = format!(
             "atlas-result-cache/v1|query={query}|snapshot={snapshot_id}|ceiling={ceiling}|corpora={}|{}",
             normalize_corpora(corpora).join(","),
             self.canonical_key_material(expand, group_by_session, with_message)
         );
+        if let Some(user) = launchpad_user {
+            material.push_str(&format!("|launchpad={user}"));
+        }
         let digest = Sha256::digest(material.as_bytes());
         digest.iter().map(|b| format!("{b:02x}")).collect()
     }
@@ -792,6 +802,18 @@ pub struct SearchRequest {
     /// atlas-core's default is `public-surface`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
+    /// The Launchpad per-user scope (#30921): the signed-in
+    /// user's graph identity. When present, the search runs under
+    /// the Launchpad classification policy — public GitHub +
+    /// graph-internal + this user's own data, nothing else — and
+    /// like the ceiling, the scope is part of the result-cache
+    /// key material, so one user's scoped page can never be
+    /// served to another. Only a client whose config grants the
+    /// Launchpad surface may state a user; any other client
+    /// stating one is refused, never silently unscoped. Additive
+    /// and optional: absent = the pre-Launchpad behavior.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launchpad_user: Option<String>,
 }
 
 impl Default for SearchRequest {
@@ -814,6 +836,7 @@ impl Default for SearchRequest {
             vector_backend: VectorBackend::default(),
             page_limit: None,
             context: None,
+            launchpad_user: None,
         }
     }
 }
@@ -856,6 +879,10 @@ pub struct JobCreated {
     /// (sorted, deduplicated) form; empty = unscoped.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effective_corpora: Vec<String>,
+    /// The Launchpad user the job runs scoped to (#30921);
+    /// absent = unscoped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_launchpad_user: Option<String>,
     /// Jobs ahead of / including this job in the bounded FIFO
     /// execution queue at response time (0 when it started
     /// immediately). Queueing is a protocol property: agent
@@ -925,6 +952,12 @@ pub struct JobStatusResponse {
     /// form; empty = unscoped.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effective_corpora: Vec<String>,
+    /// The Launchpad user the job runs scoped to (#30921);
+    /// absent = unscoped. A caller that requested a scope
+    /// verifies this equals it before serving or caching, the
+    /// same rule as `effective_corpora`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_launchpad_user: Option<String>,
     /// The requested per-branch pool actually used by the job.
     pub pool: usize,
     #[serde(default)]
@@ -964,6 +997,12 @@ pub struct SearchPage {
     /// page — the same rule as `effective_ceiling`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effective_corpora: Vec<String>,
+    /// The Launchpad user this page was computed scoped to
+    /// (#30921); absent = unscoped. Callers that requested a
+    /// scope verify this equals it before serving or caching the
+    /// page — the same rule as `effective_corpora`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_launchpad_user: Option<String>,
     pub envelope: Json,
     pub results: Vec<Json>,
     pub next_cursor: Option<String>,
@@ -1175,6 +1214,7 @@ mod tests {
                 status: JobStatus::Done,
                 effective_ceiling: rung,
                 effective_corpora: Vec::new(),
+                effective_launchpad_user: None,
                 queue_depth: 0,
                 queue_position: None,
                 submitted_at_ms: 0,
@@ -1186,6 +1226,7 @@ mod tests {
                 branch_states: BranchStates::default(),
                 effective_ceiling: rung,
                 effective_corpora: Vec::new(),
+                effective_launchpad_user: None,
                 pool: 1,
                 queue_depth: 0,
                 queue_position: None,
@@ -1202,6 +1243,7 @@ mod tests {
                 status: JobStatus::Done,
                 effective_ceiling: rung,
                 effective_corpora: Vec::new(),
+                effective_launchpad_user: None,
                 envelope: serde_json::json!({}),
                 results: Vec::new(),
                 next_cursor: None,
@@ -1443,7 +1485,7 @@ mod tests {
         // repetition do not change the key.
         let p = SearchParametersV1::default();
         let key =
-            |corpora: &[String]| p.result_cache_key("q", "s", "personal", corpora, 0, false, false);
+            |corpora: &[String]| p.result_cache_key("q", "s", "personal", corpora, None, 0, false, false);
         let a = vec!["agent-memory".to_string()];
         let ab = vec!["agent-memory".to_string(), "fleet-memory".to_string()];
         let ba = vec!["fleet-memory".to_string(), "agent-memory".to_string()];
@@ -1466,10 +1508,39 @@ mod tests {
     }
 
     #[test]
+    fn launchpad_scope_changes_the_result_cache_key() {
+        // Oracle (#30921): the Launchpad user is key material —
+        // a page computed for one user's scope can never serve
+        // another user or an unscoped caller — and an absent
+        // scope leaves the key byte-identical to the
+        // pre-Launchpad form.
+        let p = SearchParametersV1::default();
+        let unscoped = p.result_cache_key("q", "s", "personal", &[], None, 0, false, false);
+        let alice = p.result_cache_key(
+            "q",
+            "s",
+            "personal",
+            &[],
+            Some("a11ce"),
+            0,
+            false,
+            false,
+        );
+        let bob = p.result_cache_key("q", "s", "personal", &[], Some("b0b"), 0, false, false);
+        assert_ne!(unscoped, alice);
+        assert_ne!(alice, bob);
+        assert_eq!(
+            alice,
+            p.result_cache_key("q", "s", "personal", &[], Some("a11ce"), 0, false, false),
+            "same user, same key: deterministic"
+        );
+    }
+
+    #[test]
     fn every_flag_changes_the_result_cache_key() {
         let base = SearchParametersV1::default();
         let key = |p: &SearchParametersV1, expand: usize, group: bool, wm: bool| {
-            p.result_cache_key("query", "snap1", "personal", &[], expand, group, wm)
+            p.result_cache_key("query", "snap1", "personal", &[], None, expand, group, wm)
         };
         let base_key = key(&base, 0, false, false);
         // Deterministic: same inputs, same key.
@@ -1478,15 +1549,15 @@ mod tests {
         // Query / snapshot / ceiling sensitivity.
         assert_ne!(
             base_key,
-            base.result_cache_key("other", "snap1", "personal", &[], 0, false, false)
+            base.result_cache_key("other", "snap1", "personal", &[], None, 0, false, false)
         );
         assert_ne!(
             base_key,
-            base.result_cache_key("query", "snap2", "personal", &[], 0, false, false)
+            base.result_cache_key("query", "snap2", "personal", &[], None, 0, false, false)
         );
         assert_ne!(
             base_key,
-            base.result_cache_key("query", "snap1", "local-only", &[], 0, false, false)
+            base.result_cache_key("query", "snap1", "local-only", &[], None, 0, false, false)
         );
         // Each slice-2 flag, flipped one at a time.
         let mut p = base.clone();
@@ -1560,8 +1631,8 @@ mod tests {
             "realtime must not be canonical key material"
         );
         assert_eq!(
-            base.result_cache_key("query", "snap1", "personal", &[], 0, false, false),
-            p.result_cache_key("query", "snap1", "personal", &[], 0, false, false),
+            base.result_cache_key("query", "snap1", "personal", &[], None, 0, false, false),
+            p.result_cache_key("query", "snap1", "personal", &[], None, 0, false, false),
             "realtime must not change the result cache key"
         );
         let req: SearchRequest =
@@ -1593,19 +1664,19 @@ mod tests {
             p.wait = wait;
             p.hydrate = hydrate;
             p.raw_mode = modes[raw_mode_idx];
-            let k1 = p.result_cache_key("q", "s", "personal", &[], expand, group, false);
-            let k2 = p.result_cache_key("q", "s", "personal", &[], expand, group, false);
+            let k1 = p.result_cache_key("q", "s", "personal", &[], None, expand, group, false);
+            let k2 = p.result_cache_key("q", "s", "personal", &[], None, expand, group, false);
             proptest::prop_assert_eq!(&k1, &k2);
             // Flip exactly one component: the key must move.
             let mut q = p.clone();
             q.no_cache = !q.no_cache;
-            proptest::prop_assert_ne!(&k1, &q.result_cache_key("q", "s", "personal", &[], expand, group, false));
+            proptest::prop_assert_ne!(&k1, &q.result_cache_key("q", "s", "personal", &[], None, expand, group, false));
             let mut q = p.clone();
             q.hydrate += 1;
-            proptest::prop_assert_ne!(&k1, &q.result_cache_key("q", "s", "personal", &[], expand, group, false));
+            proptest::prop_assert_ne!(&k1, &q.result_cache_key("q", "s", "personal", &[], None, expand, group, false));
             let mut q = p.clone();
             q.raw_mode = modes[(raw_mode_idx + 1) % 3];
-            proptest::prop_assert_ne!(&k1, &q.result_cache_key("q", "s", "personal", &[], expand, group, false));
+            proptest::prop_assert_ne!(&k1, &q.result_cache_key("q", "s", "personal", &[], None, expand, group, false));
         }
     }
 

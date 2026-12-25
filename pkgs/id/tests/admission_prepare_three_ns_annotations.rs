@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -96,10 +96,16 @@ impl Reauthorizer for FlexReauth {
 
 struct TagPrep(HookId, &'static str, &'static str);
 impl PrepareHook for TagPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { self.1 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        self.1
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        PrepareDecision::Annotate(vec![Annotation::new(self.1, "k", self.2.as_bytes().to_vec()).unwrap()])
+        PrepareDecision::Annotate(vec![
+            Annotation::new(self.1, "k", self.2.as_bytes().to_vec()).unwrap(),
+        ])
     }
 }
 
@@ -117,12 +123,20 @@ fn multiple_prepare_hooks_preserve_annotations_on_commit_and_replay() {
     p.register_prepare(Arc::new(TagPrep(HookId::new("p3").unwrap(), "ns3", "v3")));
 
     let env = signed_env("alice", &key(11), TENANT_A, b"ann3".to_vec());
-    let first = p.run(op("st-ann3-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
-    let PipelineOutcome::Committed { annotations: first_annotations, .. } = first else {
+    let first = p
+        .run(op("st-ann3-1"), &env, &ctx("alice", TENANT_A), |_| Ok(()))
+        .unwrap();
+    let PipelineOutcome::Committed {
+        annotations: first_annotations,
+        ..
+    } = first
+    else {
         panic!("expected Committed");
     };
     assert_eq!(first_annotations.len(), 3);
-    let replay = p.run(op("st-ann3-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+    let replay = p
+        .run(op("st-ann3-1"), &env, &ctx("alice", TENANT_A), |_| Ok(()))
+        .unwrap();
     assert!(matches!(replay, PipelineOutcome::AlreadyCommitted { .. }));
     let recorded = ledger.entry(&op("st-ann3-1")).unwrap();
     assert_eq!(recorded.annotations, first_annotations);

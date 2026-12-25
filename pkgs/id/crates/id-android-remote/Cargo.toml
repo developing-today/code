@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 anyhow = "1"
+id-core = { path = "../id-core", default-features = false }
 id-worlds = { path = "../id-worlds", default-features = false }
 iroh = "1"
 serde = { version = "1", features = ["derive"] }
@@ -21,6 +22,17 @@ tokio = { version = "1", features = [
   "time",
   "macros",
 ] }
+
+# Optional host copies of the Android-only JNI dependencies, so
+# `--features host-jni-check` compiles `android_jni.rs` on Linux CI
+# (`just test-android-remote`). Without it the JNI module builds only in
+# the APK leg, where a missing field or a changed signature is found
+# last (#29664 hit one).
+jni = { version = "0.21.1", optional = true }
+zeroize = { version = "1", optional = true }
+
+[features]
+host-jni-check = ["dep:jni", "dep:zeroize"]
 
 [target.'cfg(target_os = "android")'.dependencies]
 # jni 0.22 replaced JNIEnv's string calls (get_string, new_string) and
@@ -43,7 +55,10 @@ unsafe_code = "warn"
 missing_docs = "warn"
 
 [lints.clippy]
-all = { level = "warn", priority = -1 }
+# Correctness lints indicate likely bugs: they stay at deny even
+# though the broader groups warn (workspace audit, #25105).
+correctness = { level = "deny", priority = -1 }
+all = { level = "warn", priority = -2 }
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"

@@ -28,11 +28,11 @@
 
 use crate::algorithm::{self, AlgorithmId, AlgorithmInfo};
 use crate::chain::{parse_cert, verify_signature};
-use crate::engine::{self, MlDsa44Signer};
+use crate::engine::{self, MlDsaSigner};
 use crate::error::{CertError, Result};
 use rcgen::{
     BasicConstraints, Certificate, CertificateParams, DnType, IsCa, KeyPair, KeyUsagePurpose,
-    PKCS_ECDSA_P256_SHA256, PKCS_ED25519, PKCS_RSA_SHA256, SigningKey,
+    PKCS_ECDSA_P256_SHA256, PKCS_ECDSA_P384_SHA384, PKCS_ED25519, PKCS_RSA_SHA256, SigningKey,
 };
 use serde::Serialize;
 use std::time::Instant;
@@ -316,15 +316,19 @@ fn reload_probe(algo: AlgorithmId, key: &KeyPair) -> std::result::Result<String,
     let der = key.serialize_der();
     let params = self_test_params("fleet cert algorithms doctor reload");
     let sign_alg: &'static rcgen::SignatureAlgorithm = match algo {
-        AlgorithmId::MlDsa44 => {
-            let signer = MlDsa44Signer::from_pkcs8(&der)
+        AlgorithmId::MlDsa44 | AlgorithmId::MlDsa65 | AlgorithmId::MlDsa87 => {
+            let signer = MlDsaSigner::from_pkcs8(algo, &der)
                 .map_err(|e| format!("PKCS#8 reload failed: {e}"))?;
             sign_and_verify(&params, &signer)?;
             return Ok(format!("PKCS#8 ({} bytes) reloads and signs", der.len()));
         }
         AlgorithmId::Ed25519 => &PKCS_ED25519,
         AlgorithmId::P256 => &PKCS_ECDSA_P256_SHA256,
+        AlgorithmId::P384 => &PKCS_ECDSA_P384_SHA384,
         AlgorithmId::Rsa4096 | AlgorithmId::Rsa2048 => &PKCS_RSA_SHA256,
+        AlgorithmId::Rsa8192 => {
+            return Err("rsa-8192 is unsupported in this build".to_string());
+        }
     };
     let reloaded = KeyPair::from_pkcs8_der_and_sign_algo(
         &rustls_pki_types::PrivatePkcs8KeyDer::from(der.clone()),
@@ -340,7 +344,7 @@ fn openssl_probe(algo: AlgorithmId, cert: &Certificate, env: &OpensslEnv) -> Pro
     let Some(version) = &env.version else {
         return skipped(NAME, "openssl not found");
     };
-    if algo == AlgorithmId::MlDsa44 && !env.ml_dsa {
+    if algo.is_post_quantum() && !env.ml_dsa {
         return skipped(
             NAME,
             format!("{version} has no ML-DSA (needs OpenSSL 3.5+)"),

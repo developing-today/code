@@ -6,6 +6,8 @@ Hard rules: **no HashiCorp anything** (all-in on Kubernetes), and **everything b
 
 The earlier v1.9-era Talos test cluster (the layout in [`doc/talos-addresses.md`](../../doc/talos-addresses.md) and [`infra/talos/01b.us/`](../../infra/talos/01b.us/README.md)) was only a test and has been torn down; those files are historical reference only. How to read this file: [planning README](../README.md). Latest status: [2026-10-27 status record](../../doc/2026-10-27T03-14-08Z_status_basement-cluster/2026-10-27T03-14-08Z_status_basement-cluster.md).
 
+The programme's epic is #1817; the wider home lab build-out (racking, switches, routing, mesh Wi-Fi) is #6066. As of 2026-12-24 storage, bootstrap and everything after them wait on the inventory and on power, and both need hands in the basement. The cloud extension (#1091) does not wait.
+
 ## Now
 
 | Title                                       | Status  | Intent                                                                                                                   | Links                                                              |

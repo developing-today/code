@@ -1,8 +1,10 @@
 import lib.Line
 import lib.RocJson
 import lib.Ui
+import lib.RocText
+import kit.Commands
 
-## phpBB Forums & Bulletin Boards.
+## Forums & Bulletin Boards.
 ##
 ## Features:
 ## - Nested boards/sub-boards, topics, threaded replies capped at display depth <= 32.
@@ -120,7 +122,7 @@ init = |_seed| {
     last_participant: 0,
     last_payload: "",
     outcome: "init",
-    stdio_reply: "READY phpbb boards=1 theme=default",
+    stdio_reply: "READY Forums boards=1 theme=default",
 }
 
 stdio_init : U64 -> Model
@@ -129,22 +131,7 @@ stdio_init = |seed| init(seed)
 # --- WASM / World update ---------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, pid, ev| {
-    base = {
-        ..model,
-        events: model.events + 1,
-        last_participant: pid,
-        last_payload: ev,
-    }
-    if pid == 0 {
-        base
-    } else {
-        match RocJson.decode(ev) {
-            Ok(doc) => apply_json_cmd(base, doc)
-            Err(_) => apply_line_cmd(base, ev)
-        }
-    }
-}
+update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
@@ -180,17 +167,17 @@ apply_json_cmd = |model, doc| {
     } else if kind == "poll" or kind == "CreatePoll" {
         tid = str_field(doc, "topic_id")
         q = str_field(doc, "question")
-        opts = List.map(arr_field(doc, "options"), |v| { label: as_str_or_empty(v), votes: 0 })
+        opts = List.map(RocJson.get_array_or(doc, "options", []), |v| { label: as_str_or_empty(v), votes: 0 })
         pid_str = "poll-${U64.to_str(List.len(model.polls) + 1)}"
         { ..model, polls: List.append(model.polls, { id: pid_str, topic_id: tid, question: q, options: opts }), outcome: "poll-created" }
     } else if kind == "vote" or kind == "Vote" {
-        vote_poll(model, str_field(doc, "poll_id"), u64_field(doc, "option"))
+        vote_poll(model, str_field(doc, "poll_id"), RocJson.get_number_u64_or(doc, "option", 0))
     } else if kind == "moderate" or kind == "Moderate" {
         moderate(model, str_field(doc, "topic_id"), str_field(doc, "post_id"), str_field(doc, "action"), str_field(doc, "moderator"), str_field(doc, "role"))
     } else if kind == "theme" or kind == "SetTheme" {
         set_theme(model, str_field(doc, "name"), str_field(doc, "tokens"))
     } else if kind == "app_result" {
-        add_app_result(model, str_field(doc, "id"), str_field(doc, "app_id"), str_field(doc, "result_kind"), str_field(doc, "summary"), bool_field(doc, "attested"))
+        add_app_result(model, str_field(doc, "id"), str_field(doc, "app_id"), str_field(doc, "result_kind"), str_field(doc, "summary"), RocJson.get_bool_or(doc, "attested", Bool.False))
     } else {
         model
     }
@@ -223,7 +210,7 @@ apply_line_cmd = |model, raw_line| {
         }
         "topic" => {
             rest = tail_after_first_space(cmd.raw)
-            sp = split_first_word(rest)
+            sp = RocText.split_first_word(rest)
             if sp.first == "" {
                 { ..model, stdio_reply: "ERR: usage topic <board> <title>" }
             } else {
@@ -233,7 +220,7 @@ apply_line_cmd = |model, raw_line| {
         }
         "reply" => {
             rest = tail_after_first_space(cmd.raw)
-            sp = split_first_word(rest)
+            sp = RocText.split_first_word(rest)
             if sp.first == "" or sp.rest == "" {
                 { ..model, stdio_reply: "ERR: usage reply <topic_id> <body>" }
             } else {
@@ -418,9 +405,9 @@ view = |model| {
         List.map(vis_posts, |p| Ui.item_text("#${U64.to_str(p.post_number)} [d=${U64.to_str(p.depth)}] ${p.author}: ${p.body}"))
     }
     doc = Ui.doc(
-        "phpBB Forums",
+        "Forums",
         Ui.document([
-            Ui.page("phpBB Forums", [
+            Ui.page("Forums", [
                 Ui.nav("Boards", board_links),
                 Ui.section("Topics", [Ui.table("Topics", List.concat([header], topic_rows))]),
                 Ui.section("Recent Replies", [Ui.list("unordered", post_items)]),
@@ -430,7 +417,7 @@ view = |model| {
                     Ui.button("post_topic", "Post Topic"),
                 ]),
                 Ui.status_bar_text(
-                    "phpbb",
+                    "Forums",
                     "theme=${model.active_theme} boards=${U64.to_str(List.len(model.boards))} topics=${U64.to_str(List.len(model.topics))} audit=${U64.to_str(List.len(model.audit_log))}",
                 ),
             ]),
@@ -491,35 +478,35 @@ restore = |text| match RocJson.decode(text) {
         if str_field(doc, "v") != "BB1" {
             init(0)
         } else {
-            boards = List.map(arr_field(doc, "boards"), |i| { id: str_field(i, "id"), name: str_field(i, "name"), parent: str_field(i, "parent") })
-            topics = List.map(arr_field(doc, "topics"), |i| {
+            boards = List.map(RocJson.get_array_or(doc, "boards", []), |i| { id: str_field(i, "id"), name: str_field(i, "name"), parent: str_field(i, "parent") })
+            topics = List.map(RocJson.get_array_or(doc, "topics", []), |i| {
                 id: str_field(i, "id"),
                 board: str_field(i, "board"),
                 author: str_field(i, "author"),
                 title: str_field(i, "title"),
                 body: str_field(i, "body"),
-                pinned: bool_field(i, "pinned"),
-                locked: bool_field(i, "locked"),
-                post_seq: u64_field(i, "post_seq"),
+                pinned: RocJson.get_bool_or(i, "pinned", Bool.False),
+                locked: RocJson.get_bool_or(i, "locked", Bool.False),
+                post_seq: RocJson.get_number_u64_or(i, "post_seq", 0),
             })
-            posts = List.map(arr_field(doc, "posts"), |i| {
+            posts = List.map(RocJson.get_array_or(doc, "posts", []), |i| {
                 id: str_field(i, "id"),
                 topic_id: str_field(i, "topic_id"),
-                post_number: u64_field(i, "post_number"),
+                post_number: RocJson.get_number_u64_or(i, "post_number", 0),
                 parent_ref: str_field(i, "parent_ref"),
-                depth: u64_field(i, "display_depth"),
+                depth: RocJson.get_number_u64_or(i, "display_depth", 0),
                 author: str_field(i, "author"),
                 body: str_field(i, "body"),
-                hidden: bool_field(i, "hidden"),
+                hidden: RocJson.get_bool_or(i, "hidden", Bool.False),
             })
-            audits = List.map(arr_field(doc, "audit_log"), |i| {
-                seq: u64_field(i, "seq"),
+            audits = List.map(RocJson.get_array_or(doc, "audit_log", []), |i| {
+                seq: RocJson.get_number_u64_or(i, "seq", 0),
                 topic_id: str_field(i, "topic_id"),
                 post_id: str_field(i, "post_id"),
                 action: str_field(i, "action"),
                 moderator: str_field(i, "moderator"),
             })
-            ars = List.map(arr_field(doc, "app_results"), |i| {
+            ars = List.map(RocJson.get_array_or(doc, "app_results", []), |i| {
                 id: str_field(i, "id"),
                 app_id: str_field(i, "app_id"),
                 result_kind: str_field(i, "result_kind"),
@@ -534,11 +521,11 @@ restore = |text| match RocJson.decode(text) {
                 active_theme: str_field(doc, "theme"),
                 audit_log: audits,
                 app_results: ars,
-                events: u64_field(doc, "events"),
-                last_participant: u64_field(doc, "lp"),
+                events: RocJson.get_number_u64_or(doc, "events", 0),
+                last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: str_field(doc, "pl"),
                 outcome: str_field(doc, "outcome"),
-                stdio_reply: "READY phpbb",
+                stdio_reply: "READY Forums",
             }
         }
 }
@@ -548,43 +535,13 @@ restore = |text| match RocJson.decode(text) {
 bool_str : Bool -> Str
 bool_str = |b| if b { "true" } else { "false" }
 
-field : RocJson, Str -> RocJson
-field = |val, key| match RocJson.get(val, key) {
-    Ok(found) => found
-    Err(_) => RocJson.Null
-}
-
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(field(val, key)) {
-    Ok(s) => s
-    Err(_) => ""
-}
+str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {
     Ok(s) => s
     Err(_) => ""
-}
-
-bool_field : RocJson, Str -> Bool
-bool_field = |val, key| match RocJson.as_bool(field(val, key)) {
-    Ok(b) => b
-    Err(_) => Bool.False
-}
-
-u64_field : RocJson, Str -> U64
-u64_field = |val, key| match RocJson.as_number(field(val, key)) {
-    Ok(s) => match U64.from_str(s) {
-        Ok(n) => n
-        Err(_) => 0
-    }
-    Err(_) => 0
-}
-
-arr_field : RocJson, Str -> List(RocJson)
-arr_field = |val, key| match RocJson.as_array(field(val, key)) {
-    Ok(xs) => xs
-    Err(_) => []
 }
 
 tail_after_first_space : Str -> Str
@@ -594,19 +551,7 @@ tail_after_first_space = |s| {
     i0 = skip_spaces(bytes, 0, len)
     i1 = skip_non_spaces(bytes, i0, len)
     i2 = skip_spaces(bytes, i1, len)
-    if i2 >= len { "" } else { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) }
-}
-
-split_first_word : Str -> { first : Str, rest : Str }
-split_first_word = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    first = if i1 > i0 { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
-    i2 = skip_spaces(bytes, i1, len)
-    rest = if i2 < len { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
-    { first: first, rest: rest }
+    if i2 >= len { "" } else { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) }
 }
 
 skip_spaces : List(U8), U64, U64 -> U64
@@ -619,12 +564,6 @@ skip_non_spaces = |bytes, idx, len|
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Expect tests ----------------------------------------------------------
 

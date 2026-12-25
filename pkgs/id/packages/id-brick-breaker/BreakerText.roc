@@ -4,6 +4,7 @@ import Breaker
 ## No separate game rules or ambient clock are consulted.
 BreakerText := {}.{
     Failure := [UnknownCommand, Refused(Breaker.Failure)].{}
+    ResumeFailure := [TooManyCommands, SequenceExhausted, RejectedReplay(ReplayFailure)].{}
     ReplayFailure := [TooManyCommands, BadStart(Breaker.Failure), Rejected({ ordinal : U64, reason : Failure })].{}
 
     ## A lowercase "left", "hold", or "right" advances exactly one tick.
@@ -34,6 +35,19 @@ BreakerText := {}.{
         } }
     }
 
+    ## Continue from a trusted checkpoint with an explicit command limit
+    ## below the hard text cap. Rejection ordinals stay on the game clock.
+    resume_bounded : Breaker.State, List(Str), U64 -> Try(Breaker.Replay, ResumeFailure)
+    resume_bounded = |state, commands, limit| {
+        count = List.len(commands)
+        if count > 512 or count > limit { Err(ResumeFailure.TooManyCommands) }
+        else if count > 18446744073709551615 - state.sequence { Err(ResumeFailure.SequenceExhausted) }
+        else match replay_at(state, commands, 0, []) {
+            Ok(result) => Ok(result)
+            Err(reason) => Err(ResumeFailure.RejectedReplay(reason))
+        }
+    }
+
     render : Breaker.State -> Str
     render = |state| board(state)
 
@@ -55,7 +69,7 @@ replay_at : Breaker.State, List(Str), U64, List(Breaker.Tick) -> Try(Breaker.Rep
 replay_at = |state, commands, cursor, receipts| match List.get(commands, cursor) {
     Err(_) => Ok({ state, accepted: receipts })
     Ok(line) => match BreakerText.step(state, line) {
-        Err(reason) => Err(BreakerText.ReplayFailure.Rejected({ ordinal: cursor + 1, reason }))
+        Err(reason) => Err(BreakerText.ReplayFailure.Rejected({ ordinal: state.sequence + 1, reason }))
         Ok(entry) => replay_at(entry.state, commands, cursor + 1, List.append(receipts, entry))
     }
 }

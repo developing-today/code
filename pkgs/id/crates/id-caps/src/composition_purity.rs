@@ -52,6 +52,29 @@ pub enum CompositionMode {
     Integrate,
 }
 
+impl CompositionMode {
+    /// Whether this mode isolates the child in an embed containment boundary.
+    #[must_use]
+    pub const fn is_embed(self) -> bool {
+        matches!(self, Self::Embed)
+    }
+
+    /// Whether this mode integrates both sides into a unified capability set.
+    #[must_use]
+    pub const fn is_integrate(self) -> bool {
+        matches!(self, Self::Integrate)
+    }
+
+    /// Stable snake_case wire label for this composition mode.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Embed => "embed",
+            Self::Integrate => "integrate",
+        }
+    }
+}
+
 /// Partitioned capability profile for an app, component, or composed unit.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CapabilityProfile {
@@ -156,6 +179,36 @@ impl CapabilityProfile {
         self.certified && self.impure.is_empty()
     }
 
+    /// Whether this profile contains neither pure nor impure capabilities.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.pure.is_empty() && self.impure.is_empty()
+    }
+
+    /// Number of pure capabilities in this profile.
+    #[must_use]
+    pub fn pure_count(&self) -> usize {
+        self.pure.len()
+    }
+
+    /// Number of impure capabilities in this profile.
+    #[must_use]
+    pub fn impure_count(&self) -> usize {
+        self.impure.len()
+    }
+
+    /// Total distinct capabilities across both `pure` and `impure` sets.
+    #[must_use]
+    pub fn total_count(&self) -> usize {
+        self.pure.len() + self.impure.len()
+    }
+
+    /// Whether `name` appears in either the pure or impure capability set.
+    #[must_use]
+    pub fn contains(&self, name: &str) -> bool {
+        self.pure.contains(name) || self.impure.contains(name)
+    }
+
     /// Upsert-union two capability profiles into one unified profile.
     ///
     /// Both `pure` and `impure` sets merge via set union, and `certified` holds
@@ -203,6 +256,20 @@ pub struct CompositionOutcome {
     pub child_disclosure: BTreeSet<&'static str>,
     /// Unified disclosure message set when integrated, or `None` when embedded.
     pub unified_disclosure: Option<BTreeSet<&'static str>>,
+}
+
+impl CompositionOutcome {
+    /// Whether parent and child remain isolated without direct IPC.
+    #[must_use]
+    pub const fn is_isolated(&self) -> bool {
+        self.mode.is_embed() && !self.allow_direct_ipc
+    }
+
+    /// Whether composition produced a unified capability profile.
+    #[must_use]
+    pub const fn is_unified(&self) -> bool {
+        self.unified.is_some()
+    }
 }
 
 /// Evaluate composition of `parent` and `child` under `mode`.
@@ -1406,6 +1473,7 @@ mod tests {
             platform_surface: set(&["Screen", "LayoutPure", "layout.self", "exec.python"]),
             world_requested: set(&["Screen", "LayoutPure", "layout.self"]),
             discovered_used: set(&["exec.python"]),
+            discovered_used_certified: true,
             require_checked: true,
         };
         let refused_gate = check_integrated_import(
@@ -1428,6 +1496,7 @@ mod tests {
             platform_surface: set(&["Screen", "LayoutPure", "layout.self", "exec.python"]),
             world_requested: set(&["Screen", "LayoutPure", "layout.self", "exec.python"]),
             discovered_used: set(&["exec.python"]),
+            discovered_used_certified: true,
             require_checked: true,
         };
         let refused_pure = check_integrated_import(
@@ -1468,6 +1537,7 @@ mod tests {
             platform_surface: set(&["Screen", "LayoutPure", "Qr", "Pdf"]),
             world_requested: set(&["Screen", "LayoutPure", "Qr", "Pdf"]),
             discovered_used: BTreeSet::new(),
+            discovered_used_certified: true,
             require_checked: true,
         };
         let pure_ok = check_integrated_import(
@@ -1740,6 +1810,48 @@ mod tests {
             b3_verdict.slot_badges[0].kind,
             SlotBadgeKind::ModeEscalatedToIntegrate
         );
+    }
+
+    #[test]
+    fn composition_mode_profile_and_outcome_helpers_match_semantics() {
+        assert!(CompositionMode::Embed.is_embed());
+        assert!(!CompositionMode::Embed.is_integrate());
+        assert_eq!(CompositionMode::Embed.as_str(), "embed");
+
+        assert!(CompositionMode::Integrate.is_integrate());
+        assert!(!CompositionMode::Integrate.is_embed());
+        assert_eq!(CompositionMode::Integrate.as_str(), "integrate");
+
+        let empty = CapabilityProfile::empty_pure();
+        assert!(empty.is_empty());
+        assert_eq!(empty.pure_count(), 0);
+        assert_eq!(empty.impure_count(), 0);
+        assert_eq!(empty.total_count(), 0);
+        assert!(!empty.contains("time.now"));
+
+        let child = CapabilityProfile::from_names(
+            &PROVIDER_REGISTRY,
+            &BTreeSet::from(["time.now".to_owned()]),
+        );
+        assert!(!child.is_empty());
+        assert!(child.contains("time.now"));
+        assert_eq!(
+            child.total_count(),
+            child.pure_count() + child.impure_count()
+        );
+
+        let embedded = evaluate(CompositionMode::Embed, &empty, &child, &PROVIDER_REGISTRY);
+        assert!(embedded.is_isolated());
+        assert!(!embedded.is_unified());
+
+        let integrated = evaluate(
+            CompositionMode::Integrate,
+            &empty,
+            &child,
+            &PROVIDER_REGISTRY,
+        );
+        assert!(!integrated.is_isolated());
+        assert!(integrated.is_unified());
     }
 
     mod property {

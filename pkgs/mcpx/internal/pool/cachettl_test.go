@@ -2,6 +2,8 @@ package pool_test
 
 import (
 	"context"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -23,9 +25,13 @@ func ttlPool(t *testing.T, mode string, extra map[string]string) (*pool.Pool, *e
 
 func listCalls(t *testing.T, s *eraServer) int {
 	t.Helper()
+	b, err := os.ReadFile(s.log)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
 	n := 0
-	for _, f := range s.frames(t) {
-		if f == "tools/list" {
+	for _, frame := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		if frame == "tools/list" {
 			n++
 		}
 	}
@@ -72,8 +78,9 @@ func TestPoolCacheTTLPositiveFresh(t *testing.T) {
 	p, s := ttlPool(t, "modern", map[string]string{"ERAMCP_TTL_MS": "60000"})
 	schemas(t, p)
 	_, _, _, fetchedAt, deadline, _ := p.CachedAll()
-	if want := fetchedAt.Add(time.Minute); !deadline.Equal(want) {
-		t.Fatalf("ttlMs=60000: deadline %v, want ordinary hint deadline %v", deadline, want)
+	want := fetchedAt.Add(time.Minute)
+	if deadline.After(want) || deadline.Before(want.Add(-time.Second)) {
+		t.Fatalf("ttlMs=60000: deadline %v, want within one second before the post-receipt bound %v", deadline, want)
 	}
 	schemas(t, p)
 	schemas(t, p)
@@ -107,7 +114,7 @@ func TestPoolCacheConcurrentExpiredCollapse(t *testing.T) {
 		"ERAMCP_TTL_MS": "0", "ERAMCP_LIST_DELAY": "300ms",
 	})
 	schemas(t, p)
-	_ = listCalls(t, s) // clear the first fetch from the log
+	initialCalls := listCalls(t, s)
 
 	const n = 8
 	var wg sync.WaitGroup
@@ -127,8 +134,43 @@ func TestPoolCacheConcurrentExpiredCollapse(t *testing.T) {
 			t.Fatalf("concurrent Schemas %d: %v", i, err)
 		}
 	}
-	if got := listCalls(t, s); got != 1 {
+	if got := listCalls(t, s) - initialCalls; got != 1 {
 		t.Fatalf("concurrent expired reads: tools/list called %d times, want 1 (collapsed refresh)", got)
+	}
+}
+
+func TestPoolCanceledRefreshWaiterReturnsPromptly(t *testing.T) {
+	p, s := ttlPool(t, "modern", map[string]string{
+		"ERAMCP_TTL_MS": "0", "ERAMCP_LIST_DELAY": "500ms",
+	})
+	schemas(t, p)
+	initialCalls := listCalls(t, s)
+
+	refreshDone := make(chan error, 1)
+	go func() {
+		_, _, err := p.Schemas(context.Background())
+		refreshDone <- err
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for listCalls(t, s) < initialCalls+1 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if listCalls(t, s) < initialCalls+1 {
+		t.Fatal("in-flight refresh did not reach tools/list")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	started := time.Now()
+	_, _, err := p.Schemas(ctx)
+	if err != context.Canceled {
+		t.Fatalf("canceled waiter error = %v, want context.Canceled", err)
+	}
+	if elapsed := time.Since(started); elapsed > 100*time.Millisecond {
+		t.Fatalf("canceled waiter took %v, want prompt return", elapsed)
+	}
+	if err := <-refreshDone; err != nil {
+		t.Fatalf("uncanceled refresh failed: %v", err)
 	}
 }
 
@@ -157,8 +199,8 @@ func TestPoolCacheTTLLargeHintsAreCapped(t *testing.T) {
 			schemas(t, p)
 			_, _, _, fetchedAt, deadline, _ := p.CachedAll()
 			wantDeadline := fetchedAt.Add(24 * time.Hour)
-			if !deadline.Equal(wantDeadline) {
-				t.Fatalf("ttlMs=%s: deadline %v, want bounded deadline %v", ttl, deadline, wantDeadline)
+			if deadline.After(wantDeadline) || deadline.Before(wantDeadline.Add(-time.Second)) {
+				t.Fatalf("ttlMs=%s: deadline %v, want no later than and within one second of bounded deadline %v", ttl, deadline, wantDeadline)
 			}
 			if deadline.Before(fetchedAt) {
 				t.Fatalf("ttlMs=%s: deadline %v precedes fetch time %v", ttl, deadline, fetchedAt)

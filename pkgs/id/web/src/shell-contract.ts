@@ -72,6 +72,7 @@ const FIELD_TYPES = new Set<string>([
 const PHASES = new Set<string>(["opening", "query", "install", "joined", "closed"]);
 const FRAME_CLASSES = new Set<string>([
   "event",
+  "blob",
   "ephemeral",
   "query",
   "control",

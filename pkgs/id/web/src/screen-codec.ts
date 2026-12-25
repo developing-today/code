@@ -33,14 +33,28 @@ export interface ViewPatchFrame {
   patch: ScreenPatch;
 }
 
-const SCREEN_CODEC_VERSION = 1;
+export const SCREEN_CODEC_VERSION = 1;
 /** Version of the compressed screen-patch envelope (F12.11 phase 4). */
-const SCREEN_CODEC_VERSION_COMPRESSED = 2;
+export const SCREEN_CODEC_VERSION_COMPRESSED = 2;
 /** Version-2 compression ids (id-core screen_codec). */
 const COMPRESSION_NONE = 0;
 const COMPRESSION_DEFLATE = 1;
 /** The shared session frame limit, matching the Rust codec. */
-const MAX_SCREEN_FRAME_BYTES = 1024 * 1024;
+export const MAX_SCREEN_FRAME_BYTES = 1024 * 1024;
+/** Dimension ceilings (#26185): byte cap alone still allowed a
+ * 65535x65535 header to drive renderer allocation. Real screens are
+ * far below these; anything past them is malformed/hostile. */
+export const MAX_SCREEN_WIDTH = 1024;
+export const MAX_SCREEN_HEIGHT = 512;
+export const MAX_SCREEN_CELLS = 262144;
+export const MAX_SCREEN_RUNS = 16384;
+
+function validDimensions(
+  value: Record<string, unknown>,
+): value is Record<string, unknown> & { width: number; height: number } {
+  const { width, height } = value;
+  return isUint(width, MAX_SCREEN_WIDTH) && isUint(height, MAX_SCREEN_HEIGHT) && width * height <= MAX_SCREEN_CELLS;
+}
 /** StyleToken's serialized names (id-core world_presentation). */
 const STYLE_TOKENS = new Set(["emphasis", "muted", "heading", "code", "warning", "success", "link"]);
 
@@ -48,6 +62,25 @@ const unpackr = new Unpackr({ useRecords: false, structuredClone: true });
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Cell shape validation is per decoded cell; avoid allocating key arrays on this hot path. */
+function hasOnlyCellKeys(value: Record<string, unknown>, allowTags: boolean): boolean {
+  for (const key in value) {
+    if (!Object.hasOwn(value, key)) continue;
+    if (
+      key !== "symbol" &&
+      key !== "fg" &&
+      key !== "bg" &&
+      key !== "bold" &&
+      key !== "columns" &&
+      key !== "token" &&
+      !(allowTags && key === "tags")
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function hasExactlyKeys(value: Record<string, unknown>, keys: string[]): boolean {
@@ -66,12 +99,18 @@ function isUintOrNull(value: unknown, max: number): value is number | null {
 function decodeCell(value: unknown): ScreenPatch["runs"][number]["cells"][number] | null {
   // The Rust encoder omits `token` when it is None
   // (skip_serializing_if), so a cell carries five or six keys.
-  if (!isRecord(value)) return null;
-  const keys = Object.keys(value);
-  const allowed = ["symbol", "fg", "bg", "bold", "columns", "token"];
-  if (!allowed.slice(0, 5).every((key) => key in value)) return null;
-  if (!keys.every((key) => allowed.includes(key))) return null;
-  if (typeof value.symbol !== "string") return null;
+  if (
+    !isRecord(value) ||
+    !("symbol" in value) ||
+    !("fg" in value) ||
+    !("bg" in value) ||
+    !("bold" in value) ||
+    !("columns" in value) ||
+    !hasOnlyCellKeys(value, false)
+  ) {
+    return null;
+  }
+  if (typeof value.symbol !== "string" || value.symbol.length > 16) return null;
   if (!isUint(value.fg, 0xff) || !isUint(value.bg, 0xff) || !isUint(value.columns, 0xff)) return null;
   if (typeof value.bold !== "boolean") return null;
   const token = "token" in value ? value.token : null;
@@ -92,14 +131,19 @@ function decodePatch(value: unknown): ScreenPatch | null {
   if (!isRecord(value) || !hasExactlyKeys(value, ["version", "width", "height", "runs"])) {
     return null;
   }
-  if (!isUint(value.version, 0xff) || !isUint(value.width, 0xffff) || !isUint(value.height, 0xffff)) {
+  if (!validDimensions(value) || !isUint(value.version, 0xff)) {
     return null;
   }
-  if (!Array.isArray(value.runs)) return null;
+  if (!Array.isArray(value.runs) || value.runs.length > MAX_SCREEN_RUNS) return null;
+  const area = value.width * value.height;
+  let cellCount = 0;
   const runs: ScreenPatch["runs"] = [];
   for (const runValue of value.runs) {
     if (!isRecord(runValue) || !hasExactlyKeys(runValue, ["start", "cells"])) return null;
-    if (!isUint(runValue.start, 0xffffffff) || !Array.isArray(runValue.cells)) return null;
+    if (!isUint(runValue.start, 0xffffffff) || runValue.start >= Math.max(area, 1) || !Array.isArray(runValue.cells))
+      return null;
+    cellCount += runValue.cells.length;
+    if (cellCount > MAX_SCREEN_CELLS) return null;
     const cells: ScreenPatch["runs"][number]["cells"] = [];
     for (const cellValue of runValue.cells) {
       const cell = decodeCell(cellValue);
@@ -154,7 +198,10 @@ async function inflateRaw(bytes: Uint8Array): Promise<Uint8Array | null> {
       if (done) break;
       if (value === undefined) continue;
       total += value.length;
-      if (total > MAX_SCREEN_FRAME_BYTES) return null;
+      if (total > MAX_SCREEN_FRAME_BYTES) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
       chunks.push(value);
     }
   } catch {
@@ -177,6 +224,16 @@ async function inflateRaw(bytes: Uint8Array): Promise<Uint8Array | null> {
  * exactly one well-formed frame — the caller treats null as "ask
  * for a full view", never as data.
  */
+async function extractCompressedInner(envelope: Record<string, unknown>): Promise<Uint8Array | null> {
+  if (!hasExactlyKeys(envelope, ["version", "compression", "payload"])) return null;
+  if (envelope.compression !== COMPRESSION_NONE && envelope.compression !== COMPRESSION_DEFLATE) {
+    return null;
+  }
+  if (!(envelope.payload instanceof Uint8Array)) return null;
+  if (envelope.payload.length > MAX_SCREEN_FRAME_BYTES) return null;
+  return envelope.compression === COMPRESSION_NONE ? envelope.payload : await inflateRaw(envelope.payload);
+}
+
 export async function decodeViewPatchAsync(bytes: Uint8Array): Promise<ViewPatchFrame | null> {
   if (bytes.length === 0 || bytes.length > MAX_SCREEN_FRAME_BYTES) return null;
   let values: unknown[];
@@ -188,15 +245,12 @@ export async function decodeViewPatchAsync(bytes: Uint8Array): Promise<ViewPatch
   if (values.length !== 1) return null;
   const envelope = values[0];
   if (!isRecord(envelope)) return null;
-  if (envelope.version === SCREEN_CODEC_VERSION) return decodeViewPatch(bytes);
-  if (envelope.version !== SCREEN_CODEC_VERSION_COMPRESSED) return null;
-  if (!hasExactlyKeys(envelope, ["version", "compression", "payload"])) return null;
-  if (envelope.compression !== COMPRESSION_NONE && envelope.compression !== COMPRESSION_DEFLATE) {
-    return null;
+  if (envelope.version === SCREEN_CODEC_VERSION) {
+    if (!hasExactlyKeys(envelope, ["version", "frame"])) return null;
+    return decodeFrame(envelope.frame);
   }
-  if (!(envelope.payload instanceof Uint8Array)) return null;
-  if (envelope.payload.length > MAX_SCREEN_FRAME_BYTES) return null;
-  const inner = envelope.compression === COMPRESSION_NONE ? envelope.payload : await inflateRaw(envelope.payload);
+  if (envelope.version !== SCREEN_CODEC_VERSION_COMPRESSED) return null;
+  const inner = await extractCompressedInner(envelope);
   if (!inner) return null;
   return decodeViewPatch(inner);
 }
@@ -242,13 +296,19 @@ export interface TaggedViewPatchFrame {
 }
 
 function decodeTaggedCell(value: unknown): ScreenPatchV2["runs"][number]["cells"][number] | null {
-  if (!isRecord(value)) return null;
-  const keys = Object.keys(value);
-  const allowed = ["symbol", "fg", "bg", "bold", "columns", "token", "tags"];
-  if (!allowed.slice(0, 5).every((key) => key in value)) return null;
-  if (!("tags" in value)) return null;
-  if (!keys.every((key) => allowed.includes(key))) return null;
-  if (typeof value.symbol !== "string") return null;
+  if (
+    !isRecord(value) ||
+    !("symbol" in value) ||
+    !("fg" in value) ||
+    !("bg" in value) ||
+    !("bold" in value) ||
+    !("columns" in value) ||
+    !("tags" in value) ||
+    !hasOnlyCellKeys(value, true)
+  ) {
+    return null;
+  }
+  if (typeof value.symbol !== "string" || value.symbol.length > 16) return null;
   if (!isUint(value.fg, 0xff) || !isUint(value.bg, 0xff) || !isUint(value.columns, 0xff)) return null;
   if (typeof value.bold !== "boolean") return null;
   const token = "token" in value ? value.token : null;
@@ -272,14 +332,19 @@ function decodeTaggedPatch(value: unknown): ScreenPatchV2 | null {
     return null;
   }
   if (value.version !== 2) return null;
-  if (!isUint(value.width, 0xffff) || !isUint(value.height, 0xffff)) {
+  if (!validDimensions(value)) {
     return null;
   }
-  if (!Array.isArray(value.runs)) return null;
+  if (!Array.isArray(value.runs) || value.runs.length > MAX_SCREEN_RUNS) return null;
+  const area = value.width * value.height;
+  let cellCount = 0;
   const runs: ScreenPatchV2["runs"] = [];
   for (const runValue of value.runs) {
     if (!isRecord(runValue) || !hasExactlyKeys(runValue, ["start", "cells"])) return null;
-    if (!isUint(runValue.start, 0xffffffff) || !Array.isArray(runValue.cells)) return null;
+    if (!isUint(runValue.start, 0xffffffff) || runValue.start >= Math.max(area, 1) || !Array.isArray(runValue.cells))
+      return null;
+    cellCount += runValue.cells.length;
+    if (cellCount > MAX_SCREEN_CELLS) return null;
     const cells: ScreenPatchV2["runs"][number]["cells"] = [];
     for (const cellValue of runValue.cells) {
       const cell = decodeTaggedCell(cellValue);
@@ -332,4 +397,31 @@ export function decodeTaggedViewPatch(bytes: Uint8Array): TaggedViewPatchFrame |
   if (!isRecord(envelope) || !hasExactlyKeys(envelope, ["version", "frame"])) return null;
   if (envelope.version !== SCREEN_CODEC_VERSION) return null;
   return decodeTaggedFrame(envelope.frame);
+}
+
+/**
+ * Decode one binary view-patch frame whose patch is a Screen v2
+ * tagged patch, supporting both plain (version 1) and compressed
+ * (version 2) envelopes. Preserves strict v1/v2 isolation: v1 patch
+ * frames return null and never downgrade.
+ */
+export async function decodeTaggedViewPatchAsync(bytes: Uint8Array): Promise<TaggedViewPatchFrame | null> {
+  if (bytes.length === 0 || bytes.length > MAX_SCREEN_FRAME_BYTES) return null;
+  let values: unknown[];
+  try {
+    values = unpackr.unpackMultiple(bytes);
+  } catch {
+    return null;
+  }
+  if (values.length !== 1) return null;
+  const envelope = values[0];
+  if (!isRecord(envelope)) return null;
+  if (envelope.version === SCREEN_CODEC_VERSION) {
+    if (!hasExactlyKeys(envelope, ["version", "frame"])) return null;
+    return decodeTaggedFrame(envelope.frame);
+  }
+  if (envelope.version !== SCREEN_CODEC_VERSION_COMPRESSED) return null;
+  const inner = await extractCompressedInner(envelope);
+  if (!inner) return null;
+  return decodeTaggedViewPatch(inner);
 }

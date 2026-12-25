@@ -30,10 +30,12 @@ updates:
       - "/pkgs/d1-gateway/worker"
       - "/pkgs/desktop-commander/worker"
       - "/pkgs/dot-bridge/site"
+      - "/pkgs/fleet/feature-flags"
       - "/pkgs/fleet/hosted-worker"
       - "/pkgs/github-ci/worker"
       - "/pkgs/hosted-primitives"
       - "/pkgs/id/browser"
+      - "/pkgs/id-explorer"
       - "/pkgs/identity/web"
       - "/pkgs/id/hosted-worker"
       - "/pkgs/id/tests/e2e_multiplatform"
@@ -43,6 +45,7 @@ updates:
       - "/pkgs/message-bridge/worker"
       - "/pkgs/pkarr-worker"
       - "/pkgs/pkarr-worker/gha-toolchain"
+      - "/pkgs/server-everything"
       - "/pkgs/web-gen-api-axum/end2end"
       - "/pkgs/web-gen-api/end2end"
       - "/pm-stack/console"
@@ -83,8 +86,10 @@ updates:
     # legitimate and rely on the #14496 gate + same-PR hash refresh, not
     # exclusion; bun2nix-generated dep sets (pkgs/id/*/bun.nix), which are
     # regenerated from bun.lock by tooling.
-    # because Dependabot's security-update discovery can still select a
-    # lock-only directory and then fail if its package.json is absent.
+    # Keep exclude-paths in place because Dependabot's security-update
+    # discovery can still select a lock-only directory and fail if its
+    # package.json is absent; pm-stack/voice-line-worker/** is excluded
+    # here because it is managed by the Bun ecosystem block below.
     exclude-paths:
       - "pkgs/cf/**"
       - "pkgs/grok-cli/**"
@@ -169,6 +174,7 @@ updates:
   - package-ecosystem: "bun"
     directories:
       - "/pkgs/fleet/conductor-hosted"
+      - "/pkgs/fleet/drive-door"
       - "/pkgs/id/web"
       - "/pkgs/mcpx/plugin/opencode"
       - "/pm-stack/aggregator"
@@ -177,6 +183,7 @@ updates:
       - "/pm-stack/pm-service"
       - "/pm-stack/projector"
       - "/pm-stack/voice-line-worker"
+      - "/pm-stack/voice-line-worker/ci"
     schedule:
       interval: "weekly"
     groups:
@@ -213,6 +220,12 @@ updates:
       - dependency-name: "bevy_*"
         update-types:
           ["version-update:semver-minor", "version-update:semver-major"]
+      # accesskit must match the version bevy_a11y re-exports: id-native-shell
+      # builds AccessibilityNode from accesskit::Node, and a second accesskit
+      # in the lock breaks that From impl. Bump it with bevy, by hand.
+      - dependency-name: "accesskit"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
       # jni 0.x minors change the JNIEnv API that id-android-remote's
       # android_jni.rs calls, and nothing in PR CI compiles that file for an
       # Android target. Bump it by hand and check it with the id shell
@@ -236,6 +249,13 @@ updates:
       # already names, and cargo metadata refused the workspace ("depends on
       # crate n0-mainline v0.8.0 multiple times with different names").
       - dependency-name: "n0-mainline"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      # bao-tree must match the version iroh-blobs uses: id-core's
+      # swarm_live test passes bao-tree ChunkNum ranges into iroh-blobs, and
+      # a grouped bump to 0.17 alone made them different types, so the test
+      # target stopped compiling. It moves with iroh-blobs, by hand.
+      - dependency-name: "bao-tree"
         update-types:
           ["version-update:semver-minor", "version-update:semver-major"]
   - package-ecosystem: "pip"

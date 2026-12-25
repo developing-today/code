@@ -263,6 +263,32 @@ pub struct FetchPage {
     pub resume_from: Option<u64>,
 }
 
+impl FetchPage {
+    /// Whether this fetch stopped early because a per-share cap was reached.
+    #[must_use]
+    pub const fn is_capped(&self) -> bool {
+        self.capped_by.is_some()
+    }
+
+    /// Whether this fetch completed the snapshot cut with no objects remaining.
+    #[must_use]
+    pub const fn is_complete(&self) -> bool {
+        self.capped_by.is_none()
+    }
+
+    /// Whether this fetch planned zero objects.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.objects == 0
+    }
+
+    /// Exclusive ending object index (`start + objects`, saturating on overflow).
+    #[must_use]
+    pub const fn end(&self) -> u64 {
+        self.start.saturating_add(self.objects)
+    }
+}
+
 /// Plan one reader fetch of a snapshot cut.
 ///
 /// `object_sizes` is the cut's object byte sizes in snapshot order
@@ -355,6 +381,21 @@ impl ServingRefusal {
             Self::OwnerConcurrencyExceeded => "owner_concurrency_exceeded",
         }
     }
+
+    /// Retry delay in milliseconds when refused for rate limiting.
+    #[must_use]
+    pub const fn retry_after_ms(self) -> Option<u64> {
+        match self {
+            Self::RateLimited { retry_after_ms } => Some(retry_after_ms),
+            Self::OwnerAggregateExceeded | Self::OwnerConcurrencyExceeded => None,
+        }
+    }
+
+    /// Whether this refusal came from the per-share request-rate limiter.
+    #[must_use]
+    pub const fn is_rate_limited(self) -> bool {
+        matches!(self, Self::RateLimited { .. })
+    }
 }
 
 /// One reader's fixed rate window against one share.
@@ -412,6 +453,51 @@ impl RateLimiter {
         }
         window.count += 1;
         Ok(())
+    }
+
+    /// Would [`RateLimiter::check`] admit this request right now?
+    /// The non-mutating half of `check`: records nothing, so a
+    /// caller composing several admission layers can ask before
+    /// committing to any of them. `check` after a passing `peek`
+    /// with the same arguments cannot refuse — no rate state
+    /// changes in between — so the composition can record the rate
+    /// slot only once every other layer has admitted the fetch.
+    fn peek(
+        &self,
+        share: &str,
+        reader: &str,
+        limits: &ShareServingLimits,
+        now_ms: u64,
+    ) -> Result<(), ServingRefusal> {
+        let live = self
+            .windows
+            .get(&(share.to_owned(), reader.to_owned()))
+            .filter(|w| now_ms < w.start_ms.saturating_add(RATE_WINDOW_MS));
+        match live {
+            Some(window) => {
+                if window.count >= limits.max_requests_per_minute {
+                    return Err(ServingRefusal::RateLimited {
+                        retry_after_ms: window
+                            .start_ms
+                            .saturating_add(RATE_WINDOW_MS)
+                            .saturating_sub(now_ms),
+                    });
+                }
+                Ok(())
+            }
+            // No live window: a fresh window starts with count 0,
+            // which a zero cap refuses on the spot (the full window
+            // remains until it opens) and any other cap admits.
+            None => {
+                if limits.max_requests_per_minute == 0 {
+                    Err(ServingRefusal::RateLimited {
+                        retry_after_ms: RATE_WINDOW_MS,
+                    })
+                } else {
+                    Ok(())
+                }
+            }
+        }
     }
 
     /// Drop windows that have fully expired. An expired window is
@@ -540,10 +626,13 @@ impl OwnerAggregateTracker {
 
 /// The serving gate: the composition the serving path calls per
 /// reader fetch. [`ServingGate::serve_fetch`] runs the layers in
-/// order — rate check, page planning under the per-share snapshot
-/// caps, aggregate charge — and returns either the page to serve or
-/// the one named refusal that stopped it. A refused fetch serves
-/// nothing and charges nothing.
+/// order — rate admission peek, page planning under the per-share
+/// snapshot caps, aggregate charge, rate slot recorded — and
+/// returns either the page to serve or the one named refusal that
+/// stopped it. A refused fetch serves nothing and charges nothing:
+/// in particular an aggregate refusal consumes no rate slot, so a
+/// same-window retry is never rate-limited solely because of a
+/// fetch the aggregate budget turned away.
 #[derive(Debug)]
 pub struct ServingGate {
     rate_limiter: RateLimiter,
@@ -580,10 +669,19 @@ impl ServingGate {
         limits: &ShareServingLimits,
         now_ms: u64,
     ) -> Result<FetchPage, ServingRefusal> {
-        self.rate_limiter.check(share, reader, limits, now_ms)?;
+        // Peek at rate admission without recording it, plan and
+        // charge the aggregate budget, and only then record the
+        // rate slot: an aggregate refusal must leave the reader's
+        // rate window untouched (the `RateLimiter::check` contract
+        // — refused requests are not counted — applies to every
+        // refusal layer, not just the rate layer itself). The
+        // closing `check` cannot refuse: `peek` passed on the same
+        // arguments and no rate state changed in between.
+        self.rate_limiter.peek(share, reader, limits, now_ms)?;
         let page = plan_fetch(object_sizes, from, limits);
         self.owner_aggregate
             .charge(owner, page.objects, page.bytes, now_ms)?;
+        self.rate_limiter.check(share, reader, limits, now_ms)?;
         Ok(page)
     }
 
@@ -885,6 +983,40 @@ mod tests {
     }
 
     #[test]
+    fn gate_aggregate_refusal_consumes_no_rate_slot() {
+        // Regression test for #24492. Oracle: the `RateLimiter::check`
+        // contract — refused requests are not counted — applied to a
+        // refusal issued by the aggregate layer. Rate cap is 1 and
+        // the owner's aggregate budget (1 object) is smaller than
+        // the planned page (2 objects).
+        let mut gate = ServingGate::new(owner_limits(1, 1_000, 2));
+        let lim = limits(10, 1_000, 1);
+        let sizes = [10, 10];
+        let refusal = gate
+            .serve_fetch("owner", "share", "reader", &sizes, 0, &lim, 0)
+            .unwrap_err();
+        assert_eq!(refusal, ServingRefusal::OwnerAggregateExceeded);
+        // Same-window retry: still aggregate-refused, NOT rate-limited
+        // solely because of the refused call.
+        let refusal = gate
+            .serve_fetch("owner", "share", "reader", &sizes, 0, &lim, 0)
+            .unwrap_err();
+        assert_eq!(refusal, ServingRefusal::OwnerAggregateExceeded);
+        // The rate slot is still free for a fetch the aggregate
+        // budget does admit (a 1-object page exactly fits it), and
+        // serving it spends the one rate slot: the next fetch in the
+        // window is genuinely rate-limited.
+        let page = gate
+            .serve_fetch("owner", "share", "reader", &[10], 0, &lim, 0)
+            .unwrap();
+        assert_eq!(page.objects, 1);
+        let refusal = gate
+            .serve_fetch("owner", "share", "reader", &[10], 0, &lim, 0)
+            .unwrap_err();
+        assert_eq!(refusal.name(), "rate_limited");
+    }
+
+    #[test]
     fn gate_rate_refusal_short_circuits() {
         let mut gate = ServingGate::new(owner_limits(1_000, 1_000_000, 2));
         let lim = limits(10, 1_000, 1);
@@ -926,6 +1058,39 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&FetchCap::Bytes).unwrap(),
             "\"bytes\""
+        );
+    }
+
+    #[test]
+    fn fetch_page_and_refusal_query_helpers() {
+        let lim = limits(2, 1_000, 10);
+        let page = plan_fetch(&[10, 20, 30], 0, &lim);
+        assert!(page.is_capped());
+        assert!(!page.is_complete());
+        assert!(!page.is_empty());
+        assert_eq!(page.end(), 2);
+
+        let tail = plan_fetch(&[10, 20, 30], 2, &lim);
+        assert!(!tail.is_capped());
+        assert!(tail.is_complete());
+        assert_eq!(tail.end(), 3);
+
+        let empty = plan_fetch(&[], 0, &lim);
+        assert!(empty.is_empty());
+        assert!(empty.is_complete());
+        assert_eq!(empty.end(), 0);
+
+        let rl = ServingRefusal::RateLimited { retry_after_ms: 42 };
+        assert!(rl.is_rate_limited());
+        assert_eq!(rl.retry_after_ms(), Some(42));
+        assert!(!ServingRefusal::OwnerAggregateExceeded.is_rate_limited());
+        assert_eq!(
+            ServingRefusal::OwnerAggregateExceeded.retry_after_ms(),
+            None
+        );
+        assert_eq!(
+            ServingRefusal::OwnerConcurrencyExceeded.retry_after_ms(),
+            None
         );
     }
 }

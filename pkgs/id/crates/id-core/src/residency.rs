@@ -34,11 +34,11 @@ pub enum Plane {
 
 impl Plane {
     /// All independent policy planes; used by the fail-closed default policy.
-    pub const ALL: [Plane; 4] = [
-        Plane::Storage,
-        Plane::Processing,
-        Plane::Transport,
-        Plane::Metadata,
+    pub const ALL: [Self; 4] = [
+        Self::Storage,
+        Self::Processing,
+        Self::Transport,
+        Self::Metadata,
     ];
 }
 
@@ -208,8 +208,8 @@ pub enum Decision {
 
 impl Decision {
     /// Whether the path is allowed.
-    pub fn is_allow(&self) -> bool {
-        matches!(self, Decision::Allow)
+    pub const fn is_allow(&self) -> bool {
+        matches!(self, Self::Allow)
     }
 }
 
@@ -307,7 +307,7 @@ mod tests {
     };
 
     fn policy() -> Policy {
-        let mut p = Policy::new(["root".to_string()]);
+        let mut p = Policy::new(["root".to_owned()]);
         for pl in Plane::ALL {
             p = p
                 .allow(pl, &["eu"], &["r"])
@@ -473,7 +473,7 @@ mod tests {
         assert!(
             matches!(run(&e, 50, &OK), Decision::Deny(r) if r == vec![DenyReason::OutOfPolicy(Plane::Metadata)])
         );
-        let p = Policy::new(["root".to_string()]).allow(Plane::Storage, &["eu"], &["other"]);
+        let p = Policy::new(["root".to_owned()]).allow(Plane::Storage, &["eu"], &["other"]);
         let mut p2 = p;
         p2.required = [Plane::Storage].into();
         let e = vec![ev(Plane::Storage, "r")];
@@ -492,7 +492,7 @@ mod tests {
 
     #[test]
     fn plane_absent_from_policy_denied() {
-        let mut p = Policy::new(["root".to_string()]);
+        let mut p = Policy::new(["root".to_owned()]);
         p.required = [Plane::Storage].into();
         let e = vec![ev(Plane::Storage, "r")];
         assert!(!evaluate(&Scope::Scoped(p), &hops(&e), 50, &OK).is_allow());
@@ -510,7 +510,7 @@ mod tests {
     #[test]
     fn empty_resource_allowlist_denies() {
         let e = vec![ev(Plane::Storage, "r")];
-        let p = Policy::new(["root".to_string()]).allow(Plane::Storage, &["eu"], &[]);
+        let p = Policy::new(["root".to_owned()]).allow(Plane::Storage, &["eu"], &[]);
         let mut p = p;
         p.required = [Plane::Storage].into();
         assert!(!evaluate(&Scope::Scoped(p), &hops(&e), 50, &OK).is_allow());
@@ -640,8 +640,8 @@ pub enum AssuredDecision {
 
 impl AssuredDecision {
     /// Whether the path is allowed.
-    pub fn is_allow(&self) -> bool {
-        matches!(self, AssuredDecision::Allow)
+    pub const fn is_allow(&self) -> bool {
+        matches!(self, Self::Allow)
     }
 }
 
@@ -692,6 +692,38 @@ pub fn evaluate_declared(
     }
 }
 
+/// Check the application-controlled transport hops a bridge, federation
+/// peer, or relay will use before it sends or forwards scoped content.
+///
+/// The supplied claims must describe every controlled transport resource
+/// on this path (for example, the local bridge and selected relay). This
+/// check requires at least one transport claim even when the declaration's
+/// policy does not list transport as a required plane, and it evaluates no
+/// other planes. Each claim remains subject-bound and must satisfy the
+/// declaration's assurance bar; placement is delegated to
+/// [`evaluate_declared`] so issuer, freshness, resource binding, and policy
+/// allow-lists use the same rules as other residency checks. Physical
+/// Internet underlay routing is not established by this API.
+///
+/// Unscoped content remains allowed without consulting transport claims.
+pub fn evaluate_transport_hops(
+    declaration: &Declaration,
+    evidence: &[SubjectEvidence],
+    now: u64,
+    verifier: &dyn EvidenceVerifier,
+) -> AssuredDecision {
+    let mut transport_declaration = declaration.clone();
+    if let Scope::Scoped(policy) = &mut transport_declaration.scope {
+        policy.required = std::iter::once(Plane::Transport).collect();
+    }
+    let transport_evidence: Vec<_> = evidence
+        .iter()
+        .filter(|claim| claim.placement_evidence.plane == Plane::Transport)
+        .cloned()
+        .collect();
+    evaluate_declared(&transport_declaration, &transport_evidence, now, verifier)
+}
+
 #[cfg(test)]
 mod assurance_tests {
     use super::*;
@@ -708,7 +740,7 @@ mod assurance_tests {
     const OKV: OkVerifier = OkVerifier;
 
     fn policy() -> Policy {
-        let mut p = Policy::new(["root".to_string()]);
+        let mut p = Policy::new(["root".to_owned()]);
         for pl in Plane::ALL {
             p = p
                 .allow(pl, &["eu"], &["r"])
@@ -829,6 +861,75 @@ mod assurance_tests {
         // evaluator's own DenyReason surfaces, not an assurance denial.
         let d = evaluate_declared(&declaration(AssuranceLevel::OrgAttested), &ev, 100, &OKV);
         assert!(matches!(d, AssuredDecision::Deny(_)), "got {d:?}");
+    }
+
+    #[test]
+    fn transport_hop_check_requires_resource_bound_transport_evidence() {
+        // Oracle: the declaration's transport allow-list and
+        // evaluate_declared's assurance and placement rules. Non-transport
+        // evidence cannot satisfy a forwarding hop.
+        let mut decl = declaration(AssuranceLevel::OrgAttested);
+        if let Scope::Scoped(policy) = &mut decl.scope {
+            policy.required.clear();
+            policy.required.insert(Plane::Storage);
+        }
+        let storage_only = vec![claim("alice", Plane::Storage, AssuranceLevel::OrgAttested)];
+        assert_eq!(
+            evaluate_transport_hops(&decl, &storage_only, 50, &OKV),
+            AssuredDecision::AssuranceDenied(vec![AssuranceDenyReason::NoSubjectEvidence(
+                Plane::Transport
+            )])
+        );
+
+        let valid = vec![claim(
+            "alice",
+            Plane::Transport,
+            AssuranceLevel::OrgAttested,
+        )];
+        assert_eq!(
+            evaluate_transport_hops(&decl, &valid, 50, &OKV),
+            AssuredDecision::Allow
+        );
+
+        // Here each hop's resource is derived from its claim. The relay
+        // below is still bound to its own evidence, but is not allow-listed.
+        // The separate wrong_resource_binding_denied test covers a Hop
+        // whose independently supplied resource disagrees with its evidence.
+        let mut other_relay = valid[0].clone();
+        other_relay.placement_evidence.resource = ResourceId("different-relay".into());
+        assert_eq!(
+            evaluate_transport_hops(&decl, std::slice::from_ref(&other_relay), 50, &OKV),
+            AssuredDecision::Deny(vec![DenyReason::OutOfPolicy(Plane::Transport)])
+        );
+
+        // A permitted relay cannot excuse another controlled hop.
+        let mut mixed = valid;
+        mixed.push(other_relay);
+        assert_eq!(
+            evaluate_transport_hops(&decl, &mixed, 50, &OKV),
+            AssuredDecision::Deny(vec![DenyReason::OutOfPolicy(Plane::Transport)])
+        );
+    }
+
+    proptest::proptest! {
+        /// Oracle: a resource-bound transport claim is usable only while its
+        /// evidence is fresh (`now < expires_at`); expiration never admits a hop.
+        #[test]
+        fn property_transport_evidence_never_allows_after_expiry(expires_at in 0u64..100) {
+            let mut ev = claim("alice", Plane::Transport, AssuranceLevel::OrgAttested);
+            ev.placement_evidence.expires_at = expires_at;
+            let decision = evaluate_transport_hops(
+                &declaration(AssuranceLevel::OrgAttested),
+                &[ev],
+                50,
+                &OKV,
+            );
+            proptest::prop_assert_eq!(
+                decision.is_allow(),
+                expires_at > 50,
+                "only unexpired transport evidence may admit a hop"
+            );
+        }
     }
 
     #[test]

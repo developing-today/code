@@ -52,16 +52,20 @@
 //! ```
 
 use anyhow::{Context, Result, bail};
-use iroh::{EndpointAddr, endpoint::Endpoint};
+use iroh::EndpointAddr;
 use iroh_base::EndpointId;
 use iroh_blobs::{
     ALPN as BLOBS_ALPN, BlobFormat, Hash,
-    api::{Store, TempTag, blobs::AddBytesOptions},
+    api::{
+        Store, TempTag,
+        blobs::{AddBytesOptions, AddPathOptions, ImportMode},
+    },
     protocol::{ChunkRanges, ChunkRangesSeq, PushRequest},
 };
 use std::io::IsTerminal;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tokio::fs as afs;
+use tokio::io::AsyncRead;
 
 /// Add `data` to `store` as a raw blob; returns its hash and a guard that keeps
 /// the blob protected until dropped (hold it until the blob has been named).
@@ -82,12 +86,12 @@ pub async fn add_raw(store: &Store, data: Vec<u8>) -> Result<(Hash, TempTag)> {
 pub use id_sync::meta_client::push_and_name;
 
 use crate::local::LocalNode;
-use crate::meta_client::{expect_ok, request_over};
 use crate::{
-    CLIENT_KEY_FILE, META_ALPN, MetaRequest, MetaResponse, create_local_client_endpoint,
-    get_serve_info, is_node_id, load_or_create_keypair, open_store, parse_put_spec,
-    parse_stdin_items, read_input,
+    CLIENT_KEY_FILE, create_local_client_endpoint, get_serve_info, is_node_id,
+    load_or_create_keypair, open_store, parse_put_spec, parse_stdin_items,
 };
+use id_store::store::{add_path_temp, add_reader_persistent, add_reader_temp, open_store_at};
+use id_sync::fileops::FileOps;
 
 /// Trim a name typed at the forgiving CLI surface before FileOps sees it.
 ///
@@ -98,27 +102,78 @@ fn trim_surface_name(name: &str) -> &str {
     name.trim()
 }
 
-/// Store `data` under `name`: on the local server if one is running, otherwise
-/// directly in the local stores (with the same metadata a server would record).
-async fn put_named(name: &str, data: Vec<u8>) -> Result<()> {
+/// Store a file on disk under `name`: push to the local server if running,
+/// otherwise import directly into the persistent local node.
+async fn put_named_file(name: &str, path: &Path) -> Result<()> {
     let name = trim_surface_name(name);
+    FileOps::validate_name(name)?;
+    let meta = afs::metadata(path)
+        .await
+        .with_context(|| format!("failed to stat input file: {}", path.display()))?;
+    anyhow::ensure!(
+        !meta.is_dir(),
+        "input path is a directory: {}",
+        path.display()
+    );
+
     if let Some(serve_info) = get_serve_info().await {
-        let store = open_store(true).await?;
+        let staging_dir = tempfile::tempdir().context("create staging directory")?;
+        let store = open_store_at(staging_dir.path()).await?;
         let store_handle = store.as_store();
-        let (hash, _guard) = add_raw(&store_handle, data).await?;
+        let guard = add_path_temp(store_handle.blobs(), path, ImportMode::TryReference).await?;
+        let hash = guard.hash();
         let (endpoint, endpoint_addr) = create_local_client_endpoint(&serve_info).await?;
         let result = push_and_name(&store_handle, &endpoint, endpoint_addr, name, hash).await;
         if result.is_ok() {
             eprintln!("stored: {name} -> {hash}");
         }
+        drop(guard);
         endpoint.close().await;
         store.shutdown().await?;
         result
     } else {
         let node = LocalNode::open(false).await?;
         let blobs = node.blobs();
-        let (hash, _guard) = add_raw(&blobs, data).await?;
+        let guard = add_path_temp(blobs.blobs(), path, ImportMode::Copy).await?;
+        let hash = guard.hash();
         node.ops().put(name, hash).await?;
+        drop(guard);
+        eprintln!("stored: {name} -> {hash}");
+        node.shutdown().await
+    }
+}
+
+/// Stream any [`AsyncRead`] source under `name`: push via temporary on-disk
+/// `FsStore` staging when `serve` is running, or import directly into the
+/// persistent `LocalNode` otherwise.
+async fn put_named_reader<R>(name: &str, reader: R) -> Result<()>
+where
+    R: AsyncRead + Send + Sync + Unpin + 'static,
+{
+    let name = trim_surface_name(name);
+    FileOps::validate_name(name)?;
+    if let Some(serve_info) = get_serve_info().await {
+        let staging_dir = tempfile::tempdir().context("create staging directory")?;
+        let store = open_store_at(staging_dir.path()).await?;
+        let store_handle = store.as_store();
+        let guard = add_reader_temp(store_handle.blobs(), reader).await?;
+        let hash = guard.hash();
+        let (endpoint, endpoint_addr) = create_local_client_endpoint(&serve_info).await?;
+        let result = push_and_name(&store_handle, &endpoint, endpoint_addr, name, hash).await;
+        if result.is_ok() {
+            eprintln!("stored: {name} -> {hash}");
+        }
+        drop(guard);
+        endpoint.close().await;
+        store.shutdown().await?;
+        result
+    } else {
+        let node = LocalNode::open(false).await?;
+        let blobs = node.blobs();
+        let guard = add_reader_temp(blobs.blobs(), reader).await?;
+        let hash = guard.hash();
+        node.ops().put(name, hash).await?;
+        drop(guard);
         eprintln!("stored: {name} -> {hash}");
         node.shutdown().await
     }
@@ -139,29 +194,30 @@ async fn put_named(name: &str, data: Vec<u8>) -> Result<()> {
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```text
 /// cmd_put_hash("data.bin").await?;
 /// // Prints: abc123...def456
 /// ```
 pub async fn cmd_put_hash(source: &str) -> Result<()> {
-    let data = if source == "-" {
-        read_input("-").await?
-    } else {
-        afs::read(source).await?
-    };
+    if source != "-" {
+        let meta = afs::metadata(source)
+            .await
+            .with_context(|| format!("failed to stat input file: {source}"))?;
+        anyhow::ensure!(!meta.is_dir(), "input path is a directory: {source}");
+    }
 
     if let Some(serve_info) = get_serve_info().await {
-        // Store in local ephemeral store, push blob to serve
-        let store = open_store(true).await?;
+        // Stage in a temporary disk-backed FsStore so large streams never buffer in RAM.
+        let staging_dir = tempfile::tempdir().context("create staging directory")?;
+        let store = open_store_at(staging_dir.path()).await?;
         let store_handle = store.as_store();
 
-        let added = store_handle
-            .add_bytes_with_opts(AddBytesOptions {
-                data: data.into(),
-                format: BlobFormat::Raw,
-            })
-            .await?;
-        let hash = added.hash;
+        let guard = if source == "-" {
+            add_reader_temp(store_handle.blobs(), tokio::io::stdin()).await?
+        } else {
+            add_path_temp(store_handle.blobs(), source, ImportMode::TryReference).await?
+        };
+        let hash = guard.hash();
 
         let (endpoint, endpoint_addr) = create_local_client_endpoint(&serve_info).await?;
 
@@ -176,20 +232,29 @@ pub async fn cmd_put_hash(source: &str) -> Result<()> {
         blobs_conn.close(0u32.into(), b"done");
 
         println!("{hash}");
+        drop(guard);
         endpoint.close().await;
         store.shutdown().await?;
     } else {
         let store = open_store(false).await?;
         let store_handle = store.as_store();
 
-        let added = store_handle
-            .add_bytes_with_opts(AddBytesOptions {
-                data: data.into(),
-                format: BlobFormat::Raw,
-            })
-            .await?;
+        let hash = if source == "-" {
+            add_reader_persistent(store_handle.blobs(), tokio::io::stdin()).await?
+        } else {
+            let abs = std::path::absolute(source)?;
+            store_handle
+                .blobs()
+                .add_path_with_opts(AddPathOptions {
+                    path: abs,
+                    format: BlobFormat::Raw,
+                    mode: ImportMode::Copy,
+                })
+                .await?
+                .hash
+        };
 
-        println!("{}", added.hash);
+        println!("{hash}");
         store.shutdown().await?;
     }
     Ok(())
@@ -213,8 +278,7 @@ pub async fn cmd_put_local_file(path: &str, custom_name: Option<String>) -> Resu
         path.file_name()
             .map_or_else(|| "unnamed".to_owned(), |s| s.to_string_lossy().to_string())
     });
-    let data = afs::read(&path).await?;
-    put_named(&filename, data).await
+    put_named_file(&filename, &path).await
 }
 
 /// Stores content from stdin with a given name.
@@ -227,8 +291,7 @@ pub async fn cmd_put_local_file(path: &str, custom_name: Option<String>) -> Resu
 ///
 /// Prints `stored: <name> -> <hash>` to stderr.
 pub async fn cmd_put_local_stdin(name: &str) -> Result<()> {
-    let data = read_input("-").await?;
-    put_named(name, data).await
+    put_named_reader(name, tokio::io::stdin()).await
 }
 
 /// Stores a single file locally (used by multi-put).
@@ -248,8 +311,8 @@ pub async fn cmd_put_one(path: &str, name: Option<&str>, hash_only: bool) -> Res
 
 /// Stores a single file on a remote node.
 ///
-/// Adds the content to a local ephemeral store, creates the tag on
-/// the remote via the meta protocol, then pushes the blob content.
+/// Streams the file into a temporary disk-backed staging store, creates the tag
+/// on the remote via the meta protocol, then pushes the blob content.
 ///
 /// # Arguments
 ///
@@ -277,10 +340,20 @@ pub async fn cmd_put_one_remote(
             .to_string_lossy()
             .to_string()
     };
+    let meta = afs::metadata(&path_buf)
+        .await
+        .with_context(|| format!("failed to stat input file: {}", path_buf.display()))?;
+    anyhow::ensure!(
+        !meta.is_dir(),
+        "input path is a directory: {}",
+        path_buf.display()
+    );
 
-    let store = open_store(true).await?;
+    let staging_dir = tempfile::tempdir().context("create staging directory")?;
+    let store = open_store_at(staging_dir.path()).await?;
     let store_handle = store.as_store();
-    let (hash, _guard) = add_raw(&store_handle, afs::read(&path_buf).await?).await?;
+    let guard = add_path_temp(store_handle.blobs(), &path_buf, ImportMode::TryReference).await?;
+    let hash = guard.hash();
 
     let client_key = load_or_create_keypair(CLIENT_KEY_FILE).await?;
     let endpoint = id_core::connectivity::public_builder(
@@ -301,6 +374,7 @@ pub async fn cmd_put_one_remote(
     if result.is_ok() {
         println!("uploaded: {filename} -> {hash}");
     }
+    drop(guard);
     endpoint.close().await;
     store.shutdown().await?;
     result
@@ -512,5 +586,36 @@ mod tests {
     async fn test_cmd_put_one_nonexistent() {
         let result = cmd_put_one("/nonexistent/file.txt", None, false).await;
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_streaming_disk_staging_and_persistent_reader_import() {
+        // Oracle: streamed FsStore hashes match `iroh_blobs::Hash::new(&payload)`, and invalid names fail before staging.
+        let dir = tempfile::tempdir().unwrap();
+        let store = open_store_at(dir.path().join("staging")).await.unwrap();
+        let payload = vec![b'S'; 150_000];
+        let expected_hash = Hash::new(&payload);
+
+        let src = dir.path().join("large.bin");
+        std::fs::write(&src, &payload).unwrap();
+        let path_tag = add_path_temp(store.as_store().blobs(), &src, ImportMode::TryReference)
+            .await
+            .unwrap();
+        assert_eq!(path_tag.hash(), expected_hash);
+
+        let persistent_hash = add_reader_persistent(
+            store.as_store().blobs(),
+            std::io::Cursor::new(payload.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(persistent_hash, expected_hash);
+
+        // Invalid names reject before reading/staging any input.
+        let invalid = put_named_file("../bad.bin", &src).await;
+        assert!(invalid.is_err());
+
+        drop(path_tag);
+        store.shutdown().await.unwrap();
     }
 }

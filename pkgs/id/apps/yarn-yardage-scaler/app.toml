@@ -1,0 +1,23 @@
+[app]
+id = "yarn-yardage-scaler"
+name = "Yarn Yardage & Substitution Scaler"
+version = "0.1.0"
+description = "Calculate skeins, total project weight, and gauge risk when substituting yarn."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/yarn-yardage-scaler"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/yarn-yardage-scaler-web.wasm"
+purity = "pure"
+permissions = []

@@ -42,7 +42,8 @@
 //!   last-presence mark per visitor key.
 //!
 //! Standing-population caps and per-role event-rate budgets (§2.5,
-//! decision 5) are later slices of #10052; they extend this profile.
+//! decision 5) live in [`crate::population_budget`] and ride on the
+//! profile as [`WorldProfile::population`] (#22394).
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -51,12 +52,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent_delegation::{AgentId, MIN_LIFETIME_SECS};
 use crate::mcp_policy::Quota;
+use crate::population_budget::{PolicyError, PopulationPolicy};
 use crate::role_config::{QuotaClass, ReviewPolicy, RoleDefinition, RoleRegistry};
 use crate::work_surfaces::{
     EVENT_CLAIM_EXPIRE, SurfaceActor, SurfaceError, SurfaceEvent, SurfaceId, WorkSurfaces,
 };
 use crate::world_agents::AgentPresence;
 use crate::world_caps::MAX_NAME_BYTES;
+use crate::world_powers::WorldPowers;
 use crate::world_scopes::WorldScopes;
 
 /// Audit event kind: the world profile was set.
@@ -132,6 +135,10 @@ pub struct WorldProfile {
     /// Defaults for visitors' clients.
     #[serde(default)]
     pub visitor_defaults: VisitorDefaults,
+    /// Standing-population caps and per-role event-rate budgets (#22394).
+    /// Empty, the default, limits no role.
+    #[serde(default, skip_serializing_if = "PopulationPolicy::is_unlimited")]
+    pub population: PopulationPolicy,
 }
 
 impl WorldProfile {
@@ -143,6 +150,7 @@ impl WorldProfile {
             agent_majority: false,
             visitor_role: VISITOR_ROLE.to_owned(),
             visitor_defaults: VisitorDefaults::default(),
+            population: PopulationPolicy::default(),
         }
     }
 
@@ -158,6 +166,7 @@ impl WorldProfile {
                 summary_cadence_secs: DEFAULT_SUMMARY_CADENCE_SECS,
                 review_prominence: ReviewProminence::Prominent,
             },
+            population: PopulationPolicy::default(),
         }
     }
 
@@ -171,7 +180,12 @@ impl WorldProfile {
         if registry.record(&self.visitor_role).is_none() {
             return Err(VisitorError::UnknownRole);
         }
-        Ok(())
+        self.population
+            .validate(registry)
+            .map_err(|error| match error {
+                PolicyError::UnknownRole(_) => VisitorError::UnknownRole,
+                PolicyError::BadRoleName | PolicyError::BadWindow(_) => VisitorError::BadProfile,
+            })
     }
 }
 
@@ -197,6 +211,7 @@ pub fn starter_visitor_role() -> RoleDefinition {
             queue_above_ceiling: false,
             digest_every_refusals: 10,
         },
+        powers: WorldPowers::EMPTY,
     }
 }
 
@@ -611,9 +626,9 @@ impl Visitors {
     ///
     /// # Errors
     ///
-    /// The key is not a visitor, its role is gone, the act needs a scope
-    /// outside the ceiling, an agent holds the item, or the act is the
-    /// owner's.
+    /// The key is not a visitor, the key now holds an agent grant, its role is
+    /// gone, the act needs a scope outside the ceiling, an agent holds the
+    /// item, or the act is the owner's.
     pub fn act(
         &mut self,
         registry: &RoleRegistry,
@@ -640,6 +655,9 @@ impl Visitors {
         act: &VisitorAct,
     ) -> Result<(), VisitorError> {
         let grant = self.grants.get(key).ok_or(VisitorError::NotAVisitor)?;
+        if holds_agent_grant(registry, key) {
+            return Err(VisitorError::AgentAsHuman);
+        }
         let ceiling = registry
             .record(&grant.role)
             .ok_or(VisitorError::UnknownRole)?
@@ -1101,6 +1119,60 @@ mod tests {
     /// versioned, audited, readable by any client as plain JSON, with no
     /// transport field it would accept.
     #[test]
+    fn profile_carries_population_caps_and_event_budgets() {
+        use crate::population_budget::EventBudget;
+
+        let registry = registry();
+        let mut store = ProfileStore::new(WORLD, OWNER);
+
+        let mut ghost = WorldProfile::agent_majority();
+        ghost
+            .population
+            .population_caps
+            .insert("ghost".to_owned(), 2);
+        assert_eq!(
+            store.set(&registry, OWNER, ghost, T0),
+            Err(VisitorError::UnknownRole)
+        );
+        let mut no_window = WorldProfile::agent_majority();
+        no_window.population.event_budgets.insert(
+            VISITOR_ROLE.to_owned(),
+            EventBudget {
+                events: 5,
+                window_secs: 0,
+            },
+        );
+        assert_eq!(
+            store.set(&registry, OWNER, no_window, T0),
+            Err(VisitorError::BadProfile)
+        );
+
+        let mut limited = WorldProfile::agent_majority();
+        limited
+            .population
+            .population_caps
+            .insert(VISITOR_ROLE.to_owned(), 3);
+        limited.population.event_budgets.insert(
+            VISITOR_ROLE.to_owned(),
+            EventBudget {
+                events: 20,
+                window_secs: 60,
+            },
+        );
+        assert_eq!(store.set(&registry, OWNER, limited.clone(), T0 + 1), Ok(1));
+        assert_eq!(store.profile().population.cap(VISITOR_ROLE), Some(3));
+
+        // An unlimited profile serializes without the field, so existing
+        // readers see the same shape; a limited one round-trips.
+        let plain = serde_json::to_value(WorldProfile::agent_majority()).unwrap();
+        assert!(plain.get("population").is_none());
+        let json = serde_json::to_value(&limited).unwrap();
+        assert_eq!(json["population"]["population_caps"]["visitor"], 3);
+        let back: WorldProfile = serde_json::from_value(json).unwrap();
+        assert_eq!(back, limited);
+    }
+
+    #[test]
     fn profile_is_world_configuration() {
         let registry = registry();
         let mut store = ProfileStore::new(WORLD, OWNER);
@@ -1269,6 +1341,35 @@ mod tests {
             visitors.revoke(OWNER, &HUMAN, T0 + 3),
             Err(VisitorError::NotAVisitor)
         );
+    }
+
+    #[test]
+    fn visitor_act_refuses_key_promoted_to_agent_grant() {
+        let mut registry = registry();
+        let mut visitors = Visitors::new(WORLD, OWNER);
+        visitors
+            .grant(&registry, OWNER, HUMAN, VISITOR_ROLE, T0)
+            .unwrap();
+        assert_eq!(
+            visitors.act(&registry, &HUMAN, &VisitorAct::PostChat, T0),
+            Ok(())
+        );
+
+        // Later granting the same key an agent role must immediately block
+        // human visitor acts so the key cannot operate under a human identity.
+        assert!(
+            registry
+                .grant("participant", AgentId(HUMAN), OWNER, T0 + 1)
+                .decision
+                .is_ok()
+        );
+        assert_eq!(
+            visitors.act(&registry, &HUMAN, &VisitorAct::PostChat, T0 + 2),
+            Err(VisitorError::AgentAsHuman)
+        );
+        let last = visitors.events().last().unwrap();
+        assert_eq!(last.kind, EVENT_VISITOR_ACT);
+        assert_eq!(last.outcome, "refused:agent_as_human");
     }
 
     fn surfaces_with_agent_claim(registry: &RoleRegistry) -> WorkSurfaces {

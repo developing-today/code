@@ -28,7 +28,7 @@ class Input extends El {
   }
 }
 
-function browser() {
+function browser(sessionStorage?: Pick<Storage, "getItem" | "setItem">) {
   const frame = new Map(
     ["ask", "ask-input", "ask-ok", "ask-title", "ask-text", "ask-label", "toast"].map((id) => [id, new Input(id)]),
   );
@@ -51,6 +51,7 @@ function browser() {
     `${ui}\n${app}\nloadDoc = async () => {}; draw = () => completeSend();\n({ questionCard, setStore: (store) => { outbox = store; } });`,
     {
       document,
+      sessionStorage,
       PAGES: [],
       navigator: {},
       setTimeout: () => 0,
@@ -117,8 +118,69 @@ function browser() {
 
 const first = { set: "board", ledger: "decisions", qid: "q1" };
 
+function tabStorage() {
+  const values = new Map<string, string>();
+  return {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      values.set(key, value);
+    },
+  };
+}
+
+for (const state of ["failed", "refused"]) {
+  test(`answer draft: ${state} words survive reload without automatic resend`, async () => {
+    const storage = tabStorage();
+    const b = browser(storage);
+    const questions = [first, { ...first, set: "other" }, { ...first, ledger: "other" }, { ...first, qid: "other" }];
+    const words = ["  Keep ✓\nthese exact words  ", "第二案", "ledger draft", "question draft"];
+    b.outcome({ state, note: "Not accepted" });
+    for (let i = 0; i < questions.length; i++) await b.answer(questions[i], words[i]);
+    // Model: a new JS context with the same tab storage is a reload, not
+    // a retry. Only the person submitting again may cause another write.
+    const reloaded = browser(storage);
+    for (let i = 0; i < questions.length; i++) {
+      reloaded.open(questions[i]);
+      expect(reloaded.input.value).toBe(words[i]);
+      reloaded.cancel();
+      await reloaded.settle();
+    }
+    reloaded.open({ ...first, qid: "unanswered" });
+    expect(reloaded.input.value).toBe("");
+    reloaded.cancel();
+    expect(reloaded.sent).toEqual([]);
+  });
+}
+
+test("answer draft: unavailable or malformed tab storage preserves in-page retention", async () => {
+  for (const storage of [
+    {
+      getItem: () => {
+        throw new Error("Storage blocked");
+      },
+      setItem: () => {
+        throw new Error("Storage blocked");
+      },
+    },
+    {
+      getItem: () => "not JSON",
+      setItem: () => {
+        throw new Error("Quota exceeded");
+      },
+    },
+    { getItem: () => JSON.stringify({ version: 1, drafts: [["bad", null]] }), setItem: () => {} },
+  ]) {
+    const b = browser(storage);
+    await b.answer(first, "keep in memory");
+    b.open(first);
+    expect(b.input.value).toBe("keep in memory");
+    b.cancel();
+  }
+});
+
 test("answer draft: an older acceptance cannot erase a newer failed submission, even with identical words", async () => {
-  const b = browser();
+  const storage = tabStorage();
+  const b = browser(storage);
   let accept!: (out: any) => void;
   let refuse!: (out: any) => void;
   b.outcome(
@@ -139,9 +201,11 @@ test("answer draft: an older acceptance cannot erase a newer failed submission, 
   await older;
   refuse({ state: "failed", note: "Not accepted" });
   await newer;
-  b.open(first);
-  expect(b.input.value).toBe("same exact words");
-  b.cancel();
+  for (const page of [b, browser(storage)]) {
+    page.open(first);
+    expect(page.input.value).toBe("same exact words");
+    page.cancel();
+  }
 });
 
 test("answer draft: refused and failed sends reopen the exact words without crossing question keys", async () => {
@@ -164,7 +228,8 @@ test("answer draft: refused and failed sends reopen the exact words without cros
 
 for (const state of ["done", "held", "kept"]) {
   test(`answer draft: ${state} handoff clears only that question`, async () => {
-    const b = browser();
+    const storage = tabStorage();
+    const b = browser(storage);
     const other = { ...first, qid: "q2" };
     await b.answer(first, "first draft");
     await b.answer(other, "other draft");
@@ -179,12 +244,14 @@ for (const state of ["done", "held", "kept"]) {
     b.outcome({ state: state === "kept" ? "waiting" : state, note: "Accepted" });
     await b.answer(first, "accepted draft");
     if (state === "kept") expect(stored[0].args).toEqual({ ...first, text: "accepted draft" });
-    b.open(first);
-    expect(b.input.value).toBe("");
-    b.cancel();
-    await b.settle();
-    b.open(other);
-    expect(b.input.value).toBe("other draft");
-    b.cancel();
+    for (const page of [b, browser(storage)]) {
+      page.open(first);
+      expect(page.input.value).toBe("");
+      page.cancel();
+      await page.settle();
+      page.open(other);
+      expect(page.input.value).toBe("other draft");
+      page.cancel();
+    }
   });
 }

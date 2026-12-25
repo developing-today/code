@@ -49,13 +49,10 @@ impl ToolDefinition {
 /// agent verified before connecting; forwarded into the host's `join` frame.
 const JOIN_PREFLIGHT_KEYS: [&str; 2] = ["expected_module_hash", "expected_release_identity"];
 
-/// The eight approved v1 MCP tools, in their pinned wire order.
+/// The seven supported v1 MCP tools, in their pinned wire order.
 ///
-/// One entry is pinned but can never succeed: `presence.set` is refused
-/// unconditionally by [`BridgeSession::tool_action`] with
-/// [`BridgeError::NoFrameMapping`], because presence is the join itself
-/// and no presence frame exists. A v1 client must treat `presence.set`
-/// as a tool that always fails.
+/// Presence is connection-scoped: join establishes it and leave closes the
+/// connection. There is no separate presence setter on the v1 surface.
 #[must_use]
 pub fn v1_tool_definitions() -> Vec<ToolDefinition> {
     vec![
@@ -66,7 +63,6 @@ pub fn v1_tool_definitions() -> Vec<ToolDefinition> {
         ToolDefinition::new("object.inspect", "object.inspect", "screen.read"),
         ToolDefinition::new("program.invoke", "input", "program.invoke"),
         ToolDefinition::new("chat.post", "chat.post", "chat.post"),
-        ToolDefinition::new("presence.set", "presence.set", "presence"),
     ]
 }
 
@@ -98,11 +94,6 @@ pub enum BridgeError {
         tool: &'static str,
         /// What was wrong with the arguments.
         problem: &'static str,
-    },
-    /// The tool is on the surface but has no F13.1 frame mapping in v1.
-    NoFrameMapping {
-        /// The tool without a mapping.
-        tool: &'static str,
     },
     /// The tool needs a joined session and none is open.
     NotJoined {
@@ -235,9 +226,8 @@ impl BridgeSession {
     /// exact F13.1 client frame; `screen.read` and `object.inspect` are
     /// answered from the frames observed so far; `program.invoke`
     /// produces the single `input` frame that carries the invocation;
-    /// `world.leave` produces [`ToolAction::Close`]. `presence.set` is refused with
-    /// [`BridgeError::NoFrameMapping`]: presence in the F13.1 contract
-    /// is the join itself, so there is no presence frame to send.
+    /// `world.leave` produces [`ToolAction::Close`]. Presence is
+    /// connection-scoped, with no separate setter.
     pub fn tool_action(
         &mut self,
         name: &str,
@@ -274,9 +264,6 @@ impl BridgeSession {
                 self.require_joined("program.invoke")?;
                 Ok(ToolAction::SendFrame(invoke_frame(arguments)?))
             }
-            "presence.set" => Err(BridgeError::NoFrameMapping {
-                tool: "presence.set",
-            }),
             _ => Err(BridgeError::UnknownTool {
                 name: name.to_owned(),
             }),
@@ -810,15 +797,18 @@ mod tests {
         );
     }
 
+    // Oracle: the seven-tool contract treats the former setter as unknown;
+    // refusing it must not change connection-scoped presence.
     #[test]
-    fn leave_closes_and_presence_set_has_no_frame_mapping() {
+    fn leave_closes_and_presence_set_is_unknown() {
         let mut session = joined();
         assert_eq!(
             session.tool_action("presence.set", &json!({ "state": "away" })),
-            Err(BridgeError::NoFrameMapping {
-                tool: "presence.set"
+            Err(BridgeError::UnknownTool {
+                name: "presence.set".to_owned()
             })
         );
+        assert!(session.is_joined());
         assert_eq!(
             session.tool_action("world.leave", &json!({})).unwrap(),
             ToolAction::Close
@@ -828,6 +818,29 @@ mod tests {
             session.tool_action("chat.post", &json!({ "text": "hi" })),
             Err(BridgeError::NotJoined { .. })
         ));
+    }
+
+    // Oracle: any definition-set change, including the former eight-tool
+    // surface, permanently terminates translation under the pinning contract.
+    #[test]
+    fn former_presence_definition_terminates_a_seven_tool_session() {
+        let definitions = v1_tool_definitions();
+        let mut session = BridgeSession::start(&definitions).unwrap();
+        let mut former_definitions = definitions;
+        former_definitions.push(ToolDefinition::new(
+            "presence.set",
+            "presence.set",
+            "presence",
+        ));
+        assert!(matches!(
+            session.verify_definitions(&former_definitions),
+            Err(BridgeError::DefinitionChanged { .. })
+        ));
+        assert!(session.is_terminated());
+        assert_eq!(
+            session.tool_action("world.join", &json!({ "capability": "cap" })),
+            Err(BridgeError::Terminated)
+        );
     }
 
     #[test]

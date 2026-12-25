@@ -1,18 +1,21 @@
-//! #13579: a disposable Hrana double for the repair transaction
-//! tests. It serves /v2/pipeline from a real SQLite file (rusqlite),
-//! keeps one connection per open baton, and can refuse a statement
-//! or lose a COMMIT response on demand, so the fault rows of the
-//! repair design run against real transaction state.
+//! Disposable Hrana double for D1 queue semantics. It serves
+//! /v2/pipeline from a real SQLite file (rusqlite), keeps one
+//! connection per open baton, and can refuse a statement or lose a
+//! COMMIT response so transaction and claim/lease fault rows run
+//! against real statement state.
 
 use super::claim::claim_by_id;
-use super::core::TursoBackend;
+use super::core::{Arg, TursoBackend};
 use super::dispatch;
 use super::lifecycle::{verb_bind, verb_claim};
+use super::lifecycle_flow::verb_heartbeat;
 use super::origination::{
     origination_to_operation_mapping, verb_origination_list, verb_origination_record,
 };
 use super::repair::verb_repair;
-use rusqlite::{Connection, params_from_iter, types::Value as SqlValue, types::ValueRef};
+use rusqlite::{
+    Connection, OptionalExtension, params_from_iter, types::Value as SqlValue, types::ValueRef,
+};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::Read as _;
@@ -22,7 +25,7 @@ const KEY: &str = "repo-health:v1:fix:developing-today/code:issue:7709";
 const QUARANTINE: &str = "quarantined by claim path: packet failed validation (#5444): payload.dedupe: must have checked_at and basis as non-empty strings";
 
 #[derive(Clone, Copy, PartialEq)]
-enum Fault {
+pub(crate) enum Fault {
     None,
     /// Refuse the first `UPDATE tasks` with HTTP 503 before it runs.
     RejectUpdate,
@@ -30,15 +33,17 @@ enum Fault {
     LoseCommit,
     /// Drop the stream and answer HTTP 500 before the first COMMIT.
     RefuseCommit,
+    /// Reassign the claim after the heartbeat's read and before its guarded UPDATE.
+    ReclaimBeforeHeartbeat,
 }
 
-struct Double {
-    url: String,
-    path: std::path::PathBuf,
+pub(crate) struct Double {
+    pub(crate) url: String,
+    pub(crate) path: std::path::PathBuf,
     log: Arc<Mutex<Vec<String>>>,
 }
 
-fn start(name: &str, fault: Fault) -> Double {
+pub(crate) fn start(name: &str, fault: Fault) -> Double {
     let path = std::env::temp_dir().join(format!("hrana-double-{}-{name}.db", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let server = tiny_http::Server::http("127.0.0.1:0").expect("bind double");
@@ -101,6 +106,31 @@ fn handle(
         }
         let sql = item["stmt"]["sql"].as_str().unwrap_or("").to_string();
         log.lock().unwrap().push(sql.clone());
+        if sql.starts_with("UPDATE tasks")
+            && sql.contains("SET lease_until = CASE")
+            && *fault == Fault::ReclaimBeforeHeartbeat
+        {
+            *fault = Fault::None;
+            let id = item["stmt"]["args"]
+                .as_array()
+                .and_then(|args| args.get(3))
+                .and_then(|arg| arg["value"].as_str())
+                .and_then(|value| value.parse::<i64>().ok())
+                .expect("heartbeat task id argument");
+            let reclaim = Connection::open(db).expect("reclaim connection");
+            reclaim
+                .execute(
+                    "UPDATE tasks SET claimed_at = '2099-01-01T00:00:00Z', lease_until = '2099-01-01T00:00:00Z', updated_at = '2099-01-01T00:00:00Z', lane_id = 'any-b', attempts = attempts + 1, progress = '{\"holder\":\"lane-b\"}' WHERE id = ?1",
+                    [id],
+                )
+                .expect("reclaim the task inside the heartbeat race window");
+            reclaim
+                .execute(
+                    "INSERT INTO leases (task_id, worker_id, lease_until, heartbeat_at) VALUES (?1, 'repo-worker-code', '2099-01-01T00:00:00Z', '2099-01-01T00:00:00Z') ON CONFLICT(task_id) DO UPDATE SET worker_id = excluded.worker_id, lease_until = excluded.lease_until, heartbeat_at = excluded.heartbeat_at",
+                    [id],
+                )
+                .expect("write the new holder's lease in the race window");
+        }
         if sql.starts_with("COMMIT") && *fault == Fault::RefuseCommit {
             *fault = Fault::None;
             return (500, json!({"error": "commit refused"}));
@@ -194,7 +224,7 @@ fn backend(d: &Double) -> TursoBackend {
     TursoBackend::new(d.url.clone(), "test".to_string(), ureq::agent())
 }
 
-fn direct(d: &Double) -> Connection {
+pub(crate) fn direct(d: &Double) -> Connection {
     Connection::open(&d.path).expect("direct connection")
 }
 
@@ -453,7 +483,7 @@ fn claimed_row_is_refused_without_mutation_13579() {
     assert_eq!(logged(&d, "INSERT INTO events"), 0);
 }
 
-fn seed_claimable(d: &Double, key: &str) -> i64 {
+pub(crate) fn seed_claimable(d: &Double, key: &str) -> i64 {
     schema(d);
     // A guard-valid packet: defect_payload() plus the dedupe block
     // the claim guard requires (its absence is the #7709 defect the
@@ -518,6 +548,37 @@ fn assignment_count(d: &Double) -> i64 {
             r.get(0)
         })
         .expect("assignment count")
+}
+
+fn lease_row(d: &Double, id: i64) -> Option<(String, String, String)> {
+    direct(d)
+        .query_row(
+            "SELECT worker_id, lease_until, heartbeat_at FROM leases WHERE task_id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .expect("lease row read")
+}
+
+fn task_event_count(d: &Double, id: i64) -> i64 {
+    direct(d)
+        .query_row(
+            "SELECT COUNT(*) FROM events WHERE task_id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .expect("task event count")
+}
+
+fn claimed_event_count(d: &Double, id: i64) -> i64 {
+    direct(d)
+        .query_row(
+            "SELECT COUNT(*) FROM events WHERE task_id = ?1 AND kind = 'claimed'",
+            [id],
+            |r| r.get(0),
+        )
+        .expect("claimed event count")
 }
 
 #[test]
@@ -685,6 +746,155 @@ fn origination_count(d: &Double) -> i64 {
         r.get(0)
     })
     .expect("origination count")
+}
+
+#[test]
+fn d1_claim_and_lease_mirror_land_together_22556() {
+    // Oracle: a successful Hrana claim must leave the task row, D1
+    // leases mirror, and claimed event describing the same lease.
+    let d = start("claim-lease-22556", Fault::None);
+    let id = seed_claimable(
+        &d,
+        "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:16909501",
+    );
+    let b = backend(&d);
+    let out = verb_claim(
+        &b,
+        &json!({
+            "worker": "repo-worker-code",
+            "queue": "repo",
+            "lane": "any-a",
+            "lease_seconds": 2700,
+            "session_id": "ses_claim_lease_22556",
+        }),
+    );
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["row"]["id"], id);
+    assert_eq!(out["row"]["status"], "claimed");
+    let lease = lease_row(&d, id).expect("claim installs its lease mirror");
+    assert_eq!(lease.0, "repo-worker-code");
+    assert_eq!(out["row"]["worker_id"], lease.0);
+    assert_eq!(out["row"]["lease_until"], lease.1);
+    assert_eq!(claimed_event_count(&d, id), 1, "one claimed event");
+}
+
+#[test]
+fn d1_claim_lease_mirror_failure_leaves_task_unclaimed_22556() {
+    // Oracle: SQLite/D1 statement atomicity includes the lease-mirror
+    // trigger; if its insert fails, the conditional task UPDATE itself
+    // rolls back and no claim event or standalone lease is left behind.
+    let d = start("claim-lease-reject-22556", Fault::None);
+    let id = seed_claimable(
+        &d,
+        "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:16909502",
+    );
+    direct(&d)
+        .execute_batch(
+            "CREATE TRIGGER reject_claim_lease BEFORE INSERT ON leases BEGIN SELECT RAISE(ABORT, 'claim lease insert refused'); END;",
+        )
+        .expect("install lease-write fault on the disposable D1 double");
+    let b = backend(&d);
+    let out = verb_claim(
+        &b,
+        &json!({
+            "worker": "repo-worker-code",
+            "queue": "repo",
+            "lane": "any-a",
+            "lease_seconds": 2700,
+            "session_id": "ses_claim_lease_22556",
+        }),
+    );
+    assert_eq!(out["ok"], false, "{out}");
+    assert!(
+        out["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("claim lease insert refused"),
+        "{out}"
+    );
+    let rows = b
+        .query_objs(
+            "SELECT status, worker_id, claimed_at, lease_until, attempts FROM tasks WHERE id = ?",
+            &[Arg::Int(id)],
+            &[],
+        )
+        .expect("read task after refused claim");
+    assert_eq!(rows[0]["status"], "queued");
+    assert!(rows[0]["worker_id"].is_null());
+    assert!(rows[0]["claimed_at"].is_null());
+    assert!(rows[0]["lease_until"].is_null());
+    assert_eq!(rows[0]["attempts"], 0);
+    assert_eq!(lease_row(&d, id), None);
+    assert_eq!(task_event_count(&d, id), 0);
+}
+
+#[test]
+fn d1_heartbeat_cannot_extend_a_reclaimed_lease_22556() {
+    // Oracle: the double reclaims the same row after claimed_by reads
+    // it but before the heartbeat UPDATE. The holder tuple guard must
+    // refuse the stale heartbeat, preserving the new task and lease.
+    let d = start("heartbeat-reclaim-22556", Fault::ReclaimBeforeHeartbeat);
+    let id = seed_claimable(
+        &d,
+        "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:16909503",
+    );
+    let b = backend(&d);
+    let claimed = verb_claim(
+        &b,
+        &json!({
+            "worker": "repo-worker-code",
+            "queue": "repo",
+            "lane": "any-a",
+            "lease_seconds": 2700,
+            "session_id": "ses_claim_lease_22556",
+        }),
+    );
+    assert_eq!(claimed["ok"], true, "{claimed}");
+    let events_before = task_event_count(&d, id);
+
+    let heartbeat = verb_heartbeat(
+        &b,
+        &json!({
+            "task_id": id,
+            "worker": "repo-worker-code",
+            "lane": "any-a",
+            "extend_seconds": 7200,
+            "progress": {"heartbeat": "must-not-land"},
+        }),
+    );
+    assert_eq!(heartbeat["ok"], false, "{heartbeat}");
+    assert_eq!(heartbeat["exit"], 5, "{heartbeat}");
+    assert!(
+        heartbeat["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains(&format!("heartbeat_task: claim for task {id} changed")),
+        "{heartbeat}"
+    );
+
+    let rows = b
+        .query_objs(
+            "SELECT status, worker_id, claimed_at, lease_until, lane_id, attempts, progress FROM tasks WHERE id = ?",
+            &[Arg::Int(id)],
+            &["progress"],
+        )
+        .expect("read new holder after stale heartbeat");
+    assert_eq!(rows[0]["status"], "claimed");
+    assert_eq!(rows[0]["worker_id"], "repo-worker-code");
+    assert_eq!(rows[0]["claimed_at"], "2099-01-01T00:00:00Z");
+    assert_eq!(rows[0]["lease_until"], "2099-01-01T00:00:00Z");
+    assert_eq!(rows[0]["lane_id"], "any-b");
+    assert_eq!(rows[0]["attempts"], 2);
+    assert_eq!(rows[0]["progress"], json!({"holder": "lane-b"}));
+    assert_eq!(
+        lease_row(&d, id),
+        Some((
+            "repo-worker-code".to_string(),
+            "2099-01-01T00:00:00Z".to_string(),
+            "2099-01-01T00:00:00Z".to_string(),
+        ))
+    );
+    assert_eq!(task_event_count(&d, id), events_before);
 }
 
 #[test]
@@ -880,4 +1090,81 @@ fn open_stream_holds_the_writer_until_ended_13579() {
     assert!(!writer_free(&d), "a second writer must wait");
     tx.end_stream(false).expect("rollback");
     assert!(writer_free(&d));
+}
+
+/// #26841: make the next `n` claim UPDATEs on `tasks` match no row,
+/// exactly as a competing claimer taking the picked row first does
+/// (RAISE(IGNORE) skips the row, so the statement reports 0 rows).
+fn lose_claim_races(d: &Double, n: i64) {
+    direct(d)
+        .execute_batch(&format!(
+            "CREATE TABLE lose_n (n INTEGER NOT NULL); INSERT INTO lose_n VALUES ({n}); \
+             CREATE TRIGGER lose_claim_race BEFORE UPDATE ON tasks \
+             WHEN NEW.status = 'claimed' AND (SELECT n FROM lose_n) > 0 \
+             BEGIN UPDATE lose_n SET n = n - 1; SELECT RAISE(IGNORE); END;"
+        ))
+        .expect("install race-loss fault on the disposable D1 double");
+}
+
+fn claim_req_26841() -> Value {
+    json!({
+        "worker": "repo-worker-code",
+        "queue": "repo",
+        "lane": "any-a",
+        "lease_seconds": 2700,
+        "session_id": "ses_contention_26841",
+    })
+}
+
+#[test]
+fn claim_reports_race_losses_before_a_win_26841() {
+    // Oracle: one lost race, then the re-pick wins. The response
+    // carries race_losses = 1 and no contention outcome.
+    let d = start("race-loss-26841", Fault::None);
+    let id = seed_claimable(
+        &d,
+        "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:2684100a",
+    );
+    lose_claim_races(&d, 1);
+    let out = verb_claim(&backend(&d), &claim_req_26841());
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["row"]["id"], id, "{out}");
+    assert_eq!(out["row"]["status"], "claimed");
+    assert_eq!(out["race_losses"], 1, "{out}");
+    assert!(out.get("outcome").is_none(), "{out}");
+}
+
+#[test]
+fn claim_reports_contention_exhaustion_26841() {
+    // Oracle: every re-pick loses until the 32-race budget runs out.
+    // The null row says contention_exhausted with race_losses = 32,
+    // while the row stays queued and claimable.
+    let d = start("race-exhausted-26841", Fault::None);
+    let id = seed_claimable(
+        &d,
+        "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:2684100b",
+    );
+    lose_claim_races(&d, 100);
+    let out = verb_claim(&backend(&d), &claim_req_26841());
+    assert_eq!(out["ok"], true, "{out}");
+    assert!(out["row"].is_null(), "{out}");
+    assert_eq!(out["race_losses"], 32, "{out}");
+    assert_eq!(out["outcome"], "contention_exhausted", "{out}");
+    let status: String = direct(&d)
+        .query_row("SELECT status FROM tasks WHERE id = ?1", [id], |r| r.get(0))
+        .expect("task status");
+    assert_eq!(status, "queued");
+}
+
+#[test]
+fn quiet_claim_reports_zero_race_losses_26841() {
+    // Oracle: an uncontended empty pick reports race_losses = 0 and
+    // no contention outcome, so clients keep the count-based line.
+    let d = start("race-quiet-26841", Fault::None);
+    schema(&d);
+    let out = verb_claim(&backend(&d), &claim_req_26841());
+    assert_eq!(out["ok"], true, "{out}");
+    assert!(out["row"].is_null(), "{out}");
+    assert_eq!(out["race_losses"], 0, "{out}");
+    assert!(out.get("outcome").is_none(), "{out}");
 }

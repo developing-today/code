@@ -3,6 +3,8 @@ id = "sheets"
 name = "Sheets"
 version = "0.1.0"
 description = "Reactive Excel-but-Python spreadsheet with topological DAG formula evaluation, cycle/error isolation, and sandbox enforcement."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

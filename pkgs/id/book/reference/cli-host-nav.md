@@ -8,13 +8,17 @@ Two top-level families sit outside the file/world/group families: `host`, which 
 
 Host mode (#10693) runs and operates a **data root**: a directory holding one subdirectory per world (each with `journal.jsonl` and `modules/`, the same layout a laptop host uses) plus the host file `host.json`, which records each world's lifecycle state — **live**, **asleep**, or **archived** — and its recorded transitions. Exports are signed with `host.key` in the data root, created on first run.
 
-The lifecycle verbs fall into three groups:
+The 26 `id host` verbs (`HostCommand` in `cli/host.rs`) fall into seven groups:
 
-- **Read-only** — `list`, `inspect`, and `key` open no world and write nothing (except `key`, which creates `host.key` when missing).
-- **Host-file editors** — `pin`, `wake-mode`, and `snapshots` act on the running host when one answers on `host.sock` in the data root; otherwise they edit the host file directly, which `id serve --world-host` and the next `id host run` pick up.
-- **Adoption** — `adopt` records a world directory copied into the data root as an asleep world. It reaches the running host when one answers; otherwise it records the world in the host file directly.
-- **Running-host verbs** — `start`, `stop`, `archive`, `restore`, and `export` reach the running host over `host.sock`, a socket only the operator who runs the host can use.
-- **Offline verbs** — `drill` works on the data root directly, without the running host, so it can drill only a world no host holds live.
+- **Host loop** — `run` starts host mode over a data root, replays live worlds, and serves operator commands on `host.sock` until Ctrl-C.
+- **Read-only** — `list`, `propose-archive`, `inspect`, and `key` open no world and write nothing (except `key`, which creates `host.key` when missing).
+- **Host-file editors** — `pin`, `wake-mode`, `disk-limit`, `jurisdiction`, `region`, and `snapshots` act on the running host when one answers on `host.sock` in the data root; otherwise they edit the host file directly, which `id serve --world-host` and the next `id host run` pick up.
+- **Adoption and import** — `adopt` records a world directory copied into the data root as an asleep world, and `import` verifies and unpacks a signed world export bundle into the data root; both reach the running host when one answers, or update the host file directly.
+- **Running-host verbs** — `start`, `stop`, `archive`, `restore`, `export`, `migrate-out`, and `abort-migration` reach the running host over `host.sock`, a socket only the operator who runs the host can use.
+- **Offline verbs** — `drill`, `drill-all`, and `delete-world` work on the data root directly, without the running host, so they operate only when no host holds the target world live.
+- **Offline verbs** — `drill`, `drill-all`, and `delete-world` work on the data root directly, without the running host, so they act on asleep or archived worlds (stop the host before `delete-world` or drilling a live world).
+- **Offline verbs** — `drill`, `drill-all`, `drill-status`, and `delete-world` work on the data root directly, without the running host (`drill` and `delete-world` require no host to hold the world live).
+- **LAN and multi-instance pool verbs** — `lan` (`start`, `discover`, `ticket`, `status`) hosts and inspects LAN games with signed Shape 2 tickets, and `pool` (`status`, `spawn`, `route`, `scale`, `peers`, `drain`) operates a multi-instance game/utility pool.
 
 Every verb takes the data root as its first positional argument. The transition verbs take `--actor` (default `operator`), recorded on the transition they make, and most take `--json` to print the host's answer as JSON instead of a line.
 
@@ -33,6 +37,16 @@ id host list <ROOT> [--json]
 ```
 
 List every world under a data root with its lifecycle state, storage bytes, and last state change — without opening any world and without writing the host file. This is the read-only census of a root; `id serve --world-host` refers operators to it for world states.
+Propose which asleep worlds to archive to bring asleep storage within the `<ASLEEP_BYTES>` budget (in bytes), least recently changed first, never proposing a pinned world. Read-only: nothing is archived until you run `id host archive`.
+Propose which asleep worlds to archive to bring asleep storage within `<ASLEEP_BYTES>`, least recently changed first and never proposing a pinned world. Proposes only: nothing is archived until you run `id host archive`.
+
+### `id host propose-archive`
+
+```
+id host propose-archive <ROOT> <ASLEEP_BYTES> [--json]
+```
+
+Propose which asleep worlds to archive to bring asleep storage within the byte budget `<ASLEEP_BYTES>`, least recently changed first, never proposing a pinned world. Proposes only: nothing is archived until you run `id host archive`.
 
 ### `id host start` / `stop` / `archive` / `restore`
 
@@ -73,6 +87,37 @@ id host wake-mode <ROOT> <WORLD> <connect|operator> [--json]
 ```
 
 Set how an asleep world wakes: `connect` (a client's connection wakes it — the default) or `operator` (only `id host start` wakes it).
+Set the maximum number of bytes a world's directory may hold for it to wake, or lift the limit with `off` (#13748). Over its limit a world wakes neither for a client nor for `id host start`; a live world is not paused, only refused at its next wake. Reaches the running host when one answers on `host.sock`, otherwise edits the host file directly as `pin` does.
+Bind a world to a jurisdiction label such as `eu` (#3898; lowercase ASCII letters, digits, or hyphens). The binding is permanent: repeating the same label changes nothing, and binding another label is refused. Reaches the host file as `pin` does.
+Bind a region of a coordinator world to a shard world (#3898). The shard must be another world with the same jurisdiction. The binding is permanent: repeating the same binding changes nothing, and binding another shard for the same region is refused. Reaches the host file as `pin` does.
+id host disk-limit <ROOT> <WORLD> <LIMIT> [--json]
+Set the maximum bytes a world's directory may hold for it to wake, or lift the limit with `off` (#13748). Over its limit a world wakes neither for a client nor for `id host start`; a live world is not paused, only refused at its next wake. Reaches the running host on `host.sock` when one answers; otherwise edits the host file directly.
+Bind a world to a jurisdiction label such as `eu` (lowercase ASCII letters, digits, or hyphens; #3898). The binding is permanent: repeating the same label changes nothing, and setting a different label is refused. Reaches the host file as `pin` does.
+Bind a region of a coordinator world (`<WORLD>`) to a shard world (`<SHARD>`) in the same jurisdiction (#3898). The binding is permanent: repeating it changes nothing, and binding a different shard for the same region is refused. Reaches the host file as `pin` does.
+
+### `id host disk-limit`
+
+```
+id host disk-limit <ROOT> <WORLD> <LIMIT|off> [--json]
+```
+
+Set the maximum bytes a world's directory may hold for it to wake, or lift the limit with `off` (#13748). Over its limit a world wakes neither for a client nor for `id host start`; a live world is not paused, only refused at its next wake. Acts on the running host when one answers on `host.sock`; otherwise edits the host file directly.
+
+### `id host jurisdiction`
+
+```
+id host jurisdiction <ROOT> <WORLD> <JURISDICTION> [--json]
+```
+
+Bind a world to a jurisdiction (#3898), such as `eu` (lowercase ASCII letters, digits, or hyphens). The binding is permanent: repeating the same label changes nothing, and another label is refused. Reaches the host file as `pin` does.
+
+### `id host region`
+
+```
+id host region <ROOT> <WORLD> <REGION> <SHARD> [--json]
+```
+
+Bind a region of a coordinator world `<WORLD>` to a shard world `<SHARD>` (#3898). The shard must be another world with the same jurisdiction. The binding is permanent: repeating the same binding changes nothing, and another shard for the same region is refused. Reaches the host file as `pin` does.
 
 ### `id host key`
 
@@ -91,6 +136,16 @@ id host import <ROOT> <FILE> --source <KEY> [--actor <ACTOR>] [--json]
 
 - `export` — export a live world on the running host to a new file: its journal, directory facts, and active module as signed replication frames. The world keeps serving, and the file must not already exist. Start an asleep world first.
 - `import` — restore an export file as a new asleep world in a data root, verifying every frame against the signing key pinned with `--source` (the exporting host's `id host key` output). Goes through the running host when one answers; otherwise writes the world directory and the host file itself. A tampered, cut, or wrongly signed file restores nothing.
+
+### `id host migrate-out` / `abort-migration`
+
+```
+id host migrate-out <ROOT> <WORLD> <FILE> [--actor <ACTOR>] [--json]
+id host abort-migration <ROOT> <WORLD> [--actor <ACTOR>] [--json]
+```
+
+- `migrate-out` — hand a world on the running host (`id host run`) to another host (#20627). The host stops the world if it is live, records it archived so nothing wakes or writes it, exports it signed to `<FILE>` (which must not exist), and records the handoff head in the world's host-file record. It prints `migrated-out <world> entries=<n> source=<key> <file>` and the `id host import` line to run on the target. While the record stands, `restore` refuses the world. Running it again writes a fresh export of the same head to a new file, so a failed transfer is redone. A node run by `id serve --world-host` refuses this verb for now.
+- `abort-migration` — take back a migration on the running host: clear the handoff record and restore the world asleep, so this host serves it again. Only correct when the target host never imported the world: two hosts serving one world would fork it.
 
 ### `id host drill`
 
@@ -139,6 +194,45 @@ id host inspect <ROOT> <WORLD> [--json]
 ```
 
 Show one world's record without opening it: lifecycle state and every recorded transition, journal entries, version and torn tail, module count, storage bytes, and what the last restart replay found. Writes nothing.
+
+### `id host lan`
+
+Host, discover, and inspect LAN games with signed Shape 2 tickets and validated encrypted custom relays (#23029):
+
+```
+id host lan start <ROOT> <APP_ID> [--world-id <ID>] [--title <TITLE>]
+                  [--max-players <N>] [--relay-url <URL>]... [--lan-addr <ADDR>]...
+                  [--shape <SHAPE>] [--persistence <CLASS>] [--ttl-secs <SECS>] [--json]
+id host lan discover <ROOT> [--app-id <APP_ID>] [--json]
+id host lan ticket <ROOT> <INSTANCE_ID> [--verify] [--json]
+id host lan status <ROOT> [--json]
+```
+
+- `start` — start hosting a packaged game or utility app (`<APP_ID>`) on LAN and mint a signed Shape 2 ticket. Defaults: `--max-players 4`, `--shape solo-lan` (values: `solo-lan`, `friend-ticket`, `community-hub`, `hosted-backstop`), `--persistence autosaved` (values: `ephemeral`, `autosaved`, `pinned`), `--ttl-secs 300`. `--relay-url` accepts `https://` or loopback `http://` encrypted relays (repeatable); `--lan-addr` supplies direct LAN socket hints (repeatable).
+- `discover` — list verified LAN game advertisements discovered in the host's directory, optionally filtered by `--app-id`.
+- `ticket` — print the signed `id-ticket://v2/...` URI for `<INSTANCE_ID>`; pass `--verify` to verify its signature, relay URLs, and TTL against the current time.
+- `status` — show LAN host controller status, hosted instances, and path telemetry.
+
+### `id host pool`
+
+Operate and scale a multi-instance game/utility pool across local and online spillover nodes (#6285):
+
+```
+id host pool status <ROOT> [--app-id <APP_ID>] [--json]
+id host pool spawn <ROOT> <APP_ID> [--world-id <ID>] [--title <TITLE>]
+                   [--max-players <N>] [--shape <SHAPE>] [--persistence <CLASS>] [--json]
+id host pool route <ROOT> <APP_ID> [--role <ROLE>] [--journal-tip <N>] [--json]
+id host pool scale <ROOT> <APP_ID> [--journal-tip <N>] [--overload <LEVEL>] [--json]
+id host pool peers <ROOT> [--add <PEER>] [--key-hex <HEX>] [--journal-tip <N>] [--json]
+id host pool drain <ROOT> [--instance-id <ID>] [--idle-ms <MS>] [--json]
+```
+
+- `status` — show live instances, utilization, overload level, and spillover peers, optionally filtered by `--app-id`.
+- `spawn` — spawn a new local instance in the pool. Defaults: `--max-players 4`, `--shape community-hub` (`solo-lan`, `friend-ticket`, `community-hub`, `hosted-backstop`), `--persistence autosaved` (`ephemeral`, `autosaved`, `pinned`).
+- `route` — route a participant (`--role player` default, or `spectator`) onto a local instance, replica, or spillover peer using `--journal-tip` (default `0`) for spillover eligibility.
+- `scale` — evaluate deterministic scaling decisions for `<APP_ID>` at `--journal-tip` (default `0`), with optional `--overload` override (`healthy`, `warning`, `critical`, `refusing_new_work`).
+- `peers` — list or register spillover peers (`--add <PEER>` with 64-char hex Ed25519 verifying key `--key-hex <HEX>`, evaluated against `--journal-tip`, default `0`).
+- `drain` — drain idle non-permanent instances (optionally targeting `--instance-id <ID>` or simulating idle age with `--idle-ms <MS>`).
 
 Worked example (toy data):
 
@@ -200,6 +294,8 @@ Paging is explicit: a page ends with a `next:` cursor line to pass back with `--
 
 Worked example (toy data):
 
+The lifecycle verbs fall into five groups:
+- **Read-only** — `list`, `propose-archive`, `inspect`, `drill-status`, and `key` open no world and write nothing (except `key`, which creates `host.key` when missing).
 ```
 $ id nav neighbors NOTE --graph graph.json
 $ id nav backlinks NOTE --graph graph.json --edge references

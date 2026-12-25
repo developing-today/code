@@ -38,18 +38,20 @@ and 256 members and 20, 200 and 1,000 inputs/s, with spot checks
 at 1,024 and 4,096 members, on a journaled world (`FileJournal`,
 ack mode selectable through `ID_BENCH_HWS_JOURNAL_ACK_MODE`). Full
 record:
-[results file](../../benches/results/2026-12-03T20-30Z-hot-world-sustained-cliff1.md).
+[results file](https://github.com/developing-today/code/blob/e6c718f44ec85883a13cffd8861a7a1954826aba/pkgs/id/benches/results/2026-12-03T20-30Z-hot-world-sustained-cliff1.md).
 
 No cliff appeared between 64 and 4,096 members: median fan-out
 grew linearly at about 0.14 µs per member per input. Under the
 default batched ack mode the journal sets the p99 tail (roughly
 0.4–0.6 ms at 256 members and 1,000 inputs/s), and append
-throughput kept pace with the offered load (about 966 appends/s).
+throughput fell slightly short of the offered load (about 966 to
+968 appends/s at 1,000 inputs/s).
 Low-rate medians run higher than high-rate ones, consistent with
-wake-up cost rather than load. The wall in this range is policy,
-not performance: senders count against the default 256-participant
-limit, so a 275-sender run is refused with "world participant
-limit reached". These are CI-class dispatch-runner numbers, not
+wake-up cost rather than load. The one wall seen in this range is
+policy: senders count against the default 256-participant limit,
+so a 275-sender run is refused with "world participant limit
+reached". The 4,096-member runs measure receivers, so they say
+nothing about active senders past that limit. These are CI-class dispatch-runner numbers, not
 the reference laptop: they establish the curve's shape, not
 latency commitments.
 
@@ -60,7 +62,7 @@ measurement past the 10,000-entry tier: a journal of N guest
 input events restored and folded through a counting program,
 with the seen count and the FNV digest of the replay stream as
 the oracle. Full record:
-[results file](../../benches/results/2026-12-03T11-20Z-journal-replay-long-cliff3.md).
+[results file](https://github.com/developing-today/code/blob/e6c718f44ec85883a13cffd8861a7a1954826aba/pkgs/id/benches/results/2026-12-03T11-20Z-journal-replay-long-cliff3.md).
 
 Two findings. First, the cliff under default limits is an
 admission wall, not a slowdown: restore charges every journal
@@ -83,7 +85,7 @@ The `namespace_resolution` workload (#18847) resolves names in a
 synthetic namespace listed by three registry layers, each the declared
 winner for a third of the worlds, with every layer up and with the
 first layer unreachable. Full record:
-[results file](../../benches/results/2026-12-04T00-40Z-namespace-resolution-cliff5.md).
+[results file](https://github.com/developing-today/code/blob/e6c718f44ec85883a13cffd8861a7a1954826aba/pkgs/id/benches/results/2026-12-04T00-40Z-namespace-resolution-cliff5.md).
 
 Resolution held the precedence oracle at every size and in both modes,
 and a failed layer did not slow it. Cost is linear in namespace size:
@@ -97,7 +99,7 @@ upstreams that disagree on content, and network fetch of the lists are
 not measured yet.
 
 The lookup and merge fixes landed on 2026-12-07
-([results file](../../benches/results/2026-12-07T17-40Z-namespace-resolution-cliff5-indexed.md)).
+([results file](https://github.com/developing-today/code/blob/e6c718f44ec85883a13cffd8861a7a1954826aba/pkgs/id/benches/results/2026-12-07T17-40Z-namespace-resolution-cliff5-indexed.md)).
 A registry offer now binary-searches the list's world-key order, so
 arbitration stays near 0.1 ms up to 10⁵ worlds. The same run found a
 sharper term the first record missed: a browse, and an attributed
@@ -108,13 +110,22 @@ worlds). A map from world to row makes both linear (13.6 ms and
 scan, at about 18 ns per entry rather than 44, because it no longer
 lowercases a copy of each field; only a text index would remove it.
 
+The served registry view (behind the registry endpoint and
+`id registry browse`) had its own quadratic term, fixed on 2026-12-09
+([results file](https://github.com/developing-today/code/blob/e6c718f44ec85883a13cffd8861a7a1954826aba/pkgs/id/benches/results/2026-12-09T19-10Z-namespace-registry-view-cliff5.md)):
+it found each row's lookalikes by scanning every served row, so a
+browse of 3 × 10⁴ worlds took 3.1 s. Grouping worlds by normalized
+name, only for the names shown, makes it 174 ms there and 871 ms at
+10⁵, while a one-name search stays at its old cost (75 ms at
+3 × 10⁴).
+
 ## Blob GC safety under partition (cliff 4, measured 2026-12-06)
 
 The `blob_gc_partition` workload (#18847) runs the real
 reference-generation collector on two hosts and the backstop over a
 synthetic 10 GiB blob set, with one host offline for half the run and
 collector passes throughout. Full record:
-[results file](../../benches/results/2026-12-06T11-40Z-blob-gc-partition-cliff4.md).
+[results file](https://github.com/developing-today/code/blob/e6c718f44ec85883a13cffd8861a7a1954826aba/pkgs/id/benches/results/2026-12-06T11-40Z-blob-gc-partition-cliff4.md).
 
 Blobs whose last visible reference moved to the offline host were
 all lost at a grace of half the partition or less, about half at 75%,
@@ -139,7 +150,7 @@ through `id_core::graph::query::run` over a generated graph of 10⁴,
 10⁵ and 10⁶ assertions (out-degree 8, in-degree skewed toward one hot
 object). It uses the deployment `Profile::INITIAL` and the same profile
 with no step budget. Full record:
-[results file](../../benches/results/2026-12-07T13-30Z-graph-query-fanout-cliff2.md).
+[results file](https://github.com/developing-today/code/blob/e6c718f44ec85883a13cffd8861a7a1954826aba/pkgs/id/benches/results/2026-12-07T13-30Z-graph-query-fanout-cliff2.md).
 
 The engine scans every assertion once per partial row, so a point
 lookup costs N steps, two hops 9N and a three-step path 7N, whatever
@@ -152,7 +163,7 @@ oracle matched at 10⁴. Standing subscriptions have no surface on `main`
 and are not measured.
 
 Term indexes moved the cliff (same day,
-[results file](../../benches/results/2026-12-07T16-20Z-graph-query-fanout-indexed.md)).
+[results file](https://github.com/developing-today/code/blob/e6c718f44ec85883a13cffd8861a7a1954826aba/pkgs/id/benches/results/2026-12-07T16-20Z-graph-query-fanout-indexed.md)).
 A snapshot now indexes subject, predicate and object by graph, and each
 pattern reads the shortest candidate list its known terms name. A point
 lookup takes 8 steps at every size (4 µs p50 at 10⁶), two hops 72 and
@@ -167,7 +178,7 @@ resume re-evaluates the rows before it.
 The `many_worlds` workload (#18847) was swept by active world
 count on a 4-vCPU CI-class dispatch runner (release bench
 profile). Full record:
-[results file](../../benches/results/2026-12-03T18-50Z-many-worlds-cliff6-sweep.md).
+[results file](https://github.com/developing-today/code/blob/e6c718f44ec85883a13cffd8861a7a1954826aba/pkgs/id/benches/results/2026-12-03T18-50Z-many-worlds-cliff6-sweep.md).
 
 The cliff is sharp, not gradual. Up to 270 active worlds the
 p99 command latency stays near 2.5 ms; between 270 and 280
@@ -184,7 +195,7 @@ linear grant scan under the lock, while holding a runtime thread
 through `block_in_place`. Waking only the entitled waiter
 (#19336) removed the cliff: 300 and 400 active worlds now finish
 on time with p99 near 2.4–2.6 ms
-([re-run](../../benches/results/2026-12-03T19-16Z-many-worlds-cliff6-after-burn-wake.md)).
+([re-run](https://github.com/developing-today/code/blob/e6c718f44ec85883a13cffd8861a7a1954826aba/pkgs/id/benches/results/2026-12-03T19-16Z-many-worlds-cliff6-after-burn-wake.md)).
 At 1,000 active worlds the run completed but sustained only about
 820 inputs/s. That second cliff (#19350) was load-driven: the
 burn budget still ran its grant scan over every queued call under
@@ -192,7 +203,7 @@ its lock, so each grant slowed as the queue grew. Keeping the
 queue in grant order (#19452) holds throughput at about 6,700 to
 7,000 inputs/s from 400 to 1,000 active worlds, where it had
 fallen to 800 to 1,600
-([results](../../benches/results/2026-12-04T00-35Z-many-worlds-second-cliff-sorted-burn-queue.md)).
+([results](https://github.com/developing-today/code/blob/e6c718f44ec85883a13cffd8861a7a1954826aba/pkgs/id/benches/results/2026-12-04T00-35Z-many-worlds-second-cliff-sorted-burn-queue.md)).
 These numbers establish the curve's shape on this host class, not
 a product limit.
 

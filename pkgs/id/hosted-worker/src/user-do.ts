@@ -24,13 +24,31 @@
 
 import {
   FailClosed,
+  blobHolderStub,
   blobsBindingFor,
   parseBindingId,
   parseJurisdiction,
   type BlobsEnv,
   type Jurisdiction,
+  type ObjectNamespaceLike,
+  tenantOpsStub,
   type R2BucketLike,
 } from "./routing.ts";
+import { BLOB_HOLDER_PATH, HDR_BLOB_HOLDER } from "./blob-holder-do.ts";
+import { HDR_METER_ROLLUP, METER_ROLLUP_PATH } from "./meter-rollup.ts";
+import {
+  HDR_REGISTRY_CACHED,
+  HDR_REGISTRY_DROP,
+  HDR_REGISTRY_STAMP,
+  HDR_REGISTRY_VERIFIED,
+  REGISTRY_STAMP_PATH,
+  registryStamp,
+  REGISTRY_DROP_PATH,
+  REGISTRY_WRITE_VERIFY_MAX_AGE_MS,
+  RegistryStampCheck,
+} from "./registry-stamp.ts";
+import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
+import { USAGE_METER_SCHEMA, readUsageMeter } from "./usage-meter.ts";
 import {
   issueNonce,
   mintVerifiedBridgeBatch,
@@ -49,7 +67,9 @@ import {
 import { BRIDGE_SCHEMA, BridgeStore, DEFAULT_WAITING_LIMITS, type WaitingLimits } from "./bridge-store.ts";
 import { BlobRefRehomeError, D1BlobRefStore, rehomeBlobRefs, type BlobRef } from "./d1-blob-refs.ts";
 import { D1BridgeStore, type D1Binding } from "./d1-bridge-store.ts";
-import { RehomeError, rehomeEventLog, verifyRehomed } from "./d1-rehome.ts";
+import { RehomeError, adoptLogOffsets, rehomeEventLog, verifyRehomed } from "./d1-rehome.ts";
+import { d1ConsumerSql, durableConsumerSql } from "./log-consumers.ts";
+import { handleLogRoute } from "./log-routes.ts";
 import {
   BridgeSessionServer,
   parseSessionSnapshot,
@@ -64,8 +84,22 @@ import {
 } from "./bridge-session.ts";
 import type { IngestOutcome } from "./bridge-store.ts";
 import { custodyReport } from "./custody.ts";
+import { HDR_TENANT_DATABASE_ID } from "./tenant-worker-binding.ts";
 import { SYNC_COORD_SCHEMA, SyncCoord, SyncCoordConflict, type SyncWatermark } from "./sync-coord.ts";
-import { ExportProductionError, exportSetsToWire, produceTwoSourceExport } from "./export.ts";
+import {
+  ExportProductionError,
+  type ExportStatePayload,
+  exportSetsToWire,
+  HOSTED_STATE_FORMAT_V1,
+  produceTwoSourceExport,
+  produceExportSets,
+  parseExportCursor,
+  citedContentHashes,
+  EXPORT_PAGE_BYTES,
+  EXPORT_PAGE_DEFAULT,
+  EXPORT_PAGE_MAX,
+  type BlobContentIndex,
+} from "./export.ts";
 import {
   FENCE_RETRY_AFTER_SECONDS,
   HDR_MIGRATION,
@@ -102,7 +136,6 @@ import {
   HDR_STORAGE_WATERMARK,
   REFUSAL_HTTP_STATUS,
   RETENTION_FLOOR_DAYS,
-  admit,
   admitTwoPlane,
   checkPlacementGeneration,
   checkReadAtWatermark,
@@ -111,6 +144,7 @@ import {
   isLadderStep,
   ladderStep,
   parseWatermark,
+  twoPlaneStep,
   unavailable,
   validateManifest,
   type BackendId,
@@ -118,8 +152,10 @@ import {
   type DeclaredLimits,
   type LadderStep,
   type OpClass,
+  type Plane,
   type StorageRefusal,
   type StoreHead,
+  type TwoPlaneUsage,
 } from "./storage-contract.ts";
 
 export const SCHEMA_VERSION = 3;
@@ -147,6 +183,18 @@ export const HDR_IROH = "x-hosted-iroh-id";
  * context existed has no persisted choice and reads as off —
  * the keying all its stored blobs already use. */
 export const HDR_CSE = "x-hosted-client-side-encryption";
+
+/** Bridge leg nonce chaining (#29731): the request asks for the
+ * next leg's nonce, the answer carries it and its expiry. */
+const HDR_WANT_NONCE = "x-id-want-nonce";
+const HDR_NEXT_NONCE = "x-id-next-nonce";
+const HDR_NEXT_NONCE_EXPIRES = "x-id-next-nonce-expires-at";
+
+/** Meta key prefix for a holder release that failed on delete and is
+ * retried by the next holder sync (#29536). */
+const HOLDER_RELEASE_PENDING = "holder_release_pending:";
+/** Most plaintext hashes one holder sync call admits. */
+export const HOLDER_SYNC_PAGE = 500;
 
 /** The R2 object key for a blob (spec §5.1 + §7). Plaintext
  * blobs are keyed by bare content hash, so identical bytes
@@ -184,6 +232,11 @@ export async function checkStoredBlob(
 interface SqlStorage {
   exec(query: string, ...params: unknown[]): { toArray(): Record<string, unknown>[] };
 }
+/** Longest a counted request waits before `meta.requests` is
+ * written. Only an object lost within this long of a request can
+ * drop it from the count. */
+const REQUEST_FLUSH_MS = 1_000;
+
 interface DOState {
   id: { name?: string; jurisdiction?: string };
   storage: { sql: SqlStorage };
@@ -197,10 +250,17 @@ interface DOState {
   getWebSockets?(): WsSocketLike[];
 }
 interface Env extends BlobsEnv {
+  /** The central tenancy registry (#29625). The object reads its own
+   * binding's row from it to verify a registry stamp the front door
+   * forwarded; tenant Worker scripts have no such binding. */
+  TENANCY_DB?: TenancyDatabase;
   /** WFP tenant script's immutable D1 identity. Such scripts serve
    * only after migration activation records a verified state digest
    * for this exact database id. */
   TENANT_DB_ID?: string;
+  /** In a tenant Worker script, the hosted worker's TenantOpsDO, bound
+   * across scripts, which reads this tenant's registry stamp (#30203). */
+  TENANT_OPS?: ObjectNamespaceLike;
   /** Slice B (#9955): per-user storage ceiling in bytes, as a
    * string var. Absent/empty = no ceiling. A malformed value
    * fails writes closed (see ceilingBytes). */
@@ -230,6 +290,11 @@ interface Env extends BlobsEnv {
    * serving index. Absent = the serving index is the only record,
    * as before. */
   TENANT_DB?: D1Binding;
+  /** #29536: the jurisdiction-restricted BlobHolderDO namespace. When
+   * bound, a plaintext upload admits this binding as a holder of the
+   * hash before the bytes are written or reused, and a plaintext delete
+   * releases it last. Absent = no holder ledger, as before. */
+  BLOB_HOLDERS?: ObjectNamespaceLike;
   /** #15538: the D1 plane's byte ceiling; unset = the per-database
    * cap. A malformed value fails writes closed. */
   TENANT_D1_CEILING_BYTES?: string;
@@ -370,7 +435,22 @@ const CAP_EXEMPT_PATHS: ReadonlySet<string> = new Set([
   "/v1/export",
   "/v1/bridge/challenge",
   "/v1/bridge/export",
+  "/v1/bridge/export/objects",
 ]);
+
+/** Largest pull body (#29872): the caller's per-author positions,
+ * about 90 bytes an author, so a store of some ten thousand authors
+ * still fits. */
+const PULL_BODY_MAX = 1024 * 1024;
+/** Largest heads list a pull answer carries in its header (#29872). */
+export const PULL_HEADS_HEADER_MAX = 64 * 1024;
+
+/** The paged export's blob read (#29830): cap-exempt like the rest of
+ * export, matched by prefix. */
+const EXPORT_BLOB_PREFIX = "/v1/bridge/export/blob/";
+
+/** TenantOpsDO could not be asked for the stamp (#30203). */
+class StampReadUnavailable extends Error {}
 
 export class UserDO {
   private state: DOState;
@@ -378,11 +458,81 @@ export class UserDO {
   /** Bridge sessions live in this instance, by socket. Empty after
    * an eviction: a socket missing here is rebuilt from its row. */
   private liveSessions = new Map<WsSocketLike, HibernatingTransport>();
+  /** Each live session's heads version when it last wrote its sync
+   * watermark (#30258). In memory: a woken object writes once more. */
+  private settledHeads = new Map<string, string>();
 
   private env: Env;
+  /** The registry stamp this object last verified (#29625). */
+  private registryStamps = new RegistryStampCheck();
+  /** Requests whose registry stamp this object verified, so their
+   * answers can say so (#30203). */
+  private verifiedRequests = new WeakSet<Request>();
+
+  /** How this object reads its binding's central registry stamp: from
+   * TENANCY_DB in the hosted worker, or from TenantOpsDO in a tenant
+   * Worker script, which has no TENANCY_DB (#30203). Null when it can
+   * do neither, and then a stamp goes unverified, as before. */
+  private registryStampReader(bindingId: string, jurisdiction: string): (() => Promise<string | null>) | null {
+    if (this.env.TENANCY_DB) {
+      const registry = new TenancyRegistry(this.env.TENANCY_DB);
+      return async () => {
+        const row = await registry.binding(bindingId);
+        return row === null ? null : await registryStamp(row);
+      };
+    }
+    const ops = this.env.TENANT_OPS;
+    const databaseId = this.env.TENANT_DB_ID;
+    if (!ops || !databaseId) return null;
+    return async () => {
+      let res: Response;
+      try {
+        res = await tenantOpsStub(ops, bindingId, parseJurisdiction(jurisdiction)).fetch(
+          new Request(`https://tenant-ops${REGISTRY_STAMP_PATH}`, {
+            headers: { [HDR_TENANT_DATABASE_ID]: databaseId.toLowerCase() },
+          }),
+        );
+      } catch {
+        throw new StampReadUnavailable();
+      }
+      if (!res.ok) throw new StampReadUnavailable();
+      const body = (await res.json()) as { stamp?: unknown };
+      return typeof body.stamp === "string" ? body.stamp : null;
+    };
+  }
+  /** Requests counted since the last write of `meta.requests`. A
+   * write holds the response until it is replicated, so the counter is
+   * written at most once per REQUEST_FLUSH_MS rather than on every
+   * request, and always before anything reads or exports it. */
+  private pendingRequests = 0;
+  private requestFlush: ReturnType<typeof setTimeout> | null = null;
+  /** The request cap's current window, held in memory once read
+   * (#29625 follow-up). Admitting a request changes only this; the
+   * window rows are written with the request counter, at most once
+   * per REQUEST_FLUSH_MS, so a capped request pays no write on its own
+   * response path. An eviction can lose at most that much counting. */
+  private capWindow: { start: number; count: number; dirty: boolean } | null = null;
+  /** Serializes mutating storage writes across async boundaries so concurrent
+   * PUTs cannot race past USER_CEILING_BYTES. */
+  private writeGate: Promise<void> = Promise.resolve();
   /** The per-tenant D1 reference record, schema ensured once per
    * instance; null when no TENANT_DB is bound. */
   private tenantRefs: Promise<D1BlobRefStore> | null = null;
+
+  private async serializedWrite<T>(fn: () => Promise<T>): Promise<T> {
+    let release!: () => void;
+    const next = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const prev = this.writeGate;
+    this.writeGate = next;
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
 
   constructor(state: DOState, env: Env) {
     this.state = state;
@@ -400,6 +550,29 @@ export class UserDO {
       sql.exec(
         "CREATE TABLE IF NOT EXISTS blobs (hash TEXT PRIMARY KEY, size INTEGER NOT NULL, owner TEXT NOT NULL, created_at TEXT NOT NULL)",
       );
+      // #29830: each blob's BLAKE3, learned the first time an export
+      // reads it, so later exports read only the blobs objects cite.
+      // A fact about immutable bytes; not migrated, relearned after.
+      sql.exec("CREATE TABLE IF NOT EXISTS blob_content (hash TEXT PRIMARY KEY, blake3 TEXT NOT NULL)");
+      // #29950: a paged export page looks up only the blobs its objects
+      // cite, by BLAKE3, and the blobs whose BLAKE3 is not known yet,
+      // whose number triggers keep so a page need not look for them
+      // once there are none.
+      sql.exec("CREATE INDEX IF NOT EXISTS blob_content_by_blake3 ON blob_content(blake3)");
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS blob_content_unknown (k INTEGER PRIMARY KEY CHECK (k = 1), n INTEGER NOT NULL)",
+      );
+      sql.exec(`CREATE TRIGGER IF NOT EXISTS blob_unknown_blobs_ins AFTER INSERT ON blobs BEGIN
+        UPDATE blob_content_unknown SET n = n + NOT EXISTS (SELECT 1 FROM blob_content c WHERE c.hash = NEW.hash) WHERE k = 1; END`);
+      sql.exec(`CREATE TRIGGER IF NOT EXISTS blob_unknown_blobs_del AFTER DELETE ON blobs BEGIN
+        UPDATE blob_content_unknown SET n = n - NOT EXISTS (SELECT 1 FROM blob_content c WHERE c.hash = OLD.hash) WHERE k = 1; END`);
+      sql.exec(`CREATE TRIGGER IF NOT EXISTS blob_unknown_content_ins AFTER INSERT ON blob_content BEGIN
+        UPDATE blob_content_unknown SET n = n - EXISTS (SELECT 1 FROM blobs b WHERE b.hash = NEW.hash) WHERE k = 1; END`);
+      sql.exec(`CREATE TRIGGER IF NOT EXISTS blob_unknown_content_del AFTER DELETE ON blob_content BEGIN
+        UPDATE blob_content_unknown SET n = n + EXISTS (SELECT 1 FROM blobs b WHERE b.hash = OLD.hash) WHERE k = 1; END`);
+      sql.exec(`INSERT INTO blob_content_unknown (k, n)
+        SELECT 1, (SELECT COUNT(*) FROM blobs b WHERE NOT EXISTS (SELECT 1 FROM blob_content c WHERE c.hash = b.hash))
+         WHERE NOT EXISTS (SELECT 1 FROM blob_content_unknown)`);
       // The signed-object bridge (#3818): the chain-store mirror
       // (events, chains, fork proofs, waiting pool) in this same
       // per-user database. IF NOT EXISTS throughout, so an object
@@ -410,6 +583,8 @@ export class UserDO {
       // this tenant database. SyncCoord stores coordination metadata
       // only; BridgeStore remains the event-content authority.
       for (const statement of SYNC_COORD_SCHEMA) sql.exec(statement);
+      // The trigger-kept storage meter, after every table it counts.
+      for (const statement of USAGE_METER_SCHEMA) sql.exec(statement);
       // #15484: the state of each open bridge WebSocket session, so
       // a session survives the object being evicted while its
       // socket hibernates. One row per socket, removed on close.
@@ -465,13 +640,20 @@ export class UserDO {
    * it has admitted. A window that has run out (or a clock that
    * moved backwards past its start) reads as a fresh, empty one. */
   private requestWindow(windowMs: number, now: number): { start: number; count: number } {
-    const rawStart = this.meta("request_window_start_ms");
-    const start = rawStart === null ? Number.NaN : Number(rawStart);
-    const count = Number(this.meta("request_window_count") ?? "0");
+    if (this.capWindow === null) {
+      const rawStart = this.meta("request_window_start_ms");
+      const count = Number(this.meta("request_window_count") ?? "0");
+      this.capWindow = {
+        start: rawStart === null ? Number.NaN : Number(rawStart),
+        count: Number.isFinite(count) ? count : 0,
+        dirty: false,
+      };
+    }
+    const { start, count } = this.capWindow;
     if (!Number.isFinite(start) || now < start || now - start >= windowMs) {
       return { start: now, count: 0 };
     }
-    return { start, count: Number.isFinite(count) ? count : 0 };
+    return { start, count };
   }
 
   /** Admit one request against the cap, or refuse it with a
@@ -491,9 +673,46 @@ export class UserDO {
       );
     }
     if (persist) {
-      this.setMeta("request_window_start_ms", String(current.start));
-      this.setMeta("request_window_count", String(current.count + 1));
+      this.capWindow = { start: current.start, count: current.count + 1, dirty: true };
+      this.scheduleRequestFlush();
     }
+  }
+
+  /** Count one tenant request; the write follows within
+   * REQUEST_FLUSH_MS, off the request's own response path. */
+  private countRequest() {
+    this.pendingRequests++;
+    this.scheduleRequestFlush();
+  }
+
+  private scheduleRequestFlush() {
+    if (this.requestFlush !== null) return;
+    this.requestFlush = setTimeout(() => {
+      this.requestFlush = null;
+      this.flushRequests();
+    }, REQUEST_FLUSH_MS);
+    (this.requestFlush as { unref?: () => void }).unref?.();
+  }
+
+  /** Write the pending request count. A source that has since been
+   * fenced keeps its snapshot as exported: the few requests counted
+   * just before the freeze are dropped rather than written into it. */
+  private flushRequests() {
+    const window = this.capWindow?.dirty ? this.capWindow : null;
+    if (this.pendingRequests === 0 && window === null) return;
+    const n = this.pendingRequests;
+    this.pendingRequests = 0;
+    if (window !== null) window.dirty = false;
+    if (this.sourceFence() !== null) return;
+    if (window !== null) {
+      this.setMeta("request_window_start_ms", String(window.start));
+      this.setMeta("request_window_count", String(window.count));
+    }
+    if (n === 0) return;
+    this.state.storage.sql.exec(
+      "INSERT INTO meta (key, value) VALUES ('requests', ?) ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + CAST(excluded.value AS INTEGER)",
+      String(n),
+    );
   }
 
   private setMeta(key: string, value: string) {
@@ -510,6 +729,26 @@ export class UserDO {
    * blob referenced by two users counts toward both — the
    * reference is what each user's storage pays for). */
   private usage() {
+    this.flushRequests();
+    const meter = readUsageMeter(this.state.storage.sql);
+    if (meter !== null) {
+      return {
+        requests: Number(this.meta("requests") ?? "0"),
+        kv_count: meter.kvCount,
+        kv_bytes: meter.kvBytes,
+        blob_count: meter.blobCount,
+        blob_bytes: meter.blobBytes,
+        bridge_bytes: meter.bridgeBytes,
+        storage_bytes: meter.kvBytes + meter.blobBytes + meter.bridgeBytes,
+      };
+    }
+    return this.recountUsage();
+  }
+
+  /** Usage summed from every row: what the trigger-kept meter must
+   * always equal, and the fallback when the meter is missing. */
+  private recountUsage() {
+    this.flushRequests();
     const sql = this.state.storage.sql;
     // LENGTH on TEXT counts characters; casting to BLOB counts the
     // UTF-8 bytes the ceiling is defined in (#11349).
@@ -555,36 +794,81 @@ export class UserDO {
     return { step, used, ceiling };
   }
 
-  /** Admit a write through the #5868 budget ladder over the storage
-   * ceiling (storage-contract.ts `admit`, #15483). A write that would
-   * pass the ceiling is refused whatever its class, journal appends
-   * included (413 ceiling_exceeded, as PR #10132 answered it). Below
-   * the ceiling the ladder decides: at `refused` (≥ 90 % by default)
-   * non-journal growth is refused (413 budget_refused) and the rest
-   * of the budget is reserved for journal appends. A write that does
-   * not grow storage is `reclaim` and always passes. Reads, export
-   * and deletes never call this: at cap the object is read-only +
-   * exportable, and deletes are how a user recovers headroom. */
-  private admitWrite(op: OpClass, deltaBytes: number) {
+  /** Usage for both metered planes; D1 is unconfigured until the
+   * event log is switched there after a verified rehome. */
+  private async planeUsage(): Promise<TwoPlaneUsage> {
+    const log = this.eventLog();
+    const store = this.meta("binding_id") ?? "";
+    let d1Used = 0;
+    let d1Ceiling: number | null = null;
+    if (log.residency === "d1") {
+      try {
+        d1Used = await log.store.storedBytes();
+      } catch {
+        throw tenantDbUnavailable();
+      }
+      d1Ceiling = this.d1CeilingBytes();
+    }
+    const d1Previous = this.meta("d1_budget_step");
+    return {
+      do: {
+        used: this.usage().storage_bytes,
+        ceiling: this.ceilingBytes(),
+        previous: this.persistedStep(),
+        store,
+        backend: STORE_BACKEND,
+      },
+      d1: {
+        used: d1Used,
+        ceiling: d1Ceiling,
+        previous: isLadderStep(d1Previous) ? d1Previous : "normal",
+        store,
+        backend: "d1",
+      },
+    };
+  }
+
+  private persistPlaneSteps(steps: Record<Plane, LadderStep>) {
+    this.persistStep(steps.do);
+    if (this.eventLogResidency() === "d1" && this.sourceFence() === null && this.meta("d1_budget_step") !== steps.d1) {
+      this.setMeta("d1_budget_step", steps.d1);
+    }
+  }
+
+  /** The tenant's current state is the worse of the DO and D1 planes. */
+  private async tenantBudget() {
+    const planes = await this.planeUsage();
+    const decision = twoPlaneStep(planes);
+    this.persistPlaneSteps(decision.planes);
+    return {
+      step: decision.step,
+      planes: {
+        do: { used: planes.do.used, ceiling: planes.do.ceiling, step: decision.planes.do },
+        d1: { used: planes.d1.used, ceiling: planes.d1.ceiling, step: decision.planes.d1 },
+      },
+    };
+  }
+
+  /** Admit a write against the tenant-wide ladder. Only the target
+   * plane can hit its hard ceiling, while either plane can shed work
+   * at its threshold. Reclaim and journal append stay available until
+   * their target reaches its hard ceiling; reads and export bypass it. */
+  private async admitTenantWrite(op: OpClass, deltaBytes: number, target: Plane) {
     this.assertNotFenced();
-    const ceiling = this.ceilingBytes();
-    const used = this.usage().storage_bytes;
-    const decision = admit({
+    const planes = await this.planeUsage();
+    const previous = twoPlaneStep(planes);
+    const decision = admitTwoPlane({
       op: deltaBytes > 0 ? op : "reclaim",
       delta: deltaBytes,
-      used,
-      ceiling,
-      previous: this.persistedStep(),
-      store: this.meta("binding_id") ?? "",
-      backend: STORE_BACKEND,
+      target,
+      planes,
     });
-    if (decision.ok) {
-      this.persistStep(decision.value.step);
-      return;
-    }
-    const refusal = decision.refusal;
-    if (refusal.kind === "limit") this.persistStep(refusal.step);
-    throw admissionRefusal(refusal);
+    this.persistPlaneSteps(previous.planes);
+    if (!decision.ok) throw admissionRefusal(decision.refusal);
+  }
+
+  private async admitWrite(op: OpClass, deltaBytes: number) {
+    return this.admitTenantWrite(op, deltaBytes, "do");
   }
 
   /** The D1 plane's ceiling (#15538): TENANT_D1_CEILING_BYTES, or
@@ -611,43 +895,7 @@ export class UserDO {
    * metered and persisted (`admitTwoPlane`, #19239). */
   private async admitEventLogWrite(deltaBytes: number): Promise<void> {
     const log = this.eventLog();
-    if (log.residency === "do") return this.admitWrite("journal_append", deltaBytes);
-    this.assertNotFenced();
-    const store = this.meta("binding_id") ?? "";
-    let d1Used: number;
-    try {
-      d1Used = await log.store.storedBytes();
-    } catch {
-      throw tenantDbUnavailable();
-    }
-    const previousD1 = this.meta("d1_budget_step");
-    const decision = admitTwoPlane({
-      op: deltaBytes > 0 ? "journal_append" : "reclaim",
-      delta: deltaBytes,
-      target: "d1",
-      planes: {
-        do: {
-          used: this.usage().storage_bytes,
-          ceiling: this.ceilingBytes(),
-          previous: this.persistedStep(),
-          store,
-          backend: STORE_BACKEND,
-        },
-        d1: {
-          used: d1Used,
-          ceiling: this.d1CeilingBytes(),
-          previous: isLadderStep(previousD1) ? previousD1 : "normal",
-          store,
-          backend: "d1",
-        },
-      },
-    });
-    if (decision.ok) {
-      this.persistStep(decision.value.planes.do);
-      if (previousD1 !== decision.value.planes.d1) this.setMeta("d1_budget_step", decision.value.planes.d1);
-      return;
-    }
-    throw admissionRefusal(decision.refusal);
+    return this.admitTenantWrite("journal_append", deltaBytes, log.residency);
   }
 
   /** A hard-ceiling refusal raised before a write's size is known: a
@@ -782,6 +1030,93 @@ export class UserDO {
   /** The commit point of a mutation: check the fence, then count the
    * mutation. Call it with no await between it and the write, so a
    * freeze cannot land between the check and the commit. */
+  /** Holder sync (#29536 slices 3 and 4): admit this binding for a
+   * page of the plaintext hashes it references, then retry every
+   * release that failed on delete. Idempotent, so the backfill driver
+   * and reconcile can call it as often as they like. Only the internal
+   * caller reaches it: the front door strips HDR_BLOB_HOLDER. */
+  private async syncBlobHolders(
+    req: Request,
+    url: URL,
+    bindingId: string,
+    jurisdiction: Jurisdiction,
+    clientSideEncryption: boolean,
+  ): Promise<Record<string, unknown>> {
+    if (req.headers.get(HDR_BLOB_HOLDER) !== "1") {
+      throw new FailClosed(404, "not_found", "no such route");
+    }
+    if (this.env.BLOB_HOLDERS === undefined) {
+      throw new FailClosed(503, "blob_holder_unavailable", "no blob holder namespace is bound");
+    }
+    if (clientSideEncryption) return { admitted: 0, released: 0, next: null, client_side_encryption: true };
+    const after = url.searchParams.get("after") ?? "";
+    if (after !== "" && !/^[0-9a-f]{64}$/.test(after)) {
+      throw new FailClosed(400, "invalid_cursor", "after must be a 64-character lowercase hex hash");
+    }
+    const rawLimit = url.searchParams.get("limit");
+    const limit = rawLimit === null ? HOLDER_SYNC_PAGE : Number(rawLimit);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > HOLDER_SYNC_PAGE) {
+      throw new FailClosed(400, "invalid_limit", `limit must be an integer from 1 to ${HOLDER_SYNC_PAGE}`);
+    }
+    const hashes = this.state.storage.sql
+      .exec("SELECT hash FROM blobs WHERE hash > ? ORDER BY hash LIMIT ?", after, limit)
+      .toArray()
+      .map((r) => String(r.hash));
+    for (const hash of hashes) await this.blobHolderCall(jurisdiction, hash, bindingId, "admit");
+    let released = 0;
+    const pending = this.state.storage.sql
+      .exec("SELECT key FROM meta WHERE key LIKE ? ORDER BY key", `${HOLDER_RELEASE_PENDING}%`)
+      .toArray()
+      .map((r) => String(r.key));
+    for (const key of pending) {
+      const hash = key.slice(HOLDER_RELEASE_PENDING.length);
+      // A hash referenced again since the failed delete keeps its holder row.
+      const held = this.state.storage.sql.exec("SELECT hash FROM blobs WHERE hash = ?", hash).toArray().length > 0;
+      if (!held) await this.blobHolderCall(jurisdiction, hash, bindingId, "release");
+      this.state.storage.sql.exec("DELETE FROM meta WHERE key = ?", key);
+      released += held ? 0 : 1;
+    }
+    return {
+      admitted: hashes.length,
+      released,
+      next: hashes.length === limit ? hashes[hashes.length - 1] : null,
+      client_side_encryption: false,
+    };
+  }
+
+  /** One call to the hash's BlobHolderDO shard (#29536). Null when
+   * no holder namespace is bound. Any failure is a FailClosed 503, so
+   * an upload never references bytes without a holder row. */
+  private async blobHolderCall(
+    jurisdiction: Jurisdiction,
+    hash: string,
+    bindingId: string,
+    route: "admit" | "release",
+  ): Promise<{ action?: string } | null> {
+    const ns = this.env.BLOB_HOLDERS;
+    if (ns === undefined) return null;
+    const unavailable = () =>
+      new FailClosed(
+        503,
+        "blob_holder_unavailable",
+        `the blob holder ledger could not ${route} this blob; retry later`,
+      );
+    let res: Response;
+    try {
+      res = await blobHolderStub(ns, jurisdiction, hash.slice(0, 2)).fetch(
+        new Request(`https://hosted.internal${BLOB_HOLDER_PATH}${route}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", [HDR_BLOB_HOLDER]: "1" },
+          body: JSON.stringify({ hash, binding: bindingId }),
+        }),
+      );
+    } catch {
+      throw unavailable();
+    }
+    if (!res.ok) throw unavailable();
+    return (await res.json()) as { action?: string };
+  }
+
   private commitPoint(): void {
     this.assertNotFenced();
     this.state.storage.sql.exec(
@@ -893,7 +1228,11 @@ export class UserDO {
       throw new FailClosed(409, "target_is_fenced_source", "a fenced source cannot be a migration target");
     }
     if (!migratedTablesEmpty(sql) || !migrationContinuityEmpty(sql)) {
-      throw new FailClosed(409, "target_not_empty", "a migration target must start without user data or continuity state");
+      throw new FailClosed(
+        409,
+        "target_not_empty",
+        "a migration target must start without user data or continuity state",
+      );
     }
     const record: StagedTarget = {
       v: 1,
@@ -954,10 +1293,14 @@ export class UserDO {
       await target.ensureSchema();
       let events: { snapshot: number; delta: number; authors: number; already_rehomed: boolean };
       try {
-        events = { ...(await rehomeEventLog(source, target, Date.now())), already_rehomed: false };
+        const rehomed = await rehomeEventLog(source, target, Date.now());
+        events = { snapshot: rehomed.snapshot, delta: rehomed.delta, authors: rehomed.authors, already_rehomed: false };
       } catch (e) {
         if (!(e instanceof RehomeError) || e.code !== "rehome_target_not_empty") throw e;
-        events = { snapshot: 0, delta: 0, authors: await verifyRehomed(source, target), already_rehomed: true };
+        const authors = await verifyRehomed(source, target);
+        // An earlier run may have stopped between verify and adoption.
+        await adoptLogOffsets(source, target);
+        events = { snapshot: 0, delta: 0, authors, already_rehomed: true };
       }
       const record = await this.tenantBlobRefs();
       if (record === null) throw tenantDbUnavailable();
@@ -1018,6 +1361,24 @@ export class UserDO {
   /** The migration control routes (#3404 slices 1 and 3). Only the
    * migration principal reaches them; the front door strips its header. */
   private async migrationControl(
+    req: Request,
+    url: URL,
+    identity: { bindingId: string; jurisdiction: string; clientSideEncryption: boolean },
+  ): Promise<Response> {
+    // Every migration step reads or freezes the state it exports, so
+    // the request counter and cap window are written first (#29625
+    // follow-up), and the window is read again afterwards in case the
+    // step replaced it.
+    this.flushRequests();
+    this.capWindow = null;
+    try {
+      return await this.migrationStep(req, url, identity);
+    } finally {
+      this.capWindow = null;
+    }
+  }
+
+  private async migrationStep(
     req: Request,
     url: URL,
     identity: { bindingId: string; jurisdiction: string; clientSideEncryption: boolean },
@@ -1122,7 +1483,13 @@ export class UserDO {
         watermark: current.watermark,
         tables,
         ...(Object.keys(continuity).length === 0 ? {} : { continuity }),
-        digest: await snapshotDigest(identity.bindingId, identity.clientSideEncryption, SCHEMA_VERSION, tables, continuity),
+        digest: await snapshotDigest(
+          identity.bindingId,
+          identity.clientSideEncryption,
+          SCHEMA_VERSION,
+          tables,
+          continuity,
+        ),
       };
       return json(snapshot);
     }
@@ -1132,11 +1499,12 @@ export class UserDO {
         const done = this.meta("migration_activated");
         if (done !== null && (JSON.parse(done) as { migration_id?: string }).migration_id === request.migrationId) {
           const activated = JSON.parse(done) as { tenant_database_id?: string };
-          if (
-            this.env.TENANT_DB_ID !== undefined &&
-            activated.tenant_database_id !== this.env.TENANT_DB_ID
-          ) {
-            throw new FailClosed(409, "tenant_database_proof_mismatch", "activation proof does not name this tenant Worker's bound D1 database");
+          if (this.env.TENANT_DB_ID !== undefined && activated.tenant_database_id !== this.env.TENANT_DB_ID) {
+            throw new FailClosed(
+              409,
+              "tenant_database_proof_mismatch",
+              "activation proof does not name this tenant Worker's bound D1 database",
+            );
           }
           return json({ activated, idempotent: true });
         }
@@ -1153,7 +1521,11 @@ export class UserDO {
         this.env.TENANT_DB_ID !== undefined &&
         (typeof tenantDatabaseId !== "string" || tenantDatabaseId !== this.env.TENANT_DB_ID)
       ) {
-        throw new FailClosed(409, "tenant_database_proof_mismatch", "activation proof does not name this tenant Worker's bound D1 database");
+        throw new FailClosed(
+          409,
+          "tenant_database_proof_mismatch",
+          "activation proof does not name this tenant Worker's bound D1 database",
+        );
       }
       // Blob bytes are copied by the coordinator; the target serves
       // only once every reference it holds can be read here.
@@ -1357,7 +1729,79 @@ export class UserDO {
     if (!peer) {
       throw new FailClosed(403, "bridge_proof_invalid", "the ID-key proof did not verify");
     }
+    if (context !== "b02-snapshot" && store.metaGet("bridge:b02:revocations:v1") !== null) {
+      new BridgeRevocationRegistry(store).check(irohHex, [], Date.now(), bindingId);
+    }
     return peer;
+  }
+
+  /** A client that will sign another bridge leg asks, with
+   * `x-id-want-nonce: 1`, for that leg's nonce in this leg's answer,
+   * so it needs no challenge round trip in between (#29731). The
+   * nonce is minted only after this leg's proof verified and the leg
+   * answered 200, and it replaces the live nonce exactly as a
+   * challenge would, so it is no weaker than one. */
+  private withNextNonce(req: Request, res: Response): Response {
+    if (req.headers.get(HDR_WANT_NONCE) !== "1" || res.status !== 200) return res;
+    const { nonce, expiresAt } = issueNonce(this.bridgeStore(), Date.now());
+    res.headers.set(HDR_NEXT_NONCE, nonce);
+    res.headers.set(HDR_NEXT_NONCE_EXPIRES, new Date(expiresAt).toISOString());
+    return res;
+  }
+
+  /** The blobs' known BLAKE3 for export (#29830). A frozen or sealed
+   * migration source learns nothing new, so its export stays a read. */
+  /** The blobs a paged export page needs (#29950): those whose known
+   * BLAKE3 one of its objects cites, and those whose BLAKE3 is not
+   * known yet, since any of them might be cited. Not every blob, and
+   * not the content index of every blob, on every page. */
+  private exportPageBlobs(page: readonly { id: string; bytes: Uint8Array }[]): { hash: string }[] {
+    const sql = this.state.storage.sql;
+    const cited = [...new Set(page.flatMap((event) => citedContentHashes(event.bytes, event.id)))];
+    const hashes = new Set<string>();
+    for (let i = 0; i < cited.length; i += 90) {
+      const chunk = cited.slice(i, i + 90);
+      const rows = sql
+        .exec(
+          `SELECT c.hash AS hash FROM blob_content c JOIN blobs b ON b.hash = c.hash
+            WHERE c.blake3 IN (${chunk.map(() => "?").join(", ")})`,
+          ...chunk,
+        )
+        .toArray();
+      for (const row of rows) hashes.add(String(row.hash));
+    }
+    const unknown = sql.exec("SELECT n FROM blob_content_unknown WHERE k = 1").toArray();
+    if (unknown.length === 0 || Number(unknown[0].n) > 0) {
+      for (const row of sql
+        .exec(
+          "SELECT b.hash AS hash FROM blobs b WHERE NOT EXISTS (SELECT 1 FROM blob_content c WHERE c.hash = b.hash)",
+        )
+        .toArray()) {
+        hashes.add(String(row.hash));
+      }
+    }
+    return [...hashes].sort().map((hash) => ({ hash }));
+  }
+
+  private blobContentIndex(): BlobContentIndex {
+    const sql = this.state.storage.sql;
+    return {
+      known: (hashes) => {
+        const out = new Map<string, string>();
+        for (let i = 0; i < hashes.length; i += 90) {
+          const chunk = hashes.slice(i, i + 90);
+          const rows = sql
+            .exec(`SELECT hash, blake3 FROM blob_content WHERE hash IN (${chunk.map(() => "?").join(", ")})`, ...chunk)
+            .toArray();
+          for (const r of rows) out.set(String(r.hash), String(r.blake3));
+        }
+        return out;
+      },
+      record: (hash, blake3Hex) => {
+        if (this.sourceFence() !== null) return;
+        sql.exec("INSERT OR IGNORE INTO blob_content (hash, blake3) VALUES (?, ?)", hash, blake3Hex);
+      },
+    };
   }
 
   private meta(key: string): string | null {
@@ -1454,19 +1898,30 @@ export class UserDO {
           if (snapshot.closed) {
             coord.end(attachment.irohHex, attachment.sid);
           } else {
-            const record = (heads: SyncWatermark[]) => {
-              if (coord.get(attachment.irohHex)?.session_id === attachment.sid) {
-                coord.advance(attachment.irohHex, attachment.sid, heads);
-              } else {
-                coord.own(attachment.irohHex, attachment.sid, heads);
-              }
-            };
-            // A D1-resident log answers asynchronously; the watermark
-            // is recorded when the heads arrive. A failed read leaves
-            // the previous watermark, which only resumes from earlier.
-            const heads = events.heads();
-            if (heads instanceof Promise) heads.then(record, () => {});
-            else record(heads);
+            const owned = coord.ownerOf(attachment.irohHex) === attachment.sid;
+            // The watermark holds every author's head, so it is
+            // rewritten only when the heads changed since this session
+            // last wrote it; otherwise the session is only kept alive
+            // (#30258). A woken object has no record and writes once.
+            const version = log.residency === "do" ? log.store.headsVersion() : null;
+            if (owned && version !== null && this.settledHeads.get(attachment.sid) === version) {
+              coord.touch(attachment.irohHex, attachment.sid);
+            } else {
+              const record = (heads: SyncWatermark[]) => {
+                if (owned) {
+                  coord.advance(attachment.irohHex, attachment.sid, heads);
+                } else {
+                  coord.own(attachment.irohHex, attachment.sid, heads);
+                }
+                if (version !== null) this.settledHeads.set(attachment.sid, version);
+              };
+              // A D1-resident log answers asynchronously; the watermark
+              // is recorded when the heads arrive. A failed read leaves
+              // the previous watermark, which only resumes from earlier.
+              const heads = events.heads();
+              if (heads instanceof Promise) heads.then(record, () => {});
+              else record(heads);
+            }
           }
         }
         this.saveBridgeSession(attachment.sid, snapshot);
@@ -1519,7 +1974,24 @@ export class UserDO {
 
   private forgetBridgeSession(socket: WsSocketLike, sid: string | null): void {
     this.liveSessions.delete(socket);
+    if (sid !== null) this.settledHeads.delete(sid);
     if (sid !== null) {
+      const stateRows = this.state.storage.sql
+        .exec("SELECT state FROM bridge_ws_sessions WHERE sid = ?", sid)
+        .toArray();
+      if (stateRows.length > 0) {
+        try {
+          const parsed = JSON.parse(String(stateRows[0].state)) as { peerReceiptId?: unknown };
+          if (typeof parsed.peerReceiptId === "string" && parsed.peerReceiptId.length > 0) {
+            this.state.storage.sql.exec(
+              "DELETE FROM bridge_meta WHERE key = ?",
+              `bridge:verified-peer:${parsed.peerReceiptId}`,
+            );
+          }
+        } catch {
+          /* Ignore unreadable snapshot during cleanup. */
+        }
+      }
       const rows = this.state.storage.sql
         .exec("SELECT tenant_id, peer_id FROM sync_coord WHERE session_id = ? AND state = 'active'", sid)
         .toArray();
@@ -1560,6 +2032,20 @@ export class UserDO {
       closeQuietly(socket, 1011, "session_lost");
       return null;
     }
+    if (this.bridgeStore().metaGet("bridge:b02:revocations:v1") !== null) {
+      try {
+        new BridgeRevocationRegistry(this.bridgeStore()).check(
+          attachment.irohHex,
+          [],
+          Date.now(),
+          attachment.bindingId,
+        );
+      } catch {
+        this.forgetBridgeSession(socket, attachment.sid);
+        closeQuietly(socket, 1008, "bridge_peer_revoked");
+        return null;
+      }
+    }
     return this.openBridgeSession(socket, attachment, snapshot);
   }
 
@@ -1568,6 +2054,29 @@ export class UserDO {
     await this.ready;
     // Binary frames only: the bridge has no text frames.
     if (typeof message === "string") return;
+    if (message.byteLength > DEFAULT_BRIDGE_LIMITS.maxBatchBytes + 1) {
+      this.endBridgeSocket(ws);
+      closeQuietly(ws, 1009, "frame_too_large");
+      return;
+    }
+    const cap = this.requestCap();
+    if (cap !== null) {
+      try {
+        this.admitRequest(cap, this.sourceFence() === null);
+      } catch (e) {
+        if (e instanceof RetryableRefusal) {
+          try {
+            ws.send(sessionErrorFrame(e.code, e.message));
+          } catch {
+            // Socket may already be closing.
+          }
+          this.endBridgeSocket(ws);
+          closeQuietly(ws, 1008, e.code);
+          return;
+        }
+        throw e;
+      }
+    }
     const transport = this.bridgeSessionFor(ws);
     if (!transport) return;
     await transport.deliver(new Uint8Array(message));
@@ -1594,6 +2103,24 @@ export class UserDO {
 
   async fetch(req: Request): Promise<Response> {
     const res = await this.handle(req);
+    if (req.method === "GET") {
+      try {
+        if (new URL(req.url).pathname.startsWith("/v1/blobs/")) {
+          res.headers.set("cache-control", "private, no-store");
+          res.headers.set("x-content-type-options", "nosniff");
+          res.headers.set("referrer-policy", "no-referrer");
+        }
+      } catch {
+        // Ignore malformed URLs.
+      }
+    }
+    if (this.verifiedRequests.has(req) && res.status !== 101) {
+      try {
+        res.headers.set(HDR_REGISTRY_VERIFIED, "1");
+      } catch {
+        // An immutable answer goes without it: the door just reads fresh.
+      }
+    }
     // #5863 §2.3: every successful answer names the watermark it was
     // served at (a write: the one it committed at).
     if (res.status < 400 && res.status !== 101 && this.meta("binding_id") !== null) {
@@ -1605,6 +2132,14 @@ export class UserDO {
   private async handle(req: Request): Promise<Response> {
     await this.ready;
     try {
+      // #29625: a writer changed this binding's registry row; read it
+      // again on the next stamped request. Needs no routing context,
+      // because dropping a stamp can only cause one more central read.
+      if (req.headers.get(HDR_REGISTRY_DROP) === "1" && new URL(req.url).pathname === REGISTRY_DROP_PATH) {
+        if (req.method !== "POST") throw new FailClosed(405, "method_not_allowed", "registry drop requires POST");
+        this.registryStamps.drop();
+        return new Response(null, { status: 204 });
+      }
       const { bindingId, jurisdiction, clientSideEncryption } = this.guard(req);
       const url = new URL(req.url);
       const isMigration = url.pathname.startsWith("/v1/migration/");
@@ -1615,10 +2150,38 @@ export class UserDO {
       const sourceFenced = this.sourceFence() !== null;
       const targetStaged = this.stagedTarget() !== null;
       const targetActivated = this.env.TENANT_DB_ID === undefined || this.meta("migration_activated") !== null;
-      if (!isMigration && !sourceFenced && !targetStaged && targetActivated) {
-        this.state.storage.sql.exec(
-          "INSERT INTO meta (key, value) VALUES ('requests', '1') ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1",
-        );
+      // The worker's own operator calls (holder sync #29536, the meter
+      // rollup #23109) are not tenant requests: they neither count nor
+      // meet the request cap. Only the worker sets their headers; the
+      // front door strips both from client requests.
+      const internalCall = req.headers.get(HDR_BLOB_HOLDER) === "1" || req.headers.get(HDR_METER_ROLLUP) === "1";
+      // #29625: a request routed on a registry row the object has not
+      // verified is checked against the central row before anything
+      // else runs; a stale one is refused for the front door to retry.
+      const registryStamp = req.headers.get(HDR_REGISTRY_STAMP);
+      const readStamp = this.registryStampReader(bindingId, jurisdiction);
+      if (registryStamp !== null && !isMigration && !internalCall && readStamp !== null) {
+        // #30040: a write the front door routed on a cached row read
+        // nothing central on its way in, so it is trusted for a
+        // shorter time: a suspension reaches writes within it.
+        const cachedWrite =
+          req.headers.get(HDR_REGISTRY_CACHED) === "1" && req.method !== "GET" && req.method !== "HEAD";
+        const verified = await this.registryStamps
+          .checkStamp(registryStamp, readStamp, cachedWrite ? REGISTRY_WRITE_VERIFY_MAX_AGE_MS : undefined)
+          .then(
+            () => true,
+            (e: unknown) => {
+              // A tenant script that could not reach TenantOpsDO has
+              // not verified the stamp, and says nothing; a stale
+              // stamp is refused as it is for the hosted UserDO.
+              if (e instanceof StampReadUnavailable) return false;
+              throw e;
+            },
+          );
+        if (verified) this.verifiedRequests.add(req);
+      }
+      if (!isMigration && !internalCall && !sourceFenced && !targetStaged && targetActivated) {
+        this.countRequest();
       }
       const isUsage = url.pathname === "/v1/usage" && req.method === "GET";
       // Migration control is never capped: a capped tenant must still
@@ -1640,8 +2203,9 @@ export class UserDO {
       // caller holding no live nonce. Exempt reads do not count
       // toward the window either; the export proof checks are
       // unchanged.
-      const capExempt = req.method === "GET" && CAP_EXEMPT_PATHS.has(url.pathname);
-      if (requestCap !== null && !capExempt) this.admitRequest(requestCap, !sourceFenced);
+      const capExempt =
+        req.method === "GET" && (CAP_EXEMPT_PATHS.has(url.pathname) || url.pathname.startsWith(EXPORT_BLOB_PREFIX));
+      if (requestCap !== null && !capExempt && !internalCall) this.admitRequest(requestCap, !sourceFenced);
       // #15483: the placement fact, then the request's own contract
       // preconditions. A caller that presents a placement generation
       // must present the current one (#5867 §2.3); one that names a
@@ -1691,10 +2255,21 @@ export class UserDO {
           },
         });
       }
+      if (url.pathname === METER_ROLLUP_PATH && req.method === "GET") {
+        if (req.headers.get(HDR_METER_ROLLUP) !== "1") throw new FailClosed(404, "not_found", "no such route");
+        // Content-free (#23109): counts and byte totals only.
+        const usage = this.usage();
+        const log = this.eventLog();
+        return json({
+          ...usage,
+          log_head: log.residency === "do" ? log.store.logHead() : await log.store.logHead(),
+          budget_step: (await this.tenantBudget()).step,
+        });
+      }
       if (isUsage) {
         const usage = this.usage();
         const ceiling = this.ceilingBytes();
-        const budgetStep = this.budget().step;
+        const budget = await this.tenantBudget();
         const now = Date.now();
         const current = requestCap === null ? null : this.requestWindow(requestCap.windowMs, now);
         return json({
@@ -1710,7 +2285,8 @@ export class UserDO {
           window_resets_at_ms:
             requestCap === null || current === null || current.count === 0 ? null : current.start + requestCap.windowMs,
           at_request_cap: requestCap !== null && current !== null && current.count >= requestCap.ceiling,
-          budget_step: budgetStep,
+          budget_step: budget.step,
+          budget_planes: budget.planes,
           watermark: this.head().watermark,
         });
       }
@@ -1763,7 +2339,7 @@ export class UserDO {
           {
             committed: true,
             pendingDelivery: (await store.waitingCount()) > 0,
-            acceptedBy: (await store.heads()).some((h) => h.next_seq > 0) ? bindingId : null,
+            acceptedBy: (await store.hasAppliedChain()) ? bindingId : null,
             retainedUntil: null,
           },
           new Date().toISOString(),
@@ -1786,117 +2362,162 @@ export class UserDO {
       // names this binding, a monotonic sequence and a validity
       // window, and replaces the tenant's projection in one write.
       if (url.pathname === "/v1/bridge/b02-snapshot" && req.method === "POST") {
-        const irohHex = this.requireIroh(req);
-        const body = await readBytesUpTo(req, B02_SNAPSHOT_MAX_BYTES);
-        if (body === null) throw bodyTooLarge(B02_SNAPSHOT_MAX_BYTES);
-        await this.bridgeProof(req, bindingId, irohHex, "b02-snapshot", body);
-        const snapshot = parseB02SnapshotWire(body);
-        this.commitPoint();
-        const result = new BridgeRevocationRegistry(this.bridgeStore()).install(snapshot, bindingId, Date.now());
-        return json({
-          installed: result.installed,
-          sequence: result.sequence,
-          records: snapshot.records.length,
-          expires_at_ms: snapshot.expiresAtMs,
-        });
+        return this.withNextNonce(
+          req,
+          await this.serializedWrite(async () => {
+            const irohHex = this.requireIroh(req);
+            const body = await readBytesUpTo(req, B02_SNAPSHOT_MAX_BYTES);
+            if (body === null) throw bodyTooLarge(B02_SNAPSHOT_MAX_BYTES);
+            await this.bridgeProof(req, bindingId, irohHex, "b02-snapshot", body);
+            const snapshot = parseB02SnapshotWire(body);
+            await this.admitWrite("journal_append", body.byteLength);
+            this.commitPoint();
+            const result = new BridgeRevocationRegistry(this.bridgeStore()).install(snapshot, bindingId, Date.now());
+            return json({
+              installed: result.installed,
+              sequence: result.sequence,
+              records: snapshot.records.length,
+              expires_at_ms: snapshot.expiresAtMs,
+            });
+          }),
+        );
       }
       if (url.pathname === "/v1/bridge/heads" && req.method === "GET") {
         const irohHex = this.requireIroh(req);
         await this.bridgeProof(req, bindingId, irohHex, "heads", new Uint8Array(0));
-        return json({ heads: await this.eventLog().store.heads() });
+        return this.withNextNonce(req, json({ heads: await this.eventLog().store.heads() }));
       }
       if (url.pathname === "/v1/bridge/push" && req.method === "POST") {
-        const irohHex = this.requireIroh(req);
-        const body = await readBytesUpTo(req, DEFAULT_BRIDGE_LIMITS.maxBatchBytes);
-        if (body === null) {
-          throw new FailClosed(
-            413,
-            "batch_too_large",
-            `push body is larger than the ${DEFAULT_BRIDGE_LIMITS.maxBatchBytes}-byte batch bound`,
-          );
-        }
-        const peer = await this.bridgeProof(req, bindingId, irohHex, "push", body);
-        const store: SyncEventStore = this.eventLog().store;
-        const rawEvents = decodeBatch(body, DEFAULT_BRIDGE_LIMITS);
-        const receipt = mintVerifiedBridgeBatch(peer, body);
-        const admission = await admitHostedBridgeBatch({
-          journal: this.bridgeStore(),
-          eventStore: store,
-          receipt,
-          bindingId,
-          topic: "push",
-          wireBatch: body,
-          rawEvents,
-          nowMs: Date.now(),
-          currentTimeMs: () => Date.now(),
-          prepareHooks: this.env.BRIDGE_PREPARE_HOOKS,
-          outboxHooks: this.env.BRIDGE_OUTBOX_HOOKS,
-          preflight: async (events) => {
-            // The storage ceiling is checked after strict whole-batch
-            // decode, still before prepare hooks or any retained write.
-            let newBytes = 0;
-            for (const event of events) {
-              if (!(await store.heldEvent(event.id))) newBytes += event.bytes.length;
+        return this.withNextNonce(
+          req,
+          await this.serializedWrite(async () => {
+            const irohHex = this.requireIroh(req);
+            const body = await readBytesUpTo(req, DEFAULT_BRIDGE_LIMITS.maxBatchBytes);
+            if (body === null) {
+              throw new FailClosed(
+                413,
+                "batch_too_large",
+                `push body is larger than the ${DEFAULT_BRIDGE_LIMITS.maxBatchBytes}-byte batch bound`,
+              );
             }
-            await this.admitEventLogWrite(newBytes);
-          },
-          beforeCommit: () => this.commitPoint(),
-          afterCommit: (committed) => {
-            if (
-              committed.some(
-                (outcome) => outcome.kind === "accepted" || outcome.kind === "waiting" || outcome.kind === "fork",
-              )
-            ) {
-              this.commit();
-            }
-          },
-        });
-        const outcomes = admission.outcomes;
-        // Fork proofs remain stored as evidence and are returned as
-        // durable conflict reports; this path never selects a branch.
-        return json({
-          outcomes: outcomes.map(serializeOutcome),
-          heads: await store.heads(),
-          conflicts: await store.conflictReports(),
-        });
+            const peer = await this.bridgeProof(req, bindingId, irohHex, "push", body);
+            const store: SyncEventStore = this.eventLog().store;
+            const rawEvents = decodeBatch(body, DEFAULT_BRIDGE_LIMITS);
+            const batchHeadsOnly = req.headers.get("x-bridge-heads-for") === "batch";
+            const batchAuthors = new Set<string>();
+            const receipt = mintVerifiedBridgeBatch(peer, body);
+            const admission = await admitHostedBridgeBatch({
+              journal: this.bridgeStore(),
+              eventStore: store,
+              receipt,
+              bindingId,
+              topic: "push",
+              wireBatch: body,
+              rawEvents,
+              nowMs: Date.now(),
+              currentTimeMs: () => Date.now(),
+              prepareHooks: this.env.BRIDGE_PREPARE_HOOKS,
+              outboxHooks: this.env.BRIDGE_OUTBOX_HOOKS,
+              preflight: async (events) => {
+                for (const event of events) batchAuthors.add(event.authorHex);
+                // The storage ceiling is checked after strict whole-batch
+                // decode, still before prepare hooks or any retained write.
+                let newBytes = 0;
+                const held = store.heldIds ? await store.heldIds(events.map((event) => event.id)) : null;
+                for (const event of events) {
+                  const isHeld = held ? held.has(event.id) : (await store.heldEvent(event.id)) !== null;
+                  if (!isHeld) newBytes += event.bytes.length;
+                }
+                await this.admitEventLogWrite(newBytes);
+              },
+              beforeCommit: () => this.commitPoint(),
+              afterCommit: (committed) => {
+                if (
+                  committed.some(
+                    (outcome) => outcome.kind === "accepted" || outcome.kind === "waiting" || outcome.kind === "fork",
+                  )
+                ) {
+                  this.commit();
+                }
+              },
+            });
+            const outcomes = admission.outcomes;
+            // Fork proofs remain stored as evidence and are returned as
+            // durable conflict reports; this path never selects a branch.
+            return json({
+              outcomes: outcomes.map(serializeOutcome),
+              // A caller that already holds the heads asks for its
+              // batch's authors only (#29956), and is spared every
+              // author's chain on every batch.
+              heads: batchHeadsOnly ? await store.heads([...batchAuthors]) : await store.heads(),
+              // And their conflicts alone (#30230); a push without the
+              // header still gets every fork's report.
+              conflicts: batchHeadsOnly
+                ? await store.conflictReports([...batchAuthors])
+                : await store.conflictReports(),
+            });
+          }),
+        );
       }
       if (url.pathname === "/v1/bridge/pull" && req.method === "POST") {
         const irohHex = this.requireIroh(req);
-        const text = await readTextUpTo(req, 64 * 1024);
-        if (text === null) throw bodyTooLarge(64 * 1024);
-        await this.bridgeProof(req, bindingId, irohHex, "pull", new TextEncoder().encode(text));
+        const rawBytes = await readBytesUpTo(req, PULL_BODY_MAX);
+        if (rawBytes === null) throw bodyTooLarge(PULL_BODY_MAX);
+        await this.bridgeProof(req, bindingId, irohHex, "pull", rawBytes);
         const store: SyncEventStore = this.eventLog().store;
         let positions = new Map<string, number>();
         let maxEvents = DEFAULT_BRIDGE_LIMITS.maxBatchEvents;
         try {
-          const parsed = JSON.parse(text) as {
-            positions?: { author: string; next_seq: number }[];
-            max_events?: number;
-          };
-          for (const p of parsed.positions ?? []) positions.set(p.author, p.next_seq);
-          if (parsed.max_events !== undefined) {
-            maxEvents = Math.max(1, Math.min(512, Math.floor(parsed.max_events)));
+          const text = new TextDecoder("utf-8", { fatal: true }).decode(rawBytes);
+          const parsed: unknown = JSON.parse(text);
+          if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+            throw new Error("pull body must be object");
+          }
+          const body = parsed as { positions?: unknown; max_events?: unknown };
+          if (body.positions !== undefined) {
+            if (!Array.isArray(body.positions)) throw new Error("positions must be array");
+            for (const p of body.positions) {
+              if (
+                typeof p !== "object" ||
+                p === null ||
+                typeof (p as { author?: unknown }).author !== "string" ||
+                typeof (p as { next_seq?: unknown }).next_seq !== "number" ||
+                !Number.isSafeInteger((p as { next_seq: number }).next_seq) ||
+                (p as { next_seq: number }).next_seq < 0
+              ) {
+                throw new Error("invalid position");
+              }
+              positions.set((p as { author: string }).author, (p as { next_seq: number }).next_seq);
+            }
+          }
+          if (body.max_events !== undefined) {
+            if (
+              typeof body.max_events !== "number" ||
+              !Number.isFinite(body.max_events) ||
+              !Number.isSafeInteger(body.max_events)
+            ) {
+              throw new Error("max_events must be finite integer");
+            }
+            maxEvents = Math.max(1, Math.min(512, body.max_events));
           }
         } catch {
-          throw new FailClosed(400, "invalid_pull", "pull body must be JSON positions");
+          throw new FailClosed(400, "invalid_pull", "pull body must be valid JSON positions");
         }
         // The sync set beyond the caller's per-author frontiers, in
         // key order, bounded in count and bytes. Positions are the
         // resumption mechanism: a caller that lost state pulls from
-        // zero and replays into its empty store.
-        const entries = (await store.syncEntries())
-          .filter((e) => e.seq >= (positions.get(e.author) ?? 0))
-          .sort((a, b) => (a.author < b.author ? -1 : a.author > b.author ? 1 : a.seq - b.seq));
+        // zero and replays into its empty store. Both stores read only
+        // the authors past their frontier, not the whole sync set.
+        const log = this.eventLog();
+        const page =
+          log.residency === "do"
+            ? log.store.eventsFrom(positions, maxEvents)
+            : await log.store.eventsFrom(positions, maxEvents);
         const batch: Uint8Array[] = [];
         let batchBytes = 4; // the encoded count prefix encodeBatch writes
-        let more = false;
-        for (const entry of entries) {
-          const held = await store.heldEvent(entry.id);
-          if (!held) continue;
-          if (
-            batch.length >= maxEvents ||
-            batchBytes + encodedEventBytes(held.bytes) > DEFAULT_BRIDGE_LIMITS.maxBatchBytes
-          ) {
+        let more = page.more;
+        for (const held of page.events) {
+          if (batchBytes + encodedEventBytes(held.bytes) > DEFAULT_BRIDGE_LIMITS.maxBatchBytes) {
             if (batch.length === 0) {
               // The first event alone cannot fit any batch under
               // the bound: refuse by name rather than answer with
@@ -1914,14 +2535,109 @@ export class UserDO {
           batch.push(held.bytes);
           batchBytes += encodedEventBytes(held.bytes);
         }
-        return new Response(encodeBatch(batch), {
-          status: 200,
-          headers: {
-            "content-type": "application/octet-stream",
-            "x-bridge-more": more ? "1" : "0",
-            "x-bridge-heads": JSON.stringify(await store.heads()),
-          },
-        });
+        // The heads travel in a header while they are small. A store with
+        // many authors would pass what a response header may carry, so
+        // past PULL_HEADS_HEADER_MAX they are left out and marked, and
+        // the caller reads them from the heads leg (#29872).
+        // A caller that reads heads only from the last page says so
+        // (#29894), and a page with more then skips reading every
+        // author's chain.
+        const headsAtEnd = req.headers.get("x-bridge-heads-at-end") === "1";
+        const headers: Record<string, string> = {
+          "content-type": "application/octet-stream",
+          "x-bridge-more": more ? "1" : "0",
+        };
+        const heads = headsAtEnd && more ? null : JSON.stringify(await store.heads());
+        if (heads !== null && heads.length <= PULL_HEADS_HEADER_MAX) headers["x-bridge-heads"] = heads;
+        else headers["x-bridge-heads-omitted"] = "1";
+        return this.withNextNonce(req, new Response(encodeBatch(batch), { status: 200, headers }));
+      }
+      // A paged export (#29830 slice 2): the same objects as the export
+      // below, a bounded page at a time in (author, seq) order, each
+      // listing its cited blobs by hash, and the blobs read apart, one
+      // streamed body each. Nothing holds the whole store. The caller
+      // keeps the event watermark of its first page and starts again
+      // if a later page names another; build_export sorts the objects
+      // and computes the digest over the assembled set.
+      if (url.pathname === "/v1/bridge/export/objects" && req.method === "GET") {
+        const irohHex = this.requireIroh(req);
+        await this.bridgeProof(req, bindingId, irohHex, "export", new Uint8Array(0));
+        let cursor: { author: string; seq: number } | null;
+        try {
+          cursor = parseExportCursor(url.searchParams.get("after"));
+        } catch (e) {
+          throw new FailClosed(400, "invalid_cursor", e instanceof Error ? e.message : String(e));
+        }
+        const rawLimit = url.searchParams.get("limit");
+        const limit = rawLimit === null ? EXPORT_PAGE_DEFAULT : Number(rawLimit);
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > EXPORT_PAGE_MAX) {
+          throw new FailClosed(400, "invalid_limit", `limit must be an integer from 1 to ${EXPORT_PAGE_MAX}`);
+        }
+        const log = this.eventLog();
+        const bucket = blobsBindingFor(this.env, jurisdiction as Jurisdiction);
+        const read = await log.store.appliedEventsAfter(cursor, limit + 1);
+        const page: typeof read = [];
+        let bytes = 0;
+        for (const event of read.slice(0, limit)) {
+          if (page.length > 0 && bytes + event.bytes.length > EXPORT_PAGE_BYTES) break;
+          page.push(event);
+          bytes += event.bytes.length;
+        }
+        const more = page.length < read.length;
+        const watermark = await log.store.appliedCount();
+        try {
+          const blobRows = this.exportPageBlobs(page);
+          const sets = await produceExportSets(
+            page,
+            blobRows,
+            async (hash) => {
+              const obj = await bucket.get(blobObjectKey(bindingId, hash, clientSideEncryption));
+              if (!obj) return null;
+              return new Uint8Array(await new Response(obj.body).arrayBuffer());
+            },
+            { contentIndex: this.blobContentIndex(), withBlobBytes: false },
+          );
+          const last = page[page.length - 1];
+          return this.withNextNonce(
+            req,
+            json({
+              objects: exportSetsToWire(sets).objects,
+              next: more && last ? `${last.author}:${last.seq}` : null,
+              watermarks: { events: { residency: log.residency, watermark } },
+            }),
+          );
+        } catch (e) {
+          if (e instanceof ExportProductionError) {
+            throw new FailClosed(502, "export_production_failed", e.message);
+          }
+          throw e;
+        }
+      }
+      if (url.pathname.startsWith(EXPORT_BLOB_PREFIX) && req.method === "GET") {
+        const irohHex = this.requireIroh(req);
+        await this.bridgeProof(req, bindingId, irohHex, "export", new Uint8Array(0));
+        const hash = url.pathname.slice(EXPORT_BLOB_PREFIX.length);
+        if (!/^[0-9a-f]{64}$/.test(hash)) {
+          throw new FailClosed(400, "invalid_hash", "a blob is named by its SHA-256 hex");
+        }
+        const held = this.state.storage.sql.exec("SELECT size FROM blobs WHERE hash = ?", hash).toArray();
+        if (held.length === 0) throw new FailClosed(404, "blob_not_found", "this store does not reference that blob");
+        const bucket = blobsBindingFor(this.env, jurisdiction as Jurisdiction);
+        const obj = await bucket.get(blobObjectKey(bindingId, hash, clientSideEncryption));
+        if (!obj) {
+          throw new FailClosed(
+            502,
+            "export_production_failed",
+            `blob ${hash} is referenced by this store but R2 cannot produce it`,
+          );
+        }
+        return this.withNextNonce(
+          req,
+          new Response(obj.body, {
+            status: 200,
+            headers: { "content-type": "application/octet-stream", "content-length": String(held[0].size) },
+          }),
+        );
       }
       if (url.pathname === "/v1/bridge/export" && req.method === "GET") {
         // §6 export production (slice 4b, #13157): the applied
@@ -1944,17 +2660,35 @@ export class UserDO {
           // log lives — this DO until a rehome flips it to D1 — and
           // the bundle stamps the event watermark beside the DO's
           // state watermark, so an import knows both halves replayed.
+          //
+          // The state half (#15538 state-payload design §7): every kv
+          // row and the DO head, read together in this synchronous
+          // turn before anything is awaited, so no write can land
+          // between them — the rows are exactly the ones the head
+          // counts. No meta row travels: those are this object's own
+          // operational state. SQLite's default BINARY collation
+          // orders keys by bytes, the order the verifier checks.
+          const stateKv = this.state.storage.sql
+            .exec("SELECT key, value FROM kv ORDER BY key")
+            .toArray()
+            .map((r) => ({ key: String(r.key), value: String(r.value) }));
+          const state: ExportStatePayload = {
+            format: HOSTED_STATE_FORMAT_V1,
+            watermark: this.head().watermark,
+            kv: stateKv,
+          };
           const { watermarks, ...sets } = await produceTwoSourceExport(
             { residency: log.residency, appliedEvents: () => log.store.appliedEvents() },
-            this.head().watermark,
+            state.watermark,
             blobRows,
             async (hash) => {
               const obj = await bucket.get(blobObjectKey(bindingId, hash, clientSideEncryption));
               if (!obj) return null;
               return new Uint8Array(await new Response(obj.body).arrayBuffer());
             },
+            { contentIndex: this.blobContentIndex() },
           );
-          return json({ ...exportSetsToWire(sets), watermarks });
+          return json({ ...exportSetsToWire(sets), watermarks, state });
         } catch (e) {
           if (e instanceof ExportProductionError) {
             throw new FailClosed(502, "export_production_failed", e.message);
@@ -1988,63 +2722,122 @@ export class UserDO {
         this.openBridgeSession(server, attachment);
         return new Response(null, { status: 101, webSocket: client } as unknown as ResponseInit);
       }
+      if (url.pathname === "/v1/log" || url.pathname.startsWith("/v1/log/")) {
+        // #22870: the tenant's own commit order and consumer groups.
+        const run = async () => {
+          const log = this.eventLog();
+          if (log.residency === "do") {
+            const store = log.store;
+            return await handleLogRoute(
+              req,
+              url,
+              {
+                logOffsetsReady: () => store.logOffsetsReady(),
+                logHead: () => store.logHead(),
+                logOffsetsAfter: (after, limit) => store.logOffsetsAfter(after, limit),
+                eventAt: async (author, seq) => store.storedAt(author, seq),
+              },
+              durableConsumerSql(this.state.storage.sql as never),
+            );
+          }
+          const store = log.store;
+          await store.ensureSchemaOnce();
+          return await handleLogRoute(
+            req,
+            url,
+            {
+              logOffsetsReady: () => store.logOffsetsReady(),
+              logHead: () => store.logHead(),
+              logOffsetsAfter: (after, limit) => store.logOffsetsAfter(after, limit),
+              eventAt: async (author, seq) => {
+                const event = await store.storedEvent(author, seq);
+                return event === null ? null : { id: event.id, bytes: event.bytes };
+              },
+              eventsInOffsetRange: (from, to) => store.eventsInOffsetRange(from, to),
+            },
+            d1ConsumerSql(this.env.TENANT_DB as never),
+          );
+        };
+        const res = req.method === "GET" ? await run() : await this.serializedWrite(run);
+        if (res !== null) return res;
+      }
+      if (url.pathname === "/v1/blob-holders/sync" && req.method === "POST") {
+        return await this.serializedWrite(async () =>
+          json(await this.syncBlobHolders(req, url, bindingId, jurisdiction as Jurisdiction, clientSideEncryption)),
+        );
+      }
       const blobHashMatch = url.pathname.match(/^\/v1\/blobs\/([0-9a-f]{64})$/);
       if (url.pathname === "/v1/blobs" && req.method === "PUT") {
-        // Bounded read (#11337): a blob larger than the whole
-        // ceiling can never fit, so the ceiling bounds the read too.
-        const limit = requestBodyLimit(this.env.USER_CEILING_BYTES);
-        const tooLarge = (requested: number) =>
-          this.ceilingBytes() === null ? bodyTooLarge(limit) : this.headroomRefusal(limit, requested);
-        const declared = req.headers.get("content-length");
-        if (declared !== null && Number(declared) > limit) throw tooLarge(Number(declared));
-        const bytes = await readBytesUpTo(req, limit);
-        if (bytes === null) throw tooLarge(limit + 1);
-        const digest = await crypto.subtle.digest("SHA-256", bytes);
-        const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-        const bucket = blobsBindingFor(this.env, jurisdiction as Jurisdiction);
-        // Content-addressed dedup, scoped by the §7 choice
-        // (blobObjectKey): plaintext bytes are stored once,
-        // whoever uploads them; client-encrypted bytes are stored
-        // once per binding. Either way the reference row below is
-        // what grants THIS user access.
-        const priorRef = this.state.storage.sql.exec("SELECT hash FROM blobs WHERE hash = ?", hash).toArray();
-        this.admitWrite("write", priorRef.length === 0 ? bytes.byteLength : 0);
-        const key = blobObjectKey(bindingId, hash, clientSideEncryption);
-        const existing = await bucket.head(key);
-        if (!existing) await bucket.put(key, bytes);
-        const createdAt = new Date().toISOString();
-        // #15538: the tenant's D1 record is authoritative, so it is
-        // written first. If it fails, no serving row is added and the
-        // bytes stay invisible to this user, as below. If the serving
-        // row then fails (a freeze), the record holds a reference the
-        // index lacks, which reconcileServingIndex adds back.
-        const refs = await this.tenantBlobRefs();
-        if (refs !== null) {
-          this.assertNotFenced();
-          try {
-            await refs.record({ hash, size: bytes.byteLength, owner: bindingId, created_at: createdAt });
-          } catch {
-            throw tenantDbUnavailable();
+        return await this.serializedWrite(async () => {
+          // Bounded read (#11337): a blob larger than the whole
+          // ceiling can never fit, so the ceiling bounds the read too.
+          const limit = requestBodyLimit(this.env.USER_CEILING_BYTES);
+          const tooLarge = (requested: number) =>
+            this.ceilingBytes() === null ? bodyTooLarge(limit) : this.headroomRefusal(limit, requested);
+          const declared = req.headers.get("content-length");
+          if (declared !== null && Number(declared) > limit) throw tooLarge(Number(declared));
+          const bytes = await readBytesUpTo(req, limit);
+          if (bytes === null) throw tooLarge(limit + 1);
+          const digest = await crypto.subtle.digest("SHA-256", bytes);
+          const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+          const bucket = blobsBindingFor(this.env, jurisdiction as Jurisdiction);
+          // Content-addressed dedup, scoped by the §7 choice
+          // (blobObjectKey): plaintext bytes are stored once,
+          // whoever uploads them; client-encrypted bytes are stored
+          // once per binding. Either way the reference row below is
+          // what grants THIS user access. The reported `deduped` flag
+          // stays tenant-local so callers cannot probe another user's
+          // plaintext blob hash.
+          const priorRef = this.state.storage.sql.exec("SELECT hash FROM blobs WHERE hash = ?", hash).toArray();
+          await this.admitWrite("write", priorRef.length === 0 ? bytes.byteLength : 0);
+          const key = blobObjectKey(bindingId, hash, clientSideEncryption);
+          // #29536: register this binding as a holder of shared
+          // plaintext bytes before they are reused, so the holder
+          // ledger never collects bytes a reference still needs. A
+          // `restage` answer means the bytes were fenced for delete:
+          // put them again instead of trusting a head that may race
+          // the delete.
+          let restage = false;
+          if (!clientSideEncryption && priorRef.length === 0) {
+            const admitted = await this.blobHolderCall(jurisdiction as Jurisdiction, hash, bindingId, "admit");
+            restage = admitted?.action === "restage";
           }
-        }
-        // Re-checked after the R2 awaits: a freeze may have landed
-        // while they ran. Bytes put above with no reference row stay
-        // invisible to this user and are left to the safe GC.
-        this.commitPoint();
-        this.state.storage.sql.exec(
-          "INSERT INTO blobs (hash, size, owner, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(hash) DO NOTHING",
-          hash,
-          bytes.byteLength,
-          bindingId,
-          createdAt,
-        );
-        if (priorRef.length === 0) this.commit();
-        return json({
-          hash,
-          size: bytes.byteLength,
-          stored: true,
-          deduped: !!existing,
-          client_side_encryption: clientSideEncryption,
+          const existing = restage ? null : await bucket.head(key);
+          if (!existing) await bucket.put(key, bytes);
+          const createdAt = new Date().toISOString();
+          // #15538: the tenant's D1 record is authoritative, so it is
+          // written first. If it fails, no serving row is added and the
+          // bytes stay invisible to this user, as below. If the serving
+          // row then fails (a freeze), the record holds a reference the
+          // index lacks, which reconcileServingIndex adds back.
+          const refs = await this.tenantBlobRefs();
+          if (refs !== null) {
+            this.assertNotFenced();
+            try {
+              await refs.record({ hash, size: bytes.byteLength, owner: bindingId, created_at: createdAt });
+            } catch {
+              throw tenantDbUnavailable();
+            }
+          }
+          // Re-checked after the R2 awaits: a freeze may have landed
+          // while they ran. Bytes put above with no reference row stay
+          // invisible to this user and are left to the safe GC.
+          this.commitPoint();
+          this.state.storage.sql.exec(
+            "INSERT INTO blobs (hash, size, owner, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(hash) DO NOTHING",
+            hash,
+            bytes.byteLength,
+            bindingId,
+            createdAt,
+          );
+          if (priorRef.length === 0) this.commit();
+          return json({
+            hash,
+            size: bytes.byteLength,
+            stored: true,
+            deduped: priorRef.length > 0,
+            client_side_encryption: clientSideEncryption,
+          });
         });
       }
       if (blobHashMatch && req.method === "GET") {
@@ -2058,68 +2851,116 @@ export class UserDO {
           status: 200,
           headers: {
             "content-type": "application/octet-stream",
+            "cache-control": "private, no-store",
+            "x-content-type-options": "nosniff",
+            "referrer-policy": "no-referrer",
             "x-blob-hash": hash,
             "x-blob-size": String(rows[0].size),
           },
         });
       }
       if (blobHashMatch && req.method === "DELETE") {
-        const hash = blobHashMatch[1];
-        const rows = this.state.storage.sql.exec("SELECT hash FROM blobs WHERE hash = ?", hash).toArray();
-        if (rows.length === 0) return json({ error: "not_found" }, 404);
-        // #15538: remove from the authoritative D1 record first. If
-        // that fails the serving row stays and the delete is refused;
-        // if the serving delete then fails, reconcile drops the row.
-        const refs = await this.tenantBlobRefs();
-        if (refs !== null) {
-          this.assertNotFenced();
-          try {
-            await refs.remove(hash);
-          } catch {
-            throw tenantDbUnavailable();
+        return await this.serializedWrite(async () => {
+          const hash = blobHashMatch[1];
+          const rows = this.state.storage.sql.exec("SELECT hash FROM blobs WHERE hash = ?", hash).toArray();
+          if (rows.length === 0) return json({ error: "not_found" }, 404);
+          // #15538: remove from the authoritative D1 record first. If
+          // that fails the serving row stays and the delete is refused;
+          // if the serving delete then fails, reconcile drops the row.
+          const refs = await this.tenantBlobRefs();
+          if (refs !== null) {
+            this.assertNotFenced();
+            try {
+              await refs.remove(hash);
+            } catch {
+              throw tenantDbUnavailable();
+            }
           }
-        }
-        this.commitPoint();
-        this.state.storage.sql.exec("DELETE FROM blobs WHERE hash = ?", hash);
-        this.commit();
-        // The reference is gone, so this user can no longer reach
-        // the bytes. The R2 object itself is deliberately NOT
-        // deleted here: identical content may be referenced by
-        // other users' objects, whose references this DO cannot
-        // see, and deleting shared bytes would break their reads.
-        // Byte reclamation is the GC work (#9935 family), never a
-        // side effect of one user's delete.
-        return json({ hash, deleted: true });
+          this.commitPoint();
+          this.state.storage.sql.exec("DELETE FROM blobs WHERE hash = ?", hash);
+          this.commit();
+          // The reference is gone, so this user can no longer reach
+          // the bytes. Plaintext bytes live under the bare hash and are
+          // deduped across users, whose references this DO cannot see,
+          // so their R2 object is NOT deleted here: deleting shared
+          // bytes would break other users' reads, and reclaiming them
+          // is the cross-tenant GC work (#9935 family).
+          //
+          // Client-encrypted bytes are different (#22238): their key is
+          // `cse/<binding>/<hash>`, deduped only within this binding,
+          // so this object's `blobs` table is their only possible
+          // referencer. Uploads and deletes for this binding run
+          // through the same serialized gate, so no upload can race the
+          // delete below, and the reference rows are already gone, so
+          // no later read can find a reference without bytes. A failed
+          // R2 delete leaves an unreachable orphan, never a broken
+          // reference; the route reports it as `reclaimed: false`.
+          if (!clientSideEncryption) {
+            // #29536: release this binding's holder row last. A failed
+            // release leaves an extra holder, which only delays GC.
+            try {
+              await this.blobHolderCall(jurisdiction as Jurisdiction, hash, bindingId, "release");
+            } catch {
+              // The reference is already gone; the bytes wait for the
+              // next holder sync, which retries this release.
+              this.setMeta(`${HOLDER_RELEASE_PENDING}${hash}`, "1");
+            }
+            return json({ hash, deleted: true, reclaimed: false });
+          }
+          let reclaimed = true;
+          try {
+            await blobsBindingFor(this.env, jurisdiction as Jurisdiction).delete(
+              blobObjectKey(bindingId, hash, clientSideEncryption),
+            );
+          } catch {
+            reclaimed = false;
+          }
+          return json({ hash, deleted: true, reclaimed });
+        });
       }
       const kvMatch = url.pathname.match(/^\/v1\/kv\/([A-Za-z0-9._-]{1,128})$/);
       if (kvMatch && req.method === "PUT") {
-        const prior = this.state.storage.sql
-          .exec("SELECT LENGTH(CAST(value AS BLOB)) AS n FROM kv WHERE key = ?", kvMatch[1])
-          .toArray();
-        const priorBytes = prior.length === 0 ? 0 : Number(prior[0].n);
-        const headroom = this.kvHeadroom(priorBytes);
-        let value: string | null;
-        if (headroom === null) {
-          const limit = requestBodyLimit(this.env.USER_CEILING_BYTES);
-          const declared = req.headers.get("content-length");
-          if (declared !== null && Number(declared) > limit) throw bodyTooLarge(limit);
-          value = await readTextUpTo(req, limit);
-          if (value === null) throw bodyTooLarge(limit);
-        } else {
-          const declared = req.headers.get("content-length");
-          if (declared !== null && Number(declared) > headroom) throw this.headroomRefusal(headroom, Number(declared));
-          value = await readTextUpTo(req, headroom);
-          if (value === null) throw this.headroomRefusal(headroom, headroom + 1);
-        }
-        this.admitWrite("write", new TextEncoder().encode(value).byteLength - priorBytes);
-        this.commitPoint();
-        this.state.storage.sql.exec(
-          "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-          kvMatch[1],
-          value,
-        );
-        this.commit();
-        return json({ key: kvMatch[1], stored: true });
+        return await this.serializedWrite(async () => {
+          const prior = this.state.storage.sql
+            .exec("SELECT LENGTH(CAST(value AS BLOB)) AS n FROM kv WHERE key = ?", kvMatch[1])
+            .toArray();
+          const priorBytes = prior.length === 0 ? 0 : Number(prior[0].n);
+          if (prior.length === 0) {
+            // The trigger-kept meter's count (#29945), not a count of
+            // every key on every new one.
+            const meter = readUsageMeter(this.state.storage.sql);
+            const keyCount =
+              meter?.kvCount ??
+              Number(this.state.storage.sql.exec("SELECT COUNT(*) AS n FROM kv").toArray()[0]?.n ?? 0);
+            if (keyCount >= 65536) {
+              throw new FailClosed(409, "kv_key_limit", "maximum KV key count (65536) reached");
+            }
+          }
+          const headroom = this.kvHeadroom(priorBytes);
+          let value: string | null;
+          if (headroom === null) {
+            const limit = requestBodyLimit(this.env.USER_CEILING_BYTES);
+            const declared = req.headers.get("content-length");
+            if (declared !== null && Number(declared) > limit) throw bodyTooLarge(limit);
+            value = await readTextUpTo(req, limit);
+            if (value === null) throw bodyTooLarge(limit);
+          } else {
+            const declared = req.headers.get("content-length");
+            if (declared !== null && Number(declared) > headroom)
+              throw this.headroomRefusal(headroom, Number(declared));
+            value = await readTextUpTo(req, headroom);
+            if (value === null) throw this.headroomRefusal(headroom, headroom + 1);
+          }
+          await this.admitWrite("write", new TextEncoder().encode(value).byteLength - priorBytes);
+          this.commitPoint();
+          this.state.storage.sql.exec(
+            "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            kvMatch[1],
+            value,
+          );
+          this.commit();
+          return json({ key: kvMatch[1], stored: true });
+        });
       }
       if (kvMatch && req.method === "GET") {
         const rows = this.state.storage.sql.exec("SELECT value FROM kv WHERE key = ?", kvMatch[1]).toArray();
@@ -2127,14 +2968,16 @@ export class UserDO {
         return json({ key: kvMatch[1], value: String(rows[0].value) });
       }
       if (kvMatch && req.method === "DELETE") {
-        // Deletes only shrink usage, so they stay available at
-        // cap — they are how a capped user recovers headroom.
-        const rows = this.state.storage.sql.exec("SELECT key FROM kv WHERE key = ?", kvMatch[1]).toArray();
-        if (rows.length === 0) return json({ error: "not_found" }, 404);
-        this.commitPoint();
-        this.state.storage.sql.exec("DELETE FROM kv WHERE key = ?", kvMatch[1]);
-        this.commit();
-        return json({ key: kvMatch[1], deleted: true });
+        return await this.serializedWrite(async () => {
+          // Deletes only shrink usage, so they stay available at
+          // cap — they are how a capped user recovers headroom.
+          const rows = this.state.storage.sql.exec("SELECT key FROM kv WHERE key = ?", kvMatch[1]).toArray();
+          if (rows.length === 0) return json({ error: "not_found" }, 404);
+          this.commitPoint();
+          this.state.storage.sql.exec("DELETE FROM kv WHERE key = ?", kvMatch[1]);
+          this.commit();
+          return json({ key: kvMatch[1], deleted: true });
+        });
       }
       return json({ error: "not_found" }, 404);
     } catch (e) {

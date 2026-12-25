@@ -282,10 +282,8 @@ impl GamesSocialState {
     /// Hydrate this state namespace from persisted JSON bytes.
     pub(crate) fn from_persisted_bytes(bytes: &[u8]) -> Result<Self, serde_json::Error> {
         let snap: GamesSocialStateSnap = serde_json::from_slice(bytes)?;
-        let board_games: HashMap<String, BoardGameRecord> =
-            snap.board_games.into_iter().collect();
-        let mut irc_channels: HashMap<String, IrcChannel> =
-            snap.irc_channels.into_iter().collect();
+        let board_games: HashMap<String, BoardGameRecord> = snap.board_games.into_iter().collect();
+        let mut irc_channels: HashMap<String, IrcChannel> = snap.irc_channels.into_iter().collect();
         irc_channels.entry("#general".to_owned()).or_default();
         Ok(Self {
             board_games: RwLock::new(board_games),
@@ -918,11 +916,7 @@ async fn api_boards_games_fork(
                 json!({ "ok": false, "error": "not_found" }),
             );
         };
-        let author = req
-            .fork
-            .get("author")
-            .and_then(Value::as_str)
-            .unwrap_or("");
+        let author = req.fork.get("author").and_then(Value::as_str).unwrap_or("");
         let Some(participant) = game
             .participants
             .iter()
@@ -1575,10 +1569,10 @@ async fn phpbb_board_general_html(State(state): State<AppState>) -> Response {
 <head>\n\
   <meta charset=\"utf-8\">\n\
   <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
-  <title>ID phpBB — General Board</title>\n\
+  <title>Forums — General Board</title>\n\
 </head>\n\
 <body>\n\
-  <header><h1>ID phpBB — General Board</h1></header>\n\
+  <header><h1>Forums — General Board</h1></header>\n\
   <nav aria-label=\"Board Navigation\">\n\
     <a href=\"/\">Default View</a>\n\
 {boards_nav}  </nav>\n\

@@ -25,7 +25,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 /// Cookie carrying the account session token.
-pub const ACCOUNT_SESSION_COOKIE: &str = "idp_account_session";
+pub const ACCOUNT_SESSION_COOKIE: &str = "__Host-idp_account_session";
 /// Sessions are short-lived: ten minutes is ample for an approval
 /// act and bounds the value of a leaked cookie.
 pub const SESSION_TTL_SECS: i64 = 600;
@@ -136,11 +136,12 @@ impl SessionStore {
 }
 
 /// The `Set-Cookie` header value carrying a fresh session token.
-/// Scoped to `/account` so the credential is only ever presented
-/// to the account-management surface.
+/// Host-bound by the browser: Secure, Path=/, and no Domain attribute.
+/// Only account-management handlers consume the credential. Existing
+/// unprefixed cookies are not accepted; users establish a fresh session.
 pub fn session_cookie_header(token: &str) -> String {
     format!(
-        "{ACCOUNT_SESSION_COOKIE}={token}; HttpOnly; Path=/account; SameSite=Lax; Max-Age={SESSION_TTL_SECS}"
+        "{ACCOUNT_SESSION_COOKIE}={token}; Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age={SESSION_TTL_SECS}"
     )
 }
 
@@ -204,14 +205,42 @@ mod tests {
     }
 
     #[test]
+    fn account_session_cookie_uses_host_prefix_and_bounded_security_attributes() {
+        let header = session_cookie_header("tok123");
+        let attributes: Vec<_> = header.split(';').map(str::trim).collect();
+
+        // Oracle: RFC 6265bis __Host- cookies require Secure, Path=/,
+        // and no Domain attribute; the server-side session TTL bounds Max-Age.
+        assert_eq!(attributes[0], "__Host-idp_account_session=tok123");
+        assert!(attributes.contains(&"Path=/"));
+        assert!(attributes.contains(&"Secure"));
+        assert!(attributes.contains(&"HttpOnly"));
+        assert!(attributes.contains(&"SameSite=Lax"));
+        assert!(attributes.contains(&"Max-Age=600"));
+        assert!(
+            !attributes
+                .iter()
+                .any(|attribute| attribute.starts_with("Domain="))
+        );
+    }
+
+    #[test]
     fn cookie_header_round_trip() {
         let header = session_cookie_header("tok123");
-        assert!(header.starts_with("idp_account_session=tok123;"));
+        assert!(header.starts_with("__Host-idp_account_session=tok123;"));
         assert!(header.contains("HttpOnly"));
-        let parsed = session_token_from_cookie("other=1; idp_account_session=tok123; x=2")
+        let parsed = session_token_from_cookie("other=1; __Host-idp_account_session=tok123; x=2")
             .expect("token parses out of a cookie header");
         assert_eq!(parsed, "tok123");
         assert!(session_token_from_cookie("other=1").is_none());
-        assert!(session_token_from_cookie("idp_account_session=").is_none());
+        assert!(session_token_from_cookie("__Host-idp_account_session=").is_none());
+        // Oracle: an old unprefixed cookie cannot supply or override the session.
+        assert!(session_token_from_cookie("idp_account_session=legacy").is_none());
+        assert_eq!(
+            session_token_from_cookie(
+                "idp_account_session=legacy; __Host-idp_account_session=tok123"
+            ),
+            Some("tok123".to_owned())
+        );
     }
 }

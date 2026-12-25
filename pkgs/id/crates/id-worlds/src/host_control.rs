@@ -250,6 +250,24 @@ pub enum ControlRequest {
         /// Placement name of the hosted replica to remove.
         name: String,
     },
+    /// Hand a world to another host (#20627): stop it, fence it
+    /// archived, export it signed to a new file and record the handoff.
+    MigrateOut {
+        /// The world.
+        world: String,
+        /// Absolute path of the export file to write.
+        path: PathBuf,
+        /// Who asked, recorded in the host file.
+        actor: String,
+    },
+    /// Take back a migration (#20627): clear the marker and restore the
+    /// world asleep on this host.
+    AbortMigration {
+        /// The world.
+        world: String,
+        /// Who asked, recorded in the host file.
+        actor: String,
+    },
 }
 
 /// The host's answer, sent as one JSON line.
@@ -298,6 +316,16 @@ pub fn parse_source(source: &str) -> Result<[u8; 32]> {
 pub(crate) fn export_body(manifest: &ExportManifest, path: &Path) -> Result<serde_json::Value> {
     let mut body = serde_json::to_value(manifest)?;
     body["path"] = serde_json::json!(path);
+    Ok(body)
+}
+
+pub(crate) fn migration_body(
+    world: &str,
+    migration: &crate::host::MigrationOut,
+) -> Result<serde_json::Value> {
+    let mut body = serde_json::to_value(migration)?;
+    body["world"] = serde_json::json!(world);
+    body["state"] = serde_json::json!(LifecycleState::Archived);
     Ok(body)
 }
 
@@ -473,6 +501,13 @@ pub async fn handle(supervisor: &mut Supervisor, request: ControlRequest) -> Con
                 .map_err(anyhow::Error::from)
                 .and_then(|removed| serde_json::to_value(removed).map_err(Into::into))
         }
+        ControlRequest::MigrateOut { world, path, actor } => supervisor
+            .migrate_out(&world, &path, &actor)
+            .await
+            .and_then(|migration| migration_body(&world, &migration)),
+        ControlRequest::AbortMigration { world, actor } => supervisor
+            .abort_migration(&world, &actor)
+            .map(|()| state_body(&world, LifecycleState::Asleep)),
     };
     match result {
         Ok(body) => ControlResponse::done(body),
@@ -1119,5 +1154,86 @@ mod tests {
             serde_json::from_str::<ControlRequest>(&remove_line).unwrap(),
             remove
         );
+    }
+
+    mod property_tests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn parse_source_round_trips_32_byte_keys_and_rejects_bad_lengths(
+                key in proptest::array::uniform32(any::<u8>()),
+                extra_hex in "[0-9a-f]{1,8}",
+            ) {
+                let hex = crate::world_session::encode_hex(&key);
+                prop_assert_eq!(parse_source(&hex).unwrap(), key);
+                prop_assert_eq!(parse_source(&hex.to_ascii_uppercase()).unwrap(), key);
+                prop_assert!(parse_source(&hex[..hex.len() - 1]).is_err());
+                prop_assert!(parse_source(&format!("{hex}{extra_hex}")).is_err(), "over-long hex source must be rejected");
+            }
+
+            #[test]
+            fn control_request_variants_round_trip_through_json(
+                world in "[a-z0-9_-]{1,24}",
+                actor in "[a-z0-9_-]{1,24}",
+                pinned in any::<bool>(),
+                bytes in proptest::option::of(any::<u64>()),
+                jurisdiction in "[a-z0-9_-]{1,16}",
+                region in "[a-z0-9_-]{1,16}",
+                shard in "[a-z0-9_-]{1,16}",
+            ) {
+                let requests = vec![
+                    ControlRequest::List,
+                    ControlRequest::Inspect { world: world.clone() },
+                    ControlRequest::Start { world: world.clone(), actor: actor.clone() },
+                    ControlRequest::Stop { world: world.clone(), actor: actor.clone() },
+                    ControlRequest::Archive { world: world.clone(), actor: actor.clone() },
+                    ControlRequest::Restore { world: world.clone(), actor: actor.clone() },
+                    ControlRequest::Adopt { world: world.clone(), actor },
+                    ControlRequest::SetPinned { world: world.clone(), pinned },
+                    ControlRequest::SetDiskLimit { world: world.clone(), bytes },
+                    ControlRequest::Snapshots { world: Some(world.clone()) },
+                    ControlRequest::BindJurisdiction { world: world.clone(), jurisdiction },
+                    ControlRequest::BindRegion { world, region, shard },
+                ];
+                for req in requests {
+                    let wire = serde_json::to_string(&req).unwrap();
+                    let parsed: ControlRequest = serde_json::from_str(&wire).unwrap();
+                    prop_assert_eq!(parsed, req);
+                }
+            }
+
+            #[test]
+            fn control_response_done_and_refused_round_trip(
+                err_msg in "[a-zA-Z0-9 :._-]{1,64}",
+                body_text in "[a-zA-Z0-9 :._-]{0,64}",
+            ) {
+                let done = ControlResponse::done(serde_json::json!({ "status": body_text }));
+                let done_rt: ControlResponse =
+                    serde_json::from_str(&serde_json::to_string(&done).unwrap()).unwrap();
+                prop_assert_eq!(done_rt.clone(), done);
+                prop_assert!(done_rt.ok);
+                prop_assert!(done_rt.error.is_none());
+
+                let refused = ControlResponse::refused(err_msg);
+                let refused_rt: ControlResponse =
+                    serde_json::from_str(&serde_json::to_string(&refused).unwrap()).unwrap();
+                prop_assert_eq!(refused_rt.clone(), refused);
+                prop_assert!(!refused_rt.ok);
+                prop_assert!(refused_rt.body.is_none());
+            }
+
+            #[test]
+            fn socket_path_always_ends_with_control_socket_name(
+                dir in "[a-z0-9_-]{1,24}",
+            ) {
+                let path = socket_path(Path::new(&dir));
+                prop_assert_eq!(
+                    path.file_name().and_then(|n| n.to_str()),
+                    Some(CONTROL_SOCKET_NAME)
+                );
+            }
+        }
     }
 }

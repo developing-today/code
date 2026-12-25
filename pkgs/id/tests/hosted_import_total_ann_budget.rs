@@ -1,10 +1,16 @@
 //! Cross-hook total annotation budget oracle for HostedImportAdmission
 //! (P-ING-05, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -118,8 +124,16 @@ fn gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct BatchAnnPrepare {
@@ -129,8 +143,12 @@ struct BatchAnnPrepare {
 }
 
 impl PrepareHook for BatchAnnPrepare {
-    fn id(&self) -> &HookId { &self.id }
-    fn namespace(&self) -> &str { &self.ns }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
+    fn namespace(&self) -> &str {
+        &self.ns
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         let anns = (0..self.count)
             .map(|i| Annotation::new(self.ns.clone(), format!("k{i}"), vec![1u8]).unwrap())
@@ -142,7 +160,11 @@ impl PrepareHook for BatchAnnPrepare {
 #[test]
 fn hosted_total_annotation_budget_admits_exact_and_rejects_overflow() {
     let alice = signing_key(21);
-    let env = carrier_envelope("alice", &alice, serde_json::to_vec(&sample_export(21, "exp-tot")).unwrap());
+    let env = carrier_envelope(
+        "alice",
+        &alice,
+        serde_json::to_vec(&sample_export(21, "exp-tot")).unwrap(),
+    );
 
     let hooks_needed = MAX_ANNOTATIONS_TOTAL / MAX_ANNOTATIONS_PER_HOOK;
     let mut exact_pipeline = AdmissionPipeline::new(
@@ -160,7 +182,13 @@ fn hosted_total_annotation_budget_admits_exact_and_rejects_overflow() {
     }
     let exact = HostedImportAdmission::new(exact_pipeline);
     let HostedImportAdmissionOutcome::Committed { annotations, .. } = exact
-        .admit_import(OperationId::new("hi-tot-ok").unwrap(), &env, false, &ctx(), |_e, _v| Ok(()))
+        .admit_import(
+            OperationId::new("hi-tot-ok").unwrap(),
+            &env,
+            false,
+            &ctx(),
+            |_e, _v| Ok(()),
+        )
         .unwrap()
     else {
         panic!("expected Committed");

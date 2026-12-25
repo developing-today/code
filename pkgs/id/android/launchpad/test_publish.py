@@ -1,0 +1,397 @@
+"""Offline release oracles. No network, Android SDK or secrets required."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+import publish as pub
+import verify_offline
+
+SHA = "a" * 40
+HERE = Path(__file__).resolve().parent
+
+
+class ArtifactPaginationTests(unittest.TestCase):
+    def test_pending_artifact_after_first_page_is_not_hidden_by_receipts(self):
+        # Oracle: a completed newest page cannot hide an older unprocessed item.
+        first_page = [dict(id=200 - index, expired=False) for index in range(100)]
+        pending = dict(id=99, expired=False)
+        with patch.object(pub, "api", side_effect=[
+            {"artifacts": first_page}, {"artifacts": [pending]},
+        ]) as api:
+            artifacts = pub.list_artifacts()
+
+        done = {str(item["id"]) for item in first_page}
+        self.assertEqual([item["id"] for item in pub.pending_artifacts(artifacts, done)], [99])
+        self.assertEqual(api.call_args_list[0].args[0],
+                         f"actions/artifacts?name={pub.ARTIFACT}&per_page=100&page=1")
+        self.assertEqual(api.call_args_list[1].args[0],
+                         f"actions/artifacts?name={pub.ARTIFACT}&per_page=100&page=2")
+
+
+class OptionalAPITests(unittest.TestCase):
+    def call(self, returncode, stdout=b"", stderr=b"", optional=True):
+        result = subprocess.CompletedProcess([], returncode, stdout, stderr)
+        with patch.object(pub.subprocess, "run", return_value=result):
+            return pub.api("releases/tags/tag", optional=optional)
+
+    def test_only_a_parsed_404_is_an_optional_miss(self):
+        # Oracle: absent releases return None; every other gh failure stays fatal.
+        self.assertIsNone(self.call(1, b'{"message": "Not Found", "status": "404"}'))
+        self.assertIsNone(self.call(1, b'{"status": 404}', optional=True))
+        with self.assertRaises(ValueError):
+            self.call(1, b'{"status": "404"}', optional=False)
+        for stdout in (b'{"message": "Bad credentials", "status": "401"}',
+                       b'{"message": "Server Error", "status": "500"}',
+                       b"[1, 2]", b'"oops"'):
+            with self.assertRaises(ValueError):
+                self.call(1, stdout)
+            with self.assertRaises(ValueError):
+                self.call(1, stdout, optional=False)
+
+    def test_empty_or_malformed_failure_reports_the_command(self):
+        # Oracle: a transport/auth failure is the error, not a decode crash.
+        for stdout in (b"", b"boom", b'{"truncated":'):
+            with self.assertRaises(ValueError) as caught:
+                self.call(1, stdout, b"error: boom")
+            self.assertIn("failed with exit 1", str(caught.exception))
+            self.assertIn("error: boom", str(caught.exception))
+        with self.assertRaises(ValueError):
+            self.call(1, b"", b"")
+
+    def test_success_parses_the_json_body(self):
+        self.assertEqual(self.call(0, b'{"tag_name": "v1"}'), {"tag_name": "v1"})
+
+
+class SigningTests(unittest.TestCase):
+    def test_trust_requires_our_successful_main_workflow_and_origin(self):
+        # Oracle: any one origin, branch or status mismatch is fatal.
+        repo = {"full_name": pub.REPO}
+        run = dict(path=pub.WORKFLOW, status="completed", conclusion="success",
+                   repository=repo, head_repository=repo, id=123, head_sha=SHA,
+                   event="push", head_branch="main")
+        item = dict(name=pub.ARTIFACT, expired=False, size_in_bytes=100,
+                    workflow_run=dict(id=123, head_sha=SHA))
+        self.assertTrue(pub.trusted(run, item))
+        self.assertTrue(pub.trusted(dict(run, event="workflow_dispatch"), item))
+        self.assertTrue(pub.trusted(dict(run, event="release", head_branch="id-launchpad-v0.7.0"), item))
+        for k, v in dict(path="other.yml", repository={"full_name": "other/code"},
+                         head_repository={"full_name": "someone/fork"}, id=13, head_sha="e" * 40,
+                         head_branch="test", status="in_progress", event="pull_request",
+                         conclusion="failure").items():
+            self.assertFalse(pub.trusted(dict(run, **{k: v}), item), k)
+        for k, v in dict(expired=True, name="fake", size_in_bytes=1 << 31).items():
+            self.assertFalse(pub.trusted(run, dict(item, **{k: v})), k)
+
+    def test_channel_is_strictly_monotonic(self):
+        # Model: versionCode is the install order, versionName uniquely identifies a release.
+        for old in range(1, 51):
+            before = {"versionCode": old, "versionName": f"0.{old}.0"}
+            for code in range(1, 51):
+                self.assertEqual(code > old, pub.advances(before, code, f"0.{code}.0"))
+            for code, name in [(old, "1.0.0"), (old + 1, "0.0.1"), (old + 1, before["versionName"])]:
+                with self.assertRaises(ValueError):
+                    pub.advances(before, code, name)
+
+    def test_only_the_bounded_files_of_the_exact_run_are_unpacked(self):
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            z = work / "bundle"
+            with zipfile.ZipFile(z, "w") as f:
+                for name in pub.LIMITS:
+                    f.writestr(name, SHA + "\n" if name == "REVISION" else "fixture")
+            expected = "sha256:" + hashlib.sha256(z.read_bytes()).hexdigest()
+            pub.unpack(z, work, expected, SHA)
+            with self.assertRaises(ValueError):
+                pub.unpack(z, work, expected, "e" * 40)
+            with self.assertRaises(ValueError):
+                pub.unpack(z, work, "sha256:" + "a" * 64, SHA)
+            with zipfile.ZipFile(z, "a") as f:
+                f.writestr("../unexpected", "extra")
+            with self.assertRaises(ValueError):
+                pub.unpack(z, work, "sha256:" + pub.digest(z), SHA)
+
+    def test_retry_is_append_only_and_channel_follows_digest_check(self):
+        with tempfile.TemporaryDirectory() as temp:
+            names = ["ID-Launchpad-0.7.0.apk", "web.tar.gz", "SHA256SUMS", "latest.json"]
+            files = [Path(temp) / n for n in names]
+            for f in files:
+                f.write_text(f.name)
+            # Oracle: no clobber of numbered assets, no pointer after a failed verification.
+            info = dict(assets=[], prerelease=False, draft=False)
+            self.assertEqual(pub.missing_assets(info, files), list(map(str, files)))
+            for i, f in enumerate(files):
+                info["assets"].append(dict(name=f.name, size=f.stat().st_size,
+                                           digest="sha256:" + pub.digest(f)))
+                self.assertEqual(pub.missing_assets(info, files), list(map(str, files[i + 1:])))
+            info["assets"][0]["digest"] = "sha256:" + "0" * 64
+            with patch.object(pub, "api", return_value=info), patch.object(pub, "check_tag"), \
+                    patch.object(pub, "release") as release:
+                with self.assertRaises(ValueError):
+                    pub.publish(files, "0.7.0", SHA, 123)
+                release.assert_not_called()
+
+    def test_interrupted_publish_recovers_only_with_verified_previous_version(self):
+        # Oracle: losing the pointer cannot turn a rollback into a fresh install.
+        value = dict(schema=1, package=pub.PACKAGE, versionCode=8, versionName="0.8.0", commit=SHA)
+        raw = json.dumps(value).encode()
+        assets = []
+        info = dict(draft=False, prerelease=False, assets=assets)
+        with self.assertRaises(ValueError):
+            pub.read_channel(info)
+        assets.append(dict(name="previous.json", size=len(raw), id=1,
+                           digest="sha256:" + hashlib.sha256(raw).hexdigest()))
+        with patch.object(pub.subprocess, "check_output", return_value=raw):
+            current = pub.read_channel(info)
+            self.assertEqual(value, current)
+            self.assertFalse(pub.advances(current, 7, "0.7.0"))
+            self.assertTrue(pub.advances(current, 9, "0.9.0"))
+        with patch.object(pub.subprocess, "check_output", return_value=b"bad"):
+            with self.assertRaises(ValueError):
+                pub.read_channel(info)
+
+    def test_automatic_and_explicit_release_planning(self):
+        # Run the real gate against a fake HTTP response. The current version
+        # will change, so derive the expected tag from the checked-in file.
+        props = dict(line.split("=") for line in (HERE / "release.properties").read_text().splitlines())
+        tag = "refs/tags/id-launchpad-v" + props["versionName"]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            curl = root / "curl"
+            curl.write_text('#!/usr/bin/env bash\nwhile [[ $1 != -o ]];do shift;done\n'
+                            'printf "%s" "$BODY" >"$2"\necho "$STATUS"\n')
+            curl.chmod(0o755)
+            output = root / "output"
+
+            def plan(status, body, ref="refs/heads/main", event="push"):
+                output.write_text("")
+                env = dict(os.environ, PATH=temp + ":" + os.environ["PATH"], GITHUB_OUTPUT=str(output),
+                           GITHUB_EVENT_NAME=event, GITHUB_REF=ref, GITHUB_REPOSITORY=pub.REPO,
+                           STATUS=str(status), BODY=json.dumps(body))
+                p = subprocess.run(["bash", HERE / "release-plan.sh"], env=env, capture_output=True)
+                return (p.returncode == 0, output.read_text().strip())
+
+            current = dict(schema=1, package=pub.PACKAGE, versionCode=int(props["versionCode"]),
+                           versionName=props["versionName"])
+            self.assertEqual(plan(404, {}), (True, "android=true"))
+            self.assertEqual(plan(200, current), (True, "android=false"))
+            self.assertEqual(plan(200, dict(current, versionCode=1), tag, "release"), (True, "android=true"))
+            self.assertEqual(plan(200, current, tag + "x", "release"), (False, ""))
+            self.assertEqual(plan(404, {}, "refs/heads/dev", "workflow_dispatch"), (True, "android=false"))
+            self.assertEqual(plan(503, {}), (False, ""))
+            self.assertEqual(plan(200, {}), (False, ""))
+
+
+class LatestPointerRepairTests(unittest.TestCase):
+    """#30577: a missing latest.json is repaired, never silently skipped."""
+
+    def channel(self, value, *, latest=False):
+        raw = json.dumps(value).encode()
+        assets = [dict(name="previous.json", size=len(raw), id=1,
+                       digest="sha256:" + hashlib.sha256(raw).hexdigest())]
+        if latest:
+            assets.append(dict(name="latest.json", size=len(raw), id=2,
+                               digest="sha256:" + hashlib.sha256(raw).hexdigest()))
+        return dict(draft=False, prerelease=False, assets=assets), raw
+
+    def test_missing_pointer_restored_from_verified_previous(self):
+        value = dict(schema=1, package=pub.PACKAGE, versionCode=8,
+                     versionName="0.8.0", commit=SHA)
+        info, raw = self.channel(value)
+        self.assertTrue(pub.latest_pointer_missing(info))
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            with patch.object(pub.subprocess, "check_output", return_value=raw), \
+                    patch.object(pub, "release") as release, \
+                    patch.object(pub, "api", return_value=info):
+                pub.repair_latest_pointer(info, value, work)
+            release.assert_called_once_with(
+                "upload", pub.CHANNEL, str(work / "latest.json"), "--clobber")
+            self.assertEqual(json.loads((work / "latest.json").read_text()), value)
+
+    def test_healthy_channel_is_not_repaired(self):
+        value = dict(schema=1, package=pub.PACKAGE, versionCode=8,
+                     versionName="0.8.0", commit=SHA)
+        info, _ = self.channel(value, latest=True)
+        self.assertFalse(pub.latest_pointer_missing(info))
+        self.assertFalse(pub.latest_pointer_missing(None))
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(pub, "release") as release:
+            with self.assertRaises(ValueError):
+                pub.repair_latest_pointer(info, value, Path(temp))
+            release.assert_not_called()
+
+    def test_publish_same_version_repairs_only_on_commit_match(self):
+        # Oracle: same version + missing pointer + same commit repairs;
+        # a different commit (rebuilt/reused version) never overwrites.
+        with tempfile.TemporaryDirectory() as temp:
+            names = ["ID-Launchpad-0.8.0.apk", "web.tar.gz", "SHA256SUMS", "latest.json"]
+            files = [Path(temp) / n for n in names]
+            for f in files:
+                f.write_text(f.name)
+            meta_value = dict(schema=1, package=pub.PACKAGE, versionCode=8,
+                              versionName="0.8.0", commit=SHA)
+            files[-1].write_text(json.dumps(meta_value))
+            for commit, repairs in [(SHA, 1), ("b" * 40, 0)]:
+                files[-1].write_text(json.dumps(meta_value))
+                versioned = dict(draft=False, prerelease=False, assets=[
+                    dict(name=f.name, size=f.stat().st_size,
+                         digest="sha256:" + pub.digest(f)) for f in files])
+                current = dict(meta_value, commit=commit)
+                channel, raw = self.channel(current)
+                with patch.object(pub, "api",
+                                  side_effect=[versioned, versioned, channel, channel]), \
+                        patch.object(pub, "check_tag"), \
+                        patch.object(pub.subprocess, "check_output", return_value=raw), \
+                        patch.object(pub, "release") as release:
+                    pub.publish(files, "0.8.0", SHA, 123)
+                uploads = [c for c in release.call_args_list
+                           if c.args[:2] == ("upload", pub.CHANNEL)]
+                self.assertEqual(len(uploads), repairs, commit)
+
+
+class OfflineBundleTests(unittest.TestCase):
+    """Oracle: the full manifest plus a digest of each exact Worker binary."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.player = Path(tmp.name)
+        self.apk = self.player / "candidate.apk"
+        self.roster = [{"id": "demo", "title": "Demo"}, {"id": "api", "service": True}]
+        self.module = b"\0asm\1\0\0\0"
+        (self.player / "apps").mkdir()
+        (self.player / "apps/demo-web.wasm").write_bytes(self.module)
+        self.entry = dict(self.roster[0], wasmSha256=hashlib.sha256(self.module).hexdigest())
+
+    def stage(self, entries, *, apk_catalog=None, apk_module=None):
+        (self.player / "catalog.json").write_text(json.dumps(entries))
+        with zipfile.ZipFile(self.apk, "w") as apk:
+            apk.writestr("assets/packaged.json", json.dumps(self.roster))
+            catalog = entries if apk_catalog is None else apk_catalog
+            apk.writestr("assets/try/player/catalog.json", json.dumps(catalog))
+            if apk_module is not None:
+                apk.writestr("assets/try/player/apps/demo-web.wasm", apk_module)
+
+    def test_exact_digest_augmented_catalog_excludes_services(self):
+        self.stage([self.entry])
+        self.assertEqual(verify_offline.verify(self.apk, self.player), 1)
+
+    def test_absent_or_incorrect_digest_and_manifest_drift_fail(self):
+        for bad in [self.roster[0], dict(self.entry, wasmSha256="0" * 64),
+                    dict(self.entry, title="Other"), dict(self.entry, extra=True)]:
+            with self.subTest(entry=bad):
+                self.stage([bad])
+                with self.assertRaisesRegex(ValueError, "metadata or module digest"):
+                    verify_offline.verify(self.apk, self.player)
+
+    def test_empty_incomplete_or_extra_catalog_fails(self):
+        for entries in [[], [self.entry, self.entry]]:
+            with self.subTest(entries=entries):
+                self.stage(entries)
+                with self.assertRaisesRegex(ValueError, "catalog sizes"):
+                    verify_offline.verify(self.apk, self.player)
+
+    def test_different_apk_catalog_or_binary_fails(self):
+        self.stage([self.entry], apk_catalog=[])
+        with self.assertRaisesRegex(ValueError, "Worker catalog"):
+            verify_offline.verify(self.apk, self.player)
+        for module in (self.module, self.module + b"!"):
+            with self.subTest(module=module):
+                self.stage([self.entry], apk_module=module)
+                with self.assertRaisesRegex(ValueError, "must not bundle offline modules"):
+                    verify_offline.verify(self.apk, self.player)
+
+class InputValidationTests(unittest.TestCase):
+    def test_version_at_validates_strict_properties_and_bounds(self):
+        import base64
+
+        def b64(text: bytes) -> dict:
+            return {"content": base64.b64encode(text).decode("ascii")}
+
+        with patch.object(pub, "api", return_value=b64(b"versionCode=42\nversionName=1.2.3\n")):
+            self.assertEqual(pub.version_at(SHA), (42, "1.2.3"))
+
+        for bad in (
+            b"versionCode=0\nversionName=1.0.0\n",
+            b"versionCode=2100000001\nversionName=1.0.0\n",
+            b"versionCode=42\nversionName=01.2.3\n",
+            b"versionCode=42\n",
+            b"\xff\xfe",
+        ):
+            with patch.object(pub, "api", return_value=b64(bad)):
+                with self.assertRaisesRegex(ValueError, "Invalid release.properties"):
+                    pub.version_at(SHA)
+
+        with patch.object(pub, "api", return_value={}):
+            with self.assertRaisesRegex(ValueError, "Invalid release.properties"):
+                pub.version_at(SHA)
+
+    def test_read_channel_rejects_malformed_json_shapes_and_non_stable(self):
+        for bad_raw in (b"{}", b"[]", b"not-json", b'{"schema":1,"package":"today.developing.id.launchpad","versionCode":1,"versionName":123,"commit":"' + SHA.encode() + b'"}'):
+            info = dict(
+                draft=False,
+                prerelease=False,
+                assets=[dict(name="latest.json", size=len(bad_raw), id=9,
+                             digest="sha256:" + hashlib.sha256(bad_raw).hexdigest())],
+            )
+            with patch.object(pub.subprocess, "check_output", return_value=bad_raw):
+                with self.assertRaisesRegex(ValueError, "Invalid channel"):
+                    pub.read_channel(info)
+
+        with self.assertRaisesRegex(ValueError, "Unexpected channel type"):
+            pub.read_channel(dict(draft=True, prerelease=False, assets=[]))
+        with self.assertRaisesRegex(ValueError, "Unexpected channel type"):
+            pub.read_channel(dict(draft=False, prerelease=True, assets=[]))
+
+    def test_missing_assets_rejects_extra_apk_and_non_stable_releases(self):
+        with tempfile.TemporaryDirectory() as temp:
+            files = [Path(temp) / "ID-Launchpad-1.0.0.apk", Path(temp) / "latest.json"]
+            for f in files:
+                f.write_text(f.name)
+            with self.assertRaisesRegex(ValueError, "Extra APK"):
+                pub.missing_assets(
+                    dict(draft=False, prerelease=False, assets=[dict(name="ID-Launchpad-0.9.0.apk", size=1, digest="sha256:" + "0" * 64)]),
+                    files,
+                )
+            with self.assertRaisesRegex(ValueError, "Only stable releases"):
+                pub.missing_assets(dict(draft=True, prerelease=False, assets=[]), files)
+
+    def test_api_success_rejects_malformed_json_with_diagnostic(self):
+        result = subprocess.CompletedProcess([], 0, b"{not-json", b"")
+        with patch.object(pub.subprocess, "run", return_value=result):
+            with self.assertRaisesRegex(ValueError, "returned invalid JSON"):
+                pub.api("releases/tags/tag")
+
+    def test_trusted_returns_false_for_deleted_fork_or_malformed_records(self):
+        repo = {"full_name": pub.REPO}
+        base_run = dict(path=pub.WORKFLOW, status="completed", conclusion="success",
+                        repository=repo, head_repository=repo, id=123, head_sha=SHA,
+                        event="push", head_branch="main")
+        base_item = dict(name=pub.ARTIFACT, expired=False, size_in_bytes=100,
+                         workflow_run=dict(id=123, head_sha=SHA))
+        self.assertFalse(pub.trusted(dict(base_run, head_repository=None), base_item))
+        self.assertFalse(pub.trusted(dict(base_run, repository=None), base_item))
+        self.assertFalse(pub.trusted(dict(base_run, head_sha=None), base_item))
+        self.assertFalse(pub.trusted(base_run, dict(base_item, workflow_run=None)))
+        self.assertFalse(pub.trusted(base_run, dict(base_item, size_in_bytes=True)))
+        self.assertFalse(pub.trusted(None, base_item))
+
+    def test_unpack_rejects_non_string_digest_and_oversize_member(self):
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            z = work / "bundle"
+            with zipfile.ZipFile(z, "w") as f:
+                f.writestr("REVISION", SHA + "\n" + "x")
+                f.writestr("release-unsigned.apk", "apk")
+                f.writestr("id-launchpad-web.tar.gz", "web")
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                pub.unpack(z, work, None, SHA)
+            with self.assertRaisesRegex(ValueError, "Bad input size"):
+                pub.unpack(z, work, "sha256:" + pub.digest(z), SHA)

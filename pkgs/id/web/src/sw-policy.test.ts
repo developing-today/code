@@ -15,6 +15,8 @@ import {
   pagesCacheName,
   parseShellManifest,
   precacheUrls,
+  createRefreshPromptGate,
+  detectShellVersionSkew,
   registerShellServiceWorker,
   type ShellManifest,
   shellCacheName,
@@ -272,6 +274,51 @@ describe("createShellWorker", () => {
     expect(await caches.keys()).toEqual([shellCacheName(MANIFEST), "unrelated"]);
   });
 
+  it("refreshes the offline shell without reviving pages from a previous build", async () => {
+    const nextManifest: ShellManifest = {
+      "main.js": "main.1234efgh.js",
+      "styles.css": "styles.abcdef01.css",
+    };
+    const page = navigate("/files");
+    const savedBlob = new Request(`${ORIGIN}/blob/example`);
+    const nextScript = new Request(`${ORIGIN}/assets/${nextManifest["main.js"]}`);
+    const { caches, worker: previous } = setup(async (input) => {
+      const path = new URL(keyOf(input)).pathname;
+      if (path === "/files") return html("previous page");
+      if (path.startsWith("/blob/")) return blob("retained bytes");
+      return new Response("previous asset");
+    });
+    await previous.install();
+    await previous.activate();
+    expect(await (await previous.respond(page))?.text()).toBe("previous page");
+    expect(await (await previous.respond(savedBlob))?.text()).toBe("retained bytes");
+    const unrelated = await caches.open("another-app");
+    await unrelated.put(`${ORIGIN}/other`, new Response("unrelated"));
+
+    let online = true;
+    const next = createShellWorker({
+      caches: caches as unknown as CacheStorage,
+      origin: ORIGIN,
+      manifest: nextManifest,
+      fetch: async (input) => {
+        if (!online) throw new TypeError("offline");
+        return new Response(new URL(keyOf(input)).pathname);
+      },
+    });
+    await next.install();
+    // Installing alone must not retire the worker that still serves clients.
+    expect(await caches.keys()).toContain(pagesCacheName(MANIFEST));
+    await next.activate();
+    online = false;
+
+    expect(await caches.keys()).not.toContain(pagesCacheName(MANIFEST));
+    expect(await caches.keys()).not.toContain(shellCacheName(MANIFEST));
+    expect(await (await next.respond(nextScript))?.text()).toBe("/assets/main.1234efgh.js");
+    expect((await next.respond(page))?.status).toBe(503);
+    expect(await (await next.respond(savedBlob))?.text()).toBe("retained bytes");
+    expect(await (await (await caches.open("another-app")).match(`${ORIGIN}/other`))?.text()).toBe("unrelated");
+  });
+
   it("serves shell assets from cache without the network", async () => {
     const { worker, fetch } = setup(async (input) => new Response(`asset ${String(input)}`));
     await worker.install();
@@ -297,6 +344,23 @@ describe("createShellWorker", () => {
     expect(missing?.status).toBe(503);
   });
 
+  it("shows the offline page when navigation cannot open or read the cache", async () => {
+    const { caches, worker } = setup(async () => {
+      throw new TypeError("offline");
+    });
+    const pages = await caches.open(pagesCacheName(MANIFEST));
+    const unavailable = new DOMException("cache unavailable", "SecurityError");
+    vi.spyOn(caches, "open").mockRejectedValueOnce(unavailable);
+    vi.spyOn(pages, "match").mockRejectedValueOnce(unavailable);
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const response = await worker.respond(navigate("/files"));
+      expect(response?.status).toBe(503);
+      expect(response?.headers.get("cache-control")).toBe("no-store");
+      expect(await response?.text()).toContain("You are offline");
+    }
+  });
+
   it("returns live server errors unchanged and never caches them", async () => {
     let status = 401;
     let online = true;
@@ -308,6 +372,49 @@ describe("createShellWorker", () => {
     status = 200;
     online = false;
     expect((await worker.respond(navigate("/")))?.status).toBe(503);
+  });
+
+  it("returns the live navigation even when caching the page runs out of space", async () => {
+    let online = true;
+    const { caches, worker } = setup(async () => {
+      if (!online) throw new TypeError("offline");
+      return html("<p>from network</p>");
+    });
+    const pages = await caches.open(pagesCacheName(MANIFEST));
+    const put = vi.spyOn(pages, "put").mockRejectedValueOnce(new DOMException("storage full", "QuotaExceededError"));
+
+    const live = await worker.respond(navigate("/files"));
+    expect(put).toHaveBeenCalledOnce();
+    expect(live?.status).toBe(200);
+    expect(await live?.text()).toBe("<p>from network</p>");
+    online = false;
+    expect((await worker.respond(navigate("/files")))?.status).toBe(503);
+  });
+
+  it("forgets a previously saved page when the origin now says no-store", async () => {
+    let disconnected = false;
+    let withdraw = false;
+    const { worker } = setup(async (request) => {
+      if (disconnected) throw new TypeError("offline");
+      const path = new URL(keyOf(request)).pathname;
+      if (withdraw && path === "/visited") {
+        return html("online-only", { headers: { "cache-control": "max-age=0, No-Store" } });
+      }
+      return html("cached " + path);
+    });
+
+    await worker.respond(navigate("/visited"));
+    await worker.respond(navigate("/other"));
+    withdraw = true;
+    const live = await worker.respond(navigate("/visited"));
+    expect(await live!.text()).toBe("online-only");
+
+    disconnected = true;
+    const withdrawn = await worker.respond(navigate("/visited"));
+    expect(withdrawn?.status).toBe(503);
+    expect(await withdrawn!.text()).not.toContain("cached /visited");
+    const retained = await worker.respond(navigate("/other"));
+    expect(await retained!.text()).toBe("cached /other");
   });
 
   it("keeps at most MAX_CACHED_PAGES pages, dropping the least recent", async () => {
@@ -339,6 +446,71 @@ describe("createShellWorker", () => {
     expect((await worker.respond(new Request(`${ORIGIN}/blob/abc123?filename=a.txt`)))?.status).toBe(503);
   });
 
+  it.each([
+    ["shell asset", "/assets/main.ab12cd34.js", shellCacheName(MANIFEST)],
+    ["immutable blob", "/blob/abc123", BLOBS_CACHE_NAME],
+  ])("returns the live %s when its optional cache write fails", async (_kind, path, cacheName) => {
+    const { caches, worker, fetch } = setup(async () => blob("live bytes"));
+    const cache = await caches.open(cacheName);
+    const put = vi.spyOn(cache, "put").mockRejectedValueOnce(new DOMException("storage full", "QuotaExceededError"));
+    const request = new Request(`${ORIGIN}${path}`);
+
+    const live = await worker.respond(request);
+    expect(put).toHaveBeenCalledOnce();
+    expect(live?.status).toBe(200);
+    expect(await live?.text()).toBe("live bytes");
+    expect(cache.entries.size).toBe(0);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["shell asset", "/assets/main.ab12cd34.js", shellCacheName(MANIFEST)],
+    ["immutable blob", "/blob/abc123", BLOBS_CACHE_NAME],
+  ])("returns a live %s even when cache lookup is unavailable", async (_kind, path, cacheName) => {
+    const unavailable = new DOMException("cache unavailable", "SecurityError");
+    const { caches, worker, fetch } = setup(async () => blob("live bytes"));
+    const cache = await caches.open(cacheName);
+    const put = vi.spyOn(cache, "put");
+    vi.spyOn(caches, "open").mockRejectedValueOnce(unavailable);
+    vi.spyOn(cache, "match").mockRejectedValueOnce(unavailable);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const live = await worker.respond(new Request(`${ORIGIN}${path}`));
+      expect(live?.status).toBe(200);
+      expect(await live?.text()).toBe("live bytes");
+    }
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("returns an offline miss for a blob if both cache and network are unavailable", async () => {
+    const { caches, worker } = setup(async () => {
+      throw new TypeError("offline");
+    });
+    vi.spyOn(caches, "open").mockRejectedValueOnce(new DOMException("cache unavailable", "SecurityError"));
+    const response = await worker.respond(new Request(`${ORIGIN}/blob/abc123`));
+    expect(response?.status).toBe(503);
+    expect(response?.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it.each(["keys", "delete"] as const)("returns the fetched blob when trim %s fails", async (method) => {
+    const { caches, worker } = setup(async () => blob("live blob"));
+    const cache = await caches.open(BLOBS_CACHE_NAME);
+    for (let i = 0; i < MAX_CACHED_BLOBS; i++) {
+      await cache.put(`${ORIGIN}/blob/seed-${i}`, blob("seed"));
+    }
+    const upkeep = vi.spyOn(cache, method).mockRejectedValueOnce(new DOMException("unavailable", "SecurityError"));
+    const first = await worker.respond(new Request(`${ORIGIN}/blob/abc123`));
+    expect(upkeep).toHaveBeenCalledOnce();
+    expect(first?.status).toBe(200);
+    expect(await first?.text()).toBe("live blob");
+    expect(cache.entries.size).toBe(MAX_CACHED_BLOBS + 1);
+
+    const next = await worker.respond(new Request(`${ORIGIN}/blob/def456`));
+    expect(next?.status).toBe(200);
+    expect(cache.entries.size).toBe(MAX_CACHED_BLOBS);
+    expect(cache.entries.has(`${ORIGIN}/blob/seed-0`)).toBe(false);
+  });
+
   it("never keeps a blob the server does not mark immutable", async () => {
     const { worker, caches } = setup(async () => blob("x", { headers: { "cache-control": "no-cache" } }));
     expect((await worker.respond(new Request(`${ORIGIN}/blob/abc123`)))?.status).toBe(200);
@@ -362,6 +534,16 @@ describe("createShellWorker", () => {
     expect(worker.respond(navigate("/"))).toBeNull();
     expect(worker.respond(new Request(`${ORIGIN}/assets/main.ab12cd34.js`))).toBeNull();
     expect(worker.respond(new Request(`${ORIGIN}/blob/abc123`))).toBeNull();
+  });
+
+  it("returns the live no-store page even when CacheStorage eviction throws", async () => {
+    const { caches, worker } = setup(async () =>
+      html("private live page", { headers: { "cache-control": "no-store" } }),
+    );
+    vi.spyOn(caches, "open").mockRejectedValueOnce(new DOMException("cache denied", "SecurityError"));
+    const live = await worker.respond(navigate("/settings"));
+    expect(live?.status).toBe(200);
+    expect(await live?.text()).toBe("private live page");
   });
 
   it("leaves passthrough requests to the browser", () => {
@@ -389,5 +571,67 @@ describe("registerShellServiceWorker", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     expect(await registerShellServiceWorker({ register }, true)).toBe(false);
     warn.mockRestore();
+  });
+});
+
+describe("detectShellVersionSkew (#26254)", () => {
+  const NEWER: ShellManifest = { "main.js": "main.e5f6a7b8.js", "styles.css": "styles.0123abcd.css" };
+
+  it("reports no skew when the active and server builds agree", () => {
+    expect(detectShellVersionSkew(MANIFEST, MANIFEST)).toBeNull();
+    expect(detectShellVersionSkew(MANIFEST, { ...MANIFEST })).toBeNull();
+  });
+
+  it("reports a skew when the server advertises a different main bundle", () => {
+    expect(detectShellVersionSkew(MANIFEST, NEWER)).toEqual({
+      activeBuild: "v1-ab12cd34-0123abcd",
+      serverBuild: "v1-e5f6a7b8-0123abcd",
+    });
+  });
+
+  it("reports a skew when only the stylesheet hash differs", () => {
+    const cssOnly: ShellManifest = { "main.js": MANIFEST["main.js"], "styles.css": "styles.89abcdef.css" };
+    expect(detectShellVersionSkew(MANIFEST, cssOnly)).toEqual({
+      activeBuild: "v1-ab12cd34-0123abcd",
+      serverBuild: "v1-ab12cd34-89abcdef",
+    });
+  });
+
+  it("reports no skew when either side has no manifest (kill switch)", () => {
+    expect(detectShellVersionSkew(null, MANIFEST)).toBeNull();
+    expect(detectShellVersionSkew(MANIFEST, null)).toBeNull();
+    expect(detectShellVersionSkew(null, null)).toBeNull();
+  });
+});
+
+describe("createRefreshPromptGate (#26254)", () => {
+  const NEWER: ShellManifest = { "main.js": "main.e5f6a7b8.js", "styles.css": "styles.0123abcd.css" };
+  const NEWEST: ShellManifest = { "main.js": "main.00112233.js", "styles.css": "styles.0123abcd.css" };
+
+  it("prompts exactly once per distinct skew, and the refresh is draft-safe", () => {
+    const gate = createRefreshPromptGate();
+    const first = gate.consider(MANIFEST, NEWER);
+    expect(first).not.toBeNull();
+    expect(first?.skew).toEqual({ activeBuild: "v1-ab12cd34-0123abcd", serverBuild: "v1-e5f6a7b8-0123abcd" });
+    // Drafts live in IndexedDB, which cache activation never touches.
+    expect(first?.draftsPreserved).toBe(true);
+    expect(gate.consider(MANIFEST, NEWER)).toBeNull();
+    expect(gate.consider(MANIFEST, NEWER)).toBeNull();
+  });
+
+  it("does not prompt when there is no skew", () => {
+    const gate = createRefreshPromptGate();
+    expect(gate.consider(MANIFEST, MANIFEST)).toBeNull();
+    expect(gate.consider(null, NEWER)).toBeNull();
+    expect(gate.consider(MANIFEST, null)).toBeNull();
+  });
+
+  it("prompts again for a newer server build, and again after reset", () => {
+    const gate = createRefreshPromptGate();
+    expect(gate.consider(MANIFEST, NEWER)).not.toBeNull();
+    expect(gate.consider(MANIFEST, NEWEST)).not.toBeNull();
+    expect(gate.consider(MANIFEST, NEWEST)).toBeNull();
+    gate.reset();
+    expect(gate.consider(MANIFEST, NEWEST)).not.toBeNull();
   });
 });

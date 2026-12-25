@@ -11,7 +11,7 @@ use id_core::waiting::{
     WaitingPool,
 };
 
-fn author(id: u8) -> AuthorKey {
+const fn author(id: u8) -> AuthorKey {
     [id; 32]
 }
 
@@ -21,8 +21,9 @@ fn handed_out_duplicate_guard_blocks_reinsert_until_forget() {
     pool.insert(author(1), 5, [], "first", 100).unwrap();
     assert_eq!(pool.take_ready(), vec!["first"]);
 
-    pool.insert(author(1), 5, [], "dup-while-in-flight", 101).unwrap();
-    assert!(pool.take_ready().is_empty());
+    pool.insert(author(1), 5, [], "dup-while-in-flight", 101)
+        .unwrap();
+    assert_eq!(pool.take_ready(), [] as [&str; 0]);
 
     pool.forget(&5);
     pool.insert(author(1), 5, [], "after-forget", 102).unwrap();

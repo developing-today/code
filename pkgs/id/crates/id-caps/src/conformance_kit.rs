@@ -15,8 +15,8 @@ use crate::cap_agreement::{
     evaluate_approval_policy, remediate_shortfall,
 };
 use crate::cap_expr::{
-    CapExpr, CapOfferSet, CapRequirementsDoc, EvalContext, EvalOutcome, ParamVal, ShortfallNode,
-    ShortfallReason, evaluate_requirements,
+    CapExpr, CapOfferSet, CapRequirementsDoc, EvalContext, EvalOutcome, OptionalClause, ParamVal,
+    ShortfallNode, ShortfallReason, evaluate_requirements,
 };
 use crate::ceiling_audit::{CeilingAuditFinding, audit_registry_with_purity_ceiling};
 use crate::composition_purity::{
@@ -77,10 +77,47 @@ pub struct ConformanceReport {
 }
 
 impl ConformanceReport {
-    /// True iff every executed conformance case passed (`failed == 0 && total > 0`).
+    /// True only for a nonempty report whose counts agree with all passing case results.
     #[must_use]
     pub const fn all_passed(&self) -> bool {
-        self.total > 0 && self.failed == 0
+        let rows = self.results.as_slice();
+        if self.total == 0
+            || self.failed != 0
+            || self.passed != self.total
+            || rows.len() != self.total
+        {
+            return false;
+        }
+        let mut index = 0;
+        while index < rows.len() {
+            if !rows[index].passed {
+                return false;
+            }
+            index += 1;
+        }
+        true
+    }
+
+    /// True only if this passing report covers the caller's independently
+    /// declared matrix exactly once, with no missing, duplicate, or extra cases.
+    ///
+    /// The matrix is a list of (suite, stable case ID) pairs. Order is not
+    /// significant. This is a coverage check, not a report signature check.
+    #[must_use]
+    pub fn passes_exact_cases(&self, expected: &[(ConformanceSuite, &str)]) -> bool {
+        if !self.all_passed()
+            || expected.len() != self.total
+            || expected.iter().any(|(_, id)| id.is_empty())
+        {
+            return false;
+        }
+        let expected: BTreeSet<_> = expected.iter().copied().collect();
+        let executed: BTreeSet<_> = self
+            .results
+            .iter()
+            .map(|row| (row.suite, row.id.as_str()))
+            .collect();
+        expected.len() == self.total && executed.len() == self.total && expected == executed
     }
 
     /// Filter case results belonging to a specific [`ConformanceSuite`].
@@ -816,6 +853,57 @@ fn run_c4_preflight_oracle(
         },
     );
 
+    // A screen-only client still runs the app without optional preferences.
+    const PREFS_NOTE: &str = "Preferences are unavailable on this client.";
+    let screen_only_offers = CapOfferSet::from_names(["Screen"]);
+    let screen_only_ctx = EvalContext {
+        registry,
+        host_ceiling: &synth_offers,
+        client_offers: &screen_only_offers,
+        user_denied: &denied,
+        release_digest: "conformance-c4-optional",
+    };
+    let optional_prefs = CapRequirementsDoc {
+        schema_version: 1,
+        required: CapExpr::atom("Screen"),
+        optional: vec![OptionalClause {
+            id: "preferences".to_owned(),
+            expr: CapExpr::atom("kv.get"),
+            degrade_note: Some(PREFS_NOTE.to_owned()),
+        }],
+    };
+    let reduced = evaluate_requirements(&optional_prefs, &screen_only_ctx);
+    let complete = evaluate_requirements(&optional_prefs, &synth_ctx);
+    let reduced_ok = reduced.is_degraded()
+        && matches!(
+            &reduced,
+            EvalOutcome::Satisfied { granted, optional_status, .. }
+                if granted.len() == 1 && granted.contains_key("Screen")
+                    && matches!(optional_status.as_slice(), [row]
+                        if row.id == "preferences" && !row.granted && row.grants.is_empty()
+                            && row.degrade_note.as_deref() == Some(PREFS_NOTE)
+                            && matches!(row.shortfall.as_ref(), Some(ShortfallNode::Atom {
+                                reason: ShortfallReason::NotOfferedByClient, ..
+                            })))
+        );
+    let complete_ok = !complete.is_degraded()
+        && matches!(
+            &complete,
+            EvalOutcome::Satisfied { granted, optional_status, .. }
+                if granted.len() == 2 && granted.contains_key("Screen")
+                    && granted.contains_key("kv.get")
+                    && matches!(optional_status.as_slice(), [row]
+                        if row.id == "preferences" && row.granted && row.shortfall.is_none()
+                            && row.grants.len() == 1 && row.grants.contains_key("kv.get"))
+        );
+    record(
+        results,
+        "c4.optional_preferences_degrade_without_blocking",
+        ConformanceSuite::C4PreflightExpressionOracle,
+        reduced_ok && complete_ok,
+        format!("optional preferences: reduced fixture {reduced_ok}; full fixture {complete_ok}"),
+    );
+
     // 7. time.tick interval direction check.
     let tick_offers =
         CapOfferSet::new().with_param("time.tick", "min_interval_ms", ParamVal::Int(100));
@@ -1051,6 +1139,64 @@ mod tests {
         gemini_platform_declaration, roc_world_platform_declaration,
     };
     use crate::world_caps::PROVIDER_REGISTRY;
+
+    #[test]
+    fn conformance_report_needs_consistent_counts_and_passed_rows() {
+        let valid = run_core_conformance_kit(
+            &roc_world_platform_declaration(ProviderIdentity([7u8; 32]), 1, 1_700_000_000),
+            &PROVIDER_REGISTRY,
+        );
+        assert!(valid.all_passed());
+
+        let wrong_count = ConformanceReport {
+            passed: valid.passed - 1,
+            ..valid.clone()
+        };
+        let mut missing_row = valid.clone();
+        missing_row.results.pop();
+        let mut failed_row = valid;
+        failed_row.results[0].passed = false;
+        for inconsistent in [wrong_count, missing_row, failed_row] {
+            let json = serde_json::to_string(&inconsistent).unwrap();
+            let decoded: ConformanceReport = serde_json::from_str(&json).unwrap();
+            assert!(!decoded.all_passed());
+        }
+    }
+
+    #[test]
+    fn exact_matrix_requires_distinct_expected_cases_and_no_substitution() {
+        let expected = [
+            (ConformanceSuite::DeclarationMatrix, "declaration.format"),
+            (ConformanceSuite::C3SpecializationHonesty, "c3.disclosure"),
+        ];
+        let mut report = ConformanceReport {
+            platform: "fixture".to_owned(),
+            total: 2,
+            passed: 2,
+            failed: 0,
+            results: expected
+                .iter()
+                .rev()
+                .map(|(suite, id)| ConformanceCaseResult {
+                    id: (*id).to_owned(),
+                    suite: *suite,
+                    passed: true,
+                    detail: String::new(),
+                })
+                .collect(),
+        };
+        assert!(report.passes_exact_cases(&expected));
+        assert!(!report.passes_exact_cases(&[expected[0], expected[0]]));
+        assert!(!report.passes_exact_cases(&expected[..1]));
+
+        report.results[0].suite = ConformanceSuite::DeclarationMatrix;
+        assert!(report.all_passed());
+        assert!(!report.passes_exact_cases(&expected));
+
+        report.results[0] = report.results[1].clone();
+        assert!(report.all_passed());
+        assert!(!report.passes_exact_cases(&expected));
+    }
 
     #[test]
     fn core_conformance_kit_passes_for_shipped_declarations() {

@@ -4757,6 +4757,11 @@
       },
       "scout": {
         "name": "Scout - routine work: cheapest, fastest, smart enough",
+        // D1 effort tiers (code#20066, D1-S4): medium is this pool's
+        // target list itself; low/high are inherited-medium overlays
+        // (composite pool — the runtime supports inherited tiers only
+        // here), so each seat keeps its own rung at every tier.
+        "effort": { "default": "medium", "tiers": { "low": {}, "high": {} } },
         // #18542: OpenCode 2 ignores agent-level temperature/maxTokens;
         // sampling lives on model variants, selected per agent with the
         // agent "variant" field. "classifier" mirrors the classifier
@@ -4861,9 +4866,9 @@
         // double in the peak windows — Mon-Fri 01:00-04:00 +
         // 06:00-10:00 UTC — on Go, and ClinePass's DeepSeek reference
         // rates split the same way (verified against DeepSeek's own
-        // pricing page 2026-10-29; the one clause not encoded is the
-        // Chinese-public-holiday exclusion — see the
-        // model_route_windows comment below and opencode#821), so
+        // pricing page 2026-10-29; the Chinese-public-holiday
+        // exclusion is the cn-public-holidays window below, which
+        // both peak windows exclude — fork PR #1043 / opencode#821), so
         // during peak this chain leads
         // with MiMo and keeps Flash as the fallback, and off-peak it
         // leads with Flash. The shipped Window schema holds ONE
@@ -5184,6 +5189,11 @@
       // Composition (route-pool decision #14432, 2026-11-26): beam-plan, workhorse-ordered, workhorse-weighted, workhorse-last-resort, specialist.
       "workhorse": {
         "name": "Workhorse - standard work: ordered stages with a weighted relief pool, last-resort stage if all else is down",
+        // D1 effort tiers (code#20066, D1-S4): medium is this pool's
+        // target list itself; low/high are inherited-medium overlays
+        // (composite pool — the runtime supports inherited tiers only
+        // here), so each seat keeps its own rung at every tier.
+        "effort": { "default": "medium", "tiers": { "low": {}, "high": {} } },
         // #18542: OpenCode 2 model variants carrying the V1 agent
         // sampling values (see the scout route): classifier-complex
         // (temperature 0, maxTokens 512) and coder (temperature 0.2).
@@ -5488,6 +5498,11 @@
       // Composition (2026-11-16): fable-plan#low head, then haiku-plan#high, argon-plan#high, spark-plan#medium, sol-plan#medium.
       "specialist": {
         "name": "Specialist - hard work: quality first, strongest head seat, ordered fallbacks across providers",
+        // D1 effort tiers (code#20066, D1-S4): medium is this pool's
+        // target list itself; low/high are inherited-medium overlays
+        // (composite pool — the runtime supports inherited tiers only
+        // here), so each seat keeps its own rung at every tier.
+        "effort": { "default": "medium", "tiers": { "low": {}, "high": {} } },
         // #18542: OpenCode 2 model variant carrying the reasoner agent's
         // V1 sampling value (temperature 0). See the scout route.
         "variants": {
@@ -5610,6 +5625,11 @@
       // Composition (route-pool decision #14432, 2026-11-26): DeepSeek Flash #high, Gemini Hydrogen #high, Haiku #high, then the two-door workhorse-last-resort pair and specialist sink; the quality floor is Haiku #high.
       "speed": {
         "name": "Speed - fastest seats above the quality floor, for latency-bound work",
+        // D1 effort tiers (code#20066, D1-S4): medium is this pool's
+        // target list itself; low/high are inherited-medium overlays
+        // (composite pool — the runtime supports inherited tiers only
+        // here), so each seat keeps its own rung at every tier.
+        "effort": { "default": "medium", "tiers": { "low": {}, "high": {} } },
         // Class fallback (Drew 2026-11-13): on exhaustion this class
         // escalates to the route(s) appended at the END of its targets.
         // Per-call visited-set semantics: the route expander prunes
@@ -5775,18 +5795,9 @@
       // weekends and Chinese public holidays in full." So the times
       // and the weekend treatment below are exactly right (weekends
       // are off-peak in full — Chinese make-up workdays on a weekend
-      // do NOT become peak), but one clause is NOT encoded: a Chinese
-      // public holiday that falls Mon-Fri is off-peak for the whole
-      // day, and these windows still treat it as peak. The Window
-      // schema has no calendar dates, date ranges, or holiday lists
-      // and a gate cannot exclude one window from another, so the
-      // holiday exclusion cannot be expressed today — tracked in
-      // developing-today/opencode#821 (date-aware windows). Until
-      // that lands these two windows are the closest correct
-      // approximation: on weekday Chinese public holidays the
-      // background route leads with MiMo and treats Flash as
-      // peak-priced when it is actually off-peak — lost value on
-      // those days, never overspend.
+      // do NOT become peak), and the holiday clause is encoded by
+      // excluding the cn-public-holidays calendar defined below
+      // (date-aware windows landed in fork PR #1043, opencode#821).
       // Class (#9378 stage 2): both windows are peak-priced ranges,
       // recorded on route_attempt rows via the background route's
       // `windows` binding.
@@ -5795,14 +5806,60 @@
         "start": "01:00",
         "end": "04:00",
         "timezone": "UTC",
-        "class": "peak"
+        "class": "peak",
+        "excludeWindows": ["cn-public-holidays"]
       },
       "deepseek-peak-late": {
         "daysOfWeek": ["mon", "tue", "wed", "thu", "fri"],
         "start": "06:00",
         "end": "10:00",
         "timezone": "UTC",
-        "class": "peak"
+        "class": "peak",
+        "excludeWindows": ["cn-public-holidays"]
+      },
+      // Chinese public holidays (all published 放假 dates, weekends
+      // included — the peak windows above only judge Mon-Fri, so the
+      // weekend days in these ranges change nothing; make-up workdays
+      // on a weekend stay off-peak per DeepSeek's rule). A date-only
+      // window is active for the whole local day in Asia/Shanghai.
+      // Sources, 国务院办公厅 notices:
+      //   2026: 国办发明电〔2025〕7号, 2025-11-04 —
+      //     https://www.gov.cn/zhengce/zhengceku/202511/content_7047091.htm
+      //   2027: 国办发明电〔2026〕10号, 2026-11-05 —
+      //     https://www.gov.cn/zhengce/content/202611/content_7085101.htm
+      // Refresh from the next 国务院办公厅 notice each November.
+      "cn-public-holidays": {
+        "timezone": "Asia/Shanghai",
+        "dates": [
+          // 2026 New Year (Jan 1 Thu - Jan 3 Sat)
+          "2026-01-01/2026-01-03",
+          // 2026 Spring Festival (Feb 15 Sun - Feb 23 Mon)
+          "2026-02-15/2026-02-23",
+          // 2026 Qingming (Apr 4 Sat - Apr 6 Mon)
+          "2026-04-04/2026-04-06",
+          // 2026 Labour Day (May 1 Fri - May 5 Tue)
+          "2026-05-01/2026-05-05",
+          // 2026 Dragon Boat (Jun 19 Fri - Jun 21 Sun)
+          "2026-06-19/2026-06-21",
+          // 2026 Mid-Autumn (Sep 25 Fri - Sep 27 Sun)
+          "2026-09-25/2026-09-27",
+          // 2026 National Day (Oct 1 Thu - Oct 7 Wed)
+          "2026-10-01/2026-10-07",
+          // 2027 New Year (Jan 1 Fri - Jan 3 Sun)
+          "2027-01-01/2027-01-03",
+          // 2027 Spring Festival (Feb 5 Fri - Feb 13 Sat)
+          "2027-02-05/2027-02-13",
+          // 2027 Qingming (Apr 3 Sat - Apr 5 Mon)
+          "2027-04-03/2027-04-05",
+          // 2027 Labour Day (May 1 Sat - May 5 Wed)
+          "2027-05-01/2027-05-05",
+          // 2027 Dragon Boat (Jun 9 Wed)
+          "2027-06-09",
+          // 2027 Mid-Autumn (Sep 15 Wed)
+          "2027-09-15",
+          // 2027 National Day (Oct 1 Fri - Oct 7 Thu)
+          "2027-10-01/2027-10-07"
+        ]
       }
     }
   }

@@ -1,10 +1,16 @@
 //! PrepareHook FollowUpSink queueing oracle for HostedImportAdmission
 //! (P-ING-05, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -118,8 +124,16 @@ fn gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct FollowUpPrepare {
@@ -129,8 +143,12 @@ struct FollowUpPrepare {
 }
 
 impl PrepareHook for FollowUpPrepare {
-    fn id(&self) -> &HookId { &self.id }
-    fn namespace(&self) -> &str { "ns/followup" }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
+    fn namespace(&self) -> &str {
+        "ns/followup"
+    }
     fn prepare(&self, input: &PrepareInput<'_>) -> PrepareDecision {
         input
             .follow_ups
@@ -142,8 +160,16 @@ impl PrepareHook for FollowUpPrepare {
 #[test]
 fn hosted_prepare_hook_follow_up_surfaces_in_committed_outcome() {
     let alice = signing_key(21);
-    let env = carrier_envelope("alice", &alice, serde_json::to_vec(&sample_export(21, "exp-fu-1")).unwrap());
-    let follow_env = carrier_envelope("alice", &alice, serde_json::to_vec(&sample_export(21, "exp-fu-2")).unwrap());
+    let env = carrier_envelope(
+        "alice",
+        &alice,
+        serde_json::to_vec(&sample_export(21, "exp-fu-1")).unwrap(),
+    );
+    let follow_env = carrier_envelope(
+        "alice",
+        &alice,
+        serde_json::to_vec(&sample_export(21, "exp-fu-2")).unwrap(),
+    );
     let follow_op = OperationId::new("hi-fu-child").unwrap();
 
     let mut pipeline = AdmissionPipeline::new(
@@ -160,7 +186,13 @@ fn hosted_prepare_hook_follow_up_surfaces_in_committed_outcome() {
     let admission = HostedImportAdmission::new(pipeline);
 
     let HostedImportAdmissionOutcome::Committed { follow_ups, .. } = admission
-        .admit_import(OperationId::new("hi-fu-parent").unwrap(), &env, false, &ctx(), |_e, _v| Ok(()))
+        .admit_import(
+            OperationId::new("hi-fu-parent").unwrap(),
+            &env,
+            false,
+            &ctx(),
+            |_e, _v| Ok(()),
+        )
         .unwrap()
     else {
         panic!("expected Committed");

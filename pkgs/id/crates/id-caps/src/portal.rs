@@ -84,6 +84,9 @@ impl PortalGrants {
     /// Record the admin's grant of a portal to `peer`. Re-granting
     /// a revoked peer restores it to [`PortalGrantState::Granted`].
     pub fn grant(&mut self, peer: &str) {
+        if peer.trim().is_empty() {
+            return;
+        }
         self.by_peer
             .insert(peer.to_owned(), PortalGrantState::Granted);
     }
@@ -213,6 +216,11 @@ pub fn check_portal_message(
     to_world: &str,
     message_bytes: usize,
 ) -> Result<(), PortalRefusal> {
+    if from_world.trim().is_empty() || to_world.trim().is_empty() || from_world == to_world {
+        return Err(PortalRefusal::SenderNotGranted {
+            peer: to_world.to_owned(),
+        });
+    }
     match sender_grants.state(to_world) {
         Some(PortalGrantState::Granted) => {}
         Some(PortalGrantState::Revoked) => {
@@ -281,7 +289,9 @@ impl PortalRateWindow {
     /// records [`PortalRefusal::RateLimited`] and the window is
     /// unchanged, so a refused message never consumes quota.
     pub fn admit(&mut self, now_ms: u64) -> Result<(), PortalRefusal> {
-        if now_ms >= self.window_start_ms.saturating_add(PORTAL_RATE_WINDOW_MS) {
+        if self.admitted == 0
+            || now_ms >= self.window_start_ms.saturating_add(PORTAL_RATE_WINDOW_MS)
+        {
             self.window_start_ms = now_ms;
             self.admitted = 0;
         }
@@ -541,5 +551,54 @@ mod tests {
         assert_eq!(refused.action, "portal.send");
         assert_eq!(refused.outcome, "refused");
         assert_eq!(refused.parameters["refusal"], "portal.peer_revoked");
+    }
+
+    #[test]
+    fn rate_window_anchors_first_admit_for_early_clocks_and_handles_rollback() {
+        let mut window = PortalRateWindow::new();
+        let early = PORTAL_RATE_WINDOW_MS - 1;
+        for _ in 0..PORTAL_RATE_LIMIT {
+            assert_eq!(window.admit(early), Ok(()));
+        }
+        // Previously window_start_ms stayed 0, allowing a second full burst 1 ms later.
+        assert_eq!(
+            window.admit(PORTAL_RATE_WINDOW_MS),
+            Err(PortalRefusal::RateLimited {
+                limit: PORTAL_RATE_LIMIT,
+                window_ms: PORTAL_RATE_WINDOW_MS
+            })
+        );
+        // Clock rollback within an exhausted window also fails closed.
+        assert_eq!(
+            window.admit(early.saturating_sub(100)),
+            Err(PortalRefusal::RateLimited {
+                limit: PORTAL_RATE_LIMIT,
+                window_ms: PORTAL_RATE_WINDOW_MS
+            })
+        );
+        assert_eq!(window.admit(early + PORTAL_RATE_WINDOW_MS), Ok(()));
+    }
+
+    #[test]
+    fn self_portal_and_blank_world_ids_are_refused() {
+        let mut book = PortalGrants::new();
+        book.grant("");
+        book.grant("   ");
+        assert_eq!(book.state(""), None);
+        assert_eq!(book.state("   "), None);
+
+        book.grant("world-a");
+        assert_eq!(
+            check_portal_message(&book, &book, "world-a", "world-a", 16),
+            Err(PortalRefusal::SenderNotGranted {
+                peer: "world-a".to_owned()
+            })
+        );
+        assert_eq!(
+            check_portal_message(&book, &book, "", "world-a", 16),
+            Err(PortalRefusal::SenderNotGranted {
+                peer: "world-a".to_owned()
+            })
+        );
     }
 }

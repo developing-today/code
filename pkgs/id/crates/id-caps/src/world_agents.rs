@@ -804,6 +804,7 @@ mod tests {
             Just("object.inspect".to_owned()),
             Just("program.invoke".to_owned()),
             Just("chat.post".to_owned()),
+            // Removed/unknown calls must preserve the same ceiling invariant.
             Just("presence.set".to_owned()),
             Just("role.grant".to_owned()),
             Just("agent.delegate".to_owned()),

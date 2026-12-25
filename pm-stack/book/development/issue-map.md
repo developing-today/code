@@ -1,8 +1,53 @@
 # Project Management: prioritised issue map and dependency map
 
+## December 24 PM Stack inventory
+
+**198 core issues and 237 broad issues were open at 2026-12-24 22:10 UTC.** The [full PM Stack inventory](issue-map-2026-12-24.json) gives titles, links, priority, membership, parent, queue status and native blockers for each open issue. Use it for current work. The November 30 tracker tables and December 15 filing counts below are historical.
+
+| Scope | Open Nov 30 | Open Dec 24 | High / normal / low | Internal open dependencies | All open dependencies into scope |
+| --- | ---: | ---: | --- | ---: | ---: |
+| Strict `epic/pm-stack` | 161 | 134 | 21 / 103 / 10 | 113 | 118 |
+| Core | 238 | 198 | 44 / 135 / 19 | 134 | 139 |
+| Broad | 285 | 237 | 51 / 159 / 27 | 146 | 147 |
+
+The core union includes the seven PM labels listed in the November scope table, titles containing `pm-orchestration` or starting with `CF-` followed by digits, and [#13844](https://github.com/developing-today/code/issues/13844), [#13871](https://github.com/developing-today/code/issues/13871), [#14866](https://github.com/developing-today/code/issues/14866). Broad adds 39 issues carrying `epic/fleet-orchestration`. No broad issue has critical priority. [#14866](https://github.com/developing-today/code/issues/14866) now has high priority. The only open blocker outside the broad union is [#21729](https://github.com/developing-today/code/issues/21729) blocking [#9990](https://github.com/developing-today/code/issues/9990).
+
+### Changes that affect pickup
+
+- [#18656](https://github.com/developing-today/code/issues/18656) depends on [#1672](https://github.com/developing-today/code/issues/1672) and [#6972](https://github.com/developing-today/code/issues/6972). Both blockers are in the Fleet portion of the broad union.
+- [#19542](https://github.com/developing-today/code/issues/19542) covers hosted identity wiring, with [#19854](https://github.com/developing-today/code/issues/19854) as a child. [#19596](https://github.com/developing-today/code/issues/19596) and [#19598](https://github.com/developing-today/code/issues/19598) cover recurring ingestion and link-aware ranking. [#19822](https://github.com/developing-today/code/issues/19822) covers a satellite-board writer change and rollback.
+- [#730](https://github.com/developing-today/code/issues/730), [#1149](https://github.com/developing-today/code/issues/1149), [#1224](https://github.com/developing-today/code/issues/1224), [#1234](https://github.com/developing-today/code/issues/1234), [#1253](https://github.com/developing-today/code/issues/1253), [#1255](https://github.com/developing-today/code/issues/1255) have closed. Of the 22 open children under closed parents, 19 belong to [#1234](https://github.com/developing-today/code/issues/1234), two to [#1253](https://github.com/developing-today/code/issues/1253) and one to [#9206](https://github.com/developing-today/code/issues/9206). The inventory lists every child and parent pair.
+
+### Selected open prerequisites
+
+Arrows run from prerequisite to dependent. This diagram shows every open prerequisite for hosted close-out [#14952](https://github.com/developing-today/code/issues/14952) and identity integration [#13416](https://github.com/developing-today/code/issues/13416), including the intermediate dependencies.
+
+```mermaid
+flowchart LR
+  P14944["#14944 Front door"] --> P14946["#14946 Interactive surfaces"]
+  P14945["#14945 Read surfaces"] --> P14946
+  P14945 --> P14947["#14947 Indexed projections"]
+  P14944 --> P14952["#14952 Tier drills and close-out"]
+  P14945 --> P14952
+  P14946 --> P14952
+  P14947 --> P14952
+  P13411["#13411 GitHub login"] --> P13415["#13415 Account linking"]
+  P13411 --> P13416["#13416 Consumer integration"]
+  P13414["#13414 Microsoft login"] --> P13416
+  P13415 --> P13416
+```
+
+The same paginated GitHub GraphQL read covered all 1,733 open issues in `developing-today/code`. Its 252 open native blocker links admitted a complete topological order with zero cycles. The [graph evidence](../../../pkgs/id/book/research/evidence/current-issues-2026-12-24.json) records every node and edge. The [ID chapter](../../../pkgs/id/book/research/current-issue-map.md#astra-sweep-progress) tracks the remaining 12 Astra filings.
+
+## November 30 baseline
+
 **Snapshot: `2026-11-30T10:27Z` (fully paginated live GitHub GraphQL census of `developing-today/code`).** At this snapshot, `developing-today/code` holds **`748` open issues** repo-wide (`238` Core PM-Stack open issues; `285` Broad PM-Stack open issues including `47` `epic/fleet-orchestration` issues; `161` strict `epic/pm-stack`). Across the Broad PM-Stack union, GraphQL records **`194` internal open→open native `blockedBy` edges** (`200` total open blockers targeting Broad PM-Stack), **`0` cycles**, and **`0` cross-repo native edges**. Issue states move daily; read the live issue and its newest comments before acting on any row below.
 
 See [High-level roadmap](high-level-roadmap.md) for the Code Book tier placement, [PM stack research and implementation roadmap](program-roadmap.md) for the design register and architectural supersedence record, and [The forks programme dependency map](../opencode-openchamber/dependency-map.md) for the sister-repository issue maps (`opencode`, `openchamber`, `darwin-nix`, `hatch`).
+
+## Astra backlog sweep note (`2026-12-15`)
+
+On `2026-12-15` the Astra backlog sweep filed **288 new issues** repo-wide under Focus Epic [#20785](https://github.com/developing-today/code/issues/20785), across six wave sub-epics: games-puzzle [#25987](https://github.com/developing-today/code/issues/25987) (55 children), games-arcade [#25988](https://github.com/developing-today/code/issues/25988) (44), utilities [#25989](https://github.com/developing-today/code/issues/25989) (72), web [#25990](https://github.com/developing-today/code/issues/25990) (48 sweep children + existing leaf [#23492](https://github.com/developing-today/code/issues/23492)), android [#25991](https://github.com/developing-today/code/issues/25991) (28 sweep children + existing leaf [#22205](https://github.com/developing-today/code/issues/22205)) and substrate [#25992](https://github.com/developing-today/code/issues/25992) (30), plus 11 `effort/m` leaves parented directly to #20785. A Phase 4a wiring pass attached 156 existing issues into the native graph, leaving 1,271 parentless issues as documented residual. Post-sweep `verify-dag`: **2,038 open issues, 0 cycles**. None of the 288 sweep issues is PM-Stack-scoped, so this map's per-issue rows are unchanged; this dated summary entry is the sweep's record here. The full rollup is in the [ID current issue map](../../../pkgs/id/book/research/current-issue-map.md#december-15-astra-backlog-sweep-2026-12-15).
 
 ## Scope and priority summary (`2026-11-30T10:27Z`)
 

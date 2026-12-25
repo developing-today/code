@@ -884,11 +884,7 @@ async fn api_talk_redact(
             .talk_engine
             .write()
             .unwrap_or_else(PoisonError::into_inner);
-        let Some(post) = eng
-            .server_posts
-            .iter_mut()
-            .find(|p| p.id == req.post_id)
-        else {
+        let Some(post) = eng.server_posts.iter_mut().find(|p| p.id == req.post_id) else {
             return json_nosniff(
                 StatusCode::NOT_FOUND,
                 json!({ "ok": false, "error": "post_not_found" }),
@@ -1160,10 +1156,7 @@ async fn api_collab_mindmap_reparent(
             if !visited.insert(cur) {
                 break;
             }
-            cursor = collab
-                .mindmap_parent
-                .get(cur)
-                .and_then(Option::as_deref);
+            cursor = collab.mindmap_parent.get(cur).and_then(Option::as_deref);
         }
         collab
             .mindmap_parent
@@ -1253,10 +1246,7 @@ async fn api_d2_render(
     };
 
     let tc = &routes.talk_collab;
-    let grants = tc
-        .d2_grants
-        .read()
-        .unwrap_or_else(PoisonError::into_inner);
+    let grants = tc.d2_grants.read().unwrap_or_else(PoisonError::into_inner);
     let revoked_access = tc
         .d2_revoked_access
         .read()
@@ -1269,8 +1259,7 @@ async fn api_d2_render(
         if is_nested {
             // D2 A8: delegated grants are NEVER honored for nested transclusions.
             let outer_readable = slot.target.as_ref().is_some_and(|t| {
-                slot.viewer_can_read
-                    && !revoked_access.contains(&(t.id.clone(), viewer.to_owned()))
+                slot.viewer_can_read && !revoked_access.contains(&(t.id.clone(), viewer.to_owned()))
             });
             if !outer_readable || slot.nested_targets.is_empty() {
                 transclusions.push(json!({ "state": "unavailable" }));
@@ -1592,10 +1581,7 @@ async fn api_d2_revoke(State(state): State<AppState>, Json(req): Json<D2RevokeRe
 
     let mut revoked_grants = 0usize;
     {
-        let mut grants = tc
-            .d2_grants
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut grants = tc.d2_grants.write().unwrap_or_else(PoisonError::into_inner);
         if let Some(gid) = gid_opt {
             let Some(record) = grants.get_mut(gid) else {
                 return json_nosniff(

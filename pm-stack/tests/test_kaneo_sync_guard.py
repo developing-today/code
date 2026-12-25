@@ -21,6 +21,7 @@ import importlib.util
 import io
 import json
 import re
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -134,6 +135,46 @@ class HealPersistenceTests(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("GUARD ERROR", out)
         self.assertNotIn("HEALED", out)
+
+
+class PsqlTimeoutTests(unittest.TestCase):
+    """A hung psql must fail the guard loudly, never block it (#21326)."""
+
+    def run_with_subprocess(self, fake_run):
+        original = guard.subprocess.run
+        guard.subprocess.run = fake_run
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                rc = guard.main()
+        finally:
+            guard.subprocess.run = original
+        return rc, out.getvalue()
+
+    def test_psql_is_always_given_a_timeout(self):
+        seen = {}
+
+        def fake_run(cmd, **kwargs):
+            seen.update(kwargs)
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+
+        self.run_with_subprocess(fake_run)
+        self.assertEqual(seen.get("timeout"), guard.PSQL_TIMEOUT_SECONDS)
+        self.assertGreater(guard.PSQL_TIMEOUT_SECONDS, 0)
+
+    def test_a_timeout_is_a_guard_error_with_exit_2(self):
+        def fake_run(cmd, **kwargs):
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+
+        rc, out = self.run_with_subprocess(fake_run)
+        self.assertEqual(rc, 2)
+        self.assertIn("GUARD ERROR: psql timed out", out)
+
+    def test_the_unit_bounds_the_run_too(self):
+        unit = (
+            GUARD_PATH.parent / "systemd" / "pm-kaneo-sync-guard.service"
+        ).read_text()
+        self.assertRegex(unit, r"(?m)^TimeoutStartSec=\S+")
 
 
 if __name__ == "__main__":

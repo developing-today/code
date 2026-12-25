@@ -110,16 +110,25 @@ fn tbs_bytes(der: &[u8]) -> Result<Vec<u8>> {
     Ok(der[content_start..tbs_end].to_vec())
 }
 
-/// Classify a subject key from its SPKI OID (+ size for RSA).
+/// Classify a subject key from its SPKI OID (plus curve OID for EC,
+/// plus size for RSA). `spki_bytes` is the raw subjectPublicKey BIT
+/// STRING payload; the curve distinction needs the algorithm
+/// parameters, so classification scans the full SPKI when the
+/// caller passes it via [`classify_spki`]. This entry point keeps
+/// the historical behavior for payload-only callers.
 pub(crate) fn classify_subject(spki_oid: &str, spki_bytes: &[u8]) -> Option<AlgorithmId> {
     match spki_oid {
         "1.3.101.112" => Some(AlgorithmId::Ed25519),
         "1.2.840.10045.2.1" => Some(AlgorithmId::P256),
         "2.16.840.1.101.3.4.3.17" => Some(AlgorithmId::MlDsa44),
+        "2.16.840.1.101.3.4.3.18" => Some(AlgorithmId::MlDsa65),
+        "2.16.840.1.101.3.4.3.19" => Some(AlgorithmId::MlDsa87),
         "1.2.840.113549.1.1.1" => {
             // RSAPublicKey inside the BIT STRING: ~270 bytes total
-            // for 2048-bit, ~526 for 4096-bit moduli.
-            if spki_bytes.len() > 400 {
+            // for 2048-bit, ~526 for 4096-bit, ~1030 for 8192-bit.
+            if spki_bytes.len() > 800 {
+                Some(AlgorithmId::Rsa8192)
+            } else if spki_bytes.len() > 400 {
                 Some(AlgorithmId::Rsa4096)
             } else {
                 Some(AlgorithmId::Rsa2048)
@@ -127,6 +136,21 @@ pub(crate) fn classify_subject(spki_oid: &str, spki_bytes: &[u8]) -> Option<Algo
         }
         _ => None,
     }
+}
+
+/// Classify with the SPKI algorithm-parameters content bytes in
+/// hand: EC keys split P-256 vs P-384 by the curve OID (both share
+/// the ecPublicKey SPKI OID). Curve OID 1.3.132.0.34 (P-384) has
+/// content bytes `2b 81 04 00 22`.
+pub(crate) fn classify_spki(
+    spki_oid: &str,
+    spki_bytes: &[u8],
+    params_content: &[u8],
+) -> Option<AlgorithmId> {
+    if spki_oid == "1.2.840.10045.2.1" && params_content == [0x2b, 0x81, 0x04, 0x00, 0x22] {
+        return Some(AlgorithmId::P384);
+    }
+    classify_subject(spki_oid, spki_bytes)
 }
 
 /// Parse one certificate from DER.
@@ -167,6 +191,13 @@ pub fn parse_cert(der: &[u8]) -> Result<CertInfo> {
     };
     let spki_oid = tbs.subject_pki.algorithm.algorithm.to_id_string();
     let spki_bytes = tbs.subject_pki.subject_public_key.data.to_vec();
+    let spki_params: &[u8] = tbs
+        .subject_pki
+        .algorithm
+        .parameters
+        .as_ref()
+        .map(|p| p.data)
+        .unwrap_or(&[]);
     let signature_oid = cert.signature_algorithm.algorithm.to_id_string();
     Ok(CertInfo {
         der: der.to_vec(),
@@ -183,8 +214,11 @@ pub fn parse_cert(der: &[u8]) -> Result<CertInfo> {
         is_ca: bc_is_ca,
         crl_sign,
         path_len: bc_path_len,
-        subject_algorithm: classify_subject(&spki_oid, &spki_bytes),
-        signature_is_pq: signature_oid == "2.16.840.1.101.3.4.3.17",
+        subject_algorithm: classify_spki(&spki_oid, &spki_bytes, spki_params),
+        signature_is_pq: matches!(
+            signature_oid.as_str(),
+            "2.16.840.1.101.3.4.3.17" | "2.16.840.1.101.3.4.3.18" | "2.16.840.1.101.3.4.3.19"
+        ),
         signature_oid,
         tbs: tbs_bytes(der)?,
         signature: cert.signature_value.data.to_vec(),
@@ -198,14 +232,19 @@ pub fn parse_cert(der: &[u8]) -> Result<CertInfo> {
 /// panics on untrusted input.
 pub fn verify_signature(issuer: &CertInfo, subject: &CertInfo) -> bool {
     use aws_lc_rs::signature::{
-        ECDSA_P256_SHA256_ASN1, ED25519, ML_DSA_44, RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey,
+        ECDSA_P256_SHA256_ASN1, ECDSA_P384_SHA384_ASN1, ED25519, ML_DSA_44, ML_DSA_65, ML_DSA_87,
+        RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey,
     };
     let key = &issuer.spki_bytes;
-    let ok = match subject.signature_oid.as_str() {
+
+    match subject.signature_oid.as_str() {
         "1.3.101.112" => UnparsedPublicKey::new(&ED25519, key)
             .verify(&subject.tbs, &subject.signature)
             .is_ok(),
         "1.2.840.10045.4.3.2" => UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, key)
+            .verify(&subject.tbs, &subject.signature)
+            .is_ok(),
+        "1.2.840.10045.4.3.3" => UnparsedPublicKey::new(&ECDSA_P384_SHA384_ASN1, key)
             .verify(&subject.tbs, &subject.signature)
             .is_ok(),
         "1.2.840.113549.1.1.11" => UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, key)
@@ -214,9 +253,14 @@ pub fn verify_signature(issuer: &CertInfo, subject: &CertInfo) -> bool {
         "2.16.840.1.101.3.4.3.17" => UnparsedPublicKey::new(&ML_DSA_44, key)
             .verify(&subject.tbs, &subject.signature)
             .is_ok(),
+        "2.16.840.1.101.3.4.3.18" => UnparsedPublicKey::new(&ML_DSA_65, key)
+            .verify(&subject.tbs, &subject.signature)
+            .is_ok(),
+        "2.16.840.1.101.3.4.3.19" => UnparsedPublicKey::new(&ML_DSA_87, key)
+            .verify(&subject.tbs, &subject.signature)
+            .is_ok(),
         _ => false,
-    };
-    ok
+    }
 }
 
 /// Verify a signed ASN.1 object with the certificate's public key.
@@ -229,7 +273,8 @@ pub(crate) fn verify_signed_bytes(
     signature: &[u8],
 ) -> bool {
     use aws_lc_rs::signature::{
-        ECDSA_P256_SHA256_ASN1, ED25519, ML_DSA_44, RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey,
+        ECDSA_P256_SHA256_ASN1, ECDSA_P384_SHA384_ASN1, ED25519, ML_DSA_44, ML_DSA_65, ML_DSA_87,
+        RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey,
     };
     match signature_oid {
         "1.3.101.112" => UnparsedPublicKey::new(&ED25519, &issuer.spki_bytes)
@@ -240,12 +285,23 @@ pub(crate) fn verify_signed_bytes(
                 .verify(tbs, signature)
                 .is_ok()
         }
+        "1.2.840.10045.4.3.3" => {
+            UnparsedPublicKey::new(&ECDSA_P384_SHA384_ASN1, &issuer.spki_bytes)
+                .verify(tbs, signature)
+                .is_ok()
+        }
         "1.2.840.113549.1.1.11" => {
             UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, &issuer.spki_bytes)
                 .verify(tbs, signature)
                 .is_ok()
         }
         "2.16.840.1.101.3.4.3.17" => UnparsedPublicKey::new(&ML_DSA_44, &issuer.spki_bytes)
+            .verify(tbs, signature)
+            .is_ok(),
+        "2.16.840.1.101.3.4.3.18" => UnparsedPublicKey::new(&ML_DSA_65, &issuer.spki_bytes)
+            .verify(tbs, signature)
+            .is_ok(),
+        "2.16.840.1.101.3.4.3.19" => UnparsedPublicKey::new(&ML_DSA_87, &issuer.spki_bytes)
             .verify(tbs, signature)
             .is_ok(),
         _ => false,
@@ -290,7 +346,10 @@ impl TrustSelection {
                 .subject_algorithm
                 .map(|a| a.is_classical())
                 .unwrap_or(false),
-            TrustSelection::Pq => root.subject_algorithm == Some(AlgorithmId::MlDsa44),
+            TrustSelection::Pq => root
+                .subject_algorithm
+                .map(|a| a.is_post_quantum())
+                .unwrap_or(false),
         }
     }
 }
@@ -477,7 +536,10 @@ pub fn validate_chain(
         match trust {
             TrustSelection::Pq => {
                 let all_pq = p.iter().all(|c| {
-                    c.subject_algorithm == Some(AlgorithmId::MlDsa44) && c.signature_is_pq
+                    c.subject_algorithm
+                        .map(|a| a.is_post_quantum())
+                        .unwrap_or(false)
+                        && c.signature_is_pq
                 });
                 // The anchor's own signature is self-referential; it
                 // is ML-DSA by the subject check. Non-anchor links

@@ -22,6 +22,8 @@ pub(crate) async fn run_world_session<I: SessionIo>(
             capability,
             expected_module_hash,
             expected_release_identity,
+            expected_agreement_digest,
+            preflight_surface,
             after,
             screen_patches,
             screen_msgpack,
@@ -42,6 +44,10 @@ pub(crate) async fn run_world_session<I: SessionIo>(
                 JoinCapability::from_wire(capability),
                 expected_module_hash,
                 expected_release_identity,
+                types::JoinPreflight {
+                    expected_agreement_digest,
+                    preflight_surface,
+                },
                 after,
                 screen_patches,
                 screen_msgpack,
@@ -54,11 +60,11 @@ pub(crate) async fn run_world_session<I: SessionIo>(
             )
             .await;
         }
-        ClientFrame::FormResult { .. } => {
+        ClientFrame::BlobPut { .. } | ClientFrame::FormResult { .. } => {
             let _ = send_error(
                 service.frame_meter(),
                 io,
-                "form results need a joined session",
+                "this frame needs a joined session",
             )
             .await;
         }
@@ -118,8 +124,10 @@ pub(crate) async fn run_world_session<I: SessionIo>(
         // Query frames keep the session open for further queries: a client
         // can page through records, and may still join later on.
         ClientFrame::Info { .. }
+        | ClientFrame::PreflightQuery { .. }
         | ClientFrame::Metrics { .. }
         | ClientFrame::Records { .. }
+        | ClientFrame::SelectedRecords { .. }
         | ClientFrame::RecordsTicket { .. }
         | ClientFrame::Documents { .. }
         | ClientFrame::Document { .. }
@@ -606,6 +614,15 @@ pub(crate) async fn run_world_session<I: SessionIo>(
                                 )
                                 .await;
                             }
+                            BundleUpdateError::Tombstoned(_) => {
+                                let _ = send_error_with_code(
+                                    service.frame_meter(),
+                                    io,
+                                    Some("update_tombstoned"),
+                                    &message,
+                                )
+                                .await;
+                            }
                             BundleUpdateError::Install(_) => {
                                 let _ = send_error_with_code(
                                     service.frame_meter(),
@@ -763,6 +780,12 @@ pub(crate) async fn run_world_session<I: SessionIo>(
         | ClientFrame::SetCrossWorldWrite { .. }
         | ClientFrame::ForceCrossWorldWrite { .. }
         | ClientFrame::SetFileScope { .. }
+        | ClientFrame::SetWorldLock { .. }
+        | ClientFrame::ClearWorldLock { .. }
+        | ClientFrame::GetWorldLocks { .. }
+        | ClientFrame::TestWorldLock { .. }
+        | ClientFrame::AddTag { .. }
+        | ClientFrame::RemoveTag { .. }
         | ClientFrame::Chat { .. }
         | ClientFrame::Attenuate { .. }
         | ClientFrame::DelegateToFriend { .. }
@@ -833,6 +856,8 @@ async fn query_session<I: SessionIo>(
                 capability,
                 expected_module_hash,
                 expected_release_identity,
+                expected_agreement_digest,
+                preflight_surface,
                 after,
                 screen_patches,
                 screen_msgpack,
@@ -853,6 +878,10 @@ async fn query_session<I: SessionIo>(
                     JoinCapability::from_wire(capability),
                     expected_module_hash,
                     expected_release_identity,
+                    types::JoinPreflight {
+                        expected_agreement_digest,
+                        preflight_surface,
+                    },
                     after,
                     screen_patches,
                     screen_msgpack,
@@ -865,6 +894,16 @@ async fn query_session<I: SessionIo>(
                 )
                 .await;
                 return;
+            }
+            ClientFrame::PreflightQuery {
+                capability,
+                surface,
+            } => {
+                if !preflight::handle_preflight_query(service, io, world_name, capability, surface)
+                    .await
+                {
+                    return;
+                }
             }
             ClientFrame::Info { capability } => {
                 let token = JoinCapability::from_wire(capability);
@@ -940,6 +979,39 @@ async fn query_session<I: SessionIo>(
                     token,
                     prefix.as_deref(),
                     after.as_deref(),
+                )
+                .await
+                {
+                    let _ = send_error_with_code(
+                        service.frame_meter(),
+                        io,
+                        Some(RECORDS_FETCH_FAILED_CODE),
+                        message,
+                    )
+                    .await;
+                    return;
+                }
+            }
+            ClientFrame::SelectedRecords {
+                capability,
+                ids,
+                max_objects,
+                max_bytes,
+                request_id,
+            } => {
+                let token = JoinCapability::from_wire(capability);
+                if service.world().participant_id(token.clone()).await.is_ok() {
+                    io.mark_authorized();
+                }
+                if let Err(message) = selected_records_session(
+                    service.frame_meter(),
+                    service.world(),
+                    io,
+                    token,
+                    &ids,
+                    max_objects,
+                    max_bytes,
+                    request_id,
                 )
                 .await
                 {

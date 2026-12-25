@@ -112,6 +112,65 @@ describe("editor tag removal accessibility", () => {
   });
 });
 
+describe("editor tag provenance and upload origin (#26228)", () => {
+  const setup = async () => {
+    document.body.innerHTML = `
+      <div id="editor-tag-panel" data-filename="test.md">
+        <div id="editor-tag-list"></div>
+      </div>
+    `;
+    localStorage.setItem("id_identity_token", "dummy-token");
+    localStorage.setItem("id_identity_client_id", "dummy-client");
+    await initApp();
+  };
+  const author = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+
+  it("shows who applied each tag and when, and leaves plain tags untitled", async () => {
+    await setup();
+    window.idApp.renderEditorTags([
+      { key: "project", value: "alpha", author, timestamp: 1765929600000000 },
+      { key: "pinned", value: null },
+    ]);
+    const pills = document.querySelectorAll<HTMLElement>(".tag-pill-removable");
+    expect(pills.length).toBe(2);
+    expect(pills[0].dataset.provenance).toBe("set by a1b2c3d4… on 2025-12-17 00:00 UTC");
+    expect(pills[0].title).toBe(`set by a1b2c3d4… on 2025-12-17 00:00 UTC (author ${author})`);
+    expect(pills[1].title).toBe("");
+    expect(pills[1].dataset.provenance).toBeUndefined();
+    expect(document.querySelector(".tag-origin")).toBeNull();
+  });
+
+  it("shows the upload origin on its own line, not as a removable pill", async () => {
+    await setup();
+    vi.stubGlobal("fetch", async () => ({
+      ok: true,
+      status: 200,
+      json: async () => [
+        { subject: "test.md", key: "origin", value: author, timestamp: 1765929600000000, author },
+        { subject: "test.md", key: "created", value: "1765929600", timestamp: 1765929600000000, author },
+        { subject: "test.md", key: "project", value: "alpha", timestamp: 1765929660000000, author },
+      ],
+    }));
+    try {
+      await window.idApp.loadFileTags("test.md");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const pills = document.querySelectorAll<HTMLElement>(".tag-pill-removable");
+    expect([...pills].map((pill) => pill.firstChild?.textContent)).toEqual(["project: alpha"]);
+    expect(pills[0].dataset.provenance).toBe("set by a1b2c3d4… on 2025-12-17 00:01 UTC");
+    const origin = document.querySelector<HTMLElement>(".tag-origin");
+    expect(origin?.textContent).toBe("origin: a1b2c3d4…");
+    expect(origin?.title).toBe(`Uploaded from node ${author}`);
+  });
+
+  it("shows no origin line for a file with no recorded origin", async () => {
+    await setup();
+    window.idApp.renderEditorTags([{ key: "project", value: "alpha" }], null);
+    expect(document.querySelector(".tag-origin")).toBeNull();
+  });
+});
+
 describe("loadFileTags response validation (#7841)", () => {
   const setup = async () => {
     document.body.innerHTML = `
@@ -131,7 +190,7 @@ describe("loadFileTags response validation (#7841)", () => {
 
     vi.stubGlobal("fetch", async () => ({ ok: true, status: 200, json: async () => ({}) }));
     try {
-      await window.idApp.loadFileTags("other.md");
+      await window.idApp.loadFileTags("test.md");
     } finally {
       vi.unstubAllGlobals();
     }

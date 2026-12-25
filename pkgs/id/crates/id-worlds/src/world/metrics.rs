@@ -20,10 +20,35 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-/// Upper bounds of the latency histogram buckets, in microseconds. The
-/// final bucket is the overflow (`> 1s`).
-const BUCKET_BOUNDS_US: [u64; 7] = [100, 500, 2_000, 10_000, 50_000, 250_000, 1_000_000];
+/// Upper bounds of the latency histogram buckets, in microseconds (#29514).
+///
+/// Ten bounds per decade (1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6 and 8 times a
+/// power of ten) from 10 us to 10 s, so a reported percentile, which is the
+/// upper bound of its bucket, is never more than a third above the observation.
+/// The earlier seven bounds (100 us, 500 us, 2 ms, 10 ms, 50 ms, 250 ms and
+/// 1 s) are all still bounds. The final bucket is the overflow (`> 10s`).
+const BUCKET_BOUNDS_US: [u64; 61] = bucket_bounds();
 const BUCKETS: usize = BUCKET_BOUNDS_US.len() + 1;
+
+/// Steps of one decade, in tenths of the decade's base.
+const DECADE_STEPS: [u64; 10] = [10, 12, 15, 20, 25, 30, 40, 50, 60, 80];
+
+const fn bucket_bounds() -> [u64; 61] {
+    let mut bounds = [0_u64; 61];
+    let mut base = 1_u64;
+    let mut decade = 0;
+    while decade < 6 {
+        let mut step = 0;
+        while step < DECADE_STEPS.len() {
+            bounds[decade * DECADE_STEPS.len() + step] = base * DECADE_STEPS[step];
+            step += 1;
+        }
+        base *= 10;
+        decade += 1;
+    }
+    bounds[60] = 10_000_000;
+    bounds
+}
 const MAX_SESSION_METRIC_SNAPSHOTS: usize = 1024;
 
 fn unix_time_ms() -> u64 {
@@ -236,6 +261,9 @@ pub struct MetricsSnapshot {
     /// (0) in snapshots from binaries before #11775.
     #[serde(default)]
     pub participants: u64,
+    /// The world's logical memory-budget ledger (#22209).
+    #[serde(default)]
+    pub memory_budget: MemoryBudgetSnapshot,
     /// Outbound sends currently in flight and their terminal outcomes.
     /// Counts are per world and contain no connection identifiers or payloads.
     #[serde(default)]
@@ -391,6 +419,23 @@ impl SessionQueueMetrics {
     }
 }
 
+/// A world's logical memory-budget ledger at snapshot time (#557, #22209).
+///
+/// These are deterministic logical charges (serialized lengths plus fixed
+/// allowances), not an RSS gauge. All zero in snapshots from binaries
+/// before #22209.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryBudgetSnapshot {
+    /// The world's effective budget, in logical bytes.
+    pub limit_bytes: u64,
+    /// Logical bytes charged now.
+    pub charged_bytes: u64,
+    /// Highest logical charge since the world opened.
+    pub high_water_bytes: u64,
+    /// Charges the ledger refused since the world opened.
+    pub refusals: u64,
+}
+
 /// Host-wide totals derived from one consistent set of world snapshots.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostCapacitySnapshot {
@@ -414,6 +459,15 @@ pub struct HostCapacitySnapshot {
     pub max_session_queued_bytes: u64,
     /// Oldest current queue age across sessions, in milliseconds.
     pub oldest_session_queued_age_ms: u64,
+    /// Sum of the sampled worlds' memory budgets, in logical bytes (#22209).
+    #[serde(default)]
+    pub memory_budget_limit_bytes: u64,
+    /// Sum of the sampled worlds' current logical charges (#22209).
+    #[serde(default)]
+    pub memory_charged_bytes: u64,
+    /// Memory-budget refusals across the sampled worlds (#22209).
+    #[serde(default)]
+    pub memory_budget_refusals: u64,
 }
 
 impl HostCapacitySnapshot {
@@ -426,6 +480,15 @@ impl HostCapacitySnapshot {
             ..Self::default()
         };
         for world in worlds {
+            host.memory_budget_limit_bytes = host
+                .memory_budget_limit_bytes
+                .saturating_add(world.memory_budget.limit_bytes);
+            host.memory_charged_bytes = host
+                .memory_charged_bytes
+                .saturating_add(world.memory_budget.charged_bytes);
+            host.memory_budget_refusals = host
+                .memory_budget_refusals
+                .saturating_add(world.memory_budget.refusals);
             host.durable_appends_total += world.journal_appends_total;
             host.durable_append_latency.count += world.journal_append_latency.count;
             host.durable_append_latency.sum_us += world.journal_append_latency.sum_us;
@@ -513,6 +576,10 @@ struct Inner {
     outbound: Arc<SessionQueueMetrics>,
     session_outbound: Mutex<Vec<Weak<SessionQueueMetrics>>>,
     session_outbound_overflow: AtomicU64,
+    memory_limit_bytes: AtomicU64,
+    memory_charged_bytes: AtomicU64,
+    memory_high_water_bytes: AtomicU64,
+    memory_refusals: AtomicU64,
 }
 
 impl Default for Inner {
@@ -536,6 +603,10 @@ impl Default for Inner {
             outbound: Arc::new(SessionQueueMetrics::default()),
             session_outbound: Mutex::new(Vec::new()),
             session_outbound_overflow: AtomicU64::new(0),
+            memory_limit_bytes: AtomicU64::new(0),
+            memory_charged_bytes: AtomicU64::new(0),
+            memory_high_water_bytes: AtomicU64::new(0),
+            memory_refusals: AtomicU64::new(0),
         }
     }
 }
@@ -625,6 +696,24 @@ impl WorldMetrics {
         self.inner
             .frame_bytes_total
             .fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    /// Publish the world's memory-budget ledger for snapshots (#22209).
+    /// The ledger lives with the world's core; the actor calls this when
+    /// the ledger changes, so a snapshot never has to reach into the core.
+    pub fn record_memory_budget(&self, ledger: &MemoryBudgetSnapshot) {
+        self.inner
+            .memory_limit_bytes
+            .store(ledger.limit_bytes, Ordering::Relaxed);
+        self.inner
+            .memory_charged_bytes
+            .store(ledger.charged_bytes, Ordering::Relaxed);
+        self.inner
+            .memory_high_water_bytes
+            .store(ledger.high_water_bytes, Ordering::Relaxed);
+        self.inner
+            .memory_refusals
+            .store(ledger.refusals, Ordering::Relaxed);
     }
 
     /// Record the actor queue depth observed at a dequeue.
@@ -717,6 +806,12 @@ impl WorldMetrics {
             actor_queue_depth_max: self.inner.actor_queue_depth_max.load(Ordering::Relaxed),
             sessions,
             participants,
+            memory_budget: MemoryBudgetSnapshot {
+                limit_bytes: self.inner.memory_limit_bytes.load(Ordering::Relaxed),
+                charged_bytes: self.inner.memory_charged_bytes.load(Ordering::Relaxed),
+                high_water_bytes: self.inner.memory_high_water_bytes.load(Ordering::Relaxed),
+                refusals: self.inner.memory_refusals.load(Ordering::Relaxed),
+            },
             outbound: self.inner.outbound.snapshot(),
             outbound_sessions: self.session_outbound_snapshot(),
             outbound_sessions_overflow: self
@@ -817,13 +912,19 @@ mod tests {
         assert_eq!(snapshot.command_latency.count, 3);
         assert_eq!(snapshot.command_latency.sum_us, 50 + 700 + 2_000_000);
         assert_eq!(snapshot.command_latency.buckets.len(), BUCKETS);
-        assert_eq!(snapshot.command_latency.buckets[0], 1, "50us in bucket 0");
-        assert_eq!(snapshot.command_latency.buckets[2], 1, "700us in bucket 2");
-        assert_eq!(
-            snapshot.command_latency.buckets[BUCKETS - 1],
-            1,
-            "2s in the overflow bucket"
-        );
+        let bucket_of = |us: u64| {
+            BUCKET_BOUNDS_US
+                .iter()
+                .position(|bound| us <= *bound)
+                .unwrap_or(BUCKETS - 1)
+        };
+        assert_eq!(bucket_of(50), 7, "50us is at most 50us");
+        assert_eq!(bucket_of(700), 19, "700us is at most 800us");
+        assert_eq!(bucket_of(2_000_000), 53, "2s is at most 2s");
+        assert_eq!(snapshot.command_latency.buckets[7], 1);
+        assert_eq!(snapshot.command_latency.buckets[19], 1);
+        assert_eq!(snapshot.command_latency.buckets[53], 1);
+        assert_eq!(snapshot.command_latency.buckets.iter().sum::<u64>(), 3);
         assert_eq!(snapshot.journal_appends_total, 1);
         assert_eq!(snapshot.journal_append_latency.count, 1);
         assert_eq!(snapshot.checkpoints_total, 1);
@@ -836,6 +937,74 @@ mod tests {
         let json = serde_json::to_value(&snapshot).unwrap();
         assert_eq!(json["commands_total"], 3);
         assert_eq!(json["frame_bytes_total"], 42);
+    }
+
+    #[test]
+    fn bucket_bounds_keep_the_old_bounds_and_bound_the_error() {
+        assert_eq!(BUCKET_BOUNDS_US[0], 10);
+        assert_eq!(BUCKET_BOUNDS_US[BUCKET_BOUNDS_US.len() - 1], 10_000_000);
+        assert!(BUCKET_BOUNDS_US.windows(2).all(|pair| pair[0] < pair[1]));
+        for old in [100, 500, 2_000, 10_000, 50_000, 250_000, 1_000_000] {
+            assert!(BUCKET_BOUNDS_US.contains(&old), "{old}us is still a bound");
+        }
+        // Each bound is at most a third above the one below it, so the upper
+        // bound a percentile reports overstates the observation by at most that.
+        assert!(
+            BUCKET_BOUNDS_US
+                .windows(2)
+                .all(|pair| pair[1] * 3 <= pair[0] * 4)
+        );
+    }
+
+    #[test]
+    fn tail_percentiles_resolve_between_the_old_bounds() {
+        let metrics = WorldMetrics::default();
+        for _ in 0..95 {
+            metrics.record_command(Duration::from_micros(900));
+        }
+        for _ in 0..5 {
+            metrics.record_command(Duration::from_micros(3_100));
+        }
+        let latency = metrics.snapshot(0).command_latency;
+        // The old bounds reported 2 ms and 10 ms here, and a 10 ms p95 met
+        // the hotness command-latency warning bound.
+        assert_eq!(latency.p50_us(), Some(1_000));
+        assert_eq!(latency.p95_us(), Some(4_000));
+        assert_eq!(latency.p99_us(), Some(4_000));
+    }
+
+    #[test]
+    fn memory_budget_ledger_reaches_world_and_host_snapshots() {
+        let first = WorldMetrics::default();
+        assert_eq!(
+            first.snapshot(0).memory_budget,
+            MemoryBudgetSnapshot::default()
+        );
+        first.record_memory_budget(&MemoryBudgetSnapshot {
+            limit_bytes: 1_000,
+            charged_bytes: 400,
+            high_water_bytes: 600,
+            refusals: 2,
+        });
+        let second = WorldMetrics::default();
+        second.record_memory_budget(&MemoryBudgetSnapshot {
+            limit_bytes: 2_000,
+            charged_bytes: 100,
+            high_water_bytes: 100,
+            refusals: 1,
+        });
+        let first_world = first.snapshot(0);
+        assert_eq!(first_world.memory_budget.high_water_bytes, 600);
+        let host = HostCapacitySnapshot::aggregate(&[first_world, second.snapshot(0)]);
+        assert_eq!(host.memory_budget_limit_bytes, 3_000);
+        assert_eq!(host.memory_charged_bytes, 500);
+        assert_eq!(host.memory_budget_refusals, 3);
+
+        // Snapshots written before #22209 carry no ledger and still decode.
+        let mut json = serde_json::to_value(first.snapshot(0)).unwrap();
+        json.as_object_mut().unwrap().remove("memory_budget");
+        let old: MetricsSnapshot = serde_json::from_value(json).unwrap();
+        assert_eq!(old.memory_budget, MemoryBudgetSnapshot::default());
     }
 
     #[test]
@@ -952,15 +1121,15 @@ mod tests {
         let metrics = WorldMetrics::default();
         // One snapshot is never enough to call a world hot.
         assert_eq!(metrics.snapshot(0).hotness.band, HotnessBand::Healthy);
-        // Sustained queue growth across snapshots is critical (#2275):
-        // each snapshot retains its sample, so the third sees growth.
+        // Back-to-back request-driven snapshots must not manufacture a
+        // critical signal from small queue changes.
         metrics.record_queue_depth(1);
         assert_eq!(metrics.snapshot(0).hotness.band, HotnessBand::Healthy);
         metrics.record_queue_depth(2);
         let snapshot = metrics.snapshot(0);
-        assert_eq!(snapshot.hotness.band, HotnessBand::Critical);
+        assert_eq!(snapshot.hotness.band, HotnessBand::Warning);
         assert_eq!(snapshot.hotness.samples, 3);
         let json = serde_json::to_value(&snapshot).unwrap();
-        assert_eq!(json["hotness"]["band"], "critical");
+        assert_eq!(json["hotness"]["band"], "warning");
     }
 }

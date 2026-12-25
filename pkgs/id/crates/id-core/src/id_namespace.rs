@@ -44,6 +44,14 @@ pub enum CoreType {
     Extension(String),
 }
 
+impl CoreType {
+    /// Returns `true` when this core type is a server-registered extension.
+    #[must_use]
+    pub const fn is_extension(&self) -> bool {
+        matches!(self, Self::Extension(_))
+    }
+}
+
 /// How core addresses map to and from path segments (§4 `encoding`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Encoding {
@@ -53,6 +61,14 @@ pub enum Encoding {
     B64,
     /// An encoding registered by the server under this identifier.
     Extension(String),
+}
+
+impl Encoding {
+    /// Returns `true` when this encoding is a server-registered extension.
+    #[must_use]
+    pub const fn is_extension(&self) -> bool {
+        matches!(self, Self::Extension(_))
+    }
 }
 
 impl fmt::Display for Encoding {
@@ -78,6 +94,26 @@ pub enum Access {
     Nobody,
     /// Whoever the server's named policy admits.
     Policy(String),
+}
+
+impl Access {
+    /// Returns `true` when this access rule permits anyone.
+    #[must_use]
+    pub const fn is_anyone(&self) -> bool {
+        matches!(self, Self::Anyone)
+    }
+
+    /// Returns `true` when this access rule permits nobody.
+    #[must_use]
+    pub const fn is_nobody(&self) -> bool {
+        matches!(self, Self::Nobody)
+    }
+
+    /// Returns `true` when this access rule delegates to a named server policy.
+    #[must_use]
+    pub const fn is_policy(&self) -> bool {
+        matches!(self, Self::Policy(_))
+    }
 }
 
 /// A namespace's resolution and write rules (§4 `rules`).
@@ -225,6 +261,18 @@ impl ServerAuthority {
             port: uri.port(),
         }
     }
+
+    /// The normalised host component of this authority.
+    #[must_use]
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    /// The explicit port component of this authority, if present.
+    #[must_use]
+    pub const fn port(&self) -> Option<u16> {
+        self.port
+    }
 }
 
 impl fmt::Display for ServerAuthority {
@@ -244,6 +292,35 @@ pub enum NamespacePath {
     Text(Vec<String>),
     /// `b64` segments decoded to bytes.
     Bytes(Vec<Vec<u8>>),
+}
+
+impl NamespacePath {
+    /// Number of decoded path segments.
+    #[must_use]
+    pub const fn segment_count(&self) -> usize {
+        match self {
+            Self::Text(segments) => segments.len(),
+            Self::Bytes(segments) => segments.len(),
+        }
+    }
+
+    /// Returns `true` when there are no decoded path segments.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.segment_count() == 0
+    }
+
+    /// Returns `true` when this path holds UTF-8 text segments.
+    #[must_use]
+    pub const fn is_text(&self) -> bool {
+        matches!(self, Self::Text(_))
+    }
+
+    /// Returns `true` when this path holds decoded byte segments.
+    #[must_use]
+    pub const fn is_bytes(&self) -> bool {
+        matches!(self, Self::Bytes(_))
+    }
 }
 
 /// The result of selecting a URL's namespace.
@@ -355,10 +432,40 @@ impl NamespaceRegistry {
         self.namespaces.get(&name.to_ascii_lowercase())
     }
 
+    /// Number of namespaces declared in this registry.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.namespaces.len()
+    }
+
+    /// Returns `true` when no namespaces have been declared in this registry.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.namespaces.is_empty()
+    }
+
+    /// Returns `true` when a namespace with `name` (case-insensitive) is declared.
+    #[must_use]
+    pub fn contains(&self, name: &str) -> bool {
+        self.get(name).is_some()
+    }
+
     /// Selects the namespace a URL names on this server and interprets
     /// its path and query under that namespace's declarations. The
     /// fragment is ignored: it never reaches resolution.
     pub fn select(&self, uri: &IdUri) -> Result<Selection<'_>, ResolveError> {
+        self.select_with_extension_decoder(uri, |_encoding, _segments| None)
+    }
+
+    /// Selects and decodes a URL, delegating extension encodings to the
+    /// decoder installed by this server. The decoder receives the declared
+    /// encoding token and the percent-decoded path segments. Returning
+    /// `None` refuses the encoding; the URI grammar is unchanged.
+    pub fn select_with_extension_decoder(
+        &self,
+        uri: &IdUri,
+        mut decode_extension: impl FnMut(&str, &[Vec<u8>]) -> Option<NamespacePath>,
+    ) -> Result<Selection<'_>, ResolveError> {
         let url_server = ServerAuthority::of(uri);
         if url_server != self.server {
             return Err(ResolveError::WrongServer {
@@ -429,11 +536,15 @@ impl NamespaceRegistry {
                     })
                     .collect::<Result<_, _>>()?,
             ),
-            other @ Encoding::Extension(_) => {
-                return Err(ResolveError::UnsupportedEncoding {
-                    namespace: name,
-                    encoding: other.clone(),
-                });
+            Encoding::Extension(id) => {
+                let encoding = Encoding::Extension(id.clone());
+                let segments = uri.segment_bytes();
+                decode_extension(id, &segments).ok_or_else(|| {
+                    ResolveError::UnsupportedEncoding {
+                        namespace: name,
+                        encoding,
+                    }
+                })?
             }
         };
 
@@ -443,6 +554,30 @@ impl NamespaceRegistry {
             path,
             query,
         })
+    }
+
+    /// Resolves a URL and passes the selected declaration, decoded path,
+    /// and validated query to the handler dispatcher. The callback is the
+    /// runtime's handler table lookup: it receives the declaration's
+    /// registered handler ID, never a handler guessed from URL text.
+    pub fn dispatch<T>(
+        &self,
+        uri: &IdUri,
+        decode_extension: impl FnMut(&str, &[Vec<u8>]) -> Option<NamespacePath>,
+        dispatch_handler: impl FnOnce(
+            &HandlerId,
+            &NamespaceDeclaration,
+            &NamespacePath,
+            &[(String, String)],
+        ) -> T,
+    ) -> Result<T, ResolveError> {
+        let selection = self.select_with_extension_decoder(uri, decode_extension)?;
+        Ok(dispatch_handler(
+            selection.handler,
+            selection.namespace,
+            &selection.path,
+            &selection.query,
+        ))
     }
 }
 
@@ -746,5 +881,114 @@ mod tests {
             )),
             Err(DeclarationError::Duplicate("docs".into()))
         );
+    }
+
+    #[test]
+    fn dispatch_delivers_extension_decoded_path_to_declared_handler() {
+        // Oracle: the URI names a registered namespace, its declared
+        // extension codec turns the segment into bytes, and dispatch
+        // receives exactly the declaration's handler ID and decoded path.
+        // Unknown namespaces stop before the handler callback runs.
+        let mut reg = server("example.test");
+        reg.declare(declare(
+            "docs",
+            "docs-handler",
+            Encoding::Extension("hex-v1".to_owned()),
+            NamespaceRules::default(),
+        ))
+        .unwrap();
+
+        let address = uri("id://example.test/docs/666f6f");
+        let received = reg
+            .dispatch(
+                &address,
+                |encoding, segments| {
+                    if encoding != "hex-v1" {
+                        return None;
+                    }
+                    let decoded = segments
+                        .iter()
+                        .map(|segment| {
+                            let text = std::str::from_utf8(segment).ok()?;
+                            if text.len() % 2 != 0 {
+                                return None;
+                            }
+                            (0..text.len())
+                                .step_by(2)
+                                .map(|index| u8::from_str_radix(&text[index..index + 2], 16).ok())
+                                .collect::<Option<Vec<_>>>()
+                        })
+                        .collect::<Option<Vec<_>>>()?;
+                    Some(NamespacePath::Bytes(decoded))
+                },
+                |handler, declaration, path, query| {
+                    assert_eq!(handler.0, "docs-handler");
+                    assert_eq!(declaration.name(), "docs");
+                    assert_eq!(query, []);
+                    path.clone()
+                },
+            )
+            .unwrap();
+        assert_eq!(received, NamespacePath::Bytes(vec![b"foo".to_vec()]));
+
+        let unknown = uri("id://example.test/missing/666f6f");
+        assert!(matches!(
+            reg.dispatch(
+                &unknown,
+                |_encoding, _segments| None,
+                |_handler, _declaration, _path, _query| ()
+            ),
+            Err(ResolveError::UnknownNamespace { .. })
+        ));
+    }
+
+    #[test]
+    fn namespace_type_authority_path_and_registry_helpers() -> Result<(), Box<dyn std::error::Error>>
+    {
+        assert!(!CoreType::Hierarchical.is_extension());
+        assert!(CoreType::Extension("custom".to_owned()).is_extension());
+
+        assert!(!Encoding::Text.is_extension());
+        assert!(Encoding::Extension("hex".to_owned()).is_extension());
+
+        assert!(Access::Anyone.is_anyone());
+        assert!(!Access::Anyone.is_nobody());
+        assert!(Access::Nobody.is_nobody());
+        assert!(Access::Policy("members".to_owned()).is_policy());
+
+        let auth = ServerAuthority::parse("Example.Test:8443")?;
+        assert_eq!(auth.host(), "example.test");
+        assert_eq!(auth.port(), Some(8443));
+
+        let text_path = NamespacePath::Text(vec!["a".to_owned(), "b".to_owned()]);
+        assert!(text_path.is_text());
+        assert!(!text_path.is_bytes());
+        assert_eq!(text_path.segment_count(), 2);
+        assert!(!text_path.is_empty());
+
+        let empty_bytes = NamespacePath::Bytes(Vec::new());
+        assert!(empty_bytes.is_bytes());
+        assert!(!empty_bytes.is_text());
+        assert!(empty_bytes.is_empty());
+        assert_eq!(empty_bytes.segment_count(), 0);
+
+        let mut reg = NamespaceRegistry::new(auth);
+        assert!(reg.is_empty());
+        assert_eq!(reg.len(), 0);
+        assert!(!reg.contains("docs"));
+
+        let decl = NamespaceDeclaration::new(
+            "Docs",
+            CoreType::Hierarchical,
+            HandlerId("files".to_owned()),
+            Encoding::Text,
+            NamespaceRules::default(),
+        )?;
+        reg.declare(decl)?;
+        assert!(!reg.is_empty());
+        assert_eq!(reg.len(), 1);
+        assert!(reg.contains("docs"));
+        assert!(reg.contains("DOCS"));
+        Ok(())
     }
 }

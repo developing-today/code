@@ -936,8 +936,8 @@ impl Engine {
         // effect, and a removal cycle removes every member. Judged against the state built
         // so far instead, the second half of such a tangle is refused for whoever the
         // canonical order happened to strike first: NotActive when its author was removed,
-        // NotAMember when its target was, NotAdmin when its target is the creator. So an
-        // entangled removal is handed to the layer with no pre-checks of this judge's own.
+        // or NotAMember when its target was. The fold still enforces the Admin-only target
+        // rule at the removal's causal position before delegating the tangle.
         // Only true concurrency entangles: a removal in the event's causal past, or one the
         // event is in the past of, leaves the checks below in force — a manager's unilateral
         // removal of an Admin is still refused. Friendships keep their own path: a removal
@@ -997,6 +997,12 @@ impl Engine {
                 {
                     return Err(Refusal::RemoveSuccessorNotAllowed(opts.successor.kind()));
                 }
+                if member != author
+                    && self.admin_at_position(by_id, &group, &member, &event.after)
+                    && !is_admin
+                {
+                    return Err(Refusal::NotAdmin);
+                }
                 if entangled {
                     return Ok(Decision {
                         authorization_actor: None,
@@ -1014,10 +1020,6 @@ impl Engine {
                 }
                 if !self.listed(&group, &member) {
                     return Err(Refusal::NotAMember(member));
-                }
-                // Manage removes members at or below its own level. Admin is above it (design §5.2).
-                if member != author && record.admins.contains(&member) && !is_admin {
-                    return Err(Refusal::NotAdmin);
                 }
                 Ok(Decision {
                     authorization_actor: None,
@@ -1065,6 +1067,34 @@ impl Engine {
         }
     }
 
+    /// Return true when a relevant concurrent-removal candidate exists. The callback performs
+    /// the candidate's ancestry query; keeping it behind these cheap structural filters avoids
+    /// traversing the past of unrelated events in the group.
+    pub(super) fn removal_entangled_with_candidates<F>(
+        by_id: &BTreeMap<Hash, &Event>,
+        group: Hash,
+        event: &Event,
+        member: Key,
+        past: &BTreeSet<Hash>,
+        mut is_in_future: F,
+    ) -> bool
+    where
+        F: FnMut(&Event) -> bool,
+    {
+        by_id.values().any(|other| {
+            if other.id == event.id || other.group != Some(group) {
+                return false;
+            }
+            if !matches!(
+                removed_member(other),
+                Some(target) if target == event.author || target == member
+            ) {
+                return false;
+            }
+            !past.contains(&other.id) && !is_in_future(other)
+        })
+    }
+
     /// Whether the removal `op` in `event` is tangled in a concurrent removal: another
     /// removal in the same group, concurrent with `event` — neither in the other's causal
     /// past — names the event's author or the member `op` removes. A removal the event
@@ -1080,12 +1110,8 @@ impl Engine {
             return false;
         };
         let past = causal_past(by_id, &event.after);
-        by_id.values().any(|other| {
-            other.id != event.id
-                && other.group == Some(group)
-                && !past.contains(&other.id)
-                && !causal_past(by_id, &other.after).contains(&event.id)
-                && matches!(removed_member(other), Some(target) if target == event.author || target == member)
+        Self::removal_entangled_with_candidates(by_id, group, event, member, &past, |other| {
+            causal_past(by_id, &other.after).contains(&event.id)
         })
     }
 

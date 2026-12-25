@@ -281,6 +281,14 @@ impl Publications {
         share: ShareId,
         request: PublishRequest,
     ) -> Result<&PublicationRecord, PublishError> {
+        let valid_share = share.as_str().len() == 64
+            && share
+                .as_str()
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        if !valid_share {
+            return Err(PublishError::Grant(GrantError::EmptyName));
+        }
         if request.scope.is_empty() {
             return Err(PublishError::EmptyScope);
         }
@@ -348,6 +356,8 @@ impl Publications {
     /// Resolves a share identifier for anyone: the manifest while the
     /// share is live, else `None`, the same for an unpublished,
     /// revoked or expired identifier as for one that never existed.
+    /// Resolution returns metadata only. A consumed `snapshot_once` share
+    /// may still resolve and, if listed, appear in [`Self::listing`].
     #[must_use]
     pub fn resolve(&self, share: &ShareId, grants: &GrantSet, now: u64) -> Option<ShareManifest> {
         let record = self.live_record(share, grants, now)?;
@@ -367,18 +377,21 @@ impl Publications {
         })
     }
 
-    /// The live record for `share`, re-checked against its grant at
-    /// `now`: `None` once the grant is revoked, expired or spent, even
-    /// if the record has not been retired yet.
+    /// Return the current publication while its grant lineage is live.
+    /// A consumed one-shot grant can still describe a published share.
+    /// [`GrantSet::authorize`] checks consumption when authorizing access.
     fn live_record(
         &self,
         share: &ShareId,
         grants: &GrantSet,
         now: u64,
     ) -> Option<&PublicationRecord> {
-        self.live
-            .get(share)
-            .filter(|record| grants.is_live(&record.grant, now))
+        self.live.get(share).filter(|record| {
+            grants
+                .get(&record.grant)
+                .is_some_and(|grant| grant.issuer == self.owner && grant.subject == Subject::Public)
+                && grants.is_live(&record.grant, now)
+        })
     }
 
     /// The owner's public listing (D2, #14782): one entry per live,
@@ -412,5 +425,94 @@ impl Publications {
     /// Returns whether a retired record was dropped.
     pub fn purge(&mut self, share: &ShareId) -> bool {
         self.retired.remove(share).is_some()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    fn sample_request() -> PublishRequest {
+        PublishRequest {
+            scope: BTreeMap::from([(Scope::Object("doc-1".to_owned()), ClassLevel(0))]),
+            subscribe: false,
+            duration: Duration::Standing,
+            discovery: DiscoveryMode::Listed,
+            ceiling: ClassLevel(1),
+            owner_ceiling: ClassLevel(1),
+            title: "Notes".to_owned(),
+            description: "Public notes".to_owned(),
+            now: 1_800_000_000,
+        }
+    }
+
+    #[test]
+    fn publish_rejects_empty_uppercase_and_non_hex_share_ids() {
+        let mut grants = GrantSet::new();
+        let mut book = Publications::new("owner-a");
+        let minted = ShareId::mint([0xab; 32]);
+        let invalid_cases = [
+            "\"\"",
+            "\"   \"",
+            "\"not-64-hex\"",
+            &format!("\"{}\"", minted.as_str().to_uppercase()),
+        ];
+
+        for raw in invalid_cases {
+            let share: ShareId = serde_json::from_str(raw).unwrap();
+            assert_eq!(
+                book.publish(&mut grants, share, sample_request()),
+                Err(PublishError::Grant(GrantError::EmptyName))
+            );
+        }
+        assert!(grants.is_empty());
+        assert_eq!(book.audit().count(), 0);
+    }
+
+    #[test]
+    fn resolve_and_listing_require_matching_owner_and_public_subject() {
+        let mut grants = GrantSet::new();
+        let mut book = Publications::new("owner-a");
+        let share = ShareId::mint([0x11; 32]);
+        let record = book
+            .publish(&mut grants, share.clone(), sample_request())
+            .unwrap()
+            .clone();
+
+        // A GrantSet whose grant under the same id belongs to a different owner
+        // must not resolve or list under owner-a's publication book.
+        let mut foreign_grants = GrantSet::new();
+        foreign_grants
+            .insert_root(Grant {
+                id: record.grant.clone(),
+                issuer: "owner-b".to_owned(),
+                subject: Subject::Public,
+                scopes: record.scope.clone(),
+                operations: record.operations.clone(),
+                duration: Duration::Standing,
+                delegation: Delegation::default(),
+                parent: None,
+            })
+            .unwrap();
+        assert_eq!(book.resolve(&share, &foreign_grants, 1_800_000_001), None);
+        assert_eq!(book.listing(&foreign_grants, 1_800_000_001), Vec::new());
+
+        // A GrantSet whose grant under the same id is non-public must not resolve.
+        let mut private_grants = GrantSet::new();
+        private_grants
+            .insert_root(Grant {
+                id: record.grant,
+                issuer: "owner-a".to_owned(),
+                subject: Subject::Identity("alice".to_owned()),
+                scopes: record.scope,
+                operations: record.operations,
+                duration: Duration::Standing,
+                delegation: Delegation::default(),
+                parent: None,
+            })
+            .unwrap();
+        assert_eq!(book.resolve(&share, &private_grants, 1_800_000_001), None);
+        assert_eq!(book.listing(&private_grants, 1_800_000_001), Vec::new());
     }
 }

@@ -3,9 +3,9 @@
 The fleet conductor's control plane on Cloudflare (#16851, programme
 #14866). Slice 1 provisioned the dedicated `fleet-conductor` D1 and
 recorded the single-driver handover rule; the scaffold slice proved
-the hosted shape; **this driver slice makes the hosted plane the
-default driver**, so the conductor's control plane — lease
-arbitration, cycle records, cursors — runs with no laptop involved.
+the hosted shape. Hosted Cron ticks record control-plane health with
+no laptop dependency, while the lease protects each active tick rather
+than being held between ticks, when a session-facing agent may claim it.
 
 ## What this slice does
 
@@ -32,12 +32,14 @@ arbitration, cycle records, cursors — runs with no laptop involved.
   notes). Accepted only for the driver the lease currently names,
   so the cycle record and the lease always agree; a duplicate
   `cycle_id` is refused, never overwritten.
-- Cron Trigger (`*/15 * * * *`) — the **hosted driver cycle**: claim
-  the lease as `hosted`, record one `conductor_cycles` row for the
-  tick, stamp the `last_hosted_cycle` cursor, heartbeat into
-  `conductor_hosted_meta`. When another driver holds a live lease
-  the tick stands down — no claim, no cycle row — and writes only
-  the observed-holder heartbeat, as the scaffold did.
+- Cron Trigger (`*/15 * * * *`) — the **hosted control-plane tick**:
+  claim the lease as `hosted`, record one `conductor_cycles` row for
+  the tick, stamp the `last_hosted_cycle` cursor, heartbeat into
+  `conductor_hosted_meta`, then release the lease after all writes
+  succeed. The lock protects the tick's critical section, not the gap
+  between ticks. When another driver holds a live lease the tick
+  stands down — no claim, no cycle row — and writes only the
+  observed-holder heartbeat, as the scaffold did.
 
 ## What a hosted cycle is — and is not
 
@@ -47,17 +49,22 @@ nudges, launches) remains agent work riding on its session homes —
 OpenCode-server sessions are the exempt unit (Drew, 2026-11-29) and
 Actions exec is already hosted. An agent driver on any seat claims
 through this door and records its cycles here, counts included; the
-cron's own rows carry null counts and a note saying exactly that.
-The laptop conductor programme is one fallback claimant among
-others: when its scheduler is restored (#15123 family) it claims
-the same lease through this door and resumes from the same D1
-state. One state store, two possible drivers — never two at once.
+cron's own rows carry null counts and a note saying exactly that. The
+cron releases its lease after each completed control-plane tick, so
+an agent driver can claim the same D1 state between ticks. The laptop
+conductor programme remains one such claimant when its scheduler is
+restored (#15123 family). One state store, two possible drivers —
+never two at once.
 
 ## Seat client
 
 `client/conductor.ts` (bun): `driver`, `cycles [--limit n]`,
 `claim <driver> [--cadence-minutes n]`, `release <driver>`,
-`record-cycle <cycle.json>`. Hosted-first; the token comes from
+`record-cycle <cycle.json>`, and `identity`. The local `identity` command
+requires the current `OPENCODE_SESSION_ID` and prints a session-scoped
+worker/lane pair plus the same explicit `session_id` for conductor queue
+claims; it never falls back to a possibly inherited `FLEET_SESSION_ID`.
+Hosted-first; the token comes from
 `FLEET_CONDUCTOR_TOKEN` or `~/.config/fleet/conductor-door-token`
 (0600; the plaintext lives in Bitwarden Secrets by the name
 `fleet.conductor-hosted-token`, only its SHA-256 is configured on
@@ -94,3 +101,12 @@ standing down under another driver's live lease.
 The fallback drill with the literal laptop programme (it adopts
 claim-through-the-door when its scheduler is restored, #15123
 family), and any cadence change the real cycle record argues for.
+
+## Schedule & CI registry alignment
+
+Cross-reference with `doc/fleet-schedule-registry.md` (Surface 4 and Surface 7, #16851, #17839, #15793):
+
+- **Worker cron trigger (`wrangler.toml` `[triggers]`):** `*/15 * * * *` (every 15 minutes UTC) runs the hosted control-plane tick in `src/index.ts` (`scheduled`), claiming and releasing the `conductor_driver` lease around each tick's writes (and standing down when another driver holds a live lease).
+- **Scheduled health polling:** polled every 5 minutes (`*/5 * * * *` UTC) by `pm-console-edge` via the `FLEET_CONDUCTOR_HOSTED` service binding (`pm-stack/console/edge/wrangler.jsonc`).
+- **Nightly CI (`29 7 * * *` UTC + `workflow_dispatch`):** `.github/workflows/fleet-hosted-worker-tests.yml` runs `bun test` for `pkgs/fleet/conductor-hosted` (#17839).
+- **Automatic deploy (not scheduled):** `.github/workflows/fleet-conductor-hosted-deploy.yml` triggers on pushes to `main` touching `pkgs/fleet/conductor-hosted/**` and delegates to `.github/workflows/cf-worker-versions-release.yml`.

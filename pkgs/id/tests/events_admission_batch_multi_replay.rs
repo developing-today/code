@@ -132,7 +132,11 @@ fn events_admission_three_item_batch_commits_and_replays_idempotently() {
     ];
     let first = admission.admit_batch(&mut store, &items, 0);
     assert_eq!(first.len(), 3);
-    assert!(first.iter().all(|o| matches!(o, Ok(EventsAdmissionOutcome::Committed { .. }))));
+    assert!(
+        first
+            .iter()
+            .all(|o| matches!(o, Ok(EventsAdmissionOutcome::Committed { .. })))
+    );
 
     let replay_items = vec![
         BatchAdmissionItem::new(op("eb-0"), &env0, &c),
@@ -141,5 +145,9 @@ fn events_admission_three_item_batch_commits_and_replays_idempotently() {
     ];
     let replay = admission.admit_batch(&mut store, &replay_items, 0);
     assert_eq!(replay.len(), 3);
-    assert!(replay.iter().all(|o| matches!(o, Ok(EventsAdmissionOutcome::AlreadyCommitted { .. }))));
+    assert!(
+        replay
+            .iter()
+            .all(|o| matches!(o, Ok(EventsAdmissionOutcome::AlreadyCommitted { .. })))
+    );
 }

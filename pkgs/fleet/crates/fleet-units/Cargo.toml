@@ -1,0 +1,15 @@
+[package]
+name = "fleet-units"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Versioned deployable-unit ownership/dependency registry, pure affected-unit planner (fu-hash/1), git snapshot adapter, and registry coverage checker."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+proptest = "1.12"

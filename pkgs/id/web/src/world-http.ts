@@ -110,6 +110,12 @@ const CAPABILITY_CLASS_BY_NAME: Readonly<Record<string, string>> = {
   "layout.inspect.pages": "layout.pages",
   "layout.inspect.background": "layout.background",
   "net.connect": "net.out",
+  "net.send": "net.out",
+  "net.close": "net.out",
+  "http.request": "net.out",
+  "ws.connect": "net.out",
+  "ws.send": "net.out",
+  "ws.close": "net.out",
   "exec.python": "exec.python",
   "ipc.call": "app.ipc",
   "ipc.subscribe": "app.ipc",
@@ -154,6 +160,7 @@ const DEFAULT_PLATFORM_BOUND = [
   "fs.sandbox.read",
   "fs.sandbox.write",
   "http.fetch",
+  "http.request",
   "ipc.call",
   "ipc.subscribe",
   "kv.delete",
@@ -166,7 +173,9 @@ const DEFAULT_PLATFORM_BOUND = [
   "layout.self",
   "loc.position",
   "loc.watch",
+  "net.close",
   "net.connect",
+  "net.send",
   "notify",
   "players",
   "players.list",
@@ -182,6 +191,9 @@ const DEFAULT_PLATFORM_BOUND = [
   "time.now",
   "time.tick",
   "world.info",
+  "ws.close",
+  "ws.connect",
+  "ws.send",
 ];
 const SENSOR_CAPS = new Set(["speech.transcribe", "speech.capture", "layout.inspect.background"]);
 const KNOWN_CAPABILITY_CLASSES = new Set([...Object.values(CAPABILITY_CLASS_BY_NAME), "unknown"]);
@@ -375,19 +387,142 @@ export async function verifyCurrentReleasePayload(
   };
 }
 
+/** Default per-request bound for the current-release GETs below. */
+export const WORLD_REQUEST_TIMEOUT_MS = 10_000;
+
+/**
+ * Typed timeout for a world HTTP request that exceeded its bound, so the
+ * UI can distinguish "the connection hung" from the "Release unavailable"
+ * HTTP/shape failures. Before this, the current-release GETs had no
+ * timeout at all: a never-answering connection wedged the pre-join
+ * release resolution (and world loading behind it) indefinitely.
+ */
+export class WorldRequestTimeoutError extends Error {
+  readonly url: string;
+  readonly timeoutMs: number;
+  constructor(url: string, timeoutMs: number) {
+    super(`World request timed out after ${timeoutMs} ms: ${url}`);
+    this.name = "WorldRequestTimeoutError";
+    this.url = url;
+    this.timeoutMs = timeoutMs;
+  }
+}
+
+function normalizeTimeoutMs(timeoutMs: number | undefined): number {
+  return typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? timeoutMs
+    : WORLD_REQUEST_TIMEOUT_MS;
+}
+
+function abortReason(signal: AbortSignal): unknown {
+  if (signal.reason !== undefined) return signal.reason;
+  if (typeof DOMException === "function") {
+    return new DOMException("The operation was aborted.", "AbortError");
+  }
+  const error = new Error("The operation was aborted.");
+  error.name = "AbortError";
+  return error;
+}
+
+/**
+ * One bounded HTTP request with zero retries. Safe for non-idempotent
+ * mutations (POST/DELETE) such as invites, grants, saves, and auth so a
+ * slow response never triggers a duplicate side effect. Respects any
+ * caller-provided `init.signal` without listener leaks and never masks a
+ * caller-initiated abort as `WorldRequestTimeoutError`.
+ */
+export async function fetchWorldRequest(
+  fetcher: typeof fetch,
+  url: string,
+  init: RequestInit = {},
+  timeoutMs: number = WORLD_REQUEST_TIMEOUT_MS,
+): Promise<Response> {
+  const effectiveTimeoutMs = normalizeTimeoutMs(timeoutMs);
+  const callerSignal = init.signal ?? undefined;
+  if (callerSignal?.aborted) {
+    throw abortReason(callerSignal);
+  }
+  const controller = new AbortController();
+  let timedOut = false;
+  let onCallerAbort: (() => void) | undefined;
+  if (callerSignal) {
+    onCallerAbort = () => {
+      clearTimeout(timer);
+      controller.abort(callerSignal.reason);
+    };
+    callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+  }
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(new WorldRequestTimeoutError(url, effectiveTimeoutMs));
+  }, effectiveTimeoutMs);
+  try {
+    return await fetcher(url, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (timedOut) {
+      throw new WorldRequestTimeoutError(url, effectiveTimeoutMs);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    if (callerSignal && onCallerAbort) {
+      callerSignal.removeEventListener("abort", onCallerAbort);
+    }
+  }
+}
+
+/**
+ * One bounded idempotent GET with a single retry. A transport failure
+ * (including a timeout abort) earns exactly one retry; an HTTP response —
+ * success or error status — is returned as-is and never retried, and a
+ * caller-initiated abort is propagated immediately with zero retries.
+ */
+export async function fetchWorldGet(
+  fetcher: typeof fetch,
+  url: string,
+  init: RequestInit = {},
+  timeoutMs: number = WORLD_REQUEST_TIMEOUT_MS,
+): Promise<Response> {
+  const callerSignal = init.signal ?? undefined;
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await fetchWorldRequest(fetcher, url, init, timeoutMs);
+    } catch (error) {
+      if (callerSignal?.aborted) {
+        throw error;
+      }
+      lastError = error;
+    }
+  }
+  throw lastError;
+}
+
 /** Fetch the signed pointer and its exact payload bytes before creating a join socket. */
 export async function resolveCurrentWorldRelease(
   world: string | null,
   capability: string,
   fetcher: typeof fetch = fetch,
+  options: { timeoutMs?: number } = {},
 ): Promise<VerifiedWorldRelease> {
-  if (!capability) throw new Error("Release unavailable: a join capability is required");
+  if (!capability.trim()) throw new Error("Release unavailable: a join capability is required");
+  const timeoutMs = normalizeTimeoutMs(options.timeoutMs);
   const query = new URLSearchParams();
   if (world) query.set("world", world);
   const headers = { authorization: `Bearer ${capability}` };
-  const proofResponse = await fetcher(`/api/world/current-release?${query}`, { headers, cache: "no-store" });
+  const proofResponse = await fetchWorldGet(
+    fetcher,
+    `/api/world/current-release?${query}`,
+    { headers, cache: "no-store" },
+    timeoutMs,
+  );
   if (!proofResponse.ok) throw new Error(`Release unavailable: proof request returned ${proofResponse.status}`);
-  const proof = (await proofResponse.json()) as unknown;
+  let proof: unknown;
+  try {
+    proof = (await proofResponse.json()) as unknown;
+  } catch {
+    throw new Error("Release unavailable: current release response is not valid JSON");
+  }
   if (!isRecord(proof) || typeof proof.active_module_hash !== "string") {
     throw new Error("Release unavailable: current release response is malformed");
   }
@@ -402,10 +537,15 @@ export async function resolveCurrentWorldRelease(
   }
   const moduleQuery = new URLSearchParams({ module_hash: proof.active_module_hash });
   if (world) moduleQuery.set("world", world);
-  const moduleResponse = await fetcher(`/api/world/current-release/module?${moduleQuery}`, {
-    headers,
-    cache: "no-store",
-  });
+  const moduleResponse = await fetchWorldGet(
+    fetcher,
+    `/api/world/current-release/module?${moduleQuery}`,
+    {
+      headers,
+      cache: "no-store",
+    },
+    timeoutMs,
+  );
   if (!moduleResponse.ok) throw new Error(`Release unavailable: module request returned ${moduleResponse.status}`);
   return verifyCurrentReleasePayload(proof, new Uint8Array(await moduleResponse.arrayBuffer()));
 }
@@ -509,7 +649,7 @@ export function parseWorldInviteResponse(payload: unknown): WorldInviteResponse 
     throw new Error("Invite failed: malformed /api/world/invite response (expected an object)");
   }
   const { capability, display_name } = payload;
-  if (typeof capability !== "string" || capability.length === 0) {
+  if (typeof capability !== "string" || capability.trim().length === 0) {
     throw new Error("Invite failed: malformed /api/world/invite response (capability must be a non-empty string)");
   }
   return {

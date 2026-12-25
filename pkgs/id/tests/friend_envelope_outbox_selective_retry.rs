@@ -179,19 +179,25 @@ fn durable_outbox_persists_partial_failure_and_retries_only_failed_hook() {
     // Restart with h2 healthy: retry_outbox delivers only ob-b and leaves ob-a at 1.
     h2_fail.store(false, Ordering::SeqCst);
     {
-        let restarted = build_durable_with_hooks(
-            dir.path(),
-            h1_count.clone(),
-            h2_count.clone(),
-            h2_fail,
-        );
+        let restarted =
+            build_durable_with_hooks(dir.path(), h1_count.clone(), h2_count.clone(), h2_fail);
         let still_pending = restarted.pipeline().retry_outbox();
-        assert!(still_pending.expect("retry_outbox should succeed").is_empty());
+        assert!(
+            still_pending
+                .expect("retry_outbox should succeed")
+                .is_empty()
+        );
         assert_eq!(h1_count.load(Ordering::SeqCst), 1);
         assert_eq!(h2_count.load(Ordering::SeqCst), 1);
 
         // Subsequent retry_outbox is an idempotent no-op.
-        assert!(restarted.pipeline().retry_outbox().expect("retry_outbox should succeed").is_empty());
+        assert!(
+            restarted
+                .pipeline()
+                .retry_outbox()
+                .expect("retry_outbox should succeed")
+                .is_empty()
+        );
         assert_eq!(h1_count.load(Ordering::SeqCst), 1);
         assert_eq!(h2_count.load(Ordering::SeqCst), 1);
     }

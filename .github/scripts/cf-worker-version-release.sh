@@ -139,10 +139,22 @@ done
 [[ $worker =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || usage_error "invalid worker name"
 [[ $commit =~ ^[0-9a-fA-F]{40}$ ]] || usage_error "commit must be a full 40-character SHA"
 [[ $health_url =~ ^https://[^[:space:]]+$ ]] || usage_error "health URL must be an HTTPS URL without whitespace"
-[[ $attempts =~ ^[1-9][0-9]*$ ]] && ((attempts <= 100)) || usage_error "attempts must be in 1..100"
-[[ $delay_seconds =~ ^[0-9]+$ ]] && ((delay_seconds <= 60)) || usage_error "delay-seconds must be in 0..60"
-[[ -x $wrangler_bin ]] || usage_error "wrangler binary is not executable"
-[[ -x $curl_bin ]] || usage_error "curl binary is not executable"
+# Length-bound before arithmetic (#23755): an overflowing literal wraps
+# in bash arithmetic and would pass the range check.
+[[ $attempts =~ ^[1-9][0-9]{0,2}$ ]] && ((attempts <= 100)) || usage_error "attempts must be in 1..100"
+[[ $delay_seconds =~ ^[0-9]{1,2}$ ]] && ((delay_seconds <= 60)) || usage_error "delay-seconds must be in 0..60"
+[[ -f $wrangler_bin && -x $wrangler_bin ]] || usage_error "wrangler binary is not an executable regular file"
+[[ -f $curl_bin && -x $curl_bin ]] || usage_error "curl binary is not an executable regular file"
+# The output file is appended only after promotion, so validate it now
+# (#23755): a FIFO/directory/symlink there must fail before deployment.
+if [[ -z $github_output || $github_output == -* || -L $github_output ]]; then
+  usage_error "github-output must be a regular file path"
+elif [[ -e $github_output ]]; then
+  [[ -f $github_output && -w $github_output ]] || usage_error "github-output is not a writable regular file"
+else
+  output_dir="$(dirname -- "$github_output")"
+  [[ -d $output_dir && -w $output_dir ]] || usage_error "github-output directory does not exist or is not writable"
+fi
 if [[ $seen_secrets_file == true ]]; then
   [[ -f $secrets_file && ! -L $secrets_file ]] || usage_error "secrets file must be a regular, non-symlink file"
 fi
@@ -197,11 +209,40 @@ if [[ -z $candidate ]]; then
 fi
 
 if [[ $seen_version_checker == true ]]; then
-  version_file="$(mktemp)"
-  trap 'rm -f "$version_file"' EXIT
-  if ! "$wrangler_bin" versions view "$candidate" --json >"$version_file" 2>/dev/null ||
-    ! node "$version_checker" verify-version "$version_file" "$candidate" >/dev/null; then
-    echo "$worker: uploaded version is missing required runtime bindings; serving deployment is unchanged" >&2
+  # Guard mktemp results before use (#24118): an empty result would
+  # redirect wrangler output to an empty path and surface as a
+  # misleading metadata failure instead of naming mktemp.
+  version_file="$(mktemp)" || version_file=""
+  view_error_file="$(mktemp)" || view_error_file=""
+  if [[ -z $version_file || ! -f $version_file || -z $view_error_file || ! -f $view_error_file ]]; then
+    echo "$worker: mktemp failed for version-checker files; binding checker was not run; serving deployment is unchanged" >&2
+    exit 1
+  fi
+  trap 'rm -f "$version_file" "$view_error_file"' EXIT
+  # Keep metadata/API failures distinct from binding rejections. Never print
+  # arbitrary CLI stderr or response bodies: either can contain binding values.
+  if "$wrangler_bin" versions view "$candidate" --json >"$version_file" 2>"$view_error_file"; then
+    :
+  else
+    view_status=$?
+    api_codes="$(python3 -c '
+import re, sys
+with open(sys.argv[1], encoding="utf-8", errors="replace") as response:
+    codes = re.findall(r"\[code: ([0-9]{1,10})\]", response.read())
+print(",".join(dict.fromkeys(codes)) or "unavailable")
+' "$view_error_file")"
+    echo "$worker: candidate $candidate metadata lookup failed (wrangler exit $view_status; API codes $api_codes); binding checker was not run; serving deployment is unchanged" >&2
+    exit 1
+  fi
+  if ! node --input-type=module -e 'import { readFileSync } from "node:fs"; JSON.parse(readFileSync(process.argv[1], "utf8"))' "$version_file" >/dev/null 2>&1; then
+    echo "$worker: candidate $candidate metadata is not valid JSON; binding checker was not run; serving deployment is unchanged" >&2
+    exit 1
+  fi
+  if node "$version_checker" verify-version "$version_file" "$candidate" >/dev/null 2>&1; then
+    :
+  else
+    checker_status=$?
+    echo "$worker: candidate $candidate binding checker rejected metadata (exit $checker_status); serving deployment is unchanged" >&2
     exit 1
   fi
 fi

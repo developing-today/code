@@ -1,0 +1,319 @@
+import kit.Commands
+import kit.Panel
+import shared.Portions
+import util.Workspace
+import util.WorkspaceCommands
+import lib.RocText
+
+App := {}.{
+    State : Model
+
+    program : {
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+
+    stdio_program : {
+        init : U64 -> Model,
+        update : Model, Str -> Model,
+        view : Model -> Str,
+    }
+    stdio_program = {
+        init: init,
+        update: |m, line| update(m, 1, line),
+        view: stdio_view,
+    }
+}
+
+wants : Model -> Str
+wants = |_model| "{}"
+
+view : Model -> Str
+view = |model| layout(model, 80, 24)
+
+panel : Model -> Panel.Data
+panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
+
+layout : Model, U64, U64 -> Str
+layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
+
+stdio_view : Model -> Str
+stdio_view = |model| Panel.text(panel(model))
+
+records : Model -> Str
+records = |model| Panel.records(panel(model))
+
+update : Model, U64, Str -> Model
+update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 160, "Use 0 for no extra material or 10 for 10% extra. Round the extra percent to a whole number. ${help} ${workspace_help}", { reset: init, example, apply: dispatch_submit })
+
+Model : {
+    length_ft : U64,
+    width_ft : U64,
+    coverage : U64,
+    price : U64,
+    extra : U64,
+    message : Str,
+    ok : Bool,
+    extra_lines : List(Str),
+    workspace : Workspace.State,
+}
+
+title = "Floor Pack"
+app_id = "floor-pack"
+help = "Enter length and width in feet, sq ft per box, price per box and extra percent. Try floor 15 12 20 36.50 10"
+workspace_help = "Workspace: preset save|load|del <name>, presets, history [clear], pin a|b, compare, undo, redo, export csv|md|json|graph."
+
+init : U64 -> Model
+init = |_seed| {
+    length_ft: 0,
+    width_ft: 0,
+    coverage: 0,
+    price: 0,
+    extra: 0,
+    message: help,
+    ok: Bool.True,
+    extra_lines: [],
+    workspace: Workspace.initial(Workspace.default_history_cap),
+}
+
+example : Model -> Model
+example = |model| apply(model, ["floor", "15", "12", "20", "36.50", "10"])
+
+dispatch_submit : Model, List(Str) -> Model
+dispatch_submit = |model, words| match Commands.arg(words, 0) {
+    "preset" => handle_preset(model, words)
+    "presets" => handle_presets(model, words)
+    "history" => handle_history(model, words)
+    "pin" => handle_pin(model, words)
+    "compare" => handle_compare(model, words)
+    "undo" => handle_undo(model, words)
+    "redo" => handle_redo(model, words)
+    "export" => handle_export(model, words)
+    _ => apply(model, words)
+}
+
+apply : Model, List(Str) -> Model
+apply = |model, words| {
+    length_ft = Portions.amount(Commands.arg(words, 1), 2)
+    width_ft = Portions.amount(Commands.arg(words, 2), 2)
+    coverage = Portions.amount(Commands.arg(words, 3), 2)
+    price = Portions.amount(Commands.arg(words, 4), 2)
+    extra = Portions.amount(Commands.arg(words, 5), 0)
+    if Commands.arg(words, 0) != "floor" or List.len(words) != 6 {
+        { ..model, ok: Bool.False, extra_lines: [], message: help }
+    } else if length_ft == 0 or length_ft > 99999 or width_ft == 0 or width_ft > 99999 {
+        { ..model, ok: Bool.False, extra_lines: [], message: "Enter each dimension from 0.01 to 999.99 feet." }
+    } else if coverage == 0 or coverage > 999999 {
+        { ..model, ok: Bool.False, extra_lines: [], message: "Enter 0.01 to 9999.99 square feet per box." }
+    } else if price > 999999 {
+        { ..model, ok: Bool.False, extra_lines: [], message: "Enter a price between $0 and $9999.99 per box." }
+    } else if extra > 100 {
+        { ..model, ok: Bool.False, extra_lines: [], message: "Choose a whole percentage from 0 to 100 for cuts." }
+    } else {
+        next = { ..model, length_ft, width_ft, coverage, price, extra, ok: Bool.True, extra_lines: [], message: "Extra area includes cuts. Total is before tax." }
+        commit_calc(model, next)
+    }
+}
+
+commit_calc : Model, Model -> Model
+commit_calc = |prev, next| {
+    input = snapshot(next)
+    summary = summary_text(next)
+    ws1 = Workspace.commit(prev.workspace, { input, summary })
+    ws2 = Workspace.record_entry(ws1, input, input, summary)
+    { ..next, workspace: ws2, extra_lines: [] }
+}
+
+apply_workspace_snapshot : Model, Workspace.State, Str -> Model
+apply_workspace_snapshot = |model, workspace, msg| {
+    if workspace.active.input == "" {
+        { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
+    } else {
+        words = Str.split_on(workspace.active.input, " ")
+        length_ft = Portions.amount(Commands.arg(words, 1), 2)
+        width_ft = Portions.amount(Commands.arg(words, 2), 2)
+        coverage = Portions.amount(Commands.arg(words, 3), 2)
+        price = Portions.amount(Commands.arg(words, 4), 2)
+        extra = Portions.amount(Commands.arg(words, 5), 0)
+        if Commands.arg(words, 0) == "floor" and List.len(words) == 6 and length_ft != 0 and length_ft <= 99999 and width_ft != 0 and width_ft <= 99999 and coverage != 0 and coverage <= 999999 and price <= 999999 and extra <= 100 {
+            { ..model, length_ft, width_ft, coverage, price, extra, workspace, ok: Bool.True, extra_lines: [], message: msg }
+        } else {
+            { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
+        }
+    }
+}
+
+handle_preset : Model, List(Str) -> Model
+handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot(model), summary_text(model), apply_workspace_snapshot)
+
+handle_presets : Model, List(Str) -> Model
+handle_presets = |model, words| WorkspaceCommands.presets(model, words)
+
+handle_history : Model, List(Str) -> Model
+handle_history = |model, words| WorkspaceCommands.history(model, words)
+
+handle_pin : Model, List(Str) -> Model
+handle_pin = |model, words| WorkspaceCommands.pin(model, words, snapshot(model), summary_text(model))
+
+handle_compare : Model, List(Str) -> Model
+handle_compare = |model, words| WorkspaceCommands.compare(model, words)
+
+handle_undo : Model, List(Str) -> Model
+handle_undo = |model, words| WorkspaceCommands.undo(model, words, apply_workspace_snapshot)
+
+handle_redo : Model, List(Str) -> Model
+handle_redo = |model, words| WorkspaceCommands.redo(model, words, apply_workspace_snapshot)
+
+handle_export : Model, List(Str) -> Model
+handle_export = |model, words| WorkspaceCommands.export(model, words, app_id)
+
+hundredths : U64 -> Str
+hundredths = |n| {
+    units = n / 100
+    "${units.to_str()}.${RocText.zero_pad(n % 100, 2)}"
+}
+
+area_text : U64 -> Str
+area_text = |n| {
+    base = hundredths(n / 100)
+    if n % 100 == 0 { base } else { "${base}${RocText.zero_pad(n % 100, 2)}" }
+}
+
+calc_lines : Model -> List(Str)
+calc_lines = |m| {
+    if m.coverage == 0 {
+        []
+    } else {
+        area = m.length_ft * m.width_ft
+        per_box = m.coverage * 100
+        denominator = per_box * 100
+        boxes = (area * (100 + m.extra) + denominator - 1) / denominator
+        spare = boxes * per_box - area
+        buy = if boxes == 1 { "Buy 1 box" } else { "Buy ${boxes.to_str()} boxes" }
+        [
+            buy,
+            "Total: $${hundredths(boxes * m.price)}",
+            "Floor area: ${area_text(area)} sq ft",
+            "Extra area: ${area_text(spare)} sq ft",
+        ]
+    }
+}
+
+summary_text : Model -> Str
+summary_text = |m| Str.join_with(calc_lines(m), " | ")
+
+## Retain area in ten-thousandths of a square foot until after the cut allowance.
+## Even the maximum price times the most boxes stays below 2e14 cents.
+lines : Model -> List(Str)
+lines = |m| {
+    if !m.ok {
+        []
+    } else if !List.is_empty(m.extra_lines) {
+        m.extra_lines
+    } else {
+        calc_lines(m)
+    }
+}
+
+snapshot : Model -> Str
+snapshot = |m| if m.coverage == 0 { "" } else {
+    "floor ${hundredths(m.length_ft)} ${hundredths(m.width_ft)} ${hundredths(m.coverage)} ${hundredths(m.price)} ${m.extra.to_str()}"
+}
+
+restore : Str -> Model
+restore = |text| if Str.starts_with(text, "floor ") { update(init(0), 1, text) } else { init(0) }
+
+## Oracles: whole packages, exact coverage and one fraction past the boundary.
+expect lines(example(init(0))) == ["Buy 10 boxes", "Total: $365.00", "Floor area: 180.00 sq ft", "Extra area: 20.00 sq ft"]
+expect lines(restore("floor 0.01 0.01 0.01 2 0")) == ["Buy 1 box", "Total: $2.00", "Floor area: 0.0001 sq ft", "Extra area: 0.0099 sq ft"]
+expect lines(restore("floor 1 1 1 0 0")) == ["Buy 1 box", "Total: $0.00", "Floor area: 1.00 sq ft", "Extra area: 0.00 sq ft"]
+expect lines(restore("floor 1 1 1 2 1")) == ["Buy 2 boxes", "Total: $4.00", "Floor area: 1.00 sq ft", "Extra area: 1.00 sq ft"]
+expect lines(restore("floor 1.25 0.80 1.25 2 25")) == ["Buy 1 box", "Total: $2.00", "Floor area: 1.00 sq ft", "Extra area: 0.25 sq ft"]
+expect !restore("floor 1 1 0 4 0").ok
+expect !restore("floor 1 1 10000 4 0").ok
+expect !restore("floor 1 1 1 0.005 0").ok
+expect !restore("floor 1 1 1 10000 0").ok
+expect !restore("floor 1000 1 1 2 0").ok
+expect !restore("floor 1 0 1 2 0").ok
+expect !restore("floor 1 1 1 2 101").ok
+expect !restore("floor 1 1 1 2 0.5").ok
+expect !restore("floor 1 1").ok
+expect snapshot(restore("floor 1 2 3 4 5")) == "floor 1.00 2.00 3.00 4.00 5"
+expect snapshot(update(example(init(0)), 1, "floor bad")) == snapshot(example(init(0)))
+expect lines(update(example(init(0)), 1, "floor bad")) == []
+expect restore(snapshot(example(init(0)))) == example(init(0))
+expect restore("drive 12:00 1 1 1") == init(0)
+expect snapshot(update(example(init(0)), 1, "reset")) == ""
+expect Str.contains(view(example(init(0))), "Floor Pack")
+expect Str.contains(records(example(init(0))), "$365.00")
+expect Str.contains(stdio_view(example(init(0))), "Buy 10 boxes")
+
+## Workspace oracle: presets save/load/list/del and legacy snapshot round-trip.
+expect {
+    m1 = update(init(0), 1, "floor 10 10 20 30 0")
+    m2 = update(m1, 1, "preset save den")
+    m3 = update(m2, 1, "example")
+    m4 = update(m3, 1, "presets")
+    m5 = update(m4, 1, "preset load den")
+    m6 = update(m5, 1, "preset del den")
+    m7 = update(m6, 1, "presets")
+    m2.ok and m5.ok and snapshot(m5) == "floor 10.00 10.00 20.00 30.00 0"
+        and List.any(lines(m4), |l| Str.contains(l, "den:"))
+        and m6.ok and List.is_empty(Workspace.list_presets(m6.workspace))
+        and lines(m7) == ["No saved presets."]
+        and !update(m6, 1, "preset load den").ok
+        and restore("floor 15 12 20 36.50 10") == example(init(0))
+}
+
+## Workspace oracle: history newest-first, clear, A/B pin and compare.
+expect {
+    m1 = update(init(0), 1, "floor 10 10 20 30 0")
+    m2 = update(m1, 1, "pin a")
+    m3 = update(m2, 1, "example")
+    m4 = update(m3, 1, "pin b")
+    h = update(m4, 1, "history")
+    cmp = update(m4, 1, "compare")
+    cleared = update(m4, 1, "history clear")
+    List.len(lines(h)) == 2
+        and Str.contains(Commands.arg(lines(h), 0), "#2 floor 15.00 12.00 20.00 36.50 10")
+        and Str.contains(Commands.arg(lines(h), 1), "#1 floor 10.00 10.00 20.00 30.00 0")
+        and Workspace.has_comparison(m4.workspace)
+        and List.any(lines(cmp), |l| Str.contains(l, "Different inputs"))
+        and cleared.ok and lines(update(cleared, 1, "history")) == ["No history entries."]
+}
+
+## Workspace oracle: undo/redo restores active calculation fields and handles empty stacks.
+expect {
+    m1 = update(init(0), 1, "floor 10 10 20 30 0")
+    m2 = update(m1, 1, "example")
+    u1 = update(m2, 1, "undo")
+    u2 = update(u1, 1, "undo")
+    r1 = update(u2, 1, "redo")
+    r2 = update(r1, 1, "redo")
+    u1.ok and snapshot(u1) == "floor 10.00 10.00 20.00 30.00 0"
+        and u2.ok and snapshot(u2) == "" and lines(u2) == []
+        and !update(u2, 1, "undo").ok
+        and r1.ok and snapshot(r1) == "floor 10.00 10.00 20.00 30.00 0"
+        and r2.ok and snapshot(r2) == "floor 15.00 12.00 20.00 36.50 10"
+        and !update(r2, 1, "redo").ok
+}
+
+## Workspace oracle: CSV, Markdown, JSON, and ID-graph exports.
+expect {
+    m1 = update(example(init(0)), 1, "preset save hall")
+    csv = update(m1, 1, "export csv")
+    md = update(m1, 1, "export md")
+    js = update(m1, 1, "export json")
+    gr = update(m1, 1, "export graph")
+    csv.ok and Str.contains(Str.join_with(lines(csv), "\n"), "kind,seq,name_or_label,input,summary")
+        and md.ok and Str.contains(Str.join_with(lines(md), "\n"), "# Workspace")
+        and js.ok and Str.contains(Str.join_with(lines(js), "\n"), "id.utility-workspace/v1")
+        and gr.ok and Str.contains(Str.join_with(lines(gr), "\n"), "id.utility/v1:floor-pack:preset:hall")
+}

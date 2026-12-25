@@ -8,8 +8,15 @@
 //! - `40` for temporary failures
 //! - `51` / `59` for not-found and bad-request errors
 //! - `60` for client-certificate-required routes.
+//!
+//! Exported submodules:
+//! - [`curator`]: `#18845` slice 2 curator filing fetched Gemini pages and
+//!   `=>` links as citable graph objects under `id_caps::creation_cap`.
+//! - [`preflight`]: pre-connect metadata transport (`/.id-preflight` and
+//!   `/.id-preflight.json`) and honest `roc-gemini` `PlatformDeclaration`.
 
 pub mod curator;
+pub mod preflight;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -17,6 +24,8 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
+use id_caps::session_synth::WorldPreflightManifest;
+use id_caps::world_caps::PROVIDER_REGISTRY;
 use id_core::world_presentation::{WorldSurface, parse_surface};
 use id_platform_html::to_render_doc;
 use id_render::lower_semantic::{
@@ -35,7 +44,9 @@ use tokio_rustls::TlsConnector;
 const MAX_GEMINI_META_BYTES: usize = 1024;
 
 fn sanitize_gemini_text(raw: &str) -> String {
-    raw.chars().filter(|&c| !c.is_control()).collect()
+    raw.chars()
+        .filter(|&c| !c.is_control() && c != '\u{2028}' && c != '\u{2029}')
+        .collect()
 }
 
 fn sanitize_and_truncate_meta(raw: &str) -> String {
@@ -59,7 +70,7 @@ fn sanitize_gemtext_multiline(raw: &str) -> String {
             out.push('\n');
         }
         for ch in line.chars() {
-            if !ch.is_control() {
+            if !ch.is_control() && ch != '\u{2028}' && ch != '\u{2029}' {
                 out.push(ch);
             }
         }
@@ -109,17 +120,23 @@ pub trait GeminiAppDriver: Send + Sync {
     fn handle_path(&self, path: &str, query: Option<&str>) -> String;
 }
 
-/// Shared registry of Gemini apps.
+/// Shared registry of Gemini apps and optional verified pre-flight manifests.
 #[derive(Clone, Default)]
 pub struct GeminiRegistry {
     apps: Arc<Mutex<BTreeMap<String, Arc<dyn GeminiAppDriver>>>>,
+    preflight_manifests: Arc<Mutex<BTreeMap<String, WorldPreflightManifest>>>,
+    default_preflight: Arc<Mutex<Option<WorldPreflightManifest>>>,
 }
 
 impl std::fmt::Debug for GeminiRegistry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let count = self.apps.lock().map_or(0, |g| g.len());
+        let preflight_count = self.preflight_manifests.lock().map_or(0, |g| g.len());
+        let has_default_preflight = self.default_preflight.lock().is_ok_and(|g| g.is_some());
         f.debug_struct("GeminiRegistry")
             .field("app_count", &count)
+            .field("preflight_count", &preflight_count)
+            .field("has_default_preflight", &has_default_preflight)
             .finish()
     }
 }
@@ -138,6 +155,64 @@ impl GeminiRegistry {
         }
     }
 
+    /// Validate and register a content-addressed [`WorldPreflightManifest`]
+    /// for `target_id` (failing closed on invalid ID or digest mismatch).
+    pub fn register_preflight(
+        &self,
+        target_id: impl Into<String>,
+        manifest: WorldPreflightManifest,
+    ) -> Result<()> {
+        let target_id = target_id.into();
+        anyhow::ensure!(
+            preflight::is_valid_preflight_target_id(&target_id),
+            "invalid preflight target id `{target_id}`"
+        );
+        manifest
+            .validate(&PROVIDER_REGISTRY)
+            .context("preflight manifest failed validation")?;
+        if let Ok(mut guard) = self.preflight_manifests.lock() {
+            guard.insert(target_id, manifest);
+        }
+        Ok(())
+    }
+
+    /// Validate and set the default capsule [`WorldPreflightManifest`] served
+    /// at `/.id-preflight` and `/.id-preflight.json`.
+    pub fn set_default_preflight(&self, manifest: WorldPreflightManifest) -> Result<()> {
+        manifest
+            .validate(&PROVIDER_REGISTRY)
+            .context("default preflight manifest failed validation")?;
+        if let Ok(mut guard) = self.default_preflight.lock() {
+            *guard = Some(manifest);
+        }
+        Ok(())
+    }
+
+    /// Atomically validate `manifest` and register both the app driver and its
+    /// pre-flight manifest under `app_id`.
+    pub fn register_with_preflight(
+        &self,
+        app_id: impl Into<String>,
+        driver: Arc<dyn GeminiAppDriver>,
+        manifest: WorldPreflightManifest,
+    ) -> Result<()> {
+        let app_id = app_id.into();
+        self.register_preflight(app_id.clone(), manifest)?;
+        self.register(app_id, driver);
+        Ok(())
+    }
+
+    pub(crate) fn get_preflight(&self, target_id: &str) -> Option<WorldPreflightManifest> {
+        self.preflight_manifests
+            .lock()
+            .ok()
+            .and_then(|g| g.get(target_id).cloned())
+    }
+
+    pub(crate) fn get_default_preflight(&self) -> Option<WorldPreflightManifest> {
+        self.default_preflight.lock().ok().and_then(|g| g.clone())
+    }
+
     /// Parse and dispatch one Gemini request line (`gemini://host/path[?query]\r\n`).
     #[must_use]
     pub fn dispatch_request(&self, raw_line: &str) -> GeminiResponse {
@@ -149,10 +224,17 @@ impl GeminiRegistry {
                 body: String::new(),
             };
         }
-        if line.chars().any(char::is_control) {
+        if line.chars().any(|c| c.is_control() || c.is_whitespace()) {
             return GeminiResponse {
                 status: 59,
-                meta: "Bad Request: control characters in URL".to_owned(),
+                meta: "Bad Request: control or whitespace characters in URL".to_owned(),
+                body: String::new(),
+            };
+        }
+        if line.contains('#') {
+            return GeminiResponse {
+                status: 59,
+                meta: "Bad Request: URL fragments are not permitted".to_owned(),
                 body: String::new(),
             };
         }
@@ -163,14 +245,21 @@ impl GeminiRegistry {
                 body: String::new(),
             };
         };
-        let (authority, path_and_query) = match after_scheme.split_once('/') {
-            Some((h, rest)) => (h, format!("/{rest}")),
+        let (authority, path_and_query) = match after_scheme.find(['/', '?']) {
+            Some(idx) if after_scheme.as_bytes()[idx] == b'/' => {
+                (&after_scheme[..idx], after_scheme[idx..].to_owned())
+            }
+            Some(idx) => (&after_scheme[..idx], format!("/{}", &after_scheme[idx..])),
             None => (after_scheme, "/".to_owned()),
         };
-        let clean_authority: String = authority
-            .chars()
-            .filter(|&c| !c.is_control() && !c.is_whitespace())
-            .collect();
+        if authority.contains('@') {
+            return GeminiResponse {
+                status: 59,
+                meta: "Bad Request: userinfo is not permitted in gemini:// URLs".to_owned(),
+                body: String::new(),
+            };
+        }
+        let clean_authority = authority.to_owned();
         if clean_authority.is_empty() {
             return GeminiResponse {
                 status: 59,
@@ -182,6 +271,10 @@ impl GeminiRegistry {
             Some((p, q)) => (p, Some(q)),
             None => (path_and_query.as_str(), None),
         };
+
+        if let Some(resp) = preflight::try_dispatch_preflight(self, path, query) {
+            return resp;
+        }
 
         let trimmed_path = path.trim_start_matches('/');
         if trimmed_path.is_empty() {
@@ -200,6 +293,9 @@ impl GeminiRegistry {
                 "=> /secret Sensitive Input Prompt\n",
                 "=> /redirect Redirect to Root\n",
             ));
+            if self.get_default_preflight().is_some() {
+                body.push_str("=> /.id-preflight Platform behavior & capabilities\n");
+            }
             let names: Vec<String> = self
                 .apps
                 .lock()
@@ -913,5 +1009,24 @@ mod tests {
         assert!(plain.contains("# demo\n\n"));
         assert!(plain.contains("line1"));
         assert!(plain.contains("line2"));
+    }
+
+    #[test]
+    fn rejects_userinfo_fragments_whitespace_and_supports_root_query_without_slash() {
+        let reg = GeminiRegistry::new();
+
+        for bad in [
+            "gemini://user:pass@localhost/\r\n",
+            "gemini://localhost/#frag\r\n",
+            "gemini://local host/\r\n",
+        ] {
+            let resp = reg.dispatch_request(bad);
+            assert_eq!(resp.status, 59, "expected 59 for {bad:?}");
+            assert_eq!(resp.body, "");
+        }
+
+        let root_query = reg.dispatch_request("gemini://localhost?hello=world\r\n");
+        assert_eq!(root_query.status, 20);
+        assert!(root_query.body.contains("# id Gemini Platform"));
     }
 }

@@ -673,6 +673,8 @@ func (a *App) runScript(ctx context.Context, args []string, inline bool) error {
 		"check the program before running it: off, syntax (parse only), types, strict (on aliases types)")
 	promptFlag := fs.String("prompt", "",
 		"synthesize and execute a script from a natural language prompt")
+	intentScope := fs.String("scope", "recipes",
+		"with --prompt, route through recipes (default) or plan a declared operation with ops")
 	validateFlag := fs.Bool("validate", false,
 		"validate script structure, tool signatures, and syntax without executing")
 	repairFlag := fs.Bool("repair", false,
@@ -714,7 +716,7 @@ func (a *App) runScript(ctx context.Context, args []string, inline bool) error {
 		if sessionKey == "" {
 			sessionKey = os.Getenv("MCPX_SESSION_ID")
 		}
-		res, err := c.Intent(ctx, *promptFlag, "run", nil, sessionKey, "", "")
+		res, err := c.IntentWithScope(ctx, *promptFlag, "run", nil, sessionKey, "", "", *intentScope)
 		if err != nil {
 			return err
 		}

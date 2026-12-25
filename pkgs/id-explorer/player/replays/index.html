@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>Public replays · ID</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23121b2b'/%3E%3Crect x='4' y='4' width='24' height='24' rx='5' fill='none' stroke='%23ffd58a' stroke-width='2'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='monospace' font-size='18' font-weight='bold' fill='%23edf4ff'%3ER%3C/text%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="../replay.css" />
+    <link rel="stylesheet" href="./library.css" />
+    <script type="module" src="./library.mjs"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <main id="main-content" tabindex="-1">
+      <header class="replay-nav">
+        <a href="/try/super/">← Super</a>
+        <a href="/try/store/">Launchpad</a>
+      </header>
+      <h1>Public replays</h1>
+      <p>
+        Open a receipt to check a recorded score, or choose a run to replay the
+        inputs.
+      </p>
+      <details>
+        <summary>How trust works</summary>
+        <p>
+          A signature identifies the host that published an object. Run the
+          simulation to check the score. A live witness applies only to the host
+          that observed the game.
+        </p>
+        <p>
+          This page trusts the public key served over HTTPS by this host.
+          Compare it with a copy you trust before pinning it in another client.
+        </p>
+        <code id="public-key"></code>
+      </details>
+      <details id="local">
+        <summary>Open files from a peer</summary>
+        <p>
+          Choose the signed run from <code>id-replay show</code> and optionally
+          its receipt. No sign-in or upload. Check the public key with the
+          sender separately.
+        </p>
+        <label
+          >Peer public key
+          <input
+            id="pin"
+            maxlength="64"
+            size="30"
+            spellcheck="false"
+            autocomplete="off"
+            autocapitalize="none"
+        /></label>
+        <p>
+          <label
+            >Run and receipt <input id="peer-files" type="file" multiple
+          /></label>
+        </p>
+        <label
+          ><input id="compare-runtime" type="checkbox" /> Compare using this
+          player’s runtime instead of the archived runtime</label
+        >
+        <p><button type="button" id="open-peer">Open locally</button></p>
+        <p id="peer-notice" role="status"></p>
+      </details>
+      <details id="routes">
+        <summary>Retrieve with the ID command line</summary>
+        <p>
+          Check the key in “How trust works” against a trusted copy first.
+          Choose one route. Each command reads a page into a local public store.
+          A replica may hold different objects. Discovery does not establish
+          trust.
+        </p>
+        <p>
+          <a href="/.well-known/id-graph">Service directory</a> ·
+          <a href="/try/replay-objects/v1/">Inventory</a>
+        </p>
+        <div id="commands" role="status"></div>
+      </details>
+      <p id="notice" role="status">Loading the public key…</p>
+      <div id="check"></div>
+      <div id="objects"></div>
+    </main>
+  </body>
+</html>

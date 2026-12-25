@@ -12,29 +12,35 @@ import { Decoration, DecorationSet } from "prosemirror-view";
 export const activeLineKey = new PluginKey<DecorationSet>("activeLine");
 
 /**
- * Get the line decoration for the current cursor position.
- * Applies a node decoration on the innermost block containing the cursor.
+ * The document range of the innermost block node containing the cursor,
+ * or null when the cursor is not inside a block.
  */
-function getActiveLineDecoration(state: EditorState): DecorationSet {
+function getActiveBlockRange(state: EditorState): { from: number; to: number } | null {
   const { $head } = state.selection;
-  const decorations: Decoration[] = [];
 
   // Walk up to find the innermost block node
   for (let depth = $head.depth; depth > 0; depth--) {
     const node = $head.node(depth);
     if (node.isBlock) {
-      const from = $head.before(depth);
-      const to = $head.after(depth);
-      decorations.push(
-        Decoration.node(from, to, {
-          class: "id-active-line",
-        }),
-      );
-      break;
+      return { from: $head.before(depth), to: $head.after(depth) };
     }
   }
+  return null;
+}
 
-  return DecorationSet.create(state.doc, decorations);
+/**
+ * Get the line decoration for the current cursor position.
+ * Applies a node decoration on the innermost block containing the cursor.
+ */
+function getActiveLineDecoration(state: EditorState): DecorationSet {
+  const range = getActiveBlockRange(state);
+  if (!range) return DecorationSet.empty;
+
+  return DecorationSet.create(state.doc, [
+    Decoration.node(range.from, range.to, {
+      class: "id-active-line",
+    }),
+  ]);
 }
 
 /**
@@ -42,6 +48,14 @@ function getActiveLineDecoration(state: EditorState): DecorationSet {
  *
  * Adds a CSS class `id-active-line` to the block node containing the cursor.
  * Style this class in CSS for the visual effect.
+ *
+ * Recomputation is coalesced (#26211): the decoration depends only on
+ * which block contains the cursor, so a transaction whose cursor is
+ * still inside the previously decorated block (the common case during
+ * held-key movement, where the cursor crosses many visual lines of one
+ * code block) reuses the mapped decoration set instead of rebuilding
+ * it. The set is rebuilt only when the active block's range actually
+ * changes, so the final decoration after a burst is always exact.
  */
 export function createActiveLinePlugin(): Plugin {
   return new Plugin({
@@ -53,6 +67,20 @@ export function createActiveLinePlugin(): Plugin {
       apply(tr, decorations, _oldState, newState) {
         // Only update when selection changes
         if (tr.selectionSet || tr.docChanged) {
+          const mapped = decorations.map(tr.mapping, tr.doc);
+          const range = getActiveBlockRange(newState);
+          const existing = mapped.find();
+          // Coalesce: the active block is unchanged, so the existing
+          // decoration already highlights exactly the right node.
+          if (
+            (range === null && existing.length === 0) ||
+            (range !== null && existing.length === 1 && existing[0].from === range.from && existing[0].to === range.to)
+          ) {
+            // A selection-only transaction moves no positions, so the
+            // previous set can be returned verbatim — the same instance,
+            // which is what makes the coalescing observable (and free).
+            return tr.docChanged ? mapped : decorations;
+          }
           return getActiveLineDecoration(newState);
         }
         return decorations.map(tr.mapping, tr.doc);

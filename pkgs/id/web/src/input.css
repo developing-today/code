@@ -493,3 +493,294 @@
 }
 
 /* ProseMirror editor styles are imported via @import "./editor-compat.css" at the top of this file */
+
+/* The shell is shared by SSR pages and SPA replacements. Let controls wrap
+   before long labels squeeze the file link, including at browser zoom. */
+#main-header,
+#editor-header,
+#main-header nav,
+#editor-header nav,
+.inline-footer,
+.editor-inline-footer,
+#file-filter,
+#file-filter form,
+#bulk-action-bar,
+#editor-tag-panel,
+#file-list-content > div,
+.file-item,
+div:has(> #display-name-input) {
+  flex-wrap: wrap;
+}
+
+#editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.4rem 0.75rem;
+  border-bottom: 1px solid var(--color-base-300);
+  background: var(--color-base-100);
+}
+
+#editor-header > span,
+#main-header > span,
+#file-filter form,
+#editor-tag-list,
+#new-file-name,
+#file-search,
+#file-sort,
+#file-origin,
+#display-name-input,
+.file-item > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+#main-header > span,
+#editor-tag-list,
+.file-item,
+[data-home-app] {
+  overflow-wrap: anywhere;
+}
+
+#file-filter form {
+  flex: 1 1 26rem;
+}
+
+#file-search,
+#file-sort {
+  flex: 1 1 11rem;
+}
+
+#file-origin {
+  flex: 1 1 8rem;
+}
+
+.file-item > a {
+  flex: 1 1 14rem;
+  color: var(--color-primary);
+}
+
+.file-item .tag-pill,
+.file-item .file-badge-auto,
+.file-item .file-badge-archive,
+#editor-tag-list .tag-pill-removable {
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#main :is(a, button, input, select):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+#main :is(.inline-header, .editor-inline-header, .inline-footer, .editor-inline-footer).floating:focus-within {
+  transform: none;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+#main .theme-btn[aria-pressed="true"] {
+  outline: 2px solid var(--color-base-content);
+  outline-offset: 2px;
+}
+
+#main .theme-btn:focus-visible {
+  outline: 3px double var(--color-accent);
+  outline-offset: 4px;
+}
+
+#main .theme-choice {
+  min-width: 48px;
+  min-height: 48px;
+  justify-content: center;
+}
+
+#main .theme-btn:not(.theme-choice) {
+  width: 28px;
+  height: 28px;
+  background-clip: content-box;
+  padding: 5px;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+#main :is(.text-muted, #node-id, #client-id-value, .file-item > span.truncate, .file-item > code),
+.editor-inline-footer a {
+  color: color-mix(in oklch, var(--color-base-content) 82%, var(--color-base-100));
+}
+
+#main :is(#main-header, #editor-header) nav a:hover,
+.editor-inline-footer a:hover {
+  color: var(--color-primary);
+  text-decoration: underline;
+}
+
+@media (max-width: 760px), (pointer: coarse) {
+  #main :is(#main-header, #editor-header) nav {
+    width: 100%;
+    justify-content: space-between;
+    gap: 0.3rem 0.7rem;
+    font-size: 14px;
+  }
+
+  #main :is(#main-header, #editor-header, #main-footer, .editor-inline-footer, .file-item) a,
+  #file-filter label {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  #main
+    :is(
+      #main-header,
+      #editor-header,
+      #file-filter,
+      #bulk-action-bar,
+      #editor-tag-panel,
+      #download-menu,
+      #new-file-form,
+      #file-list-content
+    )
+    :is(button, .btn, input:not([type="checkbox"]), select),
+  #display-name-input,
+  #display-name-save {
+    min-height: 44px;
+    font-size: 14px;
+  }
+
+  #main :is(#new-file-name, #file-filter input[type="text"], #display-name-input, #tag-add-inline input) {
+    font-size: 16px;
+  }
+
+  #main .theme-btn:not(.theme-choice) {
+    width: 44px;
+    height: 44px;
+    padding: 12px;
+  }
+
+  #file-filter form {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  #file-search {
+    flex-basis: 100%;
+  }
+
+  #main .file-item > a {
+    flex-basis: calc(100% - 5rem);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 15px;
+  }
+
+  #main .file-item > span.truncate {
+    white-space: normal;
+  }
+
+  #main .file-select {
+    width: 24px;
+    height: 24px;
+  }
+
+  #editor-header nav {
+    /* The document title already labels the file. Leave room for the
+       tools, and let the group of theme buttons wrap together. */
+    justify-content: flex-start;
+  }
+
+  .editor-wrapper .ProseMirror-menubar {
+    position: relative;
+    max-width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    overflow: visible;
+  }
+
+  .editor-wrapper .ProseMirror {
+    font-size: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .crt-flicker {
+    animation: none;
+  }
+
+  #main :is(.inline-header, .editor-inline-header, .inline-footer, .editor-inline-footer, .theme-btn) {
+    transition: none;
+  }
+}
+
+/* Batch controls persist while the server replaces file rows. */
+#bulk-action-bar:not([hidden]) {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem;
+  border-block-end: 1px solid var(--color-base-300);
+  background: var(--color-base-100);
+}
+
+#bulk-action-bar .bulk-heading,
+#bulk-action-bar .bulk-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+#bulk-action-bar input {
+  flex: 1 1 11rem;
+  min-width: 0;
+}
+
+#bulk-action-bar #bulk-send-dest {
+  flex-basis: 24rem;
+}
+
+#bulk-action-bar button {
+  color: var(--color-primary);
+}
+
+#bulk-action-bar button:hover {
+  color: var(--color-base-content);
+  background: var(--color-base-300);
+}
+
+#bulk-feedback {
+  overflow-wrap: anywhere;
+}
+
+#bulk-status:not(:empty),
+#bulk-receipts:not([hidden]) {
+  padding: 0.75rem 1rem;
+}
+
+#bulk-receipts summary {
+  cursor: pointer;
+  color: var(--color-primary);
+}
+
+#bulk-receipts li {
+  padding-block: 0.5rem;
+  border-block-end: 1px solid var(--color-base-300);
+}
+
+#bulk-feedback [data-outcome="unconfirmed"] {
+  color: var(--color-warning);
+}
+
+@media (max-width: 760px), (pointer: coarse) {
+  #main #bulk-action-bar input[type="text"] {
+    font-size: 16px;
+  }
+
+  #bulk-feedback :is(button, summary) {
+    min-height: 44px;
+    line-height: 44px;
+  }
+}

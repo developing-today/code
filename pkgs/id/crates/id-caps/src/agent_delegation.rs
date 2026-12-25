@@ -670,6 +670,47 @@ mod tests {
         }
     }
 
+    proptest::proptest! {
+        #![proptest_config(proptest::test_runner::Config::with_cases(128))]
+
+        /// Oracle §5.2 + §4.5.1: every issued agent delegation is a subset
+        /// of the binding's implied ceiling; every widening is refused.
+        /// `WorldScopes::implied` is the reference set model, including the
+        /// CHAT-implies-HISTORY rule. This quantifies over all recognized
+        /// scope bits, including the non-default administrative bits.
+        #[test]
+        fn agent_delegation_never_widens_its_role_ceiling(
+            ceiling_bits in 0_u8..=127,
+            requested_bits in 0_u8..=127,
+        ) {
+            let ceiling = WorldScopes::from_bits(ceiling_bits)
+                .expect("strategy emits only recognized scope bits");
+            let requested = WorldScopes::from_bits(requested_bits)
+                .expect("strategy emits only recognized scope bits");
+            let owner = key(7);
+            let agent = key(9);
+            let role = Role::new("property", ceiling, vec!["atlas".to_owned()], DEFAULT_LIFETIME_SECS)
+                .expect("default lifetime is valid");
+            let binding = RoleBinding::bind(
+                &owner,
+                "atlas",
+                &role,
+                AgentId::from_verifying_key(&agent.verifying_key()),
+            ).expect("role applies to world");
+            let narrowed = ceiling.implied().contains(requested);
+            let result = Delegation::issue(&owner, &binding, requested, NOW, DEFAULT_LIFETIME_SECS);
+
+            if narrowed {
+                let token = result.expect("a subset of the bound role is delegable");
+                proptest::prop_assert_eq!(token.scopes, requested);
+                proptest::prop_assert!(ceiling.implied().contains(token.scopes));
+                proptest::prop_assert_eq!(token.expires_at, NOW + DEFAULT_LIFETIME_SECS);
+            } else {
+                proptest::prop_assert_eq!(result, Err(DelegationRefusal::WidenedBeyondCeiling));
+            }
+        }
+    }
+
     /// Oracle §5.2 + §4.5.1: a widened token fails verification even
     /// when the owner signed it — verification re-derives the ceiling
     /// check from the binding, and issuance refuses to mint it at all.

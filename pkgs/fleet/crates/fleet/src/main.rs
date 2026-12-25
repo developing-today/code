@@ -55,6 +55,8 @@ mod gh;
 mod actions;
 #[cfg(feature = "commander")]
 mod commander;
+#[cfg(feature = "deploy")]
+mod deploy_cmd;
 #[cfg(any(
     feature = "commander",
     feature = "http",
@@ -97,6 +99,8 @@ mod kv;
 mod laptop;
 #[cfg(feature = "mcp-serve")]
 mod mcp;
+#[cfg(feature = "release")]
+mod release_cli;
 #[cfg(feature = "remote")]
 mod remote;
 mod session_state;
@@ -108,6 +112,13 @@ mod tools;
 #[allow(dead_code)]
 // the derivation runs in build.rs (which includes this module by path); the binary itself consumes only the baked FLEET_DERIVED_VERSION value, plus these unit tests
 mod derived_version;
+
+// The version core (derivation v2, #25900): the tag-version algebra of
+// the landed spec. The deploy engine that drives it lands in later
+// series items (#25901/#25902); here `fleet version` / `fleet
+// capabilities` report the core's analysis of this build's own
+// derived version.
+mod version_core;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const SOURCE_REV: &str = env!("FLEET_SOURCE_REV");
@@ -153,6 +164,9 @@ fn compiled_capabilities() -> CapabilitySet {
     }
     if cfg!(feature = "kv") {
         caps.insert(Capability::Kv);
+    }
+    if cfg!(feature = "deploy") {
+        caps.insert(Capability::Deploy);
     }
     if cfg!(feature = "mcp-serve") {
         caps.insert(Capability::McpServe);
@@ -364,6 +378,10 @@ fn print_version(surface: &Surface, invoked_as: &str) {
         None => println!("Build: {build}"),
     }
     println!("Derived version: {DERIVED_VERSION}");
+    match version_core::analyze_version(DERIVED_VERSION) {
+        Some(analysis) => println!("Version core: {}", analysis.summary()),
+        None => println!("Version core: unparseable under the version algebra"),
+    }
     println!("Source rev: {SOURCE_REV}");
     println!("Enabled capabilities: {}", format_caps(&surface.usable()));
 }
@@ -395,6 +413,24 @@ fn print_capabilities(surface: &Surface, invoked_as: &str) {
             "name": build,
             "version": VERSION,
             "derived_version": DERIVED_VERSION,
+            "version_core": version_core::analyze_version(DERIVED_VERSION).map(|a| {
+                serde_json::json!({
+                    "kind": match a.kind {
+                        version_core::VersionKind::Clean => "clean",
+                        version_core::VersionKind::MintedPrerelease => "minted-prerelease",
+                        version_core::VersionKind::DerivedPrerelease => "derived-prerelease",
+                    },
+                    "core": a.core.to_string(),
+                    "counter": a.counter,
+                    "branch": a.branch,
+                    "sha": a.sha,
+                    "actor": a.actor,
+                    "datetime": a.datetime,
+                    "run": a.run,
+                    "attempt": a.attempt,
+                    "dirty": a.dirty,
+                })
+            }),
             "source_rev": SOURCE_REV,
             "invoked_as": invoked_as,
             "profile": surface.profile.map(|v| v.name()),
@@ -467,7 +503,14 @@ fn help_text(surface: &Surface) -> String {
     out.push_str(
         "  session bind   Validate and persist an explicit or inherited session identity\n",
     );
-    out.push_str("  version        Print version, enabled capabilities, and source rev\n");
+    out.push_str(
+        "  version        Print version, enabled capabilities, and source rev (or query lines)\n",
+    );
+    out.push_str("  pre-release    Mint -dev.N+meta prerelease tags only (spec §7.2)\n");
+    out.push_str("  release        Promote or release verified units with atomic tags + ledger\n");
+    out.push_str(
+        "  build          Stamp derived local build version (R-PRE-5; no local compile)\n",
+    );
     out.push_str("  capabilities   Print the registry and this build's capabilities as JSON\n");
     out.push_str("  help [domain]  Show this help, or one domain's help\n\n");
     out.push_str("A domain this invocation cannot use answers with a stub and exit code 69.\n");
@@ -1150,6 +1193,10 @@ fn run_domain_with_initializer(
             if d.name == "kv" {
                 return kv::run(args);
             }
+            #[cfg(feature = "deploy")]
+            if d.name == "deploy" {
+                return deploy_cmd::run(args);
+            }
             // Design #10405 D1, slice S1: fleet itself as a stdio MCP
             // server over this invocation's effective domain set; its
             // default mode registers into mcpx (#10393 D1, slice S1).
@@ -1809,11 +1856,49 @@ fn run_root(surface: &Surface, args: &[String], invoked_as: &str) -> i32 {
                 println!("{VERSION_USAGE}");
                 return EXIT_OK;
             }
-            if let Some(code) = reject_extra_args(args) {
-                return code;
+            if args.len() > 1 {
+                #[cfg(feature = "release")]
+                return release_cli::run_version_v2(&args[1..]);
+                #[cfg(not(feature = "release"))]
+                return reject_extra_args(args).unwrap_or(EXIT_UNAVAILABLE);
             }
             print_version(surface, invoked_as);
             EXIT_OK
+        }
+        Some("pre-release") => {
+            #[cfg(feature = "release")]
+            return release_cli::run_prerelease(&args[1..]);
+            #[cfg(not(feature = "release"))]
+            {
+                let _ = surface;
+                let _ = invoked_as;
+                eprintln!(
+                    "fleet pre-release: unavailable in this build (missing 'release' feature)"
+                );
+                EXIT_UNAVAILABLE
+            }
+        }
+        Some("release") => {
+            #[cfg(feature = "release")]
+            return release_cli::run_release(&args[1..]);
+            #[cfg(not(feature = "release"))]
+            {
+                let _ = surface;
+                let _ = invoked_as;
+                eprintln!("fleet release: unavailable in this build (missing 'release' feature)");
+                EXIT_UNAVAILABLE
+            }
+        }
+        Some("build") => {
+            #[cfg(feature = "release")]
+            return release_cli::run_build(&args[1..]);
+            #[cfg(not(feature = "release"))]
+            {
+                let _ = surface;
+                let _ = invoked_as;
+                eprintln!("fleet build: unavailable in this build (missing 'release' feature)");
+                EXIT_UNAVAILABLE
+            }
         }
         Some("capabilities") => {
             if is_help_only_tail(&args[1..]) {

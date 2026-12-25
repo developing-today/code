@@ -1,0 +1,23 @@
+[app]
+id = "password-entropy"
+name = "Password Entropy & Passphrase Estimator"
+version = "0.1.0"
+description = "Estimate a password's entropy from its length and character classes, draw seeded passphrases from the 7,776-word EFF list, and show how long guessing takes at stated rates, offline across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh."
+primary_genre = "dev-tool"
+genres = ["dev-tool", "productivity"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/password-entropy"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/password-entropy-web.wasm"
+purity = "pure"
+permissions = []

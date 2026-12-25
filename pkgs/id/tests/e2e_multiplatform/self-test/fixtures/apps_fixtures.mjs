@@ -4234,14 +4234,14 @@ export const PERMITTED_APPS = Object.freeze([
   { id: 'cells', name: 'Cells', lineMode: true, wasm: () => buildCellsWasm(), perms: [] },
   { id: 'territory', name: 'Territory', lineMode: false, wasm: () => buildTerritoryWasm(), perms: ['players'] },
   { id: 'chip8', name: 'CHIP-8 VM', lineMode: true, wasm: () => buildChip8Wasm(), perms: [] },
-  { id: 'irc', name: 'IRC Chat', lineMode: true, wasm: () => buildGenericAppWasm({ appId: 'irc', wantsObj: { v: 1, subscribe: ['players', 'chat.history'], requests: [] } }), perms: ['chat.say', 'chat.history', 'players'] },
-  { id: 'phpbb', name: 'phpBB Forums', lineMode: false, wasm: () => buildGenericAppWasm({ appId: 'phpbb', wantsObj: { v: 1, subscribe: ['boards'], requests: [] } }), perms: ['boards'] },
+  { id: 'irc', name: 'Chat', lineMode: true, wasm: () => buildGenericAppWasm({ appId: 'irc', wantsObj: { v: 1, subscribe: ['players', 'chat.history'], requests: [] } }), perms: ['chat.say', 'chat.history', 'players'] },
+  { id: 'phpbb', name: 'Forums', lineMode: false, wasm: () => buildGenericAppWasm({ appId: 'phpbb', wantsObj: { v: 1, subscribe: ['boards'], requests: [] } }), perms: ['boards'] },
   { id: 'twitter', name: 'Microblog', lineMode: false, wasm: () => buildGenericAppWasm({ appId: 'twitter', wantsObj: { v: 1, subscribe: ['feed'], requests: [] } }), perms: ['feed'] },
   { id: 'instagram', name: 'Photo Feed', lineMode: true, wasm: () => buildGenericAppWasm({ appId: 'instagram', wantsObj: { v: 1, subscribe: ['media'], requests: [] } }), perms: ['media.put'] },
   { id: 'sticky-didit', name: 'Sticky Did-It', lineMode: false, wasm: () => buildGenericAppWasm({ appId: 'sticky-didit', wantsObj: { v: 1, subscribe: ['notes'], requests: [] } }), perms: ['document.put'] },
   { id: 'lounge', name: 'Lounge', lineMode: false, wasm: () => buildLoungeWasm({ prefix: 'web' }), plazaWasm: () => buildLoungeWasm({ prefix: 'plaza' }), perms: ['players', 'time.tick', 'chat.say', 'time.now'] },
   { id: 'notion', name: 'Notion Workspace', lineMode: true, wasm: () => buildGenericAppWasm({ appId: 'notion', wantsObj: { v: 1, subscribe: ['notes'], requests: [] } }), perms: ['notes'] },
-  { id: 'obsidian', name: 'Obsidian Vault', lineMode: true, wasm: () => buildGenericAppWasm({ appId: 'obsidian', wantsObj: { v: 1, subscribe: ['notes'], requests: [] } }), perms: ['notes'] },
+  { id: 'obsidian', name: 'Vault', lineMode: true, wasm: () => buildGenericAppWasm({ appId: 'obsidian', wantsObj: { v: 1, subscribe: ['notes'], requests: [] } }), perms: ['notes'] },
   { id: 'jira', name: 'Jira Tracker', lineMode: true, wasm: () => buildJiraWasm(), perms: ['issues'] },
   { id: 'core-graph', name: 'Core Graph', lineMode: false, wasm: () => buildGenericAppWasm({ appId: 'core-graph', wantsObj: { v: 1, subscribe: ['graph'], requests: [] } }), perms: ['graph'] },
   { id: 'mind-map', name: 'Mind Map', lineMode: true, wasm: () => buildMindMapWasm(), perms: [] },
@@ -4615,10 +4615,10 @@ function buildObsidianEditorHtml({ docId, stuckDisabled = false }) {
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Obsidian Editor - ${docId}</title>
+  <title>Vault — ${docId}</title>
 </head>
 <body>
-  <header><h1>Obsidian Vault Editor</h1></header>
+  <header><h1>Vault — ${docId}</h1></header>
   <main id="editor-container" data-doc="${docId}">
     <textarea id="editor-input" rows="10" cols="60"></textarea>
     <div>

@@ -45,7 +45,7 @@
 
 use super::{
     ActiveHandoff, Coordinator, CoordinatorError, CoordinatorJournalEntry, EntityInTransit,
-    EntityOwner, HandoffStage, OwnerAssignment, STUCK_THRESHOLD_MS,
+    EntityOwner, ExportDispatchPermit, HandoffStage, OwnerAssignment, STUCK_THRESHOLD_MS,
 };
 use crate::host::WorldRecord;
 
@@ -338,6 +338,17 @@ impl HandoffOperations {
         Ok(())
     }
 
+    /// Journal the source-export dispatch boundary before enqueueing the
+    /// actor request. The returned opaque permit is required by
+    /// `WorldHandle::export_entity`. The feature gate does not block progress
+    /// on a handoff that was already started.
+    pub fn mark_export_dispatched(
+        &mut self,
+        handoff_id: &str,
+    ) -> Result<ExportDispatchPermit, OpsError> {
+        Ok(self.coordinator.mark_export_dispatched(handoff_id)?)
+    }
+
     /// The status-only in-transit response for an entity, or `None`
     /// when it is not in transit (delegates to
     /// [`Coordinator::in_transit_status`]; available regardless of
@@ -618,6 +629,58 @@ mod tests {
         assert_eq!(snap.entries.len(), 1);
         assert_eq!(snap.entries[0].reason, "awaiting_source_export");
         assert_eq!(snap.entries[0].age_ms, 500);
+    }
+
+    #[test]
+    fn delayed_export_after_cancel_attempt_stays_tracked_and_recoverable() {
+        let mut ops = surface();
+        ops.begin_handoff("h1", "entity-1", "region-b", MODULE, SCHEMA, 1_000)
+            .unwrap();
+        let _dispatch_permit = ops.mark_export_dispatched("h1").unwrap();
+
+        // The export request is delayed and the source query still reports no
+        // committed export. Cancellation must nevertheless refuse because the
+        // request may already be queued at the source actor.
+        assert_eq!(
+            ops.coordinator_mut().cancel("h1", "operator", false),
+            Err(CoordinatorError::ExportAlreadyCommitted)
+        );
+        assert_eq!(
+            route(&ops, "entity-1", OperationKind::Write),
+            RouteDecision::Serve {
+                region: "region-a".to_string(),
+                owner_epoch: 7,
+            }
+        );
+
+        let recovered = Coordinator::recover(
+            ops.coordinator().journal().to_vec(),
+            3,
+            [(
+                "entity-1".to_string(),
+                EntityOwner {
+                    region: "region-a".to_string(),
+                    owner_epoch: 7,
+                },
+            )],
+        )
+        .unwrap();
+        ops = HandoffOperations::with_gate(recovered, true);
+        assert_eq!(
+            ops.coordinator_mut().cancel("h1", "operator", false),
+            Err(CoordinatorError::ExportAlreadyCommitted)
+        );
+
+        // Deliver the delayed request's receipt: it remains attached to the
+        // active coordinator handoff, so routing moves to tracked transit
+        // rather than leaving an unowned source export behind.
+        ops.coordinator_mut()
+            .observe_export(&export_receipt("h1", "entity-1"), 2_000)
+            .unwrap();
+        assert!(matches!(
+            route(&ops, "entity-1", OperationKind::Write),
+            RouteDecision::InTransit(_)
+        ));
     }
 
     #[test]
@@ -933,6 +996,7 @@ mod model_tests {
         target: String,
         epoch: u64,
         stage: HandoffStage,
+        export_dispatched: bool,
         digest: Option<String>,
         requested_at: u64,
         last_progress_at: u64,
@@ -1168,7 +1232,7 @@ mod model_tests {
 
         #[test]
         fn handoff_operations_model_sequences(
-            ops_seq in proptest::collection::vec((0u8..8, 0u8..8, 0u8..8, 0u8..8), 0..48)
+            ops_seq in proptest::collection::vec((0u8..9, 0u8..8, 0u8..8, 0u8..8), 0..48)
         ) {
             let mut ops = live_ops();
             let mut m = Model::new();
@@ -1222,6 +1286,7 @@ mod model_tests {
                                         target: target.to_string(),
                                         epoch,
                                         stage: HandoffStage::Started,
+                                        export_dispatched: false,
                                         digest: None,
                                         requested_at: t,
                                         last_progress_at: t,
@@ -1323,7 +1388,7 @@ mod model_tests {
                         let id = IDS[(*x as usize) % IDS.len()];
                         let export_exists = z % 2 == 0;
                         let found = m.active_by_id(id).map(|(e, a)| (e.clone(), a.clone()));
-                        let ok = matches!(&found, Some((_, a)) if a.stage == HandoffStage::Started)
+                        let ok = matches!(&found, Some((_, a)) if a.stage == HandoffStage::Started && !a.export_dispatched)
                             && !export_exists;
                         let result = ops.coordinator_mut().cancel(id, "prop", export_exists);
                         prop_assert_eq!(result.is_ok(), ok, "cancel outcome: {}", ctx);
@@ -1370,6 +1435,19 @@ mod model_tests {
                             "replay changed snapshot: {}",
                             ctx
                         );
+                    }
+                    7 => {
+                        // Dispatch is journaled before the source request is
+                        // enqueued. A later cancellation cannot trust a stale
+                        // no-export query once this request may be in flight.
+                        let id = IDS[(*x as usize) % IDS.len()];
+                        let found = m.active_by_id(id).map(|(e, a)| (e.clone(), a.clone()));
+                        let eligible = matches!(&found, Some((_, a)) if a.stage == HandoffStage::Started);
+                        let result = ops.mark_export_dispatched(id);
+                        prop_assert_eq!(result.is_ok(), eligible, "dispatch boundary outcome: {}", ctx);
+                        if eligible {
+                            m.active.get_mut(&found.unwrap().0).unwrap().export_dispatched = true;
+                        }
                     }
                     _ => {
                         // Correlate garbage: a receipt whose schema
@@ -1428,6 +1506,7 @@ mod model_tests {
                     target: "region-b".to_string(),
                     epoch,
                     stage: HandoffStage::Started,
+                    export_dispatched: false,
                     digest: None,
                     requested_at: 1_000,
                     last_progress_at: 1_000,
@@ -1478,6 +1557,7 @@ mod model_tests {
                     target: "region-c".to_string(),
                     epoch,
                     stage: HandoffStage::Started,
+                    export_dispatched: false,
                     digest: None,
                     requested_at: 5_000,
                     last_progress_at: 5_000,
@@ -1511,6 +1591,7 @@ mod model_tests {
                     target: "region-c".to_string(),
                     epoch,
                     stage: HandoffStage::Started,
+                    export_dispatched: false,
                     digest: None,
                     requested_at: 7_000,
                     last_progress_at: 7_000,

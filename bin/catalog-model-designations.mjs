@@ -33,6 +33,7 @@
 // the checker owns enforcement); 2 = config or catalog unreadable.
 
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { parseJsonc } from './provider-catalog-sync.mjs';
 
 export const DEFAULT_CONFIG = '.opencode/opencode.jsonc';
@@ -217,7 +218,13 @@ async function main(argv) {
   }
 }
 
-const invokedDirectly = process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href;
+// Realpath argv[1] (#23926): comparing the unresolved symlink path
+// made symlink invocation vacuously exit 0.
+const invokedDirectly = (() => {
+  try {
+    return Boolean(process.argv[1]) && fileURLToPath(import.meta.url) === fs.realpathSync(process.argv[1]);
+  } catch { return false; }
+})();
 if (invokedDirectly) {
   main(process.argv.slice(2)).catch((error) => {
     process.stderr.write(`catalog-model-designations: ${error.message}\n`);

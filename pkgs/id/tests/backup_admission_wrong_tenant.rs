@@ -100,18 +100,54 @@ fn backup_admission_refuses_wrong_tenant_on_upload_and_delete() {
     let up_sig = sign_upload(&alice, &blob, 1).unwrap();
     let up_env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob.clone());
 
-    assert!(admission
-        .admit_upload(&mut store, op("bk-wt-up"), &up_env, &alice_pub, 1, &up_sig, &ctx("alice", "tenant-b"), 1000)
-        .is_err());
+    assert!(
+        admission
+            .admit_upload(
+                &mut store,
+                op("bk-wt-up"),
+                &up_env,
+                &alice_pub,
+                1,
+                &up_sig,
+                &ctx("alice", "tenant-b"),
+                1000
+            )
+            .is_err()
+    );
 
     let _ = admission
-        .admit_upload(&mut store, op("bk-ok-up"), &up_env, &alice_pub, 1, &up_sig, &ctx("alice", TENANT_A), 1000)
+        .admit_upload(
+            &mut store,
+            op("bk-ok-up"),
+            &up_env,
+            &alice_pub,
+            1,
+            &up_sig,
+            &ctx("alice", TENANT_A),
+            1000,
+        )
         .unwrap();
 
     let del_sig = sign_delete(&alice, 2);
-    let del_env = carrier(BACKUP_DELETE_DOMAIN, "alice", 11, TENANT_A, delete_message(&key_hash(&alice_pub), 2));
-    assert!(admission
-        .admit_delete(&mut store, op("bk-wt-del"), &del_env, &alice_pub, 2, &del_sig, &ctx("alice", "tenant-b"))
-        .is_err());
+    let del_env = carrier(
+        BACKUP_DELETE_DOMAIN,
+        "alice",
+        11,
+        TENANT_A,
+        delete_message(&key_hash(&alice_pub), 2),
+    );
+    assert!(
+        admission
+            .admit_delete(
+                &mut store,
+                op("bk-wt-del"),
+                &del_env,
+                &alice_pub,
+                2,
+                &del_sig,
+                &ctx("alice", "tenant-b")
+            )
+            .is_err()
+    );
     assert!(store.record(&alice_pub).is_some());
 }

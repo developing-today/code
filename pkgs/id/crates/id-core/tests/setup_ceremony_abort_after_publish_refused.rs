@@ -118,7 +118,8 @@ fn abort_after_publish_is_refused_and_preserves_key() {
     let publisher = MemPublisher::default();
     let mut entropy = Counter(5);
 
-    let mut ceremony = match SetupCeremony::begin(custody.clone(), publisher, &mut entropy).unwrap() {
+    let mut ceremony = match SetupCeremony::begin(custody.clone(), publisher, &mut entropy).unwrap()
+    {
         Begin::Fresh(c) => *c,
         other => panic!("expected Fresh, got {other:?}"),
     };

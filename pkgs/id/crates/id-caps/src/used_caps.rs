@@ -112,11 +112,51 @@ pub struct UsedCaps {
 }
 
 impl UsedCaps {
-    /// Build a record, refusing one that breaks a §6.1 invariant: every
-    /// name is a catalog name or `<unknown>`, `<unknown>` only when
-    /// uncertified, a partial record never certified, and at least one
-    /// entry point.
+    /// Build an uncertified record, refusing one that breaks a §6.1
+    /// invariant: every name is a catalog name or `<unknown>`, and at
+    /// least one entry point. A `certified` request is refused outright
+    /// (#25003): certification is sealed by the analyzer, so callers
+    /// cannot mark an arbitrary capability set as analyzer-certified
+    /// through this public constructor.
     pub fn new(
+        used: BTreeSet<String>,
+        certified: bool,
+        entry_points: BTreeSet<String>,
+        partial: bool,
+        unreachable_refs: BTreeSet<String>,
+    ) -> Result<Self, UsedCapsError> {
+        if certified {
+            return Err(UsedCapsError::InvalidRecord(
+                "certified records are sealed by the analyzer: only derive_used_caps                  (or a record it produced) may carry certified = true (#25003)"
+                    .to_owned(),
+            ));
+        }
+        Self::new_analyzer(used, false, entry_points, partial, unreachable_refs)
+    }
+
+    /// Test-support constructor (#25003): builds a record with the
+    /// analyzer-sealed `certified` flag set, for downstream unit tests
+    /// that simulate a genuine scan result. Enabled only by the
+    /// `test-support` cargo feature, which no production build enables;
+    /// it is not analyzer evidence and must never be used to persist a
+    /// certified record.
+    #[cfg(feature = "test-support")]
+    pub fn new_for_test(
+        used: BTreeSet<String>,
+        certified: bool,
+        entry_points: BTreeSet<String>,
+        partial: bool,
+        unreachable_refs: BTreeSet<String>,
+    ) -> Result<Self, UsedCapsError> {
+        Self::new_analyzer(used, certified, entry_points, partial, unreachable_refs)
+    }
+
+    /// Full §6.1 validation, including the analyzer-sealed `certified`
+    /// flag. Crate-private: only the analyzer (`derive_used_caps`) and
+    /// the persisted-record reader (`parse_record`, restoring a record
+    /// the analyzer itself produced via `to_record`) may mint or
+    /// restore a certified record (#25003).
+    pub(crate) fn new_analyzer(
         used: BTreeSet<String>,
         certified: bool,
         entry_points: BTreeSet<String>,
@@ -308,6 +348,10 @@ impl UsedCaps {
 
     /// Parse a §6.2 record. Duplicate keys are refused (#6520), as is a
     /// record that breaks an invariant. Returns the subject and the set.
+    /// This is the persisted-record boundary (#25003): it restores the
+    /// `certified` flag of a record the analyzer itself produced via
+    /// `to_record`; constructing a certified record from scratch goes
+    /// through the analyzer, never through [`UsedCaps::new`].
     pub fn parse_record(text: &str) -> Result<(String, Self), UsedCapsError> {
         let bad = |detail: &str| UsedCapsError::InvalidRecord(detail.to_owned());
         let value = id_core::json_unique::parse_json_without_duplicate_keys(text)
@@ -344,7 +388,7 @@ impl UsedCaps {
             Some("partial") => true,
             _ => return Err(bad("scope must be whole-world or partial")),
         };
-        let record = Self::new(
+        let record = Self::new_analyzer(
             set("used")?,
             certified,
             set("entry_points")?,
@@ -1792,7 +1836,7 @@ pub fn derive_used_caps(
     if dynamic {
         used.insert(UNKNOWN_CAP_USAGE_KEY.to_owned());
     }
-    UsedCaps::new(
+    UsedCaps::new_analyzer(
         used,
         !dynamic && !partial,
         seeds.into_keys().collect(),
@@ -1892,6 +1936,28 @@ Cap := { next : U64 }.{
 
     fn names(list: &[&str]) -> BTreeSet<String> {
         list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    // #25003 regression (oracle: acceptance criteria 1+3): the public
+    // constructor cannot mint a certified record, so a caller-built set
+    // can never be persisted as certified evidence; a genuine analyzer
+    // scan still certifies.
+    #[test]
+    fn public_constructor_refuses_certified_records() {
+        let forged = UsedCaps::new(
+            names(&["chat.say"]),
+            true,
+            names(&["Main.main"]),
+            false,
+            BTreeSet::new(),
+        );
+        assert!(matches!(forged, Err(UsedCapsError::InvalidRecord(_))));
+        let genuine = scan("init = |_seed| Cap.chat_request(\"r0\")\n").unwrap();
+        assert!(genuine.certified());
+        let (subject, restored) =
+            UsedCaps::parse_record(&genuine.to_record_string("worlds/fixture")).unwrap();
+        assert_eq!(subject, "worlds/fixture");
+        assert!(restored.certified());
     }
 
     // §9.1
@@ -2062,7 +2128,7 @@ Cap := { next : U64 }.{
     #[test]
     fn pairing_reports_both_sides_and_suppresses_over_declared_when_uncertified() {
         let declared = names(&["chat.say", "time.now"]);
-        let certified = UsedCaps::new(
+        let certified = UsedCaps::new_analyzer(
             names(&["chat.say", "records.read"]),
             true,
             names(&["main.init"]),
@@ -2075,7 +2141,7 @@ Cap := { next : U64 }.{
         assert_eq!(pairing.over_declared, Some(names(&["time.now"])));
         assert!(!pairing.unknown_use);
 
-        let uncertified = UsedCaps::new(
+        let uncertified = UsedCaps::new_analyzer(
             names(&["chat.say", "records.read", UNKNOWN_CAP_USAGE_KEY]),
             false,
             names(&["main.init"]),
@@ -2301,7 +2367,7 @@ Cap := { next : U64 }.{
     #[test]
     fn purity_partition_classifies_pure_impure_dynamic_and_partial_scans() {
         // 1. Pure-only capabilities: certified pure.
-        let pure_used = UsedCaps::new(
+        let pure_used = UsedCaps::new_analyzer(
             names(&["layout.self", "embed.slot"]),
             true,
             names(&["main.init", "main.wants"]),
@@ -2318,7 +2384,7 @@ Cap := { next : U64 }.{
         assert!(pure_used.is_certified_pure());
 
         // 2. Mixed pure + impure capabilities: not certified pure.
-        let mixed = UsedCaps::new(
+        let mixed = UsedCaps::new_analyzer(
             names(&["layout.self", "layout.inspect.page", "exec.python"]),
             true,
             names(&["main.init", "main.wants"]),
@@ -2344,7 +2410,7 @@ Cap := { next : U64 }.{
         assert!(!mixed.is_certified_pure());
 
         // 3. Dynamic `<unknown>` usage fails closed as impure & uncertified.
-        let dynamic = UsedCaps::new(
+        let dynamic = UsedCaps::new_analyzer(
             names(&["layout.self", UNKNOWN_CAP_USAGE_KEY]),
             false,
             names(&["main.init"]),
@@ -2363,7 +2429,7 @@ Cap := { next : U64 }.{
         assert!(!dyn_part.certified_pure);
 
         // 4. Partial-scope scan with zero impure caps is STILL not certified_pure!
-        let partial = UsedCaps::new(
+        let partial = UsedCaps::new_analyzer(
             names(&["layout.self"]),
             false,
             names(&["main.init"]),
@@ -2400,7 +2466,7 @@ Cap := { next : U64 }.{
             partial.partition_by_purity().derived_level,
             PurityLevel::UnscopedImpure
         );
-        let l5_used = UsedCaps::new(
+        let l5_used = UsedCaps::new_analyzer(
             names(&["layout.self", "time.now", "http.fetch"]),
             true,
             names(&["main.init"]),
