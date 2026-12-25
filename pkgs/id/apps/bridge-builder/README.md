@@ -16,3 +16,5 @@ A crossing scores 1000 plus 10 for every unit of budget left; otherwise each seg
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/bridge-builder-web.wasm"`)
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` calls `RocCap.beat_subscription(m.running and m.phase == "in_progress", 250)` for a 250 ms beat while the truck is running and `in_progress`)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (16 `expect` checks via `roc test pkgs/id/apps/bridge-builder/game/main.roc`)
+
+Buttons/words (`[send]`, `[member-up]`, arrows) canonicalise to the tape keys; `undo` removes the last build input; unsupported deck joints warn before sending; `next` after a result deals a new gap, reset keeps the level.
