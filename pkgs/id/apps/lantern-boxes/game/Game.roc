@@ -711,7 +711,7 @@ view = |m| {
     rule = "--------------------------------------------------------------------------"
     hdr = "LANTERN BOXES [${size_label(m.dim)} ${mode_tag}]   ${status(m)}"
     sub = "A ${a.to_str()}  B ${b.to_str()}   Edges ${List.len(m.moves).to_str()}/${total_e.to_str()}   Box ! = 3-sided hot"
-    footer_base = "${m.note}\na/d/w/s move  x light []  h hint  u undo  ai bot  reset"
+    footer_base = "${m.note}\n[Left] [Right] [Up] [Down] [Place] [Hint] [Undo] [Reset]\na/d/w/s move  x light []  h hint  u undo  ai bot  reset"
     extra = if m.show_help {
         "\nPresets: 3x3 4x4 5x5 | Mode: pvp vsai | Diff: easy normal hard | e00..e${RocText.zero_pad(total_e - 1, 2)}"
     } else {
@@ -1125,3 +1125,5 @@ expect {
         and is_ascii_clean_and_narrow(v4)
         and is_ascii_clean_and_narrow(v5)
 }
+
+expect Str.contains(view(init(0)), "[Place]")
