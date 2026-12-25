@@ -35,8 +35,15 @@ wants = |_model| "{}"
 view : Model -> Str
 view = |model| layout(model, 80, 24)
 
+## While a round runs the previous calculator result is hidden, not
+## just paused: a result computed before `play` (the example is
+## round 1's exact inputs) must not sit on the panel as the answer.
+## The words stay in the model and snapshot and reappear afterwards.
+visible_lines : Model -> List(Str)
+visible_lines = |model| if model.game_status == 1 { [] } else { lines(model) }
+
 panel : Model -> Panel.Data
-panel = |model| { app_id, title, lines: List.concat(game_lines(model), List.append(lines(model), button_row)), message: model.message, ok: model.ok }
+panel = |model| { app_id, title, lines: List.concat(game_lines(model), List.append(visible_lines(model), button_row)), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
@@ -105,7 +112,7 @@ disclaimer = "Population estimate only - not medical advice."
 ## has_prev as 1/0.
 snapshot : Model -> Str
 snapshot = |model| {
-    if model.game_status == 0 and model.game_level == 0 and model.game_score == 0 {
+    if model.game_status == 0 and model.game_level == 0 and model.game_score == 0 and model.game_lives == 3 and model.game_tries == 3 and model.game_hints == 0 and model.game_streak == 0 and !model.has_prev {
         Str.join_with(model.words, " ")
     } else {
         nums = [
@@ -148,7 +155,7 @@ decimal3 = |thousandths| {
 
 title = "Body Metrics Calculator"
 app_id = "body-metrics-calc"
-help = "Challenge: type play to estimate BMI, BMR and TDEE over 6 rounds without the calculator (it is paused while a round runs). Guess a whole number with guess 23 or just 23; hint costs 15 points (max 2 per round); undo takes back one guess or hint; score shows your standing; quit leaves the challenge; next starts again after a win or loss. Population estimate only - not medical advice. Calculator: enter bmi 70 175 for weight in kilograms and height in centimetres, bmr m 70 175 30 for sex, weight, height and age, or tdee m 70 175 30 moderate to add an activity level."
+help = "Challenge: type play to estimate BMI, BMR and TDEE over 6 rounds without the calculator (it is paused and its last result hidden while a round runs). Guess a whole number with guess 23 or just 23; hint costs 15 points (max 2 per round, never refunded); undo only takes back a correct guess that advanced you - wrong guesses and hints reveal information, so they cannot be undone; there is no skip; score shows your standing; quit asks you to type quit again before leaving mid-round; next starts again after a win or loss; reset clears the calculator and the challenge. Commands and the [Play] [Guess] [Hint] [Undo] [Next] [Quit] [Reset] buttons work in any case. Population estimate only - not medical advice. Calculator: enter bmi 70 175 for weight in kilograms and height in centimetres, bmr m 70 175 30 for sex, weight, height and age, or tdee m 70 175 30 moderate to add an activity level."
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 400, "Use bmi, bmr or tdee. ${help}", { reset: init, example, apply })
@@ -165,29 +172,88 @@ example = |model| {
 paused_text : Model -> Str
 paused_text = |model| "Calculator paused during round ${model.game_level.to_str()}/6 - guess, hint, undo or quit first. No using the calculator to cheat."
 
+## Button labels arrive capitalised ([Play], [Guess], ...) and
+## terminal users type in any case, so canonicalise the command word
+## (and, below, the sex/activity arguments) instead of relying on
+## the dispatcher to lowercase. Stored calculator words are always
+## the canonical lowercase forms, so lines/snapshot/restore agree.
+canon_cmd : Str -> Str
+canon_cmd = |cmd| {
+    if cmd == "play" or cmd == "Play" or cmd == "PLAY" or cmd == "start" or cmd == "Start" or cmd == "START" or cmd == "begin" or cmd == "Begin" or cmd == "BEGIN" or cmd == "next" or cmd == "Next" or cmd == "NEXT" or cmd == "again" or cmd == "Again" or cmd == "AGAIN" {
+        "play"
+    } else if cmd == "guess" or cmd == "Guess" or cmd == "GUESS" {
+        "guess"
+    } else if cmd == "hint" or cmd == "Hint" or cmd == "HINT" or cmd == "clue" or cmd == "Clue" or cmd == "CLUE" {
+        "hint"
+    } else if cmd == "undo" or cmd == "Undo" or cmd == "UNDO" {
+        "undo"
+    } else if cmd == "quit" or cmd == "Quit" or cmd == "QUIT" or cmd == "stop" or cmd == "Stop" or cmd == "STOP" or cmd == "exit" or cmd == "Exit" or cmd == "EXIT" or cmd == "leave" or cmd == "Leave" or cmd == "LEAVE" or cmd == "giveup" or cmd == "Giveup" {
+        "quit"
+    } else if cmd == "score" or cmd == "Score" or cmd == "SCORE" or cmd == "scores" or cmd == "Scores" or cmd == "status" or cmd == "Status" or cmd == "STATUS" or cmd == "standing" or cmd == "Standing" {
+        "score"
+    } else if cmd == "skip" or cmd == "Skip" or cmd == "SKIP" or cmd == "pass" or cmd == "Pass" or cmd == "PASS" {
+        "skip"
+    } else if cmd == "bmi" or cmd == "Bmi" or cmd == "BMI" {
+        "bmi"
+    } else if cmd == "bmr" or cmd == "Bmr" or cmd == "BMR" {
+        "bmr"
+    } else if cmd == "tdee" or cmd == "Tdee" or cmd == "TDEE" {
+        "tdee"
+    } else if cmd == "help" or cmd == "Help" or cmd == "HELP" {
+        "help"
+    } else if cmd == "example" or cmd == "Example" or cmd == "EXAMPLE" {
+        "example"
+    } else if cmd == "reset" or cmd == "Reset" or cmd == "RESET" {
+        "reset"
+    } else {
+        cmd
+    }
+}
+
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    cmd = Commands.arg(words, 0)
-    if cmd == "play" or cmd == "start" or cmd == "begin" or cmd == "next" or cmd == "again" {
+    cmd = canon_cmd(Commands.arg(words, 0))
+    single = List.len(words) == 1
+    if cmd == "give" and Commands.arg(words, 1) == "up" and List.len(words) == 2 {
+        quit_game(model)
+    } else if (cmd == "play" or cmd == "hint" or cmd == "undo" or cmd == "quit" or cmd == "score" or cmd == "skip" or cmd == "help" or cmd == "example" or cmd == "reset") and !single {
+        { ..model, ok: Bool.False, message: "Type just ${cmd} on its own." }
+    } else if cmd == "play" {
         play_game(model)
     } else if cmd == "guess" {
         if List.len(words) == 2 {
             guess_game(model, Commands.arg(words, 1))
+        } else if model.game_status == 1 {
+            { ..model, ok: Bool.True, message: "Guess one whole number, like guess 23. ${status_text(model)}" }
         } else {
-            { ..model, ok: Bool.False, message: "Guess one whole number, like guess 23." }
+            { ..model, ok: Bool.False, message: "No challenge running. Type play first, then guess a whole number like guess 23." }
         }
-    } else if cmd == "hint" or cmd == "clue" {
+    } else if cmd == "hint" {
         hint_game(model)
     } else if cmd == "undo" {
         undo_game(model)
     } else if cmd == "quit" {
         quit_game(model)
+    } else if cmd == "skip" {
+        if model.game_status == 1 {
+            { ..model, ok: Bool.False, message: "No skipping - that would reveal the answer for free. Guess, hint, undo a correct guess, or quit." }
+        } else {
+            { ..model, ok: Bool.False, message: "No challenge running. Type play to start; there is no skip." }
+        }
     } else if cmd == "score" {
         { ..model, ok: Bool.True, message: status_text(model) }
+    } else if cmd == "help" {
+        { ..model, ok: Bool.True, message: help }
+    } else if cmd == "example" {
+        example(model)
+    } else if cmd == "reset" {
+        init(0)
     } else if model.game_status == 1 and (cmd == "bmi" or cmd == "bmr" or cmd == "tdee") {
         { ..model, ok: Bool.False, message: paused_text(model) }
-    } else if model.game_status == 1 and List.len(words) == 1 and is_number(cmd) {
+    } else if model.game_status == 1 and single and is_number(cmd) {
         guess_game(model, cmd)
+    } else if single and is_number(cmd) {
+        { ..model, ok: Bool.False, message: "No challenge running, so ${cmd} is not a guess yet. Type play first, or bmi 70 175 for the calculator." }
     } else if cmd == "bmi" {
         apply_bmi(model, words)
     } else if cmd == "bmr" {
@@ -210,13 +276,41 @@ apply_bmi = |model, words| {
     } else if cm == Portions.invalid or cm < 50 or cm > 300 {
         { ..model, ok: Bool.False, message: "Enter a height from 50 to 300 centimetres, whole numbers only." }
     } else {
-        { ..model, words: words, ok: Bool.True, message: "BMI computed." }
+        { ..model, words: ["bmi", Commands.arg(words, 1), Commands.arg(words, 2)], ok: Bool.True, message: "BMI computed." }
+    }
+}
+
+sex_name : Str -> Str
+sex_name = |sex| {
+    if sex == "m" or sex == "M" or sex == "male" or sex == "Male" or sex == "MALE" {
+        "m"
+    } else if sex == "f" or sex == "F" or sex == "female" or sex == "Female" or sex == "FEMALE" {
+        "f"
+    } else {
+        sex
+    }
+}
+
+activity_name : Str -> Str
+activity_name = |level| {
+    if level == "sedentary" or level == "Sedentary" or level == "SEDENTARY" {
+        "sedentary"
+    } else if level == "light" or level == "Light" or level == "LIGHT" {
+        "light"
+    } else if level == "moderate" or level == "Moderate" or level == "MODERATE" {
+        "moderate"
+    } else if level == "active" or level == "Active" or level == "ACTIVE" {
+        "active"
+    } else if level == "athlete" or level == "Athlete" or level == "ATHLETE" {
+        "athlete"
+    } else {
+        level
     }
 }
 
 valid_person : List(Str), U64 -> Bool
 valid_person = |words, count| {
-    sex = Commands.arg(words, 1)
+    sex = sex_name(Commands.arg(words, 1))
     kg = Portions.amount(Commands.arg(words, 2), 1)
     cm = Portions.amount(Commands.arg(words, 3), 0)
     age = Portions.amount(Commands.arg(words, 4), 0)
@@ -233,21 +327,29 @@ valid_person = |words, count| {
     and age <= 120
 }
 
+## The per-field ranges alone admit combinations whose Mifflin-St
+## Jeor result is not positive (0.1 kg, 50 cm, age 120); those are
+## rejected here, after the range check, so the previous result
+## stays intact instead of an underflowed U64 being displayed.
 apply_bmr : Model, List(Str) -> Model
 apply_bmr = |model, words| {
-    if valid_person(words, 5) {
-        { ..model, words: words, ok: Bool.True, message: "BMR computed." }
-    } else {
+    if !valid_person(words, 5) {
         { ..model, ok: Bool.False, message: "Enter bmr, then m or f, weight in kilograms, height in centimetres and age in years." }
+    } else if bmr_hundredths(words) == 0 {
+        { ..model, ok: Bool.False, message: "That combination gives no positive BMR estimate - check the weight, height and age." }
+    } else {
+        { ..model, words: ["bmr", sex_name(Commands.arg(words, 1)), Commands.arg(words, 2), Commands.arg(words, 3), Commands.arg(words, 4)], ok: Bool.True, message: "BMR computed." }
     }
 }
 
 apply_tdee : Model, List(Str) -> Model
 apply_tdee = |model, words| {
-    if valid_person(words, 6) and activity_factor(Commands.arg(words, 5)) != 0 {
-        { ..model, words: words, ok: Bool.True, message: "TDEE computed." }
-    } else {
+    if !valid_person(words, 6) or activity_factor(activity_name(Commands.arg(words, 5))) == 0 {
         { ..model, ok: Bool.False, message: "Enter tdee, then m or f, weight, height, age, and an activity level: sedentary, light, moderate, active or athlete." }
+    } else if bmr_hundredths(words) == 0 {
+        { ..model, ok: Bool.False, message: "That combination gives no positive BMR estimate - check the weight, height and age." }
+    } else {
+        { ..model, words: ["tdee", sex_name(Commands.arg(words, 1)), Commands.arg(words, 2), Commands.arg(words, 3), Commands.arg(words, 4), activity_name(Commands.arg(words, 5))], ok: Bool.True, message: "TDEE computed." }
     }
 }
 
@@ -273,12 +375,12 @@ bmr_hundredths = |words| {
     kg = Portions.amount(Commands.arg(words, 2), 1)
     cm = Portions.amount(Commands.arg(words, 3), 0)
     age = Portions.amount(Commands.arg(words, 4), 0)
-    base = kg * 100 + 625 * cm - 500 * age
-    if Commands.arg(words, 1) == "m" {
-        base + 500
-    } else {
-        base - 16100
-    }
+    male = sex_name(Commands.arg(words, 1)) == "m"
+    gross = kg * 100 + 625 * cm + (if male { 500 } else { 0 })
+    deduction = 500 * age + (if male { 0 } else { 16100 })
+    ## Saturating: never underflow U64; zero marks "no positive
+    ## estimate" and apply_bmr/apply_tdee refuse to store it.
+    if gross > deduction { gross - deduction } else { 0 }
 }
 
 lines : Model -> List(Str)
@@ -353,7 +455,23 @@ round_info = |level| match level {
 }
 
 prompt_of : U64 -> Str
-prompt_of = |level| "Round ${level.to_str()}/6: ${round_info(level).prompt} ${disclaimer}"
+prompt_of = |level| {
+    final = if level == 6 { "Final round! " } else { "" }
+    "Round ${level.to_str()}/6: ${final}${round_info(level).prompt} ${disclaimer}"
+}
+
+danger_of : Model -> Str
+danger_of = |model| {
+    if model.game_status == 1 and model.game_lives == 1 and model.game_tries == 1 {
+        "DANGER: last life and last try!"
+    } else if model.game_status == 1 and model.game_lives == 1 {
+        "DANGER: last life!"
+    } else if model.game_status == 1 and model.game_tries == 1 {
+        "DANGER: last try this round!"
+    } else {
+        ""
+    }
+}
 
 win_text : U64 -> Str
 win_text = |score| "YOU WIN! Final score: ${score.to_str()}. Type next to play again. ${disclaimer}"
@@ -370,7 +488,8 @@ quit_text = |score| "Left the challenge with score ${score.to_str()}. Calculator
 status_text : Model -> Str
 status_text = |model| {
     if model.game_status == 1 {
-        prompt_of(model.game_level)
+        danger = danger_of(model)
+        if danger == "" { prompt_of(model.game_level) } else { "${prompt_of(model.game_level)} ${danger}" }
     } else if model.game_status == 2 {
         win_text(model.game_score)
     } else if model.game_status == 3 {
@@ -385,12 +504,14 @@ status_text = |model| {
 game_lines : Model -> List(Str)
 game_lines = |model| {
     if model.game_status == 1 {
-        [
+        base = [
             "Round ${model.game_level.to_str()}/6  Score: ${model.game_score.to_str()}  Lives: ${model.game_lives.to_str()}  Tries: ${model.game_tries.to_str()}  Streak: ${model.game_streak.to_str()}  Hints: ${model.game_hints.to_str()}/2",
             round_info(model.game_level).prompt,
             "Goal: clear 6 rounds. Guess within tolerance; each hint costs 15 points.",
             disclaimer,
         ]
+        danger = danger_of(model)
+        if danger == "" { base } else { List.append(base, danger) }
     } else if model.game_status == 2 {
         ["YOU WIN! Final score: ${model.game_score.to_str()}", "Type next to play again.", disclaimer]
     } else if model.game_status == 3 {
@@ -448,19 +569,36 @@ play_game = |model| {
     }
 }
 
+## Quitting mid-round is two-step: the first quit only warns (the
+## warning message itself is the pending state, so any other
+## command, a snapshot restore, or a reset cancels it), the second
+## consecutive quit leaves. Quitting after a win/loss is immediate.
+## Actually leaving clears the undo mirror, so quit-then-undo
+## cannot resurrect the campaign.
 quit_game : Model -> Model
 quit_game = |model| {
-    if model.game_status == 0 and model.game_level == 0 {
+    if model.game_status == 0 {
         { ..model, ok: Bool.False, message: "No challenge running. Type play to start." }
+    } else if model.game_status == 1 and !Str.starts_with(model.message, "Quit?") {
+        { ..model, ok: Bool.False, message: "Quit? Type quit again to leave round ${model.game_level.to_str()}/6 - campaign progress will be lost (score ${model.game_score.to_str()} stays on the panel, calculator result is kept). Guess or hint to keep playing." }
     } else {
-        { ..model, ok: Bool.True, game_status: 0, message: quit_text(model.game_score) }
+        { ..model, ok: Bool.True, game_status: 0, has_prev: Bool.False, message: quit_text(model.game_score) }
     }
 }
 
+## Undo only takes back a correct guess that advanced a round
+## (prev_level < game_level): score and streak revert, nothing is
+## gained by replaying it. Wrong guesses and hints reveal
+## information (direction, formula, range), so undoing them would
+## refund tries/hints for knowledge already seen and allow
+## guess-undo-guess probing; a loss reveals the answer, so undo
+## must never resurrect a finished or quit campaign either.
 undo_game : Model -> Model
 undo_game = |model| {
-    if !model.has_prev {
-        { ..model, ok: Bool.False, message: "Nothing to undo." }
+    if model.game_status == 2 or model.game_status == 3 {
+        { ..model, ok: Bool.False, message: "The challenge is over - undo cannot take it back. Type next to play again." }
+    } else if model.game_status != 1 or !model.has_prev or model.prev_level >= model.game_level {
+        { ..model, ok: Bool.False, message: "Nothing to undo. Undo only takes back a correct guess that advanced you; wrong guesses and hints reveal information, so their cost stays." }
     } else {
         restored = {
             ..model,
@@ -478,21 +616,31 @@ undo_game = |model| {
     }
 }
 
+## Body of hint `which` (1 = formula, 2 = range) for a round.
+## Shared by hint_game and restore, so a paid hint is shown again
+## after a snapshot restore instead of being silently dropped.
+## Every answer exceeds twice its tolerance, so the range's lower
+## bound cannot underflow.
+hint_body : U64, U64 -> Str
+hint_body = |level, which| {
+    info = round_info(level)
+    if which <= 1 {
+        info.hint1
+    } else {
+        "The answer is between ${(info.answer - 2 * info.tol).to_str()} and ${(info.answer + 2 * info.tol).to_str()}."
+    }
+}
+
 hint_game : Model -> Model
 hint_game = |model| {
     if model.game_status != 1 {
         { ..model, ok: Bool.False, message: "No challenge running. Type play first, then hint." }
     } else if model.game_hints >= 2 {
-        { ..model, ok: Bool.False, message: "No hints left this round (2/2 used). Guess, undo or quit." }
+        { ..model, ok: Bool.False, message: "No hints left this round (2/2 used). Guess or quit." }
     } else {
-        info = round_info(model.game_level)
         base = save_prev(model)
-        text = if model.game_hints == 0 {
-            "Hint 1/2 (-15 points): ${info.hint1}"
-        } else {
-            "Hint 2/2 (-15 points): the answer is between ${(info.answer - 2 * info.tol).to_str()} and ${(info.answer + 2 * info.tol).to_str()}."
-        }
-        { ..base, ok: Bool.True, game_hints: model.game_hints + 1, message: text }
+        which = model.game_hints + 1
+        { ..base, ok: Bool.True, game_hints: which, message: "Hint ${which.to_str()}/2 (-15 points): ${hint_body(model.game_level, which)}" }
     }
 }
 
@@ -516,6 +664,9 @@ guess_game = |model, text| {
         match parse_u64(text) {
             Err(_) => { ..model, ok: Bool.False, message: "Guesses are whole numbers only, like guess 23. No try used." }
             Ok(guess) => {
+                if guess == 0 or guess > 10000 {
+                    { ..model, ok: Bool.False, message: "Guesses run from 1 to 10000 (BMI points or kcal/day). No try used." }
+                } else {
                 info = round_info(model.game_level)
                 base = save_prev(model)
                 diff = if guess >= info.answer { guess - info.answer } else { info.answer - guess }
@@ -585,6 +736,7 @@ guess_game = |model, text| {
                         }
                     }
                 }
+                }
             }
         }
     }
@@ -625,6 +777,20 @@ num_at = |parts, idx| match parse_u64(Commands.arg(parts, idx)) {
     Err(_) => 999999
 }
 
+## Highest score reachable before clearing `level`: cumulative
+## flawless awards 100, +200, +310, +420, +530 (then +640 = 2200
+## for the win). Bounds tampered snapshots to reachable states.
+max_score_before : U64 -> U64
+max_score_before = |level| match level {
+    0 => 0
+    1 => 0
+    2 => 100
+    3 => 300
+    4 => 610
+    5 => 1030
+    _ => 1560
+}
+
 restore : Str -> Model
 restore = |text| {
     parts = Str.split_on(text, " |game ")
@@ -649,23 +815,35 @@ restore = |text| {
         p_streak = num_at(nums, 12)
         p_status = num_at(nums, 13)
         p_flag = num_at(nums, 14)
+        ## Reachable-state validation, not just ranges: a playing
+        ## state has a round, a life and a try; a win is round 6
+        ## with tries/hints reset; a loss has no lives/tries/streak;
+        ## scores are capped at what the rounds cleared so far can
+        ## have awarded; a live undo mirror is always the playing
+        ## state just before the last guess/hint, at this round or
+        ## the one before it, with no higher score. Anything else
+        ## (level 0 playing, fake wins, prev_level 0 undo targets)
+        ## falls back to init instead of underflowing or leaking.
         valid = List.len(nums) == 15
             and level <= 6
-            and score <= 100000
             and lives <= 3
             and tries <= 3
             and hints <= 2
             and streak <= 6
             and status <= 3
             and p_level <= 6
-            and p_score <= 100000
+            and p_score <= 2200
             and p_lives <= 3
             and p_tries <= 3
             and p_hints <= 2
             and p_streak <= 6
             and p_status <= 3
             and p_flag <= 1
-            and (status == 0 or level >= 1)
+            and score <= (if status == 2 or (status == 0 and level == 6) { 2200 } else { max_score_before(level) })
+            and (status != 1 or (level >= 1 and lives >= 1 and tries >= 1 and streak < level))
+            and (status != 2 or (level == 6 and lives >= 1 and tries == 3 and hints == 0 and streak >= 1))
+            and (status != 3 or (level >= 1 and lives == 0 and tries == 0 and streak == 0))
+            and (p_flag == 0 or (p_status == 1 and p_level >= 1 and p_lives >= 1 and p_tries >= 1 and p_streak < p_level and p_score <= max_score_before(p_level) and p_score <= score and (p_level == level or p_level + 1 == level)))
         if !valid {
             init(0)
         } else {
@@ -689,7 +867,14 @@ restore = |text| {
                 has_prev: p_flag == 1,
                 ok: status != 3,
             }
-            { ..restored, message: status_text(restored) }
+            paid_hints = if status == 1 and hints == 1 {
+                " Paid hint 1/2: ${hint_body(level, 1)}"
+            } else if status == 1 and hints == 2 {
+                " Paid hints: ${hint_body(level, 1)} ${hint_body(level, 2)}"
+            } else {
+                ""
+            }
+            { ..restored, message: "${status_text(restored)}${paid_hints}" }
         }
     }
 }
@@ -725,15 +910,17 @@ win_run = |model| guess_cmd(guess_cmd(guess_cmd(guess_cmd(guess_cmd(guess_cmd(mo
 wrong_run : Model -> Model
 wrong_run = |model| guess_cmd(guess_cmd(guess_cmd(guess_cmd(guess_cmd(guess_cmd(guess_cmd(guess_cmd(guess_cmd(model, 1), 1), 1), 1), 1), 1), 1), 1), 1)
 
+started = update(init(0), 1, "play")
+
 expect update(init(0), 1, "play").game_level == 1 and update(init(0), 1, "play").game_status == 1 and update(init(0), 1, "play").game_lives == 3 and update(init(0), 1, "play").game_tries == 3
 expect win_run(update(init(0), 1, "play")).game_status == 2 and win_run(update(init(0), 1, "play")).game_score == 2200
 expect guess_cmd(update(init(0), 1, "play"), 10).game_tries == 2 and !guess_cmd(update(init(0), 1, "play"), 10).ok and Str.contains(guess_cmd(update(init(0), 1, "play"), 10).message, "higher")
 expect Str.contains(guess_cmd(update(init(0), 1, "play"), 40).message, "lower")
 expect guess_cmd(update(update(init(0), 1, "play"), 1, "hint"), 23).game_score == 85
-expect update(guess_cmd(update(init(0), 1, "play"), 10), 1, "undo").game_tries == 3 and update(guess_cmd(update(init(0), 1, "play"), 10), 1, "undo").game_status == 1
+expect !update(guess_cmd(update(init(0), 1, "play"), 10), 1, "undo").ok and update(guess_cmd(update(init(0), 1, "play"), 10), 1, "undo").game_tries == 2 and update(guess_cmd(update(init(0), 1, "play"), 10), 1, "undo").game_status == 1
 expect !update(update(init(0), 1, "play"), 1, "bmi 70 175").ok and Str.contains(update(update(init(0), 1, "play"), 1, "bmi 70 175").message, "paused")
 expect !update(update(init(0), 1, "play"), 1, "example").ok
-expect update(update(update(init(0), 1, "play"), 1, "quit"), 1, "bmi 70 175").ok and lines(update(update(update(init(0), 1, "play"), 1, "quit"), 1, "bmi 70 175")) == ["BMI: 22.9", "Category: healthy range (18.5 to 24.9)", "Population estimate only - not medical advice."]
+expect update(update(update(update(init(0), 1, "play"), 1, "quit"), 1, "quit"), 1, "bmi 70 175").ok and lines(update(update(update(update(init(0), 1, "play"), 1, "quit"), 1, "quit"), 1, "bmi 70 175")) == ["BMI: 22.9", "Category: healthy range (18.5 to 24.9)", "Population estimate only - not medical advice."]
 expect update(win_run(update(init(0), 1, "play")), 1, "next").game_level == 1 and update(win_run(update(init(0), 1, "play")), 1, "next").game_score == 0 and update(win_run(update(init(0), 1, "play")), 1, "next").game_status == 1
 expect wrong_run(update(init(0), 1, "play")).game_status == 3 and wrong_run(update(init(0), 1, "play")).game_lives == 0
 expect restore(snapshot(update(init(0), 1, "play"))) == update(init(0), 1, "play")
@@ -745,3 +932,36 @@ expect update(update(init(0), 1, "play"), 1, "guess abc").game_tries == 3 and !u
 expect !update(update(update(update(init(0), 1, "play"), 1, "hint"), 1, "hint"), 1, "hint").ok
 expect !update(update(init(0), 1, "play"), 1, "play").ok
 expect Str.contains(update(update(init(0), 1, "play"), 1, "score").message, "Round 1/6")
+
+## Second-pass regressions: no hint/tries refund or probing via
+## undo, no resurrection after a revealed answer, two-step quit,
+## hidden prior result, case-insensitive buttons/aliases, danger
+## escalation, implausible-input and tampered-snapshot guards.
+expect !update(update(started, 1, "hint"), 1, "undo").ok and update(update(started, 1, "hint"), 1, "undo").game_hints == 1 and guess_cmd(update(update(started, 1, "hint"), 1, "undo"), 23).game_score == 85
+expect guess_cmd(update(guess_cmd(started, 10), 1, "undo"), 10).game_tries == 1
+expect update(guess_cmd(started, 23), 1, "undo").game_level == 1 and update(guess_cmd(started, 23), 1, "undo").game_score == 0 and guess_cmd(update(guess_cmd(started, 23), 1, "undo"), 23).game_score == 100
+expect !update(wrong_run(started), 1, "undo").ok and update(wrong_run(started), 1, "undo").game_status == 3 and update(wrong_run(started), 1, "next").game_level == 1 and update(wrong_run(started), 1, "next").game_status == 1
+expect !update(win_run(started), 1, "undo").ok and update(win_run(started), 1, "undo").game_status == 2
+expect update(started, 1, "quit").game_status == 1 and Str.contains(update(started, 1, "quit").message, "Quit?") and guess_cmd(update(started, 1, "quit"), 23).game_level == 2
+expect update(update(started, 1, "quit"), 1, "quit").game_status == 0 and !update(update(update(started, 1, "quit"), 1, "quit"), 1, "undo").ok and update(update(update(started, 1, "quit"), 1, "quit"), 1, "undo").game_status == 0
+expect !update(started, 1, "skip").ok and update(started, 1, "skip").game_level == 1 and update(started, 1, "skip").game_tries == 3 and Str.contains(update(started, 1, "skip").message, "No skipping")
+expect !update(started, 1, "Next").ok and update(started, 1, "Next").game_level == 1
+expect !Str.contains(view(update(update(init(0), 1, "bmi 70 175"), 1, "play")), "BMI: 22.9") and Str.contains(view(update(update(update(update(init(0), 1, "bmi 70 175"), 1, "play"), 1, "quit"), 1, "quit")), "BMI: 22.9")
+expect update(init(0), 1, "Play").game_status == 1 and lines(update(init(0), 1, "BMI 70 175")) == ["BMI: 22.9", "Category: healthy range (18.5 to 24.9)", "Population estimate only - not medical advice."]
+expect lines(update(init(0), 1, "BMR M 70 175 30")) == ["BMR: 1649 kcal/day", "Mifflin-St Jeor estimate - population estimate only, not medical advice."] and snapshot(update(init(0), 1, "TDEE Female 70 175 30 Moderate")) == "tdee f 70 175 30 moderate"
+expect update(started, 1, "Guess").ok and update(started, 1, "Guess").game_tries == 3 and Str.contains(update(started, 1, "Status").message, "Round 1/6")
+expect !update(started, 1, "hint please").ok and update(started, 1, "hint please").game_hints == 0 and !update(init(0), 1, "23").ok
+expect Str.contains(view(guess_cmd(guess_cmd(started, 10), 10)), "DANGER: last try") and Str.contains(update(guess_cmd(guess_cmd(started, 10), 10), 1, "score").message, "DANGER")
+expect Str.contains(view(guess_cmd(guess_cmd(guess_cmd(guess_cmd(guess_cmd(guess_cmd(started, 1), 1), 1), 1), 1), 1)), "DANGER: last life")
+expect Str.contains(guess_cmd(guess_cmd(guess_cmd(guess_cmd(guess_cmd(started, 23), 29), 1649), 1245), 2682).message, "Final round")
+expect !guess_cmd(started, 0).ok and guess_cmd(started, 0).game_tries == 3 and !guess_cmd(started, 10001).ok and guess_cmd(started, 10001).game_tries == 3
+expect !update(update(init(0), 1, "bmr m 70 175 30"), 1, "bmr f 0.1 50 120").ok and lines(update(update(init(0), 1, "bmr m 70 175 30"), 1, "bmr f 0.1 50 120")) == ["BMR: 1649 kcal/day", "Mifflin-St Jeor estimate - population estimate only, not medical advice."]
+expect !update(init(0), 1, "tdee f 0.1 50 120 sedentary").ok and List.is_empty(update(init(0), 1, "tdee f 0.1 50 120 sedentary").words)
+expect restore(snapshot(update(started, 1, "hint"))).game_hints == 1 and Str.contains(restore(snapshot(update(started, 1, "hint"))).message, "Paid hint 1/2") and snapshot(restore(snapshot(update(started, 1, "hint")))) == snapshot(update(started, 1, "hint"))
+expect restore(snapshot(win_run(started))) == win_run(started) and restore(snapshot(wrong_run(started))) == wrong_run(started)
+expect restore(snapshot(update(update(guess_cmd(update(update(init(0), 1, "bmi 70 175"), 1, "play"), 23), 1, "quit"), 1, "quit"))) == update(update(guess_cmd(update(update(init(0), 1, "bmi 70 175"), 1, "play"), 23), 1, "quit"), 1, "quit")
+expect restore(" |game 0 0 3 3 0 0 1 0 0 3 3 0 0 0 0") == init(0)
+expect restore("bmi 70 175 |game 1 500 3 3 0 0 1 0 0 3 3 0 0 0 0") == init(0)
+expect restore(" |game 1 0 3 3 0 0 2 0 0 3 3 0 0 0 0") == init(0)
+expect restore(" |game 2 100 3 3 0 1 1 0 0 3 3 0 0 1 1") == init(0)
+expect update(started, 1, "Reset").game_status == 0 and List.is_empty(update(update(init(0), 1, "bmi 70 175"), 1, "Reset").words)
