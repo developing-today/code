@@ -73,11 +73,11 @@ Each wave lasts **12 ticks** (`max_waves = 10`, plus infinite **Endless** mode):
 | `char <vanguard\|arcanist\|bulwark>`       | Select character at tick 0                                                                                  |
 | `heat <0..20>`                             | Set ascension/heat multiplier at tick 0                                                                     |
 | `shop` / `buy <perk_id>`                   | Spend Meta-Shards on permanent perks (`might_core`, `vitality`, `swift_dash`, `lucky_star`, `shard_magnet`) |
-| `hint` / `tip`                             | One concrete next action for the current phase (draft pick, dash-out, loot/heart heading, boss range)     |
+| `hint` / `tip`                             | One concrete next action for the current phase (draft pick, dash-out, loot/heart heading, boss range); costs 5 pts while a run is live, free after it ends so the final grade cannot move |
 | `pause` / `resume`                         | Freeze a live run (movement answers with `[resume]`); drafts already freeze time                            |
-| `next`                                     | At run end: Victory → Endless Wave 11+, Death → fresh run on seed+1                                         |
+| `next`                                     | At run end: Victory → Endless Wave 11+ (boss every 5 waves), Death → fresh run on seed+1 at **heat+1** (cap 20) |
 | `endless`                                  | Continue beyond Wave 10 after Victory                                                                       |
-| `reset` / `new <seed>`                     | Start a fresh run preserving Meta-Shards, Run History & ghost markers                                       |
+| `reset` / `new <seed>`                     | Start a fresh run preserving character, heat, Meta-Shards, Run History & ghost markers (`reset` keeps the seed) |
 
 ## Meta-Progression, Replay Overlay & Graph Records
 
@@ -93,16 +93,27 @@ Integrates:
 - `graph_records`: JSON array of ID-graph document operation lines for attempts and death ghosts
 - `meta`, `stats`, `history`, `evolutions`, `wave`, `kills`, `level`, `score`, `best_wave`, `best_kills`
 
-The view always shows the goal/score/wave-progress line, a `! DANGER:` banner
+The view always shows the goal/score/wave-progress line with a live
+**Grade S/A/B/C/D/F** (score + kills/level/heat, +1000 for winning; also in
+`records` and on the VICTORY/GAME OVER footer), a `! DANGER:` banner
 (low HP, boss HP, winding charger, surround, enrage), and a declared
-`Buttons: [...]` row whose every bracket is a real command for the current
-phase (playing / draft / paused / victory / dead) — for the default-controls
-deck, text box, and Quake terminal alike; keyboard/text commands are unchanged.
+`Buttons: [...]` row whose every bracket is a verbatim real command for the
+current state — other characters only at tick 0, the heat button advances
+heat, draft picks match the options dealt, and affordable unowned perks
+appear as `[buy <perk_id>]` — for the default-controls deck, text box, and
+Quake terminal alike. Text/terminal commands are case-insensitive, tab- and
+extra-space-tolerant, aliases canonicalise before the snapshot tape, and
+extra words / empty input answer with usage instead of silently no-oping
+(`tick` remains the host heartbeat no-op).
 
 Snapshots use strict canonical format `HV1:<init_seed>:<char_idx>:<heat>:<ops>`
-(new ops: `I` hint, `P` pause, `U` resume; `next` canonicalizes to the legacy
-`E`/`N<seed>` tokens, so pre-existing snapshots restore exactly as before).
-Any malformed, truncated, out-of-range, or tampered snapshot safely falls back to `init(0)`.
+(ops: `I` hint, `P` pause, `U` resume; victory `next` canonicalizes to the
+legacy `E` token, death `next` to legacy `N<seed>` plus `H<heat>` for the
+heat escalation, so pre-existing snapshots — including old `N`-only and
+same-char/heat `C0,H0` tapes — restore exactly as before). Any malformed,
+truncated, out-of-range, leading-zero, unaffordable-buy, or otherwise
+tampered snapshot safely falls back to `init(0)`; the header must match the
+replayed tape, so state cannot be forged by editing the header.
 
 ## Verified Seed-0 Run
 
@@ -149,6 +160,6 @@ Declared in `app.toml` (`id = "horde-vanguard"`, `version = "0.1.0"`, `primary_g
 From the repository root inside the `pkgs/id` Nix development shell (with `roc` on `PATH`):
 
 ```sh
-roc test pkgs/id/apps/horde-vanguard/game/main.roc   # 49 inline expect checks in game/Game.roc
+roc test pkgs/id/apps/horde-vanguard/game/main.roc   # 53 inline expect checks in game/Game.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app horde-vanguard
 ```
