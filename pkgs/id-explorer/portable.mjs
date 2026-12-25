@@ -36,7 +36,7 @@ const page = (await read("index.html", "utf8"))
   .replace(/<noscript\s*>[\s\S]*?<\/noscript\s*>/, "<noscript>Enable JavaScript to use this file.</noscript>")
   .replace(/<section aria-labelledby="explore">[\s\S]*?<\/section>/, "")
   .replace("</body>", () => "<script>" + bundle.outputFiles[0].text + "</script></body>");
-if (/\b(?:href|src)="(?!#)/.test(page)) throw new Error("Unexpected external link in offline edition");
+if (/\b(?:href|src)="(?!#|data:)/.test(page)) throw new Error("Unexpected external link in offline edition");
 await writeFile(join(dir, "everyday.download"), page);
 
 // Table Workshop is also distributed as one self-contained file. It
@@ -54,7 +54,7 @@ const workshop = (await read("tables/index.html", "utf8"))
     "<style>" + tableCss + "</style>")
   .replace('<script type="module" src="./app.mjs"></script>', "")
   .replace("</body>", () => "<script>" + tableBundle.outputFiles[0].text + "</script></body>");
-if (/\b(?:href|src)="(?!#)/.test(workshop)) throw new Error("Unexpected external link in offline workshop");
+if (/\b(?:href|src)="(?!#|data:)/.test(workshop)) throw new Error("Unexpected external link in offline workshop");
 await writeFile(join(dir,"tables.download"),workshop);
 
 // Use the staged player and its exact compiled game set. No third-party
