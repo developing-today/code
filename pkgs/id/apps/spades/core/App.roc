@@ -1110,7 +1110,7 @@ restored_msg = |model, msg| {
     } else {
         ""
     }
-    prefixes = ["DEAL ", "VIEWER ", "NEW ", "RESET ", "CPU ", "NEXT ", "BID ", "PLAYED ", "TRICK ", "HAND ", "OVER ", "READY "]
+    prefixes = ["DEAL ", "VIEWER ", "NEW ", "RESET ", "CPU ", "NEXT ", "BID ", "PLAYED ", "TRICK ", "HAND ", "OVER ", "READY ", "ERROR: ", "NOTICE: "]
     # The help text reveals nothing, so it survives a restore and a world
     # host's checkpoint probe sees the same records (#32066).
     if msg == help_text {

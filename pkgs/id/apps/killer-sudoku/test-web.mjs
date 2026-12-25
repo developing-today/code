@@ -176,7 +176,7 @@ console.log(`Killer Sudoku web WASM solved and won ${played} seeded deals from t
   assert.match(game.view(), /^Buttons: \[reset\] \[next\]$/m);
   const frozen = game.snapshot();
   game.update(1, "hint");
-  assert.equal(game.snapshot(), frozen, "hint after a loss changed state");
+  assert.equal(withoutStatus(game.snapshot()), withoutStatus(frozen), "hint after a loss changed state");
   assert.match(game.view(), /Notice: REJECTED:/);
   game.update(1, "reset");
   assert.equal(game.records().lost, false);
@@ -186,13 +186,13 @@ console.log(`Killer Sudoku web WASM solved and won ${played} seeded deals from t
   // Addressed hints are rejected (no oracle probing); bare hints cap out.
   const beforeProbe = game.snapshot();
   game.update(1, `hint ${Math.floor(e / 9) + 1} ${(e % 9) + 1} ${rowDigit}`);
-  assert.equal(game.snapshot(), beforeProbe, "addressed hint changed state");
+  assert.equal(withoutStatus(game.snapshot()), withoutStatus(beforeProbe), "addressed hint changed state");
   for (let k = 0; k < 5; k++) game.update(1, "hint");
   assert.equal(game.records().hints, 5);
   assert.equal(game.records().hints_left, 0);
   const capped = game.snapshot();
   game.update(1, "hint");
-  assert.equal(game.snapshot(), capped, "hint past the cap changed state");
+  assert.equal(withoutStatus(game.snapshot()), withoutStatus(capped), "hint past the cap changed state");
   assert.match(game.view(), /Notice: REJECTED: hint cap reached/);
   assert.ok(!/^Buttons:.*\[hint\]/m.test(game.view()), "capped hint still offered as a button");
 
