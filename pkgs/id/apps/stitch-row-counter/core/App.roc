@@ -57,8 +57,30 @@ Model : {
 title = "Stitch & Row Counter"
 app_id = "stitch-row-counter"
 success_message = "This gauge and counter are saved on this device."
-button_row = "[Challenge] [Row] [Stitch] [Hint] [Next] [Example] [Help] [Reset]"
-help = "Gauge: gauge <sts> <rows> <swatch-mm> <panel-width-mm> <panel-height-mm>. Counter: counter <repeat-rows>, then row, stitch or repeat. Example: 20 stitches per 100 mm gives 100 stitches across a 500 mm panel. Type a button word (challenge, row, stitch, hint, next, example, help, reset) to use it; again restarts the challenge."
+help = "Gauge: gauge <sts> <rows> <swatch-mm> <panel-width-mm> <panel-height-mm>. Counter: counter <repeat-rows>, then row, stitch or repeat. Example: 20 stitches per 100 mm gives 100 stitches across a 500 mm panel. Challenge: hit each round's exact row/stitch target within its move budget (row, repeat, stitch, increase; hint -25, max 3 per round; quit gives up the round). Buttons work typed verbatim, case-insensitively; again/restart restarts the challenge keeping your gauge and counter. Reset during a quest clears only the quest; reset with no quest clears everything."
+
+## State-aware declared button row: every label works typed verbatim
+## (case-insensitively) in the text box / terminal, and the layout buttons
+## below carry the same labels and actions.
+buttons_row : Model -> Str
+buttons_row = |model| if model.quest_status == 1 {
+    "Buttons: row | stitch | repeat | increase | hint | quit | challenge | help | reset"
+} else if model.quest_status == 0 {
+    "Buttons: challenge | row | stitch | repeat | example | help | reset"
+} else {
+    "Buttons: next | challenge | help | reset"
+}
+
+goal_line : Model -> Str
+goal_line = |model| if model.quest_status == 1 {
+    "GOAL: reach exactly ${quest_target_rows(model.quest_round, model.quest_cycle).to_str()} rows and ${quest_target_stitches(model.quest_round, model.quest_cycle).to_str()} stitches in ${model.quest_moves_left.to_str()} moves (round ${model.quest_round.to_str()} of 5, cycle ${model.quest_cycle.to_str()}) without overshooting; overshooting costs a life."
+} else if model.quest_status == 2 {
+    "GOAL: round ${model.quest_round.to_str()} cleared - next starts a harder round, challenge restarts at round 1 keeping your gauge and counter."
+} else if model.quest_status == 3 {
+    "GOAL: round ${model.quest_round.to_str()} lost - next tries the next harder round, challenge restarts at round 1 keeping your gauge and counter."
+} else {
+    "GOAL: start challenge and hit each round's exact row/stitch target within its move budget; or count rows/stitches and estimate a panel from gauge."
+}
 
 init : U64 -> Model
 init = |_seed| {
@@ -90,7 +112,7 @@ panel : Model -> Panel.Data
 panel = |model| {
     app_id,
     title,
-    lines: List.concat(lines(model), [button_row]),
+    lines: List.concat(lines(model), [goal_line(model), buttons_row(model)]),
     message: model.message,
     ok: model.ok,
 }
@@ -99,27 +121,34 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 layout : Model, U64, U64 -> Str
-layout = |model, _width, _height| Panel.render(panel(model), if model.quest_status == 0 {
+layout = |model, _width, _height| Panel.render(panel(model), if model.quest_status == 1 {
     [
-        { id: "row", action: "row", label: "Add row" },
-        { id: "stitch", action: "stitch", label: "Add stitch" },
-        { id: "repeat", action: "repeat", label: "Complete repeat" },
-        { id: "example", action: "example", label: "Load knitting example" },
-        { id: "help", action: "help", label: "How to use" },
-        { id: "reset", action: "reset", label: "Reset gauge and counter" },
+        { id: "row", action: "row", label: "Row" },
+        { id: "stitch", action: "stitch", label: "Stitch" },
+        { id: "repeat", action: "repeat", label: "Repeat" },
+        { id: "increase", action: "increase", label: "Increase" },
+        { id: "hint", action: "hint", label: "Hint" },
+        { id: "quit", action: "quit", label: "Quit" },
         { id: "challenge", action: "challenge", label: "Challenge" },
+        { id: "help", action: "help", label: "Help" },
+        { id: "reset", action: "reset", label: "Reset" },
+    ]
+} else if model.quest_status == 0 {
+    [
+        { id: "challenge", action: "challenge", label: "Challenge" },
+        { id: "row", action: "row", label: "Row" },
+        { id: "stitch", action: "stitch", label: "Stitch" },
+        { id: "repeat", action: "repeat", label: "Repeat" },
+        { id: "example", action: "example", label: "Example" },
+        { id: "help", action: "help", label: "Help" },
+        { id: "reset", action: "reset", label: "Reset" },
     ]
 } else {
     [
-        { id: "challenge", action: "challenge", label: "Challenge" },
-        { id: "hint", action: "hint", label: "Hint" },
         { id: "next", action: "next", label: "Next" },
+        { id: "challenge", action: "challenge", label: "Challenge" },
         { id: "help", action: "help", label: "Help" },
         { id: "reset", action: "reset", label: "Reset" },
-        { id: "row", action: "row", label: "Add row" },
-        { id: "stitch", action: "stitch", label: "Add stitch" },
-        { id: "increase", action: "increase", label: "Increase +5" },
-        { id: "repeat", action: "repeat", label: "Complete repeat" },
     ]
 })
 
@@ -132,39 +161,121 @@ records = |model| Panel.records(panel(model))
 arg : List(Str), U64 -> Str
 arg = |words, index| Commands.arg(words, index)
 
+## Case-insensitive canonicalisation: button labels typed verbatim
+## ("Challenge", "ROW", "[Hint]") and aliases (again/restart, the old
+## multi-word labels) all land on the same lowercase command words the
+## buttons send, so text box, Quake terminal and deck agree.
+lower_ascii : Str -> Str
+lower_ascii = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
+canonical_words : List(Str) -> List(Str)
+canonical_words = |words| {
+    lowered = List.map(words, |word| Str.from_utf8_lossy(List.keep_if(Str.to_utf8(lower_ascii(word)), |b| b != 91 and b != 93)))
+    if lowered == ["add", "row"] {
+        ["row"]
+    } else if lowered == ["add", "stitch"] {
+        ["stitch"]
+    } else if lowered == ["complete", "repeat"] {
+        ["repeat"]
+    } else if lowered == ["increase", "+5"] {
+        ["increase"]
+    } else if lowered == ["load", "knitting", "example"] {
+        ["example"]
+    } else if lowered == ["how", "to", "use"] {
+        ["help"]
+    } else if lowered == ["reset", "gauge", "and", "counter"] {
+        ["reset"]
+    } else if arg(lowered, 0) == "again" or arg(lowered, 0) == "restart" {
+        List.concat(["challenge"], List.drop_first(lowered, 1))
+    } else if arg(lowered, 0) == "giveup" or arg(lowered, 0) == "forfeit" {
+        List.concat(["quit"], List.drop_first(lowered, 1))
+    } else if lowered == ["?"] {
+        ["help"]
+    } else {
+        lowered
+    }
+}
+
+## Setup-preserving reset: during a quest, reset clears only the quest and
+## keeps the saved gauge/counter (reset again, quest inactive, clears all
+## as the legacy app always did).
+reset_model : Model -> Model
+reset_model = |model| if model.quest_status == 0 {
+    init(0)
+} else {
+    {
+        ..model,
+        quest_status: 0,
+        quest_round: 0,
+        quest_cycle: 0,
+        quest_rows: 0,
+        quest_stitches: 0,
+        quest_moves_left: 0,
+        quest_lives: 0,
+        quest_banked: 0,
+        quest_penalty: 0,
+        ok: Bool.True,
+        message: "Quest cleared; your saved gauge and counter are kept. Reset again to clear them too, or challenge to play again.",
+    }
+}
+
+quest_locked_message = "Locked while Pattern Quest is active so the saved gauge and counter cannot be changed mid-round; quit, reset, or finish the quest first. Nothing was changed."
+
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| match Commands.read(raw, 160) {
     TooLong => Commands.fail(model, "Command too long. Use at most 160 UTF-8 bytes.")
     Multiline => Commands.fail(model, Commands.multiline_message)
     Help => { ..model, ok: Bool.True, message: help }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => {
+    Reset => reset_model(model)
+    Example => if model.quest_status == 0 { example(model) } else { Commands.fail(model, quest_locked_message) }
+    Submit(raw_words) => {
+        words = canonical_words(raw_words)
         verb = arg(words, 0)
-        if words == ["challenge"] or words == ["again"] {
-            start_quest(model)
-        } else if words == ["hint"] {
-            quest_hint(model)
-        } else if words == ["next"] {
-            quest_next(model)
-        } else if words == ["increase"] {
-            if model.quest_status == 1 {
+        single = List.len(words) == 1
+        if verb == "help" {
+            if single { { ..model, ok: Bool.True, message: help } } else { Commands.fail(model, "Type help on its own.") }
+        } else if verb == "reset" {
+            if single { reset_model(model) } else { Commands.fail(model, "Type reset on its own.") }
+        } else if verb == "example" {
+            if !single {
+                Commands.fail(model, "Type example on its own.")
+            } else if model.quest_status == 0 {
+                example(model)
+            } else {
+                Commands.fail(model, quest_locked_message)
+            }
+        } else if verb == "challenge" {
+            if single { start_quest(model) } else { Commands.fail(model, "Type challenge on its own to (re)start Pattern Quest at round 1.") }
+        } else if verb == "hint" {
+            if single { quest_hint(model) } else { Commands.fail(model, "Type hint on its own; it costs 25 points, max 3 per round.") }
+        } else if verb == "next" {
+            if single { quest_next(model) } else { Commands.fail(model, "Type next on its own after a round is won or lost.") }
+        } else if verb == "quit" {
+            if single { quest_quit(model) } else { Commands.fail(model, "Type quit on its own to give up the round.") }
+        } else if verb == "increase" {
+            if !single {
+                Commands.fail(model, "Type increase on its own for +5 quest stitches.")
+            } else if model.quest_status == 1 {
                 quest_move(model, 0, 5)
             } else if model.quest_status == 0 {
-                Commands.fail(model, help)
+                Commands.fail(model, "Increase is a Pattern Quest move (+5 stitches). Use challenge to start a quest, or stitch to count one stitch.")
             } else {
                 Commands.fail(model, quest_finished_message)
             }
-        } else if words == ["row"] {
-            if model.quest_status == 1 {
+        } else if verb == "row" {
+            if !single {
+                Commands.fail(model, "Type row on its own to add one row.")
+            } else if model.quest_status == 1 {
                 quest_move(model, 1, 0)
             } else if model.quest_status == 0 {
                 add_rows(model, 1)
             } else {
                 Commands.fail(model, quest_finished_message)
             }
-        } else if words == ["stitch"] {
-            if model.quest_status == 1 {
+        } else if verb == "stitch" {
+            if !single {
+                Commands.fail(model, "Type stitch on its own to add one stitch.")
+            } else if model.quest_status == 1 {
                 quest_move(model, 0, 1)
             } else if model.quest_status == 0 {
                 add_stitch(model)
@@ -172,7 +283,7 @@ update = |model, _pid, raw| match Commands.read(raw, 160) {
                 Commands.fail(model, quest_finished_message)
             }
         } else if verb == "counter" {
-            set_counter(model, words)
+            if model.quest_status == 0 { set_counter(model, words) } else { Commands.fail(model, quest_locked_message) }
         } else if verb == "repeat" {
             if model.quest_status == 1 {
                 quest_repeat(model, words)
@@ -182,9 +293,11 @@ update = |model, _pid, raw| match Commands.read(raw, 160) {
                 Commands.fail(model, quest_finished_message)
             }
         } else if verb == "gauge" {
-            set_gauge(model, words)
+            if model.quest_status == 0 { set_gauge(model, words) } else { Commands.fail(model, quest_locked_message) }
+        } else if verb == "" {
+            Commands.fail(model, "No command entered. ${buttons_row(model)} Type help for the gauge and counter commands.")
         } else {
-            Commands.fail(model, help)
+            Commands.fail(model, "Unknown command '${verb}'. ${buttons_row(model)} Type help for the gauge and counter commands.")
         }
     }
 }
@@ -301,10 +414,27 @@ quest_target_stitches = |round, cycle| {
 quest_repeat_rows : U64 -> U64
 quest_repeat_rows = |round| if round == 1 { 4 } else if round == 2 { 6 } else if round == 3 { 7 } else if round == 4 { 10 } else { 11 }
 
+## Fewest moves that can produce a row/stitch count: whole repeats plus
+## single rows, whole increases plus single stitches. Cycle-1 budgets are
+## exactly this minimum for the target plus 2 spare moves.
+quest_min_moves_for : U64, U64, U64 -> U64
+quest_min_moves_for = |rows, stitches, round| {
+    repeat_size = quest_repeat_rows(round)
+    rows / repeat_size + rows % repeat_size + stitches / 5 + stitches % 5
+}
+
+quest_min_moves : U64, U64 -> U64
+quest_min_moves = |round, cycle| quest_min_moves_for(quest_target_rows(round, cycle), quest_target_stitches(round, cycle), round)
+
+## Escalation keeps every round winnable: targets grow each cycle, and the
+## budget is floored at the exact-play minimum plus 2 spare moves, so a
+## later cycle can never demand more moves than it grants.
 quest_budget : U64, U64 -> U64
 quest_budget = |round, cycle| {
     base = if round == 1 { 6 } else if round == 2 { 11 } else if round == 3 { 12 } else if round == 4 { 13 } else { 15 }
-    base + quest_cycle_extra(cycle, 2)
+    grown = base + quest_cycle_extra(cycle, 2)
+    floor = quest_min_moves(round, cycle) + 2
+    if grown > floor { grown } else { floor }
 }
 
 quest_sat_sub : U64, U64 -> U64
@@ -346,9 +476,14 @@ start_quest = |model| {
         quest_penalty: 0,
         ok: Bool.True,
     }
+    greeting = if model.quest_status == 0 {
+        "Challenge started"
+    } else {
+        "Challenge restarted; previous quest progress and banked score discarded, saved gauge and counter kept"
+    }
     {
         ..started,
-        message: "Challenge started: Pattern Quest round 1 of 5. Reach exactly ${quest_target_rows(1, 1).to_str()} rows and ${quest_target_stitches(1, 1).to_str()} stitches in ${quest_budget(1, 1).to_str()} moves. Overshooting costs a life; hint costs 25 points.",
+        message: "${greeting}: Pattern Quest round 1 of 5. Reach exactly ${quest_target_rows(1, 1).to_str()} rows and ${quest_target_stitches(1, 1).to_str()} stitches in ${quest_budget(1, 1).to_str()} moves. Overshooting costs a life; hint costs 25 points (max 3 per round).",
     }
 }
 
@@ -389,20 +524,38 @@ quest_move = |model, delta_rows, delta_stitches| {
     }
 }
 
+## One repeat per move in a quest: repeat <count> would bundle several
+## repeats into a single move and make the move budget meaningless, so it
+## is refused (no move or life spent). The plain counter still takes a
+## count when no quest is running.
 quest_repeat : Model, List(Str) -> Model
 quest_repeat = |model, words| {
-    count = if List.len(words) == 1 { 1 } else { positive_number(arg(words, 1)) }
-    if List.len(words) > 2 or count == 0 or count == Portions.invalid or count > max_count {
-        Commands.fail(model, "Use repeat or repeat <count> with a whole number from 1 to 999999.")
+    if List.len(words) == 1 {
+        quest_move(model, quest_repeat_rows(model.quest_round), 0)
     } else {
-        quest_move(model, count * quest_repeat_rows(model.quest_round), 0)
+        Commands.fail(model, "In Pattern Quest, repeat completes one repeat (+${quest_repeat_rows(model.quest_round).to_str()} rows) per move; type repeat on its own. No move or life was spent.")
+    }
+}
+
+## Giving up ends the round as a loss (banked score kept) instead of
+## forcing the player to burn moves or lives in an unwinnable position.
+quest_quit : Model -> Model
+quest_quit = |model| {
+    if model.quest_status == 1 {
+        Commands.fail({ ..model, quest_status: 3, quest_moves_left: 0 }, "You frog the piece and give up round ${model.quest_round.to_str()}. QUEST FAILED. Banked score kept: ${model.quest_banked.to_str()}. Use next for the next round or challenge to restart.")
+    } else if model.quest_status == 0 {
+        Commands.fail(model, "No challenge is running, so there is nothing to quit. Use challenge to start Pattern Quest.")
+    } else {
+        Commands.fail(model, quest_finished_message)
     }
 }
 
 quest_hint : Model -> Model
 quest_hint = |model| {
-    if model.quest_status == 1 {
-        penalty = if model.quest_penalty + 25 > 9999 { 9999 } else { model.quest_penalty + 25 }
+    if model.quest_status == 1 and model.quest_penalty >= 75 {
+        Commands.fail(model, "Hint limit reached: at most 3 hints per round, and you have used them. No points were charged.")
+    } else if model.quest_status == 1 {
+        penalty = model.quest_penalty + 25
         hinted = { ..model, quest_penalty: penalty, ok: Bool.True }
         rows_left = quest_target_rows(model.quest_round, model.quest_cycle) - model.quest_rows
         stitches_left = quest_target_stitches(model.quest_round, model.quest_cycle) - model.quest_stitches
@@ -417,7 +570,7 @@ quest_hint = |model| {
         }
         {
             ..hinted,
-            message: "Hint (-25): ${rows_left.to_str()} rows and ${stitches_left.to_str()} stitches to go. Try ${suggestion}. Score: ${quest_score(hinted).to_str()}.",
+            message: "Hint (-25, ${(penalty / 25).to_str()} of 3): ${rows_left.to_str()} rows and ${stitches_left.to_str()} stitches to go. Try ${suggestion}. Score: ${quest_score(hinted).to_str()}.",
         }
     } else if model.quest_status == 0 {
         Commands.fail(model, "No challenge is running. Use challenge to start Pattern Quest.")
@@ -465,8 +618,15 @@ quest_lines = |model| {
             ["QUEST COMPLETE! Round ${model.quest_round.to_str()} cleared. Grade ${quest_grade(model)}. Banked score: ${model.quest_banked.to_str()}. Use next for a harder round."]
         } else if model.quest_status == 3 {
             ["QUEST FAILED. Banked score kept: ${model.quest_banked.to_str()}. Use next for the next round or challenge to restart."]
-        } else if model.quest_lives == 1 or model.quest_moves_left <= 2 {
-            ["DANGER: ${model.quest_lives.to_str()} ${noun(model.quest_lives, "life", "lives")} and ${model.quest_moves_left.to_str()} moves left - one mistake could end the quest!"]
+        } else if model.quest_lives == 1 or model.quest_moves_left <= 2 or model.quest_moves_left <= quest_min_moves_for(target_rows - model.quest_rows, target_stitches - model.quest_stitches, model.quest_round) {
+            reason = if model.quest_lives == 1 {
+                "one more overshoot ends the quest!"
+            } else if model.quest_moves_left < quest_min_moves_for(target_rows - model.quest_rows, target_stitches - model.quest_stitches, model.quest_round) {
+                "the pattern can no longer be finished this round - quit, or play it out and use next."
+            } else {
+                "no spare moves - every move must count!"
+            }
+            ["DANGER: ${model.quest_lives.to_str()} ${noun(model.quest_lives, "life", "lives")} and ${model.quest_moves_left.to_str()} moves left - ${reason}"]
         } else {
             []
         }
@@ -553,6 +713,19 @@ valid_state = |model| {
         and model.stitch_count <= max_count
 }
 
+## Snapshot forgery bound: banked score cannot exceed a generous per-round
+## award (progress + spare-move + life bonuses, growing with the cycle)
+## times the rounds that could have been cleared to reach this state.
+quest_banked_bound : Model -> U64
+quest_banked_bound = |model| {
+    completed = (if model.quest_cycle >= 1 { model.quest_cycle - 1 } else { 0 }) * 5
+        + (if model.quest_round >= 1 { model.quest_round - 1 } else { 0 })
+        + (if model.quest_status == 2 { 1 } else { 0 })
+    per_round = 1250 + quest_cycle_extra(model.quest_cycle, 125)
+    bound = completed * per_round
+    if bound > max_count { max_count } else { bound }
+}
+
 valid_quest : Model -> Bool
 valid_quest = |model| {
     if model.quest_status == 0 {
@@ -577,8 +750,9 @@ valid_quest = |model| {
             and model.quest_stitches <= target_stitches
             and model.quest_moves_left <= quest_budget(model.quest_round, model.quest_cycle)
             and model.quest_lives <= 3
-            and model.quest_banked <= max_count
+            and model.quest_banked <= quest_banked_bound(model)
             and model.quest_penalty <= 9999
+            and model.quest_penalty % 25 == 0
         common and (if model.quest_status == 1 {
             model.quest_lives >= 1 and model.quest_moves_left >= 1 and !exact
         } else if model.quest_status == 2 {
@@ -699,8 +873,9 @@ expect lines(quest_start) == [
 expect snapshot(quest_start) == "state 0 0 0 0 0 0 0 0 quest 1 1 1 0 0 6 3 0 0"
 expect Str.contains(view(quest_start), "Challenge")
 expect Str.contains(view(quest_start), "Hint")
-expect Str.contains(view(quest_start), "Next")
-expect Str.contains(view(quest_start), "Increase +5")
+expect Str.contains(view(quest_start), "Increase")
+expect Str.contains(view(quest_start), "Buttons: row | stitch | repeat | increase | hint | quit | challenge | help | reset")
+expect Str.contains(view(quest_start), "GOAL: reach exactly 8 rows and 10 stitches in 6 moves")
 expect Str.contains(records(quest_start), "reach exactly 8 rows and 10 stitches")
 
 ## Oracle: correct moves score 10 per row and 5 per stitch, spend one move
@@ -711,14 +886,14 @@ expect List.any(lines(quest_after_repeat), |line| Str.contains(line, "Quest prog
 quest_mid = update(quest_after_repeat, 1, "increase")
 expect quest_mid.quest_stitches == 5 and quest_mid.quest_moves_left == 4
 expect List.any(lines(quest_mid), |line| Str.contains(line, "Score: 65."))
-expect update(quest_start, 1, "repeat 2").quest_rows == 8
-expect update(quest_start, 1, "repeat 3").quest_lives == 2
+expect !update(quest_start, 1, "repeat 2").ok and update(quest_start, 1, "repeat 2").quest_rows == 0 and update(quest_start, 1, "repeat 2").quest_moves_left == 6 and update(quest_start, 1, "repeat 2").quest_lives == 3
+expect Str.contains(update(quest_start, 1, "repeat 3").message, "one repeat (+4 rows) per move")
 
 ## Oracle: a hint costs 25 points (floored at a score of 0) and names the
 ## remaining work plus a suggested move.
 quest_hinted = update(quest_after_repeat, 1, "hint")
 expect quest_hinted.quest_penalty == 25
-expect Str.contains(quest_hinted.message, "Hint (-25): 4 rows and 10 stitches to go. Try repeat. Score: 15.")
+expect Str.contains(quest_hinted.message, "Hint (-25, 1 of 3): 4 rows and 10 stitches to go. Try repeat. Score: 15.")
 expect List.any(lines(update(quest_start, 1, "hint")), |line| Str.contains(line, "Score: 0."))
 
 ## Oracle: overshooting frogs the move and costs a life each time; at one
@@ -767,9 +942,12 @@ expect !update(init(0), 1, "hint").ok
 expect !update(init(0), 1, "next").ok
 
 ## Oracle: clearing round 5 wraps to a harder cycle 2 (round 1 targets
-## grow by 4 rows and 3 stitches, budget by 2), banked score kept.
+## grow by 4 rows and 3 stitches; the budget is floored at the exact-play
+## minimum of 8 moves plus 2 spare, so the round stays winnable), banked
+## score kept.
 quest_cycle_two = update(restore("state 0 0 0 0 0 0 0 0 quest 2 5 1 44 37 2 3 1000 0"), 1, "next")
-expect quest_cycle_two.quest_round == 1 and quest_cycle_two.quest_cycle == 2 and quest_cycle_two.quest_moves_left == 8 and quest_cycle_two.quest_banked == 1000
+expect quest_cycle_two.quest_round == 1 and quest_cycle_two.quest_cycle == 2 and quest_cycle_two.quest_moves_left == 10 and quest_cycle_two.quest_banked == 1000
+expect quest_budget(5, 3) >= quest_min_moves(5, 3) + 2 and quest_budget(5, 10) >= quest_min_moves(5, 10) + 2
 expect List.any(lines(quest_cycle_two), |line| Str.contains(line, "Challenge round 1 of 5 (cycle 2): reach exactly 12 rows and 13 stitches."))
 
 ## Oracle: quest snapshots round-trip mid-round and alongside a saved gauge
@@ -791,21 +969,114 @@ expect snapshot(update(quest_start, 1, "reset")) == ""
 expect snapshot(init(0)) == ""
 expect lines(init(0)) == []
 expect snapshot(update(counter_fixture, 1, "help")) == "state 20 10 100 500 500 8 24 0"
-expect Str.contains(view(fixture), "Add row")
+expect Str.contains(view(fixture), "Buttons: challenge | row | stitch | repeat | example | help | reset")
 expect Str.contains(view(fixture), "Challenge")
 
-## Oracle: the declared button row (65 columns) shows in the view with and
-## without a challenge running, again restarts the quest at round 1 with
-## the banked score cleared, and every button word is accepted as a
-## command in the state where it applies.
-expect Str.contains(view(init(0)), "[Challenge] [Row] [Stitch] [Hint] [Next] [Example] [Help] [Reset]")
-expect Str.contains(view(quest_start), "[Challenge] [Row] [Stitch] [Hint] [Next] [Example] [Help] [Reset]")
+## Oracle: the declared Buttons row is state-aware, every label works
+## typed verbatim (and in any case, bracketed, or by its old multi-word
+## label / alias), and again restarts the quest at round 1 with the
+## banked score cleared.
+expect Str.contains(view(init(0)), "Buttons: challenge | row | stitch | repeat | example | help | reset")
+expect Str.contains(view(init(0)), "GOAL: start challenge")
+expect Str.contains(stdio_view(quest_start), "Buttons: row | stitch | repeat | increase | hint | quit | challenge | help | reset")
+expect Str.contains(view(quest_win), "Buttons: next | challenge | help | reset")
+expect Str.contains(view(quest_frogged_out), "Buttons: next | challenge | help | reset")
 expect update(quest_round_two, 1, "again").quest_round == 1 and snapshot(update(quest_round_two, 1, "again")) == snapshot(quest_start)
-expect update(init(0), 1, "challenge").ok
-expect update(init(0), 1, "row").ok
-expect update(init(0), 1, "stitch").ok
-expect update(quest_start, 1, "hint").ok
-expect update(quest_win, 1, "next").ok
-expect update(init(0), 1, "example").ok
-expect update(init(0), 1, "help").ok
-expect update(quest_start, 1, "reset").ok
+expect update(init(0), 1, "Challenge").ok
+expect update(init(0), 1, "Row").ok
+expect update(init(0), 1, "Stitch").ok
+expect update(counter_fixture, 1, "Repeat").ok
+expect update(quest_start, 1, "Increase").ok
+expect update(quest_start, 1, "Hint").ok
+expect update(quest_start, 1, "Quit").quest_status == 3
+expect update(quest_win, 1, "Next").ok
+expect update(init(0), 1, "Example").ok
+expect update(init(0), 1, "Help").ok
+expect update(quest_start, 1, "Reset").ok
+expect update(init(0), 1, "CHALLENGE").quest_status == 1
+expect update(quest_start, 1, "[Hint]").quest_penalty == 25
+expect update(init(0), 1, "GaUgE 20 10 100 500 500").ok
+expect update(update(init(0), 1, "COUNTER 8"), 1, "RePeAt 3").row_count == 24
+expect update(init(0), 1, "add row").row_count == 1
+expect update(init(0), 1, "Add stitch").stitch_count == 1
+expect update(counter_fixture, 1, "complete repeat").row_count == 32
+expect update(quest_start, 1, "increase +5").quest_stitches == 5
+expect snapshot(update(init(0), 1, "load knitting example")) == snapshot(fixture)
+expect update(init(0), 1, "how to use").ok
+expect snapshot(update(counter_fixture, 1, "reset gauge and counter")) == ""
+expect update(quest_round_two, 1, "restart").quest_round == 1
+expect update(quest_start, 1, "giveup").quest_status == 3
+
+## Oracle: every refusal gives feedback and changes nothing - unknown and
+## empty commands name the Buttons row, extra words are refused, and the
+## gauge/counter/example setup is locked (not silently rewritten) while
+## a quest is running or finished.
+expect !update(quest_start, 1, "frobnicate").ok and Str.contains(update(quest_start, 1, "frobnicate").message, "Unknown command 'frobnicate'. Buttons: row | stitch")
+expect snapshot(update(quest_start, 1, "frobnicate")) == snapshot(quest_start)
+expect !update(init(0), 1, "").ok and Str.contains(update(init(0), 1, "").message, "No command entered. Buttons: challenge")
+expect !update(quest_start, 1, "hint please").ok and update(quest_start, 1, "hint please").quest_penalty == 0
+expect !update(quest_on_counter, 1, "gauge 1 1 1 1 1").ok and snapshot(update(quest_on_counter, 1, "gauge 1 1 1 1 1")) == snapshot(quest_on_counter)
+expect !update(quest_on_counter, 1, "counter 4").ok and snapshot(update(quest_on_counter, 1, "counter 4")) == snapshot(quest_on_counter)
+expect !update(quest_on_counter, 1, "example").ok and snapshot(update(quest_on_counter, 1, "EXAMPLE")) == snapshot(quest_on_counter)
+expect !update(quest_win, 1, "example").ok
+expect Str.contains(update(init(0), 1, "increase").message, "Pattern Quest move")
+expect !update(init(0), 1, "quit").ok and !update(quest_win, 1, "quit").ok
+
+## Oracle: reset during a quest clears only the quest and keeps the saved
+## gauge/counter; a second reset (no quest) clears everything as before.
+quest_reset = update(quest_on_counter, 1, "Reset")
+expect quest_reset.ok and quest_reset.quest_status == 0 and snapshot(quest_reset) == "state 20 10 100 500 500 8 24 0"
+expect snapshot(update(quest_reset, 1, "reset")) == ""
+expect snapshot(update(quest_on_counter, 1, "challenge")) == snapshot(quest_on_counter)
+
+## Oracle: hints are capped at 3 per round and always paid for: the fourth
+## is refused free of charge, and three hints cut the clean-win award
+## from 330 to 255.
+quest_hinted_out = update(update(update(quest_start, 1, "hint"), 1, "hint"), 1, "hint")
+expect quest_hinted_out.quest_penalty == 75
+expect !update(quest_hinted_out, 1, "hint").ok and update(quest_hinted_out, 1, "hint").quest_penalty == 75
+expect Str.contains(update(quest_hinted_out, 1, "hint").message, "Hint limit reached")
+quest_hinted_win = update(update(update(update(quest_hinted_out, 1, "repeat"), 1, "repeat"), 1, "increase"), 1, "increase")
+expect quest_hinted_win.quest_status == 2 and quest_hinted_win.quest_banked == 255
+
+## Oracle: quit loses the round at once with the banked score kept, the
+## snapshot round-trips, and next escalates to the harder round.
+quest_quit_state = update(quest_round_two, 1, "quit")
+expect !quest_quit_state.ok and quest_quit_state.quest_status == 3 and quest_quit_state.quest_banked == 330
+expect snapshot(restore(snapshot(quest_quit_state))) == snapshot(quest_quit_state)
+expect update(quest_quit_state, 1, "next").quest_round == 3
+expect List.any(lines(restore("state 0 0 0 0 0 0 0 0 quest 1 1 1 4 5 2 3 0 0")), |line| Str.contains(line, "DANGER: 3 lives and 2 moves left - no spare moves"))
+
+## Oracle: snapshot forgery is bounded - an unreachable banked score or a
+## non-multiple-of-25 hint penalty restores to a fresh app, while a legacy
+## snapshot with four paid hints (penalty 100) still restores unchanged.
+expect restore("state 0 0 0 0 0 0 0 0 quest 1 1 1 0 0 6 3 999999 0") == init(0)
+expect restore("state 0 0 0 0 0 0 0 0 quest 1 1 1 0 0 6 3 0 26") == init(0)
+expect snapshot(restore("state 0 0 0 0 0 0 0 0 quest 1 1 1 0 0 6 3 0 100")) == "state 0 0 0 0 0 0 0 0 quest 1 1 1 0 0 6 3 0 100"
+
+## Oracle: playing a whole campaign to completion - exact play clears all
+## five rounds (awards 330 + 425 + 525 + 640 + 825 = 2745 banked, grade S
+## each time), then next wraps to the harder cycle 2.
+play = |model, commands| List.fold(commands, model, |state, command| update(state, 1, command))
+campaign = play(init(0), [
+    "challenge", "repeat", "repeat", "increase", "increase", "next",
+    "repeat", "repeat", "row", "row", "increase", "increase", "increase", "stitch", "stitch", "next",
+    "repeat", "repeat", "repeat", "increase", "increase", "increase", "increase", "stitch", "stitch", "stitch", "next",
+    "repeat", "repeat", "repeat", "increase", "increase", "increase", "increase", "increase", "stitch", "stitch", "stitch", "next",
+    "repeat", "repeat", "repeat", "repeat", "increase", "increase", "increase", "increase", "increase", "increase", "increase", "stitch", "stitch",
+])
+expect campaign.ok and campaign.quest_status == 2 and campaign.quest_round == 5 and campaign.quest_banked == 2745 and campaign.quest_lives == 3
+expect List.any(lines(campaign), |line| Str.contains(line, "QUEST COMPLETE! Round 5 cleared. Grade S. Banked score: 2745."))
+campaign_cycle_two = update(campaign, 1, "next")
+expect campaign_cycle_two.quest_cycle == 2 and campaign_cycle_two.quest_round == 1 and campaign_cycle_two.quest_banked == 2745
+expect Str.contains(view(campaign_cycle_two), "GOAL: reach exactly 12 rows and 13 stitches in 10 moves")
+
+## Oracle: losing to completion - burning the move budget loses round 1,
+## next still escalates, quitting round 2 keeps the (zero) banked score,
+## and challenge restarts cleanly at round 1.
+lost_campaign = play(init(0), ["challenge", "row", "row", "row", "row", "row", "row"])
+expect lost_campaign.quest_status == 3 and lost_campaign.quest_moves_left == 0 and lost_campaign.quest_banked == 0
+expect List.any(lines(lost_campaign), |line| Str.contains(line, "QUEST FAILED. Banked score kept: 0."))
+lost_round_two = play(lost_campaign, ["next", "quit"])
+expect lost_round_two.quest_status == 3 and lost_round_two.quest_round == 2 and lost_round_two.quest_banked == 0
+expect snapshot(update(lost_round_two, 1, "challenge")) == snapshot(quest_start)
