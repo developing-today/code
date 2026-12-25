@@ -13,6 +13,7 @@ import {
   GBC_SYSTEM_DESCRIPTOR,
   validateGbRom,
   validateGbCoreWasm,
+  decodeStrictBase64,
   createGbAdapter,
   createGbcAdapter,
   createAdapter,
@@ -826,4 +827,208 @@ test("oracle: restore() rejects tampered or invalid sramBase64 without mutating 
   };
   assert.equal(gb.restore(badLenEnv).code, "bad_state");
   assert.equal(sha256Hex(gb.getFrame().rgba), liveHash);
+});
+
+// =========================================================================
+// 6. Strict RFC 4648 Section 3.5 Canonical Base64 Padding-Bit Oracles
+// =========================================================================
+
+const RFC4648_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+function isCanonicalRfc4648Oracle(s) {
+  if (typeof s !== "string" || s.length % 4 !== 0) return false;
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(s)) return false;
+  const decoded = Buffer.from(s, "base64");
+  return decoded.toString("base64") === s;
+}
+
+test("oracle: RFC 4648 Section 3.5 canonical base64 invariant — exhaustive == and = padding-bit checks", () => {
+  // 1. Exhaustive check of all 64 alphabet chars before "==" (must have low 4 bits = 0 -> [AQgw])
+  const validTwoPad = new Set(["A", "Q", "g", "w"]);
+  for (const prefix of ["A", "/", "ABCDQ"]) {
+    let accepted = 0;
+    let rejected = 0;
+    for (let i = 0; i < RFC4648_ALPHABET.length; i++) {
+      const ch = RFC4648_ALPHABET[i];
+      const candidate = `${prefix}${ch}==`;
+      const oracleValid = isCanonicalRfc4648Oracle(candidate);
+      assert.equal(oracleValid, validTwoPad.has(ch), `oracle mismatch for ${candidate}`);
+      const decoded = decodeStrictBase64(candidate);
+      if (oracleValid) {
+        assert.notEqual(decoded, null, `expected canonical ${candidate} to decode`);
+        assert.equal(Buffer.from(decoded).toString("base64"), candidate);
+        accepted += 1;
+      } else {
+        assert.equal(decoded, null, `expected non-zero == padding bits in ${candidate} to be rejected`);
+        rejected += 1;
+      }
+    }
+    assert.equal(accepted, 4);
+    assert.equal(rejected, 60);
+  }
+
+  // Confirm Node's permissive Buffer.from silently accepts non-zero padding bits that decodeStrictBase64 rejects
+  assert.deepEqual(new Uint8Array(Buffer.from("AB==", "base64")), new Uint8Array([0x00]));
+  assert.equal(decodeStrictBase64("AB=="), null);
+
+  // 2. Exhaustive check of all 64 alphabet chars before "=" (must have low 2 bits = 0 -> [AEIMQUYcgkosw048])
+  const validOnePad = new Set("AEIMQUYcgkosw048".split(""));
+  for (const prefix of ["AA", "//", "ABCDgH"]) {
+    let accepted = 0;
+    let rejected = 0;
+    for (let i = 0; i < RFC4648_ALPHABET.length; i++) {
+      const ch = RFC4648_ALPHABET[i];
+      const candidate = `${prefix}${ch}=`;
+      const oracleValid = isCanonicalRfc4648Oracle(candidate);
+      assert.equal(oracleValid, validOnePad.has(ch), `oracle mismatch for ${candidate}`);
+      const decoded = decodeStrictBase64(candidate);
+      if (oracleValid) {
+        assert.notEqual(decoded, null, `expected canonical ${candidate} to decode`);
+        assert.equal(Buffer.from(decoded).toString("base64"), candidate);
+        accepted += 1;
+      } else {
+        assert.equal(decoded, null, `expected non-zero = padding bits in ${candidate} to be rejected`);
+        rejected += 1;
+      }
+    }
+    assert.equal(accepted, 16);
+    assert.equal(rejected, 48);
+  }
+
+  // 3. Round-trip invariant across byte lengths 0..64 (all length mod 3 classes + boundary patterns)
+  let seed = 0x12345678;
+  const nextByte = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return (seed >>> 24) & 0xff;
+  };
+  for (let len = 0; len <= 64; len++) {
+    const patterns = [
+      new Uint8Array(len).fill(0x00),
+      new Uint8Array(len).fill(0xff),
+      Uint8Array.from({ length: len }, () => nextByte()),
+    ];
+    for (const raw of patterns) {
+      const b64 = Buffer.from(raw).toString("base64");
+      const decoded = decodeStrictBase64(b64);
+      assert.deepEqual(decoded, raw, `round-trip failed for len=${len}`);
+      assert.deepEqual(decodeStrictBase64(b64, len), raw);
+      assert.equal(decodeStrictBase64(b64, len + 1), null);
+      if (len > 0) assert.equal(decodeStrictBase64(b64, len - 1), null);
+    }
+  }
+
+  // 4. Reject non-canonical syntax: bad length mod 4, misplaced "=", whitespace, base64url, non-strings
+  const invalidCases = [
+    "A", "AA", "AAA", "AAAAA", "AA=", "AAA==",
+    "AA==AAAA", "=AAA", "A=AA", "AA=A", "A===", "====",
+    " AA==", "AA== ", "AA==\n", "AA==\r\n", "AA\t==", "AA ==", "AAAA\nAAAA",
+    "AA-=", "AA_=", "!AAA", "AAA\0", "AAB=", "AAC=", "AAD=",
+  ];
+  for (const bad of invalidCases) {
+    assert.equal(decodeStrictBase64(bad), null, `expected invalid base64 ${JSON.stringify(bad)} to be rejected`);
+  }
+  assert.deepEqual(decodeStrictBase64("AAA="), new Uint8Array([0x00, 0x00]));
+
+  for (const nonStr of [null, undefined, 0, 123, {}, [], new Uint8Array([0])]) {
+    assert.equal(decodeStrictBase64(nonStr), null);
+  }
+  assert.equal(decodeStrictBase64("AA==", -1), null);
+  assert.equal(decodeStrictBase64("AA==", 1.5), null);
+  assert.equal(decodeStrictBase64("AA==", Number.NaN), null);
+});
+
+test("oracle: restore() rejects non-zero base64 padding bits in stateBase64 and sramBase64 without corrupting live VM state", () => {
+  const cases = [
+    { name: "DMG", adapter: createGbAdapter({ coreWasm: coreWasmBytes }), rom: homebrewGb },
+    { name: "CGB", adapter: createGbcAdapter({ coreWasm: coreWasmBytes }), rom: homebrewGbc },
+  ];
+
+  for (const { name, adapter, rom } of cases) {
+    assert.equal(adapter.load(rom).ok, true);
+    adapter.runFrame();
+    adapter.runFrame();
+    const snap0 = adapter.snapshot();
+    assert.equal(snap0.ok, true);
+
+    // Mutate live state so it differs visibly from snap0 (frameCount, sprite pos, SRAM counter)
+    adapter.keyDown("ArrowRight");
+    adapter.keyDown("z");
+    for (let i = 0; i < 4; i++) adapter.runFrame();
+    adapter.keyUp("ArrowRight");
+    adapter.keyUp("z");
+
+    const liveFrameHash = sha256Hex(adapter.getFrame().rgba);
+    const liveDiag = adapter.getDiagnostics();
+    const liveSnap = adapter.snapshot();
+    assert.notEqual(liveDiag.frameCount, snap0.envelope.payload.frameCount);
+
+    const assertStateIntact = (label) => {
+      assert.equal(sha256Hex(adapter.getFrame().rgba), liveFrameHash, `${name} ${label}: framebuffer mutated`);
+      const d = adapter.getDiagnostics();
+      assert.equal(d.frameCount, liveDiag.frameCount, `${name} ${label}: frameCount mutated`);
+      assert.equal(d.pc, liveDiag.pc, `${name} ${label}: pc mutated`);
+      assert.equal(d.cycles, liveDiag.cycles, `${name} ${label}: cycles mutated`);
+      assert.equal(
+        adapter.snapshot().envelope.payload.sramBase64,
+        liveSnap.envelope.payload.sramBase64,
+        `${name} ${label}: SRAM mutated`
+      );
+    };
+
+    // Both stateBase64 (82547 % 3 === 2) and sramBase64 (8192/32768 % 3 === 2) end with single "="
+    for (const field of ["stateBase64", "sramBase64"]) {
+      const origB64 = snap0.envelope.payload[field];
+      assert.equal(origB64.endsWith("="), true, `${name} ${field} must end with '='`);
+      assert.equal(origB64.endsWith("=="), false, `${name} ${field} must not end with '=='`);
+
+      const padChar = origB64[origB64.length - 2];
+      const padIdx = RFC4648_ALPHABET.indexOf(padChar);
+      assert.equal(padIdx & 0x03, 0, `${name} ${field} canonical char must have low 2 bits = 0`);
+
+      // Test all 3 non-zero low-2-bit siblings: Buffer.from decodes them to identical valid bytes,
+      // yet restore() MUST reject them strictly without mutating live VM state!
+      const origDecoded = Buffer.from(origB64, "base64");
+      for (const delta of [1, 2, 3]) {
+        const badChar = RFC4648_ALPHABET[padIdx + delta];
+        const mutatedB64 = origB64.slice(0, -2) + badChar + "=";
+        assert.deepEqual(
+          Buffer.from(mutatedB64, "base64"),
+          origDecoded,
+          `${name} ${field} sibling delta=${delta} must decode identically under permissive base64`
+        );
+        const env = {
+          ...snap0.envelope,
+          payload: { ...snap0.envelope.payload, [field]: mutatedB64 },
+        };
+        const res = adapter.restore(env);
+        assert.equal(res.ok, false, `${name} ${field} delta=${delta} must be rejected`);
+        assert.equal(res.code, "bad_state");
+        assertStateIntact(`${field} non-zero padding delta=${delta}`);
+      }
+
+      // Also reject whitespace, misplaced "=", and non-zero "==" padding in restore()
+      const malformedVariants = [
+        `${origB64}\n`,
+        ` ${origB64}`,
+        `${origB64.slice(0, -2)}==`,
+        `AB==`,
+        `AA==${origB64.slice(4)}`,
+      ];
+      for (const badB64 of malformedVariants) {
+        const env = {
+          ...snap0.envelope,
+          payload: { ...snap0.envelope.payload, [field]: badB64 },
+        };
+        const res = adapter.restore(env);
+        assert.equal(res.ok, false);
+        assert.equal(res.code, "bad_state");
+        assertStateIntact(`${field} malformed`);
+      }
+    }
+
+    // Finally confirm the unmodified canonical snap0 restores cleanly
+    const okRes = adapter.restore(snap0.envelope);
+    assert.equal(okRes.ok, true, `${name}: canonical snapshot must still restore cleanly`);
+    assert.equal(adapter.getDiagnostics().frameCount, snap0.envelope.payload.frameCount);
+  }
 });

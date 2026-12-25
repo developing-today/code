@@ -80,7 +80,11 @@ const REQUIRED_CORE_EXPORTS = Object.freeze([
   "gb_get_last_error",
 ]);
 
-const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+// Strict RFC 4648 Section 3.5 canonical base64 pattern:
+// - 2 padding chars ("=="): preceding char must have low 4 bits = 0 ([AQgw]).
+// - 1 padding char ("="):  preceding char must have low 2 bits = 0 ([AEIMQUYcgkosw048]).
+// - Rejects non-zero trailing padding bits, whitespace, invalid chars, bad length mod 4, and misplaced "=".
+const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$/;
 
 const SHARED_LICENSE = Object.freeze({
   spdx: "MIT",
@@ -288,15 +292,31 @@ function bytesToBase64(bytes) {
   return btoa(bin);
 }
 
-function base64ToBytes(b64) {
-  if (typeof b64 !== "string" || !BASE64_RE.test(b64)) return null;
+/**
+ * Strict RFC 4648 Section 3.5 canonical base64 decoder.
+ * Rejects non-strings, invalid length mod 4, whitespace, non-alphabet chars,
+ * misplaced "=", and non-zero unused trailing padding bits.
+ * When expectedBytes is supplied, fails fast in O(1) if the encoded length
+ * does not match the canonical base64 length for expectedBytes.
+ */
+export function decodeStrictBase64(b64, expectedBytes) {
+  if (typeof b64 !== "string" || b64.length % 4 !== 0) return null;
+  if (expectedBytes !== undefined) {
+    if (!Number.isInteger(expectedBytes) || expectedBytes < 0) return null;
+    const expectedB64Len = Math.ceil(expectedBytes / 3) * 4;
+    if (b64.length !== expectedB64Len) return null;
+  }
+  if (!BASE64_RE.test(b64)) return null;
   try {
+    let out;
     if (typeof Buffer !== "undefined") {
-      return new Uint8Array(Buffer.from(b64, "base64"));
+      out = new Uint8Array(Buffer.from(b64, "base64"));
+    } else {
+      const bin = atob(b64);
+      out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
     }
-    const bin = atob(b64);
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    if (expectedBytes !== undefined && out.length !== expectedBytes) return null;
     return out;
   } catch {
     return null;
@@ -1052,10 +1072,10 @@ function makeProfiledAdapter(descriptor, hardwareMode, options = {}) {
       }
 
       const expectedLen = exports.gb_get_state_len() >>> 0;
-      const decoded = base64ToBytes(p.stateBase64);
+      const decoded = decodeStrictBase64(p.stateBase64, expectedLen);
       if (!decoded || decoded.length !== expectedLen) {
         lastErrorCode = "bad_state";
-        return { ok: false, code: "bad_state", reason: "snapshot state buffer length mismatch" };
+        return { ok: false, code: "bad_state", reason: "snapshot stateBase64 invalid or length mismatch" };
       }
 
       const coreSramLen = exports.gb_get_sram_len() >>> 0;
@@ -1064,7 +1084,7 @@ function makeProfiledAdapter(descriptor, hardwareMode, options = {}) {
         return { ok: false, code: "bad_state", reason: "snapshot sramLen does not match cartridge SRAM size" };
       }
       if (p.sramBase64 !== undefined) {
-        const sramDecoded = base64ToBytes(p.sramBase64);
+        const sramDecoded = decodeStrictBase64(p.sramBase64, coreSramLen);
         if (!sramDecoded || sramDecoded.length !== coreSramLen) {
           lastErrorCode = "bad_state";
           return { ok: false, code: "bad_state", reason: "snapshot sramBase64 invalid or length mismatch" };

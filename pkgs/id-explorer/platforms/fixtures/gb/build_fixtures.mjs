@@ -11,7 +11,9 @@ import { fileURLToPath } from "node:url";
 import { sha256Hex } from "../../sha256.mjs";
 
 if (process.argv.length > 2) {
-  process.stderr.write("usage: node build_fixtures.mjs  (takes no arguments)\n");
+  process.stderr.write(
+    `error: unexpected argument: ${process.argv[2]}\nusage: node build_fixtures.mjs  (takes no arguments)\n`
+  );
   process.exit(2);
 }
 

@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # Build script for Game Boy / Game Boy Color Zig 0.16.0 WASM core and fixtures (#31717).
-# Argument contract (#3352): takes NO arguments; any argument exits 2.
+# Argument contract (#3352): takes NO arguments; any argument exits 2 naming the offending argument.
 set -euo pipefail
 
 if [[ $# -ne 0 ]]; then
+  echo "error: unexpected argument: $1" >&2
   echo "usage: build.sh  (takes no arguments)" >&2
   exit 2
 fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-zig build-exe "$HERE/core/gb_core.zig" \
+zig build-exe "${HERE}/core/gb_core.zig" \
   -target wasm32-freestanding \
   -fno-entry \
   -O ReleaseSmall \
@@ -50,8 +51,8 @@ zig build-exe "$HERE/core/gb_core.zig" \
   --export=gb_get_ly \
   --export=gb_get_mapper \
   --export=gb_read_byte \
-  -femit-bin="$HERE/core/gb_core.wasm"
+  -femit-bin="${HERE}/core/gb_core.wasm"
 
-node "$HERE/build_fixtures.mjs"
+node "${HERE}/build_fixtures.mjs"
 
-ls -lh "$HERE/core/gb_core.wasm" "$HERE"/*.gb "$HERE"/*.gbc "$HERE"/*.wasm
+ls -lh "${HERE}/core/gb_core.wasm" "${HERE}"/*.gb "${HERE}"/*.gbc "${HERE}"/*.wasm
