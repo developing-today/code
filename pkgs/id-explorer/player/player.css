@@ -311,6 +311,10 @@ details pre {
   max-width: 32rem;
   min-width: 0;
 }
+#keys.keypad.chip8-debugger,
+#keys.keypad.chip8-debugger :is(button, input) {
+  box-sizing: border-box;
+}
 #keys.keypad.chip8-debugger .chip8-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -364,6 +368,7 @@ details pre {
   width: 100%;
   min-width: 0;
   min-height: 44px;
+  height: 44px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 16px;
 }
@@ -373,6 +378,7 @@ details pre {
 #keys.keypad.chip8-debugger .chip8-rom-load {
   min-width: 44px;
   min-height: 44px;
+  height: 44px;
   white-space: nowrap;
 }
 #keys.keypad.chip8-debugger .chip8-rom-help,
@@ -391,6 +397,17 @@ details pre {
 }
 #keys.keypad.chip8-debugger .chip8-rom-error:empty {
   display: none;
+}
+body[data-cabinet="play"] #controls #keys.keypad.chip8-debugger .chip8-toolbar button,
+body[data-cabinet="play"] #controls #keys.keypad.chip8-debugger .chip8-hex-keypad button {
+  min-width: 44px;
+  min-height: 44px;
+}
+body[data-cabinet="play"] #controls #keys.keypad.chip8-debugger .chip8-rom-load {
+  min-width: 44px;
+  min-height: 44px;
+  height: 44px;
+  padding: 8px 12px;
 }
 #keys.keypad [data-key="sample"] {
   grid-column: span 2;

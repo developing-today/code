@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import copy
+import io
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
@@ -38,18 +40,27 @@ class TestChip8ArchiveImporter(unittest.TestCase):
         cls.notice_json = imp.read_regular_json(imp.DEFAULT_NOTICE_JSON)
         cls.notices_md = imp.read_regular_bytes(imp.DEFAULT_NOTICES_MD).decode("utf-8")
         cls.sample_entry = copy.deepcopy(cls.manifest["cartridges"][0])
+        cls.sample_id = imp.extract_upstream_id(cls.sample_entry["upstreamUrl"])
+        assert cls.sample_id is not None
         cls.sample_rom = imp.read_regular_bytes(
-            imp.DEFAULT_ROMS_DIR / f"{cls.sample_entry['id']}.ch8"
+            imp.DEFAULT_ROMS_DIR / f"{cls.sample_id}.ch8"
         )
 
     def test_cli_strictness_3352(self) -> None:
-        """Oracle (#3352): unknown, abbreviated, missing, conflicting, and misplaced args exit 2."""
+        """Oracle (#3352): unknown, abbreviated, missing, conflicting, mode-irrelevant, and stray positional args exit 2."""
         bad_cases = [
             ("--unknown-flag",),
             ("--ver",),
             ("--verify", "--generate"),
+            ("--verify", "stray-positional"),
             ("--validate-rom",),
             ("--validate-rom", "--candidate-json", "a.json"),
+            ("--validate-rom", "--candidate-json", "a.json", "--rom-file", "b.ch8", "--roms-dir", "roms"),
+            ("--validate-rom", "--candidate-json", "a.json", "--rom-file", "b.ch8", "--manifest", "m.json"),
+            ("--fetch-base", "--manifest", "m.json"),
+            ("--fetch-base", "--notice-json", "n.json"),
+            ("--fetch-base", "--notices-md", "N.md"),
+            ("--fetch-base", "--cc0-legalcode", "cc0.txt"),
             ("--verify", "--candidate-json", "a.json", "--rom-file", "b.ch8"),
             ("--verify", "--cc0-legalcode", "cc0.txt"),
             ("--verify", "--inventory", ""),
@@ -60,8 +71,8 @@ class TestChip8ArchiveImporter(unittest.TestCase):
                 proc = run_cli(*args)
                 self.assertEqual(proc.returncode, 2, msg=f"args={args} stderr={proc.stderr}")
 
-    def test_cli_rejects_symlink_inputs(self) -> None:
-        """Oracle (#3352): symlink inputs are rejected with exit code 2."""
+    def test_cli_rejects_symlink_inputs_and_roms_dir(self) -> None:
+        """Oracle (#3352): symlink inputs, dangling symlink outputs, symlinked parent dirs, and symlinked --roms-dir exit 2 / raise OSError."""
         with tempfile.TemporaryDirectory() as tmp:
             td = Path(tmp)
             cand = td / "cand.json"
@@ -73,6 +84,66 @@ class TestChip8ArchiveImporter(unittest.TestCase):
             proc = run_cli("--validate-rom", "--candidate-json", str(cand), "--rom-file", str(rom_link))
             self.assertEqual(proc.returncode, 2)
             self.assertIn("non-symlink", proc.stderr)
+
+            # Dangling symlink rejected by write_regular_bytes.
+            dangling = td / "dangling.json"
+            os.symlink(td / "does-not-exist.json", dangling)
+            with self.assertRaises(OSError):
+                imp.write_regular_bytes(dangling, b"{}")
+
+            # Symlinked parent directory rejected by write_regular_bytes.
+            real_dir = td / "real_dir"
+            real_dir.mkdir()
+            dir_link = td / "dir_link"
+            os.symlink(real_dir, dir_link)
+            with self.assertRaises(OSError):
+                imp.write_regular_bytes(dir_link / "out.json", b"{}")
+
+            # Symlinked --roms-dir rejected by --fetch-base, --generate, and --verify.
+            roms_link = td / "roms_link"
+            os.symlink(imp.DEFAULT_ROMS_DIR, roms_link)
+            proc_fetch = run_cli("--fetch-base", "--roms-dir", str(roms_link))
+            self.assertEqual(proc_fetch.returncode, 2)
+            self.assertIn("symlink", proc_fetch.stderr)
+
+            proc_gen = run_cli(
+                "--generate",
+                "--roms-dir",
+                str(roms_link),
+                "--manifest",
+                str(td / "m.json"),
+                "--notice-json",
+                str(td / "n.json"),
+                "--notices-md",
+                str(td / "N.md"),
+            )
+            self.assertEqual(proc_gen.returncode, 2)
+            self.assertIn("symlink", proc_gen.stderr)
+
+            proc_ver = run_cli("--verify", "--roms-dir", str(roms_link))
+            self.assertEqual(proc_ver.returncode, 1)
+            self.assertIn("symlink", proc_ver.stderr)
+
+    def test_fetch_url_prefix_and_bounded_read(self) -> None:
+        """Oracle (#31678): fetch_url enforces pinned URL prefix and bounded read before buffering."""
+        with self.assertRaises(ValueError):
+            imp.fetch_url("https://example.com/evil.ch8")
+
+        class FakeResp(io.BytesIO):
+            status = 200
+
+            def __enter__(self) -> "FakeResp":
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                self.close()
+
+        oversized = b"\x01" * (imp.MAX_BASE_CHIP8_ROM_BYTES + 10)
+        url = f"{imp.EXPECTED_RAW_PREFIX}1dcell.ch8"
+        with mock.patch("urllib.request.urlopen", return_value=FakeResp(oversized)):
+            with self.assertRaises(OSError) as ctx:
+                imp.fetch_url(url)
+            self.assertIn("exceeded", str(ctx.exception))
 
     def test_inventory_integrity_and_exact_counts(self) -> None:
         """Oracle (M0 audit): inventory has 104 entries with exact 40/17/19/12/0/16 verdict counts."""
@@ -93,18 +164,21 @@ class TestChip8ArchiveImporter(unittest.TestCase):
         self.assertTrue(self.inventory["policy"]["noNC"])
         self.assertTrue(self.inventory["policy"]["noGPL"])
 
-    def test_all_40_roms_match_sha256_blob_sha1_and_size(self) -> None:
-        """Oracle (live chip8Archive tree + SHA-256): all 40 local .ch8 ROMs verify byte-for-byte."""
+    def test_all_40_roms_match_m1_schema_sha256_blob_sha1_and_size(self) -> None:
+        """Oracle (M1 cartridge-manifest/v1 + live chip8Archive tree): all 40 ROMs verify byte-for-byte."""
         self.assertEqual(self.manifest["totalCartridges"], 40)
         inv_by_id = {e["id"]: e for e in self.inventory["entries"]}
         total = 0
         for entry in self.manifest["cartridges"]:
-            rom_path = imp.DEFAULT_ROMS_DIR / f"{entry['id']}.ch8"
+            self.assertEqual(set(entry.keys()), imp.M1_MANIFEST_REQUIRED_KEYS)
+            eid = imp.extract_upstream_id(entry["upstreamUrl"])
+            assert eid is not None
+            rom_path = imp.DEFAULT_ROMS_DIR / f"{eid}.ch8"
             data = imp.read_regular_bytes(rom_path)
             total += len(data)
             self.assertEqual(imp.validate_manifest_entry(entry, data, inv_by_id), [])
             self.assertEqual(imp.sha256_hex(data), entry["sha256"])
-            self.assertEqual(imp.git_blob_sha1(data), entry["gitBlobSha1"])
+            self.assertEqual(imp.git_blob_sha1(data), inv_by_id[eid]["gitBlobSha1"])
             self.assertEqual(len(data), entry["sizeBytes"])
             self.assertLessEqual(len(data), imp.MAX_BASE_CHIP8_ROM_BYTES)
         self.assertEqual(self.manifest["totalBytes"], total)
@@ -119,43 +193,59 @@ class TestChip8ArchiveImporter(unittest.TestCase):
         self.assertEqual(payload["approvedCartridges"], 40)
 
     def test_negative_license_and_policy_gates(self) -> None:
-        """Oracle (licensing policy): missing, NC, GPL, LGPL, AGPL licenses are rejected fail-closed."""
-        for bad_spdx in ("", "   ", None, "CC-BY-NC-4.0", "CC-BY-NC-SA-4.0", "GPL-3.0-only", "LGPL-2.1", "AGPL-3.0-only", "MIT"):
+        """Oracle (licensing policy): missing, NC, GPL, GPLv3, LGPLv2, AGPLv3, GPL3 licenses fail closed."""
+        bad_tokens = (
+            "",
+            "   ",
+            None,
+            "CC-BY-NC-4.0",
+            "CC-BY-NC-SA-4.0",
+            "GPL-3.0-only",
+            "GPLv3",
+            "GPLv3-or-later",
+            "GPL3",
+            "LGPL-2.1",
+            "LGPLv2",
+            "LGPLv2.1",
+            "AGPL-3.0-only",
+            "AGPLv3",
+            "MIT",
+        )
+        for bad_spdx in bad_tokens:
             with self.subTest(spdx=bad_spdx):
                 cand = copy.deepcopy(self.sample_entry)
                 cand["spdx"] = bad_spdx
                 errs = imp.validate_manifest_entry(cand, self.sample_rom)
                 self.assertTrue(errs, f"expected failure for spdx={bad_spdx!r}")
+                if isinstance(bad_spdx, str) and ("GPL" in bad_spdx or "NC" in bad_spdx):
+                    self.assertTrue(
+                        any("forbidden NC/GPL" in e for e in errs),
+                        f"expected forbidden NC/GPL error for {bad_spdx!r}, got {errs}",
+                    )
 
         cand = copy.deepcopy(self.sample_entry)
         cand["licenseEvidence"] = ""
         self.assertTrue(imp.validate_manifest_entry(cand, self.sample_rom))
 
-    def test_negative_digest_size_profile_verdict_path_revision(self) -> None:
-        """Oracle (#31678): digest, blob SHA-1, size, profile, verdict, path traversal, and revision mismatches fail."""
+    def test_negative_digest_size_profile_verdict_date_extra_keys_and_revision(self) -> None:
+        """Oracle (M1 + #31678): digest, size, profile, verdict, releaseDate, extra keys, path, and revision mismatches fail."""
         cases: list[tuple[str, dict, bytes]] = []
 
         bad_sha = copy.deepcopy(self.sample_entry)
         bad_sha["sha256"] = "0" * 64
         cases.append(("sha256_mismatch", bad_sha, self.sample_rom))
 
-        bad_blob = copy.deepcopy(self.sample_entry)
-        bad_blob["gitBlobSha1"] = "f" * 40
-        cases.append(("blob_sha1_mismatch", bad_blob, self.sample_rom))
-
         oversized_rom = b"\x00" * (imp.MAX_BASE_CHIP8_ROM_BYTES + 1)
         oversized = copy.deepcopy(self.sample_entry)
         oversized["sizeBytes"] = len(oversized_rom)
         oversized["sha256"] = imp.sha256_hex(oversized_rom)
-        oversized["gitBlobSha1"] = imp.git_blob_sha1(oversized_rom)
-        oversized["deepLink"] = f"/try/system/chip8/cart/{oversized['id']}/?sha256={oversized['sha256'][:12]}"
+        oversized["deepLink"] = f"/try/system/chip8/cart/{imp.to_kebab_slug(self.sample_id)}/?sha256={oversized['sha256'][:12]}"
         cases.append(("oversized_rom", oversized, oversized_rom))
 
         empty = copy.deepcopy(self.sample_entry)
         empty["sizeBytes"] = 0
         empty["sha256"] = imp.sha256_hex(b"")
-        empty["gitBlobSha1"] = imp.git_blob_sha1(b"")
-        empty["deepLink"] = f"/try/system/chip8/cart/{empty['id']}/?sha256={empty['sha256'][:12]}"
+        empty["deepLink"] = f"/try/system/chip8/cart/{imp.to_kebab_slug(self.sample_id)}/?sha256={empty['sha256'][:12]}"
         cases.append(("empty_rom", empty, b""))
 
         for prof in ("schip", "xochip"):
@@ -163,20 +253,34 @@ class TestChip8ArchiveImporter(unittest.TestCase):
             bad_prof["profileId"] = prof
             cases.append((f"profile_{prof}", bad_prof, self.sample_rom))
 
-        for verdict in ("HOLD_MISSING_LICENSE", "EXCLUDE_TRADEMARK_CLONE", "EXCLUDE_NC_OR_GPL", "ALLOW_AFTER_31680_SCHIP"):
+        for verdict in (
+            "HOLD_MISSING_LICENSE",
+            "EXCLUDE_TRADEMARK_CLONE",
+            "EXCLUDE_NC_OR_GPL",
+            "ALLOW_AFTER_31680_SCHIP",
+            "BOGUS_UNAPPROVED",
+        ):
             bad_v = copy.deepcopy(self.sample_entry)
             bad_v["verdict"] = verdict
             cases.append((f"verdict_{verdict}", bad_v, self.sample_rom))
 
-        for bad_id in ("../escape", "a/b", "a\\b", ".hidden"):
-            bad_path = copy.deepcopy(self.sample_entry)
-            bad_path["id"] = bad_id
-            bad_path["cartridgeId"] = f"chip8/{bad_id}"
-            cases.append((f"traversal_id_{bad_id}", bad_path, self.sample_rom))
+        extra_key = copy.deepcopy(self.sample_entry)
+        extra_key["unexpectedExtra"] = 123
+        cases.append(("extra_key", extra_key, self.sample_rom))
 
-        bad_rom_path = copy.deepcopy(self.sample_entry)
-        bad_rom_path["romPath"] = "pkgs/id/apps/chip8/cartridges/roms/../escape.ch8"
-        cases.append(("traversal_rom_path", bad_rom_path, self.sample_rom))
+        for bad_date in ("", "2020/01/01", "2020-13-01", "2020-02-30", "20-01-01", None):
+            bad_d = copy.deepcopy(self.sample_entry)
+            bad_d["releaseDate"] = bad_date
+            cases.append((f"releaseDate_{bad_date!r}", bad_d, self.sample_rom))
+
+        for bad_url in (
+            f"{imp.EXPECTED_RAW_PREFIX}../escape.ch8",
+            "https://example.com/roms/1dcell.ch8",
+            f"https://raw.githubusercontent.com/JohnEarnest/chip8Archive/{'0' * 40}/roms/1dcell.ch8",
+        ):
+            bad_u = copy.deepcopy(self.sample_entry)
+            bad_u["upstreamUrl"] = bad_url
+            cases.append((f"bad_url_{bad_url}", bad_u, self.sample_rom))
 
         bad_rev = copy.deepcopy(self.sample_entry)
         bad_rev["upstreamRevision"] = "deadbeef" * 5
@@ -198,6 +302,69 @@ class TestChip8ArchiveImporter(unittest.TestCase):
             self.assertEqual(proc.returncode, 1)
             self.assertFalse(json.loads(proc.stderr)["ok"])
 
+    def test_verify_rejects_non_dict_policy_and_tampered_headers(self) -> None:
+        """Oracle (fail-closed): non-dict policy and tampered top-level manifest/notice headers exit 1 with no traceback."""
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            # Non-dict policy in manifest.json.
+            bad_policy = copy.deepcopy(self.manifest)
+            bad_policy["policy"] = "not-a-dict"
+            mpath = td / "manifest.json"
+            mpath.write_text(json.dumps(bad_policy), encoding="utf-8")
+            proc = run_cli("--verify", "--manifest", str(mpath))
+            self.assertEqual(proc.returncode, 1)
+            self.assertNotIn("Traceback", proc.stderr)
+            self.assertIn("policy", proc.stderr)
+
+            # Tampered manifest top-level fields.
+            for field, val in (
+                ("schema", "wrong"),
+                ("systemId", "wasm4"),
+                ("profileId", "schip"),
+                ("spdx", "MIT"),
+                ("sourceRepo", "https://example.com/repo"),
+                ("upstreamRevision", "0" * 40),
+            ):
+                with self.subTest(manifest_field=field):
+                    tampered = copy.deepcopy(self.manifest)
+                    tampered[field] = val
+                    mpath.write_text(json.dumps(tampered), encoding="utf-8")
+                    proc = run_cli("--verify", "--manifest", str(mpath))
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertNotIn("Traceback", proc.stderr)
+
+            # Tampered notice JSON header fields and duplicate notice entry.
+            npath = td / "chip8-archive.json"
+            for field, val in (
+                ("schema", "id.platform-notice/v1"),
+                ("systemId", "wasm4"),
+                ("component", "wrong"),
+                ("spdx", "MIT"),
+                ("upstreamUrl", "https://example.com"),
+                ("revision", "0" * 40),
+                ("commercialUse", False),
+                ("copyleftFamily", "weak-mpl2"),
+                ("licenseText", "short"),
+                ("noNC", False),
+                ("noGPL", False),
+                ("totalCartridges", 39),
+            ):
+                with self.subTest(notice_field=field):
+                    tampered = copy.deepcopy(self.notice_json)
+                    tampered[field] = val
+                    npath.write_text(json.dumps(tampered), encoding="utf-8")
+                    proc = run_cli("--verify", "--notice-json", str(npath))
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertNotIn("Traceback", proc.stderr)
+
+            dup_notice = copy.deepcopy(self.notice_json)
+            dup_notice["cartridges"].append(copy.deepcopy(dup_notice["cartridges"][0]))
+            dup_notice["totalCartridges"] = len(dup_notice["cartridges"])
+            npath.write_text(json.dumps(dup_notice), encoding="utf-8")
+            proc = run_cli("--verify", "--notice-json", str(npath))
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("duplicate cartridgeId", proc.stderr)
+
     def test_verify_rejects_duplicate_manifest_id(self) -> None:
         """Oracle (#31678): duplicate cartridge IDs in manifest.json fail --verify with exit 1."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -211,15 +378,44 @@ class TestChip8ArchiveImporter(unittest.TestCase):
             self.assertEqual(proc.returncode, 1)
             self.assertIn("duplicate manifest id", proc.stderr)
 
+    def test_verify_rejects_swapped_notice_row_hashes(self) -> None:
+        """Oracle (Challenger #1): swapping SHA-256 digests between two THIRD_PARTY_NOTICES.md rows fails --verify."""
+        c0 = self.manifest["cartridges"][0]
+        c1 = self.manifest["cartridges"][1]
+        h0, h1 = c0["sha256"], c1["sha256"]
+        self.assertNotEqual(h0, h1)
+        swapped = self.notices_md.replace(h0, "__SWAP__").replace(h1, h0).replace("__SWAP__", h1)
+        with tempfile.TemporaryDirectory() as tmp:
+            nmd = Path(tmp) / "THIRD_PARTY_NOTICES.md"
+            nmd.write_text(swapped, encoding="utf-8")
+            proc = run_cli("--verify", "--notices-md", str(nmd))
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("sha256 mismatch on row", proc.stderr)
+
+    def test_verify_rejects_uppercase_orphan_ch8_and_stray_file(self) -> None:
+        """Oracle (Challenger #2): uppercase rogue.CH8 and non-.ch8 stray files in roms/ fail --verify."""
+        with tempfile.TemporaryDirectory() as tmp:
+            roms_copy = Path(tmp) / "roms"
+            roms_copy.mkdir()
+            for child in imp.DEFAULT_ROMS_DIR.iterdir():
+                (roms_copy / child.name).write_bytes(child.read_bytes())
+            (roms_copy / "rogue.CH8").write_bytes(b"\x00\xe0")
+            (roms_copy / "stray.txt").write_text("nope", encoding="utf-8")
+            proc = run_cli("--verify", "--roms-dir", str(roms_copy))
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("rogue.CH8", proc.stderr)
+            self.assertIn("stray.txt", proc.stderr)
+
     def test_property_random_byte_flip_fails_verification(self) -> None:
-        """Oracle (cryptographic integrity PBT): flipping any byte deterministically fails SHA-256 & blob SHA-1."""
+        """Oracle (cryptographic integrity PBT): flipping any byte deterministically fails SHA-256 verification."""
         rng = random.Random(0x31678)
+        inv_by_id = {e["id"]: e for e in self.inventory["entries"]}
         for _ in range(48):
             idx = rng.randrange(len(self.sample_rom))
             mask = rng.randint(1, 255)
             tampered = bytearray(self.sample_rom)
             tampered[idx] ^= mask
-            errs = imp.validate_manifest_entry(self.sample_entry, bytes(tampered))
+            errs = imp.validate_manifest_entry(self.sample_entry, bytes(tampered), inv_by_id)
             self.assertTrue(any("sha256 digest mismatch" in e for e in errs))
             self.assertTrue(any("gitBlobSha1 mismatch" in e for e in errs))
 
@@ -227,7 +423,7 @@ class TestChip8ArchiveImporter(unittest.TestCase):
         """Oracle (licensing PBT): any synthesized SPDX carrying NC/GPL/AGPL/LGPL tokens is rejected."""
         rng = random.Random(0x50167)
         prefixes = ["CC-BY", "CUSTOM", "LIB", "APP", "TEST"]
-        forbidden = ["NC", "NonCommercial", "GPL", "AGPL", "LGPL"]
+        forbidden = ["NC", "NonCommercial", "GPL", "GPLv3", "AGPL", "AGPLv3", "LGPL", "LGPLv2"]
         suffixes = ["1.0", "2.0", "3.0-only", "4.0", "only"]
         for _ in range(40):
             spdx = f"{rng.choice(prefixes)}-{rng.choice(forbidden)}-{rng.choice(suffixes)}"
@@ -235,14 +431,19 @@ class TestChip8ArchiveImporter(unittest.TestCase):
             self.assertTrue(any("forbidden NC/GPL" in e for e in errs), f"spdx={spdx}")
 
     def test_notice_parity_and_offline_generate_determinism(self) -> None:
-        """Oracle (#31678): chip8-archive.json and THIRD_PARTY_NOTICES.md cover every shipped ROM 1:1."""
+        """Oracle (#31678 + M1): chip8-archive.json and THIRD_PARTY_NOTICES.md cover every shipped ROM 1:1."""
+        self.assertEqual(self.notice_json["schema"], "id.license-notice/v1")
+        self.assertEqual(self.notice_json["systemId"], "chip8")
         self.assertEqual(self.notice_json["spdx"], "CC0-1.0")
+        self.assertTrue(self.notice_json["commercialUse"])
+        self.assertEqual(self.notice_json["copyleftFamily"], "none")
         self.assertTrue(self.notice_json["noNC"])
         self.assertTrue(self.notice_json["noGPL"])
         self.assertEqual(len(self.notice_json["cartridges"]), 40)
+        rows, row_errs = imp.parse_notices_table_rows(self.notices_md)
+        self.assertEqual(row_errs, [])
         for c in self.manifest["cartridges"]:
-            self.assertIn(c["cartridgeId"], self.notices_md)
-            self.assertIn(c["sha256"], self.notices_md)
+            self.assertEqual(rows.get(c["cartridgeId"]), c["sha256"])
 
         with tempfile.TemporaryDirectory() as tmp:
             td = Path(tmp)

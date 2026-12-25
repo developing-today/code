@@ -619,7 +619,7 @@
       "quirks": {},
       "keyMap": {},
       "tickrate": null,
-      "description": "Compact grid-based snake arcade game with CC0-1.0 notice in source docs.",
+      "description": "Compact grid-based snake arcade game.",
       "auditNotes": "Explicitly confirms CC0 1.0 in src/mato8/README.md."
     },
     {
@@ -1136,7 +1136,7 @@
       },
       "keyMap": {},
       "tickrate": 7,
-      "description": "Two-choice hand-game duel with animated CHIP-8 rounds.",
+      "description": "Three-choice hand-game duel with animated CHIP-8 rounds.",
       "auditNotes": "Archive CC0-1.0; no doc override."
     },
     {

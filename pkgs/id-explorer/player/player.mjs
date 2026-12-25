@@ -1505,7 +1505,6 @@ function controls(kind) {
     const romInput = document.createElement("input");
     romInput.id = "chip8-rom-hex";
     romInput.type = "text";
-    romInput.maxLength = 16384;
     romInput.autocomplete = "off";
     romInput.spellcheck = false;
     romInput.placeholder = "e.g. 00E06004610EA212D014";
@@ -2564,7 +2563,13 @@ function paint(preserve = false, steering = false) {
     const state = app.records();
     const summaryEl = document.getElementById("chip8-state-summary");
     if (summaryEl) summaryEl.textContent = formatChip8StateSummary(state);
-    $("hint").textContent = (state.error || "Cycle "+state.cycles+" · PC 0x"+state.pc.toString(16))+" · "+pad.hint;
+    if (state && typeof state === "object") {
+      const pc = typeof state.pc === "number" && Number.isFinite(state.pc) ? `0x${state.pc.toString(16)}` : "?";
+      const cycles = typeof state.cycles === "number" && Number.isFinite(state.cycles) ? state.cycles : "?";
+      $("hint").textContent = (state.error || `Cycle ${cycles} · PC ${pc}`) + " · " + (pad?.hint || "");
+    } else if (pad?.hint) {
+      $("hint").textContent = pad.hint;
+    }
   }
   if (kind === "screen" || kind === "text") {
     const columns = parsed.width || Math.max(1,...parsed.text.split("\n").slice(0,500).map(x=>x.length));

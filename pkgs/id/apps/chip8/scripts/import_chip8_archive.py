@@ -13,6 +13,7 @@ checked via ``parser.error()``. Exit codes:
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import json
 import os
@@ -25,8 +26,44 @@ import urllib.request
 
 PINNED_REPO = "https://github.com/JohnEarnest/chip8Archive"
 PINNED_REVISION = "761e3ffc63f43e6a849e80714122feff2afca208"
+EXPECTED_RAW_PREFIX = (
+    f"https://raw.githubusercontent.com/JohnEarnest/chip8Archive/{PINNED_REVISION}/roms/"
+)
 PROGRAMS_JSON_BLOB_SHA1 = "ca0fd615fb7f8616e1b7fe1299dd3c97a0c2ba08"
 ARCHIVE_README_BLOB_SHA1 = "ed1ce971edce36812ea8f347471067df310d32be"
+
+NOTICE_SCHEMA = "id.license-notice/v1"
+NOTICE_SYSTEM_ID = "chip8"
+NOTICE_COMPONENT = "chip8-archive-base-roms"
+NOTICE_ATTRIBUTION = "JohnEarnest/chip8Archive contributors (CC0-1.0)"
+NOTICE_EVIDENCE = (
+    f"JohnEarnest/chip8Archive Readme.md (blob {ARCHIVE_README_BLOB_SHA1}) places all archive "
+    f"contents under CC0-1.0; programs.json blob {PROGRAMS_JSON_BLOB_SHA1}. All 40 shipped base "
+    "CHIP-8 ROMs are verified by byte size, Git blob SHA-1, and SHA-256. "
+    "chip-8/chip-8-database (MIT schemas/quirks only; no database/programs.json prose copied)."
+)
+
+M1_MANIFEST_REQUIRED_KEYS = frozenset(
+    {
+        "schema",
+        "cartridgeId",
+        "systemId",
+        "profileId",
+        "title",
+        "creator",
+        "releaseDate",
+        "spdx",
+        "upstreamUrl",
+        "upstreamRevision",
+        "sha256",
+        "sizeBytes",
+        "description",
+        "licenseEvidence",
+        "quirks",
+        "keyMap",
+        "deepLink",
+    }
+)
 
 MAX_BASE_CHIP8_ROM_BYTES = 3584
 APPROVED_BASE_VERDICT = "ALLOW_BASE_CHIP8"
@@ -44,10 +81,15 @@ FORBIDDEN_VERDICTS = frozenset(
     }
 )
 FORBIDDEN_LICENSE_RE = re.compile(
-    r"(?<![a-z0-9])(nc|non[-_ ]?commercial|agpl|lgpl|gpl)(?![a-z0-9])",
+    r"(?<![a-z0-9])(?:(?:nc|non[-_ ]?commercial)(?![a-z0-9])|(?:agpl|lgpl|gpl)(?:v?\d|(?![a-z0-9])))",
     re.IGNORECASE,
 )
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+KEBAB_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+RAW_ROM_URL_RE = re.compile(
+    rf"^https://raw\.githubusercontent\.com/JohnEarnest/chip8Archive/{PINNED_REVISION}/roms/([A-Za-z0-9][A-Za-z0-9_-]{{0,63}})\.ch8$"
+)
+RELEASE_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
 EXPECTED_COUNTS = {
@@ -210,10 +252,15 @@ def nonempty_path(raw: str) -> Path:
 
 
 def read_regular_bytes(path: Path) -> bytes:
-    """Read a regular non-symlink file, verifying mode via fstat on the open descriptor."""
-    if path.is_symlink() or not path.is_file():
+    """Read a regular non-symlink file using O_NOFOLLOW and fstat verification."""
+    if path.is_symlink():
         raise OSError(f"expected a regular non-symlink file: {path}")
-    with path.open("rb") as stream:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise OSError(f"expected a regular non-symlink file: {path} ({exc})") from exc
+    with os.fdopen(fd, "rb") as stream:
         meta = os.fstat(stream.fileno())
         if not stat.S_ISREG(meta.st_mode):
             raise OSError(f"not a regular file: {path}")
@@ -229,18 +276,26 @@ def read_regular_json(path: Path):
 
 
 def write_regular_bytes(path: Path, data: bytes) -> None:
-    if path.exists() and path.is_symlink():
+    if path.is_symlink():
         raise OSError(f"refusing to write through symlink: {path}")
+    if path.parent.is_symlink():
+        raise OSError(f"refusing to write into symlinked parent directory: {path.parent}")
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     try:
-        with tmp.open("wb") as stream:
+        if tmp.is_symlink():
+            raise OSError(f"refusing to write through symlink temp file: {tmp}")
+        fd = os.open(tmp, flags, 0o644)
+        with os.fdopen(fd, "wb") as stream:
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
+        if path.is_symlink():
+            raise OSError(f"refusing to replace symlink: {path}")
         os.replace(tmp, path)
     finally:
-        if tmp.exists():
+        if tmp.is_symlink() or tmp.exists():
             tmp.unlink(missing_ok=True)
 
 
@@ -259,6 +314,20 @@ def is_safe_id(value: object) -> bool:
     if ".." in value or "/" in value or "\\" in value or "\x00" in value:
         return False
     return bool(SAFE_ID_RE.fullmatch(value))
+
+
+def to_kebab_slug(upstream_id: str) -> str:
+    return upstream_id.lower().replace("_", "-")
+
+
+def is_valid_release_date(value: object) -> bool:
+    if not isinstance(value, str) or not RELEASE_DATE_RE.fullmatch(value):
+        return False
+    try:
+        datetime.date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
 
 
 def validate_license_field(spdx: object, evidence: object, require_cc0: bool = True) -> list[str]:
@@ -361,100 +430,167 @@ def validate_inventory(inventory: object) -> list[str]:
     return errors
 
 
+def extract_upstream_id(upstream_url: object) -> str | None:
+    if not isinstance(upstream_url, str):
+        return None
+    match = RAW_ROM_URL_RE.fullmatch(upstream_url)
+    if not match:
+        return None
+    eid = match.group(1)
+    return eid if is_safe_id(eid) else None
+
+
 def validate_manifest_entry(
     entry: object,
     rom_bytes: bytes,
     inventory_by_id: dict[str, dict] | None = None,
 ) -> list[str]:
+    """Validate one cartridge entry strictly against M1 id.cartridge-manifest/v1."""
     errors: list[str] = []
     if not isinstance(entry, dict):
         return ["manifest entry must be a JSON object"]
-    eid = entry.get("id")
-    if not is_safe_id(eid):
-        return [f"invalid or unsafe id: {eid!r}"]
+
+    if "verdict" in entry and entry.get("verdict") != APPROVED_BASE_VERDICT:
+        errors.append(
+            f"verdict {entry.get('verdict')!r} is forbidden in manifest.json (must be {APPROVED_BASE_VERDICT!r} if present)"
+        )
+
+    missing_keys = sorted(M1_MANIFEST_REQUIRED_KEYS - set(entry.keys()))
+    extra_keys = sorted(set(entry.keys()) - M1_MANIFEST_REQUIRED_KEYS)
+    if missing_keys:
+        errors.append(f"missing required id.cartridge-manifest/v1 keys: {missing_keys}")
+    if extra_keys:
+        errors.append(f"unexpected extra keys (additionalProperties=false): {extra_keys}")
+
+    upstream_url = entry.get("upstreamUrl")
+    eid = extract_upstream_id(upstream_url)
+    if eid is None:
+        errors.append(
+            f"upstreamUrl must match pinned raw roms URL {EXPECTED_RAW_PREFIX}<id>.ch8: {upstream_url!r}"
+        )
+        label = str(entry.get("cartridgeId", "<unknown>"))
+    else:
+        label = eid
+        expected_slug = to_kebab_slug(eid)
+        if not KEBAB_SLUG_RE.fullmatch(expected_slug):
+            errors.append(f"{label}: derived kebab-case slug is invalid: {expected_slug!r}")
+        if entry.get("cartridgeId") != f"chip8/{expected_slug}":
+            errors.append(
+                f"{label}: cartridgeId must equal 'chip8/{expected_slug}', got {entry.get('cartridgeId')!r}"
+            )
+
     if entry.get("schema") != "id.cartridge-manifest/v1":
-        errors.append(f"{eid}: schema must be 'id.cartridge-manifest/v1'")
-    if entry.get("cartridgeId") != f"chip8/{eid}":
-        errors.append(f"{eid}: cartridgeId must equal 'chip8/{eid}'")
+        errors.append(f"{label}: schema must be 'id.cartridge-manifest/v1'")
     if entry.get("systemId") != "chip8":
-        errors.append(f"{eid}: systemId must be 'chip8'")
+        errors.append(f"{label}: systemId must be 'chip8'")
     if entry.get("profileId") != "chip8":
-        errors.append(f"{eid}: profileId must be 'chip8' before #31680")
-    if entry.get("status") != "approved":
-        errors.append(f"{eid}: status must be 'approved'")
-    verdict = entry.get("verdict")
-    if verdict is not None and verdict in FORBIDDEN_VERDICTS:
-        errors.append(f"{eid}: verdict {verdict!r} is forbidden in manifest.json")
+        errors.append(f"{label}: profileId must be 'chip8' before #31680")
     if entry.get("upstreamRevision") != PINNED_REVISION:
-        errors.append(f"{eid}: upstreamRevision must equal pinned commit {PINNED_REVISION}")
-    expected_url = f"https://raw.githubusercontent.com/JohnEarnest/chip8Archive/{PINNED_REVISION}/roms/{eid}.ch8"
-    if entry.get("upstreamUrl") != expected_url:
-        errors.append(f"{eid}: upstreamUrl must match pinned commit URL")
+        errors.append(f"{label}: upstreamRevision must equal pinned commit {PINNED_REVISION}")
+    if not is_valid_release_date(entry.get("releaseDate")):
+        errors.append(
+            f"{label}: releaseDate must be a valid YYYY-MM-DD date, got {entry.get('releaseDate')!r}"
+        )
 
-    errors.extend(f"{eid}: {msg}" for msg in validate_license_field(entry.get("spdx"), entry.get("licenseEvidence")))
-    errors.extend(f"{eid}: {msg}" for msg in validate_safe_rom_path(entry.get("romPath"), eid))
+    errors.extend(
+        f"{label}: {msg}"
+        for msg in validate_license_field(entry.get("spdx"), entry.get("licenseEvidence"))
+    )
 
-    desc = entry.get("description")
-    if not isinstance(desc, str) or not desc.strip():
-        errors.append(f"{eid}: missing or empty description")
-    title = entry.get("title")
-    if not isinstance(title, str) or not title.strip():
-        errors.append(f"{eid}: missing or empty title")
-    creator = entry.get("creator")
-    if not isinstance(creator, str) or not creator.strip():
-        errors.append(f"{eid}: missing or empty creator")
+    for field in ("title", "creator", "description"):
+        val = entry.get(field)
+        if not isinstance(val, str) or not val.strip():
+            errors.append(f"{label}: missing or empty {field}")
+
+    quirks = entry.get("quirks")
+    if not isinstance(quirks, dict):
+        errors.append(f"{label}: quirks must be a JSON object")
+    key_map = entry.get("keyMap")
+    if not isinstance(key_map, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in key_map.items()
+    ):
+        errors.append(f"{label}: keyMap must be a JSON object mapping strings to strings")
 
     if len(rom_bytes) == 0:
-        errors.append(f"{eid}: ROM binary is empty (0 bytes)")
+        errors.append(f"{label}: ROM binary is empty (0 bytes)")
     if len(rom_bytes) > MAX_BASE_CHIP8_ROM_BYTES:
-        errors.append(f"{eid}: ROM exceeds max base CHIP-8 size ({len(rom_bytes)} > {MAX_BASE_CHIP8_ROM_BYTES})")
+        errors.append(
+            f"{label}: ROM exceeds max base CHIP-8 size ({len(rom_bytes)} > {MAX_BASE_CHIP8_ROM_BYTES})"
+        )
     declared_size = entry.get("sizeBytes")
-    if not isinstance(declared_size, int) or isinstance(declared_size, bool) or declared_size != len(rom_bytes):
-        errors.append(f"{eid}: sizeBytes mismatch (declared {declared_size!r}, actual {len(rom_bytes)})")
+    if (
+        not isinstance(declared_size, int)
+        or isinstance(declared_size, bool)
+        or declared_size != len(rom_bytes)
+    ):
+        errors.append(
+            f"{label}: sizeBytes mismatch (declared {declared_size!r}, actual {len(rom_bytes)})"
+        )
 
     actual_sha256 = sha256_hex(rom_bytes)
     declared_sha256 = entry.get("sha256")
     if not isinstance(declared_sha256, str) or not SHA256_RE.fullmatch(declared_sha256):
-        errors.append(f"{eid}: invalid sha256 format: {declared_sha256!r}")
+        errors.append(f"{label}: invalid sha256 format: {declared_sha256!r}")
     elif declared_sha256 != actual_sha256:
-        errors.append(f"{eid}: sha256 digest mismatch (declared {declared_sha256}, actual {actual_sha256})")
+        errors.append(
+            f"{label}: sha256 digest mismatch (declared {declared_sha256}, actual {actual_sha256})"
+        )
 
-    actual_blob = git_blob_sha1(rom_bytes)
-    declared_blob = entry.get("gitBlobSha1")
-    if not isinstance(declared_blob, str) or not SHA1_RE.fullmatch(declared_blob):
-        errors.append(f"{eid}: invalid gitBlobSha1 format: {declared_blob!r}")
-    elif declared_blob != actual_blob:
-        errors.append(f"{eid}: gitBlobSha1 mismatch (declared {declared_blob}, actual {actual_blob})")
+    if eid is not None:
+        expected_link = f"/try/system/chip8/cart/{to_kebab_slug(eid)}/?sha256={actual_sha256[:12]}"
+        if entry.get("deepLink") != expected_link:
+            errors.append(
+                f"{label}: deepLink mismatch (expected {expected_link!r}, got {entry.get('deepLink')!r})"
+            )
 
-    expected_link = f"/try/system/chip8/cart/{eid}/?sha256={actual_sha256[:12]}"
-    if entry.get("deepLink") != expected_link:
-        errors.append(f"{eid}: deepLink mismatch (expected {expected_link!r}, got {entry.get('deepLink')!r})")
-
-    if inventory_by_id is not None:
+    if inventory_by_id is not None and eid is not None:
         inv = inventory_by_id.get(eid)
         if inv is None:
             errors.append(f"{eid}: not present in inventory.json")
         else:
+            actual_blob = git_blob_sha1(rom_bytes)
             if inv.get("verdict") != APPROVED_BASE_VERDICT:
-                errors.append(f"{eid}: inventory verdict is {inv.get('verdict')!r}, not {APPROVED_BASE_VERDICT}")
+                errors.append(
+                    f"{eid}: inventory verdict is {inv.get('verdict')!r}, not {APPROVED_BASE_VERDICT}"
+                )
             if inv.get("platform") != "chip8":
-                errors.append(f"{eid}: inventory platform mismatch ({inv.get('platform')!r} != 'chip8')")
-            if inv.get("gitBlobSha1") != declared_blob:
-                errors.append(f"{eid}: manifest gitBlobSha1 differs from inventory.json")
+                errors.append(
+                    f"{eid}: inventory platform mismatch ({inv.get('platform')!r} != 'chip8')"
+                )
+            if inv.get("gitBlobSha1") != actual_blob:
+                errors.append(
+                    f"{eid}: ROM gitBlobSha1 mismatch against inventory.json ({actual_blob} != {inv.get('gitBlobSha1')})"
+                )
             if inv.get("sizeBytes") != declared_size:
                 errors.append(f"{eid}: manifest sizeBytes differs from inventory.json")
+            if inv.get("upstreamUrl") != upstream_url:
+                errors.append(f"{eid}: manifest upstreamUrl differs from inventory.json")
+            if inv.get("releaseDate") != entry.get("releaseDate"):
+                errors.append(f"{eid}: manifest releaseDate differs from inventory.json")
     return errors
 
 
 def fetch_url(url: str) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": "developing-today-chip8-importer/1.0"})
+    if not url.startswith(EXPECTED_RAW_PREFIX):
+        raise ValueError(f"refusing to fetch URL outside pinned roms prefix: {url!r}")
+    req = urllib.request.Request(
+        url, headers={"User-Agent": "developing-today-chip8-importer/1.0"}
+    )
     with urllib.request.urlopen(req, timeout=30) as resp:
         if resp.status != 200:
             raise OSError(f"HTTP {resp.status} fetching {url}")
-        return resp.read()
+        data = resp.read(MAX_BASE_CHIP8_ROM_BYTES + 1)
+        if len(data) > MAX_BASE_CHIP8_ROM_BYTES:
+            raise OSError(
+                f"remote ROM exceeded {MAX_BASE_CHIP8_ROM_BYTES} bytes before buffering: {url}"
+            )
+        return data
 
 
 def cmd_fetch_base(inventory_path: Path, roms_dir: Path, emit_json: bool) -> int:
+    if roms_dir.is_symlink():
+        print(f"error: refusing to use symlinked roms directory: {roms_dir}", file=sys.stderr)
+        return 2
     try:
         inventory = read_regular_json(inventory_path)
     except (OSError, ValueError) as exc:
@@ -472,6 +608,9 @@ def cmd_fetch_base(inventory_path: Path, roms_dir: Path, emit_json: bool) -> int
     for entry in approved:
         eid = entry["id"]
         dest = roms_dir / f"{eid}.ch8"
+        if dest.is_symlink():
+            print(f"error: refusing to touch symlink ROM path: {dest}", file=sys.stderr)
+            return 2
         if dest.exists():
             try:
                 existing = read_regular_bytes(dest)
@@ -485,7 +624,7 @@ def cmd_fetch_base(inventory_path: Path, roms_dir: Path, emit_json: bool) -> int
         url = entry["upstreamUrl"]
         try:
             data = fetch_url(url)
-        except (OSError, urllib.error.URLError) as exc:
+        except (OSError, ValueError, urllib.error.URLError) as exc:
             print(f"error: failed to fetch {eid} from {url}: {exc}", file=sys.stderr)
             return 2
         if len(data) == 0 or len(data) > MAX_BASE_CHIP8_ROM_BYTES:
@@ -585,6 +724,28 @@ def render_notices_markdown(cartridges: list[dict], cc0_text: str) -> str:
     return "\n".join(lines)
 
 
+def parse_notices_table_rows(notices_md: str) -> tuple[dict[str, str], list[str]]:
+    """Parse shipped ROM table rows so cartridgeId and sha256 are bound per row."""
+    row_hashes: dict[str, str] = {}
+    errors: list[str] = []
+    row_re = re.compile(
+        r"^\|\s*`([^`]+)`\s*\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|\s*\d+\s*\|\s*`([0-9a-f]{64})`\s*\|[^|]*\|\s*$"
+    )
+    for line_no, line in enumerate(notices_md.splitlines(), start=1):
+        if not line.startswith("| `"):
+            continue
+        match = row_re.fullmatch(line)
+        if not match:
+            errors.append(f"THIRD_PARTY_NOTICES.md line {line_no}: malformed ROM table row")
+            continue
+        cid, digest = match.group(1), match.group(2)
+        if cid in row_hashes:
+            errors.append(f"THIRD_PARTY_NOTICES.md duplicate table row for {cid}")
+            continue
+        row_hashes[cid] = digest
+    return row_hashes, errors
+
+
 def build_artifacts(inventory: dict, roms_dir: Path, cc0_text: str) -> tuple[dict, dict, str, list[str]]:
     errors = validate_inventory(inventory)
     if errors:
@@ -592,7 +753,7 @@ def build_artifacts(inventory: dict, roms_dir: Path, cc0_text: str) -> tuple[dic
 
     approved = sorted(
         (e for e in inventory["entries"] if e["verdict"] == APPROVED_BASE_VERDICT),
-        key=lambda e: e["id"],
+        key=lambda e: to_kebab_slug(e["id"]),
     )
     inv_by_id = {e["id"]: e for e in inventory["entries"]}
     cartridges: list[dict] = []
@@ -600,6 +761,7 @@ def build_artifacts(inventory: dict, roms_dir: Path, cc0_text: str) -> tuple[dic
 
     for entry in approved:
         eid = entry["id"]
+        slug = to_kebab_slug(eid)
         rom_file = roms_dir / f"{eid}.ch8"
         try:
             data = read_regular_bytes(rom_file)
@@ -607,11 +769,9 @@ def build_artifacts(inventory: dict, roms_dir: Path, cc0_text: str) -> tuple[dic
             errors.append(f"{eid}: cannot read ROM file: {exc}")
             continue
         digest = sha256_hex(data)
-        blob = git_blob_sha1(data)
         record = {
             "schema": "id.cartridge-manifest/v1",
-            "cartridgeId": f"chip8/{eid}",
-            "id": eid,
+            "cartridgeId": f"chip8/{slug}",
             "systemId": "chip8",
             "profileId": "chip8",
             "title": entry["title"],
@@ -621,16 +781,12 @@ def build_artifacts(inventory: dict, roms_dir: Path, cc0_text: str) -> tuple[dic
             "upstreamUrl": entry["upstreamUrl"],
             "upstreamRevision": entry["upstreamRevision"],
             "sha256": digest,
-            "gitBlobSha1": blob,
             "sizeBytes": len(data),
-            "romPath": f"pkgs/id/apps/chip8/cartridges/roms/{eid}.ch8",
             "description": entry["description"],
             "licenseEvidence": entry["licenseEvidence"],
             "quirks": entry.get("quirks", {}),
             "keyMap": entry.get("keyMap", {}),
-            "tickrate": entry.get("tickrate"),
-            "deepLink": f"/try/system/chip8/cart/{eid}/?sha256={digest[:12]}",
-            "status": "approved",
+            "deepLink": f"/try/system/chip8/cart/{slug}/?sha256={digest[:12]}",
         }
         entry_errors = validate_manifest_entry(record, data, inv_by_id)
         if entry_errors:
@@ -666,10 +822,19 @@ def build_artifacts(inventory: dict, roms_dir: Path, cc0_text: str) -> tuple[dic
         "cartridges": cartridges,
     }
     notice_json = {
-        "schema": "id.platform-notice/v1",
+        "schema": NOTICE_SCHEMA,
+        "systemId": NOTICE_SYSTEM_ID,
+        "component": NOTICE_COMPONENT,
+        "spdx": APPROVED_BASE_SPDX,
+        "upstreamUrl": PINNED_REPO,
+        "revision": PINNED_REVISION,
+        "attribution": NOTICE_ATTRIBUTION,
+        "evidence": NOTICE_EVIDENCE,
+        "commercialUse": True,
+        "copyleftFamily": "none",
+        "licenseText": cc0_text.strip(),
         "id": "chip8-archive",
         "title": "CHIP-8 Community Archive (Base CHIP-8 Subset)",
-        "spdx": APPROVED_BASE_SPDX,
         "archiveUrl": PINNED_REPO,
         "upstreamRevision": PINNED_REVISION,
         "programsJsonBlobSha1": PROGRAMS_JSON_BLOB_SHA1,
@@ -693,6 +858,9 @@ def cmd_generate(
     cc0_path: Path | None,
     emit_json: bool,
 ) -> int:
+    if roms_dir.is_symlink():
+        print(f"error: refusing to use symlinked roms directory: {roms_dir}", file=sys.stderr)
+        return 2
     try:
         inventory = read_regular_json(inventory_path)
         cc0_text = read_regular_bytes(cc0_path).decode("utf-8") if cc0_path else CC0_1_0_LEGALCODE
@@ -749,13 +917,24 @@ def cmd_verify(
     inv_by_id = {e["id"]: e for e in inventory["entries"]}
     expected_ids = {e["id"] for e in inventory["entries"] if e["verdict"] == APPROVED_BASE_VERDICT}
 
-    if not isinstance(manifest, dict) or manifest.get("schema") != "id.cartridge-manifest/v1":
-        errors.append("manifest.json schema must be 'id.cartridge-manifest/v1'")
+    if not isinstance(manifest, dict):
+        errors.append("manifest.json must be a JSON object")
         return emit_result(False, errors, {"mode": "verify"}, emit_json, code=1)
+    if manifest.get("schema") != "id.cartridge-manifest/v1":
+        errors.append("manifest.json schema must be 'id.cartridge-manifest/v1'")
+    if manifest.get("systemId") != "chip8":
+        errors.append("manifest.json systemId must be 'chip8'")
+    if manifest.get("profileId") != "chip8":
+        errors.append("manifest.json profileId must be 'chip8'")
+    if manifest.get("spdx") != APPROVED_BASE_SPDX:
+        errors.append(f"manifest.json spdx must be {APPROVED_BASE_SPDX!r}")
+    if manifest.get("sourceRepo") != PINNED_REPO:
+        errors.append(f"manifest.json sourceRepo must be {PINNED_REPO!r}")
     if manifest.get("upstreamRevision") != PINNED_REVISION:
         errors.append("manifest.json upstreamRevision is not pinned")
-    if manifest.get("policy", {}).get("noNC") is not True or manifest.get("policy", {}).get("noGPL") is not True:
-        errors.append("manifest.json policy must confirm noNC: true and noGPL: true")
+    policy = manifest.get("policy")
+    if not isinstance(policy, dict) or policy.get("noNC") is not True or policy.get("noGPL") is not True:
+        errors.append("manifest.json policy must be an object confirming noNC: true and noGPL: true")
 
     cartridges = manifest.get("cartridges")
     if not isinstance(cartridges, list):
@@ -763,17 +942,27 @@ def cmd_verify(
         return emit_result(False, errors, {"mode": "verify"}, emit_json, code=1)
 
     seen_ids: set[str] = set()
+    seen_cids: set[str] = set()
     manifest_by_cid: dict[str, dict] = {}
     total_bytes = 0
     for c in cartridges:
-        eid = c.get("id") if isinstance(c, dict) else None
-        if isinstance(eid, str):
+        if not isinstance(c, dict):
+            errors.append("manifest contains non-object entry")
+            continue
+        eid = extract_upstream_id(c.get("upstreamUrl"))
+        cid = c.get("cartridgeId")
+        if eid is not None:
             if eid in seen_ids:
                 errors.append(f"duplicate manifest id: {eid!r}")
                 continue
             seen_ids.add(eid)
-        if not is_safe_id(eid):
-            errors.append(f"manifest contains invalid/unsafe id: {eid!r}")
+        if isinstance(cid, str):
+            if cid in seen_cids:
+                errors.append(f"duplicate manifest cartridgeId: {cid!r}")
+                continue
+            seen_cids.add(cid)
+        if eid is None:
+            errors.append(f"manifest entry has invalid/unpinned upstreamUrl: {c.get('upstreamUrl')!r}")
             continue
         rom_file = roms_dir / f"{eid}.ch8"
         try:
@@ -783,8 +972,8 @@ def cmd_verify(
             continue
         total_bytes += len(data)
         errors.extend(validate_manifest_entry(c, data, inv_by_id))
-        if isinstance(c.get("cartridgeId"), str):
-            manifest_by_cid[c["cartridgeId"]] = c
+        if isinstance(cid, str):
+            manifest_by_cid[cid] = c
 
     if seen_ids != expected_ids:
         missing = sorted(expected_ids - seen_ids)
@@ -807,50 +996,99 @@ def cmd_verify(
             if child.is_symlink():
                 errors.append(f"symlink not allowed in roms dir: {child.name}")
                 continue
-            if child.suffix == ".ch8":
+            if child.suffix.lower() == ".ch8":
+                if child.suffix != ".ch8":
+                    errors.append(f"unexpected non-lowercase .ch8 extension in roms dir: {child.name}")
                 disk_ids.add(child.stem)
+            else:
+                errors.append(f"unexpected non-.ch8 file in roms dir: {child.name}")
         orphan = sorted(disk_ids - expected_ids)
         if orphan:
             errors.append(f"unexpected orphan .ch8 files in roms dir: {orphan}")
 
-    # Verify notice JSON fragment parity.
+    # Verify notice JSON fragment matches M1 id.license-notice/v1 AND CHIP-8 parity.
     if not isinstance(notice_json, dict):
         errors.append("chip8-archive.json must be a JSON object")
     else:
-        if notice_json.get("spdx") != APPROVED_BASE_SPDX:
-            errors.append("chip8-archive.json spdx must be CC0-1.0")
-        if notice_json.get("upstreamRevision") != PINNED_REVISION:
-            errors.append("chip8-archive.json upstreamRevision is not pinned")
-        if notice_json.get("noNC") is not True or notice_json.get("noGPL") is not True:
-            errors.append("chip8-archive.json must confirm noNC: true and noGPL: true")
+        expected_notice_header = {
+            "schema": NOTICE_SCHEMA,
+            "systemId": NOTICE_SYSTEM_ID,
+            "component": NOTICE_COMPONENT,
+            "spdx": APPROVED_BASE_SPDX,
+            "upstreamUrl": PINNED_REPO,
+            "revision": PINNED_REVISION,
+            "attribution": NOTICE_ATTRIBUTION,
+            "evidence": NOTICE_EVIDENCE,
+            "commercialUse": True,
+            "copyleftFamily": "none",
+            "id": "chip8-archive",
+            "archiveUrl": PINNED_REPO,
+            "upstreamRevision": PINNED_REVISION,
+            "programsJsonBlobSha1": PROGRAMS_JSON_BLOB_SHA1,
+            "archiveReadmeBlobSha1": ARCHIVE_README_BLOB_SHA1,
+            "noNC": True,
+            "noGPL": True,
+        }
+        for field, expected_val in expected_notice_header.items():
+            if notice_json.get(field) != expected_val:
+                errors.append(f"chip8-archive.json header field {field!r} mismatch")
+        notice_license = notice_json.get("licenseText")
+        if (
+            not isinstance(notice_license, str)
+            or "CC0 1.0 Universal" not in notice_license
+            or "Creative Commons Legal Code" not in notice_license
+        ):
+            errors.append("chip8-archive.json licenseText missing CC0-1.0 legal code")
+        if notice_json.get("totalCartridges") != len(manifest_by_cid):
+            errors.append("chip8-archive.json totalCartridges mismatch")
         notice_list = notice_json.get("cartridges")
         if not isinstance(notice_list, list):
             errors.append("chip8-archive.json cartridges must be a list")
         else:
-            notice_cids = {n.get("cartridgeId") for n in notice_list if isinstance(n, dict)}
-            if notice_cids != set(manifest_by_cid.keys()):
-                errors.append("chip8-archive.json cartridges do not match manifest.json 1:1")
+            seen_notice_cids: set[str] = set()
             for n in notice_list:
                 if not isinstance(n, dict):
                     errors.append("chip8-archive.json contains non-object entry")
                     continue
-                m = manifest_by_cid.get(n.get("cartridgeId"))
+                ncid = n.get("cartridgeId")
+                if not isinstance(ncid, str):
+                    errors.append("chip8-archive.json entry missing string cartridgeId")
+                    continue
+                if ncid in seen_notice_cids:
+                    errors.append(f"chip8-archive.json duplicate cartridgeId: {ncid!r}")
+                    continue
+                seen_notice_cids.add(ncid)
+                m = manifest_by_cid.get(ncid)
                 if not m:
                     continue
                 for field in ("title", "creator", "spdx", "sha256", "sizeBytes", "upstreamUrl"):
                     if n.get(field) != m.get(field):
-                        errors.append(f"chip8-archive.json {m['cartridgeId']} field mismatch: {field}")
+                        errors.append(f"chip8-archive.json {ncid} field mismatch: {field}")
+            if len(notice_list) != len(manifest_by_cid) or seen_notice_cids != set(
+                manifest_by_cid.keys()
+            ):
+                errors.append("chip8-archive.json cartridges do not match manifest.json 1:1")
 
-    # Verify THIRD_PARTY_NOTICES.md coverage.
+    # Verify THIRD_PARTY_NOTICES.md coverage with strict per-row (cartridgeId, sha256) binding.
     if "CC0 1.0 Universal" not in notices_md or "Creative Commons Legal Code" not in notices_md:
         errors.append("THIRD_PARTY_NOTICES.md missing CC0-1.0 legal code")
     if PINNED_REVISION not in notices_md:
         errors.append("THIRD_PARTY_NOTICES.md missing pinned commit revision")
     if "Submitting a pull request indicates that you're willing to adhere" not in notices_md:
         errors.append("THIRD_PARTY_NOTICES.md missing verbatim archive Readme.md license grant")
+    row_hashes, row_errors = parse_notices_table_rows(notices_md)
+    errors.extend(row_errors)
     for cid, m in manifest_by_cid.items():
-        if cid not in notices_md or m["sha256"] not in notices_md:
-            errors.append(f"THIRD_PARTY_NOTICES.md missing attribution or sha256 for {cid}")
+        if cid not in row_hashes:
+            errors.append(f"THIRD_PARTY_NOTICES.md missing table row for {cid}")
+        elif row_hashes[cid] != m["sha256"]:
+            errors.append(
+                f"THIRD_PARTY_NOTICES.md sha256 mismatch on row for {cid} "
+                f"(row {row_hashes[cid]} != manifest {m['sha256']})"
+            )
+    extra_rows = sorted(set(row_hashes.keys()) - set(manifest_by_cid.keys()))
+    if extra_rows:
+        errors.append(f"THIRD_PARTY_NOTICES.md contains unexpected extra rows: {extra_rows}")
 
     return emit_result(
         not errors,
@@ -905,11 +1143,11 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--verify", action="store_true", help="offline: verify inventory, ROM digests, manifest, and notices")
     mode.add_argument("--validate-rom", action="store_true", help="offline: validate one candidate manifest entry + ROM binary")
 
-    parser.add_argument("--inventory", type=nonempty_path, default=DEFAULT_INVENTORY, help="path to inventory.json")
-    parser.add_argument("--roms-dir", type=nonempty_path, default=DEFAULT_ROMS_DIR, help="directory containing .ch8 ROM files")
-    parser.add_argument("--manifest", type=nonempty_path, default=DEFAULT_MANIFEST, help="path to manifest.json")
-    parser.add_argument("--notice-json", type=nonempty_path, default=DEFAULT_NOTICE_JSON, help="path to chip8-archive.json")
-    parser.add_argument("--notices-md", type=nonempty_path, default=DEFAULT_NOTICES_MD, help="path to THIRD_PARTY_NOTICES.md")
+    parser.add_argument("--inventory", type=nonempty_path, default=None, help="path to inventory.json")
+    parser.add_argument("--roms-dir", type=nonempty_path, default=None, help="directory containing .ch8 ROM files")
+    parser.add_argument("--manifest", type=nonempty_path, default=None, help="path to manifest.json")
+    parser.add_argument("--notice-json", type=nonempty_path, default=None, help="path to chip8-archive.json")
+    parser.add_argument("--notices-md", type=nonempty_path, default=None, help="path to THIRD_PARTY_NOTICES.md")
     parser.add_argument("--cc0-legalcode", type=nonempty_path, default=None, help="optional CC0-1.0 legalcode.txt override for --generate")
     parser.add_argument("--candidate-json", type=nonempty_path, default=None, help="single candidate entry JSON for --validate-rom")
     parser.add_argument("--rom-file", type=nonempty_path, default=None, help="single ROM binary file for --validate-rom")
@@ -921,34 +1159,57 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.validate_rom:
-        if args.candidate_json is None or args.rom_file is None:
-            parser.error("--validate-rom requires both --candidate-json and --rom-file")
-    elif args.candidate_json is not None or args.rom_file is not None:
-        parser.error("--candidate-json and --rom-file are only valid with --validate-rom")
+    mode_flags = {
+        "inventory": args.inventory,
+        "roms-dir": args.roms_dir,
+        "manifest": args.manifest,
+        "notice-json": args.notice_json,
+        "notices-md": args.notices_md,
+        "cc0-legalcode": args.cc0_legalcode,
+        "candidate-json": args.candidate_json,
+        "rom-file": args.rom_file,
+    }
+    if args.fetch_base:
+        allowed = {"inventory", "roms-dir"}
+    elif args.generate:
+        allowed = {"inventory", "roms-dir", "manifest", "notice-json", "notices-md", "cc0-legalcode"}
+    elif args.verify:
+        allowed = {"inventory", "roms-dir", "manifest", "notice-json", "notices-md"}
+    else:
+        allowed = {"candidate-json", "rom-file"}
 
-    if args.cc0_legalcode is not None and not args.generate:
-        parser.error("--cc0-legalcode is only valid with --generate")
+    disallowed = [f"--{name}" for name, val in mode_flags.items() if val is not None and name not in allowed]
+    if disallowed:
+        parser.error(f"flag(s) not valid for selected mode: {', '.join(disallowed)}")
+
+    if args.validate_rom and (args.candidate_json is None or args.rom_file is None):
+        parser.error("--validate-rom requires both --candidate-json and --rom-file")
+
+    inventory = args.inventory if args.inventory is not None else DEFAULT_INVENTORY
+    roms_dir = args.roms_dir if args.roms_dir is not None else DEFAULT_ROMS_DIR
+    manifest = args.manifest if args.manifest is not None else DEFAULT_MANIFEST
+    notice_json = args.notice_json if args.notice_json is not None else DEFAULT_NOTICE_JSON
+    notices_md = args.notices_md if args.notices_md is not None else DEFAULT_NOTICES_MD
 
     if args.fetch_base:
-        return cmd_fetch_base(args.inventory, args.roms_dir, args.json)
+        return cmd_fetch_base(inventory, roms_dir, args.json)
     if args.generate:
         return cmd_generate(
-            args.inventory,
-            args.roms_dir,
-            args.manifest,
-            args.notice_json,
-            args.notices_md,
+            inventory,
+            roms_dir,
+            manifest,
+            notice_json,
+            notices_md,
             args.cc0_legalcode,
             args.json,
         )
     if args.verify:
         return cmd_verify(
-            args.inventory,
-            args.roms_dir,
-            args.manifest,
-            args.notice_json,
-            args.notices_md,
+            inventory,
+            roms_dir,
+            manifest,
+            notice_json,
+            notices_md,
             args.json,
         )
     return cmd_validate_rom(args.candidate_json, args.rom_file, args.json)
