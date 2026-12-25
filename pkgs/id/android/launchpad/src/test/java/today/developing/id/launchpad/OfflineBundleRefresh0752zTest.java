@@ -22,8 +22,8 @@ public final class OfflineBundleRefresh0752zTest {
     @Test
     public void parseCatalogDigestsPrefersWasmSha256AndFallsBackToSha256() {
         String json = "["
-                + "{"id":"chess","wasmSha256":"" + SHA_A + "","sha256":"" + SHA_B + ""},"
-                + "{"id":"sokoban","sha256":"" + SHA_C + ""}"
+                + "{\"id\":\"chess\",\"wasmSha256\":\"" + SHA_A + "\",\"sha256\":\"" + SHA_B + "\"},"
+                + "{\"id\":\"sokoban\",\"sha256\":\"" + SHA_C + "\"}"
                 + "]";
         Map<String, String> digests = OfflineBundleRefresh.parseCatalogDigests(json);
         assertEquals(2, digests.size());
@@ -36,8 +36,8 @@ public final class OfflineBundleRefresh0752zTest {
         assertTrue(OfflineBundleRefresh.parseCatalogDigests(null).isEmpty());
         assertTrue(OfflineBundleRefresh.parseCatalogDigests("").isEmpty());
         assertTrue(OfflineBundleRefresh.parseCatalogDigests("{}").isEmpty());
-        assertTrue(OfflineBundleRefresh.parseCatalogDigests("[{"id":"chess"}] trailing").isEmpty());
-        assertTrue(OfflineBundleRefresh.parseCatalogDigests("[{"id":"chess"").isEmpty());
+        assertTrue(OfflineBundleRefresh.parseCatalogDigests("[{\"id\":\"chess\"}] trailing").isEmpty());
+        assertTrue(OfflineBundleRefresh.parseCatalogDigests("[{\"id\":\"chess\"").isEmpty());
     }
 
     @Test

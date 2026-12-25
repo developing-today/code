@@ -1,0 +1,52 @@
+name: vm bench
+
+on:
+  schedule:
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vm-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  vm-bench:
+    name: VM benchmark & regression gate (#31724)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - name: Run VM benchmark and diagnostics panel tests
+        run: node --test pkgs/id/benchmarks/vm/run_vm_bench.test.mjs pkgs/id-explorer/platforms/diagnostics-panel.test.mjs
+
+      - name: Run regression checker unit tests
+        run: python3 -m unittest pkgs/id/benchmarks/vm/test_vm_bench.py
+
+      - name: Run deterministic VM benchmarks
+        run: node pkgs/id/benchmarks/vm/run_vm_bench.mjs --workload all --reps 3 --frames 120 --tier browser-wasm --isolation isolated --locality local --out /tmp/vm-bench-results.json
+
+      - name: Check schema, privacy, determinism, and repeated-p95 regression
+        run: python3 pkgs/id/benchmarks/vm/check_regression.py --results /tmp/vm-bench-results.json --baseline pkgs/id/benchmarks/vm/baselines.json --thresholds pkgs/id/benchmarks/vm/alerting-thresholds.json
+
+      - name: Upload benchmark results artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vm-bench-results
+          path: /tmp/vm-bench-results.json
+          retention-days: 14
+          if-no-files-found: error

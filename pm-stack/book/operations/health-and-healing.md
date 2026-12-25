@@ -26,7 +26,7 @@ Health-adjacent machine routes: `/api/author-identities` and `/api/admin/identit
 
 - The claimant mode file.
 - The backup last-run record.
-- User-unit and timer states for pm-git-sync, pm-projector-reconcile, pm-kaneo-sync-guard, and pm-dashboard-backup.
+- User-unit and timer states for `pm-git-sync`, `pm-projector-reconcile`, `pm-kaneo-sync-guard`, and `pm-dashboard-backup`, plus the collector's own `pm-host-health.timer`.
 
 The aggregator derives its watchdog tier items from that snapshot (#10141). A stale snapshot is a collector problem, not a service problem: check the timer before checking the services it reports on.
 

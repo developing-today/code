@@ -89,12 +89,13 @@ Model : {
     hints_used : U64,
     score : U64,
     campaign_score : U64,
+    debt : U64,
     round_started : Bool,
 }
 
 title = "Regex & Glob Tester"
 app_id = "regex-glob-test"
-help = "Enter match, glob, explain, set-pattern, set-glob, set-text, add-line, clear-text, run, replace <tpl>, expect-match, expect-no-match, clear-suite, run-suite, challenge, next, hint (alias clue), quit (alias giveup), save, load, presets, unsave, history, pin or unpin. Commands are case-insensitive. challenge starts a 3-round campaign: the suite and one-shot tools lock, each run-suite spends a try, hints spend a try and 15 points, next only works after a win, and reset restarts a round for a try (or retries a lost round for 50 points)."
+help = "Enter match, glob, explain, set-pattern, set-glob, set-text, add-line, clear-text, run, replace <tpl>, expect-match, expect-no-match, clear-suite, run-suite, challenge, next, hint (alias clue), quit (alias giveup), save, load, presets, unsave, history, pin or unpin. Commands are case-insensitive. challenge starts a 3-round campaign: the suite, one-shot tools, presets and history lock during a round and while it is paused, each run-suite spends a try, hints spend a try and 15 points (unpaid points become debt taken from the next win, and used hints stay used across retries), next only works after a win, and reset restarts a round for a try (or retries a lost round for 50 points, as debt if you cannot pay)."
 
 max_command_bytes : U64
 max_command_bytes = 4096
@@ -132,41 +133,52 @@ grade_of = |campaign| if campaign >= 500 { "S" } else if campaign >= 400 { "A" }
 max_attempts : U64, U64 -> U64
 max_attempts = |step, lap| {
     capped_step = if step > 2 { 2 } else { step }
-    lap_cost = if lap > 2 { 2 } else { lap }
+    lap_cost = if lap > 1 { 1 } else { lap }
     6 - capped_step - lap_cost
 }
+
+## A round quit mid-play (or abandoned after a loss) is paused, not over:
+## tools stay locked so pausing cannot become free trials or an oracle.
+paused : Model -> Bool
+paused = |model| model.game_phase == NoGame and model.round_started
+
+in_campaign : Model -> Bool
+in_campaign = |model| model.game_phase != NoGame or paused(model)
 
 status_lines : Model -> Str
 status_lines = |model| {
     goal = match model.game_phase {
         Playing => "Goal: round ${(model.game_step + 1).to_str()}/3 lap ${(model.game_lap + 1).to_str()} - pass all ${List.len(model.suite).to_str()} suite cases with set-pattern, then run-suite."
         Won => if model.game_step == 2 { "Goal met: campaign complete. Grade ${grade_of(model.campaign_score)}. next starts a harder lap." } else { "Goal met: round ${(model.game_step + 1).to_str()}/3 won. next loads the harder round." }
-        Lost => "Goal missed: round ${(model.game_step + 1).to_str()}/3 lost. reset retries it for 50 points."
-        NoGame => if model.round_started { "Goal: challenge resumes round ${(model.game_step + 1).to_str()}/3 with ${model.attempts_left.to_str()} tries kept (starter restored)." } else { "Goal: challenge starts a 3-round campaign; or build a suite (${List.len(model.suite).to_str()} loaded) and run-suite it." }
+        Lost => "Goal missed: round ${(model.game_step + 1).to_str()}/3 lost. reset retries it for 50 points (debt if unpaid); used hints stay used."
+        NoGame => if model.round_started { "Goal: challenge resumes round ${(model.game_step + 1).to_str()}/3 with ${model.attempts_left.to_str()} tries kept (starter restored). Tools stay locked while paused." } else { "Goal: challenge starts a 3-round campaign; or build a suite (${List.len(model.suite).to_str()} loaded) and run-suite it." }
     }
     danger = match model.game_phase {
-        Playing => "Danger: ${model.attempts_left.to_str()} tries left; run-suite, hint and reset each spend one. Suite and one-shot tools are locked."
-        Won => "Danger: none this round - score is banked and cannot be farmed by re-running."
-        Lost => "Danger: no tries left; retrying costs 50 points and hints reset."
-        NoGame => "Danger: starting a round locks the suite and one-shot tools until you win, lose or quit."
+        Playing => "Danger: ${model.attempts_left.to_str()} tries left; run-suite, hint and reset each spend one. Suite, one-shot tools, presets and history are locked."
+        Won => "Danger: none this round - score is banked and cannot be farmed by re-running; tools stay locked until next or quit."
+        Lost => "Danger: no tries left; retrying costs 50 points (debt if unpaid) and used hints stay used."
+        NoGame => if model.round_started { "Danger: paused round - tries, hints and debt are kept and tools stay locked; challenge resumes it." } else { "Danger: starting a round locks the suite, one-shot tools, presets and history until the campaign is banked." }
     }
     buttons = match model.game_phase {
         Playing => {
             base = ["[run-suite]"]
             with_hint = if model.hints_used < 2 and model.attempts_left > 1 { List.append(base, "[hint]") } else { base }
             with_reset = if model.attempts_left > 1 { List.append(with_hint, "[reset]") } else { with_hint }
-            List.concat(with_reset, ["[quit]", "[presets]", "[history]", "[help]"])
+            List.concat(with_reset, ["[quit]", "[help]"])
         }
-        Won => ["[next]", "[example]", "[quit]", "[presets]", "[history]", "[help]"]
-        Lost => ["[reset]", "[quit]", "[presets]", "[history]", "[help]"]
+        Won => ["[next]", "[quit]", "[help]"]
+        Lost => ["[reset]", "[quit]", "[help]"]
         NoGame =>
-            if !List.is_empty(model.suite) and model.wb_kind != NoPat {
+            if model.round_started {
+                ["[challenge]", "[help]"]
+            } else if !List.is_empty(model.suite) and ((model.wb_kind == RegexPat and pattern_parses(model)) or (model.wb_kind == GlobPat and glob_parses(model))) {
                 ["[example]", "[challenge]", "[run-suite]", "[presets]", "[history]", "[help]", "[reset]"]
             } else {
                 ["[example]", "[challenge]", "[presets]", "[history]", "[help]", "[reset]"]
             }
     }
-    "${goal}\n${danger}\nScore: ${model.score.to_str()} (campaign ${model.campaign_score.to_str()}, grade ${grade_of(model.campaign_score)})\nButtons: ${Str.join_with(buttons, " ")}"
+    debt_note = if model.debt > 0 { ", debt ${model.debt.to_str()} taken from the next win" } else { "" }
+    "${goal}\n${danger}\nScore: ${model.score.to_str()} (campaign ${model.campaign_score.to_str()}, grade ${grade_of(model.campaign_score)}${debt_note})\nButtons: ${Str.join_with(buttons, " ")}"
 }
 
 init : U64 -> Model
@@ -191,11 +203,12 @@ init = |seed| {
     hints_used: 0,
     score: 0,
     campaign_score: 0,
+    debt: 0,
     round_started: Bool.False,
 }
 
 has_ws : Model -> Bool
-has_ws = |model| model.wb_kind != NoPat or model.wb_pattern != "" or model.wb_text != "" or !List.is_empty(model.suite) or !List.is_empty(model.presets) or model.pinned or model.ws_rev > 0 or !List.is_empty(model.ws_history) or model.game_seed != 0 or model.game_step != 0 or model.game_lap != 0 or model.game_phase != NoGame or model.attempts_left != 0 or model.hints_used != 0 or model.score != 0 or model.campaign_score != 0 or model.round_started
+has_ws = |model| model.wb_kind != NoPat or model.wb_pattern != "" or model.wb_text != "" or !List.is_empty(model.suite) or !List.is_empty(model.presets) or model.pinned or model.ws_rev > 0 or !List.is_empty(model.ws_history) or model.game_seed != 0 or model.game_step != 0 or model.game_lap != 0 or model.game_phase != NoGame or model.attempts_left != 0 or model.hints_used != 0 or model.score != 0 or model.campaign_score != 0 or model.debt != 0 or model.round_started
 
 push_history : List(Str), Str -> List(Str)
 push_history = |hist, entry| {
@@ -288,7 +301,9 @@ reset_model = |model| match model.game_phase {
     Won => Commands.fail(model, "Round already won and banked - enter next for the harder round or quit to keep progress.")
     Lost => retry_lost(model)
     NoGame =>
-        if !has_ws(model) {
+        if model.round_started {
+            Commands.fail(model, "Round is paused - reset cannot wipe it or its tries, hints and debt. Enter challenge to resume it.")
+        } else if !has_ws(model) {
             init(model.game_seed)
         } else {
             bump_ws({ ..model, lines: [], command: "", wb_kind: NoPat, wb_pattern: "", wb_text: "", suite: [], ok: Bool.True, message: "Workbench cleared. Presets, pin, seed, score and campaign progress kept." }, "reset")
@@ -297,8 +312,8 @@ reset_model = |model| match model.game_phase {
 
 example : Model -> Model
 example = |model|
-    if model.game_phase == Playing or model.game_phase == Lost {
-        Commands.fail(model, "Example is locked during a round - it would be a free trial. Use set-pattern, then run-suite.")
+    if in_campaign(model) {
+        Commands.fail(model, "Example is locked during a campaign round (paused rounds included) - it would be a free trial. Use set-pattern, then run-suite, or bank progress with quit after a win.")
     } else {
         apply_plain(model, ["match", "^(\\w+)@(\\w+)\\.com$", "sam@mail.com"])
     }
@@ -320,39 +335,39 @@ apply_plain = |model, words| match lower_ascii(Commands.arg(words, 0)) {
 }
 
 locked_fail : Model, Str -> Model
-locked_fail = |model, what| Commands.fail(model, "${what} is locked during a challenge round - the suite is fixed and trials cost a try. Use set-pattern, run-suite, hint or quit.")
+locked_fail = |model, what| Commands.fail(model, "${what} is locked during a challenge round (paused rounds included) - the suite is fixed, trials cost a try, and presets/history could leak an earlier solution. Use set-pattern, run-suite, hint, challenge or quit.")
 
 apply_cmd : Model, Str, List(Str), U64 -> Model
 apply_cmd = |model, line, words, depth| match lower_ascii(Commands.arg(words, 0)) {
     "match" | "glob" | "explain" =>
-        if model.game_phase == Playing or model.game_phase == Lost { locked_fail(model, "One-shot testing") } else { apply_plain(model, words) }
+        if in_campaign(model) { locked_fail(model, "One-shot testing") } else { apply_plain(model, words) }
     "set-pattern" =>
-        if model.game_phase == Won or model.game_phase == Lost { Commands.fail(model, "Pattern is locked after the round ends - enter next, reset or quit.") } else { set_pattern(model, words) }
-    "set-glob" => if model.game_phase != NoGame { locked_fail(model, "set-glob") } else { set_glob(model, words) }
-    "set-text" => if model.game_phase != NoGame { locked_fail(model, "set-text") } else { set_text(model, line) }
-    "add-line" => if model.game_phase != NoGame { locked_fail(model, "add-line") } else { add_line(model, line) }
+        if model.game_phase == Won or model.game_phase == Lost { Commands.fail(model, "Pattern is locked after the round ends - enter next, reset or quit.") } else if paused(model) { locked_fail(model, "set-pattern") } else { set_pattern(model, words) }
+    "set-glob" => if in_campaign(model) { locked_fail(model, "set-glob") } else { set_glob(model, words) }
+    "set-text" => if in_campaign(model) { locked_fail(model, "set-text") } else { set_text(model, line) }
+    "add-line" => if in_campaign(model) { locked_fail(model, "add-line") } else { add_line(model, line) }
     "clear-text" =>
-        if model.game_phase != NoGame { locked_fail(model, "clear-text") } else if List.len(words) == 1 { bump_ws({ ..model, wb_text: "", lines: ["Subject text cleared."], ok: Bool.True, message: "Cleared workbench subject text." }, "clear-text") } else { Commands.fail(model, "Enter clear-text on its own.") }
+        if in_campaign(model) { locked_fail(model, "clear-text") } else if List.len(words) == 1 { bump_ws({ ..model, wb_text: "", lines: ["Subject text cleared."], ok: Bool.True, message: "Cleared workbench subject text." }, "clear-text") } else { Commands.fail(model, "Enter clear-text on its own.") }
     "run" =>
-        if model.game_phase == Playing or model.game_phase == Lost { locked_fail(model, "run") } else { run_workbench(model, words) }
+        if in_campaign(model) { locked_fail(model, "run") } else { run_workbench(model, words) }
     "replace" =>
-        if model.game_phase == Playing or model.game_phase == Lost { locked_fail(model, "replace") } else { run_replace(model, line, words) }
-    "expect-match" => if model.game_phase != NoGame { locked_fail(model, "Editing the suite") } else { add_suite_case(model, line, Bool.True) }
-    "expect-no-match" => if model.game_phase != NoGame { locked_fail(model, "Editing the suite") } else { add_suite_case(model, line, Bool.False) }
+        if in_campaign(model) { locked_fail(model, "replace") } else { run_replace(model, line, words) }
+    "expect-match" => if in_campaign(model) { locked_fail(model, "Editing the suite") } else { add_suite_case(model, line, Bool.True) }
+    "expect-no-match" => if in_campaign(model) { locked_fail(model, "Editing the suite") } else { add_suite_case(model, line, Bool.False) }
     "clear-suite" =>
-        if model.game_phase != NoGame { locked_fail(model, "Editing the suite") } else if List.len(words) == 1 { bump_ws({ ..model, suite: [], lines: ["Test suite cleared."], ok: Bool.True, message: "Cleared regression test suite." }, "clear-suite") } else { Commands.fail(model, "Enter clear-suite on its own.") }
+        if in_campaign(model) { locked_fail(model, "Editing the suite") } else if List.len(words) == 1 { bump_ws({ ..model, suite: [], lines: ["Test suite cleared."], ok: Bool.True, message: "Cleared regression test suite." }, "clear-suite") } else { Commands.fail(model, "Enter clear-suite on its own.") }
     "run-suite" | "test-suite" => run_suite(model, words)
     "challenge" => if List.len(words) == 1 { challenge(model) } else { Commands.fail(model, "Enter challenge on its own.") }
     "next" => if List.len(words) == 1 { next_round(model) } else { Commands.fail(model, "Enter next on its own.") }
     "hint" | "clue" => if List.len(words) == 1 { give_hint(model) } else { Commands.fail(model, "Enter hint on its own.") }
     "quit" | "giveup" | "give-up" => if List.len(words) == 1 { quit_game(model) } else { Commands.fail(model, "Enter quit on its own.") }
-    "save" => if model.game_phase != NoGame { locked_fail(model, "save") } else { save_preset(model, words) }
-    "load" => if model.game_phase != NoGame { locked_fail(model, "load") } else { load_preset(model, words, depth) }
-    "presets" => list_presets(model, words)
-    "unsave" => unsave_preset(model, words)
-    "history" => show_history(model, words)
-    "pin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.True, ok: Bool.True, message: "Workspace pinned for permanent backup." }, "pin") } else { Commands.fail(model, "Enter pin on its own.") }
-    "unpin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.False, ok: Bool.True, message: "Workspace unpinned (auto_saved)." }, "unpin") } else { Commands.fail(model, "Enter unpin on its own.") }
+    "save" => if in_campaign(model) { locked_fail(model, "save") } else { save_preset(model, words) }
+    "load" => if in_campaign(model) { locked_fail(model, "load") } else { load_preset(model, words, depth) }
+    "presets" => if in_campaign(model) { locked_fail(model, "presets") } else { list_presets(model, words) }
+    "unsave" => if in_campaign(model) { locked_fail(model, "unsave") } else { unsave_preset(model, words) }
+    "history" => if in_campaign(model) { locked_fail(model, "history") } else { show_history(model, words) }
+    "pin" => if in_campaign(model) { locked_fail(model, "pin") } else if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.True, ok: Bool.True, message: "Workspace pinned for permanent backup." }, "pin") } else { Commands.fail(model, "Enter pin on its own.") }
+    "unpin" => if in_campaign(model) { locked_fail(model, "unpin") } else if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.False, ok: Bool.True, message: "Workspace unpinned (auto_saved)." }, "unpin") } else { Commands.fail(model, "Enter unpin on its own.") }
     _ => Commands.fail(model, "Unknown command '${Commands.arg(words, 0)}'. Enter help for the command list; nothing changed.")
 }
 
@@ -667,18 +682,78 @@ spec_for = |seed, step, lap| {
                 hint_two: "Hint: one lowercase chunk, then zero or more hyphen-plus-chunk groups, anchored.",
             }
         }
+    ## Later laps change what passes, not just the try count, so a
+    ## memorised earlier-lap pattern fails: lap 2 admits plus/dot local
+    ## parts, uppercase hex and digits in slugs; lap 3 admits subdomains,
+    ## 8-digit hex and underscore slug joins; lap 4+ demands both twists.
     extra =
         if lap == 0 {
             []
+        } else if lap == 1 {
+            if content == 0 {
+                [{ text: "a.b@mail.com", want: Bool.False }, { text: "sam@mail.com.evil", want: Bool.False }]
+            } else if content == 1 {
+                [{ text: "#ABC", want: Bool.False }, { text: "#a1b2c34", want: Bool.False }]
+            } else {
+                [{ text: "a-b-c", want: Bool.True }, { text: "hello_world", want: Bool.False }]
+            }
+        } else if lap == 2 {
+            if content == 0 {
+                [{ text: "sam+tag@mail.com", want: Bool.True }, { text: "a.b@mail.com", want: Bool.True }, { text: "sam@mail.com.evil", want: Bool.False }]
+            } else if content == 1 {
+                [{ text: "#ABC", want: Bool.True }, { text: "#ABCDEF", want: Bool.True }, { text: "#a1b2c34", want: Bool.False }]
+            } else {
+                [{ text: "hello2-world", want: Bool.True }, { text: "2hello", want: Bool.False }, { text: "hello_world", want: Bool.False }]
+            }
+        } else if lap == 3 {
+            if content == 0 {
+                [{ text: "sam@sub.mail.com", want: Bool.True }, { text: "sam@mail.com.evil", want: Bool.False }, { text: "sam+tag@mail.com", want: Bool.False }]
+            } else if content == 1 {
+                [{ text: "#a1b2c3d4", want: Bool.True }, { text: "#a1b2c34", want: Bool.False }, { text: "#ABC", want: Bool.False }]
+            } else {
+                [{ text: "hello_world", want: Bool.True }, { text: "hello__world", want: Bool.False }, { text: "_hello", want: Bool.False }]
+            }
         } else if content == 0 {
-            [{ text: "a.b@mail.com", want: Bool.False }, { text: "sam@mail.com.evil", want: Bool.False }]
+            [{ text: "sam+tag@sub.mail.com", want: Bool.True }, { text: "a.b@mail.com", want: Bool.True }, { text: "sam@mail.com.evil", want: Bool.False }, { text: "sam..tag@mail.com", want: Bool.False }]
         } else if content == 1 {
-            [{ text: "#ABC", want: Bool.False }, { text: "#a1b2c34", want: Bool.False }]
+            [{ text: "#ABC", want: Bool.True }, { text: "#A1B2C3D4", want: Bool.True }, { text: "#a1b2c34", want: Bool.False }, { text: "#abcd", want: Bool.False }]
         } else {
-            [{ text: "a-b-c", want: Bool.True }, { text: "hello_world", want: Bool.False }]
+            [{ text: "hello2_world", want: Bool.True }, { text: "hello__world", want: Bool.False }, { text: "2hello", want: Bool.False }, { text: "hello-", want: Bool.False }]
         }
     lap_note = if lap == 0 { "" } else { " lap ${(lap + 1).to_str()}" }
-    { ..base, label: "Challenge ${(step + 1).to_str()}/3${lap_note}: ${base.label}", suite: List.concat(base.suite, extra) }
+    hint_one =
+        if lap == 0 {
+            base.hint_one
+        } else if lap == 1 {
+            if content == 0 { "Hint: this lap also rejects dotted local parts and anything trailing after the ending." } else if content == 1 { "Hint: this lap is lowercase-only and rejects 7 digits - exactly 3 or 6." } else { "Hint: this lap allows several hyphen joins but never underscores." }
+        } else if lap == 2 {
+            if content == 0 { "Hint: this lap admits plus tags and dotted local parts, but nothing trailing after the ending." } else if content == 1 { "Hint: this lap admits uppercase hex too - still exactly 3 or 6 digits." } else { "Hint: this lap admits digits inside chunks, but a slug still starts with a letter and never uses underscores." }
+        } else if lap == 3 {
+            if content == 0 { "Hint: this lap admits subdomains before the ending, but plus tags are out again." } else if content == 1 { "Hint: this lap admits 8-digit hex as a third length, lowercase only." } else { "Hint: this lap admits single underscores as joins too - never leading or doubled." }
+        } else if content == 0 {
+            "Hint: this lap admits plus/dot local parts and subdomains together; doubled dots and trailing junk still fail."
+        } else if content == 1 {
+            "Hint: this lap admits uppercase hex at 3, 6 or 8 digits - no other length."
+        } else {
+            "Hint: this lap admits digits and single underscore or hyphen joins; it still starts with a letter."
+        }
+    hint_two =
+        if lap == 0 {
+            base.hint_two
+        } else if lap == 1 {
+            if content == 0 { "Hint: plain word characters, @, word characters, escaped dot, ending - anchored, nothing after." } else if content == 1 { "Hint: (?:[0-9a-f]{3}|[0-9a-f]{6}) after the #, anchored." } else { "Hint: lowercase chunks joined by single hyphens, anchored." }
+        } else if lap == 2 {
+            if content == 0 { "Hint: local part is word chunks joined by single + or . separators, then @ and the anchored ending." } else if content == 1 { "Hint: widen the class to [0-9a-fA-F] inside the {3} / {6} alternation." } else { "Hint: first chunk starts [a-z] then may carry digits; hyphen joins follow." }
+        } else if lap == 3 {
+            if content == 0 { "Hint: domain is word chunks joined by dots and must still end with the ending, anchored." } else if content == 1 { "Hint: add a {8} branch to the (?:...|...) length alternation." } else { "Hint: joins are single [-_] separators between lowercase chunks." }
+        } else if content == 0 {
+            "Hint: separator-joined local chunks, @, dot-joined domain chunks ending in the ending - anchored."
+        } else if content == 1 {
+            "Hint: [0-9a-fA-F] with a {3} / {6} / {8} alternation after the #, anchored."
+        } else {
+            "Hint: letter-led alphanumeric chunks joined by single [-_] separators, anchored."
+        }
+    { ..base, label: "Challenge ${(step + 1).to_str()}/3${lap_note}: ${base.label}", suite: List.concat(base.suite, extra), hint_one, hint_two }
 }
 
 round_spec : Model -> ChallengeSpec
@@ -733,10 +808,23 @@ next_round = |model| {
     }
 }
 
+## Pay a point cost from score first; anything unpaid becomes debt that
+## the next win pays off, so hints and retries are never free at score 0
+## and the debt survives reset, quit and retry.
+pay_cost : Model, U64 -> Model
+pay_cost = |model, amount| {
+    if model.score >= amount {
+        { ..model, score: model.score - amount, campaign_score: sub_floor(model.campaign_score, amount) }
+    } else {
+        { ..model, score: 0, campaign_score: 0, debt: model.debt + (amount - model.score) }
+    }
+}
+
 retry_lost : Model -> Model
 retry_lost = |model| {
-    charged = { ..model, score: sub_floor(model.score, 50), campaign_score: sub_floor(model.campaign_score, 50), attempts_left: max_attempts(model.game_step, model.game_lap), hints_used: 0 }
-    start_round(charged, "Retry after a loss: 50 points charged, tries restored.")
+    paid = pay_cost(model, 50)
+    charged = { ..paid, attempts_left: max_attempts(model.game_step, model.game_lap) }
+    start_round(charged, "Retry after a loss: 50 points charged (debt ${charged.debt.to_str()}), tries restored, used hints stay used.")
 }
 
 give_hint : Model -> Model
@@ -751,14 +839,15 @@ give_hint = |model| {
         spec = round_spec(model)
         text = if model.hints_used == 0 { spec.hint_one } else { spec.hint_two }
         left = model.attempts_left - 1
-        bump_ws({ ..model, attempts_left: left, hints_used: model.hints_used + 1, score: sub_floor(model.score, 15), campaign_score: sub_floor(model.campaign_score, 15), lines: [text, "Hint cost: 1 try and 15 points. Tries left: ${left.to_str()}."], ok: Bool.True, message: "${text} Tries left: ${left.to_str()}." }, "hint")
+        paid = pay_cost(model, 15)
+        bump_ws({ ..paid, attempts_left: left, hints_used: model.hints_used + 1, lines: [text, "Hint cost: 1 try and 15 points (debt ${paid.debt.to_str()}). Tries left: ${left.to_str()}."], ok: Bool.True, message: "${text} Tries left: ${left.to_str()}." }, "hint")
     }
 }
 
 quit_game : Model -> Model
 quit_game = |model| match model.game_phase {
-    NoGame => Commands.fail(model, "No round to quit - enter challenge to start one.")
-    Playing => bump_ws({ ..model, game_phase: NoGame, lines: ["Round paused."], ok: Bool.True, message: "Paused. challenge resumes this round with ${model.attempts_left.to_str()} tries and ${model.hints_used.to_str()} hint(s) kept; the starter is restored and tool edits to the suite are discarded." }, "quit")
+    NoGame => if model.round_started { Commands.fail(model, "Round is already paused - enter challenge to resume it; tries, hints and debt are kept.") } else { Commands.fail(model, "No round to quit - enter challenge to start one.") }
+    Playing => bump_ws({ ..model, game_phase: NoGame, lines: ["Round paused."], ok: Bool.True, message: "Paused. challenge resumes this round with ${model.attempts_left.to_str()} tries, ${model.hints_used.to_str()} hint(s) and debt ${model.debt.to_str()} kept; the starter is restored and tools stay locked while paused." }, "quit")
     Won => {
         advanced =
             if model.game_step < 2 {
@@ -768,7 +857,7 @@ quit_game = |model| match model.game_phase {
             }
         bump_ws({ ..advanced, game_phase: NoGame, round_started: Bool.False, attempts_left: 0, hints_used: 0, lines: ["Progress banked."], ok: Bool.True, message: "Progress banked at score ${model.score.to_str()}. challenge starts the next round - the won round cannot be farmed." }, "quit")
     }
-    Lost => bump_ws({ ..model, game_phase: NoGame, lines: ["Round abandoned after a loss."], ok: Bool.True, message: "Abandoned. challenge retries this round and charges the 50-point loss penalty then." }, "quit")
+    Lost => bump_ws({ ..model, game_phase: NoGame, lines: ["Round abandoned after a loss."], ok: Bool.True, message: "Abandoned. challenge retries this round and charges the 50-point loss penalty then (as debt if unpaid); used hints stay used and tools stay locked." }, "quit")
 }
 
 run_suite_game : Model -> Model
@@ -789,19 +878,23 @@ run_suite_game = |model| match parse(model.wb_pattern) {
         all_ok = passed == total
         left = sub_floor(model.attempts_left, 1)
         gain = if all_ok { 100 + 25 * left } else { 0 }
-        new_score = model.score + gain
-        new_campaign = model.campaign_score + gain
+        debt_paid = if gain < model.debt { gain } else { model.debt }
+        net_gain = gain - debt_paid
+        new_score = model.score + net_gain
+        new_campaign = model.campaign_score + net_gain
+        new_debt = model.debt - debt_paid
         phase = if all_ok { Won } else if left == 0 { Lost } else { Playing }
+        debt_note = if debt_paid > 0 { " (${debt_paid.to_str()} paid hint/retry debt; debt left ${new_debt.to_str()})" } else { "" }
         verdict =
             if all_ok {
-                if model.game_step == 2 { "Campaign complete! +${gain.to_str()} points. Grade ${grade_of(new_campaign)}. Enter next for a harder lap or quit to bank progress." } else { "Round won! +${gain.to_str()} points. Enter next for the harder round." }
+                if model.game_step == 2 { "Campaign complete! +${net_gain.to_str()} points${debt_note}. Grade ${grade_of(new_campaign)}. Enter next for a harder lap or quit to bank progress." } else { "Round won! +${net_gain.to_str()} points${debt_note}. Enter next for the harder round." }
             } else if left == 0 {
-                "Round lost - no tries left. reset retries for 50 points, or quit and pay the penalty on return."
+                "Round lost - no tries left. reset retries for 50 points (debt if unpaid), or quit and pay the penalty on return."
             } else {
                 "Not yet: ${left.to_str()} tries left. Each run-suite spends one."
             }
         out = List.concat(List.map(results, |r| r.line), ["Suite: ${passed.to_str()}/${total.to_str()} passed", verdict, "Score: ${new_score.to_str()} (campaign ${new_campaign.to_str()})"])
-        bump_ws({ ..model, game_phase: phase, attempts_left: left, score: new_score, campaign_score: new_campaign, lines: out, ok: all_ok, message: verdict }, "run-suite")
+        bump_ws({ ..model, game_phase: phase, attempts_left: left, score: new_score, campaign_score: new_campaign, debt: new_debt, lines: out, ok: all_ok, message: verdict }, "run-suite")
     }
 }
 
@@ -809,6 +902,8 @@ run_suite : Model, List(Str) -> Model
 run_suite = |model, words| {
     if List.len(words) != 1 {
         Commands.fail(model, "Enter run-suite on its own.")
+    } else if paused(model) {
+        locked_fail(model, "run-suite")
     } else if model.game_phase == Playing {
         run_suite_game(model)
     } else if model.game_phase == Won or model.game_phase == Lost {
@@ -1789,7 +1884,10 @@ phase_str = |phase| match phase {
 game_check : Model -> U64
 game_check = |model| {
     suite_part = Str.join_with(List.map(model.suite, |tc| "${tc.text}=${json_bool_str(tc.want)}"), ",")
-    payload = "${model.game_seed.to_str()}|${model.game_step.to_str()}|${model.game_lap.to_str()}|${phase_str(model.game_phase)}|${model.attempts_left.to_str()}|${model.hints_used.to_str()}|${model.score.to_str()}|${model.campaign_score.to_str()}|${json_bool_str(model.round_started)}|${model.wb_pattern}|${model.wb_text}|${suite_part}"
+    base_payload = "${model.game_seed.to_str()}|${model.game_step.to_str()}|${model.game_lap.to_str()}|${phase_str(model.game_phase)}|${model.attempts_left.to_str()}|${model.hints_used.to_str()}|${model.score.to_str()}|${model.campaign_score.to_str()}|${json_bool_str(model.round_started)}|${model.wb_pattern}|${model.wb_text}|${suite_part}"
+    ## Debt joins the checksum only when nonzero, so snapshots written
+    ## before the debt field existed still verify exactly as before.
+    payload = if model.debt > 0 { "${base_payload}|debt=${model.debt.to_str()}" } else { base_payload }
     List.fold(Str.to_utf8(payload), 5381, |acc, b| (acc * 31 + b.to_u64()) % 1000000007)
 }
 
@@ -1804,21 +1902,90 @@ pattern_all_pass = |model| match parse(model.wb_pattern) {
 }
 
 game_bounds_ok : Model -> Bool
-game_bounds_ok = |model| model.game_seed <= 2 and model.game_step <= 2 and model.game_lap <= 999 and model.hints_used <= 2 and model.attempts_left <= 6 and model.score <= 100000000 and model.campaign_score <= model.score
+game_bounds_ok = |model| model.game_seed <= 2 and model.game_step <= 2 and model.game_lap <= 999 and model.hints_used <= 2 and model.attempts_left <= 6 and model.score <= 100000000 and model.campaign_score <= model.score and model.debt <= 100000000 and (model.score == 0 or model.debt == 0) and model.score % 5 == 0 and model.campaign_score % 5 == 0 and model.debt % 5 == 0
+
+## Best possible gain for winning a round on the first try, and the
+## best campaign/lifetime totals reachable at a given lap. A restored
+## score above these caps cannot have been earned, checksum or not.
+round_gain_cap : U64, U64 -> U64
+round_gain_cap = |step, lap| 100 + 25 * (max_attempts(step, lap) - 1)
+
+lap_gain_cap : U64 -> U64
+lap_gain_cap = |lap| round_gain_cap(0, lap) + round_gain_cap(1, lap) + round_gain_cap(2, lap)
+
+prev_laps_cap : U64 -> U64
+prev_laps_cap = |lap| if lap == 0 { 0 } else { lap_gain_cap(0) + 525 * (lap - 1) }
+
+steps_before_cap : U64, U64 -> U64
+steps_before_cap = |step, lap|
+    if step == 0 {
+        0
+    } else if step == 1 {
+        round_gain_cap(0, lap)
+    } else {
+        round_gain_cap(0, lap) + round_gain_cap(1, lap)
+    }
+
+score_caps_ok : Model -> Bool
+score_caps_ok = |model| {
+    campaign_cap =
+        match model.game_phase {
+            Won => steps_before_cap(model.game_step, model.game_lap) + round_gain_cap(model.game_step, model.game_lap)
+            Playing => steps_before_cap(model.game_step, model.game_lap)
+            Lost => steps_before_cap(model.game_step, model.game_lap)
+            NoGame =>
+                if model.round_started {
+                    steps_before_cap(model.game_step, model.game_lap)
+                } else if model.game_step > 0 {
+                    steps_before_cap(model.game_step, model.game_lap)
+                } else if model.game_lap > 0 {
+                    lap_gain_cap(model.game_lap - 1)
+                } else {
+                    0
+                }
+        }
+    total_cap =
+        if model.game_phase == NoGame and !model.round_started and model.game_step == 0 {
+            prev_laps_cap(model.game_lap)
+        } else {
+            prev_laps_cap(model.game_lap) + campaign_cap
+        }
+    model.campaign_score <= campaign_cap and model.score <= total_cap
+}
+
+pattern_parses : Model -> Bool
+pattern_parses = |model| match parse(model.wb_pattern) {
+    Ok(_) => Bool.True
+    Err(_) => Bool.False
+}
+
+glob_parses : Model -> Bool
+glob_parses = |model| match glob_node(model.wb_pattern) {
+    Ok(_) => Bool.True
+    Err(_) => Bool.False
+}
 
 ## A restored in-round state must be the canonical round for its
 ## seed/step/lap: fixed suite and subject, plausible tries, and a won
-## pattern that really passes (a lost one that really fails).
+## pattern that really passes (a lost one that really fails). Paused
+## rounds are canonical too; a banked NoGame state carries no tries or
+## hints. Lap 2+ suites from before the lap twists (the lap-1 extra
+## cases) still restore and upgrade on resume.
 canonical_game : Model -> Bool
 canonical_game = |model| {
     spec = round_spec(model)
-    base_ok = model.round_started and model.wb_kind == RegexPat and model.suite == spec.suite and model.wb_text == spec.text and model.attempts_left <= max_attempts(model.game_step, model.game_lap)
-    match model.game_phase {
-        NoGame => Bool.True
-        Playing => base_ok and model.attempts_left >= 1
-        Won => base_ok and model.attempts_left < max_attempts(model.game_step, model.game_lap) and pattern_all_pass(model)
-        Lost => base_ok and model.attempts_left == 0 and !pattern_all_pass(model)
-    }
+    legacy_spec = spec_for(model.game_seed, model.game_step, 1)
+    legacy_suite = legacy_spec.suite
+    suite_ok = model.suite == spec.suite or (model.game_lap >= 2 and model.suite == legacy_suite)
+    base_ok = model.round_started and model.wb_kind == RegexPat and suite_ok and model.wb_text == spec.text and model.attempts_left <= max_attempts(model.game_step, model.game_lap) and pattern_parses(model)
+    phase_ok =
+        match model.game_phase {
+            NoGame => if model.round_started { base_ok and (model.attempts_left >= 1 or !pattern_all_pass(model)) } else { model.attempts_left == 0 and model.hints_used == 0 }
+            Playing => base_ok and model.attempts_left >= 1
+            Won => base_ok and model.attempts_left < max_attempts(model.game_step, model.game_lap) and pattern_all_pass(model)
+            Lost => base_ok and model.attempts_left == 0 and !pattern_all_pass(model)
+        }
+    phase_ok and score_caps_ok(model)
 }
 
 preset_command_ok : Str -> Bool
@@ -1832,7 +1999,7 @@ snapshot = |model| {
     if !has_ws(model) {
         model.command
     } else {
-        "{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":${Line.json_quote(app_id)},\"command\":${Line.json_quote(model.command)},\"lines\":${json_str_list(model.lines)},\"message\":${Line.json_quote(model.message)},\"ok\":${json_bool_str(model.ok)},\"wb_kind\":${Line.json_quote(wb_kind_str(model.wb_kind))},\"wb_pattern\":${Line.json_quote(model.wb_pattern)},\"wb_text\":${Line.json_quote(model.wb_text)},\"suite\":${json_suite(model.suite)},\"pinned\":${json_bool_str(model.pinned)},\"ws_rev\":${model.ws_rev.to_str()},\"presets\":${json_presets(model.presets)},\"history\":${json_str_list(model.ws_history)},\"game_seed\":${model.game_seed.to_str()},\"game_step\":${model.game_step.to_str()},\"game_lap\":${model.game_lap.to_str()},\"game_phase\":${Line.json_quote(phase_str(model.game_phase))},\"attempts_left\":${model.attempts_left.to_str()},\"hints_used\":${model.hints_used.to_str()},\"score\":${model.score.to_str()},\"campaign_score\":${model.campaign_score.to_str()},\"round_started\":${json_bool_str(model.round_started)},\"game_check\":${game_check(model).to_str()}}"
+        "{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":${Line.json_quote(app_id)},\"command\":${Line.json_quote(model.command)},\"lines\":${json_str_list(model.lines)},\"message\":${Line.json_quote(model.message)},\"ok\":${json_bool_str(model.ok)},\"wb_kind\":${Line.json_quote(wb_kind_str(model.wb_kind))},\"wb_pattern\":${Line.json_quote(model.wb_pattern)},\"wb_text\":${Line.json_quote(model.wb_text)},\"suite\":${json_suite(model.suite)},\"pinned\":${json_bool_str(model.pinned)},\"ws_rev\":${model.ws_rev.to_str()},\"presets\":${json_presets(model.presets)},\"history\":${json_str_list(model.ws_history)},\"game_seed\":${model.game_seed.to_str()},\"game_step\":${model.game_step.to_str()},\"game_lap\":${model.game_lap.to_str()},\"game_phase\":${Line.json_quote(phase_str(model.game_phase))},\"attempts_left\":${model.attempts_left.to_str()},\"hints_used\":${model.hints_used.to_str()},\"score\":${model.score.to_str()},\"campaign_score\":${model.campaign_score.to_str()},\"debt\":${model.debt.to_str()},\"round_started\":${json_bool_str(model.round_started)},\"game_check\":${game_check(model).to_str()}}"
     }
 }
 
@@ -1963,9 +2130,10 @@ restore_json = |text| match RocJson.decode_bounded(text, 65536) {
                 hints_used: json_u64(doc, "hints_used", 2),
                 score: json_u64(doc, "score", 100000000),
                 campaign_score: json_u64(doc, "campaign_score", 100000000),
+                debt: json_u64(doc, "debt", 100000000),
                 round_started: json_bool_field(doc, "round_started"),
             }
-            has_game_fields = List.any(["game_seed", "game_step", "game_lap", "game_phase", "attempts_left", "hints_used", "score", "campaign_score", "round_started", "game_check"], |key| has_key(doc, key))
+            has_game_fields = List.any(["game_seed", "game_step", "game_lap", "game_phase", "attempts_left", "hints_used", "score", "campaign_score", "debt", "round_started", "game_check"], |key| has_key(doc, key))
             check_ok = if has_game_fields { has_key(doc, "game_check") and json_u64(doc, "game_check", 1000000006) == game_check(candidate) } else { Bool.True }
             if Str.count_utf8_bytes(wb_pattern) > max_pattern_bytes or Str.count_utf8_bytes(wb_text) > max_command_bytes or !check_ok or !game_bounds_ok(candidate) or !canonical_game(candidate) {
                 init(0)
@@ -2197,10 +2365,10 @@ expect {
     h1 = update(c1, 1, "hint")
     h2 = update(h1, 1, "CLUE")
     h3 = update(h2, 1, "hint")
-    paused = update(h2, 1, "quit")
-    resumed = update(paused, 1, "challenge")
+    paused_model = update(h2, 1, "quit")
+    resumed = update(paused_model, 1, "challenge")
     h1.ok and h1.attempts_left == 5 and h2.attempts_left == 4 and h2.hints_used == 2 and
-        !h3.ok and h3.attempts_left == 4 and paused.game_phase == NoGame and
+        !h3.ok and h3.attempts_left == 4 and paused_model.game_phase == NoGame and
         resumed.game_phase == Playing and resumed.attempts_left == 4 and resumed.hints_used == 2 and
         resumed.wb_pattern == c1.wb_pattern
 }
@@ -2217,7 +2385,7 @@ expect {
     farmed = update(won, 1, "run-suite")
     lost.game_phase == Lost and lost.attempts_left == 0 and Str.contains(lost.message, "Round lost") and
         !rerun.ok and !skipped.ok and retried.game_phase == Playing and retried.attempts_left == 6 and
-        won.game_phase == Won and won.score == 225 and !farmed.ok and farmed.score == 225 and
+        won.game_phase == Won and won.score == 175 and won.debt == 0 and retried.debt == 50 and !farmed.ok and farmed.score == 175 and
         Str.contains(view(lost), "Buttons: [reset] [quit]") and Str.contains(view(won), "Buttons: [next]")
 }
 
@@ -2247,4 +2415,80 @@ expect {
     forged = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"regex-glob-test\",\"command\":\"\",\"lines\":[],\"message\":\"won\",\"ok\":true,\"wb_kind\":\"regex\",\"wb_pattern\":\"^\\\\w+@\\\\w+\\\\.com$\",\"wb_text\":\"sam@mail.com\",\"suite\":[],\"pinned\":false,\"ws_rev\":9,\"presets\":[],\"history\":[],\"game_phase\":\"won\",\"score\":9999,\"campaign_score\":9999}")
     legacy.wb_pattern == "^\\d+$" and legacy.pinned and legacy.game_phase == NoGame and legacy.score == 0 and
         forged == init(0)
+}
+
+# Pausing is not an oracle: quit keeps tries/hints/debt and every tool,
+# preset and history stays locked until challenge resumes the round.
+expect {
+    c1 = update(init(0), 1, "challenge")
+    h1 = update(c1, 1, "hint")
+    paused_m = update(h1, 1, "quit")
+    trial = update(paused_m, 1, "match ^\\w+@\\w+\\.com$ sam@mail.com")
+    resumed = update(paused_m, 1, "challenge")
+    won = play_from(resumed, ["set-pattern ^\\w+@\\w+\\.com$", "run-suite"])
+    h1.debt == 15 and h1.score == 0 and paused_m.game_phase == NoGame and
+        !trial.ok and !update(paused_m, 1, "presets").ok and !update(paused_m, 1, "history").ok and
+        !update(paused_m, 1, "reset").ok and !update(paused_m, 1, "example").ok and
+        !update(paused_m, 1, "run-suite").ok and !update(paused_m, 1, "set-pattern ^\\w+@\\w+\\.com$").ok and
+        Str.contains(view(paused_m), "Buttons: [challenge] [help]") and
+        resumed.attempts_left == 5 and resumed.hints_used == 1 and resumed.debt == 15 and
+        won.game_phase == Won and won.score == 185 and won.debt == 0 and
+        restore(snapshot(paused_m)) == paused_m
+}
+
+# Presets/history saved before a round cannot leak its solution during
+# the round or after the win; banking with quit unlocks them again.
+expect {
+    tool = play_from(init(0), ["set-pattern ^\\w+@\\w+\\.com$", "save sol"])
+    c1 = update(tool, 1, "challenge")
+    won = play_from(c1, ["set-pattern ^\\w+@\\w+\\.com$", "run-suite"])
+    banked = update(won, 1, "quit")
+    !update(c1, 1, "presets").ok and !update(c1, 1, "history").ok and !update(c1, 1, "load sol").ok and
+        !update(won, 1, "presets").ok and !update(won, 1, "match a+ banana").ok and !update(won, 1, "example").ok and
+        Str.contains(view(won), "Buttons: [next] [quit] [help]") and
+        update(banked, 1, "presets").ok and restore(snapshot(won)) == won
+}
+
+# Hint debt and used hints survive losing and retrying: the retry adds
+# its 50 to the debt, no third hint is sold, and the win pays it all off.
+expect {
+    lost = play_from(init(0), ["challenge", "hint", "hint", "run-suite", "run-suite", "run-suite", "run-suite"])
+    retried = update(lost, 1, "reset")
+    third = update(retried, 1, "hint")
+    won = play_from(retried, ["set-pattern ^\\w+@\\w+\\.com$", "run-suite"])
+    lost.game_phase == Lost and lost.debt == 30 and retried.debt == 80 and retried.hints_used == 2 and
+        retried.attempts_left == 6 and !third.ok and third.debt == 80 and
+        won.game_phase == Won and won.score == 145 and won.debt == 0
+}
+
+# Later laps change what passes: the memorised lap-0/1 email pattern
+# fails lap 2 (plus/dot local parts now pass), the twist pattern wins.
+expect {
+    lap2 = play_from(init(0), ["challenge", "set-pattern ^\\w+@\\w+\\.com$", "run-suite", "next", "set-pattern ^#(?:[0-9a-f]{3}|[0-9a-f]{6})$", "run-suite", "next", "set-pattern ^[a-z]+(?:-[a-z]+)*$", "run-suite", "next", "set-pattern ^\\w+@\\w+\\.com$", "run-suite", "next", "set-pattern ^#(?:[0-9a-f]{3}|[0-9a-f]{6})$", "run-suite", "next", "set-pattern ^[a-z]+(?:-[a-z]+)*$", "run-suite", "next"])
+    memorised = play_from(lap2, ["set-pattern ^\\w+@\\w+\\.com$", "run-suite"])
+    twisted = play_from(memorised, ["set-pattern ^\\w+(?:[.+]\\w+)*@\\w+\\.com$", "run-suite"])
+    lap2.game_lap == 2 and List.len(lap2.suite) == 7 and memorised.game_phase == Playing and
+        twisted.game_phase == Won
+}
+
+# Reachable-state snapshot validation: even with a recomputed checksum,
+# unearned scores, banked tries/hints and non-canonical paused suites
+# are not states play can reach; the pre-twist lap suite still is.
+expect {
+    won = play_from(init(0), ["challenge", "set-pattern ^\\w+@\\w+\\.com$", "run-suite"])
+    paused_m = update(update(init(0), 1, "challenge"), 1, "quit")
+    lap2 = { ..update(init(0), 1, "challenge"), game_lap: 2, attempts_left: 5 }
+    legacy_spec = spec_for(0, 0, 1)
+    canonical_game(won) and !canonical_game({ ..won, score: 9995, campaign_score: 9995 }) and
+        !canonical_game({ ..won, game_phase: NoGame, round_started: Bool.False, attempts_left: 3 }) and
+        !canonical_game({ ..paused_m, suite: [] }) and !canonical_game({ ..paused_m, score: 100, campaign_score: 100 }) and
+        canonical_game({ ..lap2, suite: legacy_spec.suite }) and
+        restore(snapshot(won)) == won
+}
+
+# Button-only play reaches a loss: challenge, then run-suite until the
+# starter pattern burns every try; the deck then offers only reset/quit.
+expect {
+    lost = play_from(init(0), ["challenge", "run-suite", "run-suite", "run-suite", "run-suite", "run-suite", "run-suite"])
+    lost.game_phase == Lost and Str.contains(view(lost), "Buttons: [reset] [quit] [help]")
 }

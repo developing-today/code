@@ -71,12 +71,19 @@ letter = |bytes, i| match List.get(bytes, i) {
 # Level 1 is the original game: six jobs in eighteen turns. Each
 # rematch level removes a job, then a turn, down to four jobs in
 # fifteen turns at level 4 - exactly what the mirrored winning
-# route needs, so every level stays winnable in every valley.
+# route needs. Levels 5 and 6 cannot spare another job or turn,
+# so instead the dam breaks a turn earlier each time (turn 2,
+# then turn 1) and the limit follows the water in: the planning
+# window before the flood shrinks to nothing, yet the same route
+# still wins exactly inside the limit in every valley.
 job_limit : Model -> U64
 job_limit = |m| if m.level >= 3 { 4 } else { 7 - m.level }
 
 turn_limit : Model -> U64
-turn_limit = |m| if m.level >= 4 { 15 } else { 19 - m.level }
+turn_limit = |m| if m.level >= 6 { 13 } else { 19 - m.level }
+
+break_turn : Model -> U64
+break_turn = |m| if m.level >= 6 { 1 } else if m.level == 5 { 2 } else { 3 }
 
 start : U64, U64 -> Model
 start = |seed, level| {
@@ -170,7 +177,7 @@ soak = |m, i| {
 
 pulse : Model -> Model
 pulse = |m|
-    if m.turn < 3 {
+    if m.turn < break_turn(m) {
         m
     } else {
         List.fold(m.front, { ..m, front: [] }, |acc, i| List.fold(neighbours(i), acc, soak))
@@ -189,7 +196,7 @@ advance = |m, key| {
     # With no jobs left and no water moving, nothing can ever fill
     # the ponds again: call the drought now instead of making the
     # engineer wait out the remaining turns in a dead position.
-    stranded = next.turn >= 3 and next.front == [] and next.works >= job_limit(next)
+    stranded = next.turn >= break_turn(next) and next.front == [] and next.works >= job_limit(next)
     phase =
         if next.phase == "flooded" { "flooded" }
         else if next.ponds == 2 { "irrigated" }
@@ -206,15 +213,15 @@ help_text = "Commands: w/a/s/d or north/west/south/east move free; work (x) digs
 # word aliases are accepted so no typed command is a dead control.
 normalize : Str -> Str
 normalize = |key|
-    if key == "^" or key == "up" or key == "Up" or key == "north" or key == "North" or key == "n" or key == "W" { "w" }
-    else if key == "<" or key == "left" or key == "Left" or key == "west" or key == "West" or key == "A" { "a" }
-    else if key == "v" or key == "down" or key == "Down" or key == "south" or key == "South" or key == "S" { "s" }
-    else if key == ">" or key == "right" or key == "Right" or key == "east" or key == "East" or key == "e" or key == "D" { "d" }
-    else if key == "work" or key == "Work" or key == "dig" or key == "bank" or key == "build" or key == "enter" or key == " " or key == "X" { "x" }
-    else if key == "wait" or key == "Wait" or key == "pass" or key == "hold" or key == "Z" { "z" }
-    else if key == "restart" or key == "retry" or key == "again" or key == "Reset" { "reset" }
-    else if key == "continue" or key == "rematch" or key == "Next" { "next" }
-    else if key == "?" or key == "Help" { "help" }
+    if key == "^" or key == "[^]" or key == "[w]" or key == "up" or key == "Up" or key == "UP" or key == "north" or key == "North" or key == "NORTH" or key == "n" or key == "W" { "w" }
+    else if key == "<" or key == "[<]" or key == "[a]" or key == "left" or key == "Left" or key == "LEFT" or key == "west" or key == "West" or key == "WEST" or key == "A" { "a" }
+    else if key == "v" or key == "[v]" or key == "[s]" or key == "down" or key == "Down" or key == "DOWN" or key == "south" or key == "South" or key == "SOUTH" or key == "S" { "s" }
+    else if key == ">" or key == "[>]" or key == "[d]" or key == "right" or key == "Right" or key == "RIGHT" or key == "east" or key == "East" or key == "EAST" or key == "e" or key == "D" { "d" }
+    else if key == "work" or key == "Work" or key == "WORK" or key == "[work]" or key == "[Work]" or key == "[x]" or key == "dig" or key == "bank" or key == "build" or key == "enter" or key == " " or key == "X" { "x" }
+    else if key == "wait" or key == "Wait" or key == "WAIT" or key == "[wait]" or key == "[Wait]" or key == "[z]" or key == "pass" or key == "hold" or key == "Z" { "z" }
+    else if key == "restart" or key == "retry" or key == "again" or key == "Reset" or key == "RESET" or key == "[reset]" or key == "[Reset]" { "reset" }
+    else if key == "continue" or key == "rematch" or key == "Next" or key == "NEXT" or key == "[next]" or key == "[Next]" { "next" }
+    else if key == "?" or key == "Help" or key == "HELP" or key == "[help]" or key == "[Help]" { "help" }
     else { key }
 
 update : Model, U64, Str -> Model
@@ -228,7 +235,7 @@ update = |m, _pid, raw_key| {
         start(m.valley, m.level)
     } else if key == "next" {
         if m.phase == "irrigated" {
-            start(m.valley + 1, if m.level >= 4 { 4 } else { m.level + 1 })
+            start(m.valley + 1, if m.level >= 6 { 6 } else { m.level + 1 })
         } else {
             { ..m, notice: "Next valley is locked: fill both ponds first, or reset to retry this level." }
         }
@@ -269,6 +276,20 @@ score = |m| {
     100 * m.ponds + bonus
 }
 
+# Grade rewards slack kept and level reached, so an exact peak
+# win still out-grades a sloppy level-1 win. Losses grade on
+# ponds filled. Only shown once the run is over.
+grade : Model -> Str
+grade = |m|
+    if m.phase == "irrigated" {
+        merit = (job_limit(m) - m.works) + (turn_limit(m) - m.turn) + (m.level - 1)
+        if merit >= 5 { "S" } else if merit >= 3 { "A" } else if merit >= 1 { "B" } else { "C" }
+    } else if m.ponds >= 1 {
+        "D"
+    } else {
+        "F"
+    }
+
 view : Model -> Str
 view = |m| {
     title = "DELTA WORKS  Level ${m.level.to_str()}  Turn ${m.turn.to_str()}/${turn_limit(m).to_str()}  Jobs ${m.works.to_str()}/${job_limit(m).to_str()}  Score ${score(m).to_str()}"
@@ -281,17 +302,17 @@ view = |m| {
         if m.notice != "" and danger { "${m.notice}  DANGER: water at the village gate - bank it off!" }
         else if m.notice != "" { m.notice }
         else if m.phase == "irrigated" {
-            if m.level >= 4 {
-                "Valley saved at peak pressure!  Score ${score(m).to_str()}  Next surveys a new valley."
+            if m.level >= 6 {
+                "Valley saved at peak pressure!  Score ${score(m).to_str()}  Grade ${grade(m)}  Next surveys a new valley."
             } else {
-                "Valley saved!  Score ${score(m).to_str()}  Next valley is harder: fewer jobs and turns."
+                "Valley saved!  Score ${score(m).to_str()}  Grade ${grade(m)}  Next valley is harder."
             }
         }
-        else if m.phase == "flooded" { "Village flooded!  Score ${score(m).to_str()}  Reset to retry this level." }
-        else if m.phase == "drought" { "Drought!  Score ${score(m).to_str()}  Reset to retry this level." }
+        else if m.phase == "flooded" { "Village flooded!  Score ${score(m).to_str()}  Grade ${grade(m)}  Reset to retry this level." }
+        else if m.phase == "drought" { "Drought!  Score ${score(m).to_str()}  Grade ${grade(m)}  Reset to retry this level." }
         else if danger { "DANGER: water at the village gate - bank it off!" }
-        else if m.turn == 2 { "DANGER: the dam breaks next turn. Protect V!" }
-        else if m.turn < 2 { "Goal: fill both ponds, keep V dry. Dam breaks on turn 3." }
+        else if m.turn + 1 == break_turn(m) { "DANGER: the dam breaks next turn. Protect V!" }
+        else if m.turn < break_turn(m) { "Goal: fill both ponds, keep V dry. Dam breaks on turn ${break_turn(m).to_str()}." }
         else if m.front == [] { "No water is moving: dig beside standing water to wake it." }
         else if turns_left <= 3 { "DANGER: only ${turns_left.to_str()} turns left to fill both ponds!" }
         else if m.works >= job_limit(m) { "No jobs left: the water must finish the job. Keep V dry." }
@@ -319,7 +340,7 @@ view = |m| {
     tile = at(m.cells, m.pos)
     hint =
         if m.phase == "irrigated" {
-            if m.level >= 4 { "next for a new valley, reset to replay level 4" }
+            if m.level >= 6 { "next for a new valley, reset to replay level 6" }
             else { "next for a harder valley, reset to replay this level" }
         }
         else if m.phase != "in_progress" { "reset to retry this level" }
@@ -331,9 +352,9 @@ view = |m| {
     # The bracketed row is the declared button deck: every token is
     # a command update accepts, and only live commands are offered.
     buttons =
-        if m.phase == "irrigated" { "[next] [reset] [help]" }
-        else if m.phase != "in_progress" { "[reset] [help]" }
-        else { "[^] [<] [v] [>] [work] [wait] [help] [reset]" }
+        if m.phase == "irrigated" { "Buttons: [next] [reset] [help]" }
+        else if m.phase != "in_progress" { "Buttons: [reset] [help]" }
+        else { "Buttons: [^] [<] [v] [>] [work] [wait] [help] [reset]" }
     keys_line = "Type w/a/s/d, x or z, or the words north/west/south/east, work, wait, help, reset. Moving is free; work or wait costs one turn."
     "${title}\n${status}${board}\n${info}\n${buttons}\n${keys_line}"
 }
@@ -417,7 +438,7 @@ restore = |text| {
     suffixed = if n >= 7 { letter(bytes, n - 2) == "L" } else { Bool.False }
     level = if suffixed { digit(bytes, n - 1) } else { 1 }
     base_n = if suffixed { n - 2 } else { n }
-    if base_n < 5 or base_n > 59 or base_n % 3 != 2 or level < 1 or level > 4 {
+    if base_n < 5 or base_n > 59 or base_n % 3 != 2 or level < 1 or level > 6 {
         init(0)
     } else {
         indices = List.map_with_index(bytes, |_b, i| i)
@@ -467,7 +488,7 @@ agrees = |seed, tape| {
             next.cells == m.cells
         } else {
             changed = if k == "x" { edit(m) } else { m }
-            expected = if next.turn >= 3 { reference(changed.cells) } else { changed.cells }
+            expected = if next.turn >= break_turn(next) { reference(changed.cells) } else { changed.cells }
             filled = List.len(List.keep_if(expected, |p| p == "*"))
             expected == next.cells and next.ponds == filled
         }
@@ -559,11 +580,11 @@ expect {
 expect {
     # The declared button row is state-aware: only live commands
     # are offered, in play, after a win and after a loss.
-    Str.contains(view(init(0)), "[^] [<] [v] [>] [work] [wait] [help] [reset]")
+    Str.contains(view(init(0)), "Buttons: [^] [<] [v] [>] [work] [wait] [help] [reset]")
         and !Str.contains(view(init(0)), "[next]")
-        and Str.contains(view(won), "[next] [reset] [help]")
+        and Str.contains(view(won), "Buttons: [next] [reset] [help]")
         and !Str.contains(view(won), "[work]")
-        and Str.contains(view(flooded), "[reset] [help]")
+        and Str.contains(view(flooded), "Buttons: [reset] [help]")
         and !Str.contains(view(flooded), "[work]")
         and !Str.contains(view(flooded), "[next]")
 }
@@ -577,14 +598,14 @@ expect {
         and update(flooded, 1, "next").notice != ""
 }
 expect {
-    # The peak level is still winnable by the same route, exactly
-    # inside its four jobs and fifteen turns, and still losable.
+    # Level 4 is still winnable by the same route, exactly inside
+    # its four jobs and fifteen turns, and still losable.
     peak_won = play(start(0, 4), route)
     peak_lost = play(start(0, 4), "zzzzzzzzzzzzz")
     peak_won.phase == "irrigated" and peak_won.turn == 15 and peak_won.works == 4
         and score(peak_won) == 1450
         and peak_lost.phase == "flooded"
-        and update(peak_won, 1, "next").level == 4
+        and update(peak_won, 1, "next").level == 5
 }
 expect {
     # Harder levels snapshot with the additive suffix and restore
@@ -598,3 +619,47 @@ expect {
 expect Str.contains(view(play(init(0), "zzzzzzzzzzzz")), "DANGER")
 expect restore("D1100x00") == init(0) and restore("D2100") == init(0) and restore("D11c9") == init(0)
 expect restore("${snapshot(won)}z97") == init(0) and restore("D11") == init(0)
+
+expect {
+    # Levels 5 and 6 break the dam earlier instead of going flat:
+    # the same route still wins exactly at the limit, waiting
+    # still floods (sooner), and next caps at level 6.
+    l5_won = play(start(0, 5), route)
+    break_turn(start(0, 5)) == 2 and break_turn(start(0, 6)) == 1
+        and l5_won.phase == "irrigated" and l5_won.turn == 14 and score(l5_won) == 1700
+}
+expect {
+    l6_won = play(start(0, 6), route)
+    l6_won.phase == "irrigated" and l6_won.turn == 13 and score(l6_won) == 1950
+        and grade(l6_won) == "S" and grade(won) == "S" and grade(flooded) == "F"
+}
+expect {
+    l6_won = play(start(0, 6), route)
+    l6_lost = play(start(0, 6), "zzzzzzzzzzz")
+    l6_lost.phase == "flooded" and l6_lost.turn == 11
+        and update(l6_won, 1, "next").level == 6
+        and Str.contains(view(start(0, 6)), "DANGER: the dam breaks next turn")
+}
+expect {
+    l6_won = play(start(0, 6), route)
+    # Trailing waits after the win set a run-over notice; the
+    # transient notice is not saved, everything else restores.
+    restore(snapshot(l6_won)) == { ..l6_won, notice: "" }
+        and restore("${snapshot(won)}L7") == init(0)
+}
+expect {
+    # Button-only path: the declared deck tokens verbatim, brackets
+    # and all, play the whole game to a win; all-caps words and
+    # bracketed words drive the same commands in the text box.
+    deck = ["[work]", "[v]", "[v]", "[v]", "[>]", "[work]", "[<]", "[<]", "[v]", "[v]", "[work]", "[>]", "[>]", "[>]", "[>]", "[v]", "[work]"]
+    dug = List.fold(deck, init(0), |m, k| update(m, 1, k))
+    button_won = List.fold(["[wait]", "[wait]", "[wait]", "[wait]", "[wait]", "[wait]", "[wait]", "[wait]", "[wait]", "[wait]", "[wait]"], dug, |m, k| update(m, 1, k))
+    button_won == won
+        and update(init(0), 1, "WORK") == play(init(0), "x")
+        and update(init(0), 1, "[Wait]") == play(init(0), "z")
+        and update(init(0), 1, "NORTH") == play(init(0), "w")
+        and update(won, 1, "[next]").level == 2
+        and update(won, 1, "RESET") == init(0)
+        and Str.contains(view(won), "Grade S")
+        and Str.contains(view(flooded), "Grade F")
+}

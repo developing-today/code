@@ -8,7 +8,7 @@ akari-lightup 589824 # measured 456084 bytes, 2026-12-25
 aquarium-stocking 655360 # measured 576786 bytes, 2026-12-25
 archivists-conspiracy 655360 # measured 563559 bytes, 2026-12-23
 bastion-turn 1638400 # measured 1382192 bytes, 2026-12-25
-bill-split 458752 # measured 413382 bytes, 2026-12-25
+bill-split 524288 # measured 476269 bytes, 2026-12-25
 bloodline-ascent 26542080 # measured 23031081 bytes, 2026-12-25
 bookmarks 589824 # measured 490765 bytes, 2026-12-25
 bridge 524288 # measured 427301 bytes, 2026-12-25
@@ -23,7 +23,7 @@ case-slug-convert 655360 # measured 540761 bytes, 2026-12-25
 checklist 589824 # measured 492816 bytes, 2026-12-23
 chess 589824 # measured 507585 bytes, 2026-12-25
 chmod-bitmask 589824 # measured 532093 bytes, 2026-12-25
-chomper-maze 983040 # measured 865993 bytes, 2026-12-23
+chomper-maze 1310720 # measured 1085030 bytes, 2026-12-25
 colony 524288 # measured 457774 bytes, 2026-12-25
 compost-ratio 720896 # measured 628835 bytes, 2026-12-23
 contacts 524288 # measured 440254 bytes, 2026-12-25
@@ -33,7 +33,7 @@ cribbage 589824 # measured 497279 bytes, 2026-12-25
 cron-explain 655360 # measured 591686 bytes, 2026-12-25
 daily-lexicon 458752 # measured 411167 bytes, 2026-12-25
 data-schema-format 786432 # measured 630458 bytes, 2026-12-25
-deck-delver 6422528 # measured 5810626 bytes, 2026-12-24
+deck-delver 8781824 # measured 7624345 bytes, 2026-12-25
 default-view 524288 # measured 416238 bytes, 2026-12-25
 dice-notation-lab 524288 # measured 433079 bytes, 2026-12-24
 diplomacy-at-dawn 1966080 # measured 1743528 bytes, 2026-12-23
@@ -76,12 +76,12 @@ laundry-symbols 655360 # measured 582220 bytes, 2026-12-25
 layout 720896 # measured 641830 bytes, 2026-12-24
 liars-dice 524288 # measured 449397 bytes, 2026-12-25
 loan-debt-amortizer 655360 # measured 546926 bytes, 2026-12-25
-log-trace-slicer 589824 # measured 510218 bytes, 2026-12-25
+log-trace-slicer 720896 # measured 611517 bytes, 2026-12-25
 lounge 655360 # measured 538104 bytes, 2026-12-25
 markdown-table-pivot 720896 # measured 575475 bytes, 2026-12-25
 masyu 655360 # measured 526392 bytes, 2026-12-25
 mexican-train 524288 # measured 414243 bytes, 2026-12-25
-mini-crossword 524288 # measured 467221 bytes, 2026-12-25
+mini-crossword 655360 # measured 564035 bytes, 2026-12-25
 notebook 524288 # measured 437482 bytes, 2026-12-23
 oh-hell 524288 # measured 421256 bytes, 2026-12-25
 ohms-led-divider 655360 # measured 529721 bytes, 2026-12-25
@@ -130,3 +130,10 @@ url-codec 589824 # measured 463868 bytes, 2026-12-25
 vaultbreak 851968 # measured 735511 bytes, 2026-12-25
 whiteboard 524288 # measured 430359 bytes, 2026-12-25
 wireguard-planner 589824 # measured 500808 bytes, 2026-12-25
+awg-wire-drop 524288 # measured 411146 bytes, 2026-12-25
+boids-flock 524288 # measured 422356 bytes, 2026-12-25
+calc-graph 524288 # measured 413514 bytes, 2026-12-25
+mortgage-refinance 524288 # measured 416363 bytes, 2026-12-25
+sokoban 917504 # measured 794110 bytes, 2026-12-25
+sonar-hunt 524288 # measured 443936 bytes, 2026-12-25
+unit-price 524288 # measured 416734 bytes, 2026-12-25
