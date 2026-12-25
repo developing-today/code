@@ -55,10 +55,11 @@ pub fn chain_exposure_bounds(chain: &[Grant], profile: &Profile) -> Vec<OfflineE
         .collect()
 }
 
-/// How long the chain can still act offline if revoked at `revoked_at`
-/// (UTC unix seconds), per permission, assuming the local authority
-/// frontier was current at that instant. A permission whose chain has
-/// already expired is reported with zero.
+/// How long the chain can still act offline if revoked at `revoked_at`.
+///
+/// `revoked_at` is UTC unix seconds, and the local authority frontier is
+/// assumed current at that instant. A permission whose chain has already
+/// expired is reported with zero.
 #[must_use]
 pub fn remaining_exposure_at(
     chain: &[Grant],
@@ -183,7 +184,11 @@ mod tests {
 
     #[test]
     fn a_chain_keeps_only_shared_permissions_at_the_smallest_bound() {
-        let root = grant(0, 1_000, &[Permission::Read, Permission::Append, Permission::Delegate]);
+        let root = grant(
+            0,
+            1_000,
+            &[Permission::Read, Permission::Append, Permission::Delegate],
+        );
         let leaf = grant(100, 400, &[Permission::Read, Permission::Append]);
         let bounds = chain_exposure_bounds(&[root.clone(), leaf.clone()], &profile(200));
         let summaries: Vec<ExposureSummary> = bounds.iter().map(ExposureSummary::from).collect();
@@ -203,7 +208,7 @@ mod tests {
         assert!(bounds.iter().all(|bound| bound.scope == leaf.scope));
         assert_eq!(chain_exposure_bounds(&[], &profile(200)), Vec::new());
         assert_eq!(
-            chain_exposure_bounds(&[root.clone()], &profile(200)),
+            chain_exposure_bounds(std::slice::from_ref(&root), &profile(200)),
             root.offline_exposure_bounds(&profile(200))
         );
     }

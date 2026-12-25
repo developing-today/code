@@ -244,10 +244,10 @@ static COMPILED_MODULES: std::sync::Mutex<Vec<((RuntimeProfile, [u8; 32]), Engin
     std::sync::Mutex::new(Vec::new());
 
 /// Engine and compilation-cache identity. Profiles are explicit: existing
-/// callers keep legacy semantics; this does not certify StrictV1 replay.
+/// callers keep legacy semantics. Only `StrictV1` is replay-certified.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RuntimeProfile {
-    /// Existing on-demand sandbox configuration (not certified StrictV1).
+    /// Existing on-demand sandbox configuration (not replay-certified).
     #[default]
     LegacyV1,
     /// Bounded, CoW-initialized hub pool. Hosts must opt in explicitly.
@@ -311,23 +311,18 @@ const POOLED_HUB_SLOTS: u32 = 128;
 const POOLED_HUB_MEMORY_BYTES: usize = 16 * 1024 * 1024;
 
 fn profile_engine(profile: RuntimeProfile) -> Result<Engine> {
-    if profile == RuntimeProfile::LegacyV1 {
-        return sandbox_engine();
-    }
-    if profile == RuntimeProfile::StrictV1 {
-        static STRICT: std::sync::OnceLock<std::result::Result<Engine, String>> =
-            std::sync::OnceLock::new();
-        return STRICT
-            .get_or_init(|| new_sandbox_engine(profile, 0).map_err(|e| e.to_string()))
-            .clone()
-            .map_err(anyhow::Error::msg);
-    }
     // Share the allocator across ALL modules; a pool per module would
     // multiply the host's slot budget. Initialization failure is stable.
     static POOLED: std::sync::OnceLock<std::result::Result<Engine, String>> =
         std::sync::OnceLock::new();
-    POOLED
-        .get_or_init(|| new_sandbox_engine(profile, POOLED_HUB_SLOTS).map_err(|e| e.to_string()))
+    static STRICT: std::sync::OnceLock<std::result::Result<Engine, String>> =
+        std::sync::OnceLock::new();
+    let (cell, slots) = match profile {
+        RuntimeProfile::LegacyV1 => return sandbox_engine(),
+        RuntimeProfile::PooledHubV1 => (&POOLED, POOLED_HUB_SLOTS),
+        RuntimeProfile::StrictV1 => (&STRICT, 0),
+    };
+    cell.get_or_init(|| new_sandbox_engine(profile, slots).map_err(|e| e.to_string()))
         .clone()
         .map_err(anyhow::Error::msg)
 }
