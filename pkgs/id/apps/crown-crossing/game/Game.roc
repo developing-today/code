@@ -109,7 +109,7 @@ commit = |m, code| {
 cpu_code : Model -> U64
 cpu_code = |m|
     List.fold(List.map_with_index(m.board, |_pawn, i| i), { code: 48, score: 0 }, |best, src|
-        List.fold([0, 1, 2], best, |acc, action|
+        List.fold([0, 1, 2], best, |acc, action| {
             dst = target(m.board, "B", src, action)
             if dst >= 16 {
                 acc
@@ -119,7 +119,8 @@ cpu_code = |m|
                 took = if action > 0 { 40 } else { 0 }
                 score = won + took + dst
                 if score > acc.score { { code: code, score: score } } else { acc }
-            })).code
+            }
+        })).code
 
 # One player move plus the CPU reply. `commit` stays pure so
 # snapshot replay (which records both sides' moves) is unchanged.
