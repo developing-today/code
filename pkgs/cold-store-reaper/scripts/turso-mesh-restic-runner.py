@@ -206,7 +206,10 @@ def export_one(db, stage_dir, export_cmd):
         .replace("{dump}", str(dump))
         .replace("{sqlite}", str(sqlite))
     )
-    proc = _run(shlex.split(template))
+    # Class-B mode writes one machine-readable JSON record to stdout. Keep
+    # exporter progress on stderr so it cannot corrupt that record when the
+    # daily wrapper captures runner stdout.
+    proc = _run(shlex.split(template), stdout=sys.stderr)
     if proc.returncode != 0:
         raise RuntimeError("export command failed (exit %d)" % proc.returncode)
     if not dump.is_file() or not sqlite.is_file():
