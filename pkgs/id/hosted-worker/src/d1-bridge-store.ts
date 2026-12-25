@@ -38,6 +38,7 @@ import {
   RANGE_BUCKET_SHIFT,
   type HeldEvent,
   type IngestOutcome,
+  type PullWindow,
   type RangeBucket,
   type WaitingLimits,
 } from "./bridge-store.ts";
@@ -997,12 +998,19 @@ export class D1BridgeStore {
    * at most `maxEvents` of them. Frontiers are the resumption
    * mechanism: a caller that lost its state passes none and replays
    * from the start. */
-  async eventsFrom(positions: ReadonlyMap<string, number>, maxEvents: number): Promise<D1EventPage> {
+  async eventsFrom(
+    positions: ReadonlyMap<string, number>,
+    maxEvents: number,
+    window: PullWindow = {},
+  ): Promise<D1EventPage> {
     if (!Number.isSafeInteger(maxEvents) || maxEvents < 1) {
       throw new Error("maxEvents must be a positive integer");
     }
     const events: D1StoredEvent[] = [];
-    const tops = await this.syncTops();
+    // #31335: only the caller's window, and whether any author lies
+    // past it, which the caller then pulls with the next window.
+    const tops = await this.syncTops(window.from, window.until);
+    const beyond = window.until === undefined ? false : await this.anyAuthorFrom(window.until);
     // An author the caller already holds through its highest entry
     // has nothing to send: it is not read at all (#22870's sync note).
     const wanted: { author: string; from: number; estimate: number }[] = [];
@@ -1052,18 +1060,27 @@ export class D1BridgeStore {
         if (events.length === maxEvents) {
           // The page is full exactly at this author's end; anything a
           // later author holds beyond its frontier is still more.
-          return { events, more: anyBeyond(tops, positions, author) };
+          return { events, more: beyond || anyBeyond(tops, positions, author) };
         }
       }
     }
-    return { events, more: false };
+    return { events, more: beyond };
+  }
+
+  /** Whether the store knows any author at or after `from`. */
+  private async anyAuthorFrom(from: string): Promise<boolean> {
+    const row = await this.db
+      .prepare(`SELECT 1 AS x FROM (${KNOWN_AUTHORS}) a WHERE a.author >= ? LIMIT 1`)
+      .bind(from)
+      .first();
+    return row !== null;
   }
 
   /** Each author's highest sequence number across the sync set
    * (stored events, proof headers, waiting events), in author order.
    * One query, so a pull costs one read per author that has
    * something to send, not one per author it knows. */
-  private async syncTops(): Promise<Map<string, number>> {
+  private async syncTops(from?: string, until?: string): Promise<Map<string, number>> {
     // Per-author MAX on each table's (author, seq) index: a seek per
     // author, not a scan of every event. -1 marks an author with no
     // entry, which no frontier can be behind.
@@ -1073,9 +1090,9 @@ export class D1BridgeStore {
            COALESCE((SELECT MAX(seq) FROM bridge_events e WHERE e.author = a.author), -1),
            COALESCE((SELECT MAX(seq) FROM bridge_proof_headers p WHERE p.author = a.author), -1),
            COALESCE((SELECT MAX(seq) FROM bridge_waiting w WHERE w.author = a.author), -1)) AS top
-         FROM (${KNOWN_AUTHORS}) a ORDER BY a.author`,
+         FROM (${KNOWN_AUTHORS}) a WHERE a.author >= ? AND (? IS NULL OR a.author < ?) ORDER BY a.author`,
       )
-      .bind()
+      .bind(from ?? "", until ?? null, until ?? null)
       .all<{ author: unknown; top: unknown }>();
     return new Map(results.map((r) => [String(r.author), Number(r.top)]));
   }

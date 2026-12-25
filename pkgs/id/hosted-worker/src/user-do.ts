@@ -82,7 +82,7 @@ import {
   type FrameTransport,
   type SyncEventStore,
 } from "./bridge-session.ts";
-import type { IngestOutcome } from "./bridge-store.ts";
+import type { IngestOutcome, PullWindow } from "./bridge-store.ts";
 import { custodyReport } from "./custody.ts";
 import { HDR_TENANT_DATABASE_ID } from "./tenant-worker-binding.ts";
 import { SYNC_COORD_SCHEMA, SyncCoord, SyncCoordConflict, type SyncWatermark } from "./sync-coord.ts";
@@ -442,6 +442,8 @@ const CAP_EXEMPT_PATHS: ReadonlySet<string> = new Set([
  * about 90 bytes an author, so a store of some ten thousand authors
  * still fits. */
 const PULL_BODY_MAX = 1024 * 1024;
+/** Longest `from` or `until` a pull names (#31335): an author key. */
+const PULL_WINDOW_BOUND_MAX = 256;
 /** Largest heads list a pull answer carries in its header (#29872). */
 export const PULL_HEADS_HEADER_MAX = 64 * 1024;
 
@@ -2466,6 +2468,7 @@ export class UserDO {
         await this.bridgeProof(req, bindingId, irohHex, "pull", rawBytes);
         const store: SyncEventStore = this.eventLog().store;
         let positions = new Map<string, number>();
+        const window: PullWindow = {};
         let maxEvents = DEFAULT_BRIDGE_LIMITS.maxBatchEvents;
         try {
           const text = new TextDecoder("utf-8", { fatal: true }).decode(rawBytes);
@@ -2473,7 +2476,20 @@ export class UserDO {
           if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
             throw new Error("pull body must be object");
           }
-          const body = parsed as { positions?: unknown; max_events?: unknown };
+          const body = parsed as { positions?: unknown; max_events?: unknown; from?: unknown; until?: unknown };
+          // #31335: a window of authors, so a caller with many sends
+          // only that window's positions on each page.
+          for (const key of ["from", "until"] as const) {
+            const bound = body[key];
+            if (bound === undefined || bound === null) continue;
+            if (typeof bound !== "string" || bound.length > PULL_WINDOW_BOUND_MAX) {
+              throw new Error(`${key} must be an author string`);
+            }
+            window[key] = bound;
+          }
+          if (window.from !== undefined && window.until !== undefined && window.from >= window.until) {
+            throw new Error("from must sort before until");
+          }
           if (body.positions !== undefined) {
             if (!Array.isArray(body.positions)) throw new Error("positions must be array");
             for (const p of body.positions) {
@@ -2511,8 +2527,8 @@ export class UserDO {
         const log = this.eventLog();
         const page =
           log.residency === "do"
-            ? log.store.eventsFrom(positions, maxEvents)
-            : await log.store.eventsFrom(positions, maxEvents);
+            ? log.store.eventsFrom(positions, maxEvents, window)
+            : await log.store.eventsFrom(positions, maxEvents, window);
         const batch: Uint8Array[] = [];
         let batchBytes = 4; // the encoded count prefix encodeBatch writes
         let more = page.more;
@@ -2547,6 +2563,13 @@ export class UserDO {
           "content-type": "application/octet-stream",
           "x-bridge-more": more ? "1" : "0",
         };
+        // #31335: where the next page starts. Every author before the
+        // last one sent is complete, so the next page starts at that
+        // author, with its advanced position; a page that sent nothing
+        // ends at its window, and the next starts there.
+        const lastSent = batch.length > 0 ? page.events[batch.length - 1]!.author : null;
+        const nextFrom = lastSent ?? (more ? (window.until ?? null) : null);
+        if (more && nextFrom !== null) headers["x-bridge-next-from"] = nextFrom;
         const heads = headsAtEnd && more ? null : JSON.stringify(await store.heads());
         if (heads !== null && heads.length <= PULL_HEADS_HEADER_MAX) headers["x-bridge-heads"] = heads;
         else headers["x-bridge-heads-omitted"] = "1";
