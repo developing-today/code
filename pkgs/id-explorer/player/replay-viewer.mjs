@@ -524,10 +524,10 @@ export function isPoolExcludedId(value, opts = { failClosedPercent: true }) {
   return POOL_IDS.has(norm) || POOL_IDS_FLAT.has(norm.replace(/-/g, ""));
 }
 
-// Public replay and leaderboard publication requires an explicit opt-in.
+// Eligible runs publish by default when sync is enabled; saved opt-outs stay private.
 export function normalizeRunConsent(value, { publicEligible = true } = {}) {
   const privateArchive = value?.privateArchive === true;
-  const publicGraph = publicEligible && privateArchive && value?.publicGraph === true;
+  const publicGraph = publicEligible && privateArchive && value?.publicGraph !== false;
   return { privateArchive, publicGraph };
 }
 
@@ -540,7 +540,7 @@ export function readRunConsent({
   prefix = "",
   defaultPrivate = false,
   publicEligible = true,
-  defaultPublic = false,
+  defaultPublic = defaultPrivate,
 } = {}) {
   const eligible = publicEligible !== false;
   try {
@@ -555,10 +555,7 @@ export function readRunConsent({
       return normalizeRunConsent(null, { publicEligible: eligible });
     }
     const saved = JSON.parse(value);
-    return normalizeRunConsent({
-      ...saved,
-      publicGraph: saved?.publicGraphExplicit === true && saved?.publicGraph === true,
-    }, { publicEligible: eligible });
+    return normalizeRunConsent(saved, { publicEligible: eligible });
   } catch {
     return normalizeRunConsent(null, { publicEligible: eligible });
   }
@@ -567,7 +564,7 @@ export function readRunConsent({
 export function writeRunConsent(next, { storage = safeStorage(), prefix = "", publicEligible = true } = {}) {
   const clean = normalizeRunConsent(next, { publicEligible });
   try {
-    storage?.setItem(prefix + CONSENT_KEY, JSON.stringify({ ...clean, publicGraphExplicit: true }));
+    storage?.setItem(prefix + CONSENT_KEY, JSON.stringify(clean));
   } catch { /* ignore quota */ }
   return clean;
 }
@@ -1302,37 +1299,26 @@ export function mountReplayPanel({
   const summary = el(doc, "summary", "", "Replays & Verification");
   const stack = el(doc, "div", "replay-stack");
 
-  // Keep private archival and public publication as separate choices.
+  // One sync choice covers eligible replay and score publication.
   const consentRow = el(doc, "div", "replay-row");
   const publicEligible = !isPoolExcludedId(appId);
-  let consent = readRunConsent({ storage, prefix: consentPrefix, defaultPrivate, publicEligible, defaultPublic: false });
+  let consent = readRunConsent({ storage, prefix: consentPrefix, defaultPrivate, publicEligible, defaultPublic: defaultPrivate });
   const privLabel = el(doc, "label");
   const privCheck = el(doc, "input");
   privCheck.type = "checkbox";
   privCheck.id = "replay-consent-private";
   privCheck.checked = consent.privateArchive;
-  privLabel.append(privCheck, "Sync runs automatically to Cloudflare");
-  const publicLabel = el(doc, "label");
-  const publicCheck = el(doc, "input");
-  publicCheck.type = "checkbox";
-  publicCheck.id = "replay-consent-public";
-  publicCheck.checked = consent.publicGraph;
-  publicCheck.disabled = !publicEligible;
-  publicLabel.append(publicCheck, "Publish runs and scores publicly");
+  privLabel.append(privCheck, "Sync eligible runs and scores to Cloudflare and the public leaderboard");
   consentRow.hidden = !hosted;
-  consentRow.append(privLabel, publicLabel);
+  consentRow.append(privLabel);
 
   const saveConsent = () => {
     consent = writeRunConsent(
-      { privateArchive: privCheck.checked, publicGraph: privCheck.checked && publicCheck.checked && publicEligible },
+      { privateArchive: privCheck.checked, publicGraph: privCheck.checked && publicEligible },
       { storage, prefix: consentPrefix, publicEligible },
     );
-    publicCheck.checked = consent.publicGraph;
-    publicCheck.disabled = !publicEligible || !consent.privateArchive;
   };
   privCheck.onchange = saveConsent;
-  publicCheck.onchange = saveConsent;
-  publicCheck.disabled = !publicEligible || !consent.privateArchive;
 
   // Source row
   const sourceRow = el(doc, "div", "replay-row");
