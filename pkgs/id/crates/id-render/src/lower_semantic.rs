@@ -415,6 +415,24 @@ fn sanitize_gemtext_pre_line(line: &str) -> String {
     }
 }
 
+fn is_truthy(val: Option<&str>) -> bool {
+    val.is_some_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "true" | "1" | "yes" | "on"
+        )
+    })
+}
+
+fn is_explicitly_false(val: Option<&str>) -> bool {
+    val.is_some_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "false" | "0" | "no" | "off"
+        )
+    })
+}
+
 fn safe_id_slug(raw: &str, default: &str) -> String {
     let slug: String = raw
         .chars()
@@ -431,6 +449,55 @@ fn safe_id_slug(raw: &str, default: &str) -> String {
     } else {
         slug
     }
+}
+
+fn resolve_menu_item_label<'a>(
+    attrs: &'a BTreeMap<String, String>,
+    text: Option<&'a str>,
+) -> &'a str {
+    text.filter(|s| !s.trim().is_empty())
+        .or_else(|| attr_non_empty(attrs, "label"))
+        .or_else(|| attr_non_empty(attrs, "title"))
+        .or_else(|| attr_non_empty(attrs, "action"))
+        .unwrap_or("Item")
+}
+
+fn resolve_tab_label<'a>(attrs: &'a BTreeMap<String, String>, text: Option<&'a str>) -> &'a str {
+    attr_non_empty(attrs, "label")
+        .or_else(|| attr_non_empty(attrs, "title"))
+        .or_else(|| text.filter(|s| !s.trim().is_empty()))
+        .unwrap_or("Tab")
+}
+
+fn is_tab_active(attrs: &BTreeMap<String, String>) -> bool {
+    is_truthy(attr(attrs, "active").or_else(|| attr(attrs, "selected")))
+}
+
+fn is_dialog_open(attrs: &BTreeMap<String, String>) -> bool {
+    !is_explicitly_false(attr(attrs, "open"))
+}
+
+fn resolve_pref_meta(attrs: &BTreeMap<String, String>) -> (&str, &str, &str, &str) {
+    let name = attr(attrs, "name")
+        .or_else(|| attr(attrs, "bind"))
+        .or_else(|| attr(attrs, "id"))
+        .unwrap_or("preference");
+    let label = attr_or(attrs, "label", name);
+    let pref_kind = attr_or(attrs, "kind", "text");
+    let value = attr_or(attrs, "value", "");
+    (name, label, pref_kind, value)
+}
+
+fn has_interactive_child(children: &[SemanticDocNode]) -> bool {
+    children.iter().any(|child| match child {
+        SemanticDocNode::Text(_) => false,
+        SemanticDocNode::Element { kind, children, .. } => {
+            matches!(
+                kind.as_str(),
+                "link" | "button" | "menu-item" | "field" | "preference" | "form" | "embed-slot"
+            ) || has_interactive_child(children)
+        }
+    })
 }
 
 fn contains_wasm_embed(node: &SemanticDocNode) -> bool {
