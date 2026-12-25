@@ -54,13 +54,16 @@ enum SetOp {
 
 fn arb_set_op() -> impl Strategy<Value = SetOp> {
     prop_oneof![
-        (0u8..8, any::<u64>(), prop::collection::vec(any::<u8>(), 0..32)).prop_map(
-            |(key_idx, fuel, payload)| SetOp::Store {
+        (
+            0u8..8,
+            any::<u64>(),
+            prop::collection::vec(any::<u8>(), 0..32)
+        )
+            .prop_map(|(key_idx, fuel, payload)| SetOp::Store {
                 key_idx,
                 fuel,
                 payload,
-            }
-        ),
+            }),
         (0u8..8, any::<u64>()).prop_map(|(key_idx, ceiling)| SetOp::Lookup { key_idx, ceiling }),
         (0u8..8).prop_map(|key_idx| SetOp::Remove { key_idx }),
         Just(SetOp::Clear),

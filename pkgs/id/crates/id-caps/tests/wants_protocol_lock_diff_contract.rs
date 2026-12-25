@@ -53,10 +53,7 @@ fn diff_locks_emits_changes_in_declared_verb_order_and_omits_unchanged() {
         (Verb::Speak, role("moderator")),
         (
             Verb::Use,
-            LockExpr::AllOf(vec![
-                role("member"),
-                LockExpr::Not(Box::new(tag("muted"))),
-            ]),
+            LockExpr::AllOf(vec![role("member"), LockExpr::Not(Box::new(tag("muted")))]),
         ),
     ]);
 
@@ -184,20 +181,47 @@ fn assess_effect_missing_lock_is_always_passing_and_empty_probes_are_neutral() {
     let empty_all_of = locks(&[(Verb::Speak, LockExpr::AllOf(Vec::new()))]);
     let empty_any_of = locks(&[(Verb::Speak, LockExpr::AnyOf(Vec::new()))]);
 
-    let probes = vec![facts_with_roles(&["moderator"]), facts_with_roles(&["guest"])];
+    let probes = vec![
+        facts_with_roles(&["moderator"]),
+        facts_with_roles(&["guest"]),
+    ];
 
-    assert_eq!(assess_effect(&open, &gated, Verb::Speak, &probes), LockEffect::Narrows);
-    assert_eq!(assess_effect(&gated, &open, Verb::Speak, &probes), LockEffect::Widens);
-    assert_eq!(assess_effect(&open, &always_pass, Verb::Speak, &probes), LockEffect::Neutral);
-    assert_eq!(assess_effect(&open, &empty_all_of, Verb::Speak, &probes), LockEffect::Neutral);
-    assert_eq!(assess_effect(&open, &empty_any_of, Verb::Speak, &probes), LockEffect::Narrows);
-    assert_eq!(assess_effect(&open, &gated, Verb::Speak, &[]), LockEffect::Neutral);
+    assert_eq!(
+        assess_effect(&open, &gated, Verb::Speak, &probes),
+        LockEffect::Narrows
+    );
+    assert_eq!(
+        assess_effect(&gated, &open, Verb::Speak, &probes),
+        LockEffect::Widens
+    );
+    assert_eq!(
+        assess_effect(&open, &always_pass, Verb::Speak, &probes),
+        LockEffect::Neutral
+    );
+    assert_eq!(
+        assess_effect(&open, &empty_all_of, Verb::Speak, &probes),
+        LockEffect::Neutral
+    );
+    assert_eq!(
+        assess_effect(&open, &empty_any_of, Verb::Speak, &probes),
+        LockEffect::Narrows
+    );
+    assert_eq!(
+        assess_effect(&open, &gated, Verb::Speak, &[]),
+        LockEffect::Neutral
+    );
 }
 
 #[test]
 fn assess_effect_distinguishes_structural_reorder_from_semantic_mixed_change() {
-    let before_any = locks(&[(Verb::Enter, LockExpr::AnyOf(vec![role("alpha"), role("beta")]))]);
-    let after_any = locks(&[(Verb::Enter, LockExpr::AnyOf(vec![role("beta"), role("alpha")]))]);
+    let before_any = locks(&[(
+        Verb::Enter,
+        LockExpr::AnyOf(vec![role("alpha"), role("beta")]),
+    )]);
+    let after_any = locks(&[(
+        Verb::Enter,
+        LockExpr::AnyOf(vec![role("beta"), role("alpha")]),
+    )]);
 
     let structural_diff = diff_locks(&before_any, &after_any);
     assert_eq!(structural_diff.len(), 1);
@@ -260,9 +284,18 @@ fn assess_effect_handles_negated_tags_and_indirect_locks_fail_closed() {
 fn lock_or_pass_defaults_absent_verbs_to_const_true() {
     let configured = locks(&[(Verb::Delegate, role("owner"))]);
 
-    assert_eq!(lock_or_pass(&configured, Verb::Enter), LockExpr::Const(true));
+    assert_eq!(
+        lock_or_pass(&configured, Verb::Enter),
+        LockExpr::Const(true)
+    );
     assert_eq!(lock_or_pass(&configured, Verb::Use), LockExpr::Const(true));
-    assert_eq!(lock_or_pass(&configured, Verb::Speak), LockExpr::Const(true));
-    assert_eq!(lock_or_pass(&configured, Verb::Build), LockExpr::Const(true));
+    assert_eq!(
+        lock_or_pass(&configured, Verb::Speak),
+        LockExpr::Const(true)
+    );
+    assert_eq!(
+        lock_or_pass(&configured, Verb::Build),
+        LockExpr::Const(true)
+    );
     assert_eq!(lock_or_pass(&configured, Verb::Delegate), role("owner"));
 }

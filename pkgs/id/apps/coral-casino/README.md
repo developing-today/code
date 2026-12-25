@@ -44,7 +44,7 @@ device, since a saved seed lets anyone reconstruct the cards.
 Declared in `app.toml` (`id = "coral-casino"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "push-your-luck"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/coral-casino"`):
 
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/coral-casino-web.wasm"`).
-- **Purity & wants:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{"v":1,"subscribe":[],"requests":[]}"`).
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"`).
 - **Build & test:** From `pkgs/id/apps/coral-casino/` inside `nix develop ./pkgs/id` (`program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`):
 
 ```sh

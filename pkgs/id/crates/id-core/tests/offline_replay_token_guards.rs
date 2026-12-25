@@ -65,7 +65,10 @@ fn lease_token_round_trip_and_tamper_or_wrong_issuer_fail_closed() {
     let encoded = token.to_canonical_cbor().unwrap();
     let decoded = LeaseToken::decode_and_verify(&encoded).unwrap();
     assert_eq!(decoded, token);
-    assert_eq!(decoded.token_digest().unwrap(), token.token_digest().unwrap());
+    assert_eq!(
+        decoded.token_digest().unwrap(),
+        token.token_digest().unwrap()
+    );
 
     // Tampering with a signed grant field must break signature verification.
     let mut tampered = token;

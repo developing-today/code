@@ -22,7 +22,8 @@ fn invalid_charter() -> Charter {
 }
 
 #[test]
-fn appeal_authority_split_allows_only_community_powers_across_all_18_powers() -> Result<(), String> {
+fn appeal_authority_split_allows_only_community_powers_across_all_18_powers() -> Result<(), String>
+{
     let charter = Charter::default();
     let mut community_count = 0usize;
     let mut admin_count = 0usize;
@@ -38,8 +39,9 @@ fn appeal_authority_split_allows_only_community_powers_across_all_18_powers() ->
         match power.authority() {
             Authority::Community => {
                 community_count += 1;
-                let appeal = outcome
-                    .map_err(|err| format!("community power {power:?} must be appealable: {err}"))?;
+                let appeal = outcome.map_err(|err| {
+                    format!("community power {power:?} must be appealable: {err}")
+                })?;
                 assert_eq!(appeal.decision(), decision);
                 assert_eq!(appeal.filed_at_ms(), 10_000);
                 assert_eq!(appeal.status(), AppealStatus::Open { level: 1 });
@@ -164,8 +166,8 @@ fn appeal_escalation_reversal_terminal_states_and_invalid_charter_rejection() ->
     };
 
     // Escalate through 3 levels to terminal Upheld.
-    let mut appeal =
-        Appeal::file(&charter, decision, 1_500).map_err(|err| format!("unexpected error: {err}"))?;
+    let mut appeal = Appeal::file(&charter, decision, 1_500)
+        .map_err(|err| format!("unexpected error: {err}"))?;
     assert_eq!(appeal.status(), AppealStatus::Open { level: 1 });
     assert_eq!(
         appeal.decide(&charter, false),
@@ -189,13 +191,16 @@ fn appeal_escalation_reversal_terminal_states_and_invalid_charter_rejection() ->
     }
 
     // Reversal at an intermediate level is terminal.
-    let mut rev_appeal =
-        Appeal::file(&charter, decision, 1_500).map_err(|err| format!("unexpected error: {err}"))?;
+    let mut rev_appeal = Appeal::file(&charter, decision, 1_500)
+        .map_err(|err| format!("unexpected error: {err}"))?;
     assert_eq!(
         rev_appeal.decide(&charter, false),
         Ok(AppealStatus::Open { level: 2 })
     );
-    assert_eq!(rev_appeal.decide(&charter, true), Ok(AppealStatus::Reversed));
+    assert_eq!(
+        rev_appeal.decide(&charter, true),
+        Ok(AppealStatus::Reversed)
+    );
     assert_eq!(
         rev_appeal.decide(&charter, false),
         Err(AppealError::AlreadyClosed)
@@ -210,8 +215,8 @@ fn appeal_escalation_reversal_terminal_states_and_invalid_charter_rejection() ->
         }
         other => return Err(format!("expected AppealError::Charter, got {other:?}")),
     }
-    let mut open_appeal =
-        Appeal::file(&charter, decision, 1_000).map_err(|err| format!("unexpected error: {err}"))?;
+    let mut open_appeal = Appeal::file(&charter, decision, 1_000)
+        .map_err(|err| format!("unexpected error: {err}"))?;
     match open_appeal.decide(&bad, false) {
         Err(err @ AppealError::Charter(_)) => {
             assert_eq!(err.class(), "charter");
@@ -234,7 +239,10 @@ fn pre_approval_queue_bypass_mode_publishes_directly_and_rejects_review_actions(
     assert_eq!(queue.state(42), None);
     assert!(!queue.is_published(42));
 
-    assert_eq!(queue.submit(&charter, 42), Ok(QueueState::PublishedDirectly));
+    assert_eq!(
+        queue.submit(&charter, 42),
+        Ok(QueueState::PublishedDirectly)
+    );
     assert_eq!(queue.state(42), Some(QueueState::PublishedDirectly));
     assert!(queue.is_published(42));
 
@@ -421,8 +429,8 @@ fn appeal_and_queue_wire_serde_roundtrip_preserves_snake_case_tags() -> Result<(
     let appeal = Appeal::file(&charter, decision, 12_500)
         .map_err(|err| format!("unexpected file error: {err}"))?;
 
-    let appeal_json = serde_json::to_string(&appeal)
-        .map_err(|err| format!("serialize Appeal failed: {err}"))?;
+    let appeal_json =
+        serde_json::to_string(&appeal).map_err(|err| format!("serialize Appeal failed: {err}"))?;
     assert!(appeal_json.contains("\"open\""));
     let decoded_appeal: Appeal = serde_json::from_str(&appeal_json)
         .map_err(|err| format!("deserialize Appeal failed: {err}"))?;

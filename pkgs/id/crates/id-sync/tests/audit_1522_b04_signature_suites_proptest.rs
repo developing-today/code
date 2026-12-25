@@ -32,19 +32,37 @@ fn build_body_entries(
 ) -> Vec<(Value, Value)> {
     let mut entries = vec![
         (Value::Text("suite".to_owned()), Value::UInt(suite)),
-        (Value::Text("key_id".to_owned()), Value::Text(key_id.to_owned())),
-        (Value::Text("event_id".to_owned()), Value::Bytes(event_id.to_vec())),
-        (Value::Text("object_id".to_owned()), Value::Bytes(object_id.to_vec())),
+        (
+            Value::Text("key_id".to_owned()),
+            Value::Text(key_id.to_owned()),
+        ),
+        (
+            Value::Text("event_id".to_owned()),
+            Value::Bytes(event_id.to_vec()),
+        ),
+        (
+            Value::Text("object_id".to_owned()),
+            Value::Bytes(object_id.to_vec()),
+        ),
         (
             Value::Text("payload_digest".to_owned()),
             Value::Bytes(payload_digest.to_vec()),
         ),
-        (Value::Text("payload_len".to_owned()), Value::UInt(payload_len)),
+        (
+            Value::Text("payload_len".to_owned()),
+            Value::UInt(payload_len),
+        ),
         (Value::Text("issued_at".to_owned()), Value::UInt(issued_at)),
-        (Value::Text("scope".to_owned()), Value::Text(scope.to_owned())),
+        (
+            Value::Text("scope".to_owned()),
+            Value::Text(scope.to_owned()),
+        ),
     ];
     if let Some(sid) = signer_id {
-        entries.push((Value::Text("signer_id".to_owned()), Value::Text(sid.to_owned())));
+        entries.push((
+            Value::Text("signer_id".to_owned()),
+            Value::Text(sid.to_owned()),
+        ));
     }
     if let Some(seq) = sequence {
         entries.push((Value::Text("sequence".to_owned()), Value::UInt(seq)));
@@ -213,7 +231,9 @@ fn known_suites_preimage_and_structural_error_paths() {
     assert_eq!(pre[SIGNATURE_DOMAIN_PREFIX.len()], 0u8);
     assert!(pre.ends_with(b"abc"));
 
-    let vk = SigningKey::from_bytes(&[3u8; 32]).verifying_key().to_bytes();
+    let vk = SigningKey::from_bytes(&[3u8; 32])
+        .verifying_key()
+        .to_bytes();
     let reg = SuiteRegistry::v1();
 
     // Missing signature field.
@@ -227,7 +247,10 @@ fn known_suites_preimage_and_structural_error_paths() {
     // Wrong type for suite (text "1" is not uint 1).
     let wrong_suite_type = encode_canonical(&Value::Map(vec![
         (Value::Text("suite".to_owned()), Value::Text("1".to_owned())),
-        (Value::Text("signature".to_owned()), Value::Bytes(vec![0u8; 64])),
+        (
+            Value::Text("signature".to_owned()),
+            Value::Bytes(vec![0u8; 64]),
+        ),
     ]))
     .unwrap();
     assert_eq!(
@@ -238,7 +261,10 @@ fn known_suites_preimage_and_structural_error_paths() {
     // Missing required field (key_id).
     let missing_key_id = encode_canonical(&Value::Map(vec![
         (Value::Text("suite".to_owned()), Value::UInt(1)),
-        (Value::Text("signature".to_owned()), Value::Bytes(vec![0u8; 64])),
+        (
+            Value::Text("signature".to_owned()),
+            Value::Bytes(vec![0u8; 64]),
+        ),
     ]))
     .unwrap();
     assert_eq!(

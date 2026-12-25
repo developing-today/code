@@ -11,17 +11,34 @@ Supported surfaces: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-g
 
 ## Controls
 
-The tactical view declares a button row for the default-controls deck —
-`Buttons: [1] [2] [3] [Move-North] … [Fire-East] … [Push-West] [Wait] [Seal] [Hint] [Route] [End] [Undo] [Next] [Retry] [Help]`
-while a sector is live (dropping `[Hint] [Route]` once the sector's hint
-budget is spent), narrowing to `[Next] [Retry] [Hint] [Help]` on a
-sector clear and on a win/loss. Every label is a command verbatim: the
-deck sends the bracketed label, and the Quake terminal accepts the same
-text typed (`[Fire-East]`, or unbracketed `fire-east`), case-insensitively.
-Typed `move <x> <y>` / `fire <dir>` / `push <dir>` are unchanged. Extra
-words are rejected with a usage notice and do nothing (`reset junk`
-cannot wipe a run, `end junk` cannot advance a turn), and empty input
-explains itself instead of silently doing nothing.
+The tactical view declares a verbatim, state-aware button row for the
+default-controls deck. Every label is the exact lowercase command token
+the parser accepts, so the deck, the text box and the Quake terminal all
+send/type identical text (`[fire-east]`, or unbracketed `fire-east`;
+legacy capitalised labels still parse). Only currently-legal actions are
+offered: no select button for the selected/dead mech, no move direction
+that is blocked or already spent, no fire/push direction without a
+target, `[seal]` only on a valve, `[hint] [route]` only while the hint
+budget lasts, `[undo]` only after the turn has actually changed, and no
+dead `[next]`/`[retry]` mid-sector. A fresh sector opens with
+`Buttons: [2] [3] [move-north] [move-east] [move-south] [move-west] [wait] [hint] [route] [end] [quit] [help]`;
+sector clear / win / loss narrow to `[next] [retry] [hint] [history] [help]`,
+and overlays offer `[back]` plus the other overlays. Typed
+`move <x> <y>` / `fire <dir>` / `push <dir>` are unchanged. Junk input —
+unknown words, extra words, empty input, illegal or already-done actions
+— is an `ERROR:` notice with zero state change: tape, snapshot and
+overlay stay byte-identical (`reset junk` cannot wipe a run, `end junk`
+cannot advance a turn).
+
+Priced help: `hint`/`route` cost 15 debt each (3 per sector, shared) and
+a real `undo` costs 20 debt. Debt survives `reset`, `retry`, `seed`,
+`quit` and snapshot restore, and grade/best/`app_result` use the
+effective score (raw − debt). Hints are vague (a mech "has a killing
+line", never the exact command) and `route` reveals only the route
+length and first step — neither is a free oracle. A bare intent redirect
+pays no points, so shoving an enemy back and forth cannot farm score,
+and shard rewards are claimed once per sector per cycle (turn-0
+forfeits pay nothing), so deliberate losses/re-clears cannot farm perks.
 
 | Command                   | Action                                                                                                                                                            |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -31,17 +48,18 @@ explains itself instead of silently doing nothing.
 | `push <dir>`              | Kinetic shove along `<dir>`; displaces target 1 tile, redirecting telegraphed intents and triggering collision/hazard damage (`Mortar` arcs over buildings/walls) |
 | `wait`                    | Hold position and brace (`-1` incoming enemy damage)                                                                                                              |
 | `seal`                    | Seal an active `Bastion` valve (`+`) under the selected mech (`+50` pts, `+1` Grid Power up to max)                                                               |
-| `route`                   | Display `Bastion.route` shortest flood-lock evacuation hint (spends 1 of the sector's 3 hints, shared with `hint`)                                                 |
-| `hint`                    | Tactical hint: a killing shot if one exists, else a hazard push, a ready seal, or the sector clock (3 per sector, shared with `route`; `undo` does not refund)     |
+| `route`                   | `Bastion.route` length + first step only, full route withheld (1 of 3 hints/sector, +15 debt, shared with `hint`) |
+| `hint`                    | Vague tactical hint (a killing/hazard line exists, a ready seal, or the sector clock) — never the exact command (3/sector, +15 debt; `undo`/`reset` never refund) |
 | `move-<dir>` / `fire-<dir>` / `push-<dir>` | Directional forms (`north`/`east`/`south`/`west`); `move-<dir>` advances up to move range, stopping before obstacles — the button-deck forms of move/fire/push |
 | `end`                     | Resolve all enemy telegraphed intents, tick `Bastion` flood-lock forecast, check clear/defeat                                                                     |
-| `undo`                    | Reset the current turn to its turn-start backup (1 per turn)                                                                                                      |
-| `next`                    | Advance to the next sector after a clear; after victory start the next **Ascension** level (same seed, every enemy +1 HP per level, +50 pts per sector clear per level, history/unlocks kept); after a loss, rematch the same seed/ascension with the death ghost kept |
-| `retry`                   | Start a new run on the same seed while preserving `RunHistory`, death ghosts, shards, and unlocked perks                                                          |
+| `undo`                    | Reset the current turn to its turn-start backup (1 per turn, +20 debt; refused free at an untouched turn start)                                                   |
+| `next`                    | Advance to the next sector after a clear; after victory start the next **Ascension** level (win escalates: every enemy +1 HP/level, +50 pts/sector/level, relief reset, shard claims re-armed, debt kept); after a loss, redeploy with **Relief +1** (loss eases: enemies −1 HP/level floor 1, +1 Grid/level, −25 clear bonus/level/sector, max 3, ghost kept) |
+| `quit`                    | Forfeit: recorded loss with death ghost, relief earned for the redeploy; debt and shard claims survive                                                                 |
+| `retry`                   | Start a new run on the same seed preserving history, ghosts, shards, perks, debt and shard claims; relief increases only after a recorded loss/forfeit, never for abandoning a live run |
 | `history`                 | Toggle the run history, death ghost memorial, shard balance, and perk catalog overlay                                                                             |
 | `unlock <perk>`           | Spend shards on a perk (`armor` 20, `boost` 25, `railgun` 30, `capacitor` 35). Applies immediately only before the squad has moved/acted/taken damage this run (capacitor grants +1 Grid Power, never a refill); otherwise from the next sector |
-| `seed <N>`                | Jump to deterministic seed `N` (`0`–`999999`, out-of-range rejected) preserving history/unlocks, resetting ascension; an unfinished run is logged `Abandoned` first |
-| `reset`                   | Full clean reset to `init(seed)`                                                                                                                                  |
+| `seed <N>`                | Jump to deterministic seed `N` (`0`–`999999`, out-of-range rejected) preserving history/unlocks/debt/shard claims, resetting ascension and relief; an unfinished run is logged `Abandoned` first |
+| `reset`                   | Redeploy Sector 1 on the same seed preserving history, unlocks, debt, relief, shard claims and ascension — not an amnesty; abandoning a live run is logged `Abandoned` |
 | `graph`                   | Toggle `id.bastion-turn/v1:...` graph triples and `RunHistory` JSONL export                                                                                       |
 | `legend`                  | Toggle ASCII tactical symbol legend                                                                                                                               |
 | `help`                    | Toggle command reference                                                                                                                                          |
@@ -98,10 +116,11 @@ finished clear. Victory reports the final score with a grade
 (`S` ≥ 1100, `A` ≥ 900, `B` ≥ 700, else `C`); defeat reports final and
 best score. Fire/push notices carry the points just earned (`+25 pts`).
 
-The `DANGER:` line fires only on real pressure: Grid Power ≤ 2, a mech
-at half HP or less, a building/core targeted while Grid Power is
-already ≤ 3, or lock breach within 2 turns. A targeted building at full
-Grid Power is the normal opening position and does not cry wolf.
+The `DANGER:` line is always present, alongside always-on `GOAL:`,
+`SCORE:` (effective = raw − debt) and `GRADE:` lines. It names real
+pressure (Grid Power ≤ 2, a mech at half HP or less, a building/core
+targeted while Grid Power is already ≤ 3, lock breach within 2 turns)
+and otherwise reads `DANGER: none immediate …`.
 
 Terminal states resolve the moment a player action creates them, not
 only at `end`: pushing an enemy through a building at Grid Power 1
@@ -117,7 +136,7 @@ acted cannot also `wait`-brace or `seal` in the same turn.
 `Game.program.records` (and the `records` inspection command in `Game.stdio_program`, which remains active until any other command is entered) emits valid JSON containing:
 
 - `app_id`: `"bastion-turn"`
-- `seed`, `sector`, `wave`, `turn`, `phase`, `grid_power`, `max_grid_power`, `score`, `best_score`, `hints_left`, `ascension`
+- `seed`, `sector`, `wave`, `turn`, `phase`, `grid_power`, `max_grid_power`, `score`, `best_score`, `hints_left`, `ascension`, `debt`, `relief`, `effective_score`, `claimed` (additive)
 - `bastion_mission`, `bastion_turn`, `bastion_valves`
 - `tactics`: `{ shots_fired, pushes_used, bump_damage, hazard_kills, friendly_fire, redirects, valves_sealed, buildings_saved, grid_hits, enemies_defeated }`
 - `run_history`: `id.roguelike.ledger/v1` JSON ledger from `RunHistory.encode_ledger_json`
@@ -125,11 +144,11 @@ acted cannot also `wait`-brace or `seal` in the same turn.
 - `ghosts`: array of `id.roguelike.ghost/v1` markers on the current sector
 - `progression`: `id.roguelike.profile/v1` from `Progression.encode_profile_json`
 - `graph_records`: array of triple objects with `id` prefixed `id.bastion-turn/v1:...` for sectors, outcomes, death ghosts, and tactics
-- `app_result`: `{ app_id: "bastion-turn", result_kind: "completion", players: ["p1"], score, outcome, summary }`
+- `app_result`: `{ app_id: "bastion-turn", result_kind: "completion", players: ["p1"], score (effective), outcome, summary }`
 
 ### `wants`
 
-`Game.program.wants` (`game/Game.roc`) returns `{"v":1,"subscribe":[],"requests":[]}` — zero runtime capability subscriptions or requests. (`app.toml` declares `permissions = ["graph", "graph.read"]` alongside static `graph_records` output in `records`.)
+`Game.program.wants` (`game/Game.roc`) returns `{}` — zero runtime capability subscriptions or requests. (`app.toml` declares `permissions = ["graph", "graph.read"]` alongside static `graph_records` output in `records`.)
 
 ### `snapshot` / `restore`
 
@@ -139,23 +158,22 @@ Canonical format:
 BT1:<seed>:<fnv1a_32_hex>:<escaped-command-tape>
 ```
 
-Enforces `14 <= byte_len <= 8192` (`max_snapshot_bytes = 8192`), canonical decimal `seed < 1000000`, FNV-1a 32-bit hex over `"${seed}:${tape}"`, and a semicolon-delimited escaped command tape. Commands are taped in canonical form (button labels, bare digits, and direction shorthands record as the one typed command they mean, e.g. `[Fire-East]` / `FIRE E` → `fire east`), including rejected commands, so replay reproduces the exact notices and state. Restore accepts an exact `snapshot(replayed) == raw` round-trip, and also legacy checksum-valid tapes that recorded aliases verbatim (their replay records exactly the canonical form of the taped commands). Any malformed, truncated, out-of-range, or checksum-mismatched string strictly falls back to `init(0)`.
+Enforces `14 <= byte_len <= 8192` (`max_snapshot_bytes = 8192`), canonical decimal `seed < 1000000`, FNV-1a 32-bit hex over `"${seed}:${tape}"`, and a semicolon-delimited escaped command tape with no control bytes. Commands are taped in canonical form (button labels, bare digits, and direction shorthands record as the one typed command they mean, e.g. `[fire-east]` / `FIRE E` → `fire east`); junk commands are `ERROR:`s and are not taped. The fresh/default snapshot is byte-identical to the previous format. Replay is authoritative: the FNV is an integrity check, not a signature, so a hand-forged tape earns only what its commands actually earn when replayed (debt, shard claims, relief and ascension are all recomputed) — there is no snapshot state to forge. Legacy checksum-valid tapes that recorded aliases verbatim still restore to their canonical replay. Any malformed, truncated, out-of-range, or checksum-mismatched string strictly falls back to `init(0)`. Recorded attempts also shift the hazard/spawn derivation, so a rematch is a varied board, not an identical replay; a fresh campaign keeps the canonical seed layout.
 
-## Verified Seed-0 Run
+## Seed-0 Opening (no solution printed)
 
-Captured from the compiled `x64musl` binary built from `stdio/main.roc`:
-
-```
-printf 'select 3\nmove 1 2\npush east\nend\nroute\nrecords\n' | bastion-turn-stdio
-```
-
-Initial board (turn 0):
+The opening board below is the fresh seed-0 state; winning lines are
+deliberately not printed here (the inline expects play full win and
+loss campaigns with typed commands).
 
 ```
 === BASTION TURN  S1/4 Canal Break  W1  T0  [in_progress] ===
 Grid: [#####] (5/5)  Score: 0  Best: 0  Shards: 0  Runs: 0 (W0 L0)
-GOAL: clear Sector 1/4 (Canal Break) - defeat all enemies, keep Grid Power above 0  |  Score: 0  |  Grid Power: 5/5  |  Enemies left: 2  |  Par turn 4 (+10/turn speed bonus)  |  Lock breach from turn 7 (-1 Grid/end-turn)  |  Hints: 3/3
+GOAL: clear Sector 1/4 (Canal Break) - defeat all enemies, keep Grid Power above 0  |  Score: 0  |  Grid Power: 5/5  |  Enemies left: 2  |  Par turn 4 (+10/turn speed bonus)  |  Lock breach from turn 7 (-1 Grid/end-turn)  |  Hints: 3/3  |  Debt: 0  |  Relief: 0
+SCORE: 0 effective (raw 0 - debt 0)  |  Best: 0  |  Shards: 0
+GRADE: C at current effective score (S>=1100 A>=900 B>=700; hint/route +15 debt, undo +20 debt, relief -25 clear bonus/level/sector)
 Lock [Canal]: flood->(2,1)  valves:0/2  turn:0/14
+DANGER: none immediate - Grid 5/5, lock breach from turn 7
 
    0  1  2  3  4  5
 0  .  .  #  .  .  .
@@ -173,70 +191,13 @@ Enemies (telegraphed intents):
   E< Raider#1 (3,2) HP 2/2 -> (2,2) 1dmg
   V< Spitter#2 (5,3) HP 2/2 -> (3,3) 1dmg
 Notice: Sector 1/4: Canal Break. Stop enemy intents before Grid Power hits 0.
-Cmd: select <1-3> | move <x> <y> | fire <dir> | push <dir> | wait | seal | hint | end | undo | next | retry | help
-Buttons: [1] [2] [3] [Move-North] [Move-East] [Move-South] [Move-West] [Fire-North] [Fire-East] [Fire-South] [Fire-West] [Push-North] [Push-East] [Push-South] [Push-West] [Wait] [Seal] [Hint] [Route] [End] [Undo] [Next] [Retry] [Help]
-```
-
-After `select 3`, `move 1 2`, `push east` (Mortar arcs over `B!` at `(2,2)` and drowns `Raider#1` in flood `~` at `(4,2)`), `end` (Spitter#2 damages Core `C!` -> `c!`), and `route`:
-
-```
-=== BASTION TURN  S1/4 Canal Break  W1  T1  [in_progress] ===
-Grid: [####-] (4/5)  Score: 35  Best: 35  Shards: 0  Runs: 0 (W0 L0)
-GOAL: clear Sector 1/4 (Canal Break) - defeat all enemies, keep Grid Power above 0  |  Score: 35  |  Grid Power: 4/5  |  Enemies left: 1  |  Par turn 4 (+10/turn speed bonus)  |  Lock breach from turn 7 (-1 Grid/end-turn)  |  Hints: 3/3
-Lock [Canal]: flood->none  valves:0/2  turn:1/14
-
-   0  1  2  3  4  5
-0  .  .  #  .  .  .
-1  .  1  .  .  .  .
-2  .  3* B  +  ~  .
-3  .  2  .  c! .  V<
-4  .  .  .  B  ^  .
-5  .  .  .  .  .  .
-
-Squad:
-   1 Vanguard (1,1) HP 3/3 MV 2 DMG 2 [ready]
-   2 Rammer (1,3) HP 4/4 MV 2 DMG 1 [ready]
-  *3 Mortar (1,2) HP 2/2 MV 2 DMG 2 [ready]
-Enemies (telegraphed intents):
-  V< Spitter#2 (5,3) HP 2/2 -> (3,3) 1dmg
-Notice: Bastion.route (11 steps): E->Wait->E->S->Seal->N->W->W->S->Seal->N
-Cmd: select <1-3> | move <x> <y> | fire <dir> | push <dir> | wait | seal | hint | end | undo | next | retry | help
-Buttons: [1] [2] [3] [Move-North] [Move-East] [Move-South] [Move-West] [Fire-North] [Fire-East] [Fire-South] [Fire-West] [Push-North] [Push-East] [Push-South] [Push-West] [Wait] [Seal] [Hint] [Route] [End] [Undo] [Next] [Retry] [Help]
-```
-
-`records` JSON excerpt (validated via `python3 -m json.tool`):
-
-```json
-{
-  "app_id": "bastion-turn",
-  "seed": 0,
-  "sector": 1,
-  "wave": 1,
-  "turn": 1,
-  "phase": "in_progress",
-  "grid_power": 4,
-  "max_grid_power": 5,
-  "score": 35,
-  "best_score": 0,
-  "bastion_mission": "Canal",
-  "bastion_turn": 1,
-  "bastion_valves": 0,
-  "tactics": { "shots_fired": 0, "pushes_used": 1, "bump_damage": 0, "hazard_kills": 1, "friendly_fire": 0, "redirects": 1, "valves_sealed": 0, "buildings_saved": 0, "grid_hits": 1, "enemies_defeated": 1 },
-  "graph_records": [
-    { "id": "id.bastion-turn/v1:sector:1:Canal", "subject": "sector:1", "predicate": "mission", "object": "Canal" },
-    { "id": "id.bastion-turn/v1:outcome:0:1", "subject": "run:0", "predicate": "phase", "object": "in_progress" },
-    { "id": "id.bastion-turn/v1:tactic:pushes:0:1", "subject": "run:0", "predicate": "pushes_used", "object": "1" },
-    { "id": "id.bastion-turn/v1:tactic:bumps:0:1", "subject": "run:0", "predicate": "bump_damage", "object": "0" },
-    { "id": "id.bastion-turn/v1:tactic:redirects:0:1", "subject": "run:0", "predicate": "redirects", "object": "1" },
-    { "id": "id.bastion-turn/v1:tactic:hazards:0:1", "subject": "run:0", "predicate": "hazard_kills", "object": "1" }
-  ],
-  "app_result": { "app_id": "bastion-turn", "result_kind": "completion", "players": ["p1"], "score": 35, "outcome": "in_progress", "summary": "Bastion Turn in_progress, sector 1/4, score 35, grid 4/5" }
-}
+Cmd: select <1-3> | move <x> <y> | fire <dir> | push <dir> | wait | seal | hint | route | end | undo | quit | next | retry | reset | help
+Buttons: [2] [3] [move-north] [move-east] [move-south] [move-west] [wait] [hint] [route] [end] [quit] [help]
 ```
 
 ## Verification
 
-Run inside the repo dev shell (e.g., `nix develop ./pkgs/id`) with `roc` and `python3` on `PATH`. `game/Game.roc` defines 45 inline `expect` tests (including full typed-command win and loss playthroughs of seed 0, extra-word/empty-input rejection, the hint budget, ascension/rematch, and legacy alias-tape snapshot restore); `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to build `web/bastion-turn-web.wasm` (no `program/build.sh` or `stdio/build.sh` scripts exist).
+Run inside the repo dev shell (e.g., `nix develop ./pkgs/id`) with `roc` and `python3` on `PATH`. `game/Game.roc` defines 51 inline `expect` tests (including full typed-command win and loss playthroughs of seed 0, junk `ERROR:` zero-change, priced hint/undo debt surviving quit/reset/restore, relief easing vs ascension escalation, shard/redirect anti-farming, state-aware lowercase buttons, and legacy alias-tape snapshot restore); `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to build `web/bastion-turn-web.wasm` (no `program/build.sh` or `stdio/build.sh` scripts exist).
 
 ```bash
 roc test pkgs/id/apps/bastion-turn/game/main.roc

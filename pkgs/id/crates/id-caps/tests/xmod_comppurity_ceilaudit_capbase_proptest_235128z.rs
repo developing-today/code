@@ -16,9 +16,7 @@ use id_caps::cap_class::{
     CAP_CLASS_TABLE_VERSION, CLASS_CHAT_READ, CLASS_CHAT_WRITE, CLASS_DEVICE_LOCATION,
     CLASS_NET_OUT,
 };
-use id_caps::ceiling_audit::{
-    audit_default_registry, audit_default_registry_with_purity_ceiling,
-};
+use id_caps::ceiling_audit::{audit_default_registry, audit_default_registry_with_purity_ceiling};
 use id_caps::composition_purity::{
     CapabilityProfile, CompositionMode, evaluate as evaluate_composition,
 };
