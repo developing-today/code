@@ -20,6 +20,8 @@ export const platforms = profiles.map(p => {
       ].join("\n"),
     });
   }
+  const kind = p.kind || "platform";
+  const isRocPlatform = kind === "platform" && p.rocAppPlatform === true;
   const secondaryGenre = {
     flock: "simulation",
     trail: "arcade",
@@ -29,14 +31,33 @@ export const platforms = profiles.map(p => {
     world: "dev-tool",
     protocol: "dev-tool",
   }[p.type] ?? "dev-tool";
+  const primaryGenre = isRocPlatform
+    ? "platform"
+    : kind === "cartridge-machine"
+      ? (p.type === "chip" ? "programming" : "arcade")
+      : secondaryGenre;
+  const genres = isRocPlatform
+    ? ["platform", secondaryGenre]
+    : kind === "cartridge-machine"
+      ? (p.type === "chip" ? ["programming", "simulation"] : ["arcade", "programming"])
+      : [secondaryGenre];
   return {
-    id:p.id, namespace:"id", name:p.id, title:p.title, kind:"platform", version:"Bundled",
-    primaryGenre:"platform", genres:["platform", secondaryGenre],
+    id:p.id, namespace:"id", name:p.id, title:p.title, kind, version:"Bundled",
+    runtimeKind:p.runtimeKind || (isRocPlatform ? "id-roc-platform" : kind),
+    rocAppPlatform:Boolean(isRocPlatform),
+    upstreamName:p.upstreamName || p.title,
+    compatibilityTier:p.compatibilityTier || (isRocPlatform ? "id-roc-catalog" : "fixture-preview"),
+    compatibilityScope:p.compatibilityScope || "",
+    ...(p.consoleRoute ? { consoleRoute:p.consoleRoute } : {}),
+    ...(!isRocPlatform ? { machineTarget:p.target } : {}),
+    primaryGenre, genres,
     cabinetIcon:`/try/store/cabinet-icons/${p.id}.svg`,
-    description:p.description, audience:"App developers and testers",
+    description:p.description,
+    audience:isRocPlatform ? "App developers and testers" : kind === "cartridge-machine" ? "Cartridge players and VM explorers" : "App developers and testers",
     launch:base+(p.launch || "?id="+p.id), asset, filename:asset.split("/").pop().replace(/\.download$/,""),
     featured:false, image:"", video:"", topology:"local", shards:1, capacity:1,
-    platforms:["Web",p.target], required:["WebAssembly",...(["flock","trail"].includes(p.type) ? ["Canvas"] : [])],
+    platforms:isRocPlatform ? ["Web",p.target] : ["Web"],
+    required:["WebAssembly",...(["flock","trail"].includes(p.type) ? ["Canvas"] : [])],
     optional:[], degraded:p.instructions,
     pages:[{title:"Running this example",markdown:p.instructions+"\n\nSource in `pkgs/id/"+p.path+"`."},...commands],
   };

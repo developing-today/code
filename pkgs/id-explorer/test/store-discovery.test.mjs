@@ -241,8 +241,35 @@ test("oracle: discoverCatalog preserves 286 manifests and classifies non-package
 
   const webWasm = byId.get("web-wasm");
   assert.equal(webWasm.kind, "platform");
+  assert.equal(webWasm.runtimeKind, "id-roc-platform");
+  assert.equal(webWasm.rocAppPlatform, true);
   assert.equal(webWasm.runSupport.hasSeed, false);
   assert.equal(webWasm.runSupport.hasSnapshotRestore, false);
+
+  for (const realPlatformId of ["roc-world", "roc-world-pure", "roc-html", "roc-stdio", "roc-ssh"]) {
+    const plat = byId.get(realPlatformId);
+    assert.ok(plat, `missing ${realPlatformId}`);
+    assert.equal(plat.kind, "platform", realPlatformId);
+    assert.equal(plat.runtimeKind, "id-roc-platform", realPlatformId);
+    assert.equal(plat.rocAppPlatform, true, realPlatformId);
+  }
+  for (const machineId of ["chip-8", "wasm-4"]) {
+    const machine = byId.get(machineId);
+    assert.ok(machine, `missing ${machineId}`);
+    assert.equal(machine.kind, "cartridge-machine", machineId);
+    assert.equal(machine.programKind, "cartridge-machine", machineId);
+    assert.equal(machine.runtimeKind, "cartridge-machine", machineId);
+    assert.equal(machine.rocAppPlatform, false, machineId);
+    assert.equal(machine.hosts.world.status, "unsupported", machineId);
+    assert.equal(machine.leaderboardSupport.eligible, false, machineId);
+    assert.equal(machine.leaderboardSupport.reason, "cartridge_machine", machineId);
+    assert.notEqual(machine.primaryGenre, "platform", machineId);
+  }
+  const flock = byId.get("flock-roc");
+  assert.equal(flock.kind, "fixture-subset");
+  assert.equal(flock.programKind, "fixture-subset");
+  assert.equal(flock.rocAppPlatform, false);
+  assert.equal(flock.leaderboardSupport.reason, "fixture_subset");
 
   const poolFixture = byId.get("super-backroom-pool");
   assert.equal(poolFixture.hosts.world.status, "unsupported");

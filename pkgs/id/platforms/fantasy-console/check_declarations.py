@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-# check_declarations.py — validate the fantasy-console platform
-# declarations against the platform-declaration format (IDEA-0524)
-# and audit the chip8 app's scanned footprint against chip8.toml
-# (IDEA-0491, issue #18846), then check the minimal fantasy-console
-# profile and which platforms satisfy it (IDEA-0453, issue #23024).
+# check_declarations.py — validate cartridge machine declarations under
+# pkgs/id/platforms/fantasy-console/ against the format-version-1 schema
+# (IDEA-0524, #32083), enforce the #21467 promotion gate before any entry
+# may claim ID/Roc app execution platform status, audit the chip8 app's
+# scanned footprint against chip8.toml (IDEA-0491, issue #18846), and
+# check minimal-profile.toml (IDEA-0453, issue #23024).
 #
-# Discovers and validates every *.toml platform declaration in this
-# directory (excluding minimal-profile.toml, which is validated as a
-# profile), including catalogue entries such as tic80.toml and
-# pyxel.toml (#23132).
+# Discovers and validates every *.toml declaration in this directory
+# (excluding minimal-profile.toml, which is validated as a profile),
+# covering all 18 machine declarations for the 20 Epic #31813 systems.
 #
 # Command-line contract (#3352): this script takes NO arguments.
 # Anything on the command line is a usage error (exit 2) decided
@@ -26,6 +26,21 @@ ID_ROOT = HERE.parents[1]
 PROFILE_FILENAME = "minimal-profile.toml"
 PROFILE_CAPS = ["display.framebuffer", "input.gamepad", "audio.tone", "storage.disk"]
 EXPECTED_CHIP8_IMPORTS = ["lib.RocJson", "lib.RocText", "lib.Screen", "rng.Rng"]
+ALLOWED_DECLARATION_KINDS = ("cartridge-machine", "fixture-subset", "roc-app-platform")
+ALLOWED_COMPATIBILITY_TIERS = (
+    "cartridge-runtime",
+    "clean-room-subset",
+    "homebrew-subset",
+    "fixture-preview",
+    "id-roc-catalog",
+)
+CONFORMANCE_GATE_NAME = "id-platform-conformance"
+CONFORMANCE_GATE_ISSUE = 21467
+NON_FIXED_BYTECODE_MACHINES = (
+    ("pyxel", "Python engine, not a fixed bytecode VM"),
+    ("liko12", "DiskOS Lua subset interpreter, not a fixed bytecode VM"),
+    ("lowres-nx", "structured BASIC subset interpreter, not a fixed bytecode VM"),
+)
 FORBIDDEN_PREFIXES = (
     "fs.",
     "net.",
@@ -50,6 +65,10 @@ def is_int(value):
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def is_non_empty_str(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
 def load_path(path):
     with open(path, "rb") as fh:
         return tomllib.load(fh)
@@ -59,11 +78,15 @@ def load(name):
     return load_path(HERE / name)
 
 
-def discover_platform_files(directory=HERE):
-    """Return sorted *.toml platform declaration paths, excluding minimal-profile.toml."""
+def discover_declaration_files(directory=HERE):
+    """Return sorted *.toml declaration paths, excluding minimal-profile.toml."""
     return sorted(
         path for path in Path(directory).glob("*.toml") if path.name != PROFILE_FILENAME
     )
+
+
+# Backward-compatible alias for existing callers.
+discover_platform_files = discover_declaration_files
 
 
 def extract_roc_imports(game_src):
@@ -108,20 +131,172 @@ def extract_roc_imports(game_src):
     return sorted(imports)
 
 
+def check_compatibility(decl, label):
+    compat = decl.get("compatibility")
+    if not isinstance(compat, dict):
+        check(False, f"{label}: [compatibility] table is required (#32083)")
+        return
+    check(
+        is_non_empty_str(compat.get("upstream_name")),
+        f"{label}: compatibility.upstream_name must be a non-empty string",
+    )
+    tier = compat.get("tier")
+    check(
+        isinstance(tier, str) and tier in ALLOWED_COMPATIBILITY_TIERS,
+        f"{label}: compatibility.tier must be one of {list(ALLOWED_COMPATIBILITY_TIERS)}",
+    )
+    check(
+        is_non_empty_str(compat.get("guest_format")),
+        f"{label}: compatibility.guest_format must be a non-empty string",
+    )
+    check(
+        is_non_empty_str(compat.get("scope")),
+        f"{label}: compatibility.scope must be a non-empty string",
+    )
+
+
+def check_conformance_gate(decl, label):
+    """Enforce the #21467 promotion gate before allowing ID/Roc platform status."""
+    conf = decl.get("conformance")
+    if not isinstance(conf, dict):
+        check(
+            False,
+            f"{label}: claiming roc-app-platform requires a [conformance] table "
+            f"referencing #{CONFORMANCE_GATE_ISSUE} ({CONFORMANCE_GATE_NAME})",
+        )
+        return
+    check(
+        conf.get("gate") == CONFORMANCE_GATE_NAME,
+        f"{label}: conformance.gate must be '{CONFORMANCE_GATE_NAME}' (#{CONFORMANCE_GATE_ISSUE})",
+    )
+    issue = conf.get("issue")
+    check(
+        is_int(issue) and issue == CONFORMANCE_GATE_ISSUE,
+        f"{label}: conformance.issue must be integer {CONFORMANCE_GATE_ISSUE}",
+    )
+    check(
+        is_non_empty_str(conf.get("catalog")),
+        f"{label}: conformance.catalog must be a non-empty string",
+    )
+    eligible = conf.get("eligible_count")
+    runnable = conf.get("runnable_count")
+    eligible_ok = is_int(eligible) and eligible >= 1
+    check(eligible_ok, f"{label}: conformance.eligible_count must be an integer >= 1")
+    runnable_ok = is_int(runnable) and eligible_ok and 0 <= runnable <= eligible
+    check(
+        runnable_ok,
+        f"{label}: conformance.runnable_count must be an integer in 0..eligible_count",
+    )
+    if eligible_ok and runnable_ok:
+        check(
+            runnable * 2 > eligible,
+            f"{label}: conformance requires a strict catalog majority "
+            f"(runnable_count * 2 > eligible_count; got {runnable}/{eligible})",
+        )
+    exclusions = conf.get("exclusions")
+    if not isinstance(exclusions, list):
+        check(False, f"{label}: conformance.exclusions must be a list of exclusion entries")
+    else:
+        total_excluded = 0
+        exclusions_valid = True
+        for idx, item in enumerate(exclusions):
+            if not isinstance(item, dict):
+                check(
+                    False,
+                    f"{label}: conformance.exclusions[{idx}] must be a table with reason and count",
+                )
+                exclusions_valid = False
+                continue
+            if not is_non_empty_str(item.get("reason")):
+                check(
+                    False,
+                    f"{label}: conformance.exclusions[{idx}].reason must be a non-empty string",
+                )
+                exclusions_valid = False
+            cnt = item.get("count")
+            if not (is_int(cnt) and cnt >= 1):
+                check(
+                    False,
+                    f"{label}: conformance.exclusions[{idx}].count must be an integer >= 1",
+                )
+                exclusions_valid = False
+            else:
+                total_excluded += cnt
+        if eligible_ok and runnable_ok and exclusions_valid:
+            expected_excluded = eligible - runnable
+            check(
+                total_excluded == expected_excluded,
+                f"{label}: conformance.exclusions count sum ({total_excluded}) must equal "
+                f"eligible_count - runnable_count ({expected_excluded})",
+            )
+    evidence_ref = conf.get("evidence_ref")
+    check(
+        is_non_empty_str(evidence_ref)
+        and (
+            f"#{CONFORMANCE_GATE_ISSUE}" in evidence_ref
+            or str(CONFORMANCE_GATE_ISSUE) in evidence_ref
+            or CONFORMANCE_GATE_NAME in evidence_ref
+            or "platform_conformance" in evidence_ref
+        ),
+        f"{label}: conformance.evidence_ref must be a non-empty string referencing "
+        f"#{CONFORMANCE_GATE_ISSUE} conformance evidence",
+    )
+
+
 def check_format(decl, label):
     fmt = decl.get("format_version")
     check(is_int(fmt) and fmt == 1, f"{label}: format_version must be 1")
-    check(decl.get("kind") == "platform", f"{label}: kind must be 'platform'")
+
+    kind = decl.get("kind")
+    if kind == "platform":
+        check(
+            False,
+            f"{label}: legacy kind 'platform' is rejected (#32083); use one of "
+            f"{list(ALLOWED_DECLARATION_KINDS)}",
+        )
+    else:
+        check(
+            isinstance(kind, str) and kind in ALLOWED_DECLARATION_KINDS,
+            f"{label}: kind must be one of {list(ALLOWED_DECLARATION_KINDS)}",
+        )
+
+    roc_app_platform = decl.get("roc_app_platform")
+    check(
+        isinstance(roc_app_platform, bool),
+        f"{label}: roc_app_platform must be an explicit boolean (#32083)",
+    )
+    if isinstance(kind, str) and kind in ALLOWED_DECLARATION_KINDS and isinstance(
+        roc_app_platform, bool
+    ):
+        if kind == "roc-app-platform":
+            check(
+                roc_app_platform is True,
+                f"{label}: kind 'roc-app-platform' requires roc_app_platform = true",
+            )
+        else:
+            check(
+                roc_app_platform is False,
+                f"{label}: kind '{kind}' requires roc_app_platform = false",
+            )
+            check(
+                "conformance" not in decl,
+                f"{label}: kind '{kind}' must not carry a [conformance] promotion claim",
+            )
+    if kind == "roc-app-platform" or roc_app_platform is True:
+        check_conformance_gate(decl, label)
+
+    check_compatibility(decl, label)
+
     check(
         decl.get("provenance") == "host-attested-catalogue",
         f"{label}: provenance must be 'host-attested-catalogue'",
     )
     check(
-        isinstance(decl.get("name"), str) and bool(decl["name"].strip()),
+        is_non_empty_str(decl.get("name")),
         f"{label}: name must be a non-empty string",
     )
     check(
-        isinstance(decl.get("display_name"), str) and bool(decl["display_name"].strip()),
+        is_non_empty_str(decl.get("display_name")),
         f"{label}: display_name must be a non-empty string",
     )
     check(
@@ -308,13 +483,13 @@ def check_chip8_imports(game_src):
 
 
 def run_checks(declarations_dir=HERE, id_root=ID_ROOT):
-    """Run all platform declaration, chip8 audit, and minimal-profile checks."""
+    """Run all cartridge machine declaration, chip8 audit, and minimal-profile checks."""
     failures.clear()
-    platform_files = discover_platform_files(declarations_dir)
-    check(bool(platform_files), "no platform declaration *.toml files discovered")
+    declaration_files = discover_declaration_files(declarations_dir)
+    check(bool(declaration_files), "no cartridge machine declaration *.toml files discovered")
 
     decls = {}
-    for path in platform_files:
+    for path in declaration_files:
         label = path.stem
         try:
             decl = load_path(path)
@@ -424,14 +599,15 @@ def run_checks(declarations_dir=HERE, id_root=ID_ROOT):
             "chip8: no optional capabilities — the contract is fixed",
         )
 
-    # Pyxel honesty guard: Python engine/package is NOT a fixed bytecode VM.
-    pyxel = decls.get("pyxel")
-    if pyxel is not None:
-        cart = pyxel.get("components", {}).get("cartridge", {})
-        check(
-            cart.get("fixed_bytecode_vm") is False,
-            "pyxel: must declare fixed_bytecode_vm = false (Python engine, not a fixed bytecode VM)",
-        )
+    # Honesty guards: scripted/AST subsets are NOT fixed bytecode VMs.
+    for machine_name, reason in NON_FIXED_BYTECODE_MACHINES:
+        entry = decls.get(machine_name)
+        if entry is not None:
+            cart = entry.get("components", {}).get("cartridge", {})
+            check(
+                cart.get("fixed_bytecode_vm") is False,
+                f"{machine_name}: must declare fixed_bytecode_vm = false ({reason})",
+            )
 
     # The minimal fantasy-console profile (#23024).
     profile = load_path(Path(declarations_dir) / PROFILE_FILENAME)
@@ -455,13 +631,13 @@ def main(argv):
         print("usage: check_declarations.py  (takes no arguments)", file=sys.stderr)
         return 2
 
-    platform_names, errs = run_checks()
+    decl_names, errs = run_checks()
     if errs:
         for failure in errs:
             print(f"FAIL {failure}")
         return 1
     print(
-        f"CHECK_OK {', '.join(platform_names)} declarations valid ({len(platform_names)} platforms); "
+        f"CHECK_OK {', '.join(decl_names)} declarations valid ({len(decl_names)} cartridge machine declarations); "
         "chip8 footprint == declared set; wasm4 satisfies fantasy-console-minimal, chip8 does not"
     )
     return 0

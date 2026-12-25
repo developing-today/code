@@ -91,8 +91,15 @@ function buildItems(query) {
     return {
       id: "app-" + item.id,
       title: item.title || item.name || item.id,
-      search: [item.id, item.name, item.title, item.description, item.audience].filter(Boolean).join(" ").toLowerCase(),
-      meta: item.kind === "platform" ? "Platform" : "App",
+      search: [item.id, item.name, item.title, item.description, item.audience, item.runtimeKind, item.upstreamName, item.compatibilityScope].filter(Boolean).join(" ").toLowerCase(),
+      meta:
+        item.kind === "platform"
+          ? "Platform"
+          : item.kind === "cartridge-machine"
+            ? "Cartridge machine"
+            : item.kind === "fixture-subset"
+              ? "Fixture preview"
+              : "App",
       href,
     };
   });

@@ -94,6 +94,8 @@ const FALLBACK_GENRES_BY_ID = new Map([
 
 function categoryFallbackGenre(item) {
   if (item.kind === "platform") return "platform";
+  if (item.kind === "cartridge-machine") return "programming";
+  if (item.kind === "fixture-subset") return "simulation";
   if (item.category === "game") return "arcade";
   if (item.category === "simulation") return "simulation";
   if (item.category === "social") return "social";
@@ -133,8 +135,9 @@ const courses = [
 //   packaged.json (376: 375 pkgs/id/apps/*/app.toml + notes-wall)
 //     -> 14 everyday tools are added directly below; the other 362 enter via bundled.mjs
 //   + 13 web-native app seeds (10 direct below + garden, driftline, super in bundled.mjs)
-//   + 16 platform seeds (web-wasm below + 15 from platforms/listings.mjs in bundled.mjs)
-//   = 405 visible listings on /try/store/api (389 kind:"app" + 16 kind:"platform").
+//   + 16 platform/runtime showcase seeds (web-wasm below + 15 from platforms/listings.mjs in bundled.mjs:
+//     11 kind:"platform" ID/Roc platforms, 2 kind:"cartridge-machine" previews, 3 kind:"fixture-subset" SDK/fixture previews)
+//   = 405 visible listings on /try/store/api.
 // Store UI (#all-apps) displays entries().length (all visible listings, not packaged.json alone).
 // discoverCatalog() also appends POOL_FIXTURES (super-backroom-pool) when includeFixtures=true (the default: 406; 405 with includeFixtures=false).
 const seeds = [
@@ -165,7 +168,15 @@ const seeds = [
     ...(hardcodedGenres && !meta.genres?.length ? { primaryGenre: hardcodedGenres[0], genres: [...hardcodedGenres] } : {}),
     cabinetIcon: meta.cabinetIcon ?? `/try/store/cabinet-icons/${id}.svg`,
     id, namespace:"id", name:id, title, description, launch, audience, required,
-    kind: id === "web-wasm" ? "platform" : "app", platforms:["Web"],
+    kind: id === "web-wasm" ? "platform" : "app",
+    ...(id === "web-wasm" ? {
+      runtimeKind: "id-roc-platform",
+      rocAppPlatform: true,
+      upstreamName: "Roc Web Platform",
+      compatibilityTier: "id-roc-catalog",
+      compatibilityScope: "Browser WebWasmApp host running ordinary ID/Roc catalog apps compiled to Wasm32.",
+    } : {}),
+    platforms:["Web"],
     optional: asset === "/try/everyday.download" ? ["Local storage"] : [],
     degraded: asset === "/try/everyday.download" ? "Without storage, use JSON files to save your work." : "",
     topology:"local", shards:1, capacity:1, version:"Bundled", featured:i === 0,
@@ -459,6 +470,36 @@ function resolveKnownEntryDefaults(entry) {
       permissions: entry.permissions ?? [],
     };
   }
+  if (kind === "cartridge-machine" || entry.programKind === "cartridge-machine") {
+    return {
+      id,
+      kind,
+      programKind: "cartridge-machine",
+      supportedPlatforms: entry.supportedPlatforms ?? [],
+      hasWebInterface: entry.hasWebInterface ?? true,
+      hasCliInterface: entry.hasCliInterface ?? false,
+      cliCommands: entry.cliCommands ?? [],
+      lineMode: entry.lineMode ?? false,
+      surface: entry.surface ?? "canvas",
+      purity: entry.purity ?? null,
+      permissions: entry.permissions ?? [],
+    };
+  }
+  if (kind === "fixture-subset" || entry.programKind === "fixture-subset") {
+    return {
+      id,
+      kind,
+      programKind: "fixture-subset",
+      supportedPlatforms: entry.supportedPlatforms ?? [],
+      hasWebInterface: entry.hasWebInterface ?? true,
+      hasCliInterface: entry.hasCliInterface ?? false,
+      cliCommands: entry.cliCommands ?? [],
+      lineMode: entry.lineMode ?? false,
+      surface: entry.surface ?? "canvas",
+      purity: entry.purity ?? null,
+      permissions: entry.permissions ?? [],
+    };
+  }
   if (kind === "fixture" || entry.programKind === "fixture") {
     return {
       id,
@@ -511,7 +552,8 @@ export function hostCompatibility(entry) {
   const { id, kind, programKind, supportedPlatforms, cliCommands } = resolved;
   const supportedSet = new Set(supportedPlatforms);
   const isLocalService = programKind === "local-service" || Boolean(entry.service);
-  const isFixture = kind === "fixture" || programKind === "fixture";
+  const isFixture = kind === "fixture" || programKind === "fixture" || kind === "fixture-subset" || programKind === "fixture-subset";
+  const isCartridgeMachine = kind === "cartridge-machine" || programKind === "cartridge-machine";
   const isWebApp = programKind === "web-app" || programKind === "js";
   const isWorldOnly = Boolean(entry.worldOnly) || (
     programKind === "roc-world" && supportedSet.size === 1 && supportedSet.has("roc-world") &&
@@ -523,7 +565,7 @@ export function hostCompatibility(entry) {
     (supportedSet.has("roc-web-wasm") || Boolean(entry.launch) || isLocalService || isWebApp)
   );
   const hasWebWasm = supportedSet.has("roc-web-wasm") || programKind === "roc-web-wasm";
-  const hasWorld = !isLocalService && !isFixture && !isWebApp && kind !== "platform" &&
+  const hasWorld = !isLocalService && !isFixture && !isCartridgeMachine && !isWebApp && kind !== "platform" &&
     (isWorldOnly || supportedSet.has("roc-world") || programKind === "roc-world");
   const hasStdio = entry.hasStdio ?? (
     Boolean(resolved.hasCliInterface) || cliCommands.length > 0 ||
@@ -606,7 +648,8 @@ export function discoverApp(entry) {
   const resolved = resolveKnownEntryDefaults(entry);
   const { id, kind, programKind } = resolved;
   const excluded = isLeaderboardExcluded(entry.id) || isPoolExcluded(entry.name, { failClosedPercent: false });
-  const isFixture = kind === "fixture" || programKind === "fixture";
+  const isFixture = kind === "fixture" || programKind === "fixture" || kind === "fixture-subset" || programKind === "fixture-subset";
+  const isCartridgeMachine = kind === "cartridge-machine" || programKind === "cartridge-machine";
   const isPlatform = kind === "platform" || programKind === "platform";
   const isLocalService = programKind === "local-service" || Boolean(entry.service) || SERVICE_IDS.has(id);
   const isWebApp = programKind === "web-app" || programKind === "js";
@@ -614,7 +657,7 @@ export function discoverApp(entry) {
   const isDriftline = id === "driftline" && !entry.fromManifest;
 
   const hasAppResult = entry.hasAppResult ?? (
-    excluded || isFixture || isPlatform || isLocalService || isWebApp
+    excluded || isFixture || isCartridgeMachine || isPlatform || isLocalService || isWebApp
       ? false
       : isDriftline ? true
       : RESULT_KIND_BY_ID.has(id)
@@ -623,36 +666,37 @@ export function discoverApp(entry) {
     ? (excluded || !hasAppResult ? null : entry.resultKind)
     : (excluded || !hasAppResult ? null : isDriftline ? "score" : (RESULT_KIND_BY_ID.get(id) ?? null));
   const hasSeed = entry.hasSeed ?? (
-    excluded || isFixture || isPlatform || isLocalService || isWebApp
+    excluded || isFixture || isCartridgeMachine || isPlatform || isLocalService || isWebApp
       ? false
       : isDriftline ? true
       : HAS_SEED_IDS.has(id)
   );
   const hasSettings = entry.hasSettings ?? (
-    excluded || isFixture || isPlatform || isLocalService || isWebApp
+    excluded || isFixture || isCartridgeMachine || isPlatform || isLocalService || isWebApp
       ? false
       : isDriftline ? true
       : HAS_SETTINGS_IDS.has(id)
   );
   const hasPauseNextTick = entry.hasPauseNextTick ?? (
-    excluded || isFixture || isPlatform || isLocalService || isWebApp
+    excluded || isFixture || isCartridgeMachine || isPlatform || isLocalService || isWebApp
       ? false
       : isDriftline ? true
       : HAS_PAUSE_NEXT_TICK_IDS.has(id)
   );
   const hasSnapshotRestore = entry.hasSnapshotRestore ?? (
-    excluded || isFixture || isPlatform || isLocalService || isWebApp
+    excluded || isFixture || isCartridgeMachine || isPlatform || isLocalService || isWebApp
       ? false
       : (isDriftline || hasKnownRocMeta || programKind.startsWith("roc-"))
   );
 
   const hosts = hostCompatibility({ ...entry, ...resolved });
   const excludedReason = excluded ? "pool_has_no_score" :
-    isFixture ? (entry.excludedReason ?? "fixture") :
+    isCartridgeMachine ? "cartridge_machine" :
+    isFixture ? (entry.excludedReason ?? (kind === "fixture-subset" ? "fixture_subset" : "fixture")) :
     isPlatform ? "platform" :
     isLocalService ? "local_service" :
     !hasAppResult ? "no_app_result" : null;
-  const leaderboardEligible = !excluded && !isFixture && !isPlatform && !isLocalService && !isWebApp && hasAppResult;
+  const leaderboardEligible = !excluded && !isFixture && !isCartridgeMachine && !isPlatform && !isLocalService && !isWebApp && hasAppResult;
   const pkgMeta = typeof id === "string" ? PACKAGED_BY_ID.get(id) : undefined;
   const idFallback = typeof id === "string" ? FALLBACK_GENRES_BY_ID.get(id) : undefined;
   const rawEntryGenres = Array.isArray(entry.genres) ? entry.genres.filter(isValidGenreSlug) : [];
@@ -685,6 +729,13 @@ export function discoverApp(entry) {
     version: entry.version ?? "0.1.0",
     kind,
     programKind,
+    ...(entry.runtimeKind !== undefined ? { runtimeKind: entry.runtimeKind } : {}),
+    ...(typeof entry.rocAppPlatform === "boolean" ? { rocAppPlatform: entry.rocAppPlatform } : {}),
+    ...(entry.upstreamName ? { upstreamName: entry.upstreamName } : {}),
+    ...(entry.compatibilityTier ? { compatibilityTier: entry.compatibilityTier } : {}),
+    ...(entry.compatibilityScope ? { compatibilityScope: entry.compatibilityScope } : {}),
+    ...(entry.consoleRoute ? { consoleRoute: entry.consoleRoute } : {}),
+    ...(entry.machineTarget ? { machineTarget: entry.machineTarget } : {}),
     primaryGenre,
     genres,
     cabinetIcon,

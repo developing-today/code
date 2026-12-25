@@ -106,3 +106,63 @@ test("validateCartridgeManifest rejects non-object quirks, dangerous keys, non-h
   assert.equal(circRes.ok, false);
   assert.ok(circRes.errors.some((e) => e.includes("circular reference")));
 });
+
+test("validateCartridgeManifest supports optional #32083 classification fields while failing closed on Roc platform claims and TOCTOU getters (oracle: #32083 Contract #2)", () => {
+  const wasm4 = defaultRegistry.get("wasm4");
+  const base = fixtures[0];
+
+  // Backward compatibility: omitting optional fields yields exact 17 required keys.
+  const legacyRes = validateCartridgeManifest(base, wasm4);
+  assert.equal(legacyRes.ok, true);
+  assert.equal(Object.hasOwn(legacyRes.value, "runtimeKind"), false);
+  assert.equal(Object.hasOwn(legacyRes.value, "rocAppPlatform"), false);
+
+  // Valid optional fields pass and align with systemDescriptor.
+  const withOpt = validateCartridgeManifest(
+    {
+      ...base,
+      runtimeKind: "cartridge-machine",
+      rocAppPlatform: false,
+      compatibilityScope: "Runs on WASM-4 clean-room cart ABI only.",
+    },
+    wasm4
+  );
+  assert.equal(withOpt.ok, true, JSON.stringify(withOpt));
+  assert.equal(withOpt.value.runtimeKind, "cartridge-machine");
+  assert.equal(withOpt.value.rocAppPlatform, false);
+
+  // Rejects id-roc-platform, rocAppPlatform !== false, mismatched system runtimeKind, empty/overlong scope.
+  assert.equal(
+    validateCartridgeManifest({ ...base, runtimeKind: "id-roc-platform" }, wasm4).ok,
+    false
+  );
+  assert.equal(
+    validateCartridgeManifest({ ...base, runtimeKind: "fixture-subset" }, wasm4).ok,
+    false
+  );
+  assert.equal(
+    validateCartridgeManifest({ ...base, runtimeKind: "fixture-subset" }, null).ok,
+    true
+  );
+  assert.equal(validateCartridgeManifest({ ...base, rocAppPlatform: true }, wasm4).ok, false);
+  assert.equal(validateCartridgeManifest({ ...base, rocAppPlatform: "false" }, wasm4).ok, false);
+  assert.equal(validateCartridgeManifest({ ...base, compatibilityScope: "   " }, wasm4).ok, false);
+  assert.equal(
+    validateCartridgeManifest({ ...base, compatibilityScope: "a".repeat(513) }, wasm4).ok,
+    false
+  );
+
+  // TOCTOU single-read immunity on optional getter.
+  let reads = 0;
+  const toctouEntry = {
+    ...base,
+    get runtimeKind() {
+      reads += 1;
+      return reads === 1 ? "cartridge-machine" : "id-roc-platform";
+    },
+  };
+  const toctouRes = validateCartridgeManifest(toctouEntry, wasm4);
+  assert.equal(toctouRes.ok, true);
+  assert.equal(reads, 1, "optional runtimeKind getter must be read strictly once");
+  assert.equal(toctouRes.value.runtimeKind, "cartridge-machine");
+});

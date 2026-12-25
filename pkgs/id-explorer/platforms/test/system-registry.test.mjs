@@ -2,7 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  ALLOWED_COMPATIBILITY_TIERS,
+  ALLOWED_RUNTIME_KINDS,
   BUILTIN_SYSTEMS,
+  RUNTIME_CLASSIFICATION_SCHEMA,
   checkSpdxPolicy,
   createSystemRegistry,
   defaultRegistry,
@@ -12,10 +15,27 @@ import {
 function sampleDescriptor(overrides = {}) {
   return {
     ...BUILTIN_SYSTEMS[0],
+    compatibility: { ...BUILTIN_SYSTEMS[0].compatibility },
     limits: { ...BUILTIN_SYSTEMS[0].limits },
     capabilities: { ...BUILTIN_SYSTEMS[0].capabilities },
     license: { ...BUILTIN_SYSTEMS[0].license },
     extensions: [...BUILTIN_SYSTEMS[0].extensions],
+    ...overrides,
+  };
+}
+
+function sampleConformance(overrides = {}) {
+  return {
+    gate: "id-platform-conformance",
+    issue: 21467,
+    catalog: "pkgs/id/apps",
+    eligibleCount: 100,
+    runnableCount: 51,
+    exclusions: [
+      { reason: "requires unsupported audio stream", count: 30 },
+      { reason: "requires terminal tty", count: 19 },
+    ],
+    evidenceRef: "issue #21467 platform_conformance_kit report digest sha256:abc",
     ...overrides,
   };
 }
@@ -461,5 +481,146 @@ test("all 20 registered systems enforce Contract #3 createAdapter parity, single
       TypeError,
       `${sys.systemId} createAdapter(revokedProxy) must fail fast`,
     );
+  }
+});
+
+test("all 20 BUILTIN_SYSTEMS classify honestly as cartridge-machine with rocAppPlatform=false and valid compatibility metadata (oracle: #32083 taxonomy)", () => {
+  assert.equal(RUNTIME_CLASSIFICATION_SCHEMA, "id.runtime-classification/v1");
+  assert.deepEqual(ALLOWED_RUNTIME_KINDS, [
+    "cartridge-machine",
+    "fixture-subset",
+    "id-roc-platform",
+  ]);
+  assert.deepEqual(ALLOWED_COMPATIBILITY_TIERS, [
+    "cartridge-runtime",
+    "clean-room-subset",
+    "homebrew-subset",
+    "fixture-preview",
+    "id-roc-catalog",
+  ]);
+
+  const all = defaultRegistry.list();
+  assert.equal(all.length, 20);
+  assert.equal(defaultRegistry.listByRuntimeKind("cartridge-machine").length, 20);
+  assert.equal(defaultRegistry.listByRuntimeKind("id-roc-platform").length, 0);
+
+  for (const sys of all) {
+    assert.equal(sys.runtimeKind, "cartridge-machine", sys.systemId);
+    assert.equal(sys.rocAppPlatform, false, sys.systemId);
+    assert.equal(sys.rocPlatformConformance, undefined, sys.systemId);
+    assert.ok(sys.compatibility && typeof sys.compatibility === "object", sys.systemId);
+    assert.equal(Object.isFrozen(sys.compatibility), true, sys.systemId);
+    assert.ok(sys.compatibility.upstreamName.length > 0, sys.systemId);
+    assert.ok(ALLOWED_COMPATIBILITY_TIERS.includes(sys.compatibility.tier), sys.systemId);
+    assert.ok(sys.compatibility.guestFormat.length > 0, sys.systemId);
+    assert.ok(sys.compatibility.scope.length > 0, sys.systemId);
+  }
+});
+
+test("validateSystemDescriptor backward-defaults legacy descriptors and enforces #21467 promotion gate invariants (oracle: #32083 + #21467 promotion gate)", () => {
+  // 1. Legacy descriptor without runtimeKind / rocAppPlatform safely defaults to cartridge-machine.
+  const legacy = sampleDescriptor();
+  delete legacy.runtimeKind;
+  delete legacy.rocAppPlatform;
+  const legacyRes = validateSystemDescriptor(legacy);
+  assert.equal(legacyRes.ok, true);
+  assert.equal(legacyRes.value.runtimeKind, "cartridge-machine");
+  assert.equal(legacyRes.value.rocAppPlatform, false);
+
+  // 2. Contradictions fail closed.
+  assert.equal(
+    validateSystemDescriptor(
+      sampleDescriptor({ runtimeKind: "cartridge-machine", rocAppPlatform: true })
+    ).ok,
+    false
+  );
+  assert.equal(
+    validateSystemDescriptor(
+      sampleDescriptor({
+        runtimeKind: "id-roc-platform",
+        rocAppPlatform: false,
+        rocPlatformConformance: sampleConformance(),
+      })
+    ).ok,
+    false
+  );
+  assert.equal(
+    validateSystemDescriptor(
+      sampleDescriptor({
+        runtimeKind: "cartridge-machine",
+        rocAppPlatform: false,
+        rocPlatformConformance: sampleConformance(),
+      })
+    ).ok,
+    false
+  );
+
+  // 3. Valid id-roc-platform with #21467 strict majority passes.
+  const promoted = validateSystemDescriptor(
+    sampleDescriptor({
+      runtimeKind: "id-roc-platform",
+      rocAppPlatform: true,
+      rocPlatformConformance: sampleConformance(),
+    })
+  );
+  assert.equal(promoted.ok, true, JSON.stringify(promoted));
+  assert.equal(Object.isFrozen(promoted.value.rocPlatformConformance), true);
+
+  // 4. Property sweep over (eligibleCount, runnableCount): passes iff strict majority and exact exclusion sum.
+  for (let eligible = 1; eligible <= 12; eligible += 1) {
+    for (let runnable = 0; runnable <= eligible; runnable += 1) {
+      const remaining = eligible - runnable;
+      const exclusions = remaining > 0 ? [{ reason: "missing host cap", count: remaining }] : [];
+      const res = validateSystemDescriptor(
+        sampleDescriptor({
+          runtimeKind: "id-roc-platform",
+          rocAppPlatform: true,
+          rocPlatformConformance: sampleConformance({
+            eligibleCount: eligible,
+            runnableCount: runnable,
+            exclusions,
+          }),
+        })
+      );
+      assert.equal(
+        res.ok,
+        runnable * 2 > eligible,
+        `expected ok=${runnable * 2 > eligible} for ${runnable}/${eligible}`
+      );
+    }
+  }
+
+  // 5. Missing/mismatched conformance fields fail closed.
+  for (const badConf of [
+    undefined,
+    sampleConformance({ gate: "other-gate" }),
+    sampleConformance({ issue: 99999 }),
+    sampleConformance({ catalog: "" }),
+    sampleConformance({ exclusions: [{ reason: "shortfall", count: 10 }] }),
+    sampleConformance({ exclusions: [{ reason: "", count: 49 }] }),
+    sampleConformance({ exclusions: [{ reason: "zero", count: 0 }] }),
+    sampleConformance({ evidenceRef: "" }),
+  ]) {
+    const res = validateSystemDescriptor(
+      sampleDescriptor({
+        runtimeKind: "id-roc-platform",
+        rocAppPlatform: true,
+        rocPlatformConformance: badConf,
+      })
+    );
+    assert.equal(res.ok, false, `expected reject for conformance=${JSON.stringify(badConf)}`);
+  }
+
+  // 6. Invalid compatibility fields fail closed.
+  for (const badCompat of [
+    null,
+    [],
+    { ...BUILTIN_SYSTEMS[0].compatibility, upstreamName: "" },
+    { ...BUILTIN_SYSTEMS[0].compatibility, tier: "unknown-tier" },
+    { ...BUILTIN_SYSTEMS[0].compatibility, guestFormat: "" },
+    { ...BUILTIN_SYSTEMS[0].compatibility, scope: "x".repeat(513) },
+  ]) {
+    const res = validateSystemDescriptor(sampleDescriptor({ compatibility: badCompat }));
+    assert.equal(res.ok, false, `expected reject for compatibility=${JSON.stringify(badCompat)}`);
   }
 });

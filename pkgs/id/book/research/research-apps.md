@@ -2,6 +2,8 @@
 
 _Track F of the ID research fan-out ([#18437](https://github.com/developing-today/code/issues/18437)), written 2026-12-03 against `main` at `2f0d59e976` plus the Track A chapter branch. The commissioning prompt is [`doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md`](https://github.com/developing-today/code/blob/main/doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md). Code observations name files under `pkgs/id/` and were read at that revision; nothing here was built or run. Where a statement is an inference rather than a reading, it says so._
 
+> **Status update (2026-12-25, #32083):** Where this historical 2026-12-03 snapshot refers to fantasy consoles as "platform declarations", `#32083` reclassifies all declarations under `pkgs/id/platforms/fantasy-console/` and all 20 Epic `#31813` adapters under `pkgs/id-explorer/platforms/` strictly as **cartridge machine profiles / VM emulator runtimes** (`kind = "cartridge-machine"`, `roc_app_platform = false`). They run their own cartridge, story, or ROM formats rather than ordinary ~8.4 MiB Plaza ABI v1 Roc catalog apps. Actual ID/Roc app execution platform status is gated solely by `#21467` (`id-platform-conformance` / `pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs` and `scripts/platform_conformance_shortfall.py`) with measured catalog majority and explicit exclusion reasons.
+
 ## The answer first
 
 ID does not lack apps. `pkgs/id/apps/` already holds roughly forty — games (asteroids, space-invaders, pacifism, chess, checkers, tic-tac-toe, chip8), viewers for other platforms' content (gemini-viewer, gopher-viewer, html-viewer, ssh-viewer, telnet-viewer, instagram, notion, obsidian, phpbb, twitter, jira), tools (sheets, notebook, file-explorer, graph-explorer, mind-map, decks, qr), and social pieces (irc, lounge, sticky-didit, qotd). What ID lacks is the three things this track was commissioned to name:
@@ -98,7 +100,9 @@ Run the plain-text and structured witnesses separately: passing one does not imp
 
 ## Fantasy consoles and emulators
 
-A fantasy console is a platform with a tiny, fixed capability set — which makes it the perfect test of the declaration machinery: if ID cannot state Pico-8's contract exactly, the declaration format is not done.
+> **Taxonomy clarification (2026-12-25, #32083):** The historical proposal below uses the word "platform" loosely for fixed-capability consoles. In the current codebase, every declaration under `pkgs/id/platforms/fantasy-console/` is classified as `kind = "cartridge-machine"` with `roc_app_platform = false` and explicit `[compatibility]` scope. None of them is an ID/Roc app execution platform unless it passes `#21467` (`id-platform-conformance`) over a measured majority of ordinary eligible catalog apps.
+
+A fantasy console is a fixed-capability cartridge machine with a tiny, fixed capability set — which makes it a compact test of the declaration machinery: if ID cannot state Pico-8's contract exactly, the declaration format is not done.
 
 - **CHIP-8 as an app** (● in tree): proves ID can _host_ an emulator. Its capability footprint is the interesting datum — a CHIP-8 interpreter needs a framebuffer, a keypad, a timer and a beeper, and nothing else; it is a level-shaped app by construction.
 - **Pico-8** (the prompt's reference point): a fixed 128×128 display, 16 colours, cartridge-as-program with a size cap, Lua scripting. As an ID platform declaration it is a small component set plus tight resource caps — and its cartridge culture (programs shared as images) maps onto ID bundles with lineage.

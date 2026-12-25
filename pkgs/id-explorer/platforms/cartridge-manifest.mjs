@@ -31,7 +31,14 @@ const REQUIRED_KEYS = Object.freeze([
   "deepLink",
 ]);
 
-const ALLOWED_KEY_SET = new Set(REQUIRED_KEYS);
+export const OPTIONAL_KEYS = Object.freeze([
+  "runtimeKind",
+  "rocAppPlatform",
+  "compatibilityScope",
+]);
+
+const ALLOWED_MANIFEST_RUNTIME_KINDS = new Set(["cartridge-machine", "fixture-subset"]);
+const ALLOWED_KEY_SET = new Set([...REQUIRED_KEYS, ...OPTIONAL_KEYS]);
 const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const isNonEmptyString = (v) => typeof v === "string" && v.trim().length > 0;
 
@@ -92,8 +99,8 @@ function clonePlain(value) {
   return out;
 }
 
-function cloneEntry(entry) {
-  return {
+function cloneEntry(entry, optionalFields = null) {
+  const out = {
     schema: entry.schema,
     cartridgeId: entry.cartridgeId,
     systemId: entry.systemId,
@@ -112,6 +119,14 @@ function cloneEntry(entry) {
     keyMap: { ...entry.keyMap },
     deepLink: entry.deepLink,
   };
+  if (optionalFields) {
+    if (optionalFields.hasRuntimeKind) out.runtimeKind = optionalFields.runtimeKind;
+    if (optionalFields.hasRocAppPlatform) out.rocAppPlatform = optionalFields.rocAppPlatform;
+    if (optionalFields.hasCompatibilityScope) {
+      out.compatibilityScope = optionalFields.compatibilityScope;
+    }
+  }
+  return out;
 }
 
 /**
@@ -248,6 +263,51 @@ export function validateCartridgeManifest(entry, systemDescriptor = null) {
     }
   }
 
+  // Optional #32083 classification fields (single-read TOCTOU-safe).
+  const optionalFields = {
+    hasRuntimeKind: Object.prototype.hasOwnProperty.call(entry, "runtimeKind"),
+    runtimeKind: undefined,
+    hasRocAppPlatform: Object.prototype.hasOwnProperty.call(entry, "rocAppPlatform"),
+    rocAppPlatform: undefined,
+    hasCompatibilityScope: Object.prototype.hasOwnProperty.call(entry, "compatibilityScope"),
+    compatibilityScope: undefined,
+  };
+  try {
+    if (optionalFields.hasRuntimeKind) optionalFields.runtimeKind = entry.runtimeKind;
+    if (optionalFields.hasRocAppPlatform) optionalFields.rocAppPlatform = entry.rocAppPlatform;
+    if (optionalFields.hasCompatibilityScope) {
+      optionalFields.compatibilityScope = entry.compatibilityScope;
+    }
+  } catch {
+    return { ok: false, errors: ["failed reading optional classification field"] };
+  }
+
+  if (optionalFields.hasRuntimeKind) {
+    if (!ALLOWED_MANIFEST_RUNTIME_KINDS.has(optionalFields.runtimeKind)) {
+      errors.push(
+        "runtimeKind on cartridge manifests must be 'cartridge-machine' or 'fixture-subset' (#32083)"
+      );
+    } else if (
+      systemDescriptor &&
+      typeof systemDescriptor.runtimeKind === "string" &&
+      optionalFields.runtimeKind !== systemDescriptor.runtimeKind
+    ) {
+      errors.push(
+        `manifest runtimeKind '${optionalFields.runtimeKind}' does not match system runtimeKind '${systemDescriptor.runtimeKind}'`
+      );
+    }
+  }
+  if (optionalFields.hasRocAppPlatform && optionalFields.rocAppPlatform !== false) {
+    errors.push("rocAppPlatform must be false on cartridge manifests (#32083)");
+  }
+  if (
+    optionalFields.hasCompatibilityScope &&
+    (!isNonEmptyString(optionalFields.compatibilityScope) ||
+      optionalFields.compatibilityScope.length > 512)
+  ) {
+    errors.push("compatibilityScope must be a non-empty string (<= 512 chars)");
+  }
+
   if (systemDescriptor) {
     if (entry.systemId !== systemDescriptor.systemId) {
       errors.push(
@@ -272,7 +332,7 @@ export function validateCartridgeManifest(entry, systemDescriptor = null) {
   if (errors.length > 0) {
     return { ok: false, errors };
   }
-  return { ok: true, value: deepFreeze(cloneEntry(entry)) };
+  return { ok: true, value: deepFreeze(cloneEntry(entry, optionalFields)) };
 }
 
 /**

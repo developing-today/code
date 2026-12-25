@@ -380,6 +380,8 @@ const sections = new Map([
 function category(x) {
   if (x.namespace !== "id") return "Community";
   if (x.kind === "platform") return "Platforms";
+  if (x.kind === "cartridge-machine") return "Cartridge machines";
+  if (x.kind === "fixture-subset") return "Examples & Fixtures";
   if (racing(x)) return "Games";
   const mapped = sections.get(x.id);
   if (mapped) return mapped;
@@ -505,11 +507,13 @@ const modeFilters = [...modeNames].map(([key,label])=>
 
 // Match the actual launch and download routes. A publisher can advertise
 // support for a platform without offering an in-browser session here.
+const isNonAppListing = x => x.kind === "platform" || x.kind === "cartridge-machine" || x.kind === "fixture-subset";
 const availability = [
   ["Touch games","@touch",touchGame],
-  ["Browser apps","@browser",x=>x.namespace==="id" && x.launch && x.kind!=="platform"],
+  ["Browser apps","@browser",x=>x.namespace==="id" && x.launch && !isNonAppListing(x)],
   ["Offline HTML","@offline",x=>!!offlineFile(x)],
   ["Platform previews","@example",x=>x.namespace==="id" && x.kind==="platform"],
+  ["Cartridge machines","@machine",x=>x.namespace==="id" && x.kind==="cartridge-machine"],
   ["Publisher sites","@site",x=>x.namespace!=="id" && x.launch],
   ["Download only","@download",x=>!x.launch],
 ];
@@ -546,6 +550,7 @@ function matches(x, query) {
     x.hasProgression ? "progression roguelike" : "",
     offline && "offline "+offline, game ? "Midway touch keyboard "+(game.mode || "") : "",
     ...x.required,...x.optional,...x.platforms,...aliases(x),
+    x.runtimeKind,x.upstreamName,x.machineTarget,x.compatibilityTier,x.compatibilityScope,
     ...sessionRows(x).flatMap(row=>[row.title,...row.tags.map(key=>modeNames.get(key))])].join(" ").toLowerCase();
   return query.split(/\s+/).every(word=>index.includes(word));
 }
@@ -579,7 +584,7 @@ function directoryAddress() {
 const copies = new Set(), activity = new Set();
 const hasCopy = x=>x.namespace === "id" && copies.has(x.id);
 const resumable = x=>x.namespace === "id" && !x.hidden && activity.has(x.id);
-const openLabel = x=>resumable(x) ? "Resume" : x.kind==="platform" ? "Preview" : isGame(x) ? "Play" : "Open";
+const openLabel = x=>resumable(x) ? "Resume" : x.kind==="platform" ? "Preview" : x.kind==="cartridge-machine" ? "Open preview" : x.kind==="fixture-subset" ? "Preview" : isGame(x) ? "Play" : "Open";
 function scanCopies() {
   copies.clear();
   activity.clear();
@@ -620,6 +625,7 @@ function scanCopies() {
 }
 // BEGIN_DISCOVERY_HELPERS
 const SUPER_LAUNCH_RE = /^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|tables|crew|signal|flight|graph|peers)\/|#[a-z0-9-]+$|$)/;
+const NON_APP_KINDS = new Set(["platform", "cartridge-machine", "fixture-subset"]);
 const REPLAY_EXCLUDED_IDS = new Set([
   "pool", "super-backroom-pool", "backroom-pool", "super-pool",
   "pool-table", "backroom-pool-table", "super-pool-table", "super-backroom-pool-table",
@@ -642,7 +648,7 @@ function pickRandomApp(list, currentId = "") {
 
 function isSuperHosted(x) {
   if (!x || typeof x !== "object" || x.hidden) return false;
-  if (x.namespace !== "id" || x.kind === "platform" || x.id === "super") return false;
+  if (x.namespace !== "id" || NON_APP_KINDS.has(x.kind) || x.id === "super") return false;
   if (["tool", "utility"].includes(x.category) || x.playStyle === "tool") return false;
   if (x.id === "rally" || x.id === "lanterns") return true;
   return SUPER_LAUNCH_RE.test(typeof x.launch === "string" ? x.launch : "");
@@ -685,10 +691,10 @@ function dailyFeaturedChallenge(listings, utcDateStr) {
     ? utcDateStr.trim()
     : utcDateKey();
   const preferred = visibleItems.filter(x =>
-    x.namespace === "id" && x.kind !== "platform" && x.id !== "super" &&
+    x.namespace === "id" && !NON_APP_KINDS.has(x.kind) && x.id !== "super" &&
     (isReplayCapable(x) || x.featured || x.category === "game" || (Array.isArray(x.genres) && x.genres.length > 0))
   );
-  const fallbackId = visibleItems.filter(x => x.namespace === "id" && x.kind !== "platform" && x.id !== "super");
+  const fallbackId = visibleItems.filter(x => x.namespace === "id" && !NON_APP_KINDS.has(x.kind) && x.id !== "super");
   const pool = (preferred.length ? preferred : fallbackId.length ? fallbackId : visibleItems)
     .slice()
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -728,7 +734,7 @@ function becauseYouPlayed(listings, recentIds, limit = 6) {
   if (!weights.size) return [];
   const scored = [];
   for (const cand of listings) {
-    if (!cand || cand.hidden || playedIds.has(cand.id) || cand.kind === "platform") continue;
+    if (!cand || cand.hidden || playedIds.has(cand.id) || NON_APP_KINDS.has(cand.kind)) continue;
     let score = 0;
     const seen = new Set();
     const check = token => {
@@ -802,7 +808,7 @@ const EDITOR_PICKS = ["super","windward","summit-circuit","driftline","asteroids
   "sky-courier","pacifism","flight","powder-gates","skyline-roll","dockyard-dash","chess","checkers",
   "comet-rally","space-invaders","aurora-reach","sprite-studio","irc","phpbb","obsidian"];
 function recommendable(x) {
-  return x?.namespace === "id" && !x.hidden && x.kind !== "platform" && x.playable !== false &&
+  return x?.namespace === "id" && !x.hidden && !NON_APP_KINDS.has(x.kind) && x.playable !== false &&
     x.degraded !== true && typeof x.launch === "string" && x.launch.startsWith("/try/") &&
     !["orbit","cells","colony","burrow"].includes(x.id);
 }
@@ -1866,7 +1872,7 @@ function browse(prefer = app.snapshot()) {
   visible = data.listings.filter(x=>
     (!publisher || (publisher === x.namespace && !x.hidden)) &&
     (tab === "all" || (tab === "featured" && featuredListing(x)) || (tab === "platform" && x.kind === "platform") ||
-       (tab === "saved" && onShelf(x))) &&
+       (tab === "machine" && x.kind === "cartridge-machine") || (tab === "saved" && onShelf(x))) &&
     available(x) &&
     matchesMood(x, activeMood) &&
     matchesGenreFilter(x, activeGenre) &&
@@ -1889,7 +1895,9 @@ function browse(prefer = app.snapshot()) {
     if (isFeatured) art.append(el("span",null,"preview-strip"));
     const label = el("span");
     const caption = x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only") :
-      x.kind === "platform" ? "Browser platform" : category(x);
+      x.kind === "platform" ? "Browser platform" :
+      x.kind === "cartridge-machine" ? "Cartridge machine" :
+      x.kind === "fixture-subset" ? "Fixture preview" : category(x);
     const titleRow = el("strong",x.title);
     const subtitle = el("small",resumable(x) ? "Resume · "+caption : caption);
     if (x.namespace !== "id") subtitle.append(" · ",publisherName(x.namespace));
@@ -1979,15 +1987,28 @@ function launchGuide(x) {
   const pad = builtIn && (game || commandPad(x.id));
   const offline = offlineFile(x);
   const presenter = builtIn && x.kind==="platform";
+  const cartridgeMachine = builtIn && x.kind==="cartridge-machine";
+  const fixturePreview = builtIn && x.kind==="fixture-subset";
   const edition = !builtIn ? (x.launch ? "Publisher website" : "Download only") :
-    presenter ? "Browser platform" : "Runs in this browser";
+    presenter ? "Browser platform" :
+    cartridgeMachine ? "Cartridge machine runtime" :
+    fixturePreview ? "Fixture preview" : "Runs in this browser";
   panel.append(el("strong",edition,"edition"));
   if (!builtIn) {
     panel.append(el("p",x.launch ? "Continue to "+new URL(x.launch).host+" to run this release." :
       "Download and run the package on a compatible device. Checking in only records a session."));
     return panel;
   }
-  if (presenter && x.degraded) panel.append(el("p",x.degraded));
+  if ((presenter || cartridgeMachine || fixturePreview) && x.degraded) panel.append(el("p",x.degraded));
+  if (cartridgeMachine || fixturePreview) {
+    if (x.compatibilityScope) panel.append(el("p",x.compatibilityScope));
+    panel.append(el("p","Not an ID/Roc app platform — promotion requires #21467 conformance."));
+    if (x.consoleRoute && /^\/try\/system\/[a-z0-9-]+\/$/.test(x.consoleRoute)) {
+      const consoleLink = link("Open full "+(x.upstreamName || x.title)+" console →",x.consoleRoute);
+      consoleLink.className = "action-link";
+      panel.append(consoleLink);
+    }
+  }
   const rows = [];
   if (x.id==="driftline") rows.push(
     ["Play","75 seconds, five hearts. Reach 2,600 points and survive all three currents."],
@@ -2283,11 +2304,24 @@ function show() {
     const caption = x.namespace!=="id" ? "Platforms listed by the publisher" :
       x.kind==="platform" ? "Platform target" : "Additional targets listed by the app. The web edition opens here.";
     info.append(el("p",caption),list);
+  } else if (x.namespace==="id" && x.machineTarget) {
+    const list = el("div",null,"tags runtimes");
+    list.append(el("span",x.machineTarget));
+    const caption = x.kind==="cartridge-machine" ? "Cartridge machine target" : "Fixture preview target";
+    info.append(el("p",caption),list);
   }
-  info.append(facts([
+  const compatRows = [
     ["Required",x.required.join(", ") || "None listed"],["Optional",x.optional.join(", ") || "None listed"],
     ["Minimum client FPS",x.minFps],["Recommended FPS",x.recommendedFps],
-  ]));
+  ];
+  if (x.namespace==="id" && (x.kind==="cartridge-machine" || x.kind==="fixture-subset")) {
+    compatRows.unshift(
+      ["Classification",x.kind==="cartridge-machine" ? "Cartridge machine runtime" : "Fixture / SDK preview"],
+      ["ID/Roc app platform","No (requires #21467 conformance)"],
+    );
+    if (x.compatibilityScope) compatRows.push(["Compatibility scope",x.compatibilityScope]);
+  }
+  info.append(facts(compatRows));
   const features = new Map([
     ["webassembly",typeof WebAssembly === "object"],["webgpu",!!navigator.gpu],
     ["canvas",!!document.createElement("canvas").getContext("2d")],
@@ -2298,7 +2332,7 @@ function show() {
     const missing = needs.filter(k=>features.get(k.toLowerCase()) === false);
     if (missing.length) body.append(el("p",reason+" · "+missing.join(", "),"warning"));
   }
-  if (x.degraded && !(x.namespace==="id" && x.kind==="platform")) body.append(el("p",x.degraded));
+  if (x.degraded && !(x.namespace==="id" && (x.kind==="platform" || x.kind==="cartridge-machine" || x.kind==="fixture-subset"))) body.append(el("p",x.degraded));
   info.append(el("h2","Session profile"),facts([
     ["Intended for",x.audience],["Target users",x.capacity],["Catalog topology",x.topology],["Shards",x.shards],
     ["Server ticks/s",x.tickRate],["Target server FPS",x.serverFps],

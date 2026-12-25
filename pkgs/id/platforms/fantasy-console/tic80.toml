@@ -1,8 +1,9 @@
-# TIC-80 platform declaration — catalogue entry for issue #23132.
+# TIC-80 cartridge machine declaration — fixed-capability VM catalogue entry
+# for issue #23132 (classified as a cartridge machine under #32083).
 #
 # Written in the provider declaration format family (IDEA-0524):
 # format version 1, host-attested catalogue filing, forward-only
-# version/epoch.
+# version/epoch. Not an ID/Roc app execution platform (roc_app_platform = false).
 #
 # The contract reflects the public TIC-80 fantasy computer specification:
 # 240x136 4bpp/16-color display at 60 Hz, 96 KiB console RAM, 4-channel
@@ -13,7 +14,8 @@
 # fantasy-console-minimal.
 
 format_version = 1
-kind = "platform"
+kind = "cartridge-machine"
+roc_app_platform = false
 name = "tic-80"
 display_name = "TIC-80 fantasy computer"
 version = 1
@@ -23,6 +25,12 @@ provenance = "host-attested-catalogue"
 # Companion processes: none. In ID a cartridge runtime is a single
 # sandboxed host adapter with no background bridge or converter process.
 companions = []
+
+[compatibility]
+upstream_name = "TIC-80"
+tier = "clean-room-subset"
+guest_format = "TIC-80 binary cartridge (.tic, Lua script chunks only)"
+scope = "Clean-room sandboxed Lua-subset AST interpreter (240x136 4bpp, 96 KiB RAM, muted-metadata audio). Rejects CODE_ZIP chunk 16 and non-Lua script languages (JS/Wren/WASM/Fennel/Janet/Python). Not an ID/Roc app platform."
 
 [components.display]
 kind = "framebuffer"

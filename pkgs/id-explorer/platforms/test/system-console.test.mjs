@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   decodeScreenJsonToRgba,
+  formatRuntimeClassification,
   resolveChip8RomUrl,
   resolveSaveLookupIdentity,
   selectChip8CatalogEntry,
@@ -411,4 +412,27 @@ test("all 64 bundled cartridges across all 20 systems carry valid 64-hex sha256 
   }
   assert.equal(stdCount, 21, "expected 21 positive standard console fixtures");
   assert.equal(seenCarts.size, 64, "expected 64/64 bundled verified cartridges with valid sha256 pins");
+});
+
+test("system.mjs formatRuntimeClassification renders honest cartridge-machine badges, upstream names, tiers, and #21467 disclosure across all 20 systems (oracle: #32083 system console honesty)", () => {
+  const html = fs.readFileSync(path.resolve(here, "../../system/index.html"), "utf8");
+  assert.match(html, /id="runtime-classification"/);
+  assert.match(html, /id="classification-badge"/);
+  assert.match(html, /id="compatibility-meta"/);
+  assert.match(html, /id="compatibility-scope"/);
+
+  for (const sys of defaultRegistry.list()) {
+    const info = formatRuntimeClassification(sys);
+    assert.equal(info.runtimeKind, "cartridge-machine", sys.systemId);
+    assert.equal(info.rocAppPlatform, false, sys.systemId);
+    assert.match(info.badge, /^Cartridge Machine/, sys.systemId);
+    assert.doesNotMatch(info.badge, /ID\/Roc App Platform/i, sys.systemId);
+    assert.ok(info.meta.includes(sys.compatibility.upstreamName), sys.systemId);
+    assert.ok(info.meta.includes(sys.compatibility.tier), sys.systemId);
+    assert.ok(info.meta.includes(sys.compatibility.guestFormat), sys.systemId);
+    assert.ok(
+      info.scope.includes("Not an ID/Roc app platform (promotion requires #21467 conformance)."),
+      sys.systemId,
+    );
+  }
 });
