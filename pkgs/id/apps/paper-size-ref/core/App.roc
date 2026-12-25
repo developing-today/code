@@ -39,10 +39,10 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try an example")}\n${game_goal}\n${game_buttons(model)}"
+layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try an example")}\n${game_goal}\n${game_idle_status(model)}${game_buttons(model)}"
 
 stdio_view : Model -> Str
-stdio_view = |model| "${Panel.text(panel(model))}\n${game_goal}\n${game_buttons(model)}"
+stdio_view = |model| "${Panel.text(panel(model))}\n${game_goal}\n${game_idle_status(model)}${game_buttons(model)}"
 
 records : Model -> Str
 records = |model| Panel.records(panel(model))
@@ -52,7 +52,14 @@ update = |model, _pid, raw| {
     if Str.trim(raw) == "reset" {
         game_reset(model)
     } else {
-        Commands.dispatch(model, raw, 400, "Use paper, photo or ring to look up a size. ${help}", { reset: init, example, apply })
+        ## The dispatch reset step must not be init: sanitized input can
+        ## reach it, and a bare init would wipe campaign and debt free.
+        result = Commands.dispatch(model, raw, 400, "Use paper, photo or ring to look up a size. ${help}", { reset: |_seed| game_reset(model), example, apply })
+        if !result.ok and (Str.starts_with(result.message, "Use at most") or result.message == "Enter one command at a time.") {
+            { ..result, message: "ERROR: ${result.message}" }
+        } else {
+            result
+        }
     }
 }
 
@@ -77,6 +84,10 @@ Model : {
     game_prev_ok : Bool,
     game_prev_message : Str,
     game_seed : U64,
+    game_attempt : U64,
+    game_debt : U64,
+    game_losses : U64,
+    game_hint_bought : Bool,
 }
 
 title = "Paper, Photo & Ring Size Reference"
@@ -105,65 +116,49 @@ init = |seed| {
     game_prev_ok: Bool.True,
     game_prev_message: "",
     game_seed: seed % 12,
+    game_attempt: 0,
+    game_debt: 0,
+    game_losses: 0,
+    game_hint_bought: Bool.False,
 }
 
 example : Model -> Model
 example = |model| apply(model, ["paper", "A4"])
 
-## Commands are case-insensitive: Play, PLAY and play are the same verb.
+## Commands and size names are case-insensitive in any mixture of
+## cases: Play, pLaY and play are the same verb.
+lower_ascii : Str -> Str
+lower_ascii = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |byte| if byte >= 65 and byte <= 90 { byte + 32 } else { byte }))
+
 canonical_cmd : Str -> Str
-canonical_cmd = |cmd| match cmd {
-    "Play" => "play"
-    "PLAY" => "play"
-    "Answer" => "answer"
-    "ANSWER" => "answer"
-    "Hint" => "hint"
-    "HINT" => "hint"
-    "Undo" => "undo"
-    "UNDO" => "undo"
-    "Next" => "next"
-    "NEXT" => "next"
-    "Quit" => "quit"
-    "QUIT" => "quit"
-    "Paper" => "paper"
-    "PAPER" => "paper"
-    "Photo" => "photo"
-    "PHOTO" => "photo"
-    "Ring" => "ring"
-    "RING" => "ring"
-    "Reset" => "reset"
-    "RESET" => "reset"
-    "Example" => "example"
-    "EXAMPLE" => "example"
-    "Help" => "help"
-    "HELP" => "help"
-    _ => cmd
-}
+canonical_cmd = |cmd| lower_ascii(cmd)
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
     cmd = canonical_cmd(Commands.arg(words, 0))
     if cmd == "" {
-        { ..model, ok: Bool.False, message: "Enter a command: paper A4, photo 4x6, ring 7, play, or help." }
+        { ..model, ok: Bool.False, message: "ERROR: Enter a command: paper A4, photo 4x6, ring 7, play, or help." }
     } else if cmd == "play" {
         if List.len(words) != 1 {
-            { ..model, ok: Bool.False, message: "Enter play on its own to start the quiz." }
+            { ..model, ok: Bool.False, message: "ERROR: Enter play on its own to start the quiz." }
         } else if model.game_phase == 1 {
-            { ..model, ok: Bool.False, message: "Quiz already running. Answer 1-4, hint, or quit." }
+            { ..model, ok: Bool.False, message: "ERROR: Quiz already running. Answer 1-4, hint, or quit." }
+        } else if model.game_campaign >= 1 {
+            game_start(game_bump_attempt(model), model.game_campaign)
         } else {
-            game_start(model, if model.game_campaign == 0 { 1 } else { model.game_campaign })
+            game_start(model, 1)
         }
     } else if cmd == "answer" {
         if List.len(words) != 2 {
-            { ..model, ok: Bool.False, message: "Enter answer, then 1, 2, 3, or 4." }
+            { ..model, ok: Bool.False, message: "ERROR: Enter answer, then 1, 2, 3, or 4." }
         } else {
             game_answer(model, game_choice(Commands.arg(words, 1)))
         }
     } else if cmd == "1" or cmd == "2" or cmd == "3" or cmd == "4" {
         if List.len(words) != 1 {
-            { ..model, ok: Bool.False, message: "Enter just 1, 2, 3, or 4." }
+            { ..model, ok: Bool.False, message: "ERROR: Enter just 1, 2, 3, or 4." }
         } else if model.game_phase != 1 {
-            { ..model, ok: Bool.False, message: "No quiz running, so ${cmd} answers nothing. Enter play first, or paper A4 for the reference." }
+            { ..model, ok: Bool.False, message: "ERROR: No quiz running, so ${cmd} answers nothing. Enter play first, or paper A4 for the reference." }
         } else {
             game_answer(model, game_choice(cmd))
         }
@@ -177,41 +172,41 @@ apply = |model, words| {
         game_quit_cmd(model, words)
     } else if cmd == "reset" {
         if List.len(words) != 1 {
-            { ..model, ok: Bool.False, message: "Enter reset on its own. Reset keeps your reference lookup and campaign." }
+            { ..model, ok: Bool.False, message: "ERROR: Enter reset on its own. Reset keeps your reference lookup and campaign." }
         } else {
             game_reset(model)
         }
     } else if cmd == "example" {
         if List.len(words) != 1 {
-            { ..model, ok: Bool.False, message: "Enter example on its own." }
+            { ..model, ok: Bool.False, message: "ERROR: Enter example on its own." }
         } else {
             example(model)
         }
     } else if cmd == "help" {
         if List.len(words) != 1 {
-            { ..model, ok: Bool.False, message: "Enter help on its own." }
+            { ..model, ok: Bool.False, message: "ERROR: Enter help on its own." }
         } else {
             { ..model, ok: Bool.True, message: help }
         }
     } else if cmd == "paper" {
-        apply_lookup(model, words, paper_w(Commands.arg(words, 1)))
+        apply_lookup(model, words, paper_w(lower_ascii(Commands.arg(words, 1))))
     } else if cmd == "photo" {
-        apply_lookup(model, words, photo_w(Commands.arg(words, 1)))
+        apply_lookup(model, words, photo_w(lower_ascii(Commands.arg(words, 1))))
     } else if cmd == "ring" {
         apply_ring(model, words)
     } else {
-        { ..model, ok: Bool.False, message: "\"${cmd}\" is not a command. Try paper A4, photo 4x6, ring 7, play, or help." }
+        { ..model, ok: Bool.False, message: "ERROR: \"${cmd}\" is not a command. Try paper A4, photo 4x6, ring 7, play, or help." }
     }
 }
 
 apply_lookup : Model, List(Str), U64 -> Model
 apply_lookup = |model, words, width| {
     if List.len(words) != 2 {
-        { ..model, ok: Bool.False, message: "Enter the command and one size name, like paper A4." }
+        { ..model, ok: Bool.False, message: "ERROR: Enter the command and one size name, like paper A4." }
     } else if model.game_phase == 1 {
-        { ..model, ok: Bool.False, message: "Reference locked during the quiz - it would give answers away. Answer 1-4, hint, or quit first." }
+        { ..model, ok: Bool.False, message: "ERROR: Reference locked during the quiz - it would give answers away. Answer 1-4, hint, or quit first." }
     } else if width == 0 {
-        { ..model, ok: Bool.False, message: "Unknown size \"${Commands.arg(words, 1)}\" - nothing changed. Paper: A0, A1, A2, A3, A4, A5, A6, letter, legal, tabloid. Photo: 4x6, 5x7, 8x10." }
+        { ..model, ok: Bool.False, message: "ERROR: Unknown size \"${Commands.arg(words, 1)}\" - nothing changed. Paper: A0, A1, A2, A3, A4, A5, A6, letter, legal, tabloid. Photo: 4x6, 5x7, 8x10." }
     } else {
         { ..model, words: [canonical_cmd(Commands.arg(words, 0)), Commands.arg(words, 1)], ok: Bool.True, message: "Size found." }
     }
@@ -221,11 +216,11 @@ apply_ring : Model, List(Str) -> Model
 apply_ring = |model, words| {
     us = Portions.amount(Commands.arg(words, 1), 1)
     if List.len(words) != 2 {
-        { ..model, ok: Bool.False, message: "Enter ring, then the US ring size, like ring 7." }
+        { ..model, ok: Bool.False, message: "ERROR: Enter ring, then the US ring size, like ring 7." }
     } else if model.game_phase == 1 {
-        { ..model, ok: Bool.False, message: "Reference locked during the quiz - it would give answers away. Answer 1-4, hint, or quit first." }
+        { ..model, ok: Bool.False, message: "ERROR: Reference locked during the quiz - it would give answers away. Answer 1-4, hint, or quit first." }
     } else if us == Portions.invalid or us % 5 != 0 or us < 30 or us > 130 {
-        { ..model, ok: Bool.False, message: "\"${Commands.arg(words, 1)}\" is not a US ring size from 3 to 13 in half-size steps - nothing changed." }
+        { ..model, ok: Bool.False, message: "ERROR: \"${Commands.arg(words, 1)}\" is not a US ring size from 3 to 13 in half-size steps - nothing changed." }
     } else {
         { ..model, words: ["ring", Commands.arg(words, 1)], ok: Bool.True, message: "Ring size converted." }
     }
@@ -339,8 +334,8 @@ utility_lines = |model| {
 paper_lines : List(Str) -> List(Str)
 paper_lines = |words| {
     name = Commands.arg(words, 1)
-    w = paper_w(name)
-    h = paper_h(name)
+    w = paper_w(lower_ascii(name))
+    h = paper_h(lower_ascii(name))
     [
         "${name}: ${dim(w)} x ${dim(h)} mm",
         "${inch(w)} x ${inch(h)} in",
@@ -350,8 +345,8 @@ paper_lines = |words| {
 photo_lines : List(Str) -> List(Str)
 photo_lines = |words| {
     name = Commands.arg(words, 1)
-    w_in = photo_w(name)
-    h_in = photo_h(name)
+    w_in = photo_w(lower_ascii(name))
+    h_in = photo_h(lower_ascii(name))
     [
         "Photo ${name}: ${decimal1(w_in)} x ${decimal1(h_in)} in",
         "${dim(w_in * 254 / 10)} x ${dim(h_in * 254 / 10)} mm",
@@ -399,7 +394,17 @@ game_goal = "GOAL: answer round 6 correctly with a life to spare; wrong answers 
 game_buttons : Model -> Str
 game_buttons = |model| {
     if model.game_phase == 1 {
-        hint_part = if model.game_hint { "" } else { " [hint]" }
+        cost = 30 * model.game_campaign
+        cap = game_debt_cap(model.game_campaign)
+        room = if model.game_debt >= cap { 0 } else { cap - model.game_debt }
+        shortfall = if model.game_score >= cost { 0 } else { cost - model.game_score }
+        hint_part = if model.game_hint {
+            ""
+        } else if model.game_hint_bought or shortfall <= room {
+            " [hint]"
+        } else {
+            ""
+        }
         undo_part = if model.game_hint and model.game_has_prev { " [undo]" } else { "" }
         "Buttons: [1] [2] [3] [4]${hint_part}${undo_part} [quit]"
     } else if model.game_phase == 2 or model.game_phase == 3 {
@@ -409,17 +414,56 @@ game_buttons = |model| {
     }
 }
 
+game_status : Model -> Str
+game_status = |model| "SCORE: ${model.game_score.to_str()}  GRADE: ${game_grade(model)}  Streak: ${model.game_streak.to_str()}  Lives: ${model.game_lives.to_str()}  Debt: ${model.game_debt.to_str()}  Attempt: ${(model.game_attempt + 1).to_str()}"
+
+game_idle_status : Model -> Str
+game_idle_status = |model| if model.game_phase == 0 { "${game_status(model)}\n" } else { "" }
+
+game_bump_attempt : Model -> Model
+game_bump_attempt = |model| { ..model, game_attempt: if model.game_attempt >= 999 { 999 } else { model.game_attempt + 1 } }
+
+game_record_loss : Model -> Model
+game_record_loss = |model| { ..model, game_losses: if model.game_losses >= 999 { 999 } else { model.game_losses + 1 } }
+
+## Debt is capped, survives quit/reset/restore, and is paid off by
+## points earned before they reach the score.
+game_debt_cap : U64 -> U64
+game_debt_cap = |campaign| 300 * (if campaign < 1 { 1 } else if campaign > 9 { 9 } else { campaign })
+
+game_add_debt : Model, U64 -> Model
+game_add_debt = |model, amount| {
+    cap = game_debt_cap(model.game_campaign)
+    debt = if model.game_debt >= cap {
+        cap
+    } else if amount >= cap - model.game_debt {
+        cap
+    } else {
+        model.game_debt + amount
+    }
+    { ..model, game_debt: debt }
+}
+
 ## Reset restarts the current campaign (or clears the quiz when idle)
-## without wiping the reference lookup, campaign, or seed.
+## without wiping the reference lookup, campaign, seed, or debt.
+## Resetting a running quiz forfeits it: a recorded loss plus debt,
+## and the restart runs on a rotated attempt.
 game_reset : Model -> Model
 game_reset = |model| {
-    if model.game_campaign >= 1 {
-        started = game_start(model, model.game_campaign)
+    if model.game_phase == 1 {
+        forfeited = game_add_debt(game_record_loss(game_bump_attempt(model)), 100 * model.game_campaign)
+        started = game_start(forfeited, model.game_campaign)
+        { ..started, message: "Reset forfeits the running quiz: recorded as a loss, forfeit debt added (debt now ${started.game_debt.to_str()}). ${started.message}" }
+    } else if model.game_campaign >= 1 {
+        started = game_start(game_bump_attempt(model), model.game_campaign)
         { ..started, message: "Reset. ${started.message}" }
     } else {
         {
             ..init(model.game_seed),
             words: model.words,
+            game_attempt: model.game_attempt,
+            game_debt: model.game_debt,
+            game_losses: model.game_losses,
             message: "Reset. Your last reference lookup is kept; enter play for the quiz.",
         }
     }
@@ -437,16 +481,19 @@ game_choice = |text| match text {
 game_grade : Model -> Str
 game_grade = |model| {
     scale = if model.game_campaign == 0 { 1 } else { model.game_campaign }
-    if model.game_score >= 1000 * scale {
+    effective = if model.game_score > model.game_debt { model.game_score - model.game_debt } else { 0 }
+    if effective >= 900 * scale + 100 {
         "S"
-    } else if model.game_score >= 800 * scale {
+    } else if effective >= 750 * scale + 50 {
         "A"
-    } else if model.game_score >= 600 * scale {
+    } else if effective >= 550 * scale + 50 {
         "B"
-    } else if model.game_score >= 400 * scale {
+    } else if effective >= 350 * scale + 50 {
         "C"
-    } else {
+    } else if effective >= 150 * scale + 50 {
         "D"
+    } else {
+        "F"
     }
 }
 
@@ -454,10 +501,15 @@ game_start : Model, U64 -> Model
 game_start = |model, campaign| {
     level = if campaign < 1 { 1 } else if campaign > 9 { 9 } else { campaign }
     lives = game_max_lives(level)
+    debt_note = if model.game_debt > 0 {
+        " Debt ${model.game_debt.to_str()} points: earnings pay debt first, and debt survives quit and reset."
+    } else {
+        ""
+    }
     {
         ..model,
         ok: Bool.True,
-        message: "Size Quiz campaign ${level.to_str()}: 6 rounds, answer 1-4. GOAL: answer round 6 correctly with a life to spare. Later rounds pay more; wrong answers cost one of your ${lives.to_str()} lives.",
+        message: "Size Quiz campaign ${level.to_str()} attempt ${(model.game_attempt + 1).to_str()}: 6 rounds, answer 1-4. GOAL: answer round 6 correctly with a life to spare. Later rounds pay more; wrong answers cost one of your ${lives.to_str()} lives.${debt_note}",
         game_phase: 1,
         game_round: 1,
         game_score: 0,
@@ -465,6 +517,7 @@ game_start = |model, campaign| {
         game_lives: lives,
         game_campaign: level,
         game_hint: Bool.False,
+        game_hint_bought: Bool.False,
         game_has_prev: Bool.False,
         game_prev_phase: 0,
         game_prev_round: 0,
@@ -497,18 +550,22 @@ game_save_prev = |model| {
 game_answer : Model, U64 -> Model
 game_answer = |model, choice| {
     if model.game_phase != 1 {
-        { ..model, ok: Bool.False, message: "No quiz running. Enter play to start, or next after a finish." }
+        { ..model, ok: Bool.False, message: "ERROR: No quiz running. Enter play to start, or next after a finish." }
     } else if choice == 0 {
-        { ..model, ok: Bool.False, message: "Answer with 1, 2, 3, or 4." }
+        { ..model, ok: Bool.False, message: "ERROR: Answer with 1, 2, 3, or 4." }
     } else {
-        card = game_card(model.game_seed, model.game_campaign, model.game_round)
+        card = game_card(model.game_seed, model.game_campaign, model.game_round, model.game_attempt)
         saved = game_save_prev(model)
         points = (100 + 25 * (model.game_round - 1)) * model.game_campaign + model.game_streak * 10
         correct = choice == card.correct
-        score = if correct { model.game_score + points } else { model.game_score }
+        debt_paid = if correct and points < model.game_debt { points } else if correct { model.game_debt } else { 0 }
+        debt = model.game_debt - debt_paid
+        score = if correct { model.game_score + (points - debt_paid) } else { model.game_score }
         streak = if correct { model.game_streak + 1 } else { 0 }
         lives = if correct or model.game_lives == 0 { model.game_lives } else { model.game_lives - 1 }
-        feedback = if correct {
+        feedback = if correct and debt_paid > 0 {
+            "Correct! +${points.to_str()} points (${debt_paid.to_str()} paid debt, debt now ${debt.to_str()}). ${card.explain}"
+        } else if correct {
             "Correct! +${points.to_str()} points. ${card.explain}"
         } else {
             "Wrong - correct was ${card.correct.to_str()}. ${card.explain}"
@@ -518,13 +575,17 @@ game_answer = |model, choice| {
             game_score: score,
             game_streak: streak,
             game_lives: lives,
+            game_debt: debt,
+            game_hint: Bool.False,
+            game_hint_bought: Bool.False,
         }
+        moved_loss = game_record_loss(moved)
         if lives == 0 {
             {
-                ..moved,
+                ..moved_loss,
                 ok: Bool.False,
                 game_phase: 3,
-                message: "${feedback} Out of lives - quiz lost. Score ${score.to_str()}, grade ${game_grade(moved)}. Enter next or play to retry campaign ${model.game_campaign.to_str()}.",
+                message: "${feedback} Out of lives - quiz lost. Score ${score.to_str()}, grade ${game_grade(moved_loss)}. Enter next or play to retry campaign ${model.game_campaign.to_str()}.",
             }
         } else if model.game_round >= 6 and correct {
             {
@@ -535,13 +596,13 @@ game_answer = |model, choice| {
             }
         } else if model.game_round >= 6 {
             {
-                ..moved,
+                ..moved_loss,
                 ok: Bool.False,
                 game_phase: 3,
-                message: "${feedback} Final round missed - quiz lost. Score ${score.to_str()}, grade ${game_grade(moved)}. Enter next or play to retry campaign ${model.game_campaign.to_str()}.",
+                message: "${feedback} Final round missed - quiz lost. Score ${score.to_str()}, grade ${game_grade(moved_loss)}. Enter next or play to retry campaign ${model.game_campaign.to_str()}.",
             }
         } else {
-            danger = if lives == 1 { " Danger: only one life left!" } else { "" }
+            danger = if lives == 1 { " DANGER: only one life left!" } else { "" }
             {
                 ..moved,
                 ok: correct,
@@ -553,27 +614,46 @@ game_answer = |model, choice| {
     }
 }
 
+## A hint costs 30 points per campaign level, once per round. Points
+## pay first; any shortfall becomes debt (capped), so a round-1 hint
+## is buyable on credit but never free. Re-showing a paid hint after
+## undo is free - it was already bought this round.
 game_hint_cmd : Model, List(Str) -> Model
 game_hint_cmd = |model, words| {
     cost = 30 * model.game_campaign
+    cap = game_debt_cap(model.game_campaign)
+    room = if model.game_debt >= cap { 0 } else { cap - model.game_debt }
+    paid = if model.game_score < cost { model.game_score } else { cost }
+    shortfall = cost - paid
     if List.len(words) != 1 {
-        { ..model, ok: Bool.False, message: "Enter hint on its own." }
+        { ..model, ok: Bool.False, message: "ERROR: Enter hint on its own." }
     } else if model.game_phase != 1 {
-        { ..model, ok: Bool.False, message: "No quiz running. Enter play first." }
+        { ..model, ok: Bool.False, message: "ERROR: No quiz running. Enter play first." }
     } else if model.game_hint {
-        card = game_card(model.game_seed, model.game_campaign, model.game_round)
-        { ..model, ok: Bool.False, message: "Hint already bought this round - no second charge: ${card.hint}" }
-    } else if model.game_score < cost {
-        { ..model, ok: Bool.False, message: "Hint costs ${cost.to_str()} points and you have ${model.game_score.to_str()} - no charge made. Answer correctly to earn points first." }
-    } else {
-        card = game_card(model.game_seed, model.game_campaign, model.game_round)
+        card = game_card(model.game_seed, model.game_campaign, model.game_round, model.game_attempt)
+        { ..model, ok: Bool.True, message: "Hint (already paid, no second charge): ${card.hint}" }
+    } else if model.game_hint_bought {
+        card = game_card(model.game_seed, model.game_campaign, model.game_round, model.game_attempt)
         saved = game_save_prev(model)
+        { ..saved, ok: Bool.True, game_hint: Bool.True, message: "Hint (already paid, no second charge): ${card.hint}" }
+    } else if shortfall > room {
+        { ..model, ok: Bool.False, message: "ERROR: Hint costs ${cost.to_str()} points, you have ${model.game_score.to_str()} and only ${room.to_str()} debt room left - no charge made." }
+    } else {
+        card = game_card(model.game_seed, model.game_campaign, model.game_round, model.game_attempt)
+        saved = game_save_prev(model)
+        charged = game_add_debt(saved, shortfall)
+        message = if shortfall > 0 {
+            "Hint (-${paid.to_str()} points, ${shortfall.to_str()} on debt; debt now ${charged.game_debt.to_str()}): ${card.hint}"
+        } else {
+            "Hint (-${cost.to_str()} points): ${card.hint}"
+        }
         {
-            ..saved,
+            ..charged,
             ok: Bool.True,
             game_hint: Bool.True,
-            game_score: model.game_score - cost,
-            message: "Hint (-${cost.to_str()} points): ${card.hint}",
+            game_hint_bought: Bool.True,
+            game_score: model.game_score - paid,
+            message: message,
         }
     }
 }
@@ -584,12 +664,12 @@ game_hint_cmd = |model, words| {
 game_undo_cmd : Model, List(Str) -> Model
 game_undo_cmd = |model, words| {
     if List.len(words) != 1 {
-        { ..model, ok: Bool.False, message: "Enter undo on its own." }
+        { ..model, ok: Bool.False, message: "ERROR: Enter undo on its own." }
     } else if model.game_phase == 1 and model.game_hint and model.game_has_prev and model.game_prev_phase == 1 and model.game_prev_round == model.game_round {
         {
             ..model,
             ok: Bool.True,
-            message: "Hint hidden. The hint charge is not refunded, and answers are final.",
+            message: "Hint hidden. The hint charge is not refunded; enter hint to re-show it free this round. Answers are final.",
             game_hint: Bool.False,
             game_has_prev: Bool.False,
             game_prev_phase: 0,
@@ -602,41 +682,48 @@ game_undo_cmd = |model, words| {
             game_prev_message: "",
         }
     } else if model.game_phase == 2 or model.game_phase == 3 {
-        { ..model, ok: Bool.False, message: "Quiz is over - undo cannot resurrect it. Enter next or play." }
+        { ..model, ok: Bool.False, message: "ERROR: Quiz is over - undo cannot resurrect it. Enter next or play." }
     } else if model.game_has_prev {
-        { ..model, ok: Bool.False, message: "Answers are final - undo only hides a paid hint, so it cannot refund points or lives or un-reveal an answer." }
+        { ..model, ok: Bool.False, message: "ERROR: Answers are final - undo only hides a paid hint, so it cannot refund points or lives or un-reveal an answer." }
     } else {
-        { ..model, ok: Bool.False, message: "Nothing to undo. Undo only hides a paid hint; answers are final." }
+        { ..model, ok: Bool.False, message: "ERROR: Nothing to undo. Undo only hides a paid hint; answers are final." }
     }
 }
 
 game_next_cmd : Model, List(Str) -> Model
 game_next_cmd = |model, words| {
     if List.len(words) != 1 {
-        { ..model, ok: Bool.False, message: "Enter next on its own." }
+        { ..model, ok: Bool.False, message: "ERROR: Enter next on its own." }
     } else if model.game_phase == 1 {
-        { ..model, ok: Bool.False, message: "Finish or quit this quiz before next." }
+        { ..model, ok: Bool.False, message: "ERROR: Finish or quit this quiz before next." }
+    } else if model.game_phase == 2 and model.game_campaign >= 9 {
+        game_start(game_bump_attempt(model), 9)
     } else if model.game_phase == 2 {
-        game_start(model, model.game_campaign + 1)
+        game_start({ ..model, game_attempt: 0 }, model.game_campaign + 1)
     } else if model.game_phase == 3 {
-        game_start(model, model.game_campaign)
+        game_start(game_bump_attempt(model), model.game_campaign)
     } else {
-        { ..model, ok: Bool.False, message: "No finished quiz to advance from. Enter play to start or resume a campaign." }
+        { ..model, ok: Bool.False, message: "ERROR: No finished quiz to advance from. Enter play to start or resume a campaign." }
     }
 }
 
+## Quitting a running quiz forfeits it: a recorded loss plus debt, so
+## quit cannot escape a loss. Quitting a finished quiz returns to the
+## reference utility, keeping campaign, attempt, and debt.
 game_quit_cmd : Model, List(Str) -> Model
 game_quit_cmd = |model, words| {
     if List.len(words) != 1 {
-        { ..model, ok: Bool.False, message: "Enter quit on its own." }
+        { ..model, ok: Bool.False, message: "ERROR: Enter quit on its own." }
     } else if model.game_phase == 0 {
-        { ..model, ok: Bool.False, message: "No quiz to quit. Try paper A4." }
-    } else {
+        { ..model, ok: Bool.False, message: "ERROR: No quiz to quit. Try paper A4." }
+    } else if model.game_phase == 1 {
+        forfeited = game_add_debt(game_record_loss(model), 100 * model.game_campaign)
         {
-            ..model,
-            ok: Bool.True,
-            game_phase: 0,
+            ..forfeited,
+            ok: Bool.False,
+            game_phase: 3,
             game_hint: Bool.False,
+            game_hint_bought: Bool.False,
             game_has_prev: Bool.False,
             game_prev_phase: 0,
             game_prev_round: 0,
@@ -646,7 +733,25 @@ game_quit_cmd = |model, words| {
             game_prev_hint: Bool.False,
             game_prev_ok: Bool.True,
             game_prev_message: "",
-            message: "Quiz quit. Score ${model.game_score.to_str()}, grade ${game_grade(model)}. Campaign ${model.game_campaign.to_str()} is kept - play resumes it. Utility still works: paper A4.",
+            message: "Quiz quit - forfeit recorded as a loss (quiz lost). Score ${model.game_score.to_str()}, grade ${game_grade(forfeited)}, debt now ${forfeited.game_debt.to_str()}. Enter next or play to retry campaign ${model.game_campaign.to_str()} on a rotated attempt, or quit again for the reference utility.",
+        }
+    } else {
+        {
+            ..model,
+            ok: Bool.True,
+            game_phase: 0,
+            game_hint: Bool.False,
+            game_hint_bought: Bool.False,
+            game_has_prev: Bool.False,
+            game_prev_phase: 0,
+            game_prev_round: 0,
+            game_prev_score: 0,
+            game_prev_streak: 0,
+            game_prev_lives: 0,
+            game_prev_hint: Bool.False,
+            game_prev_ok: Bool.True,
+            game_prev_message: "",
+            message: "Quiz quit. Score ${model.game_score.to_str()}, grade ${game_grade(model)}. Campaign ${model.game_campaign.to_str()} is kept - play resumes it on a rotated attempt. Utility still works: paper A4.",
         }
     }
 }
@@ -654,9 +759,9 @@ game_quit_cmd = |model, words| {
 game_lines : Model -> List(Str)
 game_lines = |model| {
     header = "Size Quiz campaign ${model.game_campaign.to_str()} - round ${model.game_round.to_str()}/6"
-    status = "Score ${model.game_score.to_str()}  Streak ${model.game_streak.to_str()}  Lives ${model.game_lives.to_str()}"
+    status = game_status(model)
     if model.game_phase == 1 {
-        card = game_card(model.game_seed, model.game_campaign, model.game_round)
+        card = game_card(model.game_seed, model.game_campaign, model.game_round, model.game_attempt)
         base = [
             header,
             status,
@@ -670,25 +775,26 @@ game_lines = |model| {
         with_hint = if model.game_hint { List.append(base, "Hint: ${card.hint}") } else { base }
         with_final = if model.game_round >= 6 { List.append(with_hint, "Final round: answer correctly to win.") } else { with_hint }
         if model.game_lives == 1 {
-            List.append(with_final, "Danger: only one life left!")
+            List.append(with_final, "DANGER: only one life left!")
         } else {
             with_final
         }
     } else if model.game_phase == 2 {
-        [header, status, game_goal, "Quiz won! Grade ${game_grade(model)}. Enter next for a harder campaign."]
+        [header, status, game_goal, "Quiz won! GRADE: ${game_grade(model)}. Enter next for a harder campaign."]
     } else {
-        [header, status, game_goal, "Quiz lost. Grade ${game_grade(model)}. Enter next or play to retry this campaign."]
+        [header, status, game_goal, "Quiz lost. GRADE: ${game_grade(model)}. Enter next or play to retry this campaign."]
     }
 }
 
-## Question table drawn from this app's own size data. The seed and
-## campaign rotate the question order and the seed rotates the option
-## order, so no single memorised answer sequence carries across seeds
-## or campaigns. Campaign 2+ uses the harder table.
-game_card = |seed, campaign, round| {
+## Question table drawn from this app's own size data. The seed,
+## campaign, and attempt rotate the question order and the seed plus
+## attempt rotate the option order, so no single memorised answer
+## sequence carries across seeds, campaigns, or retries. Attempt 0 is
+## the legacy set. Campaign 2+ uses the harder table.
+game_card = |seed, campaign, round, attempt| {
     level = if campaign < 1 { 1 } else if campaign > 9 { 9 } else { campaign }
     safe_round = if round < 1 { 1 } else if round > 6 { 6 } else { round }
-    table_round = ((safe_round - 1) + (seed + level - 1)) % 6 + 1
+    table_round = ((safe_round - 1) + (seed + level - 1 + attempt)) % 6 + 1
     base = if level <= 1 {
         match table_round {
             1 => { question: "What are A4 dimensions in mm?", o1: "210 x 297", o2: "148 x 210", o3: "297 x 420", o4: "215.9 x 279.4", correct: 1, hint: "The common office sheet outside North America.", explain: "A4 is 210 x 297 mm." }
@@ -708,7 +814,7 @@ game_card = |seed, campaign, round| {
             _ => { question: "A0 paper has an area of about what?", o1: "0.5 square metres", o2: "1 square metre", o3: "2 square metres", o4: "4 square metres", correct: 2, hint: "841 x 1189 mm is the ISO starting point.", explain: "A0 (841 x 1189 mm) is about 1 square metre." }
         }
     }
-    match seed % 4 {
+    match (seed + attempt) % 4 {
         1 => { ..base, o1: base.o4, o2: base.o1, o3: base.o2, o4: base.o3, correct: base.correct % 4 + 1 }
         2 => { ..base, o1: base.o3, o2: base.o4, o3: base.o1, o4: base.o2, correct: (base.correct + 1) % 4 + 1 }
         3 => { ..base, o1: base.o2, o2: base.o3, o3: base.o4, o4: base.o1, correct: (base.correct + 2) % 4 + 1 }
@@ -716,43 +822,56 @@ game_card = |seed, campaign, round| {
     }
 }
 
+## Clean, debt-free, first-attempt models snapshot byte-identically to
+## the legacy quiz3 record; attempt/debt/losses/hint-bought ride in
+## additive quiz4 fields appended after the seed.
 snapshot : Model -> Str
 snapshot = |model| {
-    if model.game_campaign == 0 and model.game_phase == 0 and model.game_seed == 0 {
+    clean = model.game_attempt == 0 and model.game_debt == 0 and model.game_losses == 0 and !model.game_hint_bought
+    if clean and model.game_campaign == 0 and model.game_phase == 0 and model.game_seed == 0 {
         Str.join_with(model.words, " ")
     } else {
-        Str.join_with(
-            [
-                "quiz3",
-                Str.join_with(model.words, " "),
-                model.game_phase.to_str(),
-                model.game_round.to_str(),
-                model.game_score.to_str(),
-                model.game_streak.to_str(),
-                model.game_lives.to_str(),
-                model.game_campaign.to_str(),
-                game_bool_str(model.game_hint),
-                game_bool_str(model.game_has_prev),
-                model.game_prev_phase.to_str(),
-                model.game_prev_round.to_str(),
-                model.game_prev_score.to_str(),
-                model.game_prev_streak.to_str(),
-                model.game_prev_lives.to_str(),
-                game_bool_str(model.game_prev_hint),
-                game_bool_str(model.game_prev_ok),
-                game_bool_str(model.ok),
-                model.message,
-                model.game_prev_message,
-                model.game_seed.to_str(),
-            ],
-            "|",
-        )
+        head = if clean { "quiz3" } else { "quiz4" }
+        parts = [
+            head,
+            Str.join_with(model.words, " "),
+            model.game_phase.to_str(),
+            model.game_round.to_str(),
+            model.game_score.to_str(),
+            model.game_streak.to_str(),
+            model.game_lives.to_str(),
+            model.game_campaign.to_str(),
+            game_bool_str(model.game_hint),
+            game_bool_str(model.game_has_prev),
+            model.game_prev_phase.to_str(),
+            model.game_prev_round.to_str(),
+            model.game_prev_score.to_str(),
+            model.game_prev_streak.to_str(),
+            model.game_prev_lives.to_str(),
+            game_bool_str(model.game_prev_hint),
+            game_bool_str(model.game_prev_ok),
+            game_bool_str(model.ok),
+            model.message,
+            model.game_prev_message,
+            model.game_seed.to_str(),
+        ]
+        full = if clean {
+            parts
+        } else {
+            List.concat(parts, [
+                model.game_attempt.to_str(),
+                model.game_debt.to_str(),
+                model.game_losses.to_str(),
+                game_bool_str(model.game_hint_bought),
+            ])
+        }
+        Str.join_with(full, "|")
     }
 }
 
 restore : Str -> Model
 restore = |text| {
-    if Str.starts_with(text, "quiz3|") or Str.starts_with(text, "quiz2|") {
+    if Str.starts_with(text, "quiz4|") or Str.starts_with(text, "quiz3|") or Str.starts_with(text, "quiz2|") {
         game_restore(text)
     } else if Str.starts_with(text, "paper ") or Str.starts_with(text, "photo ") or Str.starts_with(text, "ring ") {
         update(init(0), 1, text)
@@ -774,8 +893,9 @@ game_num = |text| List.fold(Str.to_utf8(text), 0, |acc, byte| if byte >= 48 and 
 ## count, canonical numbers and booleans, a real reference lookup, and
 ## a game state reachable under the rules (phase/round/lives/score/
 ## streak bounds, undo state consistent with the current round).
-## Legacy quiz2 records (no seed field) restore with seed 0; anything
-## forged or malformed falls back to a fresh model.
+## Legacy quiz2 records (no seed field) restore with seed 0 and legacy
+## quiz3 records with attempt/debt/losses zero; anything forged or
+## malformed falls back to a fresh model.
 game_restore : Str -> Model
 game_restore = |text| {
     parts = Str.split_on(text, "|")
@@ -803,9 +923,13 @@ game_restore = |text| {
             game_prev_hint: game_part(parts, 15) == "1",
             game_prev_ok: game_part(parts, 16) == "1",
             game_prev_message: game_part(parts, 19),
-            game_seed: if game_part(parts, 0) == "quiz3" { game_num(game_part(parts, 20)) } else { 0 },
+            game_seed: if game_part(parts, 0) == "quiz2" { 0 } else { game_num(game_part(parts, 20)) },
+            game_attempt: if game_part(parts, 0) == "quiz4" { game_num(game_part(parts, 21)) } else { 0 },
+            game_debt: if game_part(parts, 0) == "quiz4" { game_num(game_part(parts, 22)) } else { 0 },
+            game_losses: if game_part(parts, 0) == "quiz4" { game_num(game_part(parts, 23)) } else { 0 },
+            game_hint_bought: if game_part(parts, 0) == "quiz4" { game_part(parts, 24) == "1" } else { game_part(parts, 8) == "1" },
         }
-        if game_state_valid(candidate) {
+        if game_state_valid(candidate, game_part(parts, 0) != "quiz4") {
             candidate
         } else {
             init(0)
@@ -816,7 +940,7 @@ game_restore = |text| {
 game_digits : Str -> Bool
 game_digits = |text| {
     bytes = Str.to_utf8(text)
-    List.len(bytes) >= 1 and List.len(bytes) <= 7 and List.all(bytes, |byte| byte >= 48 and byte <= 57)
+    List.len(bytes) >= 1 and List.len(bytes) <= 7 and (List.len(bytes) == 1 or !Str.starts_with(text, "0")) and List.all(bytes, |byte| byte >= 48 and byte <= 57)
 }
 
 game_bool_part : Str -> Bool
@@ -824,11 +948,12 @@ game_bool_part = |text| text == "0" or text == "1"
 
 game_parts_valid : List(Str) -> Bool
 game_parts_valid = |parts| {
-    expected = if game_part(parts, 0) == "quiz3" { 21 } else { 20 }
+    expected = if game_part(parts, 0) == "quiz4" { 25 } else if game_part(parts, 0) == "quiz3" { 21 } else { 20 }
     List.len(parts) == expected
         and List.all([2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14], |index| game_digits(game_part(parts, index)))
         and List.all([8, 9, 15, 16, 17], |index| game_bool_part(game_part(parts, index)))
         and (expected == 20 or (game_digits(game_part(parts, 20)) and List.len(Str.to_utf8(game_part(parts, 20))) <= 2))
+        and (expected != 25 or (game_digits(game_part(parts, 21)) and game_digits(game_part(parts, 22)) and game_digits(game_part(parts, 23)) and game_bool_part(game_part(parts, 24))))
 }
 
 game_words_valid : List(Str) -> Bool
@@ -838,9 +963,9 @@ game_words_valid = |words| {
     } else if List.len(words) != 2 {
         Bool.False
     } else if Commands.arg(words, 0) == "paper" {
-        paper_w(Commands.arg(words, 1)) > 0
+        paper_w(lower_ascii(Commands.arg(words, 1))) > 0
     } else if Commands.arg(words, 0) == "photo" {
-        photo_w(Commands.arg(words, 1)) > 0
+        photo_w(lower_ascii(Commands.arg(words, 1))) > 0
     } else if Commands.arg(words, 0) == "ring" {
         us = Portions.amount(Commands.arg(words, 1), 1)
         us != Portions.invalid and us % 5 == 0 and us >= 30 and us <= 130
@@ -849,50 +974,92 @@ game_words_valid = |words| {
     }
 }
 
-## Most points earnable by the time a round is reached (round 1: none).
+## Most points earnable by the time a round is reached (round 1: none;
+## round 7 means the finished total). Exact: perfect-play cumulative.
 game_score_cap : U64, U64 -> U64
 game_score_cap = |campaign, round| {
     if round <= 1 {
         0
+    } else if round == 2 {
+        100 * campaign
+    } else if round == 3 {
+        225 * campaign + 10
+    } else if round == 4 {
+        375 * campaign + 30
+    } else if round == 5 {
+        550 * campaign + 60
+    } else if round == 6 {
+        750 * campaign + 100
     } else {
-        225 * campaign * (round - 1) + 150
+        975 * campaign + 150
     }
 }
 
-game_state_valid : Model -> Bool
-game_state_valid = |model| {
+## Bounds are checked before any subtraction that could underflow:
+## wrongs/corrects use saturating sentinels when lives/round are out
+## of range, and the phase checks then reject those states.
+game_state_valid : Model, Bool -> Bool
+game_state_valid = |model, legacy| {
     max_lives = game_max_lives(model.game_campaign)
-    finished_cap = 1125 * model.game_campaign
+    finished_cap = 975 * model.game_campaign + 150
+    best_round = 225 * model.game_campaign + 50
+    wrongs = if model.game_lives <= max_lives { max_lives - model.game_lives } else { 999 }
+    answers_before = if model.game_round >= 1 { model.game_round - 1 } else { 0 }
+    corrects_before = if wrongs <= answers_before { answers_before - wrongs } else { 0 }
+    corrects_loose = if wrongs <= model.game_round { model.game_round - wrongs } else { 0 }
+    corrects_total = if wrongs <= 6 { 6 - wrongs } else { 0 }
     phase_ok = if model.game_phase == 0 {
-        (model.game_campaign >= 1 or (model.game_round == 0 and model.game_score == 0 and model.game_streak == 0 and model.game_lives == 0))
-            and !model.game_has_prev
-            and model.game_lives <= max_lives
-            and model.game_streak <= model.game_round
-            and model.game_score <= (if model.game_round >= 6 { finished_cap } else { game_score_cap(model.game_campaign, model.game_round) })
+        !model.game_has_prev
+            and !model.game_hint
+            and !model.game_hint_bought
+            and (if model.game_campaign == 0 {
+                model.game_round == 0 and model.game_score == 0 and model.game_streak == 0 and model.game_lives == 0 and model.game_attempt == 0 and model.game_debt == 0 and model.game_losses == 0
+            } else {
+                model.game_round >= 1
+                    and model.game_lives <= max_lives
+                    and wrongs <= model.game_round
+                    and model.game_streak <= model.game_round
+                    and model.game_score <= (if model.game_round >= 6 { finished_cap } else { game_score_cap(model.game_campaign, model.game_round + 1) })
+                    and model.game_score <= corrects_loose * best_round
+            })
     } else if model.game_phase == 1 {
         model.game_campaign >= 1
             and model.game_round >= 1
             and model.game_lives >= 1
             and model.game_lives <= max_lives
             and model.game_streak < model.game_round
+            and wrongs <= answers_before
+            and model.game_streak <= corrects_before
             and model.game_score <= game_score_cap(model.game_campaign, model.game_round)
+            and model.game_score <= corrects_before * best_round
+            and (model.game_score == 0 or model.game_debt == 0)
     } else if model.game_phase == 2 {
         model.game_campaign >= 1
             and model.game_round == 6
             and model.game_lives >= 1
             and model.game_lives <= max_lives
+            and model.game_has_prev
+            and model.game_streak >= 1
             and model.game_streak <= 6
+            and model.game_streak <= corrects_total
             and model.game_score <= finished_cap
+            and model.game_score <= corrects_total * best_round
     } else if model.game_phase == 3 {
         model.game_campaign >= 1
             and model.game_round >= 1
             and model.game_lives <= max_lives
-            and (model.game_lives == 0 or model.game_round == 6)
+            and (model.game_lives == 0 or model.game_round == 6 or !model.game_has_prev)
+            and wrongs <= model.game_round
             and model.game_streak <= 6
+            and model.game_streak <= corrects_loose
             and model.game_score <= (if model.game_round >= 6 { finished_cap } else { game_score_cap(model.game_campaign, model.game_round + 1) })
+            and model.game_score <= corrects_loose * best_round
     } else {
         Bool.False
     }
+    prev_wrongs = if model.game_prev_lives <= max_lives { max_lives - model.game_prev_lives } else { 999 }
+    prev_answers = if model.game_prev_round >= 1 { model.game_prev_round - 1 } else { 0 }
+    prev_corrects = if prev_wrongs <= prev_answers { prev_answers - prev_wrongs } else { 0 }
     prev_ok = if model.game_has_prev {
         model.game_campaign >= 1
             and model.game_prev_phase == 1
@@ -902,18 +1069,42 @@ game_state_valid = |model| {
             and model.game_prev_lives >= 1
             and model.game_prev_lives <= max_lives
             and model.game_prev_streak < model.game_prev_round
+            and prev_wrongs <= prev_answers
+            and model.game_prev_streak <= prev_corrects
             and model.game_prev_score <= game_score_cap(model.game_campaign, model.game_prev_round)
+            and model.game_prev_score <= prev_corrects * best_round
     } else {
-        Bool.True
+        model.game_prev_phase == 0
+            and model.game_prev_round == 0
+            and model.game_prev_score == 0
+            and model.game_prev_streak == 0
+            and model.game_prev_lives == 0
+            and !model.game_prev_hint
+            and model.game_prev_ok
+            and model.game_prev_message == ""
     }
+    hint_ok = if legacy {
+        Bool.True
+    } else {
+        (!model.game_hint or (model.game_phase == 1 and model.game_hint_bought))
+            and (!model.game_hint_bought or model.game_phase == 1)
+    }
+    message_ok = (!Str.contains(model.message, "Quiz won") or model.game_phase == 2)
+        and (!Str.contains(model.message, "quiz lost") or model.game_phase == 3)
+        and List.all(["S", "A", "B", "C", "D", "F"], |letter| !Str.contains(model.message, "grade ${letter}") or game_grade(model) == letter)
     game_words_valid(model.words)
         and model.game_campaign <= 9
         and model.game_round <= 6
         and model.game_seed <= 11
-        and List.len(Str.to_utf8(model.message)) <= 400
-        and List.len(Str.to_utf8(model.game_prev_message)) <= 400
+        and model.game_attempt <= 999
+        and model.game_debt <= game_debt_cap(model.game_campaign)
+        and model.game_losses <= 999
+        and List.len(Str.to_utf8(model.message)) <= 512
+        and List.len(Str.to_utf8(model.game_prev_message)) <= 512
         and phase_ok
         and prev_ok
+        and hint_ok
+        and message_ok
 }
 
 ## Oracles: the filed fixtures — A4 is 210 x 297 mm (8.27 x 11.69 in)
@@ -956,7 +1147,7 @@ expect {
 }
 expect {
     hinted = update(update(init(0), 1, "play"), 1, "hint")
-    !hinted.ok and !hinted.game_hint and hinted.game_score == 0 and Str.contains(hinted.message, "Hint costs 30 points")
+    hinted.ok and hinted.game_hint and hinted.game_score == 0 and hinted.game_debt == 30 and Str.contains(hinted.message, "on debt") and Str.contains(view(hinted), "[undo]") and !Str.contains(view(hinted), "[hint]")
 }
 expect {
     scored = update(update(update(init(0), 1, "play"), 1, "answer 1"), 1, "hint")
@@ -970,7 +1161,7 @@ expect {
     hinted = update(update(update(init(0), 1, "play"), 1, "1"), 1, "hint")
     hidden = update(hinted, 1, "undo")
     rebought = update(hidden, 1, "hint")
-    hidden.game_hint == Bool.False and hidden.game_score == 70 and rebought.game_hint and rebought.game_score == 40
+    hidden.game_hint == Bool.False and hidden.game_score == 70 and rebought.game_hint and rebought.game_score == 70 and Str.contains(rebought.message, "no second charge")
 }
 expect {
     mid = update(init(0), 1, "play")
@@ -984,8 +1175,8 @@ expect {
 }
 expect {
     quit = update(update(init(0), 1, "play"), 1, "quit")
-    back = update(quit, 1, "paper A4")
-    quit.game_phase == 0 and lines(back) == ["A4: 210 x 297 mm", "8.27 x 11.69 in"]
+    back = update(update(quit, 1, "quit"), 1, "paper A4")
+    quit.game_phase == 3 and quit.game_losses == 1 and quit.game_debt == 100 and Str.contains(quit.message, "forfeit recorded as a loss") and lines(back) == ["A4: 210 x 297 mm", "8.27 x 11.69 in"] and back.game_debt == 100
 }
 expect {
     mid = update(update(update(init(0), 1, "paper A4"), 1, "play"), 1, "answer 1")
@@ -1001,7 +1192,7 @@ expect {
 }
 expect {
     danger = update(update(update(init(0), 1, "play"), 1, "answer 2"), 1, "answer 1")
-    danger.game_lives == 1 and Str.contains(danger.message, "Danger")
+    danger.game_lives == 1 and Str.contains(danger.message, "DANGER") and Str.contains(view(danger), "DANGER: only one life left!") and Str.contains(view(danger), "SCORE:") and Str.contains(view(danger), "GRADE:")
 }
 expect {
     m1 = update(init(0), 1, "play")
@@ -1052,7 +1243,7 @@ expect {
 expect {
     kept = update(update(init(0), 1, "paper A4"), 1, "reset")
     restarted = update(update(update(update(init(0), 1, "paper A4"), 1, "play"), 1, "1"), 1, "reset")
-    kept.words == ["paper", "A4"] and restarted.words == ["paper", "A4"] and restarted.game_phase == 1 and restarted.game_round == 1 and restarted.game_score == 0
+    kept.words == ["paper", "A4"] and restarted.words == ["paper", "A4"] and restarted.game_phase == 1 and restarted.game_round == 1 and restarted.game_score == 0 and restarted.game_attempt == 1 and restarted.game_debt == 100 and restarted.game_losses == 1
 }
 expect {
     seeded = update(init(5), 1, "paper A4")
@@ -1070,4 +1261,68 @@ expect {
     won = update(update(update(update(update(update(update(init(0), 1, "play"), 1, "1"), 1, "2"), 1, "2"), 1, "3"), 1, "4"), 1, "3")
     resumed = update(update(update(won, 1, "next"), 1, "quit"), 1, "play")
     Str.contains(view(won), "Buttons: [next] [play] [quit] [help]") and resumed.game_campaign == 2 and resumed.game_phase == 1
+}
+
+## Second-pass oracles: debt, attempt rotation, forfeits, grades S-F,
+## dead-button gating, junk zero-change, and snapshot forgery.
+expect {
+    lost = update(update(update(update(init(0), 1, "play"), 1, "2"), 1, "1"), 1, "1")
+    retry = update(lost, 1, "next")
+    scored = update(retry, 1, "3")
+    lost.game_debt == 0 and retry.game_attempt == 1 and retry.game_campaign == 1 and scored.game_round == 2 and scored.game_score == 100
+}
+expect {
+    quit = update(update(update(init(0), 1, "play"), 1, "1"), 1, "quit")
+    retry = update(quit, 1, "play")
+    paid = update(retry, 1, "3")
+    quit.game_phase == 3 and retry.game_attempt == 1 and retry.game_debt == 100 and paid.game_score == 0 and paid.game_debt == 0 and restore(snapshot(retry)) == retry
+}
+expect {
+    hinted = update(update(init(0), 1, "play"), 1, "hint")
+    hidden = update(hinted, 1, "undo")
+    reshown = update(hidden, 1, "hint")
+    answered = update(reshown, 1, "1")
+    hidden.game_debt == 30 and reshown.game_debt == 30 and answered.game_score == 70 and answered.game_debt == 0
+}
+expect {
+    capped = restore("quiz4||1|1|0|0|3|1|0|0|0|0|0|0|0|0|1|1|Size Quiz campaign 1 attempt 2||0|1|300|1|0")
+    refused = update(capped, 1, "hint")
+    capped.game_debt == 300 and !Str.contains(view(capped), "[hint]") and !refused.ok and refused.game_debt == 300 and refused.game_score == 0 and Str.contains(refused.message, "ERROR:")
+}
+expect {
+    a_grade = update(update(update(update(update(update(update(init(0), 1, "play"), 1, "2"), 1, "2"), 1, "2"), 1, "3"), 1, "4"), 1, "3")
+    b_grade = update(update(update(update(update(update(update(update(init(0), 1, "play"), 1, "2"), 1, "2"), 1, "2"), 1, "3"), 1, "4"), 1, "1")
+    c_grade = update(update(update(update(update(update(update(update(init(0), 1, "play"), 1, "1"), 1, "2"), 1, "2"), 1, "1"), 1, "1"), 1, "1")
+    d_grade = update(update(update(update(update(update(init(0), 1, "play"), 1, "1"), 1, "2"), 1, "1"), 1, "1"), 1, "1")
+    f_grade = update(update(update(update(init(0), 1, "play"), 1, "2"), 1, "1"), 1, "1")
+    a_grade.game_phase == 2 and game_grade(a_grade) == "A" and game_grade(b_grade) == "B" and game_grade(c_grade) == "C" and game_grade(d_grade) == "D" and game_grade(f_grade) == "F"
+}
+expect {
+    mid = update(update(init(0), 1, "play"), 1, "1")
+    junk = update(mid, 1, "banana")
+    junk2 = update(mid, 1, "answer 9")
+    junk3 = update(mid, 1, "paper A4")
+    !junk.ok and Str.contains(junk.message, "ERROR:") and junk.game_round == mid.game_round and junk.game_score == mid.game_score and junk.game_lives == mid.game_lives and junk.game_debt == mid.game_debt and !junk2.ok and junk2.game_round == mid.game_round and !junk3.ok and junk3.game_round == mid.game_round
+}
+expect update(init(0), 1, "pLaY").game_phase == 1 and lines(update(init(0), 1, "PaPeR lEtTeR")) == ["lEtTeR: 215.9 x 279.4 mm", "8.50 x 11.00 in"]
+expect {
+    mid = update(update(init(0), 1, "play"), 1, "1")
+    snapshot(mid) == "quiz3||1|2|100|1|3|1|0|1|1|1|0|0|3|0|1|1|Correct! +100 points. A4 is 210 x 297 mm.|Size Quiz campaign 1 attempt 1: 6 rounds, answer 1-4. GOAL: answer round 6 correctly with a life to spare. Later rounds pay more; wrong answers cost one of your 3 lives.|0"
+}
+expect restore("quiz3||1|02|100|1|3|1|0|0|0|0|0|0|0|0|1|1|hi||0") == init(0)
+expect restore("quiz3||1|6|1000|5|3|1|0|1|1|5|610|4|3|0|1|1|hi|prev|0") == init(0)
+expect restore("quiz3||1|6|850|5|1|1|0|0|0|0|0|0|0|0|1|1|hi||0") == init(0)
+expect restore("quiz3||1|2|100|1|3|1|0|0|1|1|50|0|3|0|1|1|hi|junk|0") == init(0)
+expect restore("quiz3||1|2|100|1|3|1|0|0|0|0|0|0|0|0|1|1|Quiz won! grade S.||0") == init(0)
+expect {
+    legacy_hint = restore("quiz3||1|2|70|1|3|1|1|1|1|2|100|1|3|0|1|1|Hint (-30 points): half of A4.|Correct! +100 points.|0")
+    legacy_hint.game_phase == 1 and legacy_hint.game_hint and legacy_hint.game_hint_bought and legacy_hint.game_score == 70
+}
+expect {
+    top = restore("quiz4||2|6|8925|6|2|9|0|1|1|6|6850|5|2|0|1|1|Quiz won! Score 8925, grade S.|Final round.|0|0|0|0|0")
+    top.game_phase == 2 and game_grade(top) == "S" and update(top, 1, "next").game_attempt == 1
+}
+expect {
+    idle = view(init(0))
+    Str.contains(idle, "GOAL:") and Str.contains(idle, "SCORE: 0") and Str.contains(idle, "GRADE:")
 }

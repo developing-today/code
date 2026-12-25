@@ -60,6 +60,11 @@ Model : {
     journal : List(Str),
     steps : U64,
     last_msg : Str,
+    attempt : U64,
+    debt : U64,
+    hints : U64,
+    forfeited : U64,
+    human : U64,
 }
 
 App := {}.{
@@ -108,11 +113,31 @@ no_bid = 99
 max_journal : U64
 max_journal = 200
 
+## Seeds live in 1..1000000006, so wrapping never lands on the invalid 0
+## that restore would refuse.
+normalize_seed : U64 -> U64
+normalize_seed = |seed| if seed == 0 { 1 } else { ((seed - 1) % 1000000006) + 1 }
+
 init : U64 -> Model
-init = |seed| new_match(if seed == 0 { 1 } else { seed % 1000000007 }, default_seats, "p1")
+init = |seed| new_match(normalize_seed(seed), default_seats, "p1")
+
+## Debt is priced in grade points (multiples of 5, capped); attempt salts
+## the deal so a reset/retry never replays an identical, peeked board.
+## Attempt 0 with no debt is exactly the legacy game and snapshot.
+max_debt : U64
+max_debt = 9995
+
+add_debt : U64, U64 -> U64
+add_debt = |debt, penalty| if debt + penalty > max_debt { max_debt } else { debt + penalty }
+
+next_attempt : U64 -> U64
+next_attempt = |attempt| if attempt >= 9999 { attempt } else { attempt + 1 }
 
 new_match : U64, U64, Str -> Model
-new_match = |seed, seats, viewer| {
+new_match = |seed, seats, viewer| new_match_full(seed, seats, viewer, 0, 0)
+
+new_match_full : U64, U64, Str, U64, U64 -> Model
+new_match_full = |seed, seats, viewer, attempt, debt| {
     blank = {
         seed: seed,
         seats: seats,
@@ -136,6 +161,11 @@ new_match = |seed, seats, viewer| {
         journal: [],
         steps: 0,
         last_msg: "",
+        attempt: attempt,
+        debt: debt,
+        hints: 0,
+        forfeited: 0,
+        human: if seat_index(viewer) < seats { seat_index(viewer) } else { max_seats },
     }
     deal(blank)
 }
@@ -150,8 +180,11 @@ hand_size : U64 -> U64
 hand_size = |hand_no| if hand_no <= 10 { hand_no } else if hand_no < 20 { 20 - hand_no } else { 0 }
 
 ## The 52 cards in the seeded order for one hand.
-shuffled : U64, U64 -> List(U64)
-shuffled = |seed, hand_no| Cards.draw_shuffle(Rng.step(seed * 2654435761 + hand_no * 40503 + 29)).deck
+shuffled : U64, U64, U64 -> List(U64)
+shuffled = |seed, hand_no, attempt| {
+    salted = seed + (attempt % 10000) * 10007
+    Cards.draw_shuffle(Rng.step(salted * 2654435761 + hand_no * 40503 + 29)).deck
+}
 
 deck_text : List(U64) -> Str
 deck_text = |cards| Str.join_with(List.map(cards, card_name), " ")
@@ -175,7 +208,7 @@ deal = |model| {
     hand_no = model.hand_no + 1
     seats = model.seats
     size = hand_size(hand_no)
-    deck = shuffled(model.seed, hand_no)
+    deck = shuffled(model.seed, hand_no, model.attempt)
     first = first_seat(hand_no, seats)
     dealt_count = seats * size
     hands = List.map(RocList.indices(seats), |s| sort_cards(List.map(List.keep_if(RocList.indices(dealt_count), |k| (first + k) % seats == s), |k| List.get(deck, k) ?? 0)))
@@ -225,11 +258,13 @@ update = |model, _pid, raw| {
             "next" => handle_next(model)
             "reset" => handle_reset(model)
             "help" => { ..model, last_msg: help_text }
-            "quit" => { ..model, last_msg: "BYE oh-hell" }
+            "quit" => handle_quit(model)
             _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)} try help" }
         }
     }
-    if command == "" { next } else { { ..next, steps: next.steps + 1 } }
+    # Junk is a loud ERROR and changes nothing but the message: no step,
+    # no state. Only accepted commands count as steps.
+    if command == "" or Str.starts_with(next.last_msg, "ERROR") { { ..next, steps: model.steps } } else { { ..next, steps: next.steps + 1 } }
 }
 
 ## Button labels, capitals, bracketed labels and one-letter keys all mean
@@ -338,15 +373,29 @@ number_text = |word| {
 }
 
 help_text : Str
-help_text = "GOAL: highest total after hand 19; exact bid scores 10+bid, a miss 0. COMMANDS: as p1..p5|spectator | seats <3-5> | bid <0-hand size> | play <card> | cpu (other seats) | hint (1 per hand, your turn) | next (after the match: win escalates seats, lose retries) | reset (same seats/viewer/seed) | new <seed> | quit. Buttons work verbatim, capitals/brackets too: [Cpu] [Hint] [Help] [Reset], then [Next] [Reset] [Help]. Cards are rank then suit: 2C, 10D or TD, QS, AH"
+help_text = "GOAL: highest total after hand 19; exact bid scores 10+bid, a miss 0; GRADE S-F from your score minus debt. COMMANDS: as p1..p5|spectator (pick your seat before bidding; locked after, so CPU hands stay hidden) | seats <3-5> (before bidding) | bid <0-hand size> | play <card> | cpu (other seats) | hint (1 per hand, your turn, +5 debt) | next (after the match: win escalates seats/handicap, lose eases seats) | reset (new deal, +25 debt mid-match) | new <seed> (+30 debt mid-match) | quit (mid-match forfeit = recorded loss). Buttons work verbatim, capitals/brackets too. Cards are rank then suit: 2C, 10D or TD, QS, AH"
 
+## Pick your seat (or spectator) before the first bid, or after the match
+## when every hand is revealed. Once bidding starts the viewer is locked:
+## switching seats would reveal a CPU hand. Spectating mid-match is fine,
+## and you may return to your own seat, but `cpu` never plays it for you.
 handle_as : Model, Str -> Model
 handle_as = |model, raw_who| {
     who = seat_word(raw_who)
-    if seat_index(who) < model.seats or who == "spectator" {
+    idx = seat_index(who)
+    if !(idx < model.seats or who == "spectator") {
+        { ..model, last_msg: "ERROR: invalid_viewer" }
+    } else if model.phase == "over" {
+        { ..model, viewer: who, human: if idx < model.seats { idx } else { max_seats }, last_msg: "VIEWER ${who}" }
+    } else if untouched(model) and (who == model.viewer or !List.any(model.journal, |line| line == "seat picked")) {
+        # One seat pick per attempt: cycling `as` before bidding would
+        # reveal every hand. Reset (priced, re-dealt) to pick again.
+        picked = log(model, "seat picked")
+        { ..picked, viewer: who, human: if idx < model.seats { idx } else { max_seats }, last_msg: "VIEWER ${who}" }
+    } else if who == "spectator" or idx == model.human {
         { ..model, viewer: who, last_msg: "VIEWER ${who}" }
     } else {
-        { ..model, last_msg: "ERROR: invalid_viewer" }
+        { ..model, last_msg: "ERROR: viewer_locked ${seat_name(model.human)} CPU hands stay hidden" }
     }
 }
 
@@ -363,19 +412,24 @@ handle_seats = |model, text| {
         { ..model, last_msg: "ERROR: seats_must_be_3_to_5" }
     } else {
         keep = model.viewer == "spectator" or seat_index(model.viewer) < n
-        fresh = new_match(model.seed, n, if keep { model.viewer } else { "p1" })
-        { ..fresh, steps: model.steps, last_msg: "SEATS ${U64.to_str(n)} ${fresh.last_msg}" }
+        fresh = new_match_full(model.seed, n, if keep { model.viewer } else { "p1" }, next_attempt(model.attempt), model.debt)
+        human = if model.human < n { model.human } else if model.human >= max_seats { max_seats } else { 0 }
+        { ..fresh, steps: model.steps, human: human, last_msg: "SEATS ${U64.to_str(n)} ${fresh.last_msg}" }
     }
 }
 
+## A fresh seed mid-match is seed-shopping / escaping a loss: it costs
+## debt that carries into the new match, and the attempt salt means the
+## chosen seed never deals its canonical board. After the match it is free.
 handle_new : Model, Str -> Model
 handle_new = |model, text| {
     seed = RocText.digits_u64_or(text, 12, 0)
     if seed == 0 {
         { ..model, last_msg: "ERROR: invalid_seed" }
     } else {
-        fresh = new_match(seed % 1000000007, model.seats, model.viewer)
-        { ..fresh, steps: model.steps, last_msg: "NEW match seats=${U64.to_str(model.seats)} ${fresh.last_msg}" }
+        debt = if model.phase == "over" { 0 } else { add_debt(model.debt, 30) }
+        fresh = new_match_full(normalize_seed(seed), model.seats, model.viewer, next_attempt(model.attempt), debt)
+        { ..fresh, steps: model.steps, human: model.human, last_msg: "NEW match seats=${U64.to_str(model.seats)} debt=${U64.to_str(debt)} ${fresh.last_msg}" }
     }
 }
 
@@ -415,7 +469,7 @@ handle_cpu : Model -> Model
 handle_cpu = |model| {
     if model.phase == "over" {
         { ..model, last_msg: "ERROR: match_over [Next] starts a new match, [Reset] replays this setup" }
-    } else if acting_seat(model) == model.turn {
+    } else if model.human == model.turn {
         { ..model, last_msg: "ERROR: cpu_plays_other_seats ${seat_name(model.turn)} is your turn: bid/play yourself or [Hint]" }
     } else {
         seat = model.turn
@@ -425,60 +479,99 @@ handle_cpu = |model| {
     }
 }
 
+hint_mark : Model, U64 -> Str
+hint_mark = |model, seat| "hint ${seat_name(seat)} hand ${U64.to_str(model.hand_no)}"
+
+hint_used : Model -> Bool
+hint_used = |model| List.any(model.journal, |line| line == hint_mark(model, acting_seat(model)))
+
 ## Suggest the viewer's bid/card without changing the game. Only the seat
-## on turn may ask, so no hidden hand is revealed, and only once per hand
-## per seat: the journal records that a hint was used (never the card), so
-## the limit survives snapshot/restore with no format change.
+## on turn may ask, so no hidden hand is revealed, only once per hand per
+## seat, and each hint costs 5 debt against the grade. The journal mark
+## and the debt both survive snapshot/restore and reset.
 handle_hint : Model -> Model
 handle_hint = |model| {
     seat = acting_seat(model)
-    mark = "hint ${seat_name(seat)} hand ${U64.to_str(model.hand_no)}"
-    used = List.len(List.keep_if(model.journal, |line| line == mark))
+    mark = hint_mark(model, seat)
     if model.phase == "over" {
         { ..model, last_msg: "ERROR: match_over [Next] starts a new match, [Reset] replays this setup" }
     } else if seat != model.turn {
         { ..model, last_msg: "ERROR: hint_only_on_your_turn ${seat_name(model.turn)}" }
-    } else if used > 0 {
+    } else if hint_used(model) {
         { ..model, last_msg: "ERROR: hint_already_used_this_hand ${seat_name(seat)} (1 per hand)" }
     } else if model.phase == "bid" {
-        { ..log(model, mark), last_msg: "HINT bid ${U64.to_str(cpu_bid(model, seat))} (exact bid scores 10+bid, a miss scores 0; 1 hint per hand)" }
+        priced = { ..log(model, mark), debt: add_debt(model.debt, 5), hints: model.hints + 1 }
+        { ..priced, last_msg: "HINT bid ${U64.to_str(cpu_bid(model, seat))} debt=${U64.to_str(priced.debt)} (exact bid scores 10+bid, a miss scores 0; 1 hint per hand, +5 debt)" }
     } else {
-        { ..log(model, mark), last_msg: "HINT play ${card_name(cpu_card(model, seat))} (bid ${U64.to_str(at(model.bids, seat))}, taken ${U64.to_str(at(model.won, seat))}; 1 hint per hand)" }
+        priced = { ..log(model, mark), debt: add_debt(model.debt, 5), hints: model.hints + 1 }
+        { ..priced, last_msg: "HINT play ${card_name(cpu_card(model, seat))} debt=${U64.to_str(priced.debt)} (bid ${U64.to_str(at(model.bids, seat))}, taken ${U64.to_str(at(model.won, seat))}; 1 hint per hand, +5 debt)" }
     }
 }
 
-## After the match: a viewer who won escalates (one more seat, up to
-## five) on a fresh deal; a viewer who lost retries the same seat count
-## on a fresh deal; a spectator just gets a fresh deal.
+## After the match, judged on the human seat: a win escalates (one more
+## seat, up to five, then a 15-debt champion handicap), a loss eases (one
+## fewer seat, down to three), a spectator just gets a fresh deal. Every
+## next is a fresh seed and a salted attempt, never an identical replay.
 handle_next : Model -> Model
 handle_next = |model| {
     if model.phase != "over" {
         { ..model, last_msg: "ERROR: match_in_progress" }
     } else {
-        idx = seat_index(model.viewer)
-        won_match = idx < model.seats and List.contains(model.winners, idx)
-        lost_match = idx < model.seats and !List.contains(model.winners, idx)
-        seats = if won_match and model.seats < max_seats { model.seats + 1 } else { model.seats }
-        fresh = new_match((model.seed + 1) % 1000000007, seats, model.viewer)
+        idx = model.human
+        won_match = idx < model.seats and model.forfeited == 0 and List.contains(model.winners, idx)
+        lost_match = idx < model.seats and !won_match
+        seats = if won_match and model.seats < max_seats {
+            model.seats + 1
+        } else if lost_match and model.seats > 3 {
+            model.seats - 1
+        } else {
+            model.seats
+        }
+        debt = if won_match and model.seats >= max_seats { 15 } else { 0 }
+        human = if model.human < seats { model.human } else if model.human >= max_seats { max_seats } else { 0 }
+        viewer = if seat_index(model.viewer) < seats or model.viewer == "spectator" { model.viewer } else { seat_name(human) }
+        fresh = new_match_full(normalize_seed(model.seed + 1), seats, viewer, next_attempt(model.attempt), debt)
         label = if won_match and seats > model.seats {
             "NEXT escalated seats=${U64.to_str(seats)} match"
+        } else if won_match and debt > 0 {
+            "NEXT champion handicap debt=${U64.to_str(debt)} seats=${U64.to_str(seats)} match"
         } else if won_match {
             "NEXT rematch seats=${U64.to_str(seats)} match"
+        } else if lost_match and seats < model.seats {
+            "NEXT eased seats=${U64.to_str(seats)} match"
         } else if lost_match {
             "NEXT retry seats=${U64.to_str(seats)} match"
         } else {
             "NEXT match"
         }
-        { ..fresh, steps: model.steps, last_msg: "${label} ${fresh.last_msg}" }
+        { ..fresh, steps: model.steps, human: human, last_msg: "${label} ${fresh.last_msg}" }
     }
 }
 
-## Restart the same setup — same seed, seats and viewer — at any point,
-## including after the match ends.
+## Restart the same setup at any point, but never the identical board:
+## the attempt salt re-deals, and resetting mid-match (peeking, then
+## replaying) costs 25 debt that survives into the new attempt. After
+## the match the result stands and reset is free.
 handle_reset : Model -> Model
 handle_reset = |model| {
-    fresh = new_match(model.seed, model.seats, model.viewer)
-    { ..fresh, steps: model.steps, last_msg: "RESET match seats=${U64.to_str(model.seats)} ${fresh.last_msg}" }
+    debt = if model.phase == "over" { 0 } else { add_debt(model.debt, 25) }
+    fresh = new_match_full(model.seed, model.seats, model.viewer, next_attempt(model.attempt), debt)
+    { ..fresh, steps: model.steps, human: model.human, last_msg: "RESET match seats=${U64.to_str(model.seats)} debt=${U64.to_str(debt)} ${fresh.last_msg}" }
+}
+
+## Quitting mid-match is a forfeit: a recorded loss for the human seat,
+## every other seat a winner, +50 debt. It cannot escape a loss. After
+## the match, or for a pure spectator, quit just ends the session.
+handle_quit : Model -> Model
+handle_quit = |model| {
+    if model.phase == "over" or model.human >= model.seats {
+        { ..model, last_msg: "BYE oh-hell" }
+    } else {
+        winners = List.keep_if(RocList.indices(model.seats), |seat| seat != model.human)
+        debt = add_debt(model.debt, 50)
+        over = log({ ..model, phase: "over", winners: winners, forfeited: model.human + 1, debt: debt }, "match forfeited by ${seat_name(model.human)}, recorded loss, debt ${U64.to_str(debt)}")
+        { ..over, last_msg: "FORFEIT ${seat_name(model.human)} recorded loss debt=${U64.to_str(debt)} ${buttons_for(over)}" }
+    }
 }
 
 ## The seat the viewer acts for, or `max_seats` for a spectator.
@@ -631,7 +724,7 @@ end_hand = |model| {
         names = Str.join_with(List.map(winners, seat_name), " ")
         word = if List.len(winners) > 1 { "tied" } else { "won" }
         over = log({ ..scored, phase: "over", winners: winners }, "match over, ${names} ${word} with ${U64.to_str(best)}")
-        { ..over, last_msg: "OVER ${names} ${word} ${score_text} commitment ${check} Buttons: [Next] [Reset] [Help]" }
+        { ..over, last_msg: "OVER ${names} ${word} ${score_text} commitment ${check} ${score_line(over)} ${grade_line(over)} ${buttons_for(over)}" }
     } else {
         next = deal(scored)
         { ..next, last_msg: "HAND ${hand} ${score_text} commitment ${check}. ${next.last_msg}" }
@@ -646,14 +739,59 @@ scores_text = |scores| Str.join_with(List.map_with_index(scores, |s, i| "${seat_
 leader_seat : Model -> U64
 leader_seat = |model| List.fold(RocList.indices(model.seats), 0, |acc, s| if at(model.scores, s) > at(model.scores, acc) { s } else { acc })
 
-## The declared button row, state-aware: Next only once the match is
-## over, Cpu/Hint only while it is running. Every label works verbatim.
+## The declared button row, state- and viewer-aware: every listed label
+## works verbatim in exactly this state, and no dead button is listed.
+## [Cpu] only when another seat is on turn, [Hint] only on your turn with
+## this hand's hint unspent, [Next] only once the match is over.
 buttons_for : Model -> Str
 buttons_for = |model| {
     if model.phase == "over" {
-        "Buttons: [Next] [Reset] [Help]"
+        "Buttons: [Next] [Reset] [Help] [Quit]"
+    } else if acting_seat(model) == model.turn and !hint_used(model) {
+        "Buttons: [Hint] [Help] [Reset] [Quit]"
+    } else if model.human != model.turn {
+        "Buttons: [Cpu] [Help] [Reset] [Quit]"
     } else {
-        "Buttons: [Cpu] [Hint] [Help] [Reset]"
+        "Buttons: [Help] [Reset] [Quit]"
+    }
+}
+
+## Net score: gross points minus debt, floored at zero.
+net_score : Model, U64 -> U64
+net_score = |model, idx| if at(model.scores, idx) > model.debt { at(model.scores, idx) - model.debt } else { 0 }
+
+## Grade bands on a full-match net score. Every band is reachable: a
+## perfect match nets up to 290, a scoreless one 0.
+grade_letter : U64 -> Str
+grade_letter = |net| if net >= 200 { "S" } else if net >= 160 { "A" } else if net >= 120 { "B" } else if net >= 80 { "C" } else if net >= 40 { "D" } else { "F" }
+
+## Hands fully scored so far.
+completed_hands : Model -> U64
+completed_hands = |model| if model.phase == "over" and model.forfeited == 0 { total_hands } else if model.hand_no > 0 { model.hand_no - 1 } else { 0 }
+
+score_line : Model -> Str
+score_line = |model| {
+    if model.human < model.seats {
+        "SCORE: ${seat_name(model.human)}=${U64.to_str(at(model.scores, model.human))} debt=${U64.to_str(model.debt)} net=${U64.to_str(net_score(model, model.human))} leader ${seat_name(leader_seat(model))}=${U64.to_str(at(model.scores, leader_seat(model)))}"
+    } else {
+        "SCORE: leader ${seat_name(leader_seat(model))}=${U64.to_str(at(model.scores, leader_seat(model)))} debt=${U64.to_str(model.debt)}"
+    }
+}
+
+## Current grade: net score projected over the full 19 hands at the
+## present pace (exact once the match ends); "-" before any hand scores.
+grade_line : Model -> Str
+grade_line = |model| {
+    done = completed_hands(model)
+    if model.human >= model.seats {
+        "GRADE: - (spectator) bands S>=200 A>=160 B>=120 C>=80 D>=40 F<40 net"
+    } else if model.forfeited > 0 {
+        "GRADE: F (forfeit) net=${U64.to_str(net_score(model, model.human))} bands S>=200 A>=160 B>=120 C>=80 D>=40 F<40"
+    } else if done == 0 {
+        "GRADE: - (no hand scored yet) bands S>=200 A>=160 B>=120 C>=80 D>=40 F<40 net"
+    } else {
+        projected = net_score(model, model.human) * total_hands / done
+        "GRADE: ${grade_letter(projected)} projected net=${U64.to_str(projected)} bands S>=200 A>=160 B>=120 C>=80 D>=40 F<40"
     }
 }
 
@@ -669,7 +807,7 @@ danger_lines = |model, idx| {
         if idx < model.seats and List.contains(model.winners, idx) {
             ["RESULT: YOU WIN - [Next] escalates, [Reset] replays this setup"]
         } else if idx < model.seats {
-            ["RESULT: YOU LOSE - [Next] retries on a fresh deal, [Reset] replays this setup"]
+            ["RESULT: YOU LOSE - [Next] eases to fewer seats on a fresh deal, [Reset] replays this setup"]
         } else {
             ["RESULT: match over - [Next] new match, [Reset] replays this setup"]
         }
@@ -712,6 +850,8 @@ projection = |model, viewer| {
             "cards held: ${counts}",
             "trick: ${trick}",
             "GOAL: highest total after hand ${U64.to_str(total_hands)} wins; exact bid scores 10+bid, a miss 0; leader ${seat_name(leader_seat(model))}=${U64.to_str(at(model.scores, leader_seat(model)))}; ${U64.to_str(total_hands - model.hand_no)} hands after this",
+            score_line(model),
+            grade_line(model),
             buttons_for(model),
         ],
         List.concat(danger_lines(model, idx), last),
@@ -780,6 +920,12 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "trick", value: RocJson.String(Str.join_with(List.map(model.trick, |p| "${seat_name(p.seat)} ${card_name(p.card)}"), ", ")) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
+    { key: "attempt", value: num(model.attempt) },
+    { key: "debt", value: num(model.debt) },
+    { key: "hints", value: num(model.hints) },
+    { key: "forfeited", value: num(model.forfeited) },
+    { key: "score_line", value: RocJson.String(score_line(model)) },
+    { key: "grade_line", value: RocJson.String(grade_line(model)) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
         key: "app_result",
@@ -801,33 +947,59 @@ cards_json = |lists| RocJson.Array(List.map(lists, |cards| RocJson.String(deck_t
 plays_text : List(Play) -> Str
 plays_text = |plays| Str.join_with(List.map(plays, |p| "${seat_name(p.seat)}:${card_name(p.card)}"), " ")
 
+## Additive snapshot fields only: attempt/debt/hints/forfeited appear
+## only when nonzero, and human only when spectating your own match, so a
+## clean legacy snapshot is byte-identical and legacy snapshots restore.
 snapshot : Model -> Str
-snapshot = |model| RocJson.encode_or(RocJson.Object([
-    { key: "v", value: RocJson.String("OHHELL1") },
-    { key: "seed", value: num(model.seed) },
-    { key: "seats", value: num(model.seats) },
-    { key: "hand_no", value: num(model.hand_no) },
-    { key: "hands", value: cards_json(model.hands) },
-    { key: "bids", value: RocJson.Array(List.map(model.bids, num)) },
-    { key: "phase", value: RocJson.String(model.phase) },
-    { key: "turn", value: num(model.turn) },
-    { key: "trick", value: RocJson.String(plays_text(model.trick)) },
-    { key: "last_trick", value: RocJson.String(plays_text(model.last_trick)) },
-    { key: "last_winner", value: num(model.last_winner) },
-    { key: "tricks", value: num(model.tricks) },
-    { key: "won", value: RocJson.Array(List.map(model.won, num)) },
-    { key: "scores", value: RocJson.Array(List.map(model.scores, num)) },
-    { key: "winners", value: RocJson.Array(List.map(model.winners, num)) },
-    { key: "viewer", value: RocJson.String(model.viewer) },
-    { key: "journal", value: RocJson.from_strings(model.journal) },
-    { key: "steps", value: num(model.steps) },
-    { key: "last_msg", value: RocJson.String(model.last_msg) },
-]), "{}")
+snapshot = |model| {
+    optional = List.concat(
+        List.concat(
+            if model.attempt > 0 { [{ key: "attempt", value: num(model.attempt) }] } else { [] },
+            if model.debt > 0 { [{ key: "debt", value: num(model.debt) }] } else { [] },
+        ),
+        List.concat(
+            List.concat(
+                if model.hints > 0 { [{ key: "hints", value: num(model.hints) }] } else { [] },
+                if model.forfeited > 0 { [{ key: "forfeited", value: num(model.forfeited) }] } else { [] },
+            ),
+            if model.viewer == "spectator" and model.human < model.seats { [{ key: "human", value: num(model.human) }] } else { [] },
+        ),
+    )
+    RocJson.encode_or(RocJson.Object(List.concat([
+        { key: "v", value: RocJson.String("OHHELL1") },
+        { key: "seed", value: num(model.seed) },
+        { key: "seats", value: num(model.seats) },
+        { key: "hand_no", value: num(model.hand_no) },
+        { key: "hands", value: cards_json(model.hands) },
+        { key: "bids", value: RocJson.Array(List.map(model.bids, num)) },
+        { key: "phase", value: RocJson.String(model.phase) },
+        { key: "turn", value: num(model.turn) },
+        { key: "trick", value: RocJson.String(plays_text(model.trick)) },
+        { key: "last_trick", value: RocJson.String(plays_text(model.last_trick)) },
+        { key: "last_winner", value: num(model.last_winner) },
+        { key: "tricks", value: num(model.tricks) },
+        { key: "won", value: RocJson.Array(List.map(model.won, num)) },
+        { key: "scores", value: RocJson.Array(List.map(model.scores, num)) },
+        { key: "winners", value: RocJson.Array(List.map(model.winners, num)) },
+        { key: "viewer", value: RocJson.String(model.viewer) },
+        { key: "journal", value: RocJson.from_strings(model.journal) },
+        { key: "steps", value: num(model.steps) },
+        { key: "last_msg", value: RocJson.String(model.last_msg) },
+    ], optional)), "{}")
+}
 
-## A restore rebuilds the deal from the seed and hand number, so the deck,
-## the commitment, the up-card and the original hands are always the
-## dealer's own, and then checks that every stored card was dealt to the
-## seat that holds or played it, and that the counts add up.
+## Best possible total through `done` scored hands (exact bid of the full
+## hand size every hand): the reachable bound for any stored score.
+max_score_through : U64 -> U64
+max_score_through = |done| List.fold(RocList.indices(done), 0, |acc, i| acc + 10 + hand_size(i + 1))
+
+## A restore rebuilds the deal from the seed, attempt and hand number, so
+## the deck, commitment, up-card and original hands are always the
+## dealer's own, then checks reachable state only: every stored card was
+## dealt to the seat holding/playing it, per-seat counts, bid pattern,
+## trick order and follow-suit, last trick, scores within the attainable
+## bound, and winners exactly the argmax (or the forfeit set). All bounds
+## are checked before any subtraction or sum that could overflow.
 restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
@@ -840,10 +1012,16 @@ restore = |raw| match RocJson.decode(raw) {
             hand_no = RocJson.get_u64_or(obj, "hand_no", 0)
             phase = RocJson.get_string_or(obj, "phase", "")
             viewer = RocJson.get_string_or(obj, "viewer", "p1")
-            if seed == 0 or seed >= 1000000007 or seats < 3 or seats > max_seats or hand_no == 0 or hand_no > total_hands or !List.any(["bid", "play", "over"], |p| p == phase) {
+            attempt = RocJson.get_u64_or(obj, "attempt", 0)
+            debt = RocJson.get_u64_or(obj, "debt", 0)
+            hints = RocJson.get_u64_or(obj, "hints", 0)
+            forfeited = RocJson.get_u64_or(obj, "forfeited", 0)
+            human_raw = RocJson.get_u64_or(obj, "human", 999)
+            steps = RocJson.get_u64_or(obj, "steps", 0)
+            if seed == 0 or seed > 1000000006 or seats < 3 or seats > max_seats or hand_no == 0 or hand_no > total_hands or !List.any(["bid", "play", "over"], |ph| ph == phase) or attempt > 9999 or debt > max_debt or debt % 5 != 0 or hints > hand_no or forfeited > seats or steps > 100000000 or (forfeited > 0 and phase != "over") {
                 init(0)
             } else {
-                dealt = deal({ ..new_match(seed, seats, "p1"), hand_no: hand_no - 1 })
+                dealt = deal({ ..new_match_full(seed, seats, "p1", attempt, 0), hand_no: hand_no - 1 })
                 size = hand_size(hand_no)
                 hands = List.map(RocJson.get_array_or(obj, "hands", []), |v| parse_cards(RocJson.as_string_or(v, "")))
                 bids = List.map(RocJson.get_array_or(obj, "bids", []), |v| json_num_or(v, no_bid))
@@ -854,13 +1032,57 @@ restore = |raw| match RocJson.decode(raw) {
                 winners = List.map(RocJson.get_array_or(obj, "winners", []), |v| json_num_or(v, max_seats))
                 tricks = RocJson.get_u64_or(obj, "tricks", 0)
                 turn = RocJson.get_u64_or(obj, "turn", 0)
-                held = List.fold(hands, List.map(trick, |p| p.card), |acc, h| List.concat(acc, h))
-                shape_ok = List.len(hands) == seats and List.len(bids) == seats and List.len(won) == seats and List.len(scores) == seats and tricks <= size and turn < seats and List.len(trick) < seats
-                owned_ok = List.all(RocList.indices(seats), |s| List.all(list_at(hands, s), |c| List.contains(list_at(dealt.dealt, s), c))) and List.all(trick, |p| p.seat < seats and List.contains(list_at(dealt.dealt, p.seat), p.card))
-                cards_ok = distinct(held) == List.len(held) and List.len(held) == seats * size - tricks * seats
-                bids_ok = List.all(bids, |b| b <= size or b == no_bid) and (phase == "bid" or List.all(bids, |b| b != no_bid))
-                counts_ok = List.fold(won, 0, |acc, w| acc + w) == tricks and List.all(winners, |w| w < seats) and (phase == "over") == !(List.is_empty(winners))
-                if !shape_ok or !owned_ok or !cards_ok or !bids_ok or !counts_ok {
+                last_winner = RocJson.get_u64_or(obj, "last_winner", 0)
+                first = first_seat(hand_no, seats)
+                all_bid = List.len(bids) == seats and List.all(bids, |b| b != no_bid)
+                made = if turn < seats { (turn + seats - first) % seats } else { 0 }
+                bid_pattern_ok = List.all(RocList.indices(seats), |seat| (at(bids, seat) != no_bid) == ((seat + seats - first) % seats < made))
+                in_trick = |seat| List.any(trick, |play| play.seat == seat)
+                expected_held = |seat| if tricks > size or (tricks == size and in_trick(seat)) { 999 } else { size - tricks - (if in_trick(seat) { 1 } else { 0 }) }
+                held = List.fold(hands, List.map(trick, |play| play.card), |acc, h| List.concat(acc, h))
+                safe_tricks = if tricks > size { size } else { tricks }
+                shape_ok = List.len(hands) == seats and List.len(bids) == seats and List.len(won) == seats and List.len(scores) == seats and tricks <= size and turn < seats and last_winner < seats and List.len(trick) < seats
+                counts_ok = List.all(RocList.indices(seats), |seat| List.len(list_at(hands, seat)) == expected_held(seat))
+                owned_ok = List.all(RocList.indices(seats), |seat| List.all(list_at(hands, seat), |c| List.contains(list_at(dealt.dealt, seat), c))) and List.all(trick, |play| play.seat < seats and List.contains(list_at(dealt.dealt, play.seat), play.card))
+                cards_ok = distinct(held) == List.len(held) and List.len(held) == seats * size - safe_tricks * seats
+                bids_ok = List.all(bids, |b| b <= size or b == no_bid) and (if phase == "bid" { !all_bid and bid_pattern_ok and tricks == 0 and List.is_empty(trick) } else if phase == "play" { all_bid and tricks < size } else if forfeited > 0 { (all_bid or bid_pattern_ok) and tricks < size } else { all_bid and hand_no == total_hands and tricks == size and List.is_empty(trick) })
+                won_sum = List.fold(won, 0, |acc, w| if acc > 100 or w > 100 { 101 } else { acc + w })
+                won_ok = won_sum == tricks and List.all(won, |w| w <= size) and (tricks == 0 or at(won, last_winner) >= 1)
+                done = if phase == "over" and forfeited == 0 { total_hands } else { hand_no - 1 }
+                scores_ok = List.all(scores, |score| score <= max_score_through(done))
+                best = List.fold(scores, 0, |acc, score| if score > acc { score } else { acc })
+                expected_winners = if phase != "over" {
+                    []
+                } else if forfeited > 0 {
+                    List.keep_if(RocList.indices(seats), |seat| seat + 1 != forfeited)
+                } else {
+                    List.keep_if(RocList.indices(seats), |seat| at(scores, seat) == best)
+                }
+                winners_ok = winners == expected_winners
+                leader = if tricks == 0 { first } else { last_winner }
+                trick_ok = if List.is_empty(trick) {
+                    if all_bid and tricks > 0 { turn == last_winner } else if all_bid { turn == first } else { Bool.True }
+                } else {
+                    all_bid and List.all(List.map_with_index(trick, |play, i| play.seat == (leader + i) % seats), |ok| ok) and turn == (leader + List.len(trick)) % seats and distinct(List.map(trick, |play| play.seat)) == List.len(trick) and (match List.first(trick) {
+                        Err(_) => Bool.False
+                        Ok(lead) => List.all(trick, |play| suit(play.card) == suit(lead.card) or !List.any(list_at(hands, play.seat), |c| suit(c) == suit(lead.card)))
+                    })
+                }
+                last_ok = if tricks > 0 {
+                    List.len(last_trick) == seats and distinct(List.map(last_trick, |play| play.seat)) == seats and List.all(last_trick, |play| play.seat < seats and List.contains(list_at(dealt.dealt, play.seat), play.card) and !List.contains(held, play.card)) and trick_winner(last_trick, trump_suit(dealt)).seat == last_winner
+                } else {
+                    List.is_empty(last_trick) or (hand_no > 1 and List.len(last_trick) == seats and distinct(List.map(last_trick, |play| play.seat)) == seats and distinct(List.map(last_trick, |play| play.card)) == seats and List.any(last_trick, |play| play.seat == last_winner))
+                }
+                hint_marks = List.len(List.keep_if(Panel.journal_read(obj, max_journal), |line| Str.starts_with(line, "hint ")))
+                hints_ok = hint_marks <= hints and debt >= hints * 5
+                viewer_ok = seat_index(viewer) < seats or viewer == "spectator"
+                human = if human_raw == 999 {
+                    if seat_index(viewer) < seats { seat_index(viewer) } else { max_seats }
+                } else {
+                    human_raw
+                }
+                human_ok = (human < seats or human == max_seats) and (viewer == "spectator" or human == seat_index(viewer)) and (human_raw == 999 or viewer == "spectator")
+                if !shape_ok or !counts_ok or !owned_ok or !cards_ok or !bids_ok or !won_ok or !scores_ok or !winners_ok or !trick_ok or !last_ok or !viewer_ok or !human_ok or !hints_ok {
                     init(0)
                 } else {
                     {
@@ -871,15 +1093,19 @@ restore = |raw| match RocJson.decode(raw) {
                         turn: turn,
                         trick: trick,
                         last_trick: last_trick,
-                        last_winner: RocJson.get_u64_or(obj, "last_winner", 0) % seats,
+                        last_winner: last_winner,
                         tricks: tricks,
                         won: won,
                         scores: scores,
                         winners: winners,
-                        viewer: if seat_index(viewer) < seats or viewer == "spectator" { viewer } else { "p1" },
+                        viewer: viewer,
                         journal: Panel.journal_read(obj, max_journal),
-                        steps: RocJson.get_u64_or(obj, "steps", 0),
+                        steps: steps,
                         last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY oh-hell")),
+                        debt: debt,
+                        hints: hints,
+                        forfeited: forfeited,
+                        human: human,
                     }
                 }
             }
@@ -990,9 +1216,14 @@ xor3 = |a, b, c| U64.bitwise_xor(U64.bitwise_xor(a, b), c)
 run : Model, List(Str) -> Model
 run = |model, lines| List.fold(lines, model, |m, line| update(m, 1, line))
 
+## The seat on turn bids `word`, acting directly (the viewer is locked
+## mid-match, so tests set the acting seat on the record itself).
+bid_turn : Model, Str -> Model
+bid_turn = |model, word| run({ ..model, viewer: seat_name(model.turn), human: model.turn }, ["bid ${word}"])
+
 ## Every seat bids the same number in turn.
 bid_all : Model, Str -> Model
-bid_all = |model, word| List.fold(RocList.indices(model.seats), model, |m, _| run(m, ["as ${seat_name(m.turn)}", "bid ${word}"]))
+bid_all = |model, word| List.fold(RocList.indices(model.seats), model, |m, _| bid_turn(m, word))
 
 ## The seat on turn plays its first legal card, `count` times.
 autoplay : Model, U64 -> Model
@@ -1002,7 +1233,7 @@ autoplay = |model, count| {
     } else {
         seat = model.turn
         card = List.first(legal_cards(model, seat)) ?? 52
-        autoplay(run(model, ["as ${seat_name(seat)}", "play ${card_name(card)}"]), count - 1)
+        autoplay(run({ ..model, viewer: seat_name(seat), human: seat }, ["play ${card_name(card)}"]), count - 1)
     }
 }
 
@@ -1087,7 +1318,7 @@ expect {
     m1 = run(m0, ["as p1", "bid 1"])
     m2 = run(m0, ["as p4", "bid 4"])
     m3 = run(m0, ["as spectator", "bid 1"])
-    m4 = run(m0, ["as p4", "bid 2", "as p1", "bid 0", "as p2", "bid 1", "as p3", "bid 3"])
+    m4 = bid_turn(bid_turn(bid_turn(bid_turn(m0, "2"), "0"), "1"), "3")
     m1.last_msg == "ERROR: not_your_turn p4"
     and m2.last_msg == "ERROR: bid_must_be_0_to_3"
     and m3.last_msg == "ERROR: spectator_cannot_act"
@@ -1096,7 +1327,7 @@ expect {
     and m4.turn == 3
     and m4.last_msg == "BID p3 3 total 6 of 3 PLAY p4 leads"
     and Str.contains(Str.join_with(projection(m4, "spectator"), "\n"), "bids: p1=0 p2=1 p3=3 p4=2")
-    and run(m4, ["as p1", "bid 1"]).last_msg == "ERROR: not_bidding"
+    and run({ ..m4, viewer: "p1", human: 0 }, ["bid 1"]).last_msg == "ERROR: not_bidding"
 }
 
 # Any card may be led, trump included; a seat that can follow suit must.
@@ -1170,8 +1401,9 @@ expect {
 # Every step of a scripted game survives snapshot and restore, and a
 # restored game finishes the same as the uninterrupted one.
 expect {
-    script = ["seats 3", "as p2", "bid 1", "as p3", "bid 0", "as p1", "bid 0"]
-    states = List.fold(script, [run(init(9), ["help"])], |acc, line| List.append(acc, update(List.last(acc) ?? init(0), 1, line)))
+    script = ["seats 3", "as p2", "bid 1"]
+    bid_states = List.fold(script, [run(init(9), ["help"])], |acc, line| List.append(acc, update(List.last(acc) ?? init(0), 1, line)))
+    states = List.append(List.append(bid_states, bid_turn(List.last(bid_states) ?? init(0), "0")), bid_turn(bid_turn(List.last(bid_states) ?? init(0), "0"), "0"))
     whole = play_hand(autoplay(List.last(states) ?? init(0), 3))
     halfway = play_hand(autoplay(restore(snapshot(List.last(states) ?? init(0))), 3))
     List.all(states, |s| snapshot(restore(snapshot(s))) == snapshot(s))
@@ -1210,14 +1442,14 @@ expect {
     nxt = run(over, ["next"])
     m.hand_no == 2 and m.phase == "bid"
     and Str.starts_with(own_turn.last_msg, "ERROR: cpu_plays_other_seats")
-    and Str.starts_with(hinted.last_msg, "HINT bid ")
+    and Str.starts_with(hinted.last_msg, "HINT bid ") and hinted.debt == 5 and hinted.hints == 1
     and Str.starts_with(hint_twice.last_msg, "ERROR: hint_already_used_this_hand")
     and Str.contains(Str.join_with(hinted.journal, "\n"), "hint p2 hand 1")
     and Str.starts_with(refused.last_msg, "ERROR: hint_only_on_your_turn")
     and nxt.seed == 8 and nxt.seats == 5 and nxt.phase == "bid" and Str.starts_with(nxt.last_msg, "NEXT escalated seats=5")
-    and Str.contains(Str.join_with(projection(init(7), "p1"), "\n"), "Buttons: [Cpu] [Hint] [Help] [Reset]")
+    and Str.contains(Str.join_with(projection(init(7), "p1"), "\n"), "Buttons: [Cpu] [Help] [Reset] [Quit]")
     and !Str.contains(Str.join_with(projection(init(7), "p1"), "\n"), "[Next]")
-    and Str.contains(Str.join_with(projection(over, "p1"), "\n"), "Buttons: [Next] [Reset] [Help]")
+    and Str.contains(Str.join_with(projection(over, "p1"), "\n"), "Buttons: [Next] [Reset] [Help] [Quit]")
     and run(init(7), ["next"]).last_msg == "ERROR: match_in_progress"
 }
 
@@ -1259,16 +1491,18 @@ expect {
     lose_next = run(lose, ["as p1", "[Next]"])
     lose_reset = run(lose, ["as p1", "[Reset]"])
     win.phase == "over" and win.winners == [0]
-    and Str.contains(win.last_msg, "Buttons: [Next] [Reset] [Help]")
+    and Str.contains(win.last_msg, "Buttons: [Next] [Reset] [Help] [Quit]") and Str.contains(win.last_msg, "SCORE:") and Str.contains(win.last_msg, "GRADE:")
+    and Str.contains(Str.join_with(projection(run(win, ["as p1"]), "p1"), "\n"), "SCORE: p1=")
+    and Str.contains(Str.join_with(projection(run(win, ["as p1"]), "p1"), "\n"), "GRADE: S")
     and Str.contains(Str.join_with(projection(win, "p1"), "\n"), "RESULT: YOU WIN")
-    and win_next.seed == 8 and win_next.seats == 5 and win_next.hand_no == 1 and win_next.phase == "bid"
+    and win_next.seed == 8 and win_next.seats == 5 and win_next.hand_no == 1 and win_next.phase == "bid" and win_next.attempt == 1 and win_next.debt == 0
     and Str.starts_with(win_next.last_msg, "NEXT escalated seats=5")
     and win_reset.seed == 7 and win_reset.seats == 4 and win_reset.viewer == "p1" and win_reset.hand_no == 1
-    and win_reset.scores == [0, 0, 0, 0] and Str.starts_with(win_reset.last_msg, "RESET match seats=4")
+    and win_reset.scores == [0, 0, 0, 0] and win_reset.attempt == 1 and win_reset.debt == 0 and Str.starts_with(win_reset.last_msg, "RESET match seats=4")
     and lose.phase == "over" and lose.winners == [1]
-    and Str.contains(Str.join_with(projection(lose, "p1"), "\n"), "RESULT: YOU LOSE")
-    and lose_next.seed == 8 and lose_next.seats == 4 and lose_next.hand_no == 1 and lose_next.phase == "bid"
-    and Str.starts_with(lose_next.last_msg, "NEXT retry seats=4")
+    and Str.contains(Str.join_with(projection(lose, "p1"), "\n"), "RESULT: YOU LOSE") and Str.contains(Str.join_with(projection(run(lose, ["as p1"]), "p1"), "\n"), "GRADE: F")
+    and lose_next.seed == 8 and lose_next.seats == 3 and lose_next.hand_no == 1 and lose_next.phase == "bid"
+    and Str.starts_with(lose_next.last_msg, "NEXT eased seats=3")
     and lose_reset.seed == 7 and lose_reset.seats == 4 and lose_reset.viewer == "p1"
     and Str.starts_with(lose_reset.last_msg, "RESET match seats=4")
 }
@@ -1279,12 +1513,144 @@ expect {
 # the unchanged OHHELL1 format.
 expect {
     m = play_match(init(7))
-    nxt = run(m, ["as spectator", "[Next]"])
-    rst = run(m, ["as spectator", "[Reset]"])
+    spectated = { ..m, viewer: "spectator", human: max_seats }
+    nxt = run(spectated, ["[Next]"])
+    rst = run(spectated, ["[Reset]"])
     m.phase == "over" and m.hand_no == 19 and !List.is_empty(m.winners)
     and List.fold(m.scores, 0, |acc, s| acc + s) > 0
     and Str.contains(Str.join_with(projection(m, "spectator"), "\n"), "RESULT: match over")
-    and nxt.hand_no == 1 and nxt.phase == "bid" and nxt.seats == 4 and nxt.seed == 8
-    and rst.hand_no == 1 and rst.phase == "bid" and rst.seats == 4 and rst.seed == 7
+    and nxt.hand_no == 1 and nxt.phase == "bid" and nxt.seats == 4 and nxt.seed == 8 and nxt.attempt == 1
+    and rst.hand_no == 1 and rst.phase == "bid" and rst.seats == 4 and rst.seed == 7 and rst.attempt == 1
+    and Str.contains(Str.join_with(projection(m, "spectator"), "\n"), "SCORE:") and Str.contains(Str.join_with(projection(m, "spectator"), "\n"), "GRADE:")
     and snapshot(restore(snapshot(m))) == snapshot(m)
+}
+
+# Buttons are state-aware and verbatim (second pass): [Cpu] only when
+# another seat is on turn, [Hint] only on your turn with the hint
+# unspent, [Next] only once over; every listed button actually works.
+expect {
+    m0 = init(7)
+    own = run(m0, ["as p2"])
+    hinted = run(own, ["[Hint]"])
+    over = { ..m0, phase: "over", winners: [0] }
+    buttons_for(m0) == "Buttons: [Cpu] [Help] [Reset] [Quit]"
+    and !Str.starts_with(run(m0, ["[Cpu]"]).last_msg, "ERROR")
+    and run(m0, ["[Help]"]).last_msg == help_text
+    and Str.starts_with(run(m0, ["[Reset]"]).last_msg, "RESET")
+    and Str.starts_with(run(m0, ["[Quit]"]).last_msg, "FORFEIT")
+    and buttons_for(own) == "Buttons: [Hint] [Help] [Reset] [Quit]"
+    and Str.starts_with(hinted.last_msg, "HINT")
+    and buttons_for(hinted) == "Buttons: [Help] [Reset] [Quit]"
+    and buttons_for(over) == "Buttons: [Next] [Reset] [Help] [Quit]"
+    and Str.starts_with(run(over, ["[Next]"]).last_msg, "NEXT")
+    and Str.starts_with(run(over, ["[Quit]"]).last_msg, "BYE")
+}
+
+# Hidden information (second pass): once bidding starts the viewer is
+# locked, so no CPU hand can be revealed by switching seats; spectating
+# is allowed but `cpu` still refuses to play the human seat for you.
+expect {
+    started = run(init(7), ["cpu"])
+    locked = run(started, ["as p3"])
+    spectated = run(started, ["as spectator"])
+    others = List.fold(RocList.indices(2), spectated, |acc, _| update(acc, 1, "cpu"))
+    back = run(others, ["as p1"])
+    Str.starts_with(locked.last_msg, "ERROR: viewer_locked") and locked.viewer == "p1"
+    and spectated.viewer == "spectator" and spectated.human == 0
+    and others.turn == 0 and Str.starts_with(run(others, ["cpu"]).last_msg, "ERROR: cpu_plays_other_seats")
+    and back.viewer == "p1" and !Str.starts_with(run(back, ["bid 0"]).last_msg, "ERROR")
+    and snapshot(restore(snapshot(spectated))) == snapshot(spectated)
+    and Str.starts_with(run(run(init(7), ["as p2"]), ["as p3"]).last_msg, "ERROR: viewer_locked")
+    and run(run(init(7), ["as p2"]), ["as p2"]).viewer == "p2"
+}
+
+# No free farming (second pass): hints, mid-match reset and seed-shopping
+# all add debt that survives reset and snapshot/restore, every reset or
+# seat change re-deals a salted board instead of the peeked one, and the
+# debt cap holds under reset spam.
+expect {
+    hinted = run(init(7), ["as p2", "hint"])
+    reset = run(hinted, ["reset"])
+    hinted_again = run(reset, ["hint"])
+    shopped = run(init(7), ["new 42"])
+    reseated = run(init(7), ["seats 3"])
+    spammed = List.fold(RocList.indices(500), init(7), |acc, _| update(acc, 1, "reset"))
+    hinted.debt == 5 and reset.debt == 30 and reset.attempt == 1 and reset.deck != hinted.deck
+    and hinted_again.debt == 35 and hinted_again.hints == 1
+    and restore(snapshot(reset)).debt == 30 and restore(snapshot(reset)).attempt == 1
+    and shopped.seed == 42 and shopped.debt == 30 and shopped.attempt == 1
+    and reseated.attempt == 1 and reseated.debt == 0
+    and spammed.debt == max_debt and spammed.attempt == 500
+}
+
+# Quit cannot escape a loss (second pass): mid-match quit is a forfeit,
+# a recorded loss with every other seat a winner, easing on [Next] and
+# surviving snapshot/restore; quitting when over or as a pure spectator
+# just ends the session.
+expect {
+    started = run(init(7), ["cpu"])
+    quit = run(started, ["quit"])
+    nxt = run(quit, ["[Next]"])
+    spectator = run({ ..init(7), viewer: "spectator", human: max_seats }, ["quit"])
+    quit.phase == "over" and quit.forfeited == 1 and quit.winners == [1, 2, 3] and quit.debt == 50
+    and Str.starts_with(quit.last_msg, "FORFEIT p1 recorded loss")
+    and Str.contains(Str.join_with(projection(quit, "p1"), "\n"), "RESULT: YOU LOSE")
+    and Str.contains(Str.join_with(projection(quit, "p1"), "\n"), "GRADE: F")
+    and nxt.seats == 3 and Str.starts_with(nxt.last_msg, "NEXT eased seats=3")
+    and snapshot(restore(snapshot(quit))) == snapshot(quit)
+    and run(quit, ["quit"]).last_msg == "BYE oh-hell"
+    and spectator.last_msg == "BYE oh-hell" and spectator.phase == "bid"
+}
+
+# Junk input (second pass) is a loud ERROR and changes nothing at all:
+# same steps, and the snapshot is identical once the message is restored.
+expect {
+    m = run(init(7), ["cpu"])
+    junk = ["", "frobnicate", "bid", "bid 9 9", "hint now", "as p9", "seats 9", "new 0", "play ZZ", "cpu extra", "bid 99"]
+    List.all(junk, |line| {
+        j = run(m, [line])
+        Str.starts_with(j.last_msg, "ERROR") and j.steps == m.steps and snapshot({ ..j, last_msg: m.last_msg }) == snapshot(m)
+    })
+}
+
+# Snapshot forgery (second pass): unreachable scores, an early "over"
+# win, stray winners, a broken bid pattern, moved cards, forged
+# debt/attempt/hints/forfeit and a forged last-trick winner are all
+# refused; a clean snapshot carries no additive fields (legacy bytes).
+expect {
+    clean = snapshot(init(7))
+    m = play_hand(init(7))
+    mid = autoplay(bid_all(deal({ ..init(11), hand_no: 5 }), "1"), 6)
+    done = play_match(init(7))
+    refused = |model| snapshot(restore(snapshot(model))) == snapshot(init(0))
+    !Str.contains(clean, "\"attempt\"") and !Str.contains(clean, "\"debt\"") and !Str.contains(clean, "\"hints\"")
+    and !Str.contains(clean, "\"forfeited\"") and !Str.contains(clean, "\"human\"")
+    and snapshot(restore(clean)) == clean
+    and refused({ ..m, scores: [999, 0, 0, 0] })
+    and refused({ ..m, phase: "over", winners: [0] })
+    and refused({ ..m, winners: [0] })
+    and refused({ ..m, turn: 3 })
+    and refused({ ..m, hands: RocList.replace_at(m.hands, 0, List.append(hand_of(m, 0), List.first(hand_of(m, 1)) ?? 0)) })
+    and refused({ ..m, debt: 7 }) and refused({ ..m, attempt: 10000 }) and refused({ ..m, hints: 99 }) and refused({ ..m, forfeited: 1 })
+    and refused({ ..mid, last_winner: (mid.last_winner + 1) % 4 })
+    and refused({ ..done, winners: [(List.first(done.winners) ?? 0) + 1] })
+    and snapshot(restore(snapshot(mid))) == snapshot(mid)
+}
+
+# Grade bands S-F are all reachable, a win at five seats escalates to a
+# champion handicap, a loss at three seats retries at the floor, and the
+# seed wrap never lands on the unrestorable zero.
+expect {
+    over5 = { ..run(init(7), ["seats 5"]), phase: "over", winners: [0] }
+    champion = run(over5, ["next"])
+    over3 = { ..run(init(7), ["seats 3"]), phase: "over", winners: [1] }
+    floored = run(over3, ["next"])
+    wrapped = run({ ..init(7), seed: 1000000006, phase: "over", winners: [0] }, ["next"])
+    List.map([290, 200, 199, 160, 120, 80, 40, 39, 0], grade_letter) == ["S", "S", "A", "A", "B", "C", "D", "F", "F"]
+    and champion.seats == 5 and champion.debt == 15 and Str.starts_with(champion.last_msg, "NEXT champion handicap")
+    and floored.seats == 3 and Str.starts_with(floored.last_msg, "NEXT retry seats=3")
+    and run(init(7), ["new 1000000007"]).seed == 1
+    and wrapped.seed == 1 and snapshot(restore(snapshot(wrapped))) == snapshot(wrapped)
+    and Str.contains(Str.join_with(projection(init(7), "p1"), "\n"), "SCORE: p1=0 debt=0 net=0")
+    and Str.contains(Str.join_with(projection(init(7), "p1"), "\n"), "GRADE: -")
 }

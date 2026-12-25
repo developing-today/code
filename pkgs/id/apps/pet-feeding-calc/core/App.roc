@@ -59,11 +59,11 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-## Every rejection is a free, explanatory NOTICE: state is returned
+## Every rejection is a loud, free, explanatory ERROR: state is returned
 ## unchanged apart from ok/message, so a rejected command never costs
 ## a try, a life, points, a hint, an undo, or the campaign itself.
 reject : Model, Str -> Model
-reject = |model, msg| { ..model, ok: Bool.False, message: "NOTICE: ${msg}" }
+reject = |model, msg| { ..model, ok: Bool.False, message: "ERROR: ${msg}" }
 
 ## Canonicalise typed input so button labels work typed exactly (any
 ## case, optionally bracketed) in the text box and the terminal alike:
@@ -127,7 +127,7 @@ update = |model, _pid, raw| {
 
 help_text : Model -> Str
 help_text = |m| if m.game_status == 1 {
-    "${goal_line} ${buttons_row(m)} Answer the exact whole grams (answer <n>, a bare number, or + / - / +10 / -10 then answer). A miss costs 10 points and a try; hint costs 15 award points (max 3 per job); undo costs 25 points (max 3 per set). The calculator, example and workspace are locked and masked until you quit, win, or lose."
+    "${goal_line} ${buttons_row(m)} Answer the exact whole grams (answer <n>, a bare number, or + / - / +10 / -10 then answer). A miss costs 10 points and a try; hint adds 15 debt paid from awards (max 3 per job; debt survives reset/quit/restore); undo costs 25 points (max 3 per set); reset mid-job and quit (a forfeit loss) each add 50 debt and reroll the jobs. The calculator, example and workspace are locked and masked until you quit, win, or lose."
 } else {
     "${help} ${workspace_help} ${goal_line} ${buttons_row(m)}"
 }
@@ -137,11 +137,17 @@ handle_reset = |model, words| {
     if List.len(words) != 1 {
         reject(model, "Type reset on its own. Nothing changed.")
     } else if model.game_status != 0 {
-        started = start_campaign(model, model.game_set, model.game_banked)
-        { ..started, message: "Restarted set ${(model.game_set + 1).to_str()} from the banked score ${model.game_banked.to_str()}; workspace and seed kept. ${started.message}" }
+        ## Restarting a live or won set is priced (50 debt) and rerolls
+        ## the jobs (attempt salt), so probing/hints cannot be farmed
+        ## into an identical perfect replay. Restarting a lost set is
+        ## the ordinary retry: rerolled, but no extra debt.
+        priced = if model.game_status == 3 { model.game_debt } else { add_debt(model.game_debt, 50) }
+        prepared = { ..model, game_attempt: attempt_next(model.game_attempt), game_debt: priced }
+        started = start_campaign(prepared, model.game_set, model.game_banked)
+        { ..started, message: "Restarted set ${(model.game_set + 1).to_str()} from the banked score ${model.game_banked.to_str()} with rerolled jobs; debt ${started.game_debt.to_str()} carried, workspace and seed kept. ${started.message}" }
     } else {
         cleared = clear_game(model)
-        { ..cleared, words: [], ok: Bool.True, message: "Reset: calculator cleared; workspace presets/history and seed kept. Type challenge to play, or feed/dose to calculate." }
+        { ..cleared, words: [], ok: Bool.True, message: "Reset: calculator cleared; workspace presets/history, seed, debt ${cleared.game_debt.to_str()} and job variant kept. Type challenge to play, or feed/dose to calculate." }
     }
 }
 
@@ -156,10 +162,10 @@ run_words = |model, words| match dispatch_game(model, words) {
         }
         if result.ok {
             result
-        } else if Str.starts_with(result.message, "NOTICE:") {
+        } else if Str.starts_with(result.message, "ERROR:") or Str.starts_with(result.message, "NOTICE:") {
             { ..model, ok: Bool.False, message: result.message }
         } else {
-            { ..model, ok: Bool.False, message: "NOTICE: ${result.message} Nothing changed." }
+            { ..model, ok: Bool.False, message: "ERROR: ${result.message} Nothing changed." }
         }
     }
 }
@@ -233,6 +239,8 @@ Model : {
     game_banked : U64,
     game_undos : U64,
     game_seed : U64,
+    game_attempt : U64,
+    game_debt : U64,
     prev_level : U64,
     prev_score : U64,
     prev_lives : U64,
@@ -241,12 +249,13 @@ Model : {
     prev_hints : U64,
     prev_streak : U64,
     prev_status : U64,
+    prev_debt : U64,
     has_prev : Bool,
 }
 
 title = "Pet Feeding & Dose Calculator"
 app_id = "pet-feeding-calc"
-help = "Play the 8-job challenge with challenge (answer <n> or a bare number, + / - / +10 / -10 pick, hint, undo, next, quit/off; reset restarts keeping workspace and seed), or use the calculator. Enter feed 7 300 2 for a daily food amount, or dose 10 5 for a weight-based dose. Confirm any dose with your vet."
+help = "Play the 8-job challenge with challenge (answer <n> or a bare number, + / - / +10 / -10 pick, hint adds debt, undo, next, quit/off forfeits a running set; reset restarts rerolled keeping workspace, seed and debt), or use the calculator. Enter feed 7 300 2 for a daily food amount, or dose 10 5 for a weight-based dose. Confirm any dose with your vet."
 workspace_help = "Workspace: preset save/load/del <name>, presets, history [clear], pin a|b, compare, undo, redo, export csv|md|json|graph."
 
 empty_workspace : Workspace.State
@@ -270,6 +279,8 @@ init = |seed| {
     game_banked: 0,
     game_undos: 0,
     game_seed: seed % 5,
+    game_attempt: 0,
+    game_debt: 0,
     prev_level: 0,
     prev_score: 0,
     prev_lives: 0,
@@ -278,6 +289,7 @@ init = |seed| {
     prev_hints: 0,
     prev_streak: 0,
     prev_status: 0,
+    prev_debt: 0,
     has_prev: Bool.False,
 }
 
@@ -305,6 +317,8 @@ record_calc = |model, words, message| {
         game_banked: 0,
         game_undos: 0,
         game_seed: model.game_seed,
+        game_attempt: model.game_attempt,
+        game_debt: model.game_debt,
         prev_level: 0,
         prev_score: 0,
         prev_lives: 0,
@@ -313,6 +327,7 @@ record_calc = |model, words, message| {
         prev_hints: 0,
         prev_streak: 0,
         prev_status: 0,
+        prev_debt: 0,
         has_prev: Bool.False,
     }
     input = legacy_snapshot(base)
@@ -460,6 +475,8 @@ apply_domain_only = |model, text| {
             game_banked: 0,
             game_undos: 0,
             game_seed: model.game_seed,
+            game_attempt: model.game_attempt,
+            game_debt: model.game_debt,
             prev_level: 0,
             prev_score: 0,
             prev_lives: 0,
@@ -468,6 +485,7 @@ apply_domain_only = |model, text| {
             prev_hints: 0,
             prev_streak: 0,
             prev_status: 0,
+            prev_debt: 0,
             has_prev: Bool.False,
         })
     } else {
@@ -497,6 +515,8 @@ apply_domain_only = |model, text| {
                 game_banked: 0,
                 game_undos: 0,
                 game_seed: model.game_seed,
+                game_attempt: model.game_attempt,
+                game_debt: model.game_debt,
                 prev_level: 0,
                 prev_score: 0,
                 prev_lives: 0,
@@ -505,6 +525,7 @@ apply_domain_only = |model, text| {
                 prev_hints: 0,
                 prev_streak: 0,
                 prev_status: 0,
+                prev_debt: 0,
                 has_prev: Bool.False,
             })
             }
@@ -531,6 +552,8 @@ apply_domain_only = |model, text| {
                 game_banked: 0,
                 game_undos: 0,
                 game_seed: model.game_seed,
+                game_attempt: model.game_attempt,
+                game_debt: model.game_debt,
                 prev_level: 0,
                 prev_score: 0,
                 prev_lives: 0,
@@ -539,6 +562,7 @@ apply_domain_only = |model, text| {
                 prev_hints: 0,
                 prev_streak: 0,
                 prev_status: 0,
+                prev_debt: 0,
                 has_prev: Bool.False,
             })
             }
@@ -702,15 +726,20 @@ is_ascii_78 = |text| {
 ## --- Challenge campaign (lane UA, tranche CX) --------------------------
 ## Eight escalating exact-answer jobs over the calculator's own maths:
 ## too low falls short, too high overshoots. Three tries per job, three
-## lives per set, staged hints shave the award, undo takes back one
-## move for 25 points (max 3 per set, so a miss/hint cannot be undone
-## for free forever), next banks the score into a harder set after a
-## win (retrying the same set after a loss), reset restarts the set
-## from the banked score keeping workspace and seed, quit/off returns
-## to the calculator. Started by challenge (aliases play/start/begin);
-## answer <n> or a bare number. The host seed picks one of five job
-## variants (seed 0 is the original table) so memorised answers do
-## not carry across seeds. Status: 0 idle, 1 playing, 2 won, 3 lost.
+## lives per set, staged hints add debt paid from later awards, undo
+## takes back one move for 25 points (max 3 per set, so a miss/hint
+## cannot be undone for free forever), next banks the score into a
+## harder set after a win (retrying the same set, rerolled, after a
+## loss), reset restarts the set from the banked score keeping
+## workspace and seed, and quit/off mid-job is a forfeit loss.
+## Started by challenge (aliases play/start/begin); answer <n> or a
+## bare number. The host seed picks one of five job variants (seed 0
+## is the original table) and the attempt salt rerolls the jobs after
+## every life loss, reset, forfeit, retry or fresh campaign (attempt
+## 0 is the legacy table), so memorised/revealed answers go stale.
+## Debt (hints, live/won resets, forfeits) survives reset, quit,
+## calculator use and snapshot restore, capped at a perfect set.
+## Status: 0 idle, 1 playing, 2 won, 3 lost.
 ## The calculator, example and workspace are locked and masked mid-job
 ## so they can never answer a job; using them after a win/loss clears
 ## the campaign, but a rejected command never does. The declared
@@ -720,16 +749,18 @@ is_ascii_78 = |text| {
 ## Job inputs (weight tenths of kg, density kcal/100g, percent rule).
 ## Harder sets lift weight and density (capped at set 12) and raise the
 ## percent rule by one every four sets (capped at +2), so next never
-## goes flat; the seed variant shifts weight/density a little more.
-## Answers use the calculator's own feed formula, rounded once.
+## goes flat; the seed variant shifts weight/density a little more,
+## and a nonzero attempt salt shifts them again (attempt 0 is exactly
+## the legacy table). Answers use the calculator's own feed formula,
+## rounded once.
 JobSpec : {
     weight : U64,
     density : U64,
     percent : U64,
 }
 
-job_spec : U64, U64, U64 -> JobSpec
-job_spec = |level, set_no, seed| {
+job_spec : U64, U64, U64, U64 -> JobSpec
+job_spec = |level, set_no, seed, attempt| {
     base = match level {
         1 => { weight: 100, density: 350, percent: 2 }
         2 => { weight: 50, density: 400, percent: 3 }
@@ -742,21 +773,23 @@ job_spec = |level, set_no, seed| {
     }
     lift = if set_no > 12 { 12 } else { set_no }
     percent_lift = if set_no / 4 > 2 { 2 } else { set_no / 4 }
-    { weight: base.weight + lift * 25 + seed * 5, density: base.density + lift * 20 + seed * 10, percent: base.percent + percent_lift }
+    salt_weight = if attempt == 0 { 0 } else { ((attempt * 7 + level * 3) % 5 + 1) * 5 }
+    salt_density = if attempt == 0 { 0 } else { ((attempt * 11 + level) % 4) * 10 }
+    { weight: base.weight + lift * 25 + seed * 5 + salt_weight, density: base.density + lift * 20 + seed * 10 + salt_density, percent: base.percent + percent_lift }
 }
 
 job_weight_str : U64 -> Str
 job_weight_str = |tenths| if tenths % 10 == 0 { (tenths / 10).to_str() } else { decimal1(tenths) }
 
-job_prompt : U64, U64, U64 -> Str
-job_prompt = |level, set_no, seed| {
-    spec = job_spec(level, set_no, seed)
+job_prompt : U64, U64, U64, U64 -> Str
+job_prompt = |level, set_no, seed, attempt| {
+    spec = job_spec(level, set_no, seed, attempt)
     "Job ${level.to_str()}: ${job_weight_str(spec.weight)} kg pet, food ${spec.density.to_str()} kcal/100g, ${spec.percent.to_str()}% rule. Grams per day?"
 }
 
-job_answer : U64, U64, U64 -> U64
-job_answer = |level, set_no, seed| {
-    spec = job_spec(level, set_no, seed)
+job_answer : U64, U64, U64, U64 -> U64
+job_answer = |level, set_no, seed, attempt| {
+    spec = job_spec(level, set_no, seed, attempt)
     allowance = spec.weight * spec.percent
     (allowance * 100 + spec.density / 2) / spec.density
 }
@@ -764,9 +797,9 @@ job_answer = |level, set_no, seed| {
 job_unit : U64 -> Str
 job_unit = |level| if level == 1 { "g" } else if level == 2 { "g" } else if level == 3 { "g" } else if level == 4 { "g" } else if level == 5 { "g" } else if level == 6 { "g" } else if level == 7 { "g" } else if level == 8 { "g" } else { "" }
 
-job_hint : U64, U64, U64, U64 -> Str
-job_hint = |level, set_no, seed, which| {
-    spec = job_spec(level, set_no, seed)
+job_hint : U64, U64, U64, U64, U64 -> Str
+job_hint = |level, set_no, seed, attempt, which| {
+    spec = job_spec(level, set_no, seed, attempt)
     if which == 1 {
         "Allowance is 10 kcal per kg per percent point."
     } else if which == 2 {
@@ -776,21 +809,36 @@ job_hint = |level, set_no, seed, which| {
     }
 }
 
+## Grade bands per set, all reachable: a perfect set earns 1980 (S),
+## hinted/missed wins land in A/B/C, a partial set then a loss lands
+## in D, and an immediate loss earns 0 (F).
 grade_for : U64, U64 -> Str
 grade_for = |score, banked| {
     earned = if score > banked { score - banked } else { 0 }
-    if earned >= 1700 { "S" } else if earned >= 1400 { "A" } else if earned >= 1000 { "B" } else { "C" }
+    if earned >= 1700 { "S" } else if earned >= 1400 { "A" } else if earned >= 1000 { "B" } else if earned >= 600 { "C" } else if earned >= 300 { "D" } else { "F" }
 }
+
+attempt_next : U64 -> U64
+attempt_next = |attempt| if attempt >= 9999 { 1 } else { attempt + 1 }
+
+add_debt : U64, U64 -> U64
+add_debt = |debt, amount| if debt + amount > 1980 { 1980 } else { debt + amount }
+
+## Kit save_prev plus the debt it does not know about, so undoing a
+## debt-paying correct answer restores the debt too (no double dip)
+## and undoing a hint is priced by the 25-point undo cost itself.
+save_prev_local : Model -> Model
+save_prev_local = |model| { ..Campaign.save_prev(model), prev_debt: model.game_debt }
 
 score_text : Model -> Str
 score_text = |m| if m.game_status == 1 {
-    "Score: ${m.game_score.to_str()}  Job: ${m.game_level.to_str()}/8  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Hints: ${m.game_hints.to_str()}/3  Undos: ${m.game_undos.to_str()}/3  Grade pace: ${grade_for(m.game_score, m.game_banked)} (S>=1700 A>=1400 B>=1000 this set)"
+    "SCORE: ${m.game_score.to_str()}  GRADE: ${grade_for(m.game_score, m.game_banked)}  DEBT: ${m.game_debt.to_str()}  Job: ${m.game_level.to_str()}/8  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Hints: ${m.game_hints.to_str()}/3  Undos: ${m.game_undos.to_str()}/3  (S>=1700 A>=1400 B>=1000 C>=600 D>=300 F<300 this set)"
 } else if m.game_status == 2 {
-    "YOU WIN! Final score: ${m.game_score.to_str()} (grade ${grade_for(m.game_score, m.game_banked)}). Type next for a harder set, or reset to replay this set."
+    "YOU WIN! SCORE: ${m.game_score.to_str()}  GRADE: ${grade_for(m.game_score, m.game_banked)}  DEBT: ${m.game_debt.to_str()}. Type next for a harder set, or reset to replay this set."
 } else if m.game_status == 3 {
-    "GAME OVER. Final score: ${m.game_score.to_str()} (grade ${grade_for(m.game_score, m.game_banked)}). Type next to retry this set."
+    "GAME OVER. SCORE: ${m.game_score.to_str()}  GRADE: ${grade_for(m.game_score, m.game_banked)}  DEBT: ${m.game_debt.to_str()}. Type next to retry this set with rerolled jobs."
 } else {
-    "No game running. Type challenge to start the 8-job challenge."
+    "No game running. Debt carried: ${m.game_debt.to_str()}. Type challenge to start the 8-job challenge."
 }
 
 handle_score : Model, List(Str) -> Model
@@ -836,6 +884,7 @@ game_undo = |m| {
         game_hints: m.prev_hints,
         game_streak: m.prev_streak,
         game_status: m.prev_status,
+        game_debt: m.prev_debt,
         has_prev: Bool.False,
         ok: Bool.True,
         message: "Undid the last move.",
@@ -843,8 +892,12 @@ game_undo = |m| {
     { ..back, message: "Undid the last move for 25 points (${(3 - back.game_undos).to_str()} undos left this set). ${score_text(back)}" }
 }
 
+## Clearing to idle preserves debt; clearing a finished (won/lost)
+## campaign also rerolls the next jobs, so the calculator/example/
+## quit exit cannot be used to replay identical questions debt-free.
 clear_game : Model -> Model
 clear_game = |m| { ..m,
+    game_attempt: if m.game_status == 2 or m.game_status == 3 { attempt_next(m.game_attempt) } else { m.game_attempt },
     game_level: 0,
     game_score: 0,
     game_lives: 3,
@@ -864,6 +917,7 @@ clear_game = |m| { ..m,
     prev_hints: 0,
     prev_streak: 0,
     prev_status: 0,
+    prev_debt: 0,
     has_prev: Bool.False,
 }
 
@@ -890,9 +944,10 @@ start_campaign = |model, set_no, banked| {
         prev_hints: 0,
         prev_streak: 0,
         prev_status: 0,
+        prev_debt: 0,
         has_prev: Bool.False,
         ok: Bool.True,
-        message: "Job 1/8: answer exactly - no shortage, no overshoot. + / - sets your pick, answer commits it (or answer <n>).",
+        message: "Job 1/8: answer exactly - no shortage, no overshoot. + / - sets your pick, answer commits it (or answer <n>). Debt carried: ${model.game_debt.to_str()} (paid from awards).",
     }
     if set_no == 0 and (model.game_status == 2 or model.game_status == 3) and model.game_score > 0 {
         { ..started, message: "Fresh campaign: the previous final score ${model.game_score.to_str()} is cleared (next would have preserved it into a harder set). ${started.message}" }
@@ -904,8 +959,9 @@ start_campaign = |model, set_no, banked| {
     }
 }
 
-## challenge/play/start/begin always start a fresh set 1 campaign;
-## challenge off (or quit/off) leaves the game.
+## challenge/play/start/begin always start a fresh set 1 campaign
+## (rerolled after a win/loss, debt carried); challenge off (or
+## quit/off) forfeits a running campaign as a recorded loss.
 handle_start : Model, List(Str) -> Model
 handle_start = |model, words| {
     if List.len(words) == 2 and (Commands.arg(words, 1) == "off" or Commands.arg(words, 1) == "quit") {
@@ -913,14 +969,17 @@ handle_start = |model, words| {
     } else if List.len(words) != 1 {
         reject(model, "Type challenge on its own to start a campaign, or challenge off to leave one. Nothing changed.")
     } else if model.game_status == 1 {
-        reject(model, "A campaign is already running at job ${model.game_level.to_str()}/8: answer, hint, undo, score, quit, or reset to restart this set. Nothing changed.")
+        reject(model, "A campaign is already running at job ${model.game_level.to_str()}/8: answer, hint, undo, score, quit (forfeit), or reset to restart this set. Nothing changed.")
+    } else if model.game_status == 2 or model.game_status == 3 {
+        start_campaign({ ..model, game_attempt: attempt_next(model.game_attempt) }, 0, 0)
     } else {
         start_campaign(model, 0, 0)
     }
 }
 
 ## next after a win banks the score into a harder set; after a loss it
-## retries the same set from the banked score; idle it just starts.
+## retries the same set from the banked score with rerolled jobs
+## (same difficulty, debt carried); idle it just starts.
 handle_next : Model, List(Str) -> Model
 handle_next = |model, words| {
     if List.len(words) != 1 {
@@ -930,7 +989,7 @@ handle_next = |model, words| {
     } else if model.game_status == 2 {
         start_campaign(model, model.game_set + 1, model.game_score)
     } else if model.game_status == 3 {
-        start_campaign(model, model.game_set, model.game_banked)
+        start_campaign({ ..model, game_attempt: attempt_next(model.game_attempt) }, model.game_set, model.game_banked)
     } else {
         start_campaign(model, 0, 0)
     }
@@ -945,14 +1004,28 @@ handle_quit = |model, words| {
     }
 }
 
+## Quit mid-job is a forfeit: a recorded loss (grade shown, 50 debt
+## added), never an escape from a losing set. Quit after a win/loss
+## leaves to the calculator, preserving debt and rerolling next jobs.
 quit_game : Model -> Model
 quit_game = |m| if m.game_status == 0 {
     reject(m, "No game running, so there is nothing to quit. Type challenge to start the 8-job challenge. Nothing changed.")
+} else if m.game_status == 1 {
+    forfeited = { ..m,
+        game_status: 3,
+        game_lives: 0,
+        game_tries: 0,
+        game_streak: 0,
+        game_debt: add_debt(m.game_debt, 50),
+        ok: Bool.True,
+        message: "",
+    }
+    { ..forfeited, message: "FORFEIT at job ${m.game_level.to_str()}/8 - recorded as a loss, 50 debt added. ${score_text(forfeited)} Type next to retry with rerolled jobs, challenge for a fresh campaign, or quit again for the calculator." }
 } else {
     cleared = clear_game(m)
     { ..cleared,
         ok: Bool.True,
-        message: "Left the game at job ${m.game_level.to_str()}/8 with score ${m.game_score.to_str()}. Type play to start again, or use the calculator.",
+        message: "Left the game at job ${m.game_level.to_str()}/8 with score ${m.game_score.to_str()}; debt ${cleared.game_debt.to_str()} carried and next jobs rerolled. Type play to start again, or use the calculator.",
     }
 }
 
@@ -967,7 +1040,7 @@ handle_adjust = |model, words, up, step| {
         if pick == model.game_pick or pick > 99999 {
             reject(model, "Pick stays at ${model.game_pick.to_str()}; the pick range is 1 to 99999 whole grams. Nothing changed.")
         } else {
-            base = Campaign.save_prev(model)
+            base = save_prev_local(model)
             { ..base,
                 game_pick: pick,
                 ok: Bool.True,
@@ -985,13 +1058,17 @@ handle_hint = |model, words| {
         reject(model, "No job is running, so there is no hint to give. Type challenge first; hints belong to a running job. Nothing changed.")
     } else if model.game_hints >= 3 {
         reject(model, "Hint cap reached: all 3 hints on this job are spent, and spent hints are not repeated. Answer from the job figures, or undo for 25 points. Nothing changed.")
+    } else if model.game_debt > 1965 {
+        reject(model, "Debt cap reached: debt ${model.game_debt.to_str()} must be paid from awards before more hints. Nothing changed and no hint was spent.")
     } else {
         hints = model.game_hints + 1
-        base = Campaign.save_prev(model)
+        base = save_prev_local(model)
+        debt = add_debt(model.game_debt, 15)
         { ..base,
             game_hints: hints,
+            game_debt: debt,
             ok: Bool.True,
-            message: "Hint ${hints.to_str()}/3: ${job_hint(model.game_level, model.game_set, model.game_seed, hints)} Each hint takes 15 points off this job's award.",
+            message: "Hint ${hints.to_str()}/3: ${job_hint(model.game_level, model.game_set, model.game_seed, model.game_attempt, hints)} Each hint adds 15 debt (now ${debt.to_str()}), paid from awards and surviving reset/quit/restore.",
         }
     }
 }
@@ -1007,7 +1084,7 @@ handle_answer = |model, words| {
         if pick < 1 or pick > 99999 {
             reject(model, "That is not a whole number from 1 to 99999. Answer <n>, a bare number, or + / - / +10 / -10 then answer. That try was not used.")
         } else {
-            settle_answer(Campaign.save_prev(model), pick)
+            settle_answer(save_prev_local(model), pick)
         }
     }
 }
@@ -1015,29 +1092,35 @@ handle_answer = |model, words| {
 settle_answer : Model, U64 -> Model
 settle_answer = |model, pick| {
     level = model.game_level
-    exact = job_answer(level, model.game_set, model.game_seed)
+    exact = job_answer(level, model.game_set, model.game_seed, model.game_attempt)
     if pick == exact {
-        award = 50 + 25 * level + 25 * (model.game_tries - 1) + 10 * model.game_streak - 15 * model.game_hints
+        gross = 50 + 25 * level + 25 * (model.game_tries - 1) + 10 * model.game_streak
+        paid = if model.game_debt < gross { model.game_debt } else { gross }
+        award = gross - paid
+        debt = model.game_debt - paid
+        debt_note = if paid > 0 { " (paid ${paid.to_str()} debt, ${debt.to_str()} left)" } else { "" }
         score = model.game_score + award
         if level >= 8 {
             { ..model,
                 game_pick: pick,
                 game_score: score,
+                game_debt: debt,
                 game_streak: model.game_streak + 1,
                 game_status: 2,
                 ok: Bool.True,
-                message: "Exact - ${exact.to_str()} ${job_unit(level)}! +${award.to_str()} points. YOU WIN with ${score.to_str()} points (grade ${grade_for(score, model.game_banked)})! Type next for a harder set, reset to replay this set, or quit for the calculator.",
+                message: "Exact - ${exact.to_str()} ${job_unit(level)}! +${award.to_str()} points${debt_note}. YOU WIN! SCORE: ${score.to_str()} GRADE: ${grade_for(score, model.game_banked)}! Type next for a harder set, reset to replay this set, or quit for the calculator.",
             }
         } else {
             { ..model,
                 game_level: level + 1,
                 game_pick: 1,
                 game_score: score,
+                game_debt: debt,
                 game_tries: 3,
                 game_hints: 0,
                 game_streak: model.game_streak + 1,
                 ok: Bool.True,
-                message: "Exact - ${exact.to_str()} ${job_unit(level)}! +${award.to_str()} points. Job ${(level + 1).to_str()}/8 is harder.",
+                message: "Exact - ${exact.to_str()} ${job_unit(level)}! +${award.to_str()} points${debt_note}. Job ${(level + 1).to_str()}/8 is harder.",
             }
         }
     } else {
@@ -1067,8 +1150,9 @@ settle_answer = |model, pick| {
                 game_hints: 0,
                 game_streak: 0,
                 game_lives: lives,
+                game_attempt: attempt_next(model.game_attempt),
                 ok: Bool.True,
-                message: "${miss} Out of tries - the exact answer was ${exact.to_str()} ${job_unit(level)}. That costs a life; ${lives.to_str()} left. Retry job ${level.to_str()}/8.",
+                message: "${miss} Out of tries - the exact answer was ${exact.to_str()} ${job_unit(level)} for those figures. That costs a life; ${lives.to_str()} left. The pet and figures reroll, so that answer is stale; debt ${model.game_debt.to_str()} carries. Retry job ${level.to_str()}/8.",
             }
         } else {
             { ..model,
@@ -1079,23 +1163,30 @@ settle_answer = |model, pick| {
                 game_lives: 0,
                 game_status: 3,
                 ok: Bool.True,
-                message: "${miss} Out of tries and out of lives - the exact answer was ${exact.to_str()} ${job_unit(level)}. GAME OVER with ${score.to_str()} points (grade ${grade_for(score, model.game_banked)}). Type next to retry this set, reset to restart it, or quit for the calculator.",
+                message: "${miss} Out of tries and out of lives - the exact answer was ${exact.to_str()} ${job_unit(level)}. GAME OVER. SCORE: ${score.to_str()} GRADE: ${grade_for(score, model.game_banked)}. Type next to retry this set with rerolled jobs, reset to restart it, or quit for the calculator.",
             }
         }
     }
 }
 
-goal_line = "GOAL: clear 8 jobs with exact grams per day. Grade marks per set: S>=1700 A>=1400 B>=1000 C<1000. DANGER: 3 misses on a job cost a life; 3 lives per set."
+goal_line = "GOAL: clear 8 jobs with exact grams per day. Grade marks per set: S>=1700 A>=1400 B>=1000 C>=600 D>=300 F<300. DANGER: 3 misses on a job cost a life and reroll the figures; 3 lives per set; quit forfeits."
 
 ## Declared, state-aware Buttons row: every label works typed exactly
-## (any case) in the text box and the terminal, and the Panel actions
-## below carry the same labels. Buttons that cannot act right now
-## (spent hints, unavailable undo) are omitted rather than dead.
+## (any case, brackets stripped by canonical_input) in the text box
+## and the terminal, and the Panel actions below carry the same
+## labels. Buttons that cannot act right now are omitted rather than
+## dead: spent/capped hints, unavailable undo, and pick moves that
+## would leave 1..99999 (so [-]/[-10] vanish at pick 1, [+]/[+10] at
+## the ceiling).
 buttons_row : Model -> Str
 buttons_row = |m| if m.game_status == 1 {
-    hint_part = if m.game_hints < 3 { " [Hint]" } else { "" }
+    plus_part = if m.game_pick < 99999 { " [+]" } else { "" }
+    minus_part = if m.game_pick > 1 { " [-]" } else { "" }
+    plus10_part = if m.game_pick <= 99989 { " [+10]" } else { "" }
+    minus10_part = if m.game_pick > 1 { " [-10]" } else { "" }
+    hint_part = if m.game_hints < 3 and m.game_debt <= 1965 { " [Hint]" } else { "" }
     undo_part = if m.has_prev and m.game_undos < 3 and m.prev_score >= m.game_banked + 25 { " [Undo]" } else { "" }
-    "Buttons: [Answer] [+] [-] [+10] [-10]${hint_part}${undo_part} [Score] [Quit] [Help]"
+    "Buttons: [Answer]${plus_part}${minus_part}${plus10_part}${minus10_part}${hint_part}${undo_part} [Score] [Quit] [Help]"
 } else if m.game_status == 2 or m.game_status == 3 {
     "Buttons: [Next] [Challenge] [Quit] [Example] [Help]"
 } else {
@@ -1104,14 +1195,12 @@ buttons_row = |m| if m.game_status == 1 {
 
 panel_actions : Model -> List({ id : Str, action : Str, label : Str })
 panel_actions = |m| if m.game_status == 1 {
-    base = [
-        { id: "answer", action: "answer", label: "Answer" },
-        { id: "plus", action: "+", label: "+" },
-        { id: "minus", action: "-", label: "-" },
-        { id: "plus10", action: "+10", label: "+10" },
-        { id: "minus10", action: "-10", label: "-10" },
-    ]
-    with_hint = if m.game_hints < 3 {
+    start = [{ id: "answer", action: "answer", label: "Answer" }]
+    with_plus = if m.game_pick < 99999 { List.append(start, { id: "plus", action: "+", label: "+" }) } else { start }
+    with_minus = if m.game_pick > 1 { List.append(with_plus, { id: "minus", action: "-", label: "-" }) } else { with_plus }
+    with_plus10 = if m.game_pick <= 99989 { List.append(with_minus, { id: "plus10", action: "+10", label: "+10" }) } else { with_minus }
+    base = if m.game_pick > 1 { List.append(with_plus10, { id: "minus10", action: "-10", label: "-10" }) } else { with_plus10 }
+    with_hint = if m.game_hints < 3 and m.game_debt <= 1965 {
         List.append(base, { id: "hint", action: "hint", label: "Hint" })
     } else {
         base
@@ -1149,8 +1238,8 @@ game_lines = |m| {
         set_part = if m.game_set == 0 { "" } else { " (set ${(m.game_set + 1).to_str()})" }
         head = [
             goal_line,
-            "Job ${m.game_level.to_str()}/8${set_part}  Score: ${m.game_score.to_str()}  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Hints: ${m.game_hints.to_str()}/3  Undos: ${m.game_undos.to_str()}/3  Grade pace: ${grade_for(m.game_score, m.game_banked)}",
-            job_prompt(m.game_level, m.game_set, m.game_seed),
+            "SCORE: ${m.game_score.to_str()}  GRADE: ${grade_for(m.game_score, m.game_banked)}  DEBT: ${m.game_debt.to_str()}  Job: ${m.game_level.to_str()}/8${set_part}  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Hints: ${m.game_hints.to_str()}/3  Undos: ${m.game_undos.to_str()}/3",
+            job_prompt(m.game_level, m.game_set, m.game_seed, m.game_attempt),
             "Pick: ${m.game_pick.to_str()} ${job_unit(m.game_level)}. Answer the exact count! Calculator locked and masked.",
         ]
         danger = if m.game_tries == 1 and m.game_lives == 1 {
@@ -1166,14 +1255,14 @@ game_lines = |m| {
     } else if m.game_status == 2 {
         [
             goal_line,
-            "YOU WIN! Cleared 8/8 jobs. Final score: ${m.game_score.to_str()} (grade ${grade_for(m.game_score, m.game_banked)}).",
+            "YOU WIN! Cleared 8/8 jobs. SCORE: ${m.game_score.to_str()}  GRADE: ${grade_for(m.game_score, m.game_banked)}  DEBT: ${m.game_debt.to_str()}.",
             "Type next for a harder set, reset to replay this set, or quit for the calculator.",
         ]
     } else if m.game_status == 3 {
         [
             goal_line,
-            "GAME OVER on job ${m.game_level.to_str()}/8. Final score: ${m.game_score.to_str()} (grade ${grade_for(m.game_score, m.game_banked)}).",
-            "Type next to retry this set, reset to restart it, or quit for the calculator.",
+            "GAME OVER on job ${m.game_level.to_str()}/8. SCORE: ${m.game_score.to_str()}  GRADE: ${grade_for(m.game_score, m.game_banked)}  DEBT: ${m.game_debt.to_str()}.",
+            "Type next to retry this set with rerolled jobs, reset to restart it, or quit for the calculator.",
         ]
     } else {
         [
@@ -1188,7 +1277,8 @@ game_lines = |m| {
 ## always present so every surface shows the same controls.
 display_lines : Model -> List(Str)
 display_lines = |m| if m.game_status == 0 {
-    List.concat(lines(m), [goal_line, buttons_row(m)])
+    debt_part = if m.game_debt > 0 { ["SCORE: 0  GRADE: F  DEBT: ${m.game_debt.to_str()} carried into the next campaign (paid from awards)."] } else { [] }
+    List.concat(lines(m), List.concat(debt_part, [goal_line, buttons_row(m)]))
 } else {
     List.append(game_lines(m), buttons_row(m))
 }
@@ -1200,22 +1290,54 @@ display_lines = |m| if m.game_status == 0 {
 ## variant, so host saves restore the whole game. The older 18-word
 ## (no set/banked) and 20-word (no undos/seed) records still restore
 ## with those fields defaulted, byte-identical legacy bases included.
+## Additive extension: attempt salt and debt (24 words, plus prev
+## debt as a 25th when nonzero) are appended only when nonzero, so a
+## clean/debt-free campaign snapshot stays byte-identical to the
+## 22-word record; an idle model carrying debt/attempt emits a
+## status-0 game record so quit/calculator exits cannot erase them.
 game_text : Model -> Str
 game_text = |m| {
     prev_flag = if m.has_prev { "1" } else { "0" }
-    "game ${m.game_level.to_str()} ${m.game_score.to_str()} ${m.game_lives.to_str()} ${m.game_tries.to_str()} ${m.game_pick.to_str()} ${m.game_hints.to_str()} ${m.game_streak.to_str()} ${m.game_status.to_str()} ${m.prev_level.to_str()} ${m.prev_score.to_str()} ${m.prev_lives.to_str()} ${m.prev_tries.to_str()} ${m.prev_pick.to_str()} ${m.prev_hints.to_str()} ${m.prev_streak.to_str()} ${m.prev_status.to_str()} ${prev_flag} ${m.game_set.to_str()} ${m.game_banked.to_str()} ${m.game_undos.to_str()} ${m.game_seed.to_str()}"
+    base = "game ${m.game_level.to_str()} ${m.game_score.to_str()} ${m.game_lives.to_str()} ${m.game_tries.to_str()} ${m.game_pick.to_str()} ${m.game_hints.to_str()} ${m.game_streak.to_str()} ${m.game_status.to_str()} ${m.prev_level.to_str()} ${m.prev_score.to_str()} ${m.prev_lives.to_str()} ${m.prev_tries.to_str()} ${m.prev_pick.to_str()} ${m.prev_hints.to_str()} ${m.prev_streak.to_str()} ${m.prev_status.to_str()} ${prev_flag} ${m.game_set.to_str()} ${m.game_banked.to_str()} ${m.game_undos.to_str()} ${m.game_seed.to_str()}"
+    if m.game_attempt == 0 and m.game_debt == 0 and m.prev_debt == 0 {
+        base
+    } else if m.prev_debt == 0 {
+        "${base} ${m.game_attempt.to_str()} ${m.game_debt.to_str()}"
+    } else {
+        "${base} ${m.game_attempt.to_str()} ${m.game_debt.to_str()} ${m.prev_debt.to_str()}"
+    }
+}
+
+## Most a set can have earned before reaching a level: cumulative
+## perfect awards (125, 160, 195, 230, 265, 300, 335, 370). A forged
+## level-1 score of 1980 is therefore unreachable and rejected.
+max_earned_before : U64 -> U64
+max_earned_before = |level| match level {
+    1 => 0
+    2 => 125
+    3 => 285
+    4 => 480
+    5 => 710
+    6 => 975
+    7 => 1275
+    8 => 1610
+    _ => 1980
 }
 
 parse_count : Str -> U64
 parse_count = |text| if text == "0" { 0 } else { Portions.amount(text, 0) }
 
-## Forged snapshots are bounded to reachable states: score sits
-## between the banked floor and banked + a perfect set (1980), the
-## banked score cannot exceed 1980 per completed set, status matches
-## lives/tries/level/streak shape (no zero-try playing state that
-## would underflow, no level-1 win, no lives left on a loss), and the
-## undo state - when present - is itself a reachable playing state
-## with a bounded score, so undo cannot inflate the score.
+## Forged snapshots are bounded to reachable states (bounds checked
+## before any arithmetic on the values): score sits between the
+## banked floor and banked + the most earnable before that level
+## (1980 only for a win), the banked score cannot exceed 1980 per
+## completed set, status matches lives/tries/level/streak shape (no
+## zero-try playing state that would underflow, no level-1 win, no
+## lives left on a loss), attempt/debt are capped, a status-0 record
+## is exactly the idle debt-carrying shape, and the undo state - when
+## present - is itself a reachable playing state at this or the
+## previous level with a per-level bounded score, so undo cannot
+## inflate the score.
 game_valid : List(Str) -> Bool
 game_valid = |words| {
     level = parse_count(Commands.arg(words, 1))
@@ -1237,14 +1359,29 @@ game_valid = |words| {
     has_prev = parse_count(Commands.arg(words, 17))
     set_no = if List.len(words) >= 20 { parse_count(Commands.arg(words, 18)) } else { 0 }
     banked = if List.len(words) >= 20 { parse_count(Commands.arg(words, 19)) } else { 0 }
-    undos = if List.len(words) == 22 { parse_count(Commands.arg(words, 20)) } else { 0 }
-    seed = if List.len(words) == 22 { parse_count(Commands.arg(words, 21)) } else { 0 }
+    undos = if List.len(words) >= 22 { parse_count(Commands.arg(words, 20)) } else { 0 }
+    seed = if List.len(words) >= 22 { parse_count(Commands.arg(words, 21)) } else { 0 }
+    attempt = if List.len(words) >= 24 { parse_count(Commands.arg(words, 22)) } else { 0 }
+    debt = if List.len(words) >= 24 { parse_count(Commands.arg(words, 23)) } else { 0 }
+    prev_debt = if List.len(words) == 25 { parse_count(Commands.arg(words, 24)) } else { 0 }
+    ## Bounds before arithmetic: cap forged magnitudes first so no
+    ## multiplication/addition below can overflow on hostile input.
+    banked_cap = if set_no <= 9999 { 1980 * set_no } else { 0 }
+    capped_banked = if banked <= 1980 * 9999 { banked } else { 1980 * 9999 }
+    score_cap = if status == 2 { capped_banked + 1980 } else { capped_banked + max_earned_before(level) }
     shape_ok = if status == 1 {
-        lives >= 1 and lives <= 3 and tries >= 1 and tries <= 3 and streak < level
+        level >= 1 and level <= 8 and lives >= 1 and lives <= 3 and tries >= 1 and tries <= 3 and streak < level
     } else if status == 2 {
         level == 8 and lives >= 1 and lives <= 3 and tries >= 1 and tries <= 3 and streak >= 1 and streak <= 8
     } else if status == 3 {
-        lives == 0 and tries == 0 and streak == 0
+        level >= 1 and level <= 8 and lives == 0 and tries == 0 and streak == 0
+    } else if status == 0 {
+        List.len(words) >= 24 and (attempt > 0 or debt > 0 or prev_debt > 0)
+            and level == 0 and score == 0 and lives == 3 and tries == 3
+            and pick == 1 and hints == 0 and streak == 0
+            and set_no == 0 and banked == 0 and undos == 0 and has_prev == 0
+            and prev_level == 0 and prev_score == 0 and prev_lives == 0 and prev_tries == 0
+            and prev_pick == 1 and prev_hints == 0 and prev_streak == 0 and prev_status == 0
     } else {
         Bool.False
     }
@@ -1256,18 +1393,20 @@ game_valid = |words| {
             and prev_tries >= 1 and prev_tries <= 3
             and prev_pick >= 1 and prev_pick <= 99999
             and prev_hints <= 3 and prev_streak < prev_level
-            and prev_score >= banked and prev_score <= banked + 1980
+            and (prev_level == level or prev_level + 1 == level)
+            and prev_score >= banked and prev_score <= capped_banked + max_earned_before(prev_level)
     } else {
         Bool.False
     }
-    (List.len(words) == 18 or List.len(words) == 20 or List.len(words) == 22)
+    (List.len(words) == 18 or List.len(words) == 20 or List.len(words) == 22 or List.len(words) == 24 or List.len(words) == 25)
         and Commands.arg(words, 0) == "game"
-        and level >= 1 and level <= 8
+        and level <= 8
         and pick >= 1 and pick <= 99999
-        and hints <= 3 and status >= 1 and status <= 3
-        and set_no <= 9999 and banked <= 1980 * set_no
-        and score >= banked and score <= banked + 1980
+        and hints <= 3 and status <= 3
+        and set_no <= 9999 and banked <= banked_cap
+        and score >= banked and score <= score_cap
         and undos <= 3 and seed <= 4
+        and attempt <= 9999 and debt <= 1980 and prev_debt <= 1980
         and shape_ok and prev_ok
 }
 
@@ -1293,8 +1432,11 @@ with_game = |m, words| {
         has_prev: parse_count(Commands.arg(words, 17)) == 1,
         game_set: if List.len(words) >= 20 { parse_count(Commands.arg(words, 18)) } else { 0 },
         game_banked: if List.len(words) >= 20 { parse_count(Commands.arg(words, 19)) } else { 0 },
-        game_undos: if List.len(words) == 22 { parse_count(Commands.arg(words, 20)) } else { 0 },
-        game_seed: if List.len(words) == 22 { parse_count(Commands.arg(words, 21)) } else { 0 },
+        game_undos: if List.len(words) >= 22 { parse_count(Commands.arg(words, 20)) } else { 0 },
+        game_seed: if List.len(words) >= 22 { parse_count(Commands.arg(words, 21)) } else { 0 },
+        game_attempt: if List.len(words) >= 24 { parse_count(Commands.arg(words, 22)) } else { 0 },
+        game_debt: if List.len(words) >= 24 { parse_count(Commands.arg(words, 23)) } else { 0 },
+        prev_debt: if List.len(words) == 25 { parse_count(Commands.arg(words, 24)) } else { 0 },
         ok: Bool.True,
     }
     { ..restored, message: score_text(restored) }
@@ -1303,7 +1445,7 @@ with_game = |m, words| {
 snapshot : Model -> Str
 snapshot = |model| {
     base = snapshot_base(model)
-    if model.game_status == 0 {
+    if model.game_status == 0 and model.game_attempt == 0 and model.game_debt == 0 and model.prev_debt == 0 {
         base
     } else if base == "" {
         game_text(model)
@@ -1453,7 +1595,7 @@ expect {
 }
 
 ## Challenge campaign: exact answers clear all 8 jobs and win; misses
-## cost tries then lives; hint/undo/next/quit and snapshot restore work;
+## cost tries then lives; hint/undo/next/quit-forfeit and snapshot restore work;
 ## the calculator is paused mid-job and clears the campaign after.
 expect {
     won = update(update(update(update(update(update(update(update(update(init(0), 1, "play"), 1, "answer 57"), 1, "answer 38"), 1, "answer 30"), 1, "answer 125"), 1, "answer 59"), 1, "answer 171"), 1, "answer 33"), 1, "answer 250")
@@ -1468,11 +1610,11 @@ expect {
     m3 = update(m2, 1, "hint")
     m4 = update(m3, 1, "undo")
     m1.game_status == 1 and m2.game_tries == 2 and m3.game_hints == 1
-        and !m4.ok and Str.contains(m4.message, "NOTICE: Undo costs 25 points")
+        and !m4.ok and Str.contains(m4.message, "ERROR: Undo costs 25 points")
         and m4.game_hints == 1 and m4.game_tries == 2 and m4.game_undos == 0
         and Str.contains(view(m1), "[Answer]")
         and snapshot(restore(snapshot(m2))) == snapshot(m2)
-        and update(m1, 1, "quit").game_status == 0
+        and update(m1, 1, "quit").game_status == 3 and update(m1, 1, "quit").game_debt == 50
         and !update(m1, 1, "feed 10 350 2").ok
 }
 expect {
@@ -1492,8 +1634,9 @@ expect {
     legacy = restore("feed 10 350 2")
     m1.game_status == 1 and m1.game_level == 1
         and m2.game_level == 2 and m2.game_score == 125
-        and update(m1, 1, "off").game_status == 0
-        and update(m1, 1, "challenge off").game_status == 0
+        and update(m1, 1, "off").game_status == 3
+        and update(m1, 1, "challenge off").game_status == 3
+        and update(update(m1, 1, "quit"), 1, "quit").game_status == 0
         and Str.contains(view(init(0)), "Buttons: [Challenge] [Next] [Example] [Help]")
         and Str.contains(view(init(0)), "GOAL: clear 8 jobs")
         and Str.contains(view(init(0)), "Grade marks per set: S>=1700")
@@ -1509,7 +1652,7 @@ expect {
     hinted = update(m1, 1, "hint")
     m2 = update(hinted, 1, "answer 57")
     miss2 = update(update(m1, 1, "answer 1"), 1, "answer 1")
-    hinted.game_hints == 1 and Str.contains(hinted.message, "15 points")
+    hinted.game_hints == 1 and Str.contains(hinted.message, "15 debt")
         and m2.game_level == 2 and m2.game_score == 110
         and miss2.game_tries == 1 and Str.contains(view(miss2), "DANGER: last try")
 }
@@ -1521,7 +1664,7 @@ expect {
     harder = update(won, 1, "next")
     advanced = update(harder, 1, "answer 68")
     won.game_status == 2 and won.game_score == 1980
-        and Str.contains(view(won), "YOU WIN") and Str.contains(view(won), "grade S")
+        and Str.contains(view(won), "YOU WIN") and Str.contains(view(won), "GRADE: S")
         and harder.game_status == 1 and harder.game_set == 1
         and harder.game_banked == 1980 and harder.game_score == 1980
         and harder.game_level == 1 and harder.game_lives == 3
@@ -1548,7 +1691,7 @@ expect {
         and Str.contains(view(m7), "DANGER: last life")
         and lost.game_status == 3 and lost.game_lives == 0 and lost.game_score == 0
         and Str.contains(view(lost), "GAME OVER")
-        and snapshot(lost) == "game 1 0 0 0 1 0 0 3 1 0 1 1 1 0 0 1 1 0 0 0 0"
+        and snapshot(lost) == "game 1 0 0 0 1 0 0 3 1 0 1 1 1 0 0 1 1 0 0 0 0 2 0"
         and snapshot(restore(snapshot(lost))) == snapshot(lost)
         and retried.game_status == 1 and retried.game_level == 1
         and retried.game_lives == 3 and retried.game_score == 0 and retried.game_set == 0
@@ -1585,18 +1728,18 @@ expect {
     saved = update(example(init(0)), 1, "preset SAVE beagle")
     loaded = update(saved, 1, "preset LOAD beagle")
     m1.game_status == 1
-        and Str.contains(view(m1), "Buttons: [Answer] [+] [-] [+10] [-10] [Hint] [Score] [Quit] [Help]")
+        and Str.contains(view(m1), "Buttons: [Answer] [+] [+10] [Hint] [Score] [Quit] [Help]")
         and m2.game_pick == 11 and m3.game_pick == 10 and m4.game_hints == 1
-        and !locked.ok and Str.contains(locked.message, "NOTICE:")
+        and !locked.ok and Str.contains(locked.message, "ERROR:")
         and locked.game_status == 1 and locked.game_tries == 3
         and locked.game_hints == 1 and locked.game_pick == 10 and locked.game_score == 0
-        and !ex.ok and Str.contains(ex.message, "NOTICE: Example is locked")
+        and !ex.ok and Str.contains(ex.message, "ERROR: Example is locked")
         and ex.game_status == 1 and ex.game_hints == 1
         and ans.game_level == 2 and ans.game_score == 110
         and calc.ok and Str.contains(calc.message, "computed")
         and saved.ok and loaded.ok and lines(loaded) == lines(example(init(0)))
         and !update(init(0), 1, "frobnicate").ok
-        and Str.contains(update(init(0), 1, "frobnicate").message, "NOTICE: Unknown command")
+        and Str.contains(update(init(0), 1, "frobnicate").message, "ERROR: Unknown command")
         and !update(m1, 1, "answer 0").ok and update(m1, 1, "answer 0").game_tries == 3
         and !update(m1, 1, "answer xyz").ok and update(m1, 1, "answer xyz").game_tries == 3
         and !update(m1, 1, "score extra").ok
@@ -1618,14 +1761,14 @@ expect {
     c3 = update(c2, 1, "answer 1")
     c4 = update(c3, 1, "undo")
     h4.game_hints == 3 and !h5.ok and h5.game_hints == 3
-        and Str.contains(h5.message, "NOTICE: Hint cap reached")
-        and Str.contains(view(h4), "Buttons: [Answer] [+] [-] [+10] [-10] [Score] [Quit] [Help]")
+        and Str.contains(h5.message, "ERROR: Hint cap reached")
+        and Str.contains(view(h4), "Buttons: [Answer] [+] [+10] [Score] [Quit] [Help]")
         and u1.game_score == 125 and u2.game_score == 115 and u2.game_tries == 2
         and u3.ok and u3.game_score == 100 and u3.game_tries == 3 and u3.game_undos == 1
-        and !u4.ok and Str.contains(u4.message, "NOTICE: Nothing to undo")
+        and !u4.ok and Str.contains(u4.message, "ERROR: Nothing to undo")
         and c1.game_score == 75 and c2.game_score == 50 and c2.game_undos == 3
         and c3.game_score == 40 and c3.game_tries == 2
-        and !c4.ok and Str.contains(c4.message, "NOTICE: Undo cap reached")
+        and !c4.ok and Str.contains(c4.message, "ERROR: Undo cap reached")
         and c4.game_score == 40 and c4.game_tries == 2
 }
 
@@ -1639,10 +1782,10 @@ expect {
     s3 = update(s2, 1, "answer 58")
     e = example(init(2))
     r = update(e, 1, "reset")
-    won3 = restore("game 8 5940 3 3 250 0 8 2 8 5815 3 3 1 0 7 1 1 3 3960 0 0")
+    won3 = restore("game 8 5940 3 3 250 0 8 2 8 5570 3 3 1 0 7 1 1 3 3960 0 0")
     set5 = update(won3, 1, "next")
     set5b = update(set5, 1, "answer 140")
-    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1855 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
+    harder = update(update(restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0"), 1, "next"), 1, "answer 68")
     restarted = update(harder, 1, "reset")
     Str.contains(view(s1), "10.5 kg pet, food 360 kcal/100g, 2% rule")
         and s2.game_tries == 2 and s2.game_level == 1
@@ -1663,25 +1806,182 @@ expect {
 ## rejected calculator command after a win preserves the campaign;
 ## terminal Buttons rows and grades show on win and loss alike.
 expect {
-    won = restore("game 8 1980 3 3 250 0 8 2 8 1855 3 3 1 0 7 1 1 0 0 0 0")
+    won = restore("game 8 1980 3 3 250 0 8 2 8 1610 3 3 1 0 7 1 1 0 0 0 0")
     bad_calc = update(won, 1, "feed 0 350 2")
     lost = restore("game 1 0 0 0 1 0 0 3 1 0 1 1 1 0 0 1 1 0 0 0 0")
     legacy20 = restore("game 2 125 3 3 1 0 1 1 1 0 3 3 1 0 0 1 1 0 0")
     won.game_status == 2
         and Str.contains(view(won), "Buttons: [Next] [Challenge] [Quit] [Example] [Help]")
-        and Str.contains(view(won), "grade S")
-        and !bad_calc.ok and Str.contains(bad_calc.message, "NOTICE:")
+        and Str.contains(view(won), "GRADE: S")
+        and !bad_calc.ok and Str.contains(bad_calc.message, "ERROR:")
         and bad_calc.game_status == 2 and bad_calc.game_score == 1980
         and lost.game_status == 3 and Str.contains(view(lost), "GAME OVER")
-        and Str.contains(view(lost), "grade C")
+        and Str.contains(view(lost), "GRADE: F")
         and Str.contains(view(lost), "Buttons: [Next] [Challenge] [Quit] [Example] [Help]")
         and update(lost, 1, "next").game_status == 1
         and legacy20.game_level == 2 and legacy20.game_undos == 0 and legacy20.game_seed == 0
         and snapshot(legacy20) == "game 2 125 3 3 1 0 1 1 1 0 3 3 1 0 0 1 1 0 0 0 0"
         and restore("game 1 0 3 0 1 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0") == init(0)
-        and restore("game 1 1980 3 3 57 0 1 2 1 1855 3 3 1 0 0 1 1 0 0 0 0") == init(0)
+        and restore("game 1 1980 3 3 57 0 1 2 1 1610 3 3 1 0 0 1 1 0 0 0 0") == init(0)
         and restore("game 2 125 3 3 1 0 1 1 1 999999 3 3 1 0 0 1 1 0 0 0 0") == init(0)
         and restore("game 8 9999 3 3 250 0 8 2 8 9874 3 3 1 0 7 1 1 0 0 0 0") == init(0)
         and restore("game 1 0 3 3 1 0 0 3 1 0 1 1 1 0 0 1 1 0 0 0 0") == init(0)
         and restore("game 2 125 3 3 1 0 1 1 1 0 3 3 1 0 0 1 1 0 0 0 9") == init(0)
+}
+
+## Second pass: hint debt survives a life loss and reset, and the
+## figures reroll (attempt 1 job 1 is 10.5 kg / 350 kcal / 2% = 60 g),
+## so the revealed/hinted answer cannot be replayed for free. A miss
+## at the banked floor no longer makes hints free.
+expect {
+    m1 = update(init(0), 1, "challenge")
+    h1 = update(m1, 1, "hint")
+    m2 = update(h1, 1, "answer 1")
+    m3 = update(m2, 1, "answer 1")
+    m4 = update(m3, 1, "answer 1")
+    stale = update(m4, 1, "answer 57")
+    settled = update(stale, 1, "answer 60")
+    r1 = update(update(update(init(0), 1, "challenge"), 1, "hint"), 1, "reset")
+    r2 = update(r1, 1, "answer 60")
+    h1.game_debt == 15 and m4.game_lives == 2 and m4.game_attempt == 1
+        and m4.game_debt == 15 and m4.game_hints == 0 and m4.game_score == 0
+        and Str.contains(view(m4), "10.5 kg pet, food 350 kcal/100g, 2% rule")
+        and stale.game_tries == 2 and stale.game_level == 1
+        and settled.game_level == 2 and settled.game_score == 85 and settled.game_debt == 0
+        and r1.game_attempt == 1 and r1.game_debt == 65 and r1.game_score == 0
+        and r1.game_lives == 3 and r2.game_level == 2 and r2.game_score == 60 and r2.game_debt == 0
+}
+
+## Second pass: quit mid-job is a forfeit recorded loss with 50 debt;
+## debt and the reroll survive next, quit-to-idle, snapshot restore,
+## idle reset and calculator use (attempt 2 job 1 is 11.5 kg / 380
+## kcal / 2% = 61 g).
+expect {
+    m1 = update(update(init(0), 1, "challenge"), 1, "answer 57")
+    q1 = update(m1, 1, "quit")
+    n1 = update(q1, 1, "next")
+    a1 = update(n1, 1, "answer 60")
+    q2 = update(a1, 1, "quit")
+    idle = update(q2, 1, "quit")
+    restored = restore(snapshot(idle))
+    reset_idle = update(idle, 1, "reset")
+    calc = update(idle, 1, "feed 7 300 2")
+    again = update(calc, 1, "challenge")
+    settled = update(again, 1, "answer 61")
+    q1.game_status == 3 and q1.game_debt == 50 and q1.game_score == 125
+        and Str.contains(q1.message, "FORFEIT") and Str.contains(view(q1), "GRADE: F")
+        and n1.game_status == 1 and n1.game_attempt == 1 and n1.game_debt == 50 and n1.game_score == 0
+        and a1.game_level == 2 and a1.game_score == 75 and a1.game_debt == 0
+        and q2.game_status == 3 and q2.game_debt == 50
+        and idle.game_status == 0 and idle.game_debt == 50 and idle.game_attempt == 2
+        and snapshot(idle) == "game 0 0 3 3 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 2 50"
+        and restored.game_status == 0 and restored.game_debt == 50 and restored.game_attempt == 2
+        and snapshot(restored) == snapshot(idle)
+        and reset_idle.game_debt == 50 and reset_idle.game_attempt == 2
+        and calc.game_debt == 50 and calc.game_attempt == 2
+        and Str.contains(snapshot(calc), "feed 7 300 2 game 0")
+        and Str.contains(view(again), "11.5 kg pet, food 380 kcal/100g, 2% rule")
+        and settled.game_level == 2 and settled.game_score == 75 and settled.game_debt == 0
+}
+
+## Second pass: every grade band S-F is reachable (boundaries plus
+## gameplay D and C partial-then-loss sets; S perfect and F immediate
+## loss are covered above), with SCORE/GRADE lines in the view.
+expect {
+    d1 = update(update(update(update(init(0), 1, "challenge"), 1, "answer 57"), 1, "answer 38"), 1, "answer 30")
+    d_lost = update(update(update(update(update(update(update(update(update(d1, 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1")
+    c1 = update(update(d1, 1, "answer 125"), 1, "answer 59")
+    c_lost = update(update(update(update(update(update(update(update(update(c1, 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1")
+    grade_for(1980, 0) == "S" and grade_for(1400, 0) == "A"
+        and grade_for(1000, 0) == "B" and grade_for(600, 0) == "C"
+        and grade_for(300, 0) == "D" and grade_for(299, 0) == "F" and grade_for(0, 0) == "F"
+        and d1.game_score == 480 and d_lost.game_status == 3 and d_lost.game_score == 390
+        and Str.contains(view(d_lost), "SCORE: 390") and Str.contains(view(d_lost), "GRADE: D")
+        and c1.game_score == 975 and c_lost.game_status == 3 and c_lost.game_score == 885
+        and Str.contains(view(c_lost), "GRADE: C")
+        and Str.contains(view(d1), "SCORE: 480") and Str.contains(view(d1), "GOAL:")
+}
+
+## Second pass: no dead pick buttons at the floor (panel agrees), and
+## junk input is a loud ERROR with zero state change mid-job and idle.
+expect {
+    m1 = update(init(0), 1, "challenge")
+    m2 = update(m1, 1, "+")
+    m3 = update(m2, 1, "-")
+    m4 = update(update(m1, 1, "+10"), 1, "-10")
+    j1 = update(m1, 1, "frobnicate")
+    j2 = update(m1, 1, "feed 10 350 2")
+    j3 = update(m1, 1, "answer xyz")
+    j4 = update(init(0), 1, "frobnicate")
+    Str.contains(view(m1), "Buttons: [Answer] [+] [+10] [Hint] [Score] [Quit] [Help]")
+        and !Str.contains(view(m1), "[-]")
+        and List.len(panel_actions(m1)) == 7
+        and m2.game_pick == 2 and Str.contains(view(m2), "[+] [-] [+10] [-10]")
+        and List.len(panel_actions(m2)) == 9
+        and m3.game_pick == 1 and m4.game_pick == 1
+        and !j1.ok and Str.starts_with(j1.message, "ERROR:")
+        and snapshot(j1) == snapshot(m1) and j1.game_tries == 3
+        and !j2.ok and snapshot(j2) == snapshot(m1)
+        and !j3.ok and snapshot(j3) == snapshot(m1)
+        and !j4.ok and Str.starts_with(j4.message, "ERROR:") and snapshot(j4) == ""
+}
+
+## Second pass: undo restores debt too, so undoing a debt-paying
+## correct answer cannot double-dip, and undoing a hint costs the
+## 25-point undo price rather than refunding the hint for free.
+expect {
+    m1 = update(update(init(0), 1, "challenge"), 1, "answer 57")
+    h1 = update(m1, 1, "hint")
+    a1 = update(h1, 1, "answer 38")
+    restored = restore(snapshot(a1))
+    u1 = update(a1, 1, "undo")
+    a2 = update(u1, 1, "answer 38")
+    u2 = update(h1, 1, "undo")
+    a1.game_score == 270 and a1.game_debt == 0 and a1.prev_debt == 15
+        and restored.prev_debt == 15 and snapshot(restored) == snapshot(a1)
+        and u1.game_score == 100 and u1.game_level == 2 and u1.game_debt == 15 and u1.game_hints == 1
+        and a2.game_level == 3 and a2.game_score == 245 and a2.game_debt == 0
+        and u2.game_score == 100 and u2.game_hints == 0 and u2.game_debt == 0 and u2.game_undos == 1
+}
+
+## Second pass: forged snapshots are bounded per level (no 1980 at
+## job 1, no inflated undo state, capped attempt/debt, exact idle
+## debt shape), while clean snapshots stay byte-identical legacy.
+expect {
+    capped = restore("game 2 125 3 3 1 0 1 1 1 0 3 3 1 0 0 1 1 0 0 0 0 0 1980")
+    capped_hint = update(capped, 1, "hint")
+    snapshot(update(init(0), 1, "challenge")) == "game 1 0 3 3 1 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0"
+        and restore("game 1 1980 3 3 1 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0") == init(0)
+        and restore("game 2 1000 3 3 1 0 1 1 1 0 3 3 1 0 0 1 1 0 0 0 0") == init(0)
+        and restore("game 2 125 3 3 1 0 1 1 1 500 3 3 1 0 0 1 1 0 0 0 0") == init(0)
+        and restore("game 5 710 3 3 1 0 4 1 1 0 3 3 1 0 0 1 1 0 0 0 0") == init(0)
+        and restore("game 2 125 3 3 1 0 1 1 1 0 3 3 1 0 0 1 1 0 0 0 0 0 1981") == init(0)
+        and restore("game 2 125 3 3 1 0 1 1 1 0 3 3 1 0 0 1 1 0 0 0 0 10000 0") == init(0)
+        and restore("game 0 0 3 3 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0") == init(0)
+        and restore("game 2 125 3 3 1 0 1 1 1 0 3 3 1 0 0 1 1 0 0 0 0 0") == init(0)
+        and capped.game_debt == 1980 and !capped_hint.ok
+        and Str.contains(capped_hint.message, "ERROR: Debt cap reached")
+        and capped_hint.game_debt == 1980 and capped_hint.game_hints == 0
+        and Str.contains(view(capped), "Buttons: [Answer] [+] [+10] [Score] [Quit] [Help]")
+}
+
+## Second pass: replaying a won set with reset is priced and rerolled
+## (attempt 1 job 1 = 60 g), and a fresh challenge after a loss
+## rerolls again (attempt 3 job 1 is 12.5 kg / 370 kcal / 2% = 68 g)
+## instead of replaying identical questions.
+expect {
+    won = update(update(update(update(update(update(update(update(update(init(0), 1, "challenge"), 1, "answer 57"), 1, "answer 38"), 1, "answer 30"), 1, "answer 125"), 1, "answer 59"), 1, "answer 171"), 1, "answer 33"), 1, "answer 250")
+    replay = update(won, 1, "reset")
+    settled = update(replay, 1, "answer 60")
+    lost = update(update(update(update(update(update(update(update(update(update(init(0), 1, "challenge"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1")
+    fresh = update(lost, 1, "challenge")
+    fresh_settled = update(fresh, 1, "answer 68")
+    won.game_status == 2 and won.game_score == 1980
+        and replay.game_status == 1 and replay.game_attempt == 1 and replay.game_debt == 50
+        and replay.game_score == 0 and replay.game_set == 0
+        and settled.game_level == 2 and settled.game_score == 75 and settled.game_debt == 0
+        and lost.game_status == 3 and lost.game_attempt == 2
+        and fresh.game_status == 1 and fresh.game_attempt == 3 and fresh.game_score == 0
+        and Str.contains(view(fresh), "12.5 kg pet, food 370 kcal/100g, 2% rule")
+        and fresh_settled.game_level == 2 and fresh_settled.game_score == 125
 }
