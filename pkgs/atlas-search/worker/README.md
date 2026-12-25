@@ -31,12 +31,17 @@ and caches the result **indefinitely** (no TTL/eviction in v1).
   and keeps no shard list (new `atlas-core-*` databases join the
   fan-out through the service's manifest discovery).
 - `src/key.ts` — query normalization and DO keying. The key is
-  sha256 over the canonical key material (KEY_SCHEMA 2): the
-  normalized query plus `"v": 2`, the pinned ceiling, the
-  disclosure context (`hosted-per-user`, #12622), model
-  revision, vector table, and k. A cached entry is never served
-  across ceilings, disclosure contexts, or embedding spaces;
-  entries keyed under schema v1 are orphaned, never served.
+  sha256 over the canonical key material (`KEY_SCHEMA` 4): the
+  normalized query plus `"v": 4`, the effective ceiling (#8625),
+  the disclosure context (`hosted-per-user`, #12622), the
+  canonical corpus scope (#16880), model revision, vector table,
+  and k. Requests carrying a cache authorization use
+  `TENANT_KEY_SCHEMA` 5 (#10166, binding tenant and policy epoch)
+  and Launchpad-scoped requests use `LAUNCHPAD_KEY_SCHEMA` 6
+  (#30921, binding the Launchpad user). A cached entry is never
+  served across ceilings, corpus scopes, disclosure contexts,
+  tenants/epochs, Launchpad users, or embedding spaces; entries
+  keyed under schemas v1–v3 are orphaned, never served.
 - `src/measurement.ts` — the D1 hot-cache measurement report
   (#13107; design #9134 §7): the §7 counters (hits, skips,
   revalidations per class and tenant; stale_serves, expected
