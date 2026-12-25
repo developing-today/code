@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use ed25519_dalek::SigningKey;
 use id_worlds::safety_report::{HostedScope, ReportLog, ReportReason, ReportTarget, SignedReport};
 use id_worlds::safety_review_queue::{
-    ClosureDecision, ClosureLog, MAX_CLOSURE_BYTES, MAX_CLOSURE_NOTE_BYTES, Moderators,
-    QueueError, QueuePolicy, ReviewQueue, SignedClosure,
+    ClosureDecision, ClosureLog, MAX_CLOSURE_BYTES, MAX_CLOSURE_NOTE_BYTES, Moderators, QueueError,
+    QueuePolicy, ReviewQueue, SignedClosure,
 };
 use id_worlds::world::Records;
 use id_worlds::world_session::encode_hex;
