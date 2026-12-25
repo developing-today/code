@@ -19,7 +19,7 @@ Worked example: from Tue 2026-12-01 up to Tue 2026-12-15 the weekdays are the 1s
 
 ## Platforms & Capabilities
 
-Declared in `app.toml` (`id = "date-business-days"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`) and `core/App.roc`:
+Declared in `app.toml` (`id = "date-business-days"`, `name = "Date Difference & Business Days"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`) and `core/App.roc`:
 
 - **Route:** `/date-business-days` (`[interfaces.web]`, `mode = "adapter"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
