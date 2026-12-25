@@ -69,7 +69,7 @@ TEST_PAGE_HTML = r"""<!doctype html>
     import { applyNativeAppearance, defaults } from "/community/appearance.mjs";
     import { createToolForm } from "/player/touch/tool-form.mjs";
     window.__applyTheme = (theme) => {
-      applyNativeAppearance(theme === "paper" ? { ...defaults, theme: "paper" } : { ...defaults, theme: "app" });
+      applyNativeAppearance(theme && theme !== "dark" ? { ...defaults, theme } : { ...defaults, theme: "app" });
     };
     window.__createToolForm = createToolForm;
     window.__sent = [];
@@ -288,6 +288,59 @@ def main() -> int:
 
                 print(f"INTERACTIVE {label}: PASS (contrast={contrasts}, default, validation, reset, custom submit)")
                 context.close()
+
+            # Multi-job contrast check across ALL 4 light themes + dark theme at 390x844 and 1440x900
+            multi_job_apps = [
+                ("media-viewer", "Media Viewer"),
+                ("default-view", "Default View"),
+                ("layout", "Layout"),
+                ("aquarium-stocking", "Aquarium Stocking"),
+                ("body-metrics-calc", "Body Metrics"),
+            ]
+            themes = ["dark", "paper", "meadow", "sky", "ink"]
+            viewports = [(390, 844), (1440, 900)]
+            for width, height in viewports:
+                for theme in themes:
+                    label = f"multijob-{width}x{height}-{theme}"
+                    context = browser.new_context(viewport={"width": width, "height": height})
+                    page = context.new_page()
+                    page.on("console", lambda msg, lbl=label: console_errors.append(f"[{lbl}] {msg.text}") if msg.type == "error" else None)
+                    page.on("pageerror", lambda err, lbl=label: page_errors.append(f"[{lbl}] {err}"))
+                    page.goto(f"{base_url}/__semantic_forms_test.html", wait_until="networkidle")
+                    page.evaluate(f"window.__applyTheme({json.dumps(theme)});")
+                    min_ratio = 999.0
+                    checked_active_tabs = 0
+                    for app_id, app_title in multi_job_apps:
+                        mounted = page.evaluate("(args) => window.__mountSingle(args.id, args.title)", {"id": app_id, "title": app_title})
+                        if not mounted.get("ok"):
+                            failures.append(f"[{label}] failed to mount {app_id}")
+                            continue
+                        overflow = page.evaluate("() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1")
+                        if overflow:
+                            failures.append(f"[{label}] {app_id}: horizontal overflow")
+                        tabs_count = page.locator(".tool-form .tool-jobs button").count()
+                        if tabs_count < 2:
+                            failures.append(f"[{label}] {app_id}: expected >= 2 job tabs, got {tabs_count}")
+                            continue
+                        # Check active tab contrast before and after switching tabs
+                        for tab_idx in (0, 1):
+                            if tab_idx > 0:
+                                page.locator(".tool-form .tool-jobs button").nth(tab_idx).click()
+                            active_contrasts = page.evaluate("() => window.__checkContrast('.tool-form .tool-jobs button[aria-pressed=\"true\"]')")
+                            if not active_contrasts:
+                                failures.append(f"[{label}] {app_id}: no active tab button found")
+                            for c in active_contrasts:
+                                checked_active_tabs += 1
+                                min_ratio = min(min_ratio, c["ratio"])
+                                if c["ratio"] < 4.5:
+                                    failures.append(f"[{label}] {app_id} active tab low contrast ({c['ratio']}:1 < 4.5:1): {c}")
+                            form_contrasts = page.evaluate("() => window.__checkContrast('.tool-form .tool-jobs button, .tool-form label span, .tool-form input, .tool-form select, .tool-form textarea, .tool-form form > button')")
+                            for c in form_contrasts:
+                                min_ratio = min(min_ratio, c["ratio"])
+                                if c["ratio"] < 4.5:
+                                    failures.append(f"[{label}] {app_id} control low contrast ({c['ratio']}:1 < 4.5:1): {c}")
+                    print(f"MULTIJOB {label}: {len(multi_job_apps)} apps, {checked_active_tabs} active-tab checks, min_contrast={min_ratio:.2f}:1")
+                    context.close()
 
             browser.close()
     finally:

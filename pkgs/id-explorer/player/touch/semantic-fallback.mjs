@@ -47,7 +47,10 @@ export const semanticFallbackTools = {
     "New game: new {Seed|1}",
   ],
   "default-view": [
-    "View: {Action|=preset presets help}",
+    "Page: page {Page|1}",
+    "Breakpoint: bp {Size|=xl lg md sm}",
+    "Resize: resize {Width px|1440}",
+    "Actions: {Action|=drawer step quit}",
   ],
   "fifteen-puzzle": [
     "Move: {Direction|=up down left right}",
@@ -112,7 +115,8 @@ export const semanticFallbackTools = {
     "Workspace: {Action|=catalog presets history compare undo redo}",
   ],
   layout: [
-    "Presets: {Action|=presets help}",
+    "Inspect: {Action|=presets sessions step}",
+    "Page: page {Page index|0}",
   ],
   lending: [
     "Checkout: checkout {Item|DRILL-01} {Borrower|BORROWER-ALICE}",
@@ -132,7 +136,8 @@ export const semanticFallbackTools = {
     "Actions: {Action|=check hint next reset help}",
   ],
   "media-viewer": [
-    "Playback: {Action|=play pause mute unmute stream_open}",
+    "Playback: {Action|=play pause mute unmute}",
+    "Open stream: stream_open {Ceiling bytes?|}",
   ],
   "mexican-train": [
     "Play tile: play {Tile|6-6} {Train|=mine mex p1 p2 p3 p4}",
@@ -243,22 +248,39 @@ export const DEFAULT_SEMANTIC_HELP_JOBS = Object.freeze([
 /** Whether `id` is covered by the semantic fallback table. */
 export const isSemanticFallbackApp = id => typeof id === "string" && Object.hasOwn(semanticFallbackTools, id);
 
+function safeString(value, fallback = "") {
+  if (value === null || value === undefined) return fallback;
+  try {
+    return String(value);
+  } catch {
+    return fallback;
+  }
+}
+
 function safeLabel(value, fallback = "Value") {
-  const s = typeof value === "string" ? value.trim() : "";
-  return s || fallback;
+  try {
+    const s = typeof value === "string" ? value.trim() : "";
+    return s || fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 function normalizeOptions(raw) {
   if (!Array.isArray(raw)) return null;
   const out = [];
   for (const item of raw) {
-    if (typeof item === "string") {
-      const text = item.trim();
-      if (text) out.push({ value: text, name: text });
-    } else if (item && typeof item === "object") {
-      const value = item.value !== undefined && item.value !== null ? String(item.value) : "";
-      const name = safeLabel(item.name ?? item.label, value || "Option");
-      out.push({ value, name });
+    try {
+      if (typeof item === "string") {
+        const text = item.trim();
+        if (text) out.push({ value: text, name: text });
+      } else if (item && typeof item === "object") {
+        const value = item.value !== undefined && item.value !== null ? String(item.value) : "";
+        const name = safeLabel(item.name ?? item.label, value || "Option");
+        out.push({ value, name });
+      }
+    } catch {
+      // Skip malformed option items with throwing getters or coercions.
     }
   }
   return out.length ? out : null;
@@ -269,35 +291,39 @@ function normalizeOptions(raw) {
  * Never throws; coerces invalid or missing fields into safe defaults.
  */
 function normalizeSchemaField(raw, index) {
-  if (!raw || typeof raw !== "object") {
-    return {
-      label: `Field ${index + 1}`,
-      name: `field_${index + 1}`,
-      start: "",
-      options: null,
-      optional: true,
-      colour: false,
-      large: false,
-      lines: false,
-      placeholder: "",
-      hint: "",
-    };
+  const fallbackField = {
+    label: `Field ${index + 1}`,
+    name: `field_${index + 1}`,
+    start: "",
+    options: null,
+    optional: true,
+    colour: false,
+    large: false,
+    lines: false,
+    placeholder: "",
+    hint: "",
+  };
+  if (!raw || typeof raw !== "object") return fallbackField;
+  try {
+    const type = typeof raw.type === "string" ? raw.type.toLowerCase() : "";
+    const options = normalizeOptions(raw.options);
+    const rawStart = raw.start ?? raw.default ?? raw.value ?? "";
+    const startText = safeString(rawStart);
+    const start = options
+      ? (options.some(o => o.value === startText) ? startText : options[0].value)
+      : startText;
+    const optional = raw.optional === true || (raw.required === false);
+    const large = raw.large === true || type === "textarea" || type === "multiline";
+    const colour = raw.colour === true || raw.color === true || type === "color" || type === "colour";
+    const lines = raw.lines === true;
+    const label = safeLabel(raw.label ?? raw.title ?? raw.name, `Field ${index + 1}`);
+    const name = safeLabel(raw.name, `field_${index + 1}`).replaceAll(/[^A-Za-z0-9_-]/g, "_");
+    const placeholder = typeof raw.placeholder === "string" ? raw.placeholder : "";
+    const hint = typeof raw.hint === "string" ? raw.hint : (typeof raw.description === "string" ? raw.description : "");
+    return { label, name, start, options, optional, colour, large, lines, placeholder, hint };
+  } catch {
+    return fallbackField;
   }
-  const type = typeof raw.type === "string" ? raw.type.toLowerCase() : "";
-  const options = normalizeOptions(raw.options);
-  const rawStart = raw.start ?? raw.default ?? raw.value ?? "";
-  const start = options
-    ? (options.some(o => o.value === String(rawStart)) ? String(rawStart) : options[0].value)
-    : (rawStart === null || rawStart === undefined ? "" : String(rawStart));
-  const optional = raw.optional === true || (raw.required === false);
-  const large = raw.large === true || type === "textarea" || type === "multiline";
-  const colour = raw.colour === true || raw.color === true || type === "color" || type === "colour";
-  const lines = raw.lines === true;
-  const label = safeLabel(raw.label ?? raw.title ?? raw.name, `Field ${index + 1}`);
-  const name = safeLabel(raw.name, `field_${index + 1}`).replaceAll(/[^A-Za-z0-9_-]/g, "_");
-  const placeholder = typeof raw.placeholder === "string" ? raw.placeholder : "";
-  const hint = typeof raw.hint === "string" ? raw.hint : (typeof raw.description === "string" ? raw.description : "");
-  return { label, name, start, options, optional, colour, large, lines, placeholder, hint };
 }
 
 /**
@@ -318,7 +344,7 @@ export function normalizeJobDescriptor(entry) {
           ...field,
           label: safeLabel(field.label, `Field ${i + 1}`),
           name: `field_${i + 1}`,
-          start: field.start === null || field.start === undefined ? "" : String(field.start),
+          start: safeString(field.start),
           placeholder: "",
           hint: "",
         })),
@@ -328,23 +354,49 @@ export function normalizeJobDescriptor(entry) {
     }
   }
   if (!entry || typeof entry !== "object") return null;
-  const name = safeLabel(entry.name ?? entry.title ?? entry.label, "Run");
-  const rawFields = Array.isArray(entry.fields) ? entry.fields : [];
-  if (!rawFields.length) return null;
-  const fields = rawFields.map((f, i) => normalizeSchemaField(f, i));
-  let commands;
-  if (Array.isArray(entry.commands) && entry.commands.length) {
-    commands = entry.commands.map(part => (Array.isArray(part) ? part : [String(part ?? "")]));
-  } else {
-    const verb = typeof entry.command === "string" ? entry.command.trim() : "";
-    const pieces = verb ? [verb] : [];
-    fields.forEach((_, i) => {
-      if (pieces.length) pieces.push(" ");
-      pieces.push(i);
-    });
-    commands = [pieces];
+  try {
+    const name = safeLabel(entry.name ?? entry.title ?? entry.label, "Run");
+    const rawFields = Array.isArray(entry.fields) ? entry.fields : [];
+    if (!rawFields.length) return null;
+    const fields = rawFields.map((f, i) => normalizeSchemaField(f, i));
+    let commands;
+    if (Array.isArray(entry.commands) && entry.commands.length) {
+      commands = [];
+      for (const part of entry.commands) {
+        if (!Array.isArray(part)) {
+          const text = safeString(part);
+          if (text.length) commands.push([text]);
+          continue;
+        }
+        let valid = true;
+        const cleanPart = [];
+        for (const piece of part) {
+          if (typeof piece === "number") {
+            if (!Number.isInteger(piece) || piece < 0 || piece >= fields.length) {
+              valid = false;
+              break;
+            }
+            cleanPart.push(piece);
+          } else {
+            cleanPart.push(safeString(piece));
+          }
+        }
+        if (valid && cleanPart.length) commands.push(cleanPart);
+      }
+      if (!commands.length) return null;
+    } else {
+      const verb = typeof entry.command === "string" ? entry.command.trim() : "";
+      const pieces = verb ? [verb] : [];
+      fields.forEach((_, i) => {
+        if (pieces.length) pieces.push(" ");
+        pieces.push(i);
+      });
+      commands = [pieces];
+    }
+    return { name, commands, fields };
+  } catch {
+    return null;
   }
-  return { name, commands, fields };
 }
 
 /**
@@ -354,29 +406,39 @@ export function normalizeJobDescriptor(entry) {
  */
 export function schemaToJobs(schema, { allowDefault = true } = {}) {
   const candidates = [];
-  if (Array.isArray(schema)) {
-    candidates.push(...schema);
-  } else if (schema && typeof schema === "object") {
-    if (Array.isArray(schema.jobs)) {
-      candidates.push(...schema.jobs);
-    } else if (Array.isArray(schema.fields) && schema.fields.length) {
-      candidates.push({
-        name: schema.name ?? schema.title ?? "Run",
-        command: schema.command,
-        commands: schema.commands,
-        fields: schema.fields,
-      });
-    } else if (Array.isArray(schema.actions) && schema.actions.length) {
-      const options = schema.actions
-        .map(a => typeof a === "string" ? a.trim() : safeLabel(a?.command ?? a?.value ?? a?.name, ""))
-        .filter(Boolean);
-      if (options.length) {
+  try {
+    if (Array.isArray(schema)) {
+      candidates.push(...schema);
+    } else if (schema && typeof schema === "object") {
+      if (Array.isArray(schema.jobs)) {
+        candidates.push(...schema.jobs);
+      } else if (Array.isArray(schema.fields) && schema.fields.length) {
         candidates.push({
-          name: schema.name ?? schema.title ?? "Action",
-          fields: [{ label: "Action", options, start: options[0] }],
+          name: schema.name ?? schema.title ?? "Run",
+          command: schema.command,
+          commands: schema.commands,
+          fields: schema.fields,
         });
+      } else if (Array.isArray(schema.actions) && schema.actions.length) {
+        const options = [];
+        for (const a of schema.actions) {
+          try {
+            const opt = typeof a === "string" ? a.trim() : safeLabel(a?.command ?? a?.value ?? a?.name, "");
+            if (opt) options.push(opt);
+          } catch {
+            // Skip throwing action item.
+          }
+        }
+        if (options.length) {
+          candidates.push({
+            name: schema.name ?? schema.title ?? "Action",
+            fields: [{ label: "Action", options, start: options[0] }],
+          });
+        }
       }
     }
+  } catch {
+    // Fall through to safe default below.
   }
   const normalized = candidates.map(normalizeJobDescriptor).filter(Boolean);
   if (normalized.length) return normalized;

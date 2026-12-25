@@ -17,7 +17,8 @@ function isCoarsePointer() {
 }
 
 /** The kind of input that suits a field's starting value. */
-export function fieldType({ start, colour, options, large } = {}) {
+export function fieldType(field) {
+  const { start, colour, options, large } = field && typeof field === "object" ? field : {};
   const text = start === null || start === undefined ? "" : String(start);
   if (options) return "select";
   if (large) return "textarea";
@@ -113,7 +114,6 @@ export function createToolForm(id, send, options = {}) {
   errorBox.id = errorId;
   errorBox.className = "tool-form-error";
   errorBox.setAttribute("role", "alert");
-  errorBox.setAttribute("aria-live", "polite");
   errorBox.hidden = true;
 
   outputBox.id = outputId;
@@ -187,7 +187,7 @@ export function createToolForm(id, send, options = {}) {
     reset.addEventListener("click", () => {
       filled[current] = job.fields.map(field => field.start);
       setError("");
-      if (!options?.initialOutput) setOutput("");
+      setOutput(options?.initialOutput ?? "");
       show(current);
       options?.onReset?.(job);
     });
@@ -221,7 +221,18 @@ export function createToolForm(id, send, options = {}) {
     if (typeof send !== "function") return;
     try {
       const result = send(commands);
-      if (result !== undefined && result !== null && typeof result !== "object") {
+      if (result && typeof result.then === "function") {
+        Promise.resolve(result).then(
+          resolved => {
+            if (resolved !== undefined && resolved !== null && typeof resolved !== "object") {
+              setOutput(resolved);
+            }
+          },
+          err => {
+            setError(err instanceof Error ? err.message : String(err));
+          },
+        );
+      } else if (result !== undefined && result !== null && typeof result !== "object") {
         setOutput(result);
       }
     } catch (err) {

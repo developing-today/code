@@ -329,3 +329,174 @@ test("PBT oracle: schemaToJobs and normalizeJobDescriptor never throw on arbitra
   assert.equal(custom.source, "schema");
   assert.deepEqual(jobCommands(custom.jobs[0]), ["calc 7"]);
 });
+
+test("oracle: media-viewer, default-view, and layout fallback verbs match real Roc App.roc parsers", () => {
+  const extractCommands = (rocPath) => {
+    const src = readFileSync(path.join(appsDir, rocPath), "utf8");
+    const verbs = new Set();
+    for (const m of src.matchAll(/\bcmd\s*==\s*"([^"]+)"/g)) verbs.add(m[1]);
+    for (const m of src.matchAll(/^\s*"([a-z0-9_]+)"\s*=>/gm)) verbs.add(m[1]);
+    return verbs;
+  };
+
+  const cases = [
+    { id: "media-viewer", roc: "media-viewer/core/App.roc", expectedVerbs: ["play", "pause", "mute", "unmute", "stream_open"] },
+    { id: "default-view", roc: "default-view/core/App.roc", expectedVerbs: ["page", "bp", "resize", "drawer", "step", "quit"] },
+    { id: "layout", roc: "layout/core/App.roc", expectedVerbs: ["presets", "sessions", "step", "page"] },
+  ];
+
+  for (const { id, roc, expectedVerbs } of cases) {
+    const supported = extractCommands(roc);
+    const resolved = resolveToolDescriptor(id);
+    assert.ok(resolved, `${id} should resolve`);
+    const emittedVerbs = new Set();
+    for (const job of resolved.jobs) {
+      // Check default command and every option value for select fields.
+      for (const cmd of jobCommands(job)) emittedVerbs.add(cmd.trim().split(/\s+/)[0]);
+      job.fields.forEach((field, idx) => {
+        if (!field.options) return;
+        for (const opt of field.options) {
+          const vals = job.fields.map((f, i) => (i === idx ? opt.value : f.start));
+          for (const cmd of jobCommands(job, vals)) {
+            assert.doesNotMatch(cmd, /\sstream open\b|\bstream open\b/, `${id}: underscored command corrupted to space in "${cmd}"`);
+            emittedVerbs.add(cmd.trim().split(/\s+/)[0]);
+          }
+        }
+      });
+    }
+    for (const verb of expectedVerbs) {
+      assert.ok(emittedVerbs.has(verb), `${id}: expected form to emit verb "${verb}", got ${[...emittedVerbs].join(", ")}`);
+    }
+    for (const verb of emittedVerbs) {
+      assert.ok(supported.has(verb), `${id}: emitted verb "${verb}" is NOT handled in ${roc}`);
+    }
+  }
+
+  // Specific check for media-viewer stream_open with optional ceiling argument.
+  const mv = resolveToolDescriptor("media-viewer");
+  const streamJob = mv.jobs.find(j => j.name === "Open stream");
+  assert.ok(streamJob, "media-viewer should expose Open stream job");
+  assert.deepEqual(jobCommands(streamJob, [""]), ["stream_open"]);
+  assert.deepEqual(jobCommands(streamJob, ["4096"]), ["stream_open 4096"]);
+
+  // Specific check that default-view options match normalize_bp arms (no xs).
+  const dv = resolveToolDescriptor("default-view");
+  const bpJob = dv.jobs.find(j => j.name === "Breakpoint");
+  assert.deepEqual(bpJob.fields[0].options.map(o => o.value), ["xl", "lg", "md", "sm"]);
+});
+
+test("oracle: normalizeJobDescriptor drops invalid command indices and survives throwing getters/toString", () => {
+  // All commands out-of-bounds or negative -> rejected (null)
+  assert.equal(normalizeJobDescriptor({ name: "Bad", fields: [{ label: "A", start: "1" }], commands: [["cmd ", 99]] }), null);
+  assert.equal(normalizeJobDescriptor({ name: "Bad", fields: [{ label: "A", start: "1" }], commands: [["cmd ", -1]] }), null);
+  assert.equal(normalizeJobDescriptor({ name: "Bad", fields: [{ label: "A", start: "1" }], commands: [["cmd ", 0.5]] }), null);
+  assert.equal(normalizeJobDescriptor({ name: "Bad", fields: [{ label: "A", start: "1" }], commands: [["cmd ", NaN]] }), null);
+
+  // Mixed valid + invalid commands -> invalid entry dropped, valid entry kept
+  const mixed = normalizeJobDescriptor({
+    name: "Mixed",
+    fields: [{ label: "A", start: "ok" }],
+    commands: [["bad ", 99], ["good ", 0], ["neg ", -1]],
+  });
+  assert.ok(mixed);
+  assert.deepEqual(jobCommands(mixed), ["good ok"]);
+
+  // Throwing toString() on option.value and field.start
+  const evilString = { toString() { throw new Error("boom toString"); } };
+  const withEvil = normalizeJobDescriptor({
+    name: "Evil",
+    fields: [
+      { label: "Text", start: evilString },
+      { label: "Choice", options: [{ value: evilString, name: "Fallback" }, "safe"] },
+    ],
+  });
+  assert.ok(withEvil);
+  assert.equal(withEvil.fields[0].start, "");
+  assert.deepEqual(jobCommands(withEvil), ["safe"]);
+
+  // Throwing getters on schema/job objects
+  const evilSchema = {};
+  Object.defineProperty(evilSchema, "jobs", { get() { throw new Error("getter boom"); } });
+  const fallback = schemaToJobs(evilSchema);
+  assert.ok(fallback.length >= 1);
+  assert.deepEqual(jobCommands(fallback[0]), ["help"]);
+
+  const evilEntry = { fields: [{ label: "X", start: "1" }] };
+  Object.defineProperty(evilEntry, "name", { get() { throw new Error("name boom"); } });
+  assert.equal(normalizeJobDescriptor(evilEntry), null);
+
+  // Throwing getter on action list item
+  const evilAction = {};
+  Object.defineProperty(evilAction, "command", { get() { throw new Error("action boom"); } });
+  const actionJobs = schemaToJobs({ actions: [evilAction, "ping"] });
+  assert.equal(actionJobs.length, 1);
+  assert.deepEqual(jobCommands(actionJobs[0]), ["ping"]);
+});
+
+test("oracle: fieldType and jobCommands guard null, undefined, and non-object/non-array inputs", () => {
+  assert.equal(fieldType(null), "text");
+  assert.equal(fieldType(undefined), "text");
+  assert.equal(fieldType("string"), "text");
+  assert.equal(fieldType(123), "text");
+  assert.equal(fieldType(true), "text");
+
+  const job = normalizeJobDescriptor("Pack: pack {Volts|3.7} {Rate?|}");
+  assert.deepEqual(jobCommands(job, null), ["pack"]);
+  assert.deepEqual(jobCommands(job, "not-an-array"), ["pack"]);
+  assert.deepEqual(jobCommands(job, {}), ["pack"]);
+  assert.deepEqual(jobCommands(job, undefined), ["pack 3.7"]);
+  assert.deepEqual(jobCommands(null, null), []);
+  assert.deepEqual(jobCommands({ commands: [["x ", 99]], fields: [{ label: "A", start: "1" }] }, ["1"]), ["x"]);
+});
+
+test("oracle: tool-form handles rejecting/resolving async send(), restores initialOutput on Reset, and avoids conflicting aria-live on role=alert", async () => {
+  const restore = createFakeDom();
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    let mode = "reject";
+    const root = createToolForm(
+      "coffee-brew-ratio",
+      async (cmds) => {
+        if (mode === "reject") throw new Error("async boom");
+        return `Async ok: ${cmds.join("; ")}`;
+      },
+      { title: "Coffee Brew Ratio", initialOutput: "Ready to brew." },
+    );
+
+    const form = root.querySelector("form");
+    const errorBox = root.querySelector(".tool-form-error");
+    const outputBox = root.querySelector(".tool-form-output");
+
+    // role="alert" must NOT be downgraded with aria-live="polite"
+    assert.equal(errorBox.getAttribute("role"), "alert");
+    assert.equal(errorBox.getAttribute("aria-live"), null);
+
+    // Initial output shown
+    assert.equal(outputBox.hidden, false);
+    assert.equal(outputBox.textContent, "Ready to brew.");
+
+    // Async rejection surfaces cleanly in errorBox without unhandledRejection
+    form.dispatch("submit");
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(unhandled.length, 0, `unexpected unhandledRejection: ${unhandled.join(", ")}`);
+    assert.equal(errorBox.hidden, false);
+    assert.equal(errorBox.textContent, "async boom");
+
+    // Async resolution updates outputBox
+    mode = "resolve";
+    form.dispatch("submit");
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(errorBox.hidden, true);
+    assert.equal(outputBox.textContent, "Async ok: brew 30 15");
+
+    // Reset restores options.initialOutput instead of leaving stale submit output
+    root.querySelector(".tool-reset").dispatch("click");
+    assert.equal(outputBox.hidden, false);
+    assert.equal(outputBox.textContent, "Ready to brew.");
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+    restore();
+  }
+});
