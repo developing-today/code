@@ -308,17 +308,21 @@ view = |model| {
         if model.obstacle_height == 2 { "!SLIDE! " } else { "!JUMP! " }
     } else { "" }
     with_legend = Screen.put_text(obstacle, 0, 2, "Controls:W/S/P/?/R", normal)
-    with_overlay =
-        if model.paused {
-            p1 = Screen.put_text(with_legend, 6, 9, "PAUSED", danger)
-            Screen.put_text(p1, 2, 10, "P resume ? help", accent)
-        } else if model.show_help {
+    with_help =
+        if model.show_help {
             h1 = Screen.put_text(with_legend, 1, 4, "W/UP:JUMP S:SLIDE", accent)
             h2 = Screen.put_text(h1, 1, 5, "P:PAUSE  R:RESET", normal)
             h3 = Screen.put_text(h2, 1, 6, "*:COIN   +:SHIELD", normal)
             Screen.put_text(h3, 1, 7, "?:CLOSE HELP", normal)
         } else {
             with_legend
+        }
+    with_overlay =
+        if model.paused {
+            p1 = Screen.put_text(with_help, 6, 9, "PAUSED", danger)
+            Screen.put_text(p1, 2, 10, "P resume ? help", accent)
+        } else {
+            with_help
         }
     status =
         if model.phase == "lost" { "Over! [RESET][HELP]" }
@@ -482,6 +486,10 @@ restore = |text|
             if RocJson.get_number_u64_or(doc, "version", 0) == 1 {
                 HistorySave.restore(text, init, |m, line| input(m, line), |m| m.history, compute_hash)
             } else if RocJson.get_number_u64_or(doc, "v", 0) == 1 {
+                paused_ok = !RocJson.has_key(doc, "paused") or match RocJson.get_bool(doc, "paused") {
+                    Ok(_) => Bool.True
+                    Err(_) => Bool.False
+                }
                 candidate = {
                     seed: RocJson.get_number_u64_or(doc, "seed", 0),
                     rng: RocJson.get_number_u64_or(doc, "rng", 1),
@@ -525,6 +533,7 @@ restore = |text|
                     and candidate.score <= 1000000000
                     and candidate.best_score <= 1000000000
                     and (candidate.phase == "playing" or candidate.phase == "lost")
+                    and paused_ok
                     and (!candidate.paused or candidate.phase == "playing")
                 if saved_h != "" and valid_bounds and saved_h == compute_hash(candidate).to_str() {
                     candidate
@@ -699,6 +708,11 @@ expect {
     paused_snap = snapshot(paused)
     restored = restore(paused_snap)
     forged_lost = snapshot({ ..lost, paused: Bool.True })
+    absent_snap = snapshot(running)
+    unpaused_snap = Str.replace_first(absent_snap, "\"phase\":\"playing\"", "\"phase\":\"playing\",\"paused\":false")
+    bad_num_snap = Str.replace_first(absent_snap, "\"phase\":\"playing\"", "\"phase\":\"playing\",\"paused\":123")
+    bad_str_snap = Str.replace_first(absent_snap, "\"phase\":\"playing\"", "\"phase\":\"playing\",\"paused\":\"true\"")
+    bad_null_snap = Str.replace_first(absent_snap, "\"phase\":\"playing\"", "\"phase\":\"playing\",\"paused\":null")
     paused.paused
         and !resumed.paused
         and toggled.paused
@@ -713,22 +727,36 @@ expect {
         and Str.contains(records(paused), "\"paused\":true")
         and restored.paused
         and restored.ticks == paused.ticks
+        and !restore(unpaused_snap).paused
+        and restore(unpaused_snap).ticks == running.ticks
+        and !restore(absent_snap).paused
+        and restore(absent_snap).ticks == running.ticks
+        and restore(bad_num_snap) == init(0)
+        and restore(bad_str_snap) == init(0)
+        and restore(bad_null_snap) == init(0)
         and restore(forged_lost) == init(0)
         and input(paused, "reset") == init_with_best(42, 1)
         and input(lost, "pause") == lost
 }
 
-# Oracle: help toggles without mutating run state and clears on next action.
+# Oracle: help toggles without mutating run state, shows while paused, and clears on next action.
 expect {
     running = input(init(42), "tick")
     helped = input(running, "help")
     closed = input(helped, "?")
     acted = input(helped, "jump")
+    p0 = input(running, "pause")
+    ph = input(p0, "help")
     helped.show_help
         and helped.ticks == running.ticks
         and closed == running
         and !acted.show_help
         and acted.velocity_y == 3
         and Str.contains(view(helped), "W/UP:JUMP S:SLIDE")
+        and ph.paused
+        and ph.show_help
+        and Str.contains(view(ph), "W/UP:JUMP S:SLIDE")
+        and Str.contains(view(ph), "PAUSED")
+        and view(ph) != view(p0)
         and Str.contains(view(init(42)), "Controls:W/S/P/?/R")
 }

@@ -697,8 +697,12 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
         ok = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed")
+        paused_ok = !RocJson.has_key(doc, "paused") or match RocJson.get_bool(doc, "paused") {
+            Ok(_) => Bool.True
+            Err(_) => Bool.False
+        }
         is_paused = RocJson.get_bool_or(doc, "paused", Bool.False)
-        replayed = if ok { replay(RocJson.get_number_u64_or(doc, "seed", 0), RocJson.get_string_or(doc, "actions", "")) } else { Err(Bad) }
+        replayed = if ok and paused_ok { replay(RocJson.get_number_u64_or(doc, "seed", 0), RocJson.get_string_or(doc, "actions", "")) } else { Err(Bad) }
         match replayed {
             Ok(m) =>
                 if m.tick == RocJson.get_number_u64_or(doc, "tick", 0)
@@ -904,6 +908,11 @@ expect {
         and update(paused, 0, "restart") == init(0)
         and update(over, 0, "pause") == over
         and restore(Str.replace_first(snapshot(over), "\"score\":100}", "\"score\":100,\"paused\":true}")) == init(0)
+        and restore(Str.replace_first(paused_snap, "\"paused\":true", "\"paused\":false")) == active
+        and restore(Str.replace_first(paused_snap, ",\"paused\":true", "")) == active
+        and restore(Str.replace_first(paused_snap, "\"paused\":true", "\"paused\":123")) == init(0)
+        and restore(Str.replace_first(paused_snap, "\"paused\":true", "\"paused\":\"true\"")) == init(0)
+        and restore(Str.replace_first(paused_snap, "\"paused\":true", "\"paused\":null")) == init(0)
 }
 
 # Oracle: help toggles without mutating duel state and clears on next action.

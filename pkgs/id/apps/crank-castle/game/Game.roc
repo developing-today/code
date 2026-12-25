@@ -771,7 +771,7 @@ view = |m| {
         border_split,
         box_row(status_tip(m)),
         box_row("Controls: A/S/D/X/W J/K/L/M/I P pause ? hint help"),
-        box_row(if !over(m) and left_beats <= 5 { "DANGER: only ${left_beats.to_str()} beats left!" } else if m.paused { "[resume][help][hint][undo][retry][reset]" } else { "[left][brake][right][hook][coil][solo][hint][undo][next]" }),
+        box_row(if m.paused { "[resume][help][hint][undo][retry][reset]" } else if !over(m) and left_beats <= 5 { "DANGER: only ${left_beats.to_str()} beats left!" } else { "[left][brake][right][hook][coil][solo][hint][undo][next]" }),
     ]
     extra = panel_lines(m)
     footer = [border_heavy]
@@ -1300,6 +1300,8 @@ expect {
     toggled = update(resumed, 1, "P")
     untoggled = update(toggled, 1, "p")
     solo_paused = update(play(update(init(0), 1, "solo"), "a."), 1, "p")
+    near_end = { ..pending, beats: current_spec(pending).max_beats - 3 }
+    near_end_paused = update(near_end, 1, "pause")
     paused.paused
         and !resumed.paused
         and toggled.paused
@@ -1310,6 +1312,9 @@ expect {
         and wants(paused) == "{}"
         and wants(pending) != "{}"
         and str_contains(view(paused), "PAUSED")
+        and str_contains(view(near_end_paused), "PAUSED")
+        and str_contains(view(near_end_paused), "[resume]")
+        and all_ascii_and_narrow(view(near_end_paused))
         and str_contains(view(init(0)), "Controls: A/S/D/X/W J/K/L/M/I P pause ? hint help")
         and all_ascii_and_narrow(view(paused))
         and all_ascii_and_narrow(view(init(0)))

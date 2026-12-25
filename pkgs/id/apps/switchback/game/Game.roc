@@ -220,8 +220,8 @@ view = |m| {
         else if m.choice == 64 { "[W start] [P pause] [Help] [Reset]" }
         else { "[A][D][E][W fast][S slow][X jump][P pause][Help][Reset]" }
     status =
-        if m.paused { "PAUSED — P/pause resume, reset restart" }
-        else if m.show_help { "Help: stay on road, jump ~ gaps (X), hit * stars. Send ? again to close." }
+        if m.show_help { "Help: stay on road, jump ~ gaps (X), hit * stars. Send ? again to close." }
+        else if m.paused { "PAUSED — P/pause resume, reset restart" }
         else { m.notice }
     "SWITCHBACK   ${m.row.to_str()}/64   ${score(m).to_str()} pts   stars ${m.stars.to_str()} combo x${m.combo.to_str()}${paused_tag}\n${board}\nGear ${gear}   Jump ${lift}\n${status}\n${controls}\n${buttons}"
 }
@@ -345,12 +345,19 @@ expect {
     helped = update(active, 1, "help")
     q_closed = update(helped, 1, "?")
     cleared = update(helped, 1, "d")
+    p0 = update(active, 1, "pause")
+    ph = update(p0, 1, "help")
     helped.show_help
         and !q_closed.show_help
         and q_closed == active
         and !cleared.show_help
         and cleared.choice == 67
         and Str.contains(view(helped), "Help: stay on road")
+        and ph.paused
+        and ph.show_help
+        and Str.contains(view(ph), "Help: stay on road")
+        and Str.contains(view(ph), "PAUSED")
+        and view(ph) != view(p0)
         and Str.contains(view(active), "Controls: W start/fast")
         and Str.contains(view(active), "[P pause]")
         and Str.contains(view(active), "[Reset]")

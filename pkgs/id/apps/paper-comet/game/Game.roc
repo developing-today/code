@@ -663,10 +663,6 @@ update = |m, _pid, key| {
     cmd = canonical(key)
     if cmd == "reset" {
         reset_run(m)
-    } else if cmd == "undo" {
-        # Undo works after a crash or a win: it is the recovery move, so
-        # it is handled before the over(m) check below.
-        undo_run(m)
     } else if cmd == "hint" {
         # The hint is always rendered in view; asking spends no move.
         m
@@ -682,6 +678,11 @@ update = |m, _pid, key| {
         if over(m) { m } else { { ..m, paused: !m.paused } }
     } else if m.paused {
         m
+    } else if cmd == "undo" {
+        # Undo works after a crash or a win: it is the recovery move, so
+        # it is handled before the over(m) check below, and blocked while
+        # paused for strict freeze-while-paused semantics.
+        undo_run(m)
     } else if cmd == "confirm" {
         if won(m) { next_course(m) } else if m.crashed { reset_run(m) } else if m.x == 0 { fly(m, "d") } else { m }
     } else if over(m) {
@@ -1276,6 +1277,7 @@ expect {
         and update(paused, 1, "tick") == paused
         and update(paused, 0, "{\"cap\":\"time.tick\"}") == paused
         and update(paused, 1, "d") == paused
+        and update(paused, 1, "undo") == paused
         and Str.contains(wants(paused), "\"subscribe\":[]")
         and Str.contains(wants(flying), "time.tick")
         and Str.contains(view(paused), "PAUSED")
