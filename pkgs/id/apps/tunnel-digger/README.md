@@ -41,14 +41,38 @@ Every action is one tick: a move, a pump or a wait. Within the tick:
 
 Losing a life puts the digger and the burrowers back where they started; the
 third loss ends the game. Clearing every burrower moves on to the next level,
-and clearing level 3 wins.
+and clearing level 3 wins. The view shows a `GOAL:` line, a `DANGER:` line
+when an uninflated burrower is within two open cells or an apple is wobbling
+or falling overhead, and a notice line explaining blocked moves, pump
+whiffs, lost lives, cleared levels and rejected commands. A finished run is
+graded: a win grades on score plus 250 per life left (S at 3500, A 3000,
+B 2500, C 2000), a loss on how deep it got. `next` after the run ends starts
+a harder rematch cycle on the next seed — burrowers chase on more ticks
+(cycle 2 adds `tick % 4 == 3`, cycle 3 and up chase every tick, capped at
+cycle 10) and each pop pays 100 more per cycle — while `reset` replays the
+same seed and cycle.
 
 ## Commands
 
-- `w`, `a`, `s`, `d` (or `up`, `left`, `down`, `right`): move and dig.
-- `p` or `pump`: pump the way the digger faces.
+The view declares a verbatim button row — `Buttons: [left] [up] [down]
+[right] [pump] [wait] [hint] [reset]` while playing, `Buttons: [next]
+[reset]` once the run ends — and every label is an exact command. The text
+box and the Quake terminal accept the same commands: bracketed, capitalised
+and whole-word forms alike (`[Pump]`, `PUMP` and `pump` are one command;
+words are never decomposed into letters).
+
+- `w`, `a`, `s`, `d` (or `up`, `left`, `down`, `right`, `north`/`west`/
+  `south`/`east`, `^`/`<`/`v`/`>`, arrow keys): move and dig.
+- `p`, `pump` or `fire` (or space): pump the way the digger faces.
 - `.` or `wait`: let a tick pass. The host clock does this every 400 ms.
-- `restart`, `new <seed>`: start again, on this seed or another.
+- `h` or `hint`: name the next step toward the nearest burrower (or `pump`
+  when one is in reach), at the cost of a tick.
+- `?` or `help`: list the keys. `restart`/`reset`/`r`: replay this seed and
+  cycle. `next`/`n`: after the run ends, the harder rematch cycle.
+  `new <seed>`: a fresh cycle-1 game on another seed.
+
+Unknown commands and bad seeds are rejected with an explanatory notice and
+consume no tick; so do `next` mid-run and moves after the run has ended.
 
 A click steps toward the clicked cell along the longer way (a tie goes
 sideways); a click on the digger, or a secondary click, pumps.
@@ -56,21 +80,26 @@ sideways); a click on the digger, or a secondary click, pumps.
 ## Records and snapshots
 
 `records` reports the field row by row, the digger, every burrower and apple,
-score, lives, level and phase, with an `app_result` score. A snapshot holds the
-seed and the actions so far; restoring replays them and checks the tick and
-score, so an edited snapshot restores a fresh game instead.
+score, lives, level, phase, cycle, notice, grade and danger, with an
+`app_result` score. A snapshot holds the seed, cycle, notice and the actions
+so far; restoring replays them and checks the tick and score, so an edited
+snapshot (including one forged to an easier cycle) restores a fresh game
+instead. Legacy version-1 snapshots without the cycle/notice keys still
+restore exactly (both default to 0).
 
 ## Tests
 
 `roc test game/main.roc` checks the layouts, pumping, deflating, an apple
-drop, a death, three full winning runs, snapshots and input. `test-web.mjs`
+drop, a death, three full winning runs with grades, a full losing run,
+button/word/capital aliases, hint cost, DANGER and notices, rematch-cycle
+escalation, legacy and forged snapshots, and input. `test-web.mjs`
 runs the web build against an independent model and bot.
 
 ## Platforms and build
 
-`app.toml` registers `id = "tunnel-digger"` (`version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/tunnel-digger"`) for `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/tunnel-digger-web.wasm"`.
+`app.toml` registers `id = "tunnel-digger"` (`version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action", "maze"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/tunnel-digger"`) for `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/tunnel-digger-web.wasm"`.
 
-In `game/Game.roc`, `wants` returns `{"subscribe":["time.tick:400"]}` while `m.phase == "play"` and `{"subscribe":[]}` otherwise (omitting optional `v` and `requests` per `WANTS_PROTOCOL.md`). `game/Game.roc` contains 16 inline `expect` tests.
+In `game/Game.roc`, `wants` returns `{"subscribe":["time.tick:400"]}` while `m.phase == "play"` and `{"subscribe":[]}` otherwise (omitting optional `v` and `requests` per `WANTS_PROTOCOL.md`). `game/Game.roc` contains 28 inline `expect` tests.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

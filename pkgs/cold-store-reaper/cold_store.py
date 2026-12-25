@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import gzip
 import hashlib
 import hmac
 import http.client
@@ -77,6 +78,254 @@ READ_BACKUP_DBS = BACKUP_DBS + LEGACY_BACKUP_DBS
 # database's export per night and trashed the rest (2026-11-17: keep
 # 20, prune 37 of that night's 38 fresh exports).
 PER_SOURCE_RETENTION_DBS = frozenset({"turso"})
+
+BACKUP_FRESHNESS_META_PREFIX = "backup_freshness:"
+_BACKUP_PREFIX_RE = re.compile(r"^([a-z0-9-]+)-(\d{8}T\d{6}Z)-(.+)$")
+_BACKUP_SUFFIX_RE = re.compile(r"\.(?:db\.gz|sql\.gz|gz|db|sql)$", re.IGNORECASE)
+_FRESHNESS_CHUNK_BYTES = 64 * 1024
+
+
+def backup_source_from_filename(db_name: str, filename: str) -> str:
+    """Derive a canonical source database identifier from a backup filename."""
+    base = Path(filename).name
+    m = _BACKUP_PREFIX_RE.match(base)
+    if m and m.group(1) == db_name:
+        base = m.group(3)
+    stem = _BACKUP_SUFFIX_RE.sub("", base)
+    return stem or Path(filename).name
+
+
+def _parse_backup_stamp_iso(filename: str) -> str | None:
+    m = _BACKUP_PREFIX_RE.match(Path(filename).name)
+    if not m:
+        return None
+    try:
+        dt = datetime.strptime(m.group(2), "%Y%m%dT%H%M%SZ").replace(
+            tzinfo=timezone.utc
+        )
+    except ValueError:
+        return None
+    return dt.isoformat().replace("+00:00", "Z")
+
+
+def _parse_iso_utc(raw: str | None) -> datetime | None:
+    if not raw or not isinstance(raw, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return None
+    return dt.astimezone(timezone.utc)
+
+
+def measure_backup_payload(path: Path) -> tuple[str, int]:
+    """Return (sha256_hex, byte_count) of the logical backup payload in constant memory.
+
+    Gzip-compressed backups (detected by magic bytes 1f 8b or .gz suffix) are
+    stream-decompressed so identical logical SQLite/SQL payloads produce the
+    same digest regardless of gzip header mtime. Corrupt or truncated gzip
+    files fail closed with ColdStoreError.
+    """
+    src = Path(path)
+    if not src.is_file():
+        raise ColdStoreError(f"not a file: {src}")
+    with src.open("rb") as raw_fh:
+        head = raw_fh.read(2)
+    is_gzip = head == b"\x1f\x8b" or src.name.lower().endswith(".gz")
+    h = hashlib.sha256()
+    total = 0
+    if is_gzip:
+        try:
+            with gzip.open(src, "rb") as gz_fh:
+                while True:
+                    chunk = gz_fh.read(_FRESHNESS_CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    h.update(chunk)
+                    total += len(chunk)
+        except (OSError, EOFError, ValueError) as exc:
+            raise ColdStoreError(
+                f"corrupt or truncated gzip backup {src.name}: {exc}"
+            ) from exc
+    else:
+        with src.open("rb") as raw_fh:
+            while True:
+                chunk = raw_fh.read(_FRESHNESS_CHUNK_BYTES)
+                if not chunk:
+                    break
+                h.update(chunk)
+                total += len(chunk)
+    return h.hexdigest(), total
+
+
+def update_freshness_record(
+    prev: dict | None,
+    *,
+    family: str,
+    source: str,
+    backup_name: str,
+    uploaded_at: str,
+    compressed_bytes: int,
+    payload_bytes: int,
+    payload_sha256: str,
+) -> dict:
+    """Update a per-source freshness record from a newly verified backup upload."""
+    if prev and prev.get("last_payload_sha256") == payload_sha256:
+        unchanged_streak = int(prev.get("unchanged_streak", 1)) + 1
+        first_seen_at = prev.get("first_seen_at") or uploaded_at
+        prev_distinct_payload_bytes = prev.get("prev_distinct_payload_bytes")
+    else:
+        unchanged_streak = 1
+        first_seen_at = uploaded_at
+        prev_distinct_payload_bytes = (
+            int(prev["last_payload_bytes"])
+            if prev and prev.get("last_payload_bytes") is not None
+            else None
+        )
+    peak_bytes = max(
+        int(prev.get("peak_payload_bytes", 0)) if prev else 0,
+        int(payload_bytes),
+    )
+    return {
+        "family": family,
+        "source": source,
+        "last_name": backup_name,
+        "last_uploaded_at": uploaded_at,
+        "last_compressed_bytes": int(compressed_bytes),
+        "last_payload_bytes": int(payload_bytes),
+        "last_payload_sha256": payload_sha256,
+        "first_seen_at": first_seen_at,
+        "unchanged_streak": unchanged_streak,
+        "prev_distinct_payload_bytes": prev_distinct_payload_bytes,
+        "peak_payload_bytes": peak_bytes,
+    }
+
+
+def evaluate_backup_health(
+    records: list[dict],
+    *,
+    now: datetime,
+    max_unchanged_runs: int = 7,
+    max_unchanged_days: float = 7.0,
+    min_size_ratio: float = 0.5,
+    max_age_hours: float = 36.0,
+    static_dbs: frozenset[str] = frozenset(),
+) -> dict:
+    """Evaluate backup freshness records for empty, sparse, frozen, and overdue anomalies."""
+    if now.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
+    now_utc = now.astimezone(timezone.utc)
+    anomalies: list[dict] = []
+    sources_out: list[dict] = []
+
+    for rec in sorted(
+        records, key=lambda r: (str(r.get("family", "")), str(r.get("source", "")))
+    ):
+        family = str(rec.get("family", ""))
+        source = str(rec.get("source", ""))
+        key = f"{family}:{source}"
+        is_static = source in static_dbs or key in static_dbs
+        issues: list[str] = []
+
+        payload_bytes = int(rec.get("last_payload_bytes", 0))
+        prev_distinct = rec.get("prev_distinct_payload_bytes")
+        unchanged_streak = int(rec.get("unchanged_streak", 1))
+        last_dt = _parse_iso_utc(rec.get("last_uploaded_at"))
+        first_dt = _parse_iso_utc(rec.get("first_seen_at")) or last_dt
+
+        age_hours = (
+            (now_utc - last_dt).total_seconds() / 3600.0
+            if last_dt is not None
+            else None
+        )
+        unchanged_days = (
+            (last_dt - first_dt).total_seconds() / 86400.0
+            if last_dt is not None and first_dt is not None
+            else 0.0
+        )
+
+        if payload_bytes <= 0:
+            issues.append("empty_payload")
+        if prev_distinct is not None and int(prev_distinct) > 0:
+            ratio = payload_bytes / int(prev_distinct)
+            if ratio < min_size_ratio:
+                issues.append("sparse_collapse")
+        if not is_static and (
+            unchanged_streak >= max_unchanged_runs
+            or unchanged_days >= max_unchanged_days
+        ):
+            issues.append("frozen")
+        if age_hours is None or age_hours > max_age_hours:
+            issues.append("overdue")
+
+        entry = {
+            "family": family,
+            "source": source,
+            "last_name": rec.get("last_name", ""),
+            "last_uploaded_at": rec.get("last_uploaded_at"),
+            "last_payload_bytes": payload_bytes,
+            "last_payload_sha256": rec.get("last_payload_sha256", ""),
+            "prev_distinct_payload_bytes": prev_distinct,
+            "unchanged_streak": unchanged_streak,
+            "unchanged_days": round(max(0.0, unchanged_days), 3),
+            "age_hours": round(age_hours, 3) if age_hours is not None else None,
+            "static": is_static,
+            "issues": issues,
+            "healthy": len(issues) == 0,
+        }
+        sources_out.append(entry)
+        if issues:
+            anomalies.append(entry)
+
+    return {
+        "checked_at": now_utc.isoformat().replace("+00:00", "Z"),
+        "total": len(sources_out),
+        "healthy_count": len(sources_out) - len(anomalies),
+        "anomaly_count": len(anomalies),
+        "healthy": len(anomalies) == 0,
+        "anomalies": anomalies,
+        "sources": sources_out,
+    }
+
+
+def scan_backup_archive_dir(archive_dir: Path, *, family: str = "turso") -> list[dict]:
+    """Scan backup archive files in chronological order and build freshness records."""
+    root = Path(archive_dir)
+    if not root.is_dir():
+        raise ColdStoreError(f"archive directory not found: {root}")
+    candidates: list[tuple[str, Path]] = []
+    for p in root.iterdir():
+        if not p.is_file():
+            continue
+        if not _BACKUP_SUFFIX_RE.search(p.name):
+            continue
+        stamp = _parse_backup_stamp_iso(p.name)
+        if stamp is None:
+            stamp = (
+                datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc)
+                .isoformat()
+                .replace("+00:00", "Z")
+            )
+        candidates.append((stamp, p))
+    candidates.sort(key=lambda pair: (pair[0], pair[1].name))
+    by_source: dict[str, dict] = {}
+    for stamp, p in candidates:
+        source = backup_source_from_filename(family, p.name)
+        sha, nbytes = measure_backup_payload(p)
+        by_source[source] = update_freshness_record(
+            by_source.get(source),
+            family=family,
+            source=source,
+            backup_name=p.name,
+            uploaded_at=stamp,
+            compressed_bytes=p.stat().st_size,
+            payload_bytes=nbytes,
+            payload_sha256=sha,
+        )
+    return [by_source[k] for k in sorted(by_source)]
+
 
 # Manifest sync target (DESIGN.md section 3): the hosted copy of this schema lives
 # in Cloudflare D1. The token comes from the environment only; the account
@@ -1355,13 +1604,17 @@ class ColdStore:
         if not src.is_file():
             raise ColdStoreError(f"not a file: {src}")
         size = src.stat().st_size
+        payload_sha256, payload_bytes = measure_backup_payload(src)
+        source = backup_source_from_filename(db_name, src.name)
         conn = self.db()
         try:
             self._check_upload_limits(conn, size, f"put-backup {db_name}")
         finally:
             conn.close()
         folder_id = self._folder_id(f"db-backups/{db_name}")
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        now_dt = datetime.now(timezone.utc)
+        stamp = now_dt.strftime("%Y%m%dT%H%M%SZ")
+        uploaded_at = now_dt.isoformat().replace("+00:00", "Z")
         name = f"{db_name}-{stamp}-{src.name}"
         file_id = self._resumable_upload(src, name, folder_id)
 
@@ -1410,15 +1663,47 @@ class ColdStore:
                 "verification mismatch: Drive reports size/md5 that differ from "
                 "the local backup — backup NOT ledgered"
             )
+        meta_key = f"{BACKUP_FRESHNESS_META_PREFIX}{db_name}:{source}"
         conn = self.db()
         with conn:
             self.ledger_add(conn, "upload", size, "backup-upload", name)
+            prev_row = conn.execute(
+                "SELECT value FROM meta WHERE key = ?", (meta_key,)
+            ).fetchone()
+            prev_rec = None
+            if prev_row is not None:
+                try:
+                    prev_rec = json.loads(prev_row["value"])
+                except (TypeError, ValueError):
+                    prev_rec = None
+            freshness = update_freshness_record(
+                prev_rec,
+                family=db_name,
+                source=source,
+                backup_name=name,
+                uploaded_at=uploaded_at,
+                compressed_bytes=size,
+                payload_bytes=payload_bytes,
+                payload_sha256=payload_sha256,
+            )
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?)"
+                " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (
+                    meta_key,
+                    json.dumps(freshness, separators=(",", ":"), sort_keys=True),
+                ),
+            )
         conn.close()
         return {
             "db": db_name,
             "name": name,
             "drive_file_id": file_id,
             "bytes": size,
+            "source": source,
+            "payload_sha256": payload_sha256,
+            "payload_bytes": payload_bytes,
+            "unchanged_streak": freshness["unchanged_streak"],
         }
 
     def list_backups(self, db_name: str | None = None) -> list[dict]:
@@ -2461,6 +2746,46 @@ class ColdStore:
         return outcomes
 
     # ---------------------------------------------------------------- status
+    def backup_health_data(
+        self,
+        *,
+        db_name: str | None = None,
+        now: datetime | None = None,
+        max_unchanged_runs: int = 7,
+        max_unchanged_days: float = 7.0,
+        min_size_ratio: float = 0.5,
+        max_age_hours: float = 36.0,
+        static_dbs: frozenset[str] = frozenset(),
+    ) -> dict:
+        conn = self.db()
+        try:
+            rows = conn.execute(
+                "SELECT key, value FROM meta WHERE key LIKE ?",
+                (f"{BACKUP_FRESHNESS_META_PREFIX}%",),
+            ).fetchall()
+        finally:
+            conn.close()
+        records: list[dict] = []
+        for row in rows:
+            try:
+                rec = json.loads(row["value"])
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(rec, dict):
+                continue
+            if db_name is not None and rec.get("family") != db_name:
+                continue
+            records.append(rec)
+        return evaluate_backup_health(
+            records,
+            now=now or datetime.now(timezone.utc),
+            max_unchanged_runs=max_unchanged_runs,
+            max_unchanged_days=max_unchanged_days,
+            min_size_ratio=min_size_ratio,
+            max_age_hours=max_age_hours,
+            static_dbs=static_dbs,
+        )
+
     def status_data(self) -> dict:
         conn = self.db()
         objects_total = conn.execute("SELECT count(*) n FROM objects").fetchone()["n"]
@@ -2482,6 +2807,7 @@ class ColdStore:
         conn.close()
         hard_stop = acct["daily_upload_hard_stop_bytes"]
         budget = acct["project_budget_bytes"]
+        health = self.backup_health_data()
         return {
             "objects_total": objects_total,
             "objects_cold": objects_cold,
@@ -2495,6 +2821,12 @@ class ColdStore:
             "hard_stop_ok": up_24h < hard_stop,
             "project_budget_bytes": budget,
             "within_budget": cold_bytes + backup_bytes <= budget if budget else True,
+            "backup_freshness": {
+                "total": health["total"],
+                "healthy_count": health["healthy_count"],
+                "anomaly_count": health["anomaly_count"],
+                "healthy": health["healthy"],
+            },
         }
 
 
@@ -2535,7 +2867,9 @@ def _print_evict_scan(scan: list[dict]) -> None:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
-        prog="cold-store", description=__doc__.splitlines()[0]
+        prog="cold-store",
+        description=__doc__.splitlines()[0],
+        allow_abbrev=False,
     )
     parser.add_argument(
         "--home",
@@ -2606,6 +2940,27 @@ def main(argv=None) -> int:
         "backup-d1",
         help="export the D1 cold-store-manifest database and file it as a d1 backup",
     )
+    p_health = sub.add_parser(
+        "backup-health",
+        help="check backup payload freshness for empty, sparse-collapse, frozen, and overdue anomalies",
+    )
+    p_health.add_argument("--db", choices=READ_BACKUP_DBS, default=None)
+    p_health.add_argument(
+        "--archive-dir",
+        default=None,
+        help="scan local dated backup archives offline instead of reading manifest meta",
+    )
+    p_health.add_argument("--max-unchanged-runs", type=int, default=7)
+    p_health.add_argument("--max-unchanged-days", type=float, default=7.0)
+    p_health.add_argument("--min-size-ratio", type=float, default=0.5)
+    p_health.add_argument("--max-age-hours", type=float, default=36.0)
+    p_health.add_argument(
+        "--static-db",
+        action="append",
+        default=[],
+        help="source DB or family:source exempted from frozen-payload detection (repeatable)",
+    )
+    p_health.add_argument("--json", action="store_true", help="emit JSON report")
     p_evict_scan = sub.add_parser(
         "evict-scan",
         help="dry-run: verdict per R2 object — evictable only if cold in a verified bundle, old enough, and not among the newest kept (never deletes)",
@@ -2626,6 +2981,19 @@ def main(argv=None) -> int:
         help="actually delete (without it, prints the scan and exits non-zero)",
     )
     args = parser.parse_args(argv)
+    if args.cmd == "backup-health":
+        if args.max_unchanged_runs < 1:
+            print("usage error: --max-unchanged-runs must be >= 1", file=sys.stderr)
+            return 2
+        if args.max_unchanged_days <= 0:
+            print("usage error: --max-unchanged-days must be > 0", file=sys.stderr)
+            return 2
+        if not (0.0 < args.min_size_ratio <= 1.0):
+            print("usage error: --min-size-ratio must be in (0, 1]", file=sys.stderr)
+            return 2
+        if args.max_age_hours <= 0:
+            print("usage error: --max-age-hours must be > 0", file=sys.stderr)
+            return 2
     store = build_store(args)
     try:
         if args.cmd == "init":
@@ -2687,6 +3055,53 @@ def main(argv=None) -> int:
                 f"daily upload hard stop: {_human(d['daily_upload_hard_stop_bytes'])} — "
                 f"{'OK' if d['hard_stop_ok'] else 'EXCEEDED'}"
             )
+            bf = d.get("backup_freshness") or {}
+            if bf.get("total", 0) > 0:
+                word = "anomaly" if bf["anomaly_count"] == 1 else "anomalies"
+                print(
+                    f"backup freshness: {bf['total']} tracked "
+                    f"({bf['healthy_count']} ok, {bf['anomaly_count']} {word})"
+                )
+        elif args.cmd == "backup-health":
+            static_dbs = frozenset(args.static_db)
+            if args.archive_dir:
+                records = scan_backup_archive_dir(
+                    Path(args.archive_dir), family=args.db or "turso"
+                )
+                report = evaluate_backup_health(
+                    records,
+                    now=datetime.now(timezone.utc),
+                    max_unchanged_runs=args.max_unchanged_runs,
+                    max_unchanged_days=args.max_unchanged_days,
+                    min_size_ratio=args.min_size_ratio,
+                    max_age_hours=args.max_age_hours,
+                    static_dbs=static_dbs,
+                )
+            else:
+                report = store.backup_health_data(
+                    db_name=args.db,
+                    now=datetime.now(timezone.utc),
+                    max_unchanged_runs=args.max_unchanged_runs,
+                    max_unchanged_days=args.max_unchanged_days,
+                    min_size_ratio=args.min_size_ratio,
+                    max_age_hours=args.max_age_hours,
+                    static_dbs=static_dbs,
+                )
+            if args.json:
+                print(json.dumps(report, indent=2, sort_keys=True))
+            else:
+                print(
+                    f"backup health: {report['total']} source(s), "
+                    f"{report['healthy_count']} ok, {report['anomaly_count']} anomaly(ies)"
+                )
+                for s in report["sources"]:
+                    status = "OK" if s["healthy"] else ",".join(s["issues"])
+                    print(
+                        f"  {s['family']}:{s['source']}: {status} "
+                        f"(payload={s['last_payload_bytes']}B, streak={s['unchanged_streak']}, "
+                        f"days={s['unchanged_days']})"
+                    )
+            return 0 if report["healthy"] else 1
         elif args.cmd == "put-backup":
             result = store.put_backup(args.db, args.file)
             print(

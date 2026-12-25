@@ -1,8 +1,7 @@
 import {accountSuffix} from "./identity.mjs";
 import { competitionKey } from "./competition.mjs";
-// The local scorebook is a personal-best table. Reloading a save or
-// drawing a frame twice cannot duplicate a win. Private backup never
-// submits a league result. Only the league buttons can publish a score.
+// The local scorebook caches personal-best records. Reloading a save or
+// drawing a frame twice cannot duplicate a win. Hosted runs sync to Cloudflare automatically.
 import { hasSoloBoard, mergeHistory, scoreHistory, soloFinished, soloPoints } from "./app-services.mjs";
 import { isPoolExcludedId as isPoolApp } from "../replay-viewer.mjs";
 
@@ -765,9 +764,13 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
       lastLevel=level;
       lastHumans=records.humans;
       lastCPU=records.cpu;
-      const user=book.players[book.order[lastSeat-1]] || book.players[book.order[0]];
+      const seatIndex=book.order[lastSeat-1] ?? book.order[0];
+      const user=book.players[seatIndex] || book.players[book.order[0]];
+      const seatName=(seatIndex===book.order[0] && typeof realProfile?.name==="string" && realProfile.name.trim())
+        ? (cleanName(realProfile.name.trim())||realProfile.name.trim())
+        : (user.name==="Player "+(seatIndex+1) ? "Seat "+(seatIndex+1) : user.name);
       const text=finished?"Finished · "+finalScores(id,records).map((s,i)=>"P"+(i+1)+" "+s).join(" · ") :
-        (lastCPU?"CPU "+lastSeat+" thinking…":"P"+lastSeat+" · "+user.name);
+        (lastCPU?"CPU "+lastSeat+" thinking…":"P"+lastSeat+" · "+seatName);
       turn.replaceChildren(node("bdi",text),node("span",levels[level]));
       turn.hidden=false;
     }

@@ -8,21 +8,39 @@ import media_manifest as mm  # noqa: E402
 
 
 def segment(char, start, size, duration=4.0):
-    return {"bao_root": char * 64, "byte_start": start,
-            "byte_end": start + size, "duration_s": duration}
+    return {
+        "bao_root": char * 64,
+        "byte_start": start,
+        "byte_end": start + size,
+        "duration_s": duration,
+    }
 
 
 MANIFEST = {
-    "type": "media.manifest/1", "signer": "did:key:zExample",
+    "type": "media.manifest/1",
+    "signer": "did:key:zExample",
     "signature": "sig",
     "renditions": [
-        {"name": "360p", "bitrate_bps": 800_000, "segments": [
-            segment("a", 0, 1_000_000), segment("b", 1_000_000, 1_000_000)]},
-        {"name": "720p", "bitrate_bps": 2_500_000, "segments": [
-            segment("c", 0, 3_000_000), segment("b", 3_000_000, 1_000_000)]},
+        {
+            "name": "360p",
+            "bitrate_bps": 800_000,
+            "segments": [
+                segment("a", 0, 1_000_000),
+                segment("b", 1_000_000, 1_000_000),
+            ],
+        },
+        {
+            "name": "720p",
+            "bitrate_bps": 2_500_000,
+            "segments": [
+                segment("c", 0, 3_000_000),
+                segment("b", 3_000_000, 1_000_000),
+            ],
+        },
     ],
-    "captions": [{"language": "en-GB", "cap_scope": "world.read",
-                  "bao_root": "d" * 64}],
+    "captions": [
+        {"language": "en-GB", "cap_scope": "world.read", "bao_root": "d" * 64}
+    ],
 }
 
 
@@ -36,8 +54,11 @@ class MediaManifestTest(unittest.TestCase):
         self.assertEqual(summary["findings"], [])
 
     def test_unsigned_or_wrong_type_refused(self):
-        for patch in ({"type": "media.manifest/2"}, {"signer": ""},
-                      {"signature": None}):
+        for patch in (
+            {"type": "media.manifest/2"},
+            {"signer": ""},
+            {"signature": None},
+        ):
             bad = {**copy.deepcopy(MANIFEST), **patch}
             with self.assertRaises(mm.ManifestRefusal, msg=str(patch)):
                 mm.validate_manifest(bad)
@@ -51,7 +72,8 @@ class MediaManifestTest(unittest.TestCase):
     def test_segment_over_blob_ceiling_must_chunk(self):
         bad = copy.deepcopy(MANIFEST)
         bad["renditions"][0]["segments"][0] = segment(
-            "a", 0, mm.SINGLE_BLOB_CEILING + 1)
+            "a", 0, mm.SINGLE_BLOB_CEILING + 1
+        )
         with self.assertRaises(mm.ManifestRefusal):
             mm.validate_manifest(bad)
 
@@ -69,8 +91,11 @@ class MediaManifestTest(unittest.TestCase):
             mm.validate_manifest(bad)
 
     def test_caption_tracks_need_language_and_scope(self):
-        for patch in ({"language": "not a tag!"}, {"cap_scope": ""},
-                      {"bao_root": "xyz"}):
+        for patch in (
+            {"language": "not a tag!"},
+            {"cap_scope": ""},
+            {"bao_root": "xyz"},
+        ):
             bad = copy.deepcopy(MANIFEST)
             bad["captions"][0].update(patch)
             with self.assertRaises(mm.ManifestRefusal, msg=str(patch)):

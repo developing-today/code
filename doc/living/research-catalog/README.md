@@ -12,6 +12,10 @@ Living, cross-domain research section covering every game/platform, software/too
 >
 > **Zero duplication:** canonical per-game and platform docs for the 1,214-entry ROC Arcade Catalog live in `doc/roc-arcade-program/games/` (see [`games/README.md`](games/README.md)). Dated Phase 1 research records live in `doc/2026-12-02T19-30-00Z_research_track-*/`.
 
+## Synchronized Status Tracker & Queue
+
+- Multi-lane tracker & queue (Lanes 1–4): [`STATUS.md`](STATUS.md)
+
 ## Template & Badge Convention
 
 - Template: [`TEMPLATE.md`](TEMPLATE.md)
@@ -32,6 +36,10 @@ Living, cross-domain research section covering every game/platform, software/too
 
 ## Change log
 
+- r2 (2026-12-20): Added synchronized multi-lane [`STATUS.md`](STATUS.md); Lane 3 Batch 001 added deep entries (`zig`, `dynamic-linking-abi-boundaries`), refreshed `roc` to `Deep Research Complete`, and added cross-linked starter drafts (`rust`, `android-ndk-jni`, `openblas`).
 - r1 (2026-12-20): Created living Research Catalog structure with template, five category indexes, and 26 initial entries grounded in verified repo state.
 - r2 (2026-12-20): Wave 5 recursive exploration Passes 1 & 2 under Root Epic `#28659` — **34 total entries** (+8 starter drafts, 5 next-wave discoveries queued in `program-status-tracker/README.md`).
 - r3 (2026-12-23): Pass 3 recursive exploration under `#29321` / `#28659` — **39 total entries** (+5 starter drafts: `gopher-gemini-spartan`, `quic-masque-relays`, `ecs-archetype-rollback`, `content-addressed-bao-merkle`, `wfp-dynamic-dispatch-isolation`).
+  revision: 2
+  | **Software / Tools / Libraries** | [`software-tools/README.md`](software-tools/README.md) | `roc` (deep), `zig` (deep), `iroh`, `cloudflare-workerd`, `turso-libsql`, `prosemirror`, `mcpx`, `rust` (draft), `android-ndk-jni` (draft), `openblas` (draft), `agent-fs` (draft), `llm-wiki` (draft), `openfeature-otel` (draft) |
+  | **Topics / Concepts** | [`topics-concepts/README.md`](topics-concepts/README.md) | `dynamic-linking-abi-boundaries` (deep), `deterministic-replay-overlays`, `multi-transport-carriers`, `signed-validators-offline-audit`, `graph-sharding-100m-to-1b`, `version-algebra-git-tags` |

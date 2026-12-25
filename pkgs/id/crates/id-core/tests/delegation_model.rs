@@ -287,6 +287,55 @@ fn a_child_cannot_exceed_its_parent() {
 }
 
 #[test]
+fn a_child_cannot_widen_its_parent_time_window() {
+    let mut set = DelegationSet::new();
+    let mut root = GrantSpec::new(0, 1, None);
+    root.perms = Permissions::of(&[Permission::Read, Permission::Delegate]);
+    root.scope = scope(&[&[1]]);
+    root.window = (500, 1_500);
+    let root = admit(&mut set, &root);
+
+    let mut earlier_start = GrantSpec::new(1, 2, Some(root));
+    earlier_start.perms = Permissions::of(&[Permission::Read]);
+    earlier_start.scope = scope(&[&[1, 2]]);
+    earlier_start.window = (499, 1_500);
+    earlier_start.nonce = 1;
+    let earlier_start = admit(&mut set, &earlier_start);
+
+    let mut later_expiry = GrantSpec::new(1, 2, Some(root));
+    later_expiry.perms = Permissions::of(&[Permission::Read]);
+    later_expiry.scope = scope(&[&[1, 2]]);
+    later_expiry.window = (500, 1_501);
+    later_expiry.nonce = 2;
+    let later_expiry = admit(&mut set, &later_expiry);
+
+    let mut narrowed = GrantSpec::new(1, 2, Some(root));
+    narrowed.perms = Permissions::of(&[Permission::Read]);
+    narrowed.scope = scope(&[&[1, 2]]);
+    narrowed.window = (600, 1_400);
+    narrowed.nonce = 3;
+    let narrowed = admit(&mut set, &narrowed);
+
+    let p = Profile::INITIAL;
+    let read = request(2, &[1, 2], Permission::Read);
+    assert_eq!(
+        set.authorize(&read, Some(&earlier_start), NOW, &p),
+        Err(DelegationError::ScopeExceeded)
+    );
+    assert_eq!(
+        set.authorize(&read, Some(&later_expiry), NOW, &p),
+        Err(DelegationError::ScopeExceeded)
+    );
+    assert_eq!(
+        set.authorize(&read, Some(&narrowed), NOW, &p),
+        Ok(Authority::Delegated {
+            depth: 2,
+            stale: false,
+        })
+    );
+}
+
+#[test]
 fn a_root_must_come_from_the_space_key() {
     let mut set = DelegationSet::new();
     let root = admit(&mut set, &GrantSpec::new(1, 2, None));
@@ -1014,7 +1063,8 @@ fn model(grants: &[MGrant], r: &MRequest) -> Result<Option<(usize, bool)>, &'sta
             if c.perms & !g.perms != 0 {
                 return Err("permission_exceeded");
             }
-            if !c.prefixes.iter().all(|p| m_covers(&g.prefixes, p)) {
+            if !c.prefixes.iter().all(|p| m_covers(&g.prefixes, p)) || c.nb < g.nb || c.exp > g.exp
+            {
                 return Err("scope_exceeded");
             }
         }

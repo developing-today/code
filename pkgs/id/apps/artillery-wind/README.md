@@ -8,14 +8,15 @@ The computer answers each of your shots in the same wind, then the wind changes.
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "artillery-wind"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, web route `/artillery-wind`):
+Declared in `app.toml` (`[app]`: `id = "artillery-wind"`, `name = "Artillery Duel"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`; `[program]`: `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]`: `mode = "adapter"`, `route = "/artillery-wind"`):
 
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/artillery-wind-web.wasm`), `roc-stdio` (`stdio/main.roc`), plus gateway platforms `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `{"v":1,"subscribe":[],"requests":[]}` from `wants`)
+- **Records & snapshots:** `records` emits `Record.completion` with fields `volley`, `round`, `closest`; `snapshot`/`restore` replay `AW1` input tapes (90 seeds, 3 difficulty levels, 2400-input budget)
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path; `game/Game.roc` contains 19 inline `expect` checks):
+From the repository root (remote CI is the supported verification path; `game/Game.roc` contains 31 inline `expect` checks):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/artillery-wind/game/main.roc
@@ -23,3 +24,5 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/artillery-wind/program/build.s
 nix develop ./pkgs/id --command bash pkgs/id/apps/artillery-wind/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/artillery-wind/stdio/build.sh
 ```
+
+Buttons/words (`[angle-][angle+] [power-][power+] [FIRE]`, `fire`, `power+5`) canonicalise to the tape keys; miss distance and win prize show live; `next` after a result deals a new field, reset keeps the level.

@@ -40,3 +40,8 @@ This supplement synthesizes dynamic PersistentVolume provisioning semantics in `
 
 - [Storage Classes -- Kubernetes Documentation](https://kubernetes.io/docs/concepts/storage/storage-classes/)
 - [`StorageClass` v1 API Reference -- Kubernetes Documentation](https://kubernetes.io/docs/reference/kubernetes-api/storage/storage-class-v1/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Pods stuck `Pending` with `volume node affinity conflict` | Multi-zone cluster uses `volumeBindingMode: Immediate` with zonal block storage | Set `volumeBindingMode: WaitForFirstConsumer` on all zonal/topology-constrained `StorageClass` definitions |
+  | Accidental permanent data loss on PVC deletion | Dynamically provisioned PVs inherit default `reclaimPolicy: Delete` | Set `reclaimPolicy: Retain` on database and stateful production `StorageClass` profiles |
+  | Inability to grow full volumes online | `allowVolumeExpansion` omitted (defaults to `false`) on immutable `StorageClass` | Explicitly enable `allowVolumeExpansion: true` when defining CSI-backed classes |

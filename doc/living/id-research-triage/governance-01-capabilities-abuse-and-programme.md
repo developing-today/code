@@ -38,3 +38,12 @@
 - **Sources**: `pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)`
 - **Acceptance criteria**:
   1. Add a lightweight reflection-memo template and checklist step to the aggregation pass runbook covering 3-month, 1-year, 2-year, and 5-year routine-user expectations.
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0477` | 2 | **Flagged: `status=open-issue` (backfill TOML link)** | Governance as declared capabilities is marked `status = "open-issue"` without an `issue` number (related to `#21495`); backfill TOML. |
+     | `IDEA-0478` | 3 | **Clustered -> Packet G0-A** | Operator-as-participant tooling (Habitat Oracle model: bounded, visible in-world powers distinct from host administration). |
+     | `IDEA-0488` | 2 | **Deduped -> open `#21550`** | Moderation apps with a declared mandate are covered by `#21550` (`id.label/1` moderation labeler protocol and composable Level 4 Roc moderation apps). |
+     | `IDEA-0508` | 2 | **Flagged: `status=open-issue` (backfill TOML link)** | Account governance surface (who can sign, deny, help) is marked `status = "open-issue"` without an `issue` number; backfill TOML. |
+     | `IDEA-0509` | 2 | **Flagged: `status=open-issue` (backfill TOML link)** | World governance as chain events is marked `status = "open-issue"` without an `issue` number (related to `#21495`); backfill TOML. |
+     | `IDEA-0510` | 1 | **Flagged: `status=open-issue` (backfill TOML link)** | Abuse controls at the grant (`abuse`) is marked `status = "open-issue"` without an `issue` number; backfill TOML. |
+     | `IDEA-0523` | 2 | **Clustered -> Packet G0-B** | Institutionalise the reflection loop (`programme`): recurring 3m/1y/2y/5y user-expectation memo folded into each aggregation pass. |

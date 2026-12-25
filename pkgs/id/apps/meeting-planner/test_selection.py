@@ -14,7 +14,10 @@ from urllib.request import urlopen
 import unittest
 from unittest.mock import patch
 
-from planner import Handler as PlannerHttpHandler, MAX_SELECTION_FILE_BYTES, PORTABLE, REVIEW, selection_page
+from planner import (
+    ARCADE_ROUND_SPECS, ArcadeGame, Handler as PlannerHttpHandler,
+    MAX_SELECTION_FILE_BYTES, PORTABLE, REVIEW, selection_page,
+)
 from selection import (
     ACTION,
     CONTENT_TYPE,
@@ -382,6 +385,146 @@ class PortableDownloadTests(unittest.TestCase):
         rendered = selection_page(value, resolution, draft, "UTC").decode("utf-8")
         self.assertIn(f'href="{PORTABLE}?date=2026-03-08&amp;expires_at=', rendered)
         self.assertIn("Download date selection (JSON)", rendered)
+
+
+class ArcadeQuarterTests(unittest.TestCase):
+    """Arcade Quarter: rounds come from the planner's working-hours logic."""
+
+    def fitting_labels(self, game):
+        # Independently re-check every listed local time against the stated
+        # rule, parsing only what the prompt shows the player.
+        fitting = []
+        for choice in game.choices:
+            ok = True
+            for line in choice.lines:
+                match = re.search(
+                    r"(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{4}-\d{2}-\d{2} "
+                    r"(\d{2}):(\d{2})–(?:\w{3} \d{4}-\d{2}-\d{2} )?(\d{2}):(\d{2})$",
+                    line)
+                self.assertIsNotNone(match, line)
+                weekday, start_h, start_m, end_h, end_m = match.groups()
+                if (weekday in ("Sat", "Sun")
+                        or int(start_h) * 60 + int(start_m) < 9 * 60
+                        or int(end_h) * 60 + int(end_m) > 17 * 60
+                        or "–" in line and re.search(r"–\w{3} ", line)):
+                    ok = False
+            if ok:
+                fitting.append(choice.label)
+        return fitting
+
+    def test_each_round_has_exactly_one_fitting_start_and_prompt_hides_it(self):
+        game = ArcadeGame(seed=7)
+        seen_choice_counts = []
+        while True:
+            fitting = self.fitting_labels(game)
+            self.assertEqual(len(fitting), 1, game.prompt())
+            prompt = game.prompt()
+            for choice in game.choices:
+                self.assertIn(f"[{choice.label}]", prompt)
+            # No marker singles out the fitting start in the prompt.
+            self.assertNotIn("correct", prompt.lower())
+            self.assertNotIn("answer", prompt.lower())
+            for button in ("[H] hint", "[N] next", "[R] restart", "[Q] quit"):
+                self.assertIn(button, prompt)
+            seen_choice_counts.append(len(game.choices))
+            result = game.act(fitting[0])
+            self.assertTrue(result.correct, result.message)
+            if game.status == "won":
+                break
+            self.assertEqual(game.status, "awaiting-next")
+            game.act("N")
+        self.assertEqual(seen_choice_counts,
+                         [spec[4] for spec in ARCADE_ROUND_SPECS])
+        # Escalation: later rounds are at least as wide/long as earlier ones.
+        zone_counts = [spec[2].count(",") + 2 for spec in ARCADE_ROUND_SPECS]
+        durations = [int(spec[3]) for spec in ARCADE_ROUND_SPECS]
+        self.assertEqual(zone_counts, sorted(zone_counts))
+        self.assertEqual(durations, sorted(durations))
+
+    def test_playing_correctly_wins_with_escalating_score(self):
+        game = ArcadeGame(seed=3)
+        scores = []
+        while game.status != "won":
+            if game.status == "awaiting-next":
+                game.next_round()
+                continue
+            result = game.choose(self.fitting_labels(game)[0])
+            self.assertTrue(result.correct, result.message)
+            scores.append(game.score)
+        self.assertEqual(game.status, "won")
+        self.assertEqual(len(scores), game.total_rounds)
+        gains = [scores[0]] + [b - a for a, b in zip(scores, scores[1:])]
+        self.assertEqual(gains, sorted(gains))
+        self.assertGreater(gains[-1], gains[0])
+        self.assertEqual(game.lives, 3)
+        # Further picks after winning are invalid, restart resets cleanly.
+        self.assertIn("Invalid", game.act("A").message)
+        game.act("R")
+        self.assertEqual((game.score, game.lives, game.round_number, game.status),
+                         (0, 3, 1, "playing"))
+
+    def test_playing_wrong_loses_all_lives_and_ends_game(self):
+        game = ArcadeGame(seed=3)
+        while game.status == "playing":
+            fitting = self.fitting_labels(game)[0]
+            wrong = next(c.label for c in game.choices
+                         if c.label != fitting and c.label not in game.eliminated)
+            result = game.act(wrong)
+            self.assertFalse(result.correct, result.message)
+        self.assertEqual(game.status, "lost")
+        self.assertEqual(game.lives, 0)
+        self.assertLess(game.score, 0)
+        score = game.score
+        self.assertIn("Invalid", game.act("A").message)
+        self.assertEqual(game.score, score)
+        game.act("restart")
+        self.assertEqual((game.score, game.lives, game.status), (0, 3, "playing"))
+
+    def test_hint_costs_points_escalates_and_never_gives_answer_away(self):
+        game = ArcadeGame(seed=1)
+        first_cost = game.hint_cost
+        result = game.hint()
+        self.assertEqual(game.score, -first_cost)
+        self.assertIn(f"-{first_cost} pts", result.message)
+        self.assertEqual(len(game.eliminated), 1)
+        self.assertNotIn(self.fitting_labels(game)[0], game.eliminated)
+        self.assertGreater(game.hint_cost, first_cost)
+        # Buy hints until two starts remain; the next is refused, uncharged.
+        while len(game.choices) - len(game.eliminated) > 2:
+            game.hint()
+        score = game.score
+        refused = game.hint()
+        self.assertIn("refused", refused.message)
+        self.assertEqual(game.score, score)
+        self.assertEqual(len(game.choices) - len(game.eliminated), 2)
+
+    def test_invalid_buttons_cost_nothing(self):
+        game = ArcadeGame(seed=1)
+        for move in ("", "Z", "next", "maybe"):
+            result = game.act(move)
+            self.assertIn("Invalid", result.message)
+            self.assertEqual((game.score, game.lives, game.status), (0, 3, "playing"))
+        wrong = next(c.label for c in game.choices
+                     if c.label != self.fitting_labels(game)[0])
+        game.act(wrong)
+        score, lives = game.score, game.lives
+        self.assertIn("already eliminated", game.act(wrong).message)
+        self.assertEqual((game.score, game.lives), (score, lives))
+
+    def test_terminal_arcade_lists_buttons_and_handles_scripted_play(self):
+        result = subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("planner.py")),
+             "arcade", "--seed", "1", "--actions", "Z,H,R,Q"],
+            capture_output=True, text=True, check=False, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Arcade Quarter — round 1/", result.stdout)
+        self.assertIn("[A]", result.stdout)
+        self.assertIn("[H] hint", result.stdout)
+        self.assertIn("Invalid:", result.stdout)
+        self.assertIn("Hint (-30 pts)", result.stdout)
+        self.assertIn("New game.", result.stdout)
+        self.assertIn("Quit.", result.stdout)
 
 
 if __name__ == "__main__":

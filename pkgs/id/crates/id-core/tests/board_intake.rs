@@ -95,13 +95,13 @@ fn board() -> (IntakeQueue, SigningKey, SigningKey, SigningKey) {
 fn a_submission_waits_in_the_queue_until_admitted() {
     let (mut queue, _owner, curator, _stranger) = board();
     assert_eq!(queue.pending().len(), 1);
-    assert!(queue.admitted().is_empty());
+    assert_eq!(queue.admitted(), [] as [&board_intake::Submission; 0]);
 
     let status = queue
         .apply(decision(&curator, [7; 32], IntakeAction::Admit, 1))
         .unwrap();
     assert_eq!(status, SubmissionStatus::Admitted);
-    assert!(queue.pending().is_empty());
+    assert_eq!(queue.pending(), [] as [&board_intake::Submission; 0]);
     assert_eq!(queue.admitted()[0].post_uri, POST);
 }
 
@@ -117,7 +117,7 @@ fn unadmit_reverses_admission_and_keeps_the_history() {
             .unwrap(),
         SubmissionStatus::Unadmitted
     );
-    assert!(queue.admitted().is_empty());
+    assert_eq!(queue.admitted(), [] as [&board_intake::Submission; 0]);
     assert_eq!(queue.unadmitted().len(), 1);
     // And back again: unadmit is reversible too.
     assert_eq!(
@@ -152,7 +152,7 @@ fn unadmit_while_pending_declines() {
             .unwrap(),
         SubmissionStatus::Unadmitted
     );
-    assert!(queue.pending().is_empty());
+    assert_eq!(queue.pending(), [] as [&board_intake::Submission; 0]);
 }
 
 #[test]

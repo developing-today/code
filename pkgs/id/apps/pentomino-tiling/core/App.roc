@@ -26,6 +26,12 @@ import kit.Panel
 ##   that covers the first empty cell. Hints are counted.
 ## - The rectangle is tiled when all twelve pieces are placed. Any tiling
 ##   counts, not only the one hints follow. `next` deals the next puzzle.
+## - Arcade pressure: each puzzle has a move budget (48 on puzzle 1,
+##   shrinking to 30) counting accepted place/remove/undo/hint moves.
+##   Running out before tiling loses the puzzle; `retry` redeals the same
+##   puzzle (seed, viewer and tally kept) and `next` skips to a new one.
+##   Hints are capped per puzzle (12, then 9, 6, 4, then 3) and their
+##   score cost rises by 50 a puzzle, so hint-spam stops working.
 ## - Views and records show the board, the tray and the tally, never the
 ##   tiling that hints follow.
 
@@ -43,6 +49,10 @@ Model : {
     phase : Str,
     solved : U64,
     hints : U64,
+    puzzle_hints : U64,
+    puzzle_moves : U64,
+    spent : U64,
+    lost : U64,
     viewer : Str,
     moves : List(Str),
     journal : List(Str),
@@ -131,6 +141,10 @@ new_match = |seed, viewer| {
         phase: "tile",
         solved: 0,
         hints: 0,
+        puzzle_hints: 0,
+        puzzle_moves: 0,
+        spent: 0,
+        lost: 0,
         viewer: viewer,
         moves: [],
         journal: [],
@@ -194,6 +208,12 @@ shape_text = |shape_cells| {
     Str.join_with(List.map(RocList.indices(h), |r| RocText.text_of(List.map(RocList.indices(w), |c| if List.any(shape_cells, |x| x == { r: r, c: c }) { 35 } else { 46 }))), "/")
 }
 
+is_digits : Str -> Bool
+is_digits = |text| {
+    bytes = Str.to_utf8(text)
+    !(List.is_empty(bytes)) and List.all(bytes, |b| b >= 48 and b <= 57)
+}
+
 letter : U8 -> Str
 letter = |p| RocText.text_of([p])
 
@@ -228,36 +248,63 @@ deal = |model| {
             solution: flat_map(turned, Str.to_utf8),
             placed: [],
             phase: "tile",
+            puzzle_hints: 0,
+            puzzle_moves: 0,
         },
         "puzzle ${U64.to_str(puzzle)}: ${U64.to_str(height)} by ${U64.to_str(width)}",
     )
-    { ..dealt, last_msg: "DEAL puzzle ${U64.to_str(puzzle)} ${U64.to_str(height)}x${U64.to_str(width)}" }
+    { ..dealt, last_msg: "DEAL puzzle ${U64.to_str(puzzle)} ${U64.to_str(height)}x${U64.to_str(width)} goal: tile it within ${U64.to_str(budget(puzzle))} moves, at most ${U64.to_str(hint_cap(puzzle))} hints" }
 }
+
+## Accepted place/remove/undo/hint moves allowed on a puzzle: 48 at
+## first, two fewer a puzzle, never under 30.
+budget : U64 -> U64
+budget = |puzzle| if puzzle >= 10 { 30 } else { 50 - puzzle * 2 }
+
+## Hints allowed on a puzzle; the first puzzle may be hint-tiled whole,
+## later ones may not.
+hint_cap : U64 -> U64
+hint_cap = |puzzle| if puzzle <= 1 { 12 } else if puzzle == 2 { 9 } else if puzzle == 3 { 6 } else if puzzle == 4 { 4 } else { 3 }
+
+## Score one hint costs on a puzzle.
+hint_cost : U64 -> U64
+hint_cost = |puzzle| 150 + (if puzzle == 0 { 0 } else { puzzle - 1 }) * 50
 
 # --- Command dispatch --------------------------------------------------------
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
     cmd = Line.parse_line(raw)
-    next = match cmd.command {
-        "" => model
-        "as" => handle_as(model, arg(cmd.args, 0))
-        "show" => handle_show(model, arg(cmd.args, 0))
-        "place" => act(model, Str.join_with(List.prepend(cmd.args, "place"), " "))
-        "remove" => act(model, Str.join_with(List.prepend(cmd.args, "remove"), " "))
-        "undo" => act(model, Str.join_with(List.prepend(cmd.args, "undo"), " "))
-        "hint" => act(model, Str.join_with(List.prepend(cmd.args, "hint"), " "))
-        "next" => act(model, Str.join_with(List.prepend(cmd.args, "next"), " "))
-        "new" => handle_new(model, arg(cmd.args, 0))
-        "help" => { ..model, last_msg: help_text }
-        "quit" => { ..model, last_msg: "BYE pentomino-tiling" }
-        _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
+    if cmd.command == "reset" {
+        if List.is_empty(cmd.args) {
+            fresh = new_match(model.seed, model.viewer)
+            { ..fresh, last_msg: "RESET match, viewer ${model.viewer} kept; ${fresh.last_msg}" }
+        } else {
+            fail(model, "usage_reset_takes_no_arguments")
+        }
+    } else {
+        next = match cmd.command {
+            "" => model
+            "as" => if List.len(cmd.args) == 1 { handle_as(model, RocText.lowercase(arg(cmd.args, 0))) } else { fail(model, "usage_as_p1_or_spectator") }
+            "show" => if List.len(cmd.args) == 1 { handle_show(model, arg(cmd.args, 0)) } else { fail(model, "usage_show_piece") }
+            "place" => act(model, Str.join_with(List.prepend(cmd.args, "place"), " "))
+            "remove" => act(model, Str.join_with(List.prepend(cmd.args, "remove"), " "))
+            "undo" => act(model, Str.join_with(List.prepend(cmd.args, "undo"), " "))
+            "hint" => act(model, Str.join_with(List.prepend(cmd.args, "hint"), " "))
+            "next" => act(model, Str.join_with(List.prepend(cmd.args, "next"), " "))
+            "retry" => act(model, Str.join_with(List.prepend(cmd.args, "retry"), " "))
+            "new" => if List.len(cmd.args) == 1 { handle_new(model, arg(cmd.args, 0)) } else { fail(model, "usage_new_seed") }
+            "help" => if List.is_empty(cmd.args) { { ..model, last_msg: help_text } } else { fail(model, "usage_help_takes_no_arguments") }
+            "usage" => if List.is_empty(cmd.args) { { ..model, last_msg: help_text } } else { fail(model, "usage_help_takes_no_arguments") }
+            "quit" => if List.is_empty(cmd.args) { { ..model, last_msg: "BYE pentomino-tiling" } } else { fail(model, "usage_quit_takes_no_arguments") }
+            _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
+        }
+        if cmd.command == "" { next } else { { ..next, steps: next.steps + 1 } }
     }
-    if cmd.command == "" { next } else { { ..next, steps: next.steps + 1 } }
 }
 
 help_text : Str
-help_text = "COMMANDS: as p1|spectator | show <piece> | place <piece> <orientation> <row> <col> | remove <piece> | undo | hint | next | new <seed> | quit. Pieces are F I L N P T U V W X Y Z; rows and columns count from 0"
+help_text = "COMMANDS: as p1|spectator | show <piece> | place <piece> <orientation> <row> <col> | remove <piece> | undo | hint | next | retry | new <seed> | reset | help | usage | quit. Pieces are F I L N P T U V W X Y Z; rows and columns count from 0; tile within the move budget or the puzzle is lost"
 
 handle_as : Model, Str -> Model
 handle_as = |model, who| {
@@ -282,7 +329,7 @@ handle_show = |model, text| {
 handle_new : Model, Str -> Model
 handle_new = |model, seed_text| {
     seed = RocText.digits_u64_or(seed_text, 12, 0)
-    if seed == 0 {
+    if seed == 0 or seed % 1000000007 == 0 {
         { ..model, last_msg: "ERROR: invalid_seed" }
     } else {
         fresh = new_match(seed % 1000000007, model.viewer)
@@ -304,20 +351,39 @@ act = |model, text| {
         fail(model, "match_too_long")
     } else {
         moved = match arg(words, 0) {
-            "place" => do_place(model, arg(words, 1), arg(words, 2), arg(words, 3), arg(words, 4))
-            "remove" => do_remove(model, arg(words, 1))
-            "undo" => do_undo(model)
-            "hint" => do_hint(model)
-            "next" => do_next(model)
+            "place" => if List.len(words) == 5 { do_place(model, arg(words, 1), arg(words, 2), arg(words, 3), arg(words, 4)) } else { fail(model, "usage_place_piece_orientation_row_col") }
+            "remove" => if List.len(words) == 2 { do_remove(model, arg(words, 1)) } else { fail(model, "usage_remove_piece") }
+            "undo" => if List.len(words) == 1 { do_undo(model) } else { fail(model, "usage_undo_takes_no_arguments") }
+            "hint" => if List.len(words) == 1 { do_hint(model) } else { fail(model, "usage_hint_takes_no_arguments") }
+            "next" => if List.len(words) == 1 { do_next(model) } else { fail(model, "usage_next_takes_no_arguments") }
+            "retry" => if List.len(words) == 1 { do_retry(model) } else { fail(model, "usage_retry_takes_no_arguments") }
             _ => fail(model, "unknown_move")
         }
         if Str.starts_with(moved.last_msg, "ERROR") {
             moved
         } else {
-            { ..moved, moves: List.append(model.moves, Str.join_with(words, " ")) }
+            counted = if List.contains(["place", "remove", "undo", "hint"], arg(words, 0)) {
+                used = moved.puzzle_moves + 1
+                left = if budget(moved.puzzle) > used { budget(moved.puzzle) - used } else { 0 }
+                if moved.phase == "tile" and left == 0 {
+                    lost = log({ ..moved, puzzle_moves: used, phase: "lost", lost: moved.lost + 1 }, "puzzle ${U64.to_str(moved.puzzle)} lost: move budget spent")
+                    { ..lost, last_msg: "${moved.last_msg} LOST puzzle ${U64.to_str(moved.puzzle)}: ${U64.to_str(budget(moved.puzzle))}-move budget spent with ${U64.to_str(List.len(covered(moved)))} of 60 cells covered; say retry to redeal it or next to skip it" }
+                } else if moved.phase == "tile" and left <= 6 {
+                    { ..moved, puzzle_moves: used, last_msg: "${moved.last_msg} (${U64.to_str(left)} moves left)" }
+                } else {
+                    { ..moved, puzzle_moves: used }
+                }
+            } else {
+                moved
+            }
+            { ..counted, moves: List.append(model.moves, Str.join_with(words, " ")) }
         }
     }
 }
+
+## Why a tiling move is refused right now, or "" while tiling.
+phase_block : Model -> Str
+phase_block = |model| if model.phase == "done" { "tiled_say_next" } else if model.phase == "lost" { "lost_say_retry_or_next" } else { "" }
 
 covered : Model -> List(U64)
 covered = |model| flat_map(model.placed, |pl| pl.cells)
@@ -331,7 +397,7 @@ put = |model, p, spots, said| {
     grown = { ..model, placed: List.append(model.placed, { piece: p, cells: spots }) }
     if List.len(grown.placed) == List.len(names) {
         done = log({ ..grown, phase: "done", solved: grown.solved + 1 }, "puzzle ${U64.to_str(grown.puzzle)} tiled")
-        { ..done, last_msg: "${said} TILED puzzle ${U64.to_str(grown.puzzle)}" }
+        { ..done, last_msg: "${said} TILED puzzle ${U64.to_str(grown.puzzle)} in ${U64.to_str(grown.puzzle_moves + 1)} of ${U64.to_str(budget(grown.puzzle))} moves score=${U64.to_str(score(done))} grade=${grade(done)} say next" }
     } else {
         { ..grown, last_msg: said }
     }
@@ -348,8 +414,10 @@ do_place = |model, piece_text, orient_text, row_text, col_text| {
     fits = List.all(chosen, |x| x.r + row < model.rows and x.c + col < model.cols)
     spots = List.map(chosen, |x| (x.r + row) * model.cols + x.c + col)
     taken = covered(model)
-    if model.phase != "tile" {
-        fail(model, "tiled_say_next")
+    if !(is_digits(orient_text) and is_digits(row_text) and is_digits(col_text)) {
+        fail(model, "invalid_number_orientation_row_col_must_be_digits")
+    } else if phase_block(model) != "" {
+        fail(model, phase_block(model))
     } else if p == 0 {
         fail(model, "unknown_piece")
     } else if in_use(model, p) {
@@ -358,7 +426,7 @@ do_place = |model, piece_text, orient_text, row_text, col_text| {
         fail(model, "bad_orientation")
     } else if !(fits) {
         fail(model, "off_board")
-    } else if List.any(spots, |i| holds(taken, i)) {
+    } else if List.any(spots, |i| List.contains(taken, i)) {
         fail(model, "overlap")
     } else {
         put(model, p, spots, "PLACE ${letter(p)} ${U64.to_str(o)} at row ${U64.to_str(row)} col ${U64.to_str(col)}")
@@ -371,8 +439,8 @@ take_back = |model, p, said| { ..model, placed: List.keep_if(model.placed, |pl| 
 do_remove : Model, Str -> Model
 do_remove = |model, piece_text| {
     p = piece_of(piece_text)
-    if model.phase != "tile" {
-        fail(model, "tiled_say_next")
+    if phase_block(model) != "" {
+        fail(model, phase_block(model))
     } else if p == 0 {
         fail(model, "unknown_piece")
     } else if !(in_use(model, p)) {
@@ -385,8 +453,8 @@ do_remove = |model, piece_text| {
 do_undo : Model -> Model
 do_undo = |model| {
     when_last = List.last(model.placed)
-    if model.phase != "tile" {
-        fail(model, "tiled_say_next")
+    if phase_block(model) != "" {
+        fail(model, phase_block(model))
     } else {
         match when_last {
             Ok(pl) => take_back(model, pl.piece, "UNDO ${letter(pl.piece)}")
@@ -403,34 +471,64 @@ do_hint : Model -> Model
 do_hint = |model| {
     wrong = List.keep_if(model.placed, |pl| List.any(pl.cells, |i| wanted_at(model, i) != pl.piece))
     taken = covered(model)
-    empty = List.keep_if(RocList.indices(model.rows * model.cols), |i| !(holds(taken, i)))
-    if model.phase != "tile" {
-        fail(model, "tiled_say_next")
+    empty = List.keep_if(RocList.indices(model.rows * model.cols), |i| !(List.contains(taken, i)))
+    if phase_block(model) != "" {
+        fail(model, phase_block(model))
+    } else if model.puzzle_hints >= hint_cap(model.puzzle) {
+        fail(model, "hint_limit_${U64.to_str(hint_cap(model.puzzle))}_reached_place_by_hand_or_retry")
     } else {
+        cost = hint_cost(model.puzzle)
+        charged = { ..model, hints: model.hints + 1, puzzle_hints: model.puzzle_hints + 1, spent: model.spent + cost }
         match List.first(wrong) {
             Ok(pl) => {
-                back = take_back(model, pl.piece, "HINT remove ${letter(pl.piece)}")
-                log({ ..back, hints: model.hints + 1 }, "hint: remove ${letter(pl.piece)}")
+                back = take_back(charged, pl.piece, "HINT remove ${letter(pl.piece)} (-${U64.to_str(cost)}, ${U64.to_str(hint_cap(model.puzzle) - charged.puzzle_hints)} hints left)")
+                log(back, "hint: remove ${letter(pl.piece)}")
             }
             Err(_) => {
                 p = wanted_at(model, List.first(empty) ?? 0)
                 spots = List.keep_if(RocList.indices(model.rows * model.cols), |i| wanted_at(model, i) == p)
-                hinted = log({ ..model, hints: model.hints + 1 }, "hint: place ${letter(p)}")
-                put(hinted, p, spots, "HINT place ${letter(p)}")
+                hinted = log(charged, "hint: place ${letter(p)}")
+                put(hinted, p, spots, "HINT place ${letter(p)} (-${U64.to_str(cost)}, ${U64.to_str(hint_cap(model.puzzle) - charged.puzzle_hints)} hints left)")
             }
         }
     }
 }
 
 do_next : Model -> Model
-do_next = |model| if model.phase == "tile" { fail(model, "puzzle_in_progress") } else { deal(model) }
+do_next = |model| if model.phase == "tile" { fail(model, "puzzle_in_progress_finish_lose_or_retry_it_first") } else { deal(model) }
+
+## Redeal the same puzzle with a fresh board and move budget. Seed,
+## viewer, tally, hints already spent and their score cost are kept, so
+## retrying cannot launder a hint-bought grade.
+do_retry : Model -> Model
+do_retry = |model| {
+    if model.phase == "done" {
+        fail(model, "tiled_say_next")
+    } else {
+        fresh = log({ ..model, placed: [], phase: "tile", puzzle_moves: 0 }, "puzzle ${U64.to_str(model.puzzle)} retried")
+        { ..fresh, last_msg: "RETRY puzzle ${U64.to_str(model.puzzle)} ${U64.to_str(model.rows)}x${U64.to_str(model.cols)}: board cleared, ${U64.to_str(budget(model.puzzle))} moves, ${U64.to_str(hint_cap(model.puzzle) - model.puzzle_hints)} hints left" }
+    }
+}
+
+## Live arcade score, kept across puzzles: 500 a tiled puzzle, 10 a
+## covered cell and 50 a placed piece on the current board, minus every
+## hint's cost (150 on puzzle 1, 50 more a puzzle after that).
+score : Model -> U64
+score = |model| {
+    gain = model.solved * 500 + if model.phase == "done" { 0 } else { List.len(covered(model)) * 10 + List.len(model.placed) * 50 }
+    if gain > model.spent { gain - model.spent } else { 0 }
+}
+
+## Grade for the current puzzle, by hints taken on it (retry keeps them).
+grade : Model -> Str
+grade = |model| if model.puzzle_hints == 0 { "S" } else if model.puzzle_hints <= 2 { "A" } else if model.puzzle_hints <= 5 { "B" } else { "C" }
 
 # --- Projection ----------------------------------------------------------------
 
 ## The piece on a cell, or a dot.
 owner : Model, U64 -> Str
 owner = |model, i| {
-    found = List.keep_if(model.placed, |pl| holds(pl.cells, i))
+    found = List.keep_if(model.placed, |pl| List.contains(pl.cells, i))
     match List.first(found) {
         Ok(pl) => letter(pl.piece)
         Err(_) => "."
@@ -451,18 +549,19 @@ tray = |model| {
 }
 
 tally : Model -> Str
-tally = |model| "tiled ${U64.to_str(model.solved)}, hints ${U64.to_str(model.hints)}"
+tally = |model| "tiled ${U64.to_str(model.solved)}, lost ${U64.to_str(model.lost)}, hints ${U64.to_str(model.hints)}"
 
 ## The lines anyone may see: the board, the tray and the tally.
 projection : Model -> List(Str)
 projection = |model| {
     cover = "${U64.to_str(List.len(covered(model)))} of ${U64.to_str(model.rows * model.cols)} cells covered"
-    state = if model.phase == "done" { "tiled; say next for another puzzle" } else { cover }
-    List.concat(["puzzle ${U64.to_str(model.puzzle)}: ${state}", "tray: ${tray(model)}", "tally: ${tally(model)}"], grid_lines(model))
+    state = if model.phase == "done" { "tiled; say next for another puzzle" } else if model.phase == "lost" { "lost, budget spent; say retry to redeal it or next to skip it" } else { cover }
+    goal = "goal: tile the ${U64.to_str(model.rows)}x${U64.to_str(model.cols)} rectangle within ${U64.to_str(budget(model.puzzle))} moves; moves ${U64.to_str(model.puzzle_moves)}/${U64.to_str(budget(model.puzzle))}, hints ${U64.to_str(model.puzzle_hints)}/${U64.to_str(hint_cap(model.puzzle))} at ${U64.to_str(hint_cost(model.puzzle))} score each"
+    List.concat(["puzzle ${U64.to_str(model.puzzle)}: ${state}", goal, "tray: ${tray(model)}", "tally: ${tally(model)} score=${U64.to_str(score(model))}", "Buttons: [hint] [undo] [next] [retry] [reset] [help]"], grid_lines(model))
 }
 
 status_line : Model -> Str
-status_line = |model| "PENTOMINO viewer=${model.viewer} puzzle=${U64.to_str(model.puzzle)} board=${U64.to_str(model.rows)}x${U64.to_str(model.cols)} phase=${model.phase} tiled=${U64.to_str(model.solved)} hints=${U64.to_str(model.hints)}"
+status_line = |model| "PENTOMINO viewer=${model.viewer} puzzle=${U64.to_str(model.puzzle)} board=${U64.to_str(model.rows)}x${U64.to_str(model.cols)} phase=${model.phase} tiled=${U64.to_str(model.solved)} lost=${U64.to_str(model.lost)} hints=${U64.to_str(model.hints)} moves=${U64.to_str(model.puzzle_moves)}/${U64.to_str(budget(model.puzzle))} score=${U64.to_str(score(model))}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)
@@ -486,7 +585,9 @@ layout = |model, width, height| {
         Ui.action("hint", "hint", "Hint"),
         Ui.action("undo", "undo", "Undo"),
         Ui.action("next", "next", "Next puzzle"),
+        Ui.action("retry", "retry", "Retry puzzle"),
         Ui.action("new", "new 1", "New match"),
+        Ui.action("reset", "reset", "Reset match"),
         Ui.action("help", "help", "Help"),
     ]))
 }
@@ -511,6 +612,12 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "covered", value: num(List.len(covered(model))) },
     { key: "solved", value: num(model.solved) },
     { key: "hints", value: num(model.hints) },
+    { key: "puzzle_hints", value: num(model.puzzle_hints) },
+    { key: "hint_cap", value: num(hint_cap(model.puzzle)) },
+    { key: "puzzle_moves", value: num(model.puzzle_moves) },
+    { key: "budget", value: num(budget(model.puzzle)) },
+    { key: "lost", value: num(model.lost) },
+    { key: "score", value: num(score(model)) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
@@ -520,7 +627,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
             { key: "app_id", value: RocJson.String("pentomino-tiling") },
             { key: "result_kind", value: RocJson.String("puzzle") },
             { key: "players", value: RocJson.Array([RocJson.String("p1")]) },
-            { key: "outcome", value: RocJson.String(if model.phase == "done" { "tiled" } else { "in_progress" }) },
+            { key: "outcome", value: RocJson.String(if model.phase == "done" { "tiled" } else if model.phase == "lost" { "lost" } else { "in_progress" }) },
         ]),
     },
 ]), "{}")
@@ -576,14 +683,10 @@ log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line
 flat_map : List(a), (a -> List(b)) -> List(b)
 flat_map = |list, f| List.fold(list, [], |acc, x| List.concat(acc, f(x)))
 
-holds : List(U64), U64 -> Bool
-holds = |list, value| List.any(list, |x| x == value)
-
 backwards : List(a) -> List(a)
 backwards = |list| List.fold(list, [], |acc, x| List.prepend(acc, x))
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
 
 # --- Tests ---------------------------------------------------------------------
 
@@ -667,7 +770,7 @@ expect {
     and run(p, ["place L 0 0 2"]).last_msg == "ERROR: overlap"
     and run(m, ["remove I"]).last_msg == "ERROR: not_placed"
     and run(m, ["undo"]).last_msg == "ERROR: nothing_to_undo"
-    and run(m, ["next"]).last_msg == "ERROR: puzzle_in_progress"
+    and Str.starts_with(run(m, ["next"]).last_msg, "ERROR: puzzle_in_progress")
     and run(m, ["as spectator", "place I 0 0 0"]).last_msg == "ERROR: only_p1_tiles"
     and run(m, ["as bob"]).last_msg == "ERROR: invalid_viewer"
     and run(m, ["new 0"]).last_msg == "ERROR: invalid_seed"
@@ -703,7 +806,7 @@ expect {
     other = List.first(List.keep_if(names, |p| p != first and !(Str.starts_with(run(m, ["place ${letter(p)} 0 0 0"]).last_msg, "ERROR")))) ?? 73
     wrong = run(m, ["place ${letter(other)} 0 0 0"])
     h = run(wrong, ["hint"])
-    h.placed == [] and h.last_msg == "HINT remove ${letter(other)}" and h.hints == 1
+    h.placed == [] and Str.starts_with(h.last_msg, "HINT remove ${letter(other)} (-150") and h.hints == 1 and h.puzzle_hints == 1 and h.spent == 150
 }
 
 # Placing every piece by hand tiles the board, in any order.
@@ -739,7 +842,7 @@ expect {
         { model: nxt, ok: acc.ok and restore(snapshot(nxt)) == nxt }
     })
     back = restore(snapshot(walked.model))
-    done = run(back, List.repeat("hint", 24))
+    done = run(back, List.map(List.keep_if(names, |p| !(in_use(back, p))), |p| place_line(back, p)))
     walked.ok and back.seed == 23 and done.phase == "done" and run(done, ["next"]).puzzle == 2
 }
 
@@ -754,4 +857,114 @@ expect {
     has_text(run(m, ["help"]).last_msg, "COMMANDS") and run(m, ["quit"]).last_msg == "BYE pentomino-tiling"
     and run(m, ["new 77"]).seed == 77 and Str.starts_with(run(m, ["new 77"]).last_msg, "NEW match DEAL")
     and run(m, ["", "help"]).steps == 1
+    and run(m, ["usage"]).last_msg == run(m, ["help"]).last_msg
+    and Str.contains(run(m, ["help"]).last_msg, "reset")
+    and update(run(m, ["hint"]), 1, "reset") == { ..m, last_msg: "RESET match, viewer p1 kept; ${m.last_msg}" }
+    and run(m, ["as spectator", "reset"]).viewer == "spectator"
+    and run(m, ["as spectator", "reset"]).seed == m.seed
+    and Str.starts_with(run(m, ["bogus"]).last_msg, "ERROR:")
+    and Str.contains(view(m), "\"reset\"")
+}
+
+# Arcade layer: live score and button row (undo/next already existed).
+expect {
+    m = init(13)
+    h = run(m, ["hint"])
+    score(m) == 0
+    and score(h) == 0
+    and List.any(projection(m), |l| l == "Buttons: [hint] [undo] [next] [retry] [reset] [help]")
+    and has_text(status_line(h), "score=")
+    and has_text(stdio_view(m), "goal: tile")
+    and has_text(stdio_view(m), "moves 0/48")
+}
+
+# Win to completion by hand: budget, grade and score all report, and the
+# score survives into the next puzzle.
+expect {
+    m = init(11)
+    won = run(m, List.map(names, |p| place_line(m, p)))
+    nxt = run(won, ["next"])
+    won.phase == "done" and won.puzzle_moves == 12 and has_text(won.last_msg, "in 12 of 48 moves")
+    and has_text(won.last_msg, "grade=S") and score(won) == 500
+    and nxt.puzzle == 2 and nxt.puzzle_moves == 0 and nxt.puzzle_hints == 0 and score(nxt) == 500
+    and budget(nxt.puzzle) == 46 and hint_cap(nxt.puzzle) == 9 and hint_cost(nxt.puzzle) == 200
+}
+
+# Lose to completion: spending the whole budget untiled loses the puzzle,
+# tiling moves are refused with a notice, retry redeals the same puzzle
+# keeping seed/viewer/tally, and the retry can be won and advanced.
+expect {
+    m = init(5)
+    churn = flat_map(RocList.indices(24), |_| ["place I 0 0 0", "remove I"])
+    lost = run(m, churn)
+    warned = run(m, List.take_first(churn, 45))
+    refused = run(lost, ["place I 0 0 0"])
+    retried = run(lost, ["retry"])
+    won = run(retried, List.map(names, |p| place_line(retried, p)))
+    has_text(warned.last_msg, "moves left")
+    and lost.phase == "lost" and lost.lost == 1 and lost.puzzle_moves == 48
+    and has_text(lost.last_msg, "LOST puzzle 1")
+    and refused.last_msg == "ERROR: lost_say_retry_or_next" and refused.placed == lost.placed
+    and run(lost, ["hint"]).last_msg == "ERROR: lost_say_retry_or_next"
+    and retried.phase == "tile" and retried.puzzle == 1 and retried.placed == []
+    and retried.puzzle_moves == 0 and retried.seed == m.seed and retried.viewer == "p1"
+    and retried.lost == 1 and Str.starts_with(retried.last_msg, "RETRY puzzle 1")
+    and won.phase == "done" and run(won, ["next"]).puzzle == 2
+    and run(lost, ["next"]).puzzle == 2
+    and restore(snapshot(lost)) == lost and restore(snapshot(retried)) == retried
+}
+
+# Escalation: budgets and hint caps shrink, hint cost rises, all floored.
+expect budget(1) == 48 and budget(2) == 46 and budget(9) == 32 and budget(10) == 30 and budget(40) == 30
+expect hint_cap(1) == 12 and hint_cap(2) == 9 and hint_cap(3) == 6 and hint_cap(4) == 4 and hint_cap(5) == 3 and hint_cap(40) == 3
+expect hint_cost(1) == 150 and hint_cost(2) == 200 and hint_cost(5) == 350
+
+# The hint cap bites on later puzzles and says so; retry does not refund
+# hints already spent on the puzzle.
+expect {
+    capped = { ..init(7), puzzle: 5, puzzle_hints: 3, hints: 3, spent: 1050 }
+    h = run(capped, ["hint"])
+    r = run(capped, ["retry"])
+    Str.starts_with(h.last_msg, "ERROR: hint_limit_3_reached") and h.placed == [] and h.hints == 3
+    and r.puzzle_hints == 3 and r.spent == 1050 and has_text(r.last_msg, "0 hints left")
+}
+
+# Every button label is an exact command, in any case, from any surface.
+expect {
+    m = init(13)
+    !(Str.starts_with(run(m, ["hint"]).last_msg, "ERROR"))
+    and run(m, ["HINT"]).placed == run(m, ["hint"]).placed
+    and run(m, ["hint", "Undo"]).placed == []
+    and Str.starts_with(run(m, ["NEXT"]).last_msg, "ERROR: puzzle_in_progress")
+    and Str.starts_with(run(m, ["Retry"]).last_msg, "RETRY puzzle 1")
+    and Str.starts_with(run(m, ["RESET"]).last_msg, "RESET match")
+    and has_text(run(m, ["Help"]).last_msg, "COMMANDS")
+    and run(m, ["as SPECTATOR"]).viewer == "spectator"
+    and run(m, ["as spectator", "as P1"]).viewer == "p1"
+    and !(Str.starts_with(run(m, ["PLACE i 0 0 0"]).last_msg, "ERROR"))
+}
+
+# Invalid input is refused with a notice and changes nothing.
+expect {
+    m = init(5)
+    Str.starts_with(run(m, ["place I 0 0"]).last_msg, "ERROR: usage_place")
+    and Str.starts_with(run(m, ["place I 0 0 0 extra"]).last_msg, "ERROR: usage_place")
+    and Str.starts_with(run(m, ["place I x 0 0"]).last_msg, "ERROR: invalid_number")
+    and Str.starts_with(run(m, ["place I 0 -1 0"]).last_msg, "ERROR: invalid_number")
+    and Str.starts_with(run(m, ["remove"]).last_msg, "ERROR: usage_remove")
+    and Str.starts_with(run(m, ["remove I J"]).last_msg, "ERROR: usage_remove")
+    and Str.starts_with(run(m, ["hint now"]).last_msg, "ERROR: usage_hint")
+    and Str.starts_with(run(m, ["undo I"]).last_msg, "ERROR: usage_undo")
+    and Str.starts_with(run(m, ["next please"]).last_msg, "ERROR: usage_next")
+    and Str.starts_with(run(m, ["retry now"]).last_msg, "ERROR: usage_retry")
+    and Str.starts_with(run(m, ["show"]).last_msg, "ERROR: usage_show")
+    and Str.starts_with(run(m, ["as"]).last_msg, "ERROR: usage_as")
+    and Str.starts_with(run(m, ["new"]).last_msg, "ERROR: usage_new")
+    and Str.starts_with(run(m, ["new abc"]).last_msg, "ERROR: invalid_seed")
+    and Str.starts_with(run(m, ["new 1000000007"]).last_msg, "ERROR: invalid_seed")
+    and Str.starts_with(run(m, ["reset now"]).last_msg, "ERROR: usage_reset")
+    and Str.starts_with(run(m, ["help me"]).last_msg, "ERROR: usage_help")
+    and Str.starts_with(run(m, ["quit now"]).last_msg, "ERROR: usage_quit")
+    and run(m, ["place I x 0 0", "hint now", "bogus"]).moves == []
+    and run(m, ["place I x 0 0"]).placed == []
 }

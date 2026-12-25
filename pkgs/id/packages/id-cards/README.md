@@ -39,6 +39,12 @@ suits)` parses a card in those alphabets case-insensitively (accepting
   `deck` is empty. `Cards.draw_top(deck, count)` partitions the top
   `count` cards into `{ drawn, rest }`, drawing short rather than
   inventing cards on a short deck.
+- `Cards.burn(deck, count)` partitions up to `count` cards off the top
+  into `{ burned, rest }` (burning short on a short deck).
+  `Cards.sort_hand(hand)` sorts suit-major then rank-ascending by
+  numeric card value without dropping cards past `51`.
+  `Cards.cards_of_suit(hand, wanted)` filters a hand to cards whose
+  `suit(card) == wanted` in original hand order.
 - `Cards.project(hands, viewer)` returns
   `List({ seat : U64, count : U64, cards : List(U64) })`, showing one
   viewer their own cards and empty `cards` (with `count`) for every

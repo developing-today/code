@@ -139,3 +139,24 @@ Public descriptors carry a content-addressed blob, dimensions, frame count, slot
 - **WebAssembly bundle:** `web/sprite-studio-web.wasm`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (pixel editing itself stays pure inside the Roc model, while playback requests the host timer capability)
 - **Host capability subscription (`wants`):** `core/App.roc` emits `{"v":1,"subscribe":["time.tick:50"],"requests":[]}` while `m.playing` is true, and `{"v":1,"subscribe":[],"requests":[]}` when stopped.
+
+## Copy-the-target challenge (game)
+
+`challenge` blanks the canvas and shows a target pattern to copy into the
+top-left corner (target grid under the canvas on both the screen and
+stdio surfaces, under a goal line). Paint it exactly with the usual draw
+commands — ink outside the target counts as wrong — then `check`. Five
+levels grow the target 3x3 to 7x7; the move budget is 3x the painted
+cells (exceeding it loses the level, with a DANGER warning as it runs
+low), `hint` parks the cursor on the first wrong cell with the right ink
+set (-25 from the level bonus, at most 3 hints per level), and `next`
+advances after a win or retries after a loss. Structural editor escapes
+(undo, clear, blank, flip, frame edits, open, import, play) are locked
+mid-challenge and refused with a DANGER notice; `restart` retries the
+current level with the banked score kept, `quit` pauses back to the
+editor, and `challenge` resumes a paused level instead of resetting the
+campaign. Clearing level 5 wins the campaign with a grade. Buttons:
+`[paint] [check] [hint] [next] [restart] [quit]`. Commands are
+case-insensitive (sprite names keep their case). Challenge state rides
+in records and the IDSP1 snapshot (older patches restore with it off;
+impossible challenge fields are rejected whole).

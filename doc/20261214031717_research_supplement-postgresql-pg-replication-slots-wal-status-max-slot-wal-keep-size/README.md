@@ -45,3 +45,7 @@ This supplement synthesizes replication slot WAL-retention state transitions (`w
 ## 5. Sources
 
 - [53.22. `pg_replication_slots` -- PostgreSQL Documentation](https://www.postgresql.org/docs/current/view-pg-replication-slots.html)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Delayed disk space reclamation after dropping an abandoned slot | Expecting `pg_drop_replication_slot()` to free `pg_wal` immediately | Remember PostgreSQL recycles retained WAL segments at a subsequent checkpoint; trigger or wait for a checkpoint to reclaim disk space |
+  | Silent failover-slot drift on standbys | Ignoring `slotsync_skip_reason` on synchronized standby logical slots | Monitor `pg_replication_slots.slotsync_skip_reason IS NOT NULL` on every standby participating in logical-slot failover |

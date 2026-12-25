@@ -44,3 +44,7 @@ This supplement synthesizes Apache Avro's tagless binary encoding, writer-vs-rea
 ## 5. Sources
 
 - [Apache Avro 1.11.1 Specification -- Apache Software Foundation](https://avro.apache.org/docs/1.11.1/specification/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Schema validation failure on optional fields | Declaring `["string", "null"]` with `"default": null` when Avro requires union defaults to match the first branch | Place `"null"` first in nullable unions (`["null", "T"]`) whenever `"default": null` is required |
+  | Broken schema fingerprint lookup across languages | Computing fingerprints on raw pretty-printed JSON instead of Avro Parsing Canonical Form | Normalize schemas to Parsing Canonical Form before computing the 8-byte little-endian `CRC-64-AVRO` fingerprint |

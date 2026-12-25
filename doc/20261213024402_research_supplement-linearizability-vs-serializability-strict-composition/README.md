@@ -52,3 +52,10 @@ A transactional history over multi-object transactions is **serializable** if it
 
 - [Linearizability -- Wikipedia (Herlihy & Wing, ACM TOPLAS 1990)](https://en.wikipedia.org/wiki/Linearizability)
 - [Linearizability -- Consistency & Transactions (Vetora)](https://www.vetoralabs.com/system-design/concepts/consistency/linearizability)
+  A transactional history over multi-object transactions is **serializable** if its outcome is equivalent to _some_ serial execution order of the committed transactions.
+- **No Real-Time Constraint**: Pure serializability permits reordering two non-overlapping transactions `T1` and `T2` even if `T1` finished before `T2` began, as long as the resulting serial schedule is valid. For example, a read-only transaction `T2` starting after `T1` committed may legally observe the state _before_ `T1` under pure serializability (stale reads are allowed).
+  | Model | Scope | Real-Time Recency? | Compositional (Local)? | Representative Systems |
+  | --- | --- | --- | --- | --- |
+  | **Linearizability** | Single object / key | Yes (once write responds, all subsequent reads see it) | Yes | etcd (linearizable reads), ZooKeeper (writes + `sync`), Raft registers |
+  | **Serializability** | Multi-object transactions | No (stale serial order allowed) | No | PostgreSQL `SERIALIZABLE` (SSI) on a single node without external-time ordering |
+  | **Strict Serializability** | Multi-object transactions | Yes (real-time order preserved across transactions) | Yes (for non-overlapping txns) | Google Spanner (TrueTime commit-wait), single-leader strict 2PL |

@@ -432,7 +432,7 @@ test('R5-M3 • app-services verifiedStandings accepts trust=all, aroundViewer, 
   assert.equal(res.rawCount, 123)
 })
 
-test('R5-M3 • static invariants: zero target=_blank, zero manual publish buttons, SW v41, auto-sync defaults, mobile polish', () => {
+test('R5-M3 • static invariants: zero target=_blank, zero manual publish buttons, SW v42, auto-sync defaults, mobile polish', () => {
   const cabinet = read('./cabinet.mjs')
   const main = read('./main.mjs')
   const sw = read('./sw.mjs')
@@ -479,7 +479,7 @@ test('R5-M3 • static invariants: zero target=_blank, zero manual publish butto
   assert.doesNotMatch(scores, /book\.players\[idx\]\s*=/)
   assert.match(main, /const others=\(links\.length\?links:ids\)\.filter\(/)
   assert.match(profile, /res\.status===401 \|\| res\.status===403/)
-  assert.match(sw, /id-super-shell-41/)
+  assert.match(sw, /id-super-shell-44/)
   assert.match(rally, /api\.local\(preference\(\),true\)!==false/)
   assert.match(history, /api\.local\('history-cloud-'\+id,true\) !== false/)
   assert.match(hotel, /#panel\.game-view\.framed:not\(\.tools-open\) > header > :is\(h2, img, a\)/)
@@ -736,6 +736,49 @@ test('R5-M3 i3 • cabinetView hides Scores on Pool, dedupes viewerWindow withou
         data: {type: 'id-cabinet-close'},
       }))
       assert.equal(closeCount, 1)
+    }
+
+    // Result timing oracle: local records appear before the network.
+    // A later sync refreshes the still-open drawer once, even without a reload.
+    {
+      const {dialog, header} = makeDialog()
+      const api = makeApi({id:'asteroids',title:'Asteroids'})
+      const frame = new MiniEl('iframe')
+      const win = frame.contentWindow = new EventTarget()
+      const recent = {appId:'asteroids',owner:'local',local:true,frameCount:5,
+        runId:'device-001',startedAt:20,endedAt:50,score:83,replayable:true,offline:true}
+      win.idCabinetHistory = {recent: async () => [recent]}
+      let release, requests=0
+      const waiting = new Promise(resolve => { release=resolve })
+      globalThis.fetch = async url => {
+        if(!url.startsWith('/try/league/api'))return {ok:true,json:async()=>({items:[]})}
+        const n=++requests
+        if(n===1)await waiting
+        return {ok:true,json:async()=>({rows:n===1?[]:[
+          {displayName:'Night',score:95,rank:1,runId:'remote-001',trust:'verified'}
+        ]})}
+      }
+      cabinetView(api,dialog,frame,{fullScreen:false})
+      frame.dispatchEvent(new Event('load'))
+      win.dispatchEvent(new Event('id-cabinet-finished'))
+      header.querySelector('.cabinet-scores-toggle').onclick()
+      await new Promise(resolve => setTimeout(resolve,0))
+      const drawer=dialog.querySelector('.cabinet-scores')
+      assert.match(drawer.allText(),/Best 83/)
+      const localReplay=drawer.querySelector('.cabinet-score-row')
+      assert.equal(localReplay.tagName,'BUTTON')
+      assert.match(localReplay.textContent,/Offline \*.* · Watch$/)
+      assert.doesNotMatch(drawer.allText(),/No scores yet|0 public/)
+      release()
+      await new Promise(resolve => setTimeout(resolve,0))
+      assert.doesNotMatch(drawer.allText(),/No scores yet/)
+      const sync=()=>win.dispatchEvent(Object.assign(new Event('id-sync-state'),{detail:{state:'synced'}}))
+      sync()
+      sync()
+      await new Promise(resolve => setTimeout(resolve,0))
+      assert.equal(requests,2)
+      assert.match(drawer.allText(),/Night · 95 · Verified · Watch/)
+      api.close()
     }
 
     // 3. viewerWindow overlap dedupe without runId, totalPlayers: 0, and loadMore() HTTP 500 recovery
@@ -1385,6 +1428,7 @@ test('R5-M3 i5 • archiveDetachedSession preserves synced/verified/verifyDone/v
       isPoolApp: () => false,
       isRunHosted: () => true,
       verifiedRunSyncOwner: () => 'u-' + 'a'.repeat(64),
+      activeRunConsent: () => ({privateArchive: true, publicGraph: true}),
       emitSyncState() {},
       Promise,
       Symbol,
@@ -1610,23 +1654,23 @@ test('R5-M3 i6 • super/hotel.css overrides community/appearance.css light them
   const beats = (a, b) => a[0] !== b[0] ? a[0] > b[0] : a[1] !== b[1] ? a[1] > b[1] : a[2] > b[2]
 
   assert.match(appearanceCss, /html\[data-id-theme\]\s+body\s*\{[^}]*color:\s*var\(--id-text\)/)
-  assert.match(appearanceCss, /html\[data-id-theme\]\s+a:not\(\.button,\s*\.logo,\s*\.brand,\s*\.primary,\s*\.home\)\s*\{[^}]*color:\s*var\(--id-link\)/)
+  assert.match(appearanceCss, /html\[data-id-theme\]\s+a:not\(\.button,\s*\.logo,\s*\.brand,\s*\.primary,\s*\.home,\s*\.skip-link\)\s*\{[^}]*color:\s*var\(--id-link\)/)
   assert.match(appearanceCss, /html\[data-id-theme\]\s+:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--id-warm\)/)
 
   assert.ok(beats(spec('html[data-id-theme][data-id-theme]'), spec('html[data-id-theme]')))
   assert.ok(beats(spec('html[data-id-theme] body[data-shell-mode="super"]'), spec('html[data-id-theme] body')))
   assert.ok(beats(spec('html[data-id-theme][data-id-theme] body'), spec('html[data-id-theme] body')))
   assert.ok(beats(
-    spec('html[data-id-theme] body[data-shell-mode="super"] a:not(.button, .logo, .brand, .primary, .home, .active)'),
-    spec('html[data-id-theme] a:not(.button, .logo, .brand, .primary, .home)'),
+    spec('html[data-id-theme] body[data-shell-mode="super"] a:not(.button, .logo, .brand, .primary, .home, .active):where(:not(#id-appearance *))'),
+    spec('html[data-id-theme] a:not(.button, .logo, .brand, .primary, .home, .skip-link)'),
   ))
   assert.ok(beats(
-    spec('html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .active)'),
-    spec('html[data-id-theme] a:not(.button, .logo, .brand, .primary, .home)'),
+    spec('html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .active):where(:not(#id-appearance *))'),
+    spec('html[data-id-theme] a:not(.button, .logo, .brand, .primary, .home, .skip-link)'),
   ))
   assert.ok(beats(
     spec('html[data-id-theme][data-id-theme] body a.active'),
-    spec('html[data-id-theme] a:not(.button, .logo, .brand, .primary, .home)'),
+    spec('html[data-id-theme] a:not(.button, .logo, .brand, .primary, .home, .skip-link)'),
   ))
   assert.ok(beats(
     spec('html[data-id-theme] body[data-shell-mode="super"] :is(button, input, select, textarea, a, summary, canvas, [tabindex]):focus-visible'),
@@ -1639,7 +1683,7 @@ test('R5-M3 i6 • super/hotel.css overrides community/appearance.css light them
   assert.match(hotelCss, /html\[data-id-theme\] body\[data-shell-mode="super"\],\s*html\[data-id-theme\]\[data-id-theme\] body\s*\{[^}]*--ink:\s*#18132c;[^}]*background-color:\s*#18132c;[^}]*color:\s*#fff3d8;/s)
   assert.match(hotelCss, /^button,\s*input,\s*select,\s*textarea,\s*a\s*\{[^}]*font:\s*inherit;[^}]*color:\s*inherit;/m)
   assert.match(hotelCss, /:where\(button:active, \.active, \.control-prefs > div button:last-child, \.cabinet-scores button\[aria-pressed="true"\]\)\s*\{[^}]*color:\s*#18132c;/s)
-  assert.match(hotelCss, /body a:not\(\.button, \.logo, \.brand, \.primary, \.home, \.active\)\s*\{[^}]*color:\s*var\(--mint\);/s)
+  assert.match(hotelCss.replace(/\s+/g, ' '), /html\[data-id-theme\] body\[data-shell-mode="super"\] a:not\(\.button, \.logo, \.brand, \.primary, \.home, \.active\):where\(:not\(#id-appearance \*\)\),\s*html\[data-id-theme\]\[data-id-theme\] body a:not\(\.button, \.logo, \.brand, \.primary, \.home, \.active\):where\(:not\(#id-appearance \*\)\)\s*\{[^}]*color:\s*var\(--mint\);/s)
   assert.match(hotelCss, /:is\(a\.cabinet-watch-runs, a\.cabinet-drawer-runs\)\s*\{[^}]*color:\s*var\(--hot\);/s)
   assert.match(hotelCss, /body a\.active\s*\{[^}]*color:\s*#18132c;/s)
   assert.match(hotelCss, /:is\(button, input, select, textarea, a, summary, canvas, \[tabindex\]\):focus-visible\s*\{[^}]*outline:\s*3px solid var\(--hot\);/s)
@@ -1690,5 +1734,266 @@ test('R5-M3 i6 • super/hotel.css overrides community/appearance.css light them
     assert.ok(m, `missing fixtures.css rule for ${label}`)
     const [a, b] = [m[1], explicitBg || m[2]]
     assert.ok(contrast(a, b) >= 7, `${label} contrast must stay >= 7:1 (${a} vs ${b})`)
+  }
+})
+
+test('R5-M6 i2 • player.mjs inlineVerify maps status properly, enforces Pool gate, skips redundant verifyRun on rate_limited/divergent, and keeps flushQueuedRuns rank label', async () => {
+  const vm = await import('node:vm')
+  const playerSrc = read('../player/player.mjs')
+  const extract = (startMarker, endMarker) => {
+    const start = playerSrc.indexOf(startMarker)
+    assert.notEqual(start, -1, 'missing marker: ' + startMarker)
+    const end = playerSrc.indexOf(endMarker, start)
+    assert.notEqual(end, -1, 'missing end marker: ' + endMarker)
+    return playerSrc.slice(start, end)
+  }
+  const src = [
+    extract('function trackLocalWrite(runId, writeFn) {', 'async function awaitLocalWrite(runId) {'),
+    extract('async function awaitLocalWrite(runId) {', 'function cloneBundleRecord('),
+    extract('function cloneBundleRecord(runId, bundle) {', 'function hydrateVerifyState('),
+    extract('function hydrateVerifyState(runId, record) {', 'function recordVerifyFailure('),
+    extract('function recordVerifyFailure(runId, prevAttempts = 0) {', 'function canRetryVerify('),
+    extract('function canRetryVerify(runId, storedAttempts = 0, record = null) {', 'function flushRunToServer('),
+    extract('function flushRunToServer({ keepalive = false } = {}) {', 'let queueFlushing = false;'),
+    'let queueFlushing = false;',
+    extract('function flushQueuedRuns() {', 'function startFreshRunSession('),
+    extract('function archiveDetachedSession(prevSession, reason) {', 'async function finishAndArchiveRun('),
+  ].join('\n')
+
+  const owner = 'u-' + 'b'.repeat(64)
+  const makeCtx = ({ runId, appId = 'asteroids', pool = false, inlineRes, verifyRes = { ok: false }, initialRecord = null, seedQueue = false }) => {
+    const records = new Map()
+    if (initialRecord) records.set(runId, structuredClone(initialRecord))
+    let verifyCalls = 0
+    const syncEvents = []
+    const bundle = {
+      header: {
+        runId,
+        appId,
+        startedAt: 1000,
+        participants: [{ seat: 1, playerId: owner }],
+        consent: { privateArchive: true, publicGraph: !pool },
+      },
+      frames: [{ seq: 1 }, { seq: 2 }],
+      summary: { offline: false, lifecycle: 'ended' },
+    }
+    const runStore = {
+      getRun: async (id) => (records.has(id) ? structuredClone(records.get(id)) : null),
+      putRun: async (rec) => { records.set(rec.runId, structuredClone(rec)) },
+      listRuns: async () => (seedQueue ? [...records.values()].map((r) => structuredClone(r)) : []),
+      stats: async () => {
+        const unsyncedCount = [...records.values()].filter((r) => !r.synced).length
+        return { unsyncedCount, unsyncedBytes: 0 }
+      },
+    }
+    const runSync = {
+      startRun: async () => ({ ok: true }),
+      flushFrames: async () => ({ ok: true, data: inlineRes }),
+      uploadBundle: async () => ({ ok: true, data: inlineRes }),
+      verifyRun: async () => { verifyCalls++; return verifyRes },
+    }
+    const ctx = {
+      runStore,
+      runSync,
+      runSyncPromise: Promise.resolve(),
+      runSession: { lifecycle: 'ended', exportBundle: () => bundle },
+      activeSyncRunId: null,
+      runAckedSeq: 0,
+      runStartedRemote: false,
+      pair: null,
+      player: 1,
+      replayPanel: null,
+      syncedRunIds: new Set(),
+      verifiedRunIds: new Set(),
+      verifyDoneRunIds: new Set(),
+      verifyBackoff: new Map(),
+      pendingLocalWrites: new Map(),
+      MAX_VERIFY_ATTEMPTS: 3,
+      navigator: { onLine: true },
+      isPoolApp: (id) => pool || id === 'backroom-pool',
+      isRunHosted: () => true,
+      verifiedRunSyncOwner: () => owner,
+      activeRunConsent: () => ({ privateArchive: true, publicGraph: !pool }),
+      emitSyncState: (state, detail) => syncEvents.push({ state, ...detail }),
+      Promise, Symbol, Map, Set, Math, Number, Date, Array,
+    }
+    vm.createContext(ctx)
+    vm.runInContext(src, ctx)
+    return {
+      ctx, bundle, records, syncEvents,
+      get verifyCalls() { return verifyCalls },
+    }
+  }
+
+  // 1. flushRunToServer: verified inline /frames with status:'ended' writes 'verified' (not 'ended') + rank label
+  {
+    const h = makeCtx({
+      runId: 'run-m6-1',
+      inlineRes: { ok: true, ended: true, status: 'ended', verified: true, rank: 42, totalPlayers: 9420 },
+    })
+    await h.ctx.flushRunToServer()
+    const rec = h.records.get('run-m6-1')
+    assert.equal(rec.verified, true)
+    assert.equal(rec.verifyDone, true)
+    assert.equal(rec.verificationStatus, 'verified')
+    assert.equal(h.verifyCalls, 0)
+    assert.equal(h.syncEvents.at(-1).label, 'Synced · #42 of 9,420')
+  }
+
+  // 2. flushRunToServer: Pool hard-veto blocks all inlineVerify fields
+  {
+    const h = makeCtx({
+      runId: 'run-m6-pool',
+      appId: 'backroom-pool',
+      pool: true,
+      inlineRes: { ok: true, ended: true, status: 'ended', verified: true, verificationStatus: 'verified', rank: 1, totalPlayers: 1 },
+    })
+    await h.ctx.flushRunToServer()
+    const rec = h.records.get('run-m6-pool')
+    assert.equal(rec.verified, undefined)
+    assert.equal(rec.verifyDone, undefined)
+    assert.equal(rec.verificationStatus, undefined)
+    assert.equal(h.verifyCalls, 0)
+    assert.equal(h.syncEvents.at(-1).label, 'Synced to Cloudflare')
+  }
+
+  // 3. flushRunToServer: rate_limited skips verifyRun, keeps verifyDone unset & attempts=0, schedules backoff
+  {
+    const h = makeCtx({
+      runId: 'run-m6-rl',
+      inlineRes: { ok: true, ended: true, status: 'ended', verified: false, verificationStatus: 'rate_limited' },
+    })
+    await h.ctx.flushRunToServer()
+    const rec = h.records.get('run-m6-rl')
+    assert.equal(h.verifyCalls, 0)
+    assert.equal(rec.verificationStatus, 'rate_limited')
+    assert.equal(rec.verified, undefined)
+    assert.equal(rec.verifyDone, undefined)
+    assert.equal(rec.verifyAttempts, 0)
+    assert.ok(h.ctx.verifyBackoff.get('run-m6-rl').nextAt > Date.now())
+    assert.equal(h.syncEvents.at(-1).state, 'queued')
+    assert.equal(h.syncEvents.at(-1).label, 'Uploaded · rank check retrying')
+  }
+
+  // 4. flushRunToServer: divergent skips verifyRun and marks verifyDone=true
+  {
+    const h = makeCtx({
+      runId: 'run-m6-div',
+      inlineRes: { ok: true, ended: true, status: 'ended', verified: false, verificationStatus: 'divergent' },
+    })
+    await h.ctx.flushRunToServer()
+    const rec = h.records.get('run-m6-div')
+    assert.equal(h.verifyCalls, 0)
+    assert.equal(rec.verificationStatus, 'divergent')
+    assert.equal(rec.verified, undefined)
+    assert.equal(rec.verifyDone, true)
+  }
+
+  // 5. flushQueuedRuns: verified inline /frames preserves 'verified' and rank label
+  {
+    const init = {
+      runId: 'run-m6-q1',
+      appId: 'asteroids',
+      synced: false,
+      header: { runId: 'run-m6-q1', appId: 'asteroids', startedAt: 1000, participants: [{ seat: 1, playerId: owner }], consent: { privateArchive: true, publicGraph: true } },
+      frames: [{ seq: 1 }],
+      summary: { offline: false, lifecycle: 'ended' },
+    }
+    const h = makeCtx({
+      runId: 'run-m6-q1',
+      initialRecord: init,
+      seedQueue: true,
+      inlineRes: { ok: true, ended: true, status: 'ended', verified: true, rank: 7, totalPlayers: 100 },
+    })
+    await h.ctx.flushQueuedRuns()
+    const rec = h.records.get('run-m6-q1')
+    assert.equal(h.verifyCalls, 0)
+    assert.equal(rec.verificationStatus, 'verified')
+    assert.equal(h.syncEvents.at(-1).label, 'Synced · #7 of 100')
+  }
+
+  // 6. flushQueuedRuns: rate_limited skips verifyRun & keeps retryable
+  {
+    const init = {
+      runId: 'run-m6-qrl',
+      appId: 'asteroids',
+      synced: false,
+      verifyAttempts: 0,
+      header: { runId: 'run-m6-qrl', appId: 'asteroids', startedAt: 1000, participants: [{ seat: 1, playerId: owner }], consent: { privateArchive: true, publicGraph: true } },
+      frames: [{ seq: 1 }],
+      summary: { offline: false, lifecycle: 'ended' },
+    }
+    const h = makeCtx({
+      runId: 'run-m6-qrl',
+      initialRecord: init,
+      seedQueue: true,
+      inlineRes: { ok: true, ended: true, status: 'ended', verified: false, verificationStatus: 'rate_limited' },
+    })
+    await h.ctx.flushQueuedRuns()
+    const rec = h.records.get('run-m6-qrl')
+    assert.equal(h.verifyCalls, 0)
+    assert.equal(rec.verificationStatus, 'rate_limited')
+    assert.equal(rec.verifyDone, undefined)
+    assert.equal(rec.verifyAttempts, 0)
+    assert.equal(h.syncEvents.at(-1).label, 'Uploaded · rank check retrying')
+  }
+
+  // 7. flushQueuedRuns: divergent skips verifyRun and marks verifyDone=true
+  {
+    const init = {
+      runId: 'run-m6-qdiv',
+      appId: 'asteroids',
+      synced: false,
+      header: { runId: 'run-m6-qdiv', appId: 'asteroids', startedAt: 1000, participants: [{ seat: 1, playerId: owner }], consent: { privateArchive: true, publicGraph: true } },
+      frames: [{ seq: 1 }],
+      summary: { offline: false, lifecycle: 'ended' },
+    }
+    const h = makeCtx({
+      runId: 'run-m6-qdiv',
+      initialRecord: init,
+      seedQueue: true,
+      inlineRes: { ok: true, ended: true, status: 'ended', verified: false, verificationStatus: 'divergent' },
+    })
+    await h.ctx.flushQueuedRuns()
+    const rec = h.records.get('run-m6-qdiv')
+    assert.equal(h.verifyCalls, 0)
+    assert.equal(rec.verificationStatus, 'divergent')
+    assert.equal(rec.verified, false)
+    assert.equal(rec.verifyDone, true)
+  }
+
+  // 8. archiveDetachedSession: verified status, Pool gate, and rate_limited short-circuit
+  {
+    const hOk = makeCtx({
+      runId: 'run-m6-a1',
+      inlineRes: { ok: true, ended: true, status: 'ended', verified: true, rank: 3, totalPlayers: 50 },
+    })
+    hOk.ctx.archiveDetachedSession({ lifecycle: 'ended', exportBundle: () => hOk.bundle }, 'done')
+    await hOk.ctx.runSyncPromise
+    assert.equal(hOk.verifyCalls, 0)
+    assert.equal(hOk.records.get('run-m6-a1').verificationStatus, 'verified')
+    assert.equal(hOk.syncEvents.at(-1).label, 'Synced · #3 of 50')
+
+    const hPool = makeCtx({
+      runId: 'run-m6-ap',
+      appId: 'backroom-pool',
+      pool: true,
+      inlineRes: { ok: true, ended: true, status: 'ended', verified: true, verificationStatus: 'verified' },
+    })
+    hPool.ctx.archiveDetachedSession({ lifecycle: 'ended', exportBundle: () => hPool.bundle }, 'done')
+    await hPool.ctx.runSyncPromise
+    assert.equal(hPool.verifyCalls, 0)
+    assert.equal(hPool.records.get('run-m6-ap').verificationStatus, undefined)
+
+    const hRl = makeCtx({
+      runId: 'run-m6-arl',
+      inlineRes: { ok: true, ended: true, status: 'ended', verified: false, verificationStatus: 'rate_limited' },
+    })
+    hRl.ctx.archiveDetachedSession({ lifecycle: 'ended', exportBundle: () => hRl.bundle }, 'done')
+    await hRl.ctx.runSyncPromise
+    assert.equal(hRl.verifyCalls, 0)
+    assert.equal(hRl.records.get('run-m6-arl').verificationStatus, 'rate_limited')
+    assert.equal(hRl.records.get('run-m6-arl').verifyDone, undefined)
+    assert.equal(hRl.records.get('run-m6-arl').verifyAttempts, 0)
   }
 })

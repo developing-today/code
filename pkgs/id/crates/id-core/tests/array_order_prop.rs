@@ -73,7 +73,7 @@ fn golden_ordering_cases() {
     // address level alike.
     assert_eq!(cmp_slot(&a, &a_ext), Ordering::Less);
     assert_eq!(
-        cmp_address(&[a.clone()], &[a.clone(), null.clone()]),
+        cmp_address(&[a.clone()], &[a, null.clone()]),
         Ordering::Less
     );
     // The empty address sorts before every non-empty one.
@@ -82,7 +82,7 @@ fn golden_ordering_cases() {
     // Slotwise: the first differing slot decides, later slots do
     // not matter.
     assert_eq!(
-        cmp_address(&[null.clone(), b.clone()], &[empty.clone(), null.clone()]),
+        cmp_address(&[null.clone(), b], &[empty, null]),
         Ordering::Less
     );
 }

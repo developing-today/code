@@ -6,12 +6,27 @@ lantern burns out. Escape quickly or take a detour for more treasure.
 
 | Control | Action                                                     |
 | ------- | ---------------------------------------------------------- |
-| V       | Choose Easy, Normal or Hard before taking a turn           |
-| WASD    | Walk, pick up an item or strike a neighboring foe          |
-| X       | Wait for enemies to approach                               |
-| Z       | Drink a tonic and recover up to six HP                     |
-| F       | Spend a frost rune to stop enemies for the next five turns |
-| reset   | Restart the same seed at Normal                            |
+| V / level / mode | Choose Easy, Normal or Hard before taking a turn. The word `level` is locked (with a warning) once the run starts; it never moves you |
+| WASD, arrows, words | Walk, pick up an item or strike a neighboring foe. `< ^ v >`, bracketed `[<] [^] [v] [>]`, `left/up/down/right`, `west/north/south/east` and verb phrases (`go left`, `move east`) all work. `[v]` is always down; bare `v` is down once the first turn is taken. Case does not matter |
+| X / Wait | Wait for enemies to approach                              |
+| Z / Tonic | Drink a tonic and recover up to six HP (`drink tonic` works too) |
+| F / Frost | Spend a frost rune to stop enemies for the next five turns |
+| hint / ? / h | Toggle a contextual hint (goal, low HP, nearby foes, lantern) |
+| next / rematch / again / new game | After a win or loss, open a new cave one difficulty harder, keeping history and unlocks. On Hard the rematch escalates Heat instead (up to the unlocked cap). Mid-run it warns and changes nothing |
+| retry / replay | Fresh run on the same seed at the same difficulty, keeping history and unlocks |
+| reset   | Restart the same seed at the chosen difficulty             |
+
+The view declares a button row —
+`[<][^][v][>] [Wait] [Tonic] [Frost] [Next] [Reset] [Hint]` — which the
+host controls deck, text box and Quake terminal drive directly (with or
+without the brackets). It also shows the live Score, the current goal
+(find **k**, then reach **>**), foes remaining, Heat when above zero,
+and warnings for a fading lantern (40 or fewer turns), low HP, an
+adjacent foe, frozen foes and locked stairs. Movement feedback is
+contextual (nearby foes, key in hand), and the win/loss notice quotes
+the final score. Arrow/word/button input is canonicalised to the
+WASD/X/Z/F tape keys before recording, so snapshots and replay are
+identical however a move was entered.
 
 The hero **@** can cross water **~** for one HP. Walls **#** block
 movement. Collect gold **$**, tonics **!**, frost runes **\*** and the
@@ -23,7 +38,12 @@ damage. Ogres **O** take two strikes, inflict two damage and avoid water.
 Easy gives 15 HP and foes chase within two steps every other turn. Normal
 gives 12 HP and foes act within three steps every turn. Hard gives 9 HP
 and foes pursue within six steps. The lantern lasts 120 turns total.
-Blocked moves and unavailable items cost nothing.
+Blocked moves, locked stairs and unavailable items cost no turn and
+never enter the recorded path, but they do explain themselves in the
+notice (wall, stairs locked, no tonics, already frozen, ...). Known
+action keys after a win or loss point at `[Next]`/`[Reset]`; unknown
+keys and host ticks stay silent no-ops. Warnings are transient notice
+text only, so the legacy `R1` snapshot format is unchanged.
 
 Gold is worth 25 points. A gremlin earns 15, an ogre 30, and reaching
 the second floor earns 100. Escape adds 200 plus three per remaining HP
@@ -39,13 +59,16 @@ permissions in `app.toml`.
 
 | Command                            | Action                                                                                                                                                                  |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `retry`                            | Start a fresh run on the same seed while keeping ledger history, ghosts, shards, and unlocks                                                                            |
+| `retry`                            | Start a fresh run on the same seed at the same difficulty while keeping ledger history, ghosts, shards, and unlocks                                                  |
+| `next`                             | After a win or loss, start a new seed one difficulty harder (on Hard, Heat +1 up to the unlocked cap) while keeping ledger history, ghosts, shards, and unlocks          |
 | `history`                          | Toggle the run history, death ghosts, meta-currency, heat, and unlocks panel                                                                                            |
 | `graph`                            | Toggle ID-graph JSONL / operation export for attempts, floor ghosts, and profile                                                                                        |
-| `heat <0-20>`                      | Select an unlocked ascension/heat level before taking a turn                                                                                                            |
-| `unlock <class\|relic\|perk> <id>` | Spend shards on catalog unlocks (`relic iron-tonic` 20, `relic gold-compass` 35, `perk lantern-oil` 25, `perk frost-sigil` 30, `class spelunker` 40, `class warden` 60) |
+| `heat <0-20>`                      | Select an unlocked ascension/heat level before taking a turn; locked or mid-run attempts warn instead of failing silently                                               |
+| `unlock <class\|relic\|perk> <id>` | Spend shards on catalog unlocks (`relic iron-tonic` 20, `relic gold-compass` 35, `perk lantern-oil` 25, `perk frost-sigil` 30, `class spelunker` 40, `class warden` 60); unknown or malformed unlocks warn with usage |
 
-`reset` continues to perform a full clean reset to `init(seed)`.
+`reset` performs a clean reset of the same seed at the chosen difficulty
+(ledger/profile cleared, unlike `retry`/`next`). Legacy snapshots restore
+unchanged: aliases never enter the recorded path.
 `records` preserves all existing fields (including `app_result`) and adds:
 
 - `run_history`: `id.roguelike.ledger/v1` JSON ledger of all attempts.
@@ -60,7 +83,7 @@ permissions in `app.toml`.
 `app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` with
 `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/rune-caverns-web.wasm"`,
 `route = "/rune-caverns"`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]`
-(`game/Game.roc` contains 26 `expect` tests).
+(`game/Game.roc` contains 51 `expect` tests).
 
 ```sh
 roc test game/main.roc

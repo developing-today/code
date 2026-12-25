@@ -64,10 +64,11 @@
 #   the script stays as the rollback path until one nightly cycle
 #   has run on the verb.
 # - cold-store-nightly (daily 03:12): the cold-store reaper's nightly
-#   backup set (D1 exports, Turso exports) to Google
-#   Drive. Migrated from the sandbox 2026-10-28 (code#1723). Script:
-#   ~/tools/cold-store-nightly.sh (wrapper; the job script itself lives
-#   in developing-today/code, pkgs/cold-store-reaper).
+#   backup set (D1 exports, Turso exports) to Google Drive. The
+#   fleet-managed wrapper materializes credentials and then refreshes a
+#   dedicated checkout from origin/main before running the job script;
+#   it never reads the nightly script from the shared mutable checkout
+#   (code#6581, code#1723).
 # - cold-store-drill (monthly, day 1, 05:12; the script self-gates to
 #   Jan/Apr/Jul/Oct): restore drill for the cold-store backups.
 #   Script: ~/tools/cold-store-drill.sh (code#1723).
@@ -134,6 +135,12 @@ let
   );
   watchdogPkg = pkgs.writeShellScriptBin "laptop-backups-watchdog" (
     builtins.readFile ./laptop-backups-watchdog.sh
+  );
+  coldStoreNightlyLauncher = pkgs.writeShellScriptBin "cold-store-nightly-launcher" (
+    builtins.readFile ../../pkgs/cold-store-reaper/scripts/nightly-from-main.sh
+  );
+  coldStoreNightlyPkg = pkgs.writeShellScriptBin "cold-store-nightly" (
+    builtins.readFile ./cold-store-nightly.sh
   );
   # The watchdog checks only the jobs that are enabled: a disabled job
   # has no run record and no timer, so requiring them would fail the
@@ -266,8 +273,8 @@ in
       };
       script = lib.mkOption {
         type = lib.types.str;
-        default = "${home}/tools/cold-store-nightly.sh";
-        description = "Path of the cold-store nightly wrapper script to run.";
+        default = "${coldStoreNightlyPkg}/bin/cold-store-nightly";
+        description = "Fleet-managed wrapper: materialize credentials, then run the nightly script from a dedicated origin/main checkout.";
       };
     };
 
@@ -467,6 +474,13 @@ in
           Service = {
             Type = "oneshot";
             ExecStart = cfg.coldStoreNightly.script;
+            # code#6581: the job launcher comes from the nix store and
+            # refreshes its own origin/main checkout, so a scheduled run
+            # never inherits the shared development checkout's branch.
+            Environment = [
+              "COLD_STORE_LAUNCHER=${coldStoreNightlyLauncher}/bin/cold-store-nightly-launcher"
+              "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin"
+            ];
             # 360m, not 120m: on 2026-11-20 the atlas Turso dump
             # (past 10 GB) was still downloading when the 120m
             # timeout killed the run, and nothing after it was

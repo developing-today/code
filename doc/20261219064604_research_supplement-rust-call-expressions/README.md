@@ -33,3 +33,5 @@ All function and method calls in Rust desugar to a more explicit **fully-qualifi
 1. **Trait Name Collisions**: Multiple in-scope traits define methods with the same name for the same type.
 2. **Undesirable Auto-Deref**: Distinguishing between a method defined on a smart pointer itself (e.g., `Rc::clone(&p)`) versus a method on the smart pointer's referent.
 3. **Nullary Associated Functions**: Associated functions that take no receiver argument (such as `Default::default()` or `size_of::<T>()`), where the target type cannot be inferred from a receiver expression.
+
+- Primary Source: The Rust Reference, _Call expressions_ (`[expr.call]`).

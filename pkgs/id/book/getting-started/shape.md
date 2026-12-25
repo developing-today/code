@@ -54,9 +54,9 @@ and `id-replay` in `id-cli`; `id-atlas-notes`, `id-graph-export`, and
 `id-graph-sign-names` in `id-core`; and `id-atlas-notes-access` in
 `id-directory`).
 
-- **The CLI** (`id`, from the root package). 50 top-level commands and
-  237 leaf commands in the non-web profile (plus `login serve` with web
-  support; recounted from live Clap 2026-12-22, parser definitions in
+- **The CLI** (`id`, from the root package). 51 top-level commands and
+  239 leaf commands in the non-web profile (plus `login serve` with web
+  support; recounted from live Clap 2026-12-24, parser definitions in
   `crates/id-cli/src/cli/`). The 2026-12-03 recount found 230 distinct
   long flags by a balanced scan of every `#[arg(... long ...)]` field
   in `crates/id-cli/src/cli/*.rs`, test modules excluded: an explicit
@@ -151,7 +151,7 @@ The general MCP gateway has a stdio host; graph publication resolution and endpo
    Plaza ABI v1: the module may export `memory` plus 16 `plaza_*` export names
    and imports nothing — no WASI, no filesystem, no network, no clock,
    no randomness. Alongside the standalone example guests in `pkgs/id/examples/`,
-   375 packaged apps ship under `pkgs/id/apps/*/app.toml`, including the
+   379 packaged apps ship under `pkgs/id/apps/*/app.toml`, including the
    packaged two-player tic-tac-toe in `pkgs/id/apps/tic-tac-toe/`.
 3. **Host.** Only `id serve --world` hosts a world. Hosting requires
    `--world-admin-token`; the world name defaults to `lobby` and its

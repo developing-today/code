@@ -55,3 +55,14 @@ QUIC operates across distinct packet-protection levels:
 
 - [RFC 9001: Using TLS to Secure QUIC](https://www.rfc-editor.org/info/rfc9001/)
 - [Using TLS to Secure QUIC (IETF Datatracker)](https://datatracker.ietf.org/doc/html/draft-ietf-quic-tls-17)
+
+1. **Initial**: Protected with **`AEAD_AES_128_GCM`** using keys derived via HKDF from the client's first **Destination Connection ID** and a version-specific fixed salt (Section 5.2). This provides tamper resistance against accidental middlebox corruption, _not_ confidentiality against passive observers.
+
+- _Unprotected Packets_: **Version Negotiation** packets carry no cryptographic protection, and **Retry** packets use a fixed integrity tag rather than packet/header protection.
+- _Highest-Level Rule_: New data MUST always be sent at the highest currently available encryption level; lower levels are retained only for `ACK` frames and `CRYPTO` retransmissions until discarded.
+  | Requirement | Normative Basis | Failure Prevented |
+  | --- | --- | --- |
+  | Reject leftover `CRYPTO` bytes when advancing encryption levels with `PROTOCOL_VIOLATION` | RFC 9001 Section 4.1.3 | Cross-encryption-level handshake injection / smuggling |
+  | Enforce 1200-byte minimum datagram size on client Initial packets via `PADDING` / coalescing | RFC 9000 Section 14.1 / RFC 9001 | Amplification attacks and middlebox MTU blackholing |
+  | Validate `Largest Acknowledged >= lowest 1-RTT packet number` (or `HANDSHAKE_DONE`) before discarding Handshake keys | RFC 9001 Section 4.1.2 / 4.9 | Premature key discard breaking handshake confirmation |
+  | Apply AEAD decryption only _after_ removing header protection and reconstructing the full packet number | RFC 9001 Section 5.4 | Nonce reconstruction errors and silent packet drops |

@@ -36,6 +36,7 @@ Model : {
     timeline : Overlay.Timeline,
     inspect : Str,
     notice : Str,
+    paused : Bool,
 }
 
 Game := {}.{
@@ -113,7 +114,8 @@ init = |seed| {
         current_frames: [],
         timeline: Overlay.empty,
         inspect: "",
-        notice: "Move (a/d, q/e/z), drop (x/drop/space), or place <rot> <col>. Type help.",
+        notice: "[<][>] a/d or h/l move, [ROT] w/up/q/e, [DROP] s/down/x/space. Type help.",
+        paused: Bool.False,
     }
 }
 
@@ -125,11 +127,11 @@ update = |m, _dt, raw| {
         tokens = tokenize_lower(raw)
         match tokens {
             [] => m
-            ["left"] | ["a"] | ["l"] => move_cursor(m, -1)
-            ["right"] | ["d"] | ["r"] => move_cursor(m, 1)
-            ["rot"] | ["cw"] | ["q"] | ["e"] => rotate_cursor(m, Bool.True)
+            ["left"] | ["a"] | ["h"] => move_cursor(m, -1)
+            ["right"] | ["d"] | ["l"] | ["r"] => move_cursor(m, 1)
+            ["rot"] | ["cw"] | ["q"] | ["e"] | ["w"] | ["up"] => rotate_cursor(m, Bool.True)
             ["ccw"] | ["z"] => rotate_cursor(m, Bool.False)
-            ["drop"] | ["space"] | ["x"] => drop_at(m, m.cursor_facing, m.cursor_col)
+            ["drop"] | ["space"] | ["x"] | ["s"] | ["down"] => drop_at(m, m.cursor_facing, m.cursor_col)
             ["place", rot_tok, col_tok] =>
                 match (parse_facing(rot_tok), parse_u64_strict(col_tok)) {
                     (Ok(facing), Ok(col)) => drop_at(m, facing, col)
@@ -137,6 +139,15 @@ update = |m, _dt, raw| {
                 }
             ["place"] | ["place", _] =>
                 { ..m, inspect: "", notice: "Usage: place <0-3|spawn|right|reverse|left> <col 0-9>." }
+            ["pause"] | ["p"] => toggle_pause(m)
+            ["resume"] => if m.paused { toggle_pause(m) } else { { ..m, inspect: "", notice: "Not paused." } }
+            ["hint"] => apply_hint(m)
+            ["next"] =>
+                if m.game.topped_out {
+                    retry_run(m, if m.seed == 18446744073709551615 { 0 } else { m.seed + 1 })
+                } else {
+                    { ..m, inspect: "", notice: "Next unlocks after top-out. Retry restarts now, or keep stacking." }
+                }
             ["audit"] => { ..m, inspect: "audit", notice: "Score.audit breakdown." }
             ["retry"] => retry_run(m, m.seed)
             ["retry", seed_tok] =>
@@ -160,54 +171,80 @@ update = |m, _dt, raw| {
     }
 }
 
+toggle_pause : Model -> Model
+toggle_pause = |m|
+    if m.game.topped_out {
+        { ..m, inspect: "", notice: "Game over (topped out). Type retry, next, or reset." }
+    } else if m.paused {
+        { ..m, paused: Bool.False, inspect: "", notice: "Resumed. Drop when ready." }
+    } else {
+        { ..m, paused: Bool.True, inspect: "", notice: "Paused. Type pause, p, or resume to continue." }
+    }
+
+blocked_notice : Model -> Str
+blocked_notice = |m|
+    if m.game.topped_out {
+        "Game over (topped out). Type retry, next, or reset."
+    } else {
+        "Paused. Type pause, p, or resume to continue."
+    }
+
 move_cursor : Model, I64 -> Model
 move_cursor = |m, delta| {
-    max_col = max_col_for(m.game.current, m.cursor_facing)
-    next_col =
-        if delta < 0 {
-            if m.cursor_col == 0 { 0 } else { m.cursor_col - 1 }
-        } else if m.cursor_col >= max_col {
-            max_col
-        } else {
-            m.cursor_col + 1
+    if m.paused or m.game.topped_out {
+        { ..m, inspect: "", notice: blocked_notice(m) }
+    } else {
+        max_col = max_col_for(m.game.current, m.cursor_facing)
+        next_col =
+            if delta < 0 {
+                if m.cursor_col == 0 { 0 } else { m.cursor_col - 1 }
+            } else if m.cursor_col >= max_col {
+                max_col
+            } else {
+                m.cursor_col + 1
+            }
+        {
+            ..m,
+            cursor_col: next_col,
+            inspect: "",
+            notice: "Cursor ${piece_name(m.game.current)} ${facing_name(m.cursor_facing)} col ${U64.to_str(next_col)} (0..${U64.to_str(max_col)}).",
         }
-    {
-        ..m,
-        cursor_col: next_col,
-        inspect: "",
-        notice: "Cursor ${piece_name(m.game.current)} ${facing_name(m.cursor_facing)} col ${U64.to_str(next_col)} (0..${U64.to_str(max_col)}).",
     }
 }
 
 rotate_cursor : Model, Bool -> Model
 rotate_cursor = |m, cw| {
-    next_facing =
-        if cw {
-            PieceCells.clockwise(m.cursor_facing)
-        } else {
-            PieceCells.clockwise(PieceCells.clockwise(PieceCells.clockwise(m.cursor_facing)))
+    if m.paused or m.game.topped_out {
+        { ..m, inspect: "", notice: blocked_notice(m) }
+    } else {
+        next_facing =
+            if cw {
+                PieceCells.clockwise(m.cursor_facing)
+            } else {
+                PieceCells.clockwise(PieceCells.clockwise(PieceCells.clockwise(m.cursor_facing)))
+            }
+        max_col = max_col_for(m.game.current, next_facing)
+        next_col = if m.cursor_col > max_col { max_col } else { m.cursor_col }
+        {
+            ..m,
+            cursor_facing: next_facing,
+            cursor_col: next_col,
+            inspect: "",
+            notice: "Rotated ${piece_name(m.game.current)} to ${facing_name(next_facing)} (${U64.to_str(facing_index(next_facing))}), col ${U64.to_str(next_col)}.",
         }
-    max_col = max_col_for(m.game.current, next_facing)
-    next_col = if m.cursor_col > max_col { max_col } else { m.cursor_col }
-    {
-        ..m,
-        cursor_facing: next_facing,
-        cursor_col: next_col,
-        inspect: "",
-        notice: "Rotated ${piece_name(m.game.current)} to ${facing_name(next_facing)} (${U64.to_str(facing_index(next_facing))}), col ${U64.to_str(next_col)}.",
     }
 }
 
 drop_at : Model, PieceCells.Facing, U64 -> Model
 drop_at = |m, facing, col| {
-    if m.game.topped_out {
-        { ..m, inspect: "", notice: "Game over (topped out). Type retry or reset." }
+    if m.paused or m.game.topped_out {
+        { ..m, inspect: "", notice: blocked_notice(m) }
     } else if List.len(m.moves) >= max_moves {
         { ..m, inspect: "", notice: "Move limit (256) reached. Type retry or reset." }
     } else {
         match TetGame.drop(m.game, facing, col) {
             Err(TetGame.Failure.GameOver) =>
-                { ..m, inspect: "", notice: "Game over (topped out). Type retry or reset." }
+                { ..m, inspect: "", notice: "Game over (topped out). Type retry, next, or reset." }
             Err(TetGame.Failure.InvalidDrop) =>
                 { ..m, inspect: "", notice: "Invalid drop: ${piece_name(m.game.current)} ${facing_name(facing)} at col ${U64.to_str(col)}." }
             Ok(played) => {
@@ -233,11 +270,19 @@ drop_at = |m, facing, col| {
                 }
                 next_frames = List.append(m.current_frames, frame)
                 next_col = clamp_col(played.state.current, m.cursor_facing, m.cursor_col)
+                level_part =
+                    if level_of(next_lines) > level_of(m.lines) {
+                        " LEVEL UP! Now level ${U64.to_str(level_of(next_lines))} - next level at ${U64.to_str(level_of(next_lines) * 10)} lines."
+                    } else {
+                        ""
+                    }
                 msg =
                     if played.state.topped_out {
-                        "Topped out after dropping ${dropped_name} at col ${U64.to_str(col)}! Type retry or trace."
+                        "GAME OVER: topped out dropping ${dropped_name} at col ${U64.to_str(col)}. Final score ${U64.to_str(next_score)} (best ${U64.to_str(next_best_score)}), ${U64.to_str(next_lines)} lines, level ${U64.to_str(level_of(next_lines))}. Type retry (same seed), next (new seed), or trace."
+                    } else if cleared_count == 4 {
+                        "TETRIS! Dropped ${dropped_name} -> row ${U64.to_str(played.landing_row)} (+${U64.to_str(drop_pts)}), cleared 4 lines (+${U64.to_str(clear_pts)}), streak ${U64.to_str(next_streak)}!${level_part}"
                     } else if cleared_count > 0 {
-                        "Dropped ${dropped_name} -> row ${U64.to_str(played.landing_row)} (+${U64.to_str(drop_pts)}), cleared ${U64.to_str(cleared_count)} line(s) (+${U64.to_str(clear_pts)}), streak ${U64.to_str(next_streak)}!"
+                        "Dropped ${dropped_name} -> row ${U64.to_str(played.landing_row)} (+${U64.to_str(drop_pts)}), cleared ${U64.to_str(cleared_count)} line(s) (+${U64.to_str(clear_pts)}), streak ${U64.to_str(next_streak)}!${level_part}"
                     } else {
                         "Dropped ${dropped_name} -> row ${U64.to_str(played.landing_row)} (+${U64.to_str(drop_pts)})."
                     }
@@ -300,6 +345,7 @@ retry_run = |m, next_seed| {
         timeline: archived_tl,
         inspect: "",
         notice: "Attempt #${U64.to_str(next_attempt)} (seed ${U64.to_str(next_seed)}). Best ${U64.to_str(best)}. Ghosts: ${U64.to_str(archived_count)}.",
+        paused: Bool.False,
     }
 }
 
@@ -414,6 +460,116 @@ clear_award = |lines| match lines {
 phase_name : Model -> Str
 phase_name = |m| if m.game.topped_out { "game_over" } else { "in_progress" }
 
+# Level is a milestone ladder (every 10 lines), not a score multiplier:
+# Score.audit owns the points formula, so escalation is goal/feedback only
+# in this turn-based (no gravity clock) well.
+level_of : U64 -> U64
+level_of = |lines| lines / 10 + 1
+
+stack_height : Well.Board -> U64
+stack_height = |board|
+    List.fold_with_index(Well.row_masks(board), 0, |best, mask, y|
+        if mask != 0 and well_height - y > best { well_height - y } else { best }
+    )
+
+hole_count : Well.Board -> U64
+hole_count = |board| {
+    masks = Well.row_masks(board)
+    List.fold(List.map_with_index(List.repeat(0.U8, well_width), |_, x| x), 0, |total, x| {
+        bit = U64.shl_wrap(1.U64, U64.to_u8_wrap(x))
+        col = List.fold(masks, (Bool.False, 0.U64), |acc, mask| {
+            (seen, holes) = acc
+            if U64.bitwise_and(mask, bit) != 0 {
+                (Bool.True, holes)
+            } else if seen {
+                (seen, holes + 1)
+            } else {
+                acc
+            }
+        })
+        (_seen, holes) = col
+        total + holes
+    })
+}
+
+Placement : { facing : PieceCells.Facing, col : U64, cleared : U64, height : U64, holes : U64, value : I64 }
+
+# Best hard-drop by simulation: most clears, then lowest stack, fewest
+# buried holes; a topping-out drop is always worst. Pure: never mutates.
+best_placement : Model -> Placement
+best_placement = |m| {
+    facings = [PieceCells.Facing.Spawn, PieceCells.Facing.Right, PieceCells.Facing.Reverse, PieceCells.Facing.Left]
+    cols = List.map_with_index(List.repeat(0.U8, well_width), |_, x| x)
+    seed_best : Placement
+    seed_best = { facing: m.cursor_facing, col: m.cursor_col, cleared: 0, height: stack_height(m.game.board), holes: 0, value: -1000000 }
+    List.fold(facings, seed_best, |best, facing|
+        List.fold(cols, best, |acc, col|
+            if col > max_col_for(m.game.current, facing) {
+                acc
+            } else {
+                match TetGame.drop(m.game, facing, col) {
+                    Err(_) => acc
+                    Ok(played) => {
+                        cleared = List.len(played.cleared)
+                        height = stack_height(played.state.board)
+                        holes = hole_count(played.state.board)
+                        value =
+                            if played.state.topped_out {
+                                -500000 + U64.to_i64_wrap(cleared) * 10000
+                            } else {
+                                U64.to_i64_wrap(cleared) * 10000 - U64.to_i64_wrap(height) * 100 - U64.to_i64_wrap(holes) * 10
+                            }
+                        if value > acc.value {
+                            { facing, col, cleared, height, holes, value }
+                        } else {
+                            acc
+                        }
+                    }
+                }
+            }
+        )
+    )
+}
+
+apply_hint : Model -> Model
+apply_hint = |m|
+    if m.paused or m.game.topped_out {
+        { ..m, inspect: "", notice: blocked_notice(m) }
+    } else {
+            best = best_placement(m)
+            {
+                ..m,
+                cursor_facing: best.facing,
+                cursor_col: best.col,
+                inspect: "",
+                notice: "Hint: ${piece_name(m.game.current)} ${facing_name(best.facing)} (${U64.to_str(facing_index(best.facing))}) at col ${U64.to_str(best.col)} clears ${U64.to_str(best.cleared)}, stack ${U64.to_str(best.height)}/20, holes ${U64.to_str(best.holes)}. Drop to take it, or move/rotate to override.",
+            }
+    }
+
+status_line : Model -> Str
+status_line = |m| {
+    height = stack_height(m.game.board)
+    if m.game.topped_out {
+        "GAME OVER - final score ${U64.to_str(m.score)} (best ${U64.to_str(m.best_score)}), ${U64.to_str(m.lines)} lines, level ${U64.to_str(level_of(m.lines))}, ${U64.to_str(List.len(m.moves))}/${U64.to_str(max_moves)} turns. Retry = same seed, Next = seed+1, Trace = ghosts."
+    } else if m.paused {
+        "PAUSED - board frozen at stack ${U64.to_str(height)}/20. Resume to play; help/audit/trace still work."
+    } else if height >= 15 {
+        "DANGER: stack ${U64.to_str(height)}/20 - only ${U64.to_str(well_height - height)} rows from top-out! Clear lines or flatten the high side (hint finds the safest drop)."
+    } else {
+        "Goal: clear lines, level up every 10 (LVL ${U64.to_str(level_of(m.lines))}, ${U64.to_str(10 - m.lines % 10)} to next), do not top out. Stack ${U64.to_str(height)}/20."
+    }
+}
+
+button_row : Model -> Str
+button_row = |m|
+    if m.game.topped_out {
+        "[Retry retry] [Next next] [Trace trace] [Audit audit] [Reset reset]"
+    } else if m.paused {
+        "[Resume pause] [Retry retry] [Reset reset] [Help help]"
+    } else {
+        "[< left] [> right] [Rot rot] [CCW ccw] [Drop drop] [Hint hint] [Pause pause]"
+    }
+
 next_bag_head : Model -> Str
 next_bag_head = |m| {
     draw = Bag.draw(m.game.seed)
@@ -463,7 +619,7 @@ board_view = |m| {
                 Err(_) => []
             }
         }
-    status_label = if m.game.topped_out { "GAME OVER" } else { "PLAYING" }
+    status_label = if m.game.topped_out { "GAME OVER" } else if m.paused { "PAUSED" } else { "PLAYING" }
     header = "TETROMINO WELL  seed=${U64.to_str(m.seed)}  #${U64.to_str(m.attempt)}  ${status_label}"
     rows = List.map_with_index(Well.row_masks(m.game.board), |mask, y| {
         row_label = if y < 10 { "0${U64.to_str(y)}" } else { U64.to_str(y) }
@@ -486,13 +642,13 @@ board_view = |m| {
     cols = "   0123456789   # locked . empty"
     hint =
         if m.game.topped_out {
-            "retry | retry <seed> | reset | trace | audit | graph"
+            "retry | next | retry <seed> | reset | trace | audit | graph"
         } else {
-            "a/d move  q/e/z rot  x/drop/space  place <r> <c>  help"
+            "[<][>] a/d,h/l  [ROT] w,up,q/e/z  [DROP] s,down,x,space  place <r> <c>  help"
         }
     parts = List.concat(
         [header, "  +----------+  NEXT: ${next_str}"],
-        List.concat(rows, [footer, cols, m.notice, hint]),
+        List.concat(rows, [footer, cols, m.notice, status_line(m), button_row(m), hint]),
     )
     Str.join_with(parts, "\n")
 }
@@ -502,13 +658,16 @@ sidebar_line = |m, y, _next_str, max_col| match y {
     0 => "  NOW : ${piece_name(m.game.current)} (${facing_name(m.cursor_facing)}/${U64.to_str(facing_index(m.cursor_facing))})"
     1 => "  COL : ${U64.to_str(m.cursor_col)} (0..${U64.to_str(max_col)})"
     2 => "  BAG+: ${next_bag_head(m)}"
+    3 => "  STACK: ${U64.to_str(stack_height(m.game.board))}/20${if stack_height(m.game.board) >= 15 and !m.game.topped_out { " DANGER" } else { "" }}"
     4 => "  SCORE: ${U64.to_str(m.score)}"
     5 => "  BEST : ${U64.to_str(m.best_score)}"
     6 => "  LINES: ${U64.to_str(m.lines)}"
     7 => "  TURNS: ${U64.to_str(List.len(m.moves))}/${U64.to_str(max_moves)}"
     8 => "  STRK : ${U64.to_str(m.streak)} (best ${U64.to_str(m.best_clear_streak)})"
+    9 => "  LVL  : ${U64.to_str(level_of(m.lines))} (${U64.to_str(10 - m.lines % 10)} lines to next)"
     10 => "  ATMP : #${U64.to_str(m.attempt)}"
     11 => "  GHST : ${U64.to_str(List.len(m.timeline.attempts))} archived"
+    12 => "  GOAL : LVL ${U64.to_str(level_of(m.lines) + 1)} @ ${U64.to_str(level_of(m.lines) * 10)} lines"
     13 => if m.last_piece == "" { "  LAST : (none)" } else { "  LAST : ${m.last_piece} r${U64.to_str(m.last_landed)} c${U64.to_str(m.last_drop_col)}" }
     14 => if m.last_piece == "" { "" } else { "         +${U64.to_str(m.last_distance * 2)}d clr=${U64.to_str(m.last_cleared)}" }
     _ => ""
@@ -642,11 +801,14 @@ help_view : Model -> Str
 help_view = |m|
     Str.join_with([
         "TETROMINO WELL  CONTROLS (seed=${U64.to_str(m.seed)})",
-        "  left | a | l        Move cursor left (clamped at 0)",
-        "  right | d | r       Move cursor right (clamped to piece width)",
-        "  rot | cw | q | e    Rotate clockwise (clamps column)",
+        "  left | a | h        Move cursor left (clamped at 0)",
+        "  right | d | l | r   Move cursor right (clamped to piece width)",
+        "  rot|cw|q|e|w|up     Rotate clockwise (clamps column)",
         "  ccw | z             Rotate counter-clockwise (clamps column)",
-        "  drop | space | x    Hard drop current piece at cursor",
+        "  drop|space|x|s|down Hard drop current piece at cursor",
+        "  hint                Move cursor to safest simulated drop",
+        "  pause | p | resume  Freeze / unfreeze the board",
+        "  next                After top-out: archive & start seed+1",
         "  place <rot> <col>   Direct drop (rot: 0-3|spawn|right|reverse|left)",
         "  audit               Show Score.audit breakdown & Replay.play check",
         "  trace               Show multi-attempt ghost replay overlay",
@@ -657,6 +819,9 @@ help_view = |m|
         "  legend              Show ASCII well and overlay symbol legend",
         "  records             (stdio) Toggle canonical JSON export",
         "  board | play | back Return to the well view",
+        "  Goal: clear lines, level up every 10, do not top out.",
+        "  DANGER warns at stack 15/20; buttons: [< left] [> right]",
+        "  [Rot rot] [CCW ccw] [Drop drop] [Hint hint] [Pause pause]",
     ], "\n")
 
 legend_view : Model -> Str
@@ -672,6 +837,9 @@ legend_view = |_m|
         "    1-9  Single attempt drop landing coordinate",
         "    *    Multiple attempts dropped at same (col, row)",
         "    X    Top-out failure marker",
+        "  Goal/feedback:",
+        "    Level up every 10 lines; DANGER at stack 15/20 or higher",
+        "    hint simulates every facing/col and picks the safest drop",
         "  Scoring (no level multiplier):",
         "    Hard drop: 2 pts/row fallen",
         "    Line clear: 1=100, 2=300, 3=500, 4=800 pts",
@@ -693,6 +861,8 @@ graph_triples = |m| {
         "${run_id} played_turns ${U64.to_str(List.len(m.moves))}",
         "${run_id} best_clear_streak ${U64.to_str(m.best_clear_streak)}",
         "${run_id} has_status ${phase_name(m)}",
+        "${run_id} has_level ${U64.to_str(level_of(m.lines))}",
+        "${run_id} stack_height ${U64.to_str(stack_height(m.game.board))}",
     ]
     tl = effective_timeline(m)
     att_triples = List.map(tl.attempts, |att| {
@@ -735,6 +905,9 @@ records = |m| {
         "\"score\":${U64.to_str(m.score)}",
         "\"best_score\":${U64.to_str(m.best_score)}",
         "\"lines\":${U64.to_str(m.lines)}",
+        "\"level\":${U64.to_str(level_of(m.lines))}",
+        "\"paused\":${if m.paused { "true" } else { "false" }}",
+        "\"stack_height\":${U64.to_str(stack_height(m.game.board))}",
         "\"turns\":${U64.to_str(List.len(m.moves))}",
         "\"topped_out\":${if m.game.topped_out { "true" } else { "false" }}",
         "\"phase\":${quote_json(phase)}",
@@ -963,10 +1136,11 @@ same_model = |a, b|
         List.len(a.current_frames) == List.len(b.current_frames) and
         List.len(a.timeline.attempts) == List.len(b.timeline.attempts) and
         a.inspect == b.inspect and
-        a.notice == b.notice
+        a.notice == b.notice and
+        a.paused == b.paused
 
 # ---------------------------------------------------------------------------
-# Tests (33 expect tests)
+# Tests (40 expect tests)
 # ---------------------------------------------------------------------------
 
 # 1. Initial state defaults
@@ -983,9 +1157,9 @@ expect {
     s0 = init(0)
     s1 = update(s0, 1, "left")
     s2 = update(s1, 1, "a")
-    s3 = update(s2, 1, "l")
+    s3 = update(s2, 1, "h")
     s4 = update(s3, 1, "left")
-    s1.cursor_col == 2 and s2.cursor_col == 1 and s3.cursor_col == 0 and s4.cursor_col == 0
+    s1.cursor_col == 2 and s2.cursor_col == 1 and s3.cursor_col == 0 and s4.cursor_col == 0 and update(s4, 1, "l").cursor_col == 1
 }
 
 # 3. Cursor right moves and clamps at piece width max column
@@ -1341,4 +1515,105 @@ expect {
     }
     valid and Str.contains(rec, "\"app_result\"") and
         Str.contains((Game.stdio_program.view)(m3), "TETROMINO WELL")
+}
+
+# Lane QU: arcade mapping w/up rotate, s/down drop, h/l vim move.
+expect {
+    s0 = init(0)
+    facing_index(update(s0, 1, "w").cursor_facing) == 1
+        and facing_index(update(s0, 1, "up").cursor_facing) == 1
+        and List.len(update(s0, 1, "s").moves) == 1
+        and List.len(update(s0, 1, "down").moves) == 1
+        and update(s0, 1, "h").cursor_col == 2
+        and update(s0, 1, "l").cursor_col == 4
+        and Str.contains(view(s0), "LVL")
+}
+
+# 35. Pause freezes move/rotate/drop; resume restores play; button row declared
+expect {
+    s0 = init(0)
+    paused = update(s0, 1, "pause")
+    frozen_drop = update(paused, 1, "drop")
+    frozen_move = update(paused, 1, "left")
+    resumed = update(paused, 1, "p")
+    paused.paused and !resumed.paused and
+        List.len(frozen_drop.moves) == 0 and frozen_move.cursor_col == s0.cursor_col and
+        Str.contains(frozen_drop.notice, "Paused") and
+        Str.contains(view(paused), "PAUSED") and Str.contains(view(paused), "[Resume pause]") and
+        Str.contains(view(s0), "[< left] [> right] [Rot rot] [CCW ccw] [Drop drop] [Hint hint] [Pause pause]") and
+        List.len(update(resumed, 1, "drop").moves) == 1
+}
+
+# 36. Hint simulates placements, moves only the cursor, and finds the clear
+expect {
+    rows = List.concat(List.repeat(0, 19), [1008])
+    match Well.from_rows(rows) {
+        Err(_) => Bool.False
+        Ok(board) => {
+            g0 = TetGame.start_on(0, board)
+            s0 = { ..init(0), game: { ..g0, current: PieceCells.Kind.I }, cursor_facing: PieceCells.Facing.Right, cursor_col: 5 }
+            hinted = update(s0, 1, "hint")
+            dropped = update(hinted, 1, "drop")
+            facing_index(hinted.cursor_facing) == 0 and hinted.cursor_col == 0 and
+                List.len(hinted.moves) == 0 and hinted.score == 0 and
+                same_game(hinted.game, s0.game) and Str.contains(hinted.notice, "Hint:") and
+                dropped.lines == 1 and dropped.last_cleared == 1
+        }
+    }
+}
+
+# 37. DANGER feedback at stack 15/20; goal line instead on an empty well
+expect {
+    rows = List.concat(List.repeat(0, 5), List.repeat(1, 15))
+    match Well.from_rows(rows) {
+        Err(_) => Bool.False
+        Ok(board) => {
+            s = { ..init(0), game: TetGame.start_on(0, board) }
+            stack_height(s.game.board) == 15 and
+                Str.contains(view(s), "DANGER: stack 15/20") and
+                Str.contains(view(init(0)), "Goal: clear lines") and
+                !Str.contains(view(init(0)), "DANGER")
+        }
+    }
+}
+
+# 38. Level up: the 10th line crosses to level 2 with LEVEL UP feedback
+expect {
+    rows = List.concat(List.repeat(0, 19), [1008])
+    match Well.from_rows(rows) {
+        Err(_) => Bool.False
+        Ok(board) => {
+            g0 = TetGame.start_on(0, board)
+            s0 = { ..init(0), game: { ..g0, current: PieceCells.Kind.I }, lines: 9 }
+            s1 = drop_at(s0, PieceCells.Facing.Spawn, 0)
+            level_of(0) == 1 and level_of(9) == 1 and level_of(10) == 2 and
+                s1.lines == 10 and Str.contains(s1.notice, "LEVEL UP! Now level 2") and
+                Str.contains(records(s1), "\"level\":2")
+        }
+    }
+}
+
+# 39. Play to completion: top-out locks the cursor, Next archives and restarts
+expect {
+    topped = List.fold(List.repeat("drop", 25), init(0), |acc, cmd| update(acc, 1, cmd))
+    locked = update(topped, 1, "left")
+    early_next = update(init(0), 1, "next")
+    nxt = update(topped, 1, "next")
+    topped.game.topped_out and locked.cursor_col == topped.cursor_col and
+        Str.contains(view(topped), "GAME OVER - final score") and
+        Str.contains(view(topped), "[Retry retry] [Next next]") and
+        early_next.attempt == 1 and List.len(early_next.moves) == 0 and
+        nxt.attempt == 2 and nxt.seed == 1 and nxt.score == 0 and
+        List.len(nxt.moves) == 0 and nxt.best_score == topped.score and
+        List.len(nxt.timeline.attempts) == 1 and !nxt.game.topped_out and
+        List.len(update(nxt, 1, "drop").moves) == 1
+}
+
+# 40. Help lists the real aliases (vim/wasd) plus pause/hint/next
+expect {
+    h = view(update(init(0), 1, "help"))
+    Str.contains(h, "left | a | h") and Str.contains(h, "right | d | l | r") and
+        Str.contains(h, "w|up") and Str.contains(h, "s|down") and
+        Str.contains(h, "pause | p | resume") and Str.contains(h, "hint") and
+        Str.contains(h, "next")
 }

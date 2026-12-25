@@ -45,13 +45,11 @@ Worked example (toy data):
 
 ```
 $ id --new demo-node put notes.txt
-$ id --new demo-node list
-notes.txt
 $ id --data-dir .iroh/demo-node list
 notes.txt
 ```
 
-The first command creates `.iroh/demo-node/`, stores `notes.txt` there, and the second lists it back through the same named instance. The third reaches the same store by naming the directory directly.
+The first command creates `.iroh/demo-node/` and stores `notes.txt` there. Because `--new` refuses to reuse an existing directory, subsequent commands reach that instance with `--data-dir .iroh/demo-node`.
 
 ## Log-level resolution
 
@@ -130,7 +128,7 @@ $ echo $?
 
 ## Command-family map
 
-The parser defines 50 top-level commands and 237 leaf commands in the non-web profile (the web profile additionally exposes `login serve`) (top-level recounted 2026-12-03 from the clap enums in `crates/id-cli/src/cli/`; the earlier 2026-12-03 recount missed `registry` (#18512), which had landed after the 2026-11-30 baseline it started from; `keyset explain` (#18852, PR #19136) then added one leaf, and `host delete-world` (#18856 slice (ii)) added one more; `login` (#13710, PRs #19356, #19371, #19414, #19435 and #19443) then added one top-level command and five leaves — recounted 2026-12-04; `shell-listing` (#20320) then added one top-level command and three leaves; `setup` (#20411) then added one top-level command, itself a leaf; `moderation` (#21621) then added one top-level command and three leaves, `host migrate-out` and `host abort-migration` (#21627) added two leaves, `world lock` and `world tag` (#21646) added two more, and the top-level `join` ticket entry point (#22017) added one top-level command and one leaf; `share` adds one more top-level command and one leaf — live recount 2026-12-11; `graph` (#24388, with the peer-sync, federated, expression and indexed-namespace slices #24458/#24500/#24532/#24588) then added one top-level command and 24 leaves — live recount 2026-12-13; `world preflight` (#27773/#27836/#27842) added one leaf, and `gallery tombstone`, `gallery tombstones`, and `gallery sync-tombstones` (#28215) added three leaves — recounted from Clap source on 2026-12-19; `graph query-ir` plus `backup`, `restore`, and `instance` (#22035, #22304, #18437) bring the live Clap tree to 50 top-level commands and 237 leaf commands in the non-web profile — live recount 2026-12-22. The live Clap tree counts 237 non-web leaves, correcting the earlier hand-maintained totals; `cli::tests::test_book_command_counts_match_live_clap` checks the book against that tree and excludes only generated help and the web-only `login serve` leaf. The reference chapters divide them as follows:
+The parser defines 51 top-level commands and 239 leaf commands in the non-web profile (the web profile additionally exposes `login serve`) (top-level recounted 2026-12-03 from the clap enums in `crates/id-cli/src/cli/`; the earlier 2026-12-03 recount missed `registry` (#18512), which had landed after the 2026-11-30 baseline it started from; `keyset explain` (#18852, PR #19136) then added one leaf, and `host delete-world` (#18856 slice (ii)) added one more; `login` (#13710, PRs #19356, #19371, #19414, #19435 and #19443) then added one top-level command and five leaves — recounted 2026-12-04; `shell-listing` (#20320) then added one top-level command and three leaves; `setup` (#20411) then added one top-level command, itself a leaf; `moderation` (#21621) then added one top-level command and three leaves, `host migrate-out` and `host abort-migration` (#21627) added two leaves, `world lock` and `world tag` (#21646) added two more, and the top-level `join` ticket entry point (#22017) added one top-level command and one leaf; `share` adds one more top-level command and one leaf — live recount 2026-12-11; `graph` (#24388, with the peer-sync, federated, expression and indexed-namespace slices #24458/#24500/#24532/#24588) then added one top-level command and 24 leaves — live recount 2026-12-13; `world preflight` (#27773/#27836/#27842) added one leaf, and `gallery tombstone`, `gallery tombstones`, and `gallery sync-tombstones` (#28215) added three leaves — recounted from Clap source on 2026-12-19; `graph query-ir` plus `backup`, `restore`, and `instance` (#22035, #22304, #18437) bring the live Clap tree to 50 top-level commands and 237 leaf commands in the non-web profile — live recount 2026-12-22; `atlas search` (#31062) then added one top-level command and one leaf, and the 2026-12-24 live recount also corrects a one-leaf drift in the hand-maintained totals: the tree stands at 51 top-level commands and 239 leaf commands in the non-web profile. The live Clap tree counts 239 non-web leaves; `cli::tests::test_book_command_counts_match_live_clap` checks the book against that tree and excludes only generated help and the web-only `login serve` leaf. The reference chapters divide them as follows:
 
 | Family                          | Commands                                                                                                                                                                                                                                                                                                                                                                                                                                     | Chapter                                                            |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
@@ -146,15 +144,119 @@ The parser defines 50 top-level commands and 237 leaf commands in the non-web pr
 | Groups, documents, claims, keys | `group …`, `delegate`, `revoke`, `doc …`, `claim …`, `talk …`, `writer-sets …`, `id`, `key …`, `keyset …`, `setup`, `peers`                                                                                                                                                                                                                                                                                                                  | [Groups, documents, claims and keys](cli-groups-identity.md)       |
 | Login                           | `login binding`, `login prove`, `login register`, `login unlock`, `login enrol`, `login serve`                                                                                                                                                                                                                                                                                                                                               | [Groups, documents, claims and keys](cli-groups-identity.md)       |
 | Hosted bridge                   | `hosted heads`, `hosted push`, `hosted pull`, `hosted sync`, `hosted custody`, `hosted export`                                                                                                                                                                                                                                                                                                                                               | [Groups, documents, claims and keys](cli-groups-identity.md)       |
-| Host mode                       | `host run`, `host list`, `host propose-archive`, `host start`, `host stop`, `host archive`, `host adopt`, `host restore`, `host pin`, `host wake-mode`, `host disk-limit`, `host jurisdiction`, `host region`, `host key`, `host export`, `host migrate-out`, `host abort-migration`, `host import`, `host drill`, `host drill-all`, `host drill-status`, `host delete-world`, `host snapshots`, `host inspect`, `host lan …`, `host pool …` | [Host mode and graph navigation](cli-host-nav.md)                  |
+| Atlas search                    | `atlas search`                                                                                                                                                                                                                                                                                                                                                                                                                                       | [Atlas search](#atlas-search)                                      |
+| Host mode                       | `host run`, `host list`, `host propose-archive`, `host start`, `host stop`, `host archive`, `host adopt`, `host restore`, `host pin`, `host wake-mode`, `host disk-limit`, `host jurisdiction`, `host region`, `host key`, `host export`, `host migrate-out`, `host abort-migration`, `host import`, `host drill`, `host drill-all`, `host drill-status`, `host delete-world`, `host snapshots`, `host inspect`, `host migrate …`, `host replica …`, `host lan …`, `host pool …` | [Host mode and graph navigation](cli-host-nav.md)                  |
 | MCP gateway                     | `mcp serve`                                                                                                                                                                                                                                                                                                                                                                                                                                  | [The MCP bridge](mcp.md)                                           |
 | Graph navigation                | `nav neighbors`, `nav backlinks`, `nav threads`, `nav history`, `nav path`                                                                                                                                                                                                                                                                                                                                                                   | [Host mode and graph navigation](cli-host-nav.md)                  |
 | Portable graph collections      | `graph eval`, `graph apply`, `graph snapshot`, `graph show`, `graph node`, `graph add`, `graph ref`, `graph hydrate`, `graph get`, `graph link`, `graph property`, `graph match`, `graph path`, `graph query`, `graph query-ir`, `graph federate`, `graph query-host`, `graph bind`, `graph resolve`, `graph names`, `graph offer`, `graph fetch`, `graph share`, `graph missing`, `graph unpack`                                            | [The graph family: portable graph collections](cli-graph.md)       |
 | Petnames                        | `petname list`                                                                                                                                                                                                                                                                                                                                                                                                                               | [Groups, documents, claims and keys](cli-groups-identity.md)       |
 | Moderation labels               | `moderation sign`, `moderation inspect`, `moderation resolve`                                                                                                                                                                                                                                                                                                                                                                                | [Groups, documents, claims and keys](cli-groups-identity.md)       |
 | Store maintenance               | `compact`                                                                                                                                                                                                                                                                                                                                                                                                                                    | [Data stores and schemas](data-stores.md)                          |
-| Backup, restore, and instances  | `backup create`, `backup verify`, `backup restore`, `backup push`, `backup pull`, `restore`, `instance list`, `instance policy`, `instance autosave`, `instance replay`                                                                                                                                                                                                                                                                      | [Data stores and schemas](data-stores.md)                          |
+| Backup, restore, and instances  | `backup create`, `backup verify`, `backup restore`, `backup push`, `backup pull`, `restore`, `instance list`, `instance policy`, `instance autosave`, `instance replay`                                                                                                                                                                                                                                                                      | [Backup, restore, and instance commands](#backup-restore-and-instance-commands) |
 | Interactive shell               | `repl` (alias `shell`), bare `id`                                                                                                                                                                                                                                                                                                                                                                                                            | [The interactive REPL](repl.md)                                    |
 | Separate shell binaries         | the separate `id-native-shell` and `id-tui-shell` binaries                                                                                                                                                                                                                                                                                                                                                                                   | [id-native-shell](native-shell.md)                                 |
 
 Cross-cutting configuration — `defaults.json`, the full environment variable list, and feature-gated builds — is covered in [Configuration and environment](configuration.md). The on-disk layout behind `--data-dir`, `--groups-log` and `--event-store` is covered in [Data stores and schemas](data-stores.md).
+
+## Atlas search
+
+`id atlas search <words...>` is the operator client of the hosted atlas-search Worker. It POSTs `{query, k}` to `/v1/search` with the gate token (vault `atlas.search-worker-gate-token`, passed as `--token` or `ID_ATLAS_TOKEN`) as a bearer header. `--url` / `ID_ATLAS_URL` points it at another instance (default `https://atlas-search.developing-today.workers.dev`); cleartext HTTP is accepted only for localhost, the `id hosted` rule, so the token never travels in the clear to a remote host. `--limit` sets how many results to ask for (default 10); `--no-cache` skips cache reads (the fresh answer still refreshes the cached entry); `--realtime` serves only a provably fresh answer.
+
+The verb states no user: its request type carries no user field at all, so the answer is the unscoped operator one the Worker pins for gate-token callers — the existing unscoped path, unchanged. The per-user Launchpad ceiling lives on the pm-search door's `launchpad:search` route and in the Atlas search path itself (#30921, #31062); nothing here can widen or narrow it. An answer whose status is not `done` is refused, never served as a partial, and Worker refusals surface in the Worker's own `{error: {code, message}}` words. Text output groups results by the session each chunk came from, under an `atlas search "<query>" results=<N> ceiling=<CEILING>` header; with `--json` the verb prints one object carrying the query, the effective ceiling and corpora, and the groups with full chunk texts.
+
+## Backup, restore, and instance commands
+
+Whole-node `IDBUNDLE/2` backup/restore (`id backup`, `id restore`) and game/utility instance persistence (`id instance`) subcommands are defined in `crates/id-cli/src/cli/backup.rs`.
+
+### `backup create`
+
+Creates a consistent online whole-node `IDBUNDLE/2` backup archive.
+
+```
+id backup create -o <OUTPUT> [OPTIONS]
+```
+
+| Flag | Argument | Default | Meaning |
+| --- | --- | --- | --- |
+| `-o`, `--output` | file path | required | Output archive path (for example `./node-backup.idb2`). |
+| `--data-dir` | dir path | `.` | Node data root directory to back up. |
+| `--node-id` | string | `local-node` | Logical node identifier recorded in `manifest.json`. |
+| `--backup-id` | string | — (auto) | Optional explicit backup identifier. |
+| `--bagit-dir` | dir path | — (none) | Optional directory in which to emit a `BagIt` v1.0 companion. |
+| `--json` | flag | off | Emit machine-readable JSON output. |
+
+### `backup verify`
+
+Stream-verifies an `IDBUNDLE/2` backup archive (and optional `BagIt` v1.0 companion).
+
+```
+id backup verify <ARCHIVE> [--bagit-dir <DIR>] [--json]
+```
+
+| Argument / Flag | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<ARCHIVE>` | positional path | required | Path to the `.idb2` archive to verify. |
+| `--bagit-dir` | dir path | — (none) | Optional `BagIt` v1.0 companion directory to verify alongside the archive. |
+| `--json` | flag | off | Emit machine-readable JSON output. |
+
+### `backup restore` and `restore`
+
+Atomically verifies and restores an `IDBUNDLE/2` archive into a target directory. Both `id backup restore` and the top-level `id restore` share the same `RestoreArgs` parser.
+
+```
+id backup restore <ARCHIVE> --target <DIR> [OPTIONS]
+id restore <ARCHIVE> --target <DIR> [OPTIONS]
+```
+
+| Argument / Flag | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<ARCHIVE>` | positional path | required | Path to the `IDBUNDLE/2` archive to restore. |
+| `--target` | dir path | required | Target directory to receive the verified restored node data. |
+| `--allow-overwrite` | flag | off | Allow atomically replacing an existing non-empty target directory. |
+| `--no-auto-pin` | flag | off | Receiving host sovereignty: convert imported `PinnedPermanent` instances to `AutoSaved` with an audited transition record instead of auto-pinning. |
+| `--bagit-dir` | dir path | — (none) | Optional `BagIt` v1.0 companion directory to verify alongside the archive. |
+| `--dry-run` | flag | off | Verify archive integrity and target preflight checks without creating or modifying `--target`. |
+| `--json` | flag | off | Emit machine-readable JSON output. |
+
+### `backup push` and `backup pull`
+
+Pushes a verified local `IDBUNDLE/2` archive to, or pulls and verifies one from, a hosted backup service.
+
+```
+id backup push <ARCHIVE> --url <URL> [--token <TOKEN>] [--json]
+id backup pull <BACKUP_ID> -o <OUTPUT> --url <URL> [--expected-blake3 <HEX>] [--token <TOKEN>] [--json]
+```
+
+| Argument / Flag | Applies to | Default | Meaning |
+| --- | --- | --- | --- |
+| `<ARCHIVE>` | `push` | required | Path to the local `.idb2` archive to push. |
+| `<BACKUP_ID>` | `pull` | required | Remote backup identifier to download. |
+| `-o`, `--output` | `pull` | required | Output archive path. |
+| `--url` | `push`, `pull` | required | Hosted backup service URL (`https://...`, or loopback `http://...`). |
+| `--expected-blake3` | `pull` | — (none) | Optional expected lowercase 64-hex BLAKE3 digest of the archive. |
+| `--token` | `push`, `pull` | — (none) | Optional bearer token for authenticated hosted backup endpoints. |
+| `--json` | `push`, `pull` | off | Emit machine-readable JSON output. |
+
+### `instance list`, `instance policy`, `instance autosave`, and `instance replay`
+
+Inspects and manages game and utility instance persistence records stored in `.game-persistence.redb`.
+
+```
+id instance list [--data-dir <DIR>] [--json]
+id instance policy <INSTANCE_ID> [--data-dir <DIR>] [--set <POLICY>] [--reason <TEXT>] [--allow-demotion] [--json]
+id instance autosave <INSTANCE_ID> [--data-dir <DIR>] [--latest] [--json]
+id instance replay <INSTANCE_ID> [--data-dir <DIR>] [--verify] [--seek-seq <N>] [--seek-tick <T>] [--json]
+```
+
+| Argument / Flag | Applies to | Default | Meaning |
+| --- | --- | --- | --- |
+| `<INSTANCE_ID>` | `policy`, `autosave`, `replay` | required | Target instance identifier. |
+| `--data-dir` | all `instance` subcommands | `.` | Node data directory containing `.game-persistence.redb`. |
+| `--set` | `policy` | — (inspect only) | Transition policy to `ephemeral`, `autosaved`, or `pinned_permanent`. |
+| `--reason` | `policy` | — (none) | Mandatory non-empty audit reason when transitioning policy. |
+| `--allow-demotion` | `policy` | off | Explicitly authorize a durability demotion (requires `--reason`). |
+| `--latest` | `autosave` | off | Show only the latest checkpoint and its verified payload size. |
+| `--verify` | `replay` | off | Verify the full replay tape (header, frames, keyframes, segment roots). |
+| `--seek-seq` | `replay` | — (none) | Plan a deterministic seek to exact frame sequence number `N` (`u64`). |
+| `--seek-tick` | `replay` | — (none) | Plan a deterministic seek to simulation tick `T` (`u64`). |
+| `--json` | all `instance` subcommands | off | Emit machine-readable JSON output. |

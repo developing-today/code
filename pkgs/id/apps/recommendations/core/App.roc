@@ -22,6 +22,12 @@ import lib.RocText
 ## - Search-history privacy isolation: `retention_policies["search-history"].query_text_enabled`
 ##   defaults strictly to `false`; `search <query>` records anonymized event
 ##   count ONLY without storing raw query text.
+## - Challenge game (`challenge`): deterministic escalating rounds predicting
+##   the top recommendation for a reader profile. Correct answers score
+##   points and build a streak, wrong answers add a strike (3 strikes lose),
+##   reaching the goal wins, `hint` buys a real clue for points, `next`
+##   banks the score into a harder round after a win/lose, and `quit`
+##   leaves the challenge (or says BYE outside it, as before).
 
 Envelope : {
     object_id : Str,
@@ -50,6 +56,24 @@ Model : {
     search_event_count : U64,
     steps : U64,
     last_msg : Str,
+    challenge_active : Bool,
+    challenge_phase : Str,
+    challenge_round : U64,
+    challenge_score : U64,
+    challenge_banked : U64,
+    challenge_goal : U64,
+    challenge_strikes : U64,
+    challenge_streak : U64,
+    challenge_index : U64,
+    challenge_hint : Str,
+    challenge_hint_used : Bool,
+}
+
+Puzzle : {
+    profile : Str,
+    candidates : Str,
+    answer : Str,
+    hint : Str,
 }
 
 App := {}.{
@@ -171,6 +195,17 @@ init = |_seed| {
     search_event_count: 0,
     steps: 0,
     last_msg: "READY recommendations viewer=bob opt_out=false query_text_enabled=false",
+    challenge_active: Bool.False,
+    challenge_phase: "idle",
+    challenge_round: 1,
+    challenge_score: 0,
+    challenge_banked: 0,
+    challenge_goal: 30,
+    challenge_strikes: 0,
+    challenge_streak: 0,
+    challenge_index: 0,
+    challenge_hint: "",
+    challenge_hint_used: Bool.False,
 }
 
 wants : Model -> Str
@@ -189,16 +224,16 @@ update = |model, _pid, raw_ev| {
         "add_rec" => handle_add_rec(model, cmd)
         "feed" => handle_feed(model)
         "policy" => handle_policy(model)
+        "challenge" => handle_challenge(model)
+        "answer" => handle_answer(model, cmd)
+        "hint" => handle_hint(model)
+        "next" => handle_next(model)
         "help" => {
             ..model,
             steps: model.steps + 1,
-            last_msg: "COMMANDS: viewer <name> | opt_out <on|off> | search <query> | add_rec <object_id> <reason> | feed | policy | quit",
+            last_msg: "COMMANDS: viewer <name> | opt_out <on|off> | search <query> | add_rec <object_id> <reason> | feed | policy | challenge | answer <object_id> | hint | next | quit",
         }
-        "quit" => {
-            ..model,
-            steps: model.steps + 1,
-            last_msg: "BYE recommendations",
-        }
+        "quit" => handle_quit(model)
         _ => {
             ..model,
             steps: model.steps + 1,
@@ -345,6 +380,301 @@ handle_policy = |model| {
     }
 }
 
+# --- Challenge Game: Predict the Top Recommendation ------------------------
+#
+# Deterministic puzzles: a reader profile plus candidate recommendations
+# with their ranking signals; the player answers with the object_id that
+# should rank first (`answer <object_id>`, the `obj-` prefix is optional).
+# Correct: 10 points + 2 per current streak, streak grows. Wrong: a strike
+# and the streak resets; 3 strikes lose. Reaching the goal wins. `hint`
+# costs 5 points (once per puzzle) for a clue about which signal dominates.
+# `next` after a win/lose banks the score and starts a harder round: a
+# larger goal increment and extra distractor candidates. `quit` leaves the
+# challenge back to the feed; outside a challenge it still says BYE.
+# Puzzles only ever name public objects, never ACL-restricted ones.
+
+challenge_lives : Model -> U64
+challenge_lives = |model| if model.challenge_strikes >= 3 { 0 } else { 3 - model.challenge_strikes }
+
+challenge_status : Model -> Str
+challenge_status = |model|
+    "CHALLENGE phase=${model.challenge_phase} round=${U64.to_str(model.challenge_round)} score=${U64.to_str(model.challenge_score)} banked=${U64.to_str(model.challenge_banked)} goal=${U64.to_str(model.challenge_goal)} lives=${U64.to_str(challenge_lives(model))} strikes=${U64.to_str(model.challenge_strikes)} streak=${U64.to_str(model.challenge_streak)}"
+
+challenge_prompt : Model -> Str
+challenge_prompt = |model| {
+    puzzle = current_puzzle(model)
+    distractors =
+        if model.challenge_round >= 3 {
+            "; obj-ui-design (weak: single passing mention); obj-data-pipelines (weak: stale co-visit)"
+        } else if model.challenge_round == 2 {
+            "; obj-ui-design (weak: single passing mention)"
+        } else {
+            ""
+        }
+    hint_line = if model.challenge_hint == "" { "" } else { " hint: ${model.challenge_hint}" }
+    "PREDICT TOP RECOMMENDATION profile: ${puzzle.profile} candidates: ${puzzle.candidates}${distractors}${hint_line} answer with: answer <object_id>"
+}
+
+handle_challenge : Model -> Model
+handle_challenge = |model| {
+    if model.challenge_active and model.challenge_phase == "playing" {
+        {
+            ..model,
+            steps: model.steps + 1,
+            last_msg: "CHALLENGE_RESUMED ${challenge_status(model)}",
+        }
+    } else if model.challenge_active {
+        {
+            ..model,
+            steps: model.steps + 1,
+            last_msg: "CHALLENGE_${model.challenge_phase} use next for a harder round or quit to leave ${challenge_status(model)}",
+        }
+    } else {
+        started = {
+            ..model,
+            challenge_active: Bool.True,
+            challenge_phase: "playing",
+            challenge_round: 1,
+            challenge_score: 0,
+            challenge_banked: 0,
+            challenge_goal: 30,
+            challenge_strikes: 0,
+            challenge_streak: 0,
+            challenge_index: 0,
+            challenge_hint: "",
+            challenge_hint_used: Bool.False,
+            steps: model.steps + 1,
+            last_msg: "",
+        }
+        {
+            ..started,
+            last_msg: "CHALLENGE_START ${challenge_status(started)}",
+        }
+    }
+}
+
+handle_answer : Model, Line.Command -> Model
+handle_answer = |model, cmd| {
+    guess = match Line.arg(cmd, 0) {
+        Ok(v) => lowercase_ascii(Line.format_line(v))
+        Err(_) => ""
+    }
+    if !model.challenge_active or model.challenge_phase != "playing" {
+        {
+            ..model,
+            steps: model.steps + 1,
+            last_msg: "ERROR: no_challenge_in_progress type challenge to start",
+        }
+    } else if guess == "" {
+        {
+            ..model,
+            steps: model.steps + 1,
+            last_msg: "ERROR: missing_answer usage: answer <object_id>",
+        }
+    } else {
+        puzzle = current_puzzle(model)
+        if guess == puzzle.answer or "obj-${guess}" == puzzle.answer {
+            points = 10 + model.challenge_streak * 2
+            score = model.challenge_score + points
+            won = score >= model.challenge_goal
+            next_m = {
+                ..model,
+                challenge_score: score,
+                challenge_streak: model.challenge_streak + 1,
+                challenge_index: model.challenge_index + 1,
+                challenge_hint: "",
+                challenge_hint_used: Bool.False,
+                challenge_phase: if won { "won" } else { "playing" },
+                steps: model.steps + 1,
+                last_msg: "",
+            }
+            verdict = if won { "CHALLENGE_WIN" } else { "CORRECT" }
+            suffix = if won { " type next for a harder round or quit to leave" } else { "" }
+            {
+                ..next_m,
+                last_msg: "${verdict} answer=${puzzle.answer} points=+${U64.to_str(points)} ${challenge_status(next_m)}${suffix}",
+            }
+        } else {
+            strikes = model.challenge_strikes + 1
+            lost = strikes >= 3
+            next_m = {
+                ..model,
+                challenge_strikes: strikes,
+                challenge_streak: 0,
+                challenge_index: model.challenge_index + 1,
+                challenge_hint: "",
+                challenge_hint_used: Bool.False,
+                challenge_phase: if lost { "lost" } else { "playing" },
+                steps: model.steps + 1,
+                last_msg: "",
+            }
+            verdict = if lost { "CHALLENGE_LOSE" } else { "WRONG" }
+            suffix = if lost { " type next for a harder round or quit to leave" } else { "" }
+            {
+                ..next_m,
+                last_msg: "${verdict} guess=${guess} top_was=${puzzle.answer} ${challenge_status(next_m)}${suffix}",
+            }
+        }
+    }
+}
+
+handle_hint : Model -> Model
+handle_hint = |model| {
+    if !model.challenge_active or model.challenge_phase != "playing" {
+        {
+            ..model,
+            steps: model.steps + 1,
+            last_msg: "ERROR: no_challenge_in_progress type challenge to start",
+        }
+    } else if model.challenge_hint_used {
+        {
+            ..model,
+            steps: model.steps + 1,
+            last_msg: "HINT (already bought) ${model.challenge_hint} ${challenge_status(model)}",
+        }
+    } else {
+        puzzle = current_puzzle(model)
+        score = if model.challenge_score >= 5 { model.challenge_score - 5 } else { 0 }
+        next_m = {
+            ..model,
+            challenge_score: score,
+            challenge_hint: puzzle.hint,
+            challenge_hint_used: Bool.True,
+            steps: model.steps + 1,
+            last_msg: "",
+        }
+        {
+            ..next_m,
+            last_msg: "HINT cost=5 ${puzzle.hint} ${challenge_status(next_m)}",
+        }
+    }
+}
+
+handle_next : Model -> Model
+handle_next = |model| {
+    if !model.challenge_active or (model.challenge_phase != "won" and model.challenge_phase != "lost") {
+        {
+            ..model,
+            steps: model.steps + 1,
+            last_msg: "ERROR: next_requires_win_or_lose ${challenge_status(model)}",
+        }
+    } else {
+        round = model.challenge_round + 1
+        # Bank the score; the harder round demands a larger increment
+        # (round 2: +50, round 3: +70, ...) and adds distractor candidates.
+        goal = model.challenge_score + 30 + (round - 1) * 20
+        next_m = {
+            ..model,
+            challenge_phase: "playing",
+            challenge_round: round,
+            challenge_banked: model.challenge_score,
+            challenge_goal: goal,
+            challenge_strikes: 0,
+            challenge_streak: 0,
+            challenge_hint: "",
+            challenge_hint_used: Bool.False,
+            steps: model.steps + 1,
+            last_msg: "",
+        }
+        {
+            ..next_m,
+            last_msg: "CHALLENGE_NEXT banked=${U64.to_str(next_m.challenge_banked)} ${challenge_status(next_m)}",
+        }
+    }
+}
+
+handle_quit : Model -> Model
+handle_quit = |model| {
+    if model.challenge_active {
+        next_m = {
+            ..model,
+            challenge_active: Bool.False,
+            challenge_phase: "idle",
+            challenge_hint: "",
+            challenge_hint_used: Bool.False,
+            steps: model.steps + 1,
+            last_msg: "",
+        }
+        {
+            ..next_m,
+            last_msg: "CHALLENGE_QUIT back to feed ${challenge_status(next_m)}",
+        }
+    } else {
+        {
+            ..model,
+            steps: model.steps + 1,
+            last_msg: "BYE recommendations",
+        }
+    }
+}
+
+mod9 : U64 -> U64
+mod9 = |n| if n >= 9 { mod9(n - 9) } else { n }
+
+current_puzzle : Model -> Puzzle
+current_puzzle = |model| {
+    round = if model.challenge_round == 0 { 1 } else { model.challenge_round }
+    puzzle_at(mod9(model.challenge_index + (round - 1) * 3))
+}
+
+puzzle_at : U64 -> Puzzle
+puzzle_at = |n| match n {
+    0 => {
+        profile: "saved graph architecture and transport RFCs",
+        candidates: "obj-systems-guide (co-referenced with both saved topics); obj-roc-patterns (similar readers); obj-protocol-spec (co-visited with RFCs only)",
+        answer: "obj-systems-guide",
+        hint: "A cooccur edge to two saved topics outweighs similar-user and single co-visit signals.",
+    }
+    1 => {
+        profile: "follows deterministic Roc patterns and testing",
+        candidates: "obj-testing-guide (matches testing only); obj-roc-patterns (read by similar readers, matches both interests); obj-systems-guide (general background)",
+        answer: "obj-roc-patterns",
+        hint: "The similar_user envelope whose reason covers both stated interests ranks first.",
+    }
+    2 => {
+        profile: "saved transport protocol RFCs and wire formats",
+        candidates: "obj-protocol-spec (co-visited with both RFCs and wire formats); obj-systems-guide (co-referenced once); obj-roc-patterns (similar readers)",
+        answer: "obj-protocol-spec",
+        hint: "Two cooccur edges to saved material beat one co-reference and a cohort signal.",
+    }
+    3 => {
+        profile: "building search ranking with opt-out controls",
+        candidates: "obj-privacy-design (matches opt-out only); obj-search-ranking (co-referenced with ranking and opt-out work); obj-data-pipelines (stale co-visit)",
+        answer: "obj-search-ranking",
+        hint: "The candidate tied to both halves of the profile outranks the single-topic match.",
+    }
+    4 => {
+        profile: "saved Nix modules and reproducible builds",
+        candidates: "obj-roc-patterns (similar readers); obj-nix-modules (co-referenced with modules and reproducible builds); obj-testing-guide (matches neither directly)",
+        answer: "obj-nix-modules",
+        hint: "Co-reference with both saved topics is the strongest signal on the board.",
+    }
+    5 => {
+        profile: "auditing provenance envelopes and version history",
+        candidates: "obj-data-pipelines (co-visited once); obj-provenance-audit (co-referenced with envelopes and version history); obj-search-ranking (similar readers)",
+        answer: "obj-provenance-audit",
+        hint: "The envelope whose inputs cover provenance and versioning together ranks first.",
+    }
+    6 => {
+        profile: "designing a merged sidebar feed and its layout",
+        candidates: "obj-graph-theory (general background); obj-ui-design (co-referenced with sidebar feeds and layout); obj-privacy-design (matches neither directly)",
+        answer: "obj-ui-design",
+        hint: "A double cooccur match to the feed and its layout beats general background reading.",
+    }
+    7 => {
+        profile: "writing deterministic tests and expect assertions",
+        candidates: "obj-roc-patterns (matches Roc only); obj-testing-guide (co-referenced with deterministic tests and expects); obj-nix-modules (stale co-visit)",
+        answer: "obj-testing-guide",
+        hint: "The candidate matching both testing interests outranks the single-interest match.",
+    }
+    _ => {
+        profile: "studying co-occurrence graphs and ranking edges",
+        candidates: "obj-systems-guide (co-referenced once); obj-graph-theory (co-referenced with co-occurrence graphs and ranking edges); obj-protocol-spec (similar readers)",
+        answer: "obj-graph-theory",
+        hint: "Two cooccur edges into the profile beat a single co-reference.",
+    }
+}
+
 # --- Read-Authority & Opt-Out Filtering ------------------------------------
 
 can_read_acl : List(Str), Str -> Bool
@@ -421,11 +751,22 @@ layout = |model, width, height| {
         "viewer=${model.viewer} opt_out=${bool_str(model.opt_out)} envelopes=${U64.to_str(List.len(vis_recs))} query_text_enabled=${bool_str(model.query_text_enabled)} vp=${w_str}x${h_str}",
     )
 
+    challenge_line = if model.challenge_active and model.challenge_phase == "playing" {
+        challenge_prompt(model)
+    } else if model.challenge_active {
+        "Challenge ${model.challenge_phase}: type next for a harder round (score banks) or quit to leave."
+    } else {
+        "Challenge: predict the top recommendation for a reader profile. Type challenge to play."
+    }
+
     root = Ui.document([
         Ui.page("Recommendations", [
             Ui.heading(1, "Recommendations & Merged Sidebar Feed"),
             policy_banner,
             Ui.text(model.last_msg),
+            Ui.text(challenge_status(model)),
+            Ui.text(challenge_line),
+            Ui.text("[Challenge] [Hint] [Next]"),
             sidebar_node,
             status_bar,
         ]),
@@ -437,6 +778,9 @@ layout = |model, width, height| {
         Ui.action("opt_out_on", "opt_out on", "Opt-Out On"),
         Ui.action("opt_out_off", "opt_out off", "Opt-Out Off"),
         Ui.action("policy", "policy", "Inspect Retention Policy"),
+        Ui.action("challenge", "challenge", "Challenge"),
+        Ui.action("hint", "hint", "Hint"),
+        Ui.action("next", "next", "Next"),
     ])
     Ui.render_json(doc)
 }
@@ -454,7 +798,14 @@ stdio_view = |model| {
     )
     header = "RECOMMENDATIONS viewer=${model.viewer} opt_out=${bool_str(model.opt_out)} query_text_enabled=${bool_str(model.query_text_enabled)} searches=${U64.to_str(model.search_event_count)}"
     feed_line = "SIDEBAR recent=${U64.to_str(List.len(vis_recent))} recommendations=${U64.to_str(List.len(vis_recs))} activity=${U64.to_str(List.len(vis_act))} items=[${rec_summary}]"
-    Line.format_lines([header, feed_line, model.last_msg])
+    challenge_line = if model.challenge_active and model.challenge_phase == "playing" {
+        challenge_prompt(model)
+    } else if model.challenge_active {
+        "Challenge ${model.challenge_phase}: type next for a harder round (score banks) or quit to leave."
+    } else {
+        "Challenge: predict the top recommendation for a reader profile. Type challenge to play."
+    }
+    Line.format_lines([header, feed_line, challenge_status(model), challenge_line, "[Challenge] [Hint] [Next]", model.last_msg])
 }
 
 # --- Records, Snapshot, Restore --------------------------------------------
@@ -523,6 +874,21 @@ records = |model| {
                     },
                 ]),
             },
+            {
+                key: "challenge",
+                value: RocJson.Object([
+                    { key: "active", value: RocJson.Bool(model.challenge_active) },
+                    { key: "phase", value: RocJson.String(model.challenge_phase) },
+                    { key: "round", value: RocJson.Number(U64.to_str(model.challenge_round)) },
+                    { key: "score", value: RocJson.Number(U64.to_str(model.challenge_score)) },
+                    { key: "banked", value: RocJson.Number(U64.to_str(model.challenge_banked)) },
+                    { key: "goal", value: RocJson.Number(U64.to_str(model.challenge_goal)) },
+                    { key: "lives", value: RocJson.Number(U64.to_str(challenge_lives(model))) },
+                    { key: "strikes", value: RocJson.Number(U64.to_str(model.challenge_strikes)) },
+                    { key: "streak", value: RocJson.Number(U64.to_str(model.challenge_streak)) },
+                    { key: "index", value: RocJson.Number(U64.to_str(model.challenge_index)) },
+                ]),
+            },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
@@ -554,6 +920,17 @@ snapshot = |model| {
             { key: "search_event_count", value: RocJson.Number(U64.to_str(model.search_event_count)) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
+            { key: "challenge_active", value: RocJson.Bool(model.challenge_active) },
+            { key: "challenge_phase", value: RocJson.String(model.challenge_phase) },
+            { key: "challenge_round", value: RocJson.Number(U64.to_str(model.challenge_round)) },
+            { key: "challenge_score", value: RocJson.Number(U64.to_str(model.challenge_score)) },
+            { key: "challenge_banked", value: RocJson.Number(U64.to_str(model.challenge_banked)) },
+            { key: "challenge_goal", value: RocJson.Number(U64.to_str(model.challenge_goal)) },
+            { key: "challenge_strikes", value: RocJson.Number(U64.to_str(model.challenge_strikes)) },
+            { key: "challenge_streak", value: RocJson.Number(U64.to_str(model.challenge_streak)) },
+            { key: "challenge_index", value: RocJson.Number(U64.to_str(model.challenge_index)) },
+            { key: "challenge_hint", value: RocJson.String(model.challenge_hint) },
+            { key: "challenge_hint_used", value: RocJson.Bool(model.challenge_hint_used) },
         ]),
     "{}")
 }
@@ -570,6 +947,18 @@ restore = |raw| match RocJson.decode(raw) {
             max_v = List.fold(restored_envs, 0, |best, e| if e.version > best { e.version } else { best })
             nv_raw = json_u64_or(obj, "next_version", max_v + 1)
             next_version = if nv_raw <= max_v { max_v + 1 } else { nv_raw }
+            # Challenge fields are additive: legacy RECO1 snapshots without
+            # them restore to an idle challenge at round 1 / goal 30.
+            phase_raw = RocJson.get_string_or(obj, "challenge_phase", "idle")
+            challenge_phase =
+                if phase_raw == "playing" or phase_raw == "won" or phase_raw == "lost" {
+                    phase_raw
+                } else {
+                    "idle"
+                }
+            round_raw = json_u64_or(obj, "challenge_round", 1)
+            goal_raw = json_u64_or(obj, "challenge_goal", 30)
+            strikes_raw = json_u64_or(obj, "challenge_strikes", 0)
             {
                 viewer: if viewer == "" { "bob" } else { viewer },
                 opt_out: RocJson.get_bool_or(obj, "opt_out", Bool.False),
@@ -579,6 +968,17 @@ restore = |raw| match RocJson.decode(raw) {
                 search_event_count: json_u64_or(obj, "search_event_count", 0),
                 steps: json_u64_or(obj, "steps", 0),
                 last_msg: RocJson.get_string_or(obj, "last_msg", "READY recommendations"),
+                challenge_active: RocJson.get_bool_or(obj, "challenge_active", Bool.False),
+                challenge_phase: challenge_phase,
+                challenge_round: if round_raw == 0 { 1 } else { round_raw },
+                challenge_score: json_u64_or(obj, "challenge_score", 0),
+                challenge_banked: json_u64_or(obj, "challenge_banked", 0),
+                challenge_goal: if goal_raw == 0 { 30 } else { goal_raw },
+                challenge_strikes: if strikes_raw > 3 { 3 } else { strikes_raw },
+                challenge_streak: json_u64_or(obj, "challenge_streak", 0),
+                challenge_index: json_u64_or(obj, "challenge_index", 0),
+                challenge_hint: RocJson.get_string_or(obj, "challenge_hint", ""),
+                challenge_hint_used: RocJson.get_bool_or(obj, "challenge_hint_used", Bool.False),
             }
         }
 }
@@ -652,7 +1052,7 @@ parse_digits = |bytes, idx, len, acc, fallback| {
     if idx >= len {
         acc
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b >= 48 and b <= 57 {
             digit = (b - 48).to_u64()
             if acc > 1000000000000000000 {
@@ -668,7 +1068,7 @@ parse_digits = |bytes, idx, len, acc, fallback| {
 
 skip_spaces : List(U8), U64, U64 -> U64
 skip_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
 
 trim_spaces_bytes : List(U8) -> List(U8)
 trim_spaces_bytes = |bytes| {
@@ -680,16 +1080,10 @@ trim_spaces_bytes = |bytes| {
 
 trim_end_idx : List(U8), U64 -> U64
 trim_end_idx = |bytes, end|
-    if end == 0 { 0 } else if byte_at(bytes, end - 1) == 32 { trim_end_idx(bytes, end - 1) } else { end }
+    if end == 0 { 0 } else if RocText.byte_at(bytes, end - 1) == 32 { trim_end_idx(bytes, end - 1) } else { end }
 
 lowercase_ascii : Str -> Str
-lowercase_ascii = |s| RocText.text_of(lowercase_ascii_bytes(Str.to_utf8(s)))
-
-lowercase_ascii_bytes : List(U8) -> List(U8)
-lowercase_ascii_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
+lowercase_ascii = |s| RocText.text_of(RocText.lowercase_bytes(Str.to_utf8(s)))
 
 # --- Unit Expect Tests -----------------------------------------------------
 
@@ -791,4 +1185,99 @@ expect {
     and records(rt) == records(m4)
     and view(rt) == view(m4)
     and snapshot(bad) == snapshot(init(0))
+}
+
+# 7. Challenge win: correct answers score + streak, hint costs points for a
+# real clue, reaching the goal wins, next banks score into a harder round
+expect {
+    m0 = init(0)
+    m1 = update(m0, 1, "challenge")
+    m2 = update(m1, 1, "answer obj-systems-guide")
+    m3 = update(m2, 1, "hint")
+    m4 = update(m3, 1, "answer roc-patterns")
+    m5 = update(m4, 1, "answer obj-protocol-spec")
+    m6 = update(m5, 1, "next")
+    m7 = update(m6, 1, "answer obj-ui-design")
+    v = view(m6)
+    sv = stdio_view(m6)
+    r = records(m7)
+    m1.challenge_active
+    and m1.challenge_phase == "playing"
+    and m1.challenge_goal == 30
+    and m2.challenge_score == 10
+    and m2.challenge_streak == 1
+    and m3.challenge_score == 5
+    and Str.contains(m3.last_msg, "HINT cost=5")
+    and Str.contains(m3.challenge_hint, "similar_user")
+    and m4.challenge_score == 17
+    and m5.challenge_phase == "won"
+    and m5.challenge_score == 31
+    and Str.contains(m5.last_msg, "CHALLENGE_WIN")
+    and m6.challenge_round == 2
+    and m6.challenge_banked == 31
+    and m6.challenge_score == 31
+    and m6.challenge_goal == 81
+    and m6.challenge_strikes == 0
+    and challenge_lives(m6) == 3
+    and m7.challenge_score == 41
+    and m7.challenge_streak == 1
+    and Str.contains(v, "[Challenge] [Hint] [Next]")
+    and Str.contains(v, "goal=81")
+    and Str.contains(sv, "[Challenge] [Hint] [Next]")
+    and Str.contains(sv, "PREDICT TOP RECOMMENDATION")
+    and Str.contains(r, "\"challenge\":{\"active\":true")
+    and Str.contains(r, "\"score\":41")
+    and snapshot(restore(snapshot(m7))) == snapshot(m7)
+}
+
+# 8. Challenge lose: three wrong answers are three strikes, next restarts
+# harder with the (zero) score banked, quit returns to the feed then BYE
+expect {
+    m0 = init(0)
+    early = update(m0, 1, "answer obj-systems-guide")
+    m1 = update(m0, 1, "challenge")
+    m2 = update(m1, 1, "answer obj-ui-design")
+    m3 = update(m2, 1, "answer obj-ui-design")
+    m4 = update(m3, 1, "answer obj-ui-design")
+    m5 = update(m4, 1, "next")
+    m6 = update(m5, 1, "quit")
+    m7 = update(m6, 1, "quit")
+    Str.contains(early.last_msg, "ERROR: no_challenge_in_progress")
+    and m2.challenge_strikes == 1
+    and m2.challenge_streak == 0
+    and Str.contains(m2.last_msg, "WRONG")
+    and m4.challenge_phase == "lost"
+    and m4.challenge_strikes == 3
+    and challenge_lives(m4) == 0
+    and Str.contains(m4.last_msg, "CHALLENGE_LOSE")
+    and m5.challenge_phase == "playing"
+    and m5.challenge_round == 2
+    and m5.challenge_banked == 0
+    and m5.challenge_goal == 50
+    and !m6.challenge_active
+    and m6.challenge_phase == "idle"
+    and Str.contains(m6.last_msg, "CHALLENGE_QUIT")
+    and m7.last_msg == "BYE recommendations"
+}
+
+# 9. Legacy RECO1 snapshot (no challenge fields) restores with idle-challenge
+# defaults, keeps its original state, and can then start a challenge
+expect {
+    legacy = "{\"v\":\"RECO1\",\"viewer\":\"alice\",\"opt_out\":true,\"next_version\":5,\"query_text_enabled\":false,\"search_event_count\":2,\"steps\":7,\"last_msg\":\"legacy ready\"}"
+    m = restore(legacy)
+    started = update(m, 1, "challenge")
+    answered = update(started, 1, "answer obj-systems-guide")
+    m.viewer == "alice"
+    and m.opt_out
+    and m.search_event_count == 2
+    and m.steps == 7
+    and !m.challenge_active
+    and m.challenge_phase == "idle"
+    and m.challenge_round == 1
+    and m.challenge_score == 0
+    and m.challenge_goal == 30
+    and started.challenge_phase == "playing"
+    and answered.challenge_score == 10
+    and Str.contains(snapshot(answered), "\"challenge_score\":10")
+    and snapshot(restore(snapshot(answered))) == snapshot(answered)
 }

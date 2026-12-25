@@ -40,9 +40,11 @@ fleet kv snapshot /backups/kv-$(date -u +%Y%m%dT%H%M%SZ).db
   lost unless the old host's `local.db` and `local.db-wal` survive. In that
   case, open them in place instead of restoring: SQLite replays the WAL on
   open, so no committed write is lost.
-- When only snapshots survive, the recovery point is the age of the newest
-  snapshot, at most 6 hours. Lost local writes were never swept to a
-  central store, because Phase 1 has none.
+- When only snapshots survive, the local recovery point is the age of the
+  newest snapshot, at most 6 hours. Writes already swept to the central
+  plane via `fleet kv sync` survive centrally (see
+  [Running the `fleet kv` central plane](kv-central.md)); only unswept
+  local writes made after the last snapshot are lost.
 
 ## Restore on a fresh host
 

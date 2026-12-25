@@ -85,6 +85,21 @@ class MainActivity : Activity() {
     // The world's chat (#30232): the lines now shown, as their JSON text.
     private var chatView: TextView? = null
     private var shownChat: String? = null
+    // The world's records (#30665): the page now shown, as its JSON text,
+    // and the cursor for the next page.
+    private var recordsView: TextView? = null
+    private var recordsMore: Button? = null
+    private var shownRecords: String? = null
+    private var recordsNextAfter: String? = null
+    // The world's documents (#30953): the names page and the open
+    // document now shown, as their JSON text, and the next page's cursor.
+    private var documentsList: LinearLayout? = null
+    private var documentsMore: Button? = null
+    private var shownDocuments: String? = null
+    private var documentsNextAfter: String? = null
+    private var documentView: TextView? = null
+    private var documentClose: Button? = null
+    private var shownDocument: String? = null
     private var ndefStatusView: TextView? = null
     private var ndefPreviewView: TextView? = null
     private var ndefDetailsButton: Button? = null
@@ -296,6 +311,85 @@ class MainActivity : Activity() {
             contentDescription = "Send the chat message"
             setOnClickListener { sendChat(chatInput, status) }
         }
+        // #30665: list the world's records, a page at a time.
+        val recordsPrefix = EditText(this).apply {
+            hint = "Record key prefix (optional)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setSingleLine(true)
+            contentDescription = "Record key prefix"
+        }
+        val recordsAsk = Button(this).apply {
+            text = "Records"
+            isAllCaps = false
+            contentDescription = "List the world's records"
+            setOnClickListener { askRecords(recordsPrefix.text.toString(), "", status) }
+        }
+        val more = Button(this).apply {
+            text = "More"
+            isAllCaps = false
+            visibility = View.GONE
+            contentDescription = "List the next page of records"
+            setOnClickListener { askRecords(recordsPrefix.text.toString(), recordsNextAfter.orEmpty(), status) }
+        }.also { recordsMore = it }
+        val recordsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(recordsPrefix, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(recordsAsk, LinearLayout.LayoutParams(-2, -2))
+            addView(more, LinearLayout.LayoutParams(-2, -2))
+        }
+        recordsView = TextView(this).apply {
+            visibility = View.GONE
+            typeface = Typeface.MONOSPACE
+            setPadding(12, 8, 12, 8)
+            contentDescription = "Records of the live app"
+        }
+        // #30953: list the world's documents and open one to read.
+        val documentsPrefix = EditText(this).apply {
+            hint = "Document name prefix (optional)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setSingleLine(true)
+            contentDescription = "Document name prefix"
+        }
+        val documentsAsk = Button(this).apply {
+            text = "Documents"
+            isAllCaps = false
+            contentDescription = "List the world's documents"
+            setOnClickListener { askDocuments(documentsPrefix.text.toString(), "", status) }
+        }
+        val documentsNext = Button(this).apply {
+            text = "More"
+            isAllCaps = false
+            visibility = View.GONE
+            contentDescription = "List the next page of documents"
+            setOnClickListener {
+                askDocuments(documentsPrefix.text.toString(), documentsNextAfter.orEmpty(), status)
+            }
+        }.also { documentsMore = it }
+        val documentsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(documentsPrefix, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(documentsAsk, LinearLayout.LayoutParams(-2, -2))
+            addView(documentsNext, LinearLayout.LayoutParams(-2, -2))
+        }
+        documentsList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            contentDescription = "Documents of the live app"
+        }
+        documentView = TextView(this).apply {
+            visibility = View.GONE
+            typeface = Typeface.MONOSPACE
+            setPadding(12, 8, 12, 8)
+            setTextIsSelectable(true)
+            contentDescription = "The open document"
+        }
+        documentClose = Button(this).apply {
+            text = "Close document"
+            isAllCaps = false
+            visibility = View.GONE
+            contentDescription = "Close the open document"
+            setOnClickListener { hideDocument() }
+        }
         val chatRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(chatInput, LinearLayout.LayoutParams(0, -2, 1f))
@@ -354,6 +448,12 @@ class MainActivity : Activity() {
             addView(keys, LinearLayout.LayoutParams(-1, -2))
             addView(chatView, LinearLayout.LayoutParams(-1, -2))
             addView(chatRow, LinearLayout.LayoutParams(-1, -2))
+            addView(recordsRow, LinearLayout.LayoutParams(-1, -2))
+            addView(recordsView, LinearLayout.LayoutParams(-1, -2))
+            addView(documentsRow, LinearLayout.LayoutParams(-1, -2))
+            addView(documentsList, LinearLayout.LayoutParams(-1, -2))
+            addView(documentClose, LinearLayout.LayoutParams(-2, -2))
+            addView(documentView, LinearLayout.LayoutParams(-1, -2))
         }
         content.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         // Fill the viewport: inside a ScrollView a weighted child is
@@ -543,6 +643,9 @@ class MainActivity : Activity() {
         shownStyled = null
         showForm(null)
         showChat(null)
+        showRecords(null)
+        showDocuments(null, statusView)
+        showDocument(null)
         poll(sessionId, status, surface)
     }
 
@@ -583,6 +686,9 @@ class MainActivity : Activity() {
                             sendGrid(surface)
                             showForm(snapshot.optJSONObject("form"))
                             showChat(snapshot.optJSONArray("chat"))
+                            showRecords(snapshot.optJSONObject("records"))
+                            showDocuments(snapshot.optJSONObject("documents"), status)
+                            showDocument(snapshot.optJSONObject("document"))
                         }
                         "connecting" -> status.text = "Connecting to world host…"
                         // #26044: the native session lost its relay and is
@@ -621,6 +727,9 @@ class MainActivity : Activity() {
         shownStyled = null
         showForm(null)
         showChat(null)
+        showRecords(null)
+        showDocuments(null, statusView)
+        showDocument(null)
     }
 
     /** Show the world's last chat lines, `who: text`, newest last. */
@@ -630,6 +739,127 @@ class MainActivity : Activity() {
         if (key == shownChat) return
         shownChat = key
         view.text = formatChatLines(lines)
+    }
+
+    /** Show the last records page as `key = value` lines, and More when another page follows. */
+    private fun showRecords(page: JSONObject?) {
+        val view = recordsView ?: return
+        val key = page?.toString()
+        if (key == shownRecords) return
+        shownRecords = key
+        recordsNextAfter = if (page != null && page.has("next_after") && !page.isNull("next_after")) {
+            page.optString("next_after")
+        } else {
+            null
+        }
+        recordsMore?.visibility = if (recordsNextAfter == null) View.GONE else View.VISIBLE
+        if (page == null) {
+            view.visibility = View.GONE
+            view.text = ""
+            return
+        }
+        view.visibility = View.VISIBLE
+        view.text = formatRecords(page)
+    }
+
+    /** Show the last documents page as one button per name, and More when another page follows. */
+    private fun showDocuments(page: JSONObject?, status: TextView?) {
+        val list = documentsList ?: return
+        val key = page?.toString()
+        if (key == shownDocuments) return
+        shownDocuments = key
+        documentsNextAfter = if (page != null && page.has("next_after") && !page.isNull("next_after")) {
+            page.optString("next_after")
+        } else {
+            null
+        }
+        documentsMore?.visibility = if (documentsNextAfter == null) View.GONE else View.VISIBLE
+        list.removeAllViews()
+        if (page == null) {
+            list.visibility = View.GONE
+            return
+        }
+        list.visibility = View.VISIBLE
+        val names = documentNames(page)
+        if (names.isEmpty()) {
+            list.addView(TextView(this).apply {
+                text = formatNoDocuments(page)
+                setPadding(12, 8, 12, 8)
+            })
+            return
+        }
+        for (name in names) {
+            list.addView(Button(this).apply {
+                text = name
+                isAllCaps = false
+                contentDescription = "Open the document $name"
+                setOnClickListener { openDocument(name, status) }
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
+        val hidden = page.optInt("hidden", 0)
+        if (hidden > 0) {
+            list.addView(TextView(this).apply {
+                text = "… and $hidden more on this page"
+                setPadding(12, 8, 12, 8)
+            })
+        }
+    }
+
+    /** Show the open document: its name and size, then its text. */
+    private fun showDocument(document: JSONObject?) {
+        val view = documentView ?: return
+        val key = document?.toString()
+        if (key == shownDocument) return
+        shownDocument = key
+        if (document == null) {
+            view.visibility = View.GONE
+            view.text = ""
+            documentClose?.visibility = View.GONE
+            return
+        }
+        view.visibility = View.VISIBLE
+        view.text = formatDocument(document)
+        documentClose?.visibility = View.VISIBLE
+    }
+
+    /** Hide the open document until the next one is opened. */
+    private fun hideDocument() {
+        documentView?.visibility = View.GONE
+        documentClose?.visibility = View.GONE
+    }
+
+    private fun askDocuments(prefix: String, after: String, status: TextView) {
+        val native = bridge
+        val sessionId = activeSession
+        if (native == null || sessionId == null) {
+            status.text = "Connect to a live app before listing documents."
+            return
+        }
+        // A refused listing shows its reason as the session notice.
+        native.nativeDocuments(sessionId, prefix, after)
+    }
+
+    private fun openDocument(name: String, status: TextView?) {
+        val native = bridge
+        val sessionId = activeSession
+        if (native == null || sessionId == null) {
+            status?.text = "Connect to a live app before opening a document."
+            return
+        }
+        // The same document opened again shows again when it arrives.
+        shownDocument = null
+        native.nativeDocument(sessionId, name)
+    }
+
+    private fun askRecords(prefix: String, after: String, status: TextView) {
+        val native = bridge
+        val sessionId = activeSession
+        if (native == null || sessionId == null) {
+            status.text = "Connect to a live app before listing records."
+            return
+        }
+        // A refused page shows its reason as the session notice.
+        native.nativeRecords(sessionId, prefix, after)
     }
 
     private fun sendChat(field: EditText, status: TextView) {
@@ -947,6 +1177,9 @@ class MainActivity : Activity() {
         shownStyled = null
         showForm(null)
         showChat(null)
+        showRecords(null)
+        showDocuments(null, statusView)
+        showDocument(null)
         super.onStop()
     }
 
@@ -971,6 +1204,35 @@ class MainActivity : Activity() {
         private const val OPAQUE: Int = -0x1000000
         private const val NO_CHAT = "No chat yet."
         private const val CHAT_LINES_SHOWN = 6
+
+        /** A records page as `key = value` lines, with how many more the page held. */
+        internal fun formatRecords(page: JSONObject): String {
+            val rows = page.optJSONArray("rows") ?: JSONArray()
+            if (rows.length() == 0) return "No records" + (page.optString("prefix").takeIf { page.has("prefix") }?.let { " under $it" } ?: "") + "."
+            val lines = (0 until rows.length()).mapNotNull { i ->
+                rows.optJSONObject(i)?.let { "${it.optString("key")} = ${it.optString("value")}" }
+            }.toMutableList()
+            val hidden = page.optInt("hidden", 0)
+            if (hidden > 0) lines += "… and $hidden more on this page"
+            return lines.joinToString("\n")
+        }
+
+        /** The names of a documents page, in the host's order. */
+        internal fun documentNames(page: JSONObject): List<String> {
+            val names = page.optJSONArray("names") ?: JSONArray()
+            return (0 until names.length()).map { names.optString(it) }.filter { it.isNotBlank() }
+        }
+
+        /** What an empty documents page says. */
+        internal fun formatNoDocuments(page: JSONObject): String =
+            "No documents" + (page.optString("prefix").takeIf { page.has("prefix") }?.let { " under $it" } ?: "") + "."
+
+        /** An open document as a `name (size bytes)` line, then its text. */
+        internal fun formatDocument(document: JSONObject): String {
+            val head = "${document.optString("name")} (${document.optLong("size")} bytes)"
+            val cut = if (document.optBoolean("cut", false)) "\n… cut here; the rest is too long to show" else ""
+            return "$head\n\n${document.optString("text")}$cut"
+        }
 
         /** The last [CHAT_LINES_SHOWN] chat lines as `who: text`, or a placeholder. */
         internal fun formatChatLines(lines: JSONArray?): String {

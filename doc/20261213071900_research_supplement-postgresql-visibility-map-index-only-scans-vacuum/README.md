@@ -42,3 +42,7 @@ PostgreSQL maintains a compact **Visibility Map (VM)** -- orders of magnitude sm
 - [Documentation 24.1: Routine Vacuuming -- PostgreSQL](https://www.postgresql.org/docs/current/routine-vacuuming.html)
 - [How Index-Only Scans Work in PostgreSQL -- Vincent Schmalbach](https://www.vincentschmalbach.com/how-index-only-scans-work-in-postgresql/)
 - [PostgreSQL Index-Only Scans and Visibility Map Internals -- DEV Community](https://dev.to/software_mvp-factory/postgresql-index-only-scans-and-visibility-map-internals-the-vacuum-dependency-thats-killing-your-37f0)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Post-ETL / bulk-load read latency spike | Bulk writes clear VM bits en masse before read traffic hits | Run `VACUUM (ANALYZE) <table>` immediately after batch imports or migrations to restore VM coverage |
+  | False confidence from `EXPLAIN` plan shape | `Index Only Scan` node appears even when `Heap Fetches` is near 100% | Audit `Heap Fetches` in `EXPLAIN (ANALYZE, BUFFERS)` and monitor `heap_fetch_rate` (`< 0.05` target for hot IOS tables) |

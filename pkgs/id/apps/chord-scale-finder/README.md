@@ -17,4 +17,37 @@ Commands work the same on every host. Single-line inputs are capped at 200 UTF-8
 
 The low E string is on the left of the diagram; `#` marks a fretted note, `o` an open string, and `x` a muted string. Sixteen common open-position shapes are built in (`C`, `Cmaj7`, `C7`, `Cadd9`, `D`, `Dm`, `D7`, `Dm7`, `Dmaj7`, `Dsus2`, `Dsus4`, `G`, `G7`, `G6`, `Fmaj7`, `B7`); all other chords use the lowest-top-fret movable E-shape or A-shape barre. Every fingering plays only the chord's notes with the root in the bass; chords of four or more notes may omit the perfect fifth, such as `x 3 2 3 1 0` for `C7`.
 
-`snapshot` writes the canonical command (`chord <Root><suffix>` or `scale <Root> <key>`); `restore` replays valid `chord ` or `scale ` snapshots and falls back to a fresh session otherwise. Declared in `app.toml`: web route `/chord-scale-finder`, semantic default surface (`line_mode = true`), supported hosts `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, `wasm_bundle = "web/chord-scale-finder-web.wasm"`, `purity = "pure"`, and `permissions = []` (no network requests).
+`snapshot` writes the canonical command (`chord <Root><suffix>` or `scale <Root> <key>`); `restore` replays valid `chord ` or `scale ` snapshots and falls back to a fresh session otherwise.
+
+## Platforms and build
+
+Declared in `app.toml` (`id = "chord-scale-finder"`, `version = "0.1.0"`, `primary_genre = "music"`, `genres = ["music", "utility"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/chord-scale-finder"`):
+
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/chord-scale-finder-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"`)
+- **Tests:** 44 inline `expect` tests in `core/App.roc` (`roc test core/main.roc`)
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test core/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+node test-web.mjs
+```
+
+## Challenge mode
+
+`challenge` (or `challenge <seed>`) starts a seeded 9-round arcade quiz:
+level 1 major/minor triads on natural roots, level 2 seventh and altered triads with accidentals, level 3 scales. Answer the spelled notes, like `answer F# A C# E` (case, spaces and commas are ignored; spelling matters).
+Correct answers pay 50 + 50 per level plus a streak bonus; the goal is
+600 points with 3 lives. `hint` costs 25 points once per round, `next`
+skips a round (after the end it starts the next seed), `restart` retries
+the seed, and `guess` is an alias for `answer`. The view declares a
+`[Challenge] [Hint] [Next] [Help]` button row for the default-controls
+deck, auto text box and Quake terminal. With no challenge running the
+snapshot is exactly the legacy form; a challenge snapshot prefixes its
+numeric state (`challenge-state …`) ahead of the same legacy text, and
+legacy snapshots restore unchanged.

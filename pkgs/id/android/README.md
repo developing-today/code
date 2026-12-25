@@ -132,7 +132,11 @@ browser approval in both the hosted store and a live discussion.
   validated view, returns to `"connected"` with a resumed notice on
   success, and surfaces `"relay dropped and 3 reconnect attempts failed"`
   if the budget is spent; host refusals and contract violations still end
-  the session immediately. The APK requests Android's
+  the session immediately. The rejoin presents the last applied event as
+  `after`, with the last view's resume token, so the host replays only what
+  the drop missed and the chat panel and an open form carry on (#31398). A
+  host that no longer has that history answers with a fresh snapshot, and the
+  app starts afresh. The APK requests Android's
   `INTERNET` and `NFC` permissions (`android.hardware.nfc` is optional,
   with an `NDEF_DISCOVERED` filter for `id:` URIs); it does not request
   `VpnService`.
@@ -217,6 +221,20 @@ lines, each named by the participant's display name from the join's snapshot
 (#30232, `chat.rs`). The chat box sends one line as a `chat` frame. An empty,
 multi-line or over-2048-byte line stays on the phone with its reason, and a
 line the host rate-limits shows as a refusal while the session stays connected.
+
+The Records button lists the world's records, the structured state its program
+projects, as `key = value` lines in key order (#30665, `records.rs`). The box
+beside it narrows the list to keys that start with a prefix, and More asks for
+the next page when the host has one. Values that are not text show as compact
+JSON. A failed records fetch shows its reason and the session stays connected,
+and so does any refusal the host marks retryable.
+
+The Documents button lists the world's public text documents (`.md`,
+`.markdown`, `.txt`) as one button per name, and its own box narrows the list to
+names that start with a prefix (#30953, `documents.rs`). Tapping a name opens
+the document's text below the list, and More asks for the next page of names. A
+missing or unreadable document shows the host's reason, such as "document not
+found", and the session stays connected.
 
 The native session
 continues while the activity is open and stops when the user disconnects or

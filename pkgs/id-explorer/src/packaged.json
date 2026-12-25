@@ -54,8 +54,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 95,
-    "cabinetIcon": "/try/store/cabinet-icons/abyss-ledger.svg",
-    "screenshot": "/try/store/screenshots/abyss-ledger.png"
+    "cabinetIcon": "/try/store/cabinet-icons/abyss-ledger.svg"
   },
   {
     "id": "akari-lightup",
@@ -89,8 +88,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/akari-lightup.svg",
-    "screenshot": "/try/store/screenshots/akari-lightup.png"
+    "cabinetIcon": "/try/store/cabinet-icons/akari-lightup.svg"
   },
   {
     "id": "anagram-arena",
@@ -124,8 +122,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/anagram-arena.svg",
-    "screenshot": "/try/store/screenshots/anagram-arena.png"
+    "cabinetIcon": "/try/store/cabinet-icons/anagram-arena.svg"
   },
   {
     "id": "ant-colony-sim",
@@ -149,8 +146,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/ant-colony-sim.svg",
-    "screenshot": "/try/store/screenshots/ant-colony-sim.png"
+    "cabinetIcon": "/try/store/cabinet-icons/ant-colony-sim.svg"
   },
   {
     "id": "aquarium-stocking",
@@ -184,8 +180,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/aquarium-stocking.svg",
-    "screenshot": "/try/store/screenshots/aquarium-stocking.png"
+    "cabinetIcon": "/try/store/cabinet-icons/aquarium-stocking.svg"
   },
   {
     "id": "arc-sling",
@@ -231,8 +226,7 @@
     "graphIntegrated": false,
     "qualityTier": "featured",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/arc-sling.svg",
-    "screenshot": "/try/store/screenshots/arc-sling.png"
+    "cabinetIcon": "/try/store/cabinet-icons/arc-sling.svg"
   },
   {
     "id": "archivists-conspiracy",
@@ -278,8 +272,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/archivists-conspiracy.svg",
-    "screenshot": "/try/store/screenshots/archivists-conspiracy.png"
+    "cabinetIcon": "/try/store/cabinet-icons/archivists-conspiracy.svg"
   },
   {
     "id": "artillery-wind",
@@ -313,8 +306,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/artillery-wind.svg",
-    "screenshot": "/try/store/screenshots/artillery-wind.png"
+    "cabinetIcon": "/try/store/cabinet-icons/artillery-wind.svg"
   },
   {
     "id": "asteroids",
@@ -348,14 +340,13 @@
     "graphIntegrated": false,
     "qualityTier": "featured",
     "qualityScore": 87,
-    "cabinetIcon": "/try/store/cabinet-icons/asteroids.svg",
-    "screenshot": "/try/store/screenshots/asteroids.png"
+    "cabinetIcon": "/try/store/cabinet-icons/asteroids.svg"
   },
   {
     "id": "atc-sequencing",
     "title": "Tower Control",
     "version": "0.1.0",
-    "description": "Sequence safe landings in a deterministic fuel-and-separation puzzle.",
+    "description": "Sequence safe landings through three shifts, then climb the endless tower on a faster clock.",
     "service": false,
     "permissions": ["time.tick"],
     "platforms": [
@@ -383,8 +374,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/atc-sequencing.svg",
-    "screenshot": "/try/store/screenshots/atc-sequencing.png"
+    "cabinetIcon": "/try/store/cabinet-icons/atc-sequencing.svg"
   },
   {
     "id": "atlas-notes",
@@ -408,8 +398,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 20,
-    "cabinetIcon": "/try/store/cabinet-icons/atlas-notes.svg",
-    "screenshot": "/try/store/screenshots/atlas-notes.png"
+    "cabinetIcon": "/try/store/cabinet-icons/atlas-notes.svg"
   },
   {
     "id": "aurora-reach",
@@ -443,8 +432,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/aurora-reach.svg",
-    "screenshot": "/try/store/screenshots/aurora-reach.png"
+    "cabinetIcon": "/try/store/cabinet-icons/aurora-reach.svg"
   },
   {
     "id": "awg-wire-drop",
@@ -478,8 +466,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/awg-wire-drop.svg",
-    "screenshot": "/try/store/screenshots/awg-wire-drop.png"
+    "cabinetIcon": "/try/store/cabinet-icons/awg-wire-drop.svg"
   },
   {
     "id": "axiom-blocks",
@@ -525,8 +512,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/axiom-blocks.svg",
-    "screenshot": "/try/store/screenshots/axiom-blocks.png"
+    "cabinetIcon": "/try/store/cabinet-icons/axiom-blocks.svg"
   },
   {
     "id": "backgammon",
@@ -560,8 +546,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/backgammon.svg",
-    "screenshot": "/try/store/screenshots/backgammon.png"
+    "cabinetIcon": "/try/store/cabinet-icons/backgammon.svg"
   },
   {
     "id": "basalt-borough",
@@ -606,8 +591,7 @@
     "graphIntegrated": false,
     "qualityTier": "featured",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/basalt-borough.svg",
-    "screenshot": "/try/store/screenshots/basalt-borough.png"
+    "cabinetIcon": "/try/store/cabinet-icons/basalt-borough.svg"
   },
   {
     "id": "base-encoding-inspect",
@@ -641,8 +625,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/base-encoding-inspect.svg",
-    "screenshot": "/try/store/screenshots/base-encoding-inspect.png"
+    "cabinetIcon": "/try/store/cabinet-icons/base-encoding-inspect.svg"
   },
   {
     "id": "bastion-turn",
@@ -688,8 +671,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/bastion-turn.svg",
-    "screenshot": "/try/store/screenshots/bastion-turn.png"
+    "cabinetIcon": "/try/store/cabinet-icons/bastion-turn.svg"
   },
   {
     "id": "battery-pack-calc",
@@ -723,8 +705,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/battery-pack-calc.svg",
-    "screenshot": "/try/store/screenshots/battery-pack-calc.png"
+    "cabinetIcon": "/try/store/cabinet-icons/battery-pack-calc.svg"
   },
   {
     "id": "battleship",
@@ -758,8 +739,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 90,
-    "cabinetIcon": "/try/store/cabinet-icons/battleship.svg",
-    "screenshot": "/try/store/screenshots/battleship.png"
+    "cabinetIcon": "/try/store/cabinet-icons/battleship.svg"
   },
   {
     "id": "bellhop-peak",
@@ -783,8 +763,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/bellhop-peak.svg",
-    "screenshot": "/try/store/screenshots/bellhop-peak.png"
+    "cabinetIcon": "/try/store/cabinet-icons/bellhop-peak.svg"
   },
   {
     "id": "berzerk-rooms",
@@ -796,9 +775,9 @@
     "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
-    "genres": ["indie", "strategy"],
-    "tags": ["cli", "game", "indie", "real-time", "solo", "strategy", "terminal-text", "wasm", "world"],
+    "primaryGenre": "arcade",
+    "genres": ["arcade", "action", "maze"],
+    "tags": ["action", "arcade", "cli", "game", "maze", "real-time", "solo", "terminal-text", "wasm", "world"],
     "playStyle": "solo",
     "era": "modern-indie",
     "players": "1",
@@ -808,8 +787,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/berzerk-rooms.svg",
-    "screenshot": "/try/store/screenshots/berzerk-rooms.png"
+    "cabinetIcon": "/try/store/cabinet-icons/berzerk-rooms.svg"
   },
   {
     "id": "bill-split",
@@ -855,8 +833,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/bill-split.svg",
-    "screenshot": "/try/store/screenshots/bill-split.png"
+    "cabinetIcon": "/try/store/cabinet-icons/bill-split.svg"
   },
   {
     "id": "binairo",
@@ -890,8 +867,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/binairo.svg",
-    "screenshot": "/try/store/screenshots/binairo.png"
+    "cabinetIcon": "/try/store/cabinet-icons/binairo.svg"
   },
   {
     "id": "bloodline-ascent",
@@ -938,8 +914,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/bloodline-ascent.svg",
-    "screenshot": "/try/store/screenshots/bloodline-ascent.png"
+    "cabinetIcon": "/try/store/cabinet-icons/bloodline-ascent.svg"
   },
   {
     "id": "body-metrics-calc",
@@ -973,8 +948,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/body-metrics-calc.svg",
-    "screenshot": "/try/store/screenshots/body-metrics-calc.png"
+    "cabinetIcon": "/try/store/cabinet-icons/body-metrics-calc.svg"
   },
   {
     "id": "boids-flock",
@@ -1008,8 +982,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/boids-flock.svg",
-    "screenshot": "/try/store/screenshots/boids-flock.png"
+    "cabinetIcon": "/try/store/cabinet-icons/boids-flock.svg"
   },
   {
     "id": "bomber-arena",
@@ -1021,9 +994,9 @@
     "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
-    "genres": ["indie", "strategy"],
-    "tags": ["cli", "game", "indie", "real-time", "solo", "strategy", "terminal-text", "wasm", "world"],
+    "primaryGenre": "arcade",
+    "genres": ["arcade", "action", "maze"],
+    "tags": ["action", "arcade", "cli", "game", "maze", "real-time", "solo", "terminal-text", "wasm", "world"],
     "playStyle": "solo",
     "era": "modern-indie",
     "players": "1",
@@ -1033,8 +1006,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/bomber-arena.svg",
-    "screenshot": "/try/store/screenshots/bomber-arena.png"
+    "cabinetIcon": "/try/store/cabinet-icons/bomber-arena.svg"
   },
   {
     "id": "bookmarks",
@@ -1068,8 +1040,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 90,
-    "cabinetIcon": "/try/store/cabinet-icons/bookmarks.svg",
-    "screenshot": "/try/store/screenshots/bookmarks.png"
+    "cabinetIcon": "/try/store/cabinet-icons/bookmarks.svg"
   },
   {
     "id": "brass-darts",
@@ -1103,8 +1074,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/brass-darts.svg",
-    "screenshot": "/try/store/screenshots/brass-darts.png"
+    "cabinetIcon": "/try/store/cabinet-icons/brass-darts.svg"
   },
   {
     "id": "brass-lantern-if",
@@ -1149,8 +1119,7 @@
     "graphIntegrated": false,
     "qualityTier": "featured",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/brass-lantern-if.svg",
-    "screenshot": "/try/store/screenshots/brass-lantern-if.png"
+    "cabinetIcon": "/try/store/cabinet-icons/brass-lantern-if.svg"
   },
   {
     "id": "bricks",
@@ -1174,8 +1143,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/bricks.svg",
-    "screenshot": "/try/store/screenshots/bricks.png"
+    "cabinetIcon": "/try/store/cabinet-icons/bricks.svg"
   },
   {
     "id": "bridge",
@@ -1209,8 +1177,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 90,
-    "cabinetIcon": "/try/store/cabinet-icons/bridge.svg",
-    "screenshot": "/try/store/screenshots/bridge.png"
+    "cabinetIcon": "/try/store/cabinet-icons/bridge.svg"
   },
   {
     "id": "bridge-builder",
@@ -1234,8 +1201,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/bridge-builder.svg",
-    "screenshot": "/try/store/screenshots/bridge-builder.png"
+    "cabinetIcon": "/try/store/cabinet-icons/bridge-builder.svg"
   },
   {
     "id": "btu-sizing",
@@ -1269,8 +1235,31 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/btu-sizing.svg",
-    "screenshot": "/try/store/screenshots/btu-sizing.png"
+    "cabinetIcon": "/try/store/cabinet-icons/btu-sizing.svg"
+  },
+  {
+    "id": "bubble-keep",
+    "title": "Bubble Keep",
+    "version": "0.1.0",
+    "description": "Five-stage Bubble Bobble-inspired arcade platformer: trap Hoppers, Spitters, and Divers in drifting bubbles, bounce across floating bubbles, trigger chain-pop combos for fruit and Candy power-ups, outrun the Hurry ghost, and topple King Slime in Slime Citadel.",
+    "service": false,
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
+    "surface": "screen",
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": ["arcade", "platformer"],
+    "tags": ["arcade", "canvas-screen", "cli", "game", "platformer", "real-time", "solo", "wasm", "world"],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": ["deterministic", "replayable"],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "arcade",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/bubble-keep.svg"
   },
   {
     "id": "bulls-and-cows",
@@ -1304,8 +1293,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 90,
-    "cabinetIcon": "/try/store/cabinet-icons/bulls-and-cows.svg",
-    "screenshot": "/try/store/screenshots/bulls-and-cows.png"
+    "cabinetIcon": "/try/store/cabinet-icons/bulls-and-cows.svg"
   },
   {
     "id": "burrow",
@@ -1339,8 +1327,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 79,
-    "cabinetIcon": "/try/store/cabinet-icons/burrow.svg",
-    "screenshot": "/try/store/screenshots/burrow.png"
+    "cabinetIcon": "/try/store/cabinet-icons/burrow.svg"
   },
   {
     "id": "burrow-bell",
@@ -1364,8 +1351,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/burrow-bell.svg",
-    "screenshot": "/try/store/screenshots/burrow-bell.png"
+    "cabinetIcon": "/try/store/cabinet-icons/burrow-bell.svg"
   },
   {
     "id": "cage-sudoku",
@@ -1399,8 +1385,7 @@
     "graphIntegrated": false,
     "qualityTier": "featured",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/cage-sudoku.svg",
-    "screenshot": "/try/store/screenshots/cage-sudoku.png"
+    "cabinetIcon": "/try/store/cabinet-icons/cage-sudoku.svg"
   },
   {
     "id": "cairn",
@@ -1434,8 +1419,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/cairn.svg",
-    "screenshot": "/try/store/screenshots/cairn.png"
+    "cabinetIcon": "/try/store/cabinet-icons/cairn.svg"
   },
   {
     "id": "cal-personal",
@@ -1469,8 +1453,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 85,
-    "cabinetIcon": "/try/store/cabinet-icons/cal-personal.svg",
-    "screenshot": "/try/store/screenshots/cal-personal.png"
+    "cabinetIcon": "/try/store/cabinet-icons/cal-personal.svg"
   },
   {
     "id": "cal-shared",
@@ -1504,8 +1487,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 85,
-    "cabinetIcon": "/try/store/cabinet-icons/cal-shared.svg",
-    "screenshot": "/try/store/screenshots/cal-shared.png"
+    "cabinetIcon": "/try/store/cabinet-icons/cal-shared.svg"
   },
   {
     "id": "calc-basic",
@@ -1539,8 +1521,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/calc-basic.svg",
-    "screenshot": "/try/store/screenshots/calc-basic.png"
+    "cabinetIcon": "/try/store/cabinet-icons/calc-basic.svg"
   },
   {
     "id": "calc-graph",
@@ -1574,8 +1555,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 85,
-    "cabinetIcon": "/try/store/cabinet-icons/calc-graph.svg",
-    "screenshot": "/try/store/screenshots/calc-graph.png"
+    "cabinetIcon": "/try/store/cabinet-icons/calc-graph.svg"
   },
   {
     "id": "calc-prog",
@@ -1609,8 +1589,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/calc-prog.svg",
-    "screenshot": "/try/store/screenshots/calc-prog.png"
+    "cabinetIcon": "/try/store/cabinet-icons/calc-prog.svg"
   },
   {
     "id": "calc-sci-rpn",
@@ -1644,8 +1623,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 85,
-    "cabinetIcon": "/try/store/cabinet-icons/calc-sci-rpn.svg",
-    "screenshot": "/try/store/screenshots/calc-sci-rpn.png"
+    "cabinetIcon": "/try/store/cabinet-icons/calc-sci-rpn.svg"
   },
   {
     "id": "calc-units-fx",
@@ -1679,8 +1657,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 85,
-    "cabinetIcon": "/try/store/cabinet-icons/calc-units-fx.svg",
-    "screenshot": "/try/store/screenshots/calc-units-fx.png"
+    "cabinetIcon": "/try/store/cabinet-icons/calc-units-fx.svg"
   },
   {
     "id": "canasta",
@@ -1714,8 +1691,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/canasta.svg",
-    "screenshot": "/try/store/screenshots/canasta.png"
+    "cabinetIcon": "/try/store/cabinet-icons/canasta.svg"
   },
   {
     "id": "capacitor-code",
@@ -1749,8 +1725,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/capacitor-code.svg",
-    "screenshot": "/try/store/screenshots/capacitor-code.png"
+    "cabinetIcon": "/try/store/cabinet-icons/capacitor-code.svg"
   },
   {
     "id": "cart-runner",
@@ -1784,8 +1759,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/cart-runner.svg",
-    "screenshot": "/try/store/screenshots/cart-runner.png"
+    "cabinetIcon": "/try/store/cabinet-icons/cart-runner.svg"
   },
   {
     "id": "case-slug-convert",
@@ -1819,8 +1793,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/case-slug-convert.svg",
-    "screenshot": "/try/store/screenshots/case-slug-convert.png"
+    "cabinetIcon": "/try/store/cabinet-icons/case-slug-convert.svg"
   },
   {
     "id": "cave-copter",
@@ -1857,8 +1830,7 @@
     "graphIntegrated": true,
     "qualityTier": "arcade",
     "qualityScore": 87,
-    "cabinetIcon": "/try/store/cabinet-icons/cave-copter.svg",
-    "screenshot": "/try/store/screenshots/cave-copter.png"
+    "cabinetIcon": "/try/store/cabinet-icons/cave-copter.svg"
   },
   {
     "id": "cells",
@@ -1892,8 +1864,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 87,
-    "cabinetIcon": "/try/store/cabinet-icons/cells.svg",
-    "screenshot": "/try/store/screenshots/cells.png"
+    "cabinetIcon": "/try/store/cabinet-icons/cells.svg"
   },
   {
     "id": "centipede-trail",
@@ -1905,9 +1876,9 @@
     "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
-    "genres": ["indie", "strategy"],
-    "tags": ["cli", "game", "indie", "real-time", "solo", "strategy", "terminal-text", "wasm", "world"],
+    "primaryGenre": "arcade",
+    "genres": ["arcade", "action"],
+    "tags": ["action", "arcade", "cli", "game", "real-time", "solo", "terminal-text", "wasm", "world"],
     "playStyle": "solo",
     "era": "modern-indie",
     "players": "1",
@@ -1917,8 +1888,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/centipede-trail.svg",
-    "screenshot": "/try/store/screenshots/centipede-trail.png"
+    "cabinetIcon": "/try/store/cabinet-icons/centipede-trail.svg"
   },
   {
     "id": "chain-blobs",
@@ -1963,8 +1933,7 @@
     "graphIntegrated": false,
     "qualityTier": "featured",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/chain-blobs.svg",
-    "screenshot": "/try/store/screenshots/chain-blobs.png"
+    "cabinetIcon": "/try/store/cabinet-icons/chain-blobs.svg"
   },
   {
     "id": "checkers",
@@ -1998,8 +1967,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 95,
-    "cabinetIcon": "/try/store/cabinet-icons/checkers.svg",
-    "screenshot": "/try/store/screenshots/checkers.png"
+    "cabinetIcon": "/try/store/cabinet-icons/checkers.svg"
   },
   {
     "id": "checklist",
@@ -2033,8 +2001,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 90,
-    "cabinetIcon": "/try/store/cabinet-icons/checklist.svg",
-    "screenshot": "/try/store/screenshots/checklist.png"
+    "cabinetIcon": "/try/store/cabinet-icons/checklist.svg"
   },
   {
     "id": "chess",
@@ -2068,8 +2035,7 @@
     "graphIntegrated": false,
     "qualityTier": "featured",
     "qualityScore": 95,
-    "cabinetIcon": "/try/store/cabinet-icons/chess.svg",
-    "screenshot": "/try/store/screenshots/chess.png"
+    "cabinetIcon": "/try/store/cabinet-icons/chess.svg"
   },
   {
     "id": "chip8",
@@ -2103,8 +2069,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 87,
-    "cabinetIcon": "/try/store/cabinet-icons/chip8.svg",
-    "screenshot": "/try/store/screenshots/chip8.png"
+    "cabinetIcon": "/try/store/cabinet-icons/chip8.svg"
   },
   {
     "id": "chmod-bitmask",
@@ -2138,8 +2103,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/chmod-bitmask.svg",
-    "screenshot": "/try/store/screenshots/chmod-bitmask.png"
+    "cabinetIcon": "/try/store/cabinet-icons/chmod-bitmask.svg"
   },
   {
     "id": "chomper-maze",
@@ -2185,8 +2149,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/chomper-maze.svg",
-    "screenshot": "/try/store/screenshots/chomper-maze.png"
+    "cabinetIcon": "/try/store/cabinet-icons/chomper-maze.svg"
   },
   {
     "id": "chord-scale-finder",
@@ -2220,8 +2183,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/chord-scale-finder.svg",
-    "screenshot": "/try/store/screenshots/chord-scale-finder.png"
+    "cabinetIcon": "/try/store/cabinet-icons/chord-scale-finder.svg"
   },
   {
     "id": "cistern-keep",
@@ -2255,8 +2217,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/cistern-keep.svg",
-    "screenshot": "/try/store/screenshots/cistern-keep.png"
+    "cabinetIcon": "/try/store/cabinet-icons/cistern-keep.svg"
   },
   {
     "id": "citadel-race",
@@ -2290,8 +2251,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/citadel-race.svg",
-    "screenshot": "/try/store/screenshots/citadel-race.png"
+    "cabinetIcon": "/try/store/cabinet-icons/citadel-race.svg"
   },
   {
     "id": "cloud-cobbler",
@@ -2325,8 +2285,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 87,
-    "cabinetIcon": "/try/store/cabinet-icons/cloud-cobbler.svg",
-    "screenshot": "/try/store/screenshots/cloud-cobbler.png"
+    "cabinetIcon": "/try/store/cabinet-icons/cloud-cobbler.svg"
   },
   {
     "id": "codenames",
@@ -2360,8 +2319,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/codenames.svg",
-    "screenshot": "/try/store/screenshots/codenames.png"
+    "cabinetIcon": "/try/store/cabinet-icons/codenames.svg"
   },
   {
     "id": "coffee-brew-ratio",
@@ -2407,8 +2365,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/coffee-brew-ratio.svg",
-    "screenshot": "/try/store/screenshots/coffee-brew-ratio.png"
+    "cabinetIcon": "/try/store/cabinet-icons/coffee-brew-ratio.svg"
   },
   {
     "id": "colony",
@@ -2442,8 +2399,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 87,
-    "cabinetIcon": "/try/store/cabinet-icons/colony.svg",
-    "screenshot": "/try/store/screenshots/colony.png"
+    "cabinetIcon": "/try/store/cabinet-icons/colony.svg"
   },
   {
     "id": "color-contrast-palette",
@@ -2477,8 +2433,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/color-contrast-palette.svg",
-    "screenshot": "/try/store/screenshots/color-contrast-palette.png"
+    "cabinetIcon": "/try/store/cabinet-icons/color-contrast-palette.svg"
   },
   {
     "id": "comet-rally",
@@ -2515,8 +2470,7 @@
     "graphIntegrated": true,
     "qualityTier": "arcade",
     "qualityScore": 87,
-    "cabinetIcon": "/try/store/cabinet-icons/comet-rally.svg",
-    "screenshot": "/try/store/screenshots/comet-rally.png"
+    "cabinetIcon": "/try/store/cabinet-icons/comet-rally.svg"
   },
   {
     "id": "compass-flip",
@@ -2550,8 +2504,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/compass-flip.svg",
-    "screenshot": "/try/store/screenshots/compass-flip.png"
+    "cabinetIcon": "/try/store/cabinet-icons/compass-flip.svg"
   },
   {
     "id": "compost-ratio",
@@ -2585,8 +2538,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 60,
-    "cabinetIcon": "/try/store/cabinet-icons/compost-ratio.svg",
-    "screenshot": "/try/store/screenshots/compost-ratio.png"
+    "cabinetIcon": "/try/store/cabinet-icons/compost-ratio.svg"
   },
   {
     "id": "compound-growth",
@@ -2620,8 +2572,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/compound-growth.svg",
-    "screenshot": "/try/store/screenshots/compound-growth.png"
+    "cabinetIcon": "/try/store/cabinet-icons/compound-growth.svg"
   },
   {
     "id": "concrete-gravel-calc",
@@ -2655,8 +2606,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/concrete-gravel-calc.svg",
-    "screenshot": "/try/store/screenshots/concrete-gravel-calc.png"
+    "cabinetIcon": "/try/store/cabinet-icons/concrete-gravel-calc.svg"
   },
   {
     "id": "connect-four",
@@ -2690,8 +2640,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/connect-four.svg",
-    "screenshot": "/try/store/screenshots/connect-four.png"
+    "cabinetIcon": "/try/store/cabinet-icons/connect-four.svg"
   },
   {
     "id": "contacts",
@@ -2725,8 +2674,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/contacts.svg",
-    "screenshot": "/try/store/screenshots/contacts.png"
+    "cabinetIcon": "/try/store/cabinet-icons/contacts.svg"
   },
   {
     "id": "copper-current",
@@ -2760,8 +2708,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/copper-current.svg",
-    "screenshot": "/try/store/screenshots/copper-current.png"
+    "cabinetIcon": "/try/store/cabinet-icons/copper-current.svg"
   },
   {
     "id": "coral-casino",
@@ -2795,8 +2742,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/coral-casino.svg",
-    "screenshot": "/try/store/screenshots/coral-casino.png"
+    "cabinetIcon": "/try/store/cabinet-icons/coral-casino.svg"
   },
   {
     "id": "core-arena",
@@ -2844,8 +2790,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 95,
-    "cabinetIcon": "/try/store/cabinet-icons/core-arena.svg",
-    "screenshot": "/try/store/screenshots/core-arena.png"
+    "cabinetIcon": "/try/store/cabinet-icons/core-arena.svg"
   },
   {
     "id": "core-graph",
@@ -2879,8 +2824,7 @@
     "graphIntegrated": true,
     "qualityTier": "utility",
     "qualityScore": 87,
-    "cabinetIcon": "/try/store/cabinet-icons/core-graph.svg",
-    "screenshot": "/try/store/screenshots/core-graph.png"
+    "cabinetIcon": "/try/store/cabinet-icons/core-graph.svg"
   },
   {
     "id": "crank-castle",
@@ -2916,8 +2860,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/crank-castle.svg",
-    "screenshot": "/try/store/screenshots/crank-castle.png"
+    "cabinetIcon": "/try/store/cabinet-icons/crank-castle.svg"
   },
   {
     "id": "craps",
@@ -2951,8 +2894,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/craps.svg",
-    "screenshot": "/try/store/screenshots/craps.png"
+    "cabinetIcon": "/try/store/cabinet-icons/craps.svg"
   },
   {
     "id": "crest-tricks",
@@ -2986,8 +2928,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/crest-tricks.svg",
-    "screenshot": "/try/store/screenshots/crest-tricks.png"
+    "cabinetIcon": "/try/store/cabinet-icons/crest-tricks.svg"
   },
   {
     "id": "cribbage",
@@ -3021,8 +2962,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 90,
-    "cabinetIcon": "/try/store/cabinet-icons/cribbage.svg",
-    "screenshot": "/try/store/screenshots/cribbage.png"
+    "cabinetIcon": "/try/store/cabinet-icons/cribbage.svg"
   },
   {
     "id": "cron-explain",
@@ -3056,8 +2996,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/cron-explain.svg",
-    "screenshot": "/try/store/screenshots/cron-explain.png"
+    "cabinetIcon": "/try/store/cabinet-icons/cron-explain.svg"
   },
   {
     "id": "crown-crossing",
@@ -3091,8 +3030,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/crown-crossing.svg",
-    "screenshot": "/try/store/screenshots/crown-crossing.png"
+    "cabinetIcon": "/try/store/cabinet-icons/crown-crossing.svg"
   },
   {
     "id": "cryptogram",
@@ -3126,8 +3064,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/cryptogram.svg",
-    "screenshot": "/try/store/screenshots/cryptogram.png"
+    "cabinetIcon": "/try/store/cabinet-icons/cryptogram.svg"
   },
   {
     "id": "cube-drills",
@@ -3161,8 +3098,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/cube-drills.svg",
-    "screenshot": "/try/store/screenshots/cube-drills.png"
+    "cabinetIcon": "/try/store/cabinet-icons/cube-drills.svg"
   },
   {
     "id": "daily-lexicon",
@@ -3196,8 +3132,7 @@
     "graphIntegrated": false,
     "qualityTier": "featured",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/daily-lexicon.svg",
-    "screenshot": "/try/store/screenshots/daily-lexicon.png"
+    "cabinetIcon": "/try/store/cabinet-icons/daily-lexicon.svg"
   },
   {
     "id": "data-schema-format",
@@ -3231,8 +3166,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/data-schema-format.svg",
-    "screenshot": "/try/store/screenshots/data-schema-format.png"
+    "cabinetIcon": "/try/store/cabinet-icons/data-schema-format.svg"
   },
   {
     "id": "date-business-days",
@@ -3266,8 +3200,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/date-business-days.svg",
-    "screenshot": "/try/store/screenshots/date-business-days.png"
+    "cabinetIcon": "/try/store/cabinet-icons/date-business-days.svg"
   },
   {
     "id": "deck-delver",
@@ -3314,8 +3247,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 95,
-    "cabinetIcon": "/try/store/cabinet-icons/deck-delver.svg",
-    "screenshot": "/try/store/screenshots/deck-delver.png"
+    "cabinetIcon": "/try/store/cabinet-icons/deck-delver.svg"
   },
   {
     "id": "decks",
@@ -3349,8 +3281,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/decks.svg",
-    "screenshot": "/try/store/screenshots/decks.png"
+    "cabinetIcon": "/try/store/cabinet-icons/decks.svg"
   },
   {
     "id": "default-view",
@@ -3384,8 +3315,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/default-view.svg",
-    "screenshot": "/try/store/screenshots/default-view.png"
+    "cabinetIcon": "/try/store/cabinet-icons/default-view.svg"
   },
   {
     "id": "defender-scroll",
@@ -3397,9 +3327,9 @@
     "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
-    "genres": ["indie", "strategy"],
-    "tags": ["cli", "game", "indie", "real-time", "solo", "strategy", "terminal-text", "wasm", "world"],
+    "primaryGenre": "arcade",
+    "genres": ["arcade", "action"],
+    "tags": ["action", "arcade", "cli", "game", "real-time", "solo", "terminal-text", "wasm", "world"],
     "playStyle": "solo",
     "era": "modern-indie",
     "players": "1",
@@ -3409,8 +3339,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/defender-scroll.svg",
-    "screenshot": "/try/store/screenshots/defender-scroll.png"
+    "cabinetIcon": "/try/store/cabinet-icons/defender-scroll.svg"
   },
   {
     "id": "delta-works",
@@ -3444,8 +3373,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/delta-works.svg",
-    "screenshot": "/try/store/screenshots/delta-works.png"
+    "cabinetIcon": "/try/store/cabinet-icons/delta-works.svg"
   },
   {
     "id": "dice-notation-lab",
@@ -3479,8 +3407,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/dice-notation-lab.svg",
-    "screenshot": "/try/store/screenshots/dice-notation-lab.png"
+    "cabinetIcon": "/try/store/cabinet-icons/dice-notation-lab.svg"
   },
   {
     "id": "diff-patch-view",
@@ -3514,8 +3441,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/diff-patch-view.svg",
-    "screenshot": "/try/store/screenshots/diff-patch-view.png"
+    "cabinetIcon": "/try/store/cabinet-icons/diff-patch-view.svg"
   },
   {
     "id": "diplomacy-at-dawn",
@@ -3561,8 +3487,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/diplomacy-at-dawn.svg",
-    "screenshot": "/try/store/screenshots/diplomacy-at-dawn.png"
+    "cabinetIcon": "/try/store/cabinet-icons/diplomacy-at-dawn.svg"
   },
   {
     "id": "dipole-antenna",
@@ -3596,8 +3521,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/dipole-antenna.svg",
-    "screenshot": "/try/store/screenshots/dipole-antenna.png"
+    "cabinetIcon": "/try/store/cabinet-icons/dipole-antenna.svg"
   },
   {
     "id": "dockyard-dash",
@@ -3621,8 +3545,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/dockyard-dash.svg",
-    "screenshot": "/try/store/screenshots/dockyard-dash.png"
+    "cabinetIcon": "/try/store/cabinet-icons/dockyard-dash.svg"
   },
   {
     "id": "docs-viewer",
@@ -3656,8 +3579,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 85,
-    "cabinetIcon": "/try/store/cabinet-icons/docs-viewer.svg",
-    "screenshot": "/try/store/screenshots/docs-viewer.png"
+    "cabinetIcon": "/try/store/cabinet-icons/docs-viewer.svg"
   },
   {
     "id": "domino-docks",
@@ -3691,8 +3613,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/domino-docks.svg",
-    "screenshot": "/try/store/screenshots/domino-docks.png"
+    "cabinetIcon": "/try/store/cabinet-icons/domino-docks.svg"
   },
   {
     "id": "domino-topple",
@@ -3716,8 +3637,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/domino-topple.svg",
-    "screenshot": "/try/store/screenshots/domino-topple.png"
+    "cabinetIcon": "/try/store/cabinet-icons/domino-topple.svg"
   },
   {
     "id": "dragon-inn-door",
@@ -3763,14 +3683,13 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/dragon-inn-door.svg",
-    "screenshot": "/try/store/screenshots/dragon-inn-door.png"
+    "cabinetIcon": "/try/store/cabinet-icons/dragon-inn-door.svg"
   },
   {
     "id": "drift-salvage",
     "title": "Drift Salvage",
     "version": "0.1.0",
-    "description": "Pilot a salvage tug through moving rocks. Manage momentum while collecting lost cargo.",
+    "description": "Pilot a salvage tug through moving rocks, dock full holds, and climb sectors with less fuel and time.",
     "service": false,
     "permissions": ["time.tick"],
     "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
@@ -3788,8 +3707,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/drift-salvage.svg",
-    "screenshot": "/try/store/screenshots/drift-salvage.png"
+    "cabinetIcon": "/try/store/cabinet-icons/drift-salvage.svg"
   },
   {
     "id": "drive-time",
@@ -3835,8 +3753,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/drive-time.svg",
-    "screenshot": "/try/store/screenshots/drive-time.png"
+    "cabinetIcon": "/try/store/cabinet-icons/drive-time.svg"
   },
   {
     "id": "echo-spire",
@@ -3883,8 +3800,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 95,
-    "cabinetIcon": "/try/store/cabinet-icons/echo-spire.svg",
-    "screenshot": "/try/store/screenshots/echo-spire.png"
+    "cabinetIcon": "/try/store/cabinet-icons/echo-spire.svg"
   },
   {
     "id": "eight-queens",
@@ -3918,8 +3834,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/eight-queens.svg",
-    "screenshot": "/try/store/screenshots/eight-queens.png"
+    "cabinetIcon": "/try/store/cabinet-icons/eight-queens.svg"
   },
   {
     "id": "eights",
@@ -3953,8 +3868,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 90,
-    "cabinetIcon": "/try/store/cabinet-icons/eights.svg",
-    "screenshot": "/try/store/screenshots/eights.png"
+    "cabinetIcon": "/try/store/cabinet-icons/eights.svg"
   },
   {
     "id": "elevator-dispatch",
@@ -3988,8 +3902,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/elevator-dispatch.svg",
-    "screenshot": "/try/store/screenshots/elevator-dispatch.png"
+    "cabinetIcon": "/try/store/cabinet-icons/elevator-dispatch.svg"
   },
   {
     "id": "ember-engine-idle",
@@ -4035,8 +3948,31 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/ember-engine-idle.svg",
-    "screenshot": "/try/store/screenshots/ember-engine-idle.png"
+    "cabinetIcon": "/try/store/cabinet-icons/ember-engine-idle.svg"
+  },
+  {
+    "id": "ember-quest",
+    "title": "Ember Quest",
+    "version": "0.1.0",
+    "description": "Top-down action-adventure across the Ember Overworld and Keep Dungeon: slash slimes, block pebbles with your shield, throw the boomerang, blast cracked secret walls with bombs, solve switch and key puzzles, and defeat the Ember Warden to claim the Crown of Embers.",
+    "service": false,
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
+    "surface": "screen",
+    "category": "game",
+    "primaryGenre": "adventure",
+    "genres": ["adventure", "action", "rpg"],
+    "tags": ["action", "adventure", "canvas-screen", "cli", "game", "real-time", "rpg", "solo", "wasm", "world"],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": ["procedural-generation", "resource-management", "permadeath"],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "arcade",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/ember-quest.svg"
   },
   {
     "id": "emberhold",
@@ -4081,8 +4017,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/emberhold.svg",
-    "screenshot": "/try/store/screenshots/emberhold.png"
+    "cabinetIcon": "/try/store/cabinet-icons/emberhold.svg"
   },
   {
     "id": "env-config-audit",
@@ -4116,8 +4051,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/env-config-audit.svg",
-    "screenshot": "/try/store/screenshots/env-config-audit.png"
+    "cabinetIcon": "/try/store/cabinet-icons/env-config-audit.svg"
   },
   {
     "id": "epidemic-grid",
@@ -4151,8 +4085,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/epidemic-grid.svg",
-    "screenshot": "/try/store/screenshots/epidemic-grid.png"
+    "cabinetIcon": "/try/store/cabinet-icons/epidemic-grid.svg"
   },
   {
     "id": "epoch-time-convert",
@@ -4186,8 +4119,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/epoch-time-convert.svg",
-    "screenshot": "/try/store/screenshots/epoch-time-convert.png"
+    "cabinetIcon": "/try/store/cabinet-icons/epoch-time-convert.svg"
   },
   {
     "id": "euchre-table",
@@ -4221,8 +4153,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/euchre-table.svg",
-    "screenshot": "/try/store/screenshots/euchre-table.png"
+    "cabinetIcon": "/try/store/cabinet-icons/euchre-table.svg"
   },
   {
     "id": "ev-charging-planner",
@@ -4256,8 +4187,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 60,
-    "cabinetIcon": "/try/store/cabinet-icons/ev-charging-planner.svg",
-    "screenshot": "/try/store/screenshots/ev-charging-planner.png"
+    "cabinetIcon": "/try/store/cabinet-icons/ev-charging-planner.svg"
   },
   {
     "id": "falling-sand-lab",
@@ -4281,8 +4211,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 87,
-    "cabinetIcon": "/try/store/cabinet-icons/falling-sand-lab.svg",
-    "screenshot": "/try/store/screenshots/falling-sand-lab.png"
+    "cabinetIcon": "/try/store/cabinet-icons/falling-sand-lab.svg"
   },
   {
     "id": "farkle",
@@ -4316,8 +4245,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/farkle.svg",
-    "screenshot": "/try/store/screenshots/farkle.png"
+    "cabinetIcon": "/try/store/cabinet-icons/farkle.svg"
   },
   {
     "id": "faultline",
@@ -4351,8 +4279,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/faultline.svg",
-    "screenshot": "/try/store/screenshots/faultline.png"
+    "cabinetIcon": "/try/store/cabinet-icons/faultline.svg"
   },
   {
     "id": "fence-post-calc",
@@ -4386,8 +4313,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 60,
-    "cabinetIcon": "/try/store/cabinet-icons/fence-post-calc.svg",
-    "screenshot": "/try/store/screenshots/fence-post-calc.png"
+    "cabinetIcon": "/try/store/cabinet-icons/fence-post-calc.svg"
   },
   {
     "id": "fifteen-puzzle",
@@ -4421,8 +4347,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/fifteen-puzzle.svg",
-    "screenshot": "/try/store/screenshots/fifteen-puzzle.png"
+    "cabinetIcon": "/try/store/cabinet-icons/fifteen-puzzle.svg"
   },
   {
     "id": "file-drop-share",
@@ -4456,8 +4381,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 85,
-    "cabinetIcon": "/try/store/cabinet-icons/file-drop-share.svg",
-    "screenshot": "/try/store/screenshots/file-drop-share.png"
+    "cabinetIcon": "/try/store/cabinet-icons/file-drop-share.svg"
   },
   {
     "id": "file-explorer",
@@ -4491,8 +4415,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/file-explorer.svg",
-    "screenshot": "/try/store/screenshots/file-explorer.png"
+    "cabinetIcon": "/try/store/cabinet-icons/file-explorer.svg"
   },
   {
     "id": "fillomino",
@@ -4526,8 +4449,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/fillomino.svg",
-    "screenshot": "/try/store/screenshots/fillomino.png"
+    "cabinetIcon": "/try/store/cabinet-icons/fillomino.svg"
   },
   {
     "id": "fish-tank-sim",
@@ -4551,8 +4473,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/fish-tank-sim.svg",
-    "screenshot": "/try/store/screenshots/fish-tank-sim.png"
+    "cabinetIcon": "/try/store/cabinet-icons/fish-tank-sim.svg"
   },
   {
     "id": "fleet-five",
@@ -4586,8 +4507,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/fleet-five.svg",
-    "screenshot": "/try/store/screenshots/fleet-five.png"
+    "cabinetIcon": "/try/store/cabinet-icons/fleet-five.svg"
   },
   {
     "id": "floor-pack",
@@ -4633,8 +4553,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/floor-pack.svg",
-    "screenshot": "/try/store/screenshots/floor-pack.png"
+    "cabinetIcon": "/try/store/cabinet-icons/floor-pack.svg"
   },
   {
     "id": "focus-blocks",
@@ -4680,8 +4599,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/focus-blocks.svg",
-    "screenshot": "/try/store/screenshots/focus-blocks.png"
+    "cabinetIcon": "/try/store/cabinet-icons/focus-blocks.svg"
   },
   {
     "id": "frame-mitre-calc",
@@ -4715,8 +4633,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 60,
-    "cabinetIcon": "/try/store/cabinet-icons/frame-mitre-calc.svg",
-    "screenshot": "/try/store/screenshots/frame-mitre-calc.png"
+    "cabinetIcon": "/try/store/cabinet-icons/frame-mitre-calc.svg"
   },
   {
     "id": "freecell",
@@ -4750,8 +4667,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/freecell.svg",
-    "screenshot": "/try/store/screenshots/freecell.png"
+    "cabinetIcon": "/try/store/cabinet-icons/freecell.svg"
   },
   {
     "id": "futoshiki",
@@ -4785,8 +4701,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/futoshiki.svg",
-    "screenshot": "/try/store/screenshots/futoshiki.png"
+    "cabinetIcon": "/try/store/cabinet-icons/futoshiki.svg"
   },
   {
     "id": "galley-rush",
@@ -4820,8 +4735,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/galley-rush.svg",
-    "screenshot": "/try/store/screenshots/galley-rush.png"
+    "cabinetIcon": "/try/store/cabinet-icons/galley-rush.svg"
   },
   {
     "id": "gauntlet-crawl",
@@ -4845,8 +4759,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/gauntlet-crawl.svg",
-    "screenshot": "/try/store/screenshots/gauntlet-crawl.png"
+    "cabinetIcon": "/try/store/cabinet-icons/gauntlet-crawl.svg"
   },
   {
     "id": "gear-pulley-ratio",
@@ -4880,8 +4793,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/gear-pulley-ratio.svg",
-    "screenshot": "/try/store/screenshots/gear-pulley-ratio.png"
+    "cabinetIcon": "/try/store/cabinet-icons/gear-pulley-ratio.svg"
   },
   {
     "id": "gemini-viewer",
@@ -4915,8 +4827,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 85,
-    "cabinetIcon": "/try/store/cabinet-icons/gemini-viewer.svg",
-    "screenshot": "/try/store/screenshots/gemini-viewer.png"
+    "cabinetIcon": "/try/store/cabinet-icons/gemini-viewer.svg"
   },
   {
     "id": "ghost-armada",
@@ -4962,8 +4873,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/ghost-armada.svg",
-    "screenshot": "/try/store/screenshots/ghost-armada.png"
+    "cabinetIcon": "/try/store/cabinet-icons/ghost-armada.svg"
   },
   {
     "id": "gilded-draw",
@@ -4997,8 +4907,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/gilded-draw.svg",
-    "screenshot": "/try/store/screenshots/gilded-draw.png"
+    "cabinetIcon": "/try/store/cabinet-icons/gilded-draw.svg"
   },
   {
     "id": "gin-rummy",
@@ -5032,8 +4941,31 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 90,
-    "cabinetIcon": "/try/store/cabinet-icons/gin-rummy.svg",
-    "screenshot": "/try/store/screenshots/gin-rummy.png"
+    "cabinetIcon": "/try/store/cabinet-icons/gin-rummy.svg"
+  },
+  {
+    "id": "girder-climb",
+    "title": "Girder Climb",
+    "version": "0.1.0",
+    "description": "Four-stage arcade girder platformer: dodge rolling barrels down sloped steel beams, wield Iron Hammers, cross Conveyor Factory tubs, ride Elevator Shafts past bouncing springs, and knock out 8 golden rivets at Rivet Summit.",
+    "service": false,
+    "permissions": ["time.tick"],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": ["arcade", "platformer"],
+    "tags": ["arcade", "cli", "game", "platformer", "real-time", "solo", "terminal-text", "wasm", "world"],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": ["deterministic", "replayable"],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/girder-climb.svg"
   },
   {
     "id": "glass-orchard",
@@ -5068,8 +5000,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/glass-orchard.svg",
-    "screenshot": "/try/store/screenshots/glass-orchard.png"
+    "cabinetIcon": "/try/store/cabinet-icons/glass-orchard.svg"
   },
   {
     "id": "glimmer-otter",
@@ -5103,8 +5034,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 90,
-    "cabinetIcon": "/try/store/cabinet-icons/glimmer-otter.svg",
-    "screenshot": "/try/store/screenshots/glimmer-otter.png"
+    "cabinetIcon": "/try/store/cabinet-icons/glimmer-otter.svg"
   },
   {
     "id": "go",
@@ -5138,8 +5068,7 @@
     "graphIntegrated": false,
     "qualityTier": "featured",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/go.svg",
-    "screenshot": "/try/store/screenshots/go.png"
+    "cabinetIcon": "/try/store/cabinet-icons/go.svg"
   },
   {
     "id": "gopher-viewer",
@@ -5173,8 +5102,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 85,
-    "cabinetIcon": "/try/store/cabinet-icons/gopher-viewer.svg",
-    "screenshot": "/try/store/screenshots/gopher-viewer.png"
+    "cabinetIcon": "/try/store/cabinet-icons/gopher-viewer.svg"
   },
   {
     "id": "grade-gpa-calc",
@@ -5208,8 +5136,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/grade-gpa-calc.svg",
-    "screenshot": "/try/store/screenshots/grade-gpa-calc.png"
+    "cabinetIcon": "/try/store/cabinet-icons/grade-gpa-calc.svg"
   },
   {
     "id": "graph-explorer",
@@ -5243,8 +5170,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 85,
-    "cabinetIcon": "/try/store/cabinet-icons/graph-explorer.svg",
-    "screenshot": "/try/store/screenshots/graph-explorer.png"
+    "cabinetIcon": "/try/store/cabinet-icons/graph-explorer.svg"
   },
   {
     "id": "gravity-slalom",
@@ -5268,8 +5194,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/gravity-slalom.svg",
-    "screenshot": "/try/store/screenshots/gravity-slalom.png"
+    "cabinetIcon": "/try/store/cabinet-icons/gravity-slalom.svg"
   },
   {
     "id": "guildhall-frontier",
@@ -5320,8 +5245,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 95,
-    "cabinetIcon": "/try/store/cabinet-icons/guildhall-frontier.svg",
-    "screenshot": "/try/store/screenshots/guildhall-frontier.png"
+    "cabinetIcon": "/try/store/cabinet-icons/guildhall-frontier.svg"
   },
   {
     "id": "hanabi",
@@ -5355,8 +5279,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/hanabi.svg",
-    "screenshot": "/try/store/screenshots/hanabi.png"
+    "cabinetIcon": "/try/store/cabinet-icons/hanabi.svg"
   },
   {
     "id": "harbor-auction",
@@ -5390,8 +5313,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/harbor-auction.svg",
-    "screenshot": "/try/store/screenshots/harbor-auction.png"
+    "cabinetIcon": "/try/store/cabinet-icons/harbor-auction.svg"
   },
   {
     "id": "harbor-hex",
@@ -5425,8 +5347,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/harbor-hex.svg",
-    "screenshot": "/try/store/screenshots/harbor-hex.png"
+    "cabinetIcon": "/try/store/cabinet-icons/harbor-hex.svg"
   },
   {
     "id": "hash-checksum",
@@ -5460,8 +5381,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/hash-checksum.svg",
-    "screenshot": "/try/store/screenshots/hash-checksum.png"
+    "cabinetIcon": "/try/store/cabinet-icons/hash-checksum.svg"
   },
   {
     "id": "hashi-bridges",
@@ -5495,8 +5415,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/hashi-bridges.svg",
-    "screenshot": "/try/store/screenshots/hashi-bridges.png"
+    "cabinetIcon": "/try/store/cabinet-icons/hashi-bridges.svg"
   },
   {
     "id": "hearts",
@@ -5530,8 +5449,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 90,
-    "cabinetIcon": "/try/store/cabinet-icons/hearts.svg",
-    "screenshot": "/try/store/screenshots/hearts.png"
+    "cabinetIcon": "/try/store/cabinet-icons/hearts.svg"
   },
   {
     "id": "heirloom-bazaar",
@@ -5578,8 +5496,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/heirloom-bazaar.svg",
-    "screenshot": "/try/store/screenshots/heirloom-bazaar.png"
+    "cabinetIcon": "/try/store/cabinet-icons/heirloom-bazaar.svg"
   },
   {
     "id": "hex-minesweeper",
@@ -5613,8 +5530,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/hex-minesweeper.svg",
-    "screenshot": "/try/store/screenshots/hex-minesweeper.png"
+    "cabinetIcon": "/try/store/cabinet-icons/hex-minesweeper.svg"
   },
   {
     "id": "hex-tactics",
@@ -5648,8 +5564,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/hex-tactics.svg",
-    "screenshot": "/try/store/screenshots/hex-tactics.png"
+    "cabinetIcon": "/try/store/cabinet-icons/hex-tactics.svg"
   },
   {
     "id": "hitori",
@@ -5683,8 +5598,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/hitori.svg",
-    "screenshot": "/try/store/screenshots/hitori.png"
+    "cabinetIcon": "/try/store/cabinet-icons/hitori.svg"
   },
   {
     "id": "hnefatafl",
@@ -5718,8 +5632,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/hnefatafl.svg",
-    "screenshot": "/try/store/screenshots/hnefatafl.png"
+    "cabinetIcon": "/try/store/cabinet-icons/hnefatafl.svg"
   },
   {
     "id": "holdem",
@@ -5753,8 +5666,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 90,
-    "cabinetIcon": "/try/store/cabinet-icons/holdem.svg",
-    "screenshot": "/try/store/screenshots/holdem.png"
+    "cabinetIcon": "/try/store/cabinet-icons/holdem.svg"
   },
   {
     "id": "honey-run",
@@ -5778,8 +5690,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/honey-run.svg",
-    "screenshot": "/try/store/screenshots/honey-run.png"
+    "cabinetIcon": "/try/store/cabinet-icons/honey-run.svg"
   },
   {
     "id": "horde-survival",
@@ -5803,8 +5714,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/horde-survival.svg",
-    "screenshot": "/try/store/screenshots/horde-survival.png"
+    "cabinetIcon": "/try/store/cabinet-icons/horde-survival.svg"
   },
   {
     "id": "horde-vanguard",
@@ -5851,8 +5761,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 95,
-    "cabinetIcon": "/try/store/cabinet-icons/horde-vanguard.svg",
-    "screenshot": "/try/store/screenshots/horde-vanguard.png"
+    "cabinetIcon": "/try/store/cabinet-icons/horde-vanguard.svg"
   },
   {
     "id": "html-viewer",
@@ -5886,8 +5795,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 85,
-    "cabinetIcon": "/try/store/cabinet-icons/html-viewer.svg",
-    "screenshot": "/try/store/screenshots/html-viewer.png"
+    "cabinetIcon": "/try/store/cabinet-icons/html-viewer.svg"
   },
   {
     "id": "http-request-craft",
@@ -5921,8 +5829,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/http-request-craft.svg",
-    "screenshot": "/try/store/screenshots/http-request-craft.png"
+    "cabinetIcon": "/try/store/cabinet-icons/http-request-craft.svg"
   },
   {
     "id": "http-status-ref",
@@ -5956,8 +5863,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/http-status-ref.svg",
-    "screenshot": "/try/store/screenshots/http-status-ref.png"
+    "cabinetIcon": "/try/store/cabinet-icons/http-status-ref.svg"
   },
   {
     "id": "ice-crown",
@@ -5991,8 +5897,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/ice-crown.svg",
-    "screenshot": "/try/store/screenshots/ice-crown.png"
+    "cabinetIcon": "/try/store/cabinet-icons/ice-crown.svg"
   },
   {
     "id": "image-viewer",
@@ -6026,8 +5931,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 85,
-    "cabinetIcon": "/try/store/cabinet-icons/image-viewer.svg",
-    "screenshot": "/try/store/screenshots/image-viewer.png"
+    "cabinetIcon": "/try/store/cabinet-icons/image-viewer.svg"
   },
   {
     "id": "instagram",
@@ -6061,8 +5965,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/instagram.svg",
-    "screenshot": "/try/store/screenshots/instagram.png"
+    "cabinetIcon": "/try/store/cabinet-icons/instagram.svg"
   },
   {
     "id": "irc",
@@ -6106,8 +6009,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/irc.svg",
-    "screenshot": "/try/store/screenshots/irc.png"
+    "cabinetIcon": "/try/store/cabinet-icons/irc.svg"
   },
   {
     "id": "jira",
@@ -6141,8 +6043,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/jira.svg",
-    "screenshot": "/try/store/screenshots/jira.png"
+    "cabinetIcon": "/try/store/cabinet-icons/jira.svg"
   },
   {
     "id": "joust-flap",
@@ -6154,9 +6055,9 @@
     "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
-    "genres": ["indie", "strategy"],
-    "tags": ["cli", "game", "indie", "real-time", "solo", "strategy", "terminal-text", "wasm", "world"],
+    "primaryGenre": "arcade",
+    "genres": ["arcade", "action", "platform"],
+    "tags": ["action", "arcade", "cli", "game", "platform", "real-time", "solo", "terminal-text", "wasm", "world"],
     "playStyle": "solo",
     "era": "modern-indie",
     "players": "1",
@@ -6166,8 +6067,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/joust-flap.svg",
-    "screenshot": "/try/store/screenshots/joust-flap.png"
+    "cabinetIcon": "/try/store/cabinet-icons/joust-flap.svg"
   },
   {
     "id": "jwt-inspect",
@@ -6201,8 +6101,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/jwt-inspect.svg",
-    "screenshot": "/try/store/screenshots/jwt-inspect.png"
+    "cabinetIcon": "/try/store/cabinet-icons/jwt-inspect.svg"
   },
   {
     "id": "kakuro",
@@ -6236,8 +6135,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/kakuro.svg",
-    "screenshot": "/try/store/screenshots/kakuro.png"
+    "cabinetIcon": "/try/store/cabinet-icons/kakuro.svg"
   },
   {
     "id": "kenken",
@@ -6271,8 +6169,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/kenken.svg",
-    "screenshot": "/try/store/screenshots/kenken.png"
+    "cabinetIcon": "/try/store/cabinet-icons/kenken.svg"
   },
   {
     "id": "killer-sudoku",
@@ -6306,8 +6203,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/killer-sudoku.svg",
-    "screenshot": "/try/store/screenshots/killer-sudoku.png"
+    "cabinetIcon": "/try/store/cabinet-icons/killer-sudoku.svg"
   },
   {
     "id": "knight-tour",
@@ -6341,8 +6237,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/knight-tour.svg",
-    "screenshot": "/try/store/screenshots/knight-tour.png"
+    "cabinetIcon": "/try/store/cabinet-icons/knight-tour.svg"
   },
   {
     "id": "koi-koi",
@@ -6376,8 +6271,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/koi-koi.svg",
-    "screenshot": "/try/store/screenshots/koi-koi.png"
+    "cabinetIcon": "/try/store/cabinet-icons/koi-koi.svg"
   },
   {
     "id": "kuromasu",
@@ -6411,8 +6305,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/kuromasu.svg",
-    "screenshot": "/try/store/screenshots/kuromasu.png"
+    "cabinetIcon": "/try/store/cabinet-icons/kuromasu.svg"
   },
   {
     "id": "lantern-boxes",
@@ -6446,8 +6339,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/lantern-boxes.svg",
-    "screenshot": "/try/store/screenshots/lantern-boxes.png"
+    "cabinetIcon": "/try/store/cabinet-icons/lantern-boxes.svg"
   },
   {
     "id": "lantern-karts",
@@ -6471,8 +6363,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/lantern-karts.svg",
-    "screenshot": "/try/store/screenshots/lantern-karts.png"
+    "cabinetIcon": "/try/store/cabinet-icons/lantern-karts.svg"
   },
   {
     "id": "lantern-lanes",
@@ -6506,8 +6397,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/lantern-lanes.svg",
-    "screenshot": "/try/store/screenshots/lantern-lanes.png"
+    "cabinetIcon": "/try/store/cabinet-icons/lantern-lanes.svg"
   },
   {
     "id": "lantern-logic",
@@ -6541,8 +6431,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/lantern-logic.svg",
-    "screenshot": "/try/store/screenshots/lantern-logic.png"
+    "cabinetIcon": "/try/store/cabinet-icons/lantern-logic.svg"
   },
   {
     "id": "launchpad",
@@ -6576,8 +6465,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 60,
-    "cabinetIcon": "/try/store/cabinet-icons/launchpad.svg",
-    "screenshot": "/try/store/screenshots/launchpad.png"
+    "cabinetIcon": "/try/store/cabinet-icons/launchpad.svg"
   },
   {
     "id": "laundry-symbols",
@@ -6623,8 +6511,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/laundry-symbols.svg",
-    "screenshot": "/try/store/screenshots/laundry-symbols.png"
+    "cabinetIcon": "/try/store/cabinet-icons/laundry-symbols.svg"
   },
   {
     "id": "layout",
@@ -6658,8 +6545,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 85,
-    "cabinetIcon": "/try/store/cabinet-icons/layout.svg",
-    "screenshot": "/try/store/screenshots/layout.png"
+    "cabinetIcon": "/try/store/cabinet-icons/layout.svg"
   },
   {
     "id": "lemming-rescue",
@@ -6683,8 +6569,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/lemming-rescue.svg",
-    "screenshot": "/try/store/screenshots/lemming-rescue.png"
+    "cabinetIcon": "/try/store/cabinet-icons/lemming-rescue.svg"
   },
   {
     "id": "lending",
@@ -6718,8 +6603,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/lending.svg",
-    "screenshot": "/try/store/screenshots/lending.png"
+    "cabinetIcon": "/try/store/cabinet-icons/lending.svg"
   },
   {
     "id": "letter-lattice",
@@ -6753,8 +6637,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/letter-lattice.svg",
-    "screenshot": "/try/store/screenshots/letter-lattice.png"
+    "cabinetIcon": "/try/store/cabinet-icons/letter-lattice.svg"
   },
   {
     "id": "lexicon-ledger",
@@ -6800,8 +6683,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/lexicon-ledger.svg",
-    "screenshot": "/try/store/screenshots/lexicon-ledger.png"
+    "cabinetIcon": "/try/store/cabinet-icons/lexicon-ledger.svg"
   },
   {
     "id": "liars-dice",
@@ -6835,8 +6717,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 90,
-    "cabinetIcon": "/try/store/cabinet-icons/liars-dice.svg",
-    "screenshot": "/try/store/screenshots/liars-dice.png"
+    "cabinetIcon": "/try/store/cabinet-icons/liars-dice.svg"
   },
   {
     "id": "light-trails",
@@ -6860,8 +6741,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/light-trails.svg",
-    "screenshot": "/try/store/screenshots/light-trails.png"
+    "cabinetIcon": "/try/store/cabinet-icons/light-trails.svg"
   },
   {
     "id": "lights-out",
@@ -6895,8 +6775,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/lights-out.svg",
-    "screenshot": "/try/store/screenshots/lights-out.png"
+    "cabinetIcon": "/try/store/cabinet-icons/lights-out.svg"
   },
   {
     "id": "loan-debt-amortizer",
@@ -6930,8 +6809,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/loan-debt-amortizer.svg",
-    "screenshot": "/try/store/screenshots/loan-debt-amortizer.png"
+    "cabinetIcon": "/try/store/cabinet-icons/loan-debt-amortizer.svg"
   },
   {
     "id": "log-trace-slicer",
@@ -6965,8 +6843,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/log-trace-slicer.svg",
-    "screenshot": "/try/store/screenshots/log-trace-slicer.png"
+    "cabinetIcon": "/try/store/cabinet-icons/log-trace-slicer.svg"
   },
   {
     "id": "loom-loop",
@@ -7000,8 +6877,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/loom-loop.svg",
-    "screenshot": "/try/store/screenshots/loom-loop.png"
+    "cabinetIcon": "/try/store/cabinet-icons/loom-loop.svg"
   },
   {
     "id": "loomdeep",
@@ -7038,8 +6914,7 @@
     "graphIntegrated": false,
     "qualityTier": "featured",
     "qualityScore": 90,
-    "cabinetIcon": "/try/store/cabinet-icons/loomdeep.svg",
-    "screenshot": "/try/store/screenshots/loomdeep.png"
+    "cabinetIcon": "/try/store/cabinet-icons/loomdeep.svg"
   },
   {
     "id": "lora-link-budget",
@@ -7073,8 +6948,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/lora-link-budget.svg",
-    "screenshot": "/try/store/screenshots/lora-link-budget.png"
+    "cabinetIcon": "/try/store/cabinet-icons/lora-link-budget.svg"
   },
   {
     "id": "lounge",
@@ -7118,8 +6992,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 60,
-    "cabinetIcon": "/try/store/cabinet-icons/lounge.svg",
-    "screenshot": "/try/store/screenshots/lounge.png"
+    "cabinetIcon": "/try/store/cabinet-icons/lounge.svg"
   },
   {
     "id": "lumber-boardfoot",
@@ -7153,8 +7026,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/lumber-boardfoot.svg",
-    "screenshot": "/try/store/screenshots/lumber-boardfoot.png"
+    "cabinetIcon": "/try/store/cabinet-icons/lumber-boardfoot.svg"
   },
   {
     "id": "lunar-lander",
@@ -7162,7 +7034,7 @@
     "version": "0.1.0",
     "description": "Fixed-point Q16.16 descent lander with tilt rotation, directional thrust, wind gusts, authored terrain heightfields, scored landing pads, and multi-stage progression.",
     "service": false,
-    "permissions": [],
+    "permissions": ["time.tick"],
     "platforms": [
       "Web",
       "roc-world",
@@ -7176,9 +7048,9 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
-    "genres": ["indie", "strategy"],
-    "tags": ["cli", "game", "indie", "solo", "strategy", "terminal-text", "wasm", "world"],
+    "primaryGenre": "arcade",
+    "genres": ["arcade", "simulation"],
+    "tags": ["arcade", "cli", "game", "real-time", "simulation", "solo", "terminal-text", "wasm", "world"],
     "playStyle": "solo",
     "era": "modern-indie",
     "players": "1",
@@ -7188,8 +7060,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/lunar-lander.svg",
-    "screenshot": "/try/store/screenshots/lunar-lander.png"
+    "cabinetIcon": "/try/store/cabinet-icons/lunar-lander.svg"
   },
   {
     "id": "mahjong-solitaire",
@@ -7223,14 +7094,13 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/mahjong-solitaire.svg",
-    "screenshot": "/try/store/screenshots/mahjong-solitaire.png"
+    "cabinetIcon": "/try/store/cabinet-icons/mahjong-solitaire.svg"
   },
   {
     "id": "mancala",
     "title": "Mancala",
     "version": "0.1.0",
-    "description": "A two-player Roc world Mancala (Kalah) game.",
+    "description": "Mancala (Kalah) against a minimax CPU that deepens every round, or two-player hotseat.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -7258,8 +7128,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/mancala.svg",
-    "screenshot": "/try/store/screenshots/mancala.png"
+    "cabinetIcon": "/try/store/cabinet-icons/mancala.svg"
   },
   {
     "id": "marble-roll",
@@ -7283,8 +7152,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/marble-roll.svg",
-    "screenshot": "/try/store/screenshots/marble-roll.png"
+    "cabinetIcon": "/try/store/cabinet-icons/marble-roll.svg"
   },
   {
     "id": "markdown-table-pivot",
@@ -7318,8 +7186,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/markdown-table-pivot.svg",
-    "screenshot": "/try/store/screenshots/markdown-table-pivot.png"
+    "cabinetIcon": "/try/store/cabinet-icons/markdown-table-pivot.svg"
   },
   {
     "id": "mastermind",
@@ -7353,8 +7220,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/mastermind.svg",
-    "screenshot": "/try/store/screenshots/mastermind.png"
+    "cabinetIcon": "/try/store/cabinet-icons/mastermind.svg"
   },
   {
     "id": "masyu",
@@ -7388,8 +7254,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/masyu.svg",
-    "screenshot": "/try/store/screenshots/masyu.png"
+    "cabinetIcon": "/try/store/cabinet-icons/masyu.svg"
   },
   {
     "id": "maze-race",
@@ -7413,8 +7278,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/maze-race.svg",
-    "screenshot": "/try/store/screenshots/maze-race.png"
+    "cabinetIcon": "/try/store/cabinet-icons/maze-race.svg"
   },
   {
     "id": "media-viewer",
@@ -7448,8 +7312,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 85,
-    "cabinetIcon": "/try/store/cabinet-icons/media-viewer.svg",
-    "screenshot": "/try/store/screenshots/media-viewer.png"
+    "cabinetIcon": "/try/store/cabinet-icons/media-viewer.svg"
   },
   {
     "id": "meeting-planner",
@@ -7473,8 +7336,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 20,
-    "cabinetIcon": "/try/store/cabinet-icons/meeting-planner.svg",
-    "screenshot": "/try/store/screenshots/meeting-planner.png"
+    "cabinetIcon": "/try/store/cabinet-icons/meeting-planner.svg"
   },
   {
     "id": "metronome-tap-tempo",
@@ -7508,8 +7370,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/metronome-tap-tempo.svg",
-    "screenshot": "/try/store/screenshots/metronome-tap-tempo.png"
+    "cabinetIcon": "/try/store/cabinet-icons/metronome-tap-tempo.svg"
   },
   {
     "id": "mexican-train",
@@ -7543,14 +7404,13 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 90,
-    "cabinetIcon": "/try/store/cabinet-icons/mexican-train.svg",
-    "screenshot": "/try/store/screenshots/mexican-train.png"
+    "cabinetIcon": "/try/store/cabinet-icons/mexican-train.svg"
   },
   {
     "id": "mind-map",
     "title": "Mind Map",
     "version": "0.1.0",
-    "description": "Stable-ID hierarchical mind map with cycle-rejecting reparenting, typed cross-links, and outline/semantic views.",
+    "description": "Stable-ID hierarchical mind map with cycle-rejecting reparenting, untyped cross-links, and outline/semantic views.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -7578,8 +7438,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/mind-map.svg",
-    "screenshot": "/try/store/screenshots/mind-map.png"
+    "cabinetIcon": "/try/store/cabinet-icons/mind-map.svg"
   },
   {
     "id": "minesweeper",
@@ -7613,8 +7472,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/minesweeper.svg",
-    "screenshot": "/try/store/screenshots/minesweeper.png"
+    "cabinetIcon": "/try/store/cabinet-icons/minesweeper.svg"
   },
   {
     "id": "mini-crossword",
@@ -7648,8 +7506,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/mini-crossword.svg",
-    "screenshot": "/try/store/screenshots/mini-crossword.png"
+    "cabinetIcon": "/try/store/cabinet-icons/mini-crossword.svg"
   },
   {
     "id": "mirror-lasers",
@@ -7683,8 +7540,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/mirror-lasers.svg",
-    "screenshot": "/try/store/screenshots/mirror-lasers.png"
+    "cabinetIcon": "/try/store/cabinet-icons/mirror-lasers.svg"
   },
   {
     "id": "mirror-market",
@@ -7718,8 +7574,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/mirror-market.svg",
-    "screenshot": "/try/store/screenshots/mirror-market.png"
+    "cabinetIcon": "/try/store/cabinet-icons/mirror-market.svg"
   },
   {
     "id": "missile-command",
@@ -7743,8 +7598,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/missile-command.svg",
-    "screenshot": "/try/store/screenshots/missile-command.png"
+    "cabinetIcon": "/try/store/cabinet-icons/missile-command.svg"
   },
   {
     "id": "moon-wheel",
@@ -7778,8 +7632,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/moon-wheel.svg",
-    "screenshot": "/try/store/screenshots/moon-wheel.png"
+    "cabinetIcon": "/try/store/cabinet-icons/moon-wheel.svg"
   },
   {
     "id": "morris-mill",
@@ -7813,8 +7666,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/morris-mill.svg",
-    "screenshot": "/try/store/screenshots/morris-mill.png"
+    "cabinetIcon": "/try/store/cabinet-icons/morris-mill.svg"
   },
   {
     "id": "mortgage-refinance",
@@ -7848,8 +7700,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/mortgage-refinance.svg",
-    "screenshot": "/try/store/screenshots/mortgage-refinance.png"
+    "cabinetIcon": "/try/store/cabinet-icons/mortgage-refinance.svg"
   },
   {
     "id": "moving-load-estimator",
@@ -7883,8 +7734,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/moving-load-estimator.svg",
-    "screenshot": "/try/store/screenshots/moving-load-estimator.png"
+    "cabinetIcon": "/try/store/cabinet-icons/moving-load-estimator.svg"
   },
   {
     "id": "night-ferryman",
@@ -7908,8 +7758,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/night-ferryman.svg",
-    "screenshot": "/try/store/screenshots/night-ferryman.png"
+    "cabinetIcon": "/try/store/cabinet-icons/night-ferryman.svg"
   },
   {
     "id": "nonogram-picross",
@@ -7943,8 +7792,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/nonogram-picross.svg",
-    "screenshot": "/try/store/screenshots/nonogram-picross.png"
+    "cabinetIcon": "/try/store/cabinet-icons/nonogram-picross.svg"
   },
   {
     "id": "notebook",
@@ -7978,8 +7826,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 90,
-    "cabinetIcon": "/try/store/cabinet-icons/notebook.svg",
-    "screenshot": "/try/store/screenshots/notebook.png"
+    "cabinetIcon": "/try/store/cabinet-icons/notebook.svg"
   },
   {
     "id": "notes-wall",
@@ -8013,8 +7860,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/notes-wall.svg",
-    "screenshot": "/try/store/screenshots/notes-wall.png"
+    "cabinetIcon": "/try/store/cabinet-icons/notes-wall.svg"
   },
   {
     "id": "notion",
@@ -8048,8 +7894,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/notion.svg",
-    "screenshot": "/try/store/screenshots/notion.png"
+    "cabinetIcon": "/try/store/cabinet-icons/notion.svg"
   },
   {
     "id": "nurikabe",
@@ -8083,8 +7928,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/nurikabe.svg",
-    "screenshot": "/try/store/screenshots/nurikabe.png"
+    "cabinetIcon": "/try/store/cabinet-icons/nurikabe.svg"
   },
   {
     "id": "obsidian",
@@ -8118,8 +7962,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 87,
-    "cabinetIcon": "/try/store/cabinet-icons/obsidian.svg",
-    "screenshot": "/try/store/screenshots/obsidian.png"
+    "cabinetIcon": "/try/store/cabinet-icons/obsidian.svg"
   },
   {
     "id": "oh-hell",
@@ -8153,8 +7996,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 90,
-    "cabinetIcon": "/try/store/cabinet-icons/oh-hell.svg",
-    "screenshot": "/try/store/screenshots/oh-hell.png"
+    "cabinetIcon": "/try/store/cabinet-icons/oh-hell.svg"
   },
   {
     "id": "ohms-led-divider",
@@ -8188,8 +8030,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/ohms-led-divider.svg",
-    "screenshot": "/try/store/screenshots/ohms-led-divider.png"
+    "cabinetIcon": "/try/store/cabinet-icons/ohms-led-divider.svg"
   },
   {
     "id": "orb-merge",
@@ -8235,8 +8076,7 @@
     "graphIntegrated": false,
     "qualityTier": "featured",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/orb-merge.svg",
-    "screenshot": "/try/store/screenshots/orb-merge.png"
+    "cabinetIcon": "/try/store/cabinet-icons/orb-merge.svg"
   },
   {
     "id": "orbit",
@@ -8270,8 +8110,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 87,
-    "cabinetIcon": "/try/store/cabinet-icons/orbit.svg",
-    "screenshot": "/try/store/screenshots/orbit.png"
+    "cabinetIcon": "/try/store/cabinet-icons/orbit.svg"
   },
   {
     "id": "orbit-arcade",
@@ -8295,8 +8134,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/orbit-arcade.svg",
-    "screenshot": "/try/store/screenshots/orbit-arcade.png"
+    "cabinetIcon": "/try/store/cabinet-icons/orbit-arcade.svg"
   },
   {
     "id": "orbit-sweep",
@@ -8320,8 +8158,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/orbit-sweep.svg",
-    "screenshot": "/try/store/screenshots/orbit-sweep.png"
+    "cabinetIcon": "/try/store/cabinet-icons/orbit-sweep.svg"
   },
   {
     "id": "orchard-eights",
@@ -8355,8 +8192,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/orchard-eights.svg",
-    "screenshot": "/try/store/screenshots/orchard-eights.png"
+    "cabinetIcon": "/try/store/cabinet-icons/orchard-eights.svg"
   },
   {
     "id": "pacifism",
@@ -8390,8 +8226,7 @@
     "graphIntegrated": false,
     "qualityTier": "featured",
     "qualityScore": 87,
-    "cabinetIcon": "/try/store/cabinet-icons/pacifism.svg",
-    "screenshot": "/try/store/screenshots/pacifism.png"
+    "cabinetIcon": "/try/store/cabinet-icons/pacifism.svg"
   },
   {
     "id": "paddle-ball",
@@ -8415,8 +8250,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/paddle-ball.svg",
-    "screenshot": "/try/store/screenshots/paddle-ball.png"
+    "cabinetIcon": "/try/store/cabinet-icons/paddle-ball.svg"
   },
   {
     "id": "paint-plan",
@@ -8462,8 +8296,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/paint-plan.svg",
-    "screenshot": "/try/store/screenshots/paint-plan.png"
+    "cabinetIcon": "/try/store/cabinet-icons/paint-plan.svg"
   },
   {
     "id": "pair-paths",
@@ -8497,8 +8330,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/pair-paths.svg",
-    "screenshot": "/try/store/screenshots/pair-paths.png"
+    "cabinetIcon": "/try/store/cabinet-icons/pair-paths.svg"
   },
   {
     "id": "pairs-parlor",
@@ -8532,8 +8364,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/pairs-parlor.svg",
-    "screenshot": "/try/store/screenshots/pairs-parlor.png"
+    "cabinetIcon": "/try/store/cabinet-icons/pairs-parlor.svg"
   },
   {
     "id": "paper-comet",
@@ -8570,8 +8401,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/paper-comet.svg",
-    "screenshot": "/try/store/screenshots/paper-comet.png"
+    "cabinetIcon": "/try/store/cabinet-icons/paper-comet.svg"
   },
   {
     "id": "paper-size-ref",
@@ -8605,8 +8435,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/paper-size-ref.svg",
-    "screenshot": "/try/store/screenshots/paper-size-ref.png"
+    "cabinetIcon": "/try/store/cabinet-icons/paper-size-ref.svg"
   },
   {
     "id": "particle-playground",
@@ -8630,8 +8459,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/particle-playground.svg",
-    "screenshot": "/try/store/screenshots/particle-playground.png"
+    "cabinetIcon": "/try/store/cabinet-icons/particle-playground.svg"
   },
   {
     "id": "password-entropy",
@@ -8665,8 +8493,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/password-entropy.svg",
-    "screenshot": "/try/store/screenshots/password-entropy.png"
+    "cabinetIcon": "/try/store/cabinet-icons/password-entropy.svg"
   },
   {
     "id": "pastebin",
@@ -8700,8 +8527,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/pastebin.svg",
-    "screenshot": "/try/store/screenshots/pastebin.png"
+    "cabinetIcon": "/try/store/cabinet-icons/pastebin.svg"
   },
   {
     "id": "pastebin-snippet",
@@ -8735,8 +8561,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/pastebin-snippet.svg",
-    "screenshot": "/try/store/screenshots/pastebin-snippet.png"
+    "cabinetIcon": "/try/store/cabinet-icons/pastebin-snippet.svg"
   },
   {
     "id": "patience",
@@ -8770,8 +8595,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/patience.svg",
-    "screenshot": "/try/store/screenshots/patience.png"
+    "cabinetIcon": "/try/store/cabinet-icons/patience.svg"
   },
   {
     "id": "paycheck-estimator",
@@ -8805,8 +8629,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/paycheck-estimator.svg",
-    "screenshot": "/try/store/screenshots/paycheck-estimator.png"
+    "cabinetIcon": "/try/store/cabinet-icons/paycheck-estimator.svg"
   },
   {
     "id": "pebble-sow",
@@ -8840,8 +8663,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/pebble-sow.svg",
-    "screenshot": "/try/store/screenshots/pebble-sow.png"
+    "cabinetIcon": "/try/store/cabinet-icons/pebble-sow.svg"
   },
   {
     "id": "peg-solitaire",
@@ -8875,8 +8697,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/peg-solitaire.svg",
-    "screenshot": "/try/store/screenshots/peg-solitaire.png"
+    "cabinetIcon": "/try/store/cabinet-icons/peg-solitaire.svg"
   },
   {
     "id": "pentomino-tiling",
@@ -8910,8 +8731,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/pentomino-tiling.svg",
-    "screenshot": "/try/store/screenshots/pentomino-tiling.png"
+    "cabinetIcon": "/try/store/cabinet-icons/pentomino-tiling.svg"
   },
   {
     "id": "pet-feeding-calc",
@@ -8945,8 +8765,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 60,
-    "cabinetIcon": "/try/store/cabinet-icons/pet-feeding-calc.svg",
-    "screenshot": "/try/store/screenshots/pet-feeding-calc.png"
+    "cabinetIcon": "/try/store/cabinet-icons/pet-feeding-calc.svg"
   },
   {
     "id": "phpbb",
@@ -8980,8 +8799,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/phpbb.svg",
-    "screenshot": "/try/store/screenshots/phpbb.png"
+    "cabinetIcon": "/try/store/cabinet-icons/phpbb.svg"
   },
   {
     "id": "pig-picnic",
@@ -9015,8 +8833,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 90,
-    "cabinetIcon": "/try/store/cabinet-icons/pig-picnic.svg",
-    "screenshot": "/try/store/screenshots/pig-picnic.png"
+    "cabinetIcon": "/try/store/cabinet-icons/pig-picnic.svg"
   },
   {
     "id": "pinball-table",
@@ -9040,8 +8857,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/pinball-table.svg",
-    "screenshot": "/try/store/screenshots/pinball-table.png"
+    "cabinetIcon": "/try/store/cabinet-icons/pinball-table.svg"
   },
   {
     "id": "pinochle",
@@ -9075,8 +8891,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 90,
-    "cabinetIcon": "/try/store/cabinet-icons/pinochle.svg",
-    "screenshot": "/try/store/screenshots/pinochle.png"
+    "cabinetIcon": "/try/store/cabinet-icons/pinochle.svg"
   },
   {
     "id": "pinwheel-pier",
@@ -9100,8 +8915,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/pinwheel-pier.svg",
-    "screenshot": "/try/store/screenshots/pinwheel-pier.png"
+    "cabinetIcon": "/try/store/cabinet-icons/pinwheel-pier.svg"
   },
   {
     "id": "pipe-puzzle",
@@ -9125,8 +8939,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/pipe-puzzle.svg",
-    "screenshot": "/try/store/screenshots/pipe-puzzle.png"
+    "cabinetIcon": "/try/store/cabinet-icons/pipe-puzzle.svg"
   },
   {
     "id": "poker-dice",
@@ -9160,8 +8973,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/poker-dice.svg",
-    "screenshot": "/try/store/screenshots/poker-dice.png"
+    "cabinetIcon": "/try/store/cabinet-icons/poker-dice.svg"
   },
   {
     "id": "poll",
@@ -9195,8 +9007,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/poll.svg",
-    "screenshot": "/try/store/screenshots/poll.png"
+    "cabinetIcon": "/try/store/cabinet-icons/poll.svg"
   },
   {
     "id": "pool-chemistry",
@@ -9230,8 +9041,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 60,
-    "cabinetIcon": "/try/store/cabinet-icons/pool-chemistry.svg",
-    "screenshot": "/try/store/screenshots/pool-chemistry.png"
+    "cabinetIcon": "/try/store/cabinet-icons/pool-chemistry.svg"
   },
   {
     "id": "power-cost",
@@ -9277,8 +9087,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/power-cost.svg",
-    "screenshot": "/try/store/screenshots/power-cost.png"
+    "cabinetIcon": "/try/store/cabinet-icons/power-cost.svg"
   },
   {
     "id": "print-fit",
@@ -9324,8 +9133,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/print-fit.svg",
-    "screenshot": "/try/store/screenshots/print-fit.png"
+    "cabinetIcon": "/try/store/cabinet-icons/print-fit.svg"
   },
   {
     "id": "prism-match",
@@ -9359,8 +9167,7 @@
     "graphIntegrated": false,
     "qualityTier": "featured",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/prism-match.svg",
-    "screenshot": "/try/store/screenshots/prism-match.png"
+    "cabinetIcon": "/try/store/cabinet-icons/prism-match.svg"
   },
   {
     "id": "prism-quay",
@@ -9394,8 +9201,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/prism-quay.svg",
-    "screenshot": "/try/store/screenshots/prism-quay.png"
+    "cabinetIcon": "/try/store/cabinet-icons/prism-quay.svg"
   },
   {
     "id": "pwm-frequency",
@@ -9429,8 +9235,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/pwm-frequency.svg",
-    "screenshot": "/try/store/screenshots/pwm-frequency.png"
+    "cabinetIcon": "/try/store/cabinet-icons/pwm-frequency.svg"
   },
   {
     "id": "pyramid-sun",
@@ -9464,8 +9269,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/pyramid-sun.svg",
-    "screenshot": "/try/store/screenshots/pyramid-sun.png"
+    "cabinetIcon": "/try/store/cabinet-icons/pyramid-sun.svg"
   },
   {
     "id": "qotd",
@@ -9499,8 +9303,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/qotd.svg",
-    "screenshot": "/try/store/screenshots/qotd.png"
+    "cabinetIcon": "/try/store/cabinet-icons/qotd.svg"
   },
   {
     "id": "qr",
@@ -9534,8 +9337,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 85,
-    "cabinetIcon": "/try/store/cabinet-icons/qr.svg",
-    "screenshot": "/try/store/screenshots/qr.png"
+    "cabinetIcon": "/try/store/cabinet-icons/qr.svg"
   },
   {
     "id": "quarry-four",
@@ -9569,8 +9371,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/quarry-four.svg",
-    "screenshot": "/try/store/screenshots/quarry-four.png"
+    "cabinetIcon": "/try/store/cabinet-icons/quarry-four.svg"
   },
   {
     "id": "quiet-march",
@@ -9604,8 +9405,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/quiet-march.svg",
-    "screenshot": "/try/store/screenshots/quiet-march.png"
+    "cabinetIcon": "/try/store/cabinet-icons/quiet-march.svg"
   },
   {
     "id": "race-pace-splits",
@@ -9651,8 +9451,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/race-pace-splits.svg",
-    "screenshot": "/try/store/screenshots/race-pace-splits.png"
+    "cabinetIcon": "/try/store/cabinet-icons/race-pace-splits.svg"
   },
   {
     "id": "rain-diver",
@@ -9676,8 +9475,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/rain-diver.svg",
-    "screenshot": "/try/store/screenshots/rain-diver.png"
+    "cabinetIcon": "/try/store/cabinet-icons/rain-diver.svg"
   },
   {
     "id": "rain-harvest-calc",
@@ -9711,8 +9509,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 60,
-    "cabinetIcon": "/try/store/cabinet-icons/rain-harvest-calc.svg",
-    "screenshot": "/try/store/screenshots/rain-harvest-calc.png"
+    "cabinetIcon": "/try/store/cabinet-icons/rain-harvest-calc.svg"
   },
   {
     "id": "reading-pace",
@@ -9758,8 +9555,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/reading-pace.svg",
-    "screenshot": "/try/store/screenshots/reading-pace.png"
+    "cabinetIcon": "/try/store/cabinet-icons/reading-pace.svg"
   },
   {
     "id": "recipe-scaler",
@@ -9805,8 +9601,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/recipe-scaler.svg",
-    "screenshot": "/try/store/screenshots/recipe-scaler.png"
+    "cabinetIcon": "/try/store/cabinet-icons/recipe-scaler.svg"
   },
   {
     "id": "recommendations",
@@ -9840,8 +9635,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/recommendations.svg",
-    "screenshot": "/try/store/screenshots/recommendations.png"
+    "cabinetIcon": "/try/store/cabinet-icons/recommendations.svg"
   },
   {
     "id": "reef-rush",
@@ -9875,8 +9669,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/reef-rush.svg",
-    "screenshot": "/try/store/screenshots/reef-rush.png"
+    "cabinetIcon": "/try/store/cabinet-icons/reef-rush.svg"
   },
   {
     "id": "regex-glob-test",
@@ -9910,8 +9703,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 85,
-    "cabinetIcon": "/try/store/cabinet-icons/regex-glob-test.svg",
-    "screenshot": "/try/store/screenshots/regex-glob-test.png"
+    "cabinetIcon": "/try/store/cabinet-icons/regex-glob-test.svg"
   },
   {
     "id": "rent-affordability",
@@ -9957,8 +9749,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/rent-affordability.svg",
-    "screenshot": "/try/store/screenshots/rent-affordability.png"
+    "cabinetIcon": "/try/store/cabinet-icons/rent-affordability.svg"
   },
   {
     "id": "resistor-code",
@@ -9992,14 +9783,13 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/resistor-code.svg",
-    "screenshot": "/try/store/screenshots/resistor-code.png"
+    "cabinetIcon": "/try/store/cabinet-icons/resistor-code.svg"
   },
   {
     "id": "reversi",
     "title": "Reversi",
     "version": "0.1.0",
-    "description": "A two-player Roc world Reversi game.",
+    "description": "Reversi vs a CPU rival that searches deeper every round, or two-player hotseat.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -10027,8 +9817,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/reversi.svg",
-    "screenshot": "/try/store/screenshots/reversi.png"
+    "cabinetIcon": "/try/store/cabinet-icons/reversi.svg"
   },
   {
     "id": "rhythm-lanes",
@@ -10052,8 +9841,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/rhythm-lanes.svg",
-    "screenshot": "/try/store/screenshots/rhythm-lanes.png"
+    "cabinetIcon": "/try/store/cabinet-icons/rhythm-lanes.svg"
   },
   {
     "id": "ribbon-rush",
@@ -10077,8 +9865,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/ribbon-rush.svg",
-    "screenshot": "/try/store/screenshots/ribbon-rush.png"
+    "cabinetIcon": "/try/store/cabinet-icons/ribbon-rush.svg"
   },
   {
     "id": "riichi-mahjong",
@@ -10112,8 +9899,7 @@
     "graphIntegrated": false,
     "qualityTier": "featured",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/riichi-mahjong.svg",
-    "screenshot": "/try/store/screenshots/riichi-mahjong.png"
+    "cabinetIcon": "/try/store/cabinet-icons/riichi-mahjong.svg"
   },
   {
     "id": "river-crossing",
@@ -10137,8 +9923,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/river-crossing.svg",
-    "screenshot": "/try/store/screenshots/river-crossing.png"
+    "cabinetIcon": "/try/store/cabinet-icons/river-crossing.svg"
   },
   {
     "id": "rogue-fov-dungeon",
@@ -10172,8 +9957,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/rogue-fov-dungeon.svg",
-    "screenshot": "/try/store/screenshots/rogue-fov-dungeon.png"
+    "cabinetIcon": "/try/store/cabinet-icons/rogue-fov-dungeon.svg"
   },
   {
     "id": "roof-pitch-calc",
@@ -10207,8 +9991,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/roof-pitch-calc.svg",
-    "screenshot": "/try/store/screenshots/roof-pitch-calc.png"
+    "cabinetIcon": "/try/store/cabinet-icons/roof-pitch-calc.svg"
   },
   {
     "id": "rummy-500",
@@ -10242,8 +10025,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 90,
-    "cabinetIcon": "/try/store/cabinet-icons/rummy-500.svg",
-    "screenshot": "/try/store/screenshots/rummy-500.png"
+    "cabinetIcon": "/try/store/cabinet-icons/rummy-500.svg"
   },
   {
     "id": "rune-caverns",
@@ -10289,8 +10071,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 87,
-    "cabinetIcon": "/try/store/cabinet-icons/rune-caverns.svg",
-    "screenshot": "/try/store/screenshots/rune-caverns.png"
+    "cabinetIcon": "/try/store/cabinet-icons/rune-caverns.svg"
   },
   {
     "id": "sale-price",
@@ -10336,8 +10117,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/sale-price.svg",
-    "screenshot": "/try/store/screenshots/sale-price.png"
+    "cabinetIcon": "/try/store/cabinet-icons/sale-price.svg"
   },
   {
     "id": "sand-factory",
@@ -10383,8 +10163,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 95,
-    "cabinetIcon": "/try/store/cabinet-icons/sand-factory.svg",
-    "screenshot": "/try/store/screenshots/sand-factory.png"
+    "cabinetIcon": "/try/store/cabinet-icons/sand-factory.svg"
   },
   {
     "id": "savings-goal",
@@ -10430,8 +10209,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/savings-goal.svg",
-    "screenshot": "/try/store/screenshots/savings-goal.png"
+    "cabinetIcon": "/try/store/cabinet-icons/savings-goal.svg"
   },
   {
     "id": "screen-dpi-aspect",
@@ -10465,8 +10243,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 60,
-    "cabinetIcon": "/try/store/cabinet-icons/screen-dpi-aspect.svg",
-    "screenshot": "/try/store/screenshots/screen-dpi-aspect.png"
+    "cabinetIcon": "/try/store/cabinet-icons/screen-dpi-aspect.svg"
   },
   {
     "id": "seed-germination-planner",
@@ -10500,8 +10277,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/seed-germination-planner.svg",
-    "screenshot": "/try/store/screenshots/seed-germination-planner.png"
+    "cabinetIcon": "/try/store/cabinet-icons/seed-germination-planner.svg"
   },
   {
     "id": "semver-range",
@@ -10535,8 +10311,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/semver-range.svg",
-    "screenshot": "/try/store/screenshots/semver-range.png"
+    "cabinetIcon": "/try/store/cabinet-icons/semver-range.svg"
   },
   {
     "id": "serial-baud-timing",
@@ -10570,8 +10345,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/serial-baud-timing.svg",
-    "screenshot": "/try/store/screenshots/serial-baud-timing.png"
+    "cabinetIcon": "/try/store/cabinet-icons/serial-baud-timing.svg"
   },
   {
     "id": "set-daily",
@@ -10605,8 +10379,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/set-daily.svg",
-    "screenshot": "/try/store/screenshots/set-daily.png"
+    "cabinetIcon": "/try/store/cabinet-icons/set-daily.svg"
   },
   {
     "id": "sheets",
@@ -10640,8 +10413,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 85,
-    "cabinetIcon": "/try/store/cabinet-icons/sheets.svg",
-    "screenshot": "/try/store/screenshots/sheets.png"
+    "cabinetIcon": "/try/store/cabinet-icons/sheets.svg"
   },
   {
     "id": "shift-hours",
@@ -10687,8 +10459,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/shift-hours.svg",
-    "screenshot": "/try/store/screenshots/shift-hours.png"
+    "cabinetIcon": "/try/store/cabinet-icons/shift-hours.svg"
   },
   {
     "id": "shikaku",
@@ -10722,8 +10493,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/shikaku.svg",
-    "screenshot": "/try/store/screenshots/shikaku.png"
+    "cabinetIcon": "/try/store/cabinet-icons/shikaku.svg"
   },
   {
     "id": "shoe-size-convert",
@@ -10757,8 +10527,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 60,
-    "cabinetIcon": "/try/store/cabinet-icons/shoe-size-convert.svg",
-    "screenshot": "/try/store/screenshots/shoe-size-convert.png"
+    "cabinetIcon": "/try/store/cabinet-icons/shoe-size-convert.svg"
   },
   {
     "id": "shogi",
@@ -10792,8 +10561,7 @@
     "graphIntegrated": false,
     "qualityTier": "featured",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/shogi.svg",
-    "screenshot": "/try/store/screenshots/shogi.png"
+    "cabinetIcon": "/try/store/cabinet-icons/shogi.svg"
   },
   {
     "id": "shutter-nine",
@@ -10827,8 +10595,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/shutter-nine.svg",
-    "screenshot": "/try/store/screenshots/shutter-nine.png"
+    "cabinetIcon": "/try/store/cabinet-icons/shutter-nine.svg"
   },
   {
     "id": "skat",
@@ -10862,8 +10629,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 90,
-    "cabinetIcon": "/try/store/cabinet-icons/skat.svg",
-    "screenshot": "/try/store/screenshots/skat.png"
+    "cabinetIcon": "/try/store/cabinet-icons/skat.svg"
   },
   {
     "id": "sketch",
@@ -10897,8 +10663,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/sketch.svg",
-    "screenshot": "/try/store/screenshots/sketch.png"
+    "cabinetIcon": "/try/store/cabinet-icons/sketch.svg"
   },
   {
     "id": "sky-courier",
@@ -10932,8 +10697,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/sky-courier.svg",
-    "screenshot": "/try/store/screenshots/sky-courier.png"
+    "cabinetIcon": "/try/store/cabinet-icons/sky-courier.svg"
   },
   {
     "id": "skyscrapers-puzzle",
@@ -10967,8 +10731,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/skyscrapers-puzzle.svg",
-    "screenshot": "/try/store/screenshots/skyscrapers-puzzle.png"
+    "cabinetIcon": "/try/store/cabinet-icons/skyscrapers-puzzle.svg"
   },
   {
     "id": "slipstream-sleds",
@@ -11002,8 +10765,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/slipstream-sleds.svg",
-    "screenshot": "/try/store/screenshots/slipstream-sleds.png"
+    "cabinetIcon": "/try/store/cabinet-icons/slipstream-sleds.svg"
   },
   {
     "id": "slitherlink",
@@ -11037,8 +10799,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/slitherlink.svg",
-    "screenshot": "/try/store/screenshots/slitherlink.png"
+    "cabinetIcon": "/try/store/cabinet-icons/slitherlink.svg"
   },
   {
     "id": "snake-arena",
@@ -11046,7 +10807,7 @@
     "version": "0.1.0",
     "description": "Simultaneous-move 8x8 AI duel snake arena with tail-vacation collisions, 2-ply safe-pellet pathfinding, round progression, and deterministic replay.",
     "service": false,
-    "permissions": [],
+    "permissions": ["time.tick"],
     "platforms": [
       "Web",
       "roc-world",
@@ -11060,9 +10821,9 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
-    "genres": ["indie", "strategy"],
-    "tags": ["cli", "game", "indie", "solo", "strategy", "terminal-text", "wasm", "world"],
+    "primaryGenre": "arcade",
+    "genres": ["arcade", "strategy"],
+    "tags": ["arcade", "cli", "game", "real-time", "solo", "strategy", "terminal-text", "wasm", "world"],
     "playStyle": "solo",
     "era": "modern-indie",
     "players": "1",
@@ -11072,8 +10833,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/snake-arena.svg",
-    "screenshot": "/try/store/screenshots/snake-arena.png"
+    "cabinetIcon": "/try/store/cabinet-icons/snake-arena.svg"
   },
   {
     "id": "sokoban",
@@ -11119,8 +10879,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 87,
-    "cabinetIcon": "/try/store/cabinet-icons/sokoban.svg",
-    "screenshot": "/try/store/screenshots/sokoban.png"
+    "cabinetIcon": "/try/store/cabinet-icons/sokoban.svg"
   },
   {
     "id": "solar-tilt-planner",
@@ -11154,8 +10913,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 60,
-    "cabinetIcon": "/try/store/cabinet-icons/solar-tilt-planner.svg",
-    "screenshot": "/try/store/screenshots/solar-tilt-planner.png"
+    "cabinetIcon": "/try/store/cabinet-icons/solar-tilt-planner.svg"
   },
   {
     "id": "sonar-hunt",
@@ -11167,9 +10925,9 @@
     "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
-    "genres": ["indie", "strategy"],
-    "tags": ["cli", "game", "indie", "live-multiplayer", "multiplayer", "strategy", "terminal-text", "wasm", "world"],
+    "primaryGenre": "arcade",
+    "genres": ["arcade", "strategy"],
+    "tags": ["arcade", "cli", "game", "live-multiplayer", "multiplayer", "strategy", "terminal-text", "wasm", "world"],
     "playStyle": "live-multiplayer",
     "era": "modern-indie",
     "players": "1-4",
@@ -11179,8 +10937,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/sonar-hunt.svg",
-    "screenshot": "/try/store/screenshots/sonar-hunt.png"
+    "cabinetIcon": "/try/store/cabinet-icons/sonar-hunt.svg"
   },
   {
     "id": "sourdough-hydration",
@@ -11226,14 +10983,13 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/sourdough-hydration.svg",
-    "screenshot": "/try/store/screenshots/sourdough-hydration.png"
+    "cabinetIcon": "/try/store/cabinet-icons/sourdough-hydration.svg"
   },
   {
     "id": "space-invaders",
     "title": "Space Invaders",
     "version": "0.1.0",
-    "description": "A single-player Roc world arcade game.",
+    "description": "Marching 4x8 alien formation shooter on a 40x20 field with accelerating waves, descending bombs, wave bonuses, extra lives, and deterministic replay.",
     "service": false,
     "permissions": ["time.tick"],
     "platforms": [
@@ -11261,8 +11017,7 @@
     "graphIntegrated": false,
     "qualityTier": "featured",
     "qualityScore": 87,
-    "cabinetIcon": "/try/store/cabinet-icons/space-invaders.svg",
-    "screenshot": "/try/store/screenshots/space-invaders.png"
+    "cabinetIcon": "/try/store/cabinet-icons/space-invaders.svg"
   },
   {
     "id": "spades",
@@ -11296,8 +11051,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 90,
-    "cabinetIcon": "/try/store/cabinet-icons/spades.svg",
-    "screenshot": "/try/store/screenshots/spades.png"
+    "cabinetIcon": "/try/store/cabinet-icons/spades.svg"
   },
   {
     "id": "spider-solitaire",
@@ -11331,8 +11085,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/spider-solitaire.svg",
-    "screenshot": "/try/store/screenshots/spider-solitaire.png"
+    "cabinetIcon": "/try/store/cabinet-icons/spider-solitaire.svg"
   },
   {
     "id": "sprite-studio",
@@ -11356,8 +11109,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/sprite-studio.svg",
-    "screenshot": "/try/store/screenshots/sprite-studio.png"
+    "cabinetIcon": "/try/store/cabinet-icons/sprite-studio.svg"
   },
   {
     "id": "ssh-viewer",
@@ -11391,8 +11143,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/ssh-viewer.svg",
-    "screenshot": "/try/store/screenshots/ssh-viewer.png"
+    "cabinetIcon": "/try/store/cabinet-icons/ssh-viewer.svg"
   },
   {
     "id": "stair-stringer",
@@ -11426,8 +11177,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 60,
-    "cabinetIcon": "/try/store/cabinet-icons/stair-stringer.svg",
-    "screenshot": "/try/store/screenshots/stair-stringer.png"
+    "cabinetIcon": "/try/store/cabinet-icons/stair-stringer.svg"
   },
   {
     "id": "star-sector-bbs",
@@ -11473,8 +11223,41 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/star-sector-bbs.svg",
-    "screenshot": "/try/store/screenshots/star-sector-bbs.png"
+    "cabinetIcon": "/try/store/cabinet-icons/star-sector-bbs.svg"
+  },
+  {
+    "id": "star-swarm",
+    "title": "Star Swarm",
+    "version": "0.1.0",
+    "description": "Galaga-inspired formation shooter with swooping Drones, Wasps, and Flagship Commanders, tractor-beam ship capture and Dual-Fighter rescue, non-lethal Challenge bonus stages, a multi-phase Swarm Queen boss, power-ups, EMP bombs, combo multipliers, sprite definitions, and adaptive MML chiptune music.",
+    "service": false,
+    "permissions": ["time.tick"],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh",
+      "roc-stdio"
+    ],
+    "surface": "screen",
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": ["arcade", "shooter"],
+    "tags": ["arcade", "canvas-screen", "cli", "game", "real-time", "shooter", "solo", "wasm", "world"],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": ["deterministic", "replayable"],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "arcade",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/star-swarm.svg"
   },
   {
     "id": "sticky-didit",
@@ -11508,8 +11291,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/sticky-didit.svg",
-    "screenshot": "/try/store/screenshots/sticky-didit.png"
+    "cabinetIcon": "/try/store/cabinet-icons/sticky-didit.svg"
   },
   {
     "id": "stitch-row-counter",
@@ -11543,8 +11325,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/stitch-row-counter.svg",
-    "screenshot": "/try/store/screenshots/stitch-row-counter.png"
+    "cabinetIcon": "/try/store/cabinet-icons/stitch-row-counter.svg"
   },
   {
     "id": "stix-slice",
@@ -11589,8 +11370,7 @@
     "graphIntegrated": false,
     "qualityTier": "featured",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/stix-slice.svg",
-    "screenshot": "/try/store/screenshots/stix-slice.png"
+    "cabinetIcon": "/try/store/cabinet-icons/stix-slice.svg"
   },
   {
     "id": "street-brawler",
@@ -11637,8 +11417,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 95,
-    "cabinetIcon": "/try/store/cabinet-icons/street-brawler.svg",
-    "screenshot": "/try/store/screenshots/street-brawler.png"
+    "cabinetIcon": "/try/store/cabinet-icons/street-brawler.svg"
   },
   {
     "id": "study",
@@ -11672,8 +11451,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 85,
-    "cabinetIcon": "/try/store/cabinet-icons/study.svg",
-    "screenshot": "/try/store/screenshots/study.png"
+    "cabinetIcon": "/try/store/cabinet-icons/study.svg"
   },
   {
     "id": "stunt-bike-trials",
@@ -11695,9 +11473,9 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
-    "genres": ["indie", "strategy"],
-    "tags": ["cli", "game", "indie", "real-time", "solo", "strategy", "terminal-text", "wasm", "world"],
+    "primaryGenre": "arcade",
+    "genres": ["arcade", "simulation"],
+    "tags": ["arcade", "cli", "game", "real-time", "simulation", "solo", "terminal-text", "wasm", "world"],
     "playStyle": "solo",
     "era": "modern-indie",
     "players": "1",
@@ -11707,8 +11485,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/stunt-bike-trials.svg",
-    "screenshot": "/try/store/screenshots/stunt-bike-trials.png"
+    "cabinetIcon": "/try/store/cabinet-icons/stunt-bike-trials.svg"
   },
   {
     "id": "subnet-cidr",
@@ -11742,8 +11519,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/subnet-cidr.svg",
-    "screenshot": "/try/store/screenshots/subnet-cidr.png"
+    "cabinetIcon": "/try/store/cabinet-icons/subnet-cidr.svg"
   },
   {
     "id": "sudoku",
@@ -11777,8 +11553,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/sudoku.svg",
-    "screenshot": "/try/store/screenshots/sudoku.png"
+    "cabinetIcon": "/try/store/cabinet-icons/sudoku.svg"
   },
   {
     "id": "summit-bluff",
@@ -11812,8 +11587,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/summit-bluff.svg",
-    "screenshot": "/try/store/screenshots/summit-bluff.png"
+    "cabinetIcon": "/try/store/cabinet-icons/summit-bluff.svg"
   },
   {
     "id": "summit-dice",
@@ -11858,8 +11632,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/summit-dice.svg",
-    "screenshot": "/try/store/screenshots/summit-dice.png"
+    "cabinetIcon": "/try/store/cabinet-icons/summit-dice.svg"
   },
   {
     "id": "switchback",
@@ -11883,8 +11656,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/switchback.svg",
-    "screenshot": "/try/store/screenshots/switchback.png"
+    "cabinetIcon": "/try/store/cabinet-icons/switchback.svg"
   },
   {
     "id": "tangram",
@@ -11918,8 +11690,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/tangram.svg",
-    "screenshot": "/try/store/screenshots/tangram.png"
+    "cabinetIcon": "/try/store/cabinet-icons/tangram.svg"
   },
   {
     "id": "telnet-viewer",
@@ -11953,8 +11724,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/telnet-viewer.svg",
-    "screenshot": "/try/store/screenshots/telnet-viewer.png"
+    "cabinetIcon": "/try/store/cabinet-icons/telnet-viewer.svg"
   },
   {
     "id": "tempest-tunnel",
@@ -11976,9 +11746,9 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
-    "genres": ["indie", "strategy"],
-    "tags": ["cli", "game", "indie", "solo", "strategy", "terminal-text", "wasm", "world"],
+    "primaryGenre": "arcade",
+    "genres": ["arcade", "action"],
+    "tags": ["action", "arcade", "cli", "game", "solo", "terminal-text", "wasm", "world"],
     "playStyle": "solo",
     "era": "modern-indie",
     "players": "1",
@@ -11988,8 +11758,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/tempest-tunnel.svg",
-    "screenshot": "/try/store/screenshots/tempest-tunnel.png"
+    "cabinetIcon": "/try/store/cabinet-icons/tempest-tunnel.svg"
   },
   {
     "id": "tents-and-trees",
@@ -12023,8 +11792,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/tents-and-trees.svg",
-    "screenshot": "/try/store/screenshots/tents-and-trees.png"
+    "cabinetIcon": "/try/store/cabinet-icons/tents-and-trees.svg"
   },
   {
     "id": "territory",
@@ -12058,8 +11826,7 @@
     "graphIntegrated": false,
     "qualityTier": "arcade",
     "qualityScore": 87,
-    "cabinetIcon": "/try/store/cabinet-icons/territory.svg",
-    "screenshot": "/try/store/screenshots/territory.png"
+    "cabinetIcon": "/try/store/cabinet-icons/territory.svg"
   },
   {
     "id": "tetromino-well",
@@ -12105,8 +11872,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/tetromino-well.svg",
-    "screenshot": "/try/store/screenshots/tetromino-well.png"
+    "cabinetIcon": "/try/store/cabinet-icons/tetromino-well.svg"
   },
   {
     "id": "text-counter",
@@ -12152,8 +11918,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/text-counter.svg",
-    "screenshot": "/try/store/screenshots/text-counter.png"
+    "cabinetIcon": "/try/store/cabinet-icons/text-counter.svg"
   },
   {
     "id": "tic-tac-toe",
@@ -12187,8 +11952,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/tic-tac-toe.svg",
-    "screenshot": "/try/store/screenshots/tic-tac-toe.png"
+    "cabinetIcon": "/try/store/cabinet-icons/tic-tac-toe.svg"
   },
   {
     "id": "tidal-abbey",
@@ -12222,8 +11986,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/tidal-abbey.svg",
-    "screenshot": "/try/store/screenshots/tidal-abbey.png"
+    "cabinetIcon": "/try/store/cabinet-icons/tidal-abbey.svg"
   },
   {
     "id": "tide-lines",
@@ -12247,8 +12010,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/tide-lines.svg",
-    "screenshot": "/try/store/screenshots/tide-lines.png"
+    "cabinetIcon": "/try/store/cabinet-icons/tide-lines.svg"
   },
   {
     "id": "tide-merge",
@@ -12282,8 +12044,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/tide-merge.svg",
-    "screenshot": "/try/store/screenshots/tide-merge.png"
+    "cabinetIcon": "/try/store/cabinet-icons/tide-merge.svg"
   },
   {
     "id": "tile-grout-calc",
@@ -12317,8 +12078,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 60,
-    "cabinetIcon": "/try/store/cabinet-icons/tile-grout-calc.svg",
-    "screenshot": "/try/store/screenshots/tile-grout-calc.png"
+    "cabinetIcon": "/try/store/cabinet-icons/tile-grout-calc.svg"
   },
   {
     "id": "timers",
@@ -12352,8 +12112,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 85,
-    "cabinetIcon": "/try/store/cabinet-icons/timers.svg",
-    "screenshot": "/try/store/screenshots/timers.png"
+    "cabinetIcon": "/try/store/cabinet-icons/timers.svg"
   },
   {
     "id": "tower-defense-grid",
@@ -12377,8 +12136,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/tower-defense-grid.svg",
-    "screenshot": "/try/store/screenshots/tower-defense-grid.png"
+    "cabinetIcon": "/try/store/cabinet-icons/tower-defense-grid.svg"
   },
   {
     "id": "traffic-flow-sim",
@@ -12402,8 +12160,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/traffic-flow-sim.svg",
-    "screenshot": "/try/store/screenshots/traffic-flow-sim.png"
+    "cabinetIcon": "/try/store/cabinet-icons/traffic-flow-sim.svg"
   },
   {
     "id": "traffic-jam",
@@ -12437,8 +12194,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/traffic-jam.svg",
-    "screenshot": "/try/store/screenshots/traffic-jam.png"
+    "cabinetIcon": "/try/store/cabinet-icons/traffic-jam.svg"
   },
   {
     "id": "trio-drop",
@@ -12462,8 +12218,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/trio-drop.svg",
-    "screenshot": "/try/store/screenshots/trio-drop.png"
+    "cabinetIcon": "/try/store/cabinet-icons/trio-drop.svg"
   },
   {
     "id": "trip-cost",
@@ -12509,8 +12264,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/trip-cost.svg",
-    "screenshot": "/try/store/screenshots/trip-cost.png"
+    "cabinetIcon": "/try/store/cabinet-icons/trip-cost.svg"
   },
   {
     "id": "tunnel-digger",
@@ -12522,9 +12276,21 @@
     "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
-    "genres": ["indie", "strategy"],
-    "tags": ["cli", "game", "indie", "real-time", "seeded", "solo", "strategy", "terminal-text", "wasm", "world"],
+    "primaryGenre": "arcade",
+    "genres": ["arcade", "action", "maze"],
+    "tags": [
+      "action",
+      "arcade",
+      "cli",
+      "game",
+      "maze",
+      "real-time",
+      "seeded",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
     "playStyle": "solo",
     "era": "modern-indie",
     "players": "1",
@@ -12534,8 +12300,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/tunnel-digger.svg",
-    "screenshot": "/try/store/screenshots/tunnel-digger.png"
+    "cabinetIcon": "/try/store/cabinet-icons/tunnel-digger.svg"
   },
   {
     "id": "twelve-bridges",
@@ -12569,8 +12334,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/twelve-bridges.svg",
-    "screenshot": "/try/store/screenshots/twelve-bridges.png"
+    "cabinetIcon": "/try/store/cabinet-icons/twelve-bridges.svg"
   },
   {
     "id": "twin-banco",
@@ -12604,8 +12368,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/twin-banco.svg",
-    "screenshot": "/try/store/screenshots/twin-banco.png"
+    "cabinetIcon": "/try/store/cabinet-icons/twin-banco.svg"
   },
   {
     "id": "twinstick-arena",
@@ -12629,8 +12392,7 @@
     "graphIntegrated": false,
     "qualityTier": "featured",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/twinstick-arena.svg",
-    "screenshot": "/try/store/screenshots/twinstick-arena.png"
+    "cabinetIcon": "/try/store/cabinet-icons/twinstick-arena.svg"
   },
   {
     "id": "twitter",
@@ -12664,8 +12426,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/twitter.svg",
-    "screenshot": "/try/store/screenshots/twitter.png"
+    "cabinetIcon": "/try/store/cabinet-icons/twitter.svg"
   },
   {
     "id": "tyre-size-compare",
@@ -12699,8 +12460,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 60,
-    "cabinetIcon": "/try/store/cabinet-icons/tyre-size-compare.svg",
-    "screenshot": "/try/store/screenshots/tyre-size-compare.png"
+    "cabinetIcon": "/try/store/cabinet-icons/tyre-size-compare.svg"
   },
   {
     "id": "unit-price",
@@ -12746,8 +12506,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/unit-price.svg",
-    "screenshot": "/try/store/screenshots/unit-price.png"
+    "cabinetIcon": "/try/store/cabinet-icons/unit-price.svg"
   },
   {
     "id": "ups-runtime",
@@ -12781,8 +12540,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/ups-runtime.svg",
-    "screenshot": "/try/store/screenshots/ups-runtime.png"
+    "cabinetIcon": "/try/store/cabinet-icons/ups-runtime.svg"
   },
   {
     "id": "url-codec",
@@ -12816,8 +12574,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/url-codec.svg",
-    "screenshot": "/try/store/screenshots/url-codec.png"
+    "cabinetIcon": "/try/store/cabinet-icons/url-codec.svg"
   },
   {
     "id": "uuid-ulid-inspect",
@@ -12851,8 +12608,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/uuid-ulid-inspect.svg",
-    "screenshot": "/try/store/screenshots/uuid-ulid-inspect.png"
+    "cabinetIcon": "/try/store/cabinet-icons/uuid-ulid-inspect.svg"
   },
   {
     "id": "vault-dice",
@@ -12886,8 +12642,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/vault-dice.svg",
-    "screenshot": "/try/store/screenshots/vault-dice.png"
+    "cabinetIcon": "/try/store/cabinet-icons/vault-dice.svg"
   },
   {
     "id": "vaultbreak",
@@ -12934,8 +12689,7 @@
     "graphIntegrated": true,
     "qualityTier": "featured",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/vaultbreak.svg",
-    "screenshot": "/try/store/screenshots/vaultbreak.png"
+    "cabinetIcon": "/try/store/cabinet-icons/vaultbreak.svg"
   },
   {
     "id": "vector-tank",
@@ -12959,8 +12713,7 @@
     "graphIntegrated": false,
     "qualityTier": "featured",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/vector-tank.svg",
-    "screenshot": "/try/store/screenshots/vector-tank.png"
+    "cabinetIcon": "/try/store/cabinet-icons/vector-tank.svg"
   },
   {
     "id": "velvet-twenty-one",
@@ -12994,8 +12747,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/velvet-twenty-one.svg",
-    "screenshot": "/try/store/screenshots/velvet-twenty-one.png"
+    "cabinetIcon": "/try/store/cabinet-icons/velvet-twenty-one.svg"
   },
   {
     "id": "volt-vault",
@@ -13007,9 +12759,21 @@
     "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
-    "genres": ["indie", "strategy"],
-    "tags": ["cli", "game", "indie", "real-time", "seeded", "solo", "strategy", "terminal-text", "wasm", "world"],
+    "primaryGenre": "arcade",
+    "genres": ["arcade", "platform", "action"],
+    "tags": [
+      "action",
+      "arcade",
+      "cli",
+      "game",
+      "platform",
+      "real-time",
+      "seeded",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
     "playStyle": "solo",
     "era": "modern-indie",
     "players": "1",
@@ -13019,8 +12783,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/volt-vault.svg",
-    "screenshot": "/try/store/screenshots/volt-vault.png"
+    "cabinetIcon": "/try/store/cabinet-icons/volt-vault.svg"
   },
   {
     "id": "wallpaper-rolls",
@@ -13054,8 +12817,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 69,
-    "cabinetIcon": "/try/store/cabinet-icons/wallpaper-rolls.svg",
-    "screenshot": "/try/store/screenshots/wallpaper-rolls.png"
+    "cabinetIcon": "/try/store/cabinet-icons/wallpaper-rolls.svg"
   },
   {
     "id": "whiteboard",
@@ -13089,8 +12851,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/whiteboard.svg",
-    "screenshot": "/try/store/screenshots/whiteboard.png"
+    "cabinetIcon": "/try/store/cabinet-icons/whiteboard.svg"
   },
   {
     "id": "wildfire-spread",
@@ -13124,8 +12885,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/wildfire-spread.svg",
-    "screenshot": "/try/store/screenshots/wildfire-spread.png"
+    "cabinetIcon": "/try/store/cabinet-icons/wildfire-spread.svg"
   },
   {
     "id": "window-tax",
@@ -13159,8 +12919,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/window-tax.svg",
-    "screenshot": "/try/store/screenshots/window-tax.png"
+    "cabinetIcon": "/try/store/cabinet-icons/window-tax.svg"
   },
   {
     "id": "wireguard-planner",
@@ -13194,8 +12953,7 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 77,
-    "cabinetIcon": "/try/store/cabinet-icons/wireguard-planner.svg",
-    "screenshot": "/try/store/screenshots/wireguard-planner.png"
+    "cabinetIcon": "/try/store/cabinet-icons/wireguard-planner.svg"
   },
   {
     "id": "wireworld-lab",
@@ -13229,8 +12987,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/wireworld-lab.svg",
-    "screenshot": "/try/store/screenshots/wireworld-lab.png"
+    "cabinetIcon": "/try/store/cabinet-icons/wireworld-lab.svg"
   },
   {
     "id": "word-search",
@@ -13264,8 +13021,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 74,
-    "cabinetIcon": "/try/store/cabinet-icons/word-search.svg",
-    "screenshot": "/try/store/screenshots/word-search.png"
+    "cabinetIcon": "/try/store/cabinet-icons/word-search.svg"
   },
   {
     "id": "yacht",
@@ -13299,8 +13055,7 @@
     "graphIntegrated": false,
     "qualityTier": "warehouse",
     "qualityScore": 82,
-    "cabinetIcon": "/try/store/cabinet-icons/yacht.svg",
-    "screenshot": "/try/store/screenshots/yacht.png"
+    "cabinetIcon": "/try/store/cabinet-icons/yacht.svg"
   },
   {
     "id": "yarn-yardage-scaler",
@@ -13334,7 +13089,6 @@
     "graphIntegrated": false,
     "qualityTier": "utility",
     "qualityScore": 70,
-    "cabinetIcon": "/try/store/cabinet-icons/yarn-yardage-scaler.svg",
-    "screenshot": "/try/store/screenshots/yarn-yardage-scaler.png"
+    "cabinetIcon": "/try/store/cabinet-icons/yarn-yardage-scaler.svg"
   }
 ]

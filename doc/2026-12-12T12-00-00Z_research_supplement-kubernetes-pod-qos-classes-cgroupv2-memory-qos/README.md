@@ -60,3 +60,8 @@ Primary references:
 3. **Avoid `BestEffort` in Production Namespaces**: Enforce default requests
    via `LimitRange` so production Pods never land in the first-to-be-evicted
    tier unintentionally.
+   | QoS Class | Assignment Criteria | Eviction Order & cgroup v2 `TieredReservation` |
+   | --- | --- | --- |
+   | **`Guaranteed`** | Every app AND init container has non-zero CPU + memory `requests == limits` (or Pod-level equal requests/limits) | Evicted **last**; with `TieredReservation`, sets `memory.min = requests` (kernel will not reclaim under pressure); eligible for static exclusive CPUs |
+   | **`Burstable`** | Does not meet `Guaranteed`, and at least one container (or Pod) specifies a CPU or memory request or limit | Evicted after `BestEffort`; with `TieredReservation`, sets `memory.low = requests` (preferential retention, reclaimable under extreme pressure) and `memory.high` throttling when enabled |
+   | **`BestEffort`** | No container specifies any CPU or memory request or limit | Evicted **first** under node pressure; receives no cgroup v2 memory protection (`memory.min`/`memory.low`) |

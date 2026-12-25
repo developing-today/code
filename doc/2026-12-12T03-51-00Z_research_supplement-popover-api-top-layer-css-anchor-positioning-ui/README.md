@@ -53,3 +53,8 @@ Primary references:
 3. **Always Scope Repeated Anchors**: Inside virtualized lists or multi-card views,
    apply `anchor-scope` on item containers so identically named `--menu-anchor` idents
    never collide across sibling rows.
+   | Primitive | Modality & Stacking | Core API / CSS Properties | Primary Editor Use Cases |
+   | --- | --- | --- | --- |
+   | **Popover API** | Always **non-modal**; rendered in browser **Top Layer** when shown | `popover`, `popovertarget`, `HTMLElement.showPopover()` / `togglePopover()` | Action menus, slash-command pickers, non-blocking toasts, inline suggestions |
+   | **Modal `<dialog>`** | **Modal** (rest of page inert) in **Top Layer** with `::backdrop` | `HTMLDialogElement.showModal()` (or `<dialog popover>` for non-modal dialog semantics) | Destructive confirmations, settings dialogs, export wizards |
+   | **CSS Anchor Positioning** | Declaratively tethers positioned element to an anchor element | `anchor-name`, `position-anchor`, `anchor-scope`, `position-area`, `anchor()`, `anchor-size()`, `@position-try` | Caret/toolbar-tethered popovers, automatic flip/overflow fallback without JS layout thrashing |

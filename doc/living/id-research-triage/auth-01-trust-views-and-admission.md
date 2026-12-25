@@ -63,3 +63,15 @@
 - **Acceptance sketch**:
   1. Define signed board/thread/post schemas and portable theme package format.
   2. Wire the three trust-view filters and cross-server board sync fixture.
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0005` | 1 | **Clustered -> Packet A1-A** | Accept-all ingest with writer-set views as the trust model (visibility as projection over writer sets). |
+     | `IDEA-0006` | 1 | **Clustered -> Packet A1-B** | Reconstruction is admission: admit objects/programs only by reconstructing and verifying them (`#2898`). |
+     | `IDEA-0008` | 1 | **Clustered -> Packet A1-A** | Writer sets v2: view-as-object, set algebra, federation and discovery v2 over v1 projection (`#5545`). |
+     | `IDEA-0093` | 3 | **Clustered -> Packet A1-C** | Define reader searchable corpus separating authorized object, authorized edge, and hosted-model text permission. |
+     | `IDEA-0094` | 3 | **Clustered -> Packet A1-C** | End-to-end Alice/Bea/Cy board-post proof fixture across publish, merge, revocation, lost-reply, and search rebuild. |
+     | `IDEA-0100` | 3 | **Clustered -> Packet A1-D** | ID boards v1: signed board objects, portable themes, playable posts, and moderation as three trust views. |
+     | `IDEA-0101` | 3 | **Clustered -> Packet A1-D** | ID boards architectural model: graph objects with Iroh identity, shareable themes, federation, accept-all/trust-filter. |
+     | `IDEA-0104` | 3 | **Superseded / largely landed (`#10192`, audited in `#20791`)** | `LocalEvents`, `BridgeBatchAdmission`, and `SyncAdmission` landed under `#10192`; remaining direct callers audited in `20791-b1`. |
+     | `IDEA-0117` | 3 | **Clustered -> Packet A1-A** | Writer-set objects as signed event kinds versioned by owner chain sequence with view projection and discovery query. |
+     | `IDEA-0618` | 3 | **Clustered -> Packet A1-B** | Zero-trust shared memo cache verification (B19/Ed25519 receipts, `AlwaysReconstruct`, `TrustedBuilderWithSpotCheck`, `QuorumKofN`, B18 probe isolation). |

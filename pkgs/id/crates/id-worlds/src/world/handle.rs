@@ -20,6 +20,8 @@ pub struct WorldHandle {
     provider_broker: ProviderBroker,
     /// Whether the actor runs in F12.13 read-only replica mode.
     read_only: bool,
+    /// Verified watermark metadata for read-only replicas (#20628); `None` for writers.
+    replica_status: Option<Arc<ReplicaStatus>>,
     /// The F12.14 portal transport sink (code#1068), shared by all
     /// clones of this handle. It lives here, not on the actor, so
     /// send orchestration runs outside the actor's command loop:
@@ -228,10 +230,42 @@ impl WorldHandle {
         ))
     }
 
+    /// Attach verified watermark metadata to an already read-only replica handle (#20628).
+    /// Never modifies `read_only` (never-promote remains structural).
+    pub(crate) fn with_replica_status(mut self, status: ReplicaStatus) -> Result<Self> {
+        anyhow::ensure!(self.read_only, "replica status requires a read-only handle");
+        status.validate()?;
+        self.replica_status = Some(Arc::new(status));
+        Ok(self)
+    }
+
     /// Whether this handle fronts a read-only replica actor.
     #[must_use]
     pub const fn is_read_only(&self) -> bool {
         self.read_only
+    }
+
+    /// Verified journal cursor if this handle fronts a read-only replica (#20628).
+    #[must_use]
+    pub fn replica_cursor(&self) -> Option<ReplicaCursor> {
+        self.replica_status.as_deref().map(|status| status.cursor)
+    }
+
+    /// Verified watermark and never-promote posture if this handle fronts a replica (#20628).
+    #[must_use]
+    pub fn replica_status(&self) -> Option<&ReplicaStatus> {
+        self.replica_status.as_deref()
+    }
+
+    /// Evaluate lag/staleness against a known writer head; `None` for writer handles (#20628).
+    #[must_use]
+    pub fn replica_staleness_against(
+        &self,
+        writer_head: impl std::borrow::Borrow<WriterHead>,
+    ) -> Option<ReplicaStaleness> {
+        self.replica_status
+            .as_deref()
+            .map(|status| status.staleness_against(writer_head.borrow()))
     }
 
     fn spawn_inner(
@@ -468,6 +502,7 @@ impl WorldHandle {
             audit,
             provider_broker,
             read_only,
+            replica_status: None,
             portal_delivery: PortalDeliverySlot::default(),
         }
     }

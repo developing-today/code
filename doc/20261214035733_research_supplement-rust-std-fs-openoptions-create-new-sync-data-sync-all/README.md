@@ -39,3 +39,8 @@ This supplement synthesizes file-creation atomicity, truncation rules, and crash
 
 - [OpenOptions in `std::fs` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/fs/struct.OpenOptions.html)
 - [File in `std::fs` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/fs/struct.File.html)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | TOCTOU symlink overwrite or lock-file collision | Checking `path.exists()` before calling `File::create(path)` | Use `OpenOptions::new().write(true).create_new(true).open(path)` (or `File::create_new`) so existence check and creation are atomic |
+  | Newly written file vanishes or truncates to 0 bytes after power loss | Relying on `File::drop` or `BufWriter::flush` without calling `sync_all`/`sync_data` (and parent-dir sync after `rename`) | Write to a temp file, call `sync_all()` (or `sync_data()`), `rename` into place, and `sync_all()` the parent directory on Unix |
+  | Silent `truncate(true)` failure | Configuring `OpenOptions::new().read(true).truncate(true)` without `.write(true)` | Always pair `.truncate(true)` with `.write(true)` and assert error handling on `open()` |

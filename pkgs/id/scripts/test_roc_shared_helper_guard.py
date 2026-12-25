@@ -44,6 +44,27 @@ class SharedHelperGuard(unittest.TestCase):
             guard.ALLOWED.clear()
             guard.ALLOWED.update(saved)
 
+    def test_named_files_limit_the_scan(self):
+        body = guard.CANON["indices"][0]
+        root = self.tree(
+            {
+                "apps/old/core/App.roc": body,
+                "apps/new/core/App.roc": "spots = RocList.indices(9)\n",
+                "packages/kit/Kit.roc": body,
+            }
+        )
+        self.assertEqual(guard.violations(root, ["apps/new/core/App.roc"]), [])
+        self.assertEqual(
+            guard.violations(root, [str(root / "packages/kit/Kit.roc"), "README.md"]),
+            [],
+        )
+        self.assertEqual(
+            guard.violations(root, [str(root / "apps/old/core/App.roc")]),
+            [("apps/old/core/App.roc", "indices", "RocList.indices")],
+        )
+        self.assertEqual(guard.main(["--root", str(root), "apps/new/core/App.roc"]), 0)
+        self.assertEqual(guard.main(["--root", str(root), "apps/old/core/App.roc"]), 1)
+
     def test_unknown_arguments_exit_two(self):
         with self.assertRaises(SystemExit) as caught:
             guard.main(["--roo", "x"])

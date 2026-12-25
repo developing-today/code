@@ -8,8 +8,11 @@ from roc_tier_import_guard import check_imports
 
 class TierImportTests(unittest.TestCase):
     def test_downward_imports_ok(self):
-        graph = {"a": ("host", ["b"]), "b": ("pure", ["c"]),
-                 "c": ("zero-dependency", [])}
+        graph = {
+            "a": ("host", ["b"]),
+            "b": ("pure", ["c"]),
+            "c": ("zero-dependency", []),
+        }
         self.assertEqual(check_imports(graph), [])
 
     def test_equal_tier_ok(self):
@@ -21,10 +24,10 @@ class TierImportTests(unittest.TestCase):
         self.assertEqual(check_imports(graph), ["tier-violation:a->b"])
 
     def test_transitive_violation_names_path(self):
-        graph = {"a": ("pure", ["b"]), "b": ("pure", ["c"]),
-                 "c": ("platform", [])}
-        self.assertEqual(check_imports(graph),
-                         ["tier-violation:a->b->c", "tier-violation:b->c"])
+        graph = {"a": ("pure", ["b"]), "b": ("pure", ["c"]), "c": ("platform", [])}
+        self.assertEqual(
+            check_imports(graph), ["tier-violation:a->b->c", "tier-violation:b->c"]
+        )
 
     def test_unknown_tier_fails_closed(self):
         graph = {"a": ("experimental", [])}

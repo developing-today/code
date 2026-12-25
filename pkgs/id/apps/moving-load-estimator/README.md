@@ -7,6 +7,10 @@ List what each room holds and get the volume of the move, the van or truck size 
 - `room bedroom` lists one room line by line; `load` goes back to the whole move.
 - `units ft` shows cubic feet first, `units m` cubic metres. `clear` empties the list and keeps the units. `example`, `help` and `reset` work across hosts.
 
+## Challenge
+
+`challenge` starts a six-round arcade game built from the estimator's own math: box volumes in hundredths of a cubic metre, tape rolls, 25% headroom, a sofa in tenths of a cubic foot, truck loads, and the worked-example bedroom. Answer with a bare whole number or `answer <n>`; correct answers earn 100–350 points plus a streak bonus, wrong answers cost 50 points and one of three lives (with a DANGER warning on the last life), and `hint` costs 30 points once per round for the formula and an answer range. `next` advances after answering, and after game over it starts a harder run with the quantities scaled up. Four or more wins out of six wins the game, graded S–F. The view always shows the goal/score line and a `[Challenge] [Hint] [Next] [Help] [Reset]` button row; the calculator keeps working during and after a game, and snapshots carry a game in progress while older snapshots restore with no challenge.
+
 ## Worked example
 
 `example` lists two rooms:
@@ -36,7 +40,7 @@ All arithmetic is in whole cubic centimetres. Cubic metres are shown to two deci
 
 ## Platforms and build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/moving-load-estimator` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/moving-load-estimator-web.wasm"`.
+`app.toml` declares `[app]` (`id = "moving-load-estimator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/moving-load-estimator"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/moving-load-estimator-web.wasm"`). In `core/App.roc`, `wants = |_model| "{}"` and 65 inline `expect` checks verify the volume math, vehicle classes, checklists, and the challenge game.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

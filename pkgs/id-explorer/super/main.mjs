@@ -5,6 +5,7 @@ import {contacts,editContact,friends} from './contacts.mjs'
 import {postcards} from './postcards.mjs'
 import {openRoomText} from './room-text.mjs'
 import {roomSafety} from './safety.mjs'
+import {chatLogPanel} from './chat-log.mjs'
 import {arcadeRefresh} from './curation.mjs'
 import {encodePortrait,portraitFor} from '../community/portraits.mjs'
 import {decorate} from './events.mjs'
@@ -23,6 +24,8 @@ import {connect,movementOnly} from './sync.mjs'
 import {history as journal, createIdentityWatcher, privatePage} from './history.mjs'
 import {wardrobe,skin,visit} from './wardrobe.mjs'
 import {boards,isPoolGame,resolveBoardSource,resultArchive} from './boards.mjs'
+import {openForums} from './forums.mjs'
+import {createSuperCommandHost} from './command-host.mjs'
 import {lanterns} from './lanterns.mjs'
 import {rally} from './rally.mjs'
 import {defaultAlias} from '../player/club/identity.mjs'
@@ -1133,12 +1136,22 @@ if (HAS_DOM) {
     scheduler?.markDirty()
     scheduleFrame()
   }
+  const mouse=matchMedia('(hover: hover), (pointer: fine)')
+  mouse.addEventListener('change',applyChatButton)
+  function applyChatButton(){
+    const talk=$('talk');if(!talk)return
+    // hotel.css hides the touch footer when a mouse is present, unless the
+    // stick is forced on. Chat moves to the top bar there to stay visible.
+    if(preferences.chatButton==='top'||mouse.matches&&preferences.showPad!=='on')$('hud').insertBefore(talk,$('settings'))
+    else $('controls').append(talk)
+  }
   function showSettings(){
     settings(api,preferences,next=>{
       Object.assign(preferences,next)
       save('controls',preferences)
       log('settings',{...preferences})
       touch.configure(preferences)
+      applyChatButton()
       api.layout.apply()
       walker.cancel();wake()
     })
@@ -1190,6 +1203,7 @@ if (HAS_DOM) {
     if(channel==='yell')return who+' yells: '+text
     if(channel==='global')return who+' [Global] · '+text
     if(channel==='room')return who+' [Room] · '+text
+    if(channel==='cabinet')return who+' [Cabinet] · '+text
     return who+' · '+text
   }
   function message(p,rawText,seq,proof,explicitChannel=''){
@@ -1286,7 +1300,7 @@ if (HAS_DOM) {
   const graphRecorder=createGraphRecorder({
     canPublish:()=>Boolean(api.online?.()&&account(scope)&&!identityLocked),
   })
-  const api={place,roomDenied,owner:()=>scope,frameTime:()=>previous||performance.now(),applySkin,player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,recover,launch,concealPrivate,accountChanged,
+  const api={place,roomDenied,owner:()=>scope,frameTime:()=>previous||performance.now(),applySkin,player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,chatBlocked:seq=>{const wasLast=chat.at(-1)?.seq===seq;const i=chat.findIndex(s=>s.seq===seq);if(i>=0)chat.splice(i,1);if(wasLast)$('spoken').textContent=''},recover,launch,concealPrivate,accountChanged,
     seat:()=>travel?.seat?.()??player.seat??null,
     seatFacing:()=>travel?.seat?.()?.facing??player.seat?.facing??null,
     recordGraph:entry=>{
@@ -1315,7 +1329,14 @@ if (HAS_DOM) {
       api.onClose(()=>{if(api.currentGame===game)api.currentGame=null})
       return
     }
+    if(game.id==='phpbb'){
+      openForums(api,{scope:'super',title:'Forums',author:player.name})
+      api.onClose(()=>{if(api.currentGame===game)api.currentGame=null})
+      return
+    }
     const root=panel(game.title+(api.online()?'':' *'))
+    button(root,game.title+' forums',()=>openForums(api,{scope:game.id,title:game.title+' forums',author:player.name}))
+    button(root,'Cabinet chat',()=>{chatChannel='cabinet';close();$('talk').click()})
     const url=game.launch&&cabinetURL(game,location.origin)
     if(!url){api.currentGame=null;add(root,'p','This machine is unavailable.');return}
     player.game=game.id;api.pose()
@@ -1347,6 +1368,7 @@ if (HAS_DOM) {
         }
         if(api.read('arcade',false))add(list,'p','The arcade is closed for a change of games.')
       })
+    button(root,'Super forums',()=>openForums(api,{scope:'super',title:'Super forums',author:player.name}))
     button(root,'Read the room (R)',readRoom)
     for(const [id,label] of choices)button(root,label,()=>express(id))
     if(api.online()&&player.id.startsWith('u-')&&api.rallyScores?.().some(r=>r.tag===player.id.slice(-6)))
@@ -1384,6 +1406,7 @@ if (HAS_DOM) {
     }))
     markPrivate(button(root,'My friends',()=>friends(api,menu)),!api.contacts.unlock())
     markPrivate(button(root,'Room safety',()=>roomSafety(api,menu)))
+    button(root,'Chat logs',()=>chatLogPanel(api,{panel,add,button}))
     link(root,'Launchpad ↗','/try/store/')
     add(root,'h3',(place?'In the room · ':'In the hotel · ')+(api.people().length+1))
     for(const p of api.people()){
@@ -1472,10 +1495,20 @@ if (HAS_DOM) {
   }
   const colors=['#ff8059','#58c6f7','#ad96ff','#74f3c5','#ffc456','#f588cf','#97ce64']
   function startInput(){
+    // Command bus host (Lane QV): chat, text box, Quake terminal and
+    // buttons route raw lines through api.commands.route(); plain chat
+    // and channel prefixes stay chat. See command-host.mjs / #31086.
+    const commandHost=createSuperCommandHost({
+      storage:localStorage,local,save,preferences,
+      user:()=>scope,
+      persist:next=>{Object.assign(preferences,next);save('controls',preferences);touch?.configure(preferences);applyChatButton();wake()},
+      safety:{muteUser:id=>api.safety?.muteUser?.(id),blockMessage:id=>{api.safety?.blockMessage?.(id);const seq=Number(id);if(Number.isFinite(seq))api.chatBlocked?.(seq)}},
+    })
+    api.commands=commandHost
     // The general HUD is hidden while the composer has focus.
     const channelSelect=document.createElement('select')
     channelSelect.setAttribute('aria-label','Chat channel')
-    for(const [id,label] of [['say','Say'],['yell','Yell'],['whisper','Whisper'],['room','Room'],['global','Global']]){
+    for(const [id,label] of [['say','Say'],['yell','Yell'],['whisper','Whisper'],['cabinet','Cabinet'],['room','Room'],['global','Global']]){
       channelSelect.add(new Option(label,id))
     }
     channelSelect.value=chatChannel
@@ -1495,6 +1528,14 @@ if (HAS_DOM) {
       e.preventDefault()
       const typed=field.value.trim()
       if(!typed)return
+      const routed=commandHost.route(typed,chatChannel==='cabinet'
+        ?{user:scope,scope:'game',target:player.game||'cabinet'}
+        :{user:scope,scope:'super'})
+      if(!routed.chat){
+        $('spoken').textContent=routed.text
+        log('command',{ok:routed.ok})
+        dismiss();wake();return
+      }
       const parsed=parseChatChannel(typed)
       const wireText=(!parsed.prefixed&&chatChannel!=='say')
         ?(CHAT_CHANNELS[chatChannel].prefix+' '+typed)
@@ -2230,6 +2271,7 @@ if (HAS_DOM) {
     })
     api.stand=travel.stand
     Object.assign(preferences,options(local('controls',{tapWalk:local('tapWalk',false)})))
+    applyChatButton()
     walker=clickWalk(api,tube,o=>{travel.stand();interact(o,true)})
     cam={x:player.x,y:player.y}
     refreshArcade=arcadeRefresh(api,available.filter(o=>o.featured===true).map(o=>o.id))

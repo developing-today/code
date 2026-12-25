@@ -10,7 +10,7 @@ function loadServiceWorker({ online = true, precached = new Map() } = {}) {
     if (!stores.has(name)) stores.set(name, new Map());
     return stores.get(name);
   };
-  const shell = ensureStore("id-launchpad-shell-v6");
+  const shell = ensureStore("id-launchpad-shell-v10");
   for (const [k, v] of precached) shell.set(k, v);
 
   const caches = {
@@ -101,7 +101,7 @@ test("store/sw.js refreshes code even on a cache hit and retains offline UI", as
     const { listeners, stores } = loadServiceWorker({ online });
     for (const path of ["store/account.mjs", "store/store.mjs", "community/panel.css", "community/panel.mjs", "store/icon.svg"]) {
       const url = "https://launchpad.test/try/" + path;
-      stores.set("id-launchpad-assets-v4", new Map([[url, new Response("old")]]));
+      stores.set("id-launchpad-assets-v5", new Map([[url, new Response("old")]]));
       let response;
       listeners.get("fetch")({
         request: { method: "GET", url, mode: "cors", headers: new Headers() },
@@ -150,22 +150,53 @@ test("store/sw.js uses offline fallback for navigations and revalidates UI asset
   assert.ok(onlineSw.fetchCalls.length >= 2);
 });
 
-test("store/sw.js install precaches default genre cabinet icon, publish.mjs, and collections.mjs into v6 shell", async () => {
+test("store/sw.js install precaches core Store shell, community static imports, default genre cabinet icon, publish.mjs, and collections.mjs into v10 shell", async () => {
   const { listeners, stores, fetchCalls } = loadServiceWorker({ online: true });
   let wait;
   listeners.get("install")({ waitUntil: (p) => { wait = p; } });
   await wait;
 
   const expected = [
+    "https://launchpad.test/try/store/store.css",
+    "https://launchpad.test/try/store/store.mjs",
+    "https://launchpad.test/try/store/account.mjs",
+    "https://launchpad.test/try/store/publish.css",
+    "https://launchpad.test/try/store/showcase.mjs",
+    "https://launchpad.test/try/community/activity.mjs",
+    "https://launchpad.test/try/community/id-links.mjs",
+    "https://launchpad.test/try/community/id-open.css",
+    "https://launchpad.test/try/community/id-open.mjs",
+    "https://launchpad.test/try/community/people.mjs",
+    "https://launchpad.test/try/community/presence.mjs",
+    "https://launchpad.test/try/community/recents.mjs",
+    "https://launchpad.test/try/community/refresh.mjs",
     "https://launchpad.test/try/store/cabinet-icons/genres/default.svg",
     "https://launchpad.test/try/store/publish.mjs",
     "https://launchpad.test/try/store/collections.mjs",
   ];
   for (const url of expected) {
     assert.ok(fetchCalls.includes(url), `Expected install to fetch ${url}`);
-    // Response.type in Node mock is "default" rather than "basic", so verify install attempted fetch into v6 shell cache.
+    // Response.type in Node mock is "default" rather than "basic", so verify install attempted fetch into v10 shell cache.
   }
-  assert.equal(stores.has("id-launchpad-shell-v6"), true);
+
+  // Every direct on-disk /try/community/*.mjs static import from store/store.mjs,
+  // community/id-open.mjs, and store/index.html must be precached.
+  const communityRefs = new Set();
+  for (const rel of ["../store/store.mjs", "../community/id-open.mjs", "../store/index.html"]) {
+    const src = readFileSync(new URL(rel, import.meta.url), "utf8");
+    for (const m of src.matchAll(/(?:from\s+|import\s+|src=)[\s"']*((?:\.\.\/|\.\/|\/try\/)(?:community\/)?[^"'\s?#]+\.mjs)/g)) {
+      const spec = m[1];
+      const resolved = new URL(spec.startsWith("/try/") ? "https://launchpad.test" + spec : new URL(spec, "https://launchpad.test/try/" + rel.slice(3)).href);
+      if (resolved.pathname.startsWith("/try/community/")) {
+        communityRefs.add(resolved.href);
+      }
+    }
+  }
+  assert.ok(communityRefs.size >= 6, `Expected >=6 community refs, got ${communityRefs.size}`);
+  for (const url of communityRefs) {
+    assert.ok(fetchCalls.includes(url), `Expected referenced community import to be precached: ${url}`);
+  }
+  assert.equal(stores.has("id-launchpad-shell-v10"), true);
 });
 
 test("store/sw.js activate deletes only older owned caches", async () => {
@@ -176,10 +207,15 @@ test("store/sw.js activate deletes only older owned caches", async () => {
   stores.set("id-launchpad-shell-v4", new Map());
   stores.set("id-launchpad-shell-v5", new Map());
   stores.set("id-launchpad-shell-v6", new Map());
+  stores.set("id-launchpad-shell-v7", new Map());
+  stores.set("id-launchpad-shell-v8", new Map());
+  stores.set("id-launchpad-shell-v9", new Map());
+  stores.set("id-launchpad-shell-v10", new Map());
   stores.set("id-launchpad-assets-v1", new Map());
   stores.set("id-launchpad-assets-v2", new Map());
   stores.set("id-launchpad-assets-v3", new Map());
   stores.set("id-launchpad-assets-v4", new Map());
+  stores.set("id-launchpad-assets-v5", new Map());
   stores.set("id-super-shell-15", new Map());
   stores.set("id-player-midway-v1", new Map());
   stores.set("other-app-cache-v1", new Map());
@@ -193,11 +229,16 @@ test("store/sw.js activate deletes only older owned caches", async () => {
   assert.equal(stores.has("id-launchpad-shell-v3"), false);
   assert.equal(stores.has("id-launchpad-shell-v4"), false);
   assert.equal(stores.has("id-launchpad-shell-v5"), false);
-  assert.equal(stores.has("id-launchpad-shell-v6"), true);
+  assert.equal(stores.has("id-launchpad-shell-v6"), false);
+  assert.equal(stores.has("id-launchpad-shell-v7"), false);
+  assert.equal(stores.has("id-launchpad-shell-v8"), false);
+  assert.equal(stores.has("id-launchpad-shell-v9"), false);
+  assert.equal(stores.has("id-launchpad-shell-v10"), true);
   assert.equal(stores.has("id-launchpad-assets-v1"), false);
   assert.equal(stores.has("id-launchpad-assets-v2"), false);
   assert.equal(stores.has("id-launchpad-assets-v3"), false);
-  assert.equal(stores.has("id-launchpad-assets-v4"), true);
+  assert.equal(stores.has("id-launchpad-assets-v4"), false);
+  assert.equal(stores.has("id-launchpad-assets-v5"), true);
   assert.equal(stores.has("id-super-shell-15"), true);
   assert.equal(stores.has("id-player-midway-v1"), true);
   assert.equal(stores.has("other-app-cache-v1"), true);
@@ -208,7 +249,7 @@ test("oracle (#27706, #27740): store/sw.js offline navigation ignores decoy entr
   const decoys = [
     ["id-super-shell-15", "https://launchpad.test/try/store/decoy", "super-decoy"],
     ["id-player-midway-v1", "https://launchpad.test/try/store/", "midway-decoy"],
-    ["id-launchpad-assets-v4", "https://launchpad.test/try/", "asset-decoy"],
+    ["id-launchpad-assets-v5", "https://launchpad.test/try/", "asset-decoy"],
     ["id-super-shell-15", "https://launchpad.test/try/graph/", "super-graph-decoy"],
   ];
   for (const [cacheName, url, body] of decoys) {
@@ -227,7 +268,7 @@ test("oracle (#27706, #27740): store/sw.js offline navigation ignores decoy entr
   }
 
   // Real shell cache fallback still works when present.
-  stores.get("id-launchpad-shell-v6").set("https://launchpad.test/try/store/", new Response("real-shell", { status: 200 }));
+  stores.get("id-launchpad-shell-v10").set("https://launchpad.test/try/store/", new Response("real-shell", { status: 200 }));
   let okResp;
   listeners.get("fetch")({
     request: { method: "GET", url: "https://launchpad.test/try/store/decoy", mode: "navigate", headers: new Headers() },
@@ -235,6 +276,80 @@ test("oracle (#27706, #27740): store/sw.js offline navigation ignores decoy entr
     waitUntil: () => {},
   });
   assert.equal(await (await okResp).text(), "real-shell");
+
+  // Offline static UI asset falls back to precached SHELL_CACHE entry when ASSET_CACHE is empty.
+  stores.get("id-launchpad-shell-v10").set("https://launchpad.test/try/store/store.mjs", new Response("precached-store-mjs", { status: 200 }));
+  let assetResp;
+  listeners.get("fetch")({
+    request: { method: "GET", url: "https://launchpad.test/try/store/store.mjs", mode: "cors", headers: new Headers() },
+    respondWith: (p) => { assetResp = p; },
+    waitUntil: () => {},
+  });
+  assert.equal(await (await assetResp).text(), "precached-store-mjs");
+});
+
+test("regression: store/sw.js deletes stale v4 on activate and preserves newer v5 runtime UI modules over v10 shell offline", async () => {
+  const storeUrl = "https://launchpad.test/try/store/store.mjs";
+  const peopleUrl = "https://launchpad.test/try/community/people.mjs";
+
+  // (a) Upgrade from stale ASSET_CACHE v4 to fresh SHELL_CACHE v10: activate deletes v4, so v10 wins offline.
+  {
+    const { listeners, stores } = loadServiceWorker({ online: false });
+    stores.set(
+      "id-launchpad-assets-v4",
+      new Map([
+        [storeUrl, new Response("stale-asset-v4-store-mjs", { status: 200 })],
+        [peopleUrl, new Response("stale-asset-v4-people-mjs", { status: 200 })],
+      ]),
+    );
+    stores.get("id-launchpad-shell-v10").set(storeUrl, new Response("fresh-shell-v10-store-mjs", { status: 200 }));
+    stores.get("id-launchpad-shell-v10").set(peopleUrl, new Response("fresh-shell-v10-people-mjs", { status: 200 }));
+
+    let activateWait;
+    listeners.get("activate")({ waitUntil: (p) => { activateWait = p; } });
+    await activateWait;
+
+    assert.equal(stores.has("id-launchpad-assets-v4"), false, "Expected activate to delete stale id-launchpad-assets-v4");
+    for (const [url, expected] of [
+      [storeUrl, "fresh-shell-v10-store-mjs"],
+      [peopleUrl, "fresh-shell-v10-people-mjs"],
+    ]) {
+      let resp;
+      listeners.get("fetch")({
+        request: { method: "GET", url, mode: "cors", headers: new Headers() },
+        respondWith: (p) => { resp = p; },
+        waitUntil: () => {},
+      });
+      assert.equal(await (await resp).text(), expected, `Expected fresh SHELL_CACHE v10 after v4 deletion for ${url}`);
+    }
+  }
+
+  // (b) Newer runtime update cached in ASSET_CACHE v5 beats older install-time SHELL_CACHE v10 offline (no silent downgrade).
+  {
+    const { listeners, stores } = loadServiceWorker({ online: false });
+    stores.set(
+      "id-launchpad-assets-v5",
+      new Map([
+        [storeUrl, new Response("newer-runtime-v5-store-mjs", { status: 200 })],
+        [peopleUrl, new Response("newer-runtime-v5-people-mjs", { status: 200 })],
+      ]),
+    );
+    stores.get("id-launchpad-shell-v10").set(storeUrl, new Response("older-shell-v10-store-mjs", { status: 200 }));
+    stores.get("id-launchpad-shell-v10").set(peopleUrl, new Response("older-shell-v10-people-mjs", { status: 200 }));
+
+    for (const [url, expected] of [
+      [storeUrl, "newer-runtime-v5-store-mjs"],
+      [peopleUrl, "newer-runtime-v5-people-mjs"],
+    ]) {
+      let resp;
+      listeners.get("fetch")({
+        request: { method: "GET", url, mode: "cors", headers: new Headers() },
+        respondWith: (p) => { resp = p; },
+        waitUntil: () => {},
+      });
+      assert.equal(await (await resp).text(), expected, `Expected ASSET_CACHE v5 runtime copy to win offline for ${url}`);
+    }
+  }
 });
 
 test("DM outbox oracle: drop permanent failures only, preserve same-nonce peers and queued retries", async () => {

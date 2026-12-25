@@ -35,3 +35,10 @@ Not every Pod eviction or termination receives `DisruptionTarget`:
 
 - **Job Retries (`podFailurePolicy`)**: Match `onPodConditions: [{type: DisruptionTarget}]` with `action: Ignore` so node drains, preemptions, and `NoExecute` taints do not consume `backoffLimit` retries.
 - **Alerting and SLO Accounting**: Group Pod terminations by `DisruptionTarget` reason to distinguish scheduler preemption and voluntary drains (`EvictionByEvictionAPI`) from involuntary node loss (`DeletionByPodGC`) and node pressure (`TerminationByKubelet`).
+  | Reason | Triggering Component | Cause |
+  | :--- | :--- | :--- |
+  | `PreemptionByScheduler` | `kube-scheduler` | Pod is being preempted to make room for a higher-priority Pod |
+  | `DeletionByTaintManager` | Node lifecycle / Taint manager (`kube-controller-manager`) | Pod is being deleted due to a `NoExecute` taint on its Node that the Pod does not tolerate |
+  | `EvictionByEvictionAPI` | API server Eviction subresource (`kubectl drain` / disruption controllers) | Pod was marked for eviction via the Eviction API |
+  | `DeletionByPodGC` | Pod Garbage Collector (`kube-controller-manager`) | Pod is bound to a Node object that no longer exists and is being cleaned up |
+  | `TerminationByKubelet` | `kubelet` | Pod was terminated by `kubelet` due to node-pressure eviction or graceful node shutdown |

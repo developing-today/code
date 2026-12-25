@@ -36,13 +36,17 @@ class FreshnessTests(unittest.TestCase):
     def test_unexpired_waiver_covers_regression(self):
         cur = [Row("a", ("A",), "pure", False), BASE[1]]
         self.assertEqual(
-            check_freshness(BASE, cur, waivers=[("a", "2027-01-01")],
-                            today="2026-12-24"), [])
+            check_freshness(
+                BASE, cur, waivers=[("a", "2027-01-01")], today="2026-12-24"
+            ),
+            [],
+        )
 
     def test_expired_waiver_and_duplicate_rows(self):
         cur = [Row("a", ("A",), "pure", False), BASE[1]]
-        findings = check_freshness(BASE, cur, waivers=[("a", "2026-01-01")],
-                                   today="2026-12-24")
+        findings = check_freshness(
+            BASE, cur, waivers=[("a", "2026-01-01")], today="2026-12-24"
+        )
         self.assertIn("witness-regressed:a", findings)
         with self.assertRaises(ValueError):
             check_freshness(BASE + BASE[:1], BASE)

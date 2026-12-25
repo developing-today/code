@@ -1,4 +1,5 @@
 """Exported Authenticator replay tests (#25934)."""
+
 import importlib.util
 import sys
 import unittest

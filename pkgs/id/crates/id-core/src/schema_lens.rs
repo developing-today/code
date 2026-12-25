@@ -886,7 +886,7 @@ mod tests {
         );
         assert_ne!(
             ordered.plan_hash(),
-            SchemaPlan::new(vec![rename.clone(), rename.clone()])
+            SchemaPlan::new(vec![rename.clone(), rename])
                 .unwrap()
                 .plan_hash()
         );

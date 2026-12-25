@@ -15,7 +15,7 @@ The 26 `id host` verbs (`HostCommand` in `cli/host.rs`) fall into seven groups:
 - **Host-file editors** — `pin`, `wake-mode`, `disk-limit`, `jurisdiction`, `region`, and `snapshots` act on the running host when one answers on `host.sock` in the data root; otherwise they edit the host file directly, which `id serve --world-host` and the next `id host run` pick up.
 - **Adoption and import** — `adopt` records a world directory copied into the data root as an asleep world, and `import` verifies and unpacks a signed world export bundle into the data root; both reach the running host when one answers, or update the host file directly.
 - **Running-host verbs** — `start`, `stop`, `archive`, `restore`, `export`, `migrate-out`, and `abort-migration` reach the running host over `host.sock`, a socket only the operator who runs the host can use.
-- **Offline verbs** — `drill`, `drill-all`, `drill-status`, and `delete-world` work on the data root directly, without the running host (`drill` and `delete-world` require no host to hold the world live).
+- **Offline verbs** — `drill`, `drill-all`, `drill-status`, and `delete-world` work on the data root directly, without the running host (`drill` and `delete-world` act on asleep or archived worlds and require no host to hold the target world live).
 - **LAN and multi-instance pool verbs** — `lan` (`start`, `discover`, `ticket`, `status`) hosts and inspects LAN games with signed Shape 2 tickets, and `pool` (`status`, `spawn`, `route`, `scale`, `peers`, `drain`) operates a multi-instance game/utility pool.
 
 Every verb takes the data root as its first positional argument. The transition verbs take `--actor` (default `operator`), recorded on the transition they make, and most take `--json` to print the host's answer as JSON instead of a line.
@@ -83,6 +83,13 @@ id host wake-mode <ROOT> <WORLD> <connect|operator> [--json]
 ```
 
 Set how an asleep world wakes: `connect` (a client's connection wakes it — the default) or `operator` (only `id host start` wakes it).
+Set the maximum number of bytes a world's directory may hold for it to wake, or lift the limit with `off` (#13748). Over its limit a world wakes neither for a client nor for `id host start`; a live world is not paused, only refused at its next wake. Reaches the running host when one answers on `host.sock`, otherwise edits the host file directly as `pin` does.
+Bind a world to a jurisdiction label such as `eu` (#3898; lowercase ASCII letters, digits, or hyphens). The binding is permanent: repeating the same label changes nothing, and binding another label is refused. Reaches the host file as `pin` does.
+Bind a region of a coordinator world to a shard world (#3898). The shard must be another world with the same jurisdiction. The binding is permanent: repeating the same binding changes nothing, and binding another shard for the same region is refused. Reaches the host file as `pin` does.
+id host disk-limit <ROOT> <WORLD> <LIMIT> [--json]
+Set the maximum bytes a world's directory may hold for it to wake, or lift the limit with `off` (#13748). Over its limit a world wakes neither for a client nor for `id host start`; a live world is not paused, only refused at its next wake. Reaches the running host on `host.sock` when one answers; otherwise edits the host file directly.
+Bind a world to a jurisdiction label such as `eu` (lowercase ASCII letters, digits, or hyphens; #3898). The binding is permanent: repeating the same label changes nothing, and setting a different label is refused. Reaches the host file as `pin` does.
+Bind a region of a coordinator world (`<WORLD>`) to a shard world (`<SHARD>`) in the same jurisdiction (#3898). The binding is permanent: repeating it changes nothing, and binding a different shard for the same region is refused. Reaches the host file as `pin` does.
 
 ### `id host disk-limit`
 
@@ -184,6 +191,40 @@ id host inspect <ROOT> <WORLD> [--json]
 
 Show one world's record without opening it: lifecycle state and every recorded transition, journal entries, version and torn tail, module count, storage bytes, and what the last restart replay found. Writes nothing.
 
+### `id host migrate`
+
+Migrate a hosted world atomically between data roots or across hosts (#20627): quiesce/drain the source and write a signed export archive, verify and atomically import on the target, then archive the source on commit or roll back on failure.
+
+```
+id host migrate run <FROM_ROOT> <WORLD> <TO_ROOT> [--bundle <FILE>] [--keep-bundle] [--start-target] [--resume] [--actor <ACTOR>] [--json]
+id host migrate prepare <ROOT> <WORLD> <FILE> [--receipt <FILE>] [--actor <ACTOR>] [--json]
+id host migrate apply <ROOT> <FILE> --receipt <FILE> [--start] [--resume] [--actor <ACTOR>] [--json]
+id host migrate commit <ROOT> <WORLD> --receipt <FILE> [--actor <ACTOR>] [--json]
+id host migrate rollback <ROOT> <WORLD> --receipt <FILE> [--actor <ACTOR>] [--json]
+```
+
+- `run` — execute the complete 3-phase atomic migration between two local data roots (`<FROM_ROOT>` to `<TO_ROOT>`): prepare (quiesce/drain + signed export), apply on target (verify + atomic import + optional `--start-target`), and commit (archive source) or automatic rollback on failure. `--bundle` overrides the export archive path (defaults to `<from_root>/.migrations/<world>-<id>.idexport`); `--keep-bundle` retains the archive after commit; `--resume` idempotently resumes an interrupted migration recorded in `<from_root>/.migrations/<world>.json`; `--actor` defaults to `operator`.
+- `prepare` — Phase 1 (source host): quiesce/drain `<WORLD>`, write its pinned signed export archive to `<FILE>` (which must not exist), and save the JSON handoff receipt (`--receipt`, defaults to `<file>.receipt.json`). `--actor` defaults to `operator`.
+- `apply` — Phase 2 (target host): verify `<FILE>` against `--receipt`, enforce `collision=REJECT` and tombstone refusal, atomically import and adopt as an unpinned world, and optionally `--start` it on the running target host. `--resume` succeeds idempotently if that exact migration ID already landed on `<ROOT>`; `--actor` defaults to `operator`.
+- `commit` — Phase 3a (source host): after verified target apply, archive the drained source world using `--receipt` so it cannot restart into split-brain. `--actor` defaults to `operator`.
+- `rollback` — Phase 3b (source host): after target failure, restore the source world's prior wake mode using `--receipt` and restart it live if it was live before Phase 1 (refused once committed/archived). `--actor` defaults to `operator`.
+
+### `id host replica`
+
+Manage hosted read-only world replicas under `<root>/.replicas` (#20628). Replicas are structurally read-only (`is_replica: true`, `promotion_policy: "never_promote"`) and never promoted in place.
+
+```
+id host replica place <ROOT> <FILE> --source <HEX> [--name <NAME>] [--refresh] [--json]
+id host replica status <ROOT> <NAME> [--writer-root <DIR> | --writer-entries <N> [--writer-sequence <N>]] [--json]
+id host replica list <ROOT> [--json]
+id host replica remove <ROOT> <NAME> [--json]
+```
+
+- `place` — place or atomically refresh (`--refresh`, preserving prior valid state on error) a hosted read-only replica from a signed `id-world-export/1` archive `<FILE>`, verifying against the 64-hex Ed25519 key `--source` (alias `--source-key`). `--name` sets the local placement name (defaults to the export's verified world ID). Refuses collisions with writable, tombstoned, or migrating worlds in the same data root.
+- `status` — inspect a placement's verified `ReplicaCursor`, `is_replica: true`, `promotion_policy: "never_promote"`, and optional lag against a writer head via `--writer-root <DIR>` (local writer root) or `--writer-entries <N>` (optionally paired with `--writer-sequence <N>`, both conflicting with `--writer-root`).
+- `list` — list every hosted read-only replica placed in `<ROOT>`.
+- `remove` — remove the named hosted read-only replica placement from `<ROOT>`.
+
 ### `id host lan`
 
 Host, discover, and inspect LAN games with signed Shape 2 tickets and validated encrypted custom relays (#23029):
@@ -283,6 +324,8 @@ Paging is explicit: a page ends with a `next:` cursor line to pass back with `--
 
 Worked example (toy data):
 
+The lifecycle verbs fall into five groups:
+- **Read-only** — `list`, `propose-archive`, `inspect`, `drill-status`, and `key` open no world and write nothing (except `key`, which creates `host.key` when missing).
 ```
 $ id nav neighbors NOTE --graph graph.json
 $ id nav backlinks NOTE --graph graph.json --edge references

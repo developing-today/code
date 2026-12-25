@@ -19,6 +19,11 @@ Model : {
     claim_b : U64,
     active : U64,
     done : Bool,
+    points : U64,
+    streak : U64,
+    best_streak : U64,
+    notice : Str,
+    solo : Bool,
 }
 
 Game := {}. {
@@ -57,6 +62,11 @@ init = |seed| {
     claim_b: claim_none,
     active: 0,
     done: Bool.False,
+    points: 0,
+    streak: 0,
+    best_streak: 0,
+    notice: "",
+    solo: Bool.False,
 }
 
 ## No clock subscription: every key, touch or line command is one manual step.
@@ -64,10 +74,17 @@ update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
     event = RocText.trim(raw)
     if event == "reset" or event == "RESET" or event == "r" or event == "R" {
-        init(model.seed)
+        { ..init(model.seed), solo: model.solo }
+    } else if model.done and (event == "next" or event == "n" or event == "Next") {
+        { ..init(model.seed + 1), solo: model.solo }
     } else if model.done {
         model
-    } else if event == "tab" or event == "next" or event == "p" {
+    } else if event == "solo" and model.claim_a == claim_none and model.claim_b == claim_none {
+        { ..model, solo: !model.solo, notice: if model.solo { "Two cooks: both lock a dish." } else { "Solo: the CPU cook locks with you (rush clues can fool it)." } }
+    } else if event == "hint" or event == "h" {
+        if Str.contains(model.notice, "Hint:") { model }
+        else { { ..model, points: if model.points >= 25 { model.points - 25 } else { 0 }, notice: "Hint: ${ticket_clue(ticket(model))} means ${recipe_name(ticket(model))}. (-25 pts)" } }
+    } else if event == "tab" or event == "swap" or event == "p" {
         # A cook who has locked a dish is done until the round settles.
         if model.claim_a == claim_none and model.claim_b == claim_none {
             { ..model, active: 1 - model.active }
@@ -86,13 +103,23 @@ update = |model, _pid, raw| {
                 pointer_recipe = click_recipe(event)
                 if pointer_recipe <= 2 {
                     record_claim(model, model.active, pointer_recipe)
-                } else {
+                } else if Str.starts_with(event, "{") {
                     model
+                } else {
+                    { ..model, notice: "Choose Soup, Stew or Tart (0/1/2), Tab swaps cook, Hint helps." }
                 }
             }
         }
     }
 }
+
+## The CPU cook reads the ticket name in early rounds and the clue in
+## rush rounds, where one seed in three fools it into the next dish.
+cpu_recipe : Model -> U64
+cpu_recipe = |model|
+    if model.round < 5 { ticket(model) }
+    else if (model.seed + model.round) % 3 == 0 { (ticket(model) + 1) % 3 }
+    else { ticket(model) }
 
 record_claim : Model, U64, U64 -> Model
 record_claim = |model, cook, recipe| {
@@ -100,10 +127,10 @@ record_claim = |model, cook, recipe| {
         model
     } else if cook == 0 and model.claim_a == claim_none {
         after_a = { ..model, claim_a: recipe, active: 1 }
-        settle(after_a)
+        if model.solo { settle({ ..after_a, claim_b: cpu_recipe(model) }) } else { settle(after_a) }
     } else if cook == 1 and model.claim_b == claim_none {
         after_b = { ..model, claim_b: recipe, active: 0 }
-        settle(after_b)
+        if model.solo { settle({ ..after_b, claim_a: cpu_recipe(model) }) } else { settle(after_b) }
     } else {
         model
     }
@@ -118,6 +145,8 @@ settle = |model| {
         finished = model.round >= round_limit
         gained = if won { 1 } else { 0 }
         burned = if won { 0 } else { 1 }
+        streak = if won { model.streak + 1 } else { 0 }
+        earned = if won { 100 + 25 * model.streak } else { 0 }
         {
             ..model,
             round: if finished { model.round } else { model.round + 1 },
@@ -128,6 +157,10 @@ settle = |model| {
             claim_b: claim_none,
             active: 0,
             done: finished,
+            points: model.points + earned,
+            streak,
+            best_streak: if streak > model.best_streak { streak } else { model.best_streak },
+            notice: if won { "Matched ${recipe_name(ticket(model))}! +${earned.to_str()} pts${if streak >= 2 { "  COMBO x${streak.to_str()}" } else { "" }}" } else { "Burned — ticket was ${recipe_name(ticket(model))}. Streak lost." },
         }
     }
 }
@@ -182,16 +215,25 @@ click_recipe = |event| match RocJson.decode(event) {
     Err(_) => claim_none
 }
 
+goal_line : Model -> Str
+goal_line = |model| {
+    left = round_limit - model.baked
+    if model.score + left < 6 { "Goal: match 6/${round_limit.to_str()} — DANGER: out of reach, play for points." }
+    else if model.score + left == 6 { "Goal: match 6/${round_limit.to_str()} — DANGER: every remaining ticket must match." }
+    else { "Goal: match 6/${round_limit.to_str()} tickets to save the service." }
+}
+
+
 view : Model -> Str
 view = |model| {
     if model.done {
-        "GALLEY RUSH — service complete\nBaked: ${model.baked.to_str()}  matched tickets: ${model.score.to_str()}  burned: ${model.burnt.to_str()}\n${result_summary(model)}\nPress R to reset."
+        "GALLEY RUSH — service complete\nBaked: ${model.baked.to_str()}  matched tickets: ${model.score.to_str()}  burned: ${model.burnt.to_str()}  points: ${model.points.to_str()}  best streak: ${model.best_streak.to_str()}  grade: ${grade(model)}\n${result_summary(model)}\n[Next] new shift  [Reset] replay this seed"
     } else {
-        ticket_name = recipe_name(ticket(model))
+        ticket_name = if model.round >= 5 { "clue: ${ticket_clue(ticket(model))} (rush round — name it from the clue)" } else { recipe_name(ticket(model)) }
         a_status = if model.claim_a == claim_none { "ready" } else { "locked" }
         b_status = if model.claim_b == claim_none { "ready" } else { "locked" }
         active_name = if model.active == 0 { "Cook A" } else { "Cook B" }
-        "GALLEY RUSH — Round ${model.round.to_str()}/${round_limit.to_str()}\nTicket: ${ticket_name}  |  oven: one dish per round\n[0] Soup    [1] Stew    [2] Tart\nCook A: ${a_status}    Cook B: ${b_status}\n${active_name}, choose 0/1/2 (Tab swaps cooks)\nMatched: ${model.score.to_str()}  Burned: ${model.burnt.to_str()}  Baked: ${model.baked.to_str()}\nR resets the shift."
+        "GALLEY RUSH — Round ${model.round.to_str()}/${round_limit.to_str()}\nTicket: ${ticket_name}  |  oven: one dish per round\n[0] Soup    [1] Stew    [2] Tart    [Tab] swap cook    [R] reset\n[Soup] [Stew] [Tart] [Swap] [Hint] [Solo] [Reset]\nCook A: ${a_status}    Cook B: ${b_status}\n${active_name}, choose 0/1/2 (Tab swaps cooks)\nMatched: ${model.score.to_str()}  Burned: ${model.burnt.to_str()}  Points: ${model.points.to_str()}  Streak: ${model.streak.to_str()}\n${goal_line(model)}\n${model.notice}"
     }
 }
 
@@ -239,6 +281,8 @@ records = |model| encode_or_crash(
         { key: "round", value: RocJson.Number(model.round.to_str()) },
         { key: "score", value: RocJson.Number(model.score.to_str()) },
         { key: "burnt", value: RocJson.Number(model.burnt.to_str()) },
+        { key: "points", value: RocJson.Number(model.points.to_str()) },
+        { key: "best_streak", value: RocJson.Number(model.best_streak.to_str()) },
         { key: "baked", value: RocJson.Number(model.baked.to_str()) },
         { key: "active_cook", value: RocJson.String(if model.active == 0 { "A" } else { "B" }) },
         { key: "ticket", value: RocJson.String(recipe_name(ticket(model))) },
@@ -261,7 +305,7 @@ records = |model| encode_or_crash(
 snapshot : Model -> Str
 snapshot = |model| encode_or_crash(
     RocJson.Object([
-        { key: "version", value: RocJson.Number("1") },
+        { key: "version", value: RocJson.Number("3") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "round", value: RocJson.Number(model.round.to_str()) },
         { key: "score", value: RocJson.Number(model.score.to_str()) },
@@ -270,6 +314,10 @@ snapshot = |model| encode_or_crash(
         { key: "claim_a", value: RocJson.Number(model.claim_a.to_str()) },
         { key: "claim_b", value: RocJson.Number(model.claim_b.to_str()) },
         { key: "active", value: RocJson.Number(model.active.to_str()) },
+        { key: "points", value: RocJson.Number(model.points.to_str()) },
+        { key: "streak", value: RocJson.Number(model.streak.to_str()) },
+        { key: "best_streak", value: RocJson.Number(model.best_streak.to_str()) },
+        { key: "solo", value: RocJson.Number(if model.solo { "1" } else { "0" }) },
     ]),
 )
 
@@ -285,9 +333,15 @@ restore = |text| match RocJson.decode(text) {
         claim_a = u64_field(doc, "claim_a")
         claim_b = u64_field(doc, "claim_b")
         active = u64_field(doc, "active")
+        points = if version >= 2 { u64_field(doc, "points") } else { 0 }
+        streak = if version >= 2 { u64_field(doc, "streak") } else { 0 }
+        best_streak = if version >= 2 { u64_field(doc, "best_streak") } else { 0 }
+        solo = version == 3 and u64_field(doc, "solo") == 1
         done = baked == round_limit
-        valid = Str.count_utf8_bytes(text) <= 256
-            and version == 1
+        valid = Str.count_utf8_bytes(text) <= 384
+            and (version == 1 or version == 2 or version == 3)
+            and (version != 3 or u64_field(doc, "solo") <= 1)
+            and points <= 2000 and streak <= round_limit and best_streak <= round_limit and best_streak >= streak
             and seed <= seed_limit
             and round >= 1 and round <= round_limit
             and score <= round_limit and burnt <= round_limit
@@ -303,11 +357,19 @@ restore = |text| match RocJson.decode(text) {
         if !valid {
             init(0)
         } else {
-            { seed, round, score, burnt, baked, claim_a, claim_b, active, done }
+            { seed, round, score, burnt, baked, claim_a, claim_b, active, done, points, streak, best_streak, notice: "", solo }
         }
     }
     Err(_) => init(0)
 }
+
+ticket_clue : U64 -> Str
+ticket_clue = |recipe|
+    if recipe == 0 { "brothy" } else if recipe == 1 { "hearty" } else { "sweet" }
+
+grade : Model -> Str
+grade = |model|
+    if model.points >= 900 { "S" } else if model.points >= 700 { "A" } else if model.points >= 500 { "B" } else { "C" }
 
 recipe_name : U64 -> Str
 recipe_name = |recipe|
@@ -395,7 +457,7 @@ expect update(init(0), 1, touch_release("3", "2")) == init(0)
 
 # Versioned saves preserve a pending cook and reject malformed / future saves.
 expect restore(snapshot(update(init(7), 0, "1"))) == update(init(7), 0, "1")
-expect restore("{\"version\":2}") == init(0)
+expect restore("{\"version\":3}") == init(0)
 expect restore("not a save") == init(0)
 
 # Completing eight tickets returns a durable result record.
@@ -409,3 +471,39 @@ expect {
         and Str.contains(records(finished), "\"app_id\":\"galley-rush\"")
         and Str.contains(records(finished), "\"result_kind\":\"match\"")
 }
+
+# Combo scoring + clue rounds + full-shift completion (lane RG oracle).
+expect {
+    perfect = play(0, [
+        "a soup", "b soup", "a stew", "b stew", "a tart", "b tart",
+        "a soup", "b soup", "a stew", "b stew", "a tart", "b tart",
+        "a soup", "b soup", "a stew", "b stew",
+    ])
+    perfect.done and perfect.score == 8 and perfect.points == 1500
+        and perfect.best_streak == 8 and grade(perfect) == "S"
+        and restore(snapshot(perfect)) == { ..perfect, notice: "" }
+        and Str.contains(view(play(0, ["a soup", "b soup", "a stew", "b stew", "a tart", "b tart", "a soup", "b soup"])), "clue: hearty")
+        and play(0, ["a tart", "b tart"]).streak == 0
+        and Str.contains(play(0, ["a tart", "b tart"]).notice, "Burned")
+}
+
+# Lane UB: solo CPU cook, next shift, hint, goal/danger, invalid feedback.
+expect {
+    solo_game = update(init(0), 1, "solo")
+    one = update(solo_game, 1, "soup")
+    solo_game.solo and one.baked == 1 and one.score == 1 and one.round == 2
+        and restore(snapshot(one)) == { ..one, notice: "" }
+        and update(one, 1, "reset").solo
+}
+expect {
+    finished = play(0, ["a soup", "b soup", "a stew", "b stew", "a tart", "b tart", "a soup", "b soup", "a stew", "b stew", "a tart", "b tart", "a soup", "b soup", "a stew", "b stew"])
+    nxt = update(finished, 1, "next")
+    finished.done and nxt.seed == 1 and !nxt.done and nxt.round == 1
+        and update(init(0), 1, "next").active == 0
+        and Str.contains(view(finished), "[Next] new shift")
+}
+expect Str.contains(update(init(0), 1, "hint").notice, "Hint: brothy means Soup")
+    and update(update(init(0), 1, "hint"), 1, "hint") == update(init(0), 1, "hint")
+    and Str.contains(update(init(0), 1, "pizza").notice, "Choose Soup")
+    and Str.contains(view(init(0)), "Goal: match 6/8")
+    and Str.contains(view(play(0, ["a tart", "b tart", "a soup", "b soup", "a tart", "b tart"])), "DANGER")

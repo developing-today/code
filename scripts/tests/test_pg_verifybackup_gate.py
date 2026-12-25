@@ -1,4 +1,5 @@
 """pg_verifybackup gate tests (#27012)."""
+
 import importlib.util
 import sys
 import unittest
@@ -15,8 +16,10 @@ F = mod.FixtureOutcome
 
 def good(**kw):
     base = dict(
-        server_major=17, verifier_major=17,
-        drill_host="drill.internal", production_host="db.internal",
+        server_major=17,
+        verifier_major=17,
+        drill_host="drill.internal",
+        production_host="db.internal",
         drill_smoke_query="SELECT 1",
     )
     base.update(kw)
@@ -56,8 +59,10 @@ class PgVerifybackupGateTest(unittest.TestCase):
         self.assertTrue(any("smoke query" in f for f in findings))
 
     def test_fixture_matrix_both_directions(self):
-        outcomes = [F("valid-plain", False, 0),
-                    F("corrupt-tar", True, 1, "checksum mismatch")]
+        outcomes = [
+            F("valid-plain", False, 0),
+            F("corrupt-tar", True, 1, "checksum mismatch"),
+        ]
         self.assertEqual(mod.check_fixture_matrix(outcomes), [])
 
     def test_corrupt_fixture_passing_is_a_finding(self):

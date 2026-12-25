@@ -160,6 +160,7 @@ Model : {
     mini_boss_spawned : Bool,
     final_boss_spawned : Bool,
     final_boss_defeated : Bool,
+    wave_cleared : Bool,
     # Progression
     level : U64,
     xp : U64,
@@ -458,7 +459,7 @@ passive_name = |p| match p {
 passive_desc : PassiveId -> Str
 passive_desc = |p| match p {
     Might => "+20% weapon dmg"
-    Haste => "faster cooldowns"
+    Haste => "faster cooldowns, +1 dmg per level"
     Magnet => "+1 pickup radius"
     Armor => "-1 dmg taken, +10 shield"
     Luck => "+10% crit & better drops"
@@ -546,11 +547,13 @@ effective_dmg : Model, WeaponSlot -> U64
 effective_dmg = |m, slot| {
     base = weapon_base_dmg(slot.id) + sat_sub(slot.level, 1) * 2
     evo_mult = if slot.evolved { 16500 } else { 10000 }
+    # Haste levels that do not cut cooldown (2, 4) still pay +1 damage each,
+    # so no draft pick is dead.
     might_bonus = passive_level(m, Might) * 2000
     perk_bonus = if has_perk(m.meta, "might_core") { 1500 } else { 0 }
     draft_bonus = m.bonus_dmg_pct * 100
     scaled_evo = (base * evo_mult) / 10000
-    raw = (scaled_evo * (10000 + might_bonus + perk_bonus + draft_bonus)) / 10000
+    raw = (scaled_evo * (10000 + might_bonus + perk_bonus + draft_bonus)) / 10000 + passive_level(m, Haste)
     if raw == 0 { 1 } else { raw }
 }
 
@@ -657,6 +660,7 @@ fresh_run = |seed, cid, heat, meta, history, past_attempts, best_wave, best_kill
         mini_boss_spawned: Bool.False,
         final_boss_spawned: Bool.False,
         final_boss_defeated: Bool.False,
+        wave_cleared: Bool.False,
         level: 1,
         xp: 0,
         kills: 0,
@@ -672,7 +676,7 @@ fresh_run = |seed, cid, heat, meta, history, past_attempts, best_wave, best_kill
         bolts: [],
         fx: [],
         phase: "playing",
-        notice: "${char_name(cid)} ready! Survive 10 waves. WASD move, dash, step N.",
+        notice: "${char_name(cid)} ready! Goal: clear or survive 10 waves, kill the Warden. Buttons below; [hint] advises, [pause] freezes, [help] for legend.",
         death_cause: "",
         recorded_end: Bool.False,
         frames: [start_frame],
@@ -1067,10 +1071,16 @@ make_enemy = |id, kind, x, y, wave, heat| {
     { id, kind, x, y, hp, max_hp: hp, dmg, xp: base.xp, chill: 0, charge_cd: 0, shoot_cd: 2 }
 }
 
+# Past the Wave-10 timer the Warden fight cannot plateau: after a 12-tick
+# grace period, fresh spawns scale as if the wave kept rising (enrage).
+overtime_tier : Model -> U64
+overtime_tier = |m|
+    if m.endless or m.wave < max_waves { 0 } else { sat_sub(m.ticks, max_waves * wave_len) / wave_len }
+
 spawn_one : Model, EnemyKind -> Model
 spawn_one = |m, kind| {
     pos = edge_spawn_pos(m.rng)
-    e = make_enemy(m.next_enemy_id, kind, pos.x, pos.y, m.wave, m.heat)
+    e = make_enemy(m.next_enemy_id, kind, pos.x, pos.y, m.wave + overtime_tier(m), m.heat)
     {
         ..m,
         rng: pos.rng,
@@ -1098,6 +1108,15 @@ pick_wave_kind = |rng, wave| {
     { rng: r.rng, kind }
 }
 
+spawn_pack : Model, U64 -> Model
+spawn_pack = |m, count|
+    if count == 0 or List.len(m.enemies) >= 24 {
+        m
+    } else {
+        picked = pick_wave_kind(m.rng, m.wave)
+        spawn_pack(spawn_one({ ..m, rng: picked.rng }, picked.kind), count - 1)
+    }
+
 run_wave_director : Model -> Model
 run_wave_director = |m| {
     raw_wave = 1 + (sat_sub(m.ticks, 1) / wave_len)
@@ -1117,6 +1136,10 @@ run_wave_director = |m| {
     m_fb = if m_mb.wave >= 10 and !m_mb.final_boss_spawned {
         sp = spawn_one(m_mb, FinalBoss)
         { ..sp, final_boss_spawned: Bool.True, notice: "FINAL BOSS: Warden of Ash appears!" }
+    } else if m_mb.endless and m_mb.wave > 10 and m_mb.wave % 5 == 0 and next_wave > m.wave and !List.any(m_mb.enemies, |e| e.kind == FinalBoss or e.kind == MiniBoss) {
+        # Endless keeps its teeth: a fresh boss every 5 waves, HP-scaled by wave.
+        sp = spawn_one(m_mb, FinalBoss)
+        { ..sp, notice: "ENDLESS BOSS: Warden of Ash returns (Wave ${U64.to_str(m_mb.wave)})!" }
     } else {
         m_mb
     }
@@ -1317,7 +1340,13 @@ collect_pickups = |m| {
     }
     m_with_pickups = { ..after_mag.m, pickups: after_mag.kept }
     if res.chest and Health.is_alive(m_with_pickups.health) {
-        open_draft({ ..m_with_pickups, draft_from_chest: Bool.True }, Bool.True)
+        if List.is_empty(m_with_pickups.pending_draft) {
+            open_draft({ ..m_with_pickups, draft_from_chest: Bool.True }, Bool.True)
+        } else {
+            # A level draft opened this sweep: bank the chest instead of
+            # silently replacing (and losing) that draft.
+            { ..m_with_pickups, score: sat_add(m_with_pickups.score, 120), notice: "Chest banked +120 pts — finish this draft first: [1] [2] [3]" }
+        }
     } else {
         m_with_pickups
     }
@@ -1440,12 +1469,20 @@ apply_draft_choice = |m, idx|
                         { ..m, bonus_dmg_pct: sat_add(m.bonus_dmg_pct, 10), notice: "War Surge! +10% weapon dmg." }
                     }
                 }
-                Ok({
+                settled = {
                     ..applied,
                     pending_draft: [],
                     draft_from_chest: Bool.False,
                     phase: "playing",
-                })
+                }
+                if settled.xp >= xp_needed(settled.level) and Health.is_alive(settled.health) {
+                    # Overflow XP (big gem / magnet vacuum) earns its draft now,
+                    # not whenever the next gem happens to drop.
+                    chained = open_draft({ ..settled, level: settled.level + 1, xp: settled.xp - xp_needed(settled.level) }, Bool.False)
+                    Ok({ ..chained, notice: "${settled.notice} ${chained.notice}" })
+                } else {
+                    Ok(settled)
+                }
             }
         }
     }
@@ -1575,9 +1612,9 @@ finalize_run = |m, cleared| {
             past1
         }
         end_notice = if cleared {
-            "VICTORY! +${U64.to_str(total_shards)} shards. Type 'endless' or 'reset'."
+            "VICTORY! +${U64.to_str(total_shards)} shards. [endless] push on or [reset] new run."
         } else {
-            "${m.notice} (+${U64.to_str(total_shards)} shards)"
+            "${m.notice} (+${U64.to_str(total_shards)} shards) [reset] retry."
         }
         {
             ..m,
@@ -1587,6 +1624,8 @@ finalize_run = |m, cleared| {
             best_wave: max_u64_pair(m.best_wave, m.wave),
             best_kills: max_u64_pair(m.best_kills, m.kills),
             recorded_end: Bool.True,
+            pending_draft: [],
+            draft_from_chest: Bool.False,
             phase: if cleared { "victory" } else { "dead" },
             notice: end_notice,
         }
@@ -1594,6 +1633,28 @@ finalize_run = |m, cleared| {
 }
 
 Action : [Move(Dir), Wait, Dash(Dir)]
+
+# Emptying the arena is the fast lane: bonus points and the next wave's pack
+# right now, instead of waiting out the wave timer. wave_cleared stops the
+# same empty arena re-triggering before the pack lands; it re-arms once foes
+# are on the field again (see step_one_tick).
+maybe_wave_clear : Model -> Model
+maybe_wave_clear = |m| {
+    if m.phase != "playing" or !List.is_empty(m.enemies) or !List.is_empty(m.pending_draft) or m.wave_cleared or !Health.is_alive(m.health) or (!m.endless and m.final_boss_defeated) {
+        m
+    } else {
+        bonus = 25 + m.wave * 10
+        next_wave = if m.endless { m.wave + 1 } else { min_u64(max_waves, m.wave + 1) }
+        cleared = {
+            ..m,
+            wave: next_wave,
+            wave_cleared: Bool.True,
+            score: sat_add(m.score, bonus),
+            notice: if next_wave == m.wave { "Wave ${U64.to_str(m.wave)} cleared! +${U64.to_str(bonus)} pts — boss incoming!" } else { "Wave ${U64.to_str(m.wave)} cleared! +${U64.to_str(bonus)} pts — Wave ${U64.to_str(next_wave)} pack incoming!" },
+        }
+        if next_wave == m.wave { cleared } else { spawn_pack(cleared, 2) }
+    }
+}
 
 step_one_tick : Model, Action -> Model
 step_one_tick = |m, action| {
@@ -1607,7 +1668,11 @@ step_one_tick = |m, action| {
         m1 = match action {
             Move(dir) => {
                 p = move_xy(m0.px, m0.py, dir, 1)
-                { ..m0, px: p.x, py: p.y, facing: dir }
+                if p.x == m0.px and p.y == m0.py {
+                    { ..m0, facing: dir, notice: "Arena wall — turn or [dash] away." }
+                } else {
+                    { ..m0, px: p.x, py: p.y, facing: dir }
+                }
             }
             Wait => m0
             Dash(dir) => {
@@ -1642,8 +1707,10 @@ step_one_tick = |m, action| {
         } else {
             m5
         }
-        # 7. Wave director
-        m7 = if Health.is_alive(m6.health) { run_wave_director(m6) } else { m6 }
+        # 7. Wave-clear fast lane, then the wave director
+        m6b = if List.is_empty(m6.enemies) { m6 } else { { ..m6, wave_cleared: Bool.False } }
+        m_clear = maybe_wave_clear(m6b)
+        m7 = if Health.is_alive(m_clear.health) { run_wave_director(m_clear) } else { m_clear }
         # 8. Survival score & best tracking
         m8 = {
             ..m7,
@@ -1682,10 +1749,10 @@ push_path = |m, tok| { ..m, path: List.append(m.path, tok) }
 
 parse_dir_word : Str -> Try(Dir, [Invalid])
 parse_dir_word = |w| match w {
-    "w" | "k" | "up" | "n" => Ok(Up)
-    "s" | "j" | "down" => Ok(Down)
-    "a" | "h" | "left" => Ok(Left)
-    "d" | "l" | "right" | "e" => Ok(Right)
+    "w" | "k" | "up" | "n" | "north" => Ok(Up)
+    "s" | "j" | "down" | "south" => Ok(Down)
+    "a" | "h" | "left" | "west" => Ok(Left)
+    "d" | "l" | "right" | "e" | "east" => Ok(Right)
     _ => Err(Invalid)
 }
 
@@ -1714,27 +1781,143 @@ parse_char_word = |w| match w {
     _ => Err(Invalid)
 }
 
+
+# Contextual hint: one concrete next action for the current phase. Pure
+# advice from live state (nearest foe/loot, draft contents, HP, dash cd);
+# tokenized in the snapshot path ("I") so restore reproduces it exactly.
+dir_toward : U64, U64, U64, U64 -> Str
+dir_toward = |px, py, tx, ty|
+    if tx > px { "d" } else if tx < px { "a" } else if ty > py { "s" } else if ty < py { "w" } else { "." }
+
+dir_away : U64, U64, U64, U64 -> Str
+dir_away = |px, py, tx, ty|
+    if tx < px { "d" } else if tx > px { "a" } else if ty < py { "s" } else if ty > py { "w" } else { "d" }
+
+hint_notice : Model -> Str
+hint_notice = |m| {
+    if m.phase == "draft" {
+        scan = List.fold(m.pending_draft, { idx: 0, evo_pick: 0, heal_pick: 0 }, |acc, opt| {
+            next_idx = acc.idx + 1
+            match opt.kind {
+                Evolve(_) => { idx: next_idx, evo_pick: next_idx, heal_pick: acc.heal_pick }
+                BonusHeal => { idx: next_idx, evo_pick: acc.evo_pick, heal_pick: next_idx }
+                _ => { idx: next_idx, evo_pick: acc.evo_pick, heal_pick: acc.heal_pick }
+            }
+        })
+        if scan.evo_pick > 0 {
+            "Hint: [pick ${U64.to_str(scan.evo_pick)}] evolves a weapon — evolutions outscale plain levels."
+        } else if m.health.hp * 2 <= m.health.max_hp and scan.heal_pick > 0 {
+            "Hint: HP is low — [pick ${U64.to_str(scan.heal_pick)}] heals now; dead heroes draft nothing."
+        } else {
+            "Hint: [pick 1] is safe; prefer a new weapon early, passives that pair for evolution later."
+        }
+    } else if m.phase == "dead" {
+        "Hint: [next] starts seed ${U64.to_str(m.seed + 1)}, [reset] retries this seed, [shop] spends shards first."
+    } else if m.phase == "victory" {
+        "Hint: [next] (or [endless]) pushes Wave 11+ for score; [reset] banks the win and reruns."
+    } else if m.phase == "paused" {
+        "Hint: paused — [resume] when ready, [reset] abandons the run, [shop] still works."
+    } else {
+        adjacent = List.len(List.keep_if(m.enemies, |e| chebyshev(m.px, m.py, e.x, e.y) <= 1))
+        nearest_foe = List.fold(m.enemies, { found: Bool.False, x: m.px, y: m.py, dist: 999 }, |acc, e| {
+            d = chebyshev(m.px, m.py, e.x, e.y)
+            if d < acc.dist { { found: Bool.True, x: e.x, y: e.y, dist: d } } else { acc }
+        })
+        nearest_loot = List.fold(m.pickups, { found: Bool.False, x: m.px, y: m.py, dist: 999, kind: GemSmall }, |acc, pk| {
+            d = chebyshev(m.px, m.py, pk.x, pk.y)
+            if d < acc.dist { { found: Bool.True, x: pk.x, y: pk.y, dist: d, kind: pk.kind } } else { acc }
+        })
+        boss_up = List.any(m.enemies, |e| e.kind == FinalBoss or e.kind == MiniBoss)
+        if adjacent >= 2 and m.dash_cd == 0 {
+            "Hint: ${U64.to_str(adjacent)} foes adjacent — [dash ${dir_away(m.px, m.py, nearest_foe.x, nearest_foe.y)}] out before contact damage stacks."
+        } else if m.health.hp * 4 <= m.health.max_hp and nearest_loot.found and nearest_loot.kind == Heart {
+            "Hint: LOW HP — head [${dir_toward(m.px, m.py, nearest_loot.x, nearest_loot.y)}] toward the + heart."
+        } else if boss_up {
+            "Hint: boss up — keep 2-3 tiles of range, [dash] through bolts, clear adds so weapons focus."
+        } else if nearest_loot.found and nearest_loot.dist <= 4 {
+            "Hint: loot ${U64.to_str(nearest_loot.dist)} tiles away — head [${dir_toward(m.px, m.py, nearest_loot.x, nearest_loot.y)}] to bank it before the next pack."
+        } else if !nearest_foe.found {
+            "Hint: arena clear — [step 5] fast-forwards to the next pack (stops on draft/death)."
+        } else if nearest_foe.dist > 3 {
+            "Hint: nearest foe ${U64.to_str(nearest_foe.dist)} tiles away — close [${dir_toward(m.px, m.py, nearest_foe.x, nearest_foe.y)}] so auto-weapons connect, or [step 5]."
+        } else {
+            "Hint: weapons are in range — kite with w/a/s/d, save [dash] for chargers and surrounds."
+        }
+    }
+}
+
+# Phase-blocked inputs used to be silent no-ops (looks like a soft-lock);
+# every phase now answers with its actual buttons. Notice-only, never pushed
+# to the snapshot path, like help/shop.
+blocked_notice : Model -> Str
+blocked_notice = |m|
+    if m.phase == "draft" {
+        "Draft open — time frozen. Pick [1] [2] [3]."
+    } else if m.phase == "paused" {
+        "Paused — [resume] to continue or [reset] to abandon the run."
+    } else if m.phase == "dead" {
+        "Run over — [next] fresh seed, [reset] to retry, or [new ${U64.to_str(m.seed + 1)}]."
+    } else if m.phase == "victory" {
+        "Victory — [next]/[endless] to push on or [reset] for a new run."
+    } else {
+        "Not now — [help] lists the buttons."
+    }
+
 update : Model, U64, Str -> Model
 update = |m, _actor, raw| {
     line = lower_str(trim_str(raw))
     if Str.is_empty(line) or line == "tick" {
         m
-    } else if line == "help" {
-        { ..m, notice: "WASD/HJKL move | . wait | dash [dir] | step N | pick 1-3 | char <name> | heat <0-20> | shop | buy <id> | endless | reset" }
-    } else if line == "shop" {
+    } else if line == "help" or line == "?" or line == "commands" or line == "controls" {
+        { ..m, notice: "Goal: clear/survive 10 waves, kill the Warden. Move w/a/s/d or north/south/west/east, . wait, dash/dodge [dir], step 1-50, pick 1-3, hint, pause/resume, char/heat at T0, shop/buy, next/endless after victory, next/reset after death. Foes s/r/c/x/w/E/B; loot o/O gem + heart * magnet $ chest." }
+    } else if line == "shop" or line == "store" {
         items = Str.join_with(List.map(meta_shop, |p| {
             tag = if has_perk(m.meta, p.id) { "[owned]" } else { "${U64.to_str(p.cost)}sh" }
             "${p.id}(${tag})"
         }), " ")
         { ..m, notice: "Shards ${U64.to_str(m.meta.currency)}: ${items}" }
-    } else if line == "reset" {
-        fresh_run(m.seed, m.char_id, m.heat, m.meta, m.history, m.past_attempts, m.best_wave, m.best_kills, m.init_seed, List.append(m.path, "R"))
-    } else if line == "endless" {
+    } else if line == "hint" or line == "tip" {
+        push_path({ ..m, notice: hint_notice(m) }, "I")
+    } else if line == "pause" or line == "p" {
+        if m.phase == "playing" {
+            push_path({ ..m, phase: "paused", notice: "Paused — time frozen. [resume] to continue, [hint] for advice, [reset] to abandon." }, "P")
+        } else if m.phase == "draft" {
+            { ..m, notice: "Draft already freezes time — pick [1] [2] [3]." }
+        } else {
+            { ..m, notice: blocked_notice(m) }
+        }
+    } else if line == "resume" or line == "unpause" {
+        if m.phase == "paused" {
+            push_path({ ..m, phase: "playing", notice: "Resumed — Wave ${U64.to_str(m.wave)}, ${U64.to_str(List.len(m.enemies))} foes on the field." }, "U")
+        } else {
+            { ..m, notice: "Not paused — [pause] freezes a live run." }
+        }
+    } else if line == "next" {
+        # Canonicalizes to the legacy tokens (E / N<seed>) so old snapshots
+        # and restore equality are untouched.
         if m.phase == "victory" {
             m1 = { ..m, endless: Bool.True, phase: "playing", recorded_end: Bool.False, notice: "Endless mode engaged! Push beyond Wave 10." }
             push_path(m1, "E")
+        } else if m.phase == "dead" {
+            ns = m.seed + 1
+            fresh_run(ns, m.char_id, m.heat, m.meta, m.history, m.past_attempts, m.best_wave, m.best_kills, m.init_seed, List.append(m.path, "N${U64.to_str(ns)}"))
+        } else if m.phase == "draft" {
+            { ..m, notice: "Draft open — time frozen. Pick [1] [2] [3]." }
+        } else if m.phase == "paused" {
+            { ..m, notice: blocked_notice(m) }
         } else {
+            { ..m, notice: "Next unlocks at run end — clear Wave 10, or [step 5] to fast-forward." }
+        }
+    } else if line == "reset" or line == "restart" or line == "retry" or line == "again" or line == "r" {
+        fresh_run(m.seed, m.char_id, m.heat, m.meta, m.history, m.past_attempts, m.best_wave, m.best_kills, m.init_seed, List.append(m.path, "R"))
+    } else if line == "endless" or line == "continue" {
+        if m.phase == "victory" {
+            m1 = { ..m, endless: Bool.True, phase: "playing", recorded_end: Bool.False, notice: "Endless mode engaged! Push beyond Wave 10." }
+            push_path(m1, "E")
+        } else if m.phase == "playing" {
             { ..m, notice: "Clear Wave 10 first to unlock Endless mode." }
+        } else {
+            { ..m, notice: blocked_notice(m) }
         }
     } else {
         parts = List.keep_if(split_on_byte(line, 32), |s| !Str.is_empty(s))
@@ -1747,56 +1930,75 @@ update = |m, _actor, raw| {
 
 dispatch_cmd : Model, Str, List(Str) -> Model
 dispatch_cmd = |m, cmd, parts| match cmd {
-    "w" | "a" | "s" | "d" | "h" | "j" | "k" | "l" | "up" | "down" | "left" | "right" =>
+    "w" | "a" | "s" | "d" | "h" | "j" | "k" | "l" | "n" | "e" | "up" | "down" | "left" | "right" | "north" | "south" | "west" | "east" =>
         match parse_dir_word(cmd) {
             Ok(dir) =>
                 if m.phase == "playing" {
                     push_path(step_one_tick(m, Move(dir)), dir_code(dir))
                 } else {
-                    m
+                    { ..m, notice: blocked_notice(m) }
                 }
             Err(_) => m
         }
-    "." | "wait" | "x" =>
+    "move" | "go" =>
+        match List.get(parts, 1) {
+            Ok(dw) => match parse_dir_word(dw) {
+                Ok(dir) =>
+                    if m.phase == "playing" {
+                        push_path(step_one_tick(m, Move(dir)), dir_code(dir))
+                    } else {
+                        { ..m, notice: blocked_notice(m) }
+                    }
+                Err(_) => { ..m, notice: "Usage: move w|a|s|d (or north/south/west/east)" }
+            }
+            Err(_) => { ..m, notice: "Usage: move w|a|s|d (or north/south/west/east)" }
+        }
+    "." | "wait" | "x" | "stay" | "hold" | "z" =>
         if m.phase == "playing" {
             push_path(step_one_tick(m, Wait), ".")
         } else {
-            m
+            { ..m, notice: blocked_notice(m) }
         }
-    "dash" | "space" =>
+    "dash" | "space" | "shift" | "dodge" | "roll" =>
         if m.phase != "playing" {
-            m
+            { ..m, notice: blocked_notice(m) }
         } else {
-            dir = match List.get(parts, 1) {
+            match List.get(parts, 1) {
                 Ok(dw) => match parse_dir_word(dw) {
-                    Ok(d) => d
-                    Err(_) => m.facing
+                    Ok(dir) => push_path(step_one_tick(m, Dash(dir)), "D${dir_code(dir)}")
+                    Err(_) => { ..m, notice: "Usage: dash w|a|s|d (bad direction — no tick spent)" }
                 }
-                Err(_) => m.facing
+                Err(_) => push_path(step_one_tick(m, Dash(m.facing)), "D${dir_code(m.facing)}")
             }
-            push_path(step_one_tick(m, Dash(dir)), "D${dir_code(dir)}")
         }
-    "step" =>
+    "step" | "advance" | "fast" | "ff" =>
         if m.phase != "playing" {
-            m
+            { ..m, notice: blocked_notice(m) }
         } else {
-            n = match List.get(parts, 1) {
+            match List.get(parts, 1) {
                 Ok(ns) => match parse_u64_strict(ns) {
-                    Ok(v) => min_u64(50, max_u64_pair(1, v))
-                    Err(_) => 1
+                    Ok(v) =>
+                        if v >= 1 and v <= 50 {
+                            push_path(run_steps(m, v), "T${U64.to_str(v)}")
+                        } else {
+                            { ..m, notice: "Usage: step 1..50 (no ticks spent)" }
+                        }
+                    Err(_) => { ..m, notice: "Usage: step 1..50 (no ticks spent)" }
                 }
-                Err(_) => 1
+                Err(_) => push_path(run_steps(m, 1), "T1")
             }
-            push_path(run_steps(m, n), "T${U64.to_str(n)}")
         }
     "1" | "2" | "3" =>
         handle_pick(m, cmd)
-    "pick" =>
+    "pick1" => handle_pick(m, "1")
+    "pick2" => handle_pick(m, "2")
+    "pick3" => handle_pick(m, "3")
+    "pick" | "choose" | "draft" =>
         match List.get(parts, 1) {
             Ok(ns) => handle_pick(m, ns)
             Err(_) => { ..m, notice: "Usage: pick 1 | 2 | 3" }
         }
-    "char" =>
+    "char" | "character" | "hero" =>
         if m.ticks > 0 or m.phase != "playing" {
             { ..m, notice: "Switch character at tick 0 (or after reset)." }
         } else {
@@ -1811,7 +2013,7 @@ dispatch_cmd = |m, cmd, parts| match cmd {
                 Err(_) => { ..m, notice: "Usage: char vanguard|arcanist|bulwark" }
             }
         }
-    "heat" =>
+    "heat" | "ascension" =>
         if m.ticks > 0 or m.phase != "playing" {
             { ..m, notice: "Set heat 0..20 at tick 0 (or after reset)." }
         } else {
@@ -1829,7 +2031,7 @@ dispatch_cmd = |m, cmd, parts| match cmd {
                 Err(_) => { ..m, notice: "Usage: heat <0..20>" }
             }
         }
-    "buy" =>
+    "buy" | "unlock" =>
         match List.get(parts, 1) {
             Ok(pid) => match find_perk_by_id(pid) {
                 Err(_) => { ..m, notice: "Unknown perk '${pid}'. Type 'shop'." }
@@ -1839,22 +2041,30 @@ dispatch_cmd = |m, cmd, parts| match cmd {
                     Err(EmptyUnlockId) => m
                     Ok(next_meta) => {
                         tok = "B${U64.to_str(perk.idx)}"
-                        push_path({ ..m, meta: next_meta, notice: "Unlocked ${perk.name} (${perk.desc})!" }, tok)
+                        # Vitality applies now, not only on the next run.
+                        next_health = if perk.id == "vitality" {
+                            { ..m.health, max_hp: m.health.max_hp + 20, hp: m.health.hp + 20 }
+                        } else { m.health }
+                        push_path({ ..m, meta: next_meta, health: next_health, notice: "Unlocked ${perk.name} (${perk.desc})!" }, tok)
                     }
                 }
             }
             Err(_) => { ..m, notice: "Usage: buy <perk_id> (type 'shop')" }
         }
-    "new" =>
+    "new" | "seed" =>
         match List.get(parts, 1) {
             Ok(ss) => match parse_u64_strict(ss) {
                 Ok(ns) => {
                     tok = "N${U64.to_str(ns)}"
                     fresh_run(ns, m.char_id, m.heat, m.meta, m.history, m.past_attempts, m.best_wave, m.best_kills, m.init_seed, List.append(m.path, tok))
                 }
-                Err(_) => { ..m, notice: "Usage: new <seed_number>" }
+                Err(_) => { ..m, notice: "Usage: new [seed_number]" }
             }
-            Err(_) => { ..m, notice: "Usage: new <seed_number>" }
+            Err(_) => {
+                ns = m.seed + 1
+                tok = "N${U64.to_str(ns)}"
+                fresh_run(ns, m.char_id, m.heat, m.meta, m.history, m.past_attempts, m.best_wave, m.best_kills, m.init_seed, List.append(m.path, tok))
+            }
         }
     _ => { ..m, notice: "Unknown command '${cmd}'. Type 'help'." }
 }
@@ -1890,6 +2100,9 @@ replay_token = |m, tok| {
     else if tok == "." { Ok(update(m, 1, ".")) }
     else if tok == "1" or tok == "2" or tok == "3" { Ok(update(m, 1, tok)) }
     else if tok == "R" { Ok(update(m, 1, "reset")) }
+    else if tok == "I" { Ok(update(m, 1, "hint")) }
+    else if tok == "P" { Ok(update(m, 1, "pause")) }
+    else if tok == "U" { Ok(update(m, 1, "resume")) }
     else if tok == "E" { Ok(update(m, 1, "endless")) }
     else {
         bytes = Str.to_utf8(tok)
@@ -2037,6 +2250,79 @@ render_loadout = |m| {
     "W: ${ws}  |  P: ${ps}"
 }
 
+
+# Live score / wave progress: where the run stands and what ends the wave.
+progress_line : Model -> Str
+progress_line = |m| {
+    next_at = m.wave * wave_len + 1
+    remaining = sat_sub(next_at, m.ticks)
+    elapsed = sat_sub(wave_len, min_u64(wave_len, remaining))
+    bar = Str.join_with(List.map([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], |i| if i < elapsed { "=" } else { "-" }), "")
+    wave_of = if m.endless { "" } else { "/${U64.to_str(max_waves)}" }
+    next_label = if remaining == 0 { "overtime" } else { "next in ${U64.to_str(remaining)}t" }
+    goal = if m.endless {
+        "endless — boss every 5 waves"
+    } else if m.wave >= max_waves {
+        if m.final_boss_defeated { "extract ready" } else { "kill the Warden to win" }
+    } else if m.wave == 4 {
+        "Mini-Boss next wave"
+    } else if m.wave == 9 {
+        "Final Boss next wave"
+    } else {
+        "clear arena or survive to advance"
+    }
+    "Score ${U64.to_str(m.score)}  Wave ${U64.to_str(m.wave)}${wave_of} [${bar}] ${U64.to_str(elapsed)}/${U64.to_str(wave_len)}  Foes ${U64.to_str(List.len(m.enemies))}  ${next_label}  Goal: ${goal}  Best W${U64.to_str(m.best_wave)}/${U64.to_str(m.best_kills)}k"
+}
+
+# One prioritized warning line ("" when nothing is about to hurt).
+warning_line : Model -> Str
+warning_line = |m| {
+    boss = List.fold(m.enemies, { found: Bool.False, label: "", hp: 0, max_hp: 0 }, |acc, e|
+        if e.kind == FinalBoss or e.kind == MiniBoss {
+            { found: Bool.True, label: if e.kind == FinalBoss { "Warden of Ash" } else { "Iron Juggernaut" }, hp: e.hp, max_hp: e.max_hp }
+        } else {
+            acc
+        }
+    )
+    adjacent = List.len(List.keep_if(m.enemies, |e| chebyshev(m.px, m.py, e.x, e.y) <= 1))
+    charger = List.any(m.enemies, |e| e.kind == Charger and e.charge_cd == 1)
+    tier = overtime_tier(m)
+    enrage_at = (max_waves + 1) * wave_len
+    w1 = if m.phase == "playing" and Health.is_alive(m.health) and m.health.hp * 4 <= m.health.max_hp {
+        ["LOW HP ${U64.to_str(m.health.hp)}/${U64.to_str(m.health.max_hp)} — [dash] out, grab + hearts"]
+    } else {
+        []
+    }
+    w2 = List.concat(w1, if boss.found { ["BOSS ${boss.label} HP ${U64.to_str(boss.hp)}/${U64.to_str(boss.max_hp)}"] } else { [] })
+    w3 = List.concat(w2, if charger { ["Charger winding up — move or [dash]!"] } else { [] })
+    w4 = List.concat(w3, if adjacent >= 3 { ["Surrounded by ${U64.to_str(adjacent)} foes!"] } else { [] })
+    w5 = List.concat(w4, if tier > 0 {
+        ["ENRAGE +${U64.to_str(tier)}: new spawns scale as Wave ${U64.to_str(m.wave + tier)}"]
+    } else if !m.endless and m.wave >= max_waves and !m.final_boss_defeated and m.ticks < enrage_at and enrage_at - m.ticks <= 6 {
+        ["Warden enrages in ${U64.to_str(enrage_at - m.ticks)}t — finish it!"]
+    } else {
+        []
+    })
+    if List.is_empty(w5) { "" } else { "! DANGER: ${Str.join_with(w5, " | ")}\n" }
+}
+
+# Declared actions for the current phase: every bracket is a real command.
+button_row : Model -> Str
+button_row = |m|
+    if m.phase == "draft" {
+        "[1] [2] [3] [hint] [help] [reset]"
+    } else if m.phase == "paused" {
+        "[resume] [hint] [shop] [help] [reset]"
+    } else if m.phase == "victory" {
+        "[next] [endless] [reset] [new ${U64.to_str(m.seed + 1)}] [hint] [shop] [help]"
+    } else if m.phase == "dead" {
+        "[next] [reset] [new ${U64.to_str(m.seed + 1)}] [hint] [shop] [help]"
+    } else if m.ticks == 0 {
+        "[w] [a] [s] [d] [.] [dash] [step 5] [char arcanist] [char bulwark] [heat 1] [hint] [pause] [shop] [help]"
+    } else {
+        "[w] [a] [s] [d] [.] [dash] [step 5] [hint] [pause] [shop] [help] [reset]"
+    }
+
 view : Model -> Str
 view = |m| {
     mode = if m.endless { "ENDLESS" } else { "Wave ${U64.to_str(m.wave)}/${U64.to_str(max_waves)}" }
@@ -2051,15 +2337,18 @@ view = |m| {
         choices = List.map_with_index(m.pending_draft, |opt, i|
             "  [${U64.to_str(i + 1)}] ${opt.title} — ${opt.detail}"
         )
-        "DRAFT:\n${Str.join_with(choices, "\n")}"
+        "DRAFT (time frozen):\n${Str.join_with(choices, "\n")}"
     } else if m.phase == "victory" {
-        "VICTORY! Type 'endless' for Wave 11+ or 'reset' for a new run."
+        "VICTORY! [next]/[endless] for Wave 11+ or [reset] for a new run."
     } else if m.phase == "dead" {
-        "GAME OVER (Best W${U64.to_str(m.best_wave)}, ${U64.to_str(m.best_kills)} kills). Type 'reset' to retry."
+        "GAME OVER (Best W${U64.to_str(m.best_wave)}, ${U64.to_str(m.best_kills)} kills). [next] fresh seed or [reset] to retry."
+    } else if m.phase == "paused" {
+        "PAUSED — time frozen. [resume] to continue."
     } else {
-        "WASD move | . wait | dash [dir] (cd ${U64.to_str(m.dash_cd)}) | step N | shop | reset"
+        dash_label = if m.dash_cd == 0 { "READY" } else { "cd ${U64.to_str(m.dash_cd)}" }
+        "Dash ${dash_label} | move w/a/s/d, . wait, dash [dir], step N fast-forward"
     }
-    "${header}\n${stats}\n${board}\n${loadout}\n${m.notice}\n${footer}"
+    "${header}\n${stats}\n${progress_line(m)}\n${board}\n${loadout}\n${warning_line(m)}${m.notice}\n${footer}\nButtons: ${button_row(m)}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -2149,7 +2438,7 @@ records = |m| {
     ], ",")
 }
 
-# ── Test Suite (36 Oracles) ─────────────────────────────────────────────
+# ── Test Suite (49 Oracles) ─────────────────────────────────────────────
 
 play_cmds : Model, List(Str) -> Model
 play_cmds = |start, cmds| List.fold(cmds, start, |m, c| update(m, 1, c))
@@ -2494,4 +2783,160 @@ expect {
         Str.contains(view(run), "HORDE VANGUARD") and
         Str.contains(wants(run), "subscribe") and
         run == play_cmds(init(0), ["d", "d", "dash d", "step 4"])
+}
+
+# 38. Quarter fixes: every Haste level pays (damage), Vitality applies on buy,
+# endless mode spawns a boss every 5 waves.
+expect {
+    slot = { id: Nova, level: 1, cd: 0, evolved: Bool.False }
+    h1 = { ..init(0), passives: [{ id: Haste, level: 1 }] }
+    h2 = { ..init(0), passives: [{ id: Haste, level: 2 }] }
+    effective_dmg(h2, slot) > effective_dmg(h1, slot) and effective_cd(h2, slot) <= effective_cd(h1, slot)
+}
+expect {
+    rich = { ..init(0), meta: Progression.earn_currency(init(0).meta, 50) }
+    bought = update(rich, 1, "buy vitality")
+    bought.health.max_hp == rich.health.max_hp + 20 and bought.health.hp == rich.health.hp + 20 and
+        update(bought, 1, "reset").health.max_hp == bought.health.max_hp
+}
+expect {
+    m0 = { ..init(0), endless: Bool.True, wave: 14, ticks: 15 * wave_len, phase: "playing", enemies: [], mini_boss_spawned: Bool.True, final_boss_spawned: Bool.True }
+    m1 = run_wave_director(m0)
+    m1.wave == 15 and List.any(m1.enemies, |e| e.kind == FinalBoss)
+}
+
+# 39. Button row declares real actions; aliases canonicalize for snapshots;
+# phase-blocked inputs answer instead of silently no-oping.
+expect {
+    m = init(0)
+    alias = play_cmds(m, ["north", "move d", "hold", "dodge"])
+    drafted = open_draft({ ..m, level: 2 }, Bool.False)
+    blocked = update(drafted, 1, "d")
+    dead_blocked = update({ ..m, phase: "dead" }, 1, "d")
+    Str.contains(view(m), "Buttons: [w] [a] [s] [d] [.] [dash] [step 5]") and
+        Str.contains(view(m), "Score 0") and Str.contains(view(m), "Wave 1/10") and
+        alias.ticks == 4 and restore(snapshot(alias)) == alias and
+        blocked.ticks == drafted.ticks and Str.contains(blocked.notice, "Draft open") and
+        Str.contains(dead_blocked.notice, "[reset]")
+}
+
+# 40. Wave-clear oracle: emptying the arena pays a bonus, advances the wave
+# at once with a fresh pack, and cannot chain-skip the next wave.
+expect {
+    m0 = { ..init(0), enemies: [], pickups: [] }
+    cleared = update(m0, 1, ".")
+    again = update(cleared, 1, ".")
+    cleared.wave == 2 and cleared.score == 37 and Str.contains(cleared.notice, "cleared") and
+        List.len(cleared.enemies) >= 2 and again.wave == 2
+}
+
+# 41. Completion oracle: killing the Warden in a real tick wins the run,
+# clears any draft the loot opened, and endless/continue re-enters cleanly.
+expect {
+    boss = { id: 99, kind: FinalBoss, x: 11, y: 6, hp: 1, max_hp: 180, dmg: 11, xp: 30, chill: 0, charge_cd: 0, shoot_cd: 0 }
+    m0 = {
+        ..init(0),
+        ticks: 110,
+        wave: 10,
+        mini_boss_spawned: Bool.True,
+        final_boss_spawned: Bool.True,
+        enemies: [boss],
+        pickups: [],
+    }
+    won = update(m0, 1, ".")
+    endless = update(won, 1, "continue")
+    won.phase == "victory" and won.final_boss_defeated and List.is_empty(won.pending_draft) and
+        won.score >= 500 and Str.contains(view(won), "[endless]") and
+        endless.endless and endless.phase == "playing" and List.is_empty(endless.pending_draft)
+}
+
+# 42. Overflow XP chains drafts; a chest in the same sweep as a level-up is
+# banked for points instead of overwriting the level draft.
+expect {
+    drafted = open_draft({ ..init(0), level: 2, xp: 20 }, Bool.False)
+    picked = update(drafted, 1, "pick 1")
+    chest_sweep = collect_pickups({
+        ..init(0),
+        pickups: [{ kind: GemBig, x: 10, y: 6, val: 6 }, { kind: Chest, x: 10, y: 6, val: 1 }],
+    })
+    picked.level == 3 and picked.phase == "draft" and List.len(picked.pending_draft) == 3 and
+        chest_sweep.level == 2 and chest_sweep.phase == "draft" and chest_sweep.score == 198
+}
+
+# 43. Wave-10 overtime enrage scales fresh spawns; warnings surface low HP,
+# a winding charger, and the live foe count.
+expect {
+    base = spawn_one({ ..init(0), wave: 10, ticks: 110, enemies: [] }, Shambler)
+    late_m = { ..init(0), wave: 10, ticks: 200, enemies: [] }
+    late = spawn_one(late_m, Shambler)
+    base_hp = List.fold(base.enemies, 0, |_acc, e| e.max_hp)
+    late_hp = List.fold(late.enemies, 0, |_acc, e| e.max_hp)
+    charger = { id: 98, kind: Charger, x: 12, y: 6, hp: 10, max_hp: 10, dmg: 5, xp: 2, chill: 0, charge_cd: 1, shoot_cd: 0 }
+    hurt = { ..init(0), health: (Health.apply_damage(init(0).health, 80)).state, enemies: [charger] }
+    overtime_tier(late_m) == 6 and late_hp > base_hp and
+        Str.contains(view(hurt), "LOW HP") and Str.contains(view(hurt), "Charger winding") and
+        Str.contains(view(hurt), "Foes 1")
+}
+
+# 44. Restart/new aliases keep snapshot round-trips (canonical path tokens).
+expect {
+    run = play_cmds(init(9), ["d", "restart", "d"])
+    fresh = update(run, 1, "new")
+    run.ticks == 1 and run.px == 11 and restore(snapshot(run)) == run and
+        fresh.seed == 10 and fresh.ticks == 0 and restore(snapshot(fresh)) == fresh
+}
+
+# 45. Lose to completion in a real tick: contact damage at 1 HP ends the
+# run, GAME OVER offers [next], and next starts the fresh seed cleanly.
+expect {
+    brute = { id: 97, kind: Elite, x: 10, y: 6, hp: 500, max_hp: 500, dmg: 50, xp: 6, chill: 0, charge_cd: 0, shoot_cd: 0 }
+    m0 = {
+        ..init(7),
+        ticks: 30,
+        wave: 3,
+        health: (Health.apply_damage(init(7).health, 99)).state,
+        enemies: [brute],
+        pickups: [],
+    }
+    dead = update(m0, 1, ".")
+    nxt = update(dead, 1, "next")
+    dead.phase == "dead" and dead.health.hp == 0 and Str.contains(view(dead), "GAME OVER") and
+        Str.contains(view(dead), "[next]") and nxt.phase == "playing" and nxt.ticks == 0 and
+        nxt.seed == 8 and nxt.health.hp == 100
+}
+
+# 46. Hint/pause/resume: advice costs no tick, pause freezes movement,
+# resume re-enters, and the whole sequence snapshot-round-trips (I/P/U).
+expect {
+    m0 = init(0)
+    hinted = update(m0, 1, "hint")
+    paused = update(hinted, 1, "pause")
+    blocked = update(paused, 1, "d")
+    resumed = update(paused, 1, "resume")
+    seq = play_cmds(m0, ["hint", "d", "pause", "resume", "hint"])
+    hinted.ticks == 0 and Str.contains(hinted.notice, "Hint:") and
+        paused.phase == "paused" and Str.contains(view(paused), "[resume]") and
+        blocked.ticks == paused.ticks and blocked.px == paused.px and
+        Str.contains(blocked.notice, "Paused") and resumed.phase == "playing" and
+        restore(snapshot(seq)) == seq and Str.contains(snapshot(seq), "I,d,P,U,I")
+}
+
+# 47. Dropped inputs now answer without spending a tick (bad dash dir,
+# step 0 / step 51 / step abc); DANGER banner and draft hint surface.
+expect {
+    m0 = init(0)
+    bad_dash = update(m0, 1, "dash q")
+    bad_step = update(m0, 1, "step 0")
+    big_step = update(m0, 1, "step 51")
+    word_step = update(m0, 1, "step abc")
+    charger = { id: 96, kind: Charger, x: 12, y: 6, hp: 10, max_hp: 10, dmg: 5, xp: 2, chill: 0, charge_cd: 1, shoot_cd: 0 }
+    hurt = { ..init(0), health: (Health.apply_damage(init(0).health, 80)).state, enemies: [charger] }
+    drafted = open_draft({ ..m0, level: 2 }, Bool.False)
+    draft_hint = update(drafted, 1, "hint")
+    bad_dash.ticks == 0 and Str.contains(bad_dash.notice, "Usage: dash") and
+        bad_step.ticks == 0 and big_step.ticks == 0 and word_step.ticks == 0 and
+        Str.contains(big_step.notice, "step 1..50") and
+        Str.contains(view(hurt), "DANGER:") and Str.contains(view(hurt), "LOW HP") and
+        draft_hint.phase == "draft" and Str.contains(draft_hint.notice, "Hint:") and
+        Str.contains(view(m0), "[hint] [pause]")
 }

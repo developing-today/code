@@ -230,6 +230,19 @@ StepClock := {}.{
             }
         }
     }
+
+    ## Whether any NextTick assist steps have been taken on this clock.
+    is_assisted : ClockState -> Bool
+    is_assisted = |state| state.next_tick_count > 0
+
+    ## Remaining time units until the next simulation tick fires.
+    remaining_to_next_tick : ClockState -> U64
+    remaining_to_next_tick = |state|
+        if state.cursor.carry < state.period {
+            state.period - state.cursor.carry
+        } else {
+            0
+        }
 }
 
 JsonAtom : [UintAtom(U64), BoolAtom(Bool), StrAtom(Str)]

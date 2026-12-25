@@ -39,3 +39,8 @@ This supplement synthesizes `rustc` per-function `#[target_feature]` code genera
 - [Code Generation Attributes -- The Rust Reference](https://doc.rust-lang.org/reference/attributes/codegen.html)
 - [Linkage (`crt-static`) -- The Rust Reference](https://doc.rust-lang.org/reference/linkage.html)
 - [Conditional Compilation (`target_feature`) -- The Rust Reference](https://doc.rust-lang.org/reference/conditional-compilation.html)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | `SIGILL` crashes on older CPUs | Enabling ISA extensions globally via `-C target-feature=+avx2` or calling `#[target_feature]` functions without runtime CPU checks | Guard `#[target_feature]` calls with runtime feature detection (e.g., `is_x86_feature_detected!`) and scalar fallbacks |
+  | MSVC CRT mismatch linker errors (`/MT` vs `/MD`) | Compiling bundled C/C++ dependencies with default dynamic CRT while Rust links `+crt-static` | Propagate `#[cfg(target_feature = "crt-static")]` / `CARGO_CFG_TARGET_FEATURE` into `build.rs` C/C++ compiler flags |
+  | Assuming `-C target-feature=+crt-static` produced a fully static binary on unsupported targets | Targets without static CRT support silently ignore `+crt-static` | Verify linked shared libraries in CI (`ldd` / `readelf -d` / `dumpbin /dependents`) |

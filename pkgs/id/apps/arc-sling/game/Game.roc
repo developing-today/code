@@ -92,6 +92,9 @@ Model : {
     blocks_broken : U64,
     collapses : U64,
     score : U64,
+    entry_score : U64,
+    entry_blocks_broken : U64,
+    entry_collapses : U64,
     show_preview : Bool,
     overlay : Overlay.Timeline,
     attempt_seq : U64,
@@ -535,6 +538,9 @@ init = |seed| {
         blocks_broken: 0,
         collapses: 0,
         score: 0,
+        entry_score: 0,
+        entry_blocks_broken: 0,
+        entry_collapses: 0,
         show_preview: Bool.True,
         overlay: Overlay.empty_with_cap(64),
         attempt_seq: 0,
@@ -546,8 +552,29 @@ init = |seed| {
     }
 }
 
+# Advancing to a fresh stage banks the current totals as the entry snapshot;
+# retrying restores that snapshot so stage points cannot be farmed by
+# clear -> retry -> re-clear (or bank-then-fail -> retry).
 load_stage : Model, U64, Str -> Model
 load_stage = |m, stage_num, note| {
+    load_stage_with_entry(
+        { ..m, entry_score: m.score, entry_blocks_broken: m.blocks_broken, entry_collapses: m.collapses },
+        stage_num,
+        note,
+    )
+}
+
+retry_stage : Model, Str -> Model
+retry_stage = |m, note| {
+    load_stage_with_entry(
+        { ..m, score: m.entry_score, blocks_broken: m.entry_blocks_broken, collapses: m.entry_collapses },
+        m.stage,
+        note,
+    )
+}
+
+load_stage_with_entry : Model, U64, Str -> Model
+load_stage_with_entry = |m, stage_num, note| {
     def = stage_def(stage_num)
     {
         ..m,
@@ -1134,20 +1161,38 @@ apply_cmd = |m, cmd| {
         sp = !m.show_preview
         msg = if sp { "Preview arc ON." } else { "Preview arc OFF." }
         { ..m, show_preview: sp, inspect: "", notice: msg }
-    } else if cmd == "up" or cmd == "u" {
+    } else if cmd == "up" or cmd == "u" or cmd == "w" or cmd == "^" {
         ang = clamp_i64(m.angle + 5, min_angle, max_angle)
         { ..m, angle: ang, inspect: "", notice: "Angle set to ${I64.to_str(ang)} deg." }
-    } else if cmd == "down" or cmd == "d" {
+    } else if cmd == "down" or cmd == "s" or cmd == "v" {
         ang = clamp_i64(m.angle - 5, min_angle, max_angle)
         { ..m, angle: ang, inspect: "", notice: "Angle set to ${I64.to_str(ang)} deg." }
-    } else if cmd == "right" or cmd == "+" {
+    } else if cmd == "right" or cmd == "+" or cmd == "d" or cmd == ">" {
         pwr = clamp_i64(m.power + 5, min_power, max_power)
         { ..m, power: pwr, inspect: "", notice: "Power set to ${I64.to_str(pwr)}%." }
-    } else if cmd == "left" or cmd == "-" {
+    } else if cmd == "left" or cmd == "-" or cmd == "a" or cmd == "<" {
         pwr = clamp_i64(m.power - 5, min_power, max_power)
         { ..m, power: pwr, inspect: "", notice: "Power set to ${I64.to_str(pwr)}%." }
-    } else if cmd == "fire" or cmd == "f" or cmd == "space" {
+    } else if cmd == "fine-up" or cmd == "fine up" {
+        ang = clamp_i64(m.angle + 1, min_angle, max_angle)
+        { ..m, angle: ang, inspect: "", notice: "Angle set to ${I64.to_str(ang)} deg (fine)." }
+    } else if cmd == "fine-down" or cmd == "fine down" {
+        ang = clamp_i64(m.angle - 1, min_angle, max_angle)
+        { ..m, angle: ang, inspect: "", notice: "Angle set to ${I64.to_str(ang)} deg (fine)." }
+    } else if cmd == "fine-right" or cmd == "fine right" {
+        pwr = clamp_i64(m.power + 1, min_power, max_power)
+        { ..m, power: pwr, inspect: "", notice: "Power set to ${I64.to_str(pwr)}% (fine)." }
+    } else if cmd == "fine-left" or cmd == "fine left" {
+        pwr = clamp_i64(m.power - 1, min_power, max_power)
+        { ..m, power: pwr, inspect: "", notice: "Power set to ${I64.to_str(pwr)}% (fine)." }
+    } else if cmd == "fire" or cmd == "f" or cmd == "space" or cmd == "shoot" or cmd == "launch" {
         cmd_fire(m)
+    } else if cmd == "hint" {
+        cmd_hint(m)
+    } else if cmd == "goal" {
+        { ..m, inspect: "", notice: goal_line(m) }
+    } else if cmd == "score" {
+        { ..m, inspect: "", notice: "Score ${U64.to_str(m.score)} | stars ${U64.to_str(total_stars(m.stage_stars))}/18 | grade ${grade(m)} | cleared ${U64.to_str(m.stages_cleared)}/6." }
     } else if cmd == "stone" {
         cmd_select_ammo(m, StdStone)
     } else if cmd == "heavy" {
@@ -1158,9 +1203,9 @@ apply_cmd = |m, cmd| {
         cmd_next_stage(m)
     } else if cmd == "retry" or cmd == "restart" {
         def = stage_def(m.stage)
-        load_stage(m, m.stage, "Retrying stage ${U64.to_str(def.num)}: ${def.name}.")
+        retry_stage(m, "Retrying stage ${U64.to_str(def.num)}: ${def.name}. Score restored to stage entry (${U64.to_str(m.entry_score)}).")
     } else if cmd == "reset" {
-        init(m.seed)
+        reset_campaign(m, m.seed, Bool.True)
     } else if Str.starts_with(cmd, "angle ") {
         arg = Str.drop_prefix(cmd, "angle ")
         cmd_set_angle(m, arg)
@@ -1182,11 +1227,148 @@ apply_cmd = |m, cmd| {
     } else if Str.starts_with(cmd, "seed ") {
         arg = Str.trim(Str.drop_prefix(cmd, "seed "))
         match RocText.canonical_u64(arg) {
-            Ok(n) => init(n)
+            Ok(n) => reset_campaign(m, n, Bool.False)
             Err(_) => { ..m, notice: "Usage: seed <non-negative integer>." }
         }
+    } else if cmd == "angle" or cmd == "ang" {
+        { ..m, notice: "Usage: angle <5..85> (now ${I64.to_str(m.angle)} deg)." }
+    } else if cmd == "power" or cmd == "pow" {
+        { ..m, notice: "Usage: power <10..100> (now ${I64.to_str(m.power)}%)." }
+    } else if cmd == "ammo" or cmd == "shot" {
+        { ..m, notice: "Usage: ammo <stone|heavy|split> (now ${ammo_slug(m.ammo)})." }
+    } else if cmd == "seed" {
+        { ..m, notice: "Usage: seed <non-negative integer> (now ${U64.to_str(m.seed)})." }
     } else {
-        { ..m, inspect: "", notice: "Unknown cmd '${cmd}'. Try 'help'." }
+        { ..m, inspect: "", notice: "Unknown cmd '${cmd}'. Try 'hint', 'fire', or 'help'." }
+    }
+}
+
+# Lane UV: campaign restart keeps the player's setup (preview toggle, and on
+# a same-seed reset the current aim) instead of silently dropping it. The
+# command tape is kept too, so AS1 snapshot replay reproduces the restart
+# exactly (a bare init() here would lose the preserved setup on restore).
+reset_campaign : Model, U64, Bool -> Model
+reset_campaign = |m, seed, keep_aim| {
+    fresh = init(seed)
+    {
+        ..fresh,
+        show_preview: m.show_preview,
+        angle: if keep_aim { m.angle } else { fresh.angle },
+        power: if keep_aim { m.power } else { fresh.power },
+        command_log: m.command_log,
+        notice: "Campaign restart, seed ${U64.to_str(fresh.seed)}: Stage 1 Glass Outpost. Goal: clear 1 target.",
+    }
+}
+
+# Campaign grade from total stars (max 18): the win/lose verdict line.
+grade_for : U64 -> Str
+grade_for = |stars| {
+    if stars >= 16 { "S" }
+    else if stars >= 13 { "A" }
+    else if stars >= 10 { "B" }
+    else if stars >= 7 { "C" }
+    else if stars >= 6 { "D" }
+    else { "F" }
+}
+
+grade : Model -> Str
+grade = |m| grade_for(total_stars(m.stage_stars))
+
+# Always-visible goal / DANGER line under the playfield.
+goal_line : Model -> Str
+goal_line = |m| {
+    def = stage_def(m.stage)
+    t_left = targets_remaining(m.blocks)
+    if m.phase == "won" {
+        "Goal complete: campaign cleared! Grade ${grade(m)} (${U64.to_str(total_stars(m.stage_stars))}/18 stars, ${U64.to_str(m.score)} pts). Next = new seed."
+    } else {
+        match m.stage_state {
+            Cleared => "Goal met: stage ${U64.to_str(m.stage)} cleared. Next for stage ${U64.to_str(m.stage + 1)}."
+            Failed => "Goal missed: ${U64.to_str(t_left)} target(s) left. Next/retry to run it back."
+            Playing =>
+                if m.shots_left <= 1 {
+                    "DANGER: last shot, ${U64.to_str(t_left)} target(s) left! 'hint' lines one up (-50 pts)."
+                } else if m.shots_left <= t_left {
+                    "DANGER: ${U64.to_str(m.shots_left)} shots for ${U64.to_str(t_left)} targets - every shot must count."
+                } else {
+                    "Goal: clear ${U64.to_str(t_left)} target(s) in ${U64.to_str(m.shots_left)} shots (3 stars <=${U64.to_str(def.par3)}, 2 stars <=${U64.to_str(def.par2)})."
+                }
+        }
+    }
+}
+
+# Hint: grid-search (5 deg / 5% steps, current ammo first, then heavy,
+# split, stone) for a shot that actually removes a target, and line it up.
+# Costs 50 pts (floored at 0) so it is a real arcade trade, not a free win;
+# the search is deterministic, so the AS1 tape replays it exactly.
+hint_find : Model, Ammo, I64, I64 -> Try({ angle : I64, power : I64, ammo : Ammo }, [NoneFound])
+hint_find = |m, ammo, ang, pwr| {
+    if ang > 75 {
+        Err(NoneFound)
+    } else if pwr > 100 {
+        hint_find(m, ammo, ang + 5, 45)
+    } else {
+        sim = simulate_shot(ang, pwr, m.wind, ammo, m.blocks)
+        if targets_remaining(sim.blocks) < targets_remaining(m.blocks) {
+            Ok({ angle: ang, power: pwr, ammo })
+        } else {
+            hint_find(m, ammo, ang, pwr + 5)
+        }
+    }
+}
+
+hint_search : Model -> Try({ angle : I64, power : I64, ammo : Ammo }, [NoneFound])
+hint_search = |m| {
+    match hint_find(m, m.ammo, 15, 45) {
+        Ok(sol) => Ok(sol)
+        Err(_) =>
+            if m.heavy_left > 0 and m.ammo != Heavy {
+                match hint_find(m, Heavy, 15, 45) {
+                    Ok(sol) => Ok(sol)
+                    Err(_) => hint_search_split(m)
+                }
+            } else {
+                hint_search_split(m)
+            }
+    }
+}
+
+hint_search_split : Model -> Try({ angle : I64, power : I64, ammo : Ammo }, [NoneFound])
+hint_search_split = |m| {
+    if m.split_left > 0 and m.ammo != Split {
+        match hint_find(m, Split, 15, 45) {
+            Ok(sol) => Ok(sol)
+            Err(_) => hint_find(m, StdStone, 15, 45)
+        }
+    } else if m.ammo != StdStone {
+        hint_find(m, StdStone, 15, 45)
+    } else {
+        Err(NoneFound)
+    }
+}
+
+cmd_hint : Model -> Model
+cmd_hint = |m| {
+    match m.stage_state {
+        Cleared => { ..m, notice: "Stage cleared - no hint needed. Type 'next'." }
+        Failed => { ..m, notice: "Out of shots - type 'next' to retry, then 'hint'." }
+        Playing =>
+            match hint_search(m) {
+                Ok(sol) => {
+                    cost = if m.score >= 50 { 50.U64 } else { m.score }
+                    cost_note = if cost > 0 { " (-${U64.to_str(cost)} pts)" } else { "" }
+                    {
+                        ..m,
+                        angle: sol.angle,
+                        power: sol.power,
+                        ammo: sol.ammo,
+                        score: m.score - cost,
+                        inspect: "",
+                        notice: "Hint${cost_note}: ${ammo_slug(sol.ammo)} ${I64.to_str(sol.angle)}d ${I64.to_str(sol.power)}% lined up (wind ${fmt_wind_num(m.wind)}). Fire!",
+                    }
+                }
+                Err(_) => { ..m, inspect: "", notice: "Hint: no direct target hit in the grid - break a support pillar, try heavy, mind wind ${fmt_wind_num(m.wind)}." }
+            }
     }
 }
 
@@ -1248,14 +1430,22 @@ cmd_next_stage = |m| {
     match m.stage_state {
         Cleared =>
             if m.stage >= total_stages {
-                { ..m, phase: "won", notice: "Campaign complete! All 6 stages cleared. Type 'reset' to replay." }
+                # Finish no longer dead-ends: Next starts a fresh campaign
+                # on the next seed (new wind), keeping the preview setup.
+                fresh = reset_campaign(m, m.seed + 1, Bool.False)
+                { ..fresh, notice: "Grade ${grade(m)} campaign done (${U64.to_str(total_stars(m.stage_stars))}/18 stars, ${U64.to_str(m.score)} pts). New campaign seed ${U64.to_str(fresh.seed)}!" }
             } else {
                 next_num = m.stage + 1
                 def = stage_def(next_num)
                 load_stage(m, next_num, "Stage ${U64.to_str(def.num)}: ${def.name} (wind ${fmt_wind_num(stage_wind(m.seed, def.num, def.wind_range))}).")
             }
-        Failed => { ..m, notice: "Stage failed. Type 'retry' to try again or 'reset'." }
-        Playing => { ..m, notice: "Clear all targets before advancing to the next stage." }
+        # Loss no longer dead-ends either: Next runs the stage back
+        # (same entry-snapshot restore as retry, ghosts retained).
+        Failed => {
+            def = stage_def(m.stage)
+            retry_stage(m, "Next: retrying stage ${U64.to_str(def.num)}: ${def.name}. Score restored to stage entry (${U64.to_str(m.entry_score)}).")
+        }
+        Playing => { ..m, notice: "Clear all targets first. ${goal_line(m)}" }
     }
 }
 
@@ -1263,7 +1453,7 @@ cmd_fire : Model -> Model
 cmd_fire = |m| {
     match m.stage_state {
         Cleared => { ..m, notice: "Stage cleared! Type 'next' for next stage or 'retry'." }
-        Failed => { ..m, notice: "Out of shots! Type 'retry' to replay stage or 'reset'." }
+        Failed => { ..m, notice: "Out of shots! Type 'next' to retry the stage or 'reset'." }
         Playing => {
             if m.shots_left == 0 {
                 { ..m, stage_state: Failed, phase: "failed", notice: "Out of shots! Type 'retry' to try again." }
@@ -1334,14 +1524,15 @@ cmd_fire = |m| {
                 }
                 collapse_tag = if sim.collapses > 0 { " Collapse x${U64.to_str(sim.collapses)}!" } else { "" }
                 split_tag = if sim.split_fired { " Split x3!" } else { "" }
+                danger_tag = if !cleared_now and !out_of_shots and next_shots_left == 1 { " DANGER: last shot!" } else { "" }
                 msg = if cleared_now and m.stage >= total_stages {
-                    "VICTORY! Citadel cleared (${U64.to_str(earned_stars)}*)."
+                    "VICTORY! Citadel cleared (${U64.to_str(earned_stars)}*). Grade ${grade_for(total_stars(next_stage_stars))} - type 'next' for a new seed."
                 } else if cleared_now {
                     "STAGE ${U64.to_str(m.stage)} CLEARED! ${U64.to_str(earned_stars)}* +${U64.to_str(clear_bonus)}. Type 'next'."
                 } else if out_of_shots {
-                    "Out of shots (${U64.to_str(left_targets)} target left). Type 'retry'."
+                    "Out of shots (${U64.to_str(left_targets)} target left). Type 'next' to retry."
                 } else {
-                    "${ammo_slug(fired_ammo)} hit ${sim.cause}: broke ${U64.to_str(sim.blocks_broken)}.${split_tag}${collapse_tag}"
+                    "${ammo_slug(fired_ammo)} hit ${sim.cause}: broke ${U64.to_str(sim.blocks_broken)}.${split_tag}${collapse_tag} Tgt ${U64.to_str(left_targets)} left, ${U64.to_str(next_shots_left)} shot(s) left.${danger_tag}"
                 }
                 {
                     ..m,
@@ -1512,8 +1703,9 @@ view_main = |m| {
     ground = "  +----------------------------------------------------------------+"
     axis = "   0         10        20        30        40        50        60"
     notice_line = clip_line("> ${m.notice}", max_view_cols)
-    hint = "Cmd: angle/power | up/dn/lt/rt | stone/heavy/split | p | fire | next | help"
-    all_lines = List.concat(List.concat(header, rows), [ground, axis, notice_line, clip_line(hint, max_view_cols)])
+    goal = clip_line(goal_line(m), max_view_cols)
+    buttons = "[^] [v] [<] [>] [FIRE] [Stone] [Heavy] [Split] [Hint] [Next] [Retry] [Reset]"
+    all_lines = List.concat(List.concat(header, rows), [ground, axis, goal, notice_line, clip_line(buttons, max_view_cols)])
     Str.join_with(all_lines, "\n")
 }
 
@@ -1522,13 +1714,16 @@ view_help = |m| {
     header = status_header(m)
     body = [
         "--- ARC SLING COMMANDS ---",
-        "  angle <5..85> | up | down   Adjust launch angle (+/- 5 deg)",
-        "  power <10..100> | +/-       Adjust launch power (left/right also)",
+        "  w/s or ^/v angle, a/d or </> power (+/-5; fine-up etc. = +/-1)",
+        "  angle <5..85> | power <10..100>  Set aim directly",
         "  preview | p                 Toggle trajectory preview dots (.)",
         "  stone | heavy | split       Choose shot type (or: ammo <type>)",
-        "  fire | f | space            Launch projectile through seeded wind",
-        "  next | n                    Advance after clearing a stage",
-        "  retry | reset               Retry current stage or restart campaign",
+        "  fire | shoot | launch       Launch projectile through seeded wind",
+        "  hint                        Line up a target shot (-50 pts)",
+        "  next | n                    Next stage; after a loss, retry it;",
+        "                              after victory, a new-seed campaign",
+        "  retry | reset               Retry stage / restart (keeps setup)",
+        "  goal | score                Goal + DANGER line / score + grade",
         "  seed <n>                    Start deterministic run with seed n",
         "  overlay | replays           Inspect multi-replay ghost arcs",
         "  legend | records | help     Symbols, JSON export, or this help",
@@ -1632,6 +1827,7 @@ records = |m| {
         "\"total_stages\":${U64.to_str(total_stages)}",
         "\"stages_cleared\":${U64.to_str(m.stages_cleared)}",
         "\"stars\":${U64.to_str(stars)}",
+        "\"grade\":${JsonText.quote(grade(m))}",
         "\"stage_stars\":[${stars_json}]",
         "\"score\":${U64.to_str(m.score)}",
         "\"shots_fired\":${U64.to_str(m.total_shots_fired)}",
@@ -2117,4 +2313,97 @@ expect {
         Str.contains(v_main, "ARC SLING") and
         Str.contains(v_main, "Y") and
         Str.contains(v_main, "T")
+}
+
+# 37. Retry cannot farm score: clear stage 1, retry, re-clear with the same
+#     shot — score/blocks/collapses equal the first clear, never double.
+#     Advancing with `next` banks the cleared totals as the new entry.
+expect {
+    s0 = init(0)
+    match find_clearing_shot(s0, StdStone, 20, 50) {
+        Err(_) => Bool.False
+        Ok(sol) => {
+            cmds = ["angle ${I64.to_str(sol.angle)}", "power ${I64.to_str(sol.power)}", "fire"]
+            cleared = play(s0, cmds)
+            retried = update(cleared, 1, "retry")
+            recleared = play(retried, cmds)
+            advanced = update(cleared, 1, "next")
+            cleared.stage_state == Cleared and cleared.score > 0 and
+                retried.score == 0 and retried.blocks_broken == 0 and retried.collapses == 0 and
+                recleared.score == cleared.score and
+                recleared.blocks_broken == cleared.blocks_broken and
+                advanced.stage == 2 and advanced.entry_score == cleared.score and
+                update(advanced, 1, "retry").score == cleared.score
+        }
+    }
+}
+
+# Lane RE: WASD aim (d is power, not down), fine aim, button hint.
+expect {
+    s0 = init(0)
+    update(s0, 1, "w").angle == update(s0, 1, "up").angle and
+        update(s0, 1, "d").power == update(s0, 1, "right").power and
+        update(s0, 1, "fine-up").angle == s0.angle + 1 and
+        Str.contains(view(s0), "[FIRE]")
+}
+
+# Lane UV: hint lines up a real target shot, costs points, replays on tape.
+expect {
+    hinted = update(init(0), 1, "hint")
+    fired = update(hinted, 1, "fire")
+    Str.contains(hinted.notice, "Hint") and hinted.score == 0 and
+        targets_remaining(fired.blocks) < targets_remaining(init(0).blocks) and
+        same_model(restore(snapshot(hinted)), hinted) and
+        update({ ..init(0), score: 120 }, 1, "hint").score == 70
+}
+
+# Lane UV: next after a loss retries the stage; next after victory starts
+# a new-seed campaign with the grade reported (no finish dead-end).
+expect {
+    failed = play(init(0), ["angle 85", "power 10", "fire", "fire", "fire", "fire"])
+    retried = update(failed, 1, "next")
+    won = { ..init(0), stage: 6, stages_cleared: 6, stage_state: Cleared, phase: "won", stage_stars: [3, 3, 3, 3, 3, 3], score: 9000 }
+    fresh = update(won, 1, "next")
+    failed.stage_state == Failed and retried.stage_state == Playing and
+        retried.stage == 1 and retried.shots_left == 4 and
+        grade(won) == "S" and grade(init(0)) == "F" and
+        fresh.seed == 1 and fresh.stage == 1 and fresh.stage_state == Playing and
+        fresh.score == 0 and Str.contains(fresh.notice, "Grade S") and
+        Str.contains(records(won), "\"grade\":\"S\"")
+}
+
+# Lane UV: goal/DANGER line and full button row are declared in view text.
+expect {
+    v = view(init(0))
+    danger = view({ ..init(0), shots_left: 1 })
+    Str.contains(v, "Goal: clear 1 target(s) in 4 shots") and
+        Str.contains(danger, "DANGER: last shot") and
+        Str.contains(v, "[Hint]") and Str.contains(v, "[Retry]") and
+        Str.contains(v, "[Reset]") and Str.contains(v, "[FIRE]") and
+        view_is_clean(v) and view_is_clean(danger)
+}
+
+# Lane UV: word aliases fire/aim, bare words explain usage, unknown is loud.
+expect {
+    s0 = init(0)
+    update(s0, 1, "shoot").shots_left == 3 and
+        update(s0, 1, "launch").shots_left == 3 and
+        update(s0, 1, "fine up").angle == s0.angle + 1 and
+        Str.contains(update(s0, 1, "angle").notice, "Usage: angle") and
+        Str.contains(update(s0, 1, "power").notice, "Usage: power") and
+        Str.contains(update(s0, 1, "ammo").notice, "Usage: ammo") and
+        Str.contains(update(s0, 1, "bogus").notice, "Unknown cmd 'bogus'") and
+        Str.contains(update(s0, 1, "goal").notice, "Goal: clear") and
+        Str.contains(update(s0, 1, "score").notice, "grade F")
+}
+
+# Lane UV: reset/seed keep the preview setup (reset also keeps aim) and
+# the AS1 snapshot still round-trips through the restart.
+expect {
+    reset = play(init(0), ["preview", "angle 60", "reset"])
+    reseeded = play(init(0), ["preview", "seed 7"])
+    !reset.show_preview and reset.angle == 60 and reset.stage == 1 and
+        reset.score == 0 and same_model(restore(snapshot(reset)), reset) and
+        !reseeded.show_preview and reseeded.seed == 7 and reseeded.angle == 45 and
+        same_model(restore(snapshot(reseeded)), reseeded)
 }

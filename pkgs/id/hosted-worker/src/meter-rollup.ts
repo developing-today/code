@@ -18,6 +18,7 @@ import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
 import { HDR_TENANT_DATABASE_ID } from "./tenant-worker-binding.ts";
 import { HDR_BINDING, HDR_JURISDICTION, HDR_ROUTED } from "./user-do.ts";
 import { type Jurisdiction, type TenantWorkerNamespaceLike, parseJurisdiction, tenantWorkerStub } from "./routing.ts";
+import { WFP_READINESS_NAME, dailyRequestDelta, parsePreviousRollup, wfpReadiness } from "./wfp-readiness.ts";
 
 /** Set only by the worker's own rollup calls; the front door strips it. */
 export const HDR_METER_ROLLUP = "x-meter-rollup";
@@ -57,6 +58,12 @@ interface DriverState {
   done: boolean;
   written: number;
   failures: number;
+  /** Today's tally for the Workers for Platforms readiness record
+   * (#30203): bindings whose requests rose since their last rollup,
+   * bindings with no earlier rollup, and their requests a day. */
+  active: number;
+  first_seen: number;
+  daily_requests: number;
 }
 
 interface ListStatement {
@@ -65,7 +72,20 @@ interface ListStatement {
   run?(): Promise<unknown>;
 }
 
-const fresh = (day: string): DriverState => ({ v: 1, day, after: "", done: false, written: 0, failures: 0 });
+const fresh = (day: string): DriverState => ({
+  v: 1,
+  day,
+  after: "",
+  done: false,
+  written: 0,
+  failures: 0,
+  active: 0,
+  first_seen: 0,
+  daily_requests: 0,
+});
+
+const tallyField = (value: unknown): number | null =>
+  value === undefined ? 0 : typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 
 async function readState(db: TenancyDatabase, day: string): Promise<DriverState> {
   const row = await db
@@ -87,7 +107,14 @@ async function readState(db: TenancyDatabase, day: string): Promise<DriverState>
       Number.isSafeInteger(s.failures) &&
       s.failures >= 0
     ) {
-      return s;
+      // A state saved before the readiness tally carries none: count
+      // from zero for the rest of the day's pass.
+      const active = tallyField(s.active);
+      const firstSeen = tallyField(s.first_seen);
+      const daily = tallyField(s.daily_requests);
+      if (active !== null && firstSeen !== null && daily !== null) {
+        return { ...s, active, first_seen: firstSeen, daily_requests: daily };
+      }
     }
   } catch {
     // a malformed state restarts today's pass
@@ -95,12 +122,16 @@ async function readState(db: TenancyDatabase, day: string): Promise<DriverState>
   return fresh(day);
 }
 
-async function writeState(db: TenancyDatabase, state: DriverState): Promise<void> {
+async function writeMeta(db: TenancyDatabase, name: string, value: unknown): Promise<void> {
   const stmt = db
     .prepare("INSERT INTO meta (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value")
-    .bind(METER_DRIVER_NAME, JSON.stringify(state)) as unknown as ListStatement;
+    .bind(name, JSON.stringify(value)) as unknown as ListStatement;
   if (typeof stmt.run !== "function") throw new Error("tenancy registry cannot write");
   await stmt.run();
+}
+
+async function writeState(db: TenancyDatabase, state: DriverState): Promise<void> {
+  await writeMeta(db, METER_DRIVER_NAME, state);
 }
 
 function requirePositiveInt(name: string, value: number): number {
@@ -174,19 +205,24 @@ export async function meterTick(
   const concurrency = requirePositiveInt("concurrency", opts.concurrency ?? DEFAULT_METER_CONCURRENCY);
   const registry = new TenancyRegistry(db);
   const state = await readState(db, day);
+  const wasDone = state.done;
   while (!state.done && budget > 0) {
     const limit = Math.min(page, budget);
     const rows =
       (
         await (
           db.prepare(
-            "SELECT binding_id, account_id FROM binding WHERE binding_id > ? AND status = 'active' ORDER BY binding_id LIMIT ?",
+            // The account's last rollup comes with the page, so the
+            // readiness tally compares without a read per binding.
+            `SELECT b.binding_id AS binding_id, b.account_id AS account_id, a.meter_rollup AS previous
+               FROM binding b LEFT JOIN account a ON a.account_id = b.account_id
+              WHERE b.binding_id > ? AND b.status = 'active' ORDER BY b.binding_id LIMIT ?`,
           ) as unknown as ListStatement
         )
           .bind(state.after, limit)
-          .all<{ binding_id: string; account_id?: string | null }>()
+          .all<{ binding_id: string; account_id?: string | null; previous?: string | null }>()
       ).results ?? [];
-    const outcomes = new Array<{ bindingId: string; ok: boolean }>(rows.length);
+    const outcomes = new Array<{ bindingId: string; ok: boolean; daily?: number | null }>(rows.length);
     let cursor = 0;
     const workerCount = Math.min(concurrency, rows.length);
     await Promise.all(
@@ -211,7 +247,8 @@ export async function meterTick(
                   ).bind(JSON.stringify(rollup), bindingId);
             if (typeof stmt.run !== "function") throw new Error("tenancy registry cannot write");
             await stmt.run();
-            outcomes[index] = { bindingId, ok: true };
+            const daily = dailyRequestDelta(parsePreviousRollup(row.previous), day, rollup.requests);
+            outcomes[index] = { bindingId, ok: true, daily };
           } catch {
             // A binding that cannot report keeps yesterday's rollup; the
             // failure count tells an operator how many were missed today.
@@ -221,8 +258,14 @@ export async function meterTick(
       }),
     );
     for (const outcome of outcomes) {
-      if (outcome.ok) state.written++;
-      else state.failures++;
+      if (outcome.ok) {
+        state.written++;
+        if (outcome.daily === null || outcome.daily === undefined) state.first_seen++;
+        else if (outcome.daily > 0) {
+          state.active++;
+          state.daily_requests += outcome.daily;
+        }
+      } else state.failures++;
       state.after = outcome.bindingId;
     }
     budget -= rows.length;
@@ -230,5 +273,24 @@ export async function meterTick(
     if (rows.length === 0) break;
   }
   await writeState(db, state);
+  // The day's pass is complete: record what Workers for Platforms
+  // would cost at this traffic (#30203). A failure here leaves the
+  // rollups written; tomorrow's pass writes the record again.
+  if (state.done && !wasDone) {
+    try {
+      await writeMeta(
+        db,
+        WFP_READINESS_NAME,
+        wfpReadiness(day, {
+          tenants: state.written,
+          active: state.active,
+          firstSeen: state.first_seen,
+          dailyRequests: state.daily_requests,
+        }),
+      );
+    } catch (e) {
+      console.error("wfp readiness write failed", e instanceof Error ? e.message : String(e));
+    }
+  }
   return state;
 }

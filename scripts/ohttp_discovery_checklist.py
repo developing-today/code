@@ -10,6 +10,7 @@ target or fingerprint individual clients. This module validates
 one client discovery profile and returns stable finding codes;
 empty means dynamic discovery may be enabled.
 """
+
 from __future__ import annotations
 
 MAX_REDIRECT_CACHE_SECONDS = 24 * 3600
@@ -73,7 +74,8 @@ def discovery_may_be_enabled(record):
 
 def _good():
     return {
-        "discovery": "svcb", "ohttp_svcparam": True,
+        "discovery": "svcb",
+        "ohttp_svcparam": True,
         "dohpath": "/dns-query{?dns}",
         "gateway_well_known": True,
         "redirect_cache_seconds": 3600,
@@ -88,8 +90,9 @@ def _good():
 
 def _self_check():
     assert validate_ohttp_discovery(_good()) == []
-    bad = dict(_good(), key_fingerprint_https="sha256:xyz",
-               key_fetch_sends_credentials=True)
+    bad = dict(
+        _good(), key_fingerprint_https="sha256:xyz", key_fetch_sends_credentials=True
+    )
     codes = validate_ohttp_discovery(bad)
     assert "key-fingerprint-mismatch" in codes
     assert "key-fetch-sends-credentials" in codes

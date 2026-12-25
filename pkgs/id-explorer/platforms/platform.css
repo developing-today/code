@@ -2,8 +2,7 @@
   color-scheme: dark;
   background: var(--id-bg, #0b1420);
   color: var(--id-text, #ecf5ff);
-  font:
-    16px / 1.55 var(--id-font, system-ui, sans-serif);
+  font: 16px / 1.55 var(--id-font, system-ui, sans-serif);
 }
 * {
   box-sizing: border-box;
@@ -16,11 +15,8 @@ body {
 main {
   width: min(720px, 100%);
   margin: clamp(16px, 4vw, 42px) auto;
-  padding:
-    max(0px, env(safe-area-inset-top, 0px))
-    max(4%, env(safe-area-inset-right, 0px))
-    max(16px, env(safe-area-inset-bottom, 0px))
-    max(4%, env(safe-area-inset-left, 0px));
+  padding: max(0px, env(safe-area-inset-top, 0px)) max(4%, env(safe-area-inset-right, 0px))
+    max(16px, env(safe-area-inset-bottom, 0px)) max(4%, env(safe-area-inset-left, 0px));
   overflow-wrap: anywhere;
 }
 nav {
@@ -111,8 +107,10 @@ button:first-child {
   background: #8bf4ca;
   color: #112f30;
 }
-button:hover {
-  border-color: #f6cc7f;
+@media (hover: hover) {
+  button:hover {
+    border-color: #f6cc7f;
+  }
 }
 button:disabled {
   opacity: 0.55;

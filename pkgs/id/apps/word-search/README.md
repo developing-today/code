@@ -10,9 +10,11 @@ is selected, and the game ends when all displayed words are found.
 
 Coordinates are row-major cell indices from 0 through 99. Use
 `select <start-index> <end-index>` in text/stdio, or tap the start and end cells
-in the web/world board; endpoints may be given in either order. Invalid,
-non-straight, non-target, and out-of-range paths are
-ignored without changing state. The `reset` command repeats the same deal.
+in the web/world board; endpoints may be given in either order. Invalid and out-of-range paths are ignored; a straight path that
+misses every target counts a mistake (-10). Found words score
+100 + 10 per letter; **hint** (or the [Hint] button) reveals a
+target's first cell for -25. WASD moves a keyboard cursor and **X**
+anchors/selects at it; [Hint] [Reset] buttons sit under the board. The `reset` command repeats the same deal.
 
 `Game.deal(seed, words)` normalizes ASCII letters to uppercase, ignores empty,
 malformed, duplicate, or overlong words, and deterministically omits any word

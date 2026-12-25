@@ -9,7 +9,13 @@ import midway.HistorySave
 # numbers every wall with its count of neighbouring bulbs. A solver counts the
 # answers and the next number in the seed's chain is tried until a puzzle has
 # exactly one. The player wins when every white cell is lit, no bulb shines on
-# another and every wall touches its number of bulbs.
+# another and every wall touches its number of bulbs, within the move budget:
+# par is the answer's bulb count plus four, and the budget's slack shrinks as
+# the level rises. Next after a win deals a fresh puzzle one level harder;
+# Next after running out of moves retries the same puzzle one level easier;
+# Reset restarts the current puzzle at the current level. A cursor (arrow
+# buttons, WASD, or direction words) can be moved and toggled/marked/cleared,
+# and every rejected press answers with a notice instead of silence.
 
 Puzzle : {
     number : U64,
@@ -24,10 +30,20 @@ Undo : { cell : U64, mark : U8 }
 Command : [
     Reset,
     NewPuzzle,
+    NextPuzzle,
     SetMark(U64, U8),
     Toggle(U64),
+    ToggleCursor,
+    MarkCursor(U8),
+    MoveCursor(U8),
+    CursorTo(U64),
     UndoLast,
+    Hint,
+    HintRefused,
+    Help,
+    Status,
     Invalid,
+    Silent,
 ]
 
 Model : {
@@ -41,6 +57,9 @@ Model : {
     undo : List(Undo),
     moves : U64,
     won : Bool,
+    lost : Bool,
+    level : U64,
+    cursor : U64,
     message : Str,
     history : List(Str),
 }
@@ -75,8 +94,20 @@ cell_count = 49
 no_cell : U64
 no_cell = 49
 
-help_line : Str
-help_line = "bulb B3, mark B3 or clear B3 sets a cell, B3 alone toggles a bulb, undo, new, reset"
+## The button row follows the state: no dead Hint/arrows once solved, and
+## only the recovery buttons once out of moves.
+help_line : Model -> Str
+help_line = |model| {
+    buttons =
+        if model.won {
+            "[Next] [Reset] [Undo]"
+        } else if model.lost {
+            "[Undo] [Next] [Reset]"
+        } else {
+            "[<] [^] [v] [>] [Hint] [Undo] [Next] [Reset]"
+        }
+    "bulb B3, mark B3 or clear B3 sets a cell, B3 toggles, arrows/WASD move the cursor, bulb/mark/clear alone act on it, hint, undo, next, reset, help\n${buttons}"
+}
 
 intro : Str
 intro = "Light every white cell: bulbs shine along rows and columns to the walls, never on another bulb, and each wall's number counts its bulbs."
@@ -87,11 +118,12 @@ all_cells = List.map_with_index(List.repeat(0, cell_count), |_zero, i| i)
 # --- the puzzle ------------------------------------------------------------------
 
 init : U64 -> Model
-init = |seed| puzzle_model(seed, seed)
+init = |seed| puzzle_model(seed, seed, 1)
 
-puzzle_model : U64, U64 -> Model
-puzzle_model = |seed, wanted| {
+puzzle_model : U64, U64, U64 -> Model
+puzzle_model = |seed, wanted, level| {
     made = unique_puzzle(wanted, 0)
+    first_white = List.first(List.keep_if(all_cells, |c| !(List.get(made.black, c) ?? Bool.True))) ?? 0
     {
         seed: seed,
         puzzle: made.number,
@@ -103,6 +135,9 @@ puzzle_model = |seed, wanted| {
         undo: [],
         moves: 0,
         won: Bool.False,
+        lost: Bool.False,
+        level: level,
+        cursor: first_white,
         message: intro,
         history: [],
     }
@@ -290,8 +325,78 @@ walls_right = |model| List.count_if(wall_cells(model), |c| List.count_if(neighbo
 solved : Model -> Bool
 solved = |model| lit_count(model) == white_count(model) and glare_count(model) == 0 and walls_right(model) == List.len(wall_cells(model))
 
+# --- goal, par, budget, danger -----------------------------------------------------
+
+## Par: the answer's bulbs plus four spare changes for marks and corrections.
+par : Model -> U64
+par = |model| List.count_if(model.bulbs, |b| b) + 4
+
+## The move budget: par plus slack that shrinks two per level (18 at level 1,
+## floor 6 from level 7). Solving must land on or before the budget move.
+budget : Model -> U64
+budget = |model| par(model) + (if model.level >= 7 { 6 } else { 20 - model.level * 2 })
+
+moves_left : Model -> U64
+moves_left = |model| if model.moves < budget(model) { budget(model) - model.moves } else { 0 }
+
+wall_bulbs : Model, U64 -> U64
+wall_bulbs = |model, c| List.count_if(neighbours(c), |n| is_bulb(model, n))
+
+## Walls already over their clue.
+overfull_walls : Model -> List(U64)
+overfull_walls = |model| List.keep_if(wall_cells(model), |c| wall_bulbs(model, c) > clue_at(model, c).to_u64())
+
+## Walls that can no longer reach their clue: every open neighbour is a
+## white cell with no mark yet.
+starved_walls : Model -> List(U64)
+starved_walls = |model| List.keep_if(wall_cells(model), |c| {
+    open = List.count_if(neighbours(c), |n| !is_wall(model, n) and mark_at(model, n) == 0)
+    wall_bulbs(model, c) + open < clue_at(model, c).to_u64()
+})
+
+## Dark cells nothing can light any more: the cell and everything in its
+## rays is marked no-bulb (a bulb there would have lit it).
+stranded_dark : Model -> List(U64)
+stranded_dark = |model| List.keep_if(all_cells, |c| {
+    !is_wall(model, c) and !is_lit(model, c) and mark_at(model, c) != 0 and List.all(rays_of(model, c), |k| mark_at(model, k) != 0)
+})
+
+## Human-readable reasons the position is in trouble, empty when on track.
+danger_reasons : Model -> List(Str)
+danger_reasons = |model| {
+    glare = if glare_count(model) > 0 { ["${glare_count(model).to_str()} bulb(s) shining on another bulb (!)"] } else { [] }
+    over = List.map(overfull_walls(model), |c| "wall ${cell_name(c)} has ${wall_bulbs(model, c).to_str()} bulbs, clue ${clue_at(model, c).to_str()}")
+    starved = List.map(starved_walls(model), |c| "wall ${cell_name(c)} can no longer reach clue ${clue_at(model, c).to_str()}")
+    stranded = List.map(stranded_dark(model), |c| "${cell_name(c)} is dark with nowhere left to light it from")
+    clock = if !model.won and !model.lost and moves_left(model) <= 3 { ["only ${moves_left(model).to_str()} move(s) left"] } else { [] }
+    List.concat(List.concat(glare, over), List.concat(List.concat(starved, stranded), clock))
+}
+
+cell_description : Model, U64 -> Str
+cell_description = |model, c| {
+    mark = mark_at(model, c)
+    if is_wall(model, c) {
+        "a wall, clue ${clue_at(model, c).to_str()} (${wall_bulbs(model, c).to_str()} bulb(s) touching)"
+    } else if mark == 1 and glares(model, c) {
+        "a bulb shining on another bulb"
+    } else if mark == 1 {
+        "a bulb"
+    } else if mark == 2 {
+        "marked no-bulb${if is_lit(model, c) { ", lit" } else { ", dark" }}"
+    } else if is_lit(model, c) {
+        "empty and lit"
+    } else {
+        "empty and dark"
+    }
+}
+
 # --- commands --------------------------------------------------------------------
 
+## Every state-changing command — including notices for rejected presses and
+## cursor moves — is recorded in history under a canonical spelling that
+## replays to the same state, so snapshots stay seed+history+hash. Only a
+## truly identical result (empty input, a non-click pointer event, repeating
+## the notice already on screen) records nothing.
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     command = parse_command(raw)
@@ -299,56 +404,234 @@ update = |model, _player, raw| {
     if next == model {
         model
     } else {
-        match command {
-            Reset => next
-            _ => { ..next, history: List.append(model.history, canonical(next, command)) }
+        { ..next, history: List.append(model.history, canonical(model, next, command)) }
+    }
+}
+
+## Cells already named by a paid hint in the current puzzle attempt, derived
+## by simulating the marks from history since the last new/next/reset
+## boundary. History keeps the legacy bare "hint" spelling (so old snapshots
+## replay exactly), yet re-asking about a cell already named is free, and
+## hints bought on earlier puzzles no longer tax this one.
+hinted_cells : Model -> List(U64)
+hinted_cells = |model| {
+    fresh = { marks: List.repeat(0, cell_count), undo: [], moves: 0, hinted: [] }
+    end = List.fold(model.history, fresh, |acc, entry| {
+        if entry == "new" or entry == "next" or entry == "reset" {
+            fresh
+        } else if entry == "hint" {
+            wrong = List.keep_if(all_cells, |c| !is_wall(model, c) and ((List.get(acc.marks, c) ?? 0) == 1) != (List.get(model.bulbs, c) ?? Bool.False))
+            cell = List.first(wrong) ?? no_cell
+            if cell == no_cell or List.any(acc.hinted, |seen| seen == cell) {
+                acc
+            } else {
+                { ..acc, hinted: List.append(acc.hinted, cell) }
+            }
+        } else if entry == "undo" {
+            match List.last(acc.undo) {
+                Ok(change) => { ..acc, marks: RocList.replace_at(acc.marks, change.cell, change.mark), undo: List.drop_last(acc.undo, 1), moves: if acc.moves > 0 { acc.moves - 1 } else { 0 } }
+                Err(_) => acc
+            }
+        } else {
+            words = Str.split_on(lower_ascii(entry), " ")
+            code = mark_code(List.get(words, 0) ?? "")
+            cell = parse_cell(List.get(words, 1) ?? "")
+            old = List.get(acc.marks, cell) ?? 0
+            frozen = acc.moves > budget(model) or (solved({ ..model, marks: acc.marks }) and acc.moves <= budget(model) and acc.moves > 0)
+            if List.len(words) == 2 and code <= 2 and cell != no_cell and !is_wall(model, cell) and old != code and !frozen {
+                { ..acc, marks: RocList.replace_at(acc.marks, cell, code), undo: List.append(acc.undo, { cell: cell, mark: old }), moves: acc.moves + 1 }
+            } else {
+                acc
+            }
         }
+    })
+    end.hinted
+}
+
+## Live score: lit cells pay, moves and hints cost, solving banks a bonus
+## that grows with the level.
+score : Model -> U64
+score = |model| {
+    hints = List.len(hinted_cells(model))
+    earned = lit_count(model) * 10 + walls_right(model) * 15 + (if model.won { 500 + (model.level - 1) * 100 } else { 0 })
+    spent = model.moves * 2 + hints * 50 + glare_count(model) * 25
+    if earned > spent { earned - spent } else { 0 }
+}
+
+## First cell where the player's mark disagrees with the unique answer:
+## a missing bulb, or a bulb that should not be there. Naming it costs score.
+hint_cell : Model -> U64
+hint_cell = |model| {
+    wrong = List.keep_if(all_cells, |c| !is_wall(model, c) and is_bulb(model, c) != (List.get(model.bulbs, c) ?? Bool.False))
+    List.first(wrong) ?? no_cell
+}
+
+## Why the hinted cell is wrong, in board terms the player can check.
+hint_reason : Model, U64 -> Str
+hint_reason = |model, cell| {
+    name = cell_name(cell)
+    if List.get(model.bulbs, cell) ?? Bool.False {
+        dark = List.count_if(List.append(rays_of(model, cell), cell), |k| !is_lit(model, k))
+        hungry = List.keep_if(neighbours(cell), |n| is_wall(model, n) and wall_bulbs(model, n) < clue_at(model, n).to_u64())
+        wall_note = match List.first(hungry) {
+            Ok(w) => "; wall ${cell_name(w)} still needs ${(clue_at(model, w).to_u64() - wall_bulbs(model, w)).to_str()} bulb(s)"
+            Err(_) => ""
+        }
+        marked_note = if mark_at(model, cell) == 2 { " (clear its x mark first)" } else { "" }
+        "${name} wants a bulb${marked_note} — it would light ${dark.to_str()} dark cell(s)${wall_note}."
+    } else if glares(model, cell) {
+        "the bulb at ${name} shines on another bulb; the answer leaves ${name} empty."
+    } else {
+        over = List.keep_if(neighbours(cell), |n| is_wall(model, n) and wall_bulbs(model, n) > clue_at(model, n).to_u64())
+        match List.first(over) {
+            Ok(w) => "the bulb at ${name} overfills wall ${cell_name(w)} (clue ${clue_at(model, w).to_str()}); remove it."
+            Err(_) => "the bulb at ${name} is wrong — no dark cell or wall needs it; the answer leaves ${name} empty."
+        }
+    }
+}
+
+## A fresh attempt at a puzzle, keeping seed and history (update appends the
+## canonical command); the caller sets the message.
+fresh_attempt : Model, U64, U64 -> Model
+fresh_attempt = |model, wanted, level| {
+    fresh = puzzle_model(model.seed, wanted, level)
+    { ..fresh, history: model.history }
+}
+
+is_fresh : Model -> Bool
+is_fresh = |model| model.moves == 0 and List.is_empty(model.undo) and !model.won and !model.lost and List.all(model.marks, |m| m == 0) and List.is_empty(hinted_cells(model))
+
+## Next/New: after a win, a fresh puzzle one level harder (cap 9); after
+## running out of moves, the same puzzle one level easier (floor 1); mid-game,
+## a skip to a fresh puzzle at the same level.
+advance : Model -> Model
+advance = |model| {
+    if model.won {
+        level = if model.level < 9 { model.level + 1 } else { 9 }
+        fresh = fresh_attempt(model, Rng.step(model.puzzle), level)
+        { ..fresh, message: "Level ${level.to_str()} — fresh puzzle, budget ${budget(fresh).to_str()} moves (par ${par(fresh).to_str()}). ${intro}" }
+    } else if model.lost {
+        level = if model.level > 1 { model.level - 1 } else { 1 }
+        fresh = fresh_attempt(model, model.puzzle, level)
+        { ..fresh, message: "Retry at level ${level.to_str()} — same puzzle, budget ${budget(fresh).to_str()} moves (par ${par(fresh).to_str()})." }
+    } else {
+        fresh = fresh_attempt(model, Rng.step(model.puzzle), model.level)
+        { ..fresh, message: "Skipped — fresh puzzle at level ${model.level.to_str()}, budget ${budget(fresh).to_str()} moves (par ${par(fresh).to_str()})." }
     }
 }
 
 apply : Model, Command -> Model
 apply = |model, command| match command {
-    Reset => init(model.seed)
-    NewPuzzle => {
-        fresh = puzzle_model(model.seed, Rng.step(model.puzzle))
-        { ..fresh, message: "New puzzle." }
-    }
+    Reset =>
+        if is_fresh(model) {
+            { ..model, message: "Already a fresh attempt at level ${model.level.to_str()} — budget ${budget(model).to_str()} moves, par ${par(model).to_str()}." }
+        } else {
+            fresh = fresh_attempt(model, model.puzzle, model.level)
+            { ..fresh, message: "Restarted this puzzle at level ${model.level.to_str()} — budget ${budget(fresh).to_str()} moves, par ${par(fresh).to_str()}." }
+        }
+    NewPuzzle => advance(model)
+    NextPuzzle => advance(model)
     SetMark(cell, mark) => set_mark(model, cell, mark)
     Toggle(cell) => {
         mark = if is_bulb(model, cell) { 0 } else { 1 }
         set_mark(model, cell, mark)
     }
+    ToggleCursor => {
+        mark = if is_bulb(model, model.cursor) { 0 } else { 1 }
+        set_mark(model, model.cursor, mark)
+    }
+    MarkCursor(mark) => set_mark(model, model.cursor, mark)
+    MoveCursor(dir) => {
+        cell = wrapped_step(model.cursor, dir)
+        { ..model, cursor: cell, message: "Cursor ${cell_name(cell)}: ${cell_description(model, cell)}." }
+    }
+    CursorTo(cell) => { ..model, cursor: cell, message: "Cursor ${cell_name(cell)}: ${cell_description(model, cell)}." }
     UndoLast =>
+        match List.last(model.undo) {
+            Ok(entry) => {
+                marks = RocList.replace_at(model.marks, entry.cell, entry.mark)
+                moves = if model.moves > 0 { model.moves - 1 } else { 0 }
+                reopened = if model.won { " Puzzle reopened." } else if model.lost { " Back within budget." } else { "" }
+                { ..model, marks: marks, undo: List.drop_last(model.undo, 1), moves: moves, won: Bool.False, lost: Bool.False, cursor: entry.cell, message: "Undid the change to ${cell_name(entry.cell)}.${reopened}" }
+            }
+            Err(_) => { ..model, message: "Nothing to undo." }
+        }
+    Hint =>
         if model.won {
-            model
+            { ..model, message: "Already solved — Next for level ${(if model.level < 9 { model.level + 1 } else { 9 }).to_str()}, Reset to replay, Undo to reopen." }
+        } else if model.lost {
+            { ..model, message: "Out of moves — Undo to recover, Next to retry easier, Reset to restart." }
         } else {
-            match List.last(model.undo) {
-                Ok(entry) => {
-                    marks = RocList.replace_at(model.marks, entry.cell, entry.mark)
-                    { ..model, marks: marks, undo: List.drop_last(model.undo, 1), message: "Undid the change to ${cell_name(entry.cell)}." }
-                }
-                Err(_) => model
+            cell = hint_cell(model)
+            if cell == no_cell {
+                { ..model, message: "Every bulb is right — the board should be solved; check the no-bulb marks." }
+            } else {
+                paid = List.any(hinted_cells(model), |seen| seen == cell)
+                price = if paid { "already paid" } else { "-50" }
+                { ..model, cursor: cell, message: "Hint (${price}): ${hint_reason(model, cell)}" }
             }
         }
-    Invalid => model
+    HintRefused =>
+        if model.won or model.lost or hint_cell(model) == no_cell {
+            apply(model, Hint)
+        } else {
+            { ..model, message: "Hints are available — press Hint (-50) or type hint." }
+        }
+    Help => { ..model, message: "Light every white cell within ${budget(model).to_str()} moves (par ${par(model).to_str()}): bulbs shine to the walls, never on another bulb, each wall's number counts its bulbs. bulb/mark/clear B3, B3 toggles, arrows move the cursor, hint/undo/next/reset." }
+    Status => { ..model, message: status_line(model) }
+    Invalid => { ..model, message: "Not understood — try bulb B3, mark B3, B3, arrows, hint, undo, next, reset, or help." }
+    Silent => model
 }
 
-## Sets a white cell to empty (0), a bulb (1) or a no-bulb mark (2), unless the
-## puzzle is solved or the cell already holds that mark.
+## One cursor step, wrapping around the edges so no arrow press is dead.
+## Directions: 0 right, 1 down, 2 left, 3 up.
+wrapped_step : U64, U8 -> U64
+wrapped_step = |c, dir| {
+    x = c % side
+    y = c / side
+    if dir == 0 {
+        y * side + (if x + 1 < side { x + 1 } else { 0 })
+    } else if dir == 1 {
+        (if y + 1 < side { y + 1 } else { 0 }) * side + x
+    } else if dir == 2 {
+        y * side + (if x > 0 { x - 1 } else { side - 1 })
+    } else {
+        (if y > 0 { y - 1 } else { side - 1 }) * side + x
+    }
+}
+
+## Sets a white cell to empty (0), a bulb (1) or a no-bulb mark (2). Every
+## refusal answers with a notice and moves the cursor to the cell in question;
+## a change that solves on or before the budget move wins, and any change
+## past the budget loses (Undo recovers, Next retries easier).
 set_mark : Model, U64, U8 -> Model
 set_mark = |model, cell, mark| {
     old = mark_at(model, cell)
-    if model.won or is_wall(model, cell) or old == mark {
-        model
+    name = cell_name(cell)
+    if model.won {
+        { ..model, cursor: cell, message: "Already solved — Next for level ${(if model.level < 9 { model.level + 1 } else { 9 }).to_str()}, Reset to replay, Undo to reopen." }
+    } else if model.lost {
+        { ..model, cursor: cell, message: "Out of moves — Undo to recover, Next to retry easier, Reset to restart." }
+    } else if is_wall(model, cell) {
+        { ..model, cursor: cell, message: "${name} is a wall (clue ${clue_at(model, cell).to_str()}) — bulbs and marks go on white cells." }
+    } else if old == mark {
+        already = if mark == 1 { "already has a bulb" } else if mark == 2 { "is already marked no-bulb" } else { "is already clear" }
+        { ..model, cursor: cell, message: "${name} ${already}." }
     } else {
-        marked = { ..model, marks: RocList.replace_at(model.marks, cell, mark), undo: List.append(model.undo, { cell: cell, mark: old }), moves: model.moves + 1 }
-        name = cell_name(cell)
-        if solved(marked) {
-            { ..marked, won: Bool.True, message: "Solved in ${marked.moves.to_str()} moves." }
+        marked = { ..model, marks: RocList.replace_at(model.marks, cell, mark), undo: List.append(model.undo, { cell: cell, mark: old }), moves: model.moves + 1, cursor: cell }
+        if solved(marked) and marked.moves <= budget(marked) {
+            won_model = { ..marked, won: Bool.True }
+            { ..won_model, message: "Solved in ${marked.moves.to_str()} moves (par ${par(marked).to_str()}) — score ${score(won_model).to_str()}. Next deals level ${(if model.level < 9 { model.level + 1 } else { 9 }).to_str()}." }
+        } else if marked.moves > budget(marked) {
+            { ..marked, lost: Bool.True, message: "Out of moves (${marked.moves.to_str()}/${budget(marked).to_str()})${if solved(marked) { " — lit, but over budget" } else { "" }}. Undo to recover, Next to retry this puzzle easier, Reset to restart." }
         } else if mark == 1 and glares(marked, cell) {
             { ..marked, message: "The bulb at ${name} shines on another bulb." }
         } else if mark == 1 {
-            { ..marked, message: "Bulb at ${name}." }
+            over = List.keep_if(neighbours(cell), |n| is_wall(marked, n) and wall_bulbs(marked, n) > clue_at(marked, n).to_u64())
+            match List.first(over) {
+                Ok(w) => { ..marked, message: "Bulb at ${name} — DANGER: wall ${cell_name(w)} now has ${wall_bulbs(marked, w).to_str()} bulbs, clue ${clue_at(marked, w).to_str()}." }
+                Err(_) => { ..marked, message: "Bulb at ${name} — lit ${lit_count(marked).to_str()}/${white_count(marked).to_str()}, ${(white_count(marked) - lit_count(marked)).to_str()} dark left, ${moves_left(marked).to_str()} move(s) left." }
+            }
         } else if mark == 2 {
             { ..marked, message: "${name} is marked as no bulb." }
         } else {
@@ -360,14 +643,47 @@ set_mark = |model, cell, mark| {
 mark_word : U8 -> Str
 mark_word = |mark| if mark == 1 { "bulb" } else if mark == 2 { "mark" } else { "clear" }
 
-canonical : Model, Command -> Str
-canonical = |next, command| match command {
+direction_word : U8 -> Str
+direction_word = |dir| if dir == 0 { "right" } else if dir == 1 { "down" } else if dir == 2 { "left" } else { "up" }
+
+## The canonical spelling recorded in history. Each one replays to the same
+## state from the same position: a refused toggle records the bare cell (which
+## toggles and is refused again), a refused set records the attempted set, a
+## paid hint keeps the legacy bare spelling (hinted_cells derives repeats), and a
+## refused hint records hint-refused so it is never charged.
+canonical : Model, Model, Command -> Str
+canonical = |model, next, command| match command {
     Reset => "reset"
     NewPuzzle => "new"
-    SetMark(cell, _mark) => "${mark_word(mark_at(next, cell))} ${cell_name(cell)}"
-    Toggle(cell) => "${mark_word(mark_at(next, cell))} ${cell_name(cell)}"
+    NextPuzzle => "next"
+    SetMark(cell, mark) => "${mark_word(mark)} ${cell_name(cell)}"
+    Toggle(cell) =>
+        if model.won or model.lost or is_wall(model, cell) {
+            cell_name(cell)
+        } else {
+            "${mark_word(mark_at(next, cell))} ${cell_name(cell)}"
+        }
+    ToggleCursor =>
+        if model.won or model.lost or is_wall(model, model.cursor) {
+            cell_name(model.cursor)
+        } else {
+            "${mark_word(mark_at(next, model.cursor))} ${cell_name(model.cursor)}"
+        }
+    MarkCursor(mark) => "${mark_word(mark)} ${cell_name(model.cursor)}"
+    MoveCursor(dir) => direction_word(dir)
+    CursorTo(cell) => "cursor ${cell_name(cell)}"
     UndoLast => "undo"
-    Invalid => ""
+    Hint =>
+        if model.won or model.lost or hint_cell(model) == no_cell {
+            "hint-refused"
+        } else {
+            "hint"
+        }
+    HintRefused => "hint-refused"
+    Help => "help"
+    Status => "status"
+    Invalid => "invalid"
+    Silent => ""
 }
 
 ## clear, bulb or mark as 0, 1 or 2, and 3 for any other word.
@@ -395,12 +711,32 @@ cell_char = |model, c| {
 wall_texts : Model -> List(Str)
 wall_texts = |model| List.map(wall_cells(model), |c| "${cell_name(c)} ${clue_at(model, c).to_str()}")
 
+## One-line verdict: solved, out of moves, DANGER with reasons, or on track.
+status_line : Model -> Str
+status_line = |model| {
+    if model.won {
+        "Status: SOLVED in ${model.moves.to_str()} moves (par ${par(model).to_str()}) — Next escalates to level ${(if model.level < 9 { model.level + 1 } else { 9 }).to_str()}, Reset replays, Undo reopens."
+    } else if model.lost {
+        "Status: OUT OF MOVES (${model.moves.to_str()}/${budget(model).to_str()}) — Undo recovers, Next retries this puzzle easier, Reset restarts."
+    } else {
+        danger = danger_reasons(model)
+        if List.is_empty(danger) {
+            dark = white_count(model) - lit_count(model)
+            walls_off = List.len(wall_cells(model)) - walls_right(model)
+            "Status: on track — ${dark.to_str()} dark, ${walls_off.to_str()} wall(s) to fix, ${moves_left(model).to_str()} move(s) left."
+        } else {
+            "Status: DANGER — ${Str.join_with(danger, "; ")}."
+        }
+    }
+}
+
 view : Model -> Str
 view = |model| {
-    state = if model.won { "solved" } else { "solving" }
-    title = "AKARI 7x7  seed=${model.seed.to_str()}  puzzle ${model.puzzle.to_str()}  ${state}"
-    status = "Lit ${lit_count(model).to_str()}/${white_count(model).to_str()} · Glare ${glare_count(model).to_str()} · Walls right ${walls_right(model).to_str()}/${List.len(wall_cells(model)).to_str()} · Moves ${model.moves.to_str()}"
-    "${title}\n${Str.join_with(grid_lines(model), "\n")}\n${status}\n${model.message}\n${help_line}"
+    state = if model.won { "solved" } else if model.lost { "out of moves" } else { "solving" }
+    title = "AKARI 7x7  seed=${model.seed.to_str()}  puzzle ${model.puzzle.to_str()}  level ${model.level.to_str()}  ${state}"
+    goal = "Goal: light all ${white_count(model).to_str()} white cells, no glare, every wall exact · Par ${par(model).to_str()} · Budget ${budget(model).to_str()} · Moves left ${moves_left(model).to_str()}"
+    stats = "Lit ${lit_count(model).to_str()}/${white_count(model).to_str()} · Glare ${glare_count(model).to_str()} · Walls right ${walls_right(model).to_str()}/${List.len(wall_cells(model)).to_str()} · Moves ${model.moves.to_str()} · Cursor ${cell_name(model.cursor)} · Score ${score(model).to_str()}"
+    "${title}\n${Str.join_with(grid_lines(model), "\n")}\n${goal}\n${stats}\n${status_line(model)}\n${model.message}\n${help_line(model)}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -409,7 +745,9 @@ layout = |model, _width, _height| view(model)
 wants : Model -> Str
 wants = |_model| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
-## A deterministic digest of the puzzle and the player's marks.
+## A deterministic digest of the puzzle and the player's marks. Deliberately
+## unchanged by level/cursor/lost: legacy snapshots verify against this hash
+## and replay derives the rest from history.
 hash : Model -> U64
 hash = |model| {
     won_flag = if model.won { 1 } else { 0 }
@@ -420,7 +758,7 @@ hash = |model| {
 ## Public records hold the walls and the player's marks, never the answer.
 records : Model -> Str
 records = |model| {
-    outcome = if model.won { "won" } else { "in_progress" }
+    outcome = if model.won { "won" } else if model.lost { "lost" } else { "in_progress" }
     cells = Str.join_with(List.map(all_cells, |c| cell_char(model, c)), "")
     RocJson.encode_or(RocJson.Object([
         { key: "app_id", value: RocJson.String("akari-lightup") },
@@ -433,7 +771,15 @@ records = |model| {
         { key: "glare", value: RocJson.Number(glare_count(model).to_str()) },
         { key: "walls_right", value: RocJson.Number(walls_right(model).to_str()) },
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
+        { key: "level", value: RocJson.Number(model.level.to_str()) },
+        { key: "par", value: RocJson.Number(par(model).to_str()) },
+        { key: "budget", value: RocJson.Number(budget(model).to_str()) },
+        { key: "moves_left", value: RocJson.Number(moves_left(model).to_str()) },
+        { key: "cursor", value: RocJson.String(cell_name(model.cursor)) },
+        { key: "hints_used", value: RocJson.Number(List.len(hinted_cells(model)).to_str()) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
+        { key: "lost", value: RocJson.Bool(model.lost) },
         { key: "message", value: RocJson.String(model.message) },
         { key: "board", value: RocJson.String(Str.join_with(grid_lines(model), "\n")) },
         { key: "hash", value: RocJson.String(hash(model).to_str()) },
@@ -467,6 +813,24 @@ parse_cell = |word| {
     }
 }
 
+## Direction words and button glyphs as 0 right, 1 down, 2 left, 3 up,
+## and 4 for anything else. The [<] [^] [v] [>] deck buttons send their
+## glyph (or the word); WASD works too.
+direction_code : Str -> U8
+direction_code = |word| {
+    if word == "right" or word == ">" or word == "d" or word == "east" or word == "arrowright" {
+        0
+    } else if word == "down" or word == "v" or word == "s" or word == "south" or word == "arrowdown" {
+        1
+    } else if word == "left" or word == "<" or word == "a" or word == "west" or word == "arrowleft" {
+        2
+    } else if word == "up" or word == "^" or word == "w" or word == "north" or word == "arrowup" {
+        3
+    } else {
+        4
+    }
+}
+
 parse_command : Str -> Command
 parse_command = |raw| {
     if Str.count_utf8_bytes(raw) > 200 {
@@ -477,25 +841,57 @@ parse_command = |raw| {
         count = List.len(args)
         first = List.get(args, 0) ?? ""
         second = List.get(args, 1) ?? ""
-        if Str.starts_with(text, "{") {
+        if text == "" {
+            Silent
+        } else if Str.starts_with(text, "{") {
             event(raw)
-        } else if text == "reset" {
-            Reset
-        } else if text == "new" {
-            NewPuzzle
-        } else if text == "undo" {
-            UndoLast
-        } else if count == 1 and parse_cell(first) != no_cell {
-            Toggle(parse_cell(first))
         } else if count == 2 and mark_code(first) <= 2 and parse_cell(second) != no_cell {
             SetMark(parse_cell(second), mark_code(first))
+        } else if count == 2 and (first == "toggle" or first == "select" or first == "press") and parse_cell(second) != no_cell {
+            Toggle(parse_cell(second))
+        } else if count == 2 and (first == "cursor" or first == "go" or first == "goto") and parse_cell(second) != no_cell {
+            CursorTo(parse_cell(second))
+        } else if count == 2 and first == "hint" and parse_cell(second) != no_cell {
+            Hint
+        } else if count != 1 {
+            Invalid
+        } else if first == "reset" or first == "restart" or first == "again" {
+            Reset
+        } else if first == "new" or first == "deal" {
+            NewPuzzle
+        } else if first == "next" or first == "skip" or first == "continue" {
+            NextPuzzle
+        } else if first == "undo" or first == "u" or first == "takeback" {
+            UndoLast
+        } else if first == "hint" {
+            Hint
+        } else if first == "hint-refused" {
+            HintRefused
+        } else if first == "help" or first == "?" or first == "rules" {
+            Help
+        } else if first == "status" or first == "score" or first == "goal" or first == "par" {
+            Status
+        } else if first == "invalid" {
+            Invalid
+        } else if direction_code(first) <= 3 {
+            MoveCursor(direction_code(first))
+        } else if first == "toggle" or first == "place" or first == "bulb" or first == "space" or first == "enter" or first == "press" or first == "select" {
+            ToggleCursor
+        } else if first == "mark" or first == "x" {
+            MarkCursor(2)
+        } else if first == "clear" or first == "erase" {
+            MarkCursor(0)
+        } else if parse_cell(first) != no_cell {
+            Toggle(parse_cell(first))
         } else {
             Invalid
         }
     }
 }
 
-## A primary click on a cell of the text view toggles a bulb there.
+## A primary click on a cell of the text view toggles a bulb there; a click
+## off the grid gets a notice, while non-click pointer traffic (presses,
+## moves) stays silent so it cannot spam the history.
 event : Str -> Command
 event = |raw| match RocJson.decode(raw) {
     Ok(doc) => {
@@ -503,7 +899,9 @@ event = |raw| match RocJson.decode(raw) {
         valid = tap.release and tap.button == "primary" and tap.is_click
         x = tap.x
         y = tap.y
-        if valid and x >= 4 and y >= 1 and (x - 4) / 2 < side and y - 1 < side {
+        if !valid {
+            Silent
+        } else if x >= 4 and y >= 1 and (x - 4) / 2 < side and y - 1 < side {
             Toggle((y - 1) * side + (x - 4) / 2)
         } else {
             Invalid
@@ -574,13 +972,15 @@ expect hash(init(0)) == 18020022201095432539
 
 expect {
     m = play(0, solve_commands(init(0)))
-    m.won and m.moves == 11 and m.message == "Solved in 11 moves." and hash(m) == 12344094889902994748 and List.len(m.history) == 11 and update(m, 0, "mark a1") == m and update(m, 0, "undo") == m
+    refused = update(m, 0, "mark a1")
+    reopened = update(m, 0, "undo")
+    m.won and m.moves == 11 and par(m) == 15 and budget(m) == 33 and Str.starts_with(m.message, "Solved in 11 moves") and hash(m) == 12344094889902994748 and List.len(m.history) == 11 and refused.marks == m.marks and Str.contains(refused.message, "Already solved") and !reopened.won and reopened.moves == 10
 }
 
 expect {
     click = "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":6,\"y\":3}"
     m = play(0, ["b3", "b3", "mark a1", "bulb a2", "undo", "clear a1", click])
-    m.history == ["bulb B3", "clear B3", "mark A1", "undo", "bulb C2"] and m.message == "Bulb at C2." and hash(m) == 4942409421829827757 and lit_count(m) == 5
+    m.history == ["bulb B3", "clear B3", "mark A1", "bulb A2", "undo", "clear A1", "bulb C2"] and Str.starts_with(m.message, "Bulb at C2 — lit 5/") and hash(m) == 4942409421829827757 and lit_count(m) == 5 and restore(snapshot(m)) == m
 }
 
 expect {
@@ -595,7 +995,7 @@ expect {
 
 expect {
     m = play(0, ["new"])
-    m.puzzle == 3040900993826735515 and wall_texts(m) == ["A1 1", "A5 0", "B1 1", "B3 0", "C4 0", "C7 3", "D2 1", "D6 2", "E1 0", "E4 1", "F5 2", "F7 1", "G3 1", "G7 0"] and answer_text(m) == ".@...........@@....@...@...@....@...@...@.@..@..." and hash(m) == 17227544844449740936 and m.history == ["new"] and update(m, 0, "reset") == init(0)
+    m.puzzle == 3040900993826735515 and wall_texts(m) == ["A1 1", "A5 0", "B1 1", "B3 0", "C4 0", "C7 3", "D2 1", "D6 2", "E1 0", "E4 1", "F5 2", "F7 1", "G3 1", "G7 0"] and answer_text(m) == ".@...........@@....@...@...@....@...@...@.@..@..." and hash(m) == 17227544844449740936 and m.history == ["new"] and update(m, 0, "reset").puzzle == m.puzzle and update(m, 0, "reset").level == 1
 }
 
 # Snapshots replay to the same grid and refuse tampering.
@@ -611,8 +1011,113 @@ expect {
     m.history == ["bulb A1", "bulb B2", "clear B2", "undo", "new", "bulb D4", "mark E5"] and hash(m) == 2933067739660022559 and restore(text) == m and restore(forged) == init(0) and restore("{}") == init(0)
 }
 
-# Rejected commands leave the model exactly as it was.
+# Rejected presses answer with a notice and change no marks or moves; only
+# empty input and non-click pointer traffic stay silent. Every notice
+# snapshots and restores exactly.
 expect {
     m = init(0)
-    List.all(["", "h1", "a8", "a2", "bulb a2", "clear a1", "bulb", "lamp a1", "bulb a1 b1", "undo", "reset", "fly", "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":3,\"y\":1}"], |bad| update(m, 0, bad) == m)
+    press = "{\"type\":\"pointer\",\"event\":\"press\",\"button\":\"primary\",\"is_click\":false,\"x\":6,\"y\":3}"
+    List.all(["h1", "a8", "a2", "bulb a2", "clear a1", "lamp a1", "bulb a1 b1", "undo", "fly", "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":3,\"y\":1}"], |bad| {
+        after = update(m, 0, bad)
+        after.marks == m.marks and after.moves == 0 and after.message != m.message and restore(snapshot(after)) == after
+    }) and update(m, 0, "") == m and update(m, 0, press) == m and Str.contains(update(m, 0, "bulb a2").message, "is a wall") and Str.contains(update(m, 0, "undo").message, "Nothing to undo") and Str.contains(update(m, 0, "reset").message, "Already a fresh attempt")
+}
+
+# Lane RF: hint names a wrong cell and costs score; score is live; Next deals
+# a fresh puzzle; button row declared for the default-controls deck.
+expect {
+    m0 = init(3)
+    hinted = update(m0, 0, "hint")
+    cell = hint_cell(m0)
+    cell != no_cell and Str.contains(hinted.message, "Hint (-50)") and
+        Str.contains(view(m0), "[Hint]") and Str.contains(view(m0), "Score ")
+}
+expect {
+    m0 = init(3)
+    cell = hint_cell(m0)
+    placed = update(m0, 0, "bulb ${cell_name(cell)}")
+    score(placed) > 0 and update(placed, 0, "next").moves == 0 and
+        restore(snapshot(update(m0, 0, "hint"))) == update(m0, 0, "hint")
+}
+
+# Lane VO: win escalates, reset keeps puzzle+level, cursor/buttons/aliases,
+# goal/DANGER lines, state-sensitive button row.
+expect {
+    won = play(0, solve_commands(init(0)))
+    next = update(won, 0, "next")
+    restarted = update(next, 0, "bulb ${cell_name(next.cursor)}")
+    reset = update(restarted, 0, "reset")
+    won.won and Str.contains(view(won), "Status: SOLVED") and Str.contains(view(won), "[Next] [Reset] [Undo]") and
+        !Str.contains(view(won), "[Hint]") and next.level == 2 and next.puzzle != won.puzzle and next.moves == 0 and
+        budget(next) - par(next) == 16 and reset.puzzle == next.puzzle and reset.level == 2 and reset.moves == 0 and
+        List.all(reset.marks, |mark| mark == 0) and restore(snapshot(reset)) == reset
+}
+expect {
+    m0 = init(0)
+    right = update(m0, 0, ">")
+    down = update(right, 0, "v")
+    wrapped = update(m0, 0, "<")
+    toggled = update(m0, 0, "bulb")
+    marked = update(m0, 0, "x")
+    m0.cursor == 0 and cell_name(right.cursor) == "A2" and Str.contains(right.message, "a wall") and
+        cell_name(down.cursor) == "B2" and cell_name(wrapped.cursor) == "A7" and is_bulb(toggled, 0) and
+        mark_at(marked, 0) == 2 and cell_name(update(m0, 0, "go c3").cursor) == "C3" and
+        Str.contains(view(m0), "Goal: light all 33 white cells") and Str.contains(view(m0), "Par 15 · Budget 33 · Moves left 33") and
+        restore(snapshot(down)) == down
+}
+expect {
+    glare = play(0, ["bulb a1", "bulb c1"])
+    Str.contains(view(glare), "Status: DANGER") and Str.contains(view(glare), "shining on another bulb") and
+        Str.contains(update(init(0), 0, "help").message, "within 33 moves") and
+        Str.contains(update(init(0), 0, "status").message, "on track")
+}
+
+# Lane VO: losing by budget, recovery, and Next retrying easier. Toggling the
+# cursor cell burns one move per press without ever solving.
+expect {
+    m0 = init(0)
+    lost = List.fold(List.repeat("toggle", budget(m0) + 1), m0, |m, command| update(m, 0, command))
+    refused = update(lost, 0, "bulb b1")
+    recovered = update(lost, 0, "undo")
+    retry = update(lost, 0, "next")
+    lost.lost and !lost.won and lost.moves == budget(m0) + 1 and moves_left(lost) == 0 and
+        Str.contains(view(lost), "Status: OUT OF MOVES") and Str.contains(view(lost), "[Undo] [Next] [Reset]") and
+        refused.marks == lost.marks and Str.contains(refused.message, "Out of moves") and
+        !recovered.lost and recovered.moves == budget(m0) and
+        retry.puzzle == lost.puzzle and retry.level == 1 and retry.moves == 0 and !retry.lost and
+        restore(snapshot(lost)) == lost and restore(snapshot(retry)) == retry
+}
+expect {
+    won = play(0, solve_commands(init(0)))
+    level2 = update(won, 0, "next")
+    lost = List.fold(List.repeat("toggle", budget(level2) + 1), level2, |m, command| update(m, 0, command))
+    retry = update(lost, 0, "next")
+    lost.lost and lost.level == 2 and retry.level == 1 and retry.puzzle == lost.puzzle and
+        budget(retry) - par(retry) == 18 and Str.contains(retry.message, "Retry at level 1")
+}
+
+# Lane VO: hints explain themselves, a repeat ask about the same cell is
+# free, and hint cost does not leak into the next puzzle.
+expect {
+    m0 = init(0)
+    hinted = update(m0, 0, "hint")
+    wandered = update(update(hinted, 0, "mark g7"), 0, "undo")
+    again = update(wandered, 0, "hint")
+    fresh = update(hinted, 0, "next")
+    Str.contains(hinted.message, "Hint (-50):") and Str.contains(hinted.message, "wants a bulb") and
+        List.len(hinted_cells(hinted)) == 1 and Str.contains(again.message, "already paid") and
+        List.len(hinted_cells(again)) == 1 and score(again) == score(hinted) and
+        List.len(hinted_cells(fresh)) == 0 and restore(snapshot(again)) == again
+}
+
+# Lane VO: a legacy snapshot (bare "hint" history, pre-level hash) restores.
+expect {
+    hinted = update(init(0), 0, "hint")
+    legacy = RocJson.encode_or(RocJson.Object([
+        { key: "version", value: RocJson.Number("1") },
+        { key: "seed", value: RocJson.Number("0") },
+        { key: "history", value: RocJson.from_strings(["hint"]) },
+        { key: "hash", value: RocJson.String(hash(hinted).to_str()) },
+    ]), "{}")
+    hinted.history == ["hint"] and restore(legacy) == hinted
 }

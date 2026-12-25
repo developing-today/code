@@ -16,18 +16,34 @@ exactly its number of bridges, and every island must link up into one network.
 - `a1 a5` cycles the bridge between two neighbouring islands, `bridge a1 a5 2`
   sets it to 0, 1 or 2 bridges, and `clear a1 a5` removes it.
 - `select a1` and `deselect` set or clear the selection.
+- `hint` places one bridge from the hidden network for 150 points (the charge
+  stands even if the bridge is undone; no charge when no hint can be placed
+  without crossing, or after solving).
 - `undo` takes back the last bridge change.
-- `new` deals the next puzzle from the current one; `reset` returns to the
-  seed's first puzzle.
+- `next` deals the next puzzle after solving, banking the score into a running
+  total; before solving it only explains itself. `new` deals the next puzzle
+  from the current one at any time (banking first if solved); `reset` returns
+  to the seed's first puzzle and clears the banked total.
+- The view declares a `[Hint] [Undo] [Next] [New] [Reset]` button row below
+  the grid; the buttons send the same text commands.
+
+Score is live in the status line and records: 10 points per bridge end an
+island still needs, 50 per island met exactly and 500 for solving, less 150
+per hint and 25 per refused attempt (a crossing or non-neighbour bridge, or
+garbled input), never below zero. Nothing fails silently: refused attempts,
+open-water picks, empty undo and the like all answer in the message line, and
+placing a bridge that puts an island over its number — or meets every number
+while the network is still in separate pieces — warns at once.
 
 In the text view each cell takes three characters. An island shows `[n]` when
 selected, `(n)` when it has exactly its number of bridges, `!n!` when it has
 too many, and the bare number otherwise. A cell under a horizontal bridge shows `---`
 for one and `===` for two; under a vertical bridge it shows `|` for one and
-`H` for two; open water is `.`. A bridge that would cross another is refused.
-The status line counts islands that have their number, bridges, separate
-pieces of the network and moves. Once the puzzle is solved, further changes
-are refused until a new puzzle is dealt.
+`H` for two; open water is `.`. A bridge that would cross another is refused
+with an explanation. The status line counts islands that have their number,
+bridges, separate pieces of the network, moves and the live score (plus the
+banked total once there is one), and a goal line sits below the grid. Once the
+puzzle is solved, further changes are refused with a prompt to type `next`.
 
 ## Generation
 
@@ -46,13 +62,17 @@ the hidden network, so any valid set of bridges wins.
 `records()` reports the puzzle number, the 49 island numbers (0 for water),
 the player's bridges as two strings of counts read rightward and downward from
 each island, the selected island, the island, met-island, bridge and piece
-counts, the move count, whether it is won, the board and a hash. The hidden
-network never appears in the records or the view.
+counts, the move count, the live score, banked total, hint and mistake counts,
+whether it is won, the board and a hash. The hidden network never appears in
+the records or the view.
 
 A snapshot holds the seed, every accepted command in a canonical form
-(`select A1`, `deselect`, `bridge A1 A5 2`, `undo` or `new`) and the hash.
-Restoring replays the commands and refuses the snapshot when the replay hash
-does not match.
+(`select A1`, `deselect`, `bridge A1 A5 2`, `hint`, `undo`, `next`, `new`, a
+refused attempt recorded as itself, or `mistake` for garbled input) and the
+hash. Restoring replays the commands and refuses the snapshot when the replay
+hash does not match. The hash formula predates score, hints and mistakes and
+is unchanged, and those fields are rebuilt by replay, so snapshots taken
+before they existed still restore to the same bridges with zero charges.
 
 ## Build and test
 
@@ -74,4 +94,9 @@ JavaScript port after every command.
 
 ## Manifest metadata
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/hashi-bridges` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/hashi-bridges-web.wasm"`.
+Declared in `app.toml` (`id = "hashi-bridges"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/hashi-bridges"`):
+
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/hashi-bridges-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `{"v":1,"subscribe":[],"requests":[]}` from `wants`)
+- **Tests:** 23 inline `expect` tests in `game/Game.roc` (`roc test game/main.roc`)

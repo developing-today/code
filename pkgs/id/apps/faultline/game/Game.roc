@@ -514,7 +514,7 @@ step_move : Model, Str -> Model
 step_move = |m, key| {
     spec = stage_spec(m.stage)
     p = destination(m.pos, key)
-    if m.phase != "in_progress" or is_seam(spec, p) or (p == m.pos and key != "x") {
+    if m.phase != "in_progress" or is_seam(spec, p) or (p == m.pos and key != "x") or List.len(Str.to_utf8(m.path)) >= max_path_bytes {
         m
     } else {
         t = m.turns + 1
@@ -601,14 +601,20 @@ update = |m, _pid, key| {
     }
 }
 
+## Gold certifies what the player controls. First-cycle quake waves fire
+## before any brace can reach their footprints, so integrity loss is an
+## unavoidable tax and gating Gold on it made Gold unattainable on every
+## stage; instead Gold requires par braces, all of them on quake hubs,
+## each proven by a blocked wave, and no cave-ins.
 medal : Model -> Str
 medal = |m| {
     spec = stage_spec(m.stage)
+    hub_braces = List.fold(spec.hubs, 0, |acc, cell| if is_braced(m, cell) { acc + 1 } else { acc })
     if m.phase != "rescued" {
         "none"
-    } else if m.braces_used <= spec.par_braces and m.integrity >= 85 and m.cave_ins == 0 {
+    } else if m.braces_used <= spec.par_braces and hub_braces >= spec.par_braces and m.blocked_waves >= spec.par_braces and m.cave_ins == 0 {
         "Gold"
-    } else if m.braces_used <= spec.par_braces + 1 and m.integrity >= 60 {
+    } else if m.braces_used <= spec.par_braces + 1 and (hub_braces >= 1 or m.integrity >= 60) {
         "Silver"
     } else {
         "Bronze"
@@ -892,7 +898,7 @@ expect restore("F260000") == init(0) and restore("F220032") == init(0) and resto
 # Oracle 6: Gold/Silver/Bronze medal ratings & structural integrity.
 expect home.collapses == 12 and home.integrity == 40
 expect medal(home) == "Bronze"
-gold_home = { ..home, braces_used: 1, integrity: 90, cave_ins: 0 }
+gold_home = { ..home, braces_used: 1, blocked_waves: 1, cave_ins: 0, braced: set_flag(home.braced, 96, Bool.True) }
 silver_home = { ..home, braces_used: 2, integrity: 70, cave_ins: 0 }
 expect medal(gold_home) == "Gold" and medal(silver_home) == "Silver" and medal(home) == "Bronze"
 expect score_of(gold_home) > score_of(silver_home) and score_of(silver_home) > score_of(home)
@@ -928,3 +934,13 @@ stage_ok = |s| {
 expect List.all([1, 2, 3, 4, 5], stage_ok)
 expect restore(snapshot(run(update(init(2), 1, "2"), ["d", "s", "b", "u", "x"]))) == run(update(init(2), 1, "2"), ["d", "s", "b", "u", "x"])
 expect restore(snapshot(run(update(init(7), 1, "4"), ["s", "b", "x", "x", "x", "x"]))) == run(update(init(7), 1, "4"), ["s", "b", "x", "x", "x", "x"])
+
+# Gold is earned by par hub braces proven by blocked waves, not by an
+# integrity level first-cycle quakes make unreachable; an untested hub
+# brace is Silver. Moves also stop at the snapshot path cap, so a save
+# can never be made unrestorable by playing on.
+expect medal({ ..gold_home, blocked_waves: 0 }) == "Silver" and home.integrity == 40 and medal(gold_home) == "Gold"
+expect {
+    capped = run(init(0), List.concat(["s"], List.concat(List.fold(List.repeat(["b", "u"], 89), [], List.concat), ["b"])))
+    List.len(Str.to_utf8(capped.path)) == max_path_bytes and update(capped, 1, "d") == capped and restore(snapshot(capped)) == capped
+}

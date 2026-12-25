@@ -17,12 +17,15 @@ From `app.toml` and `game/Game.roc`:
 
 | Command                   | Action                                                                                                         |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `left` / `a` / `l`        | Move cursor left (clamped to `0`)                                                                              |
-| `right` / `d` / `r`       | Move cursor right (clamped to piece width in active facing)                                                    |
-| `rot` / `cw` / `q` / `e`  | Rotate clockwise (`PieceCells.clockwise`), clamping cursor column                                              |
+| `left` / `a` / `h`        | Move cursor left (clamped to `0`)                                                                              |
+| `right` / `d` / `l` / `r` | Move cursor right (clamped to piece width in active facing)                                                    |
+| `rot`/`cw`/`q`/`e`/`w`/`up` | Rotate clockwise (`PieceCells.clockwise`), clamping cursor column                                            |
 | `ccw` / `z`               | Rotate counter-clockwise, clamping cursor column                                                               |
-| `drop` / `space` / `x`    | Hard drop current piece at selected facing and column                                                          |
+| `drop`/`space`/`x`/`s`/`down` | Hard drop current piece at selected facing and column                                                      |
 | `place <rot> <col>`       | Direct deterministic drop (`rot`: `0`–`3`, `spawn`, `right`, `reverse`, `left`; `col`: `0`–`9`)                |
+| `hint`                    | Simulate every facing/column, move cursor to safest drop (most clears, lowest stack, fewest holes) |
+| `pause` / `p` / `resume`  | Freeze/unfreeze board (move/rotate/drop/hint refused while paused) |
+| `next`                    | After top-out only: archive attempt and start seed+1 (keeps best) |
 | `audit`                   | Show `Score.audit` breakdown and `Replay.play` verification                                                    |
 | `trace`                   | Show simultaneous multi-attempt ghost replay overlay (`id.replay-overlay/v1`)                                  |
 | `graph`                   | Show `id.tetromino-well/v1:...` graph triples                                                                  |
@@ -33,6 +36,10 @@ From `app.toml` and `game/Game.roc`:
 | `legend`                  | Show ASCII well, overlay, and scoring legend                                                                   |
 | `board` / `play` / `back` | Return to the 20×10 well view                                                                                  |
 | `records`                 | (`stdio_program`) Show canonical JSON export until the next non-`records` command (exact lowercase after trim) |
+
+Declared button row for the default-controls deck: `[< left] [> right] [Rot rot] [CCW ccw] [Drop drop] [Hint hint] [Pause pause]` while playing, `[Resume pause] ...` while paused, and `[Retry retry] [Next next] [Trace trace] [Audit audit] [Reset reset]` after top-out.
+
+**Goal / escalation / feedback:** clear lines and level up every 10 lines (`LVL`, sidebar `GOAL`, `LEVEL UP!` notice on crossing; level is a milestone ladder, not a score multiplier — `Score.audit` owns points, and this turn-based well has no gravity clock to speed up). The board view always shows a goal/status line, switching to `DANGER: stack N/20` at stack height 15+ and to a `GAME OVER` final summary (score/best/lines/level/turns) on top-out, when the cursor locks. Sidebar shows `STACK: N/20`.
 
 Note: `Replay.play` enforces a 256-drop limit per attempt; drops past turn 256 are refused with a prompt to `retry` or `reset`.
 
@@ -67,7 +74,7 @@ No level multipliers or hidden credits. Live counters are reconciled against `Sc
 `Game.program.records` (and `records` on `stdio_program`) emits canonical compact JSON validated in unit tests with `RocJson.decode`:
 
 - `app_id`: `"tetromino-well"`
-- `seed`, `attempt`, `score`, `best_score`, `lines`, `turns`, `topped_out`, `phase`, `current_piece`, `next_three`, `cursor`
+- `seed`, `attempt`, `score`, `best_score`, `lines`, `level`, `paused`, `stack_height`, `turns`, `topped_out`, `phase`, `current_piece`, `next_three`, `cursor`
 - `app_result`: `{ "app_id": "tetromino-well", "result_kind": "score", "players": ["p1"], "score": <u64>, "outcome": "in_progress"|"game_over", "summary": "<str>" }`
 - `score_audit`: `{ "points", "lines", "turns", "drop_points", "clear_points", "singles", "doubles", "triples", "quads", "best_clear_streak", "verified": true|false }`
 - `graph_records`: array of triple strings prefixed `id.tetromino-well/v1:` (run metadata, attempt outcomes, and top-out coordinates)
@@ -119,7 +126,7 @@ Top-Out Markers:
 
 ## Verification
 
-`game/Game.roc` defines 33 inline `expect` tests; `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to build `web/tetromino-well-web.wasm` (no `program/build.sh` or `stdio/build.sh` scripts exist).
+`game/Game.roc` defines 40 inline `expect` tests; `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to build `web/tetromino-well-web.wasm` (no `program/build.sh` or `stdio/build.sh` scripts exist).
 
 ```sh
 roc test pkgs/id/apps/tetromino-well/game/main.roc

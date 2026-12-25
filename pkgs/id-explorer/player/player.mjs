@@ -50,6 +50,7 @@ import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
 import { createTouch } from "./touch/view.mjs";
 import { createToolForm } from "./touch/tool-form.mjs";
+import { createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, textBoxWanted } from "./default-controls.mjs";
 
 const SEMANTIC_CLI_HIDDEN_APPS = new Set(["obsidian", "checklist", "todo", "notebook", "sheets"]);
 
@@ -438,7 +439,8 @@ const boroughUndo = [];
 let boroughRetryArmed = false, boroughRetryTimer = null;
 const seatLimit = id==="territory" ? 8 : 4;
 let cancelHold = () => {}, caveThrust;
-let pilot, pilotScreen, arcadeControls, arena, gamepadControls;
+let pilot, pilotScreen, arcadeControls, arena, gamepadControls, quakeTerminal;
+let deckState = null, cancelDeckHold = () => {};
 let restoring = false;
 let replayActive = false;
 let intervals = [];
@@ -496,7 +498,7 @@ function activeRunConsent() {
   }
   const publicEligible = !isPoolApp(id);
   const auto = automaticGameArchive();
-  const base = replayPanel?.getConsent?.() ?? readRunConsent({ prefix: manualPrefix, defaultPrivate: auto, publicEligible, defaultPublic: auto });
+  const base = replayPanel?.getConsent?.() ?? readRunConsent({ prefix: manualPrefix, defaultPrivate: auto, publicEligible, defaultPublic: auto && publicEligible });
   return { privateArchive: Boolean(base?.privateArchive), publicGraph: Boolean(publicEligible && base?.privateArchive && base?.publicGraph !== false) };
 }
 
@@ -613,11 +615,15 @@ function canRetryVerify(runId, storedAttempts = 0, record = null) {
 
 function flushRunToServer({ keepalive = false } = {}) {
   if (!runSync || !runSession || pair?.live || !isRunHosted() || !verifiedRunSyncOwner()) return Promise.resolve();
-  const consent = activeRunConsent();
-  if (!consent.privateArchive) return Promise.resolve();
+  const owner = verifiedRunSyncOwner();
+  const session = runSession;
+  if (!activeRunConsent().privateArchive) return Promise.resolve();
   runSyncPromise = runSyncPromise.then(async () => {
-    if (!runSession) return;
+    if (runSession !== session || verifiedRunSyncOwner() !== owner) return;
+    const consent = activeRunConsent();
     const bundle = runSession.exportBundle();
+    if (!consent.privateArchive || bundle.header.consent?.privateArchive !== true) return;
+    consent.publicGraph = consent.publicGraph && bundle.header.consent.publicGraph === true;
     if (!bundle.frames.length) return;
     const runId = bundle.header.runId;
     const pending = bundle.frames.filter((f) => f.seq > runAckedSeq);
@@ -637,9 +643,12 @@ function flushRunToServer({ keepalive = false } = {}) {
     activeSyncRunId = runId;
     try {
       emitSyncState("uploading", { pending: pending.length || 1, label: "Syncing to Cloudflare…" });
+      let inlineVerify = null;
       if (!alreadySynced) {
         if (!runStartedRemote) {
+          if (runSession !== session || verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
           const startRes = await runSync.startRun({ ...bundle.header, consent }, { keepalive });
+          if (runSession !== session || verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
           if (!startRes.ok) {
             const stats = await runStore?.stats?.().catch(() => null);
             emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
@@ -648,13 +657,16 @@ function flushRunToServer({ keepalive = false } = {}) {
           runStartedRemote = true;
         }
         if (pending.length) {
+          if (runSession !== session || verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
           const res = await runSync.flushFrames(runId, pending, { keepalive });
+          if (runSession !== session || verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
           if (!res.ok) {
             const stats = await runStore?.stats?.().catch(() => null);
             emitSyncState("queued", { pending: stats?.unsyncedCount ?? pending.length, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
             return;
           }
           runAckedSeq = pending.at(-1).seq;
+          inlineVerify = res.data ?? null;
         }
       }
       if (ended) {
@@ -663,9 +675,38 @@ function flushRunToServer({ keepalive = false } = {}) {
         let verifyDoneFlag = storedBefore?.verifyDone === true || verifyDoneRunIds.has(runId);
         let verifyAttempts = storedBefore?.verifyAttempts ?? 0;
         let verifyFailed = false;
+        let verificationStatus = null;
         let rankLabel = "Synced to Cloudflare";
-        if (needsVerify) {
+        if (!pool && inlineVerify?.verified === true) {
+          verifyBackoff.delete(runId);
+          verifiedFlag = true;
+          verifyDoneFlag = true;
+          verifiedRunIds.add(runId);
+          verifyDoneRunIds.add(runId);
+          verificationStatus = typeof inlineVerify.verificationStatus === "string"
+            ? inlineVerify.verificationStatus
+            : "verified";
+          if (Number.isSafeInteger(inlineVerify.rank) && inlineVerify.rank > 0 && Number.isSafeInteger(inlineVerify.totalPlayers) && inlineVerify.totalPlayers > 0) {
+            rankLabel = `Synced · #${inlineVerify.rank.toLocaleString()} of ${inlineVerify.totalPlayers.toLocaleString()}`;
+          }
+        } else if (!pool && !verifiedFlag && !verifyDoneFlag && inlineVerify?.verified === false && inlineVerify.verificationStatus === "rate_limited") {
+          verificationStatus = "rate_limited";
+          verifyFailed = true;
+          verifyBackoff.set(runId, {
+            attempts: verifyAttempts,
+            nextAt: Date.now() + 30_000 * (2 ** Math.min(Math.max(verifyAttempts - 1, 0), 4)),
+          });
+        } else if (!pool && !verifiedFlag && !verifyDoneFlag && inlineVerify?.verified === false && (inlineVerify.verificationStatus === "divergent" || inlineVerify.verificationStatus === "diverged")) {
+          verifyBackoff.delete(runId);
+          verifiedFlag = false;
+          verifyDoneFlag = true;
+          verifyDoneRunIds.add(runId);
+          verificationStatus = inlineVerify.verificationStatus;
+        } else if (needsVerify) {
+          if (typeof inlineVerify?.verificationStatus === "string") verificationStatus = inlineVerify.verificationStatus;
+          if (runSession !== session || verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
           const vr = await runSync.verifyRun(runId).catch(() => null);
+          if (runSession !== session || verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
           if (vr?.ok && vr.data && typeof vr.data.verified === "boolean") {
             verifyBackoff.delete(runId);
             if (vr.data.verified === true) {
@@ -673,9 +714,14 @@ function flushRunToServer({ keepalive = false } = {}) {
               verifyDoneFlag = true;
               verifiedRunIds.add(runId);
               verifyDoneRunIds.add(runId);
+              verificationStatus = typeof vr.data.verificationStatus === "string"
+                ? vr.data.verificationStatus
+                : "verified";
             } else {
               verifyDoneFlag = true;
               verifyDoneRunIds.add(runId);
+              if (typeof vr.data.verificationStatus === "string") verificationStatus = vr.data.verificationStatus;
+              else if (typeof vr.data.status === "string") verificationStatus = vr.data.status;
             }
             if (Number.isSafeInteger(vr.data.rank) && vr.data.rank > 0 && Number.isSafeInteger(vr.data.totalPlayers) && vr.data.totalPlayers > 0) {
               rankLabel = `Synced · #${vr.data.rank.toLocaleString()} of ${vr.data.totalPlayers.toLocaleString()}`;
@@ -688,6 +734,8 @@ function flushRunToServer({ keepalive = false } = {}) {
               verifyDoneRunIds.add(runId);
             }
           }
+        } else if (!pool && typeof inlineVerify?.verificationStatus === "string") {
+          verificationStatus = inlineVerify.verificationStatus;
         }
         if (runStore) {
           await awaitLocalWrite(runId);
@@ -696,6 +744,7 @@ function flushRunToServer({ keepalive = false } = {}) {
           record.synced = true;
           if (verifiedFlag) record.verified = true;
           if (verifyDoneFlag) record.verifyDone = true;
+          if (!pool && verificationStatus) record.verificationStatus = verificationStatus;
           record.verifyAttempts = verifyAttempts;
           await runStore.putRun(record).catch(() => null);
           void replayPanel?.refreshRunList?.();
@@ -725,14 +774,18 @@ function flushRunToServer({ keepalive = false } = {}) {
 
 let queueFlushing = false;
 function flushQueuedRuns() {
-  if (queueFlushing || !runStore || !runSync || !isRunHosted() || navigator.onLine === false) return Promise.resolve();
+  if (queueFlushing || !runStore || !runSync || !isRunHosted() || navigator.onLine === false ||
+      !activeRunConsent().privateArchive) return Promise.resolve();
   const owner = verifiedRunSyncOwner();
   if (!owner) return Promise.resolve();
   queueFlushing = true;
   runSyncPromise = runSyncPromise.then(async () => {
     try {
       if (verifiedRunSyncOwner() !== owner || navigator.onLine === false) return;
-      const all = await runStore.listRuns({ limit: 50 }).catch(() => []);
+      // Scan the whole bounded cache before filtering by owner or sync state.
+      // Otherwise fifty recent synced runs can permanently hide older work.
+      const all = await runStore.listRuns({ limit: Infinity }).catch(() => []);
+      if (verifiedRunSyncOwner() !== owner) return;
       const pendingRuns = all.filter((r) => {
         const p0 = r?.header?.participants?.[0]?.playerId;
         if (p0 !== owner) return false;
@@ -746,35 +799,71 @@ function flushQueuedRuns() {
       if (!pendingRuns.length) return;
       emitSyncState("uploading", { pending: pendingRuns.length, label: `Syncing ${pendingRuns.length} queued run${pendingRuns.length === 1 ? "" : "s"}…` });
       let verifyPending = 0;
+      let rankLabel = "Synced to Cloudflare";
       for (const row of pendingRuns) {
         if (verifiedRunSyncOwner() !== owner || navigator.onLine === false) break;
         await awaitLocalWrite(row.runId);
         const full = await runStore.getRun(row.runId).catch(() => null);
         if (!full?.header || !Array.isArray(full.frames) || !full.frames.length) continue;
+        if (verifiedRunSyncOwner() !== owner || navigator.onLine === false) break;
         const runId = full.header.runId;
+        if (runId !== row.runId || full.header.participants?.[0]?.playerId !== owner) continue;
         if (runId === activeSyncRunId) continue;
         if (runId === runSession?.exportBundle?.()?.header?.runId && runSession?.lifecycle !== "ended") continue;
         const savedConsent = full.header.consent ?? full.consent;
         if (savedConsent?.privateArchive !== true) continue;
-        const pool = isPoolApp(full.appId);
+        const current = activeRunConsent();
+        if (!current.privateArchive) return;
+        const pool = isPoolApp(full.header.appId);
         const runConsent = {
           privateArchive: true,
-          publicGraph: !pool && savedConsent?.publicGraph !== false,
+          publicGraph: !pool && savedConsent.publicGraph === true && current.publicGraph === true,
         };
         activeSyncRunId = runId;
         try {
+          let inlineVerify = null;
           if (!full.synced) {
             const up = await runSync.uploadBundle({
               header: { ...full.header, consent: runConsent },
               frames: full.frames,
             }).catch(() => null);
+            if (verifiedRunSyncOwner() !== owner) return;
             if (!up?.ok) continue;
             full.synced = true;
             syncedRunIds.add(runId);
+            inlineVerify = up.data ?? null;
           }
           hydrateVerifyState(runId, full);
-          if (full.summary?.lifecycle === "ended" && !pool && !full.verified && !full.verifyDone && canRetryVerify(runId, full.verifyAttempts ?? 0, full)) {
+          if (full.summary?.lifecycle === "ended" && !pool && inlineVerify?.verified === true) {
+            verifyBackoff.delete(runId);
+            full.verified = true;
+            full.verifyDone = true;
+            full.verificationStatus = typeof inlineVerify.verificationStatus === "string"
+              ? inlineVerify.verificationStatus
+              : "verified";
+            verifiedRunIds.add(runId);
+            verifyDoneRunIds.add(runId);
+            if (Number.isSafeInteger(inlineVerify.rank) && inlineVerify.rank > 0 && Number.isSafeInteger(inlineVerify.totalPlayers) && inlineVerify.totalPlayers > 0) {
+              rankLabel = `Synced · #${inlineVerify.rank.toLocaleString()} of ${inlineVerify.totalPlayers.toLocaleString()}`;
+            }
+          } else if (full.summary?.lifecycle === "ended" && !pool && !full.verified && !full.verifyDone && inlineVerify?.verified === false && inlineVerify.verificationStatus === "rate_limited") {
+            const curAttempts = full.verifyAttempts ?? 0;
+            full.verificationStatus = "rate_limited";
+            verifyPending++;
+            verifyBackoff.set(runId, {
+              attempts: curAttempts,
+              nextAt: Date.now() + 30_000 * (2 ** Math.min(Math.max(curAttempts - 1, 0), 4)),
+            });
+          } else if (full.summary?.lifecycle === "ended" && !pool && !full.verified && !full.verifyDone && inlineVerify?.verified === false && (inlineVerify.verificationStatus === "divergent" || inlineVerify.verificationStatus === "diverged")) {
+            verifyBackoff.delete(runId);
+            full.verified = false;
+            full.verifyDone = true;
+            full.verificationStatus = inlineVerify.verificationStatus;
+            verifyDoneRunIds.add(runId);
+          } else if (full.summary?.lifecycle === "ended" && !pool && !full.verified && !full.verifyDone && canRetryVerify(runId, full.verifyAttempts ?? 0, full)) {
+            if (typeof inlineVerify?.verificationStatus === "string") full.verificationStatus = inlineVerify.verificationStatus;
             const vr = await runSync.verifyRun(runId).catch(() => null);
+            if (verifiedRunSyncOwner() !== owner) return;
             if (vr?.ok && vr.data && typeof vr.data.verified === "boolean") {
               verifyBackoff.delete(runId);
               if (vr.data.verified === true) {
@@ -782,9 +871,17 @@ function flushQueuedRuns() {
                 full.verifyDone = true;
                 verifiedRunIds.add(runId);
                 verifyDoneRunIds.add(runId);
+                full.verificationStatus = typeof vr.data.verificationStatus === "string"
+                  ? vr.data.verificationStatus
+                  : "verified";
               } else {
                 full.verifyDone = true;
                 verifyDoneRunIds.add(runId);
+                if (typeof vr.data.verificationStatus === "string") full.verificationStatus = vr.data.verificationStatus;
+                else if (typeof vr.data.status === "string") full.verificationStatus = vr.data.status;
+              }
+              if (Number.isSafeInteger(vr.data.rank) && vr.data.rank > 0 && Number.isSafeInteger(vr.data.totalPlayers) && vr.data.totalPlayers > 0) {
+                rankLabel = `Synced · #${vr.data.rank.toLocaleString()} of ${vr.data.totalPlayers.toLocaleString()}`;
               }
             } else {
               verifyPending++;
@@ -794,8 +891,11 @@ function flushQueuedRuns() {
                 verifyDoneRunIds.add(runId);
               }
             }
+          } else if (full.summary?.lifecycle === "ended" && !pool && typeof inlineVerify?.verificationStatus === "string") {
+            full.verificationStatus = inlineVerify.verificationStatus;
           }
           await runStore.putRun(full).catch(() => null);
+          if (verifiedRunSyncOwner() !== owner) return;
         } finally {
           if (activeSyncRunId === runId) activeSyncRunId = null;
         }
@@ -803,13 +903,14 @@ function flushQueuedRuns() {
       void replayPanel?.refreshRunList?.();
       void replayPanel?.refreshCacheMeter?.();
       const stats = await runStore.stats().catch(() => null);
+      if (verifiedRunSyncOwner() !== owner) return;
       const remaining = stats?.unsyncedCount ?? 0;
       if (remaining > 0) {
         emitSyncState("queued", { pending: remaining, bytes: stats?.unsyncedBytes, label: `${remaining} queued offline` });
       } else if (verifyPending > 0) {
         emitSyncState("queued", { pending: verifyPending, bytes: stats?.unsyncedBytes, label: "Uploaded · rank check retrying" });
       } else {
-        emitSyncState("synced", { pending: 0, bytes: stats?.unsyncedBytes, label: "Synced to Cloudflare" });
+        emitSyncState("synced", { pending: 0, bytes: stats?.unsyncedBytes, label: rankLabel });
       }
     } finally {
       queueFlushing = false;
@@ -898,11 +999,14 @@ function archiveDetachedSession(prevSession, reason) {
     const savedConsent = bundle.header.consent;
     if (savedConsent?.privateArchive === true) {
       const pool = isPoolApp(bundle.header.appId);
-      const consent = {
-        privateArchive: true,
-        publicGraph: !pool && savedConsent?.publicGraph === true,
-      };
+      const owner = verifiedRunSyncOwner();
       runSyncPromise = runSyncPromise.then(async () => {
+        const current = activeRunConsent();
+        if (!current.privateArchive || verifiedRunSyncOwner() !== owner) return;
+        const consent = {
+          privateArchive: true,
+          publicGraph: !pool && savedConsent.publicGraph === true && current.publicGraph === true,
+        };
         if (navigator.onLine === false) {
           const stats = await runStore?.stats?.().catch(() => null);
           emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
@@ -913,7 +1017,9 @@ function archiveDetachedSession(prevSession, reason) {
         try {
           let started = prevStarted;
           if (!started) {
+            if (verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
             const sr = await runSync.startRun({ ...bundle.header, consent });
+            if (verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
             if (!sr.ok) {
               const stats = await runStore?.stats?.().catch(() => null);
               emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
@@ -923,12 +1029,15 @@ function archiveDetachedSession(prevSession, reason) {
           }
           const pending = bundle.frames.filter((f) => f.seq > prevAcked);
           if (!pending.length) return;
+          if (verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
           const fr = await runSync.flushFrames(runId, pending);
+          if (verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
           if (!fr.ok) {
             const stats = await runStore?.stats?.().catch(() => null);
             emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
             return;
           }
+          const inlineVerify = fr.data ?? null;
           syncedRunIds.add(runId);
           const READ_FAILED = Symbol("read-failed");
           let storedBefore = null;
@@ -948,8 +1057,38 @@ function archiveDetachedSession(prevSession, reason) {
             verifyBackoff.get(runId)?.attempts ?? 0,
           );
           let verifyFailed = false;
-          if (!pool && !verifiedFlag && !verifyDoneFlag && storedBefore !== READ_FAILED && canRetryVerify(runId, verifyAttempts, prevBefore)) {
+          let verificationStatus = null;
+          let rankLabel = "Synced to Cloudflare";
+          if (!pool && inlineVerify?.verified === true) {
+            verifyBackoff.delete(runId);
+            verifiedFlag = true;
+            verifyDoneFlag = true;
+            verifiedRunIds.add(runId);
+            verifyDoneRunIds.add(runId);
+            verificationStatus = typeof inlineVerify.verificationStatus === "string"
+              ? inlineVerify.verificationStatus
+              : "verified";
+            if (Number.isSafeInteger(inlineVerify.rank) && inlineVerify.rank > 0 && Number.isSafeInteger(inlineVerify.totalPlayers) && inlineVerify.totalPlayers > 0) {
+              rankLabel = `Synced · #${inlineVerify.rank.toLocaleString()} of ${inlineVerify.totalPlayers.toLocaleString()}`;
+            }
+          } else if (!pool && !verifiedFlag && !verifyDoneFlag && inlineVerify?.verified === false && inlineVerify.verificationStatus === "rate_limited") {
+            verificationStatus = "rate_limited";
+            verifyFailed = true;
+            verifyBackoff.set(runId, {
+              attempts: verifyAttempts,
+              nextAt: Date.now() + 30_000 * (2 ** Math.min(Math.max(verifyAttempts - 1, 0), 4)),
+            });
+          } else if (!pool && !verifiedFlag && !verifyDoneFlag && inlineVerify?.verified === false && (inlineVerify.verificationStatus === "divergent" || inlineVerify.verificationStatus === "diverged")) {
+            verifyBackoff.delete(runId);
+            verifiedFlag = false;
+            verifyDoneFlag = true;
+            verifyDoneRunIds.add(runId);
+            verificationStatus = inlineVerify.verificationStatus;
+          } else if (!pool && !verifiedFlag && !verifyDoneFlag && storedBefore !== READ_FAILED && canRetryVerify(runId, verifyAttempts, prevBefore)) {
+            if (typeof inlineVerify?.verificationStatus === "string") verificationStatus = inlineVerify.verificationStatus;
+            if (verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
             const vr = await runSync.verifyRun(runId).catch(() => null);
+            if (verifiedRunSyncOwner() !== owner || !activeRunConsent().privateArchive) return;
             if (vr?.ok && vr.data && typeof vr.data.verified === "boolean") {
               verifyBackoff.delete(runId);
               if (vr.data.verified === true) {
@@ -957,9 +1096,17 @@ function archiveDetachedSession(prevSession, reason) {
                 verifyDoneFlag = true;
                 verifiedRunIds.add(runId);
                 verifyDoneRunIds.add(runId);
+                verificationStatus = typeof vr.data.verificationStatus === "string"
+                  ? vr.data.verificationStatus
+                  : "verified";
               } else {
                 verifyDoneFlag = true;
                 verifyDoneRunIds.add(runId);
+                if (typeof vr.data.verificationStatus === "string") verificationStatus = vr.data.verificationStatus;
+                else if (typeof vr.data.status === "string") verificationStatus = vr.data.status;
+              }
+              if (Number.isSafeInteger(vr.data.rank) && vr.data.rank > 0 && Number.isSafeInteger(vr.data.totalPlayers) && vr.data.totalPlayers > 0) {
+                rankLabel = `Synced · #${vr.data.rank.toLocaleString()} of ${vr.data.totalPlayers.toLocaleString()}`;
               }
             } else {
               verifyFailed = true;
@@ -969,6 +1116,8 @@ function archiveDetachedSession(prevSession, reason) {
                 verifyDoneRunIds.add(runId);
               }
             }
+          } else if (!pool && typeof inlineVerify?.verificationStatus === "string") {
+            verificationStatus = inlineVerify.verificationStatus;
           }
           if (runStore) {
             await awaitLocalWrite(runId);
@@ -988,6 +1137,7 @@ function archiveDetachedSession(prevSession, reason) {
               );
               if (finalVerified) record.verified = true;
               if (finalVerifyDone) record.verifyDone = true;
+              if (!pool && verificationStatus) record.verificationStatus = verificationStatus;
               if (finalAttempts > 0 || stored?.verifyAttempts !== undefined || !pool) record.verifyAttempts = finalAttempts;
               await runStore.putRun(record).catch(() => null);
               void replayPanel?.refreshRunList?.();
@@ -999,7 +1149,7 @@ function archiveDetachedSession(prevSession, reason) {
             emitSyncState("queued", { pending: stats?.unsyncedCount || 1, bytes: stats?.unsyncedBytes, label: "Uploaded · rank check retrying" });
           } else {
             const rem = stats?.unsyncedCount ?? 0;
-            emitSyncState(rem > 0 ? "queued" : "synced", { pending: rem, bytes: stats?.unsyncedBytes, label: rem > 0 ? `${rem} queued offline` : "Synced to Cloudflare" });
+            emitSyncState(rem > 0 ? "queued" : "synced", { pending: rem, bytes: stats?.unsyncedBytes, label: rem > 0 ? `${rem} queued offline` : rankLabel });
           }
         } finally {
           if (activeSyncRunId === runId) activeSyncRunId = null;
@@ -1199,10 +1349,12 @@ const buttons = {
   "farkle":["roll","bank"], "go":["pass"],
   "patience":["draw","auto"], "yacht":["roll",..."12345","chance"],
   "slipstream-sleds":["a","s","d","j","k","l"],
+  "rhythm-lanes":["d","f","j","k"],
 
 };
 const arrowNames = ["ArrowLeft","ArrowUp","ArrowDown","ArrowRight"];
 const touchLabels = {
+  "rhythm-lanes":["D","F","J","K"],
   "abyss-ledger":["Map","↑","Skill","←","Wait","→","Tonic","↓","To stairs","Bag","Talk","Run history","Quests","Shop","Commands"],
   "chess":["←","↑","↓","→","Select"], "checkers":["←","↑","↓","→","Select"],
   "pacifism":["←","↑","↓","→","Restart"], "asteroids":["Turn ←","Thrust","Turn →","Fire","Jump","Restart"],
@@ -1250,6 +1402,33 @@ function syncWindowTaxLevel(view) {
   if (level) level.disabled = !view.includes("V level before play");
 }
 
+// Re-parse the actions the game declares in its own text on every paint
+// and rebuild just the declared buttons when the set changes — a game
+// that only mentions "Press F to fire" after the blaster pickup gets its
+// Fire button then, not never. Nav/core/reset/chrome buttons are untouched.
+function syncDeclaredDeck(view) {
+  if (!deckState || typeof view !== "string" || view === deckState.text) return;
+  deckState.text = view;
+  const { changed, declared, keys } = declaredDeckUpdate(deckState.declared, view.slice(0, 12000), deckState.taken);
+  if (!changed) return;
+  deckState.declared = keys;
+  const pad = $("keys");
+  for (const stale of pad.querySelectorAll("button[data-declared]")) stale.remove();
+  const anchor = pad.querySelector("button[data-deck-chrome]") ||
+    [...pad.querySelectorAll("button[data-key]")].find(b => deckState.taken.includes(b.dataset.key) && (b.dataset.key === "reset" || b.dataset.key === "restart"));
+  for (const [key, label] of declared) {
+    const b = document.createElement("button");
+    b.dataset.key = key;
+    b.dataset.declared = key;
+    b.textContent = label;
+    b.setAttribute("aria-label", label);
+    b.classList.add("default-deck-key");
+    if (/^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts", key);
+    b.onclick = () => { input(key); surface.focus({preventScroll:true}); };
+    if (anchor) pad.insertBefore(b, anchor); else pad.append(b);
+  }
+}
+
 function controls(kind) {
   // Loading a checkpoint rebuilds the buttons. Dispose old keyboard
   // listeners and pointer owners before mounting the replacement deck.
@@ -1263,7 +1442,15 @@ function controls(kind) {
   caveThrust = undefined;
   gamepadControls?.destroy();
   gamepadControls = undefined;
-  const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : kind === "screen" ? screenKeys : [];
+  // Default button deck: every game without hand-built controls (touch
+  // screen, command pad, button list, club board) still gets nav + core
+  // buttons, plus buttons for actions its own text declares. Buttons send
+  // the keyboard's tokens, so keyboard play is unchanged.
+  const adapted = Boolean(pad || Object.hasOwn(buttons,id) || touch || classic || game?.family);
+  const viewText = (()=>{ try { return app?.view() ?? ""; } catch { return ""; } })();
+  const deck = defaultDeck({ adapted, kind, utility: isDedicatedUtility || shouldHideCommandLine(id), text: viewText });
+  const deckLabels = new Map((deck?.keys ?? []).map(({key,label,name,group})=>[key,{label,name,group}]));
+  const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : deck ? deck.keys.map(({key})=>key) : kind === "screen" ? screenKeys : [];
   const needsResetButton = Boolean(game) && !keys.includes("reset") && !keys.includes("restart");
   const allKeys = needsResetButton ? [...keys, "reset"] : keys;
   if (id==="abyss-ledger") {
@@ -1275,7 +1462,13 @@ function controls(kind) {
     const isAddedReset = needsResetButton && i === allKeys.length - 1;
     const b = document.createElement("button");
     b.dataset.key = key;
-    b.textContent = isAddedReset ? "Reset" : (pad?.keys[i][1] || touchLabels[id]?.[i] || controlLabels[key] || key);
+    b.textContent = isAddedReset ? "Reset" : (pad?.keys[i][1] || touchLabels[id]?.[i] || deckLabels.get(key)?.label || controlLabels[key] || key);
+    if (deckLabels.has(key)) {
+      b.setAttribute("aria-label", deckLabels.get(key).name);
+      b.classList.add("default-deck-key");
+      if (deckLabels.get(key).group === "nav") b.dataset.deckNav = "";
+      if (deckLabels.get(key).group === "declared") b.dataset.declared = key;
+    }
     if (id === "connect-four" && !isAddedReset && /^[0-6]$/.test(key)) {
       b.setAttribute("aria-label", "Column " + (Number(key) + 1));
     }
@@ -1287,6 +1480,18 @@ function controls(kind) {
     // click. Activate the Abyss pad on a release inside its button, and
     // swallow only the duplicate click for that physical touch.
     let touched=false;
+    // A click waits for the finger to lift, which is late for a beat.
+    const lane = id==="rhythm-lanes" ? buttons[id].indexOf(key) : -1;
+    if (lane>=0) {
+      b.dataset.lane = lane;
+      b.setAttribute("aria-label", "Lane "+(lane+1)+", key "+key.toUpperCase());
+      b.onpointerdown = e => {
+        if (e.button) return;
+        touched = true;
+        input(key);
+      };
+      b.onpointercancel = () => { touched = false; };
+    }
     if(id==="abyss-ledger"){
       b.onpointerdown=()=>{touched=false};
       b.onpointerup=e=>{
@@ -1298,6 +1503,7 @@ function controls(kind) {
       };
     }
     b.onclick = event => {
+      if (lane>=0 && touched) { touched=false; return; }
       if (id==="abyss-ledger") {
         if(touched&&event?.detail){touched=false;return}
         if (key==="commands") {
@@ -1337,12 +1543,56 @@ function controls(kind) {
           if (rb) rb.textContent="Retry";
         }
       }
-      input(!pad && screenKeys.includes(key) ? encode(key) : key);
+      input(!pad && (screenKeys.includes(key) || (deckLabels.has(key) && !deck.declared.includes(key))) ? encode(key) : key);
       surface.focus({preventScroll:true});
     };
     return b;
   }));
+  $("keys").classList.toggle("lane-pads", id==="rhythm-lanes");
   pilot?.mount();
+  quakeTerminal?.destroy(); quakeTerminal = undefined;
+  document.body.classList.toggle("deck-top", deckPosition(localStorage.getItem(DECK_POSITION_KEY)) === "top");
+  if (deck) {
+    $("keys").classList.add("default-deck");
+    // Text stays available beside the buttons; text-centric games get
+    // their command box back even if an earlier screen hid it.
+    if (textBoxWanted({ kind, text: viewText, deck })) $("line").hidden = false;
+    quakeTerminal = createTerminal({ send: command => input(command), view: () => { try { return app?.view() ?? ""; } catch { return ""; } }, title: "Terminal" });
+    const terminalBtn = document.createElement("button");
+    terminalBtn.type = "button";
+    terminalBtn.textContent = "Terminal";
+    terminalBtn.setAttribute("aria-label", "Pop out the terminal console");
+    terminalBtn.onclick = () => quakeTerminal.toggle();
+    const positionBtn = document.createElement("button");
+    positionBtn.type = "button";
+    const syncPosition = () => { positionBtn.textContent = document.body.classList.contains("deck-top") ? "Controls: top" : "Controls: bottom"; };
+    syncPosition();
+    positionBtn.setAttribute("aria-label", "Move the button controls to the top or bottom");
+    positionBtn.onclick = () => {
+      const top = !document.body.classList.contains("deck-top");
+      document.body.classList.toggle("deck-top", top);
+      try { localStorage.setItem(DECK_POSITION_KEY, top ? "top" : "bottom"); } catch {}
+      syncPosition();
+      surface.focus({preventScroll:true});
+    };
+    terminalBtn.dataset.deckChrome = "";
+    positionBtn.dataset.deckChrome = "";
+    $("keys").append(terminalBtn, positionBtn);
+    // Declared actions are re-parsed on every paint (syncDeclaredDeck):
+    // games declare new actions mid-game, and the deck follows.
+    deckState = { declared: [...deck.declared], taken: allKeys.filter(key => !deck.declared.includes(key)), text: viewText };
+    // Hold-to-repeat on the nav pad only; Confirm/Action/Back and
+    // declared actions stay tap-only. Respects the hold/tap preference.
+    cancelDeckHold();
+    cancelDeckHold = installDefaultHold($("keys"), key => input(encode(key)), () =>
+      !replayActive && !paused && !restoring && !browsing && document.body.dataset.state === "ready",
+      { mode: () => holdMode });
+  } else {
+    $("keys").classList.remove("default-deck");
+    deckState = null;
+    cancelDeckHold();
+    cancelDeckHold = () => {};
+  }
   if (id==="cave-copter") {
     caveThrust=installThrust($("keys").querySelector('[data-key="x"]'),input,()=>
       !replayActive && !paused && !restoring && !browsing && document.body.dataset.state==="ready",
@@ -1351,7 +1601,7 @@ function controls(kind) {
   }
   syncRetryEmphasis();
   document.getElementById("hold-mode-toggle")?.remove();
-  if (isHoldCapable(id) && allKeys.length) {
+  if ((isHoldCapable(id) || deck) && allKeys.length) {
     const modeBtn = document.createElement("button");
     modeBtn.type = "button";
     modeBtn.id = "hold-mode-toggle";
@@ -1362,6 +1612,7 @@ function controls(kind) {
     syncModeBtn();
     modeBtn.onclick = () => {
       cancelHold();
+      cancelDeckHold();
       holdMode = setHoldMode(holdMode === "hold" ? "tap" : "hold");
       syncModeBtn();
       surface.focus({preventScroll:true});
@@ -1563,6 +1814,20 @@ function fail(error) {
   clearTimers();
   document.body.dataset.state = "error";
   $("status").textContent = "Unable to run this app. " + error.message;
+  if (!edition && !isSuperCabinet() && !document.querySelector(".fail-actions")) {
+    const row = document.createElement("p");
+    row.className = "row fail-actions";
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.textContent = "Try again";
+    retry.onclick = () => location.reload();
+    const browse = document.createElement("a");
+    browse.className = "button";
+    browse.href = isReturnToSuper() ? "/try/super/" : "/try/store/";
+    browse.textContent = isReturnToSuper() ? "Back to Super" : "Browse apps";
+    row.append(retry, browse);
+    $("status").after(row);
+  }
   $("controls").hidden = $("pause").hidden = $("step").hidden = true;
 }
 function update(fn,timer=false,steering=false,kind="input",interval=0) {
@@ -2158,6 +2423,8 @@ function paint(preserve = false, steering = false) {
   }
   surface.dataset.kind = kind;
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(view);
+  syncDeclaredDeck(view);
+  quakeTerminal?.note(parsed.text || view);
   if (scorebook && !pair?.live) scorebook.sync(app.records());
   if (id === "basalt-borough") {
     const state = app.records();
@@ -3475,6 +3742,7 @@ async function start() {
   runStore = createLocalRunStore();
   runSync = createRunSyncClient({
     enabled: () => isRunHosted(),
+    canUpload: () => activeRunConsent().privateArchive,
     ownerId: () => verifiedRunSyncOwner(),
     requireOwner: true,
   });

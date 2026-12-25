@@ -6,6 +6,10 @@ Enter yearly income in dollars (0.01-999999.99), a whole rent-rule percentage (1
 
 Use `example` for the sample or `reset` to clear it. Saved inputs restore the last valid calculation. The same local Roc program runs in the browser, world and line hosts.
 
+## Challenge mode
+
+Type `challenge` (or tap `[Challenge]`) for a 5-round arcade game with escalating, deterministic scenarios: a rent ceiling, a move-in total, months to save, then exact-to-the-cent move-in totals. Answer each round with `answer <amount>` (e.g. `answer 1200`, `answer 10499.99`). A correct answer scores 100 x round plus a 25-point-per-streak bonus; a wrong answer loses the round, resets your streak and costs 50 points (`DANGER` feedback shows the correct amount). `hint` costs 30 points, `next` escalates to the following round (it refuses mid-round), and finishing round 5 gives an overall grade (S/A/B/C/D; a flawless run scores 1750 for grade S). The view shows a goal/score line and a `[Challenge] [Next] [Hint] [Help] [Reset]` button row. Challenge state is encoded in the snapshot as a canonical `challenge <round> <score> <streak> <wins> <phase>` suffix (omitted while idle), so snapshots round-trip mid-game and legacy snapshots still restore; the calculator itself is unchanged.
+
 Workspace commands (powered by `id-utility-kit`): `preset save <name>`, `preset load <name>`, `preset del <name>`, `presets`, `history`, `history clear`, `pin a`, `pin b`, `compare`, `undo`, `redo`, and `export csv|md|json|graph`.
 
 ## Platforms & build
@@ -17,7 +21,7 @@ Declared in `app.toml` (`id = "rent-affordability"`, `version = "0.1.0"`, `prima
 - **Build & test:** From `pkgs/id/apps/rent-affordability/` inside `nix develop ./pkgs/id`:
 
 ```sh
-roc test core/main.roc  # 25 inline expect checks in core/App.roc
+roc test core/main.roc  # 34 inline expect checks in core/App.roc
 bash program/build.sh   # outputs program/rent-affordability.wasm
 bash web/build.sh       # outputs web/rent-affordability-web.wasm
 bash stdio/build.sh     # outputs stdio/rent-affordability-stdio

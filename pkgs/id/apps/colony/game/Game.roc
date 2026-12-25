@@ -264,7 +264,7 @@ apply_command = |model, text|
 
 apply_json : Model, RocJson -> Model
 apply_json = |model, cmd| {
-    kind = string_field(cmd, "kind")
+    kind = RocJson.get_string_or(cmd, "kind", "")
     if kind == "Reset" {
         if model.mode == "frontier" {
             build_frontier(if model.seed >= 2 { model.seed } else { 2 })
@@ -287,8 +287,8 @@ apply_json = |model, cmd| {
 
 apply_prologue_json : Model, RocJson, Str -> Model
 apply_prologue_json = |model, cmd, kind| {
-    event_id = string_field(cmd, "event")
-    direction = string_field(cmd, "direction")
+    event_id = RocJson.get_string_or(cmd, "event", "")
+    direction = RocJson.get_string_or(cmd, "direction", "")
     valid_cmd =
         (kind == "Deposit")
         or ((kind == "Mine" or kind == "Walk") and is_direction(direction))
@@ -315,7 +315,7 @@ apply_prologue_json = |model, cmd, kind| {
 
 apply_frontier_json : Model, RocJson, Str -> Model
 apply_frontier_json = |model, cmd, kind| {
-    event_id = string_field(cmd, "event")
+    event_id = RocJson.get_string_or(cmd, "event", "")
     if event_id != "" and List.any(model.folded, |seen| seen == event_id) {
         { ..model, outcome: "already-folded" }
     } else if model.phase == "collapsed" {
@@ -324,19 +324,19 @@ apply_frontier_json = |model, cmd, kind| {
         next_folded = record_event(model.folded, event_id)
         stepped =
             if kind == "Walk" {
-                frontier_walk(model, string_field(cmd, "direction"))
+                frontier_walk(model, RocJson.get_string_or(cmd, "direction", ""))
             } else if kind == "Mine" or kind == "Harvest" {
-                frontier_harvest(model, string_field(cmd, "direction"))
+                frontier_harvest(model, RocJson.get_string_or(cmd, "direction", ""))
             } else if kind == "SelectColonist" {
                 select_colonist(model, number_field(cmd, "id"))
             } else if kind == "AssignTask" {
-                assign_task(model, number_field(cmd, "id"), string_field(cmd, "role"), string_field(cmd, "task"))
+                assign_task(model, number_field(cmd, "id"), RocJson.get_string_or(cmd, "role", ""), RocJson.get_string_or(cmd, "task", ""))
             } else if kind == "Build" {
-                build_structure(model, string_field(cmd, "building"), number_field(cmd, "x"), number_field(cmd, "y"))
+                build_structure(model, RocJson.get_string_or(cmd, "building", ""), number_field(cmd, "x"), number_field(cmd, "y"))
             } else if kind == "EndDay" {
                 end_day(model)
             } else if kind == "SuccessionSave" {
-                succession_save(model, string_field(cmd, "ruler"))
+                succession_save(model, RocJson.get_string_or(cmd, "ruler", ""))
             } else if kind == "Deposit" {
                 { ..model, outcome: "stored", action_count: model.action_count + 1 }
             } else {
@@ -347,45 +347,249 @@ apply_frontier_json = |model, cmd, kind| {
 }
 
 apply_text : Model, Str -> Model
-apply_text = |model, raw|
-    if raw == "expand" or raw == "frontier" {
+apply_text = |model, raw| {
+    # Button labels sent verbatim by some hosts map to their commands.
+    text =
+        if raw == "[^]" { "w" }
+        else if raw == "[<]" { "a" }
+        else if raw == "[v]" { "s" }
+        else if raw == "[>]" { "d" }
+        else if raw == "[mine]" { "mine" }
+        else if raw == "[drop]" { "drop" }
+        else if raw == "[hint]" { "hint" }
+        else if raw == "[next]" { "next" }
+        else if raw == "[day]" { "day" }
+        else if raw == "[build farm]" { "build farm" }
+        else { raw }
+    if text == "expand" or text == "frontier" {
         use_seed = if model.seed >= 2 { model.seed } else { 2 }
         build_frontier(use_seed)
-    } else if raw == "reset" {
+    } else if text == "reset" {
         if model.mode == "frontier" {
             build_frontier(if model.seed >= 2 { model.seed } else { 2 })
         } else {
             prologue_initial(model.seed)
         }
+    } else if text == "hint" {
+        { ..model, outcome: hint_text(model) }
+    } else if text == "help" {
+        if model.mode == "frontier" {
+            { ..model, outcome: "help: wasd/up/down/left/right walk, mine <dir>, build <kind>, day/next, hint, succession, select <id>" }
+        } else {
+            { ..model, outcome: "help: wasd/up/down/left/right walk, mine [dir], deposit/drop, hint, next when supplied" }
+        }
+    } else if text == "next" {
+        if model.mode != "frontier" {
+            if model.phase == "supplied" {
+                build_frontier(if model.seed >= 2 { model.seed } else { 2 })
+            } else {
+                { ..model, outcome: "next: supply goal first" }
+            }
+        } else if model.phase == "thriving" or model.phase == "collapsed" {
+            build_frontier(if model.seed + 1 >= 2 { model.seed + 1 } else { 2 })
+        } else {
+            end_day(model)
+        }
     } else if model.mode != "frontier" {
-        { ..model, outcome: "refused" }
-    } else if raw == "day" or raw == "end-day" {
+        apply_prologue_text(model, text)
+    } else if text == "day" or text == "end-day" {
         end_day(model)
-    } else if raw == "w" {
+    } else if text == "w" or text == "up" or text == "north" or text == "^" {
         frontier_walk(model, "N")
-    } else if raw == "s" {
+    } else if text == "s" or text == "down" or text == "south" or text == "v" {
         frontier_walk(model, "S")
-    } else if raw == "d" {
+    } else if text == "d" or text == "right" or text == "east" or text == ">" {
         frontier_walk(model, "E")
-    } else if raw == "a" {
+    } else if text == "a" or text == "left" or text == "west" or text == "<" {
         frontier_walk(model, "W")
-    } else if Str.starts_with(raw, "walk ") {
-        frontier_walk(model, Str.drop_prefix(raw, "walk "))
-    } else if Str.starts_with(raw, "harvest ") {
-        frontier_harvest(model, Str.drop_prefix(raw, "harvest "))
-    } else if Str.starts_with(raw, "mine ") {
-        frontier_harvest(model, Str.drop_prefix(raw, "mine "))
-    } else if Str.starts_with(raw, "select ") {
-        cid = U64.from_str(Str.drop_prefix(raw, "select ")) ?? 0
+    } else if text == "mine" or text == "harvest" or text == "x" {
+        frontier_harvest(model, frontier_resource_dir(model))
+    } else if text == "deposit" or text == "drop" or text == "enter" or text == "space" {
+        { ..model, outcome: "stored", action_count: model.action_count + 1 }
+    } else if Str.starts_with(text, "walk ") {
+        frontier_walk(model, dir_word(Str.drop_prefix(text, "walk ")))
+    } else if Str.starts_with(text, "harvest ") {
+        frontier_harvest(model, dir_word(Str.drop_prefix(text, "harvest ")))
+    } else if Str.starts_with(text, "mine ") {
+        frontier_harvest(model, dir_word(Str.drop_prefix(text, "mine ")))
+    } else if Str.starts_with(text, "select ") {
+        cid = U64.from_str(Str.drop_prefix(text, "select ")) ?? 0
         select_colonist(model, cid)
-    } else if Str.starts_with(raw, "succession ") {
-        succession_save(model, Str.drop_prefix(raw, "succession "))
-    } else if raw == "succession" {
+    } else if Str.starts_with(text, "succession ") {
+        succession_save(model, Str.drop_prefix(text, "succession "))
+    } else if text == "succession" {
         succession_save(model, "Steward-${(model.succession_gen + 1).to_str()}")
-    } else if Str.starts_with(raw, "build ") {
-        build_structure(model, Str.drop_prefix(raw, "build "), model.worker.x, model.worker.y)
+    } else if Str.starts_with(text, "build ") {
+        build_structure(model, Str.drop_prefix(text, "build "), model.worker.x, model.worker.y)
     } else {
         { ..model, outcome: "refused" }
+    }
+}
+
+# Direction words / keys -> canonical "N"/"S"/"E"/"W" ("" if unrecognised).
+dir_word : Str -> Str
+dir_word = |word|
+    if word == "N" or word == "n" or word == "north" or word == "up" or word == "w" or word == "^" {
+        "N"
+    } else if word == "S" or word == "s" or word == "south" or word == "down" or word == "v" {
+        "S"
+    } else if word == "E" or word == "e" or word == "east" or word == "right" or word == "d" or word == ">" {
+        "E"
+    } else if word == "W" or word == "west" or word == "left" or word == "a" or word == "<" {
+        "W"
+    } else {
+        ""
+    }
+
+word_of_dir : Str -> Str
+word_of_dir = |direction|
+    if direction == "N" { "north" }
+    else if direction == "S" { "south" }
+    else if direction == "E" { "east" }
+    else { "west" }
+
+# First direction (E, W, N, S order) whose target cell is in `cells`, else "E".
+adjacent_dir : Pos, List(Pos), U64, U64 -> Str
+adjacent_dir = |from, cells, w, h|
+    List.fold(["E", "W", "N", "S"], "", |found, direction|
+        if found != "" {
+            found
+        } else {
+            match target_of(from, direction, w, h) {
+                Inside(target) => if has_pos(cells, target) { direction } else { "" }
+                Outside => ""
+            }
+        })
+
+frontier_resource_dir : Model -> Str
+frontier_resource_dir = |model| {
+    cells = List.concat(List.concat(model.ore_cells, model.wood_cells), List.concat(model.stone_cells, model.fertile_cells))
+    found = adjacent_dir(active_colonist_pos(model), cells, model.width, model.height)
+    if found == "" { "E" } else { found }
+}
+
+apply_prologue_text : Model, Str -> Model
+apply_prologue_text = |model, text| {
+    walk_dir =
+        if text == "w" or text == "up" or text == "north" or text == "^" { "N" }
+        else if text == "s" or text == "down" or text == "south" or text == "v" { "S" }
+        else if text == "d" or text == "right" or text == "east" or text == ">" { "E" }
+        else if text == "a" or text == "left" or text == "west" or text == "<" { "W" }
+        else if Str.starts_with(text, "walk ") { dir_word(Str.drop_prefix(text, "walk ")) }
+        else { "" }
+    mine_dir =
+        if text == "mine" or text == "harvest" or text == "x" {
+            found = adjacent_dir(model.worker, model.ore_cells, prologue_width, prologue_height)
+            if found == "" { "E" } else { found }
+        } else if Str.starts_with(text, "mine ") {
+            dir_word(Str.drop_prefix(text, "mine "))
+        } else if Str.starts_with(text, "harvest ") {
+            dir_word(Str.drop_prefix(text, "harvest "))
+        } else {
+            ""
+        }
+    is_deposit = text == "deposit" or text == "drop" or text == "enter" or text == "space"
+    if walk_dir == "" and mine_dir == "" and !is_deposit {
+        { ..model, outcome: "refused" }
+    } else if model.phase == "supplied" {
+        { ..model, outcome: "already-supplied" }
+    } else if walk_dir != "" {
+        walk_prologue(model, walk_dir)
+    } else if mine_dir != "" {
+        mine_prologue(model, mine_dir)
+    } else {
+        deposit_prologue(model)
+    }
+}
+
+play_score : Model -> U64
+play_score = |model|
+    if model.mode == "frontier" { model.frontier_score } else { model.stored_ore * 100 + model.pack_ore * 25 }
+
+goal_score : Model -> U64
+goal_score = |model| if model.mode == "frontier" { 500 } else { delivery_goal * 100 }
+
+# Short danger code for records; "" when nothing urgent.
+danger_code : Model -> Str
+danger_code = |model|
+    if model.mode != "frontier" {
+        ""
+    } else if model.phase == "collapsed" {
+        "collapsed"
+    } else if model.phase == "thriving" {
+        "thriving"
+    } else if model.food < List.len(model.colonists) {
+        "food-low"
+    } else if model.season_idx >= 2 and count_building(model.buildings, "hearth") == 0 {
+        "winter-no-hearth"
+    } else {
+        ""
+    }
+
+danger_line : Model -> Str
+danger_line = |model| {
+    code = danger_code(model)
+    if code == "collapsed" {
+        "LOSE collapsed - type next for a new seed"
+    } else if code == "thriving" {
+        "WIN thriving - type next for a new seed"
+    } else if code == "food-low" {
+        "DANGER food low - build farm / harvest food"
+    } else if code == "winter-no-hearth" {
+        "DANGER winter coming, no hearth - build hearth"
+    } else {
+        "goal: score 500 or survive to year 2"
+    }
+}
+
+hint_text : Model -> Str
+hint_text = |model|
+    if model.mode != "frontier" {
+        if model.phase == "supplied" {
+            "hint: next to start the frontier"
+        } else if model.pack_ore >= pack_capacity {
+            if model.worker == stockpile_pos {
+                "hint: deposit at stockpile"
+            } else if model.worker.x > stockpile_pos.x {
+                "hint: walk west to stockpile"
+            } else if model.worker.y < stockpile_pos.y {
+                "hint: walk south to stockpile"
+            } else {
+                "hint: walk north to stockpile"
+            }
+        } else {
+            found = adjacent_dir(model.worker, model.ore_cells, prologue_width, prologue_height)
+            if found != "" {
+                "hint: mine ${word_of_dir(found)}"
+            } else {
+                match List.first(model.ore_cells) {
+                    Err(_) => "hint: deposit at stockpile"
+                    Ok(ore) =>
+                        if model.worker.x < ore.x {
+                            "hint: walk east toward ore"
+                        } else if model.worker.x > ore.x {
+                            "hint: walk west toward ore"
+                        } else if model.worker.y < ore.y {
+                            "hint: walk south toward ore"
+                        } else {
+                            "hint: walk north toward ore"
+                        }
+                }
+            }
+        }
+    } else {
+        code = danger_code(model)
+        if code == "thriving" or code == "collapsed" {
+            "hint: next for a new seed"
+        } else if code == "food-low" {
+            "hint: build farm and harvest food, crew will starve"
+        } else if code == "winter-no-hearth" {
+            "hint: build hearth before winter"
+        } else if count_building(model.buildings, "farm") == 0 {
+            "hint: build farm, then next day"
+        } else {
+            "hint: harvest resources, build, then next day"
+        }
     }
 
 # --- Prologue Mechanics (100% Legacy Exact) --------------------------------
@@ -807,28 +1011,31 @@ range_go = |cur, stop, acc|
 
 plain : { fg : U8, bg : U8, bold : Bool }
 plain = { fg: 0, bg: 0, bold: Bool.False }
-
 view : Model -> Str
 view = |model|
     if model.mode != "frontier" {
         s0 = Screen.put_text(Screen.new(32, 7), 0, 0, "Colony", plain)
         s1 = List.fold([0, 1], s0, |screen, y|
             Screen.put_text(screen, 0, y + 1, prologue_row_text(model, y), plain))
-        status = "pack=${model.pack_ore.to_str()}/${pack_capacity.to_str()} stored=${model.stored_ore.to_str()}/${delivery_goal.to_str()}"
+        status = "pack=${model.pack_ore.to_str()}/${pack_capacity.to_str()} stored=${model.stored_ore.to_str()}/${delivery_goal.to_str()} score=${play_score(model).to_str()}"
         s2 = Screen.put_text(s1, 0, 3, status, plain)
-        s3 = Screen.put_text(s2, 0, 4, "@ worker * ore S stockpile", plain)
+        s3 = Screen.put_text(s2, 0, 4, "@=you *=ore S=stockpile goal=${delivery_goal.to_str()}", plain)
         last = if model.outcome == "" { "-" } else { model.outcome }
-        Screen.render_json(Screen.put_text(s3, 0, 5, "${model.phase} ${last}", plain))
+        s4 = Screen.put_text(s3, 0, 5, "${model.phase} ${last}", plain)
+        buttons = if model.phase == "supplied" { "[next] start frontier" } else { "[^][<][v][>][mine][drop][hint]" }
+        Screen.render_json(Screen.put_text(s4, 0, 6, buttons, plain))
     } else {
-        s0 = Screen.boxed(Screen.new(40, 16), 0, 0, 40, 16, "Colony Y${model.year.to_str()} D${model.day.to_str()} ${season_name(model.season_idx)}")
+        s0 = Screen.boxed(Screen.new(40, 17), 0, 0, 40, 17, "Colony Y${model.year.to_str()} D${model.day.to_str()} ${season_name(model.season_idx)}")
         s1 = List.fold(range_u64(0, model.height), s0, |screen, y|
             Screen.put_text(screen, 2, y + 1, frontier_row_text(model, y), plain))
         res_line = "W:${model.wood.to_str()} St:${model.stone.to_str()} O:${model.stored_ore.to_str()} F:${model.food.to_str()} T:${model.tools.to_str()} /${model.storage_cap.to_str()}"
-        crew_line = "crew=${List.len(model.colonists).to_str()} bld=${List.len(model.buildings).to_str()} gen=${model.succession_gen.to_str()} sc=${model.frontier_score.to_str()}"
+        crew_line = "crew=${List.len(model.colonists).to_str()} bld=${List.len(model.buildings).to_str()} gen=${model.succession_gen.to_str()} sc=${model.frontier_score.to_str()} goal=${goal_score(model).to_str()}"
         ev_line = "${model.phase} ev=${model.last_event} ${model.outcome}"
-        s2 = Screen.put_text(s1, 2, 12, res_line, plain)
-        s3 = Screen.put_text(s2, 2, 13, crew_line, plain)
-        Screen.render_json(Screen.put_text(s3, 2, 14, ev_line, plain))
+        s2 = Screen.put_text(s1, 2, 11, danger_line(model), plain)
+        s3 = Screen.put_text(s2, 2, 12, res_line, plain)
+        s4 = Screen.put_text(s3, 2, 13, crew_line, plain)
+        s5 = Screen.put_text(s4, 2, 14, ev_line, plain)
+        Screen.render_json(Screen.put_text(s5, 2, 15, "[next][hint][day][build farm]", plain))
     }
 
 prologue_row_text : Model, U64 -> Str
@@ -1017,6 +1224,9 @@ records = |model| {
         "\"autosave_milestone\":${milestone}",
         "\"state_hash\":\"${state_hash_hex(model)}\"",
         "\"graph_proposal\":${encode_str(graph_proposal_json(model))}",
+        "\"play_score\":${play_score(model).to_str()}",
+        "\"goal_score\":${goal_score(model).to_str()}",
+        "\"danger\":${encode_str(danger_code(model))}",
         "\"app_result\":{\"app_id\":\"colony\",\"result_kind\":\"completion\",\"players\":[\"worker\"],\"score\":${score_val.to_str()},\"outcome\":${encode_str(model.phase)},\"leaderboard_eligible\":true,\"summary\":${encode_str(result_summary(model))}}}",
     ], ",")
 }
@@ -1096,12 +1306,12 @@ restore_v1 = |doc|
             w = pos_of(doc, "worker")
             worker = { x: clamp(w.x, 0, prologue_width - 1), y: clamp(w.y, 0, prologue_height - 1) }
             ores = List.keep_if(
-                List.map(array_field(doc, "ore_cells"), pos_item),
+                List.map(RocJson.get_array_or(doc, "ore_cells", []), pos_item),
                 |p| p.x < prologue_width and p.y < prologue_height and p != worker,
             )
             pack = clamp(number_field(doc, "pack_ore"), 0, pack_capacity)
             stored = clamp(number_field(doc, "stored_ore"), 0, delivery_goal)
-            raw_phase = string_field(doc, "phase")
+            raw_phase = RocJson.get_string_or(doc, "phase", "")
             phase = if raw_phase == "supplied" or stored >= delivery_goal { "supplied" } else { "working" }
             folded = parse_folded(doc)
             {
@@ -1111,7 +1321,7 @@ restore_v1 = |doc|
                 pack_ore: pack,
                 stored_ore: stored,
                 phase: phase,
-                outcome: string_field(doc, "outcome"),
+                outcome: RocJson.get_string_or(doc, "outcome", ""),
                 folded: folded,
             }
         }
@@ -1119,14 +1329,14 @@ restore_v1 = |doc|
 
 parse_pos_list : RocJson, Str, U64, U64 -> List(Pos)
 parse_pos_list = |doc, key, bw, bh|
-    List.keep_if(List.map(array_field(doc, key), pos_item), |p| p.x < bw and p.y < bh)
+    List.keep_if(List.map(RocJson.get_array_or(doc, key, []), pos_item), |p| p.x < bw and p.y < bh)
 
 restore_v2 : RocJson -> Model
 restore_v2 = |doc|
     match RocJson.as_array(RocJson.get_or_null(doc, "worker")) {
         Err(_) => initial
         Ok(_) => {
-            raw_mode = string_field(doc, "mode")
+            raw_mode = RocJson.get_string_or(doc, "mode", "")
             mode = if raw_mode == "frontier" { "frontier" } else { "prologue" }
             bw = if mode == "frontier" { frontier_width } else { prologue_width }
             bh = if mode == "frontier" { frontier_height } else { prologue_height }
@@ -1136,7 +1346,7 @@ restore_v2 = |doc|
             storage_limit = clamp(number_field(doc, "storage_cap"), 20, 500)
             pack = clamp(number_field(doc, "pack_ore"), 0, pack_capacity)
             stored = clamp(number_field(doc, "stored_ore"), 0, if mode == "frontier" { storage_limit } else { delivery_goal })
-            raw_phase = string_field(doc, "phase")
+            raw_phase = RocJson.get_string_or(doc, "phase", "")
             phase =
                 if mode == "frontier" {
                     if raw_phase == "thriving" or raw_phase == "collapsed" { raw_phase } else { "frontier" }
@@ -1149,7 +1359,7 @@ restore_v2 = |doc|
                 pack_ore: pack,
                 stored_ore: stored,
                 phase: phase,
-                outcome: string_field(doc, "outcome"),
+                outcome: RocJson.get_string_or(doc, "outcome", ""),
                 folded: parse_folded(doc),
                 mode: mode,
                 seed: number_field(doc, "seed"),
@@ -1158,7 +1368,7 @@ restore_v2 = |doc|
                 day: clamp(number_field(doc, "day"), 1, 99999),
                 year: clamp(number_field(doc, "year"), 1, 9999),
                 season_idx: number_field(doc, "season_idx") % 4,
-                last_event: string_field(doc, "last_event"),
+                last_event: RocJson.get_string_or(doc, "last_event", ""),
                 wood: clamp(number_field(doc, "wood"), 0, storage_limit),
                 stone: clamp(number_field(doc, "stone"), 0, storage_limit),
                 food: clamp(number_field(doc, "food"), 0, storage_limit),
@@ -1168,11 +1378,11 @@ restore_v2 = |doc|
                 stone_cells: parse_pos_list(doc, "stone_cells", bw, bh),
                 fertile_cells: parse_pos_list(doc, "fertile_cells", bw, bh),
                 water_cells: parse_pos_list(doc, "water_cells", bw, bh),
-                colonists: List.take_first(List.map(array_field(doc, "colonists"), colonist_item), 8),
+                colonists: List.take_first(List.map(RocJson.get_array_or(doc, "colonists", []), colonist_item), 8),
                 selected_colonist: clamp(number_field(doc, "selected_colonist"), 1, 8),
-                buildings: List.take_first(List.map(array_field(doc, "buildings"), building_item), 64),
+                buildings: List.take_first(List.map(RocJson.get_array_or(doc, "buildings", []), building_item), 64),
                 succession_gen: number_field(doc, "succession_gen"),
-                lineage: List.take_first(List.map(array_field(doc, "lineage"), lineage_item), lineage_limit),
+                lineage: List.take_first(List.map(RocJson.get_array_or(doc, "lineage", []), lineage_item), lineage_limit),
                 frontier_score: number_field(doc, "frontier_score"),
                 action_count: number_field(doc, "action_count"),
             }
@@ -1183,7 +1393,7 @@ parse_folded : RocJson -> List(Str)
 parse_folded = |doc|
     List.take_first(
         List.keep_if(
-            List.map(array_field(doc, "folded"), |item|
+            List.map(RocJson.get_array_or(doc, "folded", []), |item|
                 match RocJson.as_string(item) {
                     Ok(s) => s
                     Err(_) => ""
@@ -1200,11 +1410,11 @@ clamp = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
 
 colonist_item : RocJson -> Colonist
 colonist_item = |item| {
-    r = string_field(item, "role")
-    t = string_field(item, "task")
+    r = RocJson.get_string_or(item, "role", "")
+    t = RocJson.get_string_or(item, "task", "")
     {
         id: clamp(number_field(item, "id"), 1, 8),
-        name: string_field(item, "name"),
+        name: RocJson.get_string_or(item, "name", ""),
         role: if r == "farmer" or r == "builder" or r == "scout" { r } else { "miner" },
         x: clamp(number_field(item, "x"), 0, frontier_width - 1),
         y: clamp(number_field(item, "y"), 0, frontier_height - 1),
@@ -1216,7 +1426,7 @@ colonist_item = |item| {
 
 building_item : RocJson -> Building
 building_item = |item| {
-    k = string_field(item, "kind")
+    k = RocJson.get_string_or(item, "kind", "")
     {
         kind: if k == "farm" or k == "workshop" or k == "hearth" or k == "watchtower" { k } else { "stockpile" },
         x: clamp(number_field(item, "x"), 0, frontier_width - 1),
@@ -1229,9 +1439,9 @@ lineage_item = |item| {
     generation: number_field(item, "generation"),
     day: number_field(item, "day"),
     year: number_field(item, "year"),
-    ruler: string_field(item, "ruler"),
+    ruler: RocJson.get_string_or(item, "ruler", ""),
     score: number_field(item, "score"),
-    state_hash: string_field(item, "state_hash"),
+    state_hash: RocJson.get_string_or(item, "state_hash", ""),
 }
 
 pos_of : RocJson, Str -> Pos
@@ -1253,18 +1463,6 @@ item_number = |items, index|
     match List.get(items, index) {
         Ok(found) => number(found)
         Err(_) => 0
-    }
-
-string_field = |value, key|
-    match RocJson.as_string(RocJson.get_or_null(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-array_field = |value, key|
-    match RocJson.as_array(RocJson.get_or_null(value, key)) {
-        Ok(items) => items
-        Err(_) => []
     }
 
 number_field = |value, key| number(RocJson.get_or_null(value, key))
@@ -1374,3 +1572,28 @@ expect {
     restored_mode.mode == "prologue" and restored_mode.phase == "working" and
     mode_snap_ok and mode_rec_ok
 }
+
+# Text controls: prologue is fully playable by keyboard/buttons, hint/next/help,
+# frontier aliases, goal/danger/button rows in view, score fields in records.
+text_play = List.fold(
+    ["mine east", "a", "deposit", "right", "d", "mine east", "left", "left", "drop"],
+    init(0),
+    |model, cmd| update(model, 1, cmd),
+)
+expect text_play.phase == "supplied" and text_play.stored_ore == 2 and text_play.pack_ore == 0
+expect update(text_play, 1, "next").mode == "frontier"
+expect update(text_play, 1, "d").outcome == "already-supplied"
+expect update(init(0), 1, "next").outcome == "next: supply goal first"
+expect update(init(0), 1, "hint").outcome == "hint: mine east"
+expect update(update(init(0), 1, "x"), 1, "hint").outcome == "hint: walk west to stockpile"
+expect update(init(0), 1, "mine").pack_ore == 1 and update(init(0), 1, "help").outcome != "refused"
+expect Str.contains(view(init(0)), "goal=2") and Str.contains(view(init(0)), "[mine]") and Str.contains(view(init(0)), "score=0")
+expect Str.contains(records(text_play), "\"play_score\":200") and Str.contains(records(text_play), "\"goal_score\":200")
+
+fr_text = init(2)
+expect fr_text.mode == "frontier" and update(fr_text, 1, "next").day == 2
+expect update(fr_text, 1, "up").outcome == "moved"
+expect Str.starts_with(update(fr_text, 1, "hint").outcome, "hint:")
+expect Str.starts_with(update(fr_text, 1, "help").outcome, "help:")
+expect Str.contains(view(fr_text), "goal=500") and Str.contains(view(fr_text), "[next]")
+expect Str.contains(records(fr_text), "\"goal_score\":500") and Str.contains(records(fr_text), "\"danger\":")

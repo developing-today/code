@@ -1,9 +1,11 @@
 import sys, pathlib, unittest
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from flock_gpu_qualification import *
 
 LIMITS = DeviceLimits(1 << 20, 256, 256)
 TIMING = {"host_prep": 1, "upload": 2, "gpu_exec": 3, "sync": 1, "readback": 2}
+
 
 class T(unittest.TestCase):
     def test_two_buffer_plan_within_limits(self):
@@ -55,17 +57,23 @@ class T(unittest.TestCase):
 
     def test_activation_gate_physical_and_timing(self):
         identical = {"result": "identical"}
-        self.assertEqual(activation_gate("software", identical, TIMING)["result"],
-                         "not-recommended")
-        self.assertEqual(activation_gate("physical", {"result": "diverged"}, TIMING)["result"],
-                         "not-recommended")
+        self.assertEqual(
+            activation_gate("software", identical, TIMING)["result"], "not-recommended"
+        )
+        self.assertEqual(
+            activation_gate("physical", {"result": "diverged"}, TIMING)["result"],
+            "not-recommended",
+        )
         incomplete = dict(TIMING)
         del incomplete["readback"]
-        self.assertEqual(activation_gate("physical", identical, incomplete)["result"],
-                         "not-recommended")
+        self.assertEqual(
+            activation_gate("physical", identical, incomplete)["result"],
+            "not-recommended",
+        )
         ok = activation_gate("physical", identical, TIMING)
         self.assertEqual(ok["result"], "recommended")
         self.assertEqual(ok["total_ms"], 9)
+
 
 if __name__ == "__main__":
     unittest.main()

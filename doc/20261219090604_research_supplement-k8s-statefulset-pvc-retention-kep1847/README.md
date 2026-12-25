@@ -27,3 +27,6 @@ Rather than issuing direct imperative delete calls during teardown, the Stateful
 ## 4. Verification Notes
 
 This supplement is documentation-only (`compiled_by_producer: false`). Landing verification should confirm clean `git am --3way` application, ASCII hygiene, and that the Kubernetes documentation URLs resolve.
+
+- Kubernetes Documentation, _StatefulSets_ (`persistentVolumeClaimRetentionPolicy`): <https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/>
+- Kubernetes API Reference, _StatefulSet v1 apps_: <https://kubernetes.io/docs/reference/kubernetes-api/apps/stateful-set-v1/>

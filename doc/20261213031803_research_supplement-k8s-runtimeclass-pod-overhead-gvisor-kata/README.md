@@ -51,3 +51,9 @@ Sandboxed runtimes consume memory and CPU outside the container's own processes 
 - [Kubernetes RuntimeClass Guide -- OneUptime](https://oneuptime.com/blog/post/2026-01-30-kubernetes-runtimeclass/view)
 - [Configuring runtimeClassName with gVisor and Kata Containers -- OneUptime](https://oneuptime.com/blog/post/2026-02-09-runtimeclassname-gvisor-kata-containers/view)
 - [Sandboxed Container Runtime Architecture -- runr.sh](https://runr.sh/docs/architecture/)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Pods stuck in `CreateContainerError` on mixed pools | `RuntimeClass` omits `scheduling.nodeSelector` for runtime-capable nodes | Pair every `RuntimeClass` with a matching `scheduling.nodeSelector` and dedicated node labels |
+  | Node OOM kills under dense Kata/gVisor packing | `overhead.podFixed` omitted, hiding hypervisor/Sentry memory from scheduler | Benchmark per-Pod sandbox footprint and configure `overhead.podFixed` on each `RuntimeClass` |
+  | Kata Pods failing on cloud VMs without nested virt | Node lacks `/dev/kvm` hardware virtualization | Label and taint `/dev/kvm`-capable pools separately and target them via `RuntimeClass.scheduling` |
+  | Unintended fallback to default `runc` | Workload omits `spec.runtimeClassName` in multi-tenant namespace | Enforce `runtimeClassName` on untrusted namespaces via Admission Policy / Kyverno / OPA |

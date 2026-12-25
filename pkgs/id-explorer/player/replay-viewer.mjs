@@ -524,7 +524,8 @@ export function isPoolExcludedId(value, opts = { failClosedPercent: true }) {
   return POOL_IDS.has(norm) || POOL_IDS_FLAT.has(norm.replace(/-/g, ""));
 }
 
-// Eligible runs publish by default when sync is enabled; saved opt-outs stay private.
+// Score-eligible hosted runs sync automatically to Cloudflare (private archive +
+// public leaderboard projection unless explicitly opted out or excluded like Pool).
 export function normalizeRunConsent(value, { publicEligible = true } = {}) {
   const privateArchive = value?.privateArchive === true;
   const publicGraph = publicEligible && privateArchive && value?.publicGraph !== false;
@@ -540,7 +541,7 @@ export function readRunConsent({
   prefix = "",
   defaultPrivate = false,
   publicEligible = true,
-  defaultPublic = defaultPrivate,
+  defaultPublic = publicEligible,
 } = {}) {
   const eligible = publicEligible !== false;
   try {
@@ -548,23 +549,22 @@ export function readRunConsent({
     if (value == null) {
       if (defaultPrivate === true) {
         return normalizeRunConsent(
-          { privateArchive: true, publicGraph: defaultPublic === true },
+          { privateArchive: true, publicGraph: defaultPublic !== false },
           { publicEligible: eligible },
         );
       }
       return normalizeRunConsent(null, { publicEligible: eligible });
     }
-    const saved = JSON.parse(value);
-    return normalizeRunConsent(saved, { publicEligible: eligible });
+    return normalizeRunConsent(JSON.parse(value), { publicEligible: eligible });
   } catch {
     return normalizeRunConsent(null, { publicEligible: eligible });
   }
 }
 
-export function writeRunConsent(next, { storage = safeStorage(), prefix = "", publicEligible = true } = {}) {
+export function writeRunConsent(next, { storage = safeStorage(), prefix = "", publicEligible = true, keepPrivate = false } = {}) {
   const clean = normalizeRunConsent(next, { publicEligible });
   try {
-    storage?.setItem(prefix + CONSENT_KEY, JSON.stringify(clean));
+    storage?.setItem(prefix + CONSENT_KEY, JSON.stringify(keepPrivate ? { ...clean, keepPrivate: true } : clean));
   } catch { /* ignore quota */ }
   return clean;
 }
@@ -575,13 +575,16 @@ export function createRunSyncClient({
   enabled = () => true,
   ownerId = () => null,
   requireOwner = false,
+  // Read at each POST, including automatic retries and explicit verification.
+  // Turning sync off must not prevent reading or deleting an existing archive.
+  canUpload = () => true,
 } = {}) {
-  async function postJson(path, bodyObj, { keepalive = false } = {}) {
-    if (!enabled() || !fetchFn) return { skipped: true };
+  async function postJson(path, bodyObj, { keepalive = false, expectedOwner = ownerId() } = {}) {
+    if (!enabled() || !fetchFn || !canUpload()) return { skipped: true };
     const body = JSON.stringify(bodyObj);
     const headers = { "content-type": "application/json" };
     const viewer = ownerId();
-    if (requireOwner && !viewer) return { skipped: true };
+    if ((requireOwner && !viewer) || viewer !== expectedOwner) return { skipped: true };
     if (viewer) headers["x-id-viewer"] = viewer;
     const res = await fetchFn(origin + path, {
       method: "POST",
@@ -594,8 +597,35 @@ export function createRunSyncClient({
       keepalive: Boolean(keepalive && utf8.encode(body).length < 60000),
     });
     const data = await res.json().catch(() => ({}));
+    // A final frame or verification can complete after an account switch.
+    if (ownerId() !== expectedOwner || !canUpload()) return { skipped: true };
     if (!res.ok) return { ok: false, status: res.status, data };
     return { ok: true, status: res.status, data };
+  }
+
+  // Live saves use variable-sized batches. Only advance over frames whose
+  // contents match an authenticated readback, never on a sequence hint alone.
+  function sameJson(a, b) {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== "object" || typeof b !== "object" ||
+        Array.isArray(a) !== Array.isArray(b)) return false;
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length &&
+      keys.every(key => Object.hasOwn(b, key) && sameJson(a[key], b[key]));
+  }
+  async function committedPrefix(client, runId, frames, owner, minCount) {
+    if (!owner || ownerId() !== owner || !enabled()) return -1;
+    const remote = await client.fetchRun(runId).catch(() => null);
+    if (ownerId() !== owner || !enabled() || remote?.owner !== owner ||
+        remote.header?.runId !== runId || !Array.isArray(remote.frames) ||
+        remote.frames.length < minCount) return -1;
+    const offset = frames[0]?.seq - 1;
+    const n = remote.frames.length - offset;
+    if (!Number.isSafeInteger(offset) || offset < 0 || n <= 0 || n > frames.length) return -1;
+    for (let i = 0; i < n; ++i) {
+      if (frames[i]?.seq !== offset + i + 1 || !sameJson(frames[i], remote.frames[offset + i])) return -1;
+    }
+    return n;
   }
 
   async function startRun(header, opts) {
@@ -611,10 +641,27 @@ export function createRunSyncClient({
     async flushFrames(runId, frames, opts = {}) {
       if (!frames.length) return { ok: true, nextSeq: null };
       let lastRes = { ok: true };
-      for (let i = 0; i < frames.length; i += 64) {
-        const chunk = frames.slice(i, i + 64);
-        lastRes = await postJson(`/try/runs/${encodeURIComponent(runId)}/frames`, { frames: chunk }, opts);
+      const expectedOwner = Object.hasOwn(opts, "expectedOwner") ? opts.expectedOwner : ownerId();
+      let limit = 64;
+      for (let i = 0; i < frames.length;) {
+        const chunk = frames.slice(i, i + limit);
+        lastRes = await postJson(`/try/runs/${encodeURIComponent(runId)}/frames`, { frames: chunk }, { ...opts, expectedOwner });
+        if (lastRes.status === 413 && chunk.length > 1) {
+          // A single valid frame can be much larger than 1/64 of a batch.
+          limit = Math.floor(chunk.length / 2);
+          continue;
+        }
+        const expected = lastRes.data?.expectedSeq;
+        if (lastRes.status === 409 && Number.isSafeInteger(expected) && expected > chunk[0].seq) {
+          // A lost response can leave a live flush behind the stored head.
+          const matched = await committedPrefix(this, runId, frames.slice(i), expectedOwner, expected - 1);
+          if (matched < 1) return lastRes;
+          i += matched;
+          lastRes = { ok: true, data: { duplicate: true, nextSeq: chunk[0].seq + matched } };
+          continue;
+        }
         if (!lastRes.ok) return lastRes;
+        i += chunk.length;
       }
       return lastRes;
     },
@@ -657,11 +704,32 @@ export function createRunSyncClient({
       return { ok: res.ok, status: res.status };
     },
     async uploadBundle(bundle, opts = {}) {
-      const startRes = await startRun(bundle.header, opts);
-      if (startRes.skipped) return startRes;
+      const expectedOwner = ownerId();
+      const { header, frames } = bundle;
+      // The verifier can display a local-only export or another player's
+      // replay. Re-enabling sync later must not upload either as this owner.
+      if (requireOwner && (!expectedOwner || header.participants?.[0]?.playerId !== expectedOwner ||
+          header.consent?.privateArchive !== true)) return { skipped: true };
+      // RunSession exports cumulative offline state. The original /start
+      // may have been online before a later frame was recorded offline.
+      const resumeOffline = expectedOwner && header.offline === true && frames.some(f => f.offline === true);
+      // A saved replay can predate the public sharing preference. Never
+      // infer permission to publish from permission to keep an archive.
+      const startRes = await startRun({
+        ...header,
+        consent: { ...header.consent, publicGraph: header.consent?.publicGraph === true },
+        ...(resumeOffline ? { resumeOffline: true } : {}),
+      }, { ...opts, expectedOwner });
       if (!startRes.ok) return startRes;
-      const framesRes = await this.flushFrames(bundle.header.runId, bundle.frames, opts);
-      return framesRes;
+      const count = startRes.data?.run?.frameCount;
+      let offset = 0;
+      if (expectedOwner && startRes.data?.duplicate && count > 0) {
+        if (frames[0]?.seq !== 1) return { ok: false, status: 409 };
+        offset = await committedPrefix(this, header.runId, frames, expectedOwner, count);
+        if (offset < 1) return { ok: false, status: 409, data: { error: "Stored replay prefix does not match this run." } };
+        if (offset === frames.length) return startRes;
+      }
+      return this.flushFrames(header.runId, frames.slice(offset), { ...opts, expectedOwner });
     },
   };
 }
@@ -1299,26 +1367,34 @@ export function mountReplayPanel({
   const summary = el(doc, "summary", "", "Replays & Verification");
   const stack = el(doc, "div", "replay-stack");
 
-  // One sync choice covers eligible replay and score publication.
+  // Sync toggle when hosted (enabled automatically for score-eligible apps)
   const consentRow = el(doc, "div", "replay-row");
   const publicEligible = !isPoolExcludedId(appId);
-  let consent = readRunConsent({ storage, prefix: consentPrefix, defaultPrivate, publicEligible, defaultPublic: defaultPrivate });
+  let consent = readRunConsent({ storage, prefix: consentPrefix, defaultPrivate, publicEligible, defaultPublic: defaultPrivate && publicEligible });
   const privLabel = el(doc, "label");
   const privCheck = el(doc, "input");
   privCheck.type = "checkbox";
   privCheck.id = "replay-consent-private";
   privCheck.checked = consent.privateArchive;
-  privLabel.append(privCheck, "Sync eligible runs and scores to Cloudflare and the public leaderboard");
+  // A pre-existing private-only preference stays private across off/on.
+  let keepPrivate = publicEligible && consent.privateArchive && !consent.publicGraph;
+  try {
+    if (JSON.parse(storage?.getItem(consentPrefix + CONSENT_KEY) || "null")?.keepPrivate === true)
+      keepPrivate = true;
+  } catch { /* readRunConsent already disables corrupt preferences */ }
+  const allowPublic = publicEligible && !keepPrivate;
+  privLabel.append(privCheck, allowPublic
+    ? "Sync runs to Cloudflare. Eligible verified scores and replays may be public. Turn off to stop future uploads."
+    : "Sync runs privately to Cloudflare. Turn off to stop future uploads.");
   consentRow.hidden = !hosted;
   consentRow.append(privLabel);
 
-  const saveConsent = () => {
+  privCheck.onchange = () => {
     consent = writeRunConsent(
-      { privateArchive: privCheck.checked, publicGraph: privCheck.checked && publicEligible },
-      { storage, prefix: consentPrefix, publicEligible },
+      { privateArchive: privCheck.checked, publicGraph: privCheck.checked && allowPublic },
+      { storage, prefix: consentPrefix, publicEligible, keepPrivate },
     );
   };
-  privCheck.onchange = saveConsent;
 
   // Source row
   const sourceRow = el(doc, "div", "replay-row");
@@ -2099,7 +2175,11 @@ export function mountReplayPanel({
       if (bundle.frames.at(-1)?.kind !== "end") {
         throw new Error("Finish or restart the run before verifying on server.");
       }
-      const up = await syncClient.uploadBundle(bundle);
+      const up = await syncClient.uploadBundle({
+        ...bundle,
+        header: { ...bundle.header, consent: { ...bundle.header.consent,
+          publicGraph: consent.publicGraph === true && bundle.header.consent?.publicGraph === true } },
+      });
       if (!up.ok) {
         statusEl.dataset.verifyState = "error";
         statusEl.textContent = up.skipped

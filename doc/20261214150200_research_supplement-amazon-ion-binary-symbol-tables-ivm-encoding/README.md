@@ -38,3 +38,6 @@ This supplement synthesizes [Amazon Ion Symbols Specification](https://amazon-io
 - [Amazon Ion Symbols Specification](https://amazon-ion.github.io/ion-docs/docs/symbols.html)
 - [Developers' Guide to Ion Symbols](https://amazon-ion.github.io/ion-docs/guides/symbols-guide.html)
 - [Ion Binary Encoding](https://amazon-ion.github.io/ion-docs/docs/binary.html)
+  - _System symbol table_ (`"$ion"`): Built-in reserved symbols for Ion itself (such as `$ion_symbol_table` and `$ion_shared_symbol_table`); imports named `"$ion"` are ignored.
+  - _Shared symbol table_: Out-of-band versioned symbol catalog imported by name, version, and optional `max_id` so repeated field names do not need to be transmitted in every document.
+  - _Local symbol table_ (`$ion_symbol_table::{ imports:[...], symbols:[...] }`): Appears only at top level and becomes the active table for subsequent top-level values until replaced or reset by an IVM.

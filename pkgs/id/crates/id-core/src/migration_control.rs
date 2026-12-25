@@ -364,7 +364,7 @@ impl MigrationRecord {
             return Err(MigrationError::EmptyJurisdiction);
         }
         if source == target {
-            return Err(MigrationError::SameJurisdiction(source.0.clone()));
+            return Err(MigrationError::SameJurisdiction(source.0));
         }
         if lease_ttl_ms == 0 {
             return Err(MigrationError::ZeroLeaseTtl);
@@ -487,22 +487,21 @@ impl MigrationRecord {
             });
         }
         match (self.phase, side) {
-            (MigrationPhase::Pending, WriteSide::Source)
-            | (MigrationPhase::Aborted, WriteSide::Source)
+            (MigrationPhase::Pending | MigrationPhase::Aborted, WriteSide::Source)
             | (MigrationPhase::Switched, WriteSide::Target) => WriteDecision::Allowed,
-            (MigrationPhase::Pending, WriteSide::Target)
-            | (MigrationPhase::Aborted, WriteSide::Target)
-            | (MigrationPhase::Frozen, WriteSide::Target)
-            | (MigrationPhase::Exporting, WriteSide::Target)
-            | (MigrationPhase::Activating, WriteSide::Target) => {
-                WriteDecision::Denied(WriteDeny::NotServing)
-            }
+            (
+                MigrationPhase::Pending
+                | MigrationPhase::Aborted
+                | MigrationPhase::Frozen
+                | MigrationPhase::Exporting
+                | MigrationPhase::Activating,
+                WriteSide::Target,
+            ) => WriteDecision::Denied(WriteDeny::NotServing),
             (MigrationPhase::Freezing, _)
-            | (MigrationPhase::Frozen, WriteSide::Source)
-            | (MigrationPhase::Exporting, WriteSide::Source)
-            | (MigrationPhase::Activating, WriteSide::Source) => {
-                WriteDecision::Denied(WriteDeny::Frozen)
-            }
+            | (
+                MigrationPhase::Frozen | MigrationPhase::Exporting | MigrationPhase::Activating,
+                WriteSide::Source,
+            ) => WriteDecision::Denied(WriteDeny::Frozen),
             (MigrationPhase::Maintenance, _) => WriteDecision::Denied(WriteDeny::Maintenance),
             (MigrationPhase::Switched, WriteSide::Source) => {
                 WriteDecision::Denied(WriteDeny::NoLongerServing)
@@ -532,12 +531,14 @@ impl MigrationRecord {
             return Err(MigrationError::ZeroLeaseTtl);
         }
         if let Some(lease) = &self.lease
-            && lease.is_live(now_ms) && lease.holder != holder {
-                return Err(MigrationError::LeaseHeld {
-                    holder: lease.holder.clone(),
-                    expires_at_ms: lease.expires_at_ms,
-                });
-            }
+            && lease.is_live(now_ms)
+            && lease.holder != holder
+        {
+            return Err(MigrationError::LeaseHeld {
+                holder: lease.holder.clone(),
+                expires_at_ms: lease.expires_at_ms,
+            });
+        }
         let lease = Lease {
             holder: holder.to_owned(),
             fencing_token: self.next_fencing_token,
@@ -593,12 +594,13 @@ impl MigrationRecord {
         now_ms: u64,
     ) -> Result<ApplyOutcome, MigrationError> {
         if let Some(last) = &self.last_transition
-            && last.id == *transition_id {
-                if last.transition == transition && last.from_version == expected_version {
-                    return Ok(ApplyOutcome::AlreadyApplied);
-                }
-                return Err(MigrationError::TransitionIdReuse(transition_id.0.clone()));
+            && last.id == *transition_id
+        {
+            if last.transition == transition && last.from_version == expected_version {
+                return Ok(ApplyOutcome::AlreadyApplied);
             }
+            return Err(MigrationError::TransitionIdReuse(transition_id.0.clone()));
+        }
         if expected_version != self.version {
             return Err(MigrationError::StaleVersion {
                 expected: expected_version,
@@ -659,22 +661,26 @@ impl MigrationRecord {
             (MigrationPhase::Activating, Transition::CompleteSwitch) => {
                 Ok(MigrationPhase::Switched)
             }
-            (MigrationPhase::Pending, Transition::Abort)
-            | (MigrationPhase::Freezing, Transition::Abort)
-            | (MigrationPhase::Frozen, Transition::Abort)
-            | (MigrationPhase::Exporting, Transition::Abort)
-            | (MigrationPhase::Activating, Transition::Abort)
-            | (MigrationPhase::Maintenance, Transition::Abort) => Ok(MigrationPhase::Aborted),
+            (
+                MigrationPhase::Pending
+                | MigrationPhase::Freezing
+                | MigrationPhase::Frozen
+                | MigrationPhase::Exporting
+                | MigrationPhase::Activating
+                | MigrationPhase::Maintenance,
+                Transition::Abort,
+            ) => Ok(MigrationPhase::Aborted),
             (MigrationPhase::Maintenance, Transition::ExitMaintenance) => {
                 self.phase_before_maintenance.ok_or_else(illegal)
             }
-            (MigrationPhase::Pending, Transition::EnterMaintenance)
-            | (MigrationPhase::Freezing, Transition::EnterMaintenance)
-            | (MigrationPhase::Frozen, Transition::EnterMaintenance)
-            | (MigrationPhase::Exporting, Transition::EnterMaintenance)
-            | (MigrationPhase::Activating, Transition::EnterMaintenance) => {
-                Ok(MigrationPhase::Maintenance)
-            }
+            (
+                MigrationPhase::Pending
+                | MigrationPhase::Freezing
+                | MigrationPhase::Frozen
+                | MigrationPhase::Exporting
+                | MigrationPhase::Activating,
+                Transition::EnterMaintenance,
+            ) => Ok(MigrationPhase::Maintenance),
             _ => Err(illegal()),
         }
     }

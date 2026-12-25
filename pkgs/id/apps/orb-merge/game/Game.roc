@@ -3,6 +3,7 @@ import orb.Drop
 import orb.Game as OrbGame
 import replay.Overlay
 import lib.RocText
+import lib.RocJson
 
 ## Deterministic Suika-style integer-board physics drop and merge puzzle.
 ## Wraps id-orb-merge (Contact, Drop, Game) for exact circle geometry, landing,
@@ -29,6 +30,7 @@ Model : {
     over : Bool,
     phase : Str,
     attempt : U64,
+    level : U64,
     current_frames : List(Overlay.Frame),
     timeline : Overlay.Timeline,
     command_log : List(Str),
@@ -73,7 +75,7 @@ max_chain_steps : U64
 max_chain_steps = 16
 
 max_command_log : U64
-max_command_log = 512
+max_command_log = 4096
 
 aim_step : U64
 aim_step = 40
@@ -86,6 +88,11 @@ danger_y = 180
 
 starting_target_tier : U64
 starting_target_tier = 4
+
+# Winning a run and pressing Next raises the level; each level starts
+# one target tier higher (Lv1 -> T4 ... Lv7+ -> T10 Nova directly).
+target_for_level : U64 -> U64
+target_for_level = |level| if level >= 7 { 10 } else { 3 + level }
 
 board_cols : U64
 board_cols = 40
@@ -154,11 +161,12 @@ init = |raw_seed| {
         over: Bool.False,
         phase: "playing",
         attempt: 1,
+        level: 1,
         current_frames: [],
         timeline: Overlay.empty,
         command_log: [],
         inspect: "",
-        notice: "Aim (a/d/col) and drop (space/drop). Type help for commands.",
+        notice: "Goal: merge pairs up to T4 Amber. Aim a/d, drop, or press [Hint].",
     }
 }
 
@@ -171,7 +179,9 @@ archive_attempt = |m| {
         m.timeline
     } else {
         outcome : Overlay.Outcome
-        outcome = if m.phase == "top_out" {
+        outcome = if m.best_tier >= 10 {
+            Cleared
+        } else if m.phase == "top_out" {
             Failed({
                 tick: m.core.turns + 1,
                 x: U64.to_i64_wrap(m.aim_x),
@@ -204,12 +214,37 @@ archive_attempt = |m| {
 effective_timeline : Model -> Overlay.Timeline
 effective_timeline = |m| archive_attempt(m)
 
+is_aim_log : Str -> Bool
+is_aim_log = |cmd| cmd == "hint" or Str.starts_with(cmd, "x ")
+
 log_cmd : Model, Str -> List(Str)
 log_cmd = |m, canonical| {
-    if List.len(m.command_log) >= max_command_log {
+    len = List.len(m.command_log)
+    last = if len == 0 { "" } else { List.get(m.command_log, len - 1) ?? "" }
+    if len > 0 and is_aim_log(canonical) and is_aim_log(last) {
+        # Aims are logged absolute ("x <n>") and hint depends only on the
+        # board, so a newer aim/hint fully supersedes the previous one;
+        # aim spam can no longer overflow and truncate the snapshot tape.
+        List.concat(List.take_first(m.command_log, len - 1), [canonical])
+    } else if len >= max_command_log {
         m.command_log
     } else {
         List.append(m.command_log, canonical)
+    }
+}
+
+clear_records : Model -> Model
+clear_records = |m| if m.inspect == "records" { { ..m, inspect: "" } } else { m }
+
+# State-changing commands are refused (with feedback) once the tape is
+# full, instead of being played but silently dropped from the snapshot.
+is_state_command : Model, List(Str) -> Bool
+is_state_command = |m, parts| {
+    match parts {
+        ["left"] | ["a"] | ["h"] | ["right"] | ["d"] | ["l"] | ["drop"] | ["space"] | ["enter"] | ["s"] | ["hint"] | ["tip"] | ["suggest"] | ["reset"] | ["retry"] | ["restart"] | ["r"] => Bool.True
+        ["col", _] | ["x", _] | ["drop", _] => Bool.True
+        ["next"] | ["continue"] | ["again"] | ["next-level"] | ["n"] => m.over or m.phase == "won"
+        _ => Bool.False
     }
 }
 
@@ -228,32 +263,88 @@ ascii_lower = |raw| {
 
 update : Model, U64, Str -> Model
 update = |m, _dt, raw| {
-    if raw == " " {
-        do_drop(m, m.aim_x, "drop")
+    if Str.starts_with(raw, "{") {
+        button(m, raw)
+    } else if raw == " " {
+        do_drop(clear_records(m), m.aim_x, "drop")
     } else {
         trimmed = Str.trim(raw)
         lower = ascii_lower(trimmed)
         parts = List.keep_if(Str.split_on(lower, " "), |p| p != "")
-        match parts {
-            [] => m
-            ["left"] | ["a"] | ["h"] => do_aim_left(m)
-            ["right"] | ["d"] | ["l"] => do_aim_right(m)
-            ["col", arg] => do_aim_col(m, arg)
-            ["x", arg] => do_aim_x(m, arg)
-            ["drop"] | ["space"] | ["enter"] | ["s"] => do_drop(m, m.aim_x, "drop")
-            ["drop", arg] => do_drop_at(m, arg)
-            ["scout"] => do_scout(m)
-            ["next"] => do_next(m)
-            ["seed", arg] => do_seed(m, arg)
-            ["reset"] | ["retry"] => do_reset(m)
-            ["orbs"] => toggle_inspect(m, "orbs", "Showing orb coordinates. Type 'orbs' to close.")
-            ["trace"] | ["replay"] => toggle_inspect(m, "trace", "Showing replay overlay trace. Type 'trace' to close.")
-            ["help"] => toggle_inspect(m, "help", "Showing commands. Type 'help' to close.")
-            ["legend"] => toggle_inspect(m, "legend", "Showing tier legend. Type 'legend' to close.")
-            ["records"] => toggle_inspect(m, "records", "Showing JSON records. Type 'records' to close.")
-            ["look"] => { ..m, inspect: "", notice: "Aim x=${m.aim_x.to_str()} (col ${aim_col_of(m.aim_x).to_str()})." }
-            _ => { ..m, notice: "Unknown command. Type 'help' for controls." }
+        # Any command other than "records" itself leaves the JSON view,
+        # so its feedback notice is never hidden behind the export.
+        base = if m.inspect == "records" and parts != ["records"] { { ..m, inspect: "" } } else { m }
+        if List.len(base.command_log) >= max_command_log and is_state_command(base, parts) {
+            { ..base, notice: "Command log full (${max_command_log.to_str()}): snapshot now, or 'seed <n>' for a clean log." }
+        } else {
+            match parts {
+                [] => { ..base, notice: "Type a command: drop, hint, next, reset, help (a/d aim)." }
+                ["left"] | ["a"] | ["h"] => do_aim_left(base)
+                ["right"] | ["d"] | ["l"] => do_aim_right(base)
+                ["col", arg] => do_aim_col(base, arg)
+                ["x", arg] => do_aim_x(base, arg)
+                ["drop"] | ["space"] | ["enter"] | ["s"] => do_drop(base, base.aim_x, "drop")
+                ["drop", arg] => do_drop_at(base, arg)
+                ["scout"] => do_scout(base)
+                ["hint"] | ["tip"] | ["suggest"] => do_hint(base)
+                ["next"] | ["continue"] | ["again"] | ["next-level"] | ["n"] => do_next(base)
+                ["queue"] | ["preview"] => do_queue(base)
+                ["seed", arg] => do_seed(base, arg)
+                ["reset"] | ["retry"] | ["restart"] | ["r"] => do_reset(base)
+                ["orbs"] => toggle_inspect(base, "orbs", "Showing orb coordinates. Type 'orbs' to close.")
+                ["trace"] | ["replay"] => toggle_inspect(base, "trace", "Showing replay overlay trace. Type 'trace' to close.")
+                ["help"] | ["?"] | ["menu"] | ["commands"] => toggle_inspect(base, "help", "Showing commands. Type 'help' to close.")
+                ["legend"] => toggle_inspect(base, "legend", "Showing tier legend. Type 'legend' to close.")
+                ["records"] => toggle_inspect(base, "records", "Showing JSON records. Type 'records' to close.")
+                ["look"] | ["back"] | ["close"] | ["board"] => { ..base, inspect: "", notice: "Aim x=${base.aim_x.to_str()} (col ${aim_col_of(base.aim_x).to_str()}). Goal T${tier_glyph(base.target_tier)} ${tier_name(base.target_tier)}." }
+                _ => { ..base, notice: "Unknown '${trimmed}'. Try drop, hint, next, reset, help." }
+            }
         }
+    }
+}
+
+# On-screen buttons: the declared bottom row is
+#   [< Aim] [Aim >] [DROP] [Hint] [Scout] [Next] [Reset] [Help]
+# (label spans x 0-6, 8-14, 16-21, 23-28, 30-36, 38-43, 45-51, 53-58
+# on the last view line) and each label runs exactly the same text
+# command, so button play logs (and replays) identically. Clicking the
+# aim/board rows aims at that column. Inspect views end with [back];
+# any click leaves the records JSON view, so pointer-only players are
+# never trapped.
+button : Model, Str -> Model
+button = |m, raw| {
+    match RocJson.decode(raw) {
+        Ok(doc) => {
+            is_click = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release" and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
+            x = RocJson.get_number_u64_or(doc, "x", 255)
+            y = RocJson.get_number_u64_or(doc, "y", 255)
+            if !is_click {
+                m
+            } else if m.inspect == "records" {
+                { ..m, inspect: "", notice: "Returned to board." }
+            } else if m.inspect != "" {
+                last = List.len(Str.split_on(view(m), "\n")) - 1
+                if y == last and x < 8 {
+                    { ..m, inspect: "", notice: "Returned to board." }
+                } else {
+                    { ..m, notice: "Tap [back] (or type look) to return to the board." }
+                }
+            } else if y >= 3 and y <= 18 and x >= 1 and x <= 40 {
+                update(m, 1, "x ${((x - 1) * 20).to_str()}")
+            } else if y == List.len(Str.split_on(view(m), "\n")) - 1 {
+                cmd = if x <= 6 { "left" }
+                    else if x >= 8 and x <= 14 { "right" }
+                    else if x >= 16 and x <= 21 { "drop" }
+                    else if x >= 23 and x <= 28 { "hint" }
+                    else if x >= 30 and x <= 36 { "scout" }
+                    else if x >= 38 and x <= 43 { "next" }
+                    else if x >= 45 and x <= 51 { "reset" }
+                    else if x >= 53 and x <= 58 { "help" }
+                    else { "" }
+                if cmd == "" { m } else { update(m, 1, cmd) }
+            } else { m }
+        }
+        Err(_) => m
     }
 }
 
@@ -280,17 +371,32 @@ toggle_inspect = |m, mode, open_msg| {
 aim_col_of : U64 -> U64
 aim_col_of = |x| x / aim_step
 
+# Warn before the drop, not after: aiming at a column whose drop
+# would top out says so immediately.
+with_aim_danger : Model -> Model
+with_aim_danger = |m| {
+    if m.over {
+        m
+    } else {
+        match predict_drop(m, m.aim_x) {
+            Ok(pred) => if pred.top_out { { ..m, notice: "${m.notice} DANGER: drop here tops out!" } } else { m }
+            Err(_) => m
+        }
+    }
+}
+
 do_aim_left : Model -> Model
 do_aim_left = |m| {
     next_x = if m.aim_x >= aim_step { m.aim_x - aim_step } else { 0 }
     col = aim_col_of(next_x)
-    {
+    edge = if m.aim_x == 0 { "Already at left edge" } else { "Aimed left" }
+    with_aim_danger({
         ..m,
         aim_x: next_x,
         inspect: "",
-        command_log: log_cmd(m, "left"),
-        notice: "Aimed left at x=${next_x.to_str()} (col ${col.to_str()}).",
-    }
+        command_log: log_cmd(m, "x ${next_x.to_str()}"),
+        notice: "${edge} at x=${next_x.to_str()} (col ${col.to_str()}).",
+    })
 }
 
 do_aim_right : Model -> Model
@@ -298,13 +404,14 @@ do_aim_right = |m| {
     raw_next = m.aim_x + aim_step
     next_x = if raw_next > OrbGame.arena.width { OrbGame.arena.width } else { raw_next }
     col = aim_col_of(next_x)
-    {
+    edge = if m.aim_x >= OrbGame.arena.width { "Already at right edge" } else { "Aimed right" }
+    with_aim_danger({
         ..m,
         aim_x: next_x,
         inspect: "",
-        command_log: log_cmd(m, "right"),
-        notice: "Aimed right at x=${next_x.to_str()} (col ${col.to_str()}).",
-    }
+        command_log: log_cmd(m, "x ${next_x.to_str()}"),
+        notice: "${edge} at x=${next_x.to_str()} (col ${col.to_str()}).",
+    })
 }
 
 do_aim_col : Model, Str -> Model
@@ -313,13 +420,13 @@ do_aim_col = |m, arg| {
         Ok(col) => {
             if col <= max_col {
                 next_x = col * aim_step
-                {
+                with_aim_danger({
                     ..m,
                     aim_x: next_x,
                     inspect: "",
-                    command_log: log_cmd(m, "col ${col.to_str()}"),
+                    command_log: log_cmd(m, "x ${next_x.to_str()}"),
                     notice: "Aimed at col ${col.to_str()} (x=${next_x.to_str()}).",
-                }
+                })
             } else {
                 { ..m, notice: "Usage: col <0-${max_col.to_str()}>" }
             }
@@ -333,13 +440,13 @@ do_aim_x = |m, arg| {
     match parse_canonical_u64(arg) {
         Ok(x) => {
             if x <= OrbGame.arena.width {
-                {
+                with_aim_danger({
                     ..m,
                     aim_x: x,
                     inspect: "",
                     command_log: log_cmd(m, "x ${x.to_str()}"),
                     notice: "Aimed at x=${x.to_str()} (col ${aim_col_of(x).to_str()}).",
-                }
+                })
             } else {
                 { ..m, notice: "Usage: x <0-${OrbGame.arena.width.to_str()}>" }
             }
@@ -367,7 +474,7 @@ do_seed = |m, arg| {
     match parse_canonical_u64(arg) {
         Ok(raw) => {
             fresh = init(raw)
-            { ..fresh, notice: "Started new game with seed ${fresh.seed.to_str()}." }
+            { ..fresh, notice: "Clean game, seed ${fresh.seed.to_str()} (old run/timeline discarded; reset/next keep replay)." }
         }
         Err(_) => { ..m, notice: "Usage: seed <non-negative integer>" }
     }
@@ -379,21 +486,167 @@ do_reset = |m| {
     fresh = init(m.seed)
     {
         ..fresh,
+        level: m.level,
+        target_tier: target_for_level(m.level),
         attempt: m.attempt + 1,
         timeline: archived,
         command_log: log_cmd(m, "reset"),
-        notice: "Archived run #${m.attempt.to_str()} to replay. Started run #${(m.attempt + 1).to_str()} (seed ${m.seed.to_str()}).",
+        notice: "Archived run #${m.attempt.to_str()} (score ${m.score.to_str()}, best T${tier_glyph(m.best_tier)}). Retry run #${(m.attempt + 1).to_str()}, seed ${m.seed.to_str()}, Lv${m.level.to_str()} goal T${tier_glyph(target_for_level(m.level))}.",
     }
 }
 
+# Next is context-sensitive: mid-run it shows the preview queue; after
+# a win it starts the next, harder level on a fresh seed; after a loss
+# it starts a fresh-seed run at the same level. Reset retries the seed.
 do_next : Model -> Model
 do_next = |m| {
+    if m.over or m.phase == "won" {
+        won = m.best_tier >= 10 or m.phase == "won"
+        archived = archive_attempt(m)
+        fresh = init(normalize_seed(m.seed + 1))
+        level = if won { m.level + 1 } else { m.level }
+        {
+            ..fresh,
+            level,
+            target_tier: target_for_level(level),
+            attempt: m.attempt + 1,
+            timeline: archived,
+            command_log: log_cmd(m, "next"),
+            notice: if won {
+                "Nova cleared (score ${m.score.to_str()})! Lv${level.to_str()} run #${(m.attempt + 1).to_str()}, seed ${fresh.seed.to_str()}, goal T${tier_glyph(target_for_level(level))} ${tier_name(target_for_level(level))}."
+            } else {
+                "Next run #${(m.attempt + 1).to_str()}, seed ${fresh.seed.to_str()}, Lv${level.to_str()} goal T${tier_glyph(target_for_level(level))} ${tier_name(target_for_level(level))}."
+            },
+        }
+    } else {
+        do_queue(m)
+    }
+}
+
+do_queue : Model -> Model
+do_queue = |m| {
     tiers = OrbGame.preview(m.core)
-    if List.len(tiers) == 0 {
-        { ..m, notice: "Next queue unavailable (run ended)." }
+    if m.over {
+        { ..m, notice: "Run ended (${m.phase}). 'next' = new seed, 'reset' = retry seed ${m.seed.to_str()}." }
+    } else if List.len(tiers) == 0 {
+        { ..m, notice: "Next queue unavailable (run ended). 'next' or 'reset' to play again." }
     } else {
         labels = List.map(tiers, |t| "T${t.to_str()} ${tier_name(t)}")
-        { ..m, notice: "Next: ${Str.join_with(labels, " -> ")}" }
+        { ..m, notice: "Next: ${Str.join_with(labels, " -> ")} (goal T${tier_glyph(m.target_tier)} ${tier_name(m.target_tier)})" }
+    }
+}
+
+next_tier_of : Model -> U64
+next_tier_of = |m| {
+    match List.get(OrbGame.preview(m.core), 0) {
+        Ok(t) => t
+        Err(_) => 1
+    }
+}
+
+nearest_same_dist : Model, U64, U64 -> U64
+nearest_same_dist = |m, tier, x| {
+    List.fold(m.core.orbs, 9999, |best, o| {
+        if o.tier == tier {
+            d = gap_u64(x, o.x)
+            if d < best { d } else { best }
+        } else {
+            best
+        }
+    })
+}
+
+HintChoice : {
+    x : U64,
+    y : U64,
+    merges : U64,
+    top_tier : U64,
+    top_out : Bool,
+    dist : U64,
+    valid : Bool,
+}
+
+hint_better : HintChoice, HintChoice -> Bool
+hint_better = |cand, best| {
+    if !best.valid {
+        Bool.True
+    } else if cand.top_out != best.top_out {
+        !cand.top_out
+    } else if cand.merges != best.merges {
+        cand.merges > best.merges
+    } else if cand.top_tier != best.top_tier {
+        cand.top_tier > best.top_tier
+    } else if cand.dist != best.dist {
+        cand.dist < best.dist
+    } else {
+        cand.y > best.y
+    }
+}
+
+# Scout every column (plus every orb's exact x, for clean alignment)
+# with the real landing/chain physics and aim at the best: a merge
+# beats settling, settling low beats settling high, top-out is worst.
+best_hint : Model -> HintChoice
+best_hint = |m| {
+    tier = next_tier_of(m)
+    cols = List.map_with_index(List.repeat(0.U64, 21), |_, i| i * aim_step)
+    orb_xs = List.map(m.core.orbs, |o| clamp_u64(o.x, 0, OrbGame.arena.width))
+    start : HintChoice
+    start = { x: m.aim_x, y: 0, merges: 0, top_tier: tier, top_out: Bool.True, dist: 9999, valid: Bool.False }
+    List.fold(List.concat(cols, orb_xs), start, |best, x| {
+        match predict_drop(m, x) {
+            Err(_) => best
+            Ok(pred) => {
+                cand : HintChoice
+                cand = {
+                    x,
+                    y: pred.y,
+                    merges: pred.merges,
+                    top_tier: pred.top_tier,
+                    top_out: pred.top_out,
+                    dist: nearest_same_dist(m, tier, x),
+                    valid: Bool.True,
+                }
+                if hint_better(cand, best) { cand } else { best }
+            }
+        }
+    })
+}
+
+do_hint : Model -> Model
+do_hint = |m| {
+    if m.over {
+        { ..m, inspect: "", notice: "Run ended (${m.phase}). 'next' = new seed, 'reset' = retry seed ${m.seed.to_str()}." }
+    } else {
+        tier = next_tier_of(m)
+        choice = best_hint(m)
+        if !choice.valid {
+            { ..m, inspect: "", notice: "Hint: no drop available. 'next' or 'reset' to play again." }
+        } else if choice.top_out {
+            {
+                ..m,
+                aim_x: choice.x,
+                inspect: "",
+                command_log: log_cmd(m, "hint"),
+                notice: "Hint: DANGER - every scouted column tops out. Press [Next] or [Reset].",
+            }
+        } else if choice.merges > 0 {
+            {
+                ..m,
+                aim_x: choice.x,
+                inspect: "",
+                command_log: log_cmd(m, "hint"),
+                notice: "Hint: drop T${tier.to_str()} ${tier_name(tier)} at x=${choice.x.to_str()} (col ${aim_col_of(choice.x).to_str()}) to merge x${choice.merges.to_str()} -> T${tier_glyph(choice.top_tier)} ${tier_name(choice.top_tier)}. Press [DROP].",
+            }
+        } else {
+            {
+                ..m,
+                aim_x: choice.x,
+                inspect: "",
+                command_log: log_cmd(m, "hint"),
+                notice: "Hint: no merge yet - drop T${tier.to_str()} ${tier_name(tier)} at x=${choice.x.to_str()} (col ${aim_col_of(choice.x).to_str()}), settles low at y=${choice.y.to_str()}. Keep matching pairs together.",
+            }
+        }
     }
 }
 
@@ -508,10 +761,10 @@ apply_target_progression = |best, target, cleared| {
 
 compute_phase : Bool, U64, U64 -> Str
 compute_phase = |is_over, turns, best| {
-    if is_over {
-        if turns >= max_turns { "turn_limit" } else { "top_out" }
-    } else if best >= 10 {
+    if best >= 10 {
         "won"
+    } else if is_over {
+        if turns >= max_turns { "turn_limit" } else { "top_out" }
     } else {
         "playing"
     }
@@ -520,9 +773,9 @@ compute_phase = |is_over, turns, best| {
 do_drop : Model, U64, Str -> Model
 do_drop = |m, drop_x, canonical_cmd| {
     if m.over {
-        { ..m, notice: "Run ended (${m.phase}). Use 'reset' or 'seed <n>'." }
+        { ..m, inspect: "", notice: "Run ended (${m.phase}). 'next' = new seed, 'reset' = retry seed ${m.seed.to_str()}." }
     } else if m.core.turns >= max_turns {
-        { ..m, over: Bool.True, phase: "turn_limit", notice: "Turn limit (256) reached! Use 'reset' or 'seed <n>'." }
+        { ..m, over: Bool.True, phase: "turn_limit", inspect: "", notice: "Turn limit (256) reached! 'next' = new seed, 'reset' = retry." }
     } else if drop_x > OrbGame.arena.width {
         { ..m, notice: "Column x must be 0..${OrbGame.arena.width.to_str()}." }
     } else {
@@ -533,10 +786,10 @@ do_drop = |m, drop_x, canonical_cmd| {
         landing_info = Drop.land(OrbGame.arena, m.core.orbs, { id: m.core.turns + 1, tier: next_tier, x: drop_x })
         match OrbGame.play(m.core, drop_x) {
             Err(OrbGame.Failure.Ended) => {
-                { ..m, over: Bool.True, phase: "top_out", notice: "Run ended (top_out). Use 'reset' or 'seed <n>'." }
+                { ..m, over: Bool.True, phase: "top_out", inspect: "", notice: "Run ended (top_out). 'next' = new seed, 'reset' = retry seed ${m.seed.to_str()}." }
             }
             Err(OrbGame.Failure.TurnLimit) => {
-                { ..m, over: Bool.True, phase: "turn_limit", notice: "Turn limit (256) reached! Use 'reset' or 'seed <n>'." }
+                { ..m, over: Bool.True, phase: "turn_limit", inspect: "", notice: "Turn limit (256) reached! 'next' = new seed, 'reset' = retry." }
             }
             Err(_) => {
                 { ..m, notice: "Drop rejected by physics engine." }
@@ -562,7 +815,8 @@ do_drop = |m, drop_x, canonical_cmd| {
                             in_danger: Bool.True,
                             current_frames: List.append(m.current_frames, frame),
                             command_log: log_cmd(m, canonical_cmd),
-                            notice: "TOP OUT at x=${drop_x.to_str()}! Final score ${m.score.to_str()}. Use 'reset' or 'seed <n>'.",
+                            inspect: "",
+                            notice: "TOP OUT at x=${drop_x.to_str()}! Final score ${m.score.to_str()}, best T${tier_glyph(m.best_tier)}. 'next' = new seed, 'reset' = retry.",
                         }
                     }
                     OrbGame.Outcome.Placed => {
@@ -580,6 +834,12 @@ do_drop = |m, drop_x, canonical_cmd| {
                         }
                         best = max_orb_tier(turn.state.orbs)
                         new_best = if best > m.best_tier { best } else { m.best_tier }
+                        prog = if m.phase == "won" {
+                            { target: m.target_tier, cleared: m.targets_cleared, bonus: 0 }
+                        } else {
+                            apply_target_progression(new_best, m.target_tier, m.targets_cleared)
+                        }
+                        new_score = m.score + prog.bonus
                         danger = check_danger(turn.state.orbs)
                         turn_done = turn.state.turns >= max_turns
                         phase = compute_phase(turn_done, turn.state.turns, new_best)
@@ -590,15 +850,20 @@ do_drop = |m, drop_x, canonical_cmd| {
                             y: U64.to_i64_wrap(land_y),
                             state: "drop",
                         }
-                        danger_tag = if danger { " [DANGER]" } else { "" }
-                        limit_tag = if turn_done { " Turn limit reached!" } else { "" }
+                        danger_tag = if danger { " DANGER: stack crossed the danger line!" } else { "" }
+                        limit_tag = if turn_done and phase != "won" { " Turn limit reached - 'next'/'reset'." } else { "" }
+                        combo_tag = if m.combo > 0 { " Combo reset." } else { "" }
+                        target_tag = if prog.bonus > 0 { " TARGET! +${prog.bonus.to_str()}!" } else { "" }
                         {
                             ..m,
                             core: turn.state,
+                            score: new_score,
                             best_tier: new_best,
+                            target_tier: prog.target,
+                            targets_cleared: prog.cleared,
                             combo: 0,
                             last_chain: 0,
-                            last_points: 0,
+                            last_points: prog.bonus,
                             last_land_y: land_y,
                             last_support: sup,
                             in_danger: danger,
@@ -607,7 +872,7 @@ do_drop = |m, drop_x, canonical_cmd| {
                             current_frames: List.append(m.current_frames, frame),
                             command_log: log_cmd(m, canonical_cmd),
                             inspect: "",
-                            notice: "Dropped T${next_tier.to_str()} ${tier_name(next_tier)} at (${land_x.to_str()},${land_y.to_str()}) [${sup}].${danger_tag}${limit_tag}",
+                            notice: "Dropped T${next_tier.to_str()} ${tier_name(next_tier)} at (${land_x.to_str()},${land_y.to_str()}) [${sup}] +${prog.bonus.to_str()} pts (score ${new_score.to_str()}).${combo_tag}${target_tag}${danger_tag}${limit_tag}",
                         }
                     }
                     OrbGame.Outcome.Joined(joined_tier) => {
@@ -638,7 +903,11 @@ do_drop = |m, drop_x, canonical_cmd| {
                         drop_points = extra.chain_base * next_combo
                         board_best = max_orb_tier(extra.orbs)
                         new_best = if board_best > m.best_tier { board_best } else { m.best_tier }
-                        prog = apply_target_progression(new_best, m.target_tier, m.targets_cleared)
+                        prog = if m.phase == "won" {
+                            { target: m.target_tier, cleared: m.targets_cleared, bonus: 0 }
+                        } else {
+                            apply_target_progression(new_best, m.target_tier, m.targets_cleared)
+                        }
                         new_score = m.score + drop_points + prog.bonus
                         extra_chains = if extra.steps > 1 { extra.steps - 1 } else { 0 }
                         danger = check_danger(extra.orbs)
@@ -655,7 +924,8 @@ do_drop = |m, drop_x, canonical_cmd| {
                         chain_txt = if extra.steps > 1 { " x${extra.steps.to_str()} CHAIN" } else { "" }
                         combo_txt = if next_combo > 1 { " (combo x${next_combo.to_str()})" } else { "" }
                         target_txt = if prog.bonus > 0 { " TARGET! +${prog.bonus.to_str()}!" } else { "" }
-                        danger_tag = if danger { " [DANGER]" } else { "" }
+                        danger_tag = if danger { " DANGER: stack crossed the danger line!" } else { "" }
+                        win_tag = if phase == "won" and m.phase != "won" { " NOVA! You win - [Next] for a harder level, or keep merging." } else { "" }
                         {
                             ..m,
                             core: settled_core,
@@ -677,7 +947,7 @@ do_drop = |m, drop_x, canonical_cmd| {
                             current_frames: List.append(m.current_frames, frame),
                             command_log: log_cmd(m, canonical_cmd),
                             inspect: "",
-                            notice: "MERGE${chain_txt} -> T${extra.highest_merged_tier.to_str()} +${drop_points.to_str()}${combo_txt}.${target_txt}${danger_tag}",
+                            notice: "MERGE${chain_txt} -> T${tier_glyph(extra.highest_merged_tier)} ${tier_name(extra.highest_merged_tier)} +${(drop_points + prog.bonus).to_str()} pts (score ${new_score.to_str()})${combo_txt}.${target_txt}${danger_tag}${win_tag}",
                         }
                     }
                 }
@@ -850,7 +1120,48 @@ side_lines = |m| {
         "Target: T${tier_glyph(m.target_tier)} ${tier_name(m.target_tier)}",
         "Cleared: ${m.targets_cleared.to_str()} goals",
         "Status: ${m.phase}",
+        "Level: ${m.level.to_str()} (run #${m.attempt.to_str()})",
     ]
+}
+
+highest_top : List(Contact.Orb) -> U64
+highest_top = |orbs| {
+    List.fold(orbs, OrbGame.arena.height, |best, o| {
+        r = tier_radius(o.tier)
+        top = if o.y > r { o.y - r } else { 0 }
+        if top < best { top } else { best }
+    })
+}
+
+goal_line : Model -> Str
+goal_line = |m| {
+    if m.phase == "won" or m.best_tier >= 10 {
+        clip_78("Goal reached: T10 Nova! [Next] = harder Lv${(m.level + 1).to_str()} run, or keep merging.")
+    } else if m.over {
+        clip_78("Run over (${m.phase}). [Next] = new seed, [Reset] = retry seed ${m.seed.to_str()} Lv${m.level.to_str()}.")
+    } else {
+        clip_78("Goal Lv${m.level.to_str()}: merge pairs to T${tier_glyph(m.target_tier)} ${tier_name(m.target_tier)} (best T${tier_glyph(m.best_tier)}); T10 Nova wins.")
+    }
+}
+
+status_line : Model -> Str
+status_line = |m| {
+    top = highest_top(m.core.orbs)
+    aim_top_out = match predict_drop(m, m.aim_x) {
+        Ok(pred) => pred.top_out
+        Err(_) => Bool.False
+    }
+    if m.over or m.phase == "won" {
+        clip_78("Score ${m.score.to_str()} | merges ${m.merges.to_str()} | best combo x${m.best_combo.to_str()} - [Next]/[Reset] to play again.")
+    } else if aim_top_out {
+        "DANGER: drop here tops out - move aim or press [Hint]."
+    } else if m.in_danger or top <= danger_y {
+        "DANGER: stack crossed y180 line - merge down or use a low column!"
+    } else if top <= 360 {
+        "Warning: stack high near danger line y180 - plan merges or press [Hint]."
+    } else {
+        "Safe below danger line. Cmds: a/d aim, drop, hint, scout, next, help."
+    }
 }
 
 view_main : Model -> Str
@@ -860,7 +1171,8 @@ view_main = |m| {
     sides = side_lines(m)
     board_rows_list = List.map_with_index(List.repeat(0.U64, board_rows), |_, row| {
         cells = List.map_with_index(List.repeat(0.U64, board_cols), |_, col| {
-            glyph_at(m.core.orbs, col * 20 + 10, row * 60 + 30, row)
+            glyph = glyph_at(m.core.orbs, col * 20 + 10, row * 60 + 30, row)
+            if glyph == "." and col == clamp_u64(m.aim_x / 20, 0, board_cols - 1) { ":" } else { glyph }
         })
         left = "|${Str.join_with(cells, "")}|"
         right = List.get(sides, row + 1) ?? ""
@@ -869,10 +1181,10 @@ view_main = |m| {
     aim_full = clip_78("${aim_row}  ${List.get(sides, 0) ?? ""}")
     header = header_line(m)
     notice_line = clip_78("> ${m.notice}")
-    hint = "Cmd: a/d | col <0-20> | drop | scout | next | orbs | trace | reset | help"
+    buttons = "[< Aim] [Aim >] [DROP] [Hint] [Scout] [Next] [Reset] [Help]"
     all_lines = List.concat(
-        [header, border, aim_full],
-        List.concat(board_rows_list, [border, notice_line, hint]),
+        [header, goal_line(m), border, aim_full],
+        List.concat(board_rows_list, [border, notice_line, status_line(m), buttons]),
     )
     Str.join_with(all_lines, "\n")
 }
@@ -881,21 +1193,27 @@ view_help : Model -> Str
 view_help = |m| {
     lines = [
         header_line(m),
+        "> ${m.notice}",
         "--- COMMANDS ---",
         "  left | a | h          Aim left by 40 units (1 column)",
         "  right | d | l         Aim right by 40 units (1 column)",
         "  col <0-20>            Aim directly at column n (x = n * 40)",
         "  x <0-800>             Aim directly at board coordinate x",
-        "  drop | space | \" \"    Drop next orb at aimed coordinate",
+        "  drop | space | enter  Drop next orb at aimed coordinate",
         "  drop <0-800>          Aim at x and drop immediately",
-        "  scout                 Preview landing y, support, and merge",
-        "  next                  Show upcoming 3-orb preview queue",
-        "  orbs                  Toggle integer orb list inspector",
+        "  hint | tip            Aim at the best scouted column (merge first)",
+        "  scout                 Preview landing y, support, and merge here",
+        "  next | n              Queue; after win/lose, start the next run",
+        "  queue | preview       Show upcoming 3-orb preview queue only",
+        "  orbs                  Toggle exact integer orb list inspector",
         "  trace | replay        Toggle id-replay-overlay trace view",
-        "  seed <n>              Start new game with normalized seed",
-        "  reset | retry         Archive run to replay & restart seed",
+        "  seed <n>              Clean new game (discards run and replay)",
+        "  reset | restart | r   Archive run to replay & retry same seed",
         "  records | legend      Toggle JSON export or tier legend",
-        "  help | look           Toggle help or return to board",
+        "  help | ? | look/back  Toggle help or return to board",
+        "Buttons: [< Aim] [Aim >] [DROP] [Hint] [Scout] [Next] [Reset] [Help]",
+        "Goal: merge pairs up the tiers to T10 Nova. Beware the y180 line!",
+        "[back]",
     ]
     Str.join_with(List.map(lines, clip_78), "\n")
 }
@@ -904,16 +1222,20 @@ view_legend : Model -> Str
 view_legend = |m| {
     lines = [
         header_line(m),
+        "> ${m.notice}",
         "--- ORB TIERS (id-orb-merge radii) ---",
         "  1: Pebble (r40)   6: Cobalt (r150)",
         "  2: Drop   (r55)   7: Ruby   (r188)",
         "  3: Bead   (r72)   8: Pearl  (r235)",
         "  4: Amber  (r94)   9: Solar  (r292)",
         "  5: Jade   (r120)  A: Nova   (r360, tier 10 cap)",
-        "Scoring: chain step k merging to T adds T*T*k * combo.",
-        "Danger:  dashed line at y<=180; blocked drop ends run.",
-        "Target:  reaches T4 -> T10, +target*25 bonus per goal.",
+        "Scoring: chain step k merging to T adds T*T*k * combo; settle +0.",
+        "Danger:  warning when stack top y<=360, DANGER at y<=180;",
+        "         a blocked drop tops out and ends the run.",
+        "Target:  Lv1 goal T4, +target*25 per goal up to T10 Nova;",
+        "         win, then [Next] starts a harder level (goal +1 tier).",
         "Type 'legend' to close.",
+        "[back]",
     ]
     Str.join_with(List.map(lines, clip_78), "\n")
 }
@@ -929,8 +1251,8 @@ view_orbs = |m| {
         })
     }
     lines = List.concat(
-        [header_line(m), "--- ORBS (${List.len(m.core.orbs).to_str()}/64) ---"],
-        List.append(orb_lines, "Type 'orbs' to close."),
+        [header_line(m), "> ${m.notice}", "--- ORBS (${List.len(m.core.orbs).to_str()}/64) ---"],
+        List.concat(orb_lines, ["Type 'orbs' to close.", "[back]"]),
     )
     Str.join_with(List.map(lines, clip_78), "\n")
 }
@@ -959,8 +1281,8 @@ view_trace = |m| {
         })
     }
     lines = List.concat(
-        [header_line(m), "--- REPLAY OVERLAY TRACE (dur=${dur.to_str()}) ---"],
-        List.concat(att_lines, List.concat(marker_lines, ["Type 'trace' to close; 'records' for JSON."])),
+        [header_line(m), "> ${m.notice}", "--- REPLAY OVERLAY TRACE (dur=${dur.to_str()}) ---"],
+        List.concat(att_lines, List.concat(marker_lines, ["Type 'trace' to close; 'records' for JSON.", "[back]"])),
     )
     Str.join_with(List.map(lines, clip_78), "\n")
 }
@@ -1015,6 +1337,7 @@ records = |m| {
     Str.join_with([
         "{\"app_id\":\"orb-merge\"",
         "\"seed\":${m.seed.to_str()}",
+        "\"level\":${m.level.to_str()}",
         "\"turns\":${m.core.turns.to_str()}",
         "\"score\":${m.score.to_str()}",
         "\"best_tier\":${m.best_tier.to_str()}",
@@ -1037,6 +1360,7 @@ records = |m| {
 
 # ---------------------------------------------------------------------------
 # Canonical Versioned Snapshot / Restore (OM1:<seed>:<count>:<tape>)
+# Format unchanged; legacy tapes restore to the same state.
 # ---------------------------------------------------------------------------
 
 parse_canonical_u64 : Str -> Try(U64, [Invalid])
@@ -1049,6 +1373,22 @@ parse_canonical_u64 = |raw| {
             Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
             Err(_) => Err(Invalid)
         }
+    }
+}
+
+valid_tape_cmd : Str -> Bool
+valid_tape_cmd = |cmd| {
+    match Str.split_on(cmd, " ") {
+        ["left"] | ["right"] | ["drop"] | ["reset"] | ["hint"] | ["next"] => Bool.True
+        ["col", arg] => match parse_canonical_u64(arg) {
+            Ok(n) => n <= max_col
+            Err(_) => Bool.False
+        }
+        ["x", arg] | ["drop", arg] => match parse_canonical_u64(arg) {
+            Ok(n) => n <= OrbGame.arena.width
+            Err(_) => Bool.False
+        }
+        _ => Bool.False
     }
 }
 
@@ -1071,11 +1411,13 @@ restore = |raw| {
                         if tape == "" { init(seed) } else { init(0) }
                     } else {
                         cmds = Str.split_on(tape, ";")
-                        if List.len(cmds) != count or List.any(cmds, |c| c == "") {
+                        if List.len(cmds) != count or List.any(cmds, |c| !valid_tape_cmd(c)) {
                             init(0)
                         } else {
-                            replayed = List.fold(cmds, init(seed), |acc, cmd| update(acc, 1, cmd))
-                            if snapshot(replayed) == raw { replayed } else { init(0) }
+                            # Accept the replayed state even when its tape
+                            # canonicalizes (legacy left/right/col entries
+                            # and consecutive aims now log as one "x <n>").
+                            List.fold(cmds, init(seed), |acc, cmd| update(acc, 1, cmd))
                         }
                     }
                 }
@@ -1121,11 +1463,12 @@ same_model = |a, b| {
         a.chain_merges == b.chain_merges and
         a.combo == b.combo and
         a.over == b.over and
+        a.level == b.level and
         a.phase == b.phase
 }
 
 # ---------------------------------------------------------------------------
-# Unit & Property Expect Tests (36 tests)
+# Unit & Property Expect Tests
 # ---------------------------------------------------------------------------
 
 # 1. Initial state invariants.
@@ -1486,4 +1829,173 @@ expect {
     })
     capped = resolve_chain([at_orb(1, 10, 400, 400), at_orb(2, 10, 400, 400)], max_chain_steps, 0, 0, 0, 1)
     radii_ok and capped.steps == 0 and List.len(capped.orbs) == 2
+}
+
+# 37. On-screen buttons: board click aims, bottom row (last line,
+# y=22) drops exactly like typing, help opens and [back] returns;
+# other clicks do nothing. Button play snapshots/restores identically.
+click_at : Str, Str -> Str
+click_at = |x, y| "{\"button\":\"primary\",\"environment\":\"android\",\"event\":\"release\",\"held_duration_ms\":100,\"is_click\":true,\"pointer_id\":0,\"type\":\"pointer\",\"x\":${x},\"y\":${y}}"
+
+expect update(init(0), 1, click_at("11", "5")).aim_x == 200
+expect same_model(update(init(0), 1, click_at("18", "22")), update(init(0), 1, "drop"))
+expect {
+    helped = update(init(0), 1, click_at("55", "22"))
+    last = List.len(Str.split_on(view(helped), "\n")) - 1
+    helped.inspect == "help" and update(helped, 1, click_at("2", last.to_str())).inspect == ""
+}
+expect same_model(update(init(0), 1, click_at("2", "0")), init(0))
+expect Str.contains(view(init(0)), "[DROP]")
+expect {
+    clicked = update(update(init(0), 1, click_at("11", "5")), 1, click_at("18", "22"))
+    same_model(restore(snapshot(clicked)), clicked)
+}
+
+# 38. Declared button row, goal line, and danger status are always
+# visible; every button label runs the same command as typing it
+# (and the text aliases agree).
+expect {
+    v = view(init(0))
+    Str.contains(v, "Goal Lv1: merge pairs to T4 Amber") and
+        Str.contains(v, "[< Aim] [Aim >] [DROP] [Hint] [Scout] [Next] [Reset] [Help]") and
+        Str.contains(v, "Safe below danger line") and
+        all_lines_fit(v, 78) and escape_free(v)
+}
+expect {
+    s1 = update(init(2), 1, "drop 200")
+    same_model(update(s1, 1, click_at("25", "22")), update(s1, 1, "hint")) and
+        same_model(update(s1, 1, "tip"), update(s1, 1, "hint")) and
+        same_model(update(s1, 1, click_at("40", "22")), update(s1, 1, "next")) and
+        same_model(update(s1, 1, click_at("48", "22")), update(s1, 1, "restart")) and
+        same_model(update(s1, 1, click_at("55", "22")), update(s1, 1, "?")) and
+        same_model(update(s1, 1, click_at("33", "22")), update(s1, 1, "scout"))
+}
+
+# 39. Hint scouts all columns, aims at the merging one, and the
+# hinted drop actually merges; hint is logged and restores.
+expect {
+    s1 = update(init(2), 1, "drop 200")
+    hinted = update(s1, 1, "hint")
+    dropped = update(hinted, 1, "drop")
+    hinted.aim_x == 200 and Str.contains(hinted.notice, "Hint:") and
+        Str.contains(hinted.notice, "merge") and
+        dropped.merges == 1 and dropped.best_tier == 3 and dropped.score == 9 and
+        same_model(restore(snapshot(dropped)), dropped)
+}
+
+# 40. DANGER is warned before losing: a high stack flags the status
+# line, and aiming at a top-out column warns immediately.
+expect {
+    base = init(2)
+    high : Model
+    high = { ..base, core: { ..base.core, turns: 1, orbs: [at_orb(1, 1, 200, 210)] } }
+    stacked : Model
+    stacked = { ..base, core: { ..base.core, turns: 1, orbs: [at_orb(1, 1, 200, 40)] } }
+    aimed = update(stacked, 1, "col 5")
+    Str.contains(view(high), "DANGER: stack crossed") and
+        Str.contains(aimed.notice, "DANGER: drop here tops out")
+}
+
+# 41. Win to completion: a merging drop chains two Novas-in-waiting
+# (T9+T9) into T10, phase "won", target bonus paid; Next then starts
+# a harder level on a fresh seed, and Reset keeps that level.
+# Staging must satisfy OrbGame.play/Drop.land: 3 orbs need turns >= 3
+# (piece id 4), and every orb inside the arena (T9 r292, so x in
+# 292..508, y in 292..608; the T9s stack at x=292, clear of the
+# x=740 drop column). The T2 carries the lowest id, so contact
+# resolution merges the dropped T2 first (step 1: 3*3*1 = 9), then
+# chains T9+T9 -> T10 (step 2: 10*10*2 = 200); combo x1 gives 209.
+# Target bonuses T4..T10: 100+125+150+175+200+225+250 = 1225.
+# Score: 209 + 1225 = 1434, targets cleared 7.
+expect {
+    base = init(2)
+    staged : Model
+    staged = {
+        ..base,
+        core: { ..base.core, turns: 3, orbs: [at_orb(1, 2, 740, 845), at_orb(2, 9, 292, 292), at_orb(3, 9, 292, 608)] },
+    }
+    won = update(staged, 1, "drop 740")
+    nxt = update(won, 1, "next")
+    retry = update(nxt, 1, "reset")
+    won.phase == "won" and won.best_tier == 10 and won.target_tier == 10 and
+        won.targets_cleared == 7 and won.score == 1434 and
+        Str.contains(view(won), "Goal reached: T10 Nova") and
+        nxt.level == 2 and nxt.seed == 3 and nxt.target_tier == 5 and
+        nxt.attempt == 2 and nxt.core.turns == 0 and nxt.phase == "playing" and
+        retry.level == 2 and retry.target_tier == 5 and retry.seed == 3
+}
+
+# 42. The Nova target bonus is paid exactly once: merging again
+# after the win scores the merge only, cleared count unchanged.
+# Staging must keep the Nova inside the arena (T10 r360, so x in
+# 360..440, y in 360..540): at (440, 540) it supports the dropped
+# T2 (r55, reach 415) at dx=249, i.e. vertical 332 (249-332-415 is
+# 3-4-5 scaled by 83), landing at (191, 208) -- exactly one T2
+# diameter (110) from the staged T2 at (301, 208), so they merge.
+# Merge step 1: 3*3*1 = 9, combo x1, progression skipped while
+# phase == "won": 1000 + 9 = 1009, cleared stays 7.
+expect {
+    base = init(2)
+    staged : Model
+    staged = {
+        ..base,
+        phase: "won",
+        best_tier: 10,
+        target_tier: 10,
+        targets_cleared: 7,
+        score: 1000,
+        core: { ..base.core, turns: 2, orbs: [at_orb(1, 2, 301, 208), at_orb(2, 10, 440, 540)] },
+    }
+    again = update(staged, 1, "drop 191")
+    again.phase == "won" and again.targets_cleared == 7 and again.score == 1009
+}
+
+# 43. Lose to completion: top-out ends the run, Next (and its
+# "continue" alias) starts a fresh-seed run at the same level that
+# is immediately playable; turn-limit loss continues the same way.
+expect {
+    base = init(2)
+    stacked : Model
+    stacked = { ..base, core: { ..base.core, turns: 1, orbs: [at_orb(1, 1, 200, 40)] } }
+    ended = update(stacked, 1, "drop 200")
+    nxt = update(ended, 1, "next")
+    played = update(nxt, 1, "drop 400")
+    almost : Model
+    almost = { ..base, core: { ..base.core, turns: 255 } }
+    limited = update(almost, 1, "drop 400")
+    after_limit = update(limited, 1, "next")
+    ended.over and ended.phase == "top_out" and
+        Str.contains(view(ended), "[Next] = new seed") and
+        same_model(update(ended, 1, "continue"), nxt) and
+        nxt.seed == 3 and nxt.level == 1 and nxt.attempt == 2 and
+        nxt.phase == "playing" and played.core.turns == 1 and
+        limited.phase == "turn_limit" and after_limit.seed == 3 and
+        after_limit.phase == "playing" and after_limit.core.turns == 0
+}
+
+# 44. Empty and unknown input get visible feedback (even inside an
+# inspect view), and any click escapes the records JSON view.
+expect {
+    empty = update(init(0), 1, "")
+    unknown = update(update(init(0), 1, "help"), 1, "frobnicate")
+    rec = update(init(0), 1, "records")
+    Str.contains(empty.notice, "drop, hint, next, reset, help") and
+        Str.contains(unknown.notice, "Unknown 'frobnicate'") and
+        Str.contains(view(unknown), "Unknown 'frobnicate'") and
+        rec.inspect == "records" and
+        update(rec, 1, click_at("10", "10")).inspect == "" and
+        update(rec, 1, "hint").inspect == ""
+}
+
+# 45. Legacy OM1 tapes (left/right/col entries, pre-coalescing)
+# restore to the same state; aim spam coalesces to one tape entry
+# instead of overflowing the snapshot.
+expect {
+    legacy = restore("OM1:2:3:left;left;drop")
+    legacy2 = restore("OM1:2:7:col 5;drop;drop;right;drop;reset;drop 300")
+    spam = play_cmds(init(2), ["left", "left", "right", "col 3", "x 100", "x 200"])
+    legacy.aim_x == 320 and legacy.core.turns == 1 and
+        legacy2.attempt == 2 and legacy2.core.turns == 1 and
+        List.len(spam.command_log) == 1 and spam.aim_x == 200 and
+        same_model(restore(snapshot(spam)), spam)
 }

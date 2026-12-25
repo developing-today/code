@@ -741,7 +741,8 @@ mod tests {
         }
 
         fn arb_action() -> impl Strategy<Value = serde_json::Value> {
-            (any::<i32>(), "[a-z]{1,8}").prop_map(|(n, tag)| serde_json::json!({ "tag": tag, "n": n }))
+            (any::<i32>(), "[a-z]{1,8}")
+                .prop_map(|(n, tag)| serde_json::json!({ "tag": tag, "n": n }))
         }
 
         proptest! {

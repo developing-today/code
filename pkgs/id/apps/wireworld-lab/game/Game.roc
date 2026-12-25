@@ -8,7 +8,7 @@ import rng.Rng
 # head when one or two of its eight neighbours are heads. Cells are row-major
 # indices; the board is a byte list (0 empty, 1 conductor, 2 head, 3 tail).
 
-Command : [Reset, Step(U64), Paint(U64, U8), Line(U64, U64), Cycle(U64), Probe(U64), Load(U64), Invalid]
+Command : [Reset, Restart, Hint, Step(U64), Paint(U64, U8), Line(U64, U64), Cycle(U64), Probe(U64), Load(U64), Next, Invalid]
 
 Model : {
     seed : U64,
@@ -18,6 +18,12 @@ Model : {
     probe : U64,
     trace : List(U8),
     history : List(Str),
+    level : U64,
+    banked : U64,
+    outcome : U64,
+    pulses_seen : U64,
+    hint : Bool,
+    legacy : Bool,
 }
 
 Game := {}.{
@@ -57,7 +63,12 @@ trace_limit : U64
 trace_limit = 48
 
 help_line : Str
-help_line = "step [n], wire|head|tail|erase X Y, line X1 Y1 X2 Y2, probe X Y, load blank|wire|clock|diode, reset"
+help_line = "Controls: step N, wire|head|tail|erase X Y, line X1 Y1 X2 Y2, cycle X Y, probe X Y, load blank|wire|clock|diode, clear, hint, next, restart, reset"
+
+## Declared button row for the default-controls deck: every label is itself a
+## text command, so buttons and terminal accept exactly the same commands.
+button_row : Str
+button_row = "[step] [step 10] [hint] [next] [restart]"
 
 ## Presets: a name, its rows ('.' empty, '#' conductor, 'H' head, 't' tail)
 ## and the cell the probe starts on.
@@ -90,7 +101,7 @@ presets = [
 
 init : U64 -> Model
 init = |seed| {
-    base = load_preset({ seed: seed, preset: 0, cells: List.repeat(0, size), tick: 0, probe: no_probe, trace: [], history: [] }, seed % List.len(presets))
+    base = load_preset({ seed: seed, preset: 0, cells: List.repeat(0, size), tick: 0, probe: no_probe, trace: [], history: [], level: 1, banked: 0, outcome: 0, pulses_seen: 0, hint: Bool.False, legacy: Bool.False }, seed % List.len(presets))
     { ..base, history: [] }
 }
 
@@ -102,7 +113,7 @@ load_preset = |model, index| {
         row = Str.to_utf8(List.get(preset.rows, i / width) ?? "")
         cell_of_char(List.get(row, i % width) ?? 46)
     })
-    { ..model, preset: index, cells: cells, tick: 0, probe: preset.probe, trace: [] }
+    { ..model, preset: index, cells: cells, tick: 0, probe: preset.probe, trace: [], outcome: 0, pulses_seen: 0 }
 }
 
 cell_of_char : U8 -> U8
@@ -111,23 +122,49 @@ cell_of_char = |ch| if ch == 35 { 1 } else if ch == 72 { 2 } else if ch == 116 {
 char_of_cell : U8 -> U8
 char_of_cell = |cell| if cell == 1 { 35 } else if cell == 2 { 72 } else if cell == 3 { 116 } else { 46 }
 
+## Outcome codes: 0 playing, 1 won, 2 lost. A won/lost arcade challenge is
+## terminal: board commands are refused (no state change) until hint, load,
+## next, restart or reset. Legacy (version-1 restored) labs never block, so
+## their recorded histories replay exactly as they did before the arcade pass.
+blocked : Model -> Bool
+blocked = |model| model.outcome != 0 and !model.legacy
+
+## Latch a win the moment an edit meets the goal (the blank build goal).
+settle : Model -> Model
+settle = |model| if model.outcome == 0 and goal_met(model) { { ..model, outcome: 1 } } else { model }
+
+## Next challenge: after a win the score is banked and the level (and with it
+## the goal target) escalates; otherwise it is a plain skip at the same level.
+advance : Model -> Model
+advance = |model|
+    if model.outcome == 1 {
+        load_preset({ ..model, banked: score(model), level: model.level + 1 }, (model.preset + 1) % List.len(presets))
+    } else {
+        load_preset(model, (model.preset + 1) % List.len(presets))
+    }
+
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     next = match parse_command(raw) {
         Reset => init(model.seed)
-        Step(n) => step_many(model, n)
-        Paint(index, cell) => paint(model, index, cell)
-        Line(from, to) => line(model, from, to)
-        Cycle(index) => paint(model, index, (cell_at(model.cells, index) + 1) % 4)
-        Probe(index) => if index == model.probe { model } else { { ..model, probe: index, trace: [] } }
+        Restart => load_preset(model, model.preset)
+        Hint => { ..model, hint: !model.hint }
+        Step(n) => if blocked(model) { model } else { step_many(model, n) }
+        Paint(index, cell) => if blocked(model) { model } else { settle(paint(model, index, cell)) }
+        Line(from, to) => if blocked(model) { model } else { settle(line(model, from, to)) }
+        Cycle(index) => if blocked(model) { model } else { settle(paint(model, index, (cell_at(model.cells, index) + 1) % 4)) }
+        Probe(index) => if blocked(model) or index == model.probe { model } else { { ..model, probe: index, trace: [], pulses_seen: 0 } }
         Load(index) => load_preset(model, index)
+        Next => advance(model)
         Invalid => model
     }
     command = canonical(raw)
-    if next == model or command == "reset" {
+    if command == "reset" {
         next
-    } else {
+    } else if next != model or command == "restart" {
         { ..next, history: List.append(model.history, command) }
+    } else {
+        next
     }
 }
 
@@ -135,12 +172,15 @@ update = |model, _player, raw| {
 canonical : Str -> Str
 canonical = |raw| match parse_command(raw) {
     Reset => "reset"
+    Restart => "restart"
+    Hint => "hint"
     Step(n) => "step ${n.to_str()}"
     Paint(index, cell) => "${paint_word(cell)} ${xy(index)}"
     Line(from, to) => "line ${xy(from)} ${xy(to)}"
     Cycle(index) => "cycle ${xy(index)}"
     Probe(index) => "probe ${xy(index)}"
     Load(index) => "load ${(List.get(presets, index) ?? { name: "blank", rows: [], probe: no_probe }).name}"
+    Next => "next"
     Invalid => ""
 }
 
@@ -163,6 +203,10 @@ parse_command = |raw| {
             pointer(raw)
         } else if text == "reset" {
             Reset
+        } else if text == "restart" {
+            Restart
+        } else if text == "hint" or text == "help" {
+            Hint
         } else if head == "step" and count == 1 {
             Step(1)
         } else if head == "step" and count == 2 {
@@ -185,6 +229,8 @@ parse_command = |raw| {
                 Ok(found) => Load(found.i)
                 Err(_) => Invalid
             }
+        } else if text == "next" {
+            Next
         } else if text == "clear" {
             Load(0)
         } else {
@@ -259,15 +305,25 @@ line_cells = |from, to| {
     }
 }
 
-## Advance n ticks, recording the probed cell after each one.
+## Advance up to n ticks, recording the probed cell after each one. Stops
+## early at the winning or losing tick so a big step cannot overshoot the
+## verdict (legacy labs keep stepping, as they always did).
 step_many : Model, U64 -> Model
-step_many = |model, n| List.fold(List.repeat(0, n), model, |m, _zero| step_once(m))
+step_many = |model, n| List.fold(List.repeat(0, n), model, |m, _zero| if blocked(m) { m } else { step_once(m) })
 
 step_once : Model -> Model
 step_once = |model| {
     cells = tick_cells(model.cells)
     trace = if model.probe >= size { model.trace } else { keep_last(List.append(model.trace, cell_at(cells, model.probe)), trace_limit) }
-    { ..model, cells: cells, tick: model.tick + 1, trace: trace }
+    pulses_seen = if model.probe < size and cell_at(cells, model.probe) == 2 { model.pulses_seen + 1 } else { model.pulses_seen }
+    ticked = { ..model, cells: cells, tick: model.tick + 1, trace: trace, pulses_seen: pulses_seen }
+    if model.outcome == 0 and goal_met(ticked) {
+        { ..ticked, outcome: 1 }
+    } else if model.outcome == 0 and !model.legacy and ticked.tick >= budget(model) {
+        { ..ticked, outcome: 2 }
+    } else {
+        ticked
+    }
 }
 
 tick_cells : List(U8) -> List(U8)
@@ -333,11 +389,72 @@ hash = |model| {
     List.fold(pairs, Rng.step(U64.bitwise_xor(model.tick, 6364136223846793005)), |h, word| Rng.step(U64.bitwise_xor(h, word)))
 }
 
+## Pulses past the probe this challenge. Counted cumulatively, not from the
+## 48-tick trace window, so an early pulse never ages out of the goal/score.
+pulses : Model -> U64
+pulses = |model| model.pulses_seen
+
+## Escalation: each level asks for one more pulse (five more wire on blank).
+goal_target : Model -> U64
+goal_target = |model|
+    if model.preset == 0 { 15 + 5 * model.level }
+    else if model.preset == 2 { 2 + model.level }
+    else { model.level }
+
+## Tick budget for the challenge; the extra pulses of higher levels are
+## funded at 20 ticks each, so the margin over a clean run keeps shrinking.
+budget : Model -> U64
+budget = |model|
+    if model.preset == 0 { 30 }
+    else if model.preset == 2 { 30 + 20 * model.level }
+    else { 10 + 20 * model.level }
+
+ticks_left : Model -> U64
+ticks_left = |model| if model.tick < budget(model) { budget(model) - model.tick } else { 0 }
+
+## Every preset is a challenge with a clear goal.
+goal_text : Model -> Str
+goal_text = |model|
+    if model.preset == 0 { "Goal: build ${goal_target(model).to_str()}+ wire with an electron running (${count_cells(model, 1).to_str()}/${goal_target(model).to_str()} wire)" }
+    else if model.preset == 2 { "Goal: clock ${goal_target(model).to_str()} pulses past the probe (${pulses(model).to_str()}/${goal_target(model).to_str()})" }
+    else { "Goal: deliver ${goal_target(model).to_str()} electron(s) to the probe (${pulses(model).to_str()}/${goal_target(model).to_str()})" }
+
+goal_met : Model -> Bool
+goal_met = |model|
+    if model.preset == 0 { count_cells(model, 1) >= goal_target(model) and count_cells(model, 2) >= 1 }
+    else { pulses(model) >= goal_target(model) }
+
+## 150 a pulse, 2 a wire cell, 500 for the win plus 10 a tick to spare,
+## on top of whatever earlier levels banked.
+score : Model -> U64
+score = |model| model.banked + 150 * pulses(model) + 2 * count_cells(model, 1) + (if model.outcome == 1 { 500 + 10 * ticks_left(model) } else { 0 })
+
+danger : Model -> Bool
+danger = |model| model.outcome == 0 and (ticks_left(model) <= 10 or count_cells(model, 2) == 0)
+
+hint_text : Model -> Str
+hint_text = |model|
+    if model.outcome != 0 { "Hint: next for the following challenge, restart to retry this one." }
+    else if model.preset == 0 { "Hint: line 1 1 22 1 and line 1 3 22 3, then tail 1 1 and head 2 1 - the goal latches as soon as enough wire carries a head." }
+    else if model.preset == 1 { "Hint: just step, the electron reaches the probe; for another pulse repaint tail 1 1 and head 2 1." }
+    else if model.preset == 2 { "Hint: just step, the loop pulses past the probe every 14 ticks; do not erase the loop." }
+    else { "Hint: the upper diode passes its electron, the lower one blocks; step, and repaint tail 1 2 / head 2 2 for another pulse." }
+
+## Win/lose/danger feedback, always naming the way out.
+status_text : Model -> Str
+status_text = |model|
+    if model.outcome == 1 { "WIN! ${goal_text(model)} done with ${ticks_left(model).to_str()} ticks to spare. next banks ${score(model).to_str()} pts and raises the level; restart retries." }
+    else if model.outcome == 2 { "LOSE: out of ticks (${budget(model).to_str()}) before the goal. restart retries level ${model.level.to_str()}, next skips ahead." }
+    else if count_cells(model, 2) == 0 { "DANGER: no electron running - paint a head next to a tail or wire, ${ticks_left(model).to_str()} ticks left." }
+    else if ticks_left(model) <= 10 { "DANGER: only ${ticks_left(model).to_str()} ticks left - ${goal_text(model)}" }
+    else { "${goal_text(model)} - ${ticks_left(model).to_str()} ticks left" }
+
 view : Model -> Str
 view = |model| {
-    header = "WIREWORLD LAB  seed=${model.seed.to_str()}  ${preset_name(model)}  tick ${model.tick.to_str()}"
+    header = "WIREWORLD LAB  seed=${model.seed.to_str()}  ${preset_name(model)}  level ${model.level.to_str()}  tick ${model.tick.to_str()}/${budget(model).to_str()}  ${score(model).to_str()} pts"
     counts = "Heads ${count_cells(model, 2).to_str()} · Tails ${count_cells(model, 3).to_str()} · Wire ${count_cells(model, 1).to_str()}"
-    "${header}\n${Str.join_with(board_rows(model), "\n")}\n${counts}\n${probe_text(model)}\n${help_line}"
+    hint = if model.hint { "${hint_text(model)}\n" } else { "" }
+    "${header}\n${Str.join_with(board_rows(model), "\n")}\n${counts}\n${probe_text(model)}\n${status_text(model)}\n${hint}${help_line}\n${button_row}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -372,40 +489,53 @@ records = |model| {
         { key: "trace", value: RocJson.String(trace_text(model)) },
         { key: "hash", value: RocJson.String(hash(model).to_str()) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
+        { key: "pulses", value: RocJson.Number(pulses(model).to_str()) },
+        { key: "level", value: RocJson.Number(model.level.to_str()) },
+        { key: "banked", value: RocJson.Number(model.banked.to_str()) },
+        { key: "budget", value: RocJson.Number(budget(model).to_str()) },
+        { key: "ticks_left", value: RocJson.Number(ticks_left(model).to_str()) },
+        { key: "goal_target", value: RocJson.Number(goal_target(model).to_str()) },
+        { key: "danger", value: RocJson.Number(if danger(model) { "1" } else { "0" }) },
         { key: "app_result", value: RocJson.Object([
             { key: "app_id", value: RocJson.String("wireworld-lab") },
             { key: "result_kind", value: RocJson.String("sandbox") },
             { key: "players", value: RocJson.Array([RocJson.String("player")]) },
-            { key: "outcome", value: RocJson.String("in_progress") },
-            { key: "summary", value: RocJson.String("tick ${model.tick.to_str()}, ${count_cells(model, 2).to_str()} electrons") },
+            { key: "outcome", value: RocJson.String(if model.outcome == 1 { "won" } else if model.outcome == 2 { "lost" } else { "in_progress" }) },
+            { key: "summary", value: RocJson.String("level ${model.level.to_str()} tick ${model.tick.to_str()}/${budget(model).to_str()}, ${count_cells(model, 2).to_str()} electrons, ${score(model).to_str()} pts") },
         ]) },
     ]), "{}")
 }
 
 ## Canonical complete state: the seed and every accepted command. The board,
 ## tick and hash are stored too and must agree with a replay of the commands.
+## Version 2 adds the legacy flag; version-1 snapshots (pre-arcade) restore
+## as legacy labs whose histories replay unblocked, exactly as recorded.
 snapshot : Model -> Str
 snapshot = |model| RocJson.encode_or(RocJson.Object([
-    { key: "version", value: RocJson.Number("1") },
+    { key: "version", value: RocJson.Number("2") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
     { key: "history", value: RocJson.from_strings(model.history) },
     { key: "tick", value: RocJson.Number(model.tick.to_str()) },
     { key: "board", value: RocJson.String(Str.join_with(board_rows(model), "")) },
     { key: "hash", value: RocJson.String(hash(model).to_str()) },
+    { key: "legacy", value: RocJson.Number(if model.legacy { "1" } else { "0" }) },
 ]), "{}")
 
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        fields_valid = List.all(["version", "seed", "history", "tick", "board", "hash"], |key| has_field(doc, key))
-        numbers_valid = RocJson.has_number_u64(doc, "version") and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "tick")
+        version = RocJson.get_number_u64_or(doc, "version", 0)
+        legacy = version == 1 or RocJson.get_number_u64_or(doc, "legacy", 0) == 1
+        fields_valid = List.all(["version", "seed", "history", "tick", "board", "hash"], |key| has_field(doc, key)) and (version == 1 or has_field(doc, "legacy"))
+        numbers_valid = RocJson.has_number_u64(doc, "version") and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "tick") and (version == 1 or (RocJson.has_number_u64(doc, "legacy") and RocJson.get_number_u64_or(doc, "legacy", 2) <= 1))
         history = RocJson.get_strings_or(doc, "history", [])
-        replay = List.fold(history, { model: init(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, step| {
+        replay = List.fold(history, { model: { ..init(RocJson.get_number_u64_or(doc, "seed", 0)), legacy: legacy }, ok: Bool.True }, |acc, step| {
             next = update(acc.model, 0, step)
             { model: next, ok: acc.ok and next != acc.model }
         })
         rebuilt = replay.model
-        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and RocJson.get_number_u64_or(doc, "version", 0) == 1 and replay.ok and rebuilt.history == history and rebuilt.tick == RocJson.get_number_u64_or(doc, "tick", 0) and Str.join_with(board_rows(rebuilt), "") == RocJson.get_string_or(doc, "board", "") and hash(rebuilt).to_str() == RocJson.get_string_or(doc, "hash", "")
+        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and (version == 1 or version == 2) and replay.ok and rebuilt.history == history and rebuilt.legacy == legacy and rebuilt.tick == RocJson.get_number_u64_or(doc, "tick", 0) and Str.join_with(board_rows(rebuilt), "") == RocJson.get_string_or(doc, "board", "") and hash(rebuilt).to_str() == RocJson.get_string_or(doc, "hash", "")
         if valid { rebuilt } else { init(0) }
     }
     Err(_) => init(0)
@@ -475,14 +605,14 @@ expect {
 # Presets behave as the README says.
 expect {
     wire = run(load("wire"), 19)
-    head_ticks(wire) == [19] and wire.tick == 19 and count_cells(run(wire, 5), 2) == 0
+    head_ticks(wire) == [19] and wire.tick == 19 and wire.outcome == 1 and run(wire, 5) == wire
 }
 expect head_ticks(run(load("clock"), 47)) == [16, 30, 44]
 expect count_cells(run(load("clock"), 200), 2) == count_cells(run(load("clock"), 214), 2)
 expect head_ticks(run(load("diode"), 40)) == [17]
 expect {
     reverse = run(update(load("diode"), 0, "probe 3 6"), 40)
-    head_ticks(reverse) == [] and List.len(reverse.trace) == 40
+    head_ticks(reverse) == [] and List.len(reverse.trace) == 30 and reverse.outcome == 2 and reverse.tick == 30
 }
 
 # Drawing commands and the pointer.
@@ -534,3 +664,69 @@ expect update(List.fold(script, init(3), |m, cmd| update(m, 0, cmd)), 0, "reset"
 expect restore("not json") == init(0)
 expect restore("{\"version\":1,\"seed\":2,\"history\":[],\"tick\":0,\"board\":\"\",\"hash\":\"0\"}") == init(0)
 expect restore(snapshot(init(2))) == init(2) and init(2) != init(0)
+# Challenges: goals, score, next preset.
+expect goal_met(run(load("wire"), 19)) and score(run(load("wire"), 19)) >= 650
+expect goal_met(run(load("clock"), 47)) and !goal_met(run(load("clock"), 20))
+expect update(load("wire"), 0, "next").preset == 2 and restore(snapshot(update(load("wire"), 0, "next"))) == update(load("wire"), 0, "next")
+expect Str.contains(view(run(load("wire"), 19)), "WIN!")
+
+# Arcade pass: declared buttons are text commands, hint toggles, and a fresh
+# restart is recorded rather than dead.
+expect Str.contains(view(init(1)), "[step] [step 10] [hint] [next] [restart]")
+expect List.all(["step", "step 10", "hint", "next", "restart"], |cmd| update(load("wire"), 0, cmd) != load("wire"))
+expect {
+    hinted = update(load("clock"), 0, "help")
+    Str.contains(view(hinted), "Hint: just step") and (List.last(hinted.history) ?? "") == "hint" and update(hinted, 0, "hint").hint == Bool.False
+}
+expect {
+    fresh = update(load("wire"), 0, "restart")
+    fresh.tick == 0 and fresh.outcome == 0 and (List.last(fresh.history) ?? "") == "restart" and restore(snapshot(fresh)) == fresh
+}
+
+# Playing a win to completion: one big step stops at the winning tick, the
+# verdict is terminal, next banks the score and escalates the target, and
+# the harder clock challenge is then also played to its win.
+expect {
+    won = update(load("wire"), 0, "step 100")
+    level2 = update(won, 0, "next")
+    won2 = update(level2, 0, "step 100")
+    won.outcome == 1 and won.tick == 19 and Str.contains(view(won), "WIN!")
+        and update(won, 0, "step") == won and update(won, 0, "wire 0 0") == won
+        and level2.preset == 2 and level2.level == 2 and level2.banked == score(won)
+        and goal_target(level2) == 4 and budget(level2) == 70
+        and won2.outcome == 1 and won2.tick == 58 and score(won2) > score(won)
+        and restore(snapshot(won2)) == won2
+}
+# The blank build goal latches on the painting edit itself.
+expect {
+    built = List.fold(["line 1 1 22 1", "tail 1 1", "head 2 1"], load("blank"), |m, cmd| update(m, 0, cmd))
+    built.outcome == 1 and built.tick == 0 and Str.contains(view(built), "WIN!")
+}
+
+# Playing a loss to completion: a dead circuit warns, the budget runs out,
+# the verdict is terminal, and restart retries the same level.
+expect {
+    dead = update(load("wire"), 0, "erase 2 1")
+    lost = update(dead, 0, "step 100")
+    retried = update(lost, 0, "restart")
+    Str.contains(view(dead), "DANGER: no electron")
+        and lost.outcome == 2 and lost.tick == 30 and Str.contains(view(lost), "LOSE:")
+        and update(lost, 0, "step") == lost and update(lost, 0, "head 2 1") == lost
+        and retried.outcome == 0 and retried.tick == 0 and retried.level == 1 and retried.preset == 1
+        and restore(snapshot(lost)) == lost
+}
+expect {
+    nearly = run(load("blank"), 25)
+    Str.contains(view(nearly), "DANGER:") and ticks_left(nearly) == 5 and danger(nearly)
+}
+
+# Legacy version-1 snapshots restore unblocked: a recorded step 100 on the
+# wire replays past the win and the budget, pulses stay counted after the
+# trace window slides past them, and the restored lab keeps stepping.
+expect {
+    legacy = update({ ..init(1), legacy: Bool.True }, 0, "step 100")
+    doc = "{\"version\":1,\"seed\":1,\"history\":[\"step 100\"],\"tick\":100,\"board\":\"${Str.join_with(board_rows(legacy), "")}\",\"hash\":\"${hash(legacy).to_str()}\"}"
+    legacy.tick == 100 and legacy.outcome == 1 and pulses(legacy) == 1 and goal_met(legacy)
+        and restore(doc) == legacy and restore(snapshot(legacy)) == legacy
+        and update(legacy, 0, "step").tick == 101
+}

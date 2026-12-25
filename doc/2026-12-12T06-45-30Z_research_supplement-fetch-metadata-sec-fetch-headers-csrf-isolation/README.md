@@ -58,3 +58,9 @@ A stateless server middleware can reject unexpected cross-site requests with
 3. **Do Not Depend Solely on `Sec-Fetch-User`**: Treat `Sec-Fetch-Site`,
    `Sec-Fetch-Mode`, and `Sec-Fetch-Dest` (Baseline since March 2023) as the
    portable core, using `Sec-Fetch-User` only as an optional signal.
+   | Header | Valid Values / Semantics | Primary Security Signal |
+   | --- | --- | --- |
+   | **`Sec-Fetch-Site`** | `same-origin`, `same-site`, `cross-site`, `none` (user-originated navigation/bookmark) | Distinguishes first-party calls from cross-site attackers |
+   | **`Sec-Fetch-Mode`** | `cors`, `navigate`, `no-cors`, `same-origin`, `websocket` | Separates top-level navigations from `no-cors` subresource loads (`<img>`, `<script>`) |
+   | **`Sec-Fetch-Dest`** | `document`, `empty` (`fetch`/`XHR`/`EventSource`), `image`, `script`, `iframe`, `object`, `embed`, `worker`, `webidentity`, etc. | Verifies how the browser intends to consume the response |
+   | **`Sec-Fetch-User`** | `?1` (present only on user-activated navigations; omitted otherwise) | Distinguishes user clicks from script-initiated navigations (note: limited browser baseline compared to the other three) |

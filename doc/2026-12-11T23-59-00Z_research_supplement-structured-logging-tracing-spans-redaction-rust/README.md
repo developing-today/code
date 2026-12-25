@@ -50,3 +50,14 @@ Unstructured `println!` or flat `log::info!` strings lose causal context across 
 3. OpenTelemetry Specification, _Logs Data Model_: https://opentelemetry.io/docs/specs/otel/logs/data-model/
 4. Rust `secrecy` Crate Documentation: https://docs.rs/secrecy/latest/secrecy/
 5. Tokio `tracing` GitHub Repository: https://github.com/tokio-rs/tracing
+
+- **Spans vs. Events**: Unlike point-in-time log lines, `tracing` models execution as nested, temporally bounded _spans_ with typed key-value fields (`%` for `Display`, `?` for `Debug`, or native primitives) and child _events_ ([`tracing` crate docs](https://docs.rs/tracing/latest/tracing/)).
+  | Aspect | Flat `log` / `println!` | `tracing` + `skip_all` + `secrecy` |
+  | :--- | :--- | :--- |
+  | Async task correlation | Manual request IDs in format strings | Automatic via `.instrument(span)` |
+  | Machine queryability | Regex parsing of free text | Typed JSON fields / OTel attributes |
+  | Secret-leak resistance | Relies on developer vigilance | Enforced by `SecretBox` + `skip_all` |
+  | Library vs. binary coupling | Minimal | Libraries depend only on `tracing` facade |
+  | Runtime overhead when filtered | Format args avoided if disabled | Fast-path callsite interest caching |
+
+3. OpenTelemetry Specification, _Logs Data Model_: https://opentelemetry.io/docs/specs/otel/logs/data-model/

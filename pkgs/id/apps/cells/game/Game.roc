@@ -6,17 +6,33 @@ import live.Seed
 import sim.SimSnapshot
 import lib.RocText
 
-# Cells: Interactive Cellular Automaton Lab (up to 38x16, 4 rules, 7 classic patterns).
+# Cells: a cellular-automaton arcade game plus free-play lab (up to 38x16,
+# 4 rules, 7 classic patterns).
 #
-# init(0) / init(1) starts on the canonical 5x5 dead-exterior B3/S23 glider:
-#   [[1,0], [2,1], [0,2], [1,2], [2,2]]
-# preserving exact Gen 0..4 coordinates, right-edge blinker behavior, and OOB refusal.
+# Challenge mode (init(0) / init(1)): six escalating levels, then endless
+# cycles with tighter edit budgets. Each level has a goal (survive / reach a
+# population / settle into a still-life or oscillator), a generation limit,
+# and a limited number of seed edits (toggle/seed/kill). Win by meeting the
+# goal before the limit; lose by extinction, deadline, or freezing with no
+# edits left. Score banks on a win (plus a small survival credit on a loss);
+# "next" advances keeping seed/score, "reset" retries the level, "hint"
+# explains the level, "help" lists commands. Commands are case-insensitive
+# and the view declares a button row: [Step] [Run] [Hint] [Next] [Reset] [Help].
 #
-# Resize (5..38 x 5..16) / "lab" (24x16) / init(seed >= 2) unlocks toroidal wrap toggle,
-# 4 rules (life, highlife, seeds, daynight), 7 pattern stamps (glider, lwss, pulsar,
-# pentadecathlon, r-pentomino, acorn, gosper-gun), seeded soup, multi-step fast-forward,
-# cursor editing, periodicity/extinction detection, Graph.plan pattern export, RunGraph,
-# auto_saved persistence, and lossless v2 snapshots (accepting legacy v1 snapshots).
+# Level 1 starts on the canonical 5x5 dead-exterior B3/S23 glider
+# [[1,0], [2,1], [0,2], [1,2], [2,2]], preserving exact Gen 0..4
+# coordinates, right-edge blinker behavior, and OOB refusal.
+#
+# Free play ("free"/"sandbox", or any lab tool: resize/lab/wrap/rule/stamp/
+# soup/clear, or init(seed >= 2)) is the original sandbox: toroidal wrap
+# toggle, 4 rules (life, highlife, seeds, daynight), 7 pattern stamps
+# (glider, lwss, pulsar, pentadecathlon, r-pentomino, acorn, gosper-gun),
+# seeded soup, multi-step fast-forward, cursor editing, and
+# periodicity/extinction detection. Lab tools abandon the current challenge
+# run (announced in the view); "challenge" returns to the current level.
+# Graph.plan pattern export, RunGraph, auto_saved persistence, and lossless
+# v2 snapshots (additive game fields; legacy v1/v2 snapshots restore as
+# free play) are preserved.
 
 Pt : { x : U64, y : U64 }
 
@@ -36,6 +52,13 @@ Model : {
     recent_hashes : List(Str),
     dynamics : Str,
     outcome : Str,
+    mode : Str,
+    level : U64,
+    status : Str,
+    score : U64,
+    edits_left : U64,
+    notice : Str,
+    help : Bool,
 }
 
 Game := {}.{
@@ -103,6 +126,13 @@ initial_for = |seed| {
         recent_hashes: [h0],
         dynamics: "evolving",
         outcome: "",
+        mode: "challenge",
+        level: 1,
+        status: "playing",
+        score: 0,
+        edits_left: 2,
+        notice: "Level 1 First Flight: [Run] the glider, survive to gen 8.",
+        help: Bool.False,
     }
 }
 
@@ -121,6 +151,10 @@ init = |seed|
                 height: lab_height,
                 cells: empty_grid(lab_width, lab_height),
                 toroidal: Bool.True,
+                mode: "free",
+                status: "free",
+                edits_left: 0,
+                notice: "Free play soup. 'challenge' starts level 1; 'help' lists commands.",
             },
             35,
             seed,
@@ -140,23 +174,36 @@ update = |model, pid, ev|
 
 apply_json : Model, RocJson -> Model
 apply_json = |model, cmd| {
-    kind = string_field(cmd, "kind")
+    kind = RocJson.get_string_or(cmd, "kind", "")
     if kind == "Step" {
         cnt = clamp(opt_u64_field(cmd, "count") ?? 1, 1, 100)
-        step_n(model, cnt)
+        step_command(model, cnt)
+    } else if kind == "Run" {
+        cnt = clamp(opt_u64_field(cmd, "count") ?? 10, 1, 100)
+        step_command(model, cnt)
     } else if kind == "Clear" {
         clear_model(model)
     } else if kind == "Reset" {
-        { ..initial_for(model.seed), outcome: "reset" }
+        reset_model(model)
+    } else if kind == "Next" {
+        next_level(model)
+    } else if kind == "Hint" {
+        hint_model(model)
+    } else if kind == "Help" {
+        help_model(model)
+    } else if kind == "Free" {
+        to_free(model)
+    } else if kind == "Challenge" {
+        start_challenge(model, model.level)
     } else if kind == "SetLive" {
         match read_coords(model, cmd) {
             Ok(pt) => edit_cell(model, pt.x, pt.y, 1, "set")
-            Err(_) => { ..model, outcome: "refused" }
+            Err(_) => refused(model, "Refused: coordinates are outside the grid.")
         }
     } else if kind == "SetDead" {
         match read_coords(model, cmd) {
             Ok(pt) => edit_cell(model, pt.x, pt.y, 0, "set")
-            Err(_) => { ..model, outcome: "refused" }
+            Err(_) => refused(model, "Refused: coordinates are outside the grid.")
         }
     } else if kind == "Toggle" {
         match read_coords(model, cmd) {
@@ -164,7 +211,7 @@ apply_json = |model, cmd| {
                 cur = cell_at(model.cells, model.width, model.height, pt.x, pt.y)
                 edit_cell(model, pt.x, pt.y, if cur == 1 { 0 } else { 1 }, "toggled")
             }
-            Err(_) => { ..model, outcome: "refused" }
+            Err(_) => refused(model, "Refused: coordinates are outside the grid.")
         }
     } else if kind == "Resize" {
         w = clamp(opt_u64_field(cmd, "width") ?? lab_width, min_grid, max_width)
@@ -175,11 +222,15 @@ apply_json = |model, cmd| {
             Ok(b) => b
             Err(_) => !model.toroidal
         }
-        { ..model, toroidal: tor, outcome: if tor { "wrap-on" } else { "wrap-off" } }
+        {
+            ..lab_tool(model),
+            toroidal: tor,
+            outcome: if tor { "wrap-on" } else { "wrap-off" },
+        }
     } else if kind == "SetRule" {
-        set_rule(model, string_field(cmd, "rule"))
+        set_rule(model, RocJson.get_string_or(cmd, "rule", ""))
     } else if kind == "Stamp" {
-        pat = string_field(cmd, "pattern")
+        pat = RocJson.get_string_or(cmd, "pattern", "")
         ox = opt_u64_field(cmd, "x") ?? 1
         oy = opt_u64_field(cmd, "y") ?? 1
         stamp_pattern(model, pat, ox, oy)
@@ -188,62 +239,495 @@ apply_json = |model, cmd| {
         s = opt_u64_field(cmd, "seed") ?? (if model.seed >= 2 { model.seed } else { 42 })
         make_soup(model, dens, s)
     } else {
-        { ..model, outcome: "refused" }
+        refused(model, "Refused: unknown command kind. Try Step, Run, Next, Hint, Help.")
     }
 }
 
+# Text commands are case-insensitive (the button deck sends labels like
+# "Step"), tolerate extra whitespace, and accept word/key aliases.
 apply_text : Model, Str -> Model
 apply_text = |model, ev| {
-    trimmed = RocText.trim(ev)
-    if trimmed == "step" {
-        step_n(model, 1)
-    } else if Str.starts_with(trimmed, "step ") {
-        n_str = Str.drop_prefix(trimmed, "step ")
-        match U64.from_str(n_str) {
-            Ok(n) => step_n(model, clamp(n, 1, 100))
-            Err(_) => { ..model, outcome: "refused" }
-        }
-    } else if trimmed == "clear" {
-        clear_model(model)
-    } else if trimmed == "reset" {
-        { ..initial_for(model.seed), outcome: "reset" }
-    } else if trimmed == "lab" {
-        resize_model(model, lab_width, lab_height)
-    } else if Str.starts_with(trimmed, "resize ") {
-        parts = split_two_u64(Str.drop_prefix(trimmed, "resize "))
-        match parts {
-            Ok(pair) => resize_model(model, clamp(pair.a, min_grid, max_width), clamp(pair.b, min_grid, max_height))
-            Err(_) => { ..model, outcome: "refused" }
-        }
-    } else if trimmed == "wrap on" {
-        { ..model, toroidal: Bool.True, outcome: "wrap-on" }
-    } else if trimmed == "wrap off" {
-        { ..model, toroidal: Bool.False, outcome: "wrap-off" }
-    } else if Str.starts_with(trimmed, "rule ") {
-        set_rule(model, Str.drop_prefix(trimmed, "rule "))
-    } else if Str.starts_with(trimmed, "stamp ") {
-        stamp_pattern(model, Str.drop_prefix(trimmed, "stamp "), 1, 1)
-    } else if trimmed == "soup" {
-        make_soup(model, 35, if model.seed >= 2 { model.seed } else { 42 })
-    } else if Str.starts_with(trimmed, "soup ") {
-        d_str = Str.drop_prefix(trimmed, "soup ")
-        match U64.from_str(d_str) {
-            Ok(d) => make_soup(model, clamp(d, 5, 90), if model.seed >= 2 { model.seed } else { 42 })
-            Err(_) => { ..model, outcome: "refused" }
-        }
-    } else if trimmed == "h" or ev == "\u(001b)[D" {
+    cmd = normalize_cmd(ev)
+    if ev == "\u(001b)[D" or cmd == "h" or cmd == "left" {
         { ..model, cursor_x: if model.cursor_x > 0 { model.cursor_x - 1 } else { 0 }, outcome: "cursor" }
-    } else if trimmed == "l" or ev == "\u(001b)[C" {
+    } else if ev == "\u(001b)[C" or cmd == "l" or cmd == "right" {
         { ..model, cursor_x: if model.cursor_x + 1 < model.width { model.cursor_x + 1 } else { model.width - 1 }, outcome: "cursor" }
-    } else if trimmed == "k" or ev == "\u(001b)[A" {
+    } else if ev == "\u(001b)[A" or cmd == "k" or cmd == "up" {
         { ..model, cursor_y: if model.cursor_y > 0 { model.cursor_y - 1 } else { 0 }, outcome: "cursor" }
-    } else if trimmed == "j" or ev == "\u(001b)[B" {
+    } else if ev == "\u(001b)[B" or cmd == "j" or cmd == "down" {
         { ..model, cursor_y: if model.cursor_y + 1 < model.height { model.cursor_y + 1 } else { model.height - 1 }, outcome: "cursor" }
-    } else if ev == " " {
+    } else if ev == " " or cmd == "toggle" or cmd == "t" or cmd == "flip" {
         cur = cell_at(model.cells, model.width, model.height, model.cursor_x, model.cursor_y)
         edit_cell(model, model.cursor_x, model.cursor_y, if cur == 1 { 0 } else { 1 }, "toggled")
+    } else if Str.starts_with(cmd, "toggle ") {
+        edit_at_text(model, Str.drop_prefix(cmd, "toggle "), "toggle")
+    } else if Str.starts_with(cmd, "seed ") {
+        edit_at_text(model, Str.drop_prefix(cmd, "seed "), "seed")
+    } else if Str.starts_with(cmd, "set ") {
+        edit_at_text(model, Str.drop_prefix(cmd, "set "), "seed")
+    } else if Str.starts_with(cmd, "kill ") {
+        edit_at_text(model, Str.drop_prefix(cmd, "kill "), "kill")
+    } else if Str.starts_with(cmd, "erase ") {
+        edit_at_text(model, Str.drop_prefix(cmd, "erase "), "kill")
+    } else if cmd == "step" or cmd == "s" or cmd == "tick" or cmd == "advance" or cmd == "go" {
+        step_command(model, 1)
+    } else if Str.starts_with(cmd, "step ") {
+        step_count_text(model, Str.drop_prefix(cmd, "step "))
+    } else if cmd == "run" or cmd == "ff" or cmd == "fast" {
+        step_command(model, 10)
+    } else if Str.starts_with(cmd, "run ") {
+        step_count_text(model, Str.drop_prefix(cmd, "run "))
+    } else if cmd == "next" or cmd == "n" or cmd == "skip" {
+        next_level(model)
+    } else if cmd == "reset" or cmd == "restart" or cmd == "retry" or cmd == "r" {
+        reset_model(model)
+    } else if cmd == "hint" or cmd == "tip" {
+        hint_model(model)
+    } else if cmd == "help" or cmd == "?" or cmd == "commands" {
+        help_model(model)
+    } else if cmd == "free" or cmd == "sandbox" {
+        to_free(model)
+    } else if cmd == "challenge" or cmd == "play" or cmd == "quest" {
+        start_challenge(model, model.level)
+    } else if cmd == "score" or cmd == "status" or cmd == "goal" {
+        status_model(model)
+    } else if cmd == "clear" or cmd == "wipe" {
+        clear_model(model)
+    } else if cmd == "lab" {
+        resize_model(model, lab_width, lab_height)
+    } else if Str.starts_with(cmd, "resize ") {
+        parts = split_two_u64(Str.drop_prefix(cmd, "resize "))
+        match parts {
+            Ok(pair) => resize_model(model, clamp(pair.a, min_grid, max_width), clamp(pair.b, min_grid, max_height))
+            Err(_) => refused(model, "Refused: use 'resize <width> <height>', e.g. resize 24 16.")
+        }
+    } else if cmd == "wrap on" {
+        { ..lab_tool(model), toroidal: Bool.True, outcome: "wrap-on" }
+    } else if cmd == "wrap off" {
+        { ..lab_tool(model), toroidal: Bool.False, outcome: "wrap-off" }
+    } else if cmd == "wrap" {
+        tor = !model.toroidal
+        { ..lab_tool(model), toroidal: tor, outcome: if tor { "wrap-on" } else { "wrap-off" } }
+    } else if Str.starts_with(cmd, "rule ") {
+        set_rule(model, Str.drop_prefix(cmd, "rule "))
+    } else if Str.starts_with(cmd, "stamp ") {
+        stamp_pattern(model, Str.drop_prefix(cmd, "stamp "), 1, 1)
+    } else if cmd == "soup" {
+        make_soup(model, 35, if model.seed >= 2 { model.seed } else { 42 })
+    } else if Str.starts_with(cmd, "soup ") {
+        d_str = Str.drop_prefix(cmd, "soup ")
+        match U64.from_str(d_str) {
+            Ok(d) => make_soup(model, clamp(d, 5, 90), if model.seed >= 2 { model.seed } else { 42 })
+            Err(_) => refused(model, "Refused: use 'soup' or 'soup <density 5-90>'.")
+        }
+    } else if cmd == "" {
+        refused(model, "Type step, run, hint, next, reset, or help.")
     } else {
-        { ..model, outcome: "refused" }
+        refused(model, "Unknown command. Try step, run, hint, next, reset, or help.")
+    }
+}
+
+normalize_cmd : Str -> Str
+normalize_cmd = |ev| {
+    lowered = RocText.lowercase(RocText.trim(ev))
+    res = List.fold(Str.to_utf8(lowered), { bytes: [], space: Bool.True }, |acc, ch|
+        if ch == 32 or ch == 9 or ch == 10 or ch == 13 {
+            if acc.space { acc } else { { bytes: List.append(acc.bytes, 32), space: Bool.True } }
+        } else {
+            { bytes: List.append(acc.bytes, ch), space: Bool.False }
+        })
+    match Str.from_utf8(res.bytes) {
+        Ok(text) => RocText.trim(text)
+        Err(_) => ""
+    }
+}
+
+step_count_text : Model, Str -> Model
+step_count_text = |model, text|
+    match U64.from_str(text) {
+        Ok(n) => step_command(model, clamp(n, 1, 100))
+        Err(_) => refused(model, "Refused: use 'step' or 'step <count>', e.g. step 5.")
+    }
+
+edit_at_text : Model, Str, Str -> Model
+edit_at_text = |model, text, action|
+    match split_two_u64(text) {
+        Err(_) => refused(model, "Refused: use '${action} <x> <y>', e.g. ${action} 3 2.")
+        Ok(pair) =>
+            if pair.a >= model.width or pair.b >= model.height {
+                refused(model, "Refused: (${pair.a.to_str()},${pair.b.to_str()}) is outside the ${model.width.to_str()}x${model.height.to_str()} grid.")
+            } else {
+                cur = cell_at(model.cells, model.width, model.height, pair.a, pair.b)
+                val = if action == "kill" { 0 } else if action == "seed" { 1 } else if cur == 1 { 0 } else { 1 }
+                edit_cell(model, pair.a, pair.b, val, if action == "toggle" { "toggled" } else { "set" })
+            }
+    }
+
+refused : Model, Str -> Model
+refused = |model, notice| { ..model, outcome: "refused", notice: notice }
+
+# --- Challenge game ---------------------------------------------------------
+#
+# Six hand-tuned levels (verified by simulation: idling fails levels 2-5,
+# the hinted solution wins each), then endless cycles that shrink the edit
+# budget toward each level's floor and raise population targets slightly.
+
+LevelSpec : {
+    name : Str,
+    width : U64,
+    height : U64,
+    pts : List(Pt),
+    kind : Str,
+    target : U64,
+    target_gen : U64,
+    limit : U64,
+    edits : U64,
+    floor_edits : U64,
+    hint : Str,
+}
+
+shift_pts : List(Pt), U64, U64 -> List(Pt)
+shift_pts = |pts, dx, dy| List.map(pts, |pt| { x: pt.x + dx, y: pt.y + dy })
+
+pattern_pts : Str, U64, U64 -> List(Pt)
+pattern_pts = |name, dx, dy|
+    match pattern_spec(name) {
+        Ok(spec) => shift_pts(spec.pts, dx, dy)
+        Err(_) => []
+    }
+
+base_level : U64 -> LevelSpec
+base_level = |n|
+    if n == 2 {
+        {
+            name: "Edge Rescue",
+            width: 7,
+            height: 7,
+            pts: [{ x: 0, y: 2 }, { x: 0, y: 3 }, { x: 0, y: 4 }],
+            kind: "survive",
+            target: 3,
+            target_gen: 10,
+            limit: 14,
+            edits: 3,
+            floor_edits: 1,
+            hint: "Hint: the edge blinker dies alone. Seed one cell beside its top cell.",
+        }
+    } else if n == 3 {
+        {
+            name: "Bloom",
+            width: 12,
+            height: 12,
+            pts: [{ x: 5, y: 5 }, { x: 6, y: 5 }, { x: 5, y: 6 }],
+            kind: "pop",
+            target: 16,
+            target_gen: 0,
+            limit: 25,
+            edits: 6,
+            floor_edits: 4,
+            hint: "Hint: reshape the tromino into an r-pentomino; it blooms chaotically.",
+        }
+    } else if n == 4 {
+        {
+            name: "Broken Pulsar",
+            width: 17,
+            height: 15,
+            pts: List.keep_if(pattern_pts("pulsar", 2, 1), |pt|
+                !(pt.x == 4 and pt.y == 1) and !(pt.x == 5 and pt.y == 1) and !(pt.x == 2 and pt.y == 3)),
+            kind: "stable",
+            target: 40,
+            target_gen: 0,
+            limit: 12,
+            edits: 5,
+            floor_edits: 3,
+            hint: "Hint: one arm misses 3 seeds. Restore the pulsar's 4-way symmetry.",
+        }
+    } else if n == 5 {
+        {
+            name: "Gun Club",
+            width: 38,
+            height: 14,
+            pts: pattern_pts("gosper-gun", 1, 1),
+            kind: "pop",
+            target: 68,
+            target_gen: 0,
+            limit: 45,
+            edits: 6,
+            floor_edits: 3,
+            hint: "Hint: the gun peaks near 65 alone. Seed a block/blinker in a corner.",
+        }
+    } else if n == 6 {
+        {
+            name: "Acorn Long Haul",
+            width: 24,
+            height: 16,
+            pts: pattern_pts("acorn", 8, 6),
+            kind: "survive",
+            target: 15,
+            target_gen: 60,
+            limit: 70,
+            edits: 5,
+            floor_edits: 0,
+            hint: "Hint: the acorn erupts then thins out. Save edits for the late crash.",
+        }
+    } else {
+        {
+            name: "First Flight",
+            width: 5,
+            height: 5,
+            pts: pattern_pts("glider", 0, 0),
+            kind: "survive",
+            target: 5,
+            target_gen: 8,
+            limit: 12,
+            edits: 2,
+            floor_edits: 0,
+            hint: "Hint: just run it. The glider cruises intact until it nears the wall.",
+        }
+    }
+
+level_spec : U64 -> LevelSpec
+level_spec = |level| {
+    base = base_level((level - 1) % 6 + 1)
+    cycle = (level - 1) // 6
+    edits = if base.edits > cycle + base.floor_edits { base.edits - cycle } else { base.floor_edits }
+    target = if base.kind == "pop" { base.target + (if cycle * 2 > 4 { 4 } else { cycle * 2 }) } else { base.target }
+    limit_floor = if base.kind == "survive" { base.target_gen + 2 } else { 10 }
+    limit = if base.limit > cycle + limit_floor { base.limit - cycle } else { limit_floor }
+    { ..base, edits: edits, target: target, limit: limit }
+}
+
+goal_text : LevelSpec -> Str
+goal_text = |spec|
+    if spec.kind == "survive" {
+        "Goal: survive to gen ${spec.target_gen.to_str()} with pop >= ${spec.target.to_str()} by gen ${spec.limit.to_str()}."
+    } else if spec.kind == "stable" {
+        "Goal: settle still/oscillator with pop >= ${spec.target.to_str()} by gen ${spec.limit.to_str()}."
+    } else {
+        "Goal: reach pop >= ${spec.target.to_str()} by gen ${spec.limit.to_str()}."
+    }
+
+place_pts : U64, U64, List(Pt) -> List(U8)
+place_pts = |w, h, pts|
+    List.fold(pts, empty_grid(w, h), |acc, pt| set_cell(acc, w, h, pt.x, pt.y, 1))
+
+start_challenge : Model, U64 -> Model
+start_challenge = |model, level| {
+    spec = level_spec(level)
+    cells = place_pts(spec.width, spec.height, spec.pts)
+    pop = count_live(cells)
+    {
+        ..model,
+        cells: cells,
+        width: spec.width,
+        height: spec.height,
+        generation: 0,
+        toroidal: Bool.False,
+        rule: "life",
+        cursor_x: 0,
+        cursor_y: 0,
+        peak_population: pop,
+        births: 0,
+        deaths: 0,
+        recent_hashes: [grid_hash_hex(cells, spec.width, spec.height)],
+        dynamics: "evolving",
+        outcome: "challenge-${level.to_str()}",
+        mode: "challenge",
+        level: level,
+        status: "playing",
+        edits_left: spec.edits,
+        notice: "Level ${level.to_str()} ${spec.name}. Edits: ${spec.edits.to_str()}. [Hint] explains; [Help] commands.",
+    }
+}
+
+next_level : Model -> Model
+next_level = |model|
+    if model.mode == "challenge" {
+        started = start_challenge(model, model.level + 1)
+        { ..started, outcome: "next" }
+    } else {
+        started = start_challenge(model, model.level)
+        { ..started, outcome: "next" }
+    }
+
+reset_model : Model -> Model
+reset_model = |model|
+    if model.mode == "challenge" {
+        started = start_challenge(model, model.level)
+        { ..started, outcome: "reset" }
+    } else {
+        {
+            ..initial_for(model.seed),
+            mode: "free",
+            status: "free",
+            level: model.level,
+            score: model.score,
+            edits_left: 0,
+            outcome: "reset",
+            notice: "Free play glider. 'challenge' starts level ${model.level.to_str()}.",
+        }
+    }
+
+to_free : Model -> Model
+to_free = |model| {
+    ..model,
+    mode: "free",
+    status: "free",
+    edits_left: 0,
+    outcome: "free",
+    notice: "Free play sandbox: lab tools unlocked. 'challenge' for level ${model.level.to_str()}.",
+}
+
+# Lab tools end a challenge run instead of being refused, so the sandbox
+# stays one command away; the notice announces the switch.
+lab_tool : Model -> Model
+lab_tool = |model|
+    if model.mode == "challenge" {
+        {
+            ..model,
+            mode: "free",
+            status: "free",
+            edits_left: 0,
+            notice: "Free play: lab tool ended the run. 'challenge' retries level ${model.level.to_str()}.",
+        }
+    } else {
+        model
+    }
+
+hint_model : Model -> Model
+hint_model = |model|
+    if model.mode == "challenge" {
+        spec = level_spec(model.level)
+        {
+            ..model,
+            outcome: "hint",
+            notice: spec.hint,
+        }
+    } else {
+        {
+            ..model,
+            outcome: "hint",
+            notice: "Hint: stamp pulsar, soup, rule seeds, wrap on; 'challenge' for goals.",
+        }
+    }
+
+help_model : Model -> Model
+help_model = |model| {
+    ..model,
+    help: !model.help,
+    outcome: "help",
+    notice: if model.help { "" } else { "Commands below. 'help' hides them; buttons work too." },
+}
+
+status_model : Model -> Model
+status_model = |model|
+    if model.mode == "challenge" {
+        spec = level_spec(model.level)
+        {
+            ..model,
+            outcome: "status",
+            notice: "Lv${model.level.to_str()} ${spec.name} ${model.status}, score ${live_score(model).to_str()}. [Hint] helps.",
+        }
+    } else {
+        {
+            ..model,
+            outcome: "status",
+            notice: "Free play, pop ${count_live(model.cells).to_str()}, score ${model.score.to_str()}. 'challenge' for goals.",
+        }
+    }
+
+live_score : Model -> U64
+live_score = |model|
+    if model.mode == "challenge" and model.status == "playing" {
+        model.score + count_live(model.cells) * 2 + model.generation
+    } else {
+        model.score
+    }
+
+step_command : Model, U64 -> Model
+step_command = |model, count|
+    if model.status == "won" {
+        refused(model, "Level won. [Next] advances, [Reset] replays, 'free' for sandbox.")
+    } else if model.status == "lost" {
+        refused(model, "Level lost. [Reset] retries, [Next] skips, 'free' for sandbox.")
+    } else {
+        step_n({ ..model, notice: "" }, count)
+    }
+
+# Win/lose evaluation after each generation. A multi-step run stops the
+# moment the level is decided, so overshooting cannot turn a win into a loss.
+evaluate : Model -> Model
+evaluate = |model|
+    if model.mode != "challenge" or model.status != "playing" {
+        model
+    } else {
+        spec = level_spec(model.level)
+        pop = count_live(model.cells)
+        won =
+            if spec.kind == "survive" {
+                model.generation >= spec.target_gen and pop >= spec.target
+            } else if spec.kind == "stable" {
+                model.dynamics != "evolving" and model.dynamics != "extinct" and pop >= spec.target
+            } else {
+                pop >= spec.target
+            }
+        if won {
+            left = if spec.limit > model.generation { spec.limit - model.generation } else { 0 }
+            points = 100 + (model.level - 1) * 50 + model.edits_left * 15 + left * 3 + pop * 2
+            {
+                ..model,
+                status: "won",
+                score: model.score + points,
+                outcome: "won",
+                notice: "Level ${model.level.to_str()} ${spec.name} complete! +${points.to_str()} pts. [Next] for level ${(model.level + 1).to_str()}.",
+            }
+        } else if pop == 0 {
+            {
+                ..model,
+                status: "lost",
+                score: model.score + model.generation,
+                outcome: "lost",
+                notice: "Extinct at gen ${model.generation.to_str()}. [Reset] retries level ${model.level.to_str()}, [Hint] helps.",
+            }
+        } else if model.generation >= spec.limit {
+            {
+                ..model,
+                status: "lost",
+                score: model.score + model.generation,
+                outcome: "lost",
+                notice: "Deadline: goal unmet at gen ${spec.limit.to_str()}. [Reset] retries, [Hint] helps.",
+            }
+        } else if model.dynamics == "still-life" and model.edits_left == 0 {
+            {
+                ..model,
+                status: "lost",
+                score: model.score + model.generation,
+                outcome: "lost",
+                notice: "Frozen still-life, no edits left. [Reset] retries level ${model.level.to_str()}.",
+            }
+        } else {
+            model
+        }
+    }
+
+warning_text : Model -> Str
+warning_text = |model| {
+    pop = count_live(model.cells)
+    area = model.width * model.height
+    if model.status == "won" or model.status == "lost" {
+        ""
+    } else if pop == 0 {
+        "WARN: extinct. Seed cells, stamp/soup in free play, or reset."
+    } else if pop <= 2 and model.mode == "challenge" {
+        "WARN: population collapsing (pop ${pop.to_str()}). Seed a cell or reset."
+    } else if pop * 100 >= area * 55 {
+        "WARN: overcrowding (pop ${pop.to_str()}). Mass die-off is likely next gen."
+    } else if model.mode == "challenge" and level_spec(model.level).limit <= model.generation + 3 {
+        left = if level_spec(model.level).limit > model.generation { level_spec(model.level).limit - model.generation } else { 0 }
+        "WARN: deadline near - ${left.to_str()} generations left."
+    } else if model.mode == "challenge" and model.edits_left == 0 and model.dynamics == "still-life" {
+        "WARN: frozen still-life with no edits left."
+    } else {
+        ""
     }
 }
 
@@ -251,7 +735,7 @@ clear_model : Model -> Model
 clear_model = |model| {
     cells = empty_grid(model.width, model.height)
     {
-        ..model,
+        ..lab_tool(model),
         cells: cells,
         generation: 0,
         peak_population: 0,
@@ -265,15 +749,30 @@ clear_model = |model| {
 
 edit_cell : Model, U64, U64, U8, Str -> Model
 edit_cell = |model, x, y, val, out| {
-    next_cells = set_cell(model.cells, model.width, model.height, x, y, val)
-    pop = count_live(next_cells)
-    {
-        ..model,
-        cells: next_cells,
-        peak_population: if pop > model.peak_population { pop } else { model.peak_population },
-        recent_hashes: [grid_hash_hex(next_cells, model.width, model.height)],
-        dynamics: if pop == 0 { "extinct" } else { "evolving" },
-        outcome: out,
+    cur = cell_at(model.cells, model.width, model.height, x, y)
+    if model.status == "won" or model.status == "lost" {
+        refused(model, "Level decided. [Next] advances, [Reset] retries, 'free' edits freely.")
+    } else if model.mode == "challenge" and cur == val {
+        refused(model, "No edit spent: that cell is already ${if val == 1 { "alive" } else { "dead" }}.")
+    } else if model.mode == "challenge" and model.edits_left == 0 {
+        refused(model, "Refused: no seed edits left this level. [Hint] or [Reset].")
+    } else {
+        next_cells = set_cell(model.cells, model.width, model.height, x, y, val)
+        pop = count_live(next_cells)
+        {
+            ..model,
+            cells: next_cells,
+            peak_population: if pop > model.peak_population { pop } else { model.peak_population },
+            recent_hashes: [grid_hash_hex(next_cells, model.width, model.height)],
+            dynamics: if pop == 0 { "extinct" } else { "evolving" },
+            outcome: out,
+            edits_left: if model.mode == "challenge" { model.edits_left - 1 } else { model.edits_left },
+            notice: if model.mode == "challenge" {
+                "Edit spent: ${(model.edits_left - 1).to_str()} left."
+            } else {
+                ""
+            },
+        }
     }
 }
 
@@ -287,7 +786,7 @@ resize_model = |model, new_w, new_h| {
         }))
     pop = count_live(copied)
     {
-        ..model,
+        ..lab_tool(model),
         cells: copied,
         width: new_w,
         height: new_h,
@@ -303,9 +802,9 @@ resize_model = |model, new_w, new_h| {
 set_rule : Model, Str -> Model
 set_rule = |model, rule|
     if rule == "life" or rule == "highlife" or rule == "seeds" or rule == "daynight" {
-        { ..model, rule: rule, outcome: "rule-${rule}" }
+        { ..lab_tool(model), rule: rule, outcome: "rule-${rule}" }
     } else {
-        { ..model, outcome: "refused" }
+        refused(model, "Refused: rules are life, highlife, seeds, daynight.")
     }
 
 make_soup : Model, U64, U64 -> Model
@@ -321,7 +820,7 @@ make_soup = |model, density, seed| {
     })
     pop = count_live(res.cells)
     {
-        ..model,
+        ..lab_tool(model),
         cells: res.cells,
         seed: seed,
         generation: 0,
@@ -424,7 +923,7 @@ pulsar_points = {
 stamp_pattern : Model, Str, U64, U64 -> Model
 stamp_pattern = |model, name, ox, oy|
     match pattern_spec(name) {
-        Err(_) => { ..model, outcome: "refused" }
+        Err(_) => refused(model, "Refused: unknown pattern. [Help] lists stamp patterns.")
         Ok(spec) => {
             w = if model.width < spec.min_w { spec.min_w } else { model.width }
             h = if model.height < spec.min_h { spec.min_h } else { model.height }
@@ -436,7 +935,7 @@ stamp_pattern = |model, name, ox, oy|
             })
             pop = count_live(placed)
             {
-                ..model,
+                ..lab_tool(model),
                 cells: placed,
                 width: w,
                 height: h,
@@ -471,10 +970,10 @@ read_coords = |model, cmd|
 
 step_n : Model, U64 -> Model
 step_n = |model, count|
-    if count == 0 {
+    if count == 0 or model.status == "won" or model.status == "lost" {
         model
     } else {
-        step_n(step_once(model), count - 1)
+        step_n(evaluate(step_once(model)), count - 1)
     }
 
 step_once : Model -> Model
@@ -655,21 +1154,61 @@ plain = { fg: 0, bg: 0, bold: Bool.False }
 
 view : Model -> Str
 view = |model| {
-    scr_w = if model.width + 2 < 28 { 28 } else { model.width + 2 }
-    scr_h = model.height + 4
+    scr_w = 76
+    help_h = if model.help { 5 } else { 0 }
+    scr_h = model.height + 6 + help_h
     wrap_lbl = if model.toroidal { "wrap" } else { "dead" }
-    header = "Cells g${model.generation.to_str()} ${model.rule}/${wrap_lbl} ${model.dynamics}"
+    spec = level_spec(model.level)
+    header =
+        if model.mode == "challenge" {
+            "Cells Lv${model.level.to_str()} ${spec.name} g${model.generation.to_str()}/${spec.limit.to_str()} score ${live_score(model).to_str()} ${model.status}"
+        } else {
+            "Cells FREE g${model.generation.to_str()} ${model.rule}/${wrap_lbl} ${model.dynamics} score ${model.score.to_str()}"
+        }
+    goal_line =
+        if model.status == "won" {
+            "WON level ${model.level.to_str()}! [Next] advances, [Reset] replays, 'free' sandbox."
+        } else if model.status == "lost" {
+            "LOST level ${model.level.to_str()}. [Reset] retries, [Next] skips, 'free' sandbox."
+        } else if model.mode == "challenge" {
+            "${goal_text(spec)} Edits left: ${model.edits_left.to_str()}."
+        } else {
+            "Free play sandbox: stamp/soup/rule/wrap/clear. 'challenge' for goals."
+        }
     s0 = Screen.put_text(Screen.new(scr_w, scr_h), 0, 0, header, plain)
-    s1 = List.fold(range_u64(0, model.height), s0, |screen, y| {
+    s1 = Screen.put_text(s0, 0, 1, goal_line, plain)
+    s2 = List.fold(range_u64(0, model.height), s1, |screen, y| {
         row = Str.join_with(List.map(range_u64(0, model.width), |x| {
             alive = cell_at(model.cells, model.width, model.height, x, y) == 1
-            if alive { "#" } else { "." }
+            cursor = x == model.cursor_x and y == model.cursor_y
+            if alive and cursor {
+                "@"
+            } else if cursor {
+                "+"
+            } else if alive {
+                "#"
+            } else {
+                "."
+            }
         }), "")
-        Screen.put_text(screen, 0, y + 1, row, plain)
+        Screen.put_text(screen, 0, y + 2, row, plain)
     })
-    last = if model.outcome == "" { "ready" } else { model.outcome }
-    s2 = Screen.put_text(s1, 0, model.height + 1, "pop=${count_live(model.cells).to_str()} pk=${model.peak_population.to_str()} b=${model.births.to_str()} d=${model.deaths.to_str()}", plain)
-    Screen.render_json(Screen.put_text(s2, 0, model.height + 2, "last=${last}", plain))
+    stats = "pop=${count_live(model.cells).to_str()} pk=${model.peak_population.to_str()} b=${model.births.to_str()} d=${model.deaths.to_str()} ${model.dynamics} cursor=${model.cursor_x.to_str()},${model.cursor_y.to_str()}"
+    s3 = Screen.put_text(s2, 0, model.height + 2, stats, plain)
+    s4 = Screen.put_text(s3, 0, model.height + 3, model.notice, plain)
+    s5 = Screen.put_text(s4, 0, model.height + 4, warning_text(model), plain)
+    s6 = Screen.put_text(s5, 0, model.height + 5, "[Step] [Run] [Hint] [Next] [Reset] [Help]", plain)
+    s7 =
+        if model.help {
+            h1 = Screen.put_text(s6, 0, model.height + 6, "step [n] | run [n] | toggle [x y] | seed x y | kill x y | next | reset", plain)
+            h2 = Screen.put_text(h1, 0, model.height + 7, "cursor h j k l / arrows, space toggles | hint | help | score | goal", plain)
+            h3 = Screen.put_text(h2, 0, model.height + 8, "challenge | free (sandbox) | lab | clear | soup [density] | resize w h", plain)
+            h4 = Screen.put_text(h3, 0, model.height + 9, "stamp glider|lwss|pulsar|acorn|r-pentomino|gosper-gun|pentadecathlon", plain)
+            Screen.put_text(h4, 0, model.height + 10, "rule life|highlife|seeds|daynight | wrap on|off (lab tools = free play)", plain)
+        } else {
+            s6
+        }
+    Screen.render_json(s7)
 }
 
 layout : Model, U64, U64 -> Str
@@ -735,6 +1274,12 @@ records = |model| {
             { key: "births", value: RocJson.Number(model.births.to_str()) },
             { key: "deaths", value: RocJson.Number(model.deaths.to_str()) },
             { key: "dynamics", value: RocJson.String(model.dynamics) },
+            { key: "mode", value: RocJson.String(model.mode) },
+            { key: "level", value: RocJson.Number(model.level.to_str()) },
+            { key: "status", value: RocJson.String(model.status) },
+            { key: "score", value: RocJson.Number(live_score(model).to_str()) },
+            { key: "edits_left", value: RocJson.Number(model.edits_left.to_str()) },
+            { key: "goal", value: RocJson.String(if model.mode == "challenge" { goal_text(level_spec(model.level)) } else { "free play" }) },
             { key: "persistence_hint", value: RocJson.String("auto_saved") },
             { key: "autosave_milestone", value: RocJson.Bool(milestone) },
             { key: "state_hash", value: RocJson.String(grid_hash_hex(model.cells, model.width, model.height)) },
@@ -745,10 +1290,10 @@ records = |model| {
                     { key: "app_id", value: RocJson.String("cells") },
                     { key: "result_kind", value: RocJson.String("completion") },
                     { key: "players", value: RocJson.Array([RocJson.String("observer")]) },
-                    { key: "score", value: RocJson.Number(model.generation.to_str()) },
-                    { key: "outcome", value: RocJson.String("gen_${model.generation.to_str()}") },
+                    { key: "score", value: RocJson.Number(live_score(model).to_str()) },
+                    { key: "outcome", value: RocJson.String(model.status) },
                     { key: "leaderboard_eligible", value: RocJson.Bool(Bool.True) },
-                    { key: "summary", value: RocJson.String("Cells ${model.rule} gen ${model.generation.to_str()} (${pop.to_str()} live, ${model.dynamics})") },
+                    { key: "summary", value: RocJson.String("Cells Lv${model.level.to_str()} ${model.status} gen ${model.generation.to_str()} (${pop.to_str()} live, ${model.dynamics}, score ${live_score(model).to_str()})") },
                 ]),
             },
         ]),
@@ -779,6 +1324,13 @@ snapshot = |model| encode_or_crash(
         { key: "dynamics", value: RocJson.String(model.dynamics) },
         { key: "cells", value: RocJson.String(cells_to_str(model.cells, model.width, model.height)) },
         { key: "outcome", value: RocJson.String(model.outcome) },
+        { key: "mode", value: RocJson.String(model.mode) },
+        { key: "level", value: RocJson.Number(model.level.to_str()) },
+        { key: "status", value: RocJson.String(model.status) },
+        { key: "score", value: RocJson.Number(model.score.to_str()) },
+        { key: "edits_left", value: RocJson.Number(model.edits_left.to_str()) },
+        { key: "notice", value: RocJson.String(model.notice) },
+        { key: "help", value: RocJson.Bool(model.help) },
     ]),
 )
 
@@ -806,7 +1358,7 @@ restore = |text|
 
 restore_v1 : RocJson -> Model
 restore_v1 = |doc| {
-    raw = string_field(doc, "cells")
+    raw = RocJson.get_string_or(doc, "cells", "")
     bytes = Str.to_utf8(raw)
     valid = List.len(bytes) == 25 and List.all(bytes, |b| b == 35 or b == 46)
     if !valid {
@@ -822,7 +1374,14 @@ restore_v1 = |doc| {
             peak_population: pop,
             recent_hashes: [grid_hash_hex(cells, 5, 5)],
             dynamics: if pop == 0 { "extinct" } else { "evolving" },
-            outcome: string_field(doc, "outcome"),
+            outcome: RocJson.get_string_or(doc, "outcome", ""),
+            mode: "free",
+            level: 1,
+            status: "free",
+            score: 0,
+            edits_left: 0,
+            notice: "Restored legacy snapshot as free play. 'challenge' for goals.",
+            help: Bool.False,
         }
     }
 }
@@ -831,14 +1390,14 @@ restore_v2 : RocJson -> Model
 restore_v2 = |doc| {
     w = clamp(opt_u64_field(doc, "width") ?? 5, min_grid, max_width)
     h = clamp(opt_u64_field(doc, "height") ?? 5, min_grid, max_height)
-    raw = string_field(doc, "cells")
+    raw = RocJson.get_string_or(doc, "cells", "")
     bytes = Str.to_utf8(raw)
     valid = List.len(bytes) == w * h and List.all(bytes, |b| b == 35 or b == 46)
     if !valid {
         initial
     } else {
         cells = List.map(bytes, |b| if b == 35 { 1 } else { 0 })
-        raw_rule = string_field(doc, "rule")
+        raw_rule = RocJson.get_string_or(doc, "rule", "")
         rule = if raw_rule == "highlife" or raw_rule == "seeds" or raw_rule == "daynight" { raw_rule } else { "life" }
         tor = match RocJson.as_bool(RocJson.get_or_null(doc, "toroidal")) {
             Ok(b) => b
@@ -846,7 +1405,7 @@ restore_v2 = |doc| {
         }
         hashes = List.take_first(
             List.keep_if(
-                List.map(array_field(doc, "recent_hashes"), |item|
+                List.map(RocJson.get_array_or(doc, "recent_hashes", []), |item|
                     match RocJson.as_string(item) {
                         Ok(s) => s
                         Err(_) => ""
@@ -855,8 +1414,23 @@ restore_v2 = |doc| {
             ),
             max_hashes,
         )
-        raw_dyn = string_field(doc, "dynamics")
+        raw_dyn = RocJson.get_string_or(doc, "dynamics", "")
         dyn = if raw_dyn == "" { "evolving" } else { raw_dyn }
+        raw_mode = RocJson.get_string_or(doc, "mode", "")
+        mode = if raw_mode == "challenge" { "challenge" } else { "free" }
+        raw_status = RocJson.get_string_or(doc, "status", "")
+        status =
+            if mode == "challenge" and (raw_status == "playing" or raw_status == "won" or raw_status == "lost") {
+                raw_status
+            } else if mode == "challenge" {
+                "playing"
+            } else {
+                "free"
+            }
+        help_flag = match RocJson.as_bool(RocJson.get_or_null(doc, "help")) {
+            Ok(b) => b
+            Err(_) => Bool.False
+        }
         {
             cells: cells,
             width: w,
@@ -872,7 +1446,14 @@ restore_v2 = |doc| {
             deaths: opt_u64_field(doc, "deaths") ?? 0,
             recent_hashes: if List.is_empty(hashes) { [grid_hash_hex(cells, w, h)] } else { hashes },
             dynamics: dyn,
-            outcome: string_field(doc, "outcome"),
+            outcome: RocJson.get_string_or(doc, "outcome", ""),
+            mode: mode,
+            level: clamp(opt_u64_field(doc, "level") ?? 1, 1, 999),
+            status: status,
+            score: opt_u64_field(doc, "score") ?? 0,
+            edits_left: opt_u64_field(doc, "edits_left") ?? 0,
+            notice: RocJson.get_string_or(doc, "notice", ""),
+            help: help_flag,
         }
     }
 }
@@ -914,18 +1495,6 @@ encode_or_crash = |value|
     match RocJson.encode(value) {
         Ok(text) => text
         Err(_) => crash "cells attempted to encode an invalid JSON value"
-    }
-
-string_field = |value, key|
-    match RocJson.as_string(RocJson.get_or_null(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-array_field = |value, key|
-    match RocJson.as_array(RocJson.get_or_null(value, key)) {
-        Ok(items) => items
-        Err(_) => []
     }
 
 opt_u64_field : RocJson, Str -> Try(U64, {})
@@ -1069,3 +1638,86 @@ toro_blinker = update(
     "{\"kind\":\"Step\"}",
 )
 expect live_coords(toro_blinker) == [{ x: 0, y: 2 }, { x: 3, y: 2 }, { x: 4, y: 2 }]
+
+# --- Challenge game: levels, win/lose, score, buttons, aliases -------------
+
+c0 = init(1)
+expect c0.mode == "challenge" and c0.status == "playing" and c0.level == 1 and c0.edits_left == 2
+expect Str.contains(view(c0), "[Step] [Run] [Hint] [Next] [Reset] [Help]")
+expect Str.contains(view(c0), "Goal: survive to gen 8")
+
+# Level 1 play-to-completion: Run stops at the win (gen 8), no overshoot,
+# further steps are refused and cannot bank the win twice.
+win1 = update(c0, 1, "Run")
+expect win1.status == "won" and win1.generation == 8 and win1.score > 0
+expect update(win1, 1, "step").outcome == "refused" and update(win1, 1, "step").score == win1.score
+expect restore(snapshot(win1)) == win1
+expect Str.contains(records(win1), "\"status\":\"won\"") and Str.contains(records(win1), "\"level\":1")
+
+# Next keeps score/setup and starts level 2; idling there goes extinct (lose),
+# Reset retries the same level with edits restored.
+lvl2 = update(win1, 1, "Next")
+expect lvl2.level == 2 and lvl2.status == "playing" and lvl2.generation == 0 and lvl2.score == win1.score
+expect count_live(lvl2.cells) == 3 and lvl2.edits_left == 3
+expect Str.contains(view(update(lvl2, 1, "step")), "WARN: population collapsing")
+lose2 = update(update(lvl2, 1, "step"), 1, "step")
+expect lose2.status == "lost" and lose2.generation == 2 and count_live(lose2.cells) == 0
+retry2 = update(lose2, 1, "Reset")
+expect retry2.level == 2 and retry2.status == "playing" and retry2.edits_left == 3 and count_live(retry2.cells) == 3
+
+# Level 2 solution: one seed beside the top cell, then run to gen 10.
+sol2 = update(update(retry2, 1, "toggle 1 2"), 1, "run")
+expect sol2.status == "won" and sol2.generation == 10 and count_live(sol2.cells) == 4
+
+# Case-insensitive commands, button labels, unknown-input feedback, hint/help.
+expect update(c0, 1, "STEP").generation == 1 and update(c0, 1, "Step").generation == 1
+expect update(c0, 1, "frobnicate").outcome == "refused" and Str.contains(update(c0, 1, "frobnicate").notice, "Unknown command")
+expect Str.contains(update(c0, 1, "Hint").notice, "glider cruises")
+expect update(c0, 1, "Help").help == Bool.True and Str.contains(view(update(c0, 1, "Help")), "toggle [x y]")
+expect update(c0, 1, "step banana").outcome == "refused"
+
+# Edit budget: spent per change, no charge for seeding a live cell, refused at 0.
+budget2 = update(update(c0, 1, "toggle 0 0"), 1, "toggle 0 1")
+expect budget2.edits_left == 0 and update(budget2, 1, "toggle 0 3").outcome == "refused"
+expect update(c0, 1, "seed 1 0").outcome == "refused" and update(c0, 1, "seed 1 0").edits_left == 2
+expect update(c0, 1, "toggle 9 9").outcome == "refused"
+
+# Lab tools switch to free play (announced); challenge/free round-trip.
+free_pulsar = update(c0, 1, "stamp pulsar")
+expect free_pulsar.mode == "free" and free_pulsar.status == "free" and Str.contains(free_pulsar.notice, "Free play")
+back1 = update(free_pulsar, 1, "challenge")
+expect back1.mode == "challenge" and back1.level == 1 and count_live(back1.cells) == 5
+expect update(back1, 1, "free").mode == "free" and count_live(update(back1, 1, "free").cells) == 5
+
+# Level 3 solution: reshape the tromino into an r-pentomino (4 edits), bloom.
+lvl3 = update(update(c0, 1, "next"), 1, "next")
+seeded3 = update(update(update(update(lvl3, 1, "toggle 5 5"), 1, "toggle 7 5"), 1, "toggle 6 6"), 1, "toggle 6 7")
+win3 = update(update(seeded3, 1, "run"), 1, "run")
+expect lvl3.level == 3 and win3.status == "won" and count_live(win3.cells) >= 16
+
+# Level 4 solution: restore the pulsar's 3 missing seeds; it settles p3.
+lvl4 = update(lvl3, 1, "next")
+seeded4 = update(update(update(lvl4, 1, "seed 4 1"), 1, "seed 5 1"), 1, "seed 2 3")
+win4 = update(seeded4, 1, "step 3")
+expect lvl4.level == 4 and win4.status == "won" and win4.dynamics == "oscillator-p3"
+
+# Level 5 solution: seed a corner block so the gun's peak clears the target.
+lvl5 = update(lvl4, 1, "next")
+seeded5 = update(update(update(update(lvl5, 1, "seed 2 10"), 1, "seed 3 10"), 1, "seed 2 11"), 1, "seed 3 11")
+win5 = update(seeded5, 1, "step 45")
+expect lvl5.level == 5 and win5.status == "won" and win5.generation <= 45
+
+# Level 6: ride the acorn to gen 60; next then cycles to level 7 (tighter).
+lvl6 = update(lvl5, 1, "next")
+win6 = update(lvl6, 1, "step 70")
+expect lvl6.level == 6 and win6.status == "won" and win6.generation == 60
+lvl7 = update(win6, 1, "next")
+expect lvl7.level == 7 and lvl7.status == "playing" and lvl7.edits_left == 1
+
+# Legacy snapshots (v1, and v2 without game fields) restore as free play.
+expect restore(v1_cells).mode == "free" and restore(v1_cells).status == "free"
+expect restore("{\"v\":2,\"width\":5,\"height\":5,\"cells\":\"......#.....##..##.......\"}").mode == "free"
+
+# JSON parity for the new game commands.
+expect update(win1, 1, "{\"kind\":\"Next\"}").level == 2
+expect update(c0, 1, "{\"kind\":\"Hint\"}").outcome == "hint"

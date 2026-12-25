@@ -62,3 +62,10 @@ The **Google SRE Book** (source S1) and **SRE Workbook** (source S2) codified ho
 - **S3.** Architecture Decision Records (ADR) community hub and templates: <https://adr.github.io/>
 - **S4.** OpenTelemetry Concepts — Signals (Traces, Metrics, Logs): <https://opentelemetry.io/docs/concepts/signals/>
 - **Repo primary:** `doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md` (§2.4, §3).
+  | Precedent mechanism | Track H §3 horizon | Verdict for ID |
+  | --- | --- | --- |
+  | SRE Error Budget freeze policy | 3-month & 1-year horizons | **Steal** mechanical feature-vs-reliability gate tied to §1/§3 SLOs |
+  | Multi-window multi-burn-rate SLO alerts | 1-year community hub ops | **Steal** low-noise alerting for Shapes 3 & 4 hubs |
+  | Quarterly evacuation/graduation Game Days | 2-year ecosystem maturity | **Steal** recurring live drills of §2.4 Shape 4 -> 3 -> 1 evacuation |
+  | OpenTelemetry standard signals | All 4 horizons | **Adopt** standard metric/trace names for cross-host benchmark comparability |
+  | Immutable ADR supersession ledger | 2-year & 5-year durability | **Steal** explicit `Accepted`/`Superseded` links across `doc/` records |

@@ -179,7 +179,7 @@ fn parse_embedded_defaults(json: &str) -> Result<(Defaults, DefaultsProvenance)>
     // `mode` by itself is policy, not a customization. An empty or
     // mode-only file is therefore the const-only build promised by the
     // defaults format.
-    let effective = defaults.bootstrap.len() > 0
+    let effective = !defaults.bootstrap.is_empty()
         || defaults.topic.is_some()
         || defaults.topic_secret.is_some()
         || !defaults.web_bindings.is_empty()

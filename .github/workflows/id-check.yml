@@ -253,11 +253,13 @@ jobs:
             fallback = true
             # #20442: the full check lost the runner ("received a shutdown
             # signal") while several Rust workspace derivations compiled
-            # at once under max-jobs 4 / cores 0 (all 4 vCPUs each). Two
-            # builds of two cores each keep about the same CPU in use with
-            # half as many rustc processes resident.
-            max-jobs = 2
-            cores = 2
+            # at once under max-jobs 4 / cores 0 (all 4 vCPUs each). The
+            # 2026-12-24 main runs still hit ENOSPC in concurrent Cargo
+            # derivations even after store auto-GC (#29822). Serialize Nix
+            # builds but keep four build cores so one derivation can use the
+            # same aggregate CPU budget without overlapping large /build trees.
+            max-jobs = 1
+            cores = 4
             # #29822: the full check still dies ENOSPC (runs
             # 51497557289, 51619207337: ld exit 135, runner diag log
             # "No space left on device") even after the reclaim and

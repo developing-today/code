@@ -103,6 +103,33 @@ Register := {}.{
         }
     }
 
+    ## Whether the register currently holds a present text value (not a tombstone).
+    is_present : Entry -> Bool
+    is_present = |entry| !is_deleted(entry)
+
+    ## Return the present text value, or `fallback` when the register holds a tombstone.
+    value_or : Entry, Str -> Str
+    value_or = |entry, fallback| match entry.content {
+        Present(text) => text
+        Deleted => fallback
+    }
+
+    ## True when entry `a` carries a strictly newer logical-clock stamp than `b`.
+    dominates : Entry, Entry -> Bool
+    dominates = |a, b| match LogicalClock.compare(a.stamp, b.stamp) {
+        Later => Bool.True
+        Earlier => Bool.False
+        Same => Bool.False
+    }
+
+    ## True when both entries carry the exact same logical-clock stamp.
+    same_stamp : Entry, Entry -> Bool
+    same_stamp = |a, b| match LogicalClock.compare(a.stamp, b.stamp) {
+        Same => Bool.True
+        Earlier => Bool.False
+        Later => Bool.False
+    }
+
 
 }
 
@@ -125,3 +152,11 @@ expect (match Register.value(Register.deleted({ tick: 2, writer: 1 })) { Err(Del
 expect Register.text_bytes(Register.present({ tick: 1, writer: 1 }, "café")) == 5
 expect Register.text_bytes(Register.deleted({ tick: 2, writer: 1 })) == 0
 expect (match Register.merge(Register.present({ tick: 1, writer: 1 }, "old"), Register.deleted({ tick: 2, writer: 1 })) { Ok(got__) => Register.is_deleted(got__) and got__.stamp.tick == 2 and got__.stamp.writer == 1, _ => Bool.False })
+expect Register.is_present(Register.present({ tick: 1, writer: 1 }, "hello")) == Bool.True
+expect Register.is_present(Register.deleted({ tick: 2, writer: 1 })) == Bool.False
+expect Register.value_or(Register.present({ tick: 1, writer: 1 }, "hello"), "fallback") == "hello"
+expect Register.value_or(Register.deleted({ tick: 2, writer: 1 }), "fallback") == "fallback"
+expect Register.dominates(Register.present({ tick: 3, writer: 1 }, "new"), Register.present({ tick: 2, writer: 1 }, "old")) == Bool.True
+expect Register.dominates(Register.present({ tick: 2, writer: 1 }, "old"), Register.present({ tick: 3, writer: 1 }, "new")) == Bool.False
+expect Register.same_stamp(Register.present({ tick: 2, writer: 1 }, "a"), Register.present({ tick: 2, writer: 1 }, "a")) == Bool.True
+expect Register.same_stamp(Register.present({ tick: 2, writer: 1 }, "a"), Register.present({ tick: 2, writer: 2 }, "a")) == Bool.False

@@ -24,7 +24,7 @@ import lib.RocList
 
 Model : {
     seed : U64, difficulty : U64, north : List(U64), south : List(U64), goal : List(U64),
-    par : U64, cursor : U64, pick : U64, stack : List(U64), phase : Str, path : Str,
+    par : U64, cursor : U64, pick : U64, stack : List(U64), phase : Str, path : Str, hints : U64,
 }
 
 Game := {}.{
@@ -146,7 +146,7 @@ start = |seed, difficulty| {
     dealt = deal(s, difficulty)
     {
         seed: s, difficulty, north: dealt.north, south: dealt.south, goal: target_of(dealt.north),
-        par: dealt.par, cursor: 0, pick: List.len(dealt.north), stack: [], phase: "in_progress", path: "",
+        par: dealt.par, cursor: 0, pick: List.len(dealt.north), stack: [], phase: "in_progress", path: "", hints: 0,
     }
 }
 
@@ -174,13 +174,25 @@ matching = |m| List.count_if(RocList.indices(stalls(m)), |i| List.get(m.south, i
 
 step : Model, Str -> Model
 step = |m, key| {
-    room = if key == "a" { m.cursor > 0 } else { m.cursor + 1 < stalls(m) }
-    if !room {
-        m
-    } else {
-        cursor = if key == "a" { m.cursor - 1 } else { m.cursor + 1 }
-        { ..m, cursor, path: "${m.path}${key}" }
-    }
+    n = stalls(m)
+    cursor = if key == "a" { (m.cursor + n - 1) % n } else { (m.cursor + 1) % n }
+    { ..m, cursor, path: "${m.path}${key}" }
+}
+
+## Hint: pick the span whose mirror leaves the most stalls matching
+## (smallest span on ties) and stage it: pick/cursor set, X makes the trade.
+hint : Model -> Model
+hint = |m| {
+    n = stalls(m)
+    best = List.fold(RocList.indices(n), { lo: 0, hi: 0, gain: 0 - 1.I64 }, |acc, lo|
+        List.fold(RocList.indices(n), acc, |inner, hi|
+            if hi < lo {
+                inner
+            } else {
+                gain = List.count_if(RocList.indices(n), |i| List.get(mirror_span(m.south, lo, hi), i) == List.get(m.goal, i)).to_i64_wrap()
+                if gain > inner.gain { { lo, hi, gain } } else { inner }
+            }))
+    { ..m, pick: best.lo, cursor: best.hi, hints: m.hints + 1, path: "${m.path}h" }
 }
 
 ## X picks one end of a span; X again mirrors the span to the cursor.
@@ -215,14 +227,25 @@ capped : Model -> Model
 capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, raw_key| {
+    key = if raw_key == "left" { "a" }
+        else if raw_key == "right" { "d" }
+        else if raw_key == "pick" or raw_key == "trade" or raw_key == "enter" or raw_key == " " { "x" }
+        else if raw_key == "undo" { "u" }
+        else if raw_key == "hint" { "h" }
+        else if raw_key == "level" { "v" }
+        else if raw_key == "next" { "n" }
+        else { raw_key }
     if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "n" and m.phase == "won" { start(m.seed + 1, if m.difficulty < 3 { m.difficulty + 1 } else { 3 }) }
     else if m.phase != "in_progress" { m }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
     else if key == "a" or key == "d" { capped(step(m, key)) }
     else if key == "x" { capped(choose(m)) }
     else if key == "u" { capped(undo(m)) }
+    else if key == "h" { capped(hint(m)) }
     else { m }
+}
 
 wants : Model -> Str
 wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
@@ -233,6 +256,24 @@ points = |m| {
     limit = 2 * m.par
     if m.phase != "won" { 0 } else if trades(m) >= limit { 500 } else { 500 + 25 * (limit - trades(m)) }
 }
+
+## Live score while playing: 100 per matching stall, -25 per trade over
+## par, -50 per hint (floored at 0); the win bonus above is added on solve.
+live_score : Model -> U64
+live_score = |m| {
+    over = if trades(m) > m.par { (trades(m) - m.par) * 25 } else { 0 }
+    base = matching(m) * 100
+    cost = over + m.hints * 50
+    (if base > cost { base - cost } else { 0 }) + points(m)
+}
+
+grade : Model -> Str
+grade = |m|
+    if m.phase != "won" { "-" }
+    else if trades(m) <= m.par and m.hints == 0 { "S" }
+    else if trades(m) <= m.par + 1 { "A" }
+    else if trades(m) <= 2 * m.par { "B" }
+    else { "C" }
 
 ## ---- view -------------------------------------------------------------------------
 
@@ -267,7 +308,7 @@ match_text = |m| {
 ## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str
 notice = |m|
-    if m.phase == "won" { "Every stall mirrors the north row. Trade done!" }
+    if m.phase == "won" { "Every stall mirrors the north row. Trade done! Grade ${grade(m)}." }
     else if m.phase == "lost" { "Out of moves. Reset to retry." }
     else if picking(m) { "Now X the other end of the span to mirror it. U lets go." }
     else if m.path == "" { "Make your row the north row read right to left, with every sign turned." }
@@ -275,17 +316,19 @@ notice = |m|
 
 view : Model -> Str
 view = |m| {
-    hint = if m.path == "" { "A D move  X pick an end  U undo  V level before play" } else { "A D move  X pick an end  U undo" }
+    controls = if m.phase == "won" { "[Next N] [Reset]  N next street (harder), Reset replay." }
+        else if m.path == "" { "[<] [>] [Trade X] [Hint H] [Undo U] [Level V]  A/D move, X pick/trade, H hint." }
+        else { "[<] [>] [Trade X] [Hint H] [Undo U] [Reset]  A/D move, X pick/trade, H hint, U undo." }
     lines = [
-        "MIRROR MARKET  ${level_name(m)}  ${points(m).to_str()} pts",
+        "MIRROR MARKET  ${level_name(m)}  Score ${live_score(m).to_str()} pts  Grade ${grade(m)}",
         row_text("North   ", m.north),
         row_text("Mirror  ", m.goal),
         row_text("Yours   ", m.south),
         marker_text(m),
         match_text(m),
-        "Trades ${trades(m).to_str()}  Par ${m.par.to_str()}  Matching ${matching(m).to_str()} of ${stalls(m).to_str()}",
+        "Trades ${trades(m).to_str()}  Par ${m.par.to_str()}  Hints ${m.hints.to_str()}  Matching ${matching(m).to_str()} of ${stalls(m).to_str()}${if trades(m) > m.par and m.phase == "in_progress" { "  DANGER: over par" } else { "" }}",
         notice(m),
-        hint,
+        controls,
     ]
     Str.join_with(lines, "\n")
 }
@@ -296,7 +339,7 @@ layout = |m, _width, _height| view(m)
 records : Model -> Str
 records = |m| Record.completion({
     app_id: "mirror-market", title: "Mirror Market", phase: m.phase, level: level_name(m), difficulty: m.difficulty, score: points(m),
-    fields: [{ name: "trades", value: trades(m) }, { name: "par", value: m.par }, { name: "stalls", value: stalls(m) }],
+    fields: [{ name: "trades", value: trades(m) }, { name: "par", value: m.par }, { name: "stalls", value: stalls(m) }, { name: "hints", value: m.hints }, { name: "matching", value: matching(m) }],
 })
 
 ## ---- snapshot ---------------------------------------------------------------------
@@ -377,13 +420,13 @@ expect {
     back.south == init(0).south and back.stack == [] and play(init(0), "xu").pick == 5 and play(init(0), "u").path == ""
 }
 expect play(init(0), "xddda").pick == 0 and in_span(play(init(0), "xddd"), 2) and !in_span(play(init(0), "xddd"), 4)
-expect play(init(0), "dddddddd").cursor == 4 and play(init(0), "a").path == "" and play(init(0), "dq").path == "d"
+expect play(init(0), "dddddddd").cursor == 3 and play(init(0), "a").cursor == 4 and play(init(0), "dq").path == "d"
 expect {
     harder = play(init(0), "v")
     harder.difficulty == 3 and stalls(harder) == 6 and play(harder, "dv").difficulty == 3 and play(init(0), "vvv") == init(0)
 }
 expect Str.contains(view(init(0)), "North     <C  >B  >D  <A  <E\nMirror    >E  >A  <D  <B  >C\nYours     >E  <C  >D  <B  <A\n          ^^")
-expect Str.contains(view(init(0)), "Match     ok  ..  ..  ok  ..\nTrades 0  Par 3  Matching 2 of 5")
+expect Str.contains(view(init(0)), "Match     ok  ..  ..  ok  ..\nTrades 0  Par 3  Hints 0  Matching 2 of 5")
 expect Str.contains(view(play(init(0), "xdd")), "          **  --  ^^") and Str.contains(view(play(init(0), "x")), "U lets go")
 expect update(play(init(0), route_zero), 1, "reset") == init(0) and update(play(init(0), route_zero), 1, "x") == play(init(0), route_zero)
 expect update(play(init(0), "vvx"), 1, "reset") == start(0, 1)
@@ -391,3 +434,22 @@ expect init(95) == init(5) and restore(snapshot(play(init(5), "vxdxu"))) == play
 expect restore("${snapshot(play(init(0), "x"))}q") == init(0)
 expect restore("MM1104") == init(0) and restore("MM1002") == init(0) and restore("MM1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), route_zero)), "\"p1\":575") and Str.contains(view(play(init(0), route_zero)), "Trade done!")
+
+# Hint stages the best span, costs score, and replays through the snapshot.
+expect {
+    hinted = play(init(0), "h")
+    hinted.hints == 1 and picking(hinted) and restore(snapshot(hinted)) == hinted
+}
+expect {
+    solved = play(init(0), "hxhxhx")
+    solved.phase == "won" and trades(solved) == 3
+}
+# Live score is nonzero before the solve; buttons declared in view.
+expect live_score(init(0)) == 200 and Str.contains(view(init(0)), "[Hint H]")
+# Next after a win deals the next seed one level harder; aliases work.
+expect {
+    won = play(init(0), route_zero)
+    nxt = update(won, 1, "next")
+    nxt.seed == 1 and nxt.difficulty == 3 and nxt.phase == "in_progress" and grade(won) == "S"
+}
+expect update(init(0), 1, "right").cursor == 1 and update(init(0), 1, "hint").hints == 1

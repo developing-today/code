@@ -28,12 +28,6 @@ Game := {}.{
 seats : List(U64)
 seats = [1, 2, 3, 4]
 
-at : List(U64), U64 -> U64
-at = |items, i| match List.get(items, i) {
-    Ok(n) => n
-    Err(_) => 0
-}
-
 put : List(U64), U64, U64 -> List(U64)
 put = |items, i, n| match List.set(items, i, n) {
     Ok(changed) => changed
@@ -52,19 +46,11 @@ number = |bytes, start, len| match U64.from_str(RocText.text_of(List.sublist(byt
     Err(_) => 0
 }
 
-# Park-Miller states 1..2147483646. Reject the short last block.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, width| {
-    drawn = Rng.park_miller_draw(rng, width) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
-
 roll : Model -> Model
 roll = |m| {
     initial = { rng: m.rng, dice: [] }
     rolled = List.fold(List.repeat("", 12), initial, |acc, _v| {
-        draw = sample(acc.rng, 6)
+        draw = Rng.park_miller_sample(acc.rng, 6)
         { rng: draw.rng, dice: List.append(acc.dice, draw.index + 1) }
     })
     { ..m, rng: rolled.rng, dice: rolled.dice, bid: 0, bidder: 0 }
@@ -78,7 +64,7 @@ init = |seed| roll({
 })
 
 cup : Model, U64 -> List(U64)
-cup = |m, p| List.sublist(m.dice, { start: (p - 1) * 3, len: at(m.scores, p - 1) })
+cup = |m, p| List.sublist(m.dice, { start: (p - 1) * 3, len: (List.get(m.scores, p - 1) ?? 0) })
 
 count : List(U64), U64 -> U64
 count = |dice, face| List.len(List.keep_if(dice, |die| die == face))
@@ -89,7 +75,7 @@ total = |m| List.fold(m.scores, 0, |n, size| n + size)
 following : List(U64), U64 -> U64
 following = |scores, p| {
     order = List.map(seats, |i| (p + i - 1) % 4 + 1)
-    at(List.keep_if(order, |next| at(scores, next - 1) > 0), 0)
+    (List.get(List.keep_if(order, |next| (List.get(scores, next - 1) ?? 0) > 0), 0) ?? 0)
 }
 
 quantity : U64 -> U64
@@ -124,7 +110,7 @@ policy = |mine, size, bid, level| {
     else if level == 1 { if need > 2 { 0 } else { bid + 1 } }
     else if level == 2 {
         if need > known + (others + 5) / 6 { 0 }
-        else if bid == 0 { at(mine, 0) }
+        else if bid == 0 { (List.get(mine, 0) ?? 0) }
         else { bid + 1 }
     }
     else {
@@ -149,9 +135,9 @@ challenge = |m| {
     face = pip(m.bid)
     actual = List.fold(seats, 0, |n, p| n + count(cup(m, p), face))
     loser = if actual >= quantity(m.bid) { m.seat } else { m.bidder }
-    left = at(m.scores, loser - 1) - 1
+    left = (List.get(m.scores, loser - 1) ?? 0) - 1
     scores = put(m.scores, loser - 1, left)
-    survivors = List.keep_if(seats, |p| at(scores, p - 1) > 0)
+    survivors = List.keep_if(seats, |p| (List.get(scores, p - 1) ?? 0) > 0)
     done = List.len(survivors) == 1
     opener = if left > 0 { loser } else { following(scores, loser) }
     notice = "P${m.bidder.to_str()} bid ${label(m.bid)}. Saw ${actual.to_str()}. P${loser.to_str()} -1"
@@ -185,9 +171,29 @@ move = |m, key| {
     else { m }
 }
 
+## Live points: 100 per die still in your cup, +500 for the last cup.
+seat_points : Model, U64 -> U64
+seat_points = |m, p| (List.get(m.scores, p - 1) ?? 0) * 100 + (if m.done and (List.get(m.scores, p - 1) ?? 0) > 0 { 500 } else { 0 })
+
+next_match : Model -> Model
+next_match = |m| prepare({ ..init(m.seed + 1), humans: m.humans, difficulty: m.difficulty })
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, raw_key| {
+    key = if raw_key == "left" { "a" }
+        else if raw_key == "right" { "d" }
+        else if raw_key == "up" { "w" }
+        else if raw_key == "down" { "s" }
+        else if raw_key == "bid" or raw_key == "enter" or raw_key == " " { "x" }
+        else if raw_key == "challenge" { "z" }
+        else if raw_key == "cpu" { "c" }
+        else if raw_key == "auto" { "b" }
+        else if raw_key == "humans" { "u" }
+        else if raw_key == "level" { "v" }
+        else if raw_key == "next" { "n" }
+        else { raw_key }
     if key == "reset" { init(m.seed) }
+    else if key == "n" and m.done { next_match(m) }
     else if m.done { m }
     else if m.path == "" and key == "u" { prepare({ ..m, humans: m.humans % 4 + 1 }) }
     else if m.path == "" and key == "v" { { ..m, difficulty: m.difficulty % 3 + 1 } }
@@ -197,6 +203,7 @@ update = |m, _pid, key|
     else if key == "x" { commit(m, m.cursor) }
     else if key == "z" { commit(m, 0) }
     else { move(m, key) }
+}
 
 view : Model -> Str
 view = |m| {
@@ -207,12 +214,22 @@ view = |m| {
         else { Str.join_with(List.map(cup(m, m.seat), |n| char_at("-123456", n)), " ") }
     raise = if m.cursor == 0 or m.cursor > total(m) * 6 { "-" } else { label(m.cursor) }
     hint =
-        if m.done { "Last cup standing" }
-        else if cpu(m) { "Cup covered" }
-        else if m.cursor == 0 { "Pass to P${m.seat.to_str()}   X reveal" }
-        else if m.bid == total(m) * 6 { "Z challenge the maximum" }
-        else { "A/D +/-1  W/S +/-6\nX bid   Z challenge" }
-    "${header}\n${standings(m)}\nBid  ${bid}\nCup  ${mine}\nRaise  ${raise}\n${m.notice}\n${hint}\n${settings(m)}"
+        if m.done { "Last cup standing  [Next N] [Reset]  N rematch on the next seed" }
+        else if cpu(m) { "Cup covered  [CPU C]" }
+        else if m.cursor == 0 { "Pass to P${m.seat.to_str()}   [Reveal X]" }
+        else if m.bid == total(m) * 6 { "[Challenge Z] the maximum" }
+        else { "[< -1] [> +1] [^ +6] [v -6] [Bid X] [Challenge Z] [Auto B]\nA/D +/-1  W/S +/-6  X bid  Z challenge" }
+    feedback =
+        if m.done or m.cursor == 0 or m.bid == 0 { "" }
+        else {
+            have = count(cup(m, m.seat), pip(m.bid))
+            need = quantity(m.bid)
+            if have >= need { "\nYour cup alone covers the bid: challenging loses a die." }
+            else if need > have + (total(m) - List.len(cup(m, m.seat))) { "\nDANGER for the bidder: that bid cannot be true. Challenge wins." }
+            else { "\nYour cup has ${have.to_str()} of the bid face; ${need.to_str()} needed in total." }
+        }
+    score_line = Str.join_with(List.map(seats, |p| "P${p.to_str()} ${seat_points(m, p).to_str()}"), "   ")
+    "${header}\n${standings(m)}\nScore  ${score_line}\nBid  ${bid}\nCup  ${mine}\nRaise  ${raise}\n${m.notice}${feedback}\n${hint}\n${settings(m)}"
 }
 
 # At most 11 challenges and six times (12 + 11 + ... + 2) raises.
@@ -225,8 +242,8 @@ outcome = |m|
     if !m.done { "in_progress" }
     else {
         best = high(m.scores)
-        leaders = List.keep_if(seats, |p| at(m.scores, p - 1) == best)
-        if List.len(leaders) > 1 { "draw" } else { "p${at(leaders, 0).to_str()}" }
+        leaders = List.keep_if(seats, |p| (List.get(m.scores, p - 1) ?? 0) == best)
+        if List.len(leaders) > 1 { "draw" } else { "p${(List.get(leaders, 0) ?? 0).to_str()}" }
     }
 
 cpu : Model -> Bool
@@ -235,7 +252,7 @@ cpu = |m| !m.done and m.seat > m.humans
 standings : Model -> Str
 standings = |m| Str.join_with(List.map(seats, |p| {
     who = if p > m.humans { "C" } else { "P" }
-    "${who}${p.to_str()} ${at(m.scores, p - 1).to_str()}"
+    "${who}${p.to_str()} ${(List.get(m.scores, p - 1) ?? 0).to_str()}"
 }), "   ")
 
 settings : Model -> Str
@@ -260,8 +277,8 @@ records = |m| {
     automatic = if cpu(m) { "true" } else { "false" }
     summary = "Summit Bluff ${phase}, ${standings(m)}"
     result = "{\"app_id\":\"summit-bluff\",\"result_kind\":\"match\",\"players\":[\"p1\",\"p2\",\"p3\",\"p4\"],\"score\":${score},\"outcome\":\"${phase}\",\"summary\":\"${summary}\"}"
-    points = "\"p1\":${at(m.scores, 0).to_str()},\"p2\":${at(m.scores, 1).to_str()},\"p3\":${at(m.scores, 2).to_str()},\"p4\":${at(m.scores, 3).to_str()}"
-    "{${points},\"humans\":${m.humans.to_str()},\"difficulty\":${m.difficulty.to_str()},\"seat\":${m.seat.to_str()},\"cpu\":${automatic},\"score\":${score},\"app_result\":${result}}"
+    points = "\"p1\":${(List.get(m.scores, 0) ?? 0).to_str()},\"p2\":${(List.get(m.scores, 1) ?? 0).to_str()},\"p3\":${(List.get(m.scores, 2) ?? 0).to_str()},\"p4\":${(List.get(m.scores, 3) ?? 0).to_str()}"
+    "{${points},\"score_p1\":${seat_points(m, 1).to_str()},\"humans\":${m.humans.to_str()},\"difficulty\":${m.difficulty.to_str()},\"seat\":${m.seat.to_str()},\"cpu\":${automatic},\"score\":${score},\"app_result\":${result}}"
 }
 
 play : Model, Str -> Model
@@ -365,3 +382,17 @@ expect List.len(List.keep_if(finish.scores, |n| n != 0)) == 1 and total(finish) 
 expect restore(snapshot(finish)) == finish and restore("${snapshot(finish)}11") == init(0)
 expect play(finish, "acedvxzb") == finish and update(finish, 1, "reset") == init(2147483645)
 expect Str.contains(view(finish), "Last cup") and Str.contains(records(finish), "summit-bluff")
+
+# Buttons/aliases, live points, cup feedback and next rematch.
+expect Str.contains(view(init(3)), "[Bid X]") and Str.contains(view(init(3)), "Score  P1 300")
+expect update(init(2), 1, "right").cursor == 2 and update(init(3), 1, "level").difficulty == 3
+expect seat_points(finish, 1) + seat_points(finish, 2) + seat_points(finish, 3) + seat_points(finish, 4) >= 500
+expect {
+    rematch = update(finish, 1, "next")
+    !rematch.done and rematch.seed == 0 and rematch.difficulty == finish.difficulty
+}
+expect {
+    start = { ..init(3), dice: List.repeat(4, 12), humans: 4 }
+    raised = play(commit(start, 4), "x")
+    Str.contains(view(raised), "covers the bid")
+}

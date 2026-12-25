@@ -30,3 +30,5 @@ map-name   system-username   pg-username
 
 - Audit every regex entry in `pg_ident.conf` for explicit `^...$` anchors so external usernames cannot bypass role boundaries via substring collisions.
 - Keep environment-specific maps modular via `include` directives and reload via `pg_reload_conf()` without restarting active database connections.
+  - PostgreSQL Documentation, _Section 20.2: User Name Maps_: https://www.postgresql.org/docs/current/auth-username-maps.html
+  - PostgreSQL Documentation, _Section 20.1: The `pg_hba.conf` File_: https://www.postgresql.org/docs/current/auth-pg-hba-conf.html

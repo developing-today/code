@@ -8,6 +8,7 @@ Multi-platform Roc Rummager collections + Cobweb transclusion + multi-parent gra
 - Rummager collections filtering private members out of public views with zero metadata leak.
 - Cobweb live and snapshot transclusion slots (live tracks source edits; snapshot stays pinned; private targets render `unavailable`).
 - Semantic JSON v1 (`Ui.render_json`) and escape-free `roc-stdio` line CLI.
+- A deterministic `challenge` game over graph objects, parent links and collection visibility, with score/streak/strikes, paid hints, escalating rounds, GOAL/DANGER/HINT/GRADE lines and a verbatim `Buttons:` row in the semantic view whose tokens are exactly the accepted commands.
 
 ## Export public parent links
 
@@ -44,6 +45,58 @@ id graph --store PATH apply < proposal.json
 For a preview without storage, use the [pure graph package](../../packages/id-graph/README.md)
 and an authorized descriptor map with `id graph eval`.
 
+## Challenge game
+
+`challenge` starts a deterministic round of graph questions that cycle
+through counting public objects, identifying a correct parent link, and
+counting collection members visible to a non-owner. The puzzle graph is
+synthetic, so playing never reads or leaks private objects from the model.
+Reply with `answer <count|id>` (a parent answer may also be given as
+`id://<id>`). Commands and answers are case-insensitive (`CHALLENGE`,
+`Answer 05`, `ANSWER ID://OAK-4` all work; object ids and bodies keep
+their case). Malformed answers, stray extra arguments (including
+`reset junk`) and unknown/empty commands are refused with a notice and
+take no strike and change nothing.
+
+- A correct answer scores points (more in later rounds, plus a streak
+  bonus) and extends the streak; reaching the round goal wins the round.
+- A wrong answer takes a strike and resets the streak; three strikes
+  (lives reaching 0) lose the round.
+- `hint` costs 5 points plus the round bonus (once per question) for a
+  clue about the current question that does not state the answer. A hint
+  is never free or part-paid: if the score cannot pay, it is refused with
+  no charge.
+- After a win, `next` banks the round score and starts a harder round
+  with a higher goal and larger numbers. After a loss, `next` retries the
+  same round with the unbanked score forfeited (banked score kept) -- a
+  loss never banks points or escalates difficulty. `restart` replays the
+  current round at any time, keeping the graph, banked score and round
+  (unbanked score forfeited); `quit` leaves the game back to the graph
+  commands (quitting outside the game still prints `BYE`). `reset`/`clear`
+  still wipe everything, graph included.
+- The semantic view shows the challenge round, goal, score, banked score,
+  lives, streak and status, GOAL/DANGER/HINT/GRADE lines (grade S/A/B on a
+  win by strikes, F on a loss), and the verbatim button row
+  `Buttons: [object] [parent] [collect] [transclude] [graph-plan] [list] [challenge] [answer] [hint] [next] [restart] [reset] [clear] [help] [usage] [quit]`
+  -- every token is an accepted command exactly as written (argument
+  commands reply with their usage). `records` includes the total `score`
+  (banked + current) and a `challenge` summary object.
+- Challenge state is stored additively in the `CG1` snapshot; legacy
+  snapshots without the game fields restore to an idle, zeroed game.
+  Tampered game fields are clamped to reachable states on restore
+  (unknown status to idle, round capped, goal recomputed from the round,
+  a playing score kept below the goal), and a capitalized `Private`
+  policy still restores as private.
+
+```text
+challenge
+answer 5
+answer oak-4
+hint
+next
+quit
+```
+
 ## Manifest contract (`app.toml`)
 
 - **App:** `id = "core-graph"`, `name = "Core Graph"`, `version = "0.1.0"`
@@ -56,7 +109,7 @@ and an authorized descriptor map with `id graph eval`.
 ## Build and test
 
 ```sh
-roc test core/main.roc  # 4 inline expects in core/App.roc
+roc test core/main.roc  # 15 inline expects in core/App.roc
 bash program/build.sh   # roc-world module (program/core-graph.wasm)
 bash web/build.sh       # standalone roc-web-wasm module (web/core-graph-web.wasm)
 bash stdio/build.sh     # native x64musl roc-stdio binary (stdio/core-graph-stdio)

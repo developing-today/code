@@ -53,7 +53,7 @@ fn withdrawn_child_is_listed_in_missing_and_its_subtree_is_not_followed() {
     };
     let first = traverse_page(&objects, &oid(0), &profile, |_| true, None).unwrap();
     assert_eq!(first.entries.len(), 2);
-    assert!(first.missing.is_empty());
+    assert_eq!(first.missing, [] as [id_core::social_object::ObjectRef; 0]);
 
     // Withdraw 2 before resuming: 2 appears in missing, 20 is never visited, 3 is expanded.
     let second = traverse_page(

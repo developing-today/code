@@ -5,6 +5,7 @@ Pure pieces: hash-linked journal append+verify (tamper-evident),
 subscription filter matching over change events, bounded query-plan
 validation, and schema-to-Roc type naming. Roc SDK wiring stays open.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -19,8 +20,12 @@ MAX_LIMIT = 1000
 def journal_append(entries: list[dict], payload: dict) -> dict:
     prev = entries[-1]["hash"] if entries else "0" * 64
     body = json.dumps({"prev": prev, "payload": payload}, sort_keys=True)
-    entry = {"seq": len(entries), "prev": prev, "payload": payload,
-             "hash": hashlib.sha256(body.encode()).hexdigest()}
+    entry = {
+        "seq": len(entries),
+        "prev": prev,
+        "payload": payload,
+        "hash": hashlib.sha256(body.encode()).hexdigest(),
+    }
     entries.append(entry)
     return entry
 
@@ -29,8 +34,11 @@ def journal_verify(entries: list[dict]) -> dict:
     prev = "0" * 64
     for i, e in enumerate(entries):
         body = json.dumps({"prev": e["prev"], "payload": e["payload"]}, sort_keys=True)
-        if e["seq"] != i or e["prev"] != prev or \
-                e["hash"] != hashlib.sha256(body.encode()).hexdigest():
+        if (
+            e["seq"] != i
+            or e["prev"] != prev
+            or e["hash"] != hashlib.sha256(body.encode()).hexdigest()
+        ):
             return {"ok": False, "broken_at": i}
         prev = e["hash"]
     return {"ok": True, "entries": len(entries)}

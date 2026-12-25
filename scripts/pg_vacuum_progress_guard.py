@@ -12,6 +12,7 @@ evaluates progress rows (joined with pg_stat_activity /
 pg_stat_progress_create_index on pid) and lints runbooks for the
 diagnostic.
 """
+
 from __future__ import annotations
 
 DIAGNOSTIC_SQL = """
@@ -67,36 +68,41 @@ def evaluate_row(row, *, activity_pids=None) -> list[str]:
     if activity_pids is not None and pid not in activity_pids:
         findings.append(
             f"pid {pid}: vacuum progress row has no pg_stat_activity "
-            "join partner; snapshot is stale or the backend exited")
+            "join partner; snapshot is stale or the backend exited"
+        )
     if passes >= 2:
         findings.append(
             f"pid {pid}: index_vacuum_count={passes} repeated index "
             "vacuum passes; dead-tuple store (maintenance_work_mem) "
-            "is undersized for this relation")
+            "is undersized for this relation"
+        )
     if dead is not None and dead_max is not None:
         if dead_max == 0:
             findings.append(
                 f"pid {pid}: max_dead_tuple_bytes=0; saturation "
-                "cannot be judged, check server version/settings")
+                "cannot be judged, check server version/settings"
+            )
         elif dead >= dead_max:
             findings.append(
                 f"pid {pid}: dead_tuple_bytes={dead} saturated at "
                 f"max_dead_tuple_bytes={dead_max}; another index "
-                "vacuum pass is forced")
+                "vacuum pass is forced"
+            )
         elif dead * 10 >= dead_max * 9:
             findings.append(
                 f"pid {pid}: dead_tuple_bytes={dead} at >=90% of "
-                f"max_dead_tuple_bytes={dead_max}; near saturation")
+                f"max_dead_tuple_bytes={dead_max}; near saturation"
+            )
     phase = row.get("phase")
     if phase == TRUNCATING_PHASE:
         wait_type = row.get("wait_event_type")
         wait = row.get("wait_event")
-        if wait_type == "Lock" or (isinstance(wait, str)
-                                   and "lock" in wait.lower()):
+        if wait_type == "Lock" or (isinstance(wait, str) and "lock" in wait.lower()):
             findings.append(
                 f"pid {pid}: truncating heap phase stalled on a lock "
                 f"(wait_event={wait!r}); ACCESS EXCLUSIVE lock is "
-                "queued behind / ahead of other sessions")
+                "queued behind / ahead of other sessions"
+            )
     return findings
 
 
@@ -109,8 +115,8 @@ def evaluate_snapshot(rows, *, activity_pids=None) -> list[str]:
         pid = row.get("pid") if isinstance(row, dict) else None
         if pid in seen:
             findings.append(
-                f"pid {pid}: duplicate vacuum progress rows; the "
-                "pid join fanned out")
+                f"pid {pid}: duplicate vacuum progress rows; the pid join fanned out"
+            )
             continue
         seen.add(pid)
         findings.extend(evaluate_row(row, activity_pids=activity_pids))
@@ -120,20 +126,27 @@ def evaluate_snapshot(rows, *, activity_pids=None) -> list[str]:
 def lint_runbook(text: str) -> list[str]:
     """A runbook covering vacuum stalls must name the progress view,
     both saturation columns, and the pid join partners."""
-    return [f"runbook missing {token!r}; the vacuum saturation "
-            "diagnostic is incomplete"
-            for token in _RUNBOOK_TOKENS if token not in text]
+    return [
+        f"runbook missing {token!r}; the vacuum saturation diagnostic is incomplete"
+        for token in _RUNBOOK_TOKENS
+        if token not in text
+    ]
 
 
 def _self_check() -> None:
-    healthy = {"pid": 10, "phase": "vacuuming heap",
-               "index_vacuum_count": 1, "dead_tuple_bytes": 100,
-               "max_dead_tuple_bytes": 1000}
+    healthy = {
+        "pid": 10,
+        "phase": "vacuuming heap",
+        "index_vacuum_count": 1,
+        "dead_tuple_bytes": 100,
+        "max_dead_tuple_bytes": 1000,
+    }
     assert evaluate_row(healthy, activity_pids={10}) == []
     bad = dict(healthy, index_vacuum_count=3, dead_tuple_bytes=1000)
     assert len(evaluate_row(bad)) == 2
-    stall = dict(healthy, phase=TRUNCATING_PHASE,
-                 wait_event_type="Lock", wait_event="relation")
+    stall = dict(
+        healthy, phase=TRUNCATING_PHASE, wait_event_type="Lock", wait_event="relation"
+    )
     assert len(evaluate_row(stall)) == 1
     assert lint_runbook(DIAGNOSTIC_SQL) == []
     assert len(lint_runbook("check pg_stat_progress_vacuum")) == 5

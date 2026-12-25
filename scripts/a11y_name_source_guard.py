@@ -8,15 +8,18 @@ finding, never yield an empty accessible name. Duplicate ids make a
 labelledby reference ambiguous; a missing target is a finding, not a
 silent empty contribution. Title-only names are weak and flagged.
 """
+
 import unicodedata
 
 _INVISIBLE = {"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"}
+
 
 def visible(text):
     if not isinstance(text, str):
         return ""
     kept = "".join(c for c in text if unicodedata.category(c) not in _INVISIBLE)
     return " ".join(kept.split())
+
 
 def resolve_name(el, by_id):
     """Return (name, source, findings). by_id maps id -> list of elements."""
@@ -36,7 +39,11 @@ def resolve_name(el, by_id):
         if name:
             return name, "aria-labelledby", findings
         findings.append("empty-source-fallthrough:aria-labelledby")
-    for source, key in (("aria-label", "aria_label"), ("native", "text"), ("title", "title")):
+    for source, key in (
+        ("aria-label", "aria_label"),
+        ("native", "text"),
+        ("title", "title"),
+    ):
         raw = el.get(key)
         if raw is None:
             continue
@@ -47,6 +54,7 @@ def resolve_name(el, by_id):
             return name, source, findings
         findings.append(f"empty-source-fallthrough:{source}")
     return "", "none", findings
+
 
 def audit(elements):
     by_id = {}
@@ -63,14 +71,20 @@ def audit(elements):
         name, _source, found = resolve_name(el, by_id)
         findings.extend(found)
         if not name:
-            findings.append(f"unnamed-interactive:{el.get('id') or el.get('role') or '?'}")
+            findings.append(
+                f"unnamed-interactive:{el.get('id') or el.get('role') or '?'}"
+            )
     return findings
 
+
 def _self_check():
-    els = [{"id": "b", "interactive": True, "aria_label": "Save"},
-           {"id": "lbl", "text": "Open"}]
+    els = [
+        {"id": "b", "interactive": True, "aria_label": "Save"},
+        {"id": "lbl", "text": "Open"},
+    ]
     assert audit(els) == []
     print("a11y_name_source_guard self-check ok")
+
 
 if __name__ == "__main__":
     _self_check()

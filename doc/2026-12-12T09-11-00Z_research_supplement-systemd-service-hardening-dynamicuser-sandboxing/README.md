@@ -53,3 +53,10 @@ Primary references:
 3. **Validate Hardened Units Under Realistic Traffic Before Rollout**: Exercise
    reload, log rotation, and crash-restart paths in staging so missing
    `ReadWritePaths=` or `AmbientCapabilities=` surface before production.
+   | Directive | Kernel Enforcement Effect | Notes / Implied Settings |
+   | --- | --- | --- |
+   | **`DynamicUser=yes`** | Allocates a transient UID/GID for the service's lifetime | Implicitly enforces `NoNewPrivileges=yes`, `RestrictSUIDSGID=yes`, `ProtectSystem=strict`, and `ProtectHome=read-only` (and cannot be weakened) |
+   | **`ProtectSystem=strict`** | Mounts the entire filesystem hierarchy read-only except `/dev`, `/proc`, `/sys` | Pair with `StateDirectory=`, `CacheDirectory=`, or `ReadWritePaths=` for explicit writable directories |
+   | **`ProtectHome=yes` / `read-only`** | Hides or read-only mounts `/home`, `/root`, and `/run/user` | Prevents compromised network daemons from reading operator keys or shell history |
+   | **`PrivateTmp=yes` & `PrivateDevices=yes`** | Isolated `/tmp` + `/var/tmp` mount and minimal `/dev` pseudo-devices | Eliminates `/tmp` race attacks and raw block/character device access |
+   | **`NoNewPrivileges=yes`** | Sets `PR_SET_NO_NEW_PRIVS` on the process tree | Prevents privilege gain via setuid/setgid binaries or file capabilities |

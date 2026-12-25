@@ -43,8 +43,7 @@ class TestProfile(unittest.TestCase):
     def test_telemetry_through_managed_collector_only(self):
         p = copy.deepcopy(GOOD)
         p["self_telemetry"]["via_managed_collector_only"] = True
-        self.assertIn("self-telemetry-blinded-by-collector",
-                      codes(validate(p)))
+        self.assertIn("self-telemetry-blinded-by-collector", codes(validate(p)))
 
     def test_report_interval_bounds(self):
         p = copy.deepcopy(GOOD)

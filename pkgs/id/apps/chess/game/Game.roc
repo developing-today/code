@@ -13,15 +13,13 @@ import lib.RocText
 # safety, so pins, discovered checks, and moving into check are all
 # handled by the one filter.
 #
-# The AI is weak on purpose (the issue's acceptance bar, same
-# doctrine as checkers slice 1): it looks exactly one ply ahead and
-# scores a move only by the material it captures this turn, plus the
-# promotion bonus and a whisper for advancing a pawn. Uniform jitter
-# of 0..40 rides on every score, and one draw in four ignores the
-# scores entirely and plays a uniformly random legal move. It never
-# checks whether the piece it just moved can be recaptured, never
-# looks at the opponent's threats, and has no opening book. A
-# beginner is genuinely hampered; a competent child beats it easily.
+# The AI starts weak on purpose (the issue's acceptance bar, same
+# doctrine as checkers slice 1) and escalates with the level ladder:
+# level 1 looks one ply ahead at captured material only, with jitter
+# 0..40 and one random blunder draw in four; level 2 halves the
+# opponent's best reply capture against the gain; level 3 subtracts
+# it in full, pays for check and mate, and never blunders. No level
+# has an opening book, so even the sharp AI is beatable.
 #
 # Everything is a pure function of (model, event): keystrokes are
 # journaled like any other world input, the AI's randomness comes
@@ -34,11 +32,20 @@ import lib.RocText
 # (alternate, primary, or low-write text, #14936/#14937). The game
 # never changes when the mode does.
 #
-# Controls: arrow keys or WASD move the cursor, Enter (or Space)
-# selects a piece and confirms a landing square. Confirming a pawn
-# move onto the last rank opens the promotion choice: Left/Right
-# (or A/D) cycle queen, rook, bishop, knight and Enter confirms.
-# Enter (or R) starts a new game after a win, a loss, or a draw.
+# Arcade loop: checkmate the AI to win, score for captures, checks,
+# promotion and the win itself, and level up (1 casual, 2 club,
+# 3 sharp; losing eases the level back down). Score and level carry
+# across new games, so a quarter feeds a ladder, not one board.
+#
+# Controls, declared as buttons in the view for the shared
+# default-controls deck: [Up] [Down] [Left] [Right] [Select] move
+# and confirm; [Hint] [Undo] [Resign] [Level] [New] are the core
+# actions; [Prev] [Next] cycle a promotion. Keyboard still works:
+# arrows/WASD, Enter/Space, H hint, U undo, X resign (twice),
+# L level, R new game. Text aliases ("up", "[Up]", "hint",
+# "resign", "reset", ...) canonicalise to those same logged keys,
+# so journal replay and snapshots are unchanged by the spelling.
+# UCI moves ("e2e4", "e7e8q") also still work.
 #
 # Two players over the id network (slice 3 of #14862): the world
 # holds two seats, white and black. A participant's first key takes
@@ -71,6 +78,18 @@ Model : {
     black : Seat,
     roster : List(Seat),
     note : Str,
+    level : U64,
+    score : U64,
+    last : Str,
+    has_prev : U64,
+    prev_board : Str,
+    prev_castling : U64,
+    prev_ep : U64,
+    prev_plies : U64,
+    prev_rng : U64,
+    prev_score : U64,
+    prev_turn : Str,
+    resign_arm : U64,
 }
 
 ## A seat, or a roster entry: a participant and the name they joined
@@ -623,13 +642,25 @@ init = |seed| {
         black: open_seat,
         roster: [],
         note: "",
+        level: 1,
+        score: 0,
+        last: "",
+        has_prev: 0,
+        prev_board: start_board,
+        prev_castling: 15,
+        prev_ep: 64,
+        prev_plies: 0,
+        prev_rng: rng,
+        prev_score: 0,
+        prev_turn: "white",
+        resign_arm: 0,
     }
 }
 
 ## A new game on the same seats. If only black has a player, the AI
 ## opens for white at once.
 restart : Model -> Model
-restart = |model| ai_fill({ ..init(model.rng), white: model.white, black: model.black, roster: model.roster })
+restart = |model| ai_fill({ ..init(xorshift(model.rng)), white: model.white, black: model.black, roster: model.roster, level: model.level, score: model.score })
 
 model_pos : Model -> Pos
 model_pos = |model| { board: model.board, castling: model.castling, ep: model.ep }
@@ -652,7 +683,8 @@ update = |model, pid, ev|
     }
 
 ## Participant input: supports UCI algebraic moves (e.g. "e2e4", "e7e8q"),
-## "reset", and raw terminal keystrokes decoded into cursor controls. The host
+## button/text aliases canonicalised to logged keys, and raw terminal
+## keystrokes decoded into cursor controls. The host
 ## (participant 0) never plays. A participant without a seat takes the
 ## first open one; with both seats held their inputs change nothing, and
 ## so do inputs from the side not to move.
@@ -669,8 +701,14 @@ input = |model, pid, ev|
             seated
         } else {
             trimmed = RocText.trim(ev)
-            if trimmed == "reset" or trimmed == "RESET" {
-                restart(seated)
+            canonical = canonical_alias(trimmed)
+            if canonical != "" {
+                List.fold(Key.parse(canonical), seated, |current, key|
+                    if current.phase == "playing" and current.turn != side {
+                        current
+                    } else {
+                        apply_key(current, key)
+                    })
             } else {
                 match parse_uci_move(trimmed, side) {
                     Ok(uci) =>
@@ -692,6 +730,35 @@ input = |model, pid, ev|
         }
     }
 
+## Text aliases for the declared buttons and core actions, mapped to
+## the one logged key each button means. An alias and its key produce
+## the identical model, so replay never depends on the spelling.
+canonical_alias : Str -> Str
+canonical_alias = |text|
+    if text == "up" or text == "Up" or text == "UP" or text == "[Up]" or text == "[up]" {
+        "w"
+    } else if text == "down" or text == "Down" or text == "DOWN" or text == "[Down]" or text == "[down]" {
+        "s"
+    } else if text == "left" or text == "Left" or text == "LEFT" or text == "[Left]" or text == "[left]" or text == "prev" or text == "Prev" or text == "[Prev]" or text == "[prev]" {
+        "a"
+    } else if text == "right" or text == "Right" or text == "RIGHT" or text == "[Right]" or text == "[right]" or text == "next" or text == "Next" or text == "[Next]" or text == "[next]" {
+        "d"
+    } else if text == "select" or text == "Select" or text == "SELECT" or text == "[Select]" or text == "[select]" or text == "enter" or text == "Enter" or text == "confirm" or text == "Confirm" {
+        " "
+    } else if text == "hint" or text == "Hint" or text == "HINT" or text == "[Hint]" or text == "[hint]" {
+        "h"
+    } else if text == "undo" or text == "Undo" or text == "UNDO" or text == "[Undo]" or text == "[undo]" or text == "takeback" or text == "Takeback" {
+        "u"
+    } else if text == "resign" or text == "Resign" or text == "RESIGN" or text == "[Resign]" or text == "[resign]" {
+        "x"
+    } else if text == "level" or text == "Level" or text == "LEVEL" or text == "[Level]" or text == "[level]" or text == "difficulty" or text == "Difficulty" {
+        "l"
+    } else if text == "new" or text == "New" or text == "NEW" or text == "[New]" or text == "[new]" or text == "restart" or text == "Restart" or text == "reset" or text == "RESET" or text == "Reset" {
+        "r"
+    } else {
+        ""
+    }
+
 apply_uci_move : Model, Str, Move -> Model
 apply_uci_move = |model, side, uci| {
     legal = legal_moves(model_pos(model), side)
@@ -709,10 +776,10 @@ apply_uci_move = |model, side, uci| {
     match chosen_opt {
         Ok(chosen) => {
             after = apply_move(model_pos(model), chosen)
-            complete_turn({ ..model, board: after.board, castling: after.castling, ep: after.ep, selected: 0, promo: 0, plies: model.plies + 1 })
+            complete_turn(model, { ..model, board: after.board, castling: after.castling, ep: after.ep, selected: 0, promo: 0, plies: model.plies + 1 }, chosen)
         }
 
-        Err(_) => model
+        Err(_) => { ..model, note: "illegal move - try e2e4 form", resign_arm: 0 }
     }
 }
 
@@ -856,9 +923,9 @@ left : Model, U64 -> Model
 left = |model, pid| {
     base = { ..model, roster: List.keep_if(model.roster, |entry| entry.pid != pid) }
     if model.white.pid == pid {
-        ai_fill({ ..base, white: open_seat, note: "white left: AI plays white", selected: 0, promo: 0 })
+        ai_fill({ ..base, white: open_seat, note: "white left: AI plays white", selected: 0, promo: 0, has_prev: 0, resign_arm: 0 })
     } else if model.black.pid == pid {
-        ai_fill({ ..base, black: open_seat, note: "black left: AI plays black", selected: 0, promo: 0 })
+        ai_fill({ ..base, black: open_seat, note: "black left: AI plays black", selected: 0, promo: 0, has_prev: 0, resign_arm: 0 })
     } else {
         base
     }
@@ -869,10 +936,13 @@ apply_key = |model, key|
     if model.phase == "playing" {
         if model.promo == 1 {
             match key {
-                Left | Char("a") | Char("A") => { ..model, promo_choice: (model.promo_choice + 3) % 4 }
-                Right | Char("d") | Char("D") => { ..model, promo_choice: (model.promo_choice + 1) % 4 }
+                Left | Char("a") | Char("A") => { ..model, promo_choice: (model.promo_choice + 3) % 4, resign_arm: 0 }
+                Right | Char("d") | Char("D") => { ..model, promo_choice: (model.promo_choice + 1) % 4, resign_arm: 0 }
                 Enter | Char(" ") => confirm_promo(model)
-                _ => model
+                Char("r") | Char("R") => restart(model)
+                Char("x") | Char("X") => resign_press(model)
+                Char("u") | Char("U") => undo_press(model)
+                _ => { ..model, resign_arm: 0 }
             }
         } else {
             match key {
@@ -881,12 +951,18 @@ apply_key = |model, key|
                 Down | Char("s") | Char("S") => move_cursor(model, 2)
                 Left | Char("a") | Char("A") => move_cursor(model, 3)
                 Enter | Char(" ") => confirm(model)
+                Char("h") | Char("H") => hint_press(model)
+                Char("u") | Char("U") => undo_press(model)
+                Char("x") | Char("X") => resign_press(model)
+                Char("l") | Char("L") => level_press(model)
+                Char("r") | Char("R") => restart(model)
                 _ => model
             }
         }
     } else {
         match key {
             Enter | Char("r") | Char("R") => restart(model)
+            Char("u") | Char("U") => undo_press(model)
             _ => model
         }
     }
@@ -896,16 +972,124 @@ move_cursor = |model, dir| {
     row = model.cursor / 8
     col = model.cursor % 8
     if dir == 0 and row > 0 {
-        { ..model, cursor: model.cursor - 8 }
+        { ..model, cursor: model.cursor - 8, note: "", resign_arm: 0 }
     } else if dir == 2 and row < 7 {
-        { ..model, cursor: model.cursor + 8 }
+        { ..model, cursor: model.cursor + 8, note: "", resign_arm: 0 }
     } else if dir == 3 and col > 0 {
-        { ..model, cursor: model.cursor - 1 }
+        { ..model, cursor: model.cursor - 1, note: "", resign_arm: 0 }
     } else if dir == 1 and col < 7 {
-        { ..model, cursor: model.cursor + 1 }
+        { ..model, cursor: model.cursor + 1, note: "", resign_arm: 0 }
     } else {
-        model
+        { ..model, note: "edge of the board", resign_arm: 0 }
     }
+}
+
+## [Hint]: the sharp (level-3) move for the side to move, pre-selected
+## so [Select] plays it. Costs 10 points; never consumes the AI's rng,
+## so asking for help does not reshuffle the reply.
+hint_press : Model -> Model
+hint_press = |model| {
+    moves = legal_moves(model_pos(model), model.turn)
+    match List.first(moves) {
+        Err(_) => { ..model, note: "no legal move to hint", resign_arm: 0 }
+        Ok(first) => {
+            scored = List.fold(moves, { move: first, score: score_move_level(model_pos(model), first, 3, model.turn) }, |acc, move| {
+                score = score_move_level(model_pos(model), move, 3, model.turn)
+                if score > acc.score {
+                    { move: move, score: score }
+                } else {
+                    acc
+                }
+            })
+            best = scored.move
+            {
+                ..model,
+                selected: 1,
+                sel: best.from,
+                cursor: best.to,
+                promo: 0,
+                score: if model.score >= 10 { model.score - 10 } else { 0 },
+                note: "hint ${move_name(best)}: [Select] plays it (-10)",
+                resign_arm: 0,
+            }
+        }
+    }
+}
+
+## [Undo]: take back the last human move and the AI reply to it, by
+## restoring the checkpoint taken just before that human move.
+undo_press : Model -> Model
+undo_press = |model|
+    if model.has_prev == 0 {
+        { ..model, note: "nothing to undo yet", resign_arm: 0 }
+    } else {
+        {
+            ..model,
+            phase: "playing",
+            winner: "",
+            board: model.prev_board,
+            castling: model.prev_castling,
+            ep: model.prev_ep,
+            plies: model.prev_plies,
+            rng: model.prev_rng,
+            score: model.prev_score,
+            turn: model.prev_turn,
+            selected: 0,
+            promo: 0,
+            has_prev: 0,
+            last: "",
+            note: "undone - ${model.prev_turn} to move",
+            resign_arm: 0,
+        }
+    }
+
+## [Resign] is two presses, so a stray button cannot end the game.
+resign_press : Model -> Model
+resign_press = |model|
+    if model.resign_arm == 1 {
+        finish({ ..model, selected: 0, promo: 0, resign_arm: 0, note: "" }, "resigned", enemy_of(model.turn))
+    } else {
+        { ..model, resign_arm: 1, note: "press [Resign] again to resign" }
+    }
+
+level_name : U64 -> Str
+level_name = |level|
+    if level == 2 {
+        "club"
+    } else if level == 3 {
+        "sharp"
+    } else {
+        "casual"
+    }
+
+## [Level] cycles the AI strength for the next AI move.
+level_press : Model -> Model
+level_press = |model| {
+    next = model.level % 3 + 1
+    { ..model, level: next, note: "level ${next.to_str()} (${level_name(next)}) AI", resign_arm: 0 }
+}
+
+square_name : U64 -> Str
+square_name = |index| {
+    file = List.get(["a", "b", "c", "d", "e", "f", "g", "h"], index % 8) ?? "?"
+    "${file}${(8 - index / 8).to_str()}"
+}
+
+move_name : Move -> Str
+move_name = |move| {
+    suffix =
+        if move.promo == 81 or move.promo == 113 {
+            "=Q"
+        } else if move.promo == 82 or move.promo == 114 {
+            "=R"
+        } else if move.promo == 66 or move.promo == 98 {
+            "=B"
+        } else if move.promo == 78 or move.promo == 110 {
+            "=N"
+        } else {
+            ""
+        }
+    "${square_name(move.from)}-${square_name(move.to)}${suffix}"
 }
 
 ## Enter/Space: select a piece of the side to move under the cursor,
@@ -918,22 +1102,26 @@ confirm = |model|
         restart(model)
     } else if model.selected == 0 {
         if side_of(cell_at(model.board, model.cursor)) == model.turn and List.any(legal_moves(model_pos(model), model.turn), |move| move.from == model.cursor) {
-            { ..model, selected: 1, sel: model.cursor }
+            { ..model, selected: 1, sel: model.cursor, note: "", resign_arm: 0 }
+        } else if side_of(cell_at(model.board, model.cursor)) == model.turn {
+            { ..model, note: "that piece has no legal move", resign_arm: 0 }
         } else {
-            model
+            { ..model, note: "pick one of ${model.turn}'s pieces first", resign_arm: 0 }
         }
     } else if model.cursor == model.sel {
-        { ..model, selected: 0 }
+        { ..model, selected: 0, note: "", resign_arm: 0 }
+    } else if side_of(cell_at(model.board, model.cursor)) == model.turn and List.any(legal_moves(model_pos(model), model.turn), |move| move.from == model.cursor) {
+        { ..model, selected: 1, sel: model.cursor, note: "", resign_arm: 0 }
     } else {
         candidates = List.keep_if(legal_moves(model_pos(model), model.turn), |move| move.from == model.sel and move.to == model.cursor)
         if List.is_empty(candidates) {
-            model
+            { ..model, note: "illegal landing for that piece", resign_arm: 0 }
         } else if List.any(candidates, |move| move.promo != 0) {
-            { ..model, promo: 1, promo_choice: 0 }
+            { ..model, promo: 1, promo_choice: 0, note: "choose promotion: [Prev] [Next] [Select]", resign_arm: 0 }
         } else {
             chosen = first_or_empty(candidates)
             after = apply_move(model_pos(model), chosen)
-            complete_turn({ ..model, board: after.board, castling: after.castling, ep: after.ep, selected: 0, plies: model.plies + 1 })
+            complete_turn(model, { ..model, board: after.board, castling: after.castling, ep: after.ep, selected: 0, plies: model.plies + 1 }, chosen)
         }
     }
 
@@ -949,7 +1137,7 @@ confirm_promo = |model| {
     match List.first(candidates) {
         Ok(chosen) => {
             after = apply_move(model_pos(model), chosen)
-            complete_turn({ ..model, board: after.board, castling: after.castling, ep: after.ep, selected: 0, promo: 0, plies: model.plies + 1 })
+            complete_turn(model, { ..model, board: after.board, castling: after.castling, ep: after.ep, selected: 0, promo: 0, plies: model.plies + 1 }, chosen)
         }
 
         Err(_) => { ..model, promo: 0 }
@@ -985,20 +1173,95 @@ promo_letter = |choice|
         "N"
     }
 
-## A player's move is on the board and the turn passes. If the side
-## now to move is mated, the mover wins; if it is stalemated, the game
-## is drawn. If that side has no player, the AI replies at once.
-## `phase` is white's result: "won" when white mates, "lost" when
-## black does.
-complete_turn : Model -> Model
-complete_turn = |model| {
+## The human side when exactly one seat is held (the arcade game
+## against the AI), or "" for two humans / no humans.
+human_side : Model -> Str
+human_side = |model|
+    if model.white.pid != 0 and model.black.pid == 0 {
+        "white"
+    } else if model.black.pid != 0 and model.white.pid == 0 {
+        "black"
+    } else {
+        ""
+    }
+
+## Points for a human move against the AI: a tenth of the captured
+## material, promotion value, and 25 for giving check. The win bonus
+## itself is paid in `finish`.
+move_award : Model, Model, Move -> U64
+move_award = |before, after, move|
+    if human_side(before) != before.turn {
+        0
+    } else {
+        piece = cell_at(before.board, move.from)
+        landed = cell_at(before.board, move.to)
+        captured =
+            if is_pawn(piece) and before.ep < 64 and move.to == before.ep and landed == empty_cell and (move.to % 8) != (move.from % 8) {
+                100
+            } else {
+                piece_value(landed)
+            }
+        promo_points = if move.promo != 0 { (piece_value(move.promo) - 100) / 10 } else { 0 }
+        check_points = if in_check(after.board, enemy_of(before.turn)) { 25 } else { 0 }
+        captured / 10 + promo_points + check_points
+    }
+
+## A game ends: pay the win bonus and move the ladder. Beating the
+## AI raises the level for the next game (cap 3); losing to it eases
+## the level down (floor 1); a draw pays 100 and holds the level.
+## Two-human games keep level and score untouched.
+finish : Model, Str, Str -> Model
+finish = |model, phase, winner| {
+    human = human_side(model)
+    if human == "" {
+        { ..model, phase: phase, winner: winner }
+    } else if phase == "draw" {
+        { ..model, phase: phase, winner: winner, score: model.score + 100, note: "draw +100 - [New] for another" }
+    } else if winner == human {
+        raised = if model.level < 3 { model.level + 1 } else { 3 }
+        { ..model, phase: phase, winner: winner, score: model.score + 250 * model.level, level: raised, note: "win +${(250 * model.level).to_str()} - level ${raised.to_str()} next" }
+    } else {
+        eased = if model.level > 1 { model.level - 1 } else { 1 }
+        { ..model, phase: phase, winner: winner, level: eased, note: "AI wins - level ${eased.to_str()} next, [New]" }
+    }
+}
+
+## A player's move is on the board and the turn passes. The position
+## before the move becomes the undo checkpoint. If the side now to
+## move is mated, the mover wins; if stalemated, drawn. If that side
+## has no player, the AI replies at once.
+complete_turn : Model, Model, Move -> Model
+complete_turn = |before, model, move| {
     mover = model.turn
-    passed = { ..model, turn: enemy_of(mover), note: "" }
+    checkpoint =
+        if seat_of(before, mover).pid != 0 {
+            {
+                ..model,
+                has_prev: 1,
+                prev_board: before.board,
+                prev_castling: before.castling,
+                prev_ep: before.ep,
+                prev_plies: before.plies,
+                prev_rng: before.rng,
+                prev_score: before.score,
+                prev_turn: before.turn,
+            }
+        } else {
+            model
+        }
+    passed = {
+        ..checkpoint,
+        turn: enemy_of(mover),
+        note: "",
+        resign_arm: 0,
+        last: "${mover} ${move_name(move)}",
+        score: model.score + move_award(before, model, move),
+    }
     status = position_status(model_pos(passed), passed.turn)
     if status == "checkmate" {
-        { ..passed, phase: "checkmate", winner: mover }
+        finish(passed, "checkmate", mover)
     } else if status == "stalemate" {
-        { ..passed, phase: "draw", winner: "" }
+        finish(passed, "draw", "")
     } else if seat_of(passed, passed.turn).pid == 0 {
         ai_turn(passed)
     } else {
@@ -1006,21 +1269,22 @@ complete_turn = |model| {
     }
 }
 
-## The weak AI moves for the side to move.
+## The AI moves for the side to move, at the model's level.
 ai_turn : Model -> Model
 ai_turn = |model| {
     side = model.turn
     if List.is_empty(legal_moves(model_pos(model), side)) {
         model
     } else {
-        choice = ai_choose(model_pos(model), model.rng, side)
+        choice = ai_choose(model_pos(model), model.rng, side, model.level)
         after = apply_move(model_pos(model), choice.move)
-        settled = { ..model, board: after.board, castling: after.castling, ep: after.ep, rng: choice.rng, plies: model.plies + 1, turn: enemy_of(side), selected: 0, promo: 0 }
+        last = if model.last == "" { "AI ${move_name(choice.move)}" } else { "${model.last}  AI ${move_name(choice.move)}" }
+        settled = { ..model, board: after.board, castling: after.castling, ep: after.ep, rng: choice.rng, plies: model.plies + 1, turn: enemy_of(side), selected: 0, promo: 0, resign_arm: 0, last: last }
         status = position_status(model_pos(settled), settled.turn)
         if status == "checkmate" {
-            { ..settled, phase: "checkmate", winner: side }
+            finish(settled, "checkmate", side)
         } else if status == "stalemate" {
-            { ..settled, phase: "draw", winner: "" }
+            finish(settled, "draw", "")
         } else {
             settled
         }
@@ -1073,13 +1337,59 @@ score_move = |pos, move| {
     captured_value + promo_bonus + advance
 }
 
-## Pick a move for `side`. One draw in four plays a uniformly random
-## legal move (the blunder draw). Otherwise the highest one-ply
-## score wins, with uniform jitter of 0..40 on every score — enough
-## that the AI regularly prefers a worse capture or a pointless
-## advance, and never enough to make it look ahead.
-ai_choose : Pos, U64, Str -> { move : Move, rng : U64 }
-ai_choose = |pos, rng, side| {
+## Material on the board for a side, in centipawns (king excluded).
+material : Str, Str -> U64
+material = |board, side|
+    List.fold(Str.to_utf8(board), 0, |acc, cell|
+        if side_of(cell) == side {
+            acc + piece_value(cell)
+        } else {
+            acc
+        })
+
+material_diff_text : Str -> Str
+material_diff_text = |board| {
+    white = material(board, "white")
+    black = material(board, "black")
+    if white >= black {
+        "+${((white - black) / 100).to_str()}"
+    } else {
+        "-${((black - white) / 100).to_str()}"
+    }
+}
+
+## Level-aware move score. Level 1 is the original one-ply greed.
+## Level 2 halves the opponent's best reply capture against the
+## gain; level 3 subtracts it in full, pays for check and mate, and
+## avoids stalemating a won position. Offset by 10000 so the U64
+## score never underflows.
+score_move_level : Pos, Move, U64, Str -> U64
+score_move_level = |pos, move, level, side|
+    if level <= 1 {
+        score_move(pos, move)
+    } else {
+        after = apply_move(pos, move)
+        enemy = enemy_of(side)
+        replies = legal_moves(after, enemy)
+        best_reply = List.fold(replies, 0, |acc, reply|
+            if score_move(after, reply) > acc {
+                score_move(after, reply)
+            } else {
+                acc
+            })
+        penalty = if level == 2 { best_reply / 2 } else { best_reply }
+        check_bonus = if in_check(after.board, enemy) { if level == 2 { 50 } else { 150 } } else { 0 }
+        mate_bonus = if List.is_empty(replies) and in_check(after.board, enemy) { 5000 } else { 0 }
+        stale_penalty = if List.is_empty(replies) and !in_check(after.board, enemy) { 400 } else { 0 }
+        10000 + score_move(pos, move) + check_bonus + mate_bonus - penalty - stale_penalty
+    }
+
+## Pick a move for `side` at a level. Level 1: one draw in four is a
+## uniformly random legal move, jitter 0..40. Level 2: one in ten,
+## jitter 0..15, reply-aware at half weight. Level 3: no blunder
+## draw, jitter 0..5, full reply awareness.
+ai_choose : Pos, U64, Str, U64 -> { move : Move, rng : U64 }
+ai_choose = |pos, rng, side, level| {
     moves = legal_moves(pos, side)
     fallback = { from: 0, to: 0, promo: 0 }
     first_move = match List.first(moves) {
@@ -1089,7 +1399,7 @@ ai_choose = |pos, rng, side| {
     rng_drawn = xorshift(rng)
     if List.is_empty(moves) {
         { move: fallback, rng: rng_drawn }
-    } else if rng_drawn % 4 == 0 {
+    } else if (level == 1 and rng_drawn % 4 == 0) or (level == 2 and rng_drawn % 10 == 0) {
         picked = match List.get(moves, (rng_drawn / 4) % List.len(moves)) {
             Ok(move) => move
             Err(_) => first_move
@@ -1101,7 +1411,7 @@ ai_choose = |pos, rng, side| {
             { rng: rng_drawn, best: first_move, best_score: 0, seen: 0 },
             |acc, move| {
                 drawn = xorshift(acc.rng)
-                score = score_move(pos, move) + (drawn % 41)
+                score = score_move_level(pos, move, level, side) + (drawn % (if level == 1 { 41 } else if level == 2 { 16 } else { 6 }))
                 if acc.seen == 0 or score > acc.best_score {
                     { rng: drawn, best: move, best_score: score, seen: acc.seen + 1 }
                 } else {
@@ -1126,10 +1436,22 @@ xorshift = |state| {
 # --- rendering ---------------------------------------------------------------
 
 frame_width : U64
-frame_width = 28
+frame_width = 44
 
 frame_height : U64
-frame_height = 13
+frame_height = 16
+
+## Button rows declared in the view text; the shared
+## default-controls deck parses these bracketed labels, and each
+## label canonicalises to the same logged key as the keyboard.
+nav_buttons : Str
+nav_buttons = "[Up] [Down] [Left] [Right] [Select]"
+
+core_buttons : Str
+core_buttons = "[Hint] [Undo] [Resign] [Level] [New]"
+
+promo_buttons : Str
+promo_buttons = "[Prev] [Next] [Select] promote" 
 
 plain : { fg : U8, bg : U8, bold : Bool }
 plain = { fg: 0, bg: 0, bold: Bool.False }
@@ -1145,7 +1467,7 @@ layout = |model, _width, _height| view(model)
 
 frame : Model -> Screen
 frame = |model| {
-    hud = "CHESS  WHITE ${count_side(model.board, "white").to_str()}  BLACK ${count_side(model.board, "black").to_str()}"
+    hud = "CHESS LV${model.level.to_str()} ${level_name(model.level)} SCORE ${model.score.to_str()} MAT ${material_diff_text(model.board)} MOVE ${(model.plies / 2 + 1).to_str()}"
     base = Screen.put_text(Screen.new(frame_width, frame_height), 0, 0, hud, plain)
     header = Screen.put_text(base, 0, 1, "   a  b  c  d  e  f  g  h", plain)
     ranked = List.fold([0, 1, 2, 3, 4, 5, 6, 7], header, |screen, row|
@@ -1159,9 +1481,20 @@ frame = |model| {
     marked = if model.selected == 1 { mark(cells, model.sel, 46) } else { cells }
     cursored = mark(marked, model.cursor, 226)
     status = Screen.put_text(cursored, 0, 10, status_text(model), plain)
-    hint = if model.note == "" { help_text(model) } else { model.note }
-    noted = Screen.put_text(status, 0, 11, hint, plain)
-    Screen.put_text(noted, 0, 12, "W:${short(seat_label(model.white))}  B:${short(seat_label(model.black))}", plain)
+    feedback =
+        if model.note != "" {
+            model.note
+        } else if model.last != "" {
+            "last: ${model.last}"
+        } else {
+            "GOAL: checkmate the AI to level up"
+        }
+    noted = Screen.put_text(status, 0, 11, feedback, plain)
+    seated = Screen.put_text(noted, 0, 12, "W:${short(seat_label(model.white))}  B:${short(seat_label(model.black))}", plain)
+    nav = Screen.put_text(seated, 0, 13, nav_buttons, plain)
+    core = Screen.put_text(nav, 0, 14, core_buttons, plain)
+    footer = if model.promo == 1 { "${promo_buttons} ${promo_letter(model.promo_choice)}" } else { help_text(model) }
+    Screen.put_text(core, 0, 15, footer, plain)
 }
 
 ## Who plays a side: the seated player's name, or the AI.
@@ -1233,12 +1566,20 @@ status_text = |model| {
         if versus { "WHITE WINS BY CHECKMATE!" } else if black_solo { "CHECKMATE - AI WINS" } else { "YOU WIN BY CHECKMATE!" }
     } else if model.phase == "checkmate" and model.winner == "black" {
         if versus { "BLACK WINS BY CHECKMATE!" } else if black_solo { "YOU WIN BY CHECKMATE!" } else { "CHECKMATE - AI WINS" }
+    } else if model.phase == "resigned" and model.winner == "white" {
+        "BLACK RESIGNED - WHITE WINS"
+    } else if model.phase == "resigned" {
+        "WHITE RESIGNED - BLACK WINS"
     } else if model.phase == "draw" {
         "STALEMATE - DRAW"
     } else if model.promo == 1 {
-        "PROMOTE: ${promo_letter(model.promo_choice)} (arrows+ENTER)"
+        "PROMOTE: ${promo_letter(model.promo_choice)} ([Prev] [Next] [Select])"
+    } else if in_check(model.board, model.turn) and model.selected == 1 {
+        "CHECK! pick a landing that answers it"
+    } else if in_check(model.board, model.turn) {
+        "CHECK! ${model.turn} must answer it"
     } else if model.selected == 1 {
-        "selected: pick a landing"
+        "selected ${square_name(model.sel)}: pick a landing"
     } else if versus or black_solo {
         "${model.turn} to play"
     } else {
@@ -1249,18 +1590,18 @@ status_text = |model| {
 help_text : Model -> Str
 help_text = |model|
     if model.phase == "playing" {
-        "arrows move, ENTER select"
+        "keys: arrows/WASD H U X L R, or e2e4"
     } else {
-        "ENTER for a new game"
+        "[New] another game  [Undo] take back"
     }
 
 # --- records, wants, snapshot --------------------------------------------------
 
 result_outcome : Model -> Str
 result_outcome = |model|
-    if model.phase == "checkmate" and model.winner == "white" {
+    if (model.phase == "checkmate" or model.phase == "resigned") and model.winner == "white" {
         "white_wins"
-    } else if model.phase == "checkmate" and model.winner == "black" {
+    } else if (model.phase == "checkmate" or model.phase == "resigned") and model.winner == "black" {
         "black_wins"
     } else if model.phase == "draw" {
         "draw"
@@ -1274,6 +1615,10 @@ result_summary = |model|
         "White wins by checkmate in ${model.plies.to_str()} plies"
     } else if model.phase == "checkmate" and model.winner == "black" {
         "Black wins by checkmate in ${model.plies.to_str()} plies"
+    } else if model.phase == "resigned" and model.winner == "white" {
+        "Black resigns; white wins in ${model.plies.to_str()} plies"
+    } else if model.phase == "resigned" {
+        "White resigns; black wins in ${model.plies.to_str()} plies"
     } else if model.phase == "draw" {
         "Draw by stalemate in ${model.plies.to_str()} plies"
     } else {
@@ -1306,6 +1651,11 @@ records = |model| encode_or_crash(
         { key: "plies", value: RocJson.Number(model.plies.to_str()) },
         { key: "turn", value: RocJson.String(model.turn) },
         { key: "board", value: RocJson.String(model.board) },
+        { key: "level", value: RocJson.Number(model.level.to_str()) },
+        { key: "score", value: RocJson.Number(model.score.to_str()) },
+        { key: "last_move", value: RocJson.String(model.last) },
+        { key: "material_white", value: RocJson.Number(material(model.board, "white").to_str()) },
+        { key: "material_black", value: RocJson.Number(material(model.board, "black").to_str()) },
         { key: "white_player", value: RocJson.String(seat_label(model.white)) },
         { key: "black_player", value: RocJson.String(seat_label(model.black)) },
         {
@@ -1350,6 +1700,18 @@ snapshot = |model| encode_or_crash(
         { key: "white_name", value: RocJson.String(model.white.name) },
         { key: "black_pid", value: RocJson.Number(model.black.pid.to_str()) },
         { key: "black_name", value: RocJson.String(model.black.name) },
+        { key: "level", value: RocJson.Number(model.level.to_str()) },
+        { key: "score", value: RocJson.Number(model.score.to_str()) },
+        { key: "last", value: RocJson.String(model.last) },
+        { key: "has_prev", value: RocJson.Number(model.has_prev.to_str()) },
+        { key: "prev_board", value: RocJson.String(model.prev_board) },
+        { key: "prev_castling", value: RocJson.Number(model.prev_castling.to_str()) },
+        { key: "prev_ep", value: RocJson.Number(model.prev_ep.to_str()) },
+        { key: "prev_plies", value: RocJson.Number(model.prev_plies.to_str()) },
+        { key: "prev_rng", value: RocJson.Number(model.prev_rng.to_str()) },
+        { key: "prev_score", value: RocJson.Number(model.prev_score.to_str()) },
+        { key: "prev_turn", value: RocJson.String(model.prev_turn) },
+        { key: "resign_arm", value: RocJson.Number(model.resign_arm.to_str()) },
     ]),
 )
 
@@ -1365,13 +1727,15 @@ restore = |text|
             phase =
                 if raw_phase == "checkmate" or raw_phase == "won" or raw_phase == "lost" {
                     "checkmate"
+                } else if raw_phase == "resigned" {
+                    "resigned"
                 } else if raw_phase == "draw" {
                     "draw"
                 } else {
                     "playing"
                 }
             winner =
-                if phase != "checkmate" {
+                if phase != "checkmate" and phase != "resigned" {
                     ""
                 } else if raw_winner == "white" or raw_winner == "black" {
                     raw_winner
@@ -1400,14 +1764,28 @@ restore = |text|
                 black: restored_seat(event, "black_pid", "black_name"),
                 roster: [],
                 note: "",
+                level: clamp(num_field(event, "level", fresh.level), 1, 3),
+                score: num_field(event, "score", fresh.score),
+                last: sanitize(string_field(event, "last")),
+                has_prev: if num_field(event, "has_prev", fresh.has_prev) == 1 { 1 } else { 0 },
+                prev_board: board_field_key(event, "prev_board"),
+                prev_castling: clamp(num_field(event, "prev_castling", fresh.prev_castling), 0, 15),
+                prev_ep: clamp(num_field(event, "prev_ep", fresh.prev_ep), 0, 64),
+                prev_plies: num_field(event, "prev_plies", fresh.prev_plies),
+                prev_rng: num_field(event, "prev_rng", fresh.prev_rng),
+                prev_score: num_field(event, "prev_score", fresh.prev_score),
+                prev_turn: if string_field(event, "prev_turn") == "black" { "black" } else { "white" },
+                resign_arm: if num_field(event, "resign_arm", fresh.resign_arm) == 1 { 1 } else { 0 },
             }
         }
     }
 
 ## A restored board must be exactly 64 cells of piece bytes; anything
 ## else falls back to the opening position.
-board_field = |event| {
-    text = string_field(event, "board")
+board_field = |event| board_field_key(event, "board")
+
+board_field_key = |event, key| {
+    text = string_field(event, key)
     bytes = Str.to_utf8(text)
     valid = List.fold(bytes, Bool.True, |acc, byte|
         acc and (byte == empty_cell or is_white(byte) or is_black(byte)))
@@ -1700,7 +2078,7 @@ ai_pos = { board: ai_board, castling: 0, ep: 64 }
 # One ply of greed: capturing the queen dwarfs any quiet push.
 expect score_move(ai_pos, { from: 27, to: 36, promo: 0 }) > score_move(ai_pos, { from: 27, to: 35, promo: 0 }) + 100
 
-ai_open = ai_choose(start_pos, 7, "black")
+ai_open = ai_choose(start_pos, 7, "black", 1)
 
 # Whatever the jitter or the blunder draw picks, it is a legal move.
 expect List.any(legal_moves(start_pos, "black"), |move| move == ai_open.move)
@@ -1815,8 +2193,10 @@ expect fools_mate.phase == "checkmate" and fools_mate.winner == "black" and fool
 expect Str.contains(records(fools_mate), "\"outcome\":\"black_wins\"")
 expect Str.contains(records(fools_mate), "\"result_kind\":\"match\"")
 
-# Illegal UCI move refused without mutating board, plies, or turn.
-expect update(both_seated, 7, "e2e5") == both_seated
+# Illegal UCI move refused without mutating board, plies, or turn,
+# but now says so instead of failing silently.
+expect update(both_seated, 7, "e2e5").board == both_seated.board and update(both_seated, 7, "e2e5").plies == 0 and update(both_seated, 7, "e2e5").turn == "white"
+expect Str.contains(update(both_seated, 7, "e2e5").note, "illegal")
 
 # A black pawn promotes to black's own queen.
 black_promo = confirm_promo({ ..both_seated, board: board_from_rows(["....k...", "........", "........", "........", "........", "........", "p.......", "....K..."]), castling: 0, ep: 64, turn: "black", selected: 1, sel: 48, cursor: 56, promo: 1 })
@@ -1836,3 +2216,117 @@ expect restore(snapshot({ ..both_seated, white: { pid: 7, name: "a\"b" } })).whi
 
 # Oracle: legal opening squares from the known positions above.
 expect List.any(tap_choices(picked), |i| i == 36) and List.any(tap_choices(picked), |i| i == 44)
+
+# --- arcade loop: buttons, aliases, score, levels, undo, resign -----------------
+#
+# The view declares the navigation and core buttons for the shared
+# default-controls deck; every alias canonicalises to its logged key,
+# so alias and key produce the identical model.
+
+expect Str.contains(nav_buttons, "[Up]") and Str.contains(nav_buttons, "[Select]")
+expect Str.contains(core_buttons, "[Hint]") and Str.contains(core_buttons, "[Undo]") and Str.contains(core_buttons, "[Resign]") and Str.contains(core_buttons, "[Level]") and Str.contains(core_buttons, "[New]")
+expect Str.contains(promo_buttons, "[Prev]") and Str.contains(promo_buttons, "[Next]")
+
+expect update(both_seated, 7, "[Up]") == update(both_seated, 7, "w")
+expect update(both_seated, 7, "down") == update(both_seated, 7, "s")
+expect update(both_seated, 7, "[Left]") == update(both_seated, 7, "a")
+expect update(both_seated, 7, "Right") == update(both_seated, 7, "d")
+expect update(both_seated, 7, "[Select]") == update(both_seated, 7, " ")
+expect update(both_seated, 7, "[Hint]") == update(both_seated, 7, "h")
+expect update(both_seated, 7, "level") == update(both_seated, 7, "l")
+expect update(both_seated, 7, "[New]") == update(both_seated, 7, "r")
+expect update(both_seated, 7, "reset") == update(both_seated, 7, "r")
+
+promo_alias_start = { ..both_seated, promo: 1, promo_choice: 0, selected: 1, sel: 8, cursor: 0 }
+
+expect update(promo_alias_start, 7, "[Next]") == update(promo_alias_start, 7, "d")
+expect update(promo_alias_start, 7, "prev") == update(promo_alias_start, 7, "a")
+
+# Material and last-move feedback are on the record.
+expect material(start_board, "white") == 3900 and material(start_board, "black") == 3900
+expect material_diff_text(start_board) == "+0"
+expect Str.contains(solo_uci.last, "white e2-e4") and Str.contains(solo_uci.last, "AI")
+expect Str.contains(records(solo_uci), "\"level\":1") and Str.contains(records(solo_uci), "\"last_move\"")
+
+# Illegal confirms explain themselves; confirming another own piece
+# reselects it instead of doing nothing.
+expect Str.contains(confirm({ ..init(0), cursor: 36 }).note, "pick one of")
+expect Str.contains(confirm({ ..init(0), selected: 1, sel: 52, cursor: 35 }).note, "illegal landing")
+expect confirm({ ..init(0), selected: 1, sel: 52, cursor: 53 }).sel == 53
+
+# Check is announced, not just recorded.
+check_board = board_from_rows(["....k...", "........", "........", "........", ".......q", "........", "P.......", "....K..."])
+
+expect in_check(check_board, "white")
+expect Str.contains(status_text({ ..init(0), board: check_board }), "CHECK!")
+
+# Hint pre-selects a legal move, costs 10, and [Select] plays it
+# (the AI then replies, so two plies land).
+hinted = hint_press({ ..init(0), score: 50 })
+hint_played = confirm(hinted)
+
+expect hinted.selected == 1 and hinted.score == 40 and Str.contains(hinted.note, "hint")
+expect List.any(legal_moves(start_pos, "white"), |move| move.from == hinted.sel and move.to == hinted.cursor)
+expect hint_played.plies == 2 and hint_played.phase == "playing"
+
+# Level cycles 1 -> 2 -> 3 -> 1 and names itself.
+expect level_press(init(0)).level == 2 and level_press(level_press(init(0))).level == 3
+expect level_press(level_press(level_press(init(0)))).level == 1
+
+# Level 3 refuses a defended pawn that level-1 greed takes: the black
+# queen can capture the pawn on e4, but the white rook on the same rank
+# recaptures the queen. Stepping aside to c4 instead hangs nothing --
+# the pawn attacks d5 and f5, not c4, and the rook's rank is blocked
+# by its own pawn -- so White's best reply is only the pawn push.
+hang_board = board_from_rows(["k.......", "........", "........", "........", "...qP..R", "........", "........", "K......."])
+hang_pos = { board: hang_board, castling: 0, ep: 64 }
+
+expect score_move(hang_pos, { from: 35, to: 36, promo: 0 }) > score_move(hang_pos, { from: 35, to: 34, promo: 0 })
+expect score_move_level(hang_pos, { from: 35, to: 36, promo: 0 }, 3, "black") < score_move_level(hang_pos, { from: 35, to: 34, promo: 0 }, 3, "black")
+expect List.any(legal_moves(start_pos, "black"), |move| move == ai_choose(start_pos, 7, "black", 3).move)
+
+# Undo takes back the human move and the AI reply together.
+solo_undone = update(solo_uci, 7, "[Undo]")
+
+expect solo_undone.board == start_board and solo_undone.plies == 0 and solo_undone.turn == "white"
+expect update(solo_uci, 7, "u") == solo_undone
+expect Str.contains(undo_press(init(0)).note, "nothing to undo")
+
+# Resign is two presses, any other key disarms it, and it is a
+# terminal route with a winner, an outcome, and a way back.
+resign_armed = update(solo_uci, 7, "x")
+resign_disarmed = update(update(solo_uci, 7, "x"), 7, "w")
+resigned = update(resign_armed, 7, "[Resign]")
+
+expect resign_armed.phase == "playing" and resign_disarmed.resign_arm == 0
+expect resigned.phase == "resigned" and resigned.winner == "black"
+expect Str.contains(records(resigned), "\"outcome\":\"black_wins\"")
+expect Str.contains(status_text(resigned), "RESIGNED")
+expect update(resigned, 7, "[Undo]").phase == "playing"
+expect update(resigned, 7, "[New]").board == start_board
+
+# Route to a terminal outcome against the AI: scholar's-mate finish
+# pays the win bonus, raises the level, and [New] keeps both.
+solo_mate_start = { ..white_seated, board: mate6.board, castling: mate6.castling, ep: mate6.ep }
+solo_mate = update(solo_mate_start, 7, "h5f7")
+solo_next = update(solo_mate, 7, "[New]")
+
+expect solo_mate.phase == "checkmate" and solo_mate.winner == "white"
+expect solo_mate.level == 2 and solo_mate.score >= 250
+expect solo_next.phase == "playing" and solo_next.board == start_board
+expect solo_next.level == 2 and solo_next.score == solo_mate.score
+
+# Capture points: a solo queen takes a pawn for 10 points (plus the
+# AI reply landing before control returns).
+capture_start = { ..white_seated, board: board_from_rows(["....k...", "........", "........", "...p....", "....Q...", "........", "........", "....K..."]), castling: 0, ep: 64 }
+captured = update(capture_start, 7, "e4d5")
+
+expect captured.score >= 10 and captured.turn == "white" and captured.plies == 2
+
+# Snapshot round-trip carries the arcade state, and an old snapshot
+# without the new fields restores at level 1 with no score.
+arcade_state = { ..solo_mate, note: "", roster: [] }
+
+expect restore(snapshot(arcade_state)) == arcade_state
+expect restore("{\"board\":\"${start_board}\"}").level == 1 and restore("{\"board\":\"${start_board}\"}").score == 0
+expect restore(snapshot(resigned)).phase == "resigned" and restore(snapshot(resigned)).winner == "black"

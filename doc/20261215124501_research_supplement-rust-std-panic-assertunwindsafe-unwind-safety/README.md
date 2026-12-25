@@ -29,3 +29,6 @@ In Rust's standard library (`std::panic`), `UnwindSafe` and `RefUnwindSafe` are 
 - Rust Standard Library Documentation, _`std::panic::AssertUnwindSafe`_: https://doc.rust-lang.org/std/panic/struct.AssertUnwindSafe.html
 - Rust Standard Library Documentation, _`std::panic::UnwindSafe`_: https://doc.rust-lang.org/std/panic/trait.UnwindSafe.html
 - Rust Standard Library Documentation, _`std::panic::RefUnwindSafe`_: https://doc.rust-lang.org/std/panic/trait.RefUnwindSafe.html
+- Rust Standard Library Documentation, _`std::panic::AssertUnwindSafe`_: https://doc.rust-lang.org/std/panic/struct.AssertUnwindSafe.html
+- Rust Standard Library Documentation, _`std::panic::UnwindSafe`_: https://doc.rust-lang.org/std/panic/trait.UnwindSafe.html
+- Rust Standard Library Documentation, _`std::panic::RefUnwindSafe`_: https://doc.rust-lang.org/std/panic/trait.RefUnwindSafe.html

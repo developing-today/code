@@ -1,3 +1,4 @@
+import lib.RocText
 import lib.Line
 import lib.Viewer
 import live.Seed
@@ -50,6 +51,7 @@ Model : {
     solo_blasts : List(U64),
     solo_last_band : Str,
     solo_bearing : Str,
+    hints : U64,
     p1 : Sub,
     p2 : Sub,
     turn : U64,
@@ -125,12 +127,6 @@ abs_diff = |a, b| if a > b { a - b } else { b - a }
 manhattan : U64, U64, U64, U64 -> U64
 manhattan = |x1, y1, x2, y2| abs_diff(x1, x2) + abs_diff(y1, y2)
 
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bs| match Str.from_utf8(bs) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 draw_range : Seed.State, U64 -> { seed : Seed.State, value : U64 }
 draw_range = |st, bound| match Seed.bounded(st, bound) {
     Ok(res) => res
@@ -138,7 +134,7 @@ draw_range = |st, bound| match Seed.bounded(st, bound) {
 }
 
 col_letter : U64 -> Str
-col_letter = |x| bytes_to_str([65 + x.to_u8_wrap()])
+col_letter = |x| RocText.text_of([65 + x.to_u8_wrap()])
 
 coord_label : U64, U64 -> Str
 coord_label = |x, y| "${col_letter(x)}${(y + 1).to_str()}"
@@ -398,9 +394,9 @@ start = |seed, mode, difficulty| {
     s1 = make_duel_sub(1, ridges, rng0, 0, 5)
     s2 = make_duel_sub(2, ridges, s1.seed, 6, grid_w - 1)
     notice = if md == 0 {
-        "Solo Hunt: Move WASD, X ping, F depth charge, Z hydrophone. U=Duel, V=Diff."
+        "Solo Hunt: Move WASD, X ping, F depth charge, Z hydrophone, H hint (-25). U=Duel, V=Diff."
     } else {
-        "2P Ping Duel (p1 turn): WASD move, X ping (exposes sector!), F torpedo, Z decoy."
+        "2P Ping Duel (p1 turn): WASD move, X ping (exposes sector!), F torpedo, Z decoy, H hint (-25)."
     }
     {
         seed,
@@ -417,6 +413,7 @@ start = |seed, mode, difficulty| {
         solo_blasts: [],
         solo_last_band: "NONE",
         solo_bearing: "NONE",
+        hints: 0,
         p1: s1.sub,
         p2: s2.sub,
         turn: 1,
@@ -454,8 +451,14 @@ duel_score = |m|
     else if m.phase == "p2" { 500 + m.p2.hp * 100 + m.p2.torpedoes * 25 }
     else { (3 - m.p2.hp) * 100 }
 
+## Live score: base score minus 25 per hint used, floored at 0. Shown in
+## view header at all times and in records ("score" / "live_score").
 current_score : Model -> U64
-current_score = |m| if m.mode == 0 { solo_score(m) } else { duel_score(m) }
+current_score = |m| {
+    base = if m.mode == 0 { solo_score(m) } else { duel_score(m) }
+    penalty = m.hints * 25
+    if base > penalty { base - penalty } else { 0 }
+}
 
 phase_code : Str -> U64
 phase_code = |p|
@@ -476,7 +479,11 @@ state_hash = |m| {
         if m.revealed { 1 } else { 0 },
         phase_code(m.phase),
     ]
-    SimSnapshot.hex_u64(SimSnapshot.checksum_u64s(vals))
+    # Legacy SH1 snapshots predate hints: with hints == 0 the hash input is
+    # byte-for-byte the legacy list, so old snapshots still verify. A taped
+    # hint (hints > 0) appends the count so hint use cannot be forged away.
+    hashed = if m.hints == 0 { vals } else { List.append(vals, m.hints) }
+    SimSnapshot.hex_u64(SimSnapshot.checksum_u64s(hashed))
 }
 
 # --- tape append helpers ---------------------------------------------------
@@ -987,7 +994,7 @@ json_extract_str = |bs, key_quoted| {
                 if (List.get(bs, p2) ?? 0) != 34 {
                     ""
                 } else {
-                    bytes_to_str(read_until_quote(bs, p2 + 1, n, []))
+                    RocText.text_of(read_until_quote(bs, p2 + 1, n, []))
                 }
             }
         }
@@ -1064,12 +1071,88 @@ apply_reveal = |m|
         }
     }
 
+seated_or_host : Model, U64 -> Bool
+seated_or_host = |m, pid|
+    m.mode == 0 or pid == 0 or pid == m.p1_pid or pid == m.p2_pid or (m.p1_pid == 0 and m.p2_pid == 0)
+
+next_seed : U64 -> U64
+next_seed = |seed| if seed > 1000000000 { seed % 1000000000 + 1 } else { seed + 1 }
+
+## Next game after a terminal phase: fresh deterministic seed (seed + 1),
+## difficulty + 1 (capped at 3) after a win / decisive duel, same difficulty
+## after a solo loss. Mode is preserved; tape starts empty and the snapshot
+## header carries the new seed/mode/difficulty, so restore stays exact.
+## Mid-game "next" is a no-op (use reset to restart the same seed).
+apply_next : Model, U64 -> Model
+apply_next = |m, pid|
+    if m.phase == "in_progress" or !seated_or_host(m, pid) {
+        m
+    } else {
+        harder = m.phase == "won" or m.phase == "p1" or m.phase == "p2" or m.phase == "draw"
+        ndiff = if harder and m.difficulty < 3 { m.difficulty + 1 } else { m.difficulty }
+        start(next_seed(m.seed), m.mode, ndiff)
+    }
+
+## Hint (taped as canonical "h", -25 live score, no tick/turn spent).
+## Solo: bearing + echo band from the cursor (the info a ping+listen would
+## give, without moving the sub). Duel: tactical advice from public state
+## only -- never the rival's hidden coordinates (zero-leak preserved).
+apply_hint : Model -> Model
+apply_hint = |m|
+    if m.phase != "in_progress" {
+        m
+    } else if m.mode == 0 {
+        sp = sub_pos(m.seed, m.ridges, m.ticks)
+        bearing = quadrant_bearing(m.cx, m.cy, sp.x, sp.y)
+        reading = sonar_reading(m.ridges, m.cx, m.cy, sp.x, sp.y)
+        {
+            ..m,
+            seq: m.seq + 1,
+            hints: m.hints + 1,
+            solo_bearing: bearing,
+            milestone: Bool.False,
+            notice: "HINT (-25 score): screws bearing ${bearing}, echo ${reading.label} from ${coord_label(m.cx, m.cy)}. Ping toward ${bearing}, drop on HOT/DIRECT.",
+            tape: push_tape(m.tape, [104]),
+        }
+    } else {
+        enemy = rival_sub(m)
+        me = active_sub(m)
+        advice = if enemy.last_ping < grid_cells {
+            "rival ping flash is public -- fire on the flash, or move before you ping"
+        } else if me.hp < 3 and me.decoys_left > 0 {
+            "hull damaged -- a decoy (Z) can draw the next enemy ping"
+        } else if me.torpedoes == 0 {
+            "torpedoes dry -- stay silent and win on hull at the turn limit"
+        } else {
+            "pinging exposes your sector -- ping once, then move before firing"
+        }
+        {
+            ..m,
+            seq: m.seq + 1,
+            hints: m.hints + 1,
+            milestone: Bool.False,
+            notice: "HINT (-25 score): ${advice}.",
+            tape: push_tape(m.tape, [104]),
+        }
+    }
+
 update : Model, U64, Str -> Model
 update = |m, pid, raw| {
-    cmd_bytes = trim_end(trim_start(Str.to_utf8(raw)))
-    cmd = bytes_to_str(cmd_bytes)
-    if cmd == "reset" {
-        init(m.seed)
+    # Canonicalise: trim + lowercase, so WASD / word / arrow / [Button]
+    # aliases all tape the same single canonical token and snapshot replay
+    # of any alias spelling stays valid. (Coords parse lowercase too; JSON
+    # player events carry no case-sensitive stored fields.)
+    trimmed = trim_end(trim_start(Str.to_utf8(raw)))
+    cmd_bytes = List.map(trimmed, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
+    cmd = RocText.text_of(cmd_bytes)
+    if cmd == "reset" or cmd == "restart" or cmd == "[reset]" {
+        # Restart same seed, preserving mode + difficulty (snapshot header
+        # already carries both, tape empties, restore stays exact).
+        start(m.seed, m.mode, m.difficulty)
+    } else if cmd == "next" or cmd == "[next]" or cmd == "continue" {
+        apply_next(m, pid)
+    } else if cmd == "undo" or cmd == "[undo]" or cmd == "back" {
+        apply_undo(m, pid)
     } else if List.len(m.tape) + 4 > max_tape_bytes {
         m
     } else if cmd == "as p1" {
@@ -1104,15 +1187,19 @@ update = |m, pid, raw| {
         start(m.seed, 0, m.difficulty)
     } else if cmd == "v" and m.ticks == 0 and List.is_empty(m.tape) {
         start(m.seed, m.mode, 1 + m.difficulty % 3)
+    } else if (cmd == "difficulty 1" or cmd == "difficulty 2" or cmd == "difficulty 3") and m.ticks == 0 and List.is_empty(m.tape) {
+        start(m.seed, m.mode, U8.to_u64((List.last(cmd_bytes) ?? 50) - 48))
     } else if !seat_can_act(m, pid) {
         m
-    } else if cmd == "w" or cmd == "move n" or cmd == "up" {
+    } else if cmd == "h" or cmd == "hint" or cmd == "[hint]" or cmd == "?" {
+        apply_hint(m)
+    } else if cmd == "w" or cmd == "move n" or cmd == "up" or cmd == "north" or cmd == "move north" or cmd == "↑" {
         if m.mode == 0 { solo_move_cursor(m, 0, -1, 119) } else { duel_move(m, 0, -1, 119) }
-    } else if cmd == "s" or cmd == "move s" or cmd == "down" {
+    } else if cmd == "s" or cmd == "move s" or cmd == "down" or cmd == "south" or cmd == "move south" or cmd == "↓" {
         if m.mode == 0 { solo_move_cursor(m, 0, 1, 115) } else { duel_move(m, 0, 1, 115) }
-    } else if cmd == "a" or cmd == "move w" or cmd == "left" {
+    } else if cmd == "a" or cmd == "move w" or cmd == "left" or cmd == "west" or cmd == "move west" or cmd == "←" {
         if m.mode == 0 { solo_move_cursor(m, -1, 0, 97) } else { duel_move(m, -1, 0, 97) }
-    } else if cmd == "d" or cmd == "move e" or cmd == "right" {
+    } else if cmd == "d" or cmd == "move e" or cmd == "right" or cmd == "east" or cmd == "move east" or cmd == "→" {
         if m.mode == 0 { solo_move_cursor(m, 1, 0, 100) } else { duel_move(m, 1, 0, 100) }
     } else if cmd == "x" or cmd == "ping" {
         if m.mode == 0 {
@@ -1233,18 +1320,19 @@ render_ocean = |m| {
 view : Model -> Str
 view = |m| {
     hdr = if m.mode == 0 {
-        "SONAR HUNT [SOLO]  T${m.ticks.to_str()}/${solo_max_turns.to_str()}  CHG ${m.charges.to_str()}  SUB_HP ${m.solo_hp.to_str()}  LAST ${m.solo_last_band}  BRG ${m.solo_bearing}"
+        "SONAR HUNT [SOLO]  SEED ${m.seed.to_str()}  DIFF ${m.difficulty.to_str()}  SCORE ${current_score(m).to_str()}  T${m.ticks.to_str()}/${solo_max_turns.to_str()}  CHG ${m.charges.to_str()}  SUB_HP ${m.solo_hp.to_str()}  LAST ${m.solo_last_band}  BRG ${m.solo_bearing}"
     } else {
         v_lbl = viewer_label(current_viewer(m))
-        "SONAR HUNT [DUEL]  VIEW ${v_lbl}  TURN P${m.turn.to_str()}  T${m.ticks.to_str()}  P1:${m.p1.hp.to_str()}HP(${m.p1.torpedoes.to_str()}T)  P2:${m.p2.hp.to_str()}HP(${m.p2.torpedoes.to_str()}T)"
+        "SONAR HUNT [DUEL]  SEED ${m.seed.to_str()}  DIFF ${m.difficulty.to_str()}  SCORE ${current_score(m).to_str()}  VIEW ${v_lbl}  TURN P${m.turn.to_str()}  T${m.ticks.to_str()}  P1:${m.p1.hp.to_str()}HP(${m.p1.torpedoes.to_str()}T)  P2:${m.p2.hp.to_str()}HP(${m.p2.torpedoes.to_str()}T)"
     }
     ocean = render_ocean(m)
-    hint = if m.mode == 0 {
-        "WASD cursor  X ping  F charge  Z listen  U duel  V diff"
+    controls = if m.mode == 0 {
+        "WASD/arrows cursor  X ping  F charge  Z listen  U duel  V diff"
     } else {
-        "WASD move  X ping  F fire  Z decoy  as p1|p2|spectator  reveal"
+        "WASD/arrows move  X ping  F fire  Z decoy  as p1|p2|spectator  reveal"
     }
-    Str.join_with(List.concat([hdr], List.concat(ocean, [m.notice, hint])), "\n")
+    buttons = "[Hint] [Undo] [Next] [Reset]"
+    Str.join_with(List.concat([hdr], List.concat(ocean, [m.notice, controls, buttons])), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -1378,6 +1466,8 @@ records = |m| {
         "\"difficulty\":${m.difficulty.to_str()}",
         "\"phase\":${Line.json_quote(m.phase)}",
         "\"score\":${score.to_str()}",
+        "\"live_score\":${score.to_str()}",
+        "\"hints\":${m.hints.to_str()}",
         "\"charges\":${m.charges.to_str()}",
         "\"solo_hp\":${m.solo_hp.to_str()}",
         "\"last_band\":${Line.json_quote(m.solo_last_band)}",
@@ -1407,7 +1497,7 @@ records = |m| {
 snapshot : Model -> Str
 snapshot = |m| {
     hash = state_hash(m)
-    "SH1|${m.seed.to_str()}|${m.mode.to_str()}|${m.difficulty.to_str()}|${hash}|${bytes_to_str(m.tape)}"
+    "SH1|${m.seed.to_str()}|${m.mode.to_str()}|${m.difficulty.to_str()}|${hash}|${RocText.text_of(m.tape)}"
 }
 
 split_byte : List(U8), U8 -> List(List(U8))
@@ -1467,8 +1557,8 @@ decode_tape_cmds = |tape, pos, len, acc|
         Ok(acc)
     } else {
         b = List.get(tape, pos) ?? 0
-        if b == 119 or b == 97 or b == 115 or b == 100 or b == 120 or b == 102 or b == 122 or b == 114 {
-            decode_tape_cmds(tape, pos + 1, len, List.append(acc, bytes_to_str([b])))
+        if b == 119 or b == 97 or b == 115 or b == 100 or b == 120 or b == 102 or b == 122 or b == 114 or b == 104 {
+            decode_tape_cmds(tape, pos + 1, len, List.append(acc, RocText.text_of([b])))
         } else if b == 86 and pos + 1 < len {
             v = List.get(tape, pos + 1) ?? 0
             cmd = if v == 49 { "as p1" } else if v == 50 { "as p2" } else if v == 48 { "as spectator" } else { "" }
@@ -1493,6 +1583,59 @@ decode_tape_cmds = |tape, pos, len, acc|
             }
         } else {
             Err(BadTape)
+        }
+    }
+tape_token_len : List(U8), U64, U64 -> U64
+tape_token_len = |tape, pos, len| {
+    b = List.get(tape, pos) ?? 0
+    if b == 119 or b == 97 or b == 115 or b == 100 or b == 120 or b == 102 or b == 122 or b == 114 or b == 104 {
+        1
+    } else if b == 86 and pos + 1 < len {
+        2
+    } else if (b == 80 or b == 68 or b == 74 or b == 76) and pos + 3 < len {
+        4
+    } else {
+        0
+    }
+}
+
+tape_last_token_start : List(U8), U64, U64, U64 -> U64
+tape_last_token_start = |tape, pos, len, last_start|
+    if pos >= len {
+        last_start
+    } else {
+        step = tape_token_len(tape, pos, len)
+        if step == 0 { len } else { tape_last_token_start(tape, pos + step, len, pos) }
+    }
+
+## Undo: truncate the last taped command and replay the rest from the
+## snapshot start state (same replay restore uses). Undo itself is not
+## taped, so the undone model's snapshot is exactly the earlier snapshot.
+## In duel this also rolls back the derived Tactical AI reply. Works after
+## a terminal phase (undo the winning/losing move, or a reveal).
+apply_undo : Model, U64 -> Model
+apply_undo = |m, pid|
+    if List.is_empty(m.tape) or !seated_or_host(m, pid) {
+        m
+    } else {
+        len = List.len(m.tape)
+        cut = tape_last_token_start(m.tape, 0, len, len)
+        if cut >= len {
+            m
+        } else {
+            match decode_tape_cmds(List.take_first(m.tape, cut), 0, cut, []) {
+                Ok(cmds) => List.fold(cmds, start(m.seed, m.mode, m.difficulty), |st, c| {
+                    replay_pid = if Str.starts_with(c, "{") or Str.starts_with(c, "as ") or c == "reveal" or c == "r" {
+                        0
+                    } else if st.turn == 1 {
+                        st.p1_pid
+                    } else {
+                        st.p2_pid
+                    }
+                    update(st, replay_pid, c)
+                })
+                Err(_) => m
+            }
         }
     }
 
@@ -1526,7 +1669,7 @@ restore = |raw| {
                                         }
                                         update(st, replay_pid, c)
                                     })
-                                    expected_hash = bytes_to_str(hash_b)
+                                    expected_hash = RocText.text_of(hash_b)
                                     if state_hash(replayed) == expected_hash and replayed.tape == tape_b {
                                         replayed
                                     } else {
@@ -1548,7 +1691,7 @@ restore = |raw| {
 # --- tests (>= 28 real expects) --------------------------------------------
 
 play_keys : Model, Str -> Model
-play_keys = |m, keys| List.fold(Str.to_utf8(keys), m, |st, b| update(st, 1, bytes_to_str([b])))
+play_keys = |m, keys| List.fold(Str.to_utf8(keys), m, |st, b| update(st, 1, RocText.text_of([b])))
 
 # 1: Seeded bathymetry generates 10..14 thermal ridges across seeds 0, 7, 42
 expect {
@@ -1872,4 +2015,164 @@ expect {
     d0 = update(init(11), 1, "mode duel")
     tampered = { ..d0.p1, init_x: (d0.p1.init_x + 1) % grid_w }
     verify_commit(1, d0.p1) and !verify_commit(1, tampered)
+}
+
+# 32: Hint costs 25 live score, spends no tick/charge, live SCORE in view + records, button row in footer
+expect {
+    m0 = init(0)
+    sp0 = sub_pos(0, m0.ridges, 0)
+    adj0 = if sp0.x > 0 { { x: sp0.x - 1, y: sp0.y } } else { { x: sp0.x + 1, y: sp0.y } }
+    m1 = update(m0, 1, "drop ${coord_label(adj0.x, adj0.y)}")
+    hinted = update(m1, 1, "hint")
+    current_score(m1) == 100
+    and hinted.hints == 1
+    and hinted.ticks == m1.ticks
+    and hinted.charges == m1.charges
+    and current_score(hinted) == 75
+    and Str.contains(hinted.notice, "HINT (-25 score)")
+    and Str.contains(view(hinted), "SCORE 75")
+    and Str.contains(view(hinted), "[Hint] [Undo] [Next] [Reset]")
+    and Str.contains(records(hinted), "\"live_score\":75")
+    and Str.contains(records(hinted), "\"hints\":1")
+}
+
+# 33: Undo truncates last taped command (ping, winning drop); empty-tape undo is a no-op; snapshot stays valid
+expect {
+    m0 = init(7)
+    m1 = play_keys(m0, "wdx")
+    undone = update(m1, 1, "undo")
+    w0 = init(0)
+    sp = sub_pos(0, w0.ridges, 0)
+    won = update(w0, 1, "drop ${coord_label(sp.x, sp.y)}")
+    unwon = update(won, 1, "[Undo]")
+    undone == play_keys(m0, "wd")
+    and restore(snapshot(undone)) == undone
+    and update(m0, 1, "undo") == m0
+    and won.phase == "won"
+    and unwon == w0
+    and unwon.phase == "in_progress"
+}
+
+# 34: Next after win = new seed + harder difficulty; after loss = new seed same difficulty; mid-game next is a no-op; difficulty caps at 3
+expect {
+    w0 = init(0)
+    sp = sub_pos(0, w0.ridges, 0)
+    won = update(w0, 1, "drop ${coord_label(sp.x, sp.y)}")
+    nxt = update(won, 1, "next")
+    lost = List.fold(RocList.indices(24), init(0), |st, _i| update(st, 1, "x"))
+    nxt_lost = update(lost, 1, "[Next]")
+    hard0 = update(init(0), 1, "v")
+    sp_hard = sub_pos(0, hard0.ridges, 0)
+    won_hard = update(hard0, 1, "drop ${coord_label(sp_hard.x, sp_hard.y)}")
+    nxt_hard = update(won_hard, 1, "next")
+    update(w0, 1, "next") == w0
+    and nxt.seed == 1
+    and nxt.difficulty == 3
+    and nxt.mode == 0
+    and nxt.phase == "in_progress"
+    and List.is_empty(nxt.tape)
+    and restore(snapshot(nxt)) == nxt
+    and lost.phase == "lost"
+    and nxt_lost.seed == 1
+    and nxt_lost.difficulty == 2
+    and nxt_hard.seed == 1
+    and nxt_hard.difficulty == 3
+}
+
+# 35: Word/arrow/uppercase/[Button] aliases canonicalise to the same tape token; restart preserves mode + difficulty
+expect {
+    m0 = init(0)
+    north = update(m0, 1, "w")
+    d0 = update(update(init(0), 1, "v"), 1, "u")
+    d1 = update(d0, 1, "x")
+    restarted = update(d1, 1, "[Reset]")
+    update(m0, 1, "up") == north
+    and update(m0, 1, "north") == north
+    and update(m0, 1, "↑") == north
+    and update(m0, 1, "W") == north
+    and north.tape == [119]
+    and update(m0, 1, "[Hint]") == update(m0, 1, "HINT")
+    and update(m0, 1, "h").tape == [104]
+    and d0.mode == 1
+    and d0.difficulty == 3
+    and restarted.mode == 1
+    and restarted.difficulty == 3
+    and restarted.ticks == 0
+    and List.is_empty(restarted.tape)
+    and restore(snapshot(restarted)) == restarted
+    and update(m0, 1, "difficulty 1").difficulty == 1
+    and update(m0, 1, "difficulty 3").difficulty == 3
+}
+
+# 36: Full solo playthrough to completion: hint -> DIRECT ping -> sinking drop -> reveal -> undo reveal -> next (harder) -> win again
+expect {
+    m0 = init(42)
+    hinted = update(m0, 1, "hint")
+    sp0 = sub_pos(42, hinted.ridges, hinted.ticks)
+    pinged = update(hinted, 1, "ping ${coord_label(sp0.x, sp0.y)}")
+    sp1 = sub_pos(42, pinged.ridges, pinged.ticks)
+    won = update(pinged, 1, "drop ${coord_label(sp1.x, sp1.y)}")
+    revealed = update(won, 1, "reveal")
+    unrevealed = update(revealed, 1, "undo")
+    nxt = update(unrevealed, 1, "next")
+    sp_next = sub_pos(nxt.seed, nxt.ridges, 0)
+    won_again = update(nxt, 1, "drop ${coord_label(sp_next.x, sp_next.y)}")
+    Str.contains(pinged.notice, "DIRECT")
+    and won.phase == "won"
+    and current_score(won) > 0
+    and Str.contains(view(won), "SCORE ${current_score(won).to_str()}")
+    and revealed.revealed
+    and unrevealed.phase == "won"
+    and !unrevealed.revealed
+    and nxt.seed == 43
+    and nxt.difficulty == 3
+    and won_again.phase == "won"
+}
+
+# 37: Hint tape round-trips through snapshot/restore; legacy-shaped (no-hint) snapshot tape is unchanged; undoing a hint restores the pre-hint snapshot
+expect {
+    hinted = play_keys(init(7), "wdhxz")
+    legacy = play_keys(init(7), "wdxz")
+    pre_hint = play_keys(init(7), "wd")
+    unhinted = update(play_keys(init(7), "wdh"), 1, "undo")
+    hinted.hints == 1
+    and restore(snapshot(hinted)) == hinted
+    and legacy.hints == 0
+    and Str.contains(snapshot(legacy), "|wdxz")
+    and restore(snapshot(legacy)) == legacy
+    and unhinted == pre_hint
+    and snapshot(unhinted) == snapshot(pre_hint)
+}
+
+# 38: Duel hint leaks no rival coordinate/salt and spends no turn; undo rolls back player ping + derived AI reply
+expect {
+    d0 = update(init(11), 1, "mode duel")
+    hinted = update(d0, 1, "hint")
+    pinged = update(d0, 1, "x")
+    undone = update(pinged, 1, "undo")
+    p2_coord = coord_label(d0.p2.x, d0.p2.y)
+    hinted.hints == 1
+    and hinted.ticks == 0
+    and hinted.turn == 1
+    and Str.contains(hinted.notice, "HINT (-25 score)")
+    and !Str.contains(hinted.notice, p2_coord)
+    and !Str.contains(view(hinted), p2_coord)
+    and !Str.contains(records(hinted), d0.p2.salt.to_str())
+    and pinged.ticks == 2
+    and undone == d0
+}
+
+# 39: Duel played to completion vs Tactical AI, then next starts a harder rematch on a new seed in duel mode
+expect {
+    d0 = update(init(11), 1, "mode duel")
+    tgt = coord_label(d0.p2.x, d0.p2.y)
+    d1 = update(d0, 1, "fire ${tgt}")
+    d2 = update(d1, 1, "fire ${tgt}")
+    nxt = update(d2, 1, "next")
+    d2.phase == "p1"
+    and nxt.mode == 1
+    and nxt.seed == 12
+    and nxt.difficulty == 3
+    and nxt.phase == "in_progress"
+    and restore(snapshot(nxt)) == nxt
 }

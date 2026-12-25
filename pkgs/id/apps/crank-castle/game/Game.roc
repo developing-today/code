@@ -47,6 +47,8 @@ Model : {
     retries : U64,
     notice : Str,
     panel : Str,
+    solo : Bool,
+    paused : Bool,
 }
 
 Game := {}.{
@@ -180,6 +182,8 @@ init_mode = |mode, undos, retries| {
         retries,
         notice: "",
         panel: "",
+        solo: Bool.False,
+        paused: Bool.False,
     }
 }
 
@@ -407,6 +411,8 @@ resolve_beat = |m| {
         retries: m.retries,
         notice,
         panel: "",
+        solo: m.solo,
+        paused: m.paused,
     }
 }
 
@@ -444,6 +450,11 @@ normalize_single = |key|
     else if key == "U" { "u" }
     else if key == "R" { "r" }
     else if key == "H" { "h" }
+    else if key == "left" or key == "<" { "a" }
+    else if key == "right" or key == ">" { "d" }
+    else if key == "brake" or key == "v" { "s" }
+    else if key == "hook" { "x" }
+    else if key == "coil" or key == "^" { "w" }
     else { key }
 
 is_amber_cmd : Str -> Bool
@@ -483,6 +494,28 @@ undo_step = |m|
         }
     }
 
+# Solo CPU plays Blue cooperatively: hook/coil when the floor will
+# land under Blue's ring, otherwise wind toward whichever ring is
+# still open (Amber's first), braking to hold position/drift.
+cpu_order : Model -> Str
+cpu_order = |m| {
+    spec = current_floor(m)
+    target = if !m.amber { spec.left } else { spec.right }
+    # Floor position if Blue brakes: the baseline Amber alone produces.
+    held = position({ ..m, b: "k" })
+    if !m.blue and held == spec.right {
+        "m"
+    } else if !m.blue and m.amber and abs_diff(held, spec.right) == 1 and m.charges > 0 {
+        "i"
+    } else if held < target {
+        "l"
+    } else if held > target {
+        "j"
+    } else {
+        "k"
+    }
+}
+
 update : Model, U64, Str -> Model
 update = |m, _pid, raw_key|
     if List.len(Str.to_utf8(raw_key)) > 512 {
@@ -491,17 +524,20 @@ update = |m, _pid, raw_key|
         key = normalize_single(raw_key)
         if key == "reset" {
             init(0)
+        } else if key == "solo" or key == "cpu" {
+            next = { ..m, solo: !m.solo, notice: if m.solo { "Two players: Blue is human" } else { "Solo: CPU plays Blue" }, panel: "" }
+            if next.solo and next.a != "-" and !over(next) { { ..next, b: cpu_order(next) } } else { next }
         } else if key == "retry" or key == "r" {
-            init_mode(m.mode, m.undos, m.retries + 1)
+            { ..init_mode(m.mode, m.undos, m.retries + 1), solo: m.solo }
         } else if key == "classic" or key == "mode classic" or key == "mode 0" {
-            init_mode(0, 0, 0)
+            { ..init_mode(0, 0, 0), solo: m.solo }
         } else if key == "clockwork" or key == "mode clockwork" or key == "mode 1" {
-            init_mode(1, 0, 0)
+            { ..init_mode(1, 0, 0), solo: m.solo }
         } else if key == "master" or key == "mode master" or key == "mode 2" {
-            init_mode(2, 0, 0)
+            { ..init_mode(2, 0, 0), solo: m.solo }
         } else if key == "mode" {
             next_mode = if m.mode == 0 { 1 } else if m.mode == 1 { 2 } else { 0 }
-            init_mode(next_mode, 0, 0)
+            { ..init_mode(next_mode, 0, 0), solo: m.solo }
         } else if key == "hint" or key == "?" {
             { ..m, panel: "hint" }
         } else if key == "help" or key == "h" {
@@ -512,10 +548,23 @@ update = |m, _pid, raw_key|
             { ..m, panel: "status" }
         } else if key == "undo" or key == "u" {
             undo_step(m)
+        } else if key == "next" {
+            if won(m) { { ..init_mode(if m.mode == 0 { 1 } else if m.mode == 1 { 2 } else { 0 }, 0, 0), solo: m.solo } }
+            else if timed_out(m) { { ..init_mode(m.mode, m.undos, m.retries + 1), solo: m.solo } }
+            else { m }
         } else if over(m) {
             m
+        } else if key == "pause" {
+            { ..m, paused: Bool.True, panel: "" }
+        } else if key == "resume" {
+            { ..m, paused: Bool.False, panel: "" }
+        } else if key == "p" or key == "P" {
+            { ..m, paused: !m.paused, panel: "" }
+        } else if m.paused {
+            m
         } else if is_amber_cmd(key) {
-            { ..m, a: key, notice: "", panel: "" }
+            queued = { ..m, a: key, notice: "", panel: "" }
+            if m.solo { { ..queued, b: cpu_order(queued) } } else { queued }
         } else if is_blue_cmd(key) {
             { ..m, b: key, notice: "", panel: "" }
         } else if !idle(m) and clock(raw_key) {
@@ -672,6 +721,8 @@ status_tip = |m| {
         "VICTORY! Rank ${rank_label(m)} | Score ${total_score(m).to_str()} | retry/reset"
     } else if timed_out(m) {
         "TIME UP! undo last beat, retry mode, or reset"
+    } else if m.paused {
+        "PAUSED - P/pause resume, retry/reset restart"
     } else if m.notice != "" {
         m.notice
     } else if idle(m) {
@@ -693,12 +744,13 @@ view = |m| {
     left_beats = if spec.max_beats >= m.beats { spec.max_beats - m.beats } else { 0 }
     all_done = won(m)
 
-    title_line = "CRANK CASTLE [${spec.label}]   Floor ${m.floors.to_str()}/${spec.total_floors.to_str()}: ${fspec.name}"
+    paused_tag = if m.paused { " PAUSED" } else { "" }
+    title_line = "CRANK CASTLE [${spec.label}]${paused_tag} F${m.floors.to_str()}/${spec.total_floors.to_str()}: ${fspec.name}"
     stats_line = "Beats ${m.beats.to_str()}/${spec.max_beats.to_str()} (${left_beats.to_str()} left)  Hooks ${hooks(m).to_str()}/${total_hooks(m).to_str()}  Coil ${m.charges.to_str()}/${max_charges.to_str()}  x${m.combo.to_str()}"
     score_line = "Score ${total_score(m).to_str()}  Rank ${rank_label(m)}  Par ${spec.par_beats.to_str()}  A[${m.a}] B[${m.b}]"
     mod_line = modifier_label(fspec)
 
-    header_row = "| ${pad_line("AMBER: A/S/D X/W", 29)} | ${pad_line("BLUE: J/K/L M/I", 30)} |"
+    header_row = "| ${pad_line("AMBER: A/S/D X/W", 29)} | ${pad_line(if m.solo { "BLUE: CPU (solo)" } else { "BLUE: J/K/L M/I" }, 30)} |"
     board_rows = List.map([0, 1, 2, 3], |row| {
         a_lane = lane_row(m, row, "A", fspec.left, m.amber or all_done, Bool.True)
         b_lane = lane_row(m, row, "B", fspec.right, m.blue or all_done, Bool.False)
@@ -718,6 +770,8 @@ view = |m| {
         idx_row,
         border_split,
         box_row(status_tip(m)),
+        box_row("Controls: A/S/D/X/W J/K/L/M/I P pause ? hint help"),
+        box_row(if m.paused { "[resume][help][hint][undo][retry][reset]" } else if !over(m) and left_beats <= 5 { "DANGER: only ${left_beats.to_str()} beats left!" } else { "[left][brake][right][hook][coil][solo][hint][undo][next]" }),
     ]
     extra = panel_lines(m)
     footer = [border_heavy]
@@ -729,7 +783,7 @@ layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
 wants = |m|
-    if idle(m) or over(m) {
+    if idle(m) or over(m) or m.paused {
         "{}"
     } else {
         "{\"v\":1,\"subscribe\":[\"time.tick:1200\"],\"requests\":[]}"
@@ -739,21 +793,29 @@ records : Model -> Str
 records = |m| {
     spec = current_spec(m)
     outcome = if won(m) { "won" } else if timed_out(m) { "lost" } else { "in_progress" }
+    paused_json = if m.paused { "true" } else { "false" }
     caught = hooks(m).to_str()
     cap = total_hooks(m).to_str()
     sc = total_score(m).to_str()
     bon = bonus_score(m).to_str()
     rk = rank_label(m)
     summary = "${caught} of ${cap} rings caught (${spec.key}, score ${sc}, rank ${rk})"
-    "{\"floors\":${m.floors.to_str()},\"hooks\":${caught},\"beats\":${m.beats.to_str()},\"gear\":${m.gear.to_str()},\"mode\":\"${spec.key}\",\"score\":${sc},\"bonus\":${bon},\"combo\":${m.combo.to_str()},\"best_combo\":${m.best_combo.to_str()},\"syncs\":${m.syncs.to_str()},\"sprockets\":${m.sprockets.to_str()},\"misses\":${m.misses.to_str()},\"charges\":${m.charges.to_str()},\"par_beats\":${spec.par_beats.to_str()},\"rank\":\"${rk}\",\"undos\":${m.undos.to_str()},\"retries\":${m.retries.to_str()},\"app_result\":{\"app_id\":\"crank-castle\",\"result_kind\":\"completion\",\"players\":[\"Amber\",\"Blue\"],\"score\":${sc},\"outcome\":\"${outcome}\",\"summary\":\"${summary}\"}}"
+    "{\"floors\":${m.floors.to_str()},\"hooks\":${caught},\"beats\":${m.beats.to_str()},\"gear\":${m.gear.to_str()},\"mode\":\"${spec.key}\",\"paused\":${paused_json},\"score\":${sc},\"bonus\":${bon},\"combo\":${m.combo.to_str()},\"best_combo\":${m.best_combo.to_str()},\"syncs\":${m.syncs.to_str()},\"sprockets\":${m.sprockets.to_str()},\"misses\":${m.misses.to_str()},\"charges\":${m.charges.to_str()},\"par_beats\":${spec.par_beats.to_str()},\"rank\":\"${rk}\",\"undos\":${m.undos.to_str()},\"retries\":${m.retries.to_str()},\"app_result\":{\"app_id\":\"crank-castle\",\"result_kind\":\"completion\",\"players\":[\"Amber\",\"Blue\"],\"score\":${sc},\"outcome\":\"${outcome}\",\"summary\":\"${summary}\"}}"
 }
 
 # --- Canonical snapshot & strict malformed-safe restore ---
-# CC2 format: "CC2<mode>:<undos>:<retries>:<tape><a><b>"
+# CC2 format: "CC2<mode>:<undos>:<retries>:<tape><a><b>[P]"
 # Legacy CC1 format is also accepted strictly in Classic mode for compatibility.
 
 snapshot : Model -> Str
-snapshot = |m| "CC2${m.mode.to_str()}:${m.undos.to_str()}:${m.retries.to_str()}:${m.tape}${m.a}${m.b}"
+snapshot = |m| {
+    suffix = if m.paused { "P" } else { "" }
+    if m.solo {
+        "CC3${m.mode.to_str()}:${m.undos.to_str()}:${m.retries.to_str()}:1:${m.tape}${m.a}${m.b}${suffix}"
+    } else {
+        "CC2${m.mode.to_str()}:${m.undos.to_str()}:${m.retries.to_str()}:${m.tape}${m.a}${m.b}${suffix}"
+    }
+}
 
 legacy_cc1 : Model -> Str
 legacy_cc1 = |m| "CC1${m.tape}${m.a}${m.b}"
@@ -906,6 +968,68 @@ restore_cc2 = |text, bytes| {
     }
 }
 
+restore_cc3 : Str, List(U8) -> Model
+restore_cc3 = |text, bytes| {
+    # CC3 = CC2 fields plus a solo flag field before the script.
+    if List.len(bytes) < 12 or List.len(bytes) > 202 {
+        init(0)
+    } else {
+        after_hdr = List.drop_first(bytes, 3)
+        match split_once_colon(after_hdr) {
+            Err(_) => init(0)
+            Ok(p1) => match parse_u64_strict(p1.head) {
+                Err(_) => init(0)
+                Ok(mode) =>
+                    if mode > 2 {
+                        init(0)
+                    } else {
+                        match split_once_colon(p1.tail) {
+                            Err(_) => init(0)
+                            Ok(p2) => match parse_u64_strict(p2.head) {
+                                Err(_) => init(0)
+                                Ok(undos) => match split_once_colon(p2.tail) {
+                                    Err(_) => init(0)
+                                    Ok(p3) => match parse_u64_strict(p3.head) {
+                                        Err(_) => init(0)
+                                        Ok(retries) => match split_once_colon(p3.tail) {
+                                            Err(_) => init(0)
+                                            Ok(p4) =>
+                                                if p4.head != [49] or undos > 999 or retries > 999 or List.len(p4.tail) > mode_spec(mode).max_beats * 3 + 2 or !validate_script(p4.tail) {
+                                                    init(0)
+                                                } else {
+                                                    start = { ..init_mode(mode, undos, retries), solo: Bool.True }
+                                                    candidate = List.fold(p4.tail, start, |prior, b| send_raw(prior, b))
+                                                    if snapshot(candidate) == text { candidate } else { init(0) }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+restore_with_pause : Str, List(U8), (Str, List(U8) -> Model), U64 -> Model
+restore_with_pause = |text, bytes, decode, min_paused_len| {
+    size = List.len(bytes)
+    is_paused = size >= min_paused_len and (List.get(bytes, size - 1) ?? 0) == 80
+    body_bytes = if is_paused { List.drop_last(bytes, 1) } else { bytes }
+    body_text = if is_paused {
+        match Str.from_utf8(body_bytes) {
+            Ok(s) => s
+            Err(_) => ""
+        }
+    } else {
+        text
+    }
+    base = decode(body_text, body_bytes)
+    resumed = if is_paused and !over(base) { { ..base, paused: Bool.True } } else { base }
+    if snapshot(resumed) == text { resumed } else { init(0) }
+}
+
 restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
@@ -913,7 +1037,9 @@ restore = |text| {
     if prefix == Str.to_utf8("CC1") {
         restore_cc1(text, bytes)
     } else if prefix == Str.to_utf8("CC2") {
-        restore_cc2(text, bytes)
+        restore_with_pause(text, bytes, restore_cc2, 11)
+    } else if prefix == Str.to_utf8("CC3") {
+        restore_with_pause(text, bytes, restore_cc3, 13)
     } else {
         init(0)
     }
@@ -1140,3 +1266,63 @@ expect all_ascii_and_narrow(view(update(chimes, 1, "status")))
 expect update(init(0), 1, Str.join_with(List.repeat("a", 513), "")) == init(0)
 # 33. Classic seed invariance and non-empty wants while active
 expect init(0) == init(42) and wants(pending) != "{}" and wants(chimes) == "{}"
+
+# Lane RY oracles: solo CPU queues Blue, words canonicalise, CC3
+# round-trips and CC2 legacy still restores solo-off.
+expect {
+    solo_game = update(init(0), 1, "solo")
+    queued = update(solo_game, 1, "left")
+    solo_game.solo and queued.a == "a" and queued.b != "-"
+}
+expect update(init(0), 1, "left").a == "a" and update(init(0), 1, "hook").a == "x"
+expect {
+    played = play(update(init(0), 1, "solo"), "a.d.x.")
+    restore(snapshot(played)) == played and played.solo
+}
+expect restore(snapshot(first_floor)) == first_floor and !first_floor.solo
+expect str_contains(view(update(init(0), 1, "solo")), "BLUE: CPU (solo)")
+expect str_contains(view(init(0)), "[solo]")
+
+# Lane SF: next climbs after a win; danger warning near the limit.
+expect {
+    danger = { ..init(0), beats: 41, a: "a" }
+    update(chimes, 1, "next").mode == 1
+    and update(init(0), 1, "next") == init(0)
+    and str_contains(view(danger), "DANGER")
+    and str_contains(view(init(0)), "[next]")
+}
+
+# Oracle: pause freezes ticks and orders, drops time.tick subscription,
+# resumes cleanly, persists CC2/CC3 trailing P suffix, and rejects double-P/won-P.
+expect {
+    paused = update(pending, 1, "pause")
+    resumed = update(paused, 1, "resume")
+    toggled = update(resumed, 1, "P")
+    untoggled = update(toggled, 1, "p")
+    solo_paused = update(play(update(init(0), 1, "solo"), "a."), 1, "p")
+    near_end = { ..pending, beats: current_spec(pending).max_beats - 3 }
+    near_end_paused = update(near_end, 1, "pause")
+    paused.paused
+        and !resumed.paused
+        and toggled.paused
+        and !untoggled.paused
+        and update(paused, 0, "tick") == paused
+        and update(paused, 0, "{\"cap\":\"time.tick\"}") == paused
+        and update(paused, 1, "a") == paused
+        and wants(paused) == "{}"
+        and wants(pending) != "{}"
+        and str_contains(view(paused), "PAUSED")
+        and str_contains(view(near_end_paused), "PAUSED")
+        and str_contains(view(near_end_paused), "[resume]")
+        and all_ascii_and_narrow(view(near_end_paused))
+        and str_contains(view(init(0)), "Controls: A/S/D/X/W J/K/L/M/I P pause ? hint help")
+        and all_ascii_and_narrow(view(paused))
+        and all_ascii_and_narrow(view(init(0)))
+        and str_contains(records(paused), "\"paused\":true")
+        and restore(snapshot(paused)) == paused
+        and restore(snapshot(solo_paused)) == solo_paused
+        and restore("${snapshot(paused)}P") == init(0)
+        and restore("${snapshot(chimes)}P") == init(0)
+        and update(paused, 1, "reset") == init(0)
+        and update(chimes, 1, "pause") == chimes
+}

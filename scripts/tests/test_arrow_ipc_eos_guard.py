@@ -1,6 +1,8 @@
 import sys, pathlib, struct, unittest
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from arrow_ipc_eos_guard import *
+
 
 class T(unittest.TestCase):
     def test_append_eos_idempotent(self):
@@ -12,9 +14,12 @@ class T(unittest.TestCase):
         self.assertTrue(check_stream_tail(b"abc", persistent_transport=True))
 
     def test_clean_eof_tolerance_opt_in_only(self):
-        self.assertEqual(check_stream_tail(
-            b"abc", persistent_transport=False,
-            tolerate_eos_at_clean_eof=True), [])
+        self.assertEqual(
+            check_stream_tail(
+                b"abc", persistent_transport=False, tolerate_eos_at_clean_eof=True
+            ),
+            [],
+        )
         self.assertTrue(check_stream_tail(b"abc", persistent_transport=False))
 
     def test_double_eos_flagged(self):
@@ -43,6 +48,7 @@ class T(unittest.TestCase):
         streams, findings = split_multiplexed(b"a" + EOS + b"tail")
         self.assertEqual(streams, [b"a"])
         self.assertTrue(findings)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -38,3 +38,8 @@ This supplement synthesizes lexical rules, key/table disambiguation, inline-tabl
 ## 5. Sources
 
 - [TOML v1.0.0 Specification -- toml.io](https://toml.io/en/v1.0.0)
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Silent config corruption across parsers | Relying on non-standard multi-line inline tables or trailing commas inside `{ ... }` (invalid in TOML v1.0.0) | Use standard `[table]` sections for multi-line structures and validate configs against strict TOML v1.0.0 parsers |
+  | Sub-millisecond timestamp drift or off-by-one rounding | Rounding excess fractional seconds instead of truncating as required by TOML v1.0.0 | Truncate sub-precision fractional seconds during parsing and keep Offset Date-Time distinct from Local Date-Time in schemas |
+  | Ambiguous dotted numeric keys | Writing unquoted numeric dotted keys (e.g., `1.2 = "a"`) that readers mistake for floats | Quote non-identifier keys explicitly and reject duplicate/reopened key definitions during config linting |

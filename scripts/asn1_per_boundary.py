@@ -15,10 +15,17 @@ fragmentation without materializing, and guards PER-visible schema
 range constraints against unversioned edits outside extension
 markers (a tightened range silently changes the wire encoding).
 """
+
 import sys
 
-__all__ = ["encode_length", "decode_length", "fragment_plan",
-           "boundary_vectors", "audit_schema_change", "FRAGMENT"]
+__all__ = [
+    "encode_length",
+    "decode_length",
+    "fragment_plan",
+    "boundary_vectors",
+    "audit_schema_change",
+    "FRAGMENT",
+]
 
 FRAGMENT = 16384
 _MAX_FRAGMENTS_PER_HEADER = 4
@@ -61,7 +68,8 @@ def decode_length(data, offset=0):
             continue
         raise ValueError(
             f"reserved PER length header 0x{first:02X} "
-            "(only 0xC1..0xC4 fragmentation is defined)")
+            "(only 0xC1..0xC4 fragmentation is defined)"
+        )
 
 
 def fragment_plan(n):
@@ -76,8 +84,7 @@ def fragment_plan(n):
     chunks = []
     remaining = n
     while remaining >= FRAGMENT:
-        take = min(remaining // FRAGMENT,
-                   _MAX_FRAGMENTS_PER_HEADER) * FRAGMENT
+        take = min(remaining // FRAGMENT, _MAX_FRAGMENTS_PER_HEADER) * FRAGMENT
         # Leave a remainder determinant even on exact multiples.
         chunks.extend([FRAGMENT] * (take // FRAGMENT))
         remaining -= take
@@ -87,9 +94,10 @@ def fragment_plan(n):
 
 def boundary_vectors():
     """The pinned 16K/64K boundary vectors: n -> determinant hex."""
-    return {n: encode_length(n).hex()
-            for n in (127, 128, 16383, 16384, 16385,
-                      32768, 49152, 65535, 65536, 65537)}
+    return {
+        n: encode_length(n).hex()
+        for n in (127, 128, 16383, 16384, 16385, 32768, 49152, 65535, 65536, 65537)
+    }
 
 
 def audit_schema_change(old, new):
@@ -111,7 +119,8 @@ def audit_schema_change(old, new):
                 findings.append(
                     f"{name}: PER-visible range {prev.get('range')} -> "
                     f"{spec.get('range')} outside extension markers "
-                    "and unversioned: encoding width changes silently")
+                    "and unversioned: encoding width changes silently"
+                )
             lo_hi = spec.get("range")
             if lo_hi is not None and lo_hi[0] > lo_hi[1]:
                 findings.append(f"{name}: empty range {lo_hi}")
@@ -119,7 +128,8 @@ def audit_schema_change(old, new):
         if name not in new:
             findings.append(
                 f"{name}: type removed; PER peers with the old schema "
-                "will misdecode (deprecate via extension instead)")
+                "will misdecode (deprecate via extension instead)"
+            )
     return findings
 
 

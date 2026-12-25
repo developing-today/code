@@ -40,8 +40,7 @@ def check_layout(cols, focus, widths):
     if focus not in shown:
         findings.append("focused-pane-hidden")
     if set(widths) != set(shown):
-        findings.append(
-            f"drawn-panes-mismatch:{sorted(widths)}!={sorted(shown)}")
+        findings.append(f"drawn-panes-mismatch:{sorted(widths)}!={sorted(shown)}")
     if len(shown) == 3:
         for pane in shown:
             if widths.get(pane, 0) < MIN_PANE_COLS:
@@ -59,8 +58,7 @@ def _self_check():
     assert seen == list(PANES) and focus == "tree"
     assert cycle(cycle("list", "tab"), "backtab") == "list"
     assert visible_panes(40, "detail") == ("detail",)
-    assert check_layout(90, "list",
-                        {"tree": 24, "list": 33, "detail": 33}) == []
+    assert check_layout(90, "list", {"tree": 24, "list": 33, "detail": 33}) == []
     print("three_pane_focus_guard self-check ok")
 
 

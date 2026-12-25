@@ -1443,10 +1443,7 @@ export default {
               if (/(?:^|;)\s*connect-src\s+'none'\s*(?:;|$)/i.test(content)) {
                 localOnly = true;
                 if (saves && /^\/try\/(?:crew|tables)\/(?:index\.html)?$/.test(url.pathname))
-                  el.setAttribute(
-                    "content",
-                    content.replace(/connect-src\s+'none'/i, "connect-src 'self'"),
-                  );
+                  el.setAttribute("content", content.replace(/connect-src\s+'none'/i, "connect-src 'self'"));
               }
             }
           },
@@ -1512,7 +1509,7 @@ export default {
           rewrite.on("#midway", {
             element(el) {
               el.prepend(
-                '<a href="/try/realms/hollow.html">Play Bell Hollow</a><a href="/try/realms/expedition.html">Play Lantern Trail</a><a href="/try/realms/">Play Realms ↗</a>',
+                '<a href="/try/realms/hollow.html">Play Bell Hollow</a><a href="/try/realms/expedition.html">Play Lantern Trail</a><a href="/try/realms/">Play Realms</a>',
                 { html: true },
               );
             },
@@ -1654,9 +1651,13 @@ export default {
           rewrite.on(discussionHost, {
             element(el) {
               el.append(
-                '<a data-discuss-app target="_blank" rel="noopener noreferrer" href="/try/player/?app=irc&amp;room=links&amp;target=id%3Aapp%2F' +
+                "<a data-discuss-app" +
+                  (localOnly ? ' target="_blank" rel="noopener noreferrer"' : "") +
+                  ' href="/try/player/?app=irc&amp;room=links&amp;target=id%3Aapp%2F' +
                   room +
-                  '">Discuss this app ↗</a>',
+                  '">Discuss this app' +
+                  (localOnly ? " ↗" : "") +
+                  "</a>",
                 { html: true },
               );
             },

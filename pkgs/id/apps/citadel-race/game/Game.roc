@@ -127,8 +127,15 @@ score = |m, side| {
     List.fold(values, bonus, |total, n| total + n)
 }
 
+## A full pass ends the match on points: the unique score leader wins,
+## a tied lead is a draw. (Was: always "draw", however far ahead a side was.)
 winner : Model -> Str
-winner = |_m| "draw"
+winner = |m| {
+    scores = List.map(seats, |side| score(m, side))
+    best = List.fold(scores, 0, |acc, n| if n > acc { n } else { acc })
+    leaders = List.keep_if(seats, |side| score(m, side) == best)
+    if List.len(leaders) == 1 { "p${(at(leaders, 0)).to_str()}" } else { "draw" }
+}
 
 finish_turn : Model, U64 -> Model
 finish_turn = |m, move| {
@@ -214,19 +221,76 @@ auto_play = |m| {
     }
 }
 
+## Replay the first n turns from the same setup (snapshot format unchanged).
+replay_to : Model, U64 -> Model
+replay_to = |m, n| {
+    fresh = { ..init(m.seed), humans: m.humans, difficulty: m.difficulty }
+    List.fold(List.take_first(m.turns, n), fresh, commit)
+}
+
+## Undo back to the last human decision: drop the human move and every
+## CPU reply after it, so it is a human seat to move again.
+undo : Model -> Model
+undo = |m| undo_from(m, List.len(m.turns))
+
+undo_from : Model, U64 -> Model
+undo_from = |m, n|
+    if n == 0 { m }
+    else {
+        candidate = replay_to(m, n - 1)
+        if cpu(candidate) and n > 1 { undo_from(m, n - 1) } else { candidate }
+    }
+
+## Play every CPU seat in a row until a human is to move or the match ends.
+cpu_all : Model -> Model
+cpu_all = |m| List.fold(List.repeat("", 61), m, |acc, _| if cpu(acc) { auto_play(acc) } else { acc })
+
+## Arrows, words and the button row land on the same keys as A/D/X/B/C.
+canon : Str -> Str
+canon = |key|
+    if key == "left" or key == "<" { "a" } else if key == "right" or key == ">" { "d" }
+    else if key == "play" or key == "enter" or key == "space" { "x" }
+    else if key == "auto" { "b" } else if key == "cpu" { "c" }
+    else if key == "cpu-all" { "f" } else if key == "undo" { "z" }
+    else if key == "hint" { "h" } else if key == "humans" { "u" }
+    else if key == "level" { "v" } else { key }
+
+## Best legal move by the Hard rating (capture, advance, safety).
+## Ties keep the earliest move, so the hint is stable for a position.
+best_index : Model -> U64
+best_index = |m| {
+    best = List.fold(List.map_with_index(m.choices, |_move, i| i), { index: 0, rating: 0 }, |acc, i| {
+        value = rate(m.board, m.seat, at(m.choices, i), 3)
+        if value > acc.rating { { index: i, rating: value } } else { acc }
+    })
+    best.index
+}
+
+## Winning a solo match raises the computer level on the next match
+## (capped at Hard); losing, drawing or hot-seat play keeps the level.
+next_difficulty : Model -> U64
+next_difficulty = |m|
+    if m.humans == 1 and m.outcome == "p1" and m.difficulty < 3 { m.difficulty + 1 }
+    else { m.difficulty }
+
 update : Model, U64, Str -> Model
-update = |m, pid, key|
+update = |m, pid, raw| {
+    key = canon(raw)
     if pid == 0 { m }
-    else if key == "reset" { init(m.seed) }
+    else if key == "reset" { { ..init(m.seed), humans: m.humans, difficulty: m.difficulty } }
+    else if key == "next" and !playing(m) { { ..init(m.seed + 1), humans: m.humans, difficulty: next_difficulty(m) } }
+    else if key == "z" { undo(m) }
     else if !playing(m) { m }
     else if key == "u" and List.len(m.turns) == 0 { { ..m, humans: m.humans % 4 + 1 } }
     else if key == "v" and List.len(m.turns) == 0 { { ..m, difficulty: m.difficulty % 3 + 1 } }
-    else if cpu(m) { if key == "c" { auto_play(m) } else { m } }
+    else if cpu(m) { if key == "c" { auto_play(m) } else if key == "f" { cpu_all(m) } else { m } }
     else if key == "b" { auto_play(m) }
+    else if key == "h" { { ..m, cursor: best_index(m) } }
     else if key == "x" { commit(m, m.cursor) }
     else if key == "a" { { ..m, cursor: (m.cursor + List.len(m.choices) - 1) % List.len(m.choices) } }
     else if key == "d" { { ..m, cursor: (m.cursor + 1) % List.len(m.choices) } }
     else { m }
+}
 
 status : Model -> Str
 status = |m|
@@ -238,10 +302,71 @@ status = |m|
     else if m.outcome == "p3" { "C wins" }
     else { "D wins" }
 
+## Steps from a side's furthest pawn to its gate; 99 = eliminated.
+gate_steps : Model, U64 -> U64
+gate_steps = |m, side| {
+    ranks = List.map_with_index(m.board, |stone, i| if stone == side { rank(i, side) } else { 0 })
+    if !List.any(m.board, |stone| stone == side) { 99 }
+    else { 6 - List.fold(ranks, 0, |acc, n| if n > acc { n } else { acc }) }
+}
+
+## Arcade escalation: the race heats up as moves pile up, and a pawn
+## one step from a gate turns the endgame into a scramble to block it.
+heat : Model -> Str
+heat = |m|
+    if List.len(m.turns) < 8 { "HEAT 1/4 OPENING" }
+    else if List.len(m.turns) < 16 { "HEAT 2/4 CLASH" }
+    else if List.len(m.turns) < 24 { "HEAT 3/4 GATE RUSH" }
+    else { "HEAT 4/4 SUDDEN GATE" }
+
+## What just happened, replayed from the stored move indices so the
+## snapshot format needs no extra field for it.
+last_feedback : Model -> Str
+last_feedback = |m|
+    if List.len(m.turns) == 0 { "First move: pick a pawn, push it toward your gate." }
+    else {
+        prior = replay_to(m, List.len(m.turns) - 1)
+        move = at(prior.choices, at(m.turns, List.len(m.turns) - 1))
+        dst = destination(move, prior.seat)
+        if at(prior.board, dst) != 0 { "Last: ${mark(prior.seat)} CAPTURED a pawn!" }
+        else { "Last: ${mark(prior.seat)} advanced to rank ${(rank(dst, prior.seat) + 1).to_str()}/7." }
+    }
+
+## One loud line: result, imminent gate, danger, else last move.
+alert : Model -> Str
+alert = |m| {
+    gate_open = playing(m) and gate_steps(m, m.seat) == 1
+    threat = List.fold(seats, "", |s, side|
+        if s == "" and side != m.seat and gate_steps(m, side) == 1 { mark(side) } else { s })
+    move = at(m.choices, m.cursor)
+    exposed = playing(m) and !cpu(m) and List.len(m.choices) > 0
+        and danger(apply_move(m.board, m.seat, move), m.seat, destination(move, m.seat))
+    if !playing(m) {
+        if m.outcome == "draw" { "DRAW - tied on points. Next match?" }
+        else if m.humans == 1 and m.outcome == "p1" { "YOU WIN! +50 winner bonus." }
+        else if m.humans == 1 { "YOU LOSE - ${status(m)}. Run it back?" }
+        else { "${status(m)}! +50 winner bonus." }
+    } else if gate_open { "GATE OPEN: ${mark(m.seat)} can win this turn!" }
+    else if threat != "" { "DANGER: ${threat} is one step from its gate - capture or block it!" }
+    else if exposed { "DANGER: selected move can be captured, or lets a rival finish." }
+    else { last_feedback(m) }
+}
+
+hint_line : Model -> Str
+hint_line = |m|
+    if cpu(m) or !playing(m) { "" }
+    else {
+        move = at(m.choices, best_index(m))
+        if rank(destination(move, m.seat), m.seat) == 6 { "HINT: winning move available - H selects it.\n" }
+        else if move % 3 != 1 { "HINT: a capture is available - H selects it.\n" }
+        else { "HINT: H selects the safest advance.\n" }
+    }
+
 view : Model -> Str
 view = |m| {
     level = if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
-    setup = "${m.humans.to_str()} human + ${(4 - m.humans).to_str()} CPU  ${level}"
+    move_no = if playing(m) { List.len(m.turns) + 1 } else { List.len(m.turns) }
+    setup = "${m.humans.to_str()} human + ${(4 - m.humans).to_str()} CPU  ${level}  ${heat(m)}  move ${move_no.to_str()}"
     move = at(m.choices, m.cursor)
     grid = List.fold(axis, "", |acc, row| {
         cells = List.fold(axis, "", |s, col| {
@@ -254,11 +379,21 @@ view = |m| {
         "${acc}\n${cells}"
     })
     scores = List.fold(seats, "", |s, side| "${s}${mark(side)} ${score(m, side).to_str()}  ")
-    help = if !playing(m) { "reset for another match" }
-        else if cpu(m) { "C computer move" }
-        else { "A/D choose   X play   B auto" }
-    hint = if List.len(m.turns) == 0 { "U humans   V level\n" } else { "" }
-    "CITADEL RACE   ${status(m)}\n${setup}${grid}\n${scores}\nA up  B right  C down  D left\n() to []  Take diagonally.\n${hint}${help}"
+    gates = List.fold(seats, "", |s, side|
+        if gate_steps(m, side) == 99 { "${s}${mark(side)} out  " }
+        else { "${s}${mark(side)} ${gate_steps(m, side).to_str()}  " })
+    buttons = if !playing(m) { "[Next] [Reset] [Undo]" }
+        else if cpu(m) { "[CPU] [CPU-All] [Undo]" }
+        else if List.len(m.turns) == 0 { "[<] [>] [Play] [Auto] [Hint] [Humans] [Level] [Undo]" }
+        else { "[<] [>] [Play] [Auto] [Hint] [Undo]" }
+    help = if !playing(m) {
+            if next_difficulty(m) > m.difficulty { "Next = new match, level up!   Reset = rematch   Z undo" }
+            else { "Next = new match   Reset = rematch   Z undo" }
+        }
+        else if cpu(m) { "C computer move   F all CPU   Z undo" }
+        else { "A/D or arrows choose   X/Enter play   B auto   H hint   Z undo" }
+    setup_hint = if List.len(m.turns) == 0 and playing(m) { "U humans   V level (before first move)\n" } else { "" }
+    "CITADEL RACE   ${status(m)}\nGOAL: first pawn to the opposite edge wins (A top, B right, C bottom, D left), or capture the last rival.\n${alert(m)}\n${setup}${grid}\nScore ${scores}(pawn = rank 1-7, winner +50)\nSteps to gate: ${gates}\n() to []  Straight = push, diagonal = capture only.\n${hint_line(m)}${buttons}\n${setup_hint}${help}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -348,8 +483,8 @@ expect {
     and rate(board, 1, 72, 2) == 14 and danger(board, 1, 24)
 }
 
-# A reaches rank seven while C is still alive. A pair of blocked
-# pawns alone produces a complete pass and a draw.
+# A reaches rank seven while C is still alive. A lone blocked pawn
+# produces a complete pass, decided on points (A leads, so A wins).
 expect {
     m = init(0)
     board = [
@@ -364,7 +499,7 @@ expect {
     win = commit({ ..m, board: board, choices: legal(board, 1) }, 0)
     locked = List.map_with_index(board, |stone, i| if i == 8 { 0 } else { stone })
     win.outcome == "p1" and at(win.board, 1) == 1
-    and seek({ ..m, board: locked, choices: [] }, 2, 4).outcome == "draw"
+    and seek({ ..m, board: locked, choices: [] }, 2, 4).outcome == "p1"
     and seek(m, 4, 4).seat == 4
 }
 
@@ -411,7 +546,7 @@ expect {
     !playing(last) and !cpu(last) and restore(snapshot(last)) == last
     and restore("${snapshot(last)}00") == init(0)
     and update(last, 1, "x") == last and update(last, 1, "reset") == start
-    and Str.contains(view(last), "another match") and Str.contains(records(last), last.outcome)
+    and Str.contains(view(last), "new match") and Str.contains(records(last), last.outcome)
 }
 
 # A runs the center file. B and D split the northern pawns,
@@ -426,4 +561,79 @@ expect {
     and won.outcome == "p1" and List.len(won.turns) == 18
     and score(won, 1) == 59 and score(won, 2) == 8 and score(won, 4) == 8
     and restore(snapshot(won)) == won
+}
+
+## Lane RS: undo returns to the human decision, cpu-all plays out the CPU
+## seats, next/reset keep the setup, tied pass is a draw.
+expect {
+    start = init(0)
+    moved = update(start, 1, "x")
+    undone = update(moved, 1, "undo")
+    undone == start and update(start, 1, "z") == start
+        and !cpu(update(moved, 1, "cpu-all"))
+        and List.len(update(moved, 1, "f").turns) == 4
+}
+expect {
+    m = init(6)
+    last = List.fold(List.repeat("", 61), m, |acc, _| update(acc, 1, if cpu(acc) { "c" } else { "b" }))
+    nxt = update(last, 1, "next")
+    nxt.seed == 7 and nxt.humans == m.humans and nxt.difficulty == m.difficulty and playing(nxt)
+        and update(init(0), 1, "right").cursor == 1
+        and Str.contains(view(init(0)), "[Play]")
+}
+
+## Arcade quarter, WIN to completion through update() alone: solo A
+## (seed 2, Normal) auto-plays, CPU seats answer with cpu-all, A gates
+## first. Next match escalates to Hard; reset rematches; the legacy
+## snapshot string still restores the identical finished board.
+expect {
+    start = init(2)
+    won = List.fold(List.repeat("", 61), start, |m, _| update(m, 1, if cpu(m) { "f" } else { "b" }))
+    nxt = update(won, 1, "next")
+    won.outcome == "p1" and List.len(won.turns) == 29 and score(won, 1) == 58
+        and Str.contains(view(won), "YOU WIN") and Str.contains(view(won), "[Next] [Reset] [Undo]")
+        and Str.contains(view(won), "HEAT 4/4") and Str.contains(view(won), "level up")
+        and nxt.seed == 3 and nxt.difficulty == 3 and playing(nxt)
+        and update(won, 1, "reset") == start and restore(snapshot(won)) == won
+        and restore("R102010200") == start
+        and restore("R10201020000") == update(start, 1, "x")
+}
+
+## Arcade quarter, LOSE to completion the same way: solo A (seed 0,
+## Normal) is beaten to the gate by C. No level-up on a loss.
+expect {
+    start = init(0)
+    lost = List.fold(List.repeat("", 61), start, |m, _| update(m, 1, if cpu(m) { "f" } else { "b" }))
+    nxt = update(lost, 1, "next")
+    lost.outcome == "p3" and List.len(lost.turns) == 42 and score(lost, 1) == 6
+        and Str.contains(view(lost), "YOU LOSE") and Str.contains(view(lost), "[Next] [Reset] [Undo]")
+        and nxt.seed == 1 and nxt.difficulty == 2 and playing(nxt)
+        and update(lost, 1, "reset") == start and restore(snapshot(lost)) == lost
+}
+
+## Hint selects the capture, DANGER names the rival one step from its
+## gate, and every declared button label is a working text command.
+## B at 12 is both the threat and capturable by A at 18, so there are
+## four choices [52, 55, 56, 72]: the hint is index 2 (56, taking B),
+## and "<" wraps to index 3, not 2.
+expect {
+    board = [
+        0,0,0,0,0,0,0,
+        0,0,0,0,0,2,0,
+        0,0,2,1,1,0,0,
+        0,0,0,1,0,0,0,
+        0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,
+    ]
+    m = { ..init(0), board: board, choices: legal(board, 1) }
+    update(m, 1, "h").cursor == 2 and update(m, 1, "hint").cursor == 2
+        and update(m, 1, ">").cursor == 1 and update(m, 1, "<").cursor == 3
+        and Str.contains(view(m), "DANGER: B is one step from its gate")
+        and Str.contains(view(m), "HINT: a capture is available")
+        and Str.contains(view(init(0)), "[<] [>] [Play] [Auto] [Hint] [Humans] [Level] [Undo]")
+        and Str.contains(view(update(init(0), 1, "x")), "[CPU] [CPU-All] [Undo]")
+        and update(init(0), 1, "humans").humans == 2
+        and update(init(0), 1, "level").difficulty == 3
+        and gate_steps(init(0), 1) == 6 and Str.contains(view(init(0)), "GOAL:")
 }

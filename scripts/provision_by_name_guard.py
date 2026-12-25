@@ -6,6 +6,7 @@ inside the job BY NAME — never as dispatch-command arguments, which are
 visible in run metadata/logs. A tier whose named secret is absent is a
 named provisioning finding, not a silent 0/5.
 """
+
 from __future__ import annotations
 
 import re
@@ -21,7 +22,9 @@ def audit_dispatch(command, env_refs):
     """command: dispatch string; env_refs: {NAME: '${{ secrets.X }}'}."""
     findings = []
     if _SECRET_REF.search(command or ""):
-        findings.append("secret referenced in dispatch command (visible in run metadata)")
+        findings.append(
+            "secret referenced in dispatch command (visible in run metadata)"
+        )
     for tier, spec in TIERS.items():
         ref = (env_refs or {}).get(spec["secret"], "")
         m = _SECRET_REF.fullmatch(ref.strip()) if isinstance(ref, str) else None
@@ -36,12 +39,16 @@ def tier_verdict(tier, provisioned, warm_ok, warm_total):
     if tier not in TIERS:
         return {"verdict": "refuse", "reason": "unknown tier"}
     if not provisioned:
-        return {"verdict": "provisioning-finding",
-                "reason": f"{tier} secret {TIERS[tier]['secret']} absent in job"}
+        return {
+            "verdict": "provisioning-finding",
+            "reason": f"{tier} secret {TIERS[tier]['secret']} absent in job",
+        }
     if warm_total <= 0:
         return {"verdict": "refuse", "reason": "no warm calls attempted"}
-    return {"verdict": "pass" if warm_ok == warm_total else "fail",
-            "reason": f"{warm_ok}/{warm_total} warm calls"}
+    return {
+        "verdict": "pass" if warm_ok == warm_total else "fail",
+        "reason": f"{warm_ok}/{warm_total} warm calls",
+    }
 
 
 def _self_check():

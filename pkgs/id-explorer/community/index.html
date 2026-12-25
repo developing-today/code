@@ -2,20 +2,30 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
     <meta name="referrer" content="no-referrer" />
     <title>Profile · Launchpad</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231f2e42'/%3E%3Crect x='4' y='4' width='24' height='24' rx='5' fill='none' stroke='%2380f1c6' stroke-width='2'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='monospace' font-size='18' font-weight='bold' fill='%23edf4ff'%3EP%3C/text%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="people.css" />
     <script type="module" src="profile.mjs"></script>
   </head>
   <body class="id-profile-page">
+    <a class="skip-link" href="#profile">Skip to main content</a>
     <nav aria-label="Launchpad">
       <a href="/try/store/">Launchpad</a>
       <a href="/try/community/">My profile</a>
       <a href="/try/pages/">Pages</a>
       <a href="/try/player/?app=irc">Chat</a>
     </nav>
-    <main id="profile" aria-label="Profile">
+    <h1 class="sr-only">Profile</h1>
+    <main tabindex="-1" id="profile" aria-label="Profile">
       <p>Checking profile…</p>
       <noscript>Enable JavaScript to view this profile.</noscript>
     </main>

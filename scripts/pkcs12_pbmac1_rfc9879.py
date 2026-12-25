@@ -7,12 +7,19 @@ encoded with no NULL terminator and no BOM, rejects SHA-1 and other
 integrity verification. This module encodes those rules plus a
 PBKDF2/HMAC verifier so negative vectors can be checked directly.
 """
+
 import hashlib
 import hmac
 import sys
 
-_DIGESTS = {"sha256": 256, "sha384": 384, "sha512": 512,
-            "sha224": 224, "sha1": 160, "md5": 128}
+_DIGESTS = {
+    "sha256": 256,
+    "sha384": 384,
+    "sha512": 512,
+    "sha224": 224,
+    "sha1": 160,
+    "md5": 128,
+}
 MIN_ITERATIONS = 10000
 
 
@@ -23,8 +30,7 @@ def encode_password(password):
     if password.startswith("\ufeff"):
         raise ValueError("password must not carry a BOM (RFC 9879)")
     if "\x00" in password:
-        raise ValueError("password must not contain a NULL terminator "
-                         "(RFC 9879)")
+        raise ValueError("password must not contain a NULL terminator (RFC 9879)")
     if password == "":
         raise ValueError("empty password is not a usable PBMAC1 password")
     return password.encode("utf-8")
@@ -40,35 +46,39 @@ def validate_params(digest, iterations, key_length=None):
     elif bits <= 160:
         findings.append(
             f"PBMAC1 digest {digest} is {bits}-bit: SHA-1 and other "
-            "<=160-bit digests are rejected (RFC 9879)")
-    if not isinstance(iterations, int) or isinstance(iterations, bool) \
-            or iterations <= 0:
+            "<=160-bit digests are rejected (RFC 9879)"
+        )
+    if (
+        not isinstance(iterations, int)
+        or isinstance(iterations, bool)
+        or iterations <= 0
+    ):
         findings.append("PBMAC1 iteration count must be a positive integer")
     elif iterations < MIN_ITERATIONS:
         findings.append(
-            f"PBMAC1 iteration count {iterations} below policy minimum "
-            f"{MIN_ITERATIONS}")
-    if key_length is not None and bits is not None \
-            and key_length * 8 < bits:
+            f"PBMAC1 iteration count {iterations} below policy minimum {MIN_ITERATIONS}"
+        )
+    if key_length is not None and bits is not None and key_length * 8 < bits:
         findings.append(
             f"PBMAC1 key length {key_length} bytes truncates the "
-            f"{bits}-bit MAC below digest size")
+            f"{bits}-bit MAC below digest size"
+        )
     return findings
 
 
-def derive_key(password, salt, iterations, digest="sha256",
-               key_length=None):
+def derive_key(password, salt, iterations, digest="sha256", key_length=None):
     name = str(digest).lower().replace("-", "")
     if validate_params(name, iterations, key_length):
-        raise ValueError("; ".join(validate_params(name, iterations,
-                                                   key_length)))
+        raise ValueError("; ".join(validate_params(name, iterations, key_length)))
     dklen = key_length or (_DIGESTS[name] // 8)
-    return hashlib.pbkdf2_hmac(name, encode_password(password), salt,
-                               iterations, dklen=dklen)
+    return hashlib.pbkdf2_hmac(
+        name, encode_password(password), salt, iterations, dklen=dklen
+    )
 
 
-def verify_pbmac1(password, salt, iterations, data, expected_mac,
-                  digest="sha256", key_length=None):
+def verify_pbmac1(
+    password, salt, iterations, data, expected_mac, digest="sha256", key_length=None
+):
     """True only if HMAC over `data` with the derived key matches."""
     name = str(digest).lower().replace("-", "")
     try:

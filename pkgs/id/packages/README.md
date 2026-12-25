@@ -13,7 +13,7 @@ app's host still owns I/O, time, permissions and durable storage.
 | [id-scene](id-scene/README.md)                   | Convert pointer coordinates, cull tiles and sample animations on a fixed clock                                                 | Viewport, Camera, Grid, StepClock, Animation                               |
 | [id-sync](id-sync/README.md)                     | Track remote events, resume streams, replay writes and resolve edits                                                           | LogicalClock, Register, Cursor, Outbox, Reconcile, OrderedLog              |
 | [id-live](id-live/README.md)                     | Schedule simulation/snapshots, capture taps, order peer inputs, smooth motion, seed PRNG, and track play vs `next_tick`        | Controls, Frame, Sequence, Interpolate, Seed, TickLoop                     |
-| [id-app-kit](id-app-kit/README.md)               | Reuse commands, settings schemas, `id.run/v1` envelopes, and results across UI, text, and JSON                                 | Commands, Panel, Settings, RunEnvelope                                     |
+| [id-app-kit](id-app-kit/README.md)               | Reuse commands, settings schemas, `id.run/v1` envelopes, and results across UI, text, and JSON                                 | Campaign, Commands, Panel, Settings, RunEnvelope                           |
 | [id-rpg-core](id-rpg-core/README.md)             | Health/lives/status, capacity-bounded inventory & equipment, NPCs, quest DAGs, boss/duel/team combat                           | Health, Inventory, Npc, Quest, Combat                                      |
 | [id-economy](id-economy/README.md)               | Multi-currency accounts, atomic two-phase escrow trades, auction house with buyout & outbid refunds                            | Currency, Trade, Auction                                                   |
 | [id-social](id-social/README.md)                 | Character/user creation, multi-channel chat & DMs, parties/guilds/lobbies with roles & ready checks                            | Identity, Chat, Group                                                      |
@@ -197,12 +197,13 @@ for browser behavior. The generated HTML is self-contained for solo play.
 See [live app hosts](../book/development/app-development.md#run-a-live-app)
 for multiplayer, native world timers and terminal replay.
 
-## Start a seeded game, a calculator or a board puzzle
+## Start a seeded game, a calculator, a board puzzle or a card table
 
 ```sh
 python3 scripts/roc-kit.py new examples/trail-hunt --template game
 python3 scripts/roc-kit.py new examples/tally --template tool
 python3 scripts/roc-kit.py new examples/glow-grid --template board
+python3 scripts/roc-kit.py new examples/rook-night --template table
 ```
 
 `--template game` starts from
@@ -226,7 +227,16 @@ with your own calculation.
 is the seed and the move history, restored by replay. Replace the rules and
 the view with your own board.
 
-All three build like any other project, and
+`--template table` starts from
+[High Trick](../examples/roc-kit-table/core/App.roc), a four-seat trick game
+on `id-cards`, `id-hash` and the `Panel.seated_table` view. Each seat sees
+only its own hand, a spectator sees none, and records carry only public
+facts. The deal publishes the SHA-256 of the shuffled deck, and the journal
+reveals the deck and checks it when the hand ends. Try `play AS`, `cpu`,
+`as e` and `new 9`. Its save is the seed, the viewer and the cards played,
+restored by replay. Replace the rules, scoring and bidding with your own game.
+
+All four build like any other project, and
 [Roc app conventions](../book/reference/roc-app-conventions.md) lists the
 kits they use.
 

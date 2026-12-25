@@ -27,3 +27,23 @@ Alongside `uart`, `example`, and `reset`, `help` prints the 8N1 summary and usag
 `app.toml` declares app ID `serial-baud-timing` (`version = "0.1.0"`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/serial-baud-timing` (`mode = "adapter"`, `wasm_bundle = "web/serial-baud-timing-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and supported platforms `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 
 Source layout: `core/` (`App.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), `web/` (`main.roc`, `build.sh`), and `test-web.mjs`.
+
+## Challenge mode
+
+Type `play` for an 8-round challenge over this calculator's own maths:
+guess the exact whole-number answer (`guess <n>` or a bare number, or move
+the pick with `+`/`-` and commit with `guess`). Three tries a round, three
+lives a campaign; one `hint` a round shaves 15 off the award, streaks
+raise it, and a wrong guess ends the streak. An invalid guess (not a whole
+number from 1 to 1,000,000, or extra words) is refused and uses no try.
+`score` shows the standing, `quit` leaves keeping the bank and campaign,
+and the calculator pauses while a round is live (`example` included).
+Winning and typing `next` banks the score and starts a harder campaign
+(two tries a round, then one, for a bigger award); a perfect first
+campaign (every answer first try, no hints) scores 2020. Losing and typing
+`next` retries the same campaign with the bank intact. The calculator
+plan survives every restart. Buttons labelled with the verbatim commands
+`example`, `play`, `+`, `-`, `guess`, `hint`, `next`, `quit` and `help`
+are declared for the default-controls deck; text input and the Quake
+terminal drive the same commands. A saved-game line is restore-only:
+typing one is refused, so a win cannot be forged.

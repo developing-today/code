@@ -8,11 +8,12 @@ one result. This core decides admission, cursor paging, concurrent
 verification and reservation release with bounds that are independent
 of total stream size. Host wiring (HTTP/R2/quota) stays on #28171.
 """
+
 from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-GIB = 1024 ** 3
+GIB = 1024**3
 MAX_SINGLE_UPLOAD = 2 * GIB
 MAX_PENDING = 4 * GIB
 MAX_VERIFIED_PARTS = 64
@@ -32,8 +33,9 @@ def _positive_int(name: str, value: int) -> None:
         raise ValueError(f"{name} must be a positive integer")
 
 
-def admit_upload(total_bytes: int, part_bytes: int, pending_bytes: int,
-                 *, verified: bool = True) -> Decision:
+def admit_upload(
+    total_bytes: int, part_bytes: int, pending_bytes: int, *, verified: bool = True
+) -> Decision:
     """Admit only inside the hosted caps; never raise a cap implicitly."""
     _positive_int("total_bytes", total_bytes)
     _positive_int("part_bytes", part_bytes)
@@ -48,7 +50,8 @@ def admit_upload(total_bytes: int, part_bytes: int, pending_bytes: int,
     if verified and parts > MAX_VERIFIED_PARTS:
         reasons.append(
             f"verified transfer needs {parts} parts > {MAX_VERIFIED_PARTS}; "
-            "increase part size or use manifest-tree verification")
+            "increase part size or use manifest-tree verification"
+        )
     return Decision(ok=not reasons, reasons=tuple(reasons), parts=parts)
 
 
@@ -64,8 +67,9 @@ def cursor_pages(total_parts: int, page_rows: int = MAX_PAGE_ROWS):
         start = end
 
 
-def memory_bound_bytes(part_bytes: int, page_rows: int = MAX_PAGE_ROWS,
-                       concurrency: int = 4) -> int:
+def memory_bound_bytes(
+    part_bytes: int, page_rows: int = MAX_PAGE_ROWS, concurrency: int = 4
+) -> int:
     """Resident bound: one metadata page + in-flight part buffers only."""
     _positive_int("part_bytes", part_bytes)
     _positive_int("concurrency", concurrency)
@@ -78,6 +82,7 @@ def memory_bound_bytes(part_bytes: int, page_rows: int = MAX_PAGE_ROWS,
 @dataclass
 class ReservationLedger:
     """Byte reservations: abort/complete always release, never leak."""
+
     capacity: int = MAX_PENDING
     _held: dict[str, int] = field(default_factory=dict)
 
@@ -108,7 +113,7 @@ def missing_parts(expected: int, present: set[int]) -> list[int]:
 
 
 if __name__ == "__main__":
-    d = admit_upload(512 * 1024 ** 2, 8 * 1024 ** 2, 0)
+    d = admit_upload(512 * 1024**2, 8 * 1024**2, 0)
     assert d.ok and d.parts == 64
-    assert not admit_upload(10_560 * 1024 ** 2, 256 * 1024, 0).ok
+    assert not admit_upload(10_560 * 1024**2, 256 * 1024, 0).ok
     print("stream_upload_bounds self-check ok")

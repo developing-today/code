@@ -515,11 +515,12 @@ pub fn check_broker_sans(
         }
     }
     if let Some(cn) = common_name
-        && !dns_names.iter().any(|d| d == cn) {
-            return Err(refuse(format!(
-                "CN '{cn}' must be one of the leaf's DNS names"
-            )));
-        }
+        && !dns_names.iter().any(|d| d == cn)
+    {
+        return Err(refuse(format!(
+            "CN '{cn}' must be one of the leaf's DNS names"
+        )));
+    }
     Ok(())
 }
 

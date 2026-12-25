@@ -2,13 +2,17 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
     <meta name="referrer" content="no-referrer" />
     <meta
       http-equiv="Content-Security-Policy"
       content="img-src 'self'; media-src 'none'; frame-src 'none'"
     />
     <title>Launchpad player</title>
+    <link rel="icon" type="image/svg+xml" href="/try/store/icon.svg" />
     <link rel="stylesheet" href="./styles.css" />
     <link rel="stylesheet" href="./player.css" />
     <link rel="stylesheet" href="./boards.css" />
@@ -18,18 +22,21 @@
     <script type="module" src="./player.mjs"></script>
   </head>
   <body>
-    <main>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <main id="main-content" tabindex="-1">
       <nav id="midway" class="row" aria-label="Midway games" hidden>
-        <button id="browse" aria-haspopup="dialog">Games</button>
+        <button type="button" id="browse" aria-haspopup="dialog">Games</button>
         <select id="games" aria-label="Choose a game"></select>
         <a id="offline" href="/try/midway.download" download="ID-Midway.html"
           >Download games ↓</a
         >
-        <button id="board-style" hidden>Arcade view</button>
-        <button id="graphics" title="Show text board" hidden>Text</button>
+        <button type="button" id="board-style" hidden>Arcade view</button>
+        <button type="button" id="graphics" title="Show text board" hidden>
+          Text
+        </button>
         <select id="slot" aria-label="Checkpoint slot"></select>
-        <button id="save">Save</button>
-        <button id="resume" disabled>Load</button>
+        <button type="button" id="save">Save</button>
+        <button type="button" id="resume" disabled>Load</button>
       </nav>
       <header>
         <h1 id="title">Launchpad player</h1>
@@ -45,10 +52,12 @@
         >
           ♪
         </button>
-        <button id="focus-game" aria-pressed="false" hidden>Focus</button>
-        <button id="pause" hidden>Pause</button>
-        <button id="step" hidden>Step</button>
-        <button id="restart" disabled>Restart</button>
+        <button type="button" id="focus-game" aria-pressed="false" hidden>
+          Focus
+        </button>
+        <button type="button" id="pause" hidden>Pause</button>
+        <button type="button" id="step" hidden>Step</button>
+        <button type="button" id="restart" disabled>Restart</button>
       </header>
       <div id="player-card"></div>
       <p id="status" role="status">Loading the app…</p>
@@ -59,14 +68,19 @@
           <span id="auto-note" role="status">Opening…</span>
         </summary>
         <div class="row">
-          <button id="auto-resume" class="primary" disabled>
+          <button type="button" id="auto-resume" class="primary" disabled>
             Open checkpoint
           </button>
-          <button id="auto-previous" hidden>Earlier session</button>
-          <button id="auto-forget" disabled>Clear on device</button>
+          <button type="button" id="auto-previous" hidden>
+            Earlier session
+          </button>
+          <button type="button" id="auto-forget" disabled>
+            Clear on device
+          </button>
         </div>
         <p id="auto-description">
-          Runs and checkpoints sync automatically to Cloudflare and cache locally. Open checkpoint restores committed changes.
+          Runs and checkpoints sync automatically to Cloudflare and cache
+          locally. Open checkpoint restores committed changes.
         </p>
         <div id="auto-private" hidden>
           <label
@@ -80,9 +94,13 @@
           </p>
           <div id="auto-history" class="row"></div>
           <div class="row">
-            <button id="auto-keep" hidden>Keep this device’s copy</button>
-            <button id="auto-refresh">Check backups</button>
-            <button id="auto-clear" hidden>Delete checkpoint backups</button>
+            <button type="button" id="auto-keep" hidden>
+              Keep this device’s copy
+            </button>
+            <button type="button" id="auto-refresh">Check backups</button>
+            <button type="button" id="auto-clear" hidden>
+              Delete checkpoint backups
+            </button>
           </div>
         </div>
       </details>
@@ -134,7 +152,7 @@
             >Player
             <select id="seat"></select
           ></label>
-          <button id="leave">Leave seat</button>
+          <button type="button" id="leave">Leave seat</button>
         </div>
         <form id="line">
           <input
@@ -157,7 +175,7 @@
             profile. Anyone using this profile can load it. Loading keeps your
             current player seat.
           </p>
-          <button id="forget-slot">Remove checkpoint</button>
+          <button type="button" id="forget-slot">Remove checkpoint</button>
         </details>
         <details id="deal" hidden>
           <summary>Replay or share this deal</summary>
@@ -167,15 +185,17 @@
           </p>
           <div class="row">
             <input id="deal-url" readonly aria-label="Starting deal link" />
-            <button id="deal-copy">Copy link</button>
-            <button id="redeal">New deal</button>
+            <button type="button" id="deal-copy">Copy link</button>
+            <button type="button" id="redeal">New deal</button>
           </div>
         </details>
         <section id="progress" hidden aria-label="Local progress">
           <div class="row">
-            <button id="save-local">Save here</button>
-            <button id="load-local" disabled>Restore</button>
-            <button id="forget-local" disabled>Forget save</button>
+            <button type="button" id="save-local">Save here</button>
+            <button type="button" id="load-local" disabled>Restore</button>
+            <button type="button" id="forget-local" disabled>
+              Forget save
+            </button>
           </div>
           <p id="progress-note" role="status">
             Cached locally and synced to Cloudflare when signed in.
@@ -192,18 +212,18 @@
             can see your data. Keep a backup before clearing site data.
           </p>
           <div class="row">
-            <button id="activity-export">Download session</button>
-            <button id="activity-import">Open session</button>
+            <button type="button" id="activity-export">Download session</button>
+            <button type="button" id="activity-import">Open session</button>
             <input
               id="activity-file"
               type="file"
               accept=".json,application/json"
               hidden
             />
-            <button id="activity-original" hidden>
+            <button type="button" id="activity-original" hidden>
               Download original save
             </button>
-            <button id="activity-retry" hidden>Retry save</button>
+            <button type="button" id="activity-retry" hidden>Retry save</button>
           </div>
           <p>
             Session files are unencrypted. They may include earlier edits.
@@ -221,10 +241,16 @@
           <fieldset id="copy-actions">
             <legend>In this browser</legend>
             <div class="row">
-              <button id="copy-save" class="primary">Save here</button>
-              <button id="copy-load" disabled>Open saved</button>
-              <button id="copy-backup" disabled>Download saved copy</button>
-              <button id="copy-clear" disabled>Remove saved</button>
+              <button type="button" id="copy-save" class="primary">
+                Save here
+              </button>
+              <button type="button" id="copy-load" disabled>Open saved</button>
+              <button type="button" id="copy-backup" disabled>
+                Download saved copy
+              </button>
+              <button type="button" id="copy-clear" disabled>
+                Remove saved
+              </button>
             </div>
             <p>
               Download saved copy keeps the last browser save, even after an
@@ -232,9 +258,9 @@
               are unencrypted. Only open files you trust.
             </p>
             <div class="row">
-              <button id="copy-download">Download file</button>
-              <button id="copy-share" hidden>Share file</button>
-              <button id="copy-open">Open file</button>
+              <button type="button" id="copy-download">Download file</button>
+              <button type="button" id="copy-share" hidden>Share file</button>
+              <button type="button" id="copy-open">Open file</button>
               <input
                 id="copy-file"
                 type="file"

@@ -53,3 +53,9 @@ before merge.
   https://embarkstudios.github.io/cargo-deny/checks/advisories/index.html
 - `cargo-deny` Book -- Bans Configuration Reference:
   https://embarkstudios.github.io/cargo-deny/checks/bans/cfg.html
+  | Check Subcommand | Primary Enforcement Goal | Key `deny.toml` Controls |
+  | --- | --- | --- |
+  | **`cargo deny check advisories`** | Flags known security vulnerabilities and unmaintained crates against the RustSec advisory database (or custom DBs) | `version = 2`, `unmaintained = "workspace"` (error only on direct workspace deps), `ignore = [...]` |
+  | **`cargo deny check bans`** | Blocks forbidden crates, detects multiple versions of the same crate, and forbids wildcard (`*`) dependencies | `multiple-versions = "deny" \| "warn"`, `wildcards = "deny"`, `allow-wildcard-paths = true`, `deny = [...]`, `skip = [...]` |
+  | **`cargo deny check licenses`** | Verifies every crate matches an approved SPDX license allowlist | `version = 2`, `allow = ["Apache-2.0", "MIT", ...]`, `confidence-threshold = 0.9`, `[licenses.private] ignore = true` |
+  | **`cargo deny check sources`** | Restricts dependency resolution to trusted registries and git origins | `unknown-registry = "deny"`, `unknown-git = "deny"`, `allow-registry = ["https://github.com/rust-lang/crates.io-index"]` |

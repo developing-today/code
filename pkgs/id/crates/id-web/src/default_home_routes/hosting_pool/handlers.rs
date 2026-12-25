@@ -118,6 +118,7 @@ pub(super) async fn api_lan_games_get(State(state): State<AppState>) -> Response
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct LanHostReq {
     app_id: String,
     world_id: Option<String>,
@@ -557,6 +558,7 @@ fn parse_path_kind(raw: &str) -> Result<ConnectionPathKind, String> {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct LanTelemetryReq {
     instance_id: String,
     target_shape: Option<String>,
@@ -747,6 +749,7 @@ pub(super) async fn api_pool_instances_get(State(state): State<AppState>) -> Res
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct PoolRouteReq {
     app_id: String,
     role: Option<String>,
@@ -858,6 +861,7 @@ pub(super) async fn api_pool_route_post(
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct PoolScaleReq {
     app_id: String,
     overload: Option<String>,
@@ -943,6 +947,7 @@ pub(super) async fn api_pool_scale_post(
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct PoolLoadReq {
     instance_id: String,
     active_players: Option<u32>,
@@ -1117,6 +1122,7 @@ pub(super) async fn api_sync_custody_get(State(state): State<AppState>) -> Respo
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct SyncTriggerReq {
     item_id: Option<String>,
     payload: Option<String>,
@@ -1312,6 +1318,7 @@ pub(super) async fn api_sync_trigger_post(
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct MultiNodeAttestReq {
     attestation: HostAttestation,
     #[serde(default)]
@@ -1452,4 +1459,38 @@ pub(super) async fn api_multi_node_sessions_get(State(state): State<AppState>) -
             "worlds": worlds,
         }),
     )
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn hosting_pool_request_payloads_reject_unknown_fields() {
+        assert!(
+            serde_json::from_str::<LanHostReq>(r#"{"app_id":"a1","extra_field":true}"#).is_err()
+        );
+        assert!(
+            serde_json::from_str::<LanTelemetryReq>(r#"{"instance_id":"i1","extra_field":1}"#)
+                .is_err()
+        );
+        assert!(
+            serde_json::from_str::<PoolRouteReq>(r#"{"app_id":"a1","extra_field":"x"}"#).is_err()
+        );
+        assert!(
+            serde_json::from_str::<PoolScaleReq>(r#"{"app_id":"a1","extra_field":true}"#).is_err()
+        );
+        assert!(
+            serde_json::from_str::<PoolLoadReq>(r#"{"instance_id":"i1","extra_field":0}"#).is_err()
+        );
+        assert!(
+            serde_json::from_str::<SyncTriggerReq>(r#"{"item_id":"x","extra_field":true}"#)
+                .is_err()
+        );
+        assert!(
+            serde_json::from_str::<MultiNodeAttestReq>(r#"{"attestation":{},"extra_field":true}"#)
+                .is_err()
+        );
+    }
 }

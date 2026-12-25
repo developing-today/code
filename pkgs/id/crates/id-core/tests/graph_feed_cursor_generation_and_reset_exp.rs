@@ -37,7 +37,7 @@ fn advance_generation_and_reset_expire_cursors_and_preserve_high_water() {
 
     let (gen2_cursor, _) = ledger.latest(&key, &cutoff, 5_000);
     ledger.reset(3);
-    assert!(ledger.entries().is_empty());
+    assert_eq!(ledger.entries(), []);
     assert_eq!(ledger.high_water(), 2);
     assert_eq!(
         ledger.since(&key, gen2_cursor.as_bytes(), 100),

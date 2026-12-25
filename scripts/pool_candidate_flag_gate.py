@@ -8,6 +8,7 @@ test requires a quantified trade — intelligence delta over the seated
 rung, a named door with price/context — and any missing measurement
 (speed, cost) is a stated gap that blocks seating until measured.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -25,12 +26,12 @@ class Candidate:
     family: str
     intelligence_index: float | None
     seated_rung_ii: float | None
-    door: str | None               # catalog/route door, e.g. "opencode-go"
+    door: str | None  # catalog/route door, e.g. "opencode-go"
     price_in_per_m: float | None
     price_out_per_m: float | None
     context_tokens: int | None
-    speed_tps: float | None        # measured output speed
-    cost_per_task: float | None    # measured $/task
+    speed_tps: float | None  # measured output speed
+    cost_per_task: float | None  # measured $/task
 
 
 def evaluate(c: Candidate) -> tuple[str, list[str]]:
@@ -54,19 +55,22 @@ def evaluate(c: Candidate) -> tuple[str, list[str]]:
         findings.append("cost per task unmeasured")
     if findings:
         return BLOCKED_GAP, findings
-    return ADMIT_TEST, ["quantified trade complete; controlled test only, no direct seating"]
+    return ADMIT_TEST, [
+        "quantified trade complete; controlled test only, no direct seating"
+    ]
 
 
 def main() -> int:
-    hy4 = Candidate("hy4", "flash", 34.6, 28.6, "opencode-go", 0.834, 2.501,
-                    1_048_576, None, None)
+    hy4 = Candidate(
+        "hy4", "flash", 34.6, 28.6, "opencode-go", 0.834, 2.501, 1_048_576, None, None
+    )
     verdict, findings = evaluate(hy4)
     assert verdict == BLOCKED_GAP and len(findings) == 2
-    measured = Candidate("hy4", "flash", 34.6, 28.6, "opencode-go", 0.834,
-                         2.501, 1_048_576, 93.5, 0.42)
+    measured = Candidate(
+        "hy4", "flash", 34.6, 28.6, "opencode-go", 0.834, 2.501, 1_048_576, 93.5, 0.42
+    )
     assert evaluate(measured)[0] == ADMIT_TEST
-    weak = Candidate("x", "flash", 29.0, 28.6, "opencode-go", 1.0, 2.0,
-                     1000, 50.0, 0.1)
+    weak = Candidate("x", "flash", 29.0, 28.6, "opencode-go", 1.0, 2.0, 1000, 50.0, 0.1)
     assert evaluate(weak)[0] == REJECT
     print("pool_candidate_flag_gate self-check ok")
     return 0

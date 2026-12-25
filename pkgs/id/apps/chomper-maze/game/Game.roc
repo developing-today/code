@@ -1,3 +1,4 @@
+import lib.RocText
 import lib.RocJson
 import maze.Maze
 import replay.Overlay
@@ -301,14 +302,11 @@ commit_failed_if_open = |m, cause|
 ascii_lower : U8 -> U8
 ascii_lower = |b| if b >= 65 and b <= 90 { b + 32 } else { b }
 
-is_space : U8 -> Bool
-is_space = |b| b == 32 or b == 9 or b == 10 or b == 13
-
 trim_start : List(U8), U64 -> U64
 trim_start = |bytes, i|
     match List.get(bytes, i) {
         Err(_) => i
-        Ok(b) => if is_space(b) { trim_start(bytes, i + 1) } else { i }
+        Ok(b) => if RocText.is_space(b) { trim_start(bytes, i + 1) } else { i }
     }
 
 trim_end : List(U8), U64 -> U64
@@ -318,7 +316,7 @@ trim_end = |bytes, len|
     } else {
         match List.get(bytes, len - 1) {
             Err(_) => len
-            Ok(b) => if is_space(b) { trim_end(bytes, len - 1) } else { len }
+            Ok(b) => if RocText.is_space(b) { trim_end(bytes, len - 1) } else { len }
         }
     }
 
@@ -328,7 +326,7 @@ collapse_spaces = |bytes, i, end, prev_space, acc|
         acc
     } else {
         b = List.get(bytes, i) ?? 32
-        if is_space(b) {
+        if RocText.is_space(b) {
             if prev_space {
                 collapse_spaces(bytes, i + 1, end, Bool.True, acc)
             } else {
@@ -339,13 +337,6 @@ collapse_spaces = |bytes, i, end, prev_space, acc|
         }
     }
 
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes|
-    match Str.from_utf8(bytes) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-
 normalize_cmd : Str -> Str
 normalize_cmd = |raw| {
     bytes = Str.to_utf8(raw)
@@ -354,7 +345,7 @@ normalize_cmd = |raw| {
     if start >= end {
         ""
     } else {
-        bytes_to_str(collapse_spaces(bytes, start, end, Bool.False, []))
+        RocText.text_of(collapse_spaces(bytes, start, end, Bool.False, []))
     }
 }
 
@@ -364,11 +355,11 @@ parse_stage_cmd = |cmd| {
     if List.len(bytes) < 7 {
         Err(NoMatch)
     } else {
-        prefix = bytes_to_str(List.sublist(bytes, { start: 0, len: 6 }))
+        prefix = RocText.text_of(List.sublist(bytes, { start: 0, len: 6 }))
         if prefix != "stage " {
             Err(NoMatch)
         } else {
-            rest = bytes_to_str(List.drop_first(bytes, 6))
+            rest = RocText.text_of(List.drop_first(bytes, 6))
             match U64.from_str(rest) {
                 Ok(n) => if n >= 1 and n <= stage_count { Ok(n) } else { Err(NoMatch) }
                 Err(_) => Err(NoMatch)
@@ -734,6 +725,17 @@ view_legend = |m| {
     "${render_hud(m)}\n[LEGEND]\n  #  Wall (closed border)\n  @  Player (Chomper)\n  G  Ghost (chasing - fatal without power)\n  g  Ghost (frightened - catch for +200)\n  X  Collision / failure marker\n  .  Pellet (+10)\n  O  Power pellet (+50, 4 power turns)\n     Open floor\nlegend to return"
 }
 
+ghost_adjacent : Model -> Bool
+ghost_adjacent = |m| {
+    px = m.maze.player % 7
+    py = m.maze.player / 7
+    gx = m.maze.ghost % 7
+    gy = m.maze.ghost / 7
+    dx = if px >= gx { px - gx } else { gx - px }
+    dy = if py >= gy { py - gy } else { gy - py }
+    dx + dy <= 1
+}
+
 view : Model -> Str
 view = |m|
     match m.inspect {
@@ -750,7 +752,13 @@ view = |m|
                 } else {
                     "WASD/arrows/N,E,S,west | . wait | stage 1-${U64.to_str(stage_count)} | retry | next | reset | trace | graph | help | legend"
                 }
-            "${render_hud(m)}\n${render_board(m)}\n${m.notice}\n${footer}"
+            danger =
+                if m.phase == "playing" and m.maze.power == 0 and ghost_adjacent(m) {
+                    "DANGER: ghost beside you!\n"
+                } else {
+                    ""
+                }
+            "${render_hud(m)}\n${render_board(m)}\n${danger}${m.notice}\n[<][^][v][>] [Wait .] [Retry] [Next] [Reset] [Help]\n${footer}"
         }
     }
 
@@ -776,7 +784,7 @@ json_quote = |text| {
             List.append(out, b)
         }
     })
-    bytes_to_str(List.append(escaped, 34))
+    RocText.text_of(List.append(escaped, 34))
 }
 
 hex_nibble : U8 -> U8
@@ -903,14 +911,14 @@ restore = |raw| {
     if len < 5 or len > max_snapshot_bytes {
         init(0)
     } else {
-        prefix = bytes_to_str(List.sublist(bytes, { start: 0, len: 4 }))
+        prefix = RocText.text_of(List.sublist(bytes, { start: 0, len: 4 }))
         if prefix != "CM1:" {
             init(0)
         } else {
             match find_byte(bytes, 58, 4) {
                 Err(NotFound) => init(0)
                 Ok(sep) => {
-                    seed_str = bytes_to_str(List.sublist(bytes, { start: 4, len: sep - 4 }))
+                    seed_str = RocText.text_of(List.sublist(bytes, { start: 4, len: sep - 4 }))
                     match U64.from_str(seed_str) {
                         Err(_) => init(0)
                         Ok(seed) => {
@@ -1304,3 +1312,5 @@ expect {
         Str.contains(stdio_view(s3), "CHOMPER MAZE") and
         layout(s3.state, 80, 24) == view(s3.state)
 }
+
+expect Str.contains(view(init(0)), "[Retry]") and Str.contains(view(init(0)), "[<][^][v][>]")

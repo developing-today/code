@@ -250,11 +250,44 @@ toggle = |m, key| {
 capped : Model -> Model
 capped = |m| Tape.capped(m, max_path)
 
+## Hint: move the cursor onto the first solution tent not yet placed.
+hint_step : Model -> Model
+hint_step = |m| {
+    n = side(m.difficulty)
+    missing = List.keep_if(RocList.indices(n * n), |i| (List.get(m.plan, i) ?? 46) == tent_byte and mark_at(m, i) != 1)
+    match List.first(missing) {
+        Ok(i) => capped({ ..m, cx: i % n, cy: i / n, path: "${m.path}h" })
+        Err(_) => m
+    }
+}
+
+## Undo replays the tape minus its last accepted input.
+undo_step : Model -> Model
+undo_step = |m| {
+    keys = Str.to_utf8(m.path)
+    if List.is_empty(keys) {
+        m
+    } else {
+        keep = List.take_first(keys, List.len(keys) - 1)
+        # A leading v already chose the difficulty; replaying it would cycle again.
+        apply_keys = if List.first(keep) == Ok(118) { List.drop_first(keep, 1) } else { keep }
+        replayed = List.fold(apply_keys, start(m.seed, m.difficulty), |state, b| update(state, 1, RocText.text_of([b])))
+        { ..replayed, path: RocText.text_of(keep) }
+    }
+}
+
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
     if key == "reset" { init(m.seed) }
+    else if key == "next" and m.phase == "won" { start(m.seed + 1, m.difficulty) }
+    else if key == "undo" or key == "u" { undo_step(m) }
     else if m.phase != "in_progress" { m }
+    else if key == "hint" or key == "h" { hint_step(m) }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
+    else if key == "up" { capped(step(m, "w")) }
+    else if key == "down" { capped(step(m, "s")) }
+    else if key == "left" { capped(step(m, "a")) }
+    else if key == "right" { capped(step(m, "d")) }
     else if key == "w" or key == "a" or key == "s" or key == "d" { capped(step(m, key)) }
     else if key == "x" or key == "f" { capped(toggle(m, key)) }
     else { m }
@@ -265,7 +298,15 @@ wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 points : Model -> U64
 points = |m| {
     par = 2 * trees(m)
-    if m.phase != "won" { 0 } else if m.presses >= par { 500 } else { 500 + 10 * (par - m.presses) }
+    if m.phase == "won" {
+        if m.presses >= par { 500 } else { 500 + 10 * (par - m.presses) }
+    } else {
+        n = side(m.difficulty)
+        correct = List.count_if(RocList.indices(n * n), |i| mark_at(m, i) == 1 and (List.get(m.plan, i) ?? 46) == tent_byte)
+        wrong = List.count_if(RocList.indices(n * n), |i| mark_at(m, i) == 1 and (List.get(m.plan, i) ?? 46) != tent_byte)
+        base = correct * 50
+        if base > wrong * 25 { base - wrong * 25 } else { 0 }
+    }
 }
 
 ## ---- view ----------------------------------------------------------------------
@@ -313,7 +354,7 @@ notice = |m| {
 view : Model -> Str
 view = |m| {
     placed = List.count_if(m.marks, |v| v == 1)
-    hint = if m.path == "" { "WASD move  X tent  F grass  V level before play" } else { "WASD move  X tent  F grass" }
+    hint = if m.phase == "won" { "[Next] next puzzle  [Reset] replay" } else if m.path == "" { "[^][<][v][>] WASD/arrows move  [Tent X]  [Grass F]  [Hint H]  [Undo U]  V level before play" } else { "[^][<][v][>] WASD/arrows move  [Tent X]  [Grass F]  [Hint H]  [Undo U]" }
     "TENTS AND TREES  ${level(m)}  ${points(m).to_str()} pts\n${board(m)}\nTents ${placed.to_str()} of ${trees(m).to_str()}\n${notice(m)}\n${hint}"
 }
 
@@ -369,3 +410,13 @@ expect init(95) == init(5) and restore(snapshot(play(init(5), "vxd"))) == play(i
 expect restore("${snapshot(play(init(0), "x"))}q") == init(0)
 expect restore("TT1104") == init(0) and restore("TT1002") == init(0) and restore("TT1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and Str.contains(view(play(init(0), route_zero)), "Every tree has its tent!")
+expect {
+    hinted = update(init(0), 1, "hint")
+    placed = update(hinted, 1, "x")
+    hinted.cx == 0 and hinted.cy == 0 and points(placed) == 50 and update(placed, 1, "undo") == hinted and update(init(0), 1, "down").cy == 1 and Str.contains(view(init(0)), "[Tent X]")
+}
+expect {
+    won = play(init(0), route_zero)
+    nxt = update(won, 1, "next")
+    nxt.phase == "in_progress" and nxt.seed == 1 and nxt.difficulty == won.difficulty and restore(snapshot(update(init(0), 1, "hint"))) == update(init(0), 1, "hint")
+}

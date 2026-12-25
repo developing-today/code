@@ -1,3 +1,4 @@
+import lib.RocText
 import lib.RocJson
 import lib.Screen
 import rng.Rng
@@ -24,10 +25,14 @@ Model : {
     halted : Bool,
     error : Str,
     rng : U64,
+    demo : U64,
 }
 
 Game := {}.{
     State : Model
+
+    help_text : Str
+    help_text = help_guide
 
     program : {
         init : U64 -> Model,
@@ -41,6 +46,9 @@ Game := {}.{
     }
     program = { init, update, view, layout, records, wants, snapshot, restore }
 }
+
+help_guide : Str
+help_guide = "Help (?/help): demo [1|2|3] load built-in ROM | next cycle demo | run (60 steps + 1 tick) | step (1 instr) | tick (timers) | key <0-f> / keyup <0-f> | load <hex> | reset | JSON: LoadHex, Step, Tick, KeyDown, KeyUp, Reset, Help"
 
 mem_size : U64
 mem_size = 4096
@@ -103,6 +111,7 @@ init = |seed| {
         halted: Bool.False,
         error: "",
         rng: rng,
+        demo: 0,
     }
 }
 
@@ -119,9 +128,9 @@ update = |model, pid, ev|
 
 apply_json : Model, RocJson -> Model
 apply_json = |model, cmd| {
-    kind = string_field(cmd, "kind")
+    kind = RocJson.get_string_or(cmd, "kind", "")
     if kind == "LoadHex" {
-        load_hex_rom(model, string_field(cmd, "hex"))
+        load_hex_rom(model, RocJson.get_string_or(cmd, "hex", ""))
     } else if kind == "Step" {
         raw_count = u64_field(cmd, "count", 1)
         count = if raw_count > 10000 { 10000 } else { raw_count }
@@ -136,16 +145,60 @@ apply_json = |model, cmd| {
         if k < 16 { { ..model, keys: set_u8(model.keys, k, 0) } } else { model }
     } else if kind == "Reset" {
         init(model.rng)
+    } else if kind == "Help" {
+        model
     } else {
         model
     }
 }
 
+# Built-in cartridges, so the cabinet plays with no ROM file to hand.
+# 1 keypad digit (press a hex key), 2 counting digit, 3 bouncing block.
+demo_hex : U64 -> Str
+demo_hex = |n|
+    if n == 1 { "F00AF029620A630A00E0D2351200" }
+    else if n == 2 { "6000620A630A640F00E0F029D2357001804270001208" }
+    else { "60006110643F00E0A212D015700280421206F0909090F0" }
+
+demo_name : U64 -> Str
+demo_name = |n|
+    if n == 1 { "keypad-digit" }
+    else if n == 2 { "counting-digit" }
+    else if n == 3 { "bouncing-block" }
+    else { "none" }
+
+load_demo : Model, U64 -> Model
+load_demo = |model, n| {
+    loaded = load_hex_rom(model, demo_hex(n))
+    { ..loaded, demo: n }
+}
+
 apply_text : Model, Str -> Model
 apply_text = |model, ev| {
     trimmed = trim_ascii(ev)
-    if trimmed == "step" {
+    if trimmed == "help" or trimmed == "?" {
+        model
+    } else if trimmed == "step" {
         step_one(model)
+    } else if trimmed == "run" {
+        # One arcade frame burst: 60 instructions and one 60 Hz tick.
+        tick_timers(step_n(model, 60), 1)
+    } else if trimmed == "demo" {
+        load_demo(model, 1)
+    } else if trimmed == "demo 1" or trimmed == "demo 2" or trimmed == "demo 3" {
+        load_demo(model, if trimmed == "demo 1" { 1 } else if trimmed == "demo 2" { 2 } else { 3 })
+    } else if trimmed == "next" {
+        load_demo(model, model.demo % 3 + 1)
+    } else if Str.starts_with(trimmed, "key ") and List.len(Str.to_utf8(trimmed)) == 5 {
+        match hex_val(get_u8(Str.to_utf8(trimmed), 4)) {
+            Ok(k) => { ..model, keys: set_u8(model.keys, k.to_u64(), 1) }
+            Err(_) => model
+        }
+    } else if Str.starts_with(trimmed, "keyup ") and List.len(Str.to_utf8(trimmed)) == 7 {
+        match hex_val(get_u8(Str.to_utf8(trimmed), 6)) {
+            Ok(k) => { ..model, keys: set_u8(model.keys, k.to_u64(), 0) }
+            Err(_) => model
+        }
     } else if trimmed == "tick" {
         tick_timers(model, 1)
     } else if trimmed == "reset" {
@@ -154,7 +207,7 @@ apply_text = |model, ev| {
         load_hex_rom(model, "")
     } else if Str.starts_with(trimmed, "load ") {
         hex_bytes = List.drop_first(Str.to_utf8(trimmed), 5)
-        load_hex_rom(model, bytes_to_str(hex_bytes))
+        load_hex_rom(model, RocText.text_of(hex_bytes))
     } else {
         model
     }
@@ -479,14 +532,14 @@ fb_row_pieces = |fb, y| {
             { runs: acc.runs, cur: List.append(acc.cur, ch), cur_lit: is_lit }
         } else {
             st = if acc.cur_lit { lit_style } else { dark_style }
-            { runs: List.append(acc.runs, { text: bytes_to_str(acc.cur), style: st }), cur: [ch], cur_lit: is_lit }
+            { runs: List.append(acc.runs, { text: RocText.text_of(acc.cur), style: st }), cur: [ch], cur_lit: is_lit }
         }
     })
     if List.is_empty(done.cur) {
         done.runs
     } else {
         st = if done.cur_lit { lit_style } else { dark_style }
-        List.append(done.runs, { text: bytes_to_str(done.cur), style: st })
+        List.append(done.runs, { text: RocText.text_of(done.cur), style: st })
     }
 }
 
@@ -519,6 +572,12 @@ records = |model| {
             { key: "st", value: RocJson.Number(model.st.to_str()) },
             { key: "lit_pixels", value: RocJson.Number(lit.to_str()) },
             { key: "cycles", value: RocJson.Number(model.cycles.to_str()) },
+            { key: "demo", value: RocJson.Number(model.demo.to_str()) },
+            { key: "demo_name", value: RocJson.String(demo_name(model.demo)) },
+            { key: "arcade_score", value: RocJson.Number((lit * 10 + model.cycles).to_str()) },
+            { key: "goal", value: RocJson.String("demo 1|2|3 or next, run frames, key <hex> on the keypad, load <hex> for your own ROM") },
+            { key: "commands", value: RocJson.String("[Demo demo] [Next next] [Run run] [Step step] [Tick tick] [Reset reset] [Help help/?] key <0-f> keyup <0-f>") },
+            { key: "help", value: RocJson.String(help_guide) },
             {
                 key: "app_result",
                 value: RocJson.Object([
@@ -554,6 +613,7 @@ snapshot = |model| encode_or_crash(
         { key: "halted", value: RocJson.Bool(model.halted) },
         { key: "error", value: RocJson.String(model.error) },
         { key: "rng", value: RocJson.Number(model.rng.to_str()) },
+        { key: "demo", value: RocJson.Number(model.demo.to_str()) },
     ]),
 )
 
@@ -565,16 +625,16 @@ restore = |text|
             if u64_field(doc, "v_ver", 0) != 1 {
                 init(0)
             } else {
-                raw_mem = decode_hex(string_field(doc, "mem"))
+                raw_mem = decode_hex(RocJson.get_string_or(doc, "mem", ""))
                 padded_mem = pad_or_trim_u8(raw_mem, mem_size, 0)
-                raw_v = List.map(array_field(doc, "v"), |item| (parse_u64(item, 0) % 256).to_u8_wrap())
+                raw_v = List.map(RocJson.get_array_or(doc, "v", []), |item| (parse_u64(item, 0) % 256).to_u8_wrap())
                 v_regs = pad_or_trim_u8(raw_v, 16, 0)
                 raw_stack = List.take_first(
-                    List.map(array_field(doc, "stack"), |item| parse_u64(item, rom_base) % mem_size),
+                    List.map(RocJson.get_array_or(doc, "stack", []), |item| parse_u64(item, rom_base) % mem_size),
                     max_stack,
                 )
-                raw_keys = pad_or_trim_u8(decode_hex(string_field(doc, "keys")), 16, 0)
-                raw_fb = unpack_fb(pad_or_trim_u8(decode_hex(string_field(doc, "fb")), 256, 0))
+                raw_keys = pad_or_trim_u8(decode_hex(RocJson.get_string_or(doc, "keys", "")), 16, 0)
+                raw_fb = unpack_fb(pad_or_trim_u8(decode_hex(RocJson.get_string_or(doc, "fb", "")), 256, 0))
                 {
                     mem: padded_mem,
                     v: v_regs,
@@ -587,8 +647,9 @@ restore = |text|
                     fb: raw_fb,
                     cycles: u64_field(doc, "cycles", 0),
                     halted: RocJson.get_bool_or(doc, "halted", Bool.False),
-                    error: string_field(doc, "error"),
+                    error: RocJson.get_string_or(doc, "error", ""),
                     rng: u64_field(doc, "rng", 2685821657736338717),
+                    demo: u64_field(doc, "demo", 0) % 4,
                 }
             }
     }
@@ -636,7 +697,7 @@ encode_hex : List(U8) -> Str
 encode_hex = |bytes| {
     out = List.fold(bytes, [], |acc, b|
         List.append(List.append(acc, hex_char(b / 16)), hex_char(b % 16)))
-    bytes_to_str(out)
+    RocText.text_of(out)
 }
 
 hex_val : U8 -> Try(U8, {})
@@ -705,29 +766,10 @@ write_bytes = |mem, offset, data|
             acc
         })
 
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes|
-    match Str.from_utf8(bytes) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-
 encode_or_crash = |value|
     match RocJson.encode(value) {
         Ok(text) => text
         Err(_) => crash "chip8 attempted to encode an invalid JSON value"
-    }
-
-string_field = |value, key|
-    match RocJson.as_string(RocJson.get_or_null(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-array_field = |value, key|
-    match RocJson.as_array(RocJson.get_or_null(value, key)) {
-        Ok(items) => items
-        Err(_) => []
     }
 
 parse_u64 : RocJson, U64 -> U64
@@ -749,7 +791,7 @@ trim_ascii : Str -> Str
 trim_ascii = |text| {
     bytes = Str.to_utf8(text)
     trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed)
+    RocText.text_of(trimmed)
 }
 
 trim_start : List(U8) -> List(U8)
@@ -822,4 +864,37 @@ expect {
     and resumed == ticked
     and get_u8(read_delay.v, 1) == 2
     and expired == { ..read_delay, dt: 0, st: 0 }
+}
+
+# Arcade pass: built-in cartridges play end to end with text only.
+expect {
+    keypad = update(init(1), 1, "demo 1")
+    pressed = update(update(keypad, 1, "key a"), 1, "run")
+    counting = update(update(init(1), 1, "demo 2"), 1, "run")
+    block = update(update(init(1), 1, "next"), 1, "run")
+    cycled = update(update(block, 1, "next"), 1, "next")
+    keypad.demo == 1 and pressed.halted == Bool.False
+    and get_u8(pressed.v, 0) == 10 and lit_pixels_count(pressed.fb) > 0
+    and counting.demo == 2 and counting.cycles == 60 and lit_pixels_count(counting.fb) > 0
+    and block.demo == 1 and cycled.demo == 3
+    and restore(snapshot(counting)) == counting
+    and Str.contains(records(counting), "counting-digit")
+    and update(counting, 1, "keyup a").keys == counting.keys
+}
+
+# Oracle: help, ?, and JSON Help are non-mutating (including while halted)
+# and records exposes accurate guidance alongside the untouched 64x32 view.
+expect {
+    fresh = init(1)
+    running = update(update(fresh, 1, "demo 2"), 1, "step")
+    update(fresh, 1, "help") == fresh
+    and update(fresh, 1, "?") == fresh
+    and update(fresh, 1, "{\"kind\":\"Help\"}") == fresh
+    and update(running, 1, "help") == running
+    and update(running, 1, "?") == running
+    and update(c8_bad, 1, "help") == c8_bad
+    and snapshot(update(running, 1, "help")) == snapshot(running)
+    and Str.contains(records(fresh), "[Help help/?]")
+    and Str.contains(records(fresh), "Help (?/help):")
+    and Str.contains(records(fresh), "load <hex>")
 }

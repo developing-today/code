@@ -171,7 +171,11 @@ test("history pins signed receipt values and accepts only release, time and mode
     {since:receipt.receivedAt+1},{until:receipt.receivedAt-1}]) {
     assert.equal((await svc.verifiedStandings(false,changed)).rows.length,0);
   }
-  for (const bad of [{trust:"everyone"},{build:"../x"},{revision:"ff"},{since:3,until:2},{until:-1}]) {
+  const allTrust=await svc.verifiedStandings(false,{trust:"all"});
+  assert.equal(allTrust.rows.length,1);
+  assert.equal(query.get("trust"),"all");
+  assert.equal(query.get("includeOffline"),"1");
+  for (const bad of [{trust:"everyone"},{trust:"invalid"},{build:"../x"},{revision:"ff"},{since:3,until:2},{until:-1}]) {
     await assert.rejects(svc.verifiedStandings(false,bad),/Invalid/);
   }
 });

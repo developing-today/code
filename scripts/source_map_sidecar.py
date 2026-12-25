@@ -7,6 +7,7 @@ sidecar degrades to inspectable targets, never to inferred file paths:
 anchors are served only when the sidecar's module content ID matches the
 module being inspected exactly.
 """
+
 from dataclasses import dataclass, field
 
 

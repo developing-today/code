@@ -4,10 +4,16 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from doq_guardrails import (DoQError, FallbackBackoff, audit_config,
-                            check_early_data, check_outbound_message,
-                            check_stream_payload, dns_header,
-                            early_data_allowed)
+from doq_guardrails import (
+    DoQError,
+    FallbackBackoff,
+    audit_config,
+    check_early_data,
+    check_outbound_message,
+    check_stream_payload,
+    dns_header,
+    early_data_allowed,
+)
 
 
 def msg(mid, opcode):
@@ -36,8 +42,8 @@ class DoqTests(unittest.TestCase):
             check_stream_payload(b"\x00")
 
     def test_early_data_opcodes(self):
-        self.assertTrue(early_data_allowed(msg(0, 0)))   # QUERY
-        self.assertTrue(early_data_allowed(msg(0, 4)))   # NOTIFY
+        self.assertTrue(early_data_allowed(msg(0, 0)))  # QUERY
+        self.assertTrue(early_data_allowed(msg(0, 4)))  # NOTIFY
         self.assertFalse(early_data_allowed(msg(0, 5)))  # UPDATE
         self.assertFalse(early_data_allowed(msg(0, 2)))  # STATUS
 
@@ -50,8 +56,9 @@ class DoqTests(unittest.TestCase):
 
     def test_backoff_ladder_and_cap(self):
         b = FallbackBackoff(base=1.0, cap=8.0)
-        self.assertEqual([b.record_failure("s", 0.0) for _ in range(5)],
-                         [1.0, 2.0, 4.0, 8.0, 8.0])
+        self.assertEqual(
+            [b.record_failure("s", 0.0) for _ in range(5)], [1.0, 2.0, 4.0, 8.0, 8.0]
+        )
         self.assertFalse(b.allowed("s", 7.0))
         self.assertTrue(b.allowed("s", 8.0))
         b.record_success("s")
@@ -60,9 +67,14 @@ class DoqTests(unittest.TestCase):
 
     def test_audit_config(self):
         self.assertEqual(audit_config({"fallback": "dot"}), [])
-        findings = audit_config({"port": 53, "alpn": ["h2"],
-                                 "message_id": "random",
-                                 "early_data_opcodes": [0, 5]})
+        findings = audit_config(
+            {
+                "port": 53,
+                "alpn": ["h2"],
+                "message_id": "random",
+                "early_data_opcodes": [0, 5],
+            }
+        )
         self.assertEqual(len(findings), 5)
 
 

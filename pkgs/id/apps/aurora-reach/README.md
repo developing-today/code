@@ -50,11 +50,11 @@ Run `roc test apps/aurora-reach/core/main.roc` from `pkgs/id` on Fleet. After `b
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface and input:** `default_surface = "semantic"`, `line_mode = true`
 - **Web bundle:** `web/aurora-reach-web.wasm`
-- **Purity and permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc:132` returns `wants = |_model| "{}"`)
+- **Purity and permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc:140` returns `wants = |_model| "{}"`)
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop` on Fleet (`21` `expect` checks across `core/App.roc` [13], `core/Rescue.roc` [5], and `core/Surf.roc` [3]):
+From `pkgs/id`, inside `nix develop` on Fleet (`23` `expect` checks across `core/App.roc` [15], `core/Rescue.roc` [5], and `core/Surf.roc` [3]):
 
 ```sh
 roc test apps/aurora-reach/core/main.roc
@@ -64,3 +64,7 @@ bash apps/aurora-reach/stdio/build.sh
 node apps/aurora-reach/test-web.mjs
 node apps/aurora-reach/test-rescue.mjs
 ```
+
+## Free Sail controls
+
+Word and arrow aliases canonicalise to `w a s d` (`north`/`up`/`^`/`W`, `east`/`right`/`>`/`D`, `south`/`down`/`v`/`S`, `west`/`left`/`<`/`A`). `go` sails one step on the shortest wrapped course to the light (a normal step — par and the chain still judge it). The view shows the goal, distance, grade and button row `[^ w] [< a] [v s] [> d] [Go go] [Reset reset] [Rescue rescue]`. Wake Rush screens now carry Dash, upgrade, Next lap, Last Rescue and Free sail actions.

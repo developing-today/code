@@ -6,6 +6,7 @@ config, loose refs lost). A sweep may remove only aged, owner-known,
 non-repo scratch: anything containing .git, a HEAD/ref layout, young
 files, open handles, or unknown ownership is refused, never guessed.
 """
+
 from __future__ import annotations
 
 from typing import Any, Iterable, Mapping
@@ -51,7 +52,8 @@ def assess_sweep_candidate(
 def _self_check() -> None:
     ok = assess_sweep_candidate(
         {"path": "/tmp/opencode/scratch-1", "age_hours": 200, "owner": "user"},
-        tmp_root="/tmp/opencode", known_owners=["user"],
+        tmp_root="/tmp/opencode",
+        known_owners=["user"],
     )
     assert ok["status"] == "ready", ok
     print("tmp_repo_sweep_guard self-check ok")

@@ -21,7 +21,16 @@ import kit.Tape
 # unseated enemy leaves an egg that falls, lands and hatches into a new rider
 # after 40 beats unless the player touches it first. From wave 2, the lava
 # troll reaches up for 10 beats in every 60 and grabs a player who flies low
-# over the lava. Clear three waves to win; three lives.
+# over the lava. Clear three waves to win; three lives. Winning offers a
+# continue into endless waves: eggs hatch faster, the troll reaches longer,
+# and every second endless wave pays an extra life (max five).
+#
+# The view declares one button row per phase ([Left] [Flap] [Right]
+# [Brake] [Pause] [Help] [Reset] in play; [Continue]/[Retry]/[Rematch]
+# rows after a win or loss) and every label is a token update accepts
+# exactly as written, alongside the single-letter and lowercase aliases.
+# Goal and DANGER lines are derived from the state each frame, and a
+# rejected command sets a transient hint instead of failing silently.
 #
 # Enemy flaps and turns, and the way a hatched rider faces, come from one
 # xorshift stream seeded by the run, so a seed and the keys pressed replay
@@ -32,7 +41,7 @@ Egg : { body : Body, t : U64 }
 Model : {
     seed : U64, rng : U64, tick : U64, wave : U64, lives : U64, score : U64,
     p : Body, flap : Bool, guard : U64, enemies : List(Body), eggs : List(Egg),
-    phase : Str, path : Str, event : Str,
+    phase : Str, path : Str, event : Str, paused : Bool, show_help : Bool, hint : Str,
 }
 
 Game := {}.{
@@ -72,6 +81,13 @@ seed_count = 90
 
 hatch_beats : U64
 hatch_beats = 40
+
+## Eggs hatch sooner the deeper the endless run goes (floor 16 beats).
+hatch_for_wave : U64 -> U64
+hatch_for_wave = |wave|
+    if wave <= last_wave { hatch_beats }
+    else if hatch_beats > 8 * (wave - last_wave) + 16 { hatch_beats - 8 * (wave - last_wave) }
+    else { 16 }
 
 guard_beats : U64
 guard_beats = 8
@@ -123,7 +139,7 @@ start = |seed| {
     {
         seed: s, rng: Rng.initialize(s + 1), tick: 0, wave: 1, lives: 3, score: 0,
         p: home, flap: Bool.False, guard: 0, enemies: spawn(1), eggs: [],
-        phase: "in_progress", path: "", event: "",
+        phase: "in_progress", path: "", event: "", paused: Bool.False, show_help: Bool.False, hint: "",
     }
 }
 
@@ -155,8 +171,11 @@ near = |a, b| {
     low(dx, span - dx) <= 3 and I64.abs(a.y - b.y) <= 3
 }
 
+troll_reach : U64 -> U64
+troll_reach = |wave| if wave >= 6 { 40 } else if wave >= 4 { 45 } else { 50 }
+
 troll_up : U64, U64 -> Bool
-troll_up = |wave, beat| wave >= 2 and beat % 60 >= 50
+troll_up = |wave, beat| wave >= 2 and beat % 60 >= troll_reach(wave)
 
 ## ---- play ----------------------------------------------------------------------
 
@@ -219,7 +238,7 @@ joust = |m| {
         if acc.dead != "" or !near(acc.p, e) {
             { ..acc, riders: List.append(acc.riders, e) }
         } else if acc.p.y + 2 <= e.y {
-            { ..acc, laid: List.append(acc.laid, { body: { ..e, vx: 0, vy: 0 }, t: hatch_beats }), score: acc.score + 500, event: "Rider unseated!" }
+            { ..acc, laid: List.append(acc.laid, { body: { ..e, vx: 0, vy: 0 }, t: hatch_for_wave(m.wave) }), score: acc.score + 500, event: "Rider unseated!" }
         } else if e.y + 2 <= acc.p.y {
             { ..acc, riders: List.append(acc.riders, e), dead: "A rider unseated you." }
         } else {
@@ -260,11 +279,19 @@ tick = |m| {
     if met.dead != "" {
         die(after, met.dead)
     } else if List.len(after.enemies) == 0 and List.len(after.eggs) == 0 {
-        if after.wave >= last_wave {
+        if after.wave == last_wave {
             { ..after, score: after.score + 1000, phase: "won", event: "All three waves cleared!" }
         } else {
             wave = after.wave + 1
-            { ..after, wave, score: after.score + 1000, enemies: spawn(wave), event: "Wave ${wave.to_str()}!" }
+            bonus_life = if wave > last_wave and wave % 2 == 0 and after.lives < 5 { 1 } else { 0 }
+            {
+                ..after,
+                wave,
+                lives: after.lives + bonus_life,
+                score: after.score + 1000,
+                enemies: spawn(wave),
+                event: if bonus_life == 1 { "Wave ${wave.to_str()}! Extra life!" } else { "Wave ${wave.to_str()}!" },
+            }
         }
     } else {
         after
@@ -278,21 +305,82 @@ capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max
 steer : Model, I64, Str -> Model
 steer = |m, dv, key| {
     vx = high(low(m.p.vx + dv, 2), -2)
-    capped({ ..m, p: { ..m.p, vx }, path: "${m.path}${key}" })
+    capped({ ..m, p: { ..m.p, vx }, hint: "", path: "${m.path}${key}" })
 }
+
+## Winning is not the end of the quarter: continue banks an extra life
+## (max five) and deals wave 4, and endless waves keep escalating.
+continue_run : Model -> Model
+continue_run = |m| capped({
+    ..m,
+    wave: last_wave + 1,
+    lives: if m.lives < 5 { m.lives + 1 } else { m.lives },
+    p: home,
+    flap: Bool.False,
+    guard: guard_beats,
+    enemies: spawn(last_wave + 1),
+    eggs: [],
+    phase: "in_progress",
+    hint: "",
+    path: "${m.path}c",
+    event: "Endless wave ${(last_wave + 1).to_str()}! Extra life banked.",
+})
+
+## Rejected input is never silent: it sets a transient hint (like show_help,
+## it is not on the snapshot tape, so a restore drops it) and changes nothing
+## else -- no path, tick, score or phase movement.
+reject : Model, Str -> Model
+reject = |m, msg| { ..m, hint: msg }
+
+## Retry replays this seed; Rematch deals the next seed (wrapping), so a
+## lost or won run always has a next fight instead of a dead end. Both
+## restart with an empty tape, so snapshots restore them exactly.
+retry_run : Model -> Model
+retry_run = |m| init(m.seed)
+
+rematch_run : Model -> Model
+rematch_run = |m| init(m.seed + 1)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
-    else if m.phase != "in_progress" { m }
+    if key == "reset" or key == "Reset" or key == "RESET" or key == "restart" or key == "Restart" { init(m.seed) }
+    else if key == "help" or key == "Help" or key == "HELP" or key == "?" { { ..m, show_help: !m.show_help, hint: "" } }
+    else if m.phase == "won" and (key == "c" or key == "C" or key == "continue" or key == "Continue" or key == "CONTINUE" or key == "next" or key == "Next" or key == "NEXT") { continue_run(m) }
+    else if m.phase != "in_progress" and (key == "retry" or key == "Retry" or key == "RETRY") { retry_run(m) }
+    else if m.phase != "in_progress" and (key == "rematch" or key == "Rematch" or key == "REMATCH" or key == "again" or key == "Again" or key == "AGAIN") { rematch_run(m) }
+    else if m.phase == "lost" and (key == "next" or key == "Next" or key == "NEXT") { rematch_run(m) }
+    else if m.phase != "in_progress" {
+        # Beats are the clock, not the player: they stay silent after the end.
+        if RocCap.is_beat(key) { m } else if m.phase == "won" {
+            reject(m, "Not available now - Continue for endless waves, Rematch for the next seed, Retry or Reset to replay this seed.")
+        } else {
+            reject(m, "Not available now - Retry replays this seed, Rematch deals the next seed.")
+        }
+    }
+    else if key == "p" or key == "P" { { ..m, paused: !m.paused, hint: "" } }
+    else if key == "pause" or key == "Pause" or key == "PAUSE" { { ..m, paused: Bool.True, hint: "" } }
+    else if key == "resume" or key == "Resume" or key == "RESUME" { { ..m, paused: Bool.False, hint: "" } }
+    else if m.paused {
+        if RocCap.is_beat(key) { m } else { reject(m, "Paused - Resume first, or use Help or Reset.") }
+    }
     else if RocCap.is_beat(key) { if m.path == "" { m } else { capped(tick(m)) } }
-    else if key == "a" { steer(m, -1, "a") }
-    else if key == "d" { steer(m, 1, "d") }
-    else if key == "f" { capped({ ..m, flap: Bool.True, path: "${m.path}f" }) }
-    else { m }
+    else if key == "a" or key == "A" or key == "left" or key == "Left" or key == "LEFT" { steer({ ..m, show_help: Bool.False }, -1, "a") }
+    else if key == "d" or key == "D" or key == "right" or key == "Right" or key == "RIGHT" { steer({ ..m, show_help: Bool.False }, 1, "d") }
+    else if key == "f" or key == "F" or key == "w" or key == "W" or key == " " or key == "up" or key == "Up" or key == "UP" or key == "flap" or key == "Flap" or key == "FLAP" {
+        capped({ ..m, flap: Bool.True, show_help: Bool.False, hint: "", path: "${m.path}f" })
+    }
+    else if key == "s" or key == "S" or key == "down" or key == "Down" or key == "DOWN" or key == "brake" or key == "Brake" or key == "BRAKE" {
+        # Brake: kill sideways drift and dive, so stopping is one key,
+        # not an exact count of opposite taps.
+        capped({ ..m, p: { ..m.p, vx: 0, vy: high(m.p.vy, 2) }, flap: Bool.False, show_help: Bool.False, hint: "", path: "${m.path}s" })
+    }
+    else if key == "continue" or key == "Continue" or key == "CONTINUE" or key == "next" or key == "Next" or key == "NEXT" or key == "rematch" or key == "Rematch" or key == "REMATCH" or key == "retry" or key == "Retry" or key == "RETRY" or key == "again" or key == "Again" or key == "AGAIN" {
+        reject(m, "That is for after the run - Reset restarts this seed now.")
+    }
+    else { reject(m, "Unknown command - try Left, Flap, Right, Brake, Pause, Help or Reset.") }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 150)
+wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 150)
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -325,20 +413,71 @@ board_rows : Model -> List(Str)
 board_rows = |m| List.map(RocList.indices(rows), |r| Str.join_with(List.map(RocList.indices(cols), |c| square(m, U64.to_i64_wrap(r), U64.to_i64_wrap(c))), ""))
 
 ## The message line is worked out from the state, so a replay shows the same.
+## A rejected-input hint takes the line until the next accepted command.
 notice : Model -> Str
 notice = |m|
-    if m.phase == "won" { "All three waves cleared! Reset to play again." }
-    else if m.phase == "lost" and m.event == "Out of moves." { "Out of moves. Reset to retry." }
-    else if m.phase == "lost" { "${m.event} No lives left. Reset to retry." }
+    if m.hint != "" { m.hint }
+    else if m.phase == "won" { "All three waves cleared! C continues into endless waves, reset to play again, Rematch for the next seed." }
+    else if m.phase == "lost" and m.event == "Out of moves." { "Out of moves. Retry this seed or Rematch for the next seed." }
+    else if m.phase == "lost" { "${m.event} No lives left. Retry this seed or Rematch for the next seed." }
+    else if m.paused { "PAUSED - Resume to keep flying." }
     else if m.path == "" { "F flaps, A and D steer. Hit riders from above, then grab their eggs." }
     else if m.event != "" { m.event }
-    else { "Wave ${m.wave.to_str()}: unseat every rider and collect the eggs." }
+    else { if m.wave > last_wave { "Endless wave ${m.wave.to_str()}: eggs hatch in ${hatch_for_wave(m.wave).to_str()} beats. How deep can you go?" } else { "Wave ${m.wave.to_str()}: unseat every rider and collect the eggs." } }
+
+## The goal is always on screen, not only before the first key.
+goal_line : Model -> Str
+goal_line = |m|
+    if m.phase == "won" { "Goal reached: all 3 waves cleared. Continue deals endless wave 4 (faster hatching, longer troll reach, +1 life)." }
+    else if m.phase == "lost" { "Run over at wave ${m.wave.to_str()} with ${m.score.to_str()} points. Retry replays seed ${m.seed.to_str()}; Rematch deals the next seed." }
+    else if m.wave > last_wave { "Goal: clear endless wave ${m.wave.to_str()} - unseat ${List.len(m.enemies).to_str()} rider(s), collect ${List.len(m.eggs).to_str()} egg(s) before they hatch in ${hatch_for_wave(m.wave).to_str()} beats; even endless waves pay a life (max 5)." }
+    else { "Goal: clear wave ${m.wave.to_str()} of ${last_wave.to_str()} - unseat ${List.len(m.enemies).to_str()} rider(s) and collect ${List.len(m.eggs).to_str()} egg(s); clearing wave 3 wins." }
+
+soonest_egg : Model -> U64
+soonest_egg = |m| List.fold(m.eggs, 999, |acc, g| if g.t < acc { g.t } else { acc })
+
+rider_above : Model -> Bool
+rider_above = |m| List.any(m.enemies, |e| {
+    dx = I64.abs(e.x - m.p.x)
+    low(dx, span - dx) <= 8 and e.y + 2 <= m.p.y and m.p.y - e.y <= 10
+})
+
+## One danger at a time, worst first, derived from the state each frame.
+danger_line : Model -> Str
+danger_line = |m| {
+    row = m.p.y / 4
+    low_over_lava = row >= 9 and !over_floor(m.p.x / 4)
+    next_beat = m.tick + 1
+    until_troll = if next_beat % 60 < troll_reach(m.wave) { troll_reach(m.wave) - next_beat % 60 } else { 0 }
+    if m.phase != "in_progress" { "" }
+    else if troll_up(m.wave, next_beat) and low_over_lava { "DANGER: the lava troll is reaching and you are low over the lava - flap now!" }
+    else if low_over_lava { "DANGER: low over the lava - flap or steer onto the stone floor!" }
+    else if m.wave >= 2 and until_troll >= 1 and until_troll <= 5 and row >= 6 { "DANGER: the lava troll reaches in ${until_troll.to_str()} beat(s) - stay high or over the stone floor." }
+    else if soonest_egg(m) <= 5 { "DANGER: an egg hatches in ${soonest_egg(m).to_str()} beat(s) - grab it for 250 or be ready for a new rider." }
+    else if rider_above(m) { "DANGER: a rider is above you - flap above it or steer away." }
+    else if m.lives == 1 { "DANGER: last life." }
+    else { "" }
+}
+
+## The one declared button row. Every label is a token update accepts
+## exactly as written, so the deck, the text box and the terminal agree.
+button_row : Model -> Str
+button_row = |m|
+    if m.phase == "won" { "[Continue] [Rematch] [Retry] [Help]" }
+    else if m.phase == "lost" { "[Retry] [Rematch] [Help]" }
+    else if m.paused { "[Resume] [Help] [Reset]" }
+    else { "[Left] [Flap] [Right] [Brake] [Pause] [Help] [Reset]" }
 
 view : Model -> Str
 view = |m| {
-    head = "JOUST FLAP  Wave ${m.wave.to_str()} of ${last_wave.to_str()}  Score ${m.score.to_str()}  Lives ${m.lives.to_str()}"
-    status = "Riders ${List.len(m.enemies).to_str()}  Eggs ${List.len(m.eggs).to_str()}  Beat ${m.tick.to_str()}"
-    "${head}\n${Str.join_with(board_rows(m), "\n")}\n${status}\n${notice(m)}\nA left  D right  F flap"
+    wave_label = if m.wave > last_wave { "Wave ${m.wave.to_str()} (endless)" } else { "Wave ${m.wave.to_str()} of ${last_wave.to_str()}" }
+    paused_note = if m.paused { "  PAUSED" } else { "" }
+    head = "JOUST FLAP  ${wave_label}  Score ${m.score.to_str()}  Lives ${m.lives.to_str()}${paused_note}"
+    status = "Riders ${List.len(m.enemies).to_str()}  Eggs ${List.len(m.eggs).to_str()}  Beat ${m.tick.to_str()}  Seed ${m.seed.to_str()}"
+    danger = danger_line(m)
+    danger_note = if danger == "" { "" } else { "\n${danger}" }
+    help_line = if m.show_help { "\nHelp: A/D or Left/Right steer, F/W/space or Flap/Up flaps, S or Brake/Down brakes and dives. Unseat E from above, grab eggs o before they hatch, avoid lava ~ and the troll ^ from wave 2; P/Pause pauses, Resume resumes; ? toggles help; Reset/Retry replay this seed, Rematch deals the next, Continue/Next after a win goes endless." } else { "" }
+    "${head}\n${Str.join_with(board_rows(m), "\n")}\n${status}\n${notice(m)}\n${goal_line(m)}${danger_note}${help_line}\nControls: ${button_row(m)}\nKeys: A/D steer, F/W/space flap, S brake, P pause, ? help, reset"
 }
 
 layout : Model, U64, U64 -> Str
@@ -350,9 +489,10 @@ quoted = |s| "\"${s}\""
 records : Model -> Str
 records = |m| {
     pts = m.score.to_str()
+    paused_json = if m.paused { "true" } else { "false" }
     result = "{\"app_id\":\"joust-flap\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Joust Flap ${m.phase} at wave ${m.wave.to_str()}, ${pts} points\"}"
     board = Str.join_with(List.map(board_rows(m), quoted), ",")
-    "{\"seat\":1,\"humans\":1,\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"wave\":${m.wave.to_str()},\"lives\":${m.lives.to_str()},\"riders\":${List.len(m.enemies).to_str()},\"eggs\":${List.len(m.eggs).to_str()},\"beat\":${m.tick.to_str()},\"phase\":\"${m.phase}\",\"board\":[${board}],\"app_result\":${result}}"
+    "{\"seat\":1,\"humans\":1,\"cpu\":false,\"paused\":${paused_json},\"score\":${pts},\"p1\":${pts},\"wave\":${m.wave.to_str()},\"lives\":${m.lives.to_str()},\"riders\":${List.len(m.enemies).to_str()},\"eggs\":${List.len(m.eggs).to_str()},\"beat\":${m.tick.to_str()},\"phase\":\"${m.phase}\",\"board\":[${board}],\"app_result\":${result}}"
 }
 
 ## ---- snapshot ------------------------------------------------------------------
@@ -366,12 +506,20 @@ step_key : Model, Str -> Model
 step_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed; the tape holds every accepted input, so restore
-# rebuilds the whole fight.
+# rebuilds the whole fight. JF2 preserves paused state without altering path.
 snapshot : Model -> Str
-snapshot = |m| Tape.write_seed("JF1", m.seed, m.path)
+snapshot = |m| Tape.write_seed(if m.paused { "JF2" } else { "JF1" }, m.seed, m.path)
 
 restore : Str -> Model
-restore = |text| Tape.replay_seed(text, "JF1", { seeds: seed_count, budget: max_path }, start, step_key, snapshot) ?? init(0)
+restore = |text|
+    if Str.starts_with(text, "JF2") {
+        match Tape.replay_seed(text, "JF2", { seeds: seed_count, budget: max_path }, start, step_key, |m| Tape.write_seed("JF2", m.seed, m.path)) {
+            Ok(m) => if m.phase == "in_progress" { { ..m, paused: Bool.True } } else { init(0) }
+            Err(_) => init(0)
+        }
+    } else {
+        Tape.replay_seed(text, "JF1", { seeds: seed_count, budget: max_path }, start, step_key, snapshot) ?? init(0)
+    }
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -388,7 +536,7 @@ dots = |n| Str.join_with(List.repeat(".", n), "")
 expect {
     out = play(init(2), route_two)
     out.phase == "won" and out.wave == 3 and out.lives == 2 and out.score == 9750 and out.tick == 280
-    and restore(snapshot(out)) == out and Str.contains(view(out), "All three waves cleared! Reset to play again.")
+    and restore(snapshot(out)) == out and Str.contains(view(out), "C continues into endless waves")
 }
 expect board_rows(init(0)) == [
     "                        ", "                        ", "                        ", "  E                   E ",
@@ -460,11 +608,12 @@ expect troll_up(1, 55) == Bool.False and troll_up(2, 110) and !troll_up(3, 49)
 expect {
     over = die({ ..init(0), lives: 1 }, "You fell into the lava.")
     over.phase == "lost" and over.lives == 0 and Str.contains(view(over), "No lives left.")
-    and update(over, 1, "f") == over and update(over, 1, "reset") == init(0)
+    and update(over, 1, "f").hint != "" and update(over, 1, "f").path == over.path
+    and update(over, 1, "reset") == init(0) and update(over, 1, "Reset") == init(0)
 }
 expect {
     out = play(init(2), route_two)
-    update(out, 1, "f") == out and update(out, 1, "tick") == out
+    update(out, 1, "f").hint != "" and update(out, 1, "f").phase == "won" and update(out, 1, "tick") == out
 }
 
 expect restore(snapshot(play(init(7), "fd.f..a."))) == play(init(7), "fd.f..a.")
@@ -472,3 +621,153 @@ expect restore("${snapshot(play(init(0), "f."))}q") == init(0)
 expect restore("JF1") == init(0) and restore("JF100f.") == init(0) and restore("bad") == init(0) and restore("JF199") == init(89)
 expect Str.contains(records(play(init(2), route_two)), "\"outcome\":\"won\"") and Str.contains(records(init(0)), "\"board\":[\"")
 expect Str.contains(wants(play(init(0), "f")), "time.tick:150") and !Str.contains(wants(init(0)), "time.tick")
+
+# Controls: aliases flap/steer, S brakes to a stop and dives in one key.
+expect update(init(0), 1, "W").flap and update(init(0), 1, " ").flap and update(init(0), 1, "A").p.vx == -1
+expect {
+    braked = play(init(0), "ddds")
+    braked.p.vx == 0 and braked.p.vy == 2 and braked.path == "ddds"
+    and restore(snapshot(braked)) == braked
+}
+
+# Endless: winning offers a continue; wave 4 deals four fast riders and
+# banks a life, clearing it deals wave 5 instead of ending, and the
+# whole run still replays from its snapshot tape.
+expect {
+    out = play(init(2), route_two)
+    cont = update(out, 1, "c")
+    cleared = tick({ ..cont, enemies: [], eggs: [] })
+    cont.phase == "in_progress" and cont.wave == 4 and cont.lives == 3
+    and List.len(cont.enemies) == 4 and List.all(cont.enemies, |e| I64.abs(e.vx) == 2)
+    and cleared.wave == 5 and cleared.phase == "in_progress" and cleared.score == cont.score + 1000
+    and restore(snapshot(cont)) == cont
+    and hatch_for_wave(3) == 40 and hatch_for_wave(4) == 32 and hatch_for_wave(9) == 16
+    and troll_up(4, 45) and !troll_up(3, 45) and troll_up(6, 40)
+}
+
+# Oracle: pause freezes simulation and drops time.tick without consuming path,
+# round-trips via JF2 snapshot, rejects forged won JF2, and help shows cleanly.
+expect {
+    running = play(init(0), "fd.")
+    paused = update(running, 1, "pause")
+    resumed = update(paused, 1, "resume")
+    toggled = update(resumed, 1, "P")
+    untoggled = update(toggled, 1, "p")
+    helped = update(paused, 1, "help")
+    closed = update(helped, 1, "?")
+    out = play(init(2), route_two)
+    forged_won = Tape.write_seed("JF2", out.seed, out.path)
+    paused.paused
+        and paused.path == running.path
+        and !resumed.paused
+        and toggled.paused
+        and !untoggled.paused
+        and update(paused, 1, "tick") == paused
+        and update(paused, 1, "{\"cap\":\"time.tick\"}") == paused
+        and update(paused, 1, "f").hint != "" and update(paused, 1, "f").path == paused.path
+        and update(paused, 1, "a").hint != "" and update(paused, 1, "Left").paused
+        and !Str.contains(wants(paused), "time.tick")
+        and Str.contains(wants(running), "time.tick:150")
+        and Str.contains(view(paused), "PAUSED")
+        and Str.contains(view(paused), "[Resume]")
+        and Str.contains(view(paused), "Controls:")
+        and Str.contains(records(paused), "\"paused\":true")
+        and helped.paused and helped.show_help
+        and Str.contains(view(helped), "Help:")
+        and Str.contains(view(helped), "PAUSED")
+        and closed == paused
+        and restore(snapshot(paused)) == paused
+        and restore(forged_won) == init(0)
+        and restore("JF200z") == init(0)
+        and update(paused, 1, "reset") == init(0)
+        and update(out, 1, "pause").hint != "" and update(out, 1, "pause").phase == "won"
+        and update(init(0), 1, "p").paused
+        and update(init(0), 1, "p").path == ""
+        and !Str.contains(wants(update(init(0), 1, "p")), "time.tick")
+}
+
+# Buttons: the declared row's labels are accepted exactly as written in
+# every phase (the old paused row offered a dead [Reset]), and the text
+# aliases canonicalise onto the same tape keys as the single letters.
+expect {
+    start_view = view(init(0))
+    Str.contains(start_view, "Controls: [Left] [Flap] [Right] [Brake] [Pause] [Help] [Reset]")
+        and Str.contains(start_view, "Goal: clear wave 1 of 3")
+        and update(init(0), 1, "Left").p.vx == -1 and update(init(0), 1, "Left").path == "a"
+        and update(init(0), 1, "Right").p.vx == 1 and update(init(0), 1, "RIGHT").path == "d"
+        and update(init(0), 1, "Flap").flap and update(init(0), 1, "UP").path == "f"
+        and update(play(init(0), "dd"), 1, "Brake").p.vx == 0
+        and update(play(init(0), "dd"), 1, "Down").path == "dds"
+        and update(init(0), 1, "Pause").paused
+        and update(update(init(0), 1, "Pause"), 1, "Resume").paused == Bool.False
+        and update(init(0), 1, "Help").show_help
+        and update(play(init(7), "fd."), 1, "Reset") == init(7)
+        and Str.contains(view(update(init(0), 1, "Pause")), "[Resume] [Help] [Reset]")
+}
+
+# Rejected input is explained, changes nothing else, and the next accepted
+# command clears the hint. The hint is transient UI (like show_help): it is
+# not on the tape, so a snapshot restore drops it and replays the run.
+expect {
+    running = play(init(0), "fd.")
+    bad = update(running, 1, "xyzzy")
+    bad.hint != "" and Str.contains(view(bad), "Unknown command")
+        and bad.path == running.path and bad.tick == running.tick and bad.score == running.score
+        and update(bad, 1, "Left").hint == ""
+        and restore(snapshot(bad)) == running
+        and update(running, 1, "Continue").hint != "" and update(running, 1, "Rematch").phase == "in_progress"
+        and update(running, 1, "").hint != ""
+}
+
+# Goal and DANGER feedback track the state: troll reaching, low over lava,
+# an egg about to hatch, a rider overhead, and the last life.
+expect {
+    troll = { ..init(0), wave: 2, tick: 49, p: body(4, 36, 0, 0) }
+    soon = { ..init(0), wave: 2, tick: 44, p: body(44, 28, 0, 0) }
+    egg = { ..init(0), eggs: [{ body: body(8, 12, 0, 0), t: 3 }] }
+    above = { ..init(0), p: body(44, 24, 0, 0), enemies: [body(46, 18, 1, 0)] }
+    Str.contains(danger_line(troll), "lava troll is reaching")
+        and Str.contains(danger_line(soon), "reaches in 5 beat(s)")
+        and Str.contains(danger_line({ ..init(0), p: body(4, 36, 0, 0) }), "low over the lava")
+        and Str.contains(danger_line(egg), "hatches in 3 beat(s)")
+        and Str.contains(danger_line(above), "rider is above you")
+        and danger_line({ ..init(0), lives: 1 }) == "DANGER: last life."
+        and danger_line(init(0)) == ""
+        and Str.contains(view(troll), "DANGER:")
+}
+
+# Win to completion through the buttons: Continue (or C/Next) deals the
+# escalating endless wave, play continues on the same tape, and clearing
+# it deals the next wave instead of ending.
+expect {
+    out = play(init(2), route_two)
+    cont = update(out, 1, "Continue")
+    flown = play(cont, "f.f.")
+    cleared = tick({ ..cont, enemies: [], eggs: [] })
+    Str.contains(view(out), "[Continue] [Rematch] [Retry] [Help]")
+        and Str.contains(view(out), "Goal reached")
+        and update(out, 1, "C") == cont and update(out, 1, "Next") == cont
+        and cont.wave == 4 and cont.phase == "in_progress"
+        and flown.tick == cont.tick + 2 and flown.phase == "in_progress"
+        and restore(snapshot(flown)) == flown
+        and cleared.wave == 5 and Str.contains(goal_line(cleared), "endless wave 5")
+        and update(out, 1, "Retry") == init(2) and update(out, 1, "Rematch") == init(3)
+}
+
+# Lose to completion, then out of the dead end: Retry replays the seed,
+# Rematch/Next/again deal the next seed (wrapping at the seed count),
+# and the new run plays and snapshots from its own empty tape.
+expect {
+    sunk = tick({ ..init(5), lives: 1, p: body(4, 39, 0, 3), enemies: [body(88, 12, -1, 0)] })
+    rematch = update(sunk, 1, "Rematch")
+    flown = update(rematch, 1, "Flap")
+    sunk.phase == "lost" and sunk.lives == 0
+        and Str.contains(view(sunk), "[Retry] [Rematch] [Help]")
+        and Str.contains(view(sunk), "Retry replays seed 5")
+        and update(sunk, 1, "Retry") == init(5)
+        and rematch == init(6) and update(sunk, 1, "Next") == init(6)
+        and update(sunk, 1, "again") == init(6)
+        and update(die({ ..init(89), lives: 1 }, "x"), 1, "Rematch") == init(0)
+        and flown.path == "f" and restore(snapshot(play(rematch, "f."))) == play(rematch, "f.")
+        and update(sunk, 1, "tick") == sunk
+}

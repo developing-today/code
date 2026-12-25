@@ -4,7 +4,7 @@ A deterministic 24×14 falling-sand physics, cellular reaction, and conveyor log
 
 ## Quickstart
 
-- **Contract mode** (default): complete 4 escalating production contracts while staying within budget and protecting containment and hoppers from acid and lava hazards.
+- **Contract mode** (default): complete 4 escalating production contracts before each deadline (2× par) while staying within budget and protecting containment and hoppers from acid and lava hazards. Campaign score carries through `next`; winning contract 4 completes the campaign and `next` starts New Game+.
 - **Sandbox mode** (`mode sandbox`): unlimited budget and disabled hazard failure for open-ended physics experiments.
 
 ## Controls
@@ -29,6 +29,10 @@ A deterministic 24×14 falling-sand physics, cellular reaction, and conveyor log
 | `clear`                          | Clear interior cells while preserving the outer stone frame           |
 | `reset`                          | Reset the current contract or sandbox (preserves saved blueprints)    |
 | `legend` / `help`                | Show the material/reaction table or command guide                     |
+| `hint`                           | Show the current contract hint (also always shown in the view)        |
+| `next`                           | After a win: next contract, campaign score carried. After a loss (hazard or deadline): retry, campaign score restored, failed-attempt points discarded |
+| `run`                            | Advance 10 ticks (same as `step 10`)                                  |
+| `up`/`down`/`left`/`right`       | Cursor aliases for `w`/`s`/`a`/`d` (also `^`/`v`/`<`/`>`)             |
 | `records`                        | Emit host JSON with `app_result` and escaped `graph_triples`          |
 
 ## Materials
@@ -79,12 +83,21 @@ Every tick alternates horizontal scan direction (`tick % 2 == 0`) to prevent dir
 
 ## Factory Contracts
 
-| #   | Contract                | Budget | Par | Emitter | Quota                               | Hazard Row |
-| --- | ----------------------- | -----: | --: | ------- | ----------------------------------- | ---------: |
-| 1   | **Glassworks**          |     60 | 40t | `s`     | 3 Glass                             |  `y >= 13` |
-| 2   | **Alchemical Refinery** |     70 | 50t | `~`     | 3 Steam, 2 Plant                    |  `y >= 13` |
-| 3   | **Gold Smelter**        |     80 | 60t | `G`     | 2 Gold, 2 Refined                   |  `y >= 12` |
-| 4   | **Perpetual Reactor**   |     95 | 75t | `o`     | 2 Glass, 2 Gold, 2 Steam, 1 Refined |  `y >= 11` |
+| #   | Contract                | Budget | Par | Deadline | Emitter | Quota                               | Hazard Row |
+| --- | ----------------------- | -----: | --: | -------: | ------- | ----------------------------------- | ---------: |
+| 1   | **Glassworks**          |     60 | 40t |      80t | `s`     | 3 Glass                             |  `y >= 13` |
+| 2   | **Alchemical Refinery** |     70 | 50t |     100t | `~`     | 3 Steam, 2 Plant                    |  `y >= 13` |
+| 3   | **Gold Smelter**        |     80 | 60t |     120t | `G`     | 2 Gold, 2 Refined                   |  `y >= 12` |
+| 4   | **Perpetual Reactor**   |     95 | 75t |     150t | `o`     | 2 Glass, 2 Gold, 2 Steam, 1 Refined |  `y >= 11` |
+
+The view always shows a `GOAL:` line with quota progress and deadline, a
+per-contract `HINT:` line, `DANGER:` warnings (deadline within 10 ticks,
+acid/lava one row from the hazard line, budget nearly spent), and a declared
+button row (`[^ w] [v s] [< a] [> d] [Place x] [Step step] [Run run] /
+[Undo undo] [Hint hint] [Help help] [Next next] [Reset reset]`) for
+default-controls / text-box / Quake-terminal hosts. Keyboard and text
+commands are unchanged. Missing the deadline is a loss, exactly like a
+hazard breach; meeting the quota on the deadline tick still wins.
 
 Completing a contract awards:
 
@@ -92,7 +105,7 @@ Completing a contract awards:
 - `+(par_ticks - tick) * 5` speed bonus (when `tick <= par_ticks`)
 - `+budget_left * 3` efficiency bonus
 
-In contract mode, letting acid or lava reach the hazard row / outer walls or destroy a hopper ends the run in `lost` phase.
+In contract mode, letting acid or lava reach the hazard row / outer walls, destroy a hopper, or reaching the deadline with quota unmet ends the run in `lost` phase. `next` retries with the campaign score from the start of that contract (no farming points from a failed attempt); `reset` does the same for the current contract.
 
 ## Built-In Blueprints & ID-Graph Exports
 
@@ -117,29 +130,42 @@ id.sand-factory/v1:blueprint:smelter	rle	"G.s.g.>>>FLg###C#g6."
 SF1:<seed>:<mode>:<contract>:<phase>:<tick>:<budget>:<score>:<collected>:<meta>:<grid_rle>=<blueprints>
 ```
 
-Malformed snapshots passed to `restore` safely fall back to `init(0)`.
+Malformed snapshots passed to `restore` safely fall back to `init(0)`. The meta field now ends with the campaign score; legacy SF1 snapshots with the old 8-field meta (no campaign) still restore, with campaign `0`.
 
 ## Verified Seed-0 Contract 1 Walkthrough
 
-Starting at `init(0)` (Contract 1 _Glassworks_, budget `60`, par `40t`, quota `3 Glass`):
+Quota goods cannot be painted in contract mode — glass must be produced.
+Three lava-heated furnaces, each with sand to smelt and a hopper beside it
+to collect the glass (expect #29 and the Lane VI win expect):
 
 ```text
-paint glass 15 8
-paint glass 17 8
-paint glass 19 8
-paint hopper 15 9
-paint hopper 17 9
-paint hopper 19 9
-step 2
+paint furnace 5 5
+paint lava 6 5
+paint stone 6 6
+paint stone 7 5
+paint hopper 5 6
+paint sand 4 5
+paint furnace 11 5
+paint lava 12 5
+paint stone 12 6
+paint stone 13 5
+paint hopper 11 6
+paint sand 10 5
+paint furnace 17 5
+paint lava 18 5
+paint stone 18 6
+paint stone 19 5
+paint hopper 17 6
+paint sand 16 5
+step
+step
+next
 ```
 
-Verified result (`game/Game.roc` test #29):
-
-- `phase`: `"won"`
-- `tick`: `1`
-- `budget_left`: `45` (spent `15`: 3×1 glass + 3×4 hopper)
-- `collected.glass`: `3`
-- `score`: `640` (`3×20` glass + `250` completion + `39×5` par bonus + `45×3` budget bonus)
+Verified result: `phase` `"won"`, `collected.glass` `3`, budget spent `45`
+of `60`; `next` opens Contract 2 with the campaign score carried over.
+Losing is equally reachable: idle/step to the tick-80 deadline, or paint
+acid on the hazard row and `step` — then `next` retries Contract 1.
 
 ## Platforms & Manifest
 
@@ -149,5 +175,17 @@ Declared in `app.toml`:
 - **Program & web interface**: `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/sand-factory"`
 - **Supported platforms (8)**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sand-factory-web.wasm"`
-- **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc` returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` — passive `graph_triples` are emitted in `records`, with 48 inline `expect` tests)
+- **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc` returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` — passive `graph_triples` are emitted in `records`, with 61 inline `expect` tests)
 - **Build scripts**: `program/build.sh`, `web/build.sh`, and `stdio/build.sh`
+
+Lane SW: arrow/word cursor aliases, `run` (= step 10), declared
+button row, budget/over-par DANGER line, and `next` after a win opens
+the next contract (retry after a loss).
+
+Lane VI (tranche EE, #31519): hard deadline at 2× par (no more stepping
+forever / soft-locked budget), campaign score carried through `next`
+with failed-attempt points discarded on retry, campaign completion +
+New Game+ after contract 4, per-contract `hint` always in the view,
+quota-progress collection feedback, deadline/hazard-proximity DANGER
+warnings, finished contracts frozen against `clear`, legacy 8-field
+SF1 snapshots still restore.

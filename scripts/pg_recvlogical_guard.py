@@ -7,6 +7,7 @@ file, so a crash can lose changes the slot has already confirmed --
 silent CDC data loss. This lint flags that (and related durability
 footguns) in wrapper argv lists and runbook text.
 """
+
 import re
 import shlex
 import sys
@@ -22,7 +23,7 @@ def _option_value(argv, name):
         if arg == name and i + 1 < len(argv):
             return argv[i + 1]
         if arg.startswith(name + "="):
-            return arg[len(name) + 1:]
+            return arg[len(name) + 1 :]
     return None
 
 
@@ -35,7 +36,8 @@ def lint_argv(argv):
     if raw is None:
         findings.append(
             "no explicit --fsync-interval: automated wrappers must pin the "
-            "durability bound instead of inheriting the default")
+            "durability bound instead of inheriting the default"
+        )
     else:
         try:
             interval = int(raw)
@@ -46,24 +48,28 @@ def lint_argv(argv):
             if interval == 0:
                 findings.append(
                     "--fsync-interval=0 disables fsync: the slot LSN can "
-                    "advance past changes that are not durable on disk")
+                    "advance past changes that are not durable on disk"
+                )
             elif interval < 0:
                 findings.append("--fsync-interval must not be negative")
             elif interval > MAX_FSYNC_INTERVAL:
                 findings.append(
                     f"--fsync-interval={interval} exceeds {MAX_FSYNC_INTERVAL}s: "
-                    "loss window too wide for an automated CDC consumer")
+                    "loss window too wide for an automated CDC consumer"
+                )
     if _option_value(argv, "--slot") is None and "-S" not in argv:
         findings.append("no --slot: unnamed slots cannot be monitored for lag")
     outfile = _option_value(argv, "--file") or _option_value(argv, "-f")
     if outfile == "-":
         findings.append(
             "--file=- streams to stdout: fsync durability does not apply; "
-            "the downstream consumer owns durability and must say so")
+            "the downstream consumer owns durability and must say so"
+        )
     if "--no-loop" in argv and "--create-slot" in argv:
         findings.append(
             "--create-slot with --no-loop creates a slot that is never "
-            "consumed; it will retain WAL until dropped")
+            "consumed; it will retain WAL until dropped"
+        )
     return findings
 
 
@@ -92,11 +98,27 @@ def lint_runbook(text):
 
 
 def main():
-    good = ["pg_recvlogical", "-d", "app", "--slot=cdc", "--start",
-            "--fsync-interval=10", "-f", "/var/lib/cdc/out.json"]
+    good = [
+        "pg_recvlogical",
+        "-d",
+        "app",
+        "--slot=cdc",
+        "--start",
+        "--fsync-interval=10",
+        "-f",
+        "/var/lib/cdc/out.json",
+    ]
     assert lint_argv(good) == [], lint_argv(good)
-    bad = ["pg_recvlogical", "-d", "app", "--slot=cdc", "--start",
-           "--fsync-interval=0", "-f", "/var/lib/cdc/out.json"]
+    bad = [
+        "pg_recvlogical",
+        "-d",
+        "app",
+        "--slot=cdc",
+        "--start",
+        "--fsync-interval=0",
+        "-f",
+        "/var/lib/cdc/out.json",
+    ]
     assert any("fsync-interval=0" in f for f in lint_argv(bad))
     print("pg_recvlogical_guard: self-check ok")
     return 0

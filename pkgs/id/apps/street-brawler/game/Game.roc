@@ -5,6 +5,7 @@
 # 1v1 best-of-3 duels, run history & KO ghosts via rogue.RunHistory, and simultaneous
 # replay traces via replay.Overlay.
 
+import lib.RocText
 import rpg.Health
 import rpg.Inventory
 import rpg.Combat
@@ -976,6 +977,16 @@ do_move = |m, dir| {
     }
 }
 
+# Boss phases are real in the live fight, not just shadow Combat state:
+# below 65% HP the boss hits +25% and gains +1 defense, below 35% +50%/+2,
+# on top of the stage boss_def.
+boss_phase : Enemy -> { atk_pct : U64, def_bonus : U64 }
+boss_phase = |e|
+    if !e.is_boss or e.max_hp == 0 { { atk_pct: 0, def_bonus: 0 } }
+    else if e.hp * 100 <= e.max_hp * 35 { { atk_pct: 50, def_bonus: 2 } }
+    else if e.hp * 100 <= e.max_hp * 65 { { atk_pct: 25, def_bonus: 1 } }
+    else { { atk_pct: 0, def_bonus: 0 } }
+
 apply_hit_to_enemy : Model, Enemy, U64, Bool, Bool, U64, U64, Str -> Model
 apply_hit_to_enemy = |m, target, base_dmg, breaks_guard, launches, knockback, next_chain, move_name| {
     spec = fighter_spec(m.fighter)
@@ -988,11 +999,13 @@ apply_hit_to_enemy = |m, target, base_dmg, breaks_guard, launches, knockback, ne
     counter_bonus = if m.player.counter_ticks > 0 { 8 } else { 0 }
     juggle_bonus = if is_juggle { base_dmg / 2 } else { 0 }
     raw_total = base_dmg + counter_bonus + juggle_bonus
-    final_dmg = if is_guarded and !breaks_guard {
+    guarded_dmg = if is_guarded and !breaks_guard {
         if raw_total / 2 == 0 { 1 } else { raw_total / 2 }
     } else {
         raw_total
     }
+    boss_armor = if target.is_boss { stage_def(m.stage).boss_def + (boss_phase(target)).def_bonus } else { 0 }
+    final_dmg = if guarded_dmg > boss_armor { guarded_dmg - boss_armor } else { 1 }
     new_hp = sat_sub(target.hp, final_dmg)
     new_intent =
         if launches and !target.is_boss { Launched(2) }
@@ -1005,7 +1018,8 @@ apply_hit_to_enemy = |m, target, base_dmg, breaks_guard, launches, knockback, ne
     )
     extra_kb = if has_bat_equipped(m.player.inventory) and knockback > 0 { 1 } else { 0 }
     kb_res = if new_hp > 0 {
-        apply_knockback(damaged_list, target.id, m.player.facing_right, knockback + extra_kb)
+        # Bosses cannot be knockback-juggled at range: they hold their ground.
+        apply_knockback(damaged_list, target.id, m.player.facing_right, if target.is_boss { 0 } else { knockback + extra_kb })
     } else {
         { enemies: damaged_list, bowling_hits: 0 }
     }
@@ -1078,6 +1092,15 @@ do_jab = |m| {
 
 do_heavy : Model -> Model
 do_heavy = |m| {
+    # Heavy costs stamina (regen 4/tick): holding one button cannot statue-win.
+    match Health.spend_stamina(m.player.health, 15) {
+        Err(_) => { ..m, notice: "Too tired for Heavy Hook! Jab, move, or wait (P)." }
+        Ok(h_spent) => do_heavy_paid({ ..m, player: { ..m.player, health: h_spent } })
+    }
+}
+
+do_heavy_paid : Model -> Model
+do_heavy_paid = |m| {
     spec = fighter_spec(m.fighter)
     w_bonus = weapon_attack_bonus(m.player.inventory)
     match find_front_target(m.enemies, m.player.lane, m.player.col, m.player.facing_right, 2) {
@@ -1164,6 +1187,14 @@ do_roll = |m| {
 
 do_throw : Model -> Model
 do_throw = |m| {
+    match Health.spend_stamina(m.player.health, 12) {
+        Err(_) => { ..m, notice: "Too tired to throw! Jab, move, or wait (P)." }
+        Ok(h_spent) => do_throw_paid({ ..m, player: { ..m.player, health: h_spent } })
+    }
+}
+
+do_throw_paid : Model -> Model
+do_throw_paid = |m| {
     spec = fighter_spec(m.fighter)
     match find_front_target(m.enemies, m.player.lane, m.player.col, m.player.facing_right, 1) {
         Err(_) => { ..m, player: { ..m.player, stance: "GRAB" }, notice: "Throw whiffed! Step adjacent." }
@@ -1306,7 +1337,7 @@ tick_single_enemy = |m, e|
                     m_updated = { ..m, enemies: List.map(m.enemies, |x| if x.id == e.id { { ..x, col: final_col, intent: reset_i, cooldown: 1 } } else { x }) }
                     if in_range {
                         lbl = if e.is_boss { stage_def(m.stage).boss_telegraph } else if e.kind == Biker { "Nitro Charge" } else { "Strike" }
-                        dmg = if e.is_boss { e.attack + 4 } else { e.attack }
+                        dmg = if e.is_boss { ((e.attack + 4) * (100 + (boss_phase(e)).atk_pct)) / 100 } else { e.attack }
                         hurt_player(m_updated, e, dmg, lbl)
                     } else {
                         m_updated
@@ -1331,7 +1362,7 @@ tick_single_enemy = |m, e|
                 same_lane = e.lane == m.player.lane
                 if e.cooldown > 0 {
                     { ..m, enemies: List.map(m.enemies, |x| if x.id == e.id { { ..x, cooldown: e.cooldown - 1 } } else { x }) }
-                } else if same_lane and dist_x <= 1 {
+                } else if same_lane and dist_x <= (if e.is_boss { 2 } else { 1 }) {
                     next_intent = if e.kind == Grappler { GrabReady } else { Windup(1) }
                     { ..m, enemies: List.map(m.enemies, |x| if x.id == e.id { { ..x, intent: next_intent } } else { x }) }
                 } else if e.kind == Biker and same_lane and dist_x <= 5 {
@@ -1386,10 +1417,9 @@ check_progression = |m|
             done = { ..m, phase: "lost", notice: "KO! You fell in ${stage_def(m.stage).name}." }
             finalize_run(done, Failed, if m.death_cause == "" { "ko" } else { m.death_cause })
         }
-    } else if m.ticks >= max_ticks_limit {
-        done = { ..m, phase: "lost", notice: "Time over! Arcade bell rings." }
-        finalize_run(done, Failed, "timeout")
     } else if List.len(m.enemies) == 0 {
+        # Clearing the last foe on the final tick is a win, not a timeout:
+        # progression is judged before the bell below.
         if m.mode == Duel {
             next_wins = m.duel_wins + 1
             if next_wins >= 2 {
@@ -1410,6 +1440,10 @@ check_progression = |m|
             done = { ..m, score: m.score + bonus, phase: "won", notice: "CHAMPION! Cleared all 3 stages! +${U64.to_str(bonus)}" }
             finalize_run(done, Cleared, "")
         }
+    } else if m.ticks >= max_ticks_limit {
+        bell = if m.mode == Duel { "Time over! Duel bell rings." } else { "Time over! Arcade bell rings." }
+        done = { ..m, phase: "lost", notice: bell }
+        finalize_run(done, Failed, "timeout")
     } else {
         m
     }
@@ -1437,21 +1471,27 @@ decay_player_timers = |p| {
 # Command Parsing & Update Loop
 # ---------------------------------------------------------------------------
 
+ascii_lower : Str -> Str
+ascii_lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
+    Ok(lowered) => lowered
+    Err(_) => s
+}
+
 canonical_cmd : Str -> Try(Str, [Unknown])
 canonical_cmd = |raw| {
-    c = Str.trim(raw)
-    if c == "w" or c == "up" { Ok("w") }
-    else if c == "a" or c == "left" { Ok("a") }
-    else if c == "s" or c == "down" { Ok("s") }
-    else if c == "d" or c == "right" { Ok("d") }
-    else if c == "j" or c == "jab" { Ok("j") }
-    else if c == "k" or c == "heavy" { Ok("k") }
-    else if c == "u" or c == "special" { Ok("u") }
-    else if c == "b" or c == "block" or c == "parry" { Ok("b") }
+    c = ascii_lower(Str.trim(raw))
+    if c == "w" or c == "up" or c == "^" or c == "\u(1b)[a" { Ok("w") }
+    else if c == "a" or c == "left" or c == "<" or c == "\u(1b)[d" { Ok("a") }
+    else if c == "s" or c == "down" or c == "v" or c == "\u(1b)[b" { Ok("s") }
+    else if c == "d" or c == "right" or c == ">" or c == "\u(1b)[c" { Ok("d") }
+    else if c == "j" or c == "jab" or c == "punch" { Ok("j") }
+    else if c == "k" or c == "heavy" or c == "hook" { Ok("k") }
+    else if c == "u" or c == "special" or c == "uppercut" { Ok("u") }
+    else if c == "b" or c == "block" or c == "parry" or c == "guard" { Ok("b") }
     else if c == "r" or c == "roll" or c == "dodge" { Ok("r") }
-    else if c == "t" or c == "throw" or c == "grapple" { Ok("t") }
-    else if c == "e" or c == "pickup" { Ok("e") }
-    else if c == "p" or c == "wait" { Ok("p") }
+    else if c == "t" or c == "throw" or c == "grapple" or c == "grab" { Ok("t") }
+    else if c == "e" or c == "pickup" or c == "gear" or c == "equip" or c == "get" or c == "take" { Ok("e") }
+    else if c == "p" or c == "wait" or c == "rest" or c == "breath" { Ok("p") }
     else { Err(Unknown) }
 }
 
@@ -1486,29 +1526,76 @@ step_turn = |m, tok| {
     check_progression(framed)
 }
 
+# Contextual, free (no tick) advice: telegraphs first, then guard, gear,
+# meter, and finally closing distance. Never changes score or the snapshot log.
+hint_text : Model -> Str
+hint_text = |m| {
+    spec = fighter_spec(m.fighter)
+    winding = List.any(m.enemies, |e| match e.intent { Windup(_) => Bool.True, GrabReady => Bool.True, _ => Bool.False })
+    guarding = List.any(m.enemies, |e| e.intent == Guarding and e.lane == m.player.lane and abs_diff(e.col, m.player.col) <= 2)
+    on_gear = match pickup_on_cell(m.pickups, m.player.lane, m.player.col) {
+        Ok(pk) => pk.kind == Pipe or pk.kind == Bat
+        Err(_) => Bool.False
+    }
+    foe_close = List.any(m.enemies, |e| e.lane == m.player.lane and abs_diff(e.col, m.player.col) <= 1)
+    if m.phase != "in_progress" {
+        "Hint: run ${m.phase} at ${U64.to_str(m.score)} pts. [Next] starts seed ${U64.to_str((m.seed + 1) % (max_seed + 1))}, [Reset] replays this seed."
+    } else if winding {
+        "Hint: a foe is winding up (!/G) - [Parry] B to stun it for a counter, [Roll] R through it, or shift lane with [Up]/[Down]."
+    } else if guarding {
+        "Hint: [s] guard halves jabs - break it with [Heavy] K or [Throw] T, then chain j -> j -> k -> u."
+    } else if on_gear {
+        "Hint: weapon underfoot - [Gear] E equips it before you engage."
+    } else if foe_close and m.player.meter >= spec.special_cost {
+        "Hint: foe in reach and meter full enough - ${spec.special_name} [Special] U, ideally after j -> j -> k for the finisher."
+    } else if foe_close {
+        "Hint: in jab range - chain [Jab] J, J, [Heavy] K; watch for ! windups and [Parry] B."
+    } else if m.player.health.hp * 4 <= m.player.health.max_hp {
+        "Hint: HP critical - grab + ramen if spawned, keep distance, [Wait] P only when no foe can reach you."
+    } else {
+        "Hint: close on the nearest foe on its lane ([Left]/[Right]/[Up]/[Down]); grab | / $ pickups on the way. Clear both waves per stage, beat the stage-3 boss before tick ${U64.to_str(max_ticks_limit)}."
+    }
+}
+
 handle_setup_cmd : Model, Str -> Try(Model, [NotSetup])
 handle_setup_cmd = |m, cmd| {
-    trimmed = Str.trim(cmd)
-    if trimmed == "reset" {
+    trimmed = ascii_lower(Str.trim(cmd))
+    if trimmed == "reset" or trimmed == "restart" or trimmed == "retry" or trimmed == "again" {
         Ok(reset_keep_meta(m, m.seed, m.mode, m.fighter))
-    } else if trimmed == "help" {
+    } else if trimmed == "next" and m.phase != "in_progress" {
+        Ok(reset_keep_meta(m, (m.seed + 1) % (max_seed + 1), m.mode, m.fighter))
+    } else if trimmed == "next" {
+        Ok({ ..m, notice: "Next unlocks when the run ends - finish it, or [Reset] to restart this seed now." })
+    } else if trimmed == "hint" {
+        Ok({ ..m, notice: hint_text(m) })
+    } else if trimmed == "help" or trimmed == "?" or trimmed == "commands" {
         Ok({ ..m, view_mode: Help, notice: "Help screen (any move returns)." })
     } else if trimmed == "legend" {
         Ok({ ..m, view_mode: Legend, notice: "Symbol legend (any move returns)." })
-    } else if trimmed == "char kira" {
+    } else if trimmed == "char" {
+        Ok({ ..m, notice: "Usage: char kira|brutus|vex" })
+    } else if trimmed == "char kira" or trimmed == "kira" {
         Ok(reset_keep_meta(m, m.seed, m.mode, Kira))
-    } else if trimmed == "char brutus" {
+    } else if trimmed == "char brutus" or trimmed == "brutus" {
         Ok(reset_keep_meta(m, m.seed, m.mode, Brutus))
-    } else if trimmed == "char vex" {
+    } else if trimmed == "char vex" or trimmed == "vex" {
         Ok(reset_keep_meta(m, m.seed, m.mode, Vex))
-    } else if trimmed == "mode arcade" {
+    } else if trimmed == "mode" {
+        Ok({ ..m, notice: "Usage: mode arcade|duel" })
+    } else if trimmed == "mode arcade" or trimmed == "arcade" {
         Ok(reset_keep_meta(m, m.seed, Arcade, m.fighter))
-    } else if trimmed == "mode duel" {
+    } else if trimmed == "mode duel" or trimmed == "duel" {
         Ok(reset_keep_meta(m, m.seed, Duel, m.fighter))
+    } else if trimmed == "seed" {
+        Ok({ ..m, notice: "Usage: seed <0..999999>" })
     } else if Str.starts_with(trimmed, "seed ") {
         val_str = Str.trim(Str.drop_prefix(trimmed, "seed "))
         match U64.from_str(val_str) {
-            Ok(s) => Ok(reset_keep_meta(m, s, m.mode, m.fighter))
+            Ok(s) => if s > max_seed {
+                Ok({ ..m, notice: "Usage: seed <0..999999> (no wrap-around)" })
+            } else {
+                Ok(reset_keep_meta(m, s, m.mode, m.fighter))
+            }
             Err(_) => Ok({ ..m, notice: "Usage: seed <0..999999>" })
         }
     } else {
@@ -1523,7 +1610,7 @@ update = |m, _pid, raw| {
         Ok(next) => next
         Err(NotSetup) =>
             if m.phase != "in_progress" {
-                { ..m, notice: "Run ended (${m.phase}). Use reset, mode, char, or seed." }
+                { ..m, notice: "Run ended (${m.phase}). [Next] new run, or reset, mode, char, seed." }
             } else {
                 match canonical_cmd(cmd) {
                     Ok(tok) => step_turn({ ..m, view_mode: Play }, tok)
@@ -1671,6 +1758,50 @@ enemy_telemetry = |m| {
     if List.len(entries) == 0 { "FOES: none" } else { "FOES: ${Str.join_with(entries, "  ")}" }
 }
 
+goal_line : Model -> Str
+goal_line = |m|
+    if m.mode == Duel {
+        "GOAL: win 2 duel rounds (best of 3) before tick ${U64.to_str(max_ticks_limit)}; lose 2 rounds, all HP, or time and the run ends."
+    } else {
+        "GOAL: clear both waves on all 3 stages and KO the stage-3 boss before tick ${U64.to_str(max_ticks_limit)}; HP 0 or time out loses."
+    }
+
+danger_line : Model -> Str
+danger_line = |m| {
+    winding = List.fold_until(m.enemies, Err(None), |_, e|
+        match e.intent {
+            Windup(_) => Break(Ok(e))
+            GrabReady => Break(Ok(e))
+            _ => Continue(Err(None))
+        }
+    )
+    if m.phase != "in_progress" {
+        "\nDANGER: none - run ${m.phase}. [Next] new seed or [Reset] replay."
+    } else {
+        match winding {
+            Ok(e) => "\nDANGER: ${e.name} telegraphs a strike - [Parry] B, [Roll] R, or shift lane now!"
+            Err(_) =>
+                if m.player.health.hp * 4 <= m.player.health.max_hp {
+                    "\nDANGER: HP critical (${U64.to_str(m.player.health.hp)}) - find + ramen, keep distance!"
+                } else if m.ticks + 30 >= max_ticks_limit {
+                    "\nDANGER: bell at tick ${U64.to_str(max_ticks_limit)} - finish the wave now!"
+                } else {
+                    ""
+                }
+        }
+    }
+}
+
+# Declared button rows for the default-controls deck; every label is a real
+# command in the state shown (combat buttons vanish once the run ends).
+buttons_line : Model -> Str
+buttons_line = |m|
+    if m.phase != "in_progress" {
+        "Buttons: [Next] [Reset] [Hint] [Help]"
+    } else {
+        "Buttons: [Left] [Up] [Down] [Right] [Jab] [Heavy] [Special] [Parry]\nButtons: [Roll] [Throw] [Gear] [Wait] [Hint] [Help] [Reset]"
+    }
+
 help_view : Model -> Str
 help_view = |m|
     Str.join_with([
@@ -1678,10 +1809,11 @@ help_view = |m|
         "Move: w/up  a/left  s/down  d/right",
         "Combat: j/jab (chain!)  k/heavy (guard break+kb)  u/special (meter)",
         "Defense: b/block (parry window!)  r/roll (i-frames)  t/throw (vs guard)",
-        "Other: e/pickup  p/wait  reset  help  legend",
+        "Other: e/gear  p/wait  hint  reset  next (after a run)  help  legend",
         "Setup: char kira|brutus|vex   mode arcade|duel   seed <N>",
         "Combo: j -> j -> k -> u for massive cancel & finisher bonus!",
         "Back: enter any move command. (${m.phase})",
+        buttons_line(m),
     ], "\n")
 
 legend_view : Model -> Str
@@ -1694,6 +1826,7 @@ legend_view = |m|
         "Pickups: + Food(+25HP)  | Pipe(+6ATK)  / Bat(+9ATK+KB)  $ Token(+150)",
         "KO Ghost: x (prior failed run on this stage & seed)",
         "Back: enter any move command. (Stage ${U64.to_str(m.stage)})",
+        buttons_line(m),
     ], "\n")
 
 view : Model -> Str
@@ -1716,8 +1849,8 @@ view = |m|
             ghosts = RunHistory.ghosts_on_floor_for_seed(m.history, m.stage, m.seed)
             lanes = Str.join_with([render_lane(m, ghosts, 0), render_lane(m, ghosts, 1), render_lane(m, ghosts, 2)], "\n")
             ctr_tag = if m.player.counter_ticks > 0 { " [COUNTER READY]" } else { "" }
-            footer = "STANCE ${m.player.stance}${ctr_tag}  |  WASD move  J jab  K hook  U spec  B parry  R roll  T throw  E gear"
-            "${hdr}\n${stats}\n${combo}\n${border}\n${lanes}\n${border}${boss_bar(m)}\n${enemy_telemetry(m)}\n${m.notice}\n${footer}"
+            footer = "STANCE ${m.player.stance}${ctr_tag}\n${buttons_line(m)}"
+            "${hdr}\n${stats}\n${combo}\n${goal_line(m)}\n${border}\n${lanes}\n${border}${boss_bar(m)}\n${enemy_telemetry(m)}${danger_line(m)}\n${m.notice}\n${footer}"
         }
     }
 
@@ -1734,12 +1867,6 @@ wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 hex_nibble : U8 -> U8
 hex_nibble = |n| if n < 10 { 48 + n } else { 87 + n }
 
-as_str : List(U8) -> Str
-as_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 quote_json : Str -> Str
 quote_json = |text| {
     escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
@@ -1754,7 +1881,7 @@ quote_json = |text| {
             List.append(out, b)
         }
     })
-    as_str(List.append(escaped, 34))
+    RocText.text_of(List.append(escaped, 34))
 }
 
 active_timeline : Model -> Overlay.Timeline
@@ -2179,4 +2306,94 @@ expect {
     v = view(m)
     Str.contains(v, "L0|") and Str.contains(v, "L1|") and Str.contains(v, "L2|") and
         Str.contains(v, "BOSS Viper King") and Str.contains(v, "FOES:")
+}
+
+# 36. Quarter fixes: advertised uppercase controls work; boss armor/phase are
+# real; heavy spam cannot statue-win at full HP.
+expect update(init(0), 1, "J") == update(init(0), 1, "j") and update(init(0), 1, "RESET").phase == "in_progress"
+expect {
+    boss = { ..make_enemy(1, Boss, 1, 3, 1), hp: 75, max_hp: 75 }
+    m1 = update({ ..init(0), enemies: [boss] }, 1, "j")
+    # Kira jab 12 - stage-1 boss_def 2 = 10 damage, and no knockback.
+    match List.get(m1.enemies, 0) { Ok(b) => b.hp == 65 and b.col == 3, Err(_) => Bool.False }
+}
+expect {
+    m = play(init(0), List.repeat("k", 80))
+    m.phase != "won" and m.player.health.hp < m.player.health.max_hp
+}
+
+# 37. Quarter fixes: arrow-key escapes move, buttons in view, next after end.
+expect update(init(0), 1, "\u(1b)[C") == update(init(0), 1, "d") and Str.contains(view(init(0)), "[Jab]")
+expect {
+    ended = { ..init(0), phase: "lost" }
+    update(ended, 1, "next").seed == 1 and update(ended, 1, "next").phase == "in_progress" and update(init(0), 1, "next").seed == 0
+}
+
+# 38. Declared Buttons rows: every label works in the state shown, incl.
+# Gear/arrows (previously dead), GOAL line, and ended-state row swap.
+expect {
+    m0 = init(0)
+    v = view(m0)
+    ended = { ..m0, phase: "lost" }
+    Str.contains(v, "Buttons: [Left] [Up] [Down] [Right] [Jab]") and
+        Str.contains(v, "[Gear] [Wait] [Hint] [Help] [Reset]") and
+        Str.contains(v, "GOAL:") and
+        Str.contains(view(ended), "Buttons: [Next] [Reset] [Hint] [Help]") and
+        update(m0, 1, "Gear") == update(m0, 1, "e") and
+        update(m0, 1, "Left") == update(m0, 1, "a") and
+        update(m0, 1, "^") == update(m0, 1, "w") and
+        update(m0, 1, "v") == update(m0, 1, "s") and
+        update(m0, 1, ">") == update(m0, 1, "d") and
+        update(m0, 1, "HOOK") == update(m0, 1, "k")
+}
+
+# 39. Hint is free and contextual; DANGER names a telegraphing foe.
+expect {
+    m0 = init(0)
+    hinted = update(m0, 1, "HINT")
+    foe = { ..make_enemy(99, Brawler, 1, 3, 1), intent: Windup(1) }
+    danger_m = { ..m0, enemies: [foe] }
+    hinted.ticks == m0.ticks and Str.contains(hinted.notice, "Hint:") and
+        Str.contains(update(danger_m, 1, "hint").notice, "Parry") and
+        Str.contains(view(danger_m), "DANGER: Brawler")
+}
+
+# 40. Setup aliases and validation: bare fighter/mode words work, seed
+# overflow is refused with usage instead of silently wrapping, next
+# mid-run explains itself without changing the seed.
+expect {
+    m0 = init(0)
+    update(m0, 1, "BRUTUS").fighter == Brutus and
+        update(m0, 1, "duel").mode == Duel and
+        update(m0, 1, "seed 1000000").seed == 0 and
+        Str.contains(update(m0, 1, "seed 1000000").notice, "Usage: seed") and
+        Str.contains(update(m0, 1, "seed").notice, "Usage: seed") and
+        Str.contains(update(m0, 1, "next").notice, "Next unlocks")
+}
+
+# 41. Win played to completion through all 3 stages (staged 1-HP foes at
+# jab range, real progression/bonuses), then [Next] starts the next seed.
+# Also: KOing the final boss on the last tick wins instead of timing out.
+expect {
+    weak = { ..make_enemy(1, Brawler, 1, 3, 1), hp: 4 }
+    s1w2 = update({ ..init(0), enemies: [weak] }, 1, "j")
+    s2w1 = update({ ..s1w2, enemies: [weak] }, 1, "j")
+    s2w2 = update({ ..s2w1, enemies: [weak] }, 1, "j")
+    s3w1 = update({ ..s2w2, enemies: [weak] }, 1, "j")
+    s3w2 = update({ ..s3w1, enemies: [weak] }, 1, "j")
+    won = update({ ..s3w2, enemies: [weak] }, 1, "j")
+    last_tick = update({ ..init(0), stage: 3, wave: 2, ticks: max_ticks_limit - 1, enemies: [weak] }, 1, "j")
+    s1w2.wave == 2 and s2w1.stage == 2 and s3w1.stage == 3 and
+        won.phase == "won" and won.run_recorded and won.score >= 1000 and
+        update(won, 1, "Next").phase == "in_progress" and
+        update(won, 1, "Next").seed == 1 and
+        last_tick.phase == "won"
+}
+
+# 42. Lose played to completion: waiting out the whole clock ends the run
+# (KO or bell), records it, and [Reset] restarts in progress.
+expect {
+    m = play(init(0), List.repeat("p", 220))
+    m.phase == "lost" and m.run_recorded and
+        update(m, 1, "Reset").phase == "in_progress"
 }

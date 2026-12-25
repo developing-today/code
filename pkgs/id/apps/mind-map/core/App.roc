@@ -12,6 +12,11 @@ import lib.RocText
 ##   leaving the tree unchanged) and non-mutating positions.
 ## - Persistent untyped cross-links (`{ from, to }`) across reparent and rename operations.
 ## - Indented outline + Semantic JSON v1 view and escape-free `roc-stdio` CLI.
+## - Optional deterministic challenge rounds (`challenge`/`answer`/`hint`/`next`/
+##   `restart`) asking node-count, parent, children, leaf, depth, and cross-link
+##   questions about the current map. While a round is live the outline, the
+##   semantic tree/counts, and map edits are locked so the map tools cannot act
+##   as a free exact-answer oracle or move the answers mid-question.
 
 Node : {
     id : Str,
@@ -32,6 +37,16 @@ Model : {
     links : List(CrossLink),
     outcome : Str,
     stdio_reply : Str,
+    challenge_state : Str,
+    challenge_round : U64,
+    challenge_score : U64,
+    banked_score : U64,
+    challenge_lives : U64,
+    challenge_streak : U64,
+    challenge_progress : U64,
+    challenge_hint_used : Bool,
+    challenge_hint_debt : U64,
+    challenge_seed : U64,
 }
 
 App := {}.{
@@ -57,11 +72,13 @@ App := {}.{
     stdio_program = { init: stdio_init, update: stdio_update, view: stdio_view }
 }
 
+# The seed rotates the challenge question sequence (seeds 0 and 1 keep the
+# legacy sequence, so existing snapshots and rounds are unchanged).
 init : U64 -> Model
-init = |_seed| initial
+init = |seed| { ..initial, challenge_seed: seed }
 
 stdio_init : U64 -> Model
-stdio_init = |_seed| initial
+stdio_init = |seed| { ..initial, challenge_seed: seed }
 
 initial : Model
 initial = {
@@ -75,6 +92,16 @@ initial = {
     links: [],
     outcome: "init",
     stdio_reply: "READY mind-map root=R nodes=4",
+    challenge_state: "off",
+    challenge_round: 1,
+    challenge_score: 0,
+    banked_score: 0,
+    challenge_lives: 3,
+    challenge_streak: 0,
+    challenge_progress: 0,
+    challenge_hint_used: Bool.False,
+    challenge_hint_debt: 0,
+    challenge_seed: 0,
 }
 
 # --- WASM / World update ---------------------------------------------------
@@ -92,23 +119,60 @@ update = |model, pid, ev|
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
-    kind = str_field(doc, "kind")
-    if kind == "AddCrossLink" {
-        add_link(model, str_field(doc, "source"), str_field(doc, "target"))
-    } else if kind == "Reparent" {
-        reparent(model, str_field(doc, "id"), str_field(doc, "new_parent"))
-    } else if kind == "Rename" {
-        rename_node(model, str_field(doc, "id"), str_field(doc, "name"))
-    } else if kind == "AddNode" {
-        add_node(model, str_field(doc, "id"), str_field(doc, "name"), str_field(doc, "parent"), u64_field(doc, "x"), u64_field(doc, "y"))
+    # Kinds are case-insensitive: "Challenge", "CHALLENGE", and "challenge"
+    # are the same command (ids and names in the payload stay case-sensitive).
+    kind = lower_ascii(RocJson.get_string_or(doc, "kind", ""))
+    if kind == "addcrosslink" {
+        add_link(model, RocJson.get_string_or(doc, "source", ""), RocJson.get_string_or(doc, "target", ""))
+    } else if kind == "reparent" {
+        reparent(model, RocJson.get_string_or(doc, "id", ""), RocJson.get_string_or(doc, "new_parent", ""))
+    } else if kind == "rename" {
+        rename_node(model, RocJson.get_string_or(doc, "id", ""), RocJson.get_string_or(doc, "name", ""))
+    } else if kind == "addnode" {
+        add_node(model, RocJson.get_string_or(doc, "id", ""), RocJson.get_string_or(doc, "name", ""), RocJson.get_string_or(doc, "parent", ""), u64_field(doc, "x"), u64_field(doc, "y"))
+    } else if kind == "challenge" {
+        start_challenge(model)
+    } else if kind == "answer" {
+        answer_challenge(model, json_answer_text(doc))
+    } else if kind == "hint" {
+        hint_challenge(model)
+    } else if kind == "next" {
+        next_challenge(model)
+    } else if kind == "restart" {
+        restart_challenge(model)
+    } else if kind == "check" {
+        if model.challenge_state == "playing" { { ..model, outcome: "challenge" } } else { { ..model, outcome: "refused" } }
+    } else if kind == "quitchallenge" or kind == "quit_challenge" or kind == "quit" {
+        quit_challenge(model)
     } else {
         { ..model, outcome: "refused" }
     }
 }
 
+# An answer may arrive as a string ("answer"/"value") or as a bare JSON
+# number; anything else is empty and refused without a strike.
+json_answer_text : RocJson -> Str
+json_answer_text = |doc| {
+    given = RocJson.get_string_or(doc, "answer", "")
+    fallback = RocJson.get_string_or(doc, "value", "")
+    if given != "" {
+        given
+    } else if fallback != "" {
+        fallback
+    } else match RocJson.as_number(RocJson.get_or_null(doc, "answer")) {
+        Ok(text) => text
+        Err(_) => match RocJson.as_number(RocJson.get_or_null(doc, "value")) {
+            Ok(text) => text
+            Err(_) => ""
+        }
+    }
+}
+
+# Map edits are locked while a challenge round is live or awaiting
+# next/restart/quit, so answers cannot be moved mid-question.
 add_link : Model, Str, Str -> Model
 add_link = |model, source, target|
-    if source != target and has_node(model.nodes, source) and has_node(model.nodes, target) and !has_link(model.links, source, target) {
+    if model.challenge_state == "off" and source != target and has_node(model.nodes, source) and has_node(model.nodes, target) and !has_link(model.links, source, target) {
         { ..model, links: List.append(model.links, { from: source, to: target }), outcome: "linked" }
     } else {
         { ..model, outcome: "refused" }
@@ -116,7 +180,7 @@ add_link = |model, source, target|
 
 reparent : Model, Str, Str -> Model
 reparent = |model, id, new_parent|
-    if id == model.root or !has_node(model.nodes, id) or !has_node(model.nodes, new_parent) {
+    if model.challenge_state != "off" or id == model.root or !has_node(model.nodes, id) or !has_node(model.nodes, new_parent) {
         { ..model, outcome: "refused" }
     } else if reaches(model.nodes, new_parent, id, List.len(model.nodes) + 1) {
         { ..model, outcome: "refused-cycle" }
@@ -127,7 +191,7 @@ reparent = |model, id, new_parent|
 
 rename_node : Model, Str, Str -> Model
 rename_node = |model, id, name|
-    if has_node(model.nodes, id) and name != "" {
+    if model.challenge_state == "off" and has_node(model.nodes, id) and name != "" {
         next_nodes = List.map(model.nodes, |n| if n.id == id { { ..n, name: name } } else { n })
         { ..model, nodes: next_nodes, outcome: "renamed" }
     } else {
@@ -136,7 +200,7 @@ rename_node = |model, id, name|
 
 add_node : Model, Str, Str, Str, U64, U64 -> Model
 add_node = |model, id, name, parent, x, y|
-    if id == "" or has_node(model.nodes, id) or !has_node(model.nodes, parent) {
+    if model.challenge_state != "off" or id == "" or has_node(model.nodes, id) or !has_node(model.nodes, parent) {
         { ..model, outcome: "refused" }
     } else {
         node = { id: id, name: if name == "" { id } else { name }, parent: parent, x: x, y: y }
@@ -167,50 +231,561 @@ find_node = |nodes, id| match List.find_first(nodes, |n| n.id == id) {
     Err(_) => Err(NotFound)
 }
 
+# --- Challenge game --------------------------------------------------------
+#
+# Deterministic rounds about the current map. Round N needs 3 + N correct
+# answers (the goal); each correct answer scores 10*N + 5*streak points and
+# extends the streak, each wrong answer is a strike (3 strikes lose the
+# round). Questions rotate by seed, round, and progress through: node count,
+# parent of a picked node, root children, leaves, depth of a picked node, and
+# cross-link count, so later rounds ask a shifted, longer sequence for more
+# points. A hint costs 5*N points, charged against the round score first
+# and any remainder carried as hint debt against future correct answers, so
+# a hint is never free even at score 0; debt survives quit/restart/retry.
+# `next` after a win banks the round score and starts the harder next
+# round; `next`/`restart` after a loss (or `restart` mid-round) retries the
+# same round with the unbanked round score forfeited, so losing, quitting,
+# or restarting can never bank points or replay an easier set for profit.
+# `quit` mid-round or after a loss likewise forfeits the unbanked score but
+# keeps the banked score, round, and hint debt; `quit` after a win banks
+# and advances the round. The seed rotates the question sequence.
+
+goal_for_round : U64 -> U64
+goal_for_round = |round| 3 + round
+
+hint_cost : Model -> U64
+hint_cost = |model| 5 * model.challenge_round
+
+correct_gross : Model -> U64
+correct_gross = |model| 10 * model.challenge_round + 5 * model.challenge_streak
+
+correct_net : Model -> U64
+correct_net = |model| {
+    gross = correct_gross(model)
+    if gross >= model.challenge_hint_debt { gross - model.challenge_hint_debt } else { 0 }
+}
+
+total_score : Model -> U64
+total_score = |model| model.banked_score + model.challenge_score
+
+grade_for_score : U64 -> Str
+grade_for_score = |score|
+    if score >= 500 {
+        "S"
+    } else if score >= 300 {
+        "A"
+    } else if score >= 150 {
+        "B"
+    } else if score >= 70 {
+        "C"
+    } else if score > 0 {
+        "D"
+    } else {
+        "-"
+    }
+
+danger_line : Model -> Str
+danger_line = |model|
+    if model.challenge_state == "playing" and model.challenge_lives <= 1 {
+        "DANGER: one strike left - the next wrong answer loses the round"
+    } else if model.challenge_state == "playing" {
+        "Danger: ${U64.to_str(model.challenge_lives)} strikes left; a wrong answer resets the streak"
+    } else if model.challenge_state == "lost" {
+        "Danger: round lost - retry this round with next or restart"
+    } else {
+        "Danger: 3 strikes lose a round; hints cost points or hint debt"
+    }
+
+goal_line : Model -> Str
+goal_line = |model| "Goal: ${U64.to_str(goal_for_round(model.challenge_round))} correct answers in round ${U64.to_str(model.challenge_round)} (progress ${U64.to_str(model.challenge_progress)}/${U64.to_str(goal_for_round(model.challenge_round))})"
+
+challenge_summary : Model -> Str
+challenge_summary = |model| "challenge state=${model.challenge_state} round=${U64.to_str(model.challenge_round)} goal=${U64.to_str(goal_for_round(model.challenge_round))} progress=${U64.to_str(model.challenge_progress)}/${U64.to_str(goal_for_round(model.challenge_round))} score=${U64.to_str(total_score(model))} banked=${U64.to_str(model.banked_score)} lives=${U64.to_str(model.challenge_lives)} streak=${U64.to_str(model.challenge_streak)} debt=${U64.to_str(model.challenge_hint_debt)} grade=${grade_for_score(total_score(model))}"
+
+challenge_prompt : Model -> Str
+challenge_prompt = |model|
+    if model.challenge_state == "playing" {
+        "question: ${challenge_question(model)} ${danger_line(model)}"
+    } else if model.challenge_state == "won" {
+        if model.challenge_round >= 1000 {
+            "round won - champion; use next to bank and finish, restart to replay it (unbanked score forfeited), or quit to bank and go back"
+        } else {
+            "round won; use next for a harder round, restart to replay this round (unbanked score forfeited), or quit to bank and go back"
+        }
+    } else if model.challenge_state == "lost" {
+        "round lost; use next or restart to retry this round (unbanked score forfeited), or quit to go back and retry it later"
+    } else {
+        "use challenge to start round ${U64.to_str(model.challenge_round)}"
+    }
+
+seed_offset : Model -> U64
+seed_offset = |model| if model.challenge_seed <= 1 { 0 } else { model.challenge_seed % 6 }
+
+question_kind : Model -> U64
+question_kind = |model| {
+    offset = if model.challenge_round > 0 { model.challenge_round - 1 } else { 0 }
+    (model.challenge_progress + offset + seed_offset(model)) % 6
+}
+
+picked_node : Model -> Node
+picked_node = |model| {
+    non_root = List.keep_if(model.nodes, |n| n.parent != "")
+    pool = if List.is_empty(non_root) { model.nodes } else { non_root }
+    if List.is_empty(pool) {
+        { id: model.root, name: model.root, parent: "", x: 0, y: 0 }
+    } else {
+        idx = (model.challenge_round * 2 + model.challenge_progress + seed_offset(model)) % List.len(pool)
+        List.get(pool, idx) ?? { id: model.root, name: model.root, parent: "", x: 0, y: 0 }
+    }
+}
+
+children_count : Model, Str -> U64
+children_count = |model, id| List.len(List.keep_if(model.nodes, |n| n.parent == id))
+
+leaf_count : Model -> U64
+leaf_count = |model| List.len(List.keep_if(model.nodes, |n| children_count(model, n.id) == 0))
+
+depth_of : Model, Str -> U64
+depth_of = |model, id| depth_walk(model.nodes, id, List.len(model.nodes) + 1, 0)
+
+depth_walk : List(Node), Str, U64, U64 -> U64
+depth_walk = |nodes, id, fuel, acc|
+    if fuel == 0 {
+        acc
+    } else match find_node(nodes, id) {
+        Err(_) => acc
+        Ok(n) => if n.parent == "" { acc } else { depth_walk(nodes, n.parent, fuel - 1, acc + 1) }
+    }
+
+challenge_question : Model -> Str
+challenge_question = |model| {
+    kind = question_kind(model)
+    picked = picked_node(model)
+    if kind == 0 {
+        "how many nodes are in the map? answer <number>"
+    } else if kind == 1 {
+        if picked.parent == "" {
+            "what is the root node id? answer <id>"
+        } else {
+            "what is the parent id of node ${picked.id} (${picked.name})? answer <id>"
+        }
+    } else if kind == 2 {
+        "how many children does root ${model.root} have? answer <number>"
+    } else if kind == 3 {
+        "how many leaf nodes (nodes with no children) are in the map? answer <number>"
+    } else if kind == 4 {
+        "what is the depth of node ${picked.id} (${picked.name}), with root at depth 0? answer <number>"
+    } else {
+        "how many cross-links are in the map? answer <number>"
+    }
+}
+
+challenge_answer : Model -> Str
+challenge_answer = |model| {
+    kind = question_kind(model)
+    picked = picked_node(model)
+    if kind == 0 {
+        U64.to_str(List.len(model.nodes))
+    } else if kind == 1 {
+        if picked.parent == "" { picked.id } else { picked.parent }
+    } else if kind == 2 {
+        U64.to_str(children_count(model, model.root))
+    } else if kind == 3 {
+        U64.to_str(leaf_count(model))
+    } else if kind == 4 {
+        U64.to_str(depth_of(model, picked.id))
+    } else {
+        U64.to_str(List.len(model.links))
+    }
+}
+
+challenge_hint : Model -> Str
+challenge_hint = |model| {
+    kind = question_kind(model)
+    picked = picked_node(model)
+    if kind == 0 {
+        "duplicate names are separate nodes; count root ${model.root} plus every branch under it, one per stable id"
+    } else if kind == 1 {
+        if picked.parent == "" {
+            "the root is the one node with no parent; its id is the root= value in the status line"
+        } else {
+            "node ${picked.id} is at depth ${U64.to_str(depth_of(model, picked.id))}; its parent is the node one step closer to root ${model.root}"
+        }
+    } else if kind == 2 {
+        children = List.keep_if(model.nodes, |n| n.parent == model.root)
+        first = match List.get(children, 0) {
+            Ok(n) => n.id
+            Err(_) => "(none)"
+        }
+        "children of ${model.root} are exactly the nodes whose parent is ${model.root}; one of them is ${first}"
+    } else if kind == 3 {
+        first = List.get(model.nodes, 0) ?? picked
+        verdict = if children_count(model, first.id) == 0 { "is a leaf" } else { "is not a leaf" }
+        "a leaf has no children; for example node ${first.id} ${verdict}"
+    } else if kind == 4 {
+        if picked.parent == "" {
+            "node ${picked.id} is the root itself"
+        } else {
+            "root depth is 0; count the parent steps from ${picked.id} up to root ${model.root}, one per level"
+        }
+    } else {
+        "count only directed cross-links from the Cross-Links list, not parent tree edges"
+    }
+}
+
+# Starting keeps the banked score, current round, carried streak, and any
+# hint debt: quitting and restarting can never replay an easier set or shed
+# a hint bill. A fresh model starts at round 1 with all of those at zero.
+start_challenge : Model -> Model
+start_challenge = |model|
+    if model.challenge_state == "off" {
+        {
+            ..model,
+            challenge_state: "playing",
+            challenge_score: 0,
+            challenge_lives: 3,
+            challenge_progress: 0,
+            challenge_hint_used: Bool.False,
+            outcome: "challenge",
+        }
+    } else if model.challenge_state == "playing" {
+        { ..model, outcome: "challenge" }
+    } else {
+        { ..model, outcome: "refused" }
+    }
+
+# Numeric answers compare by value (leading zeros are fine); a non-numeric
+# reply to a numeric question is invalid input, refused without a strike.
+# Id answers stay exact and case-sensitive, like node ids everywhere else.
+answer_matches : Str, Str -> Bool
+answer_matches = |given, expected|
+    if is_digits(given) and is_digits(expected) {
+        match (U64.from_str(given), U64.from_str(expected)) {
+            (Ok(given_n), Ok(expected_n)) => given_n == expected_n
+            _ => given == expected
+        }
+    } else {
+        given == expected
+    }
+
+answer_challenge : Model, Str -> Model
+answer_challenge = |model, given| {
+    expected = challenge_answer(model)
+    if model.challenge_state != "playing" or given == "" or (is_digits(expected) and !is_digits(given)) {
+        { ..model, outcome: "refused" }
+    } else if answer_matches(given, expected) {
+        gross = correct_gross(model)
+        progress = model.challenge_progress + 1
+        won = progress >= goal_for_round(model.challenge_round)
+        {
+            ..model,
+            challenge_state: if won { "won" } else { "playing" },
+            challenge_score: model.challenge_score + correct_net(model),
+            challenge_hint_debt: if gross >= model.challenge_hint_debt { 0 } else { model.challenge_hint_debt - gross },
+            challenge_streak: model.challenge_streak + 1,
+            challenge_progress: progress,
+            challenge_hint_used: Bool.False,
+            outcome: if won { "challenge-won" } else { "challenge-correct" },
+        }
+    } else {
+        lives = if model.challenge_lives > 0 { model.challenge_lives - 1 } else { 0 }
+        {
+            ..model,
+            challenge_state: if lives == 0 { "lost" } else { "playing" },
+            challenge_lives: lives,
+            challenge_streak: 0,
+            outcome: if lives == 0 { "challenge-lost" } else { "challenge-wrong" },
+        }
+    }
+}
+
+hint_challenge : Model -> Model
+hint_challenge = |model|
+    if model.challenge_state != "playing" {
+        { ..model, outcome: "refused" }
+    } else if model.challenge_hint_used {
+        { ..model, outcome: "challenge-hint" }
+    } else {
+        cost = hint_cost(model)
+        {
+            ..model,
+            challenge_score: if model.challenge_score >= cost { model.challenge_score - cost } else { 0 },
+            challenge_hint_debt: if model.challenge_score >= cost {
+                model.challenge_hint_debt
+            } else {
+                model.challenge_hint_debt + (cost - model.challenge_score)
+            },
+            challenge_hint_used: Bool.True,
+            outcome: "challenge-hint",
+        }
+    }
+
+# Win: bank and escalate (round 1000 banks and finishes instead of
+# replaying the richest round). Loss: retry the same round, unbanked score
+# forfeited - losing never banks points or escalates difficulty/rewards.
+next_challenge : Model -> Model
+next_challenge = |model|
+    if model.challenge_state == "won" {
+        {
+            ..model,
+            challenge_state: if model.challenge_round >= 1000 { "off" } else { "playing" },
+            challenge_round: if model.challenge_round < 1000 { model.challenge_round + 1 } else { model.challenge_round },
+            challenge_score: 0,
+            banked_score: model.banked_score + model.challenge_score,
+            challenge_lives: 3,
+            challenge_progress: 0,
+            challenge_hint_used: Bool.False,
+            outcome: "challenge-next",
+        }
+    } else if model.challenge_state == "lost" {
+        {
+            ..model,
+            challenge_state: "playing",
+            challenge_score: 0,
+            challenge_lives: 3,
+            challenge_streak: 0,
+            challenge_progress: 0,
+            challenge_hint_used: Bool.False,
+            outcome: "challenge-next",
+        }
+    } else {
+        { ..model, outcome: "refused" }
+    }
+
+# Restart retries the current round from any live/finished state: unbanked
+# score and streak are forfeited, banked score/round/hint debt are kept, so
+# restart cannot refund a hint, resurrect a loss for profit, or farm a set.
+restart_challenge : Model -> Model
+restart_challenge = |model|
+    if model.challenge_state == "off" {
+        { ..model, outcome: "refused" }
+    } else {
+        {
+            ..model,
+            challenge_state: "playing",
+            challenge_score: 0,
+            challenge_lives: 3,
+            challenge_streak: 0,
+            challenge_progress: 0,
+            challenge_hint_used: Bool.False,
+            outcome: "challenge-restart",
+        }
+    }
+
+# Quit after a win banks and advances the round; quit mid-round or after a
+# loss forfeits the unbanked score. Either way the banked score, round
+# progression, and hint debt survive - quit never wipes progression and
+# never lets the same easy set be banked twice.
+quit_challenge : Model -> Model
+quit_challenge = |model|
+    if model.challenge_state == "off" {
+        { ..model, outcome: "refused" }
+    } else if model.challenge_state == "won" {
+        {
+            ..model,
+            challenge_state: "off",
+            challenge_round: if model.challenge_round < 1000 { model.challenge_round + 1 } else { model.challenge_round },
+            challenge_score: 0,
+            banked_score: model.banked_score + model.challenge_score,
+            challenge_lives: 3,
+            challenge_progress: 0,
+            challenge_hint_used: Bool.False,
+            outcome: "challenge-quit",
+        }
+    } else {
+        {
+            ..model,
+            challenge_state: "off",
+            challenge_score: 0,
+            challenge_lives: 3,
+            challenge_streak: 0,
+            challenge_progress: 0,
+            challenge_hint_used: Bool.False,
+            outcome: "challenge-quit",
+        }
+    }
+
 # --- Stdio update / view ---------------------------------------------------
 
+# Command words are case-insensitive and arity is exact: extra words are a
+# usage error with no state change (`reset now` never wipes, `answer 4 5`
+# never scores, `quit now` never quits). Ids/names keep their case, and
+# rename/add names may still contain spaces.
 stdio_update : Model, Str -> Model
 stdio_update = |model, raw_line| {
     cmd = Line.parse_line(raw_line)
-    match cmd.command {
+    word = lower_ascii(cmd.command)
+    words = word_count(cmd.raw)
+    edit_note = if model.challenge_state != "off" { " (locked during challenge; quit first)" } else { "" }
+    match word {
         "" => model
-        "quit" => { ..model, stdio_reply: "BYE" }
+        "quit" =>
+            if words != 1 {
+                { ..model, stdio_reply: "ERR: usage quit" }
+            } else if model.challenge_state == "off" {
+                { ..model, stdio_reply: "BYE" }
+            } else {
+                m1 = quit_challenge(model)
+                { ..m1, stdio_reply: "CHALLENGE quit ${challenge_summary(m1)} back to mind map" }
+            }
+        "challenge" =>
+            if words != 1 {
+                { ..model, stdio_reply: "ERR: usage challenge" }
+            } else if model.challenge_state == "won" or model.challenge_state == "lost" {
+                { ..model, stdio_reply: "ERR: round finished (use next, restart, or quit) ${challenge_summary(model)} ${challenge_prompt(model)}" }
+            } else {
+                m1 = start_challenge(model)
+                { ..m1, stdio_reply: "CHALLENGE ${challenge_summary(m1)} ${goal_line(m1)} ${challenge_prompt(m1)}" }
+            }
+        "answer" => {
+            given = Line.arg(cmd, 0) ?? ""
+            expected = challenge_answer(model)
+            if words != 2 {
+                { ..model, stdio_reply: "ERR: usage answer <id-or-number>" }
+            } else if model.challenge_state != "playing" {
+                { ..model, stdio_reply: "ERR: no_challenge (use challenge to start)" }
+            } else if given == "" {
+                { ..model, stdio_reply: "ERR: usage answer <id-or-number>" }
+            } else if is_digits(expected) and !is_digits(given) {
+                { ..model, stdio_reply: "ERR: usage answer <number> (no strike) ${challenge_summary(model)} ${challenge_prompt(model)}" }
+            } else {
+                correct = answer_matches(given, expected)
+                points = if correct { correct_net(model) } else { 0 }
+                m1 = answer_challenge(model, given)
+                verdict = if m1.challenge_state == "won" {
+                    "ANSWER correct +${U64.to_str(points)} WIN"
+                } else if m1.challenge_state == "lost" {
+                    "ANSWER wrong strike LOSE"
+                } else if correct {
+                    "ANSWER correct +${U64.to_str(points)}"
+                } else {
+                    "ANSWER wrong strike"
+                }
+                { ..m1, stdio_reply: "${verdict} ${challenge_summary(m1)} ${challenge_prompt(m1)}" }
+            }
+        }
+        "hint" =>
+            if words != 1 {
+                { ..model, stdio_reply: "ERR: usage hint" }
+            } else if model.challenge_state != "playing" {
+                { ..model, stdio_reply: "ERR: no_challenge (use challenge to start)" }
+            } else {
+                cost = if model.challenge_hint_used { 0 } else { hint_cost(model) }
+                clue = challenge_hint(model)
+                m1 = hint_challenge(model)
+                { ..m1, stdio_reply: "HINT cost=${U64.to_str(cost)} clue: ${clue} ${challenge_summary(m1)} ${challenge_prompt(m1)}" }
+            }
+        "next" =>
+            if words != 1 {
+                { ..model, stdio_reply: "ERR: usage next" }
+            } else if model.challenge_state == "won" {
+                m1 = next_challenge(model)
+                { ..m1, stdio_reply: "NEXT harder round banked ${challenge_summary(m1)} ${goal_line(m1)} ${challenge_prompt(m1)}" }
+            } else if model.challenge_state == "lost" {
+                m1 = next_challenge(model)
+                { ..m1, stdio_reply: "NEXT retry same round, unbanked score forfeited ${challenge_summary(m1)} ${goal_line(m1)} ${challenge_prompt(m1)}" }
+            } else {
+                { ..model, stdio_reply: "ERR: next only after win or lose" }
+            }
+        "restart" =>
+            if words != 1 {
+                { ..model, stdio_reply: "ERR: usage restart" }
+            } else if model.challenge_state == "off" {
+                { ..model, stdio_reply: "ERR: no_challenge (use challenge to start)" }
+            } else {
+                m1 = restart_challenge(model)
+                { ..m1, stdio_reply: "RESTART same round, unbanked score forfeited ${challenge_summary(m1)} ${goal_line(m1)} ${challenge_prompt(m1)}" }
+            }
+        "check" =>
+            if words != 1 {
+                { ..model, stdio_reply: "ERR: usage check" }
+            } else {
+                { ..model, stdio_reply: "CHECK ${challenge_summary(model)} ${goal_line(model)} ${danger_line(model)} Grade: ${grade_for_score(total_score(model))} ${challenge_prompt(model)}" }
+            }
         "rename" => {
             rest = tail_after_first_space(cmd.raw)
             sp = RocText.split_first_word(rest)
-            m1 = rename_node(model, sp.first, sp.rest)
-            { ..m1, stdio_reply: "RENAME ${sp.first} outcome=${m1.outcome}" }
+            if words < 3 or sp.first == "" or sp.rest == "" {
+                { ..model, stdio_reply: "ERR: usage rename <id> <name>" }
+            } else {
+                m1 = rename_node(model, sp.first, sp.rest)
+                { ..m1, stdio_reply: "RENAME ${sp.first} outcome=${m1.outcome}${edit_note}" }
+            }
         }
         "reparent" => {
             id = Line.arg(cmd, 0) ?? ""
             np = Line.arg(cmd, 1) ?? ""
-            m1 = reparent(model, id, np)
-            { ..m1, stdio_reply: "REPARENT ${id} -> ${np} outcome=${m1.outcome}" }
+            if words != 3 {
+                { ..model, stdio_reply: "ERR: usage reparent <id> <parent>" }
+            } else {
+                m1 = reparent(model, id, np)
+                { ..m1, stdio_reply: "REPARENT ${id} -> ${np} outcome=${m1.outcome}${edit_note}" }
+            }
         }
         "link" => {
             src = Line.arg(cmd, 0) ?? ""
             dst = Line.arg(cmd, 1) ?? ""
-            m1 = add_link(model, src, dst)
-            { ..m1, stdio_reply: "LINK ${src}->${dst} outcome=${m1.outcome}" }
+            if words != 3 {
+                { ..model, stdio_reply: "ERR: usage link <src> <dst>" }
+            } else {
+                m1 = add_link(model, src, dst)
+                { ..m1, stdio_reply: "LINK ${src}->${dst} outcome=${m1.outcome}${edit_note}" }
+            }
         }
         "add" => {
             rest = tail_after_first_space(cmd.raw)
             sp1 = RocText.split_first_word(rest)
             sp2 = RocText.split_first_word(sp1.rest)
-            m1 = add_node(model, sp1.first, sp2.rest, sp2.first, List.len(model.nodes), 2)
-            { ..m1, stdio_reply: "ADD ${sp1.first} outcome=${m1.outcome}" }
+            if words < 4 or sp1.first == "" or sp2.first == "" or sp2.rest == "" {
+                { ..model, stdio_reply: "ERR: usage add <id> <parent> <name>" }
+            } else {
+                m1 = add_node(model, sp1.first, sp2.rest, sp2.first, List.len(model.nodes), 2)
+                { ..m1, stdio_reply: "ADD ${sp1.first} outcome=${m1.outcome}${edit_note}" }
+            }
         }
-        "outline" => {
-            lines = outline_lines(model.nodes, model.root, 0, 8)
-            { ..model, stdio_reply: "OUTLINE ${Str.join_with(lines, " ; ")}" }
-        }
-        "help" => {
-            ..model,
-            stdio_reply: "COMMANDS: rename <id> <name> | reparent <id> <parent> | link <src> <dst> | add <id> <parent> <name> | outline | quit",
-        }
+        "outline" =>
+            if words != 1 {
+                { ..model, stdio_reply: "ERR: usage outline" }
+            } else if model.challenge_state == "playing" {
+                { ..model, stdio_reply: "ERR: outline hidden during challenge (it would give the answers away) ${challenge_summary(model)} ${challenge_prompt(model)}" }
+            } else {
+                lines = outline_lines(model.nodes, model.root, 0, 8)
+                { ..model, stdio_reply: "OUTLINE ${Str.join_with(lines, " ; ")}" }
+            }
+        "reset" =>
+            if words != 1 {
+                { ..model, stdio_reply: "ERR: usage reset" }
+            } else if model.challenge_state != "off" {
+                { ..model, stdio_reply: "ERR: reset during challenge (quit or restart first) ${challenge_summary(model)}" }
+            } else {
+                { ..initial, challenge_seed: model.challenge_seed }
+            }
+        "clear" =>
+            if words != 1 {
+                { ..model, stdio_reply: "ERR: usage clear" }
+            } else if model.challenge_state != "off" {
+                { ..model, stdio_reply: "ERR: clear during challenge (quit or restart first) ${challenge_summary(model)}" }
+            } else {
+                { ..initial, challenge_seed: model.challenge_seed }
+            }
+        "help" =>
+            if words != 1 {
+                { ..model, stdio_reply: "ERR: usage help" }
+            } else {
+                { ..model, stdio_reply: help_text }
+            }
+        "usage" =>
+            if words != 1 {
+                { ..model, stdio_reply: "ERR: usage usage" }
+            } else {
+                { ..model, stdio_reply: help_text }
+            }
         _ => { ..model, stdio_reply: "ERR: unknown_command" }
     }
 }
+
+help_text : Str
+help_text = "COMMANDS: rename <id> <name> | reparent <id> <parent> | link <src> <dst> | add <id> <parent> <name> | outline | challenge | answer <id-or-number> | hint | next | restart | check | reset | clear | help | usage | quit"
 
 stdio_view : Model -> Str
 stdio_view = |model| Line.format_line(model.stdio_reply)
@@ -232,13 +807,28 @@ outline_lines = |nodes, cur_id, depth, fuel|
 
 # --- Semantic UI view ------------------------------------------------------
 
+# While a round is live the outline, cross-links, and node/link counts are
+# hidden: they are exact answers to most questions. The Buttons row lists
+# verbatim commands that work as-is in the text box / terminal.
 view : Model -> Str
 view = |model| {
-    tree_items = List.map(outline_lines(model.nodes, model.root, 0, 12), Ui.item_text)
-    link_items = if List.is_empty(model.links) {
+    playing = model.challenge_state == "playing"
+    tree_items = if playing {
+        [Ui.item_text("(outline hidden during challenge)")]
+    } else {
+        List.map(outline_lines(model.nodes, model.root, 0, 12), Ui.item_text)
+    }
+    link_items = if playing {
+        [Ui.item_text("(cross-links hidden during challenge)")]
+    } else if List.is_empty(model.links) {
         [Ui.item_text("(no cross-links)")]
     } else {
         List.map(model.links, |l| Ui.item_text("${l.from} -> ${l.to}"))
+    }
+    counts = if playing {
+        "nodes=? links=?"
+    } else {
+        "nodes=${U64.to_str(List.len(model.nodes))} links=${U64.to_str(List.len(model.links))}"
     }
     doc = Ui.doc(
         "Mind Map",
@@ -246,16 +836,36 @@ view = |model| {
             Ui.page("Mind Map", [
                 Ui.section("Outline", [Ui.list("unordered", tree_items)]),
                 Ui.section("Cross-Links", [Ui.list("unordered", link_items)]),
+                Ui.section("Challenge", [
+                    Ui.list("unordered", [
+                        Ui.item_text("Buttons: challenge | hint | next | restart | check | quit | outline | help"),
+                        Ui.item_text(goal_line(model)),
+                        Ui.item_text(danger_line(model)),
+                        Ui.item_text("Grade: ${grade_for_score(total_score(model))} (score ${U64.to_str(total_score(model))})"),
+                        Ui.item_text(challenge_summary(model)),
+                        Ui.item_text(challenge_prompt(model)),
+                    ]),
+                ]),
                 Ui.status_bar_text(
                     "mind-map",
-                    "root=${model.root} nodes=${U64.to_str(List.len(model.nodes))} links=${U64.to_str(List.len(model.links))} outcome=${model.outcome}",
+                    "root=${model.root} ${counts} outcome=${model.outcome} ${challenge_summary(model)}",
                 ),
             ]),
         ]),
-        [Ui.action("add", "add_node", "Add Node"), Ui.action("link", "add_link", "Cross-Link")],
+        [
+            Ui.action("add", "add_node", "Add Node"),
+            Ui.action("link", "add_link", "Cross-Link"),
+            Ui.action("challenge", "challenge", "Challenge"),
+            Ui.action("hint", "hint", "Hint"),
+            Ui.action("next", "next", "Next"),
+            Ui.action("restart", "restart", "Restart"),
+            Ui.action("check", "check", "Check"),
+            Ui.action("quit", "quit", "Quit"),
+        ],
     )
     Ui.render_json(doc)
 }
+
 
 layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
@@ -275,7 +885,11 @@ encode_doc : Model -> Str
 encode_doc = |model| {
     nodes_j = Str.join_with(List.map(model.nodes, encode_node), ",")
     links_j = Str.join_with(List.map(model.links, encode_link), ",")
-    "{\"root\":${Line.json_quote(model.root)},\"nodes\":[${nodes_j}],\"cross_links\":[${links_j}],\"outcome\":${Line.json_quote(model.outcome)}}"
+    hint_used_j = if model.challenge_hint_used { "true" } else { "false" }
+    # Seeds 0/1 are the legacy sequence and encode byte-identically to the
+    # previous snapshot format; only a rotating seed adds its segment.
+    seed_j = if model.challenge_seed > 1 { ",\"challenge_seed\":${U64.to_str(model.challenge_seed)}" } else { "" }
+    "{\"root\":${Line.json_quote(model.root)},\"nodes\":[${nodes_j}],\"cross_links\":[${links_j}],\"outcome\":${Line.json_quote(model.outcome)},\"challenge_state\":${Line.json_quote(model.challenge_state)},\"challenge_round\":${U64.to_str(model.challenge_round)},\"score\":${U64.to_str(total_score(model))},\"challenge_score\":${U64.to_str(model.challenge_score)},\"banked_score\":${U64.to_str(model.banked_score)},\"lives\":${U64.to_str(model.challenge_lives)},\"streak\":${U64.to_str(model.challenge_streak)},\"challenge_progress\":${U64.to_str(model.challenge_progress)},\"challenge_hint_used\":${hint_used_j},\"challenge_hint_debt\":${U64.to_str(model.challenge_hint_debt)}${seed_j}}"
 }
 
 encode_node : Node -> Str
@@ -287,23 +901,134 @@ encode_node = |n| {
 encode_link : CrossLink -> Str
 encode_link = |l| "{\"from\":${Line.json_quote(l.from)},\"to\":${Line.json_quote(l.to)}}"
 
+# Restore never trusts the typed snapshot: the stored "score" total is
+# ignored and recomputed, cross-links must name real distinct nodes once,
+# the outcome must be one this app emits, and the challenge fields are
+# clamped to mutually consistent, plausibly-earned values (see
+# normalize_challenge). Legacy snapshots without challenge fields still
+# restore with the initial challenge defaults.
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => initial
     Ok(doc) => {
-        root_id = str_field(doc, "root")
+        root_id = RocJson.get_string_or(doc, "root", "")
         nodes = List.map(RocJson.get_array_or(doc, "nodes", []), decode_node)
         if !valid_parent_tree(root_id, nodes) {
             initial
         } else {
-            {
+            normalize_challenge({
                 root: root_id,
                 nodes: nodes,
-                links: List.map(RocJson.get_array_or(doc, "cross_links", []), decode_link),
-                outcome: str_field(doc, "outcome"),
+                links: valid_links(nodes, List.map(RocJson.get_array_or(doc, "cross_links", []), decode_link)),
+                outcome: valid_outcome(RocJson.get_string_or(doc, "outcome", "")),
                 stdio_reply: "READY mind-map",
-            }
+                challenge_state: decode_challenge_state(RocJson.get_string_or(doc, "challenge_state", "")),
+                challenge_round: clamp_u64(u64_field_or(doc, "challenge_round", 1), 1, 1000),
+                challenge_score: clamp_u64(u64_field_or(doc, "challenge_score", 0), 0, 1000000),
+                banked_score: clamp_u64(u64_field_or(doc, "banked_score", 0), 0, 1000000),
+                challenge_lives: clamp_u64(u64_field_or(doc, "lives", 3), 0, 1000),
+                challenge_streak: clamp_u64(u64_field_or(doc, "streak", 0), 0, 1000000),
+                challenge_progress: clamp_u64(u64_field_or(doc, "challenge_progress", 0), 0, 1000000),
+                challenge_hint_used: RocJson.get_bool_or(doc, "challenge_hint_used", Bool.False),
+                challenge_hint_debt: clamp_u64(u64_field_or(doc, "challenge_hint_debt", 0), 0, 1000000),
+                challenge_seed: clamp_u64(u64_field_or(doc, "challenge_seed", 0), 0, 1000000),
+            })
         }
+    }
+}
+
+valid_links : List(Node), List(CrossLink) -> List(CrossLink)
+valid_links = |nodes, links|
+    List.fold(links, [], |acc, link|
+        if link.from != link.to and has_node(nodes, link.from) and has_node(nodes, link.to) and !has_link(acc, link.from, link.to) {
+            List.append(acc, link)
+        } else {
+            acc
+        }
+    )
+
+valid_outcome : Str -> Str
+valid_outcome = |outcome|
+    if outcome == "init" or outcome == "linked" or outcome == "moved" or outcome == "renamed" or outcome == "added" or outcome == "refused" or outcome == "refused-cycle" or outcome == "challenge" or outcome == "challenge-correct" or outcome == "challenge-wrong" or outcome == "challenge-won" or outcome == "challenge-lost" or outcome == "challenge-hint" or outcome == "challenge-next" or outcome == "challenge-restart" or outcome == "challenge-quit" {
+        outcome
+    } else {
+        "init"
+    }
+
+min_u64 : U64, U64 -> U64
+min_u64 = |a, b| if a < b { a } else { b }
+
+# Longest streak earnable by this point: every goal before this round,
+# plus this round's progress.
+streak_cap : U64, U64 -> U64
+streak_cap = |round, progress|
+    if round <= 1 {
+        progress
+    } else {
+        progress + 3 * (round - 1) + ((round - 1) * round) / 2
+    }
+
+score_cap : U64, U64, U64 -> U64
+score_cap = |round, progress, streak| progress * (10 * round + 5 * streak + 5)
+
+# Banked points come from won rounds before this one; round 1 also allows
+# one won round's worth for legacy snapshots that banked on quit.
+banked_cap : U64, U64 -> U64
+banked_cap = |round, streak|
+    if round <= 1 {
+        score_cap(1, goal_for_round(1), goal_for_round(1))
+    } else {
+        (round - 1) * goal_for_round(round) * (10 * round + 5 * streak)
+    }
+
+# Force the challenge fields into a state the game can actually reach:
+# progress is capped at the goal, a live round at the goal is won, a live
+# round with no lives is lost (streak cleared), a lost round has no lives
+# or streak, an idle model carries no round score/progress, hint debt is
+# at most one hint's cost, and score/banked/streak are capped at what the
+# round and progress could have earned.
+normalize_challenge : Model -> Model
+normalize_challenge = |model| {
+    goal = goal_for_round(model.challenge_round)
+    progress = min_u64(model.challenge_progress, goal)
+    state = if model.challenge_state == "playing" and progress >= goal {
+        "won"
+    } else if model.challenge_state == "playing" and model.challenge_lives == 0 {
+        "lost"
+    } else {
+        model.challenge_state
+    }
+    kept_progress = if state == "off" {
+        0
+    } else if state == "won" {
+        goal
+    } else if state == "lost" and progress >= goal {
+        goal - 1
+    } else {
+        progress
+    }
+    streak = if state == "lost" {
+        0
+    } else {
+        min_u64(model.challenge_streak, streak_cap(model.challenge_round, kept_progress))
+    }
+    lives = if state == "lost" {
+        0
+    } else if state == "off" {
+        3
+    } else {
+        clamp_u64(model.challenge_lives, 1, 3)
+    }
+    {
+        ..model,
+        challenge_state: state,
+        challenge_score: if state == "off" { 0 } else { min_u64(model.challenge_score, score_cap(model.challenge_round, kept_progress, streak_cap(model.challenge_round, kept_progress))) },
+        banked_score: min_u64(model.banked_score, banked_cap(model.challenge_round, streak_cap(model.challenge_round, kept_progress))),
+        challenge_lives: lives,
+        challenge_streak: streak,
+        challenge_progress: kept_progress,
+        challenge_hint_used: if state == "playing" { model.challenge_hint_used } else { Bool.False },
+        challenge_hint_debt: min_u64(model.challenge_hint_debt, hint_cost(model)),
     }
 }
 
@@ -388,12 +1113,14 @@ decode_node_fields = |id, name, parent, position| {
         RocJson.Array(items) => items
         _ => []
     }
+    id_text = node_text(id)
+    name_text = node_text(name)
     {
-        id: node_text(id),
-        name: node_text(name),
+        id: id_text,
+        name: if name_text == "" { id_text } else { name_text },
         parent: node_text(parent),
-        x: as_u64(List.get(pos, 0) ?? RocJson.Null),
-        y: as_u64(List.get(pos, 1) ?? RocJson.Null),
+        x: clamp_u64(as_u64(List.get(pos, 0) ?? RocJson.Null), 0, 100000),
+        y: clamp_u64(as_u64(List.get(pos, 1) ?? RocJson.Null), 0, 100000),
     }
 }
 
@@ -404,12 +1131,9 @@ node_text = |value| match value {
 }
 
 decode_link : RocJson -> CrossLink
-decode_link = |item| { from: str_field(item, "from"), to: str_field(item, "to") }
+decode_link = |item| { from: RocJson.get_string_or(item, "from", ""), to: RocJson.get_string_or(item, "to", "") }
 
 # --- Shared helpers --------------------------------------------------------
-
-str_field : RocJson, Str -> Str
-str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_u64 : RocJson -> U64
 as_u64 = |val| match RocJson.as_number(val) {
@@ -423,6 +1147,58 @@ as_u64 = |val| match RocJson.as_number(val) {
 u64_field : RocJson, Str -> U64
 u64_field = |val, key| as_u64(RocJson.get_or_null(val, key))
 
+# Legacy snapshots predate the challenge fields; missing keys take the
+# initial challenge defaults instead of zero.
+u64_field_or : RocJson, Str, U64 -> U64
+u64_field_or = |val, key, fallback| match RocJson.get_or_null(val, key) {
+    RocJson.Null => fallback
+    other => as_u64(other)
+}
+
+clamp_u64 : U64, U64, U64 -> U64
+clamp_u64 = |value, low, high|
+    if value < low { low } else if value > high { high } else { value }
+
+decode_challenge_state : Str -> Str
+decode_challenge_state = |state|
+    if state == "playing" or state == "won" or state == "lost" { state } else { "off" }
+
+lower_ascii : Str -> Str
+lower_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
+is_digits : Str -> Bool
+is_digits = |s| {
+    bytes = Str.to_utf8(s)
+    s != "" and digits_bytes(bytes, 0, List.len(bytes))
+}
+
+digits_bytes : List(U8), U64, U64 -> Bool
+digits_bytes = |bytes, idx, len|
+    if idx >= len {
+        Bool.True
+    } else {
+        byte = RocText.byte_at(bytes, idx)
+        byte >= 48 and byte <= 57 and digits_bytes(bytes, idx + 1, len)
+    }
+
+word_count : Str -> U64
+word_count = |s| {
+    bytes = Str.to_utf8(s)
+    count_words(bytes, 0, List.len(bytes), Bool.False, 0)
+}
+
+count_words : List(U8), U64, U64, Bool, U64 -> U64
+count_words = |bytes, idx, len, in_word, acc|
+    if idx >= len {
+        acc
+    } else if RocText.byte_at(bytes, idx) == 32 {
+        count_words(bytes, idx + 1, len, Bool.False, acc)
+    } else if in_word {
+        count_words(bytes, idx + 1, len, Bool.True, acc)
+    } else {
+        count_words(bytes, idx + 1, len, Bool.True, acc + 1)
+    }
+
 tail_after_first_space : Str -> Str
 tail_after_first_space = |s| {
     bytes = Str.to_utf8(s)
@@ -435,14 +1211,11 @@ tail_after_first_space = |s| {
 
 skip_spaces : List(U8), U64, U64 -> U64
 skip_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
 
 skip_non_spaces : List(U8), U64, U64 -> U64
 skip_non_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
 
 # --- Expect tests ----------------------------------------------------------
 
@@ -514,4 +1287,280 @@ expect {
     normal = restore("{\"root\":\"R\",\"nodes\":[{\"id\":\"R\",\"name\":\"root\",\"parent\":null,\"position\":[1,2]}]}")
     reordered = restore("{\"root\":\"R\",\"nodes\":[{\"position\":[1,2],\"parent\":null,\"name\":\"root\",\"id\":\"R\"}]}")
     List.len(normal.nodes) == 1 and reordered.nodes == normal.nodes
+}
+
+# Interactive help/usage enumerate real commands, reset/clear return initial state, invalid command reports error.
+expect {
+    m1 = stdio_update(stdio_update(init(0), "add X R Branch"), "link Q X")
+    helped = stdio_update(m1, "help")
+    used = stdio_update(m1, "usage")
+    bad = stdio_update(m1, "bogus")
+    Str.starts_with(stdio_view(helped), "COMMANDS:")
+    and Str.contains(stdio_view(helped), "add <id> <parent> <name>")
+    and Str.contains(stdio_view(helped), "reset")
+    and Str.contains(stdio_view(helped), "clear")
+    and stdio_view(used) == stdio_view(helped)
+    and List.len(helped.nodes) == 5
+    and stdio_update(m1, "reset") == init(0)
+    and stdio_update(m1, "clear") == init(0)
+    and Str.starts_with(stdio_view(bad), "ERR:")
+}
+
+# Challenge win to completion, twice: round 1 goal is 4 correct answers
+# (node count 4, parent of Q is R, root children 3, leaves 3), scoring
+# 10/15/20/25 with the streak bonus; next banks the 70 points and opens the
+# harder round 2 (goal 5, shifted rotation), which also plays to a win.
+expect {
+    started = update(init(1), 1, "{\"kind\":\"Challenge\"}")
+    a1 = stdio_update(started, "answer 4")
+    a2 = stdio_update(a1, "answer R")
+    a3 = stdio_update(a2, "answer 3")
+    won = stdio_update(a3, "answer 3")
+    next = stdio_update(won, "next")
+    b1 = stdio_update(next, "answer R")
+    b2 = stdio_update(b1, "answer 3")
+    b3 = stdio_update(b2, "answer 3")
+    b4 = stdio_update(b3, "answer 1")
+    won2 = stdio_update(b4, "answer 0")
+    started.challenge_state == "playing"
+    and a1.challenge_score == 10 and a1.challenge_streak == 1
+    and a2.challenge_score == 25 and a3.challenge_score == 45
+    and won.challenge_state == "won" and won.challenge_score == 70
+    and won.challenge_streak == 4 and won.challenge_lives == 3
+    and Str.contains(stdio_view(won), "WIN")
+    and Str.contains(view(won), "Buttons: challenge | hint | next | restart | check | quit | outline | help")
+    and Str.contains(view(won), "Goal: 4 correct answers in round 1")
+    and Str.contains(view(won), "Grade: C")
+    and Str.contains(view(won), "goal=4")
+    and Str.contains(view(won), "score=70")
+    and Str.contains(view(won), "lives=3")
+    and Str.contains(view(won), "streak=4")
+    and Str.contains(view(won), "round=1")
+    and next.challenge_state == "playing" and next.challenge_round == 2
+    and next.banked_score == 70 and next.challenge_score == 0
+    and next.challenge_progress == 0 and next.challenge_lives == 3
+    and Str.contains(stdio_view(next), "goal=5")
+    and Str.contains(stdio_view(next), "parent id of node U")
+    and won2.challenge_state == "won" and won2.challenge_round == 2
+    and won2.challenge_score == 250 and won2.challenge_streak == 9
+    and Str.contains(stdio_view(won2), "WIN")
+}
+
+# Challenge lose to completion: three wrong answers are three strikes.
+# Next after a loss retries the same round (no banking, no escalation),
+# next mid-round is refused, and the retry plays through to a win.
+expect {
+    started = stdio_update(init(1), "challenge")
+    early_next = next_challenge(started)
+    w1 = stdio_update(started, "answer 999")
+    w2 = stdio_update(w1, "answer 999")
+    lost = stdio_update(w2, "answer 999")
+    after = stdio_update(lost, "answer 4")
+    next = stdio_update(lost, "next")
+    r1 = stdio_update(next, "answer 4")
+    r2 = stdio_update(r1, "answer R")
+    r3 = stdio_update(r2, "answer 3")
+    retry_won = stdio_update(r3, "answer 3")
+    early_next.outcome == "refused" and early_next.challenge_state == "playing"
+    and w1.challenge_lives == 2 and w1.challenge_streak == 0
+    and w2.challenge_lives == 1
+    and Str.contains(view(w2), "DANGER: one strike left")
+    and lost.challenge_state == "lost" and lost.challenge_lives == 0
+    and Str.contains(stdio_view(lost), "LOSE")
+    and after.challenge_state == "lost"
+    and next.challenge_state == "playing" and next.challenge_round == 1
+    and next.challenge_lives == 3 and next.banked_score == 0
+    and next.challenge_score == 0 and next.challenge_progress == 0
+    and Str.contains(stdio_view(next), "goal=4")
+    and Str.contains(stdio_view(next), "retry same round")
+    and retry_won.challenge_state == "won" and retry_won.challenge_score == 70
+}
+
+# Hint costs points even at score 0 (carried as debt against the next
+# correct answer), is charged once per question, and gives a real clue
+# that does not name the exact answer.
+expect {
+    started = stdio_update(init(1), "challenge")
+    hinted = stdio_update(started, "hint")
+    hinted_again = stdio_update(hinted, "hint")
+    answered = stdio_update(hinted_again, "answer 4")
+    off_hint = update(init(1), 1, "{\"kind\":\"Hint\"}")
+    Str.contains(stdio_view(hinted), "HINT cost=5")
+    and Str.contains(stdio_view(hinted), "duplicate names are separate nodes")
+    and hinted.challenge_score == 0 and hinted.challenge_hint_debt == 5
+    and Str.contains(stdio_view(hinted_again), "HINT cost=0")
+    and hinted_again.challenge_hint_debt == 5
+    and answered.challenge_score == 5 and answered.challenge_hint_debt == 0
+    and answered.challenge_streak == 1 and answered.challenge_progress == 1
+    and off_hint.outcome == "refused" and off_hint.challenge_state == "off"
+}
+
+# Legacy snapshots (no challenge fields) restore with challenge defaults,
+# and a mid-challenge snapshot round-trips its score/progress/streak.
+expect {
+    legacy = restore("{\"root\":\"R\",\"nodes\":[{\"id\":\"Q\",\"name\":\"Projects\",\"parent\":\"R\",\"position\":[0,1]},{\"id\":\"R\",\"name\":\"Root\",\"parent\":null,\"position\":[1,0]},{\"id\":\"U\",\"name\":\"Archive\",\"parent\":\"R\",\"position\":[2,1]},{\"id\":\"V\",\"name\":\"Archive\",\"parent\":\"R\",\"position\":[3,1]}],\"cross_links\":[{\"from\":\"U\",\"to\":\"V\"}],\"outcome\":\"linked\"}")
+    played = stdio_update(stdio_update(init(1), "challenge"), "answer 4")
+    restored = restore(snapshot(played))
+    List.len(legacy.nodes) == 4 and List.len(legacy.links) == 1
+    and legacy.challenge_state == "off" and legacy.challenge_round == 1
+    and legacy.challenge_lives == 3 and legacy.challenge_score == 0
+    and legacy.banked_score == 0 and legacy.challenge_streak == 0
+    and Str.contains(snapshot(legacy), "\"score\":0")
+    and !Str.contains(snapshot(legacy), "challenge_seed")
+    and restored.challenge_state == "playing" and restored.challenge_progress == 1
+    and restored.challenge_score == 10 and restored.challenge_streak == 1
+    and restored.nodes == played.nodes
+    and Str.contains(records(played), "\"score\":10")
+}
+
+# Quit mid-round forfeits the unbanked score but keeps banked score, round,
+# and hint debt (no quit-and-replay farming); quit after a win banks and
+# advances the round; quit outside a challenge keeps the original BYE.
+expect {
+    started = stdio_update(init(1), "challenge")
+    answered = stdio_update(started, "answer 4")
+    quit = stdio_update(answered, "quit")
+    restarted = stdio_update(quit, "challenge")
+    won = stdio_update(stdio_update(stdio_update(stdio_update(init(1), "challenge"), "answer 4"), "answer R"), "answer 3")
+    won_done = stdio_update(won, "answer 3")
+    quit_won = stdio_update(won_done, "quit")
+    round2 = stdio_update(quit_won, "challenge")
+    no_game = stdio_update(init(1), "answer 4")
+    quit.challenge_state == "off" and quit.banked_score == 0
+    and quit.challenge_score == 0 and quit.challenge_round == 1
+    and Str.contains(stdio_view(quit), "CHALLENGE quit")
+    and stdio_view(stdio_update(quit, "quit")) == "BYE"
+    and restarted.challenge_state == "playing" and restarted.banked_score == 0
+    and restarted.challenge_progress == 0 and restarted.challenge_score == 0
+    and quit_won.challenge_state == "off" and quit_won.banked_score == 70
+    and quit_won.challenge_round == 2 and quit_won.challenge_streak == 4
+    and round2.challenge_state == "playing" and round2.challenge_round == 2
+    and round2.banked_score == 70 and round2.challenge_streak == 4
+    and Str.starts_with(stdio_view(no_game), "ERR:")
+    and Str.contains(stdio_view(stdio_update(init(1), "help")), "challenge")
+    and Str.contains(stdio_view(stdio_update(init(1), "help")), "answer <id-or-number>")
+    and Str.contains(stdio_view(stdio_update(init(1), "help")), "restart")
+}
+
+# Restart and lose-then-next forfeit unbanked points and keep hint debt:
+# a hint bought at score 0 is still paid after a restart, and points
+# earned before a loss are never banked by retrying.
+expect {
+    hinted = stdio_update(stdio_update(init(1), "challenge"), "hint")
+    restarted = stdio_update(hinted, "restart")
+    answered = stdio_update(restarted, "answer 4")
+    earned = stdio_update(stdio_update(init(1), "challenge"), "answer 4")
+    lost = stdio_update(stdio_update(stdio_update(earned, "answer 999"), "answer 999"), "answer 999")
+    retried = stdio_update(lost, "next")
+    restarted.challenge_state == "playing" and restarted.challenge_round == 1
+    and restarted.challenge_score == 0 and restarted.challenge_hint_debt == 5
+    and restarted.challenge_lives == 3 and restarted.challenge_progress == 0
+    and Str.contains(stdio_view(restarted), "RESTART")
+    and answered.challenge_score == 5 and answered.challenge_hint_debt == 0
+    and lost.challenge_state == "lost" and lost.challenge_score == 10
+    and retried.challenge_state == "playing" and retried.challenge_round == 1
+    and retried.banked_score == 0 and retried.challenge_score == 0
+}
+
+# Capitalized commands work, extra words are usage errors with no state
+# change, non-numeric answers to numeric questions cost no strike, and
+# leading zeros still count as the number.
+expect {
+    bad_reset = stdio_update(stdio_update(init(1), "add X R Branch"), "reset now")
+    started = stdio_update(init(1), "Challenge")
+    extra_answer = stdio_update(started, "answer 4 5")
+    invalid = stdio_update(started, "answer xyz")
+    leading = stdio_update(started, "ANSWER 04")
+    extra_hint = stdio_update(leading, "hint please")
+    hinted = stdio_update(leading, "HINT")
+    locked_reset = stdio_update(hinted, "reset")
+    extra_quit = stdio_update(hinted, "quit now")
+    json_caps = update(init(1), 1, "{\"kind\":\"CHALLENGE\"}")
+    json_number = update(json_caps, 1, "{\"kind\":\"Answer\",\"answer\":4}")
+    List.len(bad_reset.nodes) == 5
+    and Str.starts_with(stdio_view(bad_reset), "ERR:")
+    and started.challenge_state == "playing"
+    and Str.starts_with(stdio_view(extra_answer), "ERR:")
+    and extra_answer.challenge_progress == 0 and extra_answer.challenge_lives == 3
+    and Str.starts_with(stdio_view(invalid), "ERR:")
+    and invalid.challenge_lives == 3 and invalid.challenge_progress == 0
+    and leading.challenge_progress == 1 and leading.challenge_score == 10
+    and Str.starts_with(stdio_view(extra_hint), "ERR:")
+    and extra_hint.challenge_score == 10 and extra_hint.challenge_hint_debt == 0
+    and hinted.challenge_score == 5
+    and Str.starts_with(stdio_view(locked_reset), "ERR:")
+    and locked_reset.challenge_state == "playing" and locked_reset.challenge_score == 5
+    and Str.starts_with(stdio_view(extra_quit), "ERR:")
+    and extra_quit.challenge_state == "playing"
+    and json_caps.challenge_state == "playing"
+    and json_number.challenge_progress == 1 and json_number.challenge_score == 10
+}
+
+# Mid-round the map tools are not an oracle: outline is refused, edits are
+# locked, and the semantic view hides the tree, links, and exact counts.
+expect {
+    started = stdio_update(init(1), "challenge")
+    outlined = stdio_update(started, "outline")
+    renamed = stdio_update(started, "rename Q Hacked")
+    added = stdio_update(started, "add X R Branch")
+    linked = stdio_update(started, "link Q U")
+    reparented = update(started, 1, "{\"kind\":\"Reparent\",\"id\":\"U\",\"new_parent\":\"Q\"}")
+    Str.starts_with(stdio_view(outlined), "ERR:")
+    and renamed.outcome == "refused" and added.outcome == "refused"
+    and linked.outcome == "refused" and reparented.outcome == "refused"
+    and List.len(added.nodes) == 4 and List.len(linked.links) == 0
+    and Str.contains(view(started), "Buttons: challenge")
+    and Str.contains(view(started), "Goal:")
+    and Str.contains(view(started), "Danger:")
+    and Str.contains(view(started), "Grade:")
+    and !Str.contains(view(started), "Q:Projects")
+    and !Str.contains(view(started), "nodes=4")
+    and Str.contains(view(started), "nodes=?")
+}
+
+# Forged snapshots are recomputed and clamped: the stored score total is
+# ignored, impossible progress/lives resolve to won/lost, streak/score/
+# banked/debt are capped at earnable values, bogus links are dropped and
+# deduplicated, and an unknown outcome is normalized.
+expect {
+    forged = {
+        ..initial,
+        links: [{ from: "Q", to: "Q" }, { from: "Q", to: "U" }, { from: "Q", to: "U" }, { from: "Q", to: "missing" }],
+        outcome: "hacked",
+        challenge_state: "playing",
+        challenge_round: 1,
+        challenge_score: 999999,
+        banked_score: 999999,
+        challenge_lives: 0,
+        challenge_streak: 999,
+        challenge_progress: 999,
+        challenge_hint_debt: 999999,
+    }
+    restored = restore(snapshot(forged))
+    dead = restore(snapshot({ ..initial, challenge_state: "playing", challenge_progress: 1, challenge_lives: 0, challenge_streak: 5, challenge_score: 999, challenge_hint_debt: 999 }))
+    score_only = restore("{\"root\":\"R\",\"nodes\":[{\"id\":\"R\",\"name\":\"Root\",\"parent\":null,\"position\":[1,0]}],\"score\":999999,\"challenge_state\":\"playing\",\"challenge_score\":0,\"banked_score\":0}")
+    restored.challenge_state == "won" and restored.challenge_progress == 4
+    and restored.challenge_lives == 1 and restored.challenge_streak == 4
+    and restored.challenge_score == 140 and restored.banked_score == 140
+    and restored.challenge_hint_debt == 5 and restored.outcome == "init"
+    and List.len(restored.links) == 1
+    and dead.challenge_state == "lost" and dead.challenge_lives == 0
+    and dead.challenge_streak == 0 and dead.challenge_score == 20
+    and dead.challenge_hint_debt == 5
+    and total_score(score_only) == 0 and score_only.challenge_state == "playing"
+}
+
+# The seed rotates the question sequence and survives snapshot/restore,
+# while seeds 0/1 keep the legacy opening question and snapshot format.
+expect {
+    legacy_open = stdio_update(init(1), "challenge")
+    seeded_open = stdio_update(init(2), "challenge")
+    seeded_restored = restore(snapshot(seeded_open))
+    checked = stdio_update(seeded_restored, "check")
+    Str.contains(stdio_view(legacy_open), "how many nodes")
+    and Str.contains(stdio_view(seeded_open), "how many children does root R have")
+    and seeded_restored.challenge_seed == 2
+    and Str.contains(snapshot(seeded_open), "\"challenge_seed\":2")
+    and Str.contains(stdio_view(checked), "how many children does root R have")
+    and !Str.contains(snapshot(init(1)), "challenge_seed")
 }

@@ -22,6 +22,10 @@ import lib.RocText
 ##   `inspect-link`, `focus`) with `frame_changes: true` ONLY on `focus`.
 ## - §6 plain-text List/Tree floor (`<- reply:`, `-> quote:`, `also linked:`)
 ##   with zero `0x1B` bytes.
+## - Arcade challenge (`challenge`): five escalating rounds derived only from
+##   the visible (read-authority-filtered) frame, `answer <n>` or a bare
+##   number, hints for 30 points, 3 lives with 3 tries per round, streak
+##   bonuses, win/lose grades, and `next` for a harder run banking the score.
 
 GraphObj : {
     id : Str,
@@ -95,6 +99,26 @@ IntentResult : {
     uri_shape : Str,
 }
 
+Challenge : {
+    phase : Str,
+    level : U64,
+    round : U64,
+    lives : U64,
+    tries : U64,
+    score : U64,
+    banked : U64,
+    streak : U64,
+    best_streak : U64,
+    goal : U64,
+    answer : U64,
+    question : Str,
+    hint_text : Str,
+    hints_used : U64,
+    correct : U64,
+    penalty : U64,
+    hint_round : U64,
+}
+
 Model : {
     viewer : Str,
     focus : Str,
@@ -109,6 +133,7 @@ Model : {
     steps : U64,
     last_reply : Str,
     stdio_lines : List(Str),
+    challenge : Challenge,
 }
 
 App := {}.{
@@ -339,6 +364,7 @@ init = |_seed| {
         steps: 0,
         last_reply: "READY graph-explorer viewer=bob focus=obj-root nodes=${U64.to_str(List.len(f.nodes))}",
         stdio_lines: lines,
+        challenge: idle_challenge,
     }
 }
 
@@ -351,13 +377,15 @@ update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     clean = Line.format_line(raw_ev)
     if clean == "" {
-        model
+        refuse_usage(model, "empty_command", "ERR: empty_command - type help for commands.")
     } else {
         split0 = split_first_word(clean)
         cmd = lower_ascii(split0.first)
         match cmd {
-            "" => model
-            "render" => {
+            "" => refuse_usage(model, "empty_command", "ERR: empty_command - type help for commands.")
+            "render" => if split0.rest != "" {
+                refuse_usage(model, "unexpected_argument", "ERR: unexpected_argument - usage: render")
+            } else {
                 lines = if model.frame.ok {
                     split_lines_str(model.frame.tree_floor)
                 } else {
@@ -372,40 +400,119 @@ update = |model, _pid, raw_ev| {
             }
             "intent" => {
                 split1 = split_first_word(split0.rest)
-                apply_intent(model, lower_ascii(split1.first), split_first_word(split1.rest).first)
+                intent_name = lower_ascii(split1.first)
+                if intent_name == "" {
+                    refuse_usage(model, "missing_argument", "ERR: missing_argument - usage: intent <identify|identify-link|open|inspect-link|focus> <id>")
+                } else if model.challenge.phase == "playing" and intent_name == "focus" {
+                    challenge_locked(model)
+                } else {
+                    apply_intent_arg(model, intent_name, split1.rest)
+                }
             }
-            "identify" => apply_intent(model, "identify", split_first_word(split0.rest).first)
-            "identify-link" => apply_intent(model, "identify-link", split_first_word(split0.rest).first)
-            "open" => apply_intent(model, "open", split_first_word(split0.rest).first)
-            "inspect-link" => apply_intent(model, "inspect-link", split_first_word(split0.rest).first)
-            "focus" => apply_intent(model, "focus", split_first_word(split0.rest).first)
-            "back" => apply_back(model)
-            "zoom" => apply_zoom(model, split_first_word(split0.rest).first)
-            "budget" => apply_budget(model, split_first_word(split0.rest).first)
-            "expand" => apply_expand(model, split_first_word(split0.rest).first)
-            "filter" => apply_filter(model, split_first_word(split0.rest).first)
-            "viewer" => apply_viewer(model, split_first_word(split0.rest).first)
-            "since" => apply_since(model, split_first_word(split0.rest).first)
-            "quit" => {
-                ..model,
-                steps: model.steps + 1,
-                last_reply: "BYE",
-                stdio_lines: ["BYE"],
+            "identify" => apply_intent_arg(model, "identify", split0.rest)
+            "identify-link" => apply_intent_arg(model, "identify-link", split0.rest)
+            "open" => apply_intent_arg(model, "open", split0.rest)
+            "inspect-link" => apply_intent_arg(model, "inspect-link", split0.rest)
+            "focus" =>
+                if model.challenge.phase == "playing" {
+                    challenge_locked(model)
+                } else {
+                    apply_intent_arg(model, "focus", split0.rest)
+                }
+            "back" => if model.challenge.phase == "playing" { challenge_locked(model) } else { no_arg_cmd(model, split0.rest, "back", apply_back) }
+            "zoom" => if model.challenge.phase == "playing" { challenge_locked(model) } else { one_arg_cmd(model, split0.rest, "zoom <1..4>", apply_zoom) }
+            "budget" => if model.challenge.phase == "playing" { challenge_locked(model) } else { one_arg_cmd(model, split0.rest, "budget <1..2000>", apply_budget) }
+            "expand" => if model.challenge.phase == "playing" { challenge_locked(model) } else { one_arg_cmd(model, split0.rest, "expand [id]", apply_expand) }
+            "filter" => if model.challenge.phase == "playing" { challenge_locked(model) } else { one_arg_cmd(model, split0.rest, "filter [verb|all]", apply_filter) }
+            "viewer" => if model.challenge.phase == "playing" { challenge_locked(model) } else { one_arg_cmd(model, split0.rest, "viewer [name]", apply_viewer) }
+            "since" => if model.challenge.phase == "playing" { challenge_locked(model) } else { one_arg_cmd(model, split0.rest, "since [iso|none]", apply_since) }
+            "challenge" => {
+                arg_word = split_first_word(split0.rest)
+                apply_challenge_cmd(model, lower_ascii(arg_word.first), arg_word.rest)
             }
-            "help" => {
-                msg = "COMMANDS: render | intent <identify|identify-link|open|inspect-link|focus> <id> | back | zoom <1..4> | budget <1..2000> | expand <id> | filter <verb|all> | viewer <name> | since <iso|none> | quit"
-                { ..model, steps: model.steps + 1, last_reply: msg, stdio_lines: [msg] }
+            "answer" => one_arg_cmd(model, split0.rest, "answer <n>", apply_answer)
+            "hint" => no_arg_cmd(model, split0.rest, "hint", apply_hint)
+            "next" => no_arg_cmd(model, split0.rest, "next", apply_next)
+            "restart" => no_arg_cmd(model, split0.rest, "restart", apply_restart)
+            "off" => no_arg_cmd(model, split0.rest, "off", |m| apply_challenge_off(m, Bool.False))
+            "quit" =>
+                if split0.rest != "" {
+                    refuse_usage(model, "unexpected_argument", "ERR: unexpected_argument - usage: quit")
+                } else if model.challenge.phase != "off" {
+                    apply_challenge_off(model, Bool.True)
+                } else {
+                    {
+                        ..model,
+                        steps: model.steps + 1,
+                        last_reply: "BYE",
+                        stdio_lines: ["BYE"],
+                    }
+                }
+            "help" => if split0.rest != "" {
+                refuse_usage(model, "unexpected_argument", "ERR: unexpected_argument - usage: help")
+            } else {
+                msg = "COMMANDS: render | intent <identify|identify-link|open|inspect-link|focus> <id> | back | zoom <1..4> | budget <1..2000> | expand [id] | filter [verb|all] | viewer [name] | since [iso|none] | challenge | answer <n> (or bare number) | hint | next | restart | off | quit | help"
+                { ..model, steps: model.steps + 1, last_reply: msg, stdio_lines: [msg, challenge_buttons(model.challenge)] }
             }
-            _ => {
-                msg = "ERR: unknown_command"
-                { ..model, last_error: "unknown_command", steps: model.steps + 1, last_reply: msg, stdio_lines: [msg] }
-            }
+            _ =>
+                if model.challenge.phase == "playing" and split0.rest == "" {
+                    match parse_u64_strict(cmd) {
+                        Ok(n) => apply_answer_value(model, n)
+                        Err(_) => refuse_usage(model, "unknown_command", "ERR: unknown_command - type help; while playing answer with answer <n> or a bare number.")
+                    }
+                } else {
+                    refuse_usage(model, "unknown_command", "ERR: unknown_command - type help for commands.")
+                }
         }
     }
 }
 
+# Every refusal answers with a notice plus the declared button row (and the
+# HUD/question while playing); nothing is silently ignored.
+refuse_usage : Model, Str, Str -> Model
+refuse_usage = |model, error, msg| {
+    ch = model.challenge
+    if ch.phase == "playing" {
+        challenge_reply(model, ch, error, challenge_playing_lines(ch, [msg]))
+    } else {
+        challenge_reply(model, ch, error, [msg, challenge_buttons(ch)])
+    }
+}
+
+no_arg_cmd : Model, Str, Str, (Model -> Model) -> Model
+no_arg_cmd = |model, rest, usage, run|
+    if rest != "" {
+        refuse_usage(model, "unexpected_argument", "ERR: unexpected_argument - usage: ${usage}")
+    } else {
+        run(model)
+    }
+
+one_arg_cmd : Model, Str, Str, (Model, Str -> Model) -> Model
+one_arg_cmd = |model, rest, usage, run| {
+    word = split_first_word(rest)
+    if word.rest != "" {
+        refuse_usage(model, "unexpected_argument", "ERR: unexpected_argument - usage: ${usage}")
+    } else {
+        run(model, word.first)
+    }
+}
+
+apply_intent_arg : Model, Str, Str -> Model
+apply_intent_arg = |model, intent_name, rest| {
+    word = split_first_word(rest)
+    if word.rest != "" {
+        refuse_usage(model, "unexpected_argument", "ERR: unexpected_argument - usage: intent <identify|identify-link|open|inspect-link|focus> <id>")
+    } else {
+        apply_intent(model, intent_name, word.first)
+    }
+}
+
 apply_intent : Model, Str, Str -> Model
-apply_intent = |model, intent_name, target_id| {
+apply_intent = |model, intent_name, raw_target| {
+    target_id = lower_ascii(raw_target)
+    if target_id == "" {
+        refuse_usage(model, "missing_argument", "ERR: missing_argument - usage: intent <identify|identify-link|open|inspect-link|focus> <id>")
+    } else {
     match intent_name {
         "identify" => {
             found = find_frame_node(model.frame.nodes, target_id)
@@ -541,10 +648,8 @@ apply_intent = |model, intent_name, target_id| {
                 }
             }
         }
-        _ => {
-            msg = "ERR: unknown_intent"
-            { ..model, last_error: "unknown_intent", steps: model.steps + 1, last_reply: msg, stdio_lines: [msg] }
-        }
+        _ => refuse_usage(model, "unknown_intent", "ERR: unknown_intent - use identify, identify-link, open, inspect-link, or focus with an id.")
+    }
     }
 }
 
@@ -567,7 +672,7 @@ apply_back : Model -> Model
 apply_back = |model| {
     hlen = List.len(model.history)
     if hlen == 0 {
-        msg = "BACK empty"
+        msg = "BACK empty - no earlier focus in history."
         { ..model, last_error: "", steps: model.steps + 1, last_reply: msg, stdio_lines: [msg] }
     } else {
         prev = List.get(model.history, hlen - 1) ?? model.focus
@@ -622,7 +727,7 @@ apply_zoom = |model, raw_r| {
             }
         }
         _ => {
-            msg = "ERR: radius_out_of_range"
+            msg = "ERR: radius_out_of_range - usage: zoom <1..4>"
             { ..model, last_error: "radius_out_of_range", steps: model.steps + 1, last_reply: msg, stdio_lines: [msg] }
         }
     }
@@ -654,7 +759,7 @@ apply_budget = |model, raw_b| {
             }
         }
         _ => {
-            msg = "ERR: budget_out_of_range"
+            msg = "ERR: budget_out_of_range - usage: budget <1..2000>"
             { ..model, last_error: "budget_out_of_range", steps: model.steps + 1, last_reply: msg, stdio_lines: [msg] }
         }
     }
@@ -663,7 +768,7 @@ apply_budget = |model, raw_b| {
 apply_expand : Model, Str -> Model
 apply_expand = |model, target_id| {
     next_r = if model.radius < 4 { model.radius + 1 } else { 4 }
-    next_focus = if target_id == "" { model.focus } else { target_id }
+    next_focus = if target_id == "" { model.focus } else { lower_ascii(target_id) }
     next_frame = build_d5_frame(
         default_objects,
         default_links,
@@ -698,7 +803,7 @@ apply_filter : Model, Str -> Model
 apply_filter = |model, raw_verb| {
     v = lower_ascii(raw_verb)
     if v == "supersede" {
-        msg = "ERR: verb_not_drawable"
+        msg = "ERR: verb_not_drawable - supersede is not drawable; use filter all or a drawable verb."
         { ..model, last_error: "verb_not_drawable", steps: model.steps + 1, last_reply: msg, stdio_lines: [msg] }
     } else {
         next_filter = if v == "" or v == "all" or v == "none" { "" } else { v }
@@ -728,7 +833,7 @@ apply_filter = |model, raw_verb| {
 
 apply_viewer : Model, Str -> Model
 apply_viewer = |model, raw_v| {
-    v = if raw_v == "" { "bob" } else { raw_v }
+    v = if raw_v == "" { "bob" } else { lower_ascii(raw_v) }
     next_frame = build_d5_frame(
         default_objects,
         default_links,
@@ -780,6 +885,509 @@ apply_since = |model, raw_s| {
         steps: model.steps + 1,
         last_reply: reply,
         stdio_lines: split_lines_str(next_frame.tree_floor),
+    }
+}
+
+# --- Arcade Challenge -------------------------------------------------------
+#
+# Five escalating rounds per run, derived only from model.frame: the visible,
+# read-authority-filtered nodes/edges the viewer can already see. Private or
+# otherwise unreadable objects never enter the frame, so they can never enter
+# a question, hint, HUD, or record. The stored answer lives only in the model
+# and snapshot (the private save), never in view/records text. Frame-changing
+# explorer commands are locked while playing so a round cannot shift under
+# the player (or swap viewer mid-round); read-only commands still work.
+# Scoring: round base 100/150/200/250/300 plus 50 per level above 1, plus a
+# streak bonus of 25 per consecutive correct answer before this one. A hint
+# costs 30 points, deducted from score first with any remainder carried as a
+# penalty against the next correct award. 3 tries per round; exhausting them
+# costs one of 3 lives and advances. Win: finish round 5 alive at or above
+# the goal (600 at level 1, +100 per level). `next` after a win banks the
+# score and starts the next, harder level.
+
+challenge_rounds : U64
+challenge_rounds = 5
+
+challenge_hint_cost : U64
+challenge_hint_cost = 30
+
+idle_challenge : Challenge
+idle_challenge = {
+    phase: "off",
+    level: 1,
+    round: 0,
+    lives: 3,
+    tries: 3,
+    score: 0,
+    banked: 0,
+    streak: 0,
+    best_streak: 0,
+    goal: 0,
+    answer: 0,
+    question: "",
+    hint_text: "",
+    hints_used: 0,
+    correct: 0,
+    penalty: 0,
+    hint_round: 0,
+}
+
+challenge_goal_for : U64 -> U64
+challenge_goal_for = |level| 500 + level * 100
+
+# Pristine idle (never played, nothing banked) keeps records/snapshot
+# byte-identical to the pre-challenge app: challenge fields are omitted.
+challenge_pristine : Challenge -> Bool
+challenge_pristine = |ch| ch.phase == "off" and ch.level == 1 and ch.banked == 0 and ch.score == 0 and ch.penalty == 0
+
+challenge_buttons : Challenge -> Str
+challenge_buttons = |ch|
+    if ch.phase == "playing" {
+        "Buttons: [answer] [hint] [render] [restart] [help] [off] [quit]"
+    } else if ch.phase == "won" {
+        "Buttons: [next] [restart] [render] [help] [off] [quit]"
+    } else if ch.phase == "lost" {
+        "Buttons: [restart] [render] [help] [off] [quit]"
+    } else {
+        "Buttons: [challenge] [render] [back] [zoom 1] [zoom 2] [zoom 3] [zoom 4] [help] [quit]"
+    }
+
+challenge_max_from : U64, U64, U64 -> U64
+challenge_max_from = |round, level, streak|
+    if round > challenge_rounds {
+        0
+    } else {
+        (100 + (round - 1) * 50 + sat_sub(level, 1) * 50) + streak * 25 + challenge_max_from(round + 1, level, streak + 1)
+    }
+
+challenge_danger : Challenge -> Str
+challenge_danger = |ch|
+    if ch.phase == "playing" and ch.score + sat_sub(challenge_max_from(ch.round, ch.level, ch.streak), ch.penalty) < ch.goal {
+        " DANGER: goal out of reach even with perfect answers - play for the grade, or restart/off."
+    } else if ch.phase == "playing" and ch.tries == 1 and ch.lives == 1 {
+        " DANGER: last try and last life - a miss ends the run!"
+    } else if ch.phase == "playing" and ch.tries == 1 {
+        " DANGER: last try on this round - a miss costs a life."
+    } else if ch.phase == "playing" and ch.lives == 1 {
+        " DANGER: one life left."
+    } else {
+        ""
+    }
+
+challenge_hud : Challenge -> Str
+challenge_hud = |ch| {
+    penalty_s = if ch.penalty > 0 { " Penalty: ${U64.to_str(ch.penalty)}" } else { "" }
+    "HUD Goal: ${U64.to_str(ch.goal)} Score: ${U64.to_str(ch.score)} Banked: ${U64.to_str(ch.banked)} Level: ${U64.to_str(ch.level)} Round: ${U64.to_str(ch.round)}/${U64.to_str(challenge_rounds)} Lives: ${U64.to_str(ch.lives)} Tries: ${U64.to_str(ch.tries)} Streak: ${U64.to_str(ch.streak)} Correct: ${U64.to_str(ch.correct)}/${U64.to_str(challenge_rounds)} Hints: ${U64.to_str(ch.hints_used)}${penalty_s}${challenge_danger(ch)}"
+}
+
+challenge_question_line : Challenge -> Str
+challenge_question_line = |ch| {
+    hint_s = if ch.hint_round == ch.round {
+        "Hint already used this round."
+    } else {
+        "Hint costs ${U64.to_str(challenge_hint_cost)} points (once per round)."
+    }
+    "CHALLENGE Round ${U64.to_str(ch.round)}/${U64.to_str(challenge_rounds)} (Level ${U64.to_str(ch.level)}): ${ch.question} Answer with answer <n> or a bare number. ${hint_s}"
+}
+
+challenge_grade : Challenge -> Str
+challenge_grade = |ch|
+    if ch.phase == "lost" {
+        if ch.score >= ch.goal / 2 { "D" } else { "F" }
+    } else if ch.score >= ch.goal + 400 {
+        "S"
+    } else if ch.score >= ch.goal + 250 {
+        "A"
+    } else if ch.score >= ch.goal + 100 {
+        "B"
+    } else if ch.score >= ch.goal {
+        "C"
+    } else if ch.score >= ch.goal / 2 {
+        "D"
+    } else {
+        "F"
+    }
+
+challenge_reply : Model, Challenge, Str, List(Str) -> Model
+challenge_reply = |model, ch, error, lines| {
+    ..model,
+    challenge: ch,
+    last_error: error,
+    steps: model.steps + 1,
+    last_reply: Str.join_with(lines, " | "),
+    stdio_lines: lines,
+}
+
+challenge_playing_lines : Challenge, List(Str) -> List(Str)
+challenge_playing_lines = |ch, head|
+    List.concat(head, [challenge_hud(ch), challenge_question_line(ch), challenge_buttons(ch)])
+
+challenge_locked : Model -> Model
+challenge_locked = |model| {
+    ch = model.challenge
+    head = ["ERR: challenge_locked - frame-changing commands are locked during a challenge; answer, hint, or off first."]
+    challenge_reply(model, ch, "challenge_locked", challenge_playing_lines(ch, head))
+}
+
+sat_sub : U64, U64 -> U64
+sat_sub = |a, b| if a >= b { a - b } else { 0 }
+
+clamp_u64 : U64, U64 -> U64
+clamp_u64 = |v, cap| if v > cap { cap } else { v }
+
+# One question per round from the visible frame only. Level 2+ asks combined
+# counts (and the angle sum) so a harder run is not a replay of memorised
+# answers on the same frame.
+challenge_question_for : Frame, U64, U64 -> { question : Str, answer : U64, hint_text : Str }
+challenge_question_for = |frame, level, round| {
+    nodes = List.len(frame.nodes)
+    edges = List.len(frame.edges)
+    ring1 = List.len(List.keep_if(frame.nodes, |n| n.ring == 1))
+    beyond_focus = List.len(List.keep_if(frame.nodes, |n| n.ring >= 1))
+    tree_edges = List.len(List.keep_if(frame.edges, |e| e.is_tree))
+    non_tree = sat_sub(edges, tree_edges)
+    more_sum = List.fold(frame.nodes, 0, |acc, n| acc + n.more)
+    badge_sum = List.fold(frame.nodes, 0, |acc, n| acc + List.len(n.badges))
+    angle_max = List.fold(frame.nodes, 0, |acc, n| if n.angle > acc { n.angle } else { acc })
+    angle_sum = List.fold(frame.nodes, 0, |acc, n| acc + n.angle)
+    hard = level >= 2
+    harder = level >= 3
+    if round == 1 {
+        if harder {
+            {
+                question: "How many visible nodes plus visible edges plus node badges are in the frame?",
+                answer: nodes + edges + badge_sum,
+                hint_text: "Count node rows, then edges, then every badge shown on a node row, and add all three.",
+            }
+        } else if hard {
+            {
+                question: "How many visible nodes plus visible edges are in the frame?",
+                answer: nodes + edges,
+                hint_text: "Count every node row, then every edge (tree lines plus also-linked lines), and add them.",
+            }
+        } else {
+            {
+                question: "How many visible nodes are in the frame?",
+                answer: nodes,
+                hint_text: "Count every node row in the D5 Polar Frame, the ring 0 focus included.",
+            }
+        }
+    } else if round == 2 {
+        if harder {
+            {
+                question: "How many visible nodes sit beyond the focus (ring 1 or further), plus how many sit on ring 1?",
+                answer: beyond_focus + ring1,
+                hint_text: "Count rows with ring at least 1, then add the rows whose ring is exactly 1.",
+            }
+        } else if hard {
+            {
+                question: "How many visible nodes sit beyond the focus (ring 1 or further)?",
+                answer: beyond_focus,
+                hint_text: "Count node rows whose ring is at least 1; only the focus sits on ring 0.",
+            }
+        } else {
+            {
+                question: "How many visible nodes sit on ring 1?",
+                answer: ring1,
+                hint_text: "Count node rows whose ring is exactly 1, one hop from the focus.",
+            }
+        }
+    } else if round == 3 {
+        if harder {
+            {
+                question: "How many visible edges plus node badges plus the sum of every node's more counter?",
+                answer: edges + badge_sum + more_sum,
+                hint_text: "Count all edges, add every badge, then add the more column over all node rows.",
+            }
+        } else if hard {
+            {
+                question: "How many visible edges plus node badges are in the frame?",
+                answer: edges + badge_sum,
+                hint_text: "Count tree edges and also-linked edges, then add every badge shown on a node row.",
+            }
+        } else {
+            {
+                question: "How many visible edges are in the frame?",
+                answer: edges,
+                hint_text: "Count the tree edges in the List/Tree floor plus the also-linked edges.",
+            }
+        }
+    } else if round == 4 {
+        if harder {
+            {
+                question: "What is the sum of every node's more counter, plus all visible edges, plus node badges?",
+                answer: more_sum + edges + badge_sum,
+                hint_text: "Add the more column, then count tree and also-linked edges, then add every badge.",
+            }
+        } else if hard {
+            {
+                question: "What is the sum of every node's more counter, plus the non-tree edges, plus the tree edges?",
+                answer: more_sum + non_tree + tree_edges,
+                hint_text: "Add the more column, then count also-linked edges, then count tree edges.",
+            }
+        } else {
+            {
+                question: "What is the sum of every node's more counter, plus the number of non-tree (also-linked) edges?",
+                answer: more_sum + non_tree,
+                hint_text: "Add the more column over all node rows, then add the also-linked edge count.",
+            }
+        }
+    } else if harder {
+        {
+            question: "What is the sum of the polar angles of every visible node, plus the largest polar angle?",
+            answer: angle_sum + angle_max,
+            hint_text: "Add the angle column over all node rows, then add its biggest value once more.",
+        }
+    } else if hard {
+        {
+            question: "What is the sum of the polar angles of every visible node?",
+            answer: angle_sum,
+            hint_text: "Add the angle column over all node rows; the focus contributes 0.",
+        }
+    } else {
+        {
+            question: "What is the largest polar angle among the visible nodes?",
+            answer: angle_max,
+            hint_text: "Scan the angle column of the D5 Polar Frame for its biggest value.",
+        }
+    }
+}
+
+start_challenge_run : Model, U64, U64, U64, Str -> Model
+start_challenge_run = |model, level, banked, penalty, head| {
+    if !model.frame.ok {
+        msg = "ERR: challenge_unavailable - fix the frame first (frame error: ${model.frame.error})."
+        challenge_reply(model, model.challenge, "challenge_unavailable", [msg, challenge_buttons(model.challenge)])
+    } else if List.len(model.frame.nodes) < 4 or List.len(model.frame.edges) < 3 {
+        msg = "ERR: challenge_unavailable - frame too small for a fair run (need at least 4 visible nodes and 3 edges; zoom, expand, or filter all first)."
+        challenge_reply(model, model.challenge, "challenge_unavailable", [msg, challenge_buttons(model.challenge)])
+    } else {
+        q = challenge_question_for(model.frame, level, 1)
+        ch = {
+            phase: "playing",
+            level: level,
+            round: 1,
+            lives: 3,
+            tries: 3,
+            score: 0,
+            banked: banked,
+            streak: 0,
+            best_streak: 0,
+            goal: challenge_goal_for(level),
+            answer: q.answer,
+            question: q.question,
+            hint_text: q.hint_text,
+            hints_used: 0,
+            correct: 0,
+            penalty: penalty,
+            hint_round: 0,
+        }
+        challenge_reply(model, ch, "", challenge_playing_lines(ch, [head]))
+    }
+}
+
+apply_challenge_cmd : Model, Str, Str -> Model
+apply_challenge_cmd = |model, arg, extra| {
+    ch = model.challenge
+    if extra != "" {
+        msg = "ERR: unknown_challenge_option - use challenge, challenge off, answer <n>, hint, restart, or next."
+        challenge_reply(model, ch, "unknown_challenge_option", [msg, challenge_buttons(ch)])
+    } else if arg == "off" {
+        apply_challenge_off(model, Bool.False)
+    } else if arg != "" {
+        msg = "ERR: unknown_challenge_option - use challenge, challenge off, answer <n>, hint, restart, or next."
+        challenge_reply(model, ch, "unknown_challenge_option", [msg, challenge_buttons(ch)])
+    } else if ch.phase == "playing" {
+        head = ["ERR: challenge_already_running - answer, hint, or off first."]
+        challenge_reply(model, ch, "challenge_already_running", challenge_playing_lines(ch, head))
+    } else {
+        head = "CHALLENGE START level=${U64.to_str(ch.level)} goal=${U64.to_str(challenge_goal_for(ch.level))} lives=3 tries=3 - five rounds from the visible frame only; any unbanked score is forfeited."
+        start_challenge_run(model, ch.level, ch.banked, ch.penalty, head)
+    }
+}
+
+# Restart the current level on the current explorer setup (viewer/focus/
+# radius/budget/filter/since/history all preserved); banked and any unpaid
+# hint penalty carry, unbanked score is forfeited.
+apply_restart : Model -> Model
+apply_restart = |model| {
+    ch = model.challenge
+    head = "RESTART level=${U64.to_str(ch.level)} goal=${U64.to_str(challenge_goal_for(ch.level))} banked=${U64.to_str(ch.banked)} forfeited=${U64.to_str(ch.score)} - same explorer setup, fresh lives/tries."
+    start_challenge_run(model, ch.level, ch.banked, ch.penalty, head)
+}
+
+apply_next : Model -> Model
+apply_next = |model| {
+    ch = model.challenge
+    if ch.phase != "won" {
+        if ch.phase == "playing" {
+            head = ["ERR: next_unavailable - finish this run first."]
+            challenge_reply(model, ch, "next_unavailable", challenge_playing_lines(ch, head))
+        } else {
+            msg = "ERR: next_unavailable - win a challenge first, then next banks the score into a harder run."
+            challenge_reply(model, ch, "next_unavailable", [msg, challenge_buttons(ch)])
+        }
+    } else if ch.level >= 99 {
+        msg = "ERR: next_unavailable - level 99 is the cap; restart, off, or quit."
+        challenge_reply(model, ch, "next_unavailable", [msg, challenge_buttons(ch)])
+    } else {
+        banked = ch.banked + ch.score
+        head = "NEXT harder run: banked=${U64.to_str(banked)} (was ${U64.to_str(ch.banked)} + ${U64.to_str(ch.score)}) level=${U64.to_str(ch.level + 1)} goal=${U64.to_str(challenge_goal_for(ch.level + 1))} lives=3 tries=3."
+        start_challenge_run(model, ch.level + 1, banked, ch.penalty, head)
+    }
+}
+
+apply_challenge_off : Model, Bool -> Model
+apply_challenge_off = |model, bye| {
+    ch = model.challenge
+    if ch.phase == "off" {
+        if bye {
+            { ..model, steps: model.steps + 1, last_reply: "BYE", stdio_lines: ["BYE"] }
+        } else {
+            msg = "ERR: no_challenge - type challenge to start."
+            challenge_reply(model, ch, "no_challenge", [msg, challenge_buttons(ch)])
+        }
+    } else {
+        off_ch = { ..idle_challenge, level: ch.level, banked: ch.banked, penalty: ch.penalty }
+        tail = if bye { " BYE" } else { " - explorer commands unlocked." }
+        msg = "CHALLENGE OFF banked=${U64.to_str(ch.banked)} level=${U64.to_str(ch.level)} forfeited=${U64.to_str(ch.score)}${tail}"
+        challenge_reply(model, off_ch, "", [msg, challenge_buttons(off_ch)])
+    }
+}
+
+apply_hint : Model -> Model
+apply_hint = |model| {
+    ch = model.challenge
+    if ch.phase != "playing" {
+        msg = "ERR: no_challenge - type challenge to start."
+        challenge_reply(model, ch, "no_challenge", [msg, challenge_buttons(ch)])
+    } else if ch.hint_round == ch.round {
+        head = ["ERR: hint_already_used - one hint per round, no charge; answer or restart/off."]
+        challenge_reply(model, ch, "hint_already_used", challenge_playing_lines(ch, head))
+    } else {
+        paid = if ch.score >= challenge_hint_cost { challenge_hint_cost } else { ch.score }
+        next_ch = {
+            ..ch,
+            score: ch.score - paid,
+            penalty: ch.penalty + (challenge_hint_cost - paid),
+            hints_used: ch.hints_used + 1,
+            hint_round: ch.round,
+        }
+        parity = if ch.answer - (ch.answer / 2) * 2 == 0 { "even" } else { "odd" }
+        head = ["HINT (-${U64.to_str(challenge_hint_cost)} points): ${ch.hint_text} The answer is ${parity}."]
+        challenge_reply(model, next_ch, "", challenge_playing_lines(next_ch, head))
+    }
+}
+
+apply_answer : Model, Str -> Model
+apply_answer = |model, raw| {
+    ch = model.challenge
+    if ch.phase != "playing" {
+        msg = "ERR: no_challenge - type challenge to start."
+        challenge_reply(model, ch, "no_challenge", [msg, challenge_buttons(ch)])
+    } else {
+        match parse_u64_strict(raw) {
+            Ok(n) => apply_answer_value(model, n)
+            Err(_) => {
+                head = ["ERR: invalid_answer - answer with answer <n> or a bare number; no try spent."]
+                challenge_reply(model, ch, "invalid_answer", challenge_playing_lines(ch, head))
+            }
+        }
+    }
+}
+
+apply_answer_value : Model, U64 -> Model
+apply_answer_value = |model, guess| {
+    ch = model.challenge
+    if ch.phase != "playing" {
+        msg = "ERR: no_challenge - type challenge to start."
+        challenge_reply(model, ch, "no_challenge", [msg, challenge_buttons(ch)])
+    } else if guess == ch.answer {
+        base = 100 + sat_sub(ch.round, 1) * 50 + sat_sub(ch.level, 1) * 50
+        bonus = ch.streak * 25
+        award = sat_sub(base + bonus, ch.penalty)
+        next_streak = ch.streak + 1
+        next_ch = {
+            ..ch,
+            score: ch.score + award,
+            streak: next_streak,
+            best_streak: if next_streak > ch.best_streak { next_streak } else { ch.best_streak },
+            correct: ch.correct + 1,
+            penalty: sat_sub(ch.penalty, base + bonus),
+        }
+        head = "CORRECT +${U64.to_str(award)} points (base ${U64.to_str(base)} + streak bonus ${U64.to_str(bonus)} - hint penalty ${U64.to_str(ch.penalty)}) streak=${U64.to_str(next_streak)}"
+        challenge_advance(model, next_ch, head)
+    } else {
+        tries_left = sat_sub(ch.tries, 1)
+        if tries_left > 0 {
+            next_ch = { ..ch, tries: tries_left, streak: 0 }
+            head = ["WRONG tries_left=${U64.to_str(tries_left)} lives=${U64.to_str(ch.lives)} streak reset.${challenge_danger(next_ch)}"]
+            challenge_reply(model, next_ch, "", challenge_playing_lines(next_ch, head))
+        } else {
+            lives_left = sat_sub(ch.lives, 1)
+            failed_ch = { ..ch, tries: 0, lives: lives_left, streak: 0 }
+            head = "WRONG round ${U64.to_str(ch.round)} failed - a life lost, lives_left=${U64.to_str(lives_left)}."
+            if lives_left == 0 {
+                challenge_finish(model, failed_ch, head, Bool.False)
+            } else {
+                challenge_advance(model, failed_ch, head)
+            }
+        }
+    }
+}
+
+# Move to the next round, or finish after round 5 (win needs the goal too).
+challenge_advance : Model, Challenge, Str -> Model
+challenge_advance = |model, ch, head| {
+    if ch.round >= challenge_rounds {
+        challenge_finish(model, ch, head, ch.score >= ch.goal and ch.lives > 0)
+    } else {
+        q = challenge_question_for(model.frame, ch.level, ch.round + 1)
+        next_ch = {
+            ..ch,
+            round: ch.round + 1,
+            tries: 3,
+            answer: q.answer,
+            question: q.question,
+            hint_text: q.hint_text,
+        }
+        challenge_reply(model, next_ch, "", challenge_playing_lines(next_ch, [head]))
+    }
+}
+
+challenge_finish : Model, Challenge, Str, Bool -> Model
+challenge_finish = |model, ch, head, won| {
+    final_ch = { ..ch, phase: if won { "won" } else { "lost" } }
+    verdict = if won {
+        "WIN challenge complete score=${U64.to_str(final_ch.score)} goal=${U64.to_str(final_ch.goal)} grade=${challenge_grade(final_ch)} correct=${U64.to_str(final_ch.correct)}/${U64.to_str(challenge_rounds)} - type next for a harder run banking ${U64.to_str(final_ch.score)}, restart to replay this level, or off/quit."
+    } else {
+        "LOSE challenge over score=${U64.to_str(final_ch.score)} goal=${U64.to_str(final_ch.goal)} grade=${challenge_grade(final_ch)} correct=${U64.to_str(final_ch.correct)}/${U64.to_str(challenge_rounds)} - type restart to retry this level, or off/quit."
+    }
+    lines = [head, verdict, challenge_hud(final_ch), challenge_buttons(final_ch)]
+    challenge_reply(model, final_ch, "", lines)
+}
+
+challenge_view_lines : Model -> List(Str)
+challenge_view_lines = |model| {
+    ch = model.challenge
+    if ch.phase == "playing" {
+        [challenge_hud(ch), challenge_question_line(ch), challenge_buttons(ch)]
+    } else if ch.phase == "won" or ch.phase == "lost" {
+        [
+            challenge_hud(ch),
+            "Challenge ${ch.phase}: score=${U64.to_str(ch.score)} goal=${U64.to_str(ch.goal)} grade=${challenge_grade(ch)} correct=${U64.to_str(ch.correct)}/${U64.to_str(challenge_rounds)}",
+            challenge_buttons(ch),
+        ]
+    } else if challenge_pristine(ch) {
+        [
+            "Goal: clear ${U64.to_str(challenge_rounds)} graph rounds at or above the goal score. Type challenge to play.",
+            challenge_buttons(ch),
+        ]
+    } else {
+        [
+            "Banked: ${U64.to_str(ch.banked)} Level: ${U64.to_str(ch.level)} Goal: ${U64.to_str(challenge_goal_for(ch.level))} - type challenge to play.",
+            challenge_buttons(ch),
+        ]
     }
 }
 
@@ -1235,10 +1843,55 @@ layout = |model, width, height| {
         ),
     )
     floor_panel = Ui.panel("List/Tree Floor", [Ui.text(model.frame.tree_floor)])
+    challenge_panel = Ui.panel(
+        "Arcade Challenge",
+        List.map(challenge_view_lines(model), |line| Ui.text(line)),
+    )
+    hud_suffix = if model.challenge.phase == "off" { "" } else { " | ${challenge_hud(model.challenge)}" }
     status = Ui.status_bar_text(
         "Graph Explorer",
-        "viewer=${model.viewer} focus=${model.focus} radius=${U64.to_str(model.radius)} budget=${U64.to_str(model.budget)} nodes=${U64.to_str(List.len(model.frame.nodes))} vp=${U64.to_str(width)}x${U64.to_str(height)} | ${model.last_reply}",
+        "viewer=${model.viewer} focus=${model.focus} radius=${U64.to_str(model.radius)} budget=${U64.to_str(model.budget)} nodes=${U64.to_str(List.len(model.frame.nodes))} vp=${U64.to_str(width)}x${U64.to_str(height)} | ${model.last_reply}${hud_suffix}",
     )
+    actions = if model.challenge.phase == "playing" {
+        [
+            Ui.action("answer", "answer", "Answer (type answer <n>)"),
+            Ui.action("hint", "hint", "Hint (-30)"),
+            Ui.action("render", "render", "Render Tree Floor"),
+            Ui.action("restart", "restart", "Restart Level"),
+            Ui.action("help", "help", "Help"),
+            Ui.action("off", "off", "Challenge Off"),
+            Ui.action("quit", "quit", "Quit"),
+        ]
+    } else if model.challenge.phase == "won" {
+        [
+            Ui.action("next", "next", "Next Harder Run"),
+            Ui.action("restart", "restart", "Restart Level"),
+            Ui.action("render", "render", "Render Tree Floor"),
+            Ui.action("help", "help", "Help"),
+            Ui.action("off", "off", "Challenge Off"),
+            Ui.action("quit", "quit", "Quit"),
+        ]
+    } else if model.challenge.phase == "lost" {
+        [
+            Ui.action("restart", "restart", "Restart Level"),
+            Ui.action("render", "render", "Render Tree Floor"),
+            Ui.action("help", "help", "Help"),
+            Ui.action("off", "off", "Challenge Off"),
+            Ui.action("quit", "quit", "Quit"),
+        ]
+    } else {
+        [
+            Ui.action("challenge", "challenge", "Start Challenge"),
+            Ui.action("render", "render", "Render Tree Floor"),
+            Ui.action("back", "back", "Back"),
+            Ui.action("zoom_1", "zoom 1", "Zoom Radius 1"),
+            Ui.action("zoom_2", "zoom 2", "Zoom Radius 2"),
+            Ui.action("zoom_3", "zoom 3", "Zoom Radius 3"),
+            Ui.action("zoom_4", "zoom 4", "Zoom Radius 4"),
+            Ui.action("help", "help", "Help"),
+            Ui.action("quit", "quit", "Quit"),
+        ]
+    }
     doc = Ui.doc(
         "Graph Explorer (D5)",
         Ui.document([
@@ -1246,15 +1899,11 @@ layout = |model, width, height| {
                 Ui.heading(1, "D5 Polar Graph Explorer"),
                 Ui.panel("Nodes", [nodes_table]),
                 floor_panel,
+                challenge_panel,
                 status,
             ]),
         ]),
-        [
-            Ui.action("render", "render", "Render Tree Floor"),
-            Ui.action("back", "back", "Back"),
-            Ui.action("zoom_in", "zoom 1", "Zoom In"),
-            Ui.action("zoom_out", "zoom 3", "Zoom Out"),
-        ],
+        actions,
     )
     Ui.render_json(doc)
 }
@@ -1319,8 +1968,33 @@ encode_frame_json = |f| {
 
 records : Model -> Str
 records = |model| {
+    ch = model.challenge
+    challenge_entries = if challenge_pristine(ch) {
+        []
+    } else {
+        [
+            {
+                key: "challenge",
+                value: RocJson.Object([
+                    { key: "phase", value: RocJson.String(ch.phase) },
+                    { key: "level", value: RocJson.Number(U64.to_str(ch.level)) },
+                    { key: "round", value: RocJson.Number(U64.to_str(ch.round)) },
+                    { key: "lives", value: RocJson.Number(U64.to_str(ch.lives)) },
+                    { key: "tries", value: RocJson.Number(U64.to_str(ch.tries)) },
+                    { key: "score", value: RocJson.Number(U64.to_str(ch.score)) },
+                    { key: "banked", value: RocJson.Number(U64.to_str(ch.banked)) },
+                    { key: "streak", value: RocJson.Number(U64.to_str(ch.streak)) },
+                    { key: "best_streak", value: RocJson.Number(U64.to_str(ch.best_streak)) },
+                    { key: "goal", value: RocJson.Number(U64.to_str(ch.goal)) },
+                    { key: "hints_used", value: RocJson.Number(U64.to_str(ch.hints_used)) },
+                    { key: "correct", value: RocJson.Number(U64.to_str(ch.correct)) },
+                    { key: "penalty", value: RocJson.Number(U64.to_str(ch.penalty)) },
+                ]),
+            },
+        ]
+    }
     RocJson.encode_or(
-        RocJson.Object([
+        RocJson.Object(List.concat([
             { key: "app_id", value: RocJson.String("graph-explorer") },
             { key: "purity", value: RocJson.String("pure") },
             { key: "viewer", value: RocJson.String(model.viewer) },
@@ -1346,14 +2020,38 @@ records = |model| {
             { key: "last_error", value: RocJson.String(model.last_error) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_reply", value: RocJson.String(model.last_reply) },
-        ]),
+        ], challenge_entries)),
     "{}")
 }
 
 snapshot : Model -> Str
 snapshot = |model| {
+    ch = model.challenge
+    challenge_entries = if challenge_pristine(ch) {
+        []
+    } else {
+        [
+            { key: "ch_phase", value: RocJson.String(ch.phase) },
+            { key: "ch_level", value: RocJson.Number(U64.to_str(ch.level)) },
+            { key: "ch_round", value: RocJson.Number(U64.to_str(ch.round)) },
+            { key: "ch_lives", value: RocJson.Number(U64.to_str(ch.lives)) },
+            { key: "ch_tries", value: RocJson.Number(U64.to_str(ch.tries)) },
+            { key: "ch_score", value: RocJson.Number(U64.to_str(ch.score)) },
+            { key: "ch_banked", value: RocJson.Number(U64.to_str(ch.banked)) },
+            { key: "ch_streak", value: RocJson.Number(U64.to_str(ch.streak)) },
+            { key: "ch_best", value: RocJson.Number(U64.to_str(ch.best_streak)) },
+            { key: "ch_goal", value: RocJson.Number(U64.to_str(ch.goal)) },
+            { key: "ch_answer", value: RocJson.Number(U64.to_str(ch.answer)) },
+            { key: "ch_question", value: RocJson.String(ch.question) },
+            { key: "ch_hint", value: RocJson.String(ch.hint_text) },
+            { key: "ch_hints", value: RocJson.Number(U64.to_str(ch.hints_used)) },
+            { key: "ch_correct", value: RocJson.Number(U64.to_str(ch.correct)) },
+            { key: "ch_penalty", value: RocJson.Number(U64.to_str(ch.penalty)) },
+            { key: "ch_hint_round", value: RocJson.Number(U64.to_str(ch.hint_round)) },
+        ]
+    }
     RocJson.encode_or(
-        RocJson.Object([
+        RocJson.Object(List.concat([
             { key: "v", value: RocJson.String("GE1") },
             { key: "viewer", value: RocJson.String(model.viewer) },
             { key: "focus", value: RocJson.String(model.focus) },
@@ -1373,7 +2071,7 @@ snapshot = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_reply", value: RocJson.String(model.last_reply) },
             { key: "stdio_lines", value: RocJson.from_strings(model.stdio_lines) },
-        ]),
+        ], challenge_entries)),
     "{}")
 }
 
@@ -1403,6 +2101,7 @@ restore = |raw| {
                     Ok(s) => s
                     Err(_) => ""
                 })
+                restored_challenge = restore_challenge(doc, f)
                 {
                     viewer: viewer,
                     focus: focus,
@@ -1425,8 +2124,58 @@ restore = |raw| {
                     steps: RocJson.get_number_u64_or(doc, "steps", 0),
                     last_reply: reply,
                     stdio_lines: if List.is_empty(lines) { split_lines_str(f.tree_floor) } else { lines },
+                    challenge: restored_challenge,
                 }
             }
+    }
+}
+
+restore_challenge : RocJson, Frame -> Challenge
+restore_challenge = |doc, frame| {
+    phase = RocJson.get_string_or(doc, "ch_phase", "off")
+    level_raw = RocJson.get_number_u64_or(doc, "ch_level", 1)
+    level = if level_raw < 1 { 1 } else { clamp_u64(level_raw, 99) }
+    banked = clamp_u64(RocJson.get_number_u64_or(doc, "ch_banked", 0), 999999999)
+    round = RocJson.get_number_u64_or(doc, "ch_round", 0)
+    penalty = clamp_u64(RocJson.get_number_u64_or(doc, "ch_penalty", 0), 999999)
+    if (phase == "playing" or phase == "won" or phase == "lost") and round >= 1 and round <= challenge_rounds and !(phase == "playing" and !frame.ok) {
+        lives_raw = clamp_u64(RocJson.get_number_u64_or(doc, "ch_lives", 3), 3)
+        tries_raw = clamp_u64(RocJson.get_number_u64_or(doc, "ch_tries", 3), 3)
+        correct_cap = if phase == "playing" { sat_sub(round, 1) } else { challenge_rounds }
+        correct = clamp_u64(RocJson.get_number_u64_or(doc, "ch_correct", 0), correct_cap)
+        score_cap = if phase == "playing" {
+            sat_sub(challenge_max_from(1, level, 0), challenge_max_from(round, level, correct))
+        } else {
+            challenge_max_from(1, level, 0)
+        }
+        score = clamp_u64(RocJson.get_number_u64_or(doc, "ch_score", 0), score_cap)
+        streak = clamp_u64(RocJson.get_number_u64_or(doc, "ch_streak", 0), correct)
+        # A playing round's question/answer/hint are re-derived from the
+        # restored visible frame, never trusted from the snapshot; a "won"
+        # claim must be a finished round 5 at or above the goal.
+        derived = challenge_question_for(frame, level, round)
+        phase_adj = if phase == "won" and (round != challenge_rounds or score < challenge_goal_for(level)) { "lost" } else { phase }
+        {
+            phase: phase_adj,
+            level: level,
+            round: round,
+            lives: if phase == "playing" and lives_raw < 1 { 1 } else { lives_raw },
+            tries: if phase == "playing" and tries_raw < 1 { 1 } else { tries_raw },
+            score: score,
+            banked: banked,
+            streak: streak,
+            best_streak: clamp_u64(RocJson.get_number_u64_or(doc, "ch_best", 0), challenge_rounds),
+            goal: challenge_goal_for(level),
+            answer: if phase == "playing" { derived.answer } else { clamp_u64(RocJson.get_number_u64_or(doc, "ch_answer", 0), 999999999) },
+            question: if phase == "playing" { derived.question } else { RocJson.get_string_or(doc, "ch_question", "") },
+            hint_text: if phase == "playing" { derived.hint_text } else { RocJson.get_string_or(doc, "ch_hint", "") },
+            hints_used: clamp_u64(RocJson.get_number_u64_or(doc, "ch_hints", 0), 9999),
+            correct: correct,
+            penalty: penalty,
+            hint_round: clamp_u64(RocJson.get_number_u64_or(doc, "ch_hint_round", 0), challenge_rounds),
+        }
+    } else {
+        { ..idle_challenge, level: level, banked: banked, penalty: penalty }
     }
 }
 
@@ -1536,8 +2285,8 @@ bytes_lt = |a, b, idx| {
     } else if idx >= lb {
         Bool.False
     } else {
-        ba = byte_at(a, idx)
-        bb = byte_at(b, idx)
+        ba = RocText.byte_at(a, idx)
+        bb = RocText.byte_at(b, idx)
         if ba != bb { ba < bb } else { bytes_lt(a, b, idx + 1) }
     }
 }
@@ -1569,8 +2318,10 @@ parse_u64_bytes = |bytes, idx, len, acc| {
     if idx >= len {
         Ok(acc)
     } else {
-        b = byte_at(bytes, idx)
-        if b >= 48 and b <= 57 {
+        b = RocText.byte_at(bytes, idx)
+        if acc > 1800000000000000000 {
+            Err(BadU64)
+        } else if b >= 48 and b <= 57 {
             parse_u64_bytes(bytes, idx + 1, len, acc * 10 + (b - 48).to_u64())
         } else {
             Err(BadU64)
@@ -1601,20 +2352,14 @@ split_first_word = |s| {
 
 skip_sp : List(U8), U64, U64 -> U64
 skip_sp = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) == 32 or byte_at(bytes, idx) == 9 { skip_sp(bytes, idx + 1, len) } else { idx }
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) == 32 or RocText.byte_at(bytes, idx) == 9 { skip_sp(bytes, idx + 1, len) } else { idx }
 
 skip_non_sp : List(U8), U64, U64 -> U64
 skip_non_sp = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 and byte_at(bytes, idx) != 9 { skip_non_sp(bytes, idx + 1, len) } else { idx }
-
-lower_byte : U8 -> U8
-lower_byte = |b| if b >= 65 and b <= 90 { b + 32 } else { b }
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) != 32 and RocText.byte_at(bytes, idx) != 9 { skip_non_sp(bytes, idx + 1, len) } else { idx }
 
 lower_ascii : Str -> Str
-lower_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), lower_byte))
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
+lower_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), RocText.lower_byte))
 
 # --- Unit Expect Tests -----------------------------------------------------
 
@@ -1756,4 +2501,196 @@ expect {
         and bad.steps == 0
         and Str.contains(v, "\"kind\":\"semantic\"")
         and wants(m2) == "{}"
+}
+
+expect {
+    # Arcade challenge win: visible frame is 5 nodes, ring1=3, 5 edges,
+    # more(1)+non-tree(1)=2, max angle 43690. Hint before round 4 costs 30.
+    # Score: 100 + 175 + 250 - 30 + 325 + 400 = 1220, grade S, then `next`
+    # banks 1220 into level 2 (round 1 answer is now nodes+edges=10).
+    play = |cmds| List.fold(cmds, init(0), |m, c| update(m, 1, c))
+    started = play(["challenge"])
+    won = play(["challenge", "answer 5", "3", "answer 5", "hint", "answer 2", "answer 43690"])
+    next_run = update(won, 1, "next")
+    next_scored = update(next_run, 1, "answer 10")
+    started.challenge.phase == "playing"
+        and started.challenge.round == 1
+        and started.challenge.lives == 3
+        and started.challenge.tries == 3
+        and Str.contains(started.last_reply, "HUD Goal: 600 Score: 0")
+        and Str.contains(view(started), "Buttons: [answer] [hint] [render] [restart] [help] [off] [quit]")
+        and Str.contains(view(init(0)), "Buttons: [challenge] [render] [back] [zoom 1] [zoom 2] [zoom 3] [zoom 4] [help] [quit]")
+        and !Str.contains(view(started), "obj-private")
+        and !Str.contains(stdio_view(started), "Alice Private")
+        and !Str.contains(records(started), "obj-private")
+        and !Str.contains(records(started), "\"answer\"")
+        and won.challenge.phase == "won"
+        and won.challenge.score == 1220
+        and won.challenge.correct == 5
+        and won.challenge.streak == 5
+        and won.challenge.lives == 3
+        and won.challenge.hints_used == 1
+        and Str.contains(won.last_reply, "WIN challenge complete score=1220 goal=600 grade=S")
+        and Str.contains(view(won), "Buttons: [next] [restart] [render] [help] [off] [quit]")
+        and next_run.challenge.phase == "playing"
+        and next_run.challenge.level == 2
+        and next_run.challenge.banked == 1220
+        and next_run.challenge.score == 0
+        and next_run.challenge.goal == 700
+        and Str.contains(next_run.last_reply, "NEXT harder run: banked=1220")
+        and next_scored.challenge.score == 150
+        and next_scored.challenge.round == 2
+}
+
+expect {
+    # Arcade challenge lose: 3 wrong tries cost a life and advance a round;
+    # DANGER shows on the last try of the last life, then the run is lost.
+    play = |cmds| List.fold(cmds, init(0), |m, c| update(m, 1, c))
+    wrong = "answer 99"
+    after_round1 = play(["challenge", wrong, wrong, wrong])
+    danger = play(["challenge", wrong, wrong, wrong, wrong, wrong, wrong, wrong, wrong])
+    lost = update(danger, 1, wrong)
+    after_round1.challenge.round == 2
+        and after_round1.challenge.lives == 2
+        and after_round1.challenge.tries == 3
+        and after_round1.challenge.score == 0
+        and danger.challenge.round == 3
+        and danger.challenge.lives == 1
+        and danger.challenge.tries == 1
+        and Str.contains(danger.last_reply, "DANGER: last try and last life")
+        and Str.contains(view(danger), "DANGER: last try and last life")
+        and lost.challenge.phase == "lost"
+        and lost.challenge.lives == 0
+        and Str.contains(lost.last_reply, "LOSE challenge over score=0 goal=600 grade=F")
+        and update(lost, 1, "next").challenge.phase == "lost"
+        and update(lost, 1, "challenge").challenge.phase == "playing"
+}
+
+expect {
+    # Hint at score 0 carries a 30-point penalty into the next award;
+    # invalid answers spend no try; frame-changing commands lock while
+    # playing and unlock on off/quit; idle bare numbers and quit are unchanged.
+    play = |cmds| List.fold(cmds, init(0), |m, c| update(m, 1, c))
+    hinted = play(["challenge", "hint"])
+    scored = update(hinted, 1, "answer 5")
+    invalid = play(["challenge", "answer nope"])
+    locked = play(["challenge", "zoom 4"])
+    locked_focus = play(["challenge", "focus obj-reply-1"])
+    off = update(locked, 1, "off")
+    quit_mid = play(["challenge", "quit"])
+    hinted.challenge.score == 0
+        and hinted.challenge.penalty == 30
+        and Str.contains(hinted.last_reply, "HINT (-30 points)")
+        and scored.challenge.score == 70
+        and scored.challenge.penalty == 0
+        and invalid.challenge.tries == 3
+        and invalid.last_error == "invalid_answer"
+        and locked.radius == 2
+        and locked.last_error == "challenge_locked"
+        and locked_focus.focus == "obj-root"
+        and off.challenge.phase == "off"
+        and update(off, 1, "zoom 4").radius == 4
+        and quit_mid.challenge.phase == "off"
+        and Str.contains(quit_mid.last_reply, "CHALLENGE OFF")
+        and Str.contains(quit_mid.last_reply, "BYE")
+        and update(init(0), 1, "5").last_error == "unknown_command"
+        and update(init(0), 1, "quit").last_reply == "BYE"
+        and update(init(0), 1, "answer 5").last_error == "no_challenge"
+}
+
+expect {
+    # Snapshot round-trip mid-challenge; idle records/snapshot carry no
+    # challenge fields (byte-identical to pre-challenge); a legacy GE1
+    # snapshot without ch_* keys restores explorer state, challenge off.
+    play = |cmds| List.fold(cmds, init(0), |m, c| update(m, 1, c))
+    mid = play(["challenge", "answer 5", "hint"])
+    restored = restore(snapshot(mid))
+    legacy = restore("{\"v\":\"GE1\",\"viewer\":\"bob\",\"focus\":\"obj-reply-1\",\"radius\":3,\"budget\":50,\"verb_filter\":\"\",\"since\":\"\",\"history\":[\"obj-root\"],\"li_intent\":\"\",\"li_target\":\"\",\"li_ok\":true,\"li_error\":\"\",\"li_fc\":false,\"li_cu\":false,\"li_uri\":\"\",\"last_error\":\"\",\"steps\":2,\"last_reply\":\"ZOOM radius=3 nodes=5\",\"stdio_lines\":[\"[0] obj-reply-1\"]}")
+    snapshot(restored) == snapshot(mid)
+        and records(restored) == records(mid)
+        and view(restored) == view(mid)
+        and restored.challenge.phase == "playing"
+        and restored.challenge.round == 2
+        and restored.challenge.score == 70
+        and !Str.contains(records(init(0)), "challenge")
+        and !Str.contains(snapshot(init(0)), "ch_")
+        and legacy.focus == "obj-reply-1"
+        and legacy.radius == 3
+        and legacy.steps == 2
+        and legacy.challenge.phase == "off"
+        and legacy.challenge.banked == 0
+        and !Str.contains(snapshot(legacy), "ch_")
+}
+
+expect {
+    # Second pass: case-insensitive commands/ids/viewer, extra or empty
+    # input refused with guidance, one hint per round, unpaid hint penalty
+    # survives off/restart (no hint farming), tiny frames cannot start a
+    # run, restart preserves the explorer setup, huge answers cannot
+    # overflow the parser.
+    play = |cmds| List.fold(cmds, init(0), |m, c| update(m, 1, c))
+    hinted = play(["CHALLENGE", "Hint", "HINT"])
+    off = update(hinted, 1, "off")
+    restarted = update(off, 1, "restart")
+    scored = update(restarted, 1, "ANSWER 5")
+    extra = play(["challenge", "answer 5 6"])
+    huge = play(["challenge", "answer 99999999999999999999999"])
+    tiny = play(["budget 2", "challenge"])
+    setup = play(["focus obj-reply-1", "challenge", "answer 6", "restart"])
+    hinted.challenge.hints_used == 1
+        and hinted.challenge.penalty == 30
+        and hinted.last_error == "hint_already_used"
+        and off.challenge.phase == "off"
+        and off.challenge.penalty == 30
+        and Str.contains(snapshot(off), "ch_penalty")
+        and restarted.challenge.phase == "playing"
+        and restarted.challenge.penalty == 30
+        and scored.challenge.score == 70
+        and scored.challenge.penalty == 0
+        and extra.last_error == "unexpected_argument"
+        and extra.challenge.tries == 3
+        and extra.challenge.round == 1
+        and huge.last_error == "invalid_answer"
+        and huge.challenge.tries == 3
+        and tiny.last_error == "challenge_unavailable"
+        and tiny.challenge.phase == "off"
+        and setup.focus == "obj-reply-1"
+        and setup.challenge.phase == "playing"
+        and setup.challenge.round == 1
+        and setup.challenge.score == 0
+        and Str.contains(setup.last_reply, "RESTART")
+        and update(init(0), 1, "").last_error == "empty_command"
+        and update(init(0), 1, "bogus").last_error == "unknown_command"
+        and Str.contains(update(init(0), 1, "bogus").last_reply, "Buttons: [challenge]")
+        and update(init(0), 1, "hint xyz").last_error == "unexpected_argument"
+        and update(init(0), 1, "Focus OBJ-REPLY-1").focus == "obj-reply-1"
+        and update(init(0), 1, "viewer ALICE").viewer == "alice"
+        and update(init(0), 1, "viewer ALICE").frame.ok
+}
+
+expect {
+    # Tampered snapshots are not trusted: a playing round's answer/question
+    # are re-derived from the visible frame, score/streak/correct are
+    # capped at what the completed rounds could have earned, a fake "won"
+    # (not a finished round 5 at goal) restores as lost, and level 3 asks
+    # the harder combined-count question (5 nodes + 5 edges + 1 badge).
+    snap = |ch| "{\"v\":\"GE1\",\"viewer\":\"bob\",\"focus\":\"obj-root\",\"radius\":2,\"budget\":50,\"verb_filter\":\"\",\"since\":\"\",\"history\":[],\"li_intent\":\"\",\"li_target\":\"\",\"li_ok\":true,\"li_error\":\"\",\"li_fc\":false,\"li_cu\":false,\"li_uri\":\"\",\"last_error\":\"\",\"steps\":0,\"last_reply\":\"x\",\"stdio_lines\":[\"x\"],${ch}}"
+    tampered = restore(snap("\"ch_phase\":\"playing\",\"ch_level\":1,\"ch_round\":1,\"ch_lives\":3,\"ch_tries\":3,\"ch_score\":999999,\"ch_banked\":0,\"ch_streak\":5,\"ch_best\":5,\"ch_goal\":1,\"ch_answer\":999,\"ch_question\":\"fake\",\"ch_hint\":\"fake\",\"ch_hints\":0,\"ch_correct\":5,\"ch_penalty\":0"))
+    fake_won = restore(snap("\"ch_phase\":\"won\",\"ch_level\":1,\"ch_round\":1,\"ch_lives\":3,\"ch_tries\":3,\"ch_score\":9999,\"ch_banked\":0,\"ch_streak\":5,\"ch_best\":5,\"ch_goal\":600,\"ch_answer\":5,\"ch_question\":\"q\",\"ch_hint\":\"h\",\"ch_hints\":0,\"ch_correct\":5,\"ch_penalty\":0"))
+    level3 = restore(snap("\"ch_phase\":\"playing\",\"ch_level\":3,\"ch_round\":1,\"ch_lives\":3,\"ch_tries\":3,\"ch_score\":0,\"ch_banked\":0,\"ch_streak\":0,\"ch_best\":0,\"ch_goal\":800,\"ch_answer\":0,\"ch_question\":\"\",\"ch_hint\":\"\",\"ch_hints\":0,\"ch_correct\":0,\"ch_penalty\":0"))
+    tampered.challenge.phase == "playing"
+        and tampered.challenge.answer == 5
+        and tampered.challenge.score == 0
+        and tampered.challenge.streak == 0
+        and tampered.challenge.correct == 0
+        and tampered.challenge.goal == 600
+        and Str.contains(tampered.challenge.question, "visible nodes")
+        and update(tampered, 1, "answer 5").challenge.score == 100
+        and fake_won.challenge.phase == "lost"
+        and update(fake_won, 1, "next").challenge.phase == "lost"
+        and update(fake_won, 1, "restart").challenge.phase == "playing"
+        and level3.challenge.answer == 11
+        and level3.challenge.goal == 800
+        and Str.contains(level3.challenge.question, "badges")
+        and update(level3, 1, "answer 11").challenge.score == 200
 }

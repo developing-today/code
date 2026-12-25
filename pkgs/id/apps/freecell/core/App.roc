@@ -23,8 +23,27 @@ import kit.Panel
 ##   (free cells + 1) * 2^(empty columns) cards, not counting the column it
 ##   moves to.
 ## - `auto` sends home every card that no other card could still need.
-## - The deal is won when every home pile reaches its king.
-## - Illegal moves are refused with a reason and change nothing.
+## - `hint` names a legal move (home first, then a fitting column, an
+##   empty column, a free cell); hints are limited per deal (3, then 2,
+##   then 1 as `next` escalates the level) and cost 25 x level score
+##   each. `undo` reverses the last journalled move, including a card
+##   sent home or one card of an `auto` run, so a stuck or won table can
+##   be taken back, and costs 10 score each: undoing never refunds the
+##   hint or undo penalties, and `restart` preserves level and both
+##   penalty counts, so neither can be farmed away. The journal records
+##   every move; snapshots gain only additive level/hints/undos fields,
+##   and a legacy snapshot without them restores at level 1, no penalties.
+## - Score is derived, never stored: 100 per card home, 500 for winning,
+##   less 2 per move, 25 x level per hint and 10 per undo, never below
+##   zero. A grade (S/A/B/C on a win, D/F on a loss) rides with it.
+## - The deal is won when every home pile reaches its king, and lost
+##   (stuck) when no legal move remains; both are announced as soon as a
+##   move reaches them, with `undo`, `restart` and `next` as the way out.
+##   `next` with no deal number escalates the level; `new <deal>` starts
+##   again at level 1.
+## - Commands are case-insensitive, button labels work verbatim as typed
+##   commands, and a bare compact move (`1a`, `3h`) moves. Illegal moves
+##   and stray extra words are refused with a reason and change nothing.
 
 Model : {
     deal_no : U64,
@@ -32,6 +51,9 @@ Model : {
     cells : List(U64),
     home : List(U64),
     moves : U64,
+    level : U64,
+    hints_used : U64,
+    undos_used : U64,
     journal : List(Str),
     steps : U64,
     last_msg : Str,
@@ -81,20 +103,23 @@ max_journal : U64
 max_journal = 200
 
 init : U64 -> Model
-init = |seed| new_deal(norm_deal(seed))
+init = |seed| new_deal(norm_deal(seed), 1, 0, 0)
 
 ## Deals run from 1 to 1000000; any seed maps onto one of them.
 norm_deal : U64 -> U64
 norm_deal = |seed| if seed == 0 { 1 } else { (seed - 1) % max_deal + 1 }
 
-new_deal : U64 -> Model
-new_deal = |deal_no| {
+new_deal : U64, U64, U64, U64 -> Model
+new_deal = |deal_no, level, hints_used, undos_used| {
     fresh = {
         deal_no: deal_no,
         columns: dealt(deal_no),
         cells: [no_card, no_card, no_card, no_card],
         home: [0, 0, 0, 0],
         moves: 0,
+        level: level,
+        hints_used: hints_used,
+        undos_used: undos_used,
         journal: [],
         steps: 0,
         last_msg: "",
@@ -134,38 +159,93 @@ from_generator = |k| (k % 4) * 13 + k / 4
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
-    cmd = Line.parse_line(raw)
-    result = match cmd.command {
-        "" => model
-        "move" => handle_move(model, cmd.args)
-        "m" => handle_move(model, cmd.args)
-        "auto" => handle_auto(model)
-        "new" => handle_new(model, cmd.args)
-        "restart" => restarted(model)
-        "help" => { ..model, last_msg: help_text }
-        "quit" => { ..model, last_msg: "BYE freecell" }
-        _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
+    cmd = Line.parse_line(lower_text(raw))
+    joined = Str.join_with(List.concat([cmd.command], cmd.args), " ")
+    # Button labels verbatim, plus the bare compact move (`1a`, `3h`).
+    label = match joined {
+        "send safe cards home" => "auto"
+        "undo last move" => "undo"
+        "next deal" => "next"
+        "restart deal" => "restart"
+        _ => ""
     }
-    if cmd.command == "" { result } else { { ..result, steps: result.steps + 1 } }
+    bare = List.len(Str.to_utf8(cmd.command)) == 2 and List.is_empty(cmd.args) and parse_place(RocText.text_of(List.take_first(Str.to_utf8(cmd.command), 1))) != no_place and parse_place(RocText.text_of(List.drop_first(Str.to_utf8(cmd.command), 1))) != no_place
+    command =
+        if label != "" {
+            label
+        } else if bare {
+            "move"
+        } else {
+            match cmd.command {
+                "m" => "move"
+                "mv" => "move"
+                "a" => "auto"
+                "u" => "undo"
+                "tip" => "hint"
+                "status" => "score"
+                "reset" => "restart"
+                "redeal" => "restart"
+                "rules" => "help"
+                "?" => "help"
+                "exit" => "quit"
+                other => other
+            }
+        }
+    args = if bare and label == "" { [cmd.command] } else if label != "" { [] } else { cmd.args }
+    no_arg = command == "auto" or command == "undo" or command == "hint" or command == "score" or command == "restart" or command == "help" or command == "quit"
+    result =
+        if command == "" {
+            model
+        } else if no_arg and !List.is_empty(args) {
+            { ..model, last_msg: "ERROR: usage ${command} takes no arguments - try help" }
+        } else {
+            match command {
+                "move" => handle_move(model, args)
+                "auto" => handle_auto(model)
+                "undo" => handle_undo(model)
+                "hint" => handle_hint(model)
+                "score" => { ..model, last_msg: score_line(model) }
+                "new" => handle_new(model, args)
+                "next" => handle_new(model, args)
+                "restart" => restarted(model)
+                "help" => { ..model, last_msg: help_text }
+                "quit" => { ..model, last_msg: "BYE freecell" }
+                _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)} - try help" }
+            }
+        }
+    if command == "" { result } else { { ..result, steps: result.steps + 1 } }
 }
 
+## ASCII-lowercased text, so commands and places ignore case.
+lower_text : Str -> Str
+lower_text = |text| RocText.text_of(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
 help_text : Str
-help_text = "COMMANDS: move <from> <to> [count] | move <from><to> | auto | new [deal 1-1000000] | restart | quit. Places: columns 1-8, free cells a-d, home h. Example: move 3 a, move 1h, move 2 5 3."
+help_text = "GOAL: build all four home piles ace to king. DANGER: a full set of free cells with no fit anywhere loses the deal. COMMANDS: move <from> <to> [count] | move <from><to> | <from><to> | auto (a) | undo (u, costs 10) | hint (tip, limited, costs 25 x level) | score (status) | next [deal 1-1000000] (no deal escalates level) | new <deal> (level 1) | restart (reset, keeps level and penalties) | help (rules) | quit. Button labels work verbatim: Send safe cards home, Undo last move, Hint, Score, Next deal, Restart deal, Help, Quit. Places: columns 1-8, free cells a-d, home h. Example: move 3 a, move 1h, 2 5 3 is move 2 5 3. Score is 100 per card home plus 500 for winning, less 2 per move, hint and undo costs; grade S/A/B/C wins, D/F loses."
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
     deal_no = if List.is_empty(args) { model.deal_no % max_deal + 1 } else { RocText.digits_u64_or(arg(args, 0), 12, 0) }
-    if deal_no == 0 or deal_no > max_deal {
+    if List.len(args) > 1 {
+        { ..model, last_msg: "ERROR: usage new/next [deal 1-1000000]" }
+    } else if deal_no == 0 or deal_no > max_deal {
         { ..model, last_msg: "ERROR: invalid_deal 1 to 1000000" }
+    } else if List.is_empty(args) {
+        # Escalation: the next deal is a level up, so hints get scarcer
+        # and dearer; penalty counts reset only because the deal does.
+        fresh = new_deal(deal_no, if model.level >= 99 { 99 } else { model.level + 1 }, 0, 0)
+        { ..fresh, last_msg: "${fresh.last_msg} level=${U64.to_str(fresh.level)} hints=${U64.to_str(hint_limit(fresh))} at ${U64.to_str(hint_cost(fresh))} each" }
     } else {
-        new_deal(deal_no)
+        new_deal(deal_no, 1, 0, 0)
     }
 }
 
 restarted : Model -> Model
 restarted = |model| {
-    fresh = new_deal(model.deal_no)
-    { ..fresh, last_msg: "RESTART ${fresh.last_msg}" }
+    # Reset preserves the setup: same deal, same level, and the hint and
+    # undo penalties already paid stay paid.
+    fresh = new_deal(model.deal_no, model.level, model.hints_used, model.undos_used)
+    { ..fresh, last_msg: "RESTART ${fresh.last_msg} level=${U64.to_str(fresh.level)}" }
 }
 
 ## `move 3 a`, `move 3a`, `move 1 h`, `move 2 5 3`: from, to and an
@@ -180,13 +260,17 @@ handle_move = |model, args| {
     from = parse_place(from_text)
     to = parse_place(to_text)
     count = if count_text == "" { 0 } else { RocText.digits_u64_or(count_text, 12, no_place) }
-    if from_text == "" or to_text == "" {
+    if List.len(args) > 3 or (compact and List.len(args) > 2) {
+        { ..model, last_msg: "ERROR: usage move <from> <to> [count]" }
+    } else if stuck(model) {
+        { ..model, last_msg: lose_line(model) }
+    } else if from_text == "" or to_text == "" {
         { ..model, last_msg: "ERROR: usage move <from> <to> [count]" }
     } else if from == no_place {
         { ..model, last_msg: "ERROR: unknown_place ${Line.format_line(from_text)}" }
     } else if to == no_place {
         { ..model, last_msg: "ERROR: unknown_place ${Line.format_line(to_text)}" }
-    } else if count == no_place or count > 13 {
+    } else if count == no_place or count > 13 or (count_text != "" and count == 0) {
         { ..model, last_msg: "ERROR: invalid_count" }
     } else {
         move(model, from, to, count)
@@ -349,27 +433,73 @@ finished : Model, Str -> Model
 finished = |model, msg| {
     if won(model) {
         logged = log(model, "won in ${U64.to_str(model.moves)} moves")
-        { ..logged, last_msg: "WON deal ${U64.to_str(model.deal_no)} in ${U64.to_str(model.moves)} moves" }
+        { ..logged, last_msg: "WON deal ${U64.to_str(model.deal_no)} in ${U64.to_str(model.moves)} moves score=${U64.to_str(score(model))} grade=${grade(model)} level=${U64.to_str(model.level)} - next escalates" }
+    } else if stuck(model) {
+        { ..model, last_msg: lose_line(model) }
+    } else if cards_home(model) == 13 or cards_home(model) == 26 or cards_home(model) == 39 {
+        { ..model, last_msg: "${msg} - ${U64.to_str(cards_home(model))}/52 home, score=${U64.to_str(score(model))}" }
     } else {
         { ..model, last_msg: msg }
     }
 }
+
+# Derived score: 100 per card home and 500 for winning, less 2 per
+# move, the hint costs and 10 per undo, floored at zero. Never stored.
+# Undo decrements the move count (the journal walks back) but the undo
+# penalty itself is never refunded, so move/undo cycles only lose score.
+hint_limit : Model -> U64
+hint_limit = |model| if model.level >= 3 { 1 } else if model.level == 2 { 2 } else { 3 }
+
+hint_cost : Model -> U64
+hint_cost = |model| 25 * model.level
+
+hints_left : Model -> U64
+hints_left = |model| if model.hints_used >= hint_limit(model) { 0 } else { hint_limit(model) - model.hints_used }
+
+score : Model -> U64
+score = |model| {
+    earned = cards_home(model) * 100 + (if won(model) { 500 } else { 0 })
+    spent = model.moves * 2 + model.hints_used * hint_cost(model) + model.undos_used * 10
+    if earned > spent { earned - spent } else { 0 }
+}
+
+## S/A/B/C for a win by move count, D/F for a loss by cards home,
+## "-" while the deal is still live.
+grade : Model -> Str
+grade = |model| {
+    if won(model) {
+        if model.moves <= 80 { "S" } else if model.moves <= 120 { "A" } else if model.moves <= 180 { "B" } else { "C" }
+    } else if stuck(model) {
+        if cards_home(model) >= 26 { "D" } else { "F" }
+    } else {
+        "-"
+    }
+}
+
+lose_line : Model -> Str
+lose_line = |model| "LOSE deal ${U64.to_str(model.deal_no)} STUCK: no legal moves, ${U64.to_str(cards_home(model))}/52 home in ${U64.to_str(model.moves)} moves score=${U64.to_str(score(model))} grade=${grade(model)} - undo (costs 10), restart, or next"
+
+score_line : Model -> Str
+score_line = |model| "SCORE ${U64.to_str(score(model))} deal=${U64.to_str(model.deal_no)} level=${U64.to_str(model.level)} home=${U64.to_str(cards_home(model))}/52 moves=${U64.to_str(model.moves)} hints_left=${U64.to_str(hints_left(model))} grade=${grade(model)} ${if won(model) { "won - next escalates" } else if stuck(model) { "LOSE stuck - undo, restart, or next" } else { "playing" }}"
 
 # --- Auto ----------------------------------------------------------------------
 
 handle_auto : Model -> Model
 handle_auto = |model| {
     if won(model) {
-        { ..model, last_msg: "ERROR: deal_won" }
+        { ..model, last_msg: "ERROR: deal_won - next escalates" }
+    } else if stuck(model) {
+        { ..model, last_msg: lose_line(model) }
     } else {
         after = auto_home(model, 52)
         sent = cards_home(after) - cards_home(model)
-        if sent == 0 {
-            { ..model, last_msg: "AUTO nothing safe to send home" }
-        } else if won(after) {
+        if won(after) or stuck(after) {
+            # `finished` already announced the win or the dead end.
             after
+        } else if sent == 0 {
+            { ..model, last_msg: "AUTO nothing safe to send home - try hint" }
         } else {
-            { ..after, last_msg: "AUTO sent ${U64.to_str(sent)} home" }
+            { ..after, last_msg: "AUTO sent ${U64.to_str(sent)} home (${U64.to_str(cards_home(after))}/52, score=${U64.to_str(score(after))})" }
         }
     }
 }
@@ -398,6 +528,163 @@ safe_home = |model, card| {
     } else {
         others = if is_red(card) { [0, 3] } else { [1, 2] }
         List.all(others, |s| at(model.home, s) >= rank(card))
+    }
+}
+
+# --- Hint, undo, dead ends ------------------------------------------------------
+
+## How many moves are legal right now, counting each from/to pair once
+## with the default card count a plain `move <from> <to>` would carry.
+legal_count : Model -> U64
+legal_count = |model| List.fold(RocList.indices(12), 0, |acc, from| acc + List.len(List.keep_if(RocList.indices(13), |to| to != from and move_refusal(model, from, to, 0) == "")))
+
+## A dead end: not won, and nothing can move anywhere.
+stuck : Model -> Bool
+stuck = |model| !won(model) and legal_count(model) == 0
+
+handle_hint : Model -> Model
+handle_hint = |model| {
+    if won(model) {
+        { ..model, last_msg: "ERROR: deal_won - new for the next deal" }
+    } else if stuck(model) {
+        { ..model, last_msg: lose_line(model) }
+    } else if hints_left(model) == 0 {
+        { ..model, last_msg: "ERROR: hint_limit ${U64.to_str(hint_limit(model))} per deal at level ${U64.to_str(model.level)} - auto is free, or restart/next" }
+    } else {
+        pick = hint_pick(model)
+        from = pick / 13
+        to = pick % 13
+        card = moved_base(model, from, move_count(model, from, to, 0))
+        why =
+            if to == home_place {
+                "${card_name(card)} goes home"
+            } else if to >= 8 {
+                "${card_name(card)} parks in a free cell"
+            } else if List.is_empty(list_at(model.columns, to)) {
+                "${card_name(card)} opens ${place_name(to)}"
+            } else {
+                "${card_name(card)} fits on ${card_name(top_at(model, to))}"
+            }
+        charged = { ..model, hints_used: model.hints_used + 1 }
+        { ..charged, last_msg: "HINT move ${place_letter(from)} ${place_letter(to)}: ${why} (${U64.to_str(legal_count(model))} legal moves, cost=${U64.to_str(hint_cost(model))} hints_left=${U64.to_str(hints_left(charged))} score=${U64.to_str(score(charged))})" }
+    }
+}
+
+# The first legal move worth suggesting, encoded `from * 13 + to`:
+# home before a fitting column, before an empty column, before parking
+# in a free cell. Moving a whole column onto an empty column is never
+# suggested; it changes nothing.
+hint_pick : Model -> U64
+hint_pick = |model| {
+    tiered = List.fold(RocList.indices(4), no_place * 13, |found, tier| {
+        if found != no_place * 13 {
+            found
+        } else {
+            List.fold(RocList.indices(12), found, |acc, from| List.fold(RocList.indices(13), acc, |inner, to| {
+                if inner == no_place * 13 and hint_tier_ok(model, from, to, tier) and move_refusal(model, from, to, 0) == "" {
+                    from * 13 + to
+                } else {
+                    inner
+                }
+            }))
+        }
+    })
+    if tiered != no_place * 13 {
+        tiered
+    } else {
+        List.fold(RocList.indices(12), tiered, |acc, from| List.fold(RocList.indices(13), acc, |inner, to| {
+            if inner == no_place * 13 and to != from and move_refusal(model, from, to, 0) == "" { from * 13 + to } else { inner }
+        }))
+    }
+}
+
+hint_tier_ok : Model, U64, U64, U64 -> Bool
+hint_tier_ok = |model, from, to, tier| {
+    if tier == 0 {
+        to == home_place
+    } else if tier == 1 {
+        to < 8 and !List.is_empty(list_at(model.columns, to))
+    } else if tier == 2 {
+        to < 8 and List.is_empty(list_at(model.columns, to)) and !(from < 8 and List.len(list_at(model.columns, from)) == move_count(model, from, to, 0))
+    } else {
+        from < 8 and to >= 8 and to < 12
+    }
+}
+
+# Undo reverses the last journalled move. The journal entry
+# `N. <cards> from <place> to <place>` carries everything needed, so
+# undo works after a restore too and the snapshot format is untouched.
+# One `auto` card is one journalled move, so repeated undo walks an
+# auto run back card by card; a trailing win entry goes with its move.
+handle_undo : Model -> Model
+handle_undo = |model| {
+    idx = last_move_index(model.journal)
+    entry = at_str(model.journal, idx)
+    parts = Str.split_on(entry, " from ")
+    head = Str.split_on(at_str(parts, 0), ". ")
+    places = Str.split_on(at_str(parts, 1), " to ")
+    moving = cards_in(at_str(head, 1))
+    from = place_from_name(at_str(places, 0))
+    to = place_from_name(at_str(places, 1))
+    if idx == no_place or List.len(parts) != 2 or List.len(head) != 2 or List.len(places) != 2 or List.is_empty(moving) or from >= 12 or to > 12 or from == to or (from >= 8 and at(model.cells, from - 8) != no_card) or !undo_matches(model, moving, to) {
+        { ..model, last_msg: "ERROR: nothing_to_undo" }
+    } else {
+        lifted =
+            if to == home_place {
+                { ..model, home: RocList.replace_at(model.home, suit(at(moving, 0)), rank(at(moving, 0))) }
+            } else if to >= 8 {
+                { ..model, cells: RocList.replace_at(model.cells, to - 8, no_card) }
+            } else {
+                dest = list_at(model.columns, to)
+                { ..model, columns: RocList.replace_at(model.columns, to, List.take_first(dest, List.len(dest) - List.len(moving))) }
+            }
+        dropped =
+            if from >= 8 {
+                { ..lifted, cells: RocList.replace_at(lifted.cells, from - 8, at(moving, 0)) }
+            } else {
+                { ..lifted, columns: RocList.replace_at(lifted.columns, from, List.concat(list_at(lifted.columns, from), moving)) }
+            }
+        counted = {
+            ..dropped,
+            moves: if dropped.moves > 0 { dropped.moves - 1 } else { 0 },
+            undos_used: dropped.undos_used + 1,
+            journal: List.take_first(dropped.journal, idx),
+        }
+        { ..counted, last_msg: "UNDO ${deck_text(moving)} back to ${place_name(from)} (${U64.to_str(cards_home(counted))}/52 home, cost=10 score=${U64.to_str(score(counted))})" }
+    }
+}
+
+# The journal index of the last move entry, or no_place when the deal
+# has not moved yet.
+last_move_index : List(Str) -> U64
+last_move_index = |journal| List.fold(RocList.indices(List.len(journal)), no_place, |found, i| if Str.contains(at_str(journal, i), " from ") { i } else { found })
+
+## The moved cards are still where the journal says the move put them.
+undo_matches : Model, List(U64), U64 -> Bool
+undo_matches = |model, moving, to| {
+    if to == home_place {
+        List.len(moving) == 1 and at(model.home, suit(at(moving, 0))) == rank(at(moving, 0)) + 1
+    } else if to >= 8 {
+        List.len(moving) == 1 and at(model.cells, to - 8) == at(moving, 0)
+    } else {
+        dest = list_at(model.columns, to)
+        List.len(dest) >= List.len(moving) and List.drop_first(dest, List.len(dest) - List.len(moving)) == moving
+    }
+}
+
+place_from_name : Str -> U64
+place_from_name = |name| {
+    bytes = Str.to_utf8(name)
+    col_digit = List.get(bytes, 7) ?? 0
+    cell_char = List.get(bytes, 5) ?? 0
+    if name == "home" {
+        home_place
+    } else if Str.starts_with(name, "column ") and col_digit >= 49 and col_digit <= 56 {
+        (col_digit - 49).to_u64()
+    } else if Str.starts_with(name, "cell ") and cell_char >= 97 and cell_char <= 100 {
+        (cell_char - 97).to_u64() + 8
+    } else {
+        no_place
     }
 }
 
@@ -468,6 +755,9 @@ place_name = |p| {
     }
 }
 
+place_letter : U64 -> Str
+place_letter = |p| if p < 8 { U64.to_str(p + 1) } else if p < 12 { cell_letter(p - 8) } else { "h" }
+
 # --- Views ---------------------------------------------------------------------
 
 projection : Model -> List(Str)
@@ -479,7 +769,27 @@ projection = |model| {
         cards = if List.is_empty(col) { "(empty)" } else { deck_text(col) }
         "${U64.to_str(i + 1)}: ${cards}"
     })
-    List.concat(["free cells ${cells}", "home ${home}"], cols)
+    List.concat([goal_line(model), danger_line(model), "free cells ${cells}", "home ${home}"], cols)
+}
+
+goal_line : Model -> Str
+goal_line = |model| "GOAL: build all four home piles ace to king (${U64.to_str(cards_home(model))}/52 home, level ${U64.to_str(model.level)}, hints ${U64.to_str(hints_left(model))} left at ${U64.to_str(hint_cost(model))} each)"
+
+danger_line : Model -> Str
+danger_line = |model| {
+    free = List.len(List.keep_if(model.cells, |c| c == no_card))
+    legal = legal_count(model)
+    if won(model) {
+        "DANGER: none - deal won, next escalates to level ${U64.to_str(model.level + 1)}"
+    } else if legal == 0 {
+        "DANGER: LOSE - no legal moves; undo, restart, or next"
+    } else if free == 0 {
+        "DANGER: no free cells open and only ${U64.to_str(legal)} legal moves - free a cell or the deal can stick"
+    } else if legal <= 3 {
+        "DANGER: only ${U64.to_str(legal)} legal moves left"
+    } else {
+        "DANGER: keep a free cell open; ${U64.to_str(legal)} legal moves"
+    }
 }
 
 ## The top card of a home pile holding `h` cards of suit `s`.
@@ -492,8 +802,8 @@ slot_text = |card| if card == no_card { "--" } else { card_name(card) }
 status_line : Model -> Str
 status_line = |model| {
     free = List.len(List.keep_if(model.cells, |c| c == no_card))
-    state = if won(model) { "won" } else { "playing" }
-    "FREECELL deal=${U64.to_str(model.deal_no)} moves=${U64.to_str(model.moves)} home=${U64.to_str(cards_home(model))}/52 free_cells=${U64.to_str(free)} ${state}"
+    state = if won(model) { "won" } else if stuck(model) { "stuck" } else { "playing" }
+    "FREECELL deal=${U64.to_str(model.deal_no)} level=${U64.to_str(model.level)} moves=${U64.to_str(model.moves)} home=${U64.to_str(cards_home(model))}/52 score=${U64.to_str(score(model))} grade=${grade(model)} hints_left=${U64.to_str(hints_left(model))} free_cells=${U64.to_str(free)} ${state}"
 }
 
 view : Model -> Str
@@ -516,9 +826,13 @@ layout = |model, width, height| {
     ])
     Ui.render_json(Ui.doc("FreeCell", root, [
         Ui.action("auto", "auto", "Send safe cards home"),
-        Ui.action("new", "new", "Next deal"),
+        Ui.action("undo", "undo", "Undo last move"),
+        Ui.action("hint", "hint", "Hint"),
+        Ui.action("score", "score", "Score"),
+        Ui.action("next", "next", "Next deal"),
         Ui.action("restart", "restart", "Restart deal"),
         Ui.action("help", "help", "Help"),
+        Ui.action("quit", "quit", "Quit"),
     ]))
 }
 
@@ -536,7 +850,14 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "home", value: RocJson.Array(List.map(model.home, num)) },
     { key: "columns", value: RocJson.Array(List.map(model.columns, |c| RocJson.String(deck_text(c)))) },
     { key: "cards_home", value: num(cards_home(model)) },
+    { key: "score", value: num(score(model)) },
+    { key: "level", value: num(model.level) },
+    { key: "hints_used", value: num(model.hints_used) },
+    { key: "undos_used", value: num(model.undos_used) },
+    { key: "grade", value: RocJson.String(grade(model)) },
+    { key: "legal_moves", value: num(legal_count(model)) },
     { key: "won", value: RocJson.Bool(won(model)) },
+    { key: "stuck", value: RocJson.Bool(stuck(model)) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
@@ -546,7 +867,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
             { key: "app_id", value: RocJson.String("freecell") },
             { key: "result_kind", value: RocJson.String("score") },
             { key: "players", value: RocJson.Array([RocJson.String("p1")]) },
-            { key: "outcome", value: RocJson.String(if won(model) { "won" } else { "in_progress" }) },
+            { key: "outcome", value: RocJson.String(if won(model) { "won" } else if stuck(model) { "stuck" } else { "in_progress" }) },
             { key: "summary", value: RocJson.String("Deal ${U64.to_str(model.deal_no)}: ${U64.to_str(cards_home(model))} of 52 cards home in ${U64.to_str(model.moves)} moves") },
         ]),
     },
@@ -563,6 +884,9 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "cells", value: RocJson.Array(List.map(model.cells, |c| RocJson.String(if c == no_card { "" } else { card_name(c) }))) },
     { key: "home", value: RocJson.Array(List.map(model.home, num)) },
     { key: "moves", value: num(model.moves) },
+    { key: "level", value: num(model.level) },
+    { key: "hints_used", value: num(model.hints_used) },
+    { key: "undos_used", value: num(model.undos_used) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
@@ -597,14 +921,25 @@ restore = |raw| match RocJson.decode(raw) {
                     columns: columns,
                     cells: cells,
                     home: home,
-                    moves: RocJson.get_u64_or(obj, "moves", 0),
+                    moves: clamp_u64(RocJson.get_u64_or(obj, "moves", 0), 1000000),
+                    # Additive fields: a legacy snapshot has none of
+                    # these and restores at level 1 with no penalties.
+                    level: clamp_level(RocJson.get_u64_or(obj, "level", 1)),
+                    hints_used: clamp_u64(RocJson.get_u64_or(obj, "hints_used", 0), 10000),
+                    undos_used: clamp_u64(RocJson.get_u64_or(obj, "undos_used", 0), 10000),
                     journal: Panel.journal_read(obj, max_journal),
-                    steps: RocJson.get_u64_or(obj, "steps", 0),
+                    steps: clamp_u64(RocJson.get_u64_or(obj, "steps", 0), 1000000),
                     last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY freecell")),
                 }
             }
         }
 }
+
+clamp_u64 : U64, U64 -> U64
+clamp_u64 = |n, cap| if n > cap { cap } else { n }
+
+clamp_level : U64 -> U64
+clamp_level = |n| if n == 0 { 1 } else { clamp_u64(n, 99) }
 
 ## A free cell's card, or no card for "".
 slot_card : Str -> U64
@@ -644,7 +979,7 @@ cards_in : Str -> List(U64)
 cards_in = |text| List.keep_if(List.map(List.keep_if(Str.split_on(text, " "), |w| w != ""), parse_card), |c| c < 52)
 
 distinct : List(U64) -> U64
-distinct = |cards| List.len(List.fold(cards, [], |acc, c| if holds(acc, c) { acc } else { List.append(acc, c) }))
+distinct = |cards| List.len(List.fold(cards, [], |acc, c| if List.contains(acc, c) { acc } else { List.append(acc, c) }))
 
 # --- Small helpers -------------------------------------------------------------
 
@@ -655,9 +990,6 @@ list_at = |lists, idx| List.get(lists, idx) ?? []
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
-
-holds : List(U64), U64 -> Bool
-holds = |list, card| List.any(list, |x| x == card)
 
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
@@ -713,9 +1045,6 @@ wander = |model, rng, n| {
         wander(next, r, n - 1)
     }
 }
-
-place_letter : U64 -> Str
-place_letter = |p| if p < 8 { U64.to_str(p + 1) } else if p < 12 { cell_letter(p - 8) } else { "h" }
 
 expect List.all(RocList.indices(52), |c| parse_card(card_name(c)) == c)
 expect parse_place("1") == 0 and parse_place("8") == 7 and parse_place("a") == 8 and parse_place("D") == 11 and parse_place("h") == home_place and parse_place("9") == no_place and parse_place("") == no_place
@@ -776,7 +1105,7 @@ expect {
     and same(run(m, ["move 1 2 2"]), "not_a_run 2 cards from column 1")
     and same(run(m, ["move a 1 2"]), "one_card_at_a_time cell a")
     and same(run(m, ["new 0"]), "invalid_deal 1 to 1000000")
-    and same(run(m, ["shuffle"]), "unknown_command shuffle")
+    and same(run(m, ["shuffle"]), "unknown_command shuffle - try help")
 }
 
 # A supermove carries (free cells + 1) * 2^(empty columns) cards, not
@@ -815,8 +1144,8 @@ expect {
     a.home == [2, 2, 2, 0]
     and list_at(a.columns, 3) == cards_in("3D")
     and list_at(a.columns, 5) == cards_in("3H")
-    and a.last_msg == "AUTO sent 6 home"
-    and run(table(["3H"], ["", "", "", ""], [2, 1, 2, 1]), ["auto"]).last_msg == "AUTO nothing safe to send home"
+    and a.last_msg == "AUTO sent 6 home (6/52, score=588)"
+    and run(table(["3H"], ["", "", "", ""], [2, 1, 2, 1]), ["auto"]).last_msg == "AUTO nothing safe to send home - try hint"
     and run(table(["3H"], ["", "", "", ""], [2, 1, 2, 2]), ["auto"]).home == [2, 1, 3, 2]
 }
 
@@ -825,8 +1154,8 @@ expect {
     w = run(table(piles, ["", "", "", ""], [0, 0, 0, 0]), ["auto"])
     nearly = table(["KS"], ["", "", "", ""], [13, 13, 13, 12])
     last = run(nearly, ["move 1 h"])
-    won(w) and w.last_msg == "WON deal 1 in 52 moves"
-    and won(last) and last.last_msg == "WON deal 1 in 1 moves"
+    won(w) and w.last_msg == "WON deal 1 in 52 moves score=5596 grade=S level=1 - next escalates"
+    and won(last) and last.last_msg == "WON deal 1 in 1 moves score=5698 grade=S level=1 - next escalates"
     and run(last, ["move 1 h"]).last_msg == "ERROR: deal_won"
     and Str.contains(records(last), "\"outcome\":\"won\"")
 }
@@ -847,4 +1176,178 @@ expect {
     and restore(snapshot(doubled)) == init(0)
     and restore(snapshot({ ..m, home: [1, 0, 0, 0] })) == init(0)
     and restore("junk") == init(0)
+}
+
+# Hint names a legal move, home first, and changes nothing; the text
+# aliases tip/a/next are the same commands as hint/auto/new, and score
+# is 100 per card home less 2 per move.
+expect {
+    m = table(["5H", "6S", "AC", "6H"], ["", "", "", ""], [0, 0, 0, 0])
+    h = run(m, ["hint"])
+    Str.starts_with(h.last_msg, "HINT move 3 h: AC goes home")
+    and h.hints_used == 1 and quiet({ ..h, hints_used: 0 }) == quiet(m)
+    and run(m, ["tip"]).last_msg == h.last_msg
+    and run(m, ["a"]).home == run(m, ["auto"]).home
+    and run(m, ["next"]).deal_no == 2
+    and run(m, ["next"]).columns == run(m, ["new"]).columns
+    and run(m, ["score"]).last_msg == "SCORE 0 deal=1 level=1 home=0/52 moves=0 hints_left=3 grade=- playing"
+    and score(run(m, ["move 3 h"])) == 98
+    and Str.starts_with(run(table(["5H", "6S"], ["KS", "KH", "KD", "KC"], [0, 0, 0, 0]), ["hint"]).last_msg, "HINT move 1 2: 5H fits on 6S")
+}
+
+# Undo reverses the last journalled move exactly: a single card, a
+# supermove run, a card sent home, and one card of an auto run. The
+# alias u is undo, and a fresh deal has nothing to undo.
+expect {
+    m = init(1)
+    moved = run(m, ["move 1 a"])
+    back = run(moved, ["undo"])
+    run6 = table(["6D 5S 4H", "7C"], ["", "", "", ""], [0, 0, 0, 0])
+    homed = table(["AC"], ["", "", "", ""], [0, 0, 0, 0])
+    autoed = run(table(["AC", "2C", "2D AD", "3D", "2H", "3H"], ["AH", "", "", ""], [0, 0, 0, 0]), ["auto"])
+    quiet({ ..back, undos_used: 0 }) == quiet(m) and back.undos_used == 1
+    and Str.starts_with(back.last_msg, "UNDO ")
+    and quiet(run(moved, ["u"])) == quiet(back)
+    and run(moved, ["u"]).last_msg == back.last_msg
+    and run(m, ["undo"]).last_msg == "ERROR: nothing_to_undo"
+    and quiet(run(m, ["undo"])) == quiet(m)
+    and quiet({ ..run(run(run6, ["move 1 2"]), ["undo"]), undos_used: 0 }) == quiet(run6)
+    and quiet({ ..run(run(homed, ["move 1 h"]), ["undo"]), undos_used: 0 }) == quiet(homed)
+    and cards_home(run(autoed, ["undo"])) == 5
+    and run(autoed, ["undo"]).moves == 5
+}
+
+# Terminal dead end: filling the last free cell with no fit anywhere is
+# announced as STUCK, recorded as stuck, and undo rescues the table. The
+# 8D under the KH matters: without it the move would empty column 1, and
+# an empty column takes any card, so the table would not be stuck. Every
+# exposed card is red and none is an ace, so nothing fits or goes home.
+expect {
+    m = table(["8D KH", "KD", "QH", "QD", "JH", "JD", "TH", "TD"], ["9H", "9D", "8H", ""], [0, 0, 0, 0])
+    dead = run(m, ["move 1 d"])
+    stuck(dead)
+    and legal_count(dead) == 0
+    and Str.starts_with(dead.last_msg, "LOSE deal 1 STUCK: no legal moves, 0/52 home in 1 moves score=0 grade=F")
+    and Str.starts_with(run(dead, ["hint"]).last_msg, "LOSE deal 1 STUCK: no legal moves")
+    and Str.contains(records(dead), "\"outcome\":\"stuck\"")
+    and Str.contains(status_line(dead), "score=0")
+    and Str.contains(status_line(dead), "stuck")
+    and quiet({ ..run(dead, ["undo"]), undos_used: 0 }) == quiet(m)
+    and !stuck(run(dead, ["undo"]))
+    and run(dead, ["restart"]).moves == 0
+}
+
+# Terminal win: the last king home wins with its score, hint refuses,
+# undo takes the win back, and a quarter of the deck home is announced.
+expect {
+    nearly = table(["KS"], ["", "", "", ""], [13, 13, 13, 12])
+    w = run(nearly, ["move 1 h"])
+    back = run(w, ["undo"])
+    quarter = run(table(["KC", "5H", "6S"], ["", "", "", ""], [12, 0, 0, 0]), ["move 1 h"])
+    won(w)
+    and score(w) == 5698
+    and Str.starts_with(run(w, ["hint"]).last_msg, "ERROR: deal_won")
+    and !won(back)
+    and list_at(back.columns, 0) == cards_in("KS")
+    and back.home == [13, 13, 13, 12]
+    and back.moves == 0
+    and quarter.last_msg == "MOVED KC to home - 13/52 home, score=1298"
+}
+
+# The view offers undo/hint/auto buttons, and hint/undo add no model
+# state: snapshots of hinted and undone tables still round-trip.
+expect {
+    m = run(init(3), ["move 1 a"])
+    v = view(run(m, ["hint"]))
+    Str.contains(v, "undo")
+    and Str.contains(v, "hint")
+    and Str.contains(v, "auto")
+    and restore(snapshot(run(m, ["undo"]))) == run(m, ["undo"])
+    and restore(snapshot(run(m, ["hint"]))) == run(m, ["hint"])
+}
+
+# Button labels work verbatim, commands ignore case, aliases and the
+# bare compact move drive the same commands, and stray extra words or
+# an explicit zero count are refused instead of silently ignored.
+expect {
+    m = init(1)
+    moved = run(m, ["move 1 a"])
+    run(m, ["Send safe cards home"]).last_msg == run(m, ["auto"]).last_msg
+    and quiet(run(moved, ["Undo last move"])) == quiet(run(moved, ["undo"]))
+    and run(m, ["HINT"]).hints_used == 1
+    and Str.starts_with(run(m, ["Score"]).last_msg, "SCORE ")
+    and run(m, ["Next Deal"]).deal_no == 2 and run(m, ["Next Deal"]).level == 2
+    and run(moved, ["Restart Deal"]).moves == 0
+    and Str.contains(run(m, ["HELP"]).last_msg, "GOAL:")
+    and Str.contains(run(m, ["help"]).last_msg, "DANGER:")
+    and run(m, ["Quit"]).last_msg == "BYE freecell"
+    and run(m, ["MOVE 1 A"]).cells == moved.cells
+    and run(m, ["1a"]).cells == moved.cells
+    and run(m, ["mv 1 a"]).cells == moved.cells
+    and run(m, ["status"]).last_msg == run(m, ["score"]).last_msg
+    and run(moved, ["reset"]).moves == 0
+    and Str.starts_with(run(m, ["auto junk"]).last_msg, "ERROR: usage auto")
+    and quiet(run(m, ["auto junk"])) == quiet(m)
+    and run(m, ["move 1 a 0"]).last_msg == "ERROR: invalid_count"
+    and Str.starts_with(run(m, ["move 1 a 1 junk"]).last_msg, "ERROR: usage move")
+    and Str.starts_with(run(m, ["new 5 junk"]).last_msg, "ERROR: usage new/next")
+    and Str.contains(view(m), "GOAL:")
+    and Str.contains(view(m), "DANGER:")
+    and Str.contains(view(m), "Next deal")
+}
+
+# Hints are limited and costly, undo costs 10 and never refunds the
+# penalties, and restart preserves level and both penalty counts.
+expect {
+    m = table(["5H", "6S", "AC", "6H"], ["", "", "", ""], [0, 0, 0, 0])
+    hinted = run(m, ["hint", "hint", "hint"])
+    homed = run(hinted, ["move 3 h"])
+    back = run(homed, ["undo"])
+    again = run(back, ["move 3 h"])
+    hinted.hints_used == 3 and hints_left(hinted) == 0
+    and Str.starts_with(run(hinted, ["hint"]).last_msg, "ERROR: hint_limit 3")
+    and run(hinted, ["hint"]).hints_used == 3
+    and score(homed) == 23
+    and back.moves == 0 and back.undos_used == 1 and cards_home(back) == 0
+    and score(again) == 13
+    and run(hinted, ["restart"]).hints_used == 3
+    and run(back, ["restart"]).undos_used == 1
+    and run(hinted, ["restart"]).level == 1
+}
+
+# Win and lose played to completion: the win grades S and `next`
+# escalates level, hint limit and hint cost, while `new <deal>` resets
+# to level 1; the loss grades F, refuses move/auto/hint as LOSE, and
+# restart or next escapes it.
+expect {
+    w = run(table(["KS"], ["", "", "", ""], [13, 13, 13, 12]), ["move 1 h"])
+    level2 = run(w, ["next"])
+    level3 = run(level2, ["next"])
+    dead = run(table(["8D KH", "KD", "QH", "QD", "JH", "JD", "TH", "TD"], ["9H", "9D", "8H", ""], [0, 0, 0, 0]), ["move 1 d"])
+    won(w) and grade(w) == "S"
+    and level2.deal_no == 2 and level2.level == 2 and hint_limit(level2) == 2
+    and level3.deal_no == 3 and level3.level == 3 and hint_limit(level3) == 1
+    and Str.contains(run(level3, ["hint"]).last_msg, "cost=75")
+    and run(level3, ["new 7"]).level == 1 and run(level3, ["new 7"]).deal_no == 7
+    and stuck(dead) and grade(dead) == "F"
+    and Str.starts_with(run(dead, ["auto"]).last_msg, "LOSE deal 1")
+    and Str.starts_with(run(dead, ["move 2 a"]).last_msg, "LOSE deal 1")
+    and Str.contains(run(dead, ["score"]).last_msg, "LOSE")
+    and run(dead, ["restart"]).moves == 0 and !stuck(run(dead, ["restart"]))
+    and run(dead, ["next"]).deal_no == 2 and run(dead, ["next"]).level == 2
+}
+
+# A legacy snapshot with no level/hints/undos fields restores at level
+# 1 with no penalties (and an absurd move count is clamped), the new
+# fields round-trip, and a crafted journal cannot make undo overwrite
+# an occupied free cell and lose its card.
+expect {
+    legacy = restore("{\"v\":\"FREECELL1\",\"deal\":1,\"columns\":[\"KC QC JC TC 9C 8C 7C 6C 5C 4C 3C 2C AC\",\"KD QD JD TD 9D 8D 7D 6D 5D 4D 3D 2D AD\",\"KH QH JH TH 9H 8H 7H 6H 5H 4H 3H 2H AH\",\"KS QS JS TS 9S 8S 7S 6S 5S 4S 3S 2S AS\",\"\",\"\",\"\",\"\"],\"cells\":[\"\",\"\",\"\",\"\"],\"home\":[0,0,0,0],\"moves\":999999999999,\"journal\":[\"deal 1\"],\"steps\":0,\"last_msg\":\"DEAL 1\"}")
+    charged = { ..run(init(3), ["hint", "move 1 a", "undo"]), level: 2 }
+    crafted = { ..table(["5H"], ["9H", "KH", "", ""], [0, 0, 0, 0]), moves: 1, journal: ["deal 1", "1. KH from cell a to cell b"] }
+    legacy.level == 1 and legacy.hints_used == 0 and legacy.undos_used == 0
+    and legacy.moves == 1000000 and whole(legacy)
+    and restore(snapshot(charged)) == charged
+    and run(crafted, ["undo"]).last_msg == "ERROR: nothing_to_undo"
+    and run(crafted, ["undo"]).cells == crafted.cells
 }

@@ -29,12 +29,6 @@ Game := {}.{
 seats : List(U64)
 seats = [1, 2, 3, 4]
 
-at : List(U64), U64 -> U64
-at = |items, i| match List.get(items, i) {
-    Ok(n) => n
-    Err(_) => 0
-}
-
 put : List(U64), U64, U64 -> List(U64)
 put = |items, i, n| match List.set(items, i, n) {
     Ok(changed) => changed
@@ -53,22 +47,14 @@ number = |bytes, start, len| match U64.from_str(RocText.text_of(List.sublist(byt
     Err(_) => 0
 }
 
-# Park-Miller states 1..2147483646. Reject the short last block.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, width| {
-    drawn = Rng.park_miller_draw(rng, width) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
-
 Deck : { cards : List(U64), rng : U64 }
 shuffle : List(U64), U64 -> Deck
 shuffle = |cards, rng| {
     order = List.map_with_index(cards, |_v, i| List.len(cards) - 1 - i)
     List.fold(order, { cards: cards, rng: rng }, |prev, i| {
-        pick = sample(prev.rng, i + 1)
+        pick = Rng.park_miller_sample(prev.rng, i + 1)
         j = pick.index
-        swapped = put(put(prev.cards, i, at(prev.cards, j)), j, at(prev.cards, i))
+        swapped = put(put(prev.cards, i, (List.get(prev.cards, j) ?? 0)), j, (List.get(prev.cards, i) ?? 0))
         { cards: swapped, rng: pick.rng }
     })
 }
@@ -119,9 +105,9 @@ payout = |cards, dealer, chips, stake| {
 settle : Model -> Model
 settle = |m| {
     dealer = List.fold(m.deck, m.dealer, |cards, c| if total(cards) < 17 { List.append(cards, c) } else { cards })
-    scores = List.map(seats, |p| payout(hand(m, p), dealer, at(m.scores, p - 1), at(m.stakes, p - 1)))
+    scores = List.map(seats, |p| payout(hand(m, p), dealer, (List.get(m.scores, p - 1) ?? 0), (List.get(m.stakes, p - 1) ?? 0)))
     changes = List.map_with_index(scores, |n, i| {
-        before = at(m.scores, i)
+        before = (List.get(m.scores, i) ?? 0)
         if n > before { "+${(n - before).to_str()}" }
         else if n < before { "-${(before - n).to_str()}" }
         else { "push" }
@@ -138,14 +124,14 @@ advance : Model, U64 -> Model
 advance = |m, after| {
     waiting = List.keep_if(seats, |p| p > after and !natural(hand(m, p)))
     if natural(m.dealer) or List.is_empty(waiting) { settle(m) }
-    else { { ..m, seat: at(waiting, 0) } }
+    else { { ..m, seat: (List.get(waiting, 0) ?? 0) } }
 }
 
 deal : Model -> Model
 deal = |m| {
     deck = shuffle(List.map_with_index(List.repeat("", 52), |_v, i| i), m.rng)
-    hands = List.map(seats, |p| [at(deck.cards, p - 1), at(deck.cards, p + 4)])
-    dealer = [at(deck.cards, 4), at(deck.cards, 9)]
+    hands = List.map(seats, |p| [(List.get(deck.cards, p - 1) ?? 0), (List.get(deck.cards, p + 4) ?? 0)])
+    dealer = [(List.get(deck.cards, 4) ?? 0), (List.get(deck.cards, 9) ?? 0)]
     advance({
         ..m, hands: hands, dealer: dealer, stakes: [2, 2, 2, 2], rng: deck.rng,
         live: Bool.True, deck: List.drop_first(deck.cards, 10), notice: "Stake 2   Dealer stands on 17",
@@ -173,7 +159,7 @@ act = |m, key| {
     if !m.live { if key == "x" { deal(m) } else { m } }
     else if key == "z" { advance(m, m.seat) }
     else if key == "x" or (key == "d" and List.len(cards) == 2) {
-        drawn = List.append(cards, at(m.deck, 0))
+        drawn = List.append(cards, (List.get(m.deck, 0) ?? 0))
         hands = match List.set(m.hands, m.seat - 1, drawn) {
             Ok(updated) => updated
             Err(_) => m.hands
@@ -184,17 +170,33 @@ act = |m, key| {
     } else { m }
 }
 
+canon : Str -> Str
+canon = |key|
+    if key == "X" or key == "hit" or key == "deal" { "x" }
+    else if key == "Z" or key == "stand" { "z" }
+    else if key == "D" or key == "double" { "d" }
+    else if key == "B" or key == "auto" { "b" }
+    else if key == "C" or key == "cpu" { "c" }
+    else if key == "U" or key == "humans" { "u" }
+    else if key == "V" or key == "level" { "v" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+update = |m, _pid, raw|
+    if raw == "reset" { { ..init(m.seed), humans: m.humans, difficulty: m.difficulty } }
+    else if raw == "next" and m.done { { ..init(m.seed + 1), humans: m.humans, difficulty: m.difficulty } }
     else if m.done { m }
-    else if m.path == "" and key == "u" { { ..m, humans: m.humans % 4 + 1 } }
+    else { update_key(m, canon(raw)) }
+
+update_key : Model, Str -> Model
+update_key = |m, key|
+    if m.path == "" and key == "u" { { ..m, humans: m.humans % 4 + 1 } }
     else if m.path == "" and key == "v" { { ..m, difficulty: m.difficulty % 3 + 1 } }
     else if (cpu(m) and key != "c") or (!cpu(m) and key == "c") { m }
     else {
         move =
             if key == "b" or key == "c" {
-                if m.live { policy(hand(m, m.seat), at(m.dealer, 0), m.difficulty) } else { "x" }
+                if m.live { policy(hand(m, m.seat), (List.get(m.dealer, 0) ?? 0), m.difficulty) } else { "x" }
             }
             else { key }
         next = act(m, move)
@@ -204,9 +206,12 @@ update = |m, _pid, key|
 view : Model -> Str
 view = |m| {
     round = if m.live { m.rounds + 1 } else { m.rounds }
-    header = "CORAL CASINO  ${round.to_str()}/6  Play chips"
+    best = high(m.scores)
+    leaders = List.keep_if(seats, |p| (List.get(m.scores, p - 1) ?? 0) == best)
+    lead = if List.len(leaders) == 1 { "  Leader P${(List.get(leaders, 0) ?? 0).to_str()}" } else { "  Leader tied" }
+    header = "CORAL CASINO  ${round.to_str()}/6  Play chips${lead}"
     dealer =
-        if m.live { "${face(at(m.dealer, 0))} ??" }
+        if m.live { "${face((List.get(m.dealer, 0) ?? 0))} ??" }
         else if m.rounds == 0 { "?? ??" }
         else { "${labels(m.dealer)}  / ${total(m.dealer).to_str()}" }
     rows = List.map(seats, |p| {
@@ -216,16 +221,18 @@ view = |m| {
             if List.is_empty(cards) { "?? ??" }
             else if natural(cards) { "${labels(cards)}  / BJ" }
             else {
-                doubled = if at(m.stakes, p - 1) == 4 { " x2" } else { "" }
-                "${labels(cards)}  / ${total(cards).to_str()}${doubled}"
+                doubled = if (List.get(m.stakes, p - 1) ?? 0) == 4 { " x2" } else { "" }
+                soft_tag = if soft(cards) and total(cards) <= 21 { " soft" } else { "" }
+                bust = if total(cards) > 21 { " BUST" } else if total(cards) == 21 { " 21!" } else { "" }
+                "${labels(cards)}  / ${total(cards).to_str()}${soft_tag}${doubled}${bust}"
             }
         "P${p.to_str()}${pointer}  ${status}"
     })
     hint =
-        if m.done { "Six hands complete" }
-        else if !m.live { "X deal   Natural pays 3" }
-        else if List.len(hand(m, m.seat)) == 2 { "X hit  Z stand  D double" }
-        else { "X hit  Z stand" }
+        if m.done { "Six hands complete  [next] new match  [reset] replay" }
+        else if !m.live { "[deal] X   Natural pays 3" }
+        else if List.len(hand(m, m.seat)) == 2 { "[hit] X  [stand] Z  [double] D  [auto] B" }
+        else { "[hit] X  [stand] Z  [auto] B" }
     "${header}\n${standings(m)}\nDealer  ${dealer}\n${Str.join_with(rows, "\n")}\n${m.notice}\n${hint}\n${settings(m)}"
 }
 
@@ -239,8 +246,8 @@ outcome = |m|
     if !m.done { "in_progress" }
     else {
         best = high(m.scores)
-        leaders = List.keep_if(seats, |p| at(m.scores, p - 1) == best)
-        if List.len(leaders) > 1 { "draw" } else { "p${at(leaders, 0).to_str()}" }
+        leaders = List.keep_if(seats, |p| (List.get(m.scores, p - 1) ?? 0) == best)
+        if List.len(leaders) > 1 { "draw" } else { "p${(List.get(leaders, 0) ?? 0).to_str()}" }
     }
 
 cpu : Model -> Bool
@@ -249,13 +256,13 @@ cpu = |m| !m.done and m.seat > m.humans
 standings : Model -> Str
 standings = |m| Str.join_with(List.map(seats, |p| {
     who = if p > m.humans { "C" } else { "P" }
-    "${who}${p.to_str()} ${at(m.scores, p - 1).to_str()}"
+    "${who}${p.to_str()} ${(List.get(m.scores, p - 1) ?? 0).to_str()}"
 }), "   ")
 
 settings : Model -> Str
 settings = |m| {
     level = if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
-    if m.done { "${outcome(m)}  /  reset to replay" }
+    if m.done { "${outcome(m)}  /  next for a new match" }
     else if cpu(m) { "P${m.seat.to_str()} CPU  /  C advance" }
     else if m.path == "" { "U humans ${m.humans.to_str()}  V ${level}  B auto" }
     else { "P${m.seat.to_str()} to play  /  B auto" }
@@ -274,7 +281,7 @@ records = |m| {
     automatic = if cpu(m) { "true" } else { "false" }
     summary = "Coral Casino ${phase}, ${standings(m)}"
     result = "{\"app_id\":\"coral-casino\",\"result_kind\":\"match\",\"players\":[\"p1\",\"p2\",\"p3\",\"p4\"],\"score\":${score},\"outcome\":\"${phase}\",\"summary\":\"${summary}\"}"
-    points = "\"p1\":${at(m.scores, 0).to_str()},\"p2\":${at(m.scores, 1).to_str()},\"p3\":${at(m.scores, 2).to_str()},\"p4\":${at(m.scores, 3).to_str()}"
+    points = "\"p1\":${(List.get(m.scores, 0) ?? 0).to_str()},\"p2\":${(List.get(m.scores, 1) ?? 0).to_str()},\"p3\":${(List.get(m.scores, 2) ?? 0).to_str()},\"p4\":${(List.get(m.scores, 3) ?? 0).to_str()}"
     "{${points},\"humans\":${m.humans.to_str()},\"difficulty\":${m.difficulty.to_str()},\"seat\":${m.seat.to_str()},\"cpu\":${automatic},\"score\":${score},\"app_result\":${result}}"
 }
 
@@ -353,5 +360,12 @@ expect {
 finish = List.fold(List.repeat("", 246), init(2147483645), |m, _v| update(m, 1, if cpu(m) { "c" } else { "b" }))
 expect finish.done and finish.rounds == 6 and !cpu(finish) and outcome(finish) != "in_progress"
 expect List.all(finish.scores, |chips| chips <= 48) and Str.contains(records(finish), "coral-casino")
-expect play(finish, "acedvxzb") == finish and update(finish, 1, "reset") == init(2147483645)
+expect play(finish, "acedvxzb") == finish and update(finish, 1, "reset") == { ..init(2147483645), humans: finish.humans, difficulty: finish.difficulty }
 expect restore(snapshot(finish)) == finish and restore("${snapshot(finish)}x") == init(0)
+
+expect update(init(1), 1, "deal") == update(init(1), 1, "x") and update(init(1), 1, "HIT") == init(1)
+expect {
+    nxt = update(finish, 1, "next")
+    !nxt.done and nxt.rounds == 0 and nxt.humans == finish.humans and update(init(1), 1, "next") == init(1)
+}
+expect Str.contains(view(init(1)), "[deal]") and Str.contains(view(init(1)), "Leader")

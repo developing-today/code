@@ -30,9 +30,21 @@ Declared in `app.toml` (`id = "wildfire-spread"`, `version = "0.1.0"`, `[program
 
 ## Test
 
+`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]` with
+`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/wildfire-spread-web.wasm"`,
+`purity = "pure"`, and `permissions = []`.
+
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/wildfire-spread/game/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/wildfire-spread/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/wildfire-spread/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/wildfire-spread/stdio/build.sh
 ```
+
+Buttons/arrows steer like WASD (`[^][<][v][>] [X break] [N step] [G burn] [Reset]`). Score is live (10/saved − 5/burnt); a win adds 1000 + 25 per unspent break. `reset` keeps the difficulty; `next` after a win deals a new forest.
+
+Second pass (lane UB): word/button aliases (`break/step/burn/level/hint`)
+drive like X/N/G/V; `hint` parks the cursor on the legal break square
+nearest the flames; `next` deals a new forest after a loss as well as a
+win; win/lose notices carry a grade and a DANGER warning fires when saved
+squares near the target.

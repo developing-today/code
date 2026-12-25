@@ -4,17 +4,13 @@
 :root {
   color: var(--id-text, #142f2a);
   background: var(--id-bg, #f7f6ef);
-  font:
-    100% / 1.5 var(--id-font, system-ui, sans-serif);
+  font: 100% / 1.5 var(--id-font, system-ui, sans-serif);
 }
 body {
   max-width: 62rem;
   margin: auto;
-  padding:
-    max(0px, env(safe-area-inset-top, 0px))
-    max(clamp(1rem, 4vw, 3rem), env(safe-area-inset-right, 0px))
-    max(4rem, env(safe-area-inset-bottom, 0px))
-    max(clamp(1rem, 4vw, 3rem), env(safe-area-inset-left, 0px));
+  padding: max(0px, env(safe-area-inset-top, 0px)) max(clamp(1rem, 4vw, 3rem), env(safe-area-inset-right, 0px))
+    max(4rem, env(safe-area-inset-bottom, 0px)) max(clamp(1rem, 4vw, 3rem), env(safe-area-inset-left, 0px));
 }
 header,
 .brand,
@@ -181,10 +177,12 @@ button {
   color: white;
   border-color: #185748;
 }
-button:hover:enabled,
-nav a:hover {
-  background: #ffce98;
-  color: #142f2a;
+@media (hover: hover) {
+  button:hover:enabled,
+  nav a:hover {
+    background: #ffce98;
+    color: #142f2a;
+  }
 }
 button:disabled {
   opacity: 0.55;
@@ -259,8 +257,10 @@ button:disabled {
   color: #142f2a;
   border-color: transparent;
 }
-#pin:hover:enabled {
-  background: #ffe2c2;
+@media (hover: hover) {
+  #pin:hover:enabled {
+    background: #ffe2c2;
+  }
 }
 #pin-note {
   color: #d5ece3;
@@ -375,4 +375,20 @@ input[type="time"] {
     flex: 1;
     padding: 0.5rem;
   }
+}
+
+/* The hosted site adds community/appearance.css. Offline and Android copies
+   do not, so keep the skip link off screen until it has keyboard focus. */
+.skip-link:not(:focus) {
+  position: fixed;
+  transform: translateY(-200%);
+  opacity: 0;
+  pointer-events: none;
+}
+.skip-link:focus {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  left: 8px;
+  z-index: 10000;
+  padding: 10px 14px;
 }

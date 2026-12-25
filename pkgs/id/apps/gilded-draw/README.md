@@ -22,7 +22,7 @@ All chips are fictional, local to the run and have no monetary value. There are 
 
 ## Platforms and build
 
-`app.toml` declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) at route `/gilded-draw` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/gilded-draw-web.wasm"` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 18 inline `expect` tests).
+`app.toml` declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) at route `/gilded-draw` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/gilded-draw-web.wasm"` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 25 inline `expect` tests).
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
@@ -32,3 +32,5 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Word/button controls (`[Left] [Right] [Hold] [Hint] [Deal] [Draw] [Next] [Reset]`, also `play`/`enter`/`restart`) mirror A/D/Z/H/X/N in any casing, from buttons, a text box, or a terminal alike. `hint` keeps a made hand pat, holds a four-flush or four-card straight draw whole, and otherwise holds pairs/trips and jacks-or-better. `next` starts a fresh run on the next seed at any time (mid-run it abandons the current run); `reset` replays the same seed. The view tracks score and net chips, the return still needed to finish above five, a DANGER call on the final hand, a short stack, or a draw that would break a made hand, and a WIN CLINCHED call once losing out still finishes ahead. Discarding all five every hand on seed zero (`xxxxxxxxxx`) loses with three chips.

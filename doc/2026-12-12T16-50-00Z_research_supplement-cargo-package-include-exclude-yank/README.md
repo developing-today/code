@@ -69,3 +69,9 @@ When `cargo package` creates the `.crate` archive in `target/package/`:
   https://doc.rust-lang.org/cargo/reference/manifest.html
 - The Cargo Book -- Publishing on crates.io (`cargo yank`):
   https://doc.rust-lang.org/cargo/reference/publishing.html
+  | Manifest Setting | Behavior During `cargo package` | Common Pitfall |
+  | --- | --- | --- |
+  | **Neither `include` nor `exclude`** | Includes all files in the package root except gitignored files (in a git repo) or dot-prefixed hidden files (outside git) | Assuming untracked temporary artifacts are excluded when `.gitignore` is incomplete |
+  | **`exclude = [...]`** | Excludes matching gitignore-style patterns in addition to VCS ignore rules | Forgetting that `Cargo.toml`, minimized `Cargo.lock`, and `license-file` are always included |
+  | **`include = [...]`** | Mutually exclusive with `exclude` -- **overrides `exclude` and disables `.gitignore` filtering** | Setting `include` without negation patterns (`!/examples/big_example`), unintentionally shipping ignored build outputs |
+  | **Always Excluded** | Sub-packages (subdirectories containing their own `Cargo.toml`) and a root `target/` directory | Expecting nested workspace members to be bundled inside a parent `.crate` tarball |

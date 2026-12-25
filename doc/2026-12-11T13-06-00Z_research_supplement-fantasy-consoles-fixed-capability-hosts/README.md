@@ -39,3 +39,13 @@ Track F §3 (`IDEA-0453`) argues that **fantasy consoles and fixed-capability em
 - **S3:** Hundred Rabbits — _Varvara System & Device Ports (Uxn)_: <https://wiki.xxiivv.com/site/varvara.html>
 - **S4:** Libretro / RetroArch — _Frontend & Core ABI Reference Repository_: <https://github.com/libretro/RetroArch>
 - **S5:** W3C — _WebAssembly Core Specification_: <https://webassembly.github.io/spec/core/>
+  | Host System | Execution Model | Display & Memory Envelope | I/O & Persistence Surface | Source |
+  | :--- | :--- | :--- | :--- | :--- |
+  | **WASM-4** | WebAssembly (`wasm32`) guest | `160x160` 4-color framebuffer; `64 KiB` linear RAM (`0x0000`–`0xFFFF`) | Memory-mapped gamepad/mouse registers, 4-channel tone synth, `1024 B` persistent disk save (`diskr`/`diskw`) | S1 |
+  | **TIC-80** | Multi-language fantasy computer (Lua/JS/Wasm/etc.) | `240x136` 16-color display; bank-switched RAM/VRAM/sprites/map | 4-channel chiptune audio, 4 gamepads + mouse/keyboard, cartridge-embedded persistent memory | S2 |
+  | **Uxn / Varvara** | 8-bit dual-stack VM (`256`-byte stacks, `64 KiB` RAM) | Vector-driven pixel/sprite `Screen` device | 16 standardized 16-byte device ports (`System`, `Console`, `Screen`, `Audio`, `Controller`, `Mouse`, `File`, `Datetime`) | S3 |
+- **S1:** WASM-4 Documentation — _Memory Map Reference_: <https://wasm4.org/docs/reference/memory>
+- **S2:** TIC-80 — _Tiny Computer Repository & Specifications_: <https://github.com/nesbox/TIC-80>
+- **S3:** Hundred Rabbits — _Varvara System & Device Ports (Uxn)_: <https://wiki.xxiivv.com/site/varvara.html>
+- **S4:** Libretro / RetroArch — _Frontend & Core ABI Reference Repository_: <https://github.com/libretro/RetroArch>
+- **S5:** W3C — _WebAssembly Core Specification_: <https://webassembly.github.io/spec/core/>

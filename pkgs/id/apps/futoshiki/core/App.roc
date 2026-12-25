@@ -37,9 +37,13 @@ Model : {
     pencils : List(U64),
     moves : U64,
     hints : U64,
+    history : List(Str),
     journal : List(Str),
     steps : U64,
     last_msg : Str,
+    level : U64,
+    total : U64,
+    restarts : U64,
 }
 
 App := {}.{
@@ -81,6 +85,9 @@ max_seed = 1000000
 max_journal : U64
 max_journal = 200
 
+max_hints : U64
+max_hints = 3
+
 ## ---- puzzle bank -----------------------------------------------------------
 
 ## Each puzzle is nine lines: rows of cells (`.` empty, or a given digit)
@@ -114,13 +121,27 @@ norm_seed = |seed| if seed == 0 { 1 } else { (seed - 1) % max_seed + 1 }
 
 ## The seed picks the puzzle and how it is shown.
 deal : U64 -> Model
-deal = |seed| {
+deal = |seed| deal_run(seed, 1, 0)
+
+## Deal a seed inside a run: `next` carries the level and banked score in.
+deal_run : U64, U64, U64 -> Model
+deal_run = |seed, level, total| {
     puzzle = seed % List.len(bank)
     transform = (seed / List.len(bank)) % 16
-    fresh = setup(seed, puzzle, transform)
-    logged = log(fresh, "puzzle ${U64.to_str(puzzle + 1)} view ${U64.to_str(transform + 1)}")
-    { ..logged, last_msg: "NEW puzzle ${U64.to_str(puzzle + 1)}, view ${U64.to_str(transform + 1)}" }
+    fresh = { ..setup(seed, puzzle, transform), level: level, total: total }
+    logged = log(fresh, "puzzle ${U64.to_str(puzzle + 1)} view ${U64.to_str(transform + 1)} level ${U64.to_str(level)}")
+    { ..logged, last_msg: "NEW puzzle ${U64.to_str(puzzle + 1)}, view ${U64.to_str(transform + 1)} level=${U64.to_str(level)} moves_left=${U64.to_str(move_budget(level))}" }
 }
+
+## Moves allowed before the run is lost; each level tightens the budget.
+move_budget : U64 -> U64
+move_budget = |level| if level >= 7 { 28 } else { 48 - 3 * level }
+
+moves_left : Model -> U64
+moves_left = |model| if model.moves >= move_budget(model.level) { 0 } else { move_budget(model.level) - model.moves }
+
+lost : Model -> Bool
+lost = |model| !solved(model) and model.moves >= move_budget(model.level)
 
 setup : U64, U64, U64 -> Model
 setup = |seed, puzzle, transform| {
@@ -137,9 +158,13 @@ setup = |seed, puzzle, transform| {
         pencils: List.map(RocList.indices(cell_count), |_| 0),
         moves: 0,
         hints: 0,
+        history: [],
         journal: [],
         steps: 0,
         last_msg: "",
+        level: 1,
+        total: 0,
+        restarts: 0,
     }
 }
 
@@ -244,30 +269,63 @@ wants = |_model| "{}"
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
     cmd = Line.parse_line(raw)
-    result = match cmd.command {
+    name = unbracket(cmd.command)
+    args = cmd.args
+    too_many = |limit| List.len(args) > limit
+    usage = |text| { ..model, last_msg: "ERROR: usage ${text}" }
+    result = match name {
         "" => model
-        "set" => handle_set(model, cmd.args)
-        "s" => handle_set(model, cmd.args)
-        "clear" => handle_clear(model, cmd.args)
-        "pencil" => handle_pencil(model, cmd.args)
-        "p" => handle_pencil(model, cmd.args)
-        "hint" => handle_hint(model)
-        "check" => handle_check(model)
-        "new" => handle_new(model, cmd.args)
-        "restart" => restarted(model)
-        "help" => { ..model, last_msg: help_text }
-        "quit" => { ..model, last_msg: "BYE futoshiki" }
+        "set" => if too_many(3) { usage("set <row> <col> <digit>") } else { handle_set(model, args) }
+        "s" => if too_many(3) { usage("set <row> <col> <digit>") } else { handle_set(model, args) }
+        "place" => if too_many(3) { usage("set <row> <col> <digit>") } else { handle_set(model, args) }
+        "put" => if too_many(3) { usage("set <row> <col> <digit>") } else { handle_set(model, args) }
+        "clear" => if too_many(2) { usage("clear <row> <col>") } else { handle_clear(model, args) }
+        "erase" => if too_many(2) { usage("clear <row> <col>") } else { handle_clear(model, args) }
+        "remove" => if too_many(2) { usage("clear <row> <col>") } else { handle_clear(model, args) }
+        "pencil" => if too_many(3) { usage("pencil <row> <col> <digit>") } else { handle_pencil(model, args) }
+        "p" => if too_many(3) { usage("pencil <row> <col> <digit>") } else { handle_pencil(model, args) }
+        "mark" => if too_many(3) { usage("pencil <row> <col> <digit>") } else { handle_pencil(model, args) }
+        "note" => if too_many(3) { usage("pencil <row> <col> <digit>") } else { handle_pencil(model, args) }
+        "hint" => if too_many(0) { usage("hint") } else { handle_hint(model) }
+        "undo" => if too_many(0) { usage("undo") } else { handle_undo(model) }
+        "u" => if too_many(0) { usage("undo") } else { handle_undo(model) }
+        "next" => if too_many(1) or (List.len(args) == 1 and lower(arg(args, 0)) != "puzzle") { usage("next") } else { handle_next(model) }
+        "check" => if too_many(0) { usage("check") } else { handle_check(model) }
+        "new" => if too_many(1) { usage("new [seed]") } else { handle_new(model, args) }
+        "restart" => if too_many(0) { usage("restart") } else { restarted(model) }
+        "reset" => if too_many(0) { usage("restart") } else { restarted(model) }
+        "giveup" => if too_many(0) { usage("giveup") } else { handle_giveup(model) }
+        "forfeit" => if too_many(0) { usage("giveup") } else { handle_giveup(model) }
+        "help" => if too_many(0) { usage("help") } else { { ..model, last_msg: help_text } }
+        "?" => { ..model, last_msg: help_text }
+        "quit" => if too_many(0) { usage("quit") } else { { ..model, last_msg: "BYE futoshiki" } }
+        "exit" => { ..model, last_msg: "BYE futoshiki" }
+        "q" => { ..model, last_msg: "BYE futoshiki" }
         _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
     }
-    if cmd.command == "" { result } else { { ..result, steps: result.steps + 1 } }
+    if name == "" { result } else { { ..result, steps: result.steps + 1 } }
 }
 
+## A button label typed verbatim, brackets and all, is the same command.
+unbracket : Str -> Str
+unbracket = |name| {
+    bytes = Str.to_utf8(name)
+    if List.len(bytes) >= 3 and List.first(bytes) == Ok(91) and List.last(bytes) == Ok(93) {
+        Str.from_utf8(List.drop_first(List.take_first(bytes, List.len(bytes) - 1), 1)) ?? ""
+    } else {
+        name
+    }
+}
+
+lower : Str -> Str
+lower = |text| Str.from_utf8(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) ?? ""
+
 help_text : Str
-help_text = "COMMANDS: set <row> <col> <digit> | clear <row> <col> | pencil <row> <col> <digit> | hint | check | new [seed] | restart | quit. Rows and columns are 1 to 5, digits 1 to 5."
+help_text = "GOAL: fill the 5x5 grid, each row/column 1-5 once, obeying every sign, inside the move budget. COMMANDS: set <row> <col> <digit> (or set r<row>c<col> <digit>) | clear <row> <col> | pencil <row> <col> <digit> | hint (max 3, -150 each) | undo | check | next (after a solve; level up, tighter budget) | new [seed] | restart (same seed/level, hints kept, -200) | giveup | help | quit. Buttons work typed verbatim, e.g. [Hint]. Rows and columns are 1 to 5, digits 1 to 5."
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
-    seed = if List.is_empty(args) { model.seed % max_seed + 1 } else { RocText.digits_u64_or(arg(args, 0), 12, 0) }
+    seed = if List.is_empty(args) or lower(arg(args, 0)) == "puzzle" { model.seed % max_seed + 1 } else { RocText.digits_u64_or(arg(args, 0), 12, 0) }
     if seed == 0 or seed > max_seed {
         { ..model, last_msg: "ERROR: invalid_seed 1 to 1000000" }
     } else {
@@ -275,26 +333,69 @@ handle_new = |model, args| {
     }
 }
 
+## Restart keeps the setup (seed, level, banked score) and the hints
+## already taken, so learning the grid then restarting cannot farm a
+## clean grade; each restart also costs 200 points.
 restarted : Model -> Model
 restarted = |model| {
-    fresh = deal(model.seed)
-    { ..fresh, last_msg: "RESTART ${fresh.last_msg}" }
+    fresh = deal_run(model.seed, model.level, model.total)
+    kept = { ..fresh, hints: model.hints, restarts: model.restarts + 1 }
+    { ..kept, last_msg: "RESTART ${fresh.last_msg} hints_kept=${U64.to_str(model.hints)} restarts=${U64.to_str(kept.restarts)}" }
 }
 
-## The cell named by 1-based row and column arguments, or 99.
+handle_giveup : Model -> Model
+handle_giveup = |model| {
+    if solved(model) {
+        { ..model, last_msg: "ERROR: solved_say_next" }
+    } else if lost(model) {
+        { ..model, last_msg: "ERROR: game_over_say_restart_or_new" }
+    } else {
+        spent = { ..model, moves: move_budget(model.level) }
+        logged = log(spent, "gave up")
+        { ..logged, last_msg: "GAME OVER gave up score=${U64.to_str(score(spent))} total=${U64.to_str(model.total)} say restart or new" }
+    }
+}
+
+## The cell named by 1-based row and column arguments (or one r<row>c<col>
+## argument), or 99.
 cell_arg : List(Str) -> U64
 cell_arg = |args| {
+    named = named_cell(arg(args, 0))
     r = RocText.digits_u64_or(arg(args, 0), 12, 0)
     c = RocText.digits_u64_or(arg(args, 1), 12, 0)
-    if r >= 1 and r <= size and c >= 1 and c <= size { (r - 1) * size + c - 1 } else { 99 }
+    if named != 99 {
+        named
+    } else if r >= 1 and r <= size and c >= 1 and c <= size {
+        (r - 1) * size + c - 1
+    } else {
+        99
+    }
 }
+
+named_cell : Str -> U64
+named_cell = |text| {
+    bytes = Str.to_utf8(lower(text))
+    if List.len(bytes) == 4 and List.get(bytes, 0) == Ok(114) and List.get(bytes, 2) == Ok(99) {
+        r = digit_value(List.get(bytes, 1) ?? 0)
+        c = digit_value(List.get(bytes, 3) ?? 0)
+        if r >= 1 and c >= 1 { (r - 1) * size + c - 1 } else { 99 }
+    } else {
+        99
+    }
+}
+
+## Where the digit sits: after r<row>c<col> it is the second argument.
+digit_arg : List(Str) -> U64
+digit_arg = |args| if named_cell(arg(args, 0)) != 99 { RocText.digits_u64_or(arg(args, 1), 12, 0) } else { RocText.digits_u64_or(arg(args, 2), 12, 0) }
 
 ## Why a change to cell `i` is refused, or "".
 change_refusal : Model, List(Str), U64 -> Str
 change_refusal = |model, args, i| {
     if solved(model) {
         "solved"
-    } else if arg(args, 1) == "" {
+    } else if lost(model) {
+        "game_over_say_restart_or_new"
+    } else if arg(args, 1) == "" and named_cell(arg(args, 0)) == 99 {
         "usage <row> <col>"
     } else if i == 99 {
         "invalid_cell"
@@ -308,7 +409,7 @@ change_refusal = |model, args, i| {
 handle_set : Model, List(Str) -> Model
 handle_set = |model, args| {
     i = cell_arg(args)
-    d = RocText.digits_u64_or(arg(args, 2), 12, 0)
+    d = digit_arg(args)
     refusal = change_refusal(model, args, i)
     if refusal != "" {
         { ..model, last_msg: "ERROR: ${refusal}" }
@@ -317,7 +418,7 @@ handle_set = |model, args| {
     } else if at(model.cells, i) == d {
         { ..model, last_msg: "ERROR: already ${U64.to_str(d)} at ${cell_name(i)}" }
     } else {
-        placed = { ..model, cells: RocList.replace_at(model.cells, i, d), moves: model.moves + 1 }
+        placed = { ..model, cells: RocList.replace_at(model.cells, i, d), moves: model.moves + 1, history: List.append(model.history, cells_text(model.cells)) }
         logged = log(placed, "${U64.to_str(placed.moves)}. ${cell_name(i)} = ${U64.to_str(d)}")
         finished(logged, "SET ${cell_name(i)} = ${U64.to_str(d)}")
     }
@@ -332,9 +433,9 @@ handle_clear = |model, args| {
     } else if at(model.cells, i) == 0 {
         { ..model, last_msg: "ERROR: already_empty ${cell_name(i)}" }
     } else {
-        cleared = { ..model, cells: RocList.replace_at(model.cells, i, 0), moves: model.moves + 1 }
+        cleared = { ..model, cells: RocList.replace_at(model.cells, i, 0), moves: model.moves + 1, history: List.append(model.history, cells_text(model.cells)) }
         logged = log(cleared, "${U64.to_str(cleared.moves)}. ${cell_name(i)} cleared")
-        { ..logged, last_msg: "CLEARED ${cell_name(i)}" }
+        finished(logged, "CLEARED ${cell_name(i)}")
     }
 }
 
@@ -342,12 +443,14 @@ handle_clear = |model, args| {
 handle_pencil : Model, List(Str) -> Model
 handle_pencil = |model, args| {
     i = cell_arg(args)
-    d = RocText.digits_u64_or(arg(args, 2), 12, 0)
+    d = digit_arg(args)
     refusal = change_refusal(model, args, i)
     if refusal != "" {
         { ..model, last_msg: "ERROR: ${refusal}" }
     } else if d < 1 or d > size {
         { ..model, last_msg: "ERROR: invalid_digit 1 to 5" }
+    } else if at(model.cells, i) != 0 {
+        { ..model, last_msg: "ERROR: cell_filled ${cell_name(i)}" }
     } else {
         bit = pow2(d)
         marks = at(model.pencils, i)
@@ -362,20 +465,68 @@ handle_hint : Model -> Model
 handle_hint = |model| {
     if solved(model) {
         { ..model, last_msg: "ERROR: solved" }
+    } else if lost(model) {
+        { ..model, last_msg: "ERROR: game_over_say_restart_or_new" }
+    } else if model.hints >= max_hints {
+        { ..model, last_msg: "ERROR: hint_limit ${U64.to_str(max_hints)}" }
     } else {
         i = List.fold(RocList.indices(cell_count), 99, |found, j| if found == 99 and at(model.cells, j) != at(model.solution, j) { j } else { found })
         d = at(model.solution, i)
-        hinted = { ..model, cells: RocList.replace_at(model.cells, i, d), moves: model.moves + 1, hints: model.hints + 1 }
+        hinted = { ..model, cells: RocList.replace_at(model.cells, i, d), moves: model.moves + 1, hints: model.hints + 1, history: List.append(model.history, cells_text(model.cells)) }
         logged = log(hinted, "${U64.to_str(hinted.moves)}. hint ${cell_name(i)} = ${U64.to_str(d)}")
-        finished(logged, "HINT ${cell_name(i)} = ${U64.to_str(d)}")
+        finished(logged, "HINT ${cell_name(i)} = ${U64.to_str(d)} hints_left=${U64.to_str(max_hints - logged.hints)}")
     }
 }
+
+## Take back the last set, clear or hint (a hint taken back still counts).
+handle_undo : Model -> Model
+handle_undo = |model| {
+    if solved(model) {
+        { ..model, last_msg: "ERROR: solved_say_next" }
+    } else if lost(model) {
+        { ..model, last_msg: "ERROR: game_over_say_restart_or_new" }
+    } else {
+        match List.last(model.history) {
+            Err(_) => { ..model, last_msg: "ERROR: nothing_to_undo" }
+            Ok(prev) => {
+                undone = { ..model, cells: List.map(Str.to_utf8(prev), digit_value), moves: model.moves + 1, history: List.take_first(model.history, List.len(model.history) - 1) }
+                logged = log(undone, "${U64.to_str(undone.moves)}. undo")
+                finished(logged, "UNDO score=${U64.to_str(score(logged))} moves_left=${U64.to_str(moves_left(logged))}")
+            }
+        }
+    }
+}
+
+## The next puzzle, once this one is solved.
+handle_next : Model -> Model
+handle_next = |model| {
+    if solved(model) {
+        deal_run(model.seed % max_seed + 1, model.level + 1, model.total + score(model))
+    } else if lost(model) {
+        { ..model, last_msg: "ERROR: game_over_say_restart_or_new" }
+    } else {
+        { ..model, last_msg: "ERROR: puzzle_in_progress" }
+    }
+}
+
+## Live arcade score: 100 a filled cell of your own, 50 off a conflict
+## cell, 150 off a hint, 500 for the solve. Never reads the solution.
+score : Model -> U64
+score = |model| {
+    filled = List.len(List.keep_if(RocList.indices(cell_count), |i| at(model.givens, i) == 0 and at(model.cells, i) != 0))
+    gain = filled * 100 + if solved(model) { 500 } else { 0 }
+    loss = List.len(conflicts(model.cells, model.greater)) * 50 + model.hints * 150 + model.restarts * 200
+    if gain > loss { gain - loss } else { 0 }
+}
+
+grade : Model -> Str
+grade = |model| if model.hints + model.restarts == 0 { "S" } else if model.hints + model.restarts <= 2 { "A" } else if model.hints + model.restarts <= 5 { "B" } else { "C" }
 
 handle_check : Model -> Model
 handle_check = |model| {
     bad = conflicts(model.cells, model.greater)
     if List.is_empty(bad) {
-        { ..model, last_msg: "CHECK no conflicts, ${U64.to_str(empty_count(model))} cells to fill" }
+        { ..model, last_msg: "CHECK no conflicts, ${U64.to_str(empty_count(model))} cells to fill, moves_left=${U64.to_str(moves_left(model))}" }
     } else {
         { ..model, last_msg: "CHECK conflicts at ${Str.join_with(List.map(bad, cell_name), " ")}" }
     }
@@ -386,7 +537,10 @@ finished : Model, Str -> Model
 finished = |model, msg| {
     if solved(model) {
         logged = log(model, "solved in ${U64.to_str(model.moves)} moves")
-        { ..logged, last_msg: "SOLVED in ${U64.to_str(model.moves)} moves" }
+        { ..logged, last_msg: "SOLVED in ${U64.to_str(model.moves)} moves score=${U64.to_str(score(model))} total=${U64.to_str(model.total + score(model))} grade=${grade(model)} say next" }
+    } else if lost(model) {
+        logged = log(model, "out of moves")
+        { ..logged, last_msg: "GAME OVER out of moves score=${U64.to_str(score(model))} total=${U64.to_str(model.total)} say restart or new" }
     } else {
         { ..model, last_msg: msg }
     }
@@ -495,13 +649,21 @@ projection = |model| {
     marked = List.keep_if(RocList.indices(cell_count), |i| at(model.cells, i) == 0 and at(model.pencils, i) != 0)
     marks = List.map(marked, |i| "pencil ${cell_name(i)}: ${marks_text(at(model.pencils, i))}")
     conflict_line = if List.is_empty(bad) { "conflicts: none" } else { "conflicts: ${Str.join_with(List.map(bad, cell_name), " ")}" }
-    List.concat(List.append(grid_lines(model), conflict_line), marks)
+    goal = "GOAL: fill 5x5 (rows/columns 1-5 once, obey signs) within ${U64.to_str(move_budget(model.level))} moves at level ${U64.to_str(model.level)}; max ${U64.to_str(max_hints)} hints (-150 each)"
+    danger = if solved(model) {
+        "DANGER: none - solved; say next to bank ${U64.to_str(score(model))} and level up"
+    } else if lost(model) {
+        "DANGER: game over - say restart (same seed/level, hints kept, -200) or new"
+    } else {
+        "DANGER: ${U64.to_str(moves_left(model))} moves left, ${U64.to_str(if model.hints >= max_hints { 0 } else { max_hints - model.hints })} hints left; running out of moves loses, conflicts cost 50 each"
+    }
+    List.concat(List.concat(List.concat([goal, danger], grid_lines(model)), List.concat([conflict_line], marks)), ["[Hint] [Check] [Undo] [Next] [Restart] [New] [Help]"])
 }
 
 status_line : Model -> Str
 status_line = |model| {
-    state = if solved(model) { "solved" } else { "playing" }
-    "FUTOSHIKI puzzle=${U64.to_str(model.puzzle + 1)} view=${U64.to_str(model.transform + 1)} moves=${U64.to_str(model.moves)} empty=${U64.to_str(empty_count(model))} hints=${U64.to_str(model.hints)} ${state}"
+    state = if solved(model) { "solved" } else if lost(model) { "lost" } else { "playing" }
+    "FUTOSHIKI puzzle=${U64.to_str(model.puzzle + 1)} view=${U64.to_str(model.transform + 1)} level=${U64.to_str(model.level)} moves=${U64.to_str(model.moves)}/${U64.to_str(move_budget(model.level))} empty=${U64.to_str(empty_count(model))} hints=${U64.to_str(model.hints)}/${U64.to_str(max_hints)} score=${U64.to_str(score(model))} total=${U64.to_str(model.total)} ${state}"
 }
 
 view : Model -> Str
@@ -526,7 +688,11 @@ layout = |model, width, height| {
     Ui.render_json(Ui.doc("Futoshiki", root, [
         Ui.action("check", "check", "Check"),
         Ui.action("hint", "hint", "Hint"),
-        Ui.action("new", "new", "New puzzle"),
+        Ui.action("undo", "undo", "Undo"),
+        Ui.action("next", "next", "Next"),
+        Ui.action("restart", "restart", "Restart"),
+        Ui.action("new", "new", "New"),
+        Ui.action("giveup", "giveup", "Giveup"),
         Ui.action("help", "help", "Help"),
     ]))
 }
@@ -549,6 +715,12 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "conflicts", value: RocJson.Array(List.map(conflicts(model.cells, model.greater), |i| RocJson.String(cell_name(i)))) },
     { key: "moves", value: num(model.moves) },
     { key: "hints", value: num(model.hints) },
+    { key: "score", value: num(score(model)) },
+    { key: "level", value: num(model.level) },
+    { key: "total", value: num(model.total) },
+    { key: "restarts", value: num(model.restarts) },
+    { key: "moves_left", value: num(moves_left(model)) },
+    { key: "lost", value: RocJson.Bool(lost(model)) },
     { key: "solved", value: RocJson.Bool(solved(model)) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
@@ -559,7 +731,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
             { key: "app_id", value: RocJson.String("futoshiki") },
             { key: "result_kind", value: RocJson.String("score") },
             { key: "players", value: RocJson.Array([RocJson.String("p1")]) },
-            { key: "outcome", value: RocJson.String(if solved(model) { "solved" } else { "in_progress" }) },
+            { key: "outcome", value: RocJson.String(if solved(model) { "solved" } else if lost(model) { "lost" } else { "in_progress" }) },
             { key: "summary", value: RocJson.String("${U64.to_str(cell_count - empty_count(model))} of 25 cells filled in ${U64.to_str(model.moves)} moves with ${U64.to_str(model.hints)} hints") },
         ]),
     },
@@ -581,9 +753,13 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "pencils", value: RocJson.Array(List.map(model.pencils, num)) },
     { key: "moves", value: num(model.moves) },
     { key: "hints", value: num(model.hints) },
+    { key: "history", value: RocJson.from_strings(model.history) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
+    { key: "level", value: num(model.level) },
+    { key: "total", value: num(model.total) },
+    { key: "restarts", value: num(model.restarts) },
 ]), "{}")
 
 ## A restore rebuilds the puzzle from the bank and refuses cells that are
@@ -602,7 +778,13 @@ restore = |raw| match RocJson.decode(raw) {
             cell_bytes = Str.to_utf8(RocJson.get_string_or(obj, "cells", ""))
             cells = List.map(cell_bytes, digit_value)
             pencils = List.map(RocJson.get_array_or(obj, "pencils", []), json_num)
-            header_ok = seed >= 1 and seed <= max_seed and puzzle < List.len(bank) and transform < 16
+            level = RocJson.get_u64_or(obj, "level", 1)
+            total = RocJson.get_u64_or(obj, "total", 0)
+            restarts = RocJson.get_u64_or(obj, "restarts", 0)
+            moves_in = RocJson.get_u64_or(obj, "moves", 0)
+            hints_in = RocJson.get_u64_or(obj, "hints", 0)
+            steps_in = RocJson.get_u64_or(obj, "steps", 0)
+            header_ok = seed >= 1 and seed <= max_seed and puzzle == seed % List.len(bank) and transform == (seed / List.len(bank)) % 16 and level >= 1 and level <= 999 and total <= 10000000 and restarts <= 10000 and moves_in <= 100000 and hints_in <= 1000 and steps_in <= 1000000
             if !header_ok {
                 init(0)
             } else {
@@ -610,17 +792,28 @@ restore = |raw| match RocJson.decode(raw) {
                 cells_ok = List.len(cell_bytes) == cell_count and List.all(cell_bytes, |b| b == 46 or digit_value(b) != 0)
                 givens_ok = List.all(RocList.indices(cell_count), |i| at(base.givens, i) == 0 or at(base.givens, i) == at(cells, i))
                 pencils_ok = List.len(pencils) == cell_count and List.all(pencils, |p| p < 64 and p % 2 == 0)
-                if !cells_ok or !givens_ok or !pencils_ok {
+                history_in = RocJson.get_strings_or(obj, "history", [])
+                history_ok = List.len(history_in) <= 200 and List.all(history_in, |h| {
+                    hb = Str.to_utf8(h)
+                    List.len(hb) == cell_count
+                    and List.all(hb, |b| b == 46 or digit_value(b) != 0)
+                    and List.all(RocList.indices(cell_count), |i| at(base.givens, i) == 0 or at(base.givens, i) == digit_value(List.get(hb, i) ?? 46))
+                })
+                if !cells_ok or !givens_ok or !pencils_ok or !history_ok {
                     init(0)
                 } else {
                     {
                         ..base,
                         cells: cells,
                         pencils: pencils,
-                        moves: RocJson.get_u64_or(obj, "moves", 0),
-                        hints: RocJson.get_u64_or(obj, "hints", 0),
+                        moves: moves_in,
+                        hints: hints_in,
+                        history: history_in,
                         journal: Panel.journal_read(obj, max_journal),
-                        steps: RocJson.get_u64_or(obj, "steps", 0),
+                        steps: steps_in,
+                        level: level,
+                        total: total,
+                        restarts: restarts,
                         last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY futoshiki")),
                     }
                 }
@@ -742,20 +935,21 @@ expect {
     conflicts(twice.cells, twice.greater) == [0, 1]
     and run(twice, ["check"]).last_msg == "CHECK conflicts at r1c1 r1c2"
     and List.len(conflicts(wrong.cells, wrong.greater)) == 2
-    and run(m, ["check"]).last_msg == "CHECK no conflicts, 25 cells to fill"
+    and Str.starts_with(run(m, ["check"]).last_msg, "CHECK no conflicts, 25 cells to fill")
 }
 
 # Filling in the solution solves the puzzle, and nothing changes after.
 expect {
     m = init(7)
     done = run(m, solving(m))
-    hinted = run(m, List.map(RocList.indices(cell_count), |_| "hint"))
+    hinted = run(m, List.map(RocList.indices(4), |_| "hint"))
     solved(done)
-    and done.last_msg == "SOLVED in 25 moves"
+    and Str.starts_with(done.last_msg, "SOLVED in 25 moves score=")
     and run(done, ["set 1 1 1"]).last_msg == "ERROR: solved"
     and run(done, ["hint"]).last_msg == "ERROR: solved"
-    and solved(hinted)
-    and hinted.hints == 25
+    and hinted.hints == 3
+    and Str.starts_with(hinted.last_msg, "ERROR: hint_limit")
+    and solved(run(hinted, solving(hinted)))
     and Str.contains(records(done), "\"outcome\":\"solved\"")
 }
 
@@ -785,4 +979,108 @@ expect {
     and restore(snapshot({ ..start, pencils: RocList.replace_at(start.pencils, 0, 1) })) == init(0)
     and restore(snapshot({ ..start, puzzle: 99 })) == init(0)
     and restore("junk") == init(0)
+}
+
+# Arcade layer: live score, undo, next after the solve, button row.
+expect {
+    m = init(3)
+    a = run(m, ["set 2 3 4"])
+    u = run(a, ["undo"])
+    done = run(m, solving(m))
+    score(m) == 0
+    and score(done) >= 500
+    and u.cells == m.cells
+    and run(m, ["undo"]).last_msg == "ERROR: nothing_to_undo"
+    and run(m, ["next"]).last_msg == "ERROR: puzzle_in_progress"
+    and run(done, ["undo"]).last_msg == "ERROR: solved_say_next"
+    and run(done, ["next"]).seed == m.seed % max_seed + 1
+    and run(done, ["next"]).level == 2
+    and run(done, ["next"]).total == score(done)
+    and List.any(projection(m), |l| l == "[Hint] [Check] [Undo] [Next] [Restart] [New] [Help]")
+    and List.any(projection(m), |l| Str.starts_with(l, "GOAL:"))
+    and List.any(projection(m), |l| Str.starts_with(l, "DANGER:"))
+    and restore(snapshot(a)) == a
+}
+
+# Button labels verbatim, case-insensitive words, aliases, cell notation,
+# and extra arguments refused instead of silently ignored.
+expect {
+    m = init(3)
+    hinted = run(m, ["[Hint]"])
+    checked = run(m, ["[CHECK]"])
+    named = run(m, ["SET R2C3 4"])
+    hinted.hints == 1
+    and Str.starts_with(checked.last_msg, "CHECK")
+    and run(hinted, ["[Undo]"]).cells == m.cells
+    and run(m, ["Next Puzzle"]).last_msg == "ERROR: puzzle_in_progress"
+    and run(m, ["[New]"]).seed == m.seed + 1
+    and run(m, ["new puzzle"]).seed == m.seed + 1
+    and Str.starts_with(run(m, ["[Help]"]).last_msg, "GOAL:")
+    and at(named.cells, 7) == 4
+    and run(m, ["place 2 3 4"]).cells == named.cells
+    and run(named, ["erase r2c3"]).cells == m.cells
+    and run(m, ["hint now"]).last_msg == "ERROR: usage hint"
+    and run(m, ["set 1 1 2 3"]).last_msg == "ERROR: usage set <row> <col> <digit>"
+    and run(m, ["next please"]).last_msg == "ERROR: usage next"
+    and run(named, ["pencil 2 3 1"]).last_msg == "ERROR: cell_filled r2c3"
+}
+
+# Win to completion, bank the score, escalate, and win the harder level.
+expect {
+    m = init(11)
+    done = run(m, solving(m))
+    level2 = run(done, ["[Next]"])
+    done2 = run(level2, solving(level2))
+    solved(done)
+    and level2.level == 2
+    and level2.total == score(done)
+    and move_budget(level2.level) < move_budget(m.level)
+    and solved(done2)
+    and run(done2, ["next"]).level == 3
+    and run(done2, ["next"]).total == level2.total + score(done2)
+}
+
+# Lose to completion by spending the whole move budget, then restart with
+# the setup preserved (hints kept) and win the same puzzle.
+expect {
+    m = run(init(5), ["hint"])
+    spent = run(m, List.map(RocList.indices(move_budget(1) - 1), |k| if k % 2 == 0 { "set 5 5 1" } else { "clear 5 5" }))
+    again = run(spent, ["[Restart]"])
+    lost(spent)
+    and Str.starts_with(spent.last_msg, "GAME OVER")
+    and Str.contains(records(spent), "\"outcome\":\"lost\"")
+    and run(spent, ["set 1 1 1"]).last_msg == "ERROR: game_over_say_restart_or_new"
+    and run(spent, ["hint"]).last_msg == "ERROR: game_over_say_restart_or_new"
+    and run(spent, ["undo"]).last_msg == "ERROR: game_over_say_restart_or_new"
+    and run(spent, ["next"]).last_msg == "ERROR: game_over_say_restart_or_new"
+    and again.seed == m.seed
+    and again.level == m.level
+    and again.total == m.total
+    and again.hints == 1
+    and again.restarts == 1
+    and again.moves == 0
+    and !lost(again)
+    and solved(run(again, solving(again)))
+    and lost(run(init(5), ["giveup"]))
+}
+
+# Hints are limited and undo does not refund them.
+expect {
+    m = run(init(9), ["hint", "hint", "hint"])
+    undone = run(m, ["undo"])
+    m.hints == 3
+    and run(m, ["hint"]).last_msg == "ERROR: hint_limit 3"
+    and undone.hints == 3
+    and run(undone, ["hint"]).last_msg == "ERROR: hint_limit 3"
+}
+
+# Legacy snapshots (no level/total/restarts) restore with run defaults;
+# crafted seed/puzzle mismatch and history changing a given are refused.
+expect {
+    a = run(init(3), ["set 2 3 4"])
+    snap = snapshot(a)
+    legacy = Str.join_with([List.first(Str.split_on(snap, ",\"level\":")) ?? "", "}"], "")
+    restore(legacy) == a
+    and restore(Str.join_with(Str.split_on(snap, "\"puzzle\":3"), "\"puzzle\":4")) == init(0)
+    and restore(snapshot({ ..a, history: ["x111111111111111111111111"] })) == init(0)
 }

@@ -69,3 +69,9 @@ Introduced for the IBM R* distributed database to reduce forced WAL writes and
   https://www.cs.cmu.edu/~15721-f24/slides/12-CommitProtocol.pdf
 - ResearchGate -- Two-Phase Commit Protocol Analysis (2PC, 3PC, PrA, PrC):
   https://www.researchgate.net/publication/275155037_Two-Phase_Commit
+  | Phase | Coordinator Action | Participant Action & Durability Requirement |
+  | --- | --- | --- |
+  | **Phase 1: Prepare (Voting)** | Sends `Prepare` to all participants | Executes local validation, acquires locks, force-writes a `Prepare` record to its WAL, and replies `Vote Yes` (or aborts locally and replies `Vote No`) |
+  | **Phase 2: Decision (Commit / Abort)** | If all vote `Yes`, force-writes `Commit` to WAL and sends `Commit`; if any votes `No`, decides `Abort` and sends `Abort` to `Yes` voters | Force-writes the decision, releases transaction locks, and returns `Ack` to the coordinator |
+  `Prepare` and sent `Vote Yes`, it enters the _in-doubt_ (prepared) state. It
+  coordinator must force-write a _collecting_ (commit initiation) record

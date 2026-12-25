@@ -8,639 +8,704 @@
     />
     <meta name="theme-color" content="#14132b" />
     <title>Wake Rush · Aurora Reach</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f2738'/%3E%3Crect x='4' y='4' width='24' height='24' rx='5' fill='none' stroke='%23ffd58a' stroke-width='2'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='monospace' font-size='18' font-weight='bold' fill='%23fff4d8'%3EW%3C/text%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="./reach.css" />
     <script type="module" src="./app.mjs"></script>
   </head>
   <body class="surfing">
-    <section id="surf" aria-label="Wake Rush">
-      <div class="wakeHead">
-        <div class="wakeBrand">
-          <svg viewBox="0 0 60 60" aria-hidden="true">
-            <circle cx="31" cy="29" r="24" fill="#ffbc46" />
-            <circle cx="31" cy="24" r="18" fill="#ffe67a" />
-            <path
-              d="M4 32Q15 38 24 23Q35 5 52 19Q37 17 42 30Q47 39 58 28Q57 51 32 56Q10 55 4 32"
-              fill="#4ee9d8"
-              stroke="#081830"
-              stroke-width="3"
-            />
-            <path
-              d="M8 40Q17 44 26 35L34 30Q35 46 53 39Q44 53 29 51Q15 50 8 40"
-              fill="#237db4"
-            />
-            <path
-              d="M7 31Q15 35 23 23Q36 4 52 19Q42 17 38 22L34 20L31 25L27 24Q14 42 7 31"
-              fill="#fffcec"
-            />
-            <circle fill="white" cx="8" cy="21" r="3" />
-          </svg>
-          <div>
-            <span>Aurora Reach</span>
-            <h1>Wake <i>Rush</i></h1>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <div id="main-content" tabindex="-1">
+      <section id="surf" aria-label="Wake Rush">
+        <div class="wakeHead">
+          <div class="wakeBrand">
+            <svg viewBox="0 0 60 60" aria-hidden="true">
+              <circle cx="31" cy="29" r="24" fill="#ffbc46" />
+              <circle cx="31" cy="24" r="18" fill="#ffe67a" />
+              <path
+                d="M4 32Q15 38 24 23Q35 5 52 19Q37 17 42 30Q47 39 58 28Q57 51 32 56Q10 55 4 32"
+                fill="#4ee9d8"
+                stroke="#081830"
+                stroke-width="3"
+              />
+              <path
+                d="M8 40Q17 44 26 35L34 30Q35 46 53 39Q44 53 29 51Q15 50 8 40"
+                fill="#237db4"
+              />
+              <path
+                d="M7 31Q15 35 23 23Q36 4 52 19Q42 17 38 22L34 20L31 25L27 24Q14 42 7 31"
+                fill="#fffcec"
+              />
+              <circle fill="white" cx="8" cy="21" r="3" />
+            </svg>
+            <div>
+              <span>Aurora Reach</span>
+              <h1>Wake <i>Rush</i></h1>
+            </div>
           </div>
-        </div>
-        <div class="wakeTools">
-          <button id="surfSound" aria-label="Sound" aria-pressed="true">
-            <svg viewBox="0 0 24 24">
-              <path d="M4 9h4l5-5v16l-5-5H4Z" fill="currentColor" />
-              <path class="on" d="M16 8q4 4 0 8m3-11q6 7 0 14" />
-              <path class="off" d="M16 9l6 6m0-6-6 6" />
-            </svg>
-          </button>
-          <button id="surfHelp" aria-label="How to play">?</button>
-          <button id="surfPause" aria-label="Pause" disabled>
-            <svg viewBox="0 0 24 24">
-              <path d="M8 5v14M16 5v14" stroke-width="4" />
-            </svg>
-          </button>
-        </div>
-      </div>
-      <div class="wakeGame">
-        <div class="wakeSea">
-          <div class="wakeHud">
-            <b id="surfBay">01 / 03</b>
-            <strong id="surfName">Sunbreak Bay</strong>
-            <span class="wakeTime"
-              ><svg viewBox="0 0 24 24">
-                <circle cx="12" cy="13" r="8" />
-                <path d="M9 2h6m-3 7v5l3 1" /></svg
-              ><b id="surfTime">35.0</b></span
+          <div class="wakeTools">
+            <button
+              type="button"
+              id="surfSound"
+              aria-label="Sound"
+              aria-pressed="true"
             >
-          </div>
-          <div class="wakeWater">
-            <canvas
-              id="surfBoard"
-              width="880"
-              height="720"
-              aria-label="Drag to steer. Tow the castaways to the lighthouse."
-            ></canvas>
-          </div>
-          <div class="wakeInfo">
-            <strong id="surfHearts" aria-label="Hull">♥♥♥</strong>
-            <div id="surfCrew"></div>
-            <strong class="wakePoints">★ <span id="surfScore">0</span></strong>
-          </div>
-        </div>
-        <div class="wakeConsole">
-          <button id="surfResults" class="wakeGold" hidden>Show results</button>
-          <div id="surfMessage" role="status">Fitting the engines…</div>
-          <div id="surfChoice" hidden>
-            <div class="wakeLevel" role="group" aria-label="Difficulty">
-              <button data-surf-level="0">Calm</button
-              ><button data-surf-level="1">Arcade</button
-              ><button data-surf-level="2">Storm</button>
-            </div>
-            <button id="surfStart" class="wakeGold">▶ &nbsp; Start run</button>
-          </div>
-          <div id="surfLive" hidden>
-            <div class="wakeMeter">
-              <span id="towStatus"></span><b id="bankValue"></b>
-            </div>
-            <div class="wakeMeter">
-              <span id="safeStatus"></span><b id="safeCount"></b>
-            </div>
-          </div>
-          <div class="wakePad">
-            <div id="stick" aria-label="Drag to steer" role="group">
-              <svg viewBox="0 0 120 120" aria-hidden="true">
-                <path
-                  fill="currentColor"
-                  d="M60 6 68 16H52ZM60 114 68 104H52ZM6 60 16 52V68ZM114 60 104 52V68Z"
-                />
+              <svg viewBox="0 0 24 24">
+                <path d="M4 9h4l5-5v16l-5-5H4Z" fill="currentColor" />
+                <path class="on" d="M16 8q4 4 0 8m3-11q6 7 0 14" />
+                <path class="off" d="M16 9l6 6m0-6-6 6" />
               </svg>
-              <div id="nub"></div>
-            </div>
-            <button id="surfDash" aria-label="Dash">
-              <span
-                ><svg viewBox="0 0 48 32">
-                  <path
-                    fill="currentColor"
-                    d="M4 2h13l12 14-12 14H4l12-14Zm19 0h12l12 14-12 14H23l12-14Z"
-                  /></svg
-                ><b id="dashTime">Dash</b></span
-              >
+            </button>
+            <button type="button" id="surfHelp" aria-label="How to play">
+              ?
+            </button>
+            <button type="button" id="surfPause" aria-label="Pause" disabled>
+              <svg viewBox="0 0 24 24">
+                <path d="M8 5v14M16 5v14" stroke-width="4" />
+              </svg>
             </button>
           </div>
-          <div class="wakeKeys">
-            Steer with WASD or arrows <b>·</b> Space to dash
+        </div>
+        <div class="wakeGame">
+          <div class="wakeSea">
+            <div class="wakeHud">
+              <b id="surfBay">01 / 03</b>
+              <strong id="surfName">Sunbreak Bay</strong>
+              <span class="wakeTime"
+                ><svg viewBox="0 0 24 24">
+                  <circle cx="12" cy="13" r="8" />
+                  <path d="M9 2h6m-3 7v5l3 1" /></svg
+                ><b id="surfTime">35.0</b></span
+              >
+            </div>
+            <div class="wakeWater">
+              <canvas
+                id="surfBoard"
+                width="880"
+                height="720"
+                aria-label="Drag to steer. Tow the castaways to the lighthouse."
+              ></canvas>
+            </div>
+            <div class="wakeInfo">
+              <strong id="surfHearts" aria-label="Hull">♥♥♥</strong>
+              <div id="surfCrew"></div>
+              <strong class="wakePoints"
+                >★ <span id="surfScore">0</span></strong
+              >
+            </div>
           </div>
-          <div class="wakeFoot">
-            <span>Best <b id="surfBest">—</b></span
-            ><button id="surfBoards" hidden>Scores</button
-            ><button id="surfRecords">Records &amp; paint</button>
+          <div class="wakeConsole">
+            <button type="button" id="surfResults" class="wakeGold" hidden>
+              Show results
+            </button>
+            <div id="surfMessage" role="status">Fitting the engines…</div>
+            <div id="surfChoice" hidden>
+              <div class="wakeLevel" role="group" aria-label="Difficulty">
+                <button type="button" data-surf-level="0">Calm</button
+                ><button type="button" data-surf-level="1">Arcade</button
+                ><button type="button" data-surf-level="2">Storm</button>
+              </div>
+              <button type="button" id="surfStart" class="wakeGold">
+                ▶ &nbsp; Start run
+              </button>
+            </div>
+            <div id="surfLive" hidden>
+              <div class="wakeMeter">
+                <span id="towStatus"></span><b id="bankValue"></b>
+              </div>
+              <div class="wakeMeter">
+                <span id="safeStatus"></span><b id="safeCount"></b>
+              </div>
+            </div>
+            <div class="wakePad">
+              <div id="stick" aria-label="Drag to steer" role="group">
+                <svg viewBox="0 0 120 120" aria-hidden="true">
+                  <path
+                    fill="currentColor"
+                    d="M60 6 68 16H52ZM60 114 68 104H52ZM6 60 16 52V68ZM114 60 104 52V68Z"
+                  />
+                </svg>
+                <div id="nub"></div>
+              </div>
+              <button type="button" id="surfDash" aria-label="Dash">
+                <span
+                  ><svg viewBox="0 0 48 32">
+                    <path
+                      fill="currentColor"
+                      d="M4 2h13l12 14-12 14H4l12-14Zm19 0h12l12 14-12 14H23l12-14Z"
+                    /></svg
+                  ><b id="dashTime">Dash</b></span
+                >
+              </button>
+            </div>
+            <div class="wakeKeys">
+              Steer with WASD or arrows <b>·</b> Space to dash
+            </div>
+            <div class="wakeFoot">
+              <span>Best <b id="surfBest">—</b></span
+              ><button type="button" id="surfBoards" hidden>Scores</button
+              ><button type="button" id="surfRecords">
+                Records &amp; paint
+              </button>
+            </div>
           </div>
         </div>
-      </div>
-      <nav class="wakeModes" aria-label="Other ways to play">
-        <a href="#rescue">Turn-based rescue</a
-        ><a href="#free">Free sail · Multiplayer ↗</a
-        ><a href="/try/store/">Launchpad</a>
-      </nav>
-      <dialog id="surfDialog" aria-labelledby="surfCaption"></dialog>
-    </section>
-    <section hidden id="rescue" aria-label="Last Rescue campaign">
-      <nav aria-label="Launchpad">
-        <a class="wakeReturn" href="#live">‹ Play Wake Rush in real time</a>
-        · <a class="wakeReturn" href="/try/store/">Launchpad</a>
-      </nav>
-      <div class="r-head">
-        <div class="r-brand">
-          <svg viewBox="0 0 56 56" aria-hidden="true">
-            <circle
-              cx="28"
-              cy="29"
-              r="24"
-              fill="none"
-              stroke="#d9aa65"
-              stroke-width="2"
-            />
-            <g fill="none" stroke-width="11" transform="rotate(22.5 28 28)">
-              <circle cx="28" cy="29" r="19" stroke="#0b1625" />
-              <circle cx="28" cy="27" r="19" stroke="#fff0c5" />
+        <nav class="wakeModes" aria-label="Other ways to play">
+          <a href="#rescue">Turn-based rescue</a
+          ><a href="#free">Free sail · Multiplayer</a
+          ><a href="/try/store/">Launchpad</a>
+        </nav>
+        <dialog id="surfDialog" aria-labelledby="surfCaption"></dialog>
+      </section>
+      <section hidden id="rescue" aria-label="Last Rescue campaign">
+        <nav aria-label="Launchpad">
+          <a class="wakeReturn" href="#live">‹ Play Wake Rush in real time</a>
+          · <a class="wakeReturn" href="/try/store/">Launchpad</a>
+        </nav>
+        <div class="r-head">
+          <div class="r-brand">
+            <svg viewBox="0 0 56 56" aria-hidden="true">
               <circle
                 cx="28"
-                cy="27"
-                r="19"
-                stroke="#ff663e"
-                stroke-dasharray="15 14.85"
+                cy="29"
+                r="24"
+                fill="none"
+                stroke="#d9aa65"
+                stroke-width="2"
               />
-            </g>
-            <path
-              fill="#ffcb45"
-              d="m28 18 2.5 6.3 6.5.4-5 4.4 1.7 6.3-5.7-3.6-5.7 3.6 1.7-6.3-5-4.4 6.5-.4z"
-            />
-          </svg>
-          <div>
-            <small>Aurora Reach</small>
-            <h1>Last <em>Rescue</em></h1>
+              <g fill="none" stroke-width="11" transform="rotate(22.5 28 28)">
+                <circle cx="28" cy="29" r="19" stroke="#0b1625" />
+                <circle cx="28" cy="27" r="19" stroke="#fff0c5" />
+                <circle
+                  cx="28"
+                  cy="27"
+                  r="19"
+                  stroke="#ff663e"
+                  stroke-dasharray="15 14.85"
+                />
+              </g>
+              <path
+                fill="#ffcb45"
+                d="m28 18 2.5 6.3 6.5.4-5 4.4 1.7 6.3-5.7-3.6-5.7 3.6 1.7-6.3-5-4.4 6.5-.4z"
+              />
+            </svg>
+            <div>
+              <small>Aurora Reach</small>
+              <h1>Last <em>Rescue</em></h1>
+            </div>
+          </div>
+          <nav>
+            <a id="toOcean" href="#free" title="Online ocean and Iroh crews"
+              >Free sail</a
+            >
+            <button
+              id="soundToggle"
+              type="button"
+              aria-pressed="false"
+              aria-label="Sound"
+              title="Sound"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 9h4l5-5v16l-5-5H3Z" fill="currentColor" />
+                <path class="soundOn" d="M16 8q3 4 0 8m3-11q5 7 0 14" />
+                <path class="soundOff" d="m16 9 6 6m0-6-6 6" />
+              </svg>
+            </button>
+            <button
+              id="rulesOpen"
+              type="button"
+              aria-label="How to play and voyage settings"
+              title="How to play"
+            >
+              ?
+            </button>
+          </nav>
+        </div>
+        <div class="r-game">
+          <div class="r-deck">
+            <div class="r-mast">
+              <div class="r-island">
+                <span id="legN">1 / 3</span><b id="legName">Sunbreak Bay</b>
+              </div>
+              <span class="r-points"
+                ><svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path
+                    fill="#ffcd48"
+                    d="M10 0l3 6.5 7 .75-5.2 5 1.4 7-6.2-3.6-6.2 3.6 1.4-7-5.2-5 7-.75z"
+                  />
+                </svg>
+                <strong id="rScore">0</strong></span
+              >
+            </div>
+            <div id="chartBox">
+              <canvas
+                id="rescueBoard"
+                tabindex="0"
+                role="img"
+                aria-label="Rescue route. Select a destination or steer with arrows."
+              ></canvas>
+            </div>
+            <div class="r-radio" role="status">
+              <span class="radio-icon" aria-hidden="true"
+                ><i></i><i></i><i></i><i></i></span
+              ><span id="dispatch">Opening the lifeboat station…</span>
+            </div>
+          </div>
+          <div class="r-console">
+            <div class="r-objective">
+              <small id="objective">Pick up two. Return home.</small
+              ><b id="aboard">0 / 3</b>
+            </div>
+            <div id="crewList">
+              <button type="button" data-find="fox">
+                <canvas height="68" width="68" aria-hidden="true"></canvas
+                ><span><b>Pip</b><small>+2 jumps</small></span>
+              </button>
+              <button type="button" data-find="rabbit">
+                <canvas height="68" width="68" aria-hidden="true"></canvas
+                ><span><b>Rue</b><small>+4 fuel</small></span>
+              </button>
+              <button type="button" data-find="bear">
+                <canvas height="68" width="68" aria-hidden="true"></canvas
+                ><span><b>Bo</b><small>+1 hull</small></span>
+              </button>
+            </div>
+            <div class="r-gauges">
+              <div id="rTank">
+                <span>Fuel</span><strong id="rFuel">—</strong
+                ><span id="fuelTrack"></span>
+              </div>
+              <div><span>Hull</span><span id="hearts"></span></div>
+              <div><span>Jumps</span><strong id="rJumps">—</strong></div>
+            </div>
+            <div class="r-buttons">
+              <div class="r-pad" aria-label="Steer">
+                <button type="button" data-sail="w" aria-label="North">
+                  <svg viewBox="0 0 28 28" aria-hidden="true">
+                    <path
+                      transform="rotate(0,14,14)"
+                      fill="currentColor"
+                      d="M14 3 26 22 14 18 2 22z"
+                    />
+                  </svg>
+                </button>
+                <button type="button" data-sail="d" aria-label="East">
+                  <svg viewBox="0 0 28 28" aria-hidden="true">
+                    <path
+                      transform="rotate(90,14,14)"
+                      fill="currentColor"
+                      d="M14 3 26 22 14 18 2 22z"
+                    />
+                  </svg>
+                </button>
+                <button type="button" data-sail="s" aria-label="South">
+                  <svg viewBox="0 0 28 28" aria-hidden="true">
+                    <path
+                      transform="rotate(180,14,14)"
+                      fill="currentColor"
+                      d="M14 3 26 22 14 18 2 22z"
+                    />
+                  </svg>
+                </button>
+                <button type="button" data-sail="a" aria-label="West">
+                  <svg viewBox="0 0 28 28" aria-hidden="true">
+                    <path
+                      transform="rotate(270,14,14)"
+                      fill="currentColor"
+                      d="M14 3 26 22 14 18 2 22z"
+                    />
+                  </svg>
+                </button>
+                <button type="button" id="rWait" title="Wait one turn (.)">
+                  Wait
+                </button>
+              </div>
+              <div class="r-actions">
+                <button
+                  type="button"
+                  id="rJump"
+                  aria-pressed="false"
+                  title="Select a direction to jump two spaces"
+                >
+                  <svg viewBox="0 0 24 24">
+                    <path
+                      d="m3 16 9-6 9 6M3 9l9-6 9 6"
+                      stroke="currentColor"
+                      stroke-width="3"
+                      fill="none"
+                    /></svg
+                  ><span>Jump</span>
+                </button>
+                <button
+                  type="button"
+                  id="rDock"
+                  title="Plot a course to the lighthouse"
+                >
+                  <span>⚓</span> <span>Home<span id="homeCost"></span></span>
+                </button>
+                <button
+                  type="button"
+                  id="rescueUndo"
+                  title="Rewind one turn (Z)"
+                >
+                  <svg
+                    aria-hidden="true"
+                    focusable="false"
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    style="vertical-align: -0.2em"
+                  >
+                    <path d="M9 7 4 12l5 5M4 12h10a5 5 0 0 1 5 5" />
+                  </svg>
+                  Undo
+                </button>
+              </div>
+            </div>
+            <div id="hiLine">
+              <span
+                ><span id="rRecord">Best </span
+                ><strong id="rBest">—</strong></span
+              ><button type="button" id="logbook">Logbook &amp; races</button>
+            </div>
           </div>
         </div>
-        <nav>
-          <a id="toOcean" href="#free" title="Online ocean and Iroh crews"
-            >Free sail <span>↗</span></a
-          >
-          <button
-            id="soundToggle"
-            type="button"
-            aria-pressed="false"
-            aria-label="Sound"
-            title="Sound"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M3 9h4l5-5v16l-5-5H3Z" fill="currentColor" />
-              <path class="soundOn" d="M16 8q3 4 0 8m3-11q5 7 0 14" />
-              <path class="soundOff" d="m16 9 6 6m0-6-6 6" />
-            </svg>
-          </button>
-          <button
-            id="rulesOpen"
-            type="button"
-            aria-label="How to play and voyage settings"
-            title="How to play"
-          >
-            ?
-          </button>
+        <dialog id="rescueDialog" aria-labelledby="rescueTitle"></dialog>
+      </section>
+      <div id="sailing" hidden>
+        <nav aria-label="Launchpad">
+          <a href="#live" id="backRescue">‹ Wake Rush</a>
+          · <a class="wakeReturn" href="/try/store/">Launchpad</a>
         </nav>
-      </div>
-      <div class="r-game">
-        <div class="r-deck">
-          <div class="r-mast">
-            <div class="r-island">
-              <span id="legN">1 / 3</span><b id="legName">Sunbreak Bay</b>
-            </div>
-            <span class="r-points"
-              ><svg viewBox="0 0 20 20" aria-hidden="true">
+        <header>
+          <div class="brand">
+            <svg class="crest" viewBox="0 0 60 60" aria-hidden="true">
+              <circle cx="30" cy="30" r="27" fill="#24204a" stroke="#897a91" />
+              <path
+                fill="#ffd978"
+                d="M30 1l2 5-2 2-2-2zm-8 16 8-7 8 7zM26 19h8v5h-8z"
+              />
+              <path
+                fill="#ffc870"
+                opacity=".6"
+                d="M23 19 6 14v11l17-2zm14 0 17-5v11l-17-2z"
+              />
+              <path fill="#fff0c1" d="M21 25h18v3H21zm4 4h10l3 16H22z" />
+              <path fill="#ff8664" d="m24 34 12-4 1 5-14 5z" />
+              <path fill="#272046" d="M28 45v-3a2 2 0 0 1 4 0v3z" />
+              <path
+                stroke="#8fffe5"
+                stroke-width="2"
+                stroke-linecap="round"
+                fill="none"
+                d="M8 44q5-4 11 0t11 0 11 0 11 0M16 50q4-3 9 0t10 0 9 0"
+              />
+            </svg>
+            <h1>Aurora <i>Reach</i></h1>
+          </div>
+          <div class="log" aria-label="Voyage totals">
+            <span>
+              <svg class="star" viewBox="0 0 24 24" aria-hidden="true">
                 <path
-                  fill="#ffcd48"
-                  d="M10 0l3 6.5 7 .75-5.2 5 1.4 7-6.2-3.6-6.2 3.6 1.4-7-5.2-5 7-.75z"
+                  fill="currentColor"
+                  d="m12 1 3 7 8 4-8 3-3 8-3-8-8-3 8-4z"
                 />
+                <path fill="#a35d47" d="M12 12h8l-6 2-2 6zM4 12l6-3 2-5v8z" />
               </svg>
-              <strong id="rScore">0</strong></span
+              <strong id="score">0</strong> points
+            </span>
+            <span
+              ><strong id="visits">0</strong>
+              <span id="visitsLabel">visits</span></span
+            >
+            <span><strong id="nearby">0</strong> nearby</span>
+          </div>
+          <details id="crew">
+            <summary>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="9" cy="8" r="3.5" />
+                <path d="M2 20a7 7 0 0 1 14 0m0-15a3 3 0 0 1 0 6m2 3q4 1 4 6" />
+              </svg>
+              <span class="crew-label">Crew &amp; ship</span
+              ><span id="mode">Offline</span>
+              <svg class="icon caret" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m6 10 6 6 6-6" />
+              </svg>
+            </summary>
+            <div class="settings">
+              <h2>Crew &amp; ship</h2>
+              <p>
+                Play alone, join the public ocean or host an Iroh voyage. Hosted
+                and private seas share the same map. Each has its own sailors
+                and beacon progress.
+              </p>
+              <div class="modes">
+                <button type="button" id="offline" aria-pressed="true">
+                  Offline
+                </button>
+                <button type="button" id="cloud" aria-pressed="false">
+                  Cloudflare
+                </button>
+                <button type="button" id="host" aria-pressed="false">
+                  Host Iroh
+                </button>
+              </div>
+              <p id="oceanTrust"></p>
+              <div id="status" role="status">Sailing solo.</div>
+              <button id="share" type="button" hidden>
+                Copy meeting link with coordinates
+              </button>
+              <label for="invite">Join an Iroh voyage</label>
+              <div class="line">
+                <input
+                  id="invite"
+                  placeholder="Paste invite"
+                  autocomplete="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                />
+                <button id="join" type="button">Join</button>
+              </div>
+              <label for="link">Your private Iroh invitation</label>
+              <div class="line">
+                <input
+                  id="link"
+                  placeholder="Start Iroh for a link"
+                  readonly
+                  spellcheck="false"
+                />
+                <button id="copy" type="button">Copy</button>
+              </div>
+              <p>
+                Share invitations only with people you trust. Iroh uses public
+                relays.
+              </p>
+              <form id="travel">
+                <h3>Meet at coordinates</h3>
+                <div class="line">
+                  <label
+                    >X
+                    <input
+                      type="number"
+                      inputmode="numeric"
+                      id="x"
+                      min="0"
+                      max="4095"
+                      required
+                  /></label>
+                  <label
+                    >Y
+                    <input
+                      type="number"
+                      inputmode="numeric"
+                      id="y"
+                      min="0"
+                      max="4095"
+                      required
+                  /></label>
+                  <button type="submit">Sail there</button>
+                </div>
+              </form>
+              <h3>Beacon Sprint · replay</h3>
+              <p>
+                The pure simulation replays your controls at 240 ticks per
+                second. It can check your route and count your lights. It cannot
+                prove fair timing, who played or which shared lights the crew
+                earned.
+              </p>
+              <button type="button" id="saveRace" disabled>
+                Download my last run
+              </button>
+              <label for="loadRace">Check a replay and race its ghost</label>
+              <input
+                id="loadRace"
+                type="file"
+                accept=".json,application/json"
+              />
+              <p role="status" id="raceCheck">
+                A file contains the sector, steering and result. No crew links
+                or player names.
+              </p>
+              <h3>Hull color</h3>
+              <div class="swatches" role="group" aria-label="Hull color">
+                <button
+                  type="button"
+                  data-hull="0"
+                  aria-label="Coral"
+                  aria-pressed="true"
+                ></button>
+                <button
+                  type="button"
+                  data-hull="1"
+                  aria-label="Mint"
+                  aria-pressed="false"
+                ></button>
+                <button
+                  type="button"
+                  data-hull="2"
+                  aria-label="Gold"
+                  aria-pressed="false"
+                ></button>
+                <button
+                  type="button"
+                  data-hull="3"
+                  aria-label="Violet"
+                  aria-pressed="false"
+                ></button>
+                <button
+                  type="button"
+                  data-hull="4"
+                  aria-label="Blue"
+                  aria-pressed="false"
+                ></button>
+                <button
+                  type="button"
+                  data-hull="5"
+                  aria-label="Rose"
+                  aria-pressed="false"
+                ></button>
+              </div>
+            </div>
+          </details>
+        </header>
+        <noscript>Turn on JavaScript to sail.</noscript>
+        <main>
+          <div class="horizon">
+            <div class="race-bar">
+              <button id="sprint" type="button" aria-describedby="raceGuide">
+                Beacon Sprint
+              </button>
+              <div id="heat" hidden>
+                <b id="personal">0</b>/16 · <strong id="remaining">60</strong>s
+              </div>
+            </div>
+            <canvas
+              id="sea"
+              tabindex="0"
+              aria-label="Aurora Reach. Tap a destination or use the direction buttons."
+              aria-describedby="guide"
+              >Sail toward the next beacon.</canvas
             >
           </div>
-          <div id="chartBox">
-            <canvas
-              id="rescueBoard"
-              tabindex="0"
-              role="img"
-              aria-label="Rescue route. Select a destination or steer with arrows."
-            ></canvas>
-          </div>
-          <div class="r-radio" role="status">
-            <span class="radio-icon" aria-hidden="true"
-              ><i></i><i></i><i></i><i></i></span
-            ><span id="dispatch">Opening the lifeboat station…</span>
-          </div>
-        </div>
-        <div class="r-console">
-          <div class="r-objective">
-            <small id="objective">Pick up two. Return home.</small
-            ><b id="aboard">0 / 3</b>
-          </div>
-          <div id="crewList">
-            <button data-find="fox">
-              <canvas height="68" width="68" aria-hidden="true"></canvas
-              ><span><b>Pip</b><small>+2 jumps</small></span>
-            </button>
-            <button data-find="rabbit">
-              <canvas height="68" width="68" aria-hidden="true"></canvas
-              ><span><b>Rue</b><small>+4 fuel</small></span>
-            </button>
-            <button data-find="bear">
-              <canvas height="68" width="68" aria-hidden="true"></canvas
-              ><span><b>Bo</b><small>+1 hull</small></span>
-            </button>
-          </div>
-          <div class="r-gauges">
-            <div id="rTank">
-              <span>Fuel</span><strong id="rFuel">—</strong
-              ><span id="fuelTrack"></span>
+          <div class="readings">
+            <div class="where">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M19 10c0 5-7 12-7 12S5 15 5 10a7 7 0 0 1 14 0Z" />
+                <circle cx="12" cy="10" r="2.5" />
+              </svg>
+              Sector <strong id="sector">—</strong>
+              <span id="position">—</span>
             </div>
-            <div><span>Hull</span><span id="hearts"></span></div>
-            <div><span>Jumps</span><strong id="rJumps">—</strong></div>
-          </div>
-          <div class="r-buttons">
-            <div class="r-pad" aria-label="Steer">
-              <button data-sail="w" aria-label="North">
-                <svg viewBox="0 0 28 28" aria-hidden="true">
-                  <path
-                    transform="rotate(0,14,14)"
-                    fill="currentColor"
-                    d="M14 3 26 22 14 18 2 22z"
-                  />
-                </svg>
-              </button>
-              <button data-sail="d" aria-label="East">
-                <svg viewBox="0 0 28 28" aria-hidden="true">
-                  <path
-                    transform="rotate(90,14,14)"
-                    fill="currentColor"
-                    d="M14 3 26 22 14 18 2 22z"
-                  />
-                </svg>
-              </button>
-              <button data-sail="s" aria-label="South">
-                <svg viewBox="0 0 28 28" aria-hidden="true">
-                  <path
-                    transform="rotate(180,14,14)"
-                    fill="currentColor"
-                    d="M14 3 26 22 14 18 2 22z"
-                  />
-                </svg>
-              </button>
-              <button data-sail="a" aria-label="West">
-                <svg viewBox="0 0 28 28" aria-hidden="true">
-                  <path
-                    transform="rotate(270,14,14)"
-                    fill="currentColor"
-                    d="M14 3 26 22 14 18 2 22z"
-                  />
-                </svg>
-              </button>
-              <button id="rWait" title="Wait one turn (.)">Wait</button>
+            <div class="lights">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  d="m8 6 4-4 4 4zm1 1v5m6-5v5M7 12h10m-7 0L8 22h8l-2-10M6 8 2 7m4 3-4 1m16-3 4-1m-4 3 4 1"
+                />
+              </svg>
+              <strong id="lit">0</strong> / 16 lit
             </div>
-            <div class="r-actions">
+          </div>
+          <div class="course" id="sprintCard" hidden>
+            <div class="route">
+              <span>Next light</span><strong id="sprintTarget"></strong>
+            </div>
+            <div id="sprintClock"></div>
+          </div>
+          <div class="course" id="courseCard">
+            <div class="route">
+              <span>Next beacon</span>
+              <strong id="target">—</strong>
+            </div>
+            <div class="range"><strong id="distance">—</strong> steps</div>
+          </div>
+          <section class="helm" aria-label="Navigation">
+            <div class="chart-frame">
+              <canvas
+                id="chart"
+                width="256"
+                height="256"
+                aria-label="Chart of this sector. Tap to steer."
+              ></canvas>
+            </div>
+            <div class="pad" role="group" aria-label="Hold to sail">
               <button
-                id="rJump"
-                aria-pressed="false"
-                title="Select a direction to jump two spaces"
+                type="button"
+                data-key="w"
+                aria-label="North"
+                aria-keyshortcuts="W"
               >
-                <svg viewBox="0 0 24 24">
-                  <path
-                    d="m3 16 9-6 9 6M3 9l9-6 9 6"
-                    stroke="currentColor"
-                    stroke-width="3"
-                    fill="none"
-                  /></svg
-                ><span>Jump</span>
-              </button>
-              <button id="rDock" title="Plot a course to the lighthouse">
-                <span>⚓</span> <span>Home<span id="homeCost"></span></span>
-              </button>
-              <button id="rescueUndo" title="Rewind one turn (Z)">
-                <svg
-                  aria-hidden="true"
-                  focusable="false"
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  style="vertical-align: -0.2em"
-                >
-                  <path d="M9 7 4 12l5 5M4 12h10a5 5 0 0 1 5 5" />
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m12 4 10 15-10-4-10 4z" />
                 </svg>
-                Undo
               </button>
+              <button
+                type="button"
+                data-key="a"
+                aria-label="West"
+                aria-keyshortcuts="A"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m4 12 15-10-4 10 4 10z" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                data-key="s"
+                aria-label="South"
+                aria-keyshortcuts="S"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 20 2 5l10 4 10-4z" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                data-key="d"
+                aria-label="East"
+                aria-keyshortcuts="D"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M20 12 5 22l4-10L5 2z" />
+                </svg>
+              </button>
+              <svg class="rose" viewBox="0 0 52 52" aria-hidden="true">
+                <circle cx="26" cy="26" r="16" fill="none" stroke="#9c83a0" />
+                <path
+                  fill="#938799"
+                  d="M12 12 26 20l14-8-8 14 8 14-14-8-14 8 8-14z"
+                />
+                <path
+                  fill="#ffe298"
+                  d="m26 2 5 19 19 5-19 5-5 19-5-19-19-5 19-5z"
+                />
+                <path
+                  fill="#bb7758"
+                  d="m26 2 5 19-5 5zm0 24h24l-19 5zm0 0v24l-5-19zM2 26l19-5 5 5z"
+                />
+              </svg>
             </div>
+          </section>
+          <div class="advice">
+            <p id="message" role="status">Preparing the sea chart…</p>
+            <p id="guide">
+              Tap the sea or chart to set a course. Hold the arrows or use WASD
+              to sail.
+            </p>
+            <p id="raceGuide">
+              Beacon Sprint pauses your voyage. Tag 16 lights in a minute. Split
+              up for the crew chart or beat your last run.
+            </p>
           </div>
-          <div id="hiLine">
-            <span
-              ><span id="rRecord">Best </span
-              ><strong id="rBest">—</strong></span
-            ><button id="logbook">Logbook &amp; races</button>
-          </div>
-        </div>
+        </main>
       </div>
-      <dialog id="rescueDialog" aria-labelledby="rescueTitle"></dialog>
-    </section>
-    <div id="sailing" hidden>
-      <nav aria-label="Launchpad">
-        <a href="#live" id="backRescue">‹ Wake Rush</a>
-        · <a class="wakeReturn" href="/try/store/">Launchpad</a>
-      </nav>
-      <header>
-        <div class="brand">
-          <svg class="crest" viewBox="0 0 60 60" aria-hidden="true">
-            <circle cx="30" cy="30" r="27" fill="#24204a" stroke="#897a91" />
-            <path
-              fill="#ffd978"
-              d="M30 1l2 5-2 2-2-2zm-8 16 8-7 8 7zM26 19h8v5h-8z"
-            />
-            <path
-              fill="#ffc870"
-              opacity=".6"
-              d="M23 19 6 14v11l17-2zm14 0 17-5v11l-17-2z"
-            />
-            <path fill="#fff0c1" d="M21 25h18v3H21zm4 4h10l3 16H22z" />
-            <path fill="#ff8664" d="m24 34 12-4 1 5-14 5z" />
-            <path fill="#272046" d="M28 45v-3a2 2 0 0 1 4 0v3z" />
-            <path
-              stroke="#8fffe5"
-              stroke-width="2"
-              stroke-linecap="round"
-              fill="none"
-              d="M8 44q5-4 11 0t11 0 11 0 11 0M16 50q4-3 9 0t10 0 9 0"
-            />
-          </svg>
-          <h1>Aurora <i>Reach</i></h1>
-        </div>
-        <div class="log" aria-label="Voyage totals">
-          <span>
-            <svg class="star" viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                fill="currentColor"
-                d="m12 1 3 7 8 4-8 3-3 8-3-8-8-3 8-4z"
-              />
-              <path fill="#a35d47" d="M12 12h8l-6 2-2 6zM4 12l6-3 2-5v8z" />
-            </svg>
-            <strong id="score">0</strong> points
-          </span>
-          <span
-            ><strong id="visits">0</strong>
-            <span id="visitsLabel">visits</span></span
-          >
-          <span><strong id="nearby">0</strong> nearby</span>
-        </div>
-        <details id="crew">
-          <summary>
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="9" cy="8" r="3.5" />
-              <path d="M2 20a7 7 0 0 1 14 0m0-15a3 3 0 0 1 0 6m2 3q4 1 4 6" />
-            </svg>
-            <span class="crew-label">Crew &amp; ship</span
-            ><span id="mode">Offline</span>
-            <svg class="icon caret" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="m6 10 6 6 6-6" />
-            </svg>
-          </summary>
-          <div class="settings">
-            <h2>Crew &amp; ship</h2>
-            <p>
-              Play alone, join the public ocean or host an Iroh voyage. Hosted
-              and private seas share the same map. Each has its own sailors and
-              beacon progress.
-            </p>
-            <div class="modes">
-              <button type="button" id="offline" aria-pressed="true">
-                Offline
-              </button>
-              <button type="button" id="cloud" aria-pressed="false">
-                Cloudflare
-              </button>
-              <button type="button" id="host" aria-pressed="false">
-                Host Iroh
-              </button>
-            </div>
-            <p id="oceanTrust"></p>
-            <div id="status" role="status">Sailing solo.</div>
-            <button id="share" type="button" hidden>
-              Copy meeting link with coordinates
-            </button>
-            <label for="invite">Join an Iroh voyage</label>
-            <div class="line">
-              <input
-                id="invite"
-                placeholder="Paste invite"
-                autocomplete="off"
-                autocapitalize="none"
-                spellcheck="false"
-              />
-              <button id="join" type="button">Join</button>
-            </div>
-            <label for="link">Your private Iroh invitation</label>
-            <div class="line">
-              <input
-                id="link"
-                placeholder="Start Iroh for a link"
-                readonly
-                spellcheck="false"
-              />
-              <button id="copy" type="button">Copy</button>
-            </div>
-            <p>
-              Share invitations only with people you trust. Iroh uses public
-              relays.
-            </p>
-            <form id="travel">
-              <h3>Meet at coordinates</h3>
-              <div class="line">
-                <label
-                  >X
-                  <input
-                    type="number"
-                    inputmode="numeric"
-                    id="x"
-                    min="0"
-                    max="4095"
-                    required
-                /></label>
-                <label
-                  >Y
-                  <input
-                    type="number"
-                    inputmode="numeric"
-                    id="y"
-                    min="0"
-                    max="4095"
-                    required
-                /></label>
-                <button type="submit">Sail there</button>
-              </div>
-            </form>
-            <h3>Beacon Sprint · replay</h3>
-            <p>
-              The pure simulation replays your controls at 240 ticks per second.
-              It can check your route and count your lights. It cannot prove
-              fair timing, who played or which shared lights the crew earned.
-            </p>
-            <button type="button" id="saveRace" disabled>
-              Download my last run
-            </button>
-            <label for="loadRace">Check a replay and race its ghost</label>
-            <input id="loadRace" type="file" accept=".json,application/json" />
-            <p role="status" id="raceCheck">
-              A file contains the sector, steering and result. No crew links or
-              player names.
-            </p>
-            <h3>Hull color</h3>
-            <div class="swatches" role="group" aria-label="Hull color">
-              <button
-                data-hull="0"
-                aria-label="Coral"
-                aria-pressed="true"
-              ></button>
-              <button
-                data-hull="1"
-                aria-label="Mint"
-                aria-pressed="false"
-              ></button>
-              <button
-                data-hull="2"
-                aria-label="Gold"
-                aria-pressed="false"
-              ></button>
-              <button
-                data-hull="3"
-                aria-label="Violet"
-                aria-pressed="false"
-              ></button>
-              <button
-                data-hull="4"
-                aria-label="Blue"
-                aria-pressed="false"
-              ></button>
-              <button
-                data-hull="5"
-                aria-label="Rose"
-                aria-pressed="false"
-              ></button>
-            </div>
-          </div>
-        </details>
-      </header>
-      <noscript>Turn on JavaScript to sail.</noscript>
-      <main>
-        <div class="horizon">
-          <div class="race-bar">
-            <button id="sprint" type="button" aria-describedby="raceGuide">
-              Beacon Sprint
-            </button>
-            <div id="heat" hidden>
-              <b id="personal">0</b>/16 · <strong id="remaining">60</strong>s
-            </div>
-          </div>
-          <canvas
-            id="sea"
-            tabindex="0"
-            aria-label="Aurora Reach. Tap a destination or use the direction buttons."
-            aria-describedby="guide"
-            >Sail toward the next beacon.</canvas
-          >
-        </div>
-        <div class="readings">
-          <div class="where">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M19 10c0 5-7 12-7 12S5 15 5 10a7 7 0 0 1 14 0Z" />
-              <circle cx="12" cy="10" r="2.5" />
-            </svg>
-            Sector <strong id="sector">—</strong>
-            <span id="position">—</span>
-          </div>
-          <div class="lights">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                d="m8 6 4-4 4 4zm1 1v5m6-5v5M7 12h10m-7 0L8 22h8l-2-10M6 8 2 7m4 3-4 1m16-3 4-1m-4 3 4 1"
-              />
-            </svg>
-            <strong id="lit">0</strong> / 16 lit
-          </div>
-        </div>
-        <div class="course" id="sprintCard" hidden>
-          <div class="route">
-            <span>Next light</span><strong id="sprintTarget"></strong>
-          </div>
-          <div id="sprintClock"></div>
-        </div>
-        <div class="course" id="courseCard">
-          <div class="route">
-            <span>Next beacon</span>
-            <strong id="target">—</strong>
-          </div>
-          <div class="range"><strong id="distance">—</strong> steps</div>
-        </div>
-        <section class="helm" aria-label="Navigation">
-          <div class="chart-frame">
-            <canvas
-              id="chart"
-              width="256"
-              height="256"
-              aria-label="Chart of this sector. Tap to steer."
-            ></canvas>
-          </div>
-          <div class="pad" role="group" aria-label="Hold to sail">
-            <button data-key="w" aria-label="North" aria-keyshortcuts="W">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="m12 4 10 15-10-4-10 4z" />
-              </svg>
-            </button>
-            <button data-key="a" aria-label="West" aria-keyshortcuts="A">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="m4 12 15-10-4 10 4 10z" />
-              </svg>
-            </button>
-            <button data-key="s" aria-label="South" aria-keyshortcuts="S">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M12 20 2 5l10 4 10-4z" />
-              </svg>
-            </button>
-            <button data-key="d" aria-label="East" aria-keyshortcuts="D">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M20 12 5 22l4-10L5 2z" />
-              </svg>
-            </button>
-            <svg class="rose" viewBox="0 0 52 52" aria-hidden="true">
-              <circle cx="26" cy="26" r="16" fill="none" stroke="#9c83a0" />
-              <path
-                fill="#938799"
-                d="M12 12 26 20l14-8-8 14 8 14-14-8-14 8 8-14z"
-              />
-              <path
-                fill="#ffe298"
-                d="m26 2 5 19 19 5-19 5-5 19-5-19-19-5 19-5z"
-              />
-              <path
-                fill="#bb7758"
-                d="m26 2 5 19-5 5zm0 24h24l-19 5zm0 0v24l-5-19zM2 26l19-5 5 5z"
-              />
-            </svg>
-          </div>
-        </section>
-        <div class="advice">
-          <p id="message" role="status">Preparing the sea chart…</p>
-          <p id="guide">
-            Tap the sea or chart to set a course. Hold the arrows or use WASD to
-            sail.
-          </p>
-          <p id="raceGuide">
-            Beacon Sprint pauses your voyage. Tag 16 lights in a minute. Split
-            up for the crew chart or beat your last run.
-          </p>
-        </div>
-      </main>
     </div>
   </body>
 </html>

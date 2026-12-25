@@ -2,14 +2,23 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
     <title>Public replays · ID</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23121b2b'/%3E%3Crect x='4' y='4' width='24' height='24' rx='5' fill='none' stroke='%23ffd58a' stroke-width='2'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='monospace' font-size='18' font-weight='bold' fill='%23edf4ff'%3ER%3C/text%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="../replay.css" />
     <link rel="stylesheet" href="./library.css" />
     <script type="module" src="./library.mjs"></script>
   </head>
   <body>
-    <main>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <main id="main-content" tabindex="-1">
       <header class="replay-nav">
         <a href="/try/super/">← Super</a>
         <a href="/try/store/">Launchpad</a>
@@ -58,7 +67,7 @@
           ><input id="compare-runtime" type="checkbox" /> Compare using this
           player’s runtime instead of the archived runtime</label
         >
-        <p><button id="open-peer">Open locally</button></p>
+        <p><button type="button" id="open-peer">Open locally</button></p>
         <p id="peer-notice" role="status"></p>
       </details>
       <details id="routes">

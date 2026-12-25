@@ -1133,7 +1133,14 @@ export async function serveRuns(state, env, request) {
           .exec("SELECT h.*, a.proof_json FROM run_heads h LEFT JOIN run_attestations a ON a.run_id = h.run_id WHERE h.run_id = ?", header.runId)
           .toArray()[0];
         if (existing) {
-          if (existing.header_json === headerJson && Boolean(existing.pinned) === Boolean(pinned)) {
+          // A fresh export marks the run offline as soon as any recorded
+          // frame goes offline. Allow an explicit resume of the original
+          // online header, without rewriting it or the recorded trust tier.
+          // Offline frames still set the sticky bit in advanceHeadState.
+          const resumingOnlineStart = payload.body.resumeOffline === true && header.offline &&
+            existing.header_json === canonicalRunJson({ ...header, offline: false });
+          if ((existing.header_json === headerJson || resumingOnlineStart) &&
+              Boolean(existing.pinned) === Boolean(pinned)) {
             return { ok: true, duplicate: true, run: summarizeRow(existing), row: existing, evictedRunIds: [], retiredR2: false };
           }
           return { conflict: true };

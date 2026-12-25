@@ -7,18 +7,24 @@
       content="width=device-width,initial-scale=1,viewport-fit=cover"
     />
     <title>Summit Series</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230c172b'/%3E%3Crect x='4' y='4' width='24' height='24' rx='5' fill='none' stroke='%23ffb361' stroke-width='2'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='monospace' font-size='18' font-weight='bold' fill='%23fff0c4'%3ER%3C/text%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="./race.css" />
     <script type="module" src="./race.mjs"></script>
   </head>
   <body>
-    <main>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <main id="main-content" tabindex="-1">
       <canvas aria-label="Race course"></canvas>
       <header>
         <div><small id="stage"></small><strong id="name"></strong></div>
         <div class="race-links">
           <a href="/try/store/">Launchpad</a>
           <a href="/try/super/">Super</a>
-          <button id="pause">Pause</button>
+          <button type="button" id="pause">Pause</button>
         </div>
       </header>
       <section id="telemetry">
@@ -27,16 +33,18 @@
       <div id="meter"><i></i></div>
       <output></output>
       <nav>
-        <button id="left" aria-label="Steer left">◀</button
-        ><button id="right" aria-label="Steer right">▶</button><span></span
-        ><button id="brake">Brake</button><button id="action"></button>
+        <button type="button" id="left" aria-label="Steer left">◀</button
+        ><button type="button" id="right" aria-label="Steer right">▶</button
+        ><span></span><button type="button" id="brake">Brake</button
+        ><button type="button" id="action"></button>
       </nav>
       <dialog>
         <small>SUMMIT SERIES</small>
         <h1></h1>
         <p id="brief"></p>
         <p id="best"></p>
-        <button id="go">Start</button><button id="retry">Restart</button>
+        <button type="button" id="go">Start</button
+        ><button type="button" id="retry">Restart</button>
         <p id="tips">
           Drag to steer or use ← → / A D. Space uses your special control. ↓
           brakes. P pauses.

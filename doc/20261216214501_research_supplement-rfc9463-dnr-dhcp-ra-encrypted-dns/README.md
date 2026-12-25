@@ -42,3 +42,4 @@ Per RFC 9462 Section 6.5, when a network provides encrypted DNS configuration vi
 
 - [RFC 9463: DHCP and Router Advertisement Options for the Discovery of Network-designated Resolvers (DNR)](https://www.rfc-editor.org/info/rfc9463/)
 - [RFC 9462: Discovery of Designated Resolvers (Section 6.5 DNR Interaction)](https://www.rfc-editor.org/info/rfc9462/)
+  **RFC 9463** (_DHCP and Router Advertisement Options for the Discovery of Network-designated Resolvers (DNR)_, Proposed Standard, November 2023, M. Boucadair, T. Reddy.K, D. Wing, N. Cook, and T. Jensen) defines **DHCPv4** (RFC 2132), **DHCPv6** (RFC 8415), and **IPv6 Router Advertisement (RA)** (RFC 4861) Encrypted DNS options that allow local networks to advertise encrypted DNS resolvers -- DNS over HTTPS (DoH), DNS over TLS (DoT), and DNS over QUIC (DoQ) -- directly during host network provisioning.

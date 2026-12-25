@@ -41,6 +41,8 @@ Model : {
     rival_bonus : U64,
     rival_pitches : U64,
     rival_phase : Str,
+    level : U64,
+    notice : Str,
 }
 
 Game := {}.{
@@ -73,6 +75,13 @@ max_slips = 3
 
 peak_target : U64
 peak_target = 3
+
+# Next mountains escalate: each level loses a pitch before nightfall.
+pitch_limit : Model -> U64
+pitch_limit = |m|
+    if m.level <= 1 { max_pitches }
+    else if m.level >= 5 { 8 }
+    else { 13 - m.level }
 
 base_altitude : U64
 base_altitude = 3200
@@ -197,8 +206,8 @@ hazard_roll : Model -> U64
 hazard_roll = |m|
     (m.seed * 13 + m.rng * 3 + m.pitches * 7 + m.left * 5 + m.right * 11 + route_code(m.route) * 17) % 10
 
-init : U64 -> Model
-init = |seed| {
+fresh : U64, U64 -> Model
+fresh = |seed, level| {
     s = seed % 6000
     roll({
         seed: s,
@@ -223,7 +232,7 @@ init = |seed| {
         route_switched: Bool.False,
         phase: "in_progress",
         path: "",
-        last_event: "Base camp ready. Choose a route (1/2/3) or climb (A/D/X).",
+        last_event: "Base camp ready. Pick a route, then climb — [Hint] gives advice.",
         rival_steps: 0,
         rival_camp: 0,
         rival_stamina: max_stamina,
@@ -234,8 +243,13 @@ init = |seed| {
         rival_bonus: 0,
         rival_pitches: 0,
         rival_phase: "in_progress",
+        level: level,
+        notice: "",
     })
 }
+
+init : U64 -> Model
+init = |seed| fresh(seed, 1)
 
 peaks : List(U64) -> U64
 peaks = |climbs| List.fold(climbs, 0, |n, h| if h >= 3 { n + 1 } else { n })
@@ -247,7 +261,7 @@ altitude_m : U64 -> U64
 altitude_m = |total_steps| base_altitude + total_steps * step_altitude
 
 speed_bonus : Model -> U64
-speed_bonus = |m| if m.phase == "summited" { sub_sat(max_pitches, m.pitches) * 2 } else { 0 }
+speed_bonus = |m| if m.phase == "summited" { sub_sat(pitch_limit(m), m.pitches) * 2 } else { 0 }
 
 score : Model -> U64
 score = |m|
@@ -257,7 +271,7 @@ rival_peaks : Model -> U64
 rival_peaks = |m| min_u64(peak_target, m.rival_steps / 4)
 
 rival_speed_bonus : Model -> U64
-rival_speed_bonus = |m| if m.rival_phase == "summited" { sub_sat(max_pitches, m.rival_pitches) * 2 } else { 0 }
+rival_speed_bonus = |m| if m.rival_phase == "summited" { sub_sat(pitch_limit(m), m.rival_pitches) * 2 } else { 0 }
 
 rival_score : Model -> U64
 rival_score = |m|
@@ -351,7 +365,7 @@ advance_rival = |m, next_pitch, w| {
             or (m.rival_slips >= 2 and m.rival_steps > m.rival_camp)
         if needs_camp {
             earned_rope = m.rival_steps >= m.rival_camp + 2 and m.rival_ropes < max_ropes
-            r_phase = if next_pitch == max_pitches { "nightfall" } else { "in_progress" }
+            r_phase = if next_pitch == pitch_limit(m) { "nightfall" } else { "in_progress" }
             {
                 ..m,
                 rival_camp: m.rival_steps,
@@ -410,7 +424,7 @@ advance_rival = |m, next_pitch, w| {
             r_phase =
                 if r_fallen { "fallen" }
                 else if r_final_steps >= 12 { "summited" }
-                else if next_pitch == max_pitches { "nightfall" }
+                else if next_pitch == pitch_limit(m) { "nightfall" }
                 else { "in_progress" }
             {
                 ..m,
@@ -448,6 +462,7 @@ switch_route = |m, target, key| {
             route: target,
             route_switched: !reverted,
             path: next_path,
+            notice: "",
             last_event: msg,
         }
     }
@@ -462,7 +477,7 @@ rest_at_camp = |m| {
     earned_rope = cur_steps >= prev_camp_steps + 2 and m.ropes < max_ropes
     next_ropes = if earned_rope { m.ropes + 1 } else { m.ropes }
     next_pitches = m.pitches + 1
-    next_phase = if next_pitches == max_pitches { "nightfall" } else { "in_progress" }
+    next_phase = if next_pitches == pitch_limit(m) { "nightfall" } else { "in_progress" }
     rope_note = if earned_rope { ", +1 rope" } else { "" }
     slip_note = if m.slips > 0 { ", -1 slip" } else { "" }
     msg = "Camp set! Locked ${cur_steps.to_str()} steps, stamina ${max_stamina.to_str()}${rope_note}${slip_note}."
@@ -478,6 +493,7 @@ rest_at_camp = |m| {
         route_switched: Bool.False,
         phase: next_phase,
         path: "${m.path}c",
+        notice: "",
         last_event: msg,
     }
     with_rival = advance_rival(camped, next_pitches, w)
@@ -505,6 +521,7 @@ climb_pitch = |m, key, rope| {
             route_switched: Bool.False,
             phase: "fallen",
             path: "${m.path}${key}",
+            notice: "",
             last_event: "Exhausted! Fell back to camp (lost ${lost.to_str()} uncamped steps).",
         }
         advance_rival(fallen, next_pitches, w)
@@ -545,7 +562,8 @@ climb_pitch = |m, key, rope| {
         next_slips = m.slips + slip_inc
         next_avalanches = if avalanche { m.avalanches + 1 } else { m.avalanches }
 
-        glacier_ok = m.route == Glacier and !slipped
+        gained = steps(after_climbs) > before_steps
+        glacier_ok = m.route == Glacier and !slipped and gained
         next_glacier = if glacier_ok { m.glacier_pitches + 1 } else { m.glacier_pitches }
         got_cache = glacier_ok and next_glacier % 2 == 0
         next_ropes =
@@ -553,7 +571,7 @@ climb_pitch = |m, key, rope| {
             else { ropes_after_use }
         next_caches = if got_cache { m.gear_caches + 1 } else { m.gear_caches }
         next_gear_bonus = if got_cache { m.gear_bonus + 2 } else { m.gear_bonus }
-        next_route_bonus = if m.route == Ridge and !slipped { m.route_bonus + 2 } else { m.route_bonus }
+        next_route_bonus = if m.route == Ridge and !slipped and gained { m.route_bonus + 2 } else { m.route_bonus }
 
         fell = next_slips >= max_slips
         final_climbs = if fell { m.camp_climbs } else { after_climbs }
@@ -562,7 +580,7 @@ climb_pitch = |m, key, rope| {
         next_phase =
             if fell { "fallen" }
             else if peaks(final_climbs) >= peak_target { "summited" }
-            else if next_pitches == max_pitches { "nightfall" }
+            else if next_pitches == pitch_limit(m) { "nightfall" }
             else { "in_progress" }
 
         event_msg =
@@ -576,6 +594,8 @@ climb_pitch = |m, key, rope| {
                 "Ice crack! -1 extra stamina and lost ${step_loss.to_str()} step on trail ${chosen_trail.to_str()}."
             } else if slipped and m.route == Glacier {
                 "Glacier slip! Anchored safely (-1 extra stamina)."
+            } else if !slipped and !gained {
+                "No progress: chosen trail(s) already peaked — pitch spent, no bonus."
             } else if got_cache {
                 "Glacier cache! +1 rope, +2 gear bonus pts."
             } else if m.route == Ridge {
@@ -605,6 +625,7 @@ climb_pitch = |m, key, rope| {
             route_switched: Bool.False,
             phase: next_phase,
             path: "${m.path}${key}",
+            notice: "",
             last_event: event_msg,
         }
         with_rival = advance_rival(moved, next_pitches, w)
@@ -612,26 +633,140 @@ climb_pitch = |m, key, rope| {
     }
 }
 
+
+# Word/button aliases canonicalise to the tape keys, so the path
+# and snapshot replay are unchanged. Input is lower-cased and stripped
+# of spaces/brackets BEFORE canonicalisation (and thus before any tape
+# recording), so "LEFT", "[Left]" and "left" are the same command and
+# snapshots stay canonical. Unknown words never decompose into keys.
+normalize : Str -> Str
+normalize = |raw| {
+    lowered = List.map(Str.to_utf8(raw), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
+    kept = List.keep_if(lowered, |b| b != 32 and b != 9 and b != 91 and b != 93)
+    RocText.text_of(kept)
+}
+
+canonical : Str -> Str
+canonical = |key|
+    if key == "left" or key == "l" or key == "<" { "a" }
+    else if key == "right" or key == ">" { "d" }
+    else if key == "rope" { "x" }
+    else if key == "camp" or key == "rest" { "c" }
+    else if key == "sheltered" { "1" }
+    else if key == "glacier" { "2" }
+    else if key == "ridge" { "3" }
+    else if key == "hint" or key == "help" or key == "h" or key == "?" { "hint" }
+    else if key == "rematch" or key == "restart" { "reset" }
+    else if key == "again" { "next" }
+    else { key }
+
+known_action : Str -> Bool
+known_action = |key|
+    key == "a" or key == "d" or key == "x" or key == "c"
+    or key == "1" or key == "2" or key == "3"
+
+# Free advice from visible state only (never peeks at the dice stream),
+# so it cannot be farmed for score or future rolls.
+hint_text : Model -> Str
+hint_text = |m|
+    if m.phase != "in_progress" {
+        "Hint: expedition over — [Next] for a harder mountain, [Rematch] to retry this seed and level."
+    } else if m.stamina == 0 {
+        "Hint: you are exhausted — [Camp] now; climbing would make you fall."
+    } else if m.slips >= max_slips - 1 {
+        "Hint: one more slip ends the climb — [Camp] clears a slip and locks progress."
+    } else if m.route == Ridge and weather_at(m.seed, m.pitches) == Blizzard {
+        "Hint: Ridge in a Blizzard risks an avalanche — switch [Sheltered] or spend a [Rope]."
+    } else if m.left == m.right {
+        "Hint: doubles — [Left] or [Right] climbs trail ${m.left.to_str()} twice."
+    } else if get_u64(m.climbs, sub_sat(m.left, 1)) == 2 or get_u64(m.climbs, sub_sat(m.right, 1)) == 2 {
+        "Hint: a die points at a trail one step from its peak — take that die."
+    } else if m.ropes > 0 {
+        "Hint: split roll — [Rope] climbs both trails ${m.left.to_str()} and ${m.right.to_str()} in one pitch."
+    } else if m.stamina <= 2 {
+        "Hint: stamina is low — consider [Camp] to lock progress and recover."
+    } else {
+        "Hint: climb the higher trail; [Glacier] caches gear, [Ridge] pays a bonus but risks slips."
+    }
+
+# Notices are stored as one-letter codes; the text is derived from the
+# current state, so a restored snapshot shows the identical notice.
+notice_text : Model -> Str
+notice_text = |m|
+    if m.notice == "u" {
+        "Notice: unknown command — use the Buttons row (words work in any case)."
+    } else if m.notice == "r" {
+        if m.left == m.right {
+            "Notice: rope needs a split roll — doubles already climb twice."
+        } else {
+            "Notice: no ropes left — climb [Left]/[Right], or [Camp] after banking steps to earn one."
+        }
+    } else if m.notice == "s" {
+        "Notice: already on the ${route_name(m.route)} route."
+    } else if m.notice == "e" {
+        "Notice: expedition over (${m.phase}) — press [Next] or [Rematch]."
+    } else if m.notice == "n" {
+        "Notice: [Next] unlocks after a summit, fall, or nightfall — finish this mountain first."
+    } else if m.notice == "h" {
+        hint_text(m)
+    } else {
+        ""
+    }
+
+danger_text : Model -> Str
+danger_text = |m| {
+    w = weather_at(m.seed, m.pitches)
+    next_w = weather_at(m.seed, m.pitches + 1)
+    live = m.phase == "in_progress"
+    warnings = [
+        if live and m.stamina == 0 { "DANGER: exhausted — [Camp] now or the next climb falls!" } else { "" },
+        if live and m.slips >= max_slips - 1 { "DANGER: one more slip and you fall to camp; [Camp] clears a slip." } else { "" },
+        if live and m.route == Ridge and w == Blizzard { "DANGER: avalanche risk on Ridge in a Blizzard without a rope." } else { "" },
+        if live and m.pitches + 1 == pitch_limit(m) { "DANGER: last pitch before nightfall." } else { "" },
+        if live and m.stamina == 1 { "Stamina critical (1 left)." } else { "" },
+        if live and next_w == Blizzard and w != Blizzard { "Forecast: Blizzard front next pitch." } else { "" },
+    ]
+    List.fold(warnings, "", |acc, item|
+        if item == "" { acc } else if acc == "" { item } else { "${acc} ${item}" })
+}
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key| {
+update = |m, _pid, raw| {
+    key = canonical(normalize(raw))
     if key == "reset" {
-        init(m.seed)
+        # Rematch preserves the setup: same seed, same level.
+        fresh(m.seed, m.level)
+    } else if key == "next" {
+        if m.phase != "in_progress" {
+            fresh(m.seed + 1, min_u64(5, m.level + 1))
+        } else {
+            { ..m, notice: "n" }
+        }
+    } else if key == "hint" {
+        { ..m, notice: "h" }
     } else if m.phase != "in_progress" {
-        m
+        { ..m, notice: if known_action(key) { "e" } else { "u" } }
     } else {
         match route_from_key(key) {
-            Pick(target) => switch_route(m, target, key)
+            Pick(target) =>
+                if target == m.route {
+                    { ..m, notice: "s" }
+                } else {
+                    switch_route(m, target, key)
+                }
             None =>
                 if key == "c" {
                     rest_at_camp(m)
-                } else {
-                    pair = m.left == m.right
-                    rope = key == "x" and m.ropes > 0 and !pair
-                    if key == "a" or key == "d" or rope {
-                        climb_pitch(m, key, rope)
+                } else if key == "x" {
+                    if m.ropes > 0 and m.left != m.right {
+                        climb_pitch(m, key, Bool.True)
                     } else {
-                        m
+                        { ..m, notice: "r" }
                     }
+                } else if key == "a" or key == "d" {
+                    climb_pitch(m, key, Bool.False)
+                } else {
+                    { ..m, notice: "u" }
                 }
         }
     }
@@ -666,9 +801,9 @@ breakdown_block = |m| {
     r_speed = rival_speed_bonus(m)
     r_total = rival_score(m)
     banner =
-        if m.phase == "summited" { "THREE SUMMITS!  ${verdict(m)}" }
-        else if m.phase == "fallen" { "FALLEN! Reverted to camp.  ${verdict(m)}" }
-        else { "NIGHT FELL.  ${verdict(m)}" }
+        if m.phase == "summited" { "YOU WIN — THREE SUMMITS!  Points: ${verdict(m)}" }
+        else if m.phase == "fallen" { "YOU LOSE — FALLEN! Reverted to camp.  Points: ${verdict(m)}" }
+        else { "YOU LOSE — NIGHT FELL.  Points: ${verdict(m)}" }
     row1 = "Steps ${p_steps.to_str()} vs ${m.rival_steps.to_str()}   Peaks(x5) ${(p_peaks * 5).to_str()} vs ${(r_peaks * 5).to_str()}   Speed ${p_speed.to_str()} vs ${r_speed.to_str()}"
     row2 = "Bonus ${p_bonus.to_str()} vs ${m.rival_bonus.to_str()}   Camps ${m.camps.to_str()}  Lost ${m.lost_steps.to_str()}   TOTAL ${p_total.to_str()} vs ${r_total.to_str()}"
     "--- ${banner} ---\n${row1}\n${row2}"
@@ -688,19 +823,24 @@ view = |m| {
     camp_alt = altitude_m(steps(m.camp_climbs))
     r_alt = altitude_m(m.rival_steps)
     r_camp_alt = altitude_m(m.rival_camp)
-    header = "SUMMIT DICE   Score ${score(m).to_str()}   Pitch ${m.pitches.to_str()}/${max_pitches.to_str()}   Alt ${alt.to_str()}m (Camp ${camp_alt.to_str()}m)"
+    header = "SUMMIT DICE Lv${m.level.to_str()}   Score ${score(m).to_str()}   Pitch ${m.pitches.to_str()}/${pitch_limit(m).to_str()}   Alt ${alt.to_str()}m (Camp ${camp_alt.to_str()}m)"
+    goal = "GOAL: peak ${peak_target.to_str()} trails (3 steps each) within ${pitch_limit(m).to_str()} pitches, before a fall or nightfall; outscore the rival."
     wx = "Weather ${weather_name(w)} (next ${weather_name(next_w)})   Slip ${risk.to_str()}% (rope ${rope_risk.to_str()}%)   Slips ${m.slips.to_str()}/${max_slips.to_str()}"
     av_warn = if m.route == Ridge and w == Blizzard { "  !AVALANCHE!" } else { "" }
     dice = "Dice [${m.left.to_str()}] [${m.right.to_str()}]   Ropes ${m.ropes.to_str()}/${max_ropes.to_str()}   Stam ${m.stamina.to_str()}/${max_stamina.to_str()}   Peaks ${peaks(m.climbs).to_str()}/${peak_target.to_str()}"
     bonuses = "Camps ${m.camps.to_str()}   Cache ${(m.glacier_pitches % 2).to_str()}/2   Ridge+${m.route_bonus.to_str()}   Gear+${m.gear_bonus.to_str()}${av_warn}"
     rival = "Rival Alt ${r_alt.to_str()}m (Camp ${r_camp_alt.to_str()}m)  Peaks ${rival_peaks(m).to_str()}/${peak_target.to_str()}  ${route_short(m.rival_route)}  Stam ${m.rival_stamina.to_str()}  Score ${rival_score(m).to_str()} [${m.rival_phase}]"
-    tip =
-        if m.phase != "in_progress" { breakdown_block(m) }
-        else if m.stamina == 0 { "WARNING: Exhausted! Camp (C) now or next climb falls!" }
-        else if m.left == m.right { "Doubles! Either die climbs twice.  ${m.last_event}" }
-        else { m.last_event }
-    controls = "A left  D right  X rope  C camp/rest  1/2/3 route  reset"
-    "${header}\n${wx}\n${route_line(m.route)}\nTrail   1     2     3     4     5     6\n${bars}\n${locks}\n${dice}\n${bonuses}\n${rival}\n${tip}\n${controls}"
+    notice_line = if m.notice == "" { "" } else { "\n${notice_text(m)}" }
+    danger = danger_text(m)
+    danger_line = if danger == "" { "" } else { "\n${danger}" }
+    end_line =
+        if m.phase != "in_progress" {
+            "\n${breakdown_block(m)}\nPress [Next] for the next, harder mountain or [Rematch] to retry this seed and level."
+        } else {
+            ""
+        }
+    controls = "Buttons: [Left] [Right] [Rope] [Camp] [Sheltered] [Glacier] [Ridge] [Hint] [Rematch] [Next]"
+    "${header}\n${goal}\n${wx}\n${route_line(m.route)}\nTrail   1     2     3     4     5     6\n${bars}\n${locks}\n${dice}\n${bonuses}\n${rival}\nEvent: ${m.last_event}${notice_line}${danger_line}${end_line}\n${controls}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -709,8 +849,12 @@ layout = |m, width, _height|
         w = weather_at(m.seed, m.pitches)
         risk = base_slip_threshold(m.route, w) * 10
         row = List.fold(m.climbs, "T", |s, h| "${s} ${h.to_str()}")
-        end_line = if m.phase != "in_progress" { "\n${verdict(m)} Y:${score(m).to_str()} R:${rival_score(m).to_str()}" } else { "" }
-        "SUMMIT DICE S:${score(m).to_str()} P:${m.pitches.to_str()}/12\n${weather_name(w)} ${route_short(m.route)} Risk:${risk.to_str()}%\n${row}  Lk:${steps(m.camp_climbs).to_str()}\nD:${m.left.to_str()}-${m.right.to_str()} R:${m.ropes.to_str()} St:${m.stamina.to_str()} Sl:${m.slips.to_str()}/3\nRival:${m.rival_steps.to_str()}s/${rival_score(m).to_str()}p (${rival_peaks(m).to_str()}^)${end_line}\nA/D/X climb C camp 1/2/3 route"
+        outcome_word = if m.phase == "summited" { "YOU WIN" } else { "YOU LOSE" }
+        end_line = if m.phase != "in_progress" { "\n${outcome_word} ${verdict(m)} Y:${score(m).to_str()} R:${rival_score(m).to_str()} [Next]/[Rematch]" } else { "" }
+        notice_line = if m.notice == "" { "" } else { "\n${notice_text(m)}" }
+        danger = danger_text(m)
+        danger_line = if danger == "" { "" } else { "\n${danger}" }
+        "SUMMIT DICE Lv${m.level.to_str()} S:${score(m).to_str()} P:${m.pitches.to_str()}/${pitch_limit(m).to_str()} Goal:3 peaks\n${weather_name(w)} ${route_short(m.route)} Risk:${risk.to_str()}%\n${row}  Lk:${steps(m.camp_climbs).to_str()}\nD:${m.left.to_str()}-${m.right.to_str()} R:${m.ropes.to_str()} St:${m.stamina.to_str()} Sl:${m.slips.to_str()}/3\nRival:${m.rival_steps.to_str()}s/${rival_score(m).to_str()}p (${rival_peaks(m).to_str()}^)${notice_line}${danger_line}${end_line}\nButtons: [Left] [Right] [Rope] [Camp] [Hint]"
     } else {
         view(m)
     }
@@ -727,7 +871,7 @@ records = |m| {
     v = verdict(m)
     summary = "Summit Dice ${m.phase}, ${count.to_str()} peaks in ${m.pitches.to_str()} pitches (${v})"
     result = "{\"app_id\":\"summit-dice\",\"result_kind\":\"completion\",\"players\":[\"climber\"],\"score\":${points.to_str()},\"outcome\":\"${m.phase}\",\"summary\":\"${summary}\"}"
-    "{\"peaks\":${count.to_str()},\"steps\":${total_steps.to_str()},\"pitches\":${m.pitches.to_str()},\"ropes\":${m.ropes.to_str()},\"score\":${points.to_str()},\"route\":\"${route_name(m.route)}\",\"weather\":\"${weather_name(w)}\",\"stamina\":${m.stamina.to_str()},\"camps\":${m.camps.to_str()},\"camp_steps\":${camp_total.to_str()},\"slips\":${m.slips.to_str()},\"avalanches\":${m.avalanches.to_str()},\"gear_caches\":${m.gear_caches.to_str()},\"route_bonus\":${m.route_bonus.to_str()},\"gear_bonus\":${m.gear_bonus.to_str()},\"lost_steps\":${m.lost_steps.to_str()},\"altitude_m\":${altitude_m(total_steps).to_str()},\"rival_steps\":${m.rival_steps.to_str()},\"rival_peaks\":${r_peaks.to_str()},\"rival_camp\":${m.rival_camp.to_str()},\"rival_score\":${r_score.to_str()},\"rival_outcome\":\"${m.rival_phase}\",\"verdict\":\"${v}\",\"app_result\":${result}}"
+    "{\"peaks\":${count.to_str()},\"steps\":${total_steps.to_str()},\"pitches\":${m.pitches.to_str()},\"ropes\":${m.ropes.to_str()},\"score\":${points.to_str()},\"route\":\"${route_name(m.route)}\",\"weather\":\"${weather_name(w)}\",\"stamina\":${m.stamina.to_str()},\"camps\":${m.camps.to_str()},\"camp_steps\":${camp_total.to_str()},\"slips\":${m.slips.to_str()},\"avalanches\":${m.avalanches.to_str()},\"gear_caches\":${m.gear_caches.to_str()},\"route_bonus\":${m.route_bonus.to_str()},\"gear_bonus\":${m.gear_bonus.to_str()},\"lost_steps\":${m.lost_steps.to_str()},\"altitude_m\":${altitude_m(total_steps).to_str()},\"rival_steps\":${m.rival_steps.to_str()},\"rival_peaks\":${r_peaks.to_str()},\"rival_camp\":${m.rival_camp.to_str()},\"rival_score\":${r_score.to_str()},\"rival_outcome\":\"${m.rival_phase}\",\"level\":${m.level.to_str()},\"notice\":\"${m.notice}\",\"verdict\":\"${v}\",\"app_result\":${result}}"
 }
 
 number : List(U8), U64, U64 -> U64
@@ -740,32 +884,83 @@ number = |bytes, start, len|
 play : Model, Str -> Model
 play = |start, tape| Tape.play(start, tape, |m, key| update(m, 1, key))
 
+
+# Legacy snapshots are exactly "M1" + 4-digit seed offset + tape path and
+# restore unchanged. New state rides in an additive "~<level><notice>"
+# suffix (notice code optional), present only when level > 1 or a notice
+# is showing, so level-1 notice-free snapshots stay byte-identical.
 snapshot : Model -> Str
-snapshot = |m| "M1${(m.seed + 1000).to_str()}${m.path}"
+snapshot = |m| {
+    base = "M1${(m.seed + 1000).to_str()}${m.path}"
+    if m.level <= 1 and m.notice == "" {
+        base
+    } else {
+        "${base}~${m.level.to_str()}${m.notice}"
+    }
+}
+
+valid_notice_code : Str -> Bool
+valid_notice_code = |code|
+    code == "" or code == "u" or code == "r" or code == "s"
+    or code == "e" or code == "n" or code == "h"
 
 restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
     n = List.len(bytes)
-    if n < 6 or n > 30 {
+    tilde = List.fold_with_index(bytes, 999, |acc, b, i|
+        if b == 126 and acc == 999 { i } else { acc })
+    base_len = if tilde == 999 { n } else { tilde }
+    suffix_len = n - base_len
+    level =
+        if tilde == 999 { 1 }
+        else if suffix_len >= 2 { number(bytes, base_len + 1, 1) }
+        else { 0 }
+    code =
+        if tilde != 999 and suffix_len == 3 {
+            RocText.text_of(List.sublist(bytes, { start: base_len + 2, len: 1 }))
+        } else {
+            ""
+        }
+    shape_ok =
+        base_len >= 6 and base_len <= 30
+        and (tilde == 999 or suffix_len == 2 or suffix_len == 3)
+        and level >= 1 and level <= 5
+        and valid_notice_code(code)
+    if !shape_ok {
         init(0)
     } else {
         seed = (number(bytes, 2, 4) + 5000) % 6000
-        result = play(init(seed), RocText.text_of(List.drop_first(bytes, 6)))
-        if snapshot(result) == text { result } else { init(0) }
+        played = play(fresh(seed, level), RocText.text_of(List.sublist(bytes, { start: 6, len: base_len - 6 })))
+        plausible =
+            code == "" or code == "u" or code == "h" or code == "s"
+            or (code == "e" and played.phase != "in_progress")
+            or (code == "n" and played.phase == "in_progress")
+            or (code == "r" and (played.ropes == 0 or played.left == played.right))
+        result = { ..played, notice: code }
+        if plausible and snapshot(result) == text { result } else { init(0) }
     }
 }
 
 # --- Core compatibility & invariant tests ---
-expect play(init(9), "zw?") == init(9)
+expect {
+    junk = play(init(9), "zw")
+    junk.notice == "u" and junk.pitches == 0 and junk.climbs == init(9).climbs
+    and restore(snapshot(junk)) == junk
+}
 expect {
     split = play(init(0), "xdx")
-    split.climbs == [0, 2, 0, 0, 3, 0] and split.ropes == 0 and play(split, "x") == split and restore(snapshot(split)) == split
+    no_rope = play(split, "x")
+    split.climbs == [0, 2, 0, 0, 3, 0] and split.ropes == 0
+    and no_rope.notice == "r" and no_rope.climbs == split.climbs and no_rope.pitches == split.pitches
+    and restore(snapshot(no_rope)) == no_rope and restore(snapshot(split)) == split
 }
 expect {
     twin = init(4415)
     pair = { ..twin, left: 3, right: 3 }
-    play(pair, "x") == pair and play(pair, "a").climbs == [0, 0, 2, 0, 0, 0]
+    refused = play(pair, "x")
+    refused.notice == "r" and refused.climbs == pair.climbs and refused.pitches == pair.pitches
+    and play(pair, "a").climbs == [0, 0, 2, 0, 0, 0]
 }
 expect {
     start = init(0)
@@ -775,7 +970,12 @@ expect {
 summits = play(init(0), "xdxddddaa")
 expect summits.phase == "summited" and summits.pitches == 9 and summits.climbs == [3, 3, 1, 2, 3, 0]
 expect score(summits) == 33 and restore(snapshot(summits)) == summits
-expect play(summits, "adx") == summits and update(summits, 1, "reset") == init(0)
+expect {
+    late_try = play(summits, "a")
+    late_try.notice == "e" and late_try.phase == "summited" and late_try.climbs == summits.climbs
+    and update(summits, 1, "reset") == init(0)
+    and snapshot(summits) == "M11000xdxddddaa" and restore("M11000xdxddddaa") == summits
+}
 expect restore("${snapshot(summits)}a") == init(0) and restore("M11001?") == init(0)
 expect update(play(init(6101), "a"), 1, "reset") == init(6101)
 
@@ -907,4 +1107,59 @@ expect {
     slip_trail([0, 2, 0, 0, 3, 0], [0, 2, 0, 0, 3, 0], 5) == [0, 2, 0, 0, 3, 0]
 }
 
-
+# Arcade-quarter pass: buttons verbatim, case-insensitive aliases,
+# notices instead of silent input, hint, win/lose to completion,
+# escalating Next, setup-preserving Rematch, anti-farm bonuses.
+expect update(init(0), 1, "left") == update(init(0), 1, "a")
+    and update(init(0), 1, "LEFT") == update(init(0), 1, "a")
+    and update(init(0), 1, "[Rope]") == update(init(0), 1, "x")
+    and update(init(0), 1, "Camp") == update(init(0), 1, "c")
+    and update(init(0), 1, "GLACIER") == update(init(0), 1, "2")
+    and Str.contains(view(init(0)), "Buttons: [Left] [Right] [Rope] [Camp] [Sheltered] [Glacier] [Ridge] [Hint] [Rematch] [Next]")
+    and Str.contains(view(init(0)), "GOAL:")
+expect {
+    # Win to completion, with explicit WIN wording.
+    v_win = view(summits)
+    summits.phase == "summited" and Str.contains(v_win, "YOU WIN") and Str.contains(v_win, "[Next]")
+}
+expect {
+    # Lose to completion at nightfall; Next escalates, Rematch keeps setup.
+    night = play(init(0), "cccccccccccc")
+    nxt = update(night, 1, "Next")
+    retry = update(nxt, 1, "Rematch")
+    night.phase == "nightfall" and night.pitches == 12 and score(night) == 0
+    and Str.contains(view(night), "YOU LOSE")
+    and nxt.level == 2 and nxt.seed == 1 and Str.contains(view(nxt), "Pitch 0/11")
+    and restore(snapshot(nxt)) == nxt
+    and retry.level == 2 and retry.seed == 1 and retry.pitches == 0
+}
+expect {
+    # Lose to completion by falling: ten sheltered climbs exhaust stamina,
+    # the eleventh climb falls back to camp.
+    exhausted = play(init(0), "aaaaaaaaaaa")
+    exhausted.phase == "fallen" and exhausted.pitches == 11
+    and Str.contains(view(exhausted), "YOU LOSE")
+}
+expect {
+    # Invalid / early / redundant commands give notices, cost nothing,
+    # and round-trip through snapshots.
+    hinted = update(init(0), 1, "Hint")
+    unknown = update(init(0), 1, "climb")
+    early_next = update(init(0), 1, "next")
+    same_route = update(init(0), 1, "Sheltered")
+    hinted.notice == "h" and hinted.pitches == 0 and score(hinted) == score(init(0))
+    and update(hinted, 1, "hint") == hinted and Str.contains(view(hinted), "Hint:")
+    and unknown.notice == "u" and unknown.pitches == 0 and restore(snapshot(unknown)) == unknown
+    and early_next.notice == "n" and early_next.pitches == 0
+    and same_route.notice == "s" and same_route.pitches == 0
+    and restore("M11000~9") == init(0) and restore("M11000~1z") == init(0)
+}
+expect {
+    # Bonuses cannot be farmed on an already-peaked trail.
+    farm_ridge = update({ ..init(0), climbs: [3, 0, 0, 0, 0, 0], route: Ridge, rng: 1, left: 1, right: 2 }, 1, "a")
+    farm_glc = update({ ..init(0), climbs: [3, 0, 0, 0, 0, 0], route: Glacier, glacier_pitches: 1, left: 1, right: 2 }, 1, "a")
+    farm_ridge.route_bonus == 0 and steps(farm_ridge.climbs) == 3
+    and farm_glc.gear_caches == 0 and farm_glc.glacier_pitches == 1 and farm_glc.gear_bonus == 0
+}
+expect Str.contains(view({ ..init(0), slips: 2 }), "DANGER: one more slip")
+    and Str.contains(view({ ..init(0), pitches: 11 }), "last pitch before nightfall")
