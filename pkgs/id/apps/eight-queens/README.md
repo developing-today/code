@@ -4,11 +4,12 @@ Place 8 queens on an 8×8 board so that no queen attacks another — no two shar
 
 ## Play
 
-- Send two digits `rc` (row and column, each 0–7) to place a queen on that square; send the same square again to remove it.
-- The board shows the queens, how many are placed, and how many attacking pairs (conflicts) remain.
-- `undo` removes the last queen placed; `reset` clears the board.
-- When all 8 queens stand with zero conflicts, the solution is recorded. The save keeps every distinct solution you have found, so the counter tracks how many of the 92 you have found across sessions.
+- Move the `[]` cursor with WASD or the arrow keys; `x` (or Space/Enter) places or removes a queen there. `h`/`hint` jumps the cursor to a safe square for a points cost. Sending two digits `rc` (row and column, each 0–7) still toggles that square directly.
+- Attacked squares are shaded `x`, and a DANGER line calls out attacking pairs — or warns when the cursor square itself is attacked — before you commit. The goal line tracks queens placed (`[QQQ-----] 3/8`), solutions found, and the score at stake.
+- `undo` removes the last queen placed; `restart` (or `reset`) clears the board for the current round.
+- Solving shows a win banner with a grade (S for a flawless eight-move, no-hint solve; then A/B/C) and the round score: 1000 − 10/move − 50/hint in round 1, floor 100. Send `next` to bank that score and start the next round on a fresh board — each round adds 200 to the base score but charges 5 more per move and 25 more per hint, so later rounds reward cleaner solves. `next` before a solve does nothing.
+- The save keeps every distinct solution you have found, so the counter tracks how many of the 92 you have found across sessions. The view's last line declares the button row (`[w] [a] [s] [d] [x] [h] [undo] [restart] [next]`) the host deck builds; every label is a command the game accepts verbatim.
 
 ## Portability
 
-This pure solo puzzle (`purity = "pure"`, `permissions = []`, `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"`, 10 inline `expect` tests in `game/Game.roc`) has no timer or network seats and targets all 8 platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) at web route `/eight-queens` with `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/eight-queens-web.wasm"`. The save stores the placed queens in move order plus the found-solution keys (each key is the queen's column for rows 0–7). Loading replays the placements and checks the exact encoding; bad data restarts with an empty board.
+This pure solo puzzle (`purity = "pure"`, `permissions = []`, `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"`, 27 inline `expect` tests in `game/Game.roc`) has no timer or network seats and targets all 8 platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) at web route `/eight-queens` with `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/eight-queens-web.wasm"`. The save stores the placed queens in move order plus the found-solution keys (each key is the queen's column for rows 0–7) in the legacy `Q1<placed>:<found>` format; once `next` has banked a score, an optional `;<round>.<banked>` suffix is appended, and legacy saves without it restore as round 1 with nothing banked. Loading replays the placements and checks the exact encoding; bad data restarts with an empty board.

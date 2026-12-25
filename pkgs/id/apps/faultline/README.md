@@ -10,9 +10,10 @@ A five-stage tectonic grid puzzle-strategy game on a 13 × 9 mine map. Reach all
 | `x`             | Wait one turn (advances faults and aftershock countdown)                                     |
 | `b`             | Place a brace/strut (`B`) at your current tile (costs 1 brace, 0 air, does not advance turn) |
 | `u`             | Undo the last brace placed (refunds 1 brace until locked in by an aftershock)                |
-| `n` / `next`    | Advance to the next stage after rescuing all three miners                                    |
+| `n` / `next`    | Advance after a rescue; retry the stage after a loss; after stage 5, start a new cycle with faults shifted |
+| `hint` / `h` / `help` | Reveal brace/objective advice (which hub to brace, or nearest miner heading); costs 25 score each and forfeits Gold |
 | `1` – `5`       | Jump directly to a campaign stage (keeps seed shift and cleared mask)                        |
-| `reset`         | Restart the current stage (keeps seed shift and cleared mask)                                |
+| `reset` / `retry` | Restart the current stage (keeps seed shift and cleared mask)                              |
 | `records`       | (`roc-stdio` wrapper only) Render the `Game.program.records` JSON instead of the board view  |
 
 ## Campaign Stages
@@ -33,11 +34,13 @@ Each seed shifts fault starting positions and quake schedules deterministically 
 - **Aftershock forecast**: The header and status line always preview the next quake countdown (`Q:<n>`), vector (`N^`, `E>`, `Sv`, `W<`), epicenter (`cXrY`), and magnitude. When `Q:1` (`QUAKE NEXT`), the board previews the epicenter (`*`), unbraced collapse wave (`~`), and braced tiles that will stop the wave (`=`).
 - **Chain collapses & bracing**: When a quake fires, the shockwave travels along its vector and branches across orthogonally adjacent fracture veins (`%`), turning unbraced cells into cave-in rubble (`R`, costing 3 air to re-dig). Caught on a collapsing tile? You lose 6 air (fatal if air ≤ 6) and 10 extra structural integrity. Placing a brace (`B`) halts propagation through that tile and blocks downstream collapse. Braces tested by an aftershock lock in and can no longer be undone with `u`.
 - **Air economy**: Solid ground (`:`), miners, and air tanks cost 2 air to excavate; open tunnels (`.`) and waiting cost 1; rubble (`R`) costs 3. Air tanks (`T`) restore 12 air once. Reaching `H` with all 3 miners on your last breath counts.
+- **Goal, danger, and feedback lines**: The view always shows a goal/score/medal-pace line (`crew n/3 -> H`, current score, Gold/Silver/Bronze pace with hub-brace/blocked/used counts), a `DANGER:` line when a quake is imminent (naming the unbraced hub, or confirming a brace will block), the player stands in the collapse/fault path, integrity ≤ 30%, or air ≤ 12, and a feedback line explaining why an action would fail right now (e.g. bracing the lift, no braces left) plus the valid command set — unknown commands are ignored. A declared button row (`[w] [a] [s] [d] [x] [b] [u] [hint] [next] [reset]` in play, `[next] [reset] [1] [2] [3] [4] [5]` after a stage ends) lets the host controls deck build buttons; the text box / terminal send the same commands, and word/uppercase aliases (`north`, `wait`, `brace`, `undo`, `W`, …) normalize to the canonical command.
+- **Hints**: `hint` reveals which quake hub to brace (or the nearest miner's heading / return-to-lift advice). Each hint costs 25 score and forfeits Gold (Silver/Bronze remain available); hints are recorded in the replay path, so snapshots reproduce them exactly.
 - **Structural integrity & medals**: Integrity starts at `100%` and drops `5%` per newly collapsed cell (`+10%` per cave-in hit on the player). Rescued stages earn:
-  - **Gold**: `braces_used ≤ par_braces`, all par braces placed on quake hubs, `blocked_waves ≥ par_braces`, and `0` cave-ins (first-cycle waves fire before any brace can reach them, so integrity loss is unavoidable and no longer gates Gold)
+  - **Gold**: `braces_used ≤ par_braces`, all par braces placed on quake hubs, `blocked_waves ≥ par_braces`, `0` cave-ins, and no hints taken (first-cycle waves fire before any brace can reach them, so integrity loss is unavoidable and no longer gates Gold)
   - **Silver**: `braces_used ≤ par_braces + 1` and (at least one hub brace or `integrity ≥ 60%`)
   - **Bronze**: any other valid rescue
-- **Scoring**: `100 × saved + 25 × blocked_waves + rescue_bonus (100 + air + integrity) + medal_bonus (Gold 150 / Silver 75 / Bronze 25)`.
+- **Scoring**: `100 × saved + 25 × blocked_waves + rescue_bonus (100 + air + integrity) + medal_bonus (Gold 150 / Silver 75 / Bronze 25) − 25 × hints` (floored at 0).
 
 ## Symbol Legend
 
@@ -59,8 +62,8 @@ Each seed shifts fault starting positions and quake schedules deterministically 
 ## Records, Wants, and Snapshots
 
 - **`wants`**: Returns `{"v":1,"subscribe":[],"requests":[]}` (pure, zero host clock or capability requests).
-- **`records`**: Emits JSON with `air`, `saved`, `turns`, `stage`, `stages_cleared`, `braces`, `braces_used`, `par_braces`, `integrity`, `blocked`, `collapses`, `medal` (`"Gold" | "Silver" | "Bronze" | "none"`), `quake_in`, `quake_vec` (`"<dir>@c<col>r<row>"`), and `app_result` (`app_id: "faultline"`, `result_kind: "completion"`, `players: ["guide"]`, `outcome` in `"in_progress" | "rescued" | "crushed" | "out_of_air"`, `score`, `summary`).
-- **Snapshots** (`max_path_bytes = 180`, path bytes limited to `w`, `a`, `s`, `d`, `x`, `b`, `u`):
+- **`records`**: Emits JSON with `air`, `saved`, `turns`, `stage`, `stages_cleared`, `braces`, `braces_used`, `par_braces`, `integrity`, `blocked`, `collapses`, `hints`, `medal` (`"Gold" | "Silver" | "Bronze" | "none"`), `quake_in`, `quake_vec` (`"<dir>@c<col>r<row>"`), and `app_result` (`app_id: "faultline"`, `result_kind: "completion"`, `players: ["guide"]`, `outcome` in `"in_progress" | "rescued" | "crushed" | "out_of_air"`, `score`, `summary`).
+- **Snapshots** (`max_path_bytes = 180`, path bytes limited to `w`, `a`, `s`, `d`, `x`, `b`, `u`, plus `h` for a paid hint; legacy saves without `h` restore exactly as before):
   - `F1<shift:2><path>` (`4..=184` bytes, `shift` `00..=12`): classic Stage 1 replay snapshot (used when `stage == 1` and `cleared == 0`).
   - `F2<stage:1><shift:2><cleared:2><path>` (`7..=187` bytes, `stage` `1..=5`, `shift` `00..=12`, `cleared` bitmask `00..=31`): full multi-stage campaign replay snapshot.
 
@@ -76,7 +79,7 @@ Declared in `app.toml`:
 
 Build and test commands (from `pkgs/id/`):
 
-- `roc test apps/faultline/game/main.roc` — runs the 54 inline `expect` tests in `game/Game.roc` covering classic evacuation, cascade determinism, live brace interception, undo locking, campaign progression, medals, responsive layout, and F1/F2 round-trips.
+- `roc test apps/faultline/game/main.roc` — runs the 84 inline `expect` tests in `game/Game.roc` covering classic evacuation, cascade determinism, live brace interception, undo locking, campaign progression, medals, responsive layout, F1/F2 round-trips, declared buttons, goal/danger/feedback lines, paid hints, and next-after-loss/new-cycle progression.
 - `apps/faultline/program/build.sh` — builds the `roc-world` target.
 - `apps/faultline/web/build.sh` — builds `web/faultline-web.wasm`.
 - `apps/faultline/stdio/build.sh` — builds the `roc-stdio` binary.

@@ -6,6 +6,15 @@ import lib.RocList
 
 # Fish Tank: keep a small aquarium healthy for eight days.
 #
+# Goal: keep at least one fish alive through day 8 (beat 240) for a win;
+# losing every fish ends the tank early. Score grades the tank S/A/B/C/D,
+# or F when every fish is gone. After the tank ends, Next starts a fresh
+# tank on the next seed - one level harder after a win, the same level
+# after a loss. Hint gives contextual advice, DANGER lines warn before
+# dirt or hunger reaches failure, and refused actions explain themselves
+# in the note line. The view declares a button row ([Feed] [Clean] ...)
+# whose labels, lowercased, are the same commands the text box accepts.
+#
 # Fish swim back and forth, drift toward the middle of the school and grow
 # hungrier every beat. A fish at hunger 40 or more swims to the nearest food
 # pellet; a pellet eases its hunger by 40, and a fish that reaches 100
@@ -16,9 +25,12 @@ import lib.RocList
 # seed, so the same seed and the same inputs always give the same tank.
 Fish : { x : U64, y : U64, dir : U64, hunger : U64 }
 Pellet : { x : U64, y : U64, age : U64 }
+# note is transient feedback (hint text or why an action was refused).
+# It is not part of the snapshot tape: restoring a snapshot rebuilds the
+# tank exactly and leaves the note blank.
 Model : {
     seed : U64, difficulty : U64, fish : List(Fish), pellets : List(Pellet), plants : List(U64), dirt : U64,
-    cleans : U64, feed : U64, cursor : U64, rng : U64, clock : U64, running : Bool, born : U64, died : U64, phase : Str, path : Str,
+    cleans : U64, feed : U64, cursor : U64, rng : U64, clock : U64, running : Bool, born : U64, died : U64, phase : Str, path : Str, note : Str,
 }
 
 Game := {}.{
@@ -103,7 +115,7 @@ start = |seed, difficulty| {
     stocked = stock(difficulty, { rng: s + 1, fish: [], plants: List.repeat(0, columns), placed: 0 })
     {
         seed: s, difficulty, fish: stocked.fish, pellets: [], plants: stocked.plants, dirt: 10, cleans: 3, feed: 4 + 2 * difficulty, cursor: columns / 2,
-        rng: stocked.rng, clock: 0, running: Bool.False, born: 0, died: 0, phase: "in_progress", path: "",
+        rng: stocked.rng, clock: 0, running: Bool.False, born: 0, died: 0, phase: "in_progress", path: "", note: "",
     }
 }
 
@@ -234,25 +246,97 @@ tick = |m| {
 plant_count : Model -> U64
 plant_count = |m| List.count_if(m.plants, |h| h > 0)
 
+## A win is an ended tank with fish still alive; an ended tank with no
+## fish is a loss, whenever it happens.
+survived : Model -> Bool
+survived = |m| m.phase == "ended" and !List.is_empty(m.fish)
+
+max_hunger : Model -> U64
+max_hunger = |m| List.fold(m.fish, 0, |worst, f| if f.hunger > worst { f.hunger } else { worst })
+
+## Beats until the feed tin refills one pellet (the refill lands on the
+## tick whose starting clock is a positive multiple of 10).
+refill_in : Model -> U64
+refill_in = |m| if m.clock == 0 { 11 } else if m.clock % 10 == 0 { 1 } else { 11 - (m.clock % 10) }
+
+## After a win the next tank is one level harder (Hard stays Hard);
+## after a loss it retries the same level. Either way it is a fresh
+## tank on the next seed, with a fresh tape, so its snapshot is an
+## ordinary FT1 header for the new tank.
+next_difficulty : Model -> U64
+next_difficulty = |m| if survived(m) and m.difficulty < 3 { m.difficulty + 1 } else { m.difficulty }
+
+next_tank : Model -> Model
+next_tank = |m| start(m.seed + 1, next_difficulty(m))
+
+## Contextual advice for the Hint command, most urgent first.
+hint_text : Model -> Str
+hint_text = |m| {
+    hunger = max_hunger(m)
+    waits = refill_in(m)
+    if survived(m) { "Hint: Next starts a fresh tank one level harder (Hard stays Hard) on the next seed; Reset replays this seed on Normal." }
+    else if m.phase == "ended" { "Hint: Next starts a fresh tank at this level on the next seed. Feed fish at hunger 40 before they reach 70, and keep dirt under 80." }
+    else if m.path == "" { "Hint: Level changes difficulty before your first move. Plant weeds first - they clean the water and score - feed only hungry fish, then Run." }
+    else if m.dirt >= 80 { "Hint: dirt at ${m.dirt.to_str()}% makes hunger rise three times as fast. Clean now if you can; otherwise plant weeds and feed." }
+    else if hunger >= 70 { "Hint: a fish at hunger ${hunger.to_str()} starves at 100. Move the feeder over it and Feed; hungry fish swim to pellets." }
+    else if m.feed == 0 and hunger >= 40 { "Hint: the tin is empty and refills in ${waits.to_str()} beats. Plant weeds meanwhile and save the next pellet for the hungriest fish." }
+    else if m.dirt >= 50 and m.cleans > 0 { "Hint: dirt at ${m.dirt.to_str()}% is heading for the 80% stress line. Clean, or plant more weeds to clean slowly." }
+    else if m.dirt >= 50 { "Hint: no water changes left, so plant weeds - every 10 beats they clean a third of their total height." }
+    else if m.clock == 0 { "Hint: plant weeds and feed hungry fish while paused, then Run starts the clock." }
+    else if plant_count(m) < 4 { "Hint: plant more weeds (up to 8). They clean the water every 10 beats and score 10 per level." }
+    else if hunger >= 40 { "Hint: hungry fish (hunger 40 or more) swim to pellets. Feed above them; one pellet eases hunger by 40." }
+    else if m.dirt >= 40 { "Hint: breeding needs dirt under 40% and two well-fed fish. Clean or plant to get there." }
+    else { "Hint: keep dirt under 40% and fish well fed so fry are born every 40 beats; save water changes for dirt near 80%." }
+}
+
+## Commands: the button labels lowercased (left, right, feed, plant,
+## clean, run, pause, step, hint, next, level, reset), the original
+## single keys (a d f g c p n v h x, either case), and host beats.
+## Word commands record the same single tape letter as their key, so
+## the snapshot tape alphabet and format are unchanged. A refused
+## action records nothing and explains itself in the note instead.
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
     if key == "reset" { init(m.seed) }
+    else if key == "next" or key == "x" or key == "X" {
+        if m.phase == "ended" { next_tank(m) }
+        else { { ..m, note: "Next tank unlocks when this tank ends - win by surviving day 8, or lose every fish." } }
+    } else if key == "hint" or key == "h" or key == "H" { { ..m, note: hint_text(m) } }
     else if m.phase != "in_progress" or Str.count_utf8_bytes(m.path) >= max_path { m }
     else if RocCap.is_beat(key) { if m.running { tick({ ..m, path: "${m.path}." }) } else { m } }
-    else if key == "n" { if m.running { m } else { tick({ ..m, path: "${m.path}n" }) } }
-    else if key == "p" { { ..m, running: !m.running, path: "${m.path}p" } }
-    else if key == "v" { if m.path == "" { start(m.seed, 1 + m.difficulty % 3) } else { m } }
-    else if key == "a" { if m.cursor > 0 { { ..m, cursor: m.cursor - 1, path: "${m.path}a" } } else { m } }
-    else if key == "d" { if m.cursor + 1 < columns { { ..m, cursor: m.cursor + 1, path: "${m.path}d" } } else { m } }
-    else if key == "f" {
-        if List.len(m.pellets) < 6 and m.feed > 0 { { ..m, feed: m.feed - 1, pellets: List.append(m.pellets, { x: m.cursor, y: 0, age: 0 }), path: "${m.path}f" } } else { m }
-    } else if key == "g" {
-        if (List.get(m.plants, m.cursor) ?? 1) == 0 and plant_count(m) < 8 {
-            { ..m, plants: List.set(m.plants, m.cursor, 1) ?? m.plants, path: "${m.path}g" }
-        } else { m }
-    } else if key == "c" {
-        if m.cleans > 0 { { ..m, dirt: (if m.dirt > 30 { m.dirt - 30 } else { 0 }), cleans: m.cleans - 1, path: "${m.path}c" } } else { m }
-    } else { m }
+    else if key == "n" or key == "N" or key == "step" {
+        if m.running { { ..m, note: "Already running - Pause first, then Step one beat at a time." } }
+        else { tick({ ..m, note: "", path: "${m.path}n" }) }
+    } else if key == "p" or key == "P" { { ..m, running: !m.running, note: "", path: "${m.path}p" } }
+    else if key == "run" {
+        if m.running { { ..m, note: "Already running - Pause stops the clock." } }
+        else { { ..m, running: Bool.True, note: "", path: "${m.path}p" } }
+    } else if key == "pause" {
+        if m.running { { ..m, running: Bool.False, note: "", path: "${m.path}p" } }
+        else { { ..m, note: "Already paused - Run starts the clock, Step advances one beat." } }
+    } else if key == "v" or key == "V" or key == "level" {
+        if m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
+        else { { ..m, note: "Level only changes before the first move - Reset, then Level." } }
+    } else if key == "a" or key == "A" or key == "left" {
+        if m.cursor > 0 { { ..m, cursor: m.cursor - 1, note: "", path: "${m.path}a" } }
+        else { { ..m, note: "Feeder is already at the left edge." } }
+    } else if key == "d" or key == "D" or key == "right" {
+        if m.cursor + 1 < columns { { ..m, cursor: m.cursor + 1, note: "", path: "${m.path}d" } }
+        else { { ..m, note: "Feeder is already at the right edge." } }
+    } else if key == "f" or key == "F" or key == "feed" {
+        if List.len(m.pellets) >= 6 { { ..m, note: "Cannot feed: 6 pellets are already in the water - wait for the fish to eat." } }
+        else if m.feed == 0 {
+            waits = refill_in(m)
+            { ..m, note: "Cannot feed: the tin is empty - it refills one pellet in ${waits.to_str()} beats." }
+        } else { { ..m, feed: m.feed - 1, pellets: List.append(m.pellets, { x: m.cursor, y: 0, age: 0 }), note: "", path: "${m.path}f" } }
+    } else if key == "g" or key == "G" or key == "plant" {
+        if (List.get(m.plants, m.cursor) ?? 1) != 0 { { ..m, note: "Cannot plant: a weed already grows below the feeder - move Left or Right." } }
+        else if plant_count(m) >= 8 { { ..m, note: "Cannot plant: the tank already has 8 plants." } }
+        else { { ..m, plants: List.set(m.plants, m.cursor, 1) ?? m.plants, note: "", path: "${m.path}g" } }
+    } else if key == "c" or key == "C" or key == "clean" {
+        if m.cleans > 0 { { ..m, dirt: (if m.dirt > 30 { m.dirt - 30 } else { 0 }), cleans: m.cleans - 1, note: "", path: "${m.path}c" } }
+        else { { ..m, note: "Cannot clean: no water changes left - plants clean the water slowly." } }
+    } else { { ..m, note: "Unknown command - try left, right, feed, plant, clean, run, pause, step, hint, next or reset." } }
 
 wants : Model -> Str
 wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 250)
@@ -261,6 +345,42 @@ wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 250
 ## a point for every percent of clean water.
 points : Model -> U64
 points = |m| 100 * List.len(m.fish) + 50 * m.born + 10 * List.fold(m.plants, 0, |sum, h| sum + h) + 100 - m.dirt
+
+## Grade bands scale with the starting school, so Easy and Hard grade
+## alike: points per starting fish. Losing every fish is an F.
+grade : Model -> Str
+grade = |m|
+    if List.is_empty(m.fish) { "F" }
+    else if points(m) / fish_count(m.difficulty) >= 180 { "S" }
+    else if points(m) / fish_count(m.difficulty) >= 150 { "A" }
+    else if points(m) / fish_count(m.difficulty) >= 120 { "B" }
+    else if points(m) / fish_count(m.difficulty) >= 90 { "C" }
+    else { "D" }
+
+warn_add : Str, Bool, Str -> Str
+warn_add = |acc, cond, text|
+    if cond {
+        if acc == "" { text } else { Str.concat(acc, Str.concat("  ", text)) }
+    } else { acc }
+
+## Every live threat at once, worst first, so a player who looks away
+## still sees dirt, hunger, an empty tin and a lone last fish coming.
+danger : Model -> Str
+danger = |m|
+    if m.phase != "in_progress" { "" }
+    else {
+        hunger = max_hunger(m)
+        waits = refill_in(m)
+        d1 = warn_add("", m.dirt >= 80, "DANGER: water is filthy (${m.dirt.to_str()}%) and hunger rises 3x - Clean now.")
+        d2 = warn_add(d1, m.dirt >= 60 and m.dirt < 80, "Warning: dirt ${m.dirt.to_str()}% is rising toward the 80% stress line - Clean or plant.")
+        d3 = warn_add(d2, hunger >= 85, "DANGER: a fish at hunger ${hunger.to_str()} is about to starve at 100 - Feed now.")
+        d4 = warn_add(d3, hunger >= 70 and hunger < 85, "Warning: a fish is starving at hunger ${hunger.to_str()} - Feed it.")
+        d5 = warn_add(d4, m.feed == 0 and hunger >= 40, "DANGER: the feed tin is empty while fish are hungry - it refills in ${waits.to_str()} beats.")
+        d6 = warn_add(d5, hunger >= 40 and List.is_empty(m.pellets) and m.feed > 0, "Warning: hungry fish (hunger ${hunger.to_str()}) and no pellets in the water - Feed.")
+        d7 = warn_add(d6, m.cleans == 0 and m.dirt >= 50, "Warning: no water changes left - plants must clean the water.")
+        d8 = warn_add(d7, List.len(m.fish) == 1, "DANGER: only one fish left - lose it and the tank is lost.")
+        warn_add(d8, List.any(m.pellets, |p| p.age >= 15), "Warning: pellets are rotting on the sand and will foul the water.")
+    }
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -287,27 +407,53 @@ tank = |m| {
     Str.join_with(List.concat(List.prepend(water, " ${pointer}"), ["|${sand}|"]), "\n")
 }
 
+## The goal while playing, and the win/lose verdict with the final
+## score and grade once the tank ends. No square brackets here: only
+## the declared button row may carry them.
+outcome : Model -> Str
+outcome = |m| {
+    beats_left = if m.clock < last_beat { last_beat - m.clock } else { 0 }
+    if survived(m) {
+        nd = next_difficulty(m)
+        "YOU WIN - the tank survived all 8 days. Final score ${points(m).to_str()} pts, grade ${grade(m)}. Next starts a fresh ${Record.level_name(nd)} tank on the next seed."
+    } else if m.phase == "ended" {
+        day = days_cap(m.clock / day_length + 1)
+        "YOU LOSE - every fish is gone by beat ${m.clock.to_str()} (day ${day.to_str()}). Final score ${points(m).to_str()} pts, grade ${grade(m)}. Next starts a fresh ${level(m)} tank on the next seed."
+    } else {
+        "Goal: keep at least one fish alive through day 8 (beat 240) - ${beats_left.to_str()} beats left. Score: 100 per fish, 50 per fry, 10 per plant level, plus clean-water points."
+    }
+}
+
 notice : Model -> Str
 notice = |m|
     if m.phase == "ended" {
-        if List.is_empty(m.fish) { "Every fish is gone. Reset to try again." } else { "Eight days are up. Well kept!" }
+        if survived(m) { "Tank complete. Next for a harder fresh tank, Reset to replay this seed." }
+        else { "Tank lost. Next for a fresh tank at this level, Reset to replay this seed." }
     }
-    else if m.dirt >= 80 { "The water is filthy and the fish are stressed. C changes some water." }
-    else if m.feed == 0 and List.any(m.fish, |f| f.hunger >= 40) { "The feed tin is empty. It refills one pellet every 10 beats." }
-    else if List.any(m.fish, |f| f.hunger >= 70) { "Some fish are starving. F drops food." }
-    else if m.running { "The tank is running. P pauses." }
-    else if m.clock == 0 { "Feed with F, plant with G, then P starts the clock." }
-    else { "Paused. P runs, N steps a beat." }
+    else if m.running { "The tank is running. Pause stops the clock." }
+    else if m.clock == 0 { "Plant weeds, feed hungry fish, then Run starts the clock. Hint gives advice." }
+    else { "Paused. Run resumes, Step advances one beat." }
+
+## The declared button row: the host builds its controls from these
+## labels, and each label lowercased is a command update accepts.
+buttons : Model -> Str
+buttons = |m| {
+    run_label = if m.running { "Pause" } else { "Run" }
+    if m.phase == "ended" { "[Next] [Reset] [Hint]" }
+    else if m.path == "" { "[Left] [Right] [Feed] [Plant] [Clean] [${run_label}] [Step] [Hint] [Level] [Reset]" }
+    else { "[Left] [Right] [Feed] [Plant] [Clean] [${run_label}] [Step] [Hint] [Reset]" }
+}
 
 view : Model -> Str
 view = |m| {
     day = days_cap(m.clock / day_length + 1)
     status = "Fish ${List.len(m.fish).to_str()}  Born ${m.born.to_str()}  Lost ${m.died.to_str()}  Dirt ${m.dirt.to_str()}%  Water changes ${m.cleans.to_str()}  Pellets ${List.len(m.pellets).to_str()}  Feed ${m.feed.to_str()}"
-    hint =
-        if m.phase != "in_progress" { "Reset to try again" }
-        else if m.path == "" { "A/D move  F feed  G plant  C change water  P run  N step  V level" }
-        else { "A/D move  F feed  G plant  C change water  P run  N step" }
-    "FISH TANK  ${level(m)}  day ${day.to_str()} of 8  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${status}\n${tank(m)}\n${notice(m)}\n${hint}"
+    grade_text = if m.phase == "ended" { "grade ${grade(m)}" } else { "grade ${grade(m)} so far" }
+    danger_text = danger(m)
+    danger_line = if danger_text == "" { "" } else { "${danger_text}\n" }
+    note_line = if m.note == "" { "" } else { "${m.note}\n" }
+    keys = "Keys: A/D move  F feed  G plant  C clean  P run/pause  N step  V level before first move  H hint  X next after the tank ends"
+    "FISH TANK  ${level(m)}  day ${day.to_str()} of 8  tick ${m.clock.to_str()}  ${points(m).to_str()} pts  ${grade_text}\n${outcome(m)}\n${status}\n${tank(m)}\n${danger_line}${note_line}${notice(m)}\n${buttons(m)}\n${keys}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -330,7 +476,10 @@ tape_key : Model, Str -> Model
 tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed and the level; the tape holds every accepted
-# input, so restore rebuilds the tank beat by beat.
+# input, so restore rebuilds the tank beat by beat. Word commands record
+# their single tape letter, hint and refused actions record nothing (the
+# note is transient), and Next starts a fresh header and tape, so the
+# FT1 format and legacy tapes restore exactly as before.
 snapshot : Model -> Str
 snapshot = |m| Tape.write("FT1", m.seed, m.difficulty, m.path)
 
@@ -398,4 +547,79 @@ expect {
     m = play(init(0), "ffffff")
     m.feed == 2 and List.len(m.pellets) == 6 and update({ ..m, feed: 0 }, 1, "f").path == m.path
         and play(init(0), repeat("n", 11)).feed == 9 and start(0, 1).feed == 6 and start(0, 3).feed == 10
+}
+
+# Win framing: goal and button row while playing, YOU WIN with the final
+# grade at the end, and Next escalates Normal to Hard on the next seed
+# with a fresh tape that snapshot/restore round-trips.
+expect {
+    won = play(init(0), route_zero)
+    nxt = update(won, 1, "next")
+    Str.contains(view(init(0)), "Goal: keep at least one fish alive through day 8")
+        and Str.contains(view(init(0)), "[Feed]") and Str.contains(view(init(0)), "[Clean]")
+        and Str.contains(view(init(0)), "[Hint]") and !Str.contains(view(init(0)), "[Next]")
+        and Str.contains(view(won), "YOU WIN") and Str.contains(view(won), "grade S")
+        and Str.contains(view(won), "[Next] [Reset] [Hint]") and grade(won) == "S"
+        and nxt.difficulty == 3 and nxt.seed == 1 and nxt.clock == 0 and nxt.path == ""
+        and nxt.phase == "in_progress" and List.len(nxt.fish) == 8 and restore(snapshot(nxt)) == nxt
+}
+# Lose framing: YOU LOSE with grade F, and Next retries the same level
+# on the next seed. Next during play is refused with an explanation.
+expect {
+    lost = play(init(0), "p${beats(239)}")
+    nxt = update(lost, 1, "x")
+    early = update(init(0), 1, "next")
+    Str.contains(view(lost), "YOU LOSE") and Str.contains(view(lost), "grade F") and grade(lost) == "F"
+        and nxt.difficulty == 2 and nxt.seed == 1 and nxt.clock == 0 and List.len(nxt.fish) == 6
+        and restore(snapshot(nxt)) == nxt
+        and Str.contains(early.note, "unlocks when this tank ends") and early.path == "" and early.clock == 0
+}
+# Button-label word commands are exact aliases of the single keys and
+# record the same tape letters.
+expect {
+    running = play(init(0), "p")
+    update(init(0), 1, "feed") == update(init(0), 1, "f")
+        and update(init(0), 1, "clean") == update(init(0), 1, "c")
+        and update(init(0), 1, "plant") == update(init(0), 1, "g")
+        and update(init(0), 1, "left") == update(init(0), 1, "a")
+        and update(init(0), 1, "right") == update(init(0), 1, "d")
+        and update(init(0), 1, "run") == update(init(0), 1, "p")
+        and update(init(0), 1, "step") == update(init(0), 1, "n")
+        and update(init(0), 1, "level") == update(init(0), 1, "v")
+        and update(running, 1, "pause") == update(running, 1, "p")
+        and update(init(0), 1, "F") == update(init(0), 1, "f")
+}
+# Hint is contextual, changes no tank state, and is transient: the
+# snapshot is unchanged and restore leaves the note blank.
+expect {
+    hinted = update(init(0), 1, "hint")
+    filthy = update({ ..init(0), dirt: 85, clock: 5, path: "n" }, 1, "hint")
+    Str.contains(hinted.note, "Hint:") and hinted.path == "" and hinted.clock == 0
+        and snapshot(hinted) == snapshot(init(0)) and restore(snapshot(hinted)).note == ""
+        and Str.contains(filthy.note, "Clean now")
+}
+# Refused actions explain themselves in the note and record nothing:
+# empty tin (with the refill wait), full water, no cleans, occupied
+# planting spot, feeder at the edge, step while running, unknown word.
+expect {
+    full = play(init(0), "ffffff")
+    edge = play(init(0), repeat("a", 15))
+    Str.contains(update({ ..init(0), feed: 0 }, 1, "feed").note, "tin is empty")
+        and Str.contains(update({ ..init(0), feed: 0 }, 1, "feed").note, "11 beats")
+        and Str.contains(update(full, 1, "feed").note, "6 pellets")
+        and Str.contains(update({ ..init(0), cleans: 0 }, 1, "clean").note, "no water changes left")
+        and Str.contains(update(play(init(0), "aaa"), 1, "plant").note, "already grows")
+        and Str.contains(update(edge, 1, "left").note, "left edge")
+        and Str.contains(update(play(init(0), "p"), 1, "step").note, "Pause first")
+        and Str.contains(update(init(0), 1, "bogus").note, "Unknown command")
+        and update({ ..init(0), feed: 0 }, 1, "feed").path == ""
+}
+# DANGER lines fire before failure: filthy water, a fish about to
+# starve, and a lone last fish all show together; a calm tank has none.
+expect {
+    dire = { ..init(0), dirt: 85, fish: [{ x: 0, y: 0, dir: 0, hunger: 90 }] }
+    Str.contains(view(dire), "DANGER: water is filthy")
+        and Str.contains(view(dire), "about to starve")
+        and Str.contains(view(dire), "only one fish left")
+        and !Str.contains(view(init(0)), "DANGER")
 }
