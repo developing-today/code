@@ -416,6 +416,11 @@ expect Debounce.progress_permille(Debounce.arm(50, 0), 50) == Progress(1000)
 expect Debounce.progress_permille(Debounce.arm(50, 100), 40) == Progress(0)
 expect Debounce.progress_permille(Debounce.arm(50, 100), 75) == Progress(250)
 expect Debounce.progress_permille(Debounce.arm(50, 100), 200) == Progress(1000)
+## Oracle: one tick before a nonzero deadline is still incomplete.
+expect Debounce.progress_permille(
+    Debounce.arm(0, 18446744073709551615),
+    18446744073709551614,
+) == Progress(999)
 
 expect {
     capped = Debounce.cap_deadline(Debounce.arm(50, 100), 90)
