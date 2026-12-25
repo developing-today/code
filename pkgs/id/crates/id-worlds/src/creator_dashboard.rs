@@ -498,9 +498,7 @@ impl AuthorDashboard {
             expected.joins_issued = expected.joins_issued.saturating_add(world.joins_issued);
             expected.joins_revoked = expected.joins_revoked.saturating_add(world.joins_revoked);
             expected.program_runs = expected.program_runs.saturating_add(world.program_runs);
-            expected.draft_programs = expected
-                .draft_programs
-                .saturating_add(world.draft_programs);
+            expected.draft_programs = expected.draft_programs.saturating_add(world.draft_programs);
             expected.published_programs = expected
                 .published_programs
                 .saturating_add(world.published_programs);
@@ -858,7 +856,10 @@ mod tests {
 
         let mut dup_worlds: serde_json::Value = serde_json::from_str(&base_json).unwrap();
         let first_world = dup_worlds["worlds"][0].clone();
-        dup_worlds["worlds"].as_array_mut().unwrap().push(first_world);
+        dup_worlds["worlds"]
+            .as_array_mut()
+            .unwrap()
+            .push(first_world);
         dup_worlds["totals"]["worlds"] = serde_json::json!(2);
         dup_worlds["totals"]["joins_issued"] = serde_json::json!(6);
         dup_worlds["totals"]["joins_revoked"] = serde_json::json!(2);

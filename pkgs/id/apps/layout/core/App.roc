@@ -594,9 +594,9 @@ restore = |raw| {
                     Err(_) => init(0)
                     Ok(_) => {
                         breakpoint = normalize_bp(RocJson.get_string_or(obj, "breakpoint", "xl"))
-                        active_page = json_u64_or(obj, "active_page", 0)
+                        active_page = RocJson.get_digits_u64_or(obj, "active_page", 19, 0)
                         focused_slot = RocJson.get_string_or(obj, "focused_slot", "main")
-                        steps = json_u64_or(obj, "steps", 0)
+                        steps = RocJson.get_digits_u64_or(obj, "steps", 19, 0)
                         last_msg = RocJson.get_string_or(obj, "last_msg", "RESTORED")
                         sessions = decode_sessions(obj)
                         {
@@ -827,9 +827,6 @@ decode_sessions = |obj| match RocJson.get(obj, "sessions") {
 }
 
 # --- Wasm32-safe helpers ---
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 drop_prefix_bytes : Str, U64 -> Str
 drop_prefix_bytes = |s, n| {

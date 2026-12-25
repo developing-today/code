@@ -24,7 +24,10 @@ fn relay_observation_is_structurally_unknown_and_never_retains_raw_ip() {
         via_relay: true,
         observed_at: 1_000,
     };
-    assert_eq!(signals_for(&obs, &ForwardTrust::default(), &lookup), [] as [id_core::ip_evidence::IpVerdict; 0]);
+    assert_eq!(
+        signals_for(&obs, &ForwardTrust::default(), &lookup),
+        [] as [id_core::ip_evidence::IpVerdict; 0]
+    );
 
     let evidence = resolve_evidence(Some(&obs), &ForwardTrust::default(), &lookup);
     assert_eq!(

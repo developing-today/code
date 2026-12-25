@@ -3,10 +3,9 @@
 //! (Wave 18 audit, Refs #20785).
 
 use id_worlds::world::{
-    ActivationRecord, ClientRoute, Coordinator, CoordinatorError, DowngradePlan,
-    DowngradeRefusal, ExportReceipt, HandoffOperations, HandoffStage,
-    ImportReceipt, ObserveOutcome, OperationKind, OpsError, ReleaseChange,
-    ReleaseId, RouteDecision, classify_release_change, plan_downgrade,
+    ActivationRecord, ClientRoute, Coordinator, CoordinatorError, DowngradePlan, DowngradeRefusal,
+    ExportReceipt, HandoffOperations, HandoffStage, ImportReceipt, ObserveOutcome, OperationKind,
+    OpsError, ReleaseChange, ReleaseId, RouteDecision, classify_release_change, plan_downgrade,
 };
 use proptest::prelude::*;
 

@@ -30,3 +30,19 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/paycheck-estimator/web/build.s
 nix develop ./pkgs/id --command bash pkgs/id/apps/paycheck-estimator/stdio/build.sh
 node pkgs/id/apps/paycheck-estimator/test-web.mjs
 ```
+
+## Challenge mode
+
+`challenge` (or `challenge <seed>`) starts a seeded 9-round arcade quiz:
+level 1 gross pay per cheque from a salary and pay period, level 2 net
+pay after a withholding percentage, level 3 yearly gross from an hourly
+wage. Answer in whole dollars like `answer 2000` (`$` and commas are
+ignored). Correct answers pay 50 + 50 per level plus a streak bonus; the
+goal is 600 points with 3 lives. `hint` costs 25 points once per round,
+`next` skips a round (after the end it starts the next seed), `restart`
+retries the seed, and `guess` is an alias for `answer`. The view declares
+a `[Challenge] [Hint] [Next] [Help]` button row for the default-controls
+deck, auto text box and Quake terminal. With no challenge running the
+snapshot is exactly the legacy form; a challenge snapshot prefixes its
+numeric state (`challenge-state …`) ahead of the same legacy text, and
+legacy snapshots restore unchanged.

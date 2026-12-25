@@ -205,7 +205,7 @@ start_play = |model| {
 }
 
 holder_of : Model, U64 -> U64
-holder_of = |model, card| List.fold(RocList.indices(4), 0, |found, s| if holds(hand_of(model, s), card) { s } else { found })
+holder_of = |model, card| List.fold(RocList.indices(4), 0, |found, s| if List.contains(hand_of(model, s), card) { s } else { found })
 
 # --- Command dispatch --------------------------------------------------------
 
@@ -368,7 +368,7 @@ handle_pass = |model, args| {
                 { ..model, last_msg: "ERROR: already_passed" }
             } else if List.len(cards) != 3 or List.any(cards, |c| c >= 52) {
                 { ..model, last_msg: "ERROR: pass_three_cards" }
-            } else if !List.all(cards, |c| holds(hand, c)) {
+            } else if !List.all(cards, |c| List.contains(hand, c)) {
                 { ..model, last_msg: "ERROR: not_in_hand" }
             } else if distinct(cards) != 3 {
                 { ..model, last_msg: "ERROR: duplicate_card" }
@@ -397,7 +397,7 @@ exchange = |model| {
     offset = pass_offset(model.hand_no)
     hands = List.map(RocList.indices(4), |s| {
         from = (s + 4 - offset) % 4
-        kept = List.keep_if(hand_of(model, s), |c| !holds(list_at(model.passed, s), c))
+        kept = List.keep_if(hand_of(model, s), |c| !List.contains(list_at(model.passed, s), c))
         sort_cards(List.concat(kept, list_at(model.passed, from)))
     })
     start_play(log({ ..model, hands: hands }, "hand ${U64.to_str(model.hand_no)} cards passed ${pass_word(model.hand_no)}"))
@@ -417,7 +417,7 @@ illegal : Model, U64, U64 -> Str
 illegal = |model, seat, card| {
     hand = hand_of(model, seat)
     first_trick = model.tricks == 0
-    if !holds(hand, card) {
+    if !List.contains(hand, card) {
         "not_in_hand"
     } else {
         match List.first(model.trick) {
@@ -569,7 +569,7 @@ pick_pass = |hand, chosen| {
     if List.len(chosen) == 3 {
         sort_cards(chosen)
     } else {
-        rest = List.keep_if(hand, |c| !holds(chosen, c))
+        rest = List.keep_if(hand, |c| !List.contains(chosen, c))
         best = List.fold(rest, List.first(rest) ?? 0, |acc, c| if pass_danger(c) > pass_danger(acc) { c } else { acc })
         pick_pass(hand, List.append(chosen, best))
     }
@@ -665,7 +665,7 @@ projection = |model, viewer| {
     }
     low = List.fold(model.scores, at(model.scores, 0), |acc, s| if s < acc { s } else { acc })
     leader = List.find_first(RocList.indices(4), |s| at(model.scores, s) == low) ?? 0
-    qs_out = !List.any(model.hands, |h| holds(h, queen_of_spades)) and !List.any(model.trick, |p| p.card == queen_of_spades)
+    qs_out = !List.any(model.hands, |h| List.contains(h, queen_of_spades)) and !List.any(model.trick, |p| p.card == queen_of_spades)
     trick_points = List.fold(model.trick, 0, |acc, p| acc + card_points(p.card))
     banner = if model.phase == "over" {
         ["*** MATCH OVER: ${Str.join_with(List.map(model.winners, seat_name), ",")} wins with ${U64.to_str(low)} - [Next] rematch (seed+1) [Reset] replay ***"]
@@ -899,10 +899,10 @@ parse_card : Str -> U64
 parse_card = |text| Cards.parse_in(text, rank_chars, suit_chars) ?? 52
 
 sort_cards : List(U64) -> List(U64)
-sort_cards = |cards| List.keep_if(RocList.indices(52), |c| holds(cards, c))
+sort_cards = |cards| List.keep_if(RocList.indices(52), |c| List.contains(cards, c))
 
 distinct : List(U64) -> U64
-distinct = |cards| List.len(List.fold(cards, [], |acc, c| if holds(acc, c) { acc } else { List.append(acc, c) }))
+distinct = |cards| List.len(List.fold(cards, [], |acc, c| if List.contains(acc, c) { acc } else { List.append(acc, c) }))
 
 # --- Seats and small helpers ---------------------------------------------------
 
@@ -922,9 +922,6 @@ list_at = |lists, idx| List.get(lists, idx) ?? []
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
-
-holds : List(U64), U64 -> Bool
-holds = |list, value| List.any(list, |x| x == value)
 
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
@@ -947,7 +944,6 @@ xor3 : U64, U64, U64 -> U64
 xor3 = |a, b, c| U64.bitwise_xor(U64.bitwise_xor(a, b), c)
 
 ## The message padded to a whole number of 64-byte blocks.
-
 
 # --- Tests ---------------------------------------------------------------------
 
@@ -1015,9 +1011,9 @@ expect {
     n_pass = List.take_first(hand_of(m0, 0), 3)
     m1 = pass_all(m0)
     m1.phase == "play"
-    and List.all(n_pass, |c| holds(hand_of(m1, 1), c))
-    and !List.any(n_pass, |c| holds(hand_of(m1, 0), c))
-    and holds(hand_of(m1, m1.turn), two_of_clubs)
+    and List.all(n_pass, |c| List.contains(hand_of(m1, 1), c))
+    and !List.any(n_pass, |c| List.contains(hand_of(m1, 0), c))
+    and List.contains(hand_of(m1, m1.turn), two_of_clubs)
     and List.all(m1.hands, |h| List.len(h) == 13)
     and Str.contains(Str.join_with(projection(m1, "e"), "\n"), "received ${deck_text(n_pass)} from n")
 }
@@ -1137,7 +1133,7 @@ expect {
     Str.contains(hinted.last_msg, "HINT play ")
     and hinted.hands == m.hands and List.len(hinted.journal) == List.len(m.journal)
     and m2.turn == 0 and m2.tricks >= 1 and List.len(hand_of(m2, 0)) == 12
-    and !holds(hand_of(m2, 0), card)
+    and !List.contains(hand_of(m2, 0), card)
 }
 
 # The CPU judgement ducks under the winner when following and dumps the

@@ -14,6 +14,9 @@ import lib.RocText
 ##   unnamed controls (`UNNAMED_INTERACTIVE_CONTROL`), banned presentation attrs `class=`/`style=`
 ##   (`BANNED_PRESENTATION_ATTR`), dangerous URL schemes (`DANGEROUS_URL_SCHEME`), and
 ##   contrast clamping (`< 4.5` -> `4.5`).
+## - Arcade challenge ("Link Quest", `challenge`/`play`): 6 deterministic
+##   sanitizer/sample-page questions, 3 lives, streak scoring, paid hints;
+##   idle behaviour is unchanged (see `ch_` helpers below).
 
 HtmlLink : {
     index : U64,
@@ -59,6 +62,7 @@ Model : {
     has_validation : Bool,
     steps : U64,
     last_msg : Str,
+    game : Str,
 }
 
 App := {}.{
@@ -135,6 +139,7 @@ init = |_seed| {
         validation: empty_validation,
         has_validation: Bool.False,
         steps: 0,
+        game: "",
         last_msg: "READY /sample links=${U64.to_str(List.len(doc.links))}",
     }
 }
@@ -143,13 +148,17 @@ wants : Model -> Str
 wants = |_model| "{}"
 
 help_text : Str
-help_text = "COMMANDS: open <path> | follow <1..9> | back | links | embed | sanitize <html> | validate <markup> | reset | clear | help | usage | quit"
+help_text = "COMMANDS: open <path> | follow <1..9> | back | links | embed | sanitize <html> | validate <markup> | reset | clear | challenge | help | usage | quit"
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     split = split_command_and_rest(raw_ev)
     if split.cmd == "" {
         model
+    } else if split.cmd == "challenge" or split.cmd == "play" {
+        ch_handle_start(model, split.rest)
+    } else if model.game != "" and (split.cmd == "hint" or split.cmd == "next" or split.cmd == "answer" or split.cmd == "help" or ch_is_digits(split.cmd)) {
+        ch_handle_active(model, split.cmd, split.rest)
     } else {
         match split.cmd {
             "open" => cmd_open(model, split.rest)
@@ -192,6 +201,7 @@ cmd_open = |model, raw_path| {
             validation: model.validation,
             has_validation: model.has_validation,
             steps: model.steps + 1,
+            game: model.game,
             last_msg: "OPENED: ${eff_path} links=${U64.to_str(List.len(doc.links))}",
         }
     }
@@ -221,6 +231,7 @@ cmd_follow = |model, raw_idx| {
                         validation: model.validation,
                         has_validation: model.has_validation,
                         steps: model.steps + 1,
+                        game: model.game,
                         last_msg: "NAVIGATED: ${lnk.href}",
                     }
                 }
@@ -247,6 +258,7 @@ cmd_back = |model| {
             validation: model.validation,
             has_validation: model.has_validation,
             steps: model.steps + 1,
+            game: model.game,
             last_msg: "NAVIGATED: ${prev}",
         }
     }
@@ -263,6 +275,7 @@ cmd_links = |model| {
         validation: model.validation,
         has_validation: model.has_validation,
         steps: model.steps + 1,
+        game: model.game,
         last_msg: "LINKS count=${U64.to_str(List.len(model.doc.links))}",
     }
 }
@@ -285,6 +298,7 @@ cmd_embed = |model| {
         validation: model.validation,
         has_validation: model.has_validation,
         steps: model.steps + 1,
+        game: model.game,
         last_msg: "EMBED slots=${U64.to_str(List.len(doc.embeds))} fallback=${doc.noscript_fallback}",
     }
 }
@@ -301,6 +315,7 @@ cmd_sanitize = |model, raw_html| {
         validation: model.validation,
         has_validation: model.has_validation,
         steps: model.steps + 1,
+        game: model.game,
         last_msg: "SANITIZED scripts=${U64.to_str(doc.stripped_scripts)} handlers=${U64.to_str(doc.stripped_handlers)} urls=${U64.to_str(doc.neutralized_urls)} links=${U64.to_str(List.len(doc.links))}",
     }
 }
@@ -323,6 +338,7 @@ cmd_validate = |model, raw_input| {
         validation: rep,
         has_validation: Bool.True,
         steps: model.steps + 1,
+        game: model.game,
         last_msg: "VALIDATE ok=${bool_to_str(rep.ok)} codes=${codes_s}${clamp_s}",
     }
 }
@@ -337,7 +353,441 @@ with_msg = |model, msg| {
     validation: model.validation,
     has_validation: model.has_validation,
     steps: model.steps + 1,
+    game: model.game,
     last_msg: msg,
+}
+
+# --- Link Quest arcade challenge (additive; idle behaviour unchanged) ---
+#
+# State lives in Model.game: "" = idle, otherwise
+# "ch1:<level>:<round 0..6>:<lives>:<score>:<streak>:<correct>:<hints>:<hinted 0/1>:<phase p|w|l>".
+# Questions are a deterministic fixed table (ch_question/ch_answer/ch_hint_text)
+# whose answers are verified against sample_html_for_path/sanitize_html/
+# validate_markup above. Browsing (open/follow/...) stays available mid-quest
+# and preserves the game; reset/clear return to idle via init(0).
+
+ChState : {
+    level : U64,
+    round : U64,
+    lives : U64,
+    score : U64,
+    streak : U64,
+    correct : U64,
+    hints : U64,
+    hinted : Bool,
+    phase : Str,
+}
+
+ch_goal_text : Str
+ch_goal_text = "GOAL: Answer 6 sanitizer questions before your 3 lives run out; correct streaks earn bonus points, hints cost points."
+
+ch_idle_state : ChState
+ch_idle_state = { level: 1, round: 0, lives: 3, score: 0, streak: 0, correct: 0, hints: 0, hinted: Bool.False, phase: "p" }
+
+ch_fresh_state : U64 -> ChState
+ch_fresh_state = |level| {
+    level: ch_clamp(level, 1, 99),
+    round: 0,
+    lives: 3,
+    score: 0,
+    streak: 0,
+    correct: 0,
+    hints: 0,
+    hinted: Bool.False,
+    phase: "p",
+}
+
+ch_clamp : U64, U64, U64 -> U64
+ch_clamp = |n, lo, hi| if n < lo { lo } else if n > hi { hi } else { n }
+
+ch_encode : ChState -> Str
+ch_encode = |st| {
+    hinted_s = if st.hinted { "1" } else { "0" }
+    "ch1:${U64.to_str(st.level)}:${U64.to_str(st.round)}:${U64.to_str(st.lives)}:${U64.to_str(st.score)}:${U64.to_str(st.streak)}:${U64.to_str(st.correct)}:${U64.to_str(st.hints)}:${hinted_s}:${st.phase}"
+}
+
+ch_parse : Str -> { ok : Bool, st : ChState }
+ch_parse = |game| {
+    if game == "" {
+        { ok: Bool.False, st: ch_idle_state }
+    } else {
+        parts = ch_split_colon(Str.to_utf8(game))
+        phase_raw = List.get(parts, 9) ?? ""
+        if (List.get(parts, 0) ?? "") != "ch1" or List.len(parts) != 10 or (phase_raw != "p" and phase_raw != "w" and phase_raw != "l") {
+            { ok: Bool.False, st: ch_idle_state }
+        } else {
+            lives_c = ch_clamp(ch_field_num(parts, 3), 0, 3)
+            round_raw = ch_clamp(ch_field_num(parts, 2), 0, 6)
+            {
+                ok: Bool.True,
+                st: {
+                    level: ch_clamp(ch_field_num(parts, 1), 1, 99),
+                    round: if phase_raw == "p" and round_raw > 5 { 5 } else { round_raw },
+                    lives: lives_c,
+                    score: ch_field_num(parts, 4),
+                    streak: ch_clamp(ch_field_num(parts, 5), 0, 6),
+                    correct: ch_clamp(ch_field_num(parts, 6), 0, 6),
+                    hints: ch_clamp(ch_field_num(parts, 7), 0, 99),
+                    hinted: (List.get(parts, 8) ?? "") == "1",
+                    phase: if lives_c == 0 { "l" } else { phase_raw },
+                },
+            }
+        }
+    }
+}
+
+ch_split_colon : List(U8) -> List(Str)
+ch_split_colon = |bytes| ch_split_loop(bytes, 0, List.len(bytes), [], [])
+
+ch_split_loop : List(U8), U64, U64, List(U8), List(Str) -> List(Str)
+ch_split_loop = |bytes, idx, len, cur, acc| {
+    if idx >= len {
+        List.append(acc, RocText.text_of(cur))
+    } else if byte_at(bytes, idx) == 58 {
+        ch_split_loop(bytes, idx + 1, len, [], List.append(acc, RocText.text_of(cur)))
+    } else {
+        ch_split_loop(bytes, idx + 1, len, List.append(cur, byte_at(bytes, idx)), acc)
+    }
+}
+
+ch_field_num : List(Str), U64 -> U64
+ch_field_num = |parts, idx| RocText.digits_u64_or(List.get(parts, idx) ?? "", 19, 0)
+
+ch_active : Str -> Bool
+ch_active = |game| game != "" and ch_parse(game).ok
+
+ch_restored_game : RocJson -> Str
+ch_restored_game = |obj| {
+    raw_game = RocJson.get_string_or(obj, "game", "")
+    if ch_parse(raw_game).ok { raw_game } else { "" }
+}
+
+ch_with : Model, Str, Str -> Model
+ch_with = |model, game, msg| {
+    current_path: model.current_path,
+    raw_html: model.raw_html,
+    doc: model.doc,
+    history: model.history,
+    show_links_only: model.show_links_only,
+    validation: model.validation,
+    has_validation: model.has_validation,
+    steps: model.steps + 1,
+    game: game,
+    last_msg: msg,
+}
+
+ch_is_digits : Str -> Bool
+ch_is_digits = |s| {
+    bytes = Str.to_utf8(s)
+    List.len(bytes) > 0 and ch_digits_loop(bytes, 0, List.len(bytes))
+}
+
+ch_digits_loop : List(U8), U64, U64 -> Bool
+ch_digits_loop = |bytes, idx, len| {
+    if idx >= len {
+        Bool.True
+    } else {
+        b = byte_at(bytes, idx)
+        if b >= 48 and b <= 57 { ch_digits_loop(bytes, idx + 1, len) } else { Bool.False }
+    }
+}
+
+# Fixed question table. Level 1 answers: 5, 3, 5, 2, 45, 6.
+# Level 2+ (harder) answers: 6, 5, 3, 2, 4, 12.
+ch_question : U64, U64 -> Str
+ch_question = |level, round| {
+    if level <= 1 {
+        if round == 0 {
+            "How many numbered links are on /sample?"
+        } else if round == 1 {
+            "Which link number on /sample goes to the QR Tool (/apps/qr)?"
+        } else if round == 2 {
+            "On /xss, how many dangerous URLs does the sanitizer neutralize?"
+        } else if round == 3 {
+            "On /xss, how many inline event handlers (on*=) are stripped?"
+        } else if round == 4 {
+            "The validator clamps contrast below its floor up to that floor; what is the floor times 10?"
+        } else {
+            "On /xss, which link number is the only safe (unblocked) link?"
+        }
+    } else {
+        if round == 0 {
+            "How many links in total (blocked plus safe) are on /xss?"
+        } else if round == 1 {
+            "Which link number on /sample goes to the Gemini Viewer (/apps/gemini-viewer)?"
+        } else if round == 2 {
+            "On /xss, stripped scripts plus stripped event handlers equals what?"
+        } else if round == 3 {
+            "On /embed, embed slots plus numbered links equals what?"
+        } else if round == 4 {
+            "How many distinct violation codes can the markup validator emit?"
+        } else {
+            "Links on /sample plus neutralized URLs on /xss plus stripped handlers on /xss equals what?"
+        }
+    }
+}
+
+ch_answer : U64, U64 -> U64
+ch_answer = |level, round| {
+    if level <= 1 {
+        if round == 0 { 5 } else if round == 1 { 3 } else if round == 2 { 5 } else if round == 3 { 2 } else if round == 4 { 45 } else { 6 }
+    } else {
+        if round == 0 { 6 } else if round == 1 { 5 } else if round == 2 { 3 } else if round == 3 { 2 } else if round == 4 { 4 } else { 12 }
+    }
+}
+
+ch_hint_text : U64, U64 -> Str
+ch_hint_text = |level, round| {
+    if level <= 1 {
+        if round == 0 {
+            "open /sample and count the [N] links: Docs, Graph, QR, Gopher, Gemini."
+        } else if round == 1 {
+            "On /sample the order is Docs [1], Graph [2], then QR."
+        } else if round == 2 {
+            "javascript:, vbscript:, data:text/html, // and the backslash URL."
+        } else if round == 3 {
+            "The button on /xss carries onclick= and onerror=."
+        } else if round == 4 {
+            "Contrast below 4.5 is clamped to 4.5."
+        } else {
+            "Five /xss links are blocked; the Docs Viewer link after them is safe."
+        }
+    } else {
+        if round == 0 {
+            "Five blocked links plus one safe Docs Viewer link."
+        } else if round == 1 {
+            "Gemini is the last of the five /sample links."
+        } else if round == 2 {
+            "One script element plus onclick= and onerror=."
+        } else if round == 3 {
+            "One wasm embed-slot and one Back to Sample link."
+        } else if round == 4 {
+            "CSS_IMPORTANT_FORBIDDEN, UNNAMED_INTERACTIVE_CONTROL, BANNED_PRESENTATION_ATTR, DANGEROUS_URL_SCHEME."
+        } else {
+            "5 sample links + 5 neutralized URLs + 2 stripped handlers."
+        }
+    }
+}
+
+ch_base_points : U64, U64 -> U64
+ch_base_points = |level, round| 100 + round * 50 + (ch_clamp(level, 1, 99) - 1) * 50
+
+ch_hint_cost : U64 -> U64
+ch_hint_cost = |level| 30 + (ch_clamp(level, 1, 99) - 1) * 10
+
+ch_grade : ChState -> Str
+ch_grade = |st| {
+    if st.phase == "l" {
+        "F"
+    } else if st.lives == 3 and st.hints == 0 {
+        "S"
+    } else if st.lives >= 2 and st.hints <= 1 {
+        "A"
+    } else if st.hints <= 3 {
+        "B"
+    } else {
+        "C"
+    }
+}
+
+ch_round_disp : ChState -> U64
+ch_round_disp = |st| if st.round >= 6 { 6 } else { st.round + 1 }
+
+ch_hud : Str -> Str
+ch_hud = |game| {
+    parsed = ch_parse(game)
+    if !parsed.ok {
+        ""
+    } else {
+        st = parsed.st
+        danger = if st.phase == "p" and st.lives == 1 { " DANGER: last life!" } else { "" }
+        grade_s = if st.phase == "p" { "" } else { " Grade:${ch_grade(st)}" }
+        "LINK QUEST Lv${U64.to_str(st.level)} Round ${U64.to_str(ch_round_disp(st))}/6 Lives:${U64.to_str(st.lives)} Score:${U64.to_str(st.score)} Streak:${U64.to_str(st.streak)} Correct:${U64.to_str(st.correct)}/6${grade_s}${danger}"
+    }
+}
+
+ch_question_line : Str -> Str
+ch_question_line = |game| {
+    parsed = ch_parse(game)
+    if !parsed.ok {
+        ""
+    } else if parsed.st.phase == "w" {
+        "QUEST COMPLETE! Type next for a harder run or challenge off to exit."
+    } else if parsed.st.phase == "l" {
+        "QUEST FAILED. Type next for a harder run, challenge restart to retry Lv1, or challenge off to exit."
+    } else {
+        "Q${U64.to_str(ch_round_disp(parsed.st))}/6: ${ch_question(parsed.st.level, parsed.st.round)} (answer <n>)"
+    }
+}
+
+ch_start_msg : ChState -> Str
+ch_start_msg = |st| {
+    harder = if st.level > 1 { " HARDER" } else { "" }
+    "LINK QUEST START Lv${U64.to_str(st.level)}${harder} Round 1/6 Lives:3 Score:0 Streak:0 | ${ch_goal_text} | Q1/6: ${ch_question(st.level, 0)} (answer <n>) | hint (-${U64.to_str(ch_hint_cost(st.level))}) | [Challenge] [Hint] [Next] [Help]"
+}
+
+ch_handle_start : Model, Str -> Model
+ch_handle_start = |model, rest| {
+    sub = lowercase_ascii(trim_str(rest))
+    parsed = ch_parse(model.game)
+    if sub == "off" or sub == "quit" or sub == "stop" or sub == "exit" {
+        if parsed.ok {
+            ch_with(model, "", "LINK QUEST OFF Score:${U64.to_str(parsed.st.score)} Correct:${U64.to_str(parsed.st.correct)}/6")
+        } else {
+            ch_with(model, "", "LINK QUEST OFF (already idle; type challenge to play)")
+        }
+    } else if sub == "help" {
+        if parsed.ok {
+            ch_with(model, model.game, ch_help_msg(parsed.st))
+        } else {
+            ch_with(model, "", "LINK QUEST HELP: type challenge or play to start 6 sanitizer questions with 3 lives; answer <n> or a bare number; hint costs points; challenge off exits.")
+        }
+    } else if sub == "restart" {
+        st = ch_fresh_state(1)
+        ch_with(model, ch_encode(st), ch_start_msg(st))
+    } else if sub == "" {
+        if parsed.ok and parsed.st.phase == "p" {
+            ch_with(model, model.game, "${ch_hud(model.game)} | ${ch_question_line(model.game)} | [Challenge] [Hint] [Next] [Help]")
+        } else {
+            st = ch_fresh_state(1)
+            ch_with(model, ch_encode(st), ch_start_msg(st))
+        }
+    } else {
+        ch_with(model, model.game, "ERR challenge usage: challenge | challenge restart | challenge off | challenge help")
+    }
+}
+
+ch_help_msg : ChState -> Str
+ch_help_msg = |st| {
+    "LINK QUEST HELP: answer <n> or bare number | hint (-${U64.to_str(ch_hint_cost(st.level))} pts, once per round) | next after finish = harder run | challenge off = exit | open/follow/browse freely, quest is preserved | [Challenge] [Hint] [Next] [Help] | ${ch_hud(ch_encode(st))} | ${ch_question_line(ch_encode(st))}"
+}
+
+ch_handle_active : Model, Str, Str -> Model
+ch_handle_active = |model, cmd, rest| {
+    parsed = ch_parse(model.game)
+    if !parsed.ok {
+        ch_with(model, "", "LINK QUEST OFF (saved quest was unreadable; type challenge to play)")
+    } else if cmd == "help" {
+        ch_with(model, model.game, ch_help_msg(parsed.st))
+    } else if cmd == "hint" {
+        ch_do_hint(model, parsed.st)
+    } else if cmd == "next" {
+        ch_do_next(model, parsed.st)
+    } else {
+        ch_do_answer(model, parsed.st, cmd, rest)
+    }
+}
+
+ch_do_next : Model, ChState -> Model
+ch_do_next = |model, st| {
+    if st.phase == "p" {
+        ch_with(model, model.game, "NEXT locked: finish this quest first (Round ${U64.to_str(ch_round_disp(st))}/6), or challenge off to exit | ${ch_question_line(model.game)}")
+    } else {
+        nxt = ch_fresh_state(st.level + 1)
+        ch_with(model, ch_encode(nxt), ch_start_msg(nxt))
+    }
+}
+
+ch_do_hint : Model, ChState -> Model
+ch_do_hint = |model, st| {
+    if st.phase != "p" {
+        ch_with(model, model.game, "HINT unavailable: quest finished | ${ch_question_line(model.game)}")
+    } else if st.hinted {
+        ch_with(model, model.game, "HINT (already paid) Score:${U64.to_str(st.score)}: ${ch_hint_text(st.level, st.round)} | ${ch_question_line(model.game)}")
+    } else {
+        cost = ch_hint_cost(st.level)
+        new_score = if st.score > cost { st.score - cost } else { 0 }
+        nxt = {
+            level: st.level,
+            round: st.round,
+            lives: st.lives,
+            score: new_score,
+            streak: st.streak,
+            correct: st.correct,
+            hints: st.hints + 1,
+            hinted: Bool.True,
+            phase: st.phase,
+        }
+        ch_with(model, ch_encode(nxt), "HINT (-${U64.to_str(cost)}) Score:${U64.to_str(new_score)}: ${ch_hint_text(st.level, st.round)} | ${ch_question_line(ch_encode(nxt))}")
+    }
+}
+
+ch_do_answer : Model, ChState, Str, Str -> Model
+ch_do_answer = |model, st, cmd, rest| {
+    ans_s = if cmd == "answer" { trim_str(rest) } else { cmd }
+    if st.phase != "p" {
+        ch_with(model, model.game, "QUEST already finished Score:${U64.to_str(st.score)} Grade:${ch_grade(st)} | ${ch_question_line(model.game)}")
+    } else if !ch_is_digits(ans_s) {
+        ch_with(model, model.game, "ERR answer needs a number: answer <n> | ${ch_question_line(model.game)}")
+    } else {
+        guess = RocText.digits_u64_or(ans_s, 19, 0)
+        wanted = ch_answer(st.level, st.round)
+        if guess == wanted {
+            gain = ch_base_points(st.level, st.round) + st.streak * 25
+            new_round = st.round + 1
+            won = new_round >= 6
+            nxt = {
+                level: st.level,
+                round: new_round,
+                lives: st.lives,
+                score: st.score + gain,
+                streak: st.streak + 1,
+                correct: st.correct + 1,
+                hints: st.hints,
+                hinted: Bool.False,
+                phase: if won { "w" } else { "p" },
+            }
+            if won {
+                ch_with(model, ch_encode(nxt), "CORRECT +${U64.to_str(gain)} QUEST COMPLETE! WIN Score:${U64.to_str(nxt.score)} Lives:${U64.to_str(nxt.lives)} Streak:${U64.to_str(nxt.streak)} Grade:${ch_grade(nxt)} | next = harder Lv${U64.to_str(st.level + 1)} | challenge off = exit | [Challenge] [Hint] [Next] [Help]")
+            } else {
+                ch_with(model, ch_encode(nxt), "CORRECT +${U64.to_str(gain)} Score:${U64.to_str(nxt.score)} Streak:${U64.to_str(nxt.streak)} Lives:${U64.to_str(nxt.lives)} | ${ch_question_line(ch_encode(nxt))}")
+            }
+        } else {
+            new_lives = if st.lives > 0 { st.lives - 1 } else { 0 }
+            lost = new_lives == 0
+            nxt = {
+                level: st.level,
+                round: st.round,
+                lives: new_lives,
+                score: st.score,
+                streak: 0,
+                correct: st.correct,
+                hints: st.hints,
+                hinted: st.hinted,
+                phase: if lost { "l" } else { "p" },
+            }
+            if lost {
+                ch_with(model, ch_encode(nxt), "WRONG QUEST FAILED LOSE Lives:0 Score:${U64.to_str(nxt.score)} Grade:F Answer was ${U64.to_str(wanted)} | next = harder Lv${U64.to_str(st.level + 1)} | challenge restart = retry Lv1 | challenge off = exit")
+            } else {
+                danger = if new_lives == 1 { " DANGER: last life!" } else { "" }
+                ch_with(model, ch_encode(nxt), "WRONG -1 life Lives:${U64.to_str(new_lives)} Streak:0${danger} | retry: ${ch_question_line(ch_encode(nxt))}")
+            }
+        }
+    }
+}
+
+ch_record_fields : Model -> List({ key : Str, value : RocJson })
+ch_record_fields = |model| {
+    if ch_active(model.game) {
+        [
+            { key: "challenge", value: RocJson.String(model.game) },
+            { key: "challenge_hud", value: RocJson.String(ch_hud(model.game)) },
+            { key: "challenge_goal", value: RocJson.String(ch_goal_text) },
+            { key: "challenge_question", value: RocJson.String(ch_question_line(model.game)) },
+            { key: "challenge_buttons", value: RocJson.String("[Challenge] [Hint] [Next] [Help]") },
+        ]
+    } else {
+        []
+    }
+}
+
+ch_snapshot_fields : Model -> List({ key : Str, value : RocJson })
+ch_snapshot_fields = |model| {
+    if model.game == "" {
+        []
+    } else {
+        [{ key: "game", value: RocJson.String(model.game) }]
+    }
 }
 
 # --- Real Byte-Level HTML Sanitizer ---
@@ -1185,33 +1635,58 @@ layout = |model, _width, _height| {
         [Ui.panel("Markup Validation", [Ui.text("ok=${bool_to_str(model.validation.ok)} violations=[${codes_str}]${clamp_str}")])]
     }
 
-    page_children = List.concat(
+    ch_nodes = if ch_active(model.game) {
+        [Ui.panel("Link Quest", [Ui.text(ch_hud(model.game)), Ui.text(ch_goal_text), Ui.text(ch_question_line(model.game)), Ui.text("[Challenge] [Hint] [Next] [Help]")])]
+    } else {
+        []
+    }
+    ch_actions = if ch_active(model.game) {
         [
-            Ui.heading(1, model.doc.title),
-            Ui.status_bar_text(
-                "HTML Viewer",
-                "path=${model.current_path} links=${U64.to_str(List.len(model.doc.links))} stripped_scripts=${U64.to_str(model.doc.stripped_scripts)} stripped_handlers=${U64.to_str(model.doc.stripped_handlers)} neutralized_urls=${U64.to_str(model.doc.neutralized_urls)}",
-            ),
-            Ui.section("Sanitized Content", text_nodes),
-            Ui.section("Numbered Links", [Ui.list("ordered", link_items)]),
-        ],
+            Ui.action("challenge", "challenge", "Challenge"),
+            Ui.action("hint", "hint", "Hint"),
+            Ui.action("next", "next", "Next"),
+        ]
+    } else {
+        []
+    }
+    page_children = List.concat(
         List.concat(
-            if List.is_empty(embed_nodes) { [] } else { [Ui.section("Embedded Slots", List.concat(embed_nodes, fallback_nodes))] },
-            List.concat(val_nodes, [Ui.note(model.last_msg)]),
+            [
+                Ui.heading(1, model.doc.title),
+                Ui.status_bar_text(
+                    "HTML Viewer",
+                    "path=${model.current_path} links=${U64.to_str(List.len(model.doc.links))} stripped_scripts=${U64.to_str(model.doc.stripped_scripts)} stripped_handlers=${U64.to_str(model.doc.stripped_handlers)} neutralized_urls=${U64.to_str(model.doc.neutralized_urls)}",
+                ),
+            ],
+            ch_nodes,
+        ),
+        List.concat(
+            [
+                Ui.section("Sanitized Content", text_nodes),
+                Ui.section("Numbered Links", [Ui.list("ordered", link_items)]),
+            ],
+            List.concat(
+                if List.is_empty(embed_nodes) { [] } else { [Ui.section("Embedded Slots", List.concat(embed_nodes, fallback_nodes))] },
+                List.concat(val_nodes, [Ui.note(model.last_msg)]),
+            ),
         ),
     )
+
 
     doc = Ui.doc(
         "HTML Viewer (${model.current_path})",
         Ui.document([Ui.page(model.doc.title, page_children)]),
-        [
+        List.concat(
+            [
             Ui.action("open_sample", "open /sample", "Sample"),
             Ui.action("follow_1", "follow 1", "Follow [1]"),
             Ui.action("back", "back", "Back"),
             Ui.action("embed", "embed", "Embed"),
             Ui.action("reset", "reset", "Reset"),
             Ui.action("help", "help", "Help"),
-        ],
+            ],
+            ch_actions,
+        ),
     )
     Ui.render_json(doc)
 }
@@ -1231,7 +1706,12 @@ stdio_view = |model| {
     } else {
         ["NOSCRIPT-FALLBACK: ${model.doc.noscript_fallback}"]
     }
-    Line.format_lines(List.concat(List.concat(header, body), List.concat(link_lines, fb_lines)))
+    ch_lines = if ch_active(model.game) {
+        [ch_hud(model.game), ch_goal_text, ch_question_line(model.game), "[Challenge] [Hint] [Next] [Help]"]
+    } else {
+        []
+    }
+    Line.format_lines(List.concat(List.concat(List.concat(header, ch_lines), body), List.concat(link_lines, fb_lines)))
 }
 
 records : Model -> Str
@@ -1255,7 +1735,7 @@ records = |model| {
     })
     codes_json = List.map(model.validation.codes, |c| RocJson.String(c))
     RocJson.encode_or(
-        RocJson.Object([
+        RocJson.Object(List.concat([
             { key: "app_id", value: RocJson.String("html-viewer") },
             { key: "path", value: RocJson.String(model.current_path) },
             { key: "title", value: RocJson.String(model.doc.title) },
@@ -1273,7 +1753,9 @@ records = |model| {
             { key: "history_len", value: RocJson.Number(U64.to_str(List.len(model.history))) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
-        ]),
+            ],
+            ch_record_fields(model),
+        )),
     "{}")
 }
 
@@ -1282,7 +1764,7 @@ snapshot = |model| {
     hist_json = List.map(model.history, |h| RocJson.String(h))
     codes_json = List.map(model.validation.codes, |c| RocJson.String(c))
     RocJson.encode_or(
-        RocJson.Object([
+        RocJson.Object(List.concat([
             { key: "v", value: RocJson.Number("1") },
             { key: "app", value: RocJson.String("html-viewer") },
             { key: "current_path", value: RocJson.String(model.current_path) },
@@ -1297,7 +1779,9 @@ snapshot = |model| {
             { key: "val_effective", value: RocJson.String(model.validation.contrast_effective) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
-        ]),
+            ],
+            ch_snapshot_fields(model),
+        )),
     "{}")
 }
 
@@ -1326,7 +1810,8 @@ restore = |raw| {
                         contrast_effective: RocJson.get_string_or(obj, "val_effective", ""),
                     },
                     has_validation: RocJson.get_bool_or(obj, "has_validation", Bool.False),
-                    steps: json_u64_or(obj, "steps", 0),
+                    steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
+                    game: ch_restored_game(obj),
                     last_msg: RocJson.get_string_or(obj, "last_msg", "READY"),
                 }
             }
@@ -1527,8 +2012,6 @@ lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } 
 bool_to_str : Bool -> Str
 bool_to_str = |b| if b { "true" } else { "false" }
 
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 json_str_list_or : RocJson, Str -> List(Str)
 json_str_list_or = |obj, key| match RocJson.get(obj, key) {
@@ -1654,4 +2137,82 @@ expect {
     and Str.starts_with(bad_url.last_msg, "ERR ")
     and Str.contains(view(init(0)), "\"help\"")
     and Str.contains(view(init(0)), "\"reset\"")
+}
+
+# 8. Link Quest win path: 6 verified answers (5,3,5,2,45,6), streak scoring,
+# grade S, then next starts the harder Lv2 run; idle hint/bare number untouched
+expect {
+    idle_hint = update(init(0), 1, "hint")
+    idle_bare = update(init(0), 1, "5")
+    m0 = update(init(0), 1, "challenge")
+    browsed = update(m0, 1, "open /xss")
+    m1 = update(browsed, 1, "answer 5")
+    m2 = update(m1, 1, "3")
+    m3 = update(m2, 1, "answer 5")
+    m4 = update(m3, 1, "answer 2")
+    m5 = update(m4, 1, "answer 45")
+    won = update(m5, 1, "answer 6")
+    harder = update(won, 1, "next")
+    off = update(harder, 1, "challenge off")
+    idle_hint.game == ""
+    and Str.contains(idle_hint.last_msg, "OK ev=hint")
+    and Str.contains(idle_bare.last_msg, "OK ev=5")
+    and Str.contains(m0.last_msg, "LINK QUEST START Lv1")
+    and Str.contains(stdio_view(m0), "[Challenge] [Hint] [Next] [Help]")
+    and Str.contains(view(m0), "Link Quest")
+    and Str.contains(records(m0), "challenge_hud")
+    and browsed.game == m0.game
+    and Str.contains(won.last_msg, "QUEST COMPLETE! WIN")
+    and Str.contains(won.last_msg, "Score:1725")
+    and Str.contains(won.last_msg, "Grade:S")
+    and Str.contains(harder.last_msg, "LINK QUEST START Lv2 HARDER")
+    and Str.contains(update(harder, 1, "answer 6").last_msg, "CORRECT")
+    and off.game == ""
+    and !Str.contains(snapshot(off), "\"game\"")
+}
+
+# 9. Link Quest lose path: 3 wrong answers burn 3 lives (DANGER at last life)
+expect {
+    m0 = update(init(0), 1, "play")
+    m1 = update(m0, 1, "answer 99")
+    m2 = update(m1, 1, "answer 99")
+    lost = update(m2, 1, "answer 99")
+    Str.contains(m1.last_msg, "WRONG -1 life Lives:2")
+    and Str.contains(m2.last_msg, "DANGER: last life!")
+    and Str.contains(lost.last_msg, "QUEST FAILED LOSE")
+    and Str.contains(lost.last_msg, "Grade:F")
+    and Str.contains(lost.last_msg, "Answer was 5")
+    and Str.contains(ch_hud(lost.game), "Lives:0")
+    and Str.contains(update(lost, 1, "challenge restart").last_msg, "LINK QUEST START Lv1")
+}
+
+# 10. Link Quest hint: costs 30 once per round, second hint is free, invalid
+# answer costs no life
+expect {
+    m0 = update(init(0), 1, "challenge")
+    m1 = update(m0, 1, "answer 5")
+    hinted = update(m1, 1, "hint")
+    hinted2 = update(hinted, 1, "hint")
+    bad = update(hinted2, 1, "answer banana")
+    Str.contains(hinted.last_msg, "HINT (-30) Score:70")
+    and Str.contains(hinted2.last_msg, "HINT (already paid) Score:70")
+    and Str.contains(bad.last_msg, "ERR answer needs a number")
+    and Str.contains(ch_hud(bad.game), "Lives:3")
+    and Str.contains(update(bad, 1, "answer 3").last_msg, "CORRECT")
+}
+
+# 11. Link Quest snapshot round-trip mid-quest and legacy restore without game
+expect {
+    m1 = update(update(init(0), 1, "challenge"), 1, "answer 5")
+    rt = restore(snapshot(m1))
+    legacy = restore("{\"v\":1,\"app\":\"html-viewer\",\"current_path\":\"/sample\",\"raw_html\":\"<main><h1>ID Sample Portal</h1></main>\",\"history\":[],\"steps\":2,\"last_msg\":\"READY\"}")
+    Str.contains(snapshot(m1), "\"game\"")
+    and rt.game == m1.game
+    and snapshot(rt) == snapshot(m1)
+    and records(rt) == records(m1)
+    and view(rt) == view(m1)
+    and legacy.game == ""
+    and legacy.current_path == "/sample"
+    and !Str.contains(snapshot(legacy), "\"game\"")
+    and !Str.contains(records(legacy), "challenge_hud")
 }

@@ -96,13 +96,12 @@ roc test game/main.roc
 
 ## Platforms & Capabilities
 
-Declared in `app.toml` and `game/Game.roc`:
+Declared in `app.toml` (`id = "echo-spire"`, `version = "0.1.0"`, `primary_genre = "precision-platformer"`, `genres = ["precision-platformer", "arcade", "replay-overlay"]`, `[program]` `kind = "roc-world"`, `source = "program/"`) and `game/Game.roc`:
 
-- **Route:** `/echo-spire`
+- **Web interface:** `mode = "adapter"`, `route = "/echo-spire"`, `wasm_bundle = "web/echo-spire-web.wasm"`
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "text"`, `line_mode = true`
-- **Web WASM bundle:** `web/echo-spire-web.wasm`
-- **Capabilities:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` in `game/Game.roc`)
+- **Capabilities & tests:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` and 18 inline `expect` checks in `game/Game.roc`)
 - **Build script:** `web/build.sh`
 
 Arrows (`^<v>`) move, `hint` reports exit direction/distance, par, dash state and neighbouring hazards, and the view shows a live grade (S/A/B/C/D by rooms cleared), a next-tick danger line, and a `[dash] [wait] [hint] [retry] [next]` button row.

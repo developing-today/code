@@ -102,10 +102,10 @@ pub mod walk;
 pub mod world;
 pub mod writer_set;
 
+pub use atlas::cmd_atlas;
 pub use backup::{cmd_backup, cmd_instance, cmd_restore};
 pub use claim::cmd_claim;
 pub use client::{create_local_client_endpoint, create_local_operator_endpoint};
-pub use atlas::cmd_atlas;
 pub use compact::{
     CompactOptions, DEFAULT_RETAIN_RECENT, cmd_compact, cmd_compact_redb, compact_store, policy_for,
 };

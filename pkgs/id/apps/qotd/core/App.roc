@@ -160,16 +160,8 @@ update = |model, _pid, raw_ev| {
             quiz_choices: [],
             last_msg: "CORPUS_CLEARED fallback=true",
         }
-        "reset_corpus" => {
-            ..model,
-            corpus: default_corpus,
-            offset: 0,
-            oversize_mode: Bool.False,
-            steps: model.steps + 1,
-            quiz_round: 0,
-            quiz_choices: [],
-            last_msg: "CORPUS_RESET size=${U64.to_str(List.len(default_corpus))}",
-        }
+        "reset_corpus" => reset_corpus_cmd(model)
+        "reset" => reset_corpus_cmd(model)
         "oversize" => {
             next_m = {
                 ..model,
@@ -186,7 +178,7 @@ update = |model, _pid, raw_ev| {
         "help" => {
             ..model,
             steps: model.steps + 1,
-            last_msg: "COMMANDS: [play] who-said-it quiz (guess 1-4, [hint], [skip]) | date <YYYY-MM-DD> | submit <author> | <text> | add <text> | next | prev | clear_corpus | reset_corpus | oversize | quit",
+            last_msg: "COMMANDS: [quiz] [hint] [next] [prev] [help] [reset] | [play] who-said-it quiz (guess 1-4, [skip]) | date <YYYY-MM-DD> | submit <author> | <text> | add <text> | clear_corpus | reset_corpus | oversize | quit",
         }
         "quit" => {
             ..model,
@@ -237,7 +229,8 @@ quiz_prompt = |model| {
     }), "  ")
     hint = if model.quiz_hint { " Hint: initials ${initials(q.author)}." } else { "" }
     danger = if model.quiz_round + 2 >= model.quiz_total and model.quiz_score < 350 { " DANGER: ${ (600 - model.quiz_score).to_str() } points still needed to win." } else { "" }
-    "QUIZ round ${model.quiz_round.to_str()}/${model.quiz_total.to_str()} score ${model.quiz_score.to_str()} streak ${model.quiz_streak.to_str()} (600 wins). Who said: \"${q.text}\" ${choices} [hint] [skip]${hint}${danger}"
+    streak_callout = if model.quiz_streak >= 3 { " STREAK x${model.quiz_streak.to_str()} on fire!" } else { "" }
+    "QUIZ round ${model.quiz_round.to_str()}/${model.quiz_total.to_str()} score ${model.quiz_score.to_str()} streak ${model.quiz_streak.to_str()} (600 wins). Who said: \"${q.text}\" ${choices} [hint] [skip]${hint}${danger}${streak_callout}"
 }
 
 initials : Str -> Str
@@ -332,6 +325,18 @@ guess_index = |model, choice| {
             { ..ready, last_msg: "${verdict} ${quiz_prompt(ready)}" }
         }
     }
+}
+
+reset_corpus_cmd : Model -> Model
+reset_corpus_cmd = |model| {
+    ..model,
+    corpus: default_corpus,
+    offset: 0,
+    oversize_mode: Bool.False,
+    steps: model.steps + 1,
+    quiz_round: 0,
+    quiz_choices: [],
+    last_msg: "CORPUS_RESET size=${U64.to_str(List.len(default_corpus))}",
 }
 
 handle_date : Model, Line.Command -> Model
@@ -652,11 +657,13 @@ layout = |model, width, height| {
                 Ui.list("ordered", corpus_items),
             ]),
             status_bar,
+            Ui.text("[quiz] [hint] [next] [prev] [help] [reset]"),
         ]),
     ])
 
     doc = Ui.doc("Quote of the Day", root, [
         Ui.action("play", "play", "Play Quiz"),
+        Ui.action("quiz", "quiz", "Quiz"),
         Ui.action("guess1", "1", "Choice 1"),
         Ui.action("guess2", "2", "Choice 2"),
         Ui.action("guess3", "3", "Choice 3"),
@@ -665,6 +672,7 @@ layout = |model, width, height| {
         Ui.action("skip", "skip", "Skip"),
         Ui.action("prev", "prev", "Previous"),
         Ui.action("next", "next", "Next"),
+        Ui.action("help", "help", "Help"),
         Ui.action("oversize", "oversize", "Test Oversize Banner"),
         Ui.action("clear", "clear_corpus", "Clear Corpus"),
         Ui.action("reset", "reset_corpus", "Reset Corpus"),
@@ -679,7 +687,7 @@ stdio_view = |model| {
     q = active_quote(model)
     header = "QOTD date=${model.date_seed} corpus=${U64.to_str(List.len(model.corpus))} fallback=${bool_str(q.fallback)} index=${U64.to_str(q.selected_index)} banner_chars=${U64.to_str(q.banner_chars)}"
     banner_line = if quiz_active(model) { "QUIZ: ${model.last_msg}" } else { "BANNER: ${q.banner}" }
-    Line.format_lines([header, banner_line, model.last_msg])
+    Line.format_lines([header, banner_line, model.last_msg, "[quiz] [hint] [next] [prev] [help] [reset]"])
 }
 
 # --- Records, Snapshot, Restore --------------------------------------------
@@ -1035,4 +1043,39 @@ expect {
     and Str.contains(skipped.last_msg, "QUIZ LOST")
     and Str.contains(update(init(0), 1, "guess 1").last_msg, "ERROR")
     and Str.contains(update(update(init(0), 1, "clear_corpus"), 1, "play").last_msg, "ERROR")
+}
+
+# Declared button row: every bracketed word is an accepted command.
+expect {
+    m0 = init(0)
+    row = "[quiz] [hint] [next] [prev] [help] [reset]"
+    quiz = update(m0, 1, "quiz")
+    hinted = update(quiz, 1, "hint")
+    reset = update(update(m0, 1, "clear_corpus"), 1, "reset")
+    Str.contains(view(m0), row)
+    and Str.contains(layout(m0, 80, 24), row)
+    and Str.contains(stdio_view(m0), row)
+    and quiz_active(quiz)
+    and hinted.quiz_hint
+    and !Str.contains(update(m0, 1, "next").last_msg, "unknown_command")
+    and !Str.contains(update(m0, 1, "prev").last_msg, "unknown_command")
+    and Str.contains(update(m0, 1, "help").last_msg, "COMMANDS:")
+    and List.len(reset.corpus) == List.len(m0.corpus)
+    and !active_quote(reset).fallback
+}
+
+# Streak callout appears at streak >= 3 (and not before).
+expect {
+    m2 = List.fold(List.repeat(0, 2), update(init(0), 1, "quiz"), |m, _x| {
+        slot = List.fold_with_index(m.quiz_choices, 0, |acc, idx, i| if idx == m.quiz_target { i } else { acc })
+        guess_index(m, slot)
+    })
+    m3 = List.fold(List.repeat(0, 1), m2, |m, _x| {
+        slot = List.fold_with_index(m.quiz_choices, 0, |acc, idx, i| if idx == m.quiz_target { i } else { acc })
+        guess_index(m, slot)
+    })
+    m2.quiz_streak == 2
+    and !Str.contains(m2.last_msg, "STREAK x")
+    and m3.quiz_streak == 3
+    and Str.contains(m3.last_msg, "STREAK x3")
 }

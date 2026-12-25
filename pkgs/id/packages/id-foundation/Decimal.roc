@@ -204,6 +204,54 @@ Decimal := {}.{
             Ok(total) => Decimal.add_checked(total, item)
         })
     }
+
+    ## Align two unsigned fixed-point values `(a, places_a)` and `(b, places_b)` to
+    ## their higher common decimal scale without discarding precision.
+    scale_to_common : U64, U64, U64, U64 -> Try({ a : U64, b : U64, places : U64 }, [InvalidScale, Overflow])
+    scale_to_common = |a, places_a, b, places_b| {
+        if places_a > 19 or places_b > 19 {
+            Err(InvalidScale)
+        } else if places_a == places_b {
+            Ok({ a, b, places: places_a })
+        } else if places_a < places_b {
+            factor = pow10(places_b - places_a)
+            if a > 18446744073709551615 / factor {
+                Err(Overflow)
+            } else {
+                Ok({ a: a * factor, b, places: places_b })
+            }
+        } else {
+            factor = pow10(places_a - places_b)
+            if b > 18446744073709551615 / factor {
+                Err(Overflow)
+            } else {
+                Ok({ a, b: b * factor, places: places_a })
+            }
+        }
+    }
+
+    ## Compare two unsigned fixed-point values at potentially different scales.
+    compare_scaled : U64, U64, U64, U64 -> Try([LT, EQ, GT], [InvalidScale, Overflow])
+    compare_scaled = |a, places_a, b, places_b| match Decimal.scale_to_common(a, places_a, b, places_b) {
+        Err(reason) => Err(reason)
+        Ok(aligned) => {
+            if aligned.a < aligned.b { Ok(LT) }
+            else if aligned.a > aligned.b { Ok(GT) }
+            else { Ok(EQ) }
+        }
+    }
+
+    ## Saturating multiplication of a scaled value by an integer factor, clamping at `U64` max.
+    mul_u64_saturating : U64, U64 -> U64
+    mul_u64_saturating = |value, factor| {
+        if factor == 0 {
+            0
+        } else if value > 18446744073709551615 / factor {
+            18446744073709551615
+        } else {
+            value * factor
+        }
+    }
 }
 
 scaled : Str, Str, U64 -> Try(U64, [InvalidScale, InvalidNumber, Precision, Overflow])
@@ -328,3 +376,16 @@ expect Decimal.div_u64_exact(1234, 0) == Err(DivisionByZero)
 expect Decimal.sum_checked([]) == Ok(0)
 expect Decimal.sum_checked([100, 250, 50]) == Ok(400)
 expect Decimal.sum_checked([18446744073709551615, 1]) == Err(Overflow)
+expect Decimal.scale_to_common(125, 2, 12500, 4) == Ok({ a: 12500, b: 12500, places: 4 })
+expect Decimal.scale_to_common(12500, 4, 125, 2) == Ok({ a: 12500, b: 12500, places: 4 })
+expect Decimal.scale_to_common(42, 0, 42, 0) == Ok({ a: 42, b: 42, places: 0 })
+expect Decimal.scale_to_common(2, 0, 1, 19) == Err(Overflow)
+expect Decimal.scale_to_common(1, 20, 1, 2) == Err(InvalidScale)
+expect Decimal.compare_scaled(125, 2, 1250, 3) == Ok(EQ)
+expect Decimal.compare_scaled(125, 2, 1251, 3) == Ok(LT)
+expect Decimal.compare_scaled(126, 2, 1259, 3) == Ok(GT)
+expect Decimal.compare_scaled(2, 0, 1, 19) == Err(Overflow)
+expect Decimal.compare_scaled(1, 2, 1, 20) == Err(InvalidScale)
+expect Decimal.mul_u64_saturating(1234, 0) == 0
+expect Decimal.mul_u64_saturating(1234, 3) == 3702
+expect Decimal.mul_u64_saturating(18446744073709551615, 2) == 18446744073709551615

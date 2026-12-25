@@ -1150,7 +1150,7 @@ restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
                     show_done: RocJson.get_bool_or(obj, "show_done", Bool.True),
                     selected_uid: selected_uid,
                     editing: RocJson.get_bool_or(obj, "editing", Bool.False) and selected_uid != "",
-                    steps: json_u64_or(obj, "steps", 0),
+                    steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
                     last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY checklist")),
                     locale: if known_locale(RocJson.get_string_or(obj, "locale", "")) { RocJson.get_string_or(obj, "locale", "") } else { base_locale },
                 }
@@ -1166,7 +1166,7 @@ restore_replica = |item| {
         Err(_) => ""
     })
     ops = OrderedLog.normalize(List.keep_oks(lines, parse_op_line), op_id, op_lt)
-    with_log(name, json_u64_or(item, "seq", 1), ops)
+    with_log(name, RocJson.get_digits_u64_or(item, "seq", 19, 1), ops)
 }
 
 # --- Formatting and parsing helpers ----------------------------------------
@@ -1281,9 +1281,6 @@ json_field = |obj, key| match RocJson.get(obj, key) {
     Ok(value) => value
     Err(_) => RocJson.Null
 }
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 json_array_or : RocJson, Str -> List(RocJson)
 json_array_or = |obj, key| match RocJson.get(obj, key) {
@@ -1515,11 +1512,9 @@ expect {
     })
 }
 
-
 # Dot-separated component boundaries must survive punctuation in a namespace or item.
 expect task_uid("a.b", "c", "d") != task_uid("a", "b", "c.d")
 expect task_uid("a", "b", "task:1") != task_uid("a", "b", "task+58+1")
-
 
 # Oracle: filtering changes presentation only. The live projection excludes
 # removed text and other lists, and deleting the selection keeps saves valid.

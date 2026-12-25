@@ -74,7 +74,10 @@ fn keyset_cursor_v3_enforces_scope_bounds_and_v2_downgrade_precedence() {
     let row = vec![sample_ref(0), sample_ref(1)];
 
     let v3 = Cursor::keyset(frontier, query, generation, scope, &row);
-    assert_eq!(v3.resume_keyset(frontier, query, generation, scope), Ok(row));
+    assert_eq!(
+        v3.resume_keyset(frontier, query, generation, scope),
+        Ok(row)
+    );
 
     // Scope change -> Expired (capability scope changed).
     assert_eq!(
@@ -152,8 +155,7 @@ fn keyset_cursor_v2_rejects_trailing_bytes_length_forgery_and_rechecksummed_bad_
             .try_into()
             .unwrap(),
     );
-    forged_len_payload[len_offset..len_offset + 4]
-        .copy_from_slice(&(declared + 1).to_be_bytes());
+    forged_len_payload[len_offset..len_offset + 4].copy_from_slice(&(declared + 1).to_be_bytes());
     let mut forged_len_wire = forged_len_payload.clone();
     forged_len_wire.extend_from_slice(blake3::hash(&forged_len_payload).as_bytes());
     assert_eq!(

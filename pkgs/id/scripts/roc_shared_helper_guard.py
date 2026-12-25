@@ -19,6 +19,30 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 CANON = {
+    "list_holds": (
+        "holds = |list, value| List.any(list, |x| x == value)\n",
+        "List.contains",
+    ),
+    "json_u64_or_alias": (
+        "json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)\n",
+        "RocJson.get_digits_u64_or",
+    ),
+    "json_str_field_alias": (
+        'str_field = |val, key| RocJson.get_string_or(val, key, "")\n',
+        "RocJson.get_string_or",
+    ),
+    "campaign_save_prev": (
+        "save_prev = |m| { ..m,\n    prev_level: m.game_level,\n    prev_score: m.game_score,\n    prev_lives: m.game_lives,\n    prev_tries: m.game_tries,\n    prev_pick: m.game_pick,\n    prev_hints: m.game_hints,\n    prev_streak: m.game_streak,\n    prev_status: m.game_status,\n    has_prev: Bool.True,\n}\n",
+        "Campaign.save_prev",
+    ),
+    "campaign_game_text": (
+        'game_text = |m| {\n    prev_flag = if m.has_prev { "1" } else { "0" }\n    "game ${m.game_level.to_str()} ${m.game_score.to_str()} ${m.game_lives.to_str()} ${m.game_tries.to_str()} ${m.game_pick.to_str()} ${m.game_hints.to_str()} ${m.game_streak.to_str()} ${m.game_status.to_str()} ${m.prev_level.to_str()} ${m.prev_score.to_str()} ${m.prev_lives.to_str()} ${m.prev_tries.to_str()} ${m.prev_pick.to_str()} ${m.prev_hints.to_str()} ${m.prev_streak.to_str()} ${m.prev_status.to_str()} ${prev_flag}"\n}\n',
+        "Campaign.text",
+    ),
+    "campaign_split_game": (
+        'split_game = |text| {\n    nl_parts = Str.split_on(text, "\\ngame ")\n    sp_parts = Str.split_on(text, " game ")\n    if List.len(nl_parts) == 2 {\n        { base: Commands.arg(nl_parts, 0), game_words: Str.split_on("game ${Commands.arg(nl_parts, 1)}", " ") }\n    } else if Str.starts_with(text, "game ") {\n        { base: "", game_words: Str.split_on(text, " ") }\n    } else if List.len(sp_parts) == 2 {\n        { base: Commands.arg(sp_parts, 0), game_words: Str.split_on("game ${Commands.arg(sp_parts, 1)}", " ") }\n    } else {\n        { base: text, game_words: [] }\n    }\n}\n',
+        "Campaign.split",
+    ),
     "json_field_2": (
         "field = |value, key|\n    match RocJson.get(value, key) {\n        Ok(found) => found\n        Err(_) => RocJson.Null\n    }\n",
         "RocJson.get_or_null",
@@ -369,9 +393,26 @@ CANON = {
 ALLOWED: dict[tuple[str, str], str] = {}
 
 
-def violations(root):
+def scanned(root, files):
+    """Every app .roc file, or only those of ``files`` under ``root/apps``."""
+    apps = (root / "apps").resolve()
+    if files is None:
+        return sorted(apps.glob("**/*.roc"))
+    picked = set()
+    for name in files:
+        path = Path(name)
+        for candidate in (path, root / path, root.parent.parent / path):
+            full = candidate.resolve()
+            if full.is_file() and full.suffix == ".roc" and apps in full.parents:
+                picked.add(full)
+                break
+    return sorted(picked)
+
+
+def violations(root, files=None):
     found = []
-    for path in sorted((root / "apps").glob("**/*.roc")):
+    root = root.resolve()
+    for path in scanned(root, files):
         text = path.read_text(encoding="utf-8", errors="replace")
         rel = str(path.relative_to(root))
         for name, (body, shared) in CANON.items():
@@ -387,14 +428,21 @@ def main(argv):
     parser.add_argument(
         "--root", type=Path, default=ROOT, help="the pkgs/id directory to scan"
     )
+    parser.add_argument(
+        "files",
+        nargs="*",
+        help="check only these .roc files under apps/, given from the repository "
+        "root or from pkgs/id (other paths are ignored); default: every app file",
+    )
     args = parser.parse_args(argv)
-    found = violations(args.root)
+    found = violations(args.root, args.files if args.files else None)
     for rel, name, shared in found:
         print(f"{rel}: copies `{name}`; call {shared} instead")
     if found:
         print(f"{len(found)} copied helper(s) found", file=sys.stderr)
         return 1
-    print(f"no copies of the {len(CANON)} shared helpers found")
+    scope = f" in {len(args.files)} named file(s)" if args.files else ""
+    print(f"no copies of the {len(CANON)} shared helpers found{scope}")
     return 0
 
 

@@ -19,6 +19,21 @@ Multi-platform Lynx/w3m-style semantic TUI and sanitized HTML viewer.
 - `sanitize <html>` — Sanitize untrusted HTML input directly.
 - `validate <css_or_markup>` — Validate semantic markup/CSS and contrast assertions.
 - `quit` — End session.
+- `challenge` — Start Link Quest (see below).
+
+## Link Quest (Arcade Challenge)
+
+`challenge` (or `play`) starts a 6-round sanitizer quiz about the sample
+pages: numbered-link counts and targets on `/sample`, neutralized URLs,
+stripped handlers/scripts and the safe link on `/xss`, and the validator's
+contrast-clamp floor (×10). You have 3 lives; a wrong answer costs one
+(`DANGER` on the last), correct answers score 100–350 points plus a streak
+bonus, and `hint` costs 30 points once per round. Answer with `answer <n>`
+or a bare number; browsing (`open`/`follow`) stays available mid-quest.
+Clearing all 6 rounds wins with a grade (S/A/B/C); running out of lives
+loses (F). `next` after finishing starts a harder run with combined-count
+questions, `challenge restart` retries level 1, and `challenge off` exits.
+Idle behaviour is unchanged when no quest is active.
 
 ## Platforms & Manifest
 

@@ -559,20 +559,20 @@ restore = |raw| {
     match RocJson.decode(raw) {
         Err(_) => init(0)
         Ok(obj) => {
-            ver = json_u64_or(obj, "v", 0)
+            ver = RocJson.get_digits_u64_or(obj, "v", 19, 0)
             md = RocJson.get_string_or(obj, "deck_md", "")
             if ver != 1 or md == "" {
                 init(0)
             } else {
                 slides = parse_deck(md)
                 total = slide_count(slides)
-                idx = clamp_u64_index(json_u64_or(obj, "slide_index", 0), total)
+                idx = clamp_u64_index(RocJson.get_digits_u64_or(obj, "slide_index", 19, 0), total)
                 {
                     deck_md: md,
                     slide_index: idx,
                     show_notes: RocJson.get_bool_or(obj, "show_notes", Bool.True),
                     outline_mode: RocJson.get_bool_or(obj, "outline_mode", Bool.False),
-                    steps: json_u64_or(obj, "steps", 0),
+                    steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
                     last_msg: RocJson.get_string_or(obj, "last_msg", "RESTORED"),
                 }
             }
@@ -755,9 +755,6 @@ parse_i64_digits = |bytes, idx, len, acc, neg, fallback| {
         }
     }
 }
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0.U8

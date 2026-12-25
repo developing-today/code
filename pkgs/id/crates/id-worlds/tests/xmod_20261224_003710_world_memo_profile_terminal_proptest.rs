@@ -209,6 +209,7 @@ proptest! {
             kitty_png: false,
             kitty_rgba: false,
             kitty_rgba_zlib: false,
+            kitty_unicode_placeholders: false,
             mouse_sgr: false,
             mouse_any_event: false,
             mouse_pixels: false,

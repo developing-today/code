@@ -7,11 +7,11 @@
 use std::collections::HashSet;
 use std::mem::size_of;
 
+use id_store::STORE_PATH;
 use id_store::port_adapter::{
     AtomicScope, CommitOutcome, TXN_MULTI_RECORD, TXN_WHOLE_DATABASE, redb_profile, turso_profile,
 };
 use id_store::range::{Id, KEY_LEN, Key};
-use id_store::STORE_PATH;
 use proptest::prelude::*;
 
 fn arb_policy_token() -> impl Strategy<Value = String> {

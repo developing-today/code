@@ -26,6 +26,9 @@ import lib.RocText
 ##   common years are skipped and not counted, as RFC 5545 section 3.3.10
 ##   says, and `DTSTART` is always the first instance.
 ## - Month grid and agenda views.
+## - Date Quest: an optional arcade challenge (`challenge`) of six
+##   calendar-maths rounds with lives, tries, streaks and hints; it never
+##   touches the calendar itself.
 ##
 ## Times are kept to the minute. A floating time is read as UTC. An event
 ## whose `DTSTART` names a `TZID` keeps its wall-clock time in that zone and
@@ -82,6 +85,7 @@ Model : {
     scheduled : List(Alarm),
     fired : U64,
     refused : U64,
+    game : Str,
 }
 
 Draft : {
@@ -173,6 +177,7 @@ init = |_seed| {
     scheduled: [],
     fired: 0,
     refused: 0,
+    game: "",
 }
 
 ## The outstanding `time.now`, `schedule.at` and `schedule.cancel` requests.
@@ -205,45 +210,343 @@ update = |model, _pid, raw_ev| {
         want_now(done(handle_ics_line(model, RocText.text_of(ics_payload(raw_bytes)))))
     } else {
         cmd = Line.parse_line(RocText.text_of(raw_bytes))
-        next = match cmd.command {
-            "" => model
-            "add" => handle_add(model, cmd.args)
-            "allday" => handle_allday(model, cmd.args)
-            "repeat" => handle_repeat(model, cmd.args)
-            "skip" => handle_skip(model, cmd.args)
-            "remove" => handle_remove(model, cmd.args)
-            "alarm" => handle_alarm(model, cmd.args)
-            "zone" => handle_zone(model, cmd.args)
-            "month" => handle_month(model, cmd.args)
-            "next" => show_month(model, model.month + 1)
-            "prev" => show_month(model, if model.month > 0 { model.month - 1 } else { 0 })
-            "agenda" => handle_agenda(model, cmd.args)
-            "export" => {
-                text = export_ics(model.events)
-                {
-                    ..model,
-                    exported: Bool.True,
-                    last_msg: "EXPORTED events=${U64.to_str(List.len(model.events))} bytes=${U64.to_str(Str.count_utf8_bytes(text))}",
-                }
-            }
-            "help" => { ..model, last_msg: help_text }
-            "quit" => { ..model, last_msg: "BYE cal-personal" }
-            _ => { ..model, last_msg: "ERROR: unknown_command ${cmd.command}" }
-        }
-        if cmd.command == "" {
-            next
-        } else if cmd.command == "export" {
-            { ..next, steps: next.steps + 1 }
-        } else if List.any(["add", "allday", "repeat", "skip", "remove", "alarm", "zone"], |c| c == cmd.command) {
-            want_now(done(next))
+        if ch_intercepts(model, cmd.command) {
+            done(ch_handle(model, cmd.command, cmd.args))
         } else {
-            done(next)
+            next = match cmd.command {
+                "" => model
+                "add" => handle_add(model, cmd.args)
+                "allday" => handle_allday(model, cmd.args)
+                "repeat" => handle_repeat(model, cmd.args)
+                "skip" => handle_skip(model, cmd.args)
+                "remove" => handle_remove(model, cmd.args)
+                "alarm" => handle_alarm(model, cmd.args)
+                "zone" => handle_zone(model, cmd.args)
+                "month" => handle_month(model, cmd.args)
+                "next" => show_month(model, model.month + 1)
+                "prev" => show_month(model, if model.month > 0 { model.month - 1 } else { 0 })
+                "agenda" => handle_agenda(model, cmd.args)
+                "export" => {
+                    text = export_ics(model.events)
+                    {
+                        ..model,
+                        exported: Bool.True,
+                        last_msg: "EXPORTED events=${U64.to_str(List.len(model.events))} bytes=${U64.to_str(Str.count_utf8_bytes(text))}",
+                    }
+                }
+                "help" => { ..model, last_msg: help_text }
+                "quit" => { ..model, last_msg: "BYE cal-personal" }
+                _ => { ..model, last_msg: "ERROR: unknown_command ${cmd.command}" }
+            }
+            if cmd.command == "" {
+                next
+            } else if cmd.command == "export" {
+                { ..next, steps: next.steps + 1 }
+            } else if List.any(["add", "allday", "repeat", "skip", "remove", "alarm", "zone"], |c| c == cmd.command) {
+                want_now(done(next))
+            } else {
+                done(next)
+            }
         }
     }
 }
 
 help_text : Str
-help_text = "COMMANDS: add <YYYY-MM-DD> <HH:MM> <minutes> <title> | allday <YYYY-MM-DD> <days> <title> | repeat <uid> daily|weekly|monthly|yearly [every N] [count N] [until YYYY-MM-DD] [on MO,WE] | skip <uid> <YYYY-MM-DD> | alarm <uid> <minutes>|off | zone <uid> <tzid>|utc | remove <uid> | month <YYYY-MM> | next | prev | agenda <YYYY-MM-DD> [days] | import <ics> | ics <content line> | export | quit"
+help_text = "COMMANDS: add <YYYY-MM-DD> <HH:MM> <minutes> <title> | allday <YYYY-MM-DD> <days> <title> | repeat <uid> daily|weekly|monthly|yearly [every N] [count N] [until YYYY-MM-DD] [on MO,WE] | skip <uid> <YYYY-MM-DD> | alarm <uid> <minutes>|off | zone <uid> <tzid>|utc | remove <uid> | month <YYYY-MM> | next | prev | agenda <YYYY-MM-DD> [days] | import <ics> | ics <content line> | export | quit | challenge (Date Quest game) | answer <n> | hint"
+
+# --- Date Quest challenge mode ---------------------------------------------
+#
+# An additive arcade mode over the calendar: it reads no events and writes
+# none. `model.game` is "" when idle, otherwise the challenge state as
+# "level,round,score,lives,streak,hinted,tries" (round 7 = all six rounds
+# survived, lives 0 = lost). Three tries per round; exhausting them costs
+# one of three lives and reveals the answer. A hint costs 30 points, once
+# per round. Questions are a fixed table per level: the numbers grow with
+# the level and the answers are computed with the calendar arithmetic
+# above, so they are exact by construction.
+
+ChState : { level : U64, round : U64, score : U64, lives : U64, streak : U64, hinted : U64, tries : U64 }
+
+ChQuestion : { text : Str, answer : U64, hint : Str }
+
+ch_goal : Str
+ch_goal = "Goal: clear 6 calendar-maths rounds before your 3 lives run out."
+
+ch_buttons : Str
+ch_buttons = "[Challenge] [Hint] [Next] [Help]"
+
+ch_help : Str
+ch_help = "DATE QUEST: answer <n> (or a bare number) | hint costs 30, once per round | 3 tries per round, running out costs a life | next after the finish starts a harder level | challenge off or quit exits | ${ch_buttons}"
+
+ch_encode : ChState -> Str
+ch_encode = |s| "${U64.to_str(s.level)},${U64.to_str(s.round)},${U64.to_str(s.score)},${U64.to_str(s.lives)},${U64.to_str(s.streak)},${U64.to_str(s.hinted)},${U64.to_str(s.tries)}"
+
+ch_num_at : List(Str), U64 -> U64
+ch_num_at = |parts, idx| parse_wide_or(arg(parts, idx), 999999)
+
+ch_valid : Str -> Bool
+ch_valid = |game| {
+    parts = Str.split_on(game, ",")
+    if List.len(parts) != 7 {
+        Bool.False
+    } else {
+        level = ch_num_at(parts, 0)
+        round = ch_num_at(parts, 1)
+        score = ch_num_at(parts, 2)
+        lives = ch_num_at(parts, 3)
+        streak = ch_num_at(parts, 4)
+        hinted = ch_num_at(parts, 5)
+        tries = ch_num_at(parts, 6)
+        level >= 1 and level <= 999 and round >= 1 and round <= 7 and score <= 1000000
+        and lives <= 3 and streak <= 6 and hinted <= 1 and tries <= 3
+    }
+}
+
+## The decoded state, or a fresh level 1 state for anything malformed.
+ch_decode : Str -> ChState
+ch_decode = |game| {
+    if ch_valid(game) {
+        parts = Str.split_on(game, ",")
+        {
+            level: ch_num_at(parts, 0),
+            round: ch_num_at(parts, 1),
+            score: ch_num_at(parts, 2),
+            lives: ch_num_at(parts, 3),
+            streak: ch_num_at(parts, 4),
+            hinted: ch_num_at(parts, 5),
+            tries: ch_num_at(parts, 6),
+        }
+    } else {
+        { level: 1, round: 1, score: 0, lives: 3, streak: 0, hinted: 0, tries: 3 }
+    }
+}
+
+ch_active : Model -> Bool
+ch_active = |model| model.game != "" and ch_valid(model.game)
+
+ch_finished : ChState -> Bool
+ch_finished = |s| s.round > 6 or s.lives == 0
+
+ch_sanitized : Str -> Str
+ch_sanitized = |game| if ch_valid(game) { game } else { "" }
+
+ch_parse_num : Str -> { ok : Bool, value : U64 }
+ch_parse_num = |text| {
+    bytes = Str.to_utf8(text)
+    len = List.len(bytes)
+    if len == 0 or len > 12 {
+        { ok: Bool.False, value: 0 }
+    } else {
+        digits(bytes, 0, len)
+    }
+}
+
+## The fixed question table. Round topics escalate: month length, weeks
+## and days, weekday offset, recurrence count, a span of months, and a
+## span of years.
+ch_question : U64, U64 -> ChQuestion
+ch_question = |level, round| match round {
+    1 => {
+        year = 2022 + level
+        {
+            text: "How many days are in February ${U64.to_str(year)}?",
+            answer: days_in_month(year, 2),
+            hint: "February has 29 days only in a leap year: divisible by 4, except centuries not divisible by 400.",
+        }
+    }
+    2 => {
+        weeks = 4 + 3 * level
+        extra = 1 + level % 6
+        {
+            text: "A trip lasts ${U64.to_str(weeks)} weeks and ${U64.to_str(extra)} days. How many days is that in total?",
+            answer: weeks * 7 + extra,
+            hint: "Multiply the weeks by 7, then add the extra days.",
+        }
+    }
+    3 => {
+        today = (level + 2) % 7
+        jump = 10 + 5 * level
+        name = List.get(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"], today) ?? "Monday"
+        {
+            text: "Weekdays are numbered Monday=0 to Sunday=6. Today is ${name} (${U64.to_str(today)}). What weekday number is ${U64.to_str(jump)} days later?",
+            answer: (today + jump) % 7,
+            hint: "Only the remainder of the jump divided by 7 moves the weekday.",
+        }
+    }
+    4 => {
+        every = 2 + level
+        span = 30 + 10 * level
+        {
+            text: "An event repeats every ${U64.to_str(every)} days starting on day 1. How many occurrences fall in days 1 to ${U64.to_str(span)} inclusive?",
+            answer: (span - 1) / every + 1,
+            hint: "Count day 1 itself, then one occurrence per full interval after it.",
+        }
+    }
+    5 => {
+        year = 2024 + level
+        {
+            text: "How many days are in February, March and April ${U64.to_str(year)} combined?",
+            answer: days_in_month(year, 2) + days_in_month(year, 3) + days_in_month(year, 4),
+            hint: "March has 31 days and April 30; February depends on whether the year leaps.",
+        }
+    }
+    _ => {
+        year = 2024 + level
+        years = 2 + level
+        {
+            text: "How many days are there from 1 January ${U64.to_str(year)} to 1 January ${U64.to_str(year + years)}?",
+            answer: day_number(year + years, 1, 1) - day_number(year, 1, 1),
+            hint: "Each year adds 365 days, plus one for every 29 February in between.",
+        }
+    }
+}
+
+ch_grade : U64 -> Str
+ch_grade = |score| {
+    if score >= 1000 {
+        "S"
+    } else if score >= 800 {
+        "A"
+    } else if score >= 600 {
+        "B"
+    } else if score >= 400 {
+        "C"
+    } else if score >= 200 {
+        "D"
+    } else {
+        "F"
+    }
+}
+
+ch_hud : ChState -> Str
+ch_hud = |s| {
+    if ch_finished(s) {
+        "DATE QUEST level=${U64.to_str(s.level)} finished score=${U64.to_str(s.score)} lives=${U64.to_str(s.lives)} streak=${U64.to_str(s.streak)} grade=${ch_grade(s.score)}"
+    } else {
+        "DATE QUEST level=${U64.to_str(s.level)} round=${U64.to_str(s.round)}/6 score=${U64.to_str(s.score)} lives=${U64.to_str(s.lives)} streak=${U64.to_str(s.streak)} tries=${U64.to_str(s.tries)}"
+    }
+}
+
+## The current question, or the win/lose banner once finished.
+ch_prompt : ChState -> Str
+ch_prompt = |s| {
+    if s.lives == 0 {
+        "DATE QUEST LOSE! score=${U64.to_str(s.score)} grade=${ch_grade(s.score)} | Type next for level ${U64.to_str(s.level + 1)}, challenge to restart, or challenge off to exit."
+    } else if s.round > 6 {
+        "DATE QUEST WIN! score=${U64.to_str(s.score)} lives=${U64.to_str(s.lives)} grade=${ch_grade(s.score)} | Type next for level ${U64.to_str(s.level + 1)}, challenge to restart, or challenge off to exit."
+    } else {
+        "Q${U64.to_str(s.round)}: ${ch_question(s.level, s.round).text} (answer <n>)"
+    }
+}
+
+ch_start : Model, U64 -> Model
+ch_start = |model, level| {
+    state = { level: level, round: 1, score: 0, lives: 3, streak: 0, hinted: 0, tries: 3 }
+    {
+        ..model,
+        game: ch_encode(state),
+        last_msg: "DATE QUEST START ${ch_hud(state)} | ${ch_goal} | ${ch_prompt(state)} | ${ch_buttons}",
+    }
+}
+
+ch_exit : Model -> Model
+ch_exit = |model| {
+    state = ch_decode(model.game)
+    {
+        ..model,
+        game: "",
+        last_msg: "DATE QUEST OFF score=${U64.to_str(state.score)} | The calendar continues; type challenge to play again.",
+    }
+}
+
+ch_hint : Model, ChState -> Model
+ch_hint = |model, s| {
+    question = ch_question(s.level, s.round)
+    if ch_finished(s) {
+        { ..model, last_msg: ch_prompt(s) }
+    } else if s.hinted == 1 {
+        { ..model, last_msg: "HINT already used this round: ${question.hint} | ${ch_prompt(s)}" }
+    } else {
+        score = if s.score >= 30 { s.score - 30 } else { 0 }
+        next = { ..s, score: score, hinted: 1 }
+        { ..model, game: ch_encode(next), last_msg: "HINT (-30) score=${U64.to_str(score)}: ${question.hint} | ${ch_prompt(next)}" }
+    }
+}
+
+ch_answer : Model, ChState, Str -> Model
+ch_answer = |model, s, text| {
+    parsed = ch_parse_num(text)
+    question = ch_question(s.level, s.round)
+    if ch_finished(s) {
+        { ..model, last_msg: ch_prompt(s) }
+    } else if !parsed.ok {
+        { ..model, last_msg: "ERROR: answer_needs_number | ${ch_prompt(s)}" }
+    } else if parsed.value == question.answer {
+        gain = 100 + 25 * (s.round - 1) + 10 * s.streak
+        next = { ..s, round: s.round + 1, score: s.score + gain, streak: s.streak + 1, hinted: 0, tries: 3 }
+        { ..model, game: ch_encode(next), last_msg: "CORRECT +${U64.to_str(gain)} score=${U64.to_str(next.score)} streak=${U64.to_str(next.streak)} | ${ch_prompt(next)}" }
+    } else {
+        direction = if parsed.value > question.answer { "TOO HIGH" } else { "TOO LOW" }
+        tries_left = if s.tries > 0 { s.tries - 1 } else { 0 }
+        if tries_left > 0 {
+            next = { ..s, tries: tries_left, streak: 0 }
+            danger = if tries_left == 1 or s.lives == 1 { " DANGER: last try/life!" } else { "" }
+            { ..model, game: ch_encode(next), last_msg: "${direction}${danger} tries_left=${U64.to_str(tries_left)} lives=${U64.to_str(s.lives)} streak=0 | ${ch_prompt(next)}" }
+        } else {
+            lives = if s.lives > 0 { s.lives - 1 } else { 0 }
+            next = { ..s, round: s.round + 1, lives: lives, streak: 0, hinted: 0, tries: 3 }
+            danger = if lives == 1 and !ch_finished(next) { " DANGER: last life!" } else { "" }
+            { ..model, game: ch_encode(next), last_msg: "${direction} OUT OF TRIES answer was ${U64.to_str(question.answer)} lives=${U64.to_str(lives)}${danger} | ${ch_prompt(next)}" }
+        }
+    }
+}
+
+## Challenge commands are intercepted before the calendar dispatch. When
+## idle only `challenge`/`play` are claimed, so every calendar command
+## (including `next`, `help` and `quit`) keeps its old meaning; while a
+## run is active `quit`/`help` belong to the game, and `next` is claimed
+## only once the run has finished, as the harder-level button.
+ch_intercepts : Model, Str -> Bool
+ch_intercepts = |model, command| {
+    if command == "challenge" or command == "play" {
+        Bool.True
+    } else if !ch_active(model) {
+        Bool.False
+    } else if command == "answer" or command == "hint" or command == "quit" or command == "help" {
+        Bool.True
+    } else if command == "next" {
+        ch_finished(ch_decode(model.game))
+    } else {
+        ch_parse_num(command).ok
+    }
+}
+
+ch_handle : Model, Str, List(Str) -> Model
+ch_handle = |model, command, args| {
+    if command == "challenge" or command == "play" {
+        if arg(args, 0) == "off" {
+            if ch_active(model) {
+                ch_exit(model)
+            } else {
+                { ..model, last_msg: "DATE QUEST is not running; type challenge to start." }
+            }
+        } else if arg(args, 0) == "help" {
+            { ..model, last_msg: ch_help }
+        } else {
+            ch_start(model, 1)
+        }
+    } else {
+        state = ch_decode(model.game)
+        match command {
+            "quit" => ch_exit(model)
+            "help" => { ..model, last_msg: ch_help }
+            "hint" => ch_hint(model, state)
+            "next" => ch_start(model, state.level + 1)
+            "answer" => ch_answer(model, state, arg(args, 0))
+            _ => ch_answer(model, state, command)
+        }
+    }
+}
 
 ## Count a step and drop the export listing from the next view.
 done : Model -> Model
@@ -1961,25 +2264,49 @@ layout = |model, width, height| {
     } else {
         List.map(agenda, |o| Ui.item_text(agenda_line(o)))
     }
+    quest_state = ch_decode(model.game)
+    quest = if ch_active(model) {
+        [Ui.panel("Date Quest", [
+            Ui.list("unordered", [
+                Ui.item_text(ch_goal),
+                Ui.item_text(ch_hud(quest_state)),
+                Ui.item_text(ch_prompt(quest_state)),
+                Ui.item_text(ch_buttons),
+            ]),
+        ])]
+    } else {
+        []
+    }
+    quest_actions = if ch_active(model) {
+        [
+            Ui.action("challenge", "challenge", "Challenge"),
+            Ui.action("hint", "hint", "Hint"),
+            Ui.action("next-level", "next", "Next level (after finish)"),
+            Ui.action("challenge-help", "help", "Challenge help"),
+        ]
+    } else {
+        []
+    }
     root = Ui.document([
-        Ui.page("Calendar", [
+        Ui.page("Calendar", List.concat(List.concat([
             Ui.heading(1, "Calendar ${fmt_month(model.month)}"),
             Ui.alert("info", model.last_msg),
             Ui.table(fmt_month(model.month), grid),
             Ui.panel("Agenda from ${fmt_date(model.agenda_from)} (${U64.to_str(model.agenda_days)} days)", [
                 Ui.list("unordered", agenda_items),
             ]),
+        ], quest), [
             Ui.status_bar_text(
                 "cal-personal",
                 "events=${U64.to_str(List.len(model.events))} month_occurrences=${U64.to_str(List.len(in_month))} alarms=${U64.to_str(List.len(model.scheduled))} vp=${U64.to_str(w)}x${U64.to_str(h)}",
             ),
-        ]),
+        ])),
     ])
-    Ui.render_json(Ui.doc("Calendar", root, [
+    Ui.render_json(Ui.doc("Calendar", root, List.concat([
         Ui.action("prev", "prev", "Previous month"),
         Ui.action("next", "next", "Next month"),
         Ui.action("export", "export", "Export .ics"),
-    ]))
+    ], quest_actions)))
 }
 
 ## Week rows, Monday first, padded with empty cells outside the month.
@@ -2033,7 +2360,13 @@ stdio_view = |model| {
     occs = month_occurrences(model.events, model.month)
     header = "CAL month=${fmt_month(model.month)} events=${U64.to_str(List.len(model.events))} occurrences=${U64.to_str(List.len(occs))}"
     agenda = List.map(List.take_first(occs, 40), |o| "  ${agenda_line(o)}")
-    lines = Line.format_lines(List.concat(List.prepend(agenda, header), [model.last_msg]))
+    quest_state = ch_decode(model.game)
+    quest = if ch_active(model) {
+        [ch_goal, ch_hud(quest_state), ch_prompt(quest_state), ch_buttons]
+    } else {
+        []
+    }
+    lines = Line.format_lines(List.concat(List.concat(List.prepend(agenda, header), quest), [model.last_msg]))
     if model.exported {
         # Folded export lines keep their trailing spaces: a fold can split
         # right after one, and trimming it would change the unfolded value.
@@ -2049,7 +2382,19 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| {
     occs = month_occurrences(model.events, model.month)
-    RocJson.encode_or(RocJson.Object([
+    quest_state = ch_decode(model.game)
+    quest = if ch_active(model) {
+        [
+            { key: "game", value: RocJson.String(model.game) },
+            { key: "challenge_hud", value: RocJson.String(ch_hud(quest_state)) },
+            { key: "challenge_goal", value: RocJson.String(ch_goal) },
+            { key: "challenge_prompt", value: RocJson.String(ch_prompt(quest_state)) },
+            { key: "challenge_buttons", value: RocJson.String(ch_buttons) },
+        ]
+    } else {
+        []
+    }
+    RocJson.encode_or(RocJson.Object(List.concat([
         { key: "app_id", value: RocJson.String("cal-personal") },
         { key: "month", value: RocJson.String(fmt_month(model.month)) },
         { key: "events", value: RocJson.Number(U64.to_str(List.len(model.events))) },
@@ -2060,12 +2405,12 @@ records = |model| {
         { key: "alarms_refused", value: RocJson.Number(U64.to_str(model.refused)) },
         { key: "last_msg", value: RocJson.String(model.last_msg) },
         { key: "ics", value: RocJson.String(export_ics(model.events)) },
-    ]), "{}")
+    ], quest)), "{}")
 }
 
 ## The events travel as their own `.ics` export, so a restore is an import.
 snapshot : Model -> Str
-snapshot = |model| RocJson.encode_or(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object(List.concat([
     { key: "v", value: RocJson.String("CAL1") },
     { key: "ics", value: RocJson.String(export_ics(model.events)) },
     { key: "next_id", value: RocJson.Number(U64.to_str(model.next_id)) },
@@ -2084,7 +2429,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "scheduled", value: RocJson.Array(List.map(model.scheduled, alarm_json)) },
     { key: "fired", value: RocJson.Number(U64.to_str(model.fired)) },
     { key: "refused", value: RocJson.Number(U64.to_str(model.refused)) },
-]), "{}")
+], if model.game == "" { [] } else { [{ key: "game", value: RocJson.String(model.game) }] })), "{}")
 
 alarm_json : Alarm -> RocJson
 alarm_json = |a| RocJson.Object([
@@ -2161,6 +2506,7 @@ restore = |raw| match RocJson.decode(raw) {
                 scheduled: scheduled,
                 fired: json_u64_or(obj, "fired", 0),
                 refused: json_u64_or(obj, "refused", 0),
+                game: ch_sanitized(RocJson.get_string_or(obj, "game", "")),
             }
         }
 }
@@ -2924,4 +3270,74 @@ expect {
     m1 = update(update(update(init(0), 1, "add 2026-12-10 09:00 30 Call"), 1, "zone ev1 America/New_York"), 1, "alarm ev1 10")
     m2 = update(m1, 0, now_result("r0", unix_ms(day_number(2026, 12, 9), 0, 0, 0)))
     List.map(m2.scheduled, |a| a.at) == [unix_ms(day_number(2026, 12, 10), 13, 50, 0)]
+}
+
+# Date Quest: a clean level 1 run (answers 28, 51, 4, 14, 89, 1095) wins
+# with the full streak score, and `next` then starts the harder level 2
+# (whose February question now answers 29).
+ch_run : Model, List(Str) -> Model
+ch_run = |model, cmds| List.fold(cmds, model, |m, c| update(m, 1, c))
+
+expect {
+    won = ch_run(init(0), ["challenge", "answer 28", "51", "answer 4", "answer 14", "answer 89", "answer 1095"])
+    Str.contains(won.last_msg, "DATE QUEST WIN!")
+    and Str.contains(won.last_msg, "score=1125")
+    and Str.contains(won.last_msg, "grade=S")
+    and ch_decode(won.game).round == 7
+    and ch_decode(won.game).lives == 3
+    and ch_decode(update(won, 1, "next").game).level == 2
+    and ch_decode(ch_run(won, ["next", "answer 29"]).game).round == 2
+}
+
+# Date Quest: three exhausted rounds spend all three lives and lose, with
+# too-high/too-low feedback and a DANGER warning on the last life.
+expect {
+    started = update(init(0), 1, "play")
+    high = update(started, 1, "answer 99")
+    low = update(high, 1, "answer 1")
+    danger = ch_run(low, ["answer 28", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1"])
+    lost = update(danger, 1, "answer 1")
+    Str.contains(started.last_msg, "DATE QUEST START")
+    and Str.contains(high.last_msg, "TOO HIGH")
+    and Str.contains(low.last_msg, "TOO LOW")
+    and Str.contains(danger.last_msg, "DANGER")
+    and Str.contains(lost.last_msg, "DATE QUEST LOSE!")
+    and ch_decode(lost.game).lives == 0
+    and ch_decode(update(lost, 1, "next").game).level == 2
+}
+
+# Date Quest: a hint costs 30 once per round, and asking again is free.
+expect {
+    scored = ch_run(init(0), ["challenge", "answer 28"])
+    hinted = update(scored, 1, "hint")
+    again = update(hinted, 1, "hint")
+    ch_decode(scored.game).score == 100
+    and Str.contains(hinted.last_msg, "HINT (-30)")
+    and ch_decode(hinted.game).score == 70
+    and ch_decode(hinted.game).hinted == 1
+    and Str.contains(again.last_msg, "HINT already used")
+    and ch_decode(again.game).score == 70
+}
+
+# Date Quest: mid-challenge snapshots round-trip, idle snapshots carry no
+# game, and a legacy snapshot without one restores idle. Exiting returns
+# `quit` to the calendar, and `next` still turns the month mid-run.
+expect {
+    mid = ch_run(init(0), ["challenge", "answer 28"])
+    restored = restore(snapshot(mid))
+    legacy = restore("{\"v\":\"CAL1\",\"ics\":\"\"}")
+    Str.contains(snapshot(mid), "\"game\"")
+    and !Str.contains(snapshot(init(0)), "\"game\"")
+    and restored.game == mid.game
+    and ch_decode(restored.game).round == 2
+    and ch_decode(update(restored, 1, "answer 51").game).round == 3
+    and legacy.game == ""
+    and update(mid, 1, "quit").game == ""
+    and update(mid, 1, "challenge off").game == ""
+    and update(init(0), 1, "quit").last_msg == "BYE cal-personal"
+    and update(mid, 1, "next").month == mid.month + 1
+    and update(mid, 1, "next").game == mid.game
+    and Str.contains(records(mid), "challenge_hud")
+    and !Str.contains(records(init(0)), "challenge_hud")
+    and Str.contains(stdio_view(mid), "[Challenge] [Hint] [Next] [Help]")
 }

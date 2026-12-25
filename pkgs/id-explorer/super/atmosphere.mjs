@@ -571,6 +571,16 @@ export function birdPose(o,ms,weather,still=false){
   }
 }
 
+const ANDROID_AUDIO_PROTOCOL='id.audio/v1'
+const ANDROID_AUDIO_MAX_CHARS=4096
+
+function clampUnit(value,fallback=1){
+  if(typeof value!=='number'&&typeof value!=='string') return fallback
+  if(typeof value==='string'&&value.trim()==='') return fallback
+  const n=Number(value)
+  return Number.isFinite(n)?clamp(n,0,1):fallback
+}
+
 function audio(api) {
   const prefs=mixSettings(api.local('sound-light',null))
   const motion=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
@@ -582,14 +592,183 @@ function audio(api) {
     cues={...defaultCues,...nextSkin?.cues}
   }
   let context, gain, muted=!!api.local('muted',false),failed=false
+  let savedAndroidMute=null
   const levels={}
+  const android={
+    port:null,
+    stringMode:false,
+    handlesSfx:false,
+    handlesMusic:false,
+    sfx:true,
+    music:true,
+    sfxVolume:1,
+    musicVolume:1,
+    haptics:true,
+    captions:false,
+    reducedMotion:false,
+  }
+  const channelGain=key=>{
+    const base=clampUnit(prefs[key],0)
+    if(!android.port) return base
+    if(key==='music') return android.music ? base*android.musicVolume : 0
+    return android.sfx ? base*android.sfxVolume : 0
+  }
+  const syncGains=()=>{
+    if(!context||failed) return
+    const target=muted?0:.6
+    if(gain){
+      if(typeof gain.gain?.setTargetAtTime==='function') gain.gain.setTargetAtTime(target,context.currentTime,.015)
+      else if(gain.gain) gain.gain.value=target
+    }
+    for(const key of ['music','ambience','actions']){
+      if(!levels[key]) continue
+      const v=channelGain(key)
+      if(typeof levels[key].gain?.setTargetAtTime==='function') levels[key].gain.setTargetAtTime(v,context.currentTime,.025)
+      else if(levels[key].gain) levels[key].gain.value=v
+    }
+  }
+  const toAndroidPrefs=()=>({
+    sfx:!muted && android.sfx && (prefs.actions>0 || prefs.ambience>0),
+    music:!muted && android.music && prefs.music>0,
+    sfxVolume:Math.round(clampUnit(Math.max(prefs.actions,prefs.ambience),0)*100)/100,
+    musicVolume:Math.round(clampUnit(prefs.music,0)*100)/100,
+    haptics:android.haptics,
+    captions:android.captions,
+    reducedMotion:Boolean(prefs.gentle || android.reducedMotion),
+  })
+  const postAndroid=payload=>{
+    if(!android.port) return false
+    try {
+      const encoded=android.stringMode?JSON.stringify(payload):payload
+      if(typeof encoded==='string' && encoded.length>ANDROID_AUDIO_MAX_CHARS) return false
+      android.port.postMessage(encoded)
+      return true
+    } catch {
+      detachAndroidPort()
+      return false
+    }
+  }
+  const handleAndroidMessage=raw=>{
+    let msg=raw
+    if(typeof raw==='string'){
+      if(!raw||raw.length>ANDROID_AUDIO_MAX_CHARS) return
+      try { msg=JSON.parse(raw) } catch { return }
+      if(msg&&typeof msg==='object'&&!Array.isArray(msg)&&typeof msg.type==='string') android.stringMode=true
+    }
+    if(!msg||typeof msg!=='object') return
+    if(msg.type==='hello'){
+      android.handlesSfx=Boolean(msg.handlesSfx)
+      android.handlesMusic=Boolean(msg.handlesMusic)
+      return
+    }
+    if(msg.type==='mute'){
+      muted=true
+      savedAndroidMute=null
+      android.sfx=false
+      android.music=false
+      api.save('muted',true)
+      syncGains()
+      return
+    }
+    if(msg.type==='setPrefs' && msg.prefs && typeof msg.prefs==='object'){
+      const p=msg.prefs
+      if(typeof p.sfx==='boolean') android.sfx=p.sfx
+      if(typeof p.music==='boolean') android.music=p.music
+      if(p.sfxVolume!==undefined) android.sfxVolume=clampUnit(p.sfxVolume,android.sfxVolume)
+      if(p.musicVolume!==undefined) android.musicVolume=clampUnit(p.musicVolume,android.musicVolume)
+      if(typeof p.haptics==='boolean') android.haptics=p.haptics
+      if(typeof p.captions==='boolean') android.captions=p.captions
+      if(typeof p.reducedMotion==='boolean') android.reducedMotion=p.reducedMotion
+      muted=!(android.sfx||android.music)
+      if(!muted) savedAndroidMute=null
+      else if(savedAndroidMute){
+        if(typeof p.sfx==='boolean') savedAndroidMute.sfx=p.sfx
+        if(typeof p.music==='boolean') savedAndroidMute.music=p.music
+      }
+      api.save('muted',muted)
+      syncGains()
+      return
+    }
+    if(msg.type==='haptic'){
+      // Ack / no-op from host.
+    }
+  }
+  let boundPortHandler=null
+  function detachAndroidPort(){
+    const old=android.port
+    if(old && boundPortHandler){
+      if(typeof old.removeEventListener==='function'){
+        try { old.removeEventListener('message',boundPortHandler) } catch {}
+      }
+      if('onmessage' in old && old.onmessage===boundPortHandler){
+        try { old.onmessage=null } catch {}
+      }
+    }
+    boundPortHandler=null
+    savedAndroidMute=null
+    android.port=null
+    android.stringMode=false
+    android.handlesSfx=false
+    android.handlesMusic=false
+    android.sfx=true
+    android.music=true
+    android.sfxVolume=1
+    android.musicVolume=1
+    android.haptics=true
+    android.captions=false
+    android.reducedMotion=false
+    syncGains()
+  }
+  function attachAndroidPort(port,options={}){
+    if(!port||typeof port.postMessage!=='function') return null
+    if(android.port===port) return port
+    if(android.port) detachAndroidPort()
+    android.port=port
+    android.stringMode=Boolean(options?.stringMode)
+    boundPortHandler=event=>{
+      if(android.port!==port) return
+      handleAndroidMessage(event?.data)
+    }
+    if(typeof port.addEventListener==='function') port.addEventListener('message',boundPortHandler)
+    else if('onmessage' in port) port.onmessage=boundPortHandler
+    try { port.start?.() } catch {}
+    postAndroid({type:'prefs',prefs:toAndroidPrefs()})
+    syncGains()
+    return port
+  }
+  const onWindowMessage=event=>{
+    const port=event?.ports?.[0]
+    if(!port) return
+    let data=event.data
+    let stringMode=false
+    if(typeof data==='string'){
+      if(!data||data.length>ANDROID_AUDIO_MAX_CHARS) return
+      stringMode=true
+      if(data!==ANDROID_AUDIO_PROTOCOL){
+        try { data=JSON.parse(data) } catch { return }
+      }
+    }
+    const ch=typeof data==='string'?data:data?.channel
+    if(ch!==ANDROID_AUDIO_PROTOCOL) return
+    attachAndroidPort(port,{stringMode})
+  }
   function change(key,value) {
     prefs[key]=value
-    if(levels[key])levels[key].gain.setTargetAtTime(value,context.currentTime,.025)
+    if(android.port){
+      if(key==='music') android.music=value>0
+      if(key==='actions'||key==='ambience') android.sfx=(prefs.actions>0||prefs.ambience>0)
+    }
+    if(levels[key]){
+      const v=channelGain(key)
+      if(typeof levels[key].gain?.setTargetAtTime==='function') levels[key].gain.setTargetAtTime(v,context.currentTime,.025)
+      else if(levels[key].gain) levels[key].gain.value=v
+    }
     api.save('sound-light',prefs)
     api.log?.('settings',{key,value})
+    if(android.port) postAndroid({type:'prefs',prefs:toAndroidPrefs(),userInitiated:true})
   }
   const unlock=()=>{
+    if(android.port) postAndroid({type:'unlock'})
     if(muted || failed || !globalThis.AudioContext) return
     try {
       if(!context) {
@@ -599,7 +778,7 @@ function audio(api) {
         gain.connect(context.destination)
         for(const key of ['music','ambience','actions']){
           const channel=context.createGain()
-          channel.gain.value=prefs[key]
+          channel.gain.value=channelGain(key)
           channel.connect(gain)
           levels[key]=channel
         }
@@ -610,12 +789,18 @@ function audio(api) {
   if(typeof window!=='undefined') {
     window.addEventListener('pointerdown',unlock)
     window.addEventListener('keydown',unlock)
+    window.addEventListener?.('message',onWindowMessage)
+  }
+  if(globalThis.__idAudioPort){
+    attachAndroidPort(globalThis.__idAudioPort,{stringMode:Boolean(globalThis.__idAudioPortStringMode)})
   }
   const dispose=()=>{
     if(typeof window!=='undefined') {
       window.removeEventListener('pointerdown',unlock)
       window.removeEventListener('keydown',unlock)
+      window.removeEventListener?.('message',onWindowMessage)
     }
+    detachAndroidPort()
   }
   const voice=(hz,duration,volume,wave='sine',delay=0,slide=1,channel='actions',pan=0)=>{
     if(!context || failed || muted || context.state!=='running' || volume<.0006 || !Number.isFinite(hz) || hz<20 || hz>12000) return
@@ -637,7 +822,17 @@ function audio(api) {
     osc.stop(t+duration+.01)
     return ()=>{try{osc.stop()}catch{ /* voice already finished */ }}
   }
-  const sound=(name,vol=1)=>(Array.isArray(cues[name])?cues[name].slice(0,8):[392]).forEach((f,i)=>voice(f,.18,vol*.12,'triangle',i*.068))
+  const sound=(name,vol=1)=>{
+    if(android.port){
+      if(muted || !android.sfx) return
+      postAndroid({type:'cue',name:String(name||'click'),gain:clampUnit(vol*prefs.actions,1)})
+      if(android.haptics && !gentle() && (name==='goal'||name==='kick'||name==='gate')){
+        postAndroid({type:'haptic',style:name==='goal'?'medium':'light'})
+      }
+      if(android.handlesSfx) return
+    }
+    ;(Array.isArray(cues[name])?cues[name].slice(0,8):[392]).forEach((f,i)=>voice(f,.18,vol*.12,'triangle',i*.068))
+  }
   const sources=api.objects.filter(o=>['music','jukebox','fire','desk','fridge','window'].includes(o.kind))
   sources.push(...garden,{kind:'den',x:2480,y:770},{kind:'arcade',x:-764,y:1390})
   const barrierCache=createBarrierCache(api.objects)
@@ -661,6 +856,7 @@ function audio(api) {
     for(const [o,level] of field) {
       const bus=channel(o)
       if(!prefs[bus])continue
+      if(android.port && (bus==='music' ? (!android.music || android.handlesMusic) : !android.sfx)) continue
       const id=o.kind==='den'?(s.night?3:2):o.kind==='music'?4:o.kind==='jukebox'?api.read('music',0):0
       const rec=records[Number.isInteger(id)?id:0]??records[0]
       const beat=o.kind==='den'?stage.step:Math.floor(ms*rec.beat/15000)
@@ -726,11 +922,39 @@ function audio(api) {
     voice(67,2,v,'triangle',.35,.42,'ambience',pan)
     voice(104,1.2,v*.5,'sine',.62,.46,'ambience',-pan)
   }
-  return {play,sound,voice,get records(){return records},setSkin,prefs,gentle,change,thunder,barrierCache,dispose,unavailable:()=>failed||!globalThis.AudioContext,muted:()=>muted,mute(){
+  const androidStatus=()=>({
+    attached:Boolean(android.port),
+    stringMode:android.stringMode,
+    handlesSfx:android.handlesSfx,
+    handlesMusic:android.handlesMusic,
+    sfx:android.sfx,
+    music:android.music,
+    sfxVolume:android.sfxVolume,
+    musicVolume:android.musicVolume,
+    haptics:android.haptics,
+    captions:android.captions,
+    reducedMotion:android.reducedMotion,
+  })
+  return {play,sound,voice,get records(){return records},setSkin,prefs,gentle,change,thunder,barrierCache,dispose,attachAndroidPort,detachAndroidPort,androidStatus,unavailable:()=>failed||!globalThis.AudioContext,muted:()=>muted,mute(){
     muted=!muted
     api.save('muted',muted)
+    if(android.port){
+      if(muted){
+        savedAndroidMute={sfx:android.sfx,music:android.music}
+        android.sfx=false
+        android.music=false
+      }else if(savedAndroidMute){
+        android.sfx=savedAndroidMute.sfx && (prefs.actions>0||prefs.ambience>0)
+        android.music=savedAndroidMute.music && prefs.music>0
+        savedAndroidMute=null
+      }else{
+        android.sfx=prefs.actions>0||prefs.ambience>0
+        android.music=prefs.music>0
+      }
+      postAndroid({type:'prefs',prefs:toAndroidPrefs(),userInitiated:true})
+    }
     unlock()
-    if(gain && !failed) gain.gain.setTargetAtTime(muted?0:.6,context.currentTime,.015)
+    syncGains()
   }}
 }
 
@@ -1568,5 +1792,6 @@ export function atmosphere(api) {
     roomLightLevel,alarmState,triggerAlarm,
     setClockOffset,clockOffset:()=>clockOffsetMs,
     barrierCache:a.barrierCache,prefs:a.prefs,dispose:a.dispose,
+    attachAndroidPort:a.attachAndroidPort,detachAndroidPort:a.detachAndroidPort,androidStatus:a.androidStatus,
   }
 }
