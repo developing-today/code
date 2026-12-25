@@ -267,6 +267,7 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
     remote = data;
     $("history").replaceChildren(...remote.history.map(({id,savedAt,bytes},i)=>{
       const button = document.createElement("button");
+      button.type = "button";
       button.textContent = (i===0 ? "Latest" : "Version "+(i+1))+" · "+when(savedAt)+" · "+Math.ceil(bytes/1024)+" KB";
       button.onclick = ()=>restore({id,time:savedAt});
       return button;

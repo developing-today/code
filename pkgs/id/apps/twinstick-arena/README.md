@@ -38,7 +38,7 @@ Records are JSON with the tick, wave, phase, score, multiplier, lives, enemy, qu
 
 ## Platforms and build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = false`, web route `/twinstick-arena`, `wasm_bundle = "web/twinstick-arena-web.wasm"`, `purity = "impure"`, and `permissions = ["time.tick"]` (matching `game/Game.roc`'s `time.tick:50` subscription while active).
+`app.toml` declares `[app]` (`id = "twinstick-arena"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/twinstick-arena"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio` with `default_surface = "text"`, `line_mode = false`, `wasm_bundle = "web/twinstick-arena-web.wasm"`, `purity = "impure"`, and `permissions = ["time.tick"]`). In `game/Game.roc`, `wants` returns `{"v":1,"subscribe":["time.tick:50"],"requests":[]}` while active and `{"v":1,"subscribe":[],"requests":[]}` once `finished(model)` is true, verified by 40 inline `expect` checks.
 
 Run these commands in the pinned ID build environment, starting in this app's directory:
 

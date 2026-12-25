@@ -105,7 +105,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "ded877be04b7bc84e2391ec6c127b422b05327e4"
+      "lastDeployedCommit": "87962b02745f7d0ffa94972120e225b055868bb6"
     },
     {
       "name": "voice-line",
@@ -286,7 +286,7 @@
       "workflow": "developing-today-backup-deploy.yml",
       "address": "https://developing-today-backup.developing-today.workers.dev",
       "next": "Main pushes under infra/github-backup/worker/ run Worker tests, upload the exact merge SHA with the required runtime secrets, verify the candidate at 0% traffic, promote only after /version matches, and record the deployed commit. Roll back a full Worker version id through cf-worker-versions-release.yml.",
-      "lastDeployedCommit": "8e7c8be76778a32e332c82e360bd69f19b5e78e9"
+      "lastDeployedCommit": "87962b02745f7d0ffa94972120e225b055868bb6"
     },
     {
       "name": "fleet-git-rehost",

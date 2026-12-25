@@ -140,7 +140,8 @@ export function createCommandBus({ tiers, aliases, settings, moderation, superUs
         ;[key, ...rest] = rest
       }
       if (!key || !rest.length) return { ok: false, error: 'usage: set <key> <value>' }
-      settings.set(owner, key, rest.join(' '))
+      const applied = settings.set(owner, key, rest.join(' '))
+      if (applied && applied.ok === false) return applied
       return { ok: true, lines: [`${owner} ${key} = ${rest.join(' ')}`] }
     },
   })

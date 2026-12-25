@@ -1,8 +1,7 @@
-"""Usage: queue_cutover_check.py {d1,legacy}. Only fixed, read-only SQL.
+"""Usage: queue_cutover_check.py {d1,timer}. Fixed read-only D1 queries.
 
-The three latest events must all qualify. An older success cannot mask a
-partial run, a manual run, a missed timer or a stale watermark. This is a
-snapshot check, not proof of the billing-cycle rollback retention period.
+D1 is the sole live store (#22556). Webhooks advance snapshot heads.
+The separate timer diagnostic still requires three real systemd ticks.
 """
 
 import argparse
@@ -60,10 +59,22 @@ SNAPSHOTS = """
 SELECT repo, head_sha, fetch_source, unixepoch(fetched_at) AS fetched
 FROM agent_repo_snapshots
 """
-LEGACY = """
-SELECT count(*), coalesce(max(unixepoch(created_at)),0),
-       coalesce(sum(unixepoch(created_at) >= unixepoch()-2400),0)
-FROM events WHERE worker_id='fleet-fetcher' AND kind='snapshot_refresh'
+# Compare leases and tasks in one SQLite read snapshot during live traffic.
+LEASES = """
+SELECT
+ (SELECT count(*) FROM tasks WHERE status='claimed') AS claimed,
+ (SELECT count(*) FROM leases) AS leases,
+ (SELECT count(*) FROM tasks t LEFT JOIN leases l ON l.task_id=t.id
+  WHERE t.status='claimed' AND (l.task_id IS NULL OR l.worker_id IS NOT t.worker_id
+      OR l.lease_until IS NOT t.lease_until)) AS missing_or_mismatched,
+ (SELECT count(*) FROM leases l LEFT JOIN tasks t ON l.task_id=t.id
+  WHERE t.status IS NOT 'claimed') AS orphaned
+"""
+QUARANTINES = """
+SELECT priority, count(*) AS blocked
+FROM tasks WHERE status='blocked' AND priority BETWEEN 1 AND 999
+  AND last_error LIKE 'quarantined by claim path%packet.priority%not on the design scale%'
+GROUP BY priority ORDER BY priority
 """
 
 
@@ -78,6 +89,8 @@ def evidence(read):
         return {"recent_timer_series": False, "events": len(events)}
     times = [row["ts"] for row in events]
     now = watermark[0]["now"]
+    if not all(type(t) is int for t in [now, *times]):
+        return {"recent_timer_series": False, "events": len(events)}
     checks = {
         "events": len(times),
         "latest_age_seconds": now - times[0],
@@ -112,9 +125,7 @@ def evidence(read):
             if not isinstance(result, dict):
                 result = {}
             head = result.get("head_sha")
-            checks["writes"] &= result.get("write_ok") is True and bool(
-                re.fullmatch("[0-9a-f]{40}", head or "")
-            )
+            checks["writes"] &= result.get("write_ok") is True and valid_head(head)
             if index == 0:
                 snap = snapshots.get(repo, {})
                 fetched = snap.get("fetched")
@@ -122,7 +133,7 @@ def evidence(read):
                     snap.get("fetch_source") == "webhook"
                     and isinstance(fetched, (int, float))
                     and fetched > row["ts"]
-                    and bool(re.fullmatch("[0-9a-f]{40}", snap.get("head_sha") or ""))
+                    and valid_head(snap.get("head_sha"))
                 )
                 checks["heads"] &= newer_hook or (
                     snap.get("head_sha") == head and snap.get("fetched") == row["ts"]
@@ -152,58 +163,60 @@ def failure_summary(report):
     )
 
 
+def valid_head(value):
+    return (
+        isinstance(value, str)
+        and re.fullmatch("[0-9a-f]{40}", value) is not None
+        and value != "0" * 40
+    )
+
+
+def live_checks(read):
+    # A webhook can leave the PR and issue lists stale. Report only head
+    # coverage here. The independent timer report retains its stronger checks.
+    snapshots = {s["repo"]: s for s in read(SNAPSHOTS)}
+    missing = sorted(
+        repo for repo in REPOS
+        if not valid_head(snapshots.get(repo, {}).get("head_sha"))
+    )
+    lease, = read(LEASES)
+    return {
+        "leases": lease,
+        "missing_heads": missing,
+        "sparse_quarantines": read(QUARANTINES),
+        "consistent": not missing and not lease["missing_or_mismatched"]
+        and not lease["orphaned"] and lease["claimed"] == lease["leases"],
+    }
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument("plane", choices=("d1", "legacy"))
+    parser.add_argument("plane", choices=("d1", "timer"))
     plane = parser.parse_args(argv).plane
     cf = os.environ.get("CLOUDFLARE_API_TOKEN")
-    turso = os.environ.get("TURSO_FLEET_QUEUE_RW_TOKEN")
-    missing = []
     if not cf:
-        missing.append("CLOUDFLARE_API_TOKEN")
-    if plane == "legacy" and not turso:
-        missing.append("TURSO_FLEET_QUEUE_RW_TOKEN")
-    if missing:
-        # Name the missing secret(s) (#30093): the bare "Missing Actions
-        # credential" left operators guessing which of the two to
-        # provision. Names only — never values.
-        sys.exit(
-            "Missing Actions credential(s) for "
-            + plane
-            + ": "
-            + ", ".join(missing)
-            + " (provision in the pm-store-migrations environment / repo secrets)"
-        )
+        sys.exit("Missing Actions credential CLOUDFLARE_API_TOKEN")
+
+    def read(sql):
+        return parity._read_d1(sql, cf)
+
     if plane == "d1":
-
-        def read(sql):
-            return parity._read_d1(sql, cf)
-
         print("incident_tasks", json.dumps(read(TASKS)))
         for event in read(TRANSITIONS):
             print("incident_event", json.dumps(event))
         print("drain_cursors", json.dumps(read(DRAIN)))
-        report = evidence(read)
-        print("snapshot_checks", json.dumps(report))
-        if not report["recent_timer_series"]:
+        live = live_checks(read)
+        print("live_queue", json.dumps(live))
+        if not live["consistent"]:
+            sys.exit("D1 lease or snapshot head check failed")
+        if live["sparse_quarantines"]:
+            print("::warning::In-range priorities still have sparse-scale quarantines")
+    report = evidence(read)
+    print("snapshot_checks", json.dumps(report))
+    if not report["recent_timer_series"]:
+        if plane == "timer":
             sys.exit(failure_summary(report))
-    else:
-        ((count, last, recent),) = parity._read_turso(LEGACY, turso)
-        print(
-            "legacy_refreshes",
-            int(count),
-            "latest_epoch",
-            int(last),
-            "in_last_40_minutes",
-            int(recent),
-            flush=True,
-        )
-        tokens = {parity.D1_TOKEN_SECRET: cf, parity.TURSO_TOKEN_SECRET: turso}
-        report = parity.build_report(secret_get=tokens.__getitem__)
-        for key in ("comparison", "task_identity", "lease_identity", "ledger_identity"):
-            print(key, json.dumps(report[key]))
-        if int(recent):
-            sys.exit("Legacy snapshot writer still active")
+        print("::warning::" + failure_summary(report))
 
 
 if __name__ == "__main__":
