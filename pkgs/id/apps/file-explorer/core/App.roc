@@ -544,7 +544,7 @@ encode_file_item = |it| {
     RocJson.Object([
         { key: "name", value: RocJson.String(it.name) },
         { key: "blake3", value: RocJson.String(it.blake3) },
-        { key: "tags", value: RocJson.Array(List.map(it.tags, |t| RocJson.String(t))) },
+        { key: "tags", value: RocJson.from_strings(it.tags) },
         { key: "mime", value: RocJson.String(it.mime) },
         { key: "size", value: RocJson.Number(U64.to_str(it.size)) },
         { key: "open_with", value: RocJson.String(open_with_for(it.name)) },
@@ -581,7 +581,7 @@ snapshot = |model| {
         RocJson.Object([
             { key: "name", value: RocJson.String(it.name) },
             { key: "blake3", value: RocJson.String(it.blake3) },
-            { key: "tags", value: RocJson.Array(List.map(it.tags, |t| RocJson.String(t))) },
+            { key: "tags", value: RocJson.from_strings(it.tags) },
             { key: "mime", value: RocJson.String(it.mime) },
             { key: "size", value: RocJson.Number(U64.to_str(it.size)) },
             { key: "content", value: RocJson.String(it.content) },
@@ -600,7 +600,7 @@ snapshot = |model| {
             { key: "last_open_app", value: RocJson.String(model.last_open_app) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_reply", value: RocJson.String(model.last_reply) },
-            { key: "stdio_lines", value: RocJson.Array(List.map(model.stdio_lines, |s| RocJson.String(s))) },
+            { key: "stdio_lines", value: RocJson.from_strings(model.stdio_lines) },
         ]),
     "{}")
 }

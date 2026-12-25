@@ -752,10 +752,20 @@ impl GrantV2 {
         {
             return Err(DelegationError::Malformed("empty area time range"));
         }
+        if self.grant.grantor_key == self.grant.grantee_key
+            || parent.grant.grantor_key == parent.grant.grantee_key
+        {
+            return Err(DelegationError::DelegationCycle);
+        }
         if self.grant.predecessor != Some(parent_id)
             || parent.grant.grantee_key != self.grant.grantor_key
         {
             return Err(DelegationError::BrokenChain);
+        }
+        if self.grant.grantor_key == self.grant.grantee_key
+            || self.grant.grantee_key == parent.grant.grantor_key
+        {
+            return Err(DelegationError::DelegationCycle);
         }
         if self.grant.space != parent.grant.space || self.namespace_kind != parent.namespace_kind {
             return Err(DelegationError::WrongSpace);
@@ -808,6 +818,26 @@ fn check_record(
     }
     if envelope.body.context != DELEGATION_PROFILE {
         return Err(DelegationError::WrongDomain(envelope.body.context.clone()));
+    }
+    if envelope.body.subject.is_some() {
+        return Err(DelegationError::Malformed(
+            "delegation envelope must omit subject",
+        ));
+    }
+    if envelope.body.graph.is_some() {
+        return Err(DelegationError::Malformed(
+            "delegation envelope must omit graph",
+        ));
+    }
+    if envelope.body.predecessor.is_some() {
+        return Err(DelegationError::Malformed(
+            "delegation envelope must omit predecessor",
+        ));
+    }
+    if envelope.body.payload_id.content_id().profile() != ID_PROFILE {
+        return Err(DelegationError::Malformed(
+            "delegation payload must use raw-blake3-256",
+        ));
     }
     envelope.verify(dispatch)?;
     Ok(())
@@ -1010,7 +1040,10 @@ impl DelegationSet {
                     if !grant.permissions.covers(child.permissions) {
                         return Err(DelegationError::PermissionExceeded);
                     }
-                    if !grant.scope.contains(&child.scope) {
+                    if !grant.scope.contains(&child.scope)
+                        || child.not_before < grant.not_before
+                        || child.expires > grant.expires
+                    {
                         return Err(DelegationError::ScopeExceeded);
                     }
                 }
@@ -1082,6 +1115,11 @@ impl TransferStatement {
         let Value::Bytes(challenge) = &items[7] else {
             return Err(DelegationError::Malformed("challenge must be bytes"));
         };
+        if challenge.is_empty() || challenge.len() > MAX_NONCE_BYTES {
+            return Err(DelegationError::Malformed(
+                "challenge must be 1 to 64 bytes",
+            ));
+        }
         let statement = Self {
             space: space_from(&items[2])?,
             old_key: key_from(&items[3], "old key")?,
@@ -1164,8 +1202,163 @@ pub fn verify_transfer(
     if statement.old_key == statement.new_key {
         return Err(DelegationError::SameKey);
     }
+    if clock.frontier_age_secs > profile.max_revocation_staleness_secs {
+        return Err(DelegationError::StaleFrontier);
+    }
     if statement.expires.saturating_add(profile.clock_skew_secs) < clock.verifier_utc {
         return Err(DelegationError::Expired);
     }
     Ok(statement)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use ed25519_dalek::SigningKey;
+
+    use super::*;
+    use crate::cap_area::TimeRange;
+
+    fn sk(seed: u8) -> SigningKey {
+        SigningKey::from_bytes(&[seed; 32])
+    }
+
+    fn v2_grant(
+        space: SpaceAddress,
+        grantor: &SigningKey,
+        grantee: &SigningKey,
+        predecessor: Option<EnvelopeId>,
+    ) -> GrantV2 {
+        GrantV2 {
+            grant: Grant {
+                space,
+                grantor_key: grantor.verifying_key().to_bytes(),
+                grantee_key: grantee.verifying_key().to_bytes(),
+                scope: Scope::new(vec![Vec::new()]).unwrap(),
+                permissions: Permissions::of(&[Permission::Read, Permission::Delegate]),
+                not_before: 1_000,
+                expires: 2_000,
+                nonce: vec![1, 2, 3],
+                predecessor,
+            },
+            namespace_kind: NamespaceKind::Owned,
+            area: Area {
+                namespace: "space".to_owned(),
+                path_prefix: vec!["docs".to_owned()],
+                time: TimeRange {
+                    start: Some(1_000),
+                    end: Some(2_000),
+                },
+            },
+        }
+    }
+
+    #[test]
+    fn grant_v2_validate_child_rejects_self_delegation_and_parent_cycle() {
+        let owner = sk(51);
+        let bob = sk(52);
+        let space = SpaceAddress::for_key(owner.verifying_key().to_bytes()).unwrap();
+        let parent = v2_grant(space.clone(), &owner, &bob, None);
+        let parent_id = parent
+            .sign("owner", &owner)
+            .unwrap()
+            .id(ID_PROFILE)
+            .unwrap();
+
+        let self_child = v2_grant(space.clone(), &bob, &bob, Some(parent_id));
+        assert_eq!(
+            self_child.validate_child(&parent, parent_id),
+            Err(DelegationError::DelegationCycle)
+        );
+
+        let cycle_child = v2_grant(space, &bob, &owner, Some(parent_id));
+        assert_eq!(
+            cycle_child.validate_child(&parent, parent_id),
+            Err(DelegationError::DelegationCycle)
+        );
+    }
+
+    #[test]
+    fn verify_transfer_rejects_empty_oversized_challenge_and_stale_frontier() {
+        let dispatch = ProfileDispatch::default();
+        let old_k = sk(61);
+        let new_k = sk(62);
+        let space = SpaceAddress::for_key(old_k.verifying_key().to_bytes()).unwrap();
+        let profile = Profile {
+            max_depth: 4,
+            clock_skew_secs: 30,
+            max_revocation_staleness_secs: 600,
+        };
+        let fresh = Clock {
+            verifier_utc: 2_000,
+            frontier_age_secs: 600,
+        };
+        let stale = Clock {
+            verifier_utc: 2_000,
+            frontier_age_secs: 601,
+        };
+
+        let stmt = TransferStatement {
+            space,
+            old_key: old_k.verifying_key().to_bytes(),
+            new_key: new_k.verifying_key().to_bytes(),
+            scope: Scope::new(vec![Vec::new()]).unwrap(),
+            nonce: b"n-1".to_vec(),
+            challenge: b"chal-1".to_vec(),
+            expires: 2_100,
+        };
+        let offer = stmt.sign_offer("old", &old_k).unwrap();
+        let accept = stmt.sign_acceptance("new", &new_k).unwrap();
+        assert_eq!(
+            verify_transfer(
+                &offer,
+                &accept,
+                &old_k.verifying_key().to_bytes(),
+                stale,
+                &profile,
+                &dispatch,
+            ),
+            Err(DelegationError::StaleFrontier)
+        );
+
+        let empty_chal = TransferStatement {
+            challenge: Vec::new(),
+            ..stmt.clone()
+        };
+        let e_offer = empty_chal.sign_offer("old", &old_k).unwrap();
+        let e_accept = empty_chal.sign_acceptance("new", &new_k).unwrap();
+        assert_eq!(
+            verify_transfer(
+                &e_offer,
+                &e_accept,
+                &old_k.verifying_key().to_bytes(),
+                fresh,
+                &profile,
+                &dispatch,
+            ),
+            Err(DelegationError::Malformed(
+                "challenge must be 1 to 64 bytes"
+            ))
+        );
+
+        let huge_chal = TransferStatement {
+            challenge: vec![0xAA; MAX_NONCE_BYTES + 1],
+            ..stmt
+        };
+        let h_offer = huge_chal.sign_offer("old", &old_k).unwrap();
+        let h_accept = huge_chal.sign_acceptance("new", &new_k).unwrap();
+        assert_eq!(
+            verify_transfer(
+                &h_offer,
+                &h_accept,
+                &old_k.verifying_key().to_bytes(),
+                fresh,
+                &profile,
+                &dispatch,
+            ),
+            Err(DelegationError::Malformed(
+                "challenge must be 1 to 64 bytes"
+            ))
+        );
+    }
 }

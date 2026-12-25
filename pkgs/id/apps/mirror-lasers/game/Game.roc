@@ -11,6 +11,8 @@ Model : {
     beams : List(U64),
     lit : List(U64),
     solved : Bool,
+    hint : U64,
+    hints : U64,
 }
 
 Trace : { beams : List(U64), lit : List(U64), steps : U64 }
@@ -63,24 +65,88 @@ area : Grid.Board
 area = { columns: board_width, rows: board_height }
 
 source_cell = 10
-splitter_cell = 11
-main_mirror_cell = 12
-seeded_mirror_cell = 2
-upper_crystal_cell = 4
-lower_crystal_cell = 21
+
+## Start from a complete light path, then flip a chosen set of optics.
+## Every flip is its own inverse. The construction gives a witness for
+## solvability without attaching a solution to the player's records.
+Stage : { name : Str, goal : List(U64), flips : List(U64) }
+
+stages : List(Stage)
+stages = [
+    {
+        name: "First Light",
+        goal: [0, 0, 3, 0, 2, 0, 0, 0, 0, 0, 1, 5, 3, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0],
+        flips: [2],
+    },
+    {
+        name: "Twin Shores",
+        goal: [2, 0, 0, 4, 0, 0, 0, 0, 0, 0, 1, 5, 0, 3, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 2],
+        flips: [11, 13],
+    },
+    {
+        name: "Left Bank",
+        goal: [0, 2, 0, 0, 4, 0, 0, 0, 0, 0, 1, 5, 0, 0, 3, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0],
+        flips: [16, 14, 4],
+    },
+    {
+        name: "Underpass",
+        goal: [0, 0, 0, 0, 0, 0, 0, 0, 3, 2, 1, 4, 0, 0, 0, 0, 6, 0, 3, 0, 0, 2, 0, 0, 0],
+        flips: [11, 16, 8],
+    },
+    {
+        name: "Corner House",
+        goal: [0, 0, 0, 3, 2, 0, 0, 0, 0, 0, 1, 0, 0, 6, 4, 0, 0, 0, 0, 0, 2, 0, 0, 0, 3],
+        flips: [13, 3, 14, 24],
+    },
+    {
+        name: "Upstream",
+        goal: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 4, 0, 0, 2, 0, 5, 0, 2, 0, 0, 4, 0, 3],
+        flips: [12, 17, 22, 24],
+    },
+    {
+        name: "High Street",
+        goal: [0, 3, 0, 4, 0, 0, 0, 0, 2, 0, 1, 6, 0, 0, 4, 0, 0, 0, 0, 0, 0, 2, 0, 0, 3],
+        flips: [11, 1, 3, 14, 24],
+    },
+    {
+        name: "Third Star",
+        goal: [0, 0, 2, 0, 0, 2, 0, 6, 0, 0, 1, 0, 6, 0, 4, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0],
+        flips: [12, 7, 14],
+    },
+    {
+        name: "Junction",
+        goal: [0, 0, 0, 0, 0, 0, 0, 0, 3, 2, 1, 5, 0, 3, 0, 0, 6, 0, 0, 2, 0, 2, 0, 0, 0],
+        flips: [11, 16, 13, 8],
+    },
+    {
+        name: "Northbound",
+        goal: [2, 0, 0, 4, 0, 0, 0, 0, 0, 0, 1, 0, 5, 6, 2, 0, 0, 0, 0, 0, 0, 0, 4, 0, 2],
+        flips: [12, 22, 13, 3],
+    },
+    {
+        name: "Double Bend",
+        goal: [0, 0, 2, 0, 0, 2, 0, 6, 0, 0, 1, 4, 0, 0, 0, 0, 6, 3, 0, 0, 0, 4, 0, 0, 2],
+        flips: [11, 16, 21, 17, 7],
+    },
+    {
+        name: "Lantern Row",
+        goal: [0, 2, 0, 0, 0, 0, 5, 0, 4, 0, 1, 3, 0, 0, 0, 2, 0, 0, 5, 0, 2, 0, 0, 3, 0],
+        flips: [11, 6, 8, 18, 23],
+    },
+]
+
+stage_number : U64 -> U64
+stage_number = |seed| seed % List.len(stages)
+
+stage_for : U64 -> Stage
+stage_for = |seed| List.get(stages, stage_number(seed)) ?? { name: "", goal: [], flips: [] }
 
 init : U64 -> Model
 init = |seed| {
     normalized_seed = seed % max_u64
-    blank = List.repeat(empty, cell_count)
-    with_source = set_cell(blank, source_cell, source)
-    with_splitter = set_cell(with_source, splitter_cell, splitter_right)
-    with_main_mirror = set_cell(with_splitter, main_mirror_cell, mirror_slash)
-    seeded_mirror = if normalized_seed % 2 == 0 { mirror_backslash } else { mirror_slash }
-    with_seeded_mirror = set_cell(with_main_mirror, seeded_mirror_cell, seeded_mirror)
-    with_upper = set_cell(with_seeded_mirror, upper_crystal_cell, crystal)
-    cells = set_cell(with_upper, lower_crystal_cell, crystal)
-    refresh({ seed: normalized_seed, cells: cells, tick: 0, beams: [], lit: [], solved: Bool.False })
+    stage = stage_for(normalized_seed)
+    opening = List.fold(stage.flips, stage.goal, |tiles, i| set_cell(tiles, i, rotate_tile(cell_at(tiles, i))))
+    refresh({ seed: normalized_seed, cells: opening, tick: 0, beams: [], lit: [], solved: Bool.False, hint: no_cell, hints: 0 })
 }
 
 ## Recompute all rays in stable order. A branch is visited at most once per
@@ -239,8 +305,42 @@ rotate_at = |model, index| {
         if rotated == tile or model.tick == max_u64 {
             model
         } else {
-            refresh({ ..model, cells: set_cell(model.cells, index, rotated), tick: model.tick + 1 })
+            refresh({ ..model, cells: set_cell(model.cells, index, rotated), tick: model.tick + 1, hint: no_cell })
         }
+    }
+}
+
+## Par is the number of flipped optics in the stage. Score pays 100 a lit
+## crystal, plus a solved bonus that shrinks past par and per hint taken.
+par : Model -> U64
+par = |model| List.len(stage_for(model.seed).flips)
+
+score : Model -> U64
+score = |model| {
+    lit_points = 100 * List.len(model.lit)
+    over = if model.tick > par(model) { model.tick - par(model) } else { 0 }
+    docked = 25 * over + 50 * model.hints
+    bonus = if !model.solved { 0 } else if docked >= 500 { 0 } else { 500 - docked }
+    lit_points + bonus
+}
+
+grade : Model -> Str
+grade = |model|
+    if !model.solved { "" }
+    else if model.tick <= par(model) and model.hints == 0 { "S" }
+    else if model.tick <= par(model) + 2 { "A" }
+    else if model.tick <= par(model) + 5 { "B" }
+    else { "C" }
+
+## A hint names the first optic that differs from the stage's solution;
+## it costs 50 points of solved bonus instead of leaving the player stuck.
+take_hint : Model -> Model
+take_hint = |model| {
+    goal = stage_for(model.seed).goal
+    wrong = List.keep_if(all_indices, |i| cell_at(model.cells, i) != cell_at(goal, i))
+    match List.first(wrong) {
+        Ok(i) => { ..model, hint: i, hints: model.hints + 1 }
+        Err(_) => model
     }
 }
 
@@ -248,6 +348,12 @@ update : Model, U64, Str -> Model
 update = |model, _player, event| {
     if event == "reset" {
         init(model.seed)
+    } else if event == "next" {
+        init(if model.seed >= max_u64 - 1 { 0 } else { model.seed + 1 })
+    } else if event == "hint" {
+        take_hint(model)
+    } else if event == "previous" {
+        init(if model.seed == 0 { List.len(stages) - 1 } else { model.seed - 1 })
     } else {
         parts = Str.split_on(event, ":")
         command = List.get(parts, 0) ?? ""
@@ -269,6 +375,8 @@ snapshot = |model| encode(RocJson.Object([
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
     { key: "tick", value: RocJson.Number(model.tick.to_str()) },
     { key: "cells", value: RocJson.Array(List.map(model.cells, |tile| RocJson.Number(tile.to_str()))) },
+    { key: "hint", value: RocJson.Number(model.hint.to_str()) },
+    { key: "hints", value: RocJson.Number(model.hints.to_str()) },
 ]))
 
 restore : Str -> Model
@@ -279,10 +387,12 @@ restore = |text| match RocJson.decode(text) {
         seed = number_field(doc, "seed", max_u64)
         tick = number_field(doc, "tick", max_u64)
         cells = array_numbers(RocJson.get_or_null(doc, "cells"))
+        hint = number_field(doc, "hint", no_cell)
+        hints = number_field(doc, "hints", 0)
         if format != "mirror-lasers-v1" or seed == max_u64 or tick == max_u64 or !valid_cells(cells) {
             init(0)
         } else {
-            refresh({ seed: seed, cells: cells, tick: tick, beams: [], lit: [], solved: Bool.False })
+            refresh({ seed: seed, cells: cells, tick: tick, beams: [], lit: [], solved: Bool.False, hint: if hint < cell_count { hint } else { no_cell }, hints: hints })
         }
     }
 }
@@ -292,6 +402,7 @@ valid_cells = |cells| {
     sources = List.len(List.keep_if(cells, |tile| tile == source))
     crystals = List.len(List.keep_if(cells, |tile| tile == crystal))
     List.len(cells) == cell_count and List.all(cells, |tile| tile <= splitter_left) and sources == 1 and crystals > 0
+        and cell_at(cells, source_cell) == source
 }
 
 number_field : RocJson, Str, U64 -> U64
@@ -317,12 +428,19 @@ encode = |value| match RocJson.encode(value) {
 
 records : Model -> Str
 records = |model| encode(RocJson.Object([
+    { key: "stage", value: RocJson.Number((stage_number(model.seed) + 1).to_str()) },
+    { key: "stage_count", value: RocJson.Number(List.len(stages).to_str()) },
+    { key: "stage_name", value: RocJson.String(stage_for(model.seed).name) },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
     { key: "tick", value: RocJson.Number(model.tick.to_str()) },
     { key: "cells", value: RocJson.Array(List.map(model.cells, |tile| RocJson.Number(tile.to_str()))) },
     { key: "beams", value: RocJson.Array(List.map(model.beams, |index| RocJson.Number(index.to_str()))) },
     { key: "lit", value: RocJson.Array(List.map(model.lit, |index| RocJson.Number(index.to_str()))) },
     { key: "solved", value: RocJson.Bool(model.solved) },
+    { key: "score", value: RocJson.Number(score(model).to_str()) },
+    { key: "par", value: RocJson.Number(par(model).to_str()) },
+    { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+    { key: "grade", value: RocJson.String(grade(model)) },
     { key: "snapshot", value: RocJson.String(snapshot(model)) },
     { key: "app_result", value: RocJson.Object([
         { key: "app_id", value: RocJson.String("mirror-lasers") },
@@ -338,8 +456,11 @@ wants = |_model| "{}"
 view : Model -> Str
 view = |model| {
     rows_text = List.map(rows, |y| Str.join_with(List.map(columns, |x| render_cell(model, y * board_width + x)), " "))
-    status = if model.solved { "Solved — every crystal is lit" } else { "Rotate a mirror with rotate:<cell>" }
-    "seed=${model.seed.to_str()} tick=${model.tick.to_str()} ${status}\n${Str.join_with(rows_text, "\n")}"
+    status = if model.solved { "Solved — every crystal is lit · grade ${grade(model)}" } else { "Rotate a mirror with rotate:<cell>" }
+    stage = stage_for(model.seed)
+    crystals = List.len(targets_in(model.cells))
+    hint_line = if model.hint < cell_count { "\nHint: rotate cell ${model.hint.to_str()} (row ${(model.hint / board_width + 1).to_str()}, column ${(model.hint % board_width + 1).to_str()})" } else { "" }
+    "${stage.name} · ${(stage_number(model.seed) + 1).to_str()}/${List.len(stages).to_str()} · ${model.tick.to_str()} rotations · par ${par(model).to_str()} · crystals ${List.len(model.lit).to_str()}/${crystals.to_str()} · score ${score(model).to_str()} · ${status}\n${Str.join_with(rows_text, "\n")}${hint_line}\nControls: rotate:0-24 | previous | hint | reset | next\nLegend: S source  T unlit  * lit  / B mirrors  > < splitters  o beam"
 }
 
 render_cell : Model, U64 -> Str
@@ -364,12 +485,22 @@ expect {
     opened = update(init(0), 1, "rotate:2")
     opened.lit == [21, 4] and opened.solved
 }
-expect init(1).solved
-expect {
-    split_away = update(init(1), 1, "rotate:11")
-    split_away.lit == [4] and !split_away.solved
-}
-expect Str.contains(records(update(init(0), 1, "rotate:2")), "\"result_kind\":\"puzzle\"")
+## Every opening in the sequence, including odd seeds, needs at least one
+## real move. Exercise the same rotate command as the input adapters.
+expect List.all([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], |seed| {
+    initial = init(seed)
+    stage = stage_for(seed)
+    finished = List.fold(stage.flips, initial, |m, i| update(m, 1, "rotate:${i.to_str()}"))
+    next = update(finished, 1, "next")
+    !initial.solved and finished.solved and finished.cells == stage.goal and
+        finished.tick == List.len(stage.flips) and
+        update(finished, 1, "reset") == initial and
+        !next.solved and next.tick == 0 and next.cells != initial.cells and
+        update(next, 1, "previous") == initial
+})
+expect update(init(0), 1, "previous") == init(List.len(stages) - 1)
+expect update(init(max_u64 - 1), 1, "next") == init(0)
+expect init(0).cells == init(List.len(stages)).cells
 expect update(init(0), 1, "rotate:99") == init(0)
 expect update(init(0), 1, "unrecognized") == init(0)
 expect Str.contains(records(update(init(0), 1, "rotate:2")), "\"result_kind\":\"puzzle\"")
@@ -409,3 +540,36 @@ loop_trace = trace_cells(loop_cells, 7, east)
 expect loop_trace.steps <= max_trace_steps
 
 expect restore("not a snapshot") == init(0)
+
+## Arcade scoring: par, live crystal points, hint cost, solved grade.
+expect {
+    fresh = init(0)
+    hinted = update(fresh, 1, "hint")
+    clean = update(fresh, 1, "rotate:2")
+    assisted = update(hinted, 1, "rotate:2")
+    par(fresh) == 1 and score(fresh) == 100 and hinted.hint == 2 and hinted.hints == 1
+    and clean.solved and score(clean) == 700 and grade(clean) == "S"
+    and assisted.solved and score(assisted) == 650 and assisted.hint == no_cell
+    and restore(snapshot(hinted)) == hinted
+    and Str.contains(view(hinted), "Hint: rotate cell 2")
+}
+
+## Oracle: controls and symbol legends match accepted commands and render cleanly without ANSI escapes.
+expect {
+    v = view(init(0))
+    Str.contains(v, "Controls: rotate:0-24 | previous | hint | reset | next")
+    and Str.contains(v, "Legend: S source  T unlit  * lit  / B mirrors  > < splitters  o beam")
+    and Str.contains(v, "Rotate a mirror with rotate:<cell>")
+    and !Str.contains(v, "\u(001b)")
+}
+
+## Oracle: invalid/out-of-range commands leave state unchanged; reset after hint/moves matches init.
+expect {
+    fresh = init(3)
+    dirty = update(update(fresh, 1, "hint"), 1, "rotate:11")
+    update(fresh, 1, "rotate:abc") == fresh
+    and update(fresh, 1, "rotate:-1") == fresh
+    and update(fresh, 1, "rotate:25") == fresh
+    and update(fresh, 1, "help") == fresh
+    and update(dirty, 1, "reset") == fresh
+}

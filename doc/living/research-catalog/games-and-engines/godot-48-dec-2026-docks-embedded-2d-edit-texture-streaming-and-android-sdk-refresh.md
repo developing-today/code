@@ -15,7 +15,7 @@
 
 ## Executive Summary
 
-Released **December 10, 2026** under the banner *"Putting all the pieces together"* (~400 contributors, >2,000 commits), **Godot `4.8`** resolves several long-standing production bottlenecks in both 2D arcade tooling and 3D performance ([Godot 4.8 Release](https://godotengine.org/releases/4.8/), [Godot 4.8 Feature & API Audit](https://godotlearning.com/blog/godot-4-8-whats-new)):
+Released **December 10, 2026** under the banner _"Putting all the pieces together"_ (~400 contributors, >2,000 commits), **Godot `4.8`** resolves several long-standing production bottlenecks in both 2D arcade tooling and 3D performance ([Godot 4.8 Release](https://godotengine.org/releases/4.8/), [Godot 4.8 Feature & API Audit](https://godotlearning.com/blog/godot-4-8-whats-new)):
 
 - **Allocation-free physics queries** eliminate per-call `Dictionary` allocations in raycasts and shape queries (>10x faster in hot loops, with typed getters inferring `Vector3` instead of `Variant`).
 - **Scene tree optimization** drops 16,000-node tree operations from **3,134 ms to 14 ms** (~224x) and 1,000 nodes from **6.4 ms to 1.1 ms** ([CodeWorlds 4.8 Analysis](https://www.codeworlds.com/en/collections/news/godot-4-8-whats-new-symbol-rename-trail3d-android-2026-12-10)).
@@ -45,17 +45,17 @@ Released **December 10, 2026** under the banner *"Putting all the pieces togethe
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | Godot 4.8 (Dec 2026) | Custom Rust/Wasm ROC Arcade Host |
-| --- | --- | --- |
-| **Determinism & Rollback** | Non-deterministic float physics by default; no built-in state snapshot/rewind ABI | Fixed-point / deterministic step + compact state snapshot contract |
-| **Web / Wasm Footprint** | Multi-megabyte WASM + SharedArrayBuffer/COOP-COEP constraints for threaded builds | Sub-megabyte cartridge + thin host runtime |
-| **2D Tooling & Live Edit** | Best-in-class embedded 2D live editing, frametime HUD, VCS-friendly `.tscn` | Minimal custom tooling unless built in-house |
-| **Mobile & Android Packaging** | Built-in Android/Java SDK manager, Gradle auto-rebuild, 16 KB page support (`4.6+`) | Manual `cargo-ndk` / `rndk` / Gradle pipeline |
+| Dimension                      | Godot 4.8 (Dec 2026)                                                                | Custom Rust/Wasm ROC Arcade Host                                   |
+| ------------------------------ | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| **Determinism & Rollback**     | Non-deterministic float physics by default; no built-in state snapshot/rewind ABI   | Fixed-point / deterministic step + compact state snapshot contract |
+| **Web / Wasm Footprint**       | Multi-megabyte WASM + SharedArrayBuffer/COOP-COEP constraints for threaded builds   | Sub-megabyte cartridge + thin host runtime                         |
+| **2D Tooling & Live Edit**     | Best-in-class embedded 2D live editing, frametime HUD, VCS-friendly `.tscn`         | Minimal custom tooling unless built in-house                       |
+| **Mobile & Android Packaging** | Built-in Android/Java SDK manager, Gradle auto-rebuild, 16 KB page support (`4.6+`) | Manual `cargo-ndk` / `rndk` / Gradle pipeline                      |
 
 - **Upgrade & Breaking-Change Gotchas in `4.8` (Verified)**:
-  1. *`.NET 10` Mandatory for C#*: C# projects require the `.NET 10` SDK (and Visual Studio 2026 on Windows; VS 2022 stops at `.NET 9`). Update CI images before bumping.
-  2. *`Alt+Enter` Fullscreen Clash*: Godot `4.8` binds `Alt+Enter` to toggle fullscreen automatically, which can conflict with custom input handlers in desktop arcade shells.
-  3. *GDScript Inner-Class Inheritance*: A GDScript file can no longer inherit from a class defined inside the same file.
+  1. _`.NET 10` Mandatory for C#_: C# projects require the `.NET 10` SDK (and Visual Studio 2026 on Windows; VS 2022 stops at `.NET 9`). Update CI images before bumping.
+  2. _`Alt+Enter` Fullscreen Clash_: Godot `4.8` binds `Alt+Enter` to toggle fullscreen automatically, which can conflict with custom input handlers in desktop arcade shells.
+  3. _GDScript Inner-Class Inheritance_: A GDScript file can no longer inherit from a class defined inside the same file.
 
 ## Relevance to `developing-today/code` (ROC Arcade `#28437`, id, Android)
 

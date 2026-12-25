@@ -1,5 +1,7 @@
 //! Property-based tests for `relay_gate` and `relay_ingest` (Run 31).
 
+#![expect(clippy::expect_used)]
+
 use ed25519_dalek::SigningKey;
 use id_sync::chained_message::{ChainedContent, ChainedEnvelope, RelayRefusal, RelayedMessage};
 use id_sync::relay_gate::{AllowlistFrontier, GateDecision, GateRefusal, RelayGate};

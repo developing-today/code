@@ -1,6 +1,6 @@
 # Karp & Rabin (1987): Efficient Randomized Pattern-Matching Algorithms
 
-- **Primary Source**: Richard M. Karp and Michael O. Rabin (1987), *Efficient Randomized Pattern-Matching Algorithms*, IBM Journal of Research and Development, Vol. 31, No. 2, pp. 249-260, DOI `10.1147/rd.312.0249` ([Semantic Scholar record](https://www.semanticscholar.org/paper/Efficient-Randomized-Pattern-Matching-Algorithms-Karp-Rabin/c47d151f09c567013761632c89e237431c6291a2))
+- **Primary Source**: Richard M. Karp and Michael O. Rabin (1987), _Efficient Randomized Pattern-Matching Algorithms_, IBM Journal of Research and Development, Vol. 31, No. 2, pp. 249-260, DOI `10.1147/rd.312.0249` ([Semantic Scholar record](https://www.semanticscholar.org/paper/Efficient-Randomized-Pattern-Matching-Algorithms-Karp-Rabin/c47d151f09c567013761632c89e237431c6291a2))
 - **Batch / Track**: `21513-b620` / Track A (`A820-A822`)
 - **Related Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 

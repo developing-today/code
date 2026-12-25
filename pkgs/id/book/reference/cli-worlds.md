@@ -191,6 +191,22 @@ To compare the file with a digest obtained separately, add
 produces no report in either mode, even for an internally valid file.
 Matching this pin does not check who supplied the digest or authorize a join.
 
+### Inspect an asset cutoff offline
+
+The repository's `asset_budget_probe` example previews a declared asset slot using measurements you supply. It is not an `id world` subcommand, does not load assets, and does not change or prove the behavior of a deployed shell. Run the example binary from a Fleet build for the revision that owns the manifest:
+
+```sh
+"$PROBE" app.toml example-world main costs.json shell-cutoff.json
+```
+
+The arguments are manifest path, app ID, requested slot ID, costs file, then an optional shell cutoff file. Each input must be a regular file of at most 256 KiB. In this illustrative observation file, `main` and `lite` must correspond to declared slots, and `lite` must be the manifest's fallback for `main`:
+
+```json
+{ "main": { "blob_bytes": 120 }, "lite": { "blob_bytes": 40 } }
+```
+
+With a shell cutoff file containing `{"max_blob_bytes":90}` and no other active cutoffs, the nested `choice.choice` is `fallback` and `primary_shortfalls` records the primary excess. The report says `observations: caller_supplied` and `assets_loaded: false`. App and shell limits apply to both candidates, each with its own slot limit. An omitted observation field is unknown, not zero. If an active limit cannot be assessed for the primary and no definite excess is known, the result is `no_qualified_asset`; the fallback is not used to guess past missing primary evidence. A missing primary observation object or an unknown requested slot is an input error, not a selection result.
+
 ## `join`
 
 Joins a world and chats. Stdin lines are chat; `/input <hex>` sends opaque input. Server frames print as JSON lines on stdout.
@@ -680,4 +696,31 @@ Example:
 $ id world list 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 ```
 
+Failures: `--json` without `--command-mode` is a clap error, exit `2`. An unknown `--via` value is a clap error, exit `2`. An invalid capability is refused by the host, exit `1`. With `--via ssh`, a host key that matches neither `--ssh-host-key` nor `~/.ssh/known_hosts` fails the connection, exit `1`. Over iroh, a world whose module has no verifiable signed release fails before the join, exit `1`; pass `--module-hash` to join a module you trust. `--release-identity` without `--module-hash`, `--receipt` without `--invitation`, or `--receipt` combined with `--after` are clap errors, exit `2`.
 Failures: an unreachable host fails the command, exit `1`.
+Inspects, updates, and configures the update policy of a durable world's installed program bundle (`#8546`). Local only: the world is opened offline for one owner act, and no host or registry is contacted. Requires the `sandbox-exec` (alias `sandbox`) feature.
+id world program <ACTION> <DIR> [OPTIONS]
+Subcommands (`ProgramCommand` in `crates/id-cli/src/cli/world.rs`):
+| Subcommand | Positional / Flags | Default | Meaning |
+| --- | --- | --- | --- |
+| `updates` | `<DIR>`, `--bundle <FILE>` (repeatable), `--json` | text output | List which of the given bundle files are later releases of the world's installed program line. Changes nothing. |
+| `update` | `<DIR>`, `--bundle <FILE>` (required), `--trust-key <HEX>` (repeatable, 64 hex chars), `--seed <U64>`, `--approve`, `--json` | `--seed 1`, no trust list, `--approve` off | Update the world's installed program to a later release from a bundle file while carrying running state forward. An update outside the envelope (new ABI or wider capabilities) applies only with `--approve`; without it, nothing changes. |
+| `history` | `<DIR>`, `--json` | text output | List the world's bundle installs, oldest first, as recorded in `journal.jsonl` (version, journal sequence, and policy). Read-only; does not open the world. |
+| `policy` | `<DIR>`, `<POLICY>` (`pinned` or `tracking`), `--json` | required `<POLICY>` | Set how the world's bundle install follows later versions (`pinned` keeps the exact content hash; `tracking` discovers later releases on the same `(author, name)` line). Journaled and survives restart. |
+Example — check candidate bundles and inspect install history:
+$ id world program updates ./toy-world-dir --bundle ./next-release.idbundle --json
+$ id world program history ./toy-world-dir --json
+Failures: a missing `journal.jsonl`, an untrusted or invalid bundle, or an out-of-envelope update without `--approve` fails the command, exit `1`. An unknown subcommand or policy value is a clap error, exit `2`.
+## `lookup`
+Fetches a world's signed announcement from pkarr relays by its world ID, verifies the signature, and prints it as JSON (`#10706`). Pairs with `id world announce` (covered in [World commands: administering and verifying](cli-worlds-admin.md)).
+id world lookup <WORLD_ID> [--relay <URL>...]
+| Flag | Argument | Default | Meaning |
+| --- | --- | --- | --- |
+| `<WORLD_ID>` | 64 hex characters | required positional | The world ID to look up on pkarr relays. |
+| `--relay` | URL | developing-today default relay | A pkarr relay base URL; repeatable. |
+$ id world lookup 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+Failures: a malformed world ID, an unreachable relay, a missing announcement, or a failed signature verification exits `1`.
+| `<NODE>`             | 64 hex characters, or an SSH target with `--via ssh` | required unless `--invitation`       | With `iroh`, the host's node ID. With `ssh`, `[user@]host[:port]` of the host's world SSH server.                                                                       |
+| `--capability`       | capability string                                    | required unless `--invitation` (env `ID_WORLD_CAPABILITY`) | A guest capability for the world. With `--via ssh` it is presented over the SSH channel.                                                                                |
+| `--invitation`       | text invitation                                      | — (none)                             | One complete text invitation from `id world invite --share`; makes `<NODE>` and `--capability` optional.                                                                |
+| `--receipt`          | file path                                            | — (none)                             | Write a private, create-only JSON receipt after the invitation joins and receives the world's first snapshot. Requires `--invitation` and conflicts with `--after`.     |

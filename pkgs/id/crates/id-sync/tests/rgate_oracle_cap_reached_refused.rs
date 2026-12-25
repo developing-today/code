@@ -2,6 +2,8 @@
 //!
 //! Refs #10192
 
+#![expect(clippy::expect_used)]
+
 use std::fmt::Write as _;
 
 use ed25519_dalek::SigningKey;
@@ -40,7 +42,7 @@ fn make_envelope(origin_seed: u8, group: &str, sequence: u64) -> ChainedEnvelope
 }
 
 #[test]
-fn gate_at_max_hops_refuses_with_cap_reached() {
+fn gate_at_max_hops_refuses_with_cap_reached() -> Result<(), &'static str> {
     let mut f1 = AllowlistFrontier::new();
     f1.allow("group-1", &key_id(1));
     let mut gate_a = RelayGate::with_max_hops(&key(7), f1.clone(), 1);
@@ -48,7 +50,7 @@ fn gate_at_max_hops_refuses_with_cap_reached() {
 
     let inbound = RelayedMessage::new(make_envelope(1, "group-1", 0));
     let GateDecision::Forward(after_a) = gate_a.decide(&inbound, 2_000) else {
-        panic!("gate_a should forward");
+        return Err("gate_a should forward");
     };
     assert_eq!(after_a.hops.len(), 1);
 
@@ -57,4 +59,6 @@ fn gate_at_max_hops_refuses_with_cap_reached() {
         GateDecision::Refuse(GateRefusal::CapReached)
     );
     assert_eq!(gate_b.forwarded(), 0);
+
+    Ok(())
 }

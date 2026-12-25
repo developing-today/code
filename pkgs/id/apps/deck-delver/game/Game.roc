@@ -1,4 +1,5 @@
 import lib.Line
+import lib.RocApart
 import rpg.Health
 import econ.Currency
 import rogue.RunHistory
@@ -630,7 +631,9 @@ start_combat = |m, kind| {
 }
 
 combo_mult_pct : U64 -> U64
-combo_mult_pct = |combo| 100 + combo * 20
+# Combo multiplier caps at x2.00 (5 stacks): farming combo past 5 must not
+# turn Finisher into a one-shot boss kill.
+combo_mult_pct = |combo| 100 + min_u64(combo, 5) * 20
 
 format_mult : U64 -> Str
 format_mult = |combo| {
@@ -757,11 +760,11 @@ apply_card_effect = |m, card, target_idx| {
     idx = if target_idx < List.len(m.enemies) { target_idx } else { 0 }
     match card.id {
         Strike | Defend | EmberSpark | QuickJab | Flurry | TempoSurge | Finisher | TwinFang | Feint | Adrenaline | Riposte =>
-            apply_momentum_card(m, card.id, u, idx)
+            apart(m, |x| apply_momentum_card(x, card.id, u, idx))
         RaiseShield | IronWall | Fortify | ShieldBash | Bulwark | SpikedPlate | AegisOath | BracedStrike =>
-            apply_bastion_card(m, card.id, u, idx)
+            apart(m, |x| apply_bastion_card(x, card.id, u, idx))
         _ =>
-            apply_arcane_card(m, card.id, u, idx)
+            apart(m, |x| apply_arcane_card(x, card.id, u, idx))
     }
 }
 
@@ -774,7 +777,7 @@ apply_momentum_card = |m, id, u, idx| match id {
     Flurry => add_combo(resolve_multi_hit(m, idx, if u { 4 } else { 3 }, 2), 1)
     TempoSurge => draw_cards(add_combo(m, 2), 1)
     Finisher => {
-        base = (if u { 9 } else { 6 }) + m.combo * (if u { 6 } else { 4 })
+        base = (if u { 9 } else { 6 }) + min_u64(m.combo, 5) * (if u { 6 } else { 4 })
         { ..resolve_multi_hit(m, idx, base, 1), combo: 0 }
     }
     TwinFang => add_enemy_vuln_weak(resolve_multi_hit(m, idx, if u { 6 } else { 5 }, 2), idx, if u { 2 } else { 1 }, 0)
@@ -792,8 +795,10 @@ apply_bastion_card = |m, id, u, idx| match id {
         wk = if u { 2 } else { 1 }
         { ..m1, enemies: List.map(m1.enemies, |e| { ..e, weak: e.weak + wk }) }
     }
-    Fortify => gain_block(m, m.health.shield)
-    ShieldBash => resolve_multi_hit(m, idx, m.health.shield + (if u { 4 } else { 0 }), 1)
+    Fortify => gain_block(m, min_u64(m.health.shield, 15))
+    # ShieldBash converts at most 20 block: stall-stacking block is defense,
+    # not a nuke.
+    ShieldBash => resolve_multi_hit(m, idx, min_u64(m.health.shield, 20) + (if u { 4 } else { 0 }), 1)
     Bulwark => {
         m1 = gain_block(m, if u { 9 } else { 6 })
         { ..m1, barricade: m1.barricade + (if u { 3 } else { 2 }) }
@@ -1006,7 +1011,7 @@ end_turn = |m| {
                     if at.screen != Combat { at }
                     else {
                         nt = at.turn + 1
-                        keep = if at.barricade > 0 { 999 } else if has_relic(at, ObsidianSigil) { 10 } else { 0 }
+                        keep = if at.barricade > 0 { 25 } else if has_relic(at, ObsidianSigil) { 10 } else { 0 }
                         hg = if has_relic(at, Hourglass) and (nt % 3 == 0) { 1 } else { 0 }
                         draw_cards({
                             ..at, turn: nt, total_turns: at.total_turns + 1,
@@ -1073,6 +1078,13 @@ open_event = |m| {
 
 event_title : U64 -> Str
 event_title = |id| match id { 0 => "Shrine of Embers", 1 => "Gilded Altar", _ => "Cursed Tome" }
+
+event_choices : U64 -> Str
+event_choices = |id| match id {
+    0 => "event 1: -10 HP, gain a relic (or heal 12 if none left)\nevent 2: heal 14 HP"
+    1 => "event 1: -8 HP, gain +70G\nevent 2: gain +30G"
+    _ => "event 1: upgrade a card in your deck\nevent 2: add a Focus card to your deck"
+}
 
 resolve_event : Model, U64 -> Model
 resolve_event = |m, choice| {
@@ -1174,12 +1186,18 @@ init_with_state = |raw_seed, ascension, history, profile| {
 init : U64 -> Model
 init = |seed| init_with_state(seed, 0, RunHistory.empty, Progression.empty_profile)
 
+## Run a step as a function of its own (see RocApart). Copied into one
+## dispatcher, the card, shop and combat steps made 4.2 MB of code in one
+## piece, and the browser needed up to 2 GB of memory to compile it.
+apart : Model, (Model -> Model) -> Model
+apart = |m, step| RocApart.run(m.floor == 1, m, step)
+
 push_cmd : Model, Str -> Model
 push_cmd = |m, raw| { ..m, cmd_log: List.append(m.cmd_log, raw) }
 
 cmd_combat : Model, Str, Str, Try(Str, [NotFound]), Try(Str, [NotFound]) -> Model
 cmd_combat = |m, raw, cmd, arg1, arg2| {
-    if (cmd == "end" or cmd == "e") { push_cmd(end_turn(m), raw) }
+    if (cmd == "end" or cmd == "e") { push_cmd(apart(m, end_turn), raw) }
     else if (cmd == "play" or cmd == "p") {
         match arg1 {
             Ok(s) => match parse_u64(s) {
@@ -1224,18 +1242,18 @@ cmd_node = |m, raw, cmd, arg1, arg2| match m.screen {
             else { Err(BadNum) }
         match lane_res {
             Ok(l) => if l == 1 or l == 2 {
-                nm = enter_node(m, l)
+                nm = apart(m, |x| enter_node(x, l))
                 if nm.floor != m.floor { push_cmd(nm, raw) } else { m }
             } else { m }
             Err(_) => m
         }
     }
     ShopView => if cmd == "leave" { push_cmd(advance_to_map(m), raw) }
-        else if cmd == "remove" { match arg1 { Ok(s) => match parse_u64(s) { Ok(n) => remove_deck_card(m, n, raw), Err(_) => m }, Err(_) => m } }
+        else if cmd == "remove" { match arg1 { Ok(s) => match parse_u64(s) { Ok(n) => apart(m, |x| remove_deck_card(x, n, raw)), Err(_) => m }, Err(_) => m } }
         else if cmd == "buy" {
             match (arg1, arg2) {
-                (Ok("card"), Ok(ns)) => match parse_u64(ns) { Ok(n) => buy_shop_card(m, n, raw), Err(_) => m }
-                (Ok("relic"), Ok(ns)) => match parse_u64(ns) { Ok(n) => buy_shop_relic(m, n, raw), Err(_) => m }
+                (Ok("card"), Ok(ns)) => match parse_u64(ns) { Ok(n) => apart(m, |x| buy_shop_card(x, n, raw)), Err(_) => m }
+                (Ok("relic"), Ok(ns)) => match parse_u64(ns) { Ok(n) => apart(m, |x| buy_shop_relic(x, n, raw)), Err(_) => m }
                 _ => m
             }
         } else { m }
@@ -1245,13 +1263,13 @@ cmd_node = |m, raw, cmd, arg1, arg2| match m.screen {
             ha = match Progression.heat_modifiers(m.ascension) { Ok(mods) => mul_bps(hb, mods.healing_bps), Err(_) => hb }
             push_cmd(advance_to_map({ ..heal_player(m, ha), log_line: "Rested at campfire (+${ha.to_str()} HP)." }), raw)
         } else if cmd == "smith" {
-            match arg1 { Ok(s) => match parse_u64(s) { Ok(n) => smith_deck_card(m, n, raw), Err(_) => m }, Err(_) => m }
+            match arg1 { Ok(s) => match parse_u64(s) { Ok(n) => apart(m, |x| smith_deck_card(x, n, raw)), Err(_) => m }, Err(_) => m }
         } else { m }
     EventView => if cmd == "leave" { push_cmd(advance_to_map(m), raw) }
         else if cmd == "event" {
             match arg1 {
                 Ok(s) => match parse_u64(s) {
-                    Ok(c) => if c == 1 or c == 2 { push_cmd(resolve_event(m, c), raw) } else { m }
+                    Ok(c) => if c == 1 or c == 2 { push_cmd(apart(m, |x| resolve_event(x, c)), raw) } else { m }
                     Err(_) => m
                 }
                 Err(_) => m
@@ -1267,7 +1285,9 @@ apply_command = |m, raw_input| {
     else if trimmed == "reset" { init(m.seed) }
     else if trimmed == "next" {
         ns = (Progression.next_word(m.seed + 1)) % 1000000
-        push_cmd(init_with_state(ns, m.ascension, m.history, m.profile), "next")
+        # The new run is saved under its own seed: logging `next` as well would
+        # skip to yet another run when the save is replayed.
+        init_with_state(ns, m.ascension, m.history, m.profile)
     } else if trimmed == "deck" { { ..m, overlay: if m.overlay == DeckView { NoOverlay } else { DeckView } } }
     else if trimmed == "relics" { { ..m, overlay: if m.overlay == RelicView { NoOverlay } else { RelicView } } }
     else if trimmed == "map" { { ..m, overlay: if m.overlay == MapView { NoOverlay } else { MapView } } }
@@ -1289,8 +1309,8 @@ apply_command = |m, raw_input| {
                 }
                 Err(_) => m
             }
-        } else if m.screen == Combat { cmd_combat(m, trimmed, cmd, arg1, arg2) }
-        else { cmd_node(m, trimmed, cmd, arg1, arg2) }
+        } else if m.screen == Combat { apart(m, |x| cmd_combat(x, trimmed, cmd, arg1, arg2)) }
+        else { apart(m, |x| cmd_node(x, trimmed, cmd, arg1, arg2)) }
     }
 }
 
@@ -1429,7 +1449,7 @@ view_body = |m| match m.overlay {
             "=== MERCHANT ===\nCards:\n${cs}\nRelics:\n${rs}\nCard Removal: ${remove_cost(m).to_str()}G (remove <deck#>)\n> buy card N | buy relic N | remove N | leave"
         }
         CampfireView => "=== CAMPFIRE ===\n> rest (+30% HP) | smith <deck#> (upgrade card) | leave\nDeck:\n${render_cards(m.deck, "\n")}"
-        EventView => "=== EVENT: ${event_title(m.event_id)} ===\n> event 1 (risk/reward) | event 2 (safe boon) | leave"
+        EventView => "=== EVENT: ${event_title(m.event_id)} ===\n${event_choices(m.event_id)}\n> event 1 | event 2 | leave"
         Won => "=== VICTORY ===\nFloor ${m.floor.to_str()} cleared! Score ${score(m).to_str()}  Kills ${m.kills.to_str()}  Best Combo ${m.best_combo.to_str()} (${format_mult(m.best_combo)})\n> next (new run, keep history) | reset"
         Lost => "=== DEFEAT ===\nReached Floor ${m.floor.to_str()}. Score ${score(m).to_str()}  Kills ${m.kills.to_str()}\n> next (new run, keep history) | reset"
     }
@@ -1685,7 +1705,9 @@ expect {
     k = { ..make_enemy(1, "Ashen Brute", "elite_brute", 50, Bool.True, Bool.False, 0), intent: Attack(20) }
     m1 = end_turn({ ..init(0), relics: [], enemies: [k], hand: [], health: (Health.apply_true_damage(init_health(72), 68)).state })
     m2 = update(m1, 1, "next")
-    m2.screen == Combat and m2.floor == 1 and List.len(m2.history.attempts) == 1 and m2.seed != m1.seed
+    resumed = restore(snapshot(update(m2, 1, "end")))
+    m2.screen == Combat and m2.floor == 1 and List.len(m2.history.attempts) == 1 and m2.seed != m1.seed and
+        resumed.seed == m2.seed and resumed.cmd_log == ["end"]
 }
 # 36. Records JSON exports app_result, graph_records, run_history, and conserved.
 expect {
@@ -1727,4 +1749,24 @@ expect {
     m0 = init(0)
     m1 = update(m0, 1, "deck")
     m1.overlay == DeckView and m1.cmd_log == [] and update(m1, 1, "deck").overlay == NoOverlay
+}
+
+# 43. Quarter fixes: combo multiplier and Finisher cap at 5 stacks, so a
+# farmed combo cannot one-shot the 115/125 HP boss; ShieldBash caps at 20.
+expect {
+    combo_mult_pct(10) == 200 and combo_mult_pct(5) == 200 and
+    { e = make_enemy(1, "Boss", "boss", 500, Bool.False, Bool.True, 0)
+      m = { ..init(0), relics: [], combo: 10, enemies: [e], hand: [{ id: Finisher, upgraded: Bool.False }], energy: 3 }
+      m1 = match play_card(m, 0, 0) { Ok(x) => x, Err(_) => m }
+      m1.damage_dealt <= 60 }
+}
+expect {
+    e = make_enemy(1, "Brute", "elite_brute", 500, Bool.True, Bool.False, 0)
+    m = { ..init(0), relics: [], combo: 0, enemies: [e], hand: [{ id: ShieldBash, upgraded: Bool.False }], energy: 3, health: gain_block(init(0), 100).health }
+    m1 = match play_card(m, 0, 0) { Ok(x) => x, Err(_) => m }
+    m1.damage_dealt <= 20
+}
+# 44. Event choices show their actual costs/rewards before committing.
+expect {
+    Str.contains(event_choices(0), "-10 HP") and Str.contains(event_choices(1), "+70G") and Str.contains(event_choices(2), "upgrade")
 }

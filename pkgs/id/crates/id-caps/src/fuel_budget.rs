@@ -128,6 +128,20 @@ pub struct SettlementReceipt {
     pub effect_receipts: Vec<String>,
 }
 
+impl SettlementReceipt {
+    /// Total units reserved across guest and host budgets.
+    #[must_use]
+    pub const fn reserved_total(&self) -> u128 {
+        self.reserved_guest as u128 + self.reserved_host as u128
+    }
+
+    /// Total units debited across guest and host budgets.
+    #[must_use]
+    pub const fn debited_total(&self) -> u128 {
+        self.debited_guest as u128 + self.debited_host as u128
+    }
+}
+
 /// A spendable grant. A child grant only narrows its parent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -157,6 +171,20 @@ pub struct GrantBalance {
     pub reserved: u64,
     /// Units debited by settled invocations.
     pub consumed: u64,
+}
+
+impl GrantBalance {
+    /// Total units accounted across available, reserved, and consumed buckets.
+    #[must_use]
+    pub const fn total(&self) -> u128 {
+        self.available as u128 + self.reserved as u128 + self.consumed as u128
+    }
+
+    /// Whether no units remain available to reserve or split.
+    #[must_use]
+    pub const fn is_exhausted(&self) -> bool {
+        self.available == 0
+    }
 }
 
 /// A refused operation. A refusal changes nothing.
@@ -250,6 +278,36 @@ impl FuelLedger {
     #[must_use]
     pub fn balance(&self, grant_id: &str) -> Option<GrantBalance> {
         self.grants.get(grant_id).map(|(_, balance)| *balance)
+    }
+
+    /// Number of grants tracked in the ledger.
+    #[must_use]
+    pub fn grant_count(&self) -> usize {
+        self.grants.len()
+    }
+
+    /// Number of currently open reservations.
+    #[must_use]
+    pub fn open_reservation_count(&self) -> usize {
+        self.open.len()
+    }
+
+    /// Number of settled invocations recorded in the ledger.
+    #[must_use]
+    pub fn settled_count(&self) -> usize {
+        self.settled.len()
+    }
+
+    /// Whether `invocation_id` currently holds an open reservation.
+    #[must_use]
+    pub fn has_open_reservation(&self, invocation_id: &str) -> bool {
+        self.open.contains_key(invocation_id)
+    }
+
+    /// Look up the committed receipt for a settled invocation.
+    #[must_use]
+    pub fn receipt(&self, invocation_id: &str) -> Option<&SettlementReceipt> {
+        self.settled.get(invocation_id).map(|done| &done.receipt)
     }
 
     /// Issue a root grant with `amount` available units.
@@ -843,5 +901,40 @@ mod tests {
             ledger.reserve("i3", "g", &extra_effect, NOW),
             Err(BudgetRefusal::EffectNotAllowed("payments".to_owned()))
         );
+    }
+
+    #[test]
+    fn observability_helpers_track_counts_balances_and_receipts() {
+        let mut ledger = FuelLedger::new();
+        assert_eq!(
+            (
+                ledger.grant_count(),
+                ledger.open_reservation_count(),
+                ledger.settled_count(),
+            ),
+            (0, 0, 0)
+        );
+        ledger.issue(root("g"), 50).unwrap();
+        assert_eq!(ledger.grant_count(), 1);
+        assert!(!ledger.balance("g").unwrap().is_exhausted());
+
+        ledger
+            .reserve("i1", "g", &quote("q1", 30, 20), NOW)
+            .unwrap();
+        assert_eq!(ledger.open_reservation_count(), 1);
+        assert!(ledger.has_open_reservation("i1"));
+        assert!(ledger.receipt("i1").is_none());
+        let held = ledger.balance("g").unwrap();
+        assert!(held.is_exhausted());
+        assert_eq!(held.total(), 50);
+
+        let receipt = ledger.settle("i1", &ran(12, 8)).unwrap();
+        assert_eq!(receipt.reserved_total(), 50);
+        assert_eq!(receipt.debited_total(), 20);
+        assert_eq!(ledger.open_reservation_count(), 0);
+        assert_eq!(ledger.settled_count(), 1);
+        assert!(!ledger.has_open_reservation("i1"));
+        assert_eq!(ledger.receipt("i1"), Some(&receipt));
+        assert_eq!(ledger.balance("g").unwrap().total(), 50);
     }
 }

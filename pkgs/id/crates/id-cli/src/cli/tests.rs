@@ -4442,7 +4442,9 @@ fn test_cli_parse_hosted_actions() {
             HostedCommand::Heads { .. } => 0,
             HostedCommand::Push { .. } => 1,
             HostedCommand::Pull { .. } => 2,
-            HostedCommand::Sync { .. } | HostedCommand::Custody { .. } => {
+            HostedCommand::Sync { .. }
+            | HostedCommand::Custody { .. }
+            | HostedCommand::Export { .. } => {
                 unreachable!("unexpected hosted subcommand: {action}")
             }
         };
@@ -4452,6 +4454,29 @@ fn test_cli_parse_hosted_actions() {
         assert_eq!(target.binding, HOSTED_BINDING);
         assert_eq!(target.key_file, Some(std::path::PathBuf::from("k.key")));
     }
+}
+
+#[test]
+fn test_cli_parse_hosted_export() {
+    let args = [
+        "id",
+        "hosted",
+        "export",
+        "--url",
+        "https://id.example",
+        "--binding",
+        HOSTED_BINDING,
+        "--out",
+        "backup",
+    ];
+    match parse_hosted(&args).expect("export parses").1 {
+        HostedCommand::Export { out, target } => {
+            assert_eq!(out, PathBuf::from("backup"));
+            assert_eq!(target.binding, HOSTED_BINDING);
+        }
+        other => panic!("expected export, got {other:?}"),
+    }
+    assert!(parse_hosted(&args[..8]).is_err(), "--out is required");
 }
 
 #[test]

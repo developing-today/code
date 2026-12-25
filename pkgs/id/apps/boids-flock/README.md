@@ -1,10 +1,12 @@
 # Boids Flock
 
-An emergent flocking sandbox for Plaza on `roc-world`, `roc-web-wasm`,
-line-oriented `roc-stdio`, and the gateway targets `roc-html`, `roc-gopher`,
-`roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`,
-`line_mode = true`, `wasm_bundle = "web/boids-flock-web.wasm"`,
-`purity = "impure"`, `permissions = ["time.tick"]` in `app.toml`). Boids fly over a 48 by 24 torus (starting
+An emergent flocking sandbox for Plaza (`id = "boids-flock"`, `version = "0.1.0"`,
+`[interfaces.web]` `mode = "adapter"`, `route = "/boids-flock"`) on `roc-world`,
+`roc-web-wasm`, line-oriented `roc-stdio`, and the gateway targets `roc-html`,
+`roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`
+(`default_surface = "text"`, `line_mode = true`,
+`wasm_bundle = "web/boids-flock-web.wasm"`, `purity = "impure"`,
+`permissions = ["time.tick"]` in `app.toml`). Boids fly over a 48 by 24 torus (starting
 with 24 boids by default) and steer by three rules with the flock mates they
 can see: separation (move away from boids that are too close), alignment
 (match their heading) and cohesion (move toward their centre). A predator,
@@ -83,6 +85,7 @@ restore a fresh seed-zero flock.
 From the repository root (remote CI is the supported verification path):
 
 ```sh
+# Run the 21 inline `expect` tests in game/Game.roc
 nix develop ./pkgs/id --command roc test pkgs/id/apps/boids-flock/game/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/boids-flock/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/boids-flock/web/build.sh

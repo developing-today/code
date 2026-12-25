@@ -2,13 +2,22 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
     <title>Meeting Planner · ID</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23152233'/%3E%3Crect x='4' y='4' width='24' height='24' rx='5' fill='none' stroke='%23ffd58a' stroke-width='2'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='monospace' font-size='18' font-weight='bold' fill='%23edf4ff'%3EM%3C/text%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="../atlas-notes/theme.css" />
     <script type="module" src="./planner.mjs"></script>
   </head>
   <body>
-    <main>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <main id="main-content" tabindex="-1">
       <header>
         <nav aria-label="Launchpad">
           <a href="/try/store/">Back to Launchpad</a>
@@ -16,8 +25,8 @@
         <small>ID · Browser edition</small>
         <h1>Meeting Planner</h1>
         <p>
-          Compare local times and download a calendar invitation. Calculations
-          stay in your browser.
+          Compare time zones and download a calendar invitation. Time-zone
+          calculations run right in your browser for offline reliability.
         </p>
       </header>
       <section>
@@ -73,7 +82,7 @@
             </label>
           </div>
           <div class="row">
-            <button class="primary">Find meeting times</button>
+            <button type="submit" class="primary">Find meeting times</button>
             <button type="button" id="cancel" hidden>Cancel draft</button>
           </div>
         </form>

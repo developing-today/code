@@ -387,8 +387,9 @@ test("a D1 ingest reads an accepted event's decision in one round trip (#29749)"
   // the run and one guarded write stores it (#29908), plus the batch's
   // own reads. Before the probe this was 91 (#29749), 46 before the
   // append read its proof and head together (#29755), 37 before the
-  // append reused the probe's read (#29880), and 19 before runs.
-  assert.ok(trips <= 4, `${trips} round trips for 9 accepted events`);
+  // append reused the probe's read (#29880), 19 before runs, and 4
+  // before the batch read its readiness and expiry together (#29993).
+  assert.ok(trips <= 3, `${trips} round trips for 9 accepted events`);
 });
 
 test("a D1 ingest writes an in-order run a chunk per batch (#29908)", async () => {

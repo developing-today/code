@@ -72,6 +72,18 @@ impl IngressPath {
         Self::Hosted,
         Self::Remote,
     ];
+
+    /// Stable lowercase label for logging and metrics dimensions.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Loopback => "loopback",
+            Self::Internal => "internal",
+            Self::Hosted => "hosted",
+            Self::Remote => "remote",
+        }
+    }
 }
 
 /// The digest binding a payload's bytes.
@@ -147,6 +159,15 @@ pub struct FreshnessWindow {
     pub max_future_skew: LogicalTime,
 }
 
+impl FreshnessWindow {
+    /// Whether `issued_at` falls within `[now - max_age, now + max_future_skew]` using saturating arithmetic.
+    #[must_use]
+    pub const fn is_within(&self, issued_at: LogicalTime, now: LogicalTime) -> bool {
+        issued_at <= now.saturating_add(self.max_future_skew)
+            && now <= issued_at.saturating_add(self.max_age)
+    }
+}
+
 /// Why the gate refused an envelope. Admission is all-or-nothing:
 /// a refused envelope changes no gate state.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,6 +199,20 @@ pub enum RejectReason {
     FutureSkew,
     /// This event id was already admitted: a replay.
     Replay,
+}
+
+impl RejectReason {
+    /// Whether the rejection was caused by a duplicate event id replay.
+    #[must_use]
+    pub const fn is_replay(&self) -> bool {
+        matches!(self, Self::Replay)
+    }
+
+    /// Whether the rejection was caused by a freshness window violation (`Stale` or `FutureSkew`).
+    #[must_use]
+    pub const fn is_freshness_error(&self) -> bool {
+        matches!(self, Self::Stale | Self::FutureSkew)
+    }
 }
 
 impl std::fmt::Display for RejectReason {
@@ -276,6 +311,24 @@ impl IngestGate {
         self.admitted.contains_key(event_id)
     }
 
+    /// Number of authorized signer entries configured on this gate.
+    #[must_use]
+    pub fn signer_count(&self) -> usize {
+        self.signers.len()
+    }
+
+    /// Configured freshness window enforced on all ingress paths.
+    #[must_use]
+    pub const fn freshness(&self) -> FreshnessWindow {
+        self.freshness
+    }
+
+    /// Payload digest recorded for an already-admitted `event_id`, if present.
+    #[must_use]
+    pub fn admitted_digest(&self, event_id: &EventId) -> Option<&PayloadDigest> {
+        self.admitted.get(event_id)
+    }
+
     /// Run the full gate for one envelope. The `path` is recorded
     /// on success and never changes the checks: local, loopback,
     /// internal, hosted, and remote envelopes face identical
@@ -344,5 +397,47 @@ impl IngestGate {
             event_id: envelope.event_id,
             path,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ingress_path_labels_and_freshness_bounds() {
+        let labels: Vec<&str> = IngressPath::ALL.iter().map(|p| p.as_str()).collect();
+        assert_eq!(
+            labels,
+            vec!["local", "loopback", "internal", "hosted", "remote"]
+        );
+
+        let win = FreshnessWindow {
+            max_age: 60,
+            max_future_skew: 5,
+        };
+        assert!(win.is_within(100, 100));
+        assert!(win.is_within(100, 160));
+        assert!(!win.is_within(100, 161));
+        assert!(win.is_within(105, 100));
+        assert!(!win.is_within(106, 100));
+    }
+
+    #[test]
+    fn reject_reason_classifiers_and_gate_accessors() {
+        assert!(RejectReason::Replay.is_replay());
+        assert!(!RejectReason::Stale.is_replay());
+        assert!(RejectReason::Stale.is_freshness_error());
+        assert!(RejectReason::FutureSkew.is_freshness_error());
+        assert!(!RejectReason::InvalidSignature.is_freshness_error());
+
+        let win = FreshnessWindow {
+            max_age: 30,
+            max_future_skew: 2,
+        };
+        let gate = IngestGate::new(Vec::new(), win);
+        assert_eq!(gate.signer_count(), 0);
+        assert_eq!(gate.freshness(), win);
+        assert_eq!(gate.admitted_digest(&[0u8; 32]), None);
     }
 }

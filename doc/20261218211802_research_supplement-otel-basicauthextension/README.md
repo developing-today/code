@@ -30,3 +30,4 @@
   2. Verify `htpasswd.inline` overrides conflicting credentials in `htpasswd.file` for the same username.
   3. Verify `client_auth.username_file` / `password_file` override inline `username` / `password` and pick up updated credentials on file modification without collector restart.
   4. Verify successful server authentication populates `client.Info.Auth` with both `username` and `raw`, while invalid/missing `Authorization: Basic ...` headers are rejected.
+- **Primary Source**: OpenTelemetry Collector Contrib, *Basic Auth Authenticator Extension (`extension/basicauthextension`)* -- https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/extension/basicauthextension/README.md

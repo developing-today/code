@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createRunSyncClient, readRunConsent, writeRunConsent } from "../player/replay-viewer.mjs";
 
-test("Oracle: only an explicit private opt-in survives legacy replay preferences", () => {
+test("Oracle: only an explicit private opt-in survives legacy replay preferences while publicGraph follows R5 default", () => {
   const values = new Map();
   const options = { prefix: "profile/", storage: {
     getItem: key => values.get(key),
@@ -13,7 +13,10 @@ test("Oracle: only an explicit private opt-in survives legacy replay preferences
     for (const publicGraph of [true, false, undefined, "true"]) {
       const stale = { privateArchive, publicGraph, replicate: true };
       values.set(key, JSON.stringify(stale));
-      const expected = { privateArchive: privateArchive === true, publicGraph: false };
+      const expected = {
+        privateArchive: privateArchive === true,
+        publicGraph: privateArchive === true && publicGraph !== false,
+      };
       assert.deepEqual(readRunConsent(options), expected);
       assert.deepEqual(writeRunConsent(stale, options), expected);
       assert.deepEqual(JSON.parse(values.get(key)), expected);
@@ -21,7 +24,7 @@ test("Oracle: only an explicit private opt-in survives legacy replay preferences
   }
 });
 
-test("Oracle: automatic starts and manual uploads never send public or replication consent", async () => {
+test("Oracle: automatic starts and manual uploads strip replication and respect opt-out and Pool exclusion", async () => {
   const posts = [];
   const client = createRunSyncClient({
     origin: "https://id.test",
@@ -31,12 +34,12 @@ test("Oracle: automatic starts and manual uploads never send public or replicati
     },
   });
   for (const privateArchive of [false, true]) {
-    const header = Object.freeze({ runId: "old-session", format: "id.run/v1",
+    const header = Object.freeze({ runId: "old-session", appId: "bricks", format: "id.run/v1",
       consent: Object.freeze({ privateArchive, publicGraph: true, replicate: true }) });
     const frames = [{ seq: 1 }];
     await client.startRun(header);
     await client.uploadBundle({ header, frames });
-    const safe = { ...header, consent: { privateArchive, publicGraph: false } };
+    const safe = { ...header, consent: { privateArchive, publicGraph: privateArchive } };
     assert.deepEqual(posts.splice(0), [
       ["/try/runs/start", safe],
       ["/try/runs/start", safe],
@@ -45,16 +48,33 @@ test("Oracle: automatic starts and manual uploads never send public or replicati
     await assert.rejects(client.startRun({ header }), /single run header/);
     assert.equal(posts.length, 0);
   }
+  const optOut = Object.freeze({ runId: "optout-run", appId: "bricks", format: "id.run/v1",
+    consent: Object.freeze({ privateArchive: true, publicGraph: false, replicate: true }) });
+  await client.startRun(optOut);
+  assert.deepEqual(posts.splice(0), [
+    ["/try/runs/start", { ...optOut, consent: { privateArchive: true, publicGraph: false } }],
+  ]);
+  for (const poolId of ["pool", "super-backroom-pool", "backroom-pool"]) {
+    const poolHeader = Object.freeze({ runId: "pool-run", appId: poolId, format: "id.run/v1",
+      consent: Object.freeze({ privateArchive: true, publicGraph: true, replicate: true }) });
+    await client.startRun(poolHeader);
+    assert.deepEqual(posts.splice(0), [
+      ["/try/runs/start", { ...poolHeader, consent: { privateArchive: true, publicGraph: false } }],
+    ]);
+  }
 });
 
-test("Oracle: new games can inherit private backups, explicit declines and corrupt settings stay off", () => {
+test("Oracle: new games inherit private and public sync by default, explicit declines and corrupt settings stay off", () => {
   const storage = {getItem:()=>null};
   assert.equal(readRunConsent({storage}).privateArchive,false);
-  assert.deepEqual(readRunConsent({storage,defaultPrivate:true}), {privateArchive:true,publicGraph:false});
+  assert.deepEqual(readRunConsent({storage,defaultPrivate:true}), {privateArchive:true,publicGraph:true});
+  assert.deepEqual(readRunConsent({storage,defaultPrivate:true,publicEligible:false}), {privateArchive:true,publicGraph:false});
   for (const raw of ['{"privateArchive":false}',"null","oops",'{"publicGraph":true}']){
     storage.getItem=()=>raw;
     assert.deepEqual(readRunConsent({storage,defaultPrivate:true}), {privateArchive:false,publicGraph:false});
   }
+  storage.getItem=()=>'{"privateArchive":true,"publicGraph":false}';
+  assert.deepEqual(readRunConsent({storage,defaultPrivate:true}), {privateArchive:true,publicGraph:false});
 });
 
 test("Oracle: authenticated device must exactly match the active player profile", async t => {

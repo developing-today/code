@@ -2386,3 +2386,106 @@ impl WorldHandle {
             .context("world actor dropped shutdown response")
     }
 }
+
+#[cfg(test)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    struct StaticWantsProgram(Result<Option<String>, String>);
+
+    impl WorldProgram for StaticWantsProgram {
+        fn wants(&mut self) -> Result<Option<String>> {
+            match &self.0 {
+                Ok(value) => Ok(value.clone()),
+                Err(msg) => Err(anyhow::anyhow!("{msg}")),
+            }
+        }
+    }
+
+    #[test]
+    fn host_device_manifest_preserves_headless_contract() {
+        let manifest = WorldHandle::host_device_manifest();
+        assert_eq!(manifest.display["kind"], "headless");
+        assert_eq!(manifest.input["keys"], 0);
+        assert_eq!(manifest.input["text_entry"], "none");
+        assert_eq!(manifest.network["transport"], "https");
+    }
+
+    proptest! {
+        #[test]
+        fn stale_wants_from_extracts_exact_deduplicated_request_ids(
+            ids in prop::collection::btree_set("[a-z0-9_-]{1,20}", 0..=8)
+        ) {
+            let requests: Vec<serde_json::Value> = ids
+                .iter()
+                .map(|id| {
+                    serde_json::json!({
+                        "id": id,
+                        "cap": "chat.say",
+                        "args": {"text": "ping"},
+                    })
+                })
+                .collect();
+            let doc = serde_json::json!({
+                "v": 1,
+                "requests": requests,
+            })
+            .to_string();
+            let mut program = StaticWantsProgram(Ok(Some(doc)));
+            let captured = WorldHandle::stale_wants_from(&mut program);
+            prop_assert!(captured.is_ok());
+            if let Ok(set) = captured {
+                let expected: BTreeSet<String> = ids.into_iter().collect();
+                prop_assert_eq!(set, expected);
+            }
+        }
+
+        #[test]
+        fn stale_wants_from_fails_closed_on_error_and_malformed_json(
+            err_msg in "[a-z0-9 _-]{1,32}",
+            garbage in "[a-zA-Z0-9 _-]{1,40}"
+        ) {
+            let mut err_prog = StaticWantsProgram(Err(err_msg));
+            prop_assert!(WorldHandle::stale_wants_from(&mut err_prog).is_err());
+
+            let mut bad_prog = StaticWantsProgram(Ok(Some(garbage)));
+            prop_assert!(WorldHandle::stale_wants_from(&mut bad_prog).is_err());
+
+            let mut none_prog = StaticWantsProgram(Ok(None));
+            let empty = WorldHandle::stale_wants_from(&mut none_prog);
+            prop_assert!(empty.is_ok());
+            if let Ok(set) = empty {
+                prop_assert!(set.is_empty());
+            }
+        }
+
+        #[test]
+        fn spawn_read_only_rejects_non_replica_core(
+            world_id in "[a-z0-9-]{1,24}"
+        ) {
+            let core_a = WorldCore::new(world_id.clone(), WorldLimits::default());
+            prop_assert!(core_a.is_ok());
+            if let Ok(core) = core_a {
+                let res = WorldHandle::spawn_read_only(
+                    core,
+                    Box::<EmptyWorldProgram>::default(),
+                    BTreeMap::new(),
+                );
+                prop_assert!(res.is_err());
+            }
+
+            let core_b = WorldCore::new(world_id, WorldLimits::default());
+            prop_assert!(core_b.is_ok());
+            if let Ok(core) = core_b {
+                let res = WorldHandle::spawn_read_only_with_admission(
+                    core,
+                    Box::<EmptyWorldProgram>::default(),
+                    BTreeMap::new(),
+                    None,
+                );
+                prop_assert!(res.is_err());
+            }
+        }
+    }
+}

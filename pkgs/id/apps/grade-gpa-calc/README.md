@@ -1,22 +1,32 @@
 # Grade & GPA Calculator
 
-Enter `needed 82 40 90` to solve a final exam: a student on 82% with 40% of the course grade still to come needs 102.0% on the final to finish at 90% — above 100%, so the app reports the target as out of reach. For a target of 86 the same student needs exactly 92.0%. (The issue's worked example pairs a 90% target with "about 92%"; the exact solve for 90 is 102.0, and 92.0 is the exact solve for an 86 target.)
+All arithmetic is exact fixed-point integer arithmetic (zero floats), rounded once at display. Invalid entries leave the previous result intact.
 
-Enter `gpa A 3 B 4` to compute a GPA from letter grades and credit hours: an A in a 3-credit course and a B in a 4-credit course give 24.0 quality points over 7 credits, a GPA of 3.43. Grades are A (4.0), B (3.0), C (2.0), D (1.0) and F (0.0); credits are whole numbers from 1 to 30. All arithmetic is exact fixed-point integer arithmetic, rounded once at display. Invalid entries leave the previous result intact.
+- `needed 82 40 90` — solves the final-exam score required for a target grade (reports `102.0%` as out of reach; `needed 82 40 86` solves to `92.0%`).
+- `gpa A 3 B 4` — computes GPA from letter grades and credits (`A+`, `A`, `A-`, `B+`, `B`, `B-`, `C+`, `C`, `C-`, `D+`, `D`, `D-`, `F`; whole credits `1`–`30`).
+- `cumul <prior_gpa> <prior_credits> <grade> <credits>...` — combines a prior cumulative GPA with a new term's grades (e.g. `cumul 3.50 60 A 3 B+ 3`).
+- `target <prior_gpa> <prior_credits> <term_credits> <target_gpa>` — solves the term GPA required to reach a target cumulative GPA with reachability status (`Already secured`, `Achievable`, or `Out of reach (above 4.00)`).
+- Workspace commands (`id-utility-kit`): `presets`, `preset save|load|del <name>`, `history [clear]`, `pin a|b`, `compare`, `undo`, `redo`, and `export csv|md|json|graph`.
+
+Saves use `Workspace.encode_lines` (`ws1`); `restore` also accepts plain single-line commands. `records` emits `id.workspace/v1` graph proposals (`Graph.workspace_proposal`) and `id.backup/v2` manifests (`Backup.manifest_json`).
 
 ## Hosts and checks
 
-Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. A host can save the snapshot string, which contains the original inputs in plain text.
+Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. `stdio` supports `records`, `snapshot`, `restore <text>`, `view`, and `quit`/`exit` with zero ANSI ESC bytes.
 
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+roc test core/main.roc  # 17 inline expect checks in core/App.roc
+bash program/build.sh   # outputs program/grade-gpa-calc.wasm
+bash web/build.sh       # outputs web/grade-gpa-calc-web.wasm
+bash stdio/build.sh     # outputs stdio/grade-gpa-calc-stdio
+node test-web.mjs
 ```
 
 ## Manifest metadata
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/grade-gpa-calc` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/grade-gpa-calc-web.wasm"`.
+Declared in `app.toml` (`id = "grade-gpa-calc"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/grade-gpa-calc"`):
+
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/grade-gpa-calc-web.wasm"`).
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`).

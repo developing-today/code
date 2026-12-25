@@ -48,3 +48,10 @@ bash apps/mexican-train/program/build.sh
 bash apps/mexican-train/web/build.sh
 bash apps/mexican-train/stdio/build.sh
 ```
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/mexican-train/app.toml` (`id = "mexican-train"`, `version = "0.1.0"`, `route = "/mexican-train"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/mexican-train-web.wasm"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (18 `expect` checks via `roc test pkgs/id/apps/mexican-train/core/main.roc`)

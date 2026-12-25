@@ -19,7 +19,7 @@ Sunday, fleet-queue Monday, all 05:10 + `RandomizedDelaySec=30m`.
 The class-B daily composition is
 `systemd/turso-mesh-restic-class-b.service` plus
 `turso-mesh-restic-class-b.timer` (shipped in-repo; see
-`doc/fleet-schedule-registry.md` for live activation status — class-A
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) for live activation status — class-A
 backup timers were installed/enabled 2026-12-03 under #14247/#14250,
 and `turso-mesh-restic-class-b.timer` was installed/enabled/active
 2026-12-05). Its strict entrypoint is
@@ -132,3 +132,18 @@ and the Restic password-variable name from the same local-only environment
 file, and writes `class-a.drive.json` to the shared watchdog receipt
 directory. Its timer is not installed or enabled; the remaining leg/store
 pairs are unscheduled, and the mesh watchdog stays disabled.
+
+## Systemd Timer Inventory
+
+All seven repo-shipped user timers under `systemd/` are tracked in
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 2b):
+
+| Timer Unit                                                                                                         | Schedule                                                                     | Target Service                                     | Scope                                                       |
+| :----------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------- | :------------------------------------------------- | :---------------------------------------------------------- |
+| [`systemd/turso-mesh-restic@atlas.timer`](systemd/turso-mesh-restic@atlas.timer)                                   | `OnCalendar=Sat *-*-* 05:10:00`, `Persistent=true`, `RandomizedDelaySec=30m` | `turso-mesh-restic@atlas.service`                  | Class-A weekly backup (`atlas`)                             |
+| [`systemd/turso-mesh-restic@fleet-platform.timer`](systemd/turso-mesh-restic@fleet-platform.timer)                 | `OnCalendar=Sun *-*-* 05:10:00`, `Persistent=true`, `RandomizedDelaySec=30m` | `turso-mesh-restic@fleet-platform.service`         | Class-A weekly backup (`fleet-platform`)                    |
+| [`systemd/turso-mesh-restic@fleet-queue.timer`](systemd/turso-mesh-restic@fleet-queue.timer)                       | `OnCalendar=Mon *-*-* 05:10:00`, `Persistent=true`, `RandomizedDelaySec=30m` | `turso-mesh-restic@fleet-queue.service`            | Class-A weekly backup (`fleet-queue`)                       |
+| [`systemd/turso-mesh-restic-class-b.timer`](systemd/turso-mesh-restic-class-b.timer)                               | `OnCalendar=*-*-* 06:10:00`, `Persistent=true`, `RandomizedDelaySec=30m`     | `turso-mesh-restic-class-b.service`                | Class-B daily cohort backup                                 |
+| [`systemd/turso-mesh-restore-verify-class-a-r2.timer`](systemd/turso-mesh-restore-verify-class-a-r2.timer)         | `OnCalendar=Tue *-*-* 08:10:00`, `Persistent=true`, `RandomizedDelaySec=30m` | `turso-mesh-restore-verify-class-a-r2.service`     | Class-A weekly restore verify (`r2`, not yet installed)     |
+| [`systemd/turso-mesh-restore-verify-class-a-laptop.timer`](systemd/turso-mesh-restore-verify-class-a-laptop.timer) | `OnCalendar=Wed *-*-* 08:10:00`, `Persistent=true`, `RandomizedDelaySec=30m` | `turso-mesh-restore-verify-class-a-laptop.service` | Class-A weekly restore verify (`laptop`, not yet installed) |
+| [`systemd/turso-mesh-restore-verify-class-a-drive.timer`](systemd/turso-mesh-restore-verify-class-a-drive.timer)   | `OnCalendar=Thu *-*-* 08:10:00`, `Persistent=true`, `RandomizedDelaySec=30m` | `turso-mesh-restore-verify-class-a-drive.service`  | Class-A weekly restore verify (`drive`, not yet installed)  |

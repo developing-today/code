@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocText
 import lib.RocList
 
@@ -283,12 +284,13 @@ set_plan = |model, k, plan| {
 update_event : Model, Str -> Model
 update_event = |model, raw| match RocJson.decode(raw) {
     Ok(doc) => {
-        if string_field(doc, "cap") == "time.tick" {
+        if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
             if model.tick < horizon { step(model) } else { model }
         } else {
-            button = string_field(doc, "button")
-            valid = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release" and has_numeric_field(doc, "x") and has_numeric_field(doc, "y") and (button == "primary" or button == "secondary")
-            k = crossing_at(number_field(doc, "x"), number_field(doc, "y"))
+            tap = Pointer.read(doc)
+            button = tap.button
+            valid = tap.release and (button == "primary" or button == "secondary")
+            k = crossing_at(tap.x, tap.y)
             if valid and k < 4 and model.tick < horizon {
                 p = plan_of(model.plans, k)
                 ns = if button == "primary" { p.ns % 20 + 1 } else { p.ns }
@@ -383,7 +385,7 @@ cars_json : List(Car) -> RocJson
 cars_json = |cars| RocJson.Array(List.map(cars, |c| numbers_json(car_list(c))))
 
 records : Model -> Str
-records = |m| encode(
+records = |m| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("traffic-flow-sim") },
         { key: "seed", value: RocJson.Number(m.seed.to_str()) },
@@ -413,12 +415,13 @@ records = |m| encode(
             ]),
         },
     ]),
+    "{}",
 )
 
 ## ---- snapshot and restore ------------------------------------------------------
 
 snapshot : Model -> Str
-snapshot = |m| encode(
+snapshot = |m| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(m.seed.to_str()) },
@@ -427,6 +430,7 @@ snapshot = |m| encode(
         { key: "cars", value: cars_json(m.cars) },
         { key: "hash", value: RocJson.Number(state_hash(m).to_str()) },
     ]),
+    "{}",
 )
 
 numbers_of : RocJson -> List(U64)
@@ -462,12 +466,12 @@ valid_car = |ns| {
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        counters = numbers_of(field(doc, "counters"))
-        plan_lists = lists_of(field(doc, "plans"))
-        car_lists = lists_of(field(doc, "cars"))
-        well_formed = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and List.len(counters) == 5 and List.len(plan_lists) == 4 and List.all(plan_lists, valid_plan) and List.all(car_lists, valid_car)
+        counters = numbers_of(RocJson.get_or_null(doc, "counters"))
+        plan_lists = lists_of(RocJson.get_or_null(doc, "plans"))
+        car_lists = lists_of(RocJson.get_or_null(doc, "cars"))
+        well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and List.len(counters) == 5 and List.len(plan_lists) == 4 and List.all(plan_lists, valid_plan) and List.all(car_lists, valid_car)
         m = {
-            seed: number_field(doc, "seed"),
+            seed: RocJson.get_number_u64_or(doc, "seed", 0),
             tick: List.get(counters, 0) ?? 0,
             cars: List.map(car_lists, car_from),
             next_id: List.get(counters, 1) ?? 0,
@@ -476,7 +480,7 @@ restore = |text| match RocJson.decode(text) {
             turned: List.get(counters, 4) ?? 0,
             plans: List.map(plan_lists, plan_from),
         }
-        if well_formed and m.tick <= horizon and state_hash(m) == number_field(doc, "hash") { m } else { init(0) }
+        if well_formed and m.tick <= horizon and state_hash(m) == RocJson.get_number_u64_or(doc, "hash", 0) { m } else { init(0) }
     }
     Err(_) => init(0)
 }
@@ -488,24 +492,12 @@ set_bool = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
 }
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
 number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
 
 ## ---- deterministic test oracle -------------------------------------------------
 
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
-
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
 
 host_tick : Str
 host_tick = "{\"cap\":\"time.tick\"}"
@@ -571,19 +563,19 @@ expect {
 
 ## Clicks on an intersection lengthen its street or avenue green.
 expect {
-    m = update(update(init(0), 0, click("primary", 4, 4)), 0, click("secondary", 10, 10))
+    m = update(update(init(0), 0, Pointer.click("primary", 4, 4)), 0, Pointer.click("secondary", 10, 10))
     plan_of(m.plans, 0) == { ns: 9, ew: 8, offset: 0 } and plan_of(m.plans, 3) == { ns: 8, ew: 9, offset: 0 }
 }
 expect {
     m = play(init(0), ["plan 2 20 5 24"])
-    wrapped = update(m, 0, click("primary", 4, 10))
+    wrapped = update(m, 0, Pointer.click("primary", 4, 10))
     plan_of(wrapped.plans, 2) == { ns: 1, ew: 5, offset: 0 }
 }
 
 ## Illegal input leaves the state unchanged.
 expect {
     m = advance(init(2), 7)
-    List.all(["", "go", "tick 0", "tick 401", "plan 4 5 5 0", "plan 0 0 5 0", "plan 0 5 31 0", "plan 0 5 5 10", "plan 0 8 8 0", "plan 0 5 5", "new x", click("primary", 5, 4), click("middle", 4, 4), "{\"type\":\"pointer\",\"event\":\"press\",\"button\":\"primary\",\"x\":4,\"y\":4}", "{bad"], |bad| update(m, 0, bad) == m) and update(init(2), 0, "reset") == init(2)
+    List.all(["", "go", "tick 0", "tick 401", "plan 4 5 5 0", "plan 0 0 5 0", "plan 0 5 31 0", "plan 0 5 5 10", "plan 0 8 8 0", "plan 0 5 5", "new x", Pointer.click("primary", 5, 4), Pointer.click("middle", 4, 4), "{\"type\":\"pointer\",\"event\":\"press\",\"button\":\"primary\",\"x\":4,\"y\":4}", "{bad"], |bad| update(m, 0, bad) == m) and update(init(2), 0, "reset") == init(2)
 }
 
 ## Snapshot and restore round-trip, and a restored run continues exactly.
@@ -595,7 +587,7 @@ expect {
 expect restore("{}") == init(0)
 expect {
     m = advance(init(1), 20)
-    doc = |h| encode(
+    doc = |h| RocJson.encode_or(
         RocJson.Object([
             { key: "version", value: RocJson.Number("1") },
             { key: "seed", value: RocJson.Number("1") },
@@ -604,6 +596,7 @@ expect {
             { key: "cars", value: cars_json(m.cars) },
             { key: "hash", value: RocJson.Number(h.to_str()) },
         ]),
+        "{}",
     )
     restore(doc(state_hash(m) + 1)) == init(0) and restore(doc(state_hash(m))) == m
 }

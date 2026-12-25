@@ -57,3 +57,9 @@ Local-first nodes and intermittently connected peers frequently deliver delayed 
 3. [VictoriaMetrics Key Concepts](https://docs.victoriametrics.com/victoriametrics/keyconcepts/)
 4. [Facebook Beringei (Gorilla) Repository](https://github.com/facebookarchive/beringei)
 5. [Prometheus Metric and Label Naming Best Practices](https://prometheus.io/docs/practices/naming/)
+| Telemetry Layer | Recommended Default for ID | Trade-Off / Guardrail |
+| :--- | :--- | :--- |
+| Metric labels | Strictly low-cardinality enums (<= 100 values per label) | Enforce route templates (never raw doc IDs or query strings) in HTTP metrics |
+| Local persistence | Store compact Gorilla/XOR chunks or bounded ring buffers on disk | Cap total local telemetry disk usage with automatic FIFO block eviction |
+| Long-term history | Downsample raw metrics to `(min, max, sum, count)` hourly rollups | Avoid storing unbounded high-resolution samples on self-hosted nodes |
+| High-cardinality debug | Emit structured OpenTelemetry spans/logs with sampling | Never abuse time-series labels as a substitute for event logs |

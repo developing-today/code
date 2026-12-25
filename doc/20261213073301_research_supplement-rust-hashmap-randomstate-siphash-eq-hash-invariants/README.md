@@ -41,3 +41,8 @@ Any custom `PartialEq` / `Eq` / `Hash` implementation (outside `#[derive(Partial
 
 - [HashMap in std::collections -- Rust Documentation](https://doc.rust-lang.org/std/collections/struct.HashMap.html)
 - [RandomState in std::collections::hash_map -- Rust Documentation](https://doc.rust-lang.org/std/collections/hash_map/struct.RandomState.html)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| HashDoS CPU exhaustion on public APIs | Replacing default `RandomState` with a non-cryptographic hasher (e.g., FxHash/FNV) on attacker-controlled keys | Keep `RandomState` (or a keyed DoS-resistant hasher) for all maps keyed by external/untrusted input |
+| Non-deterministic iteration order breaking snapshots/tests | Serializing `HashMap` iteration directly (which varies per `RandomState` seed) | Sort keys or use `BTreeMap` whenever deterministic serialization or snapshot stability is required |
+| "Phantom" unreachable keys after interior mutation | Using a key type with `Cell`/`RefCell` fields included in `Hash` or `Eq` | Derive `Hash`/`Eq` only over immutable identity fields, or remove-mutate-reinsert keys explicitly |

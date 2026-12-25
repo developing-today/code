@@ -233,7 +233,10 @@ impl WorldActor {
             .map_err(anyhow::Error::new)?;
         let execution = plan.execute(self.core.write_lease(), now_ms, term_ms)?;
         let entries = execution.entries().to_vec();
-        let last = entries.len() - 1;
+        let last = entries
+            .len()
+            .checked_sub(1)
+            .context("write lease failover plan produced no journal entries")?;
         for (index, entry) in entries.into_iter().enumerate() {
             self.persist(entry)?;
             self.core.write_lease = if index == last {
@@ -306,5 +309,148 @@ impl WorldActor {
             .context("issued capability vanished")?;
         self.persist(entry)?;
         Ok(issued)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use proptest::prelude::*;
+
+    use super::*;
+
+    struct NoopLeaseProgram;
+
+    impl WorldProgram for NoopLeaseProgram {
+        fn snapshot(&mut self) -> Result<Option<String>> {
+            Ok(Some("{}".to_owned()))
+        }
+    }
+
+    struct RecordingLeaseJournal {
+        entries: Arc<Mutex<Vec<JournalEntry>>>,
+    }
+
+    impl WorldJournal for RecordingLeaseJournal {
+        fn append(&mut self, entry: &JournalEntry) -> Result<()> {
+            self.entries.lock().unwrap().push(entry.clone());
+            Ok(())
+        }
+    }
+
+    fn make_lease_actor(
+        now_ms: u64,
+        with_journal: bool,
+    ) -> (
+        WorldActor,
+        Arc<crate::world::ManualClock>,
+        Arc<Mutex<Vec<JournalEntry>>>,
+    ) {
+        let clock = Arc::new(crate::world::ManualClock::new(now_ms));
+        let core =
+            WorldCore::new_with_clock("lease-prop", WorldLimits::default(), clock.clone()).unwrap();
+        let entries = Arc::new(Mutex::new(Vec::new()));
+        let journal: Option<Box<dyn WorldJournal>> = if with_journal {
+            Some(Box::new(RecordingLeaseJournal {
+                entries: entries.clone(),
+            }))
+        } else {
+            None
+        };
+        let actor = WorldActor::for_test(core, Box::new(NoopLeaseProgram), journal);
+        (actor, clock, entries)
+    }
+
+    proptest! {
+        #[test]
+        fn prop_check_writable_respects_replica_and_storage_flags(
+            read_only in any::<bool>(),
+            storage_failed in any::<bool>(),
+        ) {
+            let (mut actor, _clock, _entries) = make_lease_actor(1_000, true);
+            actor.read_only = read_only;
+            actor.storage_failed = storage_failed;
+
+            prop_assert_eq!(actor.check_not_replica().is_ok(), !read_only);
+            prop_assert_eq!(actor.check_storage().is_ok(), !storage_failed);
+            prop_assert_eq!(actor.check_writable().is_ok(), !read_only && !storage_failed);
+        }
+
+        #[test]
+        fn prop_handoff_write_lease_enforces_expiry_and_holder_rules(
+            now_ms in 1_000_u64..=100_000,
+            delta_ms in 0_u64..=50_000,
+            future in any::<bool>(),
+        ) {
+            let (mut actor, _clock, entries) = make_lease_actor(now_ms, true);
+            let start_epoch = actor.core.write_lease().epoch;
+            let next_epoch = start_epoch + 1;
+            let expires_at_ms = if future {
+                Some(now_ms + delta_ms + 1)
+            } else {
+                Some(now_ms.saturating_sub(delta_ms))
+            };
+
+            let res = actor.handoff_write_lease("native-a".to_owned(), next_epoch, expires_at_ms);
+            if future {
+                prop_assert_eq!(res.unwrap(), next_epoch);
+                prop_assert_eq!(actor.core.write_lease().holder.as_deref(), Some("native-a"));
+                prop_assert_eq!(actor.core.write_lease().epoch, next_epoch);
+                prop_assert!(!actor.holds_live_do_lease());
+                let recorded = entries.lock().unwrap();
+                prop_assert_eq!(recorded.len(), 2);
+                prop_assert!(matches!(recorded[1], JournalEntry::LeaseHandedOff { .. }), "expected LeaseHandedOff");
+            } else {
+                prop_assert!(res.is_err());
+                prop_assert!(actor.holds_live_do_lease());
+                prop_assert_eq!(actor.core.write_lease().epoch, start_epoch);
+                prop_assert!(entries.lock().unwrap().is_empty());
+            }
+        }
+
+        #[test]
+        fn prop_recover_expired_lease_requires_expired_native_holder(
+            now_ms in 1_000_u64..=100_000,
+            term_ms in 1_u64..=10_000,
+            advance_ms in 0_u64..=20_000,
+        ) {
+            let (mut actor, clock, entries) = make_lease_actor(now_ms, true);
+            let handoff_epoch = actor.core.write_lease().epoch + 1;
+            actor
+                .handoff_write_lease("native-b".to_owned(), handoff_epoch, Some(now_ms + term_ms))
+                .unwrap();
+            entries.lock().unwrap().clear();
+
+            clock.advance(advance_ms);
+            let res = actor.recover_expired_lease();
+            if advance_ms < term_ms {
+                prop_assert!(res.is_err());
+                prop_assert_eq!(actor.core.write_lease().holder.as_deref(), Some("native-b"));
+                prop_assert!(entries.lock().unwrap().is_empty());
+            } else {
+                let grant_epoch = res.unwrap();
+                prop_assert_eq!(grant_epoch, handoff_epoch + 2);
+                prop_assert!(actor.holds_live_do_lease());
+                let recorded = entries.lock().unwrap();
+                prop_assert_eq!(recorded.len(), 4);
+                prop_assert!(matches!(recorded[1], JournalEntry::LeaseRevoked { .. }), "expected LeaseRevoked");
+                prop_assert!(matches!(recorded[3], JournalEntry::LeaseGranted { .. }), "expected LeaseGranted");
+            }
+        }
+
+        #[test]
+        fn prop_check_expected_module_hash_exact_match(
+            active in proptest::option::of("[a-f0-9]{8,16}"),
+            expected in proptest::option::of("[a-f0-9]{8,16}"),
+        ) {
+            let (mut actor, _clock, _entries) = make_lease_actor(1_000, false);
+            actor.core.active_module_hash = active.clone();
+            prop_assert_eq!(
+                actor.check_expected_module_hash(expected.as_deref()).is_ok(),
+                active == expected
+            );
+        }
     }
 }

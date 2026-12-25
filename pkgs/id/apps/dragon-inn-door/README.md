@@ -87,8 +87,8 @@ Emits a single valid JSON object including:
 
 ### Canonical Snapshot / Restore
 
-`snapshot` produces `DI1:<seed>:<command_count>:<semicolon_separated_commands>`. Seeds are normalized modulo `1000000`, the command log is capped at `240` entries (`max_command_log = 240`), and the event log retains the latest `24` entries (`max_event_log = 24`).
-`restore` strictly validates the `DI1` tag, canonical decimal `seed` (`< 1000000`) and `command_count` (`<= 240`), replays every command from `init(seed)`, and confirms `snapshot(replayed) == raw`. Any malformed or tampered input falls back cleanly to `init(0)`.
+`snapshot` produces `DI1:<seed>:<command_count>:<semicolon_separated_commands>`. Seeds are normalized modulo `1000000`, the command log is capped at `2000` entries (`max_command_log = 2000`; commands are refused at the cap rather than silently dropped), and the event log retains the latest `24` entries (`max_event_log = 24`).
+`restore` strictly validates the `DI1` tag, canonical decimal `seed` (`< 1000000`) and `command_count` (`<= 2000`), replays every command from `init(seed)`, and confirms `snapshot(replayed) == raw`. Any malformed or tampered input falls back cleanly to `init(0)`.
 
 ## Verification
 

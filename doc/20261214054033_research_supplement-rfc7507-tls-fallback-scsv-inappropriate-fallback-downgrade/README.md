@@ -42,3 +42,8 @@ This supplement synthesizes the protocol-downgrade protection mechanism defined 
 
 - [RFC 7507: TLS Fallback Signaling Cipher Suite Value (SCSV) -- IETF Datatracker](https://datatracker.ietf.org/doc/html/rfc7507)
 - [RFC 7507 Info & Status -- RFC Editor](https://www.rfc-editor.org/info/rfc7507/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Spurious `inappropriate_fallback(86)` failures during session resumption | Client erroneously appends `TLS_FALLBACK_SCSV` on a session-resumption `ClientHello` for a lower-version cached session | Omit `TLS_FALLBACK_SCSV` on session-resumption handshakes and whenever offering the client's highest supported version |
+| False alerts behind heterogeneous load-balanced TLS terminators | One backend enables TLS 1.2 while another disables it, or server code checks compile-time max version instead of operator-enabled max version | Enforce uniform TLS policy across L4 pools and evaluate `TLS_FALLBACK_SCSV` strictly against operator-enabled protocol versions |
+| Active MITM downgrade to legacy TLS/SSL | Client performs blind protocol-downgrade retries on transient TCP resets without `TLS_FALLBACK_SCSV` | Disable legacy protocol fallback retries altogether (require TLS 1.2+/1.3 per RFC 8996) and enforce server-side `TLS_FALLBACK_SCSV` verification where TLS 1.2 remains active |

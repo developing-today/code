@@ -92,6 +92,9 @@ Model : {
     blocks_broken : U64,
     collapses : U64,
     score : U64,
+    entry_score : U64,
+    entry_blocks_broken : U64,
+    entry_collapses : U64,
     show_preview : Bool,
     overlay : Overlay.Timeline,
     attempt_seq : U64,
@@ -535,6 +538,9 @@ init = |seed| {
         blocks_broken: 0,
         collapses: 0,
         score: 0,
+        entry_score: 0,
+        entry_blocks_broken: 0,
+        entry_collapses: 0,
         show_preview: Bool.True,
         overlay: Overlay.empty_with_cap(64),
         attempt_seq: 0,
@@ -546,8 +552,29 @@ init = |seed| {
     }
 }
 
+# Advancing to a fresh stage banks the current totals as the entry snapshot;
+# retrying restores that snapshot so stage points cannot be farmed by
+# clear -> retry -> re-clear (or bank-then-fail -> retry).
 load_stage : Model, U64, Str -> Model
 load_stage = |m, stage_num, note| {
+    load_stage_with_entry(
+        { ..m, entry_score: m.score, entry_blocks_broken: m.blocks_broken, entry_collapses: m.collapses },
+        stage_num,
+        note,
+    )
+}
+
+retry_stage : Model, Str -> Model
+retry_stage = |m, note| {
+    load_stage_with_entry(
+        { ..m, score: m.entry_score, blocks_broken: m.entry_blocks_broken, collapses: m.entry_collapses },
+        m.stage,
+        note,
+    )
+}
+
+load_stage_with_entry : Model, U64, Str -> Model
+load_stage_with_entry = |m, stage_num, note| {
     def = stage_def(stage_num)
     {
         ..m,
@@ -1158,7 +1185,7 @@ apply_cmd = |m, cmd| {
         cmd_next_stage(m)
     } else if cmd == "retry" or cmd == "restart" {
         def = stage_def(m.stage)
-        load_stage(m, m.stage, "Retrying stage ${U64.to_str(def.num)}: ${def.name}.")
+        retry_stage(m, "Retrying stage ${U64.to_str(def.num)}: ${def.name}. Score restored to stage entry (${U64.to_str(m.entry_score)}).")
     } else if cmd == "reset" {
         init(m.seed)
     } else if Str.starts_with(cmd, "angle ") {
@@ -2117,4 +2144,27 @@ expect {
         Str.contains(v_main, "ARC SLING") and
         Str.contains(v_main, "Y") and
         Str.contains(v_main, "T")
+}
+
+# 37. Retry cannot farm score: clear stage 1, retry, re-clear with the same
+#     shot — score/blocks/collapses equal the first clear, never double.
+#     Advancing with `next` banks the cleared totals as the new entry.
+expect {
+    s0 = init(0)
+    match find_clearing_shot(s0, StdStone, 20, 50) {
+        Err(_) => Bool.False
+        Ok(sol) => {
+            cmds = ["angle ${I64.to_str(sol.angle)}", "power ${I64.to_str(sol.power)}", "fire"]
+            cleared = play(s0, cmds)
+            retried = update(cleared, 1, "retry")
+            recleared = play(retried, cmds)
+            advanced = update(cleared, 1, "next")
+            cleared.stage_state == Cleared and cleared.score > 0 and
+                retried.score == 0 and retried.blocks_broken == 0 and retried.collapses == 0 and
+                recleared.score == cleared.score and
+                recleared.blocks_broken == cleared.blocks_broken and
+                advanced.stage == 2 and advanced.entry_score == cleared.score and
+                update(advanced, 1, "retry").score == cleared.score
+        }
+    }
 }

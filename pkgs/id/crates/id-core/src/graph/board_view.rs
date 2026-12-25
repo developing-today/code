@@ -356,7 +356,7 @@ pub struct ListMark {
 }
 
 impl ListMark {
-    fn frontier(self) -> InputFrontier {
+    const fn frontier(self) -> InputFrontier {
         InputFrontier::list(self.head_seq, self.tombstone_revision)
     }
 }
@@ -849,7 +849,7 @@ fn prune_depth(nodes: Vec<CommentNode>, depth: usize, max_depth: usize) -> Vec<C
 /// Deterministic per-node byte charge for the byte budget: a fixed
 /// frame plus the author string and one digest per reference the
 /// rendered node carries.
-fn estimated_node_bytes(node: &CommentNode) -> usize {
+const fn estimated_node_bytes(node: &CommentNode) -> usize {
     let mut bytes = 64 + node.comment.author.len() + 32 + 32;
     if node.comment.parent_ref.is_some() {
         bytes += 32;

@@ -118,7 +118,7 @@ pub enum Value {
 impl Value {
     /// The primitive type of this value.
     #[must_use]
-    pub fn ty(&self) -> FieldType {
+    pub const fn ty(&self) -> FieldType {
         match self {
             Self::Bool(_) => FieldType::Bool,
             Self::Int(_) => FieldType::Int,
@@ -335,13 +335,13 @@ impl AdmissionLedger {
 
     /// The ledger's current epoch.
     #[must_use]
-    pub fn epoch(&self) -> u64 {
+    pub const fn epoch(&self) -> u64 {
         self.epoch
     }
 
     /// Move the current epoch forward. Moving it backward (or to the
     /// same value) is refused and changes nothing.
-    pub fn advance_epoch(&mut self, next: u64) -> bool {
+    pub const fn advance_epoch(&mut self, next: u64) -> bool {
         if next <= self.epoch {
             return false;
         }
@@ -372,7 +372,7 @@ impl AdmissionLedger {
         let seq = self.next_seq;
         self.next_seq += 1;
         self.admitted
-            .insert(idempotency_key.to_string(), (payload_digest, seq));
+            .insert(idempotency_key.to_owned(), (payload_digest, seq));
         AdmitOutcome::Admitted(seq)
     }
 
@@ -409,7 +409,7 @@ mod tests {
 
     fn sub(version: u32) -> Submission {
         let mut fields = BTreeMap::new();
-        fields.insert("title".to_string(), Value::Text("hello".into()));
+        fields.insert("title".to_owned(), Value::Text("hello".into()));
         Submission {
             type_name: "note.post".into(),
             version,

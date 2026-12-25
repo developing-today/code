@@ -2781,7 +2781,6 @@ name = "start-axum"
 version = "0.1.0"
 dependencies = [
  "axum",
- "cfg-if",
  "console_error_panic_hook",
  "console_log",
  "http",
@@ -2810,7 +2809,6 @@ dependencies = [
 name = "start-axum-error"
 version = "0.1.0"
 dependencies = [
- "cfg-if",
  "http",
  "leptos",
  "leptos_axum",
@@ -2822,7 +2820,6 @@ dependencies = [
 name = "start-axum-ui"
 version = "0.1.0"
 dependencies = [
- "cfg-if",
  "hyper",
  "leptos",
  "leptos_axum",

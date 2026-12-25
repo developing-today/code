@@ -1,6 +1,6 @@
 # IETF RFC 8083: Multimedia Congestion Control Circuit Breakers for Unicast RTP
 
-- **Primary Source**: [IETF RFC 8083](https://www.rfc-editor.org/info/rfc8083/) -- *Multimedia Congestion Control: Circuit Breakers for Unicast RTP Sessions*, C. Perkins, V. Singh (March 2017, Proposed Standard; builds on RFC 3550)
+- **Primary Source**: [IETF RFC 8083](https://www.rfc-editor.org/info/rfc8083/) -- _Multimedia Congestion Control: Circuit Breakers for Unicast RTP Sessions_, C. Perkins, V. Singh (March 2017, Proposed Standard; builds on RFC 3550)
 - **Batch / Track**: `21513-b620` / Track C (`C820-C822`)
 - **Related Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 

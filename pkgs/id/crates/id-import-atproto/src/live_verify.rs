@@ -99,7 +99,11 @@ pub fn verify_firehose_commit(
     // The frame's blocks slice, read again from the body: the parsed
     // event keeps only each op's record bytes.
     let (_, header_len) = Value::decode(frame)?;
-    let (body, _) = Value::decode(&frame[header_len..])?;
+    let body = Value::decode_exact(&frame[header_len..]).map_err(|e| {
+        Error::Live(format!(
+            "commit frame body has invalid or trailing bytes: {e}"
+        ))
+    })?;
     let blocks = match body.get("blocks") {
         Some(value) => value
             .as_bytes()
@@ -112,6 +116,11 @@ pub fn verify_firehose_commit(
         ));
     }
     let car = CarArchive::read(blocks)?;
+    if !car.roots.contains(&commit_cid) {
+        return Err(Error::Commit(format!(
+            "CAR header roots do not include commit block {commit_cid}"
+        )));
+    }
 
     // 1. Every block hashes to the CID it is filed under.
     for (cid, block) in &car.blocks {
@@ -157,6 +166,16 @@ pub fn verify_firehose_commit(
     // 4. Every op agrees with the signed tree.
     let get_block = |cid: Cid| block_map.get(&cid).copied();
     for op in &event.ops {
+        if op.collection.is_empty()
+            || op.rkey.is_empty()
+            || op.collection.contains('/')
+            || op.rkey.contains('/')
+        {
+            return Err(Error::Live(format!(
+                "commit op has malformed collection/rkey ({:?}, {:?})",
+                op.collection, op.rkey
+            )));
+        }
         let key = format!("{}/{}", op.collection, op.rkey);
         let found = mst::lookup(&get_block, commit.data, &key)?;
         match op.action {
@@ -623,5 +642,38 @@ mod tests {
                 .unwrap()
                 .filtered
         );
+    }
+
+    #[test]
+    fn trailing_bytes_after_commit_body_are_refused() {
+        let (_, mut first) = seeded();
+        first.push(0x00);
+        assert!(matches!(
+            verify_firehose_commit(&first, &key()),
+            Err(Error::Live(_))
+        ));
+    }
+
+    #[test]
+    fn car_header_missing_commit_root_is_refused() {
+        let (_, first) = seeded();
+        let (_, header_len) = Value::decode(&first).unwrap();
+        let body = Value::decode_exact(&first[header_len..]).unwrap();
+        let blocks = body.get("blocks").unwrap().as_bytes().unwrap();
+        let car = CarArchive::read(blocks).unwrap();
+        let wrong_root = Cid::for_bytes(b"unrelated-root");
+        let rewritten_car = CarArchive::write(&[wrong_root], &car.blocks).unwrap();
+
+        let mut entries = body.as_map().unwrap().clone();
+        for (k, v) in &mut entries {
+            if k == "blocks" {
+                *v = Value::Bytes(rewritten_car.clone());
+            }
+        }
+        let bad_frame = frame(&Value::Map(entries), "#commit");
+        assert!(matches!(
+            verify_firehose_commit(&bad_frame, &key()),
+            Err(Error::Commit(_))
+        ));
     }
 }

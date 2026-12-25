@@ -2,24 +2,31 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
     <meta name="referrer" content="no-referrer" />
     <meta
       http-equiv="Content-Security-Policy"
       content="connect-src 'none'; form-action 'none'; frame-src 'none'; img-src 'none'; media-src 'none'"
     />
     <title>Crew Calls · ID</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23132934'/%3E%3Crect x='4' y='4' width='24' height='24' rx='5' fill='none' stroke='%23ffd58a' stroke-width='2'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='monospace' font-size='18' font-weight='bold' fill='%23fffdf2'%3EC%3C/text%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="./style.css" />
     <script type="module" src="./app.mjs"></script>
   </head>
   <body>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
     <header>
-      <a href="/try/store/" rel="noopener noreferrer" target="_blank"
-        ><b>ID</b> Launchpad ↗</a
-      >
-      <button id="new" class="light" hidden>New call</button>
+      <a href="/try/store/"><b>ID</b> Launchpad</a>
+      <button type="button" id="new" class="light" hidden>New call</button>
     </header>
-    <main>
+    <main id="main-content" tabindex="-1">
       <div class="hero">
         <div>
           <h1>Crew Calls</h1>
@@ -73,14 +80,14 @@
             Choose up to five times. For a repeated hour when clocks change, the
             first occurrence is used.
           </p>
-          <button class="primary wide" id="create">Create invitation</button>
+          <button type="submit" class="primary wide" id="create">Create invitation</button>
         </form>
         <div class="stack">
           <section class="card" id="saved" hidden>
-            <h2>On this device</h2>
+            <h2>Cached locally</h2>
             <div class="actions">
-              <button id="load">Open saved call</button>
-              <button id="forget">Forget</button>
+              <button type="button" id="load">Open saved call</button>
+              <button type="button" id="forget">Forget</button>
             </div>
           </section>
           <section class="card preview">
@@ -88,7 +95,7 @@
             <h2>Lantern night</h2>
             <p>Meet in Drift Haven, Dock 7</p>
             <div id="example-times"></div>
-            <button id="example">Try with sample replies</button>
+            <button type="button" id="example">Try with sample replies</button>
           </section>
           <section class="card">
             <h2>How it works</h2>
@@ -129,14 +136,15 @@
                 ></textarea>
               </label>
               <div class="actions">
-                <button class="primary" id="copy">Copy invitation</button
-                ><button id="edit">Change times</button>
+                <button type="button" class="primary" id="copy">Copy invitation</button
+                ><button type="button" id="edit">Change times</button>
               </div>
               <p id="save-help" class="muted">
-                Only your open tab has the replies. Save a copy before you
-                leave. Anyone using this browser profile can access it.
+                Only your open tab has the replies until you save. Saved copies
+                are cached locally on this device and sync privately to
+                Cloudflare when opened on Launchpad while signed in.
               </p>
-              <button id="save">Save here</button>
+              <button type="button" id="save">Save here</button>
             </section>
             <section class="card">
               <h2>Collect replies</h2>
@@ -154,7 +162,7 @@
                   spellcheck="false"
                 ></textarea>
               </label>
-              <button id="merge" class="primary">Add replies</button>
+              <button type="button" id="merge" class="primary">Add replies</button>
             </section>
           </div>
           <div class="stack">
@@ -169,7 +177,7 @@
               /></label>
               <div id="ballot"></div>
               <p id="reply-tip"></p>
-              <button id="send" class="primary wide">Make reply code</button>
+              <button type="submit" id="send" class="primary wide">Make reply code</button>
               <div id="reply-out" hidden>
                 <label
                   >Your reply code<textarea

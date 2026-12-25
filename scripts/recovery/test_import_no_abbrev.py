@@ -11,7 +11,10 @@ import unittest
 RECOVERY_DIR = Path(__file__).resolve().parent
 
 CASES = [
-    ("import_runtime.py", ["nonexistent.sqlite", "--expected-missing-parents", "0", "--app"]),
+    (
+        "import_runtime.py",
+        ["nonexistent.sqlite", "--expected-missing-parents", "0", "--app"],
+    ),
     ("import_aa_missing.py", ["nonexistent.sqlite", "--app"]),
     ("import_platform_missing.py", ["nonexistent.sqlite", "--app"]),
     ("import_config_sources.py", ["nonexistent.sqlite", "--app"]),

@@ -488,7 +488,7 @@ impl FormField {
         }
     }
 
-    fn required(&self) -> bool {
+    const fn required(&self) -> bool {
         match self {
             Self::Text { required, .. }
             | Self::Choice { required, .. }

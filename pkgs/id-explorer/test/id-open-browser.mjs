@@ -25,9 +25,9 @@ try{
   browser=await chromium.launch({executablePath:process.env.CHROME_BIN,args:["--no-proxy-server","--ignore-certificate-errors",
     "--host-resolver-rules=MAP id.test 127.0.0.1:"+port+", MAP * ~NOTFOUND"]});
   const a=await device(true);
-  const id=await a.locator("#active-profile .id-person").getAttribute("title");
+  const id=await a.evaluate(async()=> (await (await fetch("/try/player/profile")).json()).id);
   const b=await device(true);
-  const owner=await b.locator("#active-profile .id-person").getAttribute("title");
+  const owner=await b.evaluate(async()=> (await (await fetch("/try/player/profile")).json()).id);
   const storeLink=link=>home+"#open="+encodeURIComponent(link);
   const modal=b.locator("#link-resolver");
   const results=modal.locator(".id-link-results > div");

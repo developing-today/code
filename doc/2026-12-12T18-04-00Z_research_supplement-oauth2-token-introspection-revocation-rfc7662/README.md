@@ -55,3 +55,9 @@ status checks and explicit grant teardown.
   https://www.rfc-editor.org/info/rfc7662/
 - RFC 7009 -- OAuth 2.0 Token Revocation (IETF Standards Track, August 2013):
   https://www.rfc-editor.org/rfc/rfc7009
+| Aspect | Normative Requirement (RFC 7662) | Security Rationale |
+| --- | --- | --- |
+| **Request Format** | `POST /introspect` (`application/x-www-form-urlencoded`) with `token` and optional `token_type_hint` (`access_token` or `refresh_token`) | Keeps bearer tokens out of URLs and server access logs |
+| **Caller Authentication** | Endpoint MUST require protected-resource or client authentication | Prevents unauthenticated token-scanning and metadata disclosure |
+  token lifetimes short (e.g., 5-15 minutes) and revoke refresh tokens via RFC
+  7009.

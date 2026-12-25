@@ -44,3 +44,11 @@ bash apps/kakuro/stdio/build.sh
 ```
 
 The `program/`, `web/` and `stdio/` adapters each wrap `core/App.roc`.
+
+## Manifest contract (`app.toml`)
+
+- **Identity:** `id = "kakuro"`, `name = "Kakuro"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
+- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/kakuro"`
+- **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/kakuro-web.wasm"`
+- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 19 inline `expect` tests)
+- **Adapter build outputs:** `program/kakuro.wasm`, `web/kakuro-web.wasm`, and `stdio/kakuro-stdio`

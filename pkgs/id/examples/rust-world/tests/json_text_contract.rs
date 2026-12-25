@@ -1,3 +1,8 @@
+//! ABI reference: verifies `plaza_sdk::json` (`../src/json.rs`, 64 KiB
+//! `MAX_DECODE_BYTES`, depth 64) and `plaza_sdk::text` (`../src/text.rs`)
+//! backing the Rust guest SDK (`../src/lib.rs`) for `../../roc-world/ABI.md`
+//! (Plaza ABI v1, `plaza_abi_version() -> 1`).
+
 use plaza_sdk::json::{MAX_DECODE_BYTES, MAX_DEPTH, Value, decode, encode, valid_number_lexeme};
 use plaza_sdk::text;
 

@@ -508,7 +508,12 @@ export interface QueueStore {
    * `guard` field still equals its expected value; returns whether
    * a row was updated. This is the claim atomicity primitive.
    */
-  conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>, recheck?: { leaseFree: true; quarantineEventId?: number }): Promise<boolean>;
+  conditionalUpdateTask(
+    id: number,
+    guard: Partial<TaskRow>,
+    set: Partial<TaskRow>,
+    recheck?: { leaseFree: true; quarantineEventId?: number },
+  ): Promise<boolean>;
   /** Unconditional field update (post-claim fixups, lifecycle verbs). */
   updateTask(id: number, set: Partial<TaskRow>): Promise<void>;
 
@@ -710,8 +715,8 @@ export class FixtureQueueStore implements QueueStore {
     for (const task of await this.allTasks()) {
       if (!isObj(task.progress) || task.progress["session_id"] !== sessionId) continue;
       const claimed = task.claimed_at ?? "";
-      if (!best || claimed > (best.claimed_at ?? "") ||
-          (claimed === (best.claimed_at ?? "") && task.id > best.id)) best = task;
+      if (!best || claimed > (best.claimed_at ?? "") || (claimed === (best.claimed_at ?? "") && task.id > best.id))
+        best = task;
     }
     if (!best) return null;
     let startedAt: string | null = null;
@@ -725,10 +730,14 @@ export class FixtureQueueStore implements QueueStore {
 
   async recheckCandidates(kind: "quarantine" | "time", limit: number): Promise<TaskRow[]> {
     return (await this.allTasks())
-      .filter((r) => r.status === "blocked" && (kind === "quarantine"
-        ? (r.last_error ?? "").startsWith("quarantined by claim path")
-        : isObj(r.ready_condition) && r.ready_condition["kind"] === "time"))
-      .sort((a, b) => a.updated_at < b.updated_at ? -1 : a.updated_at > b.updated_at ? 1 : a.id - b.id)
+      .filter(
+        (r) =>
+          r.status === "blocked" &&
+          (kind === "quarantine"
+            ? (r.last_error ?? "").startsWith("quarantined by claim path")
+            : isObj(r.ready_condition) && r.ready_condition["kind"] === "time"),
+      )
+      .sort((a, b) => (a.updated_at < b.updated_at ? -1 : a.updated_at > b.updated_at ? 1 : a.id - b.id))
       .slice(0, Math.max(0, limit));
   }
 
@@ -1005,7 +1014,12 @@ export class FixtureQueueStore implements QueueStore {
     return rows;
   }
 
-  async conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>, recheck?: { leaseFree: true; quarantineEventId?: number }): Promise<boolean> {
+  async conditionalUpdateTask(
+    id: number,
+    guard: Partial<TaskRow>,
+    set: Partial<TaskRow>,
+    recheck?: { leaseFree: true; quarantineEventId?: number },
+  ): Promise<boolean> {
     const t = this.tasks.get(id);
     if (!t) return false;
     if (recheck) {

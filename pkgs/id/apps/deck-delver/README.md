@@ -28,7 +28,7 @@ Built on `id-rpg-core` (`Health`), `id-economy` (`Currency`), and `id-roguelike`
 ## Core Mechanics
 
 - **Energy & Piles**: Base 3 Energy/turn; Draw → Hand (5 cards, max 10) → Discard → Exhaust. Deterministic Fisher-Yates reshuffle seeded per run via `Progression.next_word`. Block resets each turn unless retained by `barricade` (`Bulwark`) or `Obsidian Sigil`.
-- **Combo Multiplier (_Balatro_-style)**: Each Combo stack adds `+20%` to Attack damage (`x1.00`, `x1.20`, `x1.40`, ...).
+- **Combo Multiplier (_Balatro_-style)**: Each Combo stack adds `+20%` to Attack damage (`x1.00`, `x1.20`, `x1.40`, ...), capped at `x2.00` (5 stacks); Finisher likewise counts at most 5 Combo, and Shield Bash converts at most 20 Block.
 - **Status Effects**:
   - `Burn`: Deals true damage (bypasses enemy block) at end of turn, then decays by 1.
   - `Vulnerable`: Incoming Attack damage increased by `+50%`.

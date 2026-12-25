@@ -4,6 +4,13 @@ Two-player Battleship for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, 
 
 The app is pure: it reads no clock and no random source, so the same commands give the same game on every platform.
 
+## Manifest (`app.toml`)
+
+- **App**: `id = "battleship"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`
+- **Program**: `kind = "roc-world"`, `source = "program/"`
+- **Web Interface**: `mode = "adapter"`, `route = "/battleship"`, `wasm_bundle = "web/battleship-web.wasm"`
+- **Platforms & Capabilities**: `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`
+
 ## How a game goes
 
 1. Each seat places its five ships on a 10 by 10 grid, by hand with `place` or with a seeded `auto` placement.
@@ -53,7 +60,7 @@ Ships are the carrier (5), battleship (4), cruiser (3), submarine (3) and destro
 From `pkgs/id`, inside `nix develop`:
 
 ```sh
-roc test apps/battleship/program/main.roc
+roc test apps/battleship/core/main.roc
 bash apps/battleship/program/build.sh
 bash apps/battleship/web/build.sh
 bash apps/battleship/stdio/build.sh

@@ -79,8 +79,10 @@ changed.
 ## CI regression reporting (slice 3, #1513)
 
 The `id bench` workflow (`.github/workflows/id-bench.yml`) runs the
-full-size workloads on pushes to main and on manual dispatch, then diffs
-the medians against `baseline.txt` with
+full-size workloads on a nightly schedule (`17 7 * * *`, 07:17 UTC) and
+on manual `workflow_dispatch` (no push or PR trigger; see
+`.github/ci-policy.md` and `doc/fleet-schedule-registry.md` Surface 4),
+then diffs the medians against `baseline.txt` with
 `.github/scripts/id-bench-compare.sh`. Any benchmark more than 20%
 slower than baseline is named, with its percentage, in the job
 summary and the uploaded `bench-output` artifact.

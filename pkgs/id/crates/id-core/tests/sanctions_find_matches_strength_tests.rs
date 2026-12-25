@@ -12,23 +12,23 @@ use std::collections::BTreeSet;
 
 fn sample_list(version: u64, effective_from: u64, entries: Vec<SanctionsEntry>) -> ListVersion {
     ListVersion {
-        id: "op-list-b41".to_string(),
+        id: "op-list-b41".to_owned(),
         version,
         source: ListSource::OperatorSupplied {
-            derivation: "operator test fixture".to_string(),
+            derivation: "operator test fixture".to_owned(),
         },
         effective_from,
         effective_to: None,
         entries,
-        signature: "sig".to_string(),
+        signature: "sig".to_owned(),
     }
 }
 
 fn sample_boundary() -> SanctionsBoundary {
     SanctionsBoundary::new(
-        "op-list-b41".to_string(),
+        "op-list-b41".to_owned(),
         BTreeSet::from([EnforcementPoint::AccountCreation, EnforcementPoint::Login]),
-        "contact compliance@example.org".to_string(),
+        "contact compliance@example.org".to_owned(),
     )
     .unwrap()
 }
@@ -53,7 +53,7 @@ fn find_matches_distinguishes_strong_identifiers_from_weak_names() {
         ],
     );
 
-    assert!(find_matches(&lv, Some("US"), &BTreeSet::new(), &BTreeSet::new()).is_empty());
+    assert_eq!(find_matches(&lv, Some("US"), &BTreeSet::new(), &BTreeSet::new()), [] as [id_core::sanctions::SubjectMatch; 0]);
 
     let weak = find_matches(
         &lv,

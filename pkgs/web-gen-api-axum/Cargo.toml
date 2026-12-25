@@ -10,7 +10,6 @@ crate-type = ["cdylib", "rlib"]
 axum = { version = "0.6.4", optional = true }
 console_error_panic_hook = "0.1"
 console_log = "1"
-cfg-if = "1"
 leptos = "=0.4.10"
 leptos_axum = { version = "=0.4.10", optional = true }
 leptos_meta = "=0.4.10"

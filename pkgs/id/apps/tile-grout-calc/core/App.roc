@@ -50,19 +50,13 @@ stdio_view = |model| ascii_view(model)
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 160, "${help} ${workspace_help}", { reset: init, example, apply: dispatch_submit })
-
-pair : U64 -> Str
-pair = |n| RocText.zero_pad(n, 2)
 
 hundredths : U64 -> Str
 hundredths = |n| {
     units = n / 100
-    "${units.to_str()}.${pair(n % 100)}"
+    "${units.to_str()}.${RocText.zero_pad(n % 100, 2)}"
 }
 
 signed_u64 : U64, U64 -> Str
@@ -127,7 +121,7 @@ example : Model -> Model
 example = |model| apply(model, ["tile", "3", "4", "30", "10", "3", "10", "12"])
 
 dispatch_submit : Model, List(Str) -> Model
-dispatch_submit = |model, words| match arg(words, 0) {
+dispatch_submit = |model, words| match Commands.arg(words, 0) {
     "samples" => handle_samples(model, words)
     "sample" => handle_sample(model, words)
     "preset" => handle_preset(model, words)
@@ -143,14 +137,14 @@ dispatch_submit = |model, words| match arg(words, 0) {
 
 parse_tile : List(Str) -> Try(TileSpec, Str)
 parse_tile = |words| {
-    length_m = Portions.amount(arg(words, 1), 2)
-    width_m = Portions.amount(arg(words, 2), 2)
-    tile_cm = Portions.amount(arg(words, 3), 0)
-    waste = Portions.amount(arg(words, 4), 0)
-    joint_mm = Portions.amount(arg(words, 5), 0)
-    depth_mm = Portions.amount(arg(words, 6), 0)
-    per_box = Portions.amount(arg(words, 7), 0)
-    if arg(words, 0) != "tile" or List.len(words) != 8 {
+    length_m = Portions.amount(Commands.arg(words, 1), 2)
+    width_m = Portions.amount(Commands.arg(words, 2), 2)
+    tile_cm = Portions.amount(Commands.arg(words, 3), 0)
+    waste = Portions.amount(Commands.arg(words, 4), 0)
+    joint_mm = Portions.amount(Commands.arg(words, 5), 0)
+    depth_mm = Portions.amount(Commands.arg(words, 6), 0)
+    per_box = Portions.amount(Commands.arg(words, 7), 0)
+    if Commands.arg(words, 0) != "tile" or List.len(words) != 8 {
         Err(help)
     } else if length_m == 0 or length_m == Portions.invalid or length_m > 9999 or width_m == 0 or width_m == Portions.invalid or width_m > 9999 {
         Err("Enter each floor side from 0.01 to 99.99 metres.")
@@ -235,7 +229,7 @@ handle_samples = |model, words| {
 
 handle_sample : Model, List(Str) -> Model
 handle_sample = |model, words| {
-    target = arg(words, 1)
+    target = Commands.arg(words, 1)
     if List.len(words) != 2 {
         { ..model, ok: Bool.False, extra_lines: [], message: "Use sample bath|kitchen|hall|patio." }
     } else {
@@ -267,12 +261,12 @@ active_entry = |model, current, summary| Workspace.current_entry(model.workspace
 
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| {
-    slot = arg(words, 1)
+    slot = Commands.arg(words, 1)
     if List.len(words) == 2 and slot == "clear" {
         workspace = Workspace.clear_slots(model.workspace)
         { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Cleared comparison slots A and B." }
     } else if List.len(words) == 3 and (slot == "a" or slot == "b") {
-        seq = Portions.amount(arg(words, 2), 0)
+        seq = Portions.amount(Commands.arg(words, 2), 0)
         if seq == 0 or seq == Portions.invalid {
             { ..model, ok: Bool.False, extra_lines: [], message: "Enter a positive history sequence number after pin ${slot}." }
         } else {
@@ -598,8 +592,8 @@ expect {
     pin_gone = update(cleared, 1, "pin a 1")
     unpinned = update(cleared, 1, "pin clear")
     List.len(lines(h)) == 2
-        and Str.contains(arg(lines(h), 0), "#2 tile 3.00 4.00 30 10 3 10 12")
-        and Str.contains(arg(lines(h), 1), "#1 tile 2.00 2.00 50 0 5 10 4")
+        and Str.contains(Commands.arg(lines(h), 0), "#2 tile 3.00 4.00 30 10 3 10 12")
+        and Str.contains(Commands.arg(lines(h), 1), "#1 tile 2.00 2.00 50 0 5 10 4")
         and Workspace.has_comparison(m4.workspace)
         and List.any(lines(cmp), |l| Str.contains(l, "Tiles +131, Boxes +9, Grout +1.60 L"))
         and cleared.ok and !pin_gone.ok

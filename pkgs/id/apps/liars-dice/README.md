@@ -35,9 +35,18 @@ The commitment is a plain SHA-256 in Roc, checked against the FIPS 180-2 test ve
 | `reset`                 | Start a new game with the same seats                  |
 | `help`, `quit`          | Show the commands, or end the session                 |
 
+## Manifest, wants, records, and snapshots
+
+Declared in `app.toml` and implemented in `core/App.roc`:
+
+- **Manifest:** `id = "liars-dice"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "push-your-luck"]`, `[program] kind = "roc-world"` (`source = "program/"`), web adapter route `/liars-dice` (`mode = "adapter"`, `wasm_bundle = "web/liars-dice-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
+- **`wants`**: returns `"{}"` (no host subscriptions or capability requests).
+- **`records`**: emits JSON with `app_id` (`"liars-dice"`), `viewer`, `round`, `phase`, `bid`, `winner`, `counts`, `commits`, `journal`, `steps`, and `app_result` (`app_id`, `result_kind: "match"`, `players`, `outcome`: winning seat name or `"in_progress"`).
+- **`snapshot` / `restore`**: encodes JSON tagged `"v": "LDICE1"` with `viewer`, `phase`, `round`, `turn`, `has_bid`, `bid_seat`, `bid_qty`, `bid_face`, `winner`, `seed`, `steps`, `last_msg`, `journal`, and `seats` (`name`, `count`, `dice`, `salt`, `commit`). `restore` validates `"LDICE1"`, 2 to 6 seats (`p1..pN`), `count <= 5`, rolled dice matching `count` with faces `1..6`, `phase` (`"roll"` | `"bid"` | `"over"`), `turn < n`, `bid.seat < n`, and `bid.face <= 6`, falling back to `init(0)` on decode/version failure or `init(seed)` on invariant failure.
+
 ## Build and test
 
-From `pkgs/id`, inside `nix develop`:
+From `pkgs/id`, inside `nix develop` (`core/App.roc` includes 34 inline `expect` tests):
 
 ```sh
 roc test apps/liars-dice/core/main.roc

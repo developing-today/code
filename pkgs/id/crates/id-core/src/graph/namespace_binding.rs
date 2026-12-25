@@ -532,6 +532,12 @@ pub fn open(
     {
         return Err(NamespaceBindingError::WrongDomain);
     }
+    if envelope.body.subject.is_some() {
+        return Err(invalid(
+            "subject",
+            "must be absent on namespace binding envelopes",
+        ));
+    }
     if envelope.body.payload_id.content_id().profile() != NAMESPACE_BINDING_ID_PROFILE {
         return Err(NamespaceBindingError::WrongPayloadProfile);
     }
@@ -565,11 +571,13 @@ fn envelope_ref_from(value: &Value) -> Result<EnvelopeId, NamespaceBindingError>
     match Term::from_value(value) {
         Ok(Term::Object(ObjectRef::Envelope(id))) => Ok(id),
         Ok(_)
-        | Err(TermError::Cbor(_))
-        | Err(TermError::Malformed { .. })
-        | Err(TermError::UnknownKind(_))
-        | Err(TermError::UnknownProfile(_))
-        | Err(TermError::TooLarge { .. }) => Err(invalid(
+        | Err(
+            TermError::Cbor(_)
+            | TermError::Malformed { .. }
+            | TermError::UnknownKind(_)
+            | TermError::UnknownProfile(_)
+            | TermError::TooLarge { .. },
+        ) => Err(invalid(
             "envelope_id",
             "must be a signed-envelope reference",
         )),
@@ -660,6 +668,6 @@ fn uint_field(
     }
 }
 
-fn invalid(field: &'static str, problem: &'static str) -> NamespaceBindingError {
+const fn invalid(field: &'static str, problem: &'static str) -> NamespaceBindingError {
     NamespaceBindingError::Invalid { field, problem }
 }

@@ -945,7 +945,20 @@ fn canonical_cbor_closed_schema_strict_ed25519_and_idempotency() {
         scoped(&["eu-west"]),
         &op,
     );
-    let waiver = make_waiver(88, 1, &plan, &issuer);
+    // The waiver round-trip needs a transition that requires a waiver
+    // (widening); the execution plan above tightens Unscoped -> eu-west,
+    // for which a waiver is not issuable (waiver-necessity rule).
+    let waiver_src = make_plaintext_source(51, bytes, "text/plain", scoped(&["eu-west"]), &author);
+    let waiver_plan = make_plan(
+        78,
+        &waiver_src,
+        BlobDeduplicationTier::LocalSingleUserPlaintext,
+        BlobEncryptionProfile::Plaintext,
+        BlobDeduplicationTier::LocalSingleUserPlaintext,
+        scoped(&["eu-west", "us-east"]),
+        &op,
+    );
+    let waiver = make_waiver(88, 1, &waiver_plan, &issuer);
     let k_dst = BlobKeyMaterial::keyed_tenant_aead(99, 1, [0x66; 32]).unwrap();
     let keys = BlobMigrationKeyPair {
         source_key: &BlobKeyMaterial::plaintext(),
@@ -1241,7 +1254,26 @@ proptest! {
         bad.push(trailing_byte);
         prop_assert!(BlobMigrationPlan::decode_canonical(&bad).is_err());
 
-        let waiver = make_waiver(nonce[0].max(1), policy_epoch, &plan, &issuer);
+        // Waiver round-trip over a dedicated widening transition: the
+        // generated plan starts Unscoped, from which no transition
+        // requires (or permits) a waiver.
+        let waiver_src = make_plaintext_source(
+            71,
+            b"cbor-prop",
+            "text/plain",
+            scoped(&["eu-west"]),
+            &author,
+        );
+        let waiver_plan = make_plan(
+            nonce[0].max(1),
+            &waiver_src,
+            BlobDeduplicationTier::LocalSingleUserPlaintext,
+            BlobEncryptionProfile::Plaintext,
+            BlobDeduplicationTier::LocalSingleUserPlaintext,
+            scoped(&["eu-west", "us-east"]),
+            &op,
+        );
+        let waiver = make_waiver(nonce[0].max(1), policy_epoch, &waiver_plan, &issuer);
         let w_bytes = waiver.to_canonical_cbor().unwrap();
         let w_dec = ResidencyWaiver::decode_and_verify(&w_bytes).unwrap();
         prop_assert_eq!(w_dec.to_canonical_cbor().unwrap(), w_bytes);

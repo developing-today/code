@@ -45,3 +45,6 @@ Kubernetes authorization also supports conditional authorization spanning author
 - Always place narrow, high-trust authorizers or `matchConditions`-scoped deny webhooks before broad allow webhooks to preserve least-privilege precedence.
 - Validate CEL `matchConditions` against both resource and non-resource request attributes before rolling out fail-closed `Deny` policies.
 - Monitor API server reload metrics and startup flags to ensure legacy `--authorization-mode` flags are never combined with `--authorization-config`.
+  - Kubernetes Reference Documentation, *Authorization*: https://kubernetes.io/docs/reference/access-authn-authz/authorization/
+  - Kubernetes Blog (v1.30), *Multi-Webhook and Modular Authorization Made Much Easier* (KEP-3221): https://kubernetes.io/blog/2024/04/26/multi-webhook-and-modular-authorization-made-much-easier/
+  - Kubernetes API Reference, *kube-apiserver Configuration (v1beta1)*: https://kubernetes.io/docs/reference/config-api/apiserver-config.v1beta1/

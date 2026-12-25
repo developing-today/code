@@ -15,8 +15,8 @@ if SCRIPT_DIR not in sys.path:
 TOOL = ROOT / "scripts/roc-kit.py"
 
 from roc_kit_catalog import (
-    MATRIX_HOSTS, _inspect_roc_support, fixture_package_aliases, host_compatibility_matrix,
-    manifest_exports, package_alias, package_inventory,
+    MATRIX_HOSTS, _inspect_roc_support, conformance_record, fixture_package_aliases,
+    host_compatibility_matrix, manifest_exports, package_alias, package_inventory,
 )
 
 
@@ -256,6 +256,66 @@ package [Consumer] {
         self.assertEqual(json.loads(unknown.stdout), [])
         self.assertIn("Unknown Roc package", unknown.stderr)
 
+    def test_consumer_requirement_preserves_json_and_names_missing_packages(self):
+        from argparse import Namespace
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        from roc_kit_catalog import show_packages
+
+        rows = [
+            {"package": "id-has", "consumer_manifests": ["packages/id-has/tests/package.roc"]},
+            {"package": "id-missing", "consumer_manifests": []},
+        ]
+        for enabled, package, expected, status in (
+            (False, None, rows, 0),
+            (True, None, rows, 1),
+            (True, "id-has", rows[:1], 0),
+            (True, "id-missing", rows[1:], 1),
+        ):
+            args = Namespace(package=package, json=True, without_consumers=False,
+                             consumer_manifest=None, require_consumers=enabled)
+            with self.subTest(enabled=enabled, package=package), \
+                 patch("roc_kit_catalog.package_inventory", return_value=rows), \
+                 redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as errors:
+                self.assertEqual(show_packages(ROOT, args), status)
+                self.assertEqual(json.loads(output.getvalue()), expected)
+                self.assertEqual(errors.getvalue(),
+                                 "No Roc consumer manifest found for: id-missing\n" if status else "")
+        good = subprocess.run([sys.executable, str(TOOL), "packages", "--package", "id-qr",
+                               "--require-consumers", "--json"], text=True, capture_output=True)
+        self.assertEqual(good.returncode, 0, good.stderr)
+        self.assertTrue(json.loads(good.stdout)[0]["consumer_manifests"])
+        conflict = subprocess.run([sys.executable, str(TOOL), "packages", "--require-consumers",
+                                   "--without-consumers"], text=True, capture_output=True)
+        self.assertEqual(conflict.returncode, 2, conflict.stderr)
+
+    def test_conformance_record_lists_surface_claim_and_witness_or_gap(self):
+        rows = [
+            {"package": "id-has", "modules": ["Alpha", "Beta"],
+             "import_policy": "zero-dependency",
+             "consumer_manifests": ["packages/id-has/tests/package.roc"],
+             "has_consumer_example": True, "test_gap": False},
+            {"package": "id-gap", "modules": ["Gamma"],
+             "import_policy": "unclassified", "consumer_manifests": [],
+             "has_consumer_example": False, "test_gap": True},
+        ]
+        record = conformance_record(rows)
+        self.assertIn("Packages: 2 | witnessed: 1 | gaps: 1", record)
+        self.assertIn("| `id-has` | Alpha, Beta | zero-dependency | "
+                      "`packages/id-has/tests/package.roc`; "
+                      "`packages/id-has/tests/Consumer.roc` |", record)
+        self.assertIn("| `id-gap` | Gamma | unclassified | **GAP — no witness** |",
+                      record)
+        live = subprocess.run([sys.executable, str(TOOL), "packages", "--conformance"],
+                              text=True, capture_output=True)
+        self.assertEqual(live.returncode, 0, live.stderr)
+        self.assertIn("# Roc package conformance record", live.stdout)
+        self.assertIn("| Package | Surface (exported modules) |", live.stdout)
+        conflict = subprocess.run(
+            [sys.executable, str(TOOL), "packages", "--conformance", "--json"],
+            text=True, capture_output=True)
+        self.assertEqual(conflict.returncode, 2, conflict.stderr)
+
     def test_consumer_lookup_reuses_inventory_shape_and_scope(self):
         fixture = "packages/id-starter-witness/package.roc"
         def run(*args):
@@ -313,6 +373,16 @@ package [Consumer] {
         for row in inventory:
             for consumer in row["consumer_manifests"]:
                 self.assertTrue((ROOT / consumer).is_file(), consumer)
+            self.assertEqual(
+                row["has_consumer_example"],
+                (ROOT / "packages" / row["package"] / "tests"
+                 / "Consumer.roc").is_file(), row["package"])
+            self.assertEqual(
+                row["test_gap"],
+                not row["consumer_manifests"]
+                and not row["has_consumer_example"], row["package"])
+        self.assertTrue(by_name["id-qr"]["has_consumer_example"])
+        self.assertFalse(by_name["id-qr"]["test_gap"])
 
     def test_scoped_inventory_keeps_row_shape_and_refuses_an_unknown_package(self):
         command = [sys.executable, str(TOOL), "packages", "--json"]
@@ -544,7 +614,7 @@ package [Consumer] {
                 "bad-cli-nul": (
                     '[app]\nid = "bad-cli-nul"\nname = "BadCliNul"\nversion = "0.1.0"\n'
                     '[program]\nkind = "roc-world"\nsource = "program/"\n'
-                    '[interfaces.cli]\ncommands = ["a\\u0000b"]\n'
+                    '[interfaces.cli]\ncommands = ["a\\^@b"]\n'
                     '[platforms]\nsupported = ["roc-world"]\n'
                 ),
                 "bad-cli-nl": (
@@ -562,7 +632,7 @@ package [Consumer] {
                 "bad-route-nul": (
                     '[app]\nid = "bad-route-nul"\nname = "BadRouteNul"\nversion = "0.1.0"\n'
                     '[program]\nkind = "roc-world"\nsource = "program/"\n'
-                    '[interfaces.web]\nmode = "adapter"\nroute = "/a\\u0000b"\n'
+                    '[interfaces.web]\nmode = "adapter"\nroute = "/a\\^@b"\n'
                     '[platforms]\nsupported = ["roc-world"]\n'
                 ),
                 "bad-surface": (

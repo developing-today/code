@@ -123,4 +123,39 @@ final class CatalogRouting {
         }
         return ORIGIN + path;
     }
+
+    /** Extracts a validated listing ID from a hosted store URL, or null if unmatched or invalid. */
+    static String extractListingId(String url) {
+        if (url == null) return null;
+        String prefix = STORE + "?id=";
+        if (!url.startsWith(prefix)) return null;
+        String candidate = url.substring(prefix.length());
+        return validId(candidate) ? candidate : null;
+    }
+
+    /** True when the URL is a canonical hosted store listing URL with a valid listing ID. */
+    static boolean isStoreListingUrl(String url) {
+        return extractListingId(url) != null;
+    }
+
+    /** Extracts a validated app ID from a hosted player URL, or null if unmatched or invalid. */
+    static String extractPlayerAppId(String url) {
+        if (url == null) return null;
+        String prefix = ORIGIN + "/try/player/?app=";
+        if (!url.startsWith(prefix)) return null;
+        String rest = url.substring(prefix.length());
+        int amp = rest.indexOf('&');
+        String candidate = amp >= 0 ? rest.substring(0, amp) : rest;
+        return validId(candidate) ? candidate : null;
+    }
+
+    /** Extracts a validated room parameter from a hosted player URL when the app supports rooms. */
+    static String extractPlayerRoom(String url) {
+        String appId = extractPlayerAppId(url);
+        if (appId == null || !supportsRoom(appId)) return null;
+        String prefix = ORIGIN + "/try/player/?app=" + appId + "&room=";
+        if (!url.startsWith(prefix)) return null;
+        String candidate = url.substring(prefix.length());
+        return validRoom(candidate) ? candidate : null;
+    }
 }

@@ -37,7 +37,7 @@ A turn-based tactical river-foraging puzzle-action game across three escalating 
   2. **Whirlpool Bend** — Par `34`, limit `88` steps (adds whirlpools and pike patrol).
   3. **Rapids Gorge** — Par `56`, limit `96` steps (NW den behind log jam, twin whirlpools, dual patrols).
 - Clearing a stage awards `+100` plus remaining `air * 15` and a par bonus (`150 + (par - steps) * 10` when `steps <= par`). Clearing Stage 3 adds `lives * 100`.
-- **Seeds & saves:** The seed deterministically shifts predator patrol phases (`seed % 4`). Snapshots use the canonical versioned format `GO2:<seed>:<start_best>:<tape>` (up to 700 bytes), validated by full replay on restore.
+- **Seeds & saves:** The seed deterministically shifts predator patrol phases (`seed % 4`). Snapshots use the canonical versioned format `GO2:<seed>:<start_best>:<tape>` (up to 20,000 bytes), validated by full replay on restore.
 
 ## Verified Seed-0 Playthrough (Par on All 3 Stages)
 
@@ -49,7 +49,7 @@ Stage 3 (Rapids Gorge, 50 steps):   ssssddddwaaawwddddwddsdwddwwxsssaasxaawaawwa
 
 ## Platforms and verification
 
-`app.toml` declares `route = "/glimmer-otter"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/glimmer-otter-web.wasm"`, `purity = "pure"`, and `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"` and contains 48 `expect` checks).
+`app.toml` declares `route = "/glimmer-otter"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/glimmer-otter-web.wasm"`, `purity = "pure"`, and `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"` and contains 50 `expect` checks).
 
 From this app's directory inside the pinned `pkgs/id` Nix development shell:
 

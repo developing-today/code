@@ -1,7 +1,8 @@
 # Kuromasu
 
 A deterministic 7 by 7 Kuromasu puzzle for Plaza on `roc-world`,
-`roc-web-wasm`, and line-oriented `roc-stdio`. Shade cells so that every
+`roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`,
+`roc-telnet`, and `roc-ssh`. Shade cells so that every
 number sees exactly that many white cells along its row and column, counting
 itself, no two shaded cells touch side by side, and all the white cells form
 one orthogonally connected piece. A shaded cell blocks the view.
@@ -73,9 +74,10 @@ rather than the hidden shading.
 Declared in `app.toml`:
 
 - **App ID / Route**: `kuromasu` (`version = "0.1.0"`,
-  `[program] kind = "roc-world"`, `source = "program/"`, web adapter route
-  `/kuromasu`, `wasm_bundle = "web/kuromasu-web.wasm"`).
-- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio"]`
+  `[program] kind = "roc-world"`, `source = "program/"`,
+  `[interfaces.web] mode = "adapter"`, `route = "/kuromasu"`,
+  `wasm_bundle = "web/kuromasu-web.wasm"`).
+- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
   (`default_surface = "text"`, `line_mode = true`).
 - **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
 

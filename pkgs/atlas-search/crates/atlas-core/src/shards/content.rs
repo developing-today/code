@@ -116,6 +116,29 @@ impl ContentStores {
         Ok(out)
     }
 
+    /// Owner stamps for explicit chunk ids (#30921), from the
+    /// admitted tier content stores, merging exactly like
+    /// `chunk_details`. A store predating the generic label store
+    /// contributes no owners (fail closed), never an error.
+    pub fn chunk_owners(
+        &self,
+        ids: &[i64],
+    ) -> Result<std::collections::HashMap<i64, Vec<String>>> {
+        let mut out = std::collections::HashMap::new();
+        if ids.is_empty() {
+            return Ok(out);
+        }
+        let stmt = crate::filters::owners_stmt(ids);
+        for store in &self.stores {
+            match store.run(&stmt) {
+                Ok(rows) => out.extend(crate::filters::owners_from_rows(&rows)),
+                Err(e) if e.to_string().contains("no such table") => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(out)
+    }
+
     /// Chunk ids for a canonical content hash, from admitted tier
     /// stores only. The caller still applies the requester's effective
     /// disclosure ceiling before hydrating any candidate.

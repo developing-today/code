@@ -272,17 +272,11 @@ budget = |difficulty| if difficulty == 1 { 72 } else if difficulty == 2 { 56 } e
 level_name : Model -> Str
 level_name = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
-
 ## A seeded order for the four beds.
 bed_order : U64 -> List(U64)
 bed_order = |s| {
     dealt = List.fold([4, 3, 2, 1], { rng: s + 1, left: [0, 1, 2, 3], picked: [] }, |acc, span| {
-        pick = sample(acc.rng, span)
+        pick = Rng.park_miller_sample(acc.rng, span)
         chosen = List.get(acc.left, pick.index) ?? 0
         { rng: pick.rng, left: List.keep_if(acc.left, |b| b != chosen), picked: List.append(acc.picked, chosen) }
     })
@@ -317,26 +311,35 @@ lure_y = |m| (m.row * 100 + 50).to_i64_wrap()
 ## One simulation tick with the school also pulled one unit toward the lure
 ## and speed capped, so the school can be steered. `step` stays the
 ## unsteered reference.
-swim_tick : Sim, I64, I64 -> Sim
-swim_tick = |sim, target_x, target_y| {
+swim_tick : Sim, I64, I64, I64 -> Sim
+swim_tick = |sim, target_x, target_y, pull| {
     next_agents = List.map(sim.agents, |agent| {
         (core_vx, core_vy) = steering(sim.reef, sim.agents, agent)
-        vx = clamp(core_vx + clamp(target_x - agent.x, -1, 1), 0 - top_speed, top_speed)
-        vy = clamp(core_vy + clamp(target_y - agent.y, -1, 1), 0 - top_speed, top_speed)
+        vx = clamp(core_vx + clamp(target_x - agent.x, 0 - pull, pull), 0 - top_speed, top_speed)
+        vy = clamp(core_vy + clamp(target_y - agent.y, 0 - pull, pull), 0 - top_speed, top_speed)
         { ..agent, vx, vy, x: wrap(agent.x + vx, arena_size), y: wrap(agent.y + vy, arena_size) }
     })
     next_radius = if sim.reef.radius > 1 { sim.reef.radius - 1 } else { 1 }
     { ..sim, tick: sim.tick + 1, reef: { ..sim.reef, radius: next_radius }, agents: next_agents }
 }
 
-swim : Model -> Model
-swim = |m| {
-    sim = List.fold(RocList.indices(ticks_per_swim), m.sim, |acc, _i| swim_tick(acc, lure_x(m), lure_y(m)))
-    moves = m.moves + 1
+# X is a normal swim. C is a surge: twice the ticks at double lure
+# pull for two swims of budget - the tool for dragging a scattered
+# school across the arena, and a real gamble near the budget's end.
+swim_with : Model, U64, I64, U64, Str -> Model
+swim_with = |m, ticks, pull, cost, mark| {
+    sim = List.fold(RocList.indices(ticks), m.sim, |acc, _i| swim_tick(acc, lure_x(m), lure_y(m), pull))
+    moves = m.moves + cost
     fed = if in_bed(sim, current_bed(m)) * 2 >= school_size { m.fed + 1 } else { m.fed }
     phase = if fed == 4 { "won" } else if moves >= budget(m.difficulty) { "lost" } else { "in_progress" }
-    { ..m, sim, moves, fed, phase, path: "${m.path}x" }
+    { ..m, sim, moves, fed, phase, path: "${m.path}${mark}" }
 }
+
+swim : Model -> Model
+swim = |m| swim_with(m, ticks_per_swim, 1, 1, "x")
+
+surge : Model -> Model
+surge = |m| swim_with(m, 2 * ticks_per_swim, 2, 2, "c")
 
 steer : Model, Str -> Model
 steer = |m, key| {
@@ -361,6 +364,7 @@ update = |m, _pid, key|
     else if key == "v" and m.path == "" { begin(m.seed, 1 + m.difficulty % 3) }
     else if key == "w" or key == "a" or key == "s" or key == "d" { capped(steer(m, key)) }
     else if key == "x" { capped(swim(m)) }
+    else if key == "c" { capped(surge(m)) }
     else { m }
 
 wants : Model -> Str
@@ -418,8 +422,8 @@ view = |m| {
     count = if m.phase == "in_progress" { in_bed(m.sim, current_bed(m)) } else { 0 }
     status = "Swim ${m.moves.to_str()} of ${budget(m.difficulty).to_str()}  Beds fed ${m.fed.to_str()} of 4  In bed ${count.to_str()} of 48  Reef ${m.sim.reef.radius.to_str()}"
     hint = if m.phase != "in_progress" { "R retry same level" }
-    else if m.path == "" { "WASD lure  X swim  V level before play" }
-    else { "WASD lure  X swim" }
+    else if m.path == "" { "WASD lure  X swim  C surge (2 swims)  V level" }
+    else { "WASD lure  X swim  C surge (2 swims, double pull)" }
     "REEF RUSH  ${level_name(m)}  ${points(m).to_str()} pts\n${board(m)}\n${status}\n${notice(m)}\n${hint}"
 }
 
@@ -460,7 +464,11 @@ expect {
 }
 expect bed_order(0) == [2, 3, 1, 0] and bed_order(5) == [1, 3, 0, 2] and new_game(95) == new_game(5)
 expect List.take_first(new_game(0).sim.agents, 2) == [{ id: 0, x: 761, y: 505, vx: 0, vy: 0 }, { id: 1, x: 445, y: 733, vx: 0, vy: 0 }]
-expect step(new_game(0).sim) != swim_tick(new_game(0).sim, 525, 550) and swim_tick(new_game(0).sim, 525, 550).tick == 1
+expect step(new_game(0).sim) != swim_tick(new_game(0).sim, 525, 550, 1) and swim_tick(new_game(0).sim, 525, 550, 1).tick == 1
+expect {
+    surged = play(new_game(0), "dc")
+    surged.moves == 2 and surged.sim.tick == 20 and restore(snapshot(surged)) == surged
+}
 expect play(new_game(0), "aaaaaaaaaaaaaaaaaaaaaaa").col == 0 and play(new_game(0), "wwwwwwww").row == 0 and play(new_game(0), "aaaaaaaaaaaaaaaaaaaaaaa").path == "aaaaaaaaaa"
 expect {
     harder = play(new_game(0), "v")

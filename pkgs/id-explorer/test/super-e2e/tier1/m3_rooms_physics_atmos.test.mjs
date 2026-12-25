@@ -18,9 +18,9 @@ const BACKROOM_POS = Object.freeze({ x: 200, y: 1310 });
 const WAREHOUSE_POS = Object.freeze({ x: 0, y: 100 });
 const HALL_BOOTH6_NEAR = Object.freeze({ x: 1180, y: 3060 });
 const HALL_PITCH1_BTN = Object.freeze({ x: 1950, y: 2114 });
-const DEN_BTN_NEAR = Object.freeze({ x: 1990, y: 1380 });
+const DEN_BTN_NEAR = Object.freeze({ x: 884, y: 1380 });
 const DEN_INSIDE = Object.freeze({ x: 2430, y: 1000 });
-const LOCKED_DOOR_NEAR = Object.freeze({ x: 2800, y: 630 });
+const LOCKED_DOOR_NEAR = Object.freeze({ x: 885, y: 310 });
 const SHOP_NEAR = Object.freeze({ x: -1180, y: 4580 });
 const JUKEBOX_NEAR = Object.freeze({ x: -1140, y: 4030 });
 const BOOTH0_NEAR = Object.freeze({ x: -1000, y: 4480 });
@@ -77,9 +77,8 @@ const PATHS = Object.freeze({
     SPAWN,
     { x: -550, y: 3120 },
     { x: -550, y: 3200 },
-    { x: 1050, y: 3200 },
-    { x: 1950, y: 3200 },
-    { x: 1950, y: 1400 },
+    { x: 960, y: 3200 },
+    { x: 960, y: 1400 },
     DEN_BTN_NEAR,
   ],
   denInside: [
@@ -96,11 +95,9 @@ const PATHS = Object.freeze({
     SPAWN,
     { x: -550, y: 3120 },
     { x: -550, y: 3200 },
-    { x: 1050, y: 3200 },
-    { x: 1950, y: 3200 },
-    { x: 1950, y: 1400 },
-    { x: 2430, y: 1400 },
-    { x: 2430, y: 630 },
+    { x: 960, y: 3200 },
+    { x: 960, y: 1400 },
+    { x: 960, y: 310 },
     LOCKED_DOOR_NEAR,
   ],
   shop: [
@@ -435,6 +432,10 @@ defineSuperCase(
       await page.waitForFunction(() => document.getElementById("room")?.textContent === "Reception", null, {
         timeout: 15000,
       });
+      // Keys held before the hotel has loaded are not picked up.
+      await page.waitForFunction(() => document.getElementById("status")?.textContent?.includes("Online"), null, {
+        timeout: 15000,
+      });
       const yStart = Number(await page.locator("#world").getAttribute("data-y"));
       await page.locator("#world").focus();
       const holdUntil = async (key, pred, timeoutMs = 8000) => {
@@ -642,6 +643,8 @@ defineSuperCase(
   },
   async (ctx) => {
     await withPage({}, async ({ target, page }) => {
+      // Stay a guest: a first visit otherwise signs in with a device ID.
+      await page.addInitScript(() => localStorage.setItem("id.launchpad.signed-out/v1", "yes"));
       await page.goto(`${target.origin}/try/super/`, { waitUntil: "domcontentloaded" });
       await page.waitForFunction(() => document.getElementById("status")?.textContent?.includes("Online"), null, {
         timeout: 15000,
@@ -1342,7 +1345,7 @@ defineSuperCase(
       ctx.assert.equal(closed.value, true);
 
       // Entry attempt from outside Den button (y=1380 -> y=1200) must be blocked by recover.
-      const { points } = buildTrace([den.conn.pos, { x: 1990, y: 1200 }], den.conn.n);
+      const { points } = buildTrace([den.conn.pos, { x: 884, y: 1200 }], den.conn.n);
       await sleep(500);
       den.conn.ws.sendJson({ type: "pose", name: den.conn.welcome.player.name, points });
       const rec = await den.conn.ws.nextJson("recover", 6000);
@@ -1352,7 +1355,7 @@ defineSuperCase(
       const reopened = await obs.ws.nextJson((m) => m.type === "edit" && m.key === "den" && !m.error, 6000);
       ctx.assert.equal(reopened.value, false);
 
-      // Rejoin locked actor at persisted anchor (2800, 630)
+      // Rejoin locked actor at persisted anchor (885, 310)
       locked.conn = await joinWorld(target, { cookie: locked.auth.cookie, name: "DoorProbe" });
 
       ctx.assertOracle("ORA-ATMOS-AUDIO", { neCrushedOccupant: rec.y <= 1300 }, "Den shutter must block entry when closed");
@@ -1410,19 +1413,19 @@ defineSuperCase(
     tier: 1,
     milestone: "m3",
     oracle: ["ORA-ACCESS-ACL", "ORA-FLOORPLAN-TOPO"],
-    title: "WS pose pushing north through LockedRoom door into 2630..3072,220..570 returns recover",
+    title: "WS pose pushing west through LockedRoom door into 72..840,220..780 returns recover",
   },
   async (ctx) => {
     const { locked } = await getParkedActors();
     const start = { ...locked.conn.pos };
-    const { points } = buildTrace([start, { x: 2800, y: 400 }], locked.conn.n);
+    const { points } = buildTrace([start, { x: 470, y: 310 }], locked.conn.n);
     await sleep(650);
     locked.conn.ws.sendJson({ type: "pose", name: locked.conn.welcome.player.name, points });
     const rec = await locked.conn.ws.nextJson("recover", 6000);
     ctx.assert.equal(rec.x, start.x);
     ctx.assert.equal(rec.y, start.y);
-    ctx.assert.equal(rec.y > 570, true);
-    const entered = rec.x >= 2630 && rec.x <= 3072 && rec.y >= 220 && rec.y <= 570;
+    ctx.assert.equal(rec.x > 840, true);
+    const entered = rec.x >= 72 && rec.x <= 840 && rec.y >= 220 && rec.y <= 780;
     ctx.assertOracle("ORA-ACCESS-ACL", { lockedRoomEntered: entered }, "LockedRoom door must reject entry");
     ctx.assertOracle("ORA-FLOORPLAN-TOPO", { lockedRoomEntered: entered }, "LockedRoom bounds must remain sealed");
   },
@@ -1435,19 +1438,19 @@ defineSuperCase(
     tier: 1,
     milestone: "m3",
     oracle: ["ORA-ACCESS-ACL"],
-    title: "WS pose approaching LockedRoom from West wall (2500,400 -> 2700,400) is strictly blocked",
+    title: "WS pose approaching LockedRoom from East wall south of door (885,500 -> 720,500) is strictly blocked",
   },
   async (ctx) => {
     const { locked } = await getParkedActors();
-    await walkConnection(locked.conn, [{ x: 2430, y: 630 }, { x: 2430, y: 400 }, { x: 2550, y: 400 }]);
-    const { points } = buildTrace([locked.conn.pos, { x: 2720, y: 400 }], locked.conn.n);
+    await walkConnection(locked.conn, [{ x: 885, y: 500 }]);
+    const { points } = buildTrace([locked.conn.pos, { x: 720, y: 500 }], locked.conn.n);
     await sleep(500);
     locked.conn.ws.sendJson({ type: "pose", name: locked.conn.welcome.player.name, points });
     const rec = await locked.conn.ws.nextJson("recover", 6000);
-    ctx.assert.equal(rec.x < 2630, true);
-    await walkConnection(locked.conn, [{ x: 2430, y: 400 }, { x: 2430, y: 630 }, LOCKED_DOOR_NEAR]);
-    const entered = rec.x >= 2630 && rec.x <= 3072 && rec.y >= 220 && rec.y <= 570;
-    ctx.assertOracle("ORA-ACCESS-ACL", { lockedRoomEntered: entered }, "LockedRoom west wall must reject breach");
+    ctx.assert.equal(rec.x > 840, true);
+    await walkConnection(locked.conn, [LOCKED_DOOR_NEAR]);
+    const entered = rec.x >= 72 && rec.x <= 840 && rec.y >= 220 && rec.y <= 780;
+    ctx.assertOracle("ORA-ACCESS-ACL", { lockedRoomEntered: entered }, "LockedRoom east wall must reject breach");
   },
 );
 
@@ -1458,7 +1461,7 @@ defineSuperCase(
     tier: 1,
     milestone: "m3",
     oracle: ["ORA-ACCESS-ACL", "ORA-FLOORPLAN-TOPO"],
-    title: "Locked door rejects edit and Playwright anchored outside door sees 'Locked' and stays y>=570",
+    title: "Locked door rejects edit and Playwright anchored outside door sees 'Locked' and stays x>=840",
   },
   async (ctx) => {
     const target = await getTarget();
@@ -1471,18 +1474,18 @@ defineSuperCase(
     await withPage({ cookie: locked.auth.cookie }, async ({ page }) => {
       await page.goto(`${target.origin}/try/super/`, { waitUntil: "domcontentloaded" });
       await page.waitForFunction(
-        () => Number(document.getElementById("world")?.dataset?.x) >= 2700 && document.getElementById("status")?.textContent?.includes("Online"),
+        () => Number(document.getElementById("world")?.dataset?.x) >= 840 && Number(document.getElementById("world")?.dataset?.y) <= 400 && document.getElementById("status")?.textContent?.includes("Online"),
         null,
         { timeout: 15000 },
       );
       await page.click("#world");
-      await page.keyboard.down("ArrowUp");
+      await page.keyboard.down("ArrowLeft");
       await sleep(700);
-      await page.keyboard.up("ArrowUp");
+      await page.keyboard.up("ArrowLeft");
       const xNow = Number(await page.locator("#world").getAttribute("data-x"));
       const yNow = Number(await page.locator("#world").getAttribute("data-y"));
-      entered = xNow >= 2630 && xNow <= 3072 && yNow >= 220 && yNow <= 570;
-      ctx.assert.equal(yNow >= 570, true, `Expected y>=570 outside LockedRoom, got ${yNow}`);
+      entered = xNow >= 72 && xNow <= 840 && yNow >= 220 && yNow <= 780;
+      ctx.assert.equal(xNow >= 840, true, `Expected x>=840 outside LockedRoom, got ${xNow}`);
       await page.keyboard.press("KeyX");
       await sleep(150);
       const hint = (await page.locator("#hint").textContent()) || "";

@@ -10,7 +10,8 @@ Stage 1 (`burrow/detour-to-exit`) runs on a 4x3 underground board where you clea
 - `roc-web-wasm` target: `web/main.roc` (bundle: `web/burrow-web.wasm`, web adapter route: `/burrow`)
 - `roc-stdio` line target: `stdio/main.roc`
 - Supported platforms (`app.toml`): `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- Surface & manifest metadata: `default_surface = "screen"`, `line_mode = true`, `purity = "pure"`, `permissions = []`
+- Identity & genres (`app.toml`): `id = "burrow"`, `name = "Burrow"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "adventure"]`
+- Surface & manifest metadata: `default_surface = "screen"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (20 inline `expect` checks in `game/Game.roc`)
 
 ## Controls & commands
 
@@ -36,7 +37,7 @@ Events with `pid == 0` are ignored. All other events are decoded as JSON first a
 From `pkgs/id`, inside `nix develop`:
 
 ```sh
-roc test apps/burrow/program/main.roc
+roc test apps/burrow/game/main.roc
 bash apps/burrow/program/build.sh
 bash apps/burrow/web/build.sh
 bash apps/burrow/stdio/build.sh

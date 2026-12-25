@@ -40,3 +40,4 @@ RFC 4252 defines four standard methods:
   2. Verify `SSH_MSG_USERAUTH_SUCCESS` terminates the `ssh-userauth` phase and subsequent `SSH_MSG_USERAUTH_REQUEST` messages are ignored or rejected.
   3. Verify `partial success = TRUE` transitions the allowed-methods state rather than granting access, and changing `user name` resets partial state.
   4. Verify message code `60` dispatches unambiguously based on the active method (`publickey` vs. `password`).
+- **Primary Source**: T. Ylonen and C. Lonvick, *The Secure Shell (SSH) Authentication Protocol*, RFC 4252, January 2006 -- https://www.rfc-editor.org/rfc/rfc4252

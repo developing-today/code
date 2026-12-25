@@ -35,20 +35,20 @@ By late 2026, hardware-accurate FPGA arcade preservation matured along both **op
 
 ### Hardware Platforms: SuperStation One vs. DE10-Nano vs. Analogue Pocket (Verified)
 
-| Dimension | RetroRemake SuperStation One (2026) | Terasic DE10-Nano (Classic MiSTer) | Analogue Pocket (`openFPGA`) |
-| --- | --- | --- | --- |
-| **FPGA & Memory** | Altera/Intel Cyclone V + **128 MB SDRAM** built in | Cyclone V SE + external SDRAM add-on | Dual FPGA (Cyclone V user FPGA + Cyclone 10) |
-| **Video Outputs** | Simultaneous HDMI (`1536p`/`1440p`) + 24-bit DAC (VGA, DIN10, Composite, Component) | HDMI + optional analog IO board | Built-in 1600x1440 LCD + optional HDMI Dock |
-| **Arcade / Legacy I/O** | Dual PS1 SNAC ports, 3x USB-A, Ethernet, Wi-Fi/BT, SuperDock expansion | USB hub + SNAC via IO board | Cartridge slot + Dock USB/2.4 GHz |
-| **Core Compatibility** | Full MiSTer FPGA core compatibility out of the box (open source) | Canonical MiSTer target | `openFPGA` ports (subset of MiSTer; built-in vs. openFPGA feature parity gaps) |
-| **Price Anchor (2026)** | **$249 USD** (Standard, Batch 5) | ~$225+ board only (>$350+ kitted) | ~$219+ handheld (+$99 Dock) |
+| Dimension               | RetroRemake SuperStation One (2026)                                                 | Terasic DE10-Nano (Classic MiSTer)   | Analogue Pocket (`openFPGA`)                                                   |
+| ----------------------- | ----------------------------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------ |
+| **FPGA & Memory**       | Altera/Intel Cyclone V + **128 MB SDRAM** built in                                  | Cyclone V SE + external SDRAM add-on | Dual FPGA (Cyclone V user FPGA + Cyclone 10)                                   |
+| **Video Outputs**       | Simultaneous HDMI (`1536p`/`1440p`) + 24-bit DAC (VGA, DIN10, Composite, Component) | HDMI + optional analog IO board      | Built-in 1600x1440 LCD + optional HDMI Dock                                    |
+| **Arcade / Legacy I/O** | Dual PS1 SNAC ports, 3x USB-A, Ethernet, Wi-Fi/BT, SuperDock expansion              | USB hub + SNAC via IO board          | Cartridge slot + Dock USB/2.4 GHz                                              |
+| **Core Compatibility**  | Full MiSTer FPGA core compatibility out of the box (open source)                    | Canonical MiSTer target              | `openFPGA` ports (subset of MiSTer; built-in vs. openFPGA feature parity gaps) |
+| **Price Anchor (2026)** | **$249 USD** (Standard, Batch 5)                                                    | ~$225+ board only (>$350+ kitted)    | ~$219+ handheld (+$99 Dock)                                                    |
 
 ## Design Trade-Offs & Failure Modes
 
 - **Core-vs-Hardware Parity & Resource Ceilings**:
-  1. *Analogue Pocket `openFPGA` Limits*: `openFPGA` cores do not always match built-in Analogue cores (e.g., sleep/save-state or display-filter differences depending on core implementation), and Cyclone V logic/BRAM budgets constrain late-90s 3D arcade systems (Model 2/3, Naomi remain out of reach for Cyclone V).
-  2. *Patron-Gated Early Releases*: While JOTEGO's source is GPL-3.0, newest cores spend a window in patron-only beta before public `JTBIN` release — an important distinction for community preservation timelines.
-  3. *ROM-Set Coupling & MRA Drift*: FPGA arcade cores depend on exact MAME ROM revisions mapped via `.mra` (MiSTer) or JSON data-slot descriptors (`openFPGA`); mismatched ROM dumps cause silent boot failures or corrupted graphics without clear checksum diagnostics unless updater tools validate hashes.
+  1. _Analogue Pocket `openFPGA` Limits_: `openFPGA` cores do not always match built-in Analogue cores (e.g., sleep/save-state or display-filter differences depending on core implementation), and Cyclone V logic/BRAM budgets constrain late-90s 3D arcade systems (Model 2/3, Naomi remain out of reach for Cyclone V).
+  2. _Patron-Gated Early Releases_: While JOTEGO's source is GPL-3.0, newest cores spend a window in patron-only beta before public `JTBIN` release — an important distinction for community preservation timelines.
+  3. _ROM-Set Coupling & MRA Drift_: FPGA arcade cores depend on exact MAME ROM revisions mapped via `.mra` (MiSTer) or JSON data-slot descriptors (`openFPGA`); mismatched ROM dumps cause silent boot failures or corrupted graphics without clear checksum diagnostics unless updater tools validate hashes.
 
 ## Benchmarks, Standards & Cross-Platform / Wasm / Android Implications
 

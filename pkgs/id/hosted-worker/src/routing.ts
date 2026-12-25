@@ -12,6 +12,7 @@
 // the restricted namespace fails closed before any object is touched.
 
 import { tenantWorkerScriptName } from "./tenant-worker-binding.ts";
+import type { TenantWorkerLimits } from "./tenant-worker-limits.ts";
 
 export const SUPPORTED_JURISDICTIONS = ["us", "eu", "fedramp"] as const;
 export type Jurisdiction = (typeof SUPPORTED_JURISDICTIONS)[number];
@@ -105,7 +106,11 @@ export interface ObjectNamespaceLike {
 /** A Workers for Platforms dispatch namespace. Each script carries
  * only its tenant's D1 binding. */
 export interface TenantWorkerNamespaceLike {
-  get(scriptName: string): { fetch(req: Request): Promise<Response> };
+  get(
+    scriptName: string,
+    args?: Record<string, unknown>,
+    options?: { limits?: TenantWorkerLimits },
+  ): { fetch(req: Request): Promise<Response> };
 }
 
 /** Select the tenant User Worker only from the D1 id read from the
@@ -114,6 +119,7 @@ export interface TenantWorkerNamespaceLike {
 export function tenantWorkerStub(
   ns: TenantWorkerNamespaceLike | undefined,
   databaseId: string,
+  limits: TenantWorkerLimits | null = null,
 ): { fetch(req: Request): Promise<Response> } {
   let scriptName: string;
   try {
@@ -129,7 +135,9 @@ export function tenantWorkerStub(
     );
   }
   try {
-    const stub = ns.get(scriptName);
+    // #30975: the deploy's per-request limits, when set, ride every
+    // dispatch as Workers for Platforms custom limits.
+    const stub = limits === null ? ns.get(scriptName) : ns.get(scriptName, {}, { limits: { ...limits } });
     if (!stub || typeof stub.fetch !== "function") throw new Error("missing fetch stub");
     return stub;
   } catch {
@@ -250,6 +258,16 @@ export function isSupportedJurisdiction(raw: string | null | undefined): raw is 
   return typeof raw === "string" && SUPPORTED_JURISDICTION_SET.has(raw);
 }
 
+/** Fast non-throwing predicate for a 2-char lowercase hex blob-holder shard. */
+export function isValidBlobHolderShard(raw: string | null | undefined): boolean {
+  return typeof raw === "string" && BLOB_HOLDER_SHARD_RE.test(raw);
+}
+
+/** Type guard for FailClosed routing errors on hot error-handling paths. */
+export function isFailClosed(err: unknown): err is FailClosed {
+  return err instanceof FailClosed;
+}
+
 export interface RoutingCacheStats {
   namespaceCacheHits: number;
   namespaceCacheMisses: number;
@@ -272,6 +290,37 @@ export class RestrictedNamespaceCache {
       namespaceCacheMisses: this.misses,
       failClosedCount: this.failClosed,
     };
+  }
+
+  /** Reset telemetry counters for a new reporting window without evicting warm handles. */
+  resetStats(): void {
+    this.hits = 0;
+    this.misses = 0;
+    this.failClosed = 0;
+  }
+
+  /** Fraction of namespace lookups served from cache (`0` when no lookups have occurred). */
+  hitRate(): number {
+    const total = this.hits + this.misses;
+    return total === 0 ? 0 : this.hits / total;
+  }
+
+  /** Evict cached jurisdiction handles for a single namespace binding. */
+  invalidateNamespace(ns: ObjectNamespaceLike): boolean {
+    return this.cache.delete(ns);
+  }
+
+  /** Pre-warm jurisdiction-restricted namespace handles on isolate startup. */
+  warmJurisdictions(
+    ns: ObjectNamespaceLike,
+    jurisdictions: readonly Jurisdiction[] = SUPPORTED_JURISDICTIONS,
+  ): Jurisdiction[] {
+    const warmed: Jurisdiction[] = [];
+    for (const j of jurisdictions) {
+      this.resolveRestricted(ns, j, "jurisdiction-restricted namespace unavailable; failing closed");
+      warmed.push(j);
+    }
+    return warmed;
   }
 
   private validateBinding(bindingId: string): string {

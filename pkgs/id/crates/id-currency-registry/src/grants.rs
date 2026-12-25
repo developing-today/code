@@ -646,7 +646,8 @@ fn release(map: &mut BTreeMap<u128, u128>, account: u128, amount: u128) {
 }
 
 fn add(map: &mut BTreeMap<u128, u128>, account: u128, amount: u128) {
-    *map.entry(account).or_insert(0) += amount;
+    let entry = map.entry(account).or_insert(0);
+    *entry = entry.saturating_add(amount);
 }
 
 impl PendingLedger for StubLedger {
@@ -985,7 +986,7 @@ impl<S: GrantStore, L: PendingLedger> GrantService<S, L> {
             request.grant_pool_account_id,
             request.holder_account_id,
         );
-        grant.attempt_count += 1;
+        grant.attempt_count = grant.attempt_count.saturating_add(1);
         if let Err(err) = self.ledger.create_pending(&spec) {
             grant.last_error = Some(err.to_string());
             grant.updated_at = now;
@@ -1111,7 +1112,7 @@ impl<S: GrantStore, L: PendingLedger> GrantService<S, L> {
             steam_key_hash: voided.steam_key_hash,
             user_id: voided.user_id.clone(),
             ledger: voided.ledger,
-            amount: voided.amount - refund_amount,
+            amount: voided.amount.saturating_sub(refund_amount),
             state: GrantState::Pending,
             pending_transfer_id: reissue_pending_id,
             resolution_transfer_id: None,
@@ -1125,7 +1126,7 @@ impl<S: GrantStore, L: PendingLedger> GrantService<S, L> {
         };
         self.store.insert_grant(&reissue)?;
         let spec = self.reissue_spec(&reissue, &voided, grant_pool_account_id, holder_account_id);
-        reissue.attempt_count += 1;
+        reissue.attempt_count = reissue.attempt_count.saturating_add(1);
         if let Err(err) = self.ledger.create_pending(&spec) {
             reissue.last_error = Some(err.to_string());
             reissue.updated_at = now;
@@ -1217,7 +1218,7 @@ impl<S: GrantStore, L: PendingLedger> GrantService<S, L> {
         // Intent first: the attempt is on the row before any
         // money moves.
         grant.state = GrantState::ClawbackPending;
-        grant.attempt_count += 1;
+        grant.attempt_count = grant.attempt_count.saturating_add(1);
         grant.updated_at = now;
         self.store.update_grant(&grant)?;
         // Transfer second.
@@ -1285,7 +1286,7 @@ impl<S: GrantStore, L: PendingLedger> GrantService<S, L> {
             });
         }
         let resolution_id = self.alloc_transfer_id();
-        grant.attempt_count += 1;
+        grant.attempt_count = grant.attempt_count.saturating_add(1);
         let outcome = match resolution {
             Resolution::Vest => {
                 self.ledger
@@ -1376,9 +1377,7 @@ impl<S: GrantStore, L: PendingLedger> GrantService<S, L> {
         // the grant row carries no account columns, design section
         // 2.3). Its timeout covers the *remaining* window: the
         // refund window is anchored at the original redemption.
-        let remaining_window = original
-            .window_ends_at
-            .saturating_sub(original.window_started_at);
+        let remaining_window = original.window_ends_at.saturating_sub(reissue.created_at);
         PendingTransferSpec {
             id: reissue.pending_transfer_id,
             debit_account_id: grant_pool_account_id,
@@ -1394,13 +1393,13 @@ impl<S: GrantStore, L: PendingLedger> GrantService<S, L> {
 
     const fn alloc_grant_id(&mut self) -> u128 {
         let id = self.next_grant_id;
-        self.next_grant_id += 1;
+        self.next_grant_id = self.next_grant_id.saturating_add(1);
         id
     }
 
     const fn alloc_transfer_id(&mut self) -> u128 {
         let id = self.next_transfer_id;
-        self.next_transfer_id += 1;
+        self.next_transfer_id = self.next_transfer_id.saturating_add(1);
         id
     }
 }
@@ -1458,5 +1457,77 @@ impl<T: PendingLedger + ?Sized> PendingLedger for &mut T {
 
     fn clawback(&mut self, spec: &ClawbackTransferSpec) -> Result<(), LedgerError> {
         (**self).clawback(spec)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reissue_timeout_shrinks_with_elapsed_window_and_clamps_to_slack() {
+        let config = GrantConfig {
+            window_seconds: 1_000,
+            timeout_slack_seconds: 300,
+        };
+        let mut svc = GrantService::new(InMemoryGrantStore::new(), StubLedger::new(), config);
+        let req = RegisterGrant {
+            steam_key: "key-reissue-window".to_owned(),
+            user_id: "user-1".to_owned(),
+            ledger: 1,
+            amount: 100,
+            grant_pool_account_id: 10,
+            holder_account_id: 20,
+        };
+        let original = svc.register(&req, 1_000).expect("register original");
+        assert_eq!(original.window_ends_at, 2_000);
+
+        let (_voided, first_reissue) = svc
+            .refund_partial(original.id, 20, 10, 20, 1_400)
+            .expect("first partial refund");
+        let first_transfer = svc
+            .ledger()
+            .transfers
+            .get(&first_reissue.pending_transfer_id)
+            .expect("first reissue transfer recorded");
+        // Remaining window at t=1_400 is 2_000 - 1_400 = 600s, plus 300s slack = 900s.
+        assert_eq!(first_transfer.spec.timeout_seconds, 900);
+
+        // A chained partial refund after the original window has elapsed clamps at slack.
+        let (_voided2, second_reissue) = svc
+            .refund_partial(first_reissue.id, 20, 10, 20, 2_500)
+            .expect("second partial refund");
+        let second_transfer = svc
+            .ledger()
+            .transfers
+            .get(&second_reissue.pending_transfer_id)
+            .expect("second reissue transfer recorded");
+        assert_eq!(second_transfer.spec.timeout_seconds, 300);
+    }
+
+    #[test]
+    fn stub_ledger_add_saturates_instead_of_overflowing() {
+        let mut ledger = StubLedger::new();
+        let first = PendingTransferSpec {
+            id: 1,
+            debit_account_id: 10,
+            credit_account_id: 20,
+            amount: u128::MAX,
+            ledger: 1,
+            code: GRANT_TRANSFER_CODE,
+            user_data_128: 1,
+            user_data_64: 1,
+            timeout_seconds: 60,
+        };
+        let second = PendingTransferSpec {
+            id: 2,
+            amount: 10,
+            user_data_128: 2,
+            ..first.clone()
+        };
+        ledger.create_pending(&first).expect("first pending");
+        ledger.create_pending(&second).expect("second pending");
+        assert_eq!(ledger.credits_pending(20), u128::MAX);
     }
 }

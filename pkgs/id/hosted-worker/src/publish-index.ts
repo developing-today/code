@@ -179,6 +179,12 @@ export interface PublishListPage {
   nextCursor: PublishListCursor | null;
 }
 
+export interface TenantPublishStats {
+  tenantId: string;
+  liveEntries: number;
+  byKind: Record<string, number>;
+}
+
 export interface PublishIndexStats {
   liveEntries: number;
   distinctTenants: number;
@@ -574,4 +580,59 @@ export function publishIndexStats(sql: PublishIndexSql): PublishIndexStats {
     distinctTenants: tenants.size,
     byKind,
   };
+}
+
+/**
+ * Count live published entries for a single tenant (optionally filtered by kind)
+ * using the tenant-scoped composite index instead of scanning the global index.
+ */
+export function countPublishedByTenant(sql: PublishIndexSql, tenantId: string, kind?: string): number {
+  if (kind !== undefined && !PUBLISH_KIND_SET.has(kind)) {
+    throw new Error(`unknown publish kind: ${kind}`);
+  }
+  const row =
+    kind !== undefined
+      ? one(
+          sql,
+          `SELECT COUNT(*) AS n
+           FROM publish_index_entry e
+           JOIN publish_record r ON r.publish_id = e.publish_id
+           WHERE e.tenant_id = ? AND e.kind = ? AND r.retracted_at IS NULL`,
+          tenantId,
+          kind,
+        )
+      : one(
+          sql,
+          `SELECT COUNT(*) AS n
+           FROM publish_index_entry e
+           JOIN publish_record r ON r.publish_id = e.publish_id
+           WHERE e.tenant_id = ? AND r.retracted_at IS NULL`,
+          tenantId,
+        );
+  const count = Number(row?.n ?? 0);
+  return Number.isFinite(count) && count > 0 ? count : 0;
+}
+
+/** Per-tenant live entry breakdown backed by `publish_index_entry_by_tenant`. */
+export function publishIndexStatsForTenant(sql: PublishIndexSql, tenantId: string): TenantPublishStats {
+  const rows = sql
+    .exec(
+      `SELECT e.kind, COUNT(*) AS n
+       FROM publish_index_entry e
+       JOIN publish_record r ON r.publish_id = e.publish_id
+       WHERE e.tenant_id = ? AND r.retracted_at IS NULL
+       GROUP BY e.kind`,
+      tenantId,
+    )
+    .toArray();
+  const byKind: Record<string, number> = {};
+  let liveEntries = 0;
+  for (const row of rows) {
+    const n = Number(row.n ?? 0);
+    if (!Number.isFinite(n) || n <= 0) continue;
+    const kind = String(row.kind);
+    byKind[kind] = (byKind[kind] ?? 0) + n;
+    liveEntries += n;
+  }
+  return { tenantId, liveEntries, byKind };
 }

@@ -42,17 +42,17 @@ Released **September 8, 2026** (requiring **Go 1.25+**), **Ebitengine `v2.10.0`*
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | Ebitengine v2.10.0 | Raylib 6.0 (C) | Macroquad 0.4 (Rust) |
-| --- | --- | --- | --- |
-| **Desktop Cross-Compile** | Pure Go (zero Cgo on Win/macOS/Linux/BSD) | Requires C cross-compiler & platform SDKs | Rust + C/system libs per OS |
-| **Headless Testing / Embedding** | Built-in **Application VM** (input inject + frame/audio capture) | `PLATFORM_MEMORY` CPU software renderer | No native headless VM capture |
-| **GC & Frame Pacing** | Go garbage collector (low-pause, still requires allocation discipline) | Manual memory (zero GC pauses) | Ownership/RAII (zero GC pauses) |
-| **Wasm Binary Size** | Larger Go runtime (~2–6 MB uncompressed; smaller with TinyGo limits) | Compact Emscripten Wasm | Compact Rust `wasm32` |
+| Dimension                        | Ebitengine v2.10.0                                                     | Raylib 6.0 (C)                            | Macroquad 0.4 (Rust)            |
+| -------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------- | ------------------------------- |
+| **Desktop Cross-Compile**        | Pure Go (zero Cgo on Win/macOS/Linux/BSD)                              | Requires C cross-compiler & platform SDKs | Rust + C/system libs per OS     |
+| **Headless Testing / Embedding** | Built-in **Application VM** (input inject + frame/audio capture)       | `PLATFORM_MEMORY` CPU software renderer   | No native headless VM capture   |
+| **GC & Frame Pacing**            | Go garbage collector (low-pause, still requires allocation discipline) | Manual memory (zero GC pauses)            | Ownership/RAII (zero GC pauses) |
+| **Wasm Binary Size**             | Larger Go runtime (~2–6 MB uncompressed; smaller with TinyGo limits)   | Compact Emscripten Wasm                   | Compact Rust `wasm32`           |
 
 - **Failure Modes & Caveats**:
-  1. *`exp/shaderprecomp` Stability*: Marked experimental (`exp/`), meaning its API and cached bytecode format may break across minor `2.10.x`/`2.11` updates.
-  2. *Go GC Allocation Discipline*: Even with headless VM capture and pure-Go desktop builds, per-frame heap allocations in 60 Hz `Update`/`Draw` loops can still induce minor GC jitter unless object pools and value slices are reused.
-  3. *Wasm Size vs. ROC Arcade Budget*: Standard Go `wasm` binaries remain significantly heavier than Rust/Zig/Roc Wasm cartridges, making Ebitengine more relevant as an **architectural reference** for host virtualization than as a Wasm cartridge runtime itself.
+  1. _`exp/shaderprecomp` Stability_: Marked experimental (`exp/`), meaning its API and cached bytecode format may break across minor `2.10.x`/`2.11` updates.
+  2. _Go GC Allocation Discipline_: Even with headless VM capture and pure-Go desktop builds, per-frame heap allocations in 60 Hz `Update`/`Draw` loops can still induce minor GC jitter unless object pools and value slices are reused.
+  3. _Wasm Size vs. ROC Arcade Budget_: Standard Go `wasm` binaries remain significantly heavier than Rust/Zig/Roc Wasm cartridges, making Ebitengine more relevant as an **architectural reference** for host virtualization than as a Wasm cartridge runtime itself.
 
 ## Benchmarks, Standards & Cross-Platform / Wasm / Android Implications
 
@@ -61,7 +61,7 @@ Released **September 8, 2026** (requiring **Go 1.25+**), **Ebitengine `v2.10.0`*
 
 ## Relevance to `developing-today/code` (ROC Arcade `#28437`, id, Nix)
 
-- **ROC Arcade Host-Guest Contract**: Ebitengine `v2.10`'s **Application Virtualization (VM)** — specifically *host-controlled stepping + synthetic input injection + deterministic frame & audio buffer capture* — validates our ROC Arcade cartridge/host boundary design (`doc/roc-arcade-program/`). Adopting an identical opt-in headless capture contract in the ROC Arcade Rust host lets CI and coding agents verify every cartridge in `#28437` without a windowing system.
+- **ROC Arcade Host-Guest Contract**: Ebitengine `v2.10`'s **Application Virtualization (VM)** — specifically _host-controlled stepping + synthetic input injection + deterministic frame & audio buffer capture_ — validates our ROC Arcade cartridge/host boundary design (`doc/roc-arcade-program/`). Adopting an identical opt-in headless capture contract in the ROC Arcade Rust host lets CI and coding agents verify every cartridge in `#28437` without a windowing system.
 - **Shader Precompilation Lesson**: Precompiling 2D CRT/scanline WGSL shaders during Nix build or asset packing avoids first-frame hitches on low-end Android and WebGPU browsers.
 
 ## Primary Citations

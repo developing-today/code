@@ -60,7 +60,7 @@ Every stage is verified at test time to start 100% structurally supported (groun
 | `stone` / `heavy` / `split`    | Switch shot type (also `ammo <type>` / `shot <type>`)     |
 | `fire` / `f` / `space` / `" "` | Launch projectile through seeded wind                     |
 | `next` / `n`                   | Advance to next stage after clearing current stage        |
-| `retry` / `restart`            | Retry current stage (retains prior replay ghost arcs)     |
+| `retry` / `restart`            | Retry current stage; score/blocks/collapses restore to stage-entry snapshot (no retry farming), replay ghosts retained     |
 | `reset`                        | Restart campaign from Stage 1 with current seed           |
 | `seed <n>`                     | Start a fresh deterministic campaign with seed `n`        |
 | `overlay` / `replays`          | Toggle multi-replay overlay summary view                  |
@@ -94,6 +94,13 @@ Emits a single compact JSON object containing:
 
 `snapshot` emits `AS1:<seed>:<command_count>:<semicolon_separated_commands>`.
 `restore` strictly validates the `AS1` header, canonical decimal `seed` (`< 1000000`) and `command_count`, replays the command tape from `init(seed)`, and confirms `snapshot(replayed) == raw`. Any malformed or tampered token falls back cleanly to `init(0)`.
+
+## Manifest (`app.toml`)
+
+- **App**: `id = "arc-sling"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "physics", "puzzle", "replay-overlay"]`
+- **Program**: `kind = "roc-world"`, `source = "program/"`
+- **Web Interface**: `mode = "adapter"`, `route = "/arc-sling"`, `wasm_bundle = "web/arc-sling-web.wasm"`
+- **Platforms & Capabilities**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`
 
 ## Verification
 

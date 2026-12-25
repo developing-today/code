@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocText
 import lib.RocList
 
@@ -224,7 +225,7 @@ canonical : List(Str) -> Try(Str, [Unknown])
 canonical = |args| {
     first = RocText.lowercase(List.get(args, 0) ?? "")
     count = List.len(args)
-    if count == 1 and (first == "undo" or first == "restart") {
+    if count == 1 and (first == "undo" or first == "restart" or first == "hint" or first == "next") {
         Ok(first)
     } else if count == 2 and first == "episode" {
         k = List.get(args, 1) ?? ""
@@ -327,6 +328,15 @@ apply = |model, command| {
             }
             Err(_) => model
         }
+    } else if command == "next" {
+        if model.episode + 1 < episode_count {
+            fresh = board(model, model.episode + 1)
+            { ..fresh, history: List.append(model.history, "next") }
+        } else {
+            model
+        }
+    } else if command == "hint" {
+        { ..model, history: List.append(model.history, "hint") }
     } else if command == "restart" {
         if model.moves == 0 and List.is_empty(model.undo) {
             model
@@ -416,9 +426,10 @@ slide = |model, s| {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and string_field(event, "button") == "primary"
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        tap = Pointer.read(event)
+        valid = tap.release and tap.is_click and tap.button == "primary"
+        x = tap.x
+        y = tap.y
         if !valid or x >= size or y >= size {
             model
         } else {
@@ -467,6 +478,29 @@ cell_char = |model, cell| match occupant(model, cell) {
     Err(_) => "."
 }
 
+## Arcade score: clearing pays by par; progress pays per move under par pace.
+score : Model -> U64
+score = |model| {
+    level = level_of(model.episode)
+    if model.won {
+        base = 500 + level.par * 50
+        penalty = if model.moves > level.par { (model.moves - level.par) * 25 } else { 0 }
+        if base > penalty { base - penalty } else { 100 }
+    } else {
+        0
+    }
+}
+
+## Hint names what blocks X's exit row, or says the way is clear.
+hint_text : Model -> Str
+hint_text = |model| {
+    blockers = List.keep_if(model.cars, |car| car.id != 88 and List.any(RocList.range(0, size), |x| covers(car, exit_row * size + x)))
+    match List.first(blockers) {
+        Ok(car) => "Hint: ${byte_str(car.id)} blocks X's exit row - move it first."
+        Err(_) => "Hint: X's exit row is clear - slide X right."
+    }
+}
+
 best_text : U64 -> Str
 best_text = |v| if v == 0 { "-" } else { v.to_str() }
 
@@ -477,7 +511,7 @@ view = |model| {
     lot = List.map_with_index(grid_rows(model), |row, y| if y == exit_row { "|${row} => EXIT" } else { "|${row}|" })
     edge = "+------+"
     chosen = if model.selected == 0 { "" } else { " - selected ${byte_str(model.selected)}" }
-    counts = "Moves ${model.moves.to_str()} - par ${level.par.to_str()}${chosen}"
+    counts = "Score ${score(model).to_str()} - Moves ${model.moves.to_str()} - par ${level.par.to_str()}${chosen}"
     bests = "Best moves: ${Str.join_with(List.map_with_index(model.best, |v, i| "${(i + 1).to_str()}:${best_text(v)}"), " ")}"
     status =
         if model.won {
@@ -490,8 +524,10 @@ view = |model| {
         } else {
             "Slide the red car X out through the gate on the right."
         }
-    help = "<car><u|d|l|r>[cells] like Bl2 or b left 2, select <car>, undo, restart, episode <1-${episode_count.to_str()}>, new <seed>"
-    Str.join_with(List.concat(List.concat([title, edge], lot), [edge, counts, bests, status, help]), "\n")
+    help = "<car><u|d|l|r>[cells] like Bl2 or b left 2, select <car>, hint, undo, restart, next, episode <1-${episode_count.to_str()}>, new <seed>\n[Hint] [Undo] [Restart] [Next]"
+    last = List.last(model.history) ?? ""
+    hint_line = if last == "hint" { [hint_text(model)] } else { [] }
+    Str.join_with(List.concat(List.concat(List.concat([title, edge], lot), [edge, counts, bests, status]), List.concat(hint_line, [help])), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -515,7 +551,7 @@ records : Model -> Str
 records = |model| {
     level = level_of(model.episode)
     chosen = if model.selected == 0 { "" } else { byte_str(model.selected) }
-    encode(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("traffic-jam") },
             { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -529,6 +565,7 @@ records = |model| {
             { key: "cars", value: RocJson.Array(List.map(model.cars, car_json)) },
             { key: "selected", value: RocJson.String(chosen) },
             { key: "moves", value: RocJson.Number(model.moves.to_str()) },
+            { key: "score", value: RocJson.Number(score(model).to_str()) },
             { key: "best", value: RocJson.Array(List.map(model.best, |v| RocJson.Number(v.to_str()))) },
             { key: "won", value: RocJson.Bool(model.won) },
             {
@@ -542,6 +579,7 @@ records = |model| {
                 ]),
             },
         ]),
+        "{}",
     )
 }
 
@@ -551,7 +589,7 @@ records = |model| {
 ## replays every slide, selection, undo, restart and episode change. The
 ## rest is kept as a check on the replay.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -561,6 +599,7 @@ snapshot = |model| encode(
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
+    "{}",
 )
 
 ## Replay from the seed; any command that does not apply, or a field that
@@ -568,15 +607,15 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        if number_field(doc, "version") != 1 or !(has_numeric_field(doc, "seed")) {
+        if RocJson.get_number_u64_or(doc, "version", 0) != 1 or !(RocJson.has_number_u64(doc, "seed")) {
             init(0)
         } else {
-            replayed = List.fold(strings_field(doc, "history"), { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, command| {
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: init(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, command| {
                 next = apply(acc.model, command)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 and List.last(next.history) == Ok(command) }
             })
             m = replayed.model
-            consistent = replayed.ok and number_field(doc, "episode") == m.episode + 1 and strings_field(doc, "rows") == grid_rows(m) and number_field(doc, "moves") == m.moves and bool_field(doc, "won") == m.won
+            consistent = replayed.ok and RocJson.get_number_u64_or(doc, "episode", 0) == m.episode + 1 and RocJson.get_strings_or(doc, "rows", []) == grid_rows(m) and RocJson.get_number_u64_or(doc, "moves", 0) == m.moves and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
             if consistent { m } else { init(0) }
         }
     }
@@ -596,18 +635,6 @@ set_u64 = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
 }
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -762,3 +789,12 @@ expect Str.contains(view(play(start_of(0), moves_of(0))), "X IS OUT in 3 moves. 
 expect Str.contains(records(play(start_of(0), moves_of(0))), "\"outcome\":\"won\"")
 expect Str.contains(records(start_of(0)), "\"rows\":[\".AA.BB\",\"......\",\"XX...C\",\"DDEE.C\",\"FFFGGH\",\".II..H\"]")
 expect Str.contains(records(start_of(0)), "{\"id\":\"X\",\"horizontal\":true,\"length\":2,\"row\":2,\"col\":0}")
+
+expect {
+    g = update(start_of(0), 0, "hint")
+    Str.contains(view(g), "blocks X's exit row") and Str.contains(view(g), "[Hint] [Undo] [Restart] [Next]") and restore(snapshot(g)) == g
+}
+expect {
+    won = play(start_of(0), moves_of(0))
+    score(won) == 650 and update(won, 0, "next").episode == 1 and restore(snapshot(update(won, 0, "next"))) == update(won, 0, "next")
+}

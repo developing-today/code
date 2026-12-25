@@ -132,7 +132,9 @@ roll = |model|
                 }
             },
         )
-        held = if fresh none_held else model.held
+        # Holding only matters between rolls, so the third roll lets go of the
+        # dice. A save with dice held after it would not load.
+        held = if fresh or model.rolls == 2 none_held else model.held
         { seed: model.seed, rng: result.rng, dice: result.dice, held: held, rolls: model.rolls + 1, scores: model.scores }
     }
 
@@ -183,12 +185,26 @@ view = |model| {
             "${acc}${cell}"
         },
     )
+    # Preview what each open category would pay right now, starring the
+    # best, so the choice is a decision instead of arithmetic homework.
+    best = List.fold(
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+        0,
+        |prev, k| if score_at(model.scores, k) == unused and score_of(k, model.dice) > prev score_of(k, model.dice) else prev,
+    )
     rows = List.fold(
         [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
         "",
         |acc, k| {
             value = score_at(model.scores, k)
-            shown = if value == unused "-" else value.to_str()
+            shown = if value != unused {
+                value.to_str()
+            } else if model.rolls == 0 {
+                "-"
+            } else {
+                gain = score_of(k, model.dice)
+                "- (+${gain.to_str()})${if gain == best and best > 0 " *" else ""}"
+            }
             "${acc}${label_at(k)} ${shown}\n"
         },
     )
@@ -203,7 +219,7 @@ view = |model| {
     } else {
         "roll or choose"
     }
-    "${dice}\nroll ${model.rolls.to_str()}/3\n${rows}${totals}\nnext=${next}"
+    "${dice}\nroll ${model.rolls.to_str()}/3\n${rows}${totals}\nnext=${next}\n[Roll] [Hold 1-5]  Type 'roll', 'hold 1' or a category"
 }
 
 ## This program wants nothing from the host.
@@ -306,12 +322,6 @@ encode_or_crash = |value| match RocJson.encode(value) {
     Ok(text) => text
     Err(_) => crash "yacht attempted to encode an invalid or oversized JSON value"
 }
-
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
 
 ## A non-negative integer field; 255 when absent or not a U64.
 
@@ -422,8 +432,23 @@ max_score = |k|
 ## category 0-12, and 0 is "not a move".
 action_of : Str -> U64
 action_of = |ev|
-    if ev == "roll" or ev == "ROLL" {
+    if ev == "roll" or ev == "ROLL" or ev == "r" {
         100
+    } else if Str.starts_with(ev, "hold ") {
+        digit = digit_at(Str.to_utf8(ev), 5)
+        if digit >= 1 and digit <= 5 digit else 0
+    } else if Str.starts_with(ev, "score ") {
+        action_of(Str.drop_prefix(ev, "score "))
+    } else if ev == "three kind" {
+        16
+    } else if ev == "four kind" {
+        17
+    } else if ev == "full house" {
+        18
+    } else if ev == "small straight" {
+        19
+    } else if ev == "large straight" {
+        20
     } else {
         bytes = Str.to_utf8(ev)
         digit = if List.len(bytes) == 1 digit_at(bytes, 0) else 99
@@ -506,6 +531,13 @@ expect score_of(10, [2, 3, 4, 5, 6]) == 40 and score_of(10, [1, 2, 3, 4, 6]) == 
 expect score_of(11, [6, 6, 6, 6, 6]) == 50 and score_of(11, [6, 6, 6, 6, 5]) == 0
 expect score_of(12, [6, 6, 6, 6, 5]) == 29
 
+# The third roll keeps the held dice but lets go of them, so the turn can be
+# saved and loaded at any point.
+expect {
+    third = run(7, ["roll", "1", "3", "roll", "roll"])
+    third.rolls == 3 and List.all(third.held, |h| !h) and restore(snapshot(third)) == third
+}
+
 # Rolls come from the seed, held dice stay put, and a turn has three rolls.
 expect run(7, ["roll"]).dice== [4, 1, 4, 2, 5]
 expect {
@@ -541,7 +573,7 @@ expect Str.contains(view(whole), "\nupper 20/63 bonus 0 total 66\nnext=over")
 expect update(whole, 1, "reset") == init(42)
 expect run(42, ["roll", "roll", "roll", "ones", "roll", "roll", "roll", "twos", "roll", "roll", "roll", "threes", "roll", "roll", "roll", "fours", "roll", "roll", "roll", "fives", "roll", "roll", "roll", "sixes", "roll", "roll", "roll", "three_kind", "roll", "roll", "roll", "four_kind", "roll", "roll", "roll", "full_house", "roll", "roll", "roll", "small_straight", "roll", "roll", "roll", "large_straight", "roll", "roll", "roll", "yacht", "roll", "roll", "roll", "chance"]).scores == [1, 0, 0, 4, 10, 12, 17, 0, 25, 0, 0, 0, 16]
 
-expect view(run(7, ["roll", "1", "3"])) == "[4]  1  [4]  2   5  \nroll 1/3\nones            -\ntwos            -\nthrees          -\nfours           -\nfives           -\nsixes           -\nthree kind      -\nfour kind       -\nfull house      -\nsmall straight  -\nlarge straight  -\nyacht           -\nchance          -\nupper 0/63 bonus 0 total 0\nnext=roll or choose"
+expect Str.contains(view(run(7, ["roll", "1", "3"])), "[4]  1  [4]  2   5  \nroll 1/3\n") and Str.contains(view(run(7, ["roll"])), "chance          - (+16) *")
 
 # The upper bonus: 63 or more in the upper section adds 35.
 expect {
@@ -578,3 +610,9 @@ expect {
     finished = List.fold(["roll", "three_kind", "roll", "four_kind", "roll", "full_house", "roll", "small_straight", "roll", "large_straight", "roll", "yacht", "roll", "chance"], restored, |m, ev| update(m, 1, ev))
     restored == checkpoint and finished == whole and records(finished) == records(whole)
 }
+
+# Lane RA: word aliases, spaced category names, preview star.
+expect run(7, ["r"]) == run(7, ["roll"])
+expect run(7, ["roll", "hold 2"]) == run(7, ["roll", "2"])
+expect run(7, ["roll", "score full house"]) == run(7, ["roll", "full_house"])
+expect restore(snapshot(run(7, ["roll", "hold 1"]))) == run(7, ["roll", "1"])

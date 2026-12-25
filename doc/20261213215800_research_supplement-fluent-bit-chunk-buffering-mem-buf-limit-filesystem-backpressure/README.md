@@ -40,3 +40,8 @@ This supplement synthesizes Fluent Bit's memory and filesystem chunk buffering m
 - [Buffering -- Fluent Bit Official Manual](https://docs.fluentbit.io/manual/data-pipeline/buffering)
 - [Buffering and Storage (4.0) -- Fluent Bit Official Manual](https://docs.fluentbit.io/manual/4.0/administration/buffering-and-storage)
 - [Backpressure (4.0) -- Fluent Bit Official Manual](https://docs.fluentbit.io/manual/4.0/administration/backpressure)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Silent data loss during downstream outages | Relying on `storage.type: memory` + `Mem_Buf_Limit` on network inputs or fast-rotating log files | Enable `storage.type: filesystem` on critical inputs so backlogged chunks spill to disk (`down` state) instead of pausing/dropping |
+| Misconfigured memory cap on disk-backed inputs | Setting `Mem_Buf_Limit` expecting it to throttle `storage.type: filesystem` inputs | Control RAM footprint under filesystem buffering via `storage.max_chunks_up` and per-input `storage.pause_on_chunks_overlimit` |
+| Unbounded disk consumption during prolonged backend outages | Enabling filesystem buffering without a disk quota on ephemeral container volumes | Bound filesystem backlog per input (`storage.total_limit_size`) and alert on queued chunk growth |

@@ -47,3 +47,8 @@ OpenMetrics 1.0 tightens legacy Prometheus text exposition into a strict, unambi
 ## 5. Sources
 
 - [OpenMetrics 1.0 Specification -- Prometheus Documentation](https://prometheus.io/docs/specs/om/open_metrics_spec/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Scraper rejects OpenMetrics response or flags truncation | Omitting `# EOF\n` or emitting CRLF (`\r\n`) line endings | Always emit LF-only lines and terminate every OpenMetrics payload with `# EOF\n` |
+| Exemplars silently dropped by collector | Exemplar `LabelSet` exceeds the 128 UTF-8 code-point combined name+value budget | Restrict exemplar labels strictly to compact correlation keys (e.g., `trace_id`, `span_id`) and assert length <= 128 code points |
+| Counter naming mismatch across agents | Exposing counter MetricFamily names with duplicate `_total` suffixes or untyped series | Declare `# TYPE <family> counter` on the base family name and emit `<family>_total` samples per OpenMetrics 1.0 |

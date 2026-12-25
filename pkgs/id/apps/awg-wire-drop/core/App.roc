@@ -143,7 +143,7 @@ update : Model, U64, Str -> Model
 update = |model, _pid, raw| if Str.starts_with(raw, "{") and Str.count_utf8_bytes(raw) <= limit {
     match RocJson.decode(raw) {
         Ok(doc) => calculate(model, doc)
-        Err(_) => fail(model, "Invalid calculation request.")
+        Err(_) => Commands.fail(model, "Invalid calculation request.")
     }
 } else {
     update_line(model, raw)
@@ -166,17 +166,17 @@ calculate = |model, doc| {
     }
     label = value_of(values, "wire")
     if value_of(doc, "form_id") != "calculate" or value_of(doc, "action_id") != "calculate" or value_of(doc, "kind") != "submit" {
-        fail(model, "Invalid calculation request.")
+        Commands.fail(model, "Invalid calculation request.")
     } else {
         match List.find_first(List.concat(awg, metric), |s| s.label == label) {
-            Err(_) => fail(model, "Choose a wire size.")
+            Err(_) => Commands.fail(model, "Choose a wire size.")
             Ok(size) => {
                 # Reuse the command validators. Commit only if all fields pass.
                 start = { ..model, size: Picked(size), ok: Bool.True }
                 candidate = List.fold(["metal", "run", "current", "volts", "max"], start, |state, key| {
                     if state.ok { apply(state, [key, Str.trim(value_of(values, key))]) } else { state }
                 })
-                if candidate.ok { candidate } else { fail(model, candidate.message) }
+                if candidate.ok { candidate } else { Commands.fail(model, candidate.message) }
             }
         }
     }
@@ -184,19 +184,13 @@ calculate = |model, doc| {
 
 update_line : Model, Str -> Model
 update_line = |model, raw| match Commands.read(raw, limit) {
-    TooLong => fail(model, "Use at most 512 bytes. Enter help for an example.")
-    Multiline => fail(model, "Enter one command at a time.")
+    TooLong => Commands.fail(model, "Use at most 512 bytes. Enter help for an example.")
+    Multiline => Commands.fail(model, "Enter one command at a time.")
     Help => { ..model, ok: Bool.True, message: help }
     Reset => init(0)
     Example => List.fold([["wire", "12"], ["run", "15"], ["current", "10"], ["volts", "12"]], init(0), apply)
     Submit(words) => apply(model, words)
 }
-
-fail : Model, Str -> Model
-fail = |model, message| { ..model, ok: Bool.False, message }
-
-done : Model, Str -> Model
-done = |model, message| { ..model, ok: Bool.True, message }
 
 apply : Model, List(Str) -> Model
 apply = |model, words| match words {
@@ -204,31 +198,31 @@ apply = |model, words| match words {
     ["wire", text, metal_text] => match metal_of(metal_text) {
         Ok(metal) => {
             proposed = pick({ ..model, metal }, text)
-            if proposed.ok { proposed } else { fail(model, proposed.message) }
+            if proposed.ok { proposed } else { Commands.fail(model, proposed.message) }
         }
-        Err(e) => fail(model, e)
+        Err(e) => Commands.fail(model, e)
     }
     ["metal", metal_text] => match metal_of(metal_text) {
-        Ok(metal) => done({ ..model, metal }, "Using ${metal_name(metal)}.")
-        Err(e) => fail(model, e)
+        Ok(metal) => Commands.succeed({ ..model, metal }, "Using ${metal_name(metal)}.")
+        Err(e) => Commands.fail(model, e)
     }
     ["run", text] => match length_of(text) {
-        Ok(mm) => done({ ..model, run: mm }, "The run is ${thousandths(mm)} m one way.")
-        Err(e) => fail(model, e)
+        Ok(mm) => Commands.succeed({ ..model, run: mm }, "The run is ${thousandths(mm)} m one way.")
+        Err(e) => Commands.fail(model, e)
     }
     ["current", text] => match scaled(strip_unit(text, ["A", "a"]), 3) {
-        Ok(ma) if ma >= 1 and ma <= 200000 => done({ ..model, current: ma }, "Current ${thousandths(ma)} A.")
-        _ => fail(model, "Give the current in amps from 0.001 to 200, like current 10.")
+        Ok(ma) if ma >= 1 and ma <= 200000 => Commands.succeed({ ..model, current: ma }, "Current ${thousandths(ma)} A.")
+        _ => Commands.fail(model, "Give the current in amps from 0.001 to 200, like current 10.")
     }
     ["volts", text] => match scaled(strip_unit(text, ["V", "v"]), 3) {
-        Ok(mv) if mv >= 1000 and mv <= 1000000 => done({ ..model, volts: mv }, "Supply ${thousandths(mv)} V.")
-        _ => fail(model, "Give the supply in volts from 1 to 1000, like volts 12.")
+        Ok(mv) if mv >= 1000 and mv <= 1000000 => Commands.succeed({ ..model, volts: mv }, "Supply ${thousandths(mv)} V.")
+        _ => Commands.fail(model, "Give the supply in volts from 1 to 1000, like volts 12.")
     }
     ["max", text] => match scaled(strip_unit(text, ["%"]), 1) {
-        Ok(tenths) if tenths >= 1 and tenths <= 500 => done({ ..model, most: tenths }, "Sizing for a drop of at most ${tenths_text(tenths)}% out and back.")
-        _ => fail(model, "Give max a percentage from 0.1 to 50 with one decimal, like max 3.")
+        Ok(tenths) if tenths >= 1 and tenths <= 500 => Commands.succeed({ ..model, most: tenths }, "Sizing for a drop of at most ${tenths_text(tenths)}% out and back.")
+        _ => Commands.fail(model, "Give max a percentage from 0.1 to 50 with one decimal, like max 3.")
     }
-    _ => fail(model, help)
+    _ => Commands.fail(model, help)
 }
 
 metal_of : Str -> Try([Copper, Aluminium], Str)
@@ -249,8 +243,8 @@ metal_name = |metal| match metal {
 
 pick : Model, Str -> Model
 pick = |model, text| match size_of(text) {
-    Ok(size) => done({ ..model, size: Picked(size) }, "${size.label} ${metal_name(model.metal)}.")
-    Err(_) => fail(model, "${quoted(text)} is not a size here. Use AWG 18 to 4/0, like 12 or 1/0, or mm² 0.75 to 120, like 2.5mm2.")
+    Ok(size) => Commands.succeed({ ..model, size: Picked(size) }, "${size.label} ${metal_name(model.metal)}.")
+    Err(_) => Commands.fail(model, "${quoted(text)} is not a size here. Use AWG 18 to 4/0, like 12 or 1/0, or mm² 0.75 to 120, like 2.5mm2.")
 }
 
 ## 12, 12awg, 4/0, 0000, 2.5mm2 or 2.5mm².

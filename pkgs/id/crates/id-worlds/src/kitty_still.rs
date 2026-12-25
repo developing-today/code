@@ -1,5 +1,5 @@
 //! The front half of the kitty graphics stills pipeline (#13623, third
-//! slice): turn a bounded PNG asset into a still that fits the cell area
+//! slice): turn a bounded PNG, PPM, or BMP asset into a still that fits the cell area
 //! the presenter can give it.
 //!
 //! Research §6.2 of `doc/2026-11-23T18-32-12Z_research_id5971_image_video_conversion_tooling/`
@@ -8,7 +8,7 @@
 //! half:
 //!
 //! - **Bounded input.** The asset is at most [`MAX_ASSET_BYTES`], must be
-//!   a PNG, and its header must describe at most [`MAX_SOURCE_PIXELS`]
+//!   a PNG, PPM, or BMP, and its header must describe at most [`MAX_SOURCE_PIXELS`]
 //!   pixels. The header is read before anything is decoded, and the
 //!   decoder runs under [`MAX_DECODE_ALLOC`], so a hostile asset cannot
 //!   make the presenter allocate without bound.
@@ -30,8 +30,9 @@
 //!   over the cap or bytes that do not hash to that ID, so a store that
 //!   returns the wrong thing never reaches the decoder.
 //!
-//! Only the PNG codec is compiled in. Other formats, animation, and the
-//! golden fixtures against icat and chafa are later slices.
+//! PPM (plain P3 or binary P6) and BMP are input formats only. Neither
+//! goes straight to the terminal as PNG. Other Netpbm subtypes, animation, and
+//! golden fixtures against icat and chafa remain outside this converter.
 
 use std::borrow::Cow;
 use std::io::Cursor;
@@ -69,8 +70,8 @@ pub enum StillPrepError {
     /// The asset is over [`MAX_ASSET_BYTES`].
     #[error("the image asset is {0} bytes, over the {MAX_ASSET_BYTES}-byte cap")]
     AssetTooLarge(usize),
-    /// The asset is not a PNG.
-    #[error("the image asset is not a PNG")]
+    /// Unsupported still input format. The variant name is kept for compatibility.
+    #[error("the image asset is not a PNG, PPM, or BMP")]
     NotPng,
     /// The header describes a zero width or height.
     #[error("the image has a zero dimension")]
@@ -128,8 +129,8 @@ impl CellBudget {
     pub fn pixel_box(&self) -> (u32, u32) {
         let (cell_width, cell_height) = self.cell_size();
         (
-            u32::from(self.columns) * cell_width,
-            u32::from(self.rows) * cell_height,
+            u32::from(self.columns).saturating_mul(cell_width),
+            u32::from(self.rows).saturating_mul(cell_height),
         )
     }
 }
@@ -216,7 +217,7 @@ impl PreparedStill<'_> {
 ///
 /// # Errors
 ///
-/// [`StillPrepError`] when the asset is empty, too large, not a PNG, over
+/// [`StillPrepError`] when the asset is empty, too large, not a PNG, PPM, or BMP, over
 /// the source cap, undecodable, or the budget has no room.
 pub fn prepare_still<'a>(
     asset: &'a [u8],
@@ -232,14 +233,14 @@ pub fn prepare_still<'a>(
     if budget.columns == 0 || budget.rows == 0 {
         return Err(StillPrepError::EmptyBudget);
     }
-    let (source_width, source_height) = read_header(asset)?;
+    let (format, source_width, source_height) = read_header(asset)?;
     let (width, height) = fit(source_width, source_height, budget.pixel_box());
     let (cell_width, cell_height) = budget.cell_size();
     let columns = cells(width, cell_width, budget.columns);
     let rows = cells(height, cell_height, budget.rows);
 
     let unchanged = width == source_width && height == source_height;
-    if unchanged && accepts_png {
+    if format == ImageFormat::Png && unchanged && accepts_png {
         return Ok(Some(PreparedStill {
             width,
             height,
@@ -249,7 +250,7 @@ pub fn prepare_still<'a>(
         }));
     }
 
-    let rgba = decode_fitted(asset, width, height)?;
+    let rgba = decode_fitted(asset, format, width, height)?;
     let pixels = if accepts_zlib || accepts_rgba {
         Pixels::Rgba {
             data: rgba,
@@ -267,18 +268,23 @@ pub fn prepare_still<'a>(
     }))
 }
 
-/// Read and check the PNG header without decoding any pixels.
-fn read_header(asset: &[u8]) -> Result<(u32, u32), StillPrepError> {
+/// Identify the input and check its header before decoding any pixels.
+fn read_header(asset: &[u8]) -> Result<(ImageFormat, u32, u32), StillPrepError> {
     if asset.is_empty() {
         return Err(StillPrepError::EmptyAsset);
     }
     if asset.len() > MAX_ASSET_BYTES {
         return Err(StillPrepError::AssetTooLarge(asset.len()));
     }
-    if image::guess_format(asset).ok() != Some(ImageFormat::Png) {
-        return Err(StillPrepError::NotPng);
-    }
-    let (width, height) = ImageReader::with_format(Cursor::new(asset), ImageFormat::Png)
+    let format = match image::guess_format(asset).ok() {
+        Some(ImageFormat::Png) => ImageFormat::Png,
+        Some(ImageFormat::Bmp) => ImageFormat::Bmp,
+        Some(ImageFormat::Pnm) if asset.starts_with(b"P3") || asset.starts_with(b"P6") => {
+            ImageFormat::Pnm
+        }
+        _ => return Err(StillPrepError::NotPng),
+    };
+    let (width, height) = ImageReader::with_format(Cursor::new(asset), format)
         .into_dimensions()
         .map_err(|error| StillPrepError::Decode(error.to_string()))?;
     if width == 0 || height == 0 {
@@ -287,7 +293,7 @@ fn read_header(asset: &[u8]) -> Result<(u32, u32), StillPrepError> {
     if u64::from(width) * u64::from(height) > MAX_SOURCE_PIXELS {
         return Err(StillPrepError::SourceTooLarge { width, height });
     }
-    Ok((width, height))
+    Ok((format, width, height))
 }
 
 /// The largest size with the source's aspect ratio that fits the pixel
@@ -325,10 +331,14 @@ fn cells(pixels: u32, cell: u32, limit: u16) -> u16 {
     u16::try_from(covered).map_or(limit, |covered| covered.min(limit))
 }
 
-/// Decode the PNG under the allocation cap and resize it to `width` ×
-/// `height`, as row-major RGBA.
-fn decode_fitted(asset: &[u8], width: u32, height: u32) -> Result<Vec<u8>, StillPrepError> {
-    let mut reader = ImageReader::with_format(Cursor::new(asset), ImageFormat::Png);
+/// Decode under the allocation cap and resize as row-major RGBA.
+fn decode_fitted(
+    asset: &[u8],
+    format: ImageFormat,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, StillPrepError> {
+    let mut reader = ImageReader::with_format(Cursor::new(asset), format);
     let mut limits = Limits::default();
     limits.max_alloc = Some(MAX_DECODE_ALLOC);
     reader.limits(limits);
@@ -466,6 +476,88 @@ mod tests {
             rows,
             cell_px,
         }
+    }
+
+    #[test]
+    fn ppm_is_converted_to_the_negotiated_png_or_rgba_payload() {
+        let plain = b"P3\n2 1\n255\n255 0 0 0 64 255\n";
+        let binary = b"P6\n2 1\n255\n\xff\x00\x00\x00\x40\xff";
+        let expected = [255, 0, 0, 255, 0, 64, 255, 255];
+
+        for asset in [plain.as_slice(), binary.as_slice()] {
+            let cells = budget(2, 1, Some((1, 1)));
+            let png = prepare_still(asset, cells, &gate(&[PayloadClass::Png]))
+                .unwrap()
+                .unwrap();
+            assert!(!png.is_passthrough());
+            let StillPayload::Png(bytes) = png.payload() else {
+                panic!("expected converted PNG");
+            };
+            let pixels = image::load_from_memory_with_format(bytes, ImageFormat::Png)
+                .unwrap()
+                .into_rgba8()
+                .into_raw();
+            assert_eq!(pixels, expected);
+
+            let raw = prepare_still(asset, cells, &gate(&[PayloadClass::Rgba]))
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                raw.payload(),
+                StillPayload::Rgba {
+                    data: &expected,
+                    width: 2,
+                    height: 1,
+                    compress: false,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn bmp_is_converted_to_png_or_rgba_without_passthrough() {
+        let mut asset = Vec::new();
+        let rgb = [255, 0, 0, 0, 64, 255];
+        image::codecs::bmp::BmpEncoder::new(&mut asset)
+            .encode(&rgb, 2, 1, ExtendedColorType::Rgb8)
+            .unwrap();
+        let expected = [255, 0, 0, 255, 0, 64, 255, 255];
+        let cells = budget(2, 1, Some((1, 1)));
+
+        let png = prepare_still(&asset, cells, &gate(&[PayloadClass::Png]))
+            .unwrap()
+            .unwrap();
+        assert!(!png.is_passthrough());
+        let StillPayload::Png(bytes) = png.payload() else {
+            panic!("expected converted PNG");
+        };
+        let pixels = image::load_from_memory_with_format(bytes, ImageFormat::Png)
+            .unwrap()
+            .into_rgba8()
+            .into_raw();
+        assert_eq!(pixels, expected);
+
+        let raw = prepare_still(&asset, cells, &gate(&[PayloadClass::RgbaZlib]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            raw.payload(),
+            StillPayload::Rgba {
+                data: &expected,
+                width: 2,
+                height: 1,
+                compress: true,
+            }
+        );
+    }
+
+    #[test]
+    fn other_netpbm_formats_are_not_enabled_by_ppm_support() {
+        let graymap = b"P2\n1 1\n255\n128\n";
+        assert_eq!(
+            prepare_still(graymap, budget(2, 1, None), &gate(&PayloadClass::ALL)),
+            Err(StillPrepError::NotPng)
+        );
     }
 
     #[test]
@@ -703,5 +795,142 @@ mod tests {
                 len: MAX_ASSET_BYTES + 1,
             })
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use std::collections::HashMap;
+
+    use proptest::prelude::*;
+
+    use super::*;
+
+    struct MapSource(HashMap<blake3::Hash, Vec<u8>>);
+
+    impl StillSource for MapSource {
+        fn still_asset(&self, content: &blake3::Hash) -> Option<Cow<'_, [u8]>> {
+            self.0
+                .get(content)
+                .map(|bytes| Cow::Borrowed(bytes.as_slice()))
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn cell_budget_cell_size_and_pixel_box_invariants(
+            columns in any::<u16>(),
+            rows in any::<u16>(),
+            cell_px in prop::option::of((any::<u16>(), any::<u16>())),
+        ) {
+            let budget = CellBudget { columns, rows, cell_px };
+            let (cw, ch) = budget.cell_size();
+            match cell_px {
+                Some((w, h)) if w > 0 && h > 0 => {
+                    prop_assert_eq!(cw, u32::from(w));
+                    prop_assert_eq!(ch, u32::from(h));
+                }
+                _ => {
+                    prop_assert_eq!(cw, u32::from(FALLBACK_CELL_WIDTH_PX));
+                    prop_assert_eq!(ch, u32::from(FALLBACK_CELL_HEIGHT_PX));
+                }
+            }
+            let (bw, bh) = budget.pixel_box();
+            prop_assert_eq!(bw, u32::from(columns).saturating_mul(cw));
+            prop_assert_eq!(bh, u32::from(rows).saturating_mul(ch));
+        }
+
+        #[test]
+        fn fit_respects_source_budget_and_pixel_cap(
+            src_w in 1_u32..=8192,
+            src_h in 1_u32..=8192,
+            box_w in 1_u32..=4096,
+            box_h in 1_u32..=4096,
+        ) {
+            let (w, h) = fit(src_w, src_h, (box_w, box_h));
+            prop_assert!(w >= 1);
+            prop_assert!(h >= 1);
+            prop_assert!(w <= src_w);
+            prop_assert!(h <= src_h);
+            prop_assert!(w <= box_w);
+            prop_assert!(h <= box_h);
+            prop_assert!(u64::from(w) * u64::from(h) <= u64::from(MAX_STILL_PIXELS));
+        }
+
+        #[test]
+        fn cells_always_within_one_and_limit(
+            px in 1_u32..=100_000,
+            cell_px in 1_u32..=256,
+            limit in 1_u16..=512,
+        ) {
+            let used = cells(px, cell_px, limit);
+            prop_assert!(used >= 1);
+            prop_assert!(used <= limit);
+        }
+
+        #[test]
+        fn prepare_still_empty_gate_always_returns_none(
+            bytes in prop::collection::vec(any::<u8>(), 0..=64),
+            columns in 1_u16..=200,
+            rows in 1_u16..=100,
+        ) {
+            let mut gate = GraphicsGate::new(true);
+            for class in PayloadClass::ALL {
+                gate.record_answer(class, false);
+            }
+            let budget = CellBudget {
+                columns,
+                rows,
+                cell_px: None,
+            };
+            prop_assert_eq!(prepare_still(&bytes, budget, &gate), Ok(None));
+        }
+
+        #[test]
+        fn prepare_still_zero_dimension_budget_is_rejected(
+            zero_cols in any::<bool>(),
+            other in 0_u16..=200,
+        ) {
+            let mut gate = GraphicsGate::new(true);
+            gate.record_answer(PayloadClass::Png, true);
+            let budget = if zero_cols {
+                CellBudget { columns: 0, rows: other, cell_px: None }
+            } else {
+                CellBudget { columns: other, rows: 0, cell_px: None }
+            };
+            prop_assert_eq!(
+                prepare_still(&[], budget, &gate),
+                Err(StillPrepError::EmptyBudget)
+            );
+        }
+
+        #[test]
+        fn lookup_still_enforces_hash_and_presence(
+            bytes in prop::collection::vec(any::<u8>(), 0..=256),
+            other in prop::collection::vec(any::<u8>(), 0..=256),
+        ) {
+            let hash = blake3::hash(&bytes);
+            let source = MapSource(HashMap::from([(hash, bytes.clone())]));
+            prop_assert_eq!(
+                lookup_still(&source, &hash),
+                Ok(Cow::Borrowed(bytes.as_slice()))
+            );
+            let other_hash = blake3::hash(&other);
+            if other_hash != hash {
+                prop_assert_eq!(
+                    lookup_still(&source, &other_hash),
+                    Err(StillLookupError::Missing(other_hash))
+                );
+                let tampered = MapSource(HashMap::from([(other_hash, bytes.clone())]));
+                prop_assert_eq!(
+                    lookup_still(&tampered, &other_hash),
+                    Err(StillLookupError::HashMismatch {
+                        expected: other_hash,
+                        actual: hash,
+                    })
+                );
+            }
+        }
     }
 }

@@ -1,4 +1,7 @@
 //! Virtual display measurement. Time frame returns, not hardware scan-out.
+//! ABI boundary: native Rust frame-timing tracer; invokes no Wasm guest
+//! exports directly (./pilot.rs drives ../../roc-web-wasm/ABI.md `web_*` v1,
+//! distinct from ../../roc-world/ABI.md `plaza_*` v1).
 use super::Backend;
 use Backend::{Bevy, Hecs, Packed, Parallel};
 use std::time::{Duration, Instant};

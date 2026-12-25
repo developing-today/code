@@ -1,6 +1,6 @@
 # IETF RFC 9143: Negotiating Media Multiplexing Using SDP (BUNDLE)
 
-- **Primary Source**: [IETF RFC 9143](https://www.rfc-editor.org/info/rfc9143/) -- *Negotiating Media Multiplexing Using the Session Description Protocol (SDP)*, C. Holmberg, H. Alvestrand, C. Jennings (February 2022, Proposed Standard; updates RFC 3264, RFC 5888, RFC 7941; obsoletes RFC 8843)
+- **Primary Source**: [IETF RFC 9143](https://www.rfc-editor.org/info/rfc9143/) -- _Negotiating Media Multiplexing Using the Session Description Protocol (SDP)_, C. Holmberg, H. Alvestrand, C. Jennings (February 2022, Proposed Standard; updates RFC 3264, RFC 5888, RFC 7941; obsoletes RFC 8843)
 - **Batch / Track**: `21513-b618` / Track B (`B817-B819`)
 - **Related Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 

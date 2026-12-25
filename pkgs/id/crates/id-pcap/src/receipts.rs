@@ -53,6 +53,8 @@
 //! *recomputed* output (full §9 steps 6–7) is the replay verifier's
 //! job (slice 3), not this binding's.
 
+use std::collections::HashSet;
+
 use ed25519_dalek::{Signer, SigningKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -666,10 +668,30 @@ impl PhaseReceiptCheck {
         }
     }
 
-    /// Whether the phase is admissible under §9 step 3.
+    /// Whether at least one verified Gatherer Witness and one verified
+    /// Compute Verifier attestation were signed by distinct B05-bound
+    /// identities and keys.
+    #[must_use]
+    pub fn has_distinct_role_signers(&self) -> bool {
+        self.gatherer_witnesses.iter().any(|witness| {
+            self.verifier_attestations.iter().any(|attestation| {
+                let key_differs = attestation
+                    .signer_key_bytes()
+                    .map(|key| key != witness.receipt.body.signer_key)
+                    .unwrap_or(false);
+                witness.receipt.body.signer != attestation.signer && key_differs
+            })
+        })
+    }
+
+    /// Whether the phase is admissible under §9 step 3: both roles are
+    /// satisfied by distinct B05-bound signers and no valid §6.3 fraud
+    /// evidence is present.
     #[must_use]
     pub fn is_admissible(&self) -> bool {
         self.missing_role().is_none()
+            && self.fraud_evidence.is_empty()
+            && self.has_distinct_role_signers()
     }
 }
 
@@ -690,14 +712,28 @@ pub fn check_phase_receipts(
         verifier_attestations: Vec::new(),
         fraud_evidence: Vec::new(),
     };
+    let mut seen_gatherer_keys: HashSet<[u8; 32]> = HashSet::new();
+    let mut seen_verifier_keys: HashSet<[u8; 32]> = HashSet::new();
     for item in split_receipt_segment(segment)? {
         match item {
             ReceiptItem::B19(receipt) => {
                 let verified = verify_gatherer_witness(registry, record, &receipt, now)?;
+                if !seen_gatherer_keys.insert(verified.receipt.body.signer_key) {
+                    return Err(malformed(
+                        "duplicate Gatherer Witness receipt from the same signer key",
+                    ));
+                }
                 check.gatherer_witnesses.push(verified);
             }
             ReceiptItem::VerifierAttestation(attestation) => {
-                match verify_compute_verifier_attestation(registry, record, &attestation)? {
+                let outcome = verify_compute_verifier_attestation(registry, record, &attestation)?;
+                let signer_key = attestation.signer_key_bytes()?;
+                if !seen_verifier_keys.insert(signer_key) {
+                    return Err(malformed(
+                        "duplicate Compute Verifier attestation from the same signer key",
+                    ));
+                }
+                match outcome {
                     VerifierAttestationCheck::Verified { .. } => {
                         check.verifier_attestations.push(*attestation);
                     }
@@ -1078,6 +1114,104 @@ mod tests {
         assert!(matches!(
             result,
             Err(ReceiptBindingError::Binding(BindingError::BadSignature))
+        ));
+    }
+
+    #[test]
+    fn fraud_evidence_blocks_admission_even_with_valid_roles() {
+        let archive = sample_archive("pure");
+        let (witness, honest_attestation) = issued_pair(&archive);
+        let dissenting_verifier = key(19);
+        let fraud_attestation = issue_compute_verifier_attestation(
+            &dissenting_verifier,
+            "verifier-2",
+            &archive,
+            0,
+            &blob_cid(b"recomputed-divergent-output"),
+            42,
+        )
+        .unwrap_or_else(|_| panic!("fraud attestation issuance failed"));
+        let segment = encode_receipt_segment(&[
+            ReceiptItem::B19(witness),
+            ReceiptItem::VerifierAttestation(Box::new(honest_attestation)),
+            ReceiptItem::VerifierAttestation(Box::new(fraud_attestation)),
+        ])
+        .unwrap_or_default();
+        let registry = registry_with(&[
+            ("gatherer-1", &key(7)),
+            ("verifier-1", &key(11)),
+            ("verifier-2", &key(19)),
+        ]);
+        let check = check_phase_receipts(&registry, &archive.phases[0].record, &segment, 500)
+            .unwrap_or_else(|_| panic!("phase check failed"));
+        assert_eq!(check.missing_role(), None);
+        assert_eq!(check.fraud_evidence.len(), 1);
+        assert!(
+            !check.is_admissible(),
+            "phase with valid fraud evidence must never be admissible"
+        );
+    }
+
+    #[test]
+    fn same_signer_cannot_satisfy_both_receipt_roles() {
+        let archive = sample_archive("pure");
+        let colluding = key(23);
+        let issuer = Issuer::new("shared-host", colluding.clone(), [5u8; 32], 10_000);
+        let witness = issue_gatherer_witness(&issuer, &archive, 0, ctx())
+            .unwrap_or_else(|_| panic!("witness issuance failed"));
+        let record = &archive.phases[0].record;
+        let attestation = issue_compute_verifier_attestation(
+            &colluding,
+            "shared-host",
+            &archive,
+            0,
+            &record.outputs.output_bundle_cid.clone(),
+            record.runtime_profile.fuel_spent,
+        )
+        .unwrap_or_else(|_| panic!("attestation issuance failed"));
+        let segment = encode_receipt_segment(&[
+            ReceiptItem::B19(witness),
+            ReceiptItem::VerifierAttestation(Box::new(attestation)),
+        ])
+        .unwrap_or_default();
+        let registry = registry_with(&[("shared-host", &key(23))]);
+        let check = check_phase_receipts(&registry, record, &segment, 500)
+            .unwrap_or_else(|_| panic!("phase check failed"));
+        assert_eq!(check.missing_role(), None);
+        assert!(!check.has_distinct_role_signers());
+        assert!(
+            !check.is_admissible(),
+            "same B05-bound signer must not satisfy both Gatherer Witness and Compute Verifier roles"
+        );
+    }
+
+    #[test]
+    fn duplicate_signer_receipts_in_segment_are_rejected() {
+        let archive = sample_archive("pure");
+        let (witness, attestation) = issued_pair(&archive);
+        let registry = registry_with(&[("gatherer-1", &key(7)), ("verifier-1", &key(11))]);
+
+        let dup_witness_seg = encode_receipt_segment(&[
+            ReceiptItem::B19(witness.clone()),
+            ReceiptItem::B19(witness),
+            ReceiptItem::VerifierAttestation(Box::new(attestation.clone())),
+        ])
+        .unwrap_or_default();
+        assert!(matches!(
+            check_phase_receipts(&registry, &archive.phases[0].record, &dup_witness_seg, 500),
+            Err(ReceiptBindingError::MalformedFrame(_))
+        ));
+
+        let (witness2, _) = issued_pair(&archive);
+        let dup_verifier_seg = encode_receipt_segment(&[
+            ReceiptItem::B19(witness2),
+            ReceiptItem::VerifierAttestation(Box::new(attestation.clone())),
+            ReceiptItem::VerifierAttestation(Box::new(attestation)),
+        ])
+        .unwrap_or_default();
+        assert!(matches!(
+            check_phase_receipts(&registry, &archive.phases[0].record, &dup_verifier_seg, 500),
+            Err(ReceiptBindingError::MalformedFrame(_))
         ));
     }
 }

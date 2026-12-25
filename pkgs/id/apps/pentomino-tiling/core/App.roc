@@ -150,7 +150,7 @@ canon : List(Cell) -> List(Cell)
 canon = |shape_cells| {
     h = List.fold(shape_cells, 0, |acc, x| if x.r + 1 > acc { x.r + 1 } else { acc })
     w = List.fold(shape_cells, 0, |acc, x| if x.c + 1 > acc { x.c + 1 } else { acc })
-    flat_map(seq(h), |r| List.keep_if(List.map(seq(w), |c| { r: r, c: c }), |x| List.any(shape_cells, |y| y == x)))
+    flat_map(RocList.indices(h), |r| List.keep_if(List.map(RocList.indices(w), |c| { r: r, c: c }), |x| List.any(shape_cells, |y| y == x)))
 }
 
 ## A quarter turn clockwise.
@@ -170,9 +170,9 @@ mirror = |shape_cells| {
 base_cells : U8 -> List(Cell)
 base_cells = |p| {
     lines = piece_rows(p)
-    flat_map(seq(List.len(lines)), |r| {
+    flat_map(RocList.indices(List.len(lines)), |r| {
         bytes = Str.to_utf8(List.get(lines, r) ?? "")
-        List.map(List.keep_if(seq(List.len(bytes)), |c| (List.get(bytes, c) ?? 46) == 35), |c| { r: r, c: c })
+        List.map(List.keep_if(RocList.indices(List.len(bytes)), |c| (List.get(bytes, c) ?? 46) == 35), |c| { r: r, c: c })
     })
 }
 
@@ -191,7 +191,7 @@ shape_text : List(Cell) -> Str
 shape_text = |shape_cells| {
     h = List.fold(shape_cells, 0, |acc, x| if x.r + 1 > acc { x.r + 1 } else { acc })
     w = List.fold(shape_cells, 0, |acc, x| if x.c + 1 > acc { x.c + 1 } else { acc })
-    Str.join_with(List.map(seq(h), |r| RocText.text_of(List.map(seq(w), |c| if List.any(shape_cells, |x| x == { r: r, c: c }) { 35 } else { 46 }))), "/")
+    Str.join_with(List.map(RocList.indices(h), |r| RocText.text_of(List.map(RocList.indices(w), |c| if List.any(shape_cells, |x| x == { r: r, c: c }) { 35 } else { 46 }))), "/")
 }
 
 letter : U8 -> Str
@@ -239,25 +239,30 @@ deal = |model| {
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
     cmd = Line.parse_line(raw)
-    next = match cmd.command {
-        "" => model
-        "as" => handle_as(model, arg(cmd.args, 0))
-        "show" => handle_show(model, arg(cmd.args, 0))
-        "place" => act(model, Str.join_with(List.prepend(cmd.args, "place"), " "))
-        "remove" => act(model, Str.join_with(List.prepend(cmd.args, "remove"), " "))
-        "undo" => act(model, Str.join_with(List.prepend(cmd.args, "undo"), " "))
-        "hint" => act(model, Str.join_with(List.prepend(cmd.args, "hint"), " "))
-        "next" => act(model, Str.join_with(List.prepend(cmd.args, "next"), " "))
-        "new" => handle_new(model, arg(cmd.args, 0))
-        "help" => { ..model, last_msg: help_text }
-        "quit" => { ..model, last_msg: "BYE pentomino-tiling" }
-        _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
+    if cmd.command == "reset" {
+        init(model.seed)
+    } else {
+        next = match cmd.command {
+            "" => model
+            "as" => handle_as(model, arg(cmd.args, 0))
+            "show" => handle_show(model, arg(cmd.args, 0))
+            "place" => act(model, Str.join_with(List.prepend(cmd.args, "place"), " "))
+            "remove" => act(model, Str.join_with(List.prepend(cmd.args, "remove"), " "))
+            "undo" => act(model, Str.join_with(List.prepend(cmd.args, "undo"), " "))
+            "hint" => act(model, Str.join_with(List.prepend(cmd.args, "hint"), " "))
+            "next" => act(model, Str.join_with(List.prepend(cmd.args, "next"), " "))
+            "new" => handle_new(model, arg(cmd.args, 0))
+            "help" => { ..model, last_msg: help_text }
+            "usage" => { ..model, last_msg: help_text }
+            "quit" => { ..model, last_msg: "BYE pentomino-tiling" }
+            _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
+        }
+        if cmd.command == "" { next } else { { ..next, steps: next.steps + 1 } }
     }
-    if cmd.command == "" { next } else { { ..next, steps: next.steps + 1 } }
 }
 
 help_text : Str
-help_text = "COMMANDS: as p1|spectator | show <piece> | place <piece> <orientation> <row> <col> | remove <piece> | undo | hint | next | new <seed> | quit. Pieces are F I L N P T U V W X Y Z; rows and columns count from 0"
+help_text = "COMMANDS: as p1|spectator | show <piece> | place <piece> <orientation> <row> <col> | remove <piece> | undo | hint | next | new <seed> | reset | help | usage | quit. Pieces are F I L N P T U V W X Y Z; rows and columns count from 0"
 
 handle_as : Model, Str -> Model
 handle_as = |model, who| {
@@ -403,7 +408,7 @@ do_hint : Model -> Model
 do_hint = |model| {
     wrong = List.keep_if(model.placed, |pl| List.any(pl.cells, |i| wanted_at(model, i) != pl.piece))
     taken = covered(model)
-    empty = List.keep_if(seq(model.rows * model.cols), |i| !(holds(taken, i)))
+    empty = List.keep_if(RocList.indices(model.rows * model.cols), |i| !(holds(taken, i)))
     if model.phase != "tile" {
         fail(model, "tiled_say_next")
     } else {
@@ -414,7 +419,7 @@ do_hint = |model| {
             }
             Err(_) => {
                 p = wanted_at(model, List.first(empty) ?? 0)
-                spots = List.keep_if(seq(model.rows * model.cols), |i| wanted_at(model, i) == p)
+                spots = List.keep_if(RocList.indices(model.rows * model.cols), |i| wanted_at(model, i) == p)
                 hinted = log({ ..model, hints: model.hints + 1 }, "hint: place ${letter(p)}")
                 put(hinted, p, spots, "HINT place ${letter(p)}")
             }
@@ -439,8 +444,8 @@ owner = |model, i| {
 
 grid_lines : Model -> List(Str)
 grid_lines = |model| {
-    header = Str.join_with(List.map(seq(model.cols), |c| RocText.pad_left(U64.to_str(c), 2)), " ")
-    lines = List.map(seq(model.rows), |r| "${RocText.pad_left(U64.to_str(r), 2)}  ${Str.join_with(List.map(seq(model.cols), |c| RocText.pad_left(owner(model, r * model.cols + c), 2)), " ")}")
+    header = Str.join_with(List.map(RocList.indices(model.cols), |c| RocText.pad_left(U64.to_str(c), 2)), " ")
+    lines = List.map(RocList.indices(model.rows), |r| "${RocText.pad_left(U64.to_str(r), 2)}  ${Str.join_with(List.map(RocList.indices(model.cols), |c| RocText.pad_left(owner(model, r * model.cols + c), 2)), " ")}")
     List.prepend(lines, "   ${header}")
 }
 
@@ -487,6 +492,7 @@ layout = |model, width, height| {
         Ui.action("undo", "undo", "Undo"),
         Ui.action("next", "next", "Next puzzle"),
         Ui.action("new", "new 1", "New match"),
+        Ui.action("reset", "reset", "Reset match"),
         Ui.action("help", "help", "Help"),
     ]))
 }
@@ -506,12 +512,12 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "phase", value: RocJson.String(model.phase) },
     { key: "rows", value: num(model.rows) },
     { key: "cols", value: num(model.cols) },
-    { key: "board", value: RocJson.Array(List.map(seq(model.rows), |r| RocJson.String(Str.join_with(List.map(seq(model.cols), |c| owner(model, r * model.cols + c)), "")))) },
+    { key: "board", value: RocJson.Array(List.map(RocList.indices(model.rows), |r| RocJson.String(Str.join_with(List.map(RocList.indices(model.cols), |c| owner(model, r * model.cols + c)), "")))) },
     { key: "tray", value: RocJson.String(tray(model)) },
     { key: "covered", value: num(List.len(covered(model))) },
     { key: "solved", value: num(model.solved) },
     { key: "hints", value: num(model.hints) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -535,7 +541,7 @@ snapshot : Model -> Str
 snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("PENTOMINO-1") },
     { key: "seed", value: num(model.seed) },
-    { key: "moves", value: RocJson.Array(List.map(model.moves, |m| RocJson.String(m))) },
+    { key: "moves", value: RocJson.from_strings(model.moves) },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
@@ -553,7 +559,7 @@ restore = |raw| match RocJson.decode(raw) {
         } else {
             seed = RocJson.get_u64_or(obj, "seed", 0)
             viewer = RocJson.get_string_or(obj, "viewer", "p1")
-            moves = List.map(RocJson.get_array_or(obj, "moves", []), json_as_str)
+            moves = RocJson.get_strings_or(obj, "moves", [])
             steps = RocJson.get_u64_or(obj, "steps", 0)
             if seed == 0 or seed >= 1000000007 or List.len(moves) > max_moves or !(List.any(viewers, |v| v == viewer)) {
                 init(0)
@@ -571,7 +577,7 @@ restore = |raw| match RocJson.decode(raw) {
 # --- Small helpers -------------------------------------------------------------
 
 log : Model, Str -> Model
-log = |model, line| { ..model, journal: List.take_last(List.append(model.journal, Line.format_line(line)), max_journal) }
+log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
 
 flat_map : List(a), (a -> List(b)) -> List(b)
 flat_map = |list, f| List.fold(list, [], |acc, x| List.concat(acc, f(x)))
@@ -581,15 +587,8 @@ holds = |list, value| List.any(list, |x| x == value)
 
 backwards : List(a) -> List(a)
 backwards = |list| List.fold(list, [], |acc, x| List.prepend(acc, x))
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
-
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-json_as_str : RocJson -> Str
-json_as_str = |v| RocJson.as_string_or(v, "")
 
 
 # --- Tests ---------------------------------------------------------------------
@@ -607,7 +606,7 @@ all_hints = List.repeat("hint", 12)
 ## A place command that puts piece `p` where the hint tiling has it.
 place_line : Model, U8 -> Str
 place_line = |model, p| {
-    spots = List.keep_if(seq(model.rows * model.cols), |i| wanted_at(model, i) == p)
+    spots = List.keep_if(RocList.indices(model.rows * model.cols), |i| wanted_at(model, i) == p)
     top = List.fold(spots, 9999, |acc, i| if i / model.cols < acc { i / model.cols } else { acc })
     left = List.fold(spots, 9999, |acc, i| if i % model.cols < acc { i % model.cols } else { acc })
     shape = canon(List.map(spots, |i| { r: i / model.cols - top, c: i % model.cols - left }))
@@ -643,10 +642,10 @@ expect {
     m = init(42)
     m.puzzle == 1 and m.phase == "tile" and init(42).solution == m.solution and Str.starts_with(m.last_msg, "DEAL puzzle 1")
     and m.rows * m.cols == 60 and m.placed == []
-    and List.len(List.keep_if(seq(30), |s| init(s + 1).rows == 6)) > 0
-    and List.len(List.keep_if(seq(30), |s| init(s + 1).rows == 5)) > 0
-    and List.len(List.keep_if(seq(30), |s| init(s + 1).rows == 4)) > 0
-    and List.all(seq(20), |s| good_board(List.map(seq(init(s + 1).rows), |r| RocText.text_of(List.sublist(init(s + 1).solution, { start: r * init(s + 1).cols, len: init(s + 1).cols })))))
+    and List.len(List.keep_if(RocList.indices(30), |s| init(s + 1).rows == 6)) > 0
+    and List.len(List.keep_if(RocList.indices(30), |s| init(s + 1).rows == 5)) > 0
+    and List.len(List.keep_if(RocList.indices(30), |s| init(s + 1).rows == 4)) > 0
+    and List.all(RocList.indices(20), |s| good_board(List.map(RocList.indices(init(s + 1).rows), |r| RocText.text_of(List.sublist(init(s + 1).solution, { start: r * init(s + 1).cols, len: init(s + 1).cols })))))
 }
 
 # Placing, removing and undoing.
@@ -761,4 +760,9 @@ expect {
     has_text(run(m, ["help"]).last_msg, "COMMANDS") and run(m, ["quit"]).last_msg == "BYE pentomino-tiling"
     and run(m, ["new 77"]).seed == 77 and Str.starts_with(run(m, ["new 77"]).last_msg, "NEW match DEAL")
     and run(m, ["", "help"]).steps == 1
+    and run(m, ["usage"]).last_msg == run(m, ["help"]).last_msg
+    and Str.contains(run(m, ["help"]).last_msg, "reset")
+    and update(run(m, ["as spectator", "hint"]), 1, "reset") == m
+    and Str.starts_with(run(m, ["bogus"]).last_msg, "ERROR:")
+    and Str.contains(view(m), "\"reset\"")
 }

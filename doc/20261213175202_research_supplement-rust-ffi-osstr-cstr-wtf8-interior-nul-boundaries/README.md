@@ -43,3 +43,8 @@ This supplement synthesizes platform-string and C-ABI string boundary invariants
 - [`std::ffi` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/ffi/index.html)
 - [`std::ffi::CString` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/ffi/struct.CString.html)
 - [`std::ffi::OsString` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/ffi/struct.OsString.html)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Use-after-free dangling pointer in C FFI call | Writing `let ptr = CString::new(s)?.as_ptr();` where the temporary `CString` drops immediately | Bind `let c_str = CString::new(s)?;` in a local variable that outlives the entire `unsafe` C call |
+| Panics or data loss on non-UTF-8 filenames or env vars | Converting paths or `env::var_os` values via `.to_str().unwrap()` or `.to_string_lossy()` before passing back to OS APIs | Keep filesystem paths and OS arguments in `PathBuf`/`OsString` end-to-end; convert to `&str` only for display |
+| Passing `OsStr` directly to a C syscall expecting NUL termination | Assuming `OsStr` is NUL-terminated | Convert via `CString::new(os_str.as_bytes())` on Unix (or append `0u16` to `encode_wide()` on Windows) |

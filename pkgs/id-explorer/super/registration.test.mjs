@@ -272,7 +272,10 @@ test('S12 fresh device • welcome restores registration, prior notice and an au
     registerStation:(point,target,done)=>{requests.push({point,target});done?.({greeting:'WELCOME'})}}
   const floor=warehouse(api)
   function use(kind){floor.act(floor.objects(player.x,player.y).find(o=>o.kind===kind))}
+  // The tube only dispatches. Registration happens at the map terminal.
   use('tube')
+  assert.equal(requests.length,0)
+  use('terminal')
   assert.equal(status.textContent,'WELCOME')
   assert.equal(requests.length,1)
   form.elements[0].value='101'
@@ -297,7 +300,7 @@ test('S12 fresh device • welcome restores registration, prior notice and an au
   click('Recent stops')
   assert.equal(rows.length,2)
   await click('Older stops')
-  click('4. 0.')
+  click('4,0')
   form.onsubmit({preventDefault(){}})
   assert.deepEqual(calls.at(-1).target,other)
   assert.equal(calls.at(-1).returning,true)

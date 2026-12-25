@@ -29,7 +29,7 @@ fn https_substrates_fetch_expected_urls_and_handle_bad_payloads() {
 
     let seen_wk = RefCell::new(String::new());
     let wk = WellKnownSubstrate::new("id.example", |url: &str| {
-        *seen_wk.borrow_mut() = url.to_string();
+        *seen_wk.borrow_mut() = url.to_owned();
         Some(payload.clone())
     });
     let got_wk = wk.fetch(&subject).unwrap();
@@ -38,7 +38,7 @@ fn https_substrates_fetch_expected_urls_and_handle_bad_payloads() {
 
     let seen_rdv = RefCell::new(String::new());
     let rdv = RendezvousSubstrate::new("https://rdv.example/", |url: &str| {
-        *seen_rdv.borrow_mut() = url.to_string();
+        *seen_rdv.borrow_mut() = url.to_owned();
         Some(b"not-valid-json".to_vec())
     });
     assert!(rdv.fetch(&subject).is_none());

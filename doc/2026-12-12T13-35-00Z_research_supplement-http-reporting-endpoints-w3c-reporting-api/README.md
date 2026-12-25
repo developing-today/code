@@ -57,3 +57,10 @@ Primary references:
 3. **Scrub PII & Rate-Limit Report Ingestion**: Strip sensitive query strings
    or fragments from reported URLs and cap per-IP report volume so client-side
    report bursts cannot degrade backend services.
+| Feature | Header Syntax & Behavior | Operational Role |
+| --- | --- | --- |
+| **`Reporting-Endpoints` Header** | `Reporting-Endpoints: csp-endpoint="https://example.com/csp-reports", default="https://example.com/reports"` | Comma-separated dictionary mapping `<endpoint-name>="<https-url>"`; **non-secure (`http://`) URLs are ignored** |
+| **`default` Endpoint** | `Reporting-Endpoints: default="https://example.com/reports"` | Fallback collector for reports without a header-level endpoint selector (e.g., browser deprecation reports, Permissions-Policy) |
+| **CSP `report-to` Directive** | `Content-Security-Policy: default-src 'self'; report-to csp-endpoint` | Routes `CSPViolationReport` (`type: "csp-violation"`) via `POST` with `Content-Type: application/reports+json` |
+| **`Content-Security-Policy-Report-Only`** | Supports all CSP directives except `sandbox`; requires `report-to` (or fallback `report-uri`) to have effect | Enables zero-breakage staging/dry-run validation of strict CSP rules in production |
+| **Legacy Compatibility (`report-uri`)** | `Content-Security-Policy: ...; report-uri /csp-report; report-to csp-endpoint` | Browsers supporting `report-to` ignore `report-uri`; dual-emitting covers older user agents during migration |

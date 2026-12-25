@@ -86,8 +86,10 @@ systemctl --user list-timers 'worktree-reaper*'
 copies them to `~/.config/systemd/user/`, adds the install tree to the
 local overlay's `deny_paths` (belt-and-braces next to the script's
 built-in install-tree refusal), daemon-reloads, and enables the hourly
-timer (`OnCalendar=hourly`, `Persistent=true`, up to 10 min randomized
-delay, so the first fire is within ~an hour of install).
+timer (`OnCalendar=hourly`, `Persistent=true`, `RandomizedDelaySec=10m`,
+driving `worktree-reaper.service` with `TimeoutStartSec=6h` and `Nice=10`,
+so the first fire is within ~an hour of install). Registered in
+`doc/fleet-schedule-registry.md`.
 
 ### Reinstall / upgrade
 
@@ -126,7 +128,7 @@ To stop the system: `systemctl --user disable --now worktree-reaper.timer`
   `--config`, `$WORKTREE_REAPER_CONFIG`, then the repo copy). Keys:
   `git_root`, `state_dir`, `quiet_hours`, `max_removals`, `primaries`
   (empty = discover), `deny_paths/prefixes/names`,
-  `generated_dirt_prefixes/files`, `fetch`. The state-dir overlay
+  `generated_dirt_prefixes/files`, `ignored_dirt_prefixes/files`, `fetch`. The state-dir overlay
   `config.local.json` merges on top (deny lists union, scalars win).
 
 ## Tests
@@ -146,6 +148,7 @@ Initial rollout ran: build + tests on the laptop → dry-run against the
 live farm with hand re-verification of sampled candidates → one
 supervised live run → timer install. Once the PR merges, reinstall from
 `~/git/code` per the Install section and remove the bootstrap worktree.
+
 ## Schedule Registry
 
 `worktree-reaper.timer` (`OnCalendar=hourly`, `Persistent=true`,

@@ -211,6 +211,7 @@ export function layoutControls(api,prefs){
     let selected='stick'
     function button(label,fn){
       const el=document.createElement('button')
+      el.type='button'
       el.textContent=label;el.onclick=fn;bar.append(el)
       return el
     }
@@ -230,6 +231,7 @@ export function layoutControls(api,prefs){
     slider.oninput=()=>{draft[selected].size=Number(slider.value);render()}
     for(const id of controls){
       const dot=dots[id]=document.createElement('button')
+      dot.type='button'
       dot.textContent=names[id];modal.append(dot)
       const r=get(id).getBoundingClientRect()
       const size=r.width||104

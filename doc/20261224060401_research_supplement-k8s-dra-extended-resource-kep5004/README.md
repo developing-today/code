@@ -1,6 +1,6 @@
 # Kubernetes KEP-5004: DRA Extended Resource Requests via DRA Driver
 
-- **Primary Source**: [Kubernetes KEP-5004](https://github.com/kubernetes/enhancements/blob/master/keps/sig-scheduling/5004-dra-extended-resource/README.md) and [Enhancement Tracking Issue #5004](https://github.com/kubernetes/enhancements/issues/5004) -- *DRA: Handle extended resource requests via DRA Driver* (SIG Scheduling; feature gate `DRAExtendedResource`; promoted to Beta in Kubernetes 1.36 and GA in Kubernetes 1.37)
+- **Primary Source**: [Kubernetes KEP-5004](https://github.com/kubernetes/enhancements/blob/master/keps/sig-scheduling/5004-dra-extended-resource/README.md) and [Enhancement Tracking Issue #5004](https://github.com/kubernetes/enhancements/issues/5004) -- _DRA: Handle extended resource requests via DRA Driver_ (SIG Scheduling; feature gate `DRAExtendedResource`; promoted to Beta in Kubernetes 1.36 and GA in Kubernetes 1.37)
 - **Batch / Track**: `21513-b619` / Track F (`F817-F819`)
 - **Related Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 

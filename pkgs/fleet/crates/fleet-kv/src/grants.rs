@@ -198,6 +198,40 @@ pub(crate) const GRANT_UPSERT: &str = "INSERT INTO kv_grants
 pub(crate) const GRANT_DELETE: &str = "DELETE FROM kv_grants
          WHERE group_id = ?1 AND database_name = ?2 AND registry_id = ?3 AND namespace = ?4";
 
+fn decode_grant_row(row: &[Value]) -> Result<Grant> {
+    if row.len() < 6 {
+        return Err(GrantError::Malformed("malformed_grant_row"));
+    }
+    let str_col = |idx: usize| -> Result<String> {
+        row[idx]
+            .as_str()
+            .map(ToString::to_string)
+            .ok_or(GrantError::Malformed("malformed_grant_row"))
+    };
+    let ops_raw = row[4]
+        .as_str()
+        .ok_or(GrantError::Malformed("malformed_grant_row"))?;
+    let mut allowed_ops = Vec::new();
+    for word in ops_raw.split(',') {
+        let Some(op) = GrantOp::parse(word) else {
+            return Err(GrantError::Malformed("malformed_grant_ops"));
+        };
+        allowed_ops.push(op);
+    }
+    let policy_epoch = row[5]
+        .as_i64()
+        .and_then(|epoch| u64::try_from(epoch).ok())
+        .ok_or(GrantError::Malformed("malformed_grant_epoch"))?;
+    Ok(Grant {
+        group_id: str_col(0)?,
+        database_name: str_col(1)?,
+        registry_id: str_col(2)?,
+        namespace: str_col(3)?,
+        allowed_ops,
+        policy_epoch,
+    })
+}
+
 /// Every grant naming `group_id`.
 pub fn grants(primary: &dyn Pipeline, group_id: &str) -> Result<Vec<Grant>> {
     let rows = primary
@@ -206,22 +240,9 @@ pub fn grants(primary: &dyn Pipeline, group_id: &str) -> Result<Vec<Grant>> {
         .next()
         .map(|rows| rows.rows)
         .unwrap_or_default();
-    Ok(rows
-        .into_iter()
-        .map(|row| Grant {
-            group_id: row[0].as_str().unwrap_or_default().to_string(),
-            database_name: row[1].as_str().unwrap_or_default().to_string(),
-            registry_id: row[2].as_str().unwrap_or_default().to_string(),
-            namespace: row[3].as_str().unwrap_or_default().to_string(),
-            allowed_ops: row[4]
-                .as_str()
-                .unwrap_or_default()
-                .split(',')
-                .filter_map(GrantOp::parse)
-                .collect(),
-            policy_epoch: row[5].as_i64().unwrap_or(0).max(0) as u64,
-        })
-        .collect())
+    rows.into_iter()
+        .map(|row| decode_grant_row(&row))
+        .collect()
 }
 
 /// Who belongs to which group and which namespaces each group owns: the
@@ -251,7 +272,7 @@ pub fn admit(
     directory: &dyn GroupDirectory,
     request: &GrantRequest,
 ) -> Result<Grant> {
-    if request.requester.trim().is_empty() {
+    if request.requester.trim().is_empty() || request.requester.chars().any(char::is_control) {
         return Err(GrantError::Malformed("malformed_requester"));
     }
     if !valid_name(&request.group_id) {
@@ -357,6 +378,7 @@ pub trait Provisioner {
 }
 
 /// The default: no group database is provisioned anywhere.
+#[derive(Clone, Copy, Debug, Default)]
 pub struct NoGroupDatabases;
 
 impl Provisioner for NoGroupDatabases {
@@ -749,5 +771,49 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(refused_registry.code(), "namespace_definition_mismatch");
+    }
+
+    #[test]
+    fn central_grants_admit_rejects_control_char_requester() {
+        let (primary, _, _) = setup();
+        let refused = admit(
+            &primary,
+            &Directory,
+            &request("drew\n", "build", &[GrantOp::Read]),
+        )
+        .unwrap_err();
+        assert_eq!(refused.code(), "malformed_requester");
+    }
+
+    #[test]
+    fn central_grants_decode_rejects_short_or_corrupt_grant_rows() {
+        assert_eq!(
+            decode_grant_row(&[text("repo-code")]).unwrap_err().code(),
+            "malformed_grant_row"
+        );
+        let bad_ops = vec![
+            text("repo-code"),
+            text("code-build"),
+            text(REGISTRY_ID),
+            text("build"),
+            text("read,admin"),
+            Value::Integer(1),
+        ];
+        assert_eq!(
+            decode_grant_row(&bad_ops).unwrap_err().code(),
+            "malformed_grant_ops"
+        );
+        let neg_epoch = vec![
+            text("repo-code"),
+            text("code-build"),
+            text(REGISTRY_ID),
+            text("build"),
+            text("read"),
+            Value::Integer(-1),
+        ];
+        assert_eq!(
+            decode_grant_row(&neg_epoch).unwrap_err().code(),
+            "malformed_grant_epoch"
+        );
     }
 }

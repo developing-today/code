@@ -75,9 +75,283 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 17,
+  "uncovered_count": 34,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
+    {
+      "id": "id.hosted-worker.package-tests",
+      "paths": [
+        "pkgs/id/hosted-worker/test/admission-gate-ops-0753z.test.ts",
+        "pkgs/id/hosted-worker/test/admission-gate-scale.test.ts",
+        "pkgs/id/hosted-worker/test/admission-gate-telemetry.test.ts",
+        "pkgs/id/hosted-worker/test/attachment-availability-scale.test.ts",
+        "pkgs/id/hosted-worker/test/attachment-availability-summary-0650z.test.ts",
+        "pkgs/id/hosted-worker/test/attachment-export-scale.test.ts",
+        "pkgs/id/hosted-worker/test/author-tops.test.ts",
+        "pkgs/id/hosted-worker/test/blob-holder-backfill.test.ts",
+        "pkgs/id/hosted-worker/test/blob-holder-batch-0650z.test.ts",
+        "pkgs/id/hosted-worker/test/blob-holder-do-scale.test.ts",
+        "pkgs/id/hosted-worker/test/blob-holder-do.test.ts",
+        "pkgs/id/hosted-worker/test/blob-holder.test.ts",
+        "pkgs/id/hosted-worker/test/bridge-admission-scale.test.ts",
+        "pkgs/id/hosted-worker/test/bridge-auth-scale.test.ts",
+        "pkgs/id/hosted-worker/test/bridge-log-offsets.test.ts",
+        "pkgs/id/hosted-worker/test/conflicts-scope.test.ts",
+        "pkgs/id/hosted-worker/test/d1-blob-refs-rehome-batch.test.ts",
+        "pkgs/id/hosted-worker/test/d1-blob-refs-scale.test.ts",
+        "pkgs/id/hosted-worker/test/d1-drain-scale.test.ts",
+        "pkgs/id/hosted-worker/test/d1-log-offsets.test.ts",
+        "pkgs/id/hosted-worker/test/d1-provider-scale.test.ts",
+        "pkgs/id/hosted-worker/test/d1-rehome-cancellable-adopt.test.ts",
+        "pkgs/id/hosted-worker/test/d1-rehome-scale.test.ts",
+        "pkgs/id/hosted-worker/test/enablement-audit-0650z.test.ts",
+        "pkgs/id/hosted-worker/test/event-count.test.ts",
+        "pkgs/id/hosted-worker/test/front-door-auth-scale.test.ts",
+        "pkgs/id/hosted-worker/test/gc-sweep-due-stats.test.ts",
+        "pkgs/id/hosted-worker/test/gc-sweep-scale.test.ts",
+        "pkgs/id/hosted-worker/test/gc-sweep-summary-0753z.test.ts",
+        "pkgs/id/hosted-worker/test/heads-by-key.test.ts",
+        "pkgs/id/hosted-worker/test/heads-version.test.ts",
+        "pkgs/id/hosted-worker/test/log-consumers-scale.test.ts",
+        "pkgs/id/hosted-worker/test/log-consumers.test.ts",
+        "pkgs/id/hosted-worker/test/log-poll-range.test.ts",
+        "pkgs/id/hosted-worker/test/log-routes.test.ts",
+        "pkgs/id/hosted-worker/test/meter-rollup-scale.test.ts",
+        "pkgs/id/hosted-worker/test/meter-rollup.test.ts",
+        "pkgs/id/hosted-worker/test/migration-coordinator-scale.test.ts",
+        "pkgs/id/hosted-worker/test/migration-fence-canonical-scale.test.ts",
+        "pkgs/id/hosted-worker/test/migration-fence-scale.test.ts",
+        "pkgs/id/hosted-worker/test/migration-operator-scale.test.ts",
+        "pkgs/id/hosted-worker/test/provisioning-scale.test.ts",
+        "pkgs/id/hosted-worker/test/publish-index-scale.test.ts",
+        "pkgs/id/hosted-worker/test/publish-index-tenant-stats.test.ts",
+        "pkgs/id/hosted-worker/test/range-efficiency-0753z.test.ts",
+        "pkgs/id/hosted-worker/test/range-index-scale.test.ts",
+        "pkgs/id/hosted-worker/test/range-index.test.ts",
+        "pkgs/id/hosted-worker/test/range-scale.test.ts",
+        "pkgs/id/hosted-worker/test/range-within.test.ts",
+        "pkgs/id/hosted-worker/test/rebind-route-scale.test.ts",
+        "pkgs/id/hosted-worker/test/reference-index-drift-summary.test.ts",
+        "pkgs/id/hosted-worker/test/reference-index-scale.test.ts",
+        "pkgs/id/hosted-worker/test/registry-stamp-scale.test.ts",
+        "pkgs/id/hosted-worker/test/registry-stamp.test.ts",
+        "pkgs/id/hosted-worker/test/routing-cache-ops-0650z.test.ts",
+        "pkgs/id/hosted-worker/test/routing-scale.test.ts",
+        "pkgs/id/hosted-worker/test/security-audit-regressions.test.ts",
+        "pkgs/id/hosted-worker/test/sync-coord-batch-expiry.test.ts",
+        "pkgs/id/hosted-worker/test/sync-coord-heads.test.ts",
+        "pkgs/id/hosted-worker/test/sync-coord-scale.test.ts",
+        "pkgs/id/hosted-worker/test/tenant-registry-stamp.test.ts",
+        "pkgs/id/hosted-worker/test/tenant-worker-limits.test.ts",
+        "pkgs/id/hosted-worker/test/tenant-worker-transfer-scale.test.ts",
+        "pkgs/id/hosted-worker/test/tenant-worker-upload-scale.test.ts",
+        "pkgs/id/hosted-worker/test/usage-meter-budget-0753z.test.ts",
+        "pkgs/id/hosted-worker/test/usage-meter-scale.test.ts",
+        "pkgs/id/hosted-worker/test/usage-meter.test.ts",
+        "pkgs/id/hosted-worker/test/waiting-scan.test.ts",
+        "pkgs/id/hosted-worker/test/world-blob-store-batch-delete.test.ts",
+        "pkgs/id/hosted-worker/test/world-blob-store-scale.test.ts"
+      ],
+      "invocation": "cd pkgs/id/hosted-worker && npm test",
+      "venue": {
+        "workflow": ".github/workflows/id-hosted-worker-tests.yml",
+        "job_step": "hosted-worker-tests / Run the hosted-worker routing suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Explicit arguments to the hosted-worker package test script. Tests outside that list are tracked separately."
+    },
+    {
+      "id": "id.android.launchpad.publish-offline",
+      "paths": ["pkgs/id/android/launchpad/test_publish.py", "pkgs/id/android/launchpad/test_verify_offline.py"],
+      "invocation": "python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_publish.py' && python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_verify_offline.py'",
+      "venue": {
+        "workflow": ".github/workflows/id-explorer-deploy.yml",
+        "job_step": "android / Verify release files and build the unsigned signing input",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "The Android release job selects the two files separately. This is conditional deployment coverage."
+    },
+    {
+      "id": "id.android.install-signer",
+      "paths": ["pkgs/id/android/launchpad/test_install_signer.sh"],
+      "invocation": "bash pkgs/id/android/launchpad/test_install_signer.sh",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.android.browser-recovery",
+      "paths": ["pkgs/id/android/launchpad/test_recover_browser.py"],
+      "invocation": "python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_recover_browser.py'",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.android.alignment",
+      "paths": ["pkgs/id/android/tests/test_check_16kb_alignment.py"],
+      "invocation": "python3 -m unittest discover -s pkgs/id/android/tests -p 'test_check_16kb_alignment.py'",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.sprite-studio.bulk",
+      "paths": ["pkgs/id/apps/sprite-studio/studio/bulk.test.mjs"],
+      "invocation": "node --test pkgs/id/apps/sprite-studio/studio/bulk.test.mjs",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.rust.pcap-vectors",
+      "paths": ["pkgs/id/crates/id-pcap/tests/conformance_vectors.rs"],
+      "invocation": "cd pkgs/id && cargo test --locked -p id-pcap --test conformance_vectors",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "id-pcap is outside the default workspace members. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.flock-view.simulator",
+      "paths": [
+        "pkgs/id/examples/flock-view/simulator/engine.test.mjs",
+        "pkgs/id/examples/flock-view/simulator/saves.test.mjs"
+      ],
+      "invocation": "node --test pkgs/id/examples/flock-view/simulator/engine.test.mjs pkgs/id/examples/flock-view/simulator/saves.test.mjs",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.roc-web-wasm.runtime-contracts",
+      "paths": [
+        "pkgs/id/examples/roc-web-wasm/test/embed-cap-bridge.test.mjs",
+        "pkgs/id/examples/roc-web-wasm/test/live-controls.test.mjs",
+        "pkgs/id/examples/roc-web-wasm/test/live-session-timing.test.mjs",
+        "pkgs/id/examples/roc-web-wasm/test/renderer-url-color.test.mjs",
+        "pkgs/id/examples/roc-web-wasm/test/run-effects.test.mjs",
+        "pkgs/id/examples/roc-web-wasm/test/runtime.test.mjs"
+      ],
+      "invocation": "node --test pkgs/id/examples/roc-web-wasm/test/embed-cap-bridge.test.mjs pkgs/id/examples/roc-web-wasm/test/live-controls.test.mjs pkgs/id/examples/roc-web-wasm/test/live-session-timing.test.mjs pkgs/id/examples/roc-web-wasm/test/renderer-url-color.test.mjs pkgs/id/examples/roc-web-wasm/test/run-effects.test.mjs pkgs/id/examples/roc-web-wasm/test/runtime.test.mjs",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.hosted-worker.outside-package-list",
+      "paths": [
+        "pkgs/id/hosted-worker/test/admission-gate-scale-2046z.test.ts",
+        "pkgs/id/hosted-worker/test/bridge-admission-scale-2202z.test.ts",
+        "pkgs/id/hosted-worker/test/bridge-admission.test.ts",
+        "pkgs/id/hosted-worker/test/bridge-auth.test.ts",
+        "pkgs/id/hosted-worker/test/currency-crypto.test.ts",
+        "pkgs/id/hosted-worker/test/d1-drain-scale-1946z.test.ts",
+        "pkgs/id/hosted-worker/test/export-scale.test.ts",
+        "pkgs/id/hosted-worker/test/gc-sweep-scale-2046z.test.ts",
+        "pkgs/id/hosted-worker/test/migration-control-scale-1946z.test.ts",
+        "pkgs/id/hosted-worker/test/migration-fence-scale-2046z.test.ts",
+        "pkgs/id/hosted-worker/test/publish-index-scale-2202z.test.ts",
+        "pkgs/id/hosted-worker/test/range-index-scale-2202z.test.ts",
+        "pkgs/id/hosted-worker/test/registry-stamp-scale-1946z.test.ts",
+        "pkgs/id/hosted-worker/test/routing-scale-2202z.test.ts",
+        "pkgs/id/hosted-worker/test/storage-contract-hardening.test.ts",
+        "pkgs/id/hosted-worker/test/sync-coord-scale-2046z.test.ts",
+        "pkgs/id/hosted-worker/test/tenant-worker-transfer.test.ts",
+        "pkgs/id/hosted-worker/test/usage-meter-scale-1946z.test.ts"
+      ],
+      "invocation": "node --experimental-transform-types --test pkgs/id/hosted-worker/test/admission-gate-scale-2046z.test.ts pkgs/id/hosted-worker/test/bridge-admission-scale-2202z.test.ts pkgs/id/hosted-worker/test/bridge-admission.test.ts pkgs/id/hosted-worker/test/bridge-auth.test.ts pkgs/id/hosted-worker/test/currency-crypto.test.ts pkgs/id/hosted-worker/test/d1-drain-scale-1946z.test.ts pkgs/id/hosted-worker/test/export-scale.test.ts pkgs/id/hosted-worker/test/gc-sweep-scale-2046z.test.ts pkgs/id/hosted-worker/test/migration-control-scale-1946z.test.ts pkgs/id/hosted-worker/test/migration-fence-scale-2046z.test.ts pkgs/id/hosted-worker/test/publish-index-scale-2202z.test.ts pkgs/id/hosted-worker/test/range-index-scale-2202z.test.ts pkgs/id/hosted-worker/test/registry-stamp-scale-1946z.test.ts pkgs/id/hosted-worker/test/routing-scale-2202z.test.ts pkgs/id/hosted-worker/test/storage-contract-hardening.test.ts pkgs/id/hosted-worker/test/sync-coord-scale-2046z.test.ts pkgs/id/hosted-worker/test/tenant-worker-transfer.test.ts pkgs/id/hosted-worker/test/usage-meter-scale-1946z.test.ts",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "These paths are absent from the explicit npm test list. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.scripts.asset-catalog",
+      "paths": ["pkgs/id/scripts/test_app_genres_and_icons.py"],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_app_genres_and_icons.py'",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.scripts.proposal-readback",
+      "paths": ["pkgs/id/scripts/test_proposal_readback.py"],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_proposal_readback.py'",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.scripts.roc-package-contracts",
+      "paths": [
+        "pkgs/id/scripts/test_roc_app_packaging_parity.py",
+        "pkgs/id/scripts/test_roc_package_conformance.py",
+        "pkgs/id/scripts/test_roc_wasm_budget.py",
+        "pkgs/id/scripts/test_roc_wasm_budget_report.py",
+        "pkgs/id/scripts/test_roc_wasm_provenance.py"
+      ],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_roc_app_packaging_parity.py' && python3 -m unittest discover -s pkgs/id/scripts -p 'test_roc_package_conformance.py' && python3 -m unittest discover -s pkgs/id/scripts -p 'test_roc_wasm_budget.py' && python3 -m unittest discover -s pkgs/id/scripts -p 'test_roc_wasm_budget_report.py' && python3 -m unittest discover -s pkgs/id/scripts -p 'test_roc_wasm_provenance.py'",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.scripts.release-verifiers",
+      "paths": [
+        "pkgs/id/scripts/test_verify_explorer_release_pair.py",
+        "pkgs/id/scripts/test_verify_release_artifacts.py"
+      ],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_verify_explorer_release_pair.py' && python3 -m unittest discover -s pkgs/id/scripts -p 'test_verify_release_artifacts.py'",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.scripts.wasm-size",
+      "paths": ["pkgs/id/scripts/test_wasm_size_budget.py"],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_wasm_size_budget.py'",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.launchpad.release-cutover",
+      "paths": ["pkgs/id/tests/launchpad-release-cutover.test.mjs"],
+      "invocation": "node --test pkgs/id/tests/launchpad-release-cutover.test.mjs",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.apps.portable-and-offline",
+      "paths": [
+        "pkgs/id/tests/test_atlas_shelf_portable.py",
+        "pkgs/id/tests/test_meeting_handoff_rollback.py",
+        "pkgs/id/tests/test_study_offline_receipt.py"
+      ],
+      "invocation": "python3 -m unittest discover -s pkgs/id/tests -p 'test_atlas_shelf_portable.py' && python3 -m unittest discover -s pkgs/id/tests -p 'test_meeting_handoff_rollback.py' && python3 -m unittest discover -s pkgs/id/tests -p 'test_study_offline_receipt.py'",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [6185],
+      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
     {
       "id": "id.atlas-notes.web-annotation",
       "paths": ["pkgs/id/apps/atlas-notes/verify_web_annotation.py"],
@@ -114,7 +388,11 @@
     },
     {
       "id": "id.meeting-planner.python",
-      "paths": ["pkgs/id/apps/meeting-planner/test_meeting.py", "pkgs/id/apps/meeting-planner/test_selection.py"],
+      "paths": [
+        "pkgs/id/apps/meeting-planner/test_meeting.py",
+        "pkgs/id/apps/meeting-planner/test_selection.py",
+        "pkgs/id/apps/meeting-planner/test_handoffs.py"
+      ],
       "invocation": "python3 -I -m unittest discover -s pkgs/id/apps/meeting-planner -p 'test_*.py' -v",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -299,7 +577,7 @@
     },
     {
       "id": "id.meeting-planner.browser",
-      "paths": ["pkgs/id/e2e/meeting-planner/hosts.spec.ts"],
+      "paths": ["pkgs/id/e2e/meeting-planner/hosts.spec.ts", "pkgs/id/e2e/meeting-planner/handoffs.spec.ts"],
       "invocation": "cd pkgs/id/e2e && bun ./node_modules/@playwright/test/cli.js test -c meeting-planner.config.ts",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -690,11 +968,14 @@
         "pkgs/id/scripts/test_roc_package_import_policy.py",
         "pkgs/id/scripts/roc_app_host_shape.py",
         "pkgs/id/scripts/test_roc_app_host_shape.py",
+        "pkgs/id/scripts/roc_changed_scope.py",
+        "pkgs/id/scripts/test_roc_changed_scope.py",
         "pkgs/id/scripts/roc_shared_helper_guard.py",
         "pkgs/id/scripts/test_roc_shared_helper_guard.py",
         "pkgs/id/apps/seed-germination-planner/**",
         "pkgs/id/packages/**",
         "pkgs/id/examples/roc-kit-starter/**",
+        "pkgs/id/examples/roc-kit-game/**",
         "pkgs/id/apps/stitch-row-counter/**"
       ],
       "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc, packages/id-journal/tests/package.roc, packages/id-ui/tests/package.roc, portable kit consumers, Stitch & Row Counter and other generated app and utility cores, the documented zero-dependency package import guard, the shared-helper copy guard, the app host shape check and generated host ABI drift gate",
@@ -868,7 +1149,7 @@
       "id": "id.examples.flock-component.contract",
       "paths": [
         "pkgs/id/examples/flock-component/Cargo.toml",
-        "pkgs/id/examples/flock-component/Cargo.lock",
+        "pkgs/id/Cargo.lock",
         "pkgs/id/examples/flock-component/src/**",
         "pkgs/id/examples/flock-component/wit/**"
       ],
@@ -881,7 +1162,7 @@
       },
       "status": "mapped",
       "related_issues": [22774],
-      "notes": "Standalone optional Wasmtime component contract; bindgen parses the WIT world and unit tests check bounded, contiguous tick-batch validation. It does not yet instantiate or compare a component guest."
+      "notes": "Workspace member using the shared lockfile. Optional Wasmtime component contract; bindgen parses the WIT world and unit tests check bounded, contiguous tick-batch validation. It does not yet instantiate or compare a component guest."
     },
     {
       "id": "id.examples.zig-sdk",
@@ -920,9 +1201,21 @@
         "pkgs/id/crates/id-platform-html/tests/*.rs",
         "pkgs/id/crates/id-platform-gemini/tests/*.rs",
         "pkgs/id/crates/id-worlds/src/shell_listing/tests/*.rs",
-        "pkgs/id/crates/id-worlds/src/world_blob_authorization.rs"
+        "pkgs/id/crates/id-worlds/src/world_blob_authorization.rs",
+        "pkgs/id/crates/id-cli/tests/*.rs",
+        "pkgs/id/crates/id-config/tests/*.rs",
+        "pkgs/id/crates/id-directory/tests/*.rs",
+        "pkgs/id/crates/id-grants/tests/*.rs",
+        "pkgs/id/crates/id-groups/tests/*.rs",
+        "pkgs/id/crates/id-import-atproto/tests/*.rs",
+        "pkgs/id/crates/id-import-notion/tests/*.rs",
+        "pkgs/id/crates/id-platform-gopher/tests/*.rs",
+        "pkgs/id/crates/id-render/tests/*.rs",
+        "pkgs/id/crates/id-sync/tests/*.rs",
+        "pkgs/id/crates/id-transport-nats/tests/*.rs",
+        "pkgs/id/crates/id-store/tests/graph_index_secondary/transactional_recovery.rs"
       ],
-      "invocation": "cargo nextest run --all-features -E 'not test(serve_tests)' (test-sandbox flake check; default pkgs/id workspace members)",
+      "invocation": "cd pkgs/id && cargo test --locked --profile ci-check --features web,sandbox-exec,ssh,world-state -- --skip serve_tests",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "full-flake-check / Run full nix flake check",
@@ -930,7 +1223,7 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "The listed crates are default workspace members. pkgs/id/justfile test-sandbox invokes cargo nextest over all features; id-check.yml runs the full flake check containing test-sandbox. id-worlds/src/shell_listing/tests is a unit-test module compiled by the same lib target. Non-default workspace members are deliberately excluded from this group."
+      "notes": "The id-web runtime derivation's check phase runs Cargo from the workspace root with the web variant features and no package selector. These are default members. The nested transactional_recovery module is included by graph_index_secondary.rs. This mapping describes target discovery, not a passing verdict or coverage of serve_tests."
     },
     {
       "id": "id.web.playwright",
@@ -1137,7 +1430,10 @@
     },
     {
       "id": "id.rust.id-hw-shell.integration",
-      "paths": ["pkgs/id/crates/id-hw-shell/tests/live_wake.rs"],
+      "paths": [
+        "pkgs/id/crates/id-hw-shell/tests/live_wake.rs",
+        "pkgs/id/crates/id-hw-shell/tests/hw_shell_contract.rs"
+      ],
       "invocation": "nix flake check ./pkgs/id (check test-hw-shell runs cargo nextest -p id-hw-shell)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",

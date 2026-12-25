@@ -8,7 +8,12 @@ Measurements are whole millimetres and counts are whole numbers. Estimated count
 
 ## Platforms and build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/stitch-row-counter` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/stitch-row-counter-web.wasm"`.
+Declared in `app.toml` (`id = "stitch-row-counter"`, `name = "Stitch & Row Counter"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/stitch-row-counter"`):
+
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/stitch-row-counter-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`)
+- **Tests & build scripts:** 34 inline `expect` tests in `core/App.roc`; `web/build.sh`, `verify.sh`, `verify-browser.sh`, and `verify.test.mjs` are checked in (`program/main.roc` and `stdio/main.roc` exist, while standalone `program/build.sh` and `stdio/build.sh` scripts are not checked in yet)
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
