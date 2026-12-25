@@ -432,3 +432,214 @@ test("oracle: createVirtualStick normalizes omitted pointerId to 0 across move a
 
   stick.destroy();
 });
+
+test("oracle: createVirtualStick aborts applyState when onChange synchronously calls reset()", () => {
+  const { doc, win, makeNode } = makeFakeDom();
+  const container = makeNode("div");
+  const changes = [];
+  const steps = [];
+  const stick = createVirtualStick({
+    container,
+    mode: "4way",
+    repeatMs: 60,
+    initialDelayMs: 100,
+    onChange(st) {
+      changes.push(st.sector);
+      if (st.sector !== null) stick.reset();
+    },
+    onStep(sector) {
+      steps.push(sector);
+    },
+  });
+
+  stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 215, clientY: 260 });
+  assert.deepEqual(changes, ["e", null]);
+  assert.deepEqual(steps, [], "onChange->reset() must suppress onStep");
+  assert.equal(win.pendingTimers(), 0, "onChange->reset() must leave zero active timers");
+  assert.equal("held" in stick.element.dataset, false, "neutral held state preserved");
+  assert.equal(stick.element.childNodes[0].style.transform, "", "knob reset to neutral");
+  assert.equal(win.listenerCount(), 0, "global listeners detached");
+  assert.equal(doc.listenerCount(), 0, "document listeners detached");
+
+  win.advance(500);
+  assert.deepEqual(steps, [], "advancing clock after onChange->reset() emits zero steps");
+  assert.equal(win.pendingTimers(), 0);
+  stick.destroy();
+});
+
+test("oracle: createVirtualStick aborts applyState with zero leaks when onChange synchronously calls destroy()", () => {
+  const { doc, win, makeNode } = makeFakeDom();
+  const container = makeNode("div");
+  const changes = [];
+  const steps = [];
+  const stick = createVirtualStick({
+    container,
+    mode: "4way",
+    repeatMs: 60,
+    initialDelayMs: 100,
+    onChange(st) {
+      changes.push(st.sector);
+      if (st.sector !== null) stick.destroy();
+    },
+    onStep(sector) {
+      steps.push(sector);
+    },
+  });
+
+  stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 215, clientY: 260 });
+  assert.deepEqual(changes, ["e", null]);
+  assert.deepEqual(steps, [], "onChange->destroy() must suppress onStep");
+  assert.equal(win.pendingTimers(), 0, "onChange->destroy() must leave zero active timers");
+  assert.equal(win.listenerCount(), 0, "zero leaked window listeners");
+  assert.equal(doc.listenerCount(), 0, "zero leaked document listeners");
+  assert.equal(stick.element.listenerCount(), 0, "zero leaked element listeners");
+
+  win.advance(500);
+  assert.deepEqual(steps, []);
+  assert.equal(win.pendingTimers(), 0);
+});
+
+test("oracle: createVirtualStick aborts onStep and clears timers when onChange flips active() to false", () => {
+  const { win, makeNode } = makeFakeDom();
+  const container = makeNode("div");
+  let enabled = true;
+  const steps = [];
+  const stick = createVirtualStick({
+    container,
+    mode: "4way",
+    repeatMs: 60,
+    initialDelayMs: 100,
+    active: () => enabled,
+    onChange(st) {
+      if (st.sector === "e") enabled = false;
+    },
+    onStep(sector) {
+      steps.push(sector);
+    },
+  });
+
+  // Case 1: initial pointerdown flips active() -> false inside onChange
+  stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 215, clientY: 260 });
+  assert.deepEqual(steps, [], "onChange flipping active() to false must prevent onStep");
+  assert.equal(win.pendingTimers(), 0, "onChange flipping active() to false must leave zero active timers");
+  win.advance(500);
+  assert.deepEqual(steps, []);
+  assert.equal(win.pendingTimers(), 0);
+  stick.reset();
+
+  // Case 2: active repeat on "n", then pointermove to "e" flips active() -> false inside onChange
+  enabled = true;
+  stick.element.dispatch("pointerdown", { pointerId: 2, button: 0, clientX: 160, clientY: 205 });
+  assert.deepEqual(steps, ["n"]);
+  assert.equal(win.pendingTimers(), 1);
+  stick.element.dispatch("pointermove", { pointerId: 2, clientX: 215, clientY: 260 });
+  assert.deepEqual(steps, ["n"], "new sector step suppressed when active() flipped false");
+  assert.equal(win.pendingTimers(), 0, "prior repeat timer cancelled immediately");
+  win.advance(500);
+  assert.deepEqual(steps, ["n"]);
+  stick.destroy();
+});
+
+test("oracle: createVirtualStick schedules zero zombie repeat timers when onStep calls reset(), destroy(), or disables active()", () => {
+  // (a) onStep calls reset() on initial step
+  {
+    const { doc, win, makeNode } = makeFakeDom();
+    const container = makeNode("div");
+    const steps = [];
+    const stick = createVirtualStick({
+      container,
+      mode: "4way",
+      repeatMs: 60,
+      initialDelayMs: 100,
+      onStep(sector) {
+        steps.push(sector);
+        stick.reset();
+      },
+    });
+    stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 215, clientY: 260 });
+    assert.deepEqual(steps, ["e"]);
+    assert.equal(win.pendingTimers(), 0, "onStep->reset() must schedule zero repeat timers");
+    assert.equal(win.listenerCount(), 0);
+    assert.equal(doc.listenerCount(), 0);
+    win.advance(500);
+    assert.deepEqual(steps, ["e"]);
+    stick.destroy();
+  }
+
+  // (b) onStep calls destroy() on initial step
+  {
+    const { doc, win, makeNode } = makeFakeDom();
+    const container = makeNode("div");
+    const steps = [];
+    const stick = createVirtualStick({
+      container,
+      mode: "4way",
+      repeatMs: 60,
+      initialDelayMs: 100,
+      onStep(sector) {
+        steps.push(sector);
+        stick.destroy();
+      },
+    });
+    stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 215, clientY: 260 });
+    assert.deepEqual(steps, ["e"]);
+    assert.equal(win.pendingTimers(), 0, "onStep->destroy() must schedule zero repeat timers");
+    assert.equal(win.listenerCount(), 0);
+    assert.equal(doc.listenerCount(), 0);
+    assert.equal(stick.element.listenerCount(), 0);
+    win.advance(500);
+    assert.deepEqual(steps, ["e"]);
+  }
+
+  // (c) onStep calls reset() during a repeat tick
+  {
+    const { win, makeNode } = makeFakeDom();
+    const container = makeNode("div");
+    const steps = [];
+    const stick = createVirtualStick({
+      container,
+      mode: "4way",
+      repeatMs: 60,
+      initialDelayMs: 100,
+      onStep(sector) {
+        steps.push(sector);
+        if (steps.length === 2) stick.reset();
+      },
+    });
+    stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 215, clientY: 260 });
+    assert.deepEqual(steps, ["e"]);
+    assert.equal(win.pendingTimers(), 1);
+    win.advance(100);
+    assert.deepEqual(steps, ["e", "e"]);
+    assert.equal(win.pendingTimers(), 0, "repeat onStep->reset() must not schedule next tick");
+    win.advance(500);
+    assert.deepEqual(steps, ["e", "e"]);
+    stick.destroy();
+  }
+
+  // (d) onStep flips active() to false on initial step
+  {
+    const { win, makeNode } = makeFakeDom();
+    const container = makeNode("div");
+    let enabled = true;
+    const steps = [];
+    const stick = createVirtualStick({
+      container,
+      mode: "4way",
+      repeatMs: 60,
+      initialDelayMs: 100,
+      active: () => enabled,
+      onStep(sector) {
+        steps.push(sector);
+        enabled = false;
+      },
+    });
+    stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 215, clientY: 260 });
+    assert.deepEqual(steps, ["e"]);
+    assert.equal(win.pendingTimers(), 0, "onStep flipping active() to false must not schedule repeat timer");
+    win.advance(500);
+    assert.deepEqual(steps, ["e"]);
+    stick.destroy();
+  }
+});
+

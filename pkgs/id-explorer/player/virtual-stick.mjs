@@ -287,6 +287,7 @@ export function createVirtualStick({
   let wasConnected = false;
   let destroyed = false;
   let timer = null;
+  let epoch = 0;
   let current = zeroState();
   let lastSector = null;
   let lastEvent = null;
@@ -348,23 +349,32 @@ export function createVirtualStick({
     const delay = first
       ? Math.max(0, resolveNumber(initialDelayMs, 240))
       : rate;
+    const gen = epoch;
     timer = setTimer(() => {
       timer = null;
+      if (gen !== epoch) return;
       if (!canRun() || !lastSector) {
         reset();
         return;
       }
       onStep(lastSector, current);
+      if (gen !== epoch || !canRun()) return;
       scheduleRepeat(false);
     }, delay);
   }
 
   function applyState(next, radius) {
+    const gen = epoch;
     const changed = !sameState(current, next);
     current = next;
     updateKnob(next, radius);
     if (changed && typeof onChange === "function") {
       onChange(next);
+    }
+    if (gen !== epoch) return;
+    if (!canRun()) {
+      stopTimer();
+      return;
     }
     if (typeof onStep === "function") {
       if (next.sector === null) {
@@ -372,7 +382,13 @@ export function createVirtualStick({
         stopTimer();
       } else if (next.sector !== lastSector) {
         lastSector = next.sector;
+        stopTimer();
         onStep(next.sector, next);
+        if (gen !== epoch) return;
+        if (!canRun()) {
+          stopTimer();
+          return;
+        }
         scheduleRepeat(true);
       }
     }
@@ -409,11 +425,13 @@ export function createVirtualStick({
   }
 
   function reset() {
+    epoch += 1;
     stopTimer();
     const pid = pointerId;
     pointerId = null;
     wasConnected = false;
     lastSector = null;
+    lastEvent = null;
     detachGlobals();
     setHeld(false);
     if (pid !== null && typeof element.releasePointerCapture === "function") {
@@ -433,18 +451,18 @@ export function createVirtualStick({
   }
 
   function onPointerMove(e) {
-    if (e === lastEvent) return;
-    lastEvent = e;
     const pid = e.pointerId ?? 0;
     if (pointerId === null || pid !== pointerId) return;
+    if (e === lastEvent) return;
+    lastEvent = e;
     evaluatePointer(e);
   }
 
   function onPointerEnd(e) {
-    if (e === lastEvent) return;
-    lastEvent = e;
     const pid = e.pointerId ?? 0;
     if (pointerId === null || pid !== pointerId) return;
+    if (e === lastEvent) return;
+    lastEvent = e;
     reset();
   }
 
@@ -512,7 +530,9 @@ export function createVirtualStick({
   function destroy() {
     if (destroyed) return;
     destroyed = true;
+    epoch += 1;
     reset();
+    lastEvent = null;
     if (elementAbort) elementAbort.abort();
     clearBag(elementBag);
     element.remove?.();

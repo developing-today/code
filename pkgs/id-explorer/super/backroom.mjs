@@ -348,6 +348,7 @@ function pool(root,api) {
   let repeatDelay=null, repeatTick=null, repeatPointer=null
   let balls=rack().balls
   const hostWindow=globalThis.window
+  const hostDocument=hostWindow?.document || globalThis.document
   const extraButtons=[aimLeft,aimRight,fineButton,nudgeUp,nudgeLeft,nudgeDown,nudgeRight].filter(Boolean)
   const onRepeatWindowEnd=e=>{
     if (repeatPointer!==null && (e?.pointerId===undefined || e.pointerId===repeatPointer)) stopRepeat()
@@ -404,11 +405,18 @@ function pool(root,api) {
     else ctx.setTransform(2,0,0,2,0,0)
     draw()
   }
+  const onVisibilityChange=()=>{
+    if (hostDocument?.hidden) stopRepeat()
+  }
   portrait.addEventListener('change',orient)
   hostWindow?.addEventListener?.('blur',stopRepeat)
+  hostWindow?.addEventListener?.('pagehide',stopRepeat)
+  hostDocument?.addEventListener?.('visibilitychange',onVisibilityChange)
   api.onClose(()=>{
     portrait.removeEventListener('change',orient)
     hostWindow?.removeEventListener?.('blur',stopRepeat)
+    hostWindow?.removeEventListener?.('pagehide',stopRepeat)
+    hostDocument?.removeEventListener?.('visibilitychange',onVisibilityChange)
     stopRepeat()
   })
   const accept=(s,localFrames,{keepRepeat=false}={})=>{

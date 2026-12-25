@@ -989,3 +989,154 @@ test('ORA-BR-POOL-EDIT-DPAD • quick tap writes once with zero leaked timers, h
   for(const set of winListeners.values()) assert.equal(set.size,0,'zero leaked window listeners after close')
 })
 
+test('ORA-BR-POOL-REPEAT-VISIBILITY-PAGEHIDE • Pool hold-repeat stops on document visibilitychange (hidden) and window pagehide and removes all listeners on close',t=>{
+  const oldDoc=Object.getOwnPropertyDescriptor(globalThis,'document')
+  const oldWin=Object.getOwnPropertyDescriptor(globalThis,'window')
+  const oldMM=Object.getOwnPropertyDescriptor(globalThis,'matchMedia')
+  const oldOpt=Object.getOwnPropertyDescriptor(globalThis,'Option')
+  const oldRAF=Object.getOwnPropertyDescriptor(globalThis,'requestAnimationFrame')
+  const oldCAF=Object.getOwnPropertyDescriptor(globalThis,'cancelAnimationFrame')
+  const oldST=Object.getOwnPropertyDescriptor(globalThis,'setTimeout')
+  const oldCT=Object.getOwnPropertyDescriptor(globalThis,'clearTimeout')
+  const oldSI=Object.getOwnPropertyDescriptor(globalThis,'setInterval')
+  const oldCI=Object.getOwnPropertyDescriptor(globalThis,'clearInterval')
+  const winListeners=new Map(), docListeners=new Map()
+  const addTo=(map,ev,fn)=>{if(!map.has(ev))map.set(ev,new Set());map.get(ev).add(fn)}
+  const rmFrom=(map,ev,fn)=>{map.get(ev)?.delete(fn)}
+  const fireFrom=(map,ev,e)=>{for(const fn of [...(map.get(ev)||[])])fn(e)}
+  let nextTimer=1,now=0
+  const timeouts=new Map(),intervals=new Map()
+  const advance=ms=>{
+    const end=now+ms
+    while(true){
+      let pick=null
+      for(const [id,item] of timeouts) if(item.at<=end && (!pick || item.at<pick.at)) pick={kind:'to',id,at:item.at,fn:item.fn}
+      for(const [id,item] of intervals) if(item.at<=end && (!pick || item.at<pick.at)) pick={kind:'iv',id,at:item.at,fn:item.fn,ms:item.ms}
+      if(!pick) break
+      now=pick.at
+      if(pick.kind==='to'){ timeouts.delete(pick.id); pick.fn() }
+      else { const iv=intervals.get(pick.id); if(iv){ iv.at=now+iv.ms; pick.fn() } }
+    }
+    now=end
+  }
+  const makeBtn=()=>({
+    disabled:false,hidden:false,textContent:'',
+    setAttribute(){},
+    setPointerCapture(){throw Error('NotFoundError')}
+  })
+  const ctx=new Proxy({canvas:{width:1360,height:848},createRadialGradient:()=>({addColorStop(){}})},{get:(o,k)=>o[k]??(()=>{})})
+  const canvas={
+    width:1360,height:848,classList:{toggle(){}},
+    getContext:()=>ctx,
+    getBoundingClientRect:()=>({left:0,top:0,width:680,height:424}),
+    setPointerCapture(){throw Error('NotFoundError')}
+  }
+  const bySel={
+    canvas,
+    '[data-hit]':makeBtn(),
+    '[data-edit]':makeBtn(),
+    '[data-rack]':makeBtn(),
+    '[data-aim-controls]':{hidden:false},
+    '[data-aim="-1"]':makeBtn(),
+    '[data-aim="1"]':makeBtn(),
+    '[data-fine]':makeBtn(),
+    '[data-edit-pad]':{hidden:true},
+    '[data-nudge="up"]':makeBtn(),
+    '[data-nudge="left"]':makeBtn(),
+    '[data-nudge="down"]':makeBtn(),
+    '[data-nudge="right"]':makeBtn(),
+    input:{value:'85',parentNode:{hidden:false}},
+    select:{value:'0',hidden:true,add(){}}
+  }
+  const root={innerHTML:'',className:'',querySelector:s=>bySel[s]}
+  const closers=[],writes=[]
+  const fakeDoc={
+    hidden:false,
+    createElement:tag=>tag==='div'?root:{textContent:''},
+    addEventListener:(ev,fn)=>addTo(docListeners,ev,fn),
+    removeEventListener:(ev,fn)=>rmFrom(docListeners,ev,fn),
+  }
+  const fakeWin={
+    document:fakeDoc,
+    addEventListener:(ev,fn)=>addTo(winListeners,ev,fn),
+    removeEventListener:(ev,fn)=>rmFrom(winListeners,ev,fn),
+  }
+  Object.defineProperty(globalThis,'document',{value:fakeDoc,configurable:true})
+  Object.defineProperty(globalThis,'window',{value:fakeWin,configurable:true})
+  Object.defineProperty(globalThis,'matchMedia',{value:()=>({matches:false,addEventListener(){},removeEventListener(){}}),configurable:true})
+  Object.defineProperty(globalThis,'Option',{value:function(label,value){this.label=label;this.value=value},configurable:true})
+  Object.defineProperty(globalThis,'requestAnimationFrame',{value:()=>1,configurable:true})
+  Object.defineProperty(globalThis,'cancelAnimationFrame',{value(){},configurable:true})
+  Object.defineProperty(globalThis,'setTimeout',{value:(fn,ms=0)=>{const id=nextTimer++;timeouts.set(id,{fn,at:now+Math.max(0,ms)});return id},configurable:true})
+  Object.defineProperty(globalThis,'clearTimeout',{value:id=>{timeouts.delete(id)},configurable:true})
+  Object.defineProperty(globalThis,'setInterval',{value:(fn,ms=1)=>{const id=nextTimer++;intervals.set(id,{fn,ms:Math.max(1,ms),at:now+Math.max(1,ms)});return id},configurable:true})
+  Object.defineProperty(globalThis,'clearInterval',{value:id=>{intervals.delete(id)},configurable:true})
+  t.after(()=>{
+    for(const fn of closers)fn()
+    for(const [k,d] of [['document',oldDoc],['window',oldWin],['matchMedia',oldMM],['Option',oldOpt],['requestAnimationFrame',oldRAF],['cancelAnimationFrame',oldCAF],['setTimeout',oldST],['clearTimeout',oldCT],['setInterval',oldSI],['clearInterval',oldCI]]){
+      if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]
+    }
+  })
+
+  backroom('pool',{
+    panel:()=>({append(){}}),
+    read:()=>rack(),
+    write:(k,v)=>{writes.push([k,v]);return true},
+    watch(){},
+    sound(){},
+    onClose:fn=>closers.push(fn)
+  })
+  bySel['[data-edit]'].onclick()
+  const nudgeRight=bySel['[data-nudge="right"]']
+
+  // (a) visibilitychange with hidden=false must NOT cancel active repeat; hidden=true MUST cancel it.
+  nudgeRight.onpointerdown({button:0,pointerId:10,preventDefault(){}})
+  advance(240+110)
+  assert.equal(intervals.size,1,'repeat interval running before visibilitychange')
+  const writesBeforeVisible=writes.length
+  fakeDoc.hidden=false
+  fireFrom(docListeners,'visibilitychange',{})
+  assert.equal(intervals.size,1,'visibilitychange while visible keeps repeat active')
+  advance(110)
+  assert.equal(writes.length,writesBeforeVisible+1,'repeat continues while document remains visible')
+
+  const writesBeforeHidden=writes.length
+  fakeDoc.hidden=true
+  fireFrom(docListeners,'visibilitychange',{})
+  assert.equal(timeouts.size,0,'visibilitychange hidden clears repeatDelay')
+  assert.equal(intervals.size,0,'visibilitychange hidden clears repeatTick')
+  assert.equal(winListeners.get('pointerup')?.size??0,0,'visibilitychange hidden removes pointerup fallback')
+  advance(500)
+  assert.equal(writes.length,writesBeforeHidden,'zero repeat writes after document becomes hidden')
+  fakeDoc.hidden=false
+
+  // (b) window pagehide stops active hold repeat during both initial delay and running interval.
+  nudgeRight.onpointerdown({button:0,pointerId:11,preventDefault(){}})
+  assert.equal(timeouts.size,1,'initial repeatDelay armed before pagehide')
+  const writesBeforeDelayPagehide=writes.length
+  fireFrom(winListeners,'pagehide',{})
+  assert.equal(timeouts.size,0,'pagehide clears pending repeatDelay')
+  assert.equal(intervals.size,0,'pagehide leaves zero intervals')
+  advance(500)
+  assert.equal(writes.length,writesBeforeDelayPagehide,'zero repeat writes after pagehide during delay')
+
+  nudgeRight.onpointerdown({button:0,pointerId:12,preventDefault(){}})
+  advance(240+110)
+  assert.equal(intervals.size,1,'repeatTick running before pagehide')
+  const writesBeforeTickPagehide=writes.length
+  fireFrom(winListeners,'pagehide',{})
+  assert.equal(timeouts.size,0,'pagehide clears timeout')
+  assert.equal(intervals.size,0,'pagehide clears running repeatTick')
+  assert.equal(winListeners.get('pointerup')?.size??0,0,'pagehide removes pointerup fallback')
+  advance(500)
+  assert.equal(writes.length,writesBeforeTickPagehide,'zero repeat writes after pagehide during interval')
+
+  // (c) api.onClose removes all window (blur, pagehide, pointer*) and document (visibilitychange) listeners.
+  for(const fn of closers.splice(0)) fn()
+  assert.equal(timeouts.size,0)
+  assert.equal(intervals.size,0)
+  for(const [ev,set] of winListeners) assert.equal(set.size,0,`zero leaked window ${ev} listeners after close`)
+  for(const [ev,set] of docListeners) assert.equal(set.size,0,`zero leaked document ${ev} listeners after close`)
+})
+
+

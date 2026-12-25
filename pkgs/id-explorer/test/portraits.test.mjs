@@ -146,3 +146,44 @@ test("oracle: portraitSVG and portraitBackSVG coalesce null and non-object trait
     assert.equal(back, expectedBack);
   }
 });
+
+test("oracle: prototype keys on base/hat/frame/crest produce clean SVG with zero Function.prototype or undefined leaks", async () => {
+  const { portraitBackSVG } = await import("../community/portraits.mjs");
+  const protoKeys = ["toString", "valueOf", "constructor", "__proto__", "hasOwnProperty"];
+  const leakPattern = /function\b|\[native code\]|undefined|NaN/i;
+
+  for (const key of protoKeys) {
+    // All four fields simultaneously set to prototype keys
+    const allProto = { ...first, base: key, hat: key, frame: key, crest: key };
+    const frontAll = portraitSVG(id, allProto);
+    const backAll = portraitBackSVG(id, allProto);
+    assert.ok(frontAll.startsWith("<svg ") && frontAll.endsWith("</svg>"), `front SVG well-formed for ${key}`);
+    assert.ok(backAll.startsWith("<svg ") && backAll.endsWith("</svg>"), `back SVG well-formed for ${key}`);
+    assert.doesNotMatch(frontAll, leakPattern, `front SVG must not leak for ${key}`);
+    assert.doesNotMatch(backAll, leakPattern, `back SVG must not leak for ${key}`);
+    assert.doesNotMatch(frontAll, /id-portrait-trim/, `prototype frame ${key} must not render trim`);
+
+    // Valid frame + prototype crest (specifically exercises badges[crest] lookup)
+    const validFrameProtoCrest = portraitSVG(id, { ...first, frame: "Halo", crest: key });
+    assert.ok(validFrameProtoCrest.startsWith("<svg ") && validFrameProtoCrest.endsWith("</svg>"));
+    assert.match(validFrameProtoCrest, /id-portrait-trim/);
+    assert.doesNotMatch(validFrameProtoCrest, leakPattern, `valid frame + prototype crest ${key} must not leak`);
+
+    // Prototype frame + valid crest (specifically exercises spokes[frame] lookup)
+    const protoFrameValidCrest = portraitSVG(id, { ...first, frame: key, crest: "Star" });
+    assert.ok(protoFrameValidCrest.startsWith("<svg ") && protoFrameValidCrest.endsWith("</svg>"));
+    assert.doesNotMatch(protoFrameValidCrest, /id-portrait-trim/, `prototype frame ${key} must suppress trim`);
+    assert.doesNotMatch(protoFrameValidCrest, leakPattern, `prototype frame ${key} + valid crest must not leak`);
+  }
+
+  // Non-string coercible objects on frame/crest must not bypass string check or throw
+  const coercible = portraitSVG(id, {
+    ...first,
+    frame: { toString: () => "Halo" },
+    crest: { toString: () => "Star" },
+  });
+  assert.ok(coercible.startsWith("<svg ") && coercible.endsWith("</svg>"));
+  assert.doesNotMatch(coercible, /id-portrait-trim/);
+  assert.doesNotMatch(coercible, leakPattern);
+});
+
