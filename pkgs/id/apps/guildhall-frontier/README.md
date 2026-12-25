@@ -14,6 +14,7 @@ Online multiplayer Sandbox RPG showcase combining all three shared Roc libraries
 - **Safe Two-Phase Atomic Escrow Trades**: `trade open`, `offer`, `lock`, `confirm`, `cancel`. Any offer mutation resets **both** locks and confirmations and bumps the revision (bait-and-switch defense); stale revision confirmations are rejected.
 - **Multi-Currency Auction House**: Supports `GOLD`, `GEMS`, and `SHARDS` with listing/sale fee basis points, automatic outbid escrow refunds, instant buyout, expiry settlement, and tag search.
 - **Boss Fights, 1v1 Duels & Team Battles**: Multi-phase **Ashen Colossus** raid boss with telegraphs and deterministic loot, staked 1v1 duels, and squad team battles.
+- **Solo Play, Hint & Progression**: A lone adventurer is joined by the **Guild Vanguard** CPU companion, who strikes after each of their boss attacks, mends them each round, and fills out a solo team battle — so the full quest chain and boss are completable alone. The view always shows live **Score**, the current **Goal**, a **Danger** warning (telegraphs, low HP, late phases, party wipe), a **Hint** naming the next objective, and a `Buttons: [...]` row of complete commands for host default-controls. `hint` repeats the next objective in the notice; after a victory (or a party wipe) `next` revives/heals the party and spawns a harder next-tier Colossus (+90 HP, +6 attack, +1 defense per tier) instead of dead-ending. Aliases (`atk`, `go <zone>`, `q`, `i`, `s`, `heal`, `n`, …) are canonicalised before command-history recording, so snapshot replay is unchanged.
 - **Guilds, Parties, Multi-Channel Chat & DMs**: Invite-only guilds/parties with role permissions and ready-check convergence, plus rate-limited global/trade/zone/guild/party chat and private DMs.
 - **Lossless Save & Graph Telemetry**: `snapshot`/`restore` replay encodes seed and percent-escaped command history; `records` emits valid JSON with `app_result` (`result_kind: "match"`), `active_players`, `market_summary`, boss HP, and `graph` nodes/edges.
 
@@ -26,7 +27,8 @@ Online multiplayer Sandbox RPG showcase combining all three shared Roc libraries
 | Inventory         | `inv`, `equip <item>`, `unequip <slot>`                                                                                                                                         |
 | Atomic Trade      | `trade open <peer>`, `trade offer <gold\|gems\|shards> <n>`, `trade offer item <id> [qty]`, `trade lock`, `trade unlock`, `trade confirm [rev]`, `trade cancel`, `trade status` |
 | Auction House     | `ah list <item> <start> <buyout> [currency] [duration]`, `ah bid <id> <amt>`, `ah buyout <id>`, `ah settle [id]`, `ah search [tag]`, `ah cancel <id>`                           |
-| Combat            | `boss status`, `boss attack`, `boss reset`, `duel challenge <peer> [stake]`, `duel accept`, `duel attack`, `duel forfeit`, `team battle`                                        |
+| Combat            | `boss status`, `boss attack`, `boss reset`, `next` (harder tier after victory/wipe), `duel challenge <peer> [stake]`, `duel accept`, `duel attack`, `duel forfeit`, `team battle`   |
+| Guidance & Aliases | `hint`, `help`; aliases canonicalised before history: `atk`/`attack`/`fight` = `boss attack`, `go <zone>` = `travel <zone>`, `q` = `quest list`, `i` = `inv`, `s`/`look` = `status`, `heal`/`potion` = `use health_potion`, `n` = `next` |
 | Social            | `guild create <id> <name>`, `guild invite <handle>`, `guild join <id>`, `guild ready [on\|off]`, `party ...`, `say <channel> <msg>`, `dm <handle> <msg>`, `chat [channel]`      |
 | Records           | `records`                                                                                                                                                                       |
 
@@ -42,7 +44,7 @@ Declared in `app.toml` and `game/Game.roc`:
 
 ## Verification
 
-Run inside the repo dev shell (e.g., `nix develop ./pkgs/id`); `game/Game.roc` defines 8 inline `expect` tests:
+Run inside the repo dev shell (e.g., `nix develop ./pkgs/id`); `game/Game.roc` defines 13 inline `expect` tests (including solo quest-chain progression with the Vanguard companion, alias canonicalisation with exact snapshot replay, and `next`-tier respawn):
 
 ```bash
 roc test pkgs/id/apps/guildhall-frontier/game/main.roc
