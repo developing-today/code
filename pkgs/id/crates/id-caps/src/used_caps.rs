@@ -2232,6 +2232,16 @@ Cap := { next : U64 }.{
     }
 
     #[test]
+    fn interpolated_serialized_subscription_keeps_its_static_capability() {
+        let used = scan(
+            "init = |_seed| 0\n\nwants = |pace_ms| \"{\\\"v\\\":1,\\\"subscribe\\\":[\\\"time.tick:${pace_ms.to_str()}\\\"],\\\"requests\\\":[]}\"\n",
+        )
+        .unwrap();
+        assert_eq!(used.used(), &names(&["time.tick"]));
+        assert!(used.certified());
+    }
+
+    #[test]
     fn a_subscription_list_is_normalised_by_the_runtime_parser() {
         let used = scan(
             "init = |_seed| 0\n\nwants = |_model| Json.encode(Json.Object([\n\t{ key: \"v\", value: Json.Null },\n\t{ key: \"subscribe\", value: Json.Array([Json.String(\"players\"), Json.String(\"time.tick:5000\")]) },\n]))\n",
