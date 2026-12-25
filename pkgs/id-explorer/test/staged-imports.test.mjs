@@ -15,7 +15,7 @@ const PAGES = ["player", "store", "super", "platforms"];
 function stage(source = script) {
   const dir = mkdtempSync(join(tmpdir(), "staged-imports-"));
   const copies = source.split("\n").map(line => line.trim()).filter(line =>
-    /^(?:mkdir -p "\$dest\/(?:player|store|super|platforms)|cp -r (?:community|platforms\/fixtures)\/|cp (?:player|store|super|platforms|src)\/|cp platforms\/(?:adapters|notices)\/|cp "\$web\/web\/"\{renderer|cp "\$dest\/runtime\.mjs"|cp \.\.\/id\/examples\/roc-web-wasm\/web\/runtime\.mjs)/.test(line));
+    /^(?:mkdir -p .*"\$dest\/platforms|mkdir -p "\$dest\/(?:player|store|super)|cp -r (?:community|platforms\/fixtures)\/|cp (?:player|store|super|platforms|src)\/|cp platforms\/(?:adapters|notices)\/|cp "\$web\/web\/"\{renderer|cp "\$dest\/runtime\.mjs"|cp \.\.\/id\/examples\/roc-web-wasm\/web\/runtime\.mjs)/.test(line));
   execFileSync("bash", ["-euo", "pipefail", "-c",
     'dest="$1"; web=../id/examples/roc-web-wasm; mkdir -p "$dest"/{community,realms}\n' + copies.join("\n"),
     "stage", dir], { cwd: root });
@@ -59,7 +59,7 @@ test("oracle: test/midway-browser.sh stages all static imports of player/player.
   const dir = mkdtempSync(join(tmpdir(), "staged-midway-"));
   try {
     const copies = midwayScript.split("\n").map(line => line.trim()).filter(line =>
-      /^(?:mkdir -p "\$dest\/|cp -r community\/|cp (?:community|tables|starter|player)\/|cp "\$web\/web\/")/.test(line));
+      /^(?:mkdir -p "\$dest\/|cp -r community\/|cp (?:community|tables|starter|player|platforms)\/|cp "\$web\/web\/")/.test(line));
     execFileSync("bash", ["-euo", "pipefail", "-c",
       'dest="$1"; web=../id/examples/roc-web-wasm; mkdir -p "$dest"\n' + copies.join("\n"),
       "stage-midway", dir], { cwd: root });
