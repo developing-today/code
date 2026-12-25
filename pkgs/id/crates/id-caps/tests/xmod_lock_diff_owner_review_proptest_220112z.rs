@@ -17,11 +17,7 @@ use id_caps::owner_review::{
 use proptest::prelude::*;
 
 fn arb_verb() -> impl Strategy<Value = Verb> {
-    prop_oneof![
-        Just(Verb::Enter),
-        Just(Verb::Use),
-        Just(Verb::Speak),
-    ]
+    prop_oneof![Just(Verb::Enter), Just(Verb::Use), Just(Verb::Speak),]
 }
 
 fn arb_role_name() -> impl Strategy<Value = String> {

@@ -18,8 +18,8 @@ use std::collections::BTreeSet;
 use id_caps::declaration::ContractVersion;
 use id_caps::governance::GovernanceScopes;
 use id_caps::platform_context::{
-    CeilingTable, CeilingViolation, ContextError, LibraryManifest, PlatformContext,
-    PlatformTarget, check_library,
+    CeilingTable, CeilingViolation, ContextError, LibraryManifest, PlatformContext, PlatformTarget,
+    check_library,
 };
 use id_caps::transport_suitability::{
     ClientTransport, DeliveryCarrier, LatencyClass, MAX_CARRIER_TIER, MAX_COMFORTABLE_RTT_MS,
