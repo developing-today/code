@@ -1,0 +1,49 @@
+[
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "wasm4/beacon",
+    "systemId": "wasm4",
+    "profileId": "wasm4-v1",
+    "title": "Beacon",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "f5bfd2be3af8450a633270f98960bde11e80627fe113b26d590e7f8ccfccb560",
+    "sizeBytes": 722,
+    "description": "Original clean-room WASM-4 interactive fixture exercising rect, oval, line, hline, vline, text, GAMEPAD1 movement, tone audio events, and trace logging.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/wasm4.json",
+    "quirks": [],
+    "keyMap": {
+      "ArrowLeft": "Left",
+      "ArrowRight": "Right",
+      "ArrowUp": "Up",
+      "ArrowDown": "Down",
+      "z": "Button 1 (ping tone)"
+    },
+    "deepLink": "/try/system/wasm4/cart/beacon/?sha256=f5bfd2be3af8"
+  },
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "wasm4/counter-save",
+    "systemId": "wasm4",
+    "profileId": "wasm4-v1",
+    "title": "Counter Save",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "09aa27bbb7e3d14efeb9745ac10a14472134cfab4c1a4f34df92a9014a6471ee",
+    "sizeBytes": 578,
+    "description": "Original clean-room WASM-4 persistence fixture verifying diskr/diskw 1 KiB save slots, reset persistence, snapshot isolation, and 1bpp blit sprite rendering.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/wasm4.json",
+    "quirks": [],
+    "keyMap": {
+      "z": "Button 1 (increment & save)",
+      "x": "Button 2 (reset counter)"
+    },
+    "deepLink": "/try/system/wasm4/cart/counter-save/?sha256=09aa27bbb7e3"
+  }
+]

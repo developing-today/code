@@ -1,0 +1,70 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import {
+  CARTRIDGE_MANIFEST_SCHEMA,
+  createCartridgeCatalog,
+  validateCartridgeManifest,
+} from "../cartridge-manifest.mjs";
+import { defaultRegistry } from "../system-registry.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const manifestPath = path.resolve(here, "../fixtures/wasm4/manifest.json");
+const schemaPath = path.resolve(here, "../cartridge-manifest.schema.json");
+const fixtures = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+const schema = JSON.parse(fs.readFileSync(schemaPath, "utf8"));
+
+test("fixture manifest matches JSON Schema required keys and validates against wasm4 descriptor (oracle: Contract #2)", () => {
+  assert.equal(schema.properties.schema.const, CARTRIDGE_MANIFEST_SCHEMA);
+  const requiredSet = new Set(schema.required);
+  const wasm4 = defaultRegistry.get("wasm4");
+
+  for (const entry of fixtures) {
+    assert.deepEqual(new Set(Object.keys(entry)), requiredSet);
+    const res = validateCartridgeManifest(entry, wasm4);
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(Object.isFrozen(res.value), true);
+  }
+});
+
+test("validateCartridgeManifest rejects bad sha256, oversized ROM, NC/GPL SPDX, and mismatched deepLink (oracle: Contract #2)", () => {
+  const wasm4 = defaultRegistry.get("wasm4");
+  const base = fixtures[0];
+
+  assert.equal(validateCartridgeManifest({ ...base, sha256: "ABCD" }, wasm4).ok, false);
+  assert.equal(
+    validateCartridgeManifest({ ...base, sizeBytes: wasm4.limits.maxRomBytes + 1 }, wasm4).ok,
+    false
+  );
+  assert.equal(validateCartridgeManifest({ ...base, spdx: "CC-BY-NC-4.0" }, wasm4).ok, false);
+  assert.equal(validateCartridgeManifest({ ...base, spdx: "GPL-3.0-only" }, wasm4).ok, false);
+  assert.equal(
+    validateCartridgeManifest(
+      { ...base, deepLink: "/try/system/wasm4/cart/beacon/?sha256=deadbeefdead" },
+      wasm4
+    ).ok,
+    false
+  );
+  assert.equal(
+    validateCartridgeManifest({ ...base, extraField: true }, wasm4).ok,
+    false
+  );
+});
+
+test("createCartridgeCatalog supports lookup, system filtering, search, and rejects duplicates (oracle: catalog API)", () => {
+  const catalog = createCartridgeCatalog(fixtures, defaultRegistry);
+  assert.equal(catalog.list().length, 2);
+  assert.equal(catalog.get("wasm4/beacon")?.title, "Beacon");
+  assert.equal(catalog.findBySystem("wasm4", "wasm4-v1").length, 2);
+  assert.equal(catalog.findBySystem("wasm4", "other-profile").length, 0);
+  assert.equal(catalog.search({ query: "diskr" }).length, 1);
+  assert.equal(catalog.search({ query: "diskr" })[0].cartridgeId, "wasm4/counter-save");
+
+  assert.throws(
+    () => createCartridgeCatalog([fixtures[0], fixtures[0]], defaultRegistry),
+    /Duplicate cartridgeId/
+  );
+});

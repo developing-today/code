@@ -1,0 +1,277 @@
+// Console Switcher & Deep-Link Route Helpers (Epic #31813 M1).
+//
+// Coordinates safe switching between registered systems/adapters and
+// cartridges while guaranteeing save persistence on exit, clean eject(),
+// and strict per-(systemId, profileId, sha256) save isolation.
+
+import { assertAdapterContract } from "./adapter-contract.mjs";
+import { createMemorySaveStore } from "./save-envelope.mjs";
+
+const KEBAB_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const SHA256_PREFIX_RE = /^[0-9a-f]{8,64}$/;
+
+/**
+ * Build canonical system cabinet route: /try/system/<systemId>/
+ */
+export function buildSystemRoute(systemId) {
+  if (typeof systemId !== "string" || !KEBAB_RE.test(systemId)) {
+    throw new Error(`Invalid systemId for route: ${String(systemId)}`);
+  }
+  return `/try/system/${systemId}/`;
+}
+
+/**
+ * Build canonical cartridge deep link: /try/system/<systemId>/cart/<slug>/?sha256=<prefix>
+ */
+export function buildCartRoute(systemId, slug, sha256Prefix = null) {
+  if (typeof systemId !== "string" || !KEBAB_RE.test(systemId)) {
+    throw new Error(`Invalid systemId for route: ${String(systemId)}`);
+  }
+  if (typeof slug !== "string" || !KEBAB_RE.test(slug)) {
+    throw new Error(`Invalid cartridge slug for route: ${String(slug)}`);
+  }
+  const base = `/try/system/${systemId}/cart/${slug}/`;
+  if (sha256Prefix === null || sha256Prefix === undefined || sha256Prefix === "") {
+    return base;
+  }
+  if (typeof sha256Prefix !== "string" || !SHA256_PREFIX_RE.test(sha256Prefix)) {
+    throw new Error(`Invalid sha256 prefix for route: ${String(sha256Prefix)}`);
+  }
+  return `${base}?sha256=${sha256Prefix}`;
+}
+
+/**
+ * Strictly parse /try/system/<systemId>/[cart/<slug>/][?sha256=<prefix>].
+ * Rejects path traversal, encoded slashes/dots, duplicate query params,
+ * and invalid identifiers.
+ */
+export function parseConsoleRoute(pathname, search = "") {
+  if (typeof pathname !== "string" || !pathname.startsWith("/")) {
+    return { ok: false, reason: "pathname must start with '/'" };
+  }
+  if (/%2e|%2f|%5c|\.\.|\\/i.test(pathname) || /%2e|%2f|%5c|\.\./i.test(search)) {
+    return { ok: false, reason: "route contains forbidden traversal or encoded separator" };
+  }
+
+  const cartMatch = /^\/try\/system\/([^/]+)\/cart\/([^/]+)\/?$/.exec(pathname);
+  const sysMatch = /^\/try\/system\/([^/]+)\/?$/.exec(pathname);
+  if (!cartMatch && !sysMatch) {
+    return { ok: false, reason: "route does not match /try/system/<systemId>/" };
+  }
+
+  const systemId = cartMatch ? cartMatch[1] : sysMatch[1];
+  if (!KEBAB_RE.test(systemId)) {
+    return { ok: false, reason: `invalid systemId in route: ${systemId}` };
+  }
+
+  let slug = null;
+  if (cartMatch) {
+    slug = cartMatch[2];
+    if (!KEBAB_RE.test(slug)) {
+      return { ok: false, reason: `invalid cartridge slug in route: ${slug}` };
+    }
+  }
+
+  let sha256Prefix = null;
+  if (typeof search === "string" && search.length > 0) {
+    const raw = search.startsWith("?") ? search.slice(1) : search;
+    if (raw.length > 0) {
+      const params = new URLSearchParams(raw);
+      for (const key of params.keys()) {
+        if (key !== "sha256") {
+          return { ok: false, reason: `unexpected query parameter: ${key}` };
+        }
+      }
+      if (params.getAll("sha256").length > 1) {
+        return { ok: false, reason: "duplicate sha256 query parameter" };
+      }
+      const val = params.get("sha256");
+      if (val !== null) {
+        if (!SHA256_PREFIX_RE.test(val)) {
+          return { ok: false, reason: "sha256 query parameter must be 8-64 lowercase hex chars" };
+        }
+        sha256Prefix = val;
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    value: Object.freeze({
+      kind: slug ? "cart" : "system",
+      systemId,
+      slug,
+      sha256Prefix,
+    }),
+  };
+}
+
+/**
+ * Create a console switcher coordinating adapters, registry, catalog, and saves.
+ */
+export function createConsoleSwitcher({
+  registry,
+  catalog,
+  adapterFactories = {},
+  saveStore = createMemorySaveStore(),
+}) {
+  if (!registry || typeof registry.get !== "function") {
+    throw new TypeError("createConsoleSwitcher requires a SystemRegistry");
+  }
+  if (!catalog || typeof catalog.findBySystem !== "function") {
+    throw new TypeError("createConsoleSwitcher requires a CartridgeCatalog");
+  }
+
+  let activeSystem = null;
+  let activeAdapter = null;
+  let activeCart = null;
+
+  function saveCurrentIfActive() {
+    if (!activeAdapter || !activeSystem || !activeCart) return null;
+    if (!activeSystem.capabilities.save) return null;
+    const snap = activeAdapter.snapshot();
+    if (snap && snap.ok && snap.envelope) {
+      saveStore.put(snap.envelope);
+      return snap.envelope;
+    }
+    return null;
+  }
+
+  return Object.freeze({
+    getState: () =>
+      Object.freeze({
+        system: activeSystem,
+        adapter: activeAdapter,
+        cartridge: activeCart,
+      }),
+    getSaveStore: () => saveStore,
+    listSupportedCarts(systemId = activeSystem?.systemId ?? null) {
+      if (!systemId) return Object.freeze([]);
+      const sys = registry.get(systemId);
+      if (!sys) return Object.freeze([]);
+      return Object.freeze(catalog.findBySystem(sys.systemId, sys.profileId));
+    },
+    /**
+     * Switch to a target system and cartridge bytes (validated BEFORE tearing down current).
+     */
+    switchTo({ systemId, cartridgeId = null, romBytes }) {
+      const targetSys = registry.get(systemId);
+      if (!targetSys) {
+        return { ok: false, code: "unknown_system", reason: `unknown systemId '${systemId}'` };
+      }
+      if (targetSys.status === "blocked-license" || targetSys.status === "ineligible") {
+        return {
+          ok: false,
+          code: "system_unavailable",
+          reason: `system '${systemId}' is ${targetSys.status}`,
+        };
+      }
+      const factory = adapterFactories[systemId];
+      if (typeof factory !== "function") {
+        return { ok: false, code: "missing_adapter", reason: `no adapter registered for '${systemId}'` };
+      }
+
+      let targetCart = null;
+      if (cartridgeId !== null) {
+        targetCart = catalog.get(cartridgeId);
+        if (!targetCart) {
+          return {
+            ok: false,
+            code: "unknown_cartridge",
+            reason: `unknown cartridgeId '${cartridgeId}'`,
+          };
+        }
+        if (
+          targetCart.systemId !== targetSys.systemId ||
+          targetCart.profileId !== targetSys.profileId
+        ) {
+          return {
+            ok: false,
+            code: "cartridge_system_mismatch",
+            reason: `cartridge '${cartridgeId}' does not match ${targetSys.systemId}/${targetSys.profileId}`,
+          };
+        }
+      }
+
+      const nextAdapter = factory(targetSys);
+      assertAdapterContract(nextAdapter);
+
+      // Validate target ROM BEFORE touching or ejecting the active console.
+      const validation = nextAdapter.validate(romBytes);
+      if (!validation || !validation.ok) {
+        return {
+          ok: false,
+          code: validation?.code || "invalid_rom",
+          reason: validation?.reason || "ROM validation failed",
+        };
+      }
+
+      if (targetCart && validation.sha256 && validation.sha256 !== targetCart.sha256) {
+        return {
+          ok: false,
+          code: "digest_mismatch",
+          reason: `ROM sha256 '${validation.sha256}' does not match manifest '${targetCart.sha256}'`,
+        };
+      }
+
+      // Persist prior save and cleanly stop/eject prior adapter.
+      saveCurrentIfActive();
+      if (activeAdapter) {
+        activeAdapter.pause();
+        activeAdapter.eject();
+      }
+
+      // Load new ROM.
+      const loadRes = nextAdapter.load(romBytes, {
+        cartId: targetCart ? targetCart.cartridgeId : `${targetSys.systemId}/custom`,
+      });
+      if (!loadRes || !loadRes.ok) {
+        activeAdapter = null;
+        activeSystem = null;
+        activeCart = null;
+        return {
+          ok: false,
+          code: loadRes?.code || "load_failed",
+          reason: loadRes?.reason || "adapter failed to load ROM",
+        };
+      }
+
+      activeSystem = targetSys;
+      activeAdapter = nextAdapter;
+      activeCart = targetCart ?? Object.freeze({
+        cartridgeId: `${targetSys.systemId}/custom`,
+        systemId: targetSys.systemId,
+        profileId: targetSys.profileId,
+        sha256: validation.sha256,
+      });
+
+      // Automatically restore an existing matching save if one is present.
+      let restored = false;
+      if (targetSys.capabilities.save && activeCart.sha256) {
+        const existing = saveStore.get(targetSys.systemId, targetSys.profileId, activeCart.sha256);
+        if (existing) {
+          const restoreRes = nextAdapter.restore(existing);
+          restored = Boolean(restoreRes && restoreRes.ok);
+        }
+      }
+
+      return {
+        ok: true,
+        system: activeSystem,
+        cartridge: activeCart,
+        restored,
+      };
+    },
+    saveActive: () => saveCurrentIfActive(),
+    ejectActive() {
+      saveCurrentIfActive();
+      if (activeAdapter) {
+        activeAdapter.pause();
+        activeAdapter.eject();
+      }
+      activeAdapter = null;
+      activeSystem = null;
+      activeCart = null;
+    },
+  });
+}
