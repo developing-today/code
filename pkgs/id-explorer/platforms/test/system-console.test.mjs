@@ -269,3 +269,146 @@ test("system.mjs verifyPinnedEntrySha256 rejects tampered ROMs before adapter.lo
   assert.doesNotMatch(src, /loadCart\(entry,\s*null\)/);
   assert.match(src, /res\.halted === true \|\| res\.records\?\.halted === true/);
 });
+
+test("system.mjs verifyPinnedEntrySha256 and verifyShaPrefix fail closed on empty/missing pins, TOCTOU getters, revoked Proxy, and Symbol prefixes (oracle: R5 F1-R5 & C1 Finding 3)", () => {
+  const realSha = "96c546d1ecc50776a5634562392eb94fec3f1cad888a124103b54fc3f83d44dc";
+  const badSha = "add742f92662743f1db5555317c6bd6f46fcc5a132056c504b9b111ddf99a031";
+
+  // F1-R5: Empty "", null, or omitted entry.sha256 MUST fail closed unconditionally.
+  for (const [label, entry] of [
+    ["empty_string", { cartridgeId: "wasm4/beacon", sha256: "" }],
+    ["null_sha", { cartridgeId: "wasm4/beacon", sha256: null }],
+    ["omitted_sha", { cartridgeId: "wasm4/beacon" }],
+    ["empty_sha_null_digest", { cartridgeId: "wasm4/beacon", sha256: "" }],
+  ]) {
+    const digest = label === "empty_sha_null_digest" ? null : realSha;
+    const res = verifyPinnedEntrySha256(entry, digest, null);
+    assert.equal(res.ok, false, `${label}: expected fail-closed`);
+    assert.match(res.reason, /missing or invalid pinned sha256 metadata/, label);
+  }
+
+  // Missing/null/malformed entry MUST fail closed without throwing.
+  for (const badEntry of [null, undefined, "str", 42, Symbol("entry")]) {
+    const res = verifyPinnedEntrySha256(badEntry, realSha, null);
+    assert.equal(res.ok, false);
+    assert.match(res.reason, /invalid cartridge metadata/);
+  }
+
+  // Revoked Proxy entry MUST fail closed without throwing TypeError.
+  const { proxy: revokedEntry, revoke } = Proxy.revocable(
+    { cartridgeId: "chip8/base-smoke", sha256: realSha },
+    {},
+  );
+  revoke();
+  const revokedRes = verifyPinnedEntrySha256(revokedEntry, realSha, null);
+  assert.equal(revokedRes.ok, false);
+  assert.match(revokedRes.reason, /invalid cartridge metadata/);
+
+  // Throwing sha256 getter MUST fail closed without throwing.
+  const throwingEntry = {
+    cartridgeId: "chip8/throw",
+    get sha256() {
+      throw new Error("boom");
+    },
+  };
+  const throwRes = verifyPinnedEntrySha256(throwingEntry, realSha, null);
+  assert.equal(throwRes.ok, false);
+  assert.match(throwRes.reason, /invalid cartridge metadata/);
+
+  // TOCTOU getter trap: entry.sha256 MUST be read exactly once, defeating flipping getters.
+  let reads = 0;
+  const flippingToBad = {
+    cartridgeId: "chip8/toctou-bad",
+    get sha256() {
+      reads += 1;
+      return reads === 1 ? realSha : badSha;
+    },
+  };
+  const flipBadRes = verifyPinnedEntrySha256(flippingToBad, badSha, null);
+  assert.equal(reads, 1, "expected exactly 1 read of entry.sha256");
+  assert.equal(flipBadRes.ok, false);
+  assert.match(flipBadRes.reason, /pinned sha256 mismatch/);
+
+  let undefReads = 0;
+  const flippingToUndef = {
+    cartridgeId: "chip8/toctou-undef",
+    get sha256() {
+      undefReads += 1;
+      return undefReads === 1 ? realSha : undefined;
+    },
+  };
+  const flipUndefRes = verifyPinnedEntrySha256(flippingToUndef, badSha, null);
+  assert.equal(undefReads, 1, "expected exactly 1 read of entry.sha256");
+  assert.equal(flipUndefRes.ok, false);
+  assert.match(flipUndefRes.reason, /pinned sha256 mismatch/);
+
+  // Hostile Symbol or non-string expectedShaPrefix MUST fail closed without throwing TypeError.
+  const validEntry = { cartridgeId: "chip8/base-smoke", sha256: realSha };
+  for (const hostilePrefix of [Symbol("x"), 123, false, {}, "not-a-hex-prefix", "abc"]) {
+    const res = verifyPinnedEntrySha256(validEntry, realSha, hostilePrefix);
+    assert.equal(res.ok, false);
+    assert.match(res.reason, /invalid deep-link sha256 prefix/);
+
+    const prefixRes = verifyShaPrefix(realSha, hostilePrefix);
+    assert.equal(prefixRes.ok, false);
+    assert.match(prefixRes.reason, /invalid sha256 prefix/);
+  }
+});
+
+test("all 64 bundled cartridges across all 20 systems carry valid 64-hex sha256 pins that pass verifyPinnedEntrySha256 (oracle: R6 20/20 zero regression)", () => {
+  const shaRe = /^[0-9a-f]{64}$/;
+  const seenCarts = new Set();
+
+  // 3 CHIP-8 family smoke fixtures + 40 CC0-1.0 archive cartridges = 43.
+  const chip8Manifest = JSON.parse(
+    fs.readFileSync(path.join(platformsDir, "fixtures/chip8/manifest.json"), "utf8"),
+  );
+  for (const entry of chip8Manifest) {
+    assert.match(entry.sha256, shaRe, `invalid sha256 for ${entry.cartridgeId}`);
+    assert.equal(verifyPinnedEntrySha256(entry, entry.sha256, null).ok, true);
+    seenCarts.add(entry.cartridgeId);
+  }
+  const chip8Archive = JSON.parse(
+    fs.readFileSync(path.join(platformsDir, "notices/chip8-archive.json"), "utf8"),
+  );
+  for (const entry of chip8Archive.cartridges) {
+    assert.match(entry.sha256, shaRe, `invalid sha256 for ${entry.cartridgeId}`);
+    assert.equal(verifyPinnedEntrySha256(entry, entry.sha256, null).ok, true);
+    seenCarts.add(entry.cartridgeId);
+  }
+
+  // 21 standard console positive fixtures across the remaining 17 systems.
+  const stdDirs = [
+    "wasm4",
+    "tic80",
+    "uxn",
+    "zmachine",
+    "glulx",
+    "pico8",
+    "microw8",
+    "pyxel",
+    "vircon32",
+    "liko12",
+    "zzt",
+    "makecode-arcade",
+    "lowres-nx",
+    "nes",
+    "gb",
+    "gba",
+  ];
+  let stdCount = 0;
+  for (const dir of stdDirs) {
+    const entries = JSON.parse(
+      fs.readFileSync(path.join(platformsDir, `fixtures/${dir}/manifest.json`), "utf8"),
+    );
+    for (const entry of entries) {
+      if (entry?.quirks?.negativeFixture === true) continue;
+      assert.match(entry.sha256, shaRe, `invalid sha256 for ${entry.cartridgeId}`);
+      assert.equal(verifyPinnedEntrySha256(entry, entry.sha256, null).ok, true);
+      seenCarts.add(entry.cartridgeId);
+      stdCount += 1;
+    }
+  }
+  assert.equal(stdCount, 21, "expected 21 positive standard console fixtures");
+  assert.equal(seenCarts.size, 64, "expected 64/64 bundled verified cartridges with valid sha256 pins");
+});

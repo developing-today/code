@@ -107,6 +107,7 @@ const CHIP8_SMOKE_FIXTURES = Object.freeze({
 const CHIP8_SYSTEMS = new Set(["chip8", "superchip", "xochip"]);
 const CH8_FILENAME_RE = /^[A-Za-z0-9._-]+\.ch8$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
+const SHA256_PREFIX_RE = /^[0-9a-f]{4,64}$/;
 const adapterModuleCache = new Map();
 const coreBytesCache = new Map();
 const saveStore = createMemorySaveStore({ maxEntries: 128 });
@@ -157,75 +158,128 @@ export function stripCabinetFraming(search) {
 }
 
 export function verifyShaPrefix(digest, requestedShaPrefix) {
-  if (!requestedShaPrefix) return { ok: true };
-  const prefix = String(requestedShaPrefix).toLowerCase();
+  if (
+    requestedShaPrefix === null ||
+    requestedShaPrefix === undefined ||
+    requestedShaPrefix === ""
+  ) {
+    return { ok: true };
+  }
+  if (typeof requestedShaPrefix !== "string") {
+    return {
+      ok: false,
+      reason: "invalid sha256 prefix",
+    };
+  }
+  const prefix = requestedShaPrefix.toLowerCase();
+  if (!SHA256_PREFIX_RE.test(prefix)) {
+    return {
+      ok: false,
+      reason: `invalid sha256 prefix '${prefix}'`,
+    };
+  }
   const normalized = typeof digest === "string" ? digest.toLowerCase() : "";
   if (!SHA256_RE.test(normalized)) {
     return {
       ok: false,
-      reason: `cannot verify deep-link sha256 '${requestedShaPrefix}': cartridge digest unavailable`,
+      reason: `cannot verify deep-link sha256 '${prefix}': cartridge digest unavailable`,
     };
   }
   if (!normalized.startsWith(prefix)) {
     return {
       ok: false,
-      reason: `deep-link sha256 '${requestedShaPrefix}' does not match cartridge digest`,
+      reason: `deep-link sha256 '${prefix}' does not match cartridge digest`,
     };
   }
   return { ok: true };
 }
 
 export function verifyPinnedEntrySha256(entry, validatedDigest, expectedShaPrefix = null) {
-  const cartLabel = entry?.cartridgeId || entry?.slug || "cartridge";
+  if (!entry || typeof entry !== "object") {
+    return {
+      ok: false,
+      reason: "invalid cartridge metadata",
+    };
+  }
+
+  let rawCartId;
+  let rawSlug;
+  let rawPinned;
+  try {
+    rawCartId = entry.cartridgeId;
+    rawSlug = entry.slug;
+    rawPinned = entry.sha256;
+  } catch {
+    return {
+      ok: false,
+      reason: "invalid cartridge metadata",
+    };
+  }
+
+  const cartLabel =
+    typeof rawCartId === "string" && rawCartId
+      ? rawCartId
+      : typeof rawSlug === "string" && rawSlug
+        ? rawSlug
+        : "cartridge";
+
+  let prefix = null;
+  if (expectedShaPrefix !== null && expectedShaPrefix !== undefined && expectedShaPrefix !== "") {
+    if (typeof expectedShaPrefix !== "string") {
+      return {
+        ok: false,
+        reason: `invalid deep-link sha256 prefix for '${cartLabel}'`,
+      };
+    }
+    const normalizedPrefix = expectedShaPrefix.toLowerCase();
+    if (!SHA256_PREFIX_RE.test(normalizedPrefix)) {
+      return {
+        ok: false,
+        reason: `invalid deep-link sha256 prefix for '${cartLabel}'`,
+      };
+    }
+    prefix = normalizedPrefix;
+  }
+
+  if (typeof rawPinned !== "string" || !SHA256_RE.test(rawPinned.toLowerCase())) {
+    return {
+      ok: false,
+      reason: `missing or invalid pinned sha256 metadata for '${cartLabel}'`,
+    };
+  }
+  const pinned = rawPinned.toLowerCase();
+
   const actual =
     typeof validatedDigest === "string" && SHA256_RE.test(validatedDigest.toLowerCase())
       ? validatedDigest.toLowerCase()
       : null;
 
-  let pinned = null;
-  if (entry && entry.sha256 !== null && entry.sha256 !== undefined && entry.sha256 !== "") {
-    if (typeof entry.sha256 !== "string" || !SHA256_RE.test(entry.sha256.toLowerCase())) {
-      return {
-        ok: false,
-        reason: `invalid pinned sha256 metadata for '${cartLabel}'`,
-      };
-    }
-    pinned = entry.sha256.toLowerCase();
+  if (prefix && !pinned.startsWith(prefix)) {
+    return {
+      ok: false,
+      reason: `deep-link sha256 '${prefix}' does not match '${cartLabel}'`,
+    };
   }
 
-  if (expectedShaPrefix && (!pinned || String(expectedShaPrefix).toLowerCase() !== pinned)) {
-    const shaCheck = verifyShaPrefix(actual, expectedShaPrefix);
-    if (!shaCheck.ok) {
-      return {
-        ok: false,
-        reason: `deep-link sha256 '${expectedShaPrefix}' does not match '${cartLabel}'`,
-      };
-    }
+  if (!actual) {
+    return {
+      ok: false,
+      reason: `cannot verify pinned sha256 for '${cartLabel}': cartridge digest unavailable`,
+    };
   }
 
-  if (pinned) {
-    if (!actual) {
-      return {
-        ok: false,
-        reason: `cannot verify pinned sha256 for '${cartLabel}': cartridge digest unavailable`,
-      };
-    }
-    if (actual !== pinned) {
-      return {
-        ok: false,
-        reason: `pinned sha256 mismatch for '${cartLabel}': expected ${pinned.slice(0, 12)}…, got ${actual.slice(0, 12)}…`,
-      };
-    }
+  if (actual !== pinned) {
+    return {
+      ok: false,
+      reason: `pinned sha256 mismatch for '${cartLabel}': expected ${pinned.slice(0, 12)}…, got ${actual.slice(0, 12)}…`,
+    };
   }
 
-  if (expectedShaPrefix) {
-    const shaCheck = verifyShaPrefix(actual, expectedShaPrefix);
-    if (!shaCheck.ok) {
-      return {
-        ok: false,
-        reason: `deep-link sha256 '${expectedShaPrefix}' does not match '${cartLabel}'`,
-      };
-    }
+  if (prefix && !actual.startsWith(prefix)) {
+    return {
+      ok: false,
+      reason: `deep-link sha256 '${prefix}' does not match '${cartLabel}'`,
+    };
   }
 
   return { ok: true, digest: actual };
@@ -1088,7 +1142,7 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
   }
 
   if (initialCart) {
-    if (requestedShaPrefix && initialCart.sha256) {
+    if (requestedShaPrefix) {
       const manifestCheck = verifyShaPrefix(initialCart.sha256, requestedShaPrefix);
       if (!manifestCheck.ok) {
         supportMode = "degraded";
