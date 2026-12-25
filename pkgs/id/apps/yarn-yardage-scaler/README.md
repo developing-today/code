@@ -12,7 +12,7 @@ Amounts use exact thousandths; the calculator uses integer ceiling division and 
 
 ## Hosts and checks
 
-Per `app.toml`, this pure, permission-free app (`purity = "pure"`, `permissions = []`, `default_surface = "semantic"`, `line_mode = true`, web adapter route `/yarn-yardage-scaler`) targets `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` from the shared `core/App.roc` package. Run the in-source calculation, validation, and save/restore oracles or build any target from this app directory:
+Per `app.toml` (`id = "yarn-yardage-scaler"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/yarn-yardage-scaler"`, `wasm_bundle = "web/yarn-yardage-scaler-web.wasm"`), this pure, permission-free app (`purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` in `core/App.roc`, `default_surface = "semantic"`, `line_mode = true`) targets `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` from the shared `core/App.roc` package. Run the in-source calculation, validation, and save/restore oracles or build any target from this app directory:
 
 ```sh
 roc test core/main.roc        # 7 in-source expect checks in core/App.roc
