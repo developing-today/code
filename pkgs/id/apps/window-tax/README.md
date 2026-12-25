@@ -24,3 +24,5 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Buttons/arrows move like WASD (`[^][<][v][>] [X shutter] [Z dot] [H hint] [Reset]`). Live score is 25 per satisfied row/column; `h` shutters one true room at a cost of three presses; `next` after a solve deals a new facade.
