@@ -528,9 +528,9 @@ do_play = |model, seat, text| {
         fail(model, "not_playing")
     } else if c >= 24 {
         fail(model, "unknown_card")
-    } else if !(holds(hand, c)) {
+    } else if !(List.contains(hand, c)) {
         fail(model, "not_in_hand")
-    } else if !(holds(legal_cards(model, seat), c)) {
+    } else if !(List.contains(legal_cards(model, seat), c)) {
         fail(model, "must_follow_or_beat")
     } else {
         placed = { ..model, hands: RocList.replace_at(model.hands, seat, remove_one(hand, c)), trick: List.append(model.trick, { seat: seat, card: c }), played: List.append(model.played, c) }
@@ -602,7 +602,7 @@ end_hand = |model| {
         dealt = deal(scored)
         { ..dealt, last_msg: "HAND ${U64.to_str(model.hand_no)} ${team_name(bid_team)} ${made} ${U64.to_str(model.high_bid)} ${scores_text(scores)} ${dealt.last_msg}" }
     } else {
-        winner = if holds(reached, bid_team) { bid_team } else { List.first(reached) ?? 0 }
+        winner = if List.contains(reached, bid_team) { bid_team } else { List.first(reached) ?? 0 }
         done = log({ ..scored, phase: "done", winner: winner }, "game over: ${team_name(winner)} wins")
         { ..done, last_msg: "GAME ${team_name(winner)} wins ${scores_text(scores)}" }
     }
@@ -807,9 +807,6 @@ at = |list, idx| List.get(list, idx) ?? 0
 bool_at : List(Bool), U64 -> Bool
 bool_at = |list, idx| List.get(list, idx) ?? Bool.False
 
-holds : List(U64), U64 -> Bool
-holds = |list, value| List.any(list, |x| x == value)
-
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
 
@@ -876,7 +873,7 @@ card_tokens = |text| {
 
 ## Hidden cards: every card the records name has been played this hand.
 hides_hands : Model -> Bool
-hides_hands = |model| List.all(card_tokens(records(model)), |c| holds(model.played, c))
+hides_hands = |model| List.all(card_tokens(records(model)), |c| List.contains(model.played, c))
 
 # Cards: names round-trip, the deck has every card twice.
 expect List.all(RocList.indices(24), |c| parse_card(card_name(c)) == c) and parse_card("10s") == parse_card("TS") and parse_card("1S") == 24

@@ -206,7 +206,10 @@ proptest! {
 #[test]
 fn canonical_carrier_tables_and_constants_hold() {
     for name in ["quic", "tor", "wss", "mqtt", "rest", "email", "idbundle"] {
-        assert!(carrier::class_of(name).is_some(), "missing class for {name}");
+        assert!(
+            carrier::class_of(name).is_some(),
+            "missing class for {name}"
+        );
         assert!(
             carrier::security_tier_of(name).is_some(),
             "missing security tier for {name}"

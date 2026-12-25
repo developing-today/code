@@ -37,3 +37,17 @@ bash web/build.sh
 bash stdio/build.sh
 node test-web.mjs
 ```
+
+## Challenge mode
+
+`challenge` (or `challenge <seed>`) starts a seeded 9-round arcade quiz:
+level 1 major/minor triads on natural roots, level 2 seventh and altered triads with accidentals, level 3 scales. Answer the spelled notes, like `answer F# A C# E` (case, spaces and commas are ignored; spelling matters).
+Correct answers pay 50 + 50 per level plus a streak bonus; the goal is
+600 points with 3 lives. `hint` costs 25 points once per round, `next`
+skips a round (after the end it starts the next seed), `restart` retries
+the seed, and `guess` is an alias for `answer`. The view declares a
+`[Challenge] [Hint] [Next] [Help]` button row for the default-controls
+deck, auto text box and Quake terminal. With no challenge running the
+snapshot is exactly the legacy form; a challenge snapshot prefixes its
+numeric state (`challenge-state …`) ahead of the same legacy text, and
+legacy snapshots restore unchanged.

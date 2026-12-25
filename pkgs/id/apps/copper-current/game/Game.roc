@@ -15,6 +15,7 @@ Model : {
     bonus : U64,
     phase : Str,
     history : List(Frame),
+    show_help : Bool,
 }
 
 # Level 1 keeps the original 4-segment, one-fork rail.
@@ -58,6 +59,7 @@ start_level = |level| {
     bonus: 0,
     phase: "riding",
     history: [],
+    show_help: Bool.False,
 }
 
 update : Model, U64, Str -> Model
@@ -66,6 +68,8 @@ update = |model, _pid, raw_event| {
     event = if pointer == "" { raw_event } else { pointer }
     if event == "reset" or event == "RESET" or event == "r" or event == "R" or event == "tap:reset" {
         start_level(model.level)
+    } else if event == "help" or event == "HELP" or event == "?" or event == "tap:help" {
+        { ..model, show_help: !model.show_help }
     } else if (event == "next" or event == "NEXT" or event == "n" or event == "N" or event == "tap:next") and model.phase == "finished" {
         start_level(model.level + 1)
     } else if event == "undo" or event == "UNDO" or event == "u" or event == "U" or event == "tap:undo" {
@@ -85,7 +89,7 @@ switch_polarity = |model|
         model
     } else {
         history = bounded_history(List.append(model.history, frame(model)))
-        { ..model, polarity: if model.polarity == 0 { 1 } else { 0 }, history }
+        { ..model, polarity: if model.polarity == 0 { 1 } else { 0 }, history, show_help: Bool.False }
     }
 
 advance_rail : Model -> Model
@@ -103,7 +107,7 @@ advance_rail = |model|
         bonus = if hit { model.bonus + 1 } else { model.bonus }
         phase = if position >= track_len(model.level) { "finished" } else { "riding" }
         history = bounded_history(List.append(model.history, frame(model)))
-        { ..model, position, route, bonus, phase, history }
+        { ..model, position, route, bonus, phase, history, show_help: Bool.False }
     }
 
 undo : Model -> Model
@@ -118,6 +122,7 @@ undo = |model|
                 bonus: previous.bonus,
                 phase: previous.phase,
                 history: List.drop_last(model.history, 1),
+                show_help: Bool.False,
             }
         }
         Err(_) => model
@@ -178,7 +183,13 @@ view = |model| {
     } else {
         "Step ${model.position.to_str()} of ${track_len(model.level).to_str()} — ${route}.${fork_note}"
     }
-    "Copper Current  LEVEL ${model.level.to_str()}  SCORE ${score(model).to_str()}  FORKS ${model.bonus.to_str()}/${fork_count(model.level).to_str()}\n${polarity}\n${result}\n[P switch] [STEP] [U undo] [R reset] [N next]\nForks alternate NORTH, SOUTH, NORTH... match polarity as you cross."
+    help_line =
+        if model.show_help {
+            "Help: turn-based rail puzzle. Match NORTH(+)/SOUTH(-) before each fork (2, 4, ...). Send ? again to close."
+        } else {
+            "Controls: P switch polarity  X/Space/Enter step  U undo  R reset  N next  ? help"
+        }
+    "Copper Current  LEVEL ${model.level.to_str()}  SCORE ${score(model).to_str()}  FORKS ${model.bonus.to_str()}/${fork_count(model.level).to_str()}\n${polarity}\n${result}\n[P switch] [STEP] [U undo] [R reset] [N next] [? help]\n${help_line}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -209,9 +220,10 @@ layout = |model, _width, _height| encode_or_crash(
                         semantic_button("undo", "Undo"),
                         semantic_button("reset", "Reset"),
                         semantic_button("next", "Next level"),
+                        semantic_button("help", "Help"),
                         RocJson.Object([
                             { key: "kind", value: RocJson.String("paragraph") },
-                            { key: "text", value: RocJson.String("Forks alternate NORTH, SOUTH, NORTH: match polarity as you cross each fork.") },
+                            { key: "text", value: RocJson.String(if model.show_help { "Help: turn-based rail puzzle. Match NORTH(+)/SOUTH(-) before each fork (2, 4, ...). Tap Help again to close." } else { "Controls: P switch polarity, X/Space step, U undo, R reset, N next, ? help. Forks alternate NORTH, SOUTH, NORTH." }) },
                         ]),
                     ]),
                 },
@@ -258,7 +270,7 @@ restore = |saved| {
         if valid {
             route = if position < 2 { "rail" } else if bonus == forks_seen { "bonus" } else { "main" }
             phase = if position >= track_len(level) { "finished" } else { "riding" }
-            { level, position, polarity, route, bonus, phase, history: [] }
+            { level, position, polarity, route, bonus, phase, history: [], show_help: Bool.False }
         } else {
             init(0)
         }
@@ -363,3 +375,19 @@ expect replay_at_rate(30).state == replay_at_rate(144).state
 expect List.len(replay_at_rate(30).frames) == 1 and List.len(replay_at_rate(144).frames) == 5
 
 click_event = |x, y| "{\"button\":\"primary\",\"event\":\"release\",\"is_click\":true,\"type\":\"pointer\",\"x\":${x},\"y\":${y}}"
+
+# Oracle: help toggles without mutating rail state, clears on next action,
+# keeps p/P bound to polarity switch, and exposes Help in view & semantic layout.
+expect {
+    helped = update(init(0), 1, "help")
+    closed = update(helped, 1, "?")
+    switched = update(helped, 1, "p")
+    helped.show_help
+        and helped.position == 0
+        and closed == init(0)
+        and !switched.show_help
+        and switched.polarity == 1
+        and Str.contains(view(helped), "Help: turn-based rail puzzle")
+        and Str.contains(view(init(0)), "Controls: P switch polarity")
+        and Str.contains(layout(init(0), 360, 640), "\"label\":\"Help\"")
+}

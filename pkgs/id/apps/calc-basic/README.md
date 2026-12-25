@@ -30,4 +30,8 @@ Build outputs are gitignored.
 
 ## Manifest metadata
 
-`app.toml` declares `id = "calc-basic"` (`version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/calc-basic"`) and supports `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/calc-basic-web.wasm"`. `core/App.roc` emits `wants = |_model| "{}"` and contains 47 inline `expect` tests.
+`app.toml` declares `id = "calc-basic"` (`version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/calc-basic"`) and supports `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/calc-basic-web.wasm"`. `core/App.roc` emits `wants = |_model| "{}"` and contains 56 inline `expect` tests.
+
+## Challenge mode
+
+`challenge` starts a scored target round (make `ans` exactly 42 using both `*` and `+`, then exact-decimal, parenthesis, percent and memory rounds). Use the calculator freely, then `check` submits the display: a wrong check costs one of 3 lives, `hint` costs 25 points, winning banks 100 + 25 per remaining life, and `next` escalates after a win or retries after a loss. The view declares `[Challenge] [Check] [Hint] [Next] [Help]` buttons for the default-controls deck, auto text box and Quake terminal; challenge state is in records and snapshots (legacy snapshots restore calculator-only).

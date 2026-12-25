@@ -102,10 +102,6 @@ class NativeBridge {
         const val KEY_DOWN = 5
         const val KEY_RIGHT = 6
         const val KEY_LEFT = 7
-        const val TOUCH_DOWN = NativeBridgeInput.TOUCH_DOWN
-        const val TOUCH_MOVE = NativeBridgeInput.TOUCH_MOVE
-        const val TOUCH_UP = NativeBridgeInput.TOUCH_UP
-        const val TOUCH_CANCEL = NativeBridgeInput.TOUCH_CANCEL
     }
 
     external fun nativeStart(address: String, world: String, capability: String): Long
@@ -148,6 +144,26 @@ class NativeBridge {
 
     /** Send one chat line to the joined world (#30232); false when refused (the snapshot notice says why). */
     external fun nativeChat(sessionId: Long, text: String): Boolean
+
+    /**
+     * Ask the joined world for a page of its records (#30665): keys starting
+     * with [prefix], after the cursor [after] (blank for none). The reply
+     * lands in the snapshot's `records`; false when refused (the notice says why).
+     */
+    external fun nativeRecords(sessionId: Long, prefix: String, after: String): Boolean
+
+    /**
+     * List the joined world's public documents (#30953): names starting with
+     * [prefix], after the cursor [after] (blank for none). The reply lands in
+     * the snapshot's `documents`; false when refused (the notice says why).
+     */
+    external fun nativeDocuments(sessionId: Long, prefix: String, after: String): Boolean
+
+    /**
+     * Open one of the joined world's documents by [name] (#30953). The reply
+     * lands in the snapshot's `document`; a refusal in its `notice`.
+     */
+    external fun nativeDocument(sessionId: Long, name: String): Boolean
 
     /** Tell the host the surface's cell grid, measured in pixels. */
     external fun nativeResize(

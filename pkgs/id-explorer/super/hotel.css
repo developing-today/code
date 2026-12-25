@@ -196,6 +196,7 @@ small {
   padding: 9px;
 }
 #hud svg,
+#controls #talk svg,
 #commands svg,
 #stick svg {
   fill: none;
@@ -934,9 +935,13 @@ body:has(#compose:not([hidden])) .goto-banner {
   text-decoration: none;
   white-space: nowrap;
 }
-#panel.game-view > header a.cabinet-watch-runs:hover,
 #panel.game-view > header a.cabinet-watch-runs:focus-visible {
   text-decoration: underline;
+}
+@media (hover: hover) {
+  #panel.game-view > header a.cabinet-watch-runs:hover {
+    text-decoration: underline;
+  }
 }
 .cabinet-drawer-runs {
   display: inline-flex;

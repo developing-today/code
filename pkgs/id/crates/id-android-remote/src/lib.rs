@@ -32,6 +32,12 @@ pub mod form;
 /// World chat for the Android shell (#30232).
 pub mod chat;
 
+/// A joined world's records for the Android shell (#30665).
+pub mod records;
+
+/// A joined world's documents for the Android shell (#30953).
+pub mod documents;
+
 pub use resume::{
     RESUME_BACKOFF, ResumeExhausted, SessionDropped, is_session_drop, resume_with_backoff,
 };
@@ -199,6 +205,15 @@ pub enum RemoteSessionUpdate {
     /// A committed world event (#30232), as the contract-checked `event`
     /// frame; the shell folds chat from it with [`chat::ChatLog`].
     Event(Value),
+    /// The host's `records` reply to a query the session sent (#30665),
+    /// as the contract-checked frame; [`records::records_page`] reads it.
+    Records(Value),
+    /// The host's `documents` reply to a listing the session sent
+    /// (#30953); [`documents::documents_page`] reads it.
+    Documents(Value),
+    /// The host's `document` reply to a read the session sent (#30953);
+    /// [`documents::document_text`] reads it.
+    Document(Value),
 }
 
 /// Parse a server frame into a displayable session update.
@@ -228,16 +243,19 @@ pub fn parse_session_update(frame: &Value) -> Result<Option<RemoteSessionUpdate>
     if kind == "event" {
         return Ok(Some(RemoteSessionUpdate::Event(frame.clone())));
     }
-    // A rate-limited chat is refused, not fatal (#30232): the host
-    // answers with an `error` frame coded `rate_limited`, and the
-    // session goes on.
-    if kind == "error" && frame.get("code").and_then(Value::as_str) == Some("rate_limited") {
-        return Ok(Some(RemoteSessionUpdate::InputRefused(
-            RemoteInputRefusal {
-                event: "chat".to_owned(),
-                reason: "rate_limited".to_owned(),
-            },
-        )));
+    if kind == "records" {
+        return Ok(Some(RemoteSessionUpdate::Records(frame.clone())));
+    }
+    if kind == "documents" {
+        return Ok(Some(RemoteSessionUpdate::Documents(frame.clone())));
+    }
+    if kind == "document" {
+        return Ok(Some(RemoteSessionUpdate::Document(frame.clone())));
+    }
+    if kind == "error"
+        && let Some(refusal) = nonfatal_error(frame)
+    {
+        return Ok(Some(RemoteSessionUpdate::InputRefused(refusal)));
     }
     if kind == "form_result_status" {
         return Ok(Some(RemoteSessionUpdate::FormStatus(
@@ -245,6 +263,44 @@ pub fn parse_session_update(frame: &Value) -> Result<Option<RemoteSessionUpdate>
         )));
     }
     Ok(parse_view_frame_with_kind(frame, kind)?.map(RemoteSessionUpdate::View))
+}
+
+/// An `error` frame that refuses one request while the session goes on,
+/// as the refusal the shell shows; `None` for an error that ends the
+/// session.
+///
+/// - `rate_limited`: the participant's chat bucket refused a message
+///   (#30232).
+/// - `records_fetch_failed`: one records query failed (#30665).
+/// - any error the host marks `retryable` (#30225), such as a saturated
+///   host's `capacity_overload`: a later retry can succeed.
+fn nonfatal_error(frame: &Value) -> Option<RemoteInputRefusal> {
+    let code = frame.get("code").and_then(Value::as_str);
+    let retryable = frame.get("retryable").and_then(Value::as_bool) == Some(true);
+    let event = match code {
+        Some("rate_limited") => "chat",
+        Some("records_fetch_failed") => "records",
+        Some("documents_fetch_failed") => "documents",
+        Some("document_fetch_failed") => "document",
+        _ if retryable => "request",
+        _ => return None,
+    };
+    // A document refusal says why in the shell's own words ("document
+    // not found"); the code alone tells the reader nothing more than the
+    // event does (#30953).
+    let message = frame
+        .get("message")
+        .and_then(Value::as_str)
+        .filter(|message| {
+            matches!(event, "documents" | "document")
+                && !message.trim().is_empty()
+                && message.chars().count() <= 120
+                && !message.chars().any(char::is_control)
+        });
+    Some(RemoteInputRefusal {
+        event: event.to_owned(),
+        reason: message.or(code).unwrap_or("retry_later").to_owned(),
+    })
 }
 
 /// The value a recorded join frame carries in place of the real join
@@ -348,6 +404,72 @@ impl RemoteWorldSession {
         Ok(kind)
     }
 
+    /// Ask the joined world for one page of its records (#30665): the
+    /// `records` query built by [`records::records_frame`], with the
+    /// session's join capability. The recording redacts the capability,
+    /// as it does on `join`. The reply arrives from
+    /// [`Self::next_update`] as [`RemoteSessionUpdate::Records`].
+    ///
+    /// # Errors
+    ///
+    /// A contract error for a malformed prefix or cursor, or a
+    /// [`SessionDropped::Send`] transport error when the stream is closed.
+    pub async fn send_records_query(
+        &mut self,
+        capability: &str,
+        prefix: Option<&str>,
+        after: Option<&str>,
+    ) -> Result<()> {
+        let frame = records::records_frame(capability, prefix, after)?;
+        self.client
+            .send_json(&frame)
+            .await
+            .context(SessionDropped::Send)?;
+        self.record("client", &frame);
+        Ok(())
+    }
+
+    /// List the joined world's public documents (#30953): a contract-checked
+    /// `documents` frame for an optional name prefix and page cursor. The
+    /// reply arrives as [`RemoteSessionUpdate::Documents`]; a refused
+    /// listing as an [`RemoteSessionUpdate::InputRefused`] for
+    /// `documents`, and the session stays up.
+    ///
+    /// # Errors
+    ///
+    /// When the frame cannot be built or the send fails.
+    pub async fn send_documents_query(
+        &mut self,
+        capability: &str,
+        prefix: Option<&str>,
+        after: Option<&str>,
+    ) -> Result<()> {
+        let frame = documents::documents_frame(capability, prefix, after)?;
+        self.client
+            .send_json(&frame)
+            .await
+            .context(SessionDropped::Send)?;
+        self.record("client", &frame);
+        Ok(())
+    }
+
+    /// Read one of the joined world's documents (#30953). The reply
+    /// arrives as [`RemoteSessionUpdate::Document`]; a refused read as an
+    /// [`RemoteSessionUpdate::InputRefused`] for `document`.
+    ///
+    /// # Errors
+    ///
+    /// When the frame cannot be built or the send fails.
+    pub async fn send_document_read(&mut self, capability: &str, name: &str) -> Result<()> {
+        let frame = documents::document_frame(capability, name)?;
+        self.client
+            .send_json(&frame)
+            .await
+            .context(SessionDropped::Send)?;
+        self.record("client", &frame);
+        Ok(())
+    }
+
     /// Ask the host which module is active (`info`, answered by
     /// `module_info`), for the join to name it.
     async fn active_module(&mut self, capability: &str) -> Result<ActiveModule> {
@@ -382,10 +504,12 @@ impl RemoteWorldSession {
     /// artifacts and must not carry a secret.
     fn record(&mut self, from: &str, frame: &Value) {
         let mut frame = frame.clone();
-        if matches!(
-            frame.get("type").and_then(Value::as_str),
-            Some("join" | "info")
-        ) {
+        if frame.get("capability").is_some()
+            && matches!(
+                frame.get("type").and_then(Value::as_str),
+                Some("join" | "info" | "records" | "documents" | "document")
+            )
+        {
             frame["capability"] = Value::String(RECORDED_CAPABILITY_PLACEHOLDER.to_owned());
         }
         self.recorded.push(json!({ "from": from, "frame": frame }));
@@ -669,6 +793,70 @@ mod tests {
         );
         let other = json!({"type": "error", "message": "capability expired"});
         assert!(super::parse_session_update(&other).is_err());
+        let records_failed = json!({
+            "type": "error", "message": "no records", "code": "records_fetch_failed",
+        });
+        assert_eq!(
+            super::parse_session_update(&records_failed).unwrap(),
+            Some(super::RemoteSessionUpdate::InputRefused(
+                super::RemoteInputRefusal {
+                    event: "records".to_owned(),
+                    reason: "records_fetch_failed".to_owned(),
+                }
+            ))
+        );
+        let saturated = json!({
+            "type": "error", "message": "host capacity is temporarily saturated",
+            "code": "capacity_overload", "retryable": true,
+        });
+        assert_eq!(
+            super::parse_session_update(&saturated).unwrap(),
+            Some(super::RemoteSessionUpdate::InputRefused(
+                super::RemoteInputRefusal {
+                    event: "request".to_owned(),
+                    reason: "capacity_overload".to_owned(),
+                }
+            ))
+        );
+        let missing = json!({
+            "type": "error", "message": "document not found", "code": "document_fetch_failed",
+        });
+        assert_eq!(
+            super::parse_session_update(&missing).unwrap(),
+            Some(super::RemoteSessionUpdate::InputRefused(
+                super::RemoteInputRefusal {
+                    event: "document".to_owned(),
+                    reason: "document not found".to_owned(),
+                }
+            ))
+        );
+        let unlisted = json!({
+            "type": "error", "message": "bad\nwords", "code": "documents_fetch_failed",
+        });
+        assert_eq!(
+            super::parse_session_update(&unlisted).unwrap(),
+            Some(super::RemoteSessionUpdate::InputRefused(
+                super::RemoteInputRefusal {
+                    event: "documents".to_owned(),
+                    reason: "documents_fetch_failed".to_owned(),
+                }
+            ))
+        );
+        let listing = json!({"type": "documents", "names": ["a.md"]});
+        assert_eq!(
+            super::parse_session_update(&listing).unwrap(),
+            Some(super::RemoteSessionUpdate::Documents(listing.clone()))
+        );
+        let read = json!({"type": "document", "name": "a.md", "size": 1, "text": "a"});
+        assert_eq!(
+            super::parse_session_update(&read).unwrap(),
+            Some(super::RemoteSessionUpdate::Document(read.clone()))
+        );
+        let reply = json!({"type": "records", "sequence": 2, "records": {"a": 1}});
+        assert_eq!(
+            super::parse_session_update(&reply).unwrap(),
+            Some(super::RemoteSessionUpdate::Records(reply.clone()))
+        );
         let event = json!({"type": "event", "event": {
             "sequence": 3, "participant_id": 1, "kind": {"kind": "chat", "data": "hi"},
         }});

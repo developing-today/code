@@ -90,6 +90,22 @@ Run `roc test tests/package.roc` from the package folder with the pinned compile
 - `Settings` validates declarative schemas (`BoolField`, `IntRangeField`, `EnumField`, `TextField`): `defaults` builds initial entries, `has_field`, `cohort_keys`, and `affects_cohort` query schema metadata, `apply_patch` applies JSON or `key=value` patches (returning `InvalidSettings`, `UnknownField(Str)`, or `InvalidValue(Str)`), `reset_field` restores a single key (or `UnknownField(Str)`) and `reset_all` resets all fields to defaults, `get_bool` / `get_int` / `get_str` read typed values with fallbacks, `dirty_keys`, `dirty_count`, and `is_default` inspect overrides, `compute_cohort` builds normalized cohort keys excluding cosmetic fields, and `encode_schema_json` / `encode_settings_json` / `encode_delta_json` emit canonical JSON.
 - `RunEnvelope` encodes `id.run/v1` metadata (`solo_run`, `advance_tick`, `with_paused`, `with_offline`, `with_adjusted`, `provenance_label`, `result_kind_label`, `is_excluded_app`), `app_result` (`solo_points`, `gated_result`, `is_ranked`, `score_plan`, `encode_app_result`, `encode_run_records`, `starter_records`; gating `next_tick_assisted`, `adjusted`, `offline`, and excluding `pool` / `super-backroom-pool` without touching `pool-chemistry`), `wants` subscriptions (`wants_none`, `wants_with_tick`, `has_any_wants`, `encode_wants`), and total `id.snapshot/v1` envelopes (`snapshot_from_meta`, `is_snapshot_for`, `encode_snapshot`, `decode_snapshot`, and `decode_snapshot_for` returning `InvalidSnapshot` on malformed or mismatched-app input).
 
+## Practice campaigns
+
+`Campaign` holds the eight-job practice run that the household calculators
+share, such as Concrete Gravel Calc, Paint Plan and Trip Cost. It works on
+any model with the flat `game_*` and `prev_*` fields and `has_prev`, and
+changes only those fields:
+
+- `started`, `cleared`, `save_prev` and `undone` start a run, end it, fill
+  the one-step undo slot and take it back.
+- `score_text` is the usual score line.
+- `text`, `attach`, `split`, `valid_words`, `from_words` and `restore` save
+  the run as one `game ...` line after the calculator's own save and read it
+  back, refusing out-of-range numbers.
+
+The app keeps its own jobs, answers, hints and messages.
+
 ## Pure games with optional live services
 
 [Trio Drop](https://github.com/developing-today/code/blob/main/pkgs/id/apps/trio-drop/game/Game.roc) keeps movement, score and

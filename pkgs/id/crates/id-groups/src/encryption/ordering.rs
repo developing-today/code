@@ -542,10 +542,10 @@ mod tests {
         let round_trip: OrdererState = serde_json::from_value(value.clone()).unwrap();
         assert_eq!(round_trip.is_welcomed(), state.is_welcomed());
 
-        value
-            .as_object_mut()
-            .unwrap()
-            .insert("injected_policy_override".to_owned(), serde_json::json!(true));
+        value.as_object_mut().unwrap().insert(
+            "injected_policy_override".to_owned(),
+            serde_json::json!(true),
+        );
         let err = serde_json::from_value::<OrdererState>(value).unwrap_err();
         assert!(err.to_string().contains("unknown field"), "{err}");
 

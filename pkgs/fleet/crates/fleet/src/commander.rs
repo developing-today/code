@@ -606,15 +606,21 @@ mod tests {
         assert_eq!(pick_message(wrong, 2), Ok(None));
 
         // Duplicate responses for the same id must fail closed.
-        let dup = "data: {"jsonrpc":"2.0","id":4,"result":{"a":1}}
-                   data: {"jsonrpc":"2.0","id":4,"result":{"a":2}}
-";
+        let dup = concat!(
+            r#"data: {"jsonrpc":"2.0","id":4,"result":{"a":1}}"#,
+            "\n\n",
+            r#"data: {"jsonrpc":"2.0","id":4,"result":{"a":2}}"#,
+            "\n\n",
+        );
         assert!(pick_message(dup, 4).is_err());
 
         // Single matching response alongside a notification succeeds.
-        let ok_sse = "data: {"jsonrpc":"2.0","method":"notifications/progress"}
-                      data: {"jsonrpc":"2.0","id":4,"result":{"a":1}}
-";
+        let ok_sse = concat!(
+            r#"data: {"jsonrpc":"2.0","method":"notifications/progress"}"#,
+            "\n\n",
+            r#"data: {"jsonrpc":"2.0","id":4,"result":{"a":1}}"#,
+            "\n\n",
+        );
         let picked = pick_message(ok_sse, 4).unwrap().unwrap();
         assert_eq!(picked["result"]["a"], 1);
     }

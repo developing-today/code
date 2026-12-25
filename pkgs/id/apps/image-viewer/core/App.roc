@@ -21,6 +21,9 @@ max_pixels = 100000000
 default_blake3 : Str
 default_blake3 = "4f9e8b2c1a7d3e6f0a5b8c9d2e4f1a3b7c6d5e8f9a0b1c2d3e4f5a6b7c8d9e0f"
 
+help_text : Str
+help_text = "HELP (?/help): info | zoom +|-|reset|<25-800> | pan left|right|up|down|reset | ladder kitty|sixel|halfblock|ascii | display text|auto | inspect <mime> <header> <w> <h> | quit"
+
 Model : {
     title : Str,
     format : Str,
@@ -108,6 +111,8 @@ update = |model, _pid, raw_ev| {
             } else if cmd == "info" or cmd == "status" {
                 msg = "INFO ${model.title} ${model.format} ${U64.to_str(model.width)}x${U64.to_str(model.height)} EXIF colorSpace=${model.color_space} camera=${model.camera} orientation=${model.orientation} BLAKE3=${model.blake3} ZOOM: ${U64.to_str(model.zoom_pct)}% PAN: ${I64.to_str(model.pan_x)},${I64.to_str(model.pan_y)}"
                 with_msg(model, msg)
+            } else if cmd == "help" or cmd == "?" {
+                { ..model, last_msg: help_text }
             } else if cmd == "zoom" {
                 next_z = if arg0_low == "+" or arg0_low == "in" {
                     z = model.zoom_pct + 50
@@ -460,6 +465,7 @@ render_semantic = |model, _w, _h| {
             Ui.button("pan up", "Pan Up"),
             Ui.button("pan down", "Pan Down"),
             Ui.button("pan reset", "Pan Reset"),
+            Ui.button("help", "Help"),
         ],
     )
 
@@ -517,6 +523,7 @@ render_semantic = |model, _w, _h| {
         Ui.action("zoom_out", "zoom -", "Zoom Out"),
         Ui.action("pan_right", "pan right", "Pan Right"),
         Ui.action("info", "info", "Inspect EXIF and BLAKE3"),
+        Ui.action("help", "help", "Show Commands Help"),
     ]
 
     Ui.render_json(Ui.doc("Image Viewer - ${model.title}", root, actions))
@@ -595,12 +602,12 @@ restore = |raw| {
     match RocJson.decode(raw) {
         Err(_) => init(0)
         Ok(obj) => {
-            ver = json_u64_or(obj, "v", 0)
+            ver = RocJson.get_digits_u64_or(obj, "v", 19, 0)
             fmt = RocJson.get_string_or(obj, "format", "")
             if ver != 1 or fmt == "" {
                 init(0)
             } else {
-                z_raw = json_u64_or(obj, "zoom_pct", 100)
+                z_raw = RocJson.get_digits_u64_or(obj, "zoom_pct", 19, 100)
                 z = if z_raw < 25 { 25 } else if z_raw > 800 { 800 } else { z_raw }
                 mode = RocJson.get_string_or(obj, "display_mode", "auto")
                 requested = RocJson.get_string_or(obj, "ladder", "ascii")
@@ -609,8 +616,8 @@ restore = |raw| {
                     title: RocJson.get_string_or(obj, "title", "sample.png"),
                     format: fmt,
                     declared_mime: RocJson.get_string_or(obj, "declared_mime", "image/png"),
-                    width: json_u64_or(obj, "width", 1920),
-                    height: json_u64_or(obj, "height", 1080),
+                    width: RocJson.get_digits_u64_or(obj, "width", 19, 1920),
+                    height: RocJson.get_digits_u64_or(obj, "height", 19, 1080),
                     color_space: RocJson.get_string_or(obj, "color_space", "sRGB"),
                     camera: RocJson.get_string_or(obj, "camera", "ID Synthetic Camera v1"),
                     orientation: RocJson.get_string_or(obj, "orientation", "1 (Horizontal)"),
@@ -622,7 +629,7 @@ restore = |raw| {
                     display_mode: mode,
                     inspect_ok: RocJson.get_bool_or(obj, "inspect_ok", Bool.True),
                     inspect_error: RocJson.get_string_or(obj, "inspect_error", ""),
-                    steps: json_u64_or(obj, "steps", 0),
+                    steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
                     last_msg: if clamped { "LADDER: ascii (forced by ID_DISPLAY=text)" } else { RocJson.get_string_or(obj, "last_msg", "RESTORED") },
                 }
             }
@@ -775,9 +782,6 @@ parse_i64_digits = |bytes, idx, len, acc, neg, fallback| {
     }
 }
 
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
-
 json_i64_or : RocJson, Str, I64 -> I64
 json_i64_or = |obj, key, fallback| match RocJson.get(obj, key) {
     Ok(v) => match RocJson.as_number(v) {
@@ -908,4 +912,27 @@ expect {
     and legacy.ladder == "ascii"
     and !Str.contains(stdio_view(legacy), "\u(2588)")
     and auto_again.ladder == "halfblock"
+}
+
+# Oracle: help, ?, and /help display accurate command guidance without mutating
+# steps, zoom, pan, ladder, display mode, or inspection state, with zero ESC bytes.
+expect {
+    m1 = update(update(init(0), 1, "zoom +"), 1, "pan right")
+    h1 = update(m1, 1, "help")
+    h2 = update(m1, 1, "?")
+    h3 = update(m1, 1, "/help")
+    h1 == h2
+    and h2 == h3
+    and h1.last_msg == help_text
+    and h1.steps == m1.steps
+    and h1.zoom_pct == m1.zoom_pct
+    and h1.pan_x == m1.pan_x
+    and h1.pan_y == m1.pan_y
+    and h1.ladder == m1.ladder
+    and h1.display_mode == m1.display_mode
+    and h1.inspect_ok == m1.inspect_ok
+    and !Line.has_escape(stdio_view(h1))
+    and Str.contains(stdio_view(h1), "HELP (?/help):")
+    and Str.contains(view(h1), "\"id\":\"help\"")
+    and snapshot(restore(snapshot(h1))) == snapshot(h1)
 }

@@ -378,7 +378,7 @@ bid_word = |bid| if bid == no_bid { "-" } else { U64.to_str(bid) }
 illegal : Model, U64, U64 -> Str
 illegal = |model, seat, card| {
     hand = hand_of(model, seat)
-    if !holds(hand, card) {
+    if !List.contains(hand, card) {
         "not_in_hand"
     } else {
         match List.first(model.trick) {
@@ -669,7 +669,7 @@ restore = |raw| match RocJson.decode(raw) {
                 turn = RocJson.get_u64_or(obj, "turn", 0)
                 held = List.fold(hands, List.map(trick, |p| p.card), |acc, h| List.concat(acc, h))
                 shape_ok = List.len(hands) == seats and List.len(bids) == seats and List.len(won) == seats and List.len(scores) == seats and tricks <= size and turn < seats and List.len(trick) < seats
-                owned_ok = List.all(RocList.indices(seats), |s| List.all(list_at(hands, s), |c| holds(list_at(dealt.dealt, s), c))) and List.all(trick, |p| p.seat < seats and holds(list_at(dealt.dealt, p.seat), p.card))
+                owned_ok = List.all(RocList.indices(seats), |s| List.all(list_at(hands, s), |c| List.contains(list_at(dealt.dealt, s), c))) and List.all(trick, |p| p.seat < seats and List.contains(list_at(dealt.dealt, p.seat), p.card))
                 cards_ok = distinct(held) == List.len(held) and List.len(held) == seats * size - tricks * seats
                 bids_ok = List.all(bids, |b| b <= size or b == no_bid) and (phase == "bid" or List.all(bids, |b| b != no_bid))
                 counts_ok = List.fold(won, 0, |acc, w| acc + w) == tricks and List.all(winners, |w| w < seats) and (phase == "over") == !(List.is_empty(winners))
@@ -732,8 +732,6 @@ suit = |card| card / 13
 rank : U64 -> U64
 rank = |card| card % 13
 
-
-
 rank_chars : List(U8)
 rank_chars = Str.to_utf8("23456789TJQKA")
 
@@ -754,10 +752,10 @@ parse_card : Str -> U64
 parse_card = |text| Cards.parse_in(text, rank_chars, suit_chars) ?? 52
 
 sort_cards : List(U64) -> List(U64)
-sort_cards = |cards| List.keep_if(RocList.indices(52), |c| holds(cards, c))
+sort_cards = |cards| List.keep_if(RocList.indices(52), |c| List.contains(cards, c))
 
 distinct : List(U64) -> U64
-distinct = |cards| List.len(List.fold(cards, [], |acc, c| if holds(acc, c) { acc } else { List.append(acc, c) }))
+distinct = |cards| List.len(List.fold(cards, [], |acc, c| if List.contains(acc, c) { acc } else { List.append(acc, c) }))
 
 # --- Seats and small helpers ---------------------------------------------------
 
@@ -777,9 +775,6 @@ list_at = |lists, idx| List.get(lists, idx) ?? []
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
-
-holds : List(U64), U64 -> Bool
-holds = |list, value| List.any(list, |x| x == value)
 
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
@@ -802,7 +797,6 @@ xor3 : U64, U64, U64 -> U64
 xor3 = |a, b, c| U64.bitwise_xor(U64.bitwise_xor(a, b), c)
 
 ## The message padded to a whole number of 64-byte blocks.
-
 
 # --- Tests ---------------------------------------------------------------------
 

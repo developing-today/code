@@ -516,7 +516,10 @@ mod tests {
             .unwrap()
             .insert("injected".to_owned(), serde_json::json!(true));
         let actor_err = serde_json::from_value::<Actor>(actor_val).unwrap_err();
-        assert!(actor_err.to_string().contains("unknown field"), "{actor_err}");
+        assert!(
+            actor_err.to_string().contains("unknown field"),
+            "{actor_err}"
+        );
 
         let mut entry_val = serde_json::to_value(&view.timeline[0]).unwrap();
         let entry_rt: TimelineEntry = serde_json::from_value(entry_val.clone()).unwrap();
@@ -526,7 +529,10 @@ mod tests {
             .unwrap()
             .insert("injected".to_owned(), serde_json::json!(true));
         let entry_err = serde_json::from_value::<TimelineEntry>(entry_val).unwrap_err();
-        assert!(entry_err.to_string().contains("unknown field"), "{entry_err}");
+        assert!(
+            entry_err.to_string().contains("unknown field"),
+            "{entry_err}"
+        );
 
         let mut view_val = serde_json::to_value(&view).unwrap();
         let view_rt: KeysetExplanation = serde_json::from_value(view_val.clone()).unwrap();
@@ -544,6 +550,9 @@ mod tests {
 
         let injected_perms = r#"{"roles":["guardian"],"may_administer":false,"may_act_as_device":false,"may_approve_recovery":true,"scope_note":"role-level only","injected":true}"#;
         let perms_err = serde_json::from_str::<KeyPermissions>(injected_perms).unwrap_err();
-        assert!(perms_err.to_string().contains("unknown field"), "{perms_err}");
+        assert!(
+            perms_err.to_string().contains("unknown field"),
+            "{perms_err}"
+        );
     }
 }

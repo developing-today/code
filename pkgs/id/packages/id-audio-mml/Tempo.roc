@@ -61,10 +61,6 @@ Tempo := {}.{
         }
     }
 
-    ## True when `bpm` is within the supported integer BPM range (`20..=400`).
-    is_valid_bpm : U64 -> Bool
-    is_valid_bpm = |bpm| bpm >= 20 and bpm <= 400
-
     ## Microseconds per quarter note (16 ticks), matching Standard MIDI File `SetTempo`.
     micros_per_quarter : U64 -> Try(U64, Failure)
     micros_per_quarter = |bpm| span(bpm, 0, 16)

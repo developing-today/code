@@ -25,7 +25,7 @@ import kit.Record
 Model : {
     seed : U64, difficulty : U64, tops : List(U64), dist : U64,
     y : U64, vel : U64, engine : Bool, phase : Str, path : Str,
-    attempts : List(Overlay.Attempt), inspect : Str,
+    attempts : List(Overlay.Attempt), inspect : Str, paused : Bool,
 }
 
 Game := {}.{
@@ -115,7 +115,7 @@ start = |seed, difficulty| {
     {
         seed: s, difficulty, tops: cave(s, difficulty), dist: 0,
         y: start_y, vel: level_vel, engine: Bool.False, phase: "in_progress", path: "",
-        attempts: [], inspect: "",
+        attempts: [], inspect: "", paused: Bool.False,
     }
 }
 
@@ -262,7 +262,12 @@ update = |m, _pid, key|
     else if key == "retry" { retry_run(m) }
     else if key == "trace" { { ..m, inspect: if m.inspect == "trace" { "" } else { "trace" } } }
     else if key == "graph" { { ..m, inspect: if m.inspect == "graph" { "" } else { "graph" } } }
+    else if key == "help" or key == "?" { { ..m, inspect: if m.inspect == "help" { "" } else { "help" } } }
     else if m.phase != "in_progress" { m }
+    else if key == "pause" { { ..m, paused: Bool.True, inspect: "" } }
+    else if key == "resume" { { ..m, paused: Bool.False, inspect: "" } }
+    else if key == "p" or key == "P" { { ..m, paused: !m.paused, inspect: "" } }
+    else if m.paused { m }
     else if RocCap.is_beat(key) { if m.path == "" { m } else { { ..capped(tick(m)), inspect: "" } } }
     else if key == "v" and m.path == "" { { ..start(m.seed, 1 + m.difficulty % 3), attempts: m.attempts, inspect: "" } }
     # Momentary inputs record the same toggle byte as the keyboard whenever
@@ -273,7 +278,7 @@ update = |m, _pid, key|
     else { m }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 250)
+wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 250)
 
 points : Model -> U64
 points = |m| if m.phase == "won" { m.dist * 10 + 500 } else { m.dist * 10 }
@@ -302,10 +307,11 @@ board = |m| Str.join_with(List.map(RocList.indices(cave_rows), |row| Str.join_wi
 ## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str
 notice = |m|
-    if m.phase == "won" { "Out of the cave! Next for a new cave, reset to refly this one." }
-    else if m.phase == "lost" and Str.count_utf8_bytes(m.path) >= max_path { "Out of moves. Reset to retry." }
-    else if m.phase == "lost" { "Crashed into the rock. Reset to retry." }
-    else if m.path == "" { "X starts the engine and X again cuts it. Fly 240 columns." }
+    if m.phase == "won" { "Out of the cave! Use Next cave or Reset." }
+    else if m.phase == "lost" and Str.count_utf8_bytes(m.path) >= max_path { "Out of moves. Use Retry or Reset." }
+    else if m.phase == "lost" { "Crashed into the rock. Use Retry or Reset." }
+    else if m.paused { "PAUSED — P/pause resume, Retry/Reset restart." }
+    else if m.path == "" { "Toggle engine to climb or glide. Fly 240 columns." }
     else if copter_row(m) <= wall_top(m, m.dist + copter_col) + 1 { "ROCK ABOVE! Cut the engine." }
     else if copter_row(m) + 1 >= wall_bottom(m, m.dist + copter_col) { "ROCK BELOW! Start the engine." }
     else if m.engine { "Engine on: climbing." }
@@ -317,11 +323,25 @@ view = |m| {
         replay_trace_json(m)
     } else if m.inspect == "graph" {
         graph_records_json(m)
+    } else if m.inspect == "help" {
+        "CAVE COPTER  HELP\nControls: Thrust (X/W/Up/Space) toggles engine climb.\nP/pause freezes flight. V cycles level before launch.\nRetry saves flight trace ghost; Reset restarts this cave.\nSend ? or help again, or take any action, to resume view."
     } else {
         engine = if m.engine { "on" } else { "off" }
+        paused_tag = if m.paused { "  PAUSED" } else { "" }
         status = "Distance ${m.dist.to_str()} of ${cave_length.to_str()}  Gap ${gap(m.difficulty, m.dist + copter_col).to_str()}  Engine ${engine}"
-        hint = if m.phase == "won" { "[Next cave] [Reset] [Retry]" } else if m.path == "" { "[X engine] [V level] [Retry] [Reset]" } else { "[X engine] [Retry] [Reset]" }
-        "CAVE COPTER  ${level(m)}  ${points(m).to_str()} pts\n${board(m)}\n${status}\n${notice(m)}\n${hint}"
+        controls =
+            if m.path == "" and m.phase == "in_progress" {
+                "Controls: Thrust (X/Space) engine  V level  P pause  ? help"
+            } else {
+                "Controls: Thrust (X/Space) engine  P pause  ? help  retry/reset"
+            }
+        hint =
+            if m.phase == "won" { "[Next cave] [Retry] [Reset] [Help]" }
+            else if m.phase == "lost" { "[Retry] [Reset] [Help]" }
+            else if m.paused { "[P resume] [Retry] [Reset] [Help]" }
+            else if m.path == "" { "[X engine] [V level] [P pause] [Help] [Retry] [Reset]" }
+            else { "[X engine] [P pause] [Help] [Retry] [Reset]" }
+        "CAVE COPTER  ${level(m)}  ${points(m).to_str()} pts${paused_tag}\n${board(m)}\n${status}\n${notice(m)}\n${controls}\n${hint}"
     }
 }
 
@@ -331,9 +351,10 @@ layout = |m, _width, _height| view(m)
 records : Model -> Str
 records = |m| {
     pts = points(m).to_str()
+    paused_json = if m.paused { "true" } else { "false" }
     summary = "Cave Copter ${m.phase} on ${level(m)}, ${pts} points"
     result = "{\"app_id\":\"cave-copter\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":${JsonText.quote(m.phase)},\"summary\":${JsonText.quote(summary)}}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"distance\":${m.dist.to_str()},\"replay_trace\":${replay_trace_json(m)},\"graph_records\":${graph_records_json(m)},\"app_result\":${result}}"
+    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"paused\":${paused_json},\"score\":${pts},\"p1\":${pts},\"distance\":${m.dist.to_str()},\"replay_trace\":${replay_trace_json(m)},\"graph_records\":${graph_records_json(m)},\"app_result\":${result}}"
 }
 
 ## ---- snapshot ------------------------------------------------------------------
@@ -347,12 +368,31 @@ tape_key : Model, Str -> Model
 tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed and the level; the tape holds every accepted
-# input, so restore rebuilds the cave and the flight.
+# input, so restore rebuilds the cave and the flight. A trailing 'P' marks
+# an in-progress paused flight.
 snapshot : Model -> Str
-snapshot = |m| Tape.write("CC1", m.seed, m.difficulty, m.path)
+snapshot = |m| {
+    base = Tape.write("CC1", m.seed, m.difficulty, m.path)
+    if m.paused { "${base}P" } else { base }
+}
 
 restore : Str -> Model
-restore = |text| Tape.replay(text, "CC1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
+restore = |text| {
+    bytes = Str.to_utf8(text)
+    size = List.len(bytes)
+    is_paused = size >= 7 and (List.get(bytes, size - 1) ?? 0) == 80
+    body = if is_paused {
+        match Str.from_utf8(List.drop_last(bytes, 1)) {
+            Ok(s) => s
+            Err(_) => ""
+        }
+    } else {
+        text
+    }
+    base = Tape.replay(body, "CC1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, |m| Tape.write("CC1", m.seed, m.difficulty, m.path)) ?? init(0)
+    resumed = if is_paused and base.phase == "in_progress" { { ..base, paused: Bool.True } } else { base }
+    if snapshot(resumed) == text { resumed } else { init(0) }
+}
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -436,4 +476,49 @@ expect {
     update(hard, 1, "reset").difficulty == 3 and
         nxt.seed == 1 and nxt.phase == "in_progress" and nxt.difficulty == won.difficulty and
         Str.contains(view(won), "[Next cave]") and Str.contains(view(init(0)), "[X engine]")
+}
+
+# Oracle: pause freezes ticks and engine toggles, drops time.tick subscription,
+# resumes cleanly, round-trips paused snapshots, and rejects double-P.
+expect {
+    flying = play(init(0), "x.")
+    paused = update(flying, 1, "pause")
+    resumed = update(paused, 1, "resume")
+    toggled = update(resumed, 1, "P")
+    untoggled = update(toggled, 1, "p")
+    won = play(init(0), route_zero)
+    paused.paused
+        and !resumed.paused
+        and toggled.paused
+        and !untoggled.paused
+        and update(paused, 1, "tick") == paused
+        and update(paused, 0, "{\"cap\":\"time.tick\"}") == paused
+        and update(paused, 1, "x") == paused
+        and !Str.contains(wants(paused), "time.tick")
+        and Str.contains(wants(flying), "time.tick:250")
+        and Str.contains(view(paused), "PAUSED")
+        and Str.contains(view(paused), "[P resume]")
+        and Str.contains(records(paused), "\"paused\":true")
+        and restore(snapshot(paused)) == paused
+        and restore("${snapshot(paused)}P") == init(0)
+        and update(paused, 1, "reset") == init(0)
+        and update(won, 1, "pause") == won
+}
+
+# Oracle: help toggles inspect panel without mutating flight state, clears on
+# next action, and view uses clean Controls: legend without raw key tutorial prose.
+expect {
+    flying = play(init(0), "x.")
+    helped = update(flying, 1, "help")
+    closed = update(helped, 1, "?")
+    acted = update(helped, 1, "tick")
+    helped.inspect == "help"
+        and helped.dist == flying.dist
+        and helped.engine == flying.engine
+        and closed == flying
+        and acted.inspect == ""
+        and acted.dist == flying.dist + 1
+        and Str.contains(view(helped), "CAVE COPTER  HELP")
+        and Str.contains(view(init(0)), "Controls: Thrust (X/Space) engine")
+        and !Str.contains(view(init(0)), "X starts the engine")
 }

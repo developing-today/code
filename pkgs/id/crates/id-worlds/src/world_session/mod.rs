@@ -57,6 +57,13 @@ const VIEW_COALESCE_WINDOW: Duration = Duration::from_millis(5);
 /// can release only that fetch's pending state without disrupting unrelated work.
 const RECORDS_FETCH_FAILED_CODE: &str = "records_fetch_failed";
 
+/// Identifies a failed `documents` listing in a joined session (#30953):
+/// the session stays up, so a client releases only that listing's state.
+const DOCUMENTS_FETCH_FAILED_CODE: &str = "documents_fetch_failed";
+
+/// Identifies a failed `document` read in a joined session (#30953).
+const DOCUMENT_FETCH_FAILED_CODE: &str = "document_fetch_failed";
+
 /// Re-exported so `crate::world_session::MAX_FRAME_BYTES` keeps working: the
 /// limit now lives in [`crate::frames`] so the crate builds without the
 /// `world` feature.
@@ -1888,7 +1895,13 @@ async fn handle_client_frame<I: SessionIo>(
             )
             .await
             {
-                return send_error(service.frame_meter(), io, message).await;
+                return send_error_with_code(
+                    service.frame_meter(),
+                    io,
+                    Some(DOCUMENTS_FETCH_FAILED_CODE),
+                    message,
+                )
+                .await;
             }
             return true;
         }
@@ -1904,7 +1917,13 @@ async fn handle_client_frame<I: SessionIo>(
             )
             .await
             {
-                return send_error(service.frame_meter(), io, message).await;
+                return send_error_with_code(
+                    service.frame_meter(),
+                    io,
+                    Some(DOCUMENT_FETCH_FAILED_CODE),
+                    message,
+                )
+                .await;
             }
             return true;
         }

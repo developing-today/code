@@ -18,6 +18,7 @@ Model : {
     house : Bool,
     phase : Str,
     journal : Str,
+    show_help : Bool,
 }
 
 Game := {}.{
@@ -84,7 +85,7 @@ init = |seed| {
     {
         valley: valley, cells: cells, pos: 31, day: 0, farmers: 1,
         food: 10, stone: 0, coal: 0, ore: 0, bars: 0, walls: 0,
-        house: Bool.False, phase: "in_progress", journal: "",
+        house: Bool.False, phase: "in_progress", journal: "", show_help: Bool.False,
     }
 }
 
@@ -214,21 +215,23 @@ update = |m, _pid, raw_key| {
     key = canonical(raw_key)
     if key == "reset" {
         init(m.valley)
+    } else if key == "help" or key == "?" {
+        { ..m, show_help: !m.show_help }
     } else if key == "next" {
         # After a verdict, sail to the next valley instead of replaying
         # the same seed; mid-game next is a no-op.
         if m.phase == "in_progress" { m } else { init(m.valley + 1) }
     } else if key == "undo" or key == "u" {
-        undo(m)
+        { ..undo(m), show_help: Bool.False }
     } else if m.phase != "in_progress" {
         m
     } else if key == "x" {
-        { ..m, farmers: (m.farmers + 1) % 3 }
+        { ..m, farmers: (m.farmers + 1) % 3, show_help: Bool.False }
     } else if key == "p" {
-        close_day(m, key)
+        { ..close_day(m, key), show_help: Bool.False }
     } else {
         next = work(m, key)
-        if next == m { m } else { close_day(next, key) }
+        if next == m { m } else { { ..close_day(next, key), show_help: Bool.False } }
     }
 }
 
@@ -303,8 +306,13 @@ view = |m| {
     pantry = "Meals ${m.food.to_str()}/24  Coal ${m.coal.to_str()}  ${warm}"
     stores = "Stone ${m.stone.to_str()}  Ore ${m.ore.to_str()}  Bars ${m.bars.to_str()}  Walls ${m.walls.to_str()}/3"
     crew = "x Shift: ${m.farmers.to_str()} farm / ${miners.to_str()} mine"
-    help = "wasd/arrows dig   p wait   -3 meals/day\nf Bar: 2 ore + 1 coal\nb Wall: 3 stone + 1 bar\nh Hothouse: 3 stone + 1 ore (+2/day)"
-    buttons = "[^] [<] [v] [>] [shift] [forge] [build] [hothouse] [wait] [undo] [next] [reset]"
+    help =
+        if m.show_help {
+            "Help: turn-based survival puzzle. Only orders advance a day (p waits). Send ? to close."
+        } else {
+            "Controls: wasd/arrows dig   x shift   p wait   ? help   -3 meals/day\nf Bar: 2 ore + 1 coal\nb Wall: 3 stone + 1 bar\nh Hothouse: 3 stone + 1 ore (+2/day)"
+        }
+    buttons = "[^] [<] [v] [>] [shift] [forge] [build] [hothouse] [wait] [undo] [help] [next] [reset]"
     warn = warning(m)
     warn_line = if warn == "" { "" } else { "\n${warn}" }
     "${title}\n${forecast(m)}${warn_line}${board}\n${pantry}\n${stores}\n${crew}\n${help}\n${buttons}"
@@ -396,7 +404,7 @@ play = |start, keys| {
     List.fold(List.map_with_index(bytes, |_b, i| letter(bytes, i)), start, |m, k| update(m, 1, k))
 }
 
-expect play(init(0), "fbh?xxx") == init(0)
+expect play(init(0), "fbhqxxx") == init(0)
 expect update(init(0), 0, "{\"cap\":\"time.tick\"}") == init(0)
 expect target(9, "a") == 9 and target(17, "d") == 17 and target(0, "w") == 0 and target(62, "s") == 62
 expect {
@@ -458,3 +466,19 @@ expect Str.contains(view(init(0)), "[forge]") and Str.contains(view(init(0)), "S
 expect Str.contains(view({ ..init(0), day: 11, walls: 0 }), "DANGER: quake tonight")
 expect Str.contains(view({ ..init(0), food: 0, farmers: 0 }), "starves tonight")
 expect restore(snapshot(update(update(init(0), 1, "east"), 1, "shift"))) == play(init(0), "dx")
+
+# Oracle: help toggles without mutating settlement state, keeps p bound to wait,
+# clears on next action, and exposes Controls: legend and [help] button.
+expect {
+    helped = update(init(0), 1, "help")
+    closed = update(helped, 1, "?")
+    waited = update(helped, 1, "p")
+    helped.show_help
+        and helped.day == 0
+        and closed == init(0)
+        and !waited.show_help
+        and waited.day == 1
+        and Str.contains(view(helped), "Help: turn-based survival puzzle")
+        and Str.contains(view(init(0)), "Controls: wasd/arrows dig")
+        and Str.contains(view(init(0)), "[help]")
+}

@@ -110,8 +110,8 @@ handle_host_event : Model, Str -> Model
 handle_host_event = |model, ev| match RocJson.decode(ev) {
     Err(_) => model
     Ok(doc) =>
-        if str_field(doc, "cap") == "players" and str_field(doc, "event") == "joined" {
-            pname = str_field(RocJson.get_or_null(doc, "participant"), "name")
+        if RocJson.get_string_or(doc, "cap", "") == "players" and RocJson.get_string_or(doc, "event", "") == "joined" {
+            pname = RocJson.get_string_or(RocJson.get_or_null(doc, "participant"), "name", "")
             if pname == "" {
                 model
             } else {
@@ -124,14 +124,14 @@ handle_host_event = |model, ev| match RocJson.decode(ev) {
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
-    chan_raw = str_field(doc, "channel")
+    chan_raw = RocJson.get_string_or(doc, "channel", "")
     chan = if chan_raw == "" { model.active_channel } else { chan_raw }
-    author_raw = str_field(doc, "author")
+    author_raw = RocJson.get_string_or(doc, "author", "")
     author = if author_raw == "" { model.nick } else { author_raw }
-    text = str_field(doc, "text")
+    text = RocJson.get_string_or(doc, "text", "")
     link = RocJson.get_or_null(doc, "link")
-    verb = str_field(link, "verb")
-    target = str_field(link, "target")
+    verb = RocJson.get_string_or(link, "verb", "")
+    target = RocJson.get_string_or(link, "target", "")
     if verb == "supersede" {
         { ..model, outcome: "refused-supersede" }
     } else if text != "" {
@@ -412,42 +412,39 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) =>
-        if str_field(doc, "v") != "IRC1" {
+        if RocJson.get_string_or(doc, "v", "") != "IRC1" {
             init(0)
         } else {
             chans = List.map(RocJson.get_array_or(doc, "channels", []), |item| {
-                name: str_field(item, "name"),
-                topic: str_field(item, "topic"),
+                name: RocJson.get_string_or(item, "name", ""),
+                topic: RocJson.get_string_or(item, "topic", ""),
                 unread: RocJson.get_number_u64_or(item, "unread", 0),
                 members: List.map(RocJson.get_array_or(item, "members", []), as_str_or_empty),
             })
             msgs = List.map(RocJson.get_array_or(doc, "messages", []), |item| {
-                id: str_field(item, "id"),
-                channel: str_field(item, "channel"),
-                author: str_field(item, "author"),
-                text: str_field(item, "text"),
-                kind: str_field(item, "kind"),
-                link_verb: str_field(item, "link_verb"),
-                link_target: str_field(item, "link_target"),
+                id: RocJson.get_string_or(item, "id", ""),
+                channel: RocJson.get_string_or(item, "channel", ""),
+                author: RocJson.get_string_or(item, "author", ""),
+                text: RocJson.get_string_or(item, "text", ""),
+                kind: RocJson.get_string_or(item, "kind", ""),
+                link_verb: RocJson.get_string_or(item, "link_verb", ""),
+                link_target: RocJson.get_string_or(item, "link_target", ""),
             })
             {
                 channels: if List.is_empty(chans) { init(0).channels } else { chans },
-                active_channel: str_field(doc, "active"),
-                nick: str_field(doc, "nick"),
+                active_channel: RocJson.get_string_or(doc, "active", ""),
+                nick: RocJson.get_string_or(doc, "nick", ""),
                 messages: msgs,
                 events: RocJson.get_number_u64_or(doc, "events", 0),
                 last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
-                last_payload: str_field(doc, "pl"),
-                outcome: str_field(doc, "outcome"),
+                last_payload: RocJson.get_string_or(doc, "pl", ""),
+                outcome: RocJson.get_string_or(doc, "outcome", ""),
                 stdio_reply: "READY Chat",
             }
         }
 }
 
 # --- Shared helpers --------------------------------------------------------
-
-str_field : RocJson, Str -> Str
-str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {

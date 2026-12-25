@@ -3,8 +3,8 @@
 
 use ed25519_dalek::SigningKey;
 use id_sync::canonical_envelope::{
-    AudienceV1, BodyKindV1, CanonicalEnvelopeV1, CapabilityChainV1, ENV_VERSION,
-    EnvelopeFieldsV1, PayloadV1, ReplyRouteV1,
+    AudienceV1, BodyKindV1, CanonicalEnvelopeV1, CapabilityChainV1, ENV_VERSION, EnvelopeFieldsV1,
+    PayloadV1, ReplyRouteV1,
 };
 use id_sync::chained_message::{
     ChainedContent, ChainedEnvelope, DedupeSet, RelayRefusal, RelayedMessage, relay_refusal,

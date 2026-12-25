@@ -15,6 +15,10 @@ between hex, RGB and HSL, and build a palette from one colour. It runs on
 | `save`                     | Keep the last checked pair, up to 8                                |
 | `forget`                   | Clear the saved pairs                                              |
 | `example`, `help`, `reset` | Run the worked example, show the formats or start over             |
+| `challenge [<seed>]`       | Start the arcade challenge (below)                                 |
+| `answer <n>` or `<n>`      | Answer by choice number (the word itself also works)               |
+| `hint` / `next` / `undo`   | Paid hint / skip or harder run / take back one move                |
+| `restart` / `quit`, `off`  | Retry the seed / leave the challenge                               |
 
 A colour is `#RRGGBB`, `#RGB`, `rgb(r,g,b)` with channels 0 to 255, or
 `hsl(h,s%,l%)` with a hue of 0 to 360. Write rgb and hsl with no spaces.
@@ -74,4 +78,42 @@ bash apps/color-contrast-palette/stdio/build.sh
 node apps/color-contrast-palette/test-web.mjs
 ```
 
-`core/App.roc` contains 35 `expect` checks.
+`core/App.roc` contains 97 `expect` checks.
+
+## Challenge mode
+
+`challenge` (or `challenge <seed>`) starts a seeded 9-round arcade quiz:
+level 1 (rounds 1-3) pick the better text colour (`1=black`, `2=white`),
+level 2 (rounds 4-6) judge AA normal text at 4.5:1 (`1=yes`, `2=no`),
+level 3 (rounds 7-9) name the rating (`1=aaa`, `2=aa`, `3=aa-large`,
+`4=fails`). Answer with `answer <n>`, a bare number, or the word itself
+(`guess` is an alias); an out-of-range number is rejected without losing
+a life. You have 3 lives; a wrong answer loses one and resets the
+streak, and at 1 life the view shows a `DANGER` warning.
+
+Scoring is exact: a correct answer pays `50 + 50 x level + streak bonus
++ 10 x tier`, where the streak bonus is `10 x current streak` capped at
+50 and tier is 0 on the first run. The goal is `600 + 150 x tier`, with
+tier capped at 5 for both goal and bonus, so a perfect first run scores
+1650 against a goal of 600. `hint` costs 25 points once per round
+(floored at 0). The end-of-run grade is S at 200% of goal, A at 150%,
+B at 125%, C at 100% (a win), D at 50%, otherwise F.
+
+`next` skips a round; after the end it banks the run score and starts a
+harder run (next seed, tier + 1, higher goal, finer colour channels:
+51-steps, then 17, 5, then any channel value, so ratios land nearer the
+thresholds). `restart` retries the same seed at the same tier without
+banking, `undo` takes back the last answer, hint or skip within a run
+(including the move that ended it), and `quit`/`off` returns to the
+exact idle state. The HUD shows score/goal, streak, level, round, lives,
+bank and run, and the view declares a `[Challenge] [Hint] [Next] [Help]`
+button row for the default-controls deck, auto text box and Quake
+terminal.
+
+With no challenge running the snapshot is exactly the legacy form and
+idle view/records are unchanged; legacy snapshots restore with the
+challenge off. A challenge snapshot prefixes its numeric state
+(`challenge-state seed round score lives streak gmode hinted bank tier
+has_undo undo_gmode undo_round undo_score undo_lives undo_streak
+undo_hinted`) ahead of the same legacy text, and the earlier 7-field
+challenge snapshot form still restores with bank/tier/undo off.

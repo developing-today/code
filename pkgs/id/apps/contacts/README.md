@@ -41,16 +41,44 @@ One `core/App.roc` drives every surface declared in `app.toml`
 - `X-ID-VERIFIED` in someone else's file is ignored: imported contacts
   start unverified.
 
+## Arcade challenge
+
+`play` (or `challenge`) starts a six-round campaign over a seeded
+fictional book (mira, theo, priya, bob) — never your own contacts, which
+play neither reads nor changes. Rounds escalate from recall (100 pts) to
+the petname rules themselves: whose name is shown when someone suggests
+another (150), fingerprint groups (200), clash warnings (250), the
+eight-character verification minimum (300), and why an imported
+verification claim is ignored (400). A streak adds +10 per link.
+
+| Line             | Effect                                                                 |
+| ---------------- | ---------------------------------------------------------------------- |
+| `play`           | Start (or restart) the campaign.                                       |
+| `answer <text>`  | Answer the round (`guess` works too). Three tries per round.           |
+| `hint`           | One hint per round, costing 25 points from that round's award.         |
+| `next`           | Advance after a round is resolved.                                     |
+| `quit`           | Leave the challenge; the book is exactly as it was.                    |
+
+Exhausting a round's tries costs one of three lives and reveals the
+answer; `DANGER` warns on the last try or last life. Finish round six
+with a life left to win, graded S/A/B/C/D by score (a clean sweep scores
+1550, grade S); lose the last life and the campaign ends at once. While
+a challenge is live the views show the button row
+`[Play] [Answer] [Hint] [Next] [Quit]`; while it is off, the tool, its
+views and its snapshot are byte-identical to before.
+
 ## State
 
 `snapshot` writes the book as JSON; `restore` re-checks every contact the
 way `add` does, so a damaged snapshot cannot bring in a duplicate key or
-petname.
+petname. A live or finished challenge rides along in a `challenge`
+object; a legacy snapshot without one restores with the challenge off,
+and an inactive challenge writes no such object.
 
 ## Manifest contract (`app.toml`) and build
 
 - **Identity:** `id = "contacts"`, `name = "Contacts"`, `version = "0.1.0"`, `primary_genre = "social"`, `genres = ["social", "collaboration"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/contacts"`
 - **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/contacts-web.wasm"`
-- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 43 inline `expect` tests)
+- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 50 inline `expect` tests)
 - **Build & test:** `roc test apps/contacts/core/main.roc`, `program/build.sh` (`program/contacts.wasm`), `web/build.sh` (`web/contacts-web.wasm`), and `stdio/build.sh` (`stdio/contacts-stdio`)

@@ -6,6 +6,25 @@ Open [Everyday apps](https://id-launchpad.developing-today.workers.dev/try/#unit
 
 Prices use cents and sizes use thousandths. Cross multiplication chooses the lower unit price before rounding to four decimal places. Enter a price from 0 to 999999.99 and a size from 0.001 to 999999.999. The app makes no network requests.
 
+## Challenge mode
+
+Type `challenge` to start a five-round arcade game. Each round shows two
+packages (cereal, rice, coffee, detergent, then a close-call trail mix —
+margins shrink as rounds rise) and asks which is cheaper per unit:
+`answer a`, `answer b`, or `answer tie`. Correct answers earn 100–300 pts
+plus a 25-pt-per-streak bonus; a wrong answer costs 50 pts and one of
+three lives, and losing all three ends the game early. `hint` reveals both
+unit rates for 30 pts (once per round; repeats are free), and `next`
+advances after answering — skipping an unanswered round is refused with a
+danger warning. Finishing all five rounds awards a grade from S (5 wins)
+to F (0 wins); a perfect run scores 1250 pts. The view always shows the
+goal/score line and a `[Challenge] [Answer A] [Answer B] [Answer Tie]
+[Next] [Hint] [Help] [Reset]` button row for button decks and terminals,
+while the calculator commands above keep working during a game. Challenge
+state is saved in snapshots inside an `up2` envelope wrapping the usual
+inner snapshot, so a game restores exactly; legacy `compare ...` and
+`ws1` snapshots still restore with no game in progress.
+
 ## Workspace commands
 
 This utility integrates `id-utility-kit` (`util.Workspace`) for presets, history, A/B comparison, undo/redo, and safe exports:
@@ -26,14 +45,14 @@ Declared in `app.toml` (`id = "unit-price"`, `version = "0.1.0"`, `primary_genre
 - Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "semantic"`, `line_mode = true`
 - Web WASM bundle: `web/unit-price-web.wasm`
-- Purity & permissions: `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"` and defines 16 `expect` checks)
+- Purity & permissions: `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"` and defines 26 `expect` checks)
 
 ## Tests and builds
 
 Run in the pinned ID build environment from `pkgs/id/apps/unit-price/`:
 
 ```sh
-roc test core/main.roc        # 16 expect checks in core/App.roc
+roc test core/main.roc        # 26 expect checks in core/App.roc
 bash program/build.sh         # builds program/unit-price.wasm
 bash web/build.sh             # builds web/unit-price-web.wasm
 bash stdio/build.sh           # builds stdio/unit-price-stdio

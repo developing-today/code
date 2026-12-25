@@ -1326,7 +1326,7 @@ restore = |raw| {
                         contrast_effective: RocJson.get_string_or(obj, "val_effective", ""),
                     },
                     has_validation: RocJson.get_bool_or(obj, "has_validation", Bool.False),
-                    steps: json_u64_or(obj, "steps", 0),
+                    steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
                     last_msg: RocJson.get_string_or(obj, "last_msg", "READY"),
                 }
             }
@@ -1526,9 +1526,6 @@ lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } 
 
 bool_to_str : Bool -> Str
 bool_to_str = |b| if b { "true" } else { "false" }
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 json_str_list_or : RocJson, Str -> List(Str)
 json_str_list_or = |obj, key| match RocJson.get(obj, key) {

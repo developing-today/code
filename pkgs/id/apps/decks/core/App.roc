@@ -191,6 +191,17 @@ update = |model, _pid, raw_ev| {
             steps: model.steps + 1,
             last_msg: "LOAD ok slides=${U64.to_str(total)}",
         }
+    } else if cmd == "help" or cmd == "usage" {
+        {
+            deck_md: model.deck_md,
+            slide_index: model.slide_index,
+            show_notes: model.show_notes,
+            outline_mode: model.outline_mode,
+            steps: model.steps + 1,
+            last_msg: help_text,
+        }
+    } else if cmd == "reset" or cmd == "clear" {
+        init(0)
     } else if cmd == "quit" {
         {
             deck_md: model.deck_md,
@@ -214,6 +225,9 @@ update = |model, _pid, raw_ev| {
         }
     }
 }
+
+help_text : Str
+help_text = "Commands: next (n) | prev (p) | goto <n> | notes [on|off] | overview [on|off] | load <md> | reset | clear | help | quit"
 
 # =========================================================================
 # Markdown Deck Parser (`---` delimiter, `# Title`, `Note: ...`)
@@ -444,7 +458,7 @@ render_semantic = |model, _w, _h| {
     )
 
     root = Ui.document([
-        Ui.page("Decks - ${cur.title}", [toolbar, main_panel, status]),
+        Ui.page("Decks - ${cur.title}", [toolbar, main_panel, Ui.text(help_text), status]),
     ])
 
     actions = [
@@ -452,6 +466,8 @@ render_semantic = |model, _w, _h| {
         Ui.action("next", "next", "Next Slide"),
         Ui.action("notes", "notes", "Toggle Speaker Notes"),
         Ui.action("overview", "overview", "Toggle Overview Grid"),
+        Ui.action("reset", "reset", "Reset Deck"),
+        Ui.action("help", "help", "Show Help"),
     ]
 
     Ui.render_json(Ui.doc("Decks - ${cur.title}", root, actions))
@@ -543,20 +559,20 @@ restore = |raw| {
     match RocJson.decode(raw) {
         Err(_) => init(0)
         Ok(obj) => {
-            ver = json_u64_or(obj, "v", 0)
+            ver = RocJson.get_digits_u64_or(obj, "v", 19, 0)
             md = RocJson.get_string_or(obj, "deck_md", "")
             if ver != 1 or md == "" {
                 init(0)
             } else {
                 slides = parse_deck(md)
                 total = slide_count(slides)
-                idx = clamp_u64_index(json_u64_or(obj, "slide_index", 0), total)
+                idx = clamp_u64_index(RocJson.get_digits_u64_or(obj, "slide_index", 19, 0), total)
                 {
                     deck_md: md,
                     slide_index: idx,
                     show_notes: RocJson.get_bool_or(obj, "show_notes", Bool.True),
                     outline_mode: RocJson.get_bool_or(obj, "outline_mode", Bool.False),
-                    steps: json_u64_or(obj, "steps", 0),
+                    steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
                     last_msg: RocJson.get_string_or(obj, "last_msg", "RESTORED"),
                 }
             }
@@ -740,9 +756,6 @@ parse_i64_digits = |bytes, idx, len, acc, neg, fallback| {
     }
 }
 
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
-
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0.U8
 
@@ -853,4 +866,27 @@ expect {
     and second.title == "Second"
     and List.any(second.body, |line| line == "---")
     and last.title == "Last"
+}
+
+# UX conformance oracle: help/usage preserve deck state without leaking across mutations; reset/clear restore default deck; semantic view exposes help and reset.
+expect {
+    m_mod = update(update(update(init(0), 1, "load # Custom\\nBody"), 1, "notes off"), 1, "overview on")
+    m_help = update(m_mod, 1, "help")
+    m_usage = update(m_mod, 1, "usage")
+    m_after = update(m_help, 1, "next")
+    m_reset = update(m_mod, 1, "reset")
+    m_clear = update(m_mod, 1, "clear")
+    m_help.last_msg == help_text
+    and m_usage.last_msg == help_text
+    and m_help.deck_md == m_mod.deck_md
+    and !m_help.show_notes
+    and m_help.outline_mode
+    and !Str.contains(m_after.last_msg, "Commands:")
+    and m_reset.deck_md == default_deck_md
+    and m_reset.slide_index == 0
+    and m_reset.show_notes
+    and !m_reset.outline_mode
+    and m_clear.deck_md == default_deck_md
+    and Str.contains(view(init(0)), "\"id\":\"reset\"")
+    and Str.contains(view(init(0)), "\"id\":\"help\"")
 }

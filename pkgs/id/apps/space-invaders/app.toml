@@ -2,7 +2,7 @@
 id = "space-invaders"
 name = "Space Invaders"
 version = "0.1.0"
-description = "A single-player Roc world arcade game."
+description = "Marching 4x8 alien formation shooter on a 40x20 field with accelerating waves, descending bombs, wave bonuses, extra lives, and deterministic replay."
 primary_genre = "arcade"
 genres = ["arcade", "action"]
 

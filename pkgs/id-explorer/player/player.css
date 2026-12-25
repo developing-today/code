@@ -2316,12 +2316,33 @@ body[data-cabinet="play"][data-state="ready"] main:not(.bc) {
   align-items: stretch;
   gap: 4px;
 }
-body[data-cabinet="play"][data-state="ready"] main:not(.bc) > :not(header, #surface, #controls, #audio-caption),
-body[data-cabinet="play"] #controls > :not(#keys, #line),
+body[data-cabinet="play"][data-state="ready"] main:not(.bc) > :not(header, .tool-form, #surface, #controls, #audio-caption),
+body[data-cabinet="play"] #controls > :not(#keys, #hold-mode-toggle, #line),
 body[data-cabinet="play"][data-midway]:not([data-midway="loomdeep"]) #controls:has(#keys > button) #line,
 body[data-cabinet="play"][data-midway="pacifism"] #keys > :not(.flight-deck),
 body[data-cabinet="play"] #keys button::before {
   display: none;
+}
+body[data-cabinet="play"][data-state="ready"] main:not(.bc):has(> .tool-form:not([hidden], :empty)) {
+  grid-template-areas: "bar" "tool" "field" "pad";
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, auto) minmax(120px, 1fr) auto;
+  overflow: auto;
+}
+body[data-cabinet="play"] main:not(.bc) > .tool-form {
+  grid-area: tool;
+  min-width: 0;
+  min-height: 0;
+  max-height: 46dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--border, #314054);
+  border-radius: 10px;
+  background: var(--surface, #151e2c);
+  color: var(--text, #edf4ff);
 }
 body[data-cabinet="play"] main:not(.bc) > header {
   grid-area: bar;
@@ -2393,6 +2414,15 @@ body[data-cabinet="play"] #controls #keys .direction-pad button {
     grid-template-columns: minmax(0, 1fr) clamp(240px, 34vw, 380px);
     grid-template-rows: auto minmax(0, 1fr);
     gap: 4px 8px;
+  }
+  body[data-cabinet="play"][data-state="ready"] main:not(.bc):has(> .tool-form:not([hidden], :empty)) {
+    grid-template-areas: "bar bar" "tool field" "tool pad";
+    grid-template-columns: clamp(280px, 38vw, 460px) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: 4px 8px;
+  }
+  body[data-cabinet="play"] main:not(.bc) > .tool-form {
+    max-height: none;
   }
   body[data-cabinet="play"] main > #controls {
     max-height: none;
@@ -2584,9 +2614,15 @@ body[data-own-header="1"][data-embed="cabinet"] header #title {
   color: #edf4ff;
   font-size: 14px;
 }
-.vault-ac button[aria-selected="true"], .vault-ac button:hover {
+.vault-ac button[aria-selected="true"] {
   background: #332f56;
   border-color: #968ace;
+}
+@media (hover: hover) {
+  .vault-ac button:hover {
+    background: #332f56;
+    border-color: #968ace;
+  }
 }
 .vault-ac small {
   color: #b4c1d6;
@@ -3086,6 +3122,48 @@ html.narrow-viewport :is(header, .row, #surface, #keys, #line) {
    below the playfield by default; body.deck-top moves it above. */
 #keys.default-deck { display:flex; flex-wrap:wrap; gap:6px; align-items:stretch; }
 #keys.default-deck .default-deck-key { min-width:48px; min-height:48px; font-size:1rem; }
+body[data-cabinet="play"] #controls #keys.default-deck .default-deck-key {
+  min-width: 48px;
+  padding-inline: 8px;
+}
+.fail-actions a.button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  text-decoration: none;
+}
+/* Four lane pads under the highway, in the lane colors. */
+body #controls #keys.lane-pads {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+body #controls #keys.lane-pads [data-lane] {
+  min-height: 72px;
+  border: 2px solid var(--lane);
+  font-size: 1.35rem;
+  touch-action: manipulation;
+}
+body #controls #keys.lane-pads [data-lane]:active {
+  background: var(--lane);
+  color: #0b1326;
+}
+#keys.lane-pads [data-lane="0"] { --lane: #59d3ff; }
+#keys.lane-pads [data-lane="1"] { --lane: #5ff0b8; }
+#keys.lane-pads [data-lane="2"] { --lane: #ffd166; }
+#keys.lane-pads [data-lane="3"] { --lane: #ff7a7a; }
+#keys.lane-pads > :not([data-lane]) { grid-column: 1 / -1; }
+/* The highway already shows the notes. Keep its text for screen readers. */
+#surface .rhythm-art ~ .plain-view {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
 body.deck-top main { display:flex; flex-direction:column; }
 body.deck-top #controls { order:-1; }
 /* Quake-style pop-out terminal: draggable, position remembered. */
@@ -3159,4 +3237,20 @@ body.deck-top #controls { order:-1; }
 .quake-terminal :is(button, input):focus-visible {
   outline: 2px solid var(--id-warm, var(--id-accent, var(--accent, #80f1c6)));
   outline-offset: 2px;
+}
+
+/* The hosted site adds community/appearance.css. Offline and Android copies
+   do not, so keep the skip link off screen until it has keyboard focus. */
+.skip-link:not(:focus) {
+  position: fixed;
+  transform: translateY(-200%);
+  opacity: 0;
+  pointer-events: none;
+}
+.skip-link:focus {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  left: 8px;
+  z-index: 10000;
+  padding: 10px 14px;
 }
