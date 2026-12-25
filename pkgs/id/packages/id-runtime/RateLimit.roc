@@ -50,7 +50,7 @@ RateLimit := {}.{
                 bucket
             } else {
                 next_tokens =
-                    if bucket.tokens > bucket.capacity - added {
+                    if bucket.tokens >= bucket.capacity or added >= bucket.capacity - bucket.tokens {
                         bucket.capacity
                     } else {
                         bucket.tokens + added

@@ -1,17 +1,17 @@
 ## Platform-neutral keyboard shortcut normalization, matching, and display labels.
 Shortcut := {}.{
-    Modifiers := {
+    Modifiers : {
         primary : Bool,
         alt : Bool,
         shift : Bool,
-    }.{}
+    }
 
-    Chord := {
+    Chord : {
         key : Str,
         modifiers : Modifiers,
-    }.{}
+    }
 
-    Platform := [Mac, Other].{}
+    Platform : [Mac, Other]
 
     ## Empty modifier set.
     none : Modifiers
