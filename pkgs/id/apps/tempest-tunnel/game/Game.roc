@@ -47,6 +47,7 @@ Model : {
     ebolts : List(Bolt),
     spikes : List(U64),
     phase : Str,
+    paused : Bool,
     milestone : Bool,
     notice : Str,
 }
@@ -232,6 +233,7 @@ build_model = |seed, diff| {
         ebolts: [],
         spikes: List.repeat(0, lanes_for_shape(shape)),
         phase: "in_progress",
+        paused: Bool.False,
         milestone: Bool.False,
         notice: "Web 1 (${shape_name(shape)}): clear all tunnel climbers!",
     }
@@ -531,7 +533,7 @@ max_tick = 1000000
 
 step_tick : Model -> Model
 step_tick = |m|
-    if m.phase != "in_progress" {
+    if m.phase != "in_progress" or m.paused {
         m
     } else {
         next_tick = if m.tick < max_tick { m.tick + 1 } else { max_tick }
@@ -546,7 +548,7 @@ step_tick = |m|
 
 advance_ticks : Model, U64 -> Model
 advance_ticks = |m, n|
-    List.fold(indices(n), m, |acc, _| if acc.phase != "in_progress" { acc } else { step_tick(acc) })
+    List.fold(indices(n), m, |acc, _| if acc.phase != "in_progress" or acc.paused { acc } else { step_tick(acc) })
 
 parse_step_n : Str -> U64
 parse_step_n = |s| match U64.from_str(s) {
@@ -559,8 +561,12 @@ update = |m, _pid, raw| {
     cmd = Str.trim(raw)
     if cmd == "reset" {
         build_model(m.seed, m.difficulty)
+    } else if m.phase == "in_progress" and (cmd == "p" or cmd == "P" or cmd == "pause") {
+        next_paused = !m.paused
+        next_notice = if next_paused { "Paused. Press p/pause to resume." } else { "Resumed." }
+        { ..m, paused: next_paused, notice: next_notice }
     } else if cmd == "v" or cmd == "diff" {
-        if m.tick == 0 {
+        if m.tick == 0 and m.phase == "in_progress" and !m.paused {
             nd = if m.difficulty == 2 { 3 } else if m.difficulty == 3 { 1 } else { 2 }
             build_model(m.seed, nd)
         } else {
@@ -568,7 +574,7 @@ update = |m, _pid, raw| {
         }
     } else if m.phase == "won" and (cmd == "c" or cmd == "continue") {
         continue_run(m)
-    } else if m.phase != "in_progress" {
+    } else if m.phase != "in_progress" or m.paused {
         m
     } else if cmd == "a" or cmd == "A" or cmd == "left" or cmd == "j" {
         shape = shape_for_web(m.web)
@@ -618,14 +624,19 @@ view = |m| {
     nlanes = lanes_for_shape(shape)
     zap_s = if m.zapper > 0 { "READY" } else { "EMPTY" }
     web_label = if m.web > max_waves { "W${m.web.to_str()} ENDLESS" } else { "W${m.web.to_str()}/${max_waves.to_str()}" }
-    hdr = "TEMPEST TUNNEL  ${web_label} (${shape_name(shape)})  SCORE ${m.score.to_str()}  LIVES ${m.lives.to_str()}  ZAP ${zap_s}"
+    paused_tag = if m.paused { "  PAUSED" } else { "" }
+    hdr = "TEMPEST TUNNEL  ${web_label} (${shape_name(shape)})${paused_tag}  SCORE ${m.score.to_str()}  LIVES ${m.lives.to_str()}  ZAP ${zap_s}"
     lane_hdr = "   ${Str.join_with(List.map(indices(nlanes), |l| (l % 10).to_str()), " ")}"
     rows = List.map(indices(max_depth + 1), |d| {
         cells = Str.join_with(List.map(indices(nlanes), |l| cell_glyph(m, l, d)), " ")
         label = if d == max_depth { "R" } else { d.to_str() }
         "${label}: ${cells}"
     })
-    hint = "A/D lane  X fire  Z zapper  TICK/STEP N advance  V diff  C continue (after win)  RESET"
+    hint = if m.paused {
+        "PAUSED  p/pause resume  reset restart"
+    } else {
+        "a/d (j/l) lane  x/f fire  z zap  p/pause  tick/step n  v diff  c continue (after win)  reset"
+    }
     Str.join_with(List.concat([hdr, lane_hdr], List.concat(rows, [m.notice, hint])), "\n")
 }
 
@@ -709,6 +720,7 @@ records = |m| {
         "\"kills\":${m.kills.to_str()}",
         "\"score\":${m.score.to_str()}",
         "\"phase\":${Line.json_quote(m.phase)}",
+        "\"paused\":${if m.paused { "true" } else { "false" }}",
         "\"persistence_hint\":${Line.json_quote(hint)}",
         "\"autosave_milestone\":${ms_s}",
         "\"state_hash\":${Line.json_quote(hash)}",
@@ -719,10 +731,11 @@ records = |m| {
 
 # --- compact FNV-1a checksum-verified snapshot (TT1|...|<fnv16>) ---
 
-phase_code : Str -> U64
-phase_code = |p|
+phase_code : Str, Bool -> U64
+phase_code = |p, paused|
     if p == "won" { 1 }
     else if p == "lost" { 2 }
+    else if paused { 3 }
     else { 0 }
 
 encode_enemies : List(Enemy) -> Str
@@ -771,7 +784,7 @@ snapshot = |m| {
         m.remaining,
         m.spawn_cd,
         m.next_eid,
-        phase_code(m.phase),
+        phase_code(m.phase, m.paused),
         ms_c,
     ])
     body = "TT1|${meta}|${encode_enemies(m.enemies)}|${encode_bolts(m.bolts)}|${encode_bolts(m.ebolts)}|${encode_u64_list(m.spikes)}|${m.notice}"
@@ -938,9 +951,9 @@ valid = |m| {
         if !circle_ok or !score_ok {
             Bool.False
         } else if m.phase == "won" {
-            m.web == max_waves and List.is_empty(m.enemies) and m.remaining == 0 and m.lives >= 1 and m.milestone
+            !m.paused and m.web == max_waves and List.is_empty(m.enemies) and m.remaining == 0 and m.lives >= 1 and m.milestone
         } else if m.phase == "lost" {
-            m.lives == 0 and m.milestone
+            !m.paused and m.lives == 0 and m.milestone
         } else if m.phase == "in_progress" {
             m.lives >= 1 and (m.web > 1 or !m.milestone)
         } else {
@@ -973,7 +986,7 @@ restore = |raw| {
                             nlanes = lanes_for_shape(shape)
                             if diff < 1 or diff > 3 or rng_cur == 0 or web < 1 or web > max_endless_web
                                 or lane >= nlanes or lives > 9 or zapper > 1 or invuln > 3
-                                or phase_c > 2 or ms_c > 1
+                                or phase_c > 3 or ms_c > 1
                             {
                                 init(0)
                             } else {
@@ -1001,6 +1014,7 @@ restore = |raw| {
                                             ebolts: ebs,
                                             spikes: sps,
                                             phase,
+                                            paused: phase_c == 3,
                                             milestone: ms_c == 1,
                                             notice,
                                         }
@@ -1265,3 +1279,71 @@ expect {
     m1 = step_tick(update({ ..init(1), lane: 3, enemies: [f], remaining: 1 }, 1, "x"))
     Str.contains(m1.notice, "Flipper down! +100")
 }
+
+# 26: Controls legend accurately names accepted lowercase commands without ANSI escapes
+expect {
+    v = view(init(7))
+    Str.contains(v, "a/d (j/l) lane  x/f fire  z zap  p/pause  tick/step n  v diff  c continue (after win)  reset")
+    and !Str.contains(v, "RESET")
+    and !Str.contains(v, "TICK/STEP N")
+    and !Str.contains(v, "\u(001b)")
+}
+
+# 27: Pause/resume freezes ticks, step, movement, fire, zapper, and diff; persists via TT1 phase_c=3
+expect {
+    m0 = init(7)
+    paused = update(m0, 1, "pause")
+    resumed = update(paused, 1, "p")
+    p_upper = update(m0, 1, "P")
+    won = check_wave_clear({ ..init(7), web: 5, enemies: [], remaining: 0 })
+    bad_phase = sign_tt1("TT1|7,2,1,0,0,1,0,3,1,0,0,0,3,2,4,4,0|-|-|-|0,0,0,0,0,0,0,0,0,0,0,0|bad phase")
+    paused.paused
+    and p_upper.paused
+    and !resumed.paused
+    and update(paused, 1, "tick") == paused
+    and update(paused, 1, "step 5") == paused
+    and update(paused, 1, "a") == paused
+    and update(paused, 1, "d") == paused
+    and update(paused, 1, "x") == paused
+    and update(paused, 1, "z") == paused
+    and update(paused, 1, "v") == paused
+    and step_tick(paused) == paused
+    and advance_ticks(paused, 3) == paused
+    and Str.contains(view(paused), "PAUSED")
+    and Str.contains(records(paused), "\"paused\":true")
+    and !Str.contains(records(paused), "id.leaderboard/v1")
+    and restore(snapshot(paused)) == paused
+    and restore(bad_phase) == init(0)
+    and update(resumed, 1, "tick").tick == 1
+    and update(won, 1, "pause") == won
+}
+
+# 28: Reset from paused state returns exact initial state
+expect {
+    m0 = init(11)
+    paused = update(update(m0, 1, "step 2"), 1, "p")
+    snapshot(update(paused, 1, "reset")) == snapshot(m0)
+}
+
+# 29: Unrecognized commands and malformed step arguments are safe no-ops
+expect {
+    m0 = init(3)
+    update(m0, 1, "unknown_cmd") == m0
+    and update(m0, 1, "step abc") == m0
+    and update(m0, 1, "step -1") == m0
+}
+
+# 30: Multi-seed invariant — pause + frozen commands + TT1 restore + resume matches direct tick continuation
+expect List.all([0, 3, 7, 19, 42], |seed| {
+    mid = List.fold(["d", "x", "tick"], init(seed), |st, c| update(st, 1, c))
+    paused = update(mid, 1, "p")
+    frozen = List.fold(["tick", "wait", ".", "step 3", "a", "d", "x", "z"], paused, |st, c| update(st, 1, c))
+    restored = restore(snapshot(frozen))
+    resumed = update(restored, 1, "pause")
+    t_direct = step_tick(mid)
+    t_resumed = step_tick(resumed)
+    frozen == paused
+    and restored == paused
+    and resumed.notice == "Resumed."
+    and snapshot({ ..t_resumed, notice: t_direct.notice }) == snapshot(t_direct)
+})

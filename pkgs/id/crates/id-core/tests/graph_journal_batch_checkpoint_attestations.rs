@@ -23,12 +23,12 @@ fn verify_checkpoint_attestations_batch_enforces_journal_binding_and_witness_sig
         app_module_hash: raw_content_id(b"mod"),
         initial_writer_set: WriterSetSpec {
             epoch: 0,
-            writers: [writer.verifying_key().to_bytes()].into_iter().collect(),
+            writers: std::iter::once(writer.verifying_key().to_bytes()).collect(),
         },
         checkpoint_policy: JournalCheckpointPolicy {
             max_entries: 4,
             quorum_m: 1,
-            witness_keys: [w1.verifying_key().to_bytes()].into_iter().collect(),
+            witness_keys: std::iter::once(w1.verifying_key().to_bytes()).collect(),
         },
     }
     .sign(graph, "ctx", "writer", &writer)

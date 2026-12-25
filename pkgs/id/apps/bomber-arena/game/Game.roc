@@ -373,14 +373,30 @@ tick = |m| {
 capped : Model -> Model
 capped = |m| Tape.capped(m, max_path)
 
+## Canonicalise aliases (uppercase, arrows-as-words, action word) to the
+## single tape byte, so button/text/terminal input replays identically.
+canon : Str -> Str
+canon = |key|
+    match key {
+        "W" | "up" | "^" => "w"
+        "A" | "left" | "<" => "a"
+        "S" | "down" => "s"
+        "D" | "right" | ">" => "d"
+        "X" | "bomb" => "x"
+        "V" => "v"
+        _ => key
+    }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, raw_key| {
+    key = canon(raw_key)
     if key == "reset" { init(m.seed) }
     else if m.phase != "in_progress" { m }
     else if RocCap.is_beat(key) { if m.path == "" { m } else { capped(tick(m)) } }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
     else if key == "w" or key == "a" or key == "s" or key == "d" or key == "x" { capped({ ..m, intent: key, path: "${m.path}${key}" }) }
     else { m }
+}
 
 wants : Model -> Str
 wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 250)
@@ -418,13 +434,14 @@ notice = |m|
     else if m.phase == "lost" and !(m.p.alive) { "Caught in a blast. Reset to retry." }
     else if m.phase == "lost" and Str.count_utf8_bytes(m.path) >= max_path { "Out of moves. Reset to retry." }
     else if m.phase == "lost" { "Time is up. Reset to retry." }
+    else if List.any(m.bombs, |b| b.fuse <= 1 and List.contains(blast(m.cells, b.at, b.reach), m.p.at)) { "DANGER: you are in a blast line about to burst!" }
     else if m.path == "" { "WASD steps and X drops a bomb. Catch the rival (R) in a blast." }
     else { "Bombs burst three beats later in a cross. Break + blocks for b and r." }
 
 view : Model -> Str
 view = |m| {
     status = "Beat ${m.beats.to_str()} of ${max_beats.to_str()}  Bombs ${m.p.cap.to_str()} reach ${m.p.reach.to_str()}  Rival ${m.r.cap.to_str()} reach ${m.r.reach.to_str()}"
-    hint = if m.path == "" { "WASD step  X bomb  V level before play" } else { "WASD step  X bomb" }
+    hint = if m.path == "" { "[^][<][v][>] step  [X] bomb  [V] level  [Reset]" } else { "[^][<][v][>] step  [X] bomb  [Reset]" }
     "BOMBER ARENA  ${level(m)}  ${points(m).to_str()} pts\n${board(m)}\n${status}\n${notice(m)}\n${hint}"
 }
 
@@ -493,3 +510,10 @@ expect restore("${snapshot(play(init(0), "d."))}q") == init(0)
 expect restore("BA1104") == init(0) and restore("BA1002") == init(0) and restore("BA1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and Str.contains(records(play(init(0), route_zero)), "\"p1\":580")
 expect Str.contains(wants(play(init(0), "d")), "time.tick:250") and !(Str.contains(wants(init(0)), "time.tick")) and !(Str.contains(wants(play(init(0), route_zero)), "time.tick"))
+
+expect {
+    aliased = update(init(0), 1, "right")
+    aliased.path == "d" and update(init(0), 1, "bomb").path == "x" and
+    update(init(0), 1, "W").path == "w" and Str.contains(view(init(0)), "[X] bomb") and
+    Str.contains(view({ ..init(0), path: "x", bombs: [{ at: init(0).p.at, fuse: 1, reach: 2, owner: 1 }] }), "DANGER")
+}

@@ -44,3 +44,5 @@ entrypoints only expose that shared implementation.
 - **Supported platforms:** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/word-search-web.wasm"`
 - **Capabilities & tests:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` and 23 inline `expect` checks in `game/Game.roc`)
+
+Score: 100 + 10/letter per word, +250 for the clear, −15 per miss, −50 per `hint` (marks an unfound word's first letter). Word sets rotate by seed (5/6/7 words); `next` after a win deals a new board. Buttons: `[Hint] [Next] [Reset]`; text `select` still works.

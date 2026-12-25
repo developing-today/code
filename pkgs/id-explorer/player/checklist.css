@@ -1,10 +1,35 @@
 /* Let the page scroll naturally on a phone, with one target per task. */
 main:has(.task-shell) {
   max-width: 46rem;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow-x: hidden;
+  overflow-x: clip;
+}
+main:has(.task-shell) header {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  flex-wrap: wrap;
+}
+main:has(.task-shell) header h1 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+main:has(.task-shell) header button {
+  max-width: 100%;
+  flex: 0 1 auto;
+  overflow-wrap: anywhere;
 }
 #surface:has(.task-shell) {
   max-height: none;
-  overflow: visible;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow-x: hidden;
+  overflow-x: clip;
+  overflow-y: visible;
   padding: 0;
   border: 0;
   background: none;
@@ -13,7 +38,15 @@ main:has(.task-shell) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0.65rem;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   overflow-wrap: anywhere;
+}
+.task-shell :is(button, input, select, textarea, summary, a):focus-visible {
+  outline: 2px solid var(--id-warm, var(--id-accent, var(--accent, #80f1c6)));
+  outline-offset: 2px;
 }
 .task-shell input,
 .task-shell select,
@@ -291,5 +324,36 @@ main:has(.task-shell) {
   }
   .task-add [name="text"] {
     grid-column: 1;
+  }
+}
+@media (max-width: 400px) {
+  .task-summary {
+    grid-template-columns: 3.75rem minmax(0, 1fr);
+    gap: 0.75rem;
+    padding: 0.75rem;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  .task-row {
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    gap: 0.4rem;
+    padding: 0.45rem;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+  .task-row [data-op="edit"] {
+    padding: 7px 8px;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .task-filters button {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .task-transfer-actions {
+    max-width: 100%;
+    min-width: 0;
   }
 }

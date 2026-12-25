@@ -48,6 +48,9 @@ expect Duration.format(3661) == "1:01:01"
   check), `split_days` (`{ days, remainder }`), `from_millis_floor`,
   `from_millis_ceil`, `to_millis` (`Overflow`), `format_human` (concise unit
   suffixes such as `"0s"` or `"1h 2m 3s"`), `format_days_human` (day/hour/minute/second
+  suffixes matching `parse_human`), `format_compact` (`M:SS` under one hour,
+  `H:MM:SS` at or above), `parse_compact` (accepts `M:SS`/`MM:SS` and `H:MM:SS`,
+  `InvalidDuration` / `Overflow`), `format_iso8601` (e.g. `"PT0S"`, `"PT1M5S"`,
   suffixes matching `parse_human`), `format_iso8601` (e.g. `"PT0S"`, `"PT1M5S"`,
   `"P2DT3H5S"`), and `parse_human` (`InvalidDuration` / `Overflow`).
 - **Tokens** splits literal spaces via `words`, dropping empty runs. Quotes and
@@ -71,3 +74,11 @@ Run `roc test tests/package.roc` from this directory for the external consumer.
 an hour use one or two minute digits and exactly two second digits, and
 otherwise use the usual `H:MM:SS` form. Minutes and seconds are 0–59.
 The existing `Duration.parse` still requires three fields.
+  `from_weeks` (`Overflow`), `to_minutes_floor`, `to_hours_floor`,
+  `to_days_floor`, `to_weeks_floor`, `to_minutes_ceil`, `to_hours_ceil`,
+  `to_days_ceil`, `to_weeks_ceil`, `quantize_floor` (rounds down to a multiple
+  of `step`; returns `seconds` when `step == 0`), `quantize_ceil` (rounds up
+  to a multiple of `step`, saturating at `U64` max; returns `seconds` when
+  `step == 0`), `remaining`, `progress_permille` (`0..1000`), `sum_saturating`,
+  `div_ceil` (`DivideByZero`), `is_within` (inclusive range check),
+  `split_days` (`{ days, remainder }`), `from_millis_floor`,

@@ -137,6 +137,42 @@ Cursor := {}.{
     ## True when a positive sequence ID falls at or behind `pruned_through`.
     is_pruned : U64, U64 -> Bool
     is_pruned = |sequence, pruned_through| sequence > 0 and sequence <= pruned_through
+
+    ## Number of strictly missing sequence IDs between `committed` and `incoming`.
+    gap_size : U64, U64 -> U64
+    gap_size = |committed, incoming| {
+        if incoming > committed and incoming - committed > 1 {
+            incoming - committed - 1
+        } else {
+            0
+        }
+    }
+
+    ## Overflow-safe `0..=1000` permille sync progress of `committed` toward `head`.
+    sync_progress_permille : U64, U64 -> U64
+    sync_progress_permille = |committed, head| {
+        if committed >= head {
+            1000
+        } else if committed <= 18446744073709551 {
+            (committed * 1000) / head
+        } else {
+            raw = committed / (head / 1000)
+            if raw > 1000 { 1000 } else { raw }
+        }
+    }
+
+    ## Clamp an inclusive replay window so `last` never exceeds `head`.
+    ## Returns an empty inverted window `{ first: 1, last: 0 }` when no sequences remain in range.
+    clamp_window : U64, { first : U64, last : U64 } -> { first : U64, last : U64 }
+    clamp_window = |head, window| {
+        if window.last < window.first or head < window.first {
+            { first: 1, last: 0 }
+        } else if window.last > head {
+            { first: window.first, last: head }
+        } else {
+            window
+        }
+    }
 }
 
 expect Cursor.lag(3, 10) == 7
@@ -175,3 +211,21 @@ expect Cursor.is_pruned(3, 5)
 expect Cursor.is_pruned(5, 5)
 expect !Cursor.is_pruned(0, 5)
 expect !Cursor.is_pruned(6, 5)
+
+expect Cursor.gap_size(4, 5) == 0
+expect Cursor.gap_size(4, 4) == 0
+expect Cursor.gap_size(4, 0) == 0
+expect Cursor.gap_size(4, 8) == 3
+expect Cursor.sync_progress_permille(0, 0) == 1000
+expect Cursor.sync_progress_permille(10, 10) == 1000
+expect Cursor.sync_progress_permille(12, 10) == 1000
+expect Cursor.sync_progress_permille(1, 4) == 250
+expect Cursor.sync_progress_permille(18446744073709551614, 18446744073709551615) == 1000
+expect {
+    clamped = Cursor.clamp_window(6, { first: 4, last: 10 })
+    unchanged = Cursor.clamp_window(12, { first: 4, last: 10 })
+    empty = Cursor.clamp_window(3, { first: 4, last: 10 })
+    clamped.first == 4 and clamped.last == 6
+        and unchanged.first == 4 and unchanged.last == 10
+        and Cursor.window_len(empty) == 0
+}

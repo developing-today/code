@@ -59,3 +59,5 @@ bash apps/peg-solitaire/stdio/build.sh
 ```
 
 The build scripts emit `program/peg-solitaire.wasm`, `web/peg-solitaire-web.wasm`, and `stdio/peg-solitaire-stdio`.
+
+Score: 100 per peg removed plus a finish bonus (perfect 5000). `hint` selects and names the jump that leaves the most jumps open. Buttons under the board: [Undo] [Hint] [Reset]; text commands still work in the terminal/text box.

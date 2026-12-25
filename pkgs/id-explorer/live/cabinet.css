@@ -105,3 +105,7 @@ body[data-cabinet="1"] .setting :is(input, select) {
     font-size: 1.1rem;
   }
 }
+body[data-cabinet="1"] :is(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--id-warm, #ffd58a);
+  outline-offset: 2px;
+}

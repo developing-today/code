@@ -19,7 +19,7 @@ fn mismatched_target_falls_to_authored_rung_with_wrong_target() {
     let part_ref: FilterRef = "cape-fx@1".parse().expect("ref");
     reg.register(FilterDef {
         reference: part_ref.clone(),
-        applies_to: AppliesTo::Parts([cape].into_iter().collect()),
+        applies_to: AppliesTo::Parts(std::iter::once(cape).collect()),
         capabilities: BTreeSet::new(),
         cost: CostInputs::default(),
         fallback: Rung::Tileset,

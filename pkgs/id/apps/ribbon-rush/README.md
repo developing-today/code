@@ -1,6 +1,6 @@
 # Ribbon Rush
 
-Guide your growing ribbon to six fruits (*) in 60 moves. The current target is shown as column and row, counted from one. Odd and even seeds change the order. WASD advances one tile. Bumps at the outside border cost no time. Entering rock (#) or an occupied piece of tail (o) ends the run.
+Guide your growing ribbon to six fruits (*) in 60 moves. The current target is shown as column and row, counted from one. Odd and even seeds change the order. WASD advances one tile. Bumps at the outside border cost no time. Entering rock (#) or an occupied piece of tail (o) ends the run. A direct reversal into your own ribbon is ignored as a mis-press; shed with X first if you mean to turn back.
 
 Each ordinary move frees the oldest tip. Eating a fruit grows your tail instead. Press X once to spend a turn shedding the entire tail, making a reversal possible. Avoid the patrolling beetle (!) and its next cell (+). It can cross the tail safely but never the head. V before play selects Easy with half-speed patrol, Normal with one step per turn, or Hard with a second mirrored beetle.
 

@@ -1,4 +1,5 @@
 import lib.RocCap
+import lib.RocJson
 import lib.RocText
 import kit.Record
 import kit.Tape
@@ -42,13 +43,39 @@ level = |m| Record.level_name(m.difficulty)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+    if Str.starts_with(key, "{") { button(m, key) }
+    else if key == "reset" { init(m.seed) }
     else if m.phase != "in_progress" { m }
     else if m.turns > 0 and RocCap.is_beat(key) { step(m, "w") }
     else if key == "v" and m.path == "" {
         { ..m, difficulty: 1 + m.difficulty % 3 }
     }
     else { step(m, key) }
+
+# On-screen buttons (bottom row of the view): a click/tap on a button
+# cell sends the same key the keyboard would, so button play replays
+# through the identical tape. Keyboard play is unchanged.
+button : Model, Str -> Model
+button = |m, raw| {
+    match RocJson.decode(raw) {
+        Ok(doc) => {
+            is_click = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release" and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
+            x = RocJson.get_number_u64_or(doc, "x", 255)
+            y = RocJson.get_number_u64_or(doc, "y", 255)
+            key = if !is_click or y != 15 { "" }
+                else if x < 5 { "a" }
+                else if x < 13 { "w" }
+                else if x < 18 { "d" }
+                else if x < 27 { "x" }
+                else if x < 36 { "b" }
+                else if x < 44 { "v" }
+                else if x < 53 { "reset" }
+                else { "" }
+            if key == "" { m } else { update(m, 1, key) }
+        }
+        Err(_) => m
+    }
+}
 
 records : Model -> Str
 records = |m| Record.completion({
@@ -139,7 +166,7 @@ step = |m, input| {
         stars = if caught { m.stars + 1 } else { m.stars }
         streak = if caught { m.streak + 1 } else if due or hit { 0 } else { m.streak }
         points = if caught { m.points + 100 + m.streak * 5 } else { m.points }
-        energy = if pulse { m.energy - 1 } else { m.energy }
+        energy = if pulse { m.energy - 1 } else if caught and stars % 4 == 0 and m.energy < 3 { m.energy + 1 } else { m.energy }
         phase =
             if stars == 8 { "won" }
             else if hull == 0 or turns == 36 { "lost" }
@@ -176,16 +203,17 @@ view = |m| {
     hint = if m.phase == "won" { "WIN! Eight stars rescued." }
         else if m.hull == 0 { "Hull breached. Reset to retry." }
         else if m.phase == "lost" { "Storm ended. Reset to retry." }
+        else if m.streak >= 3 { "Streak x${m.streak.to_str()}! Keep catching." }
         else if m.field > 0 { "Shield covers the next row." }
         else { "Catch * and avoid ! on impact." }
-    "ORBIT SWEEP  ${level(m)}  ${score(m).to_str()} pts\n${board}\nStars ${m.stars.to_str()}/8  Streak ${m.streak.to_str()}  Time ${(36 - m.turns).to_str()}\nHull ${m.hull.to_str()}  Pulses ${m.energy.to_str()}\n${hint}\nA/D steer  W hold  X pulse\nB pilot  V skill before play"
+    "ORBIT SWEEP  ${level(m)}  ${score(m).to_str()} pts\n${board}\nStars ${m.stars.to_str()}/8  Streak ${m.streak.to_str()}  Time ${(36 - m.turns).to_str()}\nHull ${m.hull.to_str()}  Pulses ${m.energy.to_str()}\n${hint}\nA/D steer  W hold  X pulse (refills every 4 stars)\nB pilot  V skill before play\n[<]  [hold]  [>]  [pulse]  [pilot]  [level]  [reset]"
 }
 
 # Oracle: the eight catches are worth 800 plus 5 * (0 + ... + 7).
 # The remaining twelve beats, three hull and two pulses add 192.
 finish : Model
 finish = play(init(0), "aawddwddwaawaawddwddwaaw")
-expect finish.phase == "won" and finish.stars == 8 and finish.points == 940 and score(finish) == 1132
+expect finish.phase == "won" and finish.stars == 8 and finish.points == 940 and score(finish) == 1142
 expect finish == List.fold(List.repeat("b", 24), init(0), |m, k| update(m, 1, k))
 expect play(init(0), "aaw").stars == 1 and play(init(0), "aawwww").streak == 0
 expect play(init(0), "d").hull == 2 and play(init(0), "dww").phase == "lost"
@@ -220,3 +248,19 @@ expect layout(finish, 40, 20) == view(finish) and Str.contains(view(finish), "WI
 expect Str.contains(wants(init(0)), "\"subscribe\":[]")
 expect Str.contains(records(finish), "\"outcome\":\"won\"") and Str.contains(records(finish), "\"p1\":${score(finish).to_str()}")
 expect Str.contains(records(play(init(0), "v")), "\"difficulty\":3")
+
+# Buttons: clicking the bottom row steers/pulses/resets exactly like
+# the keys; clicks elsewhere and non-click releases do nothing.
+click_at : Str, Str -> Str
+click_at = |x, y| "{\"button\":\"primary\",\"environment\":\"android\",\"event\":\"release\",\"held_duration_ms\":100,\"is_click\":true,\"pointer_id\":0,\"type\":\"pointer\",\"x\":${x},\"y\":${y}}"
+expect update(init(0), 1, click_at("1", "15")) == play(init(0), "a")
+expect update(init(0), 1, click_at("15", "15")) == play(init(0), "d")
+expect update(init(0), 1, click_at("22", "15")) == play(init(0), "x")
+expect update(play(init(0), "d"), 1, click_at("48", "15")) == init(0)
+expect update(init(0), 1, click_at("1", "3")) == init(0)
+expect Str.contains(view(init(0)), "[pulse]")
+# Pulse refill: spending a pulse then catching the 4th star restores it.
+expect {
+    spent = play(init(0), "xaawddwddwaaw")
+    spent.stars == 4 and spent.energy == 2
+}

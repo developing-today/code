@@ -25,3 +25,5 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Arcade pass (lane RJ): inputs queue three deep between beats (a tilt+flip is no longer dropped), arrows/brake/flip/enter/space aliases canonicalise to the tape keys, button row in view, drained-out notice corrected, and `next` after a result switches table. Snapshots are P2 (queue length + queue + tape); P1 saves still restore.

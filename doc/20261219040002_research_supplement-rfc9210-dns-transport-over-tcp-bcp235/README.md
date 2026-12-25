@@ -27,3 +27,4 @@ RFC 9210 Section 5 explicitly warns that networks filtering DNS over TCP risk lo
 
 - Audit firewall, load-balancer, and anycast VIP rules to guarantee parity between UDP/53 and TCP/53 reachability.
 - Monitor TCP connection table saturation, idle-timeout tuning, and `TC=1` retry success rates under DNSSEC and large-response workloads.
+  - IETF RFC 9210 (BCP 235), *DNS Transport over TCP - Operational Requirements*, J. Kristoff, D. Wessels (March 2022): https://www.rfc-editor.org/info/rfc9210/

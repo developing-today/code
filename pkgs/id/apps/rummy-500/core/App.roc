@@ -276,24 +276,29 @@ deal = |model| {
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
     cmd = Line.parse_line(raw)
-    next = match cmd.command {
-        "" => model
-        "as" => handle_as(model, arg(cmd.args, 0))
-        "draw" => act(model, acting_seat(model), "draw")
-        "take" => act(model, acting_seat(model), "take ${arg(cmd.args, 0)}")
-        "meld" => act(model, acting_seat(model), Str.join_with(List.prepend(cmd.args, "meld"), " "))
-        "lay" => act(model, acting_seat(model), Str.join_with(List.prepend(cmd.args, "lay"), " "))
-        "discard" => act(model, acting_seat(model), "discard ${arg(cmd.args, 0)}")
-        "new" => handle_new(model, arg(cmd.args, 0))
-        "help" => { ..model, last_msg: help_text }
-        "quit" => { ..model, last_msg: "BYE rummy-500" }
-        _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
+    if cmd.command == "reset" {
+        init(model.seed)
+    } else {
+        next = match cmd.command {
+            "" => model
+            "as" => handle_as(model, arg(cmd.args, 0))
+            "draw" => act(model, acting_seat(model), "draw")
+            "take" => act(model, acting_seat(model), "take ${arg(cmd.args, 0)}")
+            "meld" => act(model, acting_seat(model), Str.join_with(List.prepend(cmd.args, "meld"), " "))
+            "lay" => act(model, acting_seat(model), Str.join_with(List.prepend(cmd.args, "lay"), " "))
+            "discard" => act(model, acting_seat(model), "discard ${arg(cmd.args, 0)}")
+            "new" => handle_new(model, arg(cmd.args, 0))
+            "help" => { ..model, last_msg: help_text }
+            "usage" => { ..model, last_msg: help_text }
+            "quit" => { ..model, last_msg: "BYE rummy-500" }
+            _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
+        }
+        if cmd.command == "" { next } else { { ..next, steps: next.steps + 1 } }
     }
-    if cmd.command == "" { next } else { { ..next, steps: next.steps + 1 } }
 }
 
 help_text : Str
-help_text = "COMMANDS: as p1|p2|spectator | draw | take <card> | meld <card> <card> <card>... | lay <card> [meld number] | discard <card> | new <seed> | quit. Cards are rank then suit: AC, 10D or TD, QS, 5H"
+help_text = "COMMANDS: as p1|p2|spectator | draw | take <card> | meld <card> <card> <card>... | lay <card> [meld number] | discard <card> | new <seed> | reset | help | usage | quit. Cards are rank then suit: AC, 10D or TD, QS, 5H"
 
 handle_as : Model, Str -> Model
 handle_as = |model, who| {
@@ -616,6 +621,7 @@ layout = |model, width, height| {
     Ui.render_json(Ui.doc("Rummy 500", root, [
         Ui.action("draw", "draw", "Draw"),
         Ui.action("new", "new 1", "New match"),
+        Ui.action("reset", "reset", "Reset match"),
         Ui.action("help", "help", "Help"),
     ]))
 }
@@ -1037,4 +1043,8 @@ expect {
     and Str.contains(stdio_view(m), "your hand: ")
     and !(Str.contains(stdio_view(run(m, ["as spectator"])), "your hand"))
     and Str.contains(view(m), "Rummy 500")
+    and run(m, ["usage"]).last_msg == run(m, ["help"]).last_msg
+    and Str.contains(run(m, ["help"]).last_msg, "reset")
+    and update(run(m, ["as spectator", "draw"]), 1, "reset") == m
+    and Str.contains(view(m), "\"reset\"")
 }

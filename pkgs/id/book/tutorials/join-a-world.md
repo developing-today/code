@@ -82,7 +82,15 @@ id world caps `<NODE_ID>` --capability `<CAPABILITY>`
 Run `id world join` against a binary built without `world-state` — for example a bare `--no-default-features` build:
 
 ```sh
+id world records <NODE_ID> --capability <CAPABILITY>
+id world caps <NODE_ID> --capability <CAPABILITY>
+id world join <NODE_ID> --capability <CAPABILITY>
+id world invite <NODE_ID> --admin-token <TOKEN> --name Ada
+id serve --world --world-admin-token <TOKEN> --world-module <MODULE.wasm>
 id world join `<NODE_ID>` --capability `<CAPABILITY>`
 ```
 
+The world command tree parses and `--help` prints it, but this invocation fails with `this build has no world-state support`, exit 1. No connection is attempted. A build with `world-state` but without `sandbox-exec` can still inspect journals and render state; execution commands stay visible and return an unavailable error. The default Cargo profile (`default = ["world-state", "sandbox-exec"]`) includes both capabilities, and the Nix `id-web` and `id-lib` packages enable those canonical features directly from `composition/variants.toml`.
+The world command tree parses and `--help` prints it, but this invocation fails with `this build has no world-state support`, exit 1. No connection is attempted. A build with `world-state` but without `sandbox-exec` can still inspect journals and render state; execution commands stay visible and fail with ``world execution is unavailable in this build; enable `sandbox-exec` ``. The default Cargo profile includes both features (`world-state`, `sandbox-exec`), and the Nix `id-web` and `id-lib` packages read their feature lists from `pkgs/id/composition/variants.toml` (`web`, `sandbox-exec`, `ssh`, `world-state` for `id-web`; `sandbox-exec`, `world-state` for `id-lib`).
+`--name <NAME>` is required: it is the participant's display name. The flag `--role <ROLE>` accepts `spectator`, `observer`, `player`, `guest`, `delegator`, `builder`, or `moderator`, and its documented default is `guest`. The flag `--expires-in <DURATION>` takes values such as `12h` or `3d`; its documented default is 7 days and the maximum is 30 days. The flag `--uses <N>` requires a value of at least 1; omitted, the invite is unlimited. The command prints the guest capability (or, with `--share`, a pasteable signed-release invitation and QR payload, optionally written to a create-only SVG via `--qr-svg <PATH>`). Treat that capability as a credential: it travels by the flag `--capability` or the environment variable named `ID_WORLD_CAPABILITY`, and command definitions mark both token flags hidden.
 The world command tree parses and `--help` prints it, but world execution fails with exit code 1 (`id serve --world` fails with ``this build has no world-state support (feature `world-state`)``). No connection is attempted. A build with `world-state` but without `sandbox-exec` can still inspect journals and render state; execution commands stay visible and fail with an error containing `world execution is unavailable`. The default Cargo profile includes both capabilities, and the Nix `id-web` and `id-lib` packages add the legacy aliases that resolve to them.

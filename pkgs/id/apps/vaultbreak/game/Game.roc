@@ -841,19 +841,32 @@ dispatch = |m, cmd| {
             "build" => cmd_mode(base, "build")
             "breach" => cmd_mode(base, "breach")
             "w" => cmd_move(base, 0, -1)
+            "arrowup" => cmd_move(base, 0, -1)
+            "k" => cmd_move(base, 0, -1)
             "up" => cmd_move(base, 0, -1)
             "n" => cmd_move(base, 0, -1)
             "s" => cmd_move(base, 0, 1)
+            "arrowdown" => cmd_move(base, 0, 1)
+            "j" => cmd_move(base, 0, 1)
             "down" => cmd_move(base, 0, 1)
             "a" => cmd_move(base, -1, 0)
+            "arrowleft" => cmd_move(base, -1, 0)
+            "h" => cmd_move(base, -1, 0)
             "left" => cmd_move(base, -1, 0)
             "d" => cmd_move(base, 1, 0)
+            "arrowright" => cmd_move(base, 1, 0)
+            "l" => cmd_move(base, 1, 0)
             "right" => cmd_move(base, 1, 0)
             "move" => cmd_move_dir(base, arg1)
             "pulse" => cmd_pulse(base)
+            "scan" => cmd_pulse(base)
             "hack" => cmd_hack(base)
+            "interact" => cmd_hack(base)
+            "f" => cmd_hack(base)
             "cloak" => cmd_cloak(base)
+            "stealth" => cmd_cloak(base)
             "wait" => cmd_wait(base)
+            "rest" => cmd_wait(base)
             "." => cmd_wait(base)
             "overlay" => cmd_overlay(base, arg1)
             "retry" => cmd_retry(base)
@@ -1483,7 +1496,7 @@ status_header = |m| {
     }
     [
         "=== VAULTBREAK === [${mode_lbl}] Seed:${m.seed.to_str()} | ${m.vault_name}",
-        "Trace:${m.trace_left.to_str()}/${m.max_trace.to_str()} | Cleared:${m.vaults_cleared.to_str()}/4 | Cloak:${m.cloak_turns.to_str()}(${m.cloak_charges.to_str()}) | ${state_lbl}",
+        "Trace:${m.trace_left.to_str()}/${m.max_trace.to_str()}${if m.run_state == Active and m.trace_left <= 5 " LOW TRACE!" else ""} | Cleared:${m.vaults_cleared.to_str()}/4 | Cloak:${m.cloak_turns.to_str()}(${m.cloak_charges.to_str()}) | ${state_lbl}",
         "Score:${m.score.to_str()} | FOV:${m.visible_count.to_str()} Exp:${m.explored_count.to_str()} | Valid:${if m.valid_vault { "YES" } else { "NO" }} | Busts:${m.busts.to_str()}",
     ]
 }
@@ -1575,7 +1588,8 @@ view_breach = |m| {
     }
     footer = [
         "Msg: ${m.notice}",
-        "Keys: w/a/s/d pulse hack cloak wait overlay retry next mode build help",
+        "[^][<][v][>] move  [Hack] [Pulse] [Cloak] [Wait]",
+        "Type 'hack', 'pulse', 'cloak' or 'wait'  (arrows/hjkl/wasd move, help)",
     ]
     clamp_lines(List.concat(List.concat(status_header(m), grid_lines), List.concat(overlay_line, footer)))
 }
@@ -1610,7 +1624,7 @@ view_help : Model -> Str
 view_help = |m| {
     clamp_lines(List.concat(status_header(m), [
         "--- VAULTBREAK COMMANDS ---",
-        "Breach: w/a/s/d | move <n|s|e|w> | wait | pulse (FOV r=6)",
+        "Breach: arrows/hjkl/w/a/s/d | move <n|s|e|w> | wait | pulse (FOV r=6)",
         "        hack (V core / I ice / S sensor / R relay) | cloak (2 turns)",
         "        overlay [on|off|<tick>] | retry | next | vault <1-4|custom>",
         "Build:  mode build | set <x> <y> <wall|floor|sensor|ice|relay|core|e>",
@@ -2089,3 +2103,15 @@ expect {
     refused.player_x == full.player_x and Str.contains(refused.notice, "tape full") and
         same_model(restore(snapshot(full)), restore(snapshot(refused)))
 }
+
+# Lane RA: arrow/vim/button-word aliases move and act like wasd/words.
+expect {
+    s1 = play(init(0), ["arrowright", "l", "arrowdown", "arrowup", "arrowleft"])
+    s1.player_x == 2 and s1.player_y == 1 and s1.turn == 5
+}
+expect {
+    s1 = play(init(0), ["d", "d", "s", "interact"])
+    is_node_disabled(s1.disabled_nodes, 4, 2) and s1.score == 25
+}
+expect Str.contains(view(init(0)), "[Hack]") and Str.contains(view({ ..init(0), trace_left: 3 }), "LOW TRACE")
+expect same_model(restore(snapshot(play(init(0), ["arrowright", "scan"]))), play(init(0), ["arrowright", "scan"]))

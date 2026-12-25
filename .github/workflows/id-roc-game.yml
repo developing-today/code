@@ -313,6 +313,15 @@ jobs:
       - name: Farkle tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/farkle/program/main.roc
 
+      - name: Fillomino tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/fillomino/game/main.roc
+
+      - name: Fish Tank tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/fish-tank-sim/game/main.roc
+
+      - name: Faultline tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/faultline/game/main.roc
+
       - name: Craps tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/craps/program/main.roc
 

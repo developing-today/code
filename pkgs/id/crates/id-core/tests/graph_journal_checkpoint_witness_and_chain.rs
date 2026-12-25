@@ -24,7 +24,7 @@ fn checkpoint_witness_attestations_and_chain_verification() {
         app_module_hash: raw_content_id(b"mod"),
         initial_writer_set: WriterSetSpec {
             epoch: 0,
-            writers: [writer.verifying_key().to_bytes()].into_iter().collect(),
+            writers: std::iter::once(writer.verifying_key().to_bytes()).collect(),
         },
         checkpoint_policy: JournalCheckpointPolicy {
             max_entries: 4,

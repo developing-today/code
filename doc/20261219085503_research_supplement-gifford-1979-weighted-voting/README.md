@@ -30,3 +30,4 @@ Gifford implemented weighted voting in the **Violet** distributed calendar appli
 ## 4. Verification Notes
 
 This supplement is documentation-only (`compiled_by_producer: false`). Landing verification should confirm clean `git am --3way` application, ASCII hygiene, and that cited archive PDF URLs resolve.
+Gifford models a replicated file as a *file suite* composed of individual copies called *representatives*, layered on top of a transactional stable file system. Each representative is assigned a non-negative integer voting weight, and each representative stores a prefix listing the suite's members, voting weights, version numbers, and quorum thresholds `r` (read quorum) and `w` (write quorum).

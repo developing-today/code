@@ -318,14 +318,30 @@ tick = |m| {
 capped : Model -> Model
 capped = |m| Tape.capped(m, max_path)
 
+## Canonicalise aliases (uppercase, arrows-as-words, action word) to the
+## single tape byte, so button/text/terminal input replays identically.
+canon : Str -> Str
+canon = |key|
+    match key {
+        "W" | "up" | "^" => "w"
+        "A" | "left" | "<" => "a"
+        "S" | "down" => "s"
+        "D" | "right" | ">" => "d"
+        "X" | "fire" => "x"
+        "V" => "v"
+        _ => key
+    }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, raw_key| {
+    key = canon(raw_key)
     if key == "reset" { init(m.seed) }
     else if m.phase != "in_progress" { m }
     else if RocCap.is_beat(key) { if m.path == "" { m } else { capped(tick(m)) } }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
     else if key == "w" or key == "a" or key == "s" or key == "d" or key == "x" { capped({ ..m, intent: key, path: "${m.path}${key}" }) }
     else { m }
+}
 
 wants : Model -> Str
 wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 250)
@@ -378,12 +394,13 @@ notice = |m|
     else if m.phase == "lost" { "Caught. Reset to retry." }
     else if m.path == "" { "WASD moves in the bottom four rows and X fires up. Clear every segment." }
     else if m.spider != gone { "Spider in your rows!" }
+    else if List.any(m.segs, |s| s.at >= 150) { "Centipede in your rows!" }
     else { "A hit segment turns into a mushroom and the one behind leads." }
 
 view : Model -> Str
 view = |m| {
-    status = "Beat ${m.beats.to_str()}  Segments ${List.len(m.segs).to_str()}  Mushrooms ${mushrooms(m).to_str()}"
-    hint = if m.path == "" { "WASD move  X fire  V level before play" } else { "WASD move  X fire" }
+    status = "Beat ${m.beats.to_str()} of ${max_beats.to_str()}  Segments ${List.len(m.segs).to_str()}  Mushrooms ${mushrooms(m).to_str()}  Next: ${if m.intent == "" { "-" } else { m.intent }}"
+    hint = if m.path == "" { "[^][<][v][>] move  [X] fire  [V] level  [Reset]" } else { "[^][<][v][>] move  [X] fire  [Reset]" }
     "CENTIPEDE TRAIL  ${level(m)}  ${m.score.to_str()} pts\n${board(m)}\n${status}\n${notice(m)}\n${hint}"
 }
 
@@ -468,3 +485,10 @@ expect restore("${snapshot(play(init(0), "d."))}q") == init(0)
 expect restore("CT1104") == init(0) and restore("CT1002") == init(0) and restore("CT1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and Str.contains(records(play(init(0), route_zero)), "\"p1\":1622")
 expect Str.contains(wants(play(init(0), "d")), "time.tick:250") and !(Str.contains(wants(init(0)), "time.tick")) and !(Str.contains(wants(play(init(0), route_zero)), "time.tick"))
+
+expect {
+    aliased = play(init(0), "W")
+    aliased.path == "w" and update(init(0), 1, "up").path == "w" and
+    update(init(0), 1, "fire").path == "x" and update(init(0), 1, "X").path == "x" and
+    Str.contains(view(init(0)), "[X] fire") and Str.contains(view(init(0)), "of 600")
+}
