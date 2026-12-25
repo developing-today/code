@@ -49,7 +49,7 @@ Pure, zero-I/O, escape-free line-mode design (`app.toml`: `id = "dragon-inn-door
 | `equip <item>`                                              | Equip a weapon or armor piece from the bag                                                        |
 | `inv` / `inventory` / `bag`                                 | Toggle inventory & equipped stats view                                                            |
 | `bank deposit\|dep\|d <amt>` / `bank withdraw\|wd\|w <amt>` | Move `GLD` between purse (`hero`) and savings (`vault`)                                           |
-| `rest`                                                      | Rest at the Red Dragon Inn (10g full restore, or free hearth nap if broke)                        |
+| `rest`                                                      | Rest at the Red Dragon Inn (10g full restore, or a free hearth nap only up to half HP if broke)                        |
 | `talk`                                                      | Speak with the local NPC; accepts available quests & turns in completed quests                    |
 | `quests` / `journal`                                        | Toggle quest journal view (`q_forest` -> `q_troll`, `q_master`, `q_dragon`)                       |
 | `forage` / `brew` / `repair` / `story`                      | Daily `id-dragon-inn` tavern turns (3/day)                                                        |
@@ -57,14 +57,14 @@ Pure, zero-I/O, escape-free line-mode design (`app.toml`: `id = "dragon-inn-door
 | `challenge`                                                 | Duel Master Turgon to advance to the next level                                                   |
 | `dragon`                                                    | Face Vermithrax the Red (3 phases, enrage tick 18, Flame Breath telegraphs)                       |
 | `nextday` / `next day`                                      | Advance via `Inn.tomorrow`, refreshing 10 daily fights & 3 tavern turns                           |
-| `hint` / `goal` / `objective`                               | Name the next objective with the exact command to type (also printed live as `Next:` in the view) |
-| `next` / `rematch`                                          | After a win/loss: start a new hero on day 1 (prestige/wins carry over; after a win the dragon, forest foes, and deadline get harder). Mid-run it acts as `hint` |
-| `undo`                                                      | Take back the last recorded command by replaying the `DI1` tape without it (works after a win/loss and on a full tape; `undo` itself is never recorded, so the snapshot is the truncated tape) |
+| `hint` / `goal` / `objective`                               | Name the next objective with the exact command to type (capped at 20 per saga, -25 score each; the view shows only the `GOAL:` line plus hint price/remaining) |
+| `next` / `rematch`                                          | After a win/loss: start a new hero on day 1 (prestige/wins and assist debt carry over; after a win the dragon, forest foes, and deadline get harder). Mid-run it acts as `hint` (same cap/cost) |
+| `undo`                                                      | Take back the last recorded command (capped at 20 per saga, -25 score each; works after a win/loss and on a full tape). The removed command is replaced on the tape by an `assist` marker, so the debt survives `reset`/`next`/restore and is never refunded |
 | `graph`                                                     | Toggle `id.dragon-inn-door/v1:...` graph triples view                                             |
 | `legend` / `map` / `help` / `?`                             | Toggle town legend or command help                                                                |
 | `records`                                                   | Toggle raw JSON export (`stdio_program` and `view`)                                               |
 | `tick`                                                      | No-op (leaves game state unchanged)                                                               |
-| `reset`                                                     | Reset adventure for the current seed                                                              |
+| `reset`                                                     | Fresh hero preserving the saga setup: seed, wins (dragon difficulty/deadline), prestige, and assist debt/caps; recorded on the tape like `next` (refused at a full tape, where `undo` makes room)                                                              |
 
 ## Progression
 
@@ -74,7 +74,7 @@ Pure, zero-I/O, escape-free line-mode design (`app.toml`: `id = "dragon-inn-door
 4. Completing `q_forest` (2 goblin kills) unlocks **Mossbridge Troll Bounty** (`q_troll`) at Hilda's Armory.
 5. When `xp >= level * 40`, run `challenge` to duel **Master Turgon** and level up (`+15 max HP`, `+4 ATK`, `+2 DEF`, `+50g`, `+10 prestige`).
 6. Enter the lair (`dragon`) to fight **Vermithrax the Red** (`140 HP`, 3 phases: _Awakened Wyrm_ -> _Crimson Fury_ -> _Inferno Ascendant_). Slaying the dragon records `dragon_slain`, sets `app_result.outcome = "won"`, and awards `+200 XP`, `+500g`, `+100 prestige`, and loot drops (`dragon_scale`, `ember_gem`).
-7. Win or lose is not a dead end, and neither is terminal farming: after `won`/`lost`, play commands are refused with a grade/score summary pointing at `next`/`rematch` (new hero on day 1, prestige and `wins` carried over), `undo` (replay the final blow / fatal `nextday`), `hint`, inspect toggles, or `reset`. After each win Vermithrax returns with `+40 HP`/`+3 ATK`, forest foes scale up, and the deadline moves 3 days earlier (floor day 15). The live view header always shows `Score`, arcade `Grade` (`F` at the starting 100, then `D`/`C`/`B` at 200/450/800, `A` at 1300, `S` at 1800), `Renown x/4`, prestige, wins, the slay-by-day goal, a `DANGER:` line for severe threats (low HP, lethal next hit, enraged/telegraphed dragon, deadline within a day, game over) or `WARNING:` for milder ones (closing deadline, spent day), the `Next:` objective, and a contextual `Buttons: [forest] [talk] ...` row whose bracketed labels are complete commands hosts can send verbatim from the default-controls deck, text box, or Quake terminal (multi-word labels such as `[bank deposit 10]` and `[buy tonic]` included; `[undo]` appears whenever the tape is non-empty).
+7. Win or lose is not a dead end, and neither is terminal farming: after `won`/`lost`, play commands are refused with a grade/score summary pointing at `next`/`rematch` (new hero on day 1, prestige and `wins` carried over), `undo` (replay the final blow / fatal `nextday`), `hint`, inspect toggles, or `reset`. After each win Vermithrax returns with `+40 HP`/`+3 ATK`, forest foes scale up, and the deadline moves 3 days earlier (floor day 15). The live view header always shows `Score`, arcade `Grade` (`F` at the starting 100, then `D`/`C`/`B` at 200/450/800, `A` at 1300, `S` at 1800), `Renown x/4`, prestige, wins, the slay-by-day goal, a `DANGER:` line for severe threats (low HP, last life, lethal next hit, enraged/telegraphed dragon, deadline within a day, game over) or `WARNING:` for milder ones (closing deadline, spent day), the `GOAL:` slay-by-day line, hint/undo remaining counts and assist debt (the next objective itself is only revealed by the paid `hint`), and a contextual `Buttons: [forest] [talk] ...` row whose bracketed labels are complete commands hosts can send verbatim from the default-controls deck, text box, or Quake terminal (multi-word labels such as `[bank deposit 10]` and `[buy tonic]` included; `[undo]` appears only while an undo is available, `[hint]` drops out once hints are spent, and `[bank withdraw 10]` only appears with vault gold). Score counts at most 100 prestige points (prestige carries across heroes, so re-levelling fresh heroes cannot farm it) and subtracts assist debt (hints + undos), floored at zero.
 
 ## Export & Save Schemas
 
@@ -83,7 +83,7 @@ Pure, zero-I/O, escape-free line-mode design (`app.toml`: `id = "dragon-inn-door
 Emits a single valid JSON object including:
 
 - `app_id`: `"dragon-inn-door"`
-- `seed`, `day`, `level`, `xp`, `hp`, `max_hp`, `gold`, `bank`, `fights_left`, `kills`, `dragon_slain`, `prestige`, `wins`, `renown`, `score` (score includes `wins * 1000`, so it survives a `next` run), `grade`, `phase`, and `buttons` (the declared button row as a JSON array of verbatim commands, for hosts that prefer structured default controls over parsing the text row)
+- `seed`, `day`, `level`, `xp`, `hp`, `max_hp`, `gold`, `bank`, `fights_left`, `kills`, `dragon_slain`, `prestige`, `wins`, `hints_used`, `undos_used`, `assist_debt`, `renown`, `score` (score includes `wins * 1000`, so it survives a `next` run), `grade`, `phase`, and `buttons` (the declared button row as a JSON array of verbatim commands, for hosts that prefer structured default controls over parsing the text row)
 - `conserved`: boolean from `Currency.conserved(m.bank)`
 - `inn_snapshot`: inner `id-dragon-inn` `DI1:...` token
 - `graph_records`: array of `{ "subject", "predicate", "object" }` triples using `id.dragon-inn-door/v1:hero`, `id.dragon-inn-door/v1:quest:<id>`, `id.dragon-inn-door/v1:slay:<n>`, and `id.dragon-inn-door/v1:event:<n>`
@@ -91,12 +91,12 @@ Emits a single valid JSON object including:
 
 ### Canonical Snapshot / Restore
 
-`snapshot` produces `DI1:<seed>:<command_count>:<semicolon_separated_commands>`. Seeds are normalized modulo `1000000`, the command log is capped at `2000` entries (`max_command_log = 2000`; commands are refused at the cap rather than silently dropped), and the event log retains the latest `24` entries (`max_event_log = 24`). Aliases are canonicalised before dispatch and recording (`f`/`fight` -> `forest`, `a` -> `attack`, `h` -> `heal`, `run` -> `flee`, `?` -> `help`, `map` -> `legend`, `bag` -> `inv`, `journal` -> `quests`, `next day` -> `nextday`, `goal` -> `hint`, `rematch` -> `next`, `go tavern|woods|shop|yard|lair`, `bank dep|wd`, `buy sword` -> `buy short_sword`, ...), so new tapes contain only canonical commands and replay byte-for-byte; `next` preserves the command log so a multi-hero saga replays whole. `undo` is never recorded: it replays the tape minus its last command, so its snapshot is exactly that truncated tape. Invalid input echoes the problem and changes nothing (`No place 'volcano'`, `Unknown bank action 'steal'`, `Invalid amount 'lots'`, unknown commands).
+`snapshot` produces `DI1:<seed>:<command_count>:<semicolon_separated_commands>`. Seeds are normalized modulo `1000000`, the command log is capped at `2000` entries (`max_command_log = 2000`; commands are refused at the cap rather than silently dropped), and the event log retains the latest `24` entries (`max_event_log = 24`). Aliases are canonicalised before dispatch and recording (`f`/`fight` -> `forest`, `a` -> `attack`, `h` -> `heal`, `run` -> `flee`, `?` -> `help`, `map` -> `legend`, `bag` -> `inv`, `journal` -> `quests`, `next day` -> `nextday`, `goal` -> `hint`, `rematch` -> `next`, `go tavern|woods|shop|yard|lair`, `bank dep|wd`, `buy sword` -> `buy short_sword`, ...), so new tapes contain only canonical commands and replay byte-for-byte; `next` and `reset` preserve the command log (and saga setup: wins, prestige, assist debt/caps) so a multi-hero saga replays whole. `undo` removes the last non-`assist` command and appends an `assist` marker charging its cap slot and -25 score; undoing a `hint` swaps it for that equal-cost marker, so neither undo, `reset`, `next`, nor restore can refund assist debt (forged `assist` markers only ever add debt). Input is case-insensitive; extra words are rejected with a `Too many words` notice and never acted on (`reset junk` does not wipe, `forest;attack` cannot smuggle a second command), and other invalid input echoes the problem and changes nothing (`No place 'volcano'`, `Unknown bank action 'steal'`, `Invalid amount 'lots'`, unknown commands).
 `restore` strictly validates the `DI1` tag, canonical decimal `seed` (`< 1000000`) and `command_count` (`<= 2000`), replays every command from `init(seed)`, and confirms the replayed snapshot matches. Legacy tapes that recorded raw aliases are rewritten to canonical form first (`canonical_tape`; seed/count passed through untouched), so they still restore instead of falling back. Any malformed or tampered input falls back cleanly to `init(0)`.
 
 ## Verification
 
-From the repository root (`game/Game.roc` defines 49 inline `expect` tests; only `web/build.sh` is provided for bundle builds):
+From the repository root (`game/Game.roc` defines 54 inline `expect` tests; only `web/build.sh` is provided for bundle builds):
 
 ```bash
 nix develop ./pkgs/id --command roc test pkgs/id/apps/dragon-inn-door/game/main.roc
@@ -107,15 +107,6 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/dragon-inn-door/web/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app dragon-inn-door
 ```
 
-## Verified Seed-0 Run
+## Deterministic Coverage
 
-Verified deterministically by `expect` test #33 in `game/Game.roc` (plus `roc check` on all three platforms and `roc_app_census.py --check --app dragon-inn-door`):
-
-| Step | Command           | Resulting State                                                                                                                                  |
-| ---- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 0    | `init(0)`         | Day 1, Inn, HP `40/40`, LVL 1, XP `0/40`, Gold `120g`, Bank `0g`, Fights `10/10`, `conserved=true`                                               |
-| 1    | `talk`            | Accepts `q_forest` and `q_dragon` (`q_troll` remains `Locked`)                                                                                   |
-| 2    | `forest`          | Fights `9/10`; spawns **Forest Goblin** (`HP 18/18, ATK 7, DEF 1`)                                                                               |
-| 3    | `a`, `a`          | Deals `7` twice (Goblin `4/18`), takes `4` twice (Hero `32/40`)                                                                                  |
-| 4    | `a`               | Slays Forest Goblin: `kills=1`, XP `22/40`, Gold `145g`, `conserved=true`                                                                        |
-| 5    | `bank deposit 40` | Purse `105g`, Vault `40g`, `conserved=true` (`records` emits `"gold":105,"bank":40,"conserved":true,"fights_left":9,"kills":1,"dragon_slain":0`) |
+The inline `expect` tests cover the full loop deterministically: town navigation, forest combat, banking conservation, quests, inn chores, master duel level-up, dragon win to completion, deadline loss to completion, harder `next` rematch, verbatim button labels, extra-word/case handling, hint/undo caps and non-refundable debt, saga-preserving `reset`, legacy alias-tape restore, and forged-marker clamping. No worked solution or seed walkthrough is published here; use the in-game `hint` (capped, -25 score) for the next objective.

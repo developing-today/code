@@ -39,7 +39,7 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 panel : Model -> Panel.Data
-panel = |model| { app_id, title, lines: List.concat(lines(model), [buttons]), message: model.message, ok: model.ok }
+panel = |model| { app_id, title, lines: List.concat(lines(model), [buttons_for(model)]), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
@@ -59,7 +59,9 @@ update = |model, _pid, raw| Commands.dispatch(model, raw, 160, full_help, { rese
 ## A hint, wrong guess or skip reveals information, so those moves lock
 ## challenge undo instead of letting the player erase what they learned
 ## and replay the round for a clean grade. Undo still reverses start,
-## a win, next after a finished round, and quit. A later calculation or
+## a win, and next after a finished round, but never quit. While a
+## challenge is on the calculator and workspace are locked (no oracle)
+## and earlier calculation lines stay hidden. A later calculation or
 ## mutating workspace command clears challenge undo, so undo then means
 ## the workspace undo for that most recent action.
 run_words : Model, List(Str) -> Model
@@ -69,20 +71,22 @@ run_words = |model, raw_words| {
     single = List.len(words) == 1
     if single and List.contains(challenge_aliases, word) {
         start_challenge(model)
+    } else if single and word == "restart" and challenge_active(model) {
+        start_challenge(model)
     } else if single and List.contains(next_aliases, word) {
         next_challenge(model)
     } else if single and List.contains(hint_aliases, word) {
         hint_challenge(model)
-    } else if List.contains(help_aliases, word) {
+    } else if single and List.contains(help_aliases, word) {
         { ..model, ok: Bool.True, workspace_view: Calc, message: full_help }
     } else if single and List.contains(reset_aliases, word) {
-        init(model.seed)
+        reset_model(model)
     } else if single and List.contains(quit_aliases, word) {
         quit_challenge(model)
     } else if single and List.contains(undo_aliases, word) and challenge_undoable(model) {
         undo_challenge(model)
-    } else if single and List.contains(undo_aliases, word) and challenge_locked(model) {
-        { ..model, ok: Bool.True, message: "Nothing to undo in this challenge state - a hint, wrong guess or skip cannot be taken back." }
+    } else if single and List.contains(undo_aliases, word) and (challenge_locked(model) or challenge_active(model)) {
+        { ..model, ok: Bool.True, workspace_view: Calc, message: "Nothing to undo in this challenge state - a hint, wrong guess, skip or quit cannot be taken back." }
     } else if is_guess(model, words) {
         answer_challenge(model, guess_value(words))
     } else if is_guess_attempt(model, words) {
@@ -91,8 +95,18 @@ run_words = |model, raw_words| {
         { ..model, ok: Bool.True, message: "No challenge yet - type challenge to start a round." }
     } else if List.len(words) > 1 and List.contains(command_aliases, word) {
         { ..model, ok: Bool.True, message: "Type just ${word} on its own, or type help for the commands." }
+    } else if single and word == "example" {
+        example(model)
+    } else if challenge_active(model) and List.contains(known_first_words, word) {
+        { ..model, ok: Bool.True, workspace_view: Calc, message: oracle_lock }
     } else if challenge_active(model) and !List.contains(known_first_words, word) {
-        { ..model, ok: Bool.True, message: "Not a challenge move. Answer with a plain number, or type hint, next, quit or help; drive and workspace commands still work." }
+        { ..model, ok: Bool.True, message: "Not a challenge move. Answer with a plain number, or type hint, next, quit or help. Calculator and workspace are locked during a challenge." }
+    } else if List.len(words) == 0 {
+        { ..model, ok: Bool.True, workspace_view: Calc, message: full_help }
+    } else if !List.contains(known_first_words, word) {
+        { ..model, ok: Bool.False, message: "Unknown command '${word}'. Type help for the commands, drive for a calculation, or challenge to play." }
+    } else if !workspace_shape_ok(words) {
+        { ..model, ok: Bool.False, message: "That workspace command is not in a valid form. Type help for preset, history, pin, compare, undo, redo and export forms." }
     } else {
         match handle_workspace(model, words) {
             Handled(next) =>
@@ -106,8 +120,30 @@ run_words = |model, raw_words| {
     }
 }
 
-## First words that still reach the calculator or workspace mid-round.
+## Calculator/workspace first words: locked while a challenge is on.
 known_first_words = ["drive", "example", "preset", "presets", "history", "pin", "compare", "undo", "redo", "export"]
+
+## Reject malformed workspace forms here instead of letting stray
+## words fall through to a calculator error or a silent no-op.
+## Preset names may still be several words.
+workspace_shape_ok : List(Str) -> Bool
+workspace_shape_ok = |words| {
+    first = Commands.arg(words, 0)
+    second = Commands.arg(words, 1)
+    if List.contains(["presets", "compare", "redo"], first) {
+        List.len(words) == 1
+    } else if first == "history" {
+        List.len(words) == 1 or (List.len(words) == 2 and second == "clear")
+    } else if first == "pin" {
+        List.len(words) == 2 and List.contains(["a", "b"], second)
+    } else if first == "export" {
+        List.len(words) == 2 and List.contains(["csv", "md", "json", "graph"], second)
+    } else if first == "preset" {
+        List.len(words) >= 3 and List.contains(["save", "load", "del"], second)
+    } else {
+        Bool.True
+    }
+}
 
 mutating_workspace : List(Str) -> Bool
 mutating_workspace = |words| {
@@ -153,14 +189,32 @@ Model : {
     seed : U64,
     challenge : Challenge,
     challenge_undo : ChallengeUndo,
+    runs : U64,
+    debt : I64,
 }
 
 title = "Drive Time"
 app_id = "drive-time"
 history_cap = 32
-buttons = "[Challenge] [Hint] [Next] [Undo] [Quit] [Reset] [Help]"
+oracle_lock = "Calculator and workspace are locked during a challenge, so they cannot be used as an answer oracle. Finish the round, or type quit, restart or reset. No try used."
+
+## Declared verbatim, state-aware button row for the default-controls
+## deck: every label works exactly as typed in the state shown, and
+## undo is only offered when a challenge move can really be undone.
+buttons_for : Model -> Str
+buttons_for = |model| match model.challenge {
+    Off => "Buttons: challenge example reset help"
+    On(state) => {
+        undo_part = if challenge_undoable(model) { " undo" } else { "" }
+        match state.phase {
+            Playing => "Buttons: hint next${undo_part} quit restart reset help"
+            Won => "Buttons: next${undo_part} quit restart reset help"
+            Lost => "Buttons: next${undo_part} quit restart reset help"
+        }
+    }
+}
 help = "Enter departure, miles, average mph and stop minutes. Try drive 22:15 180 60 30. Or type challenge for arcade mode."
-challenge_help = "Challenge: challenge/play starts or restarts; answer a plain whole number (arrival = minute of day 0-1439; 3 tries, correct = 100 + streak bonus up to 50, hint/skip = -25); next advances a win, retries a loss, or skips live play; undo reverses start/win/next/quit, not a hint, wrong guess or skip; quit keeps the calculator, reset clears all. Aliases: start/game, continue, clue, back, restart, exit/stop."
+challenge_help = "Challenge: challenge/play starts, restart re-rolls while playing, reset clears to the calculator keeping seed and any negative-score debt; answer a plain whole number (arrival = minute of day 0-1439; 3 tries, correct = 100 + streak bonus up to 50, hint/skip = -25 carried through quit/reset); next advances a win, retries a loss, or skips live play; calculator and workspace are locked while a challenge is on; undo reverses start/win/next/restart, not a hint, wrong guess or skip, and not quit, which is final and grades the run. Aliases: start/game, continue, clue, back, exit/stop."
 ws_help = "Workspace: preset save|load|del <name>, presets, history [clear], pin a|b, compare, undo, redo, export csv|md|json|graph."
 full_help = "Use a 24-hour clock. Round stops to whole minutes and use 0 for a nonstop trip. ${help} ${challenge_help} ${ws_help}"
 challenge_aliases = ["challenge", "play", "start", "game", "arcade", "quiz", "race"]
@@ -170,7 +224,7 @@ undo_aliases = ["undo", "back"]
 reset_aliases = ["reset", "restart"]
 help_aliases = ["help", "?", "h", "commands", "menu"]
 quit_aliases = ["quit", "exit", "stop"]
-command_aliases = List.concat(challenge_aliases, List.concat(next_aliases, List.concat(hint_aliases, List.concat(undo_aliases, List.concat(reset_aliases, quit_aliases)))))
+command_aliases = List.concat(challenge_aliases, List.concat(next_aliases, List.concat(hint_aliases, List.concat(undo_aliases, List.concat(reset_aliases, List.concat(quit_aliases, List.concat(help_aliases, ["example"])))))))
 
 init : U64 -> Model
 init = |seed| {
@@ -185,6 +239,8 @@ init = |seed| {
     seed,
     challenge: Off,
     challenge_undo: NoUndo,
+    runs: 0,
+    debt: 0,
 }
 
 lower_word : Str -> Str
@@ -250,8 +306,9 @@ is_guess_attempt = |model, words|
     and ((List.len(words) == 1 and looks_numeric(Commands.arg(words, 0)))
         or List.contains(["answer", "guess"], Commands.arg(words, 0)))
 
-## Seeded, deterministic rounds from the app's own math, rotating
-## driving minutes -> total minutes -> arrival minute of day. Later
+## Seeded, deterministic rounds from the app's own math (a quadratic
+## spin term widens seed variation beyond the mod-4 speed cycle),
+## rotating driving minutes -> total minutes -> arrival minute of day. Later
 ## rounds drive further with longer stops; past round 22, where the
 ## base distance caps, a late term keeps miles and stops growing so
 ## escalation does not plateau into a repeating cycle. A retry
@@ -267,10 +324,11 @@ make_question = |seed, round, variant, score, streak| {
     raw_late = if round > 22 { round - 22 } else { 0 }
     late = if raw_late > 40 { 40 } else { raw_late }
     extra = 10 * ((spin + round * 2) % 4)
-    miles = speed * (base + 1) + extra + 10 * late
+    wide = (spin * spin + spin) % 7
+    miles = speed * (base + 1) + extra + 10 * late + 10 * wide
     driving = (miles * 60 + speed - 1) / speed
-    stops = 10 + 5 * ((spin + round) % 4) + 5 * (base - 1) + 5 * late
-    depart = ((spin + round * 5) % 24) * 60 + 15 * ((spin + round) % 4)
+    stops = 10 + 5 * ((spin + round) % 4) + 5 * (base - 1) + 5 * late + wide
+    depart = ((spin + round * 5) % 24) * 60 + 15 * ((spin + round) % 4) + 5 * wide
     total = driving + stops
     answer = if kind == 0 { driving } else if kind == 1 { total } else { (depart + total) % 1440 }
     goal =
@@ -303,18 +361,42 @@ with_challenge = |model, next, msg| { ..model, challenge: next, challenge_undo: 
 with_challenge_locked : Model, Challenge, Str -> Model
 with_challenge_locked = |model, next, msg| { ..model, challenge: next, challenge_undo: Locked, workspace_view: Calc, ok: Bool.True, message: msg }
 
+## Negative score is debt: hint and skip costs survive quit, reset,
+## restart and undo, and are carried into the next run's score.
+## Positive score is never carried, so restarting cannot farm it.
+debt_owed : Model -> I64
+debt_owed = |model| match model.challenge {
+    On(state) => if state.score < 0 { 0 - state.score } else { 0 }
+    Off => model.debt
+}
+
+## Reset clears calculator, workspace and challenge but preserves
+## the setup: seed, run count (so questions re-roll) and debt.
+reset_model : Model -> Model
+reset_model = |model| {
+    owed = debt_owed(model)
+    { ..init(model.seed), runs: model.runs, debt: owed, message: "Reset - calculator cleared. Seed kept; challenge debt ${owed.to_str()} carried into the next run. Type challenge to play or drive for a calculation." }
+}
+
+## Each start uses the run count as its variant and increments it,
+## so quit-then-calculate-then-restart (or undoing a start) can
+## never replay the exact question that was just seen.
 start_challenge : Model -> Model
 start_challenge = |model| {
-    state = make_question(model.seed, 1, 0, 0, 0)
+    owed = debt_owed(model)
+    state = make_question(model.seed, 1, model.runs, 0 - owed, 0)
+    runs = if model.runs >= 9999 { 9999 } else { model.runs + 1 }
+    base = { ..model, runs, debt: owed }
+    debt_note = if owed > 0 { " Debt ${owed.to_str()} carried in." } else { "" }
     match model.challenge {
-        Off => with_challenge(model, On(state), "Challenge started! Round 1, 3 tries, score 0. Answer with a plain number; hint costs 25.")
-        On(prev) => with_challenge(model, On(state), "Challenge restarted! Previous score ${prev.score.to_str()} discarded - undo restores it. Round 1, 3 tries, score 0.")
+        Off => with_challenge(base, On(state), "Challenge started! Round 1, 3 tries, score ${state.score.to_str()}.${debt_note} Answer with a plain number; hint costs 25.")
+        On(prev) => with_challenge(base, On(state), "Challenge restarted! Previous score ${prev.score.to_str()} discarded - undo restores it. Round 1, 3 tries, score ${state.score.to_str()}.${debt_note}")
     }
 }
 
 next_challenge : Model -> Model
 next_challenge = |model| match model.challenge {
-    Off => start_challenge(model)
+    Off => { ..model, ok: Bool.True, message: "No challenge yet - type challenge to start a round." }
     On(state) => match state.phase {
         Won => {
             next_state = make_question(model.seed, state.round + 1, 0, state.score, state.streak)
@@ -350,10 +432,12 @@ hint_challenge = |model| match model.challenge {
 win_grade : ChallengeState -> Str
 win_grade = |state| if state.tries == 3 and !state.hint_used { "S" } else if state.tries >= 2 { "A" } else { "B" }
 
+## Depth alone earns nothing: skipping deep into negative score
+## must not farm a B, so round and score thresholds both apply.
 lose_grade : ChallengeState -> Str
 lose_grade = |state|
-    if state.round >= 6 or state.score >= 500 { "B" }
-    else if state.round >= 3 or state.score >= 200 { "C" }
+    if state.round >= 6 and state.score >= 500 { "B" }
+    else if state.round >= 3 and state.score >= 200 { "C" }
     else if state.score > 0 { "D" }
     else { "F" }
 
@@ -399,7 +483,9 @@ quit_challenge = |model| match model.challenge {
     Off => { ..model, ok: Bool.True, message: "No challenge running. ${help}" }
     On(state) => {
         grade = if state.grade == "" { lose_grade(state) } else { state.grade }
-        with_challenge(model, Off, "Challenge over - Grade ${grade}. Final score: ${state.score.to_str()} after round ${state.round.to_str()}. Calculator unchanged; type challenge to play again, or undo to resume.")
+        owed = debt_owed(model)
+        debt_note = if owed > 0 { " Debt ${owed.to_str()} carried into the next run." } else { "" }
+        { ..model, challenge: Off, challenge_undo: Locked, debt: owed, workspace_view: Calc, ok: Bool.True, message: "Challenge over - Grade ${grade}. Final score: ${state.score.to_str()} after round ${state.round.to_str()}.${debt_note} Quit is final; calculator unlocked, type challenge to play again." }
     }
 }
 
@@ -430,7 +516,12 @@ reset_fields : Model -> Model
 reset_fields = |model| { ..model, depart: 0, miles: 0, speed: 0, stops: 0 }
 
 example : Model -> Model
-example = |model| apply(model, ["drive", "22:15", "180", "60", "30"])
+example = |model|
+    if challenge_active(model) {
+        { ..model, ok: Bool.True, workspace_view: Calc, message: oracle_lock }
+    } else {
+        apply(model, ["drive", "22:15", "180", "60", "30"])
+    }
 
 clock : Str -> U64
 clock = |text| {
@@ -551,8 +642,9 @@ calc_lines = |m| {
     }
 }
 
-## Challenge status rides above the calculator/workspace lines so the
-## score and goal stay visible in view and records while playing.
+## While a challenge is on, only challenge lines show: a calculation
+## made before the round (or a workspace listing) stays hidden so it
+## cannot serve as an oracle, and returns when the challenge ends.
 lines : Model -> List(Str)
 lines = |model| {
     base =
@@ -566,7 +658,7 @@ lines = |model| {
         }
     match model.challenge {
         Off => base
-        On(state) => List.concat(challenge_lines(state), base)
+        On(state) => challenge_lines(state)
     }
 }
 
@@ -591,15 +683,25 @@ score_word = |score| if score < 0 { "m${(0 - score).to_str()}" } else { score.to
 ## seed. Only seed % 97 is stored: that is all make_question uses, so
 ## the restored questions are identical. The question itself is
 ## regenerated from seed/round/variant; undo does not cross a restore.
+## Run count and debt ride along (a bare session suffix when no
+## challenge is on) so restoring cannot refund debt or re-roll back
+## to a seen question. With no runs and no debt the snapshot is the
+## legacy drive command byte for byte.
 snapshot : Model -> Str
 snapshot = |m| {
     calc = calc_snapshot(m)
     match m.challenge {
-        Off => calc
+        Off =>
+            if m.runs == 0 and m.debt == 0 {
+                calc
+            } else {
+                suffix = "session ${(m.seed % 97).to_str()} ${m.runs.to_str()} ${m.debt.to_str()}"
+                if calc == "" { suffix } else { "${calc} ${suffix}" }
+            }
         On(state) => {
             grade = if state.grade == "" { "-" } else { state.grade }
             hint_used = if state.hint_used { "1" } else { "0" }
-            suffix = "challenge ${(m.seed % 97).to_str()} ${state.round.to_str()} ${state.variant.to_str()} ${score_word(state.score)} ${state.streak.to_str()} ${state.tries.to_str()} ${hint_used} ${phase_word(state.phase)} ${grade}"
+            suffix = "challenge ${(m.seed % 97).to_str()} ${state.round.to_str()} ${state.variant.to_str()} ${score_word(state.score)} ${state.streak.to_str()} ${state.tries.to_str()} ${hint_used} ${phase_word(state.phase)} ${grade} ${m.runs.to_str()} ${m.debt.to_str()}"
             if calc == "" { suffix } else { "${calc} ${suffix}" }
         }
     }
@@ -630,16 +732,53 @@ snapshot_score_valid = |word|
         is_number(word)
     }
 
+## Legacy forms still restore: the plain drive command, and the
+## earlier challenge suffix without runs/debt (10 or 15 words).
 restore : Str -> Model
 restore = |text| {
     words = Str.split_on(text, " ")
-    offset = if List.len(words) == 15 { 5 } else { 0 }
-    if (List.len(words) == 10 or List.len(words) == 15) and Commands.arg(words, offset) == "challenge" {
-        restore_challenge(words, offset)
+    len = List.len(words)
+    if (len == 10 or len == 12) and Commands.arg(words, 0) == "challenge" {
+        restore_challenge(words, 0)
+    } else if (len == 15 or len == 17) and Commands.arg(words, 5) == "challenge" {
+        restore_challenge(words, 5)
+    } else if len == 4 and Commands.arg(words, 0) == "session" {
+        restore_session(words, 0)
+    } else if len == 9 and Commands.arg(words, 5) == "session" {
+        restore_session(words, 5)
     } else if Str.starts_with(text, "drive ") {
         update(init(0), 1, text)
     } else {
         init(0)
+    }
+}
+
+clamp_u64 : U64, U64 -> U64
+clamp_u64 = |n, cap| if n > cap { cap } else { n }
+
+restore_session : List(Str), U64 -> Model
+restore_session = |words, offset| {
+    seed = snapshot_field(words, offset + 1)
+    runs = snapshot_field(words, offset + 2)
+    debt = snapshot_field(words, offset + 3)
+    valid =
+        seed != Portions.invalid and seed < 97
+        and runs != Portions.invalid
+        and debt != Portions.invalid
+    if !valid {
+        init(0)
+    } else {
+        base =
+            if offset == 5 {
+                update(init(seed), 1, Str.join_with(List.take_first(words, 5), " "))
+            } else {
+                init(seed)
+            }
+        if offset == 5 and !base.ok {
+            base
+        } else {
+            { ..base, runs: clamp_u64(runs, 9999), debt: clamp_u64(debt, 100000).to_i64_wrap(), workspace_view: Calc, ok: Bool.True, message: "Session restored - seed kept, challenge debt ${clamp_u64(debt, 100000).to_str()} carried into the next run." }
+        }
     }
 }
 
@@ -655,7 +794,9 @@ restore_challenge = |words, offset| {
     phase_in = Commands.arg(words, offset + 8)
     grade_word = Commands.arg(words, offset + 9)
     phase = if phase_in == "won" { Won } else if phase_in == "lost" { Lost } else { Playing }
-    grade = if grade_word == "-" { "" } else { grade_word }
+    has_session = List.len(words) == offset + 12
+    runs_in = if has_session { snapshot_field(words, offset + 10) } else if variant == Portions.invalid { 0 } else { variant + 1 }
+    debt_in = if has_session { snapshot_field(words, offset + 11) } else { 0 }
     valid =
         seed != Portions.invalid and seed < 97
         and round != Portions.invalid and round >= 1 and round <= 9999
@@ -668,8 +809,8 @@ restore_challenge = |words, offset| {
         and List.contains(["-", "S", "A", "B", "C", "D", "F"], grade_word)
         and (phase_in != "lost" or tries == 0)
         and (phase_in == "lost" or tries >= 1)
-        and (phase_in == "playing" or grade_word != "-")
-        and (phase_in != "playing" or grade_word == "-")
+        and runs_in != Portions.invalid
+        and debt_in != Portions.invalid
     if !valid {
         init(0)
     } else {
@@ -682,9 +823,20 @@ restore_challenge = |words, offset| {
         if offset == 5 and !base.ok {
             base
         } else {
-            made = make_question(seed, round, variant, snapshot_score(score_word_in), streak)
-            state = { ..made, tries, hint_used: hint_word == "1", phase, grade }
-            { ..base, challenge: On(state), challenge_undo: Locked, workspace_view: Calc, ok: Bool.True, message: "Challenge restored - Round ${round.to_str()}, score ${state.score.to_str()}, ${tries.to_str()} tries left." }
+            raw_score = snapshot_score(score_word_in)
+            max_score = (round * 150).to_i64_wrap()
+            score = if raw_score > max_score { max_score } else if raw_score < -100000 { -100000 } else { raw_score }
+            made = make_question(seed, round, variant, score, clamp_u64(streak, round))
+            ungraded = { ..made, tries, hint_used: hint_word == "1", phase, grade: "" }
+            grade = match phase {
+                Playing => ""
+                Won => win_grade(ungraded)
+                Lost => lose_grade(ungraded)
+            }
+            state = { ..ungraded, grade }
+            owed = if score < 0 { 0 - score } else { 0 }
+            debt = if clamp_u64(debt_in, 100000).to_i64_wrap() > owed { clamp_u64(debt_in, 100000).to_i64_wrap() } else { owed }
+            { ..base, challenge: On(state), challenge_undo: Locked, runs: clamp_u64(runs_in, 9999), debt, workspace_view: Calc, ok: Bool.True, message: "Challenge restored - Round ${round.to_str()}, score ${state.score.to_str()}, ${tries.to_str()} tries left." }
         }
     }
 }
@@ -806,11 +958,13 @@ expect {
     and Str.contains(text, "Challenge Round 1 - Playing")
     and Str.contains(text, "Challenge Score: 0  Streak: 0  Tries: 3/3")
     and Str.contains(text, "Goal: Driving minutes: 100 miles at 40 mph")
-    and Str.contains(view(m1), buttons)
-    and Str.count_utf8_bytes(buttons) <= 78
+    and buttons_for(m1) == "Buttons: hint next undo quit restart reset help"
+    and Str.contains(view(m1), buttons_for(m1))
+    and Str.count_utf8_bytes(buttons_for(m1)) <= 78
     and Str.contains(records(m1), "Challenge Score: 0")
     and Str.contains(records(m1), "Goal:")
-    and Str.contains(stdio_view(m1), "[Challenge] [Hint] [Next] [Undo] [Quit] [Reset] [Help]")
+    and Str.contains(stdio_view(m1), "Buttons: hint next undo quit restart reset help")
+    and buttons_for(init(0)) == "Buttons: challenge example reset help"
 }
 
 ## Challenge: seeded questions are deterministic per seed.
@@ -890,6 +1044,7 @@ expect {
     undo_attempt = update(wrong, 1, "UNDO")
     helped = update(undo_attempt, 1, "HeLp")
     reset = update(helped, 1, "RESET")
+    restarted = update(reset, 1, "challenge")
     Str.contains(Str.join_with(lines(m1), "\n"), "Challenge Round 1")
     and Str.contains(skipped.message, "Skipped (-25) - answer was 150")
     and Str.contains(Str.join_with(lines(skipped), "\n"), "Challenge Round 2")
@@ -900,28 +1055,42 @@ expect {
     and Str.contains(helped.message, "Challenge:")
     and Str.contains(helped.message, "not a hint, wrong guess or skip")
     and !challenge_active(reset)
-    and snapshot(reset) == ""
+    and snapshot(reset) == "session 0 1 25"
     and lines(reset) == []
+    and Str.contains(Str.join_with(lines(restarted), "\n"), "Challenge Score: -25")
+    and Str.contains(Str.join_with(lines(restarted), "\n"), "Goal: Driving minutes: 130 miles at 50 mph")
 }
 
-## Challenge: the calculator and workspace keep working mid-round,
-## plain numbers are only answers during a challenge, and legacy
-## snapshot restore is unchanged.
+## Challenge: calculator, example and workspace are locked while a
+## challenge is on (no answer oracle), a calculation made before
+## the round stays hidden until quit, plain numbers are only
+## answers during a challenge, and legacy restore is unchanged.
 expect {
-    m1 = update(init(0), 1, "challenge")
+    before = update(init(0), 1, "example")
+    m1 = update(before, 1, "challenge")
     calc = update(m1, 1, "DRIVE 22:15 180 60 30")
-    saved = update(calc, 1, "preset save Night Run")
+    sampled = update(calc, 1, "example")
+    saved = update(sampled, 1, "preset save Night Run")
+    listed = update(saved, 1, "history")
+    quit = update(listed, 1, "quit")
     legacy = restore("drive 22:15 180 60 30")
     plain = update(init(0), 1, "150")
-    calc.ok
-    and Str.contains(Str.join_with(lines(calc), "\n"), "Challenge Score: 0")
-    and Str.contains(Str.join_with(lines(calc), "\n"), "Arrival: 01:45 next day")
-    and snapshot(calc) == "drive 22:15 180.00 60.00 30 challenge 0 1 0 0 0 3 0 playing -"
-    and calc_snapshot(calc) == "drive 22:15 180.00 60.00 30"
-    and challenge_active(restore(snapshot(calc)))
-    and Str.contains(Str.join_with(lines(restore(snapshot(calc))), "\n"), "Arrival: 01:45 next day")
-    and saved.ok
-    and challenge_active(saved)
+    calc.ok and sampled.ok and saved.ok and listed.ok
+    and Str.contains(calc.message, "locked during a challenge")
+    and Str.contains(sampled.message, "locked during a challenge")
+    and Str.contains(saved.message, "locked during a challenge")
+    and Str.contains(listed.message, "locked during a challenge")
+    and Str.contains(Str.join_with(lines(listed), "\n"), "Challenge Score: 0")
+    and Str.contains(Str.join_with(lines(listed), "\n"), "Tries: 3/3")
+    and !Str.contains(Str.join_with(lines(listed), "\n"), "Arrival:")
+    and snapshot(m1) == "drive 22:15 180.00 60.00 30 challenge 0 1 0 0 0 3 0 playing - 1 0"
+    and calc_snapshot(m1) == "drive 22:15 180.00 60.00 30"
+    and challenge_active(restore(snapshot(m1)))
+    and !Str.contains(Str.join_with(lines(restore(snapshot(m1))), "\n"), "Arrival:")
+    and Str.contains(Str.join_with(lines(quit), "\n"), "Arrival: 01:45 next day")
+    and snapshot(quit) == "drive 22:15 180.00 60.00 30 session 0 1 0"
+    and !challenge_active(restore(snapshot(quit)))
+    and Str.contains(Str.join_with(lines(restore(snapshot(quit))), "\n"), "Arrival: 01:45 next day")
     and !challenge_active(legacy)
     and Commands.arg(lines(legacy), 0) == "Arrival: 01:45 next day"
     and snapshot(legacy) == "drive 22:15 180.00 60.00 30"
@@ -938,7 +1107,7 @@ expect {
     wrong = update(hinted, 1, "1")
     restored = restore(snapshot(wrong))
     won = update(restored, 1, "140")
-    snapshot(wrong) == "challenge 7 1 0 m25 0 2 1 playing -"
+    snapshot(wrong) == "challenge 7 1 0 m25 0 2 1 playing - 1 0"
     and Str.contains(restored.message, "Challenge restored - Round 1")
     and Str.contains(Str.join_with(lines(restored), "\n"), "Challenge Score: -25  Streak: 0  Tries: 2/3")
     and Str.contains(Str.join_with(lines(restored), "\n"), "Goal: Driving minutes: 70 miles at 30 mph")
@@ -971,8 +1140,7 @@ expect {
 }
 
 ## Challenge parsing: malformed answers and stray words get guidance
-## with no try used and the calculator left intact, then the round
-## can still be won cleanly.
+## with no try used, then the round can still be won cleanly.
 expect {
     m1 = update(init(0), 1, "challenge")
     calc = update(m1, 1, "drive 22:15 180 60 30")
@@ -982,15 +1150,17 @@ expect {
     wordy = update(bare, 1, "answer abc")
     extra = update(wordy, 1, "hint please")
     unknown = update(extra, 1, "frobnicate")
-    helped = update(unknown, 1, "help challenge")
-    won = update(helped, 1, "answer 150")
+    helped = update(unknown, 1, "help")
+    help_junk = update(helped, 1, "help challenge")
+    won = update(help_junk, 1, "answer 150")
     negative.ok and decimal.ok and bare.ok and wordy.ok and extra.ok and unknown.ok
     and Str.contains(negative.message, "No try used")
     and Str.contains(extra.message, "Type just hint on its own")
     and Str.contains(unknown.message, "Not a challenge move")
     and Str.contains(Str.join_with(lines(unknown), "\n"), "Tries: 3/3")
-    and Str.contains(Str.join_with(lines(unknown), "\n"), "Arrival: 01:45 next day")
+    and !Str.contains(Str.join_with(lines(unknown), "\n"), "Arrival:")
     and Str.contains(helped.message, "arrival = minute of day 0-1439")
+    and Str.contains(help_junk.message, "Type just help on its own")
     and Str.contains(won.message, "Grade S")
     and Str.contains(Str.join_with(lines(won), "\n"), "Challenge Score: 100")
     and Str.contains(update(init(0), 1, "answer 150").message, "No challenge yet")
@@ -1012,40 +1182,47 @@ expect {
     and Str.contains(lost.message, "Answer was 150")
 }
 
-## Challenge undo chronology: a calculation after starting is the
-## most recent action, so undo removes the calculation and leaves
-## the round running to be won.
+## Challenge undo chronology: a locked calculation attempt does not
+## replace the start as the undoable move, undoing the start ends
+## the challenge, and starting again re-rolls the question so the
+## seen answer cannot simply be replayed.
 expect {
     m1 = update(init(0), 1, "challenge")
     calc = update(m1, 1, "drive 22:15 180 60 30")
     undone = update(calc, 1, "undo")
-    won = update(undone, 1, "150")
-    challenge_active(undone)
-    and Str.contains(Str.join_with(lines(undone), "\n"), "Challenge Round 1 - Playing")
-    and !Str.contains(Str.join_with(lines(undone), "\n"), "Arrival:")
+    restarted = update(undone, 1, "challenge")
+    won = update(restarted, 1, "156")
+    Str.contains(calc.message, "locked during a challenge")
+    and !challenge_active(undone)
+    and Str.contains(Str.join_with(lines(restarted), "\n"), "Goal: Driving minutes: 130 miles at 50 mph")
     and Str.contains(won.message, "Grade S")
     and Str.contains(Str.join_with(lines(won), "\n"), "Challenge Score: 100")
 }
 
-## Challenge quit/restart: quit grades the run and undo resumes it;
-## restarting discards the score but undo restores the won round,
-## which then advances and wins again.
+## Challenge quit/restart: quit grades the run and is final (undo
+## cannot resume it after calculator access returns, and the next
+## start re-rolls); restarting discards the score but undo
+## restores the won round, which then advances and wins again.
 expect {
     m1 = update(init(0), 1, "challenge")
     quit = update(m1, 1, "quit")
-    resumed = update(quit, 1, "undo")
-    lost = update(update(update(resumed, 1, "1"), 1, "2"), 1, "3")
+    undo_attempt = update(quit, 1, "undo")
+    again = update(undo_attempt, 1, "challenge")
+    won_again = update(again, 1, "156")
     won = update(update(init(0), 1, "challenge"), 1, "150")
-    restarted = update(won, 1, "challenge")
+    restarted = update(won, 1, "restart")
     restored_win = update(restarted, 1, "undo")
     round2 = update(restored_win, 1, "next")
     won2 = update(round2, 1, "140")
     !challenge_active(quit)
     and Str.contains(quit.message, "Challenge over - Grade F")
     and Str.contains(quit.message, "Final score: 0")
-    and challenge_active(resumed)
-    and Str.contains(lost.message, "Round 1 lost - Grade F")
+    and !challenge_active(undo_attempt)
+    and Str.contains(undo_attempt.message, "cannot be taken back")
+    and Str.contains(Str.join_with(lines(again), "\n"), "Goal: Driving minutes: 130 miles at 50 mph")
+    and Str.contains(won_again.message, "Grade S")
     and Str.contains(restarted.message, "Previous score 100 discarded")
+    and Str.contains(Str.join_with(lines(restarted), "\n"), "Challenge Round 1 - Playing")
     and Str.contains(Str.join_with(lines(restarted), "\n"), "Challenge Score: 0")
     and Str.contains(Str.join_with(lines(restored_win), "\n"), "Challenge Round 1 - Won")
     and Str.contains(Str.join_with(lines(restored_win), "\n"), "Challenge Score: 100")
@@ -1079,12 +1256,140 @@ expect {
     and Str.contains(Str.join_with(lines(won), "\n"), "Challenge Score: 650")
 }
 
-## Challenge escalation: the same late round can be lost, grading
-## the deep run rather than the single round.
+## Challenge escalation: the same late round can be lost; depth
+## without score earns no grade, so a scoreless deep run is an F.
 expect {
     restored = restore("challenge 0 23 0 0 0 3 0 playing -")
     lost = update(update(update(restored, 1, "1"), 1, "2"), 1, "3")
-    Str.contains(lost.message, "Round 23 lost - Grade B")
+    Str.contains(lost.message, "Round 23 lost - Grade F")
     and Str.contains(lost.message, "Answer was 635")
     and Str.contains(Str.join_with(lines(lost), "\n"), "Challenge Round 23 - Lost")
+}
+
+## Buttons: the declared row is state-aware, undo is only offered
+## when it can really undo, and every label works verbatim typed.
+expect {
+    started = update(init(0), 1, "challenge")
+    hinted = update(started, 1, "hint")
+    won = update(started, 1, "150")
+    lost = update(update(update(started, 1, "1"), 1, "2"), 1, "3")
+    buttons_for(hinted) == "Buttons: hint next quit restart reset help"
+    and buttons_for(won) == "Buttons: next undo quit restart reset help"
+    and buttons_for(lost) == "Buttons: next quit restart reset help"
+    and challenge_active(update(init(0), 1, "challenge"))
+    and Str.contains(Str.join_with(lines(update(init(0), 1, "example")), "\n"), "Arrival:")
+    and lines(update(init(0), 1, "reset")) == []
+    and Str.contains(update(init(0), 1, "help").message, "Challenge:")
+    and Str.contains(Str.join_with(lines(update(hinted, 1, "hint")), "\n"), "Challenge Score: -25")
+    and Str.contains(Str.join_with(lines(update(hinted, 1, "next")), "\n"), "Challenge Round 2")
+    and !challenge_active(update(hinted, 1, "quit"))
+    and Str.contains(Str.join_with(lines(update(hinted, 1, "restart")), "\n"), "Challenge Score: -25")
+    and snapshot(update(hinted, 1, "reset")) == "session 0 1 25"
+    and Str.contains(update(hinted, 1, "help").message, "Challenge:")
+    and Str.contains(Str.join_with(lines(update(won, 1, "next")), "\n"), "Challenge Round 2")
+    and Str.contains(Str.join_with(lines(update(won, 1, "undo")), "\n"), "Challenge Round 1 - Playing")
+    and !challenge_active(update(won, 1, "quit"))
+    and Str.contains(Str.join_with(lines(update(won, 1, "restart")), "\n"), "Challenge Round 1 - Playing")
+    and !challenge_active(update(won, 1, "reset"))
+    and Str.contains(Str.join_with(lines(update(lost, 1, "next")), "\n"), "Challenge Round 1 - Playing")
+}
+
+## Parsing: extra words and malformed forms are rejected with a
+## notice and never act on stray arguments (reset junk does not
+## wipe the calculation); aliases are case-insensitive.
+expect {
+    calc = update(init(0), 1, "example")
+    reset_junk = update(calc, 1, "reset junk")
+    started = update(init(0), 1, "ChAlLeNgE")
+    hinted = update(started, 1, "HINT")
+    won = update(hinted, 1, "AnSwEr 150")
+    Str.contains(reset_junk.message, "Type just reset on its own")
+    and Str.contains(Str.join_with(lines(reset_junk), "\n"), "Arrival: 01:45 next day")
+    and Str.contains(update(calc, 1, "challenge junk").message, "Type just challenge on its own")
+    and !challenge_active(update(calc, 1, "challenge junk"))
+    and Str.contains(update(calc, 1, "example junk").message, "Type just example on its own")
+    and Str.contains(update(init(0), 1, "next").message, "No challenge yet")
+    and Str.contains(update(init(0), 1, "hint").message, "No challenge yet")
+    and !update(init(0), 1, "frobnicate").ok
+    and Str.contains(update(init(0), 1, "frobnicate").message, "Unknown command 'frobnicate'")
+    and !update(calc, 1, "pin c").ok
+    and !update(calc, 1, "export junk").ok
+    and !update(calc, 1, "presets junk").ok
+    and !update(calc, 1, "history junk").ok
+    and !update(calc, 1, "preset save").ok
+    and Str.contains(update(calc, 1, "pin c").message, "not in a valid form")
+    and !update(calc, 1, "drive 22:15 180 60 30 99").ok
+    and Str.contains(Str.join_with(lines(hinted), "\n"), "Challenge Score: -25")
+    and Str.contains(won.message, "Grade A")
+    and Str.contains(Str.join_with(lines(won), "\n"), "Challenge Score: 75")
+}
+
+## Debt: hint cost survives quit into the next run, is settled by
+## winning it back, and restart cannot refund it either.
+expect {
+    hinted = update(update(init(0), 1, "challenge"), 1, "hint")
+    quit = update(hinted, 1, "quit")
+    again = update(quit, 1, "challenge")
+    won = update(again, 1, "156")
+    quit2 = update(won, 1, "quit")
+    third = update(quit2, 1, "challenge")
+    won3 = update(third, 1, "140")
+    Str.contains(quit.message, "Debt 25 carried")
+    and snapshot(quit) == "session 0 1 25"
+    and Str.contains(Str.join_with(lines(again), "\n"), "Challenge Score: -25")
+    and Str.contains(Str.join_with(lines(again), "\n"), "Goal: Driving minutes: 130 miles at 50 mph")
+    and Str.contains(Str.join_with(lines(won), "\n"), "Challenge Score: 75")
+    and Str.contains(Str.join_with(lines(third), "\n"), "Challenge Score: 0")
+    and Str.contains(Str.join_with(lines(third), "\n"), "Goal: Driving minutes: 140 miles at 60 mph")
+    and Str.contains(Str.join_with(lines(won3), "\n"), "Challenge Score: 100")
+    and Str.contains(Str.join_with(lines(update(hinted, 1, "restart")), "\n"), "Challenge Score: -25")
+}
+
+## Seeds really vary round 1 (and it is not the calculator example),
+## and reset preserves the seed while carrying debt.
+expect {
+    s1 = update(init(1), 1, "challenge")
+    s3 = update(init(3), 1, "challenge")
+    hinted7 = update(update(init(7), 1, "challenge"), 1, "hint")
+    reset7 = update(hinted7, 1, "reset")
+    again7 = update(reset7, 1, "challenge")
+    won7 = update(again7, 1, "150")
+    Str.contains(Str.join_with(lines(s1), "\n"), "Goal: Driving minutes: 150 miles at 50 mph")
+    and Str.contains(update(s1, 1, "180").message, "Grade S")
+    and Str.contains(Str.join_with(lines(s3), "\n"), "Goal: Driving minutes: 120 miles at 30 mph")
+    and Str.contains(update(s3, 1, "240").message, "Grade S")
+    and lines(s1) != lines(s3)
+    and snapshot(reset7) == "session 7 1 25"
+    and Str.contains(Str.join_with(lines(again7), "\n"), "Goal: Driving minutes: 100 miles at 40 mph")
+    and Str.contains(Str.join_with(lines(again7), "\n"), "Challenge Score: -25")
+    and Str.contains(Str.join_with(lines(won7), "\n"), "Challenge Score: 75")
+}
+
+## Snapshots: forged challenge/session state is clamped to
+## reachable values, and the earlier suffix form with a legacy
+## drive command still restores.
+expect {
+    forged = restore("challenge 0 1 0 999999 99 3 0 won B 99999 999999999")
+    session = restore("session 7 2 25")
+    session_started = update(session, 1, "challenge")
+    legacy = restore("drive 22:15 180 60 30 challenge 0 1 0 0 0 3 0 playing -")
+    Str.contains(Str.join_with(lines(forged), "\n"), "Challenge Score: 150  Streak: 1")
+    and Str.contains(Str.join_with(lines(forged), "\n"), "Won - Grade S")
+    and snapshot(forged) == "challenge 0 1 0 150 1 3 0 won S 9999 100000"
+    and snapshot(session) == "session 7 2 25"
+    and Str.contains(Str.join_with(lines(session_started), "\n"), "Challenge Score: -25")
+    and Str.contains(Str.join_with(lines(session_started), "\n"), "Goal: Driving minutes: 150 miles at 50 mph")
+    and challenge_active(legacy)
+    and snapshot(legacy) == "drive 22:15 180.00 60.00 30 challenge 0 1 0 0 0 3 0 playing - 1 0"
+}
+
+## No grade farming: skipping deep into negative score and then
+## losing earns an F, not a depth grade.
+expect {
+    m1 = update(init(0), 1, "challenge")
+    skipped = update(update(update(update(update(m1, 1, "next"), 1, "next"), 1, "next"), 1, "next"), 1, "next")
+    lost = update(update(update(skipped, 1, "1"), 1, "2"), 1, "3")
+    Str.contains(Str.join_with(lines(skipped), "\n"), "Challenge Round 6 - Playing")
+    and Str.contains(Str.join_with(lines(skipped), "\n"), "Challenge Score: -125")
+    and Str.contains(lost.message, "Round 6 lost - Grade F")
 }
