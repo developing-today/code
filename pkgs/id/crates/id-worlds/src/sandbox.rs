@@ -2854,12 +2854,18 @@ mod tests {
         // certified phase.
         let wasm = wat::parse_str(ECHO).unwrap();
         let legacy = Sandbox::compile(&wasm, SandboxLimits::default()).unwrap();
-        let strict =
-            Sandbox::compile_with_profile(&wasm, SandboxLimits::default(), RuntimeProfile::StrictV1)
-                .unwrap();
-        let again =
-            Sandbox::compile_with_profile(&wasm, SandboxLimits::default(), RuntimeProfile::StrictV1)
-                .unwrap();
+        let strict = Sandbox::compile_with_profile(
+            &wasm,
+            SandboxLimits::default(),
+            RuntimeProfile::StrictV1,
+        )
+        .unwrap();
+        let again = Sandbox::compile_with_profile(
+            &wasm,
+            SandboxLimits::default(),
+            RuntimeProfile::StrictV1,
+        )
+        .unwrap();
         assert!(!Module::same(&legacy.module, &strict.module));
         assert!(Module::same(&strict.module, &again.module));
         assert_eq!(strict.runtime_profile().runtime_profile_id(), "strict-v1");
@@ -2896,11 +2902,14 @@ mod tests {
         // Oracle: a strict run of the NaN guest observes only the
         // canonical NaN, byte for byte what the legacy engine gives.
         let wasm = wat::parse_str(NAN_GUEST).unwrap();
-        let mut strict =
-            Sandbox::compile_with_profile(&wasm, SandboxLimits::default(), RuntimeProfile::StrictV1)
-                .unwrap()
-                .instantiate(1)
-                .unwrap();
+        let mut strict = Sandbox::compile_with_profile(
+            &wasm,
+            SandboxLimits::default(),
+            RuntimeProfile::StrictV1,
+        )
+        .unwrap()
+        .instantiate(1)
+        .unwrap();
         let mut legacy = Sandbox::compile(&wasm, SandboxLimits::default())
             .unwrap()
             .instantiate(1)

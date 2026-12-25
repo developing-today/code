@@ -1,7 +1,8 @@
-//! The read terms a query capability carries beyond its one named read
-//! (IDEA-0500, slice 3): the namespace freshness contract the read must
-//! meet, and whether the holder may keep the read live or only run it
-//! once.
+//! The read terms of a query capability (IDEA-0500, slice 3).
+//!
+//! Beyond its one named read, a capability states the namespace
+//! freshness contract the read must meet and whether the holder may
+//! keep the read live or only run it once.
 //!
 //! A [`QueryCap`] already names the graph, the query digest, the
 //! frontier pin and the expiry. [`QueryCapTerms`] wraps it with the two
@@ -44,7 +45,10 @@ impl ReadMode {
     /// Whether a grant of `self` covers a request for `requested`.
     #[must_use]
     pub const fn covers(self, requested: Self) -> bool {
-        matches!((self, requested), (Self::Live, _) | (Self::OneShot, Self::OneShot))
+        matches!(
+            (self, requested),
+            (Self::Live, _) | (Self::OneShot, Self::OneShot)
+        )
     }
 }
 
@@ -277,6 +281,7 @@ pub fn serve_terms(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use id_core::graph::query::{StoredAssertion, TermPattern, TriplePattern, Variable};
     use id_core::graph::term::{Term, Triple};
@@ -452,7 +457,7 @@ mod tests {
         );
         let other = PolicyView {
             namespace: "mail".into(),
-            ..view.clone()
+            ..view
         };
         assert_eq!(
             serve_terms(
