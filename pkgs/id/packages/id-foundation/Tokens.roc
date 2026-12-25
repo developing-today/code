@@ -118,4 +118,4 @@ expect Tokens.last_word("  open notes ") == Ok("notes")
 expect Tokens.last_word("   ") == Err(Empty)
 expect Tokens.normalize_whitespace("  open   notes  ") == "open notes"
 expect Tokens.normalize_whitespace("   ") == ""
-expect Tokens.with_arg({ name: "add", args: ["milk"] }, "eggs") == { name: "add", args: ["milk", "eggs"] }
+expect Tokens.format_command(Tokens.with_arg({ name: "add", args: ["milk"] }, "eggs")) == "add milk eggs"
