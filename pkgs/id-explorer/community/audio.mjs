@@ -14,7 +14,16 @@ export const audioDefaults = Object.freeze({
   captions: false,
 });
 
-export const MUSIC_THEMES = Object.freeze(["harbor", "arcade", "cavern", "parlor"]);
+export const MUSIC_THEMES = Object.freeze([
+  "harbor",
+  "arcade",
+  "cavern",
+  "parlor",
+  "synthwave",
+  "tactics",
+  "boss",
+  "retro8bit",
+]);
 
 const MAX_VOICES = 24;
 const SAMPLE_RATE = 24000;
@@ -71,11 +80,16 @@ const CAPTION_LABELS = {
   hurt: "Damage taken",
   start: "Started",
   win: "Stage cleared",
+  clear: "Stage cleared",
   loss: "Round lost",
+  gameover: "Game over",
   upgrade: "Upgrade unlocked",
+  powerup: "Power-up acquired",
   complete: "Victory",
   low: "Low resource warning",
   move: "Move placed",
+  place: "Piece placed",
+  flip: "Flipped",
   capture: "Piece captured",
   card: "Card played",
   dice: "Dice rolled",
@@ -83,10 +97,16 @@ const CAPTION_LABELS = {
   invalid: "Invalid move",
   draw: "Turn draw",
   shoot: "Shot fired",
+  laser: "Laser fired",
   hit: "Target hit",
+  parry: "Parry",
+  combo: "Combo",
   jump: "Jump",
+  land: "Landed",
   score: "Points scored",
+  coin: "Coin collected",
   pickup: "Item collected",
+  boss: "Boss approaching",
   explosion: "Impact",
   tick: "Tick",
   buzz: "Tone",
@@ -95,6 +115,7 @@ const CAPTION_LABELS = {
   alarm: "Alarm triggered",
   save: "Saved",
   levelup: "Level up",
+  menu: "Menu",
   click: "Action",
 };
 
@@ -174,34 +195,188 @@ const HARBOR_STAGE2 = {
   ],
 };
 
-// C minor energetic chiptune pattern for arcade titles.
+// C minor energetic 128-step (8-bar) chiptune pattern for arcade titles.
 const ARCADE_BASS = [
   130.81, 0, 130.81, 0, 155.56, 0, 130.81, 0, 174.61, 0, 155.56, 0, 196.00, 0, 155.56, 0,
   116.54, 0, 116.54, 0, 146.83, 0, 116.54, 0, 130.81, 0, 146.83, 0, 155.56, 0, 130.81, 0,
+  103.83, 0, 103.83, 0, 130.81, 0, 103.83, 0, 116.54, 0, 116.54, 0, 146.83, 0, 116.54, 0,
+  98.00, 0, 98.00, 0, 123.47, 0, 146.83, 0, 130.81, 0, 146.83, 0, 155.56, 0, 196.00, 0,
+  130.81, 0, 196.00, 0, 130.81, 0, 155.56, 0, 174.61, 0, 207.65, 0, 174.61, 0, 196.00, 0,
+  116.54, 0, 174.61, 0, 116.54, 0, 146.83, 0, 155.56, 0, 196.00, 0, 155.56, 0, 130.81, 0,
+  103.83, 0, 155.56, 0, 103.83, 0, 130.81, 0, 116.54, 0, 174.61, 0, 146.83, 0, 116.54, 0,
+  98.00, 0, 146.83, 0, 196.00, 0, 146.83, 0, 130.81, 0, 155.56, 0, 196.00, 0, 123.47, 0,
 ];
 const ARCADE_LEAD = [
   523.25, 0, 622.25, 783.99, 0, 622.25, 587.33, 0, 523.25, 622.25, 783.99, 1046.50, 0, 932.33, 783.99, 0,
   466.16, 0, 587.33, 698.46, 0, 587.33, 523.25, 0, 622.25, 0, 587.33, 0, 523.25, 0, 392.00, 0,
+  415.30, 0, 523.25, 622.25, 0, 523.25, 466.16, 0, 466.16, 587.33, 698.46, 0, 587.33, 466.16, 0, 0,
+  392.00, 0, 493.88, 587.33, 783.99, 0, 622.25, 0, 523.25, 0, 587.33, 0, 622.25, 0, 783.99, 0,
+  1046.50, 0, 932.33, 783.99, 0, 622.25, 783.99, 0, 830.61, 0, 783.99, 698.46, 0, 622.25, 587.33, 0,
+  932.33, 0, 783.99, 698.46, 0, 587.33, 622.25, 0, 783.99, 0, 698.46, 622.25, 0, 523.25, 0, 0,
+  830.61, 0, 698.46, 622.25, 0, 523.25, 622.25, 0, 698.46, 0, 622.25, 587.33, 0, 466.16, 0, 0,
+  783.99, 0, 622.25, 587.33, 493.88, 0, 587.33, 0, 523.25, 0, 622.25, 783.99, 1046.50, 0, 0, 0,
+];
+const ARCADE_ARP = [
+  261.63, 311.13, 392.00, 523.25, 392.00, 311.13, 261.63, 392.00, 349.23, 415.30, 523.25, 698.46, 523.25, 415.30, 349.23, 523.25,
+  233.08, 293.66, 349.23, 466.16, 349.23, 293.66, 233.08, 349.23, 261.63, 311.13, 392.00, 523.25, 392.00, 311.13, 261.63, 392.00,
+  207.65, 261.63, 311.13, 415.30, 311.13, 261.63, 207.65, 311.13, 233.08, 293.66, 349.23, 466.16, 349.23, 293.66, 233.08, 349.23,
+  196.00, 246.94, 293.66, 392.00, 293.66, 246.94, 196.00, 293.66, 261.63, 311.13, 392.00, 523.25, 392.00, 311.13, 392.00, 523.25,
 ];
 
-// D Dorian atmospheric underground bells & bass for cavern / realm quests.
+// D Dorian atmospheric 64-step (4-bar) underground bells & bass for cavern / realm quests.
 const CAVERN_BASS = [
-  146.83, 0, 0, 0, 0, 0, 0, 0, 174.61, 0, 0, 0, 0, 0, 164.81, 0,
-  130.81, 0, 0, 0, 0, 0, 0, 0, 110.00, 0, 0, 0, 130.81, 0, 0, 0,
+  146.83, 0, 0, 0, 0, 0, 146.83, 0, 174.61, 0, 0, 0, 0, 0, 164.81, 0,
+  130.81, 0, 0, 0, 0, 0, 130.81, 0, 110.00, 0, 0, 0, 130.81, 0, 0, 0,
+  116.54, 0, 0, 0, 0, 0, 130.81, 0, 146.83, 0, 0, 0, 0, 0, 164.81, 0,
+  110.00, 0, 0, 0, 146.83, 0, 0, 0, 130.81, 0, 0, 0, 110.00, 0, 0, 0,
 ];
 const CAVERN_BELL = [
   587.33, 0, 0, 698.46, 0, 0, 880.00, 0, 0, 0, 783.99, 0, 0, 659.25, 0, 0,
   523.25, 0, 0, 659.25, 0, 0, 783.99, 0, 0, 0, 659.25, 0, 587.33, 0, 0, 0,
+  466.16, 0, 0, 587.33, 0, 0, 698.46, 0, 0, 0, 880.00, 0, 0, 783.99, 0, 0,
+  659.25, 0, 0, 587.33, 0, 0, 523.25, 0, 440.00, 0, 0, 0, 587.33, 0, 0, 0,
+];
+const CAVERN_ARP = [
+  293.66, 0, 440.00, 0, 523.25, 0, 440.00, 0, 349.23, 0, 440.00, 0, 523.25, 0, 659.25, 0,
+  261.63, 0, 392.00, 0, 440.00, 0, 392.00, 0, 220.00, 0, 329.63, 0, 440.00, 0, 329.63, 0,
+  233.08, 0, 349.23, 0, 440.00, 0, 349.23, 0, 293.66, 0, 440.00, 0, 587.33, 0, 440.00, 0,
+  220.00, 0, 329.63, 0, 392.00, 0, 329.63, 0, 261.63, 0, 329.63, 0, 293.66, 0, 0, 0,
+];
+const CAVERN_CHORDS = [
+  [293.66, 440.00, 523.25], [349.23, 440.00, 587.33], [261.63, 392.00, 493.88], [220.00, 329.63, 440.00],
+  [233.08, 349.23, 440.00], [293.66, 440.00, 587.33], [220.00, 329.63, 523.25], [220.00, 293.66, 440.00],
 ];
 
-// Calm G major acoustic parlor loop for tabletop / cards / puzzles.
+// Warm G major 64-step (4-bar) acoustic parlor loop for tabletop / cards / puzzles.
 const PARLOR_BASS = [
-  196.00, 0, 0, 0, 0, 0, 246.94, 0, 293.66, 0, 0, 0, 246.94, 0, 0, 0,
+  196.00, 0, 0, 0, 246.94, 0, 0, 0, 293.66, 0, 0, 0, 246.94, 0, 0, 0,
   164.81, 0, 0, 0, 220.00, 0, 0, 0, 146.83, 0, 0, 0, 196.00, 0, 0, 0,
+  130.81, 0, 0, 0, 164.81, 0, 0, 0, 196.00, 0, 0, 0, 246.94, 0, 0, 0,
+  220.00, 0, 0, 0, 196.00, 0, 0, 0, 146.83, 0, 0, 0, 196.00, 0, 0, 0,
 ];
 const PARLOR_PLUCK = [
   392.00, 0, 493.88, 0, 587.33, 0, 0, 0, 783.99, 0, 587.33, 0, 493.88, 0, 0, 0,
   329.63, 0, 440.00, 0, 587.33, 0, 0, 0, 659.25, 0, 587.33, 0, 493.88, 0, 0, 0,
+  523.25, 0, 659.25, 0, 783.99, 0, 0, 0, 659.25, 0, 587.33, 0, 493.88, 0, 0, 0,
+  440.00, 0, 523.25, 0, 587.33, 0, 659.25, 0, 587.33, 0, 493.88, 0, 392.00, 0, 0, 0,
+];
+const PARLOR_BELL = [
+  783.99, 0, 0, 0, 0, 0, 0, 0, 987.77, 0, 0, 0, 0, 0, 0, 0,
+  659.25, 0, 0, 0, 0, 0, 0, 0, 739.99, 0, 0, 0, 783.99, 0, 0, 0,
+  1046.50, 0, 0, 0, 0, 0, 0, 0, 987.77, 0, 0, 0, 0, 0, 0, 0,
+  880.00, 0, 0, 0, 739.99, 0, 0, 0, 783.99, 0, 0, 0, 0, 0, 0, 0,
+];
+const PARLOR_CHORDS = [
+  [196.00, 293.66, 493.88], [196.00, 329.63, 493.88], [164.81, 246.94, 392.00], [146.83, 293.66, 369.99],
+  [130.81, 261.63, 392.00], [196.00, 293.66, 493.88], [220.00, 329.63, 392.00], [146.83, 293.66, 369.99],
+];
+
+// A minor driving 128-step (8-bar) synthwave bassline & soaring saw lead.
+const SYNTH_BASS = [
+  110.00, 0, 110.00, 0, 110.00, 0, 110.00, 0, 110.00, 0, 110.00, 0, 110.00, 130.81, 146.83, 0,
+  87.31, 0, 87.31, 0, 87.31, 0, 87.31, 0, 87.31, 0, 87.31, 0, 98.00, 0, 110.00, 0,
+  130.81, 0, 130.81, 0, 130.81, 0, 130.81, 0, 130.81, 0, 130.81, 0, 146.83, 0, 130.81, 0,
+  98.00, 0, 98.00, 0, 98.00, 0, 98.00, 0, 98.00, 0, 110.00, 0, 123.47, 0, 98.00, 0,
+  110.00, 0, 220.00, 0, 110.00, 0, 220.00, 0, 110.00, 0, 196.00, 0, 164.81, 0, 130.81, 0,
+  87.31, 0, 174.61, 0, 87.31, 0, 174.61, 0, 87.31, 0, 164.81, 0, 130.81, 0, 110.00, 0,
+  130.81, 0, 261.63, 0, 130.81, 0, 261.63, 0, 130.81, 0, 246.94, 0, 196.00, 0, 164.81, 0,
+  98.00, 0, 196.00, 0, 98.00, 0, 196.00, 0, 123.47, 0, 146.83, 0, 164.81, 0, 98.00, 0,
+];
+const SYNTH_LEAD = [
+  440.00, 0, 0, 0, 523.25, 0, 659.25, 0, 0, 0, 587.33, 0, 523.25, 0, 493.88, 0,
+  523.25, 0, 0, 0, 659.25, 0, 698.46, 0, 0, 0, 659.25, 0, 523.25, 0, 440.00, 0,
+  523.25, 0, 0, 0, 783.99, 0, 659.25, 0, 0, 0, 587.33, 0, 523.25, 0, 0, 0,
+  493.88, 0, 587.33, 0, 783.99, 0, 659.25, 0, 587.33, 0, 493.88, 0, 440.00, 0, 0, 0,
+  880.00, 0, 0, 0, 783.99, 0, 659.25, 0, 0, 0, 587.33, 0, 659.25, 0, 783.99, 0,
+  698.46, 0, 0, 0, 659.25, 0, 523.25, 0, 0, 0, 587.33, 0, 659.25, 0, 0, 0,
+  783.99, 0, 0, 0, 880.00, 0, 987.77, 0, 0, 0, 880.00, 0, 783.99, 0, 659.25, 0,
+  587.33, 0, 659.25, 0, 783.99, 0, 659.25, 0, 587.33, 0, 493.88, 0, 440.00, 0, 0, 0,
+];
+const SYNTH_ARP = [
+  220.00, 261.63, 329.63, 440.00, 220.00, 261.63, 329.63, 440.00, 220.00, 261.63, 329.63, 440.00, 261.63, 329.63, 440.00, 523.25,
+  174.61, 220.00, 261.63, 349.23, 174.61, 220.00, 261.63, 349.23, 174.61, 220.00, 261.63, 349.23, 220.00, 261.63, 349.23, 440.00,
+  261.63, 329.63, 392.00, 523.25, 261.63, 329.63, 392.00, 523.25, 261.63, 329.63, 392.00, 523.25, 329.63, 392.00, 523.25, 659.25,
+  196.00, 246.94, 293.66, 392.00, 196.00, 246.94, 293.66, 392.00, 196.00, 246.94, 293.66, 392.00, 246.94, 293.66, 392.00, 493.88,
+];
+const SYNTH_CHORDS = [
+  [220.00, 261.63, 329.63], [174.61, 220.00, 261.63], [261.63, 329.63, 392.00], [196.00, 246.94, 293.66],
+];
+
+// E minor thoughtful 64-step (4-bar) harmonic arpeggios & pulse for tactics / strategy.
+const TACTICS_BASS = [
+  164.81, 0, 0, 0, 164.81, 0, 0, 0, 196.00, 0, 0, 0, 185.00, 0, 0, 0,
+  146.83, 0, 0, 0, 146.83, 0, 0, 0, 130.81, 0, 0, 0, 123.47, 0, 0, 0,
+  164.81, 0, 0, 0, 246.94, 0, 0, 0, 196.00, 0, 0, 0, 220.00, 0, 0, 0,
+  146.83, 0, 0, 0, 185.00, 0, 0, 0, 123.47, 0, 0, 0, 164.81, 0, 0, 0,
+];
+const TACTICS_ARP = [
+  329.63, 0, 392.00, 493.88, 0, 392.00, 493.88, 0, 392.00, 0, 493.88, 587.33, 0, 493.88, 369.99, 0,
+  293.66, 0, 369.99, 440.00, 0, 369.99, 440.00, 0, 261.63, 0, 329.63, 392.00, 0, 246.94, 329.63, 0,
+  329.63, 0, 493.88, 659.25, 0, 493.88, 587.33, 0, 392.00, 0, 493.88, 659.25, 0, 440.00, 587.33, 0,
+  293.66, 0, 440.00, 587.33, 0, 369.99, 493.88, 0, 246.94, 0, 369.99, 493.88, 0, 329.63, 0, 0,
+];
+const TACTICS_BELL = [
+  659.25, 0, 0, 0, 0, 0, 739.99, 0, 783.99, 0, 0, 0, 659.25, 0, 0, 0,
+  587.33, 0, 0, 0, 0, 0, 659.25, 0, 523.25, 0, 0, 0, 493.88, 0, 0, 0,
+  659.25, 0, 0, 0, 783.99, 0, 0, 0, 987.77, 0, 0, 0, 880.00, 0, 0, 0,
+  739.99, 0, 0, 0, 659.25, 0, 587.33, 0, 493.88, 0, 0, 0, 659.25, 0, 0, 0,
+];
+const TACTICS_CHORDS = [
+  [164.81, 246.94, 392.00], [196.00, 246.94, 369.99], [146.83, 220.00, 369.99], [130.81, 246.94, 329.63],
+];
+
+// D harmonic minor / Phrygian urgent 128-step (8-bar) boss battle theme.
+const BOSS_BASS = [
+  146.83, 146.83, 0, 146.83, 155.56, 0, 146.83, 0, 146.83, 146.83, 0, 146.83, 174.61, 0, 164.81, 0,
+  116.54, 116.54, 0, 116.54, 130.81, 0, 116.54, 0, 110.00, 110.00, 0, 110.00, 138.59, 0, 164.81, 0,
+  146.83, 146.83, 0, 146.83, 185.00, 0, 174.61, 0, 155.56, 155.56, 0, 155.56, 146.83, 0, 138.59, 0,
+  110.00, 110.00, 138.59, 0, 164.81, 0, 220.00, 0, 110.00, 0, 116.54, 0, 130.81, 0, 138.59, 0,
+  146.83, 0, 220.00, 146.83, 155.56, 0, 233.08, 155.56, 146.83, 0, 220.00, 146.83, 174.61, 0, 261.63, 0,
+  116.54, 0, 233.08, 116.54, 130.81, 0, 261.63, 130.81, 110.00, 0, 220.00, 110.00, 138.59, 164.81, 220.00, 0,
+  155.56, 0, 233.08, 155.56, 146.83, 0, 220.00, 146.83, 116.54, 0, 174.61, 116.54, 110.00, 0, 164.81, 0,
+  110.00, 110.00, 0, 138.59, 164.81, 0, 220.00, 164.81, 146.83, 0, 138.59, 0, 116.54, 0, 110.00, 0,
+];
+const BOSS_LEAD = [
+  587.33, 0, 622.25, 0, 587.33, 0, 523.25, 466.16, 440.00, 0, 554.37, 0, 587.33, 0, 0, 0,
+  698.46, 0, 622.25, 0, 587.33, 0, 466.16, 0, 554.37, 0, 440.00, 0, 659.25, 0, 0, 0,
+  880.00, 0, 783.99, 698.46, 622.25, 0, 587.33, 0, 698.46, 0, 622.25, 587.33, 554.37, 0, 440.00, 0,
+  554.37, 587.33, 659.25, 0, 880.00, 0, 659.25, 0, 554.37, 0, 622.25, 0, 587.33, 0, 0, 0,
+  1174.66, 0, 1108.73, 880.00, 932.33, 0, 880.00, 0, 783.99, 0, 698.46, 622.25, 587.33, 0, 880.00, 0,
+  932.33, 0, 880.00, 783.99, 880.00, 0, 698.46, 0, 659.25, 0, 554.37, 0, 880.00, 0, 0, 0,
+  932.33, 0, 880.00, 783.99, 698.46, 0, 622.25, 0, 587.33, 0, 698.46, 0, 880.00, 0, 1108.73, 0,
+  1174.66, 0, 932.33, 0, 880.00, 0, 659.25, 0, 554.37, 0, 622.25, 0, 587.33, 0, 0, 0,
+];
+const BOSS_ARP = [
+  293.66, 440.00, 587.33, 440.00, 311.13, 466.16, 622.25, 466.16, 293.66, 440.00, 587.33, 440.00, 277.18, 440.00, 554.37, 440.00,
+  233.08, 349.23, 466.16, 349.23, 261.63, 392.00, 523.25, 392.00, 220.00, 329.63, 440.00, 329.63, 277.18, 329.63, 554.37, 440.00,
+];
+
+// Classic C major / A minor 128-step (8-bar) NES-style 8-bit cabinet theme.
+const RETRO_BASS = [
+  130.81, 0, 196.00, 0, 130.81, 0, 196.00, 0, 174.61, 0, 261.63, 0, 174.61, 0, 196.00, 0,
+  220.00, 0, 164.81, 0, 220.00, 0, 164.81, 0, 196.00, 0, 146.83, 0, 196.00, 0, 146.83, 0,
+  174.61, 0, 130.81, 0, 174.61, 0, 130.81, 0, 130.81, 0, 196.00, 0, 130.81, 0, 196.00, 0,
+  146.83, 0, 220.00, 0, 196.00, 0, 146.83, 0, 130.81, 0, 164.81, 0, 196.00, 0, 130.81, 0,
+  220.00, 0, 130.81, 0, 220.00, 0, 164.81, 0, 174.61, 0, 130.81, 0, 174.61, 0, 220.00, 0,
+  196.00, 0, 123.47, 0, 196.00, 0, 146.83, 0, 130.81, 0, 196.00, 0, 164.81, 0, 130.81, 0,
+  146.83, 0, 174.61, 0, 220.00, 0, 174.61, 0, 164.81, 0, 196.00, 0, 246.94, 0, 196.00, 0,
+  174.61, 0, 196.00, 0, 220.00, 0, 246.94, 0, 261.63, 0, 196.00, 0, 130.81, 0, 0, 0,
+];
+const RETRO_LEAD = [
+  523.25, 0, 659.25, 783.99, 0, 659.25, 1046.50, 0, 880.00, 0, 783.99, 659.25, 0, 587.33, 523.25, 0,
+  440.00, 0, 523.25, 659.25, 0, 587.33, 523.25, 0, 392.00, 0, 493.88, 587.33, 0, 659.25, 587.33, 0,
+  523.25, 0, 659.25, 880.00, 0, 783.99, 659.25, 0, 523.25, 659.25, 783.99, 1046.50, 0, 987.77, 783.99, 0,
+  659.25, 0, 587.33, 523.25, 587.33, 0, 783.99, 0, 523.25, 0, 392.00, 0, 523.25, 0, 0, 0,
+  880.00, 0, 987.77, 1046.50, 0, 880.00, 783.99, 0, 698.46, 0, 880.00, 1046.50, 0, 880.00, 698.46, 0,
+  783.99, 0, 880.00, 987.77, 0, 783.99, 659.25, 0, 523.25, 0, 659.25, 783.99, 0, 659.25, 0, 0,
+  587.33, 0, 698.46, 880.00, 0, 783.99, 698.46, 0, 659.25, 0, 783.99, 987.77, 0, 880.00, 783.99, 0,
+  880.00, 0, 987.77, 0, 1046.50, 0, 987.77, 0, 1046.50, 0, 783.99, 0, 523.25, 0, 0, 0,
+];
+const RETRO_HARMONY = [
+  329.63, 0, 392.00, 523.25, 0, 392.00, 659.25, 0, 523.25, 0, 440.00, 392.00, 0, 349.23, 329.63, 0,
+  261.63, 0, 329.63, 440.00, 0, 392.00, 329.63, 0, 246.94, 0, 293.66, 392.00, 0, 493.88, 392.00, 0,
+  349.23, 0, 440.00, 523.25, 0, 493.88, 392.00, 0, 329.63, 392.00, 523.25, 659.25, 0, 587.33, 493.88, 0,
+  392.00, 0, 349.23, 329.63, 349.23, 0, 493.88, 0, 329.63, 0, 261.63, 0, 329.63, 0, 0, 0,
 ];
 
 function renderSample(duration, fn) {
@@ -233,17 +408,40 @@ function buildMusicSamples() {
     out[_i] = (Math.sin(2 * Math.PI * 1080 * t) * 0.55 + Math.sin(2 * Math.PI * 1760 * t) * 0.25) * env * 0.30;
   });
   let salt = 0x5d17;
-  const shaker = renderSample(0.045, (t, i, state, _n, out) => {
+  const nextRand = () => {
     salt = (salt * 1664525 + 1013904223) >>> 0;
-    const raw = ((salt >>> 16) / 65535) * 2 - 1;
+    return ((salt >>> 16) / 65535) * 2 - 1;
+  };
+  const shaker = renderSample(0.045, (t, i, state, _n, out) => {
+    const raw = nextRand();
     const env = Math.exp(-t * 68);
     out[i] = (raw - state * 0.72) * env * 0.14;
+    return raw;
+  });
+  const snare = renderSample(0.14, (t, i, state, _n, out) => {
+    const raw = nextRand();
+    const noiseEnv = Math.exp(-t * 28);
+    const bodyEnv = Math.exp(-t * 42);
+    const body = Math.sin(2 * Math.PI * (190 - 50 * Math.min(1, t / 0.06)) * t) * bodyEnv * 0.36;
+    out[i] = ((raw - state * 0.45) * noiseEnv * 0.26) + body;
+    return raw;
+  });
+  const hihat = renderSample(0.032, (t, i, state, _n, out) => {
+    const raw = nextRand();
+    const env = Math.exp(-t * 95);
+    out[i] = (raw - state * 0.85) * env * 0.14;
     return raw;
   });
   const bass = renderSample(0.38, (t, i, _s, _n, out) => {
     const env = Math.min(1, t / 0.008) * Math.exp(-t * 8.5);
     const ph = 2 * Math.PI * 220 * t;
     out[i] = (Math.sin(ph) * 0.72 + Math.sin(ph * 2) * 0.22) * env * 0.50;
+  });
+  const sub = renderSample(0.30, (t, i, _s, _n, out) => {
+    const env = Math.min(1, t / 0.005) * Math.exp(-t * 7.2);
+    const ph = 2 * Math.PI * 110 * t;
+    const sawVal = 2 * ((110 * t) % 1) - 1;
+    out[i] = (Math.sin(ph) * 0.62 + sawVal * 0.24 + Math.sin(ph * 2) * 0.14) * env * 0.48;
   });
   const keys = renderSample(0.34, (t, i, _s, _n, out) => {
     const env = Math.min(1, t / 0.01) * Math.exp(-t * 7.8);
@@ -261,7 +459,26 @@ function buildMusicSamples() {
     const tri = 2 * Math.abs(2 * ((440 * t) % 1) - 1) - 1;
     out[i] = (Math.sin(ph) * 0.65 + tri * 0.28) * env * 0.32;
   });
-  return { kick, rim, shaker, bass, keys, bell, pluck };
+  const square = renderSample(0.22, (t, i, _s, _n, out) => {
+    const env = Math.min(1, t / 0.003) * Math.exp(-t * 9.5);
+    const phase = (440 * t) % 1;
+    const sq = phase < 0.5 ? 0.85 : -0.85;
+    out[i] = (sq * 0.65 + Math.sin(2 * Math.PI * 440 * t) * 0.35) * env * 0.28;
+  });
+  const pulse = renderSample(0.18, (t, i, _s, _n, out) => {
+    const env = Math.min(1, t / 0.003) * Math.exp(-t * 12.5);
+    const phase = (440 * t) % 1;
+    const p25 = phase < 0.25 ? 0.9 : -0.35;
+    out[i] = (p25 * 0.62 + Math.sin(2 * Math.PI * 440 * t) * 0.28) * env * 0.26;
+  });
+  const saw = renderSample(0.32, (t, i, _s, _n, out) => {
+    const env = Math.min(1, t / 0.008) * Math.exp(-t * 6.2);
+    const ph = 2 * Math.PI * 440 * t;
+    // Softened additive saw (5 harmonics) avoids harsh aliasing.
+    const val = Math.sin(ph) * 0.55 + Math.sin(ph * 2) * 0.26 + Math.sin(ph * 3) * 0.14 + Math.sin(ph * 4) * 0.08 + Math.sin(ph * 5) * 0.05;
+    out[i] = val * env * 0.30;
+  });
+  return { kick, rim, shaker, snare, hihat, bass, sub, keys, bell, pluck, square, pulse, saw };
 }
 
 class SharedAudioEngine {
@@ -286,6 +503,7 @@ class SharedAudioEngine {
     this.musicTheme = "harbor";
     this.musicStage = 1;
     this.musicIntensity = 0;
+    this.musicBoss = false;
     this.musicStep = 0;
     this.musicNextAt = 0;
 
@@ -807,6 +1025,57 @@ class SharedAudioEngine {
       case "save":
         [440, 659.25].forEach((hz, i) => tone(t + i * 0.05, hz, hz, 0.09, "sine", 0.07));
         break;
+      case "laser":
+        tone(t, 1480, 320, 0.14, "sawtooth", 0.075, 2200);
+        tone(t + 0.015, 980, 220, 0.11, "square", 0.045, 1800);
+        break;
+      case "land":
+        tone(t, 165, 72, 0.08, "triangle", 0.09);
+        noise(t, 380, 1.4, 0.05, 0.04);
+        break;
+      case "coin":
+        tone(t, 987.77, 987.77, 0.065, "square", 0.07, 2400);
+        tone(t + 0.065, 1318.51, 1318.51, 0.16, "square", 0.075, 2600);
+        break;
+      case "powerup":
+        [523.25, 659.25, 783.99, 1046.50, 1318.51].forEach((hz, i) =>
+          tone(t + i * 0.045, hz, hz * 1.03, 0.12, "square", 0.065, 2200));
+        break;
+      case "boss":
+        [146.83, 138.59, 130.81, 110.00].forEach((hz, i) =>
+          tone(t + i * 0.11, hz, hz * 0.96, 0.22, "sawtooth", 0.12, 480));
+        noise(t, 300, 1.0, 0.38, 0.07);
+        break;
+      case "clear":
+        [523.25, 659.25, 783.99, 1046.50, 1318.51].forEach((hz, i) =>
+          tone(t + i * 0.06, hz, hz, 0.20, "triangle", 0.11));
+        break;
+      case "parry":
+        tone(t, 1244.51, 1760, 0.09, "triangle", 0.11);
+        tone(t + 0.02, 1864.66, 1396.91, 0.13, "sine", 0.09);
+        noise(t, 2600, 2.2, 0.055, 0.05);
+        break;
+      case "combo": {
+        const base = 523.25 * Math.pow(1.06, Math.min(12, Math.max(0, Number(opts.combo) || 1)));
+        tone(t, base, base * 1.25, 0.10, "triangle", 0.10);
+        tone(t + 0.045, base * 1.5, base * 1.5, 0.12, "sine", 0.085);
+        break;
+      }
+      case "gameover":
+        [392.00, 349.23, 329.63, 261.63].forEach((hz, i) =>
+          tone(t + i * 0.13, hz, hz * 0.93, 0.20, "sawtooth", 0.095, 720));
+        break;
+      case "menu":
+        tone(t, 659.25, 783.99, 0.05, "triangle", 0.065);
+        break;
+      case "place":
+        tone(t, 240, 140, 0.065, "triangle", 0.085);
+        noise(t, 620, 1.5, 0.035, 0.03);
+        break;
+      case "flip":
+        noise(t, 2100, 1.6, 0.045, 0.06);
+        tone(t, 440, 660, 0.055, "sine", 0.055);
+        break;
       case "click":
       default:
         tone(t, 520, 440, 0.045, "sine", 0.06);
@@ -827,87 +1096,214 @@ class SharedAudioEngine {
     src.start(when);
   }
 
+  get effectiveTheme() {
+    return this.musicBoss ? "boss" : this.musicTheme;
+  }
+
   #scheduleMusicStep(stepIndex, when) {
     const ctx = this.ctx;
     if (!ctx || !this.musicGain) return;
     const bufs = this.#ensureMusicBuffers(ctx);
     const i128 = stepIndex % 128;
-    const i32 = stepIndex % 32;
+    const i64 = stepIndex % 64;
+    const s2 = this.musicStage === 2;
     const intensity = this.musicIntensity;
     const lift = 1 + intensity * 0.35;
+    const theme = this.effectiveTheme;
 
-    if (this.musicTheme === "harbor") {
-      const stage = this.musicStage === 2 ? HARBOR_STAGE2 : HARBOR_STAGE1;
+    if (theme === "harbor") {
+      const stage = s2 ? HARBOR_STAGE2 : HARBOR_STAGE1;
       const bass = HARBOR_BASS[i128];
-      if (bass) this.#scheduleSample(bufs.bass, when, bass / 220, (this.musicStage === 2 ? 0.50 : 0.44) * lift);
+      if (bass) this.#scheduleSample(bufs.bass, when, bass / 220, (s2 ? 0.50 : 0.44) * lift);
       if (i128 % 4 === 0) {
         const chord = stage.pad[(i128 >> 2) % 32];
         if (chord) {
           for (const hz of chord) {
-            this.#scheduleSample(bufs.keys, when, hz / 440, (this.musicStage === 2 ? 0.20 : 0.26) * (1 + intensity * 0.16));
+            this.#scheduleSample(bufs.keys, when, hz / 440, (s2 ? 0.20 : 0.26) * (1 + intensity * 0.16));
           }
         }
       }
       const lead = stage.lead[i128];
-      if (lead) this.#scheduleSample(bufs.bell, when, lead / 880, (this.musicStage === 2 ? 0.28 : 0.22) * (1 + intensity * 0.25));
+      if (lead) this.#scheduleSample(bufs.bell, when, lead / 880, (s2 ? 0.28 : 0.22) * (1 + intensity * 0.25));
       const bell = stage.bell[i128];
       if (bell && (intensity > 0.20 || i128 % 16 === 0)) {
-        this.#scheduleSample(bufs.bell, when, bell / 880, (this.musicStage === 2 ? 0.20 : 0.15) * (0.7 + intensity * 0.5));
+        this.#scheduleSample(bufs.bell, when, bell / 880, (s2 ? 0.20 : 0.15) * (0.7 + intensity * 0.5));
       }
-      if (i128 % 4 === 0 || (this.musicStage === 2 && intensity > 0.5 && i128 % 8 === 6)) {
-        this.#scheduleSample(bufs.kick, when, this.musicStage === 2 ? 1.08 : 0.96, (this.musicStage === 2 ? 0.34 : 0.25) * lift);
+      if (i128 % 4 === 0 || (s2 && intensity > 0.5 && i128 % 8 === 6)) {
+        this.#scheduleSample(bufs.kick, when, s2 ? 1.08 : 0.96, (s2 ? 0.34 : 0.25) * lift);
       }
-      if (i128 % 8 === 4 || (this.musicStage === 2 && i128 % 16 === 14)) {
-        this.#scheduleSample(bufs.rim, when, this.musicStage === 2 ? 1.06 : 0.95, 0.17 + intensity * 0.12);
+      if (i128 % 8 === 4 || (s2 && i128 % 16 === 14)) {
+        this.#scheduleSample(bufs.rim, when, s2 ? 1.06 : 0.95, 0.17 + intensity * 0.12);
       }
-      if (i128 % 2 === 1 && (this.musicStage === 2 || intensity > 0.12)) {
-        this.#scheduleSample(bufs.shaker, when, this.musicStage === 2 ? 1.12 : 1.0, (this.musicStage === 2 ? 0.20 : 0.13) + intensity * 0.14);
+      if (i128 % 2 === 1 && (s2 || intensity > 0.12)) {
+        this.#scheduleSample(bufs.shaker, when, s2 ? 1.12 : 1.0, (s2 ? 0.20 : 0.13) + intensity * 0.14);
       }
       return;
     }
 
-    if (this.musicTheme === "arcade") {
-      const bass = ARCADE_BASS[i32];
-      if (bass) this.#scheduleSample(bufs.bass, when, bass / 220, 0.44 * lift);
-      const lead = ARCADE_LEAD[i32];
-      if (lead) this.#scheduleSample(bufs.pluck, when, lead / 440, 0.26 * (1 + intensity * 0.22));
-      if (i32 % 4 === 0) this.#scheduleSample(bufs.kick, when, 1.08, 0.34 * lift);
-      if (i32 % 8 === 4) this.#scheduleSample(bufs.rim, when, 1.12, 0.20 + intensity * 0.10);
-      if (i32 % 2 === 1) this.#scheduleSample(bufs.shaker, when, 1.18, 0.15 + intensity * 0.12);
+    if (theme === "arcade") {
+      const bass = ARCADE_BASS[i128];
+      if (bass) this.#scheduleSample(bufs.sub || bufs.bass, when, bass / (bufs.sub ? 110 : 220), 0.42 * lift);
+      const lead = ARCADE_LEAD[i128];
+      if (lead) this.#scheduleSample(bufs.pluck, when, lead / 440, 0.27 * (1 + intensity * 0.22));
+      if (s2 || intensity > 0.30) {
+        const arp = ARCADE_ARP[i64];
+        if (arp && (s2 || i64 % 2 === 0)) {
+          this.#scheduleSample(bufs.pulse || bufs.square || bufs.bell, when, arp / 440, 0.14 + intensity * 0.10);
+        }
+      }
+      if (i128 % 4 === 0 || (s2 && intensity > 0.55 && i128 % 16 === 14)) {
+        this.#scheduleSample(bufs.kick, when, 1.08, 0.34 * lift);
+      }
+      if (i128 % 8 === 4) this.#scheduleSample(bufs.snare || bufs.rim, when, 1.05, 0.22 + intensity * 0.12);
+      if (i128 % 2 === 1) this.#scheduleSample(bufs.hihat || bufs.shaker, when, 1.15, 0.14 + intensity * 0.12);
       return;
     }
 
-    if (this.musicTheme === "cavern") {
-      const bass = CAVERN_BASS[i32];
-      if (bass) this.#scheduleSample(bufs.bass, when, bass / 220, 0.38);
-      const bell = CAVERN_BELL[i32];
+    if (theme === "cavern") {
+      const bass = CAVERN_BASS[i64];
+      if (bass) this.#scheduleSample(bufs.bass, when, bass / 220, 0.38 * (1 + intensity * 0.2));
+      const bell = CAVERN_BELL[i64];
       if (bell) this.#scheduleSample(bufs.bell, when, bell / 880, 0.24 * (1 + intensity * 0.22));
-      if (i32 % 16 === 0) {
-        for (const hz of [293.66, 440.00, 523.25]) this.#scheduleSample(bufs.keys, when, hz / 440, 0.14);
+      if (s2 || intensity > 0.20) {
+        const arp = CAVERN_ARP[i64];
+        if (arp) this.#scheduleSample(bufs.pluck, when, arp / 440, 0.12 + intensity * 0.10);
       }
-      if (intensity > 0.25 && i32 % 8 === 4) this.#scheduleSample(bufs.rim, when, 0.85, 0.12);
+      if (i64 % 8 === 0) {
+        const chord = CAVERN_CHORDS[(i64 >> 3) % CAVERN_CHORDS.length];
+        for (const hz of chord) this.#scheduleSample(bufs.keys, when, hz / 440, 0.13);
+      }
+      if ((s2 || intensity > 0.40) && i64 % 16 === 0) {
+        this.#scheduleSample(bufs.kick, when, 0.78, 0.20 + intensity * 0.14);
+      }
+      if (intensity > 0.25 && i64 % 8 === 4) this.#scheduleSample(bufs.rim, when, 0.85, 0.12 + intensity * 0.08);
       return;
     }
 
-    // "parlor" — gentle calm tabletop groove
-    const pBass = PARLOR_BASS[i32];
-    if (pBass) this.#scheduleSample(bufs.bass, when, pBass / 220, 0.30);
-    const pPluck = PARLOR_PLUCK[i32];
-    if (pPluck) this.#scheduleSample(bufs.pluck, when, pPluck / 440, 0.19);
-    if (i32 % 16 === 0) {
-      for (const hz of [196.00, 293.66, 493.88]) this.#scheduleSample(bufs.keys, when, hz / 440, 0.12);
+    if (theme === "synthwave") {
+      const bass = SYNTH_BASS[i128];
+      if (bass) this.#scheduleSample(bufs.sub || bufs.bass, when, bass / (bufs.sub ? 110 : 220), 0.44 * lift);
+      const lead = SYNTH_LEAD[i128];
+      if (lead) this.#scheduleSample(bufs.saw || bufs.pluck, when, lead / 440, (s2 ? 0.27 : 0.22) * (1 + intensity * 0.2));
+      const arp = SYNTH_ARP[i64];
+      if (arp && (s2 || intensity > 0.25 || i64 % 2 === 0)) {
+        this.#scheduleSample(bufs.pluck, when, arp / 440, 0.13 + intensity * 0.09);
+      }
+      if (i128 % 16 === 0) {
+        const chord = SYNTH_CHORDS[(i128 >> 4) % SYNTH_CHORDS.length];
+        for (const hz of chord) this.#scheduleSample(bufs.keys, when, hz / 440, 0.14);
+      }
+      if (i128 % 4 === 0) this.#scheduleSample(bufs.kick, when, 0.96, 0.36 * lift);
+      if (i128 % 8 === 4) this.#scheduleSample(bufs.snare || bufs.rim, when, 0.94, 0.26 + intensity * 0.12);
+      if (i128 % 2 === 1) this.#scheduleSample(bufs.hihat || bufs.shaker, when, 1.06, 0.14 + intensity * 0.12);
+      return;
+    }
+
+    if (theme === "tactics") {
+      const bass = TACTICS_BASS[i64];
+      if (bass) this.#scheduleSample(bufs.bass, when, bass / 220, 0.34 * (1 + intensity * 0.18));
+      const arp = TACTICS_ARP[i64];
+      if (arp) this.#scheduleSample(bufs.pulse || bufs.pluck, when, arp / 440, 0.18 + intensity * 0.08);
+      if (s2 || intensity > 0.20) {
+        const bell = TACTICS_BELL[i64];
+        if (bell) this.#scheduleSample(bufs.bell, when, bell / 880, 0.18 + intensity * 0.10);
+      }
+      if (i64 % 16 === 0) {
+        const chord = TACTICS_CHORDS[(i64 >> 4) % TACTICS_CHORDS.length];
+        for (const hz of chord) this.#scheduleSample(bufs.keys, when, hz / 440, 0.13);
+      }
+      if (i64 % 8 === 0 && (s2 || intensity > 0.25)) {
+        this.#scheduleSample(bufs.kick, when, 0.90, 0.18 + intensity * 0.12);
+      }
+      if (i64 % 8 === 4) this.#scheduleSample(bufs.rim, when, 1.02, 0.12 + intensity * 0.08);
+      return;
+    }
+
+    if (theme === "boss") {
+      const bass = BOSS_BASS[i128];
+      if (bass) this.#scheduleSample(bufs.sub || bufs.bass, when, bass / (bufs.sub ? 110 : 220), 0.48 * lift);
+      const lead = BOSS_LEAD[i128];
+      if (lead) this.#scheduleSample(bufs.saw || bufs.square || bufs.pluck, when, lead / 440, 0.30 * lift);
+      const arp = BOSS_ARP[stepIndex % BOSS_ARP.length];
+      if (arp) this.#scheduleSample(bufs.square || bufs.pulse || bufs.pluck, when, arp / 440, 0.16 + intensity * 0.10);
+      if (i128 % 2 === 0 && (i128 % 4 === 0 || i128 % 8 === 6 || s2)) {
+        this.#scheduleSample(bufs.kick, when, 1.14, 0.38 * lift);
+      }
+      if (i128 % 8 === 4 || (intensity > 0.5 && i128 % 16 === 14)) {
+        this.#scheduleSample(bufs.snare || bufs.rim, when, 1.08, 0.28 + intensity * 0.12);
+      }
+      if (i128 % 2 === 1) this.#scheduleSample(bufs.hihat || bufs.shaker, when, 1.24, 0.17 + intensity * 0.14);
+      return;
+    }
+
+    if (theme === "retro8bit") {
+      const bass = RETRO_BASS[i128];
+      if (bass) this.#scheduleSample(bufs.bass, when, bass / 220, 0.42 * lift);
+      const lead = RETRO_LEAD[i128];
+      if (lead) this.#scheduleSample(bufs.square || bufs.pluck, when, lead / 440, 0.25 * (1 + intensity * 0.20));
+      const harm = RETRO_HARMONY[i64];
+      if (harm && (s2 || intensity > 0.20 || i64 % 2 === 0)) {
+        this.#scheduleSample(bufs.pulse || bufs.bell, when, harm / 440, 0.14 + intensity * 0.08);
+      }
+      if (i128 % 4 === 0) this.#scheduleSample(bufs.kick, when, 1.10, 0.30 * lift);
+      if (i128 % 8 === 4) this.#scheduleSample(bufs.snare || bufs.rim, when, 1.16, 0.22 + intensity * 0.10);
+      if (i128 % 2 === 1) this.#scheduleSample(bufs.hihat || bufs.shaker, when, 1.26, 0.13 + intensity * 0.10);
+      return;
+    }
+
+    // "parlor" — warm 64-step acoustic tabletop groove
+    const pBass = PARLOR_BASS[i64];
+    if (pBass) this.#scheduleSample(bufs.bass, when, pBass / 220, 0.30 * (1 + intensity * 0.15));
+    const pPluck = PARLOR_PLUCK[i64];
+    if (pPluck) this.#scheduleSample(bufs.pluck, when, pPluck / 440, 0.20 + intensity * 0.06);
+    if (s2 || intensity > 0.22) {
+      const pBell = PARLOR_BELL[i64];
+      if (pBell) this.#scheduleSample(bufs.bell, when, pBell / 880, 0.15);
+    }
+    if (i64 % 8 === 0) {
+      const chord = PARLOR_CHORDS[(i64 >> 3) % PARLOR_CHORDS.length];
+      for (const hz of chord) this.#scheduleSample(bufs.keys, when, hz / 440, 0.11);
+    }
+    if (i64 % 4 === 2 && (s2 || intensity > 0.15)) {
+      this.#scheduleSample(bufs.shaker, when, 0.94, 0.09 + intensity * 0.07);
+    }
+    if (s2 && i64 % 8 === 4) {
+      this.#scheduleSample(bufs.rim, when, 0.92, 0.10);
     }
   }
 
   #stepIntervalSeconds() {
-    if (this.musicTheme === "arcade") {
-      const bpm = 128 + this.musicIntensity * 16;
+    const theme = this.effectiveTheme;
+    const i = this.musicIntensity;
+    const s2 = this.musicStage === 2;
+    if (theme === "boss") {
+      const bpm = (s2 ? 156 : 148) + i * 14;
       return 60 / bpm / 4;
     }
-    if (this.musicTheme === "cavern") return 0.165;
-    if (this.musicTheme === "parlor") return 0.175;
+    if (theme === "retro8bit") {
+      const bpm = (s2 ? 142 : 134) + i * 12;
+      return 60 / bpm / 4;
+    }
+    if (theme === "arcade") {
+      const bpm = (s2 ? 134 : 128) + i * 16;
+      return 60 / bpm / 4;
+    }
+    if (theme === "synthwave") {
+      const bpm = (s2 ? 124 : 118) + i * 14;
+      return 60 / bpm / 4;
+    }
+    if (theme === "tactics") {
+      const bpm = (s2 ? 104 : 96) + i * 10;
+      return 60 / bpm / 4;
+    }
+    if (theme === "cavern") {
+      return Math.max(0.125, 0.165 - i * 0.025);
+    }
+    if (theme === "parlor") {
+      return Math.max(0.145, 0.175 - (s2 ? 0.015 : 0));
+    }
     // harbor
-    const bpm = (this.musicStage === 2 ? 124 : 112) + this.musicIntensity * (this.musicStage === 2 ? 12 : 8);
+    const bpm = (s2 ? 124 : 112) + i * (s2 ? 12 : 8);
     return 60 / bpm / 4;
   }
 
@@ -941,9 +1337,16 @@ class SharedAudioEngine {
     const normalizedTheme = MUSIC_THEMES.includes(theme) ? theme : "harbor";
     const stage = opts.stage === 2 ? 2 : 1;
     const intensity = Math.max(0, Math.min(1, Number(opts.intensity) || 0));
+    const boss = Boolean(opts.boss) || normalizedTheme === "boss";
     const force = Boolean(opts.force);
 
-    if (this.musicActive && this.musicTheme === normalizedTheme && this.musicStage === stage && this.musicTimer) {
+    if (
+      this.musicActive &&
+      this.musicTheme === normalizedTheme &&
+      this.musicStage === stage &&
+      this.musicBoss === boss &&
+      this.musicTimer
+    ) {
       this.musicIntensity = intensity;
       if (force !== Boolean(this.musicForced)) {
         this.musicForced = force;
@@ -955,6 +1358,7 @@ class SharedAudioEngine {
     this.musicTheme = normalizedTheme;
     this.musicStage = stage;
     this.musicIntensity = intensity;
+    this.musicBoss = boss;
     this.musicForced = force;
     this.musicActive = true;
     this.musicStep = 0;
@@ -962,9 +1366,10 @@ class SharedAudioEngine {
     this.#postAndroid({
       type: "music",
       state: "start",
-      theme: normalizedTheme,
+      theme: this.effectiveTheme,
       stage,
       intensity,
+      boss,
     });
 
     if ((!this.prefs.music && !force) || this.remoteState.handlesMusic) return false;
@@ -980,11 +1385,15 @@ class SharedAudioEngine {
 
   updateMusic(stageOrOpts, maybeIntensity) {
     if (!this.musicActive) return;
+    const prevEffective = this.effectiveTheme;
     if (typeof stageOrOpts === "object" && stageOrOpts !== null) {
       if (stageOrOpts.theme && MUSIC_THEMES.includes(stageOrOpts.theme)) this.musicTheme = stageOrOpts.theme;
       if (stageOrOpts.stage !== undefined) this.musicStage = stageOrOpts.stage === 2 ? 2 : 1;
       if (stageOrOpts.intensity !== undefined) {
         this.musicIntensity = Math.max(0, Math.min(1, Number(stageOrOpts.intensity) || 0));
+      }
+      if (stageOrOpts.boss !== undefined) {
+        this.musicBoss = Boolean(stageOrOpts.boss);
       }
     } else {
       if (stageOrOpts !== undefined) this.musicStage = stageOrOpts === 2 ? 2 : 1;
@@ -992,19 +1401,55 @@ class SharedAudioEngine {
         this.musicIntensity = Math.max(0, Math.min(1, Number(maybeIntensity) || 0));
       }
     }
+    const nextEffective = this.effectiveTheme;
     this.#postAndroid({
       type: "music",
-      state: "update",
-      theme: this.musicTheme,
+      state: nextEffective !== prevEffective ? "start" : "update",
+      theme: nextEffective,
       stage: this.musicStage,
       intensity: this.musicIntensity,
+      boss: this.musicBoss,
     });
+  }
+
+  setIntensity(value) {
+    const clamped = Math.max(0, Math.min(1, Number(value) || 0));
+    this.musicIntensity = clamped;
+    if (this.musicActive) {
+      this.#postAndroid({
+        type: "music",
+        state: "update",
+        theme: this.effectiveTheme,
+        stage: this.musicStage,
+        intensity: clamped,
+        boss: this.musicBoss,
+      });
+    }
+    return clamped;
+  }
+
+  setBossMode(enabled) {
+    const next = Boolean(enabled);
+    const changed = next !== this.musicBoss;
+    this.musicBoss = next;
+    if (this.musicActive && changed) {
+      this.#postAndroid({
+        type: "music",
+        state: "start",
+        theme: this.effectiveTheme,
+        stage: this.musicStage,
+        intensity: this.musicIntensity,
+        boss: next,
+      });
+    }
+    return this.musicBoss;
   }
 
   stopMusic() {
     const wasActive = this.musicActive;
     this.musicActive = false;
     this.musicForced = false;
+    this.musicBoss = false;
     this.#haltMusicLoop();
     if (wasActive) this.#postAndroid({ type: "music", state: "stop" });
   }

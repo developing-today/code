@@ -749,3 +749,101 @@ test('Stage oracle • effects increase by degree, still mode suppresses motion,
     assert.equal(overflight(start+300,i,storm,true),null)
   }
 })
+
+test('Android id.audio/v1 bridge oracle • handshake, setPrefs, mute, haptics, channel preservation, and clean detach',t=>{
+  const saved=new Map(),oscillators=[]
+  const gainNodes=[]
+  for(const key of ['window','AudioContext','__idAudioPort','__idAudioPortStringMode']){
+    const old=Object.getOwnPropertyDescriptor(globalThis,key)
+    t.after(()=>{if(old)Object.defineProperty(globalThis,key,old);else delete globalThis[key]})
+  }
+  const win=new EventTarget()
+  globalThis.window=win
+  const mkParam=v=>{
+    const p={value:v,targets:[],setValueAtTime(x){p.value=x},exponentialRampToValueAtTime(){},setTargetAtTime(x){p.value=x;p.targets.push(x)}}
+    return p
+  }
+  globalThis.AudioContext=class{
+    state='running'
+    currentTime=0
+    createGain(){const g={gain:mkParam(1),connect(){}};gainNodes.push(g);return g}
+    createOscillator(){return {frequency:mkParam(440),connect(){},start(){oscillators.push(this.type)},stop(){}}}
+  }
+
+  const sent=[]
+  let portListener=null
+  const fakePort={
+    postMessage(msg){sent.push(msg)},
+    addEventListener(type,fn){if(type==='message')portListener=fn},
+    removeEventListener(type,fn){if(type==='message'&&portListener===fn)portListener=null},
+    start(){},
+  }
+
+  const env=atmosphere({
+    player:{x:0,y:0},objects:[],read:(k,d)=>d,local:(k,d)=>d,save:(k,v)=>saved.set(k,v),
+  })
+  assert.equal(env.androidStatus().attached,false)
+
+  // Window MessageEvent handshake in string JSON mode (matches Android WebView.postWebMessage).
+  const evt=new Event('message')
+  evt.data='id.audio/v1'
+  evt.ports=[fakePort]
+  win.dispatchEvent(evt)
+
+  assert.equal(env.androidStatus().attached,true)
+  assert.equal(env.androidStatus().stringMode,true)
+  assert.equal(JSON.parse(sent[0]).type,'prefs')
+  assert.equal(JSON.parse(sent[0]).userInitiated,undefined)
+
+  // Unlock AudioContext via pointerdown -> gainNodes: [0]=master, [1]=music, [2]=ambience, [3]=actions
+  win.dispatchEvent(new Event('pointerdown'))
+  assert.equal(gainNodes.length,4)
+
+  // Malformed and oversized messages are safely ignored.
+  portListener({data:'{not json'})
+  portListener({data:'x'.repeat(5000)})
+  assert.equal(env.muted(),false)
+
+  // hello with handlesSfx skips duplicate Web Audio oscillators and forwards cue + haptic.
+  portListener({data:JSON.stringify({type:'hello',handlesSfx:true,handlesMusic:false})})
+  assert.equal(env.androidStatus().handlesSfx,true)
+  env.sound('goal',0.8)
+  assert.equal(oscillators.length,0)
+  const sentMsgs=sent.map(s=>JSON.parse(s))
+  assert.ok(sentMsgs.some(m=>m.type==='cue'&&m.name==='goal'))
+  assert.ok(sentMsgs.some(m=>m.type==='haptic'&&m.style==='medium'))
+
+  // Android setPrefs updates gains, mutes SFX while keeping music, clamps NaN/out-of-range.
+  portListener({data:JSON.stringify({type:'setPrefs',prefs:{sfx:false,music:true,sfxVolume:2,musicVolume:0.5,haptics:false}})})
+  assert.equal(env.androidStatus().sfx,false)
+  assert.equal(env.androidStatus().music,true)
+  assert.equal(env.androidStatus().sfxVolume,1)
+  assert.equal(env.androidStatus().musicVolume,0.5)
+  assert.equal(env.androidStatus().haptics,false)
+  assert.equal(gainNodes[1].gain.value,env.prefs.music*0.5)
+  assert.equal(gainNodes[3].gain.value,0)
+  assert.equal(env.muted(),false)
+
+  // Local sound() is suppressed while SFX is muted by Android; local mute() syncs userInitiated: true back to Android.
+  env.sound('kick')
+  const prevSentLen=sent.length
+  env.mute()
+  assert.equal(env.muted(),true)
+  assert.equal(JSON.parse(sent[prevSentLen]).type,'prefs')
+  assert.equal(JSON.parse(sent[prevSentLen]).userInitiated,true)
+  env.mute()
+  assert.equal(env.muted(),false)
+
+  // Android mute message silences master gain.
+  portListener({data:JSON.stringify({type:'mute'})})
+  assert.equal(env.muted(),true)
+  assert.equal(gainNodes[0].gain.value,0)
+
+  // Clean detach restores un-scaled local channel gains and removes message listener.
+  env.detachAndroidPort()
+  assert.equal(env.androidStatus().attached,false)
+  assert.equal(portListener,null)
+  assert.equal(gainNodes[1].gain.value,env.prefs.music)
+  env.dispose()
+})
+

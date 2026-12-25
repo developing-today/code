@@ -286,3 +286,73 @@ test("Android MessagePort string-mode round-trip serializes JSON payloads", t =>
   assert.equal(shared.getPrefs().music, false);
   shared.detachAndroidBridge();
 });
+
+test("all 8 music themes schedule cleanly across stages, intensity, and boss mode", t => {
+  const mock = installMockAudioContext();
+  t.after(() => mock.restore());
+
+  for (const name of ["harbor", "arcade", "cavern", "parlor", "synthwave", "tactics", "boss", "retro8bit"]) {
+    assert.ok(MUSIC_THEMES.includes(name), `MUSIC_THEMES must include ${name}`);
+  }
+  assert.ok(MUSIC_THEMES.length >= 8);
+
+  const sent = [];
+  const fakePort = {
+    postMessage(msg) { sent.push(msg); },
+    addEventListener() {},
+    start() {},
+  };
+
+  const shared = getSharedAudio();
+  shared.setPrefs({ sfx: true, music: true });
+  shared.attachAndroidBridge(fakePort);
+
+  for (const theme of MUSIC_THEMES) {
+    assert.equal(shared.startMusic(theme, { stage: 1, intensity: 0.2 }), true);
+    assert.equal(shared.effectiveTheme, theme);
+    shared.updateMusic({ stage: 2, intensity: 0.85 });
+    assert.equal(shared.musicStage, 2);
+    assert.equal(shared.musicIntensity, 0.85);
+    shared.stopMusic();
+  }
+
+  // Boss mode switches effectiveTheme to "boss" and restores base theme cleanly.
+  assert.equal(shared.startMusic("tactics", { stage: 1, intensity: 0.3 }), true);
+  assert.equal(shared.effectiveTheme, "tactics");
+  shared.setBossMode(true);
+  assert.equal(shared.effectiveTheme, "boss");
+  assert.equal(sent.at(-1).type, "music");
+  assert.equal(sent.at(-1).state, "start");
+  assert.equal(sent.at(-1).theme, "boss");
+  shared.setIntensity(0.95);
+  assert.equal(shared.musicIntensity, 0.95);
+  shared.setBossMode(false);
+  assert.equal(shared.effectiveTheme, "tactics");
+  assert.equal(sent.at(-1).theme, "tactics");
+  shared.stopMusic();
+  shared.detachAndroidBridge();
+});
+
+test("expanded SFX cue vocabulary plays cleanly and emits captions", t => {
+  const mock = installMockAudioContext();
+  t.after(() => mock.restore());
+
+  const cues = [
+    "shoot", "laser", "hit", "explosion", "jump", "land", "pickup", "coin",
+    "powerup", "boss", "levelup", "clear", "parry", "dash", "combo", "hurt",
+    "gameover", "menu", "place", "flip",
+  ];
+  for (const cue of cues) {
+    resetSharedAudioForTests();
+    const captions = [];
+    const shared = getSharedAudio();
+    shared.setPrefs({ sfx: true, music: false, captions: true });
+    const off = shared.onCaption(evt => captions.push(evt.cue));
+    const before = mock.stats.oscillators + mock.stats.buffers;
+    assert.equal(shared.play(cue, { force: true, combo: 4 }), true, `cue ${cue} must play`);
+    assert.ok(mock.stats.oscillators + mock.stats.buffers > before, `cue ${cue} must synthesize a voice`);
+    assert.ok(captions.includes(cue), `caption emitted for ${cue}`);
+    off();
+  }
+});
+
