@@ -1,5 +1,5 @@
 ## Platform-neutral, overflow-safe half-open `[start, end)` unsigned interval primitives.
-Range := {}.{
+Interval := {}.{
     u64_max : U64
     u64_max = 18446744073709551615
 
@@ -115,20 +115,20 @@ Range := {}.{
     }
 }
 
-expect Range.new(10, 5) == Err(InvertedBounds)
-expect Range.new(10, 10) == Ok({ start: 10, end: 10 })
-expect Range.is_empty(Range.empty_at(4)) == Bool.True
-expect Range.len({ start: 3, end: 10 }) == 7
-expect Range.contains({ start: 3, end: 10 }, 3) == Bool.True
-expect Range.contains({ start: 3, end: 10 }, 10) == Bool.False
-expect Range.overlaps({ start: 0, end: 5 }, { start: 5, end: 10 }) == Bool.False
-expect Range.overlaps({ start: 0, end: 6 }, { start: 5, end: 10 }) == Bool.True
-expect Range.intersect({ start: 0, end: 6 }, { start: 4, end: 10 }) == Ok({ start: 4, end: 6 })
-expect Range.intersect({ start: 0, end: 5 }, { start: 5, end: 10 }) == Err(Disjoint)
-expect Range.hull({ start: 2, end: 4 }, { start: 8, end: 12 }) == { start: 2, end: 12 }
-expect Range.clamp_value({ start: 10, end: 15 }, 2) == Ok(10)
-expect Range.clamp_value({ start: 10, end: 15 }, 99) == Ok(14)
-expect Range.clamp_value({ start: 10, end: 10 }, 10) == Err(EmptyRange)
-expect Range.shift({ start: 1, end: 5 }, 10) == Ok({ start: 11, end: 15 })
-expect Range.shift({ start: 1, end: Range.u64_max }, 1) == Err(Overflow)
-expect Range.split_at({ start: 10, end: 20 }, 14) == { left: { start: 10, end: 14 }, right: { start: 14, end: 20 } }
+expect Interval.new(10, 5) == Err(InvertedBounds)
+expect Interval.new(10, 10) == Ok({ start: 10, end: 10 })
+expect Interval.is_empty(Interval.empty_at(4)) == Bool.True
+expect Interval.len({ start: 3, end: 10 }) == 7
+expect Interval.contains({ start: 3, end: 10 }, 3) == Bool.True
+expect Interval.contains({ start: 3, end: 10 }, 10) == Bool.False
+expect Interval.overlaps({ start: 0, end: 5 }, { start: 5, end: 10 }) == Bool.False
+expect Interval.overlaps({ start: 0, end: 6 }, { start: 5, end: 10 }) == Bool.True
+expect Interval.intersect({ start: 0, end: 6 }, { start: 4, end: 10 }) == Ok({ start: 4, end: 6 })
+expect Interval.intersect({ start: 0, end: 5 }, { start: 5, end: 10 }) == Err(Disjoint)
+expect Interval.hull({ start: 2, end: 4 }, { start: 8, end: 12 }) == { start: 2, end: 12 }
+expect Interval.clamp_value({ start: 10, end: 15 }, 2) == Ok(10)
+expect Interval.clamp_value({ start: 10, end: 15 }, 99) == Ok(14)
+expect Interval.clamp_value({ start: 10, end: 10 }, 10) == Err(EmptyRange)
+expect Interval.shift({ start: 1, end: 5 }, 10) == Ok({ start: 11, end: 15 })
+expect Interval.shift({ start: 1, end: Interval.u64_max }, 1) == Err(Overflow)
+expect Interval.split_at({ start: 10, end: 20 }, 14) == { left: { start: 10, end: 14 }, right: { start: 14, end: 20 } }

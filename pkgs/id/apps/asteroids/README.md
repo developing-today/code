@@ -11,24 +11,35 @@ Features 16-heading integer thrust/rotation, toroidal arena wraparound (`4000x20
 
 ## Goal and flight controls
 
-**Clear wave 5 to win**; lose all ships and the run is lost. Waves grow
+**Clear wave 5 to win**; lose all ships and the run is lost, and the run
+is graded S-F (debt-adjusted score, wave, ships left). Waves grow
 from 2 to 6 large rocks and each wave's rocks fly faster; UFO saucers
 (200 pts, small hunter 1000 pts) arrive from tick 180, more often on late
 waves, and leave after one crossing. Rocks pay 20/50/100 pts by size,
 clearing a wave from wave 2 on pays a wave bonus, and every 10000 pts
-earns an extra ship (max 9).
+earns an extra ship (max 9). Winning escalates the difficulty tier on
+`next` (more/faster rocks, earlier UFOs, fewer jumps); losing eases it
+(slower rocks, extra ship/jump). The screen always shows the GOAL line
+or a DANGER warning.
 
 Use A/D or Left/Right to turn, W/Up to thrust, S/Down to brake, Space or
 `fire` to shoot and H/`hyperspace` to jump — 3 jumps per wave, refilled
 when a wave clears. P/`pause` freezes the clock, `resume` restarts it,
-`next_tick` steps once while paused (assisted, off the leaderboard),
-`hint` names the nearest rock and the turn that lines you up on it,
-`help` restates the goal, R/`restart` replays the seed and `next` starts
-a fresh run after a win or loss. Word commands are case-insensitive and
-may be bracketed (`[Fire]` = `FIRE` = `fire`), and the screen declares
+`next_tick` steps once while paused (assisted, capped at 60/run, 5 debt
+each), `hint` names the nearest rock and the turn that lines you up on
+it (capped at 6/run, 25 debt each), `help` restates the goal,
+R/`restart` replays the seed (+50 debt once a run is touched) and `next`
+starts a fresh run after a win or loss. Debt is repaid first from score
+gains and survives restart, `next` and snapshot restore, so assists and
+seed replay cannot be farmed; leaderboard eligibility needs no assist
+flag and zero debt. Word commands are case-insensitive and may be
+bracketed (`[Fire]` = `FIRE` = `fire`), and the screen declares
 state-aware `Buttons: [...]` rows whose labels are exactly those
-commands, so buttons, text box and terminal all drive the same game.
-Unknown or blocked commands answer with a notice instead of silence.
+commands (dead buttons swap out, e.g. `[tick]` when jumps run out), so
+buttons, text box and terminal all drive the same game. Unknown, empty
+or blocked commands answer `ERROR: ...` with zero gameplay change.
+Snapshots carry an additive integrity tag; legacy snapshots without one
+restore playable but assisted and 100 in debt.
 
 A host timer drives the game at a 33 ms interval. Hosts without timers
 can send `tick` (or `tick N`, 1–60) to step. The angle increases
@@ -43,7 +54,7 @@ See the [collision and replay design](docs/2026-12-13T01-27-32Z_feature_asteroid
 From `pkgs/id/apps/asteroids/` inside the pinned Roc dev shell:
 
 ```sh
-roc test game/main.roc      # 24 inline expect tests in game/Game.roc
+roc test game/main.roc      # 30 inline expect tests in game/Game.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh

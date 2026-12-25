@@ -1,17 +1,17 @@
 ## Pure deterministic offset/page pagination arithmetic portable across CLI, desktop, web, Android, and cloud Roc hosts.
 ## Uses 1-based page numbers with saturating bounds so callers never underflow or compute invalid slice indices.
 Pagination := {}.{
-    PageSpec := {
+    PageSpec : {
         page : U64,
         per_page : U64,
         total_items : U64,
-    }.{}
+    }
 
-    SliceBounds := {
+    SliceBounds : {
         start : U64,
         end : U64,
         count : U64,
-    }.{}
+    }
 
     ## Construct a validated pagination spec (`page >= 1`, `per_page >= 1`), clamping `page` to the last valid page.
     init : U64, U64, U64 -> Try(PageSpec, [InvalidPage, InvalidPerPage])
@@ -124,8 +124,8 @@ expect Pagination.offset({ page: 1, per_page: 20, total_items: 55 }) == 0
 expect Pagination.offset({ page: 3, per_page: 20, total_items: 55 }) == 40
 expect Pagination.slice_bounds({ page: 3, per_page: 20, total_items: 55 }) == { start: 40, end: 55, count: 15 }
 expect Pagination.slice_bounds({ page: 1, per_page: 10, total_items: 0 }) == { start: 0, end: 0, count: 0 }
-expect Pagination.has_prev({ page: 1, per_page: 10, total_items: 25 }) == Bool.false
-expect Pagination.has_next({ page: 1, per_page: 10, total_items: 25 }) == Bool.true
+expect Pagination.has_prev({ page: 1, per_page: 10, total_items: 25 }) == Bool.False
+expect Pagination.has_next({ page: 1, per_page: 10, total_items: 25 }) == Bool.True
 expect Pagination.next_page({ page: 3, per_page: 10, total_items: 25 }) == { page: 3, per_page: 10, total_items: 25 }
 expect Pagination.prev_page({ page: 2, per_page: 10, total_items: 25 }) == { page: 1, per_page: 10, total_items: 25 }
 expect Pagination.format_summary({ page: 2, per_page: 10, total_items: 42 }) == "Page 2 of 5"

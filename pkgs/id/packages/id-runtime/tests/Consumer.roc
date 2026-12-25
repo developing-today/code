@@ -6,6 +6,9 @@ import runtime.History
 import runtime.RateLimit
 import runtime.CircuitBreaker
 import runtime.Lease
+import runtime.RetryBudget
+import runtime.Semaphore
+import runtime.TokenBucket
 
 Consumer := {}.{}
 
@@ -150,3 +153,8 @@ expect match CircuitBreaker.init({ failure_threshold: 2, success_threshold: 1, c
     Err(_) => Bool.False
 }
 expect Lease.is_expired(Lease.vacant, 0) and Lease.remaining_ms(Lease.vacant, 100) == 0
+
+## RetryBudget, Semaphore, TokenBucket: one public behaviour each, through the package.
+expect RetryBudget.new(0, 0, 2000, 2) == Err(InvalidWindow)
+expect Semaphore.init(0) == Err(InvalidCapacity)
+expect TokenBucket.init(0, 2, 1000, 0) == Err(InvalidCapacity)

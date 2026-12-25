@@ -1,2 +1,2 @@
 ## Typed semantic UI value contracts.
-package [EmbedSlot] { layout: "../id-layout/package.roc" }
+package [EmbedSlot, FocusRing, Viewport] { layout: "../id-layout/package.roc" }
