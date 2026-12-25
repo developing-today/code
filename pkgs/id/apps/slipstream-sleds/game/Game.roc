@@ -1,3 +1,4 @@
+import lib.RocText
 # Simultaneous two-rider heat race, played as a three-heat campaign.
 # Track rounds 4, 8, 12, ... are turns; riders never occupy or block one
 # another, so a boost may pass cleanly. Win a heat to advance to a longer
@@ -332,19 +333,13 @@ legacy_snapshot = |m| {
     bytes_to_str(List.concat(pending, encoded_tape), "S100")
 }
 
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, index| match List.get(bytes, index) {
-    Ok(value) => value
-    Err(_) => 0
-}
-
 replay : Model, List(U8), U64 -> Model
 replay = |m, tape, index|
     if index + 1 >= List.len(tape) {
         m
     } else {
-        action_a = byte_at(tape, index)
-        action_b = byte_at(tape, index + 1)
+        action_a = RocText.byte_at(tape, index)
+        action_b = RocText.byte_at(tape, index + 1)
         next = resolve(m, action_a, action_b)
         if List.len(next.tape) == List.len(m.tape) { m } else { replay(next, tape, index + 2) }
     }
@@ -366,13 +361,13 @@ restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
     n = List.len(bytes)
-    if n >= 4 and n <= 100 and n % 2 == 0 and byte_at(bytes, 0) == 83 and byte_at(bytes, 1) == 49 {
+    if n >= 4 and n <= 100 and n % 2 == 0 and RocText.byte_at(bytes, 0) == 83 and RocText.byte_at(bytes, 1) == 49 {
         tape = List.map(List.drop_first(bytes, 4), decode_choice)
-        restore_from(1, 1, 0, decode_choice(byte_at(bytes, 2)), decode_choice(byte_at(bytes, 3)), tape, text)
-    } else if n >= 11 and n <= 220 and (n - 11) % 2 == 0 and byte_at(bytes, 0) == 83 and byte_at(bytes, 1) == 50 and byte_at(bytes, 2) >= 49 and byte_at(bytes, 2) <= 51 {
-        banked = digit_value(byte_at(bytes, 3)) * 100000 + digit_value(byte_at(bytes, 4)) * 10000 + digit_value(byte_at(bytes, 5)) * 1000 + digit_value(byte_at(bytes, 6)) * 100 + digit_value(byte_at(bytes, 7)) * 10 + digit_value(byte_at(bytes, 8))
+        restore_from(1, 1, 0, decode_choice(RocText.byte_at(bytes, 2)), decode_choice(RocText.byte_at(bytes, 3)), tape, text)
+    } else if n >= 11 and n <= 220 and (n - 11) % 2 == 0 and RocText.byte_at(bytes, 0) == 83 and RocText.byte_at(bytes, 1) == 50 and RocText.byte_at(bytes, 2) >= 49 and RocText.byte_at(bytes, 2) <= 51 {
+        banked = digit_value(RocText.byte_at(bytes, 3)) * 100000 + digit_value(RocText.byte_at(bytes, 4)) * 10000 + digit_value(RocText.byte_at(bytes, 5)) * 1000 + digit_value(RocText.byte_at(bytes, 6)) * 100 + digit_value(RocText.byte_at(bytes, 7)) * 10 + digit_value(RocText.byte_at(bytes, 8))
         tape = List.map(List.drop_first(bytes, 11), decode_choice)
-        restore_from(2, byte_at(bytes, 2) - 48, banked, decode_choice(byte_at(bytes, 9)), decode_choice(byte_at(bytes, 10)), tape, text)
+        restore_from(2, RocText.byte_at(bytes, 2) - 48, banked, decode_choice(RocText.byte_at(bytes, 9)), decode_choice(RocText.byte_at(bytes, 10)), tape, text)
     } else {
         init(0)
     }

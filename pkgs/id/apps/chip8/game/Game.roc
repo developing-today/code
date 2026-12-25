@@ -1,3 +1,4 @@
+import lib.RocText
 import lib.RocJson
 import lib.Screen
 import rng.Rng
@@ -206,7 +207,7 @@ apply_text = |model, ev| {
         load_hex_rom(model, "")
     } else if Str.starts_with(trimmed, "load ") {
         hex_bytes = List.drop_first(Str.to_utf8(trimmed), 5)
-        load_hex_rom(model, bytes_to_str(hex_bytes))
+        load_hex_rom(model, RocText.text_of(hex_bytes))
     } else {
         model
     }
@@ -531,14 +532,14 @@ fb_row_pieces = |fb, y| {
             { runs: acc.runs, cur: List.append(acc.cur, ch), cur_lit: is_lit }
         } else {
             st = if acc.cur_lit { lit_style } else { dark_style }
-            { runs: List.append(acc.runs, { text: bytes_to_str(acc.cur), style: st }), cur: [ch], cur_lit: is_lit }
+            { runs: List.append(acc.runs, { text: RocText.text_of(acc.cur), style: st }), cur: [ch], cur_lit: is_lit }
         }
     })
     if List.is_empty(done.cur) {
         done.runs
     } else {
         st = if done.cur_lit { lit_style } else { dark_style }
-        List.append(done.runs, { text: bytes_to_str(done.cur), style: st })
+        List.append(done.runs, { text: RocText.text_of(done.cur), style: st })
     }
 }
 
@@ -696,7 +697,7 @@ encode_hex : List(U8) -> Str
 encode_hex = |bytes| {
     out = List.fold(bytes, [], |acc, b|
         List.append(List.append(acc, hex_char(b / 16)), hex_char(b % 16)))
-    bytes_to_str(out)
+    RocText.text_of(out)
 }
 
 hex_val : U8 -> Try(U8, {})
@@ -765,13 +766,6 @@ write_bytes = |mem, offset, data|
             acc
         })
 
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes|
-    match Str.from_utf8(bytes) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-
 encode_or_crash = |value|
     match RocJson.encode(value) {
         Ok(text) => text
@@ -797,7 +791,7 @@ trim_ascii : Str -> Str
 trim_ascii = |text| {
     bytes = Str.to_utf8(text)
     trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed)
+    RocText.text_of(trimmed)
 }
 
 trim_start : List(U8) -> List(U8)

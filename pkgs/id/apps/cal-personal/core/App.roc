@@ -201,7 +201,7 @@ update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     raw_bytes = Str.to_utf8(raw_ev)
     head = first_word_upper(raw_bytes)
-    if byte_at(trim_bytes(raw_bytes), 0) == 123 {
+    if RocText.byte_at(trim_bytes(raw_bytes), 0) == 123 {
         handle_host_event(model, raw_ev)
     } else if head == "IMPORT" {
         body = after_first_word(raw_bytes)
@@ -703,7 +703,7 @@ handle_remove = |model, args| {
 handle_month : Model, List(Str) -> Model
 handle_month = |model, args| {
     bytes = Str.to_utf8(arg(args, 0))
-    if List.len(bytes) != 7 or byte_at(bytes, 4) != 45 {
+    if List.len(bytes) != 7 or RocText.byte_at(bytes, 4) != 45 {
         { ..model, last_msg: "ERROR: invalid_month" }
     } else {
         year = digits(bytes, 0, 4)
@@ -1261,24 +1261,24 @@ parse_ixdtf = |text| {
     d = digits(b, 8, 2)
     h = digits(b, 11, 2)
     mi = digits(b, 14, 2)
-    seps = byte_at(b, 4) == 45 and byte_at(b, 7) == 45 and byte_at(b, 10) == 84 and byte_at(b, 13) == 58
-    has_secs = byte_at(b, 16) == 58
+    seps = RocText.byte_at(b, 4) == 45 and RocText.byte_at(b, 7) == 45 and RocText.byte_at(b, 10) == 84 and RocText.byte_at(b, 13) == 58
+    has_secs = RocText.byte_at(b, 16) == 58
     sec = if has_secs { digits(b, 17, 2) } else { { ok: Bool.True, value: 0 } }
     off_at = if has_secs { 19 } else { 16 }
-    sign = byte_at(b, off_at)
+    sign = RocText.byte_at(b, off_at)
     off_h = digits(b, off_at + 1, 2)
     off_m = digits(b, off_at + 4, 2)
     zulu = sign == 90
-    numeric = (sign == 43 or sign == 45) and off_h.ok and off_m.ok and byte_at(b, off_at + 3) == 58 and off_h.value <= 23 and off_m.value <= 59
+    numeric = (sign == 43 or sign == 45) and off_h.ok and off_m.ok and RocText.byte_at(b, off_at + 3) == 58 and off_h.value <= 23 and off_m.value <= 59
     zone_at = if zulu { off_at + 1 } else { off_at + 6 }
-    name_at = if byte_at(b, zone_at + 1) == 33 { zone_at + 2 } else { zone_at + 1 }
+    name_at = if RocText.byte_at(b, zone_at + 1) == 33 { zone_at + 2 } else { zone_at + 1 }
     len = List.len(b)
     fields_ok = y.ok and mo.ok and d.ok and h.ok and mi.ok and sec.ok and seps
     if !fields_ok or mo.value < 1 or mo.value > 12 or d.value < 1 or h.value > 23 or mi.value > 59 or sec.value > 59 {
         Err("SYNTAX")
     } else if d.value > days_in_month(y.value, mo.value) {
         Err("SYNTAX")
-    } else if !(zulu or numeric) or byte_at(b, zone_at) != 91 or len < name_at + 2 or byte_at(b, len - 1) != 93 {
+    } else if !(zulu or numeric) or RocText.byte_at(b, zone_at) != 91 or len < name_at + 2 or RocText.byte_at(b, len - 1) != 93 {
         Err("SYNTAX")
     } else if sec.value != 0 {
         Err("SECONDS")
@@ -1431,7 +1431,7 @@ split_lines = |bytes, idx, len, current, acc| {
     if idx >= len {
         if List.is_empty(current) { acc } else { List.append(acc, strip_cr(current)) }
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == 10 {
             split_lines(bytes, idx + 1, len, [], List.append(acc, strip_cr(current)))
         } else {
@@ -1443,7 +1443,7 @@ split_lines = |bytes, idx, len, current, acc| {
 strip_cr : List(U8) -> List(U8)
 strip_cr = |line| {
     len = List.len(line)
-    if len > 0 and byte_at(line, len - 1) == 13 { List.drop_last(line, 1) } else { line }
+    if len > 0 and RocText.byte_at(line, len - 1) == 13 { List.drop_last(line, 1) } else { line }
 }
 
 ## RFC 5545 section 3.1: a line that starts with a space or a tab continues
@@ -1453,7 +1453,7 @@ unfold = |lines, acc| match List.first(lines) {
     Err(_) => acc
     Ok(line) => {
         rest = List.drop_first(lines, 1)
-        first = byte_at(line, 0)
+        first = RocText.byte_at(line, 0)
         continues = !List.is_empty(line) and (first == 32 or first == 9)
         if continues and !List.is_empty(acc) {
             previous = List.last(acc) ?? []
@@ -1527,7 +1527,7 @@ find_unquoted_colon = |line, idx, len, quoted| {
     if idx >= len {
         len
     } else {
-        b = byte_at(line, idx)
+        b = RocText.byte_at(line, idx)
         if b == 34 {
             find_unquoted_colon(line, idx + 1, len, !quoted)
         } else if b == 58 and !quoted {
@@ -1541,7 +1541,7 @@ find_unquoted_colon = |line, idx, len, quoted| {
 unquote : List(U8) -> List(U8)
 unquote = |bytes| {
     len = List.len(bytes)
-    if len >= 2 and byte_at(bytes, 0) == 34 and byte_at(bytes, len - 1) == 34 {
+    if len >= 2 and RocText.byte_at(bytes, 0) == 34 and RocText.byte_at(bytes, len - 1) == 34 {
         List.sublist(bytes, { start: 1, len: len - 2 })
     } else {
         bytes
@@ -1622,7 +1622,7 @@ apply_alarm_property = |draft, prop| {
         draft
     } else {
         bytes = Str.to_utf8(prop.value)
-        before = byte_at(bytes, 0) == 45
+        before = RocText.byte_at(bytes, 0) == 45
         parsed = parse_duration(if before { List.drop_first(bytes, 1) } else { bytes })
         if parsed.ok and parsed.value <= max_lead and (before or parsed.value == 0) {
             { ..draft, has_alarm: Bool.True, lead: parsed.value }
@@ -1648,8 +1648,8 @@ parse_stamp = |prop| {
         { ok: Bool.False, all_day: Bool.False, minute: 0, problem: "bad_date", zone: "" }
     } else if len == 8 {
         { ok: Bool.True, all_day: Bool.True, minute: date.value * minutes_per_day, problem: "", zone: "" }
-    } else if (len == 15 or len == 16) and byte_at(bytes, 8) == 84 {
-        utc = len == 16 and byte_at(bytes, 15) == 90
+    } else if (len == 15 or len == 16) and RocText.byte_at(bytes, 8) == 84 {
+        utc = len == 16 and RocText.byte_at(bytes, 15) == 90
         hour = digits(bytes, 9, 2)
         minute = digits(bytes, 11, 2)
         second = digits(bytes, 13, 2)
@@ -1678,8 +1678,8 @@ utc_zone = |tzid| {
 parse_duration : List(U8) -> { ok : Bool, value : U64 }
 parse_duration = |bytes| {
     len = List.len(bytes)
-    start = if byte_at(bytes, 0) == 43 { 1 } else { 0 }
-    if len < start + 2 or byte_at(bytes, start) != 80 {
+    start = if RocText.byte_at(bytes, 0) == 43 { 1 } else { 0 }
+    if len < start + 2 or RocText.byte_at(bytes, start) != 80 {
         { ok: Bool.False, value: 0 }
     } else {
         duration_loop(bytes, start + 1, len, 0, 0, Bool.False, Bool.False)
@@ -1691,7 +1691,7 @@ duration_loop = |bytes, idx, len, number, total, in_time, any| {
     if idx >= len {
         { ok: any and number == 0, value: total }
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b >= 48 and b <= 57 {
             if number > max_duration_number {
                 { ok: Bool.False, value: 0 }
@@ -1901,9 +1901,9 @@ unescape_loop = |bytes, idx, acc| {
     if idx >= List.len(bytes) {
         acc
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == 92 and idx + 1 < List.len(bytes) {
-            next = byte_at(bytes, idx + 1)
+            next = RocText.byte_at(bytes, idx + 1)
             out = if next == 110 or next == 78 { 32 } else { next }
             unescape_loop(bytes, idx + 2, List.append(acc, out))
         } else {
@@ -2021,7 +2021,7 @@ escape_loop = |bytes, idx, acc| {
     if idx >= List.len(bytes) {
         acc
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         next = if b == 92 or b == 59 or b == 44 { List.concat(acc, [92, b]) } else { List.append(acc, b) }
         escape_loop(bytes, idx + 1, next)
     }
@@ -2046,7 +2046,7 @@ fold_loop = |bytes, start, limit, acc| {
 
 char_boundary : List(U8), U64, U64 -> U64
 char_boundary = |bytes, idx, floor| {
-    b = byte_at(bytes, idx)
+    b = RocText.byte_at(bytes, idx)
     if idx > floor + 1 and b >= 128 and b < 192 { char_boundary(bytes, idx - 1, floor) } else { idx }
 }
 
@@ -2188,8 +2188,8 @@ bytes_lt = |a, b, idx| {
     } else if idx >= List.len(a) {
         Bool.True
     } else {
-        x = byte_at(a, idx)
-        y = byte_at(b, idx)
+        x = RocText.byte_at(a, idx)
+        y = RocText.byte_at(b, idx)
         if x < y { Bool.True } else if x > y { Bool.False } else { bytes_lt(a, b, idx + 1) }
     }
 }
@@ -2571,7 +2571,7 @@ valid_ymd = |year, month, day| year >= 1 and month >= 1 and month <= 12 and day 
 parse_dash_date : Str -> { ok : Bool, value : U64 }
 parse_dash_date = |text| {
     bytes = Str.to_utf8(text)
-    if List.len(bytes) != 10 or byte_at(bytes, 4) != 45 or byte_at(bytes, 7) != 45 {
+    if List.len(bytes) != 10 or RocText.byte_at(bytes, 4) != 45 or RocText.byte_at(bytes, 7) != 45 {
         { ok: Bool.False, value: 0 }
     } else {
         ymd(digits(bytes, 0, 4), digits(bytes, 5, 2), digits(bytes, 8, 2))
@@ -2596,7 +2596,7 @@ parse_hhmm = |text| {
     bytes = Str.to_utf8(text)
     hour = digits(bytes, 0, 2)
     minute = digits(bytes, 3, 2)
-    if List.len(bytes) == 5 and byte_at(bytes, 2) == 58 and hour.ok and minute.ok and hour.value < 24 and minute.value < 60 {
+    if List.len(bytes) == 5 and RocText.byte_at(bytes, 2) == 58 and hour.ok and minute.ok and hour.value < 24 and minute.value < 60 {
         { ok: Bool.True, value: hour.value * 60 + minute.value }
     } else {
         { ok: Bool.False, value: 0 }
@@ -2642,7 +2642,7 @@ ics_payload = |bytes| {
 
 trim_newlines : List(U8), U64, U64 -> U64
 trim_newlines = |bytes, end, floor| {
-    if end > floor and (byte_at(bytes, end - 1) == 10 or byte_at(bytes, end - 1) == 13) { trim_newlines(bytes, end - 1, floor) } else { end }
+    if end > floor and (RocText.byte_at(bytes, end - 1) == 10 or RocText.byte_at(bytes, end - 1) == 13) { trim_newlines(bytes, end - 1, floor) } else { end }
 }
 
 ## Everything after the first word, with its line breaks kept.
@@ -2656,11 +2656,11 @@ after_first_word = |bytes| {
 
 find_byte : List(U8), U8, U64, U64 -> U64
 find_byte = |bytes, needle, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) == needle { idx } else { find_byte(bytes, needle, idx + 1, len) }
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) == needle { idx } else { find_byte(bytes, needle, idx + 1, len) }
 
 find_blank : List(U8), U64, U64 -> U64
 find_blank = |bytes, idx, len|
-    if idx >= len { len } else if is_blank(byte_at(bytes, idx)) { idx } else { find_blank(bytes, idx + 1, len) }
+    if idx >= len { len } else if RocText.is_space(RocText.byte_at(bytes, idx)) { idx } else { find_blank(bytes, idx + 1, len) }
 
 ## Trim spaces, tabs, CR and LF from both ends.
 trim_bytes : List(U8) -> List(U8)
@@ -2671,14 +2671,11 @@ trim_bytes = |bytes| {
     List.sublist(bytes, { start: start, len: end - start })
 }
 
-is_blank : U8 -> Bool
-is_blank = |b| b == 32 or b == 9 or b == 10 or b == 13
-
 trim_start : List(U8), U64, U64 -> U64
-trim_start = |bytes, idx, len| if idx < len and is_blank(byte_at(bytes, idx)) { trim_start(bytes, idx + 1, len) } else { idx }
+trim_start = |bytes, idx, len| if idx < len and RocText.is_space(RocText.byte_at(bytes, idx)) { trim_start(bytes, idx + 1, len) } else { idx }
 
 trim_end : List(U8), U64, U64 -> U64
-trim_end = |bytes, end, floor| if end > floor and is_blank(byte_at(bytes, end - 1)) { trim_end(bytes, end - 1, floor) } else { end }
+trim_end = |bytes, end, floor| if end > floor and RocText.is_space(RocText.byte_at(bytes, end - 1)) { trim_end(bytes, end - 1, floor) } else { end }
 
 split_bytes : List(U8), U8 -> List(List(U8))
 split_bytes = |bytes, sep| {
@@ -2704,9 +2701,6 @@ upper_bytes = |bytes| List.map(bytes, |b| if b >= 97 and b <= 122 { b - 32 } els
 
 upper_str : Str -> Str
 upper_str = |text| RocText.text_of(upper_bytes(Str.to_utf8(text)))
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
 
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {

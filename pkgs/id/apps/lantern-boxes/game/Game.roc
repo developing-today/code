@@ -2,7 +2,6 @@
 # tactical hints, undo history, streaks, and chain-aware AI.
 import lib.RocText
 
-
 Model : {
     dim : U64,
     mode : Str,
@@ -783,12 +782,6 @@ number = |bytes, i| match U64.from_str(RocText.text_of(List.sublist(bytes, { sta
     Err(_) => 99
 }
 
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, i| match List.get(bytes, i) {
-    Ok(b) => b
-    Err(_) => 0
-}
-
 restore_v1 : List(U8), Str -> Model
 restore_v1 = |bytes, text| {
     size = List.len(bytes)
@@ -814,25 +807,25 @@ restore_v2 = |bytes, text| {
     if size < 10 or size % 2 != 0 {
         init(0)
     } else {
-        dim = match byte_at(bytes, 2) {
+        dim = match RocText.byte_at(bytes, 2) {
             50 => 2
             51 => 3
             52 => 4
             _ => 0
         }
-        mode = match byte_at(bytes, 3) {
+        mode = match RocText.byte_at(bytes, 3) {
             80 => "pvp"
             65 => "ai"
             _ => ""
         }
-        diff = match byte_at(bytes, 4) {
+        diff = match RocText.byte_at(bytes, 4) {
             69 => "easy"
             78 => "normal"
             72 => "hard"
             _ => ""
         }
-        help_ok = byte_at(bytes, 5) == 48 or byte_at(bytes, 5) == 49
-        show_help = byte_at(bytes, 5) == 49
+        help_ok = RocText.byte_at(bytes, 5) == 48 or RocText.byte_at(bytes, 5) == 49
+        show_help = RocText.byte_at(bytes, 5) == 49
         if !is_valid_dim(dim) or mode == "" or diff == "" or !help_ok {
             init(0)
         } else {

@@ -5,6 +5,7 @@
 # 1v1 best-of-3 duels, run history & KO ghosts via rogue.RunHistory, and simultaneous
 # replay traces via replay.Overlay.
 
+import lib.RocText
 import rpg.Health
 import rpg.Inventory
 import rpg.Combat
@@ -1772,12 +1773,6 @@ wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 hex_nibble : U8 -> U8
 hex_nibble = |n| if n < 10 { 48 + n } else { 87 + n }
 
-as_str : List(U8) -> Str
-as_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 quote_json : Str -> Str
 quote_json = |text| {
     escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
@@ -1792,7 +1787,7 @@ quote_json = |text| {
             List.append(out, b)
         }
     })
-    as_str(List.append(escaped, 34))
+    RocText.text_of(List.append(escaped, 34))
 }
 
 active_timeline : Model -> Overlay.Timeline

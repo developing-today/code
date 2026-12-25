@@ -1213,7 +1213,7 @@ parse_export_stamp = |raw| {
     minute = digits(bytes, 11, 2)
     second = digits(bytes, 13, 2)
     date = { year: year.value, month: month.value, day: day.value }
-    shape_ok = List.len(bytes) == 16 and byte_at(bytes, 8) == 84 and byte_at(bytes, 15) == 90
+    shape_ok = List.len(bytes) == 16 and RocText.byte_at(bytes, 8) == 84 and RocText.byte_at(bytes, 15) == 90
     digits_ok = year.ok and month.ok and day.ok and hour.ok and minute.ok and second.ok
     if !shape_ok or !digits_ok or !Recurrence.is_valid_date(date) or hour.value > 23 or minute.value > 59 or second.value > 59 {
         Err(Invalid)
@@ -1259,14 +1259,11 @@ bytes_lt = |a, b, idx| {
     } else if idx >= List.len(a) {
         Bool.True
     } else {
-        x = byte_at(a, idx)
-        y = byte_at(b, idx)
+        x = RocText.byte_at(a, idx)
+        y = RocText.byte_at(b, idx)
         if x < y { Bool.True } else if x > y { Bool.False } else { bytes_lt(a, b, idx + 1) }
     }
 }
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
 
 # A model has fixed shallow nesting and validated numeric fields. Refuse
 # to return a replacement document if those invariants ever change.

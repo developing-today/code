@@ -1,3 +1,4 @@
+import lib.RocText
 import lib.RocJson
 
 # The barge crosses the dock one row behind its tug. The two channels
@@ -436,12 +437,6 @@ snapshot = |m|
         Err(_) => ""
     }
 
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, index| match List.get(bytes, index) {
-    Ok(code) => code
-    Err(_) => 0
-}
-
 pending : Tug, U8 -> Tug
 pending = |boat, code| { ..boat, helm: code }
 
@@ -449,15 +444,15 @@ restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
     n = List.len(bytes)
-    if n < 4 or n > 60 or n % 2 != 0 or byte_at(bytes, 0) != 68 or byte_at(bytes, 1) != 49 {
+    if n < 4 or n > 60 or n % 2 != 0 or RocText.byte_at(bytes, 0) != 68 or RocText.byte_at(bytes, 1) != 49 {
         init(0)
     } else {
-        a = byte_at(bytes, 2)
-        b = byte_at(bytes, 3)
+        a = RocText.byte_at(bytes, 2)
+        b = RocText.byte_at(bytes, 3)
         tape = List.drop_first(bytes, 4)
         indices = List.map_with_index(tape, |_z, i| i)
         m = List.fold(indices, init(0), |prior, i|
-            if i % 2 == 0 { race(prior, byte_at(tape, i), byte_at(tape, i + 1)) } else { prior })
+            if i % 2 == 0 { race(prior, RocText.byte_at(tape, i), RocText.byte_at(tape, i + 1)) } else { prior })
         candidate = if !(valid(m.a, a) or a == 64) or !(valid(m.b, b) or b == 64) { m } else {
             { ..m, a: pending(m.a, a), b: pending(m.b, b) }
         }

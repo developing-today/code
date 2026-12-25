@@ -193,7 +193,6 @@ update = |model, _pid, raw_ev| {
     }
 }
 
-
 # --- Who-said-it quiz -------------------------------------------------------
 # 10 rounds (or corpus size): quote shown without its author, four author
 # choices as [1]-[4] buttons. Correct pays 100 + streak bonus, hint costs
@@ -378,7 +377,7 @@ valid_date_seed = |value| {
     bytes = Str.to_utf8(value)
     if !List.is_empty(bytes) and List.all(bytes, is_date_digit) {
         Bool.True
-    } else if List.len(bytes) != 10 or byte_at(bytes, 4) != 45 or byte_at(bytes, 7) != 45 {
+    } else if List.len(bytes) != 10 or RocText.byte_at(bytes, 4) != 45 or RocText.byte_at(bytes, 7) != 45 {
         Bool.False
     } else {
         year_bytes = List.sublist(bytes, { start: 0, len: 4 })
@@ -595,7 +594,7 @@ byte_offset_for_chars = |bytes, idx, len, seen, limit| {
     if idx >= len {
         len
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         is_lead = b < 128 or b >= 192
         if is_lead and seen >= limit {
             idx
@@ -836,7 +835,7 @@ parse_digits = |bytes, idx, len, acc, fallback| {
     if idx >= len {
         acc
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b >= 48 and b <= 57 {
             digit = (b - 48).to_u64()
             if acc > 1000000000000000000 {
@@ -866,11 +865,11 @@ split_once_byte = |s, sep| {
 
 find_byte : List(U8), U8, U64, U64 -> U64
 find_byte = |bytes, needle, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) == needle { idx } else { find_byte(bytes, needle, idx + 1, len) }
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) == needle { idx } else { find_byte(bytes, needle, idx + 1, len) }
 
 skip_spaces : List(U8), U64, U64 -> U64
 skip_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
 
 trim_str : Str -> Str
 trim_str = |s| RocText.text_of(trim_spaces_bytes(Str.to_utf8(Line.format_line(s))))
@@ -885,10 +884,7 @@ trim_spaces_bytes = |bytes| {
 
 trim_end_idx : List(U8), U64 -> U64
 trim_end_idx = |bytes, end|
-    if end == 0 { 0 } else if byte_at(bytes, end - 1) == 32 { trim_end_idx(bytes, end - 1) } else { end }
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
+    if end == 0 { 0 } else if RocText.byte_at(bytes, end - 1) == 32 { trim_end_idx(bytes, end - 1) } else { end }
 
 # --- Unit Expect Tests -----------------------------------------------------
 

@@ -463,7 +463,6 @@ restore = |text| match RocJson.decode(text) {
 utf8_scalar_count : List(U8) -> U64
 utf8_scalar_count = |bytes| List.count_if(bytes, |b| b < 128 or b >= 192)
 
-
 as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {
     Ok(s) => s
@@ -482,15 +481,11 @@ tail_after_first_space = |s| {
 
 skip_spaces : List(U8), U64, U64 -> U64
 skip_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
 
 skip_non_spaces : List(U8), U64, U64 -> U64
 skip_non_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
 
 # --- Arcade challenge: Viral Timeline --------------------------------------
 #
