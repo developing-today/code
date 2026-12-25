@@ -629,6 +629,37 @@ jobs:
                   if not ran_for_target:
                       errors.append(f"zero Roc commands executed for target {base}")
 
+          # Apps and packages that import a changed package can break without
+          # a file of their own changing (#31400). Test every such dependent
+          # suite, four at a time, and also roc check their entrypoints while
+          # there are few enough of them. Dependents never run web builds.
+          if not errors:
+              from concurrent.futures import ThreadPoolExecutor
+              sys.path.insert(0, "pkgs/id/scripts")
+              import roc_changed_scope as scope
+              id_root = Path("pkgs/id")
+              changed_rel = sorted({
+                  str(p)[len("pkgs/id/"):]
+                  for e in targets
+                  if e.get("kind") in ("package", "example")
+                  for p in e.get("touched_files", [])
+                  if str(p).startswith("pkgs/id/")
+              })
+              direct = {(str(e["kind"]), str(e["name"])) for e in targets}
+              dependents = sorted(
+                  u for u in scope.affected(id_root, changed_rel)
+                  if u not in direct and u != ("package", "roc-world")
+              ) if changed_rel else []
+              dep_cap = 60
+              dep_checks, dep_tests = scope.targets(id_root, dependents)
+              plan_steps = [("roc_test_dependent", t, ["roc", "test", f"pkgs/id/{t}"]) for t in dep_tests]
+              if len([u for u in dependents if u[0] == "app"]) <= dep_cap:
+                  plan_steps = [("roc_check_dependent", c, ["roc", "check", f"pkgs/id/{c}"]) for c in dep_checks] + plan_steps
+              if plan_steps:
+                  print(f"dependents of changed packages: {len(dependents)} units, {len(plan_steps)} commands")
+                  with ThreadPoolExecutor(max_workers=4) as pool:
+                      list(pool.map(lambda step: run_step(*step), plan_steps))
+
           checks_run = len(results)
           checks_passed = sum(1 for r in results if r["ok"])
           checks_failed = sum(1 for r in results if not r["ok"])
