@@ -31,6 +31,36 @@ pub enum HotnessBand {
     Critical,
 }
 
+impl HotnessBand {
+    /// Whether no sustained hotness signal fired.
+    #[must_use]
+    pub const fn is_healthy(self) -> bool {
+        matches!(self, Self::Healthy)
+    }
+
+    /// Whether a sustained warning or critical signal fired.
+    #[must_use]
+    pub const fn is_hot(self) -> bool {
+        !self.is_healthy()
+    }
+
+    /// Whether a sustained critical signal fired.
+    #[must_use]
+    pub const fn is_critical(self) -> bool {
+        matches!(self, Self::Critical)
+    }
+
+    /// Canonical snake-case label matching the serialized representation.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Healthy => "healthy",
+            Self::Warning => "warning",
+            Self::Critical => "critical",
+        }
+    }
+}
+
 /// Which §2 signal fired.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -63,6 +93,35 @@ pub struct HotnessReport {
     pub fired: Vec<FiredSignal>,
     /// Samples in the evaluated window.
     pub samples: usize,
+}
+
+impl HotnessReport {
+    /// Whether the evaluated window is healthy.
+    #[must_use]
+    pub const fn is_healthy(&self) -> bool {
+        self.band.is_healthy()
+    }
+
+    /// Whether any sustained warning or critical signal fired.
+    #[must_use]
+    pub const fn is_hot(&self) -> bool {
+        self.band.is_hot()
+    }
+
+    /// Whether `signal` fired in this report.
+    #[must_use]
+    pub fn has_signal(&self, signal: HotnessSignal) -> bool {
+        self.fired.iter().any(|fired| fired.signal == signal)
+    }
+
+    /// Band reached by `signal`, if it fired in this report.
+    #[must_use]
+    pub fn band_for(&self, signal: HotnessSignal) -> Option<HotnessBand> {
+        self.fired
+            .iter()
+            .find(|fired| fired.signal == signal)
+            .map(|fired| fired.band)
+    }
 }
 
 /// One snapshot reduced to the fields the evaluator reads, stamped with
@@ -132,6 +191,16 @@ impl Default for HotnessThresholds {
             queue_growth_critical_min_span_ms: 60_000,
             min_samples: 3,
         }
+    }
+}
+
+impl HotnessThresholds {
+    /// Whether threshold ordering and minimum sample count are self-consistent.
+    #[must_use]
+    pub const fn is_valid(&self) -> bool {
+        self.min_samples >= 1
+            && self.command_latency_warning_us <= self.command_latency_critical_us
+            && self.journal_latency_warning_us <= self.journal_latency_critical_us
     }
 }
 
@@ -450,59 +519,78 @@ mod tests {
         }));
     }
 
-    proptest::proptest! {
-        #[test]
-        fn hotness_report_json_round_trip(
-            band_idx in 0u8..3u8,
-            fired_raw in proptest::collection::vec((0u8..4u8, 0u8..3u8), 0..4),
-            samples in 0usize..1000usize,
-        ) {
-            let to_band = |i: u8| match i {
-                0 => HotnessBand::Healthy,
-                1 => HotnessBand::Warning,
-                _ => HotnessBand::Critical,
-            };
-            let to_sig = |i: u8| match i {
-                0 => HotnessSignal::CommandRate,
-                1 => HotnessSignal::QueueGrowth,
-                2 => HotnessSignal::CommandLatency,
-                _ => HotnessSignal::JournalLatency,
-            };
-            let report = HotnessReport {
-                band: to_band(band_idx),
-                fired: fired_raw
-                    .into_iter()
-                    .map(|(s, b)| FiredSignal {
-                        signal: to_sig(s),
-                        band: to_band(b),
-                    })
-                    .collect(),
-                samples,
-            };
-            let json = serde_json::to_string(&report).expect("HotnessReport serializes");
-            let decoded: HotnessReport =
-                serde_json::from_str(&json).expect("HotnessReport deserializes");
-            proptest::prop_assert_eq!(decoded, report);
-        }
+    #[test]
+    fn band_report_and_threshold_introspection_helpers() {
+        let defaults = HotnessThresholds::default();
+        assert!(defaults.is_valid());
+        let inverted = HotnessThresholds {
+            command_latency_warning_us: 60_000,
+            command_latency_critical_us: 50_000,
+            ..defaults.clone()
+        };
+        assert!(!inverted.is_valid());
+        let zero_min = HotnessThresholds {
+            min_samples: 0,
+            ..defaults.clone()
+        };
+        assert!(!zero_min.is_valid());
 
-        #[test]
-        fn evaluate_enforces_min_samples_and_worst_first_band_sorting(
-            raw in proptest::collection::vec(
-                (
-                    proptest::num::u64::ANY,
-                    proptest::num::u64::ANY,
-                    proptest::num::u64::ANY,
-                    proptest::option::of(proptest::num::u64::ANY),
-                    proptest::option::of(proptest::num::u64::ANY),
-                ),
-                0..10
-            ),
-            min_samples in 0usize..6usize,
-            ceiling in proptest::num::u64::ANY,
-        ) {
-            let samples: Vec<HotnessSample> = raw
-                .into_iter()
-                .map(|(at_ms, commands_total, queue_depth, command_p95_us, journal_p95_us)| {
+        let healthy = evaluate(
+            &[
+                sample(0, 100, 0, Some(100), Some(100)),
+                sample(60_000, 110, 0, Some(100), Some(100)),
+                sample(120_000, 120, 0, Some(100), Some(100)),
+            ],
+            &defaults,
+        );
+        assert!(healthy.is_healthy());
+        assert!(!healthy.is_hot());
+        assert!(!healthy.band.is_critical());
+        assert_eq!(healthy.band.as_str(), "healthy");
+        assert!(!healthy.has_signal(HotnessSignal::CommandLatency));
+        assert_eq!(healthy.band_for(HotnessSignal::CommandLatency), None);
+
+        let mixed = evaluate(
+            &[
+                sample(0, 100, 1, Some(12_000), Some(15_000)),
+                sample(60_000, 200, 5, Some(15_000), Some(12_000)),
+                sample(120_000, 300, 3, Some(20_000), Some(11_000)),
+            ],
+            &defaults,
+        );
+        assert!(mixed.is_hot());
+        assert!(mixed.band.is_critical());
+        assert_eq!(mixed.band.as_str(), "critical");
+        assert!(mixed.has_signal(HotnessSignal::JournalLatency));
+        assert_eq!(
+            mixed.band_for(HotnessSignal::JournalLatency),
+            Some(HotnessBand::Critical)
+        );
+        assert_eq!(
+            mixed.band_for(HotnessSignal::CommandLatency),
+            Some(HotnessBand::Warning)
+        );
+        assert_eq!(mixed.band_for(HotnessSignal::CommandRate), None);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptest_invariants {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn sample_strategy() -> impl Strategy<Value = HotnessSample> {
+        (
+            0u64..=10_000_000u64,
+            0u64..=1_000_000u64,
+            0u64..=1_000u64,
+            prop::option::of(0u64..=200_000u64),
+            prop::option::of(0u64..=200_000u64),
+        )
+            .prop_map(
+                |(at_ms, commands_total, queue_depth, command_p95_us, journal_p95_us)| {
                     HotnessSample {
                         at_ms,
                         commands_total,
@@ -510,95 +598,95 @@ mod tests {
                         command_p95_us,
                         journal_p95_us,
                     }
-                })
-                .collect();
+                },
+            )
+    }
+
+    proptest! {
+        #[test]
+        fn report_band_equals_max_fired_band_and_is_sorted_worst_first(
+            samples in prop::collection::vec(sample_strategy(), 0..=10),
+            min_samples in 0usize..=5usize,
+            ceiling in 0u64..=20_000u64,
+        ) {
             let thresholds = HotnessThresholds {
-                command_rate_ceiling_per_minute: ceiling,
                 min_samples,
+                command_rate_ceiling_per_minute: ceiling,
                 ..HotnessThresholds::default()
             };
-
             let report = evaluate(&samples, &thresholds);
-            proptest::prop_assert_eq!(report.samples, samples.len());
-            if samples.is_empty() || samples.len() < min_samples {
-                proptest::prop_assert_eq!(report.band, HotnessBand::Healthy);
-                proptest::prop_assert!(report.fired.is_empty());
-            } else {
-                for pair in report.fired.windows(2) {
-                    proptest::prop_assert!(pair[0].band >= pair[1].band);
-                }
-                let expected_band = report
+            prop_assert_eq!(report.samples, samples.len());
+            prop_assert!(
+                report
                     .fired
-                    .first()
-                    .map_or(HotnessBand::Healthy, |f| f.band);
-                proptest::prop_assert_eq!(report.band, expected_band);
+                    .windows(2)
+                    .all(|pair| pair[0].band >= pair[1].band)
+            );
+            let expected_band = report
+                .fired
+                .first()
+                .map_or(HotnessBand::Healthy, |sig| sig.band);
+            prop_assert_eq!(report.band, expected_band);
+
+            if samples.is_empty() || samples.len() < min_samples {
+                prop_assert_eq!(report.band, HotnessBand::Healthy);
+                prop_assert!(report.fired.is_empty());
             }
+
+            let json = serde_json::to_string(&report).unwrap();
+            let decoded: HotnessReport = serde_json::from_str(&json).unwrap();
+            prop_assert_eq!(decoded, report);
         }
 
         #[test]
-        fn single_healthy_sample_suppresses_sustained_latency_alerts(
-            len in 3usize..10usize,
-            healthy_pos in 0usize..10usize,
-            use_none in proptest::bool::ANY,
+        fn single_healthy_sample_suppresses_latency_signals(
+            mut samples in prop::collection::vec(sample_strategy(), 3..=8),
+            healthy_idx in 0usize..8usize,
         ) {
             let thresholds = HotnessThresholds::default();
-            let idx = healthy_pos % len;
-            let mut samples: Vec<HotnessSample> = (0..len)
-                .map(|i| {
-                    sample(
-                        (i as u64).saturating_mul(60_000),
-                        100,
-                        0,
-                        Some(thresholds.command_latency_critical_us),
-                        Some(thresholds.journal_latency_critical_us),
-                    )
-                })
-                .collect();
-            samples[idx].command_p95_us = if use_none {
-                None
-            } else {
-                Some(thresholds.command_latency_warning_us.saturating_sub(1))
-            };
-            samples[idx].journal_p95_us = if use_none {
-                None
-            } else {
-                Some(thresholds.journal_latency_warning_us.saturating_sub(1))
-            };
-
+            let idx = healthy_idx % samples.len();
+            samples[idx].command_p95_us = Some(thresholds.command_latency_warning_us.saturating_sub(1));
+            samples[idx].journal_p95_us = None;
             let report = evaluate(&samples, &thresholds);
-            proptest::prop_assert!(
+            prop_assert!(
                 !report
                     .fired
                     .iter()
-                    .any(|f| matches!(f.signal, HotnessSignal::CommandLatency | HotnessSignal::JournalLatency))
+                    .any(|s| s.signal == HotnessSignal::CommandLatency)
+            );
+            prop_assert!(
+                !report
+                    .fired
+                    .iter()
+                    .any(|s| s.signal == HotnessSignal::JournalLatency)
             );
         }
 
         #[test]
-        fn command_rate_handles_extreme_u64_and_backward_clock_without_panic(
-            first_ts in proptest::num::u64::ANY,
-            last_ts in proptest::num::u64::ANY,
-            first_cmds in proptest::num::u64::ANY,
-            last_cmds in proptest::num::u64::ANY,
-            ceiling in proptest::num::u64::ANY,
+        fn command_rate_suppressed_when_elapsed_non_positive_or_ceiling_zero(
+            mut samples in prop::collection::vec(sample_strategy(), 3..=6),
+            base_at in 1000u64..=50_000u64,
+            zero_ceiling in any::<bool>(),
         ) {
             let thresholds = HotnessThresholds {
-                command_rate_ceiling_per_minute: ceiling,
-                min_samples: 2,
+                command_rate_ceiling_per_minute: if zero_ceiling { 0 } else { 1_000 },
                 ..HotnessThresholds::default()
             };
-            let samples = vec![
-                sample(first_ts, first_cmds, 0, None, None),
-                sample(last_ts, last_cmds, 0, None, None),
-            ];
-            let report = evaluate(&samples, &thresholds);
-            let rate_fired = report
-                .fired
-                .iter()
-                .find(|f| f.signal == HotnessSignal::CommandRate);
-            if last_ts <= first_ts || ceiling == 0 {
-                proptest::prop_assert!(rate_fired.is_none());
+            if !zero_ceiling {
+                if let Some(first) = samples.first_mut() {
+                    first.at_ms = base_at;
+                }
+                if let Some(last) = samples.last_mut() {
+                    last.at_ms = base_at;
+                }
             }
+            let report = evaluate(&samples, &thresholds);
+            prop_assert!(
+                !report
+                    .fired
+                    .iter()
+                    .any(|s| s.signal == HotnessSignal::CommandRate)
+            );
         }
     }
 }

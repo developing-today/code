@@ -18,6 +18,7 @@ chomper-maze 983040 # measured 865993 bytes, 2026-12-23
 compost-ratio 720896 # measured 628835 bytes, 2026-12-23
 core-arena 458752 # measured 414702 bytes, 2026-12-23
 cribbage 589824 # measured 497279 bytes, 2026-12-25
+daily-lexicon 458752 # measured 411167 bytes, 2026-12-25
 data-schema-format 524288 # measured 468735 bytes, 2026-12-23
 deck-delver 6422528 # measured 5810626 bytes, 2026-12-24
 dice-notation-lab 524288 # measured 433079 bytes, 2026-12-24
@@ -30,6 +31,7 @@ ghost-armada 1441792 # measured 1258479 bytes, 2026-12-24
 gin-rummy 524288 # measured 458250 bytes, 2026-12-25
 guildhall-frontier 2949120 # measured 2645126 bytes, 2026-12-23
 heirloom-bazaar 2818048 # measured 2529373 bytes, 2026-12-25
+hex-tactics 655360 # measured 560223 bytes, 2026-12-25
 holdem 786432 # measured 663546 bytes, 2026-12-23
 horde-vanguard 1835008 # measured 1640819 bytes, 2026-12-23
 killer-sudoku 458752 # measured 415560 bytes, 2026-12-23
@@ -42,6 +44,7 @@ notebook 524288 # measured 437482 bytes, 2026-12-23
 pacifism 1245184 # measured 1124860 bytes, 2026-12-23
 riichi-mahjong 786432 # measured 677090 bytes, 2026-12-23
 shoe-size-convert 524288 # measured 428628 bytes, 2026-12-23
+skat 786432 # measured 698703 bytes, 2026-12-25
 sprite-studio 1179648 # measured 1018008 bytes, 2026-12-23
 star-sector-bbs 3801088 # measured 3407562 bytes, 2026-12-25
 street-brawler 1048576 # measured 925067 bytes, 2026-12-23
