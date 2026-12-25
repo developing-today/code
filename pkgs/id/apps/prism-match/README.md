@@ -25,7 +25,7 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78-column) line-mode design support
 
 `app.toml` declares app ID `prism-match` (`name = "Prism Match"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "match-3", "casual"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/prism-match` (`mode = "adapter"`, `wasm_bundle = "web/prism-match-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
 
-`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` and carries 48 inline `expect` checks.
+`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` and carries 58 inline `expect` checks.
 
 ## Tile Palette
 
@@ -46,21 +46,21 @@ Board cell markers: `[X]` cursor, `(X)` selected, `{X}` cursor+selected, `<X>` h
 | Command                   | Effect                                                                        |
 | ------------------------- | ----------------------------------------------------------------------------- |
 | `swap r1 c1 r2 c2` / `sw` | Swap adjacent tiles (0-based coords `0..5`) via `Round.play`                  |
-| `w` / `a` / `s` / `d`     | Move cursor (`up`/`down`/`left`/`right`, `arrowup`…, `↑↓←→`, `north`…)        |
-| `pick` / `p` / `select`   | Select tile at cursor; pick adjacent tile to swap                             |
+| `w` / `a` / `s` / `d` / `[W]`… | Move cursor (`up`/`down`/`left`/`right`, `arrowup`…, `↑↓←→`, `north`…)        |
+| `pick` / `p` / `[Pick]`   | Select tile at cursor; pick adjacent tile to swap                             |
 | `clear` / `unselect`      | Clear tile selection and close overlay views                                  |
-| `hint` / `h` / `[Hint]`   | Highlight first legal swap (`Hint.first`), park cursor on it, show legal count and a simulated payoff preview (`clears N for ~P pts`) |
-| `hints` / `moves`         | Toggle full list of legal swaps (`Hint.all`)                                  |
-| `shuffle`                 | Recover a deadlocked board via `Shuffle.recover`                              |
-| `resolve`                 | Resume pending waves via `Round.resolve`                                      |
+| `hint` / `h` / `[Hint]`   | Highlight first legal swap (`Hint.first`) and park cursor on it. Costs 15pt debt, max 3 per stage; no payoff preview |
+| `hints` / `moves`         | Toggle full list of legal swaps (`Hint.all`). Opening costs the same 15pt debt + cap as `hint`; closing is free |
+| `shuffle` / `[Shuffle]`   | Recover a deadlocked board via `Shuffle.recover`                              |
+| `resolve` / `[Resolve]`   | Resume pending waves via `Round.resolve`                                      |
 | `cascade r1 c1 r2 c2`     | Run a no-refill cascade (`Cascade.swap`) then `Refill.fill`                   |
 | `settle`                  | Clear pending runs (`Cascade.settle`) then `Refill.fill`                      |
-| `undo` / `u` / `[Undo]`   | Undo the most recent move (up to 32 steps, incl. `next`)                      |
+| `undo` / `u` / `[Undo]`   | Undo the most recent move (incl. `next`). Costs 20pt debt, max 3 per stage    |
 | `next` / `n` / `[Next]`   | After a stage clear: fresh board, harder next stage (score kept). After out-of-moves: retry same stage on a fresh board, stage points rolled back. Locked mid-stage |
 | `reset` / `restart` / `[Reset]` | Reset the current seed cleanly                                          |
 | `seed <n>`                | Start a fresh deterministic run for seed `n % 1000000`                        |
 | `checkpoint` / `cp`       | Toggle board `Checkpoint` and `PM1:` replay snapshot view                     |
-| `load <token>`            | Load a `id-prism-match` `Checkpoint` token (`PM1:start:seed:cleared:flag:36`; dotted lowercase tape spelling `pm1.start.…` also accepted) |
+| `load <token>`            | Load a full, settled `id-prism-match` `Checkpoint` practice board (`PM1:start:seed:cleared:flag:36`; dotted tape spelling also accepted). Pending/run/empty boards are rejected, and loading resets to Stage 1, score 0 |
 | `legend` / `help`         | Toggle tile legend & stage table or command help                              |
 | `records`                 | Toggle raw JSON export (`stdio_program` and `view`)                           |
 
@@ -81,18 +81,22 @@ where `length_bonus = (cleared - 3) * 15` for waves of 4 or more tiles.
 |   5   |            750            |               8               |
 |  6+   | `750 + (stage - 5) * 220` | `max(6, 8 - (stage - 5) / 2)` |
 
-Reaching `stage_score >= stage_target` awards a remaining-move bonus (`moves_left * 25`) and sets `phase = "stage_clear"` (the win state; swaps/pick/hint/shuffle/settle are blocked there). `next` then deals a fresh board for the harder next stage, keeping the total score. Running out of moves below the target sets `phase = "out_of_moves"` (recoverable via `next` retry, `undo`, `reset`, or `seed <n>`). Every view (main, help, legend, hints, checkpoint) shows the declared arcade button row `[Hint] [Undo] [Next] [Reset]` — each button also works as a typed command, so default-controls/text-box/Quake-terminal hosts can surface them from the view text. The header shows live score, goal progress with points remaining, moves left, and an explicit goal line with the pace needed to clear (`Goal: 150 pts in 12 moves; … need 13/move.`). That line turns into feedback as the stage tightens: `DANGER: N move(s) left, … (need P/move)` at 3 or fewer moves, `DANGER: no legal swaps! Type 'shuffle'…` on a deadlock, a pending-waves prompt, and `Goal met! [Next] Stage …` / `Goal missed by … pts. [Next] retries …` at the terminal phases.
+Reaching `stage_score >= stage_target` awards a remaining-move bonus (`moves_left * 25`) and sets `phase = "stage_clear"` (the win state; swaps/pick/hint/shuffle/settle/resolve are blocked there with feedback). `next` then deals a fresh board for the harder next stage, keeping the total score and seed, and refilling hint/undo allowances. Running out of moves below the target sets `phase = "out_of_moves"` (the lose state; `next` retries the same stage with that stage's points rolled back, or `undo`/`reset`/`seed <n>`).
+
+Hint/undo economy: `hint` and opening `hints` cost 15 points each, `undo` costs 20, each capped at 3 per stage. The cost is point *debt* deducted from future wave and stage-clear bonus points (shown in the header and `records` as `hints_left`/`undos_left`/`debt`). Undo never restores spent allowances or erases debt, and debt survives `next`/retry, so hint/undo/next loops cannot farm free information or retries; only a fresh run (`reset`/`seed`/`load`, back to Stage 1 score 0) clears it. Deadlock `shuffle` recovery stays free, since it only fires when no legal swap exists.
+
+Every view (main, help, legend, hints, checkpoint) shows a declared, state-aware arcade button row, e.g. `Buttons: [W] [A] [S] [D] [Pick] [Hint] [Undo] [Reset]` while playing (locked buttons such as `[Next]` mid-stage, `[Hint]` at the cap, or `[Undo]` with an empty stack are omitted), `Buttons: [Resolve] [Settle] …` while waves are pending, `Buttons: [Shuffle] …` on a deadlock, and `Buttons: [Next] [Undo] [Reset]` at stage clear / out of moves. Every label works verbatim as a typed command in any case, so default-controls, text-box, and Quake-terminal hosts share one vocabulary. The header shows live score, goal progress with points remaining, moves left, and an explicit goal line with the pace needed to clear (`Goal: 150 pts in 12 moves; … need 13/move.`). That line turns into feedback as the stage tightens: `DANGER: N move(s) left, … (need P/move)` at 3 or fewer moves, `DANGER: no legal swaps! Type 'shuffle'…` on a deadlock, a pending-waves prompt, and `Goal met! [Next] Stage …` / `Goal missed by … pts. [Next] retries …` at the terminal phases.
 
 ## Export & Save Schemas
 
 ### `records` JSON
 
-Single JSON object containing `app_id`, `seed`, `score`, `live_score`, `last_points`, `stage_remaining`, `stage`, `stage_score`, `stage_target`, `moves_left`, `best_combo`, `last_combo`, `total_cleared`, `total_waves`, `shuffles`, `undos`, `legal_moves`, `pending`, `phase`, `board_checkpoint` (from `Checkpoint.encode`), and `app_result` (`result_kind: "score"`, `players: ["p1"]`, `score`, `outcome`, `summary`).
+Single JSON object containing `app_id`, `seed`, `score`, `live_score`, `last_points`, `stage_remaining`, `hints_left`, `undos_left`, `debt`, `stage`, `stage_score`, `stage_target`, `moves_left`, `best_combo`, `last_combo`, `total_cleared`, `total_waves`, `shuffles`, `undos`, `legal_moves`, `pending`, `phase`, `board_checkpoint` (from `Checkpoint.encode`), and `app_result` (`result_kind: "score"`, `players: ["p1"]`, `score`, `outcome`, `summary`).
 
 ### Canonical Snapshot / Restore
 
 `snapshot` produces `PM1:<seed>:<count>:<semicolon_separated_commands>`.
-Commands are recorded on the tape in canonical spelling only (aliases, arrow/word forms, and `[Button]` forms canonicalise via `canonical_verb`/`canonical_cmd`, e.g. `down`/`arrowdown`/`↓` → `s`, `[Next]` → `next`). `restore` validates the `PM1` tag, canonical decimal `seed` (`< 1000000`) and `count` (`<= 240`), replays commands from `init(seed)`, and verifies the replayed snapshot against the canonicalised tape — so legacy tapes that stored raw aliases or extra spaces still restore. A `load` is recorded on the tape with its checkpoint token dotted and lowercased (`load pm1.<start>.<seed>.<cleared>.<flag>.<36>`, since tape entries are colon-free), so snapshot/restore also round-trips a checkpoint-loaded board. Any malformed or tampered input falls back to `init(0)`.
+Commands are recorded on the tape in canonical spelling only (aliases, arrow/word forms, and `[Button]` forms canonicalise via `canonical_verb`/`canonical_cmd`, e.g. `down`/`arrowdown`/`↓` → `s`, `[Next]` → `next`). `restore` validates the `PM1` tag, canonical decimal `seed` (`< 1000000`) and `count` (`<= 1200`; legacy tapes within the old 240 cap restore unchanged). At the tape cap, state-changing commands are refused with a `Tape full` notice instead of being silently dropped from the tape, so a snapshot can never diverge from the live game; overlays, `reset`, and `seed <n>` still work. `restore` replays commands from `init(seed)`, and verifies the replayed snapshot against the canonicalised tape — so legacy tapes that stored raw aliases or extra spaces still restore. A `load` is recorded on the tape with its checkpoint token dotted and lowercased (`load pm1.<start>.<seed>.<cleared>.<flag>.<36>`, since tape entries are colon-free), so snapshot/restore also round-trips a checkpoint-loaded board. Any malformed or tampered input falls back to `init(0)`.
 
 ## Verification
 
