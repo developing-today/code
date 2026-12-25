@@ -40,3 +40,34 @@ python3 pkgs/id/apps/chip8/scripts/import_chip8_archive.py --verify
 python3 -m unittest pkgs/id/apps/chip8/scripts/test_import_chip8_archive.py -v
 ```
 
+## Compatibility Profiles (`#31680`)
+
+The single `game/Game.roc` VM executes three immutable, explicitly selected compatibility profiles with **no silent fallback** between profiles:
+
+| Profile | RAM / Max ROM | Display | Planes | RPL Flags | Snapshot | Unknown/Foreign Opcodes |
+| :--- | :--- | :--- | :---: | :---: | :---: | :--- |
+| `chip8` | 4,096 B / 3,584 B | 64×32 | 1 | — | `v_ver: 2` | Halts `invalid_opcode` |
+| `superchip` (SCHIP 1.1) | 4,096 B / 3,584 B | 64×32 / 128×64 | 1 | `V0..V7` | `v_ver: 3` | XO-CHIP-only halts `invalid_opcode` |
+| `xochip` | 65,536 B / 65,024 B | 64×32 / 128×64 | 2 (`#`, `+`, `@`) | `V0..V15` | `v_ver: 3` | Halts `invalid_opcode` |
+
+### Extended Opcodes & Quirk Matrix
+
+- **SCHIP 1.1 (`superchip`)**: `00CN` (scroll down), `00FB`/`00FC` (scroll right/left 4 px in active grid), `00FD` (halt `error: "exit"`), `00FE`/`00FF` (lores/hires clear), `DXY0` (16×16 sprite, 32 B, binary `VF = 1` on any collision), `FX30` (8×10 big hex font at `0x0A0..0x13F`), `FX75`/`FX85` (RPL clamped to `V0..V7`).
+- **XO-CHIP (`xochip`)**: all SCHIP opcodes plus `00DN` (scroll up), `5XY2`/`5XY3` (save/load `Vx..Vy` inclusive ascending or descending, bounds-checked against 65,536 B), `F000 NNNN` (16-bit `I`; all skip ops jump 4 bytes over `F000`), `FN01` (plane bitmask `0..3`), `F002` (16 B audio pattern, bounds-checked), `FX3A` (pitch register). Dual-plane `DXYN`/`DXY0` stores plane 0 bytes before plane 1 bytes when `planes == 3`.
+- **Quirks**:
+  - `BNNN`: `chip8` / `xochip` use `V0 + NNN`; `superchip` uses `Vx + NNN`.
+  - `8XY6`/`8XYE`: `chip8` / `superchip` shift `Vx` in place; `xochip` shifts `Vy` into `Vx`.
+  - `FX55`/`FX65`: `chip8` / `superchip` leave `I` unchanged; `xochip` increments `I` by `x + 1`.
+  - `8XY1`/`8XY2`/`8XY3`: none clear `VF`.
+  - `DXYN`/`DXY0`: `chip8` / `xochip` wrap modulo `(fb_w, fb_h)` (`chip8` treats `DXY0` as 0-row no-op); `superchip` clips pixels at screen edges.
+- **Cross-profile save isolation**: `restore_into` / `chip8-stdio` / `adapters/chip8.mjs` / `chip8-console.mjs` refuse restoring a snapshot into a session locked to a different profile with `profile_mismatch` without mutating active state or prior saves.
+
+### Original Clean Test Fixtures
+
+`fixtures/` contains three original hand-assembled binaries verified live through `chip8-stdio` by `scripts/smoke_chip8_roms.py`:
+
+- `fixtures/base_smoke.ch8` (`chip8`): font load, draw, collision, register math, loop.
+- `fixtures/schip_hires_smoke.ch8` (`superchip`): `00FF`, `FX30`, `DXY0`, `00CN`/`00FB`/`00FC`, `FX75`/`FX85`, `BNNN` `Vx` quirk, `00FD` exit.
+- `fixtures/xochip_dualplane_smoke.ch8` (`xochip`): `00FF`, 4-byte skip over `F000`, `F000 1200`, `5XY2`/`5XY3`, `F002`, `FX3A`, dual-plane `DXYN`, `00DN`.
+
+Note: the 17 `ALLOW_AFTER_31680_SCHIP` and 19 `ALLOW_AFTER_31680_XOCHIP` entries in `cartridges/inventory.json` remain gated on a separate archive-expansion verification pass and are intentionally not bulk-imported here.

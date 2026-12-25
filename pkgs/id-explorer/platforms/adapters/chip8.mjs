@@ -1,6 +1,6 @@
-// CHIP-8 System Adapter (Contract #3, Epic #31813 M3-B1 #31684).
+// CHIP-8 / Super-CHIP / XO-CHIP System Adapter (Contract #3, Epic #31813 M3-B1 #31684 & M3-B2 #31680).
 //
-// Thin Contract #3 wrapper around a single real `pkgs/id/apps/chip8/game/Game.roc`
+// Thin Contract #3 wrapper around the SINGLE real `pkgs/id/apps/chip8/game/Game.roc`
 // VM host bridge (`dispatch`, `records`, `snapshot`, `restore`, `view`).
 //
 // Zero opcode duplication: every instruction, timer tick, reset, eject, and
@@ -13,21 +13,120 @@ import { deepFreeze } from "../system-registry.mjs";
 
 export const CHIP8_SYSTEM_ID = "chip8";
 export const CHIP8_PROFILE_ID = "chip8";
+export const SCHIP_PROFILE_ID = "superchip";
+export const XOCHIP_PROFILE_ID = "xochip";
 export const CHIP8_MAX_ROM_BYTES = 3584;
 export const CHIP8_MEM_BYTES = 4096;
+export const XOCHIP_MAX_ROM_BYTES = 65024;
+export const XOCHIP_MEM_BYTES = 65536;
 export const CHIP8_DEFAULT_TICKRATE = 10;
 export const CHIP8_MAX_TICKRATE = 1000;
 export const CHIP8_MAX_STEP_BURST = 10000;
 export const CHIP8_MAX_TICK_BURST = 600;
-export const CHIP8_SAVE_STATE_VERSION = 2;
+export const CHIP8_SAVE_STATE_VERSION = 3;
+
+export const CHIP8_SUPPORTED_PROFILES = Object.freeze([
+  CHIP8_PROFILE_ID,
+  SCHIP_PROFILE_ID,
+  XOCHIP_PROFILE_ID,
+]);
+
+export const CHIP8_PROFILE_LIMITS = deepFreeze({
+  chip8: {
+    profileId: "chip8",
+    displayName: "CHIP-8",
+    maxRomBytes: CHIP8_MAX_ROM_BYTES,
+    maxMemoryBytes: CHIP8_MEM_BYTES,
+    width: 64,
+    height: 32,
+    planes: 1,
+    audioPatternBytes: 0,
+    displayFormat: "1bpp-mono",
+    audio: "beep",
+    defaultTickrate: 10,
+  },
+  superchip: {
+    profileId: "superchip",
+    displayName: "Super-CHIP",
+    maxRomBytes: CHIP8_MAX_ROM_BYTES,
+    maxMemoryBytes: CHIP8_MEM_BYTES,
+    width: 128,
+    height: 64,
+    planes: 1,
+    audioPatternBytes: 0,
+    displayFormat: "1bpp-mono",
+    audio: "beep",
+    defaultTickrate: 20,
+  },
+  xochip: {
+    profileId: "xochip",
+    displayName: "XO-CHIP",
+    maxRomBytes: XOCHIP_MAX_ROM_BYTES,
+    maxMemoryBytes: XOCHIP_MEM_BYTES,
+    width: 128,
+    height: 64,
+    planes: 2,
+    audioPatternBytes: 16,
+    displayFormat: "2bpp-4color",
+    audio: "pattern",
+    defaultTickrate: 30,
+  },
+});
+
+const SUPPORTED_PROFILE_SET = new Set(CHIP8_SUPPORTED_PROFILES);
 
 const SNAPSHOT_REFUSAL_ERRORS = new Set([
   "unsupported_profile",
+  "profile_mismatch",
   "invalid_rom_hex",
   "rom_too_large",
   "invalid_snapshot",
   "unsupported_snapshot_version",
 ]);
+
+function getProfileSpec(profileId) {
+  return typeof profileId === "string" ? CHIP8_PROFILE_LIMITS[profileId] ?? null : null;
+}
+
+export function buildChip8Descriptor(profileId = CHIP8_PROFILE_ID, overrides = {}) {
+  const spec = getProfileSpec(profileId) ?? CHIP8_PROFILE_LIMITS.chip8;
+  return deepFreeze({
+    systemId: CHIP8_SYSTEM_ID,
+    profileId: spec.profileId,
+    displayName: spec.displayName,
+    runtimeId: "chip8-roc",
+    declarationPath: "pkgs/id/platforms/fantasy-console/chip8.toml",
+    adapterModule: "pkgs/id-explorer/platforms/adapters/chip8.mjs",
+    status: "active",
+    extensions: [".ch8"],
+    limits: {
+      maxRomBytes: spec.maxRomBytes,
+      maxMemoryBytes: spec.maxMemoryBytes,
+      maxFuelPerFrame: CHIP8_MAX_TICKRATE,
+      targetHz: 60,
+      width: overrides.width ?? spec.width,
+      height: overrides.height ?? spec.height,
+      planes: spec.planes,
+      audioPatternBytes: spec.audioPatternBytes,
+    },
+    capabilities: {
+      display: "framebuffer",
+      displayFormat: spec.displayFormat,
+      input: ["hex-keypad"],
+      stepMode: "instruction",
+      audio: spec.audio,
+      save: true,
+      resetSameRom: true,
+    },
+    license: {
+      spdx: "CC0-1.0",
+      upstreamUrl: "https://github.com/JohnEarnest/chip8Archive",
+      revision: "761e3ffc63f43e6a849e80714122feff2afca208",
+      noticesPath: "pkgs/id-explorer/platforms/notices/chip8-archive.json",
+    },
+    cabinetRoute: "/try/system/chip8/",
+  });
+}
 
 export const CHIP8_SYSTEM_DESCRIPTOR = deepFreeze({
   systemId: CHIP8_SYSTEM_ID,
@@ -45,6 +144,8 @@ export const CHIP8_SYSTEM_DESCRIPTOR = deepFreeze({
     targetHz: 60,
     width: 64,
     height: 32,
+    planes: 1,
+    audioPatternBytes: 0,
   },
   capabilities: {
     display: "framebuffer",
@@ -88,7 +189,7 @@ function clampTickrate(val) {
   return n;
 }
 
-function decodeRomHex(text) {
+function decodeRomHex(text, maxRomBytes = CHIP8_MAX_ROM_BYTES) {
   if (typeof text !== "string") {
     return {
       ok: false,
@@ -105,11 +206,11 @@ function decodeRomHex(text) {
     };
   }
   const byteLen = cleaned.length / 2;
-  if (byteLen > CHIP8_MAX_ROM_BYTES) {
+  if (byteLen > maxRomBytes) {
     return {
       ok: false,
       code: "rom_too_large",
-      reason: `Snapshot cart_rom is ${byteLen} bytes; max base size is ${CHIP8_MAX_ROM_BYTES} bytes`,
+      reason: `Snapshot cart_rom is ${byteLen} bytes; max size is ${maxRomBytes} bytes`,
     };
   }
   const bytes = new Uint8Array(byteLen);
@@ -128,6 +229,85 @@ function parseJsonObject(raw) {
   } catch {
     return null;
   }
+}
+
+function isStrictHexBytes(value, expectedBytes) {
+  return (
+    typeof value === "string" &&
+    value.length === expectedBytes * 2 &&
+    (value.length === 0 || /^[0-9a-fA-F]+$/.test(value))
+  );
+}
+
+function validateV3SnapshotFields(snapDoc, snapProfile) {
+  const hasOwn = (key) => Object.prototype.hasOwnProperty.call(snapDoc, key);
+  let hires = false;
+  if (hasOwn("hires")) {
+    if (typeof snapDoc.hires !== "boolean") {
+      return {
+        ok: false,
+        code: "invalid_snapshot",
+        reason: "Snapshot v_ver 3 field 'hires' must be a boolean",
+      };
+    }
+    hires = snapDoc.hires;
+  }
+  if (hasOwn("planes")) {
+    if (
+      typeof snapDoc.planes !== "number" ||
+      !Number.isInteger(snapDoc.planes) ||
+      snapDoc.planes < 0 ||
+      snapDoc.planes > 3
+    ) {
+      return {
+        ok: false,
+        code: "invalid_snapshot",
+        reason: "Snapshot v_ver 3 field 'planes' must be an integer 0..3",
+      };
+    }
+  }
+  if (hasOwn("pitch")) {
+    if (
+      typeof snapDoc.pitch !== "number" ||
+      !Number.isInteger(snapDoc.pitch) ||
+      snapDoc.pitch < 0 ||
+      snapDoc.pitch > 255
+    ) {
+      return {
+        ok: false,
+        code: "invalid_snapshot",
+        reason: "Snapshot v_ver 3 field 'pitch' must be an integer 0..255",
+      };
+    }
+  }
+  if (hasOwn("fb2")) {
+    const expectedFb2Bytes = snapProfile === XOCHIP_PROFILE_ID ? (hires ? 1024 : 256) : 0;
+    if (!isStrictHexBytes(snapDoc.fb2, expectedFb2Bytes)) {
+      return {
+        ok: false,
+        code: "invalid_snapshot",
+        reason:
+          expectedFb2Bytes === 0
+            ? `Snapshot v_ver 3 field 'fb2' must be empty for profile '${snapProfile}'`
+            : `Snapshot v_ver 3 field 'fb2' must be ${expectedFb2Bytes} bytes of even-length hex`,
+      };
+    }
+  }
+  if (hasOwn("rpl") && !isStrictHexBytes(snapDoc.rpl, 16)) {
+    return {
+      ok: false,
+      code: "invalid_snapshot",
+      reason: "Snapshot v_ver 3 field 'rpl' must be 16 bytes of even-length hex",
+    };
+  }
+  if (hasOwn("audio_pattern") && !isStrictHexBytes(snapDoc.audio_pattern, 16)) {
+    return {
+      ok: false,
+      code: "invalid_snapshot",
+      reason: "Snapshot v_ver 3 field 'audio_pattern' must be 16 bytes of even-length hex",
+    };
+  }
+  return { ok: true };
 }
 
 function parseKeyCode(key) {
@@ -155,8 +335,15 @@ export function createChip8Adapter({
   host = null,
   descriptor = CHIP8_SYSTEM_DESCRIPTOR,
   executionTier = null,
+  profileId = null,
 } = {}) {
-  const desc = descriptor ?? CHIP8_SYSTEM_DESCRIPTOR;
+  const baseDesc = descriptor ?? CHIP8_SYSTEM_DESCRIPTOR;
+  if (profileId !== null && !SUPPORTED_PROFILE_SET.has(profileId)) {
+    throw new RangeError(
+      `Unsupported CHIP-8 profile: '${String(profileId)}' (supported: ${CHIP8_SUPPORTED_PROFILES.join(", ")})`,
+    );
+  }
+  const lockedProfile = profileId !== null ? profileId : null;
   const tier =
     typeof executionTier === "string" && executionTier.trim()
       ? executionTier.trim().slice(0, 32)
@@ -164,6 +351,7 @@ export function createChip8Adapter({
         ? host.executionTier.trim().slice(0, 32)
         : "roc-unattached";
 
+  let activeProfileId = lockedProfile ?? (SUPPORTED_PROFILE_SET.has(baseDesc.profileId) ? baseDesc.profileId : CHIP8_PROFILE_ID);
   let loaded = false;
   let paused = true;
   let cartId = "";
@@ -174,6 +362,15 @@ export function createChip8Adapter({
   let lastErrorCode = null;
   let cachedRecords = null;
   let frameDirty = false;
+
+  function currentDescriptor() {
+    if (activeProfileId === CHIP8_PROFILE_ID && baseDesc !== CHIP8_SYSTEM_DESCRIPTOR) {
+      return baseDesc;
+    }
+    const width = typeof cachedRecords?.fb_w === "number" ? cachedRecords.fb_w : undefined;
+    const height = typeof cachedRecords?.fb_h === "number" ? cachedRecords.fb_h : undefined;
+    return buildChip8Descriptor(activeProfileId, { width, height });
+  }
 
   function hasHost() {
     return Boolean(
@@ -205,12 +402,21 @@ export function createChip8Adapter({
   }
 
   function validate(romBytes, opts = {}) {
-    const profileId = opts?.profileId ?? CHIP8_PROFILE_ID;
-    if (profileId !== "" && profileId !== CHIP8_PROFILE_ID) {
+    const rawProf = opts?.profileId ?? activeProfileId ?? CHIP8_PROFILE_ID;
+    const resolvedProf = rawProf === "" ? CHIP8_PROFILE_ID : rawProf;
+    const spec = getProfileSpec(resolvedProf);
+    if (!spec) {
       return {
         ok: false,
         code: "unsupported_profile",
-        reason: `Profile '${String(profileId)}' is not supported yet (pending #31680 conformance)`,
+        reason: `Profile '${String(rawProf)}' is not supported (supported: ${CHIP8_SUPPORTED_PROFILES.join(", ")})`,
+      };
+    }
+    if (lockedProfile && resolvedProf !== lockedProfile) {
+      return {
+        ok: false,
+        code: "profile_mismatch",
+        reason: `Adapter is locked to profile '${lockedProfile}', cannot validate '${resolvedProf}'`,
       };
     }
     if (!(romBytes instanceof Uint8Array)) {
@@ -227,11 +433,11 @@ export function createChip8Adapter({
         reason: "CHIP-8 ROM must not be empty",
       };
     }
-    if (romBytes.byteLength > CHIP8_MAX_ROM_BYTES) {
+    if (romBytes.byteLength > spec.maxRomBytes) {
       return {
         ok: false,
         code: "rom_too_large",
-        reason: `CHIP-8 ROM is ${romBytes.byteLength} bytes; max base size is ${CHIP8_MAX_ROM_BYTES} bytes`,
+        reason: `${spec.displayName} ROM is ${romBytes.byteLength} bytes; max size is ${spec.maxRomBytes} bytes`,
       };
     }
     const digest = sha256Hex(romBytes);
@@ -247,7 +453,7 @@ export function createChip8Adapter({
       ok: true,
       digest,
       sizeBytes: romBytes.byteLength,
-      profileId: CHIP8_PROFILE_ID,
+      profileId: spec.profileId,
     };
   }
 
@@ -261,17 +467,18 @@ export function createChip8Adapter({
       return missingHostResult();
     }
     const t0 = typeof performance !== "undefined" ? performance.now() : 0;
+    const spec = getProfileSpec(check.profileId) ?? CHIP8_PROFILE_LIMITS.chip8;
     const nextCartId =
       typeof opts?.cartId === "string" && opts.cartId.trim()
         ? opts.cartId.trim()
         : `${CHIP8_SYSTEM_ID}/custom`;
-    const tickrate = clampTickrate(opts?.tickrate);
+    const tickrate = clampTickrate(opts?.tickrate ?? spec.defaultTickrate);
     const cmd = JSON.stringify({
       kind: "LoadHex",
       hex: bytesToUpperHex(romBytes),
       id: nextCartId,
       digest: check.digest,
-      profile: CHIP8_PROFILE_ID,
+      profile: check.profileId,
       tickrate,
     });
     host.dispatch(cmd);
@@ -285,6 +492,19 @@ export function createChip8Adapter({
         reason: `Game.roc refused cartridge load (${err})`,
       };
     }
+    if (
+      rec?.has_cart !== true ||
+      rec?.cart_id !== nextCartId ||
+      rec?.cart_profile !== check.profileId
+    ) {
+      lastErrorCode = "load_failed";
+      return {
+        ok: false,
+        code: "load_failed",
+        reason: `Game.roc did not confirm cartridge load for '${nextCartId}' (${check.profileId})`,
+      };
+    }
+    activeProfileId = check.profileId;
     loaded = true;
     paused = true;
     cartId = nextCartId;
@@ -298,7 +518,7 @@ export function createChip8Adapter({
       ok: true,
       cartId,
       digest: cartDigest,
-      profileId: CHIP8_PROFILE_ID,
+      profileId: activeProfileId,
       sizeBytes: pinnedRom.byteLength,
       tickrate,
       records: rec,
@@ -423,10 +643,14 @@ export function createChip8Adapter({
     if (rec) {
       loaded = Boolean(rec.has_cart);
       paused = !rec.running;
+      if (typeof rec.cart_profile === "string" && SUPPORTED_PROFILE_SET.has(rec.cart_profile)) {
+        activeProfileId = rec.cart_profile;
+      }
       if (!loaded) {
         cartId = "";
         cartDigest = "";
         pinnedRom = null;
+        if (lockedProfile) activeProfileId = lockedProfile;
       }
     }
     frameDirty = true;
@@ -435,11 +659,14 @@ export function createChip8Adapter({
 
   function getFrame() {
     const rawView = hasHost() && typeof host.view === "function" ? host.view() : null;
+    const spec = getProfileSpec(activeProfileId) ?? CHIP8_PROFILE_LIMITS.chip8;
+    const width = typeof cachedRecords?.fb_w === "number" ? cachedRecords.fb_w : spec.width;
+    const height = typeof cachedRecords?.fb_h === "number" ? cachedRecords.fb_h : spec.height;
     const dirty = frameDirty;
     frameDirty = false;
     return {
-      width: 64,
-      height: 32,
+      width,
+      height,
       format: "screen-json-v1",
       dirty,
       view: rawView,
@@ -457,7 +684,7 @@ export function createChip8Adapter({
     frameDirty = true;
     lastErrorCode = null;
     const rec = refreshRecords();
-    return { ok: true, cartId, digest: cartDigest, records: rec };
+    return { ok: true, cartId, digest: cartDigest, profileId: activeProfileId, records: rec };
   }
 
   function eject() {
@@ -470,6 +697,7 @@ export function createChip8Adapter({
     cartId = "";
     cartDigest = "";
     pinnedRom = null;
+    activeProfileId = lockedProfile ?? CHIP8_PROFILE_ID;
     frameCount = 0;
     frameDirty = true;
     lastErrorCode = null;
@@ -485,12 +713,19 @@ export function createChip8Adapter({
     if (typeof vmSnapshot !== "string" || !vmSnapshot.trim()) {
       return { ok: false, code: "snapshot_failed", reason: "VM host returned empty snapshot" };
     }
+    const snapDoc = parseJsonObject(vmSnapshot);
+    const stateVersion =
+      snapDoc && (snapDoc.v_ver === 2 || snapDoc.v_ver === 3)
+        ? snapDoc.v_ver
+        : activeProfileId === CHIP8_PROFILE_ID
+          ? 2
+          : CHIP8_SAVE_STATE_VERSION;
     const envelope = createSaveEnvelope({
       systemId: CHIP8_SYSTEM_ID,
-      profileId: CHIP8_PROFILE_ID,
+      profileId: activeProfileId,
       cartId,
       sha256: cartDigest,
-      stateVersion: CHIP8_SAVE_STATE_VERSION,
+      stateVersion,
       payload: { vmSnapshot },
     });
     return { ok: true, envelope };
@@ -501,19 +736,30 @@ export function createChip8Adapter({
     const expected = loaded
       ? {
           systemId: CHIP8_SYSTEM_ID,
-          profileId: CHIP8_PROFILE_ID,
+          profileId: activeProfileId,
           sha256: cartDigest,
           cartId,
         }
-      : {
-          systemId: CHIP8_SYSTEM_ID,
-          profileId: CHIP8_PROFILE_ID,
-        };
+      : lockedProfile
+        ? {
+            systemId: CHIP8_SYSTEM_ID,
+            profileId: lockedProfile,
+          }
+        : {
+            systemId: CHIP8_SYSTEM_ID,
+          };
     const check = validateSaveEnvelope(envelope, expected);
     if (!check.ok) {
       return check;
     }
     const v = check.value;
+    if (!SUPPORTED_PROFILE_SET.has(v.profileId)) {
+      return {
+        ok: false,
+        code: "unsupported_profile",
+        reason: `Envelope profile '${String(v.profileId)}' is not supported`,
+      };
+    }
     if (v.stateVersion > CHIP8_SAVE_STATE_VERSION) {
       return {
         ok: false,
@@ -537,29 +783,51 @@ export function createChip8Adapter({
         reason: "payload.vmSnapshot is not valid JSON",
       };
     }
-    if (snapDoc.v_ver !== 1 && snapDoc.v_ver !== 2) {
+    if (snapDoc.v_ver !== 1 && snapDoc.v_ver !== 2 && snapDoc.v_ver !== 3) {
       return {
         ok: false,
         code: "unsupported_snapshot_version",
-        reason: `Snapshot v_ver '${String(snapDoc.v_ver)}' is not supported (expected 1 or 2)`,
+        reason: `Snapshot v_ver '${String(snapDoc.v_ver)}' is not supported (expected 1, 2, or 3)`,
       };
     }
-    const snapProfile = snapDoc.v_ver === 2 ? (snapDoc.cart_profile ?? "chip8") : "chip8";
-    if (snapProfile !== "" && snapProfile !== CHIP8_PROFILE_ID) {
+    const rawSnapProfile = snapDoc.v_ver >= 2 ? (snapDoc.cart_profile ?? "chip8") : "chip8";
+    const snapProfile = rawSnapProfile === "" ? "chip8" : rawSnapProfile;
+    const snapSpec = getProfileSpec(snapProfile);
+    if (!snapSpec) {
       return {
         ok: false,
         code: "unsupported_profile",
-        reason: `Snapshot profile '${String(snapProfile)}' is not supported (pending #31680 conformance)`,
+        reason: `Snapshot profile '${String(rawSnapProfile)}' is not supported`,
       };
+    }
+    if ((loaded || lockedProfile) && snapProfile !== activeProfileId) {
+      return {
+        ok: false,
+        code: "profile_mismatch",
+        reason: `Snapshot profile '${snapProfile}' does not match active profile '${activeProfileId}'`,
+      };
+    }
+    if (snapProfile !== v.profileId) {
+      return {
+        ok: false,
+        code: "profile_mismatch",
+        reason: `Snapshot profile '${snapProfile}' does not match envelope profile '${v.profileId}'`,
+      };
+    }
+    if (snapDoc.v_ver === 3) {
+      const v3Check = validateV3SnapshotFields(snapDoc, snapProfile);
+      if (!v3Check.ok) {
+        return v3Check;
+      }
     }
     let decodedCartRom = null;
     if (
-      snapDoc.v_ver === 2 &&
+      snapDoc.v_ver >= 2 &&
       snapDoc.cart_rom !== undefined &&
       snapDoc.cart_rom !== null &&
       snapDoc.cart_rom !== ""
     ) {
-      const romCheck = decodeRomHex(snapDoc.cart_rom);
+      const romCheck = decodeRomHex(snapDoc.cart_rom, snapSpec.maxRomBytes);
       if (!romCheck.ok) {
         return romCheck;
       }
@@ -579,12 +847,14 @@ export function createChip8Adapter({
     loaded = nextLoaded;
     paused = !rec?.running;
     if (nextLoaded) {
+      activeProfileId = snapProfile;
       cartId = v.cartId;
       cartDigest = v.sha256;
       if (decodedCartRom) {
         pinnedRom = decodedCartRom;
       }
     } else {
+      activeProfileId = lockedProfile ?? CHIP8_PROFILE_ID;
       cartId = "";
       cartDigest = "";
       pinnedRom = null;
@@ -595,18 +865,21 @@ export function createChip8Adapter({
   }
 
   function getDiagnostics() {
+    const desc = currentDescriptor();
     const rec = cachedRecords;
     const rawErr = lastErrorCode ?? (rec?.error ? String(rec.error) : null);
     const safeErr = rawErr ? rawErr.slice(0, 64) : null;
+    const memBytes =
+      typeof rec?.mem_size === "number" ? rec.mem_size : desc.limits.maxMemoryBytes;
     return {
       runtimeId: desc.runtimeId,
       systemId: desc.systemId,
-      profileId: desc.profileId,
+      profileId: activeProfileId,
       guestHash: cartDigest || null,
       executionTier: tier,
       frameCount,
       loadMs: Number(loadMs.toFixed(3)),
-      memBytes: CHIP8_MEM_BYTES,
+      memBytes,
       cycles: typeof rec?.cycles === "number" ? rec.cycles : 0,
       pc: typeof rec?.pc === "number" ? rec.pc : 0x200,
       timers: typeof rec?.dt === "number" ? rec.dt : 0,
@@ -621,7 +894,7 @@ export function createChip8Adapter({
   }
 
   return Object.freeze({
-    describe: () => desc,
+    describe: currentDescriptor,
     validate,
     load,
     runFrame,

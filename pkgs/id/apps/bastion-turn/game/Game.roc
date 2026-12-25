@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 import bastion.Bastion
 import rogue.RunHistory
@@ -339,9 +340,6 @@ prune_dead_enemies = |enemies| List.keep_if(enemies, |e| e.hp > 0)
 
 living_mechs : List(Mech) -> List(Mech)
 living_mechs = |mechs| List.keep_if(mechs, |u| u.hp > 0)
-
-sat_sub : U64, U64 -> U64
-sat_sub = |a, b| if a > b { a - b } else { 0 }
 
 sat_add : U64, U64 -> U64
 sat_add = |a, b| {
@@ -688,7 +686,7 @@ displace_enemy = |m, target_id, dir| {
             ny = enemy.y + d.dy
             if !in_bounds(nx, ny) {
                 # Rim wall collision -> +1 bump damage
-                hurt = { ..enemy, hp: sat_sub(enemy.hp, 1) }
+                hurt = { ..enemy, hp: RocNum.sub_floor(enemy.hp, 1) }
                 killed = hurt.hp == 0
                 t0 = m.tactics
                 t1 = { ..t0, bump_damage: t0.bump_damage + 1, enemies_defeated: t0.enemies_defeated + (if killed { 1 } else { 0 }) }
@@ -700,7 +698,7 @@ displace_enemy = |m, target_id, dir| {
                 hit_other_enemy = enemy_at(m.enemies, nx, ny)
                 hit_mech = mech_at(m.mechs, nx, ny)
                 if dest_tile == Wall {
-                    hurt = { ..enemy, hp: sat_sub(enemy.hp, 1) }
+                    hurt = { ..enemy, hp: RocNum.sub_floor(enemy.hp, 1) }
                     killed = hurt.hp == 0
                     t0 = m.tactics
                     t1 = { ..t0, bump_damage: t0.bump_damage + 1, enemies_defeated: t0.enemies_defeated + (if killed { 1 } else { 0 }) }
@@ -708,7 +706,7 @@ displace_enemy = |m, target_id, dir| {
                     msg = "${enemy.name} crashed into wall # (+1 bump${if killed { ", DESTROYED" } else { "" }})."
                     { model: { ..m, enemies: prune_dead_enemies(update_enemy(m.enemies, hurt)), tactics: t1, score: sc }, msg }
                 } else if is_structure(dest_tile) {
-                    hurt = { ..enemy, hp: sat_sub(enemy.hp, 1) }
+                    hurt = { ..enemy, hp: RocNum.sub_floor(enemy.hp, 1) }
                     killed = hurt.hp == 0
                     m_dmg = damage_structure(m, nx, ny, "collision_bump")
                     t0 = m_dmg.tactics
@@ -719,8 +717,8 @@ displace_enemy = |m, target_id, dir| {
                 } else {
                     match (hit_other_enemy, hit_mech) {
                         (Ok(other), _) => {
-                            hurt_a = { ..enemy, hp: sat_sub(enemy.hp, 1) }
-                            hurt_b = { ..other, hp: sat_sub(other.hp, 1) }
+                            hurt_a = { ..enemy, hp: RocNum.sub_floor(enemy.hp, 1) }
+                            hurt_b = { ..other, hp: RocNum.sub_floor(other.hp, 1) }
                             kills = (if hurt_a.hp == 0 { 1.U64 } else { 0.U64 }) + (if hurt_b.hp == 0 { 1.U64 } else { 0.U64 })
                             t0 = m.tactics
                             t1 = {
@@ -736,9 +734,9 @@ displace_enemy = |m, target_id, dir| {
                             { model: { ..m, enemies: es2, tactics: t1, score: sc }, msg }
                         }
                         (_, Ok(mech)) => {
-                            hurt_e = { ..enemy, hp: sat_sub(enemy.hp, 1) }
+                            hurt_e = { ..enemy, hp: RocNum.sub_floor(enemy.hp, 1) }
                             m_dmg = if mech.braced { 0 } else { 1 }
-                            hurt_u = { ..mech, hp: sat_sub(mech.hp, m_dmg) }
+                            hurt_u = { ..mech, hp: RocNum.sub_floor(mech.hp, m_dmg) }
                             killed = hurt_e.hp == 0
                             t0 = m.tactics
                             t1 = { ..t0, bump_damage: t0.bump_damage + 1, enemies_defeated: t0.enemies_defeated + (if killed { 1 } else { 0 }) }
@@ -762,7 +760,7 @@ displace_enemy = |m, target_id, dir| {
                             t_redir = if redirected { { ..m.tactics, redirects: m.tactics.redirects + 1 } } else { m.tactics }
                             match dest_tile {
                                 Flood => {
-                                    hurt = { ..moved, hp: sat_sub(moved.hp, 2) }
+                                    hurt = { ..moved, hp: RocNum.sub_floor(moved.hp, 2) }
                                     killed = hurt.hp == 0
                                     t1 = {
                                         ..t_redir,
@@ -775,7 +773,7 @@ displace_enemy = |m, target_id, dir| {
                                 }
                                 Chasm => {
                                     is_boss = enemy.kind == Dreadnought
-                                    hurt = if is_boss { { ..moved, hp: sat_sub(moved.hp, 3) } } else { { ..moved, hp: 0 } }
+                                    hurt = if is_boss { { ..moved, hp: RocNum.sub_floor(moved.hp, 3) } } else { { ..moved, hp: 0 } }
                                     killed = hurt.hp == 0
                                     t1 = {
                                         ..t_redir,
@@ -809,24 +807,24 @@ damage_structure = |m, x, y, cause| {
     t = tile_at(m.tiles, x, y)
     match t {
         Building(hp) => {
-            next_hp = sat_sub(hp, 1)
+            next_hp = RocNum.sub_floor(hp, 1)
             next_tile = if next_hp == 0 { Floor } else { Building(next_hp) }
             {
                 ..m,
                 tiles: set_tile(m.tiles, x, y, next_tile),
-                grid_power: sat_sub(m.grid_power, 1),
+                grid_power: RocNum.sub_floor(m.grid_power, 1),
                 tactics: { ..m.tactics, grid_hits: m.tactics.grid_hits + 1 },
                 last_cause: cause,
                 last_pos: { x, y },
             }
         }
         Core(hp) => {
-            next_hp = sat_sub(hp, 1)
+            next_hp = RocNum.sub_floor(hp, 1)
             next_tile = if next_hp == 0 { Floor } else { Core(next_hp) }
             {
                 ..m,
                 tiles: set_tile(m.tiles, x, y, next_tile),
-                grid_power: sat_sub(m.grid_power, 1),
+                grid_power: RocNum.sub_floor(m.grid_power, 1),
                 tactics: { ..m.tactics, grid_hits: m.tactics.grid_hits + 1 },
                 last_cause: cause,
                 last_pos: { x, y },
@@ -884,13 +882,13 @@ resolve_end_turn = |m| {
                     } else {
                         match (hit_mech, hit_other) {
                             (Ok(u), _) => {
-                                dmg = if u.braced { sat_sub(enemy.atk_dmg, 1) } else { enemy.atk_dmg }
-                                u1 = { ..u, hp: sat_sub(u.hp, dmg) }
+                                dmg = if u.braced { RocNum.sub_floor(enemy.atk_dmg, 1) } else { enemy.atk_dmg }
+                                u1 = { ..u, hp: RocNum.sub_floor(u.hp, dmg) }
                                 note = "${enemy.name} hit ${u.name} for ${dmg.to_str()}${if u.braced { " (braced)" } else { "" }}"
                                 { model: { ..cur_m, mechs: update_mech(cur_m.mechs, u1), last_cause: cause, last_pos: { x: u.x, y: u.y } }, notes: List.append(acc.notes, note) }
                             }
                             (_, Ok(other)) => {
-                                o1 = { ..other, hp: sat_sub(other.hp, enemy.atk_dmg) }
+                                o1 = { ..other, hp: RocNum.sub_floor(other.hp, enemy.atk_dmg) }
                                 killed = o1.hp == 0
                                 t1 = {
                                     ..cur_m.tactics,
@@ -916,7 +914,7 @@ resolve_end_turn = |m| {
         match enemy_at(acc.model.enemies, pt.x, pt.y) {
             Err(_) => acc
             Ok(e) => {
-                e1 = { ..e, hp: sat_sub(e.hp, 1) }
+                e1 = { ..e, hp: RocNum.sub_floor(e.hp, 1) }
                 killed = e1.hp == 0
                 t1 = {
                     ..acc.model.tactics,
@@ -945,7 +943,7 @@ resolve_end_turn = |m| {
     breaching = m_turn.turn >= breach_turn(m_turn.sector) and !List.is_empty(m_turn.enemies)
     m1 =
         if breaching {
-            { ..m_turn, grid_power: sat_sub(m_turn.grid_power, 1), last_cause: "lock_breach" }
+            { ..m_turn, grid_power: RocNum.sub_floor(m_turn.grid_power, 1), last_cause: "lock_breach" }
         } else {
             m_turn
         }
@@ -1043,7 +1041,7 @@ count_structures = |tiles|
 handle_sector_cleared : Model, Str -> Model
 handle_sector_cleared = |m, summary| {
     saved = count_structures(m.tiles)
-    speed_bonus = sat_sub(par_turns(m.sector), m.turn) * 10
+    speed_bonus = RocNum.sub_floor(par_turns(m.sector), m.turn) * 10
     bonus = 100 + m.grid_power * 20 + saved * 15 + speed_bonus + m.ascension * 50
     speed_note = if speed_bonus > 0 { " (incl +${speed_bonus.to_str()} speed bonus)" } else { "" }
     new_score = sat_add(m.score, bonus)
@@ -1191,7 +1189,7 @@ canonical_cmd = |tokens| {
     cmd = List.get(tokens, 0) ?? ""
     arg1 = List.get(tokens, 1) ?? ""
     arg2 = List.get(tokens, 2) ?? ""
-    argc = sat_sub(List.len(tokens), 1)
+    argc = RocNum.sub_floor(List.len(tokens), 1)
     dir_word = |raw|
         match parse_dir(raw) {
             Ok(dir) => dir_label(dir)
@@ -1332,7 +1330,7 @@ apply_tokens = |m, tokens| {
     cmd = List.get(tokens, 0) ?? ""
     arg1 = List.get(tokens, 1) ?? ""
     arg2 = List.get(tokens, 2) ?? ""
-    argc = sat_sub(List.len(tokens), 1)
+    argc = RocNum.sub_floor(List.len(tokens), 1)
     if argc > allowed_args(cmd) {
         { ..m, inspect: "", notice: "Too many words for '${cmd}' - nothing done. Usage: ${usage_for(cmd)}" }
     } else {
@@ -1558,7 +1556,7 @@ cmd_hint = |m| {
         } else {
             "Hint: push enemies into ~ flood / ^ chasm or off their intent line; Mortar arcs over buildings. 'route' shows the flood-lock path, 'legend' the symbols."
         }
-    spent = if m.phase == "in_progress" { sat_sub(m.hints_left, 1) } else { m.hints_left }
+    spent = if m.phase == "in_progress" { RocNum.sub_floor(m.hints_left, 1) } else { m.hints_left }
     suffix = if m.phase == "in_progress" { " (${spent.to_str()} hint(s) left this sector)" } else { "" }
     { ..m, inspect: "", hints_left: spent, notice: "${text}${suffix}" }
     }
@@ -1631,7 +1629,7 @@ cmd_route = |m| {
         }
         Err(_) => "Bastion.route: no evacuation route within remaining lock turns."
     }
-    spent = if m.phase == "in_progress" { sat_sub(m.hints_left, 1) } else { m.hints_left }
+    spent = if m.phase == "in_progress" { RocNum.sub_floor(m.hints_left, 1) } else { m.hints_left }
     suffix = if m.phase == "in_progress" { " (${spent.to_str()} hint(s) left this sector)" } else { "" }
     { ..m, inspect: "", hints_left: spent, notice: "${text}${suffix}" }
     }
@@ -1792,7 +1790,7 @@ cmd_fire = |m, arg1|
                             match find_ray_enemy(u.x + d.dx, u.y + d.dy, d.dx, d.dy, range, is_arc, m.tiles, m.enemies) {
                                 Err(_) => { ..m_spent, notice: "${u.name} fired ${dir_label(dir)} — no target hit." }
                                 Ok(e) => {
-                                    hurt = { ..e, hp: sat_sub(e.hp, u.dmg) }
+                                    hurt = { ..e, hp: RocNum.sub_floor(e.hp, u.dmg) }
                                     killed = hurt.hp == 0
                                     t1 = {
                                         ..m_spent.tactics,
@@ -2256,7 +2254,7 @@ render_grid = |m| {
 grid_bar : U64, U64 -> Str
 grid_bar = |cur, max_gp| {
     filled = Str.join_with(List.repeat("#", cur), "")
-    empty = Str.join_with(List.repeat("-", sat_sub(max_gp, cur)), "")
+    empty = Str.join_with(List.repeat("-", RocNum.sub_floor(max_gp, cur)), "")
     "[${filled}${empty}]"
 }
 

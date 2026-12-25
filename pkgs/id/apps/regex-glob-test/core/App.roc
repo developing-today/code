@@ -1,3 +1,4 @@
+import lib.RocNum
 import kit.Commands
 import kit.Panel
 import graph.Graph
@@ -283,9 +284,6 @@ run_raw = |model, raw, depth| {
         }
     }
 }
-
-sub_floor : U64, U64 -> U64
-sub_floor = |a, b| if a > b { a - b } else { 0 }
 
 ## Reset never drops presets, pin, seed or banked score. In a round it
 ## restarts the starter for one try; after a loss it retries for 50 points.
@@ -814,7 +812,7 @@ next_round = |model| {
 pay_cost : Model, U64 -> Model
 pay_cost = |model, amount| {
     if model.score >= amount {
-        { ..model, score: model.score - amount, campaign_score: sub_floor(model.campaign_score, amount) }
+        { ..model, score: model.score - amount, campaign_score: RocNum.sub_floor(model.campaign_score, amount) }
     } else {
         { ..model, score: 0, campaign_score: 0, debt: model.debt + (amount - model.score) }
     }
@@ -876,7 +874,7 @@ run_suite_game = |model| match parse(model.wb_pattern) {
         passed = List.count_if(results, |r| r.pass)
         total = List.len(results)
         all_ok = passed == total
-        left = sub_floor(model.attempts_left, 1)
+        left = RocNum.sub_floor(model.attempts_left, 1)
         gain = if all_ok { 100 + 25 * left } else { 0 }
         debt_paid = if gain < model.debt { gain } else { model.debt }
         net_gain = gain - debt_paid

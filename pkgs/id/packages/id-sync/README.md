@@ -175,3 +175,7 @@ an initial stamp at tick 0). Use `advance` for a new local event, `reserve` to
 allocate a bounded inclusive batch (`Err(EmptyBatch)` or `Err(Exhausted)`),
 `receive` when observing a remote event, and `compare`, `is_before`, `is_after`,
 or `max` to order stamps. Exhausted clocks return `Err(Exhausted)`.
+
+`Watermark` tracks how far a replica has applied a remote log: `advance` and
+`observe_target` never move backward, `lag` and `progress_bps` report how far
+behind it is, and `cluster_floor` is the safe compaction floor across peers.

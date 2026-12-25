@@ -1,6 +1,6 @@
 ## Overflow-safe unsigned interval clamping, intersection, and basis-point scaling.
 Clamp := {}.{
-    Range := { low : U64, high : U64 }.{}
+    Range : { low : U64, high : U64 }
 
     u64_max : U64
     u64_max = 18446744073709551615

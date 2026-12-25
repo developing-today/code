@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 import lib.Pointer
 import rng.Rng
@@ -153,11 +154,8 @@ deal = |puzzle, tries| {
     }
 }
 
-gap : U64, U64 -> U64
-gap = |a, b| if a > b { a - b } else { b - a }
-
 adjacent : U64, U64 -> Bool
-adjacent = |a, b| a != b and gap(a % side, b % side) <= 1 and gap(a / side, b / side) <= 1
+adjacent = |a, b| a != b and RocNum.abs_diff(a % side, b % side) <= 1 and RocNum.abs_diff(a / side, b / side) <= 1
 
 die_bit : U64 -> U64
 die_bit = |die| U64.shl_wrap(1, die.to_u8_wrap())
@@ -625,7 +623,6 @@ restore = |text| HistorySave.restore(text, init, |m, line| update(m, 0, line), |
 
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
-
 
 # --- tests -------------------------------------------------------------------------
 

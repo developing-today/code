@@ -10,7 +10,7 @@ Drop the clock (`uart 115200 8 e 2`) and the app reports the frame length, frame
 
 Every figure is exact integer arithmetic over the frame length: hundredths of a microsecond for frame time, whole bytes for throughput, hundredths of a second for the transfer, the nearest whole oversampling divider, and the baud error in hundredths of a percent rounded half up away from zero. Nothing passes through floating point, and a rejected command leaves the previous plan in place.
 
-`example` shows the figures above and `reset` clears the plan. The WebAssembly, world, stdio and line hosts run the same Roc logic, and the app uses no network services.
+`example` shows the figures above. `reset` abandons any live round but preserves the plan, bank, campaign and hint debt, and rotates the challenge questions to a new variant, so it cannot be used to farm hints or replay the same paper. The WebAssembly, world, stdio and line hosts run the same Roc logic, and the app uses no network services.
 
 ## Oracle
 
@@ -32,18 +32,35 @@ Source layout: `core/` (`App.roc`, `main.roc`), `program/` (`main.roc`, `build.s
 
 Type `play` for an 8-round challenge over this calculator's own maths:
 guess the exact whole-number answer (`guess <n>` or a bare number, or move
-the pick with `+`/`-` and commit with `guess`). Three tries a round, three
-lives a campaign; one `hint` a round shaves 15 off the award, streaks
-raise it, and a wrong guess ends the streak. An invalid guess (not a whole
-number from 1 to 1,000,000, or extra words) is refused and uses no try.
-`score` shows the standing, `quit` leaves keeping the bank and campaign,
-and the calculator pauses while a round is live (`example` included).
-Winning and typing `next` banks the score and starts a harder campaign
-(two tries a round, then one, for a bigger award); a perfect first
-campaign (every answer first try, no hints) scores 2020. Losing and typing
-`next` retries the same campaign with the bank intact. The calculator
-plan survives every restart. Buttons labelled with the verbatim commands
-`example`, `play`, `+`, `-`, `guess`, `hint`, `next`, `quit` and `help`
-are declared for the default-controls deck; text input and the Quake
-terminal drive the same commands. A saved-game line is restore-only:
-typing one is refused, so a win cannot be forged.
+the pick with `+1`/`+10`/`+100`/`+1000`/`+10000` and the matching `-`
+steps, then commit with `guess` — a button-only win is feasible). Three
+tries a round, three lives a campaign; streaks raise the award and a
+wrong guess ends the streak. One `hint` a round gives the formula only
+and charges 15 hint debt (capped at 120), repaid out of future awards;
+the debt survives failing the round, `quit`, `reset` and retrying, so a
+hint is never free. An invalid guess (not a whole number from 1 to
+1,000,000, or extra words) and any other junk are refused with a notice
+and change nothing. Commands are case-insensitive. `score` shows the
+standing, `quit` leaves keeping the bank, campaign and debt, and while a
+round is live the calculator is paused and its figures are hidden (they
+would be an answer oracle), `example` included. Winning shows an S–F
+grade against the campaign's perfect score; typing `next` banks the
+score and starts a harder campaign (two tries a round, then one, for a
+bigger award), while losing and typing `next` retries the same campaign
+with the bank intact. A perfect first campaign (every answer first try,
+no hints) scores 2020, grade S. The seed picks one of four question
+variants (seed 0 is the legacy paper) and `quit`, `reset` and `next`
+rotate it, so the worked example above is not necessarily a round's
+answer and a replay is never the same paper. The calculator plan
+survives every restart. Buttons are state-aware and labelled with the
+verbatim commands for the current state — `Buttons: [example] [play]
+[score] [help]` when idle, `[guess]` plus the pick steps, `[hint]`
+(while unused), `[score] [quit] [help]` during a round, `[next]
+[example] [score] [quit] [help]` after a finish — declared for the
+default-controls deck; text input and the Quake terminal drive the same
+commands. A saved-game line is restore-only: typing one is refused, and
+restore rejects states outside the reachable bounds (score beyond the
+perfect score for the rounds completed, more than one hint, a streak
+longer than the rounds completed, debt that is not a multiple of 15 up
+to the cap), so a win cannot be forged. Legacy snapshots without
+bank/campaign or variant/debt fields restore exactly.
