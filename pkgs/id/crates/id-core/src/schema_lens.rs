@@ -619,12 +619,11 @@ impl SchemaPlan {
                     WireStep::Remove { field, default } => RemoveLens::new(&field, default)
                         .map(SchemaStep::Remove)
                         .map_err(SchemaStepError::Field),
-                    WireStep::Convert { field, pairs } => ConvertLens::new(
-                        &field,
-                        pairs.into_iter().map(Into::into).collect(),
-                    )
-                    .map(SchemaStep::Convert)
-                    .map_err(SchemaStepError::Field),
+                    WireStep::Convert { field, pairs } => {
+                        ConvertLens::new(&field, pairs.into_iter().map(Into::into).collect())
+                            .map(SchemaStep::Convert)
+                            .map_err(SchemaStepError::Field)
+                    }
                 };
                 result.map_err(|reason| PlanWireError::InvalidStep { index, reason })
             })
@@ -1425,10 +1424,7 @@ mod tests {
     #[test]
     fn defaults_are_bounded() {
         let big = Value::String("x".repeat(MAX_DEFAULT_BYTES));
-        assert_eq!(
-            AddLens::new("a", big.clone()),
-            Err(FieldLensError::InvalidDeclaration)
-        );
+        assert_eq!(AddLens::new("a", big), Err(FieldLensError::InvalidDeclaration));
         assert_eq!(
             RemoveLens::new("", json!(null)),
             Err(FieldLensError::InvalidDeclaration)
@@ -1489,7 +1485,7 @@ mod tests {
         let two: Value = serde_json::from_str(r#"{"b":[true,null],"a":1}"#).unwrap();
         let add = AddLens::new("x", one.clone()).unwrap().lens_hash();
         assert_eq!(add, AddLens::new("x", two).unwrap().lens_hash());
-        assert_ne!(add, RemoveLens::new("x", one.clone()).unwrap().lens_hash());
+        assert_ne!(add, RemoveLens::new("x", one).unwrap().lens_hash());
         assert_ne!(add, AddLens::new("x", json!({"a":1})).unwrap().lens_hash());
         assert_ne!(
             AddLens::new("x", json!("1")).unwrap().lens_hash(),
