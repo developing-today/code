@@ -116,29 +116,80 @@ const CORE_ERROR_CODES = Object.freeze({
   10: "invalid_instruction",
 });
 
+const ARRAY_BUFFER_BYTE_LENGTH_GET = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  "byteLength"
+)?.get;
+const ARRAY_BUFFER_DETACHED_GET = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  "detached"
+)?.get;
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG_GET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER_GET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  "buffer"
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET_GET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  "byteOffset"
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH_GET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  "byteLength"
+)?.get;
+
 function toBytes(input) {
-  if (input instanceof Uint8Array) {
-    if (input.buffer && input.buffer.detached) return null;
-    return input;
-  }
-  if (input instanceof ArrayBuffer) {
-    if (input.detached) return null;
-    try {
-      return new Uint8Array(input);
-    } catch {
-      return null;
+  try {
+    if (ArrayBuffer.isView(input) && input instanceof Uint8Array) {
+      if (TYPED_ARRAY_TAG_GET && TYPED_ARRAY_TAG_GET.call(input) !== "Uint8Array") {
+        return null;
+      }
+      const obsBuf = input.buffer;
+      const realBuf = TYPED_ARRAY_BUFFER_GET ? TYPED_ARRAY_BUFFER_GET.call(input) : obsBuf;
+      if (!obsBuf || obsBuf !== realBuf) return null;
+      if (obsBuf.detached) return null;
+      if (ARRAY_BUFFER_DETACHED_GET && ARRAY_BUFFER_DETACHED_GET.call(realBuf)) return null;
+      if (ARRAY_BUFFER_BYTE_LENGTH_GET) ARRAY_BUFFER_BYTE_LENGTH_GET.call(realBuf);
+      const byteOffset = TYPED_ARRAY_BYTE_OFFSET_GET
+        ? TYPED_ARRAY_BYTE_OFFSET_GET.call(input)
+        : input.byteOffset;
+      const byteLength = TYPED_ARRAY_BYTE_LENGTH_GET
+        ? TYPED_ARRAY_BYTE_LENGTH_GET.call(input)
+        : input.byteLength;
+      if (
+        input.byteOffset !== byteOffset ||
+        input.byteLength !== byteLength ||
+        input.length !== byteLength
+      ) {
+        return null;
+      }
+      return new Uint8Array(realBuf, byteOffset, byteLength);
     }
+    if (input instanceof ArrayBuffer) {
+      if (ARRAY_BUFFER_BYTE_LENGTH_GET) {
+        ARRAY_BUFFER_BYTE_LENGTH_GET.call(input);
+      }
+      if (input.detached) return null;
+      if (ARRAY_BUFFER_DETACHED_GET && ARRAY_BUFFER_DETACHED_GET.call(input)) return null;
+      return new Uint8Array(input);
+    }
+  } catch {
+    return null;
   }
   return null;
 }
 
 function sliceWasmBytes(coreObj, ptr, len) {
-  if (!coreObj || !coreObj.memory || !coreObj.memory.buffer) return null;
-  const buf = coreObj.memory.buffer;
-  if (buf.detached) return null;
-  if (!Number.isInteger(ptr) || !Number.isInteger(len) || ptr < 0 || len < 0) return null;
-  if (ptr + len > buf.byteLength) return null;
   try {
+    if (!coreObj || !coreObj.memory || !coreObj.memory.buffer) return null;
+    const buf = coreObj.memory.buffer;
+    if (!(buf instanceof ArrayBuffer) || buf.detached) return null;
+    if (!Number.isInteger(ptr) || !Number.isInteger(len) || ptr < 0 || len < 0) return null;
+    if (ptr + len > buf.byteLength) return null;
     return new Uint8Array(buf, ptr, len);
   } catch {
     return null;
@@ -185,7 +236,53 @@ function snapshotPlainValueOnce(val, depth, activeStack, state) {
   activeStack.add(val);
   try {
     if (Array.isArray(val)) {
+      if (Object.getPrototypeOf(val) !== Array.prototype) {
+        return {
+          ok: false,
+          code: "invalid_envelope",
+          reason: "save envelope arrays must have plain Array prototype",
+        };
+      }
+      const lenDesc = Object.getOwnPropertyDescriptor(val, "length");
+      if (
+        !lenDesc ||
+        !Object.hasOwn(lenDesc, "value") ||
+        lenDesc.get !== undefined ||
+        lenDesc.set !== undefined ||
+        !Number.isInteger(lenDesc.value) ||
+        lenDesc.value < 0
+      ) {
+        return {
+          ok: false,
+          code: "invalid_envelope",
+          reason: "save envelope array has invalid length descriptor",
+        };
+      }
+      const len = val.length;
+      if (!Number.isInteger(len) || len !== lenDesc.value) {
+        return {
+          ok: false,
+          code: "invalid_envelope",
+          reason: "save envelope array length mismatch",
+        };
+      }
+      if (len > MAX_ENVELOPE_NODES || state.count + len > MAX_ENVELOPE_NODES) {
+        return {
+          ok: false,
+          code: "payload_too_complex",
+          reason: `array exceeds max nodes (${MAX_ENVELOPE_NODES})`,
+        };
+      }
       const ownNames = Object.getOwnPropertyNames(val);
+      const slotCost = Math.max(len, ownNames.length);
+      if (ownNames.length > MAX_ENVELOPE_NODES || state.count + slotCost > MAX_ENVELOPE_NODES) {
+        return {
+          ok: false,
+          code: "payload_too_complex",
+          reason: `array exceeds max nodes (${MAX_ENVELOPE_NODES})`,
+        };
+      }
+      state.count += slotCost;
       for (const k of ownNames) {
         if (FORBIDDEN_ENVELOPE_KEYS.has(k)) {
           return {
@@ -194,14 +291,6 @@ function snapshotPlainValueOnce(val, depth, activeStack, state) {
             reason: `forbidden key '${k}' in save envelope`,
           };
         }
-      }
-      const len = val.length;
-      if (len > MAX_ENVELOPE_NODES) {
-        return {
-          ok: false,
-          code: "payload_too_complex",
-          reason: `array exceeds max nodes (${MAX_ENVELOPE_NODES})`,
-        };
       }
       const arrOut = [];
       for (let i = 0; i < len; i++) {
@@ -236,6 +325,14 @@ function snapshotPlainValueOnce(val, depth, activeStack, state) {
 
     const out = {};
     const keys = Object.getOwnPropertyNames(val);
+    if (keys.length > MAX_ENVELOPE_NODES || state.count + keys.length > MAX_ENVELOPE_NODES) {
+      return {
+        ok: false,
+        code: "payload_too_complex",
+        reason: `object exceeds max nodes (${MAX_ENVELOPE_NODES})`,
+      };
+    }
+    state.count += keys.length;
     for (const key of keys) {
       if (FORBIDDEN_ENVELOPE_KEYS.has(key)) {
         return {

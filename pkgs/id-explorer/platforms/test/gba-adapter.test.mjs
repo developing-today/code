@@ -2487,4 +2487,194 @@ test("Regression R3-3 (R2-B1 + R2-B3): Runtime hostile WASM traps/OOB bounds wit
   assert.equal(liveAdapter.getDiagnostics().lastErrorCode, null);
 });
 
+// ---------- 10. Round 4 Adversarial Hardening Regression Test (Test 31) ----------
 
+test("Regression R4-1 (R3-F1 + R3-F2): Bounded restore() slot/key expansion, Array subclass rejection & spoofed/Proxy buffer fail-closed safety", () => {
+  // Oracle:
+  // 1. Sparse-array DAG (1,000 x 10,000) inside a valid envelope AND inside schema-less { payload }
+  //    is rejected immediately (< 50 ms) with { ok: false, code: "payload_too_complex" }.
+  // 2. Flat object with 10,001 keys (top-level and nested) and pure nested 200 x 5,000 array
+  //    are rejected immediately (< 50 ms) with { ok: false, code: "payload_too_complex" }.
+  // 3. Custom Array subclass (`class MyArray extends Array {}`) is rejected with { ok: false, code: "invalid_envelope" }.
+  // 4. Proxy-wrapped, Object.create-spoofed, prototype-mutated, and throwing-subclass Uint8Array/ArrayBuffer
+  //    inputs return { ok: false, code: "invalid_input" } across ALL 4 entry points (validateGbaRom,
+  //    validateGbaCoreWasm, adapter.validate, adapter.load) with zero uncaught exceptions and untouched live state.
+  const adapter = createGbaAdapter({ coreWasmBytes });
+  assert.equal(adapter.load(homebrewBytes, { cartId: "gba/r4-hardening" }).ok, true);
+  assert.equal(adapter.runFrame().ok, true);
+  const snap = adapter.snapshot().envelope;
+  assert.equal(adapter.runFrame().ok, true);
+
+  const diagBeforeF1 = adapter.getDiagnostics();
+  const frameBeforeF1 = adapter.getFrame().rgba;
+  const sramBeforeF1 = adapter.getSramBytes();
+
+  // --- R3-F1: Complexity / amplification bounds & Array subclass rejection ---
+  const sparseRow = new Array(10_000);
+  const sparseDag = new Array(1_000).fill(sparseRow);
+
+  const tDagValid0 = performance.now();
+  const dagValidRes = adapter.restore({
+    ...snap,
+    payload: { ...snap.payload, dag: sparseDag },
+  });
+  const dagValidMs = performance.now() - tDagValid0;
+  assert.equal(dagValidRes.ok, false);
+  assert.equal(dagValidRes.code, "payload_too_complex");
+  assert.ok(dagValidMs < 50, `sparse-array DAG inside valid envelope took ${dagValidMs.toFixed(2)} ms (>= 50 ms)`);
+
+  const tDagRaw0 = performance.now();
+  const dagRawRes = adapter.restore({ payload: sparseDag });
+  const dagRawMs = performance.now() - tDagRaw0;
+  assert.equal(dagRawRes.ok, false);
+  assert.equal(dagRawRes.code, "payload_too_complex");
+  assert.ok(dagRawMs < 50, `sparse-array DAG inside schema-less object took ${dagRawMs.toFixed(2)} ms (>= 50 ms)`);
+
+  const flatObj = {};
+  for (let i = 0; i < 10_001; i++) flatObj[`k${i}`] = i;
+
+  const tFlatTop0 = performance.now();
+  const flatTopRes = adapter.restore(flatObj);
+  const flatTopMs = performance.now() - tFlatTop0;
+  assert.equal(flatTopRes.ok, false);
+  assert.equal(flatTopRes.code, "payload_too_complex");
+  assert.ok(flatTopMs < 50, `10,001-key flat envelope took ${flatTopMs.toFixed(2)} ms (>= 50 ms)`);
+
+  const tFlatNested0 = performance.now();
+  const flatNestedRes = adapter.restore({
+    ...snap,
+    payload: { ...snap.payload, flat: flatObj },
+  });
+  const flatNestedMs = performance.now() - tFlatNested0;
+  assert.equal(flatNestedRes.ok, false);
+  assert.equal(flatNestedRes.code, "payload_too_complex");
+  assert.ok(flatNestedMs < 50, `10,001-key nested object took ${flatNestedMs.toFixed(2)} ms (>= 50 ms)`);
+
+  const pureNested = Array.from({ length: 200 }, () => new Array(5_000).fill(0));
+  const tNested0 = performance.now();
+  const nestedRes = adapter.restore({
+    ...snap,
+    payload: { ...snap.payload, matrix: pureNested },
+  });
+  const nestedMs = performance.now() - tNested0;
+  assert.equal(nestedRes.ok, false);
+  assert.equal(nestedRes.code, "payload_too_complex");
+  assert.ok(nestedMs < 50, `pure nested 200x5,000 array took ${nestedMs.toFixed(2)} ms (>= 50 ms)`);
+
+  const tNestedRaw0 = performance.now();
+  const nestedRawRes = adapter.restore({ payload: pureNested });
+  const nestedRawMs = performance.now() - tNestedRaw0;
+  assert.equal(nestedRawRes.ok, false);
+  assert.equal(nestedRawRes.code, "payload_too_complex");
+  assert.ok(nestedRawMs < 50, `schema-less 200x5,000 array took ${nestedRawMs.toFixed(2)} ms (>= 50 ms)`);
+
+  class MyArray extends Array {}
+  const subArrNestedRes = adapter.restore({
+    ...snap,
+    payload: { ...snap.payload, extra: new MyArray(1, 2, 3) },
+  });
+  assert.equal(subArrNestedRes.ok, false);
+  assert.equal(subArrNestedRes.code, "invalid_envelope");
+
+  const subArrTopRes = adapter.restore(new MyArray(1, 2, 3));
+  assert.equal(subArrTopRes.ok, false);
+  assert.equal(subArrTopRes.code, "invalid_envelope");
+
+  // Confirm zero live state mutation after all R3-F1 rejections and legitimate restore still works.
+  assert.equal(adapter.getDiagnostics().lastErrorCode, null);
+  assert.equal(adapter.getDiagnostics().frameCount, diagBeforeF1.frameCount);
+  assert.deepEqual(adapter.getFrame().rgba, frameBeforeF1);
+  assert.deepEqual(adapter.getSramBytes(), sramBeforeF1);
+  assert.equal(adapter.restore(snap).ok, true);
+  assert.equal(adapter.getDiagnostics().frameCount, 1);
+
+  // --- R3-F2: Proxy, prototype-spoofed & throwing-subclass Uint8Array/ArrayBuffer inputs ---
+  assert.equal(adapter.runFrame().ok, true);
+  const diagBeforeF2 = adapter.getDiagnostics();
+  const frameBeforeF2 = adapter.getFrame().rgba;
+  const sramBeforeF2 = adapter.getSramBytes();
+
+  class ThrowingBufferU8 extends Uint8Array {
+    get buffer() {
+      throw new Error("hostile Uint8Array.buffer getter");
+    }
+  }
+  class ThrowingOffsetU8 extends Uint8Array {
+    get byteOffset() {
+      throw new Error("hostile Uint8Array.byteOffset getter");
+    }
+  }
+  class ThrowingDetachedAB extends ArrayBuffer {
+    get detached() {
+      throw new Error("hostile ArrayBuffer.detached getter");
+    }
+  }
+
+  const hostileBuffers = [
+    ["Proxy(Uint8Array)", new Proxy(new Uint8Array(256), {})],
+    ["Proxy(ArrayBuffer)", new Proxy(new ArrayBuffer(256), {})],
+    [
+      "Proxy(ArrayBuffer) forged detached=false",
+      new Proxy(new ArrayBuffer(256), {
+        get(target, prop) {
+          if (prop === "detached") return false;
+          return Reflect.get(target, prop, target);
+        },
+      }),
+    ],
+    ["Object.create(Uint8Array.prototype)", Object.create(Uint8Array.prototype)],
+    ["Object.create(ArrayBuffer.prototype)", Object.create(ArrayBuffer.prototype)],
+    [
+      "Object.create(ArrayBuffer.prototype) forged detached=false",
+      Object.create(ArrayBuffer.prototype, { detached: { value: false } }),
+    ],
+    ["ThrowingBufferU8 subclass", new ThrowingBufferU8(256)],
+    ["ThrowingOffsetU8 subclass", new ThrowingOffsetU8(256)],
+    ["ThrowingDetachedAB subclass", new ThrowingDetachedAB(256)],
+    ["Prototype-mutated Int8Array", Object.setPrototypeOf(new Int8Array(256), Uint8Array.prototype)],
+  ];
+
+  for (const [label, badInput] of hostileBuffers) {
+    const rRom = validateGbaRom(badInput);
+    assert.equal(rRom.ok, false, `validateGbaRom(${label}) must fail`);
+    assert.equal(rRom.code, "invalid_input", `validateGbaRom(${label}) code mismatch`);
+
+    const rWasm = validateGbaCoreWasm(badInput);
+    assert.equal(rWasm.ok, false, `validateGbaCoreWasm(${label}) must fail`);
+    assert.equal(rWasm.code, "invalid_input", `validateGbaCoreWasm(${label}) code mismatch`);
+
+    const rVal = adapter.validate(badInput);
+    assert.equal(rVal.ok, false, `adapter.validate(${label}) must fail`);
+    assert.equal(rVal.code, "invalid_input", `adapter.validate(${label}) code mismatch`);
+
+    const rLoad = adapter.load(badInput);
+    assert.equal(rLoad.ok, false, `adapter.load(${label}) must fail`);
+    assert.equal(rLoad.code, "invalid_input", `adapter.load(${label}) code mismatch`);
+
+    const rCoreOverride = adapter.load(homebrewBytes, { coreWasmBytes: badInput });
+    assert.equal(rCoreOverride.ok, false, `adapter.load(rom, {coreWasmBytes:${label}}) must fail`);
+    assert.equal(rCoreOverride.code, "invalid_input");
+
+    assert.throws(
+      () => createGbaAdapter({ coreWasmBytes: badInput }),
+      /invalid_input/,
+      `createGbaAdapter({coreWasmBytes:${label}}) must throw invalid_input`
+    );
+  }
+
+  // Live state, diagnostics, framebuffer & SRAM must remain 100% untouched after all R3-F2 attempts.
+  assert.equal(adapter.getDiagnostics().loaded, true);
+  assert.equal(adapter.getDiagnostics().lastErrorCode, null);
+  assert.equal(adapter.getDiagnostics().frameCount, diagBeforeF2.frameCount);
+  assert.deepEqual(adapter.getFrame().rgba, frameBeforeF2);
+  assert.deepEqual(adapter.getSramBytes(), sramBeforeF2);
+
+  // Genuine ArrayBuffer & Node Buffer remain fully supported.
+  const realRomAb = homebrewBytes.slice().buffer;
+  const realCoreAb = coreWasmBytes.slice().buffer;
+  assert.equal(validateGbaRom(realRomAb).ok, true);
+  assert.equal(validateGbaCoreWasm(realCoreAb).ok, true);
+  assert.equal(validateGbaRom(Buffer.from(homebrewBytes)).ok, true);
+  const freshFromAb = createGbaAdapter({ coreWasmBytes: realCoreAb });
+  assert.equal(freshFromAb.load(realRomAb).ok, true);
+});
