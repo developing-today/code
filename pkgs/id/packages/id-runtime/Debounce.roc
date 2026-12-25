@@ -157,7 +157,9 @@ Debounce := {}.{
                 } else if done <= 18446744073709551 {
                     Progress((done * 1000) / delay)
                 } else {
-                    Progress(done / (delay / 1000))
+                    raw = done / (delay / 1000)
+                    ## The rounded denominator can produce 1000 before the deadline.
+                    Progress(if raw >= 1000 { 999 } else { raw })
                 }
             }
         }

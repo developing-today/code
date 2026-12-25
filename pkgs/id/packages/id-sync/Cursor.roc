@@ -157,7 +157,8 @@ Cursor := {}.{
             (committed * 1000) / head
         } else {
             raw = committed / (head / 1000)
-            if raw > 1000 { 1000 } else { raw }
+            ## The rounded denominator can produce 1000 before committed reaches head.
+            if raw >= 1000 { 999 } else { raw }
         }
     }
 
