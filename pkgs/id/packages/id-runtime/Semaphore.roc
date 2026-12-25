@@ -1,9 +1,9 @@
 ## Pure bounded concurrency semaphore permit tracker portable across CLI, desktop, web, Android, and cloud hosts.
 Semaphore := {}.{
-    State := {
+    State : {
         capacity : U64,
         in_use : U64,
-    }.{}
+    }
 
     ## Create a semaphore with `capacity > 0` available permits.
     init : U64 -> Try(State, [InvalidCapacity])

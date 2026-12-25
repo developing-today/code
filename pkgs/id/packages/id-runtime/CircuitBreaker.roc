@@ -1,26 +1,26 @@
 ## Pure monotonic circuit-breaker state machine portable across CLI, desktop, web, Android, and cloud hosts.
 CircuitBreaker := {}.{
-    Config := {
+    Config : {
         failure_threshold : U64,
         success_threshold : U64,
         cooldown_ms : U64,
         half_open_max_probes : U64,
-    }.{}
+    }
 
-    State := {
+    State : {
         config : Config,
         phase : [Closed, Open, HalfOpen],
         consecutive_failures : U64,
         consecutive_successes : U64,
         opened_at_ms : U64,
         in_flight_probes : U64,
-    }.{}
+    }
 
-    AllowDecision := {
+    AllowDecision : {
         allowed : Bool,
         state : State,
         retry_after_ms : U64,
-    }.{}
+    }
 
     u64_max : U64
     u64_max = 18446744073709551615

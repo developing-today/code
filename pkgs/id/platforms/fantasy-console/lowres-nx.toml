@@ -1,0 +1,79 @@
+# LowRes NX platform declaration — catalogue entry for Epic #31813 / #31708.
+#
+# Written in the provider declaration format family (IDEA-0524):
+# format version 1, host-attested catalogue filing, forward-only
+# version/epoch.
+#
+# LICENSING NOTE (M0 resolved): upstream timoinutilis/lowres-nx relicensed
+# from LGPL-3.0 to zlib in commit 77c84f09cff9 (2020-09-05T10:32:32Z).
+# Tags v1.1 (9553ba19cdd8), v1.2 (12aeb1690108), and HEAD
+# (63d5988f74e1eea2ecd6ea0445a8ce260b0a9822) are zlib; v1.0 (d45b99c63d8f)
+# was LGPL-3.0 and is NEVER used. This declaration describes the clean-room
+# sandboxed structured-BASIC subset adapter (160x128, 16-color palette at 60 Hz).
+
+format_version = 1
+kind = "platform"
+name = "lowres-nx"
+display_name = "LowRes NX fantasy console (structured BASIC subset)"
+version = 1
+epoch = 1
+provenance = "host-attested-catalogue"
+
+companions = []
+
+[components.display]
+kind = "framebuffer"
+width = 160
+height = 128
+bits_per_pixel = 4
+palette_colors = 16
+frame_rate_hz = 60
+
+[components.cartridge]
+kind = "program"
+format = "nx-basic"
+max_bytes = 524288
+fixed_bytecode_vm = false
+sandbox_boundary = "no-host-fs-no-net-no-shell-no-wall-clock"
+
+[components.memory]
+kind = "sandboxed-heap"
+bytes = 262144
+
+[components.input]
+kind = "gamepad"
+players = 2
+buttons_per_pad = 6
+button_names = ["up", "down", "left", "right", "a", "b"]
+
+[components.audio]
+kind = "tone"
+channels = 4
+channel_kinds = ["triangle", "sawtooth", "square", "noise"]
+
+[components.storage]
+kind = "disk"
+bytes = 4096
+
+# Zero ambient authority: no host filesystem (fs.*), network (net.*, http.*,
+# ws.*), wall clock (time.*), host RNG (random.*), clipboard, or exec/shell.
+[capabilities]
+required = [
+  "display.framebuffer",
+  "input.gamepad",
+  "audio.tone",
+  "storage.disk",
+  "program.cartridge",
+]
+optional = [
+  "input.pointer",
+  "input.keyboard",
+]
+
+[specializations]
+optional = ["input.pointer", "input.keyboard"]
+
+[performance]
+class = "ecs-frame-locked"
+frame_rate_hz = 60
+iteration = "full-entity-set-per-frame"

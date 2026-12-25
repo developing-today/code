@@ -5,6 +5,11 @@ import sync.Outbox
 import sync.Reconcile
 import sync.OrderedLog
 import sync.Watermark
+import sync.Snapshot
+import sync.VectorClock
+import sync.ConflictPolicy
+import sync.DeltaBatch
+import sync.Tombstone
 
 Consumer := {}.{}
 
@@ -428,3 +433,12 @@ expect {
         and Watermark.is_caught_up(current)
         and Watermark.lag(Watermark.advance(lagging, 5)) == 30
 }
+
+## Snapshot refuses an empty history; an empty vector clock knows no nodes.
+expect Snapshot.latest([]) == Err(NoSnapshots) and Snapshot.policy(0, 1000, 2) == Err(InvalidPolicy)
+expect VectorClock.tick_of(VectorClock.empty, 1) == 0 and VectorClock.node_count(VectorClock.empty) == 0
+
+## ConflictPolicy, DeltaBatch, Tombstone: one public behaviour each, through the package.
+expect ConflictPolicy.resolve(PreferLocal, { revision: 1, updated_at_ms: 100, node_rank: 1 }, { revision: 9, updated_at_ms: 900, node_rank: 9 }) == KeepLocal
+expect DeltaBatch.empty(0, 1024) == Err(InvalidLimit)
+expect Tombstone.new("", 1000, 1) == Err(EmptyKey)

@@ -1,17 +1,17 @@
 ## Pure bounded sync delta batch accumulator for framing sync deltas within item and byte budgets.
 DeltaBatch := {}.{
-    Entry := {
+    Entry : {
         seq : U64,
         bytes : U64,
         id : Str,
-    }.{}
+    }
 
-    Batch := {
+    Batch : {
         max_items : U64,
         max_bytes : U64,
         total_bytes : U64,
         entries : List(Entry),
-    }.{}
+    }
 
     ## Create an empty batch with positive `max_items` and `max_bytes` limits.
     empty : U64, U64 -> Try(Batch, [InvalidLimit])
