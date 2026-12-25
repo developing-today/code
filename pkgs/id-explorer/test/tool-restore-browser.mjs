@@ -94,8 +94,13 @@ async function exercise() {
   const records = async () => JSON.parse(await page.textContent("#records"));
   const activeJob = async () => page.locator(".tool-jobs button[aria-pressed=true]").textContent();
   const submit = () => page.locator(".tool-form form button[type=submit]").click();
-  const waitForCached = () => page.waitForFunction(
-    () => document.querySelector("#activity")?.textContent === "Cached locally",
+  const waitForToolCommand = (id, command) => page.waitForFunction(
+    ({ id, command }) => Object.entries(localStorage).some(([key, text]) => {
+      if (!key.startsWith("id-activity/v1/" + id)) return false;
+      try { return JSON.parse(text).toolCommand === command; }
+      catch { return false; }
+    }),
+    { id, command },
   );
 
   try {
@@ -104,7 +109,7 @@ async function exercise() {
     await submit();
     await page.waitForFunction(() => JSON.parse(document.querySelector("#records").textContent)
       .lines.includes("Network: 192.0.2.128/26"));
-    await waitForCached();
+    await waitForToolCommand("subnet-cidr", "cidr 192.0.2.129/26");
     const subnetResult = (await records()).lines;
     assert.ok(subnetResult.includes("Broadcast: 192.0.2.191"));
 
@@ -131,7 +136,7 @@ async function exercise() {
     await submit();
     await page.waitForFunction(() => JSON.parse(document.querySelector("#records").textContent)
       .lines.includes("Resistance: 2200 Ω"));
-    await waitForCached();
+    await waitForToolCommand("resistor-code", "encode 2200");
     const resistorResult = (await records()).lines;
     assert.ok(resistorResult.includes("Tolerance: ±5%"));
 
