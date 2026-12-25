@@ -1,4 +1,6 @@
-//! Pure v1 schema lenses for reversible top-level JSON field renames and wraps.
+//! Pure v1 schema lenses for reversible top-level JSON field renames, wraps,
+//! defaulted additions and removals, and bijective value conversions.
+//!
 //! This does not select a schema, verify signatures, or write graph records.
 
 use serde_json::Value;
@@ -362,6 +364,12 @@ pub enum SchemaStep {
     Rename(RenameLens),
     /// Move one root field into a new single-member object.
     Wrap(WrapLens),
+    /// Add a root field with a default; the inverse drops it.
+    Add(AddLens),
+    /// Drop a root field; the inverse restores it with a default.
+    Remove(RemoveLens),
+    /// Map one root field's value through a bijective table.
+    Convert(ConvertLens),
 }
 
 impl SchemaStep {
@@ -371,6 +379,9 @@ impl SchemaStep {
         match self {
             Self::Rename(lens) => lens.lens_hash(),
             Self::Wrap(lens) => lens.lens_hash(),
+            Self::Add(lens) => lens.lens_hash(),
+            Self::Remove(lens) => lens.lens_hash(),
+            Self::Convert(lens) => lens.lens_hash(),
         }
     }
 
@@ -394,6 +405,8 @@ pub enum SchemaStepError {
     Rename(RenameError),
     /// The wrap could not be applied.
     Wrap(WrapError),
+    /// An add, remove or convert could not be applied.
+    Field(FieldLensError),
 }
 
 /// Why a mixed schema lens plan could not be constructed or run.
@@ -496,6 +509,21 @@ fn apply_plan<'a>(
                 .unwrap_fields(&mut fields)
                 .map_err(SchemaStepError::Wrap),
             SchemaStep::Wrap(lens) => lens.wrap_fields(&mut fields).map_err(SchemaStepError::Wrap),
+            SchemaStep::Add(lens) if reverse => {
+                take_field(&mut fields, &lens.field).map_err(SchemaStepError::Field)
+            }
+            SchemaStep::Add(lens) => insert_field(&mut fields, &lens.field, &lens.default)
+                .map_err(SchemaStepError::Field),
+            SchemaStep::Remove(lens) if reverse => {
+                insert_field(&mut fields, &lens.field, &lens.default)
+                    .map_err(SchemaStepError::Field)
+            }
+            SchemaStep::Remove(lens) => {
+                take_field(&mut fields, &lens.field).map_err(SchemaStepError::Field)
+            }
+            SchemaStep::Convert(lens) => lens
+                .convert_fields(&mut fields, reverse)
+                .map_err(SchemaStepError::Field),
         };
         result.map_err(|reason| SchemaPlanError::Step { index, reason })?;
     }
@@ -535,6 +563,9 @@ struct PlanWire {
 enum WireStep {
     Rename { from: String, to: String },
     Wrap { field: String, wrapper: String },
+    Add { field: String, default: Value },
+    Remove { field: String, default: Value },
+    Convert { field: String, pairs: Vec<[Value; 2]> },
 }
 
 impl SchemaPlan {
@@ -567,6 +598,18 @@ impl SchemaPlan {
                     WireStep::Wrap { field, wrapper } => WrapLens::new(&field, &wrapper)
                         .map(SchemaStep::Wrap)
                         .map_err(SchemaStepError::Wrap),
+                    WireStep::Add { field, default } => AddLens::new(&field, default)
+                        .map(SchemaStep::Add)
+                        .map_err(SchemaStepError::Field),
+                    WireStep::Remove { field, default } => RemoveLens::new(&field, default)
+                        .map(SchemaStep::Remove)
+                        .map_err(SchemaStepError::Field),
+                    WireStep::Convert { field, pairs } => ConvertLens::new(
+                        &field,
+                        pairs.into_iter().map(|[old, new]| (old, new)).collect(),
+                    )
+                    .map(SchemaStep::Convert)
+                    .map_err(SchemaStepError::Field),
                 };
                 result.map_err(|reason| PlanWireError::InvalidStep { index, reason })
             })
@@ -592,6 +635,22 @@ impl SchemaPlan {
                     field: lens.field.clone(),
                     wrapper: lens.wrapper.clone(),
                 },
+                SchemaStep::Add(lens) => WireStep::Add {
+                    field: lens.field.clone(),
+                    default: lens.default.clone(),
+                },
+                SchemaStep::Remove(lens) => WireStep::Remove {
+                    field: lens.field.clone(),
+                    default: lens.default.clone(),
+                },
+                SchemaStep::Convert(lens) => WireStep::Convert {
+                    field: lens.field.clone(),
+                    pairs: lens
+                        .pairs
+                        .iter()
+                        .map(|(old, new)| [old.clone(), new.clone()])
+                        .collect(),
+                },
             })
             .collect();
         let bytes = serde_json::to_vec(&PlanWire {
@@ -603,6 +662,348 @@ impl SchemaPlan {
             return Err(PlanWireError::TooLarge);
         }
         Ok(bytes)
+    }
+}
+
+const ADD_DOMAIN: &[u8] = b"id.schema-lens.add.v1\0";
+const REMOVE_DOMAIN: &[u8] = b"id.schema-lens.remove.v1\0";
+const CONVERT_DOMAIN: &[u8] = b"id.schema-lens.convert.v1\0";
+const MAX_DEFAULT_BYTES: usize = 4 * 1024;
+const MAX_CONVERT_PAIRS: usize = 64;
+
+/// Refusal from an add, remove or convert declaration or projection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldLensError {
+    /// The field name, default or table is not a valid declaration: a bad
+    /// name, a default over 4 KiB, a table that is empty, over 64 pairs,
+    /// not one-to-one, or maps a value that is not a JSON scalar.
+    InvalidDeclaration,
+    /// A root JSON object is required.
+    NotAnObject,
+    /// The field for this direction does not exist.
+    MissingSource,
+    /// Applying the lens would overwrite an existing field.
+    DestinationExists,
+    /// The field's value is not in the conversion table for this direction.
+    Unmapped,
+}
+
+/// Add one root field with a default value. The inverse drops the field,
+/// keeping nothing of an edit to it, because the older shape has no place
+/// for it; every other field round-trips exactly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddLens {
+    field: String,
+    default: Value,
+}
+
+impl AddLens {
+    /// # Errors
+    /// Refuses an invalid name or a default larger than 4 KiB as JSON.
+    pub fn new(field: &str, default: Value) -> Result<Self, FieldLensError> {
+        check_defaulted(field, &default)?;
+        Ok(Self {
+            field: field.to_owned(),
+            default,
+        })
+    }
+
+    /// Declared field name.
+    #[must_use]
+    pub fn field(&self) -> &str {
+        &self.field
+    }
+
+    /// The value a projection gives the new field.
+    #[must_use]
+    pub const fn default_value(&self) -> &Value {
+        &self.default
+    }
+
+    /// Ordered content identity, domain-separated from other lenses and
+    /// independent of the key order of an object default.
+    #[must_use]
+    pub fn lens_hash(&self) -> [u8; 32] {
+        defaulted_hash(ADD_DOMAIN, &self.field, &self.default)
+    }
+
+    /// Add the field without changing the input.
+    ///
+    /// # Errors
+    /// Refuses non-objects and an input that already has the field.
+    pub fn project(&self, input: &Value) -> Result<Value, FieldLensError> {
+        let mut fields = root(input)?;
+        insert_field(&mut fields, &self.field, &self.default)?;
+        Ok(Value::Object(fields))
+    }
+
+    /// Drop the field without changing the input.
+    ///
+    /// # Errors
+    /// Refuses non-objects and an input without the field.
+    pub fn reverse(&self, input: &Value) -> Result<Value, FieldLensError> {
+        let mut fields = root(input)?;
+        take_field(&mut fields, &self.field)?;
+        Ok(Value::Object(fields))
+    }
+}
+
+/// Drop one root field. The inverse restores it with a declared default,
+/// so a record read through the newer shape and written back carries the
+/// default, not the value it had; every other field round-trips exactly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoveLens {
+    field: String,
+    default: Value,
+}
+
+impl RemoveLens {
+    /// # Errors
+    /// Refuses an invalid name or a default larger than 4 KiB as JSON.
+    pub fn new(field: &str, default: Value) -> Result<Self, FieldLensError> {
+        check_defaulted(field, &default)?;
+        Ok(Self {
+            field: field.to_owned(),
+            default,
+        })
+    }
+
+    /// Declared field name.
+    #[must_use]
+    pub fn field(&self) -> &str {
+        &self.field
+    }
+
+    /// The value the inverse restores.
+    #[must_use]
+    pub const fn default_value(&self) -> &Value {
+        &self.default
+    }
+
+    /// Ordered content identity, domain-separated from other lenses.
+    #[must_use]
+    pub fn lens_hash(&self) -> [u8; 32] {
+        defaulted_hash(REMOVE_DOMAIN, &self.field, &self.default)
+    }
+
+    /// Drop the field without changing the input.
+    ///
+    /// # Errors
+    /// Refuses non-objects and an input without the field.
+    pub fn project(&self, input: &Value) -> Result<Value, FieldLensError> {
+        let mut fields = root(input)?;
+        take_field(&mut fields, &self.field)?;
+        Ok(Value::Object(fields))
+    }
+
+    /// Restore the field with its default without changing the input.
+    ///
+    /// # Errors
+    /// Refuses non-objects and an input that already has the field.
+    pub fn reverse(&self, input: &Value) -> Result<Value, FieldLensError> {
+        let mut fields = root(input)?;
+        insert_field(&mut fields, &self.field, &self.default)?;
+        Ok(Value::Object(fields))
+    }
+}
+
+/// Map one root field's scalar value through a one-to-one table, such as
+/// an enum respelled from `"todo"` to `0`. Values compare as exact JSON,
+/// so `1` and `1.0` are different. Because the table is one-to-one, a
+/// projection and its inverse round-trip exactly, edits included.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConvertLens {
+    field: String,
+    pairs: Vec<(Value, Value)>,
+}
+
+impl ConvertLens {
+    /// # Errors
+    /// Refuses an invalid name, an empty table or one over 64 pairs, a
+    /// value repeated on either side, and arrays or objects in the table.
+    pub fn new(field: &str, pairs: Vec<(Value, Value)>) -> Result<Self, FieldLensError> {
+        if !valid_field(field) || pairs.is_empty() || pairs.len() > MAX_CONVERT_PAIRS {
+            return Err(FieldLensError::InvalidDeclaration);
+        }
+        for (index, (old, new)) in pairs.iter().enumerate() {
+            if !is_scalar(old) || !is_scalar(new) {
+                return Err(FieldLensError::InvalidDeclaration);
+            }
+            let repeated = pairs
+                .iter()
+                .skip(index + 1)
+                .any(|(other_old, other_new)| other_old == old || other_new == new);
+            if repeated {
+                return Err(FieldLensError::InvalidDeclaration);
+            }
+        }
+        Ok(Self {
+            field: field.to_owned(),
+            pairs,
+        })
+    }
+
+    /// Declared field name.
+    #[must_use]
+    pub fn field(&self) -> &str {
+        &self.field
+    }
+
+    /// The table as `(older value, newer value)` pairs, in declared order.
+    #[must_use]
+    pub fn pairs(&self) -> &[(Value, Value)] {
+        &self.pairs
+    }
+
+    /// Ordered content identity of the field and the table.
+    #[must_use]
+    pub fn lens_hash(&self) -> [u8; 32] {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(CONVERT_DOMAIN);
+        hash_name(&mut hasher, &self.field);
+        hasher.update(&(self.pairs.len() as u64).to_be_bytes());
+        for (old, new) in &self.pairs {
+            hash_value(&mut hasher, old);
+            hash_value(&mut hasher, new);
+        }
+        *hasher.finalize().as_bytes()
+    }
+
+    /// Map the older value to the newer one without changing the input.
+    ///
+    /// # Errors
+    /// Refuses non-objects, a missing field and a value not in the table.
+    pub fn project(&self, input: &Value) -> Result<Value, FieldLensError> {
+        let mut fields = root(input)?;
+        self.convert_fields(&mut fields, false)?;
+        Ok(Value::Object(fields))
+    }
+
+    /// Map the newer value back without changing the input.
+    ///
+    /// # Errors
+    /// Refuses non-objects, a missing field and a value not in the table.
+    pub fn reverse(&self, input: &Value) -> Result<Value, FieldLensError> {
+        let mut fields = root(input)?;
+        self.convert_fields(&mut fields, true)?;
+        Ok(Value::Object(fields))
+    }
+
+    fn convert_fields(
+        &self,
+        fields: &mut serde_json::Map<String, Value>,
+        reverse: bool,
+    ) -> Result<(), FieldLensError> {
+        let value = fields
+            .get_mut(&self.field)
+            .ok_or(FieldLensError::MissingSource)?;
+        let mapped = self
+            .pairs
+            .iter()
+            .find_map(|(old, new)| {
+                let (from, to) = if reverse { (new, old) } else { (old, new) };
+                (*from == *value).then(|| to.clone())
+            })
+            .ok_or(FieldLensError::Unmapped)?;
+        *value = mapped;
+        Ok(())
+    }
+}
+
+fn root(input: &Value) -> Result<serde_json::Map<String, Value>, FieldLensError> {
+    input
+        .as_object()
+        .cloned()
+        .ok_or(FieldLensError::NotAnObject)
+}
+
+fn check_defaulted(field: &str, default: &Value) -> Result<(), FieldLensError> {
+    if !valid_field(field) {
+        return Err(FieldLensError::InvalidDeclaration);
+    }
+    let bytes = serde_json::to_vec(default).map_err(|_| FieldLensError::InvalidDeclaration)?;
+    if bytes.len() > MAX_DEFAULT_BYTES {
+        return Err(FieldLensError::InvalidDeclaration);
+    }
+    Ok(())
+}
+
+const fn is_scalar(value: &Value) -> bool {
+    !matches!(value, Value::Array(_) | Value::Object(_))
+}
+
+fn insert_field(
+    fields: &mut serde_json::Map<String, Value>,
+    field: &str,
+    default: &Value,
+) -> Result<(), FieldLensError> {
+    if fields.contains_key(field) {
+        return Err(FieldLensError::DestinationExists);
+    }
+    fields.insert(field.to_owned(), default.clone());
+    Ok(())
+}
+
+fn take_field(
+    fields: &mut serde_json::Map<String, Value>,
+    field: &str,
+) -> Result<(), FieldLensError> {
+    fields
+        .remove(field)
+        .map(|_| ())
+        .ok_or(FieldLensError::MissingSource)
+}
+
+fn defaulted_hash(domain: &[u8], field: &str, default: &Value) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(domain);
+    hash_name(&mut hasher, field);
+    hash_value(&mut hasher, default);
+    *hasher.finalize().as_bytes()
+}
+
+fn hash_name(hasher: &mut blake3::Hasher, name: &str) {
+    hasher.update(&(name.len() as u64).to_be_bytes());
+    hasher.update(name.as_bytes());
+}
+
+/// A type-tagged, length-framed walk of a JSON value with object keys in
+/// sorted order, so equal values hash equally whatever their key order.
+fn hash_value(hasher: &mut blake3::Hasher, value: &Value) {
+    match value {
+        Value::Null => {
+            hasher.update(&[0]);
+        }
+        Value::Bool(flag) => {
+            hasher.update(&[1, u8::from(*flag)]);
+        }
+        Value::Number(number) => {
+            hasher.update(&[2]);
+            hash_name(hasher, &number.to_string());
+        }
+        Value::String(text) => {
+            hasher.update(&[3]);
+            hash_name(hasher, text);
+        }
+        Value::Array(items) => {
+            hasher.update(&[4]);
+            hasher.update(&(items.len() as u64).to_be_bytes());
+            for item in items {
+                hash_value(hasher, item);
+            }
+        }
+        Value::Object(members) => {
+            hasher.update(&[5]);
+            hasher.update(&(members.len() as u64).to_be_bytes());
+            let mut keys: Vec<&String> = members.keys().collect();
+            keys.sort_unstable();
+            for key in keys {
+                hash_name(hasher, key);
+                if let Some(member) = members.get(key) {
+                    hash_value(hasher, member);
+                }
+            }
+        }
     }
 }
 
@@ -969,5 +1370,151 @@ mod tests {
         assert_eq!(plan.len(), 2);
         assert!(!plan.is_empty());
         assert_eq!(plan.steps().len(), 2);
+    }
+
+    #[test]
+    fn add_projects_a_default_and_reverses_exactly() {
+        let lens = AddLens::new("tags", json!([])).unwrap();
+        let original = json!({"title":"t","other":{"tags":1}});
+        let view = lens.project(&original).unwrap();
+        assert_eq!(view, json!({"title":"t","other":{"tags":1},"tags":[]}));
+        assert_eq!(lens.reverse(&view), Ok(original.clone()));
+        assert_eq!(
+            lens.project(&view),
+            Err(FieldLensError::DestinationExists)
+        );
+        assert_eq!(lens.reverse(&original), Err(FieldLensError::MissingSource));
+        assert_eq!(lens.project(&json!(1)), Err(FieldLensError::NotAnObject));
+        assert_eq!(lens.field(), "tags");
+        assert_eq!(lens.default_value(), &json!([]));
+    }
+
+    #[test]
+    fn remove_drops_a_field_and_restores_its_default() {
+        let lens = RemoveLens::new("legacy", json!(false)).unwrap();
+        let original = json!({"legacy":true,"keep":1});
+        let view = lens.project(&original).unwrap();
+        assert_eq!(view, json!({"keep":1}));
+        assert_eq!(lens.reverse(&view), Ok(json!({"legacy":false,"keep":1})));
+        assert_eq!(lens.project(&view), Err(FieldLensError::MissingSource));
+        assert_eq!(
+            lens.reverse(&original),
+            Err(FieldLensError::DestinationExists)
+        );
+    }
+
+    #[test]
+    fn defaults_are_bounded() {
+        let big = Value::String("x".repeat(MAX_DEFAULT_BYTES));
+        assert_eq!(
+            AddLens::new("a", big.clone()),
+            Err(FieldLensError::InvalidDeclaration)
+        );
+        assert_eq!(
+            RemoveLens::new("", json!(null)),
+            Err(FieldLensError::InvalidDeclaration)
+        );
+        assert!(AddLens::new("a", json!({"nested":[1,2,{"k":null}]})).is_ok());
+    }
+
+    #[test]
+    fn convert_maps_through_a_bijective_table_both_ways() {
+        let lens = ConvertLens::new(
+            "state",
+            vec![(json!("todo"), json!(0)), (json!("done"), json!(1))],
+        )
+        .unwrap();
+        let original = json!({"state":"done","n":2});
+        let mut view = lens.project(&original).unwrap();
+        assert_eq!(view, json!({"state":1,"n":2}));
+        assert_eq!(lens.reverse(&view), Ok(original));
+        view["state"] = json!(0);
+        assert_eq!(lens.reverse(&view), Ok(json!({"state":"todo","n":2})));
+        assert_eq!(
+            lens.project(&json!({"state":"lost"})),
+            Err(FieldLensError::Unmapped)
+        );
+        assert_eq!(
+            lens.reverse(&json!({"state":1.0})),
+            Err(FieldLensError::Unmapped)
+        );
+        assert_eq!(lens.project(&json!({})), Err(FieldLensError::MissingSource));
+        assert_eq!(lens.pairs().len(), 2);
+    }
+
+    #[test]
+    fn convert_refuses_tables_that_are_not_one_to_one_scalars() {
+        let refused = |pairs: Vec<(Value, Value)>| ConvertLens::new("f", pairs);
+        assert_eq!(refused(vec![]), Err(FieldLensError::InvalidDeclaration));
+        assert_eq!(
+            refused(vec![(json!(1), json!("a")), (json!(1), json!("b"))]),
+            Err(FieldLensError::InvalidDeclaration)
+        );
+        assert_eq!(
+            refused(vec![(json!(1), json!("a")), (json!(2), json!("a"))]),
+            Err(FieldLensError::InvalidDeclaration)
+        );
+        assert_eq!(
+            refused(vec![(json!([1]), json!("a"))]),
+            Err(FieldLensError::InvalidDeclaration)
+        );
+        assert_eq!(
+            refused((0..65).map(|n| (json!(n), json!(n + 100))).collect()),
+            Err(FieldLensError::InvalidDeclaration)
+        );
+    }
+
+    #[test]
+    fn value_lens_hashes_ignore_key_order_and_separate_kinds() {
+        let one: Value = serde_json::from_str(r#"{"a":1,"b":[true,null]}"#).unwrap();
+        let two: Value = serde_json::from_str(r#"{"b":[true,null],"a":1}"#).unwrap();
+        let add = AddLens::new("x", one.clone()).unwrap().lens_hash();
+        assert_eq!(add, AddLens::new("x", two).unwrap().lens_hash());
+        assert_ne!(add, RemoveLens::new("x", one.clone()).unwrap().lens_hash());
+        assert_ne!(add, AddLens::new("x", json!({"a":1})).unwrap().lens_hash());
+        assert_ne!(
+            AddLens::new("x", json!("1")).unwrap().lens_hash(),
+            AddLens::new("x", json!(1)).unwrap().lens_hash()
+        );
+        let convert = ConvertLens::new("x", vec![(json!(1), json!(2))]).unwrap();
+        let flipped = ConvertLens::new("x", vec![(json!(2), json!(1))]).unwrap();
+        assert_ne!(convert.lens_hash(), flipped.lens_hash());
+    }
+
+    #[test]
+    fn a_plan_with_every_operation_round_trips_on_the_wire_and_in_data() {
+        let wire = br#"{"format":"id.schema-lens.plan.v1","steps":[
+            {"op":"rename","from":"name","to":"title"},
+            {"op":"add","field":"tags","default":{"b":1,"a":[]}},
+            {"op":"remove","field":"legacy","default":0},
+            {"op":"convert","field":"state","pairs":[["todo",0],["done",1]]},
+            {"op":"wrap","field":"title","wrapper":"meta"}
+        ]}"#;
+        let plan = SchemaPlan::from_json(wire).unwrap();
+        let original = json!({"name":"n","legacy":0,"state":"todo","keep":true});
+        let view = plan.project(&original).unwrap();
+        assert_eq!(
+            view,
+            json!({"meta":{"title":"n"},"tags":{"a":[],"b":1},"state":0,"keep":true})
+        );
+        assert_eq!(plan.reverse(&view), Ok(original));
+        let bytes = plan.to_json().unwrap();
+        let read = SchemaPlan::from_json(&bytes).unwrap();
+        assert_eq!(read, plan);
+        assert_eq!(read.plan_hash(), plan.plan_hash());
+        assert_eq!(
+            plan.project(&json!({"name":"n","legacy":0,"state":"other"})),
+            Err(SchemaPlanError::Step {
+                index: 3,
+                reason: SchemaStepError::Field(FieldLensError::Unmapped),
+            })
+        );
+        assert_eq!(
+            SchemaPlan::from_json(br#"{"format":"id.schema-lens.plan.v1","steps":[{"op":"convert","field":"s","pairs":[[1,{"x":1}]]}]}"#),
+            Err(PlanWireError::InvalidStep {
+                index: 0,
+                reason: SchemaStepError::Field(FieldLensError::InvalidDeclaration),
+            })
+        );
     }
 }
