@@ -71,6 +71,7 @@ const FORBIDDEN_GLOBALS = new Set([
   "require", "ffi", "io", "os", "debug", "package",
   "load", "loadstring", "loadfile", "dofile",
   "getmetatable", "setmetatable", "rawget", "rawset", "rawequal",
+  "getfenv", "setfenv", "collectgarbage",
   "_G", "_ENV", "love", "globalThis", "process", "eval", "Function",
 ]);
 
@@ -256,7 +257,7 @@ export function parseLk12Disk(inputBytes) {
       metadata.set(k, v);
     } else if (/[\x00-\x1f\x7f]/.test(part)) {
       return { ok: false, code: "corrupt_header", reason: "control character in LK12 header" };
-    } else if (part.includes("..") || part.includes("\\") || part.startsWith("/")) {
+    } else if (hasUnsafePath(part)) {
       return { ok: false, code: "path_traversal", reason: `unsafe header field '${part}'` };
     }
   }
@@ -267,16 +268,22 @@ export function parseLk12Disk(inputBytes) {
   let curLines = [];
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
-    const secMatch = line.match(/^___([a-zA-Z0-9_.-]+)___$/);
+    const secMatch = line.match(/^___(.+)___$/);
     if (secMatch) {
-      if (curSection !== null) {
-        sections.set(curSection, curLines.join("\n"));
-      }
       const name = secMatch[1];
       if (hasUnsafePath(name)) {
         return { ok: false, code: "path_traversal", reason: `unsafe section name '${name}'` };
       }
-      if (sections.size >= MAX_SECTIONS && !sections.has(name)) {
+      if (!/^[a-zA-Z0-9_.-]+$/.test(name)) {
+        return { ok: false, code: "invalid_section", reason: `invalid section name '${name}'` };
+      }
+      if (curSection !== null) {
+        sections.set(curSection, curLines.join("\n"));
+      }
+      if (sections.has(name) || curSection === name) {
+        return { ok: false, code: "duplicate_section", reason: `duplicate section '${name}' in LIKO-12 disk` };
+      }
+      if (sections.size >= MAX_SECTIONS) {
         return { ok: false, code: "too_many_sections", reason: `LIKO-12 disk exceeds ${MAX_SECTIONS} sections` };
       }
       curSection = name;
@@ -835,7 +842,9 @@ function parseLua(source) {
     throw makeError("syntax_error", `unexpected token '${t.value}' at line ${t.line}`);
   }
 
-  return { type: "Chunk", body: parseBlock(0) };
+  const body = parseBlock(0);
+  expect("EOF");
+  return { type: "Chunk", body };
 }
 
 // ---------- Fail-Closed Static Security Validator ----------
@@ -921,11 +930,19 @@ function createLiko12Vm(disk, maxFuel) {
     if (totalAlloc > MAX_TOTAL_ALLOC) throw makeError("alloc_limit", `exceeded allocation cap (${MAX_TOTAL_ALLOC})`);
   }
 
+  function requireFinite(v, code = "numeric_overflow", msg = "non-finite numeric result") {
+    if (!Number.isFinite(v)) throw makeError(code, msg);
+    return v;
+  }
+
   function mapColor(c) {
-    const idx = ((Math.trunc(Number(c ?? drawColor)) % 16) + 16) % 16;
+    const raw = Number(c ?? drawColor);
+    if (!Number.isFinite(raw)) return palMap[drawColor & 0x0f] & 0x0f;
+    const idx = ((Math.trunc(raw) % 16) + 16) % 16;
     return palMap[idx] & 0x0f;
   }
   function setPixel(x, y, col) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     const ix = Math.trunc(x);
     const iy = Math.trunc(y);
     if (ix < 0 || ix >= WIDTH || iy < 0 || iy >= HEIGHT) return;
@@ -933,6 +950,7 @@ function createLiko12Vm(disk, maxFuel) {
     dirty = true;
   }
   function getPixel(x, y) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return 0;
     const ix = Math.trunc(x);
     const iy = Math.trunc(y);
     if (ix < 0 || ix >= WIDTH || iy < 0 || iy >= HEIGHT) return 0;
@@ -960,6 +978,7 @@ function createLiko12Vm(disk, maxFuel) {
     }
   }
   function drawRectFill(x, y, w, h, col) {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h)) return;
     const ix = Math.trunc(x);
     const iy = Math.trunc(y);
     const iw = Math.trunc(w);
@@ -981,6 +1000,7 @@ function createLiko12Vm(disk, maxFuel) {
     dirty = true;
   }
   function drawRect(x, y, w, h, col) {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h)) return;
     const ix = Math.trunc(x);
     const iy = Math.trunc(y);
     const iw = Math.trunc(w);
@@ -1111,9 +1131,9 @@ function createLiko12Vm(disk, maxFuel) {
     return rngState;
   }
 
-  function makeTable(entries = []) {
+  function makeTable(entries = [], readonly = false, stdlibName = null) {
     const map = new Map(entries);
-    return { kind: "table", map };
+    return readonly ? { kind: "table", map, readonly: true, stdlibName } : { kind: "table", map };
   }
   function makeNative(fn) {
     return { kind: "native", fn };
@@ -1121,6 +1141,7 @@ function createLiko12Vm(disk, maxFuel) {
 
   // DiskOS safe API table.
   const clearFn = makeNative((a) => {
+    spendFuel(Math.max(1, Math.ceil(FB_PIXELS / 128)));
     const c = a.length > 0 ? mapColor(a[0]) : 0;
     fb.fill(c);
     dirty = true;
@@ -1132,43 +1153,74 @@ function createLiko12Vm(disk, maxFuel) {
   const circFn = makeNative((a) => { drawCircle(a[0], a[1], a[2], a[3]); return null; });
   const circFillFn = makeNative((a) => { drawCircleFill(a[0], a[1], a[2], a[3]); return null; });
 
+  function minArgs(a) {
+    if (a.length === 0) throw makeError("value_error", "min expects at least one argument");
+    spendFuel(Math.max(1, Math.ceil(a.length / 8)));
+    let best = requireFinite(Number(a[0]), "value_error");
+    for (let i = 1; i < a.length; i++) {
+      const v = requireFinite(Number(a[i]), "value_error");
+      if (v < best) best = v;
+    }
+    return best;
+  }
+  function maxArgs(a) {
+    if (a.length === 0) throw makeError("value_error", "max expects at least one argument");
+    spendFuel(Math.max(1, Math.ceil(a.length / 8)));
+    let best = requireFinite(Number(a[0]), "value_error");
+    for (let i = 1; i < a.length; i++) {
+      const v = requireFinite(Number(a[i]), "value_error");
+      if (v > best) best = v;
+    }
+    return best;
+  }
+
   const mathTbl = makeTable([
     ["pi", Math.PI],
-    ["abs", makeNative((a) => Math.abs(Number(a[0])))],
-    ["floor", makeNative((a) => Math.floor(Number(a[0])))],
-    ["ceil", makeNative((a) => Math.ceil(Number(a[0])))],
-    ["sin", makeNative((a) => Math.sin(Number(a[0])))],
-    ["cos", makeNative((a) => Math.cos(Number(a[0])))],
+    ["abs", makeNative((a) => requireFinite(Math.abs(Number(a[0])), "value_error"))],
+    ["floor", makeNative((a) => requireFinite(Math.floor(Number(a[0])), "value_error"))],
+    ["ceil", makeNative((a) => requireFinite(Math.ceil(Number(a[0])), "value_error"))],
+    ["sin", makeNative((a) => requireFinite(Math.sin(Number(a[0])), "value_error"))],
+    ["cos", makeNative((a) => requireFinite(Math.cos(Number(a[0])), "value_error"))],
     ["sqrt", makeNative((a) => {
       const v = Number(a[0]);
-      if (v < 0) throw makeError("value_error", "math.sqrt domain error");
+      if (!Number.isFinite(v) || v < 0) throw makeError("value_error", "math.sqrt domain error");
       return Math.sqrt(v);
     })],
-    ["min", makeNative((a) => Math.min(...a.map(Number)))],
-    ["max", makeNative((a) => Math.max(...a.map(Number)))],
+    ["min", makeNative(minArgs)],
+    ["max", makeNative(maxArgs)],
     ["random", makeNative((a) => {
       const r = nextRng() / 0x100000000;
       if (a.length === 0) return r;
-      if (a.length === 1) return 1 + Math.floor(r * Math.trunc(Number(a[0])));
-      const lo = Math.trunc(Number(a[0]));
-      const hi = Math.trunc(Number(a[1]));
+      if (a.length === 1) return 1 + Math.floor(r * Math.trunc(requireFinite(Number(a[0]), "value_error")));
+      const lo = Math.trunc(requireFinite(Number(a[0]), "value_error"));
+      const hi = Math.trunc(requireFinite(Number(a[1]), "value_error"));
       return lo + Math.floor(r * (hi - lo + 1));
     })],
-  ]);
+  ], true, "math");
 
   const stringTbl = makeTable([
     ["len", makeNative((a) => luaStr(a[0]).length)],
-    ["upper", makeNative((a) => luaStr(a[0]).toUpperCase())],
-    ["lower", makeNative((a) => luaStr(a[0]).toLowerCase())],
+    ["upper", makeNative((a) => {
+      const s = luaStr(a[0]);
+      spendFuel(Math.max(1, Math.ceil(s.length / 32)));
+      return s.toUpperCase();
+    })],
+    ["lower", makeNative((a) => {
+      const s = luaStr(a[0]);
+      spendFuel(Math.max(1, Math.ceil(s.length / 32)));
+      return s.toLowerCase();
+    })],
     ["sub", makeNative((a) => {
       const s = luaStr(a[0]);
       let start = Math.trunc(Number(a[1] ?? 1));
       let end = a[2] !== undefined ? Math.trunc(Number(a[2])) : s.length;
+      if (!Number.isFinite(start) || !Number.isFinite(end)) return "";
       if (start < 0) start = s.length + start + 1;
       if (end < 0) end = s.length + end + 1;
       start = Math.max(1, start);
       end = Math.min(s.length, end);
       if (end < start) return "";
+      spendFuel(Math.max(1, Math.ceil((end - start + 1) / 32)));
       return s.slice(start - 1, end);
     })],
     ["format", makeNative((a) => {
@@ -1176,6 +1228,7 @@ function createLiko12Vm(disk, maxFuel) {
         throw makeError("missing_format_arg", "string.format expects format string");
       }
       const fmt = luaStr(a[0]);
+      spendFuel(Math.max(1, Math.ceil(fmt.length / 8)));
       let idx = 1;
       let out = "";
       for (let i = 0; i < fmt.length; i++) {
@@ -1188,6 +1241,7 @@ function createLiko12Vm(disk, maxFuel) {
           }
           const val = a[idx++];
           piece = spec === "d" ? String(Math.trunc(Number(val ?? 0))) : luaStr(val);
+          if (piece.length > 8) spendFuel(Math.ceil(piece.length / 8));
         } else {
           piece = fmt[i];
         }
@@ -1198,15 +1252,19 @@ function createLiko12Vm(disk, maxFuel) {
       }
       return out;
     })],
-  ]);
+  ], true, "string");
 
   const tableTbl = makeTable([
     ["insert", makeNative((a) => {
       const tbl = a[0];
       if (!tbl || tbl.kind !== "table") throw makeError("type_error", "table.insert expects table");
+      if (tbl.readonly) throw makeError("readonly_stdlib", "cannot modify read-only stdlib table");
       if (tbl.map.size >= MAX_TABLE_ENTRIES) throw makeError("memory_limit", "table exceeds cap");
       let idx = 1;
-      while (tbl.map.has(idx)) idx++;
+      while (tbl.map.has(idx)) {
+        if ((idx & 7) === 0) spendFuel(1);
+        idx++;
+      }
       tbl.map.set(idx, a[1] ?? null);
       chargeAlloc(1);
       return null;
@@ -1214,14 +1272,24 @@ function createLiko12Vm(disk, maxFuel) {
     ["remove", makeNative((a) => {
       const tbl = a[0];
       if (!tbl || tbl.kind !== "table") throw makeError("type_error", "table.remove expects table");
+      if (tbl.readonly) throw makeError("readonly_stdlib", "cannot modify read-only stdlib table");
       let idx = a.length > 1 ? Math.trunc(Number(a[1])) : 0;
       if (idx === 0) {
-        while (tbl.map.has(idx + 1)) idx++;
+        while (tbl.map.has(idx + 1)) {
+          idx++;
+          if ((idx & 7) === 0) spendFuel(1);
+        }
       }
       const val = tbl.map.get(idx) ?? null;
       tbl.map.delete(idx);
       return val;
     })],
+  ], true, "table");
+
+  const stdlibByName = new Map([
+    ["math", mathTbl],
+    ["string", stringTbl],
+    ["table", tableTbl],
   ]);
 
   const initialGlobals = [
@@ -1269,9 +1337,10 @@ function createLiko12Vm(disk, maxFuel) {
     })],
     ["SFX", makeNative((a) => {
       if (audioEvents.length < MAX_AUDIO_EVENTS) {
+        const raw = Number(a[0] ?? 0);
         audioEvents.push({
           kind: "sfx",
-          id: Math.trunc(Number(a[0] ?? 0)),
+          id: Number.isFinite(raw) ? Math.trunc(raw) : 0,
           frame: frameCount,
           muted: true,
         });
@@ -1280,9 +1349,10 @@ function createLiko12Vm(disk, maxFuel) {
     })],
     ["sfx", makeNative((a) => {
       if (audioEvents.length < MAX_AUDIO_EVENTS) {
+        const raw = Number(a[0] ?? 0);
         audioEvents.push({
           kind: "sfx",
-          id: Math.trunc(Number(a[0] ?? 0)),
+          id: Number.isFinite(raw) ? Math.trunc(raw) : 0,
           frame: frameCount,
           muted: true,
         });
@@ -1298,13 +1368,13 @@ function createLiko12Vm(disk, maxFuel) {
       const idx = Math.trunc(Number(a[0]));
       return idx >= 0 && idx < STORAGE_BYTES ? storage[idx] : 0;
     })],
-    ["flr", makeNative((a) => Math.floor(Number(a[0])))],
-    ["abs", makeNative((a) => Math.abs(Number(a[0])))],
-    ["min", makeNative((a) => Math.min(...a.map(Number)))],
-    ["max", makeNative((a) => Math.max(...a.map(Number)))],
-    ["sin", makeNative((a) => Math.sin(Number(a[0])))],
-    ["cos", makeNative((a) => Math.cos(Number(a[0])))],
-    ["sqrt", makeNative((a) => Math.sqrt(Math.max(0, Number(a[0]))))],
+    ["flr", makeNative((a) => requireFinite(Math.floor(Number(a[0])), "value_error"))],
+    ["abs", makeNative((a) => requireFinite(Math.abs(Number(a[0])), "value_error"))],
+    ["min", makeNative(minArgs)],
+    ["max", makeNative(maxArgs)],
+    ["sin", makeNative((a) => requireFinite(Math.sin(Number(a[0])), "value_error"))],
+    ["cos", makeNative((a) => requireFinite(Math.cos(Number(a[0])), "value_error"))],
+    ["sqrt", makeNative((a) => requireFinite(Math.sqrt(Math.max(0, Number(a[0]))), "value_error"))],
     ["tostr", makeNative((a) => luaStr(a[0]))],
     ["tonum", makeNative((a) => {
       const v = Number(a[0]);
@@ -1349,30 +1419,33 @@ function createLiko12Vm(disk, maxFuel) {
     if (typeof v === "string") return v.length;
     if (v && v.kind === "table") {
       let i = 0;
-      while (v.map.has(i + 1)) i++;
+      while (v.map.has(i + 1)) {
+        i++;
+        if ((i & 7) === 0) spendFuel(1);
+      }
       return i;
     }
     throw makeError("type_error", "attempt to get length of invalid value");
   }
 
   function applyBinOp(op, l, r) {
-    if (op === "+") return Number(l) + Number(r);
-    if (op === "-") return Number(l) - Number(r);
-    if (op === "*") return Number(l) * Number(r);
+    if (op === "+") return requireFinite(Number(l) + Number(r));
+    if (op === "-") return requireFinite(Number(l) - Number(r));
+    if (op === "*") return requireFinite(Number(l) * Number(r));
     if (op === "/") {
       const d = Number(r);
       if (d === 0) throw makeError("division_by_zero", "division by zero");
-      return Number(l) / d;
+      return requireFinite(Number(l) / d);
     }
     if (op === "//") {
       const d = Number(r);
       if (d === 0) throw makeError("division_by_zero", "integer division by zero");
-      return Math.floor(Number(l) / d);
+      return requireFinite(Math.floor(Number(l) / d));
     }
     if (op === "%") {
       const d = Number(r);
       if (d === 0) throw makeError("division_by_zero", "modulo by zero");
-      return ((Number(l) % d) + d) % d;
+      return requireFinite(((Number(l) % d) + d) % d);
     }
     if (op === "^") {
       const res = Math.pow(Number(l), Number(r));
@@ -1380,9 +1453,11 @@ function createLiko12Vm(disk, maxFuel) {
       return res;
     }
     if (op === "..") {
-      const s = luaStr(l) + luaStr(r);
-      if (s.length > MAX_STRING_LEN) throw makeError("memory_limit", "string too long");
-      return s;
+      const ls = luaStr(l);
+      const rs = luaStr(r);
+      if (ls.length + rs.length > MAX_STRING_LEN) throw makeError("memory_limit", "string too long");
+      spendFuel(Math.max(1, Math.ceil((ls.length + rs.length) / 32)));
+      return ls + rs;
     }
     if (op === "==") return l === r;
     if (op === "~=") return l !== r;
@@ -1390,11 +1465,11 @@ function createLiko12Vm(disk, maxFuel) {
     if (op === "<=") return l <= r;
     if (op === ">") return l > r;
     if (op === ">=") return l >= r;
-    if (op === "&") return (Math.trunc(Number(l)) & Math.trunc(Number(r))) | 0;
-    if (op === "|") return (Math.trunc(Number(l)) | Math.trunc(Number(r))) | 0;
-    if (op === "~") return (Math.trunc(Number(l)) ^ Math.trunc(Number(r))) | 0;
-    if (op === "<<") return (Math.trunc(Number(l)) << (Math.trunc(Number(r)) & 31)) | 0;
-    if (op === ">>") return (Math.trunc(Number(l)) >> (Math.trunc(Number(r)) & 31)) | 0;
+    if (op === "&") return (Math.trunc(requireFinite(Number(l))) & Math.trunc(requireFinite(Number(r)))) | 0;
+    if (op === "|") return (Math.trunc(requireFinite(Number(l))) | Math.trunc(requireFinite(Number(r)))) | 0;
+    if (op === "~") return (Math.trunc(requireFinite(Number(l))) ^ Math.trunc(requireFinite(Number(r)))) | 0;
+    if (op === "<<") return (Math.trunc(requireFinite(Number(l))) << (Math.trunc(requireFinite(Number(r))) & 31)) | 0;
+    if (op === ">>") return (Math.trunc(requireFinite(Number(l))) >> (Math.trunc(requireFinite(Number(r))) & 31)) | 0;
     throw makeError("runtime_error", `unknown op '${op}'`);
   }
 
@@ -1444,8 +1519,8 @@ function createLiko12Vm(disk, maxFuel) {
       case "Unary": {
         const v = evalExpr(env, node.arg);
         if (node.op === "not") return !luaTruthy(v);
-        if (node.op === "-") return -Number(v);
-        if (node.op === "~") return ~Math.trunc(Number(v));
+        if (node.op === "-") return requireFinite(-Number(v), "type_error");
+        if (node.op === "~") return ~Math.trunc(requireFinite(Number(v), "type_error"));
         if (node.op === "#") return evalTableLen(v);
         throw makeError("runtime_error", `unknown unary '${node.op}'`);
       }
@@ -1486,6 +1561,7 @@ function createLiko12Vm(disk, maxFuel) {
     else if (target.type === "Member") {
       const obj = evalExpr(env, target.object);
       if (!obj || obj.kind !== "table") throw makeError("type_error", "attempt to index non-table");
+      if (obj.readonly) throw makeError("readonly_stdlib", "cannot modify read-only stdlib table");
       if (!obj.map.has(target.prop) && obj.map.size >= MAX_TABLE_ENTRIES) {
         throw makeError("memory_limit", "table exceeds cap");
       }
@@ -1497,6 +1573,7 @@ function createLiko12Vm(disk, maxFuel) {
     } else if (target.type === "Index") {
       const obj = evalExpr(env, target.object);
       if (!obj || obj.kind !== "table") throw makeError("type_error", "attempt to index non-table");
+      if (obj.readonly) throw makeError("readonly_stdlib", "cannot modify read-only stdlib table");
       const k = evalExpr(env, target.index);
       if (!obj.map.has(k) && obj.map.size >= MAX_TABLE_ENTRIES) {
         throw makeError("memory_limit", "table exceeds cap");
@@ -1581,9 +1658,9 @@ function createLiko12Vm(disk, maxFuel) {
           break;
         }
         case "ForNum": {
-          const start = Number(evalExpr(env, stmt.start));
-          const stop = Number(evalExpr(env, stmt.stop));
-          const step = stmt.step ? Number(evalExpr(env, stmt.step)) : 1;
+          const start = requireFinite(Number(evalExpr(env, stmt.start)), "type_error", "for start must be finite");
+          const stop = requireFinite(Number(evalExpr(env, stmt.stop)), "type_error", "for stop must be finite");
+          const step = stmt.step ? requireFinite(Number(evalExpr(env, stmt.step)), "type_error", "for step must be finite") : 1;
           if (step === 0) throw makeError("value_error", "for step cannot be zero");
           for (let v = start; step > 0 ? v <= stop : v >= stop; v += step) {
             spendFuel(1);
@@ -1600,22 +1677,28 @@ function createLiko12Vm(disk, maxFuel) {
           if (!iter || iter.kind !== "iter" || !iter.tbl || iter.tbl.kind !== "table") {
             throw makeError("type_error", "for-in requires pairs() or ipairs()");
           }
-          const entries = iter.mode === "ipairs"
-            ? (() => {
-              const out = [];
-              let i = 1;
-              while (iter.tbl.map.has(i)) { out.push([i, iter.tbl.map.get(i)]); i++; }
-              return out;
-            })()
-            : [...iter.tbl.map.entries()];
-          for (const [k, v] of entries) {
-            spendFuel(1);
-            const lenv = makeEnv(env);
-            if (stmt.names[0]) lenv.vars.set(stmt.names[0], k);
-            if (stmt.names[1]) lenv.vars.set(stmt.names[1], v);
-            const res = execBlock(lenv, stmt.body);
-            if (res === BREAK_SIG) break;
-            if (res && res.sig === "return") return res;
+          if (iter.mode === "ipairs") {
+            let i = 1;
+            while (iter.tbl.map.has(i)) {
+              spendFuel(1);
+              const lenv = makeEnv(env);
+              if (stmt.names[0]) lenv.vars.set(stmt.names[0], i);
+              if (stmt.names[1]) lenv.vars.set(stmt.names[1], iter.tbl.map.get(i));
+              const res = execBlock(lenv, stmt.body);
+              if (res === BREAK_SIG) break;
+              if (res && res.sig === "return") return res;
+              i++;
+            }
+          } else {
+            for (const [k, v] of iter.tbl.map.entries()) {
+              spendFuel(1);
+              const lenv = makeEnv(env);
+              if (stmt.names[0]) lenv.vars.set(stmt.names[0], k);
+              if (stmt.names[1]) lenv.vars.set(stmt.names[1], v);
+              const res = execBlock(lenv, stmt.body);
+              if (res === BREAK_SIG) break;
+              if (res && res.sig === "return") return res;
+            }
           }
           break;
         }
@@ -1635,14 +1718,14 @@ function createLiko12Vm(disk, maxFuel) {
   const initFn = globals.get("_init");
   if (initFn && initFn.kind === "func") invoke(initFn, []);
 
-  // Preserve native globals set so user-mutated globals serialize cleanly.
-  const nativeGlobalNames = new Set(initialGlobals.map(([k]) => k));
+  // Preserve initial native globals map so unmodified bindings skip serialization
+  // while any user-overwritten globals or user tables are tracked and serialized cleanly.
+  const initialGlobalMap = new Map(initialGlobals);
 
-  function countLiveAlloc(rootMap = globals, skipNames = nativeGlobalNames) {
+  function countLiveAlloc(rootMap = globals) {
     const seen = new Set();
     const stack = [];
-    for (const [k, v] of rootMap.entries()) {
-      if (skipNames && skipNames.has(k)) continue;
+    for (const v of rootMap.values()) {
       if (v && typeof v === "object" && v.kind === "table") stack.push(v);
     }
     let total = 0;
@@ -1650,7 +1733,7 @@ function createLiko12Vm(disk, maxFuel) {
       const tbl = stack.pop();
       if (seen.has(tbl)) continue;
       seen.add(tbl);
-      total += 1 + tbl.map.size;
+      if (!tbl.readonly) total += 1 + tbl.map.size;
       for (const [k, v] of tbl.map.entries()) {
         if (k && typeof k === "object" && k.kind === "table") stack.push(k);
         if (v && typeof v === "object" && v.kind === "table") stack.push(v);
@@ -1670,6 +1753,7 @@ function createLiko12Vm(disk, maxFuel) {
       if (val.kind === "func") return { t: "fn", id: val.id };
       if (val.kind === "native") return { t: "skip" };
       if (val.kind === "table") {
+        if (val.readonly && val.stdlibName) return { t: "stdlib", name: val.stdlibName };
         if (objToId.has(val)) return { t: "ref", id: objToId.get(val) };
         const id = heap.length;
         objToId.set(val, id);
@@ -1686,7 +1770,7 @@ function createLiko12Vm(disk, maxFuel) {
     }
     const userGlobals = [];
     for (const [k, v] of globals.entries()) {
-      if (nativeGlobalNames.has(k)) continue;
+      if (initialGlobalMap.has(k) && initialGlobalMap.get(k) === v) continue;
       const ev = enc(v);
       if (ev.t !== "skip") userGlobals.push([k, ev]);
     }
@@ -1709,11 +1793,26 @@ function createLiko12Vm(disk, maxFuel) {
 
   function restoreState(s) {
     if (!s || typeof s !== "object") return { ok: false, code: "invalid_payload", reason: "missing vm state" };
-    if (!Array.isArray(s.heap) || s.heap.length > MAX_TOTAL_ALLOC || !Array.isArray(s.userGlobals)) {
+    if (!Array.isArray(s.heap) || s.heap.length > MAX_TOTAL_ALLOC ||
+        !Array.isArray(s.userGlobals) || s.userGlobals.length > MAX_TABLE_ENTRIES) {
       return { ok: false, code: "invalid_payload", reason: "invalid heap/globals in save" };
     }
     if (!Number.isInteger(s.frameCount) || s.frameCount < 0) {
       return { ok: false, code: "invalid_payload", reason: "invalid frameCount in save" };
+    }
+
+    // Count total slots across ALL heap tables (including unreferenced) before DFS.
+    let totalHeapSlots = 0;
+    for (let id = 0; id < s.heap.length; id++) {
+      const node = s.heap[id];
+      if (!node || typeof node !== "object" || node.t !== "tbl" ||
+          !Array.isArray(node.entries) || node.entries.length > MAX_TABLE_ENTRIES) {
+        return { ok: false, code: "invalid_payload", reason: "corrupt or oversized heap table in save" };
+      }
+      totalHeapSlots += 1 + node.entries.length;
+      if (totalHeapSlots > MAX_TOTAL_ALLOC) {
+        return { ok: false, code: "alloc_limit", reason: `restored heap exceeds allocation cap (${MAX_TOTAL_ALLOC})` };
+      }
     }
 
     // O(N) 3-color cycle check across heap table references.
@@ -1726,9 +1825,6 @@ function createLiko12Vm(disk, maxFuel) {
         const top = stack[stack.length - 1];
         if (top.edges === null) {
           const node = s.heap[top.id];
-          if (!node || node.t !== "tbl" || !Array.isArray(node.entries) || node.entries.length > MAX_TABLE_ENTRIES) {
-            return { ok: false, code: "invalid_payload", reason: "corrupt or oversized heap table in save" };
-          }
           const edges = [];
           for (const pair of node.entries) {
             if (!Array.isArray(pair) || pair.length !== 2) {
@@ -1767,34 +1863,51 @@ function createLiko12Vm(disk, maxFuel) {
     if (nextFb.length !== FB_PIXELS || nextStorage.length !== STORAGE_BYTES) {
       return { ok: false, code: "invalid_payload_size", reason: "save buffer length mismatch" };
     }
+    for (let i = 0; i < nextFb.length; i++) {
+      if (nextFb[i] >= 16) {
+        return { ok: false, code: "invalid_payload", reason: "framebuffer pixel index out of 0..15 range in save" };
+      }
+    }
 
-    const decHeap = new Array(s.heap.length);
+    const decHeap = new Map();
     function dec(v) {
-      if (!v || typeof v !== "object") throw new Error("bad value tag");
+      if (!v || typeof v !== "object") throw makeError("invalid_payload", "bad value tag");
       switch (v.t) {
         case "nil": return null;
-        case "bool": return Boolean(v.v);
+        case "bool":
+          if (typeof v.v !== "boolean") throw makeError("invalid_payload", "bad boolean");
+          return v.v;
         case "num":
-          if (typeof v.v !== "number" || !Number.isFinite(v.v)) throw new Error("bad number");
+          if (typeof v.v !== "number" || !Number.isFinite(v.v)) throw makeError("invalid_payload", "bad number");
           return v.v;
         case "str":
-          if (typeof v.v !== "string" || v.v.length > MAX_STRING_LEN) throw new Error("bad string");
+          if (typeof v.v !== "string" || v.v.length > MAX_STRING_LEN) throw makeError("invalid_payload", "bad string");
           return v.v;
         case "fn": {
+          if (!Number.isInteger(v.id)) throw makeError("invalid_payload", "bad function id");
           const fn = funcsById.get(v.id);
-          if (!fn) throw new Error(`missing function id ${v.id}`);
+          if (!fn) throw makeError("invalid_payload", `missing function id ${v.id}`);
           return fn;
         }
+        case "stdlib": {
+          if (typeof v.name !== "string" || !stdlibByName.has(v.name)) {
+            throw makeError("invalid_payload", `unknown stdlib '${String(v.name)}'`);
+          }
+          return stdlibByName.get(v.name);
+        }
         case "ref": {
-          if (decHeap[v.id] === undefined) {
+          if (!Number.isInteger(v.id) || v.id < 0 || v.id >= s.heap.length) {
+            throw makeError("corrupt_heap_ref", "invalid heap ref");
+          }
+          if (!decHeap.has(v.id)) {
             const tbl = makeTable();
-            decHeap[v.id] = tbl;
+            decHeap.set(v.id, tbl);
             for (const [k, val] of s.heap[v.id].entries) tbl.map.set(dec(k), dec(val));
           }
-          return decHeap[v.id];
+          return decHeap.get(v.id);
         }
         default:
-          throw new Error(`unknown tag '${v.t}'`);
+          throw makeError("invalid_payload", `unknown tag '${v.t}'`);
       }
     }
 
@@ -1802,15 +1915,15 @@ function createLiko12Vm(disk, maxFuel) {
     try {
       for (const pair of s.userGlobals) {
         if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string") {
-          throw new Error("bad userGlobal entry");
+          throw makeError("invalid_payload", "bad userGlobal entry");
         }
         nextUserGlobals.set(pair[0], dec(pair[1]));
       }
     } catch (err) {
-      return { ok: false, code: "invalid_payload", reason: err.message };
+      return { ok: false, code: err.code || "invalid_payload", reason: err.message };
     }
 
-    const nextLiveAlloc = countLiveAlloc(nextUserGlobals, null);
+    const nextLiveAlloc = countLiveAlloc(nextUserGlobals);
     if (nextLiveAlloc > MAX_TOTAL_ALLOC) {
       return { ok: false, code: "alloc_limit", reason: `restored heap exceeds allocation cap (${MAX_TOTAL_ALLOC})` };
     }
@@ -1823,9 +1936,8 @@ function createLiko12Vm(disk, maxFuel) {
     drawColor = Number.isInteger(s.drawColor) ? (s.drawColor & 15) : 15;
     if (Array.isArray(s.buttons) && s.buttons.length === 16) for (let i = 0; i < 16; i++) buttons[i] = s.buttons[i] ? 1 : 0;
     if (Array.isArray(s.prevButtons) && s.prevButtons.length === 16) for (let i = 0; i < 16; i++) prevButtons[i] = s.prevButtons[i] ? 1 : 0;
-    for (const k of [...globals.keys()]) {
-      if (!nativeGlobalNames.has(k)) globals.delete(k);
-    }
+    globals.clear();
+    for (const [k, v] of initialGlobals) globals.set(k, v);
     for (const [k, v] of nextUserGlobals.entries()) globals.set(k, v);
     totalAlloc = nextLiveAlloc;
     frameCount = s.frameCount;
@@ -1925,7 +2037,15 @@ export function createLiko12Adapter(options = {}) {
     } catch (err) {
       return { ok: false, code: err.code || "syntax_error", reason: err.message };
     }
-    return { ok: true, diskKind: disk.diskKind, sectionCount: disk.sectionCount };
+    const rawBytes = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    return {
+      ok: true,
+      profileId: descriptor.profileId,
+      digest: sha256Hex(rawBytes),
+      sizeBytes: rawBytes.length,
+      diskKind: disk.diskKind,
+      sectionCount: disk.sectionCount,
+    };
   }
 
   function compileAndInit(bytesCopy) {
@@ -1973,7 +2093,8 @@ export function createLiko12Adapter(options = {}) {
       }
       pinnedBytes = copy;
       loadedSha256 = sha256Hex(copy);
-      loadedCartId = typeof meta.cartId === "string" && meta.cartId.trim() ? meta.cartId.trim() : `liko12/${loadedSha256.slice(0, 12)}`;
+      const safeMeta = meta && typeof meta === "object" ? meta : {};
+      loadedCartId = typeof safeMeta.cartId === "string" && safeMeta.cartId.trim() ? safeMeta.cartId.trim() : `liko12/${loadedSha256.slice(0, 12)}`;
       vm = res.vm;
       loaded = true;
       paused = false;
@@ -1997,7 +2118,7 @@ export function createLiko12Adapter(options = {}) {
     setInput(state) {
       if (!loaded || !vm || !state || typeof state !== "object") return false;
       if (Array.isArray(state.buttons)) {
-        for (let b = 0; b < Math.min(16, state.buttons.length); b++) {
+        for (let b = 0; b < 16; b++) {
           vm.setButton(b, Boolean(state.buttons[b]));
         }
       }
@@ -2077,6 +2198,10 @@ export function createLiko12Adapter(options = {}) {
       if (valid.value.stateVersion > 1) {
         lastErrorCode = "future_state_version";
         return { ok: false, code: "future_state_version", reason: `save stateVersion ${valid.value.stateVersion} newer than supported 1` };
+      }
+      if (valid.value.stateVersion !== 1) {
+        lastErrorCode = "unsupported_state_version";
+        return { ok: false, code: "unsupported_state_version", reason: `save stateVersion ${valid.value.stateVersion} is not supported (expected 1)` };
       }
       const p = valid.value.payload;
       if (!p || typeof p !== "object" || typeof p.paused !== "boolean") {

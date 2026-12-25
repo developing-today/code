@@ -607,3 +607,261 @@ test("Pyxel R4 hardening: rectb, line, and text floods halt cleanly with fuel_ex
   assert.equal(aBeacon.runFrame().ok, true);
   assert.ok(aBeacon.getDiagnostics().fuelUsed <= 1000);
 });
+
+test("Pyxel R2 hardening: bound-method snapshot/restore keeps beacon.pyxapp live and bit-identical to uninterrupted replay (oracle: beacon.pyxapp deterministic replay)", () => {
+  const ref = createPyxelAdapter();
+  const restored = createPyxelAdapter();
+  assert.equal(ref.load(beaconBytes, { cartId: "pyxel/beacon" }).ok, true);
+  assert.equal(restored.load(beaconBytes, { cartId: "pyxel/beacon" }).ok, true);
+
+  assert.equal(ref.runFrame().ok, true);
+  const snap = ref.snapshot();
+  assert.equal(snap.ok, true);
+  assert.equal(snap.envelope.payload.vmState.updateFn.t, "bound");
+  assert.equal(snap.envelope.payload.vmState.drawFn.t, "bound");
+  assert.equal(snap.envelope.payload.vmState.heap.length, 1);
+
+  assert.equal(restored.restore(snap.envelope).ok, true);
+  // Hold ArrowRight + Z and advance 3 frames on both uninterrupted ref and restored adapter.
+  for (const a of [ref, restored]) {
+    a.keyDown("ArrowRight");
+    a.keyDown("z");
+  }
+  for (let i = 0; i < 3; i++) {
+    assert.equal(ref.runFrame().ok, true);
+    assert.equal(restored.runFrame().ok, true);
+  }
+  const fRef = ref.getFrame();
+  const fRest = restored.getFrame();
+  assert.deepEqual(fRest.rgba, fRef.rgba);
+  assert.equal(restored.getStorage()[0], 1);
+  assert.equal(restored.getAudioEvents().length, 1);
+  // Beacon started at x=40, moved +2 per frame x 3 frames => x=46, yellow (#e9c35b).
+  assert.deepEqual(pixelRgba(fRest, 46, 48), [0xe9, 0xc3, 0x5b, 255]);
+
+  // Tampered bound callbacks are rejected cleanly.
+  const badBoundFn = JSON.parse(JSON.stringify(snap.envelope));
+  badBoundFn.payload.vmState.updateFn = { t: "bound", fn: "NoSuch.fn", self: { t: "ref", id: 0 } };
+  assert.equal(restored.restore(badBoundFn).ok, false);
+
+  const badBoundRef = JSON.parse(JSON.stringify(snap.envelope));
+  badBoundRef.payload.vmState.updateFn = { t: "bound", fn: "Beacon.update", self: { t: "ref", id: "push" } };
+  assert.equal(restored.restore(badBoundRef).code, "corrupt_heap_ref");
+
+  const nonInstBound = JSON.parse(JSON.stringify(snap.envelope));
+  nonInstBound.payload.vmState.heap.push({ t: "list", items: [] });
+  nonInstBound.payload.vmState.updateFn = { t: "bound", fn: "Beacon.update", self: { t: "ref", id: 1 } };
+  assert.equal(restored.restore(nonInstBound).ok, false);
+
+  const cyclicBound = JSON.parse(JSON.stringify(snap.envelope));
+  cyclicBound.payload.vmState.heap[0].fields.push(["cb", { t: "bound", fn: "Beacon.update", self: { t: "ref", id: 0 } }]);
+  assert.equal(restored.restore(cyclicBound).code, "cyclic_heap");
+});
+
+test("Pyxel R2 hardening: countLiveAlloc walks bound updateFn/drawFn self instances (oracle: MAX_TOTAL_ALLOC = 16384)", () => {
+  const leakZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    {
+      name: "main.py",
+      data: [
+        "import pyxel",
+        "class Leak:",
+        "    def __init__(self):",
+        "        pyxel.init(16, 16)",
+        "        self.items = []",
+        "        pyxel.run(self.update, self.draw)",
+        "    def update(self):",
+        "        for i in range(400):",
+        "            sub = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]",
+        "            self.items.append(sub)",
+        "    def draw(self):",
+        "        pass",
+        "Leak()",
+        "",
+      ].join("\n"),
+      method: 0,
+    },
+  ]);
+  const a = createPyxelAdapter({ maxFuelPerFrame: 500000 });
+  assert.equal(a.load(leakZip).ok, true);
+  let res;
+  for (let f = 0; f < 10; f++) {
+    res = a.runFrame();
+    if (!res.ok) break;
+  }
+  assert.equal(res.ok, false);
+  assert.equal(res.code, "alloc_limit");
+});
+
+test("Pyxel R2 hardening: restoreState rejects prototype ref.id, unknown heap/mod tags, and fb >= 16 (oracle: restore schema & 4bpp invariant)", () => {
+  const a = createPyxelAdapter();
+  assert.equal(a.load(beaconBytes, { cartId: "pyxel/beacon" }).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  const snap = a.snapshot();
+  assert.equal(snap.ok, true);
+
+  for (const badId of ["push", "constructor", "toString", "length", -1, 999, 1.5]) {
+    const tampered = JSON.parse(JSON.stringify(snap.envelope));
+    tampered.payload.vmState.globals.push(["x", { t: "ref", id: badId }]);
+    const res = a.restore(tampered);
+    assert.equal(res.ok, false, `ref.id=${String(badId)} must fail`);
+    assert.equal(res.code, "corrupt_heap_ref");
+  }
+
+  const bogusNode = JSON.parse(JSON.stringify(snap.envelope));
+  bogusNode.payload.vmState.heap.push({ t: "bogus" });
+  assert.equal(a.restore(bogusNode).code, "invalid_payload");
+
+  const bogusMod = JSON.parse(JSON.stringify(snap.envelope));
+  bogusMod.payload.vmState.globals.push(["m", { t: "mod", name: "os" }]);
+  assert.equal(a.restore(bogusMod).code, "invalid_payload");
+
+  const badFb = JSON.parse(JSON.stringify(snap.envelope));
+  badFb.payload.vmState.fbBase64 = Buffer.from(new Uint8Array(160 * 120).fill(99)).toString("base64");
+  assert.equal(a.restore(badFb).code, "invalid_payload");
+
+  assert.equal(a.getDiagnostics().frameCount, 1);
+});
+
+test("Pyxel R2 hardening: Slice, For, str(), min/max, in, and dict.keys/values/items enforce proportional fuel & alloc caps (oracle: fuel_exhausted < 250ms & alloc_limit)", () => {
+  const fuelCases = [
+    { name: "slice-str", src: 's = "a" * 16384\nwhile True:\n    t = s[:]\n' },
+    { name: "for-str-break", src: 's = "a" * 16384\nwhile True:\n    for c in s:\n        break\n' },
+    { name: "str-range", src: "a = range(4095)\nwhile True:\n    x = str(a)\n" },
+    { name: "min-range", src: "a = range(4095)\nwhile True:\n    x = min(a)\n" },
+    { name: "max-range", src: "a = range(4095)\nwhile True:\n    x = max(a)\n" },
+    { name: "in-list", src: "a = range(4095)\nwhile True:\n    x = 999999 in a\n" },
+    { name: "in-str", src: 's = "a" * 16384\nwhile True:\n    x = "b" in s\n' },
+  ];
+  for (const tc of fuelCases) {
+    const zip = makeTestZip([
+      { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+      { name: "main.py", data: `import pyxel\npyxel.init(16, 16)\n${tc.src}`, method: 0 },
+    ]);
+    const a = createPyxelAdapter();
+    const t0 = performance.now();
+    const res = a.load(zip);
+    const elapsed = performance.now() - t0;
+    assert.equal(res.ok, false, `${tc.name} should halt`);
+    assert.equal(res.code, "fuel_exhausted", `${tc.name} should hit fuel_exhausted`);
+    assert.ok(elapsed < 250, `${tc.name} took ${elapsed.toFixed(1)}ms, expected < 250ms`);
+  }
+
+  const sliceAllocZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    {
+      name: "main.py",
+      data: "import pyxel\npyxel.init(16, 16)\na = range(4095)\nd = {}\ni = 0\nwhile i < 200:\n    d[i] = a[:]\n    i += 1\n",
+      method: 0,
+    },
+  ]);
+  const aSlice = createPyxelAdapter();
+  assert.equal(aSlice.load(sliceAllocZip).code, "alloc_limit");
+
+  const dictKeysAllocZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    {
+      name: "main.py",
+      data: "import pyxel\npyxel.init(16, 16)\nd = {}\nfor i in range(4095):\n    d[i] = i\nb = {}\nfor j in range(10):\n    b[j] = d.keys()\n",
+      method: 0,
+    },
+  ]);
+  const aKeys = createPyxelAdapter();
+  assert.equal(aKeys.load(dictKeysAllocZip).code, "alloc_limit");
+});
+
+test("Pyxel R2 hardening: hex lexer rejects bare/overflow 0x and guards NaN indices/arithmetic (oracle: syntax_error, type_error, overflow)", () => {
+  const a = createPyxelAdapter();
+  for (const src of ["x = 0x\n", "x = 0x_\n", `x = 0x${"f".repeat(300)}\n`]) {
+    const zip = makeTestZip([
+      { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+      { name: "main.py", data: src, method: 0 },
+    ]);
+    assert.equal(a.validate(zip).code, "syntax_error");
+    assert.equal(a.load(zip).code, "syntax_error");
+  }
+
+  const badIdxRead = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    { name: "main.py", data: "a = [10, 20]\ny = a['bad']\n", method: 0 },
+  ]);
+  assert.equal(a.load(badIdxRead).code, "type_error");
+
+  const badIdxWrite = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    { name: "main.py", data: "a = [10, 20]\na['bad'] = 1\n", method: 0 },
+  ]);
+  assert.equal(a.load(badIdxWrite).code, "type_error");
+
+  const overflowZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    { name: "main.py", data: "x = 1e308 * 10\n", method: 0 },
+  ]);
+  assert.equal(a.load(overflowZip).code, "overflow");
+
+  const nanPgetZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    { name: "main.py", data: "import pyxel\npyxel.init(16, 16)\np = pyxel.pget('bad', 0)\ndef u():\n    pass\ndef dr():\n    pyxel.cls(11 if p == 0 else 8)\npyxel.run(u, dr)\n", method: 0 },
+  ]);
+  assert.equal(a.load(nanPgetZip).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  assert.deepEqual(pixelRgba(a.getFrame(), 0, 0), [0x70, 0xc6, 0xa9, 255]);
+});
+
+test("Pyxel R2 hardening: Contract #3 validate() metadata, stateVersion=0 refusal, and load(bytes, null) safety (oracle: PROJECT.md Contracts #3 & #4)", () => {
+  const a = createPyxelAdapter();
+  const v = a.validate(beaconBytes);
+  assert.equal(v.ok, true);
+  assert.equal(v.profileId, PYXEL_SYSTEM_DESCRIPTOR.profileId);
+  assert.equal(v.digest, sha256Hex(beaconBytes));
+  assert.equal(v.sizeBytes, beaconBytes.length);
+
+  assert.equal(a.load(beaconBytes, null).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  const snap = a.snapshot();
+  assert.equal(snap.ok, true);
+  const v0 = a.restore({ ...snap.envelope, stateVersion: 0 });
+  assert.equal(v0.ok, false);
+  assert.equal(v0.code, "unsupported_state_version");
+  assert.equal(a.getDiagnostics().frameCount, 1);
+});
+
+test("Pyxel R2 PBT: seeded fuzz mutations of parsePyxapp/validate never throw uncaught exceptions (oracle: fail-closed parser invariant)", () => {
+  let state = 0x51a7f00d;
+  const nextU32 = () => {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    return state >>> 0;
+  };
+  const adapter = createPyxelAdapter();
+  for (let trial = 0; trial < 200; trial++) {
+    let input;
+    if (trial < 120) {
+      // Mutate copies of beaconBytes (truncation, byte flips, splices).
+      const len = trial % 3 === 0 ? (nextU32() % (beaconBytes.length + 1)) : beaconBytes.length;
+      input = new Uint8Array(beaconBytes.subarray(0, len));
+      const flips = 1 + (nextU32() % 6);
+      for (let f = 0; f < flips && input.length > 0; f++) {
+        input[nextU32() % input.length] = nextU32() & 0xff;
+      }
+    } else {
+      // Wrap pseudo-random Python tokens in a valid ZIP.
+      const toks = ["def ", "class ", "if ", "for ", "while ", "0x", "0x1f", ":", "\n", "    ", "(", ")", "[", "]", "a", "1", "+", "-", "'x'", "import ", "pyxel"];
+      let src = "";
+      const count = 4 + (nextU32() % 24);
+      for (let k = 0; k < count; k++) src += toks[nextU32() % toks.length];
+      input = makeTestZip([
+        { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+        { name: "main.py", data: src, method: 0 },
+      ]);
+    }
+    const r = adapter.validate(input);
+    assert.equal(typeof r.ok, "boolean");
+    if (!r.ok) {
+      assert.equal(typeof r.code, "string");
+      assert.equal(typeof r.reason, "string");
+    }
+  }
+});
+

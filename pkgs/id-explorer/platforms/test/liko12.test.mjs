@@ -329,3 +329,193 @@ test("LIKO-12 R4 hardening: rect, line, and print floods halt cleanly with fuel_
   assert.equal(aScout.runFrame().ok, true);
   assert.ok(aScout.getDiagnostics().fuelUsed <= 1000);
 });
+
+test("LIKO-12 R2 hardening: restoreState rejects prototype ref.id, unreferenced heap bloat, unknown tags, and fb >= 16 (oracle: restore schema & 4bpp invariant)", () => {
+  const a = createLiko12Adapter();
+  assert.equal(a.load(scoutBytes, { cartId: "liko12/scout" }).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  const snap = a.snapshot();
+  assert.equal(snap.ok, true);
+
+  for (const badId of ["push", "constructor", "toString", "length", -1, 999, 1.5]) {
+    const tampered = JSON.parse(JSON.stringify(snap.envelope));
+    tampered.payload.vmState.userGlobals.push(["x", { t: "ref", id: badId }]);
+    const res = a.restore(tampered);
+    assert.equal(res.ok, false, `ref.id=${String(badId)} must fail`);
+    assert.equal(res.code, "corrupt_heap_ref");
+  }
+
+  const bloated = JSON.parse(JSON.stringify(snap.envelope));
+  for (let i = 0; i < 5; i++) {
+    bloated.payload.vmState.heap.push({ t: "tbl", entries: new Array(4000).fill(0) });
+  }
+  assert.equal(a.restore(bloated).code, "alloc_limit");
+
+  const bogusTag = JSON.parse(JSON.stringify(snap.envelope));
+  bogusTag.payload.vmState.heap.push({ t: "bogus", entries: [] });
+  assert.equal(a.restore(bogusTag).code, "invalid_payload");
+
+  const badFb = JSON.parse(JSON.stringify(snap.envelope));
+  badFb.payload.vmState.fbBase64 = Buffer.from(new Uint8Array(192 * 128).fill(99)).toString("base64");
+  assert.equal(a.restore(badFb).code, "invalid_payload");
+
+  assert.equal(a.getDiagnostics().frameCount, 1);
+});
+
+test("LIKO-12 R2 hardening: string.format, #t, table.insert/remove, and pairs/ipairs floods halt cleanly (oracle: fuel_exhausted < 250ms & <= maxFuelPerFrame)", () => {
+  const cases = [
+    {
+      name: "string.format",
+      code: 's = "a"\nfor i = 1, 14 do s = s .. s end\nfunction _draw()\n  while true do string.format(s) end\nend\n',
+    },
+    {
+      name: "pairs-break",
+      code: "t = {}\nfor i = 1, 4096 do t[i] = i end\nfunction _draw()\n  while true do for k, v in pairs(t) do break end end\nend\n",
+    },
+    {
+      name: "ipairs-break",
+      code: "t = {}\nfor i = 1, 4096 do t[i] = i end\nfunction _draw()\n  while true do for k, v in ipairs(t) do break end end\nend\n",
+    },
+    {
+      name: "table-len",
+      code: "t = {}\nfor i = 1, 4096 do t[i] = 1 end\nfunction _draw()\n  while true do local n = #t end\nend\n",
+    },
+    {
+      name: "table-insert-remove",
+      code: "t = {}\nfor i = 1, 4095 do t[i] = i end\nfunction _draw()\n  while true do table.insert(t, 1); table.remove(t) end\nend\n",
+    },
+  ];
+  for (const tc of cases) {
+    const disk = new TextEncoder().encode(`LK12;OSGame;name=dos;\n___luacode___\n${tc.code}`);
+    const a = createLiko12Adapter();
+    assert.equal(a.load(disk).ok, true, `${tc.name} should load`);
+    const t0 = performance.now();
+    const res = a.runFrame();
+    const elapsed = performance.now() - t0;
+    const fuelUsed = a.getDiagnostics().fuelUsed;
+    assert.equal(res.ok, false, `${tc.name} should fail`);
+    assert.equal(res.code, "fuel_exhausted", `${tc.name} should hit fuel_exhausted`);
+    assert.ok(fuelUsed <= LIKO12_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame, `${tc.name} fuelUsed ${fuelUsed} exceeded cap`);
+    assert.ok(elapsed < 250, `${tc.name} took ${elapsed.toFixed(1)}ms, expected < 250ms`);
+  }
+});
+
+test("LIKO-12 R2 hardening: stdlib tables are read-only and reassigned globals still count toward MAX_TOTAL_ALLOC (oracle: readonly_stdlib & alloc_limit)", () => {
+  const a = createLiko12Adapter();
+  for (const stmt of ["math.bag = {}", 'math["bag"] = {}', "string.x = 1", "table.x = 1", "table.insert(math, 1)"]) {
+    const disk = new TextEncoder().encode(`LK12;OSGame;name=ro;\n___luacode___\n${stmt}\n`);
+    assert.equal(a.load(disk).code, "readonly_stdlib", `expected readonly_stdlib for ${stmt}`);
+  }
+
+  // Reassigning global `math` to a user table cannot bypass cross-frame MAX_TOTAL_ALLOC.
+  const reassignDisk = new TextEncoder().encode(
+    "LK12;OSGame;name=re;\n___luacode___\nmath = {}\nfunction _update()\n  for i = 1, 500 do\n    table.insert(math, {1,2,3,4,5,6,7,8,9,10})\n  end\nend\n"
+  );
+  const a2 = createLiko12Adapter({ maxFuelPerFrame: 500000 });
+  assert.equal(a2.load(reassignDisk).ok, true);
+  let res;
+  for (let f = 0; f < 10; f++) {
+    res = a2.runFrame();
+    if (!res.ok) break;
+  }
+  assert.equal(res.ok, false);
+  assert.equal(res.code, "alloc_limit");
+});
+
+test("LIKO-12 R2 hardening: parseLua enforces EOF, .lk12 rejects path-traversal sections/headers & duplicate sections, and blocks getfenv/setfenv/collectgarbage (oracle: fail-closed parser & sandbox)", () => {
+  const a = createLiko12Adapter();
+  const enc = new TextEncoder();
+
+  // Stray end followed by forbidden host calls must fail closed at validate() & load().
+  const strayEnd = enc.encode('LK12;OSGame;C=1;name=probe;\n___luacode___\nend\nos.execute("id")\nrequire("ffi")\n');
+  assert.equal(a.validate(strayEnd).code, "syntax_error");
+  assert.equal(a.load(strayEnd).code, "syntax_error");
+
+  // Traversal in section headers and header parts with eq === 0.
+  const travSec1 = enc.encode("LK12;OSGame;name=ok;\n___../evil___\ndata\n___luacode___\nx = 1\n");
+  const travSec2 = enc.encode("LK12;OSGame;name=ok;\n___/etc/passwd___\ndata\n___luacode___\nx = 1\n");
+  const travHdr = enc.encode("LK12;OSGame;=/etc/passwd;\n___luacode___\nx = 1\n");
+  assert.equal(a.validate(travSec1).code, "path_traversal");
+  assert.equal(a.validate(travSec2).code, "path_traversal");
+  assert.equal(a.validate(travHdr).code, "path_traversal");
+
+  // Duplicate sections must be rejected.
+  const dupSec = enc.encode('LK12;OSGame;name=dup;\n___luacode___\nos.execute("id")\n___luacode___\nx = 1\n');
+  assert.equal(a.validate(dupSec).code, "duplicate_section");
+  assert.equal(a.load(dupSec).code, "duplicate_section");
+
+  // Forbidden globals completeness.
+  for (const name of ["getfenv", "setfenv", "collectgarbage"]) {
+    const disk = enc.encode(`LK12;OSGame;name=fg;\n___luacode___\nfunction _update() local x = ${name} end\n`);
+    assert.equal(a.validate(disk).code, "forbidden_api", `${name} must fail validate`);
+    assert.equal(a.load(disk).code, "forbidden_api", `${name} must fail load`);
+  }
+});
+
+test("LIKO-12 R2 hardening: Contract #3 validate() metadata, setInput({buttons:[]}) release, stateVersion=0 refusal, and load(bytes, null) safety (oracle: PROJECT.md Contracts #3 & #4)", () => {
+  const a = createLiko12Adapter();
+  const v = a.validate(scoutBytes);
+  assert.equal(v.ok, true);
+  assert.equal(v.profileId, LIKO12_SYSTEM_DESCRIPTOR.profileId);
+  assert.equal(v.digest, sha256Hex(scoutBytes));
+  assert.equal(v.sizeBytes, scoutBytes.length);
+
+  assert.equal(a.load(scoutBytes, null).ok, true);
+  // Button 2 = ArrowRight; press then clear via empty buttons array.
+  assert.equal(a.setInput({ buttons: [false, false, true] }), true);
+  assert.equal(a.runFrame().ok, true);
+  const fMoved = a.getFrame();
+  // Scout started at x=40, moved +2 => x=42 (spans x=42..49), center (45, 51) is blue (#597dce).
+  assert.deepEqual(pixelRgba(fMoved, 45, 51), [0x59, 0x7d, 0xce, 255]);
+  assert.deepEqual(pixelRgba(fMoved, 50, 51), [0x30, 0x34, 0x6d, 255]);
+  assert.equal(a.setInput({ buttons: [] }), true);
+  assert.equal(a.runFrame().ok, true);
+  const fStopped = a.getFrame();
+  // Scout must NOT move further to x=44: framebuffer stays byte-identical and (50,51) stays background.
+  assert.deepEqual(fStopped.rgba, fMoved.rgba);
+  assert.deepEqual(pixelRgba(fStopped, 45, 51), [0x59, 0x7d, 0xce, 255]);
+  assert.deepEqual(pixelRgba(fStopped, 50, 51), [0x30, 0x34, 0x6d, 255]);
+
+  const snap = a.snapshot();
+  assert.equal(snap.ok, true);
+  const v0 = a.restore({ ...snap.envelope, stateVersion: 0 });
+  assert.equal(v0.ok, false);
+  assert.equal(v0.code, "unsupported_state_version");
+  assert.equal(a.getDiagnostics().frameCount, 2);
+});
+
+test("LIKO-12 R2 PBT: seeded fuzz mutations of parseLk12Disk/validate never throw uncaught exceptions (oracle: fail-closed parser invariant)", () => {
+  let state = 0x11c01234;
+  const nextU32 = () => {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    return state >>> 0;
+  };
+  const adapter = createLiko12Adapter();
+  const enc = new TextEncoder();
+  for (let trial = 0; trial < 200; trial++) {
+    let input;
+    if (trial < 120) {
+      const len = trial % 3 === 0 ? (nextU32() % (scoutBytes.length + 1)) : scoutBytes.length;
+      input = new Uint8Array(scoutBytes.subarray(0, len));
+      const flips = 1 + (nextU32() % 6);
+      for (let f = 0; f < flips && input.length > 0; f++) {
+        input[nextU32() % input.length] = nextU32() & 0xff;
+      }
+    } else {
+      const toks = ["local ", "function ", "if ", "then ", "else ", "end ", "for ", "while ", "do ", "repeat ", "until ", "0x", "0x1a", "a", "1", "(", ")", "{", "}", "\n", "___", "..", "/"];
+      let code = "LK12;OSGame;name=fuzz;\n___luacode___\n";
+      const count = 4 + (nextU32() % 24);
+      for (let k = 0; k < count; k++) code += toks[nextU32() % toks.length];
+      input = enc.encode(code);
+    }
+    const r = adapter.validate(input);
+    assert.equal(typeof r.ok, "boolean");
+    if (!r.ok) {
+      assert.equal(typeof r.code, "string");
+      assert.equal(typeof r.reason, "string");
+    }
+  }
+});
+

@@ -41,6 +41,7 @@ const DEFAULT_MAX_FUEL = 250_000;
 const MAX_AUDIO_EVENTS = 128;
 const MAX_VARS = 512;
 const MAX_VAR_STR_BYTES = 65_536;
+const MAX_ARRAY_STR_BYTES = 131_072;
 const MAX_CURSOR_X = Math.floor(WIDTH / 4);
 const MAX_CURSOR_Y = Math.floor(HEIGHT / 6);
 const MAX_WAIT_FRAMES = 600;
@@ -243,7 +244,9 @@ function tokenizeLine(rawLine, lineNo) {
       const start = i;
       while (i < n && /[0-9a-fA-F]/.test(rawLine[i])) i++;
       if (i === start) throw makeError("syntax_error", `invalid hex literal at line ${lineNo}`);
-      tokens.push({ type: "NUM", value: parseInt(rawLine.slice(start, i), 16), line: lineNo });
+      const val = parseInt(rawLine.slice(start, i), 16);
+      if (!Number.isFinite(val)) throw makeError("syntax_error", `hex literal overflow at line ${lineNo}`);
+      tokens.push({ type: "NUM", value: val, line: lineNo });
       continue;
     }
     // Number literal
@@ -470,10 +473,22 @@ function parseSingleStmt(tokens, lineNo) {
   if (kw === "LOCATE") return { op: "LOCATE", args: parseArgList(tokens, 1, lineNo), line: lineNo };
   if (kw === "POKE") return { op: "POKE", args: parseArgList(tokens, 1, lineNo), line: lineNo };
   if (kw === "PLAY" || kw === "SOUND") return { op: "PLAY", args: parseArgList(tokens, 1, lineNo), line: lineNo };
-  if (kw === "END" || kw === "STOP") return { op: "END", line: lineNo };
-  if (kw === "RETURN") return { op: "RETURN", line: lineNo };
-  if (kw === "WEND") return { op: "WEND", line: lineNo };
-  if (kw === "ELSE") return { op: "ELSE", line: lineNo };
+  if (kw === "END" || kw === "STOP") {
+    if (tokens.length > 1) throw makeError("syntax_error", `unexpected token after ${kw} at line ${lineNo}`);
+    return { op: "END", line: lineNo };
+  }
+  if (kw === "RETURN") {
+    if (tokens.length > 1) throw makeError("syntax_error", `unexpected token after RETURN at line ${lineNo}`);
+    return { op: "RETURN", line: lineNo };
+  }
+  if (kw === "WEND") {
+    if (tokens.length > 1) throw makeError("syntax_error", `unexpected token after WEND at line ${lineNo}`);
+    return { op: "WEND", line: lineNo };
+  }
+  if (kw === "ELSE") {
+    if (tokens.length > 1) throw makeError("syntax_error", `unexpected token after ELSE at line ${lineNo}`);
+    return { op: "ELSE", line: lineNo };
+  }
 
   if (kw === "WAIT") {
     if (tokens.length === 1) {
@@ -506,13 +521,16 @@ function parseSingleStmt(tokens, lineNo) {
 
   if (kw === "EXIT") {
     const target = tokens[1] && tokens[1].type === "ID" ? tokens[1].value : "";
-    if (!["FOR", "WHILE", "DO"].includes(target)) {
+    if (tokens.length !== 2 || !["FOR", "WHILE", "DO"].includes(target)) {
       throw makeError("syntax_error", `EXIT expects FOR, WHILE, or DO at line ${lineNo}`);
     }
     return { op: "EXIT", target, line: lineNo };
   }
 
   if (kw === "NEXT") {
+    if (tokens.length > 2 || (tokens.length === 2 && tokens[1].type !== "ID")) {
+      throw makeError("syntax_error", `invalid NEXT syntax at line ${lineNo}`);
+    }
     const v = tokens[1] && tokens[1].type === "ID" ? tokens[1].value : null;
     return { op: "NEXT", varName: v, line: lineNo };
   }
@@ -592,7 +610,8 @@ function parseSingleStmt(tokens, lineNo) {
     return { op: "LOOP", kind: mod, cond: r.expr, line: lineNo };
   }
 
-  if (kw === "END" || (kw === "ENDIF")) {
+  if (kw === "ENDIF") {
+    if (tokens.length > 1) throw makeError("syntax_error", `unexpected token after ENDIF at line ${lineNo}`);
     return { op: "ENDIF", line: lineNo };
   }
 
@@ -600,6 +619,7 @@ function parseSingleStmt(tokens, lineNo) {
   if (kw === "ELSEIF") {
     const thenIdx = tokens.findIndex((t, idx) => idx >= 1 && t.type === "ID" && t.value === "THEN");
     if (thenIdx < 0) throw makeError("syntax_error", `ELSEIF missing THEN at line ${lineNo}`);
+    if (thenIdx !== tokens.length - 1) throw makeError("syntax_error", `unexpected token after ELSEIF ... THEN at line ${lineNo}`);
     const r = parseExprFrom(tokens, 1, lineNo);
     if (r.nextPos !== thenIdx) throw makeError("syntax_error", `invalid ELSEIF condition at line ${lineNo}`);
     return { op: "ELSEIF", cond: r.expr, line: lineNo };
@@ -620,8 +640,22 @@ function parseSingleStmt(tokens, lineNo) {
     const thenTokens = elseIdx >= 0 ? rest.slice(0, elseIdx) : rest;
     const elseTokens = elseIdx >= 0 ? rest.slice(elseIdx + 1) : null;
     if (thenTokens.length === 0) throw makeError("syntax_error", `empty THEN branch at line ${lineNo}`);
+    if (elseTokens !== null && elseTokens.length === 0) throw makeError("syntax_error", `empty ELSE branch at line ${lineNo}`);
+    const INLINE_FORBIDDEN_OPS = new Set([
+      "IF_BLOCK", "IF_INLINE", "ELSEIF", "ELSE", "ENDIF",
+      "FOR", "NEXT", "WHILE", "WEND", "DO", "LOOP",
+    ]);
     const thenStmt = parseSingleStmt(thenTokens, lineNo);
-    const elseStmt = elseTokens && elseTokens.length > 0 ? parseSingleStmt(elseTokens, lineNo) : null;
+    if (INLINE_FORBIDDEN_OPS.has(thenStmt.op)) {
+      throw makeError("syntax_error", `block statement '${thenStmt.op}' is not allowed inside single-line IF at line ${lineNo}`);
+    }
+    let elseStmt = null;
+    if (elseTokens) {
+      elseStmt = parseSingleStmt(elseTokens, lineNo);
+      if (INLINE_FORBIDDEN_OPS.has(elseStmt.op)) {
+        throw makeError("syntax_error", `block statement '${elseStmt.op}' is not allowed inside single-line IF ELSE at line ${lineNo}`);
+      }
+    }
     return { op: "IF_INLINE", cond: r.expr, thenStmt, elseStmt, line: lineNo };
   }
 
@@ -732,32 +766,49 @@ export function parseLowresNx(inputBytes) {
     return { ok: false, code: "empty_program", reason: "LowRes NX program has no executable statements" };
   }
 
-  // Validate labels referenced by GOTO/GOSUB and match structured blocks.
-  const ifStack = [];
-  const whileStack = [];
-  const doStack = [];
-  const forStack = [];
+  // Validate labels referenced by GOTO/GOSUB (recursively through IF_INLINE)
+  // and match structured blocks via a unified LIFO nesting stack.
+  function validateStmtLabels(stmt) {
+    if (!stmt) return null;
+    if ((stmt.op === "GOTO" || stmt.op === "GOSUB") && !labels.has(stmt.label)) {
+      return { ok: false, code: "missing_label", reason: `unknown label '${stmt.label}' at line ${stmt.line}` };
+    }
+    if (stmt.op === "IF_INLINE") {
+      const r1 = validateStmtLabels(stmt.thenStmt);
+      if (r1) return r1;
+      const r2 = validateStmtLabels(stmt.elseStmt);
+      if (r2) return r2;
+    }
+    return null;
+  }
 
+  const blockStack = [];
   for (let i = 0; i < stmts.length; i++) {
     const s = stmts[i];
-    if ((s.op === "GOTO" || s.op === "GOSUB") && !labels.has(s.label)) {
-      return { ok: false, code: "missing_label", reason: `unknown label '${s.label}' at line ${s.line}` };
-    }
+    const lblErr = validateStmtLabels(s);
+    if (lblErr) return lblErr;
     if (s.op === "IF_BLOCK") {
-      ifStack.push({ ifIdx: i, branches: [i], elseIdx: -1 });
+      blockStack.push({ kind: "IF", ifIdx: i, branches: [i], elseIdx: -1 });
     } else if (s.op === "ELSEIF") {
-      if (ifStack.length === 0) return { ok: false, code: "syntax_error", reason: `ELSEIF without IF at line ${s.line}` };
-      const top = ifStack[ifStack.length - 1];
+      const top = blockStack[blockStack.length - 1];
+      if (!top || top.kind !== "IF") {
+        return { ok: false, code: "syntax_error", reason: `ELSEIF without matching IF at line ${s.line}` };
+      }
       if (top.elseIdx >= 0) return { ok: false, code: "syntax_error", reason: `ELSEIF after ELSE at line ${s.line}` };
       top.branches.push(i);
     } else if (s.op === "ELSE") {
-      if (ifStack.length === 0) return { ok: false, code: "syntax_error", reason: `ELSE without IF at line ${s.line}` };
-      const top = ifStack[ifStack.length - 1];
+      const top = blockStack[blockStack.length - 1];
+      if (!top || top.kind !== "IF") {
+        return { ok: false, code: "syntax_error", reason: `ELSE without matching IF at line ${s.line}` };
+      }
       if (top.elseIdx >= 0) return { ok: false, code: "syntax_error", reason: `duplicate ELSE at line ${s.line}` };
       top.elseIdx = i;
     } else if (s.op === "ENDIF") {
-      if (ifStack.length === 0) return { ok: false, code: "syntax_error", reason: `END IF without IF at line ${s.line}` };
-      const top = ifStack.pop();
+      const top = blockStack[blockStack.length - 1];
+      if (!top || top.kind !== "IF") {
+        return { ok: false, code: "syntax_error", reason: `END IF without matching IF at line ${s.line}` };
+      }
+      blockStack.pop();
       const targetAfterElse = top.elseIdx >= 0 ? top.elseIdx + 1 : i;
       for (let b = 0; b < top.branches.length; b++) {
         const bIdx = top.branches[b];
@@ -768,32 +819,41 @@ export function parseLowresNx(inputBytes) {
       if (top.elseIdx >= 0) stmts[top.elseIdx].endJump = i + 1;
       stmts[i].endJump = i + 1;
     } else if (s.op === "WHILE") {
-      whileStack.push(i);
+      blockStack.push({ kind: "WHILE", startIdx: i });
     } else if (s.op === "WEND") {
-      if (whileStack.length === 0) return { ok: false, code: "syntax_error", reason: `WEND without WHILE at line ${s.line}` };
-      const startIdx = whileStack.pop();
-      stmts[startIdx].endIdx = i;
-      stmts[i].startIdx = startIdx;
+      const top = blockStack[blockStack.length - 1];
+      if (!top || top.kind !== "WHILE") {
+        return { ok: false, code: "syntax_error", reason: `WEND without matching WHILE at line ${s.line}` };
+      }
+      blockStack.pop();
+      stmts[top.startIdx].endIdx = i;
+      stmts[i].startIdx = top.startIdx;
     } else if (s.op === "DO") {
-      doStack.push(i);
+      blockStack.push({ kind: "DO", startIdx: i });
     } else if (s.op === "LOOP") {
-      if (doStack.length === 0) return { ok: false, code: "syntax_error", reason: `LOOP without DO at line ${s.line}` };
-      const startIdx = doStack.pop();
-      stmts[startIdx].endIdx = i;
-      stmts[i].startIdx = startIdx;
+      const top = blockStack[blockStack.length - 1];
+      if (!top || top.kind !== "DO") {
+        return { ok: false, code: "syntax_error", reason: `LOOP without matching DO at line ${s.line}` };
+      }
+      blockStack.pop();
+      stmts[top.startIdx].endIdx = i;
+      stmts[i].startIdx = top.startIdx;
     } else if (s.op === "FOR") {
-      forStack.push(i);
+      blockStack.push({ kind: "FOR", startIdx: i });
     } else if (s.op === "NEXT") {
-      if (forStack.length === 0) return { ok: false, code: "syntax_error", reason: `NEXT without FOR at line ${s.line}` };
-      const startIdx = forStack.pop();
-      stmts[startIdx].endIdx = i;
-      stmts[i].startIdx = startIdx;
+      const top = blockStack[blockStack.length - 1];
+      if (!top || top.kind !== "FOR") {
+        return { ok: false, code: "syntax_error", reason: `NEXT without matching FOR at line ${s.line}` };
+      }
+      blockStack.pop();
+      stmts[top.startIdx].endIdx = i;
+      stmts[i].startIdx = top.startIdx;
     }
   }
-  if (ifStack.length > 0) return { ok: false, code: "syntax_error", reason: "unclosed IF block" };
-  if (whileStack.length > 0) return { ok: false, code: "syntax_error", reason: "unclosed WHILE block" };
-  if (doStack.length > 0) return { ok: false, code: "syntax_error", reason: "unclosed DO block" };
-  if (forStack.length > 0) return { ok: false, code: "syntax_error", reason: "unclosed FOR block" };
+  if (blockStack.length > 0) {
+    const unclosed = blockStack[blockStack.length - 1];
+    return { ok: false, code: "syntax_error", reason: `unclosed ${unclosed.kind} block` };
+  }
 
   return { ok: true, stmts, labels, lineCount: rawLines.length, stmtCount: stmts.length };
 }
@@ -822,6 +882,8 @@ function createLowresNxVm(program, maxFuel) {
   const vars = new Map();
   const arrays = new Map();
   let totalArrayElems = 0;
+  let totalVarStrBytes = 0;
+  let totalArrayStrBytes = 0;
   let ink = 7;
   let cursorX = 0;
   let cursorY = 0;
@@ -842,8 +904,62 @@ function createLowresNxVm(program, maxFuel) {
   const audioEvents = [];
 
   function spendFuel(n = 1) {
+    if (fuelUsed + n > maxFuel) {
+      throw makeError("fuel_exhausted", `exceeded fuel budget (${maxFuel})`);
+    }
     fuelUsed += n;
-    if (fuelUsed > maxFuel) throw makeError("fuel_exhausted", `exceeded fuel budget (${maxFuel})`);
+  }
+
+  function requireFiniteNum(v, msg = "non-finite arithmetic result") {
+    if (!Number.isFinite(v)) throw makeError("math_error", msg);
+    return v;
+  }
+
+  function setVar(name, val) {
+    if (typeof val === "number") {
+      if (!Number.isFinite(val)) throw makeError("math_error", `non-finite assignment to '${name}'`);
+    } else if (typeof val === "string") {
+      if (val.length > MAX_STRING_LEN) throw makeError("memory_limit", `string var '${name}' exceeds length cap (${MAX_STRING_LEN})`);
+    } else {
+      throw makeError("type_error", `invalid value type for '${name}'`);
+    }
+    const hasPrev = vars.has(name);
+    if (!hasPrev && vars.size >= MAX_VARS) {
+      throw makeError("memory_limit", `variables exceed entry cap (${MAX_VARS})`);
+    }
+    const prev = hasPrev ? vars.get(name) : undefined;
+    const prevBytes = typeof prev === "string" ? UTF8_ENCODER.encode(prev).byteLength : 0;
+    const nextBytes = typeof val === "string" ? UTF8_ENCODER.encode(val).byteLength : 0;
+    const nextTotal = totalVarStrBytes - prevBytes + nextBytes;
+    if (nextTotal > MAX_VAR_STR_BYTES) {
+      throw makeError("memory_limit", `variable strings exceed byte cap (${MAX_VAR_STR_BYTES})`);
+    }
+    totalVarStrBytes = nextTotal;
+    vars.set(name, val);
+  }
+
+  function resolveArrayFlatIndex(arr, name, rawVals) {
+    if (rawVals.length !== arr.dims.length) {
+      throw makeError("index_error", `array '${name}' dimension mismatch`);
+    }
+    if (typeof rawVals[0] !== "number" || !Number.isFinite(rawVals[0])) {
+      throw makeError("index_error", `array '${name}' non-numeric subscript`);
+    }
+    const i0 = Math.trunc(rawVals[0]);
+    if (!Number.isInteger(i0) || i0 < 0 || i0 >= arr.dims[0]) {
+      throw makeError("index_error", `array '${name}' subscript out of range`);
+    }
+    if (rawVals.length === 2) {
+      if (typeof rawVals[1] !== "number" || !Number.isFinite(rawVals[1])) {
+        throw makeError("index_error", `array '${name}' non-numeric subscript`);
+      }
+      const i1 = Math.trunc(rawVals[1]);
+      if (!Number.isInteger(i1) || i1 < 0 || i1 >= arr.dims[1]) {
+        throw makeError("index_error", `array '${name}' subscript out of range`);
+      }
+      return i0 * arr.dims[1] + i1;
+    }
+    return i0;
   }
 
   function nextRng() {
@@ -856,10 +972,13 @@ function createLowresNxVm(program, maxFuel) {
   }
 
   function clampCol(c) {
-    return ((Math.trunc(Number(c ?? ink)) % 16) + 16) % 16;
+    const n = Number(c ?? ink);
+    if (!Number.isFinite(n)) return ink & 15;
+    return ((Math.trunc(n) % 16) + 16) % 16;
   }
 
   function setPixel(x, y, col) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     const ix = Math.trunc(x);
     const iy = Math.trunc(y);
     if (ix < 0 || ix >= WIDTH || iy < 0 || iy >= HEIGHT) return;
@@ -868,10 +987,20 @@ function createLowresNxVm(program, maxFuel) {
   }
 
   function drawLine(x1, y1, x2, y2, col) {
-    let ax = Math.trunc(x1);
-    let ay = Math.trunc(y1);
-    const bx = Math.trunc(x2);
-    const by = Math.trunc(y2);
+    const nx1 = Number(x1);
+    const ny1 = Number(y1);
+    const nx2 = Number(x2);
+    const ny2 = Number(y2);
+    if (!Number.isFinite(nx1) || !Number.isFinite(ny1) || !Number.isFinite(nx2) || !Number.isFinite(ny2)) return;
+    let ax = Math.trunc(nx1);
+    let ay = Math.trunc(ny1);
+    const bx = Math.trunc(nx2);
+    const by = Math.trunc(ny2);
+    const steps = Math.min(4096, Math.max(Math.abs(bx - ax), Math.abs(by - ay)) + 1);
+    spendFuel(Math.max(1, Math.ceil(steps / 4)));
+    if ((ax < 0 && bx < 0) || (ax >= WIDTH && bx >= WIDTH) || (ay < 0 && by < 0) || (ay >= HEIGHT && by >= HEIGHT)) {
+      return;
+    }
     const dx = Math.abs(bx - ax);
     const dy = -Math.abs(by - ay);
     const sx = ax < bx ? 1 : -1;
@@ -888,41 +1017,83 @@ function createLowresNxVm(program, maxFuel) {
   }
 
   function drawBox(x1, y1, x2, y2, col, fill) {
-    const ax = Math.trunc(Math.min(x1, x2));
-    const ay = Math.trunc(Math.min(y1, y2));
-    const bx = Math.trunc(Math.max(x1, x2));
-    const by = Math.trunc(Math.max(y1, y2));
+    const nx1 = Number(x1);
+    const ny1 = Number(y1);
+    const nx2 = Number(x2);
+    const ny2 = Number(y2);
+    if (!Number.isFinite(nx1) || !Number.isFinite(ny1) || !Number.isFinite(nx2) || !Number.isFinite(ny2)) return;
+    const ax = Math.trunc(Math.min(nx1, nx2));
+    const ay = Math.trunc(Math.min(ny1, ny2));
+    const bx = Math.trunc(Math.max(nx1, nx2));
+    const by = Math.trunc(Math.max(ny1, ny2));
     if (fill) {
-      const c = clampCol(col);
       const sx = Math.max(0, ax);
       const sy = Math.max(0, ay);
       const ex = Math.min(WIDTH - 1, bx);
       const ey = Math.min(HEIGHT - 1, by);
+      const cw = ex - sx + 1;
+      const ch = ey - sy + 1;
+      if (cw <= 0 || ch <= 0) {
+        spendFuel(1);
+        return;
+      }
+      spendFuel(Math.max(1, Math.ceil((cw * ch) / 8)));
+      const c = clampCol(col);
       for (let py = sy; py <= ey; py++) {
         const row = py * WIDTH;
         for (let px = sx; px <= ex; px++) fb[row + px] = c;
       }
       dirty = true;
     } else {
-      drawLine(ax, ay, bx, ay, col);
-      drawLine(ax, by, bx, by, col);
-      drawLine(ax, ay, ax, by, col);
-      drawLine(bx, ay, bx, by, col);
+      const hx0 = Math.max(0, ax);
+      const hx1 = Math.min(WIDTH - 1, bx);
+      const vy0 = Math.max(0, ay);
+      const vy1 = Math.min(HEIGHT - 1, by);
+      const hSpan = Math.min(4096, bx - ax + 1);
+      const vSpan = Math.min(4096, by - ay + 1);
+      spendFuel(Math.max(1, Math.ceil((2 * hSpan + 2 * vSpan) / 4)));
+      const c = clampCol(col);
+      if (ay >= 0 && ay < HEIGHT && hx0 <= hx1) {
+        const row = ay * WIDTH;
+        for (let px = hx0; px <= hx1; px++) fb[row + px] = c;
+        dirty = true;
+      }
+      if (by >= 0 && by < HEIGHT && hx0 <= hx1) {
+        const row = by * WIDTH;
+        for (let px = hx0; px <= hx1; px++) fb[row + px] = c;
+        dirty = true;
+      }
+      if (ax >= 0 && ax < WIDTH && vy0 <= vy1) {
+        for (let py = vy0; py <= vy1; py++) fb[py * WIDTH + ax] = c;
+        dirty = true;
+      }
+      if (bx >= 0 && bx < WIDTH && vy0 <= vy1) {
+        for (let py = vy0; py <= vy1; py++) fb[py * WIDTH + bx] = c;
+        dirty = true;
+      }
     }
   }
 
   function drawText(x, y, s, col) {
+    const nx = Number(x);
+    const ny = Number(y);
+    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
     const str = String(s);
-    let cx = Math.trunc(x);
-    let cy = Math.trunc(y);
+    spendFuel(Math.max(1, Math.ceil(str.length * 2)));
+    let cx = Math.trunc(nx);
+    const cy = Math.trunc(ny);
+    if (cy + 6 <= 0 || cy >= HEIGHT) return;
     for (let k = 0; k < str.length; k++) {
-      let code = str.charCodeAt(k);
-      if (code >= 0x61 && code <= 0x7a) code -= 0x20;
-      const glyph = FONT_4X6[code] || FONT_4X6[0x20];
-      for (let ry = 0; ry < 6; ry++) {
-        const row = glyph[ry];
-        for (let rx = 0; rx < 3; rx++) {
-          if (row & (4 >> rx)) setPixel(cx + rx, cy + ry, col);
+      if (cx >= WIDTH) break;
+      if (cx + 3 >= 0) {
+        let code = str.charCodeAt(k);
+        if (code >= 0x61 && code <= 0x7a) code -= 0x20;
+        const glyph = FONT_4X6[code] || FONT_4X6[0x20];
+        for (let ry = 0; ry < 6; ry++) {
+          const row = glyph[ry];
+          for (let rx = 0; rx < 3; rx++) {
+            if (row & (4 >> rx)) setPixel(cx + rx, cy + ry, col);
+          }
         }
       }
       cx += 4;
@@ -956,34 +1127,42 @@ function createLowresNxVm(program, maxFuel) {
         const addr = Math.trunc(Number(vals[0] ?? 0));
         return addr >= 0 && addr < STORAGE_BYTES ? storage[addr] : 0;
       }
-      case "ABS": return Math.abs(Number(vals[0] ?? 0));
-      case "INT": return Math.floor(Number(vals[0] ?? 0));
+      case "ABS": return requireFiniteNum(Math.abs(Number(vals[0] ?? 0)));
+      case "INT": return requireFiniteNum(Math.floor(Number(vals[0] ?? 0)));
       case "SGN": {
-        const v = Number(vals[0] ?? 0);
+        const v = requireFiniteNum(Number(vals[0] ?? 0));
         return v > 0 ? 1 : v < 0 ? -1 : 0;
       }
       case "SQR": {
         const v = Number(vals[0] ?? 0);
-        if (v < 0) throw makeError("value_error", "SQR domain error");
+        if (!Number.isFinite(v) || v < 0) throw makeError("value_error", "SQR domain error");
         return Math.sqrt(v);
       }
-      case "SIN": return Math.sin(Number(vals[0] ?? 0));
-      case "COS": return Math.cos(Number(vals[0] ?? 0));
-      case "TAN": return Math.tan(Number(vals[0] ?? 0));
-      case "MIN": return Math.min(Number(vals[0] ?? 0), Number(vals[1] ?? 0));
-      case "MAX": return Math.max(Number(vals[0] ?? 0), Number(vals[1] ?? 0));
+      case "SIN": return requireFiniteNum(Math.sin(Number(vals[0] ?? 0)));
+      case "COS": return requireFiniteNum(Math.cos(Number(vals[0] ?? 0)));
+      case "TAN": return requireFiniteNum(Math.tan(Number(vals[0] ?? 0)));
+      case "MIN": return requireFiniteNum(Math.min(Number(vals[0] ?? 0), Number(vals[1] ?? 0)));
+      case "MAX": return requireFiniteNum(Math.max(Number(vals[0] ?? 0), Number(vals[1] ?? 0)));
       case "LEN": return String(vals[0] ?? "").length;
       case "MID$": {
         const s = String(vals[0] ?? "");
         const start = Math.max(1, Math.trunc(Number(vals[1] ?? 1))) - 1;
         const len = vals.length >= 3 ? Math.max(0, Math.trunc(Number(vals[2]))) : s.length;
-        return s.slice(start, start + len);
+        const out = s.slice(start, start + len);
+        if (out.length > 32) spendFuel(Math.ceil(out.length / 32));
+        return out;
       }
-      case "LEFT$": return String(vals[0] ?? "").slice(0, Math.max(0, Math.trunc(Number(vals[1] ?? 0))));
+      case "LEFT$": {
+        const out = String(vals[0] ?? "").slice(0, Math.max(0, Math.trunc(Number(vals[1] ?? 0))));
+        if (out.length > 32) spendFuel(Math.ceil(out.length / 32));
+        return out;
+      }
       case "RIGHT$": {
         const s = String(vals[0] ?? "");
         const n = Math.max(0, Math.trunc(Number(vals[1] ?? 0)));
-        return n === 0 ? "" : s.slice(-n);
+        const out = n === 0 ? "" : s.slice(-n);
+        if (out.length > 32) spendFuel(Math.ceil(out.length / 32));
+        return out;
       }
       case "STR$": return String(vals[0] ?? "");
       case "VAL": {
@@ -998,20 +1177,14 @@ function createLowresNxVm(program, maxFuel) {
       case "TIMER": return frameCount;
       case "RND": {
         const n = Math.trunc(Number(vals[0] ?? 1));
-        if (n <= 0) return nextRng() / 0x100000000;
+        if (!Number.isFinite(n) || n <= 0) return nextRng() / 0x100000000;
         return nextRng() % (n + 1);
       }
       default: {
         // Array read!
         const arr = arrays.get(name);
         if (!arr) throw makeError("undefined_symbol", `unknown function or array '${name}'`);
-        if (vals.length !== arr.dims.length) throw makeError("index_error", `array '${name}' dimension mismatch`);
-        const i0 = Math.trunc(Number(vals[0]));
-        const i1 = vals.length === 2 ? Math.trunc(Number(vals[1])) : 0;
-        if (i0 < 0 || i0 >= arr.dims[0] || (vals.length === 2 && (i1 < 0 || i1 >= arr.dims[1]))) {
-          throw makeError("index_error", `array '${name}' subscript out of range`);
-        }
-        const flat = vals.length === 2 ? i0 * arr.dims[1] + i1 : i0;
+        const flat = resolveArrayFlatIndex(arr, name, vals);
         return arr.data[flat];
       }
     }
@@ -1028,8 +1201,8 @@ function createLowresNxVm(program, maxFuel) {
         return node.name.endsWith("$") ? "" : 0;
       case "Unary": {
         const v = evalExpr(node.arg);
-        if (node.op === "-") return -Number(v);
-        if (node.op === "+") return +Number(v);
+        if (node.op === "-") return requireFiniteNum(-Number(v));
+        if (node.op === "+") return requireFiniteNum(+Number(v));
         if (node.op === "NOT") return Number(v) === 0 ? 1 : 0;
         throw makeError("runtime_error", `unknown unary op '${node.op}'`);
       }
@@ -1041,30 +1214,29 @@ function createLowresNxVm(program, maxFuel) {
             if (typeof l === "string" || typeof r === "string") {
               const s = String(l) + String(r);
               if (s.length > MAX_STRING_LEN) throw makeError("memory_limit", "string too long");
+              if (s.length > 32) spendFuel(Math.ceil(s.length / 32));
               return s;
             }
-            return Number(l) + Number(r);
-          case "-": return Number(l) - Number(r);
-          case "*": return Number(l) * Number(r);
+            return requireFiniteNum(Number(l) + Number(r));
+          case "-": return requireFiniteNum(Number(l) - Number(r));
+          case "*": return requireFiniteNum(Number(l) * Number(r));
           case "/": {
             const d = Number(r);
             if (d === 0) throw makeError("division_by_zero", "division by zero");
-            return Number(l) / d;
+            return requireFiniteNum(Number(l) / d);
           }
           case "\\": {
             const d = Math.trunc(Number(r));
             if (d === 0) throw makeError("division_by_zero", "integer division by zero");
-            return Math.trunc(Math.trunc(Number(l)) / d);
+            return requireFiniteNum(Math.trunc(Math.trunc(Number(l)) / d));
           }
           case "MOD": {
             const d = Number(r);
             if (d === 0) throw makeError("division_by_zero", "MOD by zero");
-            return ((Number(l) % d) + d) % d;
+            return requireFiniteNum(((Number(l) % d) + d) % d);
           }
           case "^": {
-            const res = Math.pow(Number(l), Number(r));
-            if (!Number.isFinite(res)) throw makeError("overflow", "exponent overflow");
-            return res;
+            return requireFiniteNum(Math.pow(Number(l), Number(r)), "exponent overflow");
           }
           case "=": return l === r ? 1 : 0;
           case "<>": return l !== r ? 1 : 0;
@@ -1072,9 +1244,9 @@ function createLowresNxVm(program, maxFuel) {
           case "<=": return l <= r ? 1 : 0;
           case ">": return l > r ? 1 : 0;
           case ">=": return l >= r ? 1 : 0;
-          case "AND": return (Math.trunc(Number(l)) | 0) & (Math.trunc(Number(r)) | 0);
-          case "OR": return (Math.trunc(Number(l)) | 0) | (Math.trunc(Number(r)) | 0);
-          case "XOR": return (Math.trunc(Number(l)) | 0) ^ (Math.trunc(Number(r)) | 0);
+          case "AND": return (Math.trunc(requireFiniteNum(Number(l))) | 0) & (Math.trunc(requireFiniteNum(Number(r))) | 0);
+          case "OR": return (Math.trunc(requireFiniteNum(Number(l))) | 0) | (Math.trunc(requireFiniteNum(Number(r))) | 0);
+          case "XOR": return (Math.trunc(requireFiniteNum(Number(l))) | 0) ^ (Math.trunc(requireFiniteNum(Number(r))) | 0);
           default: throw makeError("runtime_error", `unknown op '${node.op}'`);
         }
       }
@@ -1088,6 +1260,7 @@ function createLowresNxVm(program, maxFuel) {
   function execStmt(s) {
     switch (s.op) {
       case "CLS": {
+        spendFuel(Math.max(1, Math.ceil(FB_PIXELS / 64)));
         const c = s.args.length > 0 ? clampCol(evalExpr(s.args[0])) : 0;
         fb.fill(c);
         cursorX = 0;
@@ -1167,10 +1340,12 @@ function createLowresNxVm(program, maxFuel) {
       case "PLAY": {
         const vals = s.args.map(evalExpr);
         if (audioEvents.length < MAX_AUDIO_EVENTS) {
+          const voice = Number(vals[0] ?? 0);
+          const pitch = Number(vals[1] ?? 0);
           audioEvents.push({
             kind: "play",
-            voice: Math.trunc(Number(vals[0] ?? 0)),
-            pitch: Math.trunc(Number(vals[1] ?? 0)),
+            voice: Number.isFinite(voice) ? Math.trunc(voice) : 0,
+            pitch: Number.isFinite(pitch) ? Math.trunc(pitch) : 0,
             frame: frameCount,
             muted: true,
           });
@@ -1201,7 +1376,13 @@ function createLowresNxVm(program, maxFuel) {
         return false;
       case "DIM": {
         for (const decl of s.decls) {
-          const dims = decl.dims.map((d) => Math.trunc(Number(evalExpr(d))) + 1);
+          const dims = decl.dims.map((d) => {
+            const raw = evalExpr(d);
+            if (typeof raw !== "number" || !Number.isFinite(raw)) {
+              throw makeError("memory_limit", `DIM '${decl.name}' non-finite bound`);
+            }
+            return Math.trunc(raw) + 1;
+          });
           if (dims.some((d) => !Number.isInteger(d) || d < 1 || d > MAX_TOTAL_ARRAY_ELEMS)) {
             throw makeError("memory_limit", `DIM '${decl.name}' out of bounds`);
           }
@@ -1211,9 +1392,10 @@ function createLowresNxVm(program, maxFuel) {
           if (!Number.isFinite(size) || size > MAX_TOTAL_ARRAY_ELEMS || nextTotal > MAX_TOTAL_ARRAY_ELEMS) {
             throw makeError("memory_limit", `DIM '${decl.name}' exceeds ${MAX_TOTAL_ARRAY_ELEMS} total element cap`);
           }
+          if (prev && prev.isStr) totalArrayStrBytes -= prev.strBytes;
           totalArrayElems = nextTotal;
           const isStr = decl.name.endsWith("$");
-          arrays.set(decl.name, { dims, isStr, data: new Array(size).fill(isStr ? "" : 0) });
+          arrays.set(decl.name, { dims, isStr, data: new Array(size).fill(isStr ? "" : 0), strBytes: 0 });
         }
         pc++;
         return false;
@@ -1221,18 +1403,33 @@ function createLowresNxVm(program, maxFuel) {
       case "ASSIGN": {
         const val = evalExpr(s.value);
         if (s.indices === null) {
-          vars.set(s.name, val);
+          setVar(s.name, val);
         } else {
           const arr = arrays.get(s.name);
           if (!arr) throw makeError("undefined_symbol", `undeclared array '${s.name}'`);
-          const idxs = s.indices.map((e) => Math.trunc(Number(evalExpr(e))));
-          if (idxs.length !== arr.dims.length) throw makeError("index_error", `array '${s.name}' dim mismatch`);
-          const i0 = idxs[0];
-          const i1 = idxs.length === 2 ? idxs[1] : 0;
-          if (i0 < 0 || i0 >= arr.dims[0] || (idxs.length === 2 && (i1 < 0 || i1 >= arr.dims[1]))) {
-            throw makeError("index_error", `array '${s.name}' subscript out of range`);
+          const rawIdxs = s.indices.map(evalExpr);
+          const flat = resolveArrayFlatIndex(arr, s.name, rawIdxs);
+          if (arr.isStr) {
+            if (typeof val !== "string") {
+              throw makeError("type_error", `string array '${s.name}' requires string element`);
+            }
+            if (val.length > MAX_STRING_LEN) {
+              throw makeError("memory_limit", `string array '${s.name}' element exceeds length cap (${MAX_STRING_LEN})`);
+            }
+            const prevBytes = UTF8_ENCODER.encode(arr.data[flat]).byteLength;
+            const nextBytes = UTF8_ENCODER.encode(val).byteLength;
+            const nextArrTotal = totalArrayStrBytes - prevBytes + nextBytes;
+            if (nextArrTotal > MAX_ARRAY_STR_BYTES) {
+              throw makeError("memory_limit", `array strings exceed byte cap (${MAX_ARRAY_STR_BYTES})`);
+            }
+            totalArrayStrBytes = nextArrTotal;
+            arr.strBytes = arr.strBytes - prevBytes + nextBytes;
+          } else {
+            if (typeof val !== "number" || !Number.isFinite(val)) {
+              throw makeError("type_error", `numeric array '${s.name}' requires finite number`);
+            }
           }
-          arr.data[idxs.length === 2 ? i0 * arr.dims[1] + i1 : i0] = val;
+          arr.data[flat] = val;
         }
         pc++;
         return false;
@@ -1262,11 +1459,11 @@ function createLowresNxVm(program, maxFuel) {
         pc++;
         return false;
       case "FOR": {
-        const start = Number(evalExpr(s.start));
-        const stop = Number(evalExpr(s.stop));
-        const step = s.step ? Number(evalExpr(s.step)) : 1;
+        const start = requireFiniteNum(Number(evalExpr(s.start)), "non-finite FOR start");
+        const stop = requireFiniteNum(Number(evalExpr(s.stop)), "non-finite FOR stop");
+        const step = s.step ? requireFiniteNum(Number(evalExpr(s.step)), "non-finite FOR step") : 1;
         if (step === 0) throw makeError("value_error", "FOR STEP cannot be zero");
-        vars.set(s.varName, start);
+        setVar(s.varName, start);
         if ((step > 0 && start > stop) || (step < 0 && start < stop)) {
           pc = s.endIdx + 1;
         } else {
@@ -1282,8 +1479,8 @@ function createLowresNxVm(program, maxFuel) {
         if (s.varName !== null && s.varName !== top.varName) {
           throw makeError("next_mismatch", `NEXT ${s.varName} does not match active FOR ${top.varName}`);
         }
-        const nextVal = Number(vars.get(top.varName) ?? 0) + top.step;
-        vars.set(top.varName, nextVal);
+        const nextVal = requireFiniteNum(Number(vars.get(top.varName) ?? 0) + top.step, "non-finite FOR increment");
+        setVar(top.varName, nextVal);
         if ((top.step > 0 && nextVal <= top.stop) || (top.step < 0 && nextVal >= top.stop)) {
           pc = top.startIdx + 1;
         } else {
@@ -1468,7 +1665,7 @@ function createLowresNxVm(program, maxFuel) {
       }
     }
     const nextVars = new Map();
-    let totalVarStrBytes = 0;
+    let nextVarStrBytes = 0;
     for (const pair of s.vars) {
       if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string") {
         return { ok: false, code: "invalid_payload", reason: "invalid var entry in save" };
@@ -1482,8 +1679,8 @@ function createLowresNxVm(program, maxFuel) {
         if (v.length > MAX_STRING_LEN) {
           return { ok: false, code: "invalid_payload", reason: "string var exceeds length cap in save" };
         }
-        totalVarStrBytes += UTF8_ENCODER.encode(v).byteLength;
-        if (totalVarStrBytes > MAX_VAR_STR_BYTES) {
+        nextVarStrBytes += UTF8_ENCODER.encode(v).byteLength;
+        if (nextVarStrBytes > MAX_VAR_STR_BYTES) {
           return { ok: false, code: "memory_limit", reason: `restored var strings exceed byte cap (${MAX_VAR_STR_BYTES})` };
         }
       } else {
@@ -1493,6 +1690,7 @@ function createLowresNxVm(program, maxFuel) {
     }
     const nextArrays = new Map();
     let nextTotal = 0;
+    let nextArrayStrBytes = 0;
     for (const pair of s.arrays) {
       if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || !pair[1] || typeof pair[1] !== "object") {
         return { ok: false, code: "invalid_payload", reason: "invalid array entry in save" };
@@ -1509,11 +1707,18 @@ function createLowresNxVm(program, maxFuel) {
         return { ok: false, code: "invalid_payload_size", reason: "array data length mismatch in save" };
       }
       const strArr = Boolean(isStr);
+      let arrStrBytes = 0;
       for (let i = 0; i < data.length; i++) {
         const el = data[i];
         if (strArr) {
           if (typeof el !== "string" || el.length > MAX_STRING_LEN) {
             return { ok: false, code: "invalid_payload", reason: "invalid string array element in save" };
+          }
+          const b = UTF8_ENCODER.encode(el).byteLength;
+          arrStrBytes += b;
+          nextArrayStrBytes += b;
+          if (nextArrayStrBytes > MAX_ARRAY_STR_BYTES) {
+            return { ok: false, code: "memory_limit", reason: `restored array strings exceed byte cap (${MAX_ARRAY_STR_BYTES})` };
           }
         } else {
           if (typeof el !== "number" || !Number.isFinite(el)) {
@@ -1525,7 +1730,7 @@ function createLowresNxVm(program, maxFuel) {
       if (nextTotal > MAX_TOTAL_ARRAY_ELEMS) {
         return { ok: false, code: "memory_limit", reason: "restored arrays exceed element cap" };
       }
-      nextArrays.set(pair[0], { dims: [...dims], isStr: strArr, data: [...data] });
+      nextArrays.set(pair[0], { dims: [...dims], isStr: strArr, data: [...data], strBytes: arrStrBytes });
     }
 
     const nextForStack = [];
@@ -1589,6 +1794,8 @@ function createLowresNxVm(program, maxFuel) {
     arrays.clear();
     for (const [k, v] of nextArrays.entries()) arrays.set(k, v);
     totalArrayElems = nextTotal;
+    totalVarStrBytes = nextVarStrBytes;
+    totalArrayStrBytes = nextArrayStrBytes;
     ink = Number.isInteger(s.ink) ? (s.ink & 15) : 7;
     cursorX = s.cursorX;
     cursorY = s.cursorY;
@@ -1676,7 +1883,15 @@ export function createLowresNxAdapter(options = {}) {
   function validate(bytes) {
     const parsed = parseLowresNx(bytes);
     if (!parsed.ok) return parsed;
-    return { ok: true, lineCount: parsed.lineCount, stmtCount: parsed.stmtCount };
+    const rawBytes = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    return {
+      ok: true,
+      profileId: descriptor.profileId,
+      digest: sha256Hex(rawBytes),
+      sizeBytes: rawBytes.length,
+      lineCount: parsed.lineCount,
+      stmtCount: parsed.stmtCount,
+    };
   }
 
   function compileAndInit(bytesCopy) {
@@ -1720,7 +1935,8 @@ export function createLowresNxAdapter(options = {}) {
       }
       pinnedBytes = copy;
       loadedSha256 = sha256Hex(copy);
-      loadedCartId = typeof meta.cartId === "string" && meta.cartId.trim() ? meta.cartId.trim() : `lowres-nx/${loadedSha256.slice(0, 12)}`;
+      const safeMeta = meta && typeof meta === "object" ? meta : {};
+      loadedCartId = typeof safeMeta.cartId === "string" && safeMeta.cartId.trim() ? safeMeta.cartId.trim() : `lowres-nx/${loadedSha256.slice(0, 12)}`;
       vm = res.vm;
       loaded = true;
       paused = false;
@@ -1823,6 +2039,10 @@ export function createLowresNxAdapter(options = {}) {
       if (valid.value.stateVersion > 1) {
         lastErrorCode = "future_state_version";
         return { ok: false, code: "future_state_version", reason: `save stateVersion ${valid.value.stateVersion} newer than supported 1` };
+      }
+      if (valid.value.stateVersion !== 1) {
+        lastErrorCode = "unsupported_state_version";
+        return { ok: false, code: "unsupported_state_version", reason: `save stateVersion ${valid.value.stateVersion} is not supported (expected 1)` };
       }
       const p = valid.value.payload;
       if (!p || typeof p !== "object" || typeof p.paused !== "boolean") {

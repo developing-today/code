@@ -331,4 +331,189 @@ test("LowRes NX R3 hardening: WAIT <num> validates 1..600 and waits exact frames
   assert.deepEqual(pixelRgba(a.getFrame(), 1, 1), [0x00, 0xe4, 0x36, 255]);
 });
 
+test("LowRes NX R2 hardening: BOXF, BOX, LINE, TEXT, and CLS floods enforce proportional fuel & fuelUsed <= maxFuelPerFrame (oracle: fuel_exhausted < 250ms & spendFuel invariant)", () => {
+  const enc = new TextEncoder();
+  const cases = [
+    { name: "BOXF", src: "DO\n  BOXF 0, 0, 159, 127, 1\nLOOP\n" },
+    { name: "BOX-extreme", src: "WHILE 1\n  BOX -1000000, -1000000, 1000000, 1000000, 1\nWEND\n" },
+    { name: "LINE-extreme", src: "WHILE 1\n  LINE -1000000, -1000000, 1000000, 1000000, 1\nWEND\n" },
+    { name: "TEXT-4096", src: `S$ = "${"W".repeat(4096)}"\nWHILE 1\n  TEXT 0, 0, S$, 7\nWEND\n` },
+    { name: "CLS", src: "DO\n  CLS 1\nLOOP\n" },
+  ];
+  for (const tc of cases) {
+    const a = createLowresNxAdapter();
+    assert.equal(a.load(enc.encode(tc.src)).ok, true, `${tc.name} should load`);
+    const t0 = performance.now();
+    const r = a.runFrame();
+    const elapsed = performance.now() - t0;
+    const fuelUsed = a.getDiagnostics().fuelUsed;
+    assert.equal(r.ok, false, `${tc.name} flood should fail`);
+    assert.equal(r.code, "fuel_exhausted", `${tc.name} flood should hit fuel_exhausted`);
+    assert.ok(fuelUsed <= LOWRES_NX_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame, `${tc.name} fuelUsed ${fuelUsed} exceeded budget`);
+    assert.ok(elapsed < 250, `${tc.name} flood took ${elapsed.toFixed(1)}ms, expected < 250ms`);
+  }
+
+  // Small budget never overshoots maxFuelPerFrame (e.g., 500 -> never 501).
+  const aSmall = createLowresNxAdapter({ maxFuelPerFrame: 500 });
+  assert.equal(aSmall.load(infiniteLoopBytes).ok, true);
+  assert.equal(aSmall.runFrame().code, "fuel_exhausted");
+  assert.ok(aSmall.getDiagnostics().fuelUsed <= 500);
+
+  // Non-finite drawing coordinates are safely ignored without crashing or stalling.
+  const nanProg = enc.encode('LINE 0, 0, "bad", 10, 7\nBOX "bad", 0, 10, 10, 7\nBOXF 0, "bad", 10, 10, 7\nTEXT "bad", 0, "HI", 7\nWAIT VBL\n');
+  const aNan = createLowresNxAdapter();
+  assert.equal(aNan.load(nanProg).ok, true);
+  assert.equal(aNan.runFrame().ok, true);
+});
+
+test("LowRes NX R2 hardening: IF_INLINE validates labels & rejects block ops, unified LIFO stack rejects interleaved blocks, and trailing tokens fail (oracle: missing_label & syntax_error)", () => {
+  const enc = new TextEncoder();
+  const a = createLowresNxAdapter();
+
+  for (const prog of [
+    "IF 1 THEN GOTO NO_SUCH_LABEL\nWAIT VBL\n",
+    "IF 1 THEN GOSUB NO_SUCH_LABEL\nWAIT VBL\n",
+    "IF 0 THEN CLS 0 ELSE GOTO NO_SUCH_LABEL\nWAIT VBL\n",
+  ]) {
+    assert.equal(a.validate(enc.encode(prog)).code, "missing_label");
+    assert.equal(a.load(enc.encode(prog)).code, "missing_label");
+  }
+
+  for (const prog of [
+    "IF 1 THEN FOR I = 1 TO 3\nWAIT VBL\n",
+    "IF 1 THEN WHILE 0\nWAIT VBL\n",
+    "IF 1 THEN DO WHILE 0\nWAIT VBL\n",
+    "IF 1 THEN IF 0 THEN\nCLS 0\nWAIT VBL\n",
+    "IF 1 THEN ELSEIF 1 THEN\nWAIT VBL\n",
+    "IF 1 THEN END IF\nWAIT VBL\n",
+    "IF 1 THEN ENDIF\nWAIT VBL\n",
+    "IF 1 THEN X = 1 ELSE\nWAIT VBL\n",
+    "IF 1 THEN X = 1 ELSE FOR I = 1 TO 2\nWAIT VBL\n",
+    "IF 1 = 1 THEN\nFOR I = 1 TO 2\nEND IF\nNEXT I\n",
+    "FOR I = 1 TO 2\nWHILE 1\nNEXT I\nWEND\n",
+    "END EXTRA\n",
+    "RETURN EXTRA\n",
+    "WHILE 0\nWEND EXTRA\n",
+    "IF 1 THEN\nCLS 0\nELSE EXTRA\nCLS 1\nEND IF\n",
+  ]) {
+    assert.equal(a.validate(enc.encode(prog)).code, "syntax_error", `expected syntax_error for ${prog}`);
+    assert.equal(a.load(enc.encode(prog)).code, "syntax_error", `expected syntax_error on load for ${prog}`);
+  }
+});
+
+test("LowRes NX R2 hardening: NaN subscripts rejected, array type parity enforced, and runtime/restore var & string-array byte caps match (oracle: index_error, type_error, memory_limit)", () => {
+  const enc = new TextEncoder();
+  const a = createLowresNxAdapter();
+
+  // NaN / string subscripts rejected on both read and write.
+  assert.equal(a.load(enc.encode('DIM A(5)\nX = A("FOO")\nWAIT VBL\n')).ok, true);
+  assert.equal(a.runFrame().code, "index_error");
+
+  assert.equal(a.load(enc.encode('DIM A(5)\nA("FOO") = 42\nWAIT VBL\n')).ok, true);
+  assert.equal(a.runFrame().code, "index_error");
+
+  // Array element type parity with restoreState().
+  assert.equal(a.load(enc.encode('DIM A(4)\nA(0) = "HELLO"\nWAIT VBL\n')).ok, true);
+  assert.equal(a.runFrame().code, "type_error");
+
+  assert.equal(a.load(enc.encode("DIM A$(4)\nA$(0) = 42\nWAIT VBL\n")).ok, true);
+  assert.equal(a.runFrame().code, "type_error");
+
+  // Runtime MAX_VARS (512) enforcement.
+  const manyVars = Array.from({ length: 520 }, (_, i) => `V${i} = ${i}`).join("\n") + "\nWAIT VBL\n";
+  assert.equal(a.load(enc.encode(manyVars)).ok, true);
+  assert.equal(a.runFrame().code, "memory_limit");
+
+  // Runtime MAX_VAR_STR_BYTES (65536) enforcement.
+  const bigStrVars = Array.from({ length: 18 }, (_, i) => `S${i}$ = "${"A".repeat(4000)}"`).join("\n") + "\nWAIT VBL\n";
+  assert.equal(a.load(enc.encode(bigStrVars)).ok, true);
+  assert.equal(a.runFrame().code, "memory_limit");
+
+  // Runtime MAX_ARRAY_STR_BYTES (131072) enforcement prevents 64 MiB string array allocation.
+  const bigStrArr = `DIM A$(16383)\nS$ = "${"X".repeat(4090)}"\nFOR I = 0 TO 50\n  A$(I) = S$ + CHR$(65 + (I MOD 26))\nNEXT I\nWAIT VBL\n`;
+  assert.equal(a.load(enc.encode(bigStrArr)).ok, true);
+  const t0 = performance.now();
+  assert.equal(a.runFrame().code, "memory_limit");
+  assert.ok(performance.now() - t0 < 250);
+
+  // Restore enforces the same MAX_ARRAY_STR_BYTES cap.
+  assert.equal(a.load(starboxBytes, { cartId: "lowres-nx/starbox" }).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  const snap = a.snapshot();
+  const bloatedArr = JSON.parse(JSON.stringify(snap.envelope));
+  bloatedArr.payload.vmState.arrays = [["A$", { dims: [40], isStr: true, data: new Array(40).fill("X".repeat(4000)) }]];
+  assert.equal(a.restore(bloatedArr).code, "memory_limit");
+});
+
+test("LowRes NX R2 hardening: &H hex overflow and non-finite runtime arithmetic rejected cleanly (oracle: syntax_error & math_error)", () => {
+  const enc = new TextEncoder();
+  const a = createLowresNxAdapter();
+
+  assert.equal(a.validate(enc.encode("X = &H\n")).code, "syntax_error");
+  assert.equal(a.validate(enc.encode(`X = &H${"F".repeat(300)}\n`)).code, "syntax_error");
+
+  assert.equal(a.load(enc.encode("X = 10 ^ 400\nEND\n")).ok, true);
+  assert.equal(a.runFrame().code, "math_error");
+
+  assert.equal(a.load(enc.encode("X = 1000000000000000000000000000000\nFOR I = 1 TO 20\n  X = X * X\nNEXT I\nEND\n")).ok, true);
+  assert.equal(a.runFrame().code, "math_error");
+
+  assert.equal(a.load(enc.encode('X = -"BAD"\nEND\n')).ok, true);
+  assert.equal(a.runFrame().code, "math_error");
+});
+
+test("LowRes NX R2 hardening: Contract #3 validate() metadata, stateVersion=0 refusal, and load(bytes, null) safety (oracle: PROJECT.md Contracts #3 & #4)", () => {
+  const a = createLowresNxAdapter();
+  const v = a.validate(starboxBytes);
+  assert.equal(v.ok, true);
+  assert.equal(v.profileId, LOWRES_NX_SYSTEM_DESCRIPTOR.profileId);
+  assert.equal(v.digest, sha256Hex(starboxBytes));
+  assert.equal(v.sizeBytes, starboxBytes.length);
+
+  assert.equal(a.load(starboxBytes, null).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  const snap = a.snapshot();
+  assert.equal(snap.ok, true);
+  const v0 = a.restore({ ...snap.envelope, stateVersion: 0 });
+  assert.equal(v0.ok, false);
+  assert.equal(v0.code, "unsupported_state_version");
+  assert.equal(a.getDiagnostics().frameCount, 1);
+});
+
+test("LowRes NX R2 PBT: seeded fuzz mutations of parseLowresNx/validate never throw uncaught exceptions (oracle: fail-closed parser invariant)", () => {
+  let state = 0x0010cafe;
+  const nextU32 = () => {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    return state >>> 0;
+  };
+  const adapter = createLowresNxAdapter();
+  const enc = new TextEncoder();
+  for (let trial = 0; trial < 200; trial++) {
+    let input;
+    if (trial < 120) {
+      const len = trial % 3 === 0 ? (nextU32() % (starboxBytes.length + 1)) : starboxBytes.length;
+      input = new Uint8Array(starboxBytes.subarray(0, len));
+      const flips = 1 + (nextU32() % 6);
+      for (let f = 0; f < flips && input.length > 0; f++) {
+        input[nextU32() % input.length] = nextU32() & 0xff;
+      }
+    } else {
+      const toks = ["IF ", "THEN ", "ELSE ", "END IF", "FOR ", "TO ", "NEXT ", "WHILE ", "WEND", "DO ", "LOOP ", "GOTO ", "GOSUB ", "DIM ", "A(1)", "&H", "&HFF", "1", "X = ", ":", "\n", "WAIT VBL"];
+      let src = "";
+      const count = 4 + (nextU32() % 24);
+      for (let k = 0; k < count; k++) src += toks[nextU32() % toks.length];
+      input = enc.encode(src);
+    }
+    const r = adapter.validate(input);
+    assert.equal(typeof r.ok, "boolean");
+    if (!r.ok) {
+      assert.equal(typeof r.code, "string");
+      assert.equal(typeof r.reason, "string");
+    }
+  }
+});
+
+
 
