@@ -101,7 +101,7 @@ Declared in `app.toml` (`id = "echo-spire"`, `version = "0.1.0"`, `primary_genre
 - **Web interface:** `mode = "adapter"`, `route = "/echo-spire"`, `wasm_bundle = "web/echo-spire-web.wasm"`
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "text"`, `line_mode = true`
-- **Capabilities & tests:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` and 18 inline `expect` checks in `game/Game.roc`)
+- **Capabilities & tests:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{}"` and 18 inline `expect` checks in `game/Game.roc`)
 - **Build script:** `web/build.sh`
 
 Arrows (`^<v>`) move, `hint` reports exit direction/distance, par, dash state and neighbouring hazards, and the view shows a live grade (S/A/B/C/D by rooms cleared), a next-tick danger line, and a `[dash] [wait] [hint] [retry] [next]` button row.

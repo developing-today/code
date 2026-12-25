@@ -608,7 +608,7 @@ layout = |model, _width, _height| view(model)
 
 ## Waves run on the host's tick clock, 20 ticks a second.
 wants : Model -> Str
-wants = |model| if finished(model) { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:50\"],\"requests\":[]}" }
+wants = |model| if finished(model) { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:50\"],\"requests\":[]}" }
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(n.to_str())

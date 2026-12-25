@@ -732,7 +732,7 @@ records = |model| {
 
 wants : Model -> Str
 wants = |model| if model.paused or model.phase != "playing" {
-    "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    "{}"
 } else {
     "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
 }

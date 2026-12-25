@@ -24,7 +24,7 @@ RocCap := {
 		if active {
 			"{\"v\":1,\"subscribe\":[\"time.tick:${interval.to_str()}\"],\"requests\":[]}"
 		} else {
-			"{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+			"{}"
 		}
 
 	## The line host uses a plain command. Browser and World deliver JSON.
@@ -264,7 +264,7 @@ RocCap := {
 	wants_json : List(Str), RocCap -> Str
 	wants_json = |subscriptions, session| match RocJson.encode(wants_document(subscriptions, session)) {
 		Ok(text) => text
-		Err(_) => "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+		Err(_) => "{}"
 	}
 
 	## Placeholder returned by `parse_result` when an event is not a capability
@@ -454,7 +454,7 @@ expect {
 }
 
 expect RocCap.beat_subscription(Bool.True, 250) == "{\"v\":1,\"subscribe\":[\"time.tick:250\"],\"requests\":[]}"
-expect RocCap.beat_subscription(Bool.False, 250) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+expect RocCap.beat_subscription(Bool.False, 250) == "{}"
 expect RocCap.is_beat("tick") and RocCap.is_beat("time.tick")
 expect RocCap.is_beat("{\"cap\":\"time.tick\"}") and !RocCap.is_beat("{\"cap\":\"chat.say\"}")
 expect !RocCap.is_beat("hello")

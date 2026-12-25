@@ -866,7 +866,7 @@ update = |m, _pid, raw| {
 wants : Model -> Str
 wants = |m|
     if m.phase != "in_progress" or TickLoop.is_paused(m.loop) {
-        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+        "{}"
     } else {
         "{\"v\":1,\"subscribe\":[\"time.tick:80\"],\"requests\":[]}"
     }

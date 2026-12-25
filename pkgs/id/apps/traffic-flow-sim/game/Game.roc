@@ -587,7 +587,7 @@ layout = |model, _width, _height| view(model)
 
 ## The simulation runs on the host's tick clock until the horizon.
 wants : Model -> Str
-wants = |m| if m.tick < horizon { "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" }
+wants = |m| if m.tick < horizon { "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}" } else { "{}" }
 
 numbers_json : List(U64) -> RocJson
 numbers_json = |ns| RocJson.Array(List.map(ns, |n| RocJson.Number(n.to_str())))

@@ -348,7 +348,7 @@ view = |model| {
 
 ## Subscribes to the host tick clock while the game is on.
 wants : Model -> Str
-wants = |model| if model.phase == "over" or model.held == "pause" { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}" }
+wants = |model| if model.phase == "over" or model.held == "pause" { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}" }
 
 ## This program renders the same layout at any viewport.
 layout : Model, U64, U64 -> Str

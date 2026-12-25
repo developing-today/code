@@ -253,7 +253,7 @@ update = |m, _pid, raw_key| {
 }
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 peak : Model -> U64
 peak = |m| List.fold(m.history, 0, |most, h| if h.sick > most { h.sick } else { most })

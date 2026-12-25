@@ -337,7 +337,7 @@ update = |m, _pid, key| {
 }
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 ## Live score, shown and recorded during play: 10 per cell in a good
 ## rectangle, -5 per cell in a bad one, -25 per hint, clamped at 0. A solve

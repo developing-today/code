@@ -277,7 +277,7 @@ wants = |m|
     if m.phase == "in_progress" {
         "{\"v\":1,\"subscribe\":[\"time.tick:500\"],\"requests\":[]}"
     } else {
-        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+        "{}"
     }
 
 records : Model -> Str

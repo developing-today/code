@@ -42,7 +42,7 @@ For a quick hotseat check send `uuuxzxzxzxz` one letter at a time. All four play
 
 ## Platforms and build
 
-`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` at route `/euchre-table` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"`), and `wasm_bundle = "web/euchre-table-web.wasm"`.
+`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` at route `/euchre-table` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"`), and `wasm_bundle = "web/euchre-table-web.wasm"`.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

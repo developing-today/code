@@ -248,7 +248,7 @@ update = |m, _pid, raw_key| {
 }
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 ## 500 for a solve, plus 25 for every trade under twice the par.
 points : Model -> U64

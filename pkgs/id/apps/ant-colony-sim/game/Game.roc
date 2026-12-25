@@ -436,7 +436,7 @@ layout = |model, _width, _height| view(model)
 
 ## The ants move on the host's tick clock; "tick" and "step N" also work.
 wants : Model -> Str
-wants = |model| if over(model) { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:200\"],\"requests\":[]}" }
+wants = |model| if over(model) { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:200\"],\"requests\":[]}" }
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(n.to_str())

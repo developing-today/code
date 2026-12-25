@@ -15,7 +15,7 @@ The live score is 100 per matching stall, minus 25 per trade over par and 50 per
 `app.toml` declares `id = "mirror-market"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/mirror-market` (`mode = "adapter"`):
 
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/mirror-market-web.wasm`), `roc-stdio` (`stdio/main.roc`, where sending `records` prints the JSON `records` output), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`
-- **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"`)
+- **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"`)
 - **Snapshots:** `MM1` tape format (`Tape.write` / `Tape.replay`, up to 600 inputs, falling back to `init(0)` on invalid input)
 
 ## Build and test
