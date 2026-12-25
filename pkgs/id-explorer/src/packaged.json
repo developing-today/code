@@ -480,7 +480,7 @@
     "id": "atc-sequencing",
     "title": "Tower Control",
     "version": "0.1.0",
-    "description": "Sequence safe landings in a deterministic fuel-and-separation puzzle.",
+    "description": "Sequence safe landings through three shifts, then climb the endless tower on a faster clock.",
     "service": false,
     "permissions": [
       "time.tick"
@@ -5369,7 +5369,7 @@
     "id": "drift-salvage",
     "title": "Drift Salvage",
     "version": "0.1.0",
-    "description": "Pilot a salvage tug through moving rocks. Manage momentum while collecting lost cargo.",
+    "description": "Pilot a salvage tug through moving rocks, dock full holds, and climb sectors with less fuel and time.",
     "service": false,
     "permissions": [
       "time.tick"
@@ -10199,7 +10199,9 @@
     "version": "0.1.0",
     "description": "Fixed-point Q16.16 descent lander with tilt rotation, directional thrust, wind gusts, authored terrain heightfields, scored landing pads, and multi-stage progression.",
     "service": false,
-    "permissions": [],
+    "permissions": [
+      "time.tick"
+    ],
     "platforms": [
       "Web",
       "roc-world",
@@ -10222,6 +10224,7 @@
       "cli",
       "game",
       "indie",
+      "real-time",
       "solo",
       "strategy",
       "terminal-text",
@@ -10295,7 +10298,7 @@
     "id": "mancala",
     "title": "Mancala",
     "version": "0.1.0",
-    "description": "A two-player Roc world Mancala (Kalah) game.",
+    "description": "Mancala (Kalah) against a minimax CPU that deepens every round, or two-player hotseat.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -14328,7 +14331,7 @@
     "id": "reversi",
     "title": "Reversi",
     "version": "0.1.0",
-    "description": "A two-player Roc world Reversi game.",
+    "description": "Reversi vs a CPU rival that searches deeper every round, or two-player hotseat.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -15816,7 +15819,9 @@
     "version": "0.1.0",
     "description": "Simultaneous-move 8x8 AI duel snake arena with tail-vacation collisions, 2-ply safe-pellet pathfinding, round progression, and deterministic replay.",
     "service": false,
-    "permissions": [],
+    "permissions": [
+      "time.tick"
+    ],
     "platforms": [
       "Web",
       "roc-world",
@@ -15839,6 +15844,7 @@
       "cli",
       "game",
       "indie",
+      "real-time",
       "solo",
       "strategy",
       "terminal-text",
