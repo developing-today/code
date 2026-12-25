@@ -74,10 +74,10 @@ Shortcut := {}.{
 
     ## Format a human-readable shortcut label for the target platform.
     format_label : Chord, Platform -> Str
-    format_label = |c, platform| {
+    format_label = |c, target| {
         primary_part =
             if c.modifiers.primary {
-                match platform {
+                match target {
                     Platform.Mac => "Cmd+"
                     Platform.Other => "Ctrl+"
                 }
@@ -86,7 +86,7 @@ Shortcut := {}.{
             }
         alt_part =
             if c.modifiers.alt {
-                match platform {
+                match target {
                     Platform.Mac => "Opt+"
                     Platform.Other => "Alt+"
                 }
