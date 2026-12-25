@@ -279,7 +279,7 @@ proptest! {
         let verified_v1 = signed_v1
             .verify()
             .map_err(|err| TestCaseError::fail(format!("verify collection v1 failed: {err}")))?;
-        prop_assert_eq!(verified_v1.name, coll_name);
+        prop_assert_eq!(&verified_v1.name, &coll_name);
         prop_assert_eq!(verified_v1.revision, rev1);
 
         let mut gallery = Gallery::new(Registry::in_memory(AdmitAll));

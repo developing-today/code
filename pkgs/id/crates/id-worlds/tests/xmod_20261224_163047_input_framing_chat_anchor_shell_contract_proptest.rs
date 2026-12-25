@@ -179,6 +179,6 @@ proptest! {
         prop_assert!(contract.check_server_frame(&bad_frame).is_err());
 
         // Malformed JSON transcript line returns an error cleanly.
-        prop_assert!(check_transcript(contract, "{not valid json\n").is_err());
+        { let __prop_ok = (check_transcript(contract, "{not valid json\n").is_err()); prop_assert!(__prop_ok); }
     }
 }
