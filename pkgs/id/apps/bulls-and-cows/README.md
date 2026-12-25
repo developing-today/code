@@ -1,6 +1,6 @@
 # Bulls and Cows
 
-A deduction and code-breaking game with difficulty tiers, optional repeat-digit codes, a pure deduction ledger, limited positional hints, par/efficiency scoring, multi-round streak tracking, hotseat play, and deterministic seeded daily challenges.
+A deduction and code-breaking game with difficulty tiers, optional repeat-digit codes, a pure deduction ledger, limited positional hints, par/efficiency scoring, multi-round streak tracking, hotseat play, deterministic seeded daily challenges, last-guess danger warnings, conceding, and tier-climbing after a win.
 
 Each guess is scored with **bulls** (right digit, right position, marked `X`) and **cows** (right digit, wrong position, marked `o`). Scoring is multiset-accurate, so repeated digits are counted accurately when `allow-repeats` is enabled.
 
@@ -16,8 +16,11 @@ Each guess is scored with **bulls** (right digit, right position, marked `X`) an
 
 Commands are case-insensitive and invalid input is rejected without consuming a turn or mutating state:
 
-- `<digits>` — Submit a guess matching the active code length and repeat policy (for example, `1234` in Classic).
+- `<digits>` (or `guess <digits>`) — Submit a guess matching the active code length and repeat policy (for example, `1234` in Classic). Spaces and hyphens inside a typed code are canonicalised away, so `35 72`, `35-72`, and `3572` are the same guess (likewise for `set`).
 - `hint` — Reveal one unrevealed digit at its exact position (prefers positions not yet matched as a bull in previous guesses). Costs `150` pts and is limited by the tier's hint budget.
+- `undo` — Take the last guess back, at `-75` pts on a win. The status line always quotes the win-next potential, so the cost of undoing (or hinting) is visible before you pay it.
+- `concede` (or `give up`, `surrender`) — Give up the round: the code is revealed and it counts as a loss (streak reset, round played) even with no guesses made, so peeking then conceding cannot preserve a streak. `next` afterwards does not count it twice, and `reset` afterwards is an unscored replay of the revealed code. Hotseat/replay concedes are unscored.
+- `climb` (or `level up`, `harder`) — After a win, escalate one rung — `classic` → `hard` → `master` → `master` with repeat digits (the top rung) — dealing a fresh code at the harder tier with your streak (and its growing bonus) intact. Refused mid-round, after a loss, and at the top rung; the win screen names the next rung.
 - `next` (or `new`) — Deal a fresh round while preserving session stats (`streak`, `best_streak`, `rounds_won`, `rounds_played`, `total_score`). Forfeiting an in-progress round that already has guesses resets the active streak — the same forfeit applies to `mode`, `daily`, `repeats`, and `set` switches mid-round, and mode/repeats switches deal a fresh secret so switching back cannot reuse a known code.
 - `reset` — Restart the current round with the same secret (seeded, daily, or hotseat). Resetting after a round has finished marks it `[REPLAY]` so replaying a revealed code cannot farm streak or score.
 - `set <code>` — Hotseat mode: let another player choose a valid secret for the current mode and repeat policy. Custom rounds are unscored (no score, streak, or rounds-won credit), since the setter knows the code.
@@ -28,6 +31,7 @@ Commands are case-insensitive and invalid input is rejected without consuming a 
 ## Deduction Ledger & Privacy
 
 - After each guess, the board displays a tabular history (`#`, `Guess`, `Bulls`, `Cows`, `Marks`) and a pure **deduction ledger** tracking confirmed (`+`), possible (`?`), and eliminated (`X`) digits with counts that always sum to 10.
+- The status line warns as the endgame closes in: past par it quotes the `-90` pts per extra guess, at two guesses left it warns explicitly, and the final guess is flagged `!! LAST GUESS !!` (naming the streak at stake when there is one).
 - The ledger derives solely from your guesses, their bull/cow scores, and explicitly requested `hint` positions — it never peeks at unrevealed secret digits.
 - Unrevealed secret digits never appear in `view`, `layout`, or `records` while a round is in progress. The full code is revealed only when the round ends.
 
@@ -37,20 +41,20 @@ Winning a non-replay, non-custom round earns:
 
 - Tier base score (higher when repeat digits are enabled)
 - `+120` pts per guess under par, or `-90` pts per guess over par
-- `-150` pts per hint used
+- `-150` pts per hint used, `-75` pts per undo
 - Streak bonus: `+75` pts per consecutive win after the first (capped at `+375`)
 - Minimum win score floor: `100` pts
 
-Ratings: `MIRACLE` (1 guess), `MASTERMIND` (2+ under par), `ON PAR`, `SOLID` (within 2 over par), `CLUTCH` (3+ over par).
+Ratings: `MIRACLE` (1 guess), `MASTERMIND` (2+ under par), `ON PAR`, `SOLID` (within 2 over par), `CLUTCH` (3+ over par). The session also carries a grade from scored rounds (`S` needs 3+ rounds at 90%+ wins; then `A`/`B`/`C`/`D`/`F` at 75/60/40/20%), shown on the win/loss screen and in `records` (with `conceded` and `guesses_left`).
 
 ## Seeds & Snapshots
 
 - Classic seed `0` deals `3572` via the stream `(61 * rng + 1723) mod 10000` over the shrinking digit pool `0–9` (exact compatibility with the original game).
-- Snapshots use the validated `B2|...` format covering mode, repeat policy, seed, round number, daily date, secret, guesses, hints, and session stats. Legacy `B1s...` / `B1c...` snapshots continue to restore cleanly; malformed or tampered snapshots fall back to `init(0)`.
+- Snapshots use the validated `B2|...` format covering mode, repeat policy, seed, round number, daily date, secret, guesses, hints, session stats, undos, and the conceded flag. Earlier 17-field (pre-undo) and 18-field (pre-concede) `B2` snapshots and legacy `B1s...` / `B1c...` snapshots continue to restore cleanly, each canonical-checked exactly; malformed or tampered snapshots (including a forged conceded win) fall back to `init(0)`.
 
 ## Platforms and build
 
-`app.toml` declares `id = "bulls-and-cows"` (`version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/bulls-and-cows"`) and supports `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/bulls-and-cows-web.wasm"`. `game/Game.roc` emits `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` and contains 44 inline `expect` tests.
+`app.toml` declares `id = "bulls-and-cows"` (`version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/bulls-and-cows"`) and supports `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/bulls-and-cows-web.wasm"`. `game/Game.roc` emits `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` and contains 59 inline `expect` tests.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

@@ -18,6 +18,13 @@ import lib.RocText
 ## - Illegal commands (a tile not next to the gap, a direction with no tile
 ##   to slide, any move after the solve) are refused with a reason and change
 ##   nothing.
+## - Each deal carries a par (twice the dealt Manhattan distance, plus 10 a
+##   level) and a move budget (three times par, at least the scramble walk
+##   plus 60). Solving grades S/A/B/C/D/F against par, counting each hint as
+##   4 extra moves and each undo as 2; running out of budget unsolved fails
+##   the deal, from which undo or restart recovers. Par, budget, grade and
+##   failure are all derived from seed/level/moves/hints/undos/tiles, so the
+##   FIFTEEN1 snapshot needs no new fields.
 
 Model : {
     seed : U64,
@@ -90,12 +97,17 @@ norm_seed = |seed| if seed == 0 { 1 } else { (seed - 1) % max_seed + 1 }
 deal : U64 -> Model
 deal = |seed| deal_at(seed, 0)
 
+## The dealt frame for a seed/level, without building a model (par reads
+## this; going through deal_at would recurse through its message).
+dealt_tiles : U64, U64 -> List(U64)
+dealt_tiles = |seed, level| List.fold(walk_at(seed, level), solved_tiles, |tiles, cell| slid(tiles, cell))
+
 ## Each level won lengthens the scramble walk by 40 steps.
 deal_at : U64, U64 -> Model
 deal_at = |seed, level| {
     fresh = {
         seed: seed,
-        tiles: List.fold(walk_at(seed, level), solved_tiles, |tiles, cell| slid(tiles, cell)),
+        tiles: dealt_tiles(seed, level),
         moves: 0,
         hints: 0,
         undos: 0,
@@ -106,7 +118,7 @@ deal_at = |seed, level| {
         last_msg: "",
     }
     logged = log(fresh, "deal ${U64.to_str(seed)}")
-    { ..logged, last_msg: "NEW deal ${U64.to_str(seed)} level ${U64.to_str(level + 1)}: slide the tiles into order 1 to 15" }
+    { ..logged, last_msg: "NEW deal ${U64.to_str(seed)} level ${U64.to_str(level + 1)}: slide the tiles into order 1 to 15 (par ${U64.to_str(par(fresh))}, budget ${U64.to_str(move_budget(fresh))} moves)" }
 }
 
 ## The cells the gap visits in the deal's random walk from the solved frame.
@@ -190,18 +202,26 @@ update = |model, _pid, raw| {
         "r" => handle_direction(model, "right")
         "new" => handle_new(model, cmd.args)
         "hint" => handle_hint(model)
+        "tip" => handle_hint(model)
         "undo" => handle_undo(model)
+        "back" => handle_undo(model)
         "next" => handle_next(model)
         "restart" => restarted(model)
+        "reset" => restarted(model)
+        "retry" => restarted(model)
+        "status" => { ..model, last_msg: status_text(model) }
+        "score" => { ..model, last_msg: status_text(model) }
         "help" => { ..model, last_msg: help_text }
+        "?" => { ..model, last_msg: help_text }
         "quit" => { ..model, last_msg: "BYE fifteen-puzzle" }
+        "q" => { ..model, last_msg: "BYE fifteen-puzzle" }
         _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
     }
     if cmd.command == "" { result } else { { ..result, steps: result.steps + 1 } }
 }
 
 help_text : Str
-help_text = "COMMANDS: move <tile> | up | down | left | right | hint | undo | next | new [seed] | restart | quit. A direction slides the tile next to the gap that way: up moves the tile below the gap. Hint names the slide that brings tiles closest to home (-50 score); undo takes a slide back (-25); next after solving deals a longer scramble."
+help_text = "COMMANDS: move <tile> (m) | up | down | left | right (u d l r) | hint (tip) | undo (back) | status (score) | next | new [seed] | restart (reset, retry) | help (?) | quit (q). A direction slides the tile next to the gap that way: up moves the tile below the gap. Hint names the slide that brings tiles closest to home (-50 score, +4 grade moves); undo takes a slide back (-25, +2). Solve within par for grade A or better (S at 3/4 par); the move budget is 3x par - run out unsolved and the deal fails, but undo or restart recovers. next after solving deals a longer scramble; new keeps your level, restart replays the same deal at the same level."
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
@@ -209,7 +229,8 @@ handle_new = |model, args| {
     if seed == 0 or seed > max_seed {
         { ..model, last_msg: "ERROR: invalid_seed 1 to 1000000" }
     } else {
-        deal(seed)
+        # A new deal keeps the level won so far; only `next` raises it.
+        deal_at(seed, model.level)
     }
 }
 
@@ -225,6 +246,8 @@ handle_move = |model, args| {
     cell = cell_of(model.tiles, tile)
     if solved(model) {
         { ..model, last_msg: "ERROR: solved" }
+    } else if failed(model) {
+        { ..model, last_msg: out_of_moves_text(model) }
     } else if List.is_empty(args) {
         { ..model, last_msg: "ERROR: usage move <tile>" }
     } else if tile == 0 or tile >= cell_count {
@@ -257,6 +280,8 @@ handle_direction = |model, way| {
         }
     if solved(model) {
         { ..model, last_msg: "ERROR: solved" }
+    } else if failed(model) {
+        { ..model, last_msg: out_of_moves_text(model) }
     } else if source == 99 {
         { ..model, last_msg: "ERROR: no_tile to move ${way}" }
     } else {
@@ -270,10 +295,13 @@ slide_from = |model, cell| {
     moved = { ..model, tiles: slid(model.tiles, cell), moves: model.moves + 1, past: List.append(model.past, model.tiles) }
     logged = log(moved, "${U64.to_str(moved.moves)}. ${U64.to_str(tile)}")
     if solved(logged) {
-        done = log(logged, "solved in ${U64.to_str(logged.moves)} moves")
-        { ..done, last_msg: "SOLVED in ${U64.to_str(done.moves)} moves, score ${U64.to_str(score(done))} - Type 'next' for a longer scramble" }
+        done = log(logged, "solved in ${U64.to_str(logged.moves)} moves grade ${grade(logged)}")
+        { ..done, last_msg: "SOLVED in ${U64.to_str(done.moves)} moves, score ${U64.to_str(score(done))}, grade ${grade(done)} (par ${U64.to_str(par(done))}) - Type 'next' for a longer scramble" }
+    } else if failed(logged) {
+        done = log(logged, "failed: budget ${U64.to_str(move_budget(logged))} exhausted")
+        { ..done, last_msg: "FAILED out of moves (budget ${U64.to_str(move_budget(done))}, par ${U64.to_str(par(done))}) - undo to step back or restart the deal" }
     } else {
-        { ..logged, last_msg: "MOVED ${U64.to_str(tile)}" }
+        { ..logged, last_msg: "MOVED ${U64.to_str(tile)}${warning_text(logged)}" }
     }
 }
 
@@ -281,6 +309,8 @@ handle_hint : Model -> Model
 handle_hint = |model| {
     if solved(model) {
         { ..model, last_msg: "ERROR: solved" }
+    } else if failed(model) {
+        { ..model, last_msg: out_of_moves_text(model) }
     } else {
         gap = gap_of(model.tiles)
         best = List.fold(neighbours(gap), { cell: 99, dist: 9999 }, |acc, cell| {
@@ -289,18 +319,22 @@ handle_hint = |model| {
         })
         tile = at(model.tiles, best.cell)
         logged = log({ ..model, hints: model.hints + 1 }, "hint ${U64.to_str(tile)}")
-        { ..logged, last_msg: "HINT slide ${U64.to_str(tile)} (distance ${U64.to_str(manhattan(model.tiles))} -> ${U64.to_str(best.dist)}, -50 score)" }
+        { ..logged, last_msg: "HINT slide ${U64.to_str(tile)} (distance ${U64.to_str(manhattan(model.tiles))} -> ${U64.to_str(best.dist)}, -50 score)${warning_text(logged)}" }
     }
 }
 
 handle_undo : Model -> Model
 handle_undo = |model| {
-    if List.is_empty(model.past) {
+    if solved(model) {
+        # A solve stands; `next` or `restart` starts the next frame.
+        { ..model, last_msg: "ERROR: solved" }
+    } else if List.is_empty(model.past) {
         { ..model, last_msg: "ERROR: nothing_to_undo" }
     } else {
         tiles = List.last(model.past) ?? model.tiles
-        logged = log({ ..model, tiles, past: List.drop_last(model.past, 1), moves: model.moves - 1, undos: model.undos + 1 }, "undo")
-        { ..logged, last_msg: "UNDO slide taken back (-25 score), moves=${U64.to_str(logged.moves)}" }
+        logged = log({ ..model, tiles, past: List.drop_last(model.past, 1), moves: if model.moves > 0 { model.moves - 1 } else { 0 }, undos: model.undos + 1 }, "undo")
+        back = if failed(model) { ", back in play" } else { "" }
+        { ..logged, last_msg: "UNDO slide taken back (-25 score), moves=${U64.to_str(logged.moves)}${back}${warning_text(logged)}" }
     }
 }
 
@@ -346,10 +380,86 @@ score = |model| {
     if gross > cost { gross - cost } else { 0 }
 }
 
+## Par for the deal: twice the dealt frame's Manhattan distance (a lower
+## bound on any solution), plus 10 a level as the scramble lengthens.
+par : Model -> U64
+par = |model| {
+    raw = manhattan(dealt_tiles(model.seed, model.level)) * 2 + model.level * 10
+    if raw < 20 { 20 } else { raw }
+}
+
+## Moves allowed before the deal fails: 3x par, but never less than the
+## scramble walk plus 60, so retracing the deal always fits.
+move_budget : Model -> U64
+move_budget = |model| {
+    by_par = par(model) * 3
+    floor = walk_length + model.level * 40 + 60
+    if by_par > floor { by_par } else { floor }
+}
+
+moves_left : Model -> U64
+moves_left = |model| if model.moves >= move_budget(model) { 0 } else { move_budget(model) - model.moves }
+
+## Out of budget and not solved. Derived, so a restored over-budget frame
+## fails too - and undo (which lowers moves) or restart recovers it.
+failed : Model -> Bool
+failed = |model| !solved(model) and model.moves >= move_budget(model)
+
+out_of_moves_text : Model -> Str
+out_of_moves_text = |model| "ERROR: out_of_moves budget ${U64.to_str(move_budget(model))} exhausted - undo to step back or restart"
+
+## Moves as the grade counts them: hints and undos cost extra.
+effective_moves : Model -> U64
+effective_moves = |model| model.moves + model.hints * 4 + model.undos * 2
+
+## Grade against par. While playing this is the pace grade: effective moves
+## plus the Manhattan distance still to cover, a best-case finish. A failed
+## deal grades F; a solved one grades its actual effective moves.
+grade : Model -> Str
+grade = |model| {
+    projected = effective_moves(model) + manhattan(model.tiles)
+    p = par(model)
+    if failed(model) {
+        "F"
+    } else if projected * 4 <= p * 3 {
+        "S"
+    } else if projected <= p {
+        "A"
+    } else if projected * 4 <= p * 5 {
+        "B"
+    } else if projected * 2 <= p * 3 {
+        "C"
+    } else if projected <= p * 2 {
+        "D"
+    } else {
+        "F"
+    }
+}
+
+add_warn : Str, Bool, Str -> Str
+add_warn = |acc, cond, text| if cond { "${acc} | ${text}" } else { acc }
+
+## Feedback suffix for a move/hint/undo message: close to solved, over par,
+## or nearly out of budget. Empty when none apply (or the deal is over).
+warning_text : Model -> Str
+warning_text = |model| {
+    if solved(model) or failed(model) {
+        ""
+    } else {
+        close = add_warn("", manhattan(model.tiles) <= 8, "CLOSE distance=${U64.to_str(manhattan(model.tiles))} (${U64.to_str(in_place(model))}/15 home)")
+        over = add_warn(close, model.moves > par(model), "OVER PAR by ${U64.to_str(model.moves - par(model))}")
+        add_warn(over, moves_left(model) <= 25, "DANGER ${U64.to_str(moves_left(model))} moves left in budget")
+    }
+}
+
+status_text : Model -> Str
+status_text = |model| "STATUS ${status_line(model)}${warning_text(model)}"
+
 status_line : Model -> Str
 status_line = |model| {
-    state = if solved(model) { "solved" } else { "playing" }
-    "FIFTEEN deal=${U64.to_str(model.seed)} level=${U64.to_str(model.level + 1)} moves=${U64.to_str(model.moves)} in_place=${U64.to_str(in_place(model))}/15 score=${U64.to_str(score(model))} ${state}"
+    state = if solved(model) { "solved" } else if failed(model) { "failed" } else { "playing" }
+    grade_label = if solved(model) or failed(model) { "grade" } else { "pace" }
+    "FIFTEEN deal=${U64.to_str(model.seed)} level=${U64.to_str(model.level + 1)} moves=${U64.to_str(model.moves)} in_place=${U64.to_str(in_place(model))}/15 distance=${U64.to_str(manhattan(model.tiles))} par=${U64.to_str(par(model))} budget=${U64.to_str(move_budget(model))} left=${U64.to_str(moves_left(model))} ${grade_label}=${grade(model)} score=${U64.to_str(score(model))} ${state}"
 }
 
 view : Model -> Str
@@ -367,21 +477,38 @@ layout = |model, width_px, height| {
             Ui.heading(1, "Fifteen Puzzle deal ${U64.to_str(model.seed)}"),
             Ui.alert(level, model.last_msg),
             Ui.panel("Frame", [Ui.list("unordered", List.map(rows_text(model.tiles), Ui.item_text))]),
+            Ui.panel("Goal", [Ui.list("unordered", [
+                Ui.item_text("Solve within par ${U64.to_str(par(model))} for grade A (S at ${U64.to_str(par(model) * 3 / 4)}); budget ${U64.to_str(move_budget(model))} moves, ${U64.to_str(moves_left(model))} left"),
+                Ui.item_text(if warning_text(model) == "" { "distance ${U64.to_str(manhattan(model.tiles))}, ${U64.to_str(in_place(model))}/15 home" } else { warning_text(model) }),
+            ])]),
             Ui.panel("Journal", [Ui.list("ordered", journal)]),
             Ui.status_bar_text("fifteen-puzzle", "${status_line(model)} vp=${U64.to_str(w)}x${U64.to_str(h)}"),
         ]),
     ])
-    Ui.render_json(Ui.doc("Fifteen Puzzle", root, [
+    # One button per tile that can slide right now, plus the standing row
+    # (restart and status were missing from it). No slide buttons once the
+    # deal is solved or failed, when sliding is refused anyway.
+    slides = if solved(model) or failed(model) {
+        []
+    } else {
+        List.map(neighbours(gap_of(model.tiles)), |cell| {
+            tile = at(model.tiles, cell)
+            Ui.action("move-${U64.to_str(tile)}", "move ${U64.to_str(tile)}", "Slide ${U64.to_str(tile)}")
+        })
+    }
+    Ui.render_json(Ui.doc("Fifteen Puzzle", root, List.concat(slides, [
         Ui.action("up", "up", "Up"),
         Ui.action("down", "down", "Down"),
         Ui.action("left", "left", "Left"),
         Ui.action("right", "right", "Right"),
         Ui.action("hint", "hint", "Hint"),
         Ui.action("undo", "undo", "Undo"),
+        Ui.action("status", "status", "Status"),
         Ui.action("next", "next", "Next deal"),
         Ui.action("new", "new", "New deal"),
+        Ui.action("restart", "restart", "Restart"),
         Ui.action("help", "help", "Help"),
-    ]))
+    ])))
 }
 
 stdio_view : Model -> Str
@@ -400,10 +527,18 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "tiles", value: RocJson.Array(List.map(model.tiles, num)) },
     { key: "rows", value: RocJson.from_strings(rows_text(model.tiles)) },
     { key: "moves", value: num(model.moves) },
+    { key: "hints", value: num(model.hints) },
+    { key: "undos", value: num(model.undos) },
     { key: "in_place", value: num(in_place(model)) },
+    { key: "distance", value: num(manhattan(model.tiles)) },
+    { key: "par", value: num(par(model)) },
+    { key: "budget", value: num(move_budget(model)) },
+    { key: "moves_left", value: num(moves_left(model)) },
+    { key: "grade", value: RocJson.String(grade(model)) },
     { key: "score", value: num(score(model)) },
     { key: "level", value: num(model.level + 1) },
     { key: "solved", value: RocJson.Bool(solved(model)) },
+    { key: "failed", value: RocJson.Bool(failed(model)) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
@@ -413,8 +548,8 @@ records = |model| RocJson.encode_or(RocJson.Object([
             { key: "app_id", value: RocJson.String("fifteen-puzzle") },
             { key: "result_kind", value: RocJson.String("score") },
             { key: "players", value: RocJson.Array([RocJson.String("p1")]) },
-            { key: "outcome", value: RocJson.String(if solved(model) { "solved" } else { "in_progress" }) },
-            { key: "summary", value: RocJson.String("${U64.to_str(in_place(model))} of 15 tiles in place after ${U64.to_str(model.moves)} moves") },
+            { key: "outcome", value: RocJson.String(if solved(model) { "solved" } else if failed(model) { "failed" } else { "in_progress" }) },
+            { key: "summary", value: RocJson.String("${U64.to_str(in_place(model))} of 15 tiles in place after ${U64.to_str(model.moves)} moves (par ${U64.to_str(par(model))}, grade ${grade(model)})") },
         ]),
     },
 ]), "{}")
@@ -509,7 +644,7 @@ expect {
     and init(1) == m
     and init(0).seed == 1
     and init(1000001).seed == 1
-    and m.last_msg == "NEW deal 1 level 1: slide the tiles into order 1 to 15"
+    and m.last_msg == "NEW deal 1 level 1: slide the tiles into order 1 to 15 (par 64, budget 192 moves)"
     and play(m, ["new"]).tiles == init(2).tiles
     and play(m, ["new 7"]).tiles == [5, 3, 15, 2, 14, 9, 1, 8, 10, 13, 11, 6, 4, 0, 12, 7]
     and play(m, ["new 0"]).last_msg == "ERROR: invalid_seed 1 to 1000000"
@@ -612,4 +747,112 @@ expect {
     and restore(snapshot(m)) == m
     and manhattan(solved_tiles) == 0
     and score({ ..init(1), tiles: solved_tiles }) == 2500
+}
+
+# Par is twice the dealt Manhattan distance (+10 a level); budget is 3x par
+# with a scramble-plus-60 floor. Seed 1 deals at distance 32.
+expect {
+    par(init(1)) == 64 and move_budget(init(1)) == 192 and moves_left(init(1)) == 192
+    and par(deal_at(1, 1)) == 70 and move_budget(deal_at(1, 1)) == 220
+    and List.all(RocList.indices(50), |s| move_budget(init(s + 1)) >= walk_length + 60 and par(init(s + 1)) >= 20)
+}
+
+# Grade bands against par 64, and hints/undos counting as extra moves.
+expect {
+    done = |moves| { ..init(1), tiles: solved_tiles, moves }
+    grade(done(48)) == "S" and grade(done(49)) == "A" and grade(done(64)) == "A"
+    and grade(done(65)) == "B" and grade(done(80)) == "B" and grade(done(81)) == "C"
+    and grade(done(96)) == "C" and grade(done(97)) == "D" and grade(done(128)) == "D"
+    and grade(done(129)) == "F"
+    and grade({ ..done(60), hints: 1 }) == "A" and grade({ ..done(60), hints: 2 }) == "B"
+    and grade({ ..done(60), undos: 2 }) == "A"
+    and grade(init(1)) == "S" and grade({ ..init(1), moves: 100 }) == "F" and !failed({ ..init(1), moves: 100 })
+}
+
+# Completion carries its grade: retracing the 120-step scramble grades D
+# against par 64, a one-slide finish grades S, and solving on the last
+# budget move still wins (grading F) instead of failing.
+expect {
+    done = unwalked(init(1))
+    Str.contains(done.last_msg, "grade D (par 64)")
+    and Str.contains(records(done), "\"par\":64")
+    and play(done, ["undo"]).last_msg == "ERROR: solved"
+    and play(done, ["next"]).level == 1
+    and play(done, ["next"]).tiles == deal_at(2, 1).tiles
+}
+expect {
+    near = { ..init(1), tiles: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 0, 15] }
+    Str.contains(warning_text(near), "CLOSE distance=1 (13/15 home)")
+    and solved(play(near, ["move 15"]))
+    and Str.contains(play(near, ["move 15"]).last_msg, "grade S (par 64)")
+    and solved(play({ ..near, moves: 191 }, ["move 15"]))
+    and !failed(play({ ..near, moves: 191 }, ["move 15"]))
+    and grade(play({ ..near, moves: 191 }, ["move 15"])) == "F"
+}
+
+# Over-par and budget-danger warnings, with the danger boundary at 25 left.
+expect {
+    Str.contains(warning_text({ ..init(1), moves: 65 }), "OVER PAR by 1")
+    and !Str.contains(warning_text({ ..init(1), moves: 64 }), "OVER PAR")
+    and Str.contains(warning_text({ ..init(1), moves: 182 }), "DANGER 10 moves left")
+    and Str.contains(warning_text({ ..init(1), moves: 167 }), "DANGER 25 moves left")
+    and !Str.contains(warning_text({ ..init(1), moves: 166 }), "DANGER")
+    and warning_text(init(1)) == ""
+    and Str.contains(play({ ..init(1), moves: 182 }, ["up"]).last_msg, "DANGER 9 moves left")
+}
+
+# Running out of budget fails the deal: slides and hints are refused, the
+# records say failed, and undo steps back into play (restart also recovers).
+expect {
+    out = play({ ..init(1), moves: 191 }, ["up"])
+    failed(out) and out.moves == 192 and grade(out) == "F"
+    and Str.starts_with(out.last_msg, "FAILED out of moves (budget 192, par 64)")
+    and Str.contains(records(out), "\"outcome\":\"failed\"")
+    and Str.starts_with(play(out, ["up"]).last_msg, "ERROR: out_of_moves")
+    and Str.starts_with(play(out, ["move 9"]).last_msg, "ERROR: out_of_moves")
+    and Str.starts_with(play(out, ["hint"]).last_msg, "ERROR: out_of_moves")
+    and restore(snapshot(out)) == out
+    and !failed(play(out, ["undo"]))
+    and Str.contains(play(out, ["undo"]).last_msg, "back in play")
+    and failed(play(play(out, ["undo"]), ["up"]))
+    and play(out, ["restart"]).moves == 0
+    and play(out, ["restart"]).tiles == init(1).tiles
+}
+
+# Aliases, the free status command, and the button row: one Slide button per
+# slidable tile plus Restart/Status, and no Slide buttons once solved.
+expect {
+    m = init(1)
+    play(m, ["tip"]).hints == 1
+    and play(m, ["up", "back"]).undos == 1
+    and play(m, ["up", "reset"]).tiles == m.tiles
+    and play(m, ["up", "retry"]).tiles == m.tiles
+    and play(m, ["q"]).last_msg == "BYE fifteen-puzzle"
+    and Str.starts_with(play(m, ["?"]).last_msg, "COMMANDS:")
+    and Str.contains(play(m, ["status"]).last_msg, "par=64 budget=192 left=192 pace=S")
+    and play(m, ["status"]).moves == 0 and play(m, ["score"]).last_msg == play(m, ["status"]).last_msg
+    and Str.contains(view(m), "Slide 9") and Str.contains(view(m), "Restart")
+    and Str.contains(view(m), "Status") and Str.contains(view(m), "Goal")
+    and !Str.contains(view(unwalked(m)), "Slide ")
+}
+
+# `new` and `restart` keep the level won; restart also clears the counters.
+expect {
+    lvl = deal_at(1, 2)
+    play(lvl, ["new 5"]).level == 2
+    and play(lvl, ["new 5"]).tiles == deal_at(5, 2).tiles
+    and play(lvl, ["up", "hint", "restart"]).level == 2
+    and play(lvl, ["up", "hint", "restart"]).tiles == lvl.tiles
+    and play(lvl, ["up", "hint", "restart"]).moves == 0
+    and play(lvl, ["up", "hint", "restart"]).hints == 0
+}
+
+# A pre-par FIFTEEN1 snapshot (past/hints/undos/level, no par fields)
+# restores as-is; par/budget/grade derive from what it already held.
+expect {
+    old = "{\"v\":\"FIFTEEN1\",\"seed\":1,\"tiles\":[1,3,7,11,12,0,6,14,2,9,5,4,10,8,13,15],\"moves\":7,\"hints\":2,\"undos\":1,\"level\":2,\"past\":[[1,3,7,11,12,0,6,14,2,9,5,4,10,8,13,15]],\"journal\":[\"deal 1\"],\"steps\":9,\"last_msg\":\"READY\"}"
+    r = restore(old)
+    r.moves == 7 and r.hints == 2 and r.undos == 1 and r.level == 2
+    and List.len(r.past) == 1 and par(r) == 96 and move_budget(r) == 288
+    and !failed(r) and restore(snapshot(r)) == r
 }

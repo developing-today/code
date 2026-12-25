@@ -1,7 +1,8 @@
 # Bulls and Cows: a deduction and code-breaking game with difficulty tiers,
 # optional repeat-digit codes, a pure deduction ledger, limited positional hints,
 # efficiency scoring with par targets, multi-round streak tracking, hotseat play,
-# and deterministic seeded daily challenges.
+# deterministic seeded daily challenges, last-guess danger warnings, conceding,
+# and `climb`: escalating to the next tier after a win with the streak intact.
 #
 # Invariants:
 # - Unrevealed secret digits never appear in view, layout, or records while a
@@ -52,6 +53,7 @@ Model : {
     total_score : U64,
     last_score : U64,
     undos : U64,
+    conceded : Bool,
 }
 
 Game := {}.{
@@ -500,6 +502,47 @@ rating_label = |m| {
     else { "CLUTCH" }
 }
 
+ClimbTarget : {
+    mode : Str,
+    allow_repeats : Bool,
+    label : Str,
+}
+
+## The next rung up the difficulty ladder: classic -> hard -> master ->
+## master with repeat digits (the top rung, where climb is refused).
+## Repeat policy carries across tier steps so a repeats player stays one.
+climb_target : Model -> Try(ClimbTarget, Str)
+climb_target = |m|
+    if m.mode == "classic" {
+        Ok({ mode: "hard", allow_repeats: m.allow_repeats, label: "HARD" })
+    } else if m.mode == "hard" {
+        Ok({ mode: "master", allow_repeats: m.allow_repeats, label: "MASTER" })
+    } else if !m.allow_repeats {
+        Ok({ mode: "master", allow_repeats: Bool.True, label: "MASTER (repeats)" })
+    } else {
+        Err("top_rung")
+    }
+
+## Session grade from scored rounds. S needs a real sample (3+ rounds at
+## 90%+); a single win is an A, a single loss an F, no rounds no grade.
+session_grade : Model -> Str
+session_grade = |m|
+    if m.rounds_played == 0 {
+        "-"
+    } else {
+        pct = m.rounds_won * 100 / m.rounds_played
+        if m.rounds_played >= 3 and pct >= 90 { "S" }
+        else if pct >= 75 { "A" }
+        else if pct >= 60 { "B" }
+        else if pct >= 40 { "C" }
+        else if pct >= 20 { "D" }
+        else { "F" }
+    }
+
+## Canonicalise a typed code: "35 72", "35-72" and "3572" are the same guess.
+compact_code : Str -> Str
+compact_code = |text| Str.from_utf8_lossy(List.keep_if(Str.to_utf8(text), |b| b != 32 and b != 45 and b != 9))
+
 init : U64 -> Model
 init = |seed| {
     seed,
@@ -520,6 +563,7 @@ init = |seed| {
     total_score: 0,
     last_score: 0,
     undos: 0,
+    conceded: Bool.False,
 }
 
 start_fresh_round : Model, U64, U64, Str, Bool -> Model
@@ -545,6 +589,7 @@ start_fresh_round = |m, next_round_num, next_daily, next_mode, next_repeats| {
         is_replay: Bool.False,
         last_score: 0,
         undos: 0,
+        conceded: Bool.False,
     }
 }
 
@@ -606,10 +651,10 @@ update = |m, _pid, raw| {
     spec = mode_spec(m.mode, m.allow_repeats)
     if lower == "reset" {
         if m.custom {
-            { ..m, guesses: [], hint_positions: [], phase: "in_progress", is_replay: m.is_replay or m.phase != "in_progress", last_score: 0, undos: 0 }
+            { ..m, guesses: [], hint_positions: [], phase: "in_progress", is_replay: m.is_replay or m.phase != "in_progress", last_score: 0, undos: 0, conceded: Bool.False }
         } else {
             was_finished = m.phase != "in_progress"
-            { ..m, guesses: [], hint_positions: [], phase: "in_progress", is_replay: m.is_replay or was_finished, last_score: 0, undos: 0 }
+            { ..m, guesses: [], hint_positions: [], phase: "in_progress", is_replay: m.is_replay or was_finished, last_score: 0, undos: 0, conceded: Bool.False }
         }
     } else if lower == "next" or lower == "new" {
         start_fresh_round(abandon(m), m.round_num + 1, 0, m.mode, m.allow_repeats)
@@ -618,6 +663,31 @@ update = |m, _pid, raw| {
             m
         } else {
             { ..m, guesses: List.drop_last(m.guesses, 1), undos: m.undos + 1 }
+        }
+    } else if lower == "climb" or lower == "level up" or lower == "harder" {
+        # Escalation is earned: only a won round climbs, and the streak (and
+        # its growing bonus) carries into the harder tier. The finished
+        # round was already counted, so no abandon/forfeit applies here.
+        if m.phase != "won" {
+            m
+        } else {
+            match climb_target(m) {
+                Ok(target) => start_fresh_round(m, m.round_num + 1, 0, target.mode, target.allow_repeats)
+                Err(_) => m
+            }
+        }
+    } else if lower == "concede" or lower == "give up" or lower == "give-up" or lower == "surrender" {
+        # Conceding reveals the code and ends the round as a loss. In a
+        # scored round it counts as played and resets the streak even with
+        # no guesses made, so peek-then-concede cannot preserve a streak;
+        # `next` afterwards does not count it a second time (abandon only
+        # fires mid-round), and `reset` afterwards is an unscored replay.
+        if m.phase != "in_progress" {
+            m
+        } else if m.is_replay or m.custom {
+            { ..m, phase: "lost", conceded: Bool.True, last_score: 0 }
+        } else {
+            { ..m, phase: "lost", conceded: Bool.True, streak: 0, rounds_played: m.rounds_played + 1, last_score: 0 }
         }
     } else if lower == "hint" {
         if m.phase != "in_progress" {
@@ -656,16 +726,23 @@ update = |m, _pid, raw| {
             Err(_) => m
         }
     } else if Str.starts_with(lower, "set ") {
-        code = trim_spaces(slice_from(cmd, 4))
+        code = compact_code(trim_spaces(slice_from(cmd, 4)))
         if valid_code_for(code, spec.code_len, m.allow_repeats) {
-            { ..abandon(m), secret: code, guesses: [], hint_positions: [], phase: "in_progress", custom: Bool.True, daily_day: 0, is_replay: Bool.False, last_score: 0, undos: 0 }
+            { ..abandon(m), secret: code, guesses: [], hint_positions: [], phase: "in_progress", custom: Bool.True, daily_day: 0, is_replay: Bool.False, last_score: 0, undos: 0, conceded: Bool.False }
         } else {
             m
         }
-    } else if m.phase != "in_progress" or !valid_code_for(cmd, spec.code_len, m.allow_repeats) {
+    } else if Str.starts_with(lower, "guess ") {
+        code = compact_code(trim_spaces(slice_from(cmd, 6)))
+        if m.phase != "in_progress" or !valid_code_for(code, spec.code_len, m.allow_repeats) {
+            m
+        } else {
+            apply_guess(m, code)
+        }
+    } else if m.phase != "in_progress" or !valid_code_for(compact_code(cmd), spec.code_len, m.allow_repeats) {
         m
     } else {
-        apply_guess(m, cmd)
+        apply_guess(m, compact_code(cmd))
     }
 }
 
@@ -740,19 +817,57 @@ ledger_section = |m| {
     "Ledger (+${List.len(ledger.confirmed).to_str()} confirmed | ?${List.len(ledger.possible).to_str()} possible | X${List.len(ledger.eliminated).to_str()} eliminated)\n  [+] ${format_digit_list(ledger.confirmed)}\n  [?] ${format_digit_list(ledger.possible)}\n  [X] ${format_digit_list(ledger.eliminated)}\n"
 }
 
+## Endgame danger, derived from guesses left: the last guess and the
+## two-left warning are called out explicitly, and once par is reached
+## the per-guess over-par cost is quoted before it is paid.
+danger_note : Model -> Str
+danger_note = |m| {
+    spec = mode_spec(m.mode, m.allow_repeats)
+    used = List.len(m.guesses)
+    remaining = sat_sub(spec.max_guesses, used)
+    if remaining == 1 {
+        if m.streak > 0 {
+            " | !! LAST GUESS: miss and your ${m.streak.to_str()}-win streak ends !!"
+        } else {
+            " | !! LAST GUESS: miss and the round is lost !!"
+        }
+    } else if remaining == 2 {
+        " | Warning: only 2 guesses left"
+    } else if used >= spec.par {
+        " | Past par: each extra guess costs ${par_penalty_per_guess.to_str()} pts"
+    } else {
+        ""
+    }
+}
+
 status_line : Model -> Str
 status_line = |m| {
     spec = mode_spec(m.mode, m.allow_repeats)
     used = List.len(m.guesses)
     hints_used = List.len(m.hint_positions)
+    session_note =
+        if m.rounds_played > 0 {
+            " | Session ${m.rounds_won.to_str()}/${m.rounds_played.to_str()} (grade ${session_grade(m)})"
+        } else {
+            ""
+        }
     if m.phase == "won" {
         score_note = if m.is_replay { "replay (unscored)" } else { "+${m.last_score.to_str()} pts" }
-        "Won in ${used.to_str()}/${spec.max_guesses.to_str()} guesses (Par ${spec.par.to_str()})! Rating: ${rating_label(m)} | ${score_note} | The code was ${m.secret}"
+        climb_note =
+            match climb_target(m) {
+                Ok(target) => " | Climb available: ${target.label}"
+                Err(_) => " | Top rung reached"
+            }
+        "Won in ${used.to_str()}/${spec.max_guesses.to_str()} guesses (Par ${spec.par.to_str()})! Rating: ${rating_label(m)} | ${score_note} | The code was ${m.secret}${session_note}${climb_note}"
     } else if m.phase == "lost" {
-        "Out of guesses (${used.to_str()}/${spec.max_guesses.to_str()}). The code was ${m.secret}"
+        if m.conceded {
+            "Conceded after ${used.to_str()}/${spec.max_guesses.to_str()} guesses. The code was ${m.secret}${session_note}"
+        } else {
+            "Out of guesses (${used.to_str()}/${spec.max_guesses.to_str()}). The code was ${m.secret}${session_note}"
+        }
     } else {
         hint_note = if hints_used >= spec.max_hints { " (max)" } else { "" }
-        "Guesses ${used.to_str()}/${spec.max_guesses.to_str()} (Par ${spec.par.to_str()}) | Hints ${hints_used.to_str()}/${spec.max_hints.to_str()}${hint_note} | Streak ${m.streak.to_str()} (Best ${m.best_streak.to_str()}) | Score ${m.total_score.to_str()} | Win next: ${round_score(m, used + 1, m.streak + 1).to_str()} pts"
+        "Guesses ${used.to_str()}/${spec.max_guesses.to_str()} (Par ${spec.par.to_str()}) | Hints ${hints_used.to_str()}/${spec.max_hints.to_str()}${hint_note} | Streak ${m.streak.to_str()} (Best ${m.best_streak.to_str()}) | Score ${m.total_score.to_str()} | Win next: ${round_score(m, used + 1, m.streak + 1).to_str()} pts${danger_note(m)}"
     }
 }
 
@@ -766,7 +881,18 @@ view = |m| {
         } else {
             ""
         }
-    "BULLS AND COWS ${mode_badge(m)}\n${mask_line}${history_table(m)}${ledger_section(m)}${status_line(m)}\nSend ${spec.code_len.to_str()} ${rep_word} to guess. Commands: hint, undo, next, reset, set <code>, mode classic|hard|master, repeats on|off, daily [YYYY-MM-DD]. Type 'hint' to reveal a digit, Type 'undo' to take a guess back (-75 pts), Type 'next' for a fresh code."
+    action_note =
+        if m.phase == "in_progress" {
+            " Type 'concede' to give up and reveal the code (counts as a loss)."
+        } else if m.phase == "won" {
+            match climb_target(m) {
+                Ok(target) => " Type 'climb' to escalate to ${target.label} with your streak intact."
+                Err(_) => ""
+            }
+        } else {
+            ""
+        }
+    "BULLS AND COWS ${mode_badge(m)}\n${mask_line}${history_table(m)}${ledger_section(m)}${status_line(m)}\nSend ${spec.code_len.to_str()} ${rep_word} to guess (or guess <code>). Commands: hint, undo, concede, climb, next, reset, set <code>, mode classic|hard|master, repeats on|off, daily [YYYY-MM-DD]. Type 'hint' to reveal a digit, Type 'undo' to take a guess back (-75 pts), Type 'next' for a fresh code.${action_note}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -784,17 +910,18 @@ layout = |m, width, _height|
             } else {
                 ""
             }
-        "${rule}\n  BULLS AND COWS  ${mode_badge(m)}\n${rule}\n${mask_line}${history_table(m)}${sub}\n${ledger_section(m)}${sub}\n${status_line(m)}\nSend ${spec.code_len.to_str()} ${rep_word} | hint (-${hint_cost.to_str()} pts) | next | reset | mode | repeats | daily\n${rule}"
+        "${rule}\n  BULLS AND COWS  ${mode_badge(m)}\n${rule}\n${mask_line}${history_table(m)}${sub}\n${ledger_section(m)}${sub}\n${status_line(m)}\nSend ${spec.code_len.to_str()} ${rep_word} | hint (-${hint_cost.to_str()} pts) | undo | concede | climb | next | reset | mode | repeats | daily\n${rule}"
     }
 
 records : Model -> Str
 records = |m| {
     spec = mode_spec(m.mode, m.allow_repeats)
     rep_json = if m.allow_repeats { "true" } else { "false" }
+    conceded_json = if m.conceded { "true" } else { "false" }
     outcome = m.phase
     summary = "Bulls and Cows ${m.mode} ${m.phase} after ${List.len(m.guesses).to_str()} guesses"
     result = "{\"app_id\":\"bulls-and-cows\",\"result_kind\":\"match\",\"players\":[\"guesser\"],\"outcome\":\"${outcome}\",\"summary\":\"${summary}\"}"
-    "{\"guesses\":${List.len(m.guesses).to_str()},\"mode\":\"${m.mode}\",\"code_len\":${spec.code_len.to_str()},\"allow_repeats\":${rep_json},\"par\":${spec.par.to_str()},\"hints_used\":${List.len(m.hint_positions).to_str()},\"hints_max\":${spec.max_hints.to_str()},\"score\":${m.last_score.to_str()},\"total_score\":${m.total_score.to_str()},\"streak\":${m.streak.to_str()},\"best_streak\":${m.best_streak.to_str()},\"rounds_won\":${m.rounds_won.to_str()},\"rounds_played\":${m.rounds_played.to_str()},\"daily_day\":${m.daily_day.to_str()},\"app_result\":${result}}"
+    "{\"guesses\":${List.len(m.guesses).to_str()},\"mode\":\"${m.mode}\",\"code_len\":${spec.code_len.to_str()},\"allow_repeats\":${rep_json},\"par\":${spec.par.to_str()},\"hints_used\":${List.len(m.hint_positions).to_str()},\"hints_max\":${spec.max_hints.to_str()},\"score\":${m.last_score.to_str()},\"total_score\":${m.total_score.to_str()},\"streak\":${m.streak.to_str()},\"best_streak\":${m.best_streak.to_str()},\"rounds_won\":${m.rounds_won.to_str()},\"rounds_played\":${m.rounds_played.to_str()},\"daily_day\":${m.daily_day.to_str()},\"conceded\":${conceded_json},\"grade\":\"${session_grade(m)}\",\"guesses_left\":${sat_sub(spec.max_guesses, List.len(m.guesses)).to_str()},\"app_result\":${result}}"
 }
 
 join_with_dot : List(Str) -> Str
@@ -813,13 +940,18 @@ bool_bit = |b| if b { "1" } else { "0" }
 parse_bool_bit : Str -> Try(Bool, Str)
 parse_bool_bit = |s| if s == "1" { Ok(Bool.True) } else if s == "0" { Ok(Bool.False) } else { Err("bad_bool") }
 
-snapshot : Model -> Str
-snapshot = |m| {
+## The 18-field B2 core written before the conceded flag existed; kept so
+## restore can canonical-check legacy 17/18-field snapshots exactly.
+snapshot_core : Model -> Str
+snapshot_core = |m| {
     spec = mode_spec(m.mode, m.allow_repeats)
     guesses = join_with_dot(m.guesses)
     hints = join_u64_dot(m.hint_positions)
     "B2|${spec.code}|${bool_bit(m.allow_repeats)}|${bool_bit(m.custom)}|${bool_bit(m.is_replay)}|${m.seed.to_str()}|${m.round_num.to_str()}|${m.daily_day.to_str()}|${m.secret}|${guesses}|${hints}|${m.streak.to_str()}|${m.best_streak.to_str()}|${m.rounds_won.to_str()}|${m.rounds_played.to_str()}|${m.total_score.to_str()}|${m.last_score.to_str()}|${m.undos.to_str()}"
 }
+
+snapshot : Model -> Str
+snapshot = |m| "${snapshot_core(m)}|${bool_bit(m.conceded)}"
 
 play : Model, List(Str) -> Model
 play = |start, moves| List.fold(moves, start, |m, move| update(m, 1, move))
@@ -877,7 +1009,7 @@ parse_hint_positions = |text, code_len, max_hints|
 restore_v2 : Str -> Model
 restore_v2 = |text| {
     parts = Str.split_on(text, "|")
-    if List.len(parts) != 17 and List.len(parts) != 18 {
+    if List.len(parts) != 17 and List.len(parts) != 18 and List.len(parts) != 19 {
         init(0)
     } else {
         get_p = |idx| List.get(parts, idx) |> with_default("")
@@ -897,9 +1029,10 @@ restore_v2 = |text| {
         played_res = U64.from_str(get_p(14))
         total_res = U64.from_str(get_p(15))
         last_res = U64.from_str(get_p(16))
-        undos_res = if List.len(parts) == 18 { U64.from_str(get_p(17)) } else { Ok(0) }
-        match (mode_res, rep_res, custom_res, replay_res, seed_res, round_res, daily_res, streak_res, best_res, won_res, played_res, total_res, last_res, undos_res) {
-            (Ok(mode), Ok(allow_repeats), Ok(custom), Ok(is_replay), Ok(seed), Ok(round_num), Ok(daily_day), Ok(streak), Ok(best_streak), Ok(rounds_won), Ok(rounds_played), Ok(total_score), Ok(last_score), Ok(undos)) => {
+        undos_res = if List.len(parts) >= 18 { U64.from_str(get_p(17)) } else { Ok(0) }
+        conceded_res = if List.len(parts) == 19 { parse_bool_bit(get_p(18)) } else { Ok(Bool.False) }
+        match (mode_res, rep_res, custom_res, replay_res, seed_res, round_res, daily_res, streak_res, best_res, won_res, played_res, total_res, last_res, undos_res, conceded_res) {
+            (Ok(mode), Ok(allow_repeats), Ok(custom), Ok(is_replay), Ok(seed), Ok(round_num), Ok(daily_day), Ok(streak), Ok(best_streak), Ok(rounds_won), Ok(rounds_played), Ok(total_score), Ok(last_score), Ok(undos), Ok(conceded)) => {
                 spec = mode_spec(mode, allow_repeats)
                 guesses = if guesses_raw == "" { [] } else { Str.split_on(guesses_raw, ".") }
                 guesses_ok = List.len(guesses) <= spec.max_guesses and List.all(guesses, |g| valid_code_for(g, spec.code_len, allow_repeats))
@@ -915,12 +1048,15 @@ restore_v2 = |text| {
                     }
                 phase =
                     if List.contains(guesses, secret) { "won" }
-                    else if List.len(guesses) >= spec.max_guesses { "lost" }
+                    else if conceded or List.len(guesses) >= spec.max_guesses { "lost" }
                     else { "in_progress" }
+                # Concede only fires mid-round, so a conceded snapshot with
+                # the secret guessed or the guess budget spent is forged.
+                conceded_ok = !conceded or (!List.contains(guesses, secret) and List.len(guesses) < spec.max_guesses)
                 match hints_res {
                     Ok(hint_positions) => {
                         stats_ok = streak <= best_streak and rounds_won <= rounds_played
-                        if expected_secret_ok and guesses_ok and stats_ok {
+                        if expected_secret_ok and guesses_ok and stats_ok and conceded_ok {
                             rebuilt = {
                                 seed,
                                 round_num,
@@ -940,8 +1076,16 @@ restore_v2 = |text| {
                                 total_score,
                                 last_score,
                                 undos,
+                                conceded,
                             }
-                            if snapshot(rebuilt) == text or (List.len(parts) == 17 and undos == 0) { rebuilt } else { init(0) }
+                            # Exact canonical check at every vintage: 19-field
+                            # current, 18-field pre-concede core, 17-field
+                            # pre-undo (its core is the text plus "|0" undos).
+                            canonical =
+                                if List.len(parts) == 19 { snapshot(rebuilt) == text }
+                                else if List.len(parts) == 18 { snapshot_core(rebuilt) == text }
+                                else { snapshot_core(rebuilt) == "${text}|0" }
+                            if canonical { rebuilt } else { init(0) }
                         } else {
                             init(0)
                         }
@@ -1171,3 +1315,94 @@ expect {
     and Str.contains(view(m), "Type 'undo'")
     and round_score(m, 1, 1) == round_score(init(0), 1, 1) - 75
 }
+
+## Danger warnings escalate as guesses run out, then the round is lost.
+expect {
+    seven = play(init(0), List.repeat("0123", 7))
+    eight = play(init(0), List.repeat("0123", 8))
+    nine = update(eight, 1, "0123")
+    Str.contains(view(seven), "Warning: only 2 guesses left")
+    and Str.contains(view(eight), "LAST GUESS")
+    and Str.contains(view(play(init(0), List.repeat("0123", 6))), "Past par")
+    and nine.phase == "lost" and !nine.conceded
+    and Str.contains(view(nine), "Out of guesses")
+    and Str.contains(view(nine), "grade F")
+}
+
+## Concede reveals the code, counts as a scored loss exactly once, and
+## reset afterwards is an unscored replay of the revealed code.
+expect {
+    conceded = play(init(0), ["0123", "concede"])
+    after_next = update(conceded, 1, "next")
+    replay_win = play(conceded, ["reset", "3572"])
+    conceded.phase == "lost" and conceded.conceded and conceded.rounds_played == 1
+    and Str.contains(view(conceded), "Conceded after 1/9")
+    and Str.contains(view(conceded), "3572")
+    and Str.contains(records(conceded), "\"conceded\":true")
+    and update(conceded, 1, "4567") == conceded
+    and update(conceded, 1, "concede") == conceded
+    and after_next.rounds_played == 1 and after_next.phase == "in_progress" and !after_next.conceded
+    and replay_win.phase == "won" and replay_win.is_replay and replay_win.total_score == 0 and replay_win.streak == 0
+    and restore(snapshot(conceded)) == conceded
+}
+expect {
+    # Peek-then-concede with no guesses still forfeits the streak, while a
+    # hotseat concede is unscored.
+    won = update(init(0), 1, init(0).secret)
+    peeked = play(won, ["next", "give up"])
+    hotseat = play(init(0), ["set 9876", "surrender"])
+    won.streak == 1 and peeked.streak == 0 and peeked.rounds_played == 2
+    and hotseat.phase == "lost" and hotseat.conceded and hotseat.rounds_played == 0
+    and restore(snapshot(peeked)) == peeked
+}
+
+## Climb escalates classic -> hard -> master -> master+repeats after wins,
+## carrying the streak; it is refused mid-round, after a loss, and at the top.
+expect {
+    c_won = update(init(0), 1, init(0).secret)
+    h_start = update(c_won, 1, "climb")
+    h_won = update(h_start, 1, h_start.secret)
+    m_start = update(h_won, 1, "level up")
+    m_won = update(m_start, 1, m_start.secret)
+    r_start = update(m_won, 1, "harder")
+    r_won = update(r_start, 1, r_start.secret)
+    Str.contains(view(c_won), "Type 'climb'")
+    and Str.contains(view(c_won), "grade A")
+    and h_start.mode == "hard" and List.len(Str.to_utf8(h_start.secret)) == 5 and h_start.streak == 1 and h_start.phase == "in_progress"
+    and m_start.mode == "master" and List.len(Str.to_utf8(m_start.secret)) == 6 and m_start.streak == 2
+    and r_start.mode == "master" and r_start.allow_repeats and r_start.streak == 3
+    and r_won.phase == "won" and r_won.streak == 4 and r_won.rounds_won == 4
+    and Str.contains(view(r_won), "Top rung reached")
+    and update(r_won, 1, "climb") == r_won
+    and update(init(0), 1, "climb") == init(0)
+    and update(play(init(0), ["concede"]), 1, "climb").phase == "lost"
+    and restore(snapshot(r_start)) == r_start
+    and restore(snapshot(r_won)) == r_won
+}
+
+## Session grade needs a sample for S; no scored rounds means no grade.
+expect session_grade(init(0)) == "-"
+expect {
+    three_wins = play(init(0), [init(0).secret, "next"])
+    w2 = update(three_wins, 1, three_wins.secret)
+    w3_start = update(w2, 1, "next")
+    w3 = update(w3_start, 1, w3_start.secret)
+    session_grade(w3) == "S" and Str.contains(view(w3), "Session 3/3 (grade S)")
+}
+
+## Typed codes are canonicalised: guess prefix, spaces and hyphens.
+expect {
+    spaced = play(init(0), ["guess 01-23"])
+    won = update(init(0), 1, "35 72")
+    hotseat = play(init(0), ["set 98 76", "guess 9876"])
+    spaced.guesses == ["0123"]
+    and won.phase == "won" and won.guesses == ["3572"]
+    and hotseat.phase == "won" and hotseat.secret == "9876"
+    and update(init(0), 1, "guess 1123") == init(0)
+}
+
+## Legacy B2 vintages still restore exactly; a forged conceded-win does not.
+expect restore("B2|c|0|0|0|0|0|0|3572|||0|0|0|0|0|0") == init(0)
+expect restore("B2|c|0|0|0|0|0|0|3572|||0|0|0|0|0|0|0") == init(0)
+expect restore("B2|c|0|0|0|0|0|0|3572|||0|0|0|0|0|0|0|0") == init(0)
+expect restore("B2|c|0|0|0|0|0|0|3572|3572||1|1|1|1|1600|1600|0|1") == init(0)

@@ -23,20 +23,37 @@ Rows and columns are numbered from 1 in text commands.
 
 | Surface     | Action                                                                            |
 | ----------- | --------------------------------------------------------------------------------- |
-| stdio, text | `press <row> <col>`                                                               |
+| stdio, text | `press <row> <col>` (aliases `p <row> <col>`, `press <row><col>`, `<row><col>`, `<row>,<col>`) |
+| stdio, text | `hint` (`h`) names a press from a smallest remaining solving set, −100 score      |
+| stdio, text | `undo` (`u`) takes the last press back                                            |
 | stdio, text | `par` shows or hides the par line; it is not a press                              |
-| stdio, text | `reset` repeats the deal; `new <seed> [3-10]` deals again                         |
+| stdio, text | `retry`/`reset` repeats the deal; `next` after a win deals one press harder (max 10); `new <seed> [3-10]` deals again |
 | web, world  | Primary click presses a light. Pointer `x` is the column and `y` the row, from 0. |
 
-The move counter counts presses. Illegal moves (out of range, malformed,
-or any press after the win) leave the state unchanged.
+The move counter counts presses (undo lowers it). A deal has a press
+budget of par + 6: spend it without turning every light out and the deal
+is lost — press, hint, undo and `next` then refuse, and `retry` re-deals
+the same game. The view warns when three or fewer presses remain, and
+earlier when the smallest remaining solving set no longer fits the
+budget (a dead end unless presses are undone). Score is 1000 for a par
+solve with no hints, −50 per press over par and −100 per hint, floored
+at 100; it grades S (1000), A (≥900), B (≥750), C (≥550), D (≥350) or F,
+shown live as grade pace and final on a win; a lost deal is always F.
+Retry, `next` and `new` keep the par-display setup. Illegal moves (out
+of range, malformed, or any press after the win or loss) leave the state
+unchanged.
 
 ## State
 
 `snapshot` holds the seed, the number of deal presses, the move history,
 the lights and the press count; `restore` re-deals, replays the history,
 and restores a fresh seed-zero game if any move does not apply or the
-checks disagree. `records` shows the lights, the counts and par; the
+checks disagree. The budget, presses left, lost flag and grade are
+derived from par and the press count, so the version-1 snapshot schema
+is unchanged; replay does not enforce the budget, so a pre-budget
+snapshot that pressed past it restores to its recorded board (as a win,
+or as lost with retry open) instead of being dropped. `records` shows
+the lights, the counts, par, budget, presses left, lost and grade; the
 solving set is never included.
 
 ## Build and test
@@ -58,4 +75,4 @@ All game rules live in `game/Game.roc`; the three entrypoints only expose it.
 - **App:** `lights-out` (`Lights Out`, `0.1.0`), web adapter route `/lights-out`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/lights-out-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_model| "{}"`; 17 `expect` tests in `game/Game.roc`, plus `test-web.mjs`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_model| "{}"`; 24 `expect` tests in `game/Game.roc`, plus `test-web.mjs`)

@@ -16,9 +16,18 @@ import kit.Panel
 ##   guess peg of the right colour in the right place, and a white peg for
 ##   each other guess peg whose colour is still in the secret. A colour scores
 ##   no more often than it appears in the secret.
-## - Four black pegs win. Ten guesses without them lose, and so does
-##   `resign`; either way the secret is shown.
-## - The secret stays out of the view and the records until the game ends.
+## - Four black pegs win. Running out of guesses loses, and so does
+##   `resign`; either way the secret is shown. Winning and taking `next`
+##   deals a harder code with one fewer guess (floor six).
+## - `hint` reveals one peg for 150 score (max two), `undo` takes a guess
+##   back for 50, and `suggest`/`auto` work only from the scores so far
+##   (plus any peg already paid for): they name or play a code that still
+##   fits every earlier score, and say how many codes still fit.
+## - A repeat guess, or one that contradicts an earlier score or hint, is
+##   warned about rather than silently wasting the row; the last two rows
+##   carry a danger warning, and a win is graded S/A/B/C.
+## - The secret stays out of the view and the records until the game ends,
+##   apart from a peg revealed by a paid hint.
 ## - Illegal commands (a guess of the wrong length or with an unknown
 ##   colour, any guess after the game ends) are refused with a reason and
 ##   change nothing.
@@ -99,6 +108,42 @@ live_score = |model| {
     gross = 1000 + model.level * 100
     cost = used * 80 + model.hints * hint_cost + model.undos * undo_cost
     if gross > cost + 100 { gross - cost } else { 100 }
+}
+
+## Guesses still available, never below zero even for a hand-built model.
+rows_left : Model -> U64
+rows_left = |model| {
+    allowed = rows_allowed(model.level)
+    used = List.len(model.guesses)
+    if used >= allowed { 0 } else { allowed - used }
+}
+
+## The score shown to the player: the live score while the code can still
+## be cracked (and banked by a win), zero once the game is lost. Undoing a
+## rows-exhausted loss brings the live score back with the game.
+score_shown : Model -> U64
+score_shown = |model| if lost(model) { 0 } else { live_score(model) }
+
+## Win grade: S for a quick unaided crack, then A/B/C by guesses used;
+## F for a loss, "-" while the game is still open.
+grade : Model -> Str
+grade = |model| {
+    used = List.len(model.guesses)
+    if won(model) {
+        if used <= 3 and model.hints == 0 {
+            "S"
+        } else if used <= 5 {
+            "A"
+        } else if used <= 7 {
+            "B"
+        } else {
+            "C"
+        }
+    } else if lost(model) {
+        "F"
+    } else {
+        "-"
+    }
 }
 
 max_journal : U64
@@ -229,7 +274,12 @@ update = |model, _pid, raw| {
         "g" => handle_guess(model, cmd.args)
         "resign" => handle_resign(model)
         "hint" => handle_hint(model)
+        "h" => handle_hint(model)
         "undo" => handle_undo(model)
+        "u" => handle_undo(model)
+        "suggest" => handle_suggest(model)
+        "s" => handle_suggest(model)
+        "auto" => handle_auto(model)
         "next" => handle_next(model)
         "new" => handle_new(model, cmd.args)
         "restart" => restarted(model)
@@ -241,7 +291,7 @@ update = |model, _pid, raw| {
 }
 
 help_text : Str
-help_text = "COMMANDS: guess <four colours> | hint | undo | next | resign | new [seed] | restart | quit. Colours are R O Y G B P, or 1 to 6, as in guess RGBY or g 1 2 3 4. Hint reveals one peg (-150 score, max 2); undo takes back a guess (-50); next after a win deals a harder code with one fewer guess."
+help_text = "COMMANDS: guess <four colours> | suggest | auto | hint | undo | next | resign | new [seed] | restart | quit. Colours are R O Y G B P, or 1 to 6, as in guess RGBY or g 1 2 3 4. Suggest (s) names a code that fits every score so far and counts how many still fit; auto plays that code. Hint (h) reveals one peg (-150 score, max 2); undo (u) takes back a guess (-50); next after a win deals a harder code with one fewer guess; new starts again at level 1, restart replays this code at this level."
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
@@ -282,16 +332,35 @@ handle_guess = |model, args| {
     if refusal != "" {
         { ..model, last_msg: "ERROR: ${refusal}" }
     } else {
+        # A repeat, or a code the earlier scores already rule out, still
+        # spends the row (the tape rules do not change) but never silently.
+        warn = if List.any(model.guesses, |g| g == guess) {
+            " (repeat: no new information)"
+        } else if !consistent_code(model, guess) {
+            " (cannot be the code: it contradicts an earlier score or hint)"
+        } else {
+            ""
+        }
         added = played(model, guess)
         row = List.len(added.guesses)
         s = score(added.secret, guess)
         logged = log(added, "${U64.to_str(row)}. ${code_text(guess)} ${score_text(s)}")
-        if won(logged) {
-            { ..logged, last_msg: "WON in ${U64.to_str(row)} guesses: ${code_text(guess)}" }
-        } else if lost(logged) {
-            { ..logged, last_msg: "LOST: the code was ${code_text(logged.secret)}" }
+        left = rows_left(logged)
+        danger = if over(logged) {
+            ""
+        } else if left == 1 {
+            " DANGER: last guess (suggest shows a code that fits)"
+        } else if left == 2 {
+            " 2 guesses left"
         } else {
-            { ..logged, last_msg: "GUESS ${U64.to_str(row)} ${code_text(guess)}: ${score_text(s)}" }
+            ""
+        }
+        if won(logged) {
+            { ..logged, last_msg: "WON in ${U64.to_str(row)} guesses: ${code_text(guess)} score ${U64.to_str(score_shown(logged))} grade ${grade(logged)}${warn}" }
+        } else if lost(logged) {
+            { ..logged, last_msg: "LOST: the code was ${code_text(logged.secret)}${warn}" }
+        } else {
+            { ..logged, last_msg: "GUESS ${U64.to_str(row)} ${code_text(guess)}: ${score_text(s)}${warn}${danger}" }
         }
     }
 }
@@ -299,6 +368,91 @@ handle_guess = |model, args| {
 ## The model with one more scored guess.
 played : Model, List(U64) -> Model
 played = |model, guess| { ..model, guesses: List.append(model.guesses, guess), scores: List.append(model.scores, score(model.secret, guess)) }
+
+## ---- deduction aid -----------------------------------------------------------
+##
+## Everything here is worked out from the public board alone: the guesses,
+## their scores, and any peg a paid hint has already revealed. The secret
+## itself is never consulted, so a suggestion cannot leak it; the secret is
+## simply always one of the codes that still fit.
+
+## Every four-peg code over the six colours, in colour order.
+all_codes : List(List(U64))
+all_codes = List.map(RocList.indices(1296), |n| [
+    ((n / 216) % colours) + 1,
+    ((n / 36) % colours) + 1,
+    ((n / 6) % colours) + 1,
+    (n % colours) + 1,
+])
+
+## Could `code` still be the secret, given every score so far and any
+## hinted peg? Scoring is symmetric, so scoring the candidate against a
+## past guess must reproduce that guess's score.
+consistent_code : Model, List(U64) -> Bool
+consistent_code = |model, code| {
+    fits_scores = List.all(RocList.indices(List.len(model.guesses)), |i| {
+        past = List.get(model.guesses, i) ?? []
+        want = List.get(model.scores, i) ?? { black: 0, white: 0 }
+        score(code, past) == want
+    })
+    fits_hints = List.all(RocList.indices(model.hints), |i| at(code, i) == at(model.secret, i))
+    fits_scores and fits_hints
+}
+
+## The codes that still fit the board: the player's real progress meter,
+## from 1296 at the deal down to one when the code is forced.
+candidates : Model -> List(List(U64))
+candidates = |model| List.keep_if(all_codes, |code| consistent_code(model, code))
+
+distinct_colours : List(U64) -> U64
+distinct_colours = |code| List.len(List.keep_if(RocList.indices(colours), |k| count_of(code, k + 1) > 0))
+
+## The suggested code: a fitting code with the most distinct colours (the
+## most informative shape), earliest in colour order on a tie. The opening
+## suggestion is therefore ROYG. Empty only if no code fits, which a real
+## board never allows.
+suggested_code : Model -> List(U64)
+suggested_code = |model| suggested_from(candidates(model))
+
+suggested_from : List(List(U64)) -> List(U64)
+suggested_from = |fits| {
+    best = List.fold(fits, { code: [], distinct: 0 }, |acc, code| {
+        d = distinct_colours(code)
+        if d > acc.distinct { { code: code, distinct: d } } else { acc }
+    })
+    best.code
+}
+
+handle_suggest : Model -> Model
+handle_suggest = |model| {
+    if over(model) {
+        { ..model, last_msg: "ERROR: game_over ${outcome(model)}" }
+    } else {
+        fits = candidates(model)
+        code = suggested_from(fits)
+        if List.is_empty(code) {
+            { ..model, last_msg: "ERROR: no_code_fits the scores so far" }
+        } else {
+            { ..model, last_msg: "SUGGEST ${code_text(code)}: ${U64.to_str(List.len(fits))} codes fit the scores so far; guess it or vary it" }
+        }
+    }
+}
+
+## Play the suggested code as this row's guess.
+handle_auto : Model -> Model
+handle_auto = |model| {
+    if over(model) {
+        { ..model, last_msg: "ERROR: game_over ${outcome(model)}" }
+    } else {
+        code = suggested_code(model)
+        if List.is_empty(code) {
+            { ..model, last_msg: "ERROR: no_code_fits the scores so far" }
+        } else {
+            result = handle_guess(model, [code_text(code)])
+            { ..result, last_msg: "AUTO ${result.last_msg}" }
+        }
+    }
+}
 
 handle_resign : Model -> Model
 handle_resign = |model| {
@@ -344,7 +498,7 @@ handle_undo = |model| {
 handle_next : Model -> Model
 handle_next = |model| {
     if !won(model) {
-        { ..model, last_msg: "ERROR: next needs a win first" }
+        { ..model, last_msg: "ERROR: next needs a win first; use new or restart" }
     } else {
         deal_at(model.seed % max_seed + 1, model.level + 1)
     }
@@ -369,10 +523,24 @@ rows_text = |model| List.map_with_index(model.guesses, |g, i| {
 })
 
 projection : Model -> List(Str)
-projection = |model| List.concat(["secret: ${secret_shown(model)}"], rows_text(model))
+projection = |model| List.concat([
+    "secret: ${secret_shown(model)}",
+    "candidates: ${U64.to_str(List.len(candidates(model)))} codes fit",
+], rows_text(model))
 
 status_line : Model -> Str
-status_line = |model| "MASTERMIND code=${U64.to_str(model.seed)} level=${U64.to_str(model.level + 1)} guesses=${U64.to_str(List.len(model.guesses))}/${U64.to_str(rows_allowed(model.level))} score=${U64.to_str(live_score(model))} hints=${U64.to_str(model.hints)}/${U64.to_str(max_hints)} ${outcome(model)}"
+status_line = |model| {
+    tail = if won(model) {
+        " grade=${grade(model)}"
+    } else if !over(model) and rows_left(model) == 1 {
+        " DANGER last_guess"
+    } else if !over(model) and rows_left(model) == 2 {
+        " 2_left"
+    } else {
+        ""
+    }
+    "MASTERMIND code=${U64.to_str(model.seed)} level=${U64.to_str(model.level + 1)} guesses=${U64.to_str(List.len(model.guesses))}/${U64.to_str(rows_allowed(model.level))} score=${U64.to_str(score_shown(model))} hints=${U64.to_str(model.hints)}/${U64.to_str(max_hints)} ${outcome(model)}${tail}"
+}
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)
@@ -395,11 +563,14 @@ layout = |model, width, height| {
     ])
     Ui.render_json(Ui.doc("Mastermind", root, [
         Ui.action("guess", "guess", "Guess"),
+        Ui.action("suggest", "suggest", "Suggest"),
+        Ui.action("auto", "auto", "Auto guess"),
         Ui.action("hint", "hint", "Hint"),
         Ui.action("undo", "undo", "Undo"),
         Ui.action("next", "next", "Next code"),
         Ui.action("resign", "resign", "Resign"),
         Ui.action("new", "new", "New code"),
+        Ui.action("restart", "restart", "Restart"),
         Ui.action("help", "help", "Help"),
     ]))
 }
@@ -418,8 +589,11 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "secret", value: RocJson.String(secret_shown(model)) },
     { key: "guesses", value: RocJson.Array(List.map(model.guesses, |g| RocJson.String(code_text(g)))) },
     { key: "scores", value: RocJson.Array(List.map(model.scores, |s| RocJson.Array([num(s.black), num(s.white)]))) },
-    { key: "rows_left", value: num(rows_allowed(model.level) - List.len(model.guesses)) },
-    { key: "score", value: num(live_score(model)) },
+    { key: "rows_left", value: num(rows_left(model)) },
+    { key: "score", value: num(score_shown(model)) },
+    { key: "grade", value: RocJson.String(grade(model)) },
+    { key: "candidates", value: num(List.len(candidates(model))) },
+    { key: "danger", value: RocJson.Bool(!over(model) and rows_left(model) <= 1) },
     { key: "level", value: num(model.level + 1) },
     { key: "hints", value: num(model.hints) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
@@ -432,7 +606,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
             { key: "result_kind", value: RocJson.String("score") },
             { key: "players", value: RocJson.Array([RocJson.String("p1")]) },
             { key: "outcome", value: RocJson.String(outcome(model)) },
-            { key: "summary", value: RocJson.String("${U64.to_str(List.len(model.guesses))} of ${U64.to_str(rows_allowed(model.level))} guesses used, score ${U64.to_str(live_score(model))}") },
+            { key: "summary", value: RocJson.String("${U64.to_str(List.len(model.guesses))} of ${U64.to_str(rows_allowed(model.level))} guesses used, score ${U64.to_str(score_shown(model))}, grade ${grade(model)}") },
         ]),
     },
 ]), "{}")
@@ -456,8 +630,10 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
 
 ## A restore deals the seed again and replays the guesses, so the scores are
 ## recomputed, never read. It refuses a snapshot whose guesses are not four
-## known colours, that has more than ten of them, or that goes on after a
-## win, and deals code 1 instead.
+## known colours, that has more guesses than its level allows (ten at
+## level 1, fewer above it), an absurd level or undo count that no real
+## game reaches, or that goes on after a win, and deals code 1 instead.
+## Older snapshots without hints/undos/level still restore at level 1.
 restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
@@ -468,11 +644,13 @@ restore = |raw| match RocJson.decode(raw) {
             seed = RocJson.get_u64_or(obj, "seed", 0)
             guesses = List.map(RocJson.get_array_or(obj, "guesses", []), |g| parse_code(RocJson.as_string_or(g, "")))
             resigned = RocJson.get_bool_or(obj, "resigned", Bool.False)
-            shape_ok = seed >= 1 and seed <= max_seed and List.len(guesses) <= max_rows and RocJson.get_u64_or(obj, "hints", 0) <= max_hints and List.all(guesses, |g| List.len(g) == pegs and !List.any(g, |c| c == 0))
+            level = RocJson.get_u64_or(obj, "level", 0)
+            undos = RocJson.get_u64_or(obj, "undos", 0)
+            shape_ok = seed >= 1 and seed <= max_seed and level <= 1000 and undos <= 10000 and List.len(guesses) <= rows_allowed(level) and RocJson.get_u64_or(obj, "hints", 0) <= max_hints and List.all(guesses, |g| List.len(g) == pegs and !List.any(g, |c| c == 0))
             if !shape_ok {
                 init(0)
             } else {
-                replayed = List.fold(guesses, { model: deal_at(seed, RocJson.get_u64_or(obj, "level", 0)), ok: Bool.True }, |acc, g| {
+                replayed = List.fold(guesses, { model: deal_at(seed, level), ok: Bool.True }, |acc, g| {
                     if won(acc.model) { { model: acc.model, ok: Bool.False } } else { { model: played(acc.model, g), ok: acc.ok } }
                 })
                 if !replayed.ok or (resigned and won(replayed.model)) {
@@ -482,7 +660,7 @@ restore = |raw| match RocJson.decode(raw) {
                         ..replayed.model,
                         resigned: resigned,
                         hints: RocJson.get_u64_or(obj, "hints", 0),
-                        undos: RocJson.get_u64_or(obj, "undos", 0),
+                        undos: undos,
                         journal: Panel.journal_read(obj, max_journal),
                         steps: RocJson.get_u64_or(obj, "steps", 0),
                         last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY mastermind")),
@@ -562,7 +740,7 @@ expect codes("RXG") == [1, 0, 4]
 expect {
     m = play(init(3), ["guess RRRR", "g g 1 y y"])
     m.scores == [{ black: 0, white: 0 }, { black: 1, white: 1 }]
-    and m.last_msg == "GUESS 2 GRYY: 1 black 1 white"
+    and m.last_msg == "GUESS 2 GRYY: 1 black 1 white (cannot be the code: it contradicts an earlier score or hint)"
     and List.any(projection(m), |l| l == "secret: ????")
     and List.any(projection(m), |l| l == "2. GRYY  1 black 1 white")
     and outcome(m) == "in_progress"
@@ -585,7 +763,7 @@ expect {
 expect {
     m = play(init(3), ["guess RRRR", "guess PGGY"])
     won(m)
-    and m.last_msg == "WON in 2 guesses: PGGY"
+    and m.last_msg == "WON in 2 guesses: PGGY score 840 grade S"
     and play(m, ["guess RRRR"]).last_msg == "ERROR: game_over won"
     and play(m, ["resign"]).last_msg == "ERROR: game_over won"
     and List.any(projection(m), |l| l == "secret: PGGY")
@@ -679,7 +857,7 @@ expect {
     m = play(init(3), ["guess PGGY", "next"])
     m.level == 1 and m.seed == 4 and rows_allowed(m.level) == 9
     and rows_allowed(9) == 6
-    and play(init(3), ["next"]).last_msg == "ERROR: next needs a win first"
+    and play(init(3), ["next"]).last_msg == "ERROR: next needs a win first; use new or restart"
     and restore(snapshot(play(m, ["guess RRRR"]))) == play(m, ["guess RRRR"])
 }
 # Undo resurrects a rows-exhausted loss but not a resign or a win.
@@ -687,4 +865,91 @@ expect {
     m = play(init(3), List.map(RocList.indices(10), |_| "guess RRRR"))
     lost(m) and !over(play(m, ["undo"]))
     and play(play(init(3), ["guess RRRR", "resign"]), ["undo"]).last_msg == "ERROR: game_over lost"
+}
+
+# Suggest names a code that fits the public scores and counts the codes
+# left; it is worked out from the board alone, so a different secret with
+# the same scores gets the same suggestion. A paid hint narrows it too.
+expect {
+    m = play(init(3), ["guess RRRR"])
+    blind = { ..m, secret: [6, 6, 6, 6] }
+    play(init(3), ["suggest"]).last_msg == "SUGGEST ROYG: 1296 codes fit the scores so far; guess it or vary it"
+    and play(m, ["suggest"]).last_msg == "SUGGEST OYGB: 625 codes fit the scores so far; guess it or vary it"
+    and play(blind, ["suggest"]).last_msg == play(m, ["suggest"]).last_msg
+    and candidates(blind) == candidates(m)
+    and List.len(candidates(init(3))) == 1296
+    and List.any(projection(m), |l| l == "candidates: 625 codes fit")
+    and Str.contains(records(m), "\"candidates\":625")
+    and play(init(3), ["hint", "suggest"]).last_msg == "SUGGEST PROY: 216 codes fit the scores so far; guess it or vary it"
+    and restore(snapshot(play(m, ["suggest"]))) == play(m, ["suggest"])
+}
+
+# Auto plays the suggested code and can finish a forced board: after four
+# 3-black probes only PGGY and PGGG fit, and the distinct-colour pick wins.
+expect {
+    probes = ["guess PGGR", "guess PGGB", "guess PGGO", "guess PGGP"]
+    m = play(init(3), probes)
+    done = play(m, ["auto"])
+    play(m, ["suggest"]).last_msg == "SUGGEST PGGY: 2 codes fit the scores so far; guess it or vary it"
+    and won(done)
+    and done.last_msg == "AUTO WON in 5 guesses: PGGY score 600 grade A"
+    and play(done, ["suggest"]).last_msg == "ERROR: game_over won"
+    and play(done, ["auto"]).last_msg == "ERROR: game_over won"
+    and restore(snapshot(done)) == done
+}
+
+# Repeat and ruled-out guesses are warned about, and the last two rows
+# carry a danger warning in the message, the status and the records.
+expect {
+    eight = play(init(3), List.map(RocList.indices(8), |_| "guess RRRR"))
+    nine = play(eight, ["guess RRRR"])
+    eight.last_msg == "GUESS 8 RRRR: 0 black 0 white (repeat: no new information) 2 guesses left"
+    and Str.contains(status_line(eight), "2_left")
+    and nine.last_msg == "GUESS 9 RRRR: 0 black 0 white (repeat: no new information) DANGER: last guess (suggest shows a code that fits)"
+    and Str.contains(status_line(nine), "DANGER last_guess")
+    and Str.contains(records(nine), "\"danger\":true")
+    and play(init(3), ["guess RRRR", "guess ROOO"]).last_msg == "GUESS 2 ROOO: 0 black 0 white (cannot be the code: it contradicts an earlier score or hint)"
+}
+
+# A loss banks nothing and grades F; a win grades by speed and hints.
+expect {
+    resigned = play(init(3), ["guess RRRR", "resign"])
+    slow = play(init(3), ["guess RRRR", "guess OOOO", "guess BBBB", "guess YYYY", "guess PPPP", "guess PGGY"])
+    hinted = play(init(3), ["hint", "guess PGGY"])
+    score_shown(resigned) == 0
+    and grade(resigned) == "F"
+    and Str.contains(records(resigned), "\"score\":0")
+    and Str.contains(records(resigned), "\"grade\":\"F\"")
+    and slow.last_msg == "WON in 6 guesses: PGGY score 520 grade B"
+    and hinted.last_msg == "WON in 1 guesses: PGGY score 770 grade A"
+    and grade(init(3)) == "-"
+}
+
+# Aliases work, the button row offers suggest/auto/restart, restart keeps
+# the campaign level and new deliberately starts again at level 1.
+expect {
+    levelled = play(init(3), ["guess PGGY", "next", "guess RRRR"])
+    restarted_game = play(levelled, ["restart"])
+    play(init(3), ["h"]).hints == 1
+    and play(init(3), ["guess RRRR", "u"]).undos == 1
+    and Str.starts_with(play(init(3), ["s"]).last_msg, "SUGGEST ROYG:")
+    and Str.contains(view(init(3)), "Suggest")
+    and Str.contains(view(init(3)), "Auto guess")
+    and Str.contains(view(init(3)), "Restart")
+    and restarted_game.level == 1 and restarted_game.seed == 4 and List.is_empty(restarted_game.guesses)
+    and play(levelled, ["new"]).level == 0
+}
+
+# Restore refuses guesses beyond the level allowance and absurd counters,
+# rows_left never underflows, and an old snapshot without the newer fields
+# still restores.
+expect {
+    start = play(init(42), ["guess RRRR"])
+    over_allowance = { ..start, level: 4, guesses: List.map(RocList.indices(7), |_| codes("RRRR")) }
+    old = restore("{\"v\":\"MASTERMIND1\",\"seed\":3,\"guesses\":[\"RRRR\"],\"resigned\":false}")
+    restore(snapshot(over_allowance)) == init(0)
+    and restore(snapshot({ ..start, level: 1001 })) == init(0)
+    and restore(snapshot({ ..start, undos: 10001 })) == init(0)
+    and rows_left({ ..start, guesses: List.map(RocList.indices(11), |_| codes("RRRR")) }) == 0
+    and old.seed == 3 and old.level == 0 and old.hints == 0 and List.len(old.guesses) == 1
 }
