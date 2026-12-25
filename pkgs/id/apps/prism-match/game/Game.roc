@@ -628,7 +628,7 @@ commit_waves = |m, next_board, next_rng, waves, still_pending, spend_move, mode_
                 phase: "out_of_moves",
                 inspect: "",
                 undo_stack: push_undo(m.undo_stack, prev_frame),
-                notice: "Out of moves! Score ${new_score.to_str()} (need ${target.to_str()}). 'next' retries, 'undo'/'reset'.",
+                notice: "Out of moves! Stage ${new_stage_score.to_str()}/${target.to_str()}. 'next' retries, 'undo'/'reset'.",
             }
         } else {
             {
@@ -796,6 +796,13 @@ cmd_hint = |m| {
                 c1 = cell_col(mv.from_cell)
                 r2 = cell_row(mv.to_cell)
                 c2 = cell_col(mv.to_cell)
+                preview = match Round.play(bounds, m.board, m.rng, max_wave_budget, mv.from_cell, mv.to_cell) {
+                    Ok(res) => {
+                        sc = score_waves(res.waves)
+                        "clears ${sc.cleared.to_str()} for ~${sc.points.to_str()} pts"
+                    }
+                    Err(_) => "legal swap"
+                }
                 {
                     ..m,
                     cursor_r: r1,
@@ -804,7 +811,7 @@ cmd_hint = |m| {
                     hint_from: mv.from_cell,
                     hint_to: mv.to_cell,
                     inspect: "",
-                    notice: "Hint: swap ${r1.to_str()} ${c1.to_str()} ${r2.to_str()} ${c2.to_str()} (${count.to_str()} legal move(s)).",
+                    notice: "Hint: swap ${r1.to_str()} ${c1.to_str()} ${r2.to_str()} ${c2.to_str()} (${count.to_str()} legal): ${preview}.",
                 }
             }
             Ok(Hint.Choice.NoMove) => {
@@ -903,7 +910,7 @@ cmd_settle = |m| {
                             pending: next_p,
                             shuffles: m.shuffles + if playable.shuffled { 1 } else { 0 },
                             inspect: "",
-                            notice: "Refilled ${filled.filled.to_str()} empty cell(s).",
+                            notice: if next_p { "Refilled ${filled.filled.to_str()} cell(s). Waves pending: 'resolve'." } else { "Refilled ${filled.filled.to_str()} empty cell(s)." },
                         }
                     } else {
                         next_p = is_pending_board(filled.tiles)
@@ -980,9 +987,25 @@ cmd_next = |m| {
     }
 }
 
+# Snapshot tape entries are colon-free (sanitize_log_cmd strips ':'), so a
+# recorded `load` stores its checkpoint token dotted + lowercased
+# (`load pm1.<start>.<seed>.<cleared>.<flag>.<36>`); normalize accepts both
+# that tape spelling and the raw `PM1:...` token typed by hand.
+normalize_load_token : Str -> Str
+normalize_load_token = |token| {
+    dotted = Str.join_with(Str.split_on(token, "."), ":")
+    match Str.split_on(dotted, ":") {
+        ["pm1", a, b, c, d, e] => "PM1:${a}:${b}:${c}:${d}:${e}"
+        _ => dotted
+    }
+}
+
+dot_load_token : Str -> Str
+dot_load_token = |token| RocText.lowercase(Str.join_with(Str.split_on(normalize_load_token(token), ":"), "."))
+
 cmd_load_checkpoint : Model, Str -> Model
 cmd_load_checkpoint = |m, token| {
-    match Checkpoint.decode(token) {
+    match Checkpoint.decode(normalize_load_token(token)) {
         Ok(local) => {
             s = local.start_seed % seed_mod
             {
@@ -1037,8 +1060,8 @@ update = |m, _pid, raw| {
             { ..fresh, notice: "Reset seed ${m.seed.to_str()}. New Stage 1 ready." }
         } else if verb == "load" {
             match List.get(raw_parts, 1) {
-                Ok(tok) => cmd_load_checkpoint(m, tok)
-                Err(_) => { ..m, inspect: "", notice: "Usage: load PM1:<start>:<seed>:<cleared>:<flag>:<36-digits>." }
+                Ok(tok) => record_cmd(cmd_load_checkpoint(m, tok), "load ${dot_load_token(tok)}")
+                Err(_) => record_cmd({ ..m, inspect: "", notice: "Usage: load PM1:<start>:<seed>:<cleared>:<flag>:<36-digits>." }, "load")
             }
         } else {
             next = match verb {
@@ -1113,8 +1136,23 @@ status_header = |m| {
     banner = "=== PRISM MATCH ===  Seed ${m.seed.to_str()} | Stage ${m.stage.to_str()} | ${m.phase}"
     remaining = if target > m.stage_score { target - m.stage_score } else { 0 }
     stats = "Score ${m.score.to_str()} | Goal ${m.stage_score.to_str()}/${target.to_str()} (${remaining.to_str()} to go) | Moves ${m.moves_left.to_str()}/${stage_moves(m.stage).to_str()}"
-    combo = "Combo best x${m.best_combo.to_str()} last x${m.last_combo.to_str()} | Cleared ${m.total_cleared.to_str()} | Legal ${legal_move_count(m.board).to_str()}"
-    "${banner}\n${stats}\n${combo}"
+    legal = legal_move_count(m.board)
+    combo = "Combo best x${m.best_combo.to_str()} last x${m.last_combo.to_str()} | Cleared ${m.total_cleared.to_str()} | Legal ${legal.to_str()}"
+    pace = if m.moves_left == 0 { remaining } else { (remaining + m.moves_left - 1) / m.moves_left }
+    goal_line = if m.phase == "stage_clear" {
+        "Goal met! [Next] Stage ${(m.stage + 1).to_str()}: ${stage_target(m.stage + 1).to_str()} pts in ${stage_moves(m.stage + 1).to_str()} moves."
+    } else if m.phase == "out_of_moves" {
+        "Goal missed by ${remaining.to_str()} pts. [Next] retries Stage ${m.stage.to_str()}; [Reset] restarts."
+    } else if m.pending {
+        "Pending waves! Type 'resolve' or 'settle' to finish the move."
+    } else if legal == 0 {
+        "DANGER: no legal swaps! Type 'shuffle' to recover (free)."
+    } else if m.moves_left <= 3 {
+        "DANGER: ${m.moves_left.to_str()} move(s) left, ${remaining.to_str()} pts to go (need ${pace.to_str()}/move)."
+    } else {
+        "Goal: ${target.to_str()} pts in ${stage_moves(m.stage).to_str()} moves; ${remaining.to_str()} to go, need ${pace.to_str()}/move."
+    }
+    "${banner}\n${stats}\n${goal_line}\n${combo}"
 }
 
 format_cell : Model, U64, U64 -> Str
@@ -1181,7 +1219,7 @@ view_hints = |m| {
                 List.concat(lines, extra)
             }
     }
-    Str.join_with(List.concat([header, "--- LEGAL SWAPS ---"], List.append(body, "Type 'hints' to close.")), "\n")
+    Str.join_with(List.concat([header, "--- LEGAL SWAPS ---"], List.concat(body, ["[Hint] [Undo] [Next] [Reset]", "Type 'hints' to close."])), "\n")
 }
 
 view_checkpoint : Model -> Str
@@ -1198,7 +1236,7 @@ view_checkpoint = |m| {
             "  ${cp}",
             "Replay snapshot (PM1:seed:count:tape):",
         ],
-        List.append(List.map(snap_lines, |ln| "  ${ln}"), "Type 'checkpoint' to close, or 'load <board_cp>'."),
+        List.concat(List.map(snap_lines, |ln| "  ${ln}"), ["[Hint] [Undo] [Next] [Reset]", "Type 'checkpoint' to close, or 'load <board_cp>'."]),
     )
     Str.join_with(lines, "\n")
 }
@@ -1264,6 +1302,7 @@ view_legend = |m| {
         "  Stage 3: 400 / 10 moves    Stage 4: 560 /  9 moves",
         "  Stage 5: 750 /  8 moves    Stage 6+: +220 goal, min 6 moves",
         "  Stage clear bonus: moves_left * 25, then 'next' deals fresh.",
+        "[Hint] [Undo] [Next] [Reset]",
         "Type 'legend' to close.",
     ], "\n")
 }
@@ -1474,7 +1513,7 @@ matched_eq = |b, tiles, expected| match Runs.matched(b, tiles) {
 }
 
 # ---------------------------------------------------------------------------
-# Unit, Property & Integration Expect Tests (44 tests)
+# Unit, Property & Integration Expect Tests (48 tests)
 # ---------------------------------------------------------------------------
 
 # 1. Init creates a full, settled, playable 6x6 board with valid checkpoint.
@@ -1951,4 +1990,71 @@ expect {
         reset.score == 0 and
         reset.stage == 1 and
         snapshot(reset) == "PM1:9:0:"
+}
+
+# 45. Win played to completion from a fresh seed: hint swaps (>=30 pts each)
+# clear Stage 1 (150 pts) within 5 moves, bonus paid, [Next]-style `next`
+# escalates to Stage 2 with a higher goal and a fresh goal line.
+expect {
+    done = play_n_hints(init(0), 12)
+    nxt = update(done, 1, "next")
+    done.phase == "stage_clear" and
+        done.moves_left >= 7 and
+        done.score > done.stage_score and
+        Str.contains(view(done), "Goal met!") and
+        nxt.phase == "playing" and
+        nxt.stage == 2 and
+        nxt.moves_left == stage_moves(2) and
+        stage_target(nxt.stage) > stage_target(1) and
+        Str.contains(view(nxt), "Goal: 260 pts in 11 moves") and
+        Str.contains(view(nxt), "[Hint] [Undo] [Next] [Reset]") and
+        view_ok(view(nxt))
+}
+
+# 46. Lose played to completion at an escalated stage: six real hint swaps
+# cannot reach the Stage 100 goal, so the run ends out_of_moves and `next`
+# retries the same stage with the failed stage's points rolled back.
+expect {
+    s0 = { ..init(0), stage: 100, score: 5000, stage_score: 0, moves_left: stage_moves(100) }
+    done = play_n_hints(s0, 12)
+    retry = update(done, 1, "next")
+    done.phase == "out_of_moves" and
+        done.moves_left == 0 and
+        done.stage_score < stage_target(100) and
+        Str.contains(view(done), "Goal missed by") and
+        retry.phase == "playing" and
+        retry.stage == 100 and
+        retry.stage_score == 0 and
+        retry.score == 5000 and
+        retry.moves_left == stage_moves(100) and
+        legal_move_count(retry.board) >= 1
+}
+
+# 47. DANGER feedback + pace on the goal line when moves run low; declared
+# button row present in overlay views too; hint previews its payoff.
+expect {
+    low = { ..init(0), moves_left: 2, stage_score: 0 }
+    hinted = update(init(0), 1, "hint")
+    Str.contains(view(low), "DANGER: 2 move(s) left") and
+        Str.contains(view(low), "need 75/move") and
+        Str.contains(view(update(low, 1, "hints")), "[Hint] [Undo] [Next] [Reset]") and
+        Str.contains(view(update(low, 1, "legend")), "[Hint] [Undo] [Next] [Reset]") and
+        Str.contains(view(update(low, 1, "checkpoint")), "[Hint] [Undo] [Next] [Reset]") and
+        view_ok(view(low)) and
+        Str.contains(hinted.notice, "clears") and
+        Str.contains(hinted.notice, "pts")
+}
+
+# 48. `load` is recorded on the snapshot tape (dotted token), so
+# snapshot/restore round-trips a checkpoint-loaded board; the dotted
+# spelling also loads directly, and legacy alias tapes still restore.
+expect {
+    s0 = play(init(5), [first_hint_cmd(init(5))])
+    tok = board_checkpoint(s0)
+    loaded = update(init(0), 1, "load ${tok}")
+    dotted = update(init(0), 1, "load ${dot_load_token(tok)}")
+    same_model(restore(snapshot(loaded)), loaded) and
+        Str.contains(snapshot(loaded), "load pm1.") and
+        dotted.board == s0.board and
+        same_model(restore("PM1:23:3:down;right;h"), play(init(23), ["s", "d", "hint"]))
 }

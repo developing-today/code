@@ -167,6 +167,8 @@ export const GENRE_THEME_MAP = Object.freeze({
   action: "arcade",
   retro: "retro8bit",
   roguelike: "cavern",
+  adventure: "cavern",
+  rpg: "cavern",
   "stealth-puzzle": "cavern",
   dungeon: "cavern",
   "interactive-fiction": "cavern",
@@ -196,14 +198,15 @@ export const GENRE_THEME_MAP = Object.freeze({
   indie: "retro8bit",
 });
 
-// Compact verified primaryGenre index for all 223 `category === "game"` apps in
+// Compact verified primaryGenre index for all `category === "game"` apps in
 // `src/packaged.json`. Avoids bare JSON import assertions so browser WebView,
 // Safari, offline bundles, and strict CSP hosts all load cleanly.
 const GAME_IDS_BY_GENRE = Object.freeze({
+  adventure: ["ember-quest"],
   arcade: [
     "arc-sling", "asteroids", "aurora-reach", "bricks",
-    "cart-runner", "cave-copter", "chain-blobs", "chomper-maze",
-    "comet-rally", "dockyard-dash", "galley-rush", "gravity-slalom",
+    "bubble-keep", "cart-runner", "cave-copter", "chain-blobs", "chomper-maze",
+    "comet-rally", "dockyard-dash", "galley-rush", "girder-climb", "gravity-slalom",
     "honey-run", "horde-survival", "lantern-karts", "missile-command",
     "pacifism", "paddle-ball", "paper-comet", "pinball-table",
     "rain-diver", "reef-rush", "rhythm-lanes", "ribbon-rush",
