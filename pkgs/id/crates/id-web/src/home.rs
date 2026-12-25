@@ -745,3 +745,38 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn home_feed_structs_reject_unknown_fields() {
+        let doc_err = serde_json::from_str::<FeedDocument>(
+            r#"{"name":"n","hash":"h","updated_at":1,"tag_count":0,"tags":[],"private":true}"#,
+        )
+        .unwrap_err();
+        assert!(doc_err.to_string().contains("unknown field"));
+
+        let tag_err = serde_json::from_str::<FeedTag>(
+            r#"{"label":"k:v","timestamp":1,"occurrences":1,"extra":true}"#,
+        )
+        .unwrap_err();
+        assert!(tag_err.to_string().contains("unknown field"));
+
+        let resp_err = serde_json::from_str::<FeedResponse>(
+            r#"{
+                "scope":"global",
+                "popularity_metric":"tags",
+                "recent":[],
+                "popular":[],
+                "recent_tags":[],
+                "popular_tags":[],
+                "unexpected":1
+            }"#,
+        )
+        .unwrap_err();
+        assert!(resp_err.to_string().contains("unknown field"));
+    }
+}
