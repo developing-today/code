@@ -1,9 +1,9 @@
 ## Pure causal vector clock for detecting happened-before, equality, and concurrency across peers.
 VectorClock := {}.{
-    Entry := {
+    Entry : {
         node : U64,
         tick : U64,
-    }.{}
+    }
 
     u64_max : U64
     u64_max = 18446744073709551615
@@ -15,7 +15,7 @@ VectorClock := {}.{
     ## Read the logical tick recorded for `node` (`0` when absent).
     tick_of : List(Entry), U64 -> U64
     tick_of = |clock, node| {
-        List.walk(clock, 0, |acc, entry| {
+        List.fold(clock, 0, |acc, entry| {
             if entry.node == node { entry.tick } else { acc }
         })
     }
@@ -71,7 +71,7 @@ VectorClock := {}.{
     ## Pointwise maximum of two vector clocks, preserving canonical ascending `node` order.
     merge : List(Entry), List(Entry) -> List(Entry)
     merge = |a, b| {
-        List.walk(b, a, |acc, entry| {
+        List.fold(b, a, |acc, entry| {
             cur = tick_of(acc, entry.node)
             best = if entry.tick > cur { entry.tick } else { cur }
             set_tick(acc, entry.node, best)
@@ -132,7 +132,7 @@ VectorClock := {}.{
     ## Highest tick across all entries, or `0` when empty.
     max_tick : List(Entry) -> U64
     max_tick = |clock| {
-        List.walk(clock, 0, |acc, entry| {
+        List.fold(clock, 0, |acc, entry| {
             if entry.tick > acc { entry.tick } else { acc }
         })
     }
