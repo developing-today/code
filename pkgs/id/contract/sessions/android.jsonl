@@ -11,3 +11,8 @@
 {"frame":{"height":12,"type":"resize","width":40},"from":"client"}
 {"frame":{"text":"b2","type":"paste"},"from":"client"}
 {"frame":{"data":"----X----  plays=1 next=O","sequence":3,"type":"view","view_revision":2},"from":"server"}
+{"frame":{"text":"hello from android","type":"chat"},"from":"client"}
+{"frame":{"event":{"kind":{"data":[98,50],"kind":"input"},"participant_id":1,"sequence":4},"type":"event"},"from":"server"}
+{"frame":{"event":{"kind":{"data":"hello from android","kind":"chat"},"participant_id":1,"sequence":5},"type":"event"},"from":"server"}
+{"frame":{"capability":"recorded-capability","type":"records"},"from":"client"}
+{"frame":{"next_after":null,"records":{"app_result":{"app_id":"tic-tac-toe","outcome":"in_progress","players":["X","O"],"result_kind":"match","summary":"In progress (1 plays)"},"board":"----X----","plays":1,"winner":""},"sequence":3,"type":"records"},"from":"server"}
