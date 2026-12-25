@@ -10,8 +10,8 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use id_android_remote::chat::chat_frame;
 use id_android_remote::provider::{CLIENT_NOTIFY, NotifyHint, NotifyProvider, offer_frame};
+use id_android_remote::text_input::{RemoteKey, key_frame};
 use id_android_remote::{RemoteSessionUpdate, RemoteWorldSession, join_world_session};
 use id_worlds::world::{
     Participant, WorldCore, WorldEvent, WorldEventKind, WorldHandle, WorldLimits, WorldProgram,
@@ -34,7 +34,9 @@ struct NudgeState {
 }
 
 /// A world that asks the phone for a `client.notify` hint when the phone
-/// chats `nudge`, and for a content-bearing one when it chats `leak`.
+/// presses Tab, and for a content-bearing one when it presses Escape. A
+/// request is attributed to the session whose input caused it, so the
+/// trigger is an `input` frame.
 struct Nudger {
     state: Arc<Mutex<NudgeState>>,
 }
@@ -47,10 +49,10 @@ impl WorldProgram for Nudger {
     fn update(&mut self, event: &WorldEvent) -> anyhow::Result<()> {
         let mut state = self.state.lock().unwrap();
         match &event.kind {
-            WorldEventKind::Chat(text) => {
-                let args = match text.as_str() {
-                    "nudge" => json!({"head": event.sequence}),
-                    "leak" => json!({"text": "world content"}),
+            WorldEventKind::Input(bytes) => {
+                let args = match bytes.as_slice() {
+                    b"\t" => json!({"head": event.sequence}),
+                    b"\x1b" => json!({"text": "world content"}),
                     _ => return Ok(()),
                 };
                 state.asked += 1;
@@ -183,7 +185,7 @@ async fn the_phone_answers_a_worlds_notify_request() {
     .expect("the capability-authorized session succeeds");
 
     // The user allows nudges: the phone offers the provider, then a
-    // request from its own chat reaches it and completes the guest's ask.
+    // request from its own key press reaches it and completes the guest's ask.
     let mut provider = NotifyProvider::default();
     provider.set_allowed(true);
     session
@@ -191,7 +193,7 @@ async fn the_phone_answers_a_worlds_notify_request() {
         .await
         .unwrap();
     session
-        .send_queued_frame(&chat_frame("nudge").unwrap())
+        .send_text_input_frame(&key_frame(RemoteKey::Tab).unwrap())
         .await
         .unwrap();
     let hints = answer_until(&mut session, &mut provider, &state, 1).await;
@@ -202,7 +204,7 @@ async fn the_phone_answers_a_worlds_notify_request() {
 
     // A content-bearing hint is refused on the phone, in a stable code.
     session
-        .send_queued_frame(&chat_frame("leak").unwrap())
+        .send_text_input_frame(&key_frame(RemoteKey::Escape).unwrap())
         .await
         .unwrap();
     let hints = answer_until(&mut session, &mut provider, &state, 2).await;
@@ -220,7 +222,7 @@ async fn the_phone_answers_a_worlds_notify_request() {
         .await
         .unwrap();
     session
-        .send_queued_frame(&chat_frame("nudge").unwrap())
+        .send_text_input_frame(&key_frame(RemoteKey::Tab).unwrap())
         .await
         .unwrap();
     let hints = answer_until(&mut session, &mut provider, &state, 3).await;
