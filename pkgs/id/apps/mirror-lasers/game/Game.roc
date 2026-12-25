@@ -460,7 +460,7 @@ view = |model| {
     stage = stage_for(model.seed)
     crystals = List.len(targets_in(model.cells))
     hint_line = if model.hint < cell_count { "\nHint: rotate cell ${model.hint.to_str()} (row ${(model.hint / board_width + 1).to_str()}, column ${(model.hint % board_width + 1).to_str()})" } else { "" }
-    "${stage.name} · ${(stage_number(model.seed) + 1).to_str()}/${List.len(stages).to_str()} · ${model.tick.to_str()} rotations · par ${par(model).to_str()} · crystals ${List.len(model.lit).to_str()}/${crystals.to_str()} · score ${score(model).to_str()} · ${status}\n${Str.join_with(rows_text, "\n")}${hint_line}\nprevious | hint | reset | next"
+    "${stage.name} · ${(stage_number(model.seed) + 1).to_str()}/${List.len(stages).to_str()} · ${model.tick.to_str()} rotations · par ${par(model).to_str()} · crystals ${List.len(model.lit).to_str()}/${crystals.to_str()} · score ${score(model).to_str()} · ${status}\n${Str.join_with(rows_text, "\n")}${hint_line}\nControls: rotate:0-24 | previous | hint | reset | next\nLegend: S source  T unlit  * lit  / B mirrors  > < splitters  o beam"
 }
 
 render_cell : Model, U64 -> Str
@@ -552,4 +552,24 @@ expect {
     and assisted.solved and score(assisted) == 650 and assisted.hint == no_cell
     and restore(snapshot(hinted)) == hinted
     and Str.contains(view(hinted), "Hint: rotate cell 2")
+}
+
+## Oracle: controls and symbol legends match accepted commands and render cleanly without ANSI escapes.
+expect {
+    v = view(init(0))
+    Str.contains(v, "Controls: rotate:0-24 | previous | hint | reset | next")
+    and Str.contains(v, "Legend: S source  T unlit  * lit  / B mirrors  > < splitters  o beam")
+    and Str.contains(v, "Rotate a mirror with rotate:<cell>")
+    and !Str.contains(v, "\u(001b)")
+}
+
+## Oracle: invalid/out-of-range commands leave state unchanged; reset after hint/moves matches init.
+expect {
+    fresh = init(3)
+    dirty = update(update(fresh, 1, "hint"), 1, "rotate:11")
+    update(fresh, 1, "rotate:abc") == fresh
+    and update(fresh, 1, "rotate:-1") == fresh
+    and update(fresh, 1, "rotate:25") == fresh
+    and update(fresh, 1, "help") == fresh
+    and update(dirty, 1, "reset") == fresh
 }
