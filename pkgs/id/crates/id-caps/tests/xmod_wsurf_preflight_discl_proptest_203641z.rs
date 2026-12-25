@@ -55,7 +55,7 @@ proptest! {
         lease_secs in 10u64..=600u64,
     ) {
         let mut surfaces = WorkSurfaces::new("world-ws");
-        let registry = RoleRegistry::new();
+        let registry = RoleRegistry::new("world");
         let owner = SurfaceActor::owner("owner-1");
 
         let mut board_def = BoardDefinition::starter(&board_name);
@@ -106,7 +106,7 @@ proptest! {
         t0 in 1_000u64..=50_000u64,
     ) {
         let mut surfaces = WorkSurfaces::new("world-doc");
-        let registry = RoleRegistry::new();
+        let registry = RoleRegistry::new("world");
         let owner = SurfaceActor::owner("owner-1");
 
         let def = DocumentDefinition {

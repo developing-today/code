@@ -79,7 +79,7 @@ fn sample_manifest(
         optional: vec![OptionalClause {
             id: "opt-line".to_owned(),
             expr: CapExpr::atom("Line"),
-            degrade_note: "Degrades cleanly when line output is absent".to_owned(),
+            degrade_note: Some("Degrades cleanly when line output is absent".to_owned()),
         }],
     };
     let ceiling = CapOfferSet::from_names(ceiling_caps.iter().copied());
@@ -177,7 +177,7 @@ proptest! {
         let req_expr = if caps.len() == 1 {
             CapExpr::atom(caps[0])
         } else {
-            CapExpr::All(caps.iter().map(|c| CapExpr::atom(*c)).collect())
+            CapExpr::AllOf(caps.iter().map(|c| CapExpr::atom(*c)).collect())
         };
         let doc = CapRequirementsDoc {
             schema_version: CAP_EXPR_SCHEMA_VERSION,
@@ -185,7 +185,7 @@ proptest! {
             optional: vec![OptionalClause {
                 id: "opt-clause".to_owned(),
                 expr: CapExpr::atom(opt_cap),
-                degrade_note: "optional".to_owned(),
+                degrade_note: Some("optional".to_owned()),
             }],
         };
         let wire_doc = CapRequirementsToml::from_requirements_doc(&doc);

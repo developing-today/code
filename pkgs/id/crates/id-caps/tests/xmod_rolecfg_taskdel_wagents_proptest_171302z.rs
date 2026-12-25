@@ -197,6 +197,7 @@ proptest! {
             description: "audit task".to_owned(),
             priority: Priority::Normal,
             blocked_by: BTreeSet::new(),
+            artifacts: Vec::new(),
         };
 
         // Unknown role assignee must fail closed with `UnknownRole`.
@@ -323,7 +324,7 @@ proptest! {
         // Wrong-world grant is refused and audited without entering presence.
         let wrong_key = [seed_base; 32];
         let wrong_grant = make_world_grant(wrong_key, &other_world, &role);
-        let wrong_bridge = BridgeSession::new(v1_tool_definitions());
+        let wrong_bridge = BridgeSession::start(&v1_tool_definitions()).expect("bridge session starts");
         let wrong_res = agents.join(
             wrong_grant,
             wrong_bridge,
@@ -348,7 +349,7 @@ proptest! {
         for idx in 0..cap {
             let key = [seed_base.wrapping_add((idx as u8).saturating_add(1)); 32];
             let grant = make_world_grant(key, &world, &role);
-            let bridge = BridgeSession::new(v1_tool_definitions());
+            let bridge = BridgeSession::start(&v1_tool_definitions()).expect("bridge session starts");
             let res = agents.join(
                 grant,
                 bridge,
@@ -369,7 +370,7 @@ proptest! {
         // One additional agent for the same role is refused with `RoleAtCap`.
         let overflow_key = [seed_base.wrapping_add(50); 32];
         let overflow_grant = make_world_grant(overflow_key, &world, &role);
-        let overflow_bridge = BridgeSession::new(v1_tool_definitions());
+        let overflow_bridge = BridgeSession::start(&v1_tool_definitions()).expect("bridge session starts");
         let overflow_res = agents.join(
             overflow_grant,
             overflow_bridge,
@@ -396,7 +397,7 @@ proptest! {
         );
 
         let retry_grant = make_world_grant(overflow_key, &world, &role);
-        let retry_bridge = BridgeSession::new(v1_tool_definitions());
+        let retry_bridge = BridgeSession::start(&v1_tool_definitions()).expect("bridge session starts");
         let retry_res = agents.join(
             retry_grant,
             retry_bridge,

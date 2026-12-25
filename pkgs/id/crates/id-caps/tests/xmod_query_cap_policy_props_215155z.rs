@@ -16,8 +16,8 @@ use id_caps::query_ceiling::{
     CeilingAttenuateError, CeilingQueryCap, CeilingServeError, serve_within_ceiling,
 };
 use id_caps::query_policy::{ClassifiedQueryContext, QueryOrigin, QuerySensitivity};
-use id_core::freshness::{FreshnessFrontier, InputFrontier, InputId};
-use id_core::graph::LogicalGraphId;
+use id_core::freshness::{Frontier, InputFrontier, InputId};
+use id_core::signed_envelope::LogicalGraphId;
 use id_core::graph::query::{
     Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable,
 };
@@ -66,8 +66,8 @@ fn query_for(graph_id: u8) -> Query {
     }
 }
 
-fn frontier_at(head_seq: u64) -> FreshnessFrontier {
-    FreshnessFrontier::from_inputs([(InputId::new("feed"), InputFrontier::list(head_seq, 0))])
+fn frontier_at(head_seq: u64) -> Frontier {
+    Frontier::from_inputs([(InputId::new("feed"), InputFrontier::list(head_seq, 0))])
 }
 
 fn sensitivity_from_idx(idx: u8) -> QuerySensitivity {

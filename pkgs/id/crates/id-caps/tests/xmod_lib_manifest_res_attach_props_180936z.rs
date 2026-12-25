@@ -46,13 +46,13 @@ proptest! {
         let kdl = manifest_kdl("sample-lib", &ver, has_req.then_some(1));
         let m = LibraryManifest::parse(&kdl).expect("valid KDL manifest must parse");
         prop_assert_eq!(m.name, "sample-lib");
-        prop_assert_eq!(m.version, ver);
+        prop_assert_eq!(&m.version, &ver);
         prop_assert_eq!(m.kind, LibraryKind::SourceLibrary);
         prop_assert_eq!(m.build_mode, BuildMode::CompileIn);
         prop_assert_eq!(m.is_pure(), !has_req);
 
         let parsed_ver = LibraryVersion::parse(&m.version).expect("semver must parse");
-        prop_assert_eq!(parsed_ver.to_string(), m.version);
+        prop_assert_eq!(parsed_ver.to_string(), m.version.clone());
         let offer = LibraryOffer::from_manifest(&m).expect("offer must build from manifest");
         prop_assert_eq!(offer.version, parsed_ver);
     }
@@ -174,7 +174,7 @@ proptest! {
         );
 
         let offer = LibraryOffer::from_manifest(&m).expect("offer");
-        prop_assert_eq!(offer.library_id, m.hash);
+        prop_assert_eq!(&offer.library_id, &m.hash);
         let names: BTreeSet<&str> = m.requirement_names();
         prop_assert!(names.is_empty());
     }

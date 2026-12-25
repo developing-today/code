@@ -57,7 +57,7 @@ fn scope_strategy() -> impl Strategy<Value = WorldScopes> {
                 s = s.union(WorldScopes::CHAT);
             }
             if build {
-                s = s.union(WorldScopes::BUILD);
+                s = s.union(WorldScopes::BUILDER);
             }
             s
         })
@@ -210,7 +210,7 @@ proptest! {
             prop_assert_eq!(eff.scopes, WorldScopes::EMPTY);
             prop_assert!(!eff.allows(WorldScopes::EMPTY, earliest.saturating_sub(1)));
         } else if parent_ban {
-            prop_assert_eq!(eff.banned_by, Some(domain_ref("outer")));
+            prop_assert_eq!(eff.banned_by.as_deref(), Some("outer"));
             prop_assert_eq!(eff.scopes, WorldScopes::EMPTY);
             prop_assert!(!eff.allows(WorldScopes::EMPTY, earliest.saturating_sub(1)));
         } else {
@@ -323,7 +323,7 @@ proptest! {
             })
         );
         if let Err(refusal) = revoked_err {
-            let audit = audit_for_refusal(PORTAL_SEND_ACTION, &world_a, &world_b, 16, &refusal);
+            let audit = audit_for_refusal(PORTAL_SEND_ACTION, &refusal, &world_a, &world_b, 16);
             prop_assert_eq!(audit.outcome, "refused");
         }
 

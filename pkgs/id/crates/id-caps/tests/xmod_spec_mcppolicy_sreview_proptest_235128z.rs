@@ -161,7 +161,7 @@ proptest! {
         if let Ok(b) = bridge {
             let key = SigningKey::from_bytes(&[seed_byte; 32]);
             let session = PolicySession::new(grant, b, key, 1_700_000_000);
-            prop_assert_eq!(session.spent(), Quota::zero());
+            prop_assert_eq!(session.spend(1_700_000_000), Quota::zero());
         }
     }
 
@@ -230,6 +230,15 @@ proptest! {
         let _ = surfaces.define_document(&owner, def, t_start);
         let summary_full = surface_delta(&surfaces, None, t_start + dt);
         let summary_after = surface_delta(&surfaces, Some(t_start + dt), t_start + dt);
-        prop_assert!(summary_full.events_considered >= summary_after.events_considered);
+        // The summary no longer exposes a single event count; count
+        // executed + refused acts across its per-surface deltas instead.
+        let act_count = |summary: &id_caps::agent_majority::VisitorSummary| {
+            summary
+                .surfaces
+                .values()
+                .map(|d| d.executed.values().sum::<u64>() + d.refused)
+                .sum::<u64>()
+        };
+        prop_assert!(act_count(&summary_full) >= act_count(&summary_after));
     }
 }

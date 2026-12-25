@@ -83,7 +83,11 @@ proptest! {
     ) {
         let signing_key = SigningKey::from_bytes(&seed);
         let identity = ProviderIdentity::from_verifying_key(&signing_key.verifying_key());
-        let decl = gemini_platform_declaration(identity, epoch, issued_at);
+        // Evidence now binds a *signed* platform declaration.
+        let decl = id_caps::platform_declaration::SignedPlatformDeclaration::sign(
+            gemini_platform_declaration(identity, epoch, issued_at),
+            &signing_key,
+        );
 
         // The evidence sidecar's current shape: it binds the base
         // declaration digest and records the measurement context; the
@@ -91,7 +95,7 @@ proptest! {
         let _ = (epoch, issued_at, p50_us, p95_delta, p99_delta, identity);
         let evidence = PlatformPerformanceEvidence {
             format_version: PERFORMANCE_EVIDENCE_FORMAT_VERSION,
-            base_declaration_digest: decl.digest(),
+            base_declaration_digest: decl.declaration.digest(),
             guest: "guest.app".to_owned(),
             guest_version: "1".to_owned(),
             runtime: "runtime".to_owned(),
@@ -113,7 +117,7 @@ proptest! {
             measurement_window_ms: 1_000,
         };
         let signed = SignedPlatformPerformanceEvidence::sign(evidence, &signing_key);
-        prop_assert_eq!(signed.digest().len(), 64);
+        prop_assert_eq!(signed.evidence.digest().len(), 64);
         prop_assert!(signed.verify_for(&decl).is_ok());
 
         // Tampering with a measured field invalidates signature verification.
@@ -131,21 +135,19 @@ proptest! {
         declared_set.insert(cap_name.clone());
 
         let declared = DeclaredSide {
-            subject: "app.test".to_owned(),
-            declared: declared_set.clone(),
+            capabilities: declared_set.clone(),
+            components: BTreeSet::new(),
         };
         let scanned = ScannedSide {
-            used: declared_set.clone(),
+            capabilities: declared_set.clone(),
             certified: true,
-            partial: false,
-            unknown_use: false,
         };
         let full_offered = OfferedSide {
             capabilities: declared_set,
             components: BTreeSet::new(),
         };
 
-        let ok_report = preflight(&declared, &scanned, &full_offered, &PROVIDER_REGISTRY);
+        let ok_report = preflight(&declared, &scanned, &full_offered);
         prop_assert!(ok_report.passes());
         prop_assert_eq!(ok_report.blocking().count(), 0);
 
@@ -154,7 +156,7 @@ proptest! {
             capabilities: BTreeSet::new(),
             components: BTreeSet::new(),
         };
-        let blocked_report = preflight(&declared, &scanned, &empty_offered, &PROVIDER_REGISTRY);
+        let blocked_report = preflight(&declared, &scanned, &empty_offered);
         prop_assert!(!blocked_report.passes());
         prop_assert!(blocked_report.blocking().count() >= 1);
     }

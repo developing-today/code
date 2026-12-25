@@ -362,8 +362,8 @@ proptest! {
 
         // Per-graph frontier pin: adding an assertion to unrelated graph g2 does not invalidate g1's cap.
         let snap2 = Snapshot::new(vec![assertion(g1, 1, 7), assertion(g2, 2, 9)]);
-        let served = serve(&cap, &snap2, &q1, Profile::default(), now);
-        let served_p = serve_path(&pcap, &snap2, &q1, Profile::default(), now);
+        let served = serve(&cap, &q1, &snap2, Profile::INITIAL, now);
+        let served_p = serve_path(&pcap, &q1, &snap2, Profile::INITIAL, now);
         if now >= expires_at {
             prop_assert!(matches!(served, Err(ServeError::Expired { .. })), "expected Err(ServeError::Expired)");
             prop_assert!(matches!(served_p, Err(ServeError::Expired { .. })), "expected Err(ServeError::Expired)");
