@@ -750,7 +750,7 @@ mod tests {
             "0.1.0",
             FLUENT_FORMAT_VERSION,
             "en-US",
-            r#"
+            r"
 checklist-title = Checklist for { $name }
 item-count = { $count ->
     [one] { $count } item
@@ -760,7 +760,7 @@ empty-state = No items yet
 long-label = { $value }
 add-action = Add item
 capability-prompt = Allow checklist storage
-"#,
+",
             BTreeSet::from([
                 "checklist-title".to_owned(),
                 "item-count".to_owned(),
@@ -779,7 +779,7 @@ capability-prompt = Allow checklist storage
             locale: "ar".to_owned(),
             app_release: "0.1.0".to_owned(),
             format_version: FLUENT_FORMAT_VERSION.to_owned(),
-            source: r#"
+            source: r"
 checklist-title = قائمة { $name }
 item-count = { $count ->
     [zero] لا عناصر
@@ -790,7 +790,7 @@ item-count = { $count ->
    *[other] { $count } عنصر
 }
 long-label = عنوان عربي طويل { $value }
-"#
+"
             .to_owned(),
         }
     }
