@@ -23,6 +23,7 @@ import { assertAdapterContract, validateDiagnostics } from "../adapter-contract.
 import { validateSystemDescriptor } from "../system-registry.mjs";
 import { validateCartridgeManifest } from "../cartridge-manifest.mjs";
 import { buildSaveKey, createSaveEnvelope } from "../save-envelope.mjs";
+import { sha256Hex } from "../sha256.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES_DIR = path.resolve(HERE, "../fixtures/gba");
@@ -2678,3 +2679,608 @@ test("Regression R4-1 (R3-F1 + R3-F2): Bounded restore() slot/key expansion, Arr
   const freshFromAb = createGbaAdapter({ coreWasmBytes: realCoreAb });
   assert.equal(freshFromAb.load(realRomAb).ok, true);
 });
+
+// ---------- 11. Round 5 Adversarial Hardening Regression Test (Test 32) ----------
+
+function makeStatefulRollbackCoreWasm(failMode) {
+  const wasmHdr = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+  const STATE_PTR = 0x00000;
+  const SRAM_PTR = 0x10000;
+  const FB_PTR = 0x20000;
+  const ROM_PTR = 0x50000;
+  const ROM_CAP = 0x20000;
+
+  // Type 0: () -> i32; Type 1: (i32) -> i32
+  const typeSection = makeWasmSection(1, [
+    2,
+    0x60, 0, 1, 0x7f,
+    0x60, 1, 0x7f, 1, 0x7f,
+  ]);
+
+  // Globals:
+  // g0 = $pc (init 0x080000c0)
+  // g1 = $input (init 0)
+  // g2 = $setInputCalls (init 0)
+  // g3 = $fbPtrCalls (init 0)
+  // g4 = $lastErrCalls (init 0)
+  const globalsSection = makeWasmSection(6, [
+    5,
+    0x7f, 0x01, 0x41, ...encodeSlebI32(0x080000c0), 0x0b,
+    0x7f, 0x01, 0x41, 0x00, 0x0b,
+    0x7f, 0x01, 0x41, 0x00, 0x0b,
+    0x7f, 0x01, 0x41, 0x00, 0x0b,
+    0x7f, 0x01, 0x41, 0x00, 0x0b,
+  ]);
+
+  const constBody = (v) => [0, 0x41, ...encodeSlebI32(v), 0x0b];
+
+  // gba_save_state(): writes $pc to state_buf[0..4] and sram[0..4] to state_buf[4..8], returns 65536
+  const saveStateBody = [
+    0,
+    0x41, ...encodeSlebI32(STATE_PTR),
+    0x23, 0x00, // global.get $pc
+    0x36, 0x02, 0x00, // i32.store
+    0x41, ...encodeSlebI32(STATE_PTR + 4),
+    0x41, ...encodeSlebI32(SRAM_PTR),
+    0x28, 0x02, 0x00, // i32.load
+    0x36, 0x02, 0x00, // i32.store
+    0x41, ...encodeSlebI32(65536),
+    0x0b,
+  ];
+
+  // gba_load_state(len): loads $pc from state_buf[0..4], copies state_buf[4..8] -> sram[0..4],
+  // overwrites fb[0..4] with 0xffbadcfe (so test proves rgbaOut is NOT torn on finalization trap), returns 0.
+  const loadStateBody = [
+    0,
+    0x41, ...encodeSlebI32(STATE_PTR),
+    0x28, 0x02, 0x00,
+    0x24, 0x00, // global.set $pc
+    0x41, ...encodeSlebI32(SRAM_PTR),
+    0x41, ...encodeSlebI32(STATE_PTR + 4),
+    0x28, 0x02, 0x00,
+    0x36, 0x02, 0x00,
+    0x41, ...encodeSlebI32(FB_PTR),
+    0x41, ...encodeSlebI32(0xffbadcfe | 0),
+    0x36, 0x02, 0x00,
+    0x41, 0x00,
+    0x0b,
+  ];
+
+  // gba_set_input(mask): increments g2; if failMode === "set_input_trap" && g2 >= 3 -> unreachable; else g1 = mask.
+  const setInputBody = [
+    0,
+    0x23, 0x02, 0x41, 0x01, 0x6a, 0x24, 0x02, // g2 += 1
+    ...(failMode === "set_input_trap"
+      ? [0x23, 0x02, 0x41, 0x03, 0x4f, 0x04, 0x40, 0x00, 0x0b] // if (g2 >= 3) unreachable
+      : []),
+    0x20, 0x00, 0x24, 0x01, // global.set $input (local.get 0)
+    0x41, 0x00,
+    0x0b,
+  ];
+
+  // gba_get_fb_ptr(): increments g3; if failMode === "fb_oob" && g3 == 3 -> 0xFFFFFFF0; else FB_PTR.
+  const getFbPtrBody = [
+    0,
+    0x23, 0x03, 0x41, 0x01, 0x6a, 0x24, 0x03, // g3 += 1
+    ...(failMode === "fb_oob"
+      ? [
+          0x23, 0x03, 0x41, 0x03, 0x46, // g3 == 3
+          0x04, 0x7f,
+          0x41, ...encodeSlebI32(0xfffffff0 | 0),
+          0x05,
+          0x41, ...encodeSlebI32(FB_PTR),
+          0x0b,
+        ]
+      : [0x41, ...encodeSlebI32(FB_PTR)]),
+    0x0b,
+  ];
+
+  // gba_get_last_error(): increments g4; if failMode === "last_err_trap" && g4 >= 2 -> unreachable; else 0.
+  const getLastErrorBody = [
+    0,
+    0x23, 0x04, 0x41, 0x01, 0x6a, 0x24, 0x04, // g4 += 1
+    ...(failMode === "last_err_trap"
+      ? [0x23, 0x04, 0x41, 0x02, 0x4f, 0x04, 0x40, 0x00, 0x0b] // if (g4 >= 2) unreachable
+      : []),
+    0x41, 0x00,
+    0x0b,
+  ];
+
+  const funcs = [
+    ["plaza_abi_version", 0, constBody(1)],
+    ["gba_reset", 0, constBody(0)],
+    ["gba_load_rom", 1, constBody(0)],
+    ["gba_step_instruction", 0, constBody(1)],
+    ["gba_run_frame", 1, constBody(1)],
+    ["gba_set_input", 1, setInputBody],
+    ["gba_get_fb_ptr", 0, getFbPtrBody],
+    ["gba_get_fb_len", 0, constBody(GBA_FB_BYTES)],
+    ["gba_get_sram_ptr", 0, constBody(SRAM_PTR)],
+    ["gba_get_sram_len", 0, constBody(65536)],
+    ["gba_get_rom_ptr", 0, constBody(ROM_PTR)],
+    ["gba_get_rom_cap", 0, constBody(ROM_CAP)],
+    ["gba_get_state_ptr", 0, constBody(STATE_PTR)],
+    ["gba_get_state_len", 0, constBody(65536)],
+    ["gba_save_state", 0, saveStateBody],
+    ["gba_load_state", 1, loadStateBody],
+    ["gba_get_pc", 0, [0, 0x23, 0x00, 0x0b]],
+    ["gba_get_cpsr", 0, constBody(0x1f)],
+    // Expose state_buf[0..4] directly via gba_get_cycles to inspect sentinel rollback without calling gba_save_state.
+    ["gba_get_cycles", 0, [0, 0x41, ...encodeSlebI32(STATE_PTR), 0x28, 0x02, 0x00, 0x0b]],
+    ["gba_get_frame_count", 0, constBody(1)],
+    ["gba_get_halted", 0, constBody(0)],
+    ["gba_get_last_error", 0, getLastErrorBody],
+    // Expose live $input via gba_get_fuel_used to verify inputMask rollback in WASM core.
+    ["gba_get_fuel_used", 0, [0, 0x23, 0x01, 0x0b]],
+  ];
+
+  const fnTypeIndices = funcs.map(([, typeIdx]) => typeIdx);
+  const exportsBody = [
+    ...encodeLebU32(funcs.length + 1),
+    ...makeWasmString("memory"),
+    0x02,
+    0,
+  ];
+  const codeBody = [...encodeLebU32(funcs.length)];
+  funcs.forEach(([name, , body], idx) => {
+    exportsBody.push(...makeWasmString(name), 0x00, ...encodeLebU32(idx));
+    codeBody.push(...encodeLebU32(body.length), ...body);
+  });
+
+  const dataSection = makeWasmSection(11, [
+    3,
+    // Segment 0: state_buf[0..4] sentinel = 0xdeadbeef LE
+    0, 0x41, ...encodeSlebI32(STATE_PTR), 0x0b, 4, 0xef, 0xbe, 0xad, 0xde,
+    // Segment 1: sram[0..4] = [0xaa, 0xbb, 0xcc, 0xdd]
+    0, 0x41, ...encodeSlebI32(SRAM_PTR), 0x0b, 4, 0xaa, 0xbb, 0xcc, 0xdd,
+    // Segment 2: fb[0..4] = [0x10, 0x20, 0x30, 0xff]
+    0, 0x41, ...encodeSlebI32(FB_PTR), 0x0b, 4, 0x10, 0x20, 0x30, 0xff,
+  ]);
+
+  return new Uint8Array([
+    ...wasmHdr,
+    ...typeSection,
+    ...makeWasmSection(3, [...encodeLebU32(fnTypeIndices.length), ...fnTypeIndices]),
+    ...makeWasmSection(5, [1, 1, 10, 10]), // 10 pages = 640 KiB
+    ...globalsSection,
+    ...makeWasmSection(7, exportsBody),
+    ...makeWasmSection(10, codeBody),
+    ...dataSection,
+  ]);
+}
+
+test("Regression R5-1 (R4-1-F1..F3 + R4-2-F1..F2 + O1/O2): Pure-JSON schema guard, unstringifiable errors, hostile meta/setInput, atomic restore rollback, buffer subclasses & Symbol/non-index array guards", () => {
+  // Oracle:
+  // 1. R4-2-F1: Pure-JSON non-string schema objects (e.g. {"schema":{"toString":null,"valueOf":null}})
+  //    return { ok: false, code: "schema_mismatch" } with zero throw and untouched live state.
+  // 2. R4-2-F2: Hostile Proxy traps throwing unstringifiable errors (Object.create(null), throwing .message
+  //    getter, { message: Symbol("x") }) return { ok: false, code: "invalid_envelope" } with zero throw.
+  // 3. R4-1-F1: Hostile meta Proxies/getters in load() fail closed as invalid_input without mutating live
+  //    state/lastErrorCode; hostile setInput() Proxies/getters and non-string keyDown/keyUp never throw
+  //    or corrupt inputMask.
+  // 4. R4-1-F2: Stateful hostile WASM returning 0 from gba_load_state followed by (a) gba_set_input trap,
+  //    (b) OOB gba_get_fb_ptr (0xFFFFFFF0), or (c) gba_get_last_error trap atomically rolls back live
+  //    PC, live SRAM, state_buf sentinel (0xdeadbeef), and leaves JS rgbaOut/paused/inputMask/lastErrorCode intact.
+  // 5. R4-1-F3: ArrayBuffer/Uint8Array subclasses with throwing/spoofing .byteLength, [Symbol.toStringTag],
+  //    .subarray, or .slice carrying valid payloads fail closed as invalid_input across all 6 entry points,
+  //    while genuine Uint8Array, sliced subarray (byteOffset > 0), ArrayBuffer, Node Buffer & sliced Node Buffer pass.
+  // 6. R4-2-O1/O2: Arrays with non-index properties and objects/arrays with own Symbol properties fail closed
+  //    as invalid_envelope without invoking getters, while legitimate snapshots restore cleanly.
+  const adapter = createGbaAdapter({ coreWasmBytes });
+  assert.equal(adapter.load(homebrewBytes, { cartId: "gba/r5-hardening" }).ok, true);
+  assert.equal(adapter.runFrame().ok, true);
+  const snap = adapter.snapshot().envelope;
+  assert.equal(adapter.runFrame().ok, true);
+  assert.equal(adapter.keyDown("ArrowRight"), true);
+
+  const diagBefore = adapter.getDiagnostics();
+  const frameBefore = adapter.getFrame().rgba;
+  const sramBefore = adapter.getSramBytes();
+
+  // --- 1) R4-2-F1: Pure-JSON non-string schema objects ---
+  for (const [label, env] of [
+    ["JSON null toString/valueOf", JSON.parse('{"schema":{"toString":null,"valueOf":null}}')],
+    ["JSON numeric toString/valueOf", JSON.parse('{"schema":{"toString":1,"valueOf":1}}')],
+    ["JSON string toString/valueOf", JSON.parse('{"schema":{"toString":"x","valueOf":"y"}}')],
+    ["null-proto schema object", { schema: Object.create(null) }],
+  ]) {
+    const res = adapter.restore(env);
+    assert.equal(res.ok, false, `${label} must fail`);
+    assert.equal(res.code, "schema_mismatch", `${label} must fail with schema_mismatch`);
+  }
+
+  // --- 2) R4-2-F2: Unstringifiable thrown values from hostile Proxy traps ---
+  const hostileThrownValues = [
+    ["Object.create(null)", () => Object.create(null)],
+    ["{ toString: null, valueOf: null }", () => ({ toString: null, valueOf: null })],
+    [
+      "throwing .message getter",
+      () => ({
+        get message() {
+          throw new Error("nested-boom");
+        },
+      }),
+    ],
+    ["{ message: Symbol('x') }", () => ({ message: Symbol("x") })],
+    [
+      "{ message: { toString: null, valueOf: null } }",
+      () => ({ message: { toString: null, valueOf: null } }),
+    ],
+  ];
+  for (const [label, makeErr] of hostileThrownValues) {
+    const proxyEnv = new Proxy(
+      {},
+      {
+        getPrototypeOf() {
+          throw makeErr();
+        },
+      }
+    );
+    const res = adapter.restore(proxyEnv);
+    assert.equal(res.ok, false, `unstringifiable throw (${label}) must fail closed`);
+    assert.equal(res.code, "invalid_envelope", `unstringifiable throw (${label}) code mismatch`);
+  }
+
+  // --- 3) R4-1-F1: Hostile meta in load(), hostile input in setInput(), non-string keyDown/keyUp ---
+  const hostileMetas = [
+    [
+      "throwing cartId getter",
+      {
+        get cartId() {
+          throw new Error("boom cartId");
+        },
+      },
+    ],
+    [
+      "throwing coreWasmBytes getter",
+      {
+        get coreWasmBytes() {
+          throw new Error("boom coreWasmBytes");
+        },
+      },
+    ],
+    [
+      "throwing unstringifiable meta error",
+      {
+        get cartId() {
+          throw Object.create(null);
+        },
+      },
+    ],
+    [
+      "throwing meta Proxy",
+      new Proxy(
+        {},
+        {
+          get() {
+            throw new Error("boom meta proxy");
+          },
+        }
+      ),
+    ],
+  ];
+  for (const [label, meta] of hostileMetas) {
+    const res = adapter.load(homebrewBytes, meta);
+    assert.equal(res.ok, false, `load(${label}) must fail closed`);
+    assert.equal(res.code, "invalid_input", `load(${label}) code mismatch`);
+  }
+
+  // Hostile setInput Proxies & throwing getters must never throw or mutate inputMask
+  assert.doesNotThrow(() =>
+    adapter.setInput(
+      new Proxy(
+        {},
+        {
+          get() {
+            throw new Error("boom input proxy");
+          },
+        }
+      )
+    )
+  );
+  assert.doesNotThrow(() =>
+    adapter.setInput({
+      get buttons() {
+        throw new Error("boom buttons");
+      },
+    })
+  );
+  assert.doesNotThrow(() =>
+    adapter.setInput({
+      get activeLow() {
+        throw new Error("boom activeLow");
+      },
+    })
+  );
+  assert.equal(adapter.keyDown(Symbol("z")), false);
+  assert.equal(adapter.keyUp(Symbol("z")), false);
+  assert.equal(
+    adapter.keyDown(
+      new Proxy(
+        {},
+        {
+          get() {
+            throw new Error("boom key proxy");
+          },
+        }
+      )
+    ),
+    false
+  );
+  assert.equal(adapter.snapshot().envelope.payload.inputMask, GBA_BUTTON.RIGHT);
+
+  // Confirm live state/diagnostics/frame/SRAM remained 100% untouched after items 1-3
+  assert.equal(adapter.getDiagnostics().lastErrorCode, null);
+  assert.equal(adapter.getDiagnostics().frameCount, diagBefore.frameCount);
+  assert.deepEqual(adapter.getFrame().rgba, frameBefore);
+  assert.deepEqual(adapter.getSramBytes(), sramBefore);
+
+  // --- 4) R4-1-F2: Atomic restore() finalization rollback across all 3 failure points ---
+  for (const [failMode, expectedCode] of [
+    ["set_input_trap", "wasm_trap"],
+    ["fb_oob", "abi_bounds_error"],
+    ["last_err_trap", "wasm_trap"],
+  ]) {
+    const hostileCore = makeStatefulRollbackCoreWasm(failMode);
+    const a = createGbaAdapter({ coreWasmBytes: hostileCore });
+    assert.equal(a.load(homebrewBytes, { cartId: `gba/rollback-${failMode}` }).ok, true);
+    a.setInput({ buttons: GBA_BUTTON.A });
+    assert.equal(a.runFrame().ok, true);
+
+    // Preconditions: live PC=0x080000c0, SRAM=[0xaa,0xbb,0xcc,0xdd], state_buf sentinel=0xdeadbeef,
+    // rgbaOut[0..4]=[0x10,0x20,0x30,0xff], paused=false, live $input=GBA_BUTTON.A.
+    assert.equal(a.getDiagnostics().pc, 0x080000c0);
+    assert.equal(a.getDiagnostics().cycles, 0xdeadbeef);
+    assert.equal(a.getDiagnostics().fuelUsed, GBA_BUTTON.A);
+    assert.deepEqual(Array.from(a.getSramBytes().subarray(0, 4)), [0xaa, 0xbb, 0xcc, 0xdd]);
+    assert.deepEqual(Array.from(a.getFrame().rgba.subarray(0, 4)), [0x10, 0x20, 0x30, 0xff]);
+
+    // Build a valid restore envelope attempting to overwrite PC -> 0x44332211, SRAM -> [0x11,0x22,0x33,0x44],
+    // paused -> true, inputMask -> GBA_BUTTON.B (while gba_load_state also overwrites fb[0..4] -> 0xffbadcfe).
+    const newRawState = new Uint8Array(65536);
+    new DataView(newRawState.buffer).setUint32(0, 0x44332211, true);
+    newRawState.set([0x11, 0x22, 0x33, 0x44], 4);
+    const helperAdapter = createGbaAdapter({ coreWasmBytes: makeStatefulRollbackCoreWasm("none") });
+    assert.equal(helperAdapter.load(homebrewBytes, { cartId: `gba/rollback-${failMode}` }).ok, true);
+    const baseEnv = helperAdapter.snapshot().envelope;
+    const stateB64 = Buffer.from(newRawState).toString("base64");
+    const envToRestore = createSaveEnvelope({
+      systemId: baseEnv.systemId,
+      profileId: baseEnv.profileId,
+      cartId: baseEnv.cartId,
+      sha256: baseEnv.sha256,
+      stateVersion: 1,
+      payload: {
+        stateBase64: stateB64,
+        sramSha256: sha256Hex(newRawState),
+        paused: true,
+        inputMask: GBA_BUTTON.B,
+      },
+    });
+
+    const rst = a.restore(envToRestore);
+    assert.equal(rst.ok, false, `${failMode}: restore must fail`);
+    assert.equal(rst.code, expectedCode, `${failMode}: expected ${expectedCode}, got ${rst.code}`);
+
+    // Verify 100% atomic rollback of live WASM state, state_buf sentinel, and JS adapter fields!
+    assert.equal(a.getDiagnostics().pc, 0x080000c0, `${failMode}: live PC must roll back`);
+    assert.deepEqual(
+      Array.from(a.getSramBytes().subarray(0, 4)),
+      [0xaa, 0xbb, 0xcc, 0xdd],
+      `${failMode}: live SRAM must roll back`
+    );
+    assert.equal(
+      a.getDiagnostics().cycles,
+      0xdeadbeef,
+      `${failMode}: state_buf sentinel must roll back`
+    );
+    if (failMode !== "set_input_trap") {
+      assert.equal(
+        a.getDiagnostics().fuelUsed,
+        GBA_BUTTON.A,
+        `${failMode}: live WASM input mask must roll back`
+      );
+    }
+    assert.deepEqual(
+      Array.from(a.getFrame().rgba.subarray(0, 4)),
+      [0x10, 0x20, 0x30, 0xff],
+      `${failMode}: JS rgbaOut must remain untouched`
+    );
+    assert.equal(a.getDiagnostics().paused, false, `${failMode}: JS paused must remain untouched`);
+    assert.equal(
+      a.getDiagnostics().lastErrorCode,
+      null,
+      `${failMode}: JS lastErrorCode must remain untouched`
+    );
+    assert.equal(
+      a.snapshot().envelope.payload.inputMask,
+      GBA_BUTTON.A,
+      `${failMode}: JS inputMask must remain untouched`
+    );
+  }
+
+  // --- 5) R4-1-F3: Complete toBytes() subclass spoofing guard with valid payloads ---
+  class ThrowingByteLengthAB extends ArrayBuffer {
+    get byteLength() {
+      throw new Error("boom AB.byteLength");
+    }
+  }
+  class SpoofByteLengthAB extends ArrayBuffer {
+    get byteLength() {
+      return 999_999;
+    }
+  }
+  class ThrowingTagAB extends ArrayBuffer {
+    get [Symbol.toStringTag]() {
+      throw new Error("boom AB.toStringTag");
+    }
+  }
+  class ThrowingSliceAB extends ArrayBuffer {
+    get slice() {
+      throw new Error("boom AB.slice");
+    }
+  }
+  class ThrowingTagU8 extends Uint8Array {
+    get [Symbol.toStringTag]() {
+      throw new Error("boom U8.toStringTag");
+    }
+  }
+  class ThrowingSubarrayU8 extends Uint8Array {
+    get subarray() {
+      throw new Error("boom U8.subarray");
+    }
+  }
+  class ThrowingSliceU8 extends Uint8Array {
+    get slice() {
+      throw new Error("boom U8.slice");
+    }
+  }
+
+  function fillSubAb(SubAbCtor, srcBytes) {
+    const ab = new SubAbCtor(srcBytes.length);
+    new Uint8Array(ab).set(srcBytes);
+    return ab;
+  }
+  function makeSubU8(SubU8Ctor, srcBytes) {
+    const u = new SubU8Ctor(srcBytes.length);
+    u.set(srcBytes);
+    return u;
+  }
+
+  const makeEvilPairs = (srcBytes) => [
+    ["ThrowingByteLengthAB", fillSubAb(ThrowingByteLengthAB, srcBytes)],
+    ["SpoofByteLengthAB", fillSubAb(SpoofByteLengthAB, srcBytes)],
+    ["ThrowingTagAB", fillSubAb(ThrowingTagAB, srcBytes)],
+    ["ThrowingSliceAB", fillSubAb(ThrowingSliceAB, srcBytes)],
+    ["Uint8Array(ThrowingByteLengthAB)", new Uint8Array(fillSubAb(ThrowingByteLengthAB, srcBytes))],
+    ["Uint8Array(SpoofByteLengthAB)", new Uint8Array(fillSubAb(SpoofByteLengthAB, srcBytes))],
+    ["Uint8Array(ThrowingTagAB)", new Uint8Array(fillSubAb(ThrowingTagAB, srcBytes))],
+    ["Uint8Array(ThrowingSliceAB)", new Uint8Array(fillSubAb(ThrowingSliceAB, srcBytes))],
+    ["ThrowingTagU8", makeSubU8(ThrowingTagU8, srcBytes)],
+    ["ThrowingSubarrayU8", makeSubU8(ThrowingSubarrayU8, srcBytes)],
+    ["ThrowingSliceU8", makeSubU8(ThrowingSliceU8, srcBytes)],
+  ];
+
+  const evilRomInputs = makeEvilPairs(homebrewBytes);
+  const evilWasmInputs = makeEvilPairs(coreWasmBytes);
+  for (let i = 0; i < evilRomInputs.length; i++) {
+    const [label, evilRom] = evilRomInputs[i];
+    const [, evilWasm] = evilWasmInputs[i];
+
+    assert.equal(validateGbaRom(evilRom).code, "invalid_input", `validateGbaRom(${label})`);
+    assert.equal(validateGbaCoreWasm(evilWasm).code, "invalid_input", `validateGbaCoreWasm(${label})`);
+    assert.equal(adapter.validate(evilRom).code, "invalid_input", `adapter.validate(${label})`);
+    assert.equal(adapter.load(evilRom).code, "invalid_input", `adapter.load(${label})`);
+    assert.equal(
+      adapter.load(homebrewBytes, { coreWasmBytes: evilWasm }).code,
+      "invalid_input",
+      `adapter.load(rom, { coreWasmBytes: ${label} })`
+    );
+    assert.throws(
+      () => createGbaAdapter({ coreWasmBytes: evilWasm }),
+      /invalid_input/,
+      `createGbaAdapter({ coreWasmBytes: ${label} })`
+    );
+  }
+
+  // Live adapter state must remain untouched after all R4-1-F3 attacks
+  assert.equal(adapter.getDiagnostics().frameCount, diagBefore.frameCount);
+  assert.equal(adapter.getDiagnostics().lastErrorCode, null);
+  assert.deepEqual(adapter.getFrame().rgba, frameBefore);
+  assert.deepEqual(adapter.getSramBytes(), sramBefore);
+
+  // Genuine Uint8Array, sliced subarray (byteOffset > 0), ArrayBuffer, Node Buffer, and sliced Node Buffer MUST pass!
+  const paddedRom = new Uint8Array(homebrewBytes.length + 32);
+  paddedRom.set(homebrewBytes, 16);
+  const slicedRomU8 = paddedRom.subarray(16, 16 + homebrewBytes.length);
+  assert.equal(slicedRomU8.byteOffset, 16);
+
+  const paddedCore = new Uint8Array(coreWasmBytes.length + 32);
+  paddedCore.set(coreWasmBytes, 16);
+  const slicedCoreU8 = paddedCore.subarray(16, 16 + coreWasmBytes.length);
+  assert.equal(slicedCoreU8.byteOffset, 16);
+
+  const slicedRomNodeBuf = Buffer.from(paddedRom).subarray(16, 16 + homebrewBytes.length);
+  const slicedCoreNodeBuf = Buffer.from(paddedCore).subarray(16, 16 + coreWasmBytes.length);
+
+  for (const [label, romIn, coreIn] of [
+    ["Uint8Array", new Uint8Array(homebrewBytes), new Uint8Array(coreWasmBytes)],
+    ["sliced Uint8Array (offset=16)", slicedRomU8, slicedCoreU8],
+    ["ArrayBuffer", homebrewBytes.slice().buffer, coreWasmBytes.slice().buffer],
+    ["Node Buffer", Buffer.from(homebrewBytes), Buffer.from(coreWasmBytes)],
+    ["sliced Node Buffer (offset=16)", slicedRomNodeBuf, slicedCoreNodeBuf],
+  ]) {
+    assert.equal(validateGbaRom(romIn).ok, true, `legit validateGbaRom(${label})`);
+    assert.equal(validateGbaCoreWasm(coreIn).ok, true, `legit validateGbaCoreWasm(${label})`);
+    const legitAdapter = createGbaAdapter({ coreWasmBytes: coreIn });
+    assert.equal(legitAdapter.load(romIn).ok, true, `legit load(${label})`);
+    assert.equal(legitAdapter.runFrame().ok, true, `legit runFrame(${label})`);
+  }
+
+  // --- 6) R4-2-O1 & R4-2-O2: Non-index array properties & own Symbol keys rejected ---
+  const arrWithProp = [1, 2];
+  arrWithProp.foo = 2;
+  const nonIdxRes = adapter.restore({
+    ...snap,
+    payload: { ...snap.payload, extra: arrWithProp },
+  });
+  assert.equal(nonIdxRes.ok, false);
+  assert.equal(nonIdxRes.code, "invalid_envelope");
+
+  let arrGetterFired = false;
+  const arrWithGetter = [1, 2];
+  Object.defineProperty(arrWithGetter, "foo", {
+    get() {
+      arrGetterFired = true;
+      return 1;
+    },
+  });
+  const arrGetterRes = adapter.restore({
+    ...snap,
+    payload: { ...snap.payload, extra: arrWithGetter },
+  });
+  assert.equal(arrGetterRes.ok, false);
+  assert.equal(arrGetterRes.code, "invalid_envelope");
+  assert.equal(arrGetterFired, false, "non-index array getter must never be invoked");
+
+  // Forbidden key on array still prioritized as forbidden_key over non-index property
+  const arrWithProtoAndProp = [1];
+  arrWithProtoAndProp.foo = 2;
+  Object.defineProperty(arrWithProtoAndProp, "__proto__", { value: { polluted: true } });
+  const arrProtoRes = adapter.restore({
+    ...snap,
+    payload: { ...snap.payload, extra: arrWithProtoAndProp },
+  });
+  assert.equal(arrProtoRes.ok, false);
+  assert.equal(arrProtoRes.code, "forbidden_key");
+
+  let objSymGetterFired = false;
+  const objWithSym = { ...snap };
+  Object.defineProperty(objWithSym, Symbol("x"), {
+    get() {
+      objSymGetterFired = true;
+      return 1;
+    },
+  });
+  const objSymRes = adapter.restore(objWithSym);
+  assert.equal(objSymRes.ok, false);
+  assert.equal(objSymRes.code, "invalid_envelope");
+  assert.equal(objSymGetterFired, false, "own Symbol getter on envelope must never be invoked");
+
+  const payloadWithSym = { ...snap.payload, [Symbol("y")]: 123 };
+  const payloadSymRes = adapter.restore({ ...snap, payload: payloadWithSym });
+  assert.equal(payloadSymRes.ok, false);
+  assert.equal(payloadSymRes.code, "invalid_envelope");
+
+  const arrWithSym = [1, 2];
+  arrWithSym[Symbol("z")] = 456;
+  const arrSymRes = adapter.restore({ ...snap, payload: { ...snap.payload, extra: arrWithSym } });
+  assert.equal(arrSymRes.ok, false);
+  assert.equal(arrSymRes.code, "invalid_envelope");
+
+  // Legitimate snapshot still restores cleanly after all R5 rejections!
+  assert.equal(adapter.restore(snap).ok, true);
+  assert.equal(adapter.getDiagnostics().frameCount, 1);
+  assert.equal(adapter.getDiagnostics().lastErrorCode, null);
+});
+
