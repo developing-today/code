@@ -1,3 +1,4 @@
+import lib.RocText
 import lib.Key
 import lib.RocGrid
 import lib.RocJson
@@ -750,10 +751,10 @@ style_runs = |bytes| {
         if List.is_empty(acc.run) or same_style(style, acc.style) {
             { runs: acc.runs, run: List.append(acc.run, b), style: style }
         } else {
-            { runs: List.append(acc.runs, { text: bytes_to_str(acc.run), style: acc.style }), run: [b], style: style }
+            { runs: List.append(acc.runs, { text: RocText.text_of(acc.run), style: acc.style }), run: [b], style: style }
         }
     })
-    if List.is_empty(done.run) { done.runs } else { List.append(done.runs, { text: bytes_to_str(done.run), style: done.style }) }
+    if List.is_empty(done.run) { done.runs } else { List.append(done.runs, { text: RocText.text_of(done.run), style: done.style }) }
 }
 
 same_style : { fg : U8, bg : U8, bold : Bool }, { fg : U8, bg : U8, bold : Bool } -> Bool
@@ -783,7 +784,7 @@ seat_line : Model, Seat -> Str
 seat_line = |model, seat| {
     status = if seat.is_bot { "bot" } else if seat.online { "on" } else { "away" }
     short_name = Screen.fit(seat.name, 10).text
-    "${bytes_to_str([seat.mark])} ${short_name} ${seat_score(model, seat.mark).to_str()}pt ${status}"
+    "${RocText.text_of([seat.mark])} ${short_name} ${seat_score(model, seat.mark).to_str()}pt ${status}"
 }
 
 # --- records, wants, snapshot ----------------------------------------------
@@ -847,8 +848,8 @@ u64_list_str = |xs| "[${Str.join_with(List.map(xs, |n| n.to_str()), ",")}]"
 
 records : Model -> Str
 records = |model| {
-    grid_str = bytes_to_str(RocGrid.bytes(model.grid))
-    terrain_str = bytes_to_str(RocGrid.bytes(model.terrain))
+    grid_str = RocText.text_of(RocGrid.bytes(model.grid))
+    terrain_str = RocText.text_of(RocGrid.bytes(model.terrain))
     seats_s = "[${Str.join_with(List.map(model.seats, |s| seat_record_str(model, s)), ",")}]"
     players_s = "[${Str.join_with(List.map(model.seats, |s| encode_str(s.name)), ",")}]"
     leader = leader_info(model)
@@ -883,7 +884,7 @@ records = |model| {
 seat_record_str : Model, Seat -> Str
 seat_record_str = |model, seat|
     Str.join_with([
-        "{\"mark\":${encode_str(bytes_to_str([seat.mark]))}",
+        "{\"mark\":${encode_str(RocText.text_of([seat.mark]))}",
         "\"name\":${encode_str(seat.name)}",
         "\"cells\":${RocGrid.count(model.grid, seat.mark).to_str()}",
         "\"score\":${seat_score(model, seat.mark).to_str()}",
@@ -908,8 +909,8 @@ snapshot = |model| {
         "\"turn\":${model.turn.to_str()}",
         "\"turn_limit\":${model.turn_limit.to_str()}",
         "\"auto_bots\":${bool_str(model.auto_bots)}",
-        "\"grid\":${encode_str(bytes_to_str(RocGrid.bytes(model.grid)))}",
-        "\"terrain\":${encode_str(bytes_to_str(RocGrid.bytes(model.terrain)))}",
+        "\"grid\":${encode_str(RocText.text_of(RocGrid.bytes(model.grid)))}",
+        "\"terrain\":${encode_str(RocText.text_of(RocGrid.bytes(model.terrain)))}",
         "\"fortified\":${u64_list_str(model.fortified)}",
         "\"outcome\":${encode_str(model.outcome)}",
         "\"seats\":${seats_s}}",
@@ -1088,13 +1089,6 @@ style_for_cell = |b|
 
 clamp : U64, U64, U64 -> U64
 clamp = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes|
-    match Str.from_utf8(bytes) {
-        Ok(text) => text
-        Err(_) => ""
-    }
 
 sanitize : Str -> Str
 sanitize = |name| {

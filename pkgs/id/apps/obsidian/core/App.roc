@@ -691,7 +691,7 @@ parse_markdown = |content| {
 ## followed by `\n` or EOF. Unclosed or mid-doc `---` returns "".
 extract_frontmatter_bytes : List(U8), U64 -> Str
 extract_frontmatter_bytes = |bytes, len| {
-    if len >= 4 and byte_at(bytes, 0) == 45 and byte_at(bytes, 1) == 45 and byte_at(bytes, 2) == 45 and byte_at(bytes, 3) == 10 {
+    if len >= 4 and RocText.byte_at(bytes, 0) == 45 and RocText.byte_at(bytes, 1) == 45 and RocText.byte_at(bytes, 2) == 45 and RocText.byte_at(bytes, 3) == 10 {
         match find_closing_fence(bytes, 4, len) {
             Ok(end_idx) => RocText.text_of(List.sublist(bytes, { start: 4, len: end_idx - 4 }))
             Err(_) => ""
@@ -705,9 +705,9 @@ find_closing_fence : List(U8), U64, U64 -> Try(U64, [NotFound])
 find_closing_fence = |bytes, idx, len| {
     if idx + 3 > len {
         Err(NotFound)
-    } else if byte_at(bytes, idx) == 45 and byte_at(bytes, idx + 1) == 45 and byte_at(bytes, idx + 2) == 45 {
-        at_line_start = idx == 4 or byte_at(bytes, idx - 1) == 10
-        after_ok = idx + 3 == len or byte_at(bytes, idx + 3) == 10 or byte_at(bytes, idx + 3) == 13
+    } else if RocText.byte_at(bytes, idx) == 45 and RocText.byte_at(bytes, idx + 1) == 45 and RocText.byte_at(bytes, idx + 2) == 45 {
+        at_line_start = idx == 4 or RocText.byte_at(bytes, idx - 1) == 10
+        after_ok = idx + 3 == len or RocText.byte_at(bytes, idx + 3) == 10 or RocText.byte_at(bytes, idx + 3) == 13
         if at_line_start and after_ok {
             Ok(idx)
         } else {
@@ -728,7 +728,7 @@ extract_wikilinks_bytes = |bytes, idx, len, acc| {
             Ok(close) => extract_wikilinks_bytes(bytes, close + 1, len, acc)
             Err(_) => extract_wikilinks_bytes(bytes, idx + 1, len, acc)
         }
-    } else if byte_at(bytes, idx) == 91 and byte_at(bytes, idx + 1) == 91 {
+    } else if RocText.byte_at(bytes, idx) == 91 and RocText.byte_at(bytes, idx + 1) == 91 {
         match find_close_brackets(bytes, idx + 2, len, len) {
             Ok(link) => {
                 target_bytes = List.sublist(bytes, { start: idx + 2, len: link.target_end - (idx + 2) })
@@ -751,13 +751,13 @@ extract_wikilinks_bytes = |bytes, idx, len, acc| {
 # An unmatched opener does not suppress a real link later on the line.
 single_backtick_at : List(U8), U64 -> Bool
 single_backtick_at = |bytes, idx|
-    byte_at(bytes, idx) == 96
-    and (idx == 0 or byte_at(bytes, idx - 1) != 96)
-    and byte_at(bytes, idx + 1) != 96
+    RocText.byte_at(bytes, idx) == 96
+    and (idx == 0 or RocText.byte_at(bytes, idx - 1) != 96)
+    and RocText.byte_at(bytes, idx + 1) != 96
 
 backtick_escaped : List(U8), U64, Bool -> Bool
 backtick_escaped = |bytes, idx, escaped|
-    if idx > 0 and byte_at(bytes, idx - 1) == 92 {
+    if idx > 0 and RocText.byte_at(bytes, idx - 1) == 92 {
         backtick_escaped(bytes, idx - 1, !escaped)
     } else {
         escaped
@@ -765,7 +765,7 @@ backtick_escaped = |bytes, idx, escaped|
 
 find_single_backtick : List(U8), U64, U64 -> Try(U64, [NotFound])
 find_single_backtick = |bytes, idx, len| {
-    b = byte_at(bytes, idx)
+    b = RocText.byte_at(bytes, idx)
     if idx >= len or b == 10 or b == 13 {
         Err(NotFound)
     } else if single_backtick_at(bytes, idx) {
@@ -780,10 +780,10 @@ find_close_brackets = |bytes, idx, len, alias| {
     if idx + 1 >= len {
         Err(NotFound)
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == 10 or b == 13 or b == 91 {
             Err(NotFound)
-        } else if b == 93 and byte_at(bytes, idx + 1) == 93 {
+        } else if b == 93 and RocText.byte_at(bytes, idx + 1) == 93 {
             Ok({ close: idx, target_end: if alias == len { idx } else { alias } })
         } else {
             first_alias = if b == 124 and alias == len { idx } else { alias }
@@ -1056,7 +1056,6 @@ restore = |text| match RocJson.decode(text) {
 
 # --- Shared wasm32-safe helpers --------------------------------------------
 
-
 clamp_u32 : U64, U32 -> U32
 clamp_u32 = |n, fallback|
     if n == 0 {
@@ -1066,9 +1065,6 @@ clamp_u32 = |n, fallback|
     } else {
         n.to_u32_wrap()
     }
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
 
 # --- Unit expect tests -----------------------------------------------------
 

@@ -1804,6 +1804,53 @@
     "cabinetIcon": "/try/store/cabinet-icons/btu-sizing.svg"
   },
   {
+    "id": "bubble-keep",
+    "title": "Bubble Keep",
+    "version": "0.1.0",
+    "description": "Five-stage Bubble Bobble-inspired arcade platformer: trap Hoppers, Spitters, and Divers in drifting bubbles, bounce across floating bubbles, trigger chain-pop combos for fruit and Candy power-ups, outrun the Hurry ghost, and topple King Slime in Slime Citadel.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "screen",
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": [
+      "arcade",
+      "platformer"
+    ],
+    "tags": [
+      "arcade",
+      "canvas-screen",
+      "cli",
+      "game",
+      "platformer",
+      "real-time",
+      "solo",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "arcade",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/bubble-keep.svg"
+  },
+  {
     "id": "bulls-and-cows",
     "title": "Bulls and Cows",
     "version": "0.1.0",
@@ -5743,6 +5790,56 @@
     "cabinetIcon": "/try/store/cabinet-icons/ember-engine-idle.svg"
   },
   {
+    "id": "ember-quest",
+    "title": "Ember Quest",
+    "version": "0.1.0",
+    "description": "Top-down action-adventure across the Ember Overworld and Keep Dungeon: slash slimes, block pebbles with your shield, throw the boomerang, blast cracked secret walls with bombs, solve switch and key puzzles, and defeat the Ember Warden to claim the Crown of Embers.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "screen",
+    "category": "game",
+    "primaryGenre": "adventure",
+    "genres": [
+      "adventure",
+      "action",
+      "rpg"
+    ],
+    "tags": [
+      "action",
+      "adventure",
+      "canvas-screen",
+      "cli",
+      "game",
+      "real-time",
+      "rpg",
+      "solo",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "procedural-generation",
+      "resource-management",
+      "permadeath"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "arcade",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/ember-quest.svg"
+  },
+  {
     "id": "emberhold",
     "title": "Emberhold",
     "version": "0.1.0",
@@ -7159,6 +7256,53 @@
     "qualityTier": "arcade",
     "qualityScore": 90,
     "cabinetIcon": "/try/store/cabinet-icons/gin-rummy.svg"
+  },
+  {
+    "id": "girder-climb",
+    "title": "Girder Climb",
+    "version": "0.1.0",
+    "description": "Four-stage arcade girder platformer: dodge rolling barrels down sloped steel beams, wield Iron Hammers, cross Conveyor Factory tubs, ride Elevator Shafts past bouncing springs, and knock out 8 golden rivets at Rivet Summit.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": [
+      "arcade",
+      "platformer"
+    ],
+    "tags": [
+      "arcade",
+      "cli",
+      "game",
+      "platformer",
+      "real-time",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/girder-climb.svg"
   },
   {
     "id": "glass-orchard",
@@ -16438,6 +16582,58 @@
     "qualityTier": "featured",
     "qualityScore": 70,
     "cabinetIcon": "/try/store/cabinet-icons/star-sector-bbs.svg"
+  },
+  {
+    "id": "star-swarm",
+    "title": "Star Swarm",
+    "version": "0.1.0",
+    "description": "Galaga-inspired formation shooter with swooping Drones, Wasps, and Flagship Commanders, tractor-beam ship capture and Dual-Fighter rescue, non-lethal Challenge bonus stages, a multi-phase Swarm Queen boss, power-ups, EMP bombs, combo multipliers, sprite definitions, and adaptive MML chiptune music.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh",
+      "roc-stdio"
+    ],
+    "surface": "screen",
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": [
+      "arcade",
+      "shooter"
+    ],
+    "tags": [
+      "arcade",
+      "canvas-screen",
+      "cli",
+      "game",
+      "real-time",
+      "shooter",
+      "solo",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "arcade",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/star-swarm.svg"
   },
   {
     "id": "sticky-didit",

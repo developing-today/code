@@ -691,7 +691,7 @@ parse_gopher_lines = |lines, idx, len, acc, deg| {
 }
 
 is_dot_terminator : List(U8) -> Bool
-is_dot_terminator = |bytes| List.len(bytes) == 1 and byte_at(bytes, 0) == 46
+is_dot_terminator = |bytes| List.len(bytes) == 1 and RocText.byte_at(bytes, 0) == 46
 
 parse_one_gopher_line : List(U8) -> GopherItem
 parse_one_gopher_line = |line_bytes| {
@@ -706,7 +706,7 @@ parse_one_gopher_line = |line_bytes| {
         if List.is_empty(f0) {
             degraded_item(line_bytes)
         } else {
-            t_byte = byte_at(f0, 0)
+            t_byte = RocText.byte_at(f0, 0)
             if !is_valid_gopher_type(t_byte) {
                 degraded_item(line_bytes)
             } else {
@@ -772,7 +772,7 @@ all_digits_loop = |bytes, idx, len| {
     if idx >= len {
         Bool.True
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b >= 48 and b <= 57 { all_digits_loop(bytes, idx + 1, len) } else { Bool.False }
     }
 }
@@ -795,7 +795,7 @@ unstuff_loop = |lines, idx, len, acc| {
             acc
         } else {
             llen = List.len(lb)
-            unstuffed = if llen >= 2 and byte_at(lb, 0) == 46 and byte_at(lb, 1) == 46 {
+            unstuffed = if llen >= 2 and RocText.byte_at(lb, 0) == 46 and RocText.byte_at(lb, 1) == 46 {
                 List.sublist(lb, { start: 1, len: llen - 1 })
             } else {
                 lb
@@ -818,9 +818,9 @@ unescape_loop = |bytes, idx, len, acc| {
     if idx >= len {
         acc
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == 92 and idx + 1 < len {
-            nxt = byte_at(bytes, idx + 1)
+            nxt = RocText.byte_at(bytes, idx + 1)
             if nxt == 116 {
                 unescape_loop(bytes, idx + 2, len, List.append(acc, 9))
             } else if nxt == 110 {
@@ -1059,19 +1059,19 @@ split_command_and_rest = |raw| {
     } else {
         sp = find_cmd_end(bytes, start, len)
         cmd_raw = List.sublist(bytes, { start: start, len: sp - start })
-        cmd_clean = if List.len(cmd_raw) > 0 and byte_at(cmd_raw, 0) == 47 {
+        cmd_clean = if List.len(cmd_raw) > 0 and RocText.byte_at(cmd_raw, 0) == 47 {
             List.sublist(cmd_raw, { start: 1, len: List.len(cmd_raw) - 1 })
         } else {
             cmd_raw
         }
-        rest_start = if sp < len and byte_at(bytes, sp) == 32 { sp + 1 } else { sp }
+        rest_start = if sp < len and RocText.byte_at(bytes, sp) == 32 { sp + 1 } else { sp }
         rest_bytes = if rest_start >= len {
             []
         } else {
             List.sublist(bytes, { start: rest_start, len: len - rest_start })
         }
         {
-            cmd: RocText.text_of(lowercase_bytes(cmd_clean)),
+            cmd: RocText.text_of(RocText.lowercase_bytes(cmd_clean)),
             rest: RocText.text_of(rest_bytes),
         }
     }
@@ -1082,7 +1082,7 @@ skip_leading_spaces = |bytes, idx, len| {
     if idx >= len {
         len
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == 32 or b == 10 or b == 13 { skip_leading_spaces(bytes, idx + 1, len) } else { idx }
     }
 }
@@ -1092,7 +1092,7 @@ find_cmd_end = |bytes, idx, len| {
     if idx >= len {
         len
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == 32 or b == 9 or b == 10 or b == 13 { idx } else { find_cmd_end(bytes, idx + 1, len) }
     }
 }
@@ -1105,7 +1105,7 @@ split_byte_loop = |bytes, delim, idx, len, cur, acc| {
     if idx >= len {
         List.append(acc, cur)
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == delim {
             split_byte_loop(bytes, delim, idx + 1, len, [], List.append(acc, cur))
         } else {
@@ -1130,7 +1130,7 @@ trim_start_idx = |bytes, idx, len| {
     if idx >= len {
         len
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == 32 or b == 9 or b == 10 or b == 13 { trim_start_idx(bytes, idx + 1, len) } else { idx }
     }
 }
@@ -1140,13 +1140,10 @@ trim_end_idx = |bytes, end| {
     if end == 0 {
         0
     } else {
-        b = byte_at(bytes, end - 1)
+        b = RocText.byte_at(bytes, end - 1)
         if b == 32 or b == 9 or b == 10 or b == 13 { trim_end_idx(bytes, end - 1) } else { end }
     }
 }
-
-lowercase_bytes : List(U8) -> List(U8)
-lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
 
 json_str_list_or : RocJson, Str -> List(Str)
 json_str_list_or = |obj, key| match RocJson.get(obj, key) {
@@ -1182,9 +1179,9 @@ b64_encode_loop = |bytes, idx, len, acc| {
         acc
     } else {
         remaining = len - idx
-        x0 = byte_at(bytes, idx)
-        x1 = if remaining > 1 { byte_at(bytes, idx + 1) } else { 0 }
-        x2 = if remaining > 2 { byte_at(bytes, idx + 2) } else { 0 }
+        x0 = RocText.byte_at(bytes, idx)
+        x1 = if remaining > 1 { RocText.byte_at(bytes, idx + 1) } else { 0 }
+        x2 = if remaining > 2 { RocText.byte_at(bytes, idx + 2) } else { 0 }
         n = x0.to_u64() * 65536 + x1.to_u64() * 256 + x2.to_u64()
         c0 = b64_char(n / 262144)
         c1 = b64_char((n / 4096) % 64)
@@ -1230,10 +1227,10 @@ b64_decode_loop = |bytes, idx, len, acc| {
     if idx >= len {
         acc
     } else {
-        v0 = b64_value(byte_at(bytes, idx))
-        v1 = b64_value(byte_at(bytes, idx + 1))
-        v2 = b64_value(byte_at(bytes, idx + 2))
-        v3 = b64_value(byte_at(bytes, idx + 3))
+        v0 = b64_value(RocText.byte_at(bytes, idx))
+        v1 = b64_value(RocText.byte_at(bytes, idx + 1))
+        v2 = b64_value(RocText.byte_at(bytes, idx + 2))
+        v3 = b64_value(RocText.byte_at(bytes, idx + 3))
         last = idx + 4 == len
         if v0 > 63 or v1 > 63 or v2 > 64 or v3 > 64 or (v2 == 64 and v3 != 64) or (v3 == 64 and !last) {
             []
@@ -1249,9 +1246,6 @@ b64_decode_loop = |bytes, idx, len, acc| {
         }
     }
 }
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
 
 # --- Arcade CHALLENGE mode ---
 #

@@ -216,9 +216,9 @@ is_path_traversal = |raw_path| {
     bytes = Str.to_utf8(raw_path)
     len = List.len(bytes)
     has_nul_or_bs = List.any(bytes, |b| b == 0 or b == 92)
-    starts_slash = len > 0 and byte_at(bytes, 0) == 47
+    starts_slash = len > 0 and RocText.byte_at(bytes, 0) == 47
     clean = RocText.text_of(bytes)
-    low = RocText.text_of(lowercase_bytes(bytes))
+    low = RocText.text_of(RocText.lowercase_bytes(bytes))
     has_nul_or_bs
         or starts_slash
         or clean == ".."
@@ -1033,11 +1033,11 @@ split_first_word = |s| {
 
 skip_sp : List(U8), U64, U64 -> U64
 skip_sp = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) == 32 or byte_at(bytes, idx) == 9 { skip_sp(bytes, idx + 1, len) } else { idx }
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) == 32 or RocText.byte_at(bytes, idx) == 9 { skip_sp(bytes, idx + 1, len) } else { idx }
 
 skip_non_sp : List(U8), U64, U64 -> U64
 skip_non_sp = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 and byte_at(bytes, idx) != 9 { skip_non_sp(bytes, idx + 1, len) } else { idx }
+    if idx >= len { len } else if RocText.byte_at(bytes, idx) != 32 and RocText.byte_at(bytes, idx) != 9 { skip_non_sp(bytes, idx + 1, len) } else { idx }
 
 trim_spaces_str : Str -> Str
 trim_spaces_str = |s| {
@@ -1050,19 +1050,10 @@ trim_spaces_str = |s| {
 
 trim_sp_end : List(U8), U64 -> U64
 trim_sp_end = |bytes, end_i|
-    if end_i > 0 and (byte_at(bytes, end_i - 1) == 32 or byte_at(bytes, end_i - 1) == 9) { trim_sp_end(bytes, end_i - 1) } else { end_i }
-
-lower_byte : U8 -> U8
-lower_byte = |b| if b >= 65 and b <= 90 { b + 32 } else { b }
+    if end_i > 0 and (RocText.byte_at(bytes, end_i - 1) == 32 or RocText.byte_at(bytes, end_i - 1) == 9) { trim_sp_end(bytes, end_i - 1) } else { end_i }
 
 lower_ascii : Str -> Str
-lower_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), lower_byte))
-
-lowercase_bytes : List(U8) -> List(U8)
-lowercase_bytes = |bs| List.map(bs, lower_byte)
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
+lower_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), RocText.lower_byte))
 
 is_hex64 : Str -> Bool
 is_hex64 = |s| {

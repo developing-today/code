@@ -34,7 +34,7 @@ Declared in `app.toml`:
 Run in the pinned ID build environment from `pkgs/id/apps/trip-cost/`:
 
 ```sh
-roc test core/main.roc        # 26 expect checks in core/App.roc
+roc test core/main.roc        # 29 expect checks in core/App.roc
 bash program/build.sh         # builds program/trip-cost.wasm
 bash web/build.sh             # builds web/trip-cost-web.wasm
 bash stdio/build.sh           # builds stdio/trip-cost-stdio

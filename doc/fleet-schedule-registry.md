@@ -18,12 +18,18 @@ specified in the #2020 Jules investigation).
   timers are listed separately under Surface 2d.
 - **Surface 3 — Jules schedules:** web-UI CRUD on the one collected
   Jules account (pilot #2265).
+- **Surface 4 — GitHub Actions schedules:** `on.schedule` cron triggers
+  in `.github/workflows/*.yml`.
 - **Surface 5 — Mac launchd jobs:** timed launchd daemons and agents
   defined in `dezren39/darwin-nix` and deployed to the Mac (#11805).
-- **Surface 6 — PM-stack process intervals:** timers inside the
-  PM-stack aggregator process, live only while it runs (#9988).
+- **Surface 6 — PM-stack process intervals:** timers inside PM-stack
+  processes (aggregator, console, dispatch, projector), live only while
+  each service runs (#9988).
 - **Surface 7 — Cloudflare Worker cron triggers:** `triggers.crons` in
-  a Worker's `wrangler.jsonc`, deployed from the flake (#6369).
+  a Worker's `wrangler.jsonc` or `wrangler.toml`, deployed from the
+  flake (#6369).
+- **Surface 8 — Codex desktop scheduled tasks:** local automations
+  configured in the Codex desktop app.
 - **Surface 9 — OpenClaw gateway fleet trials:** fleet-owned trial
   automations stored in the local OpenClaw gateway.
 

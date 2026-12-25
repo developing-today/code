@@ -34,6 +34,9 @@ Model : {
     show_hint : Bool,
     show_help : Bool,
     show_legend : Bool,
+    paused : Bool,
+    assists : U64,
+    hint_seen : Bool,
     last_shut : U64,
     history : List(U64),
     series_history : List(U64),
@@ -160,6 +163,63 @@ current_best = |m|
     if m.mode == mode_12_tile { m.best_twelve }
     else if m.mode == mode_double_round { m.best_double }
     else { m.best_nine }
+
+# Grades reward a clean box: S needs every point with no assists,
+# 1-2 assists cap at A, 3+ cap at B. Thresholds are ceilings of
+# 30/50/70/85/100% of the variant maximum.
+grade_threshold : U64, U64 -> U64
+grade_threshold = |max_pts, pct| (max_pts * pct + 99) / 100
+
+grade_rank : U64, U64, U64 -> U64
+grade_rank = |score, max_pts, assists| {
+    raw =
+        if score >= grade_threshold(max_pts, 100) { 5 }
+        else if score >= grade_threshold(max_pts, 85) { 4 }
+        else if score >= grade_threshold(max_pts, 70) { 3 }
+        else if score >= grade_threshold(max_pts, 50) { 2 }
+        else if score >= grade_threshold(max_pts, 30) { 1 }
+        else { 0 }
+    cap = if assists == 0 { 5 } else if assists <= 2 { 4 } else { 3 }
+    if raw < cap { raw } else { cap }
+}
+
+grade_name : U64 -> Str
+grade_name = |rank|
+    match rank {
+        5 => "S"
+        4 => "A"
+        3 => "B"
+        2 => "C"
+        1 => "D"
+        _ => "E"
+    }
+
+grade_for : U64, U64, U64 -> Str
+grade_for = |score, max_pts, assists| grade_name(grade_rank(score, max_pts, assists))
+
+# Next attainable grade goal (points, letter); need 0 means the cap
+# grade is already reached and only score/box remain to chase.
+next_goal : Model -> { pts : U64, letter : Str }
+next_goal = |m| {
+    score = current_score(m)
+    max_pts = max_total_score(m.mode)
+    cap = if m.assists == 0 { 5 } else if m.assists <= 2 { 4 } else { 3 }
+    if score < grade_threshold(max_pts, 30) and cap >= 1 { { pts: grade_threshold(max_pts, 30), letter: "D" } }
+    else if score < grade_threshold(max_pts, 50) and cap >= 2 { { pts: grade_threshold(max_pts, 50), letter: "C" } }
+    else if score < grade_threshold(max_pts, 70) and cap >= 3 { { pts: grade_threshold(max_pts, 70), letter: "B" } }
+    else if score < grade_threshold(max_pts, 85) and cap >= 4 { { pts: grade_threshold(max_pts, 85), letter: "A" } }
+    else if score < max_pts and cap >= 5 { { pts: max_pts, letter: "S" } }
+    else { { pts: score, letter: grade_for(score, max_pts, m.assists) } }
+}
+
+# Campaign rank from lifetime wins; streak is shown separately.
+rank_name : U64 -> Str
+rank_name = |wins|
+    if wins >= 10 { "Box Master" }
+    else if wins >= 5 { "Shutter Keeper" }
+    else if wins >= 3 { "Tile Turner" }
+    else if wins >= 1 { "Hinge Hand" }
+    else { "Novice" }
 
 # --- Combination Validation & Optimal-Move Probability Solver ---
 
@@ -395,6 +455,9 @@ init_mode = |seed, mode| {
         show_hint: Bool.False,
         show_help: Bool.False,
         show_legend: Bool.False,
+        paused: Bool.False,
+        assists: 0,
+        hint_seen: Bool.False,
         last_shut: 0,
         history: [],
         series_history: [],
@@ -416,7 +479,6 @@ switch_mode = |m, new_mode| {
         rounds_won: m.rounds_won,
         total_score: m.total_score,
         streak: m.streak,
-        show_hint: m.show_hint,
         show_help: m.show_help,
         show_legend: m.show_legend,
     }
@@ -449,6 +511,7 @@ next_round = |m|
             last_shut: 0,
             history: [],
             phase: "in_progress",
+            paused: Bool.False,
         })
     } else if m.phase != "in_progress" {
         next_seed = (m.seed + 137) % 6000
@@ -463,7 +526,6 @@ next_round = |m|
             rounds_won: m.rounds_won,
             total_score: m.total_score,
             streak: m.streak,
-            show_hint: m.show_hint,
             show_help: m.show_help,
             show_legend: m.show_legend,
         }
@@ -573,6 +635,9 @@ undo_last_turn = |m|
                 show_hint: m.show_hint,
                 show_help: m.show_help,
                 show_legend: m.show_legend,
+                paused: m.paused,
+                assists: m.assists,
+                hint_seen: m.hint_seen,
             }
         }
     }
@@ -600,9 +665,28 @@ load_best = |m| {
     if best == 0 or best == m.picked {
         m
     } else {
-        { ..m, picked: best, undo_stack: push_undo(m.undo_stack, m.picked) }
+        { ..m, picked: best, undo_stack: push_undo(m.undo_stack, m.picked), assists: m.assists + 1 }
     }
 }
+
+# A pick that no subset of the still-open, unpicked tiles can complete
+# is dead: warn now instead of leaving the player guessing.
+dead_pick : Model -> Bool
+dead_pick = |m| {
+    target = m.left + m.right
+    picked_val = value_for(m.picked, m.mode)
+    m.phase == "in_progress" and m.picked != 0 and picked_val < target
+        and !possible(m.shut + m.picked, max_tile(m.mode), target - picked_val)
+}
+
+# Survival odds of the player's own exact pick (0 when not exact).
+pick_survival36 : Model -> U64
+pick_survival36 = |m|
+    if m.picked != 0 and value_for(m.picked, m.mode) == m.left + m.right {
+        survival_out_of_36(m.shut + m.picked, m.mode)
+    } else {
+        0
+    }
 
 parse_direct_tile : Str, U64 -> U64
 parse_direct_tile = |key, mode|
@@ -629,6 +713,7 @@ canonical_key = |key|
     else if key == "best" or key == "Best" or key == "[Best]" { "best" }
     else if key == "legend" or key == "Legend" or key == "[Legend]" { "legend" }
     else if key == "help" or key == "Help" or key == "[Help]" { "help" }
+    else if key == "pause" or key == "Pause" or key == "[Pause]" or key == "[pause]" or key == "resume" { "pause" }
     else { key }
 
 update : Model, U64, Str -> Model
@@ -640,7 +725,15 @@ update = |m, _pid, raw_key| {
     else if key == "md" or key == "double-round" or key == "double" { switch_mode(m, mode_double_round) }
     else if key == "help" { { ..m, show_help: !m.show_help } }
     else if key == "l" or key == "legend" { { ..m, show_legend: !m.show_legend } }
-    else if key == "h" or key == "hint" { { ..m, show_hint: !m.show_hint } }
+    else if key == "p" or key == "pause" { { ..m, paused: !m.paused } }
+    else if key == "h" or key == "hint" {
+        if !m.show_hint and !m.hint_seen {
+            { ..m, show_hint: Bool.True, hint_seen: Bool.True, assists: m.assists + 1 }
+        } else {
+            { ..m, show_hint: !m.show_hint }
+        }
+    }
+    else if m.paused { m }
     else if key == "n" or key == "next" { next_round(m) }
     else if m.phase != "in_progress" { m }
     else if key == "u" or key == "undo" { pop_undo(m) }
@@ -739,7 +832,17 @@ hint_lines = |m| {
             line = frame_line(hint_row_line(mv, m.mode, rem_after, st.idx == 0))
             { lines: List.append(st.lines, line), idx: st.idx + 1 }
         })
-        footer = frame_line("Tip: B loads best move into selection; Z shuts it.")
+        footer =
+            if dead_pick(m) {
+                frame_line("Dead pick: no completion exists. U undo / C clear, re-pick.")
+            } else if pick_survival36(m) != 0 {
+                match List.first(moves) {
+                    Ok(best_mv) => frame_line("Your pick leaves ${pick_survival36(m).to_str()}/36; best leaves ${best_mv.odds36.to_str()}/36.")
+                    Err(_) => frame_line("Tip: B loads best move into selection; Z shuts it.")
+                }
+            } else {
+                frame_line("Tip: B loads best move (assist); Z shuts exact picks.")
+            }
         List.concat([frame_sep, frame_line(header)], List.append(rows.lines, footer))
     }
 }
@@ -750,6 +853,7 @@ legend_lines = [
     frame_line("LEGEND:  [n] cursor   # shut shutter   + picked   . open"),
     frame_line("1-die: 9-tile/double after 7-9 shut; 12-tile after 7-12 shut."),
     frame_line("Hint ranks by next-roll survival odds, fewest tiles, high tile."),
+    frame_line("Grades D/C/B/A/S at 30/50/70/85/100%; assists cap S/A/B."),
     frame_line("Modes: 9-tile (45) | 12-tile (78) | double-round (90)."),
 ]
 
@@ -758,8 +862,8 @@ help_lines = [
     frame_sep,
     frame_line("HELP:  A/D or Left/Right move  X/pick toggle  Z/shut exact"),
     frame_line("1-9 (10-12) direct pick   0/C clear   U/undo pick, then shut"),
-    frame_line("H/hint odds   B/best load top move   L/legend symbols"),
-    frame_line("Buttons: [Hint] [Undo] [Next] [Reset]  N next (win = harder)"),
+    frame_line("H/hint + B/best = assists (cap grade)  L/legend  P pause"),
+    frame_line("Buttons: [Hint] [Undo] [Next] [Reset] [Pause]  N next"),
     frame_line("M9/M12/MD mode   Reset replay same seed (keeps session best)"),
 ]
 
@@ -767,23 +871,58 @@ status_line : Model -> Str
 status_line = |m| {
     target = m.left + m.right
     picked_val = value_for(m.picked, m.mode)
-    if m.phase == "won" {
-        if m.mode == mode_double_round and current_score(m) == 90 {
-            "DOUBLE SHUT! Perfect 90/90!  N next  Reset replay"
+    score = current_score(m)
+    max_pts = max_total_score(m.mode)
+    grade = grade_for(score, max_pts, m.assists)
+    moves_n = List.len(find_combos(m.shut, m.mode, target))
+    last_tag =
+        if m.last_shut == 0 { "" }
+        else { "Last ${format_combo(m.last_shut, m.mode)} +${value_for(m.last_shut, m.mode).to_str()} | " }
+    if m.paused {
+        "PAUSED - P/[Pause] resume  Reset replay  H hint  Help"
+    } else if m.phase == "won" {
+        if m.mode == mode_double_round and score == 90 {
+            "DOUBLE SHUT! Grade ${grade} 90/90 assists ${m.assists.to_str()}! N next Reset"
+        } else if m.assists == 0 {
+            "BOX SHUT! Grade S ${score.to_str()}/${max_pts.to_str()} clean! N next (harder)"
         } else {
-            "BOX SHUT! ${current_score(m).to_str()}/${max_total_score(m.mode).to_str()}!  N next (harder)  Reset replay"
+            "BOX SHUT! Grade ${grade} ${score.to_str()}/${max_pts.to_str()} assists ${m.assists.to_str()} N next"
         }
     } else if m.phase == "round_over" {
         "Round 1 done (${m.round_one_score.to_str()}/45). Press N for Round 2!"
     } else if m.phase == "blocked" {
-        "Blocked! No exact set for ${target.to_str()}.  N next  Reset replay"
-    } else if picked_val == target {
-        "Picked ${picked_val.to_str()}/${target.to_str()} -> EXACT! Press Z to shut."
+        if max_pts - score <= 3 {
+            "Blocked - near miss! Grade ${grade} ${score.to_str()}/${max_pts.to_str()} N next Reset"
+        } else {
+            "Blocked! Grade ${grade} ${score.to_str()}/${max_pts.to_str()} no set for ${target.to_str()}. N next"
+        }
+    } else if dead_pick(m) {
+        "DEAD PICK ${picked_val.to_str()}/${target.to_str()} need ${(target - picked_val).to_str()} - no open set makes it. U/C fix"
+    } else if picked_val == target and m.picked != 0 {
+        if pick_survival36(m) <= 12 {
+            "EXACT ${picked_val.to_str()}/${target.to_str()} but risky: leaves ${pick_survival36(m).to_str()}/36. Z or U"
+        } else {
+            "Picked ${picked_val.to_str()}/${target.to_str()} EXACT leaves ${pick_survival36(m).to_str()}/36 - Z shut"
+        }
     } else if picked_val > target {
         "Picked ${picked_val.to_str()}/${target.to_str()} -> TOO HIGH! U undo / X unpick."
+    } else if moves_n == 1 {
+        "ONLY MOVE for ${target.to_str()}: picked ${picked_val.to_str()}/${target.to_str()} need ${(target - picked_val).to_str()}"
     } else {
-        "Picked ${picked_val.to_str()}/${target.to_str()} (need ${(target - picked_val).to_str()})  + picked  # shut"
+        "${last_tag}Picked ${picked_val.to_str()}/${target.to_str()} need ${(target - picked_val).to_str()}  Moves ${moves_n.to_str()}"
     }
+}
+
+goal_line : Model -> Str
+goal_line = |m| {
+    goal = next_goal(m)
+    score = current_score(m)
+    need = if goal.pts > score { goal.pts - score } else { 0 }
+    goal_tag =
+        if m.phase == "won" { "Goal cleared: grade ${grade_for(score, max_total_score(m.mode), m.assists)}" }
+        else if need == 0 { "Goal: grade ${goal.letter} reached, chase the box" }
+        else { "Goal: grade ${goal.letter} at ${goal.pts.to_str()} pts (need ${need.to_str()})" }
+    "${goal_tag} | Best ${current_best(m).to_str()} | Rank ${rank_name(m.rounds_won)}"
 }
 
 view : Model -> Str
@@ -800,7 +939,7 @@ view = |m| {
     dice_row = "Dice [${m.left.to_str()}] [${other}]  Tgt ${target.to_str()} | ${die_tag} | Rem ${rem.to_str()} | Moves ${moves_n.to_str()} | T:${m.turns.to_str()}"
     shutters = List.fold(tiles_for(m.mode), "Shutters: ", |s, t| "${s}${tile_cell(m, t)}")
     marks = List.fold(tiles_for(m.mode), "Selected: ", |s, t| "${s}${pick_cell(m, t)}")
-    session_row = "Session: Won ${m.rounds_won.to_str()}/${m.rounds_played.to_str()} | Streak ${m.streak.to_str()} | Total ${m.total_score.to_str()} | Undo ${List.len(m.undo_stack).to_str()}"
+    session_row = "Session: Won ${m.rounds_won.to_str()}/${m.rounds_played.to_str()} | Streak ${m.streak.to_str()} | Total ${m.total_score.to_str()} | Assist ${m.assists.to_str()}"
     live_pct = current_score(m) * 100 / max_total_score(m.mode)
     live_row = "Live: ${current_score(m).to_str()}/${max_total_score(m.mode).to_str()} pts (${live_pct.to_str()}%) | Best ${current_best(m).to_str()} | To shut ${rem.to_str()} | Turn ${m.turns.to_str()}"
     base = [
@@ -810,6 +949,7 @@ view = |m| {
         frame_line(dice_row),
         frame_line(live_row),
         frame_line(session_row),
+        frame_line(goal_line(m)),
         frame_line(""),
         frame_line(shutters),
         frame_line(marks),
@@ -820,8 +960,8 @@ view = |m| {
     with_help = if m.show_help { List.concat(with_legend, help_lines) } else { with_legend }
     footer = [
         frame_sep,
-        frame_line("[Hint] [Undo] [Next] [Reset] [Best] [Clear] [Legend] [Help]"),
-        frame_line("A/D move  X pick  Z shut  U undo  C clear  H hint  B best"),
+        frame_line("[Hint] [Undo] [Next] [Reset] [Best] [Clear] [Legend] [Help] [Pause]"),
+        frame_line("A/D move  X pick  Z shut  U undo  C clear  H hint  B best  P pause"),
         frame_line("1-9 jump  L legend  Help  M9/M12/MD mode  N next  Reset"),
         frame_sep,
     ]
@@ -841,9 +981,12 @@ records = |m| {
     mname = mode_name(m.mode)
     valid_n = if m.phase == "in_progress" { List.len(find_combos(m.shut, m.mode, m.left + m.right)) } else { 0 }
     one_d = bool_str(one_die_active(m.shut, m.mode))
+    goal = next_goal(m)
+    goal_need = if goal.pts > points { goal.pts - points } else { 0 }
+    only_m = bool_str(m.phase == "in_progress" and valid_n == 1)
     summary = "Shutter Nine (${mname}) ${m.phase}, ${points.to_str()} of ${max_pts.to_str()} points"
     result = "{\"app_id\":\"shutter-nine\",\"result_kind\":\"completion\",\"players\":[\"keeper\"],\"score\":${points.to_str()},\"outcome\":\"${m.phase}\",\"mode\":\"${mname}\",\"summary\":\"${summary}\"}"
-    "{\"turns\":${m.turns.to_str()},\"remaining\":${left.to_str()},\"score\":${points.to_str()},\"live_score\":${points.to_str()},\"score_pct\":${(points * 100 / max_pts).to_str()},\"phase\":\"${m.phase}\",\"target\":${(m.left + m.right).to_str()},\"picked_value\":${value_for(m.picked, m.mode).to_str()},\"max_score\":${max_pts.to_str()},\"shut\":${m.shut.to_str()},\"mode\":\"${mname}\",\"round\":${m.round.to_str()},\"best_score\":${current_best(m).to_str()},\"rounds_played\":${m.rounds_played.to_str()},\"rounds_won\":${m.rounds_won.to_str()},\"streak\":${m.streak.to_str()},\"one_die\":${one_d},\"valid_moves\":${valid_n.to_str()},\"app_result\":${result}}"
+    "{\"turns\":${m.turns.to_str()},\"remaining\":${left.to_str()},\"score\":${points.to_str()},\"live_score\":${points.to_str()},\"score_pct\":${(points * 100 / max_pts).to_str()},\"phase\":\"${m.phase}\",\"target\":${(m.left + m.right).to_str()},\"picked_value\":${value_for(m.picked, m.mode).to_str()},\"max_score\":${max_pts.to_str()},\"shut\":${m.shut.to_str()},\"mode\":\"${mname}\",\"round\":${m.round.to_str()},\"best_score\":${current_best(m).to_str()},\"rounds_played\":${m.rounds_played.to_str()},\"rounds_won\":${m.rounds_won.to_str()},\"streak\":${m.streak.to_str()},\"one_die\":${one_d},\"valid_moves\":${valid_n.to_str()},\"grade\":\"${grade_for(points, max_pts, m.assists)}\",\"assists\":${m.assists.to_str()},\"paused\":${bool_str(m.paused)},\"dead_pick\":${bool_str(dead_pick(m))},\"only_move\":${only_m},\"pick_survival36\":${pick_survival36(m).to_str()},\"last_shut\":${m.last_shut.to_str()},\"last_shut_value\":${value_for(m.last_shut, m.mode).to_str()},\"rank\":\"${rank_name(m.rounds_won)}\",\"goal_grade\":\"${goal.letter}\",\"goal_next_pts\":${goal.pts.to_str()},\"goal_need\":${goal_need.to_str()},\"app_result\":${result}}"
 }
 
 # --- Text & Strict Parsing Helpers ---
@@ -903,6 +1046,8 @@ flags_of = |m|
     (if m.show_hint { 1 } else { 0 })
         + (if m.show_help { 2 } else { 0 })
         + (if m.show_legend { 4 } else { 0 })
+        + (if m.paused { 8 } else { 0 })
+        + (if m.hint_seen { 16 } else { 0 })
 
 apply_flags : Model, U64 -> Model
 apply_flags = |m, flags| {
@@ -910,6 +1055,8 @@ apply_flags = |m, flags| {
     show_hint: flags % 2 == 1,
     show_help: (flags / 2) % 2 == 1,
     show_legend: (flags / 4) % 2 == 1,
+    paused: (flags / 8) % 2 == 1,
+    hint_seen: (flags / 16) % 2 == 1,
 }
 
 # --- Canonical S2 Snapshot & Restore (plus Strict Legacy S1 Fallback) ---
@@ -937,6 +1084,7 @@ snapshot = |m|
             "h=${join_u64s(m.history)}",
             "sh=${join_u64s(m.series_history)}",
             "u=${join_u64s(m.undo_stack)}",
+            "a=${m.assists.to_str()}",
         ],
         "|",
     )
@@ -1041,7 +1189,7 @@ parse_list_field = |parts, idx, prefix|
 restore_s2 : Str -> Model
 restore_s2 = |text| {
     parts = Str.split_on(text, "|")
-    if List.len(parts) != 19 {
+    if List.len(parts) != 19 and List.len(parts) != 20 {
         init(0)
     } else if parse_field(parts, 0, "S2") != Ok("") or parse_field(parts, 1, "v=") != Ok("2") {
         init(0)
@@ -1064,9 +1212,10 @@ restore_s2 = |text| {
             parse_list_field(parts, 16, "h="),
             parse_list_field(parts, 17, "sh="),
             parse_list_field(parts, 18, "u="),
+            if List.len(parts) == 20 { parse_u64_field(parts, 19, "a=") } else { Ok(0) },
         )
         match fields {
-            (Ok(mode), Ok(seed), Ok(round), Ok(r1), Ok(b9), Ok(b12), Ok(bd), Ok(rp), Ok(rw), Ok(ts), Ok(sk), Ok(pos), Ok(picked), Ok(flags), Ok(hist), Ok(shist), Ok(ustack)) => {
+            (Ok(mode), Ok(seed), Ok(round), Ok(r1), Ok(b9), Ok(b12), Ok(bd), Ok(rp), Ok(rw), Ok(ts), Ok(sk), Ok(pos), Ok(picked), Ok(flags), Ok(hist), Ok(shist), Ok(ustack), Ok(assists)) => {
                 valid_hdr =
                     mode <= mode_double_round
                         and seed < 6000
@@ -1076,7 +1225,9 @@ restore_s2 = |text| {
                         and bd <= 90
                         and rw <= rp
                         and sk <= rw
-                        and flags <= 7
+                        and flags <= 31
+                        and (List.len(parts) == 20 or flags <= 7)
+                        and assists <= 999
                         and pos >= 1
                         and pos <= max_tile(mode)
                 if !valid_hdr {
@@ -1111,7 +1262,7 @@ restore_s2 = |text| {
                             {
                                 init(0)
                             } else {
-                                hydrated = apply_flags(
+                                applied = apply_flags(
                                     {
                                         ..replayed,
                                         pos: pos,
@@ -1124,10 +1275,24 @@ restore_s2 = |text| {
                                         rounds_won: rw,
                                         total_score: ts,
                                         streak: sk,
+                                        assists: assists,
                                     },
                                     flags,
                                 )
-                                if snapshot(hydrated) == text { hydrated } else { init(0) }
+                                # Pre-assist saves grandfather a shown hint as seen.
+                                hydrated =
+                                    if List.len(parts) == 19 {
+                                        { ..applied, hint_seen: applied.show_hint }
+                                    } else {
+                                        applied
+                                    }
+                                canonical =
+                                    if List.len(parts) == 20 {
+                                        snapshot(hydrated) == text and (!hydrated.show_hint or hydrated.hint_seen)
+                                    } else {
+                                        snapshot({ ..hydrated, hint_seen: Bool.False }) == "${text}|a=0"
+                                    }
+                                if canonical { hydrated } else { init(0) }
                             }
                     }
                 }
@@ -1147,7 +1312,7 @@ restore = |text|
         init(0)
     }
 
-# --- Authored Expect Test Suite (40 Tests) ---
+# --- Authored Expect Test Suite (50 Tests) ---
 
 # Helper for view invariants: no ANSI escape byte (27) and every line <= 78 cols.
 view_ok : Str -> Bool
@@ -1509,4 +1674,135 @@ expect {
         and aliased.picked == 2
         and restore(snapshot(aliased)) == aliased
         and update(aliased, 1, "takeback").picked == 0
+}
+
+# 41. Pause blocks play, aliases resume, paused state snapshots/restores
+expect {
+    paused_m = update(play(init(0), "aaaxz"), 1, "[Pause]")
+    txt = view(paused_m)
+    paused_m.paused
+        and update(paused_m, 1, "d") == paused_m
+        and update(paused_m, 1, "z") == paused_m
+        and update(paused_m, 1, "next") == paused_m
+        and !update(paused_m, 1, "resume").paused
+        and !update(paused_m, 1, "p").paused
+        and canonical_key("[Pause]") == "pause"
+        and Str.contains(txt, "PAUSED")
+        and Str.contains(txt, "[Pause]")
+        and restore(snapshot(paused_m)) == paused_m
+        and view_ok(txt)
+}
+
+# 42. Dead pick is called out in view and records (need 1, tile 1 shut)
+expect {
+    dead = update({ ..init(0), shut: 1 }, 1, "6")
+    dead_pick(dead)
+        and Str.contains(view(dead), "DEAD PICK")
+        and Str.contains(records(dead), "\"dead_pick\":true")
+        and !dead_pick(update(init(0), 1, "6"))
+}
+
+# 43. Exact pick shows its survival odds; last shut tile is fed back
+expect {
+    one_turn = play(init(0), "aaaxz")
+    exact = update(one_turn, 1, "8")
+    Str.contains(view(one_turn), "Last [7] +7")
+        and Str.contains(view(exact), "EXACT")
+        and Str.contains(view(exact), "/36")
+        and pick_survival36(exact) > 0
+        and Str.contains(records(one_turn), "\"last_shut_value\":7")
+        and view_ok(view(exact))
+}
+
+# 44. Assists: hint counts once per round, best counts, grade caps apply
+expect {
+    hinted = play(init(0), "hhh")
+    loaded = update(hinted, 1, "best")
+    hinted.assists == 1
+        and hinted.show_hint
+        and loaded.assists == 2
+        and grade_for(45, 45, 0) == "S"
+        and grade_for(45, 45, 1) == "A"
+        and grade_for(45, 45, 3) == "B"
+        and grade_for(44, 45, 0) == "A"
+        and grade_for(0, 45, 0) == "E"
+        and restore(snapshot(loaded)) == loaded
+        and Str.contains(snapshot(loaded), "|a=2")
+}
+
+# 45. Goal and campaign rank render and record from the first turn
+expect {
+    m0 = init(0)
+    txt = view(m0)
+    Str.contains(txt, "Goal: grade D at 14 pts (need 14)")
+        and Str.contains(txt, "Rank Novice")
+        and rank_name(1) == "Hinge Hand"
+        and rank_name(10) == "Box Master"
+        and Str.contains(records(m0), "\"goal_next_pts\":14")
+        and Str.contains(records(m0), "\"rank\":\"Novice\"")
+        and view_ok(txt)
+}
+
+# 46. Only-move danger and a clean win to completion at grade S
+expect {
+    start = { ..init(0), shut: 510, left: 1, right: 0 }
+    won = play(start, "xz")
+    Str.contains(view(start), "ONLY MOVE")
+        and Str.contains(records(start), "\"only_move\":true")
+        and won.phase == "won"
+        and Str.contains(view(won), "Grade S")
+        and Str.contains(records(won), "\"grade\":\"S\"")
+}
+
+# 47. Blocked near-miss grades A; Next retries clean (hint/assists reset)
+expect {
+    hinted_box = update(box, 1, "hint")
+    retried = update(hinted_box, 1, "next")
+    Str.contains(view(box), "near miss")
+        and Str.contains(view(box), "Grade A")
+        and Str.contains(records(box), "\"grade\":\"A\"")
+        and hinted_box.assists == 1
+        and retried.assists == 0
+        and !retried.show_hint
+        and retried.mode == mode_9_tile
+        and retried.seed == 137
+}
+
+# 48. Pre-assist 19-field S2 saves still restore (hint grandfathered)
+expect {
+    old_plain = "S2|v=2|m=0|s=0|r=1|r1=0|b9=0|b12=0|bd=0|rp=0|rw=0|ts=0|sk=0|p=1|k=0|f=0|h=|sh=|u="
+    old_hint = "S2|v=2|m=0|s=0|r=1|r1=0|b9=0|b12=0|bd=0|rp=0|rw=0|ts=0|sk=0|p=1|k=0|f=1|h=|sh=|u="
+    restored_hint = restore(old_hint)
+    restore(old_plain) == init(0)
+        and restored_hint.show_hint
+        and restored_hint.hint_seen
+        and restored_hint.assists == 0
+        and restore(snapshot(restored_hint)) == restored_hint
+}
+
+# 49. Assisted autoplay still finishes win-or-blocked, grade capped
+expect {
+    final = auto_finish(init(0), 12)
+    (final.phase == "won" or final.phase == "blocked")
+        and final.assists >= 1
+        and grade_for(current_score(final), 45, final.assists) != "S"
+        and restore(snapshot(final)) == final
+        and view_ok(view(final))
+}
+
+# 50. Double-round assists persist into round 2; undo keeps assists
+expect {
+    md = update(update(init(0), 1, "md"), 1, "hint")
+    r1 = play(md, "aaaxzaaxzdxdddxzdddxddxzddxzaxz")
+    r2 = update(r1, 1, "n")
+    assisted = update(play(init(0), "aaaxz"), 1, "best")
+    undone = play(assisted, "zu")
+    r1.phase == "round_over"
+        and r2.round == 2
+        and r2.assists == 1
+        and r2.show_hint
+        and assisted.assists == 1
+        and undone.assists == 1
+        and undone.shut == 64
+        and restore(snapshot(r2)) == r2
 }

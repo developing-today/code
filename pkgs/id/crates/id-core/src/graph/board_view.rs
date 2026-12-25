@@ -920,14 +920,15 @@ pub fn project_board_page(
     }
     let _ = topic_forests;
 
-    let mut start = 0usize;
-    if let Some(cursor) = cursor {
+    let start = if let Some(cursor) = cursor {
         let (topic_seq, comment_seq) = cursor.position(board)?;
         let pos = stream.iter().position(|item| {
             full.topics[item.topic_idx].seq == topic_seq && item.node.seq == comment_seq
         });
-        start = pos.map(|i| i + 1).ok_or(BoardPageError::CursorStale)?;
-    }
+        pos.map(|i| i + 1).ok_or(BoardPageError::CursorStale)?
+    } else {
+        0usize
+    };
 
     let max_nodes = budgets.max_nodes.max(1);
     let mut end = start;

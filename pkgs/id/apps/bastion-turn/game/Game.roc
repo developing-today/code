@@ -151,6 +151,24 @@ grid_h = 6
 total_sectors : U64
 total_sectors = 4
 
+## Arcade clock: clearing a sector at or before par earns a speed bonus
+## (+10 pts per turn under par, counted in elapsed end-turns). From the
+## breach turn onward every end-turn costs 1 Grid Power ("LOCK BREACH"),
+## so a sector can no longer be stalled forever behind parked enemies:
+## valves are finite, breach pressure is not.
+par_turns : U64 -> U64
+par_turns = |sector| 3 + sector
+
+breach_turn : U64 -> U64
+breach_turn = |sector| 6 + sector
+
+grade_for : U64 -> Str
+grade_for = |score|
+    if score >= 1100 { "S" }
+    else if score >= 900 { "A" }
+    else if score >= 700 { "B" }
+    else { "C" }
+
 app_id : Str
 app_id = "bastion-turn"
 
@@ -908,16 +926,32 @@ resolve_end_turn = |m| {
         Ok(bs) => bs
         Err(_) => after_flood.model.bastion
     }
-    m1 = {
+    m_turn = {
         ..after_flood.model,
         bastion: next_bastion,
         turn: after_flood.model.turn + 1,
         total_turns: after_flood.model.total_turns + 1,
     }
-    summary = if List.is_empty(after_flood.notes) {
+    # Escalation: from the breach turn, flood pressure drains 1 Grid Power
+    # per end-turn while enemies remain. A sector already emptied by the
+    # flood surge still clears; breach never steals a finished clear.
+    breaching = m_turn.turn >= breach_turn(m_turn.sector) and !List.is_empty(m_turn.enemies)
+    m1 =
+        if breaching {
+            { ..m_turn, grid_power: sat_sub(m_turn.grid_power, 1), last_cause: "lock_breach" }
+        } else {
+            m_turn
+        }
+    notes =
+        if breaching {
+            List.append(after_flood.notes, "LOCK BREACH! Flood pressure -1 Grid Power")
+        } else {
+            after_flood.notes
+        }
+    summary = if List.is_empty(notes) {
         "Enemy phase quiet. Grid held!"
     } else {
-        Str.join_with(after_flood.notes, " | ")
+        Str.join_with(notes, " | ")
     }
     # 3. Check Defeat / Sector Clear / Continue.
     if m1.grid_power == 0 {
@@ -930,12 +964,12 @@ resolve_end_turn = |m| {
     } else {
         refreshed_mechs = List.map(m1.mechs, |u| { ..u, moved: Bool.False, acted: Bool.False, braced: Bool.False })
         refreshed_enemies = List.map(m1.enemies, |e| orient_enemy_intent(e, m1.tiles, refreshed_mechs))
-        m2 = {
+        m2 = ensure_selected({
             ..m1,
             mechs: refreshed_mechs,
             enemies: refreshed_enemies,
             notice: "Turn ${m1.turn.to_str()}: ${summary}",
-        }
+        })
         { ..m2, undo: save_backup(m2) }
     }
 }
@@ -948,12 +982,51 @@ enemy_cause_label = |kind| match kind {
     Dreadnought => "dreadnought_siege"
 }
 
+## If the selected mech is dead, hand selection to the first living mech
+## so the next command does not dead-end on a wreck.
+ensure_selected : Model -> Model
+ensure_selected = |m| {
+    selected_alive = match find_mech(m.mechs, m.selected) {
+        Ok(u) => u.hp > 0
+        Err(_) => Bool.False
+    }
+    if selected_alive {
+        m
+    } else {
+        match List.get(living_mechs(m.mechs), 0) {
+            Ok(u) => { ..m, selected: u.id }
+            Err(_) => m
+        }
+    }
+}
+
+## Resolve terminal states the moment a player action creates them, not
+## only at end-turn: pushing an enemy through a building at Grid Power 1
+## collapses the grid now (it cannot be sealed back above 0 afterwards),
+## and a pyrrhic clear at Grid Power 0 is a loss, not a win.
 check_immediate_clear : Model, Str -> Model
 check_immediate_clear = |m, base_msg|
-    if List.is_empty(m.enemies) and m.phase == "in_progress" {
+    if m.phase != "in_progress" {
+        { ..m, notice: base_msg }
+    } else if m.grid_power == 0 {
+        finalize_loss(m, "grid_collapse", "GRID COLLAPSED! ${base_msg}")
+    } else if List.is_empty(living_mechs(m.mechs)) {
+        finalize_loss(m, "squad_wiped", "SQUAD DESTROYED! ${base_msg}")
+    } else if List.is_empty(m.enemies) {
         handle_sector_cleared(m, base_msg)
     } else {
-        { ..m, notice: base_msg }
+        { ..ensure_selected(m), notice: base_msg }
+    }
+
+## Append the points a fire/push just earned to its notice, so scoring
+## feedback is visible without opening records. Clear/win notices already
+## carry their bonus, so they are left alone.
+with_score_note : Model, U64 -> Model
+with_score_note = |m, before|
+    if m.phase == "in_progress" and m.score > before {
+        { ..m, notice: "${m.notice} (+${(m.score - before).to_str()} pts)" }
+    } else {
+        m
     }
 
 count_structures : List(TileKind) -> U64
@@ -963,7 +1036,9 @@ count_structures = |tiles|
 handle_sector_cleared : Model, Str -> Model
 handle_sector_cleared = |m, summary| {
     saved = count_structures(m.tiles)
-    bonus = 100 + m.grid_power * 20 + saved * 15
+    speed_bonus = sat_sub(par_turns(m.sector), m.turn) * 10
+    bonus = 100 + m.grid_power * 20 + saved * 15 + speed_bonus
+    speed_note = if speed_bonus > 0 { " (incl +${speed_bonus.to_str()} speed bonus)" } else { "" }
     new_score = sat_add(m.score, bonus)
     new_best = if new_score > m.best_score { new_score } else { m.best_score }
     t1 = { ..m.tactics, buildings_saved: m.tactics.buildings_saved + saved }
@@ -994,7 +1069,7 @@ handle_sector_cleared = |m, summary| {
             ledger: res.ledger,
             recorded: Bool.True,
             undo: empty_backup,
-            notice: "VICTORY! All ${total_sectors.to_str()} sectors defended! +${bonus.to_str()} pts, +${reward.to_str()} shards. (${summary})",
+            notice: "VICTORY! All ${total_sectors.to_str()} sectors defended! +${bonus.to_str()} pts${speed_note}, +${reward.to_str()} shards. Final score ${new_score.to_str()} - Grade ${grade_for(new_score)}. Type 'retry' for another run. (${summary})",
         }
     } else {
         reward = match Progression.compute_meta_reward(m.sector, 0, Bool.False) {
@@ -1010,7 +1085,7 @@ handle_sector_cleared = |m, summary| {
             tactics: t1,
             profile: p1,
             undo: empty_backup,
-            notice: "SECTOR ${m.sector.to_str()} CLEARED! +${bonus.to_str()} pts, +${reward.to_str()} shards. Type 'next' for Sector ${(m.sector + 1).to_str()}.",
+            notice: "SECTOR ${m.sector.to_str()} CLEARED! +${bonus.to_str()} pts${speed_note}, +${reward.to_str()} shards. Type 'next' for Sector ${(m.sector + 1).to_str()}.",
         }
     }
 }
@@ -1043,7 +1118,7 @@ finalize_loss = |m, cause, msg| {
         last_cause: cause,
         recorded: Bool.True,
         undo: empty_backup,
-        notice: "${msg} +${reward.to_str()} shards. Type 'retry' or 'history'.",
+        notice: "${msg} +${reward.to_str()} shards. Final score ${m.score.to_str()} (Best ${new_best.to_str()}). Type 'retry' or 'history'.",
     }
 }
 
@@ -1131,16 +1206,21 @@ apply_tokens = |m, tokens| {
     cmd = List.get(tokens, 0) ?? ""
     arg1 = List.get(tokens, 1) ?? ""
     arg2 = List.get(tokens, 2) ?? ""
+    # Every declared button label parses verbatim here (the deck sends the
+    # bracketed label, the Quake terminal accepts the same text typed), and
+    # the un-bracketed hyphen forms are accepted too. Legacy commands above
+    # the directional aliases are unchanged.
     match cmd {
-        "help" => { ..m, inspect: if m.inspect == "help" { "" } else { "help" } }
-        "legend" => { ..m, inspect: if m.inspect == "legend" { "" } else { "legend" } }
-        "history" => { ..m, inspect: if m.inspect == "history" { "" } else { "history" } }
-        "graph" => { ..m, inspect: if m.inspect == "graph" { "" } else { "graph" } }
-        "back" | "close" | "play" => { ..m, inspect: "" }
+        "help" | "[help]" => { ..m, inspect: if m.inspect == "help" { "" } else { "help" } }
+        "legend" | "[legend]" => { ..m, inspect: if m.inspect == "legend" { "" } else { "legend" } }
+        "history" | "[history]" => { ..m, inspect: if m.inspect == "history" { "" } else { "history" } }
+        "graph" | "[graph]" => { ..m, inspect: if m.inspect == "graph" { "" } else { "graph" } }
+        "back" | "[back]" | "close" | "play" => { ..m, inspect: "" }
         "reset" => init(m.seed)
         "seed" => cmd_seed(m, arg1)
-        "retry" => cmd_retry(m)
+        "retry" | "[retry]" => cmd_retry(m)
         "unlock" => cmd_unlock(m, arg1, arg2)
+        "hint" | "[hint]" => cmd_hint(m)
         "route" | "[route]" => cmd_route(m)
         "next" | "[next]" => cmd_next(m)
         "undo" | "[undo]" => cmd_undo(m)
@@ -1149,8 +1229,20 @@ apply_tokens = |m, tokens| {
         "2" | "[2]" => cmd_select(m, "2")
         "3" | "[3]" => cmd_select(m, "3")
         "move" => cmd_move(m, arg1, arg2)
+        "move-north" | "[move-north]" => cmd_move_dir(m, North)
+        "move-east" | "[move-east]" => cmd_move_dir(m, East)
+        "move-south" | "[move-south]" => cmd_move_dir(m, South)
+        "move-west" | "[move-west]" => cmd_move_dir(m, West)
         "fire" => cmd_fire(m, arg1)
+        "fire-north" | "[fire-north]" => cmd_fire(m, "north")
+        "fire-east" | "[fire-east]" => cmd_fire(m, "east")
+        "fire-south" | "[fire-south]" => cmd_fire(m, "south")
+        "fire-west" | "[fire-west]" => cmd_fire(m, "west")
         "push" => cmd_push(m, arg1)
+        "push-north" | "[push-north]" => cmd_push(m, "north")
+        "push-east" | "[push-east]" => cmd_push(m, "east")
+        "push-south" | "[push-south]" => cmd_push(m, "south")
+        "push-west" | "[push-west]" => cmd_push(m, "west")
         "wait" | "[wait]" => cmd_wait(m)
         "seal" | "[seal]" => cmd_seal(m)
         "end" | "[end]" => cmd_end(m)
@@ -1222,6 +1314,139 @@ cmd_unlock = |m, arg1, arg2| {
 find_perk : Str -> Try(PerkDef, [NotFound])
 find_perk = |id|
     List.fold(perk_catalog, Err(NotFound), |acc, p| if p.id == id { Ok(p) } else { acc })
+
+## Tactical hint: a killing shot if one exists, else a hazard push, else
+## a ready seal, else the clock/pressure situation. Purely a notice; the
+## command tape records "hint" and replay recomputes the same text.
+hint_shot : Model -> Str
+hint_shot = |m|
+    List.fold(m.mechs, "", |acc, u|
+        if acc != "" or u.hp == 0 or u.acted {
+            acc
+        } else {
+            List.fold([North, East, South, West], acc, |acc2, dir|
+                if acc2 != "" {
+                    acc2
+                } else {
+                    d = dir_delta(dir)
+                    range = if u.kind == Mortar { 5 } else { 4 }
+                    match find_ray_enemy(u.x + d.dx, u.y + d.dy, d.dx, d.dy, range, u.kind == Mortar, m.tiles, m.enemies) {
+                        Err(_) => acc2
+                        Ok(e) =>
+                            if e.hp <= u.dmg {
+                                "Hint: select ${u.id.to_str()} then fire ${dir_label(dir)} - ${u.name} destroys ${e.name} (+25 pts)."
+                            } else {
+                                acc2
+                            }
+                    }
+                }
+            )
+        }
+    )
+
+hint_push : Model -> Str
+hint_push = |m|
+    List.fold(m.mechs, "", |acc, u|
+        if acc != "" or u.hp == 0 or u.acted {
+            acc
+        } else {
+            List.fold([North, East, South, West], acc, |acc2, dir|
+                if acc2 != "" {
+                    acc2
+                } else {
+                    d = dir_delta(dir)
+                    match find_ray_enemy(u.x + d.dx, u.y + d.dy, d.dx, d.dy, 4, u.kind == Mortar, m.tiles, m.enemies) {
+                        Err(_) => acc2
+                        Ok(e) => {
+                            nx = e.x + d.dx
+                            ny = e.y + d.dy
+                            dest = tile_at(m.tiles, nx, ny)
+                            if !in_bounds(nx, ny) or dest == Flood or dest == Chasm or dest == Wall {
+                                "Hint: select ${u.id.to_str()} then push ${dir_label(dir)} - slam ${e.name} into a hazard or wall."
+                            } else {
+                                acc2
+                            }
+                        }
+                    }
+                }
+            )
+        }
+    )
+
+cmd_hint : Model -> Model
+cmd_hint = |m| {
+    shot = hint_shot(m)
+    push = hint_push(m)
+    seal_ready = List.any(m.mechs, |u| u.hp > 0 and !u.acted and is_valve_tile(m, u.x, u.y))
+    all_acted = !List.any(living_mechs(m.mechs), |u| !u.acted)
+    text =
+        if m.phase == "sector_cleared" {
+            "Hint: sector clear - 'next' advances to Sector ${(m.sector + 1).to_str()}, 'retry' starts over."
+        } else if m.phase == "won" {
+            "Hint: campaign won with ${m.score.to_str()} pts (Grade ${grade_for(m.score)}). 'retry' runs it again, 'seed <N>' changes the board."
+        } else if m.phase == "lost" {
+            "Hint: run lost in Sector ${m.sector.to_str()}. 'retry' redeploys on this seed; your death ghost stays on the grid."
+        } else if shot != "" {
+            shot
+        } else if push != "" {
+            push
+        } else if seal_ready {
+            "Hint: a mech is standing on a valve + - 'seal' for +50 pts and +1 Grid Power."
+        } else if all_acted {
+            "Hint: every mech has acted - 'end' resolves the telegraphed intents. Check the DANGER line first."
+        } else if m.grid_power <= 2 {
+            "Hint: Grid Power is critical - seal a valve (+1 Grid) or redirect every intent aimed at a building/core. 'route' shows the lock path."
+        } else if m.turn + 2 >= breach_turn(m.sector) {
+            "Hint: LOCK BREACH starts at turn ${breach_turn(m.sector).to_str()} (-1 Grid per end-turn). Finish Sector ${m.sector.to_str()} now - push enemies into ~ flood or ^ chasm."
+        } else {
+            "Hint: push enemies into ~ flood / ^ chasm or off their intent line; Mortar arcs over buildings. 'route' shows the flood-lock path, 'legend' the symbols."
+        }
+    { ..m, inspect: "", notice: text }
+}
+
+## Directional move for the button deck: advance up to move_range tiles in
+## one direction, stopping before walls, structures, and units. Typed
+## "move <x> <y>" keeps its exact legacy behaviour.
+move_dest : Model, Mech, Dir, I64, I64, U64 -> { x : I64, y : I64 }
+move_dest = |m, u, dir, x, y, remaining|
+    if remaining == 0 {
+        { x, y }
+    } else {
+        d = dir_delta(dir)
+        nx = x + d.dx
+        ny = y + d.dy
+        blocked_mech = match mech_at(m.mechs, nx, ny) {
+            Ok(other) => other.id != u.id
+            Err(_) => Bool.False
+        }
+        blocked_enemy = match enemy_at(m.enemies, nx, ny) {
+            Ok(_) => Bool.True
+            Err(_) => Bool.False
+        }
+        if !in_bounds(nx, ny) or !is_walkable_tile(tile_at(m.tiles, nx, ny)) or blocked_mech or blocked_enemy {
+            { x, y }
+        } else {
+            move_dest(m, u, dir, nx, ny, remaining - 1)
+        }
+    }
+
+cmd_move_dir : Model, Dir -> Model
+cmd_move_dir = |m, dir|
+    if m.phase != "in_progress" {
+        { ..m, inspect: "", notice: "Sector is ${m.phase}. Use 'next' or 'retry'." }
+    } else {
+        match find_mech(m.mechs, m.selected) {
+            Err(_) => { ..m, inspect: "", notice: "No mech selected." }
+            Ok(u) => {
+                dest = move_dest(m, u, dir, u.x, u.y, u.move_range)
+                if dest.x == u.x and dest.y == u.y {
+                    { ..m, inspect: "", notice: "${u.name} cannot move ${dir_label(dir)} - blocked." }
+                } else {
+                    cmd_move(m, I64.to_str(dest.x), I64.to_str(dest.y))
+                }
+            }
+        }
+    }
 
 cmd_route : Model -> Model
 cmd_route = |m| {
@@ -1403,10 +1628,10 @@ cmd_fire = |m, arg1|
                                         score: sc,
                                     }
                                     if killed {
-                                        check_immediate_clear(m_hit, "${u.name} hit ${e.name} for ${u.dmg.to_str()} (DESTROYED!).")
+                                        with_score_note(check_immediate_clear(m_hit, "${u.name} hit ${e.name} for ${u.dmg.to_str()} (DESTROYED!)."), m.score)
                                     } else {
                                         pushed = displace_enemy(m_hit, e.id, dir)
-                                        check_immediate_clear(pushed.model, "${u.name} hit ${e.name} for ${u.dmg.to_str()}. ${pushed.msg}")
+                                        with_score_note(check_immediate_clear(pushed.model, "${u.name} hit ${e.name} for ${u.dmg.to_str()}. ${pushed.msg}"), m.score)
                                     }
                                 }
                             }
@@ -1444,7 +1669,7 @@ cmd_push = |m, arg1|
                                 Err(_) => { ..m_spent, notice: "${u.name} pulsed ${dir_label(dir)} — no unit in range." }
                                 Ok(e) => {
                                     pushed = displace_enemy(m_spent, e.id, dir)
-                                    check_immediate_clear(pushed.model, pushed.msg)
+                                    with_score_note(check_immediate_clear(pushed.model, pushed.msg), m.score)
                                 }
                             }
                         }
@@ -1462,6 +1687,8 @@ cmd_wait = |m|
             Ok(u) =>
                 if u.hp == 0 {
                     { ..m, inspect: "", notice: "${u.name} is destroyed." }
+                } else if u.acted {
+                    { ..m, inspect: "", notice: "${u.name} already acted this turn - cannot also brace." }
                 } else {
                     u1 = { ..u, moved: Bool.True, acted: Bool.True, braced: Bool.True }
                     { ..m, mechs: update_mech(m.mechs, u1), inspect: "", notice: "${u.name} braced (-1 incoming dmg)." }
@@ -1477,24 +1704,28 @@ cmd_seal = |m|
         match find_mech(m.mechs, m.selected) {
             Err(_) => { ..m, inspect: "", notice: "No mech selected." }
             Ok(u) =>
-                match xy_to_bastion_cell(u.x, u.y) {
-                    Err(_) => { ..m, inspect: "", notice: "Move into the 4x4 flood-lock (1..4, 1..4) onto a valve + to seal." }
-                    Ok(cell) => {
-                        moved_b = { ..m.bastion, cell }
-                        match Bastion.play(moved_b, Bastion.Order.Seal) {
-                            Err(_) => { ..m, inspect: "", notice: "No unsealed valve at (${I64.to_str(u.x)},${I64.to_str(u.y)})." }
-                            Ok(next_b) => {
-                                gp1 = if m.grid_power < m.max_grid_power { m.grid_power + 1 } else { m.grid_power }
-                                u1 = { ..u, acted: Bool.True }
-                                {
-                                    ..m,
-                                    bastion: next_b,
-                                    mechs: update_mech(m.mechs, u1),
-                                    grid_power: gp1,
-                                    score: m.score + 50,
-                                    tactics: { ..m.tactics, valves_sealed: m.tactics.valves_sealed + 1 },
-                                    inspect: "",
-                                    notice: "Valve SEALED! +50 pts & Grid Power restored to ${gp1.to_str()}/${m.max_grid_power.to_str()}.",
+                if u.acted {
+                    { ..m, inspect: "", notice: "${u.name} already acted this turn - cannot also seal." }
+                } else {
+                    match xy_to_bastion_cell(u.x, u.y) {
+                        Err(_) => { ..m, inspect: "", notice: "Move into the 4x4 flood-lock (1..4, 1..4) onto a valve + to seal." }
+                        Ok(cell) => {
+                            moved_b = { ..m.bastion, cell }
+                            match Bastion.play(moved_b, Bastion.Order.Seal) {
+                                Err(_) => { ..m, inspect: "", notice: "No unsealed valve at (${I64.to_str(u.x)},${I64.to_str(u.y)})." }
+                                Ok(next_b) => {
+                                    gp1 = if m.grid_power < m.max_grid_power { m.grid_power + 1 } else { m.grid_power }
+                                    u1 = { ..u, acted: Bool.True }
+                                    {
+                                        ..m,
+                                        bastion: next_b,
+                                        mechs: update_mech(m.mechs, u1),
+                                        grid_power: gp1,
+                                        score: m.score + 50,
+                                        tactics: { ..m.tactics, valves_sealed: m.tactics.valves_sealed + 1 },
+                                        inspect: "",
+                                        notice: "Valve SEALED! +50 pts & Grid Power restored to ${gp1.to_str()}/${m.max_grid_power.to_str()}.",
+                                    }
                                 }
                             }
                         }
@@ -1842,39 +2073,52 @@ grid_bar = |cur, max_gp| {
 }
 
 ## Arcade feedback: one DANGER line when Grid Power is low (<= 2), any living
-## mech is at half HP or less, or an enemy intent targets a building/core.
-## View-only, so snapshots and the command tape are unaffected.
+## mech is at half HP or less, an enemy intent targets a building/core while
+## Grid Power is already dented (<= 3), or lock breach is within 2 turns.
+## A targeted building at full Grid Power is the normal opening position,
+## not an emergency, so it does not cry wolf. View-only, so snapshots and
+## the command tape are unaffected.
 danger_lines : Model -> List(Str)
 danger_lines = |m| {
-    low_grid =
-        if m.grid_power <= 2 {
-            ["Grid Power low (${m.grid_power.to_str()}/${m.max_grid_power.to_str()})"]
-        } else {
-            []
-        }
-    low_mechs = List.map(
-        List.keep_if(m.mechs, |u| u.hp > 0 and u.hp * 2 <= u.max_hp),
-        |u| "${u.name} low HP (${u.hp.to_str()}/${u.max_hp.to_str()})"
-    )
-    struct_intents = List.keep_if(m.enemies, |e| {
-        if e.hp == 0 {
-            Bool.False
-        } else {
-            tgt = enemy_target_tile(e, m.tiles, m.mechs, m.enemies)
-            tgt.hit and is_structure(tile_at(m.tiles, tgt.x, tgt.y))
-        }
-    })
-    struct_warn =
-        if List.is_empty(struct_intents) {
-            []
-        } else {
-            ["building/core targeted (${List.len(struct_intents).to_str()} intent(s))"]
-        }
-    warns = List.concat(low_grid, List.concat(low_mechs, struct_warn))
-    if List.is_empty(warns) {
+    if m.phase != "in_progress" {
         []
     } else {
-        ["DANGER: ${Str.join_with(warns, "; ")}!"]
+        low_grid =
+            if m.grid_power <= 2 {
+                ["Grid Power low (${m.grid_power.to_str()}/${m.max_grid_power.to_str()})"]
+            } else {
+                []
+            }
+        low_mechs = List.map(
+            List.keep_if(m.mechs, |u| u.hp > 0 and u.hp * 2 <= u.max_hp),
+            |u| "${u.name} low HP (${u.hp.to_str()}/${u.max_hp.to_str()})"
+        )
+        struct_intents = List.keep_if(m.enemies, |e| {
+            if e.hp == 0 {
+                Bool.False
+            } else {
+                tgt = enemy_target_tile(e, m.tiles, m.mechs, m.enemies)
+                tgt.hit and is_structure(tile_at(m.tiles, tgt.x, tgt.y))
+            }
+        })
+        struct_warn =
+            if List.is_empty(struct_intents) or m.grid_power > 3 {
+                []
+            } else {
+                ["building/core targeted (${List.len(struct_intents).to_str()} intent(s))"]
+            }
+        breach_warn =
+            if m.turn + 2 >= breach_turn(m.sector) {
+                ["lock breach at turn ${breach_turn(m.sector).to_str()} (now turn ${m.turn.to_str()})"]
+            } else {
+                []
+            }
+        warns = List.concat(low_grid, List.concat(low_mechs, List.concat(struct_warn, breach_warn)))
+        if List.is_empty(warns) {
+            []
+        } else {
+            ["DANGER: ${Str.join_with(warns, "; ")}!"]
+        }
     }
 }
 
@@ -1922,14 +2166,19 @@ view_help =
     Str.join_with([
         "=== BASTION TURN :: COMMANDS ===",
         "  select <1-3>   Select active squad mech (or bare 1|2|3)",
-        "  buttons        [1] [2] [3] [Wait] [Seal] [Route] [End] [Undo] [Next]",
+        "  buttons        Every [Button] label in the view is a command: type it",
+        "                 verbatim, or drop the brackets (fire-east, hint, retry)",
         "  move <x> <y>   Move selected mech within move range (0..5)",
+        "  move-<dir>     Advance up to move range in one direction (buttons)",
         "  fire <dir>     Fire weapon (n/e/s/w) - damages & pushes 1 tile",
         "  push <dir>     Kinetic shove (n/e/s/w) - displaces & redirects",
         "  wait           Hold position and brace (-1 incoming dmg)",
         "  seal           Seal active Bastion valve (+) under selected mech",
+        "  hint           Tactical hint: killing shot, hazard push, or clock",
         "  route          Show Bastion.route flood-lock evacuation hint",
         "  end            End turn: resolve enemy intents & flood pulse",
+        "  clock          Clear by par turn for +10/turn speed bonus; from the",
+        "                 breach turn each end-turn costs 1 Grid Power",
         "  undo           Reset current turn to turn start",
         "  next           Advance to next sector after clearing",
         "  retry          Start new run (keeps history, ghosts & unlocks)",
@@ -1979,8 +2228,17 @@ view = |m| {
         })
         flood_txt = if List.is_empty(fcells) { "none" } else { Str.join_with(fcells, ",") }
         hdr = "=== BASTION TURN  S${m.sector.to_str()}/${total_sectors.to_str()} ${sector_name(m.sector)}  W${m.wave.to_str()}  T${m.turn.to_str()}  [${m.phase}] ==="
-        hud = "Grid: ${grid_bar(m.grid_power, m.max_grid_power)} (${m.grid_power.to_str()}/${m.max_grid_power.to_str()})  Score: ${m.score.to_str()}  Best: ${m.best_score.to_str()}  Shards: ${m.profile.currency.to_str()}  Runs: ${stats.total_runs.to_str()} (W${stats.wins.to_str()} L${stats.losses.to_str()})"
-        goal = "Goal: clear Sector ${m.sector.to_str()}/${total_sectors.to_str()} (${sector_name(m.sector)}) - defeat all enemies, keep Grid Power above 0  |  Score: ${m.score.to_str()}  |  Grid Power: ${m.grid_power.to_str()}/${m.max_grid_power.to_str()}  |  Enemies left: ${List.len(m.enemies).to_str()}"
+        best_shown = if m.score > m.best_score { m.score } else { m.best_score }
+        hud = "Grid: ${grid_bar(m.grid_power, m.max_grid_power)} (${m.grid_power.to_str()}/${m.max_grid_power.to_str()})  Score: ${m.score.to_str()}  Best: ${best_shown.to_str()}  Shards: ${m.profile.currency.to_str()}  Runs: ${stats.total_runs.to_str()} (W${stats.wins.to_str()} L${stats.losses.to_str()})"
+        goal = "Goal: clear Sector ${m.sector.to_str()}/${total_sectors.to_str()} (${sector_name(m.sector)}) - defeat all enemies, keep Grid Power above 0  |  Score: ${m.score.to_str()}  |  Grid Power: ${m.grid_power.to_str()}/${m.max_grid_power.to_str()}  |  Enemies left: ${List.len(m.enemies).to_str()}  |  Par turn ${par_turns(m.sector).to_str()} (+10/turn speed bonus)  |  Lock breach from turn ${breach_turn(m.sector).to_str()} (-1 Grid/end-turn)"
+        buttons =
+            if m.phase == "sector_cleared" {
+                "Buttons: [Next] [Retry] [Hint] [Help]"
+            } else if m.phase == "won" or m.phase == "lost" {
+                "Buttons: [Retry] [Hint] [Help]"
+            } else {
+                "Buttons: [1] [2] [3] [Move-North] [Move-East] [Move-South] [Move-West] [Fire-North] [Fire-East] [Fire-South] [Fire-West] [Push-North] [Push-East] [Push-South] [Push-West] [Wait] [Seal] [Hint] [Route] [End] [Undo] [Next] [Retry] [Help]"
+            }
         lock = "Lock [${mission_label(m.bastion.mission)}]: flood->${flood_txt}  valves:${valves_n.to_str()}/2  turn:${m.bastion.turn.to_str()}/${Bastion.layout(m.bastion.mission).limit.to_str()}"
         squad_lines = List.map(m.mechs, |u| {
             sel = if u.id == m.selected { "*" } else { " " }
@@ -2018,8 +2276,8 @@ view = |m| {
                                 ghost_note,
                                 [
                                     "Notice: ${m.notice}",
-                                    "Cmd: select <1-3> | move <x> <y> | fire <dir> | push <dir> | wait | end | undo | help",
-                                    "Buttons: [1] [2] [3] [Wait] [Seal] [Route] [End] [Undo] [Next]",
+                                    "Cmd: select <1-3> | move <x> <y> | fire <dir> | push <dir> | wait | seal | hint | end | undo | next | retry | help",
+                                    buttons,
                                 ]
                             )
                         )
@@ -2434,5 +2692,96 @@ expect {
         Str.contains(rendered, "Score: 0") and
         Str.contains(rendered, "Grid Power: 5/5") and
         Str.contains(rendered, "Enemies left: 2") and
-        Str.contains(rendered, "Buttons: [1] [2] [3] [Wait] [Seal] [Route] [End] [Undo] [Next]")
+        Str.contains(rendered, "Par turn 4") and
+        Str.contains(rendered, "Lock breach from turn 7") and
+        Str.contains(rendered, "Buttons: [1] [2] [3] [Move-North] [Move-East] [Move-South] [Move-West] [Fire-North] [Fire-East] [Fire-South] [Fire-West] [Push-North] [Push-East] [Push-South] [Push-West] [Wait] [Seal] [Hint] [Route] [End] [Undo] [Next] [Retry] [Help]") and
+        !Str.contains(rendered, "DANGER:")
+}
+
+# 36. Full campaign WIN played start-to-finish with typed commands only on
+# seed 0 (no constructed state): Mortar arcs, Rammer rim-bump on the
+# Dreadnought, sector by sector through `next` to the Sector 4 clear.
+expect {
+    won = run_cmds(init(0), [
+        # Sector 1 Canal Break: Mortar arcs over the building, twice
+        "select 3", "move 1 2", "fire east", "end",
+        "select 2", "move 1 5", "select 3", "move 1 3", "fire east", "next",
+        # Sector 2 Relay Ridge: Spitter, Raider#1 from the north, Raider#3
+        "select 1", "move 1 2", "select 2", "move 1 5", "select 3", "move 1 3", "fire east", "end",
+        "select 1", "move 3 2", "fire north", "select 2", "move 2 4", "select 3", "move 1 5", "fire east", "end",
+        "select 3", "fire east", "next",
+        # Sector 3 Tidegate Lock: Brute shoved south into Mortar's line,
+        # then Raider#3 and Spitter#2 finishers on the next turn
+        "select 1", "move 3 1", "fire south", "select 2", "move 1 5", "select 3", "move 1 3", "fire east", "end",
+        "select 3", "move 1 4", "fire east", "select 1", "move 3 3", "fire east", "next",
+        # Sector 4 Bastion Spire: Spitter, Dreadnought rim-bumped and finished,
+        # Brute, then Rammer drops the last Raider into the rim
+        "select 3", "move 1 2", "fire east", "select 2", "move 3 3", "fire east", "end",
+        "select 3", "move 1 3", "fire east", "select 2", "fire east", "end",
+        "select 1", "move 2 2", "select 3", "move 1 1", "fire east", "select 2", "move 3 1", "fire east", "end",
+        "select 2", "move 4 2", "fire south",
+    ])
+    stats = RunHistory.compute_stats(won.ledger)
+    retried = update(won, 1, "[Retry]")
+    won.phase == "won" and won.sector == 4 and won.recorded and
+        stats.total_runs == 1 and stats.wins == 1 and stats.losses == 0 and
+        won.score > 800 and won.best_score == won.score and
+        Str.contains(won.notice, "VICTORY!") and Str.contains(won.notice, "Grade ") and
+        Str.contains(view(won), "Buttons: [Retry] [Hint] [Help]") and
+        model_eq(restore(snapshot(won)), won) and
+        retried.phase == "in_progress" and retried.sector == 1 and retried.turn == 0
+}
+
+# 37. Full LOSS played start-to-finish with typed commands only: doing
+# nothing lets the intents wreck two structures, then lock breach drains
+# the last Grid Power at turn 7. Retry redeploys with the ghost kept.
+expect {
+    lost = run_cmds(init(0), ["end", "end", "end", "end", "end", "end", "end"])
+    stats = RunHistory.compute_stats(lost.ledger)
+    retried = update(lost, 1, "retry")
+    lost.phase == "lost" and lost.recorded and lost.grid_power == 0 and
+        lost.turn == 7 and Str.contains(lost.notice, "LOCK BREACH") and
+        stats.total_runs == 1 and stats.losses == 1 and stats.wins == 0 and
+        Str.contains(view(lost), "Buttons: [Retry] [Hint] [Help]") and
+        model_eq(restore(snapshot(lost)), lost) and
+        retried.phase == "in_progress" and retried.sector == 1 and
+        List.len(RunHistory.ghosts_on_floor(retried.ledger, 1)) == 1
+}
+
+# 38. Hint names a real killing shot, directional button labels play the
+# game (move-east advances the full move range, fire-south kills), and
+# bracketed labels typed in the terminal match the deck exactly
+expect {
+    m0 = init(0)
+    generic = update(m0, 1, "hint")
+    aimed = run_cmds(m0, ["select 3", "move 1 2", "[Hint]"])
+    buttoned = run_cmds(m0, ["[Move-East]", "[Fire-South]"])
+    typed = run_cmds(m0, ["move-east", "fire-south"])
+    Str.contains(generic.notice, "Hint:") and
+        Str.contains(aimed.notice, "select 3 then fire east") and
+        List.len(buttoned.enemies) == 1 and buttoned.score > 0 and
+        buttoned.mechs == typed.mechs and buttoned.enemies == typed.enemies and
+        model_eq(restore(snapshot(buttoned)), buttoned) and
+        !Str.contains(update(m0, 1, "[Retry]").notice, "Unknown command") and
+        !Str.contains(update(m0, 1, "[Help]").notice, "Unknown command")
+}
+
+# 39. Acted mechs cannot stack wait/seal, and grid collapse during the
+# player phase is an immediate loss (no sealing back from 0 afterwards)
+expect {
+    braced = run_cmds(init(0), ["select 1", "move 1 2", "wait"])
+    seal_after_wait = update(braced, 1, "seal")
+    e : Enemy
+    e = { id: 1, kind: Raider, name: "Raider#1", x: 3, y: 2, hp: 2, max_hp: 2, atk_dmg: 1, intent_dir: West, intent_range: 1 }
+    staged = {
+        ..init(0),
+        grid_power: 1,
+        enemies: [e],
+        mechs: List.map(init(0).mechs, |u| if u.id == 3 { { ..u, x: 4, y: 2 } } else { u }),
+    }
+    collapsed = run_cmds(staged, ["select 3", "push west"])
+    Str.contains(seal_after_wait.notice, "already acted") and
+        seal_after_wait.tactics.valves_sealed == 0 and
+        collapsed.phase == "lost" and collapsed.grid_power == 0 and collapsed.recorded and
+        Str.contains(collapsed.notice, "GRID COLLAPSED!")
 }

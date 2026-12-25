@@ -56,6 +56,14 @@ Model : {
     steps : U64,
     last_msg : Str,
     locale : Str,
+    challenge_active : Bool,
+    challenge_set : U64,
+    challenge_round : U64,
+    challenge_score : I64,
+    challenge_banked : I64,
+    challenge_tries : U64,
+    challenge_streak : U64,
+    challenge_hint_used : Bool,
 }
 
 Register : { value : Op, heads : List(Op) }
@@ -128,6 +136,14 @@ init = |_seed| {
     steps: 0,
     last_msg: "READY checklist replica=alice list=todo",
     locale: base_locale,
+    challenge_active: Bool.False,
+    challenge_set: 0,
+    challenge_round: 0,
+    challenge_score: 0,
+    challenge_banked: 0,
+    challenge_tries: 3,
+    challenge_streak: 0,
+    challenge_hint_used: Bool.False,
 }
 
 wants : Model -> Str
@@ -169,9 +185,18 @@ dispatch = |model, raw_ev| {
             "sync" => handle_sync(model, cmd.args)
             "syncall" => sync_all(model)
             "conflicts" => { ..model, last_msg: conflict_report(current_ops(model)) }
+            "challenge" => start_challenge(model)
+            "answer" => handle_answer(model, cmd.args)
+            "hint" => handle_hint(model)
+            "next" => handle_next(model)
             "help" => { ..model, last_msg: help_text }
             "quit" => { ..model, last_msg: "BYE checklist" }
-            _ => { ..model, last_msg: "ERROR: unknown_command ${cmd.command}" }
+            _ =>
+                if model.challenge_active and List.is_empty(cmd.args) and (parse_u64(cmd.command)).ok {
+                    handle_answer(model, [cmd.command])
+                } else {
+                    { ..model, last_msg: "ERROR: unknown_command ${cmd.command}" }
+                }
         }
         if cmd.command == "" {
             next
@@ -836,6 +861,240 @@ digest_line = |it| {
     "${it.uid}|${it.list}|${it.text}|${mark}|${t}${d}${o}"
 }
 
+
+# --- Arcade challenge mode -------------------------------------------------
+#
+# 5 escalating rounds per set. Each round describes a seeded checklist
+# scenario in the question text; the answer is computed from the scenario
+# numbers in code below, never stored as a bare literal. Scoring is
+# 100/60/30 by try plus a streak bonus of 10 per consecutive correct round
+# already in the streak; hint costs 25 (once per round). Reaching the
+# 300-point goal by the end of round 5 wins. Challenge state is presenter
+# state only: it writes no operation, so lists and replicas are untouched.
+
+button_row : Str
+button_row = "[Challenge] [Hint] [Next] [Help]"
+
+challenge_goal : I64
+challenge_goal = 300
+
+challenge_help : Str
+challenge_help = "Arcade: challenge starts 5 rounds, answer <n> (or a bare number) guesses a count (3 tries per round), hint costs 25 points, next banks a finished set and starts a harder one. Reach 300 points to win."
+
+hud_line : Model -> Str
+hud_line = |model| "Goal: ${I64.to_str(challenge_goal)} | Score: ${I64.to_str(model.challenge_score)} | Banked: ${I64.to_str(model.challenge_banked)} | Round: ${U64.to_str(model.challenge_round)}/5 | Tries: ${U64.to_str(model.challenge_tries)} | Streak: ${U64.to_str(model.challenge_streak)}"
+
+challenge_question : U64, U64 -> { prompt : Str, answer : U64, step : Str }
+challenge_question = |set, round| {
+    if set == 1 and round == 1 {
+        { prompt: "A list has 8 items and 3 are done. How many items are still open?", answer: 8 - 3, step: "open items are the total minus the done count" }
+    } else if set == 1 and round == 2 {
+        { prompt: "A list has 12 items and 7 are done. You check 2 more open items. How many items are done now?", answer: 7 + 2, step: "start from the done count and add the newly checked items" }
+    } else if set == 1 and round == 3 {
+        { prompt: "Groceries has 6 items with 2 done, and errands has 4 items with 3 done. How many done items are there across both lists?", answer: 2 + 3, step: "add the done counts of the two lists" }
+    } else if set == 1 and round == 4 {
+        { prompt: "A list has 15 items and 6 are done. You run clear, which deletes the done items. How many items remain?", answer: 15 - 6, step: "clear removes exactly the done items" }
+    } else if set == 1 {
+        { prompt: "A list has 20 items and 11 are done. You delete 3 open items and check 2 open items. How many items are still open?", answer: (20 - 11) - 3 - 2, step: "first work out the open count, then apply each change to it" }
+    } else if set == 2 and round == 1 {
+        { prompt: "A list has 24 items and 9 are done. How many items are still open?", answer: 24 - 9, step: "open items are the total minus the done count" }
+    } else if set == 2 and round == 2 {
+        { prompt: "Groceries has 18 items with 7 done, and errands has 13 items with 5 done. How many open items are there across both lists?", answer: (18 - 7) + (13 - 5), step: "work out each list's open count, then add them" }
+    } else if set == 2 and round == 3 {
+        { prompt: "A list has 30 items and 12 are done. You run clear, add 5 new items, and check 2 of them. How many items does the list have now?", answer: 30 - 12 + 5, step: "clear removes the done items and adding grows the list; checking changes no total" }
+    } else if set == 2 and round == 4 {
+        { prompt: "Home has 14 items with 6 done, work has 11 items with 4 done, and travel has 9 items with 9 done. How many done items are there across all three lists?", answer: 6 + 4 + 9, step: "add the done counts of all three lists" }
+    } else if set == 2 {
+        { prompt: "A list has 40 items and 17 are done. You delete 4 open items, check 5 open items, and add 6 new open items. How many items are still open?", answer: (40 - 17) - 4 - 5 + 6, step: "first work out the open count, then apply each change to it" }
+    } else if round == 1 {
+        { prompt: "A list has 36 items and 14 are done. You set filter open. How many items are shown?", answer: 36 - 14, step: "filter open shows exactly the open items" }
+    } else if round == 2 {
+        { prompt: "Groceries has 22 items with 9 done, errands has 17 items with 6 done, and travel has 15 items with 15 done. How many open items are there across all three lists?", answer: (22 - 9) + (17 - 6) + (15 - 15), step: "work out each list's open count, then add them" }
+    } else if round == 3 {
+        { prompt: "A list has 48 items and 19 are done. You run clear, add 7 new items, check 3 of them, and delete 2 open items. How many items does the list have now?", answer: 48 - 19 + 7 - 2, step: "track the total through clear, adds and deletes; checking changes no total" }
+    } else if round == 4 {
+        { prompt: "A list has 55 items and 23 are done. You check 8 open items, uncheck 3 done items, and delete 5 open items. How many items are done now?", answer: 23 + 8 - 3, step: "track the done count; deleting open items does not change it" }
+    } else {
+        { prompt: "A list has 64 items and 27 are done. You delete 6 open items, check 9 open items, add 10 new items, and check 4 of the new ones. How many items are still open?", answer: (64 - 27) - 6 - 9 + 10 - 4, step: "first work out the open count, then apply each change to it" }
+    }
+}
+
+challenge_answer : U64, U64 -> U64
+challenge_answer = |set, round| (challenge_question(set, round)).answer
+
+challenge_hint_text : Model -> Str
+challenge_hint_text = |model| {
+    question = challenge_question(model.challenge_set, model.challenge_round)
+    margin = question.answer / 3 + 2
+    low = if question.answer > margin { question.answer - margin } else { 0 }
+    high = question.answer + margin
+    "the answer is between ${U64.to_str(low)} and ${U64.to_str(high)}; first step: ${question.step}."
+}
+
+try_points : U64 -> I64
+try_points = |tries| match tries {
+    3 => 100
+    2 => 60
+    _ => 30
+}
+
+streak_bonus : U64 -> I64
+streak_bonus = |streak| match streak {
+    0 => 0
+    1 => 10
+    2 => 20
+    3 => 30
+    _ => 40
+}
+
+challenge_grade : I64 -> Str
+challenge_grade = |score| if score >= 500 { "S" } else if score >= 400 { "A" } else if score >= 300 { "B" } else if score >= 200 { "C" } else { "D" }
+
+finish_banner : I64 -> Str
+finish_banner = |score| if score >= challenge_goal { "WIN! You reached the ${I64.to_str(challenge_goal)}-point goal!" } else { "LOSE - round 5 finished below the ${I64.to_str(challenge_goal)}-point goal." }
+
+start_challenge : Model -> Model
+start_challenge = |model| { ..model, challenge_active: Bool.True, challenge_set: 1, challenge_round: 1, challenge_score: 0, challenge_banked: 0, challenge_tries: 3, challenge_streak: 0, challenge_hint_used: Bool.False, last_msg: "Challenge started! Reach ${I64.to_str(challenge_goal)} points in 5 rounds. Round 1/5 is below; answer with answer <n>. ${challenge_help}" }
+
+correct_answer : Model -> Model
+correct_answer = |model| {
+    points = try_points(model.challenge_tries) + streak_bonus(model.challenge_streak)
+    score = model.challenge_score + points
+    streak = model.challenge_streak + 1
+    if model.challenge_round < 5 {
+        { ..model, challenge_score: score, challenge_streak: streak, challenge_round: model.challenge_round + 1, challenge_tries: 3, challenge_hint_used: Bool.False, last_msg: "Correct! +${I64.to_str(points)} points (score ${I64.to_str(score)}). Round ${U64.to_str(model.challenge_round + 1)}/5 is below." }
+    } else {
+        { ..model, challenge_active: Bool.False, challenge_score: score, challenge_streak: streak, last_msg: "Correct! +${I64.to_str(points)} points. ${finish_banner(score)} Final score ${I64.to_str(score)}, grade ${challenge_grade(score)}. Type next to bank it and start a harder set." }
+    }
+}
+
+wrong_answer : Model -> Model
+wrong_answer = |model| {
+    tries = model.challenge_tries - 1
+    answer = challenge_answer(model.challenge_set, model.challenge_round)
+    if tries > 0 {
+        message = if tries == 1 { "Wrong. DANGER: last try! One try left in round ${U64.to_str(model.challenge_round)}/5." } else { "Wrong. ${U64.to_str(tries)} tries left in round ${U64.to_str(model.challenge_round)}/5." }
+        { ..model, challenge_tries: tries, last_msg: message }
+    } else if model.challenge_round < 5 {
+        { ..model, challenge_round: model.challenge_round + 1, challenge_tries: 3, challenge_streak: 0, challenge_hint_used: Bool.False, last_msg: "Wrong. Out of tries - the answer was ${U64.to_str(answer)}. Round ${U64.to_str(model.challenge_round + 1)}/5 is below." }
+    } else {
+        { ..model, challenge_active: Bool.False, challenge_tries: 0, challenge_streak: 0, last_msg: "Wrong. Out of tries - the answer was ${U64.to_str(answer)}. ${finish_banner(model.challenge_score)} Final score ${I64.to_str(model.challenge_score)}, grade ${challenge_grade(model.challenge_score)}. Type next to bank it and start a harder set." }
+    }
+}
+
+handle_answer : Model, List(Str) -> Model
+handle_answer = |model, args| {
+    parsed = parse_u64(arg(args, 0))
+    if !model.challenge_active {
+        { ..model, last_msg: "No challenge round is active. Type challenge to start." }
+    } else if List.len(args) != 1 or !parsed.ok {
+        { ..model, last_msg: "Answer with a whole number, like answer 7. No try used." }
+    } else if parsed.value == challenge_answer(model.challenge_set, model.challenge_round) {
+        correct_answer(model)
+    } else {
+        wrong_answer(model)
+    }
+}
+
+handle_hint : Model -> Model
+handle_hint = |model| {
+    if !model.challenge_active {
+        { ..model, last_msg: "No hint available - no challenge round is active. Type challenge to start." }
+    } else if model.challenge_hint_used {
+        { ..model, last_msg: "Hint already used this round: ${challenge_hint_text(model)}" }
+    } else {
+        score = model.challenge_score - 25
+        { ..model, challenge_score: score, challenge_hint_used: Bool.True, last_msg: "Hint (-25 points, score ${I64.to_str(score)}): ${challenge_hint_text(model)}" }
+    }
+}
+
+handle_next : Model -> Model
+handle_next = |model| {
+    if model.challenge_active {
+        { ..model, last_msg: "Finish this set first - round ${U64.to_str(model.challenge_round)}/5 is still in play." }
+    } else if model.challenge_set == 0 {
+        { ..model, last_msg: "No finished challenge to bank. Type challenge to start." }
+    } else {
+        banked = model.challenge_banked + model.challenge_score
+        set = model.challenge_set + 1
+        { ..model, challenge_active: Bool.True, challenge_set: set, challenge_round: 1, challenge_score: 0, challenge_banked: banked, challenge_tries: 3, challenge_streak: 0, challenge_hint_used: Bool.False, last_msg: "Banked ${I64.to_str(model.challenge_score)} points (banked total ${I64.to_str(banked)}). Harder set ${U64.to_str(set)}: round 1/5, goal ${I64.to_str(challenge_goal)}." }
+    }
+}
+
+challenge_lines : Model -> List(Str)
+challenge_lines = |model| {
+    if model.challenge_set == 0 {
+        []
+    } else if model.challenge_active {
+        question = challenge_question(model.challenge_set, model.challenge_round)
+        base = [
+            "Challenge set ${U64.to_str(model.challenge_set)} - round ${U64.to_str(model.challenge_round)}/5 - goal ${I64.to_str(challenge_goal)}",
+            question.prompt,
+            "Score: ${I64.to_str(model.challenge_score)} | Banked: ${I64.to_str(model.challenge_banked)} | Tries left: ${U64.to_str(model.challenge_tries)} | Streak: ${U64.to_str(model.challenge_streak)}",
+        ]
+        with_danger = if model.challenge_tries == 1 { List.append(base, "DANGER: last try!") } else { base }
+        with_final = if model.challenge_round == 5 and model.challenge_score < challenge_goal { List.append(with_danger, "DANGER: final round - you need ${I64.to_str(challenge_goal - model.challenge_score)} more points to win!") } else { with_danger }
+        if model.challenge_hint_used { List.append(with_final, "Hint: ${challenge_hint_text(model)}") } else { with_final }
+    } else {
+        [
+            finish_banner(model.challenge_score),
+            "Final score: ${I64.to_str(model.challenge_score)} | Banked: ${I64.to_str(model.challenge_banked)} | Grade: ${challenge_grade(model.challenge_score)}",
+            "Type next to bank ${I64.to_str(model.challenge_score)} points and start a harder set, or challenge to restart.",
+        ]
+    }
+}
+
+digit_u64 : U8 -> U64
+digit_u64 = |b| match b {
+    48 => 0
+    49 => 1
+    50 => 2
+    51 => 3
+    52 => 4
+    53 => 5
+    54 => 6
+    55 => 7
+    56 => 8
+    _ => 9
+}
+
+digit_i64 : U8 -> I64
+digit_i64 = |b| match b {
+    48 => 0
+    49 => 1
+    50 => 2
+    51 => 3
+    52 => 4
+    53 => 5
+    54 => 6
+    55 => 7
+    56 => 8
+    _ => 9
+}
+
+parse_u64 : Str -> { value : U64, ok : Bool }
+parse_u64 = |text| {
+    bytes = Str.to_utf8(text)
+    parsed = List.fold(bytes, { value: 0, ok: Bool.True }, |acc, b| if b >= 48 and b <= 57 { if acc.value > 999999999 { acc } else { { value: acc.value * 10 + digit_u64(b), ok: acc.ok } } } else { { value: acc.value, ok: Bool.False } })
+    { value: parsed.value, ok: parsed.ok and !List.is_empty(bytes) }
+}
+
+parse_i64_digits : List(U8) -> { value : I64, ok : Bool }
+parse_i64_digits = |bytes| {
+    parsed = List.fold(bytes, { value: 0, ok: Bool.True }, |acc, b| if b >= 48 and b <= 57 { if acc.value > 999999999 { acc } else { { value: acc.value * 10 + digit_i64(b), ok: acc.ok } } } else { { value: acc.value, ok: Bool.False } })
+    { value: parsed.value, ok: parsed.ok and !List.is_empty(bytes) }
+}
+
+parse_i64 : Str -> { value : I64, ok : Bool }
+parse_i64 = |text| {
+    if Str.starts_with(text, "-") {
+        parsed = parse_i64_digits(List.drop_first(Str.to_utf8(text), 1))
+        { value: 0 - parsed.value, ok: parsed.ok }
+    } else {
+        parse_i64_digits(Str.to_utf8(text))
+    }
+}
+
 # --- Views -----------------------------------------------------------------
 
 item_line : Item -> Str
@@ -920,19 +1179,25 @@ checklist_layout = |model, width, height| {
     empty_note = if List.is_empty(shown) { [Ui.note(localized_empty_state(model))] } else { [] }
     page_content = List.concat([
         Ui.heading(1, localized_title(model)),
+        Ui.note(button_row),
+        Ui.note(hud_line(model)),
         Ui.alert("info", model.last_msg),
         Ui.note(selection),
         Ui.note(locale_note(model)),
         Ui.table("${localized_count(model, List.len(live))} · ${model.list} ${count_text(live)} filter=${filter}", List.prepend(rows, header)),
-    ], List.concat(empty_note, List.concat([add_form], List.concat(edit_form, [
+    ], List.concat(List.map(challenge_lines(model), Ui.note), List.concat(empty_note, List.concat([add_form], List.concat(edit_form, [
         Ui.panel("Lists", [Ui.list("unordered", lists)]),
         Ui.panel("Replicas", [Ui.list("unordered", replicas)]),
         Ui.status_bar_text(
             "checklist",
             "replica=${model.current} list=${model.list} locale=${model.locale} shown=${U64.to_str(List.len(shown))} selected=${model.selected_uid} vp=${U64.to_str(w)}x${U64.to_str(h)}",
         ),
-    ]))))
+    ])))))
     actions = List.concat([
+        Ui.action("challenge", "challenge", "Challenge"),
+        Ui.action("hint", "hint", "Hint"),
+        Ui.action("next", "next", "Next"),
+        Ui.action("help", "help", "Help"),
         Ui.action("syncall", "syncall", "Sync all replicas"),
         Ui.action("clear", "clear", "Clear done items"),
         Ui.action("conflicts", "conflicts", "Conflicts"),
@@ -955,7 +1220,8 @@ stdio_view = |model| {
         shown = shown_items(model)
         header = "CHECKLIST replica=${model.current} list=${model.list} ${count_text(live)} ops=${U64.to_str(List.len(ops))}"
         lines = List.map(List.take_first(shown, 60), |it| "  ${item_line(it)}")
-        Line.format_lines(List.append(List.prepend(lines, header), model.last_msg))
+        arcade = List.concat([button_row, hud_line(model)], challenge_lines(model))
+        Line.format_lines(List.append(List.concat([header], List.concat(arcade, lines)), model.last_msg))
     }
 }
 
@@ -1097,7 +1363,7 @@ snapshot = |model| {
 }
 
 save_model : Model -> Str
-save_model = |model| encode_snapshot(RocJson.Object([
+save_model = |model| encode_snapshot(RocJson.Object(List.concat([
     { key: "v", value: RocJson.String("CHK1") },
     { key: "current", value: RocJson.String(model.current) },
     { key: "list", value: RocJson.String(model.list) },
@@ -1115,7 +1381,23 @@ save_model = |model| encode_snapshot(RocJson.Object([
             { key: "ops", value: RocJson.Array(List.map(r.ops, |op| RocJson.String(op_line(op)))) },
         ]))),
     },
-]))
+], if model.challenge_set == 0 {
+    []
+} else {
+    [{
+        key: "challenge",
+        value: RocJson.Object([
+            { key: "active", value: RocJson.Bool(model.challenge_active) },
+            { key: "set", value: RocJson.Number(U64.to_str(model.challenge_set)) },
+            { key: "round", value: RocJson.Number(U64.to_str(model.challenge_round)) },
+            { key: "score", value: RocJson.String(I64.to_str(model.challenge_score)) },
+            { key: "banked", value: RocJson.String(I64.to_str(model.challenge_banked)) },
+            { key: "tries", value: RocJson.Number(U64.to_str(model.challenge_tries)) },
+            { key: "streak", value: RocJson.Number(U64.to_str(model.challenge_streak)) },
+            { key: "hint_used", value: RocJson.Bool(model.challenge_hint_used) },
+        ]),
+    }]
+})))
 
 restore : Str -> Model
 restore = |raw| {
@@ -1142,6 +1424,7 @@ restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
             if List.is_empty(replicas) or !(List.any(replicas, |r| r.name == current)) or !selected_exists {
                 base
             } else {
+                challenge = restored_challenge(obj)
                 {
                     oversized: "",
                     replicas: replicas,
@@ -1153,9 +1436,39 @@ restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
                     steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
                     last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY checklist")),
                     locale: if known_locale(RocJson.get_string_or(obj, "locale", "")) { RocJson.get_string_or(obj, "locale", "") } else { base_locale },
+                    challenge_active: challenge.active,
+                    challenge_set: challenge.set,
+                    challenge_round: challenge.round,
+                    challenge_score: challenge.score,
+                    challenge_banked: challenge.banked,
+                    challenge_tries: challenge.tries,
+                    challenge_streak: challenge.streak,
+                    challenge_hint_used: challenge.hint_used,
                 }
             }
         }
+}
+
+
+## Challenge state from a snapshot's "challenge" object. Legacy snapshots
+## have no such object and restore to the inactive defaults; an invalid
+## object also falls back to defaults rather than rejecting the lists.
+restored_challenge : RocJson -> { active : Bool, set : U64, round : U64, score : I64, banked : I64, tries : U64, streak : U64, hint_used : Bool }
+restored_challenge = |obj| {
+    ch = json_field(obj, "challenge")
+    set = RocJson.get_digits_u64_or(ch, "set", 19, 0)
+    round = RocJson.get_digits_u64_or(ch, "round", 19, 0)
+    score = parse_i64(RocJson.get_string_or(ch, "score", ""))
+    banked = parse_i64(RocJson.get_string_or(ch, "banked", ""))
+    tries = RocJson.get_digits_u64_or(ch, "tries", 19, 3)
+    streak = RocJson.get_digits_u64_or(ch, "streak", 19, 0)
+    active = RocJson.get_bool_or(ch, "active", Bool.False)
+    valid = set >= 1 and round >= 1 and round <= 5 and tries <= 3 and streak <= 5 and score.ok and banked.ok and (!active or tries >= 1)
+    if valid {
+        { active, set, round, score: score.value, banked: banked.value, tries, streak, hint_used: RocJson.get_bool_or(ch, "hint_used", Bool.False) }
+    } else {
+        { active: Bool.False, set: 0, round: 0, score: 0, banked: 0, tries: 3, streak: 0, hint_used: Bool.False }
+    }
 }
 
 restore_replica : RocJson -> Replica
@@ -1213,7 +1526,7 @@ parse_export_stamp = |raw| {
     minute = digits(bytes, 11, 2)
     second = digits(bytes, 13, 2)
     date = { year: year.value, month: month.value, day: day.value }
-    shape_ok = List.len(bytes) == 16 and byte_at(bytes, 8) == 84 and byte_at(bytes, 15) == 90
+    shape_ok = List.len(bytes) == 16 and RocText.byte_at(bytes, 8) == 84 and RocText.byte_at(bytes, 15) == 90
     digits_ok = year.ok and month.ok and day.ok and hour.ok and minute.ok and second.ok
     if !shape_ok or !digits_ok or !Recurrence.is_valid_date(date) or hour.value > 23 or minute.value > 59 or second.value > 59 {
         Err(Invalid)
@@ -1259,14 +1572,12 @@ bytes_lt = |a, b, idx| {
     } else if idx >= List.len(a) {
         Bool.True
     } else {
-        x = byte_at(a, idx)
-        y = byte_at(b, idx)
+        x = RocText.byte_at(a, idx)
+        y = RocText.byte_at(b, idx)
         if x < y { Bool.True } else if x > y { Bool.False } else { bytes_lt(a, b, idx + 1) }
     }
 }
 
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
 
 # A model has fixed shallow nesting and validated numeric fields. Refuse
 # to return a replacement document if those invariants ever change.
@@ -1281,6 +1592,7 @@ json_field = |obj, key| match RocJson.get(obj, key) {
     Ok(value) => value
     Err(_) => RocJson.Null
 }
+
 
 json_array_or : RocJson, Str -> List(RocJson)
 json_array_or = |obj, key| match RocJson.get(obj, key) {
@@ -1512,9 +1824,11 @@ expect {
     })
 }
 
+
 # Dot-separated component boundaries must survive punctuation in a namespace or item.
 expect task_uid("a.b", "c", "d") != task_uid("a", "b", "c.d")
 expect task_uid("a", "b", "task:1") != task_uid("a", "b", "task+58+1")
+
 
 # Oracle: filtering changes presentation only. The live projection excludes
 # removed text and other lists, and deleting the selection keeps saves valid.
@@ -1667,3 +1981,109 @@ expect {
     and !Line.has_escape(g)
 }
 
+
+
+# Challenge oracle: button row and goal/score/round/tries/streak HUD are in
+# both views, and every set's answers worked out by hand from the scenario
+# in its question text (set 1: 8-3, 7+2, 2+3, 15-6, 9-3-2; set 2: 24-9,
+# 11+8, 30-12+5, 6+4+9, 23-4-5+6; set 3: 36-14, 13+11+0, 48-19+7-2,
+# 23+8-3, 37-6-9+10-4).
+expect {
+    Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Help]")
+    and Str.contains(view(init(0)), "Goal: 300")
+    and Str.contains(view(init(0)), "Score: 0")
+    and Str.contains(view(init(0)), "Round: 0/5")
+    and Str.contains(view(init(0)), "Tries: 3")
+    and Str.contains(view(init(0)), "Streak: 0")
+    and Str.contains(stdio_view(init(0)), "[Challenge] [Hint] [Next] [Help]")
+    and List.map([1, 2, 3, 4, 5], |r| challenge_answer(1, r)) == [5, 9, 5, 9, 4]
+    and List.map([1, 2, 3, 4, 5], |r| challenge_answer(2, r)) == [15, 19, 23, 19, 20]
+    and List.map([1, 2, 3, 4, 5], |r| challenge_answer(3, r)) == [22, 24, 34, 28, 28]
+}
+
+# Challenge oracle: set 1 played to a win, all first-try (one as a bare
+# number), so scoring is 100+110+120+130+140 with the streak bonus = 600,
+# WIN, grade S; the lists are untouched, and next banks the 600 and starts
+# the harder set 2 (whose first answer is 15).
+expect {
+    c1 = update(init(0), 1, "challenge")
+    c2 = update(c1, 1, "5")
+    c3 = update(c2, 1, "answer 9")
+    c4 = update(c3, 1, "answer 5")
+    c5 = update(c4, 1, "answer 9")
+    c6 = update(c5, 1, "answer 4")
+    n1 = update(c6, 1, "next")
+    n2 = update(n1, 1, "answer 15")
+    c1.challenge_active and c1.challenge_round == 1
+    and c2.challenge_score == 100 and c3.challenge_score == 210
+    and c4.challenge_score == 330 and c5.challenge_score == 460
+    and c6.challenge_score == 600 and !c6.challenge_active
+    and List.any(challenge_lines(c6), |l| Str.contains(l, "WIN"))
+    and List.any(challenge_lines(c6), |l| Str.contains(l, "Grade: S"))
+    and digest(current_ops(c6)) == ""
+    and restore(snapshot(c6)) == c6
+    and n1.challenge_active and n1.challenge_set == 2 and n1.challenge_round == 1
+    and n1.challenge_score == 0 and n1.challenge_banked == 600
+    and n2.challenge_score == 100 and n2.challenge_round == 2
+}
+
+# Challenge oracle: second-try scores 60, third-try scores 30 plus the
+# 10-point streak bonus, the last try raises DANGER, and hint costs 25
+# once per round (even from zero), gives a range and a first step rather
+# than the answer, and uses no try.
+expect {
+    s1 = update(init(0), 1, "challenge")
+    s2 = update(s1, 1, "hint")
+    c1 = update(init(0), 1, "challenge")
+    w1 = update(c1, 1, "answer 999")
+    a1 = update(w1, 1, "answer 5")
+    h1 = update(a1, 1, "hint")
+    h2 = update(h1, 1, "hint")
+    w2 = update(h2, 1, "answer 999")
+    w3 = update(w2, 1, "answer 999")
+    a2 = update(w3, 1, "answer 9")
+    s2.challenge_score == -25 and s2.challenge_hint_used
+    and w1.challenge_tries == 2 and a1.challenge_score == 60 and a1.challenge_streak == 1
+    and h1.challenge_score == 35 and h1.challenge_tries == 3
+    and Str.contains(h1.last_msg, "between 4 and 14")
+    and h2.challenge_score == 35
+    and w3.challenge_tries == 1
+    and List.any(challenge_lines(w3), |l| Str.contains(l, "DANGER"))
+    and Str.contains(w3.last_msg, "DANGER")
+    and a2.challenge_score == 75 and a2.challenge_round == 3
+}
+
+# Challenge oracle: losing every round (3 wrong answers each) ends below
+# the goal after round 5 with the LOSE banner and grade D; next still
+# banks the score and starts set 2, and next during a set is refused.
+expect {
+    c1 = update(init(0), 1, "challenge")
+    early = update(c1, 1, "next")
+    w = run(c1, ["answer 999", "answer 999", "answer 999", "answer 999", "answer 999", "answer 999", "answer 999", "answer 999", "answer 999", "answer 999", "answer 999", "answer 999", "answer 999", "answer 999", "answer 999"])
+    n1 = update(w, 1, "next")
+    early.challenge_active and early.challenge_round == 1
+    and !w.challenge_active and w.challenge_round == 5 and w.challenge_score == 0
+    and List.any(challenge_lines(w), |l| Str.contains(l, "LOSE"))
+    and List.any(challenge_lines(w), |l| Str.contains(l, "Grade: D"))
+    and Str.contains(w.last_msg, "LOSE")
+    and n1.challenge_active and n1.challenge_set == 2 and n1.challenge_banked == 0
+}
+
+# Challenge oracle: a mid-challenge snapshot carries the challenge object
+# and round-trips exactly alongside the lists; with no challenge started
+# the snapshot has no challenge field (byte-identical to the legacy form)
+# and a legacy snapshot restores inactive.
+expect {
+    m = run(init(0), ["add m1 Milk", "check m1", "challenge", "answer 5", "hint", "answer 999"])
+    legacy = snapshot(run(init(0), ["add m1 Milk"]))
+    Str.contains(snapshot(m), "\"challenge\"")
+    and restore(snapshot(m)) == m
+    and snapshot(restore(snapshot(m))) == snapshot(m)
+    and !Str.contains(legacy, "challenge")
+    and !Str.contains(snapshot(init(0)), "challenge")
+    and restore(legacy).challenge_set == 0
+    and !restore(legacy).challenge_active
+    and digest(current_ops(restore(legacy))) == "m1|todo|Milk| |---"
+    and update(init(0), 1, "5").last_msg == "ERROR: unknown_command 5"
+    and update(init(0), 1, "answer 5").last_msg == "No challenge round is active. Type challenge to start."
+}

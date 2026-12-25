@@ -149,7 +149,7 @@ wants = |model| {
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     trimmed = trim_bytes(Str.to_utf8(raw_ev))
-    if byte_at(trimmed, 0) == 123 {
+    if RocText.byte_at(trimmed, 0) == 123 {
         handle_host_event(model, raw_ev)
     } else {
         cmd = Line.parse_line(raw_ev)
@@ -826,12 +826,6 @@ min_u64 = |a, b| if a < b { a } else { b }
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
 
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-is_blank : U8 -> Bool
-is_blank = |b| b == 32 or b == 9 or b == 10 or b == 13
-
 trim_bytes : List(U8) -> List(U8)
 trim_bytes = |bytes| {
     len = List.len(bytes)
@@ -841,10 +835,10 @@ trim_bytes = |bytes| {
 }
 
 trim_start : List(U8), U64, U64 -> U64
-trim_start = |bytes, idx, len| if idx < len and is_blank(byte_at(bytes, idx)) { trim_start(bytes, idx + 1, len) } else { idx }
+trim_start = |bytes, idx, len| if idx < len and RocText.is_space(RocText.byte_at(bytes, idx)) { trim_start(bytes, idx + 1, len) } else { idx }
 
 trim_end : List(U8), U64, U64 -> U64
-trim_end = |bytes, end, floor| if end > floor and is_blank(byte_at(bytes, end - 1)) { trim_end(bytes, end - 1, floor) } else { end }
+trim_end = |bytes, end, floor| if end > floor and RocText.is_space(RocText.byte_at(bytes, end - 1)) { trim_end(bytes, end - 1, floor) } else { end }
 
 digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
 digits = |bytes, start, count| {
