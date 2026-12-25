@@ -20,7 +20,7 @@ Declared in `app.toml` (`id = "tide-lines"`, `version = "0.1.0"`, `primary_genre
 
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, `wasm_bundle = "web/tide-lines-web.wasm"`), `roc-stdio` (`stdio/main.roc`)
 - **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["players"]`
-- **Host capability subscription (`wants`) & tests:** `game/Game.roc` unconditionally emits `{"v":1,"subscribe":["players"],"requests":[]}` and defines 12 inline `expect` checks.
+- **Host capability subscription (`wants`) & tests:** `game/Game.roc` unconditionally emits `{"v":1,"subscribe":["players"],"requests":[]}` and defines 15 inline `expect` checks.
 
 ## Build and test
 
