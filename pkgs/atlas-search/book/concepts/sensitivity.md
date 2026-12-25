@@ -135,13 +135,16 @@ When several classification records cover one chunk, the effective
 classification composes conservatively: the sensitivity is the maximum
 over the records, and an exclusion, once recorded by any of them, sticks.
 
-The Worker surface pins its side of this in code, not configuration: its
-ceiling (`personal`) and disclosure context (`hosted-per-user`) are
-compile-time constants with no request field, header, or environment
-variable able to change them, and it verifies the service's reported
-effective ceiling before any result is allowed into its cache — a result
-computed above `personal` can never be cached, let alone served. That
-surface is covered in [The service and the Worker](service-and-worker.md).
+The Worker surface pins its upper bound and disclosure context in code:
+`hosted-per-user` and the `personal` ceiling cap are compile-time pins.
+REST `/v1/search` always sends `personal`, while `/mcp` defaults to
+`personal` unless the optional `AGENT_POLICY` secret (`src/mcp_policy.ts`)
+narrows an agent to `shareable` and/or restricts `corpora` (#8625, #16880),
+failing closed when malformed. No request field or header can raise a
+caller above its configured policy or `personal`, and the Worker verifies
+the service's reported `effective_ceiling` and `effective_corpora` before
+any result is allowed into its cache. That surface is covered in
+[The service and the Worker](service-and-worker.md).
 
 ## The classification machinery
 
