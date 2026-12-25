@@ -25,11 +25,17 @@ In addition to `shoe`, `clothing`, `example`, `help`, and `reset`, `core/App.roc
 | `undo` / `redo`                                                 | Step backward or forward through workspace state                                                   |
 | `export csv\|md\|json\|graph`                                   | Export workspace history in CSV, Markdown, JSON, or graph format                                   |
 
-`core/App.roc` includes 25 inline `expect` tests covering conversions, validation, charts, snapshots, and workspace commands.
+## Challenge arcade
+
+Type `challenge` (or press `[Challenge]` in the button row shown in every view: `[Challenge] [Next] [Hint] [Help] [Reset]`) to start a deterministic 5-round size quiz. Each round poses a concrete scenario — for example, round 1 asks for the EU size of a US men's 9 — and you play it with `answer <size>` (for example `answer 42.5`). Rounds escalate from 100 to 300 points, with a streak bonus of 25 points per consecutive win already banked (a perfect run scores 1250). A wrong answer loses the round, breaks the streak, costs 50 points, and shows a `DANGER` warning with the correct answer; a malformed answer is free. `hint` reveals the conversion formula for the live round for 30 points, once per round. `next` advances after a verdict (it also starts a run from idle, and warns instead of skipping a live round). After round 5 the run finishes with a grade: S/A/B/C/D for 5/4/3/2/fewer wins. While a round is live the converter, charts, and `example` are locked so the answer cannot simply be looked up; the goal/score line and button row stay visible in the view throughout. `challenge` restarts a fresh run at any time, and `reset` clears everything.
+
+Challenge state survives snapshots: an idle snapshot keeps the legacy plain-text format exactly (the last accepted `shoe` or `clothing` command), while a live or finished run appends a canonical `#ch round score streak wins losses hints phase hint_used ok ~message` tape after the calculator words, which `restore` validates and replays to rebuild the run exactly. Legacy and malformed snapshots behave as before.
+
+`core/App.roc` includes 33 inline `expect` tests covering conversions, validation, charts, snapshots, workspace commands, and the challenge arcade (start/lock, correct and wrong answers, escalation, hints, snapshot round-trip, and full win/lose paths).
 
 ## Hosts and checks
 
-Use `example` (runs `shoe men 9`), `help`, or `reset` to start over. A host can save the snapshot string, which stores the last accepted `shoe` or `clothing` command in plain text (`restore` replays valid prefixed commands and falls back to the initial state otherwise).
+Use `example` (runs `shoe men 9`), `help`, or `reset` to start over. A host can save the snapshot string, which stores the last accepted `shoe` or `clothing` command in plain text, plus the `#ch ...` challenge tape when a run is live or finished (`restore` replays valid prefixed commands and falls back to the initial state otherwise).
 
 - **Identity & program:** `id = "shoe-size-convert"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`
 - **Route:** `/shoe-size-convert` (`[interfaces.web] mode = "adapter"`)
