@@ -78,7 +78,7 @@ input:focus-visible,
 a:focus-visible {
   outline: 3px solid var(--hot);
 }
-a {
+a:where(:not(#id-appearance *)) {
   color: var(--mint);
 }
 #hud,
@@ -1259,8 +1259,8 @@ html[data-id-theme][data-id-theme]
   :where(button:active, .active, .control-prefs > div button:last-child, .cabinet-scores button[aria-pressed="true"]) {
   color: #18132c;
 }
-html[data-id-theme] body[data-shell-mode="super"] a:not(.button, .logo, .brand, .primary, .home, .active),
-html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .active) {
+html[data-id-theme] body[data-shell-mode="super"] a:not(.button, .logo, .brand, .primary, .home, .active):where(:not(#id-appearance *)),
+html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .active):where(:not(#id-appearance *)) {
   color: var(--mint);
 }
 html[data-id-theme] body[data-shell-mode="super"] :is(a.cabinet-watch-runs, a.cabinet-drawer-runs),
