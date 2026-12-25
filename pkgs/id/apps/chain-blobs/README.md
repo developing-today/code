@@ -19,7 +19,7 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 columns) line-mode design suppor
 
 `app.toml` declares app ID `chain-blobs` (`name = "Chain Blobs"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "puzzle", "replay-overlay"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/chain-blobs` (`mode = "adapter"`, `wasm_bundle = "web/chain-blobs-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
 
-`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` and carries 40 inline `expect` checks.
+`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` and carries 52 inline `expect` checks.
 
 ## Mechanics
 
@@ -31,8 +31,11 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 columns) line-mode design suppor
 - **Modes**:
   - `stage` (default): Stages `1..5` with 0, 4, 8, 12, and 16 nuisance stones and clear score targets (`80`, `160`, `280`, `400`, `600`). Clear all stones and reach the target score to win.
   - `endless`: Empty well with no target score cap.
-  - `fever`: Pre-built sequential 3-chain stair pattern with an adjacent nuisance stone. Dropping the opening pair into column 4 (`right`, `right`, `drop`) triggers `1x -> 4x -> 8x` (`535` pts, `12` colored pops, `1` stone cleared).
-- **Top-Out**: Game ends with `phase = "lost"` when column `2`, row `0` is occupied after cascades settle.
+  - `fever`: Pre-built sequential 3-chain stair pattern with an adjacent nuisance stone. The seed varies it (odd seeds mirror the well, colors rotate by `seed % 4`, and the opening pair rotates with the board), so a memorised drop from one seed does not solve every seed. Clear the stone with a 2+ chain and reach 500 pts to win.
+- **Top-Out**: Game ends with `phase = "lost"` when the spawn cells (column `2`, rows `0-1`) are blocked after cascades settle. A `DANGER` warning shows when the settled stack reaches row `3` or higher.
+- **GOAL, Buttons, Grade**: Every board view carries a `GOAL:` line (stones left + score progress, or endless grade thresholds) and a declared, state-aware `Buttons:` row whose labels are exactly commands that work when typed in that state (moves in play, `[resume]` while paused, `[next] [reset] [help]` after a clear/top-out). Completion shows an S-F grade from the hint-adjusted score (target modes grade against the target, a 3+ chain clear is an S; endless: C 300, B 600, A 1000, S 1500).
+- **Hints**: `hint` runs the greedy simulation but is paid and capped: 25 pts per hint, max 3 per board. Paid from score when possible; any shortfall becomes hint debt repaid from future lock gains (and settled against the score at a terminal lock), so it lowers score/grade without making a clear unreachable. Refused hints (past the cap, no legal drop, paused, game over) are not charged.
+- **Progression**: `next` after a stage clear advances a stage; after stage 5 or a Fever clear it escalates to fast endless (stage-5 gravity, 2 rows per tick); after a top-out it retries the same mode/stage. `reset` restarts the same seed/mode/stage, archiving a live attempt and keeping the overlay record and tape.
 - **Multi-Attempt Replay Overlay**: Stage clears, top-outs, and mid-run board switches archive attempts into `id-replay-overlay` with full frame history and failure markers.
 
 ## Controls
@@ -48,12 +51,16 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 columns) line-mode design suppor
 | `tick`                       | Host gravity: pair falls 1 row (2 rows at stage 3+ or 20+ pieces), locks when blocked; spawn blockage (col 2 rows 0–1) is top-out |
 | `stage <1..5>`               | Switch to `stage` mode and load stage `1..5`                           |
 | `mode endless\|fever\|stage` | Switch game mode                                                       |
-| `hint`                       | Run greedy simulation over all `(col, dir)` drops and report best move |
-| `seed <n>`                   | Re-seed deterministically (`n % 1000000`)                              |
-| `reset`                      | Reset for the current seed                                             |
+| `hint`                       | Best drop by greedy simulation: -25 pts, max 3/board, debt at 0        |
+| `pause` / `p` / `resume`     | Toggle / clear pause (tick and moves frozen while paused)              |
+| `next`                       | After clear: next stage / fast endless; after top-out: retry           |
+| `seed <n>`                   | Re-seed deterministically (`n % 1000000`), keeping mode/stage          |
+| `reset`                      | Restart same seed/mode/stage, keeping the attempt record               |
 | `replay`                     | Toggle ASCII replay overlay summary (`id.replay-overlay/v1`)           |
 | `records`                    | Toggle raw JSON export (`program` and `stdio_program`)                 |
 | `help` / `?`                 | Toggle help screen                                                     |
+
+Input is canonicalised before dispatch and before tape recording: case-insensitive, bracketed button labels (`[rot]`, `[<]`, ...), one-letter aliases, and `hard drop` / `soft drop` all fold to the plain verb. Extra words, empty input, unknown commands, and mistimed commands (moves after a clear, `next` mid-run, moves while paused) get an explanatory notice and change nothing else.
 
 ## Export & Save Schemas
 
@@ -62,14 +69,14 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 columns) line-mode design suppor
 Emits a single valid JSON object containing:
 
 - `app_id`: `"chain-blobs"`
-- `seed`, `mode`, `stage`, `phase`, `score`, `max_chain`, `pops`, `nuisance_left`, `nuisance_cleared`, `pieces_locked`
+- `seed`, `mode`, `stage`, `phase`, `paused`, `score`, `max_chain`, `pops`, `nuisance_left`, `nuisance_cleared`, `pieces_locked`, `hints_used`, `hint_debt`, `grade`
 - `replay_overlay`: canonical `id.replay-overlay/v1` timeline JSON from `Overlay.encode_json`
 - `app_result`: `{ "app_id": "chain-blobs", "result_kind": "score", "players": ["p1"], "score": <score>, "outcome": <phase>, "summary": ... }`
 
 ### Canonical Snapshot / Restore
 
-`snapshot` emits `CB1:<seed>:<count>:<semicolon_separated_commands>`.
-`restore` strictly validates the `CB1` tag, canonical decimal `seed` (`< 1000000`) and `count`, replays every command from `init(seed)`, and verifies `snapshot(replayed) == raw`. Any malformed or tampered input falls back to `init(0)`.
+`snapshot` emits `CB1:<seed>:<count>:<semicolon_separated_commands>` (tape bound 960 entries; consecutive host ticks merge into one `tick <n>` entry).
+`restore` strictly validates the `CB1` tag, canonical decimal `seed` (`< 1000000`) and `count`, replays every command from `init(seed)`, and verifies the replayed tape canonicalises to the recorded tape. Legacy tapes holding alias verbs (`l`, `cw`, `space`, `?`, ...) or unmerged ticks still restore, with their original tape preserved verbatim so their snapshot bytes are unchanged. A forged tape containing a bare `seed` entry is rejected. Any malformed or tampered input falls back to `init(0)`.
 
 ## Verification
 
@@ -82,12 +89,11 @@ roc check pkgs/id/apps/chain-blobs/stdio/main.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app chain-blobs
 ```
 
-## Verified Fever 3-Chain Run (Seed 0)
+## Fever Mode
 
-Verified by `expect` tests #23, #29, and #33 in `game/Game.roc`:
-
-| Step | Command                  | Result                                                                                                                                                                                |
-| ---- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0    | `mode fever`             | 3-chain stair ready; 1 stone `#` at `(5,10)`; `active = (Red, Yellow)` at `(2,1)` `Up`                                                                                                |
-| 1    | `hint`                   | `Hint: col 4, rot Up (+535, 3-chain).`                                                                                                                                                |
-| 2    | `right`, `right`, `drop` | `1x`: 4 Red + 1 `#` (`55`); `4x`: 4 Green (`160`); `8x`: 4 Blue (`320`). Total `535`, `max_chain = 3`, `pops = 12`, `phase = won`, attempt recorded as `cleared` in `replay_overlay`. |
+Fever boards are seed-variant (see Mechanics) and deliberately not
+documented move-by-move here: finding the trigger column is the puzzle,
+and the paid `hint` is the in-game way to buy that information. Inline
+`expect` tests cover full Fever clears to completion on multiple seeds
+through the real input path, plus a top-out loss, `next` progression,
+and snapshot round-trips of the whole run.
