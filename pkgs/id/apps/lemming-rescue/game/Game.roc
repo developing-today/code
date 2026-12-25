@@ -481,8 +481,8 @@ expect {
     won.phase == "won" and won.saved == 10 and won.lost == 0 and won.beats == 61 and won.skills == [2, 0, 1, 2] and score(won) == 1339
 }
 expect {
-    won = play(init(1), "x...........u...........f.ddu....af..dg...................dddg.........")
-    won.phase == "won" and won.saved == 9 and won.lost == 1 and won.beats == 57 and score(won) == 1183
+    won = play(init(1), "x...........u...........f.ddu....af..dg...................dddg............")
+    won.phase == "won" and won.saved == 9 and won.lost == 1 and won.beats == 60 and score(won) == 1180
 }
 expect board(init(2)) == "====================\n=..................=\n=H.................=\n=#####.............=\n=....#.............=\n=....#.....######..=\n=....#.....#....#..=\n=....#.....#.E..#..=\n=....#~~~~~######..=\n===================="
 expect {
