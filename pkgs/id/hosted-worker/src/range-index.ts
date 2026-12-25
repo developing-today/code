@@ -28,6 +28,9 @@ export interface RangeIndexSource {
    * source has it, a flight reads only the buckets its compared
    * ranges reach, not every bucket. */
   rangeBucketsWithin?(from: string | null, to: string | null): RangeBucket[];
+  /** The count and fingerprint of every bucket together (#31302). When
+   * a source keeps it, the whole-range fingerprint costs one read. */
+  rangeTotal?(): { count: number; fp: readonly number[] };
 }
 
 /** The author a range bound names, padded with zero bytes: every key
@@ -181,6 +184,8 @@ export class IndexedRangeParty {
 
   /** The whole key space as one fingerprint range. */
   fullRange(): RangeEntry {
+    const total = this.source.rangeTotal?.();
+    if (total !== undefined) return { upper: null, mode: { t: "fp", fp: fpBytes(total.fp), count: total.count } };
     const fp = new Uint8Array(16);
     let count = 0;
     for (const b of this.source.rangeBuckets()) {
@@ -193,6 +198,17 @@ export class IndexedRangeParty {
   /** Answers a flight as `RangeParty.respond` does, from the index.
    * The flight's bounds must already be checked. */
   respond(msg: RangeEntry[], params: RangeParams, learned: Set<string>): RangeEntry[] {
+    // #31302: a peer already in sync opens with one fingerprint over
+    // the whole key space; the kept total answers it with no bucket read.
+    const only = msg.length === 1 ? msg[0] : undefined;
+    if (only !== undefined && only.upper === null && only.mode.t === "fp" && this.source.rangeTotal) {
+      const total = this.source.rangeTotal();
+      const theirs = only.mode;
+      const fp = fpBytes(total.fp);
+      if (total.count === theirs.count && fp.every((v, i) => v === theirs.fp[i])) {
+        return [{ upper: null, mode: { t: "skip" } }];
+      }
+    }
     const within = this.source.rangeBucketsWithin?.bind(this.source);
     const buckets =
       within === undefined
@@ -338,7 +354,6 @@ export class IndexedRangeParty {
     }
     return out;
   }
-
 }
 
 /** A store whose reads are asynchronous (the D1 store, #29782 slice 3). */

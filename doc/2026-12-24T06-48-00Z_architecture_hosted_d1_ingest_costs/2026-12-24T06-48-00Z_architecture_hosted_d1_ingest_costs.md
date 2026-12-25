@@ -121,3 +121,8 @@ Measured locally on node:sqlite, the same engine. One accepted event costs about
 - A WebSocket session used to rewrite its sync watermark after every message, with every author in it: 83 ms and a 3.3 MB row per message at 20,000 authors. It now rewrites only when the heads changed, using a trigger-kept heads version, and otherwise only refreshes its timestamp (#30570). The watermark is stored one row per author, and a persist writes only the authors that changed (#30594), so the 8 MB row limit, which would have stopped sync at about 48,000 authors, no longer applies.
 - The server refused a HELLO or RESUME naming more than 256 heads, so a device holding more authors could not sync over WebSocket at all. The 1 MiB message cap is now the bound, and the peer's announced heads, which nothing read, are no longer stored in the session state (#30580).
 - Still open: the server's own HELLO frame lists every author. At about 165 bytes a head it reaches the native client's 16 MiB frame limit near 100,000 authors. Each WebSocket batch ack also still lists every fork.
+
+## 2026-12-25T03-40-00Z Update: in-sync sessions and the batch ack
+
+- The opening range flight of a session that is already in sync is answered from one kept row, the count and XOR fingerprint of the whole bucket table, kept by triggers on the bucket table (#31302). Locally, at 20,000 authors, an in-sync open went from 113 ms to 0.06 ms. A peer that is behind still reads buckets, only for the spans it compares (#30223).
+- Each WebSocket batch ack now names only the conflicts of the batch's own authors (#30972), so the last cliff listed in the previous update is gone.
