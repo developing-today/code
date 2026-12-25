@@ -24,9 +24,9 @@ proptest! {
                 .collect(),
         );
 
-        let encoded = encode_canonical(&value).unwrap();
-        let decoded = decode_canonical(&encoded).unwrap();
-        prop_assert_eq!(encode_canonical(&decoded).unwrap(), encoded);
+        let encoded = encode_canonical(&value)?;
+        let decoded = decode_canonical(&encoded)?;
+        prop_assert_eq!(encode_canonical(&decoded)?, encoded);
 
         let Value::Map(entries) = decoded else {
             prop_assert!(false, "map encoding decoded to a non-map value");
@@ -34,7 +34,7 @@ proptest! {
         };
         let mut previous: Option<Vec<u8>> = None;
         for (key, _) in entries {
-            let key_bytes = encode_canonical(&key).unwrap();
+            let key_bytes = encode_canonical(&key)?;
             if let Some(previous) = &previous {
                 prop_assert!(previous < &key_bytes, "decoded map keys are not strictly ordered");
             }
