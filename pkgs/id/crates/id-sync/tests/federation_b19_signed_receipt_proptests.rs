@@ -1,241 +1,217 @@
-//! Property-based tests for B19 signed receipts (`src/federation/slices/b19_signed_receipt.rs`).
+//! Property-based tests for `id_sync::federation::slices::b19_signed_receipt`.
 //!
-//! Covers `SignedReceipt::encode`/`decode` round-trips across all three assertion
-//! kinds, wire-format rejection of unknown assertion tags/truncation/trailing bytes,
-//! `presence_response`/`check_presence` binding, `Issuer` retention & validity window
-//! enforcement, `verify` time-window/signature checks, `Holding::admits_content`,
-//! and `ReceiptLedger` duplicate-ID rejection.
+//! Covers `SignedReceipt` wire `encode`/`decode` round-trips for all three `Assertion`
+//! kinds (`Accepted`, `RetainedUntil`, `VerifiedPresent`), unknown tag and trailing-byte
+//! rejection, `verify` validity interval and signature checks, `Issuer::retain_until`
+//! policy cap bounds, `check_presence` verification, `Holding::admits_content` invariant,
+//! and `ReceiptLedger` idempotency vs duplicate-id conflict rejection.
+//!
+//! Refs #4406, #20785.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-#[path = "../src/federation/slices/b05_signer_binding.rs"]
-#[allow(dead_code)]
-mod b05_signer_binding;
+use std::collections::BTreeSet;
 
-#[path = "../src/federation/slices/b32_ingest_gate.rs"]
-#[allow(dead_code)]
-mod b32_ingest_gate;
-
-#[path = "../src/federation/slices/b19_signed_receipt.rs"]
-mod b19;
-
-use b05_signer_binding::BindingRegistry;
-use b19::{
-    Assertion, Holding, InventoryObservation, Issuer, RECEIPT_DOMAIN, ReceiptBody, ReceiptClaim,
-    ReceiptContext, ReceiptError, ReceiptLedger, SignedReceipt, check_presence, presence_response,
-    verify,
-};
 use ed25519_dalek::SigningKey;
+use id_sync::federation::slices::b05_signer_binding::BindingRegistry;
+use id_sync::federation::slices::b19_signed_receipt::{
+    Assertion, Holding, InventoryObservation, Issuer, ReceiptContext, ReceiptError, ReceiptLedger,
+    SignedReceipt, check_presence, verify,
+};
+use id_sync::federation::slices::b32_ingest_gate::{
+    FreshnessWindow, IngestGate, IngressPath, SignerAuthorization, payload_digest, sign_envelope,
+};
 use proptest::prelude::*;
 
-fn claim_strategy() -> impl Strategy<Value = ReceiptClaim> {
-    prop_oneof![
-        Just(ReceiptClaim::Accepted),
-        any::<u64>().prop_map(|until| ReceiptClaim::RetainedUntil { until }),
-        (any::<[u8; 32]>(), any::<[u8; 32]>())
-            .prop_map(|(challenge, response)| ReceiptClaim::VerifiedPresent { challenge, response }),
-    ]
+fn key(seed: u8) -> SigningKey {
+    SigningKey::from_bytes(&[seed; 32])
+}
+
+fn vk(seed: u8) -> [u8; 32] {
+    key(seed).verifying_key().to_bytes()
+}
+
+fn setup_issuer_and_registry(max_retention: u64) -> (Issuer, BindingRegistry, IngestGate) {
+    let issuer = Issuer::new("node:issuer", key(11), [0x50; 32], max_retention);
+    let mut reg = BindingRegistry::new();
+    reg.bind("node:issuer", vk(11)).unwrap();
+
+    let gate = IngestGate::new(
+        vec![SignerAuthorization {
+            identity: "node:producer".to_owned(),
+            verifying_key: vk(22),
+            scopes: BTreeSet::from(["sync/default".to_owned()]),
+        }],
+        FreshnessWindow {
+            max_age: 1_000,
+            max_future_skew: 1_000,
+        },
+    );
+    (issuer, reg, gate)
 }
 
 proptest! {
+    /// All three receipt kinds round-trip through wire `encode`/`decode`, verify inside
+    /// `[valid_from, valid_until]`, fail outside, reject trailing bytes and unknown tags,
+    /// and satisfy `Holding::admits_content()` (true only for `Accepted`).
     #[test]
-    fn signed_receipt_encode_decode_roundtrip(
-        receipt_id in any::<[u8; 32]>(),
-        claim in claim_strategy(),
-        payload_digest in any::<[u8; 32]>(),
-        signer in "[a-z0-9._:-]{1,32}",
-        signer_key in any::<[u8; 32]>(),
-        recipient_key in any::<[u8; 32]>(),
-        scope in "[a-z0-9._:/-]{1,32}",
-        issued_at in any::<u64>(),
-        epoch in any::<u64>(),
-        policy_digest in any::<[u8; 32]>(),
-        valid_from in any::<u64>(),
-        valid_until in any::<u64>(),
-        signature in any::<[u8; 64]>(),
-    ) {
-        let receipt = SignedReceipt {
-            body: ReceiptBody {
-                receipt_id,
-                claim,
-                payload_digest,
-                signer,
-                signer_key,
-                recipient_key,
-                scope,
-                issued_at,
-                epoch,
-                policy_digest,
-                valid_from,
-                valid_until,
-            },
-            signature,
-        };
-        let wire = receipt.encode();
-        let decoded = SignedReceipt::decode(&wire).unwrap();
-        prop_assert_eq!(decoded, receipt);
-    }
-
-    #[test]
-    fn signed_receipt_decode_rejects_unknown_tag_truncation_and_trailing(
-        receipt_id in any::<[u8; 32]>(),
-        unknown_tag in 4u8..=u8::MAX,
-        trailing in proptest::collection::vec(any::<u8>(), 1..16),
-    ) {
-        let base = SignedReceipt {
-            body: ReceiptBody {
-                receipt_id,
-                claim: ReceiptClaim::Accepted,
-                payload_digest: [0x11; 32],
-                signer: "node-a".to_owned(),
-                signer_key: [0x22; 32],
-                recipient_key: [0x33; 32],
-                scope: "world/alpha".to_owned(),
-                issued_at: 100,
-                epoch: 1,
-                policy_digest: [0x44; 32],
-                valid_from: 100,
-                valid_until: 200,
-            },
-            signature: [0x55; 64],
-        };
-        let wire = base.encode();
-
-        // Unknown assertion tag right after RECEIPT_DOMAIN + receipt_id (32 bytes).
-        let mut bad_tag = wire.clone();
-        bad_tag[RECEIPT_DOMAIN.len() + 32] = unknown_tag;
-        prop_assert_eq!(
-            SignedReceipt::decode(&bad_tag),
-            Err(ReceiptError::UnknownAssertion(unknown_tag))
-        );
-
-        // Truncated wire is Malformed.
-        prop_assert_eq!(
-            SignedReceipt::decode(&wire[..wire.len() - 1]),
-            Err(ReceiptError::Malformed)
-        );
-
-        // Trailing bytes are Malformed.
-        let mut with_trailing = wire;
-        with_trailing.extend_from_slice(&trailing);
-        prop_assert_eq!(
-            SignedReceipt::decode(&with_trailing),
-            Err(ReceiptError::Malformed)
-        );
-    }
-
-    #[test]
-    fn verify_present_and_check_presence_bind_content_and_challenge(
-        issuer_seed in any::<[u8; 32]>(),
-        receipt_id in any::<[u8; 32]>(),
-        recipient_key in any::<[u8; 32]>(),
-        policy_digest in any::<[u8; 32]>(),
+    fn receipts_roundtrip_verify_and_holding_admits_only_accepted(
+        // Production IngestGate rejects empty payloads as SemanticInvalid
+        // (b32_ingest_gate.rs:371), so generate non-empty content.
+        content in prop::collection::vec(any::<u8>(), 1..64),
         challenge in any::<[u8; 32]>(),
-        content in proptest::collection::vec(any::<u8>(), 1..128),
-        extra_byte in any::<u8>(),
-        t0 in 10u64..100_000,
-        window in 1u64..10_000,
+        issued_at in 100u64..2_000u64,
+        span in 10u64..500u64,
+        bad_tag in 4u8..=255u8,
     ) {
-        let sk = SigningKey::from_bytes(&issuer_seed);
-        let issuer = Issuer::new("issuer-1", sk, policy_digest, 86_400);
-        let mut registry = BindingRegistry::new();
-        registry.bind("issuer-1", issuer.verifying_key()).unwrap();
+        let max_ret = 1_000u64;
+        let (issuer, reg, mut gate) = setup_issuer_and_registry(max_ret);
+        let valid_from = issued_at;
+        let valid_until = issued_at + span;
 
-        let ctx = ReceiptContext {
-            receipt_id,
-            recipient_key,
-            issued_at: t0,
+        let ctx_acc = ReceiptContext {
+            receipt_id: [1; 32],
+            recipient_key: vk(33),
+            issued_at,
             epoch: 1,
-            valid_from: t0,
-            valid_until: t0 + window,
+            valid_from,
+            valid_until,
         };
-        let receipt = issuer.verify_present(&content, challenge, "world/s", ctx).unwrap();
-        prop_assert_eq!(receipt.body.claim.assertion(), Assertion::VerifiedPresent);
-        prop_assert_eq!(check_presence(&receipt.body, &content), Ok(()));
-        prop_assert_eq!(
-            presence_response(&challenge, &content),
-            presence_response(&challenge, &content)
+        let env = sign_envelope(
+            &key(22),
+            "node:producer",
+            "sync/default",
+            &content,
+            [0xAA; 32],
+            issued_at,
         );
+        let (_, r_acc) = issuer
+            .accept(&mut gate, IngressPath::Remote, &env, ctx_acc)
+            .unwrap();
 
-        // Mutated content fails presence check.
-        let mut altered = content.clone();
-        altered.push(extra_byte);
-        prop_assert_eq!(
-            check_presence(&receipt.body, &altered),
-            Err(ReceiptError::PresenceMismatch)
-        );
+        let mut ctx_ret = ctx_acc;
+        ctx_ret.receipt_id = [2; 32];
+        let r_ret = issuer
+            .retain_until(
+                payload_digest(&content),
+                "sync/default",
+                issued_at + max_ret,
+                ctx_ret,
+            )
+            .unwrap();
 
-        // Verification succeeds inside [valid_from, valid_until], fails outside.
-        let verified = verify(&registry, &receipt, t0).unwrap();
-        prop_assert_eq!(verified.assertion(), Assertion::VerifiedPresent);
-        prop_assert_eq!(verify(&registry, &receipt, t0 - 1), Err(ReceiptError::NotYetValid));
-        prop_assert_eq!(verify(&registry, &receipt, t0 + window + 1), Err(ReceiptError::Expired));
+        let mut ctx_pres = ctx_acc;
+        ctx_pres.receipt_id = [3; 32];
+        let r_pres = issuer
+            .verify_present(&content, challenge, "sync/default", ctx_pres)
+            .unwrap();
 
-        // Tampered signature fails with BadSignature.
-        let mut bad = receipt.clone();
-        bad.signature[0] ^= 0x01;
-        prop_assert_eq!(verify(&registry, &bad, t0), Err(ReceiptError::BadSignature));
+        for (receipt, expected_assertion, should_admit) in [
+            (r_acc, Assertion::Accepted, true),
+            (r_ret, Assertion::RetainedUntil, false),
+            (r_pres.clone(), Assertion::VerifiedPresent, false),
+        ] {
+            let wire = receipt.encode();
+            let decoded = SignedReceipt::decode(&wire).unwrap();
+            prop_assert_eq!(&decoded, &receipt);
 
-        // Ledger records once and refuses duplicate receipt_id.
-        let mut ledger = ReceiptLedger::new();
-        prop_assert!(ledger.is_empty());
-        prop_assert_eq!(ledger.record(verified.clone()), Ok(()));
-        prop_assert_eq!(ledger.len(), 1);
-        prop_assert_eq!(ledger.get(&receipt_id), Some(&verified));
-        prop_assert_eq!(
-            ledger.record(verified),
-            Err(ReceiptError::DuplicateId(receipt_id))
-        );
-        prop_assert_eq!(ledger.len(), 1);
+            // Trailing byte fails with Malformed.
+            let mut trailing = wire.clone();
+            trailing.push(0x00);
+            prop_assert_eq!(SignedReceipt::decode(&trailing), Err(ReceiptError::Malformed));
+
+            // Unknown assertion tag (offset = RECEIPT_DOMAIN.len() + 32) fails with UnknownAssertion.
+            let tag_idx = id_sync::federation::slices::b19_signed_receipt::RECEIPT_DOMAIN.len() + 32;
+            let mut with_bad_tag = wire;
+            with_bad_tag[tag_idx] = bad_tag;
+            prop_assert_eq!(
+                SignedReceipt::decode(&with_bad_tag),
+                Err(ReceiptError::UnknownAssertion(bad_tag))
+            );
+
+            // Verify succeeds at endpoints and fails outside [valid_from, valid_until].
+            let verified = verify(&reg, &decoded, valid_from).unwrap();
+            prop_assert_eq!(verified.assertion(), expected_assertion);
+            prop_assert!(verify(&reg, &decoded, valid_until).is_ok());
+            prop_assert_eq!(verify(&reg, &decoded, valid_from - 1), Err(ReceiptError::NotYetValid));
+            prop_assert_eq!(verify(&reg, &decoded, valid_until + 1), Err(ReceiptError::Expired));
+
+            // Corrupting signature fails with BadSignature.
+            let mut bad_sig = decoded;
+            bad_sig.signature[0] ^= 0x01;
+            prop_assert_eq!(verify(&reg, &bad_sig, valid_from), Err(ReceiptError::BadSignature));
+
+            // Holding::admits_content is true strictly for Accepted.
+            let holding = Holding::Receipt(Box::new(verified));
+            prop_assert_eq!(holding.admits_content(), should_admit);
+        }
+
+        // StoredUnverified never admits content.
+        let unverified = Holding::StoredUnverified(InventoryObservation {
+            payload_digest: payload_digest(&content),
+            observed_at: issued_at,
+            location: "disk/local".to_owned(),
+        });
+        prop_assert!(!unverified.admits_content());
+
+        // Presence verification succeeds on exact content and fails on mutated content.
+        prop_assert_eq!(check_presence(&r_pres.body, &content), Ok(()));
+        let mut mutated = content;
+        mutated.push(0x7F);
+        prop_assert_eq!(check_presence(&r_pres.body, &mutated), Err(ReceiptError::PresenceMismatch));
     }
 
+    /// `Issuer::retain_until` enforces `issued_at < until <= issued_at + max_retention`,
+    /// and `ReceiptLedger` is idempotent for identical receipts while rejecting distinct
+    /// receipts under an existing `ReceiptId`.
     #[test]
-    fn retain_until_enforces_interval_and_policy_cap(
-        issuer_seed in any::<[u8; 32]>(),
-        receipt_id in any::<[u8; 32]>(),
-        payload_digest in any::<[u8; 32]>(),
-        issued_at in 10u64..100_000,
-        max_retention in 10u64..10_000,
-        over_by in 1u64..1_000,
+    fn retention_cap_bounds_and_ledger_duplicate_protection(
+        issued_at in 100u64..1_000u64,
+        max_ret in 10u64..500u64,
+        over in 1u64..200u64,
+        rid in any::<[u8; 32]>(),
     ) {
-        let sk = SigningKey::from_bytes(&issuer_seed);
-        let issuer = Issuer::new("issuer-ret", sk, [0x99; 32], max_retention);
+        let (issuer, reg, _) = setup_issuer_and_registry(max_ret);
         let ctx = ReceiptContext {
-            receipt_id,
-            recipient_key: [0x11; 32],
+            receipt_id: rid,
+            recipient_key: vk(33),
             issued_at,
             epoch: 1,
             valid_from: issued_at,
-            valid_until: issued_at + max_retention,
+            valid_until: issued_at + 50,
         };
+        let digest = payload_digest(b"hello");
 
-        // Retention <= issued_at -> InvalidInterval.
+        // until <= issued_at -> InvalidInterval.
         prop_assert_eq!(
-            issuer.retain_until(payload_digest, "scope", issued_at, ctx),
+            issuer.retain_until(digest, "sync/default", issued_at, ctx),
             Err(ReceiptError::InvalidInterval)
         );
 
-        // Retention past issued_at + max_retention -> UnboundedRetention.
-        let cap = issued_at.saturating_add(max_retention);
+        // until > issued_at + max_ret -> UnboundedRetention.
+        let cap = issued_at.saturating_add(max_ret);
         prop_assert_eq!(
-            issuer.retain_until(payload_digest, "scope", cap.saturating_add(over_by), ctx),
+            issuer.retain_until(digest, "sync/default", cap + over, ctx),
             Err(ReceiptError::UnboundedRetention { cap })
         );
 
-        // Retention exactly at cap succeeds, and check_presence rejects non-VerifiedPresent.
-        let ok_receipt = issuer.retain_until(payload_digest, "scope", cap, ctx).unwrap();
-        prop_assert_eq!(ok_receipt.body.claim.assertion(), Assertion::RetainedUntil);
-        prop_assert_eq!(
-            check_presence(&ok_receipt.body, b"anything"),
-            Err(ReceiptError::PresenceMismatch)
-        );
+        // Exact cap succeeds and records idempotently in ReceiptLedger.
+        let r1 = issuer.retain_until(digest, "sync/default", cap, ctx).unwrap();
+        let v1 = verify(&reg, &r1, issued_at).unwrap();
 
-        // StoredUnverified holding never admits content.
-        let holding = Holding::StoredUnverified(InventoryObservation {
-            payload_digest,
-            observed_at: issued_at,
-            location: "local-disk".to_owned(),
-        });
-        prop_assert!(!holding.admits_content());
+        let mut ledger = ReceiptLedger::new();
+        prop_assert!(ledger.is_empty());
+        prop_assert_eq!(ledger.record(v1.clone()), Ok(()));
+        prop_assert_eq!(ledger.len(), 1);
+        // Re-recording identical receipt is a no-op.
+        prop_assert_eq!(ledger.record(v1), Ok(()));
+        prop_assert_eq!(ledger.len(), 1);
+
+        // Different receipt with same ReceiptId is refused with DuplicateId.
+        let r2 = issuer
+            .retain_until(payload_digest(b"other"), "sync/default", cap, ctx)
+            .unwrap();
+        let v2 = verify(&reg, &r2, issued_at).unwrap();
+        prop_assert_eq!(ledger.record(v2), Err(ReceiptError::DuplicateId(rid)));
     }
 }

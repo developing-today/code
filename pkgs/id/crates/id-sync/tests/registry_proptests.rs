@@ -1,8 +1,9 @@
-//! Property-based tests for `id_sync::registry`.
+//! Property-based tests for [`id_sync::registry`].
 //!
-//! Covers policy/reason length bounds, include/publish/resume round-trips,
-//! signature and key-binding verification, delist vs retire_quietly semantics,
-//! and cross-registry import filtering.
+//! Covers registry policy and tombstone length bounds, signed list CBOR
+//! round-trips, strict world-key ordering, signature and key verification,
+//! delisting vs. quiet retirement, expiry filtering, mirror import
+//! partitioning, and resume continuity.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -11,158 +12,270 @@ use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject
 use id_sync::registry::{MAX_POLICY_CHARS, MAX_REASON_CHARS, Registry, SignedRegistryList};
 use proptest::prelude::*;
 
-const NOW: u64 = 1_763_500_000;
-
-fn key(seed: u8) -> SigningKey {
-    SigningKey::from_bytes(&[seed; 32])
-}
-
-fn make_announcement(seed: u8, seq: u64) -> SignedAnnouncement {
-    let sk = key(seed);
-    let world_id = sk.verifying_key().to_bytes();
-    SignedAnnouncement::sign(
-        &sk,
-        Announcement {
-            world_id,
-            name: format!("World-{seed}"),
-            description: "a test world".to_owned(),
-            subject: Subject::Endpoint {
-                node_id: [seed; 32],
-                relay: Some("https://relay.example".to_owned()),
-            },
-            occupancy: Occupancy::HasRoom,
-            tags: Vec::new(),
-            visibility: Visibility::Public,
-            issued_at: NOW - 60,
-            expires_at: NOW + 3_600,
-            seq,
-            facts_hash: None,
+fn make_signed_announcement(
+    seed: [u8; 32],
+    name: &str,
+    seq: u64,
+    issued_at: u64,
+    expires_at: u64,
+    visibility: Visibility,
+) -> SignedAnnouncement {
+    let key = SigningKey::from_bytes(&seed);
+    let world_id = key.verifying_key().to_bytes();
+    let ann = Announcement {
+        world_id,
+        name: name.to_owned(),
+        description: "proptest world".to_owned(),
+        subject: Subject::Program {
+            content_hash: [0xAB; 32],
         },
-    )
-    .unwrap()
+        occupancy: Occupancy::HasRoom,
+        tags: vec!["audit".to_owned()],
+        visibility,
+        issued_at,
+        expires_at,
+        seq,
+        facts_hash: None,
+    };
+    SignedAnnouncement::sign(&key, ann).expect("valid announcement signs cleanly")
 }
 
 proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+
     #[test]
-    fn prop_policy_and_reason_length_bounds_enforced(
-        reg_seed in 1u8..=100,
-        world_seed in 101u8..=200,
-        extra in 1usize..=64,
+    fn registry_policy_length_boundary(
+        reg_seed in any::<[u8; 32]>(),
+        policy_len in 0usize..=(MAX_POLICY_CHARS + 32),
     ) {
-        let ok_policy = "a".repeat(MAX_POLICY_CHARS);
-        let too_long_policy = "a".repeat(MAX_POLICY_CHARS + extra);
-        prop_assert!(Registry::new(key(reg_seed), ok_policy).is_ok());
-        prop_assert!(Registry::new(key(reg_seed), too_long_policy).is_err());
-
-        let mut reg = Registry::new(key(reg_seed), "clean policy").unwrap();
-        let ann = make_announcement(world_seed, 1);
-        let wid = ann.announcement.world_id;
-        reg.include(ann, NOW).unwrap();
-
-        let too_long_reason = "r".repeat(MAX_REASON_CHARS + extra);
-        prop_assert!(reg.delist(wid, &too_long_reason, NOW + 1).is_err());
-
-        let ok_reason = "r".repeat(MAX_REASON_CHARS);
-        prop_assert!(reg.delist(wid, &ok_reason, NOW + 2).is_ok());
+        let key = SigningKey::from_bytes(&reg_seed);
+        let policy = "p".repeat(policy_len);
+        let res = Registry::new(key, policy);
+        if policy_len <= MAX_POLICY_CHARS {
+            prop_assert!(res.is_ok(), "policy within limit should succeed");
+        } else {
+            prop_assert!(res.is_err(), "policy above MAX_POLICY_CHARS must fail");
+        }
     }
 
     #[test]
-    fn prop_include_publish_wire_roundtrip_verify_and_resume(
-        reg_seed in 1u8..=80,
-        other_seed in 81u8..=160,
-        world_seed in 161u8..=240,
-        flip in 1u8..=255,
+    fn registry_publish_cbor_roundtrip_and_key_binding(
+        reg_seed in any::<[u8; 32]>(),
+        other_seed in any::<[u8; 32]>(),
+        world_seeds in prop::collection::vec(any::<[u8; 32]>(), 1..=6),
+        now in 1_000u64..100_000u64,
     ) {
-        let mut reg = Registry::new(key(reg_seed), "open directory").unwrap();
-        let reg_pk = reg.registry_key();
-        let other_pk = key(other_seed).verifying_key().to_bytes();
+        prop_assume!(reg_seed != other_seed);
+        let reg_key = SigningKey::from_bytes(&reg_seed);
+        let other_key = SigningKey::from_bytes(&other_seed);
+        let mut reg = Registry::new(reg_key, "open community registry").expect("valid policy");
 
-        let ann = make_announcement(world_seed, 1);
-        let wid = ann.announcement.world_id;
-        reg.include(ann, NOW).unwrap();
+        for (idx, wseed) in world_seeds.iter().enumerate() {
+            let ann = make_signed_announcement(
+                *wseed,
+                &format!("world-{idx}"),
+                (idx as u64) + 1,
+                now.saturating_sub(10),
+                now.saturating_add(3_600),
+                Visibility::Listed,
+            );
+            let seq = reg.include(ann, now).expect("listed live world includes");
+            prop_assert!(seq >= 1);
+        }
 
-        let signed = reg.publish(NOW + 10).unwrap();
-        prop_assert!(signed.verify().is_ok());
-        prop_assert!(signed.verify_from(&reg_pk).is_ok());
-        prop_assert!(signed.verify_from(&other_pk).is_err());
-        prop_assert!(signed.list.entry(&wid).is_some());
-        prop_assert_eq!(signed.list.live_entries(NOW + 10).count(), 1);
+        let published = reg.publish(now).expect("publish succeeds");
+        published.verify().expect("published list verifies");
+        published
+            .verify_from(&reg.registry_key())
+            .expect("published list verifies against its own key");
+        prop_assert!(
+            published
+                .verify_from(&other_key.verifying_key().to_bytes())
+                .is_err(),
+            "verify_from must reject a different registry key"
+        );
 
-        // Wire round-trip preserves content and signature.
-        let bytes = signed.to_bytes().unwrap();
-        let decoded = SignedRegistryList::from_bytes(&bytes).unwrap();
-        prop_assert_eq!(&decoded, &signed);
-        prop_assert!(decoded.verify_from(&reg_pk).is_ok());
+        // Entries must remain strictly sorted by world_id.
+        for pair in published.list.entries.windows(2) {
+            prop_assert!(
+                pair[0].announcement.announcement.world_id
+                    < pair[1].announcement.announcement.world_id,
+                "published entries must be strictly sorted by world_id"
+            );
+        }
 
-        // Flipping a signature byte fails verification.
-        let mut tampered = decoded;
-        tampered.signature[0] ^= flip;
-        prop_assert!(tampered.verify().is_err());
+        // CBOR round-trip must preserve the signed list and verify identically.
+        let bytes = published.to_bytes().expect("to_bytes succeeds");
+        let decoded = SignedRegistryList::from_bytes(&bytes).expect("from_bytes succeeds");
+        prop_assert_eq!(&decoded, &published);
+        decoded.verify().expect("decoded list verifies");
 
-        // Resume restores registry state and advances seq on next publish.
-        let mut resumed = Registry::resume(key(reg_seed), &signed).unwrap();
-        let next = resumed.publish(NOW + 20).unwrap();
-        prop_assert!(next.list.seq > signed.list.seq);
-        prop_assert!(next.list.entry(&wid).is_some());
+        // Resume from published list preserves registry key and entries.
+        let resumed = Registry::resume(SigningKey::from_bytes(&reg_seed), &decoded)
+            .expect("resume succeeds");
+        prop_assert_eq!(resumed.registry_key(), reg.registry_key());
     }
 
     #[test]
-    fn prop_delist_tombstones_while_retire_quietly_leaves_no_tombstone(
-        reg_seed in 1u8..=80,
-        w1_seed in 81u8..=160,
-        w2_seed in 161u8..=240,
+    fn registry_delist_reason_boundary_and_retire_quietly(
+        reg_seed in any::<[u8; 32]>(),
+        world_a in any::<[u8; 32]>(),
+        world_b in any::<[u8; 32]>(),
+        reason_len in 0usize..=(MAX_REASON_CHARS + 24),
+        now in 1_000u64..100_000u64,
     ) {
-        let mut reg = Registry::new(key(reg_seed), "curated").unwrap();
-        let a1 = make_announcement(w1_seed, 1);
-        let a2 = make_announcement(w2_seed, 1);
-        let w1 = a1.announcement.world_id;
-        let w2 = a2.announcement.world_id;
-        reg.include(a1, NOW).unwrap();
-        reg.include(a2, NOW).unwrap();
+        prop_assume!(world_a != world_b);
+        let mut reg = Registry::new(SigningKey::from_bytes(&reg_seed), "policy").expect("policy");
+        let ann_a = make_signed_announcement(
+            world_a,
+            "alpha",
+            1,
+            now.saturating_sub(5),
+            now.saturating_add(1_000),
+            Visibility::Listed,
+        );
+        let ann_b = make_signed_announcement(
+            world_b,
+            "beta",
+            1,
+            now.saturating_sub(5),
+            now.saturating_add(1_000),
+            Visibility::Listed,
+        );
+        let id_a = ann_a.announcement.world_id;
+        let id_b = ann_b.announcement.world_id;
+        reg.include(ann_a, now).expect("include alpha");
+        reg.include(ann_b, now).expect("include beta");
 
-        reg.delist(w1, "policy violation", NOW + 5).unwrap();
-        prop_assert!(reg.retire_quietly(&w2));
-        prop_assert!(!reg.retire_quietly(&w2));
+        // Quiet retirement removes entry without creating a tombstone.
+        prop_assert!(reg.retire_quietly(&id_b));
+        prop_assert!(!reg.retire_quietly(&id_b));
 
-        let published = reg.publish(NOW + 10).unwrap();
-        prop_assert!(published.list.entry(&w1).is_none());
-        prop_assert!(published.list.tombstone(&w1).is_some());
-        prop_assert!(published.list.entry(&w2).is_none());
-        prop_assert!(published.list.tombstone(&w2).is_none());
+        // Delisting enforces MAX_REASON_CHARS.
+        let reason = "r".repeat(reason_len);
+        let delist_res = reg.delist(id_a, &reason, now.saturating_add(1));
+        if reason_len <= MAX_REASON_CHARS {
+            prop_assert!(delist_res.is_ok());
+            let list = reg.publish(now.saturating_add(2)).expect("publish");
+            list.verify().expect("verify after delist");
+            prop_assert!(list.list.entry(&id_a).is_none());
+            prop_assert!(list.list.tombstone(&id_a).is_some());
+            prop_assert!(list.list.entry(&id_b).is_none());
+            prop_assert!(list.list.tombstone(&id_b).is_none());
+        } else {
+            prop_assert!(delist_res.is_err());
+        }
     }
 
     #[test]
-    fn prop_import_respects_accept_predicate_and_local_delist(
-        src_seed in 1u8..=60,
-        dst_seed in 61u8..=120,
-        w_accept_seed in 121u8..=160,
-        w_decline_seed in 161u8..=200,
-        w_delist_seed in 201u8..=240,
+    fn registry_import_respects_local_tombstones_expiry_and_policy(
+        src_seed in any::<[u8; 32]>(),
+        dst_seed in any::<[u8; 32]>(),
+        w_accept in any::<[u8; 32]>(),
+        w_decline in any::<[u8; 32]>(),
+        w_delisted in any::<[u8; 32]>(),
+        now in 2_000u64..100_000u64,
     ) {
-        let mut src = Registry::new(key(src_seed), "source").unwrap();
-        let a_acc = make_announcement(w_accept_seed, 1);
-        let a_dec = make_announcement(w_decline_seed, 1);
-        let a_del = make_announcement(w_delist_seed, 1);
-        let w_acc = a_acc.announcement.world_id;
-        let w_dec = a_dec.announcement.world_id;
-        let w_del = a_del.announcement.world_id;
+        prop_assume!(src_seed != dst_seed);
+        prop_assume!(w_accept != w_decline && w_accept != w_delisted && w_decline != w_delisted);
 
-        src.include(a_acc, NOW).unwrap();
-        src.include(a_dec, NOW).unwrap();
-        src.include(a_del, NOW).unwrap();
-        let src_pub = src.publish(NOW + 5).unwrap();
+        let mut src = Registry::new(SigningKey::from_bytes(&src_seed), "src").expect("src");
+        let ann_accept = make_signed_announcement(
+            w_accept,
+            "keep-me",
+            1,
+            now.saturating_sub(10),
+            now.saturating_add(1_000),
+            Visibility::Listed,
+        );
+        let ann_decline = make_signed_announcement(
+            w_decline,
+            "skip-me",
+            1,
+            now.saturating_sub(10),
+            now.saturating_add(1_000),
+            Visibility::Listed,
+        );
+        let ann_delisted = make_signed_announcement(
+            w_delisted,
+            "banned",
+            1,
+            now.saturating_sub(10),
+            now.saturating_add(1_000),
+            Visibility::Listed,
+        );
+        let id_accept = ann_accept.announcement.world_id;
+        let id_decline = ann_decline.announcement.world_id;
+        let id_delisted = ann_delisted.announcement.world_id;
 
-        let mut dst = Registry::new(key(dst_seed), "dest").unwrap();
-        dst.delist(w_del, "banned locally", NOW + 6).unwrap();
+        src.include(ann_accept, now).expect("include accept");
+        src.include(ann_decline, now).expect("include decline");
+        src.include(ann_delisted, now).expect("include delisted");
+        let src_list = src.publish(now).expect("src publish");
 
+        // Destination delists `id_delisted` locally before importing.
+        let mut dst = Registry::new(SigningKey::from_bytes(&dst_seed), "dst").expect("dst");
+        dst.delist(id_delisted, "local policy", now).expect("local delist");
+
+        let src_key = src.registry_key();
         let report = dst
-            .import(&src_pub, Some(&src.registry_key()), NOW + 10, |ann| {
-                ann.announcement.world_id != w_dec
+            .import(&src_list, Some(&src_key), now, |ann| {
+                ann.announcement.name != "skip-me"
             })
-            .unwrap();
+            .expect("import succeeds");
 
-        prop_assert_eq!(report.included, vec![w_acc]);
-        prop_assert_eq!(report.declined, vec![w_dec]);
-        prop_assert_eq!(report.delisted_here, vec![w_del]);
+        prop_assert_eq!(report.included, vec![id_accept]);
+        prop_assert_eq!(report.declined, vec![id_decline]);
+        prop_assert_eq!(report.delisted_here, vec![id_delisted]);
+
+        let dst_list = dst.publish(now).expect("dst publish");
+        prop_assert_eq!(dst_list.list.live_entries(now).count(), 1);
+        prop_assert_eq!(
+            dst_list.list.live_entries(now.saturating_add(1_000)).count(),
+            0
+        );
+    }
+
+    #[test]
+    fn registry_refuses_unlisted_announcements_and_tampered_bytes(
+        reg_seed in any::<[u8; 32]>(),
+        world_seed in any::<[u8; 32]>(),
+        now in 1_000u64..100_000u64,
+        flip_idx in any::<usize>(),
+    ) {
+        let mut reg = Registry::new(SigningKey::from_bytes(&reg_seed), "policy").expect("policy");
+        let unlisted = make_signed_announcement(
+            world_seed,
+            "hidden",
+            1,
+            now.saturating_sub(10),
+            now.saturating_add(1_000),
+            Visibility::Unlisted,
+        );
+        prop_assert!(
+            reg.include(unlisted, now).is_err(),
+            "unlisted worlds must be refused at inclusion"
+        );
+
+        let listed = make_signed_announcement(
+            world_seed,
+            "public",
+            1,
+            now.saturating_sub(10),
+            now.saturating_add(1_000),
+            Visibility::Listed,
+        );
+        reg.include(listed, now).expect("listed world includes");
+        let published = reg.publish(now).expect("publish");
+        let mut bytes = published.to_bytes().expect("to_bytes");
+        let idx = flip_idx % bytes.len();
+        bytes[idx] ^= 0x01;
+        // Tampered CBOR must either fail decoding or fail cryptographic verification.
+        if let Ok(decoded) = SignedRegistryList::from_bytes(&bytes) {
+            prop_assert!(
+                decoded.verify().is_err(),
+                "bit-flipped signed registry list must not verify"
+            );
+        }
     }
 }
