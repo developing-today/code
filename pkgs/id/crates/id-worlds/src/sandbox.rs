@@ -4769,7 +4769,10 @@ mod tests {
             TIC_WON.as_bytes(),
             "the restored game is still won"
         );
-        assert_eq!(live.snapshot_via_trait().as_deref(), Some("T2XXXOO----1001XD"));
+        assert_eq!(
+            live.snapshot_via_trait().as_deref(),
+            Some("T2XXXOO----1001XD")
+        );
 
         // A pre-match board must migrate to the same single-win duo state.
         let mut legacy = runner.instantiate(7).unwrap();
@@ -6523,55 +6526,55 @@ mod tests {
         ("tic-tac-toe", GuestCall::View, 100_000), // baseline 5329
         ("tic-tac-toe", GuestCall::Layout, 100_000), // baseline 6265
         ("tic-tac-toe", GuestCall::Records, 1_000_000), // baseline 773719 — match, assists and series (#31741)
-        ("tic-tac-toe", GuestCall::Wants, 100_000),   // baseline 1664
-        ("tic-tac-toe", GuestCall::Snapshot, 100_000), // baseline 769
-        ("tic-tac-toe", GuestCall::Restore, 100_000), // baseline 14204
-        ("roc-screen", GuestCall::Init, 100_000),     // baseline 1573
-        ("roc-screen", GuestCall::Update, 100_000),   // baseline 13141
-        ("roc-screen", GuestCall::View, 200_000),     // baseline 123675
-        ("roc-screen", GuestCall::Layout, 500_000),   // baseline 378384
-        ("roc-screen", GuestCall::Records, 100_000),  // baseline 3217
-        ("roc-screen", GuestCall::Wants, 100_000),    // baseline 904
-        ("roc-screen", GuestCall::Snapshot, 100_000), // baseline 1061
-        ("roc-screen", GuestCall::Restore, 100_000),  // baseline 4129
-        ("roc-grid", GuestCall::Init, 100_000),       // baseline 1585
-        ("roc-grid", GuestCall::Update, 100_000),     // baseline 6150
-        ("roc-grid", GuestCall::View, 500_000),       // baseline 391196
-        ("roc-grid", GuestCall::Layout, 500_000),     // baseline 389763
-        ("roc-grid", GuestCall::Records, 100_000),    // baseline 2232
-        ("roc-grid", GuestCall::Wants, 100_000),      // baseline 1082
-        ("roc-grid", GuestCall::Snapshot, 100_000),   // baseline 1341
-        ("roc-grid", GuestCall::Restore, 100_000),    // baseline 4953
-        ("roc-chat", GuestCall::Init, 100_000),       // baseline 1271
-        ("roc-chat", GuestCall::Update, 200_000),     // baseline 89763
-        ("roc-chat", GuestCall::View, 100_000),       // baseline 5997
-        ("roc-chat", GuestCall::Layout, 100_000),     // baseline 6949
-        ("roc-chat", GuestCall::Records, 100_000),    // baseline 23438
-        ("roc-chat", GuestCall::Wants, 100_000),      // baseline 42766
-        ("roc-chat", GuestCall::Snapshot, 100_000),   // baseline 4767
-        ("roc-chat", GuestCall::Restore, 100_000),    // baseline 7884
-        ("lounge", GuestCall::Init, 100_000),         // baseline 1271
-        ("lounge", GuestCall::Update, 100_000),       // baseline 69255
-        ("lounge", GuestCall::View, 100_000),         // baseline 5550
-        ("lounge", GuestCall::Layout, 100_000),       // baseline 6502
-        ("lounge", GuestCall::Records, 100_000),      // baseline 71278
-        ("lounge", GuestCall::Wants, 300_000),        // baseline 194873
-        ("lounge", GuestCall::Snapshot, 100_000),     // baseline 70261
-        ("lounge", GuestCall::Restore, 100_000),      // baseline 33299
-        ("territory", GuestCall::Init, 100_000),      // baseline 1593
-        ("territory", GuestCall::Update, 100_000),    // baseline 68643
-        ("territory", GuestCall::View, 1_500_000),    // baseline 1134256
-        ("territory", GuestCall::Layout, 1_500_000),  // baseline 1133740
-        ("territory", GuestCall::Records, 100_000),   // baseline 58449
-        ("territory", GuestCall::Wants, 100_000),     // baseline 3375
-        ("territory", GuestCall::Snapshot, 100_000),  // baseline 10713
-        ("territory", GuestCall::Restore, 100_000),   // baseline 23335
-        ("territory-full", GuestCall::Init, 100_000), // baseline 1593
+        ("tic-tac-toe", GuestCall::Wants, 100_000),     // baseline 1664
+        ("tic-tac-toe", GuestCall::Snapshot, 100_000),  // baseline 769
+        ("tic-tac-toe", GuestCall::Restore, 100_000),   // baseline 14204
+        ("roc-screen", GuestCall::Init, 100_000),       // baseline 1573
+        ("roc-screen", GuestCall::Update, 100_000),     // baseline 13141
+        ("roc-screen", GuestCall::View, 200_000),       // baseline 123675
+        ("roc-screen", GuestCall::Layout, 500_000),     // baseline 378384
+        ("roc-screen", GuestCall::Records, 100_000),    // baseline 3217
+        ("roc-screen", GuestCall::Wants, 100_000),      // baseline 904
+        ("roc-screen", GuestCall::Snapshot, 100_000),   // baseline 1061
+        ("roc-screen", GuestCall::Restore, 100_000),    // baseline 4129
+        ("roc-grid", GuestCall::Init, 100_000),         // baseline 1585
+        ("roc-grid", GuestCall::Update, 100_000),       // baseline 6150
+        ("roc-grid", GuestCall::View, 500_000),         // baseline 391196
+        ("roc-grid", GuestCall::Layout, 500_000),       // baseline 389763
+        ("roc-grid", GuestCall::Records, 100_000),      // baseline 2232
+        ("roc-grid", GuestCall::Wants, 100_000),        // baseline 1082
+        ("roc-grid", GuestCall::Snapshot, 100_000),     // baseline 1341
+        ("roc-grid", GuestCall::Restore, 100_000),      // baseline 4953
+        ("roc-chat", GuestCall::Init, 100_000),         // baseline 1271
+        ("roc-chat", GuestCall::Update, 200_000),       // baseline 89763
+        ("roc-chat", GuestCall::View, 100_000),         // baseline 5997
+        ("roc-chat", GuestCall::Layout, 100_000),       // baseline 6949
+        ("roc-chat", GuestCall::Records, 100_000),      // baseline 23438
+        ("roc-chat", GuestCall::Wants, 100_000),        // baseline 42766
+        ("roc-chat", GuestCall::Snapshot, 100_000),     // baseline 4767
+        ("roc-chat", GuestCall::Restore, 100_000),      // baseline 7884
+        ("lounge", GuestCall::Init, 100_000),           // baseline 1271
+        ("lounge", GuestCall::Update, 100_000),         // baseline 69255
+        ("lounge", GuestCall::View, 100_000),           // baseline 5550
+        ("lounge", GuestCall::Layout, 100_000),         // baseline 6502
+        ("lounge", GuestCall::Records, 100_000),        // baseline 71278
+        ("lounge", GuestCall::Wants, 300_000),          // baseline 194873
+        ("lounge", GuestCall::Snapshot, 100_000),       // baseline 70261
+        ("lounge", GuestCall::Restore, 100_000),        // baseline 33299
+        ("territory", GuestCall::Init, 100_000),        // baseline 1593
+        ("territory", GuestCall::Update, 100_000),      // baseline 68643
+        ("territory", GuestCall::View, 1_500_000),      // baseline 1134256
+        ("territory", GuestCall::Layout, 1_500_000),    // baseline 1133740
+        ("territory", GuestCall::Records, 100_000),     // baseline 58449
+        ("territory", GuestCall::Wants, 100_000),       // baseline 3375
+        ("territory", GuestCall::Snapshot, 100_000),    // baseline 10713
+        ("territory", GuestCall::Restore, 100_000),     // baseline 23335
+        ("territory-full", GuestCall::Init, 100_000),   // baseline 1593
         ("territory-full", GuestCall::Update, 1_100_000), // baseline 831551
         ("territory-full", GuestCall::View, 2_100_000), // baseline 1611425
         ("territory-full", GuestCall::Layout, 2_100_000), // baseline 1612121
         ("territory-full", GuestCall::Records, 600_000), // baseline 436803
-        ("territory-full", GuestCall::Wants, 100_000), // baseline 3375
+        ("territory-full", GuestCall::Wants, 100_000),  // baseline 3375
         ("territory-full", GuestCall::Snapshot, 100_000), // baseline 12801
         ("territory-full", GuestCall::Restore, 100_000), // baseline 32317
         ("roc-text-counter", GuestCall::Init, 100_000), // baseline 1203
