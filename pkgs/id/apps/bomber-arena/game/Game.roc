@@ -380,7 +380,7 @@ canon = |key|
     match key {
         "W" | "up" | "^" => "w"
         "A" | "left" | "<" => "a"
-        "S" | "down" | "v" => "s"
+        "S" | "down" => "s"
         "D" | "right" | ">" => "d"
         "X" | "bomb" => "x"
         "V" => "v"
