@@ -1938,10 +1938,10 @@ function createPyxelVm(parsed, maxFuel) {
   const classesByName = new Map();
 
   function spendFuel(n = 1) {
-    fuelUsed += n;
-    if (fuelUsed > fuelBudget) {
+    if (fuelUsed + n > fuelBudget) {
       throw makeError("fuel_exhausted", `exceeded fuel budget (${fuelBudget})`);
     }
+    fuelUsed += n;
   }
 
   function chargeAlloc(n = 1) {
@@ -1995,10 +1995,12 @@ function createPyxelVm(parsed, maxFuel) {
   }
 
   function drawLine(x1, y1, x2, y2, col) {
+    if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) return;
     let ax = Math.trunc(x1);
     let ay = Math.trunc(y1);
     const bx = Math.trunc(x2);
     const by = Math.trunc(y2);
+    spendFuel(Math.max(1, Math.ceil(Math.min(4096, Math.max(Math.abs(bx - ax), Math.abs(by - ay)) + 1) / 4)));
     const dx = Math.abs(bx - ax);
     const dy = -Math.abs(by - ay);
     const sx = ax < bx ? 1 : -1;
@@ -2117,7 +2119,9 @@ function createPyxelVm(parsed, maxFuel) {
   }
 
   function drawText(x, y, s, col) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     const str = pyStr(s);
+    spendFuel(Math.max(1, Math.ceil(str.length * 2)));
     let cx = Math.trunc(x);
     let cy = Math.trunc(y);
     const startX = cx;

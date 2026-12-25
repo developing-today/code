@@ -552,4 +552,58 @@ test("Pyxel R3 hardening: restoreState rejects unreferenced heap entries exceedi
   assert.equal(res.code, "alloc_limit");
 });
 
+test("Pyxel R4 hardening: rectb, line, and text floods halt cleanly with fuel_exhausted (oracle: proportional line/text fuel & <= maxFuelPerFrame)", () => {
+  const cases = [
+    {
+      name: "rectb",
+      body: "for i in range(2000):\n        pyxel.rectb(0, 0, 100000, 100000, i)",
+    },
+    {
+      name: "line",
+      body: "for i in range(2000):\n        pyxel.line(0, 0, 4000, 4000, i)",
+    },
+    {
+      name: "text",
+      body: `for i in range(1000):\n        pyxel.text(0, 0, "${"A".repeat(4000)}", i)`,
+    },
+  ];
+  for (const tc of cases) {
+    const zip = makeTestZip([
+      { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+      {
+        name: "main.py",
+        data: `import pyxel\npyxel.init(256, 256)\ndef u():\n    pass\ndef dr():\n    ${tc.body}\npyxel.run(u, dr)\n`,
+        method: 0,
+      },
+    ]);
+    const a = createPyxelAdapter();
+    assert.equal(a.load(zip).ok, true);
+    const t0 = performance.now();
+    const r = a.runFrame();
+    const elapsed = performance.now() - t0;
+    const fuelUsed = a.getDiagnostics().fuelUsed;
+    assert.equal(r.ok, false, `${tc.name} flood should fail`);
+    assert.equal(r.code, "fuel_exhausted", `${tc.name} flood should hit fuel_exhausted`);
+    assert.ok(fuelUsed <= PYXEL_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame, `${tc.name} fuelUsed ${fuelUsed} exceeded budget`);
+    assert.ok(elapsed < 250, `${tc.name} flood took ${elapsed.toFixed(1)}ms, expected < 250ms`);
+  }
 
+  // Non-finite coordinates are safely ignored without crashing or burning excessive fuel.
+  const nanZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    {
+      name: "main.py",
+      data: "import pyxel\npyxel.init(16, 16)\ndef u():\n    pass\ndef dr():\n    pyxel.line(0, 0, None, 10, 7)\n    pyxel.text('bad', 0, 'HI', 7)\npyxel.run(u, dr)\n",
+      method: 0,
+    },
+  ]);
+  const aNan = createPyxelAdapter();
+  assert.equal(aNan.load(nanZip).ok, true);
+  assert.equal(aNan.runFrame().ok, true);
+
+  // beacon.pyxapp remains well under a small fuel budget.
+  const aBeacon = createPyxelAdapter({ maxFuelPerFrame: 1000 });
+  assert.equal(aBeacon.load(beaconBytes, { cartId: "pyxel/beacon" }).ok, true);
+  assert.equal(aBeacon.runFrame().ok, true);
+  assert.ok(aBeacon.getDiagnostics().fuelUsed <= 1000);
+});

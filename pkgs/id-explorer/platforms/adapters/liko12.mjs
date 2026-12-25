@@ -913,8 +913,8 @@ function createLiko12Vm(disk, maxFuel) {
   let nextFuncId = 1;
 
   function spendFuel(n = 1) {
+    if (fuelUsed + n > maxFuel) throw makeError("fuel_exhausted", `exceeded fuel budget (${maxFuel})`);
     fuelUsed += n;
-    if (fuelUsed > maxFuel) throw makeError("fuel_exhausted", `exceeded fuel budget (${maxFuel})`);
   }
   function chargeAlloc(n = 1) {
     totalAlloc += n;
@@ -939,10 +939,12 @@ function createLiko12Vm(disk, maxFuel) {
     return fb[iy * WIDTH + ix];
   }
   function drawLine(x1, y1, x2, y2, col) {
+    if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) return;
     let ax = Math.trunc(x1);
     let ay = Math.trunc(y1);
     const bx = Math.trunc(x2);
     const by = Math.trunc(y2);
+    spendFuel(Math.max(1, Math.ceil(Math.min(4096, Math.max(Math.abs(bx - ax), Math.abs(by - ay)) + 1) / 4)));
     const dx = Math.abs(bx - ax);
     const dy = -Math.abs(by - ay);
     const sx = ax < bx ? 1 : -1;
@@ -1053,9 +1055,13 @@ function createLiko12Vm(disk, maxFuel) {
     }
   }
   function drawPrint(text, x, y, col) {
+    const nx = Number(x ?? 0);
+    const ny = Number(y ?? 0);
+    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
     const str = luaStr(text);
-    let cx = Math.trunc(Number(x ?? 0));
-    let cy = Math.trunc(Number(y ?? 0));
+    spendFuel(Math.max(1, Math.ceil(str.length * 2)));
+    let cx = Math.trunc(nx);
+    let cy = Math.trunc(ny);
     const startX = cx;
     const c = col !== undefined && col !== null ? col : drawColor;
     for (let k = 0; k < str.length; k++) {

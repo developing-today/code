@@ -284,4 +284,48 @@ test("LIKO-12 R3 hardening: rectfill flood halts cleanly with fuel_exhausted (or
   assert.ok(elapsed < 100, `rectfill flood took ${elapsed.toFixed(1)}ms, expected < 100ms`);
 });
 
+test("LIKO-12 R4 hardening: rect, line, and print floods halt cleanly with fuel_exhausted (oracle: proportional line/text fuel & <= maxFuelPerFrame)", () => {
+  const cases = [
+    {
+      name: "rect",
+      body: "for i = 1, 10000 do\n    rect(0, 0, 100000, 100000, i)\n  end",
+    },
+    {
+      name: "line",
+      body: "for i = 1, 10000 do\n    line(0, 0, 191, 127, i)\n  end",
+    },
+    {
+      name: "print",
+      body: `for i = 1, 1000 do\n    print("${"A".repeat(4000)}", 0, 0, i)\n  end`,
+    },
+  ];
+  for (const tc of cases) {
+    const disk = new TextEncoder().encode(
+      `LK12;OSGame;name=dos;\n___luacode___\nfunction _draw()\n  ${tc.body}\nend\n`
+    );
+    const a = createLiko12Adapter();
+    assert.equal(a.load(disk).ok, true);
+    const t0 = performance.now();
+    const r = a.runFrame();
+    const elapsed = performance.now() - t0;
+    const fuelUsed = a.getDiagnostics().fuelUsed;
+    assert.equal(r.ok, false, `${tc.name} flood should fail`);
+    assert.equal(r.code, "fuel_exhausted", `${tc.name} flood should hit fuel_exhausted`);
+    assert.ok(fuelUsed <= LIKO12_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame, `${tc.name} fuelUsed ${fuelUsed} exceeded budget`);
+    assert.ok(elapsed < 250, `${tc.name} flood took ${elapsed.toFixed(1)}ms, expected < 250ms`);
+  }
 
+  // Non-finite coordinates are safely ignored.
+  const nanDisk = new TextEncoder().encode(
+    "LK12;OSGame;name=nan;\n___luacode___\nfunction _draw()\n  line(0, 0, nil, 10, 7)\n  print('HI', 'bad', 0, 7)\nend\n"
+  );
+  const aNan = createLiko12Adapter();
+  assert.equal(aNan.load(nanDisk).ok, true);
+  assert.equal(aNan.runFrame().ok, true);
+
+  // scout.lk12 remains well under a small fuel budget.
+  const aScout = createLiko12Adapter({ maxFuelPerFrame: 1000 });
+  assert.equal(aScout.load(scoutBytes, { cartId: "liko12/scout" }).ok, true);
+  assert.equal(aScout.runFrame().ok, true);
+  assert.ok(aScout.getDiagnostics().fuelUsed <= 1000);
+});
