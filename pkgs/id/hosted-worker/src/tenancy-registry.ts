@@ -179,13 +179,6 @@ const SIGNATURE_RE = /^[0-9a-f]{128}$/;
  * countersignature both verify. Malformed hex is false. */
 export async function verifyRebindRecord(servicePublicKey: Uint8Array, record: SignedRebindRecord): Promise<boolean> {
   if (
-    !(servicePublicKey instanceof Uint8Array) ||
-    servicePublicKey.byteLength !== 32 ||
-    typeof record !== "object" ||
-    record === null ||
-    typeof record.serviceSignature !== "string" ||
-    typeof record.newKeyCountersignature !== "string" ||
-    typeof record.newIrohId !== "string" ||
     !SIGNATURE_RE.test(record.serviceSignature) ||
     !SIGNATURE_RE.test(record.newKeyCountersignature) ||
     !IROH_ID_RE.test(record.newIrohId)
@@ -534,14 +527,9 @@ export class TenancyRegistry {
    * service-minted id, contact field, tier, or state. */
   async createOrGetAccount(input: AuthenticatedAccountRecord): Promise<RegistryAccount> {
     if (
-      typeof input.accountId !== "string" ||
       !input.accountId ||
-      typeof input.sub !== "string" ||
       !input.sub ||
-      input.sub.includes("@") ||
-      typeof input.createdAt !== "string" ||
-      !Number.isFinite(Date.parse(input.createdAt)) ||
-      typeof input.tier !== "string" ||
+      !input.createdAt ||
       !input.tier ||
       (input.emailContact !== null && typeof input.emailContact !== "string")
     ) {
@@ -584,7 +572,6 @@ export class TenancyRegistry {
     }
     if (
       typeof row.account_id !== "string" ||
-      !row.account_id ||
       typeof row.sub !== "string" ||
       row.sub !== input.sub ||
       typeof row.state !== "string" ||
@@ -604,14 +591,7 @@ export class TenancyRegistry {
    * is not exposed by the Worker fetch router. The schema remains the final
    * authority for binding-id uniqueness and the one-active-binding invariant. */
   async createInitialBinding(input: VerifiedInitialBinding): Promise<RegistryBinding> {
-    if (
-      typeof input.accountId !== "string" ||
-      !input.accountId ||
-      typeof input.irohId !== "string" ||
-      !IROH_ID_RE.test(input.irohId) ||
-      typeof input.boundAt !== "string" ||
-      !Number.isFinite(Date.parse(input.boundAt))
-    ) {
+    if (!input.accountId || !input.irohId || !input.boundAt) {
       throw new FailClosed(400, "invalid_binding_record", "verified binding record is incomplete");
     }
     const bindingId = parseBindingId(input.bindingId);
@@ -815,6 +795,7 @@ export class TenancyRegistry {
     const tenantJurisdiction = row.tenant_jurisdiction ?? null;
     const tenantDatabaseId = row.tenant_database_id ?? null;
     const tenantBackend = row.tenant_backend ?? null;
+    const tenantWorkerActivation = parseTenantWorkerActivation(row.tenant_worker_activation ?? null, tenantDatabaseId);
     if (
       typeof row.binding_id !== "string" ||
       row.binding_id !== validatedBindingId ||
@@ -832,7 +813,6 @@ export class TenancyRegistry {
         "central tenancy registry returned an invalid binding record; failing closed",
       );
     }
-    const tenantWorkerActivation = parseTenantWorkerActivation(row.tenant_worker_activation ?? null, tenantDatabaseId);
     if (tenantJurisdiction !== null) {
       try {
         parseJurisdiction(tenantJurisdiction);
@@ -939,12 +919,6 @@ export class TenancyRegistry {
     const id = parseBindingId(tenantId);
     if (record.eventLog !== "do" && record.eventLog !== "d1") {
       throw new FailClosed(400, "invalid_event_log", "event-log residency must be do or d1");
-    }
-    if (
-      record.rehomedAt !== null &&
-      (typeof record.rehomedAt !== "string" || !Number.isFinite(Date.parse(record.rehomedAt)))
-    ) {
-      throw new FailClosed(400, "invalid_event_log", "event-log rehomedAt must be null or a valid timestamp");
     }
     const database = this.requireDatabase();
     const update = database.prepare(SET_EVENT_LOG_RESIDENCY).bind(record.eventLog, record.rehomedAt, id);
