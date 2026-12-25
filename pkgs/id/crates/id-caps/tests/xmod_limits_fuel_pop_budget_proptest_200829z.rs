@@ -1,3 +1,8 @@
+//! ABI scope: host-side Rust property test (`world_limits`/`fuel_budget`/`population_budget`);
+//! defines no C/WASM FFI exports or Roc platform shims. Guest-to-host ABI contracts
+//! live in `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`.
+//!
 //! Cross-module property-based tests for the `world_limits` x `fuel_budget` x `population_budget` seam.
 //!
 //! Run telemetry:

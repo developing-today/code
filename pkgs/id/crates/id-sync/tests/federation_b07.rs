@@ -1,3 +1,8 @@
+//! ABI scope: host-side Rust invariant test (B07 conflict report); defines no
+//! C/WASM FFI exports or Roc platform shims. Guest-to-host ABI contracts live
+//! in `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`.
+//!
 //! B07 invariant test: the first-class conflict report (#10248,
 //! statements S1.34-S1.38).
 //!
