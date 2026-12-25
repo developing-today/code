@@ -29,7 +29,7 @@ futoshiki 589824 # measured 493774 bytes, 2026-12-23
 ghost-armada 1441792 # measured 1258479 bytes, 2026-12-24
 gin-rummy 524288 # measured 458250 bytes, 2026-12-25
 guildhall-frontier 2949120 # measured 2645126 bytes, 2026-12-23
-heirloom-bazaar 2490368 # measured 2209327 bytes, 2026-12-24
+heirloom-bazaar 2818048 # measured 2529373 bytes, 2026-12-25
 holdem 786432 # measured 663546 bytes, 2026-12-23
 horde-vanguard 1835008 # measured 1640819 bytes, 2026-12-23
 killer-sudoku 458752 # measured 415560 bytes, 2026-12-23
