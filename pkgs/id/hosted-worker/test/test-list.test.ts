@@ -11,9 +11,6 @@ import { readFileSync, readdirSync } from "node:fs";
  * moves into the package.json list and off this one; nothing new may
  * be added here. */
 const FAILING_UNLISTED = new Set([
-  "test/initial-binding-route-scale-0243z.test.ts",
-  "test/migration-snapshot-scale-0200z.test.ts",
-  "test/object-plane-r2-scale-0456z.test.ts",
   "test/persistent-account-directory-scale-0456z.test.ts",
   "test/provisioning-surface-scale-0243z.test.ts",
   "test/publish-index-scale-2202z.test.ts",
