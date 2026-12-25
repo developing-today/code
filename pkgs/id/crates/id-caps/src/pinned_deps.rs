@@ -142,9 +142,9 @@ impl PinnedDeps {
             .ok_or_else(|| PinnedDepError::Manifest("pinned is not a table".to_owned()))?;
         let mut pins = Vec::new();
         for (name, pin) in table {
-            let text = pin.as_str().ok_or_else(|| PinnedDepError::NotADigest {
-                name: name.clone(),
-            })?;
+            let text = pin
+                .as_str()
+                .ok_or_else(|| PinnedDepError::NotADigest { name: name.clone() })?;
             pins.push((name.clone(), parse_pin(name, text)?));
         }
         Self::new(pins)
@@ -171,7 +171,8 @@ impl PinnedDeps {
     ) -> Result<VerifiedClosure, PinnedDepError> {
         let mut bytes = BTreeMap::new();
         for (name, pin) in &self.pins {
-            let content = fetch(pin).ok_or_else(|| PinnedDepError::Missing { name: name.clone() })?;
+            let content =
+                fetch(pin).ok_or_else(|| PinnedDepError::Missing { name: name.clone() })?;
             dispatch
                 .verify_bytes(pin, &content)
                 .map_err(|_error| PinnedDepError::Mismatch { name: name.clone() })?;
@@ -294,7 +295,11 @@ impl UrlImport {
     /// # Errors
     ///
     /// [`PinnedDepError::Mismatch`] when the bytes do not match the pin.
-    pub fn verify(&mut self, dispatch: &ProfileDispatch, bytes: &[u8]) -> Result<(), PinnedDepError> {
+    pub fn verify(
+        &mut self,
+        dispatch: &ProfileDispatch,
+        bytes: &[u8],
+    ) -> Result<(), PinnedDepError> {
         dispatch
             .verify_bytes(&self.pin, bytes)
             .map_err(|_error| PinnedDepError::Mismatch {
@@ -335,7 +340,9 @@ mod tests {
         let deps = PinnedDeps::from_toml(&manifest()).unwrap();
         assert_eq!(deps.pins().len(), 2);
         let program = id(b"program");
-        let closure = deps.verify(&program, &ProfileDispatch::default(), store).unwrap();
+        let closure = deps
+            .verify(&program, &ProfileDispatch::default(), store)
+            .unwrap();
         let read = closure.dep_read();
         assert_eq!(read.by_name("json"), Some(&b"json lib"[..]));
         assert_eq!(read.by_digest(&id(b"math lib")), Some(&b"math lib"[..]));
