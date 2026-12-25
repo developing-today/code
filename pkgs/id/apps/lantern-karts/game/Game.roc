@@ -205,9 +205,13 @@ panel = |car, name| {
 
 view : Model -> Str
 view = |m| {
+    # Cameras clamp at the flag: near row 72 the view stops scrolling
+    # past the finish instead of filling with blank rows beyond it.
     rows = List.map_with_index(List.repeat("", 9), |_z, i| {
-        left = line(m.a, "A", m.b, "B", 8 - i)
-        right = line(m.b, "B", m.a, "A", 8 - i)
+        top_a = if m.a.row + 8 > 72 { 72 } else { m.a.row + 8 }
+        top_b = if m.b.row + 8 > 72 { 72 } else { m.b.row + 8 }
+        left = line(m.a, "A", m.b, "B", top_a - i - m.a.row)
+        right = line(m.b, "B", m.a, "A", top_b - i - m.b.row)
         "  ${left}       ${right}"
     })
     board = Str.join_with(rows, "\n")
@@ -228,7 +232,11 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |m| if over(m) or m.a.input == 64 { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:300\"],\"requests\":[]}" }
+wants = |m| if over(m) or m.a.input == 64 { "{}" } else {
+    # The clock quickens each lap: 300ms, then 260, then 220 on the final.
+    ms = if m.a.row >= 48 or m.b.row >= 48 { 220 } else if m.a.row >= 24 or m.b.row >= 24 { 260 } else { 300 }
+    "{\"v\":1,\"subscribe\":[\"time.tick:${ms.to_str()}\"],\"requests\":[]}"
+}
 
 records : Model -> Str
 records = |m| {
@@ -311,6 +319,11 @@ expect !run(["i", "tick"]).cpu and run(["w", "tick"]).cpu and !run(["w", "j", "t
 expect update(finish, 1, "tick") == finish and wants(finish) == "{}"
 expect update(finish, 1, "reset") == init(0)
 expect restore(snapshot(finish)) == finish
+# Finish camera: the flag row is in frame, no blank rows past it; the
+# final lap runs on a quicker clock.
+expect Str.contains(view(finish), "=") and !Str.contains(view(finish), "|       |")
+expect Str.contains(wants({ ..init(0), a: { ..start, row: 50, input: 68 } }), "time.tick:220")
+expect Str.contains(wants(run(["w"])), "time.tick:300")
 expect restore("K1AAXA") == init(0) and restore(snapshot(finish)) == finish
 expect restore("K1AAA") == init(0)
 expect restore("K1GA") == init(0)

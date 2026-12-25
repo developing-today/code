@@ -313,7 +313,14 @@ rival = |m, p, team| {
 
 step : Model, Str -> Model
 step = |m, key|
-    if key == "a" or key == "d" or key == "w" or key == "s" or (key == "x" and m.driver.power > 0) {
+    if key == "q" or key == "e" {
+        # Q/E shift lanes without advancing: steering between beats is
+        # free, the beat clock supplies the forward pressure.
+        lane = if key == "q" and m.driver.lane > 0 { m.driver.lane - 1 }
+            else if key == "e" and m.driver.lane < 4 { m.driver.lane + 1 }
+            else { m.driver.lane }
+        if lane == m.driver.lane { m } else { { ..m, driver: { ..m.driver, lane }, path: "${m.path}${key}" } }
+    } else if key == "a" or key == "d" or key == "w" or key == "s" or (key == "x" and m.driver.power > 0) {
         driver = drive(m.seed, m.driver, key)
         amber = rival(m, m.amber, 0)
         blue = rival(m, m.blue, 1)
@@ -351,8 +358,11 @@ view = |m| {
     } else if m.inspect == "graph" {
         graph_records_json(m)
     } else {
+        # Camera clamps at the finish: near row 48 the view stops scrolling
+        # past the line instead of filling with blank rows beyond it.
+        top = if m.driver.row + 8 > 48 { 48 } else { m.driver.row + 8 }
         rows = List.map_with_index(List.repeat("", 9), |_v, i| {
-            row = m.driver.row + 8 - i
+            row = top - i
             cells = List.map_with_index(List.repeat("", 5), |_z, lane| tile(m, row, lane))
             road = Str.join_with(cells, " ")
             "|${road}|"
@@ -363,7 +373,7 @@ view = |m| {
             else if m.driver.hits == 3 { "Hull cracked. Reset to retry." }
             else if m.phase == "lost" { "Outpaced. Reset to retry." }
             else { "* gate  + charge  # impact" }
-        "COMET RALLY  ${level(m)}  ${score(m).to_str()} pts\n${board}\nYou ${m.driver.row.to_str()}/48  A ${m.amber.row.to_str()}  B ${m.blue.row.to_str()}\nPower ${m.driver.power.to_str()}  Hull ${(3 - m.driver.hits).to_str()}  Gates ${m.driver.gates.to_str()}/6\n${hint}\nA/D steer  W go  S brake  X boost\nV skill before play  retry  trace  graph"
+        "COMET RALLY  ${level(m)}  ${score(m).to_str()} pts\n${board}\nYou ${m.driver.row.to_str()}/48  A ${m.amber.row.to_str()}  B ${m.blue.row.to_str()}\nPower ${m.driver.power.to_str()}  Hull ${(3 - m.driver.hits).to_str()}  Gates ${m.driver.gates.to_str()}/6\n${hint}\nQ/E shift  A/D steer+go  W go  S brake  X boost\nV skill before play  retry  trace  graph"
     }
 }
 
@@ -374,6 +384,12 @@ finish = play(init(0), "awxdwxdwxawxawxdwx")
 expect finish.phase == "won" and finish.driver.row == 48 and finish.turns == 18 and score(finish) == 730
 expect finish.driver.hits == 0 and finish.driver.gates == 6 and finish.driver.power == 1
 expect play(init(1), "dwxawxawxdwxdwxawx").phase == "won"
+## Q/E shift lanes for free between beats; the finish camera never shows
+## rows past the line, so the end is always in frame as you reach it.
+expect play(init(0), "qe").driver.lane == 2 and play(init(0), "qe").turns == 0
+expect play(init(0), "qqq").driver.lane == 0 and play(init(0), "qqq").turns == 0
+expect restore(snapshot(play(init(0), "qaw"))) == play(init(0), "qaw")
+expect Str.contains(view(finish), " = ") and !Str.contains(view(finish), "|         |")
 expect play(init(0), "vawxdwxdwxawxawxdwx").amber.row == 44
 expect play(init(0), "awxdwxdwxawxawxdwx").amber.row == 42
 expect play(init(0), "vvawxdwxdwxawxawxdwx").amber.row < 36
