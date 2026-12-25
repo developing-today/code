@@ -71,8 +71,11 @@ PROBE_SLO_HOURS = 26
 
 # The heartbeat is the probe report itself, published by the probe
 # workflow to this key in the probe bucket after every run. The
-# workflow file names the same key; keep the two in step.
+# workflow file names the same key; keep the two in step. The workflow
+# also keeps immutable per-run copies under RUNS_PREFIX so the watchdog
+# can recover if the mutable pointer disappears independently.
 HEARTBEAT_KEY = "github-backup/hosted-freshness/heartbeat.json"
+RUNS_PREFIX = "github-backup/hosted-freshness/runs"
 
 OK = "ok"
 MISSED = "missed"
@@ -278,6 +281,60 @@ def _run(argv, timeout=SUBPROCESS_TIMEOUT_SECONDS):
     return completed.stdout.strip()
 
 
+def _is_not_found(exc):
+    detail = str(exc).lower()
+    return any(
+        marker in detail
+        for marker in (
+            "object not found",
+            "directory not found",
+            "nosuchkey",
+            "status code: 404",
+            "statuscode: 404",
+            "http 404",
+        )
+    )
+
+
+def _read_run_heartbeat(bucket):
+    """Read the newest immutable per-run heartbeat after pointer loss."""
+    remote = f"r2bak:{bucket}/{RUNS_PREFIX}"
+    try:
+        entries = json.loads(_run(["rclone", "lsjson", "--files-only", remote]))
+    except RuntimeError as exc:
+        if _is_not_found(exc):
+            return None
+        raise
+    if not isinstance(entries, list):
+        raise RuntimeError("rclone lsjson returned a non-list heartbeat archive")
+    if not entries:
+        return None
+
+    run_ids = []
+    for entry in entries:
+        name = entry.get("Name") if isinstance(entry, dict) else None
+        if not isinstance(name, str) or not name.endswith(".json"):
+            continue
+        parts = name[:-5].split("-")
+        if len(parts) == 2 and all(part.isdigit() for part in parts):
+            run_ids.append((int(parts[0]), int(parts[1])))
+    if not run_ids:
+        raise RuntimeError("heartbeat archive has objects but no valid run records")
+
+    # GitHub Actions run IDs are monotonically increasing within this repo;
+    # attempts distinguish reruns of one ID. If a listed object disappears
+    # before it can be read, try the next newest record; other errors fail closed.
+    for run_id, attempt in sorted(set(run_ids), reverse=True):
+        key = f"{RUNS_PREFIX}/{run_id}-{attempt}.json"
+        try:
+            return json.loads(_run(["rclone", "cat", f"r2bak:{bucket}/{key}"]))
+        except RuntimeError as exc:
+            if _is_not_found(exc):
+                continue
+            raise
+    return None
+
+
 def fetch_heartbeat(bucket):
     """Newest probe heartbeat from R2, or None when no object exists."""
     try:
@@ -287,20 +344,10 @@ def fetch_heartbeat(bucket):
         # file is "not found" when the remote is configured from env vars
         # (as it is in the hosted workflow). Do not mistake that notice,
         # followed by a Forbidden/timeout/etc., for a missing heartbeat.
-        # Only treat an object-level 404 as absence; other read failures
-        # must remain FAILED rather than creating a false probe-missed alert.
-        detail = str(exc).lower()
-        if any(
-            marker in detail
-            for marker in (
-                "object not found",
-                "nosuchkey",
-                "status code: 404",
-                "statuscode: 404",
-                "http 404",
-            )
-        ):
-            return None
+        # Only an object-level 404 may use the immutable R2 run archive;
+        # other read failures remain FAILED rather than creating a false miss.
+        if _is_not_found(exc):
+            return _read_run_heartbeat(bucket)
         raise
     return json.loads(out)
 

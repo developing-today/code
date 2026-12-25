@@ -112,14 +112,13 @@ jobs:
           RCLONE_CONFIG_R2BAK_REGION: auto
           RCLONE_CONFIG_R2BAK_NO_CHECK_BUCKET: "true"
         run: |
-          # The heartbeat is the report itself, at the key
-          # hosted_watchdog.HEARTBEAT_KEY names in
-          # infra/github-backup/bin/hosted_watchdog.py; keep the two
-          # in step. It is published whenever a report exists — an
-          # "attention" report still proves the probe ran — and
-          # skipped when the probe died before producing one, which
-          # is exactly the miss the watchdog exists to catch.
+          # Keep one immutable copy per run as well as the current
+          # pointer. The watchdog can recover the newest report if the
+          # mutable pointer is removed independently; keep RUNS_PREFIX
+          # in sync with hosted_watchdog.py.
           if [ -f hosted-freshness-report.json ]; then
+            rclone copyto hosted-freshness-report.json \
+              "r2bak:supabase-backups/github-backup/hosted-freshness/runs/${{ github.run_id }}-${{ github.run_attempt }}.json"
             rclone copyto hosted-freshness-report.json \
               "r2bak:supabase-backups/github-backup/hosted-freshness/heartbeat.json"
             echo "heartbeat published for run ${{ github.run_id }}"

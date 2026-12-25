@@ -15,6 +15,7 @@ heartbeat fetcher and the alert executor are the seams.
 Run: python3 infra/github-backup/tests/test_hosted_watchdog.py
 """
 
+import json
 import os
 import sys
 import unittest
@@ -204,6 +205,54 @@ class FetchTests(unittest.TestCase):
         )
         hw._run = self.fake_run(stderr=stderr)
         self.assertIsNone(hw.fetch_heartbeat("supabase-backups"))
+
+    def test_missing_pointer_falls_back_to_newest_immutable_run_record(self):
+        calls = []
+        saved = heartbeat(run_id="51585486678")
+
+        def _run(argv, timeout=None):
+            calls.append(argv)
+            if argv[1] == "cat" and argv[2].endswith(hw.HEARTBEAT_KEY):
+                raise RuntimeError("rclone cat failed: object not found")
+            if argv[1] == "lsjson":
+                return '[{"Name":"51585486678-1.json"},{"Name":"51524987599-1.json"},{"Name":"51585486678-2.json"}]'
+            if argv[1] == "cat" and argv[2].endswith("runs/51585486678-2.json"):
+                return json.dumps(saved)
+            raise AssertionError(f"unexpected rclone command: {argv}")
+
+        hw._run = _run
+        self.assertEqual(hw.fetch_heartbeat("supabase-backups"), saved)
+        self.assertEqual(
+            calls[-1][2],
+            "r2bak:supabase-backups/" + hw.RUNS_PREFIX + "/51585486678-2.json",
+        )
+
+    def test_missing_pointer_and_forbidden_history_list_is_failed(self):
+        def _run(argv, timeout=None):
+            if argv[1] == "cat":
+                raise RuntimeError("rclone cat failed: object not found")
+            raise RuntimeError("rclone lsjson failed: Forbidden: 403")
+
+        hw._run = _run
+        with self.assertRaisesRegex(RuntimeError, "Forbidden"):
+            hw.fetch_heartbeat("supabase-backups")
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_probe_publishes_immutable_run_before_current_pointer(self):
+        root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
+        with open(
+            os.path.join(root, ".github/workflows/github-backup-hosted-freshness.yml"),
+            encoding="utf-8",
+        ) as workflow_file:
+            workflow = workflow_file.read()
+        archived = '"r2bak:supabase-backups/github-backup/hosted-freshness/runs/${{ github.run_id }}-${{ github.run_attempt }}.json"'
+        pointer = (
+            '"r2bak:supabase-backups/github-backup/hosted-freshness/heartbeat.json"'
+        )
+        self.assertIn(archived, workflow)
+        self.assertIn(pointer, workflow)
+        self.assertLess(workflow.index(archived), workflow.index(pointer))
 
 
 class RunTests(unittest.TestCase):
