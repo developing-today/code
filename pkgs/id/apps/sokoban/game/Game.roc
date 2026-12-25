@@ -247,6 +247,13 @@ apply = |model, command| {
             }
             Err(_) => model
         }
+    } else if command == "next" {
+        if !(model.won) {
+            model
+        } else {
+            fresh = board(model, (model.episode + 1) % episode_count)
+            { ..fresh, history: List.append(model.history, "episode ${(fresh.episode + 1).to_str()}"), inspect: "" }
+        }
     } else if command == "restart" {
         if model.moves == 0 and List.is_empty(model.undo) {
             model
@@ -475,6 +482,11 @@ grid_rows = |model| List.map(RocList.range(0, model.height), |y| Str.join_with(L
 episode_name : U64 -> Str
 episode_name = |ep| (List.get(episodes, ep) ?? { name: "", rows: [] }).name
 
+## Live arcade score: 250 per crate parked, plus a clear bonus that
+## shrinks with every move (floored at zero).
+score : Model -> U64
+score = |model| on_goals(model) * 250 + (if model.won and model.moves < 100 { (100 - model.moves) * 10 } else { 0 })
+
 best_text : U64 -> Str
 best_text = |v| if v == 0 { "-" } else { v.to_str() }
 
@@ -486,21 +498,21 @@ view = |model| {
         graph_records_json(model)
     } else {
         title = "SOKOBAN episode ${(model.episode + 1).to_str()}/${episode_count.to_str()} ${episode_name(model.episode)} seed=${model.seed.to_str()}"
-        counts = "Moves ${model.moves.to_str()} - pushes ${model.pushes.to_str()} - crates on goals ${on_goals(model).to_str()}/${List.len(model.boxes).to_str()}"
+        counts = "Score ${score(model).to_str()} - moves ${model.moves.to_str()} - pushes ${model.pushes.to_str()} - crates on goals ${on_goals(model).to_str()}/${List.len(model.boxes).to_str()}"
         bests = "Best moves: ${Str.join_with(List.map_with_index(model.best, |v, i| "${(i + 1).to_str()}:${best_text(v)}"), " ")}"
         status =
             if model.won {
                 if model.episode + 1 < episode_count {
-                    "EPISODE CLEARED in ${model.moves.to_str()} moves. Type episode ${(model.episode + 2).to_str()} for the next one."
+                    "EPISODE CLEARED in ${model.moves.to_str()} moves - score ${score(model).to_str()}. Type next for episode ${(model.episode + 2).to_str()}."
                 } else {
-                    "EPISODE CLEARED in ${model.moves.to_str()} moves. That was the last episode."
+                    "EPISODE CLEARED in ${model.moves.to_str()} moves - score ${score(model).to_str()}. Campaign complete - type next to replay from episode 1."
                 }
             } else if deadlocked(model) {
                 "Stuck: a crate is pressed into a corner off its goal. Undo or restart."
             } else {
                 "Push every crate ($) onto a goal (.)"
             }
-        help = "u|d|l|r or a run like uurd, undo, restart, episode <1-${episode_count.to_str()}>, trace, graph, new <seed>"
+        help = "[^][<][v][>] [Undo] [Restart] [Next] - u|d|l|r or a run like uurd, undo, restart, next, episode <1-${episode_count.to_str()}>, trace, graph, new <seed>"
         Str.join_with(List.concat(List.concat([title], grid_rows(model)), [counts, bests, status, help]), "\n")
     }
 }
@@ -536,6 +548,7 @@ records = |model| {
             { key: "moves", value: RocJson.Number(model.moves.to_str()) },
             { key: "pushes", value: RocJson.Number(model.pushes.to_str()) },
             { key: "on_goals", value: RocJson.Number(on_goals(model).to_str()) },
+            { key: "score", value: RocJson.Number(score(model).to_str()) },
             { key: "crates", value: RocJson.Number(List.len(model.boxes).to_str()) },
             { key: "deadlock", value: RocJson.Bool(deadlocked(model)) },
             { key: "best", value: RocJson.Array(List.map(model.best, |v| RocJson.Number(v.to_str()))) },
@@ -792,3 +805,15 @@ expect {
     }
 }
 
+
+## Arcade flow: live score, button row, and `next` only after a clear.
+expect update(start_of(0), 0, "next") == start_of(0)
+expect {
+    cleared = update(start_of(0), 0, "lll")
+    nxt = update(cleared, 0, "next")
+    score(cleared) == 250 + 970 and nxt.episode == 1 and nxt.moves == 0 and restore(snapshot(nxt)) == nxt and Str.contains(view(cleared), "[Next]") and Str.contains(records(cleared), "\"score\":1220")
+}
+expect {
+    last = play(start_of(6), letters(List.get(solutions, 6) ?? ""))
+    last.won and update(last, 0, "next").episode == 0
+}

@@ -392,7 +392,17 @@ update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
     command = RocText.lowercase(List.get(args, 0) ?? "")
-    if command == "reset" and List.len(args) == 1 {
+    if command == "undo" and List.len(args) == 1 {
+        if List.is_empty(model.history) {
+            model
+        } else {
+            List.fold(List.drop_last(model.history, 1), deal(model.seed, model.size_pref), |m, move| apply_move(m, move))
+        }
+    } else if command == "hint" and List.len(args) == 1 {
+        hint_move(model)
+    } else if command == "next" and List.len(args) == 1 {
+        if model.won { deal(model.seed + 1, model.size_pref) } else { model }
+    } else if command == "reset" and List.len(args) == 1 {
         if List.is_empty(model.history) { model } else { deal(model.seed, model.size_pref) }
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
         new_game(model, List.get(args, 1) ?? "", List.get(args, 2) ?? "0")
@@ -402,6 +412,40 @@ update = |model, _player, raw| {
         update_pointer(model, raw)
     } else {
         apply_move(model, Str.join_with(List.map(args, RocText.lowercase), " "))
+    }
+}
+
+## Clues currently satisfied exactly, the live-progress count.
+clues_satisfied : Model -> U64
+clues_satisfied = |model| List.len(List.keep_if(RocList.range(0, model.size * model.size), |i| {
+    clue = List.get(model.clues, i) ?? no_clue
+    clue != no_clue and count_lines(model.edges, cell_edges(model.size, i)) == clue
+}))
+
+clue_total : Model -> U64
+clue_total = |model| List.len(List.keep_if(model.clues, |k| k != no_clue))
+
+## Live arcade score: 50 per satisfied clue, 500 for the solved loop.
+score : Model -> U64
+score = |model| clues_satisfied(model) * 50 + (if model.won { 500 } else { 0 })
+
+## Hint: fix the first edge that disagrees with the unique solution -
+## draw a missing loop edge, or clear a wrongly drawn one. Recorded as
+## the canonical move, so snapshots replay it like any other move.
+hint_move : Model -> Model
+hint_move = |model| {
+    if model.won {
+        model
+    } else {
+        wrong = List.find_first(RocList.range(0, edge_count(model.size)), |e| {
+            want = state_of(model.solution, e)
+            have = state_of(model.edges, e)
+            (want == 1 and have != 1) or (want != 1 and have == 1)
+        })
+        match wrong {
+            Ok(e) => apply_move(model, "${if state_of(model.solution, e) == 1 { "line" } else { "clear" }} ${edge_name(model.size, e)}")
+            Err(_) => model
+        }
     }
 }
 
@@ -555,8 +599,8 @@ view = |model| {
     grid_lines = List.fold(RocList.range(0, n), [], |acc, r| List.concat(acc, [point_line(r), cell_line(r)]))
     loop_edges = List.len(List.keep_if(model.edges, |v| v == 1))
     title = "SLITHERLINK ${n.to_str()}x${n.to_str()} seed=${model.seed.to_str()}"
-    status = if model.won { "SOLVED: one loop, every clue met" } else { "Loop edges ${loop_edges.to_str()} - moves ${List.len(model.history).to_str()}" }
-    help = "line|cross|clear h <row> <col> or v <row> <col>, reset, new <seed> [5|7|10]"
+    status = if model.won { "SOLVED: one loop, every clue met - score ${score(model).to_str()} - type next" } else { "Score ${score(model).to_str()} - clues ${clues_satisfied(model).to_str()}/${clue_total(model).to_str()} - loop edges ${loop_edges.to_str()} - moves ${List.len(model.history).to_str()}" }
+    help = "[Undo] [Hint] [Next] [Reset] - line|cross|clear h <row> <col> or v <row> <col>, undo, hint, next, reset, new <seed> [5|7|10]"
     Str.join_with(List.concat(List.concat([title, numbers], grid_lines), [point_line(n), status, help]), "\n")
 }
 
@@ -578,6 +622,8 @@ records = |model| RocJson.encode_or(
         { key: "h_edges", value: RocJson.from_strings(h_rows(model.edges, model.size)) },
         { key: "v_edges", value: RocJson.from_strings(v_rows(model.edges, model.size)) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
+        { key: "clues_met", value: RocJson.Number(clues_satisfied(model).to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
         {
             key: "app_result",
@@ -781,3 +827,22 @@ expect {
 expect Str.contains(records(play(deal(8, 7), solving_moves(deal(8, 7)))), "\"outcome\":\"won\"")
 expect Str.contains(view(play(deal(8, 7), solving_moves(deal(8, 7)))), "SOLVED: one loop")
 expect Str.contains(view(deal(0, 5)), "SLITHERLINK 5x5 seed=0")
+
+## Arcade flow: hint fixes a wrong/missing edge, undo replays one move
+## shorter (even after the win), next deals only once solved.
+expect {
+    g = deal(8, 7)
+    hinted = update(g, 0, "hint")
+    List.len(hinted.history) == 1 and update(hinted, 0, "undo") == g and update(g, 0, "next") == g and Str.contains(view(g), "[Hint]")
+}
+expect {
+    g = deal(8, 7)
+    done = play(g, solving_moves(g))
+    done.won and score(done) == clue_total(done) * 50 + 500 and update(done, 0, "next").seed == 9 and !(update(done, 0, "undo").won)
+}
+expect {
+    g = deal(8, 7)
+    wrong = update(g, 0, "line ${edge_name(7, List.get(List.keep_if(RocList.range(0, edge_count(7)), |e| state_of(g.solution, e) != 1), 0) ?? 0)}")
+    fixed = update(wrong, 0, "hint")
+    fixed.edges == g.edges and restore(snapshot(fixed)) == fixed
+}
