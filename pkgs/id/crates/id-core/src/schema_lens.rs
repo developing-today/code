@@ -561,11 +561,26 @@ struct PlanWire {
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum WireStep {
-    Rename { from: String, to: String },
-    Wrap { field: String, wrapper: String },
-    Add { field: String, default: Value },
-    Remove { field: String, default: Value },
-    Convert { field: String, pairs: Vec<[Value; 2]> },
+    Rename {
+        from: String,
+        to: String,
+    },
+    Wrap {
+        field: String,
+        wrapper: String,
+    },
+    Add {
+        field: String,
+        default: Value,
+    },
+    Remove {
+        field: String,
+        default: Value,
+    },
+    Convert {
+        field: String,
+        pairs: Vec<[Value; 2]>,
+    },
 }
 
 impl SchemaPlan {
@@ -606,7 +621,7 @@ impl SchemaPlan {
                         .map_err(SchemaStepError::Field),
                     WireStep::Convert { field, pairs } => ConvertLens::new(
                         &field,
-                        pairs.into_iter().map(|[old, new]| (old, new)).collect(),
+                        pairs.into_iter().map(Into::into).collect(),
                     )
                     .map(SchemaStep::Convert)
                     .map_err(SchemaStepError::Field),
@@ -688,9 +703,11 @@ pub enum FieldLensError {
     Unmapped,
 }
 
-/// Add one root field with a default value. The inverse drops the field,
-/// keeping nothing of an edit to it, because the older shape has no place
-/// for it; every other field round-trips exactly.
+/// Add one root field with a default value.
+///
+/// The inverse drops the field, keeping nothing of an edit to it, because
+/// the older shape has no place for it; every other field round-trips
+/// exactly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddLens {
     field: String,
@@ -748,9 +765,11 @@ impl AddLens {
     }
 }
 
-/// Drop one root field. The inverse restores it with a declared default,
-/// so a record read through the newer shape and written back carries the
-/// default, not the value it had; every other field round-trips exactly.
+/// Drop one root field.
+///
+/// The inverse restores it with a declared default, so a record read
+/// through the newer shape and written back carries the default, not the
+/// value it had; every other field round-trips exactly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoveLens {
     field: String,
@@ -807,10 +826,12 @@ impl RemoveLens {
     }
 }
 
-/// Map one root field's scalar value through a one-to-one table, such as
-/// an enum respelled from `"todo"` to `0`. Values compare as exact JSON,
-/// so `1` and `1.0` are different. Because the table is one-to-one, a
-/// projection and its inverse round-trip exactly, edits included.
+/// Map one root field's scalar value through a one-to-one table.
+///
+/// An example is an enum respelled from `"todo"` to `0`. Values compare
+/// as exact JSON, so `1` and `1.0` are different. Because the table is
+/// one-to-one, a projection and its inverse round-trip exactly, edits
+/// included.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConvertLens {
     field: String,
@@ -921,8 +942,9 @@ fn check_defaulted(field: &str, default: &Value) -> Result<(), FieldLensError> {
     if !valid_field(field) {
         return Err(FieldLensError::InvalidDeclaration);
     }
-    let bytes = serde_json::to_vec(default).map_err(|_| FieldLensError::InvalidDeclaration)?;
-    if bytes.len() > MAX_DEFAULT_BYTES {
+    // A value that cannot be encoded counts as too large.
+    let size = serde_json::to_vec(default).map_or(usize::MAX, |bytes| bytes.len());
+    if size > MAX_DEFAULT_BYTES {
         return Err(FieldLensError::InvalidDeclaration);
     }
     Ok(())
@@ -1379,10 +1401,7 @@ mod tests {
         let view = lens.project(&original).unwrap();
         assert_eq!(view, json!({"title":"t","other":{"tags":1},"tags":[]}));
         assert_eq!(lens.reverse(&view), Ok(original.clone()));
-        assert_eq!(
-            lens.project(&view),
-            Err(FieldLensError::DestinationExists)
-        );
+        assert_eq!(lens.project(&view), Err(FieldLensError::DestinationExists));
         assert_eq!(lens.reverse(&original), Err(FieldLensError::MissingSource));
         assert_eq!(lens.project(&json!(1)), Err(FieldLensError::NotAnObject));
         assert_eq!(lens.field(), "tags");
