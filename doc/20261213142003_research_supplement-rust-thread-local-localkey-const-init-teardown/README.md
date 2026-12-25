@@ -39,8 +39,8 @@ This supplement synthesizes thread-local storage (TLS) semantics, `const {}` fas
 
 - [`std::thread::LocalKey` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/thread/struct.LocalKey.html)
 - [`std::thread::AccessError` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/thread/struct.AccessError.html)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Process abort during thread shutdown | Calling `LocalKey::with()` inside a `Drop` impl when the target TLS key was already destroyed, causing a panic inside a TLS destructor | Always use `LocalKey::try_with()` inside `Drop` implementations and gracefully ignore `Err(AccessError)` |
-| Unnecessary branch overhead on hot TLS reads | Omitting `const { ... }` on trivially const-initializable `Cell<T>` or `Copy` TLS statics | Use `const { ... }` in `thread_local!` whenever the initializer is a constant expression |
-| Runtime `BorrowMutError` panic on nested callbacks | Holding a `RefCell::borrow_mut()` guard across a user callback that re-enters the same `LocalKey` | Keep `RefCell` borrows strictly scoped to leaf mutations, or prefer `Cell<T>` for `Copy`/swappable state |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Process abort during thread shutdown | Calling `LocalKey::with()` inside a `Drop` impl when the target TLS key was already destroyed, causing a panic inside a TLS destructor | Always use `LocalKey::try_with()` inside `Drop` implementations and gracefully ignore `Err(AccessError)` |
+  | Unnecessary branch overhead on hot TLS reads | Omitting `const { ... }` on trivially const-initializable `Cell<T>` or `Copy` TLS statics | Use `const { ... }` in `thread_local!` whenever the initializer is a constant expression |
+  | Runtime `BorrowMutError` panic on nested callbacks | Holding a `RefCell::borrow_mut()` guard across a user callback that re-enters the same `LocalKey` | Keep `RefCell` borrows strictly scoped to leaf mutations, or prefer `Cell<T>` for `Copy`/swappable state |

@@ -1526,47 +1526,110 @@ tick = |m|
         }
     }
 
+# Named proximity / timer warning shown in view (computed, not stored: snapshot unchanged).
+danger_tag : Model -> Str
+danger_tag = |m|
+    if m.phase != "playing" {
+        ""
+    } else if List.any(m.hazards, |h| abs_i64(m.px - h.x) <= 2 and abs_i64(m.py - h.y) <= 1) {
+        "  DANGER: hazard close - Jump, move, or smash it with a hammer!"
+    } else if m.bonus <= 500 {
+        "  DANGER: bonus almost out - reach the goal now!"
+    } else if m.stage == 4 and m.ape_pound > 0 {
+        "  DANGER: Iron Ape is pounding the girders!"
+    } else if m.hammer_ticks > 0 and m.hammer_ticks <= 4 {
+        "  DANGER: hammer expiring - ladders unlock soon!"
+    } else {
+        ""
+    }
+
+goal_line : Model -> Str
+goal_line = |m|
+    if m.stage == 4 {
+        "Goal: pull all 8 rivets (R) - ${List.len(m.rivets).to_str()} left - to drop the Iron Ape and win the loop."
+    } else {
+        "Goal: climb the H ladders to the captive (&) on the summit deck; dodge or Jump hazards."
+    }
+
+# Contextual, non-advancing guidance for the Hint button / word command.
+hint_for : Model -> Str
+hint_for = |m|
+    if m.phase == "lost" {
+        "Hint: game over - [Next] or [Restart] starts a fresh climb (best score kept)."
+    } else if m.paused {
+        "Hint: paused - [Next] or resume continues; [Restart] resets the run."
+    } else if m.hammer_ticks > 0 {
+        "Hint: hammer active (${m.hammer_ticks.to_str()} ticks) - smash hazards, ladders are locked until it expires."
+    } else if m.bonus <= 500 {
+        "Hint: DANGER, bonus almost out - ${goal_line(m)}"
+    } else if List.any(m.hazards, |h| abs_i64(m.px - h.x) <= 2 and abs_i64(m.py - h.y) <= 1) {
+        "Hint: DANGER, hazard close - [Jump] over it (+100/+300/+500) or step away. ${goal_line(m)}"
+    } else if m.stage == 4 {
+        "Hint: ${goal_line(m)} Step clear after each rivet - the girder gap drops you."
+    } else if m.stage == 2 {
+        "Hint: ${goal_line(m)} Belts drift you and tubs; top ladders retract, so time [Up]."
+    } else if m.stage == 3 {
+        "Hint: ${goal_line(m)} Ride elevators (#) over pits; [Next] waits a tick for a car or spring."
+    } else {
+        "Hint: ${goal_line(m)} Broken ladders (:) cannot be climbed; grab a T hammer to smash barrels."
+    }
+
 handle_token : Model, Str -> Model
 handle_token = |m, tok|
-    if tok == "r" or tok == "R" or tok == "reset" or tok == "RESET" or tok == "restart" {
+    if tok == "r" or tok == "R" or tok == "reset" or tok == "RESET" or tok == "restart" or tok == "Restart" or tok == "RESTART" {
         { ..init(m.seed), best_score: m.best_score }
-    } else if tok == "?" or tok == "h" or tok == "H" or tok == "help" or tok == "HELP" {
+    } else if tok == "?" or tok == "h" or tok == "H" or tok == "help" or tok == "Help" or tok == "HELP" {
         { ..m, show_help: !m.show_help }
+    } else if tok == "hint" or tok == "Hint" or tok == "HINT" or tok == "goal" or tok == "Goal" {
+        { ..m, show_help: Bool.False, notice: hint_for(m) }
+    } else if tok == "next" or tok == "Next" or tok == "NEXT" {
+        # Continue button: restart after a loss, close help, resume, else wait one tick.
+        if m.phase == "lost" {
+            { ..init(m.seed), best_score: m.best_score }
+        } else if m.show_help {
+            { ..m, show_help: Bool.False }
+        } else if m.paused {
+            { ..m, paused: Bool.False }
+        } else if m.phase == "playing" {
+            tick(m)
+        } else {
+            m
+        }
     } else if tok == "p" or tok == "P" {
         if m.phase == "playing" and !m.show_help { { ..m, paused: !m.paused } } else { m }
     } else if tok == "pause" or tok == "Pause" or tok == "PAUSE" {
-        if m.phase == "playing" { { ..m, paused: Bool.True } } else { m }
+        if m.phase == "playing" and !m.show_help { { ..m, paused: Bool.True } } else { m }
     } else if tok == "resume" or tok == "Resume" or tok == "RESUME" {
-        { ..m, paused: Bool.False }
+        { ..m, paused: Bool.False, show_help: Bool.False }
     } else if m.phase != "playing" or m.paused or m.show_help {
         m
-    } else if tok == "tick" {
+    } else if tok == "tick" or tok == "wait" or tok == "Wait" or tok == "WAIT" {
         tick(m)
-    } else if tok == "a" or tok == "A" or tok == "left" {
+    } else if tok == "a" or tok == "A" or tok == "left" or tok == "Left" or tok == "LEFT" or tok == "ArrowLeft" or tok == "west" {
         m1 = try_walk({ ..m, show_help: Bool.False }, -1)
         m2 = check_pickups_and_hammers(m1)
         m3 = check_rivets(m2)
         m4 = check_hazard_collisions(m3)
         check_stage_clear(m4)
-    } else if tok == "d" or tok == "D" or tok == "right" {
+    } else if tok == "d" or tok == "D" or tok == "right" or tok == "Right" or tok == "RIGHT" or tok == "ArrowRight" or tok == "east" {
         m1 = try_walk({ ..m, show_help: Bool.False }, 1)
         m2 = check_pickups_and_hammers(m1)
         m3 = check_rivets(m2)
         m4 = check_hazard_collisions(m3)
         check_stage_clear(m4)
-    } else if tok == "w" or tok == "W" or tok == "up" {
+    } else if tok == "w" or tok == "W" or tok == "up" or tok == "Up" or tok == "UP" or tok == "ArrowUp" or tok == "climb" {
         m1 = try_climb({ ..m, show_help: Bool.False }, -1)
         m2 = check_pickups_and_hammers(m1)
         m3 = check_rivets(m2)
         m4 = check_hazard_collisions(m3)
         check_stage_clear(m4)
-    } else if tok == "s" or tok == "S" or tok == "down" {
+    } else if tok == "s" or tok == "S" or tok == "down" or tok == "Down" or tok == "DOWN" or tok == "ArrowDown" {
         m1 = try_climb({ ..m, show_help: Bool.False }, 1)
         m2 = check_pickups_and_hammers(m1)
         m3 = check_rivets(m2)
         m4 = check_hazard_collisions(m3)
         check_stage_clear(m4)
-    } else if tok == " " or tok == "space" or tok == "j" or tok == "J" or tok == "z" or tok == "Z" or tok == "jump" {
+    } else if tok == " " or tok == "space" or tok == "Space" or tok == "j" or tok == "J" or tok == "z" or tok == "Z" or tok == "jump" or tok == "Jump" or tok == "JUMP" or tok == "hop" {
         m1 = try_jump({ ..m, show_help: Bool.False })
         check_pickups_and_hammers(m1)
     } else {
@@ -1592,16 +1655,18 @@ update = |m, _pid, raw| {
     fresh = { ..m, cues: [] }
     if raw == "Escape" or raw == "esc" {
         if fresh.show_help { { ..fresh, show_help: Bool.False } } else { fresh }
-    } else if raw == "tick"
-        or raw == "a" or raw == "A" or raw == "left"
-        or raw == "d" or raw == "D" or raw == "right"
-        or raw == "w" or raw == "W" or raw == "up"
-        or raw == "s" or raw == "S" or raw == "down"
-        or raw == " " or raw == "space" or raw == "j" or raw == "J" or raw == "z" or raw == "Z" or raw == "jump"
+    } else if raw == "tick" or raw == "wait" or raw == "Wait" or raw == "WAIT"
+        or raw == "a" or raw == "A" or raw == "left" or raw == "Left" or raw == "LEFT" or raw == "ArrowLeft" or raw == "west"
+        or raw == "d" or raw == "D" or raw == "right" or raw == "Right" or raw == "RIGHT" or raw == "ArrowRight" or raw == "east"
+        or raw == "w" or raw == "W" or raw == "up" or raw == "Up" or raw == "UP" or raw == "ArrowUp" or raw == "climb"
+        or raw == "s" or raw == "S" or raw == "down" or raw == "Down" or raw == "DOWN" or raw == "ArrowDown"
+        or raw == " " or raw == "space" or raw == "Space" or raw == "j" or raw == "J" or raw == "z" or raw == "Z" or raw == "jump" or raw == "Jump" or raw == "JUMP" or raw == "hop"
         or raw == "p" or raw == "P" or raw == "pause" or raw == "Pause" or raw == "PAUSE"
         or raw == "resume" or raw == "Resume" or raw == "RESUME"
-        or raw == "r" or raw == "R" or raw == "reset" or raw == "RESET" or raw == "restart"
-        or raw == "?" or raw == "h" or raw == "H" or raw == "help" or raw == "HELP"
+        or raw == "r" or raw == "R" or raw == "reset" or raw == "RESET" or raw == "restart" or raw == "Restart" or raw == "RESTART"
+        or raw == "?" or raw == "h" or raw == "H" or raw == "help" or raw == "Help" or raw == "HELP"
+        or raw == "hint" or raw == "Hint" or raw == "HINT" or raw == "goal" or raw == "Goal"
+        or raw == "next" or raw == "Next" or raw == "NEXT"
     {
         handle_token(fresh, raw)
     } else if List.len(Str.to_utf8(raw)) <= 512 and Str.starts_with(raw, "{") {
@@ -1614,8 +1679,13 @@ update = |m, _pid, raw| {
                 }
             Err(_) => fresh
         }
-    } else {
+    } else if Str.starts_with(raw, "\u(1b)") or List.len(Str.to_utf8(raw)) == 1 {
+        # Arrow/escape sequences and single keys only. Unknown words are ignored
+        # whole, never decomposed into single-char commands (e.g. "Right" must
+        # not fire R=restart, "Down" must not fire D then W).
         apply_key_events(fresh, Key.parse(raw))
+    } else {
+        fresh
     }
 }
 
@@ -1710,15 +1780,19 @@ view = |m| {
     rivet_tag = if m.stage == 4 { "  Rivets:${List.len(m.rivets).to_str()}" } else { "" }
     help_line =
         if m.show_help {
-            "\nHelp: Move a/d (Left/Right), climb H ladders w/s (Up/Down), jump space/j/z. Jump over O barrels (+100/+300). Grab T hammer to smash (locks ladders). Pull all 8 R rivets on Stage 4 to drop K Iron Ape (step clear after pulling!)."
+            "\nHelp: ${goal_line(m)} Move a/d or Left/Right, climb H ladders w/s or Up/Down, Jump space/j/z over O barrels (+100/+300/+500). Grab T hammer to smash (locks ladders). Bonus drains - at zero you lose a life; 3 lives, then GAME OVER. Clear stages 1-3 at the captive, pull all 8 R rivets on Stage 4 to drop K Iron Ape and win the loop (faster next loop). [Hint] goal tip, [Next] wait/continue, [Pause] p, [Restart] r."
         } else {
             ""
         }
     status_line =
-        if m.phase == "lost" { "GAME OVER  [Reset] r/reset" }
-        else if m.paused { "PAUSED  [Resume] p/resume  [Reset] r  [Help] ?" }
-        else { m.notice }
-    "GIRDER CLIMB  L${m.loop.to_str()}-S${m.stage.to_str()} ${stage_title(m.stage)}${paused_tag}\nScore:${m.score.to_str()}  Best:${m.best_score.to_str()}  Bonus:${m.bonus.to_str()}  Lives:${m.lives.to_str()}${rivet_tag}${hammer_tag}${board}\n${status_line}${help_line}\nControls: a/d move  w/s climb  space/j/z jump  p pause  ? help  r restart"
+        if m.phase == "lost" {
+            "GAME OVER  Score:${m.score.to_str()}  Best:${m.best_score.to_str()}  ${m.notice}"
+        } else if m.paused {
+            "PAUSED  ${m.notice}"
+        } else {
+            m.notice
+        }
+    "GIRDER CLIMB  L${m.loop.to_str()}-S${m.stage.to_str()} ${stage_title(m.stage)}${paused_tag}\nScore:${m.score.to_str()}  Best:${m.best_score.to_str()}  Bonus:${m.bonus.to_str()}  Lives:${m.lives.to_str()}${rivet_tag}${hammer_tag}${danger_tag(m)}\n${goal_line(m)}${board}\n${status_line}${help_line}\n[Left] [Right] [Up] [Down] [Jump] [Hint] [Next] [Pause] [Restart] [Help]\nControls: a/d move  w/s climb  space/j/z jump  hint/next words  p pause  ? help  r restart"
 }
 
 layout : Model, U64, U64 -> Str
@@ -2721,3 +2795,118 @@ expect {
         and restore(snapshot(restarted)) == restarted
 }
 
+play_rep : Model, Str, U64 -> Model
+play_rep = |m, key, n|
+    if n == 0 {
+        m
+    } else {
+        play_rep(update(m, 1, key), key, n - 1)
+    }
+
+# Oracle 45: WIN to completion - play Stage 4 by commands alone, pulling all
+# 8 rivets tier by tier (jumping the Iron Ape on the top girder), defeating
+# the Ape, banking rivet/pickup/clear points, and advancing to Loop 2.
+expect {
+    s0 = { ..start_stage(9, 9, 4, 1, 3, 0, 0, [], ""), hazards: [] }
+    s1 = play_rep(s0, "a", 2)
+    s2 = play_rep(s1, "d", 18)
+    s3 = play_rep(s2, "w", 5)
+    s4 = play_rep(s3, "a", 18)
+    s5 = play_rep(s4, "a", 3)
+    s6 = play_rep(s5, "w", 5)
+    s7 = play_rep(s6, "d", 18)
+    s8 = play_rep(s7, "d", 3)
+    s9 = play_rep(s8, "w", 5)
+    s10 = play_rep(s9, "a", 9)
+    s11 = play(play(s10, ["Jump", "tick"]), ["a", "a", "a", "a"])
+    s12 = play(s11, ["tick", "tick", "tick"])
+    won = play_rep(s12, "a", 5)
+    List.len(s1.rivets) == 7
+        and s3.py == 14
+        and s6.py == 9
+        and s9.py == 4
+        and s10.px == 15
+        and s12.px == 11
+        and s12.py == 4
+        and won.loop == 2
+        and won.stage == 1
+        and won.phase == "playing"
+        and won.lives == 3
+        and won.score == 8800
+        and won.best_score == 8800
+        and Str.contains(won.notice, "Iron Ape defeated")
+        and Str.contains(view(won), "[Left] [Right] [Up] [Down] [Jump] [Hint] [Next] [Pause] [Restart] [Help]")
+}
+
+# Oracle 46: LOSE to completion - bonus timeouts (and any barrel hits) burn
+# all 3 lives to the lost phase; [Next] then restarts a fresh run.
+expect {
+    doomed = { ..init(3), bonus: 100, bonus_tick: 11, hazards: [], score: 700, best_score: 700 }
+    lost = play_rep(doomed, "tick", 2000)
+    restarted = update(lost, 1, "Next")
+    lost.phase == "lost"
+        and lost.lives == 0
+        and Str.contains(view(lost), "GAME OVER")
+        and Str.contains(view(lost), "[Next]")
+        and wants(lost) == "{}"
+        and restarted.phase == "playing"
+        and restarted.lives == 3
+        and restarted.stage == 1
+        and restarted.loop == 1
+        and restarted.score == 0
+        and restarted.best_score == lost.best_score
+}
+
+# Oracle 47: Declared buttons and word aliases drive the same commands as
+# keys, and capitalized words never decompose into single-char commands.
+expect {
+    m = { ..init(1), hazards: [], score: 400, best_score: 400 }
+    right = update(m, 1, "Right")
+    left = update(right, 1, "Left")
+    jumped = update(m, 1, "Jump")
+    hinted = update(m, 1, "Hint")
+    waited = update(m, 1, "Next")
+    helped = update(m, 1, "Help")
+    unhelped = update(helped, 1, "Next")
+    paused = update(m, 1, "Pause")
+    resumed = update(paused, 1, "Next")
+    restarted = update(m, 1, "Restart")
+    unknown = update(m, 1, "foobar")
+    on_ladder = { ..m, px: 22, py: 20 }
+    climbed = update(on_ladder, 1, "Up")
+    descended = update(climbed, 1, "Down")
+    Str.contains(view(m), "[Left] [Right] [Up] [Down] [Jump] [Hint] [Next] [Pause] [Restart] [Help]")
+        and Str.contains(view(m), "Goal:")
+        and right.px == m.px + 1
+        and right.score == 400
+        and left.px == m.px
+        and jumped.jump_ticks == 4
+        and Str.contains(hinted.notice, "Hint:")
+        and hinted.ticks == m.ticks
+        and hinted.px == m.px
+        and waited.ticks == m.ticks + 1
+        and helped.show_help
+        and !unhelped.show_help
+        and paused.paused
+        and !resumed.paused
+        and restarted.score == 0
+        and restarted.best_score == 400
+        and unknown.px == m.px
+        and unknown.score == 400
+        and unknown.phase == "playing"
+        and climbed.py == 19
+        and descended.py == 20
+}
+
+# Oracle 48: DANGER warning names close hazards and a dying bonus timer,
+# and stays silent on a safe opening board.
+expect {
+    safe = { ..init(1), hazards: [] }
+    near = { ..safe, hazards: [{ kind: "barrel", x: 8, y: 21, dir: -1, bounce: 0, jumped: Bool.False }] }
+    low_bonus = { ..safe, bonus: 400 }
+    hinted_near = update(near, 1, "hint")
+    !Str.contains(view(safe), "DANGER")
+        and Str.contains(view(near), "DANGER: hazard close")
+        and Str.contains(view(low_bonus), "DANGER: bonus almost out")
+        and Str.contains(hinted_near.notice, "DANGER")
+}

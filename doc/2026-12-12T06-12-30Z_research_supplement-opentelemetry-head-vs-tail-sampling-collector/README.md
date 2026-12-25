@@ -54,9 +54,9 @@ In the OpenTelemetry Collector `tail_sampling` processor:
    tail-sampling collectors and size RAM for `peak_traces_per_sec * decision_wait`.
 3. **Never Derive Exact SLO Metrics from Sampled Traces**: Compute RED/SLO
    counters from unsampled metrics pipelines so sampling bias never skews alerts.
-| Dimension | Head Sampling (`ParentBased` + `TraceIdRatioBased`) | Tail Sampling (`tail_sampling` Processor) |
-| --- | --- | --- |
-| **Decision point** | At root span creation; propagated via W3C `traceparent` / `tracestate` | Downstream in Collector after waiting `decision_wait` for spans to arrive |
-| **Error & latency awareness** | Cannot guarantee keeping traces that fail or become slow later | Can sample 100% of error traces, high-latency traces, or specific attributes |
-| **Infrastructure cost** | Minimal memory; stateless across collectors | High Collector RAM (`num_traces`) and trace-ID-consistent routing required |
-| **Failure / fragmentation risk** | None for in-flight spans once root decides | Spans arriving after `decision_wait` cause fragmented traces |
+   | Dimension | Head Sampling (`ParentBased` + `TraceIdRatioBased`) | Tail Sampling (`tail_sampling` Processor) |
+   | --- | --- | --- |
+   | **Decision point** | At root span creation; propagated via W3C `traceparent` / `tracestate` | Downstream in Collector after waiting `decision_wait` for spans to arrive |
+   | **Error & latency awareness** | Cannot guarantee keeping traces that fail or become slow later | Can sample 100% of error traces, high-latency traces, or specific attributes |
+   | **Infrastructure cost** | Minimal memory; stateless across collectors | High Collector RAM (`num_traces`) and trace-ID-consistent routing required |
+   | **Failure / fragmentation risk** | None for in-flight spans once root decides | Spans arriving after `decision_wait` cause fragmented traces |

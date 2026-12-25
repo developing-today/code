@@ -7,6 +7,7 @@ and the cliff's measured location are recorded in the book's
 measurement chapter; every remaining named cliff is measured the
 same way or filed as its own follow-up linked here. Pure core.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 

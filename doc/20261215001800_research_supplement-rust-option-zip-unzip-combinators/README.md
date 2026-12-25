@@ -35,5 +35,5 @@ This supplement synthesizes the Rust standard library documentation for [`std::o
 ## 6. References
 
 - [Rust Standard Library Documentation: `std::option::Option` (`zip` / `unzip`)](https://doc.rust-lang.org/beta/std/option/enum.Option.html)
-- **Behavior**: Combines `self` and `other` into `Some((a, b))` if and only if *both* are `Some`; if either operand is `None`, returns `None` and drops the other value if present.
-- **Eager argument evaluation**: Because `other: Option<U>` is passed by value to `zip`, any expression computing `other` runs *before* `zip` executes even if `self` is `None`. When computing `other` is expensive or side-effecting, prefer `self.and_then(|a| compute_b().map(|b| (a, b)))` so `compute_b()` is skipped on `None`.
+- **Behavior**: Combines `self` and `other` into `Some((a, b))` if and only if _both_ are `Some`; if either operand is `None`, returns `None` and drops the other value if present.
+- **Eager argument evaluation**: Because `other: Option<U>` is passed by value to `zip`, any expression computing `other` runs _before_ `zip` executes even if `self` is `None`. When computing `other` is expensive or side-effecting, prefer `self.and_then(|a| compute_b().map(|b| (a, b)))` so `compute_b()` is skipped on `None`.

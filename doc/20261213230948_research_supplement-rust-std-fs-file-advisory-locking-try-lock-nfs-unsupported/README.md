@@ -39,8 +39,8 @@ This supplement synthesizes cross-platform advisory file locking using `std::fs:
 ## 5. Sources
 
 - [`cargo/util/flock.rs` -- Rust / Cargo Official Source Documentation](https://doc.rust-lang.org/beta/nightly-rustc/src/cargo/util/flock.rs.html)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Hard crashes on NFS, FUSE, or read-only container mounts | Treating `ENOTSUP`/`EOPNOTSUPP`/`ENOSYS` or Windows `ERROR_INVALID_FUNCTION` as fatal lock contention | Classify unsupported-lock OS errors explicitly and decide per workload whether to fail closed or degrade with a warning |
-| Scattered inconsistent lock handling across a workspace | Calling `File::lock()` directly in multiple modules without unified retry/contention logging | Wrap `std::fs::File` lock methods behind a single workspace shim and enforce it via `clippy::disallowed_methods` |
-| Assuming advisory locks block uncooperative processes | OS file locks (`flock`/`LockFileEx`) are advisory on Unix and do not prevent non-locking readers/writers | Combine lockfiles with atomic write-temp-and-rename (`persist`) for crash-safe state files |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Hard crashes on NFS, FUSE, or read-only container mounts | Treating `ENOTSUP`/`EOPNOTSUPP`/`ENOSYS` or Windows `ERROR_INVALID_FUNCTION` as fatal lock contention | Classify unsupported-lock OS errors explicitly and decide per workload whether to fail closed or degrade with a warning |
+  | Scattered inconsistent lock handling across a workspace | Calling `File::lock()` directly in multiple modules without unified retry/contention logging | Wrap `std::fs::File` lock methods behind a single workspace shim and enforce it via `clippy::disallowed_methods` |
+  | Assuming advisory locks block uncooperative processes | OS file locks (`flock`/`LockFileEx`) are advisory on Unix and do not prevent non-locking readers/writers | Combine lockfiles with atomic write-temp-and-rename (`persist`) for crash-safe state files |

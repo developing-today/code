@@ -25,4 +25,4 @@ hostname:port:database:username:password
 
 - **Unix-Like Systems**: Permissions on `.pgpass` must disallow any access to group or world (e.g., `chmod 0600 ~/.pgpass`). If permissions are less strict than `0600`, `libpq` silently ignores the file rather than using potentially world-readable credentials.
 - **Microsoft Windows**: `libpq` assumes the file resides in a user-protected directory and performs no POSIX-style permission-bit check.
-- Primary Source: PostgreSQL Official Documentation, Section 32.16, *The Password File* (`libpq-pgpass.html`).
+- Primary Source: PostgreSQL Official Documentation, Section 32.16, _The Password File_ (`libpq-pgpass.html`).

@@ -24,5 +24,5 @@ SFrame provides transport- and codec-agnostic end-to-end authenticated encryptio
 
 - Test all four header encoding forms (`(X,Y) in {(0,0),(0,1),(1,0),(1,1)}`) and verify that key derivation always uses the canonical 8-byte big-endian `KID`, never the compact wire bytes.
 - Pair SFrame with monotonic per-sender counters and explicit key-generation/ratchet `KID` partitioning so multi-stream media senders never collide on `(KID, CTR)`.
-  - E. Omara, J. Uberti, S. G. Murillo, R. Barnes, and Y. Fablet, *Secure Frame (SFrame): Lightweight Authenticated Encryption for Real-Time Media*, RFC 9605 (Proposed Standard, August 2024; updated by RFC 10079): https://www.rfc-editor.org/info/rfc9605/
-  - R. Barnes et al., *Updates to the SFrame Cipher Suites Registry*, RFC 10079 (November 2026): https://www.rfc-editor.org/info/rfc10079/
+  - E. Omara, J. Uberti, S. G. Murillo, R. Barnes, and Y. Fablet, _Secure Frame (SFrame): Lightweight Authenticated Encryption for Real-Time Media_, RFC 9605 (Proposed Standard, August 2024; updated by RFC 10079): https://www.rfc-editor.org/info/rfc9605/
+  - R. Barnes et al., _Updates to the SFrame Cipher Suites Registry_, RFC 10079 (November 2026): https://www.rfc-editor.org/info/rfc10079/

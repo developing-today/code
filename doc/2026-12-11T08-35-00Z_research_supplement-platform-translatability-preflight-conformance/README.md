@@ -81,10 +81,10 @@ Track D §5 specifies a 4-step pre-flight handshake returning either an agreed s
 - **S5.** IETF RFC 9110 — HTTP Semantics (Content Negotiation, §12): <https://www.rfc-editor.org/info/rfc9110/>
 - **S6.** JSON Schema Draft 2020-12 specification: <https://json-schema.org/draft/2020-12>
 - **Repo primary:** `doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md` (§1, §2, §3, §5, §8).
-| Precedent mechanism | Track D counterpart | Verdict for ID |
-| --- | --- | --- |
-| WASI 0.2 standard `world` baselines & WIT `resource` | §3 (`IDEA-0446`) & §8.1 Tiers 0–4 | **Adapt** typed capability resources + small set of canonical baseline worlds |
-| WAI-ARIA APG role/state/keyboard contract | §1 Component translatability | **Steal** interaction-first semantic contracts independent of layout geometry |
-| RFC 9110 §12 content negotiation caveats | §5 Client pre-flight handshake | **Avoid** raw fingerprinting; use coarse profile tiers + explicit extensions |
-| Transcript-bound handshake negotiation | §5.3 Agreed session capability set | **Steal** signed/hashed transcript binding to block silent capability downgrades |
-| JSON Schema 2020-12 golden vector suite | §8.2 `id-platform-conformance` | **Steal** declarative, language-agnostic conformance vectors + receipt schemas |
+  | Precedent mechanism | Track D counterpart | Verdict for ID |
+  | --- | --- | --- |
+  | WASI 0.2 standard `world` baselines & WIT `resource` | §3 (`IDEA-0446`) & §8.1 Tiers 0–4 | **Adapt** typed capability resources + small set of canonical baseline worlds |
+  | WAI-ARIA APG role/state/keyboard contract | §1 Component translatability | **Steal** interaction-first semantic contracts independent of layout geometry |
+  | RFC 9110 §12 content negotiation caveats | §5 Client pre-flight handshake | **Avoid** raw fingerprinting; use coarse profile tiers + explicit extensions |
+  | Transcript-bound handshake negotiation | §5.3 Agreed session capability set | **Steal** signed/hashed transcript binding to block silent capability downgrades |
+  | JSON Schema 2020-12 golden vector suite | §8.2 `id-platform-conformance` | **Steal** declarative, language-agnostic conformance vectors + receipt schemas |

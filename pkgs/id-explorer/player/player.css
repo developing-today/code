@@ -2316,7 +2316,9 @@ body[data-cabinet="play"][data-state="ready"] main:not(.bc) {
   align-items: stretch;
   gap: 4px;
 }
-body[data-cabinet="play"][data-state="ready"] main:not(.bc) > :not(header, .tool-form, #surface, #controls, #audio-caption),
+body[data-cabinet="play"][data-state="ready"]
+  main:not(.bc)
+  > :not(header, .tool-form, #surface, #controls, #audio-caption),
 body[data-cabinet="play"] #controls > :not(#keys, #hold-mode-toggle, #line),
 body[data-cabinet="play"][data-midway]:not([data-midway="loomdeep"]) #controls:has(#keys > button) #line,
 body[data-cabinet="play"][data-midway="pacifism"] #keys > :not(.flight-deck),
@@ -3120,8 +3122,17 @@ html.narrow-viewport :is(header, .row, #surface, #keys, #line) {
 
 /* Default button deck (default-controls.mjs): nav + core + declared actions
    below the playfield by default; body.deck-top moves it above. */
-#keys.default-deck { display:flex; flex-wrap:wrap; gap:6px; align-items:stretch; }
-#keys.default-deck .default-deck-key { min-width:48px; min-height:48px; font-size:1rem; }
+#keys.default-deck {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: stretch;
+}
+#keys.default-deck .default-deck-key {
+  min-width: 48px;
+  min-height: 48px;
+  font-size: 1rem;
+}
 body[data-cabinet="play"] #controls #keys.default-deck .default-deck-key {
   min-width: 48px;
   padding-inline: 8px;
@@ -3151,11 +3162,21 @@ body #controls #keys.lane-pads [data-lane]:active {
   background: var(--lane);
   color: #0b1326;
 }
-#keys.lane-pads [data-lane="0"] { --lane: #59d3ff; }
-#keys.lane-pads [data-lane="1"] { --lane: #5ff0b8; }
-#keys.lane-pads [data-lane="2"] { --lane: #ffd166; }
-#keys.lane-pads [data-lane="3"] { --lane: #ff7a7a; }
-#keys.lane-pads > :not([data-lane]) { grid-column: 1 / -1; }
+#keys.lane-pads [data-lane="0"] {
+  --lane: #59d3ff;
+}
+#keys.lane-pads [data-lane="1"] {
+  --lane: #5ff0b8;
+}
+#keys.lane-pads [data-lane="2"] {
+  --lane: #ffd166;
+}
+#keys.lane-pads [data-lane="3"] {
+  --lane: #ff7a7a;
+}
+#keys.lane-pads > :not([data-lane]) {
+  grid-column: 1 / -1;
+}
 /* The highway already shows the notes. Keep its text for screen readers. */
 #surface .rhythm-art ~ .plain-view {
   position: absolute;
@@ -3164,8 +3185,13 @@ body #controls #keys.lane-pads [data-lane]:active {
   overflow: hidden;
   clip-path: inset(50%);
 }
-body.deck-top main { display:flex; flex-direction:column; }
-body.deck-top #controls { order:-1; }
+body.deck-top main {
+  display: flex;
+  flex-direction: column;
+}
+body.deck-top #controls {
+  order: -1;
+}
 /* Quake-style pop-out terminal: draggable, position remembered. */
 .quake-terminal {
   position: fixed;
@@ -3179,14 +3205,16 @@ body.deck-top #controls { order:-1; }
   color: var(--id-text, var(--text, #d7e6f5));
   border: 1px solid var(--id-border, var(--border, #378276));
   border-radius: 10px;
-  box-shadow: 0 12px 40px rgb(0 0 0 / .35);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.35);
   overflow: hidden;
 }
 .quake-terminal:not([hidden]) {
   display: flex;
   flex-direction: column;
 }
-.quake-terminal[hidden] { display: none; }
+.quake-terminal[hidden] {
+  display: none;
+}
 .quake-bar {
   display: flex;
   justify-content: space-between;
@@ -3210,7 +3238,9 @@ body.deck-top #controls { order:-1; }
   overflow-wrap: anywhere;
   color: var(--id-text, var(--text, #d7e6f5));
   background: var(--id-bg, var(--bg, #0b111c));
-  font: 12px / 1.45 var(--id-code-font, ui-monospace), monospace;
+  font:
+    12px / 1.45 var(--id-code-font, ui-monospace),
+    monospace;
 }
 .quake-form {
   display: flex;

@@ -8,6 +8,7 @@ IDBUNDLE/2 / BagIt exports are preserved, compaction never drops
 the causal frontier, and a restore claim needs restore evidence.
 Pure core; the spec and live backup wiring stay with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 

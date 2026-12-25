@@ -49,7 +49,7 @@ A span can be created with zero or more `Span Links`, each pointing to another `
 - [Traces -- OpenTelemetry Documentation](https://opentelemetry.io/docs/concepts/signals/traces/)
 - [Instrumentation -- OpenTelemetry Documentation](https://opentelemetry.io/docs/languages/python/instrumentation/)
 - [Dude, where's my error? How OpenTelemetry records errors -- OpenTelemetry Blog](https://opentelemetry.io/blog/2024/otel-errors/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Missing error flags in trace UI despite stack traces | Calling `RecordException` without also setting `Status = Error` on fatal failures | Always pair `RecordException` with `set_status(Error)` when the span itself fails |
-| Broken giant traces on batch workers | Attaching a batch consumer as a child of one arbitrary producer trace | Start a new root span for the batch worker and attach every producer `SpanContext` via `Span Links` |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Missing error flags in trace UI despite stack traces | Calling `RecordException` without also setting `Status = Error` on fatal failures | Always pair `RecordException` with `set_status(Error)` when the span itself fails |
+  | Broken giant traces on batch workers | Attaching a batch consumer as a child of one arbitrary producer trace | Start a new root span for the batch worker and attach every producer `SpanContext` via `Span Links` |

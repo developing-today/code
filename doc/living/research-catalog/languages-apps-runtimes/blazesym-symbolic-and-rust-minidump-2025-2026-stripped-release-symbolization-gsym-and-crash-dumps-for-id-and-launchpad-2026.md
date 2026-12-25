@@ -22,13 +22,13 @@ For `developing-today/code`, the highest-leverage architecture is a **Build-ID-i
 
 ### 2.1 Debug & Symbolication Format Comparison
 
-| Format / Tool | Primary Producer | Inline Frames | File & Line | `mmap` Direct Lookup | Cross-Platform Scope | Main Trade-Off |
-| :--- | :--- | :---: | :---: | :---: | :--- | :--- |
-| **ELF `.symtab` / `.dynsym`** | Linker (`ld`/`lld`/`mold`) | No | No | Yes | Linux / Android ELF | Tiny, but no inline frames or source lines; stripped in release |
-| **DWARF (`.debug_*` / `.dwp`)** | `rustc` / `clang` / `zig` | Yes | Yes | Partial (expensive index build) | ELF, Mach-O, Wasm | Authoritative, but huge on disk and high RAM/CPU to parse cold |
-| **LLVM GSYM (`.gsym`)** | [`llvm-gsymutil --convert`](https://llvm.org/docs/CommandGuide/llvm-gsymutil.html) | Yes | Yes | Yes (sorted address table) | ELF & Mach-O (read by `blazesym`) | Compact, `mmap`-able, supports ICF merged-function disambiguation; requires conversion step from DWARF |
-| **Sentry `SymCache`** | [`symbolic-symcache`](https://docs.rs/symbolic/latest/symbolic/symcache/index.html) | Yes | Yes | Yes (zero-copy `ByteView`) | ELF, Mach-O, PE/PDB, Breakpad, Wasm | Unified cross-OS lookup cache; Sentry-specific format, no Linux kernel/eBPF normalization |
-| **Breakpad `.sym`** | `dump_syms` / `symbolic` | Yes | Yes | No (ASCII text parse) | Linux, macOS, Windows, Android | Carries `STACK CFI` unwind rules for `minidump-processor`, but verbose ASCII |
+| Format / Tool                   | Primary Producer                                                                    | Inline Frames | File & Line |      `mmap` Direct Lookup       | Cross-Platform Scope                | Main Trade-Off                                                                                         |
+| :------------------------------ | :---------------------------------------------------------------------------------- | :-----------: | :---------: | :-----------------------------: | :---------------------------------- | :----------------------------------------------------------------------------------------------------- |
+| **ELF `.symtab` / `.dynsym`**   | Linker (`ld`/`lld`/`mold`)                                                          |      No       |     No      |               Yes               | Linux / Android ELF                 | Tiny, but no inline frames or source lines; stripped in release                                        |
+| **DWARF (`.debug_*` / `.dwp`)** | `rustc` / `clang` / `zig`                                                           |      Yes      |     Yes     | Partial (expensive index build) | ELF, Mach-O, Wasm                   | Authoritative, but huge on disk and high RAM/CPU to parse cold                                         |
+| **LLVM GSYM (`.gsym`)**         | [`llvm-gsymutil --convert`](https://llvm.org/docs/CommandGuide/llvm-gsymutil.html)  |      Yes      |     Yes     |   Yes (sorted address table)    | ELF & Mach-O (read by `blazesym`)   | Compact, `mmap`-able, supports ICF merged-function disambiguation; requires conversion step from DWARF |
+| **Sentry `SymCache`**           | [`symbolic-symcache`](https://docs.rs/symbolic/latest/symbolic/symcache/index.html) |      Yes      |     Yes     |   Yes (zero-copy `ByteView`)    | ELF, Mach-O, PE/PDB, Breakpad, Wasm | Unified cross-OS lookup cache; Sentry-specific format, no Linux kernel/eBPF normalization              |
+| **Breakpad `.sym`**             | `dump_syms` / `symbolic`                                                            |      Yes      |     Yes     |      No (ASCII text parse)      | Linux, macOS, Windows, Android      | Carries `STACK CFI` unwind rules for `minidump-processor`, but verbose ASCII                           |
 
 ### 2.2 Inside LLVM GSYM & 2025–2026 ICF Merged-Function Support
 

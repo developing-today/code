@@ -39,8 +39,8 @@ This supplement synthesizes Concise Binary Object Representation (`CBOR`) major 
 
 - [RFC 8949: Concise Binary Object Representation (CBOR) -- RFC Editor](https://www.rfc-editor.org/info/rfc8949/)
 - [RFC 8949 Inline Errata -- RFC Editor](https://www.rfc-editor.org/rfc/inline-errata/rfc8949.html)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Signature verification failures across CBOR implementations | One peer emitting non-shortest integer lengths or unsorted map keys in signed payloads | Enforce RFC 8949 Section 4.2.1 Core Deterministic Encoding on all hashed/signed CBOR envelopes |
-| Parser resource exhaustion from nested indefinite-length streams | Accepting unbounded indefinite-length arrays/maps on untrusted network inputs | Cap nesting depth, total item counts, and forbid indefinite-length encoding where deterministic CBOR is expected |
-| Interoperability loss during CBOR-to-JSON conversion | Using non-string map keys or binary/non-finite IEEE 754 values without a defined JSON mapping | Restrict JSON-bridged CBOR schemas to I-JSON (`RFC 7493`) compatible types and explicit base64url tags |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Signature verification failures across CBOR implementations | One peer emitting non-shortest integer lengths or unsorted map keys in signed payloads | Enforce RFC 8949 Section 4.2.1 Core Deterministic Encoding on all hashed/signed CBOR envelopes |
+  | Parser resource exhaustion from nested indefinite-length streams | Accepting unbounded indefinite-length arrays/maps on untrusted network inputs | Cap nesting depth, total item counts, and forbid indefinite-length encoding where deterministic CBOR is expected |
+  | Interoperability loss during CBOR-to-JSON conversion | Using non-string map keys or binary/non-finite IEEE 754 values without a defined JSON mapping | Restrict JSON-bridged CBOR schemas to I-JSON (`RFC 7493`) compatible types and explicit base64url tags |

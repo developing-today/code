@@ -50,14 +50,14 @@ Direct peer-to-peer sync between user devices almost always traverses stateful f
 3. IETF RFC 8656, _Traversal Using Relays around NAT (TURN)_: https://www.rfc-editor.org/rfc/rfc8656
 4. Tailscale Engineering, _How NAT traversal works_: https://tailscale.com/blog/how-nat-traversal-works
 5. n0-computer, _iroh_ (GitHub): https://github.com/n0-computer/iroh
-| Mechanism | Time to First Byte | Handles Symmetric NAT | Relay Sees Plaintext | Session Continuity on Upgrade |
-| :--- | :--- | :--- | :--- | :--- |
-| Classic STUN-only | Medium | No | N/A | N/A |
-| Full ICE + TURN | Higher (gather + check) | Yes (via TURN) | No (end-to-end TLS/DTLS) | Requires ICE restart / nomination |
-| Tailscale DERP + WireGuard | Immediate (relay-first) | Yes (relay + spray) | No (Noise/WireGuard) | Seamless roaming |
-| Iroh Relay + QUIC | Immediate (relay-first) | Yes (relay + disco) | No (QUIC TLS 1.3) | Seamless QUIC path migration |
-1. IETF RFC 8445, *Interactive Connectivity Establishment (ICE)*: https://www.rfc-editor.org/rfc/rfc8445
-2. IETF RFC 8489, *Session Traversal Utilities for NAT (STUN)*: https://www.rfc-editor.org/rfc/rfc8489
-3. IETF RFC 8656, *Traversal Using Relays around NAT (TURN)*: https://www.rfc-editor.org/rfc/rfc8656
-4. Tailscale Engineering, *How NAT traversal works*: https://tailscale.com/blog/how-nat-traversal-works
-5. n0-computer, *iroh* (GitHub): https://github.com/n0-computer/iroh
+   | Mechanism | Time to First Byte | Handles Symmetric NAT | Relay Sees Plaintext | Session Continuity on Upgrade |
+   | :--- | :--- | :--- | :--- | :--- |
+   | Classic STUN-only | Medium | No | N/A | N/A |
+   | Full ICE + TURN | Higher (gather + check) | Yes (via TURN) | No (end-to-end TLS/DTLS) | Requires ICE restart / nomination |
+   | Tailscale DERP + WireGuard | Immediate (relay-first) | Yes (relay + spray) | No (Noise/WireGuard) | Seamless roaming |
+   | Iroh Relay + QUIC | Immediate (relay-first) | Yes (relay + disco) | No (QUIC TLS 1.3) | Seamless QUIC path migration |
+6. IETF RFC 8445, _Interactive Connectivity Establishment (ICE)_: https://www.rfc-editor.org/rfc/rfc8445
+7. IETF RFC 8489, _Session Traversal Utilities for NAT (STUN)_: https://www.rfc-editor.org/rfc/rfc8489
+8. IETF RFC 8656, _Traversal Using Relays around NAT (TURN)_: https://www.rfc-editor.org/rfc/rfc8656
+9. Tailscale Engineering, _How NAT traversal works_: https://tailscale.com/blog/how-nat-traversal-works
+10. n0-computer, _iroh_ (GitHub): https://github.com/n0-computer/iroh

@@ -28,13 +28,13 @@ A 16 KB kernel cannot map an ELF shared object whose `PT_LOAD` segments assume 4
 
 ## 3. Toolchain & Build-System Matrix (NDK, Rust/`cargo-ndk`, Zig, CMake)
 
-| Toolchain / Layer | 16 KB Default? | Required Configuration for 16 KB Compliance | Notes & Gotchas |
-| :--- | :--- | :--- | :--- |
-| **Android NDK r28+** | Yes | None for ELF alignment; `PAGE_SIZE` macro undefined on 64-bit ABIs by default | Preferred baseline; catches hard-coded `PAGE_SIZE` at compile time |
-| **Android NDK r27 & lower** | No | `-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384` | Also set `ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES` / `__BIONIC_NO_PAGE_SIZE_MACRO`; NDK r26- `libc++_shared.so` may be 4 KB unless static-linked or using r23/r25 CI canaries |
-| **Rust (`cargo-ndk` / `cargo`)** | Depends on NDK | `[target.'cfg(target_os = "android")']` `rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]` | Safe to keep even on NDK r28+; pair with `lto = "fat"`, `codegen-units = 1`, `opt-level = "z"`, `panic = "abort"` (trade-off: disables `catch_unwind` FFI firewall) |
-| **Android Gradle Plugin (AGP)** | Yes on `8.5.1+` | Upgrade to AGP `8.5.1+`; verify `bundletool dump config` shows `PAGE_ALIGNMENT_16K` | AGP `<= 8.0` also requires `android.bundle.enableUncompressedNativeLibs=false` if falling back to compressed libs |
-| **`zig cc` Cross-Compiler** | Explicit flag | Pass `-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384` | Ensure any bundled C static libs (`sqlite`, `openblas`) are compiled with runtime `sysconf(_SC_PAGESIZE)` |
+| Toolchain / Layer                | 16 KB Default?  | Required Configuration for 16 KB Compliance                                                         | Notes & Gotchas                                                                                                                                                           |
+| :------------------------------- | :-------------- | :-------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Android NDK r28+**             | Yes             | None for ELF alignment; `PAGE_SIZE` macro undefined on 64-bit ABIs by default                       | Preferred baseline; catches hard-coded `PAGE_SIZE` at compile time                                                                                                        |
+| **Android NDK r27 & lower**      | No              | `-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384`                                          | Also set `ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES` / `__BIONIC_NO_PAGE_SIZE_MACRO`; NDK r26- `libc++_shared.so` may be 4 KB unless static-linked or using r23/r25 CI canaries |
+| **Rust (`cargo-ndk` / `cargo`)** | Depends on NDK  | `[target.'cfg(target_os = "android")']` `rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]` | Safe to keep even on NDK r28+; pair with `lto = "fat"`, `codegen-units = 1`, `opt-level = "z"`, `panic = "abort"` (trade-off: disables `catch_unwind` FFI firewall)       |
+| **Android Gradle Plugin (AGP)**  | Yes on `8.5.1+` | Upgrade to AGP `8.5.1+`; verify `bundletool dump config` shows `PAGE_ALIGNMENT_16K`                 | AGP `<= 8.0` also requires `android.bundle.enableUncompressedNativeLibs=false` if falling back to compressed libs                                                         |
+| **`zig cc` Cross-Compiler**      | Explicit flag   | Pass `-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384`                                     | Ensure any bundled C static libs (`sqlite`, `openblas`) are compiled with runtime `sysconf(_SC_PAGESIZE)`                                                                 |
 
 Concrete `.cargo/config.toml` pattern for Rust + UniFFI / `cargo-ndk` crates ([Ali Alacan — Rust in Android Part 2, Nov 2026](https://medium.com/@ali.alacan/rust-in-android-part-2-one-click-builds-with-cargo-ndk-and-gradle-83a27042cf79), [CoolbarEmu Android Guide](https://github.com/AloysHF/CoolbarEmu/blob/master/docs/Android-Libretro-Core.md)):
 
@@ -70,7 +70,7 @@ Automate all four verification checks in CI before Play upload ([Android Develop
 1. **ELF `LOAD` alignment**: `llvm-objdump -p <lib>.so | grep LOAD` (or `llvm-readelf -lW <lib>.so | grep LOAD`) — every `LOAD` segment must show `align 2**14` (`0x4000`) or higher.
 2. **`GNU_RELRO` boundary**: `llvm-readelf -Wl <lib>.so | grep 'LOAD\|RELRO\|Type'` — confirm `(VirtAddr + MemSiz) % 0x4000 == 0` or that `GNU_RELRO` ends at the exact end of its containing `LOAD` segment.
 3. **ZIP & AAB alignment**: `zipalign -v -c -P 16 4 <app>.apk` (Build-Tools `35.0.0+`) and `bundletool dump config --bundle=<app>.aab | grep alignment` (`PAGE_ALIGNMENT_16K`).
-4. **Live 16 KB Runtime Test**: Boot an Android 15+ 16 KB Emulator image (`arm64-v8a` or `x86_64`), Cuttlefish, or Pixel 8/8a/9/9a Developer Option (*Boot with 16KB page size*), verify `adb shell getconf PAGE_SIZE` returns `16384`, and test with backcompat disabled (`adb shell setprop bionic.linker.16kb.app_compat.enabled false` and `pm.16kb.app_compat.disabled true`; Android 17 also supports `enabled fatal` to abort immediately on incompatible binaries).
+4. **Live 16 KB Runtime Test**: Boot an Android 15+ 16 KB Emulator image (`arm64-v8a` or `x86_64`), Cuttlefish, or Pixel 8/8a/9/9a Developer Option (_Boot with 16KB page size_), verify `adb shell getconf PAGE_SIZE` returns `16384`, and test with backcompat disabled (`adb shell setprop bionic.linker.16kb.app_compat.enabled false` and `pm.16kb.app_compat.disabled true`; Android 17 also supports `enabled fatal` to abort immediately on incompatible binaries).
 
 ## 6. Benchmarks & Performance Characteristics
 
