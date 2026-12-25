@@ -26,3 +26,10 @@ A /31 has two usable addresses and no broadcast, as RFC 3021 allows on point-to-
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/subnet-cidr-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (47 `expect` checks via `roc test pkgs/id/apps/subnet-cidr/core/main.roc`)
+
+## Arcade pass (2026-12-24, lane TE)
+
+`next` cycles a seven-step worked-example tour (network, split, hosts,
+mask, range, aggregate, IPv6) in teaching order, storing the canonical
+example command so snapshots restore exactly. The view declares
+`[Example] [Next] [Help] [Reset] [Pin]` buttons.
