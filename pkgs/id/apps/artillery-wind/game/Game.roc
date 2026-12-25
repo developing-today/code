@@ -58,7 +58,7 @@ max_steps = 400
 
 ## Accepted inputs before the run ends.
 max_path : U64
-max_path = 600
+max_path = 2400
 
 seed_count : U64
 seed_count = 90
@@ -190,7 +190,7 @@ cpu_pick = |m, heights| {
 }
 
 winning : Model, Str -> Model
-winning = |m, why| { ..m, phase: "won", points: 300 + 20 * (volley_limit - m.volley), notice: "WIN! ${why}" }
+winning = |m, why| { ..m, phase: "won", points: m.points + 300 + 20 * (volley_limit - m.volley), notice: "WIN! ${why} Press n for the next field." }
 
 fire : Model -> Model
 fire = |m0| {
@@ -212,7 +212,8 @@ fire = |m0| {
         } else {
             heights = if reply.impact == missing { dug } else { crater(dug, reply.impact) }
             gust = Rng.park_miller_sample(answer.rng, 7)
-            settled = { ..after, heights, rng: gust.rng, wind: gust.index }
+            close = if shot.impact == missing or gap(shot.impact, rival_column) >= 6 { 0 } else { 30 - 5 * gap(shot.impact, rival_column) }
+            settled = { ..after, heights, rng: gust.rng, wind: gust.index, points: m.points + close }
             if m.volley >= volley_limit {
                 { ..settled, phase: "lost", notice: "Out of shells. Reset to retry." }
             } else {
@@ -221,7 +222,10 @@ fire = |m0| {
                     close = if off <= 3 { " CLOSE!" } else { "" }
                     "Your shell landed in column ${(shot.impact + 1).to_str()}, ${off.to_str()} from the enemy.${close}"
                 }
-                { ..settled, volley: m.volley + 1, notice: "${missed} The enemy fired back." }
+                scored = if close > 0 { " Close! +${close.to_str()} pts." } else { "" }
+                spread = if m.difficulty == 1 { 8 } else if m.difficulty == 2 { 6 } else { 4 }
+                dialled = if spread <= m.volley { " Enemy aim is dialled in!" } else { "" }
+                { ..settled, volley: m.volley + 1, notice: "${missed}${scored} The enemy fired back.${dialled}" }
             }
         }
     }
@@ -249,7 +253,8 @@ canon = |key|
     else if key == "S" or key == "down" or key == "angle-" { "s" }
     else if key == "D" or key == "right" or key == "power+" { "d" }
     else if key == "A" or key == "left" or key == "power-" { "a" }
-    else if key == "X" or key == "fire" or key == "FIRE" or key == "shoot" { "x" }
+    else if key == "X" or key == "fire" or key == "FIRE" or key == "shoot" or key == "enter" or key == "space" { "x" }
+    else if key == "n" { "next" }
     else if key == "V" or key == "level" { "v" }
     else if key == "power+5" { "h" }
     else if key == "power-5" { "g" }
@@ -297,7 +302,7 @@ view = |m| {
     hint = if m.phase != "in_progress" { "[next] new field  [reset] retry" } else if m.path == "" { "[angle-][angle+] [power-][power+] [FIRE]  W/S angle  A/D power  G/H power -/+5  X fire  V level" } else { "[angle-][angle+] [power-][power+] [FIRE]  W/S angle  A/D power  G/H power -/+5  X fire" }
     danger = if m.phase == "in_progress" and m.volley >= 18 { "  LAST VOLLEYS!" } else { "" }
     prize = if m.phase == "won" { m.points } else { 300 + 20 * (volley_limit - m.volley) }
-    "ARTILLERY DUEL  ${level(m)}  Volley ${m.volley.to_str()} of ${volley_limit.to_str()}  ${wind_text(m)}  Win pays ${prize.to_str()}${danger}\n${field(m)}\n${aim}\n${m.notice}\n${hint}"
+    "ARTILLERY DUEL  ${level(m)}  Volley ${m.volley.to_str()} of ${volley_limit.to_str()}  ${wind_text(m)}  ${m.points.to_str()} pts  Win pays ${prize.to_str()}${danger}\n${field(m)}\n${aim}\n${m.notice}\n${hint}"
 }
 
 layout : Model, U64, U64 -> Str
