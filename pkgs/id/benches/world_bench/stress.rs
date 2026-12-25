@@ -691,33 +691,27 @@ fn stress_selection(quick: bool) -> Result<(StressTier, u64)> {
     Ok((tier, seed))
 }
 
-/// One compaction measurement of the `stress_mem` profile (#13086):
-/// the peak additional resident memory while compacting a journal
-/// of `events` events. The journal is bulk-written in the store's
-/// on-disk format (a fixture, as in `stress_gen` — not the measured
-/// append path) with the generator's own entry construction, then
-/// the measured operation runs the stack's real path: recover
-/// through `FileJournal::open` (which parses every entry into
-/// memory), restore the world, hold it resident, and replace the
-/// journal through `FileJournal::compact` with the checkpoint-sized
-/// set the compaction bench uses (64 stand-in entries). The spike
-/// is (peak RSS during the operation) − (RSS just before it), so it
-/// attributes memory to the operation, not to whatever the process
-/// already held.
-fn bench_stress_mem_compact(dir: &Path, events: u64) -> Result<()> {
-    let name = "stress-mem-compact";
-    let (entries, ..) = stress_world_entries(BENCH_SEED, name, 0, events, 1)?;
+const STRESS_MEM_WORLD: &str = "stress-mem-compact";
+
+fn write_stress_mem_fixture(dir: &Path, events: u64) -> Result<PathBuf> {
+    let (entries, ..) = stress_world_entries(BENCH_SEED, STRESS_MEM_WORLD, 0, events, 1)?;
     let path = dir.join(format!("stress-mem-compact-{events}.jsonl"));
-    {
-        let mut bytes: Vec<u8> = Vec::new();
-        for entry in &entries {
-            serde_json::to_writer(&mut bytes, entry).context("serialize compact fixture entry")?;
-            bytes.push(b'\n');
-        }
-        std::fs::write(&path, &bytes)
-            .with_context(|| format!("write compact fixture journal {path:?}"))?;
+    let mut bytes = Vec::new();
+    for entry in &entries {
+        serde_json::to_writer(&mut bytes, entry).context("serialize compact fixture entry")?;
+        bytes.push(b'\n');
     }
-    drop(entries);
+    std::fs::write(&path, &bytes)
+        .with_context(|| format!("write compact fixture journal {path:?}"))?;
+    Ok(path)
+}
+
+/// Legacy combined compaction measurement. Its lifetime high-water mark
+/// can include fixture generation or earlier measurements in this process.
+/// Use `compact-phases` for separate fresh-process cumulative peaks.
+fn bench_stress_mem_compact(dir: &Path, events: u64) -> Result<()> {
+    let name = STRESS_MEM_WORLD;
+    let path = write_stress_mem_fixture(dir, events)?;
     let replacement: Vec<JournalEntry> = (1..=64)
         .map(|seq| JournalEntry::Committed {
             event: chat_event(seq, "checkpoint stand-in payload"),
@@ -754,6 +748,71 @@ fn bench_stress_mem_compact(dir: &Path, events: u64) -> Result<()> {
     drop(restored);
     drop(journal);
     let _ = std::fs::remove_file(&path);
+    Ok(())
+}
+
+/// Stop at one boundary in a fresh process. The source fixture is never
+/// modified: even the replacement phase works on a private temporary copy.
+pub fn run_stress_mem_phase_worker(args: &[String]) -> Result<()> {
+    let [phase, fixture, events] = args else {
+        anyhow::bail!("expected phase, disk fixture, and event count");
+    };
+    let phase = phase.as_str();
+    ensure!(
+        matches!(phase, "open" | "restore" | "replace"),
+        "unknown stress memory phase {phase}"
+    );
+    let events: u64 = events.parse().context("parse compact fixture event count")?;
+    ensure!((1..=100_000).contains(&events), "event count is out of range");
+    let scratch = tempfile::tempdir().context("create fresh worker's fixture directory")?;
+    let path = scratch.path().join("source.jsonl");
+    std::fs::copy(fixture, &path).context("copy the prebuilt journal into the worker directory")?;
+
+    let (rss_before, hwm_before) = rss_bytes()?;
+    let started = Instant::now();
+    let (mut journal, recovered) =
+        FileJournal::open(&path, STRESS_MEM_WORLD).context("open isolated compact fixture")?;
+    let recovered_entries = recovered.len() as u64;
+    ensure!(recovered_entries == events + 2, "unexpected fixture entry count");
+    if phase == "open" {
+        black_box(&recovered);
+    } else {
+        let restored = WorldCore::restore(STRESS_MEM_WORLD, WorldLimits::default(), recovered)
+            .map_err(|e| anyhow::anyhow!("restore isolated compact fixture: {e:#}"))?;
+        if phase == "replace" {
+            let replacement: Vec<JournalEntry> = (1..=64)
+                .map(|seq| JournalEntry::Committed {
+                    event: chat_event(seq, "checkpoint stand-in payload"),
+                })
+                .collect();
+            journal.compact(&replacement).context("replace worker journal")?;
+        }
+        black_box(&restored);
+    }
+    let (_, peak_rss) = rss_bytes()?;
+    println!(
+        "profile stress_mem_phase phase={phase} events={events} recovered_entries={recovered_entries} pid={} rss_before_bytes={rss_before} hwm_before_bytes={hwm_before} peak_rss_bytes={peak_rss} elapsed_us={}",
+        std::process::id(),
+        started.elapsed().as_micros(),
+    );
+    Ok(())
+}
+
+fn bench_stress_mem_phases(quick: bool) -> Result<()> {
+    let events = if quick { 200 } else { 100_000 };
+    let directory = tempfile::tempdir().context("create separate compaction fixture directory")?;
+    let source = write_stress_mem_fixture(directory.path(), events)?;
+    let worker = std::env::current_exe().context("locate the benchmark worker executable")?;
+    for phase in ["open", "restore", "replace"] {
+        let status = std::process::Command::new(&worker)
+            .arg("--stress-mem-phase-worker")
+            .arg(phase)
+            .arg(&source)
+            .arg(events.to_string())
+            .status()
+            .with_context(|| format!("launch isolated {phase} worker"))?;
+        ensure!(status.success(), "isolated {phase} worker failed: {status}");
+    }
     Ok(())
 }
 
@@ -857,16 +916,20 @@ fn bench_stress_mem_resident(tier: &StressTier, seed: u64) -> Result<()> {
 /// world stack at scale — RSS per resident world at the selected
 /// tier, and the compaction spike at a 100,000-entry journal
 /// alongside the 2,000-entry size of the committed baseline. The
-/// compaction measurements run first and in increasing size order,
-/// so a fresh process attributes each spike cleanly;
-/// `ID_BENCH_STRESS_MEM_PART` (`all` / `compact` / `resident`)
-/// selects one part when a run wants it alone.
+/// legacy compaction measurements are comparable to their historical
+/// output, but do not isolate lifetime high-water marks. Select one part
+/// with `ID_BENCH_STRESS_MEM_PART` (`all` / `compact` / `resident`),
+/// or `compact-phases` for cumulative open, restore and replacement peaks
+/// in three fresh workers. Those peaks are not incremental byte counts.
 pub fn bench_stress_mem(quick: bool) -> Result<()> {
-    let (tier, seed) = stress_selection(quick)?;
     let part = std::env::var("ID_BENCH_STRESS_MEM_PART").unwrap_or_else(|_| "all".to_owned());
+    if part == "compact-phases" {
+        return bench_stress_mem_phases(quick);
+    }
+    let (tier, seed) = stress_selection(quick)?;
     ensure!(
         part == "all" || part == "compact" || part == "resident",
-        "unknown ID_BENCH_STRESS_MEM_PART '{part}' (valid: all, compact, resident)"
+        "unknown ID_BENCH_STRESS_MEM_PART '{part}' (valid: all, compact, resident, compact-phases)"
     );
     let dir = std::env::temp_dir().join(format!("id-stress-mem-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
