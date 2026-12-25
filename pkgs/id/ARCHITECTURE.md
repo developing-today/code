@@ -81,14 +81,16 @@ Implements the command handlers the parser dispatches to; see [Command Layer](#c
 
 Defines the P2P request/response protocol between nodes. Uses Iroh's RPC mechanism with custom `MetaRequest`/`MetaResponse` types serialized as postcard-encoded bytes. The ALPN is `/iroh-meta/3` (`META_ALPN`).
 
-Key message types:
+Key message types (`MetaRequest`, 21 variants):
 
-- `Put`/`Get` — file transfer
+- `Put`/`PutReplacing`/`Get`/`Send` — file registration, atomic hash-based replacement (#20214), lookup, and server-to-server transfer (#5345)
 - `List` — enumerate remote files
-- `Find`/`Search` — pattern-based file lookup
+- `Find`/`FindWindow` — ranked name/hash lookup and bounded window or count queries
 - `Rename`/`Copy`/`Delete` — file management
-- `SetTag`/`DelTag`/`GetTags`/`SearchTags` — metadata operations (SearchTags uses structured query syntax)
-- `MigrateTags` — add name/file auto-tags to all existing files
+- `SetTag`/`DelTag`/`GetTags`/`SearchTags` — metadata operations (`SearchTags` uses structured query syntax)
+- `MigrateTags` — add `name`/`file` auto-tags to all existing files
+- `ListPeers`/`Whoami`/`AbuseCounters` — gossip peer discovery, node identity and write-gate check, and read-only per-endpoint abuse counters
+- `Publish`/`Unpublish`/`ListPublications` — operator-only dynamic world publications (#2147)
 
 ### Store (`crates/id-store/src/store.rs`)
 
