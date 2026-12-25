@@ -1,11 +1,16 @@
 package today.developing.id.launchpad;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.Editable;
@@ -20,9 +25,11 @@ import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -33,8 +40,11 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -44,14 +54,31 @@ import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 /** A native, public directory. Installed players and hosted pages stay inside Launchpad. */
 public final class LaunchpadActivity extends Activity {
     private static final int NIGHT = 0xff101922, PANEL = 0xff1b2936, LIGHT = 0xff263849;
+    private static final int BORDER = 0xff40536a;
     private static final int INK = 0xfff2f6fa, MUTED = 0xffaec2d4, MINT = 0xff70e1c2, BLUE = 0xff99caff;
+    private static final String UI_PREFS = "launchpad.ui.v1";
+    private static final String SORT_KEY = "sortMode";
+    private static final String[] THEME_KEYS = {
+            "app", "auto", "midnight", "oled", "sneak", "arch", "mech", "plum",
+            "tide", "ember", "rose", "paper", "meadow", "sky", "ink", "contrast"
+    };
+    private static final String[] THEME_LABELS = {
+            "Launchpad Default", "Auto (follow system)", "Midnight", "OLED", "Sneak", "Arch",
+            "Mech", "Plum", "Tide", "Ember", "Rose", "Paper (Light)", "Meadow (Light)",
+            "Sky (Light)", "Ink (Light)", "High Contrast"
+    };
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final List<JSONObject> entries = new ArrayList<>();
     private final List<JSONObject> visible = new ArrayList<>();
     private final List<Button> filters = new ArrayList<>();
+    private final Set<String> installedIds = new HashSet<>();
+    private final Map<String, Long> recentPlays = new HashMap<>();
     private final Rows rows = new Rows();
     private String filter = "All", status = "Loading…", pending;
+    private Catalog.SortMode sortMode = Catalog.SortMode.FEATURED;
     private EditText query;
+    private Button clearQuery, sortButton;
+    private LinearLayout heroCard;
     private TextView summary, storageSummary, message;
     private Button refresh;
     private AccountBadge badge;
@@ -94,7 +121,7 @@ public final class LaunchpadActivity extends Activity {
         LinearLayout.LayoutParams audioBtn = new LinearLayout.LayoutParams(dp(48), WRAP_CONTENT);
         audioBtn.setMarginEnd(dp(4));
         bar.addView(sound, audioBtn);
-        Button appearance = button("⚙", () -> hosted(HostedLinks.APPEARANCE), false);
+        Button appearance = button("⚙", this::showAppearanceDialog, false);
         appearance.setContentDescription("Appearance");
         appearance.setTextSize(21);
         appearance.setPadding(0, 0, 0, 0);
@@ -106,20 +133,47 @@ public final class LaunchpadActivity extends Activity {
         root.addView(bar);
         badge = new AccountBadge(this, account);
 
+        LinearLayout searchBar = row();
+        searchBar.setBackground(borderedCard(PANEL, BORDER, 1));
         query = new EditText(this);
         query.setSingleLine(true);
         query.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         query.setHint("Search Launchpad");
         query.setTextSize(15);
+        query.setTextColor(INK);
         query.setHintTextColor(MUTED);
+        query.setBackground(null);
         query.setFilters(new InputFilter[]{new InputFilter.LengthFilter(160)});
-        query.setBackground(card(PANEL));
-        query.setPadding(dp(14), dp(12), dp(14), dp(12));
+        query.setPadding(dp(14), dp(12), dp(6), dp(12));
         query.setMinimumHeight(dp(48));
-        root.addView(query, margin(12));
+        searchBar.addView(query, flex());
+        clearQuery = new Button(this);
+        clearQuery.setAllCaps(false);
+        clearQuery.setText("×");
+        clearQuery.setContentDescription("Clear search");
+        clearQuery.setTextSize(20);
+        clearQuery.setTextColor(MUTED);
+        clearQuery.setBackground(null);
+        clearQuery.setPadding(0, 0, 0, 0);
+        clearQuery.setMinWidth(dp(48));
+        clearQuery.setMinimumWidth(dp(48));
+        clearQuery.setMinHeight(dp(48));
+        clearQuery.setMinimumHeight(dp(48));
+        clearQuery.setVisibility(View.GONE);
+        clearQuery.setOnClickListener(v -> {
+            if (audio != null) audio.playCue("tap", 0.5);
+            query.setText("");
+            query.requestFocus();
+        });
+        searchBar.addView(clearQuery, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        root.addView(searchBar, margin(10));
+
+        SharedPreferences uiPrefs = getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE);
+        sortMode = Catalog.SortMode.fromName(uiPrefs.getString(SORT_KEY, Catalog.SortMode.FEATURED.name()));
         if (state != null) {
             query.setText(state.getString("query", ""));
             filter = state.getString("filter", "All");
+            sortMode = Catalog.SortMode.fromName(state.getString(SORT_KEY, sortMode.name()));
             restorePosition = state.getInt("position");
             restoreOffset = state.getInt("offset");
             pending = state.getString("target");
@@ -138,15 +192,19 @@ public final class LaunchpadActivity extends Activity {
         HorizontalScrollView tabs = new HorizontalScrollView(this);
         tabs.setHorizontalScrollBarEnabled(false);
         LinearLayout strip = row();
-        for (String key : new String[]{"All", "Featured", "Games", "Racing", "Apps", "Platforms", "Community"}) {
+        for (String key : Catalog.FILTERS) {
             Button tab = button(key, () -> {
                 if (audio != null) audio.playCue("tap", 0.6);
                 filter = key;
                 filter();
                 results.setSelection(0);
             }, false);
+            tab.setMaxLines(1);
+            tab.setPadding(dp(12), dp(6), dp(12), dp(6));
+            LinearLayout.LayoutParams tabLp = new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT);
+            tabLp.setMarginEnd(dp(6));
             filters.add(tab);
-            strip.addView(tab);
+            strip.addView(tab, tabLp);
         }
         tabs.addView(strip);
         root.addView(tabs, margin(8));
@@ -155,20 +213,34 @@ public final class LaunchpadActivity extends Activity {
         summary = label(status, 13, MUTED);
         summary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         info.addView(summary, flex());
+        sortButton = button("Sort: " + sortMode.label, this::showSortDialog, false);
+        sortButton.setContentDescription("Sort catalog");
+        sortButton.setMaxLines(1);
+        sortButton.setTextSize(12);
+        LinearLayout.LayoutParams sortSlot = new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT);
+        sortSlot.setMarginEnd(dp(4));
+        info.addView(sortButton, sortSlot);
         Button versions = button("Updates", () -> updates.open(), false);
+        versions.setTextSize(12);
         LinearLayout.LayoutParams versionSlot = new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT);
         versionSlot.setMarginEnd(dp(4));
         info.addView(versions, versionSlot);
         updates = new AppUpdates(this, versions, state);
         refresh = button("Refresh", () -> load(false), false);
+        refresh.setTextSize(12);
         info.addView(refresh);
-        root.addView(info);
-        storageSummary = label("", 13, MUTED);
+        root.addView(info, margin(4));
+        storageSummary = label("", 12, MUTED);
         storageSummary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         LinearLayout.LayoutParams storageSlot = margin(2);
         storageSlot.bottomMargin = dp(4);
         root.addView(storageSummary, storageSlot);
         refreshStorageSummary();
+
+        heroCard = buildHeroCard();
+        LinearLayout.LayoutParams heroSlot = margin(4);
+        heroSlot.bottomMargin = dp(6);
+        root.addView(heroCard, heroSlot);
 
         message = label("No matches. Try a shorter search or a different filter.", 16, MUTED);
         message.setGravity(Gravity.CENTER);
@@ -228,6 +300,8 @@ public final class LaunchpadActivity extends Activity {
             }
             @Override public void afterTextChanged(Editable s) {}
         });
+        recentPlays.clear();
+        recentPlays.putAll(Catalog.loadRecentPlays(this));
         filter();
         load(true);
         NativeAppearance.apply(this);
@@ -261,8 +335,7 @@ public final class LaunchpadActivity extends Activity {
                     if (item != null) entries.add(item);
                 }
             }
-            entries.sort(Comparator.comparingInt(Catalog::priority)
-                    .thenComparing(x -> x.optString("title"), String.CASE_INSENSITIVE_ORDER));
+            entries.sort(Catalog.comparator(sortMode, recentPlays));
             status = live ? "Live" : data.optLong("updated") > 0 ? "Last saved" : "Bundled";
             if (pending != null) {
                 Catalog.Target target = Catalog.shared(data, pending);
@@ -284,8 +357,8 @@ public final class LaunchpadActivity extends Activity {
                 notice("Could not find this Launchpad link. Check the address or refresh the catalog.");
             }
         }
-        filter();
         refreshStorageSummary();
+        filter();
         // Restore the saved scroll index AND its pixel offset, clamped to
         // whatever the (possibly filtered) catalog now shows; the old code
         // dropped the offset and skipped out-of-range positions entirely.
@@ -301,17 +374,33 @@ public final class LaunchpadActivity extends Activity {
     private void filter() {
         visible.clear();
         String term = query.getText().toString();
-        for (JSONObject item : entries) if (Catalog.matches(item, term, filter)) visible.add(item);
+        if (clearQuery != null) {
+            clearQuery.setVisibility(term.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+        if (heroCard != null) {
+            boolean showHero = term.trim().isEmpty() && ("All".equals(filter) || "Featured".equals(filter));
+            heroCard.setVisibility(showHero ? View.VISIBLE : View.GONE);
+        }
+        if (sortButton != null) {
+            sortButton.setText("Sort: " + sortMode.label);
+        }
+        entries.sort(Catalog.comparator(sortMode, recentPlays));
+        for (JSONObject item : entries) {
+            if (Catalog.matches(item, term, filter, installedIds)) visible.add(item);
+        }
         for (Button tab : filters) {
             boolean on = filter.contentEquals(tab.getText());
             tab.setSelected(on);
             tab.setTextColor(on ? MINT : MUTED);
-            tab.setBackground(card(on ? LIGHT : NIGHT));
+            tab.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            tab.setBackground(rippleCard(on ? LIGHT : NIGHT, on ? MINT : BORDER, on ? 1 : 0));
             NativeAppearance.applyRow(this, tab);
         }
         summary.setText(visible.size() + " of " + entries.size() + "  ·  " + status);
         message.setText(entries.isEmpty()
                 ? loaded ? "Catalog unavailable. Refresh when connected." : "Opening catalog…"
+                : "Installed".equals(filter)
+                ? "No offline apps installed yet. Open any app and choose Offline to download."
                 : "No matches. Try a shorter search or a different filter.");
         rows.notifyDataSetChanged();
     }
@@ -320,6 +409,8 @@ public final class LaunchpadActivity extends Activity {
         if (storageSummary == null || isDestroyed() || isFinishing()) return;
         File filesDir = getFilesDir();
         OfflineBundleStore store = new OfflineBundleStore(filesDir);
+        installedIds.clear();
+        installedIds.addAll(store.installedIds());
         StorageQuota.Snapshot snapshot = StorageQuota.inspect(store, StorageQuota.usableBytesFor(filesDir));
         storageSummary.setText(StorageQuota.formatHeaderSummary(snapshot));
     }
@@ -383,6 +474,7 @@ public final class LaunchpadActivity extends Activity {
         updates.save(out);
         out.putString("target", selected == null ? pending : selected.url());
         out.putString("filter", filter);
+        out.putString(SORT_KEY, sortMode.name());
         out.putString("query", query.getText().toString());
         out.putInt("position", results.getFirstVisiblePosition());
         View first = results.getChildAt(0);
@@ -394,10 +486,20 @@ public final class LaunchpadActivity extends Activity {
         if (audio != null) audio.resume();
         badge.resume();
         updates.resume();
+        recentPlays.clear();
+        recentPlays.putAll(Catalog.loadRecentPlays(this));
         refreshStorageSummary();
+        filter();
         NativeAppearance.apply(this);
         if (dialog != null && dialog.isShowing()) {
             NativeAppearance.applyRow(this, dialog.findViewById(android.R.id.content));
+        }
+    }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_BACKGROUND) {
+            CatalogIcons.clearCache();
         }
     }
 
@@ -420,59 +522,151 @@ public final class LaunchpadActivity extends Activity {
         super.onDestroy();
     }
 
+    private static final class RowHolder {
+        final ImageView icon;
+        final LinearLayout content;
+        final TextView title;
+        final TextView description;
+        final LinearLayout badges;
+        final Button info;
+
+        RowHolder(ImageView icon, LinearLayout content, TextView title,
+                  TextView description, LinearLayout badges, Button info) {
+            this.icon = icon;
+            this.content = content;
+            this.title = title;
+            this.description = description;
+            this.badges = badges;
+            this.info = info;
+        }
+    }
+
     private final class Rows extends BaseAdapter {
         @Override public int getCount() { return visible.size(); }
         @Override public JSONObject getItem(int i) { return visible.get(i); }
         @Override public long getItemId(int i) { return i; }
         @Override public View getView(int i, View convert, ViewGroup parent) {
             LinearLayout row = (LinearLayout) convert;
-            LinearLayout view;
+            RowHolder holder;
             if (row == null) {
                 row = row();
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setBackground(card(PANEL));
-                view = stack();
-                row.addView(view, flex());
-                Button info = button("•••", () -> {}, false);
-                info.setMinWidth(dp(48));
-                row.addView(info, new LinearLayout.LayoutParams(dp(52), dp(48)));
-                view.setPadding(dp(14), dp(13), dp(14), dp(13));
-                view.setBackground(card(PANEL));
-                view.addView(label("", 12, BLUE));
-                TextView name = label("", 19, INK);
+                row.setPadding(dp(12), dp(11), dp(8), dp(11));
+                row.setBackground(rippleCard(PANEL, BORDER, 1));
+                row.setElevation(dp(1));
+
+                ImageView icon = new ImageView(LaunchpadActivity.this);
+                icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(48), dp(48));
+                iconLp.setMarginEnd(dp(12));
+                row.addView(icon, iconLp);
+
+                LinearLayout content = stack();
+                content.setFocusable(true);
+                TextView name = label("", 17, INK);
                 name.setTypeface(Typeface.DEFAULT_BOLD);
-                view.addView(name, margin(3));
-                TextView description = label("", 14, MUTED);
+                name.setMaxLines(1);
+                name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                content.addView(name);
+
+                TextView description = label("", 13, MUTED);
                 description.setMaxLines(2);
                 description.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                view.addView(description, margin(3));
-            } else view = (LinearLayout) row.getChildAt(0);
+                content.addView(description, margin(2));
+
+                LinearLayout badges = row();
+                badges.setGravity(Gravity.CENTER_VERTICAL);
+                content.addView(badges, margin(5));
+                row.addView(content, flex());
+
+                Button info = button("•••", () -> {}, false);
+                info.setBackground(rippleCard(LIGHT, BORDER, 0));
+                info.setMinWidth(dp(48));
+                info.setMinimumWidth(dp(48));
+                info.setPadding(0, 0, 0, 0);
+                LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(dp(48), dp(48));
+                infoLp.setMarginStart(dp(4));
+                row.addView(info, infoLp);
+
+                holder = new RowHolder(icon, content, name, description, badges, info);
+                row.setTag(holder);
+            } else {
+                holder = (RowHolder) row.getTag();
+            }
             JSONObject x = getItem(i);
-            view.setOnClickListener(v -> openListing(x));
-            view.setFocusable(true);
-            Button info = (Button) row.getChildAt(1);
-            info.setContentDescription("Details and offline options for " + x.optString("title"));
-            info.setOnClickListener(v -> details(x, null));
-            TextView heading = (TextView) view.getChildAt(0);
-            heading.setText(type(x) + "   ·   " + x.optString("namespace"));
-            heading.setTextColor(Catalog.featured(x) ? MINT : BLUE);
-            heading.setMaxLines(1);
-            heading.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-            ((TextView) view.getChildAt(1)).setText(x.optString("title"));
-            ((TextView) view.getChildAt(2)).setText(x.optString("description"));
+            String id = x.optString("id");
+            CatalogIcons.bind(LaunchpadActivity.this, holder.icon, x, dp(48));
+            row.setOnClickListener(v -> openListing(x));
+            holder.content.setOnClickListener(v -> openListing(x));
+            holder.info.setContentDescription("Details and offline options for " + x.optString("title"));
+            holder.info.setOnClickListener(v -> details(x, null));
+            holder.title.setText(x.optString("title"));
+            holder.description.setText(x.optString("description"));
+
+            holder.badges.removeAllViews();
+            int pillCount = 0;
+            if (Catalog.featured(x) && pillCount < 3) {
+                holder.badges.addView(badgePill("★ Featured", MINT, LIGHT), pillParams());
+                pillCount++;
+            }
+            if (installedIds.contains(id) && pillCount < 3) {
+                holder.badges.addView(badgePill("Offline", MINT, NIGHT), pillParams());
+                pillCount++;
+            }
+            if (pillCount < 3) {
+                String catLabel = Catalog.typeLabel(x);
+                if (!"id".equals(x.optString("namespace"))) {
+                    catLabel = x.optString("namespace");
+                }
+                holder.badges.addView(badgePill(catLabel, BLUE, NIGHT), pillParams());
+                pillCount++;
+            }
+            if (pillCount < 3 && Catalog.hasProgression(x)) {
+                holder.badges.addView(badgePill("Progress", MUTED, NIGHT), pillParams());
+                pillCount++;
+            }
+            if (pillCount < 3 && Catalog.hasReplayOverlay(x)) {
+                holder.badges.addView(badgePill("Replay", MUTED, NIGHT), pillParams());
+            }
+
             NativeAppearance.applyRow(LaunchpadActivity.this, row);
             return row;
         }
     }
 
+    private LinearLayout.LayoutParams pillParams() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT);
+        p.setMarginEnd(dp(5));
+        return p;
+    }
+
+    private TextView badgePill(String text, int textColor, int fillColor) {
+        TextView pill = new TextView(this);
+        pill.setText(text);
+        pill.setTextSize(10.5f);
+        pill.setTypeface(Typeface.DEFAULT_BOLD);
+        pill.setTextColor(textColor);
+        pill.setSingleLine(true);
+        pill.setPadding(dp(7), dp(2), dp(7), dp(2));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(999));
+        bg.setColor(fillColor);
+        bg.setStroke(Math.max(1, dp(1)), BORDER);
+        pill.setBackground(bg);
+        return pill;
+    }
+
     private String type(JSONObject x) {
-        return (Catalog.featured(x) ? "★  Featured   ·   " : "")
-                + ("platform".equals(x.optString("kind")) ? "Platform" : Catalog.isGame(x) ? "Game" : "App");
+        return (Catalog.featured(x) ? "★  Featured   ·   " : "") + Catalog.typeLabel(x);
     }
 
     private void openListing(JSONObject item) {
+        String id = item.optString("id");
+        Catalog.recordRecentPlay(this, id);
+        recentPlays.put(id, System.currentTimeMillis());
         String url = Catalog.destination(item, null);
-        if (url != null && !url.equals(Catalog.listingUrl(item.optString("id")))) hosted(url);
+        if (url != null && !url.equals(Catalog.listingUrl(id))) hosted(url);
         else details(item, null);
     }
 
@@ -498,20 +692,39 @@ public final class LaunchpadActivity extends Activity {
         bar.addView(button("‹  Catalog", dialog::dismiss, false), flex());
         bar.addView(button("Share", () -> share(target.url()), false), flex());
         body.addView(bar);
-        body.addView(label(type(x) + "   ·   " + x.optString("version"), 14, MINT), margin(18));
-        TextView title = label(x.optString("title"), 29, INK);
+        LinearLayout header = row();
+        ImageView detailIcon = new ImageView(this);
+        detailIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        detailIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams detailIconLp = new LinearLayout.LayoutParams(dp(64), dp(64));
+        detailIconLp.setMarginEnd(dp(14));
+        header.addView(detailIcon, detailIconLp);
+        CatalogIcons.bind(this, detailIcon, x, dp(64));
+        LinearLayout headerText = stack();
+        headerText.addView(label(type(x) + "   ·   " + x.optString("version"), 14, MINT));
+        TextView title = label(x.optString("title"), 26, INK);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        body.addView(title, margin(6));
+        headerText.addView(title, margin(4));
         String publisher = x.optString("namespace");
-        body.addView(label("id".equals(publisher) ? "Published by ID" : publisher + " / " + x.optString("name"), 14, BLUE), margin(4));
+        headerText.addView(label("id".equals(publisher) ? "Published by ID" : publisher + " / " + x.optString("name"), 14, BLUE), margin(2));
+        header.addView(headerText, flex());
+        body.addView(header, margin(18));
         body.addView(label(x.optString("description"), 16, INK), margin(14));
         if (room != null) body.addView(label("Public room  ·  " + room, 16, MINT), margin(12));
 
         Catalog.LaunchOptions options = options(this, x, room);
         LinearLayout play = row();
-        play.addView(button(options.primaryLabel, () -> hosted(options.primaryUrl), true), flex());
+        play.addView(button(options.primaryLabel, () -> {
+            Catalog.recordRecentPlay(this, id);
+            recentPlays.put(id, System.currentTimeMillis());
+            hosted(options.primaryUrl);
+        }, true), flex());
         if (options.offlineId != null) {
-            play.addView(button("Offline", () -> PlayerActivity.open(this, options.offlineId), false), flex());
+            play.addView(button("Offline", () -> {
+                Catalog.recordRecentPlay(this, id);
+                recentPlays.put(id, System.currentTimeMillis());
+                PlayerActivity.open(this, options.offlineId);
+            }, false), flex());
         }
         body.addView(play, margin(18));
         body.addView(label(options.hint, 13, MUTED), margin(8));
@@ -523,6 +736,7 @@ public final class LaunchpadActivity extends Activity {
             body.addView(button("Remove offline copy (" + appSize + ")", () -> {
                 if (StorageQuota.evictApp(offlineStore, id)) {
                     refreshStorageSummary();
+                    filter();
                     details(x, room);
                     notice("Removed offline copy of " + appTitle + " (" + appSize + ").");
                 } else {
@@ -600,11 +814,179 @@ public final class LaunchpadActivity extends Activity {
         return t;
     }
 
+    private LinearLayout buildHeroCard() {
+        LinearLayout card = row();
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(dp(12), dp(10), dp(12), dp(10));
+        card.setBackground(rippleCard(LIGHT, MINT, 1));
+        card.setElevation(dp(2));
+
+        ImageView icon = new ImageView(this);
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        iconLp.setMarginEnd(dp(12));
+        card.addView(icon, iconLp);
+        CatalogIcons.bindPath(this, icon, "try/store/cabinet-icons/super.svg", "SA", 0xff0d9488, dp(44));
+
+        LinearLayout text = stack();
+        LinearLayout top = row();
+        TextView heading = label("Super Arcade", 16, INK);
+        heading.setTypeface(Typeface.DEFAULT_BOLD);
+        top.addView(heading);
+        TextView badge = badgePill("LIVE HUB", NIGHT, MINT);
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT);
+        badgeLp.setMarginStart(dp(8));
+        top.addView(badge, badgeLp);
+        text.addView(top);
+        TextView sub = label("2.5D arcade floor · jukebox · multiplayer", 12, MUTED);
+        sub.setMaxLines(1);
+        sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        text.addView(sub, margin(2));
+        card.addView(text, flex());
+
+        Button enter = button("Enter ›", () -> {
+            Catalog.recordRecentPlay(this, CatalogRouting.SUPER_ID);
+            recentPlays.put(CatalogRouting.SUPER_ID, System.currentTimeMillis());
+            hosted(CatalogRouting.SUPER_URL);
+        }, true);
+        enter.setMaxLines(1);
+        enter.setPadding(dp(12), dp(4), dp(12), dp(4));
+        card.addView(enter, new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT));
+
+        card.setOnClickListener(v -> {
+            Catalog.recordRecentPlay(this, CatalogRouting.SUPER_ID);
+            recentPlays.put(CatalogRouting.SUPER_ID, System.currentTimeMillis());
+            hosted(CatalogRouting.SUPER_URL);
+        });
+        return card;
+    }
+
+    private void showSortDialog() {
+        Catalog.SortMode[] modes = Catalog.SortMode.values();
+        String[] labels = new String[modes.length];
+        int checked = 0;
+        for (int i = 0; i < modes.length; i++) {
+            labels[i] = modes[i].label;
+            if (modes[i] == sortMode) checked = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Sort catalog")
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    sortMode = modes[which];
+                    getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE).edit()
+                            .putString(SORT_KEY, sortMode.name()).apply();
+                    filter();
+                    results.setSelection(0);
+                    d.dismiss();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showAppearanceDialog() {
+        if (isDestroyed() || isFinishing()) return;
+        boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        AppearanceChoice initial = NativeAppearance.getCurrent(this);
+        final AppearanceChoice[] draft = {initial};
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout body = stack();
+        body.setPadding(dp(20), dp(12), dp(20), dp(12));
+        scroll.addView(body);
+
+        TextView sizeLabel = label("Text size: " + draft[0].size + " sp", 14, INK);
+        body.addView(sizeLabel);
+        SeekBar sizeBar = new SeekBar(this);
+        sizeBar.setMax(AppearanceChoice.MAX_SIZE - AppearanceChoice.MIN_SIZE);
+        sizeBar.setProgress(draft[0].size - AppearanceChoice.MIN_SIZE);
+        sizeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                int sp = AppearanceChoice.MIN_SIZE + progress;
+                sizeLabel.setText("Text size: " + sp + " sp");
+                if (fromUser) {
+                    draft[0] = draft[0].withSize(sp);
+                    NativeAppearance.save(LaunchpadActivity.this, draft[0]);
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) {}
+        });
+        body.addView(sizeBar, margin(4));
+
+        body.addView(label("Theme (applies offline & live)", 14, MUTED), margin(12));
+        LinearLayout list = stack();
+        body.addView(list, margin(6));
+
+        AlertDialog picker = new AlertDialog.Builder(this)
+                .setTitle("Appearance")
+                .setView(scroll)
+                .setPositiveButton("Done", null)
+                .setNeutralButton("Reset", (d, w) -> {
+                    NativeAppearance.save(this, AppearanceChoice.DEFAULT);
+                    notice("Appearance reset to default.");
+                })
+                .setNegativeButton("Web editor…", (d, w) -> hosted(HostedLinks.APPEARANCE))
+                .create();
+
+        for (int i = 0; i < THEME_KEYS.length; i++) {
+            final String key = THEME_KEYS[i];
+            final String name = THEME_LABELS[i];
+            AppearanceChoice preview = AppearanceChoice.DEFAULT.withTheme(key);
+            AppearanceChoice.Palette p = preview.palette(dark);
+            LinearLayout item = row();
+            item.setPadding(dp(10), dp(8), dp(10), dp(8));
+            item.setMinimumHeight(dp(48));
+            boolean active = key.equals(draft[0].theme);
+            item.setBackground(borderedCard(active ? LIGHT : PANEL, active ? MINT : BORDER, active ? 2 : 1));
+
+            View swatch = new View(this);
+            GradientDrawable circle = new GradientDrawable();
+            circle.setShape(GradientDrawable.OVAL);
+            circle.setColor(p != null ? p.background : NIGHT);
+            circle.setStroke(dp(2), p != null ? p.accent : MINT);
+            swatch.setBackground(circle);
+            LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(dp(22), dp(22));
+            swLp.setMarginEnd(dp(12));
+            item.addView(swatch, swLp);
+
+            TextView tv = label(name + (active ? "   ✓" : ""), 14, INK);
+            if (active) tv.setTypeface(Typeface.DEFAULT_BOLD);
+            item.addView(tv, flex());
+
+            item.setOnClickListener(v -> {
+                draft[0] = draft[0].withTheme(key);
+                NativeAppearance.save(this, draft[0]);
+                picker.dismiss();
+                showAppearanceDialog();
+            });
+            LinearLayout.LayoutParams lp = margin(4);
+            list.addView(item, lp);
+        }
+        picker.show();
+    }
+
     private GradientDrawable card(int color) {
         GradientDrawable drawable = new GradientDrawable();
         drawable.setCornerRadius(dp(12));
         drawable.setColor(color);
         return drawable;
+    }
+
+    private GradientDrawable borderedCard(int color, int strokeColor, int strokeDp) {
+        GradientDrawable drawable = card(color);
+        if (strokeDp > 0) {
+            drawable.setStroke(Math.max(1, dp(strokeDp)), strokeColor);
+        }
+        return drawable;
+    }
+
+    private RippleDrawable rippleCard(int color, int strokeColor, int strokeDp) {
+        GradientDrawable content = borderedCard(color, strokeColor, strokeDp);
+        GradientDrawable mask = card(0xffffffff);
+        int rippleColor = (MINT & 0x00ffffff) | 0x38000000;
+        return new RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask);
     }
 
     private Button button(String text, Runnable click, boolean primary) {

@@ -204,7 +204,7 @@ final class Catalog {
         }
     }
 
-    private static final java.util.Set<String> GAMES = new java.util.HashSet<>(java.util.Arrays.asList(
+    private static final java.util.Set<String> LEGACY_GAMES = new java.util.HashSet<>(java.util.Arrays.asList(
             ("ant-colony-sim artillery-wind asteroids atc-sequencing aurora-reach backgammon "
                     + "basalt-borough battleship bellhop-peak binairo brass-darts bricks bridge bridge-builder "
                     + "bulls-and-cows burrow-bell cairn cave-copter checkers chess chip8 cistern-keep citadel-race "
@@ -229,16 +229,122 @@ final class Catalog {
                     + "vault-dice vector-tank velvet-twenty-one volt-vault wildfire-spread window-tax "
                     + "word-search yacht").split(" ")));
 
+    private static final java.util.Set<String> ARCADE_GENRES = new java.util.HashSet<>(java.util.Arrays.asList(
+            "arcade", "action", "beat-em-up", "bullet-heaven", "maze", "platformer",
+            "precision-platformer", "shooter"));
+    private static final java.util.Set<String> PUZZLE_GENRES = new java.util.HashSet<>(java.util.Arrays.asList(
+            "puzzle", "logic", "word", "stealth-puzzle", "deduction", "falling-sand", "match-3"));
+    private static final java.util.Set<String> STRATEGY_GENRES = new java.util.HashSet<>(java.util.Arrays.asList(
+            "strategy", "tactics", "board", "card", "deckbuilder", "dice", "economy", "incremental"));
+
+    static final String[] FILTERS = {
+            "All", "Featured", "Installed", "Games", "Arcade", "Puzzle",
+            "Strategy", "Racing", "Utilities", "Platforms", "Community"
+    };
+
+    enum SortMode {
+        FEATURED("Featured"),
+        ALPHA("A–Z"),
+        RECENT("Recent");
+
+        final String label;
+        SortMode(String label) { this.label = label; }
+
+        static SortMode fromName(String name) {
+            if (name == null) return FEATURED;
+            for (SortMode mode : values()) {
+                if (mode.name().equals(name) || mode.label.equals(name)) return mode;
+            }
+            return FEATURED;
+        }
+    }
+
     private static final java.util.Set<String> FIXTURES =
             java.util.Collections.unmodifiableSet(new java.util.HashSet<>(
                     java.util.Arrays.asList("burrow", "colony", "cells", "orbit")));
+
+    static String category(JSONObject x) {
+        return x == null ? "" : x.optString("category", "").trim().toLowerCase(Locale.ROOT);
+    }
+
+    static String primaryGenre(JSONObject x) {
+        return x == null ? "" : x.optString("primaryGenre", "").trim().toLowerCase(Locale.ROOT);
+    }
+
+    static String qualityTier(JSONObject x) {
+        return x == null ? "" : x.optString("qualityTier", "").trim().toLowerCase(Locale.ROOT);
+    }
+
+    static boolean hasProgression(JSONObject x) {
+        return x != null && x.optBoolean("hasProgression", false);
+    }
+
+    static boolean hasReplayOverlay(JSONObject x) {
+        return x != null && x.optBoolean("hasReplayOverlay", false);
+    }
+
+    static String cabinetIcon(JSONObject x) {
+        return x == null ? "" : x.optString("cabinetIcon", "").trim();
+    }
+
+    private static boolean hasAnyGenre(JSONObject x, java.util.Set<String> wanted) {
+        if (x == null) return false;
+        String primary = primaryGenre(x);
+        if (!primary.isEmpty() && wanted.contains(primary)) return true;
+        JSONArray genres = x.optJSONArray("genres");
+        if (genres != null) {
+            for (int i = 0; i < genres.length(); i++) {
+                String g = genres.optString(i, "").trim().toLowerCase(Locale.ROOT);
+                if (wanted.contains(g)) return true;
+            }
+        }
+        return false;
+    }
 
     static boolean isGame(JSONObject x) {
         if (x == null || x.optBoolean("hidden")) return false;
         String id = x.optString("id");
         if (FIXTURES.contains(id) || !"id".equals(x.optString("namespace"))) return false;
         String path = x.optString("launch");
-        return "game".equals(x.optString("category")) || CatalogRouting.isCourse(id) || GAMES.contains(id) || path.startsWith("/try/reach/") || path.startsWith("/try/realms/");
+        if (CatalogRouting.isCourse(id) || path.startsWith("/try/reach/") || path.startsWith("/try/realms/")) {
+            return true;
+        }
+        String cat = category(x);
+        // Derive from authoritative catalog category first; fall back to legacy set only for old cached JSON.
+        if (!cat.isEmpty()) return "game".equals(cat);
+        return LEGACY_GAMES.contains(id);
+    }
+
+    static boolean isUtility(JSONObject x) {
+        if (x == null || x.optBoolean("hidden")) return false;
+        String cat = category(x);
+        if (!cat.isEmpty()) return "utility".equals(cat) || "tool".equals(cat);
+        return "app".equals(x.optString("kind")) && !isGame(x) && !x.optBoolean("service");
+    }
+
+    /** Human-readable category label for directory rows and details views. */
+    static String typeLabel(JSONObject x) {
+        if (x == null) return "App";
+        if ("platform".equals(x.optString("kind"))) return "Platform";
+        if (isGame(x)) {
+            String genre = primaryGenre(x);
+            if ("arcade".equals(genre) || "beat-em-up".equals(genre) || "bullet-heaven".equals(genre)
+                    || "precision-platformer".equals(genre)) return "Arcade";
+            if ("puzzle".equals(genre) || "logic".equals(genre) || "stealth-puzzle".equals(genre)
+                    || "word".equals(genre) || "deduction".equals(genre)) return "Puzzle";
+            if ("board".equals(genre)) return "Board";
+            if ("card".equals(genre) || "deckbuilder".equals(genre)) return "Card";
+            if ("dice".equals(genre)) return "Dice";
+            if ("roguelike".equals(genre)) return "Roguelike";
+            if ("tactics".equals(genre) || "strategy".equals(genre)) return "Strategy";
+            return "Game";
+        }
+        String cat = category(x);
+        if ("utility".equals(cat)) return "Utility";
+        if ("tool".equals(cat)) return "Tool";
+        if ("simulation".equals(cat)) return "Sim";
+        if ("social".equals(cat)) return "Social";
+        return "App";
     }
 
     /** Publisher uploads and multi-shard releases must be reviewed in the store. */
@@ -275,7 +381,7 @@ final class Catalog {
                 && item.optString("launch").startsWith("/try/")) {
             int index = PICKS.indexOf(item.optString("id"));
             if (index >= 0) return index;
-            if ("featured".equals(item.optString("qualityTier"))) return PICKS.size();
+            if ("featured".equals(qualityTier(item))) return PICKS.size();
         }
         return item.optBoolean("featured") ? PICKS.size() : PICKS.size() + 1;
     }
@@ -284,13 +390,95 @@ final class Catalog {
         return priority(item) <= PICKS.size();
     }
 
+    static java.util.Comparator<JSONObject> comparator(SortMode mode, Map<String, Long> recentPlayed) {
+        SortMode active = mode == null ? SortMode.FEATURED : mode;
+        java.util.Comparator<JSONObject> byFeatured = java.util.Comparator
+                .comparingInt(Catalog::priority)
+                .thenComparing(x -> x.optString("title"), String.CASE_INSENSITIVE_ORDER);
+        if (active == SortMode.ALPHA) {
+            return java.util.Comparator
+                    .comparing((JSONObject x) -> x.optString("title"), String.CASE_INSENSITIVE_ORDER)
+                    .thenComparing(x -> x.optString("id"));
+        }
+        if (active == SortMode.RECENT) {
+            Map<String, Long> times = recentPlayed == null ? java.util.Collections.emptyMap() : recentPlayed;
+            return (a, b) -> {
+                long ta = times.getOrDefault(a.optString("id"), 0L);
+                long tb = times.getOrDefault(b.optString("id"), 0L);
+                int cmp = Long.compare(tb, ta);
+                return cmp != 0 ? cmp : byFeatured.compare(a, b);
+            };
+        }
+        return byFeatured;
+    }
+
+    private static final int MAX_RECENT = 100;
+    private static final String RECENT_PREFS = "recent.v1";
+    private static final String RECENT_KEY = "played";
+
+    static Map<String, Long> parseRecentJson(String raw) {
+        Map<String, Long> result = new HashMap<>();
+        if (raw == null || raw.isEmpty()) return result;
+        try {
+            JSONObject obj = new JSONObject(raw);
+            java.util.Iterator<String> keys = obj.keys();
+            while (keys.hasNext()) {
+                String id = keys.next();
+                long ts = obj.optLong(id, 0L);
+                if (validId(id) && ts > 0L) result.put(id, ts);
+            }
+        } catch (JSONException ignored) {}
+        return result;
+    }
+
+    static String encodeRecentJson(Map<String, Long> map) {
+        JSONObject obj = new JSONObject();
+        if (map == null || map.isEmpty()) return obj.toString();
+        java.util.List<Map.Entry<String, Long>> entries = new java.util.ArrayList<>(map.entrySet());
+        entries.sort((a, b) -> Long.compare(b.getValue(), a.getValue()));
+        int count = Math.min(entries.size(), MAX_RECENT);
+        for (int i = 0; i < count; i++) {
+            Map.Entry<String, Long> entry = entries.get(i);
+            if (validId(entry.getKey()) && entry.getValue() != null && entry.getValue() > 0L) {
+                try {
+                    obj.put(entry.getKey(), entry.getValue());
+                } catch (JSONException ignored) {}
+            }
+        }
+        return obj.toString();
+    }
+
+    static Map<String, Long> loadRecentPlays(Context context) {
+        if (context == null) return new HashMap<>();
+        String raw = context.getSharedPreferences(RECENT_PREFS, Context.MODE_PRIVATE).getString(RECENT_KEY, null);
+        return parseRecentJson(raw);
+    }
+
+    static void recordRecentPlay(Context context, String id) {
+        if (context == null || !validId(id)) return;
+        Map<String, Long> map = loadRecentPlays(context);
+        map.put(id, System.currentTimeMillis());
+        context.getSharedPreferences(RECENT_PREFS, Context.MODE_PRIVATE).edit()
+                .putString(RECENT_KEY, encodeRecentJson(map)).apply();
+    }
+
     static boolean matches(JSONObject x, String query, String filter) {
+        return matches(x, query, filter, null);
+    }
+
+    static boolean matches(JSONObject x, String query, String filter, java.util.Set<String> installedIds) {
         if (x == null) return false;
         String activeFilter = filter == null ? "All" : filter;
         if ("Featured".equals(activeFilter) && !featured(x)) return false;
+        if (("Installed".equals(activeFilter) || "Offline".equals(activeFilter))
+                && (installedIds == null || !installedIds.contains(x.optString("id")))) return false;
+        if ("Games".equals(activeFilter) && !isGame(x)) return false;
+        if ("Arcade".equals(activeFilter) && (!isGame(x) || !hasAnyGenre(x, ARCADE_GENRES))) return false;
+        if ("Puzzle".equals(activeFilter) && (!isGame(x) || !hasAnyGenre(x, PUZZLE_GENRES))) return false;
+        if ("Strategy".equals(activeFilter) && (!isGame(x) || !hasAnyGenre(x, STRATEGY_GENRES))) return false;
         if ("Racing".equals(activeFilter) && (!isGame(x) || !(CatalogRouting.isCourse(x.optString("id"))
                 || values(x, "tags").contains("racing") || values(x, "tags").contains("sailing")))) return false;
-        if ("Games".equals(activeFilter) && !isGame(x)) return false;
+        if ("Utilities".equals(activeFilter) && !isUtility(x)) return false;
         if ("Platforms".equals(activeFilter) && !"platform".equals(x.optString("kind"))) return false;
         if ("Apps".equals(activeFilter) && !"app".equals(x.optString("kind"))) return false;
         if ("Community".equals(activeFilter) && "id".equals(x.optString("namespace"))) return false;
@@ -298,8 +486,9 @@ final class Catalog {
         if (trimmed.isEmpty()) return true;
         String index = (x.optString("title") + " " + x.optString("name") + " " + x.optString("namespace")
                 + " " + x.optString("description") + " " + x.optString("id") + " " + x.optString("audience")
+                + " " + category(x) + " " + primaryGenre(x) + " " + qualityTier(x)
                 + " " + values(x, "platforms") + " " + values(x, "required") + " " + values(x, "optional")
-                + " " + values(x, "tags") + " " + values(x, "genres"))
+                + " " + values(x, "tags") + " " + values(x, "genres") + " " + values(x, "mechanics"))
                 .toLowerCase(Locale.ROOT);
         for (String word : trimmed.toLowerCase(Locale.ROOT).split("\\s+")) {
             if (!index.contains(word)) return false;

@@ -88,6 +88,7 @@ public final class PlayerActivity extends Activity {
     private AppDownloads downloads;
     private final NotebookExit exit = new NotebookExit();
     private boolean leaving;
+    private boolean errorDialogShowing;
     private AlertDialog confirmation;
     private PlayerHistory history;
     private Button options;
@@ -401,7 +402,7 @@ public final class PlayerActivity extends Activity {
                 state == null ? null : state.getStringArrayList(TRAIL));
         String id = history.current();
         if (!available(this, id)) {
-            unavailable();
+            unavailable(liveFallbackUrl(id, launch == null ? null : launch.getStringExtra(APP)), false);
             return;
         }
 
@@ -613,11 +614,61 @@ public final class PlayerActivity extends Activity {
         if (!files.result(request, result, data)) super.onActivityResult(request, result, data);
     }
 
+    /** Pure helper building a validated hosted live fallback URL without touching HostedLinks. */
+    static String liveFallbackUrl(String currentAppId, String fallbackAppOrUrl) {
+        if (CatalogRouting.validId(currentAppId)) {
+            return CatalogRouting.playerUrl(currentAppId, null);
+        }
+        if (CatalogRouting.validId(fallbackAppOrUrl)) {
+            return CatalogRouting.playerUrl(fallbackAppOrUrl, null);
+        }
+        if (fallbackAppOrUrl != null) {
+            int idx = fallbackAppOrUrl.indexOf("?app=");
+            if (idx >= 0) {
+                String tail = fallbackAppOrUrl.substring(idx + 5);
+                int amp = tail.indexOf('&');
+                String candidate = amp >= 0 ? tail.substring(0, amp) : tail;
+                if (CatalogRouting.validId(candidate)) {
+                    return CatalogRouting.playerUrl(candidate, null);
+                }
+            }
+        }
+        return null;
+    }
+
     private void unavailable() {
-        if (isFinishing() || isDestroyed()) return;
-        Toast.makeText(this, "Offline player unavailable. Try opening online or updating Android System WebView.",
-                Toast.LENGTH_LONG).show();
-        finish();
+        unavailable(null, false);
+    }
+
+    private void unavailable(String liveUrl, boolean allowRetry) {
+        if (isFinishing() || isDestroyed() || errorDialogShowing) return;
+        if (liveUrl == null && !allowRetry) {
+            Toast.makeText(this, "Offline player unavailable. Try opening online or updating Android System WebView.",
+                    Toast.LENGTH_LONG).show();
+            finish();
+            return;
+        }
+        errorDialogShowing = true;
+        final String retryApp = history == null ? null : history.current();
+        AlertDialog.Builder prompt = new AlertDialog.Builder(this)
+                .setTitle("Could not open offline player")
+                .setMessage("This offline copy could not load. Open the live version online, retry, or return to Launchpad.")
+                .setNegativeButton("Back", (d, w) -> finish())
+                .setOnDismissListener(d -> errorDialogShowing = false);
+        if (liveUrl != null) {
+            prompt.setPositiveButton("Open Live", (d, w) -> {
+                HostedActivity.open(this, liveUrl);
+                finish();
+            });
+        }
+        if (allowRetry && player != null && retryApp != null) {
+            prompt.setNeutralButton("Retry", (d, w) -> {
+                if (player != null && !isFinishing() && !isDestroyed()) {
+                    player.loadUrl(OfflineAssets.page(retryApp));
+                }
+            });
+        }
+        prompt.show();
     }
 
     private final class BundleClient extends WebViewClient {
@@ -694,7 +745,11 @@ public final class PlayerActivity extends Activity {
         }
 
         @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-            if (request != null && request.isForMainFrame()) unavailable();
+            if (request != null && request.isForMainFrame()) {
+                String current = history == null ? null : history.current();
+                String reqUrl = request.getUrl() == null ? null : request.getUrl().toString();
+                unavailable(liveFallbackUrl(current, reqUrl), true);
+            }
         }
 
         @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
@@ -704,12 +759,16 @@ public final class PlayerActivity extends Activity {
             if (request == null || request.getUrl() == null) return;
             String path = request.getUrl().getPath();
             if (request.isForMainFrame() || (path != null && path.endsWith(".mjs")
-                    && !path.endsWith("/club/openings.mjs"))) unavailable();
+                    && !path.endsWith("/club/openings.mjs"))) {
+                String current = history == null ? null : history.current();
+                unavailable(liveFallbackUrl(current, request.getUrl().toString()), true);
+            }
         }
 
         @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            String current = history == null ? null : history.current();
             destroyPlayer();
-            unavailable();
+            unavailable(liveFallbackUrl(current, null), false);
             return true;
         }
     }
