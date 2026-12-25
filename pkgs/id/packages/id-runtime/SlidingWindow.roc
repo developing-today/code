@@ -1,13 +1,13 @@
 ## Pure deterministic two-bucket approximate sliding-window rate limiter portable across CLI, desktop, web, Android, and cloud hosts.
 ## Uses integer interpolation between the previous and current fixed windows with explicit `now_ms` clocks.
 SlidingWindow := {}.{
-    State := {
+    State : {
         limit : U64,
         window_ms : U64,
         window_start_ms : U64,
         prev_count : U64,
         curr_count : U64,
-    }.{}
+    }
 
     ## Create an empty sliding-window counter starting at `now_ms`.
     init : U64, U64, U64 -> Try(State, [InvalidLimit, InvalidWindow])
@@ -118,6 +118,6 @@ expect SlidingWindow.try_record({ limit: 10, window_ms: 1000, window_start_ms: 0
 expect SlidingWindow.effective_count({ limit: 10, window_ms: 1000, window_start_ms: 0, prev_count: 0, curr_count: 8 }, 1500) == 4
 expect SlidingWindow.effective_count({ limit: 10, window_ms: 1000, window_start_ms: 0, prev_count: 0, curr_count: 8 }, 2500) == 0
 expect SlidingWindow.remaining({ limit: 10, window_ms: 1000, window_start_ms: 0, prev_count: 0, curr_count: 8 }, 1500) == 6
-expect SlidingWindow.is_limited({ limit: 10, window_ms: 1000, window_start_ms: 0, prev_count: 0, curr_count: 10 }, 1000) == Bool.true
-expect SlidingWindow.is_limited({ limit: 10, window_ms: 1000, window_start_ms: 0, prev_count: 0, curr_count: 10 }, 1500) == Bool.false
+expect SlidingWindow.is_limited({ limit: 10, window_ms: 1000, window_start_ms: 0, prev_count: 0, curr_count: 10 }, 1000) == Bool.True
+expect SlidingWindow.is_limited({ limit: 10, window_ms: 1000, window_start_ms: 0, prev_count: 0, curr_count: 10 }, 1500) == Bool.False
 expect SlidingWindow.window_remaining_ms({ limit: 10, window_ms: 1000, window_start_ms: 0, prev_count: 0, curr_count: 2 }, 350) == 650
