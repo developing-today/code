@@ -10,7 +10,7 @@ Five-stage *Bubble Bobble*-inspired single-screen arcade platformer written in p
 | `w` / `↑` / `Space` / `k` | Jump (passes UP through one-way platforms; bounce on empty bubbles!) |
 | `f` / `z` / `x` / `j` | Blow bubble (traps enemies; hits King Slime on Stage 5) |
 | `p` / `pause` / `resume` | Pause / resume (stops `time.tick` subscription) |
-| `?` / `h` / `help` / `Esc` | Toggle filled help overlay |
+| `?` / `h` / `help` | Toggle filled help overlay (`Esc` closes) |
 | `r` / `reset` / `restart` | Restart run (preserves `best_score`) |
 
 ## Stages & Enemy AI

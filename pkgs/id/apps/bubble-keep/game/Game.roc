@@ -86,7 +86,6 @@ Model : {
     py : I64,
     facing : I64,
     jump_ticks : U64,
-    coyote_ticks : U64,
     jump_buffer : U64,
     shoot_cd : U64,
     invuln_ticks : U64,
@@ -200,6 +199,21 @@ max_shots = 12
 
 max_pickups : U64
 max_pickups = 14
+
+u64_max : U64
+u64_max = 18446744073709551615
+
+max_restore_ticks : U64
+max_restore_ticks = 999999999
+
+max_cues : U64
+max_cues = 8
+
+max_notice_bytes : U64
+max_notice_bytes = 64
+
+max_boss_hp : U64
+max_boss_hp = 202
 
 # --- Grove-compatible 33-color palette & 8x8 indexed sprites -----------------
 
@@ -617,6 +631,60 @@ i64_to_u64 = |v|
         }
     }
 
+inc_ticks : U64 -> U64
+inc_ticks = |t| if t < u64_max { t + 1 } else { u64_max }
+
+is_known_cue : Str -> Bool
+is_known_cue = |s|
+    s == "jump"
+    or s == "bubble"
+    or s == "trap"
+    or s == "pop"
+    or s == "chain"
+    or s == "pickup"
+    or s == "hurt"
+    or s == "hurry"
+    or s == "stage_clear"
+    or s == "game_over"
+
+is_known_pickup : Str -> Bool
+is_known_pickup = |s|
+    s == "candy_speed"
+    or s == "candy_long"
+    or s == "candy_rapid"
+    or s == "candy_bolt"
+    or s == "candy_fire"
+    or s == "extend"
+    or s == "crown"
+    or s == "emerald"
+    or s == "peach"
+    or s == "cherry"
+
+trim_utf8_bytes : List(U8), U64 -> List(U8)
+trim_utf8_bytes = |bytes, n|
+    if n == 0 {
+        []
+    } else {
+        sliced = List.take_first(bytes, n)
+        match Str.from_utf8(sliced) {
+            Ok(_) => sliced
+            Err(_) => trim_utf8_bytes(bytes, n - 1)
+        }
+    }
+
+cap_notice : Str -> Str
+cap_notice = |s| {
+    bytes = Str.to_utf8(s)
+    if List.len(bytes) <= max_notice_bytes {
+        s
+    } else {
+        match Str.from_utf8(trim_utf8_bytes(bytes, max_notice_bytes)) {
+            Ok(t) => t
+            Err(_) => ""
+        }
+    }
+}
+
 push_cue : List(Str), Str -> List(Str)
 push_cue = |cues, name|
     if List.any(cues, |c| c == name) { cues } else { List.append(cues, name) }
@@ -648,7 +716,6 @@ start_stage = |seed, rng, stage, lp, lives, score, best, ticks, speed_ticks, spe
         py: board_h - 2,
         facing: 1,
         jump_ticks: 0,
-        coyote_ticks: 0,
         jump_buffer: 0,
         shoot_cd: 0,
         invuln_ticks: 6,
@@ -759,11 +826,10 @@ try_walk = |m, dir| {
 try_jump : Model -> Model
 try_jump = |m| {
     grounded = floor_below(m.stage, m.px, m.py) or can_step_on_bubble(m.bubbles, m.px, m.py)
-    if grounded or m.coyote_ticks > 0 {
+    if grounded {
         {
             ..m,
             jump_ticks: 6,
-            coyote_ticks: 0,
             jump_buffer: 0,
             cues: push_cue(m.cues, "jump"),
         }
@@ -1015,23 +1081,30 @@ step_bubbles = |m| {
         } else {
             next_age = b.age + 1
             if b.trapped != "" and next_age >= breakout_at {
-                # Enemy breaks out ANGRY and fast!
-                escaped = {
-                    kind: b.trapped,
-                    x: b.x,
-                    y: b.y,
-                    dir: if m.px >= b.x { 1 } else { -1 },
-                    vy: -1,
-                    angry: Bool.True,
-                    telegraph: 0,
-                    cooldown: 3,
-                }
-                next_enemies = if List.len(acc.enemies) < max_enemies { List.append(acc.enemies, escaped) } else { acc.enemies }
-                {
-                    ..acc,
-                    enemies: next_enemies,
-                    cues: push_cue(acc.cues, "hurry"),
-                    notice: "ANGRY ${b.trapped} broke free!",
+                if List.len(acc.enemies) < max_enemies {
+                    # Enemy breaks out ANGRY and fast!
+                    escaped = {
+                        kind: b.trapped,
+                        x: b.x,
+                        y: b.y,
+                        dir: if m.px >= b.x { 1 } else { -1 },
+                        vy: -1,
+                        angry: Bool.True,
+                        telegraph: 0,
+                        cooldown: 3,
+                    }
+                    {
+                        ..acc,
+                        enemies: List.append(acc.enemies, escaped),
+                        cues: push_cue(acc.cues, "hurry"),
+                        notice: "ANGRY ${b.trapped} broke free!",
+                    }
+                } else {
+                    # Keep the angry bubble in place until an enemy slot opens.
+                    {
+                        ..acc,
+                        bubbles: List.append(acc.bubbles, { ..b, age: breakout_at, angry: Bool.True }),
+                    }
                 }
             } else if b.trapped == "" and next_age >= breakout_at {
                 # Empty bubble pops harmlessly of old age.
@@ -1280,12 +1353,13 @@ apply_pickup = |m, pk| {
 
 extend_str : U64 -> Str
 extend_str = |mask| {
+    # 5-bit mask (0..31); bit 0 lights both "E" positions so full mask spells "EXTEND".
     e = if U64.bitwise_and(mask, 1) != 0 { "E" } else { "_" }
     x = if U64.bitwise_and(mask, 2) != 0 { "X" } else { "_" }
     t = if U64.bitwise_and(mask, 4) != 0 { "T" } else { "_" }
     n = if U64.bitwise_and(mask, 8) != 0 { "N" } else { "_" }
     d = if U64.bitwise_and(mask, 16) != 0 { "D" } else { "_" }
-    "${e}${x}${t}${n}${d}"
+    "${e}${x}${t}${e}${n}${d}"
 }
 
 check_pickups : Model -> Model
@@ -1327,22 +1401,20 @@ step_player_vertical = |m|
             }
         }
     } else if floor_below(m.stage, m.px, m.py) {
-        buffered = { ..m, coyote_ticks: 0 }
-        if buffered.jump_buffer > 0 { try_jump({ ..buffered, jump_buffer: 0 }) } else { buffered }
+        if m.jump_buffer > 0 { try_jump({ ..m, jump_buffer: 0 }) } else { m }
     } else if can_step_on_bubble(m.bubbles, m.px, m.py) {
         # Bounce automatically off an empty bubble beneath your feet!
         { ..m, jump_ticks: 5, cues: push_cue(m.cues, "jump"), notice: "Bubble bounce!" }
     } else {
         # Gravity fall with floor-to-ceiling pit wrap-around!
         ny = m.py + 1
-        next_coyote = if m.coyote_ticks > 0 { m.coyote_ticks - 1 } else { 0 }
         if ny >= board_h {
-            { ..m, py: 0, coyote_ticks: 0 }
+            { ..m, py: 0 }
         } else if has_platform(m.stage, m.px, ny) {
-            moved = { ..m, py: ny - 1, coyote_ticks: 0 }
+            moved = { ..m, py: ny - 1 }
             if moved.jump_buffer > 0 { try_jump({ ..moved, jump_buffer: 0 }) } else { moved }
         } else {
-            { ..m, py: ny, coyote_ticks: next_coyote }
+            { ..m, py: ny }
         }
     }
 
@@ -1358,7 +1430,7 @@ lose_life = |m, reason| {
             best_score: best,
             phase: "lost",
             cues: push_cue(push_cue(m.cues, "hurt"), "game_over"),
-            notice: "${reason} GAME OVER — press r to restart.",
+            notice: "${reason} GAME OVER!",
         }
     } else {
         {
@@ -1369,7 +1441,6 @@ lose_life = |m, reason| {
             py: board_h - 2,
             facing: 1,
             jump_ticks: 0,
-            coyote_ticks: 0,
             jump_buffer: 0,
             invuln_ticks: 12,
             combo: 0,
@@ -1393,9 +1464,9 @@ check_hazards = |m|
         ghost_hit = m.ghost_active and abs_i64(m.ghost_x - m.px) <= 0 and abs_i64(m.ghost_y - m.py) <= 0
         boss_hit = m.stage == 5 and m.boss_hp > 0 and abs_i64(m.boss_x - m.px) <= 1 and abs_i64(m.boss_y - m.py) <= 1
         if ghost_hit {
-            lose_life(m, "Caught by the Hurry Ghost!")
+            lose_life(m, "Ghost hit!")
         } else if boss_hit {
-            lose_life(m, "Squashed by King Slime!")
+            lose_life(m, "King Slime hit!")
         } else if shot_hit {
             lose_life(m, "Hit by a fireball!")
         } else if enemy_hit {
@@ -1404,6 +1475,16 @@ check_hazards = |m|
             m
         }
     }
+
+check_hazards_then_clear : Model -> Model
+check_hazards_then_clear = |m| {
+    after = check_hazards(m)
+    if after.invuln_ticks > m.invuln_ticks or after.phase != "playing" {
+        after
+    } else {
+        check_stage_clear(after)
+    }
+}
 
 check_stage_clear : Model -> Model
 check_stage_clear = |m|
@@ -1431,7 +1512,7 @@ check_stage_clear = |m|
 
 tick : Model -> Model
 tick = |m|
-    if m.phase != "playing" or m.paused {
+    if m.phase != "playing" or m.paused or m.show_help {
         m
     } else if m.clear_ticks > 0 {
         if m.clear_ticks == 1 {
@@ -1445,7 +1526,7 @@ tick = |m|
                 m.lives,
                 m.score,
                 m.best_score,
-                m.ticks + 1,
+                inc_ticks(m.ticks),
                 m.speed_ticks,
                 m.special_kind,
                 m.special_shots,
@@ -1454,13 +1535,13 @@ tick = |m|
                 "Stage ${next_stage.to_str()}: ${stage_title(next_stage)}!",
             )
         } else {
-            { ..m, ticks: m.ticks + 1, clear_ticks: m.clear_ticks - 1 }
+            { ..m, ticks: inc_ticks(m.ticks), clear_ticks: m.clear_ticks - 1 }
         }
     } else {
         dec = |v| if v > 0 { v - 1 } else { 0 }
         base = {
             ..m,
-            ticks: m.ticks + 1,
+            ticks: inc_ticks(m.ticks),
             shoot_cd: dec(m.shoot_cd),
             invuln_ticks: dec(m.invuln_ticks),
             jump_buffer: dec(m.jump_buffer),
@@ -1486,8 +1567,7 @@ tick = |m|
         m7 = step_shots(m6)
         m8 = step_pickups(m7)
         m9 = check_pickups(m8)
-        m10 = check_hazards(m9)
-        check_stage_clear(m10)
+        check_hazards_then_clear(m9)
     }
 
 handle_token : Model, Str -> Model
@@ -1496,34 +1576,34 @@ handle_token = |m, tok|
         restart_keeping_best(m)
     } else if tok == "?" or tok == "h" or tok == "H" or tok == "help" or tok == "HELP" {
         { ..m, show_help: !m.show_help }
+    } else if tok == "Escape" or tok == "escape" or tok == "esc" {
+        { ..m, show_help: Bool.False }
     } else if tok == "p" or tok == "P" {
         if m.phase == "playing" { { ..m, paused: !m.paused } } else { m }
     } else if tok == "pause" or tok == "Pause" or tok == "PAUSE" {
         if m.phase == "playing" { { ..m, paused: Bool.True } } else { m }
     } else if tok == "resume" or tok == "Resume" or tok == "RESUME" {
         { ..m, paused: Bool.False }
-    } else if m.phase != "playing" or m.paused {
+    } else if m.phase != "playing" or m.paused or m.show_help {
         m
     } else if tok == "tick" {
         tick(m)
     } else if tok == "a" or tok == "A" or tok == "left" {
-        m1 = try_walk({ ..m, show_help: Bool.False }, -1)
+        m1 = try_walk(m, -1)
         m2 = check_player_bubble_pops(m1)
         m3 = check_pickups(m2)
-        m4 = check_hazards(m3)
-        check_stage_clear(m4)
+        check_hazards_then_clear(m3)
     } else if tok == "d" or tok == "D" or tok == "right" {
-        m1 = try_walk({ ..m, show_help: Bool.False }, 1)
+        m1 = try_walk(m, 1)
         m2 = check_player_bubble_pops(m1)
         m3 = check_pickups(m2)
-        m4 = check_hazards(m3)
-        check_stage_clear(m4)
+        check_hazards_then_clear(m3)
     } else if tok == "w" or tok == "W" or tok == "up" or tok == " " or tok == "space" or tok == "k" or tok == "K" or tok == "jump" {
-        m1 = try_jump({ ..m, show_help: Bool.False })
+        m1 = try_jump(m)
         m2 = check_player_bubble_pops(m1)
         check_pickups(m2)
     } else if tok == "f" or tok == "F" or tok == "z" or tok == "Z" or tok == "x" or tok == "X" or tok == "j" or tok == "J" or tok == "bubble" or tok == "fire" {
-        try_shoot_bubble({ ..m, show_help: Bool.False })
+        try_shoot_bubble(m)
     } else {
         m
     }
@@ -1781,7 +1861,7 @@ layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
 wants = |m|
-    if m.phase != "playing" or m.paused {
+    if m.phase != "playing" or m.paused or m.show_help {
         "{}"
     } else {
         base_ms = 240
@@ -1794,7 +1874,7 @@ wants = |m|
 
 encode_str_array : List(Str) -> Str
 encode_str_array = |items|
-    "[${Str.join_with(List.map(items, |s| "\"${s}\""), ",")}]"
+    RocJson.encode_or(RocJson.from_strings(items), "[]")
 
 encode_scene_bubbles : List(Bubble) -> Str
 encode_scene_bubbles = |items|
@@ -1814,7 +1894,7 @@ records = |m| {
     boss_json = if m.stage == 5 { "true" } else { "false" }
     paused_json = if m.paused { "true" } else { "false" }
     mml = mml_for(m)
-    scene = "{\"w\":${board_w.to_str()},\"h\":${board_h.to_str()},\"stage\":${m.stage.to_str()},\"loop\":${m.loop.to_str()},\"player\":{\"x\":${m.px.to_str()},\"y\":${m.py.to_str()},\"dir\":${m.facing.to_str()},\"air\":${if m.jump_ticks > 0 { "1" } else { "0" }}},\"boss\":{\"hp\":${m.boss_hp.to_str()},\"x\":${m.boss_x.to_str()},\"y\":${m.boss_y.to_str()}},\"ghost\":{\"on\":${if m.ghost_active { "1" } else { "0" }},\"x\":${m.ghost_x.to_str()},\"y\":${m.ghost_y.to_str()}},\"bubbles\":${encode_scene_bubbles(m.bubbles)},\"enemies\":${encode_scene_enemies(m.enemies)},\"sprites\":\"grove-8x8\"}"
+    scene = "{\"w\":${board_w.to_str()},\"h\":${board_h.to_str()},\"stage\":${m.stage.to_str()},\"loop\":${m.loop.to_str()},\"player\":{\"x\":${m.px.to_str()},\"y\":${m.py.to_str()},\"dir\":${m.facing.to_str()},\"air\":${if m.jump_ticks > 0 { "1" } else { "0" }}},\"boss\":{\"hp\":${m.boss_hp.to_str()},\"max_hp\":${m.boss_max_hp.to_str()},\"x\":${m.boss_x.to_str()},\"y\":${m.boss_y.to_str()}},\"ghost\":{\"on\":${if m.ghost_active { "1" } else { "0" }},\"x\":${m.ghost_x.to_str()},\"y\":${m.ghost_y.to_str()}},\"bubbles\":${encode_scene_bubbles(m.bubbles)},\"enemies\":${encode_scene_enemies(m.enemies)},\"sprites\":\"grove-8x8\"}"
     "{\"stage\":${m.stage.to_str()},\"loop\":${m.loop.to_str()},\"lives\":${m.lives.to_str()},\"score\":${m.score.to_str()},\"best_score\":${m.best_score.to_str()},\"combo\":${m.combo.to_str()},\"hurry_ticks\":${m.hurry_ticks.to_str()},\"boss_hp\":${m.boss_hp.to_str()},\"extend\":\"${extend_str(m.extend_mask)}\",\"paused\":${paused_json},\"phase\":\"${m.phase}\",\"audio_cues\":${encode_str_array(m.cues)},\"mml\":\"${mml}\",\"music\":{\"theme\":\"arcade\",\"boss\":${boss_json},\"intensity\":${intensity_str(m)},\"mml\":\"${mml}\"},\"scene\":${scene},\"app_result\":{\"app_id\":\"bubble-keep\",\"result_kind\":\"score\",\"players\":[\"dragon\"],\"score\":${m.score.to_str()},\"outcome\":\"${outcome}\",\"summary\":\"L${m.loop.to_str()}-S${m.stage.to_str()} ${stage_title(m.stage)}\"}}"
 }
 
@@ -1881,7 +1961,6 @@ snapshot = |m| {
         { key: "py", value: RocJson.Number(m.py.to_str()) },
         { key: "facing", value: RocJson.Number(m.facing.to_str()) },
         { key: "jump_ticks", value: RocJson.Number(m.jump_ticks.to_str()) },
-        { key: "coyote_ticks", value: RocJson.Number(m.coyote_ticks.to_str()) },
         { key: "jump_buffer", value: RocJson.Number(m.jump_buffer.to_str()) },
         { key: "shoot_cd", value: RocJson.Number(m.shoot_cd.to_str()) },
         { key: "invuln_ticks", value: RocJson.Number(m.invuln_ticks.to_str()) },
@@ -1994,7 +2073,7 @@ decode_pickup : RocJson -> Pickup
 decode_pickup = |d| {
     k_raw = get_str(d, "kind", "cherry")
     {
-        kind: if Str.is_empty(k_raw) { "cherry" } else { k_raw },
+        kind: if is_known_pickup(k_raw) { k_raw } else { "cherry" },
         x: clamp_x(get_i64(d, "x", 0)),
         y: clamp_y(get_i64(d, "y", 0)),
         vx: clamp_i64(get_i64(d, "vx", 0), -1, 1),
@@ -2014,8 +2093,9 @@ restore = |raw|
             } else {
                 stage = clamp_u64(get_u64(doc, "stage", 1), 1, 5)
                 lp = clamp_u64(get_u64(doc, "loop", 1), 1, 99)
+                lives = clamp_u64(get_u64(doc, "lives", 3), 0, 9)
                 phase_raw = get_str(doc, "phase", "playing")
-                phase = if phase_raw == "lost" { "lost" } else { "playing" }
+                phase = if phase_raw == "lost" or lives == 0 { "lost" } else { "playing" }
                 spec_raw = get_str(doc, "special_kind", "normal")
                 special_kind = if spec_raw == "lightning" or spec_raw == "fire" { spec_raw } else { "normal" }
                 bubbles = match RocJson.get_array(doc, "bubbles") {
@@ -2036,30 +2116,36 @@ restore = |raw|
                 }
                 cues = match RocJson.get_array(doc, "cues") {
                     Ok(arr) => List.fold(arr, [], |acc, item|
-                        match RocJson.as_string(item) {
-                            Ok(s) => List.append(acc, s)
-                            Err(_) => acc
+                        if List.len(acc) >= max_cues {
+                            acc
+                        } else {
+                            match RocJson.as_string(item) {
+                                Ok(s) => if is_known_cue(s) { List.append(acc, s) } else { acc }
+                                Err(_) => acc
+                            }
                         }
                     )
                     Err(_) => []
                 }
                 score = clamp_u64(get_u64(doc, "score", 0), 0, 9999999)
                 best_raw = clamp_u64(get_u64(doc, "best_score", 0), 0, 9999999)
+                boss_hp = clamp_u64(get_u64(doc, "boss_hp", 0), 0, max_boss_hp)
+                boss_max_raw = clamp_u64(get_u64(doc, "boss_max_hp", 0), 0, max_boss_hp)
+                boss_max_hp = if boss_max_raw < boss_hp { boss_hp } else { boss_max_raw }
                 {
                     seed: Rng.initialize(get_u64(doc, "seed", default_seed)),
                     rng: get_u64(doc, "rng", default_seed),
                     stage,
                     loop: lp,
-                    ticks: get_u64(doc, "ticks", 0),
+                    ticks: clamp_u64(get_u64(doc, "ticks", 0), 0, max_restore_ticks),
                     px: clamp_x(get_i64(doc, "px", 3)),
                     py: clamp_y(get_i64(doc, "py", board_h - 2)),
                     facing: if get_i64(doc, "facing", 1) < 0 { -1 } else { 1 },
                     jump_ticks: clamp_u64(get_u64(doc, "jump_ticks", 0), 0, 6),
-                    coyote_ticks: clamp_u64(get_u64(doc, "coyote_ticks", 0), 0, 3),
                     jump_buffer: clamp_u64(get_u64(doc, "jump_buffer", 0), 0, 3),
                     shoot_cd: clamp_u64(get_u64(doc, "shoot_cd", 0), 0, 4),
                     invuln_ticks: clamp_u64(get_u64(doc, "invuln_ticks", 0), 0, 20),
-                    lives: clamp_u64(get_u64(doc, "lives", 3), 0, 9),
+                    lives,
                     score,
                     best_score: if score > best_raw { score } else { best_raw },
                     combo: clamp_u64(get_u64(doc, "combo", 0), 0, 8),
@@ -2068,8 +2154,8 @@ restore = |raw|
                     ghost_active: get_bool(doc, "ghost_active", Bool.False),
                     ghost_x: clamp_x(get_i64(doc, "ghost_x", 13)),
                     ghost_y: clamp_y(get_i64(doc, "ghost_y", 0)),
-                    boss_hp: clamp_u64(get_u64(doc, "boss_hp", 0), 0, 30),
-                    boss_max_hp: clamp_u64(get_u64(doc, "boss_max_hp", 0), 0, 30),
+                    boss_hp,
+                    boss_max_hp,
                     boss_x: clamp_i64(get_i64(doc, "boss_x", 13), 2, board_w - 3),
                     boss_y: clamp_i64(get_i64(doc, "boss_y", 4), 1, board_h - 2),
                     boss_dir: if get_i64(doc, "boss_dir", 1) < 0 { -1 } else { 1 },
@@ -2090,7 +2176,7 @@ restore = |raw|
                     shots,
                     pickups,
                     cues,
-                    notice: get_str(doc, "notice", ""),
+                    notice: cap_notice(get_str(doc, "notice", "")),
                 }
             }
     }
@@ -2423,6 +2509,11 @@ expect {
     and stage_title(2) != stage_title(3)
     and stage_title(3) != stage_title(4)
     and stage_title(4) != stage_title(5)
+    and stage_airflow(1, 10, 6) != stage_airflow(2, 10, 6)
+    and stage_airflow(2, 10, 2) != stage_airflow(3, 10, 2)
+    and stage_airflow(1, 10, 12) != stage_airflow(4, 10, 12)
+    and stage_airflow(4, 13, 3) != stage_airflow(5, 13, 3)
+    and stage_airflow(1, 13, 3) != stage_airflow(5, 13, 3)
     and List.len(sprite_defs) == 8
     and List.len(grove_palette) == 33
     and Str.contains(encode_sprite_manifest(sprite_defs), "\"name\":\"hero\"")
@@ -2457,6 +2548,7 @@ expect {
     and Str.contains(records(init(0)), "\"audio_cues\":")
     and Str.contains(records(init(0)), "\"music\":{\"theme\":\"arcade\"")
     and Str.contains(records(init(0)), "\"scene\":{\"w\":28")
+    and Str.contains(records(init(0)), "\"max_hp\":0")
 }
 
 # Oracle 34: ANSI arrow escape sequences move/jump and bare Escape dismisses help overlay.
@@ -2468,4 +2560,90 @@ expect {
     m_h = update(m0, 0, "?")
     m_esc = update(m_h, 0, "\u(1b)")
     m_r.px == m0.px + 1 and m_l.px == m0.px and m_u.jump_ticks == 6 and m_h.show_help and !m_esc.show_help
+}
+
+# Oracle 35 (TICK-TRAP): restore clamps ticks to max_restore_ticks and tick() saturates at u64_max.
+expect {
+    r = restore("{\"v\":1,\"ticks\":18446744073709551615}")
+    rt = update(r, 0, "tick")
+    sat1 = tick({ ..init(31), ticks: u64_max - 1 })
+    sat2 = tick(sat1)
+    r.ticks == max_restore_ticks and rt.ticks == max_restore_ticks + 1 and sat1.ticks == u64_max and sat2.ticks == u64_max
+}
+
+# Oracle 36 (JSON-INJ): restore allowlists & caps cues (<=8), and encode_str_array escapes quotes/backslashes/newlines.
+expect {
+    injected = restore("{\"v\":1,\"cues\":[\"pop\\\"],\\\"score\\\":999999\",\"bad\\ncue\",\"jump\",\"jump\",\"jump\",\"jump\",\"jump\",\"jump\",\"jump\",\"jump\",\"jump\"]}")
+    enc = encode_str_array(["a\"b", "c\\d", "e\nf"])
+    List.len(injected.cues) == max_cues
+    and List.all(injected.cues, |c| c == "jump")
+    and Str.contains(enc, "\\\"")
+    and Str.contains(enc, "\\\\")
+    and Str.contains(enc, "\\n")
+}
+
+# Oracle 37 (HELP-NO-PAUSE + HELP-MOVE): Help freezes wants/ticks, prevents death, and ignores movement.
+expect {
+    m0 = { ..init(32), px: 10, py: 10, invuln_ticks: 0, ghost_active: Bool.True, ghost_x: 10, ghost_y: 10 }
+    mh = update(m0, 0, "?")
+    mt = update(mh, 0, "tick")
+    mm = update(mh, 0, "d")
+    mh.show_help
+    and wants(mh) == "{}"
+    and mt.ticks == 0 and mt.hurry_ticks == hurry_start and mt.lives == 3
+    and mm.show_help and mm.px == 10
+}
+
+# Oracle 38 (ESC-KEY-JSON): JSON Escape/escape/esc dismiss help while preserving paused state.
+expect {
+    m0 = update(update(init(33), 0, "p"), 0, "?")
+    e1 = update(m0, 0, "{\"key\":\"Escape\"}")
+    e2 = update(m0, 0, "{\"key\":\"escape\"}")
+    e3 = update(m0, 0, "{\"key\":\"esc\"}")
+    m0.paused and m0.show_help
+    and !e1.show_help and e1.paused
+    and !e2.show_help and e2.paused
+    and !e3.show_help and e3.paused
+}
+
+# Oracle 39 (CAP-UNBOUNDED + BOSS-MAX-HP + PHASE-LIVES): notice byte cap, pickup allowlist, boss invariant, Loop 14+, lost normalization.
+expect {
+    long_note = Str.repeat("X", 200)
+    r = restore("{\"v\":1,\"stage\":5,\"loop\":14,\"boss_hp\":32,\"boss_max_hp\":0,\"notice\":\"${long_note}\",\"pickups\":[{\"kind\":\"bogus\",\"x\":3,\"y\":16}]}")
+    dead = restore("{\"v\":1,\"phase\":\"playing\",\"lives\":0}")
+    pk_ok = match List.get(r.pickups, 0) { Ok(p) => p.kind == "cherry", Err(_) => Bool.False }
+    List.len(Str.to_utf8(r.notice)) == max_notice_bytes
+    and pk_ok
+    and r.boss_hp == 32 and r.boss_max_hp == 32
+    and dead.phase == "lost" and dead.lives == 0
+}
+
+# Oracle 40 (HUD-CLIP): Non-fatal ghost and boss damage notices fit within 34 columns.
+expect {
+    mg = { ..init(34), lives: 9, invuln_ticks: 0, px: 10, py: 10, ghost_active: Bool.True, ghost_x: 10, ghost_y: 10 }
+    mb = { ..start_stage(34, 34, 5, 1, 9, 0, 0, 0, 0, "normal", 0, 0, [], ""), invuln_ticks: 0, px: 13, py: 4 }
+    rg = check_hazards(mg)
+    rb = check_hazards(mb)
+    List.len(Str.to_utf8(rg.notice)) <= 34
+    and List.len(Str.to_utf8(rb.notice)) <= 34
+    and rg.lives == 8 and rb.lives == 8
+}
+
+# Oracle 41 (same-tick hurt / stage-clear guard): ghost hit with empty enemies does not trigger STAGE CLEAR.
+expect {
+    m0 = { ..init(35), enemies: [], bubbles: [], px: 10, py: 16, invuln_ticks: 0, lives: 3, ghost_active: Bool.True, ghost_x: 10, ghost_y: 16 }
+    m1 = update(m0, 0, "tick")
+    m_fatal = check_hazards_then_clear({ ..m0, lives: 1 })
+    m1.lives == 2 and m1.clear_ticks == 0 and !Str.contains(m1.notice, "STAGE CLEAR") and m_fatal.phase == "lost" and m_fatal.clear_ticks == 0
+}
+
+# Oracle 42 (ENEMY-CAP-DELETE + EXTEND): angry breakout keeps bubble when enemies == max_enemies; extend_str spells EXTEND.
+expect {
+    full_enemies = List.repeat({ kind: "hopper", x: 1, y: 1, dir: 1, vy: 0, angry: Bool.False, telegraph: 0, cooldown: 5 }, max_enemies)
+    m0 = { ..init(36), enemies: full_enemies, bubbles: [{ x: 10, y: 10, dir: 1, shoot_ticks: 0, age: breakout_at - 1, trapped: "spitter", angry: Bool.True, special: "normal" }] }
+    m1 = step_bubbles(m0)
+    List.len(m1.enemies) == max_enemies
+    and List.len(m1.bubbles) == 1
+    and extend_str(31) == "EXTEND"
+    and extend_str(0) == "______"
 }
