@@ -35,7 +35,7 @@ core-arena 655360 # measured 550060 bytes, 2026-12-25
 core-graph 524288 # measured 423265 bytes, 2026-12-25
 cribbage 589824 # measured 497279 bytes, 2026-12-25
 cron-explain 655360 # measured 591686 bytes, 2026-12-25
-daily-lexicon 458752 # measured 411167 bytes, 2026-12-25
+daily-lexicon 786432 # measured 671333 bytes, 2026-12-25
 data-schema-format 786432 # measured 711815 bytes, 2026-12-25
 deck-delver 8388608 # measured 7624323 bytes, 2026-12-25
 default-view 524288 # measured 436558 bytes, 2026-12-25
@@ -114,7 +114,7 @@ riichi-mahjong 1048576 # measured 898374 bytes, 2026-12-25
 rummy-500 589824 # measured 529384 bytes, 2026-12-25
 sale-price 589824 # measured 503781 bytes, 2026-12-25
 savings-goal 655360 # measured 563422 bytes, 2026-12-25
-screen-dpi-aspect 524288 # measured 421887 bytes, 2026-12-25
+screen-dpi-aspect 589824 # measured 529776 bytes, 2026-12-25
 set-daily 524288 # measured 475909 bytes, 2026-12-25
 shift-hours 655360 # measured 537113 bytes, 2026-12-25
 shoe-size-convert 655360 # measured 565406 bytes, 2026-12-25
@@ -134,7 +134,7 @@ territory 589824 # measured 528927 bytes, 2026-12-25
 tetromino-well 524288 # measured 417781 bytes, 2026-12-25
 tile-grout-calc 786432 # measured 660217 bytes, 2026-12-25
 timers 524288 # measured 449367 bytes, 2026-12-23
-trip-cost 655360 # measured 555180 bytes, 2026-12-25
+trip-cost 786432 # measured 668275 bytes, 2026-12-25
 twitter 524288 # measured 451916 bytes, 2026-12-25
 tyre-size-compare 720896 # measured 600198 bytes, 2026-12-25
 ups-runtime 655360 # measured 539444 bytes, 2026-12-25
@@ -157,3 +157,6 @@ sheets 589824 # measured 471977 bytes, 2026-12-25
 stix-slice 589824 # measured 508834 bytes, 2026-12-25
 subnet-cidr 720896 # measured 628996 bytes, 2026-12-25
 text-counter 655360 # measured 551753 bytes, 2026-12-25
+checkers 458752 # measured 414632 bytes, 2026-12-25
+lexicon-ledger 524288 # measured 438318 bytes, 2026-12-25
+instagram 458752 # measured 416894 bytes, 2026-12-25

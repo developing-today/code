@@ -402,19 +402,19 @@ test("renderScreen: real checkers-web.wasm renders 26 spans with red, black, and
   assert.ok(allSpans.some((s) => s.style.color === "#ffff00" && s.style.fontWeight === "700"));
 });
 
-test("renderScreen: real space-invaders-web.wasm renders all 4 alien row colors and 22 exact rows", async () => {
+test("renderScreen: real space-invaders-web.wasm renders all 4 alien row colors and 25 exact rows", async () => {
   const app = await WebWasmApp.instantiate(await readWasm("space-invaders"), 0n);
   const parsed = parseView(app.view());
   assert.equal(parsed.kind, "screen");
   assert.equal(parsed.width, 40);
-  assert.equal(parsed.height, 22);
+  assert.equal(parsed.height, 25);
 
   const { container } = makeContainer();
   renderScreen(container, parsed);
 
   const rows = container.querySelectorAll(".screen-row");
-  assert.equal(rows.length, 22);
-  for (let y = 0; y < 22; y++) {
+  assert.equal(rows.length, 25);
+  for (let y = 0; y < 25; y++) {
     assert.equal(rows[y].textContent, parsed.rows[y].padEnd(parsed.width, " "));
   }
 
