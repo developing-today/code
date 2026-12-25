@@ -5,6 +5,12 @@
 ## `fallback`, and a write outside it returns the grid unchanged. Game and data
 ## programs build their boards, canvases, and inventories on this instead of
 ## re-deriving index arithmetic in every app.
+##
+## ABI contract (`ABI.md`, Capability protocol): `RocGrid` is a pure
+## platform module exposed to Roc source, not a runtime capability
+## provider. Exposed by `platform.roc`, `platform-pure.roc`,
+## `platform-no-caps.roc`, and `package.roc`; mirrored for Zig guests
+## in `../zig-sdk/src/grid.zig`.
 RocGrid := {
 	width : U64,
 	height : U64,
@@ -17,6 +23,14 @@ RocGrid := {
 		height: height,
 		cells: List.repeat(fill, width * height),
 	}
+
+	## Whether either dimension is zero.
+	is_empty : RocGrid -> Bool
+	is_empty = |grid| grid.width == 0 or grid.height == 0
+
+	## Return a grid of the same dimensions with every cell set to `value`.
+	fill : RocGrid, U8 -> RocGrid
+	fill = |grid, value| new(grid.width, grid.height, value)
 
 	## Whether (`x`, `y`) is inside the grid.
 	in_bounds : RocGrid, U64, U64 -> Bool
@@ -70,6 +84,45 @@ RocGrid := {
 		right = if in_bounds(grid, x + 1, y) { [{ x: x + 1, y: y }] } else { [] }
 		List.concat(List.concat(List.concat(up, down), left), right)
 	}
+	## up, down, left, right, in that order. Returns `[]` when (`x`, `y`) is
+	## outside the grid; edge and corner cells yield fewer than four.
+	neighbors4 : RocGrid, U64, U64 -> List({ x : U64, y : U64 })
+	neighbors4 = |grid, x, y|
+		if !in_bounds(grid, x, y) {
+			[]
+		} else {
+			up = if y > 0 { [{ x: x, y: y - 1 }] } else { [] }
+			down = if y + 1 < grid.height { [{ x: x, y: y + 1 }] } else { [] }
+			left = if x > 0 { [{ x: x - 1, y: y }] } else { [] }
+			right = if x + 1 < grid.width { [{ x: x + 1, y: y }] } else { [] }
+			List.concat(List.concat(List.concat(up, down), left), right)
+		}
+
+	## The up to eight orthogonal and diagonal neighbours of (`x`, `y`) inside
+	## the grid, in row-major order (top row, middle row, bottom row). Returns
+	## `[]` when (`x`, `y`) is outside the grid.
+	neighbors8 : RocGrid, U64, U64 -> List({ x : U64, y : U64 })
+	neighbors8 = |grid, x, y|
+		if !in_bounds(grid, x, y) {
+			[]
+		} else {
+			has_up = y > 0
+			has_down = y + 1 < grid.height
+			has_left = x > 0
+			has_right = x + 1 < grid.width
+			ul = if has_up and has_left { [{ x: x - 1, y: y - 1 }] } else { [] }
+			u = if has_up { [{ x: x, y: y - 1 }] } else { [] }
+			ur = if has_up and has_right { [{ x: x + 1, y: y - 1 }] } else { [] }
+			l = if has_left { [{ x: x - 1, y: y }] } else { [] }
+			r = if has_right { [{ x: x + 1, y: y }] } else { [] }
+			dl = if has_down and has_left { [{ x: x - 1, y: y + 1 }] } else { [] }
+			d = if has_down { [{ x: x, y: y + 1 }] } else { [] }
+			dr = if has_down and has_right { [{ x: x + 1, y: y + 1 }] } else { [] }
+			List.concat(
+				List.concat(List.concat(ul, u), List.concat(ur, l)),
+				List.concat(List.concat(r, dl), List.concat(d, dr)),
+			)
+		}
 
 	## The up to eight Moore neighbours (orthogonal and diagonal) of (`x`, `y`)
 	## strictly inside the grid, in row-major order.
@@ -96,6 +149,23 @@ RocGrid := {
 			List.sublist(grid.cells, { start: y * grid.width, len: grid.width })
 		} else {
 			[]
+		}
+
+	## Cells of one column, top to bottom; an empty list for `x` outside the grid.
+	col : RocGrid, U64 -> List(U8)
+	col = |grid, x|
+		if x < grid.width and grid.height > 0 {
+			col_walk(grid, x, 0, [])
+		} else {
+			[]
+		}
+
+	col_walk : RocGrid, U64, U64, List(U8) -> List(U8)
+	col_walk = |grid, x, y, acc|
+		if y >= grid.height {
+			acc
+		} else {
+			col_walk(grid, x, y + 1, List.append(acc, get(grid, x, y, 0)))
 		}
 
 	## Every cell, row-major, as a byte list (a reference, not a copy).
@@ -210,3 +280,20 @@ expect {
 }
 expect !RocGrid.find_first(RocGrid.new(2, 2, 0), 7).found
 expect !RocGrid.find_first(RocGrid.new(0, 2, 0), 0).found
+
+expect RocGrid.is_empty(RocGrid.new(0, 3, 0)) == Bool.True
+expect RocGrid.is_empty(RocGrid.new(3, 0, 0)) == Bool.True
+expect RocGrid.is_empty(RocGrid.new(2, 2, 1)) == Bool.False
+expect RocGrid.get(RocGrid.set(RocGrid.new(3, 2, 0), 2, 1, 7), 2, 1, 99) == 7
+expect RocGrid.get(RocGrid.new(3, 2, 0), 3, 0, 99) == 99
+expect RocGrid.count(RocGrid.fill(RocGrid.new(2, 3, 1), 5), 5) == 6
+expect RocGrid.row(RocGrid.from_cells(3, 2, [1, 2, 3, 4, 5], 9), 1) == [4, 5, 9]
+expect RocGrid.col(RocGrid.from_cells(3, 2, [1, 2, 3, 4, 5, 6], 0), 1) == [2, 5]
+expect RocGrid.col(RocGrid.new(3, 2, 0), 3) == []
+expect RocGrid.neighbors4(RocGrid.new(3, 3, 0), 1, 1) == [{ x: 1, y: 0 }, { x: 1, y: 2 }, { x: 0, y: 1 }, { x: 2, y: 1 }]
+expect RocGrid.neighbors4(RocGrid.new(3, 3, 0), 0, 0) == [{ x: 0, y: 1 }, { x: 1, y: 0 }]
+expect RocGrid.neighbors4(RocGrid.new(3, 3, 0), 10, 0) == []
+expect RocGrid.neighbors4(RocGrid.new(0, 3, 0), 0, 1) == []
+expect RocGrid.neighbors8(RocGrid.new(3, 3, 0), 0, 0) == [{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: 1, y: 1 }]
+expect List.len(RocGrid.neighbors8(RocGrid.new(3, 3, 0), 1, 1)) == 8
+expect RocGrid.neighbors8(RocGrid.new(3, 3, 0), 5, 5) == []

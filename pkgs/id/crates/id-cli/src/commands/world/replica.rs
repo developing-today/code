@@ -1,6 +1,7 @@
 //! Replica follow, status, and serving commands for `id world`.
 
 use super::*;
+use id_worlds::world::SignedAdmissionLease;
 use id_worlds::world_store::ReplicaStatus;
 
 /// Lowercase hex for status output (source keys, chain digests).
@@ -144,7 +145,7 @@ pub(super) async fn cmd_replica(
         .map(|path| -> Result<SignedAdmissionLease> {
             let bytes = std::fs::read(path)
                 .with_context(|| format!("read admission lease {}", path.display()))?;
-            serde_json::from_slice(&bytes)
+            parse_admission_lease(&bytes)
                 .with_context(|| format!("parse admission lease {}", path.display()))
         })
         .transpose()?;
@@ -188,4 +189,25 @@ pub(super) async fn cmd_replica(
     let _ = router.shutdown().await;
     serve_endpoint.close().await;
     Ok(())
+}
+
+fn parse_admission_lease(bytes: &[u8]) -> Result<SignedAdmissionLease> {
+    id_core::json_unique::from_slice_without_duplicate_keys(bytes)
+        .map_err(anyhow::Error::from)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::parse_admission_lease;
+
+    #[test]
+    fn parse_admission_lease_rejects_duplicate_json_keys() {
+        let dup = br#"{"lease":{},"lease":{},"signature":"00"}"#;
+        let err = parse_admission_lease(dup).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("duplicate"),
+            "expected duplicate-key rejection, got: {err:#}"
+        );
+    }
 }

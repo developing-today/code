@@ -1,4 +1,6 @@
 import lib.RocCap
+import lib.RocJson
+import lib.Pointer
 import rng.Rng
 import kit.Record
 import lib.RocList
@@ -217,9 +219,12 @@ act = |m, key| {
     tile = at(m.tiles, m.cursor)
     if target != 99 {
         { ..m, cursor: target, path: "${m.path}${key}" }
+    } else if key == "u" {
+        # Undo a rotation: three more quarter turns put the tile back.
+        act(act(act(m, "x"), "x"), "x")
     } else if key == "x" and tile != cross and !filled_at(m, m.cursor) {
         tiles = List.set(m.tiles, m.cursor, turn(tile)) ?? m.tiles
-        { ..m, tiles, path: "${m.path}x" }
+        { ..m, tiles, path: "${m.path}x", notice: "Turned ${place(m.cursor)}." }
     } else if key == "f" {
         poured = { ..m, pours: m.pours + 1, path: "${m.path}f" }
         advance(poured)
@@ -232,9 +237,48 @@ act = |m, key| {
 capped : Model -> Model
 capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost", notice: "Out of time. Reset to retry." } } else { m }
 
+## A click rotates the clicked tile (walking the cursor there on the
+## tape, so restore replays it); the button row pours / changes level /
+## resets. Board rows are view rows 1-5, tiles three columns wide after
+## the source marker.
+pointer = |m, raw| match RocJson.decode(raw) {
+    Ok(event) => {
+        tap = Pointer.read(event)
+        if !(tap.release and tap.is_click and tap.button == "primary") {
+            m
+        } else if tap.y >= 9 {
+            if tap.x <= 7 { update(m, 1, "f") }
+            else if tap.x <= 16 { update(m, 1, "v") }
+            else { init(m.seed) }
+        } else if m.phase != "in_progress" {
+            m
+        } else if tap.y >= 1 and tap.y <= height and tap.x >= 1 {
+            col = (tap.x - 1) / 3
+            if col >= width {
+                m
+            } else {
+                target = (tap.y - 1) * width + col
+                walked = List.fold(RocList.indices(height), m, |acc, _i|
+                    if acc.cursor / width < target / width { act(acc, "s") }
+                    else if acc.cursor / width > target / width { act(acc, "w") }
+                    else { acc })
+                walked2 = List.fold(RocList.indices(width), walked, |acc, _i|
+                    if acc.cursor % width < target % width { act(acc, "d") }
+                    else if acc.cursor % width > target % width { act(acc, "a") }
+                    else { acc })
+                capped(act(walked2, "x"))
+            }
+        } else {
+            m
+        }
+    }
+    Err(_) => m
+}
+
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+    if Str.contains(key, "{") and !(RocCap.is_beat(key)) { pointer(m, key) }
+    else if key == "reset" { init(m.seed) }
     else if m.phase != "in_progress" { m }
     else if RocCap.is_beat(key) { if m.path == "" { m } else { capped(tick(m)) } }
     else if key == "v" and m.path == "" { { ..m, difficulty: 1 + m.difficulty % 3 } }
@@ -289,7 +333,7 @@ timing = |m|
 
 view : Model -> Str
 view = |m| {
-    hint = if m.path == "" { "WASD cursor  X rotate  F pour now  V level before play" } else { "WASD cursor  X rotate  F pour now" }
+    hint = if m.path == "" { "WASD cursor  X rotate  U undo  F pour  V level before play - or click a tile\n[Pour] [Level] [Reset]" } else { "WASD cursor  X rotate  U undo  F pour - or click a tile\n[Pour] [Level] [Reset]" }
     "PIPE PUZZLE  ${level(m)}  ${score(m).to_str()} pts\n${board(m)}\n${timing(m)}\n${m.notice}\n${hint}"
 }
 
@@ -366,3 +410,12 @@ expect restore("${snapshot(play(init(0), "ff"))}x") == init(0)
 expect restore("PP1104") == init(0) and restore("PP1002") == init(0) and restore("PP1") == init(0) and restore("bad") == init(0)
 expect Str.contains(view(init(0)), ">") and Str.contains(view(init(0)), "V level before play")
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"")
+
+# Click-to-rotate, undo and buttons (lane QS). A click on the first tile
+# walks the cursor there and turns it, recorded on the tape.
+expect {
+    clicked = update(init(0), 1, "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":2,\"y\":1}")
+    clicked.cursor == 0 and clicked.tiles != init(0).tiles and restore(snapshot(clicked)) == clicked
+}
+expect play(init(0), "xu").tiles == init(0).tiles
+expect Str.contains(view(init(0)), "[Pour] [Level] [Reset]")

@@ -40,7 +40,7 @@ init = |seed| {
     gusts: 0,
     caught: 0,
     ticks: 0,
-    pending: ".",
+    pending: "",
     tape: "",
     phase: "in_progress",
     boosted: Bool.False,
@@ -50,13 +50,13 @@ shaft : U64, U64, U64 -> Str
 shaft = |shift, lane, depth| {
     x = if shift == 1 { 8 - lane } else { lane }
     if depth == 30 { "=" }
-    else if depth == 8 or depth == 24 { if x == 2 { "." } else { "#" } }
-    else if depth == 16 { if x == 6 { "." } else { "#" } }
+    else if depth == 8 or depth == 24 { if x == 2 or x == 3 { "." } else { "#" } }
+    else if depth == 16 { if x == 5 or x == 6 { "." } else { "#" } }
     else if x == 4 and depth % 8 == 2 { "^" }
     else if x == 2 and (depth == 5 or depth == 21) { "^" }
     else if x == 6 and (depth == 13 or depth == 27) { "^" }
     else if depth % 8 == 4 and (x == 0 or x == 1 or x == 7 or x == 8) { "#" }
-    else if depth % 8 == 7 and (x == 3 or x == 5) { "#" }
+    else if depth % 8 == 7 and depth != 23 and (x == 3 or x == 5) { "#" }
     else { "." }
 }
 
@@ -68,18 +68,22 @@ step = |m| {
         depth = m.depth + 1
         cell = shaft(m.shift, m.x, depth)
         collected = cell == "^" and m.gusts < 3
-        gusts = if collected { m.gusts + 1 } else { m.gusts }
-        phase = if cell == "#" and !m.boosted { "crashed" } else { "in_progress" }
-        { ..m, depth: depth, gusts: gusts, phase: phase, caught: if collected { m.caught + 1 } else { m.caught } }
+        # A held gust cushions a grate hit instead of ending the dive:
+        # seeing the exit should not mean an unavoidable crash.
+        cushioned = cell == "#" and !m.boosted and m.gusts > 0
+        gusts = if collected { m.gusts + 1 } else if cushioned { m.gusts - 1 } else { m.gusts }
+        phase = if cell == "#" and !m.boosted and !cushioned { "crashed" } else { "in_progress" }
+        { ..m, depth: depth, gusts: gusts, phase: phase, boosted: m.boosted or cushioned, caught: if collected { m.caught + 1 } else { m.caught } }
     }
 }
 
 tick : Model -> Model
 tick = |m| {
-    if m.phase != "in_progress" or (m.ticks == 0 and m.pending == ".") {
+    if m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") {
         m
     } else {
-        key = m.pending
+        key = if m.pending == "" { "." } else { RocText.text_of(List.take_first(Str.to_utf8(m.pending), 1)) }
+        rest = if m.pending == "" { "" } else { RocText.text_of(List.drop_first(Str.to_utf8(m.pending), 1)) }
         ticks = m.ticks + 1
         x = if key == "a" and m.x > 0 { m.x - 1 } else if key == "d" and m.x < 8 { m.x + 1 } else { m.x }
         boost = key == "x" and m.gusts > 0
@@ -91,7 +95,7 @@ tick = |m| {
             else if ticks == 24 { "flooded" }
             else if end_pos.depth == 30 { if end_pos.gusts > 0 { "landed" } else { "grounded" } }
             else { "in_progress" }
-        { ..end_pos, ticks: ticks, phase: phase, pending: ".", tape: "${m.tape}${m.pending}" }
+        { ..end_pos, ticks: ticks, phase: phase, pending: rest, tape: "${m.tape}${key}" }
     }
 }
 
@@ -109,10 +113,13 @@ hint = |m|
     if m.phase == "landed" { "Soft landing! Reset for a dive" }
     else if m.phase == "flooded" { "Exit flooded. Reset to retry" }
     else if m.phase == "crashed" { "Hit a grate! Reset to retry" }
-    else if m.phase == "grounded" { "No landing gust! Reset to retry" }
+    else if m.phase == "grounded" { "Rough landing! A gust would soften it. R to retry" }
     else if m.ticks == 0 { "Gather ^ and land with one gust" }
     else if m.gusts == 0 { "Find ^ before the exit!" }
     else if m.depth >= 25 { "Save a gust for landing at =" }
+    else if m.depth >= 20 { "Final grate at 24: opening left of centre, gust cushions #" }
+    else if m.depth >= 12 and m.depth < 16 { "Grate at 16: opening right of centre" }
+    else if m.depth >= 4 and m.depth < 8 { "Grate at 8: opening left of centre" }
     else { "X blasts through # for 3 rows" }
 
 row : Model, U64 -> Str
@@ -132,7 +139,8 @@ view = |m| {
     rows = List.map_with_index(List.repeat("", 9), |_z, i| row(m, top + i))
     grid = Str.join_with(rows, "\n")
     left = 24 - m.ticks
-    "RAIN DIVER   ${m.depth.to_str()}/30   ${score(m).to_str()} pts\n${grid}\nGusts ${m.gusts.to_str()}/3  Flood in ${left.to_str()}  Next ${m.pending}\n${hint(m)}\nAD steer  W drift  S dive  X gust"
+    queued = if m.pending == "" { "-" } else { m.pending }
+    "RAIN DIVER   ${m.depth.to_str()}/30   ${score(m).to_str()} pts\n${grid}\nGusts ${m.gusts.to_str()}/3  Flood in ${left.to_str()}  Queued ${queued}\n${hint(m)}\nAD steer  W drift  S dive  X gust  (inputs queue 3 deep)"
 }
 
 records : Model -> Str
@@ -142,9 +150,13 @@ records = |m| {
     "{\"depth\":${depth},\"gusts\":${m.gusts.to_str()},\"ticks\":${m.ticks.to_str()},\"score\":${points},\"app_result\":{\"app_id\":\"rain-diver\",\"result_kind\":\"completion\",\"players\":[\"diver\"],\"outcome\":\"${m.phase}\",\"score\":${points},\"summary\":\"Depth ${depth}, ${m.phase}\"}}"
 }
 
+# Inputs queue three deep instead of overwriting each other, so a
+# quick steer-steer-dive between beats is played, not dropped.
 queue : Model, Str -> Model
 queue = |m, key|
-    if m.phase == "in_progress" and command(key) { { ..m, pending: key } } else { m }
+    if m.phase == "in_progress" and command(key) and List.len(Str.to_utf8(m.pending)) < 3 {
+        { ..m, pending: "${m.pending}${key}" }
+    } else { m }
 
 clock : Str -> Bool
 clock = |key|
@@ -161,7 +173,7 @@ clock = |key|
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
-    if key == "reset" { init(m.shift) }
+    if key == "reset" or (key == "r" and m.phase != "in_progress") { init(m.shift) }
     else if m.phase != "in_progress" or List.len(Str.to_utf8(key)) > 512 { m }
     else if command(key) { queue(m, key) }
     else if key == "tick" or key == "time.tick" or clock(key) { tick(m) }
@@ -172,13 +184,14 @@ layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
 wants = |m|
-    if m.phase != "in_progress" or (m.ticks == 0 and m.pending == ".") { "{}" }
+    if m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") { "{}" }
     else { "{\"v\":1,\"subscribe\":[\"time.tick:510\"],\"requests\":[]}" }
 
-# Canonical replay has a version tag, course digit, queued key and
-# one byte per completed beat. No externally supplied score or timer.
+# Canonical replay has a version tag, course digit, queued-key count,
+# the queued keys and one byte per completed beat. No externally
+# supplied score or timer. R1 snapshots (single queued key) restore.
 snapshot : Model -> Str
-snapshot = |m| "R1${m.shift.to_str()}${m.pending}${m.tape}"
+snapshot = |m| "R2${m.shift.to_str()}${List.len(Str.to_utf8(m.pending)).to_str()}${m.pending}${m.tape}"
 
 play : Model, Str -> Model
 play = |start, tape|
@@ -187,16 +200,34 @@ play = |start, tape|
 restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
-    if List.len(bytes) < 4 or List.len(bytes) > 28 {
+    version = RocText.text_of(List.take_first(bytes, 2))
+    if List.len(bytes) < 4 or List.len(bytes) > 31 or (version != "R1" and version != "R2") {
         init(0)
     } else {
         shift = match U64.from_str(RocText.text_of(List.sublist(bytes, { start: 2, len: 1 }))) {
             Ok(n) => n
             Err(_) => 0
         }
-        played = play(init(shift), RocText.text_of(List.drop_first(bytes, 4)))
-        m = queue(played, RocText.text_of(List.sublist(bytes, { start: 3, len: 1 })))
-        if snapshot(m) == text { m } else { init(0) }
+        if version == "R1" {
+            played = play(init(shift), RocText.text_of(List.drop_first(bytes, 4)))
+            key = RocText.text_of(List.sublist(bytes, { start: 3, len: 1 }))
+            m = queue(played, key)
+            legacy = "R1${m.shift.to_str()}${key}${m.tape}"
+            if legacy == text and (key == "." or command(key)) { m } else { init(0) }
+        } else {
+            count = match U64.from_str(RocText.text_of(List.sublist(bytes, { start: 3, len: 1 }))) {
+                Ok(n) => n
+                Err(_) => 9
+            }
+            if count > 3 or List.len(bytes) < 4 + count {
+                init(0)
+            } else {
+                queued = RocText.text_of(List.sublist(bytes, { start: 4, len: count }))
+                played = play(init(shift), RocText.text_of(List.drop_first(bytes, 4 + count)))
+                m = List.fold(Str.to_utf8(queued), played, |acc, b| queue(acc, RocText.text_of([b])))
+                if snapshot(m) == text { m } else { init(0) }
+            }
+        }
     }
 }
 
@@ -211,14 +242,22 @@ expect {
 expect update(finish, 1, "a") == finish and tick(finish) == finish and wants(finish) == "{}"
 expect restore(snapshot(finish)) == finish and restore("${snapshot(finish)}.") == init(0)
 expect restore("R10.s?") == init(0) and restore("R12.s") == init(0) and restore("R20.s") == init(0)
+expect restore("R200${finish.tape}") == finish
+expect {
+    buffered = queue(queue(queue(init(0), "a"), "a"), "s")
+    buffered.pending == "aas" and tick(buffered).pending == "as" and restore(snapshot(buffered)) == buffered
+}
+expect queue(queue(queue(queue(init(0), "a"), "a"), "a"), "a").pending == "aaa"
+expect play(init(0), "ssss").depth == 8 and play(init(0), "ssss").gusts == 0 and play(init(0), "ssss").phase == "in_progress"
+expect Str.contains(view(play(init(0), "ssssssssss")), "Final grate") or play(init(0), "ssssssssss").depth < 20
 
 finish : Model
 finish = play(init(0), "sssxsssxssxsss")
 
 expect finish.phase == "landed" and finish.depth == 30 and finish.gusts == 1 and finish.ticks == 14
 expect finish.caught == 4 and score(finish) == 415
-expect play(init(0), "sssws").depth == 8
-expect play(init(0), "ssss").phase == "crashed" and play(init(0), "sssx").depth == 9
+expect play(init(0), "sssws").depth == 9
+expect play(init(0), "sssx").depth == 9
 expect play(init(0), "sssxsssx").gusts == 1
 expect play(init(0), "sssxsssxssxsss").phase == play(init(1), "sssxsssxssxsss").phase
 expect play(init(0), "sssxsssxssxsx").phase == "grounded"

@@ -219,11 +219,16 @@ export function installThrust(button, send, active, options = {}) {
   const unsubscribe = new AbortController();
   const listenerOptions = {signal:unsubscribe.signal};
   const modeOption = options?.mode ?? "hold";
-  let pointer = null, handled = false;
-  function cancel(clearHandled = false) {
+  let pointer = null, lastPointer = null, handled = false;
+  function cancel(clearHandled = false, rememberPointer = false) {
+    if (clearHandled) {
+      handled = false;
+      lastPointer = null;
+    }
     if (pointer === null) return;
+    const ended = pointer;
     pointer = null;
-    if (clearHandled) handled = false;
+    lastPointer = rememberPointer && !clearHandled ? ended : null;
     delete button.dataset.held;
     send("thrust-off");
   }
@@ -232,6 +237,7 @@ export function installThrust(button, send, active, options = {}) {
     if (event.button !== 0) return;
     if (pointer !== null) { event.preventDefault(); return; }
     handled = false;
+    lastPointer = null;
     if (resolveMode(modeOption) !== "hold") return;
     if (doc.hidden || !active()) return;
     try { button.setPointerCapture(event.pointerId); }
@@ -242,14 +248,24 @@ export function installThrust(button, send, active, options = {}) {
     event.preventDefault();
     send("thrust-on");
   }, listenerOptions);
-  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture", "pointerleave"]) {
     button.addEventListener(type, event => {
-      if (event.pointerId === pointer) cancel(type === "pointercancel");
+      const clearHandled = type === "pointercancel" || type === "pointerleave";
+      if (event.pointerId === pointer) cancel(clearHandled, type === "lostpointercapture");
+      else if (event.pointerId === lastPointer) {
+        if (clearHandled) {
+          handled = false;
+          lastPointer = null;
+        } else if (type === "pointerup") {
+          lastPointer = null;
+        }
+      }
     }, listenerOptions);
   }
   button.addEventListener("click", event => {
     if (handled && event.detail > 0) {
       handled = false;
+      lastPointer = null;
       event.stopImmediatePropagation();
     }
   }, {...listenerOptions,capture:true});

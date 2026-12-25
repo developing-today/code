@@ -79,12 +79,18 @@ App := {}.{
 init : U64 -> Model
 init = |_seed| { ans: 0.0, mem: 0.0, tape: [], steps: 0, last_msg: "READY calc-basic" }
 
+help_text : Str
+help_text = "COMMANDS: eval <expr> | <expr> | m+ | m- | mr | mc | clear | ac | reset | help | usage"
+
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     line = Str.trim(Line.format_line(raw_ev))
     cmd = Line.parse_line(line)
     match cmd.command {
         "" => model
+        "reset" => init(0)
+        "help" => with_msg(model, help_text)
+        "usage" => with_msg(model, help_text)
         "clear" => { ans: 0.0, mem: model.mem, tape: [], steps: model.steps + 1, last_msg: "CLEARED" }
         "ac" => { ans: 0.0, mem: 0.0, tape: [], steps: model.steps + 1, last_msg: "ALL CLEARED" }
         "mc" => { ans: model.ans, mem: 0.0, tape: model.tape, steps: model.steps + 1, last_msg: "MEMORY 0" }
@@ -104,6 +110,9 @@ update = |model, _pid, raw_ev| {
         _ => calculate(model, line)
     }
 }
+
+with_msg : Model, Str -> Model
+with_msg = |model, msg| { ans: model.ans, mem: model.mem, tape: model.tape, steps: model.steps + 1, last_msg: msg }
 
 memory_apply : Model, Try(Dec, Str) -> Model
 memory_apply = |model, outcome| match outcome {
@@ -402,6 +411,8 @@ layout = |model, _w, _h| {
             Ui.action("mr", "mr", "Recall memory"),
             Ui.action("mc", "mc", "Clear memory"),
             Ui.action("clear", "clear", "Clear display and tape"),
+            Ui.action("reset", "reset", "Reset calculator"),
+            Ui.action("help", "help", "Help"),
         ]),
     )
 }
@@ -559,3 +570,22 @@ expect Str.contains(view(run(["0.1 + 0.2"])), "0.1 + 0.2 = 0.3")
 expect Str.contains(view(init(0)), "\"kind\":\"semantic\"")
 expect !Line.has_escape(stdio_view(run(["2 + \u(001b)[31m2"])))
 expect Str.contains(records(run(["2 + 2"])), "\"ans\":\"4\"")
+
+# Interactive help/usage enumerate real commands, reset returns init(0), invalid input reports error.
+expect {
+    m = run(["5 + 2", "m+"])
+    helped = update(m, 1, "help")
+    used = update(m, 1, "usage")
+    bad = update(m, 1, "1 / 0")
+    Str.starts_with(helped.last_msg, "COMMANDS:")
+    and Str.contains(helped.last_msg, "eval <expr>")
+    and Str.contains(helped.last_msg, "reset")
+    and Str.contains(helped.last_msg, "clear")
+    and used.last_msg == helped.last_msg
+    and helped.ans == m.ans
+    and helped.mem == m.mem
+    and update(m, 1, "reset") == init(0)
+    and Str.starts_with(bad.last_msg, "ERROR")
+    and Str.contains(view(init(0)), "\"help\"")
+    and Str.contains(view(init(0)), "\"reset\"")
+}

@@ -40,7 +40,7 @@ header {
   min-height: 4.75rem;
   border-bottom: 1px solid #ffffff33;
 }
-a {
+a:where(:not(#id-appearance *)) {
   color: var(--teal);
   text-underline-offset: 0.23rem;
   font-weight: 650;
