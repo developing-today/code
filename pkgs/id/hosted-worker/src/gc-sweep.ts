@@ -456,11 +456,6 @@ export class GcSweeper {
       }
     }
 
-    const existingStates = new Map<string, CandidateState>();
-    for (const row of this.sql.exec("SELECT content_id, state FROM gc_candidate").toArray()) {
-      existingStates.set(String(row.content_id), String(row.state) as CandidateState);
-    }
-
     const marked: string[] = [];
     for (const contentId of this.index.unreferencedContent()) {
       const existingState = existingStates.get(contentId);
