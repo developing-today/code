@@ -2004,7 +2004,10 @@ async fn chat_scope_preflights_do_not_inflate_world_work() {
     let checked = world.metrics().await.unwrap();
     // Each metrics read is itself counted after its snapshot is taken.
     assert_eq!(checked.commands_total, before.commands_total + 1);
-    assert_eq!(checked.commands_refused_total, before.commands_refused_total);
+    assert_eq!(
+        checked.commands_refused_total,
+        before.commands_refused_total
+    );
     world.chat(token, "hello").await.unwrap();
     let admitted = world.metrics().await.unwrap();
     assert_eq!(admitted.commands_total, checked.commands_total + 2);
