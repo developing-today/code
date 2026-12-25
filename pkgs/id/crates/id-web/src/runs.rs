@@ -1439,6 +1439,67 @@ mod tests {
         assert!(body["exit_code"].is_null(), "{body}");
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn disconnecting_run_events_kills_the_process_group() {
+        // Oracle: after the event receiver closes, neither the run shell nor
+        // its child process remains alive (checked with kill(pid, 0)).
+        let pid_file = std::env::temp_dir().join(format!(
+            "id-runs-disconnect-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let _ = std::fs::remove_file(&pid_file);
+        let script = format!(
+            "sleep 30 & echo $! > '{}'; printf ready; wait",
+            pid_file.display()
+        );
+        let request: RunRequest = serde_json::from_value(serde_json::json!({
+            "argv": ["-c", script]
+        }))
+        .unwrap();
+        let started = start_run(&sh_config(), &request, StdinFeed::Closed, None).unwrap();
+        let shell_pid = started.child.id().unwrap();
+        let descendant_pid = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Ok(pid) = std::fs::read_to_string(&pid_file) {
+                    break pid.trim().parse::<u32>().unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("shell did not start its descendant");
+
+        let (events, received) = mpsc::channel(EVENT_BUFFER);
+        drop(received);
+        started.stream(events).await.unwrap();
+
+        let stopped = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let shell_stopped = !process_exists(shell_pid);
+                let descendant_stopped = !process_exists(descendant_pid);
+                if shell_stopped && descendant_stopped {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        let _ = std::fs::remove_file(&pid_file);
+        assert!(
+            stopped.is_ok(),
+            "run processes remained after disconnect: shell={shell_pid} descendant={descendant_pid}"
+        );
+    }
+
+    #[cfg(unix)]
+    fn process_exists(pid: u32) -> bool {
+        // SAFETY: kill with signal 0 probes a process id and sends no signal.
+        let result = unsafe { libc::kill(pid as libc::pid_t, 0) };
+        result == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+    }
+
     fn notes_apps() -> RunApps {
         let manifest = RunManifest {
             app: "notes".to_owned(),
