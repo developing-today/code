@@ -83,5 +83,6 @@ const firstRow = () => {
 assert.equal(firstRow(), "1 #  C  R  A  G!");
 app.update(1, "reveal 1 5");
 assert.equal(firstRow(), "1 #  C  R  A  B*");
-assert.match(app.records().lines.at(-1), /Checked 4, revealed 1\./);
+// The tally sits above the button row.
+assert.ok(app.records().lines.some(line => /Checked 4, revealed 1\./.test(line)), "check and reveal tally");
 console.log("Verified", checks, "numbering, solving and restore checks across", grids.length, "grids");
