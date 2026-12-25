@@ -503,10 +503,10 @@ expect {
         },
     }
     kept = Panel.keep_status(plain)
-    saved = kept.snapshot({ n: 7, message: "Saw 7", ok: Bool.False })
-    back = kept.restore(saved)
+    saved = (kept.snapshot)({ n: 7, message: "Saw 7", ok: Bool.False })
+    back = (kept.restore)(saved)
     saved == "7\n#status 0 Saw 7"
     and back == { n: 7, message: "Saw 7", ok: Bool.False }
-    and kept.restore("7") == { n: 7, message: "Restored", ok: Bool.True }
-    and kept.restore("x\n#status 1 Hi") == { n: 0, message: "Bad", ok: Bool.False }
+    and (kept.restore)("7") == { n: 7, message: "Restored", ok: Bool.True }
+    and (kept.restore)("x\n#status 1 Hi") == { n: 0, message: "Bad", ok: Bool.False }
 }

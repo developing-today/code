@@ -153,11 +153,11 @@ Panel := {}.{
     ## result, so older and malformed snapshots behave as before.
     keep_status = |program| {
         ..program,
-        snapshot: |model| with_status(program.snapshot(model), model.message, model.ok),
+        snapshot: |model| with_status((program.snapshot)(model), model.message, model.ok),
         restore: |snapshot_text| {
             parts = split_status(snapshot_text)
-            restored = program.restore(parts.body)
-            if parts.has_status and program.snapshot(restored) == parts.body {
+            restored = (program.restore)(parts.body)
+            if parts.has_status and (program.snapshot)(restored) == parts.body {
                 { ..restored, message: parts.message, ok: parts.ok }
             } else {
                 restored
