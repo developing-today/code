@@ -284,6 +284,30 @@ export const HEADS_VERSION_SCHEMA: string[] = [
   ),
 ];
 
+/** `a XOR b` for the non-negative 32-bit words SQLite holds. */
+const sqlXor = (a: string, b: string) => `((${a}) | (${b})) - ((${a}) & (${b}))`;
+
+/** The whole range index folded into one row (#31302): the count and
+ * XOR fingerprint of every bucket, kept by triggers on the bucket
+ * table, so the opening flight of a session that is already in sync
+ * reads one row instead of every bucket. The triggers only update the
+ * row; `rangeTotal` seeds it from the buckets when it is missing, so a
+ * bucket change before the seed is in the seed. Not migrated. */
+export const RANGE_TOTAL_SCHEMA: string[] = [
+  `CREATE TABLE IF NOT EXISTS bridge_range_total (
+     k INTEGER PRIMARY KEY CHECK (k = 1), count INTEGER NOT NULL,
+     fa INTEGER NOT NULL, fb INTEGER NOT NULL, fc INTEGER NOT NULL, fd INTEGER NOT NULL)`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_range_total_ins AFTER INSERT ON bridge_range_buckets BEGIN
+     UPDATE bridge_range_total SET count = count + NEW.count,
+       ${["fa", "fb", "fc", "fd"].map((c) => `${c} = ${sqlXor(c, `NEW.${c}`)}`).join(", ")} WHERE k = 1; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_range_total_upd AFTER UPDATE ON bridge_range_buckets BEGIN
+     UPDATE bridge_range_total SET count = count - OLD.count + NEW.count,
+       ${["fa", "fb", "fc", "fd"].map((c) => `${c} = ${sqlXor(sqlXor(c, `OLD.${c}`), `NEW.${c}`)}`).join(", ")} WHERE k = 1; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_range_total_del AFTER DELETE ON bridge_range_buckets BEGIN
+     UPDATE bridge_range_total SET count = count - OLD.count,
+       ${["fa", "fb", "fc", "fd"].map((c) => `${c} = ${sqlXor(c, `OLD.${c}`)}`).join(", ")} WHERE k = 1; END`,
+];
+
 /** The kept count, or a count of the rows where it is missing. */
 export const EVENT_COUNT_READ = `SELECT COALESCE((SELECT n FROM bridge_event_count WHERE k = 1),
   (SELECT COUNT(*) FROM bridge_events)) AS n`;
@@ -338,6 +362,7 @@ export const BRIDGE_SCHEMA: string[] = [
   // #22870 slice 2: consumer-group cursors live beside the log.
   ...CONSUMER_SCHEMA,
   ...RANGE_INDEX_SCHEMA,
+  ...RANGE_TOTAL_SCHEMA,
   ...AUTHOR_TOPS_SCHEMA,
   ...HEADS_VERSION_SCHEMA,
 ];
@@ -853,6 +878,23 @@ export class BridgeStore {
       }
     }
     return this;
+  }
+
+  /** The count and fingerprint of the whole range index, from its kept
+   * row (#31302), seeded from the buckets first if it is missing. */
+  rangeTotal(): { count: number; fp: [number, number, number, number] } {
+    let rows = this.sql.exec("SELECT count, fa, fb, fc, fd FROM bridge_range_total WHERE k = 1").toArray();
+    if (rows.length === 0) {
+      // Synchronous, so no bucket write interleaves with the seed.
+      this.sql.exec(
+        `INSERT INTO bridge_range_total (k, count, fa, fb, fc, fd)
+         SELECT 1, COALESCE(SUM(count), 0), ${["fa", "fb", "fc", "fd"].map((c) => `COALESCE(${xorAggregate(c)}, 0)`).join(", ")}
+           FROM bridge_range_buckets`,
+      );
+      rows = this.sql.exec("SELECT count, fa, fb, fc, fd FROM bridge_range_total WHERE k = 1").toArray();
+    }
+    const r = rows[0]!;
+    return { count: Number(r.count), fp: [Number(r.fa), Number(r.fb), Number(r.fc), Number(r.fd)] };
   }
 
   /** The range index's buckets with entries, in key order. */

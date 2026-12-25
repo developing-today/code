@@ -1161,18 +1161,30 @@ apply_cmd = |m, cmd| {
         sp = !m.show_preview
         msg = if sp { "Preview arc ON." } else { "Preview arc OFF." }
         { ..m, show_preview: sp, inspect: "", notice: msg }
-    } else if cmd == "up" or cmd == "u" {
+    } else if cmd == "up" or cmd == "u" or cmd == "w" or cmd == "^" {
         ang = clamp_i64(m.angle + 5, min_angle, max_angle)
         { ..m, angle: ang, inspect: "", notice: "Angle set to ${I64.to_str(ang)} deg." }
-    } else if cmd == "down" or cmd == "d" {
+    } else if cmd == "down" or cmd == "s" or cmd == "v" {
         ang = clamp_i64(m.angle - 5, min_angle, max_angle)
         { ..m, angle: ang, inspect: "", notice: "Angle set to ${I64.to_str(ang)} deg." }
-    } else if cmd == "right" or cmd == "+" {
+    } else if cmd == "right" or cmd == "+" or cmd == "d" or cmd == ">" {
         pwr = clamp_i64(m.power + 5, min_power, max_power)
         { ..m, power: pwr, inspect: "", notice: "Power set to ${I64.to_str(pwr)}%." }
-    } else if cmd == "left" or cmd == "-" {
+    } else if cmd == "left" or cmd == "-" or cmd == "a" or cmd == "<" {
         pwr = clamp_i64(m.power - 5, min_power, max_power)
         { ..m, power: pwr, inspect: "", notice: "Power set to ${I64.to_str(pwr)}%." }
+    } else if cmd == "fine-up" {
+        ang = clamp_i64(m.angle + 1, min_angle, max_angle)
+        { ..m, angle: ang, inspect: "", notice: "Angle set to ${I64.to_str(ang)} deg (fine)." }
+    } else if cmd == "fine-down" {
+        ang = clamp_i64(m.angle - 1, min_angle, max_angle)
+        { ..m, angle: ang, inspect: "", notice: "Angle set to ${I64.to_str(ang)} deg (fine)." }
+    } else if cmd == "fine-right" {
+        pwr = clamp_i64(m.power + 1, min_power, max_power)
+        { ..m, power: pwr, inspect: "", notice: "Power set to ${I64.to_str(pwr)}% (fine)." }
+    } else if cmd == "fine-left" {
+        pwr = clamp_i64(m.power - 1, min_power, max_power)
+        { ..m, power: pwr, inspect: "", notice: "Power set to ${I64.to_str(pwr)}% (fine)." }
     } else if cmd == "fire" or cmd == "f" or cmd == "space" {
         cmd_fire(m)
     } else if cmd == "stone" {
@@ -1539,7 +1551,7 @@ view_main = |m| {
     ground = "  +----------------------------------------------------------------+"
     axis = "   0         10        20        30        40        50        60"
     notice_line = clip_line("> ${m.notice}", max_view_cols)
-    hint = "Cmd: angle/power | up/dn/lt/rt | stone/heavy/split | p | fire | next | help"
+    hint = "Aim: [^][v] angle [<][>] power [FIRE] [Stone][Heavy][Split] [Next] [Help] fine-up/down/left/right"
     all_lines = List.concat(List.concat(header, rows), [ground, axis, notice_line, clip_line(hint, max_view_cols)])
     Str.join_with(all_lines, "\n")
 }
@@ -2167,4 +2179,13 @@ expect {
                 update(advanced, 1, "retry").score == cleared.score
         }
     }
+}
+
+# Lane RE: WASD aim (d is power, not down), fine aim, button hint.
+expect {
+    s0 = init(0)
+    update(s0, 1, "w").angle == update(s0, 1, "up").angle and
+        update(s0, 1, "d").power == update(s0, 1, "right").power and
+        update(s0, 1, "fine-up").angle == s0.angle + 1 and
+        Str.contains(view(s0), "[FIRE]")
 }

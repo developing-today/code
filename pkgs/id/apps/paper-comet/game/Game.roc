@@ -8,7 +8,8 @@ import lib.RocJson
 # Arcade loop: reach the > gate on every pass before the auto-glide clock
 # (which speeds up each pass) drifts you into a cliff; win to unlock the
 # next seeded course, crash to retry the same course against your ghost.
-# Buttons/words/arrows canonicalise to the w/d/s/b/e/reset/next tokens, so
+# Buttons/words/arrows canonicalise to the w/d/s/b/e/reset/next/undo/hint
+# tokens, so
 # tapes, replays, and PC2 snapshots only ever store the canonical form.
 
 cols : U64
@@ -545,7 +546,8 @@ letter = |b| match Str.from_utf8([b]) {
 }
 
 # Plain words, button labels, capitals, and arrows all canonicalise to the
-# existing tape/input tokens (w/d/s/b/e, plus meta reset/next/confirm), so
+# existing tape/input tokens (w/d/s/b/e, plus meta reset/next/undo/hint/
+# confirm), so
 # the host button deck, text box, and terminal drive the same game and a
 # tape/snapshot/replay never records which alias was used. Unknown input
 # (including the host beat token) passes through unchanged.
@@ -565,6 +567,10 @@ canonical = |key|
         "reset"
     } else if key == "next" or key == "Next" or key == "NEXT" or key == "continue" or key == "Continue" or key == "CONTINUE" or key == "next course" or key == "Next Course" or key == "n" or key == "N" {
         "next"
+    } else if key == "undo" or key == "Undo" or key == "UNDO" or key == "u" or key == "U" or key == "z" or key == "Z" or key == "Backspace" or key == "backspace" {
+        "undo"
+    } else if key == "hint" or key == "Hint" or key == "HINT" or key == "h" or key == "H" or key == "?" or key == "help" {
+        "hint"
     } else if key == "enter" or key == "Enter" or key == "ENTER" or key == "space" or key == "Space" or key == " " or key == "start" or key == "Start" or key == "launch" or key == "Launch" or key == "go" or key == "Go" or key == "play" or key == "Play" {
         "confirm"
     } else {
@@ -586,6 +592,44 @@ replay_tape = |m, tape|
         k = letter(b)
         if over(prior) or !can_move(prior, k) { prior } else { fly(prior, k) }
     })
+
+# Undo rewinds exactly one tape move by replaying the tape prefix from the
+# run start, so the result is always a state snapshot/restore can reproduce.
+# Attempt and ghost (last_tape/last_trace) are preserved, as reset/next
+# carry them. On later attempts the banked best score/medal are preserved
+# too (undoing a crash/win never loses them); on attempt 1 best is the live
+# score of this run, so it recomputes from the prefix -- preserving it
+# there would break the PC2 snapshot round-trip, whose restore zeroes
+# attempt-1 best and re-derives it by replaying the tape. Redoing the
+# undone move restores the win and its best exactly.
+undo_run : Model -> Model
+undo_run = |m|
+    if m.tape == "" {
+        m
+    } else {
+        bytes = Str.to_utf8(m.tape)
+        keep = List.take_first(bytes, sub_sat(List.len(bytes), 1))
+        prefix =
+            match Str.from_utf8(keep) {
+                Ok(text) => text
+                Err(_) => ""
+            }
+        fresh = init(m.seed)
+        base =
+            if m.attempt == 1 {
+                fresh
+            } else {
+                {
+                    ..fresh,
+                    best_score: m.best_score,
+                    best_medal: m.best_medal,
+                    attempt: m.attempt,
+                    last_tape: m.last_tape,
+                    last_trace: m.last_trace,
+                }
+            }
+        replay_tape(base, prefix)
+    }
 
 # Win -> next seeded course (seed 0's 3 classic passes unlock the 4-pass
 # seeded courses, then each win seeds a fresh one), keeping best score,
@@ -611,6 +655,13 @@ update = |m, _pid, key| {
     cmd = canonical(key)
     if cmd == "reset" {
         reset_run(m)
+    } else if cmd == "undo" {
+        # Undo works after a crash or a win: it is the recovery move, so
+        # it is handled before the over(m) check below.
+        undo_run(m)
+    } else if cmd == "hint" {
+        # The hint is always rendered in view; asking spends no move.
+        m
     } else if cmd == "next" {
         # Next is earned: after a win it opens the next course, after a
         # crash it retries this one; mid-run it is ignored (no skipping).
@@ -779,6 +830,73 @@ warning_line = |m| {
     "${base}${close_note}${low_note}"
 }
 
+# One-step best-move hint: score every affordable move with the same
+# physics kernel as the NEXT preview. Crashes/unaffordable score 0;
+# goal/star/perch/pierce/thermal/tailwind landings outrank plain safe
+# flight, fold/fuel costs break ties toward the cheap line. Ties keep
+# the earlier key in d, s, w, b, e order (drift first, it refuels).
+hint_points : Model, Str -> U64
+hint_points = |m, key|
+    if over(m) or !can_move(m, key) {
+        0
+    } else {
+        s = resolve_step(m.seed, m.pass_no, m.x, m.y, m.folds, m.fuel, m.fuel_spent, key)
+        if s.crashed {
+            0
+        } else {
+            bonus =
+                (if s.goal { 100 } else { 0 })
+                    + (if s.star { 30 } else { 0 })
+                    + (if s.perch { 25 } else { 0 })
+                    + (if s.pierced { 20 } else { 0 })
+                    + (if s.thermal { 15 } else { 0 })
+                    + (if s.tailwind { 10 } else { 0 })
+            cost =
+                if key == "w" { 8 }
+                else if key == "e" { 10 }
+                else if key == "b" { 6 }
+                else if key == "s" { 2 }
+                else { 0 }
+            sub_sat(100 + bonus, cost)
+        }
+    }
+
+hint_key : Model -> Str
+hint_key = |m|
+    List.fold(
+        ["d", "s", "w", "b", "e"],
+        { key: "", pts: 0 },
+        |best, key| {
+            pts = hint_points(m, key)
+            if pts > best.pts { { key: key, pts: pts } } else { best }
+        },
+    ).key
+
+hint_label : Str -> Str
+hint_label = |key|
+    match key {
+        "w" => "[w] Fold (climb, 1 fold)"
+        "d" => "[d] Glide (drift down, +12 fuel)"
+        "s" => "[s] Dive (steep, +22 fuel)"
+        "b" => "[b] Boost (level, -25 fuel, pierces)"
+        "e" => "[e] Flare (climb, -35 fuel, pierces)"
+        _ => "[u] Undo or [Restart] retry"
+    }
+
+hint_line : Model -> Str
+hint_line = |m|
+    if won(m) {
+        "HINT [Next] new seeded course  |  [Restart] replay  |  [Undo] last move"
+    } else if m.crashed {
+        "HINT [Undo] undo the crash  |  [Restart] retry vs ghost +"
+    } else if hint_key(m) == "" {
+        "WARN no safe move from here - [Undo] or [Restart] retry"
+    } else if hint_points(m, "d") == 0 {
+        "WARN glide [d] crashes next - HINT ${hint_label(hint_key(m))}"
+    } else {
+        "HINT ${hint_label(hint_key(m))}  (preview above lists all five)"
+    }
+
 view : Model -> Str
 view = |m| {
     stages = total_stages(m.seed)
@@ -812,7 +930,7 @@ view = |m| {
         else if m.x == 0 { "ready: first move launches the auto-glide clock (${beat_ms(m).to_str()}ms)" }
         else { "clock running: auto-glide every ${beat_ms(m).to_str()}ms - steer or drift" }
     finish_bonus = fuel_bonus(m) + medal_bonus(medal_code(m))
-    "PAPER COMET  S${m.seed.to_str()}  Pass ${m.pass_no.to_str()}/${stages.to_str()}  WIND:${wind_label(m.seed, m.pass_no)}  ${score(m).to_str()} pts  Best ${m.best_score.to_str()} (${medal_name(m.best_medal)})\nGOAL reach gate > at row ${goal_y.to_str()} in ${dist.to_str()} col(s); clear all ${stages.to_str()} passes | ${clock_note}\nSCORE ${score(m).to_str()} = passes ${(passes_cleared(m) * 100).to_str()} + stars ${(m.stars * 10).to_str()} + pierce ${(m.pierced * 15).to_str()} + tail ${(m.tailwinds * 5).to_str()} + folds ${m.folds.to_str()} + finish(win) ${finish_bonus.to_str()} | ${medal_pace(m)}\nFolds ${m.folds.to_str()}  Fuel ${fuel_bar(m.fuel)} ${m.fuel.to_str()}/${max_fuel.to_str()}  Moves ${m.moves.to_str()}/${par_moves(m.seed).to_str()}  Burn ${m.fuel_spent.to_str()}/${par_fuel(m.seed).to_str()}  Stars ${m.stars.to_str()}  Perches ${m.perches.to_str()}\n${board}\nNEXT  ${lookahead}\n${warning_line(m)}\n${view_hint(m)}\nButtons: [Fold] [Glide] [Dive] [Boost] [Flare] [Restart] [Next]\nW/up/fold  D/right/glide(+12f)  S/down/dive(+22f)  B/boost(-25f)  E/flare(-35f)  R/restart  N/next(after win)  Enter=start/next  ^ up2 v dn1 < head ~ tail : proj + ghost"
+    "PAPER COMET  S${m.seed.to_str()}  Pass ${m.pass_no.to_str()}/${stages.to_str()}  WIND:${wind_label(m.seed, m.pass_no)}  ${score(m).to_str()} pts  Best ${m.best_score.to_str()} (${medal_name(m.best_medal)})\nGOAL reach gate > at row ${goal_y.to_str()} in ${dist.to_str()} col(s); clear all ${stages.to_str()} passes | ${clock_note}\nSCORE ${score(m).to_str()} = passes ${(passes_cleared(m) * 100).to_str()} + stars ${(m.stars * 10).to_str()} + pierce ${(m.pierced * 15).to_str()} + tail ${(m.tailwinds * 5).to_str()} + folds ${m.folds.to_str()} + finish(win) ${finish_bonus.to_str()} | ${medal_pace(m)}\nFolds ${m.folds.to_str()}  Fuel ${fuel_bar(m.fuel)} ${m.fuel.to_str()}/${max_fuel.to_str()}  Moves ${m.moves.to_str()}/${par_moves(m.seed).to_str()}  Burn ${m.fuel_spent.to_str()}/${par_fuel(m.seed).to_str()}  Stars ${m.stars.to_str()}  Perches ${m.perches.to_str()}\n${board}\nNEXT  ${lookahead}\n${warning_line(m)}\n${hint_line(m)}\n${view_hint(m)}\nButtons: [Fold] [Glide] [Dive] [Boost] [Flare] [Restart] [Next] [Undo]\nW fold  D glide(+12f)  S dive(+22f)  B boost(-25f)  E flare(-35f)  U undo\nR restart  N next(win)  Enter start/next  ^up2 vdn1 <head ~tail :proj +ghost"
 }
 
 layout : Model, U64, U64 -> Str
@@ -1089,3 +1207,27 @@ expect List.len(Str.split_on(view(crashed_model), "CRASH:")) == 2
 # live-updated score, as snapshot(first_perch) writes it)
 expect restore("PC2|0|${score(first_perch).to_str()}|N|1||dddd") == first_perch
 
+# Undo aliases canonicalise; undo rewinds one move, recovers from
+# crash/win, preserves banked best/ghost on later attempts, and the
+# rewound state round-trips through snapshot/restore
+expect canonical("undo") == "undo" and canonical("Undo") == "undo" and canonical("UNDO") == "undo"
+expect canonical("u") == "undo" and canonical("U") == "undo" and canonical("z") == "undo" and canonical("Z") == "undo" and canonical("Backspace") == "undo"
+expect update(init(0), 1, "undo") == init(0)
+expect update(play(init(0), "dddw"), 1, "undo") == play(init(0), "ddd")
+expect update(play(init(0), "sss"), 1, "undo") == play(init(0), "ss") and !update(play(init(0), "sss"), 1, "Backspace").crashed
+expect !won(update(home, 1, "undo")) and update(home, 1, "undo").x == 11
+expect update(update(home, 1, "undo"), 1, "d") == home
+expect restore(snapshot(update(home, 1, "undo"))) == update(home, 1, "undo")
+expect update(play(after_reset, "dd"), 1, "U") == play(after_reset, "d")
+expect update(play(after_reset, "dd"), 1, "undo").best_score == 410 and update(play(after_reset, "dd"), 1, "undo").best_medal == "G"
+expect update(play(after_reset, "dd"), 1, "undo").attempt == 2 and update(play(after_reset, "dd"), 1, "undo").last_tape == home.tape
+expect restore(snapshot(update(play(after_reset, "dd"), 1, "undo"))) == play(after_reset, "d")
+expect List.len(Str.split_on(view(init(0)), "[Next] [Undo]")) == 2
+
+# Best-move hint: free to ask, picks the scoring safe line, warns when
+# the clock's glide would crash
+expect canonical("hint") == "hint" and canonical("h") == "hint" and canonical("?") == "hint"
+expect update(init(0), 1, "hint") == init(0) and update(home, 1, "hint") == home
+expect hint_key(init(0)) == "w"
+expect hint_key({ ..init(0), x: 2, y: 5 }) == "b" and hint_points({ ..init(0), x: 2, y: 5 }, "d") == 0
+expect List.len(Str.split_on(view(init(0)), "HINT")) == 2

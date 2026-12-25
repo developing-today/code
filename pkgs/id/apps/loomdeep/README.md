@@ -203,3 +203,7 @@ For network play, host `apps/loomdeep/program/loomdeep.wasm` as an [ID World](..
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/loomdeep-web.wasm"`)
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["players", "time.tick"]` (`game/Game.roc` `wants` subscribes to `["players"]` and adds `"time.tick:1000"` while `m.auto` is enabled)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, `game/Game.roc` (19 `expect` checks via `roc test pkgs/id/apps/loomdeep/game/main.roc`), plus companion modules `hollow/main.roc` (8), `realm/main.roc` (14), and `trail/main.roc` (9)
+
+## Arcade controls (core game)
+
+Plain words, arrows and capitals canonicalise to the single-letter orders (`day`/`X`, `season`/`Z`, `run`/`R`, `stop`/`pause`, `left`/`right`/`up`/`down`, plan names `builder`/`keeper`/`raider`/`architect`, `hint` installs the architect plan). The view shows live Moss/Iris scores, the goal, DANGER warnings (low HP/food, quake tomorrow) and button rows `[< a] [> d] [^ w] [v s] [Day x] [Season z]` / `[Run r] [Stop c] [Mode t] [Hint hint] [Next next] [Reset reset]`. `next` starts the next rival seed (solo, or after a versus result).
