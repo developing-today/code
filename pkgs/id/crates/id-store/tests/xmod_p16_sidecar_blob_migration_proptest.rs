@@ -80,9 +80,19 @@ proptest! {
 
     #[test]
     fn prop_legacy_source_double_read_and_digest_invariants(
-        bytes_a in proptest::collection::vec(any::<u8>(), 1..=128),
-        bytes_b in proptest::collection::vec(any::<u8>(), 1..=128),
+        subject in "[a-z]{1,12}",
+        created in 0u64..1_000_000,
+        span in 0u64..1_000_000,
+        other in proptest::collection::vec(any::<u8>(), 1..=128),
     ) {
+        // A double read now also parses: the bytes must be a valid
+        // legacy JSON metadata document, so the property generates one
+        // (one tag whose created_at <= modified_at).
+        let bytes_a = format!(
+            "{{\"version\":1,\"tags\":[{{\"subject\":\"{subject}\",\"key\":\"created\",\"created_at\":{created},\"modified_at\":{}}}]}}",
+            created + span
+        )
+        .into_bytes();
         let d_a = legacy_source_digest(&bytes_a);
         let d_a2 = legacy_source_digest(&bytes_a);
         prop_assert_eq!(d_a, d_a2);
@@ -90,8 +100,8 @@ proptest! {
         let ok_view = LegacySourceView::from_double_read(&bytes_a, &bytes_a);
         prop_assert!(ok_view.is_ok());
 
-        if bytes_a != bytes_b {
-            prop_assert!(LegacySourceView::from_double_read(&bytes_a, &bytes_b).is_err());
+        if bytes_a != other {
+            prop_assert!(LegacySourceView::from_double_read(&bytes_a, &other).is_err());
         }
     }
 
