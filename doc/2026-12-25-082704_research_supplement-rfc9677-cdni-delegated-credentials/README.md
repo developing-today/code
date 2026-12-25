@@ -1,7 +1,7 @@
 # Research Supplement: RFC 9677 - CDNI Metadata for Delegated Credentials
 
 - **Batch / Track**: 21513-b670 / Track F (F886-F888)
-- **Primary Source**: IETF RFC 9677, *Content Delivery Network Interconnection (CDNI) Metadata for Delegated Credentials*, Proposed Standard, October 2024
+- **Primary Source**: IETF RFC 9677, _Content Delivery Network Interconnection (CDNI) Metadata for Delegated Credentials_, Proposed Standard, October 2024
 - **Authors / Area**: F. Fieau, E. Stephan, G. Bichot, C. Neumann, CDNI Working Group / Web and Internet Transport Area (WIT)
 - **Canonical URL**: https://www.rfc-editor.org/info/rfc9677/ (DOI: 10.17487/RFC9677)
 - **References**: Refs #21513, Refs #18437, Refs #20785

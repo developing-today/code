@@ -17,14 +17,14 @@ RFC 9702 defines two NMDA-compliant (RFC 8342) YANG 1.1 (RFC 7950) modules to ex
 
 RFC 9702 introduces a `Data Plane` column to the IANA "IGP MSD-Types" registry and organizes identities hierarchically under `msd-base`:
 
-| IGP MSD-Types Value | Registry Name | Data Plane Base Identity | YANG Identity Name | Reference |
-| --- | --- | --- | --- | --- |
-| 1 | Base MPLS Imposition MSD | `msd-base-mpls` | `base-mpls-imposition-msd` | RFC 8491 / 8476 / 8664 / 8814 |
-| 2 | ERLD-MSD | `msd-base-mpls` | `erld-msd` | RFC 8662 / RFC 9088 |
-| 41 | SRH Max SL | `msd-base-srh` | `srh-max-sl` | RFC 9352 |
-| 42 | SRH Max End Pop | `msd-base-srh` | `srh-max-end-pop` | RFC 9352 |
-| 44 | SRH Max H.encaps | `msd-base-srh` | `srh-max-h-encaps` | RFC 9352 |
-| 45 | SRH Max End D | `msd-base-srh` | `srh-max-end-d` | RFC 9352 |
+| IGP MSD-Types Value | Registry Name            | Data Plane Base Identity | YANG Identity Name         | Reference                     |
+| ------------------- | ------------------------ | ------------------------ | -------------------------- | ----------------------------- |
+| 1                   | Base MPLS Imposition MSD | `msd-base-mpls`          | `base-mpls-imposition-msd` | RFC 8491 / 8476 / 8664 / 8814 |
+| 2                   | ERLD-MSD                 | `msd-base-mpls`          | `erld-msd`                 | RFC 8662 / RFC 9088           |
+| 41                  | SRH Max SL               | `msd-base-srh`           | `srh-max-sl`               | RFC 9352                      |
+| 42                  | SRH Max End Pop          | `msd-base-srh`           | `srh-max-end-pop`          | RFC 9352                      |
+| 44                  | SRH Max H.encaps         | `msd-base-srh`           | `srh-max-h-encaps`         | RFC 9352                      |
+| 45                  | SRH Max End D            | `msd-base-srh`           | `srh-max-end-d`            | RFC 9352                      |
 
 IANA Governance Rule: New MSD types MUST NOT be edited directly into `iana-msd-types`; they are registered first in `IGP MSD-Types`, and IANA derives new identities automatically (`msd-base-<dataplane>` for new data planes, lowercase hyphenated names for MSD types, omitting reserved/unassigned values `0`, `3-40`, `43`, `46-250`, `251-255`).
 

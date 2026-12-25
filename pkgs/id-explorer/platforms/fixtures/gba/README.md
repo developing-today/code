@@ -5,8 +5,8 @@ Epic #31813 (M6 PR C).
 
 - `core/gba_core.zig` → `core/gba_core.wasm`: import-free Zig `0.16.0`
   `wasm32-freestanding` ARM7TDMI (ARM + Thumb) + PPU (Modes 0, 3, 4 + basic OBJ)
-  + DMA0–3 + firmware-free HLE boot & HLE SWI core. Bounded linear memory
-  (4 MiB / 64 pages).
+  - DMA0–3 + firmware-free HLE boot & HLE SWI core. Bounded linear memory
+    (4 MiB / 64 pages).
 - `build_fixtures.mjs`: clean-room ARM/Thumb mini-assembler producing:
   - `homebrew.gba` (zero Nintendo logo bytes, valid `0x96` fixed byte, valid
     `0xBD` complement checksum, Mode 3 BGR555 marker moved by D-pad, button A
