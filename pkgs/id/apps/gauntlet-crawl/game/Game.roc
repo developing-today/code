@@ -506,8 +506,21 @@ seat_two = |m, key|
     else if key == "u" { keyed(fire(m, 1), key) }
     else { keyed(potion(m, 1), key) }
 
+## Arrow keys / words / buttons normalize to the tape's single keys, so
+## replays and snapshots stay canonical whichever input the player used.
+normalize : Str -> Str
+normalize = |key|
+    if key == "up" or key == "north" { "w" }
+    else if key == "down" or key == "south" { "s" }
+    else if key == "left" or key == "west" { "a" }
+    else if key == "right" or key == "east" { "d" }
+    else if key == "fire" or key == "space" or key == "enter" { "f" }
+    else if key == "potion" { "g" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, raw_key| {
+    key = normalize(raw_key)
     if key == "reset" { init(m.seed) }
     else if m.phase != "in_progress" { m }
     else if RocCap.is_beat(key) { if m.path == "" { m } else { capped(tick(m)) } }
@@ -522,6 +535,7 @@ update = |m, _pid, key|
     }
     else if key == "i" or key == "j" or key == "k" or key == "l" or key == "u" or key == "o" { seat_two(m, key) }
     else { m }
+}
 
 wants : Model -> Str
 wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 200)
@@ -563,7 +577,7 @@ hero_line : Hero, U64 -> Str
 hero_line = |h, i| {
     who = "P${(i + 1).to_str()} ${name_of(h.cls)}"
     if h.alive {
-        "${who}  Health ${h.hp.to_str()}  Potions ${h.potions.to_str()}  Score ${h.score.to_str()}"
+        "${who}  Health ${h.hp.to_str()}${if h.hp <= 50 { "  LOW — find food (%) or drink a potion!" } else { "" }}  Potions ${h.potions.to_str()}  Score ${h.score.to_str()}"
     } else {
         "${who}  fallen  Score ${h.score.to_str()}"
     }
@@ -592,7 +606,7 @@ points = |m| List.fold(m.heroes, 0, |acc, h| acc + h.score)
 view : Model -> Str
 view = |m| {
     head = "GAUNTLET CRAWL  Floor ${(m.floor + 1).to_str()} of 3  Beat ${m.beat.to_str()}  Keys ${m.keys.to_str()}  Monsters ${List.len(m.monsters).to_str()}  Score ${points(m).to_str()}"
-    "${head}\n${Str.join_with(board_rows(m), "\n")}\n${party_lines(m)}\n${notice(m)}\nP1 W A S D walk  F fire  G potion  1-4 hero   P2 I J K L walk  U fire  O potion"
+    "${head}\n${Str.join_with(board_rows(m), "\n")}\n${party_lines(m)}\n${notice(m)}\n[^][<][v][>] / W A S D walk  [FIRE] F  [POTION] G  1-4 hero  [Reset]   P2 I J K L walk  U fire  O potion"
 }
 
 layout : Model, U64, U64 -> Str
@@ -760,3 +774,12 @@ expect Str.contains(records(play(init(5), route_five)), "\"outcome\":\"won\"") a
 expect Str.contains(records(play(init(0), "j")), "\"players\":[\"p1\",\"p2\"]")
 expect Str.contains(wants(play(init(0), "s")), "time.tick:200") and !Str.contains(wants(init(0)), "time.tick")
 expect update(init(0), 1, "q") == init(0) and update(init(0), 1, "W") == init(0)
+
+# Arrows/words/buttons replay identically to WASD/F/G (lane RG oracle).
+expect {
+    arrows = update(update(update(init(0), 1, "right"), 1, "down"), 1, "fire")
+    keys = update(update(update(init(0), 1, "d"), 1, "s"), 1, "f")
+    arrows == keys and restore(snapshot(arrows)) == arrows
+        and Str.contains(view(init(0)), "[FIRE]")
+        and Str.contains(hero_line({ ..hero(0, 1, 1), hp: 40 }, 0), "LOW")
+}

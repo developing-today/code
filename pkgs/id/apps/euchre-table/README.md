@@ -52,3 +52,5 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Lane RQ: `[<][>]`/`left`/`right` move, `play`/`pass`/`alone` words, legal cards marked `*`, bidding shows hand value, `c`/`cpu` runs all computer seats to your turn, `next` after a match deals a fresh match (seed+1).

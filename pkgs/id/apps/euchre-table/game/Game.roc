@@ -299,53 +299,64 @@ commit = |m, action| {
     }
 }
 
+# One press runs every computer seat until a human is to act (or the
+# match ends), so solo play is not a c-per-card chore. Each decision
+# still journals its own digit, so saves replay exactly.
+cpu_all : Model -> Model
+cpu_all = |m| List.fold(List.repeat("", 64), m, |acc, _step|
+    if cpu(acc) { commit(acc, bot(acc)) } else { acc })
+
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
     if key == "reset" { init(m.seed) }
-    else if m.stage == "over" { m }
+    else if m.stage == "over" {
+        if key == "next" or key == "n" { init(m.seed + 1) } else { m }
+    }
     else if key == "u" and m.journal == "" {
         humans = m.humans % 4 + 1
         { ..m, humans: humans, hidden: humans > 1 }
     }
     else if key == "v" and m.journal == "" { { ..m, difficulty: m.difficulty % 3 + 1 } }
-    else if key == "b" or (key == "c" and cpu(m)) { commit(m, bot(m)) }
+    else if key == "b" { commit(m, bot(m)) }
+    else if (key == "c" or key == "cpu") and cpu(m) { cpu_all(m) }
     else if cpu(m) { m }
     else if m.hidden { if key == "x" { { ..m, hidden: Bool.False } } else { m } }
-    else if key == "a" or key == "d" {
+    else if key == "a" or key == "d" or key == "<" or key == ">" or key == "left" or key == "right" {
         n = choices(m)
-        pos = if key == "a" { (m.pos + n - 1) % n } else { (m.pos + 1) % n }
+        pos = if key == "a" or key == "<" or key == "left" { (m.pos + n - 1) % n } else { (m.pos + 1) % n }
         { ..m, pos: pos }
     }
-    else if key == "x" { commit(m, m.pos) }
-    else if key == "z" { commit(m, 9) }
-    else if key == "f" and (m.stage == "order" or m.stage == "name") { commit(m, 6 + m.pos) }
+    else if key == "x" or key == "play" or key == "call" { commit(m, m.pos) }
+    else if key == "z" or key == "pass" { commit(m, 9) }
+    else if (key == "f" or key == "alone") and (m.stage == "order" or m.stage == "name") { commit(m, 6 + m.pos) }
     else { m }
 
 rack : Model -> Str
 rack = |m|
     if m.hidden or cpu(m) or m.stage == "over" { "Hand -" }
     else {
-        labels = List.map_with_index(hand(m), |card, i|
-            if i == m.pos and (m.stage == "play" or m.stage == "discard") { "[${face(card)}]" }
-            else { " ${face(card)} " }
-        )
+        labels = List.map_with_index(hand(m), |card, i| {
+            legal_mark = if m.stage == "play" and legal(hand(m), m.trump, m.lead, card) { "*" } else { " " }
+            if i == m.pos and (m.stage == "play" or m.stage == "discard") { "[${face(card)}]${legal_mark}" }
+            else { " ${face(card)} ${legal_mark}" }
+        })
         List.fold(labels, "Hand ", |line, label| "${line}${label}")
     }
 
 prompt : Model -> Str
 prompt = |m| {
     who = "P${m.seat.to_str()}"
-    if m.stage == "over" { if m.p1 > m.p2 { "P1 + P3 win!  reset" } else { "P2 + P4 win!  reset" } }
-    else if cpu(m) { "${who} CPU   c to move" }
+    if m.stage == "over" { if m.p1 > m.p2 { "P1 + P3 win!  [Next] [Reset]" } else { "P2 + P4 win!  [Next] [Reset]" } }
+    else if cpu(m) { "${who} CPU   [C cpu] runs to your turn" }
     else if m.hidden { "Pass to ${who}. X to reveal." }
-    else if m.stage == "order" { "${who}   x order ${suit(m.up % 4)}   z pass\nf go alone" }
+    else if m.stage == "order" { "${who}   [X order ${suit(m.up % 4)}]   [Z pass]   hand value ${bid_value(m, m.up % 4).to_str()}\n[F alone]  (12+ usually calls, 21+ alone)" }
     else if m.stage == "name" {
         option = if can_pass(m) { "z pass" } else { "Dealer must call" }
-        "${who}   a/d suit   x call ${suit(candidate(m, m.pos))}\nf go alone  ${option}"
+        "${who}   [<][>] suit   [X call ${suit(candidate(m, m.pos))}]   hand value ${bid_value(m, candidate(m, m.pos)).to_str()}\n[F alone]  ${option}"
     }
-    else if m.stage == "discard" { "${who}   a/d card   x discard" }
-    else if legal(hand(m), m.trump, m.lead, at(hand(m), m.pos)) { "${who}   a/d card   x play" }
-    else { "${who}   a/d follow ${suit(effective(m.lead, m.trump))}" }
+    else if m.stage == "discard" { "${who}   [<][>] card   [X discard]" }
+    else if legal(hand(m), m.trump, m.lead, at(hand(m), m.pos)) { "${who}   [<][>] card (* = legal)   [X play]" }
+    else { "${who}   [<][>] follow ${suit(effective(m.lead, m.trump))} (* = legal)" }
 }
 
 view : Model -> Str
@@ -511,7 +522,8 @@ expect {
 expect {
     automatic = play(init(39), "x")
     cpu(automatic) and play(automatic, "adxfz") == automatic
-    and play(automatic, "c") == play(automatic, "b") and play(automatic, "c").stage == "play"
+    and List.len(Str.to_utf8(play(automatic, "b").journal)) == List.len(Str.to_utf8(automatic.journal)) + 1 and !cpu(play(automatic, "c"))
+    and play(automatic, "c").stage == "play" and restore(snapshot(play(automatic, "c"))) == play(automatic, "c")
     and Str.contains(records(automatic), "\"cpu\":true") and Str.contains(wants(automatic), "requests")
 }
 expect {
@@ -522,6 +534,17 @@ expect {
     and card_bot({ ..hard, taker: 3 }) == 0 and commit(hard, 4) == hard
 }
 expect play(init(42), "uvuvuvuvvv?c") == init(42)
+# Aliases/buttons words, legal marks, bid value, next match after over.
+expect {
+    solo = play(init(0), "x")
+    ran = update(solo, 1, "cpu")
+    !cpu(ran) and ran.stage == "play" and Str.contains(view(init(0)), "[X order")
+    and Str.contains(view(init(0)), "hand value")
+}
+expect {
+    end = List.fold(List.repeat("b", 532), init(0), |m, key| update(m, 1, key))
+    update(end, 1, "next") == init(1) and update(end, 1, "n") == init(1)
+}
 expect {
     passed = play(init(0), "uuuxzxzxzxz")
     snapshot(passed) == "EU100000042019999" and restore("EU100000042019999") == passed

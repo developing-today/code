@@ -48,11 +48,11 @@ unchanged.
 
 ## Platform contract, state, and records
 
-`app.toml` registers `killer-sudoku` on `/killer-sudoku` (`mode = "adapter"`)
-for `roc-world`, `roc-web-wasm` (`wasm_bundle = "web/killer-sudoku-web.wasm"`),
-`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and
-`roc-ssh` with `default_surface = "text"`, `line_mode = true`,
-`purity = "pure"`, and `permissions = []`. `wants` returns `"{}"`.
+Declared in `app.toml` (`id = "killer-sudoku"`, `name = "Killer Sudoku"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`):
+
+- **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/killer-sudoku"` (`wasm_bundle = "web/killer-sudoku-web.wasm"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & capabilities:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` in `game/Game.roc`
 
 `snapshot` emits JSON `{"version":1,"seed":...,"level":...,"givens":[...],"history":[...],"cells":[...],"mistakes":...,"won":...}`
 (with `givens` and `cells` as 9-row strings of digits and `.`). `restore`
