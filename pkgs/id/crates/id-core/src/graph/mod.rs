@@ -34,6 +34,7 @@ pub mod journal_handover;
 pub mod journal_reconcile;
 pub mod link_display;
 pub mod live_query;
+pub mod live_query_quota;
 pub mod live_sub;
 pub mod live_sub_wire;
 pub mod moderation_label;
