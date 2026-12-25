@@ -40,13 +40,25 @@ view = |model| layout(model, 80, 24)
 panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
-button_row = "Buttons: [challenge] [hint] [next] [example] [help] [reset]"
+## Declared controls are state-aware: every advertised button is live
+## in the state that shows it (no locked or no-op buttons). Typed
+## commands keep working in every state, with notices when locked.
+button_row : Model -> Str
+button_row = |model| {
+    if model.challenge_state == 1 {
+        if model.challenge_hints < 2 { "Buttons: [hint] [help]" } else { "Buttons: [help]" }
+    } else if model.challenge_state == 2 {
+        "Buttons: [next] [help]"
+    } else {
+        "Buttons: [challenge] [example] [help] [reset]"
+    }
+}
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try a two-week reading plan")}\n${button_row}"
+layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try a two-week reading plan")}\n${button_row(model)}"
 
 stdio_view : Model -> Str
-stdio_view = |model| "${Panel.text(panel(model))}\n${button_row}"
+stdio_view = |model| "${Panel.text(panel(model))}\n${button_row(model)}"
 
 records : Model -> Str
 records = |model| Panel.records(panel(model))
@@ -66,7 +78,8 @@ normalize = |raw| {
     if List.len(bytes) > 160 or List.any(body_bytes, |b| b == 10 or b == 13) {
         raw
     } else {
-        words = List.keep_if(Str.split_on(Str.from_utf8_lossy(body_bytes), " "), |word| word != "")
+        spaced = List.map(body_bytes, |b| if b == 9 { 32 } else { b })
+        words = List.keep_if(Str.split_on(Str.from_utf8_lossy(spaced), " "), |word| word != "")
         lowered = List.map_with_index(words, |word, index| if index < 2 { lower_str(word) } else { word })
         Str.join_with(lowered, " ")
     }
@@ -98,15 +111,14 @@ example_guarded = |model| {
     if challenge_active(model) {
         notice(model, "Locked during challenge: example would be a free plan. Submit a read plan instead.")
     } else {
-        example(model)
+        example(clear_challenge(model))
     }
 }
 
 run_words : Model, List(Str) -> Model
 run_words = |model, words| {
     cmd = Commands.arg(words, 0)
-    sub = Commands.arg(words, 1)
-    locked_ws = cmd == "undo" or cmd == "redo" or (cmd == "preset" and (sub == "load" or sub == "del")) or (cmd == "history" and sub == "clear")
+    workspace_cmd = cmd == "preset" or cmd == "presets" or cmd == "history" or cmd == "pin" or cmd == "compare" or cmd == "undo" or cmd == "redo" or cmd == "export"
     if cmd == "challenge" or cmd == "hint" or cmd == "next" {
         if List.len(words) != 1 {
             notice(model, "Use ${cmd} on its own, with no extra words.")
@@ -117,14 +129,14 @@ run_words = |model, words| {
         } else {
             challenge_next(model)
         }
-    } else if challenge_active(model) and locked_ws {
-        notice(model, "Locked during challenge: ${cmd} cannot refund attempts or hints. Read-only workspace commands still work.")
+    } else if challenge_active(model) and workspace_cmd {
+        notice(model, "Locked during challenge: ${cmd} could replay a saved plan or refund attempts. Workspace reopens after the run.")
     } else if model.challenge_state == 2 and cmd == "read" {
         notice(model, "Round cleared: press next before planning again, so probing stays scored.")
     } else {
         match handle_workspace(model, words) {
             Handled(handled) => handled
-            NotWorkspace => if cmd == "read" { apply_and_score(model, words) } else { notice(model, "Unknown command '${cmd}'. ${help}") }
+            NotWorkspace => if cmd == "read" { apply_and_score(model, words) } else if cmd == "" { notice(model, "Enter a command. ${help}") } else { notice(model, "Unknown command '${cmd}'. ${help}") }
         }
     }
 }
@@ -132,8 +144,12 @@ run_words = |model, words| {
 apply_and_score : Model, List(Str) -> Model
 apply_and_score = |model, words| {
     result = apply(model, words)
-    if result.ok and model.challenge_state == 1 and Commands.arg(words, 0) == "read" {
+    if result.ok and model.challenge_state == 1 {
         score_attempt(result)
+    } else if result.ok and (model.challenge_state == 3 or model.challenge_state == 4) {
+        ## The campaign is over: a fresh calculator plan retires the
+        ## won/lost banner instead of leaving it above every result.
+        clear_challenge(result)
     } else {
         result
     }
@@ -182,9 +198,12 @@ init = |seed| {
     seed,
 }
 
+clear_challenge : Model -> Model
+clear_challenge = |model| { ..model, challenge_round: 0, challenge_score: 0, challenge_attempts: 0, challenge_state: 0, challenge_hints: 0 }
+
 ## Clears plan + challenge, preserving workspace and seed (spread).
 reset_fields : Model -> Model
-reset_fields = |model| { ..model, pages: 0, done: 0, days: 0, pace: 0, challenge_round: 0, challenge_score: 0, challenge_attempts: 0, challenge_state: 0, challenge_hints: 0 }
+reset_fields = |model| { ..clear_challenge(model), pages: 0, done: 0, days: 0, pace: 0 }
 
 example : Model -> Model
 example = |model| apply(model, ["read", "320", "72", "14", "30"])
@@ -196,7 +215,9 @@ parse_calc = |model, words| {
     days = Portions.amount(Commands.arg(words, 3), 0)
     pace = Portions.amount(Commands.arg(words, 4), 0)
     if Commands.arg(words, 0) != "read" or List.len(words) != 5 {
-        { ..model, ok: Bool.False, message: help }
+        { ..model, ok: Bool.False, message: "Use read <pages> <done> <days> <pace> - four whole numbers. Try read 320 72 14 30." }
+    } else if !Portions.is_valid(pages) or !Portions.is_valid(done) or !Portions.is_valid(days) or !Portions.is_valid(pace) {
+        { ..model, ok: Bool.False, message: "Use whole numbers only: read <pages> <done> <days> <pace>." }
     } else if pages == 0 or pages > 999999 {
         { ..model, ok: Bool.False, message: "Use 1 to 999999 pages." }
     } else if done > pages {
@@ -225,7 +246,8 @@ apply = |model, words| {
 }
 
 ## Challenge: five escalating rounds. Each round asks for a read plan
-## meeting book/progress/day/today/session limits. State: 0 idle,
+## meeting book/progress/left/day/today/session-band limits, so a
+## one-page or one-minute plan cannot cheese it. State: 0 idle,
 ## 1 playing, 2 round cleared, 3 won, 4 lost. Three missed plans in a
 ## round lose the campaign; hints (max 2 per round) and misses are
 ## charged against the round gain, so neither is free at score 0.
@@ -249,18 +271,26 @@ goal_today = |round, shift| (if round == 1 { 15 } else if round == 2 { 20 } else
 goal_minutes : U64 -> U64
 goal_minutes = |round| if round == 1 { 60 } else if round == 2 { 60 } else if round == 3 { 60 } else if round == 4 { 75 } else { 90 }
 
+## Anti-cheese floors: without them every round falls to leaving one
+## page at a huge pace (read <goal> <goal-1> 1 1000). A real plan must
+## leave a book's worth of pages and sit for a real session.
+goal_left : U64 -> U64
+goal_left = |round| if round == 1 { 80 } else if round == 2 { 160 } else if round == 3 { 220 } else if round == 4 { 320 } else { 360 }
+
+goal_min_minutes : U64 -> U64
+goal_min_minutes = |round| if round == 1 { 15 } else if round == 2 { 20 } else if round == 3 { 25 } else if round == 4 { 35 } else { 45 }
+
 goal_text : Model, U64 -> Str
-goal_text = |model, round| "Goal: book ${goal_pages(round, shift_of(model)).to_str()}+, done ${goal_done(round).to_str()}+, days <=${goal_days(round).to_str()}, today <=${goal_today(round, shift_of(model)).to_str()}, session <=${goal_minutes(round).to_str()} min. Three misses lose."
+goal_text = |model, round| "Goal: book ${goal_pages(round, shift_of(model)).to_str()}+, done ${goal_done(round).to_str()}+, left ${goal_left(round).to_str()}+, days <=${goal_days(round).to_str()}, today <=${goal_today(round, shift_of(model)).to_str()}, session ${goal_min_minutes(round).to_str()}-${goal_minutes(round).to_str()} min. Three misses lose."
 
 ## Hints narrow the search but never hand over an exact plan.
 hint_text : Model, U64 -> Str
 hint_text = |model, which| {
     round = model.challenge_round
-    shift = shift_of(model)
     if which == 1 {
         "Hint 1 of 2 (-15 from this round): use close to ${goal_days(round).to_str()} days; today is the remaining pages spread over those days, and pace only sets session minutes."
     } else {
-        "Hint 2 of 2 (-15 from this round): aim near book ${(goal_pages(round, shift) + 20).to_str()}, done ${goal_done(round).to_str()} or a bit more, ${goal_days(round).to_str()} days, pace 40 or more; adjust from the Danger line."
+        "Hint 2 of 2 (-15 from this round): book a little above its minimum, done near its minimum, every allowed day, and a pace that keeps the session inside the minute band."
     }
 }
 
@@ -322,9 +352,11 @@ score_attempt = |model| {
         if left == 0 { "Danger: book already finished - leave pages to read." }
         else if model.pages < goal_pages(round, shift) { "Danger: book too small - need ${goal_pages(round, shift).to_str()}+ pages." }
         else if model.done < goal_done(round) { "Danger: progress too low - need done ${goal_done(round).to_str()}+." }
+        else if left < goal_left(round) { "Danger: only ${left.to_str()} pages left - leave at least ${goal_left(round).to_str()} to read." }
         else if model.days > goal_days(round) { "Danger: too many days - use ${goal_days(round).to_str()} or fewer." }
         else if today > goal_today(round, shift) { "Danger: today ${today.to_str()} pages exceeds ${goal_today(round, shift).to_str()} - add days or progress." }
         else if minutes > goal_minutes(round) { "Danger: session ${minutes.to_str()} min exceeds ${goal_minutes(round).to_str()} - raise pace or add days." }
+        else if minutes < goal_min_minutes(round) { "Danger: session ${minutes.to_str()} min is under ${goal_min_minutes(round).to_str()} - slow the pace; real sessions only." }
         else { "" }
     if miss != "" {
         attempts = model.challenge_attempts + 1
@@ -435,7 +467,7 @@ lines = |model| {
     } else {
         match model.workspace_view {
             Lines(extra) => extra
-            Calc => if model.challenge_round == 0 { calc_lines(model) } else { List.concat(challenge_lines(model), calc_lines(model)) }
+            Calc => if model.challenge_round == 0 { calc_lines(model) } else if model.challenge_state == 1 and model.challenge_attempts == 0 { challenge_lines(model) } else { List.concat(challenge_lines(model), calc_lines(model)) }
         }
     }
 }
@@ -613,8 +645,8 @@ expect {
 ## Challenge: button row in view/stdio, legacy snapshot still restores.
 expect {
     legacy = restore("read 320 72 14 30")
-    Str.contains(view(init(0)), "Buttons: [challenge] [hint] [next] [example] [help] [reset]")
-    and Str.contains(stdio_view(init(0)), "Buttons: [challenge] [hint] [next] [example] [help] [reset]")
+    Str.contains(view(init(0)), "Buttons: [challenge] [example] [help] [reset]")
+    and Str.contains(stdio_view(init(0)), "Buttons: [challenge] [example] [help] [reset]")
     and legacy.challenge_round == 0
     and Commands.arg(lines(legacy), 0) == "248 pages left"
     and snapshot(legacy) == "read 320 72 14 30"
@@ -641,7 +673,8 @@ expect {
     and again.challenge_round == 1
     and again.challenge_attempts == 0
     and free.ok
-    and Commands.arg(lines(free), 2) == "248 pages left"
+    and free.challenge_state == 0
+    and Commands.arg(lines(free), 0) == "248 pages left"
 }
 
 ## Challenge: hints are capped at two and charged against the round
@@ -662,14 +695,15 @@ expect {
     and cleared.challenge_score == 70
 }
 
-## Challenge: restart, reset, undo, preset load and example are all
-## locked mid-run, and probing after a clear is refused until next.
+## Challenge: restart, reset, every workspace command (saved plans
+## are an answer key) and example are locked mid-run, and probing
+## after a clear is refused until next.
 expect {
     p1 = update(init(0), 1, "read 320 72 14 30")
     p2 = update(p1, 1, "preset save novel")
     s0 = update(p2, 1, "challenge")
     missed = update(s0, 1, "read 50 0 10 30")
-    locked = List.map(["challenge", "reset", "undo", "redo", "preset load novel", "example"], |cmd| update(missed, 1, cmd))
+    locked = List.map(["challenge", "reset", "undo", "redo", "preset load novel", "preset save x", "preset del novel", "presets", "history", "history clear", "pin a", "compare", "export csv", "example"], |cmd| update(missed, 1, cmd))
     cleared = update(missed, 1, "read 120 0 10 30")
     probe = update(cleared, 1, "read 240 40 10 40")
     advanced = update(cleared, 1, "next")
@@ -729,4 +763,65 @@ expect {
     and forged.challenge_score == 0
     and snap == "read 160 0 10 40"
     and restore(snap).challenge_state == 0
+}
+
+## Challenge anti-cheese: leaving one page, or sitting a one-minute
+## session at a huge pace, are scored misses - a real plan still clears.
+expect {
+    s0 = update(init(0), 1, "challenge")
+    one_page = update(s0, 1, "read 100 99 1 1000")
+    one_minute = update(one_page, 1, "read 120 0 10 1000")
+    cleared = update(one_minute, 1, "read 120 0 10 30")
+    one_page.challenge_state == 1
+    and one_page.challenge_attempts == 1
+    and Str.contains(one_page.message, "Danger: only 1 pages left")
+    and one_minute.challenge_attempts == 2
+    and Str.contains(one_minute.message, "Danger: session 1 min is under 15")
+    and cleared.challenge_state == 2
+    and cleared.challenge_score == 60
+}
+
+## Buttons are state-aware and every advertised label is live in its
+## state; a stale pre-challenge plan is hidden until the first attempt
+## of a round, then the attempted plan shows as feedback.
+expect {
+    planned = update(init(0), 1, "read 320 72 14 30")
+    s0 = update(planned, 1, "challenge")
+    h1 = update(s0, 1, "hint")
+    h2 = update(h1, 1, "hint")
+    missed = update(h2, 1, "read 50 0 10 30")
+    cleared = update(missed, 1, "read 120 0 10 30")
+    round2 = update(cleared, 1, "next")
+    Str.contains(view(planned), "Buttons: [challenge] [example] [help] [reset]")
+    and Str.contains(view(s0), "Buttons: [hint] [help]")
+    and Str.contains(stdio_view(h2), "Buttons: [help]")
+    and Str.contains(view(cleared), "Buttons: [next] [help]")
+    and !Str.contains(Str.join_with(lines(s0), "\n"), "248 pages left")
+    and List.len(lines(s0)) == 3
+    and Str.contains(Str.join_with(lines(missed), "\n"), "50 pages left")
+    and !Str.contains(Str.join_with(lines(round2), "\n"), "120 pages left")
+    and round2.challenge_round == 2
+}
+
+## Invalid input is never silent: wrong arity, non-numbers and empty
+## input explain themselves; tabs separate words like spaces, and a
+## tab-separated preset name keeps its case.
+expect {
+    short = update(init(0), 1, "read 320 72")
+    words = update(init(0), 1, "read many 72 14 30")
+    empty = update(init(0), 1, "")
+    tabbed = update(init(0), 1, "READ\t320 72 14 30")
+    saved = update(tabbed, 1, "preset save Novel")
+    wiped = update(saved, 1, "read 200 0 10 25")
+    loaded = update(wiped, 1, "preset\tload\tNovel")
+    !short.ok
+    and Str.contains(short.message, "four whole numbers")
+    and !words.ok
+    and Str.contains(words.message, "whole numbers only")
+    and !empty.ok
+    and Str.contains(empty.message, "Enter a command")
+    and tabbed.ok
+    and Commands.arg(lines(tabbed), 0) == "248 pages left"
+    and loaded.ok
+    and Commands.arg(lines(loaded), 0) == "248 pages left"
 }

@@ -145,11 +145,13 @@ init : U64 -> Model
 init = |_seed| enter(1, 0)
 
 # Retry the current harbor: mirrors and fog refill, but the flip count
-# (and paid hints) stay as the penalty, so retry cannot farm a rating.
+# and paid hints stay as the penalty, so retry cannot farm a rating.
+# The hint depth already bought on this harbor stays revealed too:
+# retry must not make the player pay again for the same hint.
 retry_stage : Model -> Model
 retry_stage = |m| {
     fresh = enter(m.stage, m.flips)
-    { ..fresh, note: 10, hints: m.hints }
+    { ..fresh, note: 10, hints: m.hints, level: m.level }
 }
 
 turn : Model -> Model
@@ -179,37 +181,61 @@ turn = |m|
         }
     }
 
+# Canonical command form: trimmed, lowercased, brackets and sentence
+# punctuation treated as spaces, runs of spaces collapsed. The button
+# deck sends the bare labels ("w", "hint", ...); the text box and the
+# Quake terminal may send "W", "[Hint]" or " FLIP " for the same order.
+command_key : Str -> Str
+command_key = |raw| {
+    bytes = List.map(Str.to_utf8(Str.trim(raw)), |b|
+        if b >= 65 and b <= 90 {
+            b + 32
+        } else if b == 9 or b == 33 or b == 44 or b == 46 or b == 59 or b == 91 or b == 93 {
+            32
+        } else {
+            b
+        })
+    text = match Str.from_utf8(bytes) {
+        Ok(s) => s
+        Err(_) => ""
+    }
+    Str.join_with(List.keep_if(Str.split_on(text, " "), |p| p != ""), " ")
+}
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" or key == "restart" { init(0) }
-    else if key == "tick" or key == "" { m }
-    else if key == "next" {
+update = |m, _pid, key| {
+    cmd = command_key(key)
+    if cmd == "reset" or cmd == "restart" or cmd == "new" or cmd == "new game" or cmd == "reset game" { init(0) }
+    else if cmd == "tick" or cmd == "" { m }
+    else if cmd == "help" or cmd == "?" or cmd == "commands" { { ..m, note: 14 } }
+    else if cmd == "next" or cmd == "continue" {
         if won(m) { init(0) }
         else if lost(m) { retry_stage(m) }
         else { { ..m, note: 11 } }
     }
-    else if key == "retry" {
+    else if cmd == "retry" or cmd == "retry harbor" {
         if won(m) { { ..m, note: 12 } } else { retry_stage(m) }
     }
     else if won(m) or lost(m) { { ..m, note: 12 } }
-    else if key == "hint" or key == "h" {
-        if m.level >= 3 { { ..m, note: 9 } }
+    else if cmd == "hint" or cmd == "h" or cmd == "clue" {
+        if m.level >= 3 { { ..m, note: 15 } }
         else { { ..m, note: 9, level: m.level + 1, hints: m.hints + 1 } }
     }
-    else if key == "x" or key == "flip" { turn(m) }
-    else if key == "w" or key == "up" {
-        if m.y > 1 { { ..m, y: m.y - 1 } } else { { ..m, note: 7 } }
+    else if cmd == "x" or cmd == "flip" or cmd == "turn" or cmd == "toggle" or cmd == "space" { turn(m) }
+    else if cmd == "w" or cmd == "up" or cmd == "arrowup" or cmd == "north" or cmd == "move up" or cmd == "go up" {
+        if m.y > 1 { { ..m, y: m.y - 1, note: 13 } } else { { ..m, note: 7 } }
     }
-    else if key == "s" or key == "down" {
-        if m.y < 5 { { ..m, y: m.y + 1 } } else { { ..m, note: 7 } }
+    else if cmd == "s" or cmd == "down" or cmd == "arrowdown" or cmd == "south" or cmd == "move down" or cmd == "go down" {
+        if m.y < 5 { { ..m, y: m.y + 1, note: 13 } } else { { ..m, note: 7 } }
     }
-    else if key == "a" or key == "left" {
-        if m.x > 1 { { ..m, x: m.x - 1 } } else { { ..m, note: 7 } }
+    else if cmd == "a" or cmd == "left" or cmd == "arrowleft" or cmd == "west" or cmd == "move left" or cmd == "go left" {
+        if m.x > 1 { { ..m, x: m.x - 1, note: 13 } } else { { ..m, note: 7 } }
     }
-    else if key == "d" or key == "right" {
-        if m.x < 9 { { ..m, x: m.x + 1 } } else { { ..m, note: 7 } }
+    else if cmd == "d" or cmd == "right" or cmd == "arrowright" or cmd == "east" or cmd == "move right" or cmd == "go right" {
+        if m.x < 9 { { ..m, x: m.x + 1, note: 13 } } else { { ..m, note: 7 } }
     }
     else { { ..m, note: 8 } }
+}
 
 glyph : Model, U64, U64 -> Str
 glyph = |m, x, y| {
@@ -240,11 +266,20 @@ note_text = |m|
     else if m.note == 5 { "FOG CLOSED - the lamp went dark. next/retry to retry this harbor, reset for a new campaign." }
     else if m.note == 6 { "Four lamps lit! Rating ${rating(m)} (par 16 flips) - next for a new campaign, reset to replay." }
     else if m.note == 7 { "Edge of the quay - cannot move that way." }
-    else if m.note == 8 { "Unknown command - use the buttons below." }
+    else if m.note == 8 { "Unknown command - try help, or use the buttons below." }
     else if m.note == 9 { "Hint below (each new hint level costs 25 score)." }
     else if m.note == 10 { "Harbor reset - flips kept as penalty, fog budget refilled." }
     else if m.note == 11 { "Next locked - light this lamp first (or retry/reset)." }
     else if m.note == 12 { "This harbor is closed - use next, retry or reset." }
+    else if m.note == 13 {
+        if mirror_at(m.mirrors, m.x, m.y) != "" {
+            "Cursor (${m.x.to_str()},${m.y.to_str()}) on a mirror - x/flip turns it (fog in ${left(m).to_str()})."
+        } else {
+            "Cursor (${m.x.to_str()},${m.y.to_str()}) - no mirror here; move [] onto one, then x."
+        }
+    }
+    else if m.note == 14 { "Help: wasd/up/down/left/right move [], x/flip/turn mirror, hint (-25), retry harbor, next after win/loss, reset campaign. Light 4/4 before the fog." }
+    else if m.note == 15 { "Deepest hint already shown for this harbor - no charge." }
     else { "Goal: route the beam from > to O and light all 4 lamps before the fog." }
 
 # Paid hints deepen per harbor: concept, first move, full route.
@@ -283,7 +318,7 @@ view = |m| {
         "${acc}\n${line}"
     })
     danger = if !won(m) and !lost(m) and left(m) <= 2 { "  DANGER fog in ${left(m).to_str()}" } else { "" }
-    "PRISM QUAY  Harbor ${m.stage.to_str()}/4   Flips ${m.flips.to_str()} (par ${par_through(lamps(m)).to_str()} through lamp ${lamps(m).to_str()})   Score ${score(m).to_str()}   Fog in ${left(m).to_str()} flips${danger}\nGoal: route > to the O lamp; light 4/4 before the fog budget runs out\n ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~${grid}\n ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n${note_text(m)}\n${hint_text(m)}\nButtons: [w] [a] [s] [d] [x] [hint] [retry] [next] [reset]\nwasd/arrows move []   x/flip turn mirror   hint -25 score   retry this harbor   next after win/loss   reset campaign"
+    "PRISM QUAY  Harbor ${m.stage.to_str()}/4   Lamps ${lamps(m).to_str()}/4   Flips ${m.flips.to_str()} (par ${par_through(lamps(m)).to_str()} through lamp ${lamps(m).to_str()}, 16 total)   Score ${score(m).to_str()}   Fog in ${left(m).to_str()} flips${danger}\nGoal: route > to the O lamp; light 4/4 before the fog budget runs out\n ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~${grid}\n ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n${note_text(m)}\n${hint_text(m)}\nButtons: [w] [a] [s] [d] [x] [hint] [retry] [next] [reset]\nwasd/arrows move []   x/flip/turn mirror   hint -25 score   retry this harbor   next after win/loss   reset campaign   help lists commands"
 }
 
 layout : Model, U64, U64 -> Str
@@ -301,19 +336,24 @@ par_through : U64 -> U64
 par_through = |count|
     if count == 1 { 2 } else if count == 2 { 5 } else if count == 3 { 11 } else if count >= 4 { 16 } else { 0 }
 
+# Par (16) is the fewest flips any campaign can take, so S is a
+# perfect-par finish; the old S band (<=12) could never be earned.
 rating : Model -> Str
 rating = |m|
     if !m.beam.lit { "-" }
-    else if m.flips <= 12 { "S" }
-    else if m.flips <= 16 { "A" }
-    else if m.flips <= 22 { "B" }
+    else if m.flips <= 16 { "S" }
+    else if m.flips <= 20 { "A" }
+    else if m.flips <= 28 { "B" }
     else { "C" }
 
 score : Model -> U64
 score = |m| {
     earned = lamps(m) * 250
     bonus = if m.beam.lit and m.flips < 20 { (20 - m.flips) * 25 } else { 0 }
-    penalty = m.hints * 25
+    # Past 20 flips the speed bonus is gone; keep charging 10 a flip
+    # so retry/brute-force loops cannot farm a flat score forever.
+    overrun = if m.flips > 20 { (m.flips - 20) * 10 } else { 0 }
+    penalty = m.hints * 25 + overrun
     if earned + bonus >= penalty { earned + bonus - penalty } else { 0 }
 }
 
@@ -326,7 +366,7 @@ records = |m| {
 
 # Store only orientations plus counters. Rebuild geometry and beam
 # from the level. v2 adds base/note/hints/level; v1 saves still restore
-# (fresh fog budget at the saved flip count, no hints paid).
+# (fog attempt rebuilt from the orientations, no hints paid).
 snapshot : Model -> Str
 snapshot = |m| {
     bits = List.fold(m.mirrors, "", |s, p| if p.slash { "${s}1" } else { "${s}0" })
@@ -346,6 +386,36 @@ linked = |mirrors|
         List.all(mirrors, |q| p.y != q.y or p.x == q.x or p.slash != q.slash),
     )
 
+# Fewest flips that could have produced these orientations from the
+# harbor's starting quay. Stages 1-3 flip one mirror at a time; the
+# tide cable flips a whole row, so stage 4 counts the rows holding a
+# differing mirror. Rows 2 and 3 hold one mirror each, so halving the
+# differing count would undercount the five-row solution (all eight
+# mirrors differ) as four flips and reject every real finish.
+# A snapshot claiming fewer flips than this (or, for v2, an attempt
+# whose flip count has the wrong parity for the orientations, or a
+# harbor entered before par through the previous lamps) describes a
+# state no play can reach, however canonical its JSON spelling is.
+distance : U64, List(Mirror) -> U64
+distance = |stage, mirrors| {
+    changed_rows = List.keep_if(
+        List.map_with_index(quay(stage), |p, i|
+            match List.get(mirrors, i) {
+                Ok(q) => if q.slash != p.slash { p.y } else { 0 }
+                Err(_) => 0
+            },
+        ),
+        |row| row != 0,
+    )
+    if stage == 4 {
+        List.len(List.keep_if(rows, |row|
+            List.len(List.keep_if(changed_rows, |hit| hit == row)) > 0,
+        ))
+    } else {
+        List.len(changed_rows)
+    }
+}
+
 restore : Str -> Model
 restore = |text|
     if List.len(Str.to_utf8(text)) > 160 {
@@ -360,15 +430,18 @@ restore = |text|
                 y = RocJson.get_number_u64_or(doc, "y", 255)
                 flips = RocJson.get_number_u64_or(doc, "flips", 255)
                 bits = Str.to_utf8(RocJson.get_string_or(doc, "bits", ""))
-                # v1 saves predate fog/hints: refill the budget at the
-                # saved flip count so a legacy game stays playable.
+                # v1 saves predate fog/hints. The attempt is rebuilt
+                # below from the saved orientations (base = flips -
+                # distance), so a legacy game stays playable and its
+                # first v2 snapshot restores again instead of looking
+                # like a forged attempt.
                 base = if version == 1 { flips } else { RocJson.get_number_u64_or(doc, "base", 255) }
                 note = if version == 1 { 0 } else { RocJson.get_number_u64_or(doc, "note", 255) }
                 hints = if version == 1 { 0 } else { RocJson.get_number_u64_or(doc, "hints", 255) }
                 level = if version == 1 { 0 } else { RocJson.get_number_u64_or(doc, "level", 255) }
                 if stage < 1 or stage > 4 or x < 1 or x > 9 or y < 1 or y > 5 or flips > 9999 {
                     init(0)
-                } else if (version != 1 and version != 2) or base > flips or note > 12 or hints > 99 or level > 3 {
+                } else if (version != 1 and version != 2) or base > flips or note > 15 or hints > 99 or level > 3 or level > hints {
                     init(0)
                 } else if flips - base > budget(stage) {
                     init(0)
@@ -380,9 +453,31 @@ restore = |text|
                         },
                     )
                     restored = board(stage, x, y, mirrors, flips, base, note, hints, level)
-                    legal = if stage == 4 { linked(mirrors) } else { !restored.beam.lit }
+                    # Reachability, not just spelling: entering this
+                    # harbor costs at least par through the lamps
+                    # before it, and the orientations cost at least
+                    # `distance` flips of the current attempt (v2;
+                    # v1 has no base, so only the total is checked).
+                    attempt = flips - base
+                    need = distance(stage, mirrors)
+                    reachable = flips >= par_through(stage - 1) + need and (version == 1 or (base >= par_through(stage - 1) and attempt >= need and (attempt - need) % 2 == 0))
+                    # Feedback codes must agree with the board: a win
+                    # or fog note on an open harbor (or the reverse)
+                    # is forged. Help (14) may overlay either end.
+                    noted = if restored.beam.lit {
+                        version == 1 or note == 6 or note == 12 or note == 14
+                    } else if lost(restored) {
+                        note == 5 or note == 12 or note == 14
+                    } else {
+                        note != 5 and note != 6 and (note != 1 or stage > 1) and (note != 4 or left(restored) <= 2)
+                    }
+                    legal = reachable and noted and (if stage == 4 { linked(mirrors) } else { !restored.beam.lit })
                     canonical = if version == 1 { legacy_snapshot(restored) == text } else { snapshot(restored) == text }
-                    if legal and canonical { restored } else { init(0) }
+                    if legal and canonical {
+                        if version == 1 { { ..restored, base: flips - need } } else { restored }
+                    } else {
+                        init(0)
+                    }
                 }
             }
         }
@@ -437,11 +532,15 @@ recovered = play(play(play(fogged, ["retry"]), route_to_fourth), last_route)
 hinted : Model
 hinted = play(play(play(play(init(0), ["hint", "hint", "hint"]), route_to_fourth), last_route), ["tick"])
 
+# One wasted flip pair on harbor 1, then the oracle route: 18 flips.
+wasted : Model
+wasted = play(play(play(init(0), ["x", "x"]), route_to_fourth), last_route)
+
 expect second == enter(2, 2) and third == enter(3, 5) and fourth == enter(4, 11)
 expect finished.beam.lit and finished.flips == 16
 expect Str.contains(records(finished), "\"outcome\":\"won\"")
-expect score(finished) == 1100 and rating(finished) == "A" and par_through(4) == 16
-expect score(init(0)) == 0 and score(second) == 250 and Str.contains(view(finished), "Rating A")
+expect score(finished) == 1100 and rating(finished) == "S" and par_through(4) == 16
+expect score(init(0)) == 0 and score(second) == 250 and Str.contains(view(finished), "Rating S")
 expect play(finished, ["x", "a", "tick"]).flips == finished.flips and play(finished, ["x"]).note == 12
 expect play(finished, ["reset"]) == init(0) and play(finished, ["next"]) == init(0)
 expect play(second, ["x", "x"]).mirrors == second.mirrors
@@ -459,7 +558,7 @@ expect Str.contains(view(fogged), "FOG CLOSED") and Str.contains(records(fogged)
 expect Str.contains(view(play(init(0), List.repeat("x", 4))), "DANGER")
 expect play(fogged, ["x", "w", "hint"]).flips == 6 and play(fogged, ["x"]).note == 12
 expect play(fogged, ["next"]) == play(fogged, ["retry"]) and play(fogged, ["retry"]).flips == 6
-expect recovered.beam.lit and recovered.flips == 22 and score(recovered) == 1000 and rating(recovered) == "B"
+expect recovered.beam.lit and recovered.flips == 22 and score(recovered) == 980 and rating(recovered) == "B"
 # Hints deepen, cost score, and still allow a win.
 expect play(init(0), ["hint"]).level == 1 and Str.contains(view(play(init(0), ["hint"])), "Hint:")
 expect Str.contains(view(play(init(0), ["hint", "hint", "hint"])), "turn both mirrors")
@@ -477,3 +576,31 @@ expect restore(snapshot(fogged)) == fogged and restore(snapshot(hinted)) == hint
 expect restore("{\"v\":1,\"stage\":1,\"x\":4,\"y\":3,\"bits\":\"00\",\"flips\":0}") == init(0)
 expect restore(legacy_snapshot(second)) == { ..second, note: 0 }
 expect restore(snapshot({ ..fogged, base: 99 })) == init(0)
+
+# Case, brackets, padding and aliases drive the same commands as the
+# buttons, on the way to both a win (harbor 1) and a fog loss.
+expect play(init(0), ["[X]", " ArrowUp ", "W", "TURN"]) == second
+expect play(init(0), List.repeat(" FLIP ", 6)) == fogged
+expect play(init(0), ["ArrowDown"]).y == 4 and play(init(0), ["east"]).x == 5 and play(init(0), ["move left"]).x == 3
+expect play(init(0), ["s"]).y == 4 and play(init(0), ["d"]).x == 5 and play(init(0), ["retry"]).note == 10
+# Help is answered mid-harbor and at the end; moves replace stale notes.
+expect play(init(0), ["help"]).note == 14 and Str.contains(view(play(init(0), ["?"])), "Help:")
+expect play(finished, ["help"]).note == 14 and play(play(finished, ["help"]), ["next"]) == init(0)
+expect restore(snapshot(play(finished, ["help"]))) == play(finished, ["help"])
+expect play(init(0), ["x", "a"]).note == 13 and Str.contains(view(play(init(0), ["a"])), "Cursor (3,3)")
+# Retry keeps the hint depth already paid for; deepest hint is free.
+expect play(init(0), ["hint", "hint", "retry"]).level == 2 and play(init(0), ["hint", "hint", "retry"]).hints == 2
+expect play(init(0), ["hint", "hint", "hint", "retry", "hint"]).hints == 3
+expect play(init(0), ["hint", "hint", "hint", "hint"]).note == 15
+# Every rating band is reachable; flips past 20 keep costing score.
+expect wasted.beam.lit and wasted.flips == 18 and rating(wasted) == "A" and score(wasted) == 1050
+# Forged snapshots: instant win, skipped harbors, wrong parity,
+# lying feedback note and unpaid hint depth all fall back to init.
+expect restore("{\"v\":2,\"stage\":4,\"x\":2,\"y\":3,\"bits\":\"00101011\",\"flips\":0,\"base\":0,\"note\":6,\"hints\":0,\"level\":0}") == init(0)
+expect restore("{\"v\":2,\"stage\":4,\"x\":2,\"y\":3,\"bits\":\"11010100\",\"flips\":0,\"base\":0,\"note\":1,\"hints\":0,\"level\":0}") == init(0)
+expect restore("{\"v\":2,\"stage\":1,\"x\":4,\"y\":3,\"bits\":\"10\",\"flips\":2,\"base\":0,\"note\":3,\"hints\":0,\"level\":0}") == init(0)
+expect restore("{\"v\":2,\"stage\":1,\"x\":4,\"y\":3,\"bits\":\"00\",\"flips\":0,\"base\":0,\"note\":6,\"hints\":0,\"level\":0}") == init(0)
+expect restore("{\"v\":2,\"stage\":1,\"x\":4,\"y\":3,\"bits\":\"00\",\"flips\":0,\"base\":0,\"note\":9,\"hints\":0,\"level\":3}") == init(0)
+expect restore("{\"v\":1,\"stage\":4,\"x\":2,\"y\":3,\"bits\":\"00101011\",\"flips\":0}") == init(0)
+expect restore(legacy_snapshot(finished)) == { ..finished, note: 0 }
+expect restore(snapshot(restore(legacy_snapshot(play(init(0), ["x"]))))) == restore(legacy_snapshot(play(init(0), ["x"])))
