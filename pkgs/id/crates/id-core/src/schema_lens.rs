@@ -1,6 +1,9 @@
-//! Pure v1 schema lenses for reversible JSON field renames, wraps, defaulted
-//! additions and removals, bijective value conversions, moves between a
-//! root field and a nested object, and plans scoped to a nested object.
+//! Pure v1 schema lenses: reversible, hashed projections between JSON
+//! record shapes.
+//!
+//! A plan's steps rename, wrap, add with a default, remove, convert through
+//! a one-to-one table, hoist out of or plunge into a nested object, and run
+//! a nested plan inside one object.
 //!
 //! This does not select a schema, verify signatures, or write graph records.
 
@@ -513,7 +516,11 @@ impl SchemaPlan {
     }
 }
 
-fn apply_plan(input: &Value, steps: &[SchemaStep], reverse: bool) -> Result<Value, SchemaPlanError> {
+fn apply_plan(
+    input: &Value,
+    steps: &[SchemaStep],
+    reverse: bool,
+) -> Result<Value, SchemaPlanError> {
     let mut fields = input
         .as_object()
         .ok_or(SchemaPlanError::NotAnObject)?
@@ -558,22 +565,20 @@ fn run_step(
             };
             rename_fields(fields, from, to).map_err(SchemaStepError::Rename)
         }
-        SchemaStep::Wrap(lens) if reverse => lens
-            .unwrap_fields(fields)
-            .map_err(SchemaStepError::Wrap),
+        SchemaStep::Wrap(lens) if reverse => {
+            lens.unwrap_fields(fields).map_err(SchemaStepError::Wrap)
+        }
         SchemaStep::Wrap(lens) => lens.wrap_fields(fields).map_err(SchemaStepError::Wrap),
         SchemaStep::Add(lens) if reverse => {
             take_field(fields, &lens.field).map_err(SchemaStepError::Field)
         }
-        SchemaStep::Add(lens) => insert_field(fields, &lens.field, &lens.default)
-            .map_err(SchemaStepError::Field),
+        SchemaStep::Add(lens) => {
+            insert_field(fields, &lens.field, &lens.default).map_err(SchemaStepError::Field)
+        }
         SchemaStep::Remove(lens) if reverse => {
-            insert_field(fields, &lens.field, &lens.default)
-                .map_err(SchemaStepError::Field)
+            insert_field(fields, &lens.field, &lens.default).map_err(SchemaStepError::Field)
         }
-        SchemaStep::Remove(lens) => {
-            take_field(fields, &lens.field).map_err(SchemaStepError::Field)
-        }
+        SchemaStep::Remove(lens) => take_field(fields, &lens.field).map_err(SchemaStepError::Field),
         SchemaStep::Convert(lens) => lens
             .convert_fields(fields, reverse)
             .map_err(SchemaStepError::Field),
@@ -662,7 +667,7 @@ enum WireStep {
     },
     In {
         field: String,
-        steps: Vec<WireStep>,
+        steps: Vec<Self>,
     },
 }
 
@@ -1857,7 +1862,7 @@ mod tests {
             PlungeLens::new("meta", "title").unwrap(),
         )])
         .unwrap();
-        assert_eq!(plunge.project(&view), Ok(original.clone()));
+        assert_eq!(plunge.project(&view), Ok(original));
         assert_eq!(
             hoist.project(&json!({"meta":{"title":1},"title":2})),
             Err(SchemaPlanError::Step {
@@ -1898,14 +1903,10 @@ mod tests {
             ),
         ])
         .unwrap();
-        let deeper = SchemaPlan::new(vec![SchemaStep::In(
-            InLens::new("name", inner).unwrap(),
-        )])
-        .unwrap();
-        let plan = SchemaPlan::new(vec![SchemaStep::In(
-            InLens::new("author", deeper).unwrap(),
-        )])
-        .unwrap();
+        let deeper =
+            SchemaPlan::new(vec![SchemaStep::In(InLens::new("name", inner).unwrap())]).unwrap();
+        let plan =
+            SchemaPlan::new(vec![SchemaStep::In(InLens::new("author", deeper).unwrap())]).unwrap();
         assert_eq!(plan.depth(), 3);
         let original = json!({"author":{"name":{"first":"Ada","kind":"p"},"id":7},"n":1});
         let view = plan.project(&original).unwrap();
@@ -1945,7 +1946,8 @@ mod tests {
         let leaf = || {
             SchemaPlan::new(vec![SchemaStep::Rename(RenameLens::new("a", "b").unwrap())]).unwrap()
         };
-        let wrap = |plan| SchemaPlan::new(vec![SchemaStep::In(InLens::new("x", plan).unwrap())]).unwrap();
+        let wrap =
+            |plan| SchemaPlan::new(vec![SchemaStep::In(InLens::new("x", plan).unwrap())]).unwrap();
         let three = wrap(wrap(leaf()));
         assert_eq!(three.depth(), MAX_PLAN_DEPTH - 1);
         assert!(InLens::new("x", three.clone()).is_ok());
