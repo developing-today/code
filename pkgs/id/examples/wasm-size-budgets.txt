@@ -67,7 +67,7 @@ hitori 524288 # measured 410813 bytes, 2026-12-25
 holdem 1048576 # measured 905980 bytes, 2026-12-25
 horde-vanguard 3080192 # measured 2759178 bytes, 2026-12-25
 html-viewer 589824 # measured 462889 bytes, 2026-12-25
-http-request-craft 589824 # measured 484515 bytes, 2026-12-25
+http-request-craft 720896 # measured 624120 bytes, 2026-12-25
 jira 720896 # measured 583627 bytes, 2026-12-25
 jwt-inspect 589824 # measured 512998 bytes, 2026-12-25
 kakuro 524288 # measured 432846 bytes, 2026-12-25
