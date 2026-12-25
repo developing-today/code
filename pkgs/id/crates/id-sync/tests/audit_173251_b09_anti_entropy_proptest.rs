@@ -27,7 +27,7 @@ use id_sync::federation::slices::b07_conflict_report::{
 };
 use id_sync::federation::slices::b08_sync_scope::{Exclusion, SyncScopeConfig};
 use id_sync::federation::slices::b09_anti_entropy::{
-    INVENTORY_DOMAIN, Inventory, Replica, divergence, diverged_objects, object_digest, reconcile,
+    INVENTORY_DOMAIN, Inventory, Replica, diverged_objects, divergence, object_digest, reconcile,
 };
 use id_sync::federation::slices::b32_ingest_gate::{
     FreshnessWindow, SignerAuthorization, sign_envelope,
@@ -50,11 +50,7 @@ fn make_auth(sk: &SigningKey, identity: &str, scopes: &[&str]) -> SignerAuthoriz
     }
 }
 
-fn make_replica(
-    name: &str,
-    domain: &str,
-    auths: Vec<SignerAuthorization>,
-) -> Replica {
+fn make_replica(name: &str, domain: &str, auths: Vec<SignerAuthorization>) -> Replica {
     let freshness = FreshnessWindow {
         max_age: 1_000,
         max_future_skew: 60,

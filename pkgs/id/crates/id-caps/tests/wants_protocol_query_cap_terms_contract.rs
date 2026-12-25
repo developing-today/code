@@ -11,8 +11,12 @@ use id_caps::query_cap_terms::{
     Narrowing, QueryCapTerms, ReadContext, ReadMode, TermsAttenuateError, TermsServeError,
     freshness_narrows, serve_terms,
 };
-use id_core::graph::query::{Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable};
-use id_core::graph::read_freshness::{FreshnessContract, FreshnessRefusal, PolicyView, PositionToken};
+use id_core::graph::query::{
+    Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable,
+};
+use id_core::graph::read_freshness::{
+    FreshnessContract, FreshnessRefusal, PolicyView, PositionToken,
+};
 use id_core::graph::term::{Term, Triple};
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
@@ -173,8 +177,16 @@ fn attenuation_enforces_monotone_narrowing_and_preserves_namespace() -> Result<(
         })
         .map_err(|err| format!("valid monotone narrowing should succeed: {err}"))?;
     check_eq(&narrowed.cap.expires_at, &800u64, "narrowed expires_at")?;
-    check_eq(&narrowed.namespace, &"notes".to_owned(), "preserved namespace")?;
-    check_eq(&narrowed.freshness, &narrowed_freshness, "narrowed freshness")?;
+    check_eq(
+        &narrowed.namespace,
+        &"notes".to_owned(),
+        "preserved namespace",
+    )?;
+    check_eq(
+        &narrowed.freshness,
+        &narrowed_freshness,
+        "narrowed freshness",
+    )?;
     check_eq(&narrowed.mode, &ReadMode::OneShot, "narrowed mode")?;
 
     let wider_expiry = narrowed.attenuate(Narrowing {
@@ -250,8 +262,15 @@ fn serve_terms_returns_position_token_and_completeness_for_valid_reads() -> Resu
         )
         .map_err(|err| format!("valid {requested:?} read failed: {err}"))?;
         check_eq(&served.page.rows.len(), &1usize, "served.page.rows.len()")?;
-        check_true(served.complete, "served.complete must be true on single page")?;
-        check_eq(&served.position, &view.position(), "served.position must match view.position()")?;
+        check_true(
+            served.complete,
+            "served.complete must be true on single page",
+        )?;
+        check_eq(
+            &served.position,
+            &view.position(),
+            "served.position must match view.position()",
+        )?;
     }
 
     Ok(())
@@ -411,7 +430,9 @@ fn serve_terms_blocks_stale_views_and_revocation_rollbacks() -> Result<(), Strin
     check_true(
         matches!(
             err_behind,
-            Err(TermsServeError::Freshness(FreshnessRefusal::BehindToken { .. }))
+            Err(TermsServeError::Freshness(
+                FreshnessRefusal::BehindToken { .. }
+            ))
         ),
         "view behind caller PositionToken must be refused with BehindToken",
     )?;

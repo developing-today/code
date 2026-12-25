@@ -90,8 +90,8 @@ fn oracle_decide(
     let Some(policy) = policy else {
         return Decision::Deny(DenyReason::UnknownPeer);
     };
-    let in_window = policy.valid_from.is_none_or(|f| now >= f)
-        && policy.expires_at.is_none_or(|u| now < u);
+    let in_window =
+        policy.valid_from.is_none_or(|f| now >= f) && policy.expires_at.is_none_or(|u| now < u);
     if !in_window || policy.class == PeerClass::Unknown {
         return Decision::Deny(DenyReason::UnknownPeer);
     }

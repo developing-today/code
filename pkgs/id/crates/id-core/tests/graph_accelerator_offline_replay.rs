@@ -211,7 +211,10 @@ fn pagerank_enforces_iteration_bounds_and_conserves_rank_mass() {
         .expect("max iterations must succeed");
     assert_eq!(ranks.len(), 3);
     let total: f64 = ranks.iter().map(|(_, r)| *r).sum();
-    assert!((total - 1.0).abs() < 1e-9, "total rank mass drifted: {total}");
+    assert!(
+        (total - 1.0).abs() < 1e-9,
+        "total rank mass drifted: {total}"
+    );
 }
 
 #[test]
@@ -226,14 +229,26 @@ fn empty_masked_matrix_and_degrees_accounting_are_deterministic() {
     let empty_matrix = MaskedMatrix::build(&empty_snap, &policy, &scope);
     let accel = ReferenceAccelerator;
 
-    assert!(accel.degrees(&empty_matrix, &empty_snap, &policy).expect("empty degrees").is_empty());
-    assert!(accel.page_rank(&empty_matrix, &empty_snap, &policy, 1).expect("empty pagerank").is_empty());
+    assert!(
+        accel
+            .degrees(&empty_matrix, &empty_snap, &policy)
+            .expect("empty degrees")
+            .is_empty()
+    );
+    assert!(
+        accel
+            .page_rank(&empty_matrix, &empty_snap, &policy, 1)
+            .expect("empty pagerank")
+            .is_empty()
+    );
 
     let snap = Snapshot::new(vec![edge(g, 1, "a", "b"), edge(g, 2, "a", "b")]);
     let dedup_matrix = MaskedMatrix::build(&snap, &policy, &scope);
     // Parallel edges between the same subject/object deduplicate to a single adjacency edge.
     assert_eq!(dedup_matrix.edge_count(), 1);
-    let degs = accel.degrees(&dedup_matrix, &snap, &policy).expect("degrees");
+    let degs = accel
+        .degrees(&dedup_matrix, &snap, &policy)
+        .expect("degrees");
     assert_eq!(
         degs,
         vec![
