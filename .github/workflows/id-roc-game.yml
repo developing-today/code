@@ -534,8 +534,8 @@ jobs:
         run: nix develop ./pkgs/id --command node pkgs/id/examples/roc-world/test/world-contract.mjs --shard ${{ matrix.shard }}/4
 
   web-catalog:
-    # Every app's standalone browser module must build and pass the shared
-    # web contract. The catalog of about 380 apps no longer fits one job,
+    # Every app's standalone browser module must build, pass the shared web
+    # contract and pass its own apps/<id>/test-web.mjs where it has one. The catalog of about 380 apps no longer fits one job,
     # so four shards build and check the same apps in the same order.
     name: "standalone web catalog build + contract (shard ${{ matrix.shard }}/4)"
     needs: [artifact-source]
@@ -565,6 +565,9 @@ jobs:
 
       - name: Check this shard against the shared web contract
         run: node pkgs/id/examples/roc-web-wasm/test/web-contract.mjs --shard ${{ matrix.shard }}/4
+
+      - name: Run this shard's per-app web tests
+        run: nix develop ./pkgs/id --command bash pkgs/id/scripts/roc-web-tests.sh --no-build --shard ${{ matrix.shard }}/4
 
   web-wasm:
     name: "standalone roc-web-wasm build + smoke + artifact"
