@@ -14,7 +14,9 @@ The clock waits for your first order. After that, each beat takes half a second.
 
 The arrows push the ferry one extra cell after rowing, even when drifting without an order. Moving with a current doubles your speed. A stroke against it holds position. The island and banks block both rowing and drift. Watch the third water lane gain an eastward current at beat 32. The fifth lane flows west at 64, then the middle lane flows east at 96. Reach safety by beat 120.
 
-You have four trips. Each landing spends one. Trying to board a third passenger sends everyone aboard back to the queue and costs one trip. If the remaining seats across all trips cannot carry everyone still waiting or aboard, the run ends. Each rescue earns 100 points. Save all five to earn one point per beat left and 25 per unused trip.
+You have four trips. Each landing spends one. Trying to board a third passenger sends everyone aboard back to the queue and costs one trip. If the remaining seats across all trips cannot carry everyone still waiting or aboard, the run ends. Each rescue earns 100 points. Clean consecutive landings build a streak bonus (25 for the second in a row, 50 for the third; an overload resets it). Save all five to earn one point per beat left and 25 per unused trip. The score and streak are shown live.
+
+On-screen buttons under the river — `[<] [^] [v] [>] [Dock X] [Anchor Z] [Reset]` — row, dock, anchor and reset by tap/click, no keyboard needed.
 
 ## Seed zero route
 

@@ -138,8 +138,17 @@ coast = |m| {
     if move_to(m.pos, direction) == m.pos { step(m, ".") } else { step(m, direction) }
 }
 
+opposite : Str, Str -> Bool
+opposite = |a, b|
+    (a == "w" and b == "s") or (a == "s" and b == "w") or (a == "a" and b == "d") or (a == "d" and b == "a")
+
 step : Model, Str -> Model
 step = |m, key| {
+    # A reversal into your own ribbon is a mis-press, not a death:
+    # ignore it (shed with X first if you really mean to turn back).
+    if opposite(key, heading(m)) and List.len(m.tail) >= 2 and m.turns > 0 {
+        m
+    } else {
     p = move_to(m.pos, key)
     cut = key == "x" and !m.shed
     if key == "." and m.turns > 0 and move_to(m.pos, heading(m)) == m.pos {
@@ -161,6 +170,7 @@ step = |m, key| {
             ..m, pos: p, tail: tail, turns: turns, fruit: fruit, shed: m.shed or cut,
             phase: phase, path: "${m.path}${key}",
         }
+    }
     }
 }
 
@@ -204,7 +214,7 @@ finish = play(init(0), "ddddddddssssssaaaaaaaawwwdddd")
 expect finish.phase == "won" and finish.turns == 29 and score(finish) == 781
 expect List.len(finish.tail) == 8 and finish.pos == 49
 expect play(init(0), "dddd").fruit == 1 and List.len(play(init(0), "dddd").tail) == 3
-expect play(init(0), "da").phase == "lost" and play(init(0), "dxa").phase == "in_progress"
+expect play(init(0), "da") == play(init(0), "d") and play(init(0), "dxa").phase == "in_progress"
 expect play(init(0), "xx") == play(init(0), "x")
 expect play(init(0), "ddss").phase == "lost"
 expect play(init(0), "sssddddddd").phase == "lost" and play(init(0), "sssddddddd").turns == 10

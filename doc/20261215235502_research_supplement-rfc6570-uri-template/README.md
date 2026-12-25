@@ -47,3 +47,13 @@ Reserved operators (`=`, `,`, `!`, `@`, `|`) are reserved for future extensions 
 ## 5. Primary Sources
 
 - RFC 6570, URI Template: https://www.rfc-editor.org/info/rfc6570/
+| Operator | Name | Prefix | Separator | Named? | Allowed Unencoded Characters |
+| --- | --- | --- | --- | --- | --- |
+| *(none)* | Simple string | *(none)* | `,` | No | Unreserved only |
+| `+` | Reserved expansion | *(none)* | `,` | No | Unreserved + Reserved + valid `%HH` |
+| `#` | Fragment expansion | `#` | `,` | No | Unreserved + Reserved + valid `%HH` |
+| `.` | Label (dot-prefix) | `.` | `.` | No | Unreserved only |
+| `/` | Path segment | `/` | `/` | No | Unreserved only |
+| `;` | Path-style parameter | `;` | `;` | Yes | Unreserved only |
+| `?` | Form-style query | `?` | `&` | Yes | Unreserved only |
+| `&` | Query continuation | `&` | `&` | Yes | Unreserved only |

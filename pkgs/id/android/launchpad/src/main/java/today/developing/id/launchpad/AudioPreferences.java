@@ -16,6 +16,8 @@ final class AudioPreferences {
     static final String STORE_NAME = "id_launchpad_audio";
     static final String KEY_JSON = "id.launchpad.audio.v1";
     static final int LIMIT = 512;
+    static final int MIN_PERCENT = 0;
+    static final int MAX_PERCENT = 100;
 
     static final AudioPreferences DEFAULT =
             new AudioPreferences(false, true, true, 72, 42, true, false, false);
@@ -64,7 +66,7 @@ final class AudioPreferences {
     }
 
     private static int clampPercent(int value) {
-        return Math.max(0, Math.min(100, value));
+        return Math.max(MIN_PERCENT, Math.min(MAX_PERCENT, value));
     }
 
     private static boolean parseBool(JSONObject obj, String key, boolean fallback) {
@@ -195,6 +197,54 @@ final class AudioPreferences {
 
     AudioPreferences withReducedMotion(boolean value) {
         return new AudioPreferences(muted, sfx, music, sfxPercent, musicPercent, haptics, captions, value);
+    }
+
+    AudioPreferences withSfxEnabled(boolean value) {
+        boolean nextMuted = value ? false : (muted || !music);
+        return new AudioPreferences(nextMuted, value, music, sfxPercent, musicPercent, haptics, captions, reducedMotion);
+    }
+
+    AudioPreferences withMusicEnabled(boolean value) {
+        boolean nextMuted = value ? false : (muted || !sfx);
+        return new AudioPreferences(nextMuted, sfx, value, sfxPercent, musicPercent, haptics, captions, reducedMotion);
+    }
+
+    boolean isAudible() {
+        return effectiveSfxGain() > 0f || effectiveMusicGain() > 0f;
+    }
+
+    boolean isDefault() {
+        return equals(DEFAULT);
+    }
+
+    @Override public boolean equals(Object other) {
+        if (this == other) return true;
+        if (!(other instanceof AudioPreferences)) return false;
+        AudioPreferences that = (AudioPreferences) other;
+        return muted == that.muted
+                && sfx == that.sfx
+                && music == that.music
+                && sfxPercent == that.sfxPercent
+                && musicPercent == that.musicPercent
+                && haptics == that.haptics
+                && captions == that.captions
+                && reducedMotion == that.reducedMotion;
+    }
+
+    @Override public int hashCode() {
+        return Objects.hash(muted, sfx, music, sfxPercent, musicPercent, haptics, captions, reducedMotion);
+    }
+
+    @Override public String toString() {
+        return "AudioPreferences{muted=" + muted
+                + ", sfx=" + sfx
+                + ", music=" + music
+                + ", sfxPercent=" + sfxPercent
+                + ", musicPercent=" + musicPercent
+                + ", haptics=" + haptics
+                + ", captions=" + captions
+                + ", reducedMotion=" + reducedMotion
+                + "}";
     }
 
     static AudioPreferences load(Context context) {

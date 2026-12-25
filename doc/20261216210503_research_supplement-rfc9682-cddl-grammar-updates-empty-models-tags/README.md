@@ -37,3 +37,4 @@ Beyond errata fixes, RFC 9682 adds two targeted grammar updates that unblock lar
 
 - [RFC 9682: Updates to the Concise Data Definition Language (CDDL) Grammar](https://www.rfc-editor.org/info/rfc9682/)
 - [CDDL 2.0 and Beyond Draft Plan (draft-bormann-cbor-cddl-2-draft)](https://datatracker.ietf.org/doc/draft-bormann-cbor-cddl-2-draft/)
+**RFC 9682** (*Updates to the Concise Data Definition Language (CDDL) Grammar*, Proposed Standard, November 2024, C. Bormann) formally updates **RFC 8610** to resolve accumulated ABNF errata and introduce two small, high-leverage grammar extensions often referred to as the "CDDL 1.1" milestone.

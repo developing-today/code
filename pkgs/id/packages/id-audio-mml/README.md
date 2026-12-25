@@ -135,6 +135,64 @@ The timing and rounding convention is the same as `TempoMap.at`.
 the half-open tick range, keeping absolute tick positions. It retains
 explicit equal-tempo boundaries, rejects malformed maps even for an
 empty range, and does not play or rewrite the score.
+### Helper queries and constants
+- `Track`: `duration_ticks(length)` returns exact tick duration for a supported
+  length; `empty` is the zero-event, zero-tick timeline; `is_empty`,
+  `event_count`, `active_ticks`, and `silence_ticks` inspect a lowered
+  `Timeline`; `midi_pitch(octave, pitch_class)` converts validated `0..=8` and
+  `0..=11` values into MIDI pitch; `pitch_range(timeline)` returns
+  `Try({ low : U64, high : U64 }, [Empty])`.
+- `Source`: `max_bytes` (`512`), `max_tokens` (`128`), `min_bpm` (`20`), and
+  `max_bpm` (`400`) expose parser bounds; `remaining_bytes(text)` returns
+  remaining UTF-8 byte budget (saturating at `0`); `is_valid_bpm(bpm)` checks
+  `20..=400`; `is_valid_source(text)` checks constant-tempo MML validity;
+  `tempo_count(score)` counts tempo-map entries on a parsed `Score`.
+- `Midi`: `ticks_per_quarter` (`16`) and `header_size` (`22`, 14-byte `MThd` +
+  8-byte `MTrk` prefix) expose SMF constants; `microseconds_per_quarter(bpm)`
+  converts `20..=400` BPM via `60000000 / bpm` (else `BadTempo`); `vlq_len(ticks)`
+  returns `1` for `< 128` and `2` otherwise; `track_data_size(smf)` validates
+  the `MThd`/`MTrk` header and total byte length, returning the `MTrk` payload
+  byte count (or `BadTimeline`).
+- `Arrangement`: `concat(first, second, gap)` joins two validated timelines
+  with an optional silent gap (enforcing `12,288` ticks and `128` events);
+  `max_repeats(phrase, gap)` computes the maximum valid repeat count in
+  `0..=128` (returning `0` on invalid input); `transpose_headroom(phrase)`
+  returns `Try({ up : U64, down : U64 }, Failure)` before hitting MIDI `0..=127`
+  (`{ up: 127, down: 127 }` for a valid silent phrase).
+## Additional exported helpers, constants, and nominal types
+- **`Source`**: constants `max_bytes`, `max_tokens`, `min_bpm`, `max_bpm`;
+  helpers `remaining_bytes(text)`, `is_valid_bpm(bpm)`, `is_valid_source(text)`,
+  and `tempo_count(score)`. Exported nominal types: `Failure`
+  (`TooManyBytes`, `TooManyTokens`, `UnexpectedByte(U64)`, `BadLength(U64)`,
+  `BadOctave(U64)`, `BadAccidental(U64)`, `TrackError(Track.Failure)`),
+  `TempoFailure` (`SourceError(Failure)`, `InvalidInitialTempo`,
+  `BadTempo(U64)`, `TooManyTempos(U64)`, `BadTie(U64)`), and `Score`
+  (`{ timeline, tempos }`).
+- **`Track`**: helpers `duration_ticks(length)`, `is_empty(timeline)`,
+  `event_count(timeline)`, `active_ticks(timeline)`, `silence_ticks(timeline)`,
+  `midi_pitch(octave, pitch_class)`, and `pitch_range(timeline)` (returning
+  `Try({ low, high }, [Empty])`). Exported nominal types: `Length`
+  (`{ denominator, dotted }`), `Tone` (`{ octave, pitch_class, length }`),
+  `Token` (`Note(Tone)`, `Rest(Length)`), `NoteEvent`
+  (`{ start_tick, duration_ticks, midi }`), `Timeline`
+  (`{ events, length_ticks }`), and `Failure` (`TooManyTokens`,
+  `InvalidLength`, `InvalidPitch`).
+- **`Arrangement`**: helpers `max_repeats(timeline, gap)` (maximum valid repeat
+  count in `0..=128` fitting the 12,288-tick and 128-event bounds) and
+  `transpose_headroom(timeline)` (returns `Try({ up, down }, Failure)` for safe
+  semitone shifts within MIDI `0..=127`). Exported nominal types: `Failure`
+  (`InvalidCount`, `InvalidGap`, `InvalidPhrase`, `BadEvent(U64)`,
+  `OutputTooLong`, `TooManyEvents`), `Direction` (`Up`, `Down`),
+  `TransposeFailure`, `ClipFailure`, `StretchFailure`, `Score`, `TempoFailure`,
+  `ClipScoreFailure`, and `StretchScoreFailure`.
+- **`Midi`**: constants `ticks_per_quarter`, `header_size`; helpers
+  `microseconds_per_quarter(bpm)`, `vlq_len(delta)`, and
+  `track_data_size(bytes)`. Exported nominal type: `Failure` (`BadTempo`,
+  `BadTimeline`, `BadEvent(U64)`).
+- **`Tempo` and `TempoMap`**: `Tempo.Failure` (`InvalidTempo`,
+  `OutsideTrackLimit`, `ReversedSpan`); `TempoMap.Change` (`{ tick, bpm }`),
+  `TempoMap.Failure` (`InvalidMap`, `Outside`, `Reversed`), and
+  `TempoMap.Span` (`{ start, stop, bpm }`).
 
 ### Time a selection without editing the score
 

@@ -55,3 +55,9 @@ In Rust, dropping a `Future` cancels it synchronously. With readiness I/O (`epol
 3. [tokio-rs/tokio Repository](https://github.com/tokio-rs/tokio)
 4. [bytedance/monoio Repository](https://github.com/bytedance/monoio)
 5. [compio-rs/compio Repository](https://github.com/compio-rs/compio)
+Completion-based runtimes -- such as `monoio` (Linux `io_uring` + `epoll` fallback, thread-per-core) and `compio` (cross-platform `io_uring`, Windows IOCP, macOS `kqueue`) -- pass *buffer ownership* into the I/O operation and return the buffer alongside the completion result `(BufResult<usize, B>)` (see [bytedance/monoio Repository](https://github.com/bytedance/monoio) and [compio-rs/compio Repository](https://github.com/compio-rs/compio)).
+| Runtime / Model | OS Backends | Scheduling Model | Buffer Ownership | Best Fit in ID |
+| --- | --- | --- | --- | --- |
+| `tokio` (Readiness) | `epoll`, `kqueue`, IOCP(afd) | Work-stealing multi-threaded | Borrowed `&mut [u8]` | General CLI, HTTP/QUIC services, broad crate ecosystem |
+| `monoio` (Completion) | Linux `io_uring` / `epoll` | Thread-per-core (`!Send` tasks) | Owned `Buf` passed and returned | High-IOPS Linux relay/storage nodes |
+| `compio` (Completion) | `io_uring`, IOCP, `kqueue` | Thread-per-core / driver | Owned `Buf` passed and returned | Cross-platform async disk + net engines |

@@ -44,3 +44,8 @@ QUIC v2 exercises **Compatible Version Negotiation (`RFC 9368`)**, allowing a cl
 
 - [RFC 9369: QUIC Version 2 -- RFC Editor](https://www.rfc-editor.org/info/rfc9369/)
 - [QUIC and HTTP/3 Explained (RFC 9000 / RFC 9369) -- Safeguard.sh](https://safeguard.sh/resources/blog/quic-and-http-3-explained-rfc-9000-and-rfc-9114)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| L4 load balancer misroutes QUIC v2 Initial packets | Middlebox hardcodes QUIC v1 Long Header type `0b00` as Initial (which is `Retry` in v2) | Rely only on RFC 8999 version-independent invariants (Header Form bit, Version, DCID/SCID) in L4 proxies |
+| Version downgrade or extra handshake RTT | Using incompatible Version Negotiation packets instead of RFC 9368 compatible negotiation | Enable RFC 9368 `version_information` transport parameter so v1 -> v2 upgrades complete in 0 extra RTTs |
+| Packet-capture tooling fails to decrypt QUIC v2 Initials | Decryption scripts hardcode QUIC v1 Initial salt and `"quic key"` HKDF labels | Dispatch Initial key derivation on the packet's 32-bit Version field (`0x00000001` vs `0x6b3343cf`) |

@@ -784,8 +784,21 @@ trigger_death = |m, cause, fail_x, fail_y| {
 sparx_hit_player : List(Sparx), U64, U64 -> Bool
 sparx_hit_player = |sparx_list, px, py| List.any(sparx_list, |sp| sp.x == px and sp.y == py)
 
+# Slow draw pays double but is genuinely slower: while drawing, hazards
+# advance twice per player step (Fast: once). Without this, Slow strictly
+# dominated Fast and the choice was dead.
 advance_hazards : Model -> Model
 advance_hazards = |m| {
+    stepped = advance_hazards_once(m)
+    if m.drawing and m.draw_mode == Slow and stepped.phase == "in_progress" {
+        advance_hazards_once(stepped)
+    } else {
+        stepped
+    }
+}
+
+advance_hazards_once : Model -> Model
+advance_hazards_once = |m| {
     if m.phase != "in_progress" {
         m
     } else {
@@ -1041,14 +1054,14 @@ update = |m, _ts, raw_input| {
                 }
             }
         } else if head == "fast" {
-            base = { ..m, inspect: "", draw_mode: Fast, notice: "Draw mode: FAST (10 pts/cell)." }
+            base = { ..m, inspect: "", draw_mode: Fast, notice: "Draw mode: FAST (10 pts/cell, hazards move 1x while drawing)." }
             if arg1 == "" {
                 record_cmd(base, clean)
             } else {
                 dispatch_move(record_cmd(base, clean), arg1, arg2)
             }
         } else if head == "slow" {
-            base = { ..m, inspect: "", draw_mode: Slow, notice: "Draw mode: SLOW (20 pts/cell, 2x bonus)." }
+            base = { ..m, inspect: "", draw_mode: Slow, notice: "Draw mode: SLOW (20 pts/cell, 2x bonus, hazards move 2x while drawing)." }
             if arg1 == "" {
                 record_cmd(base, clean)
             } else {
@@ -1663,4 +1676,20 @@ expect {
     no_esc = List.all(all_views, |v| !List.any(Str.to_utf8(v), |b| b == 27))
     within_78 = List.all(all_views, |v| List.all(Str.split_on(v, "\n"), |line| List.len(Str.to_utf8(line)) <= 78))
     no_esc and within_78 and layout(s_main, 80, 24) == view(s_main) and Str.contains(wants(s_main), "\"v\":1")
+}
+
+# 36. Slow draw is a real tradeoff: while drawing, hazards advance twice per
+#     step in Slow mode and once in Fast mode (Sparx position proves it).
+expect {
+    s0 = init(0)
+    drawing_fast = { ..s0, drawing: Bool.True, draw_mode: Fast }
+    drawing_slow = { ..s0, drawing: Bool.True, draw_mode: Slow }
+    idle_slow = { ..s0, drawing: Bool.False, draw_mode: Slow }
+    fast1 = advance_hazards(drawing_fast)
+    slow1 = advance_hazards(drawing_slow)
+    slow2 = advance_hazards(advance_hazards(drawing_fast))
+    idle1 = advance_hazards(idle_slow)
+    # Slow-while-drawing equals two Fast hazard steps; idle Slow is one step.
+    slow1.sparx == slow2.sparx and slow1.qix == slow2.qix and
+        idle1.sparx == fast1.sparx
 }

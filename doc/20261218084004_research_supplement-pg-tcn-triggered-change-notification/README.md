@@ -34,3 +34,4 @@ Each notification payload is a comma-separated ASCII-friendly string:
 
 - **Commit-bound delivery**: Because `tcn` relies on PostgreSQL `NOTIFY`, notifications are delivered **only if and when the modifying transaction commits** (rolled-back transactions emit nothing), and duplicate identical payloads within the same transaction are deduplicated by `NOTIFY`.
 - **Payload size & throughput**: `NOTIFY` payloads are capped at 8,000 bytes and share the cluster-wide `pg_notify` SLRU queue. `tcn` is well-suited for lightweight cache invalidation and low-to-moderate event fan-out, whereas high-throughput durable CDC pipelines should use logical decoding (`pgoutput` / replication slots) instead.
+- **Primary Source**: PostgreSQL Documentation, *Appendix F: `tcn` -- a trigger function to notify listeners of changes to table content*: https://www.postgresql.org/docs/current/tcn.html

@@ -28,3 +28,4 @@ A canonical ISIS pattern mixes `ABCAST` and `CBCAST`: a process acquires a distr
 
 - Virtual synchrony cleanly separates membership view consensus (`GBCAST`) from data-plane ordering (`CBCAST`/`ABCAST`), influencing later view-stamped replication and modern group-communication engines.
 - Timeout-based failure detection in asynchronous networks can still conflate transient overload with crashes, so systems must bound split-brain behavior when network partitions occur.
+  - Kenneth P. Birman and Thomas A. Joseph, *Exploiting Virtual Synchrony in Distributed Systems*, Proceedings of the 11th ACM Symposium on Operating Systems Principles (SOSP '87), December 1987, pp. 123-138: https://www.cs.cornell.edu/home/rvr/sys/p123-birman.pdf

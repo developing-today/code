@@ -28,3 +28,4 @@ In `-Z polonius=next`, `DeferredLivenessSource` computes liveness on demand duri
 
 - Use `-Z polonius=next` on nightly to test whether a borrow-checker rejection is a classic NLL limitation (for example, Problem Case #3 conditional return of a mutable borrow) rather than a genuine aliasing hazard.
 - Because Polonius interacts closely with higher-ranked outlives constraints and opaque `impl Trait` normalization, never depend on `-Z polonius` for stable-channel builds until the Rust Types Team stabilizes it.
+  - Inside Rust Blog, *Polonius update* (October 6, 2023): https://blog.rust-lang.org/inside-rust/2023/10/06/polonius-update.html

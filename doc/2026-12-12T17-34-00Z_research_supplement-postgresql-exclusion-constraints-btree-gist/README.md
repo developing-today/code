@@ -64,3 +64,8 @@ directly inside the storage engine using GiST or SP-GiST indexes.
   https://www.postgresql.org/docs/current/btree-gist.html
 - PostgreSQL Documentation -- `CREATE TABLE` (`EXCLUDE` Clause):
   https://www.postgresql.org/docs/current/sql-createtable.html
+| Pattern | SQL Clause | Behavior & Operational Note |
+| --- | --- | --- |
+| **Partial Exclusion** | `EXCLUDE USING gist (...) WHERE (status <> 'CANCELED')` | Creates a partial GiST index so canceled or soft-deleted rows do not block new bookings |
+| **Sorted GiST Build** | Default `btree_gist` sortsupport | Builds GiST indexes faster in sorted mode (reversible via `buffering` parameter if needed) |
+| **Access Method Choice** | `GiST` or `SP-GiST` | Using `btree` or `hash` in `EXCLUDE` offers no advantage over a standard `UNIQUE` constraint |

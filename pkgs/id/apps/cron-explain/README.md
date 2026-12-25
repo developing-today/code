@@ -43,7 +43,7 @@ extensions, and seconds or year fields in cron lines.
 
 ## Platforms and build
 
-`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` at route `/cron-explain` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"`), and `wasm_bundle = "web/cron-explain-web.wasm"`.
+`app.toml` declares `[app]` (`id = "cron-explain"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/cron-explain"`), and `[platforms]` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` with `wants = |_model| "{}"`, and `wasm_bundle = "web/cron-explain-web.wasm"`).
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

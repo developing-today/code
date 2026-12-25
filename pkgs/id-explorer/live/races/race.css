@@ -64,7 +64,7 @@ strong {
   font-size: clamp(18px, 4vw, 26px);
 }
 button,
-a {
+a:not(.skip-link):not(#id-appearance *) {
   border: 1px solid #ffffff50;
   color: white;
   background: #132038df;
@@ -169,7 +169,7 @@ p {
   gap: 8px;
   flex-wrap: wrap;
 }
-a {
+a:not(.skip-link):not(#id-appearance *) {
   display: grid;
   align-items: center;
   color: #abffe6;
@@ -211,4 +211,36 @@ main dialog #id-save-status {
   p {
     margin: 6px 0;
   }
+}
+:is(button, a, input, select, summary):focus-visible {
+  outline: 2px solid var(--id-warm, #ffd58a);
+  outline-offset: 2px;
+}
+
+/* Keep Summit Series' dark race HUD, dialog, and links readable when
+   community/appearance.css is injected after race.css with a light Launchpad theme. */
+html[data-id-theme][data-id-theme] {
+  color-scheme: dark;
+  background-color: #0c172b;
+  color: #ffffff;
+}
+html[data-id-theme][data-id-theme] body {
+  background-color: #0c172b;
+  color: #ffffff;
+}
+html[data-id-theme][data-id-theme]
+  body
+  a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
+  color: #abffe6;
+}
+html[data-id-theme][data-id-theme] body .race-links a {
+  background: #132038df;
+  border-color: #ffffff50;
+  color: #abffe6;
+}
+html[data-id-theme][data-id-theme]
+  body
+  :is(button, a, input, select, summary):not(#id-appearance *):focus-visible {
+  outline: 2px solid #ffd58a;
+  outline-offset: 2px;
 }

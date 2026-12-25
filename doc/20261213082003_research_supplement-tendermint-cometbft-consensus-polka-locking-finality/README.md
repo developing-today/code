@@ -42,3 +42,8 @@ Tendermint reaches consensus height-by-height (`h`) across rounds (`r = 0, 1, ..
 
 - [The latest gossip on BFT consensus -- Buchman, Kwon & Milosevic (arXiv:1807.04938)](https://arxiv.org/abs/1807.04938)
 - [SoK: Design Choices in Tendermint BFT Consensus (arXiv)](https://arxiv.org/html/2611.15847v1)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Liveness stall after network partition heals | Fixed short timeouts prevent a full propose-prevote-precommit round from completing within GST | Increase round timeouts monotonically with round number (`timeout_r = base + r * delta`) |
+| Safety violation (double-commit fork) | `>= 1/3` of voting power double-signs conflicting prevotes/precommits (equivocation) | Run evidence/slashing detectors to capture conflicting signed votes and hold equivocating validators cryptographically accountable |
+| High validator count degrades gossip bandwidth | All-to-all prevote/precommit gossip scales quadratically (`O(n^2)`) per round | Bound active validator set size and separate consensus signing peers from public RPC sentry nodes |

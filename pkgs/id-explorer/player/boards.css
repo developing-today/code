@@ -1796,7 +1796,7 @@ body[data-cabinet="play"][data-state="ready"]:has(.touch-puzzle) main:not(.bc) {
   padding: 4px 12px;
 }
 .tool-form .tool-jobs button[aria-pressed="true"] {
-  color: #06241f;
+  color: var(--id-on-accent, #06241f);
   background: var(--accent, #79f7d7);
 }
 .tool-form form {

@@ -8,6 +8,7 @@ Model : {
     seed : U64, rng : U64, humans : U64, difficulty : U64, seat : U64,
     scores : List(U64), path : Str, notice : Str, done : Bool,
     cursor : U64, visit : U64, thrown : U64, baseline : U64,
+    visit_points : U64, best_visit : U64,
 }
 
 Game := {}.{
@@ -44,7 +45,7 @@ init : U64 -> Model
 init = |seed| {
     seed: seed % 2147483646, rng: seed % 2147483646 + 1, humans: 1, difficulty: 2, seat: 1,
     scores: [0, 0, 0, 0], path: "", notice: "Finish on a double or bull 50.", done: Bool.False,
-    cursor: 0, visit: 1, thrown: 0, baseline: 0,
+    cursor: 0, visit: 1, thrown: 0, baseline: 0, visit_points: 0, best_visit: 0,
 }
 
 # Standard clockwise sequence. Targets 0..19 are singles, 20..39
@@ -104,19 +105,24 @@ resolve = |m, hit| {
     bust = !win and total >= 100
     saved = if bust { m.baseline } else { total }
     scores = put(m.scores, m.seat - 1, saved)
-    last = bust or m.thrown == 2
+    last = win or bust or m.thrown == 2
     done = win or (last and m.visit == 32)
     change = last and !done
     seat = if change { m.seat % 4 + 1 } else { m.seat }
+    visit_total = m.visit_points + value
     result =
-        if win { "checkout!" }
-        else if bust { "bust, visit void" }
+        if win { "CHECKOUT!" }
+        else if bust { "BUST, visit void" }
         else { "+${value.to_str()}" }
-    notice = "P${m.seat.to_str()} hit ${label(hit)}  ${result}"
+    cheer = if last and !bust and visit_total >= 60 { "  BIG VISIT!" } else { "" }
+    visit_note = if last { "  visit ${visit_total.to_str()}${cheer}" } else { "" }
+    notice = "P${m.seat.to_str()} hit ${label(hit)}  ${result}${visit_note}"
     {
         ..m, done: done, scores: scores, seat: seat, notice: notice,
         visit: if change { m.visit + 1 } else { m.visit },
         thrown: if change { 0 } else { m.thrown + 1 },
+        visit_points: if change { 0 } else { visit_total },
+        best_visit: if last and !bust and visit_total > m.best_visit { visit_total } else { m.best_visit },
         baseline: if change { (List.get(scores, seat - 1) ?? 0) } else { m.baseline },
         cursor: if change { 0 } else { m.cursor },
     }
@@ -125,7 +131,11 @@ resolve = |m, hit| {
 launch : Model, U64 -> Model
 launch = |m, aim| {
     draw = Rng.park_miller_sample(m.rng, 100)
-    accuracy = if !cpu(m) or m.difficulty == 3 { 82 } else if m.difficulty == 2 { 68 } else { 47 }
+    accuracy =
+        if cpu(m) { if m.difficulty == 3 { 82 } else if m.difficulty == 2 { 68 } else { 47 } }
+        else if m.difficulty == 1 { 90 }
+        else if m.difficulty == 3 { 72 }
+        else { 82 }
     hit = impact(aim, draw.index, accuracy)
     code = aim + 10
     resolve({ ..m, cursor: aim, rng: draw.rng, path: "${m.path}${code.to_str()}" }, hit)
@@ -164,15 +174,27 @@ update = |m, _pid, key|
     else if key == "x" { launch(m, m.cursor) }
     else { { ..m, cursor: adjust(m.cursor, key) } }
 
+## The finish, spelled out: the exact double (or bull) that checks out,
+## or the setup dart that leaves one. No mental arithmetic at the oche.
+checkout_guide : Model -> Str
+checkout_guide = |m| {
+    left = remaining(m)
+    if m.done { "Match over" }
+    else if left == 50 { "Checkout: B 50" }
+    else if left <= 40 and left % 2 == 0 { "Checkout: D ${(left / 2).to_str()}" }
+    else { "Setup: aim ${label(policy(left, 3))} to leave a double" }
+}
+
 view : Model -> Str
 view = |m| {
     round = (m.visit + 3) / 4
     title = "BRASS DARTS  101  ${round.to_str()}/8"
     shown = if cpu(m) { policy(remaining(m), m.difficulty) } else { m.cursor }
     aim = "Aim  ${label(shown)}"
-    left = "Left  ${remaining(m).to_str()}   Darts  ${(3 - m.thrown).to_str()}"
+    left = "Left  ${remaining(m).to_str()}   Darts  ${(3 - m.thrown).to_str()}   Best visit  ${m.best_visit.to_str()}"
+    guide = checkout_guide(m)
     hint = if m.done { "Final points" } else { "A/D sector  W/S ring  X throw" }
-    "${title}\n${standings(m)}\n${aim}\n${left}\n${m.notice}\n${hint}\n${settings(m)}"
+    "${title}\n${standings(m)}\n${aim}\n${left}\n${guide}\n${m.notice}\n${hint}\n${settings(m)}"
 }
 
 # Eight visits per seat, three throws apiece. Only the final selector
@@ -313,3 +335,13 @@ expect finish.done and !cpu(finish) and high(finish.scores) <= 101
 expect play(finish, "wxsdcvb") == finish and update(finish, 1, "reset") == init(2147483645)
 expect restore(snapshot(finish)) == finish and restore("${snapshot(finish)}11") == init(0)
 expect Str.contains(records(finish), "brass-darts") and Str.contains(view(finish), "Final points")
+# Checkout guidance, visit scoring and the big-visit cheer.
+expect checkout_guide({ ..init(1), scores: [61, 0, 0, 0] }) == "Checkout: D 20"
+expect checkout_guide({ ..init(1), scores: [51, 0, 0, 0] }) == "Checkout: B 50"
+expect Str.contains(checkout_guide(init(1)), "Setup: aim T 17")
+expect {
+    start = { ..init(1), scores: [41, 0, 0, 0], baseline: 41 }
+    midway = resolve(start, 0)
+    won = resolve(midway, 20)
+    midway.visit_points == 20 and won.visit_points == 60 and won.best_visit == 60 and Str.contains(won.notice, "BIG VISIT")
+}

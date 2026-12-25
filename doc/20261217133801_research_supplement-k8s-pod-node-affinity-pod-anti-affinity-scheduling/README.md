@@ -38,3 +38,9 @@ When scheduling a new Pod, `kube-scheduler` evaluates:
 - **First-Pod Co-Location Exception**: If a workload specifies required `podAffinity` targeting its own labels, the first replica does not deadlock: when no other Pod matches the namespace and selector, the Pod matches its own terms, and the candidate node carries all requested topology keys, the scheduler permits initial placement.
 - **Node Restriction Label Prefix**: For compliance-sensitive placement (such as FIPS or PCI-DSS nodes), label nodes using the `node-restriction.kubernetes.io/` prefix so compromised kubelets cannot self-label into restricted pools.
 - **Scalability Note**: Inter-pod affinity/anti-affinity requires inspecting Pod labels across topology domains on every scheduling cycle; prefer `topologySpreadConstraints` or `nodeAffinity` for large clusters when strict pairwise Pod co-location/separation is unnecessary.
+| Mechanism | Evaluation Stage | Semantics & Trade-Offs |
+| --- | --- | --- |
+| `nodeSelector` | Scheduler Filter | Simplest exact key=value AND match against node labels; recommended when hard label equality suffices. |
+| `nodeAffinity` | Scheduler Filter (hard) / Score (soft) | Expressive matchExpressions (`In`, `NotIn`, `Exists`, `DoesNotExist`, `Gt`, `Lt`) with weighted soft preferences. |
+| `podAffinity` / `podAntiAffinity` | Scheduler Filter (hard) / Score (soft) | Constrains placement relative to labels on *other* Pods within a `topologyKey` domain (e.g., `kubernetes.io/hostname`, `topology.kubernetes.io/zone`). |
+| `nodeName` | Bypasses Scheduler | Kubelet on the named node directly attempts placement, overruling `nodeSelector` and affinity rules; risks unscheduled or resource-starved failures. |

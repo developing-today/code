@@ -121,8 +121,26 @@ deal = |m| {
 can_double : Model -> Bool
 can_double = |m| m.active and List.len(m.player) == 2 and m.chips >= 4
 
+# Button/word aliases canonicalise to the logged keys, so snapshots
+# replay identically however the player pressed: [H]it/[S]tand/[D]ouble
+# buttons, typed words (text box / terminal), or the old X/Z/D keys.
+canonical : Str -> Str
+canonical = |ev|
+    if ev == "h" or ev == "hit" or ev == "deal" { "x" }
+    else if ev == "s" or ev == "stand" { "z" }
+    else if ev == "double" { "d" }
+    else { ev }
+
+soft : List(U64) -> Bool
+soft = |hand| {
+    low : U64
+    low = List.fold(hand, 0, |n, c| n + (if c % 13 >= 9 { 10 } else { c % 13 + 1 }))
+    low <= 11 and List.any(hand, |c| c % 13 == 0)
+}
+
 update : Model, U64, Str -> Model
-update = |m, _pid, ev|
+update = |m, _pid, raw| {
+    ev = canonical(raw)
     if ev == "reset" { init(m.seed) }
     else if outcome(m) != "in_progress" { m }
     else if !m.active { if ev == "x" { deal(m) } else { m } }
@@ -137,23 +155,24 @@ update = |m, _pid, ev|
         else if total(player) >= 21 { settle(hit, 2) }
         else { hit }
     } else { m }
+}
 
 view : Model -> Str
 view = |m| {
-    head = "VELVET 21  ${m.rounds.to_str()}/5  Play chips ${m.chips.to_str()}"
+    head = "VELVET 21  hand ${(if m.rounds >= 5 { 5 } else { m.rounds + 1 }).to_str()}/5  Play chips ${m.chips.to_str()}  Goal >10"
     empty = List.is_empty(m.player)
     visible = if m.active { [(List.get(m.dealer, 0) ?? 0)] } else { m.dealer }
-    d_label = if empty { "-" } else if m.active { "?" } else { total(visible).to_str() }
+    d_label = if empty { "-" } else if m.active { "shows ${total(visible).to_str()}" } else { total(visible).to_str() }
     d_cards = if empty { "?? ??" } else if m.active { "${faces(visible)} ??" } else { faces(visible) }
-    p_label = if empty { "-" } else { total(m.player).to_str() }
+    p_label = if empty { "-" } else if soft(m.player) { "${total(m.player).to_str()} soft" } else { total(m.player).to_str() }
     p_cards = if empty { "?? ??" } else { faces(m.player) }
     table = "Dealer ${d_label}\n${d_cards}\nYou ${p_label}\n${p_cards}"
     result = outcome(m)
     prompt =
         if result != "in_progress" { "${result}  reset to replay" }
-        else if !m.active { "X deal for 2 chips   Goal >10" }
-        else if can_double(m) { "X hit  Z stand  D double for 4" }
-        else { "X hit  Z stand" }
+        else if !m.active { "[Deal] for 2 chips  Type 'deal'" }
+        else if can_double(m) { "[H]it  [S]tand  [D]ouble for 4  Type 'hit', 'stand' or 'double'" }
+        else { "[H]it  [S]tand  Type 'hit' or 'stand'" }
     "${head}\n${table}\n${m.status}\n${prompt}"
 }
 
@@ -232,3 +251,12 @@ expect {
     restore(snapshot(pending)) == pending and update(pending, 1, "reset") == init(2147483645)
 }
 expect update(init(1), 1, "tick") == init(1) and update(init(0), 1, "?") == init(0)
+
+# Lane RA: button/word aliases equal the old keys and log canonically.
+expect update(init(0), 1, "deal") == update(init(0), 1, "x")
+expect play(init(0), "xhsxsxsxsxs") == finish
+expect restore(snapshot(play(init(0), "xhsz"))) == play(init(0), "xxzz")
+expect {
+    dealt = update(init(0), 1, "deal")
+    Str.contains(view(dealt), "[H]it") and Str.contains(view(dealt), "shows ")
+}

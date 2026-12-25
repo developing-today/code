@@ -53,3 +53,4 @@ A glob import brings all visible items from a module or enum into scope, with st
   2. Verify an explicit `use a::Foo;` silently shadows `use b::*;` (where `b::Foo` exists), whereas two globs `use a::*; use b::*;` fail only when `Foo` is referenced.
   3. Verify `use a::{self, b};` imports both `a` and `a::b` identically to separate declarations.
   4. Verify `pub use private_mod::PublicType;` exposes `PublicType` publicly while keeping `private_mod` inaccessible.
+- **Primary Source**: The Rust Reference, *Use declarations* -- https://doc.rust-lang.org/reference/items/use-declarations.html

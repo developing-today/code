@@ -31,3 +31,4 @@
   2. Verify `rustc -Z dump-mir=main -Z dump-mir-graphviz` produces paired `.dot` CFG files in `mir_dump/` with valid Graphviz syntax.
   3. Verify `rustc -Z dump-mir=all` fails on a stable toolchain without `RUSTC_BOOTSTRAP=1` with the standard unstable `-Z` flag diagnostic.
   4. Verify promoted constant bodies inside `main` are emitted as separate `main-promoted[<idx>]` dump files distinct from the enclosing function body.
+- **Primary Source**: Rust Compiler Development Guide, *MIR Debugging* -- https://rustc-dev-guide.rust-lang.org/mir/debugging.html

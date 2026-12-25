@@ -73,10 +73,15 @@ dialog.id-palette::backdrop {
   font: inherit;
 }
 
-.id-palette-item:hover,
 .id-palette-item[aria-selected="true"] {
   background: rgba(110, 226, 198, 0.14);
   border-color: var(--accent, #6de2c6);
+}
+@media (hover: hover) {
+  .id-palette-item:hover {
+    background: rgba(110, 226, 198, 0.14);
+    border-color: var(--accent, #6de2c6);
+  }
 }
 
 .id-palette-title {
@@ -95,4 +100,8 @@ dialog.id-palette::backdrop {
 .id-palette-empty {
   margin: 12px;
   opacity: 0.75;
+}
+dialog.id-palette :is(button, input, [role="option"]):focus-visible {
+  outline: 2px solid var(--accent, #6de2c6);
+  outline-offset: 2px;
 }

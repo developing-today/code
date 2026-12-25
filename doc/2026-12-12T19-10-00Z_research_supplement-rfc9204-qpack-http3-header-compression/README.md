@@ -59,3 +59,11 @@ with explicit insert-count tracking and bounded blocked streams.
 
 - RFC 9204 -- QPACK: Field Compression for HTTP/3 (IETF Standards Track, June 2022):
   https://www.rfc-editor.org/info/rfc9204/
+| Component | QUIC Stream / Scope | Role in QPACK |
+| --- | --- | --- |
+| **Static Table** | Connection-wide immutable | Predefined common HTTP/3 field lines (e.g., `:method`, `:status`, `:scheme`) usable with zero synchronization |
+| **Encoder Stream (`0x02`)** | Single unidirectional stream (encoder -> decoder) | Carries dynamic-table insertion, duplication, and capacity-update instructions |
+| **Decoder Stream (`0x03`)** | Single unidirectional stream (decoder -> encoder) | Carries Section Acknowledgment, Stream Cancellation, and Insert Count Increment instructions |
+| **Request / Push Streams** | Independent bidirectional/unidirectional HTTP/3 streams | Carry encoded field sections prefixed with `Required Insert Count` and `Base` |
+  `Insert Count`, that request stream becomes *blocked* and must buffer data
+  zero cross-stream head-of-line blocking can reference only *acknowledged*

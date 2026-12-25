@@ -39,3 +39,7 @@ Cargo loads and merges included files in deterministic order:
 - Place `include` at the top of `.cargo/config.toml` with one entry per line for clean version-control diffs.
 - Store shared or optional included config files alongside the discovered `.cargo/config.toml` (for example under `.cargo/` or a sibling `.config/` directory at the same project root) to avoid surprising relative path resolution across nested workspaces.
 - Use `{ path = "local.toml", optional = true }` paired with `.gitignore` to let developers opt into local linker or cache overrides without dirtying tracked workspace config.
+| Field | Type | Default | Semantics |
+|---|---|---|---|
+| `path` | string | (required) | Path to the included config file, relative to the current config file. |
+| `optional` | boolean | `false` | When `true`, a missing file is silently skipped instead of raising a config load error. |
