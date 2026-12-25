@@ -51,3 +51,10 @@ Section 6 organizes URI comparison along a cost-versus-precision ladder:
 - **Split-Before-Decode**: Always parse component boundaries (`scheme`, `authority`, `path`, `query`, `fragment`) BEFORE percent-decoding; decoding `%2F` or `%40` early enables path traversal and authority-confusion vulnerabilities.
 - **IPv6 Literal Validation**: Bracketed IPv6 literals allow at most one `::` zero-elision sequence and optional embedded dotted-quad IPv4 in the least-significant 32 bits; reject zone IDs or unbracketed colons in host positions unless explicitly scoped by RFC 6874.
 - **Empty Authority vs. Absent Authority**: `file:///etc/hosts` has an empty authority (`""`) and path `/etc/hosts`, whereas `file:/etc/hosts` has an undefined authority; serializers must preserve the `//` distinction.
+| Component | Delimiter Rule | Genericity & Parsing Notes |
+| --- | --- | --- |
+| `scheme` | Terminated by `:` (`ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )`) | Case-insensitive; canonical form is lowercase. Identifies the naming and resolution specification. |
+| `authority` | Preceded by `//`, terminated by `/`, `?`, `#`, or end of URI | Optional `[ userinfo "@" ] host [ ":" port ]`. Supports IPv4, bracketed IPv6 (`[2001:db8::7]`), IPvFuture, and reg-name. |
+| `path` | Required syntactically (may be empty) | Hierarchical segments separated by `/` or opaque to generic resolution depending on scheme. |
+| `query` | Preceded by `?`, terminated by `#` or end of URI | Carries non-hierarchical data; key-value `a=b&c=d` conventions are application-defined, not mandated by RFC 3986. |
+| `fragment` | Preceded by `#`, runs to end of URI | Identifies a secondary resource evaluated client-side against the retrieved representation media type. |
