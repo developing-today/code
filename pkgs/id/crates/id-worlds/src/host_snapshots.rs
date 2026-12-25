@@ -52,6 +52,7 @@ pub const SNAPSHOT_TICK_SECS: u64 = 60;
 
 /// Cadence and retention for one world, or the host-wide default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SnapshotPolicy {
     /// Seconds between sets while the world is live. `0` turns scheduled
     /// snapshots off.
@@ -588,6 +589,16 @@ mod tests {
         assert!(run.has_failures());
         assert_eq!(run.bytes_taken(), 512);
         assert_eq!(run.bytes_removed(), 256);
+    }
+
+    #[test]
+    fn snapshot_policy_rejects_unknown_fields() {
+        let mut val =
+            serde_json::to_value(policy(60, 5, Some(3600))).expect("serialize policy");
+        val.as_object_mut()
+            .expect("policy object")
+            .insert("smuggled".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<SnapshotPolicy>(val).is_err());
     }
 }
 #[cfg(test)]
