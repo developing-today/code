@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 
 # Loomdeep. Each colony addresses the same ring from its own origin.
@@ -100,9 +101,6 @@ valid = |s, live| {
 cap : U64, U64 -> U64
 cap = |n, limit| if n < limit { n } else { limit }
 
-sub : U64, U64 -> U64
-sub = |n, amount| if n >= amount { n - amount } else { 0 }
-
 crew : Colony -> U64
 crew = |h| if h.depth >= 3 { 3 } else { 2 }
 
@@ -187,7 +185,7 @@ run_worker = |w, ring, pc, home, day| {
         { ..base, hall: { ..moved, ore: h.ore - 1 },
             incoming: write(w.incoming, (pc + 3) % 12, copied) }
     } else if op == "." {
-        { ..base, hall: { ..moved, hp: sub(h.hp, 2) } }
+        { ..base, hall: { ..moved, hp: RocNum.sub_floor(h.hp, 2) } }
     } else {
         base
     }
@@ -207,12 +205,12 @@ commit : Work, Work, U64 -> Colony
 commit = |own, other, day| {
     h = own.hall
     need = if day % 2 == 0 { crew(h) } else { 0 }
-    hungry = sub(need, h.food)
+    hungry = RocNum.sub_floor(need, h.food)
     quake = if day % 48 == 0 { 5 } else if day % 12 == 0 { 2 } else { 0 }
-    shock = if h.works == 3 { sub(quake, 1) } else { quake }
+    shock = if h.works == 3 { RocNum.sub_floor(quake, 1) } else { quake }
     {
         ..h, ready: 0, ram: if own.shield { h.plan } else { other.incoming },
-        food: sub(h.food, need), hp: sub(h.hp, other.hit + shock + 2 * hungry),
+        food: RocNum.sub_floor(h.food, need), hp: RocNum.sub_floor(h.hp, other.hit + shock + 2 * hungry),
     }
 }
 
@@ -238,7 +236,6 @@ step = |m|
 
 advance : Model, U64 -> Model
 advance = |m, count| if count == 1 { step(m) } else { List.fold(slots, m, |state, _| step(state)) }
-
 
 # Installing code never clears damaged memory. Only a P instruction
 # repairs corruption. New instructions take effect at the current PC.
@@ -481,7 +478,7 @@ view = |m| {
     status = if outcome(m) != "in_progress" { "Result ${outcome(m)}  reset to replay" }
         else if m.auto { "Running   C stops the clock" }
         else if m.arena { "Highest score at day 48 wins" }
-        else { "Quake in ${sub(12, m.day % 12).to_str()} days   Rivals down ${m.wins.to_str()}" }
+        else { "Quake in ${RocNum.sub_floor(12, m.day % 12).to_str()} days   Rivals down ${m.wins.to_str()}" }
     title = "LOOMDEEP  ${mode(m)}  ${label}"
     time = "Y${year.to_str()} ${season(m.day)}  Day ${m.day.to_str()}"
     danger = if m.moss.hp <= 4 { "\nDANGER Moss HP ${m.moss.hp.to_str()} - guard (G) or patch (P) before the quake" }

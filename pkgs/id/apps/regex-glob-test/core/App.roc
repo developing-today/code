@@ -1,3 +1,4 @@
+import lib.RocNum
 import kit.Commands
 import kit.Panel
 import graph.Graph
@@ -270,9 +271,6 @@ run_raw = |model, raw, depth| {
         }
     }
 }
-
-sub_floor : U64, U64 -> U64
-sub_floor = |a, b| if a > b { a - b } else { 0 }
 
 ## Reset never drops presets, pin, seed or banked score. In a round it
 ## restarts the starter for one try; after a loss it retries for 50 points.
@@ -735,7 +733,7 @@ next_round = |model| {
 
 retry_lost : Model -> Model
 retry_lost = |model| {
-    charged = { ..model, score: sub_floor(model.score, 50), campaign_score: sub_floor(model.campaign_score, 50), attempts_left: max_attempts(model.game_step, model.game_lap), hints_used: 0 }
+    charged = { ..model, score: RocNum.sub_floor(model.score, 50), campaign_score: RocNum.sub_floor(model.campaign_score, 50), attempts_left: max_attempts(model.game_step, model.game_lap), hints_used: 0 }
     start_round(charged, "Retry after a loss: 50 points charged, tries restored.")
 }
 
@@ -751,7 +749,7 @@ give_hint = |model| {
         spec = round_spec(model)
         text = if model.hints_used == 0 { spec.hint_one } else { spec.hint_two }
         left = model.attempts_left - 1
-        bump_ws({ ..model, attempts_left: left, hints_used: model.hints_used + 1, score: sub_floor(model.score, 15), campaign_score: sub_floor(model.campaign_score, 15), lines: [text, "Hint cost: 1 try and 15 points. Tries left: ${left.to_str()}."], ok: Bool.True, message: "${text} Tries left: ${left.to_str()}." }, "hint")
+        bump_ws({ ..model, attempts_left: left, hints_used: model.hints_used + 1, score: RocNum.sub_floor(model.score, 15), campaign_score: RocNum.sub_floor(model.campaign_score, 15), lines: [text, "Hint cost: 1 try and 15 points. Tries left: ${left.to_str()}."], ok: Bool.True, message: "${text} Tries left: ${left.to_str()}." }, "hint")
     }
 }
 
@@ -787,7 +785,7 @@ run_suite_game = |model| match parse(model.wb_pattern) {
         passed = List.count_if(results, |r| r.pass)
         total = List.len(results)
         all_ok = passed == total
-        left = sub_floor(model.attempts_left, 1)
+        left = RocNum.sub_floor(model.attempts_left, 1)
         gain = if all_ok { 100 + 25 * left } else { 0 }
         new_score = model.score + gain
         new_campaign = model.campaign_score + gain

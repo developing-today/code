@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Ui
 import lib.Line
 import lib.RocJson
@@ -281,7 +282,7 @@ movable : Model, U64 -> U64
 movable = |model, i| {
     pile = list_at(model.piles, i)
     len = List.len(pile)
-    up = len - min_u64(at(model.down, i), len)
+    up = len - RocNum.min_u64(at(model.down, i), len)
     if up == 0 {
         0
     } else {
@@ -421,7 +422,7 @@ suit_word = |s| at_str(["clubs", "diamonds", "hearts", "spades"], s)
 pile_text : Model, U64 -> Str
 pile_text = |model, i| {
     pile = list_at(model.piles, i)
-    d = min_u64(at(model.down, i), List.len(pile))
+    d = RocNum.min_u64(at(model.down, i), List.len(pile))
     if List.is_empty(pile) {
         "(empty)"
     } else {
@@ -580,9 +581,6 @@ restore = |raw| match RocJson.decode(raw) {
 ## A pile of `len` cards with `d` face down keeps its top card face up.
 down_fits : U64, U64 -> Bool
 down_fits = |len, d| d < len or (len == 0 and d == 0)
-
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
 
 word_count : Str -> U64
 word_count = |text| List.len(List.keep_if(Str.split_on(text, " "), |w| w != ""))

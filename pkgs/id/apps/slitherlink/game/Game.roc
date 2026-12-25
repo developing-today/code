@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 import lib.Pointer
 import lib.RocList
@@ -477,9 +478,6 @@ scoring_clues = |model| List.len(List.keep_if(RocList.range(0, model.size * mode
     clue != no_clue and clue != 0 and count_lines(model.edges, cell_edges(model.size, i)) == clue
 }))
 
-sub_sat : U64, U64 -> U64
-sub_sat = |a, b| if a > b { a - b } else { 0 }
-
 ## Contradictions visible from the clues alone (never the solution):
 ## over-full or unreachable clues, branching points, dead-end points
 ## with nowhere to continue, and a closed loop that leaves clues unmet.
@@ -512,7 +510,7 @@ move_budget = |model| {
 }
 
 moves_left : Model -> U64
-moves_left = |model| sub_sat(move_budget(model), List.len(model.history))
+moves_left = |model| RocNum.sub_floor(move_budget(model), List.len(model.history))
 
 is_lost : Model -> Bool
 is_lost = |model| !(model.won) and List.len(model.history) >= move_budget(model)
@@ -521,7 +519,7 @@ hint_limit : Model -> U64
 hint_limit = |model| if model.level >= 4 { 1 } else if model.level >= 2 { 2 } else { 3 }
 
 hints_left : Model -> U64
-hints_left = |model| sub_sat(hint_limit(model), model.hints)
+hints_left = |model| RocNum.sub_floor(hint_limit(model), model.hints)
 
 ## Live puzzle score: 50 per satisfied scoring clue and a solved bonus
 ## that grows with size and level, minus 75 per hint used and 25 per
@@ -529,7 +527,7 @@ hints_left = |model| sub_sat(hint_limit(model), model.hints)
 puzzle_score : Model -> U64
 puzzle_score = |model| {
     earned = scoring_clues(model) * 50 + (if model.won { 500 + model.size * 10 + (model.level - 1) * 100 } else { 0 })
-    sub_sat(earned, model.hints * 75 + danger_count(model) * 25)
+    RocNum.sub_floor(earned, model.hints * 75 + danger_count(model) * 25)
 }
 
 score : Model -> U64
@@ -1123,7 +1121,7 @@ expect {
     g = deal(8, 7)
     hinted = play(g, ["hint", "hint", "hint"])
     refused = update(hinted, 0, "hint")
-    hinted.hints == 3 and hints_left(hinted) == 0 and List.len(hinted.history) == 3 and refused.notice == 6 and refused.history == hinted.history and refused.edges == hinted.edges and puzzle_score(hinted) == sub_sat(scoring_clues(hinted) * 50, 225 + danger_count(hinted) * 25) and restore(snapshot(hinted)) == hinted
+    hinted.hints == 3 and hints_left(hinted) == 0 and List.len(hinted.history) == 3 and refused.notice == 6 and refused.history == hinted.history and refused.edges == hinted.edges and puzzle_score(hinted) == RocNum.sub_floor(scoring_clues(hinted) * 50, 225 + danger_count(hinted) * 25) and restore(snapshot(hinted)) == hinted
 }
 
 ## Legacy version-1 snapshots still restore (level 1, no banked score),

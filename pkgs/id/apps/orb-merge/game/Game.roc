@@ -1,3 +1,4 @@
+import lib.RocNum
 import orb.Contact
 import orb.Drop
 import orb.Game as OrbGame
@@ -548,7 +549,7 @@ nearest_same_dist : Model, U64, U64 -> U64
 nearest_same_dist = |m, tier, x| {
     List.fold(m.core.orbs, 9999, |best, o| {
         if o.tier == tier {
-            d = gap_u64(x, o.x)
+            d = RocNum.abs_diff(x, o.x)
             if d < best { d } else { best }
         } else {
             best
@@ -1047,14 +1048,11 @@ header_line = |m| {
     clip_78("=== ORB MERGE === Seed ${m.seed.to_str()} | T${m.core.turns.to_str()}/256 | Pts ${m.score.to_str()} | ${best}/${tgt}")
 }
 
-gap_u64 : U64, U64 -> U64
-gap_u64 = |a, b| if a > b { a - b } else { b - a }
-
 glyph_at : List(Contact.Orb), U64, U64, U64 -> Str
 glyph_at = |orbs, x, y, row| {
     tier = List.fold(orbs, 0.U64, |highest, body| {
-        dx = gap_u64(x, body.x)
-        dy = gap_u64(y, body.y)
+        dx = RocNum.abs_diff(x, body.x)
+        dy = RocNum.abs_diff(y, body.y)
         r = tier_radius(body.tier)
         if dx * dx + dy * dy <= r * r and body.tier > highest {
             body.tier

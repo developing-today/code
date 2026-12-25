@@ -1,3 +1,4 @@
+import lib.RocNum
 import kit.Commands
 import kit.Panel
 import shared.Portions
@@ -546,12 +547,6 @@ tries_for_run = |run| if run >= 4 { 2 } else { 3 }
 lives_for_run : U64 -> U64
 lives_for_run = |run| if run >= 6 { 2 } else { 3 }
 
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
-
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a > b { a } else { b }
-
 ingredient_label : U64 -> Str
 ingredient_label = |index| match index % 10 {
     0 => "cups flour"
@@ -617,7 +612,7 @@ tolerance : Game, U64 -> U64
 tolerance = |game, correct| {
     pct = if game.run >= 3 { correct / 100 } else { correct * 2 / 100 }
     floor_tol = if game.run >= 3 { 10 } else { 20 }
-    max_u64(pct, floor_tol)
+    RocNum.max_u64(pct, floor_tol)
 }
 
 grade : Game -> Str
@@ -636,7 +631,7 @@ grade = |game| {
 start_run : Model, U64, U64 -> Model
 start_run = |model, run, raw_seed| {
     seed = if raw_seed == 0 or raw_seed > 996 { 11 } else { raw_seed }
-    goal = 7 + min_u64(run, 3)
+    goal = 7 + RocNum.min_u64(run, 3)
     game = {
         active: Bool.True,
         over: Bool.False,
@@ -667,7 +662,7 @@ correct_answer = |model, spec| {
     streak = game.streak + 1
     cleared = game.cleared + 1
     score = game.score + points
-    best = max_u64(game.best, streak)
+    best = RocNum.max_u64(game.best, streak)
     if cleared >= game.goal {
         finished = { ..game, over: Bool.True, won: Bool.True, score, streak, best, cleared }
         { ..model, game: finished, ok: Bool.True, message: "Correct: ${decimal(spec.correct)} ${spec.label} (+${points.to_str()} pts). Banquet cleared! Final score ${score.to_str()}, grade ${grade(finished)}. Type next for a harder run or quit challenge." }
@@ -967,7 +962,7 @@ game_state_ok = |game| {
             game.best == 0 and game.cleared == 0 and !game.hint_used
     } else {
         common = game.seed >= 1 and game.seed <= 996 and
-            game.goal == 7 + min_u64(game.run, 3) and
+            game.goal == 7 + RocNum.min_u64(game.run, 3) and
             game.round >= 1 and game.round <= game.goal and
             game.cleared <= game.goal and game.lives <= 3 and game.tries <= 3 and
             game.streak <= game.cleared and game.best <= game.cleared and game.best >= game.streak and

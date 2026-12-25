@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocCap
 import kit.Tape
 import rng.Rng
@@ -327,9 +328,6 @@ shoot = |m| {
 
 ## ---- the centipede & pincer AI -------------------------------------------------
 
-abs_diff : U64, U64 -> U64
-abs_diff = |a, b| if a >= b { a - b } else { b - a }
-
 pincer_ready : Model, Seg -> Bool
 pincer_ready = |m, s|
     if !m.campaign or !s.head {
@@ -381,7 +379,7 @@ flea_ai_spawn_col = |m| {
     pcol = m.at % cols
     List.fold(RocList.indices(cols), { col: pcol, score: -999.I64 }, |acc, c| {
         cnt = col_lower_mushrooms(m.hp, c).to_i64_wrap()
-        near_bonus = (14 - abs_diff(c, pcol).to_i64_wrap()) * 2
+        near_bonus = (14 - RocNum.abs_diff(c, pcol).to_i64_wrap()) * 2
         s = (8 - cnt) * 15 + near_bonus
         if s > acc.score { { col: c, score: s } } else { acc }
     }).col
@@ -436,7 +434,7 @@ spider_ai_move = |m| {
             in_line = m.bullet != gone and nc == bcol and nr <= brow and brow - nr <= 5
             dodge_pen = if in_line { 500.I64 } else { 0.I64 }
             ## Chase/weave pressure toward player zone.
-            chase = (20 - abs_diff(nc, pcol).to_i64_wrap() - abs_diff(nr, prow).to_i64_wrap()) * 5
+            chase = (20 - RocNum.abs_diff(nc, pcol).to_i64_wrap() - RocNum.abs_diff(nr, prow).to_i64_wrap()) * 5
             mush_bonus = if hp_at(m.hp, cell) > 0 { 45.I64 } else { 0.I64 }
             weave = if (m.beats % 4 < 2) == (nr > row) { 25.I64 } else { 0.I64 }
             s = chase + mush_bonus + weave - dodge_pen
@@ -700,8 +698,8 @@ hint_text : Model -> Str
 hint_text = |m| {
     left_after = max_hints - (m.hints_used + 1)
     head = List.fold(m.segs, { col: 99, dist: 99 }, |acc, seg| {
-        if seg.head and abs_diff(seg.at % cols, m.at % cols) < acc.dist {
-            { col: seg.at % cols, dist: abs_diff(seg.at % cols, m.at % cols) }
+        if seg.head and RocNum.abs_diff(seg.at % cols, m.at % cols) < acc.dist {
+            { col: seg.at % cols, dist: RocNum.abs_diff(seg.at % cols, m.at % cols) }
         } else { acc }
     })
     diving = List.any(m.segs, |seg| seg.dive)
@@ -793,8 +791,6 @@ update = |m, _pid, raw| {
         reject(m, "unknown command. Use the Buttons row below, or h for help.")
     }
 }
-
-
 
 wants : Model -> Str
 wants = |m| RocCap.beat_subscription(started(m) and m.phase == "in_progress" and !(paused(m)) and !(help_open(m)), 250)
@@ -1326,7 +1322,6 @@ expect {
     # next after a win escalates: new seed and difficulty Normal -> Hard.
     update(out, 1, "next") == start(1, 3) and update(play(init(0), "v"), 1, "reset").difficulty == 3
 }
-
 
 # Second pass: declared Buttons rows are state-aware and every label works
 # exactly as typed; goal, grade and hints are visible from the title.

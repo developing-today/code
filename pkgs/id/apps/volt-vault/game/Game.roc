@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocCap
 import lib.RocJson
 import lib.RocText
@@ -213,7 +214,7 @@ init_stage_4 = |m| {
         ..init(m.seed),
         difficulty: m.difficulty,
         stage: 4,
-        best_score: max_u64(m.best_score, score(m)),
+        best_score: RocNum.max_u64(m.best_score, score(m)),
         drone_x: sp.x,
         drone_y: sp.y,
         drone_mode: 1,
@@ -248,7 +249,7 @@ update = |m, _pid, ev| {
     k = norm(raw)
     cleared = { ..m, cues: [] }
     if k == "reset" {
-        fresh = { ..init(m.seed), difficulty: m.difficulty, best_score: max_u64(m.best_score, score(m)) }
+        fresh = { ..init(m.seed), difficulty: m.difficulty, best_score: RocNum.max_u64(m.best_score, score(m)) }
         { ..fresh, cues: add_cue([], "menu") }
     } else if k == "h" or k == "?" {
         { ..cleared, show_help: !m.show_help, cues: add_cue([], "click") }
@@ -867,7 +868,7 @@ step_drone_ai = |m, player_x, has_prism, next_stun, next_turns|
             }
         # Hover at y=2 in patrol/alert (duck under or vault over); swoop to y=1 in chase mode!
         next_y =
-            if next_mode == 2 and next_turns % 2 == 1 and abs_diff(next_x, player_x) <= 2 {
+            if next_mode == 2 and next_turns % 2 == 1 and RocNum.abs_diff(next_x, player_x) <= 2 {
                 1
             } else {
                 2
@@ -1035,7 +1036,7 @@ advance = |m, key| {
             cues: add_cue(c7, if lives == 0 { "loss" } else { "hurt" }),
         }
         if lives == 0 {
-            { ..retry, phase: "lost", best_score: max_u64(m.best_score, score(retry)) }
+            { ..retry, phase: "lost", best_score: RocNum.max_u64(m.best_score, score(retry)) }
         } else {
             reenter(retry)
         }
@@ -1052,7 +1053,7 @@ advance = |m, key| {
             cues: add_cue(c7, if m.stage == 3 or m.stage >= 4 { "win" } else { "levelup" }),
         }
         if m.stage == 3 or m.stage >= 4 {
-            { ..charged, phase: "won", best_score: max_u64(m.best_score, score(charged)) }
+            { ..charged, phase: "won", best_score: RocNum.max_u64(m.best_score, score(charged)) }
         } else {
             reenter({ ..charged, stage: m.stage + 1 })
         }
@@ -1066,7 +1067,7 @@ step = |m, key|
     if key == "a" or key == "d" or key == "s" or (key == "w" and m.frame == 0) or (key == "x" and m.pulse) {
         next = advance(m, key)
         if next.turns >= max_turns_for_stage(next.stage) and next.phase == "in_progress" {
-            { ..next, phase: "lost", best_score: max_u64(next.best_score, score(next)), cues: add_cue(next.cues, "loss") }
+            { ..next, phase: "lost", best_score: RocNum.max_u64(next.best_score, score(next)), cues: add_cue(next.cues, "loss") }
         } else {
             next
         }
@@ -1207,12 +1208,6 @@ view = |m|
 
 clamp_u64 : U64, U64, U64 -> U64
 clamp_u64 = |val, lo, hi| if val < lo { lo } else if val > hi { hi } else { val }
-
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a >= b { a } else { b }
-
-abs_diff : U64, U64 -> U64
-abs_diff = |a, b| if a >= b { a - b } else { b - a }
 
 safe_num_val : RocJson, U64 -> U64
 safe_num_val = |value, fallback|

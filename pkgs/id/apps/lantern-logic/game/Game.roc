@@ -14,6 +14,7 @@
 #
 # Board squares are 0 for blank, 1 for a lantern and 2 for a dot, a note that
 # the square is dark. Windows are 0 for none, else one more than the count.
+import lib.RocNum
 import kit.Record
 import kit.Tape
 import rng.Rng
@@ -47,12 +48,8 @@ max_path = 900
 seed_count : U64
 seed_count = 90
 
-gap : U64, U64 -> U64
-gap = |a, b| if a > b { a - b } else { b - a }
-
 total : List(U64) -> U64
 total = |xs| List.fold(xs, 0, |a, v| a + v)
-
 
 ## ---- puzzles -----------------------------------------------------------------
 
@@ -63,7 +60,7 @@ side_of = |difficulty| if difficulty == 1 { 5 } else if difficulty == 2 { 6 } el
 
 ## The squares around square i, corners included.
 around : U64, U64 -> List(U64)
-around = |n, i| List.keep_if(RocList.indices(n * n), |j| j != i and gap(j / n, i / n) <= 1 and gap(j % n, i % n) <= 1)
+around = |n, i| List.keep_if(RocList.indices(n * n), |j| j != i and RocNum.abs_diff(j / n, i / n) <= 1 and RocNum.abs_diff(j % n, i % n) <= 1)
 
 ## How many of the squares around i are set in a 0/1 grid.
 lit_around : U64, List(U64), U64 -> U64

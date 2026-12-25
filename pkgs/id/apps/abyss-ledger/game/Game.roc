@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Line
 import lib.RocApart
 import roguelike.RunHistory
@@ -461,11 +462,8 @@ make_journal = |defs| match Quest.new_journal(defs) {
 sat_sub : U64, U64 -> U64
 sat_sub = |a, b| if a < b { 0 } else { a - b }
 
-abs_diff : U64, U64 -> U64
-abs_diff = |a, b| if a > b { a - b } else { b - a }
-
 manhattan : U64, U64, U64, U64 -> U64
-manhattan = |x1, y1, x2, y2| abs_diff(x1, x2) + abs_diff(y1, y2)
+manhattan = |x1, y1, x2, y2| RocNum.abs_diff(x1, x2) + RocNum.abs_diff(y1, y2)
 
 clamp_i64_to_u64 : I64 -> U64
 clamp_i64_to_u64 = |v| if v <= 0 { 0 } else { I64.to_u64_wrap(v) }

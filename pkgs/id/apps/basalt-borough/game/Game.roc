@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 import graph.RunGraph
 import sim.SimSnapshot
@@ -491,9 +492,6 @@ cleared : Model -> Bool
 cleared = |model|
     model.worker.depth == 2 and model.worker.slot == exit_slot(model.stage) and count_marks(model.lights) == beacons(model.stage)
 
-distance : U64, U64 -> U64
-distance = |a, b| if a > b { a - b } else { b - a }
-
 par : U64 -> U64
 par = |stage| par_for(0, stage)
 
@@ -504,17 +502,17 @@ par_for = |seed, stage|
     } else {
         top = beacon_for(seed, stage, 0)
         s0 = seam_for(seed, stage, 0)
-        cost = 8 + s0 + distance(s0, top)
+        cost = 8 + s0 + RocNum.abs_diff(s0, top)
         if beacons(stage) == 1 {
-            cost + distance(top, exit_slot(stage))
+            cost + RocNum.abs_diff(top, exit_slot(stage))
         } else {
             middle = beacon_for(seed, stage, 1)
             s1 = seam_for(seed, stage, 1)
-            subtotal = cost + 2 + distance(top, s1) + distance(s1, middle)
+            subtotal = cost + 2 + RocNum.abs_diff(top, s1) + RocNum.abs_diff(s1, middle)
             if beacons(stage) == 2 {
-                subtotal + distance(middle, exit_slot(stage))
+                subtotal + RocNum.abs_diff(middle, exit_slot(stage))
             } else {
-                subtotal + 1 + distance(middle, beacon_for(seed, stage, 2)) + distance(beacon_for(seed, stage, 2), exit_slot(stage))
+                subtotal + 1 + RocNum.abs_diff(middle, beacon_for(seed, stage, 2)) + RocNum.abs_diff(beacon_for(seed, stage, 2), exit_slot(stage))
             }
         }
     }

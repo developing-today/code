@@ -1,3 +1,4 @@
+import lib.RocNum
 import kit.Commands
 import kit.Panel
 import shared.Portions
@@ -99,7 +100,6 @@ min_target = 4000
 max_target : U64
 max_target = 24000
 
-
 goal_gaps : U64
 goal_gaps = 4
 
@@ -152,17 +152,14 @@ init = |seed| {
     { bpm: start, beats: 4, unit: 4, accents: [1], taps: [], show: 0, target: 0, score: 0, lives: max_lives, level: 0, hints: 0, seed: seed % 99990, message: help, ok: Bool.True }
 }
 
-cap : U64, U64 -> U64
-cap = |a, b| if a < b { a } else { b }
-
 ## Difficulty escalation: every three levels add a required gap (to at
 ## most eight, nine taps), every two levels add a point of goal accuracy
 ## (to at most 95%).
 required_gaps : Model -> U64
-required_gaps = |model| goal_gaps + cap(model.level / 3, 4)
+required_gaps = |model| goal_gaps + RocNum.min_u64(model.level / 3, 4)
 
 goal_pct : Model -> U64
-goal_pct = |model| goal_accuracy + cap(model.level / 2, 5)
+goal_pct = |model| goal_accuracy + RocNum.min_u64(model.level / 2, 5)
 
 judged : Model -> Bool
 judged = |model| model.target > 0 and List.len(gaps_of(model.taps)) >= required_gaps(model)
@@ -345,7 +342,7 @@ apply = |model, words| {
         } else if !challenge_done(model) {
             refuse(model, "Not yet: ${(required_gaps(model) + 1).to_str()} taps at ${goal_pct(model).to_str()}%+ accuracy clear ${bpm_text(model.target)} BPM; retry restarts the run.")
         } else if model.target >= max_target {
-            settle({ ..model, target: victory_target(model), bpm: victory_target(model), taps: [], score: model.score + win_bonus, lives: cap(model.lives + 1, max_lives), level: model.level + 1, hints: 0 })
+            settle({ ..model, target: victory_target(model), bpm: victory_target(model), taps: [], score: model.score + win_bonus, lives: RocNum.min_u64(model.lives + 1, max_lives), level: model.level + 1, hints: 0 })
         } else {
             settle({ ..model, target: next_target(model), bpm: next_target(model), taps: [], level: model.level + 1, hints: 0 })
         }

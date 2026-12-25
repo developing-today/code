@@ -1,3 +1,4 @@
+import lib.RocNum
 import kit.Commands
 import kit.Panel
 import util.Workspace
@@ -628,9 +629,6 @@ is_answer_text = |text| match parse_answer(text) {
     Err(_) => Bool.False
 }
 
-abs_diff : U64, U64 -> U64
-abs_diff = |a, b| if a >= b { a - b } else { b - a }
-
 apply_answer : Model, Str -> Model
 apply_answer = |model, text| {
     c = model.challenge
@@ -648,7 +646,7 @@ judge_answer : Model, U64 -> Model
 judge_answer = |model, guess| {
     c = model.challenge
     pace = challenge_pace_secs(c)
-    if abs_diff(guess, pace) <= challenge_tolerance(c) {
+    if RocNum.abs_diff(guess, pace) <= challenge_tolerance(c) {
         spare = if c.tries > 0 { c.tries - 1 } else { 0 }
         level = if c.difficulty > 0 { c.difficulty - 1 } else { 0 }
         gross = 100 + spare * 25 + c.streak * 10 + level * 50

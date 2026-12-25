@@ -1,8 +1,8 @@
 # Summit Dice: push-your-luck alpine ascent with forked routes, seeded weather,
 # base camp checkpoints, stamina/rope management, and an AI rival climber.
+import lib.RocNum
 import lib.RocText
 import kit.Tape
-
 
 Route : [Sheltered, Glacier, Ridge]
 Weather : [Clear, Gusty, Blizzard]
@@ -90,11 +90,6 @@ step_altitude : U64
 step_altitude = 150
 
 # Saturating arithmetic and safe list helpers.
-sub_sat : U64, U64 -> U64
-sub_sat = |a, b| if a > b { a - b } else { 0 }
-
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
 
 get_u64 : List(U64), U64 -> U64
 get_u64 = |items, i| match List.get(items, i) {
@@ -198,7 +193,7 @@ base_slip_threshold = |r, w| match r {
 effective_slip_threshold : Route, Weather, Bool -> U64
 effective_slip_threshold = |r, w, rope| {
     raw = base_slip_threshold(r, w)
-    if rope { sub_sat(raw, 2) } else { raw }
+    if rope { RocNum.sub_floor(raw, 2) } else { raw }
 }
 
 # Deterministic hazard check (0..9) that never consumes the dice RNG stream.
@@ -261,17 +256,17 @@ altitude_m : U64 -> U64
 altitude_m = |total_steps| base_altitude + total_steps * step_altitude
 
 speed_bonus : Model -> U64
-speed_bonus = |m| if m.phase == "summited" { sub_sat(pitch_limit(m), m.pitches) * 2 } else { 0 }
+speed_bonus = |m| if m.phase == "summited" { RocNum.sub_floor(pitch_limit(m), m.pitches) * 2 } else { 0 }
 
 score : Model -> U64
 score = |m|
     steps(m.climbs) + 5 * peaks(m.climbs) + speed_bonus(m) + m.route_bonus + m.gear_bonus
 
 rival_peaks : Model -> U64
-rival_peaks = |m| min_u64(peak_target, m.rival_steps / 4)
+rival_peaks = |m| RocNum.min_u64(peak_target, m.rival_steps / 4)
 
 rival_speed_bonus : Model -> U64
-rival_speed_bonus = |m| if m.rival_phase == "summited" { sub_sat(pitch_limit(m), m.rival_pitches) * 2 } else { 0 }
+rival_speed_bonus = |m| if m.rival_phase == "summited" { RocNum.sub_floor(pitch_limit(m), m.rival_pitches) * 2 } else { 0 }
 
 rival_score : Model -> U64
 rival_score = |m|
@@ -314,7 +309,7 @@ add_steps = |climbs, trail_num, amount| {
     } else {
         i = trail_num - 1
         cur = get_u64(climbs, i)
-        set_u64(climbs, i, min_u64(3, cur + amount))
+        set_u64(climbs, i, RocNum.min_u64(3, cur + amount))
     }
 }
 
@@ -371,7 +366,7 @@ advance_rival = |m, next_pitch, w| {
                 rival_camp: m.rival_steps,
                 rival_stamina: max_stamina,
                 rival_ropes: if earned_rope { m.rival_ropes + 1 } else { m.rival_ropes },
-                rival_slips: sub_sat(m.rival_slips, 1),
+                rival_slips: RocNum.sub_floor(m.rival_slips, 1),
                 rival_pitches: next_pitch,
                 rival_phase: r_phase,
             }
@@ -385,8 +380,8 @@ advance_rival = |m, next_pitch, w| {
             r_thresh = effective_slip_threshold(r_route, w, use_rope)
             r_slipped = rrng < r_thresh
             r_cost = route_stamina_cost(r_route) + (if r_route == Glacier and r_slipped { 1 } else { 0 })
-            next_stam = sub_sat(m.rival_stamina, r_cost)
-            next_ropes_after_use = if use_rope { sub_sat(m.rival_ropes, 1) } else { m.rival_ropes }
+            next_stam = RocNum.sub_floor(m.rival_stamina, r_cost)
+            next_ropes_after_use = if use_rope { RocNum.sub_floor(m.rival_ropes, 1) } else { m.rival_ropes }
             gain =
                 if r_slipped { 0 }
                 else if r_route == Ridge { 2 }
@@ -399,11 +394,11 @@ advance_rival = |m, next_pitch, w| {
                 else { 0 }
             raw_steps =
                 if dropped > 0 and m.rival_steps > m.rival_camp {
-                    sub_sat(m.rival_steps, dropped)
+                    RocNum.sub_floor(m.rival_steps, dropped)
                 } else {
                     m.rival_steps
                 }
-            next_steps = min_u64(18, raw_steps + gain)
+            next_steps = RocNum.min_u64(18, raw_steps + gain)
             next_glacier = if r_route == Glacier and !r_slipped { m.rival_glacier + 1 } else { m.rival_glacier }
             got_cache = r_route == Glacier and !r_slipped and next_glacier % 2 == 0
             next_ropes =
@@ -488,7 +483,7 @@ rest_at_camp = |m| {
         stamina: max_stamina,
         pitches: next_pitches,
         camps: m.camps + 1,
-        slips: sub_sat(m.slips, 1),
+        slips: RocNum.sub_floor(m.slips, 1),
         pitch_start_route: m.route,
         route_switched: Bool.False,
         phase: next_phase,
@@ -505,11 +500,11 @@ climb_pitch : Model, Str, Bool -> Model
 climb_pitch = |m, key, rope| {
     w = weather_at(m.seed, m.pitches)
     next_pitches = m.pitches + 1
-    ropes_after_use = if rope { sub_sat(m.ropes, 1) } else { m.ropes }
+    ropes_after_use = if rope { RocNum.sub_floor(m.ropes, 1) } else { m.ropes }
 
     # Climbing while exhausted (0 stamina) immediately triggers a fall to camp.
     if m.stamina == 0 {
-        lost = sub_sat(steps(m.climbs), steps(m.camp_climbs))
+        lost = RocNum.sub_floor(steps(m.climbs), steps(m.camp_climbs))
         fallen = {
             ..m,
             climbs: m.camp_climbs,
@@ -546,13 +541,13 @@ climb_pitch = |m, key, rope| {
                 apply_climb(m.climbs, m.left, m.right, key, m.route, rope)
             }
 
-        step_loss = sub_sat(before_steps, steps(after_climbs))
+        step_loss = RocNum.sub_floor(before_steps, steps(after_climbs))
         extra_stam =
             if avalanche { 1 }
             else if slipped and m.route == Glacier { 1 }
             else { 0 }
         stam_cost = route_stamina_cost(m.route) + extra_stam
-        next_stam = sub_sat(m.stamina, stam_cost)
+        next_stam = RocNum.sub_floor(m.stamina, stam_cost)
 
         slip_inc =
             if avalanche { 1 }
@@ -575,7 +570,7 @@ climb_pitch = |m, key, rope| {
 
         fell = next_slips >= max_slips
         final_climbs = if fell { m.camp_climbs } else { after_climbs }
-        fall_loss = if fell { sub_sat(before_steps, steps(m.camp_climbs)) } else { step_loss }
+        fall_loss = if fell { RocNum.sub_floor(before_steps, steps(m.camp_climbs)) } else { step_loss }
         next_lost = m.lost_steps + fall_loss
         next_phase =
             if fell { "fallen" }
@@ -633,7 +628,6 @@ climb_pitch = |m, key, rope| {
     }
 }
 
-
 # Word/button aliases canonicalise to the tape keys, so the path
 # and snapshot replay are unchanged. Input is lower-cased and stripped
 # of spaces/brackets BEFORE canonicalisation (and thus before any tape
@@ -679,7 +673,7 @@ hint_text = |m|
         "Hint: Ridge in a Blizzard risks an avalanche — switch [Sheltered] or spend a [Rope]."
     } else if m.left == m.right {
         "Hint: doubles — [Left] or [Right] climbs trail ${m.left.to_str()} twice."
-    } else if get_u64(m.climbs, sub_sat(m.left, 1)) == 2 or get_u64(m.climbs, sub_sat(m.right, 1)) == 2 {
+    } else if get_u64(m.climbs, RocNum.sub_floor(m.left, 1)) == 2 or get_u64(m.climbs, RocNum.sub_floor(m.right, 1)) == 2 {
         "Hint: a die points at a trail one step from its peak — take that die."
     } else if m.ropes > 0 {
         "Hint: split roll — [Rope] climbs both trails ${m.left.to_str()} and ${m.right.to_str()} in one pitch."
@@ -738,7 +732,7 @@ update = |m, _pid, raw| {
         fresh(m.seed, m.level)
     } else if key == "next" {
         if m.phase != "in_progress" {
-            fresh(m.seed + 1, min_u64(5, m.level + 1))
+            fresh(m.seed + 1, RocNum.min_u64(5, m.level + 1))
         } else {
             { ..m, notice: "n" }
         }
@@ -883,7 +877,6 @@ number = |bytes, start, len|
 
 play : Model, Str -> Model
 play = |start, tape| Tape.play(start, tape, |m, key| update(m, 1, key))
-
 
 # Legacy snapshots are exactly "M1" + 4-digit seed offset + tape path and
 # restore unchanged. New state rides in an additive "~<level><notice>"

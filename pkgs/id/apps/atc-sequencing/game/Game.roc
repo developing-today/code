@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 import lib.RocText
 
@@ -401,15 +402,12 @@ buttons = |m| {
 first_key : List(Str) -> Str
 first_key = |keys| List.fold(keys, "", |found, k| if found != "" { found } else { k })
 
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a >= b { a } else { b }
-
 danger_line : Model -> Str
 danger_line = |m|
     if m.outcome != "in_progress" { "" }
     else {
         doomed = first_key(List.map_with_index(m.planes, |plane, i| {
-            earliest = max_u64(max_u64(m.ticks, plane.arrival), m.runway_free)
+            earliest = RocNum.max_u64(RocNum.max_u64(m.ticks, plane.arrival), m.runway_free)
             if !plane.landed and m.ticks < plane.fuel and earliest >= plane.fuel { key(i) } else { "" }
         }))
         urgent = first_key(List.map_with_index(m.planes, |plane, i|

@@ -1,3 +1,4 @@
+import lib.RocNum
 import overlay.Overlay
 import rng.Rng
 import json.JsonText
@@ -486,9 +487,6 @@ is_frontier_cell = |grid, x, y| {
     get_cell(grid, x, y) == cell_claimed and has_unclaimed_8neighbor(grid, x, y)
 }
 
-abs_diff_u64 : U64, U64 -> U64
-abs_diff_u64 = |a, b| if a >= b { a - b } else { b - a }
-
 snap_sparx_to_frontier : List(U8), Sparx -> Sparx
 snap_sparx_to_frontier = |grid, sp| {
     if is_frontier_cell(grid, sp.x, sp.y) {
@@ -511,7 +509,7 @@ find_nearest_frontier = |grid, tx, ty, i, best| {
         x = i % grid_w
         y = i / grid_w
         if is_frontier_cell(grid, x, y) {
-            d = abs_diff_u64(x, tx) + abs_diff_u64(y, ty)
+            d = RocNum.abs_diff(x, tx) + RocNum.abs_diff(y, ty)
             next_best = if !best.found or d < best.dist {
                 { found: Bool.True, x, y, dist: d }
             } else {
@@ -732,7 +730,7 @@ safe_respawn_coord = |sparx_list| {
         { x: 0, y: 1 },
     ]
     List.fold_until(candidates, { x: spawn_x, y: spawn_y }, |fallback, pos| {
-        near = List.any(sparx_list, |sp| abs_diff_u64(sp.x, pos.x) + abs_diff_u64(sp.y, pos.y) <= 1)
+        near = List.any(sparx_list, |sp| RocNum.abs_diff(sp.x, pos.x) + RocNum.abs_diff(sp.y, pos.y) <= 1)
         if !near { Break(pos) } else { Continue(fallback) }
     })
 }
@@ -798,7 +796,7 @@ grade_for_phase = |phase, score, stage| {
 }
 
 manhattan : U64, U64, U64, U64 -> U64
-manhattan = |ax, ay, bx, by| abs_diff_u64(ax, bx) + abs_diff_u64(ay, by)
+manhattan = |ax, ay, bx, by| RocNum.abs_diff(ax, bx) + RocNum.abs_diff(ay, by)
 
 min_dist_to_cell : List(U8), U8, U64, U64 -> U64
 min_dist_to_cell = |grid, want, tx, ty| min_dist_loop(grid, want, tx, ty, 0, 999)
@@ -1109,7 +1107,6 @@ step_player_repeat = |m, dx, dy, count| {
         }
     }
 }
-
 
 # ---------------------------------------------------------------------------
 # Command Parsing & Update

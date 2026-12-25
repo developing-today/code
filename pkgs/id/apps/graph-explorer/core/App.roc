@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Line
 import lib.RocJson
 import lib.Ui
@@ -957,12 +958,12 @@ challenge_max_from = |round, level, streak|
     if round > challenge_rounds {
         0
     } else {
-        (100 + (round - 1) * 50 + sat_sub(level, 1) * 50) + streak * 25 + challenge_max_from(round + 1, level, streak + 1)
+        (100 + (round - 1) * 50 + RocNum.sub_floor(level, 1) * 50) + streak * 25 + challenge_max_from(round + 1, level, streak + 1)
     }
 
 challenge_danger : Challenge -> Str
 challenge_danger = |ch|
-    if ch.phase == "playing" and ch.score + sat_sub(challenge_max_from(ch.round, ch.level, ch.streak), ch.penalty) < ch.goal {
+    if ch.phase == "playing" and ch.score + RocNum.sub_floor(challenge_max_from(ch.round, ch.level, ch.streak), ch.penalty) < ch.goal {
         " DANGER: goal out of reach even with perfect answers - play for the grade, or restart/off."
     } else if ch.phase == "playing" and ch.tries == 1 and ch.lives == 1 {
         " DANGER: last try and last life - a miss ends the run!"
@@ -1029,9 +1030,6 @@ challenge_locked = |model| {
     challenge_reply(model, ch, "challenge_locked", challenge_playing_lines(ch, head))
 }
 
-sat_sub : U64, U64 -> U64
-sat_sub = |a, b| if a >= b { a - b } else { 0 }
-
 clamp_u64 : U64, U64 -> U64
 clamp_u64 = |v, cap| if v > cap { cap } else { v }
 
@@ -1045,7 +1043,7 @@ challenge_question_for = |frame, level, round| {
     ring1 = List.len(List.keep_if(frame.nodes, |n| n.ring == 1))
     beyond_focus = List.len(List.keep_if(frame.nodes, |n| n.ring >= 1))
     tree_edges = List.len(List.keep_if(frame.edges, |e| e.is_tree))
-    non_tree = sat_sub(edges, tree_edges)
+    non_tree = RocNum.sub_floor(edges, tree_edges)
     more_sum = List.fold(frame.nodes, 0, |acc, n| acc + n.more)
     badge_sum = List.fold(frame.nodes, 0, |acc, n| acc + List.len(n.badges))
     angle_max = List.fold(frame.nodes, 0, |acc, n| if n.angle > acc { n.angle } else { acc })
@@ -1303,9 +1301,9 @@ apply_answer_value = |model, guess| {
         msg = "ERR: no_challenge - type challenge to start."
         challenge_reply(model, ch, "no_challenge", [msg, challenge_buttons(ch)])
     } else if guess == ch.answer {
-        base = 100 + sat_sub(ch.round, 1) * 50 + sat_sub(ch.level, 1) * 50
+        base = 100 + RocNum.sub_floor(ch.round, 1) * 50 + RocNum.sub_floor(ch.level, 1) * 50
         bonus = ch.streak * 25
-        award = sat_sub(base + bonus, ch.penalty)
+        award = RocNum.sub_floor(base + bonus, ch.penalty)
         next_streak = ch.streak + 1
         next_ch = {
             ..ch,
@@ -1313,18 +1311,18 @@ apply_answer_value = |model, guess| {
             streak: next_streak,
             best_streak: if next_streak > ch.best_streak { next_streak } else { ch.best_streak },
             correct: ch.correct + 1,
-            penalty: sat_sub(ch.penalty, base + bonus),
+            penalty: RocNum.sub_floor(ch.penalty, base + bonus),
         }
         head = "CORRECT +${U64.to_str(award)} points (base ${U64.to_str(base)} + streak bonus ${U64.to_str(bonus)} - hint penalty ${U64.to_str(ch.penalty)}) streak=${U64.to_str(next_streak)}"
         challenge_advance(model, next_ch, head)
     } else {
-        tries_left = sat_sub(ch.tries, 1)
+        tries_left = RocNum.sub_floor(ch.tries, 1)
         if tries_left > 0 {
             next_ch = { ..ch, tries: tries_left, streak: 0 }
             head = ["WRONG tries_left=${U64.to_str(tries_left)} lives=${U64.to_str(ch.lives)} streak reset.${challenge_danger(next_ch)}"]
             challenge_reply(model, next_ch, "", challenge_playing_lines(next_ch, head))
         } else {
-            lives_left = sat_sub(ch.lives, 1)
+            lives_left = RocNum.sub_floor(ch.lives, 1)
             failed_ch = { ..ch, tries: 0, lives: lives_left, streak: 0 }
             head = "WRONG round ${U64.to_str(ch.round)} failed - a life lost, lives_left=${U64.to_str(lives_left)}."
             if lives_left == 0 {
@@ -2141,10 +2139,10 @@ restore_challenge = |doc, frame| {
     if (phase == "playing" or phase == "won" or phase == "lost") and round >= 1 and round <= challenge_rounds and !(phase == "playing" and !frame.ok) {
         lives_raw = clamp_u64(RocJson.get_number_u64_or(doc, "ch_lives", 3), 3)
         tries_raw = clamp_u64(RocJson.get_number_u64_or(doc, "ch_tries", 3), 3)
-        correct_cap = if phase == "playing" { sat_sub(round, 1) } else { challenge_rounds }
+        correct_cap = if phase == "playing" { RocNum.sub_floor(round, 1) } else { challenge_rounds }
         correct = clamp_u64(RocJson.get_number_u64_or(doc, "ch_correct", 0), correct_cap)
         score_cap = if phase == "playing" {
-            sat_sub(challenge_max_from(1, level, 0), challenge_max_from(round, level, correct))
+            RocNum.sub_floor(challenge_max_from(1, level, 0), challenge_max_from(round, level, correct))
         } else {
             challenge_max_from(1, level, 0)
         }
