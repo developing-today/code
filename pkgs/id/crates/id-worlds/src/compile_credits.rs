@@ -126,7 +126,9 @@ impl Bucket {
         let missing = need - have;
         let per_day = i128::from(self.limits.refill_per_day) * 1000;
         let secs = (missing * i128::from(DAY_SECS) + per_day - 1) / per_day;
-        u64::try_from(secs).ok().map(|secs| now.saturating_add(secs))
+        u64::try_from(secs)
+            .ok()
+            .map(|secs| now.saturating_add(secs))
     }
 }
 
@@ -148,7 +150,7 @@ impl CreditLedger {
     /// balance, capped at the new size.
     pub fn set_limits(&mut self, author: impl Into<String>, limits: BucketLimits, now: u64) {
         let author = author.into();
-        let bucket = self.buckets.entry(author).or_insert(Bucket {
+        let bucket = self.buckets.entry(author).or_insert_with(|| Bucket {
             limits,
             milli: i128::from(limits.burst) * 1000,
             at: now,
@@ -252,7 +254,11 @@ mod tests {
         assert_eq!(ledger.admit("ann", 10, 0), Admission::Now);
         assert_eq!(ledger.admit("ann", 30, 0), Admission::At(20));
         assert_eq!(ledger.admit("ann", 30, 20), Admission::Now);
-        assert_eq!(ledger.balance_milli("ann", 1_000), Some(60_000), "refill stops at burst");
+        assert_eq!(
+            ledger.balance_milli("ann", 1_000),
+            Some(60_000),
+            "refill stops at burst"
+        );
     }
 
     #[test]
@@ -263,7 +269,11 @@ mod tests {
         assert_eq!(ledger.balance_milli("ann", 0), Some(-40_000));
         assert_eq!(ledger.admit("ann", 1, 0), Admission::At(41));
         assert_eq!(ledger.charge("ann", CompileResult::CacheHit, 5).credits, 0);
-        assert_eq!(ledger.balance_milli("ann", 5), Some(-35_000), "a hit costs nothing");
+        assert_eq!(
+            ledger.balance_milli("ann", 5),
+            Some(-35_000),
+            "a hit costs nothing"
+        );
     }
 
     #[test]
@@ -311,6 +321,10 @@ mod tests {
         assert_eq!(ledger.balance_milli("ann", 10), Some(5_000));
         ledger.charge("ann", CompileResult::Succeeded { cpu_ms: 20_000 }, 10);
         ledger.set_limits("ann", LIMITS, 10);
-        assert_eq!(ledger.balance_milli("ann", 10), Some(-15_000), "a raise does not forgive debt");
+        assert_eq!(
+            ledger.balance_milli("ann", 10),
+            Some(-15_000),
+            "a raise does not forgive debt"
+        );
     }
 }
