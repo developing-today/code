@@ -226,16 +226,31 @@ pub const fn min_purity_level_for_known_provider(name: &str) -> PurityLevel {
             PurityLevel::L1Pure
         }
 
-        // L3JournalPure (10): world-local journaled host events and read-only
-        // world/device/form metadata.
-        b"time.now" | b"time.tick" | b"random.u64" | b"players" | b"players.list"
-        | b"world.info" | b"device.info" | b"form.present" | b"form.result" | b"form.cancel" => {
-            PurityLevel::L3JournalPure
-        }
+        // L3JournalPure (18): world-local journaled host events, read-only
+        // world/device/form metadata, and deterministic fantasy-console
+        // framebuffer/input/cartridge/timer primitives.
+        b"time.now"
+        | b"time.tick"
+        | b"random.u64"
+        | b"players"
+        | b"players.list"
+        | b"world.info"
+        | b"device.info"
+        | b"form.present"
+        | b"form.result"
+        | b"form.cancel"
+        | b"display.framebuffer"
+        | b"input.gamepad"
+        | b"input.keypad"
+        | b"input.pointer"
+        | b"input.keyboard"
+        | b"program.cartridge"
+        | b"timer.delay"
+        | b"timer.sound" => PurityLevel::L3JournalPure,
 
-        // L4GraphContained (24): mutable world/graph/workspace state, Tier 1-3
+        // L4GraphContained (25): mutable world/graph/workspace state, Tier 1-3
         // layout introspection, sandbox filesystem, clipboard, notifications,
-        // stream posts, schedules, and cross-app bridges.
+        // stream posts, schedules, cross-app bridges, and cartridge save disk.
         b"chat.history"
         | b"chat.say"
         | b"records.read"
@@ -259,7 +274,8 @@ pub const fn min_purity_level_for_known_provider(name: &str) -> PurityLevel {
         | b"ipc.call"
         | b"ipc.subscribe"
         | b"layout.integrate"
-        | b"portal.send" => PurityLevel::L4GraphContained,
+        | b"portal.send"
+        | b"storage.disk" => PurityLevel::L4GraphContained,
 
         // L5FetchImpure (1): allowlisted, capture-recordable external HTTP fetch.
         b"http.fetch" => PurityLevel::L5FetchImpure,
@@ -290,7 +306,8 @@ const fn classify_known_provider(name: &str) -> PurityClass {
 
         // Ambient reads: presence, chat history, records, kv/blob reads,
         // world/device info, sensors, Tier 1-3 layout introspection,
-        // clipboard read, client file read, and sandbox read.
+        // clipboard read, client file read, sandbox read, and fantasy-console
+        // inputs/cartridge/timers.
         b"players"
         | b"players.list"
         | b"chat.history"
@@ -308,22 +325,30 @@ const fn classify_known_provider(name: &str) -> PurityClass {
         | b"layout.inspect.pages"
         | b"layout.inspect.background"
         | b"clipboard.read"
-        | b"fs.sandbox.read" => PurityClass::Impure(ImpurityKind::AmbientRead),
+        | b"fs.sandbox.read"
+        | b"input.gamepad"
+        | b"input.keypad"
+        | b"input.pointer"
+        | b"input.keyboard"
+        | b"program.cartridge"
+        | b"timer.delay"
+        | b"timer.sound" => PurityClass::Impure(ImpurityKind::AmbientRead),
 
         // State writes: chat, kv/blob mutation, scheduling, global stream,
-        // clipboard write, and sandbox write.
+        // clipboard write, sandbox write, and cartridge save disk.
         b"chat.say" | b"kv.set" | b"kv.delete" | b"blob.put" | b"blob.delete" | b"schedule.at"
-        | b"schedule.cancel" | b"stream.post" | b"clipboard.write" | b"fs.sandbox.write" => {
-            PurityClass::Impure(ImpurityKind::StateWrite)
-        }
+        | b"schedule.cancel" | b"stream.post" | b"clipboard.write" | b"fs.sandbox.write"
+        | b"storage.disk" => PurityClass::Impure(ImpurityKind::StateWrite),
 
         // External I/O: network, notifications, forms, speech synthesis,
-        // and sandboxed Python execution. A plain audio presentation
-        // surface is also external I/O, with no guest call endpoint.
+        // sandboxed Python execution, and fantasy-console display/audio/netplay.
+        // A plain audio presentation surface is also external I/O, with no guest
+        // call endpoint.
         b"http.fetch" | b"notify" | b"form.present" | b"form.result" | b"form.cancel"
         | b"speech.synthesize" | b"client.notify" | b"net.connect" | b"net.send" | b"net.close"
         | b"http.request" | b"ws.connect" | b"ws.send" | b"ws.close" | b"exec.python"
-        | b"AudioOut" => PurityClass::Impure(ImpurityKind::ExternalIo),
+        | b"AudioOut" | b"display.framebuffer" | b"audio.tone" | b"audio.beep"
+        | b"netplay.rollback" => PurityClass::Impure(ImpurityKind::ExternalIo),
 
         // Direct cross-app or cross-world bridge capabilities.
         b"ipc.call" | b"ipc.subscribe" | b"layout.integrate" | b"portal.send" => {
