@@ -1,4 +1,5 @@
 import lib.RocCap
+import lib.RocText
 import kit.Record
 import kit.Tape
 import rng.Rng
@@ -37,8 +38,7 @@ Game := {}.{
         update : Model, U64, Str -> Model,
         view : Model -> Str,
         layout : Model, U64, U64 -> Str,
-        records : Model -> Str,
-        wants : Model -> Str,
+        records : Model -> Str,        wants : Model -> Str,
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
@@ -164,7 +164,7 @@ start = |seed, difficulty| {
         seed: s, difficulty, rocks, towers: [], cursor: start_cursor, gold: start_gold, lives,
         wave: 0, launched: 0, spawned: 0, foes: [], beat: 0, kills: 0, running: Bool.False,
         dist: field(rocks), phase: "in_progress",
-        notice: "Build towers (X) beside the route (:), then F sends wave 1.", path: "",
+        notice: "Build towers ([Build]/X) beside the route (:), then [Wave]/F sends wave 1. [Level]/V changes difficulty before play.", path: "",
         paused: Bool.False, show_help: Bool.False,
     }
 }
@@ -213,6 +213,15 @@ points = |m| {
     bonus = if m.phase == "won" { 20 * m.lives + m.gold } else { 0 }
     10 * m.kills + bonus
 }
+
+## End-of-run grade from the score: a clean hold grades S, a rout grades D.
+grade : Model -> Str
+grade = |m|
+    if points(m) >= 600 { "S" }
+    else if points(m) >= 500 { "A" }
+    else if points(m) >= 400 { "B" }
+    else if points(m) >= 300 { "C" }
+    else { "D" }
 
 ## ---- building ------------------------------------------------------------------
 
@@ -297,17 +306,21 @@ tick = |m| {
     volley = List.fold(m.towers, { foes: entered, gold: m.gold, kills: m.kills }, |acc, t| shoot(acc, t, beat, m.dist))
     moved = { ..m, beat, foes: volley.foes, gold: volley.gold, kills: volley.kills, spawned, lives, path: "${m.path}." }
     if lives == 0 {
-        { ..moved, phase: "lost", notice: "The walkers broke through on wave ${m.wave.to_str()}. Reset to retry." }
+        ended = { ..moved, phase: "lost" }
+        { ..ended, notice: "The walkers broke through on wave ${m.wave.to_str()}. Grade ${grade(ended)} (${points(ended).to_str()} pts). [Next] new field, [Reset] retry." }
     } else if spawned == wave_size(m.wave) and List.is_empty(volley.foes) {
         pay = 5 + m.wave
         cleared = { ..moved, gold: moved.gold + pay, running: Bool.False }
         if m.wave == wave_count {
-            { ..cleared, phase: "won", notice: "WIN! All six waves held." }
+            ended = { ..cleared, phase: "won" }
+            { ..ended, notice: "WIN! All six waves held. Grade ${grade(ended)} (${points(ended).to_str()} pts). [Next] new field, [Reset] retry." }
         } else {
-            { ..cleared, notice: "Wave ${m.wave.to_str()} cleared, ${pay.to_str()} gold bonus. F sends wave ${(m.wave + 1).to_str()}." }
+            { ..cleared, notice: "Wave ${m.wave.to_str()} cleared, ${pay.to_str()} gold bonus. [Wave]/F sends wave ${(m.wave + 1).to_str()} (${wave_size(m.wave + 1).to_str()} walkers, ${health(m.difficulty, m.wave + 1).to_str()} HP each)." }
         }
     } else if walked.leaks > 0 {
         { ..moved, notice: "A walker got through. ${lives.to_str()} lives left." }
+    } else if volley.kills > m.kills {
+        { ..moved, notice: "Walker down, +3 gold. ${List.len(volley.foes).to_str()} on the field." }
     } else {
         moved
     }
@@ -332,7 +345,7 @@ sell = |m| {
 launch : Model -> Model
 launch = |m|
     if m.running {
-        m
+        { ..m, notice: "Wave ${m.wave.to_str()} is already running.", path: "${m.path}f" }
     } else {
         wave = m.wave + 1
         { ..m, wave, launched: m.beat, spawned: 0, running: Bool.True, notice: "Wave ${wave.to_str()} of 6: ${wave_size(wave).to_str()} walkers.", path: "${m.path}f" }
@@ -344,37 +357,61 @@ steer = |m, key| {
     y = m.cursor / columns
     room = if key == "w" { y > 0 } else if key == "s" { y < rows - 1 } else if key == "a" { x > 0 } else { x < columns - 1 }
     if !room {
-        m
+        { ..m, notice: "Edge of the field - the cursor stays put.", path: "${m.path}${key}" }
     } else {
         cursor = if key == "w" { m.cursor - columns } else if key == "s" { m.cursor + columns } else if key == "a" { m.cursor - 1 } else { m.cursor + 1 }
-        { ..m, cursor, path: "${m.path}${key}" }
+        moved = { ..m, cursor, path: "${m.path}${key}" }
+        { ..moved, notice: "Cursor on ${under_cursor(moved)}." }
     }
 }
 
 ## A run that has used every input slot times out.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost", notice: "Out of moves. Reset to retry." } } else { m }
+capped = |m|
+    if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path {
+        ended = { ..m, phase: "lost" }
+        { ..ended, notice: "Out of moves. Grade ${grade(ended)} (${points(ended).to_str()} pts). [Next] new field, [Reset] retry." }
+    } else {
+        m
+    }
+
+## A command matches any of its spellings. Input is lowercased first, so
+## every Buttons label works exactly as typed, bracketed or not, in any
+## case, and the text box / terminal drive the same commands as the deck.
+is_cmd : Str, List(Str) -> Bool
+is_cmd = |key, names| List.any(names, |name| name == key)
 
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" or key == "RESET" { start(m.seed, m.difficulty) }
-    else if key == "help" or key == "Help" or key == "HELP" or key == "?" { { ..m, show_help: !m.show_help } }
-    else if key == "next" and m.phase != "in_progress" { start(m.seed + 1, m.difficulty) }
-    else if m.phase != "in_progress" { m }
-    else if key == "p" or key == "P" { { ..m, paused: !m.paused } }
-    else if key == "pause" or key == "Pause" or key == "PAUSE" { { ..m, paused: Bool.True } }
-    else if key == "resume" or key == "Resume" or key == "RESUME" { { ..m, paused: Bool.False } }
-    else if m.paused { m }
-    else if RocCap.is_beat(key) { if m.running { capped(tick(m)) } else { m } }
-    else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
-    else if key == "w" or key == "up" { capped(steer({ ..m, show_help: Bool.False }, "w")) }
-    else if key == "a" or key == "left" { capped(steer({ ..m, show_help: Bool.False }, "a")) }
-    else if key == "s" or key == "down" { capped(steer({ ..m, show_help: Bool.False }, "s")) }
-    else if key == "d" or key == "right" { capped(steer({ ..m, show_help: Bool.False }, "d")) }
-    else if key == "x" or key == "build" { capped(build({ ..m, show_help: Bool.False, path: "${m.path}x" })) }
-    else if key == "z" or key == "sell" { capped(sell({ ..m, show_help: Bool.False, path: "${m.path}z" })) }
-    else if key == "f" or key == "wave" { capped(launch({ ..m, show_help: Bool.False })) }
-    else { m }
+update = |m, _pid, raw| {
+    key = RocText.lowercase(Str.trim(raw))
+    if is_cmd(key, ["reset", "restart", "retry", "[reset]", "[restart]", "[retry]"]) { start(m.seed, m.difficulty) }
+    else if is_cmd(key, ["help", "?", "h", "[help]", "[?]"]) { { ..m, show_help: !m.show_help } }
+    else if is_cmd(key, ["hint", "[hint]"]) { { ..m, notice: hint_text(m) } }
+    else if is_cmd(key, ["next", "new", "again", "[next]", "[new]"]) {
+        if m.phase != "in_progress" { start(m.seed + 1, m.difficulty) }
+        else { { ..m, notice: "[Next] unlocks when the run ends. [Reset] restarts this field now." } }
+    }
+    else if RocCap.is_beat(key) { if m.running and m.phase == "in_progress" and !m.paused { capped(tick(m)) } else { m } }
+    else if m.phase != "in_progress" { { ..m, notice: "Run over - [Next] deals a new field at this level, [Reset] retries this one, [Help] lists controls." } }
+    else if is_cmd(key, ["p", "[p]"]) { { ..m, paused: !m.paused } }
+    else if is_cmd(key, ["pause", "[pause]"]) { { ..m, paused: Bool.True } }
+    else if is_cmd(key, ["resume", "[resume]"]) {
+        if m.paused { { ..m, paused: Bool.False } } else { { ..m, notice: "Not paused - [Pause]/P pauses." } }
+    }
+    else if m.paused { { ..m, notice: "Paused - [Resume] to play, [Reset] to restart, [Help] for controls." } }
+    else if is_cmd(key, ["v", "level", "difficulty", "[v]", "[level]"]) {
+        if m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
+        else { { ..m, notice: "Level is locked once play starts - [Reset], then [Level] before moving." } }
+    }
+    else if is_cmd(key, ["w", "up", "north", "^", "[w]", "[up]"]) { capped(steer({ ..m, show_help: Bool.False }, "w")) }
+    else if is_cmd(key, ["a", "left", "west", "<", "[a]", "[left]"]) { capped(steer({ ..m, show_help: Bool.False }, "a")) }
+    else if is_cmd(key, ["s", "down", "south", "[s]", "[down]"]) { capped(steer({ ..m, show_help: Bool.False }, "s")) }
+    else if is_cmd(key, ["d", "right", "east", ">", "[d]", "[right]"]) { capped(steer({ ..m, show_help: Bool.False }, "d")) }
+    else if is_cmd(key, ["x", "build", "upgrade", "[x]", "[build]", "[upgrade]"]) { capped(build({ ..m, show_help: Bool.False, path: "${m.path}x" })) }
+    else if is_cmd(key, ["z", "sell", "[z]", "[sell]"]) { capped(sell({ ..m, show_help: Bool.False, path: "${m.path}z" })) }
+    else if is_cmd(key, ["f", "wave", "send", "launch", "[f]", "[wave]", "[send]"]) { capped(launch({ ..m, show_help: Bool.False })) }
+    else { { ..m, notice: "Unknown command '${key}'. Use the Buttons below, or [Help]." } }
+}
 
 wants : Model -> Str
 wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress" and !m.paused, 500)
@@ -413,16 +450,50 @@ under_cursor = |m| {
     else { "open ground, X builds for 10 gold" }
 }
 
+## Steps the closest walker still has to the exit gate.
+nearest_foe : Model -> U64
+nearest_foe = |m| List.fold(m.foes, far, |best, f| {
+    d = distance(m.dist, f.cell)
+    if d < best { d } else { best }
+})
+
+danger_text : Model -> Str
+danger_text = |m|
+    if m.phase == "won" { "DANGER: none - the field held." }
+    else if m.phase == "lost" { "DANGER: the gate fell on wave ${m.wave.to_str()}." }
+    else if nearest_foe(m) <= 3 { "DANGER: a walker is ${nearest_foe(m).to_str()} step(s) from the exit and you have ${m.lives.to_str()} lives - build or upgrade beside its route now." }
+    else if m.lives <= 3 { "DANGER: only ${m.lives.to_str()} lives left - the next leaks end the run." }
+    else if m.running { "DANGER: wave ${m.wave.to_str()} of 6, ${List.len(m.foes).to_str()} walkers on the field, ${(wave_size(m.wave) - m.spawned).to_str()} still to come (${health(m.difficulty, m.wave).to_str()} HP each)." }
+    else { "DANGER: wave ${(m.wave + 1).to_str()} of 6 brings ${wave_size(m.wave + 1).to_str()} walkers at ${health(m.difficulty, m.wave + 1).to_str()} HP each - each wave adds a walker and tougher HP." }
+
+hint_text : Model -> Str
+hint_text = |m|
+    if m.phase != "in_progress" { "[Next] deals a new field at this level; [Reset] retries this seed." }
+    else if m.paused { "[Resume] to keep playing; [Reset] restarts this field." }
+    else if List.is_empty(m.towers) and m.gold < tower_cost { "No towers and under 10 gold - [Wave]/F anyway: leaks cost lives, but the wave-clear bonus can fund a rebuild." }
+    else if List.is_empty(m.towers) { "Build beside the route (:) near the entry gate so towers fire longest - [Build]/X costs 10 gold and you can afford ${(m.gold / tower_cost).to_str()}." }
+    else if m.running and nearest_foe(m) <= 3 and m.gold >= tower_cost { "A walker is close to the exit: build or upgrade beside its route, or sell a distant tower ([Sell]/Z) to fund it." }
+    else if m.running { "Towers fire on their own and aim at the walker closest to the exit - you can still build, upgrade and sell mid-wave." }
+    else if m.gold >= 20 { "Between waves: a level 3 tower hits for 2 at range 2 (20 gold from level 2), then [Wave]/F when ready." }
+    else { "Kills pay 3 gold and clearing a wave pays 5 + wave. [Wave]/F when your towers are placed." }
+
+## State-aware deck row: every label works exactly as typed.
+buttons : Model -> Str
+buttons = |m|
+    if m.phase != "in_progress" { "Buttons: [Next] [Reset] [Hint] [Help]" }
+    else if m.paused { "Buttons: [Resume] [Reset] [Hint] [Help]" }
+    else if m.path == "" { "Buttons: [Up] [Down] [Left] [Right] [Build] [Sell] [Wave] [Level] [Pause] [Hint] [Reset] [Help]" }
+    else { "Buttons: [Up] [Down] [Left] [Right] [Build] [Sell] [Wave] [Pause] [Hint] [Reset] [Help]" }
+
 view : Model -> Str
 view = |m| {
     paused_note = if m.paused { "  PAUSED" } else { "" }
-    head = "TOWER DEFENSE  ${level_name(m)}  ${points(m).to_str()} pts${paused_note}\nWave ${m.wave.to_str()} of 6  Gold ${m.gold.to_str()}  Lives ${m.lives.to_str()}  Walkers ${List.len(m.foes).to_str()}"
-    status = if m.paused { "PAUSED  [Resume] P/resume  [Reset] reset  [Help] ?" } else { m.notice }
-    help_line = if m.show_help { "\nHelp: WASD/arrows move cursor, X build/upgrade, Z sell, F send wave, V level before play, P pause, ? help, reset restarts." } else { "" }
-    hint = if m.phase != "in_progress" { "[Next] new field  [Reset] retry  [Help] ?" }
-        else if m.path == "" { "[<][^][v][>] cursor  [Build] X  [Sell] Z  [Wave] F  V level before play  P pause  ? help" }
-        else { "[<][^][v][>] cursor  [Build] X  [Sell] Z  [Wave] F  P pause  ? help" }
-    "${head}\n${board(m)}\nCursor on ${under_cursor(m)}.\n${status}${help_line}\n${hint}"
+    grade_note = if m.phase != "in_progress" { "  Grade ${grade(m)}" } else { "" }
+    head = "TOWER DEFENSE  ${level_name(m)}  ${points(m).to_str()} pts${grade_note}${paused_note}\nWave ${m.wave.to_str()} of 6  Gold ${m.gold.to_str()}  Lives ${m.lives.to_str()}  Walkers ${List.len(m.foes).to_str()}"
+    goal = "GOAL: Hold all 6 waves - a walker through the right gate costs a life and 0 lives loses. Each wave adds a walker and tougher HP; grade S at 600+ pts."
+    status = if m.paused { "PAUSED - ${m.notice}" } else { m.notice }
+    help_line = if m.show_help { "\nHelp: [Up]/[Down]/[Left]/[Right] or WASD/arrows move cursor, [Build]/X build or upgrade, [Sell]/Z sell for half, [Wave]/F send wave, [Level]/V level before play, [Pause]/P pause, [Hint] advice, [Reset] restart, [Next] new field after the run. Commands are case-insensitive, brackets optional." } else { "" }
+    "${head}\n${goal}\n${board(m)}\nCursor on ${under_cursor(m)}.\n${status}${help_line}\n${danger_text(m)}\nHINT: ${hint_text(m)}\n${buttons(m)}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -446,7 +517,9 @@ tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, k
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore rebuilds the rocks, towers, walkers and score.
-# TD2 preserves paused state without altering path.
+# TD2 preserves paused state without altering path. Wall bumps and repeat
+# wave sends are taped too, so their rejection notices replay; unknown or
+# paused/game-over notices are transient and never enter the tape.
 snapshot : Model -> Str
 snapshot = |m| Tape.write(if m.paused { "TD2" } else { "TD1" }, m.seed, m.difficulty, m.path)
 
@@ -503,7 +576,7 @@ expect {
     harder = play(init(0), "v")
     harder.difficulty == 3 and harder.lives == 5 and health(3, 2) == 6 and health(1, 2) == 3 and pace(1) == 3 and play(harder, "xv").difficulty == 3 and play(init(0), "vvv") == init(0)
 }
-expect update(play(init(0), route_zero), 1, "reset") == init(0) and update(play(init(0), route_zero), 1, "x") == play(init(0), route_zero)
+expect update(play(init(0), route_zero), 1, "reset") == init(0) and Str.contains(update(play(init(0), route_zero), 1, "x").notice, "[Next]") and update(play(init(0), route_zero), 1, "x").phase == "won"
 expect restore(snapshot(play(init(5), "v"))) == play(init(5), "v") and restore("${snapshot(play(init(0), "x"))}q") == init(0)
 expect restore("TD1104") == init(0) and restore("TD1002") == init(0) and restore("TD1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and wants(init(0)) == RocCap.beat_subscription(Bool.False, 500)
@@ -516,7 +589,7 @@ expect {
 }
 expect play(init(0), "xxz").gold == 20 and play(init(0), "z").notice == "No tower here to sell."
 expect update(init(0), 1, "up") == update(init(0), 1, "w") and update(init(0), 1, "build") == update(init(0), 1, "x")
-expect update(play(init(0), route_zero), 1, "next") == start(1, 2) and update(init(0), 1, "next") == init(0)
+expect update(play(init(0), route_zero), 1, "next") == start(1, 2) and Str.contains(update(init(0), 1, "next").notice, "unlocks") and update(init(0), 1, "next").path == ""
 
 # Oracle: pause freezes ticks/cursor/build/sell/wave and drops time.tick without
 # altering path, round-trips via TD2 snapshot, rejects forged won TD2, and help toggles.
@@ -537,8 +610,10 @@ expect {
         and !untoggled.paused
         and update(paused, 1, "tick") == paused
         and update(paused, 1, "{\"cap\":\"time.tick\"}") == paused
-        and update(paused, 1, "x") == paused
-        and update(paused, 1, "a") == paused
+        and Str.contains(update(paused, 1, "x").notice, "Paused")
+        and update(paused, 1, "x").path == paused.path
+        and Str.contains(update(paused, 1, "a").notice, "Paused")
+        and update(paused, 1, "a").cursor == paused.cursor
         and !Str.contains(wants(paused), "time.tick")
         and Str.contains(wants(running), "time.tick:500")
         and Str.contains(view(paused), "PAUSED")
@@ -551,5 +626,63 @@ expect {
         and restore(forged_won) == init(0)
         and restore("TD2102q") == init(0)
         and update(paused, 1, "reset") == init(0)
-        and update(out, 1, "pause") == out
+        and Str.contains(update(out, 1, "pause").notice, "Run over")
+        and update(out, 1, "pause").phase == "won"
 }
+
+# Arcade pass: lose to completion with no towers (leaks drain 10 lives by
+# wave 3), grade D, and Next/Reset keep the chosen level.
+expect {
+    routed = play(init(0), "f${dots(40)}f${dots(40)}f${dots(40)}")
+    routed.phase == "lost" and routed.wave == 3 and routed.lives == 0 and routed.kills == 0
+        and routed.gold == 43 and routed.beat == 74 and points(routed) == 0 and grade(routed) == "D"
+        and Str.contains(view(routed), "Grade D")
+        and Str.contains(view(routed), "Buttons: [Next] [Reset] [Hint] [Help]")
+        and update(routed, 1, "NEXT") == start(1, 2)
+        and restore(snapshot(routed)) == routed
+}
+expect {
+    held = play(init(0), route_zero)
+    hard_held = play(start(0, 3), route_zero)
+    grade(held) == "S"
+        and Str.contains(view(held), "GOAL:")
+        and Str.contains(view(held), "DANGER: none")
+        and hard_held.phase == "won" and hard_held.lives == 4 and points(hard_held) == 535 and grade(hard_held) == "A"
+        and update(hard_held, 1, "[Next]") == start(1, 3)
+        and update(play(start(0, 3), "x"), 1, "Reset") == start(0, 3)
+}
+# Every Buttons label works exactly as typed; capitals, brackets and word
+# aliases drive the same commands as the single letters.
+expect update(init(0), 1, "[Build]") == update(init(0), 1, "x")
+    and update(init(0), 1, "BUILD") == update(init(0), 1, "x")
+    and update(init(0), 1, "[Wave]") == update(init(0), 1, "f")
+    and update(init(0), 1, "W") == update(init(0), 1, "w")
+    and update(init(0), 1, "[Up]") == update(init(0), 1, "w")
+    and update(init(0), 1, "Left") == update(init(0), 1, "a")
+    and update(init(0), 1, "[Level]") == update(init(0), 1, "v")
+    and update(play(init(0), "x"), 1, "[Sell]") == update(play(init(0), "x"), 1, "z")
+    and update(init(0), 1, "[Pause]").paused
+    and Str.contains(update(init(0), 1, "[Hint]").notice, "Build beside the route")
+# No silent rejections: unknown words, wall bumps, double wave, late level
+# and stray resume all explain themselves; taped ones replay from snapshot.
+expect {
+    unknown = update(init(0), 1, "jump")
+    bumped = play(init(0), "aaaaaa")
+    doubled = play(init(0), "ff")
+    Str.contains(unknown.notice, "Unknown command 'jump'")
+        and unknown.path == "" and unknown.cursor == init(0).cursor and unknown.gold == start_gold
+        and bumped.cursor == 11 and Str.contains(bumped.notice, "Edge of the field")
+        and restore(snapshot(bumped)) == bumped
+        and Str.contains(doubled.notice, "already running") and doubled.wave == 1
+        and restore(snapshot(doubled)) == doubled
+        and Str.contains(update(play(init(0), "x"), 1, "Level").notice, "locked")
+        and Str.contains(update(init(0), 1, "resume").notice, "Not paused")
+}
+# State-aware deck and danger/hint lines.
+expect Str.contains(view(init(0)), "GOAL:")
+    and Str.contains(view(init(0)), "DANGER: wave 1 of 6 brings 4 walkers")
+    and Str.contains(view(init(0)), "HINT:")
+    and Str.contains(view(init(0)), "Buttons: [Up] [Down] [Left] [Right] [Build] [Sell] [Wave] [Level]")
+    and !Str.contains(view(play(init(0), "x")), "[Level]")
+    and !Str.contains(view(update(play(init(0), "f."), 1, "pause")), "[Build]")
+    and Str.contains(view(play(init(0), "f${dots(20)}")), "DANGER:")
