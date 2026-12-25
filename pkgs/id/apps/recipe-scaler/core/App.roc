@@ -42,7 +42,11 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try an example")}\n${buttons_line(model)}"
+layout = |model, _w, _h| {
+    data = panel(model)
+    # Render the controls inside the document. Records stay calculator-only.
+    Panel.with_help({ ..data, lines: List.append(data.lines, buttons_line(model)) }, "Try an example")
+}
 
 stdio_view : Model -> Str
 stdio_view = |model| {

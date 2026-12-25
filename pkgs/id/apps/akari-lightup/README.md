@@ -26,28 +26,41 @@ notice). Coordinates use row letters `A`–`G` and column digits `1`–`7`:
   `toggle`/`place`/`space`/`enter`.
 - `hint` names the first cell that disagrees with the unique answer and says
   why (dark cells it would light, a hungry or overfilled wall, glare), for
-  50 score; asking again about the same cell in the same attempt is free.
+  50 score **and one move** — never free, even at score 0, and a hint can
+  spend the last move and lose. At most **3 distinct hinted cells per
+  puzzle**; asking again about the same cell is free, and `reset` does not
+  refund hint debt (same puzzle), so hints cannot be farmed through resets.
+  `hint B3` is junk (`ERROR:`), not a targeted oracle.
 - `undo` (or `u`) takes back the last change and refunds its move; it also
   reopens a solved puzzle and recovers an out-of-moves attempt.
 - `next`/`new` (or `skip`/`continue`/`deal`): after a win, a fresh puzzle one
   level harder (cap 9); after running out of moves, the same puzzle retried
   one level easier (floor 1); mid-game, a skip to a fresh puzzle at the same
-  level.
+  level costing 100 score and a grade penalty (recorded as `skip`).
 - `reset` (or `restart`) restarts the *current* puzzle at the *current*
-  level, clearing marks, moves, and hint charges.
+  level, clearing marks and moves — but not hint debt, and each reset counts
+  against the win grade.
 - `help`/`rules` and `status`/`score`/`goal`/`par` explain the goal and the
   current position.
 
-Every rejected press answers with a notice instead of silence — a wall cell,
-an already-set mark, an empty undo, unrecognised input, a click off the grid,
-or a change attempted after solving/running out of moves — and moves the
-cursor to the cell in question. Only empty input and non-click pointer
-traffic stay silent. The view carries a goal line (white cells, par, budget,
-moves left) and a status line that reads `on track`, `DANGER` with reasons
-(glare, overfilled or starved walls, stranded dark cells, a nearly spent
-budget), `SOLVED`, or `OUT OF MOVES`; the button row follows the state
-(`[Next] [Reset] [Undo]` once solved, `[Undo] [Next] [Reset]` once out of
-moves).
+Every rejected press answers loudly instead of silence — junk input, a wall
+cell, an already-set mark, an empty undo, and an exhausted hint limit get an
+`ERROR:` notice with zero mark/move change; a change attempted after
+solving/running out of moves is refused too. Only empty input and non-click
+pointer traffic stay silent. The view carries a goal line (white cells, par,
+budget, moves left) and a status line that reads `on track`, `DANGER` with
+reasons (glare, overfilled or starved walls, stranded dark cells, a nearly
+spent budget), `SOLVED`, or `OUT OF MOVES`. The verbatim, state-aware
+`Buttons:` row matches typed commands exactly: while solving
+`Buttons: [<] [^] [v] [>] [Bulb] [Mark] [Clear] [Hint] [Undo] [Next] [Reset]`
+(arrows move the cursor, Bulb/Mark/Clear act on it), once solved
+`Buttons: [Next] [Reset] [Undo]`, once out of moves
+`Buttons: [Undo] [Next] [Reset]`.
+
+Winning earns an **S–F grade**: spare moves past the answer's bulb count,
+plus two per hint, one per reset of the puzzle, and two per skipped puzzle
+(S ≤ 1, A ≤ 4, B ≤ 8, C ≤ 12, D ≤ 16, else F). S is reachable by placing
+only the bulbs with at most one spare move and no hints, resets, or skips.
 
 The board shows walls as their numbers, bulbs as `@` (or `!` when a bulb
 shines on another), lit cells as `+`, no-bulb marks as `x` and dark cells as
@@ -69,7 +82,7 @@ is the one that was kept.
 
 `records()` emits JSON containing `app_id`, `seed`, `puzzle`, `walls`, `cells`,
 `lit`, `white`, `glare`, `walls_right`, `moves`, `level`, `par`, `budget`,
-`moves_left`, `cursor`, `hints_used`, `score`, `won`, `lost`, `message`,
+`moves_left`, `cursor`, `hints_used`, `hints_left`, `skips`, `resets`, `grade`, `score`, `won`, `lost`, `message`,
 `board`, `hash`, `history_length`, and `app_result` (`app_id`,
 `result_kind: "puzzle"`, `players: ["player"]`,
 `outcome: "won" | "lost" | "in_progress"`, `summary`). The answer never
@@ -105,6 +118,9 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/akari-lightup/program/build.sh
 node pkgs/id/apps/akari-lightup/test-web.mjs
 ```
 
-`test-web.mjs` plays random sessions on five seeds, places the hidden bulbs to
-win, deals new puzzles and tries illegal input, comparing the browser build
-with an independent JavaScript port, solver included, after every command.
+`test-web.mjs` is a lockstep JavaScript port of `game/Game.roc` (level,
+budget, cursor, hints, grade, buttons, messages, records, and view included):
+it plays random sessions on five seeds — bulbs, marks, cursor buttons, hints,
+resets, skips, junk, and clicks — places the hidden bulbs to win, escalates,
+and tries illegal input, comparing the browser build with the port after
+every command.

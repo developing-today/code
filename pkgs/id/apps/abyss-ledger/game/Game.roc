@@ -127,6 +127,8 @@ Model : {
     overlay : Overlay.Timeline,
     run_frames : List(Overlay.Frame),
     seen_ghost_attempts : List(U64),
+    hint_debt : U64,
+    confirm_reset : Bool,
     cmd_log : List(Str),
 }
 
@@ -904,6 +906,8 @@ fresh_run = |base_seed, run_seed, run_number, cid, heat_level, ledger, profile, 
         overlay,
         run_frames: [{ tick: 0, x: U64.to_i64_wrap(start_x), y: U64.to_i64_wrap(start_y), state: "floor_1" }],
         seen_ghost_attempts: [],
+        hint_debt: 0,
+        confirm_reset: Bool.False,
         cmd_log,
     }
     sync_max_hp(populate_floor(shell, 1))
@@ -919,12 +923,29 @@ score : Model -> U64
 score = |m| {
     depth_pts = sat_sub(m.floor, 1) * 120
     clear_pts = if m.phase == "won" { 500 } else { 0 }
-    raw = depth_pts + m.bounty + m.xp + m.gold + m.kills * 25 + clear_pts
+    # Hint debt is deducted even when earned later, so hints are never
+    # free at score 0; it is capped where it accrues (see update_core).
+    raw = sat_sub(depth_pts + m.bounty + m.xp + m.gold + m.kills * 25 + clear_pts, m.hint_debt)
     match Progression.apply_score_multiplier(raw, m.heat_level) {
         Ok(scaled) => scaled
         Err(_) => raw
     }
 }
+
+# S-F grade for a finished run. Every band is reachable: a lean clear
+# earns S/A/B/C by score, a deep fall D, a mid fall E, an early fall or
+# any shallow abandon F (quitting never out-grades dying deep).
+grade_for : Str, U64, U64 -> Str
+grade_for = |phase, floor, pts|
+    if phase == "won" {
+        if pts >= 2200 { "S" } else if pts >= 1700 { "A" } else if pts >= 1200 { "B" } else { "C" }
+    } else if phase == "lost" and floor >= 8 {
+        "D"
+    } else if (phase == "lost" and floor >= 4) or (phase == "abandoned" and floor >= 8) {
+        "E"
+    } else {
+        "F"
+    }
 
 push_frame : Model -> Model
 push_frame = |m| {
@@ -947,7 +968,15 @@ push_frame = |m| {
 
 finalize_attempt : Model, RunHistory.Outcome, Str -> Model
 finalize_attempt = |m, outcome, cause| {
-    final_score = score(m)
+    phase_str0 = match outcome {
+        Cleared => "won"
+        Failed => "lost"
+        Abandoned => "abandoned"
+    }
+    # Score as the finished run (the clear bonus keys off phase == "won",
+    # which is not set yet on m, so it used to vanish from the ledger).
+    final_score = score({ ..m, phase: phase_str0 })
+    grade = grade_for(phase_str0, m.floor, final_score)
     rec = RunHistory.record(m.ledger, {
         player_id: "p1",
         seed: m.run_seed,
@@ -993,11 +1022,7 @@ finalize_attempt = |m, outcome, cause| {
         outcome: ov_outcome,
     }
     next_overlay = Overlay.add_attempt(m.overlay, ov_attempt)
-    phase_str = match outcome {
-        Cleared => "won"
-        Failed => "lost"
-        Abandoned => "abandoned"
-    }
+    phase_str = phase_str0
     {
         ..m,
         phase: phase_str,
@@ -1006,9 +1031,9 @@ finalize_attempt = |m, outcome, cause| {
         profile: prof2,
         overlay: next_overlay,
         notice: match outcome {
-            Cleared => "VICTORY! Abyss sealed. +${shards.to_str()} shards. Type 'next' for a new run (same class/heat)."
-            Failed => "FALLEN to ${cause} on F${m.floor.to_str()}. Ghost recorded! +${shards.to_str()} shards. Type 'next' to retry (same class/heat)."
-            Abandoned => "Run abandoned on F${m.floor.to_str()}. +${shards.to_str()} shards. Type 'next' for a new run."
+            Cleared => "VICTORY! Abyss sealed. Grade ${grade} (${final_score.to_str()} pts). +${shards.to_str()} shards. 'next' escalates: same class, heat +1 (cap 20)."
+            Failed => "FALLEN to ${cause} on F${m.floor.to_str()}. Grade ${grade} (${final_score.to_str()} pts). Ghost recorded! +${shards.to_str()} shards. Type 'next' to retry (same class/heat)."
+            Abandoned => "Run abandoned on F${m.floor.to_str()}. Grade ${grade} (${final_score.to_str()} pts). +${shards.to_str()} shards. Type 'next' for a new run."
         },
     }
 }
@@ -1766,8 +1791,12 @@ do_reset = |m| {
     }
     next_seed = Progression.next_word(logged.run_seed)
     next_num = logged.run_number + 1
-    fresh = fresh_run(logged.base_seed, next_seed, next_num, logged.class_id, logged.heat_level, logged.ledger, logged.profile, logged.overlay, logged.npc.reputation, logged.cmd_log)
-    { ..fresh, notice: "Run #${next_num.to_str()} — ${class_label(logged.class_id)} H${logged.heat_level.to_str()} kept; ledger, ghosts and shards kept. Goal: clear F${max_floor.to_str()} (ward: 2 kills per floor, then >)." }
+    # Escalation: clearing the abyss raises the heat for the next run
+    # (cap 20); a fall or abandon retries at the same heat.
+    next_heat = if logged.phase == "won" and logged.heat_level < 20 { logged.heat_level + 1 } else { logged.heat_level }
+    fresh = fresh_run(logged.base_seed, next_seed, next_num, logged.class_id, next_heat, logged.ledger, logged.profile, logged.overlay, logged.npc.reputation, logged.cmd_log)
+    heat_note = if next_heat != logged.heat_level { "heat escalated H${logged.heat_level.to_str()} -> H${next_heat.to_str()}" } else { "${class_label(logged.class_id)} H${next_heat.to_str()} kept" }
+    { ..fresh, notice: "Run #${next_num.to_str()} — ${class_label(logged.class_id)}, ${heat_note}; ledger, ghosts and shards kept. GOAL: clear F${max_floor.to_str()} (ward: 2 kills per floor, then >)." }
 }
 
 # =============================================================================
@@ -1820,13 +1849,20 @@ advance_turn = |m| {
 }
 
 update_core : Model, Str -> Model
-update_core = |m, raw_line| {
+update_core = |m_in, raw_line| {
     line = lower_ascii(Str.trim(Line.sanitize(raw_line)))
     cmd = split_pair(line)
+    # Any command other than reset itself disarms a pending reset confirm.
+    m = if cmd.verb == "reset" or cmd.verb == "restart" or cmd.verb == "new" { m_in } else { { ..m_in, confirm_reset: Bool.False } }
+    arg_verbs = ["class", "heat", "unlock", "use", "equip", "unequip", "drop", "buy"]
+    known_verbs = List.concat(arg_verbs, ["noop", "next", "again", "continue", "hint", "reset", "restart", "new", "inv", "i", "bag", "inventory", "map", "look", "l", "shop", "quests", "q", "ghosts", "ledger", "stats", "perks", "help", "?", "menu", "controls", "abandon", "w", "up", "north", "s", "down", "south", "a", "left", "west", "d", "right", "east", "y", "u", "b", "n", "x", "wait", "f", "skill", "z", "heal", "potion", "descend", "stairs", ">", "talk"])
     if line == "" or cmd.verb == "noop" {
         { ..m, notice: "Empty command — try 'help', 'hint', or WASD to move." }
     } else if cmd.extra {
-        { ..m, notice: "Too many words: '${line}'. One verb plus at most one argument (try 'help')." }
+        { ..m, notice: "ERROR: too many words: '${line}'. One verb plus at most one argument (try 'help'). Nothing changed." }
+    } else if cmd.arg != "" and List.any(known_verbs, |v| v == cmd.verb) and !List.any(arg_verbs, |v| v == cmd.verb) {
+        # e.g. "w junk" / "reset junk" used to silently move / wipe the run.
+        { ..m, notice: "ERROR: '${cmd.verb}' takes no argument (got '${cmd.arg}'). Nothing changed." }
     } else if cmd.verb == "next" or cmd.verb == "again" or cmd.verb == "continue" {
         if m.phase != "in_progress" {
             apart(m, do_reset)
@@ -1834,9 +1870,18 @@ update_core = |m, raw_line| {
             { ..m, notice: "Run still live — 'hint' for the next step, 'reset' abandons this run." }
         }
     } else if cmd.verb == "hint" {
-        { ..m, panel: Map, notice: hint_text(m) }
+        if m.phase == "in_progress" {
+            debt = if m.hint_debt + 15 > 150 { 150.U64 } else { m.hint_debt + 15 }
+            { ..m, panel: Map, hint_debt: debt, notice: "${hint_text(m)} (hint debt ${debt.to_str()}/150 pts, deducted from score)" }
+        } else {
+            { ..m, panel: Map, notice: hint_text(m) }
+        }
     } else if cmd.verb == "reset" or cmd.verb == "restart" or cmd.verb == "new" {
-        apart(m, do_reset)
+        if m.phase == "in_progress" and m.turns > 0 and !m.confirm_reset {
+            { ..m, confirm_reset: Bool.True, notice: "Reset abandons this live run (F${m.floor.to_str()}, ${score(m).to_str()} pts, no shards). Press [reset] again to confirm; any other command cancels." }
+        } else {
+            apart(m, do_reset)
+        }
     } else if cmd.verb == "class" {
         apart(m, |x| do_class(x, cmd.arg))
     } else if cmd.verb == "heat" {
@@ -1906,7 +1951,7 @@ update_core = |m, raw_line| {
     } else if cmd.verb == "buy" {
         apart(m, |x| do_buy(x, cmd.arg))
     } else {
-        { ..m, notice: "Unknown command '${cmd.verb}'. Try 'help'." }
+        { ..m, notice: "ERROR: unknown command '${cmd.verb}'. Nothing changed. Try 'help'." }
     }
 }
 
@@ -2102,7 +2147,7 @@ render_panel = |m| match m.panel {
         "RUN HISTORY: ${st.total_runs.to_str()} runs (${st.wins.to_str()}W/${st.losses.to_str()}L/${st.abandoned.to_str()}A) Streak ${st.current_streak.to_str()}/${st.best_streak.to_str()} Deep F${st.deepest_floor.to_str()} Best ${st.best_score.to_str()} Nemesis: ${st.top_nemesis}\nSHARDS: ${m.profile.currency.to_str()} | Max Heat: ${m.profile.max_ascension.to_str()} | Unlocks: ${perks}\nCatalog: iron_heart(40) swift_boots(50) gilded_ledger(60) arcane_well(60) echo_blade(80) soul_aegis(80) deep_sight(100)"
     }
     Help =>
-        "Goal: clear F10. Each floor: slay 2 (ward), beat any boss B, step on > (or descend beside it).\nWASD/arrows move & bump-attack, y/u/b/n diagonals | x/wait | f/skill | z/heal tonic | use ether/ward\nclass warden|arcanist|scout|artificer | heat 0..20 | unlock <perk> (turn 0 / between runs)\ninv/bag | equip <idx> | unequip <slot> | drop <idx> | talk | shop | buy <id> (beside M)\nquests/q | ghosts | ledger/stats/perks | hint | abandon | next (after run) | reset\nCommands are case-insensitive; walls/warded stairs/missing items cost no turn."
+        "Goal: clear F10. Each floor: slay 2 (ward), beat any boss B, step on > (or descend beside it).\nWASD/arrows move & bump-attack, y/u/b/n diagonals | x/wait | f/skill | z/heal tonic | use ether/ward\nclass warden|arcanist|scout|artificer | heat 0..20 | unlock <perk> (turn 0 / between runs)\ninv/bag | equip <idx> | unequip <slot> | drop <idx> | talk | shop | buy <id> (beside M)\nquests/q | ghosts | ledger/stats/perks | hint | abandon | next (after run) | reset\nhint costs 15 pts of score debt (cap 150). Reset mid-run asks twice. Clearing raises heat +1 on next. Finished runs grade S-F.\nCommands are case-insensitive; walls/warded stairs/missing items cost no turn."
 }
 
 direction_text : Model, U64, U64 -> Str
@@ -2160,11 +2205,11 @@ danger_line = |m| {
                 } else if foe.dist <= 1 {
                     "DANGER: ${foe.name} is adjacent and will strike — bump to attack, 'skill', or step away."
                 } else if foe.dist <= 3 {
-                    "Danger: ${foe.name} ${foe.dist.to_str()} tile(s) ${direction_text(m, foe.x, foe.y)} and closing."
+                    "DANGER: ${foe.name} ${foe.dist.to_str()} tile(s) ${direction_text(m, foe.x, foe.y)} and closing."
                 } else if foe.dist == 999 {
-                    "Danger: no foes left on F${m.floor.to_str()} — the way to > is clear."
+                    "DANGER: no foes left on F${m.floor.to_str()} — the way to > is clear."
                 } else {
-                    "Danger: nearest foe ${foe.name} ${foe.dist.to_str()} tiles away."
+                    "DANGER: nearest foe ${foe.name} ${foe.dist.to_str()} tiles away."
                 }
         }
     }
@@ -2175,8 +2220,18 @@ view = |m| {
     header = "ABYSS LEDGER  F${m.floor.to_str()}/${max_floor.to_str()} (${m.biome})  ${class_label(m.class_id)}  H${m.heat_level.to_str()}  Run#${m.run_number.to_str()}"
     vitals = "HP ${m.health.hp.to_str()}/${m.health.max_hp.to_str()}  SHD ${m.health.shield.to_str()}  MP ${m.health.mana.to_str()}  ST ${m.health.stamina.to_str()}  ATK ${effective_attack(m).to_str()}  DEF ${effective_defense(m).to_str()}  G ${m.gold.to_str()}  Pts ${score(m).to_str()}"
     body = render_panel(m)
-    goal = "Goal: descend to F${max_floor.to_str()} and clear it · ward kills ${sat_sub(m.kills, m.kills_at_floor_start).to_str()}/2 · stairs > at (${stairs_x.to_str()},${stairs_y.to_str()})${if m.health.hp * 4 <= m.health.max_hp and m.phase == "in_progress" { " · LOW HP — Z tonic or retreat" } else { "" }}"
-    footer = "[w] [a] [s] [d] [skill] [wait] [z] [inv] [hint] [help] [next] [reset]  (z=tonic; y/u/b/n diagonals; text box: shop quests ledger class heat buy descend)"
+    goal = "GOAL: descend to F${max_floor.to_str()} and clear it · ward kills ${sat_sub(m.kills, m.kills_at_floor_start).to_str()}/2 · stairs > at (${stairs_x.to_str()},${stairs_y.to_str()})${if m.health.hp * 4 <= m.health.max_hp and m.phase == "in_progress" { " · LOW HP — [z] tonic or retreat" } else { "" }}${if m.hint_debt > 0 { " · hint debt ${m.hint_debt.to_str()}" } else { "" }}${if m.phase != "in_progress" { " · GRADE ${grade_for(m.phase, m.floor, score(m))} (${score(m).to_str()} pts)" } else { "" }}"
+    # Verbatim state-aware buttons: only commands valid right now, spelled
+    # exactly as the text box / Quake terminal accepts them.
+    footer = if m.phase != "in_progress" {
+        "Buttons: [next] [ledger] [quests] [help] [reset]"
+    } else {
+        tonic_btn = if Inventory.count_by_id(m.inv, "tonic") > 0 and m.health.hp < m.health.max_hp { " [z]" } else { "" }
+        stairs_btn = if manhattan(m.px, m.py, stairs_x, stairs_y) == 1 { " [descend]" } else { "" }
+        talk_btn = if near_merchant(m) { " [talk] [shop]" } else { "" }
+        setup_row = if m.turns == 0 { "\nButtons: [class warden] [class arcanist] [class scout] [class artificer] [heat 0] [heat 5] [heat 10]" } else { "" }
+        "Buttons: [w] [a] [s] [d] [y] [u] [b] [n] [skill] [wait]${tonic_btn}${stairs_btn}${talk_btn} [inv] [hint] [help] [reset]${setup_row}"
+    }
     "${header}\n${vitals}\n${goal}\n${danger_line(m)}\n${body}\n${m.notice}\n${footer}"
 }
 
@@ -2184,7 +2239,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
 overlay_for_records : Model -> Overlay.Timeline
 overlay_for_records = |m|
@@ -2232,6 +2287,8 @@ records = |m| {
         "\"xp\":${m.xp.to_str()}",
         "\"shards\":${m.profile.currency.to_str()}",
         "\"score\":${pts}",
+        "\"grade\":\"${grade_for(m.phase, m.floor, score(m))}\"",
+        "\"hint_debt\":${m.hint_debt.to_str()}",
         "\"phase\":\"${m.phase}\"",
         "\"boss_active\":${boss_active}",
         "\"boss_phase\":${boss_phase}",
@@ -2422,7 +2479,7 @@ expect {
 expect {
     m0 = init(77)
     diag = update(m0, 1, "n")
-    Str.contains(view(m0), "[skill]") and Str.contains(view(m0), "Goal: descend") and
+    Str.contains(view(m0), "[skill]") and Str.contains(view(m0), "GOAL: descend") and Str.contains(view(m0), "Buttons: [w]") and !Str.contains(view(m0), "[next]") and
         Str.contains(view(m0), "ward kills") and
         (diag.px != m0.px or diag.py != m0.py or diag.total_ticks != m0.total_ticks)
 }
@@ -2436,9 +2493,10 @@ expect {
     won.phase == "won" and Str.contains(won.notice, "next") and
         Str.contains(view(won), "Run over") and
         again.phase == "in_progress" and again.floor == 1 and
-        again.class_id == Scout and again.heat_level == 3 and
+        again.class_id == Scout and again.heat_level == 4 and
         RunHistory.compute_stats(again.ledger).wins == 1 and
-        Str.contains(again.notice, "scout H3 kept")
+        Str.contains(won.notice, "Grade ") and
+        Str.contains(again.notice, "heat escalated H3 -> H4")
 }
 
 # Lose played to completion: poison ticks the last HP away on wait, then
@@ -2471,12 +2529,53 @@ expect {
     live_next = update(m0, 1, "next")
     wall.turns == m0.turns and Str.contains(wall.notice, "Wall") and
         capped.panel == Help and
-        extra.turns == m0.turns and extra.px == m0.px and Str.contains(extra.notice, "Too many words") and
+        extra.turns == m0.turns and extra.px == m0.px and Str.contains(extra.notice, "ERROR: too many words") and
         Str.contains(empty.notice, "Empty command") and restore(snapshot(empty)) == empty and
         Str.contains(hinted.notice, "Hint:") and hinted.turns == m0.turns and
         Str.contains(far_stairs.notice, "Stairs >") and far_stairs.turns == m0.turns and
         full_tonic.turns == m0.turns and
             Inventory.count_by_id(full_tonic.inv, "tonic") == Inventory.count_by_id(m0.inv, "tonic") and
         live_next.phase == "in_progress" and Str.contains(live_next.notice, "still live") and
-        Str.contains(view(m0), "Danger:") and Str.contains(view(m0), "[hint]")
+        Str.contains(view(m0), "DANGER:") and Str.contains(view(m0), "[hint]")
+}
+
+# Lane YL: hint debt (capped, never free), loud junk rejection with zero
+# state change, two-press reset, state-aware Buttons, grades, escalation cap.
+expect {
+    m0 = init(77)
+    h1 = update(m0, 1, "hint")
+    h_many = run_cmds(m0, List.repeat("hint", 20))
+    junk_move = update(m0, 1, "w junk")
+    junk_reset = update(m0, 1, "reset junk")
+    unknown = update(m0, 1, "frobnicate")
+    h1.hint_debt == 15 and h1.turns == m0.turns and
+        h_many.hint_debt == 150 and
+        junk_move.px == m0.px and junk_move.turns == m0.turns and Str.contains(junk_move.notice, "ERROR:") and
+        junk_reset.run_number == m0.run_number and Str.contains(junk_reset.notice, "ERROR:") and
+        unknown.turns == m0.turns and Str.contains(unknown.notice, "ERROR: unknown") and
+        Str.contains(view(m0), "Buttons: [class warden]") and
+        wants(m0) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+}
+expect {
+    m0 = update(init(77), 1, "d")
+    armed = update(m0, 1, "reset")
+    disarmed = update(armed, 1, "hint")
+    rearmed = update(disarmed, 1, "reset")
+    done = update(rearmed, 1, "reset")
+    m0.turns == 1 and armed.phase == "in_progress" and armed.run_number == m0.run_number and
+        Str.contains(armed.notice, "again to confirm") and
+        !disarmed.confirm_reset and
+        done.phase == "in_progress" and done.run_number == m0.run_number + 1 and
+        RunHistory.compute_stats(done.ledger).abandoned == 1 and
+        restore(snapshot(done)) == done
+}
+expect {
+    rich_win = finalize_attempt({ ..init(42), floor: 10, kills: 40, gold: 600, xp: 400, bounty: 300 }, Cleared, "")
+    early_fall = finalize_attempt(init(7), Failed, "Crypt Rat")
+    capped = update({ ..init(42), phase: "won", heat_level: 20 }, 1, "next")
+    Str.contains(rich_win.notice, "Grade S") and
+        Str.contains(early_fall.notice, "Grade F") and
+        Str.contains(view(rich_win), "GRADE S") and
+        Str.contains(view(rich_win), "Buttons: [next]") and
+        capped.heat_level == 20 and capped.phase == "in_progress"
 }

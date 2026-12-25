@@ -50,7 +50,7 @@ public class AppSession0544zTest {
         assertFalse(session.confirmedSignedOut);
         assertEquals("Account\n#1234cafe", session.label);
         assertEquals("#1234cafe", session.accountTag());
-        assertNull(session.userId());
+        assertEquals(VALID_USER_ID, session.userId());
 
         assertSame(AppSession.UNVERIFIED, AppSession.signedInForUserId(null));
         assertSame(AppSession.UNVERIFIED, AppSession.signedInForUserId("u-short"));

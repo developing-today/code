@@ -58,7 +58,11 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Str.concat(Str.concat(Panel.with_help(panel(model), "GOAL: clear 8 rounds. DANGER: 5 attempts/round, 3 fails = GAME OVER. Try challenge or split 42.50 3 18"), "\n"), button_row(model))
+layout = |model, _w, _h| {
+    data = panel(model)
+    # Render the controls inside the document. Records stay calculator-only.
+    Panel.with_help({ ..data, lines: List.append(data.lines, button_row(model)) }, "GOAL: clear 8 rounds. DANGER: 5 attempts/round, 3 fails = GAME OVER. Try challenge or split 42.50 3 18")
+}
 
 stdio_view : Model -> Str
 stdio_view = |model| {
