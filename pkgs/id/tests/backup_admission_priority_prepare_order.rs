@@ -1,5 +1,11 @@
 //! Deterministic PrepareHook priority ordering oracle for BackupAdmission
 //! (P-ING-06, issue #10192).
+//!
+//! ABI boundary note: pure Rust integration test for `BackupAdmission` and
+//! `AdmissionPipeline` `PrepareHook` priority ordering. Exports no FFI
+//! symbols or Roc host shims; host ABI contracts live in
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`.
 
 #![allow(
     clippy::unwrap_used,
