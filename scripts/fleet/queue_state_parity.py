@@ -514,6 +514,34 @@ def compare_worker_identity(
     }
 
 
+def compare_worker_session_assignment_identity(
+    d1_worker_ids: list[str], turso_worker_ids: list[str]
+) -> dict[str, object]:
+    """Compare worker-session assignment keys without comparing session values."""
+    if any(
+        not isinstance(value, str) or not value
+        for value in (*d1_worker_ids, *turso_worker_ids)
+    ):
+        raise ParityError(
+            "worker session assignment query returned an invalid primary key"
+        )
+    d1, turso = set(d1_worker_ids), set(turso_worker_ids)
+    if len(d1) != len(d1_worker_ids) or len(turso) != len(turso_worker_ids):
+        raise ParityError(
+            "worker session assignment query returned a duplicate primary key"
+        )
+    return {
+        "table": "worker_session_assignments",
+        "key": "worker_id",
+        "d1_rows": len(d1),
+        "turso_rows": len(turso),
+        "shared_keys": len(d1 & turso),
+        "d1_only_keys": len(d1 - turso),
+        "turso_only_keys": len(turso - d1),
+        "values_compared": False,
+    }
+
+
 def _worker_ids_from_d1(rows: list[dict[str, object]]) -> list[str]:
     worker_ids = [row.get("worker_id") for row in rows]
     if any(not isinstance(value, str) or not value for value in worker_ids):
@@ -782,13 +810,28 @@ def build_report(
         )
     else:
         worker_identity = None
+    if (
+        "worker_session_assignments" in d1_names
+        and "worker_session_assignments" in turso_names
+    ):
+        assignment_worker_id_sql = (
+            "SELECT worker_id FROM worker_session_assignments ORDER BY worker_id"
+        )
+        worker_session_assignment_identity = compare_worker_session_assignment_identity(
+            _worker_ids_from_d1(_read_d1(assignment_worker_id_sql, d1_token, post)),
+            _worker_ids_from_turso(
+                _read_turso(assignment_worker_id_sql, turso_token, post)
+            ),
+        )
+    else:
+        worker_session_assignment_identity = None
     return {
         "checked_at": checked_at
         or datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "read_only": True,
         "d1_database_id": D1_DATABASE_ID,
         "turso_database": TURSO_DATABASE,
-        "interpretation": "Counts plus task, lease, lane and worker key overlap only; neither proves row-content parity or authorizes copying or deleting rows.",
+        "interpretation": "Counts plus task, lease, lane, worker and worker-session assignment key overlap only; neither proves row-content parity or authorizes copying or deleting rows.",
         "d1_tables": len(d1_names),
         "turso_tables": len(turso_names),
         "count_query_chunk": COUNT_QUERY_CHUNK,
@@ -799,6 +842,7 @@ def build_report(
         "lease_identity": lease_identity,
         "lane_identity": lane_identity,
         "worker_identity": worker_identity,
+        "worker_session_assignment_identity": worker_session_assignment_identity,
         "summary": summary,
     }
 

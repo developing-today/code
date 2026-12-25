@@ -317,6 +317,56 @@ class CompareWorkerIdentityTests(unittest.TestCase):
             parity._worker_ids_from_turso([[None]])
 
 
+class CompareWorkerSessionAssignmentIdentityTests(unittest.TestCase):
+    def test_worker_session_assignment_keys_are_exact_and_count_balanced(self):
+        actual = parity.compare_worker_session_assignment_identity(
+            ["a", "b", "c"], ["b", "c", "d"]
+        )
+        self.assertEqual(
+            actual,
+            {
+                "table": "worker_session_assignments",
+                "key": "worker_id",
+                "d1_rows": 3,
+                "turso_rows": 3,
+                "shared_keys": 2,
+                "d1_only_keys": 1,
+                "turso_only_keys": 1,
+                "values_compared": False,
+            },
+        )
+        self.assertEqual(
+            actual["d1_rows"] - actual["turso_rows"],
+            actual["d1_only_keys"] - actual["turso_only_keys"],
+        )
+
+    def test_worker_session_assignment_key_delta_holds_for_all_small_sets(self):
+        from itertools import combinations
+
+        keys = ("a", "b", "c")
+        subsets = [
+            list(combo)
+            for size in range(len(keys) + 1)
+            for combo in combinations(keys, size)
+        ]
+        for d1_ids in subsets:
+            for turso_ids in subsets:
+                with self.subTest(d1=d1_ids, turso=turso_ids):
+                    result = parity.compare_worker_session_assignment_identity(
+                        d1_ids, turso_ids
+                    )
+                    self.assertEqual(
+                        result["d1_rows"] - result["turso_rows"],
+                        result["d1_only_keys"] - result["turso_only_keys"],
+                    )
+
+    def test_duplicate_or_empty_worker_session_assignment_keys_are_rejected(self):
+        with self.assertRaises(parity.ParityError):
+            parity.compare_worker_session_assignment_identity(["a", "a"], ["a"])
+        with self.assertRaises(parity.ParityError):
+            parity.compare_worker_session_assignment_identity([""], [])
+
+
 class CompareLaneIdentityTests(unittest.TestCase):
     def test_exact_lane_key_membership_accounts_for_row_counts(self):
         actual = parity.compare_lane_identity(["a", "b", "c"], ["b", "c", "d"])
@@ -419,9 +469,17 @@ class MainTests(unittest.TestCase):
             parity.D1_TOKEN_SECRET: "D1-PRIVATE-TOKEN",
             parity.TURSO_TOKEN_SECRET: "TURSO-PRIVATE-TOKEN",
         }
-        tables = ["lanes", "leases", "repo_task_lane_ledger", "tasks", "workers"]
+        tables = [
+            "lanes",
+            "leases",
+            "repo_task_lane_ledger",
+            "tasks",
+            "workers",
+            "worker_session_assignments",
+        ]
         lane_ids = {"d1": ["lane-a", "lane-b"], "turso": ["lane-b"]}
         worker_ids = {"d1": ["worker-a", "worker-b"], "turso": ["worker-b", "worker-c"]}
+        assignment_worker_ids = {"d1": ["worker-a", "worker-b"], "turso": ["worker-b"]}
         d1_keys = {
             "leases": [4, 6],
             "repo_task_lane_ledger": [1, 2, 4, 6],
@@ -438,6 +496,7 @@ class MainTests(unittest.TestCase):
             "repo_task_lane_ledger": 4,
             "tasks": 4,
             "workers": 2,
+            "worker_session_assignments": 2,
         }
 
         def secret_get(name):
@@ -455,7 +514,12 @@ class MainTests(unittest.TestCase):
                             "result": {
                                 "rows": [
                                     [
-                                        {"type": "integer", "value": str(value)}
+                                        {
+                                            "type": "text"
+                                            if isinstance(value, str)
+                                            else "integer",
+                                            "value": str(value),
+                                        }
                                         for value in row
                                     ]
                                     for row in rows
@@ -478,6 +542,11 @@ class MainTests(unittest.TestCase):
                 keys = lane_ids["d1" if is_d1 else "turso"]
                 if is_d1:
                     return d1_response([{"lane_id": key} for key in keys])
+                return turso_response([[key] for key in keys])
+            if "SELECT worker_id FROM worker_session_assignments" in sql:
+                keys = assignment_worker_ids["d1" if is_d1 else "turso"]
+                if is_d1:
+                    return d1_response([{"worker_id": key} for key in keys])
                 return turso_response([[key] for key in keys])
             if "SELECT worker_id" in sql:
                 keys = worker_ids["d1" if is_d1 else "turso"]
@@ -564,6 +633,19 @@ class MainTests(unittest.TestCase):
                 "shared_keys": 1,
                 "d1_only_keys": 1,
                 "turso_only_keys": 1,
+                "values_compared": False,
+            },
+        )
+        self.assertEqual(
+            report["worker_session_assignment_identity"],
+            {
+                "table": "worker_session_assignments",
+                "key": "worker_id",
+                "d1_rows": 2,
+                "turso_rows": 1,
+                "shared_keys": 1,
+                "d1_only_keys": 1,
+                "turso_only_keys": 0,
                 "values_compared": False,
             },
         )
