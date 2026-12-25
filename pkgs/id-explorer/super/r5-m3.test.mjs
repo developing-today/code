@@ -1678,7 +1678,7 @@ test('R5-M3 i6 • super/hotel.css overrides community/appearance.css light them
 
   // Verify dark-surface base rules, low-specificity textarea inheritance, active links, and focus outlines.
   assert.match(hotelCss, /html\[data-id-theme\]\[data-id-theme\]\s*\{[^}]*color-scheme:\s*dark;[^}]*background-color:\s*#18132c;[^}]*color:\s*#fff3d8;/s)
-  assert.match(hotelCss, /html\[data-id-theme\] body\[data-shell-mode="super"\],\s*html\[data-id-theme\]\[data-id-theme\] body\s*\{[^}]*--ink:\s*#18132c;[^}]*background-color:\s*#18132c;[^}]*color:\s*#fff3d8;/s)
+  assert.match(hotelCss.replace(/\s+/g, ' '), /html\[data-id-theme\] body\[data-shell-mode="super"\],\s*html\[data-id-theme\]\[data-id-theme\] body\s*\{[^}]*--ink:\s*#18132c;[^}]*background-color:\s*#18132c;[^}]*color:\s*#fff3d8;/s)
   assert.match(hotelCss, /^button,\s*input,\s*select,\s*textarea,\s*a\s*\{[^}]*font:\s*inherit;[^}]*color:\s*inherit;/m)
   assert.match(hotelCss, /:where\(button:active, \.active, \.control-prefs > div button:last-child, \.cabinet-scores button\[aria-pressed="true"\]\)\s*\{[^}]*color:\s*#18132c;/s)
   assert.match(hotelCss, /html\[data-id-theme\] body\[data-shell-mode="super"\] a:not\(\.button, \.logo, \.brand, \.primary, \.home, \.active\):where\(:not\(#id-appearance \*\)\),\s*html\[data-id-theme\]\[data-id-theme\] body a:not\(\.button, \.logo, \.brand, \.primary, \.home, \.active\):where\(:not\(#id-appearance \*\)\)\s*\{[^}]*color:\s*var\(--mint\);/s)
