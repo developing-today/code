@@ -2,7 +2,7 @@
 
 - Batch: `21513-b693` (Track H: `H916-H918`)
 - Issues: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- Primary Source: [RFC 9783](https://www.rfc-editor.org/info/rfc9783/) -- *Arm's Platform Security Architecture (PSA) Attestation Token* (H. Tschofenig, S. Frost, M. Brossard, A. Shaw, T. Fossati, Independent Submission Stream, June 2025, Informational)
+- Primary Source: [RFC 9783](https://www.rfc-editor.org/info/rfc9783/) -- _Arm's Platform Security Architecture (PSA) Attestation Token_ (H. Tschofenig, S. Frost, M. Brossard, A. Shaw, T. Fossati, Independent Submission Stream, June 2025, Informational)
 
 ## 1. Scope and PSA Attester Architecture
 
@@ -13,18 +13,18 @@ RFC 9783 specifies the wire syntax, claim semantics, CBOR/COSE encoding, and ver
 
 ## 2. Normative Claims and Legacy Mapping
 
-| Claim | New Key | Legacy (`PSA_IOT_PROFILE_1`) | Presence | Constraints |
-|---|---|---|---|---|
-| Nonce (EAT `nonce`) | `10` | `-75008` | MUST | Single byte string of `32`, `48`, or `64` bytes (no array notation) |
-| Instance ID (EAT `ueid`) | `256` | `-75009` | MUST | Exactly `33` bytes: leading `0x01` (`RAND`) + 32-byte IAK unique ID |
-| Profile Definition (`eat_profile`) | `265` | `-75000` | MUST | URI string; `tag:psacertified.org,2023:psa#tfm` for TF-M profile |
-| Boot Seed (EAT `bootseed`) | `268` | `-75004` | MAY | Variable length `8..32` bytes (optional in new profile) |
-| Client ID (`psa-client-id`) | `2394` | `-75001` | MUST | Signed int: negative (`-2147483648..-1`) = NSPE, positive (`1..2147483647`) = SPE; `0` forbidden |
-| Security Lifecycle (`psa-security-lifecycle`) | `2395` | `-75002` | MUST | `major[15:8]` + `minor[7:0]`: Unknown (`0x00xx`), Assembly/Test (`0x10xx`), Provisioning (`0x20xx`), Secured (`0x30xx`), Non-PSA RoT Debug (`0x40xx`), Recoverable Debug (`0x50xx`), Decommissioned (`0x60xx`) |
-| Implementation ID (`psa-implementation-id`) | `2396` | `-75003` | MUST | `32`-byte hardware assembly identifier of immutable PSA RoT |
-| Certification Reference (`psa-certification-reference`) | `2398` | `-75005` | MAY | String matching `[0-9]{13}-[0-9]{5}` (EAN-13+5; upgraded from EAN-13) |
-| Software Components (`psa-software-components`) | `2399` | `-75006` | MUST | Non-empty array of maps: `measurement-type` (`1`, e.g., `BL`/`PRoT`/`ARoT`/`App`/`TS` + optional `_CONFIG`), `measurement-value` (`2`, MUST, `>= 256`-bit hash), `version` (`4`), `signer-id` (`5`, MUST), `measurement-desc` (`6`, Named Information Hash string) |
-| Verification Service Indicator (`psa-verification-service-indicator`) | `2400` | `-75010` | MAY | Text hint (typically URL); Relying Party MUST only contact pre-configured trusted verifiers |
+| Claim                                                                 | New Key | Legacy (`PSA_IOT_PROFILE_1`) | Presence | Constraints                                                                                                                                                                                                                                                        |
+| --------------------------------------------------------------------- | ------- | ---------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Nonce (EAT `nonce`)                                                   | `10`    | `-75008`                     | MUST     | Single byte string of `32`, `48`, or `64` bytes (no array notation)                                                                                                                                                                                                |
+| Instance ID (EAT `ueid`)                                              | `256`   | `-75009`                     | MUST     | Exactly `33` bytes: leading `0x01` (`RAND`) + 32-byte IAK unique ID                                                                                                                                                                                                |
+| Profile Definition (`eat_profile`)                                    | `265`   | `-75000`                     | MUST     | URI string; `tag:psacertified.org,2023:psa#tfm` for TF-M profile                                                                                                                                                                                                   |
+| Boot Seed (EAT `bootseed`)                                            | `268`   | `-75004`                     | MAY      | Variable length `8..32` bytes (optional in new profile)                                                                                                                                                                                                            |
+| Client ID (`psa-client-id`)                                           | `2394`  | `-75001`                     | MUST     | Signed int: negative (`-2147483648..-1`) = NSPE, positive (`1..2147483647`) = SPE; `0` forbidden                                                                                                                                                                   |
+| Security Lifecycle (`psa-security-lifecycle`)                         | `2395`  | `-75002`                     | MUST     | `major[15:8]` + `minor[7:0]`: Unknown (`0x00xx`), Assembly/Test (`0x10xx`), Provisioning (`0x20xx`), Secured (`0x30xx`), Non-PSA RoT Debug (`0x40xx`), Recoverable Debug (`0x50xx`), Decommissioned (`0x60xx`)                                                     |
+| Implementation ID (`psa-implementation-id`)                           | `2396`  | `-75003`                     | MUST     | `32`-byte hardware assembly identifier of immutable PSA RoT                                                                                                                                                                                                        |
+| Certification Reference (`psa-certification-reference`)               | `2398`  | `-75005`                     | MAY      | String matching `[0-9]{13}-[0-9]{5}` (EAN-13+5; upgraded from EAN-13)                                                                                                                                                                                              |
+| Software Components (`psa-software-components`)                       | `2399`  | `-75006`                     | MUST     | Non-empty array of maps: `measurement-type` (`1`, e.g., `BL`/`PRoT`/`ARoT`/`App`/`TS` + optional `_CONFIG`), `measurement-value` (`2`, MUST, `>= 256`-bit hash), `version` (`4`), `signer-id` (`5`, MUST), `measurement-desc` (`6`, Named Information Hash string) |
+| Verification Service Indicator (`psa-verification-service-indicator`) | `2400`  | `-75010`                     | MAY      | Text hint (typically URL); Relying Party MUST only contact pre-configured trusted verifiers                                                                                                                                                                        |
 
 - The legacy "No Software Measurements" claim is retired. Verifiers are RECOMMENDED to accept both `PSA_IOT_PROFILE_1` and `tag:psacertified.org,2023:psa#tfm` during migration.
 

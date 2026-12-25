@@ -2,20 +2,20 @@
 
 - Batch: `21513-b692` (Track A: `A916-A918`)
 - Issues: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- Primary Source: [RFC 9776 / STD 100](https://www.rfc-editor.org/info/rfc9776/) -- *Internet Group Management Protocol, Version 3* (B. Haberman, Ed., IETF PIM WG, March 2025, Internet Standard; updates RFC 2236, obsoletes RFC 3376)
-- Related IANA Registry Policy: [RFC 9778 / BCP 57](https://www.rfc-editor.org/info/rfc9778/) (*IANA Considerations for Internet Group Management Protocols*, March 2025)
+- Primary Source: [RFC 9776 / STD 100](https://www.rfc-editor.org/info/rfc9776/) -- _Internet Group Management Protocol, Version 3_ (B. Haberman, Ed., IETF PIM WG, March 2025, Internet Standard; updates RFC 2236, obsoletes RFC 3376)
+- Related IANA Registry Policy: [RFC 9778 / BCP 57](https://www.rfc-editor.org/info/rfc9778/) (_IANA Considerations for Internet Group Management Protocols_, March 2025)
 
 ## 1. Scope and Transport Framing
 
 IGMPv3 governs IPv4 multicast group membership signaling between hosts and neighboring multicast routers, adding source-specific filtering (`INCLUDE` and `EXCLUDE` modes) to support Source-Specific Multicast (SSM) and Any-Source Multicast (ASM) while incorporating verified errata from RFC 3376 (Appendix C: Errata 4375, 1501, 7339, 6725, and 5562).
 
-| Field / Requirement | Normative Value |
-|---|---|
-| IPv4 Protocol Number | `2` (IGMP) |
-| IPv4 TTL | `1` (routers and hosts MUST discard or ignore non-local hop counts as specified) |
-| IPv4 Type of Service / Precedence | IP Precedence `0xc0` (Internetwork Control) |
-| IPv4 Options | IP Router Alert Option (RFC 2113) MUST be included in all IGMPv3 messages |
-| Checksum | Standard 16-bit one's complement sum over the entire IGMP message |
+| Field / Requirement               | Normative Value                                                                  |
+| --------------------------------- | -------------------------------------------------------------------------------- |
+| IPv4 Protocol Number              | `2` (IGMP)                                                                       |
+| IPv4 TTL                          | `1` (routers and hosts MUST discard or ignore non-local hop counts as specified) |
+| IPv4 Type of Service / Precedence | IP Precedence `0xc0` (Internetwork Control)                                      |
+| IPv4 Options                      | IP Router Alert Option (RFC 2113) MUST be included in all IGMPv3 messages        |
+| Checksum                          | Standard 16-bit one's complement sum over the entire IGMP message                |
 
 ## 2. Host Service Interface and Per-Interface State Derivation
 
@@ -34,6 +34,7 @@ Hosts expose the multicast service interface:
 ### 3.1 Membership Query (`Type = 0x11`)
 
 Sent by multicast routers to elicit membership state:
+
 - **General Query**: Destination `224.0.0.1`, Group Address `0.0.0.0`, Number of Sources `0`.
 - **Group-Specific Query**: Destination equals the queried multicast group, Number of Sources `0`.
 - **Group-and-Source-Specific Query**: Destination equals the queried multicast group, Number of Sources `N > 0`.
@@ -60,27 +61,27 @@ Sent by multicast routers to elicit membership state:
 
 ## 4. Legacy Interoperability (IGMPv1 / IGMPv2)
 
-| Received Query Condition | Interpreted Version |
-|---|---|
-| Length == 8 octets and `Max Resp Code == 0` | IGMPv1 (`0x12` Report) |
+| Received Query Condition                    | Interpreted Version                        |
+| ------------------------------------------- | ------------------------------------------ |
+| Length == 8 octets and `Max Resp Code == 0` | IGMPv1 (`0x12` Report)                     |
 | Length == 8 octets and `Max Resp Code != 0` | IGMPv2 (`0x16` Report, `0x17` Leave Group) |
-| Length >= 12 octets | IGMPv3 (`0x22` Report) |
+| Length >= 12 octets                         | IGMPv3 (`0x22` Report)                     |
 
 - **Host Compatibility Mode**: Tracked per interface; falls back to IGMPv1 or IGMPv2 upon receiving an older Query and reverts to IGMPv3 when the Older Version Querier Present Timer expires.
 - **Group Compatibility Mode (Router)**: Tracked per `(interface, group)` so a single legacy member downgrades only that group to IGMPv1/v2 semantics without disabling IGMPv3 for other groups on the same link.
 
 ## 5. Default Protocol Timers and Variables
 
-| Variable | Default Value | Normative Constraints |
-|---|---|---|
-| `Robustness Variable (RV)` | `2` | MUST NOT be `0`; SHOULD NOT be `1` |
-| `Query Interval (QI)` | `125` s | Interval between General Queries |
-| `Query Response Interval (QRI)` | `100` (`10` s) | MUST be less than `QI` |
-| `Group Membership Interval (GMI)` | `(RV * QI) + 2 * QRI` | Note: updated from RFC 3376 errata to `2 * QRI` |
-| `Last Member Query Interval (LMQI)` | `10` (`1` s) | In 1/10-second units |
-| `Last Member Query Count (LMQC)` | `RV` (`2`) | Retransmission count for group/source queries |
-| `Last Member Query Time (LMQT)` | `LMQI * LMQC` | Wait duration before pruning unconfirmed state |
-| `Unsolicited Report Interval` | `1` s | Maximum delay between state-change report retransmissions |
+| Variable                            | Default Value         | Normative Constraints                                     |
+| ----------------------------------- | --------------------- | --------------------------------------------------------- |
+| `Robustness Variable (RV)`          | `2`                   | MUST NOT be `0`; SHOULD NOT be `1`                        |
+| `Query Interval (QI)`               | `125` s               | Interval between General Queries                          |
+| `Query Response Interval (QRI)`     | `100` (`10` s)        | MUST be less than `QI`                                    |
+| `Group Membership Interval (GMI)`   | `(RV * QI) + 2 * QRI` | Note: updated from RFC 3376 errata to `2 * QRI`           |
+| `Last Member Query Interval (LMQI)` | `10` (`1` s)          | In 1/10-second units                                      |
+| `Last Member Query Count (LMQC)`    | `RV` (`2`)            | Retransmission count for group/source queries             |
+| `Last Member Query Time (LMQT)`     | `LMQI * LMQC`         | Wait duration before pruning unconfirmed state            |
+| `Unsolicited Report Interval`       | `1` s                 | Maximum delay between state-change report retransmissions |
 
 ## 6. Conformance Checklist and Implementation Invariants
 
