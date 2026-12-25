@@ -1205,7 +1205,7 @@ expect {
     near_win = { ..base, maze: { ..base.maze, tiles: cleared_tiles } }
     victory = apply_move(near_win, Maze.Direction.East)
     victory.stage == 5 and victory.phase == "won" and victory.banked_score == 310 and
-        total_score(victory) == 310 and same_model(update(victory, 1, "next"), victory)
+        total_score(victory) == 310 and update(victory, 1, "next").phase == "playing" and update(victory, 1, "next").stage == 1 and total_score(update(victory, 1, "next")) == 310
 }
 
 # 18. Oracle: "retry" commits active attempt with cause "retry", resets stage lives/pellets, preserves best_score and timeline.
@@ -1337,5 +1337,5 @@ expect {
     looped = update(won, 1, "next")
     looped.phase == "playing" and looped.stage == 1 and looped.lives == 3 and
     total_score(looped) == 1234 and Str.contains(view(won), "[Next] new loop") and
-    update(init(0), 1, "next") == init(0)
+    same_model(update(init(0), 1, "next"), init(0))
 }
