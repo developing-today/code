@@ -199,11 +199,63 @@ test("HTML inventory matches all 20 pkgs/id-explorer entrypoints", () => {
   assert.deepEqual(found, EXPECTED_HTML_FILES);
 });
 
+const VOID_HTML_TAGS = new Set([
+  "area",
+  "base",
+  "br",
+  "col",
+  "embed",
+  "hr",
+  "img",
+  "input",
+  "link",
+  "meta",
+  "param",
+  "source",
+  "track",
+  "wbr",
+]);
+
+function parseElementTree(html) {
+  const cleaned = stripHtmlNonMarkup(html);
+  const stack = [];
+  const elements = [];
+  const tokenRe = /<\/([a-zA-Z][a-zA-Z0-9-]*)\s*>|<([a-zA-Z][a-zA-Z0-9-]*)(\s[^>]*?)?(\/?)>/g;
+  let m;
+  while ((m = tokenRe.exec(cleaned)) !== null) {
+    if (m[1]) {
+      const closeTag = m[1].toLowerCase();
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i].tag === closeTag) {
+          stack.length = i;
+          break;
+        }
+      }
+      continue;
+    }
+    const tag = m[2].toLowerCase();
+    const attrs = parseAttributes(m[3] ?? "");
+    const selfClosing = m[4] === "/" || VOID_HTML_TAGS.has(tag);
+    const node = {
+      tag,
+      attrs,
+      ancestors: [...stack],
+      index: m.index,
+    };
+    elements.push(node);
+    if (!selfClosing) {
+      stack.push(node);
+    }
+  }
+  return elements;
+}
+
 for (const rel of EXPECTED_HTML_FILES) {
   test(`HTML conformance oracle: ${rel}`, () => {
     const full = path.join(ROOT, rel);
     const html = fs.readFileSync(full, "utf8");
     const { cleaned, tags } = parseStartTags(html);
+    const tree = parseElementTree(html);
 
     // 1. Every <button> must declare explicit valid type.
     const validTypes = new Set(["button", "submit", "reset"]);
@@ -226,12 +278,13 @@ for (const rel of EXPECTED_HTML_FILES) {
     assert.ok(hasIcon, `${rel} is missing <link rel="icon"> with a non-empty href`);
 
     // 3. <main> landmark and <h1> heading
-    const mainTags = tags.filter((t) => t.tag === "main");
-    assert.equal(mainTags.length, 1, `${rel} should have exactly one <main> landmark`);
+    const mainNodes = tree.filter((t) => t.tag === "main");
+    assert.equal(mainNodes.length, 1, `${rel} should have exactly one <main> landmark`);
     const hasH1 = tags.some((t) => t.tag === "h1");
     assert.ok(hasH1, `${rel} is missing an <h1> heading`);
 
-    // 4. First element inside <body> is .skip-link pointing to existing #id on <main>
+    // 4. First element inside <body> is .skip-link pointing to a visible target
+    //    that is <main> or wraps <main>, with tabindex="-1" and no hidden ancestor.
     const bodyTag = tags.find((t) => t.tag === "body");
     assert.ok(bodyTag, `${rel} is missing <body>`);
     const firstBodyChild = tags.find((t) => t.index > bodyTag.index);
@@ -249,12 +302,35 @@ for (const rel of EXPECTED_HTML_FILES) {
     const href = firstBodyChild.attrs.href ?? "";
     assert.match(href, /^#[a-zA-Z0-9_-]+$/, `${rel} skip-link href must be an #id fragment`);
     const targetId = href.slice(1);
-    const targetExists = tags.some((t) => t.attrs.id === targetId);
-    assert.ok(targetExists, `${rel} skip-link target #${targetId} does not exist in document`);
+    const targetMatches = tree.filter((t) => t.attrs.id === targetId);
     assert.equal(
-      mainTags[0].attrs.id,
-      targetId,
-      `${rel} skip-link should target <main id="${mainTags[0].attrs.id ?? ""}">, got #${targetId}`,
+      targetMatches.length,
+      1,
+      `${rel} skip-link target #${targetId} should match exactly one element, found ${targetMatches.length}`,
+    );
+    const target = targetMatches[0];
+    assert.equal(
+      target.attrs.tabindex,
+      "-1",
+      `${rel} skip-link target #${targetId} must declare tabindex="-1"`,
+    );
+    const targetHasHidden = Object.hasOwn(target.attrs, "hidden");
+    const hiddenAncestor = target.ancestors.find((a) => Object.hasOwn(a.attrs, "hidden"));
+    assert.equal(
+      targetHasHidden,
+      false,
+      `${rel} skip-link target #${targetId} must not be hidden on initial load`,
+    );
+    assert.equal(
+      hiddenAncestor,
+      undefined,
+      `${rel} skip-link target #${targetId} must not sit inside a hidden ancestor (<${hiddenAncestor?.tag} id="${hiddenAncestor?.attrs.id ?? ""}">)`,
+    );
+    const targetsMain =
+      target === mainNodes[0] || mainNodes[0].ancestors.includes(target);
+    assert.ok(
+      targetsMain,
+      `${rel} skip-link target #${targetId} must be or contain the <main> landmark`,
     );
 
     // Ensure no raw unclosed tags accidentally ate markup.
@@ -320,3 +396,41 @@ for (const rel of OWNED_CSS_FILES) {
     );
   });
 }
+
+test("appearance.css protects .skip-link specificity under themed pages (M4-B1 oracle)", () => {
+  const css = stripCssComments(
+    fs.readFileSync(path.join(ROOT, "community/appearance.css"), "utf8"),
+  );
+  assert.match(
+    css,
+    /html\[data-id-theme\]\s+a:not\([^)]*\.skip-link[^)]*\)/,
+    "community/appearance.css must exclude .skip-link from generic themed link color override",
+  );
+  assert.match(
+    css,
+    /html\[data-id-theme\]\[data-id-theme\]\s+body\s+a\.skip-link\s*\{[^}]*background:\s*var\(--id-panel[^}]*color:\s*var\(--id-text/s,
+    "community/appearance.css must protect a.skip-link at (0,3,3) specificity with --id-panel/--id-text",
+  );
+});
+
+test("live/races/race.css protects dark race surface under light themes without leaking into chrome (M4-B3 oracle)", () => {
+  const css = stripCssComments(
+    fs.readFileSync(path.join(ROOT, "live/races/race.css"), "utf8"),
+  );
+  assert.match(
+    css,
+    /html\[data-id-theme\]\[data-id-theme\]\s+body\s*\{[^}]*background-color:\s*#0c172b/s,
+    "live/races/race.css must keep body dark under themed pages",
+  );
+  assert.match(
+    css,
+    /html\[data-id-theme\]\[data-id-theme\]\s+body\s+a:not\([^)]*\.skip-link[^)]*\):not\(#id-appearance\s+\*\)/s,
+    "live/races/race.css themed link override must exclude .skip-link and #id-appearance *",
+  );
+  assert.match(
+    css,
+    /html\[data-id-theme\]\[data-id-theme\]\s+body\s+\.race-links\s+a\s*\{[^}]*background:\s*#132038df[^}]*color:\s*#abffe6/s,
+    "live/races/race.css must preserve dark chip background and mint text on .race-links a",
+  );
+});
+

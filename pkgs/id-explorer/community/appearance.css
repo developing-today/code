@@ -52,7 +52,7 @@ html[data-id-theme] :focus-visible {
   outline: 2px solid var(--id-warm);
   outline-offset: 2px;
 }
-html[data-id-theme] a:not(.button, .logo, .brand, .primary, .home) {
+html[data-id-theme] a:not(.button, .logo, .brand, .primary, .home, .skip-link) {
   color: var(--id-link);
 }
 html[data-id-theme] button.primary {
@@ -406,6 +406,11 @@ html[data-id-theme] #bank summary {
   transform: translateY(-200%);
   opacity: 0;
   pointer-events: none;
+}
+html[data-id-theme][data-id-theme] body a.skip-link {
+  background: var(--id-panel, #151e2c);
+  color: var(--id-text, #edf4ff);
+  border-color: var(--id-warm, #ffd58a);
 }
 .skip-link:focus,
 .skip-link:focus-visible {
