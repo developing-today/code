@@ -18,7 +18,13 @@ async function stagePlayer() {
   await mkdir(join(player, "apps"), { recursive: true });
   await cp("player", player, { recursive: true });
   await cp("community", join(stage, "try/community"), { recursive: true });
-  await cp("../id/examples/roc-web-wasm/web/runtime.mjs", join(stage, "try/runtime.mjs"));
+  const web = "../id/examples/roc-web-wasm/web";
+  for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "run-replay.mjs", "midway.mjs", "styles.css"]) {
+    await cp(join(web, file), join(player, file));
+  }
+  await cp(join(web, "runtime.mjs"), join(stage, "try/runtime.mjs"));
+  await mkdir(join(stage, "try/store"), { recursive: true });
+  await cp("store/icon.svg", join(stage, "try/store/icon.svg"));
   const packaged = JSON.parse(await readFile("src/packaged.json", "utf8"));
   const catalog = [];
   for (const id of ids) {
