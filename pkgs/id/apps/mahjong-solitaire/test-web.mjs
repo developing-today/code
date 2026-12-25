@@ -115,6 +115,8 @@ for (const seed of [0n, 1n, 2n, 3n]) {
   }
   assert.equal(hidden, 60);
   assert.ok(!JSON.stringify(initial).includes("solution") && !game.snapshot().includes('"p1"'));
+  assert.ok(game.view().includes("GOAL: clear all 144 tiles") && game.view().includes("DANGER:"));
+  assert.ok(game.view().includes("Buttons: [hint] [resign] [help]"));
 
   const blocked = present.findIndex((_, i) => !free(present, i));
   for (const bad of [`select ${blocked + 1}`, "select 145", "match 1 1", "undo", "shuffle", "deselect", "nonsense", JSON.stringify({ type: "pointer", event: "release", button: "primary", is_click: true, x: 0, y: 0 })]) {
@@ -122,6 +124,13 @@ for (const seed of [0n, 1n, 2n, 3n]) {
     game.update(1, bad);
     assert.equal(game.snapshot(), before, `illegal move changed state: ${bad}`);
   }
+
+  // A button label works typed exactly; the hint selects a free tile.
+  game.update(1, "[hint]");
+  assert.notEqual(game.records().selected, 0);
+  assert.equal(game.records().hints, 1);
+  game.update(1, "deselect");
+  assert.equal(game.records().selected, 0);
 
   // Remove the first pair by text, undo it, then clear everything by clicks.
   game.update(1, `match ${plan[0][0] + 1} ${plan[0][1] + 1}`);
@@ -156,6 +165,7 @@ for (const seed of [0n, 1n, 2n, 3n]) {
   assert.equal(done.left, 0);
   assert.equal(done.app_result.outcome, "won");
   assert.ok(game.view().includes("CLEARED"));
+  assert.ok(game.view().includes("Buttons: [next] [reset] [help]"));
   const after = game.snapshot();
   game.update(1, "undo");
   assert.equal(game.snapshot(), after, "moves after the win are rejected");

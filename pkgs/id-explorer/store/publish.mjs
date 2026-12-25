@@ -165,8 +165,38 @@ export async function putRelease(command, api) {
     method: "PUT", credentials: "same-origin", referrerPolicy: "same-origin",
     headers: { "content-type": "application/octet-stream" }, body: file,
   });
-  if (!response.ok) throw new Error((await response.json()).error || "Package upload failed.");
-  return response.json();
+  if (!response.ok) {
+    const detail = await response.json().catch(() => null);
+    const msg = typeof detail?.error === "string" && detail.error.trim()
+      ? detail.error.trim()
+      : (response.status ? `Package upload failed (HTTP ${response.status}).` : "Package upload failed.");
+    throw new Error(msg);
+  }
+  try {
+    return await response.json();
+  } catch {
+    throw new Error("Package upload returned an invalid response.");
+  }
+}
+
+export function bindReleasePreview(input, preview, inspect = inspectPackageFile) {
+  let inspectSeq = 0;
+  const onChange = async () => {
+    const seq = ++inspectSeq;
+    const file = input.files?.[0];
+    if (!file) { preview.textContent = ""; return; }
+    preview.textContent = "Inspecting package…";
+    try {
+      const info = await inspect(file);
+      if (seq !== inspectSeq) return;
+      preview.textContent = info.summary + " · sha256 " + info.sha256.slice(0, 12) + "…";
+    } catch {
+      if (seq !== inspectSeq) return;
+      preview.textContent = "Could not inspect package locally.";
+    }
+  };
+  input.addEventListener("change", onChange);
+  return onChange;
 }
 
 // The server rechecks publisher rights and every field when saving. Namespace
@@ -187,17 +217,7 @@ export function publishForm(container, data, submit, existing, apiCall) {
   const pages = form.querySelector(".pub-pages");
   const add = form.querySelector(".pub-add");
 
-  field("release").addEventListener("change", async () => {
-    const file = field("release").files?.[0];
-    if (!file) { preview.textContent = ""; return; }
-    preview.textContent = "Inspecting package…";
-    try {
-      const info = await inspectPackageFile(file);
-      preview.textContent = info.summary + " · sha256 " + info.sha256.slice(0, 12) + "…";
-    } catch {
-      preview.textContent = "Could not inspect package locally.";
-    }
-  });
+  bindReleasePreview(field("release"), preview);
 
   function appendPage(page) {
     if (pages.children.length >= 5) return;
@@ -365,11 +385,14 @@ export function publishForm(container, data, submit, existing, apiCall) {
       summary.textContent = "Version history & rollback";
       const body = document.createElement("div");
       historyBox.append(summary, body);
+      let historySeq = 0;
       historyBox.ontoggle = async () => {
         if (!historyBox.open || body.dataset.loaded) return;
+        const seq = ++historySeq;
         body.textContent = "Loading history…";
         try {
           const { versions } = await apiCall({ op: "releases", id: existing.id });
+          if (seq !== historySeq) return;
           body.dataset.loaded = "1";
           body.replaceChildren();
           if (!versions?.length) {
@@ -403,6 +426,7 @@ export function publishForm(container, data, submit, existing, apiCall) {
             body.append(row);
           }
         } catch (e) {
+          if (seq !== historySeq) return;
           body.textContent = e.message || "Could not load history.";
         }
       };
@@ -415,10 +439,13 @@ export function publishForm(container, data, submit, existing, apiCall) {
     tSummary.textContent = "API tokens (CLI publishing)";
     const tBody = document.createElement("div");
     tokenBox.append(tSummary, tBody);
+    let tokenSeq = 0;
     const loadTokens = async () => {
+      const seq = ++tokenSeq;
       tBody.textContent = "Loading tokens…";
       try {
         const { tokens } = await apiCall({ op: "token_list" });
+        if (seq !== tokenSeq) return;
         tBody.replaceChildren();
         const labelInput = document.createElement("input");
         labelInput.placeholder = "Token label (e.g. GitHub CI)";
@@ -460,6 +487,8 @@ export function publishForm(container, data, submit, existing, apiCall) {
               try {
                 await apiCall({ op: "token_revoke", prefix: t.prefix });
                 await loadTokens();
+              } catch (e) {
+                out.textContent = e.message || "Could not revoke token.";
               } finally { rev.disabled = false; }
             };
             row.append(rev);
@@ -467,6 +496,8 @@ export function publishForm(container, data, submit, existing, apiCall) {
           tBody.append(row);
         }
       } catch (e) {
+        if (seq !== tokenSeq) return;
+        delete tokenBox.dataset.loaded;
         tBody.textContent = e.message || "Tokens unavailable.";
       }
     };

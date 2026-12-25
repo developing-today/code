@@ -303,6 +303,112 @@ details pre {
   gap: 5px;
   max-width: 32rem;
 }
+#keys.keypad.chip8-debugger {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 32rem;
+  min-width: 0;
+}
+#keys.keypad.chip8-debugger,
+#keys.keypad.chip8-debugger :is(button, input) {
+  box-sizing: border-box;
+}
+#keys.keypad.chip8-debugger .chip8-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#keys.keypad.chip8-debugger .chip8-toolbar button {
+  min-width: 44px;
+  min-height: 44px;
+  flex: 1 1 auto;
+}
+#keys.keypad.chip8-debugger .chip8-hex-keypad {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(44px, 1fr));
+  gap: 6px;
+  width: 100%;
+  max-width: 24rem;
+}
+#keys.keypad.chip8-debugger .chip8-hex-keypad button {
+  min-width: 44px;
+  min-height: 44px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 600;
+  touch-action: manipulation;
+}
+#keys.keypad.chip8-debugger :is(button, input):focus-visible {
+  outline: 2px solid var(--accent, #7dd3fc);
+  outline-offset: 2px;
+}
+#keys.keypad.chip8-debugger .chip8-state-summary {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  color: var(--fg, inherit);
+  overflow-wrap: anywhere;
+}
+#keys.keypad.chip8-debugger .chip8-rom-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: end;
+  width: 100%;
+  min-width: 0;
+}
+#keys.keypad.chip8-debugger .chip8-rom-label {
+  grid-column: 1 / -1;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+#keys.keypad.chip8-debugger .chip8-rom-form input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  height: 44px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 16px;
+}
+#keys.keypad.chip8-debugger .chip8-rom-form input[aria-invalid="true"] {
+  border-color: #ef4444;
+}
+#keys.keypad.chip8-debugger .chip8-rom-load {
+  min-width: 44px;
+  min-height: 44px;
+  height: 44px;
+  white-space: nowrap;
+}
+#keys.keypad.chip8-debugger .chip8-rom-help,
+#keys.keypad.chip8-debugger .chip8-rom-error {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+#keys.keypad.chip8-debugger .chip8-rom-help {
+  color: var(--muted, #94a3b8);
+}
+#keys.keypad.chip8-debugger .chip8-rom-error {
+  color: #fca5a5;
+}
+#keys.keypad.chip8-debugger .chip8-rom-error:empty {
+  display: none;
+}
+body[data-cabinet="play"] #controls #keys.keypad.chip8-debugger .chip8-toolbar button,
+body[data-cabinet="play"] #controls #keys.keypad.chip8-debugger .chip8-hex-keypad button {
+  min-width: 44px;
+  min-height: 44px;
+}
+body[data-cabinet="play"] #controls #keys.keypad.chip8-debugger .chip8-rom-load {
+  min-width: 44px;
+  min-height: 44px;
+  height: 44px;
+  padding: 8px 12px;
+}
 #keys.keypad [data-key="sample"] {
   grid-column: span 2;
 }
