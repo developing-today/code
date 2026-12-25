@@ -517,6 +517,33 @@ class MainActivity : Activity() {
         } catch (error: UnsatisfiedLinkError) {
             status.text = "Native transport unavailable: ${error.message.orEmpty()}"
         }
+        adoptKeptSession(savedInstanceState, status, surface)
+    }
+
+    /**
+     * A rotation or other configuration change recreates the activity; the
+     * native session it had is kept (see [onStop]) and taken up here, so the
+     * world stays joined and the screen redraws from the session's snapshot.
+     */
+    private fun adoptKeptSession(saved: Bundle?, status: TextView, surface: TextView) {
+        val native = bridge ?: return
+        val kept = saved?.getLong(STATE_SESSION, 0L) ?: 0L
+        if (kept == 0L) return
+        val snapshot = try {
+            JSONObject(native.nativeSnapshot(kept) ?: return)
+        } catch (error: Exception) {
+            return
+        }
+        if (snapshot.optString("status") == "closed") return
+        activeSession = kept
+        if (saved?.getBoolean(STATE_NOTIFY, false) == true) {
+            notifyToggle?.let { toggle ->
+                toggle.setOnCheckedChangeListener(null)
+                toggle.isChecked = true
+                toggle.setOnCheckedChangeListener { _, checked -> setNotify(checked, status) }
+            }
+        }
+        poll(kept, status, surface)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -531,6 +558,12 @@ class MainActivity : Activity() {
         outState.putString(STATE_WORLD, worldInput.text.toString())
         // Preserve only the re-entry hint, never the raw capability or a fake token.
         outState.putBoolean(STATE_CAPABILITY_REQUIRED, capabilityNeedsReentry || capabilityInput.text.isNotBlank())
+        // A configuration change keeps the native session for the new
+        // activity; the id names it in this process only and is no secret.
+        if (isChangingConfigurations) {
+            activeSession?.let { outState.putLong(STATE_SESSION, it) }
+            outState.putBoolean(STATE_NOTIFY, notifyToggle?.isChecked == true)
+        }
     }
 
     override fun onResume() {
@@ -1390,6 +1423,14 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        // A rotation recreates the activity: keep the session for the new
+        // one, which takes it up in onCreate.
+        if (isChangingConfigurations) {
+            poller?.let(mainHandler::removeCallbacks)
+            poller = null
+            super.onStop()
+            return
+        }
         // The file picker is in front: keep the session for the file it
         // returns (#32029). Leaving the app any other way still stops it.
         if (pickingBlob && !isFinishing) {
@@ -1412,7 +1453,12 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         directoryPoller?.let { mainHandler.removeCallbacks(it) }
         directoryPoller = null
-        stopSession()
+        if (isChangingConfigurations) {
+            poller?.let(mainHandler::removeCallbacks)
+            poller = null
+        } else {
+            stopSession()
+        }
         super.onDestroy()
     }
 
@@ -1493,6 +1539,8 @@ class MainActivity : Activity() {
         private const val STATE_ADDRESS = "remoteDraftAddress"
         private const val STATE_WORLD = "remoteDraftWorld"
         private const val STATE_CAPABILITY_REQUIRED = "remoteDraftCapabilityRequired"
+        private const val STATE_SESSION = "remoteKeptSession"
+        private const val STATE_NOTIFY = "remoteKeptNotify"
         private const val CAPABILITY_HINT = "Join capability"
 
         internal fun canStartConnection(address: String, capability: String): Boolean =

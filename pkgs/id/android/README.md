@@ -268,7 +268,10 @@ with a notice while the session goes on.
 
 The native session
 continues while the activity is open and stops when the user disconnects or
-leaves the activity.
+leaves the activity. Turning the phone, or any other configuration change that
+recreates the activity, keeps the session: the new activity takes it up and
+redraws from its snapshot, and the nudge switch keeps its setting. So does
+the system file picker while it is in front.
 
 ## Scheduled release & nightly CI
 
