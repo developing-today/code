@@ -3757,13 +3757,13 @@ issues = [22322]
 [[idea]]
 id = "IDEA-0265"
 title = "Per-world guest instance holding Roc model state"
-statement = "Keep Roc model state inside a per-world guest instance rather than in host-side structures."
+statement = "The local Wasmtime runtime gives each running world a separate guest instance and keeps the model pointer in guest linear memory. Hosts still own the journal and persistence and may keep opaque snapshots for modules that implement the paired snapshot and restore exports. The byte-identical snapshot round-trip fixture checks that boundary; this evidence does not cover every host or scale tier."
 area = "worlds-and-runtime"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["doc/2026-10-07T00-20-00Z_architecture_roc_worlds/2026-10-07T00-20-00Z_architecture_roc_worlds.md"]
+status = "partially-landed"
+sources = ["doc/2026-10-07T00-20-00Z_architecture_roc_worlds/2026-10-07T00-20-00Z_architecture_roc_worlds.md", "pkgs/id/crates/id-worlds/src/sandbox.rs"]
 depends_on = "Roc-defined worlds"
 unblocks = "World isolation; durable worlds"
 issues = [22323]
