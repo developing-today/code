@@ -367,4 +367,29 @@ test("Glulx sendText() caps textOutput echo as well as inputHistory on 20 KB inp
   assert.ok(!appended.includes("x".repeat(1025)), "expected no >1024-char echo in textOutput");
 });
 
+test("Glulx glk_window_open caps at 64 windows so 65th-70th return 0 and snapshot/restore round-trips (oracle: GLULX_MAX_WINDOWS=64)", () => {
+  const code = [
+    0xc1, 4, 1, 0, 0, // 1 u32 local: off 0 (loop counter, initialized to 0)
+    // loop @ +5:
+    0x81, 0x30, 0x01, 0x08, 0x23, // glk 0x0023 (glk_window_open), 0 -> push winId
+    0x71, 0x08, // streamnum pop
+    0x70, 0x01, 44, // streamchar ','
+    0x10, 0x19, 0x09, 0, 1, 0, // add local 0, 1 -> local 0
+    0x26, 0x19, 0x01, 0, 70, 0xec, // jlt local 0, 70, -20 (branch back to loop)
+    0x81, 0x20, // quit
+  ];
+  const adapter = createGlulxAdapter();
+  assert.equal(adapter.load(buildMiniUlx(code), { cartId: "glulx/window-cap" }).ok, true);
+  assert.equal(adapter.runFrame().ok, true);
 
+  const ids = adapter.getTextOutput().split(",").filter(Boolean).map(Number);
+  assert.equal(ids.length, 70);
+  assert.deepEqual(ids.slice(0, 64), Array.from({ length: 64 }, (_, i) => i + 1));
+  assert.deepEqual(ids.slice(64), [0, 0, 0, 0, 0, 0]);
+
+  const snap = adapter.snapshot();
+  assert.equal(snap.ok, true);
+  assert.equal(snap.envelope.payload.windows.length, 64);
+
+  assert.deepEqual(adapter.restore(snap.envelope), { ok: true });
+});

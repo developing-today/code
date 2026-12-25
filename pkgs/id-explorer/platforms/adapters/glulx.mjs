@@ -19,6 +19,7 @@ export const GLULX_MAX_OUTPUT_CHARS = 65_536;
 export const GLULX_MAX_INPUT_HISTORY = 256;
 export const GLULX_MAX_INPUT_LINE_CHARS = 1024;
 export const GLULX_MAX_ARGC = 256;
+export const GLULX_MAX_WINDOWS = 64;
 export const GLULX_PREVIEW_WIDTH = 320;
 export const GLULX_PREVIEW_HEIGHT = 200;
 
@@ -734,6 +735,7 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
       case 0x0004: // glk_gestalt
         return 0;
       case 0x0023: { // glk_window_open
+        if (state.windows.length >= GLULX_MAX_WINDOWS) return 0;
         const winId = state.nextWinId++;
         state.windows.push(winId);
         return winId;
@@ -1278,7 +1280,7 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
       let written = 0;
       if (state.lineRequest) {
         const { bufAddr, maxLen } = state.lineRequest;
-        written = Math.min(clean.length, maxLen);
+        written = Math.max(0, Math.min(clean.length, maxLen, state.mem.length - bufAddr));
         for (let i = 0; i < written; i++) {
           writeMem8(bufAddr + i, clean.charCodeAt(i) & 0xff);
         }
@@ -1465,7 +1467,7 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
         p.activeStream < 0 ||
         p.pendingSelectAddr < 0 ||
         p.pendingSelectAddr > nextMem.length ||
-        p.windows.length > 64 ||
+        p.windows.length > GLULX_MAX_WINDOWS ||
         !lineReqValid
       ) {
         lastErrorCode = "invalid_payload";
