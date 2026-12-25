@@ -597,3 +597,117 @@ test('oracle: bulk Open/Close all gates serialize on reqChain without stale read
     assert.equal(status.textContent, 'Gate jammed', 'must preserve error status instead of claiming All gates closed.')
   }
 })
+
+test('oracle: persistent api.read throw on a gate key sets Admin request failed, updates healthy buttons, keeps reqChain alive, and causes zero unhandled rejections', async t => {
+  const prevDoc = globalThis.document
+  globalThis.document = { createElement: tag => makeNode(tag) }
+  const unhandled = []
+  const onUnhandled = err => unhandled.push(err)
+  process.on('unhandledRejection', onUnhandled)
+  t.after(() => {
+    process.off('unhandledRejection', onUnhandled)
+    globalThis.document = prevDoc
+  })
+
+  const flush = () => new Promise(r => setImmediate(r))
+  const ALL_GATE_KEYS = [
+    'arcade', 'arcadeAlarm', 'den', 'denAlarm', 'breakroom',
+    'rails1', 'gate1w', 'gate1s', 'gate1e',
+    'rails2', 'gate2w', 'gate2s', 'gate2e',
+  ]
+
+  // Case 1: Close all gates with persistent api.read throw on 'den'
+  {
+    const store = Object.assign(Object.fromEntries(ALL_GATE_KEYS.map(k => [k, false])), { fridge: { open: false } })
+    let corruptDen = false
+    const pending = []
+    const panel = makeNode('div')
+    openAdminMenu({
+      panel: () => panel,
+      player: { id: 'u-' + 'a'.repeat(32), x: 0, y: 0 },
+      people: () => [],
+      read: (k, f) => {
+        if (corruptDen && k === 'den') throw new Error('corrupt den slot')
+        return k in store ? store[k] : f
+      },
+      onClose: () => {},
+      admin: {
+        isAdmin: () => true,
+        isOwner: () => true,
+        request: cmd => {
+          if (cmd.op === 'group-list') return Promise.resolve({ ok: true, members: [] })
+          const gate = deferred()
+          pending.push({ cmd, gate })
+          return gate.promise
+        },
+      },
+    })
+    await flush()
+
+    const status = findAll(panel, n => n.className === 'admin-status')[0]
+    const arcadeBtn = findAll(panel, n => n.tagName === 'BUTTON' && n.textContent.startsWith('Arcade shutter:'))[0]
+    const closeAllBtn = findAll(panel, n => n.tagName === 'BUTTON' && n.textContent === 'Close all gates')[0]
+    const fridgeBtn = findAll(panel, n => n.tagName === 'BUTTON' && n.textContent === 'Toggle Fridge')[0]
+
+    corruptDen = true
+    const pClose = closeAllBtn.onclick()
+    await flush()
+    assert.equal(pending.length, 1, 'gate 1 (arcade) should dispatch before corrupt den key')
+    store[pending[0].cmd.key] = pending[0].cmd.value
+    pending[0].gate.resolve({ ok: true })
+    await assert.doesNotReject(pClose, 'Close all gates must resolve cleanly on persistent api.read throw')
+
+    assert.equal(status.textContent, 'Admin request failed.')
+    assert.equal(arcadeBtn.textContent, 'Arcade shutter: CLOSED', 'healthy gate buttons must still refresh')
+
+    // reqChain must remain operational for subsequent actions
+    fridgeBtn.onclick()
+    await flush()
+    assert.equal(pending.length, 2, 'subsequent queued request must still dispatch')
+    assert.equal(pending[1].cmd.key, 'fridge')
+    store.fridge = pending[1].cmd.value
+    pending[1].gate.resolve({ ok: true })
+    await flush()
+    assert.equal(status.textContent, 'Fridge opened.')
+  }
+
+  // Case 2: Single-gate toggle onclick with persistent api.read throw on 'arcade' (unawaited DOM click)
+  {
+    const store = Object.fromEntries(ALL_GATE_KEYS.map(k => [k, false]))
+    let corruptArcade = false
+    const panel = makeNode('div')
+    openAdminMenu({
+      panel: () => panel,
+      player: { id: 'u-' + 'a'.repeat(32), x: 0, y: 0 },
+      people: () => [],
+      read: (k, f) => {
+        if (corruptArcade && k === 'arcade') throw new Error('corrupt arcade slot')
+        return k in store ? store[k] : f
+      },
+      onClose: () => {},
+      admin: {
+        isAdmin: () => true,
+        isOwner: () => true,
+        request: cmd => {
+          if (cmd.op === 'group-list') return Promise.resolve({ ok: true, members: [] })
+          return Promise.resolve({ ok: true })
+        },
+      },
+    })
+    await flush()
+
+    const status = findAll(panel, n => n.className === 'admin-status')[0]
+    const arcadeBtn = findAll(panel, n => n.tagName === 'BUTTON' && n.textContent.startsWith('Arcade shutter:'))[0]
+    const denBtn = findAll(panel, n => n.tagName === 'BUTTON' && n.textContent.startsWith('Den shutter:'))[0]
+
+    corruptArcade = true
+    store.den = true
+    arcadeBtn.onclick() // intentionally unawaited, simulating real DOM click
+    await flush()
+    await flush()
+
+    assert.equal(status.textContent, 'Admin request failed.')
+    assert.equal(denBtn.textContent, 'Den shutter: CLOSED', 'healthy gate buttons must still refresh on single-gate failure')
+    assert.deepEqual(unhandled, [], 'must not emit unhandledRejection')
+  }
+})

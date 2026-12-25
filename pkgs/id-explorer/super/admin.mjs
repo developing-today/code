@@ -191,7 +191,7 @@ export function openAdminMenu(api, helpers = {}) {
   const refreshGateButtons = () => {
     if (closed) return
     for (const [key, [b, title, defClosed]] of gateButtons) {
-      b.textContent = labelForGate(key, title, defClosed)
+      try { b.textContent = labelForGate(key, title, defClosed) } catch {}
     }
   }
   for (const [key, title, defClosed] of GATE_CONTROLS) {
@@ -218,8 +218,8 @@ export function openAdminMenu(api, helpers = {}) {
       setStatus(doneMsg)
     } catch {
       if (!closed) {
-        refreshGateButtons()
         setStatus('Admin request failed.')
+        refreshGateButtons()
       }
     }
   })
