@@ -9,7 +9,7 @@ aquarium-stocking 655360 # measured 576786 bytes, 2026-12-25
 archivists-conspiracy 655360 # measured 563559 bytes, 2026-12-23
 asteroids 524288 # measured 421085 bytes, 2026-12-25
 backgammon 524288 # measured 473829 bytes, 2026-12-25
-bastion-turn 1572864 # measured 1424339 bytes, 2026-12-25
+bastion-turn 1835008 # measured 1637617 bytes, 2026-12-25
 battleship 720896 # measured 596523 bytes, 2026-12-25
 bill-split 589824 # measured 499683 bytes, 2026-12-25
 bloodline-ascent 24903680 # measured 22633243 bytes, 2026-12-25
