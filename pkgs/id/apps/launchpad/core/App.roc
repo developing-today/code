@@ -44,6 +44,10 @@ Challenge : {
     lives : U64,
     streak : U64,
     hints : U64,
+    hints_total : U64,
+    debt : U64,
+    wrong : U64,
+    restarts : U64,
     solved : Bool,
     won : Bool,
     over : Bool,
@@ -67,7 +71,7 @@ title = "ID Launchpad"
 history_cap = 32
 max_ascii_cols = 78
 button_row = "[Challenge] [Hint] [Next] [Help]"
-challenge_help = "Challenge: challenge [seed] (play), answer|guess <id or title>, hint, next, restart, quit."
+challenge_help = "Challenge: challenge [seed] (play), answer|guess <id or title>, hint, next, restart, quit. Commands and answers are case-insensitive; catalog is locked mid-challenge."
 challenge_default_seed = 7
 challenge_total_rounds = 6
 challenge_start_lives = 3
@@ -172,51 +176,114 @@ arg = |parts, index| List.get(parts, index) ?? ""
 join_from : List(Str), U64 -> Str
 join_from = |words, start| Str.join_with(List.drop_first(words, start), " ")
 
+## ASCII-only lowercasing: commands, button labels typed verbatim, and
+## answers are case-insensitive (the vim keys g/G stay distinct).
+lower_ascii : Str -> Str
+lower_ascii = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
+## Lowercase the command word (and a workspace subcommand) while
+## preserving argument case such as preset names.
+dispatch_words : List(Str) -> List(Str)
+dispatch_words = |words| {
+    cmd = lower_ascii(arg(words, 0))
+    rest = List.drop_first(words, 1)
+    lower_sub = cmd == "preset" or cmd == "pin" or cmd == "history" or cmd == "export"
+    rest2 = if lower_sub and List.len(rest) > 0 {
+        List.prepend(List.drop_first(rest, 1), lower_ascii(arg(rest, 0)))
+    } else {
+        rest
+    }
+    if List.len(words) == 0 { [] } else { List.prepend(rest2, cmd) }
+}
+
+notice_line : Model -> Str
+notice_line = |m|
+    if Str.starts_with(m.message, "NOTICE:") {
+        m.message
+    } else if m.ok {
+        "NOTICE: ${m.message}"
+    } else {
+        "NOTICE: Error: ${m.message}"
+    }
+
 update : Model, U64, Str -> Model
 update = |old, _pid, raw| {
     m = { ..old, launching: Bool.False }
     count = List.len(m.rows)
-    if raw == "clear" {
-        init(0)
-    } else if Str.count_utf8_bytes(raw) > 4096 {
-        m
-    } else if Str.starts_with(raw, "add\t") {
+    trimmed = Str.trim(raw)
+    words = List.drop_if(Str.split_on(trimmed, " "), |w| w == "")
+    dispatch = dispatch_words(words)
+    cmd = arg(dispatch, 0)
+    single = List.len(words) == 1
+    locked = m.challenge.active
+    locked_error = { ..m, ok: Bool.False, message: "Catalog locked during challenge. Use answer, hint, next, restart, or quit." }
+    no_listings = { ..m, ok: Bool.False, message: "No listings yet. Type challenge to play, or help." }
+    if Str.count_utf8_bytes(raw) > 4096 {
+        { ..m, ok: Bool.False, message: "Event too long (max 4096 bytes)." }
+    } else if Str.contains(raw, "\t") {
         parts = Str.split_on(raw, "\t")
-        if List.len(parts) == 3 { add(m, arg(parts, 1), arg(parts, 2)) } else { m }
-    } else if raw == "help" {
-        { ..m, workspace_view: Lines([ws_help, challenge_help]), ok: Bool.True, message: "Catalog: add<TAB>id<TAB>title, select<TAB>id, prev/next/home/end/launch/clear. Challenge: challenge [seed], answer <id or title>, hint, next, restart, quit." }
-    } else if raw == "catalog" or raw == "back" {
-        { ..m, workspace_view: Catalog, ok: Bool.True, message: "" }
-    } else if Str.starts_with(raw, "select\t") {
-        fields = Str.split_on(raw, "\t")
-        key = arg(fields, 1)
-        match List.find_first(m.rows, |r| r.key == key and List.len(fields) == 2) {
-            Ok(row) => move_and_record(m, row.slot, "select")
-            Err(_) => m
+        verb = lower_ascii(arg(parts, 0))
+        if verb == "add" and List.len(parts) == 3 {
+            ## Host catalog feed stays open mid-challenge; the view is
+            ## masked by the challenge, so nothing leaks to the player.
+            add(m, arg(parts, 1), arg(parts, 2))
+        } else if verb == "select" and List.len(parts) == 2 {
+            if locked {
+                locked_error
+            } else {
+                match List.find_first(m.rows, |r| r.key == arg(parts, 1)) {
+                    Ok(row) => move_and_record(m, row.slot, "select")
+                    Err(_) => { ..m, ok: Bool.False, message: "No such listing: ${arg(parts, 1)}." }
+                }
+            }
+        } else {
+            { ..m, ok: Bool.False, message: "Use: add<TAB>id<TAB>title or select<TAB>id." }
+        }
+    } else if cmd == "clear" and single {
+        if locked { locked_error } else { init(0) }
+    } else if cmd == "help" and single {
+        if locked {
+            { ..m, workspace_view: Catalog, ok: Bool.True, message: challenge_help }
+        } else {
+            { ..m, workspace_view: Lines([ws_help, challenge_help]), ok: Bool.True, message: "Catalog: add<TAB>id<TAB>title, select<TAB>id, prev/next/home/end/launch/clear. Challenge: challenge [seed], answer <id or title>, hint, next, restart, quit." }
+        }
+    } else if (cmd == "catalog" or cmd == "back") and single {
+        if locked {
+            locked_error
+        } else {
+            { ..m, workspace_view: Catalog, ok: Bool.True, message: "" }
         }
     } else {
-        words = List.drop_if(Str.split_on(Str.trim(raw), " "), |w| w == "")
-        match handle_challenge(m, words) {
+        match handle_challenge(m, dispatch) {
             Handled(challenged) => challenged
-            NotChallenge => match handle_workspace(m, words) {
-                Handled(next) => next
-                NotWorkspace =>
-                    if count == 0 {
-                        m
-                    } else if raw == "next" or raw == "j" {
-                        move_and_record(m, (m.cursor + 1) % count, "next")
-                    } else if raw == "prev" or raw == "k" {
-                        move_and_record(m, (m.cursor + count - 1) % count, "prev")
-                    } else if raw == "home" or raw == "g" {
-                        move_and_record(m, 0, "home")
-                    } else if raw == "end" or raw == "G" {
-                        move_and_record(m, count - 1, "end")
-                    } else if raw == "launch" {
-                        record_selection({ ..m, launching: Bool.True, pending: "", workspace_view: Catalog, ok: Bool.True, message: "" }, "launch")
-                    } else {
-                        m
+            NotChallenge =>
+                if locked {
+                    locked_error
+                } else {
+                    match handle_workspace(m, dispatch) {
+                        Handled(next) => next
+                        NotWorkspace =>
+                            if single and (cmd == "next" or cmd == "j") {
+                                if count == 0 { no_listings } else { move_and_record(m, (m.cursor + 1) % count, "next") }
+                            } else if single and (cmd == "prev" or cmd == "previous" or cmd == "k") {
+                                if count == 0 { no_listings } else { move_and_record(m, (m.cursor + count - 1) % count, "prev") }
+                            } else if single and (cmd == "home" or trimmed == "g") {
+                                if count == 0 { no_listings } else { move_and_record(m, 0, "home") }
+                            } else if single and (cmd == "end" or trimmed == "G") {
+                                if count == 0 { no_listings } else { move_and_record(m, count - 1, "end") }
+                            } else if single and cmd == "launch" {
+                                if count == 0 {
+                                    no_listings
+                                } else {
+                                    record_selection({ ..m, launching: Bool.True, pending: "", workspace_view: Catalog, ok: Bool.True, message: "" }, "launch")
+                                }
+                            } else if cmd == "" {
+                                { ..m, ok: Bool.False, message: "Type help for commands, or challenge to play." }
+                            } else {
+                                { ..m, ok: Bool.False, message: "Unknown command: ${cmd}. Type help." }
+                            }
                     }
-            }
+                }
         }
     }
 }
@@ -464,11 +531,20 @@ export_workspace = |model, format| match format {
 ## rotation is deterministic from the seed: round r targets deck index
 ## (seed % 12 + (r - 1) * 5) % 12, so the six rounds never repeat.
 ## Correct: 100 * round + 25 * streak-before. Wrong: lose a life (3 to
-## start) and the streak. Hints cost 15 / 30 / 50 and escalate from
-## category, to title pattern, to the exact ID. `next` advances only
-## after a solve and only inside a challenge; outside, it still moves
-## the catalog cursor. There was no prior `quit` command: here it
-## leaves the challenge and leaves the catalog untouched.
+## start) and the streak; a wrong guess never names what it matched
+## (no enumeration oracle). Round 1 accepts the exact ID only (the
+## title is the clue), round 2 title/slug only (the ID is the clue),
+## rounds 3-5 any form, the final round the exact ID only; the right
+## listing in the wrong form is a NOTICE, not a lost life. Hints cost
+## 15 / 30 / 50, escalate category -> pattern -> exact ID, cap at 3
+## per round and 6 per game, and any cost the score cannot cover
+## becomes debt eaten by the next award, so hints are never free.
+## Restarting or replaying a seed already seen carries 150 pt debt,
+## so reveal-then-restart farming cannot buy a clean grade. `next`
+## advances only after a solve and only inside a challenge; outside,
+## it still moves the catalog cursor. While a challenge runs the
+## catalog/workspace is locked and masked (host `add` feed excepted);
+## `quit` leaves it and leaves the catalog untouched.
 
 challenge_idle : Challenge
 challenge_idle = {
@@ -479,6 +555,10 @@ challenge_idle = {
     lives: 0,
     streak: 0,
     hints: 0,
+    hints_total: 0,
+    debt: 0,
+    wrong: 0,
+    restarts: 0,
     solved: Bool.False,
     won: Bool.False,
     over: Bool.False,
@@ -516,22 +596,32 @@ challenge_error = |m, msg| { ..m, ok: Bool.False, message: msg }
 
 begin_challenge : Model, U64, Str -> Model
 begin_challenge = |m, seed, msg| {
-    ..m,
-    challenge: {
-        active: Bool.True,
-        seed,
-        round: 1,
-        score: 0,
-        lives: challenge_start_lives,
-        streak: 0,
-        hints: 0,
-        solved: Bool.False,
-        won: Bool.False,
-        over: Bool.False,
-    },
-    workspace_view: Catalog,
-    ok: Bool.True,
-    message: msg,
+    c = m.challenge
+    replay = c.seed == seed and c.round > 0
+    debt = if replay { 150 } else { 0 }
+    note = if replay { " Replay penalty: 150 pt debt (this seed was already seen; pick a new seed for a clean run)." } else { "" }
+    {
+        ..m,
+        challenge: {
+            active: Bool.True,
+            seed,
+            round: 1,
+            score: 0,
+            lives: challenge_start_lives,
+            streak: 0,
+            hints: 0,
+            hints_total: 0,
+            debt,
+            wrong: 0,
+            restarts: if replay { c.restarts + 1 } else { 0 },
+            solved: Bool.False,
+            won: Bool.False,
+            over: Bool.False,
+        },
+        workspace_view: Catalog,
+        ok: Bool.True,
+        message: "${msg}${note}",
+    }
 }
 
 handle_challenge : Model, List(Str) -> [Handled(Model), NotChallenge]
@@ -573,14 +663,17 @@ start_challenge = |m, words| {
 
 restart_challenge : Model -> Model
 restart_challenge = |m| {
-    seed = if m.challenge.active { m.challenge.seed } else { challenge_default_seed }
+    ## Setup-preserving: same seed as the current/last challenge.
+    seed = if m.challenge.round > 0 { m.challenge.seed } else { challenge_default_seed }
     begin_challenge(m, seed, "Challenge restarted (seed ${seed.to_str()}). Round 1 of ${challenge_total_rounds.to_str()}.")
 }
 
 quit_challenge : Model -> Model
 quit_challenge = |m| {
     if m.challenge.active {
-        { ..m, challenge: challenge_idle, workspace_view: Catalog, ok: Bool.True, message: "Left challenge. Catalog unchanged." }
+        ## Keep the record (inactive) so replaying this seed carries
+        ## the replay debt instead of erasing what was revealed.
+        { ..m, challenge: { ..m.challenge, active: Bool.False, solved: Bool.False }, workspace_view: Catalog, ok: Bool.True, message: "Left challenge. Catalog unchanged." }
     } else {
         challenge_error(m, "No challenge running. Type challenge to start.")
     }
@@ -616,6 +709,8 @@ hint_challenge = |m| {
         challenge_error(m, "Round already solved. Type next.")
     } else if c.hints >= 3 {
         challenge_error(m, "No hints left this round.")
+    } else if c.hints_total >= 6 {
+        challenge_error(m, "No hints left this game (6 total). Answer from the clue or quit.")
     } else {
         level = c.hints + 1
         cost = if level == 1 { 15 } else if level == 2 { 30 } else { 50 }
@@ -628,11 +723,13 @@ hint_challenge = |m| {
             "exact ID is ${target.key}"
         }
         score = if c.score >= cost { c.score - cost } else { 0 }
+        debt = if c.score >= cost { c.debt } else { c.debt + (cost - c.score) }
+        debt_note = if debt > c.debt { " Debt: ${debt.to_str()} pts." } else { "" }
         {
             ..m,
-            challenge: { ..c, hints: level, score: score },
+            challenge: { ..c, hints: level, hints_total: c.hints_total + 1, score: score, debt: debt },
             ok: Bool.True,
-            message: "Hint ${level.to_str()} (-${cost.to_str()} pts): ${text}.",
+            message: "Hint ${level.to_str()} (-${cost.to_str()} pts): ${text}.${debt_note}",
         }
     }
 }
@@ -650,44 +747,51 @@ answer_challenge = |m, guess| {
         challenge_error(m, "Use: answer <id or title>")
     } else {
         target = challenge_target(c)
-        correct = if c.round >= challenge_total_rounds {
-            guess == target.key
+        norm = lower_ascii(guess)
+        id_match = norm == target.key
+        title_match = norm == lower_ascii(target.name)
+        slug_match = norm == target.slug
+        any_match = id_match or title_match or slug_match
+        form_ok = if c.round == 1 or c.round >= challenge_total_rounds {
+            id_match
+        } else if c.round == 2 {
+            title_match or slug_match
         } else {
-            guess == target.key or guess == target.name or guess == target.slug
+            any_match
         }
-        if correct {
-            points = 100 * c.round + 25 * c.streak
+        if any_match and !form_ok {
+            need = if c.round == 2 { "its title (the ID was the clue)" } else { "the exact ID (id/...)" }
+            challenge_error(m, "Right listing, wrong form: round ${c.round.to_str()} needs ${need}. No life lost.")
+        } else if form_ok {
+            gross = 100 * c.round + 25 * c.streak
+            paid = if c.debt >= gross { gross } else { c.debt }
+            points = gross - paid
             new_score = c.score + points
             finished = c.round >= challenge_total_rounds
+            debt_note = if paid > 0 { " (${gross.to_str()} - ${paid.to_str()} debt)" } else { "" }
             msg = if finished {
-                "WIN! Correct: ${target.name} [${target.key}] (+${points.to_str()} pts). Final score: ${new_score.to_str()}."
+                "WIN! Correct: ${target.name} [${target.key}] (+${points.to_str()} pts${debt_note}). Final score: ${new_score.to_str()}. Grade: ${grade_for(new_score, c.wrong, c.hints_total, Bool.True, c.round)}."
             } else {
-                "Correct: ${target.name} [${target.key}] (+${points.to_str()} pts). Type next for round ${(c.round + 1).to_str()}."
+                "Correct: ${target.name} [${target.key}] (+${points.to_str()} pts${debt_note}). Type next for round ${(c.round + 1).to_str()}."
             }
             {
                 ..m,
-                challenge: { ..c, score: new_score, streak: c.streak + 1, solved: Bool.True, won: finished },
+                challenge: { ..c, score: new_score, debt: c.debt - paid, streak: c.streak + 1, solved: Bool.True, won: finished },
                 ok: Bool.True,
                 message: msg,
             }
         } else {
             lives_left = if c.lives > 0 { c.lives - 1 } else { 0 }
-            other = List.find_first(challenge_deck, |e| guess == e.key or guess == e.name or guess == e.slug)
-            detail = match other {
-                Ok(entry) if entry.key == target.key => "\"${guess}\" is the right listing, but the final round needs its exact ID"
-                Ok(entry) => "\"${guess}\" is ${entry.name}, not this round's listing"
-                Err(_) => "\"${guess}\" does not match this round's listing"
-            }
             msg = if lives_left == 0 {
-                "GAME OVER. Wrong launch: ${detail}. It was ${target.name} [${target.key}]. Final score: ${c.score.to_str()}."
+                "GAME OVER. Wrong launch. It was ${target.name} [${target.key}]. Final score: ${c.score.to_str()}. Grade: ${grade_for(c.score, c.wrong + 1, c.hints_total, Bool.False, c.round)}."
             } else if lives_left == 1 {
-                "Wrong launch: ${detail}. Lives left: 1. DANGER: one life left!"
+                "Wrong launch. Lives left: 1. DANGER: one life left!"
             } else {
-                "Wrong launch: ${detail}. Lives left: ${lives_left.to_str()}."
+                "Wrong launch. Lives left: ${lives_left.to_str()}."
             }
             {
                 ..m,
-                challenge: { ..c, lives: lives_left, streak: 0, over: lives_left == 0 },
+                challenge: { ..c, lives: lives_left, streak: 0, wrong: c.wrong + 1, over: lives_left == 0 },
                 ok: Bool.False,
                 message: msg,
             }
@@ -695,18 +799,40 @@ answer_challenge = |m, guess| {
     }
 }
 
+## Grade rewards score, clean play, and finishing; a loss grades by
+## how far the run got.
+grade_for : U64, U64, U64, Bool, U64 -> Str
+grade_for = |score, wrong, hints_total, won, round|
+    if won {
+        if score >= 2200 and wrong == 0 and hints_total == 0 {
+            "S"
+        } else if score >= 1800 {
+            "A"
+        } else if score >= 1200 {
+            "B"
+        } else if score >= 600 {
+            "C"
+        } else {
+            "D"
+        }
+    } else if round >= 5 {
+        "D"
+    } else {
+        "F"
+    }
+
 challenge_clue : Challenge, ChallengeEntry -> Str
 challenge_clue = |c, target| {
     if c.won {
-        "WIN! You cleared all ${challenge_total_rounds.to_str()} rounds. Final score: ${c.score.to_str()}. Type restart or quit."
+        "WIN! You cleared all ${challenge_total_rounds.to_str()} rounds. Final score: ${c.score.to_str()}. Grade: ${grade_for(c.score, c.wrong, c.hints_total, Bool.True, c.round)}. Type restart or quit."
     } else if c.over {
-        "GAME OVER. The listing was ${target.name} [${target.key}]. Final score: ${c.score.to_str()}. Type restart or quit."
+        "GAME OVER. The listing was ${target.name} [${target.key}]. Final score: ${c.score.to_str()}. Grade: ${grade_for(c.score, c.wrong, c.hints_total, Bool.False, c.round)}. Type restart or quit."
     } else if c.solved {
         "Solved: ${target.name} [${target.key}]. Type next for round ${(c.round + 1).to_str()}."
     } else if c.round == 1 {
-        "Clue: the title is \"${target.name}\". Answer its ID."
+        "Clue: the title is \"${target.name}\". Answer its exact ID (id/...); the title will not count."
     } else if c.round == 2 {
-        "Clue: the ID is ${target.key}. Answer its title."
+        "Clue: the ID is ${target.key}. Answer its title; the ID will not count."
     } else if c.round == 3 {
         "Clue: title pattern ${target.mask}; it lets you ${target.clue}."
     } else if c.round == 4 {
@@ -722,11 +848,18 @@ challenge_lines : Model -> List(Str)
 challenge_lines = |m| {
     c = m.challenge
     status = if c.won { "WIN" } else if c.over { "GAME OVER" } else if c.solved { "SOLVED" } else { "PLAYING" }
-    danger = if c.lives == 1 and !c.won and !c.over { ["DANGER: one life left!"] } else { [] }
+    danger = List.concat(
+        if c.lives == 1 and !c.won and !c.over { ["DANGER: one life left!"] } else { [] },
+        List.concat(
+            if c.debt > 0 and !c.won and !c.over { ["DANGER: ${c.debt.to_str()} pt debt eats your next points!"] } else { [] },
+            if c.round >= challenge_total_rounds and !c.solved and !c.won and !c.over { ["DANGER: final round - exact ID only!"] } else { [] },
+        ),
+    )
     rows = List.concat([
         "CHALLENGE: Launch Sequence (${status})",
-        "Goal: identify the hidden listing each round; clear ${challenge_total_rounds.to_str()} rounds to WIN.",
+        "GOAL: identify the hidden listing each round; clear ${challenge_total_rounds.to_str()} rounds to WIN. Lose all ${challenge_start_lives.to_str()} lives and it is GAME OVER.",
         "Round ${c.round.to_str()}/${challenge_total_rounds.to_str()}  Score: ${c.score.to_str()}  Lives: ${c.lives.to_str()}  Streak: ${c.streak.to_str()}  Seed: ${c.seed.to_str()}",
+        "Hints used: ${c.hints_total.to_str()}/6  Wrong: ${c.wrong.to_str()}  Debt: ${c.debt.to_str()}",
     ], List.concat(danger, [
         challenge_clue(c, challenge_target(c)),
         "Commands: answer <id or title> | hint | next | restart | quit",
@@ -734,13 +867,13 @@ challenge_lines = |m| {
     if m.message == "" {
         rows
     } else {
-        List.append(rows, m.message)
+        List.append(rows, notice_line(m))
     }
 }
 
 catalog_lines : Model -> List(Str)
 catalog_lines = |m| {
-    if List.is_empty(m.rows) {
+    base = if List.is_empty(m.rows) {
         ["No listings. Send add, an ID and a title separated by tabs."]
     } else {
         rows = List.map(m.rows, |r| {
@@ -749,6 +882,36 @@ catalog_lines = |m| {
         })
         prompt = if m.launching { "Launch requested: ${snapshot(m)}" } else { "prev / next / launch" }
         List.append(rows, prompt)
+    }
+    with_goal = List.append(base, "GOAL: type Challenge to identify hidden listings and WIN; quit returns here untouched.")
+    if m.message == "" {
+        with_goal
+    } else {
+        List.append(with_goal, notice_line(m))
+    }
+}
+
+## State-aware declared buttons: every label works typed verbatim
+## (case-insensitive), and dead controls are not offered.
+buttons_row : Model -> Str
+buttons_row = |m| {
+    c = m.challenge
+    if c.active and (c.won or c.over) {
+        "Buttons: [Challenge] [Restart] [Quit] [Help]"
+    } else if c.active and c.solved {
+        "Buttons: [Next] [Restart] [Quit] [Help]"
+    } else if c.active {
+        "Buttons: [Hint] [Restart] [Quit] [Help]"
+    } else {
+        match m.workspace_view {
+            Lines(_) => "Buttons: [Catalog] [Challenge] [Help]"
+            Catalog =>
+                if List.is_empty(m.rows) {
+                    "Buttons: [Challenge] [Help]"
+                } else {
+                    "Buttons: [Challenge] [Prev] [Next] [Launch] [Help]"
+                }
+        }
     }
 }
 
@@ -759,13 +922,11 @@ lines = |m| {
         Lines(extra) =>
             if m.message == "" {
                 extra
-            } else if m.ok {
-                List.append(extra, m.message)
             } else {
-                List.prepend(extra, "Error: ${m.message}")
+                List.append(extra, notice_line(m))
             }
     }
-    List.append(base, button_row)
+    List.append(base, buttons_row(m))
 }
 
 ## Strip ANSI escape sequences, convert non-ASCII bytes to '?', and wrap
@@ -854,14 +1015,53 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| {
     body = List.concat([Ui.heading(1, title)], List.map(lines(m), |line| Ui.text(line)))
     root = Ui.document([Ui.page("Catalog", body)])
-    Ui.render_json(Ui.doc(title, root, [
-        Ui.action("challenge", "challenge", "Challenge"),
-        Ui.action("hint", "hint", "Hint"),
-        Ui.action("next", "next", "Next"),
-        Ui.action("help", "help", "Help"),
-        Ui.action("prev", "prev", "Previous"),
-        Ui.action("launch", "launch", "Launch"),
-    ]))
+    c = m.challenge
+    actions = if c.active and (c.won or c.over) {
+        [
+            Ui.action("challenge", "challenge", "Challenge"),
+            Ui.action("restart", "restart", "Restart"),
+            Ui.action("quit", "quit", "Quit"),
+            Ui.action("help", "help", "Help"),
+        ]
+    } else if c.active and c.solved {
+        [
+            Ui.action("next", "next", "Next"),
+            Ui.action("restart", "restart", "Restart"),
+            Ui.action("quit", "quit", "Quit"),
+            Ui.action("help", "help", "Help"),
+        ]
+    } else if c.active {
+        [
+            Ui.action("hint", "hint", "Hint"),
+            Ui.action("restart", "restart", "Restart"),
+            Ui.action("quit", "quit", "Quit"),
+            Ui.action("help", "help", "Help"),
+        ]
+    } else {
+        match m.workspace_view {
+            Lines(_) => [
+                Ui.action("catalog", "catalog", "Catalog"),
+                Ui.action("challenge", "challenge", "Challenge"),
+                Ui.action("help", "help", "Help"),
+            ]
+            Catalog =>
+                if List.is_empty(m.rows) {
+                    [
+                        Ui.action("challenge", "challenge", "Challenge"),
+                        Ui.action("help", "help", "Help"),
+                    ]
+                } else {
+                    [
+                        Ui.action("challenge", "challenge", "Challenge"),
+                        Ui.action("prev", "prev", "Prev"),
+                        Ui.action("next", "next", "Next"),
+                        Ui.action("launch", "launch", "Launch"),
+                        Ui.action("help", "help", "Help"),
+                    ]
+                }
+        }
+    }
+    Ui.render_json(Ui.doc(title, root, actions))
 }
 
 ## Oracle: stable ID within a circular list, independent of duplicate titles.
@@ -1009,6 +1209,8 @@ expect {
     and Str.contains(a11.message, "WIN!")
     and Str.contains(view(a11), "WIN")
     and Str.contains(stdio_view(a11), "Final score: 2475")
+    and Str.contains(a11.message, "Grade: S")
+    and Str.contains(stdio_view(a11), "Buttons: [Challenge] [Restart] [Quit] [Help]")
 }
 
 ## Challenge: losing path names the wrong listing, warns DANGER at one
@@ -1021,7 +1223,8 @@ expect {
     b4 = update(b3, 1, "answer id/photo-vault")
     !b1.ok
     and b1.challenge.lives == 2
-    and Str.contains(b1.message, "is Sketch, not this round's listing")
+    and !Str.contains(b1.message, "Sketch")
+    and Str.contains(b1.message, "Wrong launch")
     and b2.challenge.lives == 1
     and Str.contains(stdio_view(b2), "DANGER: one life left!")
     and b3.challenge.over
@@ -1031,6 +1234,8 @@ expect {
     and Str.contains(b3.message, "GAME OVER")
     and Str.contains(b3.message, "Photo Vault")
     and Str.contains(view(b3), "GAME OVER")
+    and Str.contains(b3.message, "Grade: F")
+    and b3.challenge.wrong == 3
     and !b4.ok
     and b4.challenge.over
 }
@@ -1085,8 +1290,10 @@ expect {
 ## view, and help documents the challenge commands.
 expect {
     helped = update(init(0), 1, "help")
-    Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Help]")
-    and Str.contains(stdio_view(init(0)), "[Challenge] [Hint] [Next] [Help]")
+    Str.contains(view(init(0)), "Buttons: [Challenge] [Help]")
+    and Str.contains(stdio_view(init(0)), "Buttons: [Challenge] [Help]")
+    and !Str.contains(stdio_view(init(0)), "[Hint]")
+    and button_row == "[Challenge] [Hint] [Next] [Help]"
     and Str.contains(Str.join_with(lines(helped), "\n"), "answer|guess <id or title>")
 }
 
@@ -1131,4 +1338,147 @@ expect {
     and !g1.ok
     and !g2.ok
     and snapshot(g3) == "b"
+}
+
+## Second pass: declared buttons work typed verbatim, commands and
+## answers are case-insensitive, and workspace subcommands too.
+expect {
+    v0 = update(init(0), 1, "Challenge")
+    v1 = update(v0, 1, "HINT")
+    v2 = update(v1, 1, "ANSWER ID/PHOTO-VAULT")
+    v3 = update(v2, 1, "Next")
+    v4 = update(v3, 1, "QUIT")
+    v5 = update(pair(init(0)), 1, "Prev")
+    v6 = update(v5, 1, "Launch")
+    v7 = update(v6, 1, "preset SAVE alpha")
+    v8 = update(v7, 1, "PRESET LOAD alpha")
+    v9 = update(v8, 1, "Help")
+    v10 = update(v9, 1, "Catalog")
+    v0.challenge.active
+    and v1.challenge.debt == 15
+    and v2.challenge.score == 85
+    and v2.challenge.debt == 0
+    and v3.challenge.round == 2
+    and !v4.challenge.active
+    and snapshot(v5) == "b"
+    and v6.launching
+    and v7.ok
+    and v8.ok
+    and Str.contains(stdio_view(v9), "Buttons: [Catalog] [Challenge] [Help]")
+    and Str.contains(stdio_view(v10), "Buttons: [Challenge] [Prev] [Next] [Launch] [Help]")
+    and Str.contains(stdio_view(v0), "Buttons: [Hint] [Restart] [Quit] [Help]")
+    and Str.contains(stdio_view(v2), "Buttons: [Next] [Restart] [Quit] [Help]")
+}
+
+## Second pass: catalog/workspace is locked and masked mid-challenge
+## (prev, launch, select, preset, undo, clear all refuse with a
+## NOTICE), the host add feed still lands, and quit unlocks it.
+expect {
+    w0 = pair(init(0))
+    w1 = update(w0, 1, "challenge")
+    w2 = update(w1, 1, "prev")
+    w3 = update(w2, 1, "launch")
+    w4 = update(w3, 1, "select\tb")
+    w5 = update(w4, 1, "preset save alpha")
+    w6 = update(w5, 1, "undo")
+    w7 = update(w6, 1, "clear")
+    w8 = update(w7, 1, "add\tc\tGamma")
+    w9 = update(w8, 1, "quit")
+    w10 = update(w9, 1, "prev")
+    !w2.ok
+    and !w3.launching
+    and snapshot(w4) == "a"
+    and !w5.ok
+    and !w6.ok
+    and !w7.ok
+    and w7.challenge.active
+    and Str.contains(stdio_view(w7), "NOTICE: Error: Catalog locked")
+    and !Str.contains(stdio_view(w8), "Gamma")
+    and List.len(w9.rows) == 3
+    and snapshot(w10) == "c"
+}
+
+## Second pass: hints are never free. Three round-1 hints at score 0
+## become 95 debt eaten by the award; the 6-per-game cap then bites.
+expect {
+    h0 = update(init(0), 1, "challenge")
+    h1 = update(h0, 1, "hint")
+    h2 = update(h1, 1, "hint")
+    h3 = update(h2, 1, "hint")
+    h4 = update(h3, 1, "answer id/photo-vault")
+    h5 = update(h4, 1, "next")
+    h6 = update(h5, 1, "hint")
+    h7 = update(h6, 1, "hint")
+    h8 = update(h7, 1, "hint")
+    h9 = update(h8, 1, "answer Sketch")
+    h10 = update(h9, 1, "next")
+    h11 = update(h10, 1, "hint")
+    h1.challenge.debt == 15
+    and h3.challenge.debt == 95
+    and h3.challenge.score == 0
+    and Str.contains(stdio_view(h3), "DANGER: 95 pt debt")
+    and h4.challenge.score == 5
+    and h4.challenge.debt == 0
+    and h8.challenge.debt == 90
+    and h9.challenge.score == 135
+    and h9.challenge.hints_total == 6
+    and !h11.ok
+    and Str.contains(h11.message, "6 total")
+}
+
+## Second pass: the right listing in the wrong form costs no life
+## (round 1 title, round 2 ID, final-round title), then exact ID wins.
+expect {
+    q0 = update(init(0), 1, "challenge 42")
+    q1 = update(q0, 1, "answer Code Lab")
+    q2 = update(q1, 1, "answer id/code-lab")
+    q3 = update(q2, 1, "next")
+    q4 = update(q3, 1, "answer id/star-chart")
+    q5 = update(q4, 1, "answer star chart")
+    q6 = update(q5, 1, "next")
+    q7 = update(q6, 1, "answer sound-board")
+    q8 = update(q7, 1, "next")
+    q9 = update(q8, 1, "answer Game Arcade")
+    q10 = update(q9, 1, "next")
+    q11 = update(q10, 1, "answer atlas-notes")
+    q12 = update(q11, 1, "next")
+    q13 = update(q12, 1, "answer Photo Vault")
+    q14 = update(q13, 1, "answer id/photo-vault")
+    !q1.ok
+    and q1.challenge.lives == 3
+    and Str.contains(q1.message, "No life lost")
+    and !q4.ok
+    and q4.challenge.lives == 3
+    and q5.ok
+    and !q13.ok
+    and q13.challenge.lives == 3
+    and q14.challenge.won
+    and q14.challenge.wrong == 0
+}
+
+## Second pass: restart preserves the seed but replaying a seen seed
+## carries debt; a fresh seed is clean. Dead controls NOTICE.
+expect {
+    r0 = update(init(0), 1, "challenge")
+    r1 = update(r0, 1, "hint")
+    r2 = update(r1, 1, "Restart")
+    r3 = update(r2, 1, "quit")
+    r4 = update(r3, 1, "challenge")
+    r5 = update(r4, 1, "quit")
+    r6 = update(r5, 1, "challenge 99")
+    r7 = update(init(0), 1, "next")
+    r8 = update(init(0), 1, "launch")
+    r9 = update(init(0), 1, "frobnicate")
+    r2.challenge.seed == 7
+    and r2.challenge.debt == 150
+    and r2.challenge.restarts == 1
+    and Str.contains(r2.message, "Replay penalty")
+    and r4.challenge.debt == 150
+    and r6.challenge.seed == 99
+    and r6.challenge.debt == 0
+    and !r7.ok
+    and !r8.ok
+    and Str.contains(stdio_view(r7), "NOTICE: Error: No listings yet")
+    and !r9.ok
+    and Str.contains(r9.message, "Unknown command: frobnicate")
 }

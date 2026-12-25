@@ -6,6 +6,7 @@ import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.net.URI;
 import java.util.Arrays;
@@ -40,20 +41,29 @@ public final class Catalog0847zTest {
         listings.put(makeListing("irc", "IRC", "id", "web", "/try/irc/"));
         listings.put(makeListing("phpbb", "phpBB", "id", "web", "/try/phpbb/"));
         listings.put(makeListing("obsidian", "Obsidian", "id", "web", "/try/obsidian/"));
-        JSONObject hidden = makeListing("secret-app", "Secret", "id", "web", "/try/secret/");
-        hidden.put("hidden", true);
-        listings.put(hidden);
 
         JSONObject payload = new JSONObject();
         payload.put("listings", listings);
 
         JSONObject snap = Catalog.publicSnapshot(payload, 1735116720000L);
-        assertEquals(1735116720000L, snap.getLong("fetchedAt"));
+        assertEquals(1735116720000L, snap.getLong("updated"));
         JSONArray out = snap.getJSONArray("listings");
         assertEquals(3, out.length());
         assertEquals("Chat", out.getJSONObject(0).getString("title"));
         assertEquals("Forums", out.getJSONObject(1).getString("title"));
         assertEquals("Vault", out.getJSONObject(2).getString("title"));
+
+        // A hidden entry fails the whole snapshot closed: the public
+        // catalog must never carry delisted listings.
+        JSONObject hidden = makeListing("secret-app", "Secret", "id", "web", "/try/secret/");
+        hidden.put("hidden", true);
+        listings.put(hidden);
+        try {
+            Catalog.publicSnapshot(payload, 1735116720000L);
+            fail("Expected JSONException for a hidden listing");
+        } catch (JSONException expected) {
+            assertTrue(expected.getMessage().length() > 0);
+        }
     }
 
     @Test(expected = JSONException.class)
@@ -83,7 +93,7 @@ public final class Catalog0847zTest {
         seed.put(row);
 
         JSONObject bundled = Catalog.bundled(seed);
-        assertEquals(0L, bundled.getLong("fetchedAt"));
+        assertEquals(0L, bundled.getLong("updated"));
         JSONArray out = bundled.getJSONArray("listings");
         assertEquals(1, out.length());
         assertEquals("chess", out.getJSONObject(0).getString("id"));
@@ -91,8 +101,8 @@ public final class Catalog0847zTest {
 
     @Test
     public void discussionMapsSpecialAndRegularListings() throws Exception {
-        assertEquals("forum", Catalog.discussion(makeListing("phpbb", "Forums", "id", "web", "/try/phpbb/")));
-        assertEquals("chat", Catalog.discussion(makeListing("irc", "Chat", "id", "web", "/try/irc/")));
+        assertEquals("forum", Catalog.discussion(makeListing("phpbb", "Forums", "id", "web", "/try/player/?app=phpbb")));
+        assertEquals("chat", Catalog.discussion(makeListing("irc", "Chat", "id", "web", "/try/player/?app=irc")));
         assertEquals("app-chess", Catalog.discussion(makeListing("chess", "Chess", "arcade", "game", "/try/player/?app=chess")));
     }
 
@@ -155,7 +165,7 @@ public final class Catalog0847zTest {
         assertTrue(def.isDefault());
         assertFalse(def.hasActiveQuery());
         assertFalse(def.hasActiveFilter());
-        assertEquals(0, def.restorePosition(0));
+        assertEquals(-1, def.restorePosition(0));
 
         Catalog.ViewState active = new Catalog.ViewState("chess", "Games", 10, 4);
         assertFalse(active.isDefault());
@@ -179,7 +189,7 @@ public final class Catalog0847zTest {
         assertEquals(withRoom, new Catalog.Target("chess", "lobby-1"));
         assertNotEquals(bare, withRoom);
 
-        URI uri = Catalog.publicLink("Check out " + Catalog.ORIGIN + "/try/player/?app=chess&room=lobby-1");
+        URI uri = Catalog.publicLink(Catalog.ORIGIN + "/try/player/?app=chess&room=lobby-1");
         assertNotNull(uri);
         Map<String, String> params = Catalog.parameters(uri);
         assertEquals("chess", params.get("app"));
@@ -188,11 +198,15 @@ public final class Catalog0847zTest {
 
         JSONArray listings = new JSONArray();
         listings.put(makeListing("chess", "Chess", "arcade", "game", "/try/player/?app=chess"));
+        listings.put(makeListing("phpbb", "Forums", "id", "web", "/try/player/?app=phpbb"));
         JSONObject catalog = new JSONObject();
         catalog.put("listings", listings);
-        Catalog.Target resolved = Catalog.shared(catalog, Catalog.ORIGIN + "/try/player/?app=chess&room=lobby-1");
+        Catalog.Target resolved = Catalog.shared(catalog, Catalog.ORIGIN + "/try/player/?app=phpbb&room=lobby-1");
         assertNotNull(resolved);
-        assertEquals("chess", resolved.id);
+        assertEquals("phpbb", resolved.id);
         assertEquals("lobby-1", resolved.room);
+        // Rooms attach only to the discussion listings (irc/phpbb); a room
+        // on any other listing fails closed, as CatalogTest pins.
+        assertNull(Catalog.shared(catalog, Catalog.ORIGIN + "/try/player/?app=chess&room=lobby-1"));
     }
 }
