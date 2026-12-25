@@ -77,7 +77,7 @@ proptest! {
 
         if class != PayloadClass::Png {
             let gated_open = gate.encode_still(image_id, payload, Action::Store);
-            prop_assert!(matches!(gated_open, Ok(Some(_))));
+            prop_assert!(matches!(gated_open, Ok(Some(_))), "expected Ok(Some)");
         }
 
         let placement = Placement {
@@ -128,7 +128,7 @@ proptest! {
             compress,
         };
         let err = encode_still(image_id, bad_payload, Action::Store);
-        prop_assert!(matches!(err, Err(KittyGraphicsError::SizeMismatch { .. })));
+        prop_assert!(matches!(err, Err(KittyGraphicsError::SizeMismatch { .. })), "expected Err(KittyGraphicsError::SizeMismatch)");
     }
 
     #[test]
@@ -162,7 +162,7 @@ proptest! {
         prop_assert!(matches!(
             prepare_still(&garbage, budget, &closed_gate),
             Ok(None)
-        ));
+        ), "expected Ok(None)");
 
         let mut open_gate = GraphicsGate::new(true);
         open_gate.record_answer(PayloadClass::Png, true);
@@ -230,11 +230,11 @@ proptest! {
         prop_assert!(matches!(
             ShmTransfer::encode(image_id, fmt, root_w, root_h, &nested),
             Err(FastpathError::InvalidShmName(_))
-        ));
+        ), "expected Err(FastpathError::InvalidShmName)");
         prop_assert!(matches!(
             ShmTransfer::encode(image_id, fmt, root_w, root_h, ""),
             Err(FastpathError::InvalidShmName(_))
-        ));
+        ), "expected Err(FastpathError::InvalidShmName)");
 
         let valid_rect = FrameRect {
             x: 1,
@@ -254,7 +254,7 @@ proptest! {
         prop_assert!(matches!(
             encode_frame(image_id, fmt, root_w, root_h, oob_rect, "AAAA"),
             Err(FastpathError::InvalidRect(_))
-        ));
+        ), "expected Err(FastpathError::InvalidRect)");
 
         let compose = encode_compose(image_id, frame_num, 0, 0);
         prop_assert_eq!(

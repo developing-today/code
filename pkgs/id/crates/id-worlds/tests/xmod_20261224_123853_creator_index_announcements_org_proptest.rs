@@ -214,7 +214,7 @@ proptest! {
             prop_assert_eq!(status, IndexStatus::Fresh);
             prop_assert_eq!(view.index.source, IndexSource::Fresh);
         } else {
-            prop_assert!(matches!(status, IndexStatus::Rebuilt(RebuildReason::Stale(_))));
+            prop_assert!(matches!(status, IndexStatus::Rebuilt(RebuildReason::Stale(_))), "expected IndexStatus::Rebuilt");
             match &view.index.source {
                 IndexSource::Rebuilt {
                     reason,
@@ -313,7 +313,7 @@ proptest! {
         prop_assert!(fail_outcomes.iter().any(|o| matches!(
             o,
             EvaluationOutcome::DeliveryFailed { id, .. } if id == &id_fire
-        )));
+        )), "expected EvaluationOutcome::DeliveryFailed");
 
         // Second evaluate with AcceptingDelivery retries and delivers the due item.
         let mut ok_deliv = AcceptingDelivery {
@@ -326,7 +326,7 @@ proptest! {
         prop_assert!(ok_outcomes.iter().any(|o| matches!(
             o,
             EvaluationOutcome::Delivered { id, .. } if id == &id_fire
-        )));
+        )), "expected EvaluationOutcome::Delivered");
 
         // Reload from disk and verify exact state parity.
         let reloaded = AnnouncementLog::load(dir.path())
@@ -341,11 +341,11 @@ proptest! {
         prop_assert!(matches!(
             reloaded.get(&id_cancel).map(|e| &e.state),
             Some(AnnouncementState::Cancelled { .. })
-        ));
+        ), "expected Some");
         prop_assert!(matches!(
             reloaded.get(&id_future).map(|e| &e.state),
             Some(AnnouncementState::Scheduled)
-        ));
+        ), "expected Some");
 
         let author = author_hex(7);
         let index = AuthorIndex {

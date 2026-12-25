@@ -217,7 +217,7 @@ proptest! {
         prop_assert!(matches!(
             tracker.apply_replica(wrong_room),
             Err(WorldProfileError::RoomMismatch { .. })
-        ));
+        ), "expected Err(WorldProfileError::RoomMismatch)");
 
         // Baseline snapshot succeeds.
         let Ok(snap) = RichReplicaEnvelope::new(
@@ -255,7 +255,7 @@ proptest! {
         prop_assert!(matches!(
             tracker.apply_replica(reg_snap),
             Err(WorldProfileError::EpochRegression { .. })
-        ));
+        ), "expected Err(WorldProfileError::EpochRegression)");
 
         let Ok(jump_delta) = RichReplicaEnvelope::new(
             "room-alpha".to_owned(),
@@ -273,7 +273,7 @@ proptest! {
         prop_assert!(matches!(
             tracker.apply_replica(jump_delta),
             Err(WorldProfileError::EpochJump { .. })
-        ));
+        ), "expected Err(WorldProfileError::EpochJump)");
 
         // Contiguous delta advances head_seq and updates rolling blake3.
         let Ok(delta) = RichReplicaEnvelope::new(
@@ -301,13 +301,13 @@ proptest! {
         prop_assert!(matches!(
             tracker.register_asset(downgrade),
             Err(WorldProfileError::ImmutableAssetConflict(_))
-        ));
+        ), "expected Err(WorldProfileError::ImmutableAssetConflict)");
         if digest_a != digest_b {
             let mutate = make_asset("mesh-1".to_owned(), digest_b, true);
             prop_assert!(matches!(
                 tracker.register_asset(mutate),
                 Err(WorldProfileError::ImmutableAssetConflict(_))
-            ));
+            ), "expected Err(WorldProfileError::ImmutableAssetConflict)");
         }
     }
 
@@ -327,11 +327,11 @@ proptest! {
         );
 
         // Tab is never a valid verb boundary (#4492).
-        prop_assert!(matches!(parse_line("/help\tme"), Some(WorldLine::Message(_))));
+        prop_assert!(matches!(parse_line("/help\tme"), Some(WorldLine::Message(_))), "expected Some");
         prop_assert!(matches!(
             parse_line("/logs\t5"),
             Some(WorldLine::Message(_))
-        ));
+        ), "expected Some");
 
         // Exact zero-arg verbs.
         prop_assert_eq!(parse_line("/stats"), Some(WorldLine::Stats));

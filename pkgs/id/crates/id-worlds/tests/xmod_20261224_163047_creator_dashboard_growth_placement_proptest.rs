@@ -55,11 +55,11 @@ proptest! {
         prop_assert!(matches!(
             DashboardBuilder::new("not-hex", built_at_ms),
             Err(DashboardError::Author)
-        ));
+        ), "expected Err(DashboardError::Author)");
         prop_assert!(matches!(
             GrowthBuilder::new("UPPER".repeat(16).as_str(), built_at_ms),
             Err(GrowthError::Author)
-        ));
+        ), "expected Err(GrowthError::Author)");
 
         let Ok(mut db) = DashboardBuilder::new(&author, built_at_ms) else {
             return Err(TestCaseError::fail("valid author must construct DashboardBuilder"));
@@ -79,11 +79,11 @@ proptest! {
             prop_assert!(matches!(
                 db.add_world(wid, Cursor::new(&bytes), &records),
                 Err(DashboardError::DuplicateWorld(_))
-            ));
+            ), "expected Err(DashboardError::DuplicateWorld)");
             prop_assert!(matches!(
                 gb.add_world(wid, Cursor::new(&bytes)),
                 Err(GrowthError::DuplicateWorld(_))
-            ));
+            ), "expected Err(GrowthError::DuplicateWorld)");
         }
 
         // Wrong-world journal is refused.
@@ -91,11 +91,11 @@ proptest! {
         prop_assert!(matches!(
             db.add_world("w-expected-different", Cursor::new(&wrong), &records),
             Err(DashboardError::WrongWorld { .. })
-        ));
+        ), "expected Err(DashboardError::WrongWorld)");
         prop_assert!(matches!(
             gb.add_world("w-expected-different", Cursor::new(&wrong)),
             Err(GrowthError::WrongWorld { .. })
-        ));
+        ), "expected Err(GrowthError::WrongWorld)");
 
         let dash = db.finish(None);
         prop_assert_eq!(dash.schema_version, DASHBOARD_SCHEMA_VERSION);

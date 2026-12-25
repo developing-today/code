@@ -219,7 +219,7 @@ proptest! {
             prop_assert!(matches!(
                 verify_active_release(&active_hash, Some(&ModuleProvenance::Bundle(tampered))),
                 Err(UnverifiedRelease(_))
-            ));
+            ), "expected Err(UnverifiedRelease)");
 
             // Mismatched publisher in TrustDecision must fail closed.
             let mut wrong_pub = provenance.clone();
@@ -230,9 +230,9 @@ proptest! {
             prop_assert!(matches!(
                 verify_active_release(&active_hash, Some(&ModuleProvenance::Bundle(wrong_pub))),
                 Err(UnverifiedRelease(_))
-            ));
+            ), "expected Err(UnverifiedRelease)");
         } else {
-            prop_assert!(matches!(res, Err(UnverifiedRelease(_))));
+            prop_assert!(matches!(res, Err(UnverifiedRelease(_))), "expected Err(UnverifiedRelease)");
         }
     }
 }

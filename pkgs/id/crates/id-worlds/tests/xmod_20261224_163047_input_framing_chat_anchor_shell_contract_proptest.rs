@@ -78,7 +78,7 @@ proptest! {
                 reason: IncompleteReason::Eof,
                 ..
             })
-        ));
+        ), "expected Err(AssemblyError::IncompleteToken)");
 
         let mut dl_asm = InputAssembler::new(limits);
         prop_assert!(dl_asm.push(b"\x1b", start).is_ok());
@@ -89,7 +89,7 @@ proptest! {
                 reason: IncompleteReason::Deadline,
                 ..
             })
-        ));
+        ), "expected Err(AssemblyError::IncompleteToken)");
 
         // queue_lost returns QueueLoss and clears pending bytes.
         let mut ql_asm = InputAssembler::new(limits);

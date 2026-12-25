@@ -81,7 +81,7 @@ proptest! {
         other_publisher in "[0-9a-f]{64}",
     ) {
         let missing = verify_active_release(&module_hash, None);
-        prop_assert!(matches!(missing, Err(UnverifiedRelease(_))));
+        prop_assert!(matches!(missing, Err(UnverifiedRelease(_))), "expected Err(UnverifiedRelease)");
         if let Err(err) = missing {
             prop_assert!(!err.reason().is_empty());
         }

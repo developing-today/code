@@ -251,7 +251,7 @@ proptest! {
         prop_assert!(!gallery.lists(&id_a.content_hash));
 
         let reinstate_err = gallery.reinstate(&id_a.content_hash, issued_at.saturating_add(10), None);
-        prop_assert!(matches!(reinstate_err, Err(AdmissionError::Tombstoned(_))));
+        prop_assert!(matches!(reinstate_err, Err(AdmissionError::Tombstoned(_))), "expected Err(AdmissionError::Tombstoned)");
     }
 
     #[test]

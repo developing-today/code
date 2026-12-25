@@ -119,7 +119,7 @@ proptest! {
             prop_assert!(matches!(
                 join_res,
                 Err(TransportError::CarrierDowngrade { .. })
-            ));
+            ), "expected Err(TransportError::CarrierDowngrade)");
         }
     }
 
@@ -158,12 +158,12 @@ proptest! {
             prop_assert!(matches!(
                 res,
                 Err(TransportError::ReadOnlyCarrierWrite(_))
-            ));
+            ), "expected Err(TransportError::ReadOnlyCarrierWrite)");
         } else if env_carrier.security_tier() < min_carrier.security_tier() {
             prop_assert!(matches!(
                 res,
                 Err(TransportError::CarrierDowngrade { .. })
-            ));
+            ), "expected Err(TransportError::CarrierDowngrade)");
         } else {
             prop_assert_eq!(res, Ok(()));
         }

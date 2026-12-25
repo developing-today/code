@@ -171,23 +171,23 @@ proptest! {
         .map_err(|err| TestCaseError::fail(format!("decide_update failed: {err}")))?;
 
         if !widen_caps && !fail_migration {
-            prop_assert!(matches!(decision, UpdateDecision::Applies(_)));
+            prop_assert!(matches!(decision, UpdateDecision::Applies(_)), "expected UpdateDecision::Applies");
             prop_assert!(decision.summary().breaches.is_empty());
         } else {
-            prop_assert!(matches!(decision, UpdateDecision::ApprovalRequired(_)));
+            prop_assert!(matches!(decision, UpdateDecision::ApprovalRequired(_)), "expected UpdateDecision::ApprovalRequired");
             if widen_caps {
                 prop_assert!(decision
                     .summary()
                     .breaches
                     .iter()
-                    .any(|b| matches!(b, EnvelopeBreach::CapabilitiesWidened { .. })));
+                    .any(|b| matches!(b, EnvelopeBreach::CapabilitiesWidened { .. })), "expected EnvelopeBreach::CapabilitiesWidened");
             }
             if fail_migration {
                 prop_assert!(decision
                     .summary()
                     .breaches
                     .iter()
-                    .any(|b| matches!(b, EnvelopeBreach::MigrationFailed { .. })));
+                    .any(|b| matches!(b, EnvelopeBreach::MigrationFailed { .. })), "expected EnvelopeBreach::MigrationFailed");
             }
         }
 
@@ -205,7 +205,7 @@ proptest! {
             &MigrationProbe::Passed,
         )
         .map_err(|err| TestCaseError::fail(format!("pinned decide_update failed: {err}")))?;
-        prop_assert!(matches!(pinned_decision, UpdateDecision::ApprovalRequired(_)));
+        prop_assert!(matches!(pinned_decision, UpdateDecision::ApprovalRequired(_)), "expected UpdateDecision::ApprovalRequired");
 
         let next_prov = updated_install_record(&pinned, &b2);
         prop_assert_eq!(next_prov.policy, InstallPolicy::Pinned);
@@ -230,11 +230,11 @@ proptest! {
         prop_assert!(matches!(
             check_line(&installed, b_older.manifest()),
             Err(UpdateRefusal::NotNewer { .. })
-        ));
+        ), "expected Err(UpdateRefusal::NotNewer)");
         prop_assert!(matches!(
             check_line(&installed, b_other_name.manifest()),
             Err(UpdateRefusal::WrongLine { .. })
-        ));
+        ), "expected Err(UpdateRefusal::WrongLine)");
 
         let empty_caps = BTreeSet::new();
         let decision = decide_update(

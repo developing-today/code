@@ -97,7 +97,7 @@ proptest! {
             prop_assert!(matches!(
                 restricted.publish(&bytes),
                 Err(RegistryError::Refused(_))
-            ));
+            ), "expected Err(RegistryError::Refused)");
         }
     }
 

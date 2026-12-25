@@ -223,7 +223,7 @@ proptest! {
             1_000_000,
             &reporter,
         );
-        prop_assert!(matches!(over_report, Err(ReportError::DetailTooLong { .. })));
+        prop_assert!(matches!(over_report, Err(ReportError::DetailTooLong { .. })), "expected Err(ReportError::DetailTooLong)");
 
         // Valid report fails verify() if signed payload is mutated.
         let mut signed = SignedReport::sign(
@@ -278,7 +278,7 @@ proptest! {
         prop_assert!(matches!(
             closures.close(unauth_closure, &authority, &reports, 1_000_200, None),
             Err(QueueError::NotModerator(_))
-        ));
+        ), "expected Err(QueueError::NotModerator)");
         prop_assert!(closures.is_empty());
 
         let unknown_closure = SignedClosure::sign(
@@ -292,7 +292,7 @@ proptest! {
         prop_assert!(matches!(
             closures.close(unknown_closure, &authority, &reports, 1_000_200, None),
             Err(QueueError::UnknownReport(_))
-        ));
+        ), "expected Err(QueueError::UnknownReport)");
         prop_assert!(closures.is_empty());
 
         // Valid closure succeeds once and refuses a second closure.
@@ -305,7 +305,7 @@ proptest! {
         prop_assert!(matches!(
             closures.close(ok_closure, &authority, &reports, 1_000_400, None),
             Err(QueueError::AlreadyClosed(_))
-        ));
+        ), "expected Err(QueueError::AlreadyClosed)");
         prop_assert_eq!(closures.len(), 1);
     }
 
@@ -344,6 +344,6 @@ proptest! {
         // Oversized appeal detail must be rejected.
         let too_long = "a".repeat(MAX_APPEAL_DETAIL_BYTES + 1);
         let over = SignedAppeal::sign(&verified.action_hash, &too_long, filed_at_ms, &appellant);
-        prop_assert!(matches!(over, Err(AppealError::DetailTooLong { .. })));
+        prop_assert!(matches!(over, Err(AppealError::DetailTooLong { .. })), "expected Err(AppealError::DetailTooLong)");
     }
 }

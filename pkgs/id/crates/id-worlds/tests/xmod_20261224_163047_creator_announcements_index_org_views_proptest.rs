@@ -65,7 +65,7 @@ proptest! {
         prop_assert!(matches!(
             log.schedule(subject.clone(), &message, due_at_ms, &empty_worlds, now_ms, None),
             Err(AnnouncementError::NotPublished(_))
-        ));
+        ), "expected Err(AnnouncementError::NotPublished)");
 
         // Register world as published.
         let mut worlds = AuthorWorlds::new();
@@ -77,7 +77,7 @@ proptest! {
         prop_assert!(matches!(
             log.schedule(subject.clone(), &too_long, due_at_ms, &worlds, now_ms, None),
             Err(AnnouncementError::Malformed(_))
-        ));
+        ), "expected Err(AnnouncementError::Malformed)");
 
         // Valid schedule is idempotent on identical input.
         let Ok(id) = log.schedule(subject.clone(), &message, due_at_ms, &worlds, now_ms, None) else {
@@ -98,14 +98,14 @@ proptest! {
         prop_assert!(matches!(
             log.get(&id).map(|e| &e.state),
             Some(AnnouncementState::Scheduled)
-        ));
+        ), "expected Some");
 
         // Cancelling transitions to Cancelled; second cancel fails with NotScheduled.
         prop_assert!(log.cancel(&id, now_ms + 1, None).is_ok());
         prop_assert!(matches!(
             log.cancel(&id, now_ms + 2, None),
             Err(AnnouncementError::NotScheduled { .. })
-        ));
+        ), "expected Err(AnnouncementError::NotScheduled)");
     }
 
     #[test]
@@ -121,7 +121,7 @@ proptest! {
         prop_assert!(matches!(
             AuthorIndexBuilder::new("bad-key", built_at_ms),
             Err(IndexError::Author)
-        ));
+        ), "expected Err(IndexError::Author)");
 
         let Ok(mut builder) = AuthorIndexBuilder::new(&author, built_at_ms) else {
             return Err(TestCaseError::fail("valid author must construct AuthorIndexBuilder"));

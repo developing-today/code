@@ -129,7 +129,7 @@ proptest! {
                 let mut buffer = FrameBuffer::default();
                 buffer.push(&oversized_len.to_be_bytes());
                 let outcome = buffer.next_frame();
-                prop_assert!(matches!(outcome, Some(Decoded::Oversized)));
+                prop_assert!(matches!(outcome, Some(Decoded::Oversized)), "expected Some");
             }
         }
     }

@@ -68,7 +68,7 @@ proptest! {
                 prop_assert!(matches!(
                     resolved,
                     Err(ChargeResolutionError::CreatorNotRecorded { .. })
-                ));
+                ), "expected Err(ChargeResolutionError::CreatorNotRecorded)");
             }
             (None, ChargeMode::Caller, _, Some(ca)) => {
                 let got = resolved
@@ -252,7 +252,7 @@ proptest! {
                 reason: UnavailableReason::NoCap,
                 ..
             }
-        ));
+        ), "expected ForecastStatus::Unavailable");
 
         let storage_curve = CapacityCurve {
             dimension: CapacityDimension::StorageBytes,

@@ -119,7 +119,7 @@ proptest! {
         prop_assert!(matches!(
             gallery.search(&too_long),
             Err(SearchError::QueryTooLong(_))
-        ));
+        ), "expected Err(SearchError::QueryTooLong)");
 
         // Standalone SearchIndex insert/remove conservation.
         let mut idx = SearchIndex::rebuild([rec.clone()]);
@@ -151,7 +151,7 @@ proptest! {
         let mut tampered = signed_coll;
         let flipped = if tampered.signature.starts_with('0') { '1' } else { '0' };
         tampered.signature.replace_range(0..1, &flipped.to_string());
-        prop_assert!(matches!(tampered.verify(), Err(OperatorError::Signature)));
+        prop_assert!(matches!(tampered.verify(), Err(OperatorError::Signature)), "expected Err(OperatorError::Signature)");
 
         prop_assert!(OperatorOverlay::default().check().is_ok());
     }

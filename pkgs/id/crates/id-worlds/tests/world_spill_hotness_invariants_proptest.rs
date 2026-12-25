@@ -56,7 +56,7 @@ proptest! {
         prop_assert!(matches!(
             wrong_epoch,
             Err(SpillDispatchRefusal::UnauthenticatedCursor { .. })
-        ));
+        ), "expected Err(SpillDispatchRefusal::UnauthenticatedCursor)");
         if let Err(refusal) = wrong_epoch {
             prop_assert!(refusal.is_unauthenticated());
         }
@@ -232,11 +232,11 @@ proptest! {
             prop_assert_eq!(plan.grant_epoch(), Some(expected_epoch));
             if has_holder {
                 prop_assert_eq!(plan.actions().len(), 2);
-                prop_assert!(matches!(plan.actions().first(), Some(LeaseAction::Revoke { .. })));
-                prop_assert!(matches!(plan.actions().last(), Some(LeaseAction::Grant { .. })));
+                prop_assert!(matches!(plan.actions().first(), Some(LeaseAction::Revoke { .. })), "expected Some");
+                prop_assert!(matches!(plan.actions().last(), Some(LeaseAction::Grant { .. })), "expected Some");
             } else {
                 prop_assert_eq!(plan.actions().len(), 1);
-                prop_assert!(matches!(plan.actions().first(), Some(LeaseAction::Grant { .. })));
+                prop_assert!(matches!(plan.actions().first(), Some(LeaseAction::Grant { .. })), "expected Some");
             }
         }
     }
@@ -347,7 +347,7 @@ proptest! {
         prop_assert!(!report.fired.iter().any(|f| matches!(
             f.signal,
             HotnessSignal::CommandLatency | HotnessSignal::JournalLatency
-        )));
+        )), "expected HotnessSignal::CommandLatency");
     }
 }
 

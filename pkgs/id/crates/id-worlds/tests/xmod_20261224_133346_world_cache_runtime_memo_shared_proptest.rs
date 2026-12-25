@@ -138,25 +138,25 @@ proptest! {
         let over_res = cache
             .store(&input, "alice", CacheScope::Author, &oversize, "roc-test")
             .map_err(|err| TestCaseError::fail(format!("oversize store failed: {err}")))?;
-        prop_assert!(matches!(over_res, StoreOutcome::Oversize));
+        prop_assert!(matches!(over_res, StoreOutcome::Oversize), "expected StoreOutcome::Oversize");
         prop_assert!(cache.is_empty());
 
         // Author-scoped store hits for alice and misses for bob.
         let stored = cache
             .store(&input, "alice", CacheScope::Author, &payload, "roc-test")
             .map_err(|err| TestCaseError::fail(format!("author store failed: {err}")))?;
-        prop_assert!(matches!(stored, StoreOutcome::Stored { .. }));
+        prop_assert!(matches!(stored, StoreOutcome::Stored { .. }), "expected StoreOutcome::Stored");
         prop_assert_eq!(cache.entry_count(), 1);
         prop_assert!(matches!(
             cache.lookup(&input, "alice")
                 .map_err(|err| TestCaseError::fail(format!("lookup alice failed: {err}")))?,
             Lookup::Hit(_)
-        ));
+        ), "expected Lookup::Hit");
         prop_assert!(matches!(
             cache.lookup(&input, "bob")
                 .map_err(|err| TestCaseError::fail(format!("lookup bob failed: {err}")))?,
             Lookup::Miss
-        ));
+        ), "expected Lookup::Miss");
 
         // Server-scoped store requires a determinism proof before bob can hit.
         let _ = cache
@@ -167,7 +167,7 @@ proptest! {
             cache.lookup(&input, "bob")
                 .map_err(|err| TestCaseError::fail(format!("unproven lookup failed: {err}")))?,
             Lookup::Miss
-        ));
+        ), "expected Lookup::Miss");
 
         cache
             .record_determinism_proof(&compiler_hex, &platform_hex)
@@ -177,7 +177,7 @@ proptest! {
             cache.lookup(&input, "bob")
                 .map_err(|err| TestCaseError::fail(format!("proven lookup failed: {err}")))?,
             Lookup::Hit(_)
-        ));
+        ), "expected Lookup::Hit");
 
         let removed = cache.invalidate_compiler(&compiler_hex);
         prop_assert_eq!(removed, 1);
@@ -251,7 +251,7 @@ proptest! {
         prop_assert!(matches!(
             set.store_execution(input, &entrypoint, fuel_spent, &too_big),
             Err(RuntimeMemoSetError::ResultTooLarge { .. })
-        ));
+        ), "expected Err(RuntimeMemoSetError::ResultTooLarge)");
     }
 
     /// `world_memo_shared` partitions `shared_key` by secret and scope, rejects
@@ -312,7 +312,7 @@ proptest! {
             &hex_key,
             &offer,
         );
-        prop_assert!(matches!(served, SharedAdmission::Serve { .. }));
+        prop_assert!(matches!(served, SharedAdmission::Serve { .. }), "expected SharedAdmission::Serve");
 
         // Auditing against a conflicting recomputed value quarantines the builder.
         let mut conflicting = val;

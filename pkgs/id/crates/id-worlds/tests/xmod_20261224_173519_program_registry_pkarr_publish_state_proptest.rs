@@ -137,7 +137,7 @@ proptest! {
 
         let forged_sig = sign_unpublish(&hash, &other);
         let forged_err = registry.unpublish(&hash, &forged_sig);
-        prop_assert!(matches!(forged_err, Err(RegistryError::UnpublishSignature)));
+        prop_assert!(matches!(forged_err, Err(RegistryError::UnpublishSignature)), "expected Err(RegistryError::UnpublishSignature)");
         prop_assert_eq!(registry.len(), 1);
 
         let valid_sig = sign_unpublish(&hash, &author);
