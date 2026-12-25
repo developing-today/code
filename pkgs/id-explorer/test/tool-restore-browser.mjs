@@ -1,13 +1,41 @@
-// Run after build-starter.sh in starter-tools.nix with browser=true.
+// Run after the subnet-cidr and resistor-code WASM modules are built in
+// starter-tools.nix with browser=true. This stages the real player sources.
 // Oracle: the staged player restores the committed tool command and result
 // together after a cold reload, while reset/invalid edits do not replace it.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { starterResponse } from "../src/starter.ts";
 
 const base = "https://id.test/try/player/";
-const root = "built";
+const ids = ["subnet-cidr", "resistor-code"];
+async function stagePlayer() {
+  await mkdir("built", { recursive: true });
+  const stage = await mkdtemp("built/tool-restore-");
+  const player = join(stage, "try/player");
+  await mkdir(join(player, "apps"), { recursive: true });
+  await cp("player", player, { recursive: true });
+  await cp("community", join(stage, "try/community"), { recursive: true });
+  await cp("../id/examples/roc-web-wasm/web/runtime.mjs", join(stage, "try/runtime.mjs"));
+  const packaged = JSON.parse(await readFile("src/packaged.json", "utf8"));
+  const catalog = [];
+  for (const id of ids) {
+    const source = `../id/examples/roc-web-wasm/web/apps/${id}-web.wasm`;
+    const wasm = await readFile(source);
+    await writeFile(join(player, "apps", `${id}-web.wasm`), wasm);
+    const entry = packaged.find(app => app.id === id);
+    assert.ok(entry, `packaged app ${id}`);
+    catalog.push({
+      ...entry,
+      wasmSha256: createHash("sha256").update(wasm).digest("hex"),
+    });
+  }
+  await writeFile(join(player, "catalog.json"), JSON.stringify(catalog));
+  return stage;
+}
+const root = await stagePlayer();
 const mime = { html: "text/html", mjs: "text/javascript", css: "text/css", wasm: "application/wasm", json: "application/json" };
 const assets = {
   async fetch(req) {
@@ -126,4 +154,5 @@ try {
   await exercise();
 } finally {
   await browser.close();
+  await rm(root, { recursive: true, force: true });
 }
