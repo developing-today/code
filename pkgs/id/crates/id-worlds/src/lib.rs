@@ -191,6 +191,7 @@ pub mod sandbox;
 mod session_host;
 pub mod shell_contract;
 pub mod shell_listing;
+pub mod vm_observability;
 pub mod world;
 pub mod world_blob_authorization;
 pub mod world_cache;
