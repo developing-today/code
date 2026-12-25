@@ -239,6 +239,9 @@ fn stable_labels_and_all_pass_gate() {
     assert_eq!(DenyReason::NotConfigured.as_str(), "not_configured");
     assert_eq!(DenyReason::ClassForbids.as_str(), "class_forbids");
     assert_eq!(DenyReason::GateNotPassed.as_str(), "gate_not_passed");
-    assert_eq!(DenyReason::NotGrantedByClass.as_str(), "not_granted_by_class");
+    assert_eq!(
+        DenyReason::NotGrantedByClass.as_str(),
+        "not_granted_by_class"
+    );
     assert_eq!(DenyReason::WrongDirection.as_str(), "wrong_direction");
 }

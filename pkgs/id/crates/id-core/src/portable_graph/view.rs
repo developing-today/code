@@ -377,7 +377,13 @@ mod tests {
             assert!(run(&invalid, &[], 1).is_err());
         }
         assert!(aggregate(Aggregate::Sum, vec![json!("x")]).is_err());
-        assert!(aggregate(Aggregate::Sum, vec![json!(9_007_199_254_740_991_i64), json!(1)]).is_err());
+        assert!(
+            aggregate(
+                Aggregate::Sum,
+                vec![json!(9_007_199_254_740_991_i64), json!(1)]
+            )
+            .is_err()
+        );
         Ok(())
     }
 }

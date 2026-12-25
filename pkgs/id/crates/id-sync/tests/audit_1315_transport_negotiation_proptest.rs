@@ -221,5 +221,8 @@ fn empty_order_or_zero_max_probes_starts_exhausted_and_connect_terminates() {
         &NegotiationState::Connected("iroh-direct".to_owned())
     );
     assert!(neg_ok.next_probe(120).is_none());
-    assert_eq!(mem.fresh_success("p2", &normal_policy, 120), Some("iroh-direct"));
+    assert_eq!(
+        mem.fresh_success("p2", &normal_policy, 120),
+        Some("iroh-direct")
+    );
 }

@@ -13,7 +13,13 @@ use id_store::tag_claims::{Claim, TagScope};
 use p2panda_core::Hash;
 use proptest::prelude::*;
 
-fn make_claim(id_seed: u8, author_seed: u8, subject_seed: u8, name: &str, value: Option<&str>) -> Claim {
+fn make_claim(
+    id_seed: u8,
+    author_seed: u8,
+    subject_seed: u8,
+    name: &str,
+    value: Option<&str>,
+) -> Claim {
     Claim {
         id: Hash::from_bytes([id_seed; 32]),
         author: [author_seed; 32],

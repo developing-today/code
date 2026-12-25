@@ -83,14 +83,20 @@ fn backed_specialization_integrates_into_unified_profile_and_propagates_impurity
         ));
     }
     if !composed.degraded.is_empty() {
-        return Err(format!("expected no degraded entries, got {:?}", composed.degraded));
+        return Err(format!(
+            "expected no degraded entries, got {:?}",
+            composed.degraded
+        ));
     }
     let unified = composed
         .outcome
         .unified
         .ok_or_else(|| "expected unified profile under Integrate mode".to_owned())?;
     if !unified.pure.contains("layout.self") || !unified.pure.contains("Screen") {
-        return Err(format!("unified profile missing base pure caps: {:?}", unified.pure));
+        return Err(format!(
+            "unified profile missing base pure caps: {:?}",
+            unified.pure
+        ));
     }
     if !unified.impure.contains("gpu.compute") {
         return Err(format!(
@@ -136,10 +142,20 @@ fn embed_mode_isolates_backed_specializations_inside_child_sandbox() -> Result<(
             composed.outcome.parent_effective
         ));
     }
-    if !composed.outcome.child_effective.pure.contains("canvas.draw") {
+    if !composed
+        .outcome
+        .child_effective
+        .pure
+        .contains("canvas.draw")
+    {
         return Err("expected child_effective.pure to contain canvas.draw".to_owned());
     }
-    if !composed.outcome.child_effective.impure.contains("gpu.compute") {
+    if !composed
+        .outcome
+        .child_effective
+        .impure
+        .contains("gpu.compute")
+    {
         return Err("expected child_effective.impure to contain gpu.compute".to_owned());
     }
     if composed.outcome.unified.is_some() {
@@ -228,7 +244,10 @@ fn present_component_without_all_capabilities_degrades_with_missing_list() -> Re
     }
     let entry = &composed.degraded[0];
     if entry.component != "stills" {
-        return Err(format!("expected component \"stills\", got {}", entry.component));
+        return Err(format!(
+            "expected component \"stills\", got {}",
+            entry.component
+        ));
     }
     match &entry.why {
         Absence::MissingCapabilities(missing) => {
@@ -285,7 +304,10 @@ fn refuse_fallback_collects_all_missing_required_specializations_and_formats_err
     };
 
     if err.platform != "edge-node" {
-        return Err(format!("expected platform \"edge-node\", got {}", err.platform));
+        return Err(format!(
+            "expected platform \"edge-node\", got {}",
+            err.platform
+        ));
     }
     let expected_missing = vec![
         Degraded {
@@ -318,7 +340,8 @@ fn refuse_fallback_collects_all_missing_required_specializations_and_formats_err
 }
 
 #[test]
-fn mixed_specializations_preserve_input_order_and_only_fold_backed_profiles() -> Result<(), String> {
+fn mixed_specializations_preserve_input_order_and_only_fold_backed_profiles() -> Result<(), String>
+{
     let stills = OptionalSpecialization {
         component: "stills".to_owned(),
         profile: make_profile(&["stills.capture"], &[]),

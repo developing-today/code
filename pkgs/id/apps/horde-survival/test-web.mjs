@@ -1,6 +1,6 @@
 // Usage: node pkgs/id/apps/horde-survival/test-web.mjs after building the web target.
-// Oracle: the browser WASM plays the seed 5 route from game/Game.roc and must
-// last all 480 beats with the same kills and gear as the Roc tests, pause the
+// The browser WASM replays the winning tape from the Roc tests and must
+// last all 480 beats with the same kills and gear, pause the
 // beat at every level up until an offer is taken, round-trip its snapshot
 // every hundred inputs, ignore keys it does not know and show a 12 by 24 board.
 import assert from "node:assert/strict";
@@ -28,7 +28,17 @@ assert.deepEqual(
   [0, 10, 10, 1, 0, 1, "in_progress"],
 );
 assert.deepEqual(fresh.wants().subscribe, [], "no beat before the first key");
-for (const bad of ["q", "jump", "tick", "1", "W"]) {
+assert.match(fresh.view(), /GOAL: survive 480 beats/);
+assert.match(fresh.view(), /DANGER: tier 0/);
+assert.match(fresh.view(), /SCORE: 0 {2}GRADE: F/);
+assert.match(fresh.view(), /Buttons: \[w\] \[a\] \[s\] \[d\] \[x\] \[p\] \[hint\] \[reset\] \[help\]/);
+fresh.update(1, "hint");
+assert.equal(fresh.records().debt, 50, "hint is priced debt");
+assert.match(fresh.view(), /HINT:/);
+fresh.update(1, "reset");
+assert.equal(fresh.records().debt, 50, "hint debt survives reset");
+assert.deepEqual(fresh.wants().subscribe, [], "hint/reset never start the beat");
+for (const bad of ["q", "h", "+", "-", "jump", "tick", "1", "quit", "next"]) {
   const before = fresh.snapshot();
   fresh.update(1, bad);
   assert.equal(fresh.snapshot(), before, `ignored input changed state: ${bad}`);
@@ -77,8 +87,14 @@ const done = game.snapshot();
 game.update(1, "d");
 game.update(1, "tick");
 assert.equal(game.snapshot(), done, "input after the win is ignored");
-game.update(1, "reset");
+game.update(1, "next");
 assert.equal(game.records().beat, 0);
+assert.equal(game.records().tier, 1, "a win escalates the next run");
+assert.match(game.view(), /DANGER: tier \+1/);
+game.update(1, "d");
+game.update(1, "quit");
+assert.equal(game.records().phase, "lost", "quit forfeits");
+assert.match(game.view(), /GAME OVER - forfeited/);
 console.log(
   `horde survival web WASM: lasted 480 beats on seed 5 through ${offers} level ups`,
 );

@@ -189,8 +189,14 @@ fn delegation_issue_attenuation_renewal_and_proof_ref() -> Result<(), String> {
     }
 
     let proof = delegation.proof_ref();
-    if proof.len() != 64 || !proof.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-        return Err(format!("proof_ref must be 64 lowercase hex chars, got {proof:?}"));
+    if proof.len() != 64
+        || !proof
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return Err(format!(
+            "proof_ref must be 64 lowercase hex chars, got {proof:?}"
+        ));
     }
     if delegation.proof_ref() != proof {
         return Err("proof_ref must be deterministic".to_owned());
@@ -305,7 +311,10 @@ fn verify_join_and_refusal_precedence() -> Result<(), String> {
 fn verify_join_audited_and_refusal_code_stability() -> Result<(), String> {
     let all_codes = [
         (DelegationRefusal::BadKey, "bad_key"),
-        (DelegationRefusal::BadBindingSignature, "bad_binding_signature"),
+        (
+            DelegationRefusal::BadBindingSignature,
+            "bad_binding_signature",
+        ),
         (
             DelegationRefusal::BadDelegationSignature,
             "bad_delegation_signature",
@@ -323,7 +332,10 @@ fn verify_join_audited_and_refusal_code_stability() -> Result<(), String> {
             "widened_beyond_ceiling",
         ),
         (DelegationRefusal::Redelegated, "redelegated"),
-        (DelegationRefusal::LifetimeOutOfBounds, "lifetime_out_of_bounds"),
+        (
+            DelegationRefusal::LifetimeOutOfBounds,
+            "lifetime_out_of_bounds",
+        ),
         (DelegationRefusal::NoRoleBinding, "no_role_binding"),
         (DelegationRefusal::BadEdgeScopes, "bad_edge_scopes"),
     ];
@@ -346,7 +358,8 @@ fn verify_join_audited_and_refusal_code_stability() -> Result<(), String> {
     )
     .map_err(|err| format!("issue failed: {err:?}"))?;
 
-    let (ok_res, ok_event) = verify_join_audited(&binding, Some(&delegation), "atlas", BASE_NOW + 1);
+    let (ok_res, ok_event) =
+        verify_join_audited(&binding, Some(&delegation), "atlas", BASE_NOW + 1);
     if ok_res.is_err()
         || ok_event.tool != "world.join"
         || ok_event.outcome != "granted"
@@ -361,7 +374,9 @@ fn verify_join_audited_and_refusal_code_stability() -> Result<(), String> {
         || no_del_event.outcome != "refused:no_delegation"
         || no_del_event.proof_ref.is_some()
     {
-        return Err(format!("unexpected no_delegation audit event: {no_del_event:?}"));
+        return Err(format!(
+            "unexpected no_delegation audit event: {no_del_event:?}"
+        ));
     }
 
     let (exp_res, exp_event) =
@@ -397,7 +412,9 @@ fn hosted_edge_scope_parsing_and_authorize_edge() -> Result<(), String> {
         "world:atlas role:archivist extra:token",
     ] {
         if EdgeScopes::parse(invalid) != Err(DelegationRefusal::BadEdgeScopes) {
-            return Err(format!("invalid scope {invalid:?} must return BadEdgeScopes"));
+            return Err(format!(
+                "invalid scope {invalid:?} must return BadEdgeScopes"
+            ));
         }
     }
 

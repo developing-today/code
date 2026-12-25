@@ -16,9 +16,9 @@
 
 use id_core::content_id::raw_content_id;
 use id_core::partial_replication::{
-    Applied, Change, ChunkReceiver, DeliveredRef, Grant, GrantId, IssuerStream, Lifetime,
-    ObjectId, Operations, PlaceholderKey, Reference, Replica, ReplicationError, SourceObject,
-    Update, UpdateKind,
+    Applied, Change, ChunkReceiver, DeliveredRef, Grant, GrantId, IssuerStream, Lifetime, ObjectId,
+    Operations, PlaceholderKey, Reference, Replica, ReplicationError, SourceObject, Update,
+    UpdateKind,
 };
 
 const ISSUER_SECRET: [u8; 32] = [0x42; 32];
@@ -89,7 +89,11 @@ fn revoked_and_expired_grants_emit_nothing_and_refuse_resync() {
     let o1 = source_obj(1, b"init", vec![]);
     let o2 = source_obj(2, b"later", vec![]);
     let all = [o1.clone()];
-    assert!(stream.snapshot(100, all.iter(), &|_| true, &|_| None).is_ok());
+    assert!(
+        stream
+            .snapshot(100, all.iter(), &|_| true, &|_| None)
+            .is_ok()
+    );
 
     // At exact expiry timestamp (`now == 500`), grant is no longer live.
     assert!(!stream.grant().is_live(500));
@@ -103,7 +107,11 @@ fn revoked_and_expired_grants_emit_nothing_and_refuse_resync() {
     // Standing grant revoked mid-stream emits nothing and refuses resync.
     let standing = Grant::new(GRANT_B, read_sub_ops(), Lifetime::Standing, false).unwrap();
     let mut stream2 = IssuerStream::new(standing, PlaceholderKey::derive(&ISSUER_SECRET, &GRANT_B));
-    assert!(stream2.snapshot(10, all.iter(), &|_| true, &|_| None).is_ok());
+    assert!(
+        stream2
+            .snapshot(10, all.iter(), &|_| true, &|_| None)
+            .is_ok()
+    );
     stream2.grant_mut().revoke();
     assert!(!stream2.grant().is_live(11));
     assert!(stream2.emit(Change::Upsert(&o2), 11, &|_| true).is_none());
@@ -244,7 +252,10 @@ fn chunk_receiver_resumes_idempotently_and_rejects_foreign_or_future_chunks() {
 
     let mut rx = ChunkReceiver::new(GRANT_A, snap.epoch);
     // Out-of-order future chunk (index 1 before 0) fails with Mismatch.
-    assert_eq!(rx.accept(chunks[1].clone()), Err(ReplicationError::Mismatch));
+    assert_eq!(
+        rx.accept(chunks[1].clone()),
+        Err(ReplicationError::Mismatch)
+    );
 
     // Foreign grant chunk fails with Mismatch.
     let mut foreign_chunk = chunks[0].clone();
@@ -282,8 +293,16 @@ fn unheld_object_changes_emit_nothing_preserving_existence_privacy() {
         .unwrap();
 
     // Upsert/delete/recheck on unheld, uncovered objects emit nothing and do not advance epoch.
-    assert!(stream.emit(Change::Upsert(&secret), 2, &|id| *id == oid(1)).is_none());
-    assert!(stream.emit(Change::Delete(oid(2)), 3, &|id| *id == oid(1)).is_none());
+    assert!(
+        stream
+            .emit(Change::Upsert(&secret), 2, &|id| *id == oid(1))
+            .is_none()
+    );
+    assert!(
+        stream
+            .emit(Change::Delete(oid(2)), 3, &|id| *id == oid(1))
+            .is_none()
+    );
     assert!(stream.recheck(&oid(2), 4, &|id| *id == oid(1)).is_none());
     assert_eq!(stream.epoch(), 0);
 
