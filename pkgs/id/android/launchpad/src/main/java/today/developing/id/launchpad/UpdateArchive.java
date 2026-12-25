@@ -106,19 +106,6 @@ final class UpdateArchive {
         }
     }
 
-    static int pruneDirectory(File directory) {
-        if (directory == null || !directory.isDirectory()) return 0;
-        File[] files = directory.listFiles();
-        if (files == null) return 0;
-        int removed = 0;
-        for (File file : files) {
-            if (file.isFile() && file.getName().endsWith(".apk") && file.delete()) {
-                removed++;
-            }
-        }
-        return removed;
-    }
-
     boolean cached(UpdateRelease release) {
         return release != null && isCachedFile(apk(release), release.size);
     }
