@@ -1279,3 +1279,165 @@ test("oracle: bubbling element pointermove does not replay stale event onto win 
   assert.equal(win.listenerCount(), 0);
 });
 
+test("oracle: canRun()/active() re-entrancy leaks zero timers, zero pointer captures, zero duplicate steps, and preserves initialDelayMs", () => {
+  // (a) active() calling stick.destroy() while returning true at scheduleRepeat -> 0 pending timers
+  {
+    const { doc, win, makeNode } = makeFakeDom();
+    const container = makeNode("div");
+    let calls = 0;
+    let stick;
+    stick = createVirtualStick({
+      container,
+      mode: "4way",
+      repeatMs: 50,
+      initialDelayMs: 100,
+      active() {
+        if (++calls === 7) stick.destroy();
+        return true;
+      },
+      onStep() {},
+    });
+    stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 220, clientY: 260 });
+    assert.equal(win.pendingTimers(), 0, "destroyed stick during scheduleRepeat active() arms 0 timers");
+    assert.equal(win.listenerCount(), 0);
+    assert.equal(doc.listenerCount(), 0);
+    assert.equal(stick.element.listenerCount(), 0);
+  }
+
+  // (b) active() calling stick.reset() + pointerdown(2) while returning true at scheduleRepeat -> 1 timer before destroy, 0 after
+  {
+    const { win, makeNode } = makeFakeDom();
+    const container = makeNode("div");
+    let calls = 0;
+    const steps = [];
+    let stick;
+    stick = createVirtualStick({
+      container,
+      mode: "4way",
+      repeatMs: 50,
+      initialDelayMs: 100,
+      active() {
+        if (++calls === 7) {
+          stick.reset();
+          stick.element.dispatch("pointerdown", { pointerId: 2, button: 0, clientX: 160, clientY: 320 }); // "s"
+        }
+        return true;
+      },
+      onStep(sector) {
+        steps.push(sector);
+      },
+    });
+    stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 220, clientY: 260 }); // "e"
+    assert.deepEqual(steps, ["e", "s"]);
+    assert.equal(win.pendingTimers(), 1, "outer scheduleRepeat must not arm second timer or overwrite gesture 2 timer");
+    stick.destroy();
+    assert.equal(win.pendingTimers(), 0, "destroy leaves 0 orphaned timers");
+  }
+
+  // (c) active() calling pointerdown(2) inside onPointerDown(1) -> zero leaked pointer captures after destroy()
+  {
+    const { win, makeNode } = makeFakeDom();
+    const container = makeNode("div");
+    const captures = new Set();
+    let did = false;
+    let stick;
+    stick = createVirtualStick({
+      container,
+      mode: "4way",
+      active() {
+        if (!did) {
+          did = true;
+          stick.element.dispatch("pointerdown", { pointerId: 2, button: 0, clientX: 160, clientY: 320 });
+        }
+        return true;
+      },
+    });
+    stick.element.setPointerCapture = pid => { captures.add(pid); };
+    stick.element.releasePointerCapture = pid => { captures.delete(pid); };
+    stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 220, clientY: 260 });
+    assert.deepEqual([...captures], [2], "outer onPointerDown(1) must not capture pointer 1 over gesture 2");
+    stick.destroy();
+    assert.equal(captures.size, 0, "zero leaked pointer captures after destroy()");
+    assert.equal(win.listenerCount(), 0);
+  }
+
+  // (d1) active() calling reset() + pointerdown(2) inside repeat timer callback (pre-onStep) -> zero duplicate onStep and intact initialDelayMs
+  {
+    const { win, makeNode } = makeFakeDom();
+    const container = makeNode("div");
+    let hijacked = false;
+    let armed = false;
+    const steps = [];
+    let stick;
+    stick = createVirtualStick({
+      container,
+      mode: "4way",
+      repeatMs: 50,
+      initialDelayMs: 500,
+      active() {
+        if (armed && !hijacked) {
+          hijacked = true;
+          stick.reset();
+          stick.element.dispatch("pointerdown", { pointerId: 2, button: 0, clientX: 160, clientY: 320 }); // "s"
+        }
+        return true;
+      },
+      onStep(sector) {
+        steps.push(sector);
+      },
+    });
+    stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 220, clientY: 260 }); // "e"
+    assert.deepEqual(steps, ["e"]);
+    armed = true;
+    win.advance(500); // fires timer callback; pre-onStep active() resets & starts gesture 2 ("s")
+    assert.deepEqual(steps, ["e", "s"], "pre-onStep re-entrant restart must not emit duplicate onStep('s')");
+    assert.equal(win.pendingTimers(), 1);
+    win.advance(200); // < 500ms initialDelayMs for gesture 2
+    assert.deepEqual(steps, ["e", "s"], "gesture 2 initialDelayMs (500ms) remains intact");
+    win.advance(300); // reaches 500ms for gesture 2
+    assert.deepEqual(steps, ["e", "s", "s"], "gesture 2 repeats cleanly at initialDelayMs");
+    stick.destroy();
+    assert.equal(win.pendingTimers(), 0);
+  }
+
+  // (d2) active() calling reset() + pointerdown(2) inside repeat timer callback (post-onStep) -> intact initialDelayMs for gesture 2
+  {
+    const { win, makeNode } = makeFakeDom();
+    const container = makeNode("div");
+    let armPostStep = false;
+    let hijacked = false;
+    const steps = [];
+    let stick;
+    stick = createVirtualStick({
+      container,
+      mode: "4way",
+      repeatMs: 50,
+      initialDelayMs: 500,
+      active() {
+        if (armPostStep && !hijacked) {
+          hijacked = true;
+          stick.reset();
+          stick.element.dispatch("pointerdown", { pointerId: 2, button: 0, clientX: 160, clientY: 320 }); // "s"
+        }
+        return true;
+      },
+      onStep(sector) {
+        steps.push(sector);
+        if (steps.length === 2) armPostStep = true; // right after first repeat tick's onStep("e")
+      },
+    });
+    stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 220, clientY: 260 }); // "e"
+    assert.deepEqual(steps, ["e"]);
+    win.advance(500); // fires repeat "e" -> post-onStep active() resets & starts gesture 2 ("s")
+    assert.deepEqual(steps, ["e", "e", "s"]);
+    assert.equal(win.pendingTimers(), 1, "post-onStep re-entrant restart keeps single timer for gesture 2");
+    win.advance(100); // > 50ms repeatMs, < 500ms initialDelayMs
+    assert.deepEqual(steps, ["e", "e", "s"], "post-onStep re-entrant restart must not clobber gesture 2 initialDelayMs with repeatMs");
+    win.advance(400); // reaches 500ms initialDelayMs for gesture 2
+    assert.deepEqual(steps, ["e", "e", "s", "s"], "gesture 2 repeats cleanly at 500ms");
+    stick.destroy();
+    assert.equal(win.pendingTimers(), 0);
+  }
+});
+
+

@@ -147,3 +147,254 @@ test("oracle: F19 twinstick-arena exposes dual 8-way sticks with release stop an
   assert.equal(vaultPad.repeat, 190);
 });
 
+test("oracle: twinstick-arena stick teardown (game-over paint, stop) and inactive release emit zero spurious commands while active pointerup emits stop", async t => {
+  const { setPadStyle } = await import("../player/virtual-stick.mjs");
+
+  const makeTarget = () => {
+    const listeners = new Map();
+    return {
+      addEventListener(type, fn, opts) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        const set = listeners.get(type);
+        const entry = { fn };
+        set.add(entry);
+        if (opts?.signal) {
+          if (opts.signal.aborted) set.delete(entry);
+          else opts.signal.addEventListener("abort", () => set.delete(entry), { once: true });
+        }
+      },
+      removeEventListener(type, fn) {
+        const set = listeners.get(type);
+        if (!set) return;
+        for (const entry of [...set]) if (entry.fn === fn) set.delete(entry);
+      },
+      dispatchEvent(ev) {
+        const set = listeners.get(ev.type);
+        if (set) for (const entry of [...set]) entry.fn(ev);
+        return true;
+      },
+      listenerCount() {
+        let n = 0;
+        for (const set of listeners.values()) n += set.size;
+        return n;
+      },
+    };
+  };
+
+  let nextTimer = 1;
+  const timers = new Map();
+  const win = {
+    ...makeTarget(),
+    setTimeout(fn) { const id = nextTimer++; timers.set(id, fn); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    setInterval(fn) { const id = nextTimer++; timers.set(id, fn); return id; },
+    clearInterval(id) { timers.delete(id); },
+    pendingTimers() { return timers.size; },
+  };
+  const doc = {
+    ...makeTarget(),
+    hidden: false,
+    defaultView: win,
+    createElement(tag) {
+      const target = makeTarget();
+      const attrs = new Map();
+      const classes = new Set();
+      let rect = { left: 0, top: 0, width: 100, height: 100 };
+      const ctx = new Proxy({}, { get: (o, k) => o[k] ?? (() => {}) });
+      const node = {
+        ...target,
+        tagName: tag.toUpperCase(),
+        nodeName: tag.toUpperCase(),
+        textContent: "",
+        dataset: {},
+        style: { setProperty() {}, removeProperty() {} },
+        childNodes: [],
+        parentNode: null,
+        ownerDocument: doc,
+        width: 360,
+        height: 200,
+        clientWidth: 360,
+        get isConnected() {
+          for (let cur = this; cur; cur = cur.parentNode) if (cur === body) return true;
+          return false;
+        },
+        get className() { return [...classes].join(" "); },
+        set className(val) {
+          classes.clear();
+          for (const part of String(val ?? "").split(/\s+/).filter(Boolean)) classes.add(part);
+        },
+        classList: {
+          toggle(c, force) {
+            const on = force === undefined ? !classes.has(c) : Boolean(force);
+            if (on) classes.add(c); else classes.delete(c);
+            return on;
+          },
+          contains: c => classes.has(c),
+        },
+        get lastChild() { return this.childNodes.at(-1) ?? null; },
+        setAttribute(k, v) { attrs.set(k, String(v)); },
+        getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+        removeAttribute(k) { attrs.delete(k); },
+        append(...kids) {
+          for (const k of kids) {
+            if (k.parentNode) k.remove();
+            k.parentNode = this;
+            this.childNodes.push(k);
+          }
+        },
+        replaceChildren(...kids) {
+          for (const c of [...this.childNodes]) c.parentNode = null;
+          this.childNodes.length = 0;
+          this.append(...kids);
+        },
+        replaceWith(fresh) {
+          const p = this.parentNode;
+          if (!p) return;
+          const idx = p.childNodes.indexOf(this);
+          if (idx >= 0) {
+            this.parentNode = null;
+            fresh.parentNode = p;
+            p.childNodes[idx] = fresh;
+          }
+        },
+        remove() {
+          if (!this.parentNode) return;
+          const idx = this.parentNode.childNodes.indexOf(this);
+          if (idx >= 0) this.parentNode.childNodes.splice(idx, 1);
+          this.parentNode = null;
+        },
+        contains(other) {
+          for (let cur = other; cur; cur = cur.parentNode) if (cur === this) return true;
+          return false;
+        },
+        closest() { return null; },
+        querySelectorAll(sel) {
+          const wantClass = sel.startsWith(".") ? sel.slice(1) : null;
+          const out = [];
+          const walk = n => {
+            for (const c of n.childNodes) {
+              if (wantClass && c.classList.contains(wantClass)) out.push(c);
+              walk(c);
+            }
+          };
+          walk(this);
+          return out;
+        },
+        setBoundingClientRect(r) { rect = r; },
+        getBoundingClientRect() { return rect; },
+        setPointerCapture() {},
+        releasePointerCapture() {},
+        getContext() { return ctx; },
+      };
+      return node;
+    },
+  };
+  const body = doc.createElement("body");
+  doc.body = body;
+
+  const oldDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const oldWin = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const oldLS = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const store = new Map();
+  const storage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
+  Object.defineProperty(globalThis, "document", { value: doc, configurable: true });
+  Object.defineProperty(globalThis, "window", { value: win, configurable: true });
+  Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true });
+  t.after(() => {
+    for (const [k, d] of [["document", oldDoc], ["window", oldWin], ["localStorage", oldLS]]) {
+      if (d) Object.defineProperty(globalThis, k, d);
+      else delete globalThis[k];
+    }
+  });
+
+  setPadStyle("stick");
+  const baseRecords = {
+    phase: "playing", wave: 1, waves: 5, lives: 3, score: 0, multiplier: 1,
+    enemies: 2, queued: 1, rescued: 0, hostages: 1, lost: 0,
+  };
+  const text = "#..................#\n#..@............E..#\n#..................#";
+  const ptr = (type, extra) => ({ type, button: 0, isPrimary: true, preventDefault() {}, ...extra });
+
+  // Case A: game-over paint() while Move stick is held emits zero commands and cleans up sticks cleanly
+  {
+    const sent = [];
+    const surface = doc.createElement("div");
+    body.append(surface);
+    const touch = createTouch("twinstick-arena", { send: c => sent.push(c), active: () => true });
+    touch.paint(surface, baseRecords, text);
+    const sticks = surface.querySelectorAll(".virtual-stick");
+    assert.equal(sticks.length, 2);
+    sticks[0].setBoundingClientRect({ left: 0, top: 0, width: 100, height: 100 });
+    sticks[0].dispatchEvent(ptr("pointerdown", { pointerId: 1, clientX: 90, clientY: 50 }));
+    assert.equal(sent.length, 1);
+    const beforeGameOver = sent.length;
+    touch.paint(surface, { ...baseRecords, phase: "won" }, text);
+    assert.deepEqual(sent.slice(beforeGameOver), [], "game-over paint() must emit zero commands on stick teardown");
+    assert.equal(surface.querySelectorAll(".virtual-stick").length, 0, "sticks unmounted on game-over screen");
+    assert.equal(win.listenerCount(), 0, "zero leaked window listeners after game-over stick teardown");
+    assert.equal(doc.listenerCount(), 0, "zero leaked document listeners after game-over stick teardown");
+    assert.equal(win.pendingTimers(), 0, "zero leaked timers after game-over stick teardown");
+    touch.stop();
+    surface.remove();
+  }
+
+  // Case B: touch.stop() while dual sticks are held (both active() === false and active() === true) emits zero commands and leaks nothing
+  for (const activeAtStop of [false, true]) {
+    const sent = [];
+    let isActive = true;
+    const surface = doc.createElement("div");
+    body.append(surface);
+    const touch = createTouch("twinstick-arena", { send: c => sent.push(c), active: () => isActive });
+    touch.paint(surface, baseRecords, text);
+    const sticks = surface.querySelectorAll(".virtual-stick");
+    sticks[0].setBoundingClientRect({ left: 0, top: 0, width: 100, height: 100 });
+    sticks[1].setBoundingClientRect({ left: 200, top: 0, width: 100, height: 100 });
+    sticks[0].dispatchEvent(ptr("pointerdown", { pointerId: 1, clientX: 90, clientY: 50 }));
+    sticks[1].dispatchEvent(ptr("pointerdown", { pointerId: 2, clientX: 290, clientY: 50 }));
+    isActive = activeAtStop;
+    const beforeStop = sent.length;
+    touch.stop();
+    assert.deepEqual(
+      sent.slice(beforeStop),
+      [],
+      `touch.stop() with active()=${activeAtStop} must emit zero commands`,
+    );
+    assert.equal(win.listenerCount(), 0, `touch.stop() (active=${activeAtStop}) leaves zero window listeners`);
+    assert.equal(doc.listenerCount(), 0, `touch.stop() (active=${activeAtStop}) leaves zero document listeners`);
+    assert.equal(win.pendingTimers(), 0, `touch.stop() (active=${activeAtStop}) leaves zero pending timers`);
+    surface.remove();
+  }
+
+  // Case C: releasing held stick while active() === false emits zero commands; normal active pointerup still emits ["move stop"]
+  {
+    const sent = [];
+    let isActive = true;
+    const surface = doc.createElement("div");
+    body.append(surface);
+    const touch = createTouch("twinstick-arena", { send: c => sent.push(c), active: () => isActive });
+    touch.paint(surface, baseRecords, text);
+    const sticks = surface.querySelectorAll(".virtual-stick");
+    sticks[0].setBoundingClientRect({ left: 0, top: 0, width: 100, height: 100 });
+
+    // Hold while active, flip active() -> false, then release -> zero commands
+    sticks[0].dispatchEvent(ptr("pointerdown", { pointerId: 1, clientX: 90, clientY: 50 }));
+    isActive = false;
+    const beforeInactiveUp = sent.length;
+    sticks[0].dispatchEvent(ptr("pointerup", { pointerId: 1, clientX: 90, clientY: 50 }));
+    assert.deepEqual(sent.slice(beforeInactiveUp), [], "releasing held stick while active() === false emits zero commands");
+
+    // Re-enable active() -> true, hold and release normally -> emits ["move stop"]
+    isActive = true;
+    const beforeActiveGesture = sent.length;
+    sticks[0].dispatchEvent(ptr("pointerdown", { pointerId: 2, clientX: 90, clientY: 50 }));
+    sticks[0].dispatchEvent(ptr("pointerup", { pointerId: 2, clientX: 90, clientY: 50 }));
+    assert.deepEqual(sent.slice(beforeActiveGesture).at(-1), ["move stop"], "active pointerup still emits ['move stop']");
+
+    touch.stop();
+    assert.equal(win.listenerCount(), 0);
+    assert.equal(doc.listenerCount(), 0);
+    surface.remove();
+  }
+});
+
+

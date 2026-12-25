@@ -531,8 +531,8 @@ function pool(root,api) {
   bindHoldButton(nudgeDown,()=>nudgeBall(0,1),110)
   bindHoldButton(nudgeRight,()=>nudgeBall(1,0),110)
   editButton.onclick=()=>{
-    if (closed) return
-    stopRepeat()
+    if (closed || rolling) return
+    finishDrag()
     edit=!edit
     editButton.textContent=edit ? 'Done' : 'Edit'
     editButton.setAttribute('aria-pressed',String(edit))

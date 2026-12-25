@@ -344,20 +344,34 @@ export function createVirtualStick({
     if (destroyed || pointerId === null) return false;
     if (doc?.hidden) return false;
     if (wasConnected && element.isConnected === false) return false;
+    let ok = false;
     try {
-      return Boolean(active());
+      ok = Boolean(active());
     } catch {
       return false;
     }
+    if (!ok) return false;
+    if (destroyed || pointerId === null) return false;
+    if (doc?.hidden) return false;
+    if (wasConnected && element.isConnected === false) return false;
+    return true;
   }
 
   function scheduleRepeat(first) {
     stopTimer();
     const tGen = timerEpoch;
-    if (!onStep || !lastSector || !canRun()) return;
+    if (!onStep || !lastSector) return;
+    const okStart = canRun();
+    if (tGen !== timerEpoch || !lastSector) return;
+    if (!okStart) {
+      reset();
+      return;
+    }
     const rate = resolveNumber(repeatMs, 140);
     if (tGen !== timerEpoch || !lastSector) return;
-    if (!canRun()) {
+    const okRate = canRun();
+    if (tGen !== timerEpoch) return;
+    if (!okRate || !lastSector) {
       reset();
       return;
     }
@@ -366,20 +380,26 @@ export function createVirtualStick({
       ? Math.max(0, resolveNumber(initialDelayMs, 240))
       : rate;
     if (tGen !== timerEpoch || !lastSector) return;
-    if (!canRun()) {
+    const okDelay = canRun();
+    if (tGen !== timerEpoch) return;
+    if (!okDelay || !lastSector) {
       reset();
       return;
     }
     timer = setTimer(() => {
       timer = null;
       if (tGen !== timerEpoch) return;
-      if (!canRun() || !lastSector) {
+      const okBefore = canRun();
+      if (tGen !== timerEpoch) return;
+      if (!okBefore || !lastSector) {
         reset();
         return;
       }
       onStep(lastSector, current);
       if (tGen !== timerEpoch) return;
-      if (!canRun()) {
+      const okAfter = canRun();
+      if (tGen !== timerEpoch) return;
+      if (!okAfter || !lastSector) {
         reset();
         return;
       }
@@ -400,7 +420,9 @@ export function createVirtualStick({
       onChange(next);
     }
     if (gen !== stateEpoch) return;
-    if (!canRun()) {
+    const okChange = canRun();
+    if (gen !== stateEpoch) return;
+    if (!okChange) {
       reset();
       return;
     }
@@ -414,7 +436,9 @@ export function createVirtualStick({
         const tGen = timerEpoch;
         onStep(next.sector, next);
         if (tGen !== timerEpoch) return;
-        if (!canRun()) {
+        const okStep = canRun();
+        if (tGen !== timerEpoch) return;
+        if (!okStep || !lastSector) {
           reset();
           return;
         }
@@ -424,7 +448,11 @@ export function createVirtualStick({
   }
 
   function evaluatePointer(e) {
-    if (!canRun()) {
+    const pid = pointerId;
+    const gen = stateEpoch;
+    const ok = canRun();
+    if (destroyed || pointerId !== pid || gen !== stateEpoch) return;
+    if (!ok) {
       reset();
       return;
     }
@@ -432,6 +460,7 @@ export function createVirtualStick({
       typeof element.getBoundingClientRect === "function"
         ? element.getBoundingClientRect()
         : { left: 0, top: 0, width: 120, height: 120 };
+    if (destroyed || pointerId !== pid || gen !== stateEpoch) return;
     const w = Number.isFinite(rect?.width) && rect.width > 0 ? rect.width : 120;
     const h =
       Number.isFinite(rect?.height) && rect.height > 0 ? rect.height : 120;
@@ -515,15 +544,32 @@ export function createVirtualStick({
     if (destroyed || pointerId !== null) return;
     if (e.button !== undefined && e.button !== 0) return;
     if (doc?.hidden) return;
+    const connectedAtStart = element.isConnected === true;
     try {
       if (!active()) return;
     } catch {
+      return;
+    }
+    if (
+      destroyed ||
+      pointerId !== null ||
+      doc?.hidden ||
+      (connectedAtStart && element.isConnected === false)
+    ) {
       return;
     }
     const pid = e.pointerId ?? 0;
     try {
       element.setPointerCapture?.(pid);
     } catch {}
+    if (destroyed || pointerId !== null) {
+      if (pid !== pointerId && typeof element.releasePointerCapture === "function") {
+        try {
+          element.releasePointerCapture(pid);
+        } catch {}
+      }
+      return;
+    }
     e.preventDefault?.();
     pointerId = pid;
     wasConnected = element.isConnected === true;

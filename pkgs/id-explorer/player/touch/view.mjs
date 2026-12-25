@@ -287,6 +287,20 @@ export function createTouch(id, { send, active = () => true }) {
     send(itemCommands(item));
   }
 
+  function isActive() {
+    try {
+      return Boolean(active());
+    } catch {
+      return false;
+    }
+  }
+
+  function destroyStick(slot, entry) {
+    sticks.delete(slot);
+    entry.cfg.lastSector = null;
+    entry.ctrl.destroy();
+  }
+
   function mountStick(slot, grp) {
     const map = buildStickMap(grp);
     const repeat = typeof grp.repeat === "number" ? grp.repeat : 0;
@@ -299,8 +313,7 @@ export function createTouch(id, { send, active = () => true }) {
       return;
     }
     if (existing) {
-      existing.ctrl.destroy();
-      sticks.delete(slot);
+      destroyStick(slot, existing);
     }
     const cfg = { map, repeat, stickRelease, lastSector: null };
     const labels = grp.stick === "2way-x"
@@ -312,7 +325,7 @@ export function createTouch(id, { send, active = () => true }) {
       container: slot,
       mode: grp.stick,
       labels,
-      active: () => active() && !document.hidden,
+      active: () => isActive() && !document.hidden,
       initialDelayMs: 260,
       repeatMs: () => (cfg.stickRelease ? 0 : cfg.repeat),
       onChange: cfg.stickRelease
@@ -320,6 +333,7 @@ export function createTouch(id, { send, active = () => true }) {
             if (next.sector === cfg.lastSector) return;
             const prev = cfg.lastSector;
             cfg.lastSector = next.sector;
+            if (!isActive()) return;
             if (next.sector) {
               sendStickItem(cfg.map[next.sector]);
             } else if (prev !== null && cfg.map.mid) {
@@ -340,7 +354,7 @@ export function createTouch(id, { send, active = () => true }) {
   function act(item) {
     if (!item || item.off || item.do === undefined) return;
     if (item.do && typeof item.do === "object" && !Array.isArray(item.do) && item.do.__togglePadStyle) {
-      for (const entry of sticks.values()) entry.ctrl.reset();
+      for (const entry of [...sticks.values()]) entry.ctrl.reset();
       padStyle = setPadStyle(padStyle === "stick" ? "dpad" : "stick");
       redraw();
       return;
@@ -490,8 +504,7 @@ export function createTouch(id, { send, active = () => true }) {
     ]);
     for (const [slot, entry] of [...sticks.entries()]) {
       if (!isUnderRoot(slot)) {
-        entry.ctrl.destroy();
-        sticks.delete(slot);
+        destroyStick(slot, entry);
       }
     }
     return true;
@@ -520,8 +533,7 @@ export function createTouch(id, { send, active = () => true }) {
       stopLoop();
       clearTimeout(checking);
       refused = false;
-      for (const entry of sticks.values()) entry.ctrl.destroy();
-      sticks.clear();
+      for (const [slot, entry] of [...sticks.entries()]) destroyStick(slot, entry);
     },
     state,
   };

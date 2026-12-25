@@ -1497,3 +1497,122 @@ test('ORA-BR-POOL-CLOSED-ENTRYPOINTS • post-onClose watch/accept, rack, edit, 
   assert.equal(bySel['[data-fine]'].getAttribute('aria-pressed'),finePressedBefore,'post-close fine button does not toggle')
 })
 
+test('ORA-BR-POOL-EDIT-MID-DRAG-AND-ROLLING • editButton.onclick cancels active canvas drags on Edit<->Done toggle and ignores programmatic clicks while rolling',t=>{
+  const oldDoc=Object.getOwnPropertyDescriptor(globalThis,'document')
+  const oldWin=Object.getOwnPropertyDescriptor(globalThis,'window')
+  const oldMM=Object.getOwnPropertyDescriptor(globalThis,'matchMedia')
+  const oldOpt=Object.getOwnPropertyDescriptor(globalThis,'Option')
+  const oldRAF=Object.getOwnPropertyDescriptor(globalThis,'requestAnimationFrame')
+  const oldCAF=Object.getOwnPropertyDescriptor(globalThis,'cancelAnimationFrame')
+  const winListeners=new Map(), docListeners=new Map()
+  const addTo=(map,ev,fn)=>{if(!map.has(ev))map.set(ev,new Set());map.get(ev).add(fn)}
+  const rmFrom=(map,ev,fn)=>{map.get(ev)?.delete(fn)}
+  const makeBtn=()=>{
+    const attrs=new Map()
+    return {
+      disabled:false,hidden:false,textContent:'',
+      setAttribute(k,v){attrs.set(k,String(v))},
+      getAttribute(k){return attrs.get(k)??null},
+      setPointerCapture(){}
+    }
+  }
+  const ctx=new Proxy({canvas:{width:1360,height:848},createRadialGradient:()=>({addColorStop(){}})},{get:(o,k)=>o[k]??(()=>{})})
+  const canvas={
+    width:1360,height:848,classList:{toggle(){}},
+    getContext:()=>ctx,
+    getBoundingClientRect:()=>({left:0,top:0,width:680,height:424}),
+    setPointerCapture(){}
+  }
+  const bySel={
+    canvas,
+    '[data-hit]':makeBtn(),
+    '[data-edit]':makeBtn(),
+    '[data-rack]':makeBtn(),
+    '[data-aim-controls]':{hidden:false},
+    '[data-aim="-1"]':makeBtn(),
+    '[data-aim="1"]':makeBtn(),
+    '[data-fine]':makeBtn(),
+    '[data-edit-pad]':{hidden:true},
+    '[data-nudge="up"]':makeBtn(),
+    '[data-nudge="left"]':makeBtn(),
+    '[data-nudge="down"]':makeBtn(),
+    '[data-nudge="right"]':makeBtn(),
+    input:{value:'85',parentNode:{hidden:false}},
+    select:{value:'0',hidden:true,add(){}}
+  }
+  const root={innerHTML:'',className:'',querySelector:s=>bySel[s]}
+  const closers=[],writes=[],sounds=[],rafQueue=[]
+  const fakeDoc={
+    hidden:false,
+    createElement:tag=>tag==='div'?root:{textContent:''},
+    addEventListener:(ev,fn)=>addTo(docListeners,ev,fn),
+    removeEventListener:(ev,fn)=>rmFrom(docListeners,ev,fn),
+  }
+  const fakeWin={
+    document:fakeDoc,
+    addEventListener:(ev,fn)=>addTo(winListeners,ev,fn),
+    removeEventListener:(ev,fn)=>rmFrom(winListeners,ev,fn),
+  }
+  Object.defineProperty(globalThis,'document',{value:fakeDoc,configurable:true})
+  Object.defineProperty(globalThis,'window',{value:fakeWin,configurable:true})
+  Object.defineProperty(globalThis,'matchMedia',{value:()=>({matches:false,addEventListener(){},removeEventListener(){}}),configurable:true})
+  Object.defineProperty(globalThis,'Option',{value:function(label,value){this.label=label;this.value=value},configurable:true})
+  Object.defineProperty(globalThis,'requestAnimationFrame',{value:cb=>{rafQueue.push(cb);return rafQueue.length},configurable:true})
+  Object.defineProperty(globalThis,'cancelAnimationFrame',{value(){},configurable:true})
+  t.after(()=>{
+    for(const fn of closers)fn()
+    for(const [k,d] of [['document',oldDoc],['window',oldWin],['matchMedia',oldMM],['Option',oldOpt],['requestAnimationFrame',oldRAF],['cancelAnimationFrame',oldCAF]]){
+      if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]
+    }
+  })
+
+  backroom('pool',{
+    panel:()=>({append(){}}),
+    read:()=>rack(),
+    write:(k,v)=>{writes.push([k,v]);return true},
+    watch(){},
+    sound:s=>sounds.push(s),
+    onClose:fn=>closers.push(fn)
+  })
+
+  // (a) Edit -> Done mid-drag must cancel drag cleanly: 0 writes, 0 sounds, 0 leaked drag listeners
+  bySel['[data-edit]'].onclick()
+  assert.equal(bySel['[data-edit]'].getAttribute('aria-pressed'),'true')
+  canvas.onpointerdown({isPrimary:true,button:0,pointerId:1,clientX:190,clientY:190})
+  assert.equal(winListeners.get('pointerup')?.size??0,1,'Edit drag attaches window pointerup')
+  canvas.onpointermove({isPrimary:true,pointerId:1,buttons:1,clientX:300,clientY:190})
+  bySel['[data-edit]'].onclick() // tap Done mid-drag
+  assert.equal(winListeners.get('pointerup')?.size??0,0,'Done cleans up window pointerup')
+  assert.equal(winListeners.get('pointercancel')?.size??0,0,'Done cleans up window pointercancel')
+  assert.equal(winListeners.get('blur')?.size??0,1,'Done cleans up drag blur listener (only base blur remains)')
+  canvas.onpointerup({isPrimary:true,pointerId:1,clientX:300,clientY:190})
+  assert.equal(writes.length,0,'Edit -> Done mid-drag emits 0 writes')
+  assert.equal(sounds.length,0,'Edit -> Done mid-drag emits 0 sounds')
+
+  // (b) Aim -> Edit mid-drag must cancel drag cleanly: 0 writes, 0 sounds, 0 leaked drag listeners
+  assert.equal(bySel['[data-edit]'].getAttribute('aria-pressed'),'false')
+  canvas.onpointerdown({isPrimary:true,button:0,pointerId:2,clientX:250,clientY:190})
+  assert.equal(winListeners.get('pointerup')?.size??0,1,'Aim drag attaches window pointerup')
+  canvas.onpointermove({isPrimary:true,pointerId:2,buttons:1,clientX:310,clientY:190})
+  bySel['[data-edit]'].onclick() // tap Edit mid-drag
+  assert.equal(winListeners.get('pointerup')?.size??0,0,'Edit cleans up window pointerup')
+  assert.equal(winListeners.get('pointercancel')?.size??0,0,'Edit cleans up window pointercancel')
+  assert.equal(winListeners.get('blur')?.size??0,1,'Edit cleans up drag blur listener')
+  canvas.onpointerup({isPrimary:true,pointerId:2,clientX:310,clientY:190})
+  assert.equal(writes.length,0,'Aim -> Edit mid-drag emits 0 writes')
+  assert.equal(sounds.length,0,'Aim -> Edit mid-drag emits 0 sounds')
+
+  // Exit Edit back to Shoot mode, strike to enter rolling === true, then programmatically call editButton.onclick()
+  bySel['[data-edit]'].onclick()
+  assert.equal(bySel['[data-edit]'].getAttribute('aria-pressed'),'false')
+  bySel['[data-hit]'].onclick()
+  assert.equal(writes.length,1,'strike commits shot and enters rolling state')
+  assert.equal(bySel['[data-edit]'].disabled,true,'edit button disabled while rolling')
+  bySel['[data-edit]'].onclick()
+  assert.equal(bySel['[data-edit]'].getAttribute('aria-pressed'),'false','programmatic editButton.onclick() while rolling does not flip Edit mode')
+  assert.equal(bySel['[data-edit-pad]'].hidden,true,'editPad stays hidden while rolling')
+  assert.equal(bySel.select.hidden,true,'ball select stays hidden while rolling')
+  assert.equal(bySel['[data-hit]'].hidden,false,'hit button stays visible while rolling')
+})
+
+
