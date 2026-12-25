@@ -86,7 +86,7 @@ proptest! {
         prop_assert!(!json.contains("unanswered_peers"));
 
         let rt: FanoutAnswer<u32> = serde_json::from_str(&json).unwrap();
-        prop_assert_eq!(rt, answer);
+        prop_assert_eq!(&rt, &answer);
     }
 
     #[test]
@@ -134,7 +134,7 @@ proptest! {
             prop_assert_eq!(remote_entry.status, HopStatus::Timeout);
             prop_assert_eq!(remote_entry.generated_at, deadline);
             prop_assert!(remote_entry.responder_signature.is_none());
-            prop_assert_eq!(answer.results, vec![1u32]);
+            prop_assert_eq!(&answer.results, &vec![1u32]);
             prop_assert_eq!(&answer.unanswered_peers, &vec!["peer-a".to_owned()]);
         } else {
             prop_assert!(answer.is_complete());
@@ -152,7 +152,7 @@ proptest! {
 
         let rt: FanoutAnswer<u32> =
             serde_json::from_str(&serde_json::to_string(&answer).unwrap()).unwrap();
-        prop_assert_eq!(rt, answer);
+        prop_assert_eq!(&rt, &answer);
     }
 
     #[test]

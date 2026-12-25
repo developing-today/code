@@ -322,7 +322,7 @@ proptest! {
 
         let expires_at = now.saturating_add(ttl);
         let query = Query {
-            request_id,
+            request_id: RequestId(request_id),
             origin,
             scope,
             terms: b"hello".to_vec(),
@@ -336,7 +336,7 @@ proptest! {
             Err(ReleaseError::Expired)
         );
 
-        let rel = release(&policy, &query, &[peer_ok, peer_denied], now)?;
+        let rel = release(&policy, &query, &[peer_ok, peer_denied], now).map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
         prop_assert!(rel.sends.contains_key(&peer_ok));
         prop_assert_eq!(rel.withheld.get(&peer_denied), Some(&Withheld::NotAuthorized));
         let disc = rel.sends.get(&peer_ok).unwrap();
