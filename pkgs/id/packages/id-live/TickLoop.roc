@@ -211,6 +211,11 @@ TickLoop := {}.{
     is_unmodified = |state| !state.next_tick_assisted and !state.adjusted and !state.offline
 
     ## Whether step_play is currently permitted for this state.
+    ## Return Bool.True when no next-tick assistance, settings/restart adjustment,
+    ## or offline provenance latch has been recorded on the run.
+    is_clean_run : State -> Bool
+    is_clean_run = |state| !state.next_tick_assisted and !state.adjusted and !state.offline
+
     can_step_play : State -> Bool
     can_step_play = |state| is_playing(state)
 

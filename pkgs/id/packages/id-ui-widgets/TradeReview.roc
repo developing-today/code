@@ -115,6 +115,13 @@ side_difference = |before, after| {
 }
 
     ## Return the unit quantity for an item ID on a trade side, or 0 when absent.
+    ## Look up a line item by item ID on one side of a trade offer.
+    find_line : List(Line), Str -> Try(Line, [NotFound])
+    find_line = |lines, item_id| match List.find_first(lines, |line| line.item == item_id) {
+        Ok(line) => Ok(line)
+        Err(_) => Err(NotFound)
+    }
+
     units_for_item : List(Line), Str -> U64
     units_for_item = |lines, item_id| match find_line(lines, item_id) {
         Ok(line) => line.units

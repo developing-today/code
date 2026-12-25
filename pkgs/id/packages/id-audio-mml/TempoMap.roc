@@ -46,27 +46,6 @@ TempoMap := {}.{
     change_count : List(Change) -> U64
     change_count = |changes| List.len(changes)
 
-    ## Active BPM at `tick`, validating both the tick bound and the entire map.
-    bpm_at : List(Change), U64 -> Try(U64, Failure)
-    bpm_at = |changes, tick| {
-        if tick > 12288 { Err(Failure.Outside) }
-        else if !valid(changes) { Err(Failure.InvalidMap) }
-        else {
-            active = List.fold(changes, 0.U64, |current_bpm, change| {
-                if change.tick <= tick { change.bpm } else { current_bpm }
-            })
-            Ok(active)
-        }
-    }
-    ## Greatest tick no later than the given elapsed microseconds.
-    ## Reject elapsed values past the caller's inclusive end boundary.
-    tick_at : List(Change), U64, U64 -> Try(U64, Failure)
-    tick_at = |changes, microseconds, end_tick| match at(changes, end_tick) {
-        Err(reason) => Err(reason)
-        Ok(end_us) => if microseconds > end_us { Err(Failure.Outside) }
-            else { Ok(seek_tick(changes, microseconds, 0, end_tick)) }
-    }
-
     ## Single-entry constant tempo map anchored at tick 0.
     constant : U64 -> List(Change)
     constant = |bpm| [{ tick: 0, bpm }]
