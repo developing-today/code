@@ -39,6 +39,8 @@ Model : { table : List(List(Str)), before : List(List(Str)), shape : Shape, mess
     game_hints : U64,
     game_streak : U64,
     game_pick : U64,
+    game_variant : U64,
+    game_tier : U64,
 }
 
 Shape : [Markdown, Csv, Tsv]
@@ -69,16 +71,45 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: List.concat(lines(model), challenge_lines(model)), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.with_actions(panel(model), "Try an example", [
-    { id: "play", action: "play", label: "Play" },
-    { id: "guess", action: "guess", label: "Guess" },
-    { id: "hint", action: "hint", label: "Hint" },
-    { id: "plus", action: "+", label: "+ pick" },
-    { id: "minus", action: "-", label: "- pick" },
-    { id: "next", action: "next", label: "Next" },
-    { id: "quit", action: "quit", label: "Quit" },
-    { id: "help", action: "help", label: "How to use" },
-])
+## The primary action and every label are verbatim commands live in
+## that state, so the default-controls deck, the auto text box and the
+## Quake terminal all drive the identical parser; no dead buttons.
+layout = |model, _w, _h| if model.game_status == 1 and model.game_hints >= 1 {
+    Panel.with_actions(panel(model), "+", [
+        { id: "minus", action: "-", label: "-" },
+        { id: "up", action: "up", label: "up" },
+        { id: "down", action: "down", label: "down" },
+        { id: "guess", action: "guess", label: "guess" },
+        { id: "score", action: "score", label: "score" },
+        { id: "quit", action: "quit", label: "quit" },
+        { id: "help", action: "help", label: "help" },
+    ])
+} else if model.game_status == 1 {
+    Panel.with_actions(panel(model), "+", [
+        { id: "minus", action: "-", label: "-" },
+        { id: "up", action: "up", label: "up" },
+        { id: "down", action: "down", label: "down" },
+        { id: "guess", action: "guess", label: "guess" },
+        { id: "hint", action: "hint", label: "hint" },
+        { id: "score", action: "score", label: "score" },
+        { id: "quit", action: "quit", label: "quit" },
+        { id: "help", action: "help", label: "help" },
+    ])
+} else if model.game_status == 0 {
+    Panel.with_actions(panel(model), "example", [
+        { id: "play", action: "play", label: "play" },
+        { id: "reset", action: "reset", label: "reset" },
+        { id: "help", action: "help", label: "help" },
+    ])
+} else {
+    Panel.with_actions(panel(model), "next", [
+        { id: "score", action: "score", label: "score" },
+        { id: "example", action: "example", label: "example" },
+        { id: "reset", action: "reset", label: "reset" },
+        { id: "quit", action: "quit", label: "quit" },
+        { id: "help", action: "help", label: "help" },
+    ])
+}
 
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
@@ -90,7 +121,7 @@ lines : Model -> List(Str)
 lines = |model| emit(model.table, model.shape)
 
 init : U64 -> Model
-init = |seed| { table: [], before: [], shape: Markdown, message: help, ok: Bool.True, game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_status: 0, game_hints: 0, game_streak: 0, game_pick: 1 + seed % 20 }
+init = |seed| { table: [], before: [], shape: Markdown, message: help, ok: Bool.True, game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_status: 0, game_hints: 0, game_streak: 0, game_pick: 1 + seed % 20, game_variant: seed % 5, game_tier: 0 }
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| match Commands.read(raw, limit) {
@@ -103,21 +134,24 @@ update = |model, _pid, raw| match Commands.read(raw, limit) {
 }
 
 raw_word_count : Str -> U64
-raw_word_count = |raw| List.len(List.keep_if(Str.split_on(Str.trim(line_of(raw)), " "), |w| w != ""))
+raw_word_count = |raw| {
+    spaced = Str.from_utf8_lossy(List.map(Str.to_utf8(Str.trim(line_of(raw))), |b| if b == 9 { 32 } else { b }))
+    List.len(List.keep_if(Str.split_on(spaced, " "), |w| w != ""))
+}
 
 ## Reset and example reshape the table only: they never wipe or reveal
 ## challenge progression, and both pause while a round is live (the
 ## example pivot would otherwise hand over a round answer for free).
 preserve_game : Model, Model -> Model
-preserve_game = |fresh, model| { ..fresh, game_level: model.game_level, game_score: model.game_score, game_lives: model.game_lives, game_tries: model.game_tries, game_status: model.game_status, game_hints: model.game_hints, game_streak: model.game_streak, game_pick: model.game_pick }
+preserve_game = |fresh, model| { ..fresh, game_level: model.game_level, game_score: model.game_score, game_lives: model.game_lives, game_tries: model.game_tries, game_status: model.game_status, game_hints: model.game_hints, game_streak: model.game_streak, game_pick: model.game_pick, game_variant: model.game_variant, game_tier: model.game_tier }
 
 do_reset : Model -> Model
 do_reset = |model| if model.game_status == 1 {
     Commands.fail(model, "The tool is paused during round ${model.game_level.to_str()}/8 - guess, hint, or quit first; reset would wipe the campaign.")
 } else if model.game_status == 0 {
-    { ..init(0), game_pick: model.game_pick }
+    { ..init(0), shape: model.shape, before: if List.is_empty(model.table) { model.before } else { model.table }, game_pick: model.game_pick, game_variant: model.game_variant, game_tier: model.game_tier, message: "Reset the table. Enter undo to bring it back." }
 } else {
-    { ..preserve_game(init(0), model), message: "Reset the table. Challenge score ${model.game_score.to_str()} kept; type next to play again or quit to return to the tool." }
+    { ..preserve_game(init(0), model), shape: model.shape, before: if List.is_empty(model.table) { model.before } else { model.table }, message: "Reset the table. Enter undo to bring it back. Challenge score ${model.game_score.to_str()} kept; type next to play again or quit to return to the tool." }
 }
 
 do_example : Model, Str -> Model
@@ -125,7 +159,7 @@ do_example = |model, raw| if model.game_status == 1 {
     Commands.fail(model, "The tool is paused during round ${model.game_level.to_str()}/8 - guess, hint, or quit first; the example would give answers away.")
 } else {
     loaded = List.fold(["region,sales", "North,100", "South,250", "North,50"], init(0), |m, text| add_row(m, text))
-    preserve_game(apply(loaded, line_of(raw), ["pivot", "region", "sales"]), model)
+    { ..preserve_game(apply(loaded, line_of(raw), ["pivot", "region", "sales"]), model), shape: model.shape, before: model.table }
 }
 
 ## Replace the table, keeping the old one for undo.
@@ -169,7 +203,7 @@ apply_tool = |model, line, raw_words| {
             { ..model, table: model.before, before: model.table, ok: Bool.True, message: "Undid the last change. Enter undo again to redo it." }
         }
     }
-    ["clear"] => change(model, [], "Cleared the table. Enter undo to bring it back.")
+    ["clear"] => if List.is_empty(model.table) { Commands.fail(model, "The table is already empty.") } else { change(model, [], "Cleared the table. Enter undo to bring it back.") }
     ["as", name] => match shape_of(name) {
         Ok(shape) => { ..model, shape, ok: Bool.True, message: "Showing the table as ${shape_title(shape)}." }
         Err(_) => Commands.fail(model, "Choose as markdown, as csv or as tsv.")
@@ -745,7 +779,15 @@ snapshot = |model| {
     head = ["markdown-table-pivot 1", "shape ${shape_word(model.shape)}", ok_line, "message ${model.message}", "rows ${List.len(model.table).to_str()}"]
     tail = List.prepend(List.map(model.before, csv_row), "before ${List.len(model.before).to_str()}")
     game_base = "game ${model.game_level.to_str()} ${model.game_score.to_str()} ${model.game_lives.to_str()} ${model.game_tries.to_str()} ${model.game_status.to_str()} ${model.game_hints.to_str()} ${model.game_streak.to_str()} ${model.game_pick.to_str()}"
-    game_line = if model.game_status == 0 { game_base } else { "${game_base} ${challenge_check([model.game_level, model.game_score, model.game_lives, model.game_tries, model.game_status, model.game_hints, model.game_streak, model.game_pick]).to_str()}" }
+    ## Variant/tier are additive: omitted at their defaults, so legacy
+    ## idle and non-idle snapshots keep their exact old bytes. When
+    ## present they sit before the checksum, which then covers them.
+    game_fields = [model.game_level, model.game_score, model.game_lives, model.game_tries, model.game_status, model.game_hints, model.game_streak, model.game_pick]
+    game_line = if model.game_variant == 0 and model.game_tier == 0 {
+        if model.game_status == 0 { game_base } else { "${game_base} ${challenge_check(game_fields).to_str()}" }
+    } else {
+        "${game_base} ${model.game_variant.to_str()} ${model.game_tier.to_str()} ${challenge_check(List.concat(game_fields, [model.game_variant, model.game_tier])).to_str()}"
+    }
     Str.join_with(List.concat(List.concat(List.concat(head, List.map(model.table, csv_row)), tail), [game_line]), "\n")
 }
 
@@ -761,7 +803,7 @@ restore = |text| {
             before_count = digits_value(Str.to_utf8(rest_of(cell_at(parts, 5 + n), "before ")))
             match (table, before_count) {
                 (Ok(rows), Ok(m)) if m <= max_rows => match rows_from(List.sublist(parts, { start: 6 + n, len: m })) {
-                    Ok(earlier) if List.len(earlier) == m and List.len(rows) == n => Ok(challenge_apply_state({ table: rows, before: earlier, shape, message, ok: cell_at(parts, 2) == "ok 1", game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_status: 0, game_hints: 0, game_streak: 0, game_pick: 1 }, rest_of(cell_at(parts, 6 + n + m), "game ")))
+                    Ok(earlier) if List.len(earlier) == m and List.len(rows) == n and rectangular(rows) and rectangular(earlier) => Ok(challenge_apply_state({ table: rows, before: earlier, shape, message, ok: cell_at(parts, 2) == "ok 1", game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_status: 0, game_hints: 0, game_streak: 0, game_pick: 1, game_variant: 0, game_tier: 0 }, rest_of(cell_at(parts, 6 + n + m), "game ")))
                     _ => Err(Invalid)
                 }
                 _ => Err(Invalid)
@@ -777,6 +819,14 @@ restore = |text| {
 
 rest_of : Str, Str -> Str
 rest_of = |line, prefix| if Str.starts_with(line, prefix) { Str.from_utf8_lossy(List.drop_first(Str.to_utf8(line), Str.count_utf8_bytes(prefix))) } else { "" }
+
+## Real play only ever holds rectangular tables of at most 30 cells;
+## a forged ragged or oversized snapshot table is rejected whole.
+rectangular : List(List(Str)) -> Bool
+rectangular = |rows| {
+    width = List.len(List.first(rows) ?? [])
+    width <= max_columns and List.all(rows, |row| List.len(row) == width)
+}
 
 rows_from : List(Str) -> Try(List(List(Str)), [Invalid])
 rows_from = |texts| List.fold(texts, Ok([]), |acc, text| match (acc, csv_cells(Str.to_utf8(text))) {
@@ -831,9 +881,10 @@ expect List.map(List.drop_first(update(sales, 1, "sort score desc").table, 1), |
 expect List.map(List.drop_first(update(sales, 1, "sort team").table, 1), |row| cell_at(row, 1)) == ["-2", "0.25", "1.5", "", "3"]
 expect List.map(List.drop_first(update(enter(init(0), ["row w", "row b", "row A", "row a", "row B"]), 1, "sort w").table, 1), |row| cell_at(row, 0)) == ["A", "a", "B", "b"]
 
-# Undo swaps back and forth; clear can be undone.
+# Undo swaps back and forth; clear can be undone. Example keeps the
+# user's own (here empty) table for undo, not its raw rows.
 expect update(update(fixture, 1, "undo"), 1, "undo").table == fixture.table
-expect update(fixture, 1, "undo").table == [["region", "sales"], ["North", "100"], ["South", "250"], ["North", "50"]]
+expect update(fixture, 1, "undo").table == []
 expect update(update(fixture, 1, "clear"), 1, "undo").table == fixture.table
 
 # Mistakes keep the table and say what is wrong.
@@ -862,48 +913,85 @@ expect restore("markdown-table-pivot 1\nshape csv\nok 1\nmessage hi\nrows 9") ==
 ## three lives a campaign, one priced hint a round, streaks raise the
 ## award. Status: 0 idle, 1 playing, 2 won, 3 lost, 4 retired. The tool
 ## (including reset and example) pauses while a round is live; quit
-## retires with the score kept and never resumes.
-challenge_prompt : U64 -> Str
-challenge_prompt = |level| if level == 1 { "A table has a header plus 3 data rows: total rows?" } else if level == 2 { "Pivot sums North sales 100 and 50: group total?" } else if level == 3 { "Group totals are 10, 20 and 30: grand total?" } else if level == 4 { "Transposing a 3-row by 5-column table: rows afterwards?" } else if level == 5 { "Pivot count: 7 data rows in 3 groups, largest group has 3, others share the rest equally: each other group?" } else if level == 6 { "Values total 240 across 4 rows: mean value?" } else if level == 7 { "Sorting descending, values 45, 90, 12, 90: second value shown?" } else if level == 8 { "The row cap is 200 and 137 rows are loaded: rows remaining?" } else { "No round." }
+## retires with the score kept and never resumes. Variant (seed at init,
+## rotated on life-loss, restart and quit-to-idle) shifts every round's
+## numbers, so memorised or revealed answers do not farm the next
+## attempt; variant 0 is the original set. Tier rises on each win-next
+## (fewer lives, then fewer tries, +25 pts a round a tier).
+challenge_prompt : U64, U64 -> Str
+challenge_prompt = |level, v| if level == 1 { "A table has a header plus ${(3 + v).to_str()} data rows: total rows?" } else if level == 2 { "Pivot sums North sales ${(100 + 10 * v).to_str()} and ${(50 + 5 * v).to_str()}: group total?" } else if level == 3 { "Group totals are 10, 20 and ${(30 + 10 * v).to_str()}: grand total?" } else if level == 4 { "Transposing a 3-row by ${(5 + v).to_str()}-column table: rows afterwards?" } else if level == 5 { "Pivot count: ${(7 + 4 * v).to_str()} data rows in 3 groups, largest group has ${(3 + 2 * v).to_str()}, others share the rest equally: each other group?" } else if level == 6 { "Values total ${(240 + 40 * v).to_str()} across 4 rows: mean value?" } else if level == 7 { "Sorting descending, values 45, ${(90 + 10 * v).to_str()}, 12, ${(90 + 10 * v).to_str()}: second value shown?" } else if level == 8 { "The row cap is 200 and ${(137 - 10 * v).to_str()} rows are loaded: rows remaining?" } else { "No round." }
 
-challenge_answer : U64 -> U64
-challenge_answer = |level| if level == 1 { 4 } else if level == 2 { 150 } else if level == 3 { 60 } else if level == 4 { 5 } else if level == 5 { 2 } else if level == 6 { 60 } else if level == 7 { 90 } else if level == 8 { 63 } else { 0 }
+challenge_answer : U64, U64 -> U64
+challenge_answer = |level, v| if level == 1 { 4 + v } else if level == 2 { 150 + 15 * v } else if level == 3 { 60 + 10 * v } else if level == 4 { 5 + v } else if level == 5 { 2 + v } else if level == 6 { 60 + 10 * v } else if level == 7 { 90 + 10 * v } else if level == 8 { 63 + 10 * v } else { 0 }
 
+## Hints name the method only; restating the round's arithmetic would
+## hand over the answer the hint is merely meant to cheapen.
 challenge_hint : U64 -> Str
-challenge_hint = |level| if level == 1 { "Header counts." } else if level == 2 { "100 + 50." } else if level == 3 { "Add them." } else if level == 4 { "Rows and columns swap." } else if level == 5 { "(7 - 3) / 2." } else if level == 6 { "240 / 4." } else if level == 7 { "Ties stay adjacent." } else if level == 8 { "200 - 137." } else { "No hint." }
+challenge_hint = |level| if level == 1 { "The header counts as a row." } else if level == 2 { "Add the group's values together." } else if level == 3 { "Add every group total." } else if level == 4 { "Rows and columns swap places." } else if level == 5 { "Take the largest group out, then split what is left evenly." } else if level == 6 { "Divide the total by the number of rows." } else if level == 7 { "Ties stay adjacent when sorted." } else if level == 8 { "Cap minus what is already loaded." } else { "No hint." }
 
-challenge_grade : U64 -> Str
-challenge_grade = |score| if score >= 1500 { "S" } else if score >= 1200 { "A" } else if score >= 900 { "B" } else if score >= 600 { "C" } else { "D" }
+## Perfect-play maximum at a tier: 1980 base, +25 a round a tier,
+## less the try each round loses from tier 2 (index) on.
+challenge_max_score : U64 -> U64
+challenge_max_score = |tier| 1980 + 200 * tier - (if tier >= 2 { 160 } else { 0 })
 
-challenge_tries_for : U64 -> U64
-challenge_tries_for = |level| if level >= 7 { 2 } else { 3 }
+## S is for winning near-perfectly (90% of the tier maximum, so hints
+## on every round already forfeit it); a loss or retirement caps at A
+## however many points were banked before the fall.
+challenge_grade : Model -> Str
+challenge_grade = |m| {
+    pct = m.game_score * 100 / challenge_max_score(m.game_tier)
+    if m.game_status == 2 and pct >= 90 { "S" } else if pct >= 75 { "A" } else if pct >= 60 { "B" } else if pct >= 40 { "C" } else { "D" }
+}
+
+challenge_tries_for : U64, U64 -> U64
+challenge_tries_for = |level, tier| {
+    base = if level >= 7 { 2 } else { 3 }
+    if tier >= 2 { base - 1 } else { base }
+}
+
+## What a correct guess pays right now, hint debt included.
+challenge_paid : Model -> U64
+challenge_paid = |m| {
+    award = 60 + 20 * m.game_tries + 10 * m.game_level + 25 * m.game_streak + 25 * m.game_tier
+    cost = challenge_hint_cost(m.game_level) * m.game_hints
+    if award > cost + 10 { award - cost } else { 10 }
+}
+
+challenge_buttons : Model -> Str
+challenge_buttons = |m| if m.game_status == 1 {
+    if m.game_hints >= 1 { "Buttons: [+] [-] [up] [down] [guess] [score] [quit] [help]" } else { "Buttons: [+] [-] [up] [down] [guess] [hint] [score] [quit] [help]" }
+} else if m.game_status == 0 {
+    "Buttons: [example] [play] [reset] [help]"
+} else {
+    "Buttons: [next] [score] [example] [reset] [quit] [help]"
+}
 
 challenge_hint_cost : U64 -> U64
 challenge_hint_cost = |level| 10 + 5 * level
 
 challenge_score_text : Model -> Str
 challenge_score_text = |m| if m.game_status == 1 {
-    "Score: ${m.game_score.to_str()}  Round: ${m.game_level.to_str()}/8  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Pick: ${m.game_pick.to_str()}"
+    "Score: ${m.game_score.to_str()}  Tier: ${(m.game_tier + 1).to_str()}  Round: ${m.game_level.to_str()}/8  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Pick: ${m.game_pick.to_str()}"
 } else if m.game_status == 2 {
-    "YOU WIN! Final score: ${m.game_score.to_str()}. Grade: ${challenge_grade(m.game_score)}. Type next for a harder set, or quit to return to the tool."
+    "YOU WIN! Final score: ${m.game_score.to_str()}. Grade: ${challenge_grade(m)}. Type next for a harder set, or quit to return to the tool."
 } else if m.game_status == 3 {
-    "GAME OVER at round ${m.game_level.to_str()}/8. Final score: ${m.game_score.to_str()}. Grade: ${challenge_grade(m.game_score)}. Type next to retry, or quit to return to the tool."
+    "GAME OVER at round ${m.game_level.to_str()}/8. Final score: ${m.game_score.to_str()}. Grade: ${challenge_grade(m)}. Type next to retry, or quit to return to the tool."
 } else if m.game_status == 4 {
-    "Retired at round ${m.game_level.to_str()}/8. Final score: ${m.game_score.to_str()}. Grade: ${challenge_grade(m.game_score)}. Type next to play again, or quit to return to the tool."
+    "Retired at round ${m.game_level.to_str()}/8. Final score: ${m.game_score.to_str()}. Grade: ${challenge_grade(m)}. Type next to play again, or quit to return to the tool."
 } else {
     "No game running. Type play to start the 8-round challenge."
 }
 
 challenge_lines : Model -> List(Str)
 challenge_lines = |m| if m.game_status == 0 {
-    ["Challenge: type play for 8 rounds, guess the exact answer, hint helps for a price, next restarts."]
+    ["Challenge: type play for 8 rounds, guess the exact answer, hint helps for a price, next restarts with fresh numbers.", challenge_buttons(m)]
 } else if m.game_status == 1 {
     danger = if m.game_lives == 1 or m.game_tries == 1 { ["DANGER: last ${if m.game_lives == 1 { "life" } else { "try" }} - a wrong guess costs ${if m.game_tries == 1 { "a life" } else { "a try" }}!"] } else { [] }
-    List.concat(["GOAL round ${m.game_level.to_str()}/8: ${challenge_prompt(m.game_level)}", challenge_score_text(m), "Guess with guess <n> or a bare number; + / - moves the pick, guess commits it. Hint costs ${challenge_hint_cost(m.game_level).to_str()} award, once per round."], danger)
+    List.concat(["GOAL round ${m.game_level.to_str()}/8: ${challenge_prompt(m.game_level, m.game_variant)}", challenge_score_text(m), "Correct now pays ${challenge_paid(m).to_str()} pts (later rounds, streaks and tiers pay more; hint costs ${challenge_hint_cost(m.game_level).to_str()} award, once per round).", "Guess with guess <n> or a bare number; + / - / up / down moves the pick, guess commits it.", challenge_buttons(m)], danger)
 } else if m.game_status == 2 {
-    [challenge_score_text(m), "GOAL cleared. Next is a harder set with ${challenge_next_lives(m).to_str()} ${if challenge_next_lives(m) == 1 { "life" } else { "lives" }}; reset only clears the table and keeps this score."]
+    [challenge_score_text(m), "GOAL cleared. Next is a harder tier with ${challenge_next_lives(m).to_str()} ${if challenge_next_lives(m) == 1 { "life" } else { "lives" }} and fresh numbers; reset only clears the table and keeps this score.", challenge_buttons(m)]
 } else {
-    [challenge_score_text(m), "Type next to play again, or quit to return to the tool; reset only clears the table and keeps this score."]
+    [challenge_score_text(m), "Type next to play again with fresh numbers, or quit to return to the tool; reset only clears the table and keeps this score.", challenge_buttons(m)]
 }
 
 challenge_next_lives : Model -> U64
@@ -915,9 +1003,11 @@ challenge_finish = |m| m
 challenge_start : Model -> Model
 challenge_start = |m| {
     lives = challenge_next_lives(m)
-    pick = if m.game_pick >= 1 and m.game_pick <= 1000000 { m.game_pick } else { 1 }
+    tier = if m.game_status == 2 and m.game_tier < 4 { m.game_tier + 1 } else { m.game_tier }
+    variant = if m.game_status == 0 { m.game_variant } else { (m.game_variant + 1) % 5 }
+    pick = if m.game_status == 0 and m.game_pick >= 1 and m.game_pick <= 1000000 { m.game_pick } else { 1 }
     lead = if m.game_status == 2 { "Harder set with ${lives.to_str()} ${if lives == 1 { "life" } else { "lives" }}! " } else { "" }
-    challenge_finish({ ..m, game_level: 1, game_score: 0, game_lives: lives, game_tries: 3, game_status: 1, game_hints: 0, game_streak: 0, game_pick: pick, ok: Bool.True, message: "${lead}Round 1/8: ${challenge_prompt(1)} Guess the exact whole number." })
+    challenge_finish({ ..m, game_level: 1, game_score: 0, game_lives: lives, game_tries: challenge_tries_for(1, tier), game_status: 1, game_hints: 0, game_streak: 0, game_pick: pick, game_variant: variant, game_tier: tier, ok: Bool.True, message: "${lead}Round 1/8: ${challenge_prompt(1, variant)} Guess the exact whole number." })
 }
 
 ## Quitting mid-round retires the campaign with its score kept (status 4);
@@ -927,9 +1017,9 @@ challenge_quit : Model -> Model
 challenge_quit = |m| if m.game_status == 0 {
     { ..m, ok: Bool.False, message: "No game running. Type play to start the 8-round challenge." }
 } else if m.game_status == 1 {
-    challenge_finish({ ..m, game_status: 4, ok: Bool.True, message: "Retired at round ${m.game_level.to_str()}/8 with score ${m.game_score.to_str()}. Grade: ${challenge_grade(m.game_score)}. Type next to play again, or use the tool." })
+    challenge_finish({ ..m, game_status: 4, ok: Bool.True, message: "Retired at round ${m.game_level.to_str()}/8 with score ${m.game_score.to_str()}. Grade: ${challenge_grade(m)}. Type next to play again, or use the tool." })
 } else {
-    challenge_finish({ ..m, game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_status: 0, game_hints: 0, game_streak: 0, ok: Bool.True, message: "Left the challenge with final score ${m.game_score.to_str()} (grade ${challenge_grade(m.game_score)}). Type play to start again, or use the tool." })
+    challenge_finish({ ..m, game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_status: 0, game_hints: 0, game_streak: 0, game_pick: 1, game_variant: (m.game_variant + 1) % 5, ok: Bool.True, message: "Left the challenge with final score ${m.game_score.to_str()} (grade ${challenge_grade(m)}). Type play to start again with fresh numbers, or use the tool." })
 }
 
 challenge_hint_cmd : Model -> Model
@@ -953,19 +1043,17 @@ challenge_guess : Model, U64 -> Model
 challenge_guess = |m, guess| {
     if m.game_status != 1 {
         { ..m, ok: Bool.False, message: "No round live. Type play to start the challenge, then guess <n>." }
-    } else if guess == challenge_answer(m.game_level) {
-        award = 60 + 20 * m.game_tries + 10 * m.game_level + 25 * m.game_streak
-        cost = challenge_hint_cost(m.game_level) * m.game_hints
-        paid = if award > cost + 10 { award - cost } else { 10 }
+    } else if guess == challenge_answer(m.game_level, m.game_variant) {
+        paid = challenge_paid(m)
         score = m.game_score + paid
         if m.game_level >= 8 {
-            challenge_finish({ ..m, game_score: score, game_status: 2, game_hints: 0, game_streak: m.game_streak + 1, ok: Bool.True, message: "Correct! +${paid.to_str()} points. YOU WIN! Final score: ${score.to_str()}. Grade: ${challenge_grade(score)}. Type next for a harder set, or quit to return to the tool." })
+            challenge_finish({ ..m, game_score: score, game_status: 2, game_hints: 0, game_streak: m.game_streak + 1, ok: Bool.True, message: "Correct! +${paid.to_str()} points. YOU WIN! Final score: ${score.to_str()}. Grade: ${challenge_grade({ ..m, game_score: score, game_status: 2 })}. Type next for a harder set, or quit to return to the tool." })
         } else {
             next_level = m.game_level + 1
-            challenge_finish({ ..m, game_level: next_level, game_score: score, game_tries: challenge_tries_for(next_level), game_hints: 0, game_streak: m.game_streak + 1, game_pick: 1, ok: Bool.True, message: "Correct! +${paid.to_str()} points. Round ${next_level.to_str()}/8: ${challenge_prompt(next_level)}" })
+            challenge_finish({ ..m, game_level: next_level, game_score: score, game_tries: challenge_tries_for(next_level, m.game_tier), game_hints: 0, game_streak: m.game_streak + 1, game_pick: 1, ok: Bool.True, message: "Correct! +${paid.to_str()} points. Round ${next_level.to_str()}/8: ${challenge_prompt(next_level, m.game_variant)}" })
         }
     } else {
-        answer = challenge_answer(m.game_level)
+        answer = challenge_answer(m.game_level, m.game_variant)
         gap = if guess > answer { guess - answer } else { answer - guess }
         near = if gap * 10 <= answer { "Close! " } else { "" }
         direction = if guess < answer { "too low" } else { "too high" }
@@ -974,9 +1062,10 @@ challenge_guess = |m, guess| {
             challenge_finish({ ..m, game_tries: tries, game_pick: guess, ok: Bool.False, message: "${near}${guess.to_str()} is ${direction}. ${tries.to_str()} tries left this round." })
         } else if m.game_lives > 1 {
             lives = m.game_lives - 1
-            challenge_finish({ ..m, game_lives: lives, game_tries: challenge_tries_for(m.game_level), game_streak: 0, game_pick: 1, ok: Bool.False, message: "${near}${guess.to_str()} is ${direction} - round failed, the answer was ${answer.to_str()}. ${lives.to_str()} lives left; same round again: ${challenge_prompt(m.game_level)}" })
+            variant = (m.game_variant + 1) % 5
+            challenge_finish({ ..m, game_lives: lives, game_tries: challenge_tries_for(m.game_level, m.game_tier), game_streak: 0, game_pick: 1, game_hints: 0, game_variant: variant, ok: Bool.False, message: "${near}${guess.to_str()} is ${direction} - round failed, that answer was ${answer.to_str()}. ${lives.to_str()} lives left; same round, fresh numbers: ${challenge_prompt(m.game_level, variant)}" })
         } else {
-            challenge_finish({ ..m, game_lives: 0, game_tries: 0, game_status: 3, game_hints: 0, game_streak: 0, ok: Bool.False, message: "${near}${guess.to_str()} is ${direction} - the answer was ${answer.to_str()}. GAME OVER. Final score: ${m.game_score.to_str()}. Grade: ${challenge_grade(m.game_score)}. Type next to retry, or quit to return to the tool." })
+            challenge_finish({ ..m, game_lives: 0, game_tries: 0, game_status: 3, game_hints: 0, game_streak: 0, ok: Bool.False, message: "${near}${guess.to_str()} is ${direction} - the answer was ${answer.to_str()}. GAME OVER. Final score: ${m.game_score.to_str()}. Grade: ${challenge_grade(m)}. Type next to retry, or quit to return to the tool." })
         }
     }
 }
@@ -1030,7 +1119,7 @@ challenge_route = |model, words| {
             "hint" => challenge_hint_cmd(model)
             "clue" => challenge_hint_cmd(model)
             "score" => challenge_finish({ ..model, ok: Bool.True, message: challenge_score_text(model) })
-            "help" => { ..model, ok: Bool.True, message: "Challenge: play starts, guess <n> or a bare number answers, + / - moves the pick, hint costs award once per round, score shows progress, quit retires with your score kept, next starts a new set (harder after a win). ${help}" }
+            "help" => { ..model, ok: Bool.True, message: "Challenge: play starts, guess <n> or a bare number answers, + / - / up / down moves the pick, hint costs award once per round, score shows progress, quit retires with your score kept, next starts a new set with fresh numbers (harder tier after a win). ${help}" }
             "quit" => challenge_quit(model)
             "stop" => challenge_quit(model)
             "+" => challenge_adjust(model, 1, Bool.True)
@@ -1061,6 +1150,10 @@ challenge_is_cmd = |cmd| List.contains(["play", "start", "next", "again", "hint"
 
 challenge_play : Model, List(Str) -> Model
 challenge_play = |model, cmds| List.fold(cmds, model, |acc, line| update(acc, 1, line))
+
+## Button-only play: from pick 1, up/+ presses reach the answer, guess commits.
+press_to : U64 -> List(Str)
+press_to = |answer| List.concat(List.concat(List.repeat("up", (answer - 1) / 10), List.repeat("+", (answer - 1) % 10)), ["guess"])
 
 ## Challenge: a full winning campaign, a losing one, hint/quit/snapshot.
 expect {
@@ -1135,25 +1228,85 @@ expect {
     capped.game_pick == 1000000 and !wrong.ok and wrong.game_tries == 2
 }
 
+## Third pass: seed variants rotate on life-loss/restart/quit, tiers
+## escalate past the lives floor, S needs a near-perfect win, buttons
+## are state-aware verbatim commands, reset/example are undoable.
+expect {
+    presses = List.fold([4, 150, 60, 5, 2, 60, 90, 63], ["play"], |acc, answer| List.concat(acc, press_to(answer)))
+    won_buttons = challenge_play(init(0), presses)
+    won_buttons.game_status == 2 and won_buttons.game_score == 1980 and Str.contains(view(won_buttons), "Grade: S") and Str.contains(view(won_buttons), "Buttons: [next] [score] [example] [reset] [quit] [help]")
+}
+expect {
+    lost_buttons = challenge_play(init(0), List.concat(["play"], List.repeat("guess", 9)))
+    lost_buttons.game_status == 3 and lost_buttons.game_score == 0 and Str.contains(view(lost_buttons), "GAME OVER")
+}
+expect {
+    seeded = challenge_play(init(1), ["play", "guess 5", "guess 165"])
+    init(1).game_variant == 1 and seeded.game_level == 3 and challenge_play(init(1), ["play", "guess 4"]).game_tries == 2
+}
+expect {
+    failed = challenge_play(init(0), ["play", "hint", "guess 999999", "guess 999999", "guess 999999"])
+    recovered = challenge_play(failed, ["hint", "guess 5"])
+    failed.game_lives == 2 and failed.game_variant == 1 and failed.game_hints == 0 and Str.contains(failed.message, "fresh numbers") and recovered.game_level == 2 and recovered.game_score == 115
+}
+expect {
+    won_tier0 = challenge_play(init(0), ["play", "guess 4", "guess 150", "guess 60", "guess 5", "guess 2", "guess 60", "guess 90", "guess 63"])
+    harder = update(won_tier0, 1, "next")
+    won_tier1 = challenge_play(harder, ["guess 5", "guess 165", "guess 70", "guess 6", "guess 3", "guess 70", "guess 100", "guess 73"])
+    tier2 = update(won_tier1, 1, "next")
+    harder.game_tier == 1 and harder.game_variant == 1 and harder.game_lives == 2 and won_tier1.game_status == 2 and tier2.game_tier == 2 and tier2.game_variant == 2 and tier2.game_lives == 1 and tier2.game_tries == 2 and challenge_play(tier2, ["guess 6"]).game_level == 2
+}
+expect {
+    near = challenge_play(init(0), ["play", "guess 4", "guess 150", "guess 60", "guess 5", "guess 2", "guess 60", "guess 90"])
+    fallen = challenge_play(near, List.repeat("guess 999999", 6))
+    fallen.game_status == 3 and fallen.game_score == 1625 and Str.contains(view(fallen), "Grade: A") and !Str.contains(view(fallen), "Grade: S")
+}
+expect {
+    idle_view = view(init(0))
+    live_view = view(challenge_play(init(0), ["play"]))
+    hinted_view = view(challenge_play(init(0), ["play", "hint"]))
+    Str.contains(idle_view, "Buttons: [example] [play] [reset] [help]") and Str.contains(live_view, "Buttons: [+] [-] [up] [down] [guess] [hint] [score] [quit] [help]") and !Str.contains(hinted_view, "[hint]") and Str.contains(live_view, "Correct now pays 130 pts")
+}
+expect {
+    mid_variant = challenge_play(init(1), ["play", "guess 5"])
+    snapshot(init(0)) == "markdown-table-pivot 1\nshape markdown\nok 1\nmessage ${help}\nrows 0\nbefore 0\ngame 0 0 3 3 0 0 0 1" and restore(snapshot(init(1))) == init(1) and restore(snapshot(mid_variant)) == mid_variant and restore(Str.concat(snapshot(mid_variant), " 1")) == init(0)
+}
+expect {
+    update(small, 1, "reset\tjunk").table == small.table and update(small, 1, "example\tjunk").table == small.table and !update(small, 1, "help\tjunk").ok and update(update(small, 1, "example"), 1, "undo").table == small.table and update(update(small, 1, "reset"), 1, "undo").table == small.table and restore("markdown-table-pivot 1\nshape markdown\nok 1\nmessage hi\nrows 2\na,b\nc\nbefore 0\ngame 0 0 3 3 0 0 0 1") == init(0)
+}
+expect {
+    hinted_all = challenge_play(init(0), ["play", "hint", "guess 4", "hint", "guess 150", "hint", "guess 60", "hint", "guess 5", "hint", "guess 2", "hint", "guess 60", "hint", "guess 90", "hint", "guess 63"])
+    hint_msg = challenge_play(init(0), ["play", "guess 4", "hint"]).message
+    hinted_all.game_status == 2 and hinted_all.game_score == 1720 and Str.contains(view(hinted_all), "Grade: A") and !Str.contains(hint_msg, "100")
+}
+expect {
+    retired2 = challenge_play(init(0), ["play", "guess 4", "quit"])
+    back_idle = update(retired2, 1, "quit")
+    reset_seeded = update(enter(init(1), ["row a,b", "as csv"]), 1, "reset")
+    back_idle.game_status == 0 and back_idle.game_variant == 1 and challenge_play(back_idle, ["play", "guess 5"]).game_level == 2 and reset_seeded.game_variant == 1 and reset_seeded.game_pick == 2 and reset_seeded.shape == Csv
+}
+
 ## A checksum over the game fields, present on every non-idle snapshot
-## game line, so a typed or tampered segment cannot bank a score. Idle
-## and legacy (no game line) snapshots keep their exact old bytes.
+## game line (and whenever variant/tier are non-default), so a typed or
+## tampered segment cannot bank a score. Idle-default and legacy (no
+## game line) snapshots keep their exact old bytes.
 challenge_check : List(U64) -> U64
 challenge_check = |fields| List.fold(fields, 7919, |acc, field| (acc * 33 + field + 7) % 99991)
 
 ## Only states real play can reach: score is bounded by the rounds
 ## already cleared, lives/tries/streak agree with the status.
-challenge_state_ok : U64, U64, U64, U64, U64, U64, U64, U64 -> Bool
-challenge_state_ok = |level, score, lives, tries, status, hints, streak, pick| {
-    pick_ok = pick >= 1 and pick <= 1000000 and hints <= 99
+challenge_state_ok : U64, U64, U64, U64, U64, U64, U64, U64, U64, U64 -> Bool
+challenge_state_ok = |level, score, lives, tries, status, hints, streak, pick, variant, tier| {
+    pick_ok = pick >= 1 and pick <= 1000000 and hints <= 1 and variant <= 4 and tier <= 4
+    cap = (400 + 25 * tier) * (if level >= 1 { level - 1 } else { 0 })
     if status == 0 {
         pick_ok and level == 0 and score == 0 and lives == 3 and tries == 3 and hints == 0 and streak == 0
     } else if status == 1 or status == 4 {
-        pick_ok and level >= 1 and level <= 8 and lives >= 1 and lives <= 3 and tries >= 1 and tries <= 3 and streak < level and score >= 10 * (level - 1) and score <= 400 * (level - 1)
+        pick_ok and level >= 1 and level <= 8 and lives >= 1 and lives <= 3 and tries >= 1 and tries <= challenge_tries_for(level, tier) and streak < level and score >= 10 * (level - 1) and score <= cap
     } else if status == 2 {
-        pick_ok and level == 8 and lives >= 1 and lives <= 3 and tries >= 1 and tries <= 3 and streak >= 1 and streak <= 8 and score >= 80 and score <= 3200
+        pick_ok and level == 8 and lives >= 1 and lives <= 3 and tries >= 1 and tries <= challenge_tries_for(8, tier) and streak >= 1 and streak <= 8 and hints == 0 and score >= 80 and score <= challenge_max_score(tier)
     } else if status == 3 {
-        pick_ok and level >= 1 and level <= 8 and lives == 0 and tries == 0 and streak == 0 and score >= 10 * (level - 1) and score <= 400 * (level - 1)
+        pick_ok and level >= 1 and level <= 8 and lives == 0 and tries == 0 and streak == 0 and hints == 0 and score >= 10 * (level - 1) and score <= cap
     } else {
         Bool.False
     }
@@ -1170,12 +1323,15 @@ challenge_apply_state = |m, text| {
     hints = challenge_parse(challenge_word(words, 5))
     streak = challenge_parse(challenge_word(words, 6))
     pick = challenge_parse(challenge_word(words, 7))
+    variant = if List.len(words) == 11 { challenge_parse(challenge_word(words, 8)) } else { 0 }
+    tier = if List.len(words) == 11 { challenge_parse(challenge_word(words, 9)) } else { 0 }
     fields = [level, score, lives, tries, status, hints, streak, pick]
     all_numeric = List.all(words, challenge_is_number)
+    checksummed = (List.len(words) == 9 and status != 0 and challenge_parse(challenge_word(words, 8)) == challenge_check(fields)) or (List.len(words) == 11 and (variant != 0 or tier != 0) and challenge_parse(challenge_word(words, 10)) == challenge_check(List.concat(fields, [variant, tier])))
     if text == "" {
         m
-    } else if all_numeric and challenge_state_ok(level, score, lives, tries, status, hints, streak, pick) and ((List.len(words) == 8 and status == 0) or (List.len(words) == 9 and status != 0 and challenge_parse(challenge_word(words, 8)) == challenge_check(fields))) {
-        { ..m, game_level: level, game_score: score, game_lives: lives, game_tries: tries, game_status: status, game_hints: hints, game_streak: streak, game_pick: pick }
+    } else if all_numeric and challenge_state_ok(level, score, lives, tries, status, hints, streak, pick, variant, tier) and ((List.len(words) == 8 and status == 0) or checksummed) {
+        { ..m, game_level: level, game_score: score, game_lives: lives, game_tries: tries, game_status: status, game_hints: hints, game_streak: streak, game_pick: pick, game_variant: variant, game_tier: tier }
     } else {
         { ..m, game_status: 99 }
     }

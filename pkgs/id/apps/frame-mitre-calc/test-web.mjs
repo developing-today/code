@@ -24,7 +24,8 @@ for (const w of [100n, 3000n, 2050n, 999999n]) {
           "Total stock: " + fixed(2n * (ow + oh)) + " cm",
         ];
         assert.deepEqual(app.records().lines, expected, command);
-        assert.equal(snapshotBody(app.snapshot()), command);
+        // Layout/tier/ease suffix words ride the snapshot when non-default.
+        assert.equal(snapshotBody(app.snapshot()).replace(/ (variant[12]|tier[23]|ease1)/g, ""), command);
         app.update(1, "reset");
         app.restore(command);
         assert.deepEqual(app.records().lines, expected, command);

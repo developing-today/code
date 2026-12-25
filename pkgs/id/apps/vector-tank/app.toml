@@ -2,7 +2,7 @@
 id = "vector-tank"
 name = "Vector Tank"
 version = "0.1.0"
-description = "A first-person wireframe tank duel: one tank against three in a walled arena with seeded blocks. Enemies patrol and attack on deterministic rules; a text view projects the arena ahead and a radar shows it from above. Every action is one tick, and the host clock ticks while you wait."
+description = "A first-person wireframe tank duel: one tank against three enemies at first, more and tougher in later rounds, in a walled arena with seeded blocks. Enemies patrol and attack on deterministic rules; a text view projects the arena ahead and a radar shows it from above. Every action is one tick, the host clock ticks while you wait, each round expires after 600 ticks, and kills, hits left, speed and accuracy earn an S-F grade."
 primary_genre = "arcade"
 genres = ["arcade", "action"]
 

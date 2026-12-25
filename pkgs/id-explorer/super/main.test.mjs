@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { applySkinState, bindDialogClose, fetchBootStore, formatRoomDeniedMessage, hydrateSkinMarks, makeChatEntry, painterOrderY } from './main.mjs'
+import { applySkinState, bindDialogClose, fetchBootStore, formatRoomDeniedMessage, hydrateSkinMarks, makeChatEntry, nextShowPad, painterOrderY } from './main.mjs'
 import { ROOM_REFUSAL_LABELS } from './places.mjs'
 import { floor } from './floor.mjs'
 import { near } from './play.mjs'
@@ -495,5 +495,16 @@ test('main.mjs wall occlusion & north chair split oracle • actors sort in fron
   assert.ok(baseRects.length > 0 && backRects.length > 0)
   assert.ok(backRects.length < drawLayer(undefined).length, 'backrest layer draws only foreground backrest')
 })
+
+test('F20 Super HUD #pad-toggle oracle • nextShowPad cycles auto -> on -> off -> auto and button exists in super/index.html', () => {
+  assert.equal(nextShowPad('auto'), 'on')
+  assert.equal(nextShowPad('on'), 'off')
+  assert.equal(nextShowPad('off'), 'auto')
+  assert.equal(nextShowPad(undefined), 'on')
+  const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8')
+  assert.match(html, /<button[^>]*type="button"[^>]*id="pad-toggle"/)
+  assert.match(html, /rel="modulepreload"\s+href="\.\.\/player\/virtual-stick\.mjs"/)
+})
+
 
 
