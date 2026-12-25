@@ -18,6 +18,7 @@ Scans code extensions, skipping doc/, book/, target/, node_modules/
 and .git/. Prints one line per site plus a summary count per
 category. Exit 0 always: this is an audit, not a gate.
 """
+
 import os
 import re
 import sys
@@ -32,7 +33,20 @@ PATTERNS = {
     "quoted_drew": re.compile(r'"drew"'),
 }
 SKIP_DIRS = {".git", "target", "doc", "book", "node_modules"}
-CODE_EXTS = {".rs", ".ts", ".tsx", ".js", ".mjs", ".roc", ".py", ".nix", ".toml", ".json", ".yml", ".yaml"}
+CODE_EXTS = {
+    ".rs",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".mjs",
+    ".roc",
+    ".py",
+    ".nix",
+    ".toml",
+    ".json",
+    ".yml",
+    ".yaml",
+}
 
 
 def scan_text(text):

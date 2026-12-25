@@ -10,6 +10,7 @@ the DER encoding of an OCTET STRING wrapping SHA-256(keyAuthorization),
 the SAN must name the identifier being validated, and the server must
 close immediately after the handshake without application data.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -45,11 +46,11 @@ def parse_der_octet_string(data: bytes) -> bytes:
             raise ValueError("truncated length")
         if data[2] == 0:
             raise ValueError("non-minimal length")
-        length = int.from_bytes(data[2:2 + count], "big")
+        length = int.from_bytes(data[2 : 2 + count], "big")
         if length < 0x80:
             raise ValueError("long form for short length")
         offset = 2 + count
-    payload = data[offset:offset + length]
+    payload = data[offset : offset + length]
     if len(payload) != length:
         raise ValueError("truncated payload")
     if offset + length != len(data):
@@ -62,8 +63,9 @@ def expected_extension_value(key_authorization: str) -> bytes:
     return der_octet_string(digest)
 
 
-def validate_challenge_cert(cert: dict, *, identifier: str,
-                            key_authorization: str, now: int) -> list[str]:
+def validate_challenge_cert(
+    cert: dict, *, identifier: str, key_authorization: str, now: int
+) -> list[str]:
     """Return a list of failure codes; empty means the cert conforms.
 
     cert keys: san_dns (list), extensions (list of {oid, critical,
@@ -74,8 +76,9 @@ def validate_challenge_cert(cert: dict, *, identifier: str,
     failures = []
     if identifier.lower() not in [s.lower() for s in cert.get("san_dns", [])]:
         failures.append("san_missing_identifier")
-    acme_exts = [e for e in cert.get("extensions", [])
-                 if e.get("oid") == ACME_IDENTIFIER_OID]
+    acme_exts = [
+        e for e in cert.get("extensions", []) if e.get("oid") == ACME_IDENTIFIER_OID
+    ]
     if len(acme_exts) != 1:
         failures.append("acme_extension_count")
     else:
@@ -112,12 +115,14 @@ def check_support(observation: dict) -> dict:
     if cert is None:
         failures.append("no_certificate")
     else:
-        failures.extend(validate_challenge_cert(
-            cert,
-            identifier=observation["identifier"],
-            key_authorization=observation["key_authorization"],
-            now=observation["now"],
-        ))
+        failures.extend(
+            validate_challenge_cert(
+                cert,
+                identifier=observation["identifier"],
+                key_authorization=observation["key_authorization"],
+                now=observation["now"],
+            )
+        )
     if observation.get("app_data_bytes", 0):
         failures.append("application_data_sent")
     if not observation.get("closed_after_handshake"):

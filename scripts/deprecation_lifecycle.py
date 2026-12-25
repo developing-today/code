@@ -14,8 +14,7 @@ from __future__ import annotations
 import datetime
 import email.utils
 
-STAGES = ("experimental", "stable", "deprecated", "frozen-compat-shim",
-          "retired")
+STAGES = ("experimental", "stable", "deprecated", "frozen-compat-shim", "retired")
 REFLECTION_DAYS = (90, 365, 730, 1825)
 
 
@@ -45,7 +44,8 @@ def validate_record(record):
         errors.append(f"stage must be one of {STAGES}")
         stage = None
     deprecated_since = _parse_date(
-        record.get("deprecated_since"), "deprecated_since", errors)
+        record.get("deprecated_since"), "deprecated_since", errors
+    )
     sunset = _parse_date(record.get("sunset"), "sunset", errors)
     if stage is not None and _stage_index(stage) >= _stage_index("deprecated"):
         if deprecated_since is None and "deprecated_since" not in str(errors):
@@ -56,8 +56,7 @@ def validate_record(record):
             errors.append("deprecated stages require a replacement")
     if deprecated_since and sunset and sunset <= deprecated_since:
         errors.append("sunset must be after deprecated_since")
-    if stage == "frozen-compat-shim" and not str(
-            record.get("shim_id") or "").strip():
+    if stage == "frozen-compat-shim" and not str(record.get("shim_id") or "").strip():
         errors.append("frozen-compat-shim requires a shim_id")
     if stage == "retired" and record.get("security_flaw") is not True:
         errors.append("retired is reserved for security flaws")
@@ -95,9 +94,11 @@ def headers(record):
     since = datetime.date.fromisoformat(record["deprecated_since"])
     sunset = datetime.date.fromisoformat(record["sunset"])
     since_dt = datetime.datetime(
-        since.year, since.month, since.day, tzinfo=datetime.timezone.utc)
+        since.year, since.month, since.day, tzinfo=datetime.timezone.utc
+    )
     sunset_dt = datetime.datetime(
-        sunset.year, sunset.month, sunset.day, tzinfo=datetime.timezone.utc)
+        sunset.year, sunset.month, sunset.day, tzinfo=datetime.timezone.utc
+    )
     return {
         "Deprecation": f"@{int(since_dt.timestamp())}",
         "Sunset": email.utils.format_datetime(sunset_dt, usegmt=True),
@@ -108,7 +109,8 @@ def headers(record):
 def reflection_due(record, today):
     """Reflection checkpoints (days after deprecation) due by today."""
     if record.get("stage") not in STAGES or _stage_index(
-            record["stage"]) < _stage_index("deprecated"):
+        record["stage"]
+    ) < _stage_index("deprecated"):
         return []
     since = datetime.date.fromisoformat(record["deprecated_since"])
     age = (today - since).days

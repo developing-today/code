@@ -155,7 +155,10 @@ fn evaluate_embed_isolates_and_integrate_unifies_disclosures() {
     assert_eq!(embedded.child_effective, child);
     assert!(embedded.unified.is_none());
     assert!(embedded.unified_disclosure.is_none());
-    assert_eq!(embedded.parent_disclosure, class_set(&[CLASS_DEVICE_SCREEN]));
+    assert_eq!(
+        embedded.parent_disclosure,
+        class_set(&[CLASS_DEVICE_SCREEN])
+    );
     assert_eq!(
         embedded.child_disclosure,
         class_set(&[CLASS_EXEC_PYTHON, CLASS_NET_OUT])
@@ -172,7 +175,10 @@ fn evaluate_embed_isolates_and_integrate_unifies_disclosures() {
     assert!(integrated.allow_direct_ipc);
     assert!(!integrated.parent_effective.is_pure());
     assert_eq!(integrated.parent_effective, integrated.child_effective);
-    assert_eq!(integrated.unified.as_ref(), Some(&integrated.parent_effective));
+    assert_eq!(
+        integrated.unified.as_ref(),
+        Some(&integrated.parent_effective)
+    );
     let expected_disclosure = class_set(&[CLASS_DEVICE_SCREEN, CLASS_EXEC_PYTHON, CLASS_NET_OUT]);
     assert_eq!(integrated.parent_disclosure, expected_disclosure);
     assert_eq!(integrated.child_disclosure, expected_disclosure);
@@ -441,9 +447,13 @@ fn dual_vector_purity_enforces_theorem_1_theorem_2_and_b1_b2_b3_breaches() {
         &PROVIDER_REGISTRY,
     );
     assert!(b1_clipboard.escalated_to_integrate);
-    assert!(b1_clipboard.breaches.contains(&EmbedBreach::SharedWritableChannel {
-        channel: "clipboard".to_owned(),
-    }));
+    assert!(
+        b1_clipboard
+            .breaches
+            .contains(&EmbedBreach::SharedWritableChannel {
+                channel: "clipboard".to_owned(),
+            })
+    );
 
     // B2 layout introspection lifts self_level to at least L4GraphContained without Integrate escalation.
     let b2_host = CapabilityProfile::from_names(
@@ -614,7 +624,10 @@ fn purity_regression_gate_covers_unchanged_improved_escalated_added_removed() {
         reg,
         PurityRegression::UnpinnedSlotAdded { slot_id, .. } if slot_id == "slot-3"
     )));
-    assert_eq!(regressed.slot_badges[1].kind, SlotBadgeKind::NewlyUnscopedImpure);
+    assert_eq!(
+        regressed.slot_badges[1].kind,
+        SlotBadgeKind::NewlyUnscopedImpure
+    );
     assert_eq!(regressed.slot_badges[2].kind, SlotBadgeKind::AddedSlot);
 
     // Verify PinnedSlotCeiling serde round-trip is stable.

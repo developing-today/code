@@ -45,13 +45,11 @@ Worked example (toy data):
 
 ```
 $ id --new demo-node put notes.txt
-$ id --new demo-node list
-notes.txt
 $ id --data-dir .iroh/demo-node list
 notes.txt
 ```
 
-The first command creates `.iroh/demo-node/`, stores `notes.txt` there, and the second lists it back through the same named instance. The third reaches the same store by naming the directory directly.
+The first command creates `.iroh/demo-node/` and stores `notes.txt` there. Because `--new` refuses to reuse an existing directory, subsequent commands reach that instance with `--data-dir .iroh/demo-node`.
 
 ## Log-level resolution
 
@@ -153,8 +151,105 @@ The parser defines 50 top-level commands and 237 leaf commands in the non-web pr
 | Petnames                        | `petname list`                                                                                                                                                                                                                                                                                                                                                                                                                               | [Groups, documents, claims and keys](cli-groups-identity.md)       |
 | Moderation labels               | `moderation sign`, `moderation inspect`, `moderation resolve`                                                                                                                                                                                                                                                                                                                                                                                | [Groups, documents, claims and keys](cli-groups-identity.md)       |
 | Store maintenance               | `compact`                                                                                                                                                                                                                                                                                                                                                                                                                                    | [Data stores and schemas](data-stores.md)                          |
-| Backup, restore, and instances  | `backup create`, `backup verify`, `backup restore`, `backup push`, `backup pull`, `restore`, `instance list`, `instance policy`, `instance autosave`, `instance replay`                                                                                                                                                                                                                                                                      | [Data stores and schemas](data-stores.md)                          |
+| Backup, restore, and instances  | `backup create`, `backup verify`, `backup restore`, `backup push`, `backup pull`, `restore`, `instance list`, `instance policy`, `instance autosave`, `instance replay`                                                                                                                                                                                                                                                                      | [Backup, restore, and instance commands](#backup-restore-and-instance-commands) |
 | Interactive shell               | `repl` (alias `shell`), bare `id`                                                                                                                                                                                                                                                                                                                                                                                                            | [The interactive REPL](repl.md)                                    |
 | Separate shell binaries         | the separate `id-native-shell` and `id-tui-shell` binaries                                                                                                                                                                                                                                                                                                                                                                                   | [id-native-shell](native-shell.md)                                 |
 
 Cross-cutting configuration — `defaults.json`, the full environment variable list, and feature-gated builds — is covered in [Configuration and environment](configuration.md). The on-disk layout behind `--data-dir`, `--groups-log` and `--event-store` is covered in [Data stores and schemas](data-stores.md).
+
+## Backup, restore, and instance commands
+
+Whole-node `IDBUNDLE/2` backup/restore (`id backup`, `id restore`) and game/utility instance persistence (`id instance`) subcommands are defined in `crates/id-cli/src/cli/backup.rs`.
+
+### `backup create`
+
+Creates a consistent online whole-node `IDBUNDLE/2` backup archive.
+
+```
+id backup create -o <OUTPUT> [OPTIONS]
+```
+
+| Flag | Argument | Default | Meaning |
+| --- | --- | --- | --- |
+| `-o`, `--output` | file path | required | Output archive path (for example `./node-backup.idb2`). |
+| `--data-dir` | dir path | `.` | Node data root directory to back up. |
+| `--node-id` | string | `local-node` | Logical node identifier recorded in `manifest.json`. |
+| `--backup-id` | string | — (auto) | Optional explicit backup identifier. |
+| `--bagit-dir` | dir path | — (none) | Optional directory in which to emit a `BagIt` v1.0 companion. |
+| `--json` | flag | off | Emit machine-readable JSON output. |
+
+### `backup verify`
+
+Stream-verifies an `IDBUNDLE/2` backup archive (and optional `BagIt` v1.0 companion).
+
+```
+id backup verify <ARCHIVE> [--bagit-dir <DIR>] [--json]
+```
+
+| Argument / Flag | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<ARCHIVE>` | positional path | required | Path to the `.idb2` archive to verify. |
+| `--bagit-dir` | dir path | — (none) | Optional `BagIt` v1.0 companion directory to verify alongside the archive. |
+| `--json` | flag | off | Emit machine-readable JSON output. |
+
+### `backup restore` and `restore`
+
+Atomically verifies and restores an `IDBUNDLE/2` archive into a target directory. Both `id backup restore` and the top-level `id restore` share the same `RestoreArgs` parser.
+
+```
+id backup restore <ARCHIVE> --target <DIR> [OPTIONS]
+id restore <ARCHIVE> --target <DIR> [OPTIONS]
+```
+
+| Argument / Flag | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<ARCHIVE>` | positional path | required | Path to the `IDBUNDLE/2` archive to restore. |
+| `--target` | dir path | required | Target directory to receive the verified restored node data. |
+| `--allow-overwrite` | flag | off | Allow atomically replacing an existing non-empty target directory. |
+| `--no-auto-pin` | flag | off | Receiving host sovereignty: convert imported `PinnedPermanent` instances to `AutoSaved` with an audited transition record instead of auto-pinning. |
+| `--bagit-dir` | dir path | — (none) | Optional `BagIt` v1.0 companion directory to verify alongside the archive. |
+| `--dry-run` | flag | off | Verify archive integrity and target preflight checks without creating or modifying `--target`. |
+| `--json` | flag | off | Emit machine-readable JSON output. |
+
+### `backup push` and `backup pull`
+
+Pushes a verified local `IDBUNDLE/2` archive to, or pulls and verifies one from, a hosted backup service.
+
+```
+id backup push <ARCHIVE> --url <URL> [--token <TOKEN>] [--json]
+id backup pull <BACKUP_ID> -o <OUTPUT> --url <URL> [--expected-blake3 <HEX>] [--token <TOKEN>] [--json]
+```
+
+| Argument / Flag | Applies to | Default | Meaning |
+| --- | --- | --- | --- |
+| `<ARCHIVE>` | `push` | required | Path to the local `.idb2` archive to push. |
+| `<BACKUP_ID>` | `pull` | required | Remote backup identifier to download. |
+| `-o`, `--output` | `pull` | required | Output archive path. |
+| `--url` | `push`, `pull` | required | Hosted backup service URL (`https://...`, or loopback `http://...`). |
+| `--expected-blake3` | `pull` | — (none) | Optional expected lowercase 64-hex BLAKE3 digest of the archive. |
+| `--token` | `push`, `pull` | — (none) | Optional bearer token for authenticated hosted backup endpoints. |
+| `--json` | `push`, `pull` | off | Emit machine-readable JSON output. |
+
+### `instance list`, `instance policy`, `instance autosave`, and `instance replay`
+
+Inspects and manages game and utility instance persistence records stored in `.game-persistence.redb`.
+
+```
+id instance list [--data-dir <DIR>] [--json]
+id instance policy <INSTANCE_ID> [--data-dir <DIR>] [--set <POLICY>] [--reason <TEXT>] [--allow-demotion] [--json]
+id instance autosave <INSTANCE_ID> [--data-dir <DIR>] [--latest] [--json]
+id instance replay <INSTANCE_ID> [--data-dir <DIR>] [--verify] [--seek-seq <N>] [--seek-tick <T>] [--json]
+```
+
+| Argument / Flag | Applies to | Default | Meaning |
+| --- | --- | --- | --- |
+| `<INSTANCE_ID>` | `policy`, `autosave`, `replay` | required | Target instance identifier. |
+| `--data-dir` | all `instance` subcommands | `.` | Node data directory containing `.game-persistence.redb`. |
+| `--set` | `policy` | — (inspect only) | Transition policy to `ephemeral`, `autosaved`, or `pinned_permanent`. |
+| `--reason` | `policy` | — (none) | Mandatory non-empty audit reason when transitioning policy. |
+| `--allow-demotion` | `policy` | off | Explicitly authorize a durability demotion (requires `--reason`). |
+| `--latest` | `autosave` | off | Show only the latest checkpoint and its verified payload size. |
+| `--verify` | `replay` | off | Verify the full replay tape (header, frames, keyframes, segment roots). |
+| `--seek-seq` | `replay` | — (none) | Plan a deterministic seek to exact frame sequence number `N` (`u64`). |
+| `--seek-tick` | `replay` | — (none) | Plan a deterministic seek to simulation tick `T` (`u64`). |
+| `--json` | all `instance` subcommands | off | Emit machine-readable JSON output. |

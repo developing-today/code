@@ -52,13 +52,17 @@ def grade(runs: list[RunOutcome], key: str) -> dict[str, dict[str, float]]:
             "completion_rate": landed / n,
             "stall_rate": sum(1 for r in group if r.stalled) / n,
             "rework_rate": sum(1 for r in group if r.rework) / n,
-            "cost_per_landed_usd": (sum(r.cost_usd for r in group) / landed) if landed else 0.0,
+            "cost_per_landed_usd": (sum(r.cost_usd for r in group) / landed)
+            if landed
+            else 0.0,
             "mean_wall_seconds": sum(r.wall_seconds for r in group) / n,
         }
     return out
 
 
-def ledger_audit(changes: list[StewardChange], tolerance: float = 0.25) -> dict[str, list[str]]:
+def ledger_audit(
+    changes: list[StewardChange], tolerance: float = 0.25
+) -> dict[str, list[str]]:
     """Flag steward changes that break the learning loop."""
     findings: dict[str, list[str]] = {}
     for change in changes:
@@ -91,7 +95,11 @@ def effort_value_flags(runs: list[RunOutcome], epsilon: float = 0.02) -> list[st
     present = [level for level in order if level in grades]
     for lower, higher in zip(present, present[1:]):
         gain = grades[higher]["completion_rate"] - grades[lower]["completion_rate"]
-        if gain <= epsilon and grades[higher]["cost_per_landed_usd"] > grades[lower]["cost_per_landed_usd"]:
+        if (
+            gain <= epsilon
+            and grades[higher]["cost_per_landed_usd"]
+            > grades[lower]["cost_per_landed_usd"]
+        ):
             flags.append(
                 f"effort {higher} buys nothing over {lower}: completion "
                 f"{grades[lower]['completion_rate']:.2f} -> "

@@ -121,9 +121,7 @@ def main(argv):
         )
     )
     for violation in report["violations"]:
-        print(
-            "MISSING {path}:{line} macro_rules! {name}".format(**violation)
-        )
+        print("MISSING {path}:{line} macro_rules! {name}".format(**violation))
     print(
         "debugger_visualizer: attrs={} scripts={} decision={} ({})".format(
             report["visualizer_attrs"],

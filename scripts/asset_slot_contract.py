@@ -8,6 +8,7 @@ constraints, plus the 3-scope visibility rules (local-only /
 opt-in-peers / world-broadcast). No decoding, fetch or installation
 wiring — the host measures the asset and hands this core the facts.
 """
+
 import hashlib
 import json
 import re
@@ -21,16 +22,16 @@ _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 def _luminance(hex_color):
     if not _HEX.match(hex_color or ""):
         raise ValueError(f"not a #rrggbb colour: {hex_color!r}")
-    channels = [int(hex_color[i:i + 2], 16) / 255.0 for i in (1, 3, 5)]
-    linear = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
-              for c in channels]
+    channels = [int(hex_color[i : i + 2], 16) / 255.0 for i in (1, 3, 5)]
+    linear = [
+        c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels
+    ]
     return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
 
 
 def contrast_ratio(foreground, background):
     """WCAG 2.x contrast ratio, in [1.0, 21.0]."""
-    hi, lo = sorted((_luminance(foreground), _luminance(background)),
-                    reverse=True)
+    hi, lo = sorted((_luminance(foreground), _luminance(background)), reverse=True)
     return (hi + 0.05) / (lo + 0.05)
 
 
@@ -67,12 +68,11 @@ def validate_asset(spec, asset):
     if findings:
         return findings
     if asset.get("format") not in spec["formats"]:
+        findings.append(f"format {asset.get('format')!r} not in {spec['formats']}")
+    if spec.get("max_bytes") is not None and asset.get("bytes", 0) > spec["max_bytes"]:
         findings.append(
-            f"format {asset.get('format')!r} not in {spec['formats']}")
-    if spec.get("max_bytes") is not None \
-            and asset.get("bytes", 0) > spec["max_bytes"]:
-        findings.append(
-            f"bytes {asset.get('bytes')} exceeds ceiling {spec['max_bytes']}")
+            f"bytes {asset.get('bytes')} exceeds ceiling {spec['max_bytes']}"
+        )
     for dim, cap in (("width", "max_width"), ("height", "max_height")):
         value = asset.get(dim)
         if value is not None and value <= 0:
@@ -90,15 +90,16 @@ def validate_asset(spec, asset):
         coverage = asset.get("alpha_coverage")
         if coverage is None or not (alpha[0] <= coverage <= alpha[1]):
             findings.append(
-                f"alpha coverage {coverage} outside [{alpha[0]}, {alpha[1]}]")
+                f"alpha coverage {coverage} outside [{alpha[0]}, {alpha[1]}]"
+            )
     if spec.get("min_contrast") is not None:
         fg, bg = asset.get("foreground"), asset.get("background")
         if not fg or not bg:
             findings.append("contrast check needs foreground and background")
         elif contrast_ratio(fg, bg) < spec["min_contrast"]:
             findings.append(
-                f"contrast {contrast_ratio(fg, bg):.2f} below "
-                f"{spec['min_contrast']}")
+                f"contrast {contrast_ratio(fg, bg):.2f} below {spec['min_contrast']}"
+            )
     return findings
 
 
@@ -128,19 +129,39 @@ def issue_handle(spec, asset, audience, opted_in=False):
     if not visible_to(spec["scope"], audience, opted_in):
         return None
     payload = json.dumps(
-        {"slot": spec["name"], "digest": asset.get("digest"),
-         "format": asset.get("format")},
-        sort_keys=True, separators=(",", ":"))
+        {
+            "slot": spec["name"],
+            "digest": asset.get("digest"),
+            "format": asset.get("format"),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
     return "slot:" + hashlib.sha256(payload.encode()).hexdigest()[:32]
 
 
 if __name__ == "__main__":
-    spec = {"name": "hero", "scope": "opt-in-peers", "formats": ["png"],
-            "max_bytes": 1_000_000, "max_width": 1024, "max_height": 1024,
-            "grid": 8, "alpha_coverage": [0.0, 0.5], "min_contrast": 4.5}
-    asset = {"format": "png", "bytes": 42_000, "width": 512, "height": 256,
-             "alpha_coverage": 0.1, "foreground": "#000000",
-             "background": "#ffffff", "digest": "sha256:demo"}
+    spec = {
+        "name": "hero",
+        "scope": "opt-in-peers",
+        "formats": ["png"],
+        "max_bytes": 1_000_000,
+        "max_width": 1024,
+        "max_height": 1024,
+        "grid": 8,
+        "alpha_coverage": [0.0, 0.5],
+        "min_contrast": 4.5,
+    }
+    asset = {
+        "format": "png",
+        "bytes": 42_000,
+        "width": 512,
+        "height": 256,
+        "alpha_coverage": 0.1,
+        "foreground": "#000000",
+        "background": "#ffffff",
+        "digest": "sha256:demo",
+    }
     assert validate_asset(spec, asset) == []
     assert issue_handle(spec, asset, "peer", opted_in=True)
     assert issue_handle(spec, asset, "world") is None

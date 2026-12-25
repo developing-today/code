@@ -53,8 +53,9 @@ def validate_architecture(config):
         if version is None or int(version) < 1:
             errors.append(f"{name}: no fencing version recorded")
 
-    disk_rates = [float(n.get("disk_gbps") or 0) for n in nodes.values()
-                  if n.get("disk_gbps")]
+    disk_rates = [
+        float(n.get("disk_gbps") or 0) for n in nodes.values() if n.get("disk_gbps")
+    ]
     if disk_rates and max(disk_rates) > 1.5 * min(disk_rates):
         warnings.append(
             "heterogeneous disk bandwidth "
@@ -82,12 +83,9 @@ def validate_architecture(config):
                     "path; metadata must stay off the data path"
                 )
             if name in fenced:
-                errors.append(
-                    f"tract {tract}: fenced node {name} still holds replicas"
-                )
+                errors.append(f"tract {tract}: fenced node {name} still holds replicas")
     if placement:
-        counts = [c for n, c in tract_counts.items()
-                  if not nodes[n].get("metadata")]
+        counts = [c for n, c in tract_counts.items() if not nodes[n].get("metadata")]
         if counts and max(counts) > 2 * max(1, sum(counts) / len(counts)):
             warnings.append(
                 f"placement skew: tract counts per data node {sorted(counts)}"

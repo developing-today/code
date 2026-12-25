@@ -34,6 +34,8 @@ Model : {
     moves : U64,
     history : List(Str),
     won : Bool,
+    hints : U64,
+    hint_cell : U64,
 }
 
 Game := {}.{
@@ -141,11 +143,48 @@ deal = |seed, count| {
         moves: 0,
         history: [],
         won: Bool.False,
+        hints: 0,
+        hint_cell: 25,
     }
 }
 
 lit_count : List(Bool) -> U64
 lit_count = |lights| List.len(List.keep_if(lights, |on| on))
+
+## Live score: a par solve with no hints pays 1000; every press over par
+## costs 50 and every hint 100, floored at 100.
+score : Model -> U64
+score = |model| {
+    over = if model.moves > model.par { model.moves - model.par } else { 0 }
+    cost = over * 50 + model.hints * 100
+    if cost >= 900 { 100 } else { 1000 - cost }
+}
+
+## The effective press stack: presses push, undo pops.
+press_stack : Model -> List(U64)
+press_stack = |model| List.fold(model.history, [], |stack, move| {
+    args = Str.split_on(move, " ")
+    if List.get(args, 0) == Ok("press") {
+        r = coord(List.get(args, 1) ?? "")
+        c = coord(List.get(args, 2) ?? "")
+        if r < 5 and c < 5 { List.append(stack, r * 5 + c) } else { stack }
+    } else if move == "undo" {
+        List.drop_last(stack, 1)
+    } else {
+        stack
+    }
+})
+
+## Smallest solving set for the board as it stands.
+remaining_solution : Model -> List(U64)
+remaining_solution = |model| {
+    pressed = List.keep_if(RocList.range(0, 25), |i| List.len(List.keep_if(press_stack(model), |j| j == i)) % 2 == 1)
+    base = sym_diff(model.solution, pressed)
+    List.fold(quiet, base, |best, q| {
+        other = sym_diff(base, q)
+        if List.len(other) < List.len(best) { other } else { best }
+    })
+}
 
 ## ---- moves -----------------------------------------------------------------------
 
@@ -155,6 +194,8 @@ update = |model, _player, raw| {
     command = RocText.lowercase(List.get(args, 0) ?? "")
     if command == "reset" and List.len(args) == 1 {
         if List.is_empty(model.history) { model } else { deal(model.seed, model.count) }
+    } else if command == "next" and List.len(args) == 1 {
+        if model.won { deal(model.seed + 1, if model.count >= 10 { 10 } else { model.count + 1 }) } else { model }
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
         new_game(model, List.get(args, 1) ?? "", List.get(args, 2) ?? "")
     } else if command == "" {
@@ -193,6 +234,21 @@ next_state = |model, move| {
     command = List.get(args, 0) ?? ""
     if command == "par" and List.len(args) == 1 {
         Ok({ ..model, show_par: !model.show_par })
+    } else if command == "hint" and List.len(args) == 1 and !model.won {
+        remaining = remaining_solution(model)
+        match List.first(remaining) {
+            Ok(cell) => Ok({ ..model, hints: model.hints + 1, hint_cell: cell })
+            Err(_) => Err(Illegal)
+        }
+    } else if command == "undo" and List.len(args) == 1 and !model.won {
+        stack = press_stack(model)
+        if List.is_empty(stack) {
+            Err(Illegal)
+        } else {
+            rest = List.drop_last(stack, 1)
+            lights = press_all(model.start, rest)
+            Ok({ ..model, lights, moves: List.len(rest), won: lit_count(lights) == 0, hint_cell: 25 })
+        }
     } else if command == "press" and List.len(args) == 3 and !model.won {
         r = coord(List.get(args, 1) ?? "")
         c = coord(List.get(args, 2) ?? "")
@@ -200,7 +256,7 @@ next_state = |model, move| {
             Err(Illegal)
         } else {
             lights = press(model.lights, r * 5 + c)
-            Ok({ ..model, lights, moves: model.moves + 1, won: lit_count(lights) == 0 })
+            Ok({ ..model, lights, moves: model.moves + 1, won: lit_count(lights) == 0, hint_cell: 25 })
         }
     } else {
         Err(Illegal)
@@ -242,13 +298,14 @@ view = |model| {
     header = "   1 2 3 4 5"
     status =
         if model.won {
-            "ALL OUT in ${model.moves.to_str()} presses (par ${model.par.to_str()})"
+            "ALL OUT in ${model.moves.to_str()} presses (par ${model.par.to_str()}) score ${score(model).to_str()} - Type 'next' for a harder deal"
         } else {
-            "Lit ${lit_count(model.lights).to_str()}/25 - presses ${model.moves.to_str()}"
+            "Lit ${lit_count(model.lights).to_str()}/25 - presses ${model.moves.to_str()} - score ${score(model).to_str()}"
         }
     par_line = if model.show_par and !model.won { ["Par ${model.par.to_str()} presses"] } else { [] }
-    help = "press <row> <col>, par, reset, new <seed> [3-10]"
-    Str.join_with(List.concat(List.concat(List.concat([title, header], rows), List.concat([status], par_line)), [help]), "\n")
+    hint_line = if model.hint_cell < 25 and !model.won { ["Hint: press row ${(model.hint_cell / 5 + 1).to_str()} col ${(model.hint_cell % 5 + 1).to_str()}"] } else { [] }
+    help = "press <row> <col>, par, reset, new <seed> [3-10]. Type 'hint' for a solving press (-100 score), Type 'undo' to take a press back."
+    Str.join_with(List.concat(List.concat(List.concat([title, header], rows), List.concat(List.concat([status], par_line), hint_line)), [help]), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -270,6 +327,8 @@ records = |model| RocJson.encode_or(
         { key: "par", value: RocJson.Number(model.par.to_str()) },
         { key: "show_par", value: RocJson.Bool(model.show_par) },
         { key: "won", value: RocJson.Bool(model.won) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
+        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
         {
             key: "app_result",
             value: RocJson.Object([
@@ -277,7 +336,7 @@ records = |model| RocJson.encode_or(
                 { key: "result_kind", value: RocJson.String("completion") },
                 { key: "players", value: RocJson.Array([RocJson.String("player")]) },
                 { key: "outcome", value: RocJson.String(if model.won { "won" } else { "in_progress" }) },
-                { key: "summary", value: RocJson.String("${model.moves.to_str()} presses, par ${model.par.to_str()}") },
+                { key: "summary", value: RocJson.String("${model.moves.to_str()} presses, par ${model.par.to_str()}, score ${score(model).to_str()}") },
             ]),
         },
     ]),
@@ -336,9 +395,6 @@ solving_moves = |model| List.map(model.solution, |i| "press ${(i / 5 + 1).to_str
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
-
 ## Pressing toggles the cell and its neighbours: five in the middle, four
 ## on an edge and three in a corner.
 expect lit_count(press(List.repeat(Bool.False, 25), 12)) == 5 and lit_count(press(List.repeat(Bool.False, 25), 2)) == 4 and lit_count(press(List.repeat(Bool.False, 25), 24)) == 3
@@ -360,14 +416,14 @@ expect List.all(RocList.range(0, 16), |s| {
 ## Illegal moves leave the state unchanged.
 expect {
     g = deal(1, 5)
-    List.all(["press 0 1", "press 6 1", "press 1", "press 1 1 1", "press x 2", "dance", "new x", "new 1 11", "new 1 2", "reset", "par now", click("secondary", 0, 0), click("primary", 5, 0), "{\"type\":\"pointer\"}"], |bad| update(g, 0, bad) == g)
+    List.all(["press 0 1", "press 6 1", "press 1", "press 1 1 1", "press x 2", "dance", "new x", "new 1 11", "new 1 2", "reset", "par now", Pointer.click("secondary", 0, 0), Pointer.click("primary", 5, 0), "{\"type\":\"pointer\"}"], |bad| update(g, 0, bad) == g)
 }
 
 ## Presses by text and pointer, the par toggle and the counter.
 expect {
     g = deal(4, 7)
     a = update(g, 0, "press 2 3")
-    b = update(g, 0, click("primary", 2, 1))
+    b = update(g, 0, Pointer.click("primary", 2, 1))
     c = update(a, 0, "par")
     d = update(c, 0, "PAR")
     a.lights == press(g.lights, 7) and a == b and a.moves == 1 and c.moves == 1 and c.show_par and !d.show_par and Str.contains(view(c), "Par ${g.par.to_str()} presses") and !(Str.contains(view(a), "Par "))
@@ -415,4 +471,31 @@ expect {
 expect {
     g = init(0)
     Str.contains(records(play(g, solving_moves(g))), "\"outcome\":\"won\"") and Str.contains(view(g), "LIGHTS OUT seed=0")
+}
+
+## Hint names a press from a smallest remaining solving set and costs
+## score; following hints solves the deal. Undo pops the press stack.
+expect List.all(RocList.range(0, 8), |s| {
+    g = init(s)
+    hinted = update(g, 0, "hint")
+    hinted.hints == 1 and hinted.hint_cell < 25 and score(hinted) == 900
+    and List.contains(remaining_solution(g), hinted.hint_cell)
+    and Str.contains(view(hinted), "Hint: press row")
+})
+expect {
+    g = deal(4, 7)
+    a = play(g, ["press 2 3", "press 1 1", "undo"])
+    a.moves == 1 and a.lights == press(g.lights, 7)
+    and play(a, ["undo"]).lights == g.lights
+    and update(g, 0, "undo") == g
+    and restore(snapshot(play(g, ["press 2 3", "hint", "undo"]))) == play(g, ["press 2 3", "hint", "undo"])
+}
+## Next after a win deals one press harder; before a win it is refused.
+expect {
+    g = init(2)
+    done = play(g, solving_moves(g))
+    nxt = update(done, 0, "next")
+    done.won and score(done) == 1000
+    and nxt.seed == g.seed + 1 and nxt.count == (if g.count >= 10 { 10 } else { g.count + 1 })
+    and update(g, 0, "next") == g
 }

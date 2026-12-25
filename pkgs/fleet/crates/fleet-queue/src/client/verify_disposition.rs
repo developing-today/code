@@ -432,9 +432,7 @@ mod tests {
             follow_up_issue_number("https://evil.example/github.com/o/r/issues/9400", "o/r")
                 .is_err()
         );
-        assert!(
-            follow_up_issue_number("https://github.com/o/r/issues/9400junk", "o/r").is_err()
-        );
+        assert!(follow_up_issue_number("https://github.com/o/r/issues/9400junk", "o/r").is_err());
         assert_eq!(
             follow_up_issue_number("https://github.com/o/r/issues/9400#issuecomment-1", "o/r"),
             Ok(9400)

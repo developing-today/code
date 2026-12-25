@@ -7,6 +7,7 @@ family must never be accepted for the other family's operation, even
 though both are ``kty: OKP``. RFC 7638 thumbprints hash only the
 required members ``{crv, kty, x}`` in lexicographic order.
 """
+
 from __future__ import annotations
 
 import base64

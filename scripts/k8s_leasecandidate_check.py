@@ -20,7 +20,9 @@ def elect(candidates):
     Remaining ties break by name for determinism."""
     if not candidates:
         return None
-    return sorted(candidates, key=lambda c: (_ver(c["emulation_version"]), c["name"]))[0]["name"]
+    return sorted(candidates, key=lambda c: (_ver(c["emulation_version"]), c["name"]))[
+        0
+    ]["name"]
 
 
 def liveness(candidate, *, now, ping_window, renew_window):
@@ -47,16 +49,27 @@ def yield_decision(*, holder, preferred_holder, candidate_ready):
     return True, f"yield {holder} -> {preferred_holder}"
 
 
-def checklist(candidates, *, holder, preferred_holder, now, ping_window=30, renew_window=30):
+def checklist(
+    candidates, *, holder, preferred_holder, now, ping_window=30, renew_window=30
+):
     winner = elect(candidates)
     findings = []
     for c in candidates:
-        ok, why = liveness(c, now=now, ping_window=ping_window, renew_window=renew_window)
+        ok, why = liveness(
+            c, now=now, ping_window=ping_window, renew_window=renew_window
+        )
         if not ok:
             findings.append(f"{c['name']}: {why}")
     ready = preferred_holder is not None and not any(
-        f.startswith(preferred_holder + ":") for f in findings)
-    do_yield, why = yield_decision(holder=holder, preferred_holder=preferred_holder,
-                                   candidate_ready=ready)
-    return {"api_version": API_VERSION, "elected": winner,
-            "yield": do_yield, "yield_reason": why, "findings": findings}
+        f.startswith(preferred_holder + ":") for f in findings
+    )
+    do_yield, why = yield_decision(
+        holder=holder, preferred_holder=preferred_holder, candidate_ready=ready
+    )
+    return {
+        "api_version": API_VERSION,
+        "elected": winner,
+        "yield": do_yield,
+        "yield_reason": why,
+        "findings": findings,
+    }

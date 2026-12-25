@@ -19,6 +19,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 CANON = {
+    "json_field_2": (
+        "field = |value, key|\n    match RocJson.get(value, key) {\n        Ok(found) => found\n        Err(_) => RocJson.Null\n    }\n",
+        "RocJson.get_or_null",
+    ),
+    "pointer_click": (
+        'click : Str, U64, U64 -> Str\nclick = |button, x, y| "{\\"type\\":\\"pointer\\",\\"event\\":\\"release\\",\\"button\\":\\"${button}\\",\\"is_click\\":true,\\"x\\":${x.to_str()},\\"y\\":${y.to_str()}}"\n',
+        "Pointer.click",
+    ),
     "json_strings_field": (
         "strings_field = |json, key| match RocJson.as_array(RocJson.get_or_null(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }\n",
         "RocJson.get_strings_or",

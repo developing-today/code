@@ -283,7 +283,7 @@ mod tests {
         assert_eq!(plan, vec![(1, Tier::Hz10)]);
         // Forgotten once unobserved.
         let plan = p.plan(ORIGIN, &[]);
-        assert!(plan.is_empty());
+        assert_eq!(plan, [] as [(u64, crate::interest_plan::Tier); 0]);
         let plan = p.plan(ORIGIN, &[obs(1, 31, 0)]);
         assert_eq!(plan, vec![(1, Tier::Hz60)]);
     }
@@ -291,9 +291,9 @@ mod tests {
     #[test]
     fn handoffs_report_zone_changes_only() {
         let mut before = BTreeMap::new();
-        before.insert(1u64, "z0".to_string());
-        before.insert(2u64, "z0".to_string());
-        before.insert(3u64, "z9".to_string());
+        before.insert(1u64, "z0".to_owned());
+        before.insert(2u64, "z0".to_owned());
+        before.insert(3u64, "z9".to_owned());
         let mut moved = obs(2, 0, 0);
         moved.zone = "z1".into();
         let after = vec![obs(1, 0, 0), moved, obs(4, 0, 0)];

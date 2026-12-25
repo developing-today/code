@@ -35,7 +35,7 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 cols) line-mode design supportin
 
 | Command                                                   | Effect                                                       |
 | --------------------------------------------------------- | ------------------------------------------------------------ |
-| `stoke` / `s`                                             | Warm the hearth and gain embers (free ash-fanning when cold) |
+| `stoke` / `s`                                             | Burn 1 wood/fuel to warm the hearth and gain embers (cold ash fans back to 10 warmth only) |
 | `gather` / `g`                                            | `Engine.gather`: +3 ore, +2 wood, +SCR (chills warmth)       |
 | `fuel` / `f`                                              | `Engine.fuel`: 1 wood -> +4 fuel & +6 warmth                 |
 | `advance [1..60]` / `wait` / `w` / `tick` / `t`           | Step kiln smelting, traps, workers, smelters, and cooling    |

@@ -1,7 +1,7 @@
 # Research Supplement: Rust `#[proc_macro]` Function-Like Procedural Macros
 
 - **Batch / Cells**: `21513-b636` (Track D: `D841-D843`)
-- **Primary Source**: The Rust Reference, *Procedural Macros -- Function-like procedural macros* -- https://doc.rust-lang.org/reference/procedural-macros.html
+- **Primary Source**: The Rust Reference, _Procedural Macros -- Function-like procedural macros_ -- https://doc.rust-lang.org/reference/procedural-macros.html
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Definition and Crate Requirements
@@ -19,7 +19,7 @@ The `#[proc_macro]` attribute designates a Rust function as a **function-like pr
 
 ## 2. Invocation Syntax and Valid Expansion Positions
 
-Function-like procedural macros are invoked using standard macro invocation syntax (`path!(...)`, `path![...]`, or `path!{...}`). The input `TokenStream` contains the tokens *inside* the outer delimiters (excluding the delimiters themselves), and the output `TokenStream` replaces the entire macro invocation.
+Function-like procedural macros are invoked using standard macro invocation syntax (`path!(...)`, `path![...]`, or `path!{...}`). The input `TokenStream` contains the tokens _inside_ the outer delimiters (excluding the delimiters themselves), and the output `TokenStream` replaces the entire macro invocation.
 
 Valid AST positions for invoking a function-like procedural macro include:
 

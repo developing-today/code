@@ -56,9 +56,6 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "${help} ${workspace_help}", { reset: init, example, apply: run_words })
 
@@ -111,9 +108,9 @@ example = |model| {
 
 apply_step : Model, List(Str) -> Model
 apply_step = |model, words| {
-    command = arg(words, 0)
-    base = Portions.amount(arg(words, 1), 0)
-    target = Portions.amount(arg(words, 2), 0)
+    command = Commands.arg(words, 0)
+    base = Portions.amount(Commands.arg(words, 1), 0)
+    target = Portions.amount(Commands.arg(words, 2), 0)
     if command == "remove" {
         label = Str.join_with(List.drop_first(words, 1), " ")
         items = List.keep_if(model.items, |item| item.label != label)
@@ -133,7 +130,7 @@ apply_step = |model, words| {
             { ..model, ok: Bool.False, message: "Try servings 4 6." }
         }
     } else {
-        amount = Portions.amount(arg(words, 3), 3)
+        amount = Portions.amount(Commands.arg(words, 3), 3)
         label = Str.join_with(List.drop_first(words, 4), " ")
         if amount == 0 or amount == Portions.invalid {
             { ..model, ok: Bool.False, message: "Enter a quantity from 0.001 to 999999.999 with up to three decimal places." }
@@ -261,7 +258,7 @@ active_entry = |model| {
 
 apply_workspace : Model, List(Str) -> [Handled(Model), NotWorkspace]
 apply_workspace = |model, words| {
-    cmd = arg(words, 0)
+    cmd = Commands.arg(words, 0)
     if cmd == "presets" {
         if List.len(words) != 1 {
             Handled({ ..model, ok: Bool.False, message: "Use presets with no arguments." })
@@ -276,7 +273,7 @@ apply_workspace = |model, words| {
             Handled({ ..model, ok: Bool.True, message: msg })
         }
     } else if cmd == "preset" {
-        sub = arg(words, 1)
+        sub = Commands.arg(words, 1)
         name = Str.join_with(List.drop_first(words, 2), " ")
         if sub == "save" {
             if is_empty_recipe(model) {
@@ -322,14 +319,14 @@ apply_workspace = |model, words| {
                 "History (newest first): ${Str.join_with(rows, "; ")}"
             }
             Handled({ ..model, ok: Bool.True, message: msg })
-        } else if List.len(words) == 2 and arg(words, 1) == "clear" {
+        } else if List.len(words) == 2 and Commands.arg(words, 1) == "clear" {
             next_ws = Workspace.clear_history(model.workspace)
             Handled({ ..model, workspace: next_ws, ok: Bool.True, message: "History cleared." })
         } else {
             Handled({ ..model, ok: Bool.False, message: "Use history or history clear." })
         }
     } else if cmd == "pin" {
-        slot = arg(words, 1)
+        slot = Commands.arg(words, 1)
         if List.len(words) != 2 or (slot != "a" and slot != "b") {
             Handled({ ..model, ok: Bool.False, message: "Use pin a or pin b." })
         } else {
@@ -379,7 +376,7 @@ apply_workspace = |model, words| {
             }
         }
     } else if cmd == "export" {
-        fmt = arg(words, 1)
+        fmt = Commands.arg(words, 1)
         if List.len(words) != 2 {
             Handled({ ..model, ok: Bool.False, message: "Use export csv, export md, export json, or export graph." })
         } else if fmt == "csv" {

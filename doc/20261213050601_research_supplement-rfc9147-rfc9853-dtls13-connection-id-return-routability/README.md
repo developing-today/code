@@ -45,3 +45,8 @@ RFC 9853 (updating RFC 9146 and RFC 9147) defines a **Return Routability Check (
 
 - [RFC 9147: The Datagram Transport Layer Security (DTLS) Protocol Version 1.3](https://www.rfc-editor.org/info/rfc9147/)
 - [RFC 9853: Return Routability Check for DTLS 1.2 and 1.3](https://www.rfc-editor.org/info/rfc9853/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Cross-association smuggling in coalesced UDP datagrams | Receiver processes trailing records after a CID mismatch | Strictly discard the rest of any datagram whose subsequent record CID mismatches the first record's association |
+| Demux ambiguity with custom DTLS record types | Registering or emitting custom record types in `32..=63` | Reserve `0b0010 0000`..`0b0011 1111` exclusively for DTLS 1.3 unified encrypted headers |
+| UDP amplification via forged CID address migration | Server switches peer address on CID match without path validation | Implement RFC 9853 Return Routability Check (RRC) alongside DTLS 1.2/1.3 CID support |

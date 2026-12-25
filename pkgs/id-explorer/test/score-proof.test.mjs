@@ -66,7 +66,9 @@ test("only signed receipts bound to this player, game and replay reach default s
     {format:"id.leaderboard/v1",scope:id,viewer,rows});
   const result=await createAppServices({hosted:true,id,canonicalRunJson,request}).verifiedStandings();
   assert.deepEqual(result.rows,[valid]);
-  assert.equal(result.hidden,rows.length-1);
+  // A self-reported row is left out but makes no claim to be verified, so it
+  // is not counted among the rejected claims.
+  assert.equal(result.hidden,rows.length-2);
 });
 
 test("review never writes and losing the active host cancels publication",async()=>{
@@ -169,7 +171,11 @@ test("history pins signed receipt values and accepts only release, time and mode
     {since:receipt.receivedAt+1},{until:receipt.receivedAt-1}]) {
     assert.equal((await svc.verifiedStandings(false,changed)).rows.length,0);
   }
-  for (const bad of [{trust:"all"},{build:"../x"},{revision:"ff"},{since:3,until:2},{until:-1}]) {
+  const allTrust=await svc.verifiedStandings(false,{trust:"all"});
+  assert.equal(allTrust.rows.length,1);
+  assert.equal(query.get("trust"),"all");
+  assert.equal(query.get("includeOffline"),"1");
+  for (const bad of [{trust:"everyone"},{trust:"invalid"},{build:"../x"},{revision:"ff"},{since:3,until:2},{until:-1}]) {
     await assert.rejects(svc.verifiedStandings(false,bad),/Invalid/);
   }
 });

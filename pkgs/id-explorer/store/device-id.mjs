@@ -114,9 +114,9 @@ export function rememberSignOut(out) {
   } catch {}
 }
 export function automaticRoute(url) {
-  return url.protocol==="https:" && /^\/try\/(store|player|super)\/(index\.html)?$/.test(url.pathname) &&
+  return url.protocol==="https:" && /^\/try\/(store|player|super|community)\/(index\.html)?$/.test(url.pathname) &&
     !hasOverride(url.searchParams) &&
-    !["account","signin","connected","android","pair","native-google","cabinet"].some(k=>url.searchParams.has(k));
+    !["signin","connected","android","pair","native-google","cabinet","switch","logout","approve-link"].some(k=>url.searchParams.has(k));
 }
 let opening;
 export function openDeviceSession() {

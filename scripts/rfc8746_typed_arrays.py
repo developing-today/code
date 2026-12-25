@@ -19,32 +19,57 @@ raises UnsupportedTypedArray rather than silently narrowing.
 Refs #21513, #18437, #20785 (batch 21513-b248 Track C).
 Library module; no command line (operator-script contract #3352).
 """
+
 from __future__ import annotations
 
 import struct
 
 # tag -> (struct format char, element size, byte order or None)
 _TAG_INFO: dict[int, tuple[str, int, str | None]] = {
-    64: ("B", 1, None), 65: ("H", 2, "big"), 66: ("I", 4, "big"),
-    67: ("Q", 8, "big"), 68: ("B", 1, None), 69: ("H", 2, "little"),
-    70: ("I", 4, "little"), 71: ("Q", 8, "little"),
-    72: ("b", 1, None), 73: ("h", 2, "big"), 74: ("i", 4, "big"),
-    75: ("q", 8, "big"), 77: ("h", 2, "little"), 78: ("i", 4, "little"),
-    79: ("q", 8, "little"), 80: ("e", 2, "big"), 81: ("f", 4, "big"),
-    82: ("d", 8, "big"), 84: ("e", 2, "little"), 85: ("f", 4, "little"),
+    64: ("B", 1, None),
+    65: ("H", 2, "big"),
+    66: ("I", 4, "big"),
+    67: ("Q", 8, "big"),
+    68: ("B", 1, None),
+    69: ("H", 2, "little"),
+    70: ("I", 4, "little"),
+    71: ("Q", 8, "little"),
+    72: ("b", 1, None),
+    73: ("h", 2, "big"),
+    74: ("i", 4, "big"),
+    75: ("q", 8, "big"),
+    77: ("h", 2, "little"),
+    78: ("i", 4, "little"),
+    79: ("q", 8, "little"),
+    80: ("e", 2, "big"),
+    81: ("f", 4, "big"),
+    82: ("d", 8, "big"),
+    84: ("e", 2, "little"),
+    85: ("f", 4, "little"),
     86: ("d", 8, "little"),
 }
 CLAMPED_TAG = 68
 _KIND_TAGS: dict[tuple[str, str | None], int] = {
-    ("uint8", None): 64, ("uint16", "big"): 65, ("uint32", "big"): 66,
-    ("uint64", "big"): 67, ("uint8clamped", None): 68,
-    ("uint16", "little"): 69, ("uint32", "little"): 70,
-    ("uint64", "little"): 71, ("sint8", None): 72,
-    ("sint16", "big"): 73, ("sint32", "big"): 74, ("sint64", "big"): 75,
-    ("sint16", "little"): 77, ("sint32", "little"): 78,
-    ("sint64", "little"): 79, ("float16", "big"): 80,
-    ("float32", "big"): 81, ("float64", "big"): 82,
-    ("float16", "little"): 84, ("float32", "little"): 85,
+    ("uint8", None): 64,
+    ("uint16", "big"): 65,
+    ("uint32", "big"): 66,
+    ("uint64", "big"): 67,
+    ("uint8clamped", None): 68,
+    ("uint16", "little"): 69,
+    ("uint32", "little"): 70,
+    ("uint64", "little"): 71,
+    ("sint8", None): 72,
+    ("sint16", "big"): 73,
+    ("sint32", "big"): 74,
+    ("sint64", "big"): 75,
+    ("sint16", "little"): 77,
+    ("sint32", "little"): 78,
+    ("sint64", "little"): 79,
+    ("float16", "big"): 80,
+    ("float32", "big"): 81,
+    ("float64", "big"): 82,
+    ("float16", "little"): 84,
+    ("float32", "little"): 85,
     ("float64", "little"): 86,
 }
 MULTI_ROW_MAJOR = 40
@@ -81,7 +106,7 @@ def _read_head(data: bytes, offset: int) -> tuple[int, int, int]:
     end = offset + 1 + width
     if end > len(data):
         raise ValueError("truncated CBOR head")
-    return major, int.from_bytes(data[offset + 1:end], "big"), end
+    return major, int.from_bytes(data[offset + 1 : end], "big"), end
 
 
 def select_tag(kind: str, byte_order: str = "little") -> int:
@@ -135,14 +160,19 @@ def _decode_at(data: bytes, offset: int) -> tuple[int, list, int]:
         raise ValueError(f"payload {length} not a multiple of element size {size}")
     prefix = "<" if order == "little" else ">"
     values = [
-        struct.unpack(prefix + fmt, data[i:i + size])[0]
+        struct.unpack(prefix + fmt, data[i : i + size])[0]
         for i in range(offset, end, size)
     ]
     return tag, values, end
 
 
-def encode_multi(dimensions: list[int], values: list, kind: str,
-                 byte_order: str = "little", column_major: bool = False) -> bytes:
+def encode_multi(
+    dimensions: list[int],
+    values: list,
+    kind: str,
+    byte_order: str = "little",
+    column_major: bool = False,
+) -> bytes:
     """Encode tag 40 (row-major) / 1040 (column-major) multi-dim array.
 
     `values` are given in row-major logical order; for column-major
@@ -199,8 +229,7 @@ def _strides(dimensions: list[int], column_major: bool) -> list[int]:
     return strides if column_major else list(reversed(strides))
 
 
-def _reorder(values: list, dimensions: list[int],
-             from_column_major: bool) -> list:
+def _reorder(values: list, dimensions: list[int], from_column_major: bool) -> list:
     """Re-store `values` in the opposite major order."""
     if len(dimensions) < 2:
         return list(values)
@@ -208,8 +237,7 @@ def _reorder(values: list, dimensions: list[int],
     dst = _strides(dimensions, not from_column_major)
     out: list = [None] * len(values)
     for flat, value in enumerate(values):
-        coords = [(flat // s) % d if d else 0
-                  for s, d in zip(src, dimensions)]
+        coords = [(flat // s) % d if d else 0 for s, d in zip(src, dimensions)]
         out[sum(c * s for c, s in zip(coords, dst))] = value
     return out
 

@@ -46,9 +46,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Decode a capacitor code with cap, or an inductor code with ind. ${help}", { reset: init, example, apply })
 
@@ -131,7 +128,7 @@ ind_unit = |uh| {
 }
 
 apply : Model, List(Str) -> Model
-apply = |model, words| match arg(words, 0) {
+apply = |model, words| match Commands.arg(words, 0) {
     "cap" => decode(model, words, Bool.False)
     "ind" => decode(model, words, Bool.True)
     _ => { ..model, ok: Bool.False, message: "Try cap 104K or ind 221." }
@@ -142,7 +139,7 @@ decode = |model, words, is_ind| {
     if List.len(words) != 2 {
         { ..model, ok: Bool.False, message: "Try cap 104K or ind 221." }
     } else {
-        code = arg(words, 1)
+        code = Commands.arg(words, 1)
         match parse_code(code) {
             Err(_) => { ..model, ok: Bool.False, message: "Enter exactly three digits plus an optional tolerance letter (F, G, J, K, M or Z), e.g. cap 104K." }
             Ok(parsed) => {

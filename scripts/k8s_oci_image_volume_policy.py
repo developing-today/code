@@ -22,6 +22,7 @@ the ValidatingAdmissionPolicy that guards ``spec.volumes[].image``
 Source supplement: research-supplement-k8s-oci-image-volumes-21513-b242-v1
 Refs #21513, #18437, #20785.
 """
+
 from __future__ import annotations
 
 import re
@@ -43,97 +44,142 @@ def registry_host(reference: str) -> str:
     """Registry host of an image reference; docker.io when implicit."""
     first = reference.split("/", 1)[0]
     if "/" not in reference or not (
-            "." in first or ":" in first or first == "localhost"):
+        "." in first or ":" in first or first == "localhost"
+    ):
         return "docker.io"
     return first
 
 
-def check_image_reference(reference: str, approved: list[str],
-                          production: bool = True) -> list[Finding]:
+def check_image_reference(
+    reference: str, approved: list[str], production: bool = True
+) -> list[Finding]:
     findings: list[Finding] = []
     if not reference or not isinstance(reference, str):
-        return [Finding("error", "empty-reference",
-                        "image volume reference is empty")]
+        return [Finding("error", "empty-reference", "image volume reference is empty")]
     host = registry_host(reference)
     if host not in approved:
-        findings.append(Finding(
-            "error", "registry-not-approved",
-            f"registry {host!r} is not in the approved allowlist "
-            f"{approved!r}"))
+        findings.append(
+            Finding(
+                "error",
+                "registry-not-approved",
+                f"registry {host!r} is not in the approved allowlist {approved!r}",
+            )
+        )
     name_part = reference.split("@", 1)[0]
     tag_match = _TAG.search(name_part.rsplit("/", 1)[-1])
     tag = tag_match.group(1) if tag_match else None
     if tag == "latest":
-        findings.append(Finding(
-            "error", "latest-tag",
-            ":latest is a moving target and is never an immutable pin"))
+        findings.append(
+            Finding(
+                "error",
+                "latest-tag",
+                ":latest is a moving target and is never an immutable pin",
+            )
+        )
     if production and not _DIGEST.search(reference):
-        findings.append(Finding(
-            "error", "digest-required",
-            "production image volumes require an immutable "
-            "@sha256:<64 hex> digest pin"))
+        findings.append(
+            Finding(
+                "error",
+                "digest-required",
+                "production image volumes require an immutable "
+                "@sha256:<64 hex> digest pin",
+            )
+        )
     if "@" in reference and not _DIGEST.search(reference):
-        findings.append(Finding(
-            "error", "malformed-digest",
-            "digest pin is not @sha256:<64 lowercase hex>"))
+        findings.append(
+            Finding(
+                "error",
+                "malformed-digest",
+                "digest pin is not @sha256:<64 lowercase hex>",
+            )
+        )
     return findings
 
 
-def validate_policy(policy: dict, approved: list[str],
-                    production: bool = True) -> list[Finding]:
+def validate_policy(
+    policy: dict, approved: list[str], production: bool = True
+) -> list[Finding]:
     findings: list[Finding] = []
     if not isinstance(policy, dict):
-        return [Finding("error", "not-a-mapping",
-                        "policy must be a mapping")]
+        return [Finding("error", "not-a-mapping", "policy must be a mapping")]
     if policy.get("apiVersion") != "admissionregistration.k8s.io/v1":
-        findings.append(Finding(
-            "error", "api-version",
-            "apiVersion must be admissionregistration.k8s.io/v1"))
+        findings.append(
+            Finding(
+                "error",
+                "api-version",
+                "apiVersion must be admissionregistration.k8s.io/v1",
+            )
+        )
     if policy.get("kind") != "ValidatingAdmissionPolicy":
-        findings.append(Finding(
-            "error", "kind",
-            "kind must be ValidatingAdmissionPolicy"))
+        findings.append(
+            Finding("error", "kind", "kind must be ValidatingAdmissionPolicy")
+        )
     spec = policy.get("spec") or {}
     if spec.get("failurePolicy") != "Fail":
-        findings.append(Finding(
-            "error", "failure-policy",
-            "failurePolicy must be Fail; Ignore fails open"))
-    rules = ((spec.get("matchConstraints") or {})
-             .get("resourceRules") or [])
+        findings.append(
+            Finding(
+                "error",
+                "failure-policy",
+                "failurePolicy must be Fail; Ignore fails open",
+            )
+        )
+    rules = (spec.get("matchConstraints") or {}).get("resourceRules") or []
     selects_pods = any(
         "pods" in (rule.get("resources") or [])
         and {"CREATE", "UPDATE"} <= set(rule.get("operations") or [])
-        for rule in rules if isinstance(rule, dict))
+        for rule in rules
+        if isinstance(rule, dict)
+    )
     if not selects_pods:
-        findings.append(Finding(
-            "error", "match-constraints",
-            "matchConstraints must select pods on CREATE and UPDATE"))
+        findings.append(
+            Finding(
+                "error",
+                "match-constraints",
+                "matchConstraints must select pods on CREATE and UPDATE",
+            )
+        )
     expressions = " ".join(
         str(v.get("expression", ""))
         for v in (spec.get("validations") or [])
-        if isinstance(v, dict))
+        if isinstance(v, dict)
+    )
     if not expressions:
-        findings.append(Finding(
-            "error", "no-validations", "policy has no CEL validations"))
+        findings.append(
+            Finding("error", "no-validations", "policy has no CEL validations")
+        )
         return findings
-    for needle, code in (("volumes", "cel-volumes"),
-                         ("image", "cel-image"),
-                         ("reference", "cel-reference")):
+    for needle, code in (
+        ("volumes", "cel-volumes"),
+        ("image", "cel-image"),
+        ("reference", "cel-reference"),
+    ):
         if needle not in expressions:
-            findings.append(Finding(
-                "error", code,
-                f"CEL validations never reference {needle!r}; the "
-                "image volumes are not actually checked"))
+            findings.append(
+                Finding(
+                    "error",
+                    code,
+                    f"CEL validations never reference {needle!r}; the "
+                    "image volumes are not actually checked",
+                )
+            )
     for host in approved:
         if host not in expressions:
-            findings.append(Finding(
-                "error", "cel-registry-missing",
-                f"approved registry {host!r} is not named in the CEL; "
-                "policy and allowlist have drifted"))
+            findings.append(
+                Finding(
+                    "error",
+                    "cel-registry-missing",
+                    f"approved registry {host!r} is not named in the CEL; "
+                    "policy and allowlist have drifted",
+                )
+            )
     if production and "sha256:" not in expressions:
-        findings.append(Finding(
-            "error", "cel-digest-missing",
-            "production CEL must require a sha256: digest pin"))
+        findings.append(
+            Finding(
+                "error",
+                "cel-digest-missing",
+                "production CEL must require a sha256: digest pin",
+            )
+        )
     return findings
 
 
@@ -142,8 +188,10 @@ def errors(findings: list[Finding]) -> list[Finding]:
 
 
 def main(argv: list[str]) -> int:
-    print("k8s-oci-image-volume-policy: import validate_policy / "
-          "check_image_reference; see module docstring (#26531)")
+    print(
+        "k8s-oci-image-volume-policy: import validate_policy / "
+        "check_image_reference; see module docstring (#26531)"
+    )
     return 0
 
 

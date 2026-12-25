@@ -253,3 +253,223 @@ test("oracle: sokoban exposes touch directional pad, undo, restart and touch-saf
   assert.doesNotMatch(touchHint,/B auto|Keyboard:/);
   assert.match(touchHint,/Tap Engine to toggle thrust/);
 });
+
+test("oracle: installThrust releases on pointerleave, is idempotent, and handles lostpointercapture before pointercancel", () => {
+  const mkThrust = () => {
+    const win = new EventTarget();
+    const doc = Object.assign(new EventTarget(), {defaultView:win, hidden:false});
+    const button = Object.assign(new EventTarget(), {ownerDocument:doc, dataset:{}, setPointerCapture(){}});
+    const sent = [];
+    const clicks = [];
+    const thrust = installThrust(button, key => sent.push(key), () => true);
+    // Register after installThrust so Node's EventTarget matches DOM capture order.
+    button.addEventListener("click", () => clicks.push("click"));
+    const pointer = (type, pointerId = 1, detail = 1) =>
+      button.dispatchEvent(Object.assign(new Event(type, {cancelable:true}), {button:0, pointerId, detail}));
+    return {win, doc, button, sent, clicks, thrust, pointer};
+  };
+
+  // 1. pointerleave releases active thrust once, clears held, clears handled so click passes,
+  //    and subsequent release events are idempotent no-ops.
+  {
+    const t = mkThrust();
+    t.pointer("pointerdown", 1);
+    t.pointer("pointerleave", 2); // foreign pointer ignored
+    assert.deepEqual(t.sent, ["thrust-on"]);
+    assert.equal(t.button.dataset.held, "");
+    t.pointer("pointerleave", 1);
+    t.pointer("pointerup", 1);
+    t.pointer("pointercancel", 1);
+    t.pointer("lostpointercapture", 1);
+    assert.deepEqual(t.sent, ["thrust-on", "thrust-off"]);
+    assert.equal(t.button.dataset.held, undefined);
+    t.pointer("click", 1, 1);
+    assert.equal(t.clicks.length, 1);
+    t.thrust.destroy();
+  }
+
+  // 2. lostpointercapture BEFORE pointercancel: single thrust-off, handled cleared so next click works.
+  {
+    const t = mkThrust();
+    t.pointer("pointerdown", 1);
+    t.pointer("lostpointercapture", 1);
+    assert.deepEqual(t.sent, ["thrust-on", "thrust-off"]);
+    assert.equal(t.button.dataset.held, undefined);
+    t.pointer("pointercancel", 2); // foreign pointer must NOT clear handled
+    t.pointer("pointercancel", 1);
+    assert.deepEqual(t.sent, ["thrust-on", "thrust-off"]);
+    t.pointer("click", 1, 1);
+    assert.equal(t.clicks.length, 1);
+    t.thrust.destroy();
+  }
+
+  // 3. pointercancel BEFORE lostpointercapture: single thrust-off, handled cleared so next click works.
+  {
+    const t = mkThrust();
+    t.pointer("pointerdown", 1);
+    t.pointer("pointercancel", 1);
+    t.pointer("lostpointercapture", 1);
+    assert.deepEqual(t.sent, ["thrust-on", "thrust-off"]);
+    assert.equal(t.button.dataset.held, undefined);
+    t.pointer("click", 1, 1);
+    assert.equal(t.clicks.length, 1);
+    t.thrust.destroy();
+  }
+
+  // 4. lostpointercapture BEFORE pointerleave: single thrust-off, handled cleared so next click works.
+  {
+    const t = mkThrust();
+    t.pointer("pointerdown", 1);
+    t.pointer("lostpointercapture", 1);
+    t.pointer("pointerleave", 1);
+    assert.deepEqual(t.sent, ["thrust-on", "thrust-off"]);
+    t.pointer("click", 1, 1);
+    assert.equal(t.clicks.length, 1);
+    t.thrust.destroy();
+  }
+
+  // 5. Normal touch pointerup -> lostpointercapture -> pointerleave -> synthesized click:
+  //    single thrust-off, trailing synthesized click suppressed, following click passes through.
+  {
+    const t = mkThrust();
+    t.pointer("pointerdown", 1);
+    t.pointer("pointerup", 1);
+    t.pointer("lostpointercapture", 1);
+    t.pointer("pointerleave", 1);
+    assert.deepEqual(t.sent, ["thrust-on", "thrust-off"]);
+    t.pointer("click", 1, 1); // synthesized trailing click suppressed
+    assert.equal(t.clicks.length, 0);
+    t.pointer("click", 1, 1); // next genuine click passes
+    assert.equal(t.clicks.length, 1);
+    t.thrust.destroy();
+  }
+
+  // 6. lostpointercapture -> pointerup -> pointerleave -> synthesized click:
+  //    single thrust-off, trailing synthesized click suppressed, following click passes through.
+  {
+    const t = mkThrust();
+    t.pointer("pointerdown", 1);
+    t.pointer("lostpointercapture", 1);
+    t.pointer("pointerup", 1);
+    t.pointer("pointerleave", 1);
+    assert.deepEqual(t.sent, ["thrust-on", "thrust-off"]);
+    t.pointer("click", 1, 1);
+    assert.equal(t.clicks.length, 0);
+    t.pointer("click", 1, 1);
+    assert.equal(t.clicks.length, 1);
+    t.thrust.destroy();
+  }
+
+  // 7. blur/visibilitychange after lostpointercapture clears stale handled without double thrust-off.
+  for (const globalCancel of [
+    t => t.win.dispatchEvent(new Event("blur")),
+    t => t.win.dispatchEvent(new Event("pagehide")),
+    t => { t.doc.hidden = true; t.doc.dispatchEvent(new Event("visibilitychange")); t.doc.hidden = false; },
+    t => t.thrust.cancel(),
+  ]) {
+    const t = mkThrust();
+    t.pointer("pointerdown", 1);
+    t.pointer("lostpointercapture", 1);
+    globalCancel(t);
+    assert.deepEqual(t.sent, ["thrust-on", "thrust-off"]);
+    t.pointer("click", 1, 1);
+    assert.equal(t.clicks.length, 1);
+    t.thrust.destroy();
+  }
+});
+
+test("MBT oracle: installThrust strictly alternates thrust-on/thrust-off and matches state model across 500 random pointer sequences", () => {
+  // Deterministic LCG PRNG
+  let seed = 0x5eed2026;
+  const nextInt = n => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed % n;
+  };
+  const ops = [
+    ["pointerdown", 1], ["pointerdown", 2],
+    ["pointerup", 1], ["pointerup", 2],
+    ["pointercancel", 1], ["pointercancel", 2],
+    ["lostpointercapture", 1], ["lostpointercapture", 2],
+    ["pointerleave", 1], ["pointerleave", 2],
+    ["click", 1], ["click", 0],
+    ["blur", 0], ["pagehide", 0], ["hide", 0],
+  ];
+
+  for (let trial = 0; trial < 500; trial++) {
+    const win = new EventTarget();
+    const doc = Object.assign(new EventTarget(), {defaultView:win, hidden:false});
+    const button = Object.assign(new EventTarget(), {ownerDocument:doc, dataset:{}, setPointerCapture(){}});
+    const sent = [];
+    let clicksPassed = 0;
+    const thrust = installThrust(button, key => sent.push(key), () => true);
+    // Register after installThrust so Node's EventTarget matches DOM capture order.
+    button.addEventListener("click", () => { clicksPassed++; });
+
+    // Reference model matching the pointer-ownership state machine.
+    let modelPtr = null, modelLast = null, modelHandled = false, modelOn = false;
+    let modelClicks = 0;
+    const modelSent = [];
+    const modelCancel = (clear, remember) => {
+      if (clear) { modelHandled = false; modelLast = null; }
+      if (modelPtr === null) return;
+      const ended = modelPtr;
+      modelPtr = null;
+      modelLast = remember && !clear ? ended : null;
+      modelOn = false;
+      modelSent.push("thrust-off");
+    };
+
+    const steps = 1 + nextInt(25);
+    for (let s = 0; s < steps; s++) {
+      const [op, id] = ops[nextInt(ops.length)];
+      if (op === "pointerdown") {
+        button.dispatchEvent(Object.assign(new Event("pointerdown", {cancelable:true}), {button:0, pointerId:id}));
+        if (modelPtr === null) {
+          modelHandled = true;
+          modelLast = null;
+          modelPtr = id;
+          modelOn = true;
+          modelSent.push("thrust-on");
+        }
+      } else if (op === "click") {
+        button.dispatchEvent(Object.assign(new Event("click", {cancelable:true}), {button:0, detail:id}));
+        if (modelHandled && id > 0) {
+          modelHandled = false;
+          modelLast = null;
+        } else {
+          modelClicks++;
+        }
+      } else if (op === "blur" || op === "pagehide") {
+        win.dispatchEvent(new Event(op));
+        modelCancel(true, false);
+      } else if (op === "hide") {
+        doc.hidden = true;
+        doc.dispatchEvent(new Event("visibilitychange"));
+        doc.hidden = false;
+        modelCancel(true, false);
+      } else {
+        button.dispatchEvent(Object.assign(new Event(op, {cancelable:true}), {button:0, pointerId:id}));
+        const clear = op === "pointercancel" || op === "pointerleave";
+        if (id === modelPtr) modelCancel(clear, op === "lostpointercapture");
+        else if (id === modelLast) {
+          if (clear) { modelHandled = false; modelLast = null; }
+          else if (op === "pointerup") { modelLast = null; }
+        }
+      }
+
+      // Invariant 1: thrust-on/thrust-off strictly alternate
+      for (let i = 0; i < sent.length; i++) {
+        assert.equal(sent[i], i % 2 === 0 ? "thrust-on" : "thrust-off", `trial ${trial} step ${s}`);
+      }
+      // Invariant 2: dataset.held matches both thrust-event parity and model state
+      assert.equal(button.dataset.held === "", sent.length % 2 === 1, `trial ${trial} step ${s}`);
+      assert.equal(button.dataset.held === "", modelOn, `trial ${trial} step ${s}`);
+      // Invariant 3: exact parity with reference model
+      assert.deepEqual(sent, modelSent, `trial ${trial} step ${s}`);
+      assert.equal(clicksPassed, modelClicks, `trial ${trial} step ${s}`);
+    }
+    thrust.destroy();
+    assert.equal(button.dataset.held, undefined, `trial ${trial} after destroy`);
+    assert.equal(sent.length % 2, 0, `trial ${trial} balanced thrust events after destroy`);
+  }
+});

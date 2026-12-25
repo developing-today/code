@@ -15,12 +15,12 @@ default — values differing from it are not recoverable, by design),
 {"op": "wrap", "field": f, "wrapper": w} / {"op": "unwrap", ...},
 {"op": "convert", "field": f, "to": "str"|"int"}.
 """
+
 import copy
 import hashlib
 import json
 
-_OPS = ("rename", "add", "remove", "hoist", "plunge",
-        "wrap", "unwrap", "convert")
+_OPS = ("rename", "add", "remove", "hoist", "plunge", "wrap", "unwrap", "convert")
 MAX_OPS = 64
 
 
@@ -54,8 +54,9 @@ def _apply_one(doc, op):
     kind = op["op"]
     if kind == "rename":
         _absent(doc, op["to"])
-        doc[op["to"]] = doc.pop(op["from"]) \
-            if op["from"] in doc else _require(doc, op["from"])
+        doc[op["to"]] = (
+            doc.pop(op["from"]) if op["from"] in doc else _require(doc, op["from"])
+        )
     elif kind == "add":
         _absent(doc, op["field"])
         doc[op["field"]] = copy.deepcopy(op.get("default"))
@@ -67,8 +68,11 @@ def _apply_one(doc, op):
         if not isinstance(parent, dict):
             raise ValueError(f"parent {op['parent']!r} is not an object")
         _absent(doc, op["field"])
-        doc[op["field"]] = parent.pop(op["field"]) \
-            if op["field"] in parent else _require(parent, op["field"])
+        doc[op["field"]] = (
+            parent.pop(op["field"])
+            if op["field"] in parent
+            else _require(parent, op["field"])
+        )
         if not parent:
             del doc[op["parent"]]
     elif kind == "plunge":
@@ -84,8 +88,7 @@ def _apply_one(doc, op):
     elif kind == "unwrap":
         value = _require(doc, op["field"])
         if not isinstance(value, dict) or set(value) != {op["wrapper"]}:
-            raise ValueError(
-                "unwrap refuses wrappers with extra/missing members")
+            raise ValueError("unwrap refuses wrappers with extra/missing members")
         doc[op["field"]] = value[op["wrapper"]]
     elif kind == "convert":
         value = _require(doc, op["field"])
@@ -94,8 +97,7 @@ def _apply_one(doc, op):
                 raise ValueError("convert to str needs an int")
             doc[op["field"]] = str(value)
         elif op["to"] == "int":
-            if not isinstance(value, str) \
-                    or not value.lstrip("-").isdigit():
+            if not isinstance(value, str) or not value.lstrip("-").isdigit():
                 raise ValueError("convert to int needs a decimal string")
             doc[op["field"]] = int(value)
         else:
@@ -121,35 +123,55 @@ def invert_ops(ops):
     for op in reversed(ops):
         kind = op["op"]
         if kind == "rename":
-            inverse.append({"op": "rename",
-                            "from": op["to"], "to": op["from"]})
+            inverse.append({"op": "rename", "from": op["to"], "to": op["from"]})
         elif kind == "add":
-            inverse.append({"op": "remove", "field": op["field"],
-                            "default": copy.deepcopy(op.get("default"))})
+            inverse.append(
+                {
+                    "op": "remove",
+                    "field": op["field"],
+                    "default": copy.deepcopy(op.get("default")),
+                }
+            )
         elif kind == "remove":
-            inverse.append({"op": "add", "field": op["field"],
-                            "default": copy.deepcopy(op.get("default"))})
+            inverse.append(
+                {
+                    "op": "add",
+                    "field": op["field"],
+                    "default": copy.deepcopy(op.get("default")),
+                }
+            )
         elif kind == "hoist":
-            inverse.append({"op": "plunge", "parent": op["parent"],
-                            "field": op["field"]})
+            inverse.append(
+                {"op": "plunge", "parent": op["parent"], "field": op["field"]}
+            )
         elif kind == "plunge":
-            inverse.append({"op": "hoist", "parent": op["parent"],
-                            "field": op["field"]})
+            inverse.append(
+                {"op": "hoist", "parent": op["parent"], "field": op["field"]}
+            )
         elif kind == "wrap":
-            inverse.append({"op": "unwrap", "field": op["field"],
-                            "wrapper": op["wrapper"]})
+            inverse.append(
+                {"op": "unwrap", "field": op["field"], "wrapper": op["wrapper"]}
+            )
         elif kind == "unwrap":
-            inverse.append({"op": "wrap", "field": op["field"],
-                            "wrapper": op["wrapper"]})
+            inverse.append(
+                {"op": "wrap", "field": op["field"], "wrapper": op["wrapper"]}
+            )
         elif kind == "convert":
-            inverse.append({"op": "convert", "field": op["field"],
-                            "to": "int" if op["to"] == "str" else "str"})
+            inverse.append(
+                {
+                    "op": "convert",
+                    "field": op["field"],
+                    "to": "int" if op["to"] == "str" else "str",
+                }
+            )
     return inverse
 
 
 if __name__ == "__main__":
-    ops = [{"op": "rename", "from": "name", "to": "title"},
-           {"op": "add", "field": "tags", "default": []}]
+    ops = [
+        {"op": "rename", "from": "name", "to": "title"},
+        {"op": "add", "field": "tags", "default": []},
+    ]
     doc = {"name": "x"}
     assert apply_lens(apply_lens(doc, ops), invert_ops(ops)) == doc
     assert lens_hash(ops).startswith("sha256:")

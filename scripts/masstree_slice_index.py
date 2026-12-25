@@ -9,6 +9,7 @@ go/no-go rule.
 
 Reproduce: ``python3 scripts/masstree_slice_index.py``
 """
+
 from __future__ import annotations
 
 import bisect
@@ -19,7 +20,7 @@ SLICE = 8
 def slices(key: bytes) -> list[bytes]:
     if not key:
         return [b""]
-    return [key[i:i + SLICE] for i in range(0, len(key), SLICE)]
+    return [key[i : i + SLICE] for i in range(0, len(key), SLICE)]
 
 
 class _Node:
@@ -86,13 +87,21 @@ def benchmark(n: int = 2000, prefix: bytes = b"shared-prefix/") -> dict:
     # wins only if per-lookup comparisons stay near slice count.
     slice_count = len(slices(keys[0]))
     go = hits == n and per_lookup <= 4 * slice_count
-    return {"n": n, "hits": hits, "slice_count": slice_count,
-            "comparisons_per_lookup": round(per_lookup, 3),
-            "recommendation": "go" if go else "no-go",
-            "reason": ("bounded comparisons on shared-prefix keys"
-                       if go else "comparisons grow past slice bound")}
+    return {
+        "n": n,
+        "hits": hits,
+        "slice_count": slice_count,
+        "comparisons_per_lookup": round(per_lookup, 3),
+        "recommendation": "go" if go else "no-go",
+        "reason": (
+            "bounded comparisons on shared-prefix keys"
+            if go
+            else "comparisons grow past slice bound"
+        ),
+    }
 
 
 if __name__ == "__main__":
     import json
+
     print(json.dumps(benchmark(), indent=2))

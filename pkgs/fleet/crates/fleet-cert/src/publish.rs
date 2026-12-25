@@ -13,6 +13,7 @@
 //!   cross-certificates);
 //! - §13 phase F is the program phase that schedules this work,
 //!   not a competing spec section.
+//!
 //! `plan` renders without touching live points, `verify` checks a
 //! mirror read-only, and `apply_staging` writes public bytes only to
 //! an explicit local staging directory. CLI `status` reuses `verify_bundle`
@@ -135,6 +136,13 @@ fn normalize_host(req_host: &str) -> String {
 pub fn plan_bundle(req: &PublishPlanRequest) -> Result<PublishPlan> {
     let bundle = load_bundle(&req.bundle)?;
     let host = normalize_host(&req.host);
+    if host.is_empty()
+        || host.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(crate::error::CertError::validation(
+            "publish host must be non-empty without whitespace or control characters",
+        ));
+    }
     let base_url = if host.contains("://") {
         host.clone()
     } else {
@@ -325,10 +333,76 @@ pub fn verify_bundle(req: &PublishVerifyRequest) -> Result<PublishVerifyReport> 
             bundle.manifest.files.len()
         ),
     }];
+    if req.published_dir.exists() {
+        let root_meta = std::fs::symlink_metadata(&req.published_dir)?;
+        if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
+            checks.push(Check {
+                name: "published-dir".into(),
+                ok: false,
+                detail: format!(
+                    "unsafe published_dir (must be a real directory): {}",
+                    req.published_dir.display()
+                ),
+            });
+            return Ok(PublishVerifyReport {
+                bundle: req.bundle.display().to_string(),
+                published_dir: req.published_dir.display().to_string(),
+                valid: false,
+                checks,
+            });
+        }
+    }
     for art in &plan.artifacts {
         let rel = url_path_for(&art.source);
-        let path = req.published_dir.join(rel);
+        let rel_path = Path::new(rel);
         let name = format!("published:{}", art.source);
+        if rel_path.as_os_str().is_empty()
+            || rel_path
+                .components()
+                .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
+            checks.push(Check {
+                name,
+                ok: false,
+                detail: format!("unsafe publication path '{}'", art.source),
+            });
+            continue;
+        }
+        if let Err(err) = ensure_safe_parents(&req.published_dir, rel_path) {
+            checks.push(Check {
+                name,
+                ok: false,
+                detail: format!("unsafe published parent for {}: {err}", art.source),
+            });
+            continue;
+        }
+        let path = req.published_dir.join(rel_path);
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => {
+                checks.push(Check {
+                    name,
+                    ok: false,
+                    detail: format!(
+                        "unsafe published artifact (symlink or non-file): {}",
+                        path.display()
+                    ),
+                });
+                continue;
+            }
+            Ok(_) => {}
+            Err(e) => {
+                checks.push(Check {
+                    name,
+                    ok: false,
+                    detail: format!(
+                        "missing published file {} ({}): {e}",
+                        path.display(),
+                        art.url
+                    ),
+                });
+                continue;
+            }
+        }
         match std::fs::read(&path) {
             Ok(bytes) => {
                 let digest = crate::bundle::sha256_hex(&bytes);
@@ -376,10 +450,16 @@ pub fn verify_bundle(req: &PublishVerifyRequest) -> Result<PublishVerifyReport> 
 /// Minimal `publish-plan.yaml` renderer (§4.4 shape). Hand-rolled so
 /// this slice adds no YAML dependency; output is informational, the
 /// JSON form is canonical.
+fn sanitize_yaml_scalar(raw: &str) -> String {
+    raw.chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect()
+}
+
 pub fn render_plan_yaml(plan: &PublishPlan) -> String {
     let mut out = String::new();
-    out.push_str(&format!("schema: {}\n", plan.schema));
-    out.push_str(&format!("host: {}\n", plan.host));
+    out.push_str(&format!("schema: {}\n", sanitize_yaml_scalar(&plan.schema)));
+    out.push_str(&format!("host: {}\n", sanitize_yaml_scalar(&plan.host)));
     out.push_str("records:\n");
     if plan.dns_records.is_empty() {
         out.push_str("  []\n");
@@ -387,7 +467,11 @@ pub fn render_plan_yaml(plan: &PublishPlan) -> String {
         for r in &plan.dns_records {
             out.push_str(&format!(
                 "  - type: {}\n    name: {}\n    ttl: {}\n    value: \"{}\"\n    action: {}\n",
-                r.record_type, r.name, r.ttl, r.value, r.action
+                sanitize_yaml_scalar(&r.record_type),
+                sanitize_yaml_scalar(&r.name),
+                r.ttl,
+                sanitize_yaml_scalar(&r.value).replace('"', "'"),
+                sanitize_yaml_scalar(&r.action)
             ));
         }
     }
@@ -395,12 +479,20 @@ pub fn render_plan_yaml(plan: &PublishPlan) -> String {
     for a in &plan.artifacts {
         out.push_str(&format!(
             "  - source: {}\n    url: {}\n    media_type: {}\n    visibility: {}\n    sha256: {}\n    bytes: {}\n",
-            a.source, a.url, a.media_type, a.visibility, a.sha256, a.bytes
+            sanitize_yaml_scalar(&a.source),
+            sanitize_yaml_scalar(&a.url),
+            sanitize_yaml_scalar(&a.media_type),
+            sanitize_yaml_scalar(&a.visibility),
+            sanitize_yaml_scalar(&a.sha256),
+            a.bytes
         ));
     }
     out.push_str("prerequisites:\n");
     for p in &plan.prerequisites {
-        out.push_str(&format!("  - \"{}\"\n", p.replace('"', "'")));
+        out.push_str(&format!(
+            "  - \"{}\"\n",
+            sanitize_yaml_scalar(p).replace('"', "'")
+        ));
     }
     out
 }
@@ -490,5 +582,31 @@ mod tests {
         assert!(y.contains("schema: fleet.pki.publish/v1"));
         assert!(y.contains("source: public/bundles/roots-all.pem"));
         assert!(y.contains("url: http://pki.example.test/bundles/roots-all.pem"));
+    }
+
+    #[test]
+    fn yaml_renderer_neutralizes_newlines_and_quotes_in_scalars() {
+        let plan = PublishPlan {
+            schema: PUBLISH_SCHEMA.into(),
+            bundle: "b".into(),
+            bundle_id: "id".into(),
+            bundle_type: "root-set".into(),
+            host: "pki.example.test\ninjected: true".into(),
+            base_url: "http://pki.example.test".into(),
+            artifacts: vec![],
+            dns_records: vec![DnsRecord {
+                record_type: "A".into(),
+                name: "pki.example.test.".into(),
+                ttl: 3600,
+                value: "192.0.2.1\"\n  - type: TXT".into(),
+                action: "conditional-create".into(),
+            }],
+            prerequisites: vec!["line1\nline2".into()],
+            generated_at: Rfc3339::now(),
+        };
+        let y = render_plan_yaml(&plan);
+        assert!(!y.contains("\ninjected: true"), "{y}");
+        assert!(!y.contains("\n  - type: TXT"), "{y}");
+        assert!(!y.contains("line1\nline2"), "{y}");
     }
 }

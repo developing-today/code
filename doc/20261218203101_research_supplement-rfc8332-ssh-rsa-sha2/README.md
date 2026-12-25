@@ -30,3 +30,4 @@ In RFC 4253, the SSH public key algorithm name `ssh-rsa` coupled both the RSA pu
   2. Verify mismatching the algorithm name in `SSH_MSG_USERAUTH_REQUEST` (`"rsa-sha2-256"`) against the signature blob algorithm (`"ssh-rsa"` or `"rsa-sha2-512"`) is rejected.
   3. Verify a server advertising `server-sig-algs` containing `rsa-sha2-256,rsa-sha2-512` without `ssh-rsa` rejects legacy SHA-1 `ssh-rsa` signatures while accepting SHA-2 signatures from the same RSA key.
   4. Verify an SSH agent receiving the RFC 8332 / RFC 9987 RSA-SHA2 sign flags for an `ssh-rsa` key produces a signature blob tagged `"rsa-sha2-256"` or `"rsa-sha2-512"` accordingly.
+- **Primary Source**: D. Bider, *Use of RSA Keys with SHA-256 and SHA-512 in the Secure Shell (SSH) Protocol*, RFC 8332 -- https://www.rfc-editor.org/rfc/rfc8332.html

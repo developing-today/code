@@ -72,3 +72,7 @@ and revocation under RFC 7009):
   https://www.rfc-editor.org/rfc/rfc8705
 - Safewhere Identify Docs -- Mutual-TLS Client Authentication and Certificate-Bound Access Tokens (RFC 8705 & RFC 7662 introspection):
   https://docs.safewhere.com/identify/concepts/connections/oauth/concepts/mutual-tls-client-authentication-and-certificate-bound-access-tokens.html
+| Method | Trust Model | Client Metadata & Verification |
+| --- | --- | --- |
+| **PKI Mutual-TLS (`tls_client_auth`)** | X.509 certificate chain validated against a trusted CA | Client presents a CA-issued certificate; authorization server validates the chain and matches a configured subject identifier (such as `tls_client_auth_subject_dn`, SAN DNS, SAN URI, or SAN email) |
+| **Self-Signed Certificate Mutual-TLS (`self_signed_tls_client_auth`)** | Direct public-key / certificate pinning without a CA hierarchy | Client registers its public key via JWKS (`jwks` or `jwks_uri`); authorization server checks that the certificate presented on the TLS connection matches a registered key |

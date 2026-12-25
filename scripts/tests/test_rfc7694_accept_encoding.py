@@ -25,17 +25,11 @@ class Rfc7694Test(unittest.TestCase):
                 parse_accept_encoding(value)
 
     def test_negotiate_highest_q_server_tiebreak(self):
-        self.assertEqual(
-            "br", negotiate("gzip;q=0.5, br;q=0.9", ["gzip", "br"])
-        )
-        self.assertEqual(
-            "gzip", negotiate("gzip, br", ["gzip", "br"])
-        )
+        self.assertEqual("br", negotiate("gzip;q=0.5, br;q=0.9", ["gzip", "br"]))
+        self.assertEqual("gzip", negotiate("gzip, br", ["gzip", "br"]))
 
     def test_negotiate_q0_and_wildcard(self):
-        self.assertEqual(
-            "br", negotiate("gzip;q=0, *;q=0.5", ["gzip", "br"])
-        )
+        self.assertEqual("br", negotiate("gzip;q=0, *;q=0.5", ["gzip", "br"]))
         self.assertIsNone(negotiate("*;q=0", ["gzip", "identity"]))
         self.assertEqual(
             "identity", negotiate("*;q=0, identity;q=0.5", ["gzip", "identity"])
@@ -43,9 +37,7 @@ class Rfc7694Test(unittest.TestCase):
 
     def test_identity_acceptable_unless_refused(self):
         self.assertEqual("identity", negotiate("gzip;q=0", ["gzip", "identity"]))
-        self.assertIsNone(
-            negotiate("identity;q=0, gzip;q=0", ["gzip", "identity"])
-        )
+        self.assertIsNone(negotiate("identity;q=0, gzip;q=0", ["gzip", "identity"]))
 
     def test_evaluate_request_415_advertises(self):
         accepted, status, headers = evaluate_request("zstd", ["gzip", "br"])

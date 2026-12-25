@@ -122,7 +122,20 @@ class KeeperTests(unittest.TestCase):
             self.assertIn("collapse-FAILED", k.check_store(db, watermark))
             self.assertEqual(watermark.read_text(), "1000\n")
             self.assertEqual(db.read_bytes(), before)
-            for bad in ("+100\n", "1_000\n", "-5\n", "\n", "10.5\n", "0100\n", "00\n", "9" * 13 + "\n", "9" * 5000 + "\n"):
+            for bad in (
+                "+100\n",
+                "1_000\n",
+                "-5\n",
+                "\n",
+                "10.5\n",
+                "0100\n",
+                "00\n",
+                "9" * 13 + "\n",
+                "9" * 5000 + "\n",
+                # Padding a valid count past the keeper's own write
+                # size is corruption, not a count to strip and trust.
+                "100" + " " * 10000 + "\n",
+            ):
                 watermark.write_text(bad)
                 with self.assertRaises(ValueError):
                     k.check_store(db, watermark)
@@ -144,6 +157,96 @@ class KeeperTests(unittest.TestCase):
             self.assertEqual(victim.read_text(), "keep me\n")
             self.assertEqual(watermark.read_text().strip(), "10")
             self.assertFalse(watermark.is_symlink())
+
+    def test_watermark_temp_directory_does_not_block(self):
+        """Oracle: a directory at the old predictable temp name is inert."""
+        with tempfile.TemporaryDirectory() as root:
+            db = pathlib.Path(root) / "db"
+            watermark = pathlib.Path(root) / "nix-validpaths.max"
+            watermark.with_suffix(".tmp").mkdir()
+            with sqlite3.connect(db) as conn:
+                conn.execute("create table ValidPaths (id integer)")
+                conn.executemany(
+                    "insert into ValidPaths values (?)", [(i,) for i in range(7)]
+                )
+            self.assertIsNone(k.check_store(db, watermark))
+            self.assertEqual(watermark.read_text().strip(), "7")
+            # No stray temp files are left beside the watermark.
+            self.assertEqual(
+                sorted(p.name for p in pathlib.Path(root).iterdir()),
+                ["db", "nix-validpaths.max", "nix-validpaths.tmp"],
+            )
+
+    def test_nonregular_watermark_is_refused(self):
+        """Oracle: FIFO/symlink/dir watermark is corruption, never read."""
+        with tempfile.TemporaryDirectory() as root:
+            db = pathlib.Path(root) / "db"
+            watermark = pathlib.Path(root) / "nix-validpaths.max"
+            with sqlite3.connect(db) as conn:
+                conn.execute("create table ValidPaths (id integer)")
+                conn.execute("insert into ValidPaths values (1)")
+            os.mkfifo(watermark)
+            with self.assertRaises(ValueError):
+                k.check_store(db, watermark)
+            watermark.unlink()
+            victim = pathlib.Path(root) / "victim"
+            victim.write_text("999\n")
+            watermark.symlink_to(victim)
+            with self.assertRaises(ValueError):
+                k.check_store(db, watermark)
+            self.assertEqual(victim.read_text(), "999\n")
+            watermark.unlink()
+            watermark.mkdir()
+            with self.assertRaises(ValueError):
+                k.check_store(db, watermark)
+
+    def test_watermark_parent_symlink_is_refused(self):
+        """Oracle: a symlinked state dir never redirects the write."""
+        with tempfile.TemporaryDirectory() as root:
+            db = pathlib.Path(root) / "db"
+            with sqlite3.connect(db) as conn:
+                conn.execute("create table ValidPaths (id integer)")
+                conn.execute("insert into ValidPaths values (1)")
+            victim = pathlib.Path(root) / "victim"
+            victim.mkdir()
+            (victim / "nix-validpaths.max").write_text("1\n")
+            state = pathlib.Path(root) / "state"
+            state.symlink_to(victim, target_is_directory=True)
+            with self.assertRaises(ValueError):
+                k.check_store(db, state / "nix-validpaths.max")
+            self.assertEqual((victim / "nix-validpaths.max").read_text(), "1\n")
+            self.assertEqual([p.name for p in victim.iterdir()], ["nix-validpaths.max"])
+
+    def test_watermark_grandparent_symlink_is_refused(self):
+        """Oracle: a symlinked state dir above fleet/ never redirects."""
+        with tempfile.TemporaryDirectory() as root:
+            db = pathlib.Path(root) / "db"
+            with sqlite3.connect(db) as conn:
+                conn.execute("create table ValidPaths (id integer)")
+                conn.execute("insert into ValidPaths values (1)")
+            victim = pathlib.Path(root) / "victim"
+            (victim / "fleet").mkdir(parents=True)
+            (victim / "fleet" / "nix-validpaths.max").write_text("1\n")
+            state = pathlib.Path(root) / "state"
+            state.symlink_to(victim, target_is_directory=True)
+            with self.assertRaises(ValueError):
+                k.check_store(db, state / "fleet" / "nix-validpaths.max")
+            self.assertEqual(
+                (victim / "fleet" / "nix-validpaths.max").read_text(), "1\n"
+            )
+
+    def test_watermark_write_is_fsynced(self):
+        """Oracle: temp file and parent dir are fsynced around the rename."""
+        with tempfile.TemporaryDirectory() as root:
+            db = pathlib.Path(root) / "db"
+            watermark = pathlib.Path(root) / "nix-validpaths.max"
+            with sqlite3.connect(db) as conn:
+                conn.execute("create table ValidPaths (id integer)")
+                conn.execute("insert into ValidPaths values (1)")
+            with patch.object(k.os, "fsync") as fsync:
+                self.assertIsNone(k.check_store(db, watermark))
+            self.assertGreaterEqual(fsync.call_count, 2)
+            self.assertEqual(watermark.read_text().strip(), "1")
 
     @unittest.skipUnless(
         os.geteuid() == 0 and shutil.which("setpriv"),

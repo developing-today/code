@@ -49,13 +49,14 @@ class LinksetError(ValueError):
 
 # RFC 8187 section 3.2.1: attr-char excludes separators and "%", "'", "*".
 _ATTR_CHAR = set(
-    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-    "!#$&+-.^_`|~"
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$&+-.^_`|~"
 )
 _SUPPORTED_CHARSETS = {"utf-8": "utf-8", "iso-8859-1": "iso-8859-1"}
 _LANGUAGE_RE = re.compile(r"^[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*$")
 # Relation type: reg-rel-type / ext-rel-type (RFC 8288 section 3.3).
-_REL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9!#$&^_.+\-]*$|^[A-Za-z][A-Za-z0-9+\-.]*://\S+$")
+_REL_RE = re.compile(
+    r"^[A-Za-z][A-Za-z0-9!#$&^_.+\-]*$|^[A-Za-z][A-Za-z0-9+\-.]*://\S+$"
+)
 _TARGET_STRING_ATTRS = ("title", "type", "media")
 _TARGET_KNOWN_ATTRS = {"href", "hreflang", "title*", *_TARGET_STRING_ATTRS}
 
@@ -94,9 +95,7 @@ def decode_ext_value(value: str) -> tuple[str, str]:
             raw.append(ord(ch))
             i += 1
         else:
-            raise LinksetError(
-                f"character {ch!r} must be percent-encoded in ext-value"
-            )
+            raise LinksetError(f"character {ch!r} must be percent-encoded in ext-value")
     try:
         return language, raw.decode(codec)
     except UnicodeDecodeError as exc:
@@ -163,9 +162,7 @@ def _parse_target(obj: object, where: str) -> LinkTarget:
                 f"{where}: title* must be an object with value and optional language"
             )
         target.title_star = (star.get("language", ""), star["value"])
-    target.extensions = {
-        k: v for k, v in obj.items() if k not in _TARGET_KNOWN_ATTRS
-    }
+    target.extensions = {k: v for k, v in obj.items() if k not in _TARGET_KNOWN_ATTRS}
     return target
 
 
@@ -176,10 +173,14 @@ def parse_linkset_json(text: str) -> list[LinkContext]:
     except json.JSONDecodeError as exc:
         raise LinksetError(f"invalid JSON: {exc}") from exc
     if not isinstance(doc, dict) or set(doc) != {"linkset"}:
-        raise LinksetError("linkset+json document must be an object with only a 'linkset' member")
+        raise LinksetError(
+            "linkset+json document must be an object with only a 'linkset' member"
+        )
     contexts_raw = doc["linkset"]
     if not isinstance(contexts_raw, list) or not contexts_raw:
-        raise LinksetError("'linkset' must be a non-empty array of link context objects")
+        raise LinksetError(
+            "'linkset' must be a non-empty array of link context objects"
+        )
     contexts: list[LinkContext] = []
     for idx, raw in enumerate(contexts_raw):
         where = f"linkset[{idx}]"
@@ -195,10 +196,11 @@ def parse_linkset_json(text: str) -> list[LinkContext]:
             if not _REL_RE.match(rel):
                 raise LinksetError(f"{where}: invalid relation type {rel!r}")
             if not isinstance(targets, list) or not targets:
-                raise LinksetError(f"{where}: relation {rel!r} must map to a non-empty array")
+                raise LinksetError(
+                    f"{where}: relation {rel!r} must map to a non-empty array"
+                )
             context.relations[rel] = [
-                _parse_target(t, f"{where}.{rel}[{i}]")
-                for i, t in enumerate(targets)
+                _parse_target(t, f"{where}.{rel}[{i}]") for i, t in enumerate(targets)
             ]
         if not context.relations:
             raise LinksetError(f"{where}: link context carries no relations")

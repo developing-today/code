@@ -12,6 +12,7 @@ a gate -- some copies differ in accepted input (19-digit or
 unbounded number readers, `string_value` passed by name to
 List.map) and are tracked on #29561.
 """
+
 import os
 import re
 import sys
@@ -27,9 +28,7 @@ HELPERS = [
     "parse_u64_or",
     "string_value",
 ]
-PRIVATE = {
-    name: re.compile(rf"^\s*{name}\s*[:=]", re.MULTILINE) for name in HELPERS
-}
+PRIVATE = {name: re.compile(rf"^\s*{name}\s*[:=]", re.MULTILINE) for name in HELPERS}
 SHARED = re.compile(r"\bRocJson\.")
 SKIP_DIRS = {".git", "target", "node_modules"}
 

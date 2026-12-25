@@ -76,9 +76,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 init : U64 -> Model
 init = |_seed| {
     length: 0,
@@ -106,14 +103,14 @@ largest_repeat = 100000
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    length = Portions.amount(arg(words, 1), 2)
-    height = Portions.amount(arg(words, 2), 2)
-    width = Portions.amount(arg(words, 3), 2)
-    roll = Portions.amount(arg(words, 4), 2)
-    repeat = Portions.amount(arg(words, 5), 2)
-    openings = Portions.amount(arg(words, 6), 2)
+    length = Portions.amount(Commands.arg(words, 1), 2)
+    height = Portions.amount(Commands.arg(words, 2), 2)
+    width = Portions.amount(Commands.arg(words, 3), 2)
+    roll = Portions.amount(Commands.arg(words, 4), 2)
+    repeat = Portions.amount(Commands.arg(words, 5), 2)
+    openings = Portions.amount(Commands.arg(words, 6), 2)
     bad = Portions.invalid
-    shape = arg(words, 0)
+    shape = Commands.arg(words, 0)
     if shape != "roll" or List.len(words) != 7 {
         { ..model, ok: Bool.False, message: help }
     } else if length == bad or height == bad or width == bad or roll == bad {
@@ -148,13 +145,10 @@ apply = |model, words| {
     }
 }
 
-pair : U64 -> Str
-pair = |n| RocText.zero_pad(n, 2)
-
 hundredths : U64 -> Str
 hundredths = |n| {
     units = n / 100
-    "${units.to_str()}.${pair(n % 100)}"
+    "${units.to_str()}.${RocText.zero_pad(n % 100, 2)}"
 }
 
 ## Square centimetres shown as square metres to two decimal places,

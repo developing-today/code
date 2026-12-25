@@ -53,10 +53,7 @@ class ReportQuery:
     @property
     def qname(self) -> str:
         return (
-            "_er."
-            + self.original_qname
-            + f"{self.ede_code}._er."
-            + self.agent_domain
+            "_er." + self.original_qname + f"{self.ede_code}._er." + self.agent_domain
         )
 
 
@@ -146,7 +143,9 @@ def parse_report_query(name: str) -> ReportQuery:
     """
     labels = _labels(name, "report QNAME")
     if len(labels) < 5 or labels[0].lower() != "_er":
-        raise ErrorReportingError("report QNAME must start with _er and carry a code and agent")
+        raise ErrorReportingError(
+            "report QNAME must start with _er and carry a code and agent"
+        )
     # Find the separator: an "_er" label (not the first) whose preceding
     # label is the decimal EDE code.  The agent domain may itself
     # contain "_er" labels only if they do not form a second separator;
@@ -165,8 +164,8 @@ def parse_report_query(name: str) -> ReportQuery:
     ede_code = int(code_label)
     if ede_code > 65535:
         raise ErrorReportingError(f"EDE code {ede_code} outside 0..65535")
-    original_labels = labels[1:separator - 1]
-    agent_labels = labels[separator + 1:]
+    original_labels = labels[1 : separator - 1]
+    agent_labels = labels[separator + 1 :]
     if not original_labels:
         raise ErrorReportingError("report QNAME has an empty original QNAME")
     if not agent_labels:

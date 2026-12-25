@@ -23,6 +23,10 @@ Model : {
     seed : U64,
     tiles : List(U64),
     moves : U64,
+    hints : U64,
+    undos : U64,
+    level : U64,
+    past : List(List(U64)),
     journal : List(Str),
     steps : U64,
     last_msg : Str,
@@ -84,24 +88,35 @@ norm_seed : U64 -> U64
 norm_seed = |seed| if seed == 0 { 1 } else { (seed - 1) % max_seed + 1 }
 
 deal : U64 -> Model
-deal = |seed| {
+deal = |seed| deal_at(seed, 0)
+
+## Each level won lengthens the scramble walk by 40 steps.
+deal_at : U64, U64 -> Model
+deal_at = |seed, level| {
     fresh = {
         seed: seed,
-        tiles: List.fold(walk(seed), solved_tiles, |tiles, cell| slid(tiles, cell)),
+        tiles: List.fold(walk_at(seed, level), solved_tiles, |tiles, cell| slid(tiles, cell)),
         moves: 0,
+        hints: 0,
+        undos: 0,
+        level: level,
+        past: [],
         journal: [],
         steps: 0,
         last_msg: "",
     }
     logged = log(fresh, "deal ${U64.to_str(seed)}")
-    { ..logged, last_msg: "NEW deal ${U64.to_str(seed)}: slide the tiles into order 1 to 15" }
+    { ..logged, last_msg: "NEW deal ${U64.to_str(seed)} level ${U64.to_str(level + 1)}: slide the tiles into order 1 to 15" }
 }
 
 ## The cells the gap visits in the deal's random walk from the solved frame.
 ## The gap never steps straight back to the cell it just left.
 walk : U64 -> List(U64)
-walk = |seed| {
-    done = List.fold(seq(walk_length), { state: seed, gap: cell_count - 1, prev: 99, path: [] }, |acc, _| {
+walk = |seed| walk_at(seed, 0)
+
+walk_at : U64, U64 -> List(U64)
+walk_at = |seed, level| {
+    done = List.fold(RocList.indices(walk_length + level * 40), { state: seed, gap: cell_count - 1, prev: 99, path: [] }, |acc, _| {
         state = (acc.state * 1103515245 + 12345) % 2147483648
         options = List.keep_if(neighbours(acc.gap), |c| c != acc.prev)
         stepped = List.get(options, (state / 65536) % List.len(options)) ?? acc.gap
@@ -131,10 +146,10 @@ slid = |tiles, cell| {
 }
 
 gap_of : List(U64) -> U64
-gap_of = |tiles| List.fold(seq(cell_count), 99, |found, i| if at(tiles, i) == 0 { i } else { found })
+gap_of = |tiles| List.fold(RocList.indices(cell_count), 99, |found, i| if at(tiles, i) == 0 { i } else { found })
 
 cell_of : List(U64), U64 -> U64
-cell_of = |tiles, tile| List.fold(seq(cell_count), 99, |found, i| if at(tiles, i) == tile { i } else { found })
+cell_of = |tiles, tile| List.fold(RocList.indices(cell_count), 99, |found, i| if at(tiles, i) == tile { i } else { found })
 
 ## A 4x4 frame can be solved when the inversions among the tiles, plus the
 ## gap's row counted from the bottom starting at 1, come to an odd number.
@@ -148,7 +163,7 @@ solvable = |tiles| {
 
 ## Each of 0 to 15 exactly once.
 is_frame : List(U64) -> Bool
-is_frame = |tiles| List.len(tiles) == cell_count and List.all(seq(cell_count), |t| List.len(List.keep_if(tiles, |u| u == t)) == 1)
+is_frame = |tiles| List.len(tiles) == cell_count and List.all(RocList.indices(cell_count), |t| List.len(List.keep_if(tiles, |u| u == t)) == 1)
 
 solved : Model -> Bool
 solved = |model| model.tiles == solved_tiles
@@ -174,6 +189,9 @@ update = |model, _pid, raw| {
         "right" => handle_direction(model, "right")
         "r" => handle_direction(model, "right")
         "new" => handle_new(model, cmd.args)
+        "hint" => handle_hint(model)
+        "undo" => handle_undo(model)
+        "next" => handle_next(model)
         "restart" => restarted(model)
         "help" => { ..model, last_msg: help_text }
         "quit" => { ..model, last_msg: "BYE fifteen-puzzle" }
@@ -183,7 +201,7 @@ update = |model, _pid, raw| {
 }
 
 help_text : Str
-help_text = "COMMANDS: move <tile> | up | down | left | right | new [seed] | restart | quit. A direction slides the tile next to the gap that way: up moves the tile below the gap."
+help_text = "COMMANDS: move <tile> | up | down | left | right | hint | undo | next | new [seed] | restart | quit. A direction slides the tile next to the gap that way: up moves the tile below the gap. Hint names the slide that brings tiles closest to home (-50 score); undo takes a slide back (-25); next after solving deals a longer scramble."
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
@@ -197,7 +215,7 @@ handle_new = |model, args| {
 
 restarted : Model -> Model
 restarted = |model| {
-    fresh = deal(model.seed)
+    fresh = deal_at(model.seed, model.level)
     { ..fresh, last_msg: "RESTART ${fresh.last_msg}" }
 }
 
@@ -249,13 +267,49 @@ handle_direction = |model, way| {
 slide_from : Model, U64 -> Model
 slide_from = |model, cell| {
     tile = at(model.tiles, cell)
-    moved = { ..model, tiles: slid(model.tiles, cell), moves: model.moves + 1 }
+    moved = { ..model, tiles: slid(model.tiles, cell), moves: model.moves + 1, past: List.append(model.past, model.tiles) }
     logged = log(moved, "${U64.to_str(moved.moves)}. ${U64.to_str(tile)}")
     if solved(logged) {
         done = log(logged, "solved in ${U64.to_str(logged.moves)} moves")
-        { ..done, last_msg: "SOLVED in ${U64.to_str(done.moves)} moves" }
+        { ..done, last_msg: "SOLVED in ${U64.to_str(done.moves)} moves, score ${U64.to_str(score(done))} - Type 'next' for a longer scramble" }
     } else {
         { ..logged, last_msg: "MOVED ${U64.to_str(tile)}" }
+    }
+}
+
+handle_hint : Model -> Model
+handle_hint = |model| {
+    if solved(model) {
+        { ..model, last_msg: "ERROR: solved" }
+    } else {
+        gap = gap_of(model.tiles)
+        best = List.fold(neighbours(gap), { cell: 99, dist: 9999 }, |acc, cell| {
+            dist = manhattan(slid(model.tiles, cell))
+            if dist < acc.dist { { cell, dist } } else { acc }
+        })
+        tile = at(model.tiles, best.cell)
+        logged = log({ ..model, hints: model.hints + 1 }, "hint ${U64.to_str(tile)}")
+        { ..logged, last_msg: "HINT slide ${U64.to_str(tile)} (distance ${U64.to_str(manhattan(model.tiles))} -> ${U64.to_str(best.dist)}, -50 score)" }
+    }
+}
+
+handle_undo : Model -> Model
+handle_undo = |model| {
+    if List.is_empty(model.past) {
+        { ..model, last_msg: "ERROR: nothing_to_undo" }
+    } else {
+        tiles = List.last(model.past) ?? model.tiles
+        logged = log({ ..model, tiles, past: List.drop_last(model.past, 1), moves: model.moves - 1, undos: model.undos + 1 }, "undo")
+        { ..logged, last_msg: "UNDO slide taken back (-25 score), moves=${U64.to_str(logged.moves)}" }
+    }
+}
+
+handle_next : Model -> Model
+handle_next = |model| {
+    if !solved(model) {
+        { ..model, last_msg: "ERROR: next needs a solve first" }
+    } else {
+        deal_at(model.seed % max_seed + 1, model.level + 1)
     }
 }
 
@@ -265,16 +319,37 @@ tile_text : U64 -> Str
 tile_text = |t| if t == 0 { ".." } else if t < 10 { " ${U64.to_str(t)}" } else { U64.to_str(t) }
 
 rows_text : List(U64) -> List(Str)
-rows_text = |tiles| List.map(seq(width), |r| Str.join_with(List.map(List.sublist(tiles, { start: r * width, len: width }), tile_text), " "))
+rows_text = |tiles| List.map(RocList.indices(width), |r| Str.join_with(List.map(List.sublist(tiles, { start: r * width, len: width }), tile_text), " "))
 
 ## How many tiles already sit in their solved cells.
 in_place : Model -> U64
-in_place = |model| List.len(List.keep_if(seq(cell_count - 1), |i| at(model.tiles, i) == i + 1))
+in_place = |model| List.len(List.keep_if(RocList.indices(cell_count - 1), |i| at(model.tiles, i) == i + 1))
+
+## Sum of tile distances from home; the hint minimises it greedily.
+manhattan : List(U64) -> U64
+manhattan = |tiles| List.sum(List.map_with_index(tiles, |t, i| {
+    if t == 0 {
+        0
+    } else {
+        home = t - 1
+        dr = if i / width > home / width { i / width - home / width } else { home / width - i / width }
+        dc = if i % width > home % width { i % width - home % width } else { home % width - i % width }
+        dr + dc
+    }
+}))
+
+## Live score: tiles home pay, moves/hints/undos cost, solving banks 1000.
+score : Model -> U64
+score = |model| {
+    gross = in_place(model) * 100 + (if solved(model) { 1000 } else { 0 })
+    cost = model.moves * 2 + model.hints * 50 + model.undos * 25
+    if gross > cost { gross - cost } else { 0 }
+}
 
 status_line : Model -> Str
 status_line = |model| {
     state = if solved(model) { "solved" } else { "playing" }
-    "FIFTEEN deal=${U64.to_str(model.seed)} moves=${U64.to_str(model.moves)} in_place=${U64.to_str(in_place(model))}/15 ${state}"
+    "FIFTEEN deal=${U64.to_str(model.seed)} level=${U64.to_str(model.level + 1)} moves=${U64.to_str(model.moves)} in_place=${U64.to_str(in_place(model))}/15 score=${U64.to_str(score(model))} ${state}"
 }
 
 view : Model -> Str
@@ -301,6 +376,9 @@ layout = |model, width_px, height| {
         Ui.action("down", "down", "Down"),
         Ui.action("left", "left", "Left"),
         Ui.action("right", "right", "Right"),
+        Ui.action("hint", "hint", "Hint"),
+        Ui.action("undo", "undo", "Undo"),
+        Ui.action("next", "next", "Next deal"),
         Ui.action("new", "new", "New deal"),
         Ui.action("help", "help", "Help"),
     ]))
@@ -320,11 +398,13 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("fifteen-puzzle") },
     { key: "deal", value: num(model.seed) },
     { key: "tiles", value: RocJson.Array(List.map(model.tiles, num)) },
-    { key: "rows", value: RocJson.Array(List.map(rows_text(model.tiles), |l| RocJson.String(l))) },
+    { key: "rows", value: RocJson.from_strings(rows_text(model.tiles)) },
     { key: "moves", value: num(model.moves) },
     { key: "in_place", value: num(in_place(model)) },
+    { key: "score", value: num(score(model)) },
+    { key: "level", value: num(model.level + 1) },
     { key: "solved", value: RocJson.Bool(solved(model)) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -348,7 +428,11 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "seed", value: num(model.seed) },
     { key: "tiles", value: RocJson.Array(List.map(model.tiles, num)) },
     { key: "moves", value: num(model.moves) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "hints", value: num(model.hints) },
+    { key: "undos", value: num(model.undos) },
+    { key: "level", value: num(model.level) },
+    { key: "past", value: RocJson.Array(List.map(model.past, |tiles| RocJson.Array(List.map(tiles, num)))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
 ]), "{}")
@@ -371,7 +455,11 @@ restore = |raw| match RocJson.decode(raw) {
                     seed: seed,
                     tiles: tiles,
                     moves: RocJson.get_u64_or(obj, "moves", 0),
-                    journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
+                    hints: RocJson.get_u64_or(obj, "hints", 0),
+                    undos: RocJson.get_u64_or(obj, "undos", 0),
+                    level: RocJson.get_u64_or(obj, "level", 0),
+                    past: List.map(RocJson.get_array_or(obj, "past", []), |frame| match RocJson.as_array(frame) { Ok(cells) => List.map(cells, json_num), Err(_) => [] }),
+                    journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(RocJson.as_string_or(v, ""))), max_journal),
                     steps: RocJson.get_u64_or(obj, "steps", 0),
                     last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY fifteen-puzzle")),
                 }
@@ -388,15 +476,8 @@ at = |list, idx| List.get(list, idx) ?? 0
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: List.take_last(List.append(model.journal, Line.format_line(line)), max_journal) }
 
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
-
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-json_as_str : RocJson -> Str
-json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
@@ -428,14 +509,14 @@ expect {
     and init(1) == m
     and init(0).seed == 1
     and init(1000001).seed == 1
-    and m.last_msg == "NEW deal 1: slide the tiles into order 1 to 15"
+    and m.last_msg == "NEW deal 1 level 1: slide the tiles into order 1 to 15"
     and play(m, ["new"]).tiles == init(2).tiles
     and play(m, ["new 7"]).tiles == [5, 3, 15, 2, 14, 9, 1, 8, 10, 13, 11, 6, 4, 0, 12, 7]
     and play(m, ["new 0"]).last_msg == "ERROR: invalid_seed 1 to 1000000"
 }
 
 # Every deal holds each tile once, can be solved and is not solved already.
-expect List.all(List.map(seq(200), |s| init(s + 1)), |m| is_frame(m.tiles) and solvable(m.tiles) and !solved(m))
+expect List.all(List.map(RocList.indices(200), |s| init(s + 1)), |m| is_frame(m.tiles) and solvable(m.tiles) and !solved(m))
 
 # The parity check: the solved frame can be solved, and swapping two tiles
 # makes it impossible.
@@ -479,7 +560,7 @@ expect {
 # Walking the gap back solves every deal tried, and nothing moves after.
 expect List.all([1, 5, 9, 1000000], |s| {
     done = unwalked(init(s))
-    solved(done) and done.moves == 120 and done.last_msg == "SOLVED in 120 moves"
+    solved(done) and done.moves == 120 and Str.starts_with(done.last_msg, "SOLVED in 120 moves, score 2260")
 })
 
 expect {
@@ -496,7 +577,7 @@ expect {
     start = init(3)
     script = ["up", "help", "left", "move 99", "down", "right", "restart", "up", "up", "left"]
     finish = play(start, script)
-    List.all(seq(List.len(script) + 1), |k| {
+    List.all(RocList.indices(List.len(script) + 1), |k| {
         s = play(start, List.take_first(script, k))
         restore(snapshot(s)) == s
     })
@@ -513,4 +594,22 @@ expect {
     and restore(snapshot({ ..start, tiles: [2, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0] })) == init(0)
     and restore(snapshot({ ..start, seed: 0 })) == init(0)
     and restore("junk") == init(0)
+}
+
+# Hint names a distance-reducing slide, undo reverses a slide, both cost
+# score and survive snapshot/restore; next needs a solve.
+expect {
+    m = init(1)
+    h = play(m, ["hint"])
+    h.hints == 1 and Str.starts_with(h.last_msg, "HINT slide")
+    and restore(snapshot(h)) == h
+    and play(m, ["next"]).last_msg == "ERROR: next needs a solve first"
+    and play(m, ["undo"]).last_msg == "ERROR: nothing_to_undo"
+}
+expect {
+    m = play(init(1), ["up", "undo"])
+    m.tiles == init(1).tiles and m.moves == 0 and m.undos == 1
+    and restore(snapshot(m)) == m
+    and manhattan(solved_tiles) == 0
+    and score({ ..init(1), tiles: solved_tiles }) == 2500
 }

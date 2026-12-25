@@ -739,7 +739,7 @@ snapshot : Model -> Str
 snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "history", value: RocJson.Array(List.map(model.history, |step| RocJson.String(step))) },
+    { key: "history", value: RocJson.from_strings(model.history) },
     { key: "time", value: RocJson.Number(model.time.to_str()) },
     { key: "hash", value: RocJson.String(hash(model).to_str()) },
 ]), "{}")
@@ -901,7 +901,7 @@ expect {
     forged = RocJson.encode_or(RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number("3") },
-        { key: "history", value: RocJson.Array(List.map(m.history, |step| RocJson.String(step))) },
+        { key: "history", value: RocJson.from_strings(m.history) },
         { key: "time", value: RocJson.Number("31") },
         { key: "hash", value: RocJson.String(hash(m).to_str()) },
     ]), "{}")

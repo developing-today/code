@@ -24,7 +24,9 @@ class RequiredPermission:
 
     def describe(self) -> str:
         group = self.api_group or "core"
-        scope = f" in namespace {self.namespace}" if self.namespace else " (cluster-scoped)"
+        scope = (
+            f" in namespace {self.namespace}" if self.namespace else " (cluster-scoped)"
+        )
         sub = f"/{self.subresource}" if self.subresource else ""
         return f"{self.verb} {self.resource}{sub} ({group}){scope}"
 

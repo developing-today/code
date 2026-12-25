@@ -481,9 +481,6 @@ clearing_moves = |model| {
 centre : Model -> U64
 centre = |model| index_of(model.cells, model.radius, model.radius, model.radius)
 
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
-
 first_where : List(U64), U64, (U64 -> Bool) -> U64
 first_where = |items, fallback, pass| List.fold(items, { found: Bool.False, value: fallback }, |acc, k| if !acc.found and pass(k) { { found: Bool.True, value: k } } else { acc }).value
 
@@ -516,7 +513,7 @@ expect {
     g = update(board(3, 3), 0, "reveal 4 4")
     shown = first_where(RocList.range(0, 37), 0, |i| List.get(g.revealed, i) ?? Bool.False)
     List.all(
-        ["reveal 0 1", "reveal 8 1", "reveal 1 5", "reveal 4 8", "reveal 1", "reveal ${spot(g, shown)}", "flag ${spot(g, shown)}", "chord 4 4", "dig 1 1", "new x", "new 1 9", click("middle", 0, 0), click("primary", 4, 0), "{\"type\":\"pointer\"}"],
+        ["reveal 0 1", "reveal 8 1", "reveal 1 5", "reveal 4 8", "reveal 1", "reveal ${spot(g, shown)}", "flag ${spot(g, shown)}", "chord 4 4", "dig 1 1", "new x", "new 1 9", Pointer.click("middle", 0, 0), Pointer.click("primary", 4, 0), "{\"type\":\"pointer\"}"],
         |bad| update(g, 0, bad) == g,
     )
 }
@@ -529,7 +526,7 @@ expect {
     a = update(g, 0, "flag ${spot(g, hidden)}")
     b = update(a, 0, "flag ${spot(g, hidden)}")
     cell = List.get(g.cells, hidden) ?? { a: 0, b: 0 }
-    c = update(g, 0, click("secondary", cell.a - row_start(3, cell.b), cell.b))
+    c = update(g, 0, Pointer.click("secondary", cell.a - row_start(3, cell.b), cell.b))
     (List.get(a.flagged, hidden) ?? Bool.False) and update(a, 0, "reveal ${spot(g, hidden)}") == a and !(List.get(b.flagged, hidden) ?? Bool.True) and c.flagged == a.flagged
 }
 

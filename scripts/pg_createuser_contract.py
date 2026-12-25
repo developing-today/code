@@ -14,27 +14,44 @@ testable without a live cluster.
 INT32_MAX = 2_147_483_647
 
 _BOOL_FLAGS = {
-    "-s": ("superuser", True), "--superuser": ("superuser", True),
-    "-S": ("superuser", False), "--no-superuser": ("superuser", False),
-    "-d": ("createdb", True), "--createdb": ("createdb", True),
-    "-D": ("createdb", False), "--no-createdb": ("createdb", False),
-    "-r": ("createrole", True), "--createrole": ("createrole", True),
-    "-R": ("createrole", False), "--no-createrole": ("createrole", False),
+    "-s": ("superuser", True),
+    "--superuser": ("superuser", True),
+    "-S": ("superuser", False),
+    "--no-superuser": ("superuser", False),
+    "-d": ("createdb", True),
+    "--createdb": ("createdb", True),
+    "-D": ("createdb", False),
+    "--no-createdb": ("createdb", False),
+    "-r": ("createrole", True),
+    "--createrole": ("createrole", True),
+    "-R": ("createrole", False),
+    "--no-createrole": ("createrole", False),
     "--replication": ("replication", True),
     "--no-replication": ("replication", False),
     "--bypassrls": ("bypassrls", True),
     "--no-bypassrls": ("bypassrls", False),
-    "-l": ("login", True), "--login": ("login", True),
-    "-L": ("login", False), "--no-login": ("login", False),
-    "-i": ("inherit", True), "--inherit": ("inherit", True),
-    "-I": ("inherit", False), "--no-inherit": ("inherit", False),
+    "-l": ("login", True),
+    "--login": ("login", True),
+    "-L": ("login", False),
+    "--no-login": ("login", False),
+    "-i": ("inherit", True),
+    "--inherit": ("inherit", True),
+    "-I": ("inherit", False),
+    "--no-inherit": ("inherit", False),
 }
 
 DEFAULTS = {
-    "login": True, "superuser": False, "createdb": False,
-    "createrole": False, "replication": False, "bypassrls": False,
-    "inherit": True, "connection_limit": -1, "interactive": False,
-    "echo": False, "no_password": False,
+    "login": True,
+    "superuser": False,
+    "createdb": False,
+    "createrole": False,
+    "replication": False,
+    "bypassrls": False,
+    "inherit": True,
+    "connection_limit": -1,
+    "interactive": False,
+    "echo": False,
+    "no_password": False,
 }
 
 
@@ -57,8 +74,14 @@ def parse_createuser(argv, *, automation=False):
         if arg in _BOOL_FLAGS:
             key, value = _BOOL_FLAGS[arg]
             spec[key] = value
-        elif arg in ("-g", "--member-of", "-a", "--with-admin",
-                     "-c", "--connection-limit"):
+        elif arg in (
+            "-g",
+            "--member-of",
+            "-a",
+            "--with-admin",
+            "-c",
+            "--connection-limit",
+        ):
             i += 1
             if i >= len(argv):
                 raise ValueError(f"{arg} requires a value")
@@ -104,12 +127,11 @@ def _apply_value(spec, flag, value):
         try:
             limit = int(value, 10)
         except ValueError:
-            raise ValueError(
-                f"--connection-limit must be an integer: {value!r}")
+            raise ValueError(f"--connection-limit must be an integer: {value!r}")
         if limit < -1 or limit > INT32_MAX:
             raise ValueError(
-                "--connection-limit out of range "
-                f"(-1..{INT32_MAX}): {limit}")
+                f"--connection-limit out of range (-1..{INT32_MAX}): {limit}"
+            )
         spec["connection_limit"] = limit
 
 
@@ -129,11 +151,11 @@ def render_sql(spec):
     ]
     stmt = f"CREATE ROLE {_quote_ident(spec['username'])} " + " ".join(attrs)
     if spec["member_of"]:
-        stmt += " IN ROLE " + ", ".join(
-            _quote_ident(r) for r in spec["member_of"])
+        stmt += " IN ROLE " + ", ".join(_quote_ident(r) for r in spec["member_of"])
     statements = [stmt + ";"]
     for admin in spec["with_admin"]:
         statements.append(
             f"GRANT {_quote_ident(spec['username'])} TO "
-            f"{_quote_ident(admin)} WITH ADMIN OPTION;")
+            f"{_quote_ident(admin)} WITH ADMIN OPTION;"
+        )
     return statements

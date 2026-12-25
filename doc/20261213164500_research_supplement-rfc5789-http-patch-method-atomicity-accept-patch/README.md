@@ -38,3 +38,8 @@ This supplement synthesizes HTTP partial-modification semantics, all-or-nothing 
 ## 5. Sources
 
 - [RFC 5789: PATCH Method for HTTP -- RFC Editor](https://www.rfc-editor.org/info/rfc5789/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Partially mutated resource visible on mid-patch failure | Applying patch operations directly to live storage without a transaction or copy-on-write staging | Apply the entire patch atomically in a transaction or staged buffer and commit only if every operation succeeds |
+| Lost updates or duplicate delta application on retry | Retrying a non-idempotent `PATCH` over an unreliable network without concurrency checks | Require `If-Match` strong `ETag` preconditions (returning `412 Precondition Failed`) or an explicit idempotency key |
+| Patch-induced CPU/memory exhaustion | Accepting unbounded patch payloads or deeply nested diff operations without limits | Enforce strict payload size caps, operation-count limits, and `Accept-Patch` media-type allowlists |

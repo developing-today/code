@@ -45,3 +45,8 @@ Ongaro's subsequent refinement restricts each configuration change to **adding o
 ## 5. Sources
 
 - [Raft in Practice -- Meridian Space](https://rustycloud.org/distributed_systems_track/module-03-consensus/lesson-03-raft-in-practice.html)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Split-brain dual leaders during cluster resize | Applying multi-node membership changes directly without quorum overlap | Use Joint Consensus (`C_old,new`) or strictly serialize single-server changes, never overlapping uncommitted configuration entries |
+| Elevated commit latency or temporary availability dip during `C_old,new` | Joint Consensus requires simultaneous quorums from both `C_old` and `C_new` | Catch up new nodes as non-voting learners before promoting them into voting membership so `C_new` quorum is immediately healthy |
+| Stepping down prematurely on leader removal | Leader not present in `C_new` abdicates before `C_new` commits | Keep the outgoing leader driving replication until `C_new` is committed, then step down |

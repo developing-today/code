@@ -128,15 +128,15 @@ impl TypeId {
     /// A registered name under [`PROFILE_V1`].
     pub fn registered(name: &str) -> Self {
         Self {
-            profile: PROFILE_V1.to_string(),
-            name: TypeName::Registered(name.to_string()),
+            profile: PROFILE_V1.to_owned(),
+            name: TypeName::Registered(name.to_owned()),
         }
     }
 
     /// A numeric code under [`PROFILE_V1`].
     pub fn code(code: u64) -> Self {
         Self {
-            profile: PROFILE_V1.to_string(),
+            profile: PROFILE_V1.to_owned(),
             name: TypeName::Code(code),
         }
     }
@@ -398,7 +398,7 @@ impl TypedValue {
         let value = Self::decode(bytes)?;
         if value.type_id.profile != profile.id {
             return Err(ValueError::ProfileMismatch {
-                expected: profile.id.to_string(),
+                expected: profile.id.to_owned(),
                 found: value.type_id.profile.clone(),
             });
         }
@@ -428,7 +428,6 @@ impl TypedValue {
                     })
                 }
             }
-            TYPE_BYTES => Ok(()),
             TYPE_TEXT => {
                 if std::str::from_utf8(&self.payload).is_ok() {
                     Ok(())
@@ -498,13 +497,13 @@ fn decode_type_id(cursor: &mut Cursor<'_>, profile: &str) -> Result<TypeId, Valu
             if name.is_empty() {
                 return Err(ValueError::EmptyTypeName);
             }
-            TypeName::Registered(name.to_string())
+            TypeName::Registered(name.to_owned())
         }
         TAG_CODE => TypeName::Code(cursor.u64()?),
         tag => return Err(ValueError::UnknownTag(tag)),
     };
     Ok(TypeId {
-        profile: profile.to_string(),
+        profile: profile.to_owned(),
         name,
     })
 }
@@ -539,7 +538,7 @@ fn parse_elements(
                 if name.is_empty() {
                     return Err(ValueError::EmptyTypeName);
                 }
-                TypeName::Registered(name.to_string())
+                TypeName::Registered(name.to_owned())
             }
             TAG_CODE => TypeName::Code(cursor.u64()?),
             tag => return Err(ValueError::UnknownTag(tag)),
@@ -547,7 +546,7 @@ fn parse_elements(
         let payload = cursor.field()?.to_vec();
         let element = TypedValue {
             type_id: TypeId {
-                profile: profile.to_string(),
+                profile: profile.to_owned(),
                 name,
             },
             payload,

@@ -38,3 +38,8 @@ This supplement synthesizes Internet Best Current Practice guidelines for unicas
 
 - [RFC 8085 (BCP 145): UDP Usage Guidelines -- RFC Editor](https://www.rfc-editor.org/info/rfc8085/)
 - [RFC 9097: Metrics and Methods for One-Way IP Capacity (Appendix B: RFC 8085 Check) -- RFC Editor](https://www.rfc-editor.org/info/rfc9097/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Congestion collapse from custom UDP retry loops | Retransmitting lost UDP datagrams on fixed aggressive timers without backoff or congestion control | Use a 1s initial RTO, exponential backoff, and RFC 8085-compliant congestion control (or adopt QUIC) |
+| Corrupted RTT / RTO estimates | Updating smoothed RTT from replies to retransmitted UDP requests with identical transaction IDs | Exclude ambiguous retransmitted transactions from RTT updates per Karn's algorithm (or include per-transmission attempt counters) |
+| Packet reordering inside UDP flows or tunnels | Mixing DSCP values within one flow or varying outer UDP source ports per packet instead of per inner flow | Keep a single DSCP per flow and hash inner 5-tuple stably into the outer UDP source port for ECMP |

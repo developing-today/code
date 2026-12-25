@@ -2229,8 +2229,8 @@ mod tests {
                 children: vec![deep],
             };
         }
-        assert!(collect_slots(&deep).is_empty());
-        assert!(solve(&deep, Rect::new(0, 0, 100, 100)).is_empty());
+        assert_eq!(collect_slots(&deep), [] as [crate::layout::LeafData; 0]);
+        assert_eq!(solve(&deep, Rect::new(0, 0, 100, 100)), [] as [crate::layout::ResolvedSlot; 0]);
     }
 
     #[test]

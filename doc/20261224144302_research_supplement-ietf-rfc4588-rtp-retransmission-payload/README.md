@@ -1,7 +1,7 @@
 # Research Supplement: IETF RFC 4588 -- RTP Retransmission Payload Format (`rtx`)
 
 - **Batch / Cells**: `21513-b636` (Track C: `C841-C843`)
-- **Primary Source**: J. Rey, D. Leon, A. Miyazaki, V. Varsa, and R. Hakenberg, *RTP Retransmission Payload Format*, IETF RFC 4588 (Proposed Standard, July 2006, DOI `10.17487/RFC4588`) -- https://www.rfc-editor.org/rfc/rfc4588.html
+- **Primary Source**: J. Rey, D. Leon, A. Miyazaki, V. Varsa, and R. Hakenberg, _RTP Retransmission Payload Format_, IETF RFC 4588 (Proposed Standard, July 2006, DOI `10.17487/RFC4588`) -- https://www.rfc-editor.org/rfc/rfc4588.html
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Purpose and Architecture
@@ -13,7 +13,7 @@ RFC 4588 specifies an RTP payload format (`rtx`) for selective retransmission of
 An `rtx` packet is a standard RTP packet whose payload begins with a 2-byte **Original Sequence Number (OSN)** field immediately followed by the original packet's RTP payload (and optional original padding):
 
 - **RTP Header**:
-  - `Sequence Number`: Monotonically increasing sequence number of the *retransmission* stream (independent of the original stream).
+  - `Sequence Number`: Monotonically increasing sequence number of the _retransmission_ stream (independent of the original stream).
   - `Timestamp`: Set to the RTP timestamp of the original packet being retransmitted.
   - `Payload Type`: Negotiated dynamic payload type bound to `audio/rtx`, `video/rtx`, `text/rtx`, or `application/rtx`.
   - `SSRC`: Distinct SSRC for the retransmission stream (in SSRC-multiplexing mode) or matching/associated SSRC in a separate RTP session (in session-multiplexing mode).

@@ -126,6 +126,84 @@ Decimal := {}.{
             }
         }
     }
+
+    ## True when the scaled integer value is zero.
+    is_zero : U64 -> Bool
+    is_zero = |value| value == 0
+
+    ## Absolute difference between two same-scale unsigned values without underflow.
+    abs_diff : U64, U64 -> U64
+    abs_diff = |a, b| if a >= b { a - b } else { b - a }
+
+    ## Clamp a scaled value into the inclusive range `[lo, hi]`.
+    ## If `lo > hi`, returns `lo`.
+    clamp : U64, U64, U64 -> U64
+    clamp = |value, lo, hi| {
+        if value < lo { lo }
+        else if value > hi { hi }
+        else { value }
+    }
+
+    ## Multiply a scaled value by an integer factor with overflow protection.
+    mul_u64_checked : U64, U64 -> Try(U64, [Overflow])
+    mul_u64_checked = |value, factor| {
+        if factor == 0 {
+            Ok(0)
+        } else if value > 18446744073709551615 / factor {
+            Err(Overflow)
+        } else {
+            Ok(value * factor)
+        }
+    }
+
+    ## True when the scaled value has no nonzero fractional digits at `places`.
+    is_whole : U64, U64 -> Try(Bool, [InvalidScale])
+    is_whole = |value, places| {
+        if places > 19 {
+            Err(InvalidScale)
+        } else {
+            Ok(value % pow10(places) == 0)
+        }
+    }
+
+    ## Saturating addition of two same-scale fixed-point values, clamping at `U64` max.
+    add_saturating : U64, U64 -> U64
+    add_saturating = |a, b| {
+        if a > 18446744073709551615 - b { 18446744073709551615 }
+        else { a + b }
+    }
+
+    ## Saturating subtraction of two same-scale fixed-point values, flooring at zero.
+    sub_saturating : U64, U64 -> U64
+    sub_saturating = |a, b| {
+        if a <= b { 0 }
+        else { a - b }
+    }
+
+    ## Truncating division of a scaled value by an unsigned integer divisor.
+    div_u64_checked : U64, U64 -> Try(U64, [DivisionByZero])
+    div_u64_checked = |value, divisor| {
+        if divisor == 0 { Err(DivisionByZero) }
+        else { Ok(value / divisor) }
+    }
+
+    ## Exact division of a scaled value by an unsigned integer divisor.
+    ## Fails with `Precision` if a non-zero remainder would be discarded.
+    div_u64_exact : U64, U64 -> Try(U64, [DivisionByZero, Precision])
+    div_u64_exact = |value, divisor| {
+        if divisor == 0 { Err(DivisionByZero) }
+        else if value % divisor != 0 { Err(Precision) }
+        else { Ok(value / divisor) }
+    }
+
+    ## Overflow-checked sum of a list of same-scale fixed-point values.
+    sum_checked : List(U64) -> Try(U64, [Overflow])
+    sum_checked = |values| {
+        List.fold(values, Ok(0), |acc, item| match acc {
+            Err(Overflow) => Err(Overflow)
+            Ok(total) => Decimal.add_checked(total, item)
+        })
+    }
 }
 
 scaled : Str, Str, U64 -> Try(U64, [InvalidScale, InvalidNumber, Precision, Overflow])
@@ -222,3 +300,31 @@ expect Decimal.format_trimmed(5, 2) == Ok("0.05")
 expect Decimal.format_trimmed(0, 2) == Ok("0")
 expect Decimal.format_trimmed(100, 0) == Ok("100")
 expect Decimal.format_trimmed(1, 20) == Err(InvalidScale)
+expect Decimal.is_zero(0) == Bool.True
+expect Decimal.is_zero(1) == Bool.False
+expect Decimal.abs_diff(1234, 1200) == 34
+expect Decimal.abs_diff(1200, 1234) == 34
+expect Decimal.abs_diff(500, 500) == 0
+expect Decimal.clamp(50, 10, 100) == 50
+expect Decimal.clamp(5, 10, 100) == 10
+expect Decimal.clamp(150, 10, 100) == 100
+expect Decimal.clamp(50, 80, 20) == 80
+expect Decimal.mul_u64_checked(1234, 0) == Ok(0)
+expect Decimal.mul_u64_checked(1234, 3) == Ok(3702)
+expect Decimal.mul_u64_checked(18446744073709551615, 2) == Err(Overflow)
+expect Decimal.is_whole(1200, 2) == Ok(Bool.True)
+expect Decimal.is_whole(1205, 2) == Ok(Bool.False)
+expect Decimal.is_whole(42, 0) == Ok(Bool.True)
+expect Decimal.is_whole(1, 20) == Err(InvalidScale)
+expect Decimal.add_saturating(1200, 34) == 1234
+expect Decimal.add_saturating(18446744073709551615, 10) == 18446744073709551615
+expect Decimal.sub_saturating(1234, 34) == 1200
+expect Decimal.sub_saturating(10, 25) == 0
+expect Decimal.div_u64_checked(1234, 10) == Ok(123)
+expect Decimal.div_u64_checked(1234, 0) == Err(DivisionByZero)
+expect Decimal.div_u64_exact(1230, 10) == Ok(123)
+expect Decimal.div_u64_exact(1234, 10) == Err(Precision)
+expect Decimal.div_u64_exact(1234, 0) == Err(DivisionByZero)
+expect Decimal.sum_checked([]) == Ok(0)
+expect Decimal.sum_checked([100, 250, 50]) == Ok(400)
+expect Decimal.sum_checked([18446744073709551615, 1]) == Err(Overflow)

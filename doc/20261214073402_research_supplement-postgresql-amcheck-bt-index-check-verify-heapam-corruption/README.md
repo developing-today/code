@@ -47,3 +47,7 @@ Per the official [`amcheck` documentation](https://www.postgresql.org/docs/curre
 - [PostgreSQL Documentation: F.1. amcheck -- tools to verify table and index consistency](https://www.postgresql.org/docs/current/amcheck.html)
 - [PostgreSQL Source: contrib/amcheck/verify_nbtree.c](https://doxygen.postgresql.org/verify__nbtree_8c_source.html)
 - [PostgreSQL Source: src/bin/pg_amcheck/pg_amcheck.c](https://doxygen.postgresql.org/pg__amcheck_8c.html)
+| Function | Locks Acquired | Checks Performed | Production Impact |
+| --- | --- | --- | --- |
+| `bt_index_check(index, heapallindexed, checkunique)` | `AccessShareLock` on heap & index | Sibling/page-level key ordering invariants, optional `heapallindexed` (every live heap tuple exists in index), optional `checkunique`. Does **not** check parent/child page invariants. | Online-safe; blocks only `ACCESS EXCLUSIVE` DDL (like `VACUUM FULL`, `ALTER TABLE`). |
+| `bt_index_parent_check(index, heapallindexed, rootdescend, checkunique)` | `ShareLock` on heap & index | All `bt_index_check` invariants **plus** parent/child downlink consistency and optional `rootdescend` (re-finding every tuple from root). | Blocks concurrent writes (`INSERT`/`UPDATE`/`DELETE`) while running; prefer on standbys or maintenance windows. |

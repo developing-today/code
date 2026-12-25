@@ -136,9 +136,14 @@ class FleetFetchD1Test(unittest.TestCase):
             patch.object(fetch, "REPOS", ["unwritten"]),
             patch.object(fetch, "fetch_repo", return_value=(SNAP, [])),
             patch.object(fetch, "now_iso", return_value="now"),
-            patch.object(fetch, "write_sql", side_effect=[
-                RuntimeError(), [{}, {"rows": [[{"type": "text", "value": "now"}]]}],
-            ]) as sql,
+            patch.object(
+                fetch,
+                "write_sql",
+                side_effect=[
+                    RuntimeError(),
+                    [{}, {"rows": [[{"type": "text", "value": "now"}]]}],
+                ],
+            ) as sql,
             patch.object(fetch, "turso_events_append"),
             patch.object(fetch.os, "makedirs"),
             patch("builtins.open"),

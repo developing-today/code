@@ -1470,7 +1470,7 @@ mod tests {
             })
             .unwrap();
         let (rows, watermark, reset) = snapshot(&mut host, reopened);
-        assert!(rows.is_empty());
+        assert_eq!(rows, [] as [crate::graph::live_sub::Row; 0]);
         assert!(reset);
         assert_eq!(watermark.log_seq, after.log_seq);
         assert_eq!(watermark.prev_delta_digest, after.prev_delta_digest);

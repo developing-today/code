@@ -103,7 +103,7 @@ fn is_opaque_ref(s: &str) -> bool {
 /// A component that goes into a line of a canonical form: printable
 /// ASCII, no line breaks, not empty.
 fn is_line_safe(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| (0x20..0x7f).contains(&b))
+    !s.trim().is_empty() && s.bytes().all(|b| (0x20..0x7f).contains(&b))
 }
 
 fn is_sha256_hex(s: &str) -> bool {
@@ -365,6 +365,11 @@ impl HistoryRecord {
     /// the rotated value's item).
     pub fn with_replacement(mut self, replacement: NativeBinding) -> Result<Self, HistoryError> {
         check_binding(&replacement)?;
+        if replacement == self.source {
+            return Err(HistoryError::Schema(
+                "replacement binding must differ from source binding",
+            ));
+        }
         self.replacement = Some(replacement);
         Ok(self)
     }
@@ -549,6 +554,23 @@ impl ProtectedHistoryReceipt {
         copy_digest: &str,
         snapshot: &EncryptedArtifactRef,
     ) -> Result<ProtectedHistoryReceipt, HistoryError> {
+        if !is_opaque_ref(history_id.as_str()) {
+            return Err(HistoryError::Schema(
+                "receipt history_id must be an opaque reference",
+            ));
+        }
+        if !is_opaque_ref(destination) {
+            return Err(HistoryError::Schema(
+                "receipt destination must be an opaque reference",
+            ));
+        }
+        check_binding(binding)?;
+        if !is_line_safe(copy_digest) {
+            return Err(HistoryError::Schema(
+                "receipt copy_digest must be non-blank printable ASCII",
+            ));
+        }
+        check_artifact(snapshot)?;
         let nonce = nonces.next_nonce().map_err(|e| HistoryError::Nonce(e.0))?;
         let aad = Self::canonical(
             history_id,
@@ -885,16 +907,16 @@ impl<'a> HistoryMirror<'a> {
         }
         let mut meta = EventMeta {
             evidence_refs: vec![format!(
-            "artifact:{}",
-            snapshot
-                .artifact_id
-                .chars()
-                .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') {
-                    c
-                } else {
-                    '-'
-                })
-                .collect::<String>()
+                "artifact:{}",
+                snapshot
+                    .artifact_id
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') {
+                        c
+                    } else {
+                        '-'
+                    })
+                    .collect::<String>()
             )],
             ..Default::default()
         };
@@ -1292,6 +1314,11 @@ pub fn plan_additive_repair(
             "receipt is not the incident's copy",
         ));
     }
+    if receipt.copy_digest != incident.expected_digest {
+        return Err(HistoryError::RepairMismatch(
+            "receipt copy_digest does not match incident expected_digest",
+        ));
+    }
     receipt.authenticate(key)?;
     match record.prior() {
         PriorValue::Recoverable(a) if *a == receipt.snapshot => {}
@@ -1519,5 +1546,142 @@ impl HistoryPort for FakeHistoryReplica {
                 binding: c.binding.clone(),
                 field_catalog_digest: history_copy_digest(item, &c.destination, &c.snapshot),
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reconcile::contract::ARTIFACT_CIPHER_NAME;
+    use crate::reconcile::contract::PortError;
+
+    struct FixedNonce([u8; 12]);
+    impl NonceSource for FixedNonce {
+        fn next_nonce(&self) -> Result<[u8; 12], PortError> {
+            Ok(self.0)
+        }
+    }
+
+    fn sample_artifact() -> EncryptedArtifactRef {
+        EncryptedArtifactRef {
+            artifact_id: "art-1".to_string(),
+            ciphertext_sha256: "a".repeat(64),
+            cipher: ARTIFACT_CIPHER_NAME,
+        }
+    }
+
+    fn sample_record() -> HistoryRecord {
+        HistoryRecord::new(
+            LogicalId::new("item.hist"),
+            HistoryReason::RetiredSuperseded,
+            HistoryDate::parse("2026-12-23").expect("date"),
+            NativeBinding::new(NativeId::new("nat-1"), Revision::new("r1")),
+            PriorValue::Recoverable(sample_artifact()),
+        )
+        .expect("record")
+    }
+
+    #[test]
+    fn rejects_whitespace_only_binding_and_self_replacement() {
+        let err = HistoryRecord::new(
+            LogicalId::new("item.hist"),
+            HistoryReason::RetiredSuperseded,
+            HistoryDate::parse("2026-12-23").expect("date"),
+            NativeBinding::new(NativeId::new("   "), Revision::new("r1")),
+            PriorValue::Unrecoverable,
+        )
+        .expect_err("blank native_id must fail");
+        assert!(matches!(err, HistoryError::Schema(_)));
+
+        let rec = sample_record();
+        let src = rec.source().clone();
+        let err = rec
+            .with_replacement(src)
+            .expect_err("self-replacement must fail");
+        assert!(matches!(err, HistoryError::Schema(_)));
+    }
+
+    #[test]
+    fn receipt_seal_rejects_newline_destination_and_blank_digest() {
+        let key = ReceiptKey::new(1, [7u8; 32]);
+        let nonces = FixedNonce([1u8; 12]);
+        let rec = sample_record();
+        let hid = rec.history_id();
+        let binding = rec.source().clone();
+        let art = sample_artifact();
+
+        let err = ProtectedHistoryReceipt::seal(
+            &key,
+            &nonces,
+            &hid,
+            "dest\ninjected:1",
+            &binding,
+            &"b".repeat(64),
+            &art,
+        )
+        .expect_err("newline destination must fail");
+        assert!(matches!(err, HistoryError::Schema(_)));
+
+        let err = ProtectedHistoryReceipt::seal(&key, &nonces, &hid, "dest-a", &binding, "   ", &art)
+            .expect_err("blank copy_digest must fail");
+        assert!(matches!(err, HistoryError::Schema(_)));
+    }
+
+    #[test]
+    fn plan_additive_repair_rejects_blank_reviewer_and_digest_mismatch() {
+        let key = ReceiptKey::new(1, [9u8; 32]);
+        let nonces = FixedNonce([2u8; 12]);
+        let rec = sample_record();
+        let hid = rec.history_id();
+        let art = sample_artifact();
+        let expected = history_copy_digest(&hid, "dest-a", &art);
+        let receipt = ProtectedHistoryReceipt::seal(
+            &key,
+            &nonces,
+            &hid,
+            "dest-a",
+            rec.source(),
+            &expected,
+            &art,
+        )
+        .expect("seal");
+        let incident = IntegrityIncident {
+            history_id: hid.clone(),
+            destination: "dest-a".to_string(),
+            kind: IncidentKind::Tampered,
+            expected_digest: expected,
+            observed: None,
+        };
+        let repair_date = HistoryDate::parse("2026-12-23").expect("date");
+        let blank_review = ReviewedRepair {
+            reviewer: "   ".to_string(),
+            history_id: hid.clone(),
+            destination: "dest-a".to_string(),
+        };
+        assert_eq!(
+            plan_additive_repair(&rec, &incident, &receipt, &key, Some(&blank_review), repair_date),
+            Err(HistoryError::RepairNeedsReview)
+        );
+
+        let mismatched_incident = IntegrityIncident {
+            expected_digest: "0".repeat(64),
+            ..incident
+        };
+        let good_review = ReviewedRepair {
+            reviewer: "alice".to_string(),
+            history_id: hid,
+            destination: "dest-a".to_string(),
+        };
+        assert!(matches!(
+            plan_additive_repair(
+                &rec,
+                &mismatched_incident,
+                &receipt,
+                &key,
+                Some(&good_review),
+                repair_date
+            ),
+            Err(HistoryError::RepairMismatch(_))
+        ));
     }
 }

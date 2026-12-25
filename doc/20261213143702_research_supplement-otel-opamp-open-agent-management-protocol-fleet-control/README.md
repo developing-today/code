@@ -41,3 +41,7 @@ This supplement synthesizes the fleet management protocol, capability model, and
 
 - [Open Agent Management Protocol (OpAMP) Specification -- OpenTelemetry](https://opentelemetry.io/docs/specs/opamp/)
 - [Collector Management -- OpenTelemetry Documentation](https://opentelemetry.io/docs/collector/management/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Opening inbound firewall ports on thousands of hosts | Attempting push-based SSH/API agent management into private subnets | Use OpAMP's outbound client-initiated WebSocket or HTTP polling connections to the central OpAMP Server |
+| Unmonitored Collector OOMs or queue drops | Relying solely on OpAMP heartbeats without observing pipeline backpressure | Configure OpAMP-managed agents to emit their own OTLP health and pipeline backpressure metrics |

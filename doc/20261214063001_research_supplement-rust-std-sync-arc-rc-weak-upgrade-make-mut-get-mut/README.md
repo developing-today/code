@@ -42,3 +42,8 @@ Because shared references in Rust disallow direct aliasing mutation, `Arc<T>` do
 
 - [Arc in `std::sync` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/sync/struct.Arc.html)
 - [Cow in `std::borrow` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/borrow/enum.Cow.html)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Unexpected heap clone on hot path | Calling `Arc::make_mut` while another thread or cache still holds a clone of the `Arc` | Use `Arc::get_mut` when uniqueness is an invariant, or inspect sharing lifetimes before relying on `make_mut` |
+| Unnecessary lock contention on read-mostly snapshots | Wrapping immutable configuration snapshots in `Arc<Mutex<T>>` instead of swapping `Arc<T>` / using `Arc::make_mut` | Share immutable snapshots via `Arc<T>` and clone-on-write only during rare config updates |
+| Build failure on `no_std` targets without pointer atomics | Importing `alloc::sync::Arc` unconditionally on 16-bit/thumbv6m targets | Guard `Arc` usage with `#[cfg(target_has_atomic = "ptr")]` in `no_std` crates |

@@ -8,7 +8,7 @@ import rng.Rng
 # head when one or two of its eight neighbours are heads. Cells are row-major
 # indices; the board is a byte list (0 empty, 1 conductor, 2 head, 3 tail).
 
-Command : [Reset, Step(U64), Paint(U64, U8), Line(U64, U64), Cycle(U64), Probe(U64), Load(U64), Invalid]
+Command : [Reset, Step(U64), Paint(U64, U8), Line(U64, U64), Cycle(U64), Probe(U64), Load(U64), Next, Invalid]
 
 Model : {
     seed : U64,
@@ -57,7 +57,7 @@ trace_limit : U64
 trace_limit = 48
 
 help_line : Str
-help_line = "step [n], wire|head|tail|erase X Y, line X1 Y1 X2 Y2, probe X Y, load blank|wire|clock|diode, reset"
+help_line = "[Step] [Step 10] [Next] [Reset]  step [n], wire|head|tail|erase X Y, line X1 Y1 X2 Y2, probe X Y, load blank|wire|clock|diode, next, reset"
 
 ## Presets: a name, its rows ('.' empty, '#' conductor, 'H' head, 't' tail)
 ## and the cell the probe starts on.
@@ -121,6 +121,7 @@ update = |model, _player, raw| {
         Cycle(index) => paint(model, index, (cell_at(model.cells, index) + 1) % 4)
         Probe(index) => if index == model.probe { model } else { { ..model, probe: index, trace: [] } }
         Load(index) => load_preset(model, index)
+        Next => load_preset(model, (model.preset + 1) % List.len(presets))
         Invalid => model
     }
     command = canonical(raw)
@@ -141,6 +142,7 @@ canonical = |raw| match parse_command(raw) {
     Cycle(index) => "cycle ${xy(index)}"
     Probe(index) => "probe ${xy(index)}"
     Load(index) => "load ${(List.get(presets, index) ?? { name: "blank", rows: [], probe: no_probe }).name}"
+    Next => "next"
     Invalid => ""
 }
 
@@ -185,6 +187,8 @@ parse_command = |raw| {
                 Ok(found) => Load(found.i)
                 Err(_) => Invalid
             }
+        } else if text == "next" {
+            Next
         } else if text == "clear" {
             Load(0)
         } else {
@@ -333,11 +337,33 @@ hash = |model| {
     List.fold(pairs, Rng.step(U64.bitwise_xor(model.tick, 6364136223846793005)), |h, word| Rng.step(U64.bitwise_xor(h, word)))
 }
 
+## Pulses the probe has seen in its trace window.
+pulses : Model -> U64
+pulses = |model| List.count_if(model.trace, |cell| cell == 2)
+
+## Every preset is a challenge with a clear goal.
+goal_text : Model -> Str
+goal_text = |model|
+    if model.preset == 0 { "Goal: build 20+ wire with an electron running" }
+    else if model.preset == 2 { "Goal: clock 3 pulses past the probe (${pulses(model).to_str()}/3)" }
+    else { "Goal: deliver an electron to the probe (${pulses(model).to_str()}/1)" }
+
+goal_met : Model -> Bool
+goal_met = |model|
+    if model.preset == 0 { count_cells(model, 1) >= 20 and count_cells(model, 2) >= 1 }
+    else if model.preset == 2 { pulses(model) >= 3 }
+    else { pulses(model) >= 1 }
+
+## 150 a pulse, 2 a wire cell, 500 for the goal.
+score : Model -> U64
+score = |model| 150 * pulses(model) + 2 * count_cells(model, 1) + (if goal_met(model) { 500 } else { 0 })
+
 view : Model -> Str
 view = |model| {
-    header = "WIREWORLD LAB  seed=${model.seed.to_str()}  ${preset_name(model)}  tick ${model.tick.to_str()}"
+    header = "WIREWORLD LAB  seed=${model.seed.to_str()}  ${preset_name(model)}  tick ${model.tick.to_str()}  ${score(model).to_str()} pts"
     counts = "Heads ${count_cells(model, 2).to_str()} · Tails ${count_cells(model, 3).to_str()} · Wire ${count_cells(model, 1).to_str()}"
-    "${header}\n${Str.join_with(board_rows(model), "\n")}\n${counts}\n${probe_text(model)}\n${help_line}"
+    goal = if goal_met(model) { "${goal_text(model)}  GOAL! Next challenge with next." } else { goal_text(model) }
+    "${header}\n${Str.join_with(board_rows(model), "\n")}\n${counts}\n${probe_text(model)}\n${goal}\n${help_line}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -372,11 +398,13 @@ records = |model| {
         { key: "trace", value: RocJson.String(trace_text(model)) },
         { key: "hash", value: RocJson.String(hash(model).to_str()) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
+        { key: "pulses", value: RocJson.Number(pulses(model).to_str()) },
         { key: "app_result", value: RocJson.Object([
             { key: "app_id", value: RocJson.String("wireworld-lab") },
             { key: "result_kind", value: RocJson.String("sandbox") },
             { key: "players", value: RocJson.Array([RocJson.String("player")]) },
-            { key: "outcome", value: RocJson.String("in_progress") },
+            { key: "outcome", value: RocJson.String(if goal_met(model) { "won" } else { "in_progress" }) },
             { key: "summary", value: RocJson.String("tick ${model.tick.to_str()}, ${count_cells(model, 2).to_str()} electrons") },
         ]) },
     ]), "{}")
@@ -388,7 +416,7 @@ snapshot : Model -> Str
 snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "history", value: RocJson.Array(List.map(model.history, |step| RocJson.String(step))) },
+    { key: "history", value: RocJson.from_strings(model.history) },
     { key: "tick", value: RocJson.Number(model.tick.to_str()) },
     { key: "board", value: RocJson.String(Str.join_with(board_rows(model), "")) },
     { key: "hash", value: RocJson.String(hash(model).to_str()) },
@@ -534,3 +562,8 @@ expect update(List.fold(script, init(3), |m, cmd| update(m, 0, cmd)), 0, "reset"
 expect restore("not json") == init(0)
 expect restore("{\"version\":1,\"seed\":2,\"history\":[],\"tick\":0,\"board\":\"\",\"hash\":\"0\"}") == init(0)
 expect restore(snapshot(init(2))) == init(2) and init(2) != init(0)
+# Challenges: goals, score, next preset.
+expect goal_met(run(load("wire"), 19)) and score(run(load("wire"), 19)) >= 650
+expect goal_met(run(load("clock"), 47)) and !goal_met(run(load("clock"), 20))
+expect update(load("wire"), 0, "next").preset == 2 and restore(snapshot(update(load("wire"), 0, "next"))) == update(load("wire"), 0, "next")
+expect Str.contains(view(run(load("wire"), 19)), "GOAL!")

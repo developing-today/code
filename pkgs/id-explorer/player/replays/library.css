@@ -12,7 +12,8 @@ body {
 main {
   max-width: 46rem;
   margin: auto;
-  padding: clamp(1rem, 4vw, 2rem);
+  padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+    max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
   overflow-wrap: anywhere;
 }
 h1 {
@@ -26,6 +27,22 @@ p {
 a,
 summary {
   color: #83edd4;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+.replay-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+.replay-nav a {
+  padding-inline: 0.6rem;
+  border: 1px solid #354b5f;
+  border-radius: 0.55rem;
+  text-decoration: none;
+  font-weight: 600;
 }
 button,
 summary,
@@ -102,4 +119,30 @@ pre {
 #notice,
 .replay-status {
   color: #b9ccd9;
+}
+
+/* Keep the replay library's dark chrome and links readable when community/appearance.css
+   is injected after library.css with a light Launchpad theme (paper, meadow, sky, ink). */
+html[data-id-theme][data-id-theme] {
+  color-scheme: dark;
+  --border: #314054;
+  --surface: #151e2c;
+  --surface-2: #1b293c;
+  --text: #ebf4fb;
+  --muted: #b9ccd9;
+  --accent: #83edd4;
+  background-color: #0d1823;
+  color: #ebf4fb;
+}
+html[data-id-theme][data-id-theme] body {
+  background-color: #0d1823;
+  color: #ebf4fb;
+}
+html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *),
+html[data-id-theme][data-id-theme] body summary {
+  color: #83edd4;
+}
+html[data-id-theme][data-id-theme] body :focus-visible {
+  outline: 3px solid #ffc762;
+  outline-offset: 3px;
 }

@@ -28,7 +28,7 @@ fn dropped_tags_are_sorted_and_exact_across_rungs() {
     };
 
     let r_rich = plan.resolve(Rung::Rich, &source_tags, &[]).unwrap();
-    assert!(r_rich.dropped_tags.is_empty());
+    assert_eq!(r_rich.dropped_tags, [] as [std::string::String; 0]);
 
     let r_static = plan.resolve(Rung::Static, &source_tags, &[]).unwrap();
     assert_eq!(r_static.dropped_tags, vec!["a.first", "z.last"]);

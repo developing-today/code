@@ -35,3 +35,4 @@ Linux filesystems enforce `-o context=` on the **first mount** of a volume; bind
 - [Kubernetes KEP-1710: Speed up SELinux volume relabeling using mounts](https://github.com/kubernetes/enhancements/blob/master/keps/sig-storage/1710-selinux-relabeling/README.md)
 - [Kubernetes Blog (2026): SELinux Volume Label Changes goes GA](https://kubernetes.io/blog/2026/04/22/breaking-changes-in-selinux-volume-labeling/)
 - [Kubernetes Blog (2023): Kubernetes 1.27 Efficient SELinux volume relabeling (Beta)](https://kubernetes.io/blog/2023/04/18/kubernetes-1-27-efficient-selinux-relabeling-beta/)
+**KEP-1710** (*Speed up SELinux volume relabeling using mounts*) eliminates recursive traversal by mounting eligible volumes with the `-o context=<SELinux label>` mount option, applying the SELinux label across the entire mount in **O(1) constant time**.

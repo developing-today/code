@@ -95,12 +95,6 @@ max_path = 1000
 seed_count : U64
 seed_count = 90
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
-
 on_border : U64 -> Bool
 on_border = |i| {
     row = i / cols
@@ -168,7 +162,7 @@ layout_room : U64, U64 -> Layout
 layout_room = |rng, entry| {
     shell = List.map(RocList.indices(cell_count), |i| if (on_border(i) and !(is_door(i))) or i == pick(doors, entry) { wall_c } else { floor_c })
     drawn = List.fold(posts, { rng, cells: shell }, |acc, post| {
-        d = sample(acc.rng, 4)
+        d = Rng.park_miller_sample(acc.rng, 4)
         { rng: d.rng, cells: set_walls(acc.cells, List.map([0, 1, 2], |k| if k == 0 { post } else if k == 1 { step(post, d.index) } else { step(step(post, d.index), d.index) })) }
     })
     way_in = pick(inside, entry)
@@ -192,7 +186,7 @@ place_robots = |cells, at, want, rng, placed, tries| {
     if List.len(placed) >= want or tries >= 400 {
         placed
     } else {
-        d = sample(rng, cell_count)
+        d = Rng.park_miller_sample(rng, cell_count)
         k = d.index
         fits = kind_at(cells, k) == floor_c and !(on_border(k)) and dist(k, at) >= 6 and !(List.any(placed, |p| p == k))
         place_robots(cells, at, want, d.rng, if fits { List.append(placed, k) } else { placed }, tries + 1)
@@ -374,14 +368,29 @@ tick = |m| {
 capped : Model -> Model
 capped = |m| Tape.capped(m, max_path)
 
+canon : Str -> Str
+canon = |key|
+    if key == "up" { "w" }
+    else if key == "left" { "a" }
+    else if key == "down" { "s" }
+    else if key == "right" { "d" }
+    else if key == "fire" { "x" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+update = |m, _pid, raw| {
+    key = canon(raw)
+    if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "next" and m.phase == "won" {
+        fresh = start(m.seed, m.difficulty)
+        capped({ ..fresh, score: m.score, kills: m.kills, path: "${m.path}n" })
+    }
     else if m.phase != "in_progress" { m }
     else if RocCap.is_beat(key) { if m.path == "" { m } else { capped(tick(m)) } }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
     else if key == "w" or key == "a" or key == "s" or key == "d" or key == "x" { capped({ ..m, intent: key, path: "${m.path}${key}" }) }
     else { m }
+}
 
 wants : Model -> Str
 wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 250)
@@ -416,7 +425,7 @@ robots_left = |m| List.len(List.keep_if(m.robots, |r| r != gone))
 ## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str
 notice = |m|
-    if m.phase == "won" { "Out of the third room! Reset to play again." }
+    if m.phase == "won" { "Out of the third room! Type 'next' to run it again keeping score, or reset." }
     else if m.phase == "lost" and Str.count_utf8_bytes(m.path) >= max_path { "Out of moves. Reset to retry." }
     else if m.phase == "lost" and m.alive { "Time is up. Reset to retry." }
     else if m.phase == "lost" { "Zapped. Reset to retry." }
@@ -429,7 +438,7 @@ view = |m| {
     shown = if m.room >= rooms_to_win { rooms_to_win } else { m.room + 1 }
     otto = if m.otto != gone { "Otto is in" } else if m.rbeats >= budget(m.difficulty) { "Otto is due" } else { "Otto in ${(budget(m.difficulty) - m.rbeats).to_str()}" }
     status = "Beat ${m.beats.to_str()}  Robots left ${robots_left(m).to_str()}  ${otto}"
-    hint = if m.path == "" { "WASD step  X fire  V level before play" } else { "WASD step  X fire" }
+    hint = "[^ up] [< left] [v down] [> right] [FIRE fire] [Reset reset]"
     "BERZERK ROOMS  ${level(m)}  Room ${shown.to_str()} of ${rooms_to_win.to_str()}  ${m.score.to_str()} pts\n${board(m)}\n${status}\n${notice(m)}\n${hint}"
 }
 
@@ -450,7 +459,7 @@ play = |m, keys| Tape.play(m, keys, tape_key)
 
 ## A dot on the tape is a manual tick.
 tape_key : Model, Str -> Model
-tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
+tape_key = |m, key| if key == "." { update(m, 1, "tick") } else if key == "n" { update(m, 1, "next") } else { update(m, 1, key) }
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore rebuilds the rooms and the run.
@@ -520,3 +529,13 @@ expect restore("${snapshot(play(init(0), "d."))}q") == init(0)
 expect restore("BR1104") == init(0) and restore("BR1002") == init(0) and restore("BR1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), route_zero)), "\"outcome\":\"won\"") and Str.contains(records(play(init(0), route_zero)), "\"p1\":1400")
 expect Str.contains(wants(play(init(0), "d")), "time.tick:250") and !(Str.contains(wants(init(0)), "time.tick")) and !(Str.contains(wants(play(init(0), route_zero)), "time.tick"))
+
+expect update(start(0, 1), 1, "reset").difficulty == 1
+expect update(init(0), 1, "up") == update(init(0), 1, "w") and update(init(0), 1, "fire") == update(init(0), 1, "x")
+expect Str.contains(view(init(0)), "[FIRE fire]")
+expect {
+    won = play(init(0), route_zero)
+    again = update(won, 1, "next")
+    won.phase == "won" and again.phase == "in_progress" and again.room == 0 and again.score == won.score
+    and restore(snapshot(again)) == again
+}

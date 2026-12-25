@@ -33,12 +33,12 @@ Each registration under this subspace MUST satisfy three core requirements:
 
 ## 4. Interoperability and Verification Checklist
 
-| Check Area | Normative Expectation |
-| --- | --- |
-| SDP Negotiation | Extension URI negotiated via `a=extmap:<id> urn:ietf:params:rtp-hdrext:sdes:<item>` |
-| Header Framing | Supports both one-byte (<= 16 bytes) and two-byte (<= 255 bytes) RFC 5285 / RFC 8285 forms as needed |
-| RTCP Parity | RTCP SDES reporting remains active as the authoritative fallback and steady-state mechanism |
-| Header Encryption | Apply RFC 6904 SRTP header extension encryption when SDES values are privacy-sensitive |
+| Check Area        | Normative Expectation                                                                                |
+| ----------------- | ---------------------------------------------------------------------------------------------------- |
+| SDP Negotiation   | Extension URI negotiated via `a=extmap:<id> urn:ietf:params:rtp-hdrext:sdes:<item>`                  |
+| Header Framing    | Supports both one-byte (<= 16 bytes) and two-byte (<= 255 bytes) RFC 5285 / RFC 8285 forms as needed |
+| RTCP Parity       | RTCP SDES reporting remains active as the authoritative fallback and steady-state mechanism          |
+| Header Encryption | Apply RFC 6904 SRTP header extension encryption when SDES values are privacy-sensitive               |
 
 ## 5. References
 

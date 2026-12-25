@@ -3,6 +3,7 @@ import orb.Drop
 import orb.Game as OrbGame
 import replay.Overlay
 import lib.RocText
+import lib.RocJson
 
 ## Deterministic Suika-style integer-board physics drop and merge puzzle.
 ## Wraps id-orb-merge (Contact, Drop, Game) for exact circle geometry, landing,
@@ -228,7 +229,9 @@ ascii_lower = |raw| {
 
 update : Model, U64, Str -> Model
 update = |m, _dt, raw| {
-    if raw == " " {
+    if Str.starts_with(raw, "{") {
+        button(m, raw)
+    } else if raw == " " {
         do_drop(m, m.aim_x, "drop")
     } else {
         trimmed = Str.trim(raw)
@@ -254,6 +257,40 @@ update = |m, _dt, raw| {
             ["look"] => { ..m, inspect: "", notice: "Aim x=${m.aim_x.to_str()} (col ${aim_col_of(m.aim_x).to_str()})." }
             _ => { ..m, notice: "Unknown command. Type 'help' for controls." }
         }
+    }
+}
+
+# On-screen buttons: clicking the board/aim row aims at that column;
+# the bottom row maps to the same commands as typing, so button play
+# logs (and replays) identically. Inspect views end with a [back]
+# button so pointer-only players are never trapped in help/legend.
+button : Model, Str -> Model
+button = |m, raw| {
+    match RocJson.decode(raw) {
+        Ok(doc) => {
+            is_click = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release" and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
+            x = RocJson.get_number_u64_or(doc, "x", 255)
+            y = RocJson.get_number_u64_or(doc, "y", 255)
+            if !is_click {
+                m
+            } else if m.inspect != "" and m.inspect != "records" {
+                last = List.len(Str.split_on(view(m), "\n")) - 1
+                if y == last and x < 8 { { ..m, inspect: "", notice: "Returned to board." } } else { m }
+            } else if y >= 2 and y <= 17 and x >= 1 and x <= 40 {
+                update(m, 1, "x ${((x - 1) * 20).to_str()}")
+            } else if y == 21 {
+                cmd = if x < 8 { "left" }
+                    else if x < 16 { "right" }
+                    else if x < 25 { "drop" }
+                    else if x < 34 { "scout" }
+                    else if x < 42 { "next" }
+                    else if x < 50 { "help" }
+                    else if x < 59 { "reset" }
+                    else { "" }
+                if cmd == "" { m } else { update(m, 1, cmd) }
+            } else { m }
+        }
+        Err(_) => m
     }
 }
 
@@ -656,6 +693,7 @@ do_drop = |m, drop_x, canonical_cmd| {
                         combo_txt = if next_combo > 1 { " (combo x${next_combo.to_str()})" } else { "" }
                         target_txt = if prog.bonus > 0 { " TARGET! +${prog.bonus.to_str()}!" } else { "" }
                         danger_tag = if danger { " [DANGER]" } else { "" }
+                        win_tag = if phase == "won" { " NOVA! You win - keep merging for score or reset." } else { "" }
                         {
                             ..m,
                             core: settled_core,
@@ -677,7 +715,7 @@ do_drop = |m, drop_x, canonical_cmd| {
                             current_frames: List.append(m.current_frames, frame),
                             command_log: log_cmd(m, canonical_cmd),
                             inspect: "",
-                            notice: "MERGE${chain_txt} -> T${extra.highest_merged_tier.to_str()} +${drop_points.to_str()}${combo_txt}.${target_txt}${danger_tag}",
+                            notice: "MERGE${chain_txt} -> T${extra.highest_merged_tier.to_str()} +${drop_points.to_str()}${combo_txt}.${target_txt}${danger_tag}${win_tag}",
                         }
                     }
                 }
@@ -860,7 +898,8 @@ view_main = |m| {
     sides = side_lines(m)
     board_rows_list = List.map_with_index(List.repeat(0.U64, board_rows), |_, row| {
         cells = List.map_with_index(List.repeat(0.U64, board_cols), |_, col| {
-            glyph_at(m.core.orbs, col * 20 + 10, row * 60 + 30, row)
+            glyph = glyph_at(m.core.orbs, col * 20 + 10, row * 60 + 30, row)
+            if glyph == "." and col == clamp_u64(m.aim_x / 20, 0, board_cols - 1) { ":" } else { glyph }
         })
         left = "|${Str.join_with(cells, "")}|"
         right = List.get(sides, row + 1) ?? ""
@@ -870,9 +909,10 @@ view_main = |m| {
     header = header_line(m)
     notice_line = clip_78("> ${m.notice}")
     hint = "Cmd: a/d | col <0-20> | drop | scout | next | orbs | trace | reset | help"
+    buttons = "[< aim]  [aim >]  [DROP]  [scout]  [next]  [help]  [reset]"
     all_lines = List.concat(
         [header, border, aim_full],
-        List.concat(board_rows_list, [border, notice_line, hint]),
+        List.concat(board_rows_list, [border, notice_line, hint, buttons]),
     )
     Str.join_with(all_lines, "\n")
 }
@@ -896,6 +936,7 @@ view_help = |m| {
         "  reset | retry         Archive run to replay & restart seed",
         "  records | legend      Toggle JSON export or tier legend",
         "  help | look           Toggle help or return to board",
+        "[back]",
     ]
     Str.join_with(List.map(lines, clip_78), "\n")
 }
@@ -914,6 +955,7 @@ view_legend = |m| {
         "Danger:  dashed line at y<=180; blocked drop ends run.",
         "Target:  reaches T4 -> T10, +target*25 bonus per goal.",
         "Type 'legend' to close.",
+        "[back]",
     ]
     Str.join_with(List.map(lines, clip_78), "\n")
 }
@@ -930,7 +972,7 @@ view_orbs = |m| {
     }
     lines = List.concat(
         [header_line(m), "--- ORBS (${List.len(m.core.orbs).to_str()}/64) ---"],
-        List.append(orb_lines, "Type 'orbs' to close."),
+        List.concat(orb_lines, ["Type 'orbs' to close.", "[back]"]),
     )
     Str.join_with(List.map(lines, clip_78), "\n")
 }
@@ -960,7 +1002,7 @@ view_trace = |m| {
     }
     lines = List.concat(
         [header_line(m), "--- REPLAY OVERLAY TRACE (dur=${dur.to_str()}) ---"],
-        List.concat(att_lines, List.concat(marker_lines, ["Type 'trace' to close; 'records' for JSON."])),
+        List.concat(att_lines, List.concat(marker_lines, ["Type 'trace' to close; 'records' for JSON.", "[back]"])),
     )
     Str.join_with(List.map(lines, clip_78), "\n")
 }
@@ -1486,4 +1528,24 @@ expect {
     })
     capped = resolve_chain([at_orb(1, 10, 400, 400), at_orb(2, 10, 400, 400)], max_chain_steps, 0, 0, 0, 1)
     radii_ok and capped.steps == 0 and List.len(capped.orbs) == 2
+}
+
+# 37. On-screen buttons: board click aims, bottom row drops/resets
+# exactly like typing, help opens and [back] returns; other clicks
+# do nothing. Button play snapshots/restores identically.
+click_at : Str, Str -> Str
+click_at = |x, y| "{\"button\":\"primary\",\"environment\":\"android\",\"event\":\"release\",\"held_duration_ms\":100,\"is_click\":true,\"pointer_id\":0,\"type\":\"pointer\",\"x\":${x},\"y\":${y}}"
+
+expect update(init(0), 1, click_at("11", "5")).aim_x == 200
+expect same_model(update(init(0), 1, click_at("20", "21")), update(init(0), 1, "drop"))
+expect {
+    helped = update(init(0), 1, click_at("45", "21"))
+    last = List.len(Str.split_on(view(helped), "\n")) - 1
+    helped.inspect == "help" and update(helped, 1, click_at("2", last.to_str())).inspect == ""
+}
+expect same_model(update(init(0), 1, click_at("2", "0")), init(0))
+expect Str.contains(view(init(0)), "[DROP]")
+expect {
+    clicked = update(update(init(0), 1, click_at("11", "5")), 1, click_at("20", "21"))
+    same_model(restore(snapshot(clicked)), clicked)
 }

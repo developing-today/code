@@ -1,4 +1,5 @@
 """Overflow-profile audit tests (#27331)."""
+
 import importlib.util
 import tempfile
 import unittest
@@ -48,11 +49,13 @@ class AuditTest(unittest.TestCase):
         self.assertTrue(any("overflow-checks = false" in n for n in notes))
 
     def test_examples_excluded_and_inherits_noted(self):
-        violations, notes = self.audit({
-            "examples/x/Cargo.toml": "[profile.release]\nopt-level = 3\n",
-            "Cargo.toml": "[profile.release]\noverflow-checks = true\n"
-                          "[profile.ci]\ninherits = \"release\"\n",
-        })
+        violations, notes = self.audit(
+            {
+                "examples/x/Cargo.toml": "[profile.release]\nopt-level = 3\n",
+                "Cargo.toml": "[profile.release]\noverflow-checks = true\n"
+                '[profile.ci]\ninherits = "release"\n',
+            }
+        )
         self.assertEqual(violations, [])
         self.assertTrue(any("inherits release" in n for n in notes))
 

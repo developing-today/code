@@ -25,11 +25,11 @@ This utility integrates `id-utility-kit` (`util.Workspace`) for presets, history
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "bill-split"`, `version = "0.1.0"`, web adapter route `/bill-split`):
+Declared in `app.toml` (`id = "bill-split"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, web adapter route `/bill-split`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/bill-split-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"` and defines 16 `expect` checks)
 
 ## Checks
 

@@ -22,10 +22,15 @@ there are no suits and no tiebreaks within a hand.
 ## Controls
 
 The same lowercase keys work across all 8 platforms declared in `app.toml`
-(`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`,
-`roc-gemini`, `roc-telnet`, and `roc-ssh`; `default_surface = "text"`,
-`line_mode = true`, web route `/poker-dice`, bundle
-`web/poker-dice-web.wasm`). Stdio takes
+(`id = "poker-dice"`, `version = "0.1.0"`, `primary_genre = "dice"`,
+`genres = ["dice", "push-your-luck"]`, `[program]` `kind = "roc-world"`,
+`source = "program/"`, `[interfaces.web]` `mode = "adapter"`,
+`route = "/poker-dice"`; `roc-world`, `roc-web-wasm`, `roc-stdio`,
+`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`;
+`default_surface = "text"`, `line_mode = true`,
+`wasm_bundle = "web/poker-dice-web.wasm"`). In `game/Game.roc`, `wants`
+returns `{"v":1,"subscribe":[],"requests":[]}` and 24 inline `expect`
+checks verify the rules and snapshot replay. Stdio takes
 one command per line and also accepts `records` to print the JSON records
 projection.
 

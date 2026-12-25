@@ -34,11 +34,7 @@ fn catalog_names() -> Vec<String> {
         .collect()
 }
 
-fn make_resolved_record(
-    reqs: &[String],
-    declared_only: bool,
-    platform: &str,
-) -> ResolutionRecord {
+fn make_resolved_record(reqs: &[String], declared_only: bool, platform: &str) -> ResolutionRecord {
     ResolutionRecord {
         importing_world: "world-alpha".to_owned(),
         library_name: "lib-example".to_owned(),

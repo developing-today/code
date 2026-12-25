@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Validate storage and sync trade-offs for large `id` / `fleet` content-addressed stores:
+
 1. **Crash-Safe Bitfield Resumption**: Measure cold-start resume latency on multi-GB partial blobs using 16 KiB `bao-tree` outboards plus persisted `.bitfield` files vs. full BLAKE3 re-verification.
 2. **Willow'25 over Iroh**: Prototype 3D `(subspace, path, timestamp)` range reconciliation over Iroh QUIC streams without depending on Earthstar 11's discovery layer.

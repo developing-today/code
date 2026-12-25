@@ -1,8 +1,8 @@
 # Research Supplement: IETF RFC 5764 -- DTLS-SRTP Key Establishment
 
 - **Batch / Cells**: `21513-b638` (Track C: `C844-C846`)
-- **Primary Source**: D. McGrew and E. Rescorla, *Datagram Transport Layer Security (DTLS) Extension to Establish Keys for the Secure Real-time Transport Protocol (SRTP)*, IETF RFC 5764 (Proposed Standard, May 2010) -- https://www.rfc-editor.org/info/rfc5764/
-- **Related Update**: M. Petit-Huguenin and G. Salgueiro, *Multiplexing Scheme Updates for Secure Real-time Transport Protocol (SRTP) Extension for Datagram Transport Layer Security (DTLS)* (RFC 7983)
+- **Primary Source**: D. McGrew and E. Rescorla, _Datagram Transport Layer Security (DTLS) Extension to Establish Keys for the Secure Real-time Transport Protocol (SRTP)_, IETF RFC 5764 (Proposed Standard, May 2010) -- https://www.rfc-editor.org/info/rfc5764/
+- **Related Update**: M. Petit-Huguenin and G. Salgueiro, _Multiplexing Scheme Updates for Secure Real-time Transport Protocol (SRTP) Extension for Datagram Transport Layer Security (DTLS)_ (RFC 7983)
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Architecture and Handshake (`use_srtp`)

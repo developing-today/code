@@ -34,3 +34,4 @@ To guarantee deterministic digest computation across heterogeneous DNS implement
   2. Verify `SIMPLE` digest computation excludes apex `ZONEMD` records and `RRSIG(ZONEMD)` while including `SOA`, glue, and other `RRSIG`s, producing identical digests regardless of input zone-file record ordering.
   3. Verify a zone containing two `ZONEMD` records with identical `(Scheme, Hash Algorithm)` is rejected as malformed per RFC 8976 Section 2.2.
   4. Verify deleting or altering a single delegation `NS` or glue `A`/`AAAA` record causes `ZONEMD` digest verification to fail.
+- **Primary Source**: D. Wessels, P. Barber, M. Weinberg, and W. Kumari, *Message Digest for DNS Zones*, RFC 8976 -- https://www.rfc-editor.org/rfc/rfc8976

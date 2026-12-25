@@ -83,9 +83,6 @@ stdio_view = |model| sanitize_ascii_lines(Panel.text(panel(model)), 78)
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 init : U64 -> Model
 init = |_seed| {
     params: Err(Empty),
@@ -105,7 +102,7 @@ example = |model| apply(model, ["charge", "60", "20", "80", "7.4", "30", "5"])
 apply : Model, List(Str) -> Model
 apply = |model, words| match try_workspace(model, words) {
     Ok(next) => next
-    Err(NotWorkspace) => match arg(words, 0) {
+    Err(NotWorkspace) => match Commands.arg(words, 0) {
         "charge" => apply_charge(model, words)
         "need" => apply_need(model, words)
         "charger" => apply_charger(model, words)
@@ -115,13 +112,13 @@ apply = |model, words| match try_workspace(model, words) {
 
 parse_charge : List(Str) -> Try(ChargeParams, Str)
 parse_charge = |words| {
-    battery = Portions.amount(arg(words, 1), 1)
-    from_pct = Portions.amount(arg(words, 2), 0)
-    to_pct = Portions.amount(arg(words, 3), 0)
-    kw = Portions.amount(arg(words, 4), 1)
-    tariff = Portions.amount(arg(words, 5), 0)
-    efficiency = Portions.amount(arg(words, 6), 1)
-    if arg(words, 0) != "charge" or List.len(words) != 7 {
+    battery = Portions.amount(Commands.arg(words, 1), 1)
+    from_pct = Portions.amount(Commands.arg(words, 2), 0)
+    to_pct = Portions.amount(Commands.arg(words, 3), 0)
+    kw = Portions.amount(Commands.arg(words, 4), 1)
+    tariff = Portions.amount(Commands.arg(words, 5), 0)
+    efficiency = Portions.amount(Commands.arg(words, 6), 1)
+    if Commands.arg(words, 0) != "charge" or List.len(words) != 7 {
         Err("Enter charge, then battery kWh, from and to percent, charger kW, tariff cents per kWh and km per kWh.")
     } else if battery == Portions.invalid or battery < 1 or battery > 10000 {
         Err("Enter a battery size above 0 and at most 1000 kWh, up to one decimal place.")
@@ -164,9 +161,9 @@ apply_charge = |model, words| match parse_charge(words) {
 apply_need : Model, List(Str) -> Model
 apply_need = |model, words| {
     count = List.len(words)
-    mins = Portions.amount(arg(words, 1), 0)
-    kw = Portions.amount(arg(words, 2), 1)
-    eff = if count == 4 { Portions.amount(arg(words, 3), 0) } else { 100 }
+    mins = Portions.amount(Commands.arg(words, 1), 0)
+    kw = Portions.amount(Commands.arg(words, 2), 1)
+    eff = if count == 4 { Portions.amount(Commands.arg(words, 3), 0) } else { 100 }
     if count < 3 or count > 4 {
         { ..model, ok: Bool.False, message: "Usage: need <minutes> <kw> [eff_pct]" }
     } else if mins == Portions.invalid or mins == 0 or mins > 1000000 {
@@ -196,9 +193,9 @@ apply_need = |model, words| {
 apply_charger : Model, List(Str) -> Model
 apply_charger = |model, words| {
     count = List.len(words)
-    kwh = Portions.amount(arg(words, 1), 1)
-    mins = Portions.amount(arg(words, 2), 0)
-    eff = if count == 4 { Portions.amount(arg(words, 3), 0) } else { 100 }
+    kwh = Portions.amount(Commands.arg(words, 1), 1)
+    mins = Portions.amount(Commands.arg(words, 2), 0)
+    eff = if count == 4 { Portions.amount(Commands.arg(words, 3), 0) } else { 100 }
     if count < 3 or count > 4 {
         { ..model, ok: Bool.False, message: "Usage: charger <kwh> <minutes> [eff_pct]" }
     } else if kwh == Portions.invalid or kwh < 1 or kwh > 10000 {
@@ -237,7 +234,7 @@ load_active_fields = |model, ws, msg| {
 }
 
 try_workspace : Model, List(Str) -> Try(Model, [NotWorkspace])
-try_workspace = |model, words| match arg(words, 0) {
+try_workspace = |model, words| match Commands.arg(words, 0) {
     "preset" => Ok(handle_preset(model, words))
     "presets" =>
         if List.len(words) == 1 {
@@ -248,7 +245,7 @@ try_workspace = |model, words| match arg(words, 0) {
     "history" => Ok(handle_history(model, words))
     "pin" => Ok(handle_pin(model, words))
     "pins" =>
-        if List.len(words) == 2 and arg(words, 1) == "clear" {
+        if List.len(words) == 2 and Commands.arg(words, 1) == "clear" {
             Ok({ ..model, workspace: Workspace.clear_slots(model.workspace), mode: Compare, ok: Bool.True, message: "Cleared pinned comparison slots A and B." })
         } else {
             Ok({ ..model, ok: Bool.False, message: "Usage: pins clear" })
@@ -315,7 +312,7 @@ seed_default_presets = |ws| {
 
 handle_preset : Model, List(Str) -> Model
 handle_preset = |model, words|
-    match arg(words, 1) {
+    match Commands.arg(words, 1) {
         "defaults" =>
             if List.len(words) == 2 {
                 ws = seed_default_presets(model.workspace)
@@ -334,12 +331,12 @@ active_entry_for_pin = |ws| WorkspaceModes.active_entry(ws)
 
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| {
-    slot = arg(words, 1)
+    slot = Commands.arg(words, 1)
     count = List.len(words)
     if (count != 2 and count != 3) or (slot != "a" and slot != "b") {
         { ..model, ok: Bool.False, message: "Usage: pin a [seq] | pin b [seq]" }
     } else if count == 3 {
-        seq = Portions.amount(arg(words, 2), 0)
+        seq = Portions.amount(Commands.arg(words, 2), 0)
         if seq == Portions.invalid or seq == 0 {
             { ..model, ok: Bool.False, message: "Enter a positive history sequence number." }
         } else {

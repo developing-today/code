@@ -39,13 +39,13 @@ Building on our earlier `lane3-b052` comparison against BLIS and Apple Accelerat
 
 ## Design Trade-Offs & Failure Modes
 
-| Failure Mode | Affected Version / Target | Mitigation |
-| --- | --- | --- |
-| `OPENBLAS_CORETYPE` crash on AMD Zen 4/5 (`#6013`) | `0.3.34` on Zen 4/5 | Avoid forcing `OPENBLAS_CORETYPE` on `0.3.34`, cherry-pick `#6013`, or upgrade to `0.3.35` when tagged |
-| Concurrent Level-3 BLAS / Clang macOS C11 races | `< 0.3.34` | Upgrade to `>= 0.3.34`; never pin `0.3.32`/`0.3.33` for multi-threaded Rust/macOS services |
-| Windows LLVM AVX-512 GEMM miscompilation | `< 0.3.33` on Win x86-64 LLVM | Floor at `>= 0.3.33` (`0.3.34` recommended) |
-| Android ARM64 SME illegal instruction / build break | `0.3.34` Android cross-builds | Disable SME (`NO_SME` / `android-exclude-sme.diff`) for generic Android NDK targets |
-| Pure-Rust / Wasm hermetic build complexity | All OpenBLAS versions | Prefer `faer` (pure Rust) for `id`/`Fleet`/Wasm unless LAPACK 3.13 compatibility is mandatory |
+| Failure Mode                                        | Affected Version / Target     | Mitigation                                                                                             |
+| --------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `OPENBLAS_CORETYPE` crash on AMD Zen 4/5 (`#6013`)  | `0.3.34` on Zen 4/5           | Avoid forcing `OPENBLAS_CORETYPE` on `0.3.34`, cherry-pick `#6013`, or upgrade to `0.3.35` when tagged |
+| Concurrent Level-3 BLAS / Clang macOS C11 races     | `< 0.3.34`                    | Upgrade to `>= 0.3.34`; never pin `0.3.32`/`0.3.33` for multi-threaded Rust/macOS services             |
+| Windows LLVM AVX-512 GEMM miscompilation            | `< 0.3.33` on Win x86-64 LLVM | Floor at `>= 0.3.33` (`0.3.34` recommended)                                                            |
+| Android ARM64 SME illegal instruction / build break | `0.3.34` Android cross-builds | Disable SME (`NO_SME` / `android-exclude-sme.diff`) for generic Android NDK targets                    |
+| Pure-Rust / Wasm hermetic build complexity          | All OpenBLAS versions         | Prefer `faer` (pure Rust) for `id`/`Fleet`/Wasm unless LAPACK 3.13 compatibility is mandatory          |
 
 ## Relevance to `developing-today/code` (`id`, `Fleet`, Nix, Homelab)
 

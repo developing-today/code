@@ -1,4 +1,5 @@
 """RFC 2183 Content-Disposition tests (#27464). Oracle: RFC 2183."""
+
 import importlib.util
 import sys
 import unittest
@@ -26,7 +27,8 @@ class ContentDispositionTest(unittest.TestCase):
             'attachment; filename="a.txt"; size=1234; '
             'creation-date="Wed, 24 Dec 2026 12:00:00 +0000"; '
             'modification-date="Thu, 25 Dec 2026 12:00:00 +0000"; '
-            'read-date="Fri, 26 Dec 2026 12:00:00 +0000"')
+            'read-date="Fri, 26 Dec 2026 12:00:00 +0000"'
+        )
         self.assertEqual(parsed.size, 1234)
         self.assertEqual(parsed.date("creation-date").day, 24)
         self.assertEqual(parsed.date("modification-date").day, 25)
@@ -61,13 +63,15 @@ class ContentDispositionTest(unittest.TestCase):
     def test_multipart_nesting_walk(self):
         inner = mod.Part(mod.parse('attachment; filename="inner.txt"'))
         sibling = mod.Part(mod.parse("inline"))
-        outer = mod.Part(mod.parse("attachment"), children=[
-            mod.Part(mod.parse("inline"), children=[inner]), sibling])
+        outer = mod.Part(
+            mod.parse("attachment"),
+            children=[mod.Part(mod.parse("inline"), children=[inner]), sibling],
+        )
         walked = [part.disposition.effective_type for part in outer.walk()]
-        self.assertEqual(walked,
-                         ["attachment", "inline", "attachment", "inline"])
-        filenames = [p.disposition.safe_filename for p in outer.walk()
-                     if p.disposition.filename]
+        self.assertEqual(walked, ["attachment", "inline", "attachment", "inline"])
+        filenames = [
+            p.disposition.safe_filename for p in outer.walk() if p.disposition.filename
+        ]
         self.assertEqual(filenames, ["inner.txt"])
 
 

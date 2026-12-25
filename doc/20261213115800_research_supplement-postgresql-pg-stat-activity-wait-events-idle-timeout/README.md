@@ -39,3 +39,8 @@ PostgreSQL replaced the legacy boolean `pg_stat_activity.waiting` column with tw
 ## 5. Sources
 
 - [PostgreSQL 9.6 Release Notes -- PostgreSQL Documentation](https://www.postgresql.org/docs/9.6/release-9-6.html)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Blindness to internal contention | Monitoring scripts check only legacy boolean `waiting` or heavyweight `pg_locks` | Sample `pg_stat_activity.wait_event_type` and `wait_event` to separate `Lock`, `LWLock`, and `BufferPin` stalls |
+| Table bloat and lock queues from leaked transactions | Client leaves a transaction open without issuing `COMMIT` or `ROLLBACK` | Enforce a non-zero `idle_in_transaction_session_timeout` on OLTP roles and alert on `idle in transaction` duration |
+| False attribution of stalls to CPU saturation | Backends blocked on `LWLock` or `BufferPin` appear active in coarse state checks | Correlate `state = 'active'` with non-null `wait_event_type`/`wait_event` before scaling compute |

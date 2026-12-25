@@ -119,9 +119,9 @@ update = |model, pid, ev|
 
 apply_json : Model, RocJson -> Model
 apply_json = |model, cmd| {
-    kind = string_field(cmd, "kind")
+    kind = RocJson.get_string_or(cmd, "kind", "")
     if kind == "LoadHex" {
-        load_hex_rom(model, string_field(cmd, "hex"))
+        load_hex_rom(model, RocJson.get_string_or(cmd, "hex", ""))
     } else if kind == "Step" {
         raw_count = u64_field(cmd, "count", 1)
         count = if raw_count > 10000 { 10000 } else { raw_count }
@@ -565,16 +565,16 @@ restore = |text|
             if u64_field(doc, "v_ver", 0) != 1 {
                 init(0)
             } else {
-                raw_mem = decode_hex(string_field(doc, "mem"))
+                raw_mem = decode_hex(RocJson.get_string_or(doc, "mem", ""))
                 padded_mem = pad_or_trim_u8(raw_mem, mem_size, 0)
-                raw_v = List.map(array_field(doc, "v"), |item| (parse_u64(item, 0) % 256).to_u8_wrap())
+                raw_v = List.map(RocJson.get_array_or(doc, "v", []), |item| (parse_u64(item, 0) % 256).to_u8_wrap())
                 v_regs = pad_or_trim_u8(raw_v, 16, 0)
                 raw_stack = List.take_first(
-                    List.map(array_field(doc, "stack"), |item| parse_u64(item, rom_base) % mem_size),
+                    List.map(RocJson.get_array_or(doc, "stack", []), |item| parse_u64(item, rom_base) % mem_size),
                     max_stack,
                 )
-                raw_keys = pad_or_trim_u8(decode_hex(string_field(doc, "keys")), 16, 0)
-                raw_fb = unpack_fb(pad_or_trim_u8(decode_hex(string_field(doc, "fb")), 256, 0))
+                raw_keys = pad_or_trim_u8(decode_hex(RocJson.get_string_or(doc, "keys", "")), 16, 0)
+                raw_fb = unpack_fb(pad_or_trim_u8(decode_hex(RocJson.get_string_or(doc, "fb", "")), 256, 0))
                 {
                     mem: padded_mem,
                     v: v_regs,
@@ -587,7 +587,7 @@ restore = |text|
                     fb: raw_fb,
                     cycles: u64_field(doc, "cycles", 0),
                     halted: RocJson.get_bool_or(doc, "halted", Bool.False),
-                    error: string_field(doc, "error"),
+                    error: RocJson.get_string_or(doc, "error", ""),
                     rng: u64_field(doc, "rng", 2685821657736338717),
                 }
             }
@@ -718,24 +718,6 @@ encode_or_crash = |value|
         Err(_) => crash "chip8 attempted to encode an invalid JSON value"
     }
 
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-array_field = |value, key|
-    match RocJson.as_array(field(value, key)) {
-        Ok(items) => items
-        Err(_) => []
-    }
-
 parse_u64 : RocJson, U64 -> U64
 parse_u64 = |val, fallback|
     match RocJson.as_number(val) {
@@ -749,7 +731,7 @@ parse_u64 = |val, fallback|
     }
 
 u64_field : RocJson, Str, U64 -> U64
-u64_field = |doc, key, fallback| parse_u64(field(doc, key), fallback)
+u64_field = |doc, key, fallback| parse_u64(RocJson.get_or_null(doc, key), fallback)
 
 trim_ascii : Str -> Str
 trim_ascii = |text| {
