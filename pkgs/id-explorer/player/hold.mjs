@@ -189,21 +189,31 @@ export function installHold(pad, id, send, active, options = {}) {
       };
       const scheduleClickClear = () => {
         cancelClickTimer();
-        if (suppressClicks > 0 && !activeThrust.has(key) && typeof win?.setTimeout === "function") {
+        if (suppressClicks > 0 && !activeThrust.has(key) && activePointers.size === 0 && typeof win?.setTimeout === "function") {
           clickClearTimer = win.setTimeout(() => {
             clickClearTimer = null;
+            if (activePointers.size > 0 || activeThrust.has(key)) return;
             clearHandledState();
             maybeReleaseGlobal();
           }, 400);
         }
       };
+      const releaseIfIdle = (allowTimer = true) => {
+        if (!activeThrust.has(key) && activePointers.size === 0) {
+          if (suppressClicks === 0) clearHandledState();
+          else if (allowTimer) scheduleClickClear();
+        }
+        maybeReleaseGlobal();
+      };
       clearStaleHandlers.push(clearHandledState);
       button.addEventListener("pointerdown", event => {
         if (event.button !== 0) return;
+        const canHold = resolveMode(modeOption) === "hold" && !doc.hidden && active();
         const keepingActive = activeThrust.get(key)?.button === button;
-        if (!keepingActive) clearHandledState();
-        if (resolveMode(modeOption) !== "hold") return;
-        if (doc.hidden || !active()) return;
+        if (!keepingActive && !(canHold && (activePointers.size > 0 || lostPointers.size > 0))) {
+          clearHandledState();
+        }
+        if (!canHold) return;
         try { button.setPointerCapture(event.pointerId); }
         catch { return; }
         cancelClickTimer();
@@ -244,25 +254,25 @@ export function installHold(pad, id, send, active, options = {}) {
             }
             const clearAll = clearHandled && suppressClicks === 0 && activePointers.size === 0;
             releaseThrust(key, clearAll, type === "lostpointercapture");
-            if (type === "pointerup" && !activeThrust.has(key) && suppressClicks > 0) {
-              scheduleClickClear();
-            }
-            maybeReleaseGlobal();
+            releaseIfIdle(type !== "lostpointercapture");
           } else if (lostPointers.has(event.pointerId)) {
             lostPointers.delete(event.pointerId);
             if (clearHandled) {
               if (suppressClicks > 0) suppressClicks--;
-              if (suppressClicks === 0 && !activeThrust.has(key)) clearHandledState();
-              maybeReleaseGlobal();
+              releaseIfIdle(true);
             } else if (type === "pointerup") {
-              scheduleClickClear();
+              releaseIfIdle(true);
             }
           } else if (activePointers.has(event.pointerId)) {
             activePointers.delete(event.pointerId);
-            if (clearHandled && suppressClicks > 0) {
-              suppressClicks--;
-              if (suppressClicks === 0 && !activeThrust.has(key)) clearHandledState();
-              maybeReleaseGlobal();
+            if (clearHandled) {
+              if (suppressClicks > 0) suppressClicks--;
+              releaseIfIdle(true);
+            } else if (type === "lostpointercapture") {
+              lostPointers.add(event.pointerId);
+              releaseIfIdle(false);
+            } else if (type === "pointerup") {
+              releaseIfIdle(true);
             }
           }
         }, buttonOptions);
@@ -270,10 +280,8 @@ export function installHold(pad, id, send, active, options = {}) {
       button.addEventListener("click", event => {
         if (suppressClicks > 0 && event.detail > 0) {
           suppressClicks--;
-          if (suppressClicks === 0) clearHandledState();
-          else scheduleClickClear();
           event.stopImmediatePropagation();
-          maybeReleaseGlobal();
+          releaseIfIdle(true);
         }
       }, { ...buttonOptions, capture: true });
       continue;

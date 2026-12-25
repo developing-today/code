@@ -641,7 +641,7 @@ test("MBT oracle: installHold lostpointercapture parity clears handled on thrust
         if (op === "pointerdown") {
           btn.dispatchEvent(Object.assign(new Event("pointerdown", { cancelable: true }), { button: 0, pointerId: pid }));
           if (isThrust) {
-            if (modelPtr === null) modelClearAll();
+            if (modelPtr === null && modelActivePtrs.size === 0 && modelLostPtrs.size === 0) modelClearAll();
             modelLostPtrs.delete(pid);
             if (!modelActivePtrs.has(pid)) {
               modelActivePtrs.add(pid);
@@ -660,7 +660,7 @@ test("MBT oracle: installHold lostpointercapture parity clears handled on thrust
           if (isThrust) {
             if (modelSuppress > 0 && pid > 0) {
               modelSuppress--;
-              if (modelSuppress === 0) modelClearAll();
+              if (modelSuppress === 0 && modelPtr === null && modelActivePtrs.size === 0) modelClearAll();
             } else {
               modelClicks++;
             }
@@ -677,22 +677,30 @@ test("MBT oracle: installHold lostpointercapture parity clears handled on thrust
           btn.dispatchEvent(Object.assign(new Event(op, { cancelable: true }), { button: 0, pointerId: pid }));
           const clear = op === "pointercancel" || op === "pointerleave";
           if (isThrust) {
+            const modelFinishIfIdle = () => {
+              if (modelPtr === null && modelActivePtrs.size === 0 && modelSuppress === 0) modelClearAll();
+            };
             if (pid === modelPtr) {
-              modelActivePtrs.delete(pid);
-              modelLostPtrs.delete(pid);
+              if (clear || op === "pointerup") {
+                modelActivePtrs.delete(pid);
+                modelLostPtrs.delete(pid);
+              }
               if (clear && modelSuppress > 0) modelSuppress--;
-              if (op === "lostpointercapture") modelLostPtrs.add(pid);
-              const clearAll = clear && modelSuppress === 0 && modelActivePtrs.size === 0;
+              if (op === "lostpointercapture") {
+                modelActivePtrs.delete(pid);
+                modelLostPtrs.add(pid);
+              }
               modelPtr = null;
-              if (clearAll) modelClearAll();
+              modelFinishIfIdle();
             } else if (modelLostPtrs.has(pid)) {
               modelLostPtrs.delete(pid);
               if (clear && modelSuppress > 0) modelSuppress--;
-              if (clear && modelSuppress === 0 && modelPtr === null) modelClearAll();
+              modelFinishIfIdle();
             } else if (modelActivePtrs.has(pid)) {
               modelActivePtrs.delete(pid);
               if (clear && modelSuppress > 0) modelSuppress--;
-              if (clear && modelSuppress === 0 && modelPtr === null) modelClearAll();
+              else if (op === "lostpointercapture") modelLostPtrs.add(pid);
+              modelFinishIfIdle();
             }
           } else {
             if (pid === modelPtr) modelRelease(clear, op === "lostpointercapture");
@@ -706,6 +714,13 @@ test("MBT oracle: installHold lostpointercapture parity clears handled on thrust
         assert.equal(btn.dataset.held === "", modelPtr !== null, `${id} trial ${trial} step ${s} held`);
         if (isThrust) {
           assert.equal(sent.length % 2, modelPtr !== null ? 1 : 0, `${id} trial ${trial} step ${s} thrust parity`);
+          if (modelPtr !== null || modelActivePtrs.size > 0) {
+            assert.equal(pending.size, 0, `${id} trial ${trial} step ${s} timer armed while pointer held`);
+          } else if (modelSuppress === 0) {
+            assert.equal(pending.size, 0, `${id} trial ${trial} step ${s} stale timer when idle`);
+            assert.equal(win.listenerCount("blur"), 0, `${id} trial ${trial} step ${s} leaked blur when idle`);
+            assert.equal(doc.listenerCount("visibilitychange"), 0, `${id} trial ${trial} step ${s} leaked visibilitychange when idle`);
+          }
         }
       }
       cancel.destroy();
@@ -778,4 +793,191 @@ test("oracle: same-button multi-touch thrust down(1)->down(2)->up(2)->up(1) supp
   assert.equal(clicks, 1, "subsequent genuine click must pass through");
   assert.equal(p.pending.size, 0);
   p.cancel.destroy();
+});
+
+function trackedThrustRig(id = "cave-copter", key = "x") {
+  const pending = new Map();
+  const win = trackedTarget({
+    setTimeout(fn, ms) { pending.set(fn, ms); return fn; },
+    clearTimeout(fn) { pending.delete(fn); },
+  });
+  const doc = trackedTarget({ defaultView: win, hidden: false });
+  const btn = Object.assign(new EventTarget(), { dataset: { key }, isConnected: true, setPointerCapture() {} });
+  const sent = [];
+  let clicks = 0;
+  const cancel = installHold({ ownerDocument: doc, querySelectorAll: () => [btn] }, id, k => sent.push(k), () => true, { mode: "hold" });
+  btn.addEventListener("click", () => { clicks++; });
+  const ev = (type, pointerId = 1, detail = 1) =>
+    btn.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { button: 0, pointerId, detail }));
+  const click = (pointerId = 1, detail = 1) => {
+    const before = clicks;
+    ev("click", pointerId, detail);
+    return clicks > before;
+  };
+  const flushTimers = () => {
+    const fns = [...pending.keys()];
+    pending.clear();
+    for (const fn of fns) fn();
+  };
+  const counts = () => ({
+    wl: win.listenerCount("blur") + win.listenerCount("pagehide"),
+    dl: doc.listenerCount("visibilitychange"),
+    timers: pending.size,
+    clicks,
+    sent: [...sent],
+    held: btn.dataset.held !== undefined,
+  });
+  return { ev, click, flushTimers, counts, cancel, pending, win, doc };
+}
+
+test("oracle: multi-touch thrust down(1)->down(2)->cancel(1)/leave(1)->up(2) schedules fallback clear and unblocks next click", () => {
+  // Oracle: after primary pointer is cancelled/left and secondary releases via
+  // pointerup, the fallback 400ms timer is armed, flushing clears all global
+  // listeners and pending suppression, and a subsequent genuine click passes.
+  for (const drop of ["pointercancel", "pointerleave"]) {
+    // Path A: no trailing click arrives; fallback timer tears down cleanly.
+    const r = trackedThrustRig();
+    r.ev("pointerdown", 1);
+    r.ev("pointerdown", 2);
+    r.ev(drop, 1);
+    assert.equal(r.counts().timers, 0, `${drop}: timer must not arm while finger 2 is still held`);
+    r.ev("pointerup", 2);
+    assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 2, dl: 1, timers: 1 }, `${drop}: expected fallback timer after up(2)`);
+    r.flushTimers();
+    assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 0, dl: 0, timers: 0 }, `${drop}: timer flush must release globals`);
+    assert.equal(r.click(99), true, `${drop}: next genuine click(99) must pass through`);
+    r.cancel.destroy();
+
+    // Path B: trailing click(2) arrives before timer; clears immediately and next click(99) passes.
+    const r2 = trackedThrustRig();
+    r2.ev("pointerdown", 1);
+    r2.ev("pointerdown", 2);
+    r2.ev(drop, 1);
+    r2.ev("pointerup", 2);
+    assert.equal(r2.counts().timers, 1, `${drop}: expected fallback timer`);
+    assert.equal(r2.click(2), false, `${drop}: trailing click(2) must be suppressed`);
+    assert.deepEqual({ wl: r2.counts().wl, dl: r2.counts().dl, timers: r2.counts().timers }, { wl: 0, dl: 0, timers: 0 }, `${drop}: click(2) must clear globals immediately`);
+    assert.equal(r2.click(99), true, `${drop}: next genuine click(99) must pass through`);
+    r2.cancel.destroy();
+  }
+});
+
+test("oracle: multi-touch thrust fallback timer never clears activePointers while second finger remains held", () => {
+  // Oracle: in down(1)->down(2)->up(1)->[click(1)]->450ms->up(2), no timer fires
+  // while finger 2 remains held; all trailing clicks are suppressed, and globals
+  // release cleanly once finger 2 lifts and clicks arrive or the post-up(2) timer flushes.
+  // Case A (no click before 450ms)
+  {
+    const r = trackedThrustRig();
+    r.ev("pointerdown", 1);
+    r.ev("pointerdown", 2);
+    r.ev("pointerup", 1);
+    assert.equal(r.counts().timers, 0, "A: timer must not arm while finger 2 is held");
+    r.flushTimers();
+    assert.equal(r.counts().wl, 2, "A: globals must stay attached while finger 2 is held");
+    assert.equal(r.counts().dl, 1, "A: doc listener must stay attached while finger 2 is held");
+    r.ev("pointerup", 2);
+    assert.equal(r.counts().timers, 1, "A: timer must arm after up(2)");
+    assert.equal(r.click(1), false, "A: click(1) must be suppressed");
+    assert.equal(r.click(2), false, "A: click(2) must be suppressed");
+    assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 0, dl: 0, timers: 0 });
+    assert.equal(r.click(3), true, "A: genuine click(3) must pass through");
+    r.cancel.destroy();
+  }
+  // Case B (click(1) arrives before 450ms while finger 2 still held)
+  {
+    const r = trackedThrustRig();
+    r.ev("pointerdown", 1);
+    r.ev("pointerdown", 2);
+    r.ev("pointerup", 1);
+    assert.equal(r.click(1), false, "B: click(1) must be suppressed");
+    assert.equal(r.counts().timers, 0, "B: timer must not arm after click(1) while finger 2 is held");
+    r.flushTimers();
+    r.ev("pointerup", 2);
+    assert.equal(r.counts().timers, 1, "B: timer must arm after up(2)");
+    assert.equal(r.click(2), false, "B: click(2) must be suppressed");
+    assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 0, dl: 0, timers: 0 });
+    assert.equal(r.click(3), true, "B: genuine click(3) must pass through");
+    r.cancel.destroy();
+  }
+  // Case C (no clicks arrive after up(2); post-up(2) timer releases globals)
+  {
+    const r = trackedThrustRig();
+    r.ev("pointerdown", 1);
+    r.ev("pointerdown", 2);
+    r.ev("pointerup", 1);
+    r.flushTimers();
+    r.ev("pointerup", 2);
+    assert.equal(r.counts().timers, 1);
+    r.flushTimers();
+    assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 0, dl: 0, timers: 0 });
+    assert.equal(r.click(99), true);
+    r.cancel.destroy();
+  }
+});
+
+test("oracle: thrust lostpointercapture(1)->down(2)->up(1)->up(2) preserves lostPointers and suppresses both trailing clicks", () => {
+  // Oracle: a new pointerdown while an earlier pointer is still in lostPointers
+  // preserves the earlier suppression count so both trailing clicks are suppressed
+  // and globals release cleanly afterward (including reverse release and secondary lpc).
+  for (const [label, seq] of [
+    ["C1-D up(1)->up(2)", [["pointerdown", 1], ["lostpointercapture", 1], ["pointerdown", 2], ["pointerup", 1], ["pointerup", 2]]],
+    ["reverse up(2)->up(1)", [["pointerdown", 1], ["lostpointercapture", 1], ["pointerdown", 2], ["pointerup", 2], ["pointerup", 1]]],
+    ["both lpc then up(1)->up(2)", [["pointerdown", 1], ["lostpointercapture", 1], ["pointerdown", 2], ["lostpointercapture", 2], ["pointerup", 1], ["pointerup", 2]]],
+  ]) {
+    const r = trackedThrustRig();
+    for (const [type, pid] of seq) r.ev(type, pid);
+    assert.equal(r.counts().timers, 1, `${label}: expected fallback timer after both ups`);
+    assert.equal(r.click(1), false, `${label}: click(1) must be suppressed`);
+    assert.equal(r.click(2), false, `${label}: click(2) must be suppressed`);
+    assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 0, dl: 0, timers: 0 }, `${label}: globals must release`);
+    assert.equal(r.click(3), true, `${label}: genuine click(3) must pass through`);
+    r.cancel.destroy();
+  }
+
+  // Secondary lostpointercapture followed by cancel(2) decrements suppression to 1,
+  // and up(1) arms the timer for finger 1's trailing click.
+  {
+    const r = trackedThrustRig();
+    r.ev("pointerdown", 1);
+    r.ev("pointerdown", 2);
+    r.ev("lostpointercapture", 2);
+    r.ev("pointercancel", 2);
+    r.ev("pointerup", 1);
+    assert.equal(r.counts().timers, 1);
+    assert.equal(r.click(1), false);
+    assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 0, dl: 0, timers: 0 });
+    assert.equal(r.click(2), true);
+    r.cancel.destroy();
+  }
+});
+
+test("oracle: early clicks while second thrust finger is held preserve activePointers and release globals on final up(2)", () => {
+  // Oracle: if suppressClicks hits 0 while finger 2 is still in activePointers,
+  // activePointers stays intact and final up(2) immediately releases globals without leaking.
+  const r = trackedThrustRig();
+  r.ev("pointerdown", 1);
+  r.ev("pointerdown", 2);
+  r.ev("pointerup", 1);
+  assert.equal(r.click(1), false);
+  assert.equal(r.click(2), false);
+  assert.equal(r.counts().timers, 0);
+  r.ev("pointerup", 2);
+  assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 0, dl: 0, timers: 0 });
+  assert.equal(r.click(3), true);
+  r.cancel.destroy();
+});
+
+test("oracle: thrust fresh pointerdown after completed tap clears stale suppressClicks without leaking", () => {
+  // Oracle: when no pointers remain active or lost, a new pointerdown resets
+  // stale suppression so the new tap only suppresses its own trailing click.
+  const r = trackedThrustRig();
+  r.ev("pointerdown", 1);
+  r.ev("pointerup", 1);
+  r.ev("pointerdown", 2);
+  r.ev("pointerup", 2);
+  assert.equal(r.click(2), false);
+  assert.deepEqual({ wl: r.counts().wl, dl: r.counts().dl, timers: r.counts().timers }, { wl: 0, dl: 0, timers: 0 });
+  assert.equal(r.click(3), true);
+  r.cancel.destroy();
 });
