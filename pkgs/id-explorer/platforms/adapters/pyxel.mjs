@@ -1813,9 +1813,15 @@ function pyTruthy(v) {
 
 function pyEqual(a, b, onStep = null, state = null, depth = 0) {
   if (state !== null && onStep) onStep();
+  if (typeof a === "number" && typeof b === "number") return a === b;
+  if (typeof a === "string" && typeof b === "string") {
+    const minLen = Math.min(a.length, b.length);
+    if (onStep && minLen > 32) onStep(Math.ceil(minLen / 64));
+    return a === b;
+  }
   if (a === b) return true;
-  if (typeof a === "boolean" && typeof b === "number") return Number(a) === b;
-  if (typeof a === "number" && typeof b === "boolean") return a === Number(b);
+  if (typeof a === "boolean" && typeof b === "number") return (a ? 1 : 0) === b;
+  if (typeof a === "number" && typeof b === "boolean") return a === (b ? 1 : 0);
   if (a && b && typeof a === "object" && typeof b === "object") {
     if (a.kind === b.kind && (a.kind === "list" || a.kind === "tuple")) {
       if (a.items.length !== b.items.length) return false;
@@ -2004,26 +2010,59 @@ function createPyxelVm(parsed, maxFuel) {
     return total;
   }
 
-  function setPixel(x, y, col) {
+  function toNum(v) {
+    if (typeof v === "number") return v;
+    if (typeof v === "string") {
+      if (v.length > 16) spendFuel(Math.ceil(v.length / 4));
+      return Number(v);
+    }
+    if (typeof v === "boolean") return v ? 1 : 0;
+    if (v === null || v === undefined) return Number(v);
+    return Number.NaN;
+  }
+
+  function toCoord(v) {
+    if (v === null || v === undefined) return Number.NaN;
+    return toNum(v);
+  }
+
+  function meterStrCmp(l, r) {
+    const minLen = Math.min(l.length, r.length);
+    if (minLen > 32) spendFuel(Math.ceil(minLen / 64));
+  }
+
+  function clampCol(col) {
+    const n = toNum(col);
+    return Number.isFinite(n) ? (((Math.trunc(n) % 16) + 16) % 16) : 0;
+  }
+
+  function setPixelIndex(x, y, c) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     const ix = Math.trunc(x);
     const iy = Math.trunc(y);
     if (ix < 0 || ix >= screenW || iy < 0 || iy >= screenH) return;
-    const c = Number.isFinite(col) ? (((Math.trunc(col) % 16) + 16) % 16) : 0;
     fb[iy * screenW + ix] = c;
     dirty = true;
   }
 
+  function setPixel(x, y, col) {
+    const nx = toNum(x);
+    const ny = toNum(y);
+    const c = clampCol(col);
+    setPixelIndex(nx, ny, c);
+  }
+
   function getPixel(x, y) {
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return 0;
-    const ix = Math.trunc(x);
-    const iy = Math.trunc(y);
+    const nx = toNum(x);
+    const ny = toNum(y);
+    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return 0;
+    const ix = Math.trunc(nx);
+    const iy = Math.trunc(ny);
     if (ix < 0 || ix >= screenW || iy < 0 || iy >= screenH) return 0;
     return fb[iy * screenW + ix];
   }
 
-  function drawLine(x1, y1, x2, y2, col) {
-    if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) return;
+  function drawLineColor(x1, y1, x2, y2, c) {
     let ax = Math.trunc(x1);
     let ay = Math.trunc(y1);
     const bx = Math.trunc(x2);
@@ -2036,7 +2075,7 @@ function createPyxelVm(parsed, maxFuel) {
     let err = dx + dy;
     let guard = 0;
     while (guard++ < 4096) {
-      setPixel(ax, ay, col);
+      setPixelIndex(ax, ay, c);
       if (ax === bx && ay === by) break;
       const e2 = 2 * err;
       if (e2 >= dy) { err += dy; ax += sx; }
@@ -2044,12 +2083,27 @@ function createPyxelVm(parsed, maxFuel) {
     }
   }
 
+  function drawLine(x1, y1, x2, y2, col) {
+    const nx1 = toCoord(x1);
+    const ny1 = toCoord(y1);
+    const nx2 = toCoord(x2);
+    const ny2 = toCoord(y2);
+    const c = clampCol(col);
+    if (!Number.isFinite(nx1) || !Number.isFinite(ny1) || !Number.isFinite(nx2) || !Number.isFinite(ny2)) return;
+    drawLineColor(nx1, ny1, nx2, ny2, c);
+  }
+
   function drawRect(x, y, w, h, col) {
-    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h)) return;
-    const ix = Math.trunc(x);
-    const iy = Math.trunc(y);
-    const iw = Math.trunc(w);
-    const ih = Math.trunc(h);
+    const nx = toCoord(x);
+    const ny = toCoord(y);
+    const nw = toCoord(w);
+    const nh = toCoord(h);
+    const c = clampCol(col);
+    if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nw) || !Number.isFinite(nh)) return;
+    const ix = Math.trunc(nx);
+    const iy = Math.trunc(ny);
+    const iw = Math.trunc(nw);
+    const ih = Math.trunc(nh);
     if (iw <= 0 || ih <= 0) return;
     const x0 = Math.max(0, ix);
     const y0 = Math.max(0, iy);
@@ -2059,7 +2113,6 @@ function createPyxelVm(parsed, maxFuel) {
     const ch = y1 - y0;
     if (!(cw > 0 && ch > 0)) return;
     spendFuel(Math.max(1, Math.ceil((cw * ch) / 8)));
-    const c = Number.isFinite(col) ? (((Math.trunc(col) % 16) + 16) % 16) : 0;
     for (let py = y0; py < y1; py++) {
       const row = py * screenW;
       for (let px = x0; px < x1; px++) fb[row + px] = c;
@@ -2068,23 +2121,32 @@ function createPyxelVm(parsed, maxFuel) {
   }
 
   function drawRectB(x, y, w, h, col) {
-    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h)) return;
-    const ix = Math.trunc(x);
-    const iy = Math.trunc(y);
-    const iw = Math.trunc(w);
-    const ih = Math.trunc(h);
+    const nx = toCoord(x);
+    const ny = toCoord(y);
+    const nw = toCoord(w);
+    const nh = toCoord(h);
+    const c = clampCol(col);
+    if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nw) || !Number.isFinite(nh)) return;
+    const ix = Math.trunc(nx);
+    const iy = Math.trunc(ny);
+    const iw = Math.trunc(nw);
+    const ih = Math.trunc(nh);
     if (iw <= 0 || ih <= 0) return;
-    drawLine(ix, iy, ix + iw - 1, iy, col);
-    drawLine(ix, iy + ih - 1, ix + iw - 1, iy + ih - 1, col);
-    drawLine(ix, iy, ix, iy + ih - 1, col);
-    drawLine(ix + iw - 1, iy, ix + iw - 1, iy + ih - 1, col);
+    drawLineColor(ix, iy, ix + iw - 1, iy, c);
+    drawLineColor(ix, iy + ih - 1, ix + iw - 1, iy + ih - 1, c);
+    drawLineColor(ix, iy, ix, iy + ih - 1, c);
+    drawLineColor(ix + iw - 1, iy, ix + iw - 1, iy + ih - 1, c);
   }
 
   function drawCirc(cx, cy, r, col) {
-    if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(r)) return;
-    const ix = Math.trunc(cx);
-    const iy = Math.trunc(cy);
-    const ir = Math.trunc(r);
+    const ncx = toCoord(cx);
+    const ncy = toCoord(cy);
+    const nr = toCoord(r);
+    const c = clampCol(col);
+    if (!Number.isFinite(ncx) || !Number.isFinite(ncy) || !Number.isFinite(nr)) return;
+    const ix = Math.trunc(ncx);
+    const iy = Math.trunc(ncy);
+    const ir = Math.trunc(nr);
     if (ir < 0) return;
     if (ix + ir < 0 || ix - ir >= screenW || iy + ir < 0 || iy - ir >= screenH) return;
     const rr = Math.min(ir, MAX_DIM * 2);
@@ -2094,7 +2156,6 @@ function createPyxelVm(parsed, maxFuel) {
     const x0 = Math.max(0, ix - rr);
     const x1 = Math.min(screenW - 1, ix + rr);
     if (x0 > x1 || y0 > y1) return;
-    const c = ((Math.trunc(col) % 16) + 16) % 16;
     const rowFuel = Math.max(1, Math.ceil((x1 - x0 + 1) / 8));
     let wrote = false;
     for (let py = y0; py <= y1; py++) {
@@ -2114,10 +2175,14 @@ function createPyxelVm(parsed, maxFuel) {
   }
 
   function drawCircB(cx, cy, r, col) {
-    if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(r)) return;
-    const ix = Math.trunc(cx);
-    const iy = Math.trunc(cy);
-    const ir = Math.trunc(r);
+    const ncx = toCoord(cx);
+    const ncy = toCoord(cy);
+    const nr = toCoord(r);
+    const c = clampCol(col);
+    if (!Number.isFinite(ncx) || !Number.isFinite(ncy) || !Number.isFinite(nr)) return;
+    const ix = Math.trunc(ncx);
+    const iy = Math.trunc(ncy);
+    const ir = Math.trunc(nr);
     if (ir < 0) return;
     if (ix + ir < 0 || ix - ir >= screenW || iy + ir < 0 || iy - ir >= screenH) return;
     if (ir > MAX_DIM * 2) {
@@ -2131,14 +2196,14 @@ function createPyxelVm(parsed, maxFuel) {
     const maxIter = ir + 2;
     while (x >= y && iter++ < maxIter) {
       spendFuel(1);
-      setPixel(ix + x, iy + y, col);
-      setPixel(ix + y, iy + x, col);
-      setPixel(ix - y, iy + x, col);
-      setPixel(ix - x, iy + y, col);
-      setPixel(ix - x, iy - y, col);
-      setPixel(ix - y, iy - x, col);
-      setPixel(ix + y, iy - x, col);
-      setPixel(ix + x, iy - y, col);
+      setPixelIndex(ix + x, iy + y, c);
+      setPixelIndex(ix + y, iy + x, c);
+      setPixelIndex(ix - y, iy + x, c);
+      setPixelIndex(ix - x, iy + y, c);
+      setPixelIndex(ix - x, iy - y, c);
+      setPixelIndex(ix - y, iy - x, c);
+      setPixelIndex(ix + y, iy - x, c);
+      setPixelIndex(ix + x, iy - y, c);
       y++;
       if (err < 0) err += 2 * y + 1;
       else {
@@ -2149,11 +2214,14 @@ function createPyxelVm(parsed, maxFuel) {
   }
 
   function drawText(x, y, s, col) {
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    const nx = toCoord(x);
+    const ny = toCoord(y);
+    const c = clampCol(col);
+    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
     const str = pyStr(s, null, 0, spendFuel);
     spendFuel(Math.max(1, Math.ceil(str.length * 2)));
-    let cx = Math.trunc(x);
-    let cy = Math.trunc(y);
+    let cx = Math.trunc(nx);
+    let cy = Math.trunc(ny);
     const startX = cx;
     for (let k = 0; k < str.length; k++) {
       const ch = str[k];
@@ -2168,7 +2236,7 @@ function createPyxelVm(parsed, maxFuel) {
       for (let ry = 0; ry < 6; ry++) {
         const row = glyph[ry];
         for (let rx = 0; rx < 3; rx++) {
-          if (row & (4 >> rx)) setPixel(cx + rx, cy + ry, col);
+          if (row & (4 >> rx)) setPixelIndex(cx + rx, cy + ry, c);
         }
       }
       cx += 4;
@@ -2187,8 +2255,8 @@ function createPyxelVm(parsed, maxFuel) {
   // Build sandboxed pyxel module (Map-backed).
   const pyxelMethods = new Map([
     ["init", (args) => {
-      const w = Math.trunc(Number(args[0]));
-      const h = Math.trunc(Number(args[1]));
+      const w = Math.trunc(toNum(args[0]));
+      const h = Math.trunc(toNum(args[1]));
       if (!Number.isFinite(w) || !Number.isFinite(h) || w < 1 || w > MAX_DIM || h < 1 || h > MAX_DIM) {
         throw makeError("invalid_screen_size", `pyxel.init(${w}, ${h}) outside 1..${MAX_DIM}`);
       }
@@ -2200,27 +2268,26 @@ function createPyxelVm(parsed, maxFuel) {
     }],
     ["cls", (args) => {
       spendFuel(Math.max(1, Math.ceil(fb.length / 128)));
-      const raw = args.length > 0 ? Number(args[0]) : 0;
-      const col = Number.isFinite(raw) ? (((Math.trunc(raw) % 16) + 16) % 16) : 0;
+      const col = args.length > 0 ? clampCol(args[0]) : 0;
       fb.fill(col);
       dirty = true;
       return null;
     }],
-    ["pset", (args) => { setPixel(Number(args[0]), Number(args[1]), Number(args[2])); return null; }],
-    ["pget", (args) => getPixel(Number(args[0]), Number(args[1]))],
+    ["pset", (args) => { setPixel(args[0], args[1], args[2]); return null; }],
+    ["pget", (args) => getPixel(args[0], args[1])],
     ["line", (args) => { drawLine(args[0], args[1], args[2], args[3], args[4]); return null; }],
     ["rect", (args) => { drawRect(args[0], args[1], args[2], args[3], args[4]); return null; }],
     ["rectb", (args) => { drawRectB(args[0], args[1], args[2], args[3], args[4]); return null; }],
     ["circ", (args) => { drawCirc(args[0], args[1], args[2], args[3]); return null; }],
     ["circb", (args) => { drawCircB(args[0], args[1], args[2], args[3]); return null; }],
     ["text", (args) => { drawText(args[0], args[1], args[2], args[3]); return null; }],
-    ["btn", (args) => keysDown.has(Math.trunc(Number(args[0])))],
+    ["btn", (args) => keysDown.has(Math.trunc(toNum(args[0])))],
     ["btnp", (args) => {
-      const k = Math.trunc(Number(args[0]));
+      const k = Math.trunc(toNum(args[0]));
       return keysDown.has(k) && !prevKeysDown.has(k);
     }],
     ["btnr", (args) => {
-      const k = Math.trunc(Number(args[0]));
+      const k = Math.trunc(toNum(args[0]));
       return !keysDown.has(k) && prevKeysDown.has(k);
     }],
     ["run", (args) => {
@@ -2233,8 +2300,8 @@ function createPyxelVm(parsed, maxFuel) {
     ["quit", () => { halted = true; return null; }],
     ["play", (args) => {
       if (audioEvents.length < MAX_AUDIO_EVENTS) {
-        const ch = Number(args[0] ?? 0);
-        const snd = Number(args[1] ?? 0);
+        const ch = toNum(args[0] ?? 0);
+        const snd = toNum(args[1] ?? 0);
         audioEvents.push({
           kind: "play",
           channel: Number.isFinite(ch) ? Math.trunc(ch) : 0,
@@ -2246,21 +2313,21 @@ function createPyxelVm(parsed, maxFuel) {
       return null;
     }],
     ["rndi", (args) => {
-      const a = Math.trunc(Number(args[0]));
-      const b = Math.trunc(Number(args[1]));
+      const a = Math.trunc(toNum(args[0]));
+      const b = Math.trunc(toNum(args[1]));
       if (!Number.isFinite(a) || !Number.isFinite(b)) throw makeError("value_error", "rndi() non-finite bound");
       if (b < a) return a;
       return a + (nextRng() % (b - a + 1));
     }],
     ["save_data", (args) => {
-      const idx = Math.trunc(Number(args[0]));
+      const idx = Math.trunc(toNum(args[0]));
       if (Number.isInteger(idx) && idx >= 0 && idx < STORAGE_BYTES) {
-        storage[idx] = Math.trunc(Number(args[1])) & 0xff;
+        storage[idx] = Math.trunc(toNum(args[1])) & 0xff;
       }
       return null;
     }],
     ["load_data", (args) => {
-      const idx = Math.trunc(Number(args[0]));
+      const idx = Math.trunc(toNum(args[0]));
       return Number.isInteger(idx) && idx >= 0 && idx < STORAGE_BYTES ? storage[idx] : 0;
     }],
   ]);
@@ -2273,33 +2340,33 @@ function createPyxelVm(parsed, maxFuel) {
   const mathMembers = new Map([
     ["pi", Math.PI],
     ["e", Math.E],
-    ["sin", { kind: "native", fn: (a) => requireFinite(Math.sin(Number(a[0])), "value_error") }],
-    ["cos", { kind: "native", fn: (a) => requireFinite(Math.cos(Number(a[0])), "value_error") }],
-    ["tan", { kind: "native", fn: (a) => requireFinite(Math.tan(Number(a[0])), "value_error") }],
+    ["sin", { kind: "native", fn: (a) => requireFinite(Math.sin(toNum(a[0])), "value_error") }],
+    ["cos", { kind: "native", fn: (a) => requireFinite(Math.cos(toNum(a[0])), "value_error") }],
+    ["tan", { kind: "native", fn: (a) => requireFinite(Math.tan(toNum(a[0])), "value_error") }],
     ["sqrt", { kind: "native", fn: (a) => {
-      const v = Number(a[0]);
+      const v = toNum(a[0]);
       if (!Number.isFinite(v) || v < 0) throw makeError("value_error", "math domain error");
       return Math.sqrt(v);
     } }],
-    ["floor", { kind: "native", fn: (a) => requireFinite(Math.floor(Number(a[0])), "value_error") }],
-    ["ceil", { kind: "native", fn: (a) => requireFinite(Math.ceil(Number(a[0])), "value_error") }],
-    ["fabs", { kind: "native", fn: (a) => requireFinite(Math.abs(Number(a[0])), "value_error") }],
-    ["atan2", { kind: "native", fn: (a) => requireFinite(Math.atan2(Number(a[0]), Number(a[1])), "value_error") }],
-    ["hypot", { kind: "native", fn: (a) => requireFinite(Math.hypot(Number(a[0]), Number(a[1])), "value_error") }],
+    ["floor", { kind: "native", fn: (a) => requireFinite(Math.floor(toNum(a[0])), "value_error") }],
+    ["ceil", { kind: "native", fn: (a) => requireFinite(Math.ceil(toNum(a[0])), "value_error") }],
+    ["fabs", { kind: "native", fn: (a) => requireFinite(Math.abs(toNum(a[0])), "value_error") }],
+    ["atan2", { kind: "native", fn: (a) => requireFinite(Math.atan2(toNum(a[0]), toNum(a[1])), "value_error") }],
+    ["hypot", { kind: "native", fn: (a) => requireFinite(Math.hypot(toNum(a[0]), toNum(a[1])), "value_error") }],
   ]);
 
   const pyxelModule = { kind: "module", name: "pyxel" };
   const mathModule = { kind: "module", name: "math" };
 
   const builtins = new Map([
-    ["abs", (a) => requireFinite(Math.abs(Number(a[0])), "value_error")],
+    ["abs", (a) => requireFinite(Math.abs(toNum(a[0])), "value_error")],
     ["min", (a) => {
       const vals = a.length === 1 && a[0] && (a[0].kind === "list" || a[0].kind === "tuple") ? a[0].items : a;
       if (vals.length === 0) throw makeError("value_error", "min() empty");
       spendFuel(Math.max(1, Math.ceil(vals.length / 8)));
-      let best = requireFinite(Number(vals[0]), "value_error");
+      let best = requireFinite(toNum(vals[0]), "value_error");
       for (let i = 1; i < vals.length; i++) {
-        const v = requireFinite(Number(vals[i]), "value_error");
+        const v = requireFinite(toNum(vals[i]), "value_error");
         if (v < best) best = v;
       }
       return best;
@@ -2308,22 +2375,29 @@ function createPyxelVm(parsed, maxFuel) {
       const vals = a.length === 1 && a[0] && (a[0].kind === "list" || a[0].kind === "tuple") ? a[0].items : a;
       if (vals.length === 0) throw makeError("value_error", "max() empty");
       spendFuel(Math.max(1, Math.ceil(vals.length / 8)));
-      let best = requireFinite(Number(vals[0]), "value_error");
+      let best = requireFinite(toNum(vals[0]), "value_error");
       for (let i = 1; i < vals.length; i++) {
-        const v = requireFinite(Number(vals[i]), "value_error");
+        const v = requireFinite(toNum(vals[i]), "value_error");
         if (v > best) best = v;
       }
       return best;
     }],
     ["int", (a) => {
       if (a.length === 0) return 0;
-      const v = typeof a[0] === "string" ? parseInt(a[0], a[1] ? Number(a[1]) : 10) : Math.trunc(Number(a[0]));
+      let v;
+      if (typeof a[0] === "string") {
+        if (a[0].length > 16) spendFuel(Math.ceil(a[0].length / 4));
+        const radix = a[1] ? toNum(a[1]) : 10;
+        v = parseInt(a[0], radix);
+      } else {
+        v = Math.trunc(toNum(a[0]));
+      }
       if (!Number.isFinite(v)) throw makeError("value_error", "invalid int conversion");
       return v;
     }],
     ["float", (a) => {
       if (a.length === 0) return 0;
-      const v = Number(a[0]);
+      const v = toNum(a[0]);
       if (!Number.isFinite(v)) throw makeError("value_error", "invalid float conversion");
       return v;
     }],
@@ -2340,14 +2414,14 @@ function createPyxelVm(parsed, maxFuel) {
       let start = 0;
       let stop = 0;
       let step = 1;
-      if (a.length === 1) stop = Math.trunc(requireFinite(Number(a[0]), "value_error"));
+      if (a.length === 1) stop = Math.trunc(requireFinite(toNum(a[0]), "value_error"));
       else if (a.length === 2) {
-        start = Math.trunc(requireFinite(Number(a[0]), "value_error"));
-        stop = Math.trunc(requireFinite(Number(a[1]), "value_error"));
+        start = Math.trunc(requireFinite(toNum(a[0]), "value_error"));
+        stop = Math.trunc(requireFinite(toNum(a[1]), "value_error"));
       } else if (a.length >= 3) {
-        start = Math.trunc(requireFinite(Number(a[0]), "value_error"));
-        stop = Math.trunc(requireFinite(Number(a[1]), "value_error"));
-        step = Math.trunc(requireFinite(Number(a[2]), "value_error"));
+        start = Math.trunc(requireFinite(toNum(a[0]), "value_error"));
+        stop = Math.trunc(requireFinite(toNum(a[1]), "value_error"));
+        step = Math.trunc(requireFinite(toNum(a[2]), "value_error"));
       }
       if (!Number.isSafeInteger(start) || !Number.isSafeInteger(stop) || !Number.isSafeInteger(step)) {
         throw makeError("value_error", "range() bounds exceed safe integer precision");
@@ -2378,8 +2452,8 @@ function createPyxelVm(parsed, maxFuel) {
       }
       return { kind: "list", items };
     }],
-    ["round", (a) => requireFinite(Math.round(Number(a[0])), "value_error")],
-    ["chr", (a) => String.fromCodePoint(Math.trunc(requireFinite(Number(a[0]), "value_error")) & 0x7f)],
+    ["round", (a) => requireFinite(Math.round(toNum(a[0])), "value_error")],
+    ["chr", (a) => String.fromCodePoint(Math.trunc(requireFinite(toNum(a[0]), "value_error")) & 0x7f)],
     ["ord", (a) => {
       if (typeof a[0] !== "string" || a[0].length !== 1) throw makeError("type_error", "ord() expects 1-char string");
       return a[0].charCodeAt(0);
@@ -2427,7 +2501,7 @@ function createPyxelVm(parsed, maxFuel) {
     if (typeof idx !== "number" && typeof idx !== "boolean") {
       throw makeError("type_error", "sequence index must be a number");
     }
-    const n = Number(idx);
+    const n = toNum(idx);
     if (!Number.isFinite(n)) {
       throw makeError("index_error", "sequence index is not finite");
     }
@@ -2496,9 +2570,9 @@ function createPyxelVm(parsed, maxFuel) {
         chargeAlloc(totalLen);
         return { kind: "list", items: [...l.items, ...r.items] };
       }
-      return requireFinite(Number(l) + Number(r));
+      return requireFinite(toNum(l) + toNum(r));
     }
-    if (op === "-") return requireFinite(Number(l) - Number(r));
+    if (op === "-") return requireFinite(toNum(l) - toNum(r));
     if (op === "*") {
       if (typeof l === "string" && typeof r === "number") {
         if (!Number.isFinite(r)) throw makeError("runtime_error", "string repeat count not finite");
@@ -2507,33 +2581,33 @@ function createPyxelVm(parsed, maxFuel) {
         spendFuel(Math.max(1, Math.ceil((l.length * rep) / 32)));
         return l.repeat(rep);
       }
-      return requireFinite(Number(l) * Number(r));
+      return requireFinite(toNum(l) * toNum(r));
     }
     if (op === "/") {
-      const denom = Number(r);
+      const denom = toNum(r);
       if (denom === 0) throw makeError("division_by_zero", "division by zero");
-      return requireFinite(Number(l) / denom);
+      return requireFinite(toNum(l) / denom);
     }
     if (op === "//") {
-      const denom = Number(r);
+      const denom = toNum(r);
       if (denom === 0) throw makeError("division_by_zero", "integer division by zero");
-      return requireFinite(Math.floor(Number(l) / denom));
+      return requireFinite(Math.floor(toNum(l) / denom));
     }
     if (op === "%") {
-      const denom = Number(r);
+      const denom = toNum(r);
       if (denom === 0) throw makeError("division_by_zero", "modulo by zero");
-      return requireFinite(((Number(l) % denom) + denom) % denom);
+      return requireFinite(((toNum(l) % denom) + denom) % denom);
     }
     if (op === "**") {
-      const res = Math.pow(Number(l), Number(r));
+      const res = Math.pow(toNum(l), toNum(r));
       if (!Number.isFinite(res)) throw makeError("overflow", "exponent overflow");
       return res;
     }
-    if (op === "&") return (Math.trunc(requireFinite(Number(l))) & Math.trunc(requireFinite(Number(r)))) | 0;
-    if (op === "|") return (Math.trunc(requireFinite(Number(l))) | Math.trunc(requireFinite(Number(r)))) | 0;
-    if (op === "^") return (Math.trunc(requireFinite(Number(l))) ^ Math.trunc(requireFinite(Number(r)))) | 0;
-    if (op === "<<") return (Math.trunc(requireFinite(Number(l))) << (Math.trunc(requireFinite(Number(r))) & 31)) | 0;
-    if (op === ">>") return (Math.trunc(requireFinite(Number(l))) >> (Math.trunc(requireFinite(Number(r))) & 31)) | 0;
+    if (op === "&") return (Math.trunc(requireFinite(toNum(l))) & Math.trunc(requireFinite(toNum(r)))) | 0;
+    if (op === "|") return (Math.trunc(requireFinite(toNum(l))) | Math.trunc(requireFinite(toNum(r)))) | 0;
+    if (op === "^") return (Math.trunc(requireFinite(toNum(l))) ^ Math.trunc(requireFinite(toNum(r)))) | 0;
+    if (op === "<<") return (Math.trunc(requireFinite(toNum(l))) << (Math.trunc(requireFinite(toNum(r))) & 31)) | 0;
+    if (op === ">>") return (Math.trunc(requireFinite(toNum(l))) >> (Math.trunc(requireFinite(toNum(r))) & 31)) | 0;
     throw makeError("runtime_error", `unknown operator '${op}'`);
   }
 
@@ -2594,15 +2668,19 @@ function createPyxelVm(parsed, maxFuel) {
     }
     if (typeof obj === "string") {
       if (attr === "upper") return { kind: "native", fn: () => {
-        spendFuel(Math.max(1, Math.ceil(obj.length / 32)));
-        return obj.toUpperCase();
+        spendFuel(Math.max(1, Math.ceil(obj.length / 16)));
+        const out = obj.toUpperCase();
+        if (out.length > MAX_STRING_LEN) throw makeError("memory_limit", "string too long");
+        return out;
       } };
       if (attr === "lower") return { kind: "native", fn: () => {
-        spendFuel(Math.max(1, Math.ceil(obj.length / 32)));
-        return obj.toLowerCase();
+        spendFuel(Math.max(1, Math.ceil(obj.length / 16)));
+        const out = obj.toLowerCase();
+        if (out.length > MAX_STRING_LEN) throw makeError("memory_limit", "string too long");
+        return out;
       } };
       if (attr === "strip") return { kind: "native", fn: () => {
-        spendFuel(Math.max(1, Math.ceil(obj.length / 32)));
+        spendFuel(Math.max(1, Math.ceil(obj.length / 8)));
         return obj.trim();
       } };
     }
@@ -2688,9 +2766,9 @@ function createPyxelVm(parsed, maxFuel) {
       case "Unary": {
         const v = evalExpr(env, node.arg);
         if (node.op === "not") return !pyTruthy(v);
-        if (node.op === "-") return requireFinite(-Number(v), "type_error");
-        if (node.op === "+") return requireFinite(+Number(v), "type_error");
-        if (node.op === "~") return ~Math.trunc(requireFinite(Number(v), "type_error"));
+        if (node.op === "-") return requireFinite(-toNum(v), "type_error");
+        if (node.op === "+") return requireFinite(+toNum(v), "type_error");
+        if (node.op === "~") return ~Math.trunc(requireFinite(toNum(v), "type_error"));
         throw makeError("runtime_error", `unknown unary op '${node.op}'`);
       }
       case "BinOp":
@@ -2708,11 +2786,26 @@ function createPyxelVm(parsed, maxFuel) {
           let ok = false;
           if (op === "==") ok = pyEqual(cur, nxt, spendFuel);
           else if (op === "!=") ok = !pyEqual(cur, nxt, spendFuel);
-          else if (op === "<") ok = cur < nxt;
-          else if (op === "<=") ok = cur <= nxt;
-          else if (op === ">") ok = cur > nxt;
-          else if (op === ">=") ok = cur >= nxt;
-          else if (op === "in" || op === "not in") {
+          else if (op === "<" || op === "<=" || op === ">" || op === ">=") {
+            const curNum = typeof cur === "number" || typeof cur === "boolean";
+            const nxtNum = typeof nxt === "number" || typeof nxt === "boolean";
+            if (curNum && nxtNum) {
+              const a = toNum(cur);
+              const b = toNum(nxt);
+              if (op === "<") ok = a < b;
+              else if (op === "<=") ok = a <= b;
+              else if (op === ">") ok = a > b;
+              else ok = a >= b;
+            } else if (typeof cur === "string" && typeof nxt === "string") {
+              meterStrCmp(cur, nxt);
+              if (op === "<") ok = cur < nxt;
+              else if (op === "<=") ok = cur <= nxt;
+              else if (op === ">") ok = cur > nxt;
+              else ok = cur >= nxt;
+            } else {
+              throw makeError("type_error", `'${op}' not supported between instances of '${typeof cur}' and '${typeof nxt}'`);
+            }
+          } else if (op === "in" || op === "not in") {
             let found = false;
             if (typeof nxt === "string") {
               const needle = pyStr(cur, null, 0, spendFuel);
@@ -2765,7 +2858,7 @@ function createPyxelVm(parsed, maxFuel) {
         const stepVal = node.step ? evalExpr(env, node.step) : null;
         let step = 1;
         if (stepVal !== null) {
-          const rawStep = Number(stepVal);
+          const rawStep = toNum(stepVal);
           if (!Number.isFinite(rawStep)) throw makeError("value_error", "slice step must be finite");
           step = Math.trunc(rawStep);
         }
@@ -2773,7 +2866,7 @@ function createPyxelVm(parsed, maxFuel) {
         const startVal = node.start ? evalExpr(env, node.start) : null;
         let start;
         if (startVal !== null) {
-          const rawStart = Number(startVal);
+          const rawStart = toNum(startVal);
           if (!Number.isFinite(rawStart)) throw makeError("value_error", "slice start must be finite");
           start = Math.trunc(rawStart);
         } else {
@@ -2782,7 +2875,7 @@ function createPyxelVm(parsed, maxFuel) {
         const stopVal = node.stop ? evalExpr(env, node.stop) : null;
         let stop;
         if (stopVal !== null) {
-          const rawStop = Number(stopVal);
+          const rawStop = toNum(stopVal);
           if (!Number.isFinite(rawStop)) throw makeError("value_error", "slice stop must be finite");
           stop = Math.trunc(rawStop);
         } else {

@@ -1031,4 +1031,125 @@ test("Pyxel R3 hardening: restoreState validates unreferenced heap nodes and gua
   assert.equal(a.getDiagnostics().frameCount, 1);
 });
 
+test("Pyxel R4 hardening: metered toNum/int/float, hoisted draw color coercion, and metered 16K UTF-16 string compares bound CPU floods (oracle: fuel_exhausted < 250ms & <= maxFuelPerFrame)", () => {
+  const u16k = "\u3000".repeat(16383) + "1";
+  const mid16k = "0." + (5n ** 1075n).toString().padStart(1075, "0") + "0".repeat(16378 - 1078) + "1";
+  const cjk1 = "中".repeat(16383) + "1";
+  const cjk2 = "中".repeat(16383) + "2";
+  const wrap = (setup, body) => makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    {
+      name: "main.py",
+      data: [
+        "import pyxel",
+        "pyxel.init(160, 120)",
+        setup,
+        "def u():",
+        "    while True:",
+        body,
+        "def d():",
+        "    pass",
+        "pyxel.run(u, d)",
+        "",
+      ].join("\n"),
+      method: 0,
+    },
+  ]);
+
+  const cases = [
+    { name: "float-u16k", zip: wrap(`s = "${u16k}"`, "        x = float(s)") },
+    { name: "float-mid16k", zip: wrap(`s = "${mid16k}"`, "        x = float(s)") },
+    { name: "int-u16k", zip: wrap(`s = "${u16k}"`, "        x = int(s)") },
+    { name: "min-40-u16k", zip: wrap(`s = "${u16k}"`, `        x = min(${Array(40).fill("s").join(",")})`) },
+    { name: "pset-u16k", zip: wrap(`s = "${u16k}"`, "        pyxel.pset(s, s, s)") },
+    { name: "line-col-u16k", zip: wrap(`s = "${u16k}"`, "        pyxel.line(0, 0, 159, 0, s)") },
+    { name: "circ-col-u16k", zip: wrap(`s = "${u16k}"`, "        pyxel.circ(80, 60, 2, s)") },
+    { name: "circb-col-u16k", zip: wrap(`s = "${u16k}"`, "        pyxel.circb(80, 60, 40, s)") },
+    { name: "text-col-u16k", zip: wrap(`s = "${u16k}"`, `        pyxel.text(0, 0, "${"8".repeat(40)}", s)`) },
+    { name: "strip-u16k", zip: wrap(`s = "${u16k}"`, "        x = s.strip()") },
+    { name: "strcmp-lt-16k-50x", zip: wrap(`s1 = "${cjk1}"\ns2 = "${cjk2}"`, "        x = s1 < s2\n".repeat(50).trimEnd()) },
+    { name: "strcmp-eq-16k-50x", zip: wrap(`s1 = "${cjk1}"\ns2 = "${cjk2}"`, "        x = s1 == s2\n".repeat(50).trimEnd()) },
+    { name: "list-eq-and-in-16k", zip: wrap(`s1 = "${cjk1}"\ns2 = "${cjk2}"\na = [s1]\nb = [s2]`, "        x = (a == b)\n        y = (s1 in b)\n        z = (s1 in s2)") },
+  ];
+
+  for (const tc of cases) {
+    const a = createPyxelAdapter();
+    assert.equal(a.load(tc.zip).ok, true, `${tc.name} should load`);
+    const t0 = performance.now();
+    const res = a.runFrame();
+    const elapsed = performance.now() - t0;
+    const fuelUsed = a.getDiagnostics().fuelUsed;
+    assert.equal(res.ok, false, `${tc.name} should halt`);
+    assert.equal(res.code, "fuel_exhausted", `${tc.name} should hit fuel_exhausted`);
+    assert.ok(fuelUsed <= PYXEL_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame, `${tc.name} fuelUsed ${fuelUsed} exceeded budget`);
+    assert.ok(elapsed < 250, `${tc.name} took ${elapsed.toFixed(1)}ms, expected < 250ms`);
+  }
+});
+
+test("Pyxel R4 semantics: mixed-type ordering throws type_error, bool/int/str ordering and int radix metering work, and upper() enforces MAX_STRING_LEN (oracle: Python 3 comparison & conversion semantics)", () => {
+  const u16k = "\u3000".repeat(16383) + "1";
+  for (const expr of ['"1" < 2', '1 <= "2"', 'True < "1"', "None < 1", "[] < []"]) {
+    const a = createPyxelAdapter();
+    const zip = makeTestZip([
+      { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+      { name: "main.py", data: `import pyxel\npyxel.init(16, 16)\ndef u():\n    x = (${expr})\ndef d():\n    pass\npyxel.run(u, d)\n`, method: 0 },
+    ]);
+    assert.equal(a.load(zip).ok, true, `${expr} should load`);
+    const res = a.runFrame();
+    assert.equal(res.ok, false, `${expr} must fail`);
+    assert.equal(res.code, "type_error", `${expr} must fail with type_error`);
+  }
+
+  // Metered radix coercion in int(s, base).
+  const aRadix = createPyxelAdapter();
+  const radixZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    { name: "main.py", data: `import pyxel\npyxel.init(16, 16)\ns = "${u16k}"\ndef u():\n    x = int("1", s)\ndef d():\n    pass\npyxel.run(u, d)\n`, method: 0 },
+  ]);
+  assert.equal(aRadix.load(radixZip).ok, true);
+  assert.equal(aRadix.runFrame().code, "value_error");
+  assert.ok(aRadix.getDiagnostics().fuelUsed >= 4096, "int() radix string must spend proportional fuel");
+
+  // Valid bool/int/str comparisons, conversions, and hoisted draw colors.
+  const okZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    {
+      name: "main.py",
+      data: [
+        "import pyxel",
+        "pyxel.init(32, 32)",
+        "def u():",
+        "    pass",
+        "def d():",
+        "    pyxel.cls(0)",
+        '    ok = (True < 2 and False == 0 and 1 <= True and "abc" < "abd" and 1 < 2 < 3 and "1" != 1 and int("ff", 16) == 255 and float("3.5") == 3.5)',
+        "    if ok:",
+        '        pyxel.line(0, 0, 5, 0, "11")',
+        '        pyxel.circ(10, 10, 2, "11")',
+        '        pyxel.text(0, 20, "I", "11")',
+        "pyxel.run(u, d)",
+        "",
+      ].join("\n"),
+      method: 0,
+    },
+  ]);
+  const aOk = createPyxelAdapter();
+  assert.equal(aOk.load(okZip).ok, true);
+  assert.equal(aOk.runFrame().ok, true);
+  const frame = aOk.getFrame();
+  const col11 = [0x70, 0xc6, 0xa9, 255]; // Pyxel palette index 11
+  assert.deepEqual(pixelRgba(frame, 3, 0), col11);
+  assert.deepEqual(pixelRgba(frame, 10, 10), col11);
+  assert.deepEqual(pixelRgba(frame, 1, 20), col11);
+
+  // Unicode case expansion cannot bypass MAX_STRING_LEN.
+  const aUp = createPyxelAdapter();
+  const upZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    { name: "main.py", data: `import pyxel\npyxel.init(16, 16)\ns = "${"ß".repeat(16384)}"\ndef u():\n    x = s.upper()\ndef d():\n    pass\npyxel.run(u, d)\n`, method: 0 },
+  ]);
+  assert.equal(aUp.load(upZip).ok, true);
+  assert.equal(aUp.runFrame().code, "memory_limit");
+});
+
 

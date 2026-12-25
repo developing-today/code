@@ -664,4 +664,82 @@ test("LIKO-12 R3 hardening: restoreState validates unreferenced heap tables, .lk
   assert.equal(a.getDiagnostics().frameCount, 1);
 });
 
+test("LIKO-12 R4 hardening: metered toNum, hoisted line/circ/rect/print mapColor, and metered 16K UTF-16 string compares bound CPU floods (oracle: fuel_exhausted < 250ms & <= maxFuelPerFrame)", () => {
+  const enc = new TextEncoder();
+  const u16k = "\u3000".repeat(16383) + "1";
+  const mid16k = "0." + (5n ** 1075n).toString().padStart(1075, "0") + "0".repeat(16378 - 1078) + "1";
+  const cjk1 = "中".repeat(16383) + "1";
+  const cjk2 = "中".repeat(16383) + "2";
+  const cases = [
+    { name: "sub-u16k", code: `s = "${u16k}"\nfunction _update() while true do local x = s - s end end` },
+    { name: "point-u16k", code: `s = "${u16k}"\nfunction _update() while true do point(s, s, s) end end` },
+    { name: "point-mid16k", code: `s = "${mid16k}"\nfunction _update() while true do point(s, s, s) end end` },
+    { name: "math-min-40-u16k", code: `s = "${u16k}"\nfunction _update() while true do local x = math.min(${Array(40).fill("s").join(",")}) end end` },
+    { name: "tonum-u16k", code: `s = "${u16k}"\nfunction _update() while true do local x = tonum(s) end end` },
+    { name: "line-col-u16k", code: `s = "${u16k}"\nfunction _update() while true do line(0, 0, 191, 0, s) end end` },
+    { name: "circ-col-u16k", code: `s = "${u16k}"\nfunction _update() while true do circ(96, 64, 50, s) end end` },
+    { name: "rect-col-u16k", code: `s = "${u16k}"\nfunction _update() while true do rect(0, 0, 100, 100, s) end end` },
+    { name: "print-col-u16k", code: `s = "${u16k}"\nfunction _update() while true do print("${"8".repeat(40)}", 0, 0, s) end end` },
+    { name: "strcmp-lt-16k-50x", code: `s1 = "${cjk1}"\ns2 = "${cjk2}"\nfunction _update() while true do\n${"  local x = s1 < s2\n".repeat(50)}end end` },
+    { name: "strcmp-eq-16k-50x", code: `s1 = "${cjk1}"\ns2 = "${cjk2}"\nfunction _update() while true do\n${"  local x = s1 == s2\n".repeat(50)}end end` },
+  ];
+  for (const tc of cases) {
+    const a = createLiko12Adapter();
+    const disk = enc.encode(`LK12;OSGame;name=r4;\n___luacode___\n${tc.code}\n`);
+    assert.equal(a.load(disk).ok, true, `${tc.name} should load`);
+    const t0 = performance.now();
+    const res = a.runFrame();
+    const elapsed = performance.now() - t0;
+    const fuelUsed = a.getDiagnostics().fuelUsed;
+    assert.equal(res.ok, false, `${tc.name} should halt`);
+    assert.equal(res.code, "fuel_exhausted", `${tc.name} should hit fuel_exhausted`);
+    assert.ok(fuelUsed <= LIKO12_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame, `${tc.name} fuelUsed ${fuelUsed} exceeded budget`);
+    assert.ok(elapsed < 250, `${tc.name} took ${elapsed.toFixed(1)}ms, expected < 250ms`);
+  }
+});
 
+test("LIKO-12 R4 semantics: mixed-type relational comparisons throw type_error, hoisted mapColor maps pal() once, and string.upper enforces MAX_STRING_LEN (oracle: Lua typing & single-pass palette map)", () => {
+  const enc = new TextEncoder();
+  for (const expr of ['"1" < 2', '1 <= "2"', "nil < 1", "true > 0", "{} >= {}"]) {
+    const a = createLiko12Adapter();
+    const disk = enc.encode(`LK12;OSGame;name=mix;\n___luacode___\nfunction _update() local x = (${expr}) end\n`);
+    assert.equal(a.load(disk).ok, true, `${expr} should load`);
+    const res = a.runFrame();
+    assert.equal(res.ok, false, `${expr} must fail`);
+    assert.equal(res.code, "type_error", `${expr} must fail with type_error`);
+  }
+
+  // pal(1, 2); pal(2, 11) must map color 1 -> 2 ONCE across rect/line/circ/print (never double-mapped to 11).
+  const palDisk = enc.encode([
+    "LK12;OSGame;name=pal1;",
+    "___luacode___",
+    "function _draw()",
+    "  clear(0)",
+    "  pal(1, 2)",
+    "  pal(2, 11)",
+    "  rect(0, 0, 10, 10, 1)",
+    "  line(0, 20, 10, 20, 1)",
+    "  circ(30, 30, 5, 1)",
+    '  print("I", 0, 40, 1)',
+    '  if ("a" < "b") and not ("b" < "a") and (1 < 2) and ("1" ~= 1) then point(0, 60, 11) end',
+    "end",
+    "",
+  ].join("\n"));
+  const aPal = createLiko12Adapter();
+  assert.equal(aPal.load(palDisk).ok, true);
+  assert.equal(aPal.runFrame().ok, true);
+  const frame = aPal.getFrame();
+  const col2 = [0x30, 0x34, 0x6d, 255]; // palette index 2 (dark blue)
+  const col11 = [0x6d, 0xaa, 0x2c, 255]; // palette index 11
+  assert.deepEqual(pixelRgba(frame, 0, 0), col2);
+  assert.deepEqual(pixelRgba(frame, 5, 20), col2);
+  assert.deepEqual(pixelRgba(frame, 35, 30), col2);
+  assert.deepEqual(pixelRgba(frame, 1, 40), col2);
+  assert.deepEqual(pixelRgba(frame, 0, 60), col11);
+
+  // Unicode case expansion cannot exceed MAX_STRING_LEN.
+  const aUp = createLiko12Adapter();
+  const upDisk = enc.encode(`LK12;OSGame;name=up;\n___luacode___\ns = "${"ß".repeat(16384)}"\nfunction _update() local x = string.upper(s) end\n`);
+  assert.equal(aUp.load(upDisk).ok, true);
+  assert.equal(aUp.runFrame().code, "memory_limit");
+});

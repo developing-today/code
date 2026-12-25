@@ -941,6 +941,22 @@ function createLowresNxVm(program, maxFuel) {
     return v;
   }
 
+  function toNum(v) {
+    if (typeof v === "number") return v;
+    if (typeof v === "string") {
+      if (v.length > 16) spendFuel(Math.ceil(v.length / 4));
+      return Number(v);
+    }
+    if (typeof v === "boolean") return v ? 1 : 0;
+    if (v === null || v === undefined) return Number(v);
+    return Number.NaN;
+  }
+
+  function meterStrCmp(l, r) {
+    const minLen = Math.min(l.length, r.length);
+    if (minLen > 32) spendFuel(Math.ceil(minLen / 64));
+  }
+
   function setVar(name, val) {
     if (typeof val === "number") {
       if (!Number.isFinite(val)) throw makeError("math_error", `non-finite assignment to '${name}'`);
@@ -1003,25 +1019,33 @@ function createLowresNxVm(program, maxFuel) {
   }
 
   function clampCol(c) {
-    const n = Number(c ?? ink);
+    const n = toNum(c ?? ink);
     if (!Number.isFinite(n)) return ink & 15;
     return ((Math.trunc(n) % 16) + 16) % 16;
   }
 
-  function setPixel(x, y, col) {
+  function setPixelIndex(x, y, c) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     const ix = Math.trunc(x);
     const iy = Math.trunc(y);
     if (ix < 0 || ix >= WIDTH || iy < 0 || iy >= HEIGHT) return;
-    fb[iy * WIDTH + ix] = clampCol(col);
+    fb[iy * WIDTH + ix] = c;
     dirty = true;
   }
 
+  function setPixel(x, y, col) {
+    const nx = toNum(x);
+    const ny = toNum(y);
+    const c = clampCol(col);
+    setPixelIndex(nx, ny, c);
+  }
+
   function drawLine(x1, y1, x2, y2, col) {
-    const nx1 = Number(x1);
-    const ny1 = Number(y1);
-    const nx2 = Number(x2);
-    const ny2 = Number(y2);
+    const nx1 = toNum(x1);
+    const ny1 = toNum(y1);
+    const nx2 = toNum(x2);
+    const ny2 = toNum(y2);
+    const c = clampCol(col);
     if (!Number.isFinite(nx1) || !Number.isFinite(ny1) || !Number.isFinite(nx2) || !Number.isFinite(ny2)) return;
     let ax = Math.trunc(nx1);
     let ay = Math.trunc(ny1);
@@ -1039,7 +1063,7 @@ function createLowresNxVm(program, maxFuel) {
     let err = dx + dy;
     let guard = 0;
     while (guard++ < 4096) {
-      setPixel(ax, ay, col);
+      setPixelIndex(ax, ay, c);
       if (ax === bx && ay === by) break;
       const e2 = 2 * err;
       if (e2 >= dy) { err += dy; ax += sx; }
@@ -1048,10 +1072,11 @@ function createLowresNxVm(program, maxFuel) {
   }
 
   function drawBox(x1, y1, x2, y2, col, fill) {
-    const nx1 = Number(x1);
-    const ny1 = Number(y1);
-    const nx2 = Number(x2);
-    const ny2 = Number(y2);
+    const nx1 = toNum(x1);
+    const ny1 = toNum(y1);
+    const nx2 = toNum(x2);
+    const ny2 = toNum(y2);
+    const c = clampCol(col);
     if (!Number.isFinite(nx1) || !Number.isFinite(ny1) || !Number.isFinite(nx2) || !Number.isFinite(ny2)) return;
     const ax = Math.trunc(Math.min(nx1, nx2));
     const ay = Math.trunc(Math.min(ny1, ny2));
@@ -1069,7 +1094,6 @@ function createLowresNxVm(program, maxFuel) {
         return;
       }
       spendFuel(Math.max(1, Math.ceil((cw * ch) / 8)));
-      const c = clampCol(col);
       for (let py = sy; py <= ey; py++) {
         const row = py * WIDTH;
         for (let px = sx; px <= ex; px++) fb[row + px] = c;
@@ -1083,7 +1107,6 @@ function createLowresNxVm(program, maxFuel) {
       const hSpan = Math.min(4096, bx - ax + 1);
       const vSpan = Math.min(4096, by - ay + 1);
       spendFuel(Math.max(1, Math.ceil((2 * hSpan + 2 * vSpan) / 4)));
-      const c = clampCol(col);
       if (ay >= 0 && ay < HEIGHT && hx0 <= hx1) {
         const row = ay * WIDTH;
         for (let px = hx0; px <= hx1; px++) fb[row + px] = c;
@@ -1106,8 +1129,9 @@ function createLowresNxVm(program, maxFuel) {
   }
 
   function drawText(x, y, s, col) {
-    const nx = Number(x);
-    const ny = Number(y);
+    const nx = toNum(x);
+    const ny = toNum(y);
+    const c = clampCol(col);
     if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
     const str = String(s);
     spendFuel(Math.max(1, Math.ceil(str.length * 2)));
@@ -1123,7 +1147,7 @@ function createLowresNxVm(program, maxFuel) {
         for (let ry = 0; ry < 6; ry++) {
           const row = glyph[ry];
           for (let rx = 0; rx < 3; rx++) {
-            if (row & (4 >> rx)) setPixel(cx + rx, cy + ry, col);
+            if (row & (4 >> rx)) setPixelIndex(cx + rx, cy + ry, c);
           }
         }
       }
@@ -1134,80 +1158,80 @@ function createLowresNxVm(program, maxFuel) {
   function evalCall(name, args) {
     const vals = args.map(evalExpr);
     switch (name) {
-      case "JOY": return Math.trunc(Number(vals[0] ?? 0)) === 0 ? joyMask : 0;
-      case "UP": return Math.trunc(Number(vals[0] ?? 0)) === 0 && (joyMask & BTN_UP) ? 1 : 0;
-      case "DOWN": return Math.trunc(Number(vals[0] ?? 0)) === 0 && (joyMask & BTN_DOWN) ? 1 : 0;
-      case "LEFT": return Math.trunc(Number(vals[0] ?? 0)) === 0 && (joyMask & BTN_LEFT) ? 1 : 0;
-      case "RIGHT": return Math.trunc(Number(vals[0] ?? 0)) === 0 && (joyMask & BTN_RIGHT) ? 1 : 0;
+      case "JOY": return Math.trunc(toNum(vals[0] ?? 0)) === 0 ? joyMask : 0;
+      case "UP": return Math.trunc(toNum(vals[0] ?? 0)) === 0 && (joyMask & BTN_UP) ? 1 : 0;
+      case "DOWN": return Math.trunc(toNum(vals[0] ?? 0)) === 0 && (joyMask & BTN_DOWN) ? 1 : 0;
+      case "LEFT": return Math.trunc(toNum(vals[0] ?? 0)) === 0 && (joyMask & BTN_LEFT) ? 1 : 0;
+      case "RIGHT": return Math.trunc(toNum(vals[0] ?? 0)) === 0 && (joyMask & BTN_RIGHT) ? 1 : 0;
       case "BUTTON": {
-        const pad = Math.trunc(Number(vals[0] ?? 0));
-        const b = Math.trunc(Number(vals[1] ?? 0));
+        const pad = Math.trunc(toNum(vals[0] ?? 0));
+        const b = Math.trunc(toNum(vals[1] ?? 0));
         if (pad !== 0) return 0;
         const bit = b === 0 ? BTN_A : b === 1 ? BTN_B : 0;
         return (joyMask & bit) ? 1 : 0;
       }
       case "BUTTON TAP":
       case "BUTTONTAP": {
-        const pad = Math.trunc(Number(vals[0] ?? 0));
-        const b = Math.trunc(Number(vals[1] ?? 0));
+        const pad = Math.trunc(toNum(vals[0] ?? 0));
+        const b = Math.trunc(toNum(vals[1] ?? 0));
         if (pad !== 0) return 0;
         const bit = b === 0 ? BTN_A : b === 1 ? BTN_B : 0;
         return ((joyMask & bit) && !(prevJoyMask & bit)) ? 1 : 0;
       }
       case "PEEK": {
-        const addr = Math.trunc(Number(vals[0] ?? 0));
+        const addr = Math.trunc(toNum(vals[0] ?? 0));
         return addr >= 0 && addr < STORAGE_BYTES ? storage[addr] : 0;
       }
-      case "ABS": return requireFiniteNum(Math.abs(Number(vals[0] ?? 0)));
-      case "INT": return requireFiniteNum(Math.floor(Number(vals[0] ?? 0)));
+      case "ABS": return requireFiniteNum(Math.abs(toNum(vals[0] ?? 0)));
+      case "INT": return requireFiniteNum(Math.floor(toNum(vals[0] ?? 0)));
       case "SGN": {
-        const v = requireFiniteNum(Number(vals[0] ?? 0));
+        const v = requireFiniteNum(toNum(vals[0] ?? 0));
         return v > 0 ? 1 : v < 0 ? -1 : 0;
       }
       case "SQR": {
-        const v = Number(vals[0] ?? 0);
+        const v = toNum(vals[0] ?? 0);
         if (!Number.isFinite(v) || v < 0) throw makeError("value_error", "SQR domain error");
         return Math.sqrt(v);
       }
-      case "SIN": return requireFiniteNum(Math.sin(Number(vals[0] ?? 0)));
-      case "COS": return requireFiniteNum(Math.cos(Number(vals[0] ?? 0)));
-      case "TAN": return requireFiniteNum(Math.tan(Number(vals[0] ?? 0)));
-      case "MIN": return requireFiniteNum(Math.min(Number(vals[0] ?? 0), Number(vals[1] ?? 0)));
-      case "MAX": return requireFiniteNum(Math.max(Number(vals[0] ?? 0), Number(vals[1] ?? 0)));
+      case "SIN": return requireFiniteNum(Math.sin(toNum(vals[0] ?? 0)));
+      case "COS": return requireFiniteNum(Math.cos(toNum(vals[0] ?? 0)));
+      case "TAN": return requireFiniteNum(Math.tan(toNum(vals[0] ?? 0)));
+      case "MIN": return requireFiniteNum(Math.min(toNum(vals[0] ?? 0), toNum(vals[1] ?? 0)));
+      case "MAX": return requireFiniteNum(Math.max(toNum(vals[0] ?? 0), toNum(vals[1] ?? 0)));
       case "LEN": return String(vals[0] ?? "").length;
       case "MID$": {
         const s = String(vals[0] ?? "");
-        const start = Math.max(1, Math.trunc(Number(vals[1] ?? 1))) - 1;
-        const len = vals.length >= 3 ? Math.max(0, Math.trunc(Number(vals[2]))) : s.length;
+        const start = Math.max(1, Math.trunc(toNum(vals[1] ?? 1))) - 1;
+        const len = vals.length >= 3 ? Math.max(0, Math.trunc(toNum(vals[2]))) : s.length;
         const out = s.slice(start, start + len);
         if (out.length > 32) spendFuel(Math.ceil(out.length / 32));
         return out;
       }
       case "LEFT$": {
-        const out = String(vals[0] ?? "").slice(0, Math.max(0, Math.trunc(Number(vals[1] ?? 0))));
+        const out = String(vals[0] ?? "").slice(0, Math.max(0, Math.trunc(toNum(vals[1] ?? 0))));
         if (out.length > 32) spendFuel(Math.ceil(out.length / 32));
         return out;
       }
       case "RIGHT$": {
         const s = String(vals[0] ?? "");
-        const n = Math.max(0, Math.trunc(Number(vals[1] ?? 0)));
+        const n = Math.max(0, Math.trunc(toNum(vals[1] ?? 0)));
         const out = n === 0 ? "" : s.slice(-n);
         if (out.length > 32) spendFuel(Math.ceil(out.length / 32));
         return out;
       }
       case "STR$": return String(vals[0] ?? "");
       case "VAL": {
-        const v = Number(vals[0]);
+        const v = toNum(vals[0]);
         return Number.isFinite(v) ? v : 0;
       }
       case "ASC": {
         const s = String(vals[0] ?? "");
         return s.length > 0 ? s.charCodeAt(0) : 0;
       }
-      case "CHR$": return String.fromCharCode(Math.trunc(Number(vals[0] ?? 0)) & 0x7f);
+      case "CHR$": return String.fromCharCode(Math.trunc(toNum(vals[0] ?? 0)) & 0x7f);
       case "TIMER": return frameCount;
       case "RND": {
-        const n = Math.trunc(Number(vals[0] ?? 1));
+        const n = Math.trunc(toNum(vals[0] ?? 1));
         if (!Number.isFinite(n) || n <= 0) return nextRng() / 0x100000000;
         return nextRng() % (n + 1);
       }
@@ -1232,9 +1256,9 @@ function createLowresNxVm(program, maxFuel) {
         return node.name.endsWith("$") ? "" : 0;
       case "Unary": {
         const v = evalExpr(node.arg);
-        if (node.op === "-") return requireFiniteNum(-Number(v));
-        if (node.op === "+") return requireFiniteNum(+Number(v));
-        if (node.op === "NOT") return Number(v) === 0 ? 1 : 0;
+        if (node.op === "-") return requireFiniteNum(-toNum(v));
+        if (node.op === "+") return requireFiniteNum(+toNum(v));
+        if (node.op === "NOT") return toNum(v) === 0 ? 1 : 0;
         throw makeError("runtime_error", `unknown unary op '${node.op}'`);
       }
       case "Bin": {
@@ -1248,36 +1272,53 @@ function createLowresNxVm(program, maxFuel) {
               if (s.length > 32) spendFuel(Math.ceil(s.length / 32));
               return s;
             }
-            return requireFiniteNum(Number(l) + Number(r));
-          case "-": return requireFiniteNum(Number(l) - Number(r));
-          case "*": return requireFiniteNum(Number(l) * Number(r));
+            return requireFiniteNum(toNum(l) + toNum(r));
+          case "-": return requireFiniteNum(toNum(l) - toNum(r));
+          case "*": return requireFiniteNum(toNum(l) * toNum(r));
           case "/": {
-            const d = Number(r);
+            const d = toNum(r);
             if (d === 0) throw makeError("division_by_zero", "division by zero");
-            return requireFiniteNum(Number(l) / d);
+            return requireFiniteNum(toNum(l) / d);
           }
           case "\\": {
-            const d = Math.trunc(Number(r));
+            const d = Math.trunc(toNum(r));
             if (d === 0) throw makeError("division_by_zero", "integer division by zero");
-            return requireFiniteNum(Math.trunc(Math.trunc(Number(l)) / d));
+            return requireFiniteNum(Math.trunc(Math.trunc(toNum(l)) / d));
           }
           case "MOD": {
-            const d = Number(r);
+            const d = toNum(r);
             if (d === 0) throw makeError("division_by_zero", "MOD by zero");
-            return requireFiniteNum(((Number(l) % d) + d) % d);
+            return requireFiniteNum(((toNum(l) % d) + d) % d);
           }
           case "^": {
-            return requireFiniteNum(Math.pow(Number(l), Number(r)), "exponent overflow");
+            return requireFiniteNum(Math.pow(toNum(l), toNum(r)), "exponent overflow");
           }
-          case "=": return l === r ? 1 : 0;
-          case "<>": return l !== r ? 1 : 0;
-          case "<": return l < r ? 1 : 0;
-          case "<=": return l <= r ? 1 : 0;
-          case ">": return l > r ? 1 : 0;
-          case ">=": return l >= r ? 1 : 0;
-          case "AND": return (Math.trunc(requireFiniteNum(Number(l))) | 0) & (Math.trunc(requireFiniteNum(Number(r))) | 0);
-          case "OR": return (Math.trunc(requireFiniteNum(Number(l))) | 0) | (Math.trunc(requireFiniteNum(Number(r))) | 0);
-          case "XOR": return (Math.trunc(requireFiniteNum(Number(l))) | 0) ^ (Math.trunc(requireFiniteNum(Number(r))) | 0);
+          case "=":
+            if (typeof l === "string" && typeof r === "string") meterStrCmp(l, r);
+            return l === r ? 1 : 0;
+          case "<>":
+            if (typeof l === "string" && typeof r === "string") meterStrCmp(l, r);
+            return l !== r ? 1 : 0;
+          case "<":
+          case "<=":
+          case ">":
+          case ">=": {
+            let a = l;
+            let b = r;
+            if (typeof l === "string" && typeof r === "string") {
+              meterStrCmp(l, r);
+            } else {
+              a = toNum(l);
+              b = toNum(r);
+            }
+            if (node.op === "<") return a < b ? 1 : 0;
+            if (node.op === "<=") return a <= b ? 1 : 0;
+            if (node.op === ">") return a > b ? 1 : 0;
+            return a >= b ? 1 : 0;
+          }
+          case "AND": return (Math.trunc(requireFiniteNum(toNum(l))) | 0) & (Math.trunc(requireFiniteNum(toNum(r))) | 0);
+          case "OR": return (Math.trunc(requireFiniteNum(toNum(l))) | 0) | (Math.trunc(requireFiniteNum(toNum(r))) | 0);
+          case "XOR": return (Math.trunc(requireFiniteNum(toNum(l))) | 0) ^ (Math.trunc(requireFiniteNum(toNum(r))) | 0);
           default: throw makeError("runtime_error", `unknown op '${node.op}'`);
         }
       }
@@ -1303,9 +1344,9 @@ function createLowresNxVm(program, maxFuel) {
       case "PAL": {
         const vals = s.args.map(evalExpr);
         const idx = clampCol(vals[0]);
-        palette[idx * 3] = Math.max(0, Math.min(255, Math.trunc(Number(vals[1] ?? 0))));
-        palette[idx * 3 + 1] = Math.max(0, Math.min(255, Math.trunc(Number(vals[2] ?? 0))));
-        palette[idx * 3 + 2] = Math.max(0, Math.min(255, Math.trunc(Number(vals[3] ?? 0))));
+        palette[idx * 3] = Math.max(0, Math.min(255, Math.trunc(toNum(vals[1] ?? 0))));
+        palette[idx * 3 + 1] = Math.max(0, Math.min(255, Math.trunc(toNum(vals[2] ?? 0))));
+        palette[idx * 3 + 2] = Math.max(0, Math.min(255, Math.trunc(toNum(vals[3] ?? 0))));
         dirty = true;
         pc++;
         return false;
@@ -1316,7 +1357,7 @@ function createLowresNxVm(program, maxFuel) {
         return false;
       case "PLOT": {
         const vals = s.args.map(evalExpr);
-        setPixel(Number(vals[0]), Number(vals[1]), vals.length >= 3 ? vals[2] : ink);
+        setPixel(vals[0], vals[1], vals.length >= 3 ? vals[2] : ink);
         pc++;
         return false;
       }
@@ -1340,14 +1381,14 @@ function createLowresNxVm(program, maxFuel) {
       }
       case "TEXT": {
         const vals = s.args.map(evalExpr);
-        drawText(Number(vals[0]), Number(vals[1]), vals[2] ?? "", vals.length >= 4 ? vals[3] : ink);
+        drawText(vals[0], vals[1], vals[2] ?? "", vals.length >= 4 ? vals[3] : ink);
         pc++;
         return false;
       }
       case "LOCATE": {
         const vals = s.args.map(evalExpr);
-        const lx = Number(vals[0] ?? 0);
-        const ly = Number(vals[1] ?? 0);
+        const lx = toNum(vals[0] ?? 0);
+        const ly = toNum(vals[1] ?? 0);
         cursorX = Number.isFinite(lx) ? Math.max(0, Math.min(MAX_CURSOR_X, Math.trunc(lx))) : 0;
         cursorY = Number.isFinite(ly) ? Math.max(0, Math.min(MAX_CURSOR_Y, Math.trunc(ly))) : 0;
         pc++;
@@ -1363,16 +1404,16 @@ function createLowresNxVm(program, maxFuel) {
       }
       case "POKE": {
         const vals = s.args.map(evalExpr);
-        const addr = Math.trunc(Number(vals[0] ?? 0));
-        if (addr >= 0 && addr < STORAGE_BYTES) storage[addr] = Math.trunc(Number(vals[1] ?? 0)) & 0xff;
+        const addr = Math.trunc(toNum(vals[0] ?? 0));
+        if (addr >= 0 && addr < STORAGE_BYTES) storage[addr] = Math.trunc(toNum(vals[1] ?? 0)) & 0xff;
         pc++;
         return false;
       }
       case "PLAY": {
         const vals = s.args.map(evalExpr);
         if (audioEvents.length < MAX_AUDIO_EVENTS) {
-          const voice = Number(vals[0] ?? 0);
-          const pitch = Number(vals[1] ?? 0);
+          const voice = toNum(vals[0] ?? 0);
+          const pitch = toNum(vals[1] ?? 0);
           audioEvents.push({
             kind: "play",
             voice: Number.isFinite(voice) ? Math.trunc(voice) : 0,
@@ -1475,21 +1516,21 @@ function createLowresNxVm(program, maxFuel) {
         return false;
       }
       case "IF_INLINE": {
-        const cond = Number(evalExpr(s.cond)) !== 0;
+        const cond = toNum(evalExpr(s.cond)) !== 0;
         if (cond) return execStmt(s.thenStmt);
         if (s.elseStmt) return execStmt(s.elseStmt);
         pc++;
         return false;
       }
       case "IF_BLOCK":
-        pc = Number(evalExpr(s.cond)) !== 0 ? pc + 1 : s.falseJump;
+        pc = toNum(evalExpr(s.cond)) !== 0 ? pc + 1 : s.falseJump;
         return false;
       case "ELSEIF":
         if (s.endJump !== undefined && pc > 0) {
           // Arriving sequentially from a true branch skips to END IF.
           pc = s.endJump;
         } else {
-          pc = Number(evalExpr(s.cond)) !== 0 ? pc + 1 : s.falseJump;
+          pc = toNum(evalExpr(s.cond)) !== 0 ? pc + 1 : s.falseJump;
         }
         return false;
       case "ELSE":
@@ -1499,9 +1540,9 @@ function createLowresNxVm(program, maxFuel) {
         pc++;
         return false;
       case "FOR": {
-        const start = requireFiniteNum(Number(evalExpr(s.start)), "non-finite FOR start");
-        const stop = requireFiniteNum(Number(evalExpr(s.stop)), "non-finite FOR stop");
-        const step = s.step ? requireFiniteNum(Number(evalExpr(s.step)), "non-finite FOR step") : 1;
+        const start = requireFiniteNum(toNum(evalExpr(s.start)), "non-finite FOR start");
+        const stop = requireFiniteNum(toNum(evalExpr(s.stop)), "non-finite FOR stop");
+        const step = s.step ? requireFiniteNum(toNum(evalExpr(s.step)), "non-finite FOR step") : 1;
         if (step === 0) throw makeError("value_error", "FOR STEP cannot be zero");
         setVar(s.varName, start);
         if ((step > 0 && start > stop) || (step < 0 && start < stop)) {
@@ -1519,7 +1560,7 @@ function createLowresNxVm(program, maxFuel) {
         if (s.varName !== null && s.varName !== top.varName) {
           throw makeError("next_mismatch", `NEXT ${s.varName} does not match active FOR ${top.varName}`);
         }
-        const nextVal = requireFiniteNum(Number(vars.get(top.varName) ?? 0) + top.step, "non-finite FOR increment");
+        const nextVal = requireFiniteNum(toNum(vars.get(top.varName) ?? 0) + top.step, "non-finite FOR increment");
         setVar(top.varName, nextVal);
         if ((top.step > 0 && nextVal <= top.stop) || (top.step < 0 && nextVal >= top.stop)) {
           pc = top.startIdx + 1;
@@ -1530,7 +1571,7 @@ function createLowresNxVm(program, maxFuel) {
         return false;
       }
       case "WHILE": {
-        if (Number(evalExpr(s.cond)) === 0) {
+        if (toNum(evalExpr(s.cond)) === 0) {
           pc = s.endIdx + 1;
         } else {
           if (whileStack.length >= MAX_LOOP_DEPTH) throw makeError("stack_overflow", "WHILE nesting too deep");
@@ -1546,9 +1587,9 @@ function createLowresNxVm(program, maxFuel) {
         return false;
       }
       case "DO": {
-        if (s.kind === "WHILE" && Number(evalExpr(s.cond)) === 0) {
+        if (s.kind === "WHILE" && toNum(evalExpr(s.cond)) === 0) {
           pc = s.endIdx + 1;
-        } else if (s.kind === "UNTIL" && Number(evalExpr(s.cond)) !== 0) {
+        } else if (s.kind === "UNTIL" && toNum(evalExpr(s.cond)) !== 0) {
           pc = s.endIdx + 1;
         } else {
           if (doStack.length >= MAX_LOOP_DEPTH) throw makeError("stack_overflow", "DO nesting too deep");
@@ -1560,8 +1601,8 @@ function createLowresNxVm(program, maxFuel) {
       case "LOOP": {
         if (doStack.length === 0) throw makeError("syntax_error", "LOOP without active DO");
         const top = doStack.pop();
-        if (s.kind === "WHILE" && Number(evalExpr(s.cond)) === 0) pc++;
-        else if (s.kind === "UNTIL" && Number(evalExpr(s.cond)) !== 0) pc++;
+        if (s.kind === "WHILE" && toNum(evalExpr(s.cond)) === 0) pc++;
+        else if (s.kind === "UNTIL" && toNum(evalExpr(s.cond)) !== 0) pc++;
         else pc = top.startIdx;
         return false;
       }
@@ -1592,7 +1633,7 @@ function createLowresNxVm(program, maxFuel) {
       return false;
     }
     if (s.op === "IF_BLOCK") {
-      const cond = Number(evalExpr(s.cond)) !== 0;
+      const cond = toNum(evalExpr(s.cond)) !== 0;
       if (cond) {
         pc++;
         return false;
@@ -1600,7 +1641,7 @@ function createLowresNxVm(program, maxFuel) {
       let target = s.falseJump;
       while (target < program.stmts.length && program.stmts[target].op === "ELSEIF") {
         const br = program.stmts[target];
-        if (Number(evalExpr(br.cond)) !== 0) {
+        if (toNum(evalExpr(br.cond)) !== 0) {
           pc = target + 1;
           return false;
         }

@@ -936,29 +936,57 @@ function createLiko12Vm(disk, maxFuel) {
     return v;
   }
 
+  function toNum(v) {
+    if (typeof v === "number") return v;
+    if (typeof v === "string") {
+      if (v.length > 16) spendFuel(Math.ceil(v.length / 4));
+      return Number(v);
+    }
+    if (typeof v === "boolean") return v ? 1 : 0;
+    if (v === null || v === undefined) return Number(v);
+    return Number.NaN;
+  }
+
+  function toCoord(v) {
+    if (v === null || v === undefined) return Number.NaN;
+    return toNum(v);
+  }
+
+  function meterStrCmp(l, r) {
+    const minLen = Math.min(l.length, r.length);
+    if (minLen > 32) spendFuel(Math.ceil(minLen / 64));
+  }
+
   function mapColor(c) {
-    const raw = Number(c ?? drawColor);
+    const raw = toNum(c ?? drawColor);
     if (!Number.isFinite(raw)) return palMap[drawColor & 0x0f] & 0x0f;
     const idx = ((Math.trunc(raw) % 16) + 16) % 16;
     return palMap[idx] & 0x0f;
   }
-  function setPixel(x, y, col) {
+  function setPixelIndex(x, y, c) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     const ix = Math.trunc(x);
     const iy = Math.trunc(y);
     if (ix < 0 || ix >= WIDTH || iy < 0 || iy >= HEIGHT) return;
-    fb[iy * WIDTH + ix] = mapColor(col);
+    fb[iy * WIDTH + ix] = c;
     dirty = true;
   }
+  function setPixel(x, y, col) {
+    const nx = toNum(x);
+    const ny = toNum(y);
+    const c = mapColor(col);
+    setPixelIndex(nx, ny, c);
+  }
   function getPixel(x, y) {
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return 0;
-    const ix = Math.trunc(x);
-    const iy = Math.trunc(y);
+    const nx = toNum(x);
+    const ny = toNum(y);
+    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return 0;
+    const ix = Math.trunc(nx);
+    const iy = Math.trunc(ny);
     if (ix < 0 || ix >= WIDTH || iy < 0 || iy >= HEIGHT) return 0;
     return fb[iy * WIDTH + ix];
   }
-  function drawLine(x1, y1, x2, y2, col) {
-    if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) return;
+  function drawLineColor(x1, y1, x2, y2, c) {
     let ax = Math.trunc(x1);
     let ay = Math.trunc(y1);
     const bx = Math.trunc(x2);
@@ -971,19 +999,33 @@ function createLiko12Vm(disk, maxFuel) {
     let err = dx + dy;
     let guard = 0;
     while (guard++ < 4096) {
-      setPixel(ax, ay, col);
+      setPixelIndex(ax, ay, c);
       if (ax === bx && ay === by) break;
       const e2 = 2 * err;
       if (e2 >= dy) { err += dy; ax += sx; }
       if (e2 <= dx) { err += dx; ay += sy; }
     }
   }
+  function drawLine(x1, y1, x2, y2, col) {
+    const nx1 = toCoord(x1);
+    const ny1 = toCoord(y1);
+    const nx2 = toCoord(x2);
+    const ny2 = toCoord(y2);
+    const c = mapColor(col);
+    if (!Number.isFinite(nx1) || !Number.isFinite(ny1) || !Number.isFinite(nx2) || !Number.isFinite(ny2)) return;
+    drawLineColor(nx1, ny1, nx2, ny2, c);
+  }
   function drawRectFill(x, y, w, h, col) {
-    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h)) return;
-    const ix = Math.trunc(x);
-    const iy = Math.trunc(y);
-    const iw = Math.trunc(w);
-    const ih = Math.trunc(h);
+    const nx = toCoord(x);
+    const ny = toCoord(y);
+    const nw = toCoord(w);
+    const nh = toCoord(h);
+    const c = mapColor(col);
+    if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nw) || !Number.isFinite(nh)) return;
+    const ix = Math.trunc(nx);
+    const iy = Math.trunc(ny);
+    const iw = Math.trunc(nw);
+    const ih = Math.trunc(nh);
     if (iw <= 0 || ih <= 0) return;
     const x0 = Math.max(0, ix);
     const y0 = Math.max(0, iy);
@@ -993,7 +1035,6 @@ function createLiko12Vm(disk, maxFuel) {
     const ch = y1 - y0;
     if (!(cw > 0 && ch > 0)) return;
     spendFuel(Math.max(1, Math.ceil((cw * ch) / 8)));
-    const c = mapColor(col);
     for (let py = y0; py < y1; py++) {
       const row = py * WIDTH;
       for (let px = x0; px < x1; px++) fb[row + px] = c;
@@ -1001,22 +1042,31 @@ function createLiko12Vm(disk, maxFuel) {
     dirty = true;
   }
   function drawRect(x, y, w, h, col) {
-    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h)) return;
-    const ix = Math.trunc(x);
-    const iy = Math.trunc(y);
-    const iw = Math.trunc(w);
-    const ih = Math.trunc(h);
+    const nx = toCoord(x);
+    const ny = toCoord(y);
+    const nw = toCoord(w);
+    const nh = toCoord(h);
+    const c = mapColor(col);
+    if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nw) || !Number.isFinite(nh)) return;
+    const ix = Math.trunc(nx);
+    const iy = Math.trunc(ny);
+    const iw = Math.trunc(nw);
+    const ih = Math.trunc(nh);
     if (iw <= 0 || ih <= 0) return;
-    drawLine(ix, iy, ix + iw - 1, iy, col);
-    drawLine(ix, iy + ih - 1, ix + iw - 1, iy + ih - 1, col);
-    drawLine(ix, iy, ix, iy + ih - 1, col);
-    drawLine(ix + iw - 1, iy, ix + iw - 1, iy + ih - 1, col);
+    drawLineColor(ix, iy, ix + iw - 1, iy, c);
+    drawLineColor(ix, iy + ih - 1, ix + iw - 1, iy + ih - 1, c);
+    drawLineColor(ix, iy, ix, iy + ih - 1, c);
+    drawLineColor(ix + iw - 1, iy, ix + iw - 1, iy + ih - 1, c);
   }
   function drawCircleFill(cx, cy, r, col) {
-    if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(r)) return;
-    const ix = Math.trunc(cx);
-    const iy = Math.trunc(cy);
-    const ir = Math.trunc(r);
+    const ncx = toCoord(cx);
+    const ncy = toCoord(cy);
+    const nr = toCoord(r);
+    const c = mapColor(col);
+    if (!Number.isFinite(ncx) || !Number.isFinite(ncy) || !Number.isFinite(nr)) return;
+    const ix = Math.trunc(ncx);
+    const iy = Math.trunc(ncy);
+    const ir = Math.trunc(nr);
     if (ir < 0) return;
     if (ix + ir < 0 || ix - ir >= WIDTH || iy + ir < 0 || iy - ir >= HEIGHT) return;
     const rr = Math.min(ir, Math.max(WIDTH, HEIGHT) * 2);
@@ -1026,7 +1076,6 @@ function createLiko12Vm(disk, maxFuel) {
     const x0 = Math.max(0, ix - rr);
     const x1 = Math.min(WIDTH - 1, ix + rr);
     if (x0 > x1 || y0 > y1) return;
-    const c = mapColor(col);
     const rowFuel = Math.max(1, Math.ceil((x1 - x0 + 1) / 8));
     let wrote = false;
     for (let py = y0; py <= y1; py++) {
@@ -1045,10 +1094,14 @@ function createLiko12Vm(disk, maxFuel) {
     if (wrote) dirty = true;
   }
   function drawCircle(cx, cy, r, col) {
-    if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(r)) return;
-    const ix = Math.trunc(cx);
-    const iy = Math.trunc(cy);
-    const ir = Math.trunc(r);
+    const ncx = toCoord(cx);
+    const ncy = toCoord(cy);
+    const nr = toCoord(r);
+    const c = mapColor(col);
+    if (!Number.isFinite(ncx) || !Number.isFinite(ncy) || !Number.isFinite(nr)) return;
+    const ix = Math.trunc(ncx);
+    const iy = Math.trunc(ncy);
+    const ir = Math.trunc(nr);
     if (ir < 0) return;
     if (ix + ir < 0 || ix - ir >= WIDTH || iy + ir < 0 || iy - ir >= HEIGHT) return;
     if (ir > Math.max(WIDTH, HEIGHT) * 2) {
@@ -1062,29 +1115,29 @@ function createLiko12Vm(disk, maxFuel) {
     const maxIter = ir + 2;
     while (x >= y && iter++ < maxIter) {
       spendFuel(1);
-      setPixel(ix + x, iy + y, col);
-      setPixel(ix + y, iy + x, col);
-      setPixel(ix - y, iy + x, col);
-      setPixel(ix - x, iy + y, col);
-      setPixel(ix - x, iy - y, col);
-      setPixel(ix - y, iy - x, col);
-      setPixel(ix + y, iy - x, col);
-      setPixel(ix + x, iy - y, col);
+      setPixelIndex(ix + x, iy + y, c);
+      setPixelIndex(ix + y, iy + x, c);
+      setPixelIndex(ix - y, iy + x, c);
+      setPixelIndex(ix - x, iy + y, c);
+      setPixelIndex(ix - x, iy - y, c);
+      setPixelIndex(ix - y, iy - x, c);
+      setPixelIndex(ix + y, iy - x, c);
+      setPixelIndex(ix + x, iy - y, c);
       y++;
       if (err < 0) err += 2 * y + 1;
       else { x--; err += 2 * (y - x + 1); }
     }
   }
   function drawPrint(text, x, y, col) {
-    const nx = Number(x ?? 0);
-    const ny = Number(y ?? 0);
+    const nx = toNum(x ?? 0);
+    const ny = toNum(y ?? 0);
+    const c = mapColor(col);
     if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
     const str = luaStr(text);
     spendFuel(Math.max(1, Math.ceil(str.length * 2)));
     let cx = Math.trunc(nx);
     let cy = Math.trunc(ny);
     const startX = cx;
-    const c = col !== undefined && col !== null ? col : drawColor;
     for (let k = 0; k < str.length; k++) {
       const ch = str[k];
       if (ch === "\n") { cx = startX; cy += 6; continue; }
@@ -1094,7 +1147,7 @@ function createLiko12Vm(disk, maxFuel) {
       for (let ry = 0; ry < 6; ry++) {
         const row = glyph[ry];
         for (let rx = 0; rx < 3; rx++) {
-          if (row & (4 >> rx)) setPixel(cx + rx, cy + ry, c);
+          if (row & (4 >> rx)) setPixelIndex(cx + rx, cy + ry, c);
         }
       }
       cx += 4;
@@ -1102,17 +1155,25 @@ function createLiko12Vm(disk, maxFuel) {
   }
   function drawSprite(id, x, y, scale = 1, flipX = false, flipY = false) {
     if (!disk.sprites.length || disk.spriteW < 8 || disk.spriteH < 8) return;
-    const numId = Number(id);
-    if (!Number.isFinite(numId)) return;
+    const numId = toNum(id);
+    const nx = toNum(x);
+    const ny = toNum(y);
+    const rawScale = toNum(scale || 1);
+    if (!Number.isFinite(numId) || !Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(rawScale)) return;
     const idx = Math.trunc(numId);
     if (idx < 0) return;
     const cols = Math.floor(disk.spriteW / 8);
     const sx0 = (idx % cols) * 8;
     const sy0 = Math.floor(idx / cols) * 8;
     if (sy0 + 8 > disk.spriteH) return;
-    const ix = Math.trunc(Number(x));
-    const iy = Math.trunc(Number(y));
-    const sc = Math.max(1, Math.min(4, Math.trunc(Number(scale || 1))));
+    const ix = Math.trunc(nx);
+    const iy = Math.trunc(ny);
+    const sc = Math.max(1, Math.min(4, Math.trunc(rawScale)));
+    if (ix + 8 * sc <= 0 || ix >= WIDTH || iy + 8 * sc <= 0 || iy >= HEIGHT) {
+      spendFuel(1);
+      return;
+    }
+    spendFuel(16);
     for (let py = 0; py < 8; py++) {
       const sy = sy0 + (flipY ? 7 - py : py);
       for (let px = 0; px < 8; px++) {
@@ -1148,7 +1209,7 @@ function createLiko12Vm(disk, maxFuel) {
     dirty = true;
     return null;
   });
-  const pointFn = makeNative((a) => { setPixel(Number(a[0]), Number(a[1]), a[2]); return null; });
+  const pointFn = makeNative((a) => { setPixel(a[0], a[1], a[2]); return null; });
   const rectFn = makeNative((a) => { drawRect(a[0], a[1], a[2], a[3], a[4]); return null; });
   const rectFillFn = makeNative((a) => { drawRectFill(a[0], a[1], a[2], a[3], a[4]); return null; });
   const circFn = makeNative((a) => { drawCircle(a[0], a[1], a[2], a[3]); return null; });
@@ -1157,9 +1218,9 @@ function createLiko12Vm(disk, maxFuel) {
   function minArgs(a) {
     if (a.length === 0) throw makeError("value_error", "min expects at least one argument");
     spendFuel(Math.max(1, Math.ceil(a.length / 8)));
-    let best = requireFinite(Number(a[0]), "value_error");
+    let best = requireFinite(toNum(a[0]), "value_error");
     for (let i = 1; i < a.length; i++) {
-      const v = requireFinite(Number(a[i]), "value_error");
+      const v = requireFinite(toNum(a[i]), "value_error");
       if (v < best) best = v;
     }
     return best;
@@ -1167,9 +1228,9 @@ function createLiko12Vm(disk, maxFuel) {
   function maxArgs(a) {
     if (a.length === 0) throw makeError("value_error", "max expects at least one argument");
     spendFuel(Math.max(1, Math.ceil(a.length / 8)));
-    let best = requireFinite(Number(a[0]), "value_error");
+    let best = requireFinite(toNum(a[0]), "value_error");
     for (let i = 1; i < a.length; i++) {
-      const v = requireFinite(Number(a[i]), "value_error");
+      const v = requireFinite(toNum(a[i]), "value_error");
       if (v > best) best = v;
     }
     return best;
@@ -1177,13 +1238,13 @@ function createLiko12Vm(disk, maxFuel) {
 
   const mathTbl = makeTable([
     ["pi", Math.PI],
-    ["abs", makeNative((a) => requireFinite(Math.abs(Number(a[0])), "value_error"))],
-    ["floor", makeNative((a) => requireFinite(Math.floor(Number(a[0])), "value_error"))],
-    ["ceil", makeNative((a) => requireFinite(Math.ceil(Number(a[0])), "value_error"))],
-    ["sin", makeNative((a) => requireFinite(Math.sin(Number(a[0])), "value_error"))],
-    ["cos", makeNative((a) => requireFinite(Math.cos(Number(a[0])), "value_error"))],
+    ["abs", makeNative((a) => requireFinite(Math.abs(toNum(a[0])), "value_error"))],
+    ["floor", makeNative((a) => requireFinite(Math.floor(toNum(a[0])), "value_error"))],
+    ["ceil", makeNative((a) => requireFinite(Math.ceil(toNum(a[0])), "value_error"))],
+    ["sin", makeNative((a) => requireFinite(Math.sin(toNum(a[0])), "value_error"))],
+    ["cos", makeNative((a) => requireFinite(Math.cos(toNum(a[0])), "value_error"))],
     ["sqrt", makeNative((a) => {
-      const v = Number(a[0]);
+      const v = toNum(a[0]);
       if (!Number.isFinite(v) || v < 0) throw makeError("value_error", "math.sqrt domain error");
       return Math.sqrt(v);
     })],
@@ -1193,12 +1254,12 @@ function createLiko12Vm(disk, maxFuel) {
       const r = nextRng() / 0x100000000;
       if (a.length === 0) return r;
       if (a.length === 1) {
-        const hi = Math.trunc(requireFinite(Number(a[0]), "value_error"));
+        const hi = Math.trunc(requireFinite(toNum(a[0]), "value_error"));
         if (hi < 1) throw makeError("value_error", "math.random interval is empty");
         return requireFinite(1 + Math.floor(r * hi), "value_error");
       }
-      const lo = Math.trunc(requireFinite(Number(a[0]), "value_error"));
-      const hi = Math.trunc(requireFinite(Number(a[1]), "value_error"));
+      const lo = Math.trunc(requireFinite(toNum(a[0]), "value_error"));
+      const hi = Math.trunc(requireFinite(toNum(a[1]), "value_error"));
       if (lo > hi) throw makeError("value_error", "math.random interval is empty");
       const span = requireFinite(hi - lo + 1, "value_error");
       return requireFinite(lo + Math.floor(r * span), "value_error");
@@ -1209,18 +1270,22 @@ function createLiko12Vm(disk, maxFuel) {
     ["len", makeNative((a) => luaStr(a[0]).length)],
     ["upper", makeNative((a) => {
       const s = luaStr(a[0]);
-      spendFuel(Math.max(1, Math.ceil(s.length / 32)));
-      return s.toUpperCase();
+      spendFuel(Math.max(1, Math.ceil(s.length / 16)));
+      const out = s.toUpperCase();
+      if (out.length > MAX_STRING_LEN) throw makeError("memory_limit", "string too long");
+      return out;
     })],
     ["lower", makeNative((a) => {
       const s = luaStr(a[0]);
-      spendFuel(Math.max(1, Math.ceil(s.length / 32)));
-      return s.toLowerCase();
+      spendFuel(Math.max(1, Math.ceil(s.length / 16)));
+      const out = s.toLowerCase();
+      if (out.length > MAX_STRING_LEN) throw makeError("memory_limit", "string too long");
+      return out;
     })],
     ["sub", makeNative((a) => {
       const s = luaStr(a[0]);
-      let start = Math.trunc(Number(a[1] ?? 1));
-      let end = a[2] !== undefined ? Math.trunc(Number(a[2])) : s.length;
+      let start = Math.trunc(toNum(a[1] ?? 1));
+      let end = a[2] !== undefined ? Math.trunc(toNum(a[2])) : s.length;
       if (!Number.isFinite(start) || !Number.isFinite(end)) return "";
       if (start < 0) start = s.length + start + 1;
       if (end < 0) end = s.length + end + 1;
@@ -1247,7 +1312,7 @@ function createLiko12Vm(disk, maxFuel) {
             throw makeError("missing_format_arg", `string.format missing argument #${idx}`);
           }
           const val = a[idx++];
-          piece = spec === "d" ? String(Math.trunc(Number(val ?? 0))) : luaStr(val);
+          piece = spec === "d" ? String(Math.trunc(toNum(val ?? 0))) : luaStr(val);
           if (piece.length > 8) spendFuel(Math.ceil(piece.length / 8));
         } else {
           piece = fmt[i];
@@ -1280,7 +1345,7 @@ function createLiko12Vm(disk, maxFuel) {
       const tbl = a[0];
       if (!tbl || tbl.kind !== "table") throw makeError("type_error", "table.remove expects table");
       if (tbl.readonly) throw makeError("readonly_stdlib", "cannot modify read-only stdlib table");
-      let idx = a.length > 1 ? Math.trunc(Number(a[1])) : 0;
+      let idx = a.length > 1 ? Math.trunc(toNum(a[1])) : 0;
       if (idx === 0) {
         while (tbl.map.has(idx + 1)) {
           idx++;
@@ -1302,10 +1367,10 @@ function createLiko12Vm(disk, maxFuel) {
   const initialGlobals = [
     ["clear", clearFn], ["cls", clearFn],
     ["point", pointFn], ["pset", pointFn],
-    ["pget", makeNative((a) => getPixel(Number(a[0]), Number(a[1])))],
+    ["pget", makeNative((a) => getPixel(a[0], a[1]))],
     ["color", makeNative((a) => {
       if (a.length > 0 && a[0] !== null) {
-        const raw = Number(a[0]);
+        const raw = toNum(a[0]);
         if (Number.isFinite(raw)) {
           drawColor = ((Math.trunc(raw) % 16) + 16) % 16;
         }
@@ -1323,8 +1388,8 @@ function createLiko12Vm(disk, maxFuel) {
       if (a.length === 0) {
         for (let i = 0; i < 16; i++) palMap[i] = i;
       } else if (a.length >= 2) {
-        const r0 = Number(a[0]);
-        const r1 = Number(a[1]);
+        const r0 = toNum(a[0]);
+        const r1 = toNum(a[1]);
         if (Number.isFinite(r0) && Number.isFinite(r1)) {
           const c0 = ((Math.trunc(r0) % 16) + 16) % 16;
           const c1 = ((Math.trunc(r1) % 16) + 16) % 16;
@@ -1338,7 +1403,7 @@ function createLiko12Vm(disk, maxFuel) {
         paltMap.fill(0);
         paltMap[0] = 1;
       } else {
-        const r = Number(a[0]);
+        const r = toNum(a[0]);
         if (Number.isFinite(r)) {
           const c = ((Math.trunc(r) % 16) + 16) % 16;
           paltMap[c] = a[1] === false ? 0 : 1;
@@ -1347,16 +1412,16 @@ function createLiko12Vm(disk, maxFuel) {
       return null;
     })],
     ["btn", makeNative((a) => {
-      const b = Math.trunc(Number(a[0] ?? 0));
+      const b = Math.trunc(toNum(a[0] ?? 0));
       return b >= 0 && b < 16 && buttons[b] === 1;
     })],
     ["btnp", makeNative((a) => {
-      const b = Math.trunc(Number(a[0] ?? 0));
+      const b = Math.trunc(toNum(a[0] ?? 0));
       return b >= 0 && b < 16 && buttons[b] === 1 && prevButtons[b] === 0;
     })],
     ["SFX", makeNative((a) => {
       if (audioEvents.length < MAX_AUDIO_EVENTS) {
-        const raw = Number(a[0] ?? 0);
+        const raw = toNum(a[0] ?? 0);
         audioEvents.push({
           kind: "sfx",
           id: Number.isFinite(raw) ? Math.trunc(raw) : 0,
@@ -1368,7 +1433,7 @@ function createLiko12Vm(disk, maxFuel) {
     })],
     ["sfx", makeNative((a) => {
       if (audioEvents.length < MAX_AUDIO_EVENTS) {
-        const raw = Number(a[0] ?? 0);
+        const raw = toNum(a[0] ?? 0);
         audioEvents.push({
           kind: "sfx",
           id: Number.isFinite(raw) ? Math.trunc(raw) : 0,
@@ -1379,24 +1444,24 @@ function createLiko12Vm(disk, maxFuel) {
       return null;
     })],
     ["save_data", makeNative((a) => {
-      const idx = Math.trunc(Number(a[0]));
-      if (idx >= 0 && idx < STORAGE_BYTES) storage[idx] = Math.trunc(Number(a[1])) & 0xff;
+      const idx = Math.trunc(toNum(a[0]));
+      if (idx >= 0 && idx < STORAGE_BYTES) storage[idx] = Math.trunc(toNum(a[1])) & 0xff;
       return null;
     })],
     ["load_data", makeNative((a) => {
-      const idx = Math.trunc(Number(a[0]));
+      const idx = Math.trunc(toNum(a[0]));
       return idx >= 0 && idx < STORAGE_BYTES ? storage[idx] : 0;
     })],
-    ["flr", makeNative((a) => requireFinite(Math.floor(Number(a[0])), "value_error"))],
-    ["abs", makeNative((a) => requireFinite(Math.abs(Number(a[0])), "value_error"))],
+    ["flr", makeNative((a) => requireFinite(Math.floor(toNum(a[0])), "value_error"))],
+    ["abs", makeNative((a) => requireFinite(Math.abs(toNum(a[0])), "value_error"))],
     ["min", makeNative(minArgs)],
     ["max", makeNative(maxArgs)],
-    ["sin", makeNative((a) => requireFinite(Math.sin(Number(a[0])), "value_error"))],
-    ["cos", makeNative((a) => requireFinite(Math.cos(Number(a[0])), "value_error"))],
-    ["sqrt", makeNative((a) => requireFinite(Math.sqrt(Math.max(0, Number(a[0]))), "value_error"))],
+    ["sin", makeNative((a) => requireFinite(Math.sin(toNum(a[0])), "value_error"))],
+    ["cos", makeNative((a) => requireFinite(Math.cos(toNum(a[0])), "value_error"))],
+    ["sqrt", makeNative((a) => requireFinite(Math.sqrt(Math.max(0, toNum(a[0]))), "value_error"))],
     ["tostr", makeNative((a) => luaStr(a[0]))],
     ["tonum", makeNative((a) => {
-      const v = Number(a[0]);
+      const v = toNum(a[0]);
       return Number.isFinite(v) ? v : null;
     })],
     ["type", makeNative((a) => {
@@ -1448,26 +1513,26 @@ function createLiko12Vm(disk, maxFuel) {
   }
 
   function applyBinOp(op, l, r) {
-    if (op === "+") return requireFinite(Number(l) + Number(r));
-    if (op === "-") return requireFinite(Number(l) - Number(r));
-    if (op === "*") return requireFinite(Number(l) * Number(r));
+    if (op === "+") return requireFinite(toNum(l) + toNum(r));
+    if (op === "-") return requireFinite(toNum(l) - toNum(r));
+    if (op === "*") return requireFinite(toNum(l) * toNum(r));
     if (op === "/") {
-      const d = Number(r);
+      const d = toNum(r);
       if (d === 0) throw makeError("division_by_zero", "division by zero");
-      return requireFinite(Number(l) / d);
+      return requireFinite(toNum(l) / d);
     }
     if (op === "//") {
-      const d = Number(r);
+      const d = toNum(r);
       if (d === 0) throw makeError("division_by_zero", "integer division by zero");
-      return requireFinite(Math.floor(Number(l) / d));
+      return requireFinite(Math.floor(toNum(l) / d));
     }
     if (op === "%") {
-      const d = Number(r);
+      const d = toNum(r);
       if (d === 0) throw makeError("division_by_zero", "modulo by zero");
-      return requireFinite(((Number(l) % d) + d) % d);
+      return requireFinite(((toNum(l) % d) + d) % d);
     }
     if (op === "^") {
-      const res = Math.pow(Number(l), Number(r));
+      const res = Math.pow(toNum(l), toNum(r));
       if (!Number.isFinite(res)) throw makeError("numeric_overflow", "exponentiation overflow");
       return res;
     }
@@ -1478,17 +1543,35 @@ function createLiko12Vm(disk, maxFuel) {
       spendFuel(Math.max(1, Math.ceil((ls.length + rs.length) / 32)));
       return ls + rs;
     }
-    if (op === "==") return l === r;
-    if (op === "~=") return l !== r;
-    if (op === "<") return l < r;
-    if (op === "<=") return l <= r;
-    if (op === ">") return l > r;
-    if (op === ">=") return l >= r;
-    if (op === "&") return (Math.trunc(requireFinite(Number(l))) & Math.trunc(requireFinite(Number(r)))) | 0;
-    if (op === "|") return (Math.trunc(requireFinite(Number(l))) | Math.trunc(requireFinite(Number(r)))) | 0;
-    if (op === "~") return (Math.trunc(requireFinite(Number(l))) ^ Math.trunc(requireFinite(Number(r)))) | 0;
-    if (op === "<<") return (Math.trunc(requireFinite(Number(l))) << (Math.trunc(requireFinite(Number(r))) & 31)) | 0;
-    if (op === ">>") return (Math.trunc(requireFinite(Number(l))) >> (Math.trunc(requireFinite(Number(r))) & 31)) | 0;
+    if (op === "==") {
+      if (typeof l === "string" && typeof r === "string") meterStrCmp(l, r);
+      return l === r;
+    }
+    if (op === "~=") {
+      if (typeof l === "string" && typeof r === "string") meterStrCmp(l, r);
+      return l !== r;
+    }
+    if (op === "<" || op === "<=" || op === ">" || op === ">=") {
+      if (typeof l === "number" && typeof r === "number") {
+        if (op === "<") return l < r;
+        if (op === "<=") return l <= r;
+        if (op === ">") return l > r;
+        return l >= r;
+      }
+      if (typeof l === "string" && typeof r === "string") {
+        meterStrCmp(l, r);
+        if (op === "<") return l < r;
+        if (op === "<=") return l <= r;
+        if (op === ">") return l > r;
+        return l >= r;
+      }
+      throw makeError("type_error", `attempt to compare ${typeof l} with ${typeof r}`);
+    }
+    if (op === "&") return (Math.trunc(requireFinite(toNum(l))) & Math.trunc(requireFinite(toNum(r)))) | 0;
+    if (op === "|") return (Math.trunc(requireFinite(toNum(l))) | Math.trunc(requireFinite(toNum(r)))) | 0;
+    if (op === "~") return (Math.trunc(requireFinite(toNum(l))) ^ Math.trunc(requireFinite(toNum(r)))) | 0;
+    if (op === "<<") return (Math.trunc(requireFinite(toNum(l))) << (Math.trunc(requireFinite(toNum(r))) & 31)) | 0;
+    if (op === ">>") return (Math.trunc(requireFinite(toNum(l))) >> (Math.trunc(requireFinite(toNum(r))) & 31)) | 0;
     throw makeError("runtime_error", `unknown op '${op}'`);
   }
 
@@ -1538,8 +1621,8 @@ function createLiko12Vm(disk, maxFuel) {
       case "Unary": {
         const v = evalExpr(env, node.arg);
         if (node.op === "not") return !luaTruthy(v);
-        if (node.op === "-") return requireFinite(-Number(v), "type_error");
-        if (node.op === "~") return ~Math.trunc(requireFinite(Number(v), "type_error"));
+        if (node.op === "-") return requireFinite(-toNum(v), "type_error");
+        if (node.op === "~") return ~Math.trunc(requireFinite(toNum(v), "type_error"));
         if (node.op === "#") return evalTableLen(v);
         throw makeError("runtime_error", `unknown unary '${node.op}'`);
       }
@@ -1677,9 +1760,9 @@ function createLiko12Vm(disk, maxFuel) {
           break;
         }
         case "ForNum": {
-          const start = requireFinite(Number(evalExpr(env, stmt.start)), "type_error", "for start must be finite");
-          const stop = requireFinite(Number(evalExpr(env, stmt.stop)), "type_error", "for stop must be finite");
-          const step = stmt.step ? requireFinite(Number(evalExpr(env, stmt.step)), "type_error", "for step must be finite") : 1;
+          const start = requireFinite(toNum(evalExpr(env, stmt.start)), "type_error", "for start must be finite");
+          const stop = requireFinite(toNum(evalExpr(env, stmt.stop)), "type_error", "for stop must be finite");
+          const step = stmt.step ? requireFinite(toNum(evalExpr(env, stmt.step)), "type_error", "for step must be finite") : 1;
           if (step === 0) throw makeError("value_error", "for step cannot be zero");
           for (let v = start; step > 0 ? v <= stop : v >= stop; v += step) {
             spendFuel(1);

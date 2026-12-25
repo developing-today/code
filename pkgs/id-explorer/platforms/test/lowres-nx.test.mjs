@@ -618,6 +618,67 @@ test("LowRes NX R3 hardening: restoreState rejects duplicate vars/arrays keys, i
   assert.equal(a.getDiagnostics().frameCount, 1);
 });
 
+test("LowRes NX R4 hardening: metered toNum, hoisted drawLine/drawText clampCol, and metered string comparisons bound worst-case Unicode/midpoint/UTF-16 floods (oracle: fuel_exhausted < 250ms & <= maxFuelPerFrame)", () => {
+  const enc = new TextEncoder();
+  const u3000 = "\u3000".repeat(4095) + "1";
+  const mid = "0." + (5n ** 1075n).toString().padStart(1075, "0") + "0".repeat(4096 - 1078) + "1";
+  const cjk1 = "中".repeat(4095) + "1";
+  const cjk2 = "中".repeat(4095) + "2";
+  const cases = [
+    { name: "WHILE-u3000", src: `S$ = "${u3000}"\nWHILE S$\nWEND\n` },
+    { name: "WHILE-mid", src: `S$ = "${mid}"\nWHILE S$\nWEND\n` },
+    { name: "VAL-u3000-50x", src: `S$ = "${u3000}"\nWHILE 1\n${"  X = VAL(S$)\n".repeat(50)}WEND\n` },
+    { name: "VAL-mid-50x", src: `S$ = "${mid}"\nWHILE 1\n${"  X = VAL(S$)\n".repeat(50)}WEND\n` },
+    { name: "sub-u3000-50x", src: `S$ = "${u3000}"\nWHILE 1\n${"  X = S$ - S$\n".repeat(50)}WEND\n` },
+    { name: "neg-u3000-50x", src: `S$ = "${u3000}"\nWHILE 1\n${"  X = -S$\n".repeat(50)}WEND\n` },
+    { name: "not-u3000-50x", src: `S$ = "${u3000}"\nWHILE 1\n${"  X = NOT S$\n".repeat(50)}WEND\n` },
+    { name: "rel-mixed-u3000-50x", src: `S$ = "${u3000}"\nWHILE 1\n${"  X = S$ < 2\n".repeat(50)}WEND\n` },
+    { name: "plot-u3000-50x", src: `S$ = "${u3000}"\nWHILE 1\n${"  PLOT S$, S$, S$\n".repeat(50)}WEND\n` },
+    { name: "line-col-u3000", src: `S$ = "${u3000}"\nWHILE 1\n  LINE 0, 0, 159, 0, S$\nWEND\n` },
+    { name: "text-col-u3000", src: `S$ = "${u3000}"\nT$ = "${"8".repeat(40)}"\nWHILE 1\n  TEXT 0, 0, T$, S$\nWEND\n` },
+    { name: "strcmp-lt-4k-50x", src: `S1$ = "${cjk1}"\nS2$ = "${cjk2}"\nWHILE 1\n${"  X = S1$ < S2$\n".repeat(50)}WEND\n` },
+    { name: "strcmp-eq-4k-50x", src: `S1$ = "${cjk1}"\nS2$ = "${cjk2}"\nWHILE 1\n${"  X = S1$ = S2$\n".repeat(50)}WEND\n` },
+  ];
+  for (const tc of cases) {
+    const a = createLowresNxAdapter();
+    assert.equal(a.load(enc.encode(tc.src)).ok, true, `${tc.name} should load`);
+    const t0 = performance.now();
+    const res = a.runFrame();
+    const elapsed = performance.now() - t0;
+    const fuelUsed = a.getDiagnostics().fuelUsed;
+    assert.equal(res.ok, false, `${tc.name} should halt`);
+    assert.equal(res.code, "fuel_exhausted", `${tc.name} should hit fuel_exhausted`);
+    assert.ok(fuelUsed <= LOWRES_NX_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame, `${tc.name} fuelUsed ${fuelUsed} exceeded budget`);
+    assert.ok(elapsed < 250, `${tc.name} took ${elapsed.toFixed(1)}ms, expected < 250ms`);
+  }
+});
+
+test("LowRes NX R4 semantics: hoisted LINE/TEXT/BOX color coercion and string/mixed relational comparisons preserve BASIC behavior (oracle: 16-color palette & lexical/numeric comparison)", () => {
+  const enc = new TextEncoder();
+  const prog = [
+    "INK 5",
+    'LINE 0, 0, 10, 0, "11"',
+    'LINE 0, 2, 10, 2, "bad"',
+    'TEXT 0, 10, "I", "7"',
+    'A = (VAL("42.5") = 42.5) AND (VAL("bad") = 0)',
+    'B = ("A" < "B") AND NOT ("B" < "A")',
+    'C = ("1" < 2) AND NOT ("5" < 2)',
+    'D = ("HI" = "HI") AND ("HI" <> "LO")',
+    "IF A AND B AND C AND D THEN PLOT 0, 30, 11 ELSE PLOT 0, 30, 8",
+    "WAIT VBL",
+    "",
+  ].join("\n");
+  const a = createLowresNxAdapter();
+  assert.equal(a.load(enc.encode(prog)).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  const frame = a.getFrame();
+  assert.deepEqual(pixelRgba(frame, 0, 0), [0x00, 0xe4, 0x36, 255]); // 11 green from "11"
+  assert.deepEqual(pixelRgba(frame, 10, 0), [0x00, 0xe4, 0x36, 255]);
+  assert.deepEqual(pixelRgba(frame, 5, 2), [0x5f, 0x57, 0x4f, 255]); // fallback to INK 5
+  assert.deepEqual(pixelRgba(frame, 1, 10), [0xff, 0xf1, 0xe8, 255]); // 7 white glyph pixel of "I"
+  assert.deepEqual(pixelRgba(frame, 0, 30), [0x00, 0xe4, 0x36, 255]); // all BASIC assertions true
+});
+
 
 
 
