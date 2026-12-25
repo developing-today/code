@@ -74,7 +74,7 @@ class T(unittest.TestCase):
         """Oracle: an unlanded child is dispositioned only with both fields."""
         child = rec()["implementation_children"][0]
         child["landed"] = False
-        disposition = "landed or have a named blocker and next action"
+        disposition = "must be landed or have a named blocker and next action"
         self.assertTrue(
             any(disposition in x for x in audit({"implementation_children": [child]}))
         )

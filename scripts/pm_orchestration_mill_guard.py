@@ -46,6 +46,17 @@ def audit(record: dict) -> list[str]:
             findings.append(
                 f"child #{child.get('number', '?')}: not linked with a testable gate"
             )
+        blocker = child.get("blocker")
+        next_action = child.get("next_action")
+        if child.get("landed") is not True and not (
+            isinstance(blocker, str)
+            and blocker.strip()
+            and isinstance(next_action, str)
+            and next_action.strip()
+        ):
+            findings.append(
+                f"child #{child.get('number', '?')}: must be landed or have a named blocker and next action"
+            )
     return findings
 
 
@@ -67,7 +78,12 @@ def _self_check() -> None:
         },
         "projection": {"writers": 1, "authenticated_label_normalization": True},
         "implementation_children": [
-            {"number": 1, "linked": True, "testable_gate": "tests pass"}
+            {
+                "number": 1,
+                "linked": True,
+                "testable_gate": "tests pass",
+                "landed": True,
+            }
         ],
     }
     assert audit(good) == [], audit(good)
