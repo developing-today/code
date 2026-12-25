@@ -250,7 +250,10 @@ fn profile_store_enforces_owner_validation_population_policy_and_audit() -> Test
     let doc = store.to_json();
     assert_eq!(doc["world"], WORLD);
     assert_eq!(doc["version"], 1);
-    assert_eq!(doc["profile"]["population"]["population_caps"]["visitor"], 4);
+    assert_eq!(
+        doc["profile"]["population"]["population_caps"]["visitor"],
+        4
+    );
 
     let outcomes: Vec<&str> = store.events().iter().map(|e| e.outcome.as_str()).collect();
     assert_eq!(
@@ -452,7 +455,15 @@ fn no_silent_override_and_audited_owner_override_lifecycle() -> TestResult {
     );
     let too_long = "x".repeat(MAX_REASON_BYTES + 1);
     assert_eq!(
-        visitors.owner_override(&mut surfaces, &registry, OWNER, "work", 1, &too_long, T0 + 3),
+        visitors.owner_override(
+            &mut surfaces,
+            &registry,
+            OWNER,
+            "work",
+            1,
+            &too_long,
+            T0 + 3
+        ),
         Err(VisitorError::BadReason)
     );
 
@@ -496,7 +507,11 @@ fn presence_roster_enforces_honesty_validation_and_profile_ordering() -> TestRes
     let mut roster = PresenceRoster::new(WORLD);
 
     assert_eq!(
-        roster.enter(&registry, Entrant::Agent(agent_presence(7, "ghost", " ")), T0),
+        roster.enter(
+            &registry,
+            Entrant::Agent(agent_presence(7, "ghost", " ")),
+            T0
+        ),
         Err(VisitorError::MissingOwner)
     );
     let long_name = "a".repeat(MAX_NAME_BYTES + 1);
@@ -514,11 +529,19 @@ fn presence_roster_enforces_honesty_validation_and_profile_ordering() -> TestRes
     );
 
     assert_eq!(
-        roster.enter(&registry, Entrant::Agent(agent_presence(1, "indexer", "Ada")), T0),
+        roster.enter(
+            &registry,
+            Entrant::Agent(agent_presence(1, "indexer", "Ada")),
+            T0
+        ),
         Ok(())
     );
     assert_eq!(
-        roster.enter(&registry, Entrant::Agent(agent_presence(9, "scribe", "Ada")), T0),
+        roster.enter(
+            &registry,
+            Entrant::Agent(agent_presence(9, "scribe", "Ada")),
+            T0
+        ),
         Ok(())
     );
 

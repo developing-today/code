@@ -10,9 +10,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::{Signer, SigningKey};
-use id_sync::federation::slices::b01_key_lifecycle::{
-    KeyLineage, LifecycleError,
-};
+use id_sync::federation::slices::b01_key_lifecycle::{KeyLineage, LifecycleError};
 use proptest::prelude::*;
 
 fn make_signing_key(seed: [u8; 32]) -> SigningKey {

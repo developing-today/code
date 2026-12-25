@@ -80,11 +80,8 @@ fn build_registry() -> Result<RoleRegistry, String> {
 
 fn build_surfaces() -> Result<WorkSurfaces, String> {
     let mut surfaces = WorkSurfaces::new(WORLD);
-    let board_ver = ok_or_err(surfaces.define_board(
-        &owner(),
-        BoardDefinition::starter("work"),
-        T0,
-    ))?;
+    let board_ver =
+        ok_or_err(surfaces.define_board(&owner(), BoardDefinition::starter("work"), T0))?;
     if board_ver != 1 {
         return Err(format!("expected board version 1, got {board_ver}"));
     }
@@ -220,19 +217,11 @@ fn board_definition_validation_and_owner_only_configuration() -> TestResult {
 
     // Valid definition and re-definition bump version.
     assert_eq!(
-        ok_or_err(surfaces.define_board(
-            &owner(),
-            BoardDefinition::starter("work"),
-            T0,
-        ))?,
+        ok_or_err(surfaces.define_board(&owner(), BoardDefinition::starter("work"), T0,))?,
         1
     );
     assert_eq!(
-        ok_or_err(surfaces.define_board(
-            &owner(),
-            BoardDefinition::starter("work"),
-            T0 + 1,
-        ))?,
+        ok_or_err(surfaces.define_board(&owner(), BoardDefinition::starter("work"), T0 + 1,))?,
         2
     );
 
@@ -326,15 +315,8 @@ fn board_item_lifecycle_checked_claims_expiry_and_close_permissions() -> TestRes
     );
 
     // Worker 1 moves item to doing; lease expiry restores it to state_at_claim ("todo").
-    let v_doing = ok_or_err(surfaces.move_item(
-        &registry,
-        &worker(1),
-        "work",
-        id1,
-        "doing",
-        2,
-        T0 + 10,
-    ))?;
+    let v_doing =
+        ok_or_err(surfaces.move_item(&registry, &worker(1), "work", id1, "doing", 2, T0 + 10))?;
     assert_eq!(v_doing, 3);
     assert!(surfaces.expire_claims(T0 + 3_600).is_empty());
     let expired = surfaces.expire_claims(T0 + 3_601);
@@ -345,7 +327,15 @@ fn board_item_lifecycle_checked_claims_expiry_and_close_permissions() -> TestRes
 
     // Participant cannot close ("done"), owner can close, and closed item cannot be claimed.
     assert_eq!(
-        surfaces.move_item(&registry, &worker(1), "work", id1, "done", restored.version, T0 + 3_602),
+        surfaces.move_item(
+            &registry,
+            &worker(1),
+            "work",
+            id1,
+            "done",
+            restored.version,
+            T0 + 3_602
+        ),
         Err(SurfaceError::NotPermitted)
     );
     let v_done = ok_or_err(surfaces.move_item(
@@ -484,11 +474,7 @@ fn document_edits_stale_decisions_review_reset_and_append_only_guard() -> TestRe
 fn catch_up_returns_semantic_diffs_then_snapshot_after_retention_pruning() -> TestResult {
     let registry = build_registry()?;
     let mut surfaces = WorkSurfaces::with_retention(WORLD, 2);
-    ok_or_err(surfaces.define_board(
-        &owner(),
-        BoardDefinition::starter("work"),
-        T0,
-    ))?;
+    ok_or_err(surfaces.define_board(&owner(), BoardDefinition::starter("work"), T0))?;
     let start_rev = surfaces.revision();
     let board_id = SurfaceId::Board(String::from("work"));
 
@@ -539,10 +525,9 @@ fn catch_up_returns_semantic_diffs_then_snapshot_after_retention_pruning() -> Te
 
     // Revoking observer read permission denies catch-up too.
     let mut restricted = BoardDefinition::starter("work");
-    restricted.roles.insert(
-        String::from("observer"),
-        BoardPermissions::default(),
-    );
+    restricted
+        .roles
+        .insert(String::from("observer"), BoardPermissions::default());
     ok_or_err(surfaces.define_board(&owner(), restricted, T0 + 11))?;
     assert_eq!(
         surfaces.catch_up(&registry, &observer(), &board_id, start_rev, T0 + 12),
