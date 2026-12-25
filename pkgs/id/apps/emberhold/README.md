@@ -38,12 +38,12 @@ For a repeatable playthrough use seed zero. Send each character separately.
 
 ## Platforms and build
 
-`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` at route `/emberhold` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"`), and `wasm_bundle = "web/emberhold-web.wasm"`.
+`app.toml` declares `id = "emberhold"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "adventure"]`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/emberhold"`), and `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"`), and `wasm_bundle = "web/emberhold-web.wasm"`.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
 ```sh
-roc test game/main.roc        # 23 expect checks in game/Game.roc
+roc test game/main.roc        # 34 expect checks in game/Game.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
