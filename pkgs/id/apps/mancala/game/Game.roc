@@ -2,17 +2,25 @@ import lib.RocJson
 import lib.RocText
 
 # Mancala (Kalah) against a CPU rival playing O (send "duo" or "v"
-# before the first move for two-player hotseat). The view declares a
-# Buttons row whose labels are the commands: [Pit 1]-[Pit 6] for the
-# mover's non-empty pits, [Hint], [Duo]/[CPU] before move 1, [Reset]
-# and [Help]; a finished game offers [Next] instead of pits. Commands
-# are case-insensitive, bracketed labels and word aliases (pit 3,
-# move 3, restart, rematch, hotseat, solo) are canonicalised before
-# dispatch, and unknown or extra-word input is refused with a visible
-# notice that consumes no turn. Reset replays the same round and setup;
-# Next after a finish starts the next round, the CPU minimax deepening
-# (3, 5, then 6 plies), and series wins tally in the status line. Hint
-# shows a searched move, at most 3 per round, and lowers the grade.
+# before the first move for two-player hotseat). Mancala is perfect
+# information - there is no hidden state - and the CPU searches only
+# the visible board, deterministically, so it cannot peek. The view
+# always shows GOAL/DANGER/SCORE/GRADE lines and declares a Buttons
+# row whose labels are the commands verbatim: [Pit 1]-[Pit 6] for the
+# mover's non-empty pits, [Hint] while hints remain, [Duo]/[CPU] before
+# move 1, [Reset] while resets remain, and [Help]; a finished game
+# offers [Next] instead of pits. Commands are case-insensitive,
+# bracketed labels and word aliases (pit 3, move 3, restart, rematch,
+# hotseat, solo) are canonicalised before dispatch, and junk, unknown
+# or extra-word input (including "undo" - there is no undo) is refused
+# with a loud ERROR that changes nothing but the notice. Anti-farming:
+# Hint is capped at 3 per round, searches shallower than the CPU, and
+# lowers the grade; Reset is capped at 3 per round, lowers the grade,
+# and replaying a finished round voids that round's series point until
+# it is re-earned; Next opens only after a finish. Next escalates the
+# CPU minimax (3, 5, then 6 plies), easing one ply after a CPU loss.
+# The init seed picks one of three symmetric starting layouts (seed 0
+# is the classic 4-per-pit board), preserved across Reset and Next.
 #
 # The board is fourteen counts: X's six pits (0-5), X's store (6), O's six
 # pits (7-12) and O's store (13), with four seeds in every pit at the start.
@@ -37,6 +45,9 @@ Model : {
     hint_pit : U64,
     hint_plays : U64,
     hints_used : U64,
+    resets : U64,
+    variant : U64,
+    ease : U64,
 }
 
 Game := {}.{
@@ -58,13 +69,27 @@ Game := {}.{
 start_pits : List(U64)
 start_pits = [4, 4, 4, 4, 4, 4, 0, 4, 4, 4, 4, 4, 4, 0]
 
-init : U64 -> Model
-init = |_seed| { pits: start_pits, turn: "X", plays: 0, winner: "", mode: "cpu", round: 1, wins_x: 0, wins_o: 0, notice: "", hint_pit: 0, hint_plays: 0, hints_used: 0 }
+## Symmetric seed layouts: both rows identical, 24 seeds a side, so the
+## variation is fair. Variant 0 is the classic board.
+start_pits_for : U64 -> List(U64)
+start_pits_for = |variant|
+    if variant == 1 {
+        [3, 4, 5, 3, 4, 5, 0, 3, 4, 5, 3, 4, 5, 0]
+    } else if variant == 2 {
+        [5, 4, 3, 5, 4, 3, 0, 5, 4, 3, 5, 4, 3, 0]
+    } else {
+        start_pits
+    }
 
-## A fresh board for `round`, preserving the setup: mode (cpu/duo) and
-## the series wins. Reset passes the current round; Next passes round + 1.
-fresh : Model, U64 -> Model
-fresh = |m, round| { pits: start_pits, turn: "X", plays: 0, winner: "", mode: m.mode, round: round, wins_x: m.wins_x, wins_o: m.wins_o, notice: "", hint_pit: 0, hint_plays: 0, hints_used: 0 }
+init : U64 -> Model
+init = |seed| { pits: start_pits_for(seed % 3), turn: "X", plays: 0, winner: "", mode: "cpu", round: 1, wins_x: 0, wins_o: 0, notice: "", hint_pit: 0, hint_plays: 0, hints_used: 0, resets: 0, variant: seed % 3, ease: 0 }
+
+## A fresh board for `round`, preserving the setup: mode (cpu/duo), the
+## series wins and the seed layout. Reset passes the current round with
+## the reset count carried (and incremented by the caller); Next passes
+## round + 1 with resets replenished and the easing for the new round.
+fresh : Model, U64, U64, U64 -> Model
+fresh = |m, round, resets, ease| { pits: start_pits_for(m.variant), turn: "X", plays: 0, winner: "", mode: m.mode, round: round, wins_x: m.wins_x, wins_o: m.wins_o, notice: "", hint_pit: 0, hint_plays: 0, hints_used: 0, resets: resets, variant: m.variant, ease: ease }
 
 
 move_board : List(U64), Str, U64 -> { pits : List(U64), turn : Str, winner : Str }
@@ -101,9 +126,9 @@ apply_move = |model, index| {
     } else {
         next = move_board(model.pits, model.turn, index)
         {
-            ..model, pits: next.pits, turn: next.turn, plays: model.plays + 1, winner: next.winner,
-            wins_x: model.wins_x + (if next.winner == "X" { 1 } else { 0 }),
-            wins_o: model.wins_o + (if next.winner == "O" { 1 } else { 0 }),
+            ..model, pits: next.pits, turn: next.turn, plays: if model.plays >= 9999 { 9999 } else { model.plays + 1 }, winner: next.winner,
+            wins_x: cap99(model.wins_x + (if next.winner == "X" { 1 } else { 0 })),
+            wins_o: cap99(model.wins_o + (if next.winner == "O" { 1 } else { 0 })),
             notice: "", hint_pit: 0, hint_plays: 0,
         }
     }
@@ -135,8 +160,14 @@ search_value = |pits, turn, depth|
         })
     }
 
+## Escalation by round, easing one ply for the round after the CPU
+## wins (ease is 0 or 1), so a losing player gets a shallower rival
+## instead of a compounding wall. Depth never drops below 2.
 cpu_depth : Model -> U64
-cpu_depth = |m| if m.round == 1 { 3 } else if m.round == 2 { 5 } else { 6 }
+cpu_depth = |m| {
+    base = if m.round == 1 { 3 } else if m.round == 2 { 5 } else { 6 }
+    if base > m.ease + 1 { base - m.ease } else { 2 }
+}
 
 best_cpu : Model -> U64
 best_cpu = |m| {
@@ -166,7 +197,7 @@ cpu_turn = |m|
 ## canonicalised first (trimmed, unbracketed, lower-cased, single-spaced)
 ## so "Hint", "[hint]" and "  HINT " are one command and replay alike.
 ## Unknown commands, extra words, empty/opponent pits and out-of-range
-## pits are refused with a notice and consume no turn.
+## pits are refused with a loud ERROR and consume no turn.
 update : Model, U64, Str -> Model
 update = |model, pid, ev| {
     trimmed = RocText.trim(ev)
@@ -196,10 +227,22 @@ update = |model, pid, ev| {
             # the command is read as X's.
             update(cpu_turn(model), pid, ev)
         } else if cmd == "reset" or cmd == "restart" {
-            fresh(model, model.round)
+            if model.resets >= 3 {
+                with_notice(model, 10)
+            } else {
+                # Replaying a finished round voids its series point, so
+                # the same round cannot be farmed for wins; a mid-game
+                # reset spends one of the round's three resets.
+                voided = {
+                    ..model,
+                    wins_x: if model.winner == "X" and model.wins_x > 0 { model.wins_x - 1 } else { model.wins_x },
+                    wins_o: if model.winner == "O" and model.wins_o > 0 { model.wins_o - 1 } else { model.wins_o },
+                }
+                fresh(voided, model.round, model.resets + 1, model.ease)
+            }
         } else if cmd == "next" or cmd == "rematch" or cmd == "continue" {
             if model.winner != "" {
-                fresh(model, if model.round >= 99 { 99 } else { model.round + 1 })
+                fresh(model, if model.round >= 99 { 99 } else { model.round + 1 }, 0, if model.mode == "cpu" and model.winner == "O" { 1 } else { 0 })
             } else {
                 with_notice(model, 8)
             }
@@ -293,23 +336,25 @@ pit_command = |cmd| {
 notice_text : U64 -> Str
 notice_text = |code|
     if code == 1 {
-        "Notice: unknown command. Try a pit button, Hint, Help, or Reset."
+        "ERROR: unknown command - nothing moved. Try a pit button, Hint, Help, or Reset."
     } else if code == 2 {
-        "Notice: one command at a time - extra words refused, nothing moved."
+        "ERROR: one command at a time - extra words refused, nothing moved."
     } else if code == 3 {
-        "Notice: that pit cannot be sown now (empty or not yours); nothing moved."
+        "ERROR: that pit cannot be sown now (empty or not yours); nothing moved."
     } else if code == 4 {
-        "Notice: pits are numbered 1 to 6; nothing moved."
+        "ERROR: pits are numbered 1 to 6; nothing moved."
     } else if code == 5 {
-        "Notice: the game is over - Next for a harder round, Reset to replay it."
+        "ERROR: the game is over - Next for a harder round, Reset to replay it."
     } else if code == 6 {
-        "Notice: hint limit reached for this round (3); nothing moved."
+        "ERROR: hint limit reached for this round (3); nothing moved."
     } else if code == 7 {
-        "Notice: cpu/duo can only change before the first move; nothing moved."
+        "ERROR: cpu/duo can only change before the first move; nothing moved."
     } else if code == 8 {
-        "Notice: Next opens after the game ends; finish this round or Reset."
+        "ERROR: Next opens after the game ends; finish this round or Reset."
     } else if code == 9 {
-        "Help: sow Pit 1-6 (or click your pit). Last seed in your store = extra turn; last seed in your empty pit captures the opposite pit. Hint shows a searched move (max 3 per round, lowers the grade). Reset replays this round and setup; Next after a finish raises the CPU depth. duo/cpu (or v) before move 1 switches the opponent."
+        "Help: sow Pit 1-6 (or click your pit). Last seed in your store = extra turn; last seed in your empty pit captures the opposite pit. Hint shows a shallow-searched move (max 3 per round, lowers the grade). Reset replays this round and setup (max 3 per round, lowers the grade, voids a finished round's series point); there is no undo. Next after a finish raises the CPU depth (eased one ply after a CPU win). duo/cpu (or v) before move 1 switches the opponent."
+    } else if code == 10 {
+        "ERROR: reset limit reached for this round (3); nothing moved - finish the round, then Next."
     } else {
         ""
     }
@@ -325,13 +370,16 @@ notice_code = |text|
     else if text == notice_text(7) { 7 }
     else if text == notice_text(8) { 8 }
     else if text == notice_text(9) { 9 }
+    else if text == notice_text(10) { 10 }
     else { 0 }
 
 with_notice : Model, U64 -> Model
 with_notice = |model, code| { ..model, notice: notice_text(code) }
 
-## The searched best pit (1-6) for the side to move, four plies deep:
-## X minimises and O maximises the same evaluation the CPU uses.
+## The searched best pit (1-6) for the side to move, two plies deep -
+## deliberately shallower than the CPU (3-6 plies), so a hint is a
+## nudge, not an oracle line. X minimises and O maximises the same
+## evaluation the CPU uses, over the visible board only.
 best_hint : Model -> U64
 best_hint = |model| {
     base = side_base(model.turn)
@@ -341,7 +389,7 @@ best_hint = |model| {
             best
         } else {
             after = move_board(model.pits, model.turn, index)
-            v = search_value(after.pits, after.turn, 3)
+            v = search_value(after.pits, after.turn, 1)
             better = if model.turn == "O" { v > best.score } else { v < best.score }
             if better { { pit_no: k + 1, score: v } } else { best }
         }
@@ -367,10 +415,10 @@ hint_model = |model|
 ## O's pits across the top, right to left in sowing order (pit 12 first),
 ## the two stores, then X's pits along the bottom, left to right, then the
 ## status line. Each pit is three characters wide, so pit column c covers
-## surface cells 3c to 3c + 2 of its row. Below the board: the goal, a
-## danger line when the side to move is losing or about to be captured
-## on, any notice/hint/grade, and the declared Buttons row. Every label
-## in that row works when sent back as input, in that state.
+## surface cells 3c to 3c + 2 of its row. Below the board: GOAL, DANGER,
+## SCORE and GRADE lines (always shown), any ERROR/hint, and the declared
+## Buttons row. Every label in that row works verbatim when sent back
+## as input, in that state, and no label that would fail is declared.
 view : Model -> Str
 view = |model| {
     top = List.fold([12, 11, 10, 9, 8, 7], "", |acc, i| "${acc} ${two_digits(pit(model.pits, i))}")
@@ -384,30 +432,31 @@ view = |model| {
         "next=${model.turn}"
     }
     status = "plays=${model.plays.to_str()} ${state} ${model.mode} round=${model.round.to_str()} wins=${model.wins_x.to_str()}-${model.wins_o.to_str()} hints=${model.hints_used.to_str()}/3"
-    danger = danger_line(model)
-    danger_seg = if danger == "" { "" } else { "\n${danger}" }
     notice_seg = if model.notice == "" { "" } else { "\n${model.notice}" }
     shown_hint = hint_line(model)
     hint_seg = if shown_hint == "" { "" } else { "\n${shown_hint}" }
-    grade = grade_line(model)
-    grade_seg = if grade == "" { "" } else { "\n${grade}" }
-    "${top}\n${stores}\n${bottom}\n${status}\n${goal_line(model)}${danger_seg}${notice_seg}${hint_seg}${grade_seg}\n${buttons_line(model)}"
+    "${top}\n${stores}\n${bottom}\n${status}\n${goal_line(model)}\n${danger_line(model)}\n${score_line(model)}\n${grade_line(model)}${notice_seg}${hint_seg}\n${buttons_line(model)}"
 }
+
+score_line : Model -> Str
+score_line = |model|
+    "SCORE: X ${pit(model.pits, 6).to_str()} - O ${pit(model.pits, 13).to_str()} (25+ wins; series wins ${model.wins_x.to_str()}-${model.wins_o.to_str()}, hints ${model.hints_used.to_str()}/3, resets ${model.resets.to_str()}/3)"
 
 goal_line : Model -> Str
 goal_line = |model| {
-    depth = if model.mode == "cpu" { ", CPU depth ${cpu_depth(model).to_str()}" } else { "" }
+    eased = if model.ease > 0 { " (eased after a CPU win)" } else { "" }
+    depth = if model.mode == "cpu" { ", CPU depth ${cpu_depth(model).to_str()}${eased}" } else { "" }
     "GOAL: bank 25+ seeds, more than your rival - store X ${pit(model.pits, 6).to_str()} - O ${pit(model.pits, 13).to_str()}, round ${model.round.to_str()}, series wins ${model.wins_x.to_str()}-${model.wins_o.to_str()}${depth}"
 }
 
-## Danger for the side to move, from the real position: the rival near
-## 25, a big store deficit, a capture/bank the rival can make next
-## turn (found by simulating every rival move), or a nearly empty row
-## while behind. Empty string when none of those hold.
+## Danger for the side to move, from the real (fully visible) position:
+## the rival near 25, a big store deficit, a capture/bank the rival can
+## make next turn (found by simulating every rival move), or a nearly
+## empty row while behind. Always shown; "none" when none of those hold.
 danger_line : Model -> Str
 danger_line = |model|
     if model.winner != "" {
-        ""
+        "DANGER: none - round finished."
     } else {
         own_base = side_base(model.turn)
         opp_base = if own_base == 0 { 7 } else { 0 }
@@ -434,7 +483,7 @@ danger_line = |model|
         } else if side_total(model.pits, own_base) <= 2 and opp_store > own_store {
             "DANGER: your row is nearly empty and ${rival} leads the store; the sweep is close."
         } else {
-            ""
+            "DANGER: none - store ${model.turn} ${own_store.to_str()} - ${rival} ${opp_store.to_str()}; watch for captures."
         }
     }
 
@@ -459,21 +508,23 @@ hint_line = |model|
         "Hint: sow Pit ${model.hint_pit.to_str()} for ${model.turn} - ${reason} (hints ${model.hints_used.to_str()}/3, grade cost)"
     }
 
-## End-of-round grade: margin and hints used; losing to the CPU is a D
-## however close it was, a draw a C.
+## Grade, always shown: in progress it tracks the hint/reset debt;
+## at the finish it is margin (less 2 per reset spent) and hints used.
+## Losing to the CPU is a D however close it was, a draw a C.
 grade_line : Model -> Str
 grade_line = |model|
     if model.winner == "" {
-        ""
+        "GRADE: in progress - hints ${model.hints_used.to_str()}/3, resets ${model.resets.to_str()}/3 (both lower the final grade)."
     } else {
         xs = pit(model.pits, 6)
         os = pit(model.pits, 13)
-        margin = if xs > os { xs - os } else { os - xs }
+        raw_margin = if xs > os { xs - os } else { os - xs }
+        margin = if raw_margin > model.resets * 2 { raw_margin - model.resets * 2 } else { 0 }
         letter = if model.mode == "cpu" and model.winner == "O" {
             "D"
         } else if model.winner == "draw" {
             "C"
-        } else if margin >= 12 and model.hints_used == 0 {
+        } else if margin >= 12 and model.hints_used == 0 and model.resets == 0 {
             "S"
         } else if margin >= 8 and model.hints_used <= 1 {
             "A"
@@ -482,16 +533,17 @@ grade_line = |model|
         } else {
             "C"
         }
-        "Grade: ${letter} (winner ${model.winner}, margin ${margin.to_str()}, hints ${model.hints_used.to_str()}/3) - Next raises the challenge, Reset replays round ${model.round.to_str()}."
+        "GRADE: ${letter} (winner ${model.winner}, margin ${raw_margin.to_str()}, hints ${model.hints_used.to_str()}/3, resets ${model.resets.to_str()}/3) - Next raises the challenge, Reset replays round ${model.round.to_str()}."
     }
 
-## Only labels that work in this state: non-empty pits of the side to
-## move, Hint while hints remain (or one is already showing), the
-## opponent switch only before move 1, Next only once finished.
+## Only labels that work in this state, verbatim: non-empty pits of the
+## side to move, Hint while hints remain (or one is already showing),
+## the opponent switch only before move 1, Reset only while resets
+## remain, Next only once finished.
 buttons_line : Model -> Str
 buttons_line = |model|
     if model.winner != "" {
-        "Buttons: [Next] [Reset] [Help]"
+        if model.resets < 3 { "Buttons: [Next] [Reset] [Help]" } else { "Buttons: [Next] [Help]" }
     } else {
         base = side_base(model.turn)
         pit_buttons = List.fold([0, 1, 2, 3, 4, 5], "", |acc, k|
@@ -502,7 +554,8 @@ buttons_line = |model|
         } else {
             ""
         }
-        "Buttons:${pit_buttons}${hint_button}${mode_button} [Reset] [Help]"
+        reset_button = if model.resets < 3 { " [Reset]" } else { "" }
+        "Buttons:${pit_buttons}${hint_button}${mode_button}${reset_button} [Help]"
     }
 
 ## This program wants nothing from the host.
@@ -540,6 +593,9 @@ records = |model| encode_or_crash(
         { key: "wins_x", value: RocJson.Number(model.wins_x.to_str()) },
         { key: "wins_o", value: RocJson.Number(model.wins_o.to_str()) },
         { key: "hints_used", value: RocJson.Number(model.hints_used.to_str()) },
+        { key: "resets", value: RocJson.Number(model.resets.to_str()) },
+        { key: "variant", value: RocJson.Number(model.variant.to_str()) },
+        { key: "ease", value: RocJson.Number(model.ease.to_str()) },
         { key: "score", value: RocJson.Number(pit(model.pits, 6).to_str()) },
         {
             key: "app_result",
@@ -557,29 +613,36 @@ records = |model| encode_or_crash(
 ## A snapshot is the side to move ("X", "O", or "-" once the game is
 ## over), the fourteen counts as two digits each, then the move count,
 ## the mode letter and the round/wins digits. That legacy prefix is
-## byte-identical to earlier snapshots; an additive suffix follows:
-## "h", hints used, hint pit, notice code (one digit each), then round,
-## wins_x and wins_o as two digits each, so values past 9 no longer wrap
-## and the legacy digits cross-check them. The winner follows from the
+## byte-identical to earlier snapshots; additive suffixes follow: "h",
+## hints used, hint pit, notice code mod 10 (one digit each), then
+## round, wins_x and wins_o as two digits each, so values past 9 no
+## longer wrap and the legacy digits cross-check them; then "r", resets
+## spent, seed variant, ease flag (one digit each) and the full notice
+## code as two digits, so the reset debt and layout survive a restore
+## and cannot be shed by reloading. The winner follows from the
 ## stores, so it is not stored.
 snapshot : Model -> Str
 snapshot = |model| {
     counts = List.fold(model.pits, "", |acc, n| "${acc}${two_digits(n)}")
     mode = if model.mode == "cpu" { "c" } else { "d" }
     legacy = "${model.turn}${counts}${model.plays.to_str()}${mode}${(model.round % 10).to_str()}${(model.wins_x % 10).to_str()}${(model.wins_o % 10).to_str()}"
-    "${legacy}h${model.hints_used.to_str()}${model.hint_pit.to_str()}${notice_code(model.notice).to_str()}${two_digits(cap99(model.round))}${two_digits(cap99(model.wins_x))}${two_digits(cap99(model.wins_o))}"
+    "${legacy}h${model.hints_used.to_str()}${model.hint_pit.to_str()}${(notice_code(model.notice) % 10).to_str()}${two_digits(cap99(model.round))}${two_digits(cap99(model.wins_x))}${two_digits(cap99(model.wins_o))}r${model.resets.to_str()}${model.variant.to_str()}${model.ease.to_str()}${two_digits(notice_code(model.notice))}"
 }
 
 cap99 : U64 -> U64
 cap99 = |n| if n > 99 { 99 } else { n }
 
 ## A snapshot is only taken back if play could leave it: fourteen counts
-## holding all 48 seeds, and either a side to move whose row and the other
-## row both still hold seeds, or "-" with every seed banked. The "h"
-## suffix, when present, must be in range, agree with the legacy digits,
-## and name a hint pit the side to move could actually sow. Snapshots
-## from before the suffix (and before the mode letter) still restore,
-## with hints/notice defaulted. Anything else restores a new game.
+## holding all 48 seeds, at most 9999 plays, and either a side to move
+## whose row and the other row both still hold seeds, or "-" with every
+## seed banked. The "h"/"r" suffixes, when present, must be in range
+## (hints/resets <= 3, variant <= 2, ease <= 1 and only for a cpu round
+## past the first, series wins no more than the round), agree with the
+## legacy digits, and name a hint pit the side to move could actually
+## sow; a fresh board must match its seed variant. Snapshots from
+## before the suffixes (and before the mode letter) still restore, with
+## hints/resets/variant/ease/notice defaulted. Anything else restores
+## a new game.
 restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
@@ -589,29 +652,38 @@ restore = |text| {
     }
     pits = List.map([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], |i| digit_at(bytes, 1 + 2 * i) * 10 + digit_at(bytes, 2 + 2 * i))
     total = List.len(bytes)
-    new_form = total >= 44 and byte_at(bytes, total - 10) == 104 and (byte_at(bytes, total - 14) == 99 or byte_at(bytes, total - 14) == 100)
-    old_suffix = !new_form and total >= 34 and (byte_at(bytes, total - 4) == 99 or byte_at(bytes, total - 4) == 100)
-    suffix = new_form or old_suffix
-    plays_text = if new_form {
-        RocText.text_of(List.sublist(bytes, { start: 29, len: total - 43 }))
-    } else if old_suffix {
-        RocText.text_of(List.sublist(bytes, { start: 29, len: total - 33 }))
+    r_form = total >= 50 and byte_at(bytes, total - 6) == 114 and byte_at(bytes, total - 16) == 104 and (byte_at(bytes, total - 20) == 99 or byte_at(bytes, total - 20) == 100)
+    new_form = !r_form and total >= 44 and byte_at(bytes, total - 10) == 104 and (byte_at(bytes, total - 14) == 99 or byte_at(bytes, total - 14) == 100)
+    extended = r_form or new_form
+    old_suffix = !extended and total >= 34 and (byte_at(bytes, total - 4) == 99 or byte_at(bytes, total - 4) == 100)
+    suffix = extended or old_suffix
+    base_back = if r_form { 20 } else if new_form { 14 } else if old_suffix { 4 } else { 0 }
+    plays_text = if suffix {
+        RocText.text_of(List.sublist(bytes, { start: 29, len: total - 29 - base_back }))
     } else {
         RocText.text_of(List.drop_first(bytes, 29))
     }
     suffix_digit = |back| match List.get(bytes, total - back) { Ok(b) => if b >= 48 and b <= 57 { b.to_u64() - 48 } else { 99 } Err(_) => 99 }
-    legacy_round = if new_form { suffix_digit(13) } else if old_suffix { suffix_digit(3) } else { 1 }
-    legacy_wins_x = if new_form { suffix_digit(12) } else if old_suffix { suffix_digit(2) } else { 0 }
-    legacy_wins_o = if new_form { suffix_digit(11) } else if old_suffix { suffix_digit(1) } else { 0 }
-    full_round = if new_form { suffix_digit(6) * 10 + suffix_digit(5) } else { legacy_round }
-    full_wins_x = if new_form { suffix_digit(4) * 10 + suffix_digit(3) } else { legacy_wins_x }
-    full_wins_o = if new_form { suffix_digit(2) * 10 + suffix_digit(1) } else { legacy_wins_o }
-    hints_value = if new_form { suffix_digit(9) } else { 0 }
-    hint_value = if new_form { suffix_digit(8) } else { 0 }
-    notice_value = if new_form { suffix_digit(7) } else { 0 }
-    suffix_ok = if new_form {
-        hints_value <= 3 and hint_value <= 6 and notice_value <= 9
+    legacy_round = if suffix { suffix_digit(base_back - 1) } else { 1 }
+    legacy_wins_x = if suffix { suffix_digit(base_back - 2) } else { 0 }
+    legacy_wins_o = if suffix { suffix_digit(base_back - 3) } else { 0 }
+    full_round = if extended { suffix_digit(base_back - 8) * 10 + suffix_digit(base_back - 9) } else { legacy_round }
+    full_wins_x = if extended { suffix_digit(base_back - 10) * 10 + suffix_digit(base_back - 11) } else { legacy_wins_x }
+    full_wins_o = if extended { suffix_digit(base_back - 12) * 10 + suffix_digit(base_back - 13) } else { legacy_wins_o }
+    hints_value = if extended { suffix_digit(base_back - 5) } else { 0 }
+    hint_value = if extended { suffix_digit(base_back - 6) } else { 0 }
+    notice_ones = if extended { suffix_digit(base_back - 7) } else { 0 }
+    notice_value = if r_form { suffix_digit(2) * 10 + suffix_digit(1) } else { notice_ones }
+    resets_value = if r_form { suffix_digit(5) } else { 0 }
+    variant_value = if r_form { suffix_digit(4) } else { 0 }
+    ease_value = if r_form { suffix_digit(3) } else { 0 }
+    mode_byte = if suffix { byte_at(bytes, total - base_back) } else { 255 }
+    suffix_ok = if extended {
+        hints_value <= 3 and hint_value <= 6 and notice_value <= 10 and notice_ones == notice_value % 10
+        and resets_value <= 3 and variant_value <= 2 and ease_value <= 1
+        and (ease_value == 0 or (mode_byte == 99 and full_round >= 2))
         and full_round >= 1 and full_round <= 99 and full_wins_x <= 99 and full_wins_o <= 99
+        and full_wins_x + full_wins_o <= full_round
         and legacy_round == full_round % 10 and legacy_wins_x == full_wins_x % 10 and legacy_wins_o == full_wins_o % 10
     } else if old_suffix {
         legacy_round >= 1 and legacy_round <= 9 and legacy_wins_x <= 9 and legacy_wins_o <= 9
@@ -634,14 +706,14 @@ restore = |text| {
         Bool.False
     }
     plays_ok = match U64.from_str(plays_text) {
-        Ok(_) => Bool.True
+        Ok(n) => n <= 9999
         Err(_) => Bool.False
     }
+    variant_ok = !extended or plays != 0 or pits == start_pits_for(variant_value)
     hint_ok = hint_value == 0 or (hints_value >= 1 and (turn == "X" or turn == "O") and live and pit(pits, side_base(turn) + hint_value - 1) > 0)
-    if !digits_ok or !seeds_ok or !turn_ok or !plays_ok or !suffix_ok or !hint_ok {
+    if !digits_ok or !seeds_ok or !turn_ok or !plays_ok or !suffix_ok or !hint_ok or !variant_ok {
         init(0)
     } else {
-        mode_byte = if new_form { byte_at(bytes, total - 14) } else { byte_at(bytes, total - 4) }
         base = {
             pits: pits, turn: "X", plays: plays, winner: "",
             mode: if suffix and mode_byte == 99 { "cpu" } else { "duo" },
@@ -652,6 +724,9 @@ restore = |text| {
             hint_pit: hint_value,
             hint_plays: if hint_value > 0 { plays } else { 0 },
             hints_used: hints_value,
+            resets: resets_value,
+            variant: variant_value,
+            ease: ease_value,
         }
         if turn == "-" {
             { ..base, turn: "-", winner: final_winner(pits) }
@@ -782,7 +857,7 @@ play : Str -> Model
 play = |moves| List.fold(Str.to_utf8(moves), update(init(0), 1, "v"), |m, b| update(m, 1, RocText.text_of([b])))
 
 expect init(0).pits == start_pits
-expect view(init(0)) == " 04 04 04 04 04 04\nO store 00  X store 00\n 04 04 04 04 04 04\nplays=0 next=X cpu round=1 wins=0-0 hints=0/3\nGOAL: bank 25+ seeds, more than your rival - store X 0 - O 0, round 1, series wins 0-0, CPU depth 3\nButtons: [Pit 1] [Pit 2] [Pit 3] [Pit 4] [Pit 5] [Pit 6] [Hint] [Duo] [Reset] [Help]"
+expect view(init(0)) == " 04 04 04 04 04 04\nO store 00  X store 00\n 04 04 04 04 04 04\nplays=0 next=X cpu round=1 wins=0-0 hints=0/3\nGOAL: bank 25+ seeds, more than your rival - store X 0 - O 0, round 1, series wins 0-0, CPU depth 3\nDANGER: none - store X 0 - O 0; watch for captures.\nSCORE: X 0 - O 0 (25+ wins; series wins 0-0, hints 0/3, resets 0/3)\nGRADE: in progress - hints 0/3, resets 0/3 (both lower the final grade).\nButtons: [Pit 1] [Pit 2] [Pit 3] [Pit 4] [Pit 5] [Pit 6] [Hint] [Duo] [Reset] [Help]"
 
 # Sowing goes one seed per pit; ending in your own store plays again,
 # ending anywhere else passes the turn.
@@ -795,7 +870,7 @@ capture : Model
 capture = play("651")
 
 expect capture.pits == [0, 6, 5, 5, 5, 0, 7, 0, 5, 5, 4, 0, 5, 1] and capture.turn == "O" and capture.plays == 3
-expect view(capture) == " 05 00 04 05 05 00\nO store 01  X store 07\n 00 06 05 05 05 00\nplays=3 next=O duo round=1 wins=0-0 hints=0/3\nGOAL: bank 25+ seeds, more than your rival - store X 7 - O 1, round 1, series wins 0-0\nDANGER: X leads the store 7-1; a capture swing is needed.\nButtons: [Pit 2] [Pit 3] [Pit 4] [Pit 6] [Hint] [Reset] [Help]"
+expect view(capture) == " 05 00 04 05 05 00\nO store 01  X store 07\n 00 06 05 05 05 00\nplays=3 next=O duo round=1 wins=0-0 hints=0/3\nGOAL: bank 25+ seeds, more than your rival - store X 7 - O 1, round 1, series wins 0-0\nDANGER: X leads the store 7-1; a capture swing is needed.\nSCORE: X 7 - O 1 (25+ wins; series wins 0-0, hints 0/3, resets 0/3)\nGRADE: in progress - hints 0/3, resets 0/3 (both lower the final grade).\nButtons: [Pit 2] [Pit 3] [Pit 4] [Pit 6] [Hint] [Reset] [Help]"
 
 # Sowing skips the opponent's store.
 expect {
@@ -809,7 +884,7 @@ expect {
 expect update(play("1"), 1, "7").pits == play("1").pits and update(play("1"), 1, "7").plays == 1 and Str.contains(update(play("1"), 1, "7").notice, "pits are numbered 1 to 6")
 expect update(capture, 1, "5").pits == capture.pits and update(capture, 1, "5").turn == "O" and Str.contains(update(capture, 1, "5").notice, "cannot be sown")
 expect update(init(0), 1, "0").pits == start_pits and update(init(0), 1, "0").plays == 0 and update(init(0), 1, "0").notice != ""
-expect update(init(0), 1, "7").pits == start_pits and Str.contains(view(update(init(0), 1, "7")), "Notice:")
+expect update(init(0), 1, "7").pits == start_pits and Str.contains(view(update(init(0), 1, "7")), "ERROR:")
 expect update(init(0), 1, "x").pits == start_pits and Str.contains(update(init(0), 1, "x").notice, "unknown command")
 expect update(init(0), 1, "12").pits == start_pits and update(init(0), 1, "12").plays == 0 and update(init(0), 1, "12").notice != ""
 expect update(init(0), 1, "{not json") == init(0)
@@ -829,13 +904,13 @@ expect x_wins.pits == [0, 0, 0, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 22] and x_wins.wi
 expect o_wins.pits == [0, 0, 0, 0, 0, 0, 13, 0, 0, 0, 0, 0, 0, 35] and o_wins.winner == "O" and o_wins.plays == 37
 expect drawn.winner == "draw" and Str.contains(view(drawn), "\nplays=37 draw duo")
 expect update(x_wins, 1, "1").pits == x_wins.pits and Str.contains(update(x_wins, 1, "1").notice, "game is over")
-expect update(x_wins, 1, "reset").round == 1 and update(x_wins, 1, "reset").pits == start_pits and update(x_wins, 1, "reset").wins_x == 1 and update(x_wins, 1, "reset").mode == "duo"
+expect update(x_wins, 1, "reset").round == 1 and update(x_wins, 1, "reset").pits == start_pits and update(x_wins, 1, "reset").wins_x == 0 and update(x_wins, 1, "reset").resets == 1 and update(x_wins, 1, "reset").mode == "duo"
 expect update(x_wins, 1, "  reset\n").round == 1
 expect update(x_wins, 1, "next").round == 2 and update(x_wins, 1, "next").wins_x == 1 and update(x_wins, 1, "next").mode == "duo" and update(x_wins, 1, "next").pits == start_pits
 
 # Snapshots round-trip, and positions play could not leave restore a new
 # game.
-expect snapshot(capture) == "O00060505050007000505040005013d100h000010000"
+expect snapshot(capture) == "O00060505050007000505040005013d100h000010000r00000"
 expect restore(snapshot(init(0))) == init(0)
 expect restore(snapshot(capture)) == capture
 expect restore(snapshot(x_wins)) == x_wins
@@ -898,7 +973,7 @@ expect update(capture, 1, "[Pit 2]").plays == 4 and update(capture, 1, "[Pit 2]"
 expect Str.contains(view(x_wins), "Buttons: [Next] [Reset] [Help]")
 expect update(x_wins, 1, "[Next]").round == 2 and update(x_wins, 1, "[Reset]").round == 1 and Str.contains(update(x_wins, 1, "[Help]").notice, "Help:")
 expect update(init(0), 1, "[Duo]").mode == "duo" and Str.contains(view(update(init(0), 1, "[Duo]")), "[CPU]") and update(update(init(0), 1, "[Duo]"), 1, "[CPU]") == init(0)
-expect update(init(0), 1, "[Hint]") == update(init(0), 1, "hint") and update(init(0), 1, "[Reset]") == init(0) and Str.contains(update(init(0), 1, "[Help]").notice, "Pit 1-6")
+expect update(init(0), 1, "[Hint]") == update(init(0), 1, "hint") and update(init(0), 1, "[Reset]").resets == 1 and update(init(0), 1, "[Reset]").pits == init(0).pits and Str.contains(update(init(0), 1, "[Help]").notice, "Pit 1-6")
 
 # Canonicalisation: case and brackets never change the outcome, extra
 # words and unknown commands are refused without consuming a turn, and
@@ -906,7 +981,7 @@ expect update(init(0), 1, "[Hint]") == update(init(0), 1, "hint") and update(ini
 expect update(init(0), 1, "FOO") == update(init(0), 1, "foo") and update(init(0), 1, "[Foo]") == update(init(0), 1, "foo")
 expect update(init(0), 1, "hint please").plays == 0 and Str.contains(update(init(0), 1, "hint please").notice, "extra words")
 expect update(play("3"), 1, "reset now").plays == 1 and update(play("3"), 1, "reset now").mode == "duo"
-expect update(init(0), 1, "ReSeT") == init(0) and update(x_wins, 1, "NEXT").round == 2 and update(x_wins, 1, "rematch").round == 2
+expect update(init(0), 1, "ReSeT").resets == 1 and update(x_wins, 1, "NEXT").round == 2 and update(x_wins, 1, "rematch").round == 2
 expect update(init(0), 1, "?") == update(init(0), 1, "help") and update(init(0), 1, "HINT") == update(init(0), 1, "hint")
 
 # Hint: a searched, legal pit, counted once per position, capped at 3
@@ -914,7 +989,7 @@ expect update(init(0), 1, "?") == update(init(0), 1, "help") and update(init(0),
 hinted : Model
 hinted = update(init(0), 1, "hint")
 
-expect hinted.hints_used == 1 and hinted.hint_pit == 6 and Str.contains(view(hinted), "Hint: sow Pit")
+expect hinted.hints_used == 1 and hinted.hint_pit == 3 and Str.contains(view(hinted), "Hint: sow Pit")
 expect update(hinted, 1, "hint") == hinted
 expect update(hinted, 1, hinted.hint_pit.to_str()).hints_used == 1 and update(hinted, 1, hinted.hint_pit.to_str()).hint_pit == 0
 expect {
@@ -928,11 +1003,11 @@ expect Str.contains(update(x_wins, 1, "hint").notice, "game is over")
 
 # Goal is always shown; danger only when the position earns it; the
 # grade lands with the result.
-expect Str.contains(view(init(0)), "GOAL: bank 25+") and Str.contains(view(init(0)), "DANGER:") == Bool.False
+expect Str.contains(view(init(0)), "GOAL: bank 25+") and Str.contains(view(init(0)), "DANGER: none") and Str.contains(view(init(0)), "SCORE: X 0 - O 0") and Str.contains(view(init(0)), "GRADE: in progress")
 expect Str.contains(view(capture), "DANGER: X leads the store 7-1")
-expect Str.contains(view(x_wins), "Grade: B (winner X, margin 4, hints 0/3)")
-expect Str.contains(view(o_wins), "Grade: S (winner O, margin 22, hints 0/3)")
-expect Str.contains(view(drawn), "Grade: C (winner draw, margin 0, hints 0/3)")
+expect Str.contains(view(x_wins), "GRADE: B (winner X, margin 4, hints 0/3, resets 0/3)") and Str.contains(view(x_wins), "SCORE: X 26 - O 22") and Str.contains(view(x_wins), "DANGER: none - round finished.")
+expect Str.contains(view(o_wins), "GRADE: S (winner O, margin 22, hints 0/3, resets 0/3)")
+expect Str.contains(view(drawn), "GRADE: C (winner draw, margin 0, hints 0/3, resets 0/3)")
 
 # Reset preserves setup and round; Next is refused mid-game and
 # escalates after a finish, preserving mode and series wins; the
@@ -967,7 +1042,7 @@ expect {
 }
 expect {
     fresh_cpu = init(0)
-    veteran = { ..fresh_cpu, round: 12, wins_x: 10, wins_o: 9 }
+    veteran = { ..fresh_cpu, round: 12, wins_x: 6, wins_o: 5 }
     restore(snapshot(veteran)) == veteran
 }
 expect restore("O00060505050007000505040005013d100h000010001") == init(0)
@@ -983,15 +1058,82 @@ expect {
 expect {
     won = List.fold(Str.to_utf8("36232121"), init(0), |m, b| update(m, 1, RocText.text_of([b])))
     won.winner == "X" and won.pits == [0, 0, 0, 0, 0, 0, 35, 0, 0, 0, 0, 0, 0, 13]
-    and won.plays == 15 and won.wins_x == 1 and Str.contains(view(won), "Grade: S")
+    and won.plays == 15 and won.wins_x == 1 and Str.contains(view(won), "GRADE: S")
     and update(won, 1, "next").round == 2 and update(won, 1, "next").wins_x == 1
     and update(won, 1, "reset").round == 1 and update(won, 1, "reset").mode == "cpu"
 }
 expect {
     lost = List.fold(Str.to_utf8("5343536456"), init(0), |m, b| update(m, 1, RocText.text_of([b])))
     lost.winner == "O" and lost.pits == [0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 41]
-    and lost.plays == 24 and lost.wins_o == 1 and Str.contains(view(lost), "Grade: D")
+    and lost.plays == 24 and lost.wins_o == 1 and Str.contains(view(lost), "GRADE: D")
     and update(lost, 1, "[Next]").round == 2 and update(lost, 1, "[Next]").wins_o == 1
-    and Str.contains(view(update(lost, 1, "[Next]")), "CPU depth 5")
-    and update(lost, 1, "reset").round == 1 and update(lost, 1, "reset").wins_o == 1
+    and Str.contains(view(update(lost, 1, "[Next]")), "CPU depth 4 (eased after a CPU win)")
+    and update(lost, 1, "reset").round == 1 and update(lost, 1, "reset").wins_o == 0 and update(lost, 1, "reset").resets == 1
+}
+
+# Seed variation: three symmetric layouts, seed 0 classic, preserved
+# across Reset/Next and through snapshots; the CPU is deterministic
+# over the visible board (perfect information, nothing to peek at).
+expect init(1).pits == [3, 4, 5, 3, 4, 5, 0, 3, 4, 5, 3, 4, 5, 0] and init(2).pits == [5, 4, 3, 5, 4, 3, 0, 5, 4, 3, 5, 4, 3, 0] and init(3) == init(0)
+expect update(init(1), 1, "reset").pits == init(1).pits and update(init(1), 1, "reset").variant == 1 and restore(snapshot(init(1))) == init(1) and restore(snapshot(init(2))) == init(2)
+expect update({ ..x_wins, variant: 1 }, 1, "next").pits == init(1).pits and update({ ..x_wins, variant: 1 }, 1, "next").variant == 1
+expect update(init(1), 1, "3") == update(init(1), 1, "3") and Str.contains(records(init(1)), "\"variant\":1")
+
+# Junk is a loud ERROR and changes nothing but the notice - including
+# "undo" (there is no undo to farm) and an early Next.
+expect List.all(["undo", "foo", "hint please", "pit 9", "next", "duo now"], |cmd| {
+    refused = update(capture, 1, cmd)
+    refused.pits == capture.pits and refused.plays == capture.plays and refused.turn == capture.turn
+    and refused.winner == capture.winner and refused.hints_used == capture.hints_used and refused.resets == capture.resets
+    and Str.contains(refused.notice, "ERROR:")
+})
+
+# Reset cap and debt: three resets per round, then [Reset] leaves the
+# Buttons row and a typed reset is an ERROR; Next replenishes resets,
+# and resets spent lower the final grade.
+expect {
+    spent = List.fold(["reset", "reset", "reset"], capture, |m, cmd| update(m, 1, cmd))
+    refused = update(spent, 1, "reset")
+    spent.resets == 3 and spent.pits == start_pits and spent.mode == "duo"
+    and refused.resets == 3 and refused.pits == spent.pits and Str.contains(refused.notice, "ERROR: reset limit")
+    and Str.contains(view(spent), "[Reset]") == Bool.False
+    and restore(snapshot(refused)) == refused
+}
+expect {
+    exhausted = { ..x_wins, resets: 3 }
+    Str.contains(view(exhausted), "Buttons: [Next] [Help]")
+    and update(exhausted, 1, "reset").wins_x == 1 and Str.contains(update(exhausted, 1, "reset").notice, "ERROR:")
+    and update(exhausted, 1, "next").resets == 0 and update(exhausted, 1, "next").round == 2
+}
+expect Str.contains(view({ ..x_wins, resets: 2 }), "GRADE: C (winner X, margin 4, hints 0/3, resets 2/3)")
+expect Str.contains(view({ ..o_wins, resets: 1 }), "GRADE: A (winner O, margin 22, hints 0/3, resets 1/3)")
+
+# Buttons stay verbatim and state-aware when hint and reset are spent:
+# only the mover's non-empty pits and Help remain, and both work.
+expect {
+    spent = { ..capture, hints_used: 3, resets: 3 }
+    Str.contains(view(spent), "Buttons: [Pit 2] [Pit 3] [Pit 4] [Pit 6] [Help]")
+    and update(spent, 1, "[Pit 2]").plays == 4 and Str.contains(update(spent, 1, "[Help]").notice, "Help:")
+}
+
+# The hint is a shallow nudge (pit 3, the extra turn), not the deeper
+# oracle line, and its debt shows in SCORE/GRADE.
+expect Str.contains(view(hinted), "Hint: sow Pit 3 for X - earns an extra turn") and Str.contains(view(hinted), "SCORE: X 0 - O 0 (25+ wins; series wins 0-0, hints 1/3, resets 0/3)")
+
+# Easing survives a snapshot; tampered r-suffixes (resets/variant/ease
+# out of range, notice cross-check, plays past the bound, series wins
+# past the round) restore a new game, legacy forms above still restore.
+expect {
+    lost = List.fold(Str.to_utf8("5343536456"), init(0), |m, b| update(m, 1, RocText.text_of([b])))
+    eased = update(lost, 1, "next")
+    eased.ease == 1 and eased.resets == 0 and restore(snapshot(eased)) == eased
+}
+expect restore("O00060505050007000505040005013d100h000010000r90000") == init(0)
+expect restore("O00060505050007000505040005013d100h000010000r09000") == init(0)
+expect restore("O00060505050007000505040005013d100h000010000r00100") == init(0)
+expect restore("O00060505050007000505040005013d100h000010000r00001") == init(0)
+expect restore("O000605050500070005050400050110000d100h000010000r00000") == init(0)
+expect {
+    fresh_cpu = init(0)
+    restore(snapshot({ ..fresh_cpu, round: 2, wins_x: 2, wins_o: 1 })) == init(0)
 }

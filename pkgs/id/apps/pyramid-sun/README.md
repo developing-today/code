@@ -4,15 +4,15 @@ GOAL: clear all ten pyramid cards by daylight 12. A card is open when both cards
 
 Use `a`/`d` or `Left`/`Right` to move through the rows in reading order. Press `x` (`Pin`) to pin a card, then `x` (`Pair`) on another open card to remove a pair totalling 13. The ace is 1, jack 11, queen 12. The king clears alone (`King`). Pressing `x` again on a pinned card cancels the pin (`Unpin`). A failed pair, a covered or empty card, and every other rejected command costs nothing and explains itself on the `Notice:` line. In text mode `>` is the cursor, `+` the pin and `!` both.
 
-The first card on the sun wheel can also make a pair. Use `z` (`Sun`) to combine it with the card under the cursor. Press `w` (`Rotate`) to advance time and rotate the wheel; rotating an empty wheel is rejected for free. Removing a pair, clearing a king, turning the wheel, or taking a hint costs one daylight and releases any pin. A cleared card earns ten points, with five more per daylight under par on victory.
+The first card on the sun wheel can also make a pair. Use `z` (`Sun`) to combine it with the card under the cursor. Press `w` (`Rotate`) to advance time and rotate the wheel; rotating an empty wheel is rejected for free. Removing a pair, clearing a king, turning the wheel, or taking a hint costs one daylight and releases any pin. A cleared card earns ten points, with five more per daylight under par on victory. The view shows a grade pace line (S for a clean win three or more daylight under par, A under par, B at par, C/D slower wins, D near-miss loss, F loss) and the final grade at the ending.
 
-There are 64 deals in four tiers of 16. Later tiers tighten par (12, 11, 10, 9) and cut the hint/undo allowance (3, 2, 2, 1). A `Hint` moves the cursor to a playable card and says why, but costs one daylight, is capped per deal, and never spends the last daylight; it is free only when the cursor already sits on the hinted card. `Undo` replays the journal without its last entry, is capped per deal, and costs 10 score each. Spending sun cards on the wrong matches can strand the pyramid. `Reset` retries the same deal; `Next` deals the next puzzle after a win, dusk, or stranded end (wrapping after deal 64). The view shows a `DANGER` line at 2 and 1 daylight left.
+There are 64 deals in four tiers of 16. Later tiers tighten par (12, 11, 10, 9) and cut the hint/undo allowance (3, 2, 2, 1). A `Hint` moves the cursor to a playable card and says why, but costs one daylight and 5 score, is capped per deal, and never spends the last daylight; it is free when the cursor already sits on the hinted card, even at the cap or on the last daylight. `Undo` replays the journal without its last entry, is capped per deal, and costs 10 score each. Spending sun cards on the wrong matches can strand the pyramid. `Reset` retries the same deal; `Next` deals the next puzzle after a win, dusk, or stranded end. Wrapping after deal 64 starts a new lap with one less daylight (floor 10) and one fewer hint/undo assist (floor 1), so the campaign keeps tightening. The view shows a `DANGER` line at 2 and 1 daylight left, and when only one playable card remains.
 
-Version S2 saves the deal, cursor, pin and up to twelve paid actions in at most 41 bytes; an additive `!N` suffix records undos used so restoring cannot farm more. Legacy S2 saves without the suffix restore as before. Replay must reproduce the save exactly, so illegal journal entries are rejected with a notice and a fresh deal.
+Version S2 saves the deal, cursor, pin and up to twelve paid actions in at most 41 bytes; additive `!N` (undos used) and `~L` (lap) suffixes appear only when nonzero, so restoring cannot farm more undos or shed a lap. Legacy S2 saves without suffixes restore as before. Replay must reproduce the save exactly, so illegal journal entries are rejected with a notice and a fresh deal.
 
 ## Platforms and build
 
-`app.toml` declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) at route `/pyramid-sun` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/pyramid-sun-web.wasm"` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 24 inline `expect` tests).
+`app.toml` declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) at route `/pyramid-sun` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/pyramid-sun-web.wasm"` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 27 inline `expect` tests).
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
@@ -25,7 +25,7 @@ bash stdio/build.sh
 
 The view declares a state-aware `Buttons: [...]` row (for example
 `Buttons: [Left] [Right] [Pin] [Rotate] [Hint] [Reset]` at the start,
-`[Pair]`/`[King]`/`[Unpin]`/`[Sun]` when those apply, and
+`[Pair]`/`[King]`/`[Unpin]`/`[Sun]` when those apply (no dead `[Pin]` on an empty/covered slot or beside a non-pairing pin), and
 `[Undo] [Next] [Reset]` after an ending). Every label works exactly as
 typed in the text box or Quake terminal: commands are case-insensitive
 and brackets are optional, so `[LEFT]`, `Left`, and `left` are the same.

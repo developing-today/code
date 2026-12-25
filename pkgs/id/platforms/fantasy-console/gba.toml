@@ -1,0 +1,78 @@
+# Game Boy Advance homebrew platform declaration (Epic #31813, issue #31718).
+#
+# Written in the provider declaration format family (format_version = 1).
+# Clean-room MIT ARM7TDMI (ARM + Thumb) emulator compiled from Zig 0.16.0 to
+# import-free wasm32-freestanding WebAssembly. Uses firmware-free HLE boot and
+# HLE SWI routines with zero proprietary Nintendo GBA BIOS bytes.
+
+format_version = 1
+kind = "platform"
+name = "gba"
+display_name = "Game Boy Advance (Homebrew)"
+version = 1
+epoch = 1
+provenance = "host-attested-catalogue"
+
+companions = []
+
+[components.cpu]
+kind = "arm7tdmi"
+word_bits = 32
+thumb_bits = 16
+clock_hz = 16777216
+ewram_bytes = 262144
+iwram_bytes = 32768
+instruction_step = true
+bios = "hle-firmware-free"
+
+[components.display]
+kind = "framebuffer"
+width = 240
+height = 160
+color_format = "bgr555"
+modes = [0, 3, 4]
+vram_bytes = 98304
+palette_bytes = 1024
+oam_bytes = 1024
+frame_rate_hz = 60
+
+[components.cartridge]
+kind = "program"
+format = "gba"
+load_address = 134217728
+max_bytes = 1048576
+
+[components.storage]
+kind = "sram"
+bytes = 65536
+address = 234881024
+
+[components.input]
+kind = "gamepad"
+buttons = 10
+button_names = ["a", "b", "select", "start", "right", "left", "up", "down", "r", "l"]
+active_low = true
+
+[components.audio]
+kind = "none"
+mode = "none"
+
+[capabilities]
+required = [
+  "display.framebuffer",
+  "input.gamepad",
+  "program.gba",
+  "step.instruction",
+]
+optional = [
+  "storage.sram",
+]
+
+[specializations]
+optional = ["storage.sram"]
+
+[performance]
+class = "ecs-frame-locked"
+frame_rate_hz = 60
+cycles_per_frame = 280896
+iteration = "bounded-cycle-budget-per-frame"
