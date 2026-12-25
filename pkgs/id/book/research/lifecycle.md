@@ -61,6 +61,8 @@ A participant sees permitted operations and their release-specific changes. An a
 
 **Proposed diagnostic envelope.** Record operation category, capability class, app version, outcome, evidence source and time interval. Separate attempts, admitted operations, fuel and transmitted/decoded bytes. Keep resource names, raw payloads, recovery information, bearer grants and hashes that expose private relationships out of general telemetry. Restrict detailed audit access and retention. Make the diagnostic export field allowlist explicit. Do not rely on an external telemetry service to read an owner’s own authorized audit. [Observability][observe] · [OpenTelemetry data handling](https://opentelemetry.io/docs/security/handling-sensitive-data/)
 
+[PR #30672](https://github.com/developing-today/code/pull/30672) implements a standalone reference policy in `scripts/diagnostic_envelope.py`. It constrains fields and values, uses hour buckets in place of exact times, and suppresses small counts in category/outcome aggregates. The helper does not wire diagnostic export into the host, establish consent or retention behavior, or demonstrate how live telemetry is handled.
+
 **Oracle — missing data stays visible.** Inspect a window containing joins before and after timestamp recording. Display known counts and the incomplete time window, preserving missing times. With no live sample, show live state unavailable; with no certification, show unknown discovered usage. Submit an operation twice. Attempts are two, while completed logical operations remain one where the operation has an idempotency key. Revoke access before export; the actual export decision must enforce current visibility.
 
 ## Media pipeline and permissions
