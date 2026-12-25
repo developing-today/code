@@ -258,3 +258,77 @@ test("LowRes NX R2 hardening: IF_INLINE self-GOTO loops to fuel_exhausted, FOR/N
   assert.deepEqual(pixelRgba(a3.getFrame(), 1, 1), [0xff, 0x00, 0x4d, 255]); // 8 red
 });
 
+test("LowRes NX R3 hardening: restoreState enforces vars count, string bytes, cursor bounds, loop ordering, and waitFrames (oracle: strict restore invariants)", () => {
+  const a = createLowresNxAdapter();
+  assert.equal(a.load(starboxBytes, { cartId: "lowres-nx/starbox" }).ok, true);
+  a.runFrame();
+  const snap = a.snapshot();
+  assert.equal(snap.ok, true);
+
+  const tooManyVars = JSON.parse(JSON.stringify(snap.envelope));
+  tooManyVars.payload.vmState.vars = Array.from({ length: 513 }, (_, i) => [`V${i}`, i]);
+  assert.equal(a.restore(tooManyVars).code, "memory_limit");
+
+  const tooManyBytes = JSON.parse(JSON.stringify(snap.envelope));
+  tooManyBytes.payload.vmState.vars = Array.from({ length: 17 }, (_, i) => [`S${i}$`, "x".repeat(4000)]);
+  assert.equal(a.restore(tooManyBytes).code, "memory_limit");
+
+  for (const [cx, cy] of [[41, 0], [-1, 0], [0, 22], [0, -1], [1.5, 0]]) {
+    const badCursor = JSON.parse(JSON.stringify(snap.envelope));
+    badCursor.payload.vmState.cursorX = cx;
+    badCursor.payload.vmState.cursorY = cy;
+    assert.equal(a.restore(badCursor).code, "invalid_payload");
+  }
+
+  const badForOrder = JSON.parse(JSON.stringify(snap.envelope));
+  badForOrder.payload.vmState.forStack = [{ varName: "I", stop: 5, step: 1, startIdx: 3, endIdx: 1 }];
+  assert.equal(a.restore(badForOrder).code, "invalid_payload");
+
+  const badWhileOrder = JSON.parse(JSON.stringify(snap.envelope));
+  badWhileOrder.payload.vmState.whileStack = [{ startIdx: 4, endIdx: 2 }];
+  assert.equal(a.restore(badWhileOrder).code, "invalid_payload");
+
+  const badDoOrder = JSON.parse(JSON.stringify(snap.envelope));
+  badDoOrder.payload.vmState.doStack = [{ startIdx: 5, endIdx: 0 }];
+  assert.equal(a.restore(badDoOrder).code, "invalid_payload");
+
+  for (const wf of [-1, 601, 1.5]) {
+    const badWait = JSON.parse(JSON.stringify(snap.envelope));
+    badWait.payload.vmState.waitFrames = wf;
+    assert.equal(a.restore(badWait).code, "invalid_payload");
+  }
+});
+
+test("LowRes NX R3 hardening: WAIT <num> validates 1..600 and waits exact frames across snapshot/restore (oracle: frame counter)", () => {
+  const a = createLowresNxAdapter();
+  assert.equal(a.load(new TextEncoder().encode("WAIT 0\n")).code, "value_error");
+  assert.equal(a.load(new TextEncoder().encode("WAIT 1.5\n")).code, "value_error");
+  assert.equal(a.load(new TextEncoder().encode("WAIT 999999\n")).code, "value_error");
+
+  const waitProg = new TextEncoder().encode("CLS 8\nWAIT 3\nCLS 11\nEND\n");
+  assert.equal(a.load(waitProg).ok, true);
+  assert.equal(a.runFrame().ok, true); // frame 1: CLS 8, WAIT 3 -> waitFrames=2
+  assert.deepEqual(pixelRgba(a.getFrame(), 1, 1), [0xff, 0x00, 0x4d, 255]); // 8 red
+
+  const midSnap = a.snapshot();
+  assert.equal(midSnap.ok, true);
+  assert.equal(midSnap.envelope.payload.vmState.waitFrames, 2);
+
+  assert.equal(a.runFrame().ok, true); // frame 2: still waiting (waitFrames=1)
+  assert.deepEqual(pixelRgba(a.getFrame(), 1, 1), [0xff, 0x00, 0x4d, 255]);
+  assert.equal(a.runFrame().ok, true); // frame 3: still waiting (waitFrames=0)
+  assert.deepEqual(pixelRgba(a.getFrame(), 1, 1), [0xff, 0x00, 0x4d, 255]);
+  assert.equal(a.runFrame().ok, true); // frame 4: CLS 11 executed
+  assert.deepEqual(pixelRgba(a.getFrame(), 1, 1), [0x00, 0xe4, 0x36, 255]); // 11 green
+
+  // Restoring mid-wait resumes exact remaining delay.
+  assert.equal(a.restore(midSnap.envelope).ok, true);
+  assert.equal(a.runFrame().ok, true); // frame 2
+  assert.deepEqual(pixelRgba(a.getFrame(), 1, 1), [0xff, 0x00, 0x4d, 255]);
+  assert.equal(a.runFrame().ok, true); // frame 3
+  assert.deepEqual(pixelRgba(a.getFrame(), 1, 1), [0xff, 0x00, 0x4d, 255]);
+  assert.equal(a.runFrame().ok, true); // frame 4
+  assert.deepEqual(pixelRgba(a.getFrame(), 1, 1), [0x00, 0xe4, 0x36, 255]);
+});
+
+

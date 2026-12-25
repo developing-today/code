@@ -641,51 +641,69 @@ function parseLua(source) {
   }
   function parseOr(depth) {
     let l = parseAnd(depth);
-    while (match("KW", "or")) l = { type: "BinOp", op: "or", left: l, right: parseAnd(depth + 1), line: l.line };
+    let d = depth;
+    while (match("KW", "or")) {
+      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
+      l = { type: "BinOp", op: "or", left: l, right: parseAnd(d), line: l.line };
+    }
     return l;
   }
   function parseAnd(depth) {
     let l = parseCompare(depth);
-    while (match("KW", "and")) l = { type: "BinOp", op: "and", left: l, right: parseCompare(depth + 1), line: l.line };
+    let d = depth;
+    while (match("KW", "and")) {
+      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
+      l = { type: "BinOp", op: "and", left: l, right: parseCompare(d), line: l.line };
+    }
     return l;
   }
   function parseCompare(depth) {
     let l = parseBitOr(depth);
+    let d = depth;
     while (peek().type === "OP" && ["==", "~=", "<", "<=", ">", ">="].includes(peek().value)) {
+      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
       const op = consume().value;
-      l = { type: "BinOp", op, left: l, right: parseBitOr(depth + 1), line: l.line };
+      l = { type: "BinOp", op, left: l, right: parseBitOr(d), line: l.line };
     }
     return l;
   }
   function parseBitOr(depth) {
     let l = parseBitXor(depth);
+    let d = depth;
     while (peek().type === "OP" && peek().value === "|") {
+      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
       consume();
-      l = { type: "BinOp", op: "|", left: l, right: parseBitXor(depth + 1), line: l.line };
+      l = { type: "BinOp", op: "|", left: l, right: parseBitXor(d), line: l.line };
     }
     return l;
   }
   function parseBitXor(depth) {
     let l = parseBitAnd(depth);
+    let d = depth;
     while (peek().type === "OP" && peek().value === "~") {
+      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
       consume();
-      l = { type: "BinOp", op: "~", left: l, right: parseBitAnd(depth + 1), line: l.line };
+      l = { type: "BinOp", op: "~", left: l, right: parseBitAnd(d), line: l.line };
     }
     return l;
   }
   function parseBitAnd(depth) {
     let l = parseShift(depth);
+    let d = depth;
     while (peek().type === "OP" && peek().value === "&") {
+      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
       consume();
-      l = { type: "BinOp", op: "&", left: l, right: parseShift(depth + 1), line: l.line };
+      l = { type: "BinOp", op: "&", left: l, right: parseShift(d), line: l.line };
     }
     return l;
   }
   function parseShift(depth) {
     let l = parseConcat(depth);
+    let d = depth;
     while (peek().type === "OP" && (peek().value === "<<" || peek().value === ">>")) {
+      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
       const op = consume().value;
-      l = { type: "BinOp", op, left: l, right: parseConcat(depth + 1), line: l.line };
+      l = { type: "BinOp", op, left: l, right: parseConcat(d), line: l.line };
     }
     return l;
   }
@@ -700,17 +718,21 @@ function parseLua(source) {
   }
   function parseAdd(depth) {
     let l = parseMul(depth);
+    let d = depth;
     while (peek().type === "OP" && (peek().value === "+" || peek().value === "-")) {
+      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
       const op = consume().value;
-      l = { type: "BinOp", op, left: l, right: parseMul(depth + 1), line: l.line };
+      l = { type: "BinOp", op, left: l, right: parseMul(d), line: l.line };
     }
     return l;
   }
   function parseMul(depth) {
     let l = parseUnary(depth);
+    let d = depth;
     while (peek().type === "OP" && ["*", "/", "//", "%"].includes(peek().value)) {
+      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
       const op = consume().value;
-      l = { type: "BinOp", op, left: l, right: parseUnary(depth + 1), line: l.line };
+      l = { type: "BinOp", op, left: l, right: parseUnary(d), line: l.line };
     }
     return l;
   }
@@ -734,24 +756,28 @@ function parseLua(source) {
   }
   function parsePostfix(depth) {
     let expr = parsePrimary(depth);
+    let d = depth;
     while (true) {
       const t = peek();
       if (t.type === "PUNCT" && t.value === "(") {
+        if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
         consume();
         const args = [];
         while (!(peek().type === "PUNCT" && peek().value === ")")) {
-          args.push(parseExpr(depth + 1));
+          args.push(parseExpr(d));
           if (!match("PUNCT", ",")) break;
         }
         expect("PUNCT", ")");
         expr = { type: "Call", callee: expr, args, line: t.line };
       } else if (t.type === "PUNCT" && t.value === ".") {
+        if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
         consume();
         const prop = expect("ID").value;
         expr = { type: "Member", object: expr, prop, line: t.line };
       } else if (t.type === "PUNCT" && t.value === "[") {
+        if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
         consume();
-        const index = parseExpr(depth + 1);
+        const index = parseExpr(d);
         expect("PUNCT", "]");
         expr = { type: "Index", object: expr, index, line: t.line };
       } else {
@@ -854,7 +880,7 @@ const BREAK_SIG = { sig: "break" };
 const luaTruthy = (v) => v !== null && v !== false;
 
 function luaStr(v) {
-  if (v === null) return "nil";
+  if (v === null || v === undefined) return "nil";
   if (v === true) return "true";
   if (v === false) return "false";
   if (typeof v === "number" || typeof v === "string") return String(v);
@@ -937,11 +963,15 @@ function createLiko12Vm(disk, maxFuel) {
     const iw = Math.trunc(w);
     const ih = Math.trunc(h);
     if (iw <= 0 || ih <= 0) return;
-    const c = mapColor(col);
     const x0 = Math.max(0, ix);
     const y0 = Math.max(0, iy);
     const x1 = Math.min(WIDTH, ix + iw);
     const y1 = Math.min(HEIGHT, iy + ih);
+    const cw = x1 - x0;
+    const ch = y1 - y0;
+    if (!(cw > 0 && ch > 0)) return;
+    spendFuel(Math.max(1, Math.ceil((cw * ch) / 8)));
+    const c = mapColor(col);
     for (let py = y0; py < y1; py++) {
       const row = py * WIDTH;
       for (let px = x0; px < x1; px++) fb[row + px] = c;
@@ -1136,6 +1166,9 @@ function createLiko12Vm(disk, maxFuel) {
       return s.slice(start - 1, end);
     })],
     ["format", makeNative((a) => {
+      if (a.length < 1 || a[0] === undefined || a[0] === null) {
+        throw makeError("missing_format_arg", "string.format expects format string");
+      }
       const fmt = luaStr(a[0]);
       let idx = 1;
       let out = "";
@@ -1144,6 +1177,9 @@ function createLiko12Vm(disk, maxFuel) {
         if (fmt[i] === "%" && i + 1 < fmt.length && (fmt[i + 1] === "s" || fmt[i + 1] === "d")) {
           const spec = fmt[i + 1];
           i++;
+          if (idx >= a.length) {
+            throw makeError("missing_format_arg", `string.format missing argument #${idx}`);
+          }
           const val = a[idx++];
           piece = spec === "d" ? String(Math.trunc(Number(val ?? 0))) : luaStr(val);
         } else {

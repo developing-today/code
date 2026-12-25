@@ -435,3 +435,121 @@ test("Pyxel R2 hardening: fake EOCD signature inside ZIP comment does not hijack
   assert.equal(parsed.startupScript, "main.py");
 });
 
+test("Pyxel R3 hardening: pyEqual memoizes DAGs and charges fuel without exponential DoS (oracle: bisimulation & fuel_exhausted)", () => {
+  const dagZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    {
+      name: "main.py",
+      data: [
+        "import pyxel",
+        "pyxel.init(16, 16)",
+        "a = [0]",
+        "b = [0]",
+        "c = [1]",
+        "for i in range(22):",
+        "    a = [a, a]",
+        "    b = [b, b]",
+        "    c = [c, c]",
+        "eq = (a == b)",
+        "neq = (a == c)",
+        "def u():",
+        "    pass",
+        "def dr():",
+        "    pyxel.cls(11 if (eq and not neq) else 8)",
+        "pyxel.run(u, dr)",
+        "",
+      ].join("\n"),
+      method: 0,
+    },
+  ]);
+  const a = createPyxelAdapter();
+  assert.equal(a.load(dagZip).ok, true);
+  const t0 = performance.now();
+  assert.equal(a.runFrame().ok, true);
+  const elapsed = performance.now() - t0;
+  assert.ok(elapsed < 50, `DAG pyEqual took ${elapsed.toFixed(1)}ms, expected < 50ms`);
+  assert.deepEqual(pixelRgba(a.getFrame(), 0, 0), [0x70, 0xc6, 0xa9, 255]); // 11 lime
+
+  const fuelZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    {
+      name: "main.py",
+      data: [
+        "import pyxel",
+        "pyxel.init(8, 8)",
+        "a = [0]",
+        "b = [0]",
+        "for i in range(9):",
+        "    a = a + a",
+        "    b = b + b",
+        "def u():",
+        "    x = (a == b)",
+        "def dr():",
+        "    pass",
+        "pyxel.run(u, dr)",
+        "",
+      ].join("\n"),
+      method: 0,
+    },
+  ]);
+  const aFuel = createPyxelAdapter({ maxFuelPerFrame: 250 });
+  assert.equal(aFuel.load(fuelZip).ok, true);
+  assert.equal(aFuel.runFrame().code, "fuel_exhausted");
+});
+
+test("Pyxel R3 hardening: while-loop binary/postfix chains hit ast_depth without RangeError (oracle: MAX_AST_DEPTH)", () => {
+  const cases = [
+    "x = a" + ".b".repeat(5000) + "\n",
+    "x = a" + "[0]".repeat(5000) + "\n",
+    "x = " + "1+".repeat(5000) + "1\n",
+    "x = " + "a or ".repeat(100) + "b\n",
+    "x = " + "a and ".repeat(100) + "b\n",
+    "x = " + "1*".repeat(100) + "1\n",
+  ];
+  const a = createPyxelAdapter();
+  for (const src of cases) {
+    const zip = makeTestZip([
+      { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+      { name: "main.py", data: src, method: 0 },
+    ]);
+    assert.equal(a.load(zip).code, "ast_depth", `expected ast_depth for ${src.slice(0, 24)}...`);
+  }
+});
+
+test("Pyxel R3 hardening: drawRect flood halts cleanly with fuel_exhausted (oracle: proportional area fuel)", () => {
+  const rectZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    {
+      name: "main.py",
+      data: "import pyxel\npyxel.init(256, 256)\ndef u():\n    pass\ndef dr():\n    for i in range(2000):\n        pyxel.rect(0, 0, 256, 256, i)\npyxel.run(u, dr)\n",
+      method: 0,
+    },
+  ]);
+  const a = createPyxelAdapter();
+  assert.equal(a.load(rectZip).ok, true);
+  const t0 = performance.now();
+  const r = a.runFrame();
+  const elapsed = performance.now() - t0;
+  assert.equal(r.ok, false);
+  assert.equal(r.code, "fuel_exhausted");
+  assert.ok(elapsed < 100, `drawRect flood took ${elapsed.toFixed(1)}ms, expected < 100ms`);
+});
+
+test("Pyxel R3 hardening: restoreState rejects unreferenced heap entries exceeding MAX_TOTAL_ALLOC (oracle: alloc_limit)", () => {
+  const a = createPyxelAdapter();
+  assert.equal(a.load(beaconBytes, { cartId: "pyxel/beacon" }).ok, true);
+  a.runFrame();
+  const snap = a.snapshot();
+  assert.equal(snap.ok, true);
+
+  const bloated = JSON.parse(JSON.stringify(snap.envelope));
+  // Use primitive fillers so safeClone (which counts object/array nodes) passes it to restoreState.
+  for (let i = 0; i < 5; i++) {
+    bloated.payload.vmState.heap.push({ t: "list", items: new Array(4000).fill(0) });
+  }
+  const res = a.restore(bloated);
+  assert.equal(res.ok, false);
+  assert.equal(res.code, "alloc_limit");
+});
+
+

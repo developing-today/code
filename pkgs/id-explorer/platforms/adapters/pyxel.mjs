@@ -1377,18 +1377,22 @@ function parsePython(source, baseDepth = 0) {
 
   function parseOr(depth) {
     let left = parseAnd(depth);
+    let d = depth;
     while (peek().type === "KW" && peek().value === "or") {
+      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
       const op = consume().value;
-      left = { type: "BoolOp", op, left, right: parseAnd(depth + 1), line: left.line };
+      left = { type: "BoolOp", op, left, right: parseAnd(d), line: left.line };
     }
     return left;
   }
 
   function parseAnd(depth) {
     let left = parseNot(depth);
+    let d = depth;
     while (peek().type === "KW" && peek().value === "and") {
+      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
       const op = consume().value;
-      left = { type: "BoolOp", op, left, right: parseNot(depth + 1), line: left.line };
+      left = { type: "BoolOp", op, left, right: parseNot(d), line: left.line };
     }
     return left;
   }
@@ -1406,20 +1410,24 @@ function parsePython(source, baseDepth = 0) {
     const left = parseBitOr(depth);
     const ops = [];
     const comps = [];
+    let d = depth;
     while (true) {
       const t = peek();
       if (t.type === "OP" && ["==", "!=", "<", "<=", ">", ">="].includes(t.value)) {
+        if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
         ops.push(consume().value);
-        comps.push(parseBitOr(depth + 1));
+        comps.push(parseBitOr(d));
       } else if (t.type === "KW" && t.value === "in") {
+        if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
         consume();
         ops.push("in");
-        comps.push(parseBitOr(depth + 1));
+        comps.push(parseBitOr(d));
       } else if (t.type === "KW" && t.value === "not" && peek(1).type === "KW" && peek(1).value === "in") {
+        if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
         consume();
         consume();
         ops.push("not in");
-        comps.push(parseBitOr(depth + 1));
+        comps.push(parseBitOr(d));
       } else {
         break;
       }
@@ -1430,54 +1438,66 @@ function parsePython(source, baseDepth = 0) {
 
   function parseBitOr(depth) {
     let left = parseBitXor(depth);
+    let d = depth;
     while (peek().type === "OP" && peek().value === "|") {
+      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
       consume();
-      left = { type: "BinOp", op: "|", left, right: parseBitXor(depth + 1), line: left.line };
+      left = { type: "BinOp", op: "|", left, right: parseBitXor(d), line: left.line };
     }
     return left;
   }
 
   function parseBitXor(depth) {
     let left = parseBitAnd(depth);
+    let d = depth;
     while (peek().type === "OP" && peek().value === "^") {
+      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
       consume();
-      left = { type: "BinOp", op: "^", left, right: parseBitAnd(depth + 1), line: left.line };
+      left = { type: "BinOp", op: "^", left, right: parseBitAnd(d), line: left.line };
     }
     return left;
   }
 
   function parseBitAnd(depth) {
     let left = parseShift(depth);
+    let d = depth;
     while (peek().type === "OP" && peek().value === "&") {
+      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
       consume();
-      left = { type: "BinOp", op: "&", left, right: parseShift(depth + 1), line: left.line };
+      left = { type: "BinOp", op: "&", left, right: parseShift(d), line: left.line };
     }
     return left;
   }
 
   function parseShift(depth) {
     let left = parseAdd(depth);
+    let d = depth;
     while (peek().type === "OP" && (peek().value === "<<" || peek().value === ">>")) {
+      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
       const op = consume().value;
-      left = { type: "BinOp", op, left, right: parseAdd(depth + 1), line: left.line };
+      left = { type: "BinOp", op, left, right: parseAdd(d), line: left.line };
     }
     return left;
   }
 
   function parseAdd(depth) {
     let left = parseMul(depth);
+    let d = depth;
     while (peek().type === "OP" && (peek().value === "+" || peek().value === "-")) {
+      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
       const op = consume().value;
-      left = { type: "BinOp", op, left, right: parseMul(depth + 1), line: left.line };
+      left = { type: "BinOp", op, left, right: parseMul(d), line: left.line };
     }
     return left;
   }
 
   function parseMul(depth) {
     let left = parseUnary(depth);
+    let d = depth;
     while (peek().type === "OP" && ["*", "/", "//", "%"].includes(peek().value)) {
+      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
       const op = consume().value;
-      left = { type: "BinOp", op, left, right: parseUnary(depth + 1), line: left.line };
+      left = { type: "BinOp", op, left, right: parseUnary(d), line: left.line };
     }
     return left;
   }
@@ -1504,9 +1524,11 @@ function parsePython(source, baseDepth = 0) {
 
   function parsePostfix(depth) {
     let expr = parsePrimary(depth);
+    let d = depth;
     while (true) {
       const t = peek();
       if (t.type === "PUNCT" && t.value === "(") {
+        if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
         consume();
         const args = [];
         const kwargs = [];
@@ -1514,35 +1536,37 @@ function parsePython(source, baseDepth = 0) {
           if (peek().type === "ID" && peek(1).type === "OP" && peek(1).value === "=") {
             const k = consume().value;
             consume();
-            kwargs.push({ name: k, value: parseExpr(depth + 1) });
+            kwargs.push({ name: k, value: parseExpr(d) });
           } else {
-            args.push(parseExpr(depth + 1));
+            args.push(parseExpr(d));
           }
           if (!match("PUNCT", ",")) break;
         }
         expect("PUNCT", ")");
         expr = { type: "Call", callee: expr, args, kwargs, line: t.line };
       } else if (t.type === "PUNCT" && t.value === ".") {
+        if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
         consume();
         const attr = expect("ID").value;
         expr = { type: "Member", object: expr, attr, line: t.line };
       } else if (t.type === "PUNCT" && t.value === "[") {
+        if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
         consume();
         let start = null;
         let stop = null;
         let step = null;
         let isSlice = false;
         if (!(peek().type === "PUNCT" && peek().value === ":")) {
-          start = parseExpr(depth + 1);
+          start = parseExpr(d);
         }
         if (match("PUNCT", ":")) {
           isSlice = true;
           if (!(peek().type === "PUNCT" && (peek().value === ":" || peek().value === "]"))) {
-            stop = parseExpr(depth + 1);
+            stop = parseExpr(d);
           }
           if (match("PUNCT", ":")) {
             if (!(peek().type === "PUNCT" && peek().value === "]")) {
-              step = parseExpr(depth + 1);
+              step = parseExpr(d);
             }
           }
         }
@@ -1779,7 +1803,8 @@ function pyTruthy(v) {
   return true;
 }
 
-function pyEqual(a, b, seenPairs = null, depth = 0) {
+function pyEqual(a, b, onStep = null, state = null, depth = 0) {
+  if (state !== null && onStep) onStep();
   if (a === b) return true;
   if (typeof a === "boolean" && typeof b === "number") return Number(a) === b;
   if (typeof a === "number" && typeof b === "boolean") return a === Number(b);
@@ -1787,22 +1812,41 @@ function pyEqual(a, b, seenPairs = null, depth = 0) {
     if (a.kind === b.kind && (a.kind === "list" || a.kind === "tuple")) {
       if (a.items.length !== b.items.length) return false;
       if (depth > MAX_CALL_DEPTH) return false;
-      const pairs = seenPairs || new Map();
-      let setForA = pairs.get(a);
-      if (setForA && setForA.has(b)) return true;
-      if (!setForA) {
-        setForA = new Set();
-        pairs.set(a, setForA);
+      const st = state || { active: new Map(), memo: new Map(), usedCycle: false };
+      let memoA = st.memo.get(a);
+      if (memoA && memoA.has(b)) return true;
+      let activeA = st.active.get(a);
+      if (activeA && activeA.has(b)) {
+        st.usedCycle = true;
+        return true;
       }
-      setForA.add(b);
+      if (!activeA) {
+        activeA = new Set();
+        st.active.set(a, activeA);
+      }
+      activeA.add(b);
+      const prevCycle = st.usedCycle;
+      st.usedCycle = false;
       try {
         for (let i = 0; i < a.items.length; i++) {
-          if (!pyEqual(a.items[i], b.items[i], pairs, depth + 1)) return false;
+          if (!pyEqual(a.items[i], b.items[i], onStep, st, depth + 1)) {
+            st.usedCycle = prevCycle || st.usedCycle;
+            return false;
+          }
         }
+        if (!st.usedCycle) {
+          memoA = st.memo.get(a);
+          if (!memoA) {
+            memoA = new Set();
+            st.memo.set(a, memoA);
+          }
+          memoA.add(b);
+        }
+        st.usedCycle = prevCycle || st.usedCycle;
         return true;
       } finally {
-        setForA.delete(b);
-        if (setForA.size === 0) pairs.delete(a);
+        activeA.delete(b);
+        if (activeA.size === 0) st.active.delete(a);
       }
     }
   }
@@ -1980,6 +2024,10 @@ function createPyxelVm(parsed, maxFuel) {
     const y0 = Math.max(0, iy);
     const x1 = Math.min(screenW, ix + iw);
     const y1 = Math.min(screenH, iy + ih);
+    const cw = x1 - x0;
+    const ch = y1 - y0;
+    if (!(cw > 0 && ch > 0)) return;
+    spendFuel(Math.max(1, Math.ceil((cw * ch) / 8)));
     const c = ((Math.trunc(col) % 16) + 16) % 16;
     for (let py = y0; py < y1; py++) {
       const row = py * screenW;
@@ -2529,8 +2577,8 @@ function createPyxelVm(parsed, maxFuel) {
           const op = node.ops[i];
           const nxt = evalExpr(env, node.comps[i]);
           let ok = false;
-          if (op === "==") ok = pyEqual(cur, nxt);
-          else if (op === "!=") ok = !pyEqual(cur, nxt);
+          if (op === "==") ok = pyEqual(cur, nxt, spendFuel);
+          else if (op === "!=") ok = !pyEqual(cur, nxt, spendFuel);
           else if (op === "<") ok = cur < nxt;
           else if (op === "<=") ok = cur <= nxt;
           else if (op === ">") ok = cur > nxt;
@@ -2539,7 +2587,7 @@ function createPyxelVm(parsed, maxFuel) {
             let found = false;
             if (typeof nxt === "string") found = nxt.includes(pyStr(cur));
             else if (nxt && (nxt.kind === "list" || nxt.kind === "tuple")) {
-              found = nxt.items.some((el) => pyEqual(el, cur));
+              found = nxt.items.some((el) => pyEqual(el, cur, spendFuel));
             } else if (nxt && nxt.kind === "dict") {
               found = nxt.map.has(cur);
             }
@@ -2803,6 +2851,35 @@ function createPyxelVm(parsed, maxFuel) {
     }
     if (!Array.isArray(s.heap) || s.heap.length > MAX_TOTAL_ALLOC || !Array.isArray(s.globals)) {
       return { ok: false, code: "invalid_payload", reason: "invalid heap/globals in save" };
+    }
+
+    // Count total element slots across ALL heap entries (including unreferenced) before DFS.
+    let totalHeapSlots = 0;
+    for (let id = 0; id < s.heap.length; id++) {
+      const node = s.heap[id];
+      if (!node || typeof node !== "object") {
+        return { ok: false, code: "invalid_payload", reason: "invalid heap node in save" };
+      }
+      if (node.t === "list" || node.t === "tuple") {
+        if (!Array.isArray(node.items) || node.items.length > MAX_CONTAINER_LEN) {
+          return { ok: false, code: "corrupt_heap_ref", reason: "invalid heap list/tuple in save" };
+        }
+        totalHeapSlots += node.items.length;
+      } else if (node.t === "dict") {
+        if (!Array.isArray(node.entries) || node.entries.length > MAX_CONTAINER_LEN) {
+          return { ok: false, code: "corrupt_heap_ref", reason: "invalid heap dict in save" };
+        }
+        totalHeapSlots += node.entries.length;
+      } else if (node.t === "inst") {
+        if (typeof node.clsName !== "string" || !classesByName.has(node.clsName) ||
+            !Array.isArray(node.fields) || node.fields.length > MAX_CONTAINER_LEN) {
+          return { ok: false, code: "corrupt_heap_ref", reason: "invalid heap instance in save" };
+        }
+        totalHeapSlots += node.fields.length;
+      }
+      if (totalHeapSlots > MAX_TOTAL_ALLOC) {
+        return { ok: false, code: "alloc_limit", reason: `restored heap exceeds allocation cap (${MAX_TOTAL_ALLOC})` };
+      }
     }
 
     // O(N) 3-color cycle check (0=unvisited, 1=visiting, 2=done) across heap graph.

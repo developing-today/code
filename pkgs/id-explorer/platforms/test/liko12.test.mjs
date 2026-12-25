@@ -241,3 +241,47 @@ test("LIKO-12 R2 hardening: keyDown/keyUp ignore prototype keys and parser rejec
   assert.equal(a.load(badMeta).code, "path_traversal");
 });
 
+test("LIKO-12 R3 hardening: while-loop binary/postfix chains hit ast_depth without RangeError (oracle: MAX_AST_DEPTH)", () => {
+  const cases = [
+    "x = a" + ".b".repeat(5000) + "\n",
+    "x = a" + "[0]".repeat(5000) + "\n",
+    "x = " + "1+".repeat(5000) + "1\n",
+    "x = " + "a or ".repeat(100) + "b\n",
+    "x = " + "a and ".repeat(100) + "b\n",
+    "x = " + "1*".repeat(100) + "1\n",
+  ];
+  const a = createLiko12Adapter();
+  for (const src of cases) {
+    const disk = new TextEncoder().encode("LK12;OSGame;name=d;\n___luacode___\n" + src);
+    assert.equal(a.load(disk).code, "ast_depth", `expected ast_depth for ${src.slice(0, 24)}...`);
+  }
+});
+
+test("LIKO-12 R3 hardening: string.format rejects missing args cleanly instead of TypeError (oracle: missing_format_arg)", () => {
+  const a = createLiko12Adapter();
+  for (const call of ['string.format("%s")', 'string.format("%d")', "string.format()"]) {
+    const disk = new TextEncoder().encode(`LK12;OSGame;name=fmt;\n___luacode___\nfunction _draw()\n  local s = ${call}\nend\n`);
+    assert.equal(a.load(disk).ok, true);
+    assert.equal(a.runFrame().code, "missing_format_arg", `expected missing_format_arg for ${call}`);
+  }
+  const okDisk = new TextEncoder().encode('LK12;OSGame;name=fmt;\n___luacode___\nfunction _draw()\n  local s = string.format("%s:%d", "ok", 7)\n  if s == "ok:7" then clear(11) end\nend\n');
+  assert.equal(a.load(okDisk).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  assert.deepEqual(pixelRgba(a.getFrame(), 0, 0), [0x6d, 0xaa, 0x2c, 255]); // 11 green
+});
+
+test("LIKO-12 R3 hardening: rectfill flood halts cleanly with fuel_exhausted (oracle: proportional area fuel)", () => {
+  const disk = new TextEncoder().encode(
+    "LK12;OSGame;name=flood;\n___luacode___\nfunction _draw()\n  for i = 1, 2000 do\n    rectfill(0, 0, 192, 128, i)\n  end\nend\n"
+  );
+  const a = createLiko12Adapter();
+  assert.equal(a.load(disk).ok, true);
+  const t0 = performance.now();
+  const r = a.runFrame();
+  const elapsed = performance.now() - t0;
+  assert.equal(r.ok, false);
+  assert.equal(r.code, "fuel_exhausted");
+  assert.ok(elapsed < 100, `rectfill flood took ${elapsed.toFixed(1)}ms, expected < 100ms`);
+});
+
+

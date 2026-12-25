@@ -39,6 +39,12 @@ const STORAGE_BYTES = 4096;
 const BUDGET_MS = 1000 / 60;
 const DEFAULT_MAX_FUEL = 250_000;
 const MAX_AUDIO_EVENTS = 128;
+const MAX_VARS = 512;
+const MAX_VAR_STR_BYTES = 65_536;
+const MAX_CURSOR_X = Math.floor(WIDTH / 4);
+const MAX_CURSOR_Y = Math.floor(HEIGHT / 6);
+const MAX_WAIT_FRAMES = 600;
+const UTF8_ENCODER = new TextEncoder();
 
 // Default crisp 16-color LowRes NX-style RGB palette (mutable via PAL idx,r,g,b).
 const DEFAULT_PALETTE = new Uint8Array([
@@ -471,18 +477,22 @@ function parseSingleStmt(tokens, lineNo) {
 
   if (kw === "WAIT") {
     if (tokens.length === 1) {
-      return { op: "WAIT_VBL", line: lineNo };
+      return { op: "WAIT_VBL", frames: 1, line: lineNo };
     }
     if (tokens.length === 2 && tokens[1].type === "ID" && tokens[1].value === "VBL") {
-      return { op: "WAIT_VBL", line: lineNo };
+      return { op: "WAIT_VBL", frames: 1, line: lineNo };
     }
     for (let i = 1; i < tokens.length; i++) {
       if (tokens[i].type === "ID" && FORBIDDEN_COMMANDS.has(tokens[i].value)) {
         throw makeError("forbidden_command", `command '${tokens[i].value}' is forbidden at line ${lineNo}`);
       }
     }
-    if (tokens.length === 2 && tokens[1].type === "NUM" && Number.isFinite(tokens[1].value) && tokens[1].value >= 0) {
-      return { op: "WAIT_VBL", line: lineNo };
+    if (tokens.length === 2 && tokens[1].type === "NUM") {
+      const n = tokens[1].value;
+      if (!Number.isInteger(n) || n < 1 || n > MAX_WAIT_FRAMES) {
+        throw makeError("value_error", `WAIT frame count must be an integer in 1..${MAX_WAIT_FRAMES} at line ${lineNo}`);
+      }
+      return { op: "WAIT_VBL", frames: n, line: lineNo };
     }
     throw makeError("syntax_error", `WAIT expects VBL or numeric frame count at line ${lineNo}`);
   }
@@ -823,6 +833,7 @@ function createLowresNxVm(program, maxFuel) {
   let joyMask = 0;
   let prevJoyMask = 0;
   let frameCount = 0;
+  let waitFrames = 0;
   let fuelUsed = 0;
   let halted = false;
   let dirty = true;
@@ -1131,8 +1142,10 @@ function createLowresNxVm(program, maxFuel) {
       }
       case "LOCATE": {
         const vals = s.args.map(evalExpr);
-        cursorX = Math.max(0, Math.trunc(Number(vals[0] ?? 0)));
-        cursorY = Math.max(0, Math.trunc(Number(vals[1] ?? 0)));
+        const lx = Number(vals[0] ?? 0);
+        const ly = Number(vals[1] ?? 0);
+        cursorX = Number.isFinite(lx) ? Math.max(0, Math.min(MAX_CURSOR_X, Math.trunc(lx))) : 0;
+        cursorY = Number.isFinite(ly) ? Math.max(0, Math.min(MAX_CURSOR_Y, Math.trunc(ly))) : 0;
         pc++;
         return false;
       }
@@ -1167,6 +1180,7 @@ function createLowresNxVm(program, maxFuel) {
       }
       case "WAIT_VBL":
         pc++;
+        waitFrames = Math.max(0, (s.frames ?? 1) - 1);
         return true; // yield frame cleanly!
       case "END":
         halted = true;
@@ -1363,6 +1377,12 @@ function createLowresNxVm(program, maxFuel) {
 
   function stepFrame() {
     if (halted) return { ok: false, ran: false, code: lastError || "halted" };
+    if (waitFrames > 0) {
+      waitFrames -= 1;
+      frameCount += 1;
+      prevJoyMask = joyMask;
+      return { ok: true, ran: true, frameCount, frameDirty: dirty };
+    }
     fuelUsed = 0;
     try {
       while (pc >= 0 && pc < program.stmts.length) {
@@ -1370,7 +1390,7 @@ function createLowresNxVm(program, maxFuel) {
         const yielded = execStep();
         if (yielded) break;
       }
-      if (pc >= program.stmts.length) halted = true;
+      if (waitFrames === 0 && pc >= program.stmts.length) halted = true;
       frameCount += 1;
       prevJoyMask = joyMask;
       return { ok: true, ran: true, frameCount, frameDirty: dirty };
@@ -1399,6 +1419,7 @@ function createLowresNxVm(program, maxFuel) {
       joyMask,
       prevJoyMask,
       frameCount,
+      waitFrames,
       halted,
       rngState,
       audioEvents: audioEvents.map((e) => ({ ...e })),
@@ -1415,6 +1436,17 @@ function createLowresNxVm(program, maxFuel) {
     }
     if (!Array.isArray(s.vars) || !Array.isArray(s.arrays) || !Array.isArray(s.gosubStack)) {
       return { ok: false, code: "invalid_payload", reason: "invalid vars/arrays/stack in save" };
+    }
+    if (s.vars.length > MAX_VARS) {
+      return { ok: false, code: "memory_limit", reason: `restored vars exceed entry cap (${MAX_VARS})` };
+    }
+    if (s.waitFrames !== undefined &&
+        (!Number.isInteger(s.waitFrames) || s.waitFrames < 0 || s.waitFrames > MAX_WAIT_FRAMES)) {
+      return { ok: false, code: "invalid_payload", reason: "invalid waitFrames in save" };
+    }
+    if (!Number.isInteger(s.cursorX) || s.cursorX < 0 || s.cursorX > MAX_CURSOR_X ||
+        !Number.isInteger(s.cursorY) || s.cursorY < 0 || s.cursorY > MAX_CURSOR_Y) {
+      return { ok: false, code: "invalid_payload", reason: "cursor out of range in save" };
     }
     if (s.gosubStack.length > MAX_GOSUB_DEPTH) {
       return { ok: false, code: "stack_overflow", reason: "gosubStack exceeds limit in save" };
@@ -1436,6 +1468,7 @@ function createLowresNxVm(program, maxFuel) {
       }
     }
     const nextVars = new Map();
+    let totalVarStrBytes = 0;
     for (const pair of s.vars) {
       if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string") {
         return { ok: false, code: "invalid_payload", reason: "invalid var entry in save" };
@@ -1448,6 +1481,10 @@ function createLowresNxVm(program, maxFuel) {
       } else if (typeof v === "string") {
         if (v.length > MAX_STRING_LEN) {
           return { ok: false, code: "invalid_payload", reason: "string var exceeds length cap in save" };
+        }
+        totalVarStrBytes += UTF8_ENCODER.encode(v).byteLength;
+        if (totalVarStrBytes > MAX_VAR_STR_BYTES) {
+          return { ok: false, code: "memory_limit", reason: `restored var strings exceed byte cap (${MAX_VAR_STR_BYTES})` };
         }
       } else {
         return { ok: false, code: "invalid_payload", reason: "invalid var type in save" };
@@ -1500,7 +1537,8 @@ function createLowresNxVm(program, maxFuel) {
           typeof f.stop !== "number" || !Number.isFinite(f.stop) ||
           typeof f.step !== "number" || !Number.isFinite(f.step) || f.step === 0 ||
           !Number.isInteger(f.startIdx) || f.startIdx < 0 || f.startIdx >= program.stmts.length ||
-          !Number.isInteger(f.endIdx) || f.endIdx < 0 || f.endIdx >= program.stmts.length) {
+          !Number.isInteger(f.endIdx) || f.endIdx < 0 || f.endIdx >= program.stmts.length ||
+          f.startIdx > f.endIdx) {
         return { ok: false, code: "invalid_payload", reason: "invalid forStack frame in save" };
       }
       nextForStack.push({ varName: f.varName, stop: f.stop, step: f.step, startIdx: f.startIdx, endIdx: f.endIdx });
@@ -1513,7 +1551,8 @@ function createLowresNxVm(program, maxFuel) {
     for (const w of s.whileStack) {
       if (!w || typeof w !== "object" ||
           !Number.isInteger(w.startIdx) || w.startIdx < 0 || w.startIdx >= program.stmts.length ||
-          !Number.isInteger(w.endIdx) || w.endIdx < 0 || w.endIdx >= program.stmts.length) {
+          !Number.isInteger(w.endIdx) || w.endIdx < 0 || w.endIdx >= program.stmts.length ||
+          w.startIdx > w.endIdx) {
         return { ok: false, code: "invalid_payload", reason: "invalid whileStack frame in save" };
       }
       nextWhileStack.push({ startIdx: w.startIdx, endIdx: w.endIdx });
@@ -1526,7 +1565,8 @@ function createLowresNxVm(program, maxFuel) {
     for (const d of s.doStack) {
       if (!d || typeof d !== "object" ||
           !Number.isInteger(d.startIdx) || d.startIdx < 0 || d.startIdx >= program.stmts.length ||
-          !Number.isInteger(d.endIdx) || d.endIdx < 0 || d.endIdx >= program.stmts.length) {
+          !Number.isInteger(d.endIdx) || d.endIdx < 0 || d.endIdx >= program.stmts.length ||
+          d.startIdx > d.endIdx) {
         return { ok: false, code: "invalid_payload", reason: "invalid doStack frame in save" };
       }
       nextDoStack.push({ startIdx: d.startIdx, endIdx: d.endIdx });
@@ -1550,8 +1590,8 @@ function createLowresNxVm(program, maxFuel) {
     for (const [k, v] of nextArrays.entries()) arrays.set(k, v);
     totalArrayElems = nextTotal;
     ink = Number.isInteger(s.ink) ? (s.ink & 15) : 7;
-    cursorX = Number.isInteger(s.cursorX) ? s.cursorX : 0;
-    cursorY = Number.isInteger(s.cursorY) ? s.cursorY : 0;
+    cursorX = s.cursorX;
+    cursorY = s.cursorY;
     pc = s.pc;
     forStack = nextForStack;
     whileStack = nextWhileStack;
@@ -1560,6 +1600,7 @@ function createLowresNxVm(program, maxFuel) {
     joyMask = Number.isInteger(s.joyMask) ? (s.joyMask & 0xff) : 0;
     prevJoyMask = Number.isInteger(s.prevJoyMask) ? (s.prevJoyMask & 0xff) : 0;
     frameCount = s.frameCount;
+    waitFrames = s.waitFrames ?? 0;
     halted = Boolean(s.halted);
     rngState = Number.isInteger(s.rngState) ? (s.rngState >>> 0) : 0x243f6a88;
     audioEvents.length = 0;
