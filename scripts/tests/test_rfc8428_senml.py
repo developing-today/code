@@ -1,4 +1,5 @@
 """RFC 8428 SenML tests (#27148). Oracle: RFC 8428 sections 5-6."""
+
 import importlib.util
 import unittest
 from pathlib import Path
@@ -29,12 +30,16 @@ class LabelMappingTest(unittest.TestCase):
 
 class ResolveTest(unittest.TestCase):
     def test_base_propagation_left_to_right(self):
-        out = mod.resolve([
-            {"bn": "urn:dev:1/", "bt": 1000, "bu": "Cel", "n": "temp", "v": 20},
-            {"n": "hum", "t": 5, "v": 40, "u": "%RH"},
-            {"bn": "urn:dev:2/", "n": "temp", "v": 19},
-        ])
-        self.assertEqual(out[0], {"n": "urn:dev:1/temp", "t": 1000, "u": "Cel", "v": 20})
+        out = mod.resolve(
+            [
+                {"bn": "urn:dev:1/", "bt": 1000, "bu": "Cel", "n": "temp", "v": 20},
+                {"n": "hum", "t": 5, "v": 40, "u": "%RH"},
+                {"bn": "urn:dev:2/", "n": "temp", "v": 19},
+            ]
+        )
+        self.assertEqual(
+            out[0], {"n": "urn:dev:1/temp", "t": 1000, "u": "Cel", "v": 20}
+        )
         self.assertEqual(out[1]["n"], "urn:dev:1/hum")
         self.assertEqual(out[1]["t"], 1005)
         self.assertEqual(out[1]["u"], "%RH")
@@ -42,11 +47,13 @@ class ResolveTest(unittest.TestCase):
         self.assertEqual(out[2]["t"], 1000)  # bt still in force
 
     def test_base_value_and_sum(self):
-        out = mod.resolve([
-            {"bv": 10, "bs": 100, "v": 1, "s": 2},
-            {"v": 5},
-            {"bv": 20, "n": "x"},
-        ])
+        out = mod.resolve(
+            [
+                {"bv": 10, "bs": 100, "v": 1, "s": 2},
+                {"v": 5},
+                {"bv": 20, "n": "x"},
+            ]
+        )
         self.assertEqual((out[0]["v"], out[0]["s"]), (11, 102))
         self.assertEqual(out[1]["v"], 15)
         self.assertEqual(out[2]["v"], 20)  # bv alone is the value

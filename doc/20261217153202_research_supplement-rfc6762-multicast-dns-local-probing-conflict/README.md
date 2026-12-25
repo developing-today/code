@@ -32,3 +32,4 @@ Before claiming a unique host or service instance name (e.g., `MyPrinter.local.`
 - Enforce strict link-local source-address filtering and IP TTL / Hop Limit `255` checks on UDP 5353 responders.
 - Never route `224.0.0.251` or `FF02::FB` across security-zone boundaries without an explicit allowlisted gateway.
 - Implement the 3x250 ms probe sequence, lexicographical tiebreak, and 15-conflict/10 s backoff brake on all mDNS responders.
+  - S. Cheshire & M. Krochmal, *Multicast DNS*, IETF Standards Track, RFC 6762 (February 2013): https://www.rfc-editor.org/info/rfc6762/

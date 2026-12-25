@@ -432,6 +432,10 @@ defineSuperCase(
       await page.waitForFunction(() => document.getElementById("room")?.textContent === "Reception", null, {
         timeout: 15000,
       });
+      // Keys held before the hotel has loaded are not picked up.
+      await page.waitForFunction(() => document.getElementById("status")?.textContent?.includes("Online"), null, {
+        timeout: 15000,
+      });
       const yStart = Number(await page.locator("#world").getAttribute("data-y"));
       await page.locator("#world").focus();
       const holdUntil = async (key, pred, timeoutMs = 8000) => {
@@ -639,6 +643,8 @@ defineSuperCase(
   },
   async (ctx) => {
     await withPage({}, async ({ target, page }) => {
+      // Stay a guest: a first visit otherwise signs in with a device ID.
+      await page.addInitScript(() => localStorage.setItem("id.launchpad.signed-out/v1", "yes"));
       await page.goto(`${target.origin}/try/super/`, { waitUntil: "domcontentloaded" });
       await page.waitForFunction(() => document.getElementById("status")?.textContent?.includes("Online"), null, {
         timeout: 15000,

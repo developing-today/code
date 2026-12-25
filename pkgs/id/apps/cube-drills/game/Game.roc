@@ -391,7 +391,7 @@ snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "answers", value: RocJson.Array(List.map(model.answers, |a| RocJson.String(a))) },
+        { key: "answers", value: RocJson.from_strings(model.answers) },
         { key: "score", value: RocJson.Number(model.score.to_str()) },
         { key: "streak", value: RocJson.Number(model.streak.to_str()) },
         { key: "best_streak", value: RocJson.Number(model.best_streak.to_str()) },
@@ -440,9 +440,6 @@ wrong_answers = |model| List.map(right_answers(model), |a| if a == "nd" { "dt" }
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
-
 ## The bank holds ten positions of each kind, every position has at least
 ## two checkers a side on points 1 to 6, and every decision is clear by at
 ## least 0.030 between the right answer and the next best.
@@ -484,7 +481,7 @@ expect pips([1, 0, 0, 2, 0, 1]) == 15
 ## Illegal moves leave the state unchanged.
 expect {
     m = init(3)
-    List.all(["", "double", "nd nd", "new", "new x", "restart", click("secondary", 0, 0), click("primary", 3, 0), click("primary", 0, 1), "{not json"], |bad| update(m, 0, bad) == m)
+    List.all(["", "double", "nd nd", "new", "new x", "restart", Pointer.click("secondary", 0, 0), Pointer.click("primary", 3, 0), Pointer.click("primary", 0, 1), "{not json"], |bad| update(m, 0, bad) == m)
 }
 
 ## Right answers all the way pass with a streak of ten; the drill then
@@ -514,7 +511,7 @@ expect {
 expect {
     m0 = init(11)
     xs = List.map(right_answers(m0), |a| if a == "nd" { 0 } else if a == "dt" { 1 } else { 2 })
-    by_click = play(m0, List.map(xs, |x| click("primary", x, 0)))
+    by_click = play(m0, List.map(xs, |x| Pointer.click("primary", x, 0)))
     by_click == play(m0, right_answers(m0))
 }
 

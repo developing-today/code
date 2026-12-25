@@ -534,10 +534,7 @@ mod tests {
         ))
         .unwrap();
         let widened = TypedCapProfile::from_doc(&doc(
-            CapExpr::AllOf(vec![
-                CapExpr::atom("time.now"),
-                CapExpr::atom("http.fetch"),
-            ]),
+            CapExpr::AllOf(vec![CapExpr::atom("time.now"), CapExpr::atom("http.fetch")]),
             vec![OptionalClause {
                 id: "history".into(),
                 expr: CapExpr::atom("chat.history"),
@@ -545,9 +542,8 @@ mod tests {
             }],
         ))
         .unwrap();
-        let names = |set: BTreeSet<CapName>| {
-            set.iter().map(|name| name.as_str()).collect::<Vec<_>>()
-        };
+        let names =
+            |set: BTreeSet<CapName>| set.iter().map(|name| name.as_str()).collect::<Vec<_>>();
         assert!(base.is_subset_of(&widened));
         assert!(!widened.is_subset_of(&base));
         assert_eq!(names(widened.names_not_in(&base)), vec!["http.fetch"]);

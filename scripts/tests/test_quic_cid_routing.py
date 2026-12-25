@@ -62,15 +62,9 @@ class T(unittest.TestCase):
 
     def test_0rtt_rejections_name_clause(self):
         self.assertEqual(early(method="POST"), (False, "non-idempotent-method"))
-        self.assertEqual(
-            early(ticket_age_seconds=999999.0), (False, "ticket-too-old")
-        )
-        self.assertEqual(
-            early(early_data_bytes=99999), (False, "early-data-over-cap")
-        )
-        self.assertEqual(
-            early(seen_nonces={"n1"}), (False, "replay-nonce-seen")
-        )
+        self.assertEqual(early(ticket_age_seconds=999999.0), (False, "ticket-too-old"))
+        self.assertEqual(early(early_data_bytes=99999), (False, "early-data-over-cap"))
+        self.assertEqual(early(seen_nonces={"n1"}), (False, "replay-nonce-seen"))
 
 
 if __name__ == "__main__":

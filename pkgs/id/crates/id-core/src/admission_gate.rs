@@ -182,7 +182,9 @@ impl GatePolicy {
     /// admitted set is empty).
     #[must_use]
     pub fn admits_domain(&self, domain: &str) -> bool {
-        self.admitted_domains.is_empty() || self.admitted_domains.contains(domain)
+        !domain.is_empty()
+            && domain.bytes().all(|byte| byte.is_ascii_graphic())
+            && (self.admitted_domains.is_empty() || self.admitted_domains.contains(domain))
     }
 
     /// The payload size budget in bytes.
@@ -375,11 +377,11 @@ fn map_verify_error(error: EnvelopeError, signer_id: &str) -> AdmissionRejection
         },
         other if unsupported_envelope_feature(&other) => AdmissionRejection::Unsupported(other),
         EnvelopeError::PayloadLength { .. } => AdmissionRejection::Payload(error),
-        EnvelopeError::Id(IdShapeError::DigestMismatch)
-        | EnvelopeError::Id(IdShapeError::InvalidProfileParameters { .. })
-        | EnvelopeError::Id(IdShapeError::ResourceLimit { .. }) => {
-            AdmissionRejection::Payload(error)
-        }
+        EnvelopeError::Id(
+            IdShapeError::DigestMismatch
+            | IdShapeError::InvalidProfileParameters { .. }
+            | IdShapeError::ResourceLimit { .. },
+        ) => AdmissionRejection::Payload(error),
         other => AdmissionRejection::Malformed(other),
     }
 }
@@ -475,6 +477,14 @@ pub struct AdmissionGate {
     directory: Box<dyn SignerDirectory>,
     authorizer: Box<dyn AdmissionAuthorizer>,
     dispatch: ProfileDispatch,
+}
+
+impl fmt::Debug for AdmissionGate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AdmissionGate")
+            .field("policy", &self.policy)
+            .finish_non_exhaustive()
+    }
 }
 
 impl AdmissionGate {
@@ -711,7 +721,10 @@ impl AdmissionGate {
 
 #[cfg(test)]
 mod gate_policy_budget_tests {
-    use super::{DEFAULT_MAX_CONTENT_BYTES, GatePolicy};
+    use super::{
+        AdmissionGate, DEFAULT_MAX_CONTENT_BYTES, GatePolicy, ScopeBindingAuthorizer,
+        StaticSignerDirectory,
+    };
 
     #[test]
     fn policy_budget_cannot_exceed_the_hard_budget() {
@@ -727,6 +740,26 @@ mod gate_policy_budget_tests {
         assert_eq!(policy.max_payload_bytes(), DEFAULT_MAX_CONTENT_BYTES);
         let policy = GatePolicy::default().with_max_payload_bytes(1024);
         assert_eq!(policy.max_payload_bytes(), 1024);
+    }
+
+    #[test]
+    fn policy_rejects_empty_and_non_graphic_domains_even_under_wildcard() {
+        let policy = GatePolicy::default();
+        assert!(policy.admits_domain("id.events/v1"));
+        for bad in ["", " ", " id.events", "id.events ", "id.events\n", "id\0"] {
+            assert!(!policy.admits_domain(bad), "bad domain {bad:?} must be rejected");
+        }
+    }
+
+    #[test]
+    fn admission_gate_implements_debug() {
+        let gate = AdmissionGate::new(
+            GatePolicy::default(),
+            StaticSignerDirectory::new(),
+            ScopeBindingAuthorizer,
+        );
+        let formatted = format!("{gate:?}");
+        assert!(formatted.contains("AdmissionGate"));
     }
 }
 

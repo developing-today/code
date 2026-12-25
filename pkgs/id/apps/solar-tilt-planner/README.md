@@ -13,7 +13,7 @@ Use `example` to try it and `reset` to start over. Each host uses the same pure 
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
 
 ```sh
-roc test core/main.roc
+roc test core/main.roc        # 21 expect checks in core/App.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
@@ -21,7 +21,8 @@ bash stdio/build.sh
 
 ### Declared Manifest (`app.toml`)
 
+- **Identity & Program:** `id = "solar-tilt-planner"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`
 - **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input:** `default_surface = "semantic"`, `line_mode = true`
-- **Web Interface:** `route = "/solar-tilt-planner"`, `wasm_bundle = "web/solar-tilt-planner-web.wasm"`
+- **Web Interface:** `route = "/solar-tilt-planner"` (`mode = "adapter"`), `wasm_bundle = "web/solar-tilt-planner-web.wasm"`
 - **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`)

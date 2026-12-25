@@ -28,6 +28,7 @@ use zeroize::{Zeroize, Zeroizing};
 use id_core::id_uri::IdUri;
 use id_worlds::world_session::{AndroidGestures, TouchInput};
 
+use crate::chat::{ChatLine, ChatLog, chat_frame};
 use crate::form::{ActiveForm, FormTracker, form_result_frame};
 use crate::styled::{StyledRun, styled_rows};
 use crate::text_input::{RemoteKey, grid_for_surface, key_frame, resize_frame, text_frame};
@@ -58,6 +59,9 @@ struct SessionSnapshot {
     /// settled (#29878); the shell renders its fields and actions and
     /// answers through `nativeFormResult`.
     form: Option<ActiveForm>,
+    /// The world's recent chat, oldest first (#30232); empty until the
+    /// join's snapshot or a chat event names some.
+    chat: Vec<ChatLine>,
 }
 
 struct SessionControl {
@@ -156,6 +160,7 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
             notice: None,
             styled: None,
             form: None,
+            chat: Vec::new(),
         }),
         cancel,
         touches: Mutex::new(AndroidInputQueue::default()),
@@ -305,6 +310,16 @@ async fn drive_session(
     // Answers to presented forms and the host's replies (#29878). A
     // resumed session took a fresh snapshot, so it starts afresh too.
     let mut forms = FormTracker::default();
+    // The join's snapshot seeds the chat; events add to it (#30232).
+    let mut chat = ChatLog::default();
+    for entry in session.recorded_frames() {
+        if entry["from"] == "server" {
+            chat.fold(&entry["frame"]);
+        }
+    }
+    if let Ok(mut snapshot) = control.snapshot.lock() {
+        snapshot.chat = chat.lines();
+    }
     loop {
         tokio::select! {
             changed = cancel_rx.changed() => {
@@ -353,6 +368,13 @@ async fn drive_session(
                     update(control, "connected", Some(view), None);
                     if let Ok(mut snapshot) = control.snapshot.lock() {
                         snapshot.form = form;
+                    }
+                }
+                RemoteSessionUpdate::Event(frame) => {
+                    if chat.fold(&frame)
+                        && let Ok(mut snapshot) = control.snapshot.lock()
+                    {
+                        snapshot.chat = chat.lines();
                     }
                 }
                 RemoteSessionUpdate::FormStatus(status) => {
@@ -427,6 +449,7 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeSnapshot<'
                 notice: None,
                 styled: None,
                 form: None,
+                chat: Vec::new(),
             });
         let json = serde_json::to_string(&snapshot).unwrap_or_else(|_| {
             "{\"status\":\"error\",\"view\":null,\"error\":\"snapshot serialization failed\"}"
@@ -710,6 +733,25 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeFormResult
             form.pending = true;
         }
         queued
+    }))
+    .unwrap_or(0)
+}
+
+/// Send one chat line to the joined world (#30232). A line the world
+/// would refuse (empty, multi-line or oversize) is refused here, and the
+/// notice says why.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeChat<'local>(
+    mut env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    id: jlong,
+    text: JString<'local>,
+) -> jboolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(text) = java_string(&mut env, &text) else {
+            return 0;
+        };
+        queue_outgoing(id, chat_frame(&text))
     }))
     .unwrap_or(0)
 }

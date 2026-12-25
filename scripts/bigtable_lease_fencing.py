@@ -49,8 +49,7 @@ class LeaseManager:
             return None  # contended: live lease held by someone else
         epoch = self._epochs.get(tablet, 0) + 1
         self._epochs[tablet] = epoch
-        lease = Lease(tablet=tablet, holder=holder, epoch=epoch,
-                      expires_at=now + ttl)
+        lease = Lease(tablet=tablet, holder=holder, epoch=epoch, expires_at=now + ttl)
         self._leases[tablet] = lease
         return lease
 
@@ -64,8 +63,7 @@ class LeaseManager:
         lease.expires_at = current.expires_at
         return True
 
-    def check_write(self, tablet: str, holder: str, epoch: int,
-                    *, now: float) -> bool:
+    def check_write(self, tablet: str, holder: str, epoch: int, *, now: float) -> bool:
         current = self._leases.get(tablet)
         return (
             current is not None
@@ -76,9 +74,7 @@ class LeaseManager:
 
     def must_stop(self, lease: Lease, *, now: float) -> bool:
         """Self-termination rule: stop serving on any doubt about the lease."""
-        return not self.check_write(
-            lease.tablet, lease.holder, lease.epoch, now=now
-        )
+        return not self.check_write(lease.tablet, lease.holder, lease.epoch, now=now)
 
 
 @dataclass
@@ -91,8 +87,9 @@ class _CacheEntry:
 class MetadataRouter:
     """Root/META/tablet three-level cache; master only on miss or expiry."""
 
-    def __init__(self, master: dict[str, tuple[str, int]], *,
-                 ttl: float = 60.0) -> None:
+    def __init__(
+        self, master: dict[str, tuple[str, int]], *, ttl: float = 60.0
+    ) -> None:
         self._master = master  # tablet -> (owner, epoch), the slow path
         self._ttl = ttl
         self._cache: dict[str, _CacheEntry] = {}

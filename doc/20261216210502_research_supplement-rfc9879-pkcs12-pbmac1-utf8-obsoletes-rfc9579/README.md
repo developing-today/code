@@ -41,3 +41,4 @@ RFC 9879 updates Section 4 (item #3) of RFC 7292 for the `MacData` structure ins
 
 - [RFC 9879: Use of Password-Based Message Authentication Code 1 (PBMAC1) in PKCS #12 Syntax](https://www.rfc-editor.org/info/rfc9879/)
 - [RFC 9579 (Obsoleted by RFC 9879)](https://www.rfc-editor.org/info/rfc9579/)
+**RFC 9879** (*Use of Password-Based Message Authentication Code 1 (PBMAC1) in PKCS #12 Syntax*, Informational, September 2025, A. Kario) amends RFC 7292 (PKCS #12 v1.1) and RFC 8018 (PKCS #5 v2.1) and **obsoletes RFC 9579** (May 2024). It specifies how to embed `PBMAC1` inside a PKCS #12 `PFX` `MacData` structure so PKCS #12 containers can use modern Password-Based Key Derivation Functions such as **PBKDF2** with SHA-2 HMACs instead of the legacy PKCS #12-specific KDF.

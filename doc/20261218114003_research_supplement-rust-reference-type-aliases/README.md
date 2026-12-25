@@ -48,3 +48,4 @@ A type alias introduces a binding **only in the type namespace**, not in the val
   1. Confirm free type alias bounds trigger `type_alias_bounds` and do not reject instantiations that satisfy the RHS type.
   2. Confirm `Alias::Variant` works for enum variants and braced struct literals work via `Alias { ... }`, while tuple-struct call syntax `Alias(x)` fails in the value namespace.
   3. Confirm orphan-rule and overlapping-impl diagnostics treat `Alias` identically to its expanded target type.
+- **Primary Source**: The Rust Reference, *Type aliases* -- https://doc.rust-lang.org/reference/items/type-aliases.html

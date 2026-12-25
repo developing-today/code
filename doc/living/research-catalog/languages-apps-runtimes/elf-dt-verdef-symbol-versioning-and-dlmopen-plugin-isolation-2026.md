@@ -32,19 +32,19 @@ Three ELF sections/dynamic tags implement GNU symbol versioning (also parsed by 
 
 ### `dlopen` Isolation Flags vs. `dlmopen` Namespaces
 
-- **`RTLD_LOCAL` (default)**: Symbols loaded by the plugin are not added to the global search scope for subsequently loaded plugins, preventing plugin-A from accidentally interposing plugin-B. However, symbols in the *host* or any `RTLD_GLOBAL` library still interpose the plugin.
-- **`RTLD_DEEPBIND` (Solaris/glibc extension)**: Tells the dynamic linker to search the plugin's own symbol table *before* the global scope. Useful for hiding vendored C libraries, **but** breaks C++ `type_info`/exception catching across boundaries, breaks global allocator interposition (`LD_PRELOAD`), and is not supported on musl. (Notably, PHP 8's 2026 changelog explicitly warns *"Do not use RTLD_DEEPBIND if dlmopen is available"* due to interop quirks; [PHP 8 ChangeLog](https://www.php.net/ChangeLog-8)).
-- **`dlmopen(LM_ID_NEWLM, path, flags)` (glibc 2.3.4+)**: Loads a DSO and its entire dependency graph into a fresh link-map namespace. Because the Unix dynamic linker is tightly coupled to `libc` for `dlopen`, TLS layout, `atexit`, and `fork` handlers—a coupling analyzed in detail in the December 2026 paper *"Decoupling the Unix Dynamic Linker from the C Library"* ([arXiv:2612.23815v1](https://arxiv.org/html/2612.23815v1))—creating a new namespace loads a *second copy* of `libc` and allocates separate dynamic TLS blocks, colliding with initial-exec (`IE`) static TLS slots.
+- **`RTLD_LOCAL` (default)**: Symbols loaded by the plugin are not added to the global search scope for subsequently loaded plugins, preventing plugin-A from accidentally interposing plugin-B. However, symbols in the _host_ or any `RTLD_GLOBAL` library still interpose the plugin.
+- **`RTLD_DEEPBIND` (Solaris/glibc extension)**: Tells the dynamic linker to search the plugin's own symbol table _before_ the global scope. Useful for hiding vendored C libraries, **but** breaks C++ `type_info`/exception catching across boundaries, breaks global allocator interposition (`LD_PRELOAD`), and is not supported on musl. (Notably, PHP 8's 2026 changelog explicitly warns _"Do not use RTLD_DEEPBIND if dlmopen is available"_ due to interop quirks; [PHP 8 ChangeLog](https://www.php.net/ChangeLog-8)).
+- **`dlmopen(LM_ID_NEWLM, path, flags)` (glibc 2.3.4+)**: Loads a DSO and its entire dependency graph into a fresh link-map namespace. Because the Unix dynamic linker is tightly coupled to `libc` for `dlopen`, TLS layout, `atexit`, and `fork` handlers—a coupling analyzed in detail in the December 2026 paper _"Decoupling the Unix Dynamic Linker from the C Library"_ ([arXiv:2612.23815v1](https://arxiv.org/html/2612.23815v1))—creating a new namespace loads a _second copy_ of `libc` and allocates separate dynamic TLS blocks, colliding with initial-exec (`IE`) static TLS slots.
 
 ## Design Trade-Offs
 
-| Isolation Strategy | Portable (glibc + musl + macOS) | Max Plugins | Allocator / TLS Safety | Best Use Case |
-| --- | --- | --- | --- | --- |
-| `RTLD_LOCAL` + hidden visibility (`-fvisibility=hidden` / `rustc` `cdylib`) | Yes (POSIX) | Unlimited | Safe (shared libc/TLS) | Standard C-ABI plugins (Roc platforms, `id` native extensions) |
-| Version Script (`DT_VERDEF`) + `-Wl,-Bsymbolic` | ELF (glibc/Bionic/musl) | Unlimited | Safe if allocators stay inside boundary | Stable versioned C-ABI shared libraries (`libfoo.so.1`) |
-| `RTLD_LOCAL \| RTLD_DEEPBIND` | glibc only | Unlimited | Breaks `LD_PRELOAD` allocators & C++ RTTI | Legacy C plugins with conflicting vendored deps |
-| `dlmopen(LM_ID_NEWLM, ...)` | glibc only | **Hard cap: 16 (`DL_NNS`)** | Fragile (duplicate `libc`, static TLS exhaustion) | Last-resort multi-interpreter hosting (e.g., multiple CPython GILs) |
-| Wasm Component Model (WASI) / Out-of-Process IPC | Yes (all OSes) | Unlimited | Complete memory & fault isolation | Untrusted or multi-language plugins |
+| Isolation Strategy                                                          | Portable (glibc + musl + macOS) | Max Plugins                 | Allocator / TLS Safety                            | Best Use Case                                                       |
+| --------------------------------------------------------------------------- | ------------------------------- | --------------------------- | ------------------------------------------------- | ------------------------------------------------------------------- |
+| `RTLD_LOCAL` + hidden visibility (`-fvisibility=hidden` / `rustc` `cdylib`) | Yes (POSIX)                     | Unlimited                   | Safe (shared libc/TLS)                            | Standard C-ABI plugins (Roc platforms, `id` native extensions)      |
+| Version Script (`DT_VERDEF`) + `-Wl,-Bsymbolic`                             | ELF (glibc/Bionic/musl)         | Unlimited                   | Safe if allocators stay inside boundary           | Stable versioned C-ABI shared libraries (`libfoo.so.1`)             |
+| `RTLD_LOCAL \| RTLD_DEEPBIND`                                               | glibc only                      | Unlimited                   | Breaks `LD_PRELOAD` allocators & C++ RTTI         | Legacy C plugins with conflicting vendored deps                     |
+| `dlmopen(LM_ID_NEWLM, ...)`                                                 | glibc only                      | **Hard cap: 16 (`DL_NNS`)** | Fragile (duplicate `libc`, static TLS exhaustion) | Last-resort multi-interpreter hosting (e.g., multiple CPython GILs) |
+| Wasm Component Model (WASI) / Out-of-Process IPC                            | Yes (all OSes)                  | Unlimited                   | Complete memory & fault isolation                 | Untrusted or multi-language plugins                                 |
 
 ## Failure Modes & Mitigations
 

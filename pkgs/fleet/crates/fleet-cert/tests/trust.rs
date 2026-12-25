@@ -205,7 +205,7 @@ fn corrupt_distribution_never_touches_active() {
         vec![AlgorithmId::Ed25519, AlgorithmId::P256],
         1,
     );
-    let bundle1 = export(&tmp, "tb1", &[roots1.clone()], 1);
+    let bundle1 = export(&tmp, "tb1", std::slice::from_ref(&roots1), 1);
     stage_bundle(&store, &bundle1).unwrap();
     acknowledge(&store, None, ts(AT)).unwrap();
     activate(&store, None).unwrap();

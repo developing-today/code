@@ -1,4 +1,5 @@
 """ABNF case-rule tests (#27189)."""
+
 import importlib.util
 import unittest
 from pathlib import Path

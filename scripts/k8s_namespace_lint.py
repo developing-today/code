@@ -72,8 +72,9 @@ def validate_manifest(manifest):
             if key.startswith(RESERVED_LABEL_PREFIX):
                 if key != ALLOWED_RESERVED_LABEL:
                     findings.append(
-                        "label {!r} uses the reserved 'kubernetes.io/' "
-                        "prefix".format(key)
+                        "label {!r} uses the reserved 'kubernetes.io/' prefix".format(
+                            key
+                        )
                     )
                 elif value != name:
                     findings.append(

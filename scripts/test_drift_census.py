@@ -360,9 +360,10 @@ class CloudflareLiveSnapshotTests(unittest.TestCase):
         sha = "a" * 40
         resolved = type("Resolved", (), {"returncode": 0, "stdout": sha + "\n"})()
         leaked = {name: "/decoy" for name in snapshot.GIT_REDIRECTION_VARS}
-        with patch.dict(os.environ, {**leaked, "DD_KEEP": "1"}), patch(
-            "subprocess.run", return_value=resolved
-        ) as run:
+        with (
+            patch.dict(os.environ, {**leaked, "DD_KEEP": "1"}),
+            patch("subprocess.run", return_value=resolved) as run,
+        ):
             self.assertEqual(snapshot._git_tag_revision("git-" + "a" * 12), sha)
         env = run.call_args.kwargs["env"]
         for name in snapshot.GIT_REDIRECTION_VARS:

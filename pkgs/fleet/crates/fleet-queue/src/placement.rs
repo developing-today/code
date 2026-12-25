@@ -3071,6 +3071,9 @@ mod tests {
         };
         let inputs = org_ad.workflow_inputs(&job(), None);
         assert_eq!(inputs["setup_runner"], json!("github"));
+        // #30376: org-run dispatches name their producer so a
+        // malformed dispatch is attributable in the setup job.
+        assert_eq!(inputs["producer"], json!("fleet-queue-placement"));
         // Blacksmith variant sends the runner input.
         let bs_surface = find_surface(&reg, "fleet-org-blacksmith").unwrap();
         let bs = GithubActionsAdapter {
@@ -3085,6 +3088,21 @@ mod tests {
         assert_eq!(inputs["dispatch_id"], json!("fp_abc123"));
         let inputs = ad.workflow_inputs(&job(), None);
         assert!(inputs.get("dispatch_id").is_none());
+    }
+
+    #[test]
+    fn empty_command_dispatch_is_refused_before_network() {
+        use super::adapters::reject_empty_command;
+        // #30376: run 51655553112 dispatched an empty command to
+        // org-run and failed in setup with producer=<unset>.
+        for command in ["", "   ", "\n\t"] {
+            let mut j = job();
+            j.command = command.to_string();
+            let err = reject_empty_command(&j).unwrap_err();
+            assert!(format!("{err:?}").contains("empty command"), "{err:?}");
+            assert!(format!("{err:?}").contains("#30376"), "{err:?}");
+        }
+        assert!(reject_empty_command(&job()).is_ok());
     }
 
     #[test]

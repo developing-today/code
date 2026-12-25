@@ -50,9 +50,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 160, "Use a 24-hour clock. An earlier end time means the shift crosses midnight. ${help} ${workspace_help}", { reset: init, example, apply: dispatch_submit })
 
@@ -88,7 +85,7 @@ example : Model -> Model
 example = |model| apply(model, ["shift", "22:30", "06:15", "30", "4"])
 
 dispatch_submit : Model, List(Str) -> Model
-dispatch_submit = |model, words| match arg(words, 0) {
+dispatch_submit = |model, words| match Commands.arg(words, 0) {
     "preset" => handle_preset(model, words)
     "presets" => handle_presets(model, words)
     "history" => handle_history(model, words)
@@ -103,8 +100,8 @@ dispatch_submit = |model, words| match arg(words, 0) {
 clock : Str -> U64
 clock = |text| {
     parts = Str.split_on(text, ":")
-    hh = arg(parts, 0)
-    mm = arg(parts, 1)
+    hh = Commands.arg(parts, 0)
+    mm = Commands.arg(parts, 1)
     hour = Portions.amount(hh, 0)
     minute = Portions.amount(mm, 0)
     if List.len(parts) != 2 or Str.count_utf8_bytes(hh) != 2 or Str.count_utf8_bytes(mm) != 2 or hour > 23 or minute > 59 {
@@ -121,11 +118,11 @@ elapsed = |start, finish| (finish + 1440 - start) % 1440
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    start = clock(arg(words, 1))
-    finish = clock(arg(words, 2))
-    pause = Portions.amount(arg(words, 3), 0)
-    count = Portions.amount(arg(words, 4), 0)
-    if arg(words, 0) != "shift" or List.len(words) != 5 {
+    start = clock(Commands.arg(words, 1))
+    finish = clock(Commands.arg(words, 2))
+    pause = Portions.amount(Commands.arg(words, 3), 0)
+    count = Portions.amount(Commands.arg(words, 4), 0)
+    if Commands.arg(words, 0) != "shift" or List.len(words) != 5 {
         { ..model, ok: Bool.False, extra_lines: [], message: help }
     } else if start == Portions.invalid or finish == Portions.invalid {
         { ..model, ok: Bool.False, extra_lines: [], message: "Use two 24-hour times from 00:00 to 23:59." }
@@ -156,11 +153,11 @@ apply_workspace_snapshot = |model, workspace, msg| {
         { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
     } else {
         words = Str.split_on(workspace.active.input, " ")
-        start = clock(arg(words, 1))
-        finish = clock(arg(words, 2))
-        pause = Portions.amount(arg(words, 3), 0)
-        count = Portions.amount(arg(words, 4), 0)
-        if arg(words, 0) == "shift" and List.len(words) == 5 and start != Portions.invalid and finish != Portions.invalid and start != finish and pause < elapsed(start, finish) and count >= 1 and count <= 31 {
+        start = clock(Commands.arg(words, 1))
+        finish = clock(Commands.arg(words, 2))
+        pause = Portions.amount(Commands.arg(words, 3), 0)
+        count = Portions.amount(Commands.arg(words, 4), 0)
+        if Commands.arg(words, 0) == "shift" and List.len(words) == 5 and start != Portions.invalid and finish != Portions.invalid and start != finish and pause < elapsed(start, finish) and count >= 1 and count <= 31 {
             { ..model, start, finish, pause, count, workspace, ok: Bool.True, extra_lines: [], message: msg }
         } else {
             { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
@@ -192,11 +189,8 @@ handle_redo = |model, words| WorkspaceCommands.redo(model, words, apply_workspac
 handle_export : Model, List(Str) -> Model
 handle_export = |model, words| WorkspaceCommands.export(model, words, app_id)
 
-pair : U64 -> Str
-pair = |n| RocText.zero_pad(n, 2)
-
 time_text : U64 -> Str
-time_text = |n| "${pair(n / 60)}:${pair(n % 60)}"
+time_text = |n| "${RocText.zero_pad(n / 60, 2)}:${RocText.zero_pad(n % 60, 2)}"
 
 duration : U64 -> Str
 duration = |n| {
@@ -204,7 +198,7 @@ duration = |n| {
     minutes = n % 60
     hundredths = (n * 100 + 30) / 60
     whole = hundredths / 100
-    "${hours.to_str()} h ${minutes.to_str()} min (${whole.to_str()}.${pair(hundredths % 100)} hours)"
+    "${hours.to_str()} h ${minutes.to_str()} min (${whole.to_str()}.${RocText.zero_pad(hundredths % 100, 2)} hours)"
 }
 
 calc_lines : Model -> List(Str)
@@ -290,8 +284,8 @@ expect {
     cmp = update(m4, 1, "compare")
     cleared = update(m4, 1, "history clear")
     List.len(lines(h)) == 2
-        and Str.contains(arg(lines(h), 0), "#2 shift 22:30 06:15 30 4")
-        and Str.contains(arg(lines(h), 1), "#1 shift 09:00 17:00 30 5")
+        and Str.contains(Commands.arg(lines(h), 0), "#2 shift 22:30 06:15 30 4")
+        and Str.contains(Commands.arg(lines(h), 1), "#1 shift 09:00 17:00 30 5")
         and Workspace.has_comparison(m4.workspace)
         and List.any(lines(cmp), |l| Str.contains(l, "Different inputs"))
         and cleared.ok and lines(update(cleared, 1, "history")) == ["No history entries."]

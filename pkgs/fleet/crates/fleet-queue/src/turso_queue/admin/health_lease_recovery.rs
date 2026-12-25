@@ -128,37 +128,45 @@ mod tests {
 
     #[test]
     fn validate_row_rejects_negative_type_tamper_and_window_inversion() {
-        assert!(validate_lease_recovery_row(&json!({
-            "queue": "",
-            "lease_recovered_24h": 1,
-            "lease_recovered_7d": 1,
-            "lease_recovered_previous_7d": 0
-        }))
-        .is_err());
+        assert!(
+            validate_lease_recovery_row(&json!({
+                "queue": "",
+                "lease_recovered_24h": 1,
+                "lease_recovered_7d": 1,
+                "lease_recovered_previous_7d": 0
+            }))
+            .is_err()
+        );
 
-        assert!(validate_lease_recovery_row(&json!({
-            "queue": "default",
-            "lease_recovered_24h": -1,
-            "lease_recovered_7d": 2,
-            "lease_recovered_previous_7d": 0
-        }))
-        .is_err());
+        assert!(
+            validate_lease_recovery_row(&json!({
+                "queue": "default",
+                "lease_recovered_24h": -1,
+                "lease_recovered_7d": 2,
+                "lease_recovered_previous_7d": 0
+            }))
+            .is_err()
+        );
 
-        assert!(validate_lease_recovery_row(&json!({
-            "queue": "default",
-            "lease_recovered_24h": "3",
-            "lease_recovered_7d": 3,
-            "lease_recovered_previous_7d": 0
-        }))
-        .is_err());
+        assert!(
+            validate_lease_recovery_row(&json!({
+                "queue": "default",
+                "lease_recovered_24h": "3",
+                "lease_recovered_7d": 3,
+                "lease_recovered_previous_7d": 0
+            }))
+            .is_err()
+        );
 
-        assert!(validate_lease_recovery_row(&json!({
-            "queue": "default",
-            "lease_recovered_24h": 5,
-            "lease_recovered_7d": 2,
-            "lease_recovered_previous_7d": 0
-        }))
-        .is_err());
+        assert!(
+            validate_lease_recovery_row(&json!({
+                "queue": "default",
+                "lease_recovered_24h": 5,
+                "lease_recovered_7d": 2,
+                "lease_recovered_previous_7d": 0
+            }))
+            .is_err()
+        );
 
         let row = json!({
             "queue": "default",

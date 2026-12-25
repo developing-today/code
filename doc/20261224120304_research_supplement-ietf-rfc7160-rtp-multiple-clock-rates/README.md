@@ -13,11 +13,11 @@ Appendix C of RFC 7160 documents how legacy stacks diverged incompatibly (some k
 
 ## 2. Normative Behavioral Recommendations (Section 4)
 
-| Role | Normative Rule in RFC 7160 |
-| --- | --- |
-| **RTP Sender (with RTCP enabled)** (Section 4.1) | **MUST** use a **different SSRC for each different clock rate** in the RTP session so each SSRC maintains a single unambiguous RTP clock rate for RTCP SR NTP-to-RTP mapping and jitter calculation. |
-| **RTP Sender (without RTCP)** (Section 4.2) | When RTCP is disabled, senders switching clock rates on a single SSRC follow the monotonic timestamp calculation rules so receivers can still reconstruct playout timing. |
-| **RTP Receiver** (Section 4.3) | Must remain tolerant of legacy senders that switch clock rates within one SSRC (resetting or adapting jitter estimators upon payload clock-rate transitions) while cleanly handling multi-SSRC compliant senders. |
+| Role                                             | Normative Rule in RFC 7160                                                                                                                                                                                        |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **RTP Sender (with RTCP enabled)** (Section 4.1) | **MUST** use a **different SSRC for each different clock rate** in the RTP session so each SSRC maintains a single unambiguous RTP clock rate for RTCP SR NTP-to-RTP mapping and jitter calculation.              |
+| **RTP Sender (without RTCP)** (Section 4.2)      | When RTCP is disabled, senders switching clock rates on a single SSRC follow the monotonic timestamp calculation rules so receivers can still reconstruct playout timing.                                         |
+| **RTP Receiver** (Section 4.3)                   | Must remain tolerant of legacy senders that switch clock rates within one SSRC (resetting or adapting jitter estimators upon payload clock-rate transitions) while cleanly handling multi-SSRC compliant senders. |
 
 ## 3. Implementation Audit Checklist
 

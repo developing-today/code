@@ -3,6 +3,9 @@
 //! seeded jitter and explicit duplicate delivery. Clock offsets project local
 //! receiver readings; the journal model simulates atomic append recovery.
 //! Neither model opens sockets, touches disk nor runs a real ID peer.
+//!
+//! Pure native Rust network-simulation library; invokes no Wasm guest ABI
+//! exports (see `../roc-world/ABI.md` for Plaza Wasm32 guest ABI v1).
 
 pub mod clock;
 pub mod journal;
@@ -442,11 +445,20 @@ mod tests {
 
         let selected = plan.observe_direction_between(A_TO_B, 5, 6).unwrap();
         assert_eq!(
-            selected.iter().map(|event| (event.sequence, event.outcome)).collect::<Vec<_>>(),
+            selected
+                .iter()
+                .map(|event| (event.sequence, event.outcome))
+                .collect::<Vec<_>>(),
             [(1, Outcome::Partitioned), (2, Outcome::Delivered)]
         );
-        assert_eq!(plan.observe_direction_between(B_TO_A, 5, 5).unwrap(), vec![reference[0]]);
-        assert_eq!(plan.observe_direction_between(A_TO_B, 6, 5), Err(PlanError::InvalidTraceWindow));
+        assert_eq!(
+            plan.observe_direction_between(B_TO_A, 5, 5).unwrap(),
+            vec![reference[0]]
+        );
+        assert_eq!(
+            plan.observe_direction_between(A_TO_B, 6, 5),
+            Err(PlanError::InvalidTraceWindow)
+        );
         assert_eq!(plan.remaining_event_slots(), slots);
         assert_eq!(plan.trace(), reference);
     }

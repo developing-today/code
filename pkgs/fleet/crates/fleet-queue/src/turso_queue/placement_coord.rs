@@ -2440,9 +2440,7 @@ mod placement_coord_tests {
             )
             .unwrap()
             .iter()
-            .map(|r| {
-                serde_json::from_str(r["detail"].as_str().unwrap()).unwrap()
-            })
+            .map(|r| serde_json::from_str(r["detail"].as_str().unwrap()).unwrap())
             .collect()
         };
         // Idle before any pick: no event.

@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Capture operational prerequisites before enabling any opt-in Veilid privacy transport in `id`:
+
 1. **Feature-Gated Boundary**: Isolate `veilid-core` (MPL-2.0, ~138K SLoC) behind an optional Cargo feature so default `id` builds avoid fork-patch drift (`[patch.crates-io]`).
 2. **Bootstrap Readiness & JNI Hardening**: Implement bounded readiness polling and Android JNI init error guards based on OpenArchive `save-rust` field findings.

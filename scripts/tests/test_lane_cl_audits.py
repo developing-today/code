@@ -91,7 +91,7 @@ class MidwayTapeTests(unittest.TestCase):
 class RocJsonHelperTests(unittest.TestCase):
     def test_detects_helper_definitions(self):
         hits = rocjson_helper_audit.scan_text(
-            "json_bool_or = |v, k, fb| fb\nencode_json_safe = |v| \"{}\""
+            'json_bool_or = |v, k, fb| fb\nencode_json_safe = |v| "{}"'
         )
         self.assertEqual(
             [h[0] for h in hits],
@@ -103,19 +103,19 @@ class RocJsonHelperTests(unittest.TestCase):
         self.assertEqual([h[0] for h in hits], ["helper_parse_u64_or"])
 
     def test_shared_reader_is_clean(self):
-        text = "name = RocJson.get_string_or(value, \"name\", \"\")"
+        text = 'name = RocJson.get_string_or(value, "name", "")'
         self.assertEqual(rocjson_helper_audit.scan_text(text), [])
 
     def test_call_site_is_not_a_definition(self):
         self.assertEqual(
-            rocjson_helper_audit.scan_text("x = json_u64_or(v, \"n\", 0)"), []
+            rocjson_helper_audit.scan_text('x = json_u64_or(v, "n", 0)'), []
         )
 
     def test_scan_tree_counts(self):
         td, root = make_tree(
             {
-                "a/Game.roc": "string_value = |v| \"\"\n",
-                "b/Game.roc": "x = RocJson.encode_or(value, \"{}\")\n",
+                "a/Game.roc": 'string_value = |v| ""\n',
+                "b/Game.roc": 'x = RocJson.encode_or(value, "{}")\n',
             }
         )
         with td:

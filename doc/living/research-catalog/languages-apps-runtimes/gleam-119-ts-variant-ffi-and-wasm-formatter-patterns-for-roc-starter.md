@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Apply two Gleam `v1.19` compiler UX lessons to Roc and ROC Arcade web tooling:
+
 1. **Wasm Compiler + Formatter API**: Expose client-side formatting and fault-tolerant diagnostics alongside compilation in browser playgrounds.
 2. **Generated TypeScript Variant Helpers**: Auto-generate typed TS discriminator guards for Roc tagged unions crossing Wasm/JS host boundaries.

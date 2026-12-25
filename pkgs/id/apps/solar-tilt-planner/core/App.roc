@@ -77,9 +77,6 @@ stdio_view = |model| sanitize_ascii_lines(Panel.text(panel(model)), 78)
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 num : Str -> U64
 num = |text| Portions.amount(text, 0)
 
@@ -112,10 +109,10 @@ apply = |model, words| match try_workspace(model, words) {
 
 parse_plan : List(Str) -> Try(PlanParams, Str)
 parse_plan = |words| {
-    if arg(words, 0) != "plan" or List.len(words) != 3 {
+    if Commands.arg(words, 0) != "plan" or List.len(words) != 3 {
         Err("Try plan 40 5: latitude in degrees, then degrees east of the time-zone meridian.")
-    } else if num_ok(arg(words, 1), 1, 70) and num_ok(arg(words, 2), 0, 60) {
-        Ok({ lat: num(arg(words, 1)), offset: num(arg(words, 2)) })
+    } else if num_ok(Commands.arg(words, 1), 1, 70) and num_ok(Commands.arg(words, 2), 0, 60) {
+        Ok({ lat: num(Commands.arg(words, 1)), offset: num(Commands.arg(words, 2)) })
     } else {
         Err("Use a latitude of 1 to 70 degrees and an east offset of 0 to 60 degrees.")
     }
@@ -155,7 +152,7 @@ load_active_fields = |model, ws, msg| {
 }
 
 try_workspace : Model, List(Str) -> Try(Model, [NotWorkspace])
-try_workspace = |model, words| match arg(words, 0) {
+try_workspace = |model, words| match Commands.arg(words, 0) {
     "preset" => Ok(handle_preset(model, words))
     "presets" =>
         if List.len(words) == 1 {
@@ -166,7 +163,7 @@ try_workspace = |model, words| match arg(words, 0) {
     "history" => Ok(handle_history(model, words))
     "pin" => Ok(handle_pin(model, words))
     "pins" =>
-        if List.len(words) == 2 and arg(words, 1) == "clear" {
+        if List.len(words) == 2 and Commands.arg(words, 1) == "clear" {
             Ok({ ..model, workspace: Workspace.clear_slots(model.workspace), mode: Compare, ok: Bool.True, message: "Cleared pinned comparison slots A and B." })
         } else {
             Ok({ ..model, ok: Bool.False, message: "Usage: pins clear" })
@@ -239,7 +236,7 @@ seed_default_presets = |ws| {
 
 handle_preset : Model, List(Str) -> Model
 handle_preset = |model, words|
-    match arg(words, 1) {
+    match Commands.arg(words, 1) {
         "defaults" =>
             if List.len(words) == 2 {
                 ws = seed_default_presets(model.workspace)
@@ -258,12 +255,12 @@ active_entry_for_pin = |ws| WorkspaceModes.active_entry(ws)
 
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| {
-    slot = arg(words, 1)
+    slot = Commands.arg(words, 1)
     count = List.len(words)
     if (count != 2 and count != 3) or (slot != "a" and slot != "b") {
         { ..model, ok: Bool.False, message: "Usage: pin a [seq] | pin b [seq]" }
     } else if count == 3 {
-        seq = Portions.amount(arg(words, 2), 0)
+        seq = Portions.amount(Commands.arg(words, 2), 0)
         if seq == Portions.invalid or seq == 0 {
             { ..model, ok: Bool.False, message: "Enter a positive history sequence number." }
         } else {

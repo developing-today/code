@@ -61,8 +61,7 @@ def _check_pad_bits(encoding: str, body: str) -> None:
     value = _ALPHABETS[encoding].index(body[-1])
     if value & ((1 << pad_bits) - 1):
         raise ValueError(
-            f"non-zero trailing pad bits in {encoding} encoding "
-            "(RFC 4648 section 3.5)"
+            f"non-zero trailing pad bits in {encoding} encoding (RFC 4648 section 3.5)"
         )
 
 
@@ -92,9 +91,7 @@ def strict_decode(
 
     for ch in body:
         if ch not in alphabet:
-            raise ValueError(
-                f"character {ch!r} is not in the {encoding} alphabet"
-            )
+            raise ValueError(f"character {ch!r} is not in the {encoding} alphabet")
 
     remainder = len(body) % quantum
     if remainder not in _VALID_REMAINDERS[encoding]:
@@ -106,8 +103,7 @@ def strict_decode(
     if padding:
         if padding != expected_padding:
             raise ValueError(
-                f"incorrect padding: got {padding}, "
-                f"expected {expected_padding}"
+                f"incorrect padding: got {padding}, expected {expected_padding}"
             )
         if len(text) % quantum:
             raise ValueError("padded length is not a whole quantum")
@@ -136,9 +132,7 @@ def is_canonical(
     allow_missing_padding: bool = False,
 ) -> bool:
     try:
-        strict_decode(
-            text, encoding, allow_missing_padding=allow_missing_padding
-        )
+        strict_decode(text, encoding, allow_missing_padding=allow_missing_padding)
     except ValueError:
         return False
     return True

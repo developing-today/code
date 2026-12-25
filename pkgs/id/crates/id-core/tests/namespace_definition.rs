@@ -167,7 +167,7 @@ fn future_schema_record_is_unresolved_preserved_and_resolves_after_upgrade() {
     let resolved = registry.retry_unresolved(2);
     assert_eq!(resolved.len(), 1);
     assert_eq!(resolved[0].as_str(), "files");
-    assert!(registry.unresolved_records().is_empty());
+    assert_eq!(registry.unresolved_records(), []);
     let definition = registry
         .resolve(&NamespaceId::new("files").unwrap())
         .unwrap();
@@ -191,7 +191,7 @@ fn future_record_version_is_unresolved_and_no_ceiling_cures_it() {
     registry.admit_record(&bytes).unwrap();
     // No schema ceiling resolves a record-version hold: it waits
     // for a reader built for that record version.
-    assert!(registry.retry_unresolved(u64::MAX).is_empty());
+    assert_eq!(registry.retry_unresolved(u64::MAX), [] as [namespace_definition::NamespaceId; 0]);
     assert_eq!(registry.unresolved_records().len(), 1);
 }
 

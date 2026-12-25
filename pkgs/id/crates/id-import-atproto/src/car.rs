@@ -222,15 +222,15 @@ mod tests {
 
         let a = Cid::for_bytes(b"alpha");
         let b = Cid::for_bytes(b"beta-block");
-        let bytes = CarArchive::write(
-            &[a],
-            &[(a, b"alpha".to_vec()), (b, b"beta-block".to_vec())],
-        )
-        .unwrap();
+        let bytes = CarArchive::write(&[a], &[(a, b"alpha".to_vec()), (b, b"beta-block".to_vec())])
+            .unwrap();
         let car = CarArchive::read(&bytes).unwrap();
         assert!(!car.is_empty());
         assert_eq!(car.block_count(), 2);
-        assert_eq!(car.total_block_bytes(), b"alpha".len() + b"beta-block".len());
+        assert_eq!(
+            car.total_block_bytes(),
+            b"alpha".len() + b"beta-block".len()
+        );
     }
 
     /// Oracle: `block_map` keeps the later block when a CAR contains
@@ -238,11 +238,8 @@ mod tests {
     #[test]
     fn car_block_map_later_duplicate_wins() {
         let a = Cid::for_bytes(b"canonical");
-        let bytes = CarArchive::write(
-            &[a],
-            &[(a, b"first".to_vec()), (a, b"second".to_vec())],
-        )
-        .unwrap();
+        let bytes =
+            CarArchive::write(&[a], &[(a, b"first".to_vec()), (a, b"second".to_vec())]).unwrap();
         let car = CarArchive::read(&bytes).unwrap();
         assert_eq!(car.block_count(), 2);
         let map = car.block_map();

@@ -313,11 +313,26 @@ jobs:
       - name: Farkle tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/farkle/program/main.roc
 
+      - name: Fillomino tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/fillomino/game/main.roc
+
+      - name: Fish Tank tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/fish-tank-sim/game/main.roc
+
+      - name: Faultline tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/faultline/game/main.roc
+
       - name: Craps tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/craps/program/main.roc
 
       - name: Paddle Ball tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/paddle-ball/program/main.roc
+
+      - name: Snake Arena tests (lane-QU)
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/snake-arena/game/main.roc
+
+      - name: Tetromino Well tests (lane-QU)
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/tetromino-well/game/main.roc
 
       - name: Bricks tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/bricks/program/main.roc
@@ -341,7 +356,7 @@ jobs:
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/basalt-borough/game/main.roc
 
       - name: Cart Runner replay and restore tests
-        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/cart-runner/game/Game.roc
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/cart-runner/game/main.roc
 
       - name: Codenames tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/codenames/program/main.roc

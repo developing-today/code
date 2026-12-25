@@ -742,7 +742,7 @@ expect {
     forged = RocJson.encode_or(RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number("3") },
-        { key: "history", value: RocJson.Array(List.map(m.history, |entry| RocJson.String(entry))) },
+        { key: "history", value: RocJson.from_strings(m.history) },
         { key: "hash", value: RocJson.String("1") },
     ]), "{}")
     full = play(0, ["a1", "a5", "a1 d1", "bridge d3 d7 2", "a1"])

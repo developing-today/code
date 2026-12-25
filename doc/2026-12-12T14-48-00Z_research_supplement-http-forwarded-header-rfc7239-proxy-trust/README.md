@@ -74,3 +74,10 @@ on **trust-boundary enforcement**:
 
 - IETF RFC 7239 -- Forwarded HTTP Extension:
   https://datatracker.ietf.org/doc/html/rfc7239
+| Parameter | Meaning (RFC 7239 Section 5) | Quoting & Syntax Notes |
+| --- | --- | --- |
+| **`for`** | Node making the request to the proxy (client IP/port, `unknown`, or `_obfuscated` token) | IPv6 addresses and IP:port pairs MUST be quoted (`for="[2001:db8::1]"`, `for="192.0.2.1:8080"`) |
+| **`by`** | User-agent-facing interface of the proxy | Supports IP, `unknown`, or obfuscated identifiers (`_proxyA`) for topology privacy |
+| **`host`** | `Host` request header field as received by the proxy | Preserves external authority before internal reverse-proxy `Host` rewriting |
+| **`proto`** | Transport protocol used by the client (`http`, `https`) | Prevents infinite redirect loops and insecure absolute-URL generation behind TLS terminators |
+   `Forwarded`, ensure perimeter proxies strip *both* header families so an

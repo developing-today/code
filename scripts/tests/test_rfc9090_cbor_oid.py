@@ -1,5 +1,6 @@
 """RFC 9090 CBOR OID tests (#27063). Oracle: RFC 9090 tags 110/111 and
 the BER base-128 subidentifier encoding it wraps."""
+
 import importlib.util
 import unittest
 from pathlib import Path
@@ -20,9 +21,7 @@ class Rfc9090Test(unittest.TestCase):
 
     def test_first_arc_factoring(self):
         for arcs in ([0, 0], [0, 39], [1, 39], [2, 40], [2, 999], [2, 0, 0]):
-            self.assertEqual(
-                mod.content_to_oid(mod.oid_to_content(arcs)), arcs, arcs
-            )
+            self.assertEqual(mod.content_to_oid(mod.oid_to_content(arcs)), arcs, arcs)
         for arcs in ([3, 0], [0, 40], [1, 40], [1], [1, -1]):
             with self.assertRaises(mod.OidError, msg=str(arcs)):
                 mod.oid_to_content(arcs)
@@ -47,14 +46,10 @@ class Rfc9090Test(unittest.TestCase):
         wire = mod.encode_tagged_oid([1, 2, 840, 113549, 1, 1, 1])
         # Tag 111 = 0xD8 0x6F, then definite byte string.
         self.assertEqual(wire[:2], bytes([0xD8, 0x6F]))
-        self.assertEqual(
-            mod.decode_tagged(wire), ("oid", [1, 2, 840, 113549, 1, 1, 1])
-        )
+        self.assertEqual(mod.decode_tagged(wire), ("oid", [1, 2, 840, 113549, 1, 1, 1]))
         wire = mod.encode_tagged_relative_oid([840, 113549])
         self.assertEqual(wire[:2], bytes([0xD8, 0x6E]))  # tag 110
-        self.assertEqual(
-            mod.decode_tagged(wire), ("relative-oid", [840, 113549])
-        )
+        self.assertEqual(mod.decode_tagged(wire), ("relative-oid", [840, 113549]))
 
     def test_nonminimal_heads_and_indefinite_refused(self):
         content = mod.oid_to_content([1, 2, 3])

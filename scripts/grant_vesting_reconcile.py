@@ -11,6 +11,7 @@ alarms -- a tolerance would silently absorb exactly the small,
 steady leaks a reconciler exists to catch -- and a negative or
 over-total vested figure is invalid input, not a rounding case.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -30,7 +31,9 @@ class Grant:
         if self.total <= 0:
             raise ValueError(f"{self.grant_id}: total must be positive")
         if not self.start <= self.cliff <= self.end or self.end == self.start:
-            raise ValueError(f"{self.grant_id}: need start <= cliff <= end, end > start")
+            raise ValueError(
+                f"{self.grant_id}: need start <= cliff <= end, end > start"
+            )
 
 
 def vested(grant: Grant, at: int) -> int:

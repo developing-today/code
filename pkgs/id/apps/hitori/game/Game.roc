@@ -489,9 +489,6 @@ solving_moves = |model| {
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
-
 ## Deals are deterministic and every size is reachable from the seed.
 expect deal(11, 6) == deal(11, 6)
 expect init(0).size == 5 and init(1).size == 6 and init(2).size == 7 and init(3).size == 8
@@ -512,7 +509,7 @@ expect List.all(RocList.range(0, 8), |s| !(List.is_empty(duplicates(init(s)))) a
 expect {
     g = deal(4, 5)
     List.all(
-        ["shade 0 1", "shade 6 1", "shade 1 x", "clear 1 1", "circle 1", "fill 1 1", "s", "o", "dance", "new x", "new 1 4", "reset", click("middle", 0, 0), click("primary", 5, 0), "{\"type\":\"pointer\"}"],
+        ["shade 0 1", "shade 6 1", "shade 1 x", "clear 1 1", "circle 1", "fill 1 1", "s", "o", "dance", "new x", "new 1 4", "reset", Pointer.click("middle", 0, 0), Pointer.click("primary", 5, 0), "{\"type\":\"pointer\"}"],
         |bad| update(g, 0, bad) == g,
     )
 }
@@ -532,10 +529,10 @@ expect {
 }
 expect {
     g = deal(4, 5)
-    a = update(g, 0, click("primary", 2, 1))
-    b = update(a, 0, click("primary", 2, 1))
-    c = update(b, 0, click("secondary", 2, 1))
-    d = update(c, 0, click("secondary", 2, 1))
+    a = update(g, 0, Pointer.click("primary", 2, 1))
+    b = update(a, 0, Pointer.click("primary", 2, 1))
+    c = update(b, 0, Pointer.click("secondary", 2, 1))
+    d = update(c, 0, Pointer.click("secondary", 2, 1))
     (List.get(a.marks, 7) ?? 0) == shaded and (List.get(b.marks, 7) ?? 9) == plain and (List.get(c.marks, 7) ?? 0) == circled and (List.get(d.marks, 7) ?? 9) == plain
 }
 

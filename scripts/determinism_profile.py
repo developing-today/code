@@ -8,6 +8,7 @@ upfront deterministic memory ceilings, and x86-64 vs ARM64 byte-
 and fuel-equality fixture comparison. Engine construction stays
 with the umbrella (id-worlds sandbox.rs).
 """
+
 import hashlib
 import math
 import struct
@@ -29,10 +30,12 @@ REQUIRED_PINS = {
 
 
 def profile():
-    return {"runtime_profile_id": PROFILE_ID,
-            "module_cache_salt": MODULE_CACHE_SALT,
-            "pins": dict(REQUIRED_PINS),
-            "certified_levels": sorted(CERTIFIED_LEVELS)}
+    return {
+        "runtime_profile_id": PROFILE_ID,
+        "module_cache_salt": MODULE_CACHE_SALT,
+        "pins": dict(REQUIRED_PINS),
+        "certified_levels": sorted(CERTIFIED_LEVELS),
+    }
 
 
 def validate_config(config):
@@ -41,7 +44,8 @@ def validate_config(config):
     if config.get("runtime_profile_id") != PROFILE_ID:
         findings.append(
             f"runtime_profile_id must be {PROFILE_ID!r} "
-            f"(distinct from {POOLED_PROFILE_ID!r})")
+            f"(distinct from {POOLED_PROFILE_ID!r})"
+        )
     if config.get("module_cache_salt") != MODULE_CACHE_SALT:
         findings.append("module_cache_salt must be the StrictV1 salt")
     pins = config.get("pins") or {}
@@ -52,23 +56,27 @@ def validate_config(config):
         if key not in REQUIRED_PINS:
             findings.append(f"unknown pin {key!r} is not certified")
     ceiling = config.get("memory_ceiling_bytes")
-    if not isinstance(ceiling, int) or isinstance(ceiling, bool) \
-            or not 1 <= ceiling <= MAX_MEMORY_BYTES:
+    if (
+        not isinstance(ceiling, int)
+        or isinstance(ceiling, bool)
+        or not 1 <= ceiling <= MAX_MEMORY_BYTES
+    ):
         findings.append(
             f"memory_ceiling_bytes must be an int in "
-            f"1..{MAX_MEMORY_BYTES}, declared upfront")
+            f"1..{MAX_MEMORY_BYTES}, declared upfront"
+        )
     levels = set(config.get("levels") or [])
     if not levels or not levels <= CERTIFIED_LEVELS:
-        findings.append(
-            "levels must be a non-empty subset of L1/L2/L3/L6")
+        findings.append("levels must be a non-empty subset of L1/L2/L3/L6")
     return findings
 
 
 def canonical_nan_bits(value):
     """Canonical quiet-NaN bit pattern; non-NaN passes through."""
     if isinstance(value, float) and math.isnan(value):
-        return struct.unpack("<Q", struct.pack("<d", float("nan")))[0] \
-            & ~(1 << 51) | (1 << 51)
+        return struct.unpack("<Q", struct.pack("<d", float("nan")))[0] & ~(1 << 51) | (
+            1 << 51
+        )
     return struct.unpack("<Q", struct.pack("<d", float(value)))[0]
 
 
@@ -100,22 +108,22 @@ def conformance(x86, arm):
         if a["output"] != b["output"]:
             findings.append(f"{name}: output bytes differ across arch")
         if a["fuel"] != b["fuel"]:
-            findings.append(
-                f"{name}: fuel differs x86={a['fuel']} arm={b['fuel']}")
+            findings.append(f"{name}: fuel differs x86={a['fuel']} arm={b['fuel']}")
     return findings
 
 
 def main():
-    cfg = {"runtime_profile_id": PROFILE_ID,
-           "module_cache_salt": MODULE_CACHE_SALT,
-           "pins": dict(REQUIRED_PINS),
-           "memory_ceiling_bytes": 256 * 1024 * 1024,
-           "levels": ["L1", "L2"]}
+    cfg = {
+        "runtime_profile_id": PROFILE_ID,
+        "module_cache_salt": MODULE_CACHE_SALT,
+        "pins": dict(REQUIRED_PINS),
+        "memory_ceiling_bytes": 256 * 1024 * 1024,
+        "levels": ["L1", "L2"],
+    }
     assert validate_config(cfg) == []
     side = {"tick": {"output": b"\x01\x02", "fuel": 1234}}
     assert conformance(side, dict(side)) == []
-    assert canonical_nan_bits(float("nan")) == \
-        canonical_nan_bits(-float("nan"))
+    assert canonical_nan_bits(float("nan")) == canonical_nan_bits(-float("nan"))
     print("determinism profile core OK")
 
 

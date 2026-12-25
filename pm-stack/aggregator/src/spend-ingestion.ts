@@ -544,8 +544,7 @@ export function productionSpendIngestion(
 ): (() => Promise<SpendIngestionResult>) | undefined {
   const cfg = spendIngestionConfig(env, home);
   if (!cfg.enabled) return undefined;
-  return () =>
-    ingestSpendRollupsOnce(cfg, { appendRollups: (records) => store.append(records), census, closureRead });
+  return () => ingestSpendRollupsOnce(cfg, { appendRollups: (records) => store.append(records), census, closureRead });
 }
 
 /**

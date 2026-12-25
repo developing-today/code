@@ -728,9 +728,6 @@ restore = |text| match RocJson.decode(text) {
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
-
 ## A test model at a given position, sente to move, with sente's hand in
 ## pawn, lance, knight, silver, gold, bishop, rook order.
 at_position : List(Str), List(U64) -> Model
@@ -767,7 +764,7 @@ expect {
 ## Illegal moves leave the state unchanged, and nothing moves after the end.
 expect {
     m = init(0)
-    List.all(["", "7g7e", "P*5e", "5c5d", "8h2b", "7g7f7e", "nonsense", "7g7f 3c3d", click("primary", 9, 0), click("primary", 0, 9), click("primary", 4, 0), click("middle", 2, 6)], |bad| update(m, 0, bad) == m)
+    List.all(["", "7g7e", "P*5e", "5c5d", "8h2b", "7g7f7e", "nonsense", "7g7f 3c3d", Pointer.click("primary", 9, 0), Pointer.click("primary", 0, 9), Pointer.click("primary", 4, 0), Pointer.click("middle", 2, 6)], |bad| update(m, 0, bad) == m)
 }
 expect {
     done = play(init(0), mate_line)
@@ -807,12 +804,12 @@ expect {
 ## a declined promotion.
 expect {
     by_text = play(init(0), ["7g7f", "3c3d", "8h2b", "3a2b", "B*5e"])
-    by_click = play(init(0), [click("primary", 2, 6), click("primary", 2, 5), click("primary", 6, 2), click("primary", 6, 3), click("primary", 1, 7), click("secondary", 7, 1), click("primary", 6, 0), click("primary", 7, 1), click("primary", 5, 9), click("primary", 4, 4)])
+    by_click = play(init(0), [Pointer.click("primary", 2, 6), Pointer.click("primary", 2, 5), Pointer.click("primary", 6, 2), Pointer.click("primary", 6, 3), Pointer.click("primary", 1, 7), Pointer.click("secondary", 7, 1), Pointer.click("primary", 6, 0), Pointer.click("primary", 7, 1), Pointer.click("primary", 5, 9), Pointer.click("primary", 4, 4)])
     by_click == by_text
 }
 expect {
-    m = update(init(0), 0, click("primary", 2, 6))
-    m.selected == 56 and update(m, 0, click("primary", 2, 6)).selected == no_selection and update(m, 0, click("primary", 2, 3)) == m
+    m = update(init(0), 0, Pointer.click("primary", 2, 6))
+    m.selected == 56 and update(m, 0, Pointer.click("primary", 2, 6)).selected == no_selection and update(m, 0, Pointer.click("primary", 2, 3)) == m
 }
 
 ## Resignation ends the game for the side to move.
@@ -833,7 +830,7 @@ expect {
 ## the way), and a restored game finishes the same way.
 expect {
     steps = List.fold(mate_line, [init(3)], |acc, move| List.append(acc, update(List.last(acc) ?? init(3), 0, move)))
-    selected = update(List.get(steps, 4) ?? init(3), 0, click("primary", 7, 7))
+    selected = update(List.get(steps, 4) ?? init(3), 0, Pointer.click("primary", 7, 7))
     resumed = restore(snapshot(List.get(steps, 4) ?? init(3)))
     List.all(steps, |m| restore(snapshot(m)) == m) and restore(snapshot(selected)) == selected and play(resumed, List.drop_first(mate_line, 4)) == (List.last(steps) ?? init(3))
 }

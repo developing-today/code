@@ -826,6 +826,7 @@ function chess(root,api) {
         output.textContent='Promote '
         for (const m of promotion) {
           const btn=document.createElement('button')
+          btn.type='button'
           btn.textContent=signs[glyph.indexOf(m.promote)]
           btn.setAttribute('aria-label',names[glyph.indexOf(m.promote)])
           btn.onclick=()=>commit({...state,chess:move(game,m)},makeEntry('move','chess',[m.from,m.to]))

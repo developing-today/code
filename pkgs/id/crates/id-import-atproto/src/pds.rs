@@ -241,8 +241,7 @@ mod tests {
             br#"{"records":[]}"#.to_vec(),
         );
         fetcher.routes.insert(
-            "https://pds.example.com/xrpc/com.atproto.sync.getRepo?did=did%3Aplc%3Aabc"
-                .to_owned(),
+            "https://pds.example.com/xrpc/com.atproto.sync.getRepo?did=did%3Aplc%3Aabc".to_owned(),
             b"car-bytes".to_vec(),
         );
         fetcher.routes.insert(
@@ -260,7 +259,12 @@ mod tests {
         );
         assert_eq!(
             client
-                .list_records("did:plc:abc", "app.bsky.feed.post", Some(25), Some("abc+1/2"))
+                .list_records(
+                    "did:plc:abc",
+                    "app.bsky.feed.post",
+                    Some(25),
+                    Some("abc+1/2")
+                )
                 .unwrap()["records"],
             serde_json::json!([])
         );

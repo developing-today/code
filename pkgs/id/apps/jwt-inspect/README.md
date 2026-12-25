@@ -13,3 +13,17 @@ Worked example: `example` sets now to 2026-12-15 and decodes an HS256 token whos
 A part that is not base64url names its first bad character by position in the part and in the whole token, and a part that is not a JSON object names the JSON error and its position in the decoded text. The previous view stays on screen. The token goes nowhere: declared in `app.toml` (`id = "jwt-inspect"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/jwt-inspect`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/jwt-inspect-web.wasm"`, `purity = "pure"`, `permissions = []`), the app makes no network requests, targets all 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), returns `wants = |_model| "{}"`, and includes 26 inline `expect` tests in `core/App.roc`.
 
 Decoding uses the pure Roc packages [id-encoding](../../packages/id-encoding/README.md) and [id-json](../../packages/id-json/README.md). `test-web.mjs` checks the app against Node's base64url, `JSON.stringify` and `Date`.
+
+## Platforms and build
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/jwt-inspect-web.wasm"`.
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test core/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+node test-web.mjs
+```

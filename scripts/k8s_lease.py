@@ -6,14 +6,20 @@ with no renewTime never proves liveness. API-server identity leases
 they stop renewing. Times are epoch seconds.
 """
 
-
 APISERVER_IDENTITY_LABEL = "apiserver.kubernetes.io/identity"
 IDENTITY_GC_WINDOW_SECONDS = 3600
 
 
 class Lease:
-    def __init__(self, holder="", duration_seconds=15, acquire_time=None,
-                 renew_time=None, transitions=0, labels=None):
+    def __init__(
+        self,
+        holder="",
+        duration_seconds=15,
+        acquire_time=None,
+        renew_time=None,
+        transitions=0,
+        labels=None,
+    ):
         self.holder = holder
         self.duration_seconds = duration_seconds
         self.acquire_time = acquire_time
@@ -22,12 +28,14 @@ class Lease:
         self.labels = labels
 
     def copy(self, **changes):
-        state = dict(holder=self.holder,
-                     duration_seconds=self.duration_seconds,
-                     acquire_time=self.acquire_time,
-                     renew_time=self.renew_time,
-                     transitions=self.transitions,
-                     labels=self.labels)
+        state = dict(
+            holder=self.holder,
+            duration_seconds=self.duration_seconds,
+            acquire_time=self.acquire_time,
+            renew_time=self.renew_time,
+            transitions=self.transitions,
+            labels=self.labels,
+        )
         state.update(changes)
         return Lease(**state)
 
@@ -50,11 +58,7 @@ def heartbeat_stale(lease, now, *, max_age_seconds):
 def can_acquire(lease, candidate, now):
     if not candidate:
         return False
-    return (
-        not lease.holder
-        or lease.holder == candidate
-        or is_expired(lease, now)
-    )
+    return not lease.holder or lease.holder == candidate or is_expired(lease, now)
 
 
 def acquire(lease, candidate, now):
@@ -79,7 +83,7 @@ def release_on_exit(lease, holder):
     """
     if lease.holder != holder:
         return None
-    return lease.copy( holder="", duration_seconds=1)
+    return lease.copy(holder="", duration_seconds=1)
 
 
 def identity_gc_eligible(lease, now):

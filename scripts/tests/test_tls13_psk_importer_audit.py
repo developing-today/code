@@ -5,9 +5,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tls13_psk_importer_audit import audit_psk_config
 
-GOOD = {"identity": "svc-a", "target_protocol": "tls1.3",
-        "binder_label": "imp binder", "hash": "sha256",
-        "context": {"role": "client", "peer": "svc-b"}}
+GOOD = {
+    "identity": "svc-a",
+    "target_protocol": "tls1.3",
+    "binder_label": "imp binder",
+    "hash": "sha256",
+    "context": {"role": "client", "peer": "svc-b"},
+}
 
 
 class PskImporterAuditTest(unittest.TestCase):

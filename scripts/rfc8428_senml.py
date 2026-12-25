@@ -6,6 +6,7 @@ between JSON string labels and CBOR integer labels (-6..8, RFC 8428
 Table 1 / section 6). Refs #21513, #18437, #20785.
 Library module; no command line (operator-script contract #3352).
 """
+
 from __future__ import annotations
 
 import base64
@@ -14,9 +15,21 @@ import re
 
 # RFC 8428 section 6: JSON label -> CBOR integer label.
 CBOR_LABELS = {
-    "bver": -1, "bn": -2, "bt": -3, "bu": -4, "bv": -5, "bs": -6,
-    "n": 0, "u": 1, "v": 2, "vs": 3, "vb": 4, "s": 5, "t": 6,
-    "ut": 7, "vd": 8,
+    "bver": -1,
+    "bn": -2,
+    "bt": -3,
+    "bu": -4,
+    "bv": -5,
+    "bs": -6,
+    "n": 0,
+    "u": 1,
+    "v": 2,
+    "vs": 3,
+    "vb": 4,
+    "s": 5,
+    "t": 6,
+    "ut": 7,
+    "vd": 8,
 }
 JSON_LABELS = {value: key for key, value in CBOR_LABELS.items()}
 _BASE_FIELDS = ("bn", "bt", "bu", "bv", "bs")

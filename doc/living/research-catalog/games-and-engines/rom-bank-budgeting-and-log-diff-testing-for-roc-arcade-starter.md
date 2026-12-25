@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Bring proven Game Boy homebrew discipline to ROC Arcade cartridges:
+
 1. **Bundle Budget Reporter**: Build a `romusage`-inspired CI check reporting code, sprite, and audio byte budgets per ROC Arcade title.
 2. **Golden Log-Diff Verification**: Apply Game Boy Doctor-style deterministic tick-log diffing across native, Wasm, and Android runs.

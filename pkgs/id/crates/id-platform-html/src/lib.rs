@@ -733,7 +733,10 @@ mod tests {
         assert_eq!(state.len(), 2);
         assert!(state.contains("alpha"));
         assert!(state.contains("zebra"));
-        assert_eq!(state.app_ids(), vec!["alpha".to_owned(), "zebra".to_owned()]);
+        assert_eq!(
+            state.app_ids(),
+            vec!["alpha".to_owned(), "zebra".to_owned()]
+        );
 
         assert!(state.unregister("alpha"));
         assert!(!state.unregister("alpha"));

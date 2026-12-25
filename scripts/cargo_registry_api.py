@@ -7,6 +7,7 @@ yank/unyank answer {"ok": true}, search is unauthenticated while
 publish/yank/owners require the raw token in the Authorization header
 (no Bearer scheme).
 """
+
 import struct
 
 _MAX_LEN = 0xFFFFFFFF
@@ -28,8 +29,12 @@ def frame_publish(metadata, crate):
             raise TypeError("metadata and crate must be bytes")
         if len(part) > _MAX_LEN:
             raise ValueError("part exceeds 32-bit length prefix")
-    return (struct.pack("<I", len(metadata)) + bytes(metadata)
-            + struct.pack("<I", len(crate)) + bytes(crate))
+    return (
+        struct.pack("<I", len(metadata))
+        + bytes(metadata)
+        + struct.pack("<I", len(crate))
+        + bytes(crate)
+    )
 
 
 def parse_publish_frame(data):
@@ -45,7 +50,7 @@ def parse_publish_frame(data):
         offset += 4
         if len(data) - offset < length:
             raise ValueError("truncated part body")
-        parts.append(bytes(data[offset:offset + length]))
+        parts.append(bytes(data[offset : offset + length]))
         offset += length
     if offset != len(data):
         raise ValueError("trailing bytes after publish frame")
@@ -70,6 +75,7 @@ def check_request(endpoint, authorization=None):
     if not authorization or not isinstance(authorization, str):
         return [f"{endpoint} requires an Authorization token"]
     if authorization.lower().startswith("bearer "):
-        return ["Cargo registry Authorization carries the raw token, "
-                "not a Bearer scheme"]
+        return [
+            "Cargo registry Authorization carries the raw token, not a Bearer scheme"
+        ]
     return []

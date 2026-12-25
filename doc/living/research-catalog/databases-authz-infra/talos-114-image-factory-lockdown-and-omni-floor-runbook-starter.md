@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Standardize homelab Talos `1.14+` upgrades for the Threadripper cluster:
+
 1. **Image Factory Migration**: Replace any remaining `ghcr.io/siderolabs/installer` URIs with pinned `factory.talos.dev` schematic IDs carrying signed system extensions compatible with Secure Boot `lockdown=integrity`.
 2. **Omni Version-Floor Guard**: Script a pre-upgrade inventory check ensuring all registered machines exceed Omni `v1.11.0+`'s minimum Talos floor before upgrading Omni.

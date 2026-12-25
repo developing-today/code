@@ -15,6 +15,7 @@ State is a dict: {"watermark": int, "processed": int,
 "digest": str} where digest chains every checkpoint so a resumed
 runner can prove it is continuing the same projection.
 """
+
 import hashlib
 import json
 
@@ -43,14 +44,19 @@ def validate_plan(plan):
     if plan.get("preserve_original") is not True:
         findings.append("original signed bytes must be preserved")
     cap = plan.get("batch_cap")
-    if not isinstance(cap, int) or isinstance(cap, bool) \
-            or not 1 <= cap <= MAX_BATCH_CAP:
+    if (
+        not isinstance(cap, int)
+        or isinstance(cap, bool)
+        or not 1 <= cap <= MAX_BATCH_CAP
+    ):
         findings.append(f"batch_cap must be an int in 1..{MAX_BATCH_CAP}")
     budget = plan.get("iops_budget")
-    if not isinstance(budget, int) or isinstance(budget, bool) \
-            or not 1 <= budget <= MAX_IOPS_BUDGET:
-        findings.append(
-            f"iops_budget must be an int in 1..{MAX_IOPS_BUDGET}")
+    if (
+        not isinstance(budget, int)
+        or isinstance(budget, bool)
+        or not 1 <= budget <= MAX_IOPS_BUDGET
+    ):
+        findings.append(f"iops_budget must be an int in 1..{MAX_IOPS_BUDGET}")
     return findings
 
 
@@ -87,14 +93,14 @@ def advance(plan, state, new_watermark, items_processed):
     if items_processed < 0:
         raise ValueError("items_processed must be >= 0")
     if new_watermark < state["watermark"]:
-        raise ValueError(
-            f"watermark regressed {state['watermark']} -> {new_watermark}")
+        raise ValueError(f"watermark regressed {state['watermark']} -> {new_watermark}")
     if new_watermark == state["watermark"] and items_processed:
         raise ValueError("processed items must move the watermark")
-    nxt = {"watermark": new_watermark,
-           "processed": state["processed"] + items_processed}
-    nxt["digest"] = _digest(
-        {"plan": plan, "prev": state["digest"], "state": nxt})
+    nxt = {
+        "watermark": new_watermark,
+        "processed": state["processed"] + items_processed,
+    }
+    nxt["digest"] = _digest({"plan": plan, "prev": state["digest"], "state": nxt})
     return nxt
 
 
@@ -125,21 +131,26 @@ def rollback_plan(plan):
     findings = validate_plan(plan)
     if findings:
         raise ValueError("; ".join(findings))
-    return {"drop_generation": plan["derived_generation"],
-            "keep_generation": plan["source_generation"],
-            "original_bytes_touched": False}
+    return {
+        "drop_generation": plan["derived_generation"],
+        "keep_generation": plan["source_generation"],
+        "original_bytes_touched": False,
+    }
 
 
 def main():
-    plan = {"from_schema": "v1", "to_schema": "v2",
-            "source_generation": "gen-v1", "derived_generation": "gen-v2",
-            "preserve_original": True, "batch_cap": 500,
-            "iops_budget": 2000}
+    plan = {
+        "from_schema": "v1",
+        "to_schema": "v2",
+        "source_generation": "gen-v1",
+        "derived_generation": "gen-v2",
+        "preserve_original": True,
+        "batch_cap": 500,
+        "iops_budget": 2000,
+    }
     state = initial_state(plan)
-    size = next_batch_size(plan, remaining=10_000, window_seconds=1,
-                           iops_used=0)
-    state = advance(plan, state, new_watermark=size,
-                    items_processed=size)
+    size = next_batch_size(plan, remaining=10_000, window_seconds=1, iops_used=0)
+    state = advance(plan, state, new_watermark=size, items_processed=size)
     assert verify_resume(plan, state) == []
     assert rollback_plan(plan)["original_bytes_touched"] is False
     print("expand-contract migration core OK")

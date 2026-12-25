@@ -75,9 +75,7 @@ class RoutingTable:
 
 
 def stateless_reset_token(cluster_key: bytes, cid: bytes) -> bytes:
-    return hashlib.sha256(cluster_key + b"\x00" + cid).digest()[
-        :RESET_TOKEN_LENGTH
-    ]
+    return hashlib.sha256(cluster_key + b"\x00" + cid).digest()[:RESET_TOKEN_LENGTH]
 
 
 def verify_reset_token(cluster_key: bytes, cid: bytes, token: bytes) -> bool:
@@ -115,9 +113,7 @@ def main() -> int:
             {
                 "cid": cid.hex(),
                 "routed_to": table.route(cid),
-                "reset_token_bytes": len(
-                    stateless_reset_token(b"cluster-key", cid)
-                ),
+                "reset_token_bytes": len(stateless_reset_token(b"cluster-key", cid)),
             },
             indent=2,
         )

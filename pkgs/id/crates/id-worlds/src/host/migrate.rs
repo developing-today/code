@@ -116,10 +116,15 @@ impl HostLifecycle {
         pinned_source: [u8; 32],
         target_world_id: &str,
     ) -> anyhow::Result<PreparedMigrationCandidate> {
-        if target_world_id.is_empty()
-            || target_world_id.contains(['/', '\\', '\0'])
-            || target_world_id == "."
-            || target_world_id == ".."
+        // The target ID becomes a directory name under the staging root
+        // and, on adoption, under the host root itself, so it must pass
+        // the same plain-name containment check as every other world
+        // name (#25201): absolute, `..`, separator-bearing, over-long
+        // and reserved (host file / snapshot dir) names are refused
+        // before any join. The staging dir name is reserved too.
+        if validate_name(target_world_id).is_err()
+            || target_world_id == MIGRATION_STAGING_DIR
+            || target_world_id.contains('\0')
             || target_world_id.trim() != target_world_id
         {
             bail!("invalid target world ID {target_world_id:?}");
@@ -578,6 +583,42 @@ mod tests {
             std::fs::read(retry.world_dir.join(JOURNAL_FILE)).unwrap(),
             journal,
             "an identical retry must not rewrite the staged target"
+        );
+    }
+
+    // Oracle (#25201): a target ID that is not a plain directory name
+    // is refused before the export is read or anything is staged, so
+    // no join can escape the staging root or collide with reserved
+    // host-root entries on adoption.
+    #[tokio::test]
+    async fn migration_candidate_rejects_non_plain_target_ids() {
+        let target_root = TempDir::new().unwrap();
+        let target = HostLifecycle::open(target_root.path()).unwrap();
+        let missing_export = target_root.path().join("missing.idexport");
+        let over_long = "a".repeat(129);
+        for bad in [
+            "/abs",
+            "../escape",
+            "..",
+            ".",
+            "a/b",
+            HOST_FILE_NAME,
+            SNAPSHOT_DIR_NAME,
+            MIGRATION_STAGING_DIR,
+            over_long.as_str(),
+        ] {
+            let err = target
+                .prepare_migration_candidate(&missing_export, pinned(), bad)
+                .await
+                .unwrap_err();
+            assert!(
+                format!("{err:#}").contains("invalid target world ID"),
+                "{bad:?}: {err:#}"
+            );
+        }
+        assert!(
+            !target_root.path().join(MIGRATION_STAGING_DIR).exists(),
+            "rejected target IDs must not create the staging directory"
         );
     }
 

@@ -1,4 +1,5 @@
 """DNS NOTIFY topology tests (#27416)."""
+
 import importlib.util
 import sys
 import unittest
@@ -32,16 +33,23 @@ class DnsNotifyTopologyTest(unittest.TestCase):
     def test_stealth_notified_by_address_passes(self):
         servers = [
             S("ns1.example", also_notify=("192.0.2.3",)),
-            S("stealth.example", ("192.0.2.3",),
-              primaries=("ns1.example",), stealth=True),
+            S(
+                "stealth.example",
+                ("192.0.2.3",),
+                primaries=("ns1.example",),
+                stealth=True,
+            ),
         ]
         self.assertEqual(mod.validate_zone(servers), [])
 
     def test_stealth_notified_by_non_primary_still_flagged(self):
         servers = [
             S("ns1.example"),
-            S("ns2.example", primaries=("ns1.example",),
-              also_notify=("stealth.example",)),
+            S(
+                "ns2.example",
+                primaries=("ns1.example",),
+                also_notify=("stealth.example",),
+            ),
             S("stealth.example", primaries=("ns1.example",), stealth=True),
         ]
         self.assertTrue(any("stealth" in f for f in mod.validate_zone(servers)))
@@ -75,8 +83,9 @@ class DnsNotifyTopologyTest(unittest.TestCase):
             S("ns1.example", notify=False),
             S("ns2.example", primaries=("ns1.example",)),
         ]
-        self.assertTrue(any("notify is disabled" in f
-                            for f in mod.validate_zone(servers)))
+        self.assertTrue(
+            any("notify is disabled" in f for f in mod.validate_zone(servers))
+        )
 
 
 if __name__ == "__main__":

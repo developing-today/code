@@ -50,8 +50,7 @@ def validate_config(config):
     for key in keys:
         if str(key).strip().lower() in RESERVED_HEADERS:
             errors.append(
-                f"include_metadata_keys contains reserved remote-write "
-                f"header {key!r}"
+                f"include_metadata_keys contains reserved remote-write header {key!r}"
             )
     if len({str(k).lower() for k in keys}) != len(keys):
         errors.append("include_metadata_keys contains duplicates")

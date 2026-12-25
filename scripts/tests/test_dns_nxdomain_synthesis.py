@@ -5,12 +5,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dns_nxdomain_synthesis import Zone, can_synthesize_nxdomain
 
-ZONE = Zone("example.com", {
-    "www.example.com": ["A", "AAAA"],
-    "a.b.example.com": ["A"],
-    "alias.example.com": ["CNAME"],
-    "gone-alias.example.com": ["CNAME"],
-})
+ZONE = Zone(
+    "example.com",
+    {
+        "www.example.com": ["A", "AAAA"],
+        "a.b.example.com": ["A"],
+        "alias.example.com": ["CNAME"],
+        "gone-alias.example.com": ["CNAME"],
+    },
+)
 TARGETS = {
     "alias.example.com.": "www.example.com",
     "gone-alias.example.com.": "missing.example.com",
@@ -41,14 +44,16 @@ class NxdomainSynthesisTest(unittest.TestCase):
         self.assertEqual("nope.example.com.", ans["nxdomain_name"])
 
     def test_rfc8020_synthesis_scope(self):
-        self.assertTrue(can_synthesize_nxdomain(
-            "nope.example.com", "deep.nope.example.com"))
-        self.assertFalse(can_synthesize_nxdomain(
-            "nope.example.com", "nope.example.com"))
-        self.assertFalse(can_synthesize_nxdomain(
-            "nope.example.com", "other.example.com"))
-        self.assertFalse(can_synthesize_nxdomain(
-            "nope.example.com", "example.com"))
+        self.assertTrue(
+            can_synthesize_nxdomain("nope.example.com", "deep.nope.example.com")
+        )
+        self.assertFalse(
+            can_synthesize_nxdomain("nope.example.com", "nope.example.com")
+        )
+        self.assertFalse(
+            can_synthesize_nxdomain("nope.example.com", "other.example.com")
+        )
+        self.assertFalse(can_synthesize_nxdomain("nope.example.com", "example.com"))
 
     def test_cname_to_existing_and_to_nxdomain(self):
         ans = ZONE.answer("alias.example.com", "A", TARGETS)

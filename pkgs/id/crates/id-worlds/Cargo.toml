@@ -77,7 +77,7 @@ hmac = "0.13"
 # Decodes and resizes kitty graphics stills (kitty_graphics::fit_still,
 # #13623). Already in the workspace graph through bevy; this edge turns
 # on its PNG codec only, which adds the `png` and `fdeflate` crates.
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["bmp", "png", "pnm"] }
 id-caps = { path = "../id-caps", default-features = false }
 id-core = { path = "../id-core", default-features = false, features = [
   "world-state",

@@ -3,18 +3,16 @@
 }
 :root {
   color-scheme: dark;
-  --gold: #ffcf80;
-  --mint: #8fe7c5;
-  --blue: #94c9fb;
-  --muted: #abbed2;
-  --line: #2d4157;
-  --surface: #142334;
-  --mono: ui-monospace, "Cascadia Code", monospace;
-  font:
-    16px / 1.45 system-ui,
-    sans-serif;
-  background: #0a131e;
-  color: #f2f5fc;
+  --gold: var(--id-warm, #ffcf80);
+  --mint: var(--id-accent, #8fe7c5);
+  --blue: var(--id-link, #94c9fb);
+  --muted: var(--id-muted, #abbed2);
+  --line: var(--id-border, #2d4157);
+  --surface: var(--id-panel, #142334);
+  --mono: var(--id-code-font, ui-monospace, "Cascadia Code", monospace);
+  font: 16px / 1.45 var(--id-font, system-ui, sans-serif);
+  background: var(--id-bg, #0a131e);
+  color: var(--id-text, #f2f5fc);
 }
 [hidden] {
   display: none !important;
@@ -27,7 +25,10 @@ p {
   margin: 0;
 }
 body {
+  min-height: 100vh;
   min-height: 100dvh;
+  padding: max(0px, env(safe-area-inset-top, 0px)) max(0px, env(safe-area-inset-right, 0px))
+    max(0px, env(safe-area-inset-bottom, 0px)) max(0px, env(safe-area-inset-left, 0px));
   background: radial-gradient(ellipse 80% 52% at 30% 0%, #142f37, transparent);
 }
 header {
@@ -113,8 +114,12 @@ button:not(:disabled):active {
   outline: 3px solid var(--blue);
   outline-offset: 3px;
 }
-#prompt:focus {
+#prompt:focus:not(:focus-visible) {
   outline: 0;
+}
+#prompt:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 3px;
 }
 #menu {
   font-size: 1.25rem;
@@ -215,13 +220,23 @@ canvas {
   border-radius: 6px;
   font: 700 clamp(0.7rem, 1.2vw, 0.84rem) / 1.2 var(--mono);
 }
-[data-site]:is(:hover, :focus-visible) {
+[data-site]:focus-visible {
   background: linear-gradient(transparent, #ffcf8038);
   box-shadow: inset 0 -2px var(--gold);
 }
-[data-site]:is(:hover, :focus-visible) span {
+[data-site]:focus-visible span {
   background: var(--gold);
   color: #0a131e;
+}
+@media (hover: hover) {
+  [data-site]:hover {
+    background: linear-gradient(transparent, #ffcf8038);
+    box-shadow: inset 0 -2px var(--gold);
+  }
+  [data-site]:hover span {
+    background: var(--gold);
+    color: #0a131e;
+  }
 }
 #siteForecast {
   font: 700 1rem / 1.5 var(--mono);
@@ -399,7 +414,7 @@ li {
 }
 .tools button {
   font-size: 0.87rem;
-  min-height: 40px;
+  min-height: 44px;
   flex: 1;
 }
 #sequence {
@@ -609,7 +624,7 @@ dialog ul {
   .bar button,
   #menu {
     padding: 7px 9px;
-    min-height: 40px;
+    min-height: 44px;
     font-size: 0.82rem;
   }
   .scene,
@@ -716,4 +731,36 @@ dialog ul {
       transform: translateY(7px);
     }
   }
+}
+
+/* Keep Lantern Trail's dark cavern chrome and links readable when community/appearance.css
+   is injected after trail.css with a light Launchpad theme (paper, meadow, sky, ink). */
+html[data-id-theme][data-id-theme] {
+  color-scheme: dark;
+  --gold: #ffcf80;
+  --mint: #8fe7c5;
+  --blue: #94c9fb;
+  --muted: #abbed2;
+  --line: #2d4157;
+  --surface: #142334;
+  background-color: #0a131e;
+  color: #f2f5fc;
+}
+html[data-id-theme][data-id-theme] body {
+  background-color: #0a131e;
+  color: #f2f5fc;
+}
+html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
+  color: #8fe7c5;
+}
+html[data-id-theme][data-id-theme] body button.primary,
+html[data-id-theme][data-id-theme] body button.primary:hover {
+  background: #7bdfb8;
+  border-color: #a6f6d7;
+  border-bottom-color: #389f83;
+  color: #092920;
+}
+html[data-id-theme][data-id-theme] body :focus-visible {
+  outline: 3px solid #94c9fb;
+  outline-offset: 3px;
 }

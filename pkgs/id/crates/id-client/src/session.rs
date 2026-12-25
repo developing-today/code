@@ -226,7 +226,10 @@ mod tests {
         assert_eq!(a.public_key_bytes(), b.public_key_bytes());
         let hex = a.public_key_hex();
         assert_eq!(hex.len(), 64);
-        assert!(hex.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert!(
+            hex.bytes()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        );
 
         let world = TestWorld::with_challenge([0x5c; CHALLENGE_LEN]);
         let sig = a.sign_challenge(world.challenge()).unwrap();

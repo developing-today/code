@@ -1,6 +1,6 @@
 # Velvet Twenty-One
 
-Try to finish five hands above ten play chips. X deals for two chips. Press X again to hit, Z to stand or D to double your stake to four and take exactly one final card. Doubling requires the original two cards and four available chips. Chips change at settlement. The session ends early when you cannot cover the next hand.
+Try to finish five hands above ten play chips. [Deal] (or X / type `deal`) deals for two chips. [H]it (H/X/`hit`), [S]tand (S/Z/`stand`) or [D]ouble (D/`double`) your stake to four and take exactly one final card. Doubling requires the original two cards and four available chips. Chips change at settlement. The session ends early when you cannot cover the next hand.
 
 An ace counts as eleven when possible, otherwise one. Face cards and T count ten. C, D, H and S mean clubs, diamonds, hearts and spades. A two-card 21 wins three chips unless both sides have it. Either natural ends the hand immediately. The dealer stands on every 17, including soft 17. A regular win gains the stake, a loss costs it and a tie changes nothing. There is no split or insurance.
 
@@ -25,7 +25,7 @@ Declared in `app.toml`:
 Run in the pinned ID build environment from `pkgs/id/apps/velvet-twenty-one/` (each build script delegates to `scripts/build-midway.sh`):
 
 ```sh
-roc test game/main.roc        # 14 expect checks in game/Game.roc
+roc test game/main.roc        # 18 expect checks in game/Game.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh

@@ -12,6 +12,7 @@ so flush cost is amortized over many tiny objects.
 Every rule is a pure function returning violations/decisions so a
 design checklist can be checked mechanically for a concrete config.
 """
+
 from dataclasses import dataclass
 
 # KLog sizing: the paper uses ~5% of flash; accept a band around it so
@@ -28,7 +29,7 @@ class Layout:
     klog_partitioned_index: bool
     kset_bloom_filters: bool
     collision_threshold: int  # KLog entries per KSet before a flush
-    write_amp_budget: float   # max flash bytes written per logical byte
+    write_amp_budget: float  # max flash bytes written per logical byte
 
 
 def check_layout(layout: Layout) -> list[str]:
@@ -67,8 +68,7 @@ def check_layout(layout: Layout) -> list[str]:
     return violations
 
 
-def admit(object_bytes: int, tiny_threshold_bytes: int,
-          klog_occupancy: float) -> str:
+def admit(object_bytes: int, tiny_threshold_bytes: int, klog_occupancy: float) -> str:
     """Admission decision: 'dram', 'klog', or 'bypass'.
 
     Tiny objects are the workload Kangaroo targets: they enter via
@@ -96,8 +96,9 @@ def should_flush(colliding_entries: int, collision_threshold: int) -> bool:
     return colliding_entries >= collision_threshold
 
 
-def write_amplification(logical_bytes: int, klog_bytes_written: int,
-                        kset_bytes_written: int) -> float:
+def write_amplification(
+    logical_bytes: int, klog_bytes_written: int, kset_bytes_written: int
+) -> float:
     """Flash bytes written per logical byte admitted."""
     if logical_bytes <= 0:
         raise ValueError("logical_bytes must be positive")
@@ -106,12 +107,13 @@ def write_amplification(logical_bytes: int, klog_bytes_written: int,
     return (klog_bytes_written + kset_bytes_written) / logical_bytes
 
 
-def check_write_amp_budget(layout: Layout, logical_bytes: int,
-                           klog_bytes_written: int,
-                           kset_bytes_written: int) -> list[str]:
-    amp = write_amplification(logical_bytes, klog_bytes_written,
-                              kset_bytes_written)
+def check_write_amp_budget(
+    layout: Layout, logical_bytes: int, klog_bytes_written: int, kset_bytes_written: int
+) -> list[str]:
+    amp = write_amplification(logical_bytes, klog_bytes_written, kset_bytes_written)
     if amp > layout.write_amp_budget:
-        return [f"write amplification {amp:.2f}x exceeds budget "
-                f"{layout.write_amp_budget:.2f}x"]
+        return [
+            f"write amplification {amp:.2f}x exceeds budget "
+            f"{layout.write_amp_budget:.2f}x"
+        ]
     return []

@@ -70,8 +70,9 @@ def _quality(media_type: str, ranges: list[tuple[str, float]]) -> float:
     return best_q if best_specificity >= 0 else 0.0
 
 
-def negotiate(accept_header: str | None, available: list[str],
-              *, strict: bool = True) -> tuple[str | None, int]:
+def negotiate(
+    accept_header: str | None, available: list[str], *, strict: bool = True
+) -> tuple[str | None, int]:
     """Pick a representation.  Returns (media_type, status).
 
     Strict: no acceptable type -> (None, 406).  Non-strict falls
@@ -92,50 +93,67 @@ def negotiate(accept_header: str | None, available: list[str],
     return (available[0] if available else None), 200
 
 
-def validate_response(*, negotiated: bool, status: int, headers: dict,
-                      available: list[str], strict: bool = True,
-                      shared_cache: bool = True) -> list[str]:
+def validate_response(
+    *,
+    negotiated: bool,
+    status: int,
+    headers: dict,
+    available: list[str],
+    strict: bool = True,
+    shared_cache: bool = True,
+) -> list[str]:
     """Contract findings for one negotiated-endpoint response."""
     findings: list[str] = []
     lowered = {k.lower(): v for k, v in (headers or {}).items()}
-    vary = [t.strip().lower()
-            for t in lowered.get("vary", "").split(",") if t.strip()]
+    vary = [t.strip().lower() for t in lowered.get("vary", "").split(",") if t.strip()]
     if negotiated and "accept" not in vary and "*" not in vary:
         findings.append(
             "negotiated response lacks Vary: Accept"
-            + ("; a shared cache will replay it to clients that "
-               "asked for another representation" if shared_cache else ""))
+            + (
+                "; a shared cache will replay it to clients that "
+                "asked for another representation"
+                if shared_cache
+                else ""
+            )
+        )
     if status == 415 and negotiated:
         findings.append(
             "415 Unsupported Media Type misreports an Accept mismatch; "
             "strict negotiation answers 406 Not Acceptable (415 is for "
-            "the request body's Content-Type)")
+            "the request body's Content-Type)"
+        )
     if status == 406:
         listed = lowered.get("x-available-representations", "")
         body_hint = lowered.get("content-type", "")
         if not listed and not body_hint:
             findings.append(
-                "406 response does not advertise available "
-                f"representations {available}")
+                f"406 response does not advertise available representations {available}"
+            )
         elif listed:
             missing = [a for a in available if a.lower() not in listed.lower()]
             if missing:
-                findings.append(
-                    f"406 available-representations omits {missing}")
+                findings.append(f"406 available-representations omits {missing}")
     if strict and status == 200 and negotiated and not available:
-        findings.append("strict negotiation returned 200 with no "
-                        "available representations")
+        findings.append(
+            "strict negotiation returned 200 with no available representations"
+        )
     return findings
 
 
 def main() -> int:
-    picked, status = negotiate("text/html, application/json;q=0.9",
-                               ["application/json", "text/html"])
+    picked, status = negotiate(
+        "text/html, application/json;q=0.9", ["application/json", "text/html"]
+    )
     findings = validate_response(
-        negotiated=True, status=200, headers={"Vary": "Accept"},
-        available=["application/json", "text/html"])
-    print(f"http_accept_vary_contract: picked={picked} status={status} "
-          f"findings={findings}")
+        negotiated=True,
+        status=200,
+        headers={"Vary": "Accept"},
+        available=["application/json", "text/html"],
+    )
+    print(
+        f"http_accept_vary_contract: picked={picked} status={status} "
+        f"findings={findings}"
+    )
     return 0 if picked == "text/html" and status == 200 and not findings else 1
 
 

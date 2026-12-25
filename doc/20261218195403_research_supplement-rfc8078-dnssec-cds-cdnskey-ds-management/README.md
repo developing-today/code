@@ -31,3 +31,4 @@ RFC 8078 Section 4 introduces an explicit, signed sentinel format allowing a chi
   2. Verify a `CDS` RRset whose `RRSIG` fails validation against the existing parent `DS` is rejected without modifying parent `DS` records.
   3. Verify a lone signed `CDS 0 0 0 00` triggers deletion of all parent `DS` records, whereas `CDS 0 0 0 00` combined with a normal `CDS` record is rejected as malformed.
   4. Verify an initial bootstrap `CDS` poll requires consistent observation across all child authoritative nameservers before parent `DS` insertion.
+- **Primary Source**: O. Gudmundsson and P. Wouters, *Managing DS Records from the Parent via CDS/CDNSKEY*, RFC 8078 -- https://www.rfc-editor.org/rfc/rfc8078

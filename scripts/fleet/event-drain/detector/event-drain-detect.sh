@@ -18,7 +18,7 @@
 # unconfigured or unreachable the poll is inconclusive: logged,
 # silent, no wake — an undrained queue is never reported as drained.
 set -euo pipefail
-if (( $# )); then
+if (($#)); then
   echo "usage: event-drain-detect.sh (no arguments)" >&2
   exit 2
 fi
@@ -90,7 +90,7 @@ fi
 # the hook's ten-minute timeout and limits retries during outages.
 now=$(date +%s)
 last_wake=$(stat -c %Y "$state_file" 2>/dev/null || echo 0)
-if [ "$due" != "$last" ] || (( now < last_wake || now - last_wake >= 900 )); then
+if [ "$due" != "$last" ] || ((now < last_wake || now - last_wake >= 900)); then
   if [ "${HATCH_HOOK_DRY_RUN:-0}" != "1" ]; then
     tmp=$(mktemp "${state_file}.XXXXXX")
     printf '%s' "$due" >"$tmp"

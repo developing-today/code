@@ -22,8 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 _BCHARS = set(
-    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-    "'()+_,-./:=? "
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'()+_,-./:=? "
 )
 
 
@@ -50,7 +49,9 @@ class Part:
 
     @property
     def content_type(self) -> str:
-        return self.headers.get("content-type", "text/plain").split(";")[0].strip().lower()
+        return (
+            self.headers.get("content-type", "text/plain").split(";")[0].strip().lower()
+        )
 
 
 def _delimiter_kind(body: bytes, pos: int, boundary: bytes) -> str | None:
@@ -114,7 +115,10 @@ def parse_multipart(
     # Locate the first delimiter: at offset 0, or after a CRLF
     # (anything before it is the preamble and is ignored).
     pos: int | None = None
-    if body.startswith(marker) and _delimiter_kind(body, len(marker), marker) is not None:
+    if (
+        body.startswith(marker)
+        and _delimiter_kind(body, len(marker), marker) is not None
+    ):
         pos = 0
     else:
         search = 0

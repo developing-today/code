@@ -12,14 +12,15 @@ Modes mirror the composition boundaries: "embed", "integrate",
 "bridge". A handle derived across any of them is still inside the
 membrane of its ancestor.
 """
+
 MODES = frozenset({"embed", "integrate", "bridge"})
 MAX_HANDLES = 100_000
 
 
 class Membrane:
     def __init__(self):
-        self._parent = {}   # handle -> parent handle or None
-        self._mode = {}     # handle -> boundary mode it crossed
+        self._parent = {}  # handle -> parent handle or None
+        self._mode = {}  # handle -> boundary mode it crossed
         self._revoked = set()
 
     def register(self, handle, parent=None, mode="embed"):
@@ -33,8 +34,7 @@ class Membrane:
             if parent not in self._parent:
                 raise ValueError(f"parent {parent!r} is not registered")
             if not self.is_live(parent):
-                raise ValueError(
-                    f"cannot derive from revoked handle {parent!r}")
+                raise ValueError(f"cannot derive from revoked handle {parent!r}")
             # Cycle check: handle is new, so only self-parentage
             # could cycle; guard anyway for future re-parenting.
             node = parent

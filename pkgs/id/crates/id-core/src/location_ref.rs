@@ -163,7 +163,7 @@ fn object_key(value: impl Into<String>) -> Result<String, LocationError> {
     if value.is_empty() {
         return Err(LocationError::EmptyField { field: "key" });
     }
-    if value.chars().any(|c| c.is_control()) {
+    if value.chars().any(char::is_control) {
         return Err(LocationError::InvalidField {
             field: "key",
             problem: "must not contain control characters",
@@ -186,7 +186,7 @@ fn laptop_path(value: impl Into<String>) -> Result<String, LocationError> {
             problem: "must be an absolute path",
         });
     }
-    if value.chars().any(|c| c.is_control()) {
+    if value.chars().any(char::is_control) {
         return Err(LocationError::InvalidField {
             field: "path",
             problem: "must not contain control characters",
@@ -458,7 +458,7 @@ impl TypedLocator {
                 Ok(Self::Drive(DriveLocator::new(account, file_id, url)?))
             }
             other => Err(LocationError::UnsupportedLocatorKind {
-                tag: other.to_string(),
+                tag: other.to_owned(),
             }),
         }
     }
@@ -537,7 +537,7 @@ impl LocationRef {
         if tenant_scope.trim().is_empty() {
             return Err(LocationError::MissingTenantScope);
         }
-        if tenant_scope.chars().any(|c| c.is_control()) {
+        if tenant_scope.chars().any(char::is_control) {
             return Err(LocationError::InvalidField {
                 field: "tenant_scope",
                 problem: "must not contain control characters",

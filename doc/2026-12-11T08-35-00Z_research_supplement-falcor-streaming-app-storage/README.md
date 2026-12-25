@@ -78,3 +78,10 @@ Track B §6 proposes that apps declare semantic needs (`durability`, `query_patt
 - **S5.** Apache Parquet file format specification (columnar encoding and row groups): <https://parquet.apache.org/docs/file-format/>
 - **S6.** Apache Iceberg table specification (numeric field IDs, schema evolution, snapshot manifests): <https://iceberg.apache.org/spec/>
 - **Repo primary:** `doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md` (§1, §3, §6).
+| Precedent mechanism | Track B counterpart | Verdict for ID |
+| --- | --- | --- |
+| Falcor `$ref` / `$atom` / `$expires` | §3 (`IDEA-0445` / `#7612`) | **Adapt** with bounded range caps and zero-leak unauthorized-path elision |
+| JetStream pull consumers & `MaxAckPending` | §1.2 streaming store port | **Steal** credit/pull backpressure as a mandatory streaming-port invariant |
+| SQLite WAL bounded read transactions | §1.2 local-first hub store | **Steal** explicit read-tx timeouts + periodic `TRUNCATE` checkpoint policy |
+| Parquet + Iceberg field-ID schema evolution | §1.2 cold analytic archive | **Steal** numeric field IDs and background small-file compaction targets |
+| Fail-closed `StorageClass` binding | §6 `id.storage-needs/v1` | **Adapt** fail-closed operator binding with pre-flight shortfall reporting |

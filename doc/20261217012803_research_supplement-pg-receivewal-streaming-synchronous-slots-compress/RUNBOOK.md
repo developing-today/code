@@ -16,12 +16,12 @@ connected standby's `application_name` against
 `synchronous_standby_names`. The commit level then decides what the
 primary waits for:
 
-| `synchronous_commit` | Primary waits for | Safe with `pg_receivewal` matched? |
-| -------------------- | ----------------- | ---------------------------------- |
-| `on` (default) | WAL flushed on the standby | Yes -- with `--synchronous`, the receiver reports flush positions. |
-| `remote_write` | WAL written (not flushed) on the standby OS | Yes. |
-| `remote_apply` | WAL **replayed** on the standby | **No.** `pg_receivewal` never replays, so the apply confirmation never arrives and commits block indefinitely. |
-| `local` / `off` | Nothing remote | Matching is inert. |
+| `synchronous_commit` | Primary waits for                           | Safe with `pg_receivewal` matched?                                                                             |
+| -------------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `on` (default)       | WAL flushed on the standby                  | Yes -- with `--synchronous`, the receiver reports flush positions.                                             |
+| `remote_write`       | WAL written (not flushed) on the standby OS | Yes.                                                                                                           |
+| `remote_apply`       | WAL **replayed** on the standby             | **No.** `pg_receivewal` never replays, so the apply confirmation never arrives and commits block indefinitely. |
+| `local` / `off`      | Nothing remote                              | Matching is inert.                                                                                             |
 
 Rules:
 
@@ -102,6 +102,7 @@ dead archiver now fills `pg_wal` on the primary.
   - `retained_bytes` trending up while `active = true` means the
     archiver is connected but falling behind (archive volume or
     network bound), which `active` alone hides.
+
 - On PostgreSQL 18+, also consider `idle_replication_slot_timeout`
   so a slot whose consumer vanished is eventually dropped rather
   than retained against forever; pair it with the alerting above so

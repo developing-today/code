@@ -45,6 +45,37 @@ def _parser(name):
     )
 
 
+def _job_id_ok(job):
+    # A job id is interpolated into a request path (/jobs/<id>/kill)
+    # and, for poll, into a local offset-file path (<id>.json). A
+    # slash, "?", "#" or ".." would escape both; a leading "-" or
+    # "." reads as an option or a dotfile. Real ids (daemon-issued,
+    # sshfb-<hex>) are plain ASCII tokens: str.isalnum() alone would
+    # admit Unicode letters/digits (which neither path expects),
+    # and an unbounded id overflows the offset filename long before
+    # it names a job.
+    return (
+        0 < len(job) <= 128
+        and job.isascii()
+        and job[0].isalnum()
+        and ".." not in job
+        and all(ch.isalnum() or ch in "._-" for ch in job)
+    )
+
+
+def _visible(s):
+    # A path/command made only of whitespace, controls, or BiDi
+    # formatting (U+202A-202E, U+2066-2069) passes a strip() check
+    # yet names nothing a human can see or type back: downstream it
+    # is a directory/file/command that cannot be the intended one.
+    return any(
+        not ch.isspace()
+        and not (ord(ch) < 32 or ord(ch) == 127)
+        and not (0x202A <= ord(ch) <= 0x202E or 0x2066 <= ord(ch) <= 0x2069)
+        for ch in s
+    )
+
+
 def validate(argv):
     """Strict full CLI declaration; return legacy-compatible spelling."""
     root = _parser("")
@@ -66,9 +97,12 @@ def validate(argv):
             ap.error("no command given (use -- cmd...)")
         if not 1 <= opts.timeout <= 86400:
             ap.error("--timeout must be 1..86400")
-        if opts.cwd is not None and not opts.cwd.strip():
-            ap.error("--cwd must not be empty")
-        if not rest[i + 1].strip():
+        if opts.cwd is not None and (
+            not _visible(opts.cwd)
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in opts.cwd)
+        ):
+            ap.error("--cwd must not be empty or contain controls")
+        if not _visible(rest[i + 1]):
             ap.error("command must not be empty")
     elif sub == "fetch":
         ap.add_argument("--chunk", type=int, default=1 << 20)
@@ -77,8 +111,12 @@ def validate(argv):
         opts = ap.parse_args(rest)
         if not 1 <= opts.chunk <= 1 << 20:
             ap.error("--chunk must be 1..1048576")
-        if not opts.path.strip() or not opts.out.strip():
-            ap.error("fetch path and out must not be empty")
+        if (
+            not _visible(opts.path)
+            or not _visible(opts.out)
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in opts.path + opts.out)
+        ):
+            ap.error("fetch path and out must not be empty or contain controls")
         # Legacy fetch/poll parse manually: normalize --option=value too.
         return [sub, "--chunk", str(opts.chunk), opts.path, opts.out]
     elif sub == "poll":
@@ -87,10 +125,8 @@ def validate(argv):
         opts = ap.parse_args(rest)
         if not 0 <= opts.wait <= 86400:
             ap.error("--wait must be 0..86400")
-        if not opts.job.strip() or any(
-            ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in opts.job
-        ):
-            ap.error("job must be a single token without whitespace or controls")
+        if not _job_id_ok(opts.job):
+            ap.error("job must be a plain job id (letters, digits, ._- )")
         return [sub, opts.job, "--wait", str(opts.wait)]
     else:
         if sub == "kill":
@@ -98,14 +134,26 @@ def validate(argv):
         elif sub == "exec-batch":
             ap.add_argument("file")
         opts = ap.parse_args(rest)
-        if sub in ("kill", "exec-batch") and not (
-            (getattr(opts, "job", None) or getattr(opts, "file", None) or "").strip()
+        if sub in ("kill", "exec-batch") and not _visible(
+            getattr(opts, "job", None) or getattr(opts, "file", None) or ""
         ):
             ap.error(f"{sub} argument must not be empty")
-        if sub == "kill" and any(
-            ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in opts.job
+        if sub == "exec-batch" and any(
+            ord(ch) < 32 or ord(ch) == 127 for ch in opts.file
         ):
-            ap.error("job must be a single token without whitespace or controls")
+            ap.error("exec-batch file must not contain controls")
+        if sub == "kill" and not _job_id_ok(opts.job):
+            ap.error("job must be a plain job id (letters, digits, ._- )")
+        # Normalize like poll/fetch: argparse accepts a "--"
+        # separator ("kill -- JOB", "exec-batch -- FILE"), but the
+        # legacy transport reads rest[0] verbatim, so forwarding
+        # the original spelling would kill job "--" or read a
+        # file named "--" instead of the validated argument.
+        if sub == "kill":
+            return [sub, opts.job]
+        if sub == "exec-batch":
+            return [sub, opts.file]
+        return [sub]
     return list(argv)
 
 
@@ -184,8 +232,13 @@ def select_main():
     argv = sys.argv[1:]
     legacy_argv = validate(argv)
     binary = shutil.which("fleet")
-    if binary:
-        binary = os.path.abspath(binary)
+    if binary and not os.path.isabs(binary):
+        # A relative PATH entry ("." or "bin") resolves against the
+        # caller's cwd: probing/exec'ing that fleet would run whatever
+        # binary the current directory happens to contain. Only an
+        # absolute PATH entry names the installed fleet; otherwise
+        # fall through to the legacy transport.
+        binary = None
     if binary and probe(binary):
         try:
             # Process replacement preserves stdin/stdout/stderr, env, signals,

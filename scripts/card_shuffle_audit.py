@@ -12,6 +12,7 @@ an audit, not a gate -- the remaining games (Canasta, Hanabi,
 Mexican Train, Set, Spider Solitaire) deal differently and are
 tracked on #26157.
 """
+
 import os
 import re
 import sys

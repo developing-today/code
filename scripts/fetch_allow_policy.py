@@ -11,13 +11,20 @@ A rule is a dict: {"host": "api.example.com", "port": 443 (opt),
 "schemes": ["https"], "methods": ["GET"], "path_prefix": "/v1/",
 "max_bytes": int, "ttl_seconds": int}.
 """
+
 import ipaddress
 from urllib.parse import urlsplit
 
-CREDENTIAL_HEADERS = frozenset({
-    "authorization", "cookie", "proxy-authorization", "x-api-key",
-    "x-auth-token", "api-key",
-})
+CREDENTIAL_HEADERS = frozenset(
+    {
+        "authorization",
+        "cookie",
+        "proxy-authorization",
+        "x-api-key",
+        "x-auth-token",
+        "api-key",
+    }
+)
 MAX_BYTES_CAP = 256 * 1024 * 1024
 MAX_REDIRECTS = 5
 _METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"})
@@ -29,8 +36,7 @@ def validate_rule(rule):
     if not host or "*" in host or "/" in host or ":" in host:
         findings.append("host must be one exact hostname, no wildcard")
     port = rule.get("port")
-    if port is not None and not (isinstance(port, int)
-                                 and 1 <= port <= 65535):
+    if port is not None and not (isinstance(port, int) and 1 <= port <= 65535):
         findings.append("port must be in 1..65535")
     schemes = rule.get("schemes") or []
     if not schemes or not set(schemes) <= {"https", "http"}:
@@ -42,8 +48,11 @@ def validate_rule(rule):
     if not prefix.startswith("/") or ".." in prefix.split("/"):
         findings.append("path_prefix must be absolute, no dot segments")
     max_bytes = rule.get("max_bytes")
-    if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) \
-            or not 1 <= max_bytes <= MAX_BYTES_CAP:
+    if (
+        not isinstance(max_bytes, int)
+        or isinstance(max_bytes, bool)
+        or not 1 <= max_bytes <= MAX_BYTES_CAP
+    ):
         findings.append(f"max_bytes must be an int in 1..{MAX_BYTES_CAP}")
     ttl = rule.get("ttl_seconds")
     if not isinstance(ttl, int) or isinstance(ttl, bool) or ttl < 0:
@@ -56,19 +65,24 @@ def _ip_is_public(text):
         ip = ipaddress.ip_address(text)
     except ValueError:
         return None  # not an IP literal; DNS result checked by caller
-    return not (ip.is_private or ip.is_loopback or ip.is_link_local
-                or ip.is_multicast or ip.is_reserved
-                or ip.is_unspecified)
+    return not (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
 
 
 def strip_credentials(headers):
     """Return headers with every credential header removed."""
-    return {k: v for k, v in headers.items()
-            if k.lower() not in CREDENTIAL_HEADERS}
+    return {k: v for k, v in headers.items() if k.lower() not in CREDENTIAL_HEADERS}
 
 
-def evaluate(rules, url, method="GET", headers=None,
-             resolved_ips=(), content_length=None):
+def evaluate(
+    rules, url, method="GET", headers=None, resolved_ips=(), content_length=None
+):
     """Decide one hop. Returns (allowed, reasons, safe_headers)."""
     reasons = []
     parts = urlsplit(url)
@@ -102,8 +116,7 @@ def evaluate(rules, url, method="GET", headers=None,
         break
     if matched is None:
         reasons.append("no fetch_allow rule matches host/scheme/method/path")
-    elif content_length is not None \
-            and content_length > matched["max_bytes"]:
+    elif content_length is not None and content_length > matched["max_bytes"]:
         reasons.append("content_length exceeds rule max_bytes")
     safe = strip_credentials(headers or {})
     return (not reasons, reasons, safe)
@@ -130,14 +143,25 @@ def is_fresh(rule, age_seconds):
 
 
 def main():
-    rules = [{"host": "api.example.com", "port": 443,
-              "schemes": ["https"], "methods": ["GET"],
-              "path_prefix": "/v1/", "max_bytes": 1_000_000,
-              "ttl_seconds": 300}]
+    rules = [
+        {
+            "host": "api.example.com",
+            "port": 443,
+            "schemes": ["https"],
+            "methods": ["GET"],
+            "path_prefix": "/v1/",
+            "max_bytes": 1_000_000,
+            "ttl_seconds": 300,
+        }
+    ]
     ok, reasons, safe = evaluate(
-        rules, "https://api.example.com/v1/items", "GET",
+        rules,
+        "https://api.example.com/v1/items",
+        "GET",
         {"Authorization": "Bearer x", "Accept": "application/json"},
-        resolved_ips=["93.184.216.34"], content_length=42)
+        resolved_ips=["93.184.216.34"],
+        content_length=42,
+    )
     assert ok and reasons == [] and "Authorization" not in safe
     assert is_fresh(rules[0], 300) and not is_fresh(rules[0], 301)
     print("fetch_allow policy core OK")

@@ -73,7 +73,7 @@ latency incident.
 `--analyze-in-stages` runs `ANALYZE` only, in stages of increasing
 statistics target, so a cluster with no statistics gets usable
 plans fast and refines them. On a cluster that already has good
-statistics, the early low-target stages transiently *replace* good
+statistics, the early low-target stages transiently _replace_ good
 histograms with coarse ones and can regress plans until the final
 stage completes.
 

@@ -67,3 +67,9 @@ Key rule from `std::mem::ManuallyDrop`:
   https://doc.rust-lang.org/beta/std/mem/struct.ManuallyDrop.html
 - Rust Core Source -- `core/mem/manually_drop.rs`:
   https://doc.rust-lang.org/src/core/mem/manually_drop.rs.html
+| Construct | Guaranteed Rust Drop Order | Design Guidance |
+| --- | --- | --- |
+| **Local variables in a block** | Reverse order of declaration (LIFO) | Later locals can safely borrow from earlier locals in the same scope |
+| **Struct & tuple fields** | **Declaration order** (top to bottom), *after* the struct's own `Drop::drop(&mut self)` body runs | Place dependent child handles *before* their parent context field so children drop first without `unsafe` |
+| **Arrays & slices** | Element index `0` to `len - 1` | Predictable forward destruction |
+| **`ManuallyDrop<T>`** | Compiler never calls `T`'s destructor automatically; zero-cost wrapper with identical layout and bit validity to `T` | Use only when explicit `unsafe` ownership transfer (`ManuallyDrop::take` / `drop`) or union storage is strictly required |

@@ -682,7 +682,7 @@ mod tests {
                 epoch: 1,
                 sequence: 1,
             }],
-            (1, "feed-entry-99999999".to_string()),
+            (1, "feed-entry-99999999".to_owned()),
             10_000,
         );
         assert_eq!(

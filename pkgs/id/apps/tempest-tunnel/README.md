@@ -4,7 +4,7 @@ Pure fixed-timestep geometric tunnel-web rim shooter built for `roc-world`, `roc
 
 ## Features
 
-- **3 Geometric Web Shapes Across 5 Waves:** `CIRCLE` (12 lanes, closed), `SQUARE` (12 lanes, closed), and `V-WING` (9 lanes, open), cycling with deterministic spawn tables per web shape.
+- **3 Geometric Web Shapes Across 5 Campaign Waves + Endless Continue:** `CIRCLE` (12 lanes, closed), `SQUARE` (12 lanes, closed), and `V-WING` (9 lanes, open), cycling with deterministic spawn tables per web shape. Clearing web 5 wins; `c`/`continue` deals web 6 and the tunnel keeps escalating (extra life every fifth web, max nine), with kill notices naming each climber down.
 - **Lane-Indexed Enemies:** `Flipper` (climbs toward rim and flips into adjacent lanes), `Tanker` (splits into two flippers when destroyed above the rim), and `Spiker` (extends spikes down its lane).
 - **Superzapper & Wave Warp:** Fire bolts down lanes (`x`), trigger the per-wave superzapper (`z`) to clear active foes (recharged on wave clear), and warp forward to the next web on clear.
 - **Difficulty & Engine Limits:** Starts on Normal (`2`, 3 lives); Easy (`1`) grants 4 lives and Hard (`3`) grants 2 lives. Bounded simulation caps: `max_waves = 5`, `max_depth = 8`, `max_bolts = 8`, `max_enemies = 20`, `max_ebolts = 12`, `max_tick = 1000000`, and `max_rng_draws = 1000000000000`.
@@ -12,9 +12,11 @@ Pure fixed-timestep geometric tunnel-web rim shooter built for `roc-world`, `roc
 
 ## Controls
 
-- `a` / `left` / `d` / `right`: Move claw along the rim (wraps on closed webs, clamps on open webs).
-- `x` / `fire`: Fire a bolt down the current lane.
+- `a` / `left` / `j` / `d` / `right` / `l` (either case): Move claw along the rim (wraps on closed webs, clamps on open webs).
+- `x` / `f` / `fire`: Fire a bolt down the current lane.
 - `z` / `zap` / `zapper`: Trigger superzapper (once per wave).
+- `p` / `P` / `pause`: Toggle pause/resume during active play (freezes ticks, `step <n>`, movement, firing, zapper, and difficulty changes; persisted as `phase_c = 3` in `TT1`).
+- `c` / `continue`: After clearing web 5, continue into endless webs.
 - `tick` / `wait` / `.` / `step <n>`: Advance simulation by 1 or `n` fixed ticks (`step <n>` accepts `1 <= n <= 500`; out-of-range values are no-ops).
 - `v` / `diff`: Cycle difficulty (`2` Normal -> `3` Hard -> `1` Easy -> `2`) before tick 1.
 - `reset`: Restart on the current seed and difficulty.
@@ -31,7 +33,7 @@ Pure fixed-timestep geometric tunnel-web rim shooter built for `roc-world`, `roc
 
 - **App:** `id = "tempest-tunnel"`, `version = "0.1.0"`, `kind = "roc-world"`, `source = "program/"`.
 - **Web interface:** `mode = "adapter"`, `route = "/tempest-tunnel"`, `wasm_bundle = "web/tempest-tunnel-web.wasm"`.
-- **Platforms & capabilities:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`wants = |_m| "{}"` in `game/Game.roc`; 31 inline `expect` checks).
+- **Platforms & capabilities:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`wants = |_m| "{}"` in `game/Game.roc`; 33 inline `expect` checks).
 - **Adapters:** `game/Game.roc` + `game/main.roc` (pure core), `program/main.roc` (`roc-world`), `web/main.roc` + `web/build.sh` (`roc-web-wasm`), `stdio/main.roc` + `stdio/build.sh` (`roc-stdio`).
 
 ## Hosts and checks

@@ -22,14 +22,17 @@ def place_copyset(nodes, *, copies, graylist=(), blacklist=()):
     healthy nodes cannot fill distinct domains. Returns
     (copyset, wave) where wave 1 = healthy only, 2 = graylist used.
     """
-    healthy = [n for n in nodes if n["name"] not in blacklist and n["name"] not in graylist]
+    healthy = [
+        n for n in nodes if n["name"] not in blacklist and n["name"] not in graylist
+    ]
     gray = [n for n in nodes if n["name"] in graylist and n["name"] not in blacklist]
     for wave, pool in ((1, healthy), (2, healthy + gray)):
         chosen, domains = [], set()
         for n in pool:
             if n["domain"] in domains:
                 continue
-            chosen.append(n["name"]); domains.add(n["domain"])
+            chosen.append(n["name"])
+            domains.add(n["domain"])
             if len(chosen) == copies:
                 return chosen, wave
     return None, 0

@@ -30,3 +30,4 @@
   2. Verify `sepgsql.permissive` cannot be altered at runtime via `SET` or `ALTER SYSTEM` reload (requires server restart).
   3. Verify direct DML against `pg_catalog` tables and direct access to TOAST tables are denied even for a PostgreSQL superuser when `sepgsql` is enforcing.
   4. Verify `sepgsql_setcon(...)` succeeds only for policy-permitted domain transitions and fails cleanly without altering `sepgsql_getcon()` when denied by SELinux policy.
+- **Primary Source**: PostgreSQL Documentation, *F.42. `sepgsql` -- SELinux-, label-based mandatory access control (MAC) security module* -- https://www.postgresql.org/docs/current/sepgsql.html

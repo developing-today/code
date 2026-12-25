@@ -74,7 +74,9 @@ def validate_encoded_word(word: str) -> list[str]:
                 index += 3
                 continue
             if char == "?" or not (33 <= ord(char) <= 126):
-                findings.append(f"Q-encoded text has illegal character {char!r}: {word!r}")
+                findings.append(
+                    f"Q-encoded text has illegal character {char!r}: {word!r}"
+                )
                 break
             index += 1
     return findings
@@ -112,9 +114,7 @@ def _q_encode_chunk(data: bytes) -> str:
     return "".join(out)
 
 
-def encode_header_text(
-    text: str, charset: str = "utf-8", encoding: str = "B"
-) -> str:
+def encode_header_text(text: str, charset: str = "utf-8", encoding: str = "B") -> str:
     """Encode header text as encoded-words of at most 75 chars each.
 
     Plain printable ASCII with no specials is returned unchanged.
@@ -123,8 +123,9 @@ def encode_header_text(
     Raises ValueError on double-encoding attempts.
     """
     if find_encoded_words(text):
-        raise ValueError("refusing to double-encode text that already "
-                         "contains an encoded-word")
+        raise ValueError(
+            "refusing to double-encode text that already contains an encoded-word"
+        )
     encoding = encoding.upper()
     if encoding not in ("B", "Q"):
         raise ValueError(f"encoding must be B or Q, got {encoding!r}")

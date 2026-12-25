@@ -4,7 +4,7 @@ set -euo pipefail
 # Anchor on the resolved script path (#24251): invoking through a
 # symlink must install this tree's payload/units, never a decoy tree's.
 script_path="$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null)" || script_path=""
-if [[ -z "$script_path" ]]; then
+if [[ -z $script_path ]]; then
   printf 'cargo-target-janitor: cannot resolve script path\n' >&2
   exit 1
 fi

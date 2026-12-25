@@ -22,13 +22,13 @@ YAML-to-JSON step):
 ``lint_manifest(doc)`` is pure; the CLI scans JSON files (a single
 object or a ``List``) and exits 1 on any finding.
 """
+
 import json
 import sys
 from pathlib import Path
 
 SYSTEM_NAMESPACES = {"kube-system", "kube-public", "kube-node-lease"}
-WORKLOAD_KINDS = {"Pod", "Deployment", "StatefulSet", "DaemonSet",
-                  "Job", "CronJob"}
+WORKLOAD_KINDS = {"Pod", "Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"}
 
 
 def pod_spec(doc):
@@ -37,14 +37,13 @@ def pod_spec(doc):
     if kind == "Pod":
         return spec
     if kind == "CronJob":
-        template = ((spec.get("jobTemplate") or {}).get("spec") or {})
-        return ((template.get("template") or {}).get("spec") or {})
-    return ((spec.get("template") or {}).get("spec") or {})
+        template = (spec.get("jobTemplate") or {}).get("spec") or {}
+        return (template.get("template") or {}).get("spec") or {}
+    return (spec.get("template") or {}).get("spec") or {}
 
 
 def is_wildcard(toleration):
-    return (toleration.get("operator", "Equal") == "Exists"
-            and not toleration.get("key"))
+    return toleration.get("operator", "Equal") == "Exists" and not toleration.get("key")
 
 
 def lint_manifest(doc):
@@ -63,18 +62,20 @@ def lint_manifest(doc):
             findings.append(
                 "%s %s/%s: wildcard toleration (Exists, no key) on a "
                 "non-system workload tolerates every taint (#27321)"
-                % (kind, namespace, name))
-        if (kind == "StatefulSet" and effect == "NoExecute"
-                and seconds is None):
+                % (kind, namespace, name)
+            )
+        if kind == "StatefulSet" and effect == "NoExecute" and seconds is None:
             findings.append(
                 "%s %s/%s: NoExecute toleration without explicit "
                 "tolerationSeconds; pod would never be evicted for "
-                "this taint (#27321)" % (kind, namespace, name))
+                "this taint (#27321)" % (kind, namespace, name)
+            )
         if seconds is not None and effect != "NoExecute":
             findings.append(
                 "%s %s/%s: tolerationSeconds set on effect %r; the "
                 "field only applies to NoExecute (#27321)"
-                % (kind, namespace, name, effect))
+                % (kind, namespace, name, effect)
+            )
     return findings
 
 
@@ -90,14 +91,14 @@ def lint_document(doc):
 def main(argv):
     findings = []
     for arg in argv[1:]:
-        for path in sorted(Path(arg).rglob("*.json")) \
-                if Path(arg).is_dir() else [Path(arg)]:
+        for path in (
+            sorted(Path(arg).rglob("*.json")) if Path(arg).is_dir() else [Path(arg)]
+        ):
             try:
                 doc = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            findings.extend(
-                "%s: %s" % (path, f) for f in lint_document(doc))
+            findings.extend("%s: %s" % (path, f) for f in lint_document(doc))
     for finding in findings:
         print(finding)
     print("count toleration_findings=%d" % len(findings))

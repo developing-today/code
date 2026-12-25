@@ -51,7 +51,23 @@ const validPoint=q=>Number.isFinite(q?.x)&&Number.isFinite(q.y)&&
   (q.y<220 ? q.x>=-WAREHOUSE_HALF_W&&q.x<=WAREHOUSE_W*2**31&&q.y>=-WAREHOUSE_H*2**31 :
     q.x>=-1460&&q.x<=3072&&q.y<=5336)
 // Keep a bounded journal independent of the size of one WebSocket message.
-const journalLimit=1024, replayBatch=128
+// At most 24 receipts for a full journal, below the 35-token socket burst.
+const journalLimit=3072, replayBatch=128
+
+// Only an unsent point may be extended. Preserve direction changes, jumps
+// and idle boundaries, and never merge into a possibly committed receipt.
+function extendStep(start,tail,next){
+  if(!start||tail.jump||next.jump||start.jump||tail.ms+next.ms>750)return false
+  const ax=tail.x-start.x,ay=tail.y-start.y,bx=next.x-tail.x,by=next.y-tail.y
+  return ax*bx+ay*by>0 && Math.abs(ax*by-ay*bx)<=.002*Math.hypot(ax,ay)*Math.hypot(bx,by)
+}
+
+// A transient identity lock may checkpoint movement for the same verified
+// owner. It cannot replace cached room, peer or fixture data.
+export function movementOnly(old,update){
+  if(!update?.motion?.actor||old?.motion?.actor!==update.motion.actor)return null
+  return {...old,anchor:update.anchor,motion:update.motion}
+}
 function restorePoints(anchor,points) {
   if(!validPoint(anchor)||!Array.isArray(points)||points.length>journalLimit)return null
   const clean=[]
@@ -167,8 +183,7 @@ export function connect(api,route=null) {
     // destination until its receipt. Never persist it as a confirmed origin.
     const hold=overflow||!!recovering||(anchor!==confirmed&&pending.length>0)
     const motion={actor,points:hold?[]:pending,hold}
-    api.save('room.v1',{anchor:confirmed,state,people:stills(),motion})
-    dirty=false
+    dirty=api.save('room.v1',{anchor:confirmed,state,people:stills(),motion})===false
   }
   function checkpoint(){
     if(!online()&&!checking)pose()
@@ -250,6 +265,7 @@ export function connect(api,route=null) {
   const shop=privateLink('shop',online,send,'Connection lost. Check your shop receipts before retrying.')
   const stationPages=privateLink('freight-page',online,send,'Reconnect to load older stops.')
   const friendsClient=privateLink('friends',online,send,'Connection lost. Reconnect to manage friends.')
+  const chatLogClient=privateLink('chat-log',online,send,'Connection lost. Reconnect to view chat logs.')
   let admitted=!route,finishAdmission
   const admission=new Promise(resolve=>{finishAdmission=resolve;if(!route)resolve(true)})
   function denyRoom(reason=''){
@@ -301,6 +317,7 @@ export function connect(api,route=null) {
     ready=false
     mail.clear()
     safety.clear()
+    chatLogClient.clear()
     link.clear()
     shop.clear()
     friendsClient.clear()
@@ -367,16 +384,39 @@ export function connect(api,route=null) {
     drunk:Math.round((p.drunk||0)*10)/10,jump:Math.round(p.jump||0),
     ...(typeof p.scaleClass==='string'&&SCALE_CLASSES.has(p.scaleClass)?{scaleClass:p.scaleClass}:{}),
   })
-  function pose() {
+  let draft=null,fullNotice=false
+  // Feet move by whole animation frames, and a pose can be sent well after
+  // the timestamp of its frame. Start the next sample at the frame that last
+  // moved them, or a late frame makes an honest sprint look over the limit.
+  const stepped=now=>Math.min(now,api.frameTime?.()??now)
+  function pose(frameSeconds) {
     if(riding||recovering||closed||restoring) return
-    const now=performance.now(),ms=now-last
-    last=now
+    const frame=Number.isFinite(frameSeconds)&&!online()
+    const now=performance.now(),ms=Math.max(0,now-last,frame?Math.min(.05,frameSeconds)*1000:0)
     const tail=pending.at(-1)??anchor
     const moved=tail.x!==p.x||tail.y!==p.y
     if(moved) {
       dirty=true
-      if(pending.length>=journalLimit) overflow=true
-      else pending.push({x:p.x,y:p.y,ms,n:++n,...(p.jump>0?{jump:Math.round(p.jump)}:{})})
+      last=frame?now:stepped(now)
+      const point={x:p.x,y:p.y,ms,n:n+1,...(p.jump>0?{jump:Math.round(p.jump)}:{})}
+      if(frame&&tail===draft&&extendStep(pending.at(-2)??anchor,tail,point)){
+        Object.assign(tail,{x:p.x,y:p.y,ms:tail.ms+ms})
+      }else if(pending.length>=journalLimit){
+        if(frame){
+          // Stop at the recorded step instead of discarding the whole walk.
+          p.x=tail.x
+          p.y=tail.y
+          p.moving=false
+          if(!fullNotice)api.say('Offline route full · reconnect to keep walking')
+          fullNotice=true
+          return
+        }
+        overflow=true
+      }else{
+        pending.push(point)
+        n=point.n
+        draft=frame?point:null
+      }
     }
     if(!online()) return
     if(overflow) return reset(anchor)
@@ -404,6 +444,8 @@ export function connect(api,route=null) {
     dirty=true
   }
   function verifyPending() {
+    draft=null
+    fullNotice=false
     const points=pending.slice(0,replayBatch)
     const packet={type:'pose',...profile(),points,catchUp:true,more:pending.length>points.length}
     if(packet.more){delete packet.seat;delete packet.seatRequest;packet.emote=''}
@@ -434,7 +476,7 @@ export function connect(api,route=null) {
       recovering=null
       thaw()
       persist()
-      last=performance.now()
+      last=stepped(performance.now())
       previous=''
       // Push profile immediately after confirmation so the server doesn't keep
       // displaying 'Visitor' until the next movement tick (#27722).
@@ -490,6 +532,8 @@ export function connect(api,route=null) {
       if(m.blocks)dirty=true
       return safety.receive(m)
     }
+    if(m.type==='chat-log')return chatLogClient.receive(m)
+    if(m.type==='chat-blocked')return api.chatBlocked?.(m.seq)
     if(m.type==='subscribed'){
       if(m.error)lastSentInterest=''
       else if(Array.isArray(m.people)&&online()){
@@ -511,6 +555,9 @@ export function connect(api,route=null) {
         return
       }
       if(!link.welcome(m))return denyRoom()
+      // A welcome can race the next 150 ms network tick. Include that
+      // last partial step before comparing our trace to the server anchor.
+      if(admitted&&!ready&&!recovering)pose()
       admitted=true
       finishAdmission(true)
       attached=m.player.id
@@ -534,12 +581,11 @@ export function connect(api,route=null) {
       else if(currentInterest!==null)lastSentInterest=JSON.stringify(currentInterest)
       if(recovering)return reset(initial)
       if(overflow||(!same&&!committed&&pending.length)) return reset(initial)
-      const waiting=pending.length
       acknowledge(initial)
       if(pending.length)return verifyPending()
       Object.assign(p,{x:initial.x,y:initial.y})
       thaw()
-      if(waiting)persist()
+      persist()
       return
     }
     if(m.type==='recover') return reset(m)
@@ -580,6 +626,7 @@ export function connect(api,route=null) {
   function disconnected() {
     link.clear()
     safety.clear()
+    chatLogClient.clear()
     shop.clear()
     friendsClient.clear()
     stationPages.clear()
@@ -721,5 +768,6 @@ export function connect(api,route=null) {
     // Additive Batch B3 APIs (never break main.mjs or existing 19 keys):
     shop:guarded(shop.request),friends:guarded(friendsClient.request),
     subscribe,syncState,fixtureStates,achievements,displayAchievement,confirmed:readConfirmed,
+    chatLog:guarded(chatLogClient.request),
   }
 }

@@ -192,6 +192,67 @@ Debounce := {}.{
             }
         }
     }
+
+    ## True when no trailing-edge timer is currently armed.
+    is_idle : State -> Bool
+    is_idle = |state| !is_armed(state)
+
+    ## Monotonic time elapsed past the debounce deadline at `now`, or `Overdue(0)` when not yet due.
+    overdue_by : State, U64 -> [Idle, Overdue(U64)]
+    overdue_by = |state, now| match state {
+        State.Idle => Idle
+        State.Armed(started, delay) => {
+            if now <= started {
+                Overdue(0)
+            } else {
+                done = now - started
+                if done > delay { Overdue(done - delay) } else { Overdue(0) }
+            }
+        }
+    }
+
+    ## Arm at `now` targeting an absolute `target_deadline` (delay clamps to 0 if `target_deadline <= now`).
+    arm_at_deadline : U64, U64 -> State
+    arm_at_deadline = |now, target_deadline| {
+        delay = if target_deadline > now { target_deadline - now } else { 0 }
+        State.Armed(now, delay)
+    }
+
+    ## Update the delay of an already-armed schedule while preserving its start time; Idle stays Idle.
+    reschedule_if_armed : State, U64 -> State
+    reschedule_if_armed = |state, delay| match state {
+        State.Idle => State.Idle
+        State.Armed(started, _) => State.Armed(started, delay)
+    }
+
+    ## Arm at `(now, delay)` when idle, or keep whichever schedule has the earlier saturating deadline.
+    arm_earliest : State, U64, U64 -> State
+    arm_earliest = |state, now, delay| match state {
+        State.Idle => State.Armed(now, delay)
+        State.Armed(started, current_delay) => {
+            cur_dl = if started > 18446744073709551615 - current_delay { 18446744073709551615 } else { started + current_delay }
+            new_dl = if now > 18446744073709551615 - delay { 18446744073709551615 } else { now + delay }
+            if new_dl < cur_dl { State.Armed(now, delay) } else { state }
+        }
+    }
+
+    ## Arm at `(now, delay)` when idle, or keep whichever schedule has the later saturating deadline.
+    arm_latest : State, U64, U64 -> State
+    arm_latest = |state, now, delay| match state {
+        State.Idle => State.Armed(now, delay)
+        State.Armed(started, current_delay) => {
+            cur_dl = if started > 18446744073709551615 - current_delay { 18446744073709551615 } else { started + current_delay }
+            new_dl = if now > 18446744073709551615 - delay { 18446744073709551615 } else { now + delay }
+            if new_dl > cur_dl { State.Armed(now, delay) } else { state }
+        }
+    }
+
+    ## True when armed and at least `threshold` monotonic ticks have elapsed since `started`.
+    has_elapsed : State, U64, U64 -> Bool
+    has_elapsed = |state, now, threshold| match state {
+        State.Idle => Bool.False
+        State.Armed(started, _) => now >= started and now - started >= threshold
+    }
 }
 
 expect !Debounce.is_armed(Debounce.idle) and !Debounce.is_due(Debounce.idle, 100)
@@ -308,3 +369,41 @@ expect {
         and !early.fire and Debounce.deadline(early.state) == Ok(75)
         and due.fire and Debounce.deadline(due.state) == Ok(105)
 }
+
+expect Debounce.is_idle(Debounce.idle)
+expect !Debounce.is_idle(Debounce.arm(10, 5))
+expect Debounce.overdue_by(Debounce.idle, 100) == Idle
+expect Debounce.overdue_by(Debounce.arm(50, 25), 40) == Overdue(0)
+expect Debounce.overdue_by(Debounce.arm(50, 25), 75) == Overdue(0)
+expect Debounce.overdue_by(Debounce.arm(50, 25), 90) == Overdue(15)
+expect {
+    future = Debounce.arm_at_deadline(50, 85)
+    past = Debounce.arm_at_deadline(50, 30)
+    Debounce.deadline(future) == Ok(85) and Debounce.delay_of(past) == Ok(0)
+}
+expect {
+    updated = Debounce.reschedule_if_armed(Debounce.arm(50, 25), 40)
+    Debounce.deadline(updated) == Ok(90)
+        and Debounce.is_idle(Debounce.reschedule_if_armed(Debounce.idle, 40))
+}
+
+expect {
+    from_idle = Debounce.arm_earliest(Debounce.idle, 50, 30)
+    sooner = Debounce.arm_earliest(from_idle, 55, 10)
+    later_ignored = Debounce.arm_earliest(sooner, 60, 40)
+    Debounce.deadline(from_idle) == Ok(80)
+        and Debounce.deadline(sooner) == Ok(65)
+        and Debounce.deadline(later_ignored) == Ok(65)
+}
+expect {
+    from_idle = Debounce.arm_latest(Debounce.idle, 50, 30)
+    sooner_ignored = Debounce.arm_latest(from_idle, 55, 10)
+    later = Debounce.arm_latest(sooner_ignored, 60, 40)
+    Debounce.deadline(from_idle) == Ok(80)
+        and Debounce.deadline(sooner_ignored) == Ok(80)
+        and Debounce.deadline(later) == Ok(100)
+}
+expect !Debounce.has_elapsed(Debounce.idle, 100, 0)
+expect !Debounce.has_elapsed(Debounce.arm(50, 25), 40, 0)
+expect Debounce.has_elapsed(Debounce.arm(50, 25), 65, 15)
+expect !Debounce.has_elapsed(Debounce.arm(50, 25), 64, 15)

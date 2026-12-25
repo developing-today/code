@@ -9,6 +9,7 @@ Receiver-side state machine for the three named behaviours:
 - ``setErrs`` scope is strict: errors may only reference jtis in the
   ack set of the same request, with known error codes.
 """
+
 from __future__ import annotations
 
 import sys
@@ -24,9 +25,9 @@ KNOWN_SET_ERRS = {
 
 class PollReceiver:
     def __init__(self) -> None:
-        self._pending: list[str] = []      # jtis delivered, unacked
-        self._acked: set[str] = set()      # jtis ever acked
-        self._processed: list[str] = []    # jtis actually processed
+        self._pending: list[str] = []  # jtis delivered, unacked
+        self._acked: set[str] = set()  # jtis ever acked
+        self._processed: list[str] = []  # jtis actually processed
 
     def deliver(self, jtis: list[str]) -> list[str]:
         """Deliver SETs; returns jtis newly processed (dupes skipped)."""
@@ -39,16 +40,16 @@ class PollReceiver:
             fresh.append(jti)
         return fresh
 
-    def poll(self, max_events: int, ack: list[str],
-             set_errs: dict[str, str] | None = None) -> dict:
+    def poll(
+        self, max_events: int, ack: list[str], set_errs: dict[str, str] | None = None
+    ) -> dict:
         """One poll request. maxEvents=0 drains without new delivery."""
         if max_events < 0:
             raise ValueError("maxEvents must be >= 0")
         set_errs = set_errs or {}
         for jti, code in set_errs.items():
             if jti not in ack:
-                raise ValueError(
-                    f"setErrs references {jti!r} outside the ack set")
+                raise ValueError(f"setErrs references {jti!r} outside the ack set")
             if code not in KNOWN_SET_ERRS:
                 raise ValueError(f"unknown setErrs code {code!r}")
         for jti in ack:

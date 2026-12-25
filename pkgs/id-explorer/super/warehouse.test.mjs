@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {warehouse,address,directory,replayTrip,WAREHOUSE_W,WAREHOUSE_H,dot,layoutForStation,walkInDirectory,pickRandomCabinetStation} from './tube.mjs'
+import {nearestOutlet,readStop,warehouse,address,directory,replayTrip,WAREHOUSE_W,WAREHOUSE_H,dot,layoutForStation,walkInDirectory,pickRandomCabinetStation} from './tube.mjs'
 import {CABINET_REGISTRY} from './cabinet-registry.mjs'
 import {destination} from './world.mjs'
 import {gap} from './play.mjs'
@@ -40,7 +40,8 @@ function station(t,storage=new Map()) {
     panel:()=>{close();search.value='';opened++;return panel},onClose:fn=>{cleanup=fn}
   }
   let floor=warehouse(api)
-  const find=kind=>floor.objects(player.x,player.y).find(o=>o.kind===kind)
+  const find=kind=>floor.objects(player.x,player.y).filter(o=>o.kind===kind)
+    .sort((a,b)=>Math.hypot(a.x-player.x,a.y-player.y)-Math.hypot(b.x-player.x,b.y-player.y))[0]
   function use(kind){const o=find(kind);assert.ok(o,kind);floor.act(o)}
   function put(a,b){x.value=String(a);y.value=String(b);form.oninput()}
   function submit(a=x.value,b=y.value){put(a,b);form.onsubmit({preventDefault(){}})}
@@ -133,15 +134,19 @@ test('S12.6/18/19/21/30/34 • search, copy, shortcut and return without typing 
   m.search.oninput()
   assert.equal(m.rows.length,1)
   m.rows[0].onclick()
-  const target=directory(399)
+  const loc=directory(399)
+  const selected=m.floor.objects(loc.x*W,-loc.y*H).find(o=>o.game?.id==='c399')
+  const target=nearestOutlet(loc,selected)
   assert.equal(m.status.textContent,'Cabinet 399')
   await m.copy.onclick()
-  assert.deepEqual(m.copies,[target.x+','+target.y])
+  assert.deepEqual(readStop(...m.copies[0].split(',')),target)
   m.star.onclick()
   m.reload()
   m.use('tube')
   assert.equal(m.form.hidden,false,'bookmark alone does not unlock the shortcut')
-  m.rows.find(b=>b.textContent.includes('★')).onclick()
+  assert.ok(m.canvas.hidden)
+  assert.deepEqual(readStop(...m.form.elements.slice(0,2).map(el=>el.value)),target)
+  assert.equal(m.rows.length,0)
   m.submit()
   m.advance()
   assert.equal(m.signals.at(-1).phase,'finish')
@@ -153,7 +158,7 @@ test('S12.6/18/19/21/30/34 • search, copy, shortcut and return without typing 
   assert.deepEqual(m.player,local)
   m.reload()
   m.use('tube')
-  assert.ok(m.canvas.hidden&&m.form.hidden)
+  assert.ok(m.canvas.hidden&&!m.form.hidden)
   assert.equal(m.rows.length,1)
   m.rows[0].onclick()
   m.advance()
@@ -264,7 +269,8 @@ test('S12.12–16 • replay oracle observes lift, two turns, hidden approach, g
   assert.equal(capture(3100).angle,Math.PI)
   const hidden=capture(3600)
   assert.equal(hidden.visible,false)
-  assert.ok(hidden.s.x<W*10&&hidden.s.x>W*10-90)
+  assert.ok(capture(3500).s.x<W*10&&capture(3500).s.x>W*10-176)
+  assert.equal(hidden.s.x,W*10)
   assert.ok(capture(4250).rise>capture(4750).rise)
   assert.equal(capture(5050).rise,0)
   assert.equal(replayTrip(rider,6150).ride,null)
@@ -292,6 +298,9 @@ test('S12.22/39 • the portrait renderer receives both identities and subsequen
   assert.deepEqual(icons,[['remote','bb'],['home','aa']])
   Object.assign(m.player,center(4,4))
   m.use('tube')
+  assert.equal(m.status.textContent,'WELCOME')
+  assert.equal(m.canvas.hidden,true)
+  m.use('terminal')
   assert.equal(m.status.textContent,'REGISTERED')
 })
 
@@ -393,7 +402,7 @@ test('ORA-WH-CLEARANCE • #27753 perimeter clearance around terminal, single 3-
   remote={actor:'a2',entries:[{x:0,y:0}],warned:false}
   m2.reload()
   m2.use('tube')
-  assert.ok(m2.canvas.hidden&&m2.form.hidden,'quick mode hides map and form')
+  assert.ok(m2.canvas.hidden&&!m2.form.hidden,'quick mode keeps coordinates but hides the map')
   assert.equal(m2.rows.length,2,'only visited bookmarks appear')
   m2.search.value=dot(b)
   m2.search.oninput()
@@ -464,11 +473,11 @@ test('WAVE5 immutable registry • pinned cabinet entries are unique, frozen, an
   assert.equal(CABINET_REGISTRY[0],'rally')
 })
 
-test('WAVE5 progressive spreading • inner r=0 stays pinned while outer rings spread wider with zero overlaps',t=>{
+test('WAVE5 progressive spreading • outer rings spread wider with zero overlaps',t=>{
   const inner=layoutForStation({x:0,y:1})
   const outer1=layoutForStation({x:4,y:5})
   const outer6=layoutForStation({x:24,y:25})
-  assert.deepEqual(layoutForStation({x:0,y:0}),layoutForStation({x:3,y:0}))
+  assert.notDeepEqual(layoutForStation({x:0,y:0}),layoutForStation({x:3,y:0}))
   const meanRadius=pts=>pts.reduce((s,[x,y])=>s+Math.hypot(x,y),0)/pts.length
   assert.ok(meanRadius(outer1)>meanRadius(inner),'r=1 spreads beyond r=0')
   assert.ok(meanRadius(outer6)>meanRadius(outer1),'r=6 spreads beyond r=1')
@@ -501,4 +510,180 @@ test('WAVE5 per-walk-in single-copy map & random cabinet selector',()=>{
   const pick=pickRandomCabinetStation(cat,()=>0.5)
   assert.equal(pick.game.id,'app-30')
   assert.deepEqual(pick.station,directory(30))
+})
+
+
+test('Warehouse geometry oracle • varied stable bays, wide aisles and accessible approaches from row zero to MAX',t=>{
+  const {floor}=station(t)
+  const layouts=new Set()
+  for(let i=0;i<1024;i++){
+    const x=i<32?i:i<64?MAX-i:Math.imul(i,19349663)&MAX
+    const y=i<32?0:i<64?MAX-4:Math.imul(i,73856093)&MAX
+    if(!address(x,y))continue
+    const p={x,y},layout=layoutForStation(p)
+    assert.deepEqual(layoutForStation(p),layout)
+    layouts.add(JSON.stringify(layout))
+    assert.equal(layout.length,24)
+    const furniture=floor.objects(x*W,-y*H).filter(o=>o.kind!=='cabinet')
+    for(const [slot,[dx,dy]] of layout.entries()){
+      assert.ok(Math.abs(dx)>=150&&Math.abs(dx)<=825)
+      assert.ok(Math.abs(dy)>=132&&Math.abs(dy)<=815)
+      if(!y)assert.ok(dy<0,'row zero must leave the hotel entrance clear')
+      if(slot%2===1)assert.ok(layout[slot-1][0]*dx<0,'neighbors in the catalog are on opposite aisles')
+      for(const [tx,ty] of layout.slice(0,slot)){
+        assert.ok(Math.hypot(dx-tx,dy-ty)>=(y?228:162),'cabinet spacing leaves room to play and pass')
+      }
+      for(const prop of furniture){
+        assert.ok(Math.abs(x*W+dx-prop.x)>prop.w/2+60||Math.abs(-y*H+dy-prop.y)>prop.h/2+60,
+          'clear of '+prop.kind)
+      }
+    }
+  }
+  assert.ok(layouts.size>=900,'independent stations must not reuse the same local geometry')
+})
+
+test('Warehouse discovery oracle • each advertised cabinet exists and districts exhaust the deck before repeating',()=>{
+  for(const n of [1,17,24,59,60,359,360,361,385,400,720,1024]){
+    const catalog=Array.from({length:n},(_,i)=>({id:'app-'+i,title:'Game '+i}))
+    const floor=warehouse({catalog,player:local,local:(k,d)=>d})
+    for(const origin of [local,{x:4,y:0},{x:8,y:12},{x:MAX-3,y:MAX-3}]){
+      const seen=new Set(),listing=walkInDirectory(origin,catalog)
+      assert.equal(listing.size,n)
+      for(let i=0;i<15;i++){
+        const x=origin.x+i%4,y=origin.y+Math.floor(i/4)
+        const ids=floor.objects(x*W,-y*H).filter(o=>o.game).map(o=>o.game.id)
+        assert.equal(new Set(ids).size,Math.min(n,24))
+        for(const id of ids)seen.add(id)
+      }
+      assert.equal(seen.size,Math.min(n,360))
+      for(const [id,p] of listing){
+        const stock=floor.objects(p.x*W,-p.y*H)
+        assert.ok(stock.some(o=>o.game?.id===id),'map sends players to a real copy')
+        if(origin!==local&&seen.has(id)){
+          assert.equal((p.x>>2)*4,origin.x)
+          assert.equal((p.y>>2)*4,origin.y)
+        }
+      }
+    }
+  }
+})
+
+test('Cabinet grouping oracle • ordinary stations mix small trios with six- and nine-cabinet bays',()=>{
+  const counts=new Set()
+  for(let x=0;x<30;x++){
+    const layout=layoutForStation({x,y:2})
+    for(const east of [false,true]){
+      const onSide=layout.filter(([dx])=>(dx>0)===east)
+      assert.equal(onSide.length,12)
+      for(const south of [false,true])counts.add(onSide.filter(([,dy])=>(dy>0)===south).length)
+    }
+  }
+  assert.deepEqual(counts,new Set([3,6,9]))
+})
+
+test('Return routing oracle • a numbered outlet and the transfer chooser use the same closest known walk-in',t=>{
+  const m=station(t)
+  m.use('terminal')
+  Object.assign(m.player,center(4,0))
+  m.use('terminal')
+  m.submit('2.2','0.17')
+  m.advance()
+  assert.equal(m.player.x,2*W+744)
+  m.use('iris')
+  assert.deepEqual(m.form.elements.slice(0,2).map(v=>Number(v.value)),[4,0])
+  m.submit('1.1','0.17')
+  assert.deepEqual(m.signals.at(-1).target,{x:4,y:0})
+  m.advance(700)
+  assert.equal(m.player.x,W-744)
+  m.use('iris')
+  m.submit()
+  assert.deepEqual(m.signals.at(-1).target,local)
+})
+
+test('numbered outlets agree with the host across the lattice, including boundary rows',t=>{
+  const {floor}=station(t)
+  for(const [x,y] of [[0,0],[1,0],[4,4],[6,5],[MAX-1,MAX-1]]){
+    const stops=floor.objects(x*W,-y*H).filter(o=>o.kind==='iris')
+    assert.equal(stops.length,y?5:4)
+    for(const o of stops){
+      const out=destination(local,{source:local,target:o.station})
+      assert.ok(out&&Math.hypot(o.x-out.x,o.y-out.y)===0)
+      const home=destination(out,{source:o.station,target:local,returning:true})
+      assert.ok(home&&home.x===0&&home.y===0)
+      if(o.station.port){
+        assert.equal(destination(local,{source:local,target:o.station,returning:true}),null)
+        assert.deepEqual(readStop(...o.label.split(', ')),o.station)
+      }
+    }
+  }
+  for(const port of [0,4,5,'2',-1,2.3,null]){
+    assert.equal(destination(local,{source:local,target:{x:0,y:0,port}}),null)
+  }
+})
+
+test('Preselection oracle • each entrance keeps its own numbered destination through reload and travel',t=>{
+  const storage=new Map(),m=station(t,storage)
+  const preset=()=>readStop(...m.form.elements.slice(0,2).map(el=>el.value))
+  m.use('terminal')
+  m.put('6.2','5.17')
+  m.api.close()
+  Object.assign(m.player,center(4,0))
+  m.use('terminal')
+  m.put('3.1','2.17')
+  m.reload()
+  m.use('tube')
+  assert.deepEqual(preset(),{x:3,y:2,port:1})
+  m.api.close()
+  Object.assign(m.player,local)
+  m.use('tube')
+  assert.equal(m.canvas.hidden,true)
+  assert.deepEqual(preset(),{x:6,y:5,port:2})
+  m.submit()
+  m.advance()
+  assert.deepEqual(m.signals.at(-1).target,{x:6,y:5,port:2})
+  const data=storage.get('transit.v1')
+  assert.equal(data.selections.length,2)
+  assert.equal(data.selection.walkIn,'4,0')
+})
+
+test('Return page oracle • viewing older stops keeps recent returns and the nearest transfer valid',async t=>{
+  for(const direct of [true,false]){
+    const m=station(t)
+    const home={x:4,y:0},older={x:12,y:0}
+    const welcome={actor:'same',entries:[home,local],warned:false,nextCursor:7}
+    m.api.freight=()=>welcome
+    m.api.stationPage=async cursor=>{
+      assert.equal(cursor,7)
+      return {actor:welcome.actor,entries:[older],hasMore:false,nextCursor:null}
+    }
+    Object.assign(m.player,center(5,0))
+    m.use('iris')
+    assert.deepEqual(m.form.elements.slice(0,2).map(el=>Number(el.value)),[4,0])
+    await m.rows.find(b=>b.textContent==='Older stops').onclick()
+    assert.ok(m.rows.some(b=>b.textContent.includes('12,0')))
+    assert.ok(!m.rows.some(b=>b.textContent.includes('4,0')))
+    if(direct)m.submit()
+    else m.submit('6.2','5.17')
+    assert.equal(m.signals.length,1)
+    assert.equal(m.signals[0].returning,true)
+    assert.deepEqual(m.signals[0].target,home)
+    m.advance(700)
+    assert.deepEqual(m.signals.map(v=>v.returning),direct?[true,true]:[true,true,false,false])
+    assert.equal(m.player.x,direct?4*W:6*W+744)
+    assert.equal(m.player.y,direct?0:-5*H)
+  }
+})
+
+test('Return authorization oracle • a revoked destination cannot turn into an iris transfer',t=>{
+  const m=station(t)
+  const old={x:4,y:0}
+  let welcome={actor:'same',entries:[old,local],warned:false}
+  m.api.freight=()=>welcome
+  Object.assign(m.player,center(5,0))
+  m.use('iris')
+  welcome={...welcome,entries:[local]}
+  m.submit()
+  assert.equal(m.floor.riding(),false)
+  assert.deepEqual(m.signals,[])
+  assert.equal(m.messages.at(-1),'NOT FOUND')
 })

@@ -93,7 +93,7 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app street-brawler
 
 ## Platforms & Capabilities
 
-Declared in `app.toml` (`id = "street-brawler"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`) and `game/Game.roc`:
+Declared in `app.toml` (`id = "street-brawler"`, `name = "Street Brawler"`, `version = "0.1.0"`, `primary_genre = "beat-em-up"`, `genres = ["beat-em-up", "arcade", "fighting"]`, `[program] kind = "roc-world"`, `source = "program/"`) and `game/Game.roc`:
 
 - **Route:** `/street-brawler` (`[interfaces.web] mode = "adapter"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`

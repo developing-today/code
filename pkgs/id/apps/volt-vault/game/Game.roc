@@ -9,6 +9,7 @@ Model : {
     seed : U64, difficulty : U64, stage : U64, x : U64, left : Bool,
     frame : U64, lives : U64, prism : Bool, spark : Bool, bank : U64,
     pulse : Bool, stun : U64, turns : U64, phase : Str, path : Str,
+    notice : Str, combo : U64,
 }
 
 
@@ -42,7 +43,7 @@ level = |m| Record.level_name(m.difficulty)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+    if key == "reset" { { ..init(m.seed), difficulty: m.difficulty } }
     else if m.phase != "in_progress" { m }
     else if m.turns > 0 and RocCap.is_beat(key) { step(m, if m.frame == 0 { "s" } else if m.left { "a" } else { "d" }) }
     else if key == "v" and m.path == "" {
@@ -93,6 +94,7 @@ init = |seed| {
     seed: seed % 8, difficulty: 2, stage: 1, x: 0, left: Bool.False,
     frame: 0, lives: 3, prism: Bool.False, spark: Bool.False, bank: 0,
     pulse: Bool.True, stun: 0, turns: 0, phase: "in_progress", path: "",
+    notice: "", combo: 0,
 }
 
 first_gap : U64 -> U64
@@ -148,21 +150,37 @@ advance = |m, key| {
     stun = if key == "x" { 3 } else { m.stun }
     hit = x == 9 and stun == 0 and (y == sentry(m, m.turns) or y == sentry(m, turns))
     fell = frame == 0 and pit(m.stage, x)
-    prism = m.prism or (x == first_gap(m.stage) + 1 and y == 4)
-    spark = m.spark or (x == last_gap(m.stage) + 1 and y == 4)
+    got_prism = !m.prism and x == first_gap(m.stage) + 1 and y == 4
+    got_spark = !m.spark and x == last_gap(m.stage) + 1 and y == 4
+    prism = m.prism or got_prism
+    spark = m.spark or got_spark
+    # Combo: consecutive pickups without dying pay 25, 50, 75, ... so a
+    # clean run through all three towers is worth far more than a scrappy
+    # one. Death resets the combo (see below).
+    picked = (if got_prism { 1 } else { 0 }) + (if got_spark { 1 } else { 0 })
+    combo = m.combo + picked
+    bonus = if picked == 0 { 0 } else { 25 * combo }
+    notice =
+        if got_prism { "Prism! Combo x${combo.to_str()} +${bonus.to_str()}" }
+        else if got_spark { "Spark! Combo x${combo.to_str()} +${bonus.to_str()}" }
+        else if key == "x" { "Pulse fired: sentry stunned!" }
+        else { "" }
     moved = {
         ..m, x: x, left: left, frame: frame, prism: prism, spark: spark,
         turns: turns, path: "${m.path}${key}", pulse: m.pulse and key != "x",
         stun: if stun > 0 { stun - 1 } else { 0 },
+        bank: m.bank + bonus, combo: combo, notice: notice,
     }
     if hit or fell {
         lives = m.lives - 1
-        retry = { ..moved, lives: lives }
+        why = if hit { "Sentry zapped you!" } else { "You fell in the pit!" }
+        retry = { ..moved, lives: lives, combo: 0, notice: "${why} Combo lost." }
         if lives == 0 { { ..retry, phase: "lost" } } else { reenter(retry) }
     } else if x == 17 and frame == 0 and prism {
-        bank = m.bank + 150 + (if spark { 50 } else { 0 })
-        if m.stage == 3 { { ..moved, bank: bank, phase: "won" } }
-        else { reenter({ ..moved, stage: m.stage + 1, bank: bank }) }
+        bank = moved.bank + 150 + (if spark { 50 } else { 0 })
+        charged = { ..moved, bank: bank, notice: "Tower ${m.stage.to_str()} charged! +150" }
+        if m.stage == 3 { { ..charged, phase: "won" } }
+        else { reenter({ ..charged, stage: m.stage + 1 }) }
     } else { moved }
 }
 
@@ -197,7 +215,8 @@ view = |m| {
     aim = if m.left { "Left" } else { "Right" }
     pulse = if m.pulse { "ready" } else if m.stun > 0 { "${m.stun.to_str()} left" } else { "spent" }
     hint =
-        if m.phase == "won" { "WIN! Three towers charged." }
+        if m.notice != "" and m.phase == "in_progress" { m.notice }
+        else if m.phase == "won" { "WIN! Three towers charged. Combo x${m.combo.to_str()}" }
         else if m.phase == "lost" { "Blackout. Reset to retry." }
         else if m.prism { "Reach H. Catch + for 50 extra." }
         else { "Jump one step before ~ for *." }
@@ -212,9 +231,9 @@ tower_two : Model
 tower_two = play(tower_one, "dddwddddxddwdddddd")
 finish : Model
 finish = play(tower_two, "dwddddddxdddwddddd")
-expect tower_one.stage == 2 and tower_one.bank == 200 and tower_one.turns == 18 and tower_one.pulse
-expect tower_two.stage == 3 and tower_two.bank == 400 and tower_two.turns == 36
-expect finish.turns == 54 and finish.lives == 3 and finish.phase == "won" and score(finish) == 776
+expect tower_one.stage == 2 and tower_one.bank == 275 and tower_one.turns == 18 and tower_one.pulse and tower_one.combo == 2
+expect tower_two.stage == 3 and tower_two.bank == 650 and tower_two.turns == 36 and tower_two.combo == 4
+expect finish.turns == 54 and finish.lives == 3 and finish.phase == "won" and finish.combo == 6 and score(finish) == 1301
 expect play(init(0), "ddw").frame == 1 and play(init(0), "ddww") == play(init(0), "ddw")
 expect play(init(0), "ddwd").prism and play(init(0), "ddwddd").x == 6
 expect play(init(0), "ddwdddaw").left and play(init(0), "ddwdddaw").x == 4
@@ -249,3 +268,11 @@ expect layout(finish, 40, 20) == view(finish) and Str.contains(view(finish), "WI
 expect Str.contains(wants(init(0)), "\"subscribe\":[]")
 expect Str.contains(records(finish), "\"outcome\":\"won\"") and Str.contains(records(finish), "\"p1\":${score(finish).to_str()}")
 expect Str.contains(records(play(init(0), "v")), "\"difficulty\":3")
+
+# Feedback oracles: deaths name their cause and kill the combo, pickups
+# announce the combo, and reset keeps the chosen difficulty.
+expect Str.contains(play(init(0), "ddd").notice, "pit")
+expect Str.contains(play(init(0), "vddwdddddd").notice, "zapped")
+expect Str.contains(play(init(0), "ddwd").notice, "Prism! Combo x1 +25")
+expect play(init(0), "vddwdddddd").combo == 0
+expect update(play(init(0), "v"), 1, "reset").difficulty == 3

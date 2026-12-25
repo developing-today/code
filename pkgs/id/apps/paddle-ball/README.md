@@ -10,8 +10,11 @@ generator. A ball that gets past a paddle scores for the other side and is
 served again from the centre toward the side that lost the point. The first
 side to five points wins.
 
-Inputs are `w` and `s` for the left paddle, `i` and `k` for the right one,
-and `reset`. A click-classified primary pointer `release` on a court row
+Inputs are `w`/`s` (or `up`/`down`, arrow keys, buttons `[^][v]`) for
+the left paddle, `i`/`k` for the right one, `c` toggles a **CPU
+opponent** on the right paddle for solo play (tracks the ball on
+alternate ticks while it travels right; manual `i`/`k` still
+overrides), and `reset`. A click-classified primary pointer `release` on a court row
 (screen rows 1-20) moves the paddle on that half of the court to centre on
 it. The ball moves on `time.tick` events, which the program subscribes to at
 100 ms; a bare `tick` input advances the same step without a host clock.
@@ -45,7 +48,7 @@ with `mode = "adapter"` and `route = "/paddle-ball"`,
 ## Build and test
 
 ```sh
-# Run the 31 inline `expect` tests in game/Game.roc
+# Run the 35 inline `expect` tests in game/Game.roc
 roc test game/main.roc
 
 cd program

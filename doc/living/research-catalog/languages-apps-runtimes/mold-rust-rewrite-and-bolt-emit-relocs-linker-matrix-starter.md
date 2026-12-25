@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Formalize the two-tier linker policy for `developing-today/code`:
+
 1. **Release & BOLT**: Pin `rust-lld` for deterministic `-Wl,--emit-relocs` + ThinLTO + BOLT pipelines.
 2. **Local Dev**: Benchmark `wild` vs. `mold 2.42.1` (and track the upcoming Rust-rewritten `mold` release) on workspace incremental rebuilds.

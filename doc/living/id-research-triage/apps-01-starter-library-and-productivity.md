@@ -60,3 +60,20 @@
 - **Problem statement**: `id-import-notion` has no production caller (`#6513`), and the five other designed importers (Obsidian, Evernote, Logseq, Joplin, OneNote) remain unbuilt on the unified note/revision/link model.
 - **Acceptance criteria**:
   1. Wire `id-import-notion` into the CLI/app import flow and implement the five remaining importers onto the shared object model.
+| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+| --- | --- | --- | --- |
+| `IDEA-0362` | 3 | **Clustered -> Packet A1-B** | App task profiles (entry screen, semantic target, allowed action, input precision, alternate path, availability under refusal). |
+| `IDEA-0369` | 3 | **Clustered -> Packet A1-C** | Explicit offline working sets with local-readiness reporting and zero automatic external-effect replay on reconnect. |
+| `IDEA-0370` | 3 | **Clustered -> Packet A1-D** | Five remaining importers on one object model (Obsidian, Evernote, Logseq, Joplin, OneNote `#5845–#5848`). |
+| `IDEA-0371` | 3 | **Clustered -> Packet A1-D** | Wire a production caller for `id-import-notion` (`#6513`). |
+| `IDEA-0452` | 3 | **Clustered -> Packet A1-A** | Starter app library as conformance suite (`partially-landed`; track remaining utility gaps alongside `#21551–#21553`). |
+| `IDEA-0481` | 2 | **Clustered -> Packet A1-B** | Explicit HyperCard five-level authoring gradient (browse, annotate, assemble, configure, program). |
+| `IDEA-0484` | 2 | **Flagged: `status=open-issue` (backfill TOML link)** | Starter-library living conformance catalogue is already marked `status = "open-issue"` without an `issue` number; backfill TOML. |
+| `IDEA-0487` | 2 | **Flagged: `status=open-issue` (backfill TOML link)** | Curator apps (scoped creation with travelling provenance) is marked `status = "open-issue"` (also covered by `#21458`); backfill TOML. |
+| `IDEA-0489` | 3 | **Flagged: `status=open-issue` (backfill TOML link)** | First outward-kind exemplars (`gemini-viewer` curator, `irc` reference bridge) is marked `status = "open-issue"` (see `#21458`); backfill TOML. |
+| `IDEA-0597` | 3 | **Deduped -> open `#21458` / `#21508`** | Namespace curation, upstream-opinion voting, and local petname manager apps are covered by `#21458` and `#21508`. |
+| `IDEA-0599` | 3 | **Deduped -> open `#21458`** | External-system bridge app pattern (ActivityPub, ATProto, Email, RSS, Git, CalDAV) is covered by `#21458`. |
+| `IDEA-0600` | 3 | **Deduped -> open `#21458`** | Level 6 gatherer / phase-pipeline shell apps (tournament runner, digest compiler) are covered by `#21458`. |
+| `IDEA-0601` | 3 | **Deduped -> open `#21551`** | Starter conformance calculator family (5 apps across L1/L3/L5) is verbatim `#21551`. |
+| `IDEA-0602` | 3 | **Deduped -> open `#21552`** | Starter conformance calendar family (personal iCalendar + shared CRDT free/busy) is verbatim `#21552`. |
+| `IDEA-0604` | 3 | **Clustered -> Packet A1-A** | Everyday utility gap apps beyond 42 landed apps (CRDT checklists, leased file drop, collaborative whiteboard, polls, timers, pastebin, RSS, bookmarks, contacts). |

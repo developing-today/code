@@ -3,7 +3,7 @@
 - **Batch / Cells**: `21513-b637` (Track G: `G841-G843`)
 - **Primary Sources**:
   - Go Package Reference, `github.com/open-telemetry/opentelemetry-collector-contrib/receiver/azureblobreceiver` -- https://pkg.go.dev/github.com/open-telemetry/opentelemetry-collector-contrib/receiver/azureblobreceiver
-  - OpenTelemetry Ecosystem Explorer, *Azure Blob Receiver* -- https://explorer.opentelemetry.io/collector/components/contrib/azureblobreceiver
+  - OpenTelemetry Ecosystem Explorer, _Azure Blob Receiver_ -- https://explorer.opentelemetry.io/collector/components/contrib/azureblobreceiver
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Overview and Supported Signals

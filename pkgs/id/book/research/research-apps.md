@@ -52,6 +52,14 @@ Apps that carry ID content to and from an external system as a peer, not a viewe
 
 Track G defined the shape: an impure shell gathers inputs, a pure core computes, the phase record (IDEA-0475) names the core and the content IDs on both sides. The missing piece this track adds: the first gatherer to build the phase record _for_. Candidate: a research gatherer that fetches a declared set of sources on a schedule, files them as graph objects (the curator kind above) and runs a pure summariser core over the captures. It exercises fetch declarations, captures, curation and the phase record in one app — the natural first Phase 4 build of this family.
 
+### Hand a date from notes to a calendar draft
+
+The [typed selection prototype](https://github.com/developing-today/code/blob/ebeb890bd9e59115687e1338a244384be1e3768d/scripts/typed_handoff.py) for [#22595](https://github.com/developing-today/code/issues/22595) illustrates the bridge between apps that do not know about each other. From a checkout, run `python3 scripts/typed_handoff.py` for a synthetic date-to-calendar check. It prints `typed_handoff self-check ok`; it does not launch the web or terminal app, send a message, or create a real calendar event.
+
+The intended interaction is to select a date, inspect the destination, fields and expiration, then decide whether to open a draft. With two compatible handlers, choose one rather than giving both the selection. With no handler, offer a portable file for explicit review: show the actual fields in the file before writing it, and do not include the unrelated note body. A calendar draft is not a calendar commit. If the recipient declines, keep the source draft and allow a deliberate retry; cancellation or revocation before commit changes no destination. If delivery repeats after commit, show the existing destination result without making another event. An app should not interpret imported text as instructions.
+
+Confirm those outcomes in authorized web and terminal fixtures separately before advertising either integration. The local prototype and its tests explain the interaction, not export privacy or a completed cross-app rollout.
+
 ## The starter library as a conformance suite
 
 IDEA-0452's claim is that the library is the conformance suite in disguise. Made concrete: each starter app is chosen because it is the _smallest complete proof_ of one platform property, and the library's catalogue records the pairing, so a platform regression has a named witness. Proposed catalogue — existing apps marked ●, to build marked ○:
