@@ -1,0 +1,129 @@
+// Run after build-starter.sh in starter-tools.nix with browser=true.
+// Oracle: the staged player restores the committed tool command and result
+// together after a cold reload, while reset/invalid edits do not replace it.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { chromium } from "playwright-core";
+import { starterResponse } from "../src/starter.ts";
+
+const base = "https://id.test/try/player/";
+const root = "built";
+const mime = { html: "text/html", mjs: "text/javascript", css: "text/css", wasm: "application/wasm", json: "application/json" };
+const assets = {
+  async fetch(req) {
+    assert.ok(req.url.startsWith(base) || ["target", "portraits"].some(name =>
+      req.url === new URL("../community/" + name + ".mjs", base).href), req.url);
+    const path = new URL(req.url).pathname;
+    const file = root + (path.endsWith("/") ? path + "index.html" : path);
+    return new Response(await readFile(file), { headers: { "content-type": mime[file.split(".").pop()] } });
+  },
+};
+if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
+const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
+
+async function exercise() {
+  // A separate context has a clean local activity store and no starter-list
+  // cleanup script, so reload exercises the actual committed recovery path.
+  const page = await browser.newPage({ viewport: { width: 1363, height: 900 } });
+  page.setDefaultTimeout(15000);
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/*", async route => {
+    const url = route.request().url();
+    try {
+      const response = await starterResponse(new Request(url), assets);
+      await route.fulfill({
+        status: response.status,
+        headers: Object.fromEntries(response.headers),
+        body: Buffer.from(await response.arrayBuffer()),
+      });
+    } catch (error) {
+      errors.push(url + " · " + error.message);
+      await route.abort();
+    }
+  });
+  const open = async id => {
+    await page.goto(base + "?app=" + encodeURIComponent(id));
+    await page.waitForSelector('body[data-state="ready"]');
+    assert.ok(await page.locator(".tool-form").count(), id + " form");
+  };
+  const records = async () => JSON.parse(await page.textContent("#records"));
+  const activeJob = async () => page.locator(".tool-jobs button[aria-pressed=true]").textContent();
+  const submit = () => page.locator(".tool-form form button[type=submit]").click();
+  const waitForCached = () => page.waitForFunction(
+    () => document.querySelector("#activity")?.textContent === "Cached locally",
+  );
+
+  try {
+    await open("subnet-cidr");
+    await page.getByLabel("Address and prefix").fill("192.0.2.129/26");
+    await submit();
+    await page.waitForFunction(() => JSON.parse(document.querySelector("#records").textContent)
+      .lines.includes("Network: 192.0.2.128/26"));
+    await waitForCached();
+    const subnetResult = (await records()).lines;
+    assert.ok(subnetResult.includes("Broadcast: 192.0.2.191"));
+
+    await page.reload();
+    await page.waitForSelector('body[data-state="ready"]');
+    assert.equal(await activeJob(), "Network");
+    assert.equal(await page.getByLabel("Address and prefix").inputValue(), "192.0.2.129/26");
+    assert.deepEqual((await records()).lines, subnetResult);
+    await submit();
+    await page.waitForFunction(() => JSON.parse(document.querySelector("#records").textContent)
+      .lines.includes("Network: 192.0.2.128/26"));
+
+    await page.getByLabel("Address and prefix").fill("not-a-network");
+    await submit();
+    await page.waitForFunction(() => JSON.parse(document.querySelector("#records").textContent).ok === false);
+    assert.deepEqual((await records()).lines, subnetResult, "invalid CIDR keeps the previous result");
+    await page.reload();
+    await page.waitForSelector('body[data-state="ready"]');
+    assert.equal(await page.getByLabel("Address and prefix").inputValue(), "192.0.2.129/26");
+
+    await open("resistor-code");
+    await page.getByRole("button", { name: "Value to colours", exact: true }).click();
+    await page.getByLabel("Ohms").fill("2200");
+    await submit();
+    await page.waitForFunction(() => JSON.parse(document.querySelector("#records").textContent)
+      .lines.includes("Resistance: 2200 Ω"));
+    await waitForCached();
+    const resistorResult = (await records()).lines;
+    assert.ok(resistorResult.includes("Tolerance: ±5%"));
+
+    await page.reload();
+    await page.waitForSelector('body[data-state="ready"]');
+    assert.equal(await activeJob(), "Value to colours");
+    assert.equal(await page.getByLabel("Ohms").inputValue(), "2200");
+    assert.deepEqual((await records()).lines, resistorResult);
+
+    // Reset returns to the example without overwriting the saved result or
+    // turning an unsubmitted starter value into a new recovery input.
+    await page.locator(".tool-form .tool-reset").click();
+    assert.equal(await page.getByLabel("Ohms").inputValue(), "4700");
+    assert.deepEqual((await records()).lines, resistorResult);
+    await page.reload();
+    await page.waitForSelector('body[data-state="ready"]');
+    assert.equal(await page.getByLabel("Ohms").inputValue(), "2200");
+
+    await page.getByLabel("Ohms").fill("473");
+    await submit();
+    await page.waitForFunction(() => JSON.parse(document.querySelector("#records").textContent).ok === false);
+    assert.deepEqual((await records()).lines, resistorResult, "invalid resistance keeps the previous result");
+    await page.reload();
+    await page.waitForSelector('body[data-state="ready"]');
+    assert.equal(await activeJob(), "Value to colours");
+    assert.equal(await page.getByLabel("Ohms").inputValue(), "2200");
+    assert.deepEqual((await records()).lines, resistorResult);
+    assert.deepEqual(errors, []);
+    console.log("TOOL_RESTORE_OK subnet-cidr/resistor-code · submitted inputs, job selection, result, reset and invalid input");
+  } finally {
+    await page.close();
+  }
+}
+
+try {
+  await exercise();
+} finally {
+  await browser.close();
+}
