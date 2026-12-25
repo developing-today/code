@@ -7,6 +7,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sha256Hex } from "../../sha256.mjs";
 
+// CLI contract (#3352): takes no arguments; any extra argument exits 2.
+if (process.argv.length > 2) {
+  process.stderr.write("usage: node build_fixtures.mjs (takes no arguments)\n");
+  process.exit(2);
+}
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 function makeChunk(type, payload, bank = 0) {

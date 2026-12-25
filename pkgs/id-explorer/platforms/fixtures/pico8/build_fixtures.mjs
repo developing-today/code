@@ -7,7 +7,28 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sha256Hex } from "../../sha256.mjs";
 
+// CLI contract (#3352): takes no arguments; any extra argument exits 2.
+if (process.argv.length > 2) {
+  process.stderr.write("usage: node build_fixtures.mjs (takes no arguments)\n");
+  process.exit(2);
+}
+
 const here = path.dirname(fileURLToPath(import.meta.url));
+
+const CRC32_TABLE = new Uint32Array(256);
+for (let n = 0; n < 256; n++) {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+  CRC32_TABLE[n] = c >>> 0;
+}
+
+function crc32(bytes, start, end) {
+  let c = 0xffffffff;
+  for (let i = start; i < end; i++) {
+    c = CRC32_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
 
 function makePngChunk(type, data) {
   const len = data.length;
@@ -16,7 +37,7 @@ function makePngChunk(type, data) {
   view.setUint32(0, len, false);
   for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
   out.set(data, 8);
-  // Zeroed CRC is acceptable for structural parser tests (no zlib inflate).
+  view.setUint32(8 + len, crc32(out, 4, 8 + len), false);
   return out;
 }
 

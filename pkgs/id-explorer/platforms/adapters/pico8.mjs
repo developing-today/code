@@ -11,7 +11,7 @@
 // - Sandboxed PICO-8 Lua-subset interpreter (Map-backed tables, zero prototype
 //   exposure, and zero dynamic code generation or ambient host/network APIs)
 // - 32 KiB bounded RAM, 64 x 32-bit cartdata saved in id.vm-save/v1
-// - Clean-room 4x5 ASCII bitmap font (4x6 cell spacing).
+// - Clean-room 3x5 ASCII bitmap font (4x6 cell spacing).
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
@@ -216,6 +216,21 @@ function readU32BE(bytes, off) {
   return ((bytes[off] << 24) | (bytes[off + 1] << 16) | (bytes[off + 2] << 8) | bytes[off + 3]) >>> 0;
 }
 
+const CRC32_TABLE = new Uint32Array(256);
+for (let n = 0; n < 256; n++) {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+  CRC32_TABLE[n] = c >>> 0;
+}
+
+function crc32(bytes, start, end) {
+  let c = 0xffffffff;
+  for (let i = start; i < end; i++) {
+    c = CRC32_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
 function validatePngContainer(bytes) {
   if (bytes.length < 8 + 12 + 13) {
     return { ok: false, code: "invalid_png", reason: "truncated PNG container" };
@@ -234,13 +249,20 @@ function validatePngContainer(bytes) {
       return { ok: false, code: "invalid_png", reason: `truncated PNG chunk header at byte ${off}` };
     }
     const len = readU32BE(bytes, off);
-    const type = String.fromCharCode(bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]);
+    const typeOff = off + 4;
+    const type = String.fromCharCode(bytes[typeOff], bytes[typeOff + 1], bytes[typeOff + 2], bytes[typeOff + 3]);
     off += 8;
     if (len > bytes.length - off || bytes.length - off - len < 4) {
       return { ok: false, code: "invalid_png", reason: `truncated PNG chunk '${type}' declaring ${len} bytes` };
     }
     const dataOff = off;
-    off += len + 4; // skip payload + CRC
+    const crcOff = off + len;
+    const actualCrc = crc32(bytes, typeOff, crcOff);
+    const expectedCrc = readU32BE(bytes, crcOff);
+    if (actualCrc !== expectedCrc) {
+      return { ok: false, code: "invalid_png", reason: `PNG chunk '${type}' CRC32 mismatch` };
+    }
+    off = crcOff + 4;
 
     if (!sawIhdr) {
       if (type !== "IHDR" || len !== 13) {
@@ -281,6 +303,9 @@ function validatePngContainer(bytes) {
   if (!sawIhdr || !sawIend) {
     return { ok: false, code: "invalid_png", reason: "PNG container missing required IHDR or IEND chunk" };
   }
+  if (totalIdat === 0) {
+    return { ok: false, code: "invalid_png", reason: "PNG container contains no IDAT payload" };
+  }
   const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[ihdrColorType];
   const bytesPerRow = Math.ceil((ihdrWidth * channels * ihdrBitDepth) / 8) + 1;
   const estUncompressed = ihdrHeight * bytesPerRow;
@@ -288,7 +313,7 @@ function validatePngContainer(bytes) {
     ihdrWidth > MAX_PNG_DIM ||
     ihdrHeight > MAX_PNG_DIM ||
     estUncompressed > MAX_PNG_UNCOMPRESSED_BYTES ||
-    (totalIdat >= 16 && estUncompressed / totalIdat > MAX_PNG_COMPRESSION_RATIO)
+    estUncompressed / Math.max(1, totalIdat) > MAX_PNG_COMPRESSION_RATIO
   ) {
     return {
       ok: false,
@@ -307,15 +332,33 @@ function stripLuaCommentsAndStrings(src) {
   let out = "";
   let i = 0;
   const n = src.length;
+
+  function matchLongBracket(start) {
+    if (src[start] !== "[") return -1;
+    let eq = 0;
+    let p = start + 1;
+    while (p < n && src[p] === "=") { eq += 1; p += 1; }
+    return src[p] === "[" ? eq : -1;
+  }
+
+  function skipLongBracket(start, eq) {
+    const closer = "]" + "=".repeat(eq) + "]";
+    const endIdx = src.indexOf(closer, start + eq + 2);
+    return endIdx < 0 ? n : endIdx + closer.length;
+  }
+
   while (i < n) {
     const ch = src[i];
-    if ((ch === "-" && src[i + 1] === "-") || (ch === "/" && src[i + 1] === "/")) {
-      if (ch === "-" && src[i + 2] === "[" && src[i + 3] === "[") {
-        const end = src.indexOf("]]", i + 4);
-        i = end < 0 ? n : end + 2;
+    if (ch === "-" && src[i + 1] === "-") {
+      const eq = matchLongBracket(i + 2);
+      if (eq >= 0) {
+        i = skipLongBracket(i + 2, eq);
       } else {
         while (i < n && src[i] !== "\n") i += 1;
       }
+      out += " ";
+    } else if (ch === "/" && src[i + 1] === "/") {
+      while (i < n && src[i] !== "\n") i += 1;
       out += " ";
     } else if (ch === '"' || ch === "'") {
       const q = ch;
@@ -326,10 +369,15 @@ function stripLuaCommentsAndStrings(src) {
       }
       i += 1;
       out += '""';
-    } else if (ch === "[" && src[i + 1] === "[") {
-      const end = src.indexOf("]]", i + 2);
-      i = end < 0 ? n : end + 2;
-      out += '""';
+    } else if (ch === "[") {
+      const eq = matchLongBracket(i);
+      if (eq >= 0) {
+        i = skipLongBracket(i, eq);
+        out += '""';
+      } else {
+        out += ch;
+        i += 1;
+      }
     } else {
       out += ch;
       i += 1;
@@ -360,7 +408,7 @@ export function parseP8Cartridge(rawInput, { maxRomBytes = MAX_ROM_BYTES } = {})
     return { ok: false, code: "invalid_header", reason: "missing 'pico-8 cartridge' header" };
   }
   const secondLine = (lines[1] || "").trim().toLowerCase();
-  if (!/^version\s+\d+/.test(secondLine)) {
+  if (!/^version\s+\d+\s*$/.test(secondLine)) {
     return { ok: false, code: "invalid_header", reason: "missing 'version <n>' line in .p8 header" };
   }
 
@@ -407,7 +455,7 @@ export function parseP8Cartridge(rawInput, { maxRomBytes = MAX_ROM_BYTES } = {})
   const luaLines = sections.get("__lua__") || [];
   const source = luaLines.join("\n");
   const stripped = stripLuaCommentsAndStrings(source);
-  if (/^\s*#include\b/m.test(stripped)) {
+  if (/#include\b/.test(stripped)) {
     return {
       ok: false,
       code: "unsupported_multicart",
@@ -473,11 +521,17 @@ export function parseP8Cartridge(rawInput, { maxRomBytes = MAX_ROM_BYTES } = {})
 //   (x/rx)^2 + (y/ry)^2 = 1
 // Region 1 steps x while 2*ry^2*x < 2*rx^2*y; Region 2 steps y down to 0.
 // Supports arbitrary corner order and exact odd/even bounding boxes.
-function rasterizeEllipse(x0, y0, x1, y1, filled, putPix, drawHLine) {
+function rasterizeEllipse(x0, y0, x1, y1, filled, putPix, drawHLine, bounds) {
+  if (!Number.isFinite(x0) || !Number.isFinite(y0) || !Number.isFinite(x1) || !Number.isFinite(y1)) return;
   const lx = Math.floor(Math.min(x0, x1));
   const rxEdge = Math.floor(Math.max(x0, x1));
   const ty = Math.floor(Math.min(y0, y1));
   const by = Math.floor(Math.max(y0, y1));
+
+  if (bounds && (rxEdge < bounds.minX || lx > bounds.maxX || by < bounds.minY || ty > bounds.maxY)) {
+    return;
+  }
+
   const w = rxEdge - lx;
   const h = by - ty;
 
@@ -490,17 +544,55 @@ function rasterizeEllipse(x0, y0, x1, y1, filled, putPix, drawHLine) {
     return;
   }
   if (w === 0) {
-    for (let y = ty; y <= by; y++) putPix(lx, y);
+    const sy = bounds ? Math.max(ty, bounds.minY) : ty;
+    const ey = bounds ? Math.min(by, bounds.maxY) : by;
+    for (let y = sy; y <= ey; y++) putPix(lx, y);
+    return;
+  }
+
+  const a = Math.floor(w / 2);
+  const b = Math.floor(h / 2);
+  const MAX_MIDPOINT_AXIS = Math.max(WIDTH, HEIGHT) * 2;
+  if (a > MAX_MIDPOINT_AXIS || b > MAX_MIDPOINT_AXIS) {
+    // Huge semi-axis path: clip strictly to visible bounds in O(W + H) using the ellipse equation.
+    const cx = (lx + rxEdge) / 2;
+    const cy = (ty + by) / 2;
+    const rx = Math.max(0.5, w / 2);
+    const ry = Math.max(0.5, h / 2);
+    const sy = bounds ? Math.max(ty, bounds.minY) : ty;
+    const ey = bounds ? Math.min(by, bounds.maxY) : by;
+    for (let y = sy; y <= ey; y++) {
+      const ny = (y - cy) / ry;
+      const t = 1 - ny * ny;
+      if (t < 0) continue;
+      const halfW = rx * Math.sqrt(t);
+      if (filled) {
+        drawHLine(cx - halfW, cx + halfW, y);
+      } else {
+        putPix(Math.round(cx - halfW), y);
+        putPix(Math.round(cx + halfW), y);
+      }
+    }
+    if (!filled) {
+      const sx = bounds ? Math.max(lx, bounds.minX) : lx;
+      const ex = bounds ? Math.min(rxEdge, bounds.maxX) : rxEdge;
+      for (let x = sx; x <= ex; x++) {
+        const nx = (x - cx) / rx;
+        const t = 1 - nx * nx;
+        if (t < 0) continue;
+        const halfH = ry * Math.sqrt(t);
+        putPix(x, Math.round(cy - halfH));
+        putPix(x, Math.round(cy + halfH));
+      }
+    }
     return;
   }
 
   // Dual-center offsets absorb odd diameters cleanly without distorting symmetry.
-  const cx0 = lx + Math.floor(w / 2);
-  const cx1 = rxEdge - Math.floor(w / 2);
-  const cy0 = ty + Math.floor(h / 2);
-  const cy1 = by - Math.floor(h / 2);
-  const a = Math.floor(w / 2);
-  const b = Math.floor(h / 2);
+  const cx0 = lx + a;
+  const cx1 = rxEdge - a;
+  const cy0 = ty + b;
+  const cy1 = by - b;
   const a2 = a * a;
   const b2 = b * b;
 
@@ -646,6 +738,35 @@ function lexP8(src) {
     tokens.push({ type, value, line });
   }
 
+  function matchLongBracket(start) {
+    if (src[start] !== "[") return -1;
+    let eq = 0;
+    let p = start + 1;
+    while (p < len && src[p] === "=") { eq += 1; p += 1; }
+    return src[p] === "[" ? eq : -1;
+  }
+
+  function readLongString(eq) {
+    i += eq + 2;
+    if (src[i] === "\r" && src[i + 1] === "\n") {
+      i += 2;
+      line += 1;
+    } else if (src[i] === "\n") {
+      i += 1;
+      line += 1;
+    }
+    const closer = "]" + "=".repeat(eq) + "]";
+    const endIdx = src.indexOf(closer, i);
+    if (endIdx < 0) throw new P8Error("syntax_error", `unterminated long string at line ${line}`);
+    const content = src.slice(i, endIdx);
+    for (let k = 0; k < content.length; k++) if (content[k] === "\n") line += 1;
+    i = endIdx + closer.length;
+    if (content.length > MAX_STRING_BYTES) {
+      throw new P8Error("memory_limit_exceeded", "string literal exceeds max byte limit");
+    }
+    return content;
+  }
+
   while (i < len) {
     const ch = src[i];
     if (ch === " " || ch === "\t" || ch === "\r" || ch === "\f" || ch === "\v") {
@@ -660,12 +781,9 @@ function lexP8(src) {
     // Both -- and // comments supported in PICO-8.
     if (ch === "-" && src[i + 1] === "-") {
       i += 2;
-      if (src[i] === "[" && src[i + 1] === "[") {
-        i += 2;
-        const end = src.indexOf("]]", i);
-        if (end < 0) throw new P8Error("syntax_error", `unterminated block comment at line ${line}`);
-        for (let k = i; k < end; k++) if (src[k] === "\n") line += 1;
-        i = end + 2;
+      const eq = matchLongBracket(i);
+      if (eq >= 0) {
+        readLongString(eq);
       } else {
         while (i < len && src[i] !== "\n") i += 1;
       }
@@ -676,18 +794,12 @@ function lexP8(src) {
       while (i < len && src[i] !== "\n") i += 1;
       continue;
     }
-    if (ch === "[" && src[i + 1] === "[") {
-      i += 2;
-      const end = src.indexOf("]]", i);
-      if (end < 0) throw new P8Error("syntax_error", `unterminated long string at line ${line}`);
-      const content = src.slice(i, end);
-      for (let k = 0; k < content.length; k++) if (content[k] === "\n") line += 1;
-      i = end + 2;
-      if (content.length > MAX_STRING_BYTES) {
-        throw new P8Error("memory_limit_exceeded", "string literal exceeds max byte limit");
+    if (ch === "[" && (src[i + 1] === "[" || src[i + 1] === "=")) {
+      const eq = matchLongBracket(i);
+      if (eq >= 0) {
+        push("str", readLongString(eq));
+        continue;
       }
-      push("str", content);
-      continue;
     }
     if (ch === '"' || ch === "'") {
       const q = ch;
@@ -722,11 +834,15 @@ function lexP8(src) {
       const start = i;
       if (ch === "0" && (src[i + 1] === "x" || src[i + 1] === "X")) {
         i += 2;
+        const dStart = i;
         while (i < len && /[0-9a-fA-F]/.test(src[i])) i += 1;
+        if (i === dStart) throw new P8Error("syntax_error", `bad hex number at line ${line}`);
         push("num", parseInt(src.slice(start, i), 16));
       } else if (ch === "0" && (src[i + 1] === "b" || src[i + 1] === "B")) {
         i += 2;
+        const dStart = i;
         while (i < len && (src[i] === "0" || src[i] === "1")) i += 1;
+        if (i === dStart) throw new P8Error("syntax_error", `bad binary number at line ${line}`);
         push("num", parseInt(src.slice(start + 2, i), 2));
       } else {
         while (i < len && src[i] >= "0" && src[i] <= "9") i += 1;
@@ -734,7 +850,17 @@ function lexP8(src) {
           i += 1;
           while (i < len && src[i] >= "0" && src[i] <= "9") i += 1;
         }
-        push("num", Number(src.slice(start, i)));
+        if (src[i] === "e" || src[i] === "E") {
+          i += 1;
+          if (src[i] === "+" || src[i] === "-") i += 1;
+          const eStart = i;
+          while (i < len && src[i] >= "0" && src[i] <= "9") i += 1;
+          if (i === eStart) throw new P8Error("syntax_error", `bad exponent in number at line ${line}`);
+        }
+        const raw = src.slice(start, i);
+        const val = Number(raw);
+        if (Number.isNaN(val)) throw new P8Error("syntax_error", `bad number '${raw}' at line ${line}`);
+        push("num", val);
       }
       continue;
     }
@@ -882,6 +1008,9 @@ function parseP8Lua(src) {
         if (peek().type === "eof" || peek().line !== condLine || isKw("end")) break;
         elseStmts.push(parseStmt());
       }
+    }
+    if (isKw("end") && peek().line === condLine) {
+      next();
     }
     return {
       thenBody: { type: "block", stmts: thenStmts },
@@ -1172,11 +1301,120 @@ function parseP8Lua(src) {
   return root;
 }
 
-function createP8VM({ globals, maxFuel = DEFAULT_MAX_FUEL }) {
+function collectFuncRegistry(ast) {
+  const funcList = [];
+  const funcIdByNode = new Map();
+
+  function register(node, isMethod) {
+    if (funcIdByNode.has(node)) return funcIdByNode.get(node);
+    const id = funcList.length;
+    funcIdByNode.set(node, id);
+    funcList.push({
+      params: isMethod ? ["self", ...node.params] : node.params,
+      vararg: Boolean(node.vararg),
+      body: node.body,
+    });
+    return id;
+  }
+
+  function visit(node) {
+    if (!node || typeof node !== "object") return;
+    switch (node.type) {
+      case "block":
+        for (const s of node.stmts) visit(s);
+        break;
+      case "localFunc":
+        register(node, false);
+        visit(node.body);
+        break;
+      case "funcDef":
+        register(node, Boolean(node.method));
+        visit(node.body);
+        break;
+      case "func":
+        register(node, false);
+        visit(node.body);
+        break;
+      case "local":
+        for (const e of node.init) visit(e);
+        break;
+      case "assign":
+        for (const t of node.targets) visit(t);
+        for (const v of node.values) visit(v);
+        break;
+      case "compoundAssign":
+        visit(node.target);
+        visit(node.rhs);
+        break;
+      case "exprStmt":
+        visit(node.expr);
+        break;
+      case "if":
+        for (const br of node.branches) { visit(br.cond); visit(br.body); }
+        if (node.elseBody) visit(node.elseBody);
+        break;
+      case "while":
+        visit(node.cond);
+        visit(node.body);
+        break;
+      case "repeat":
+        visit(node.body);
+        visit(node.cond);
+        break;
+      case "forNum":
+        visit(node.start);
+        visit(node.stop);
+        visit(node.step);
+        visit(node.body);
+        break;
+      case "forIn":
+        for (const e of node.exprs) visit(e);
+        visit(node.body);
+        break;
+      case "return":
+        for (const e of node.exprs) visit(e);
+        break;
+      case "table":
+        for (const f of node.fields) {
+          if (f.key) visit(f.key);
+          visit(f.value);
+        }
+        break;
+      case "index":
+        visit(node.obj);
+        visit(node.key);
+        break;
+      case "call":
+        visit(node.callee);
+        for (const a of node.args) visit(a);
+        break;
+      case "methodCall":
+        visit(node.obj);
+        for (const a of node.args) visit(a);
+        break;
+      case "paren":
+        visit(node.expr);
+        break;
+      case "unary":
+        visit(node.arg);
+        break;
+      case "bin":
+        visit(node.left);
+        visit(node.right);
+        break;
+    }
+  }
+
+  visit(ast);
+  return { funcList, funcIdByNode };
+}
+
+function createP8VM({ globals, maxFuel = DEFAULT_MAX_FUEL, ast = null }) {
   let fuelUsed = 0;
   let fuelLimit = maxFuel;
   let callDepth = 0;
   let totalTableEntries = 0;
+  const { funcList, funcIdByNode } = collectFuncRegistry(ast);
 
   function tick(cost = 1) {
     fuelUsed += cost;
@@ -1333,7 +1571,7 @@ function createP8VM({ globals, maxFuel = DEFAULT_MAX_FUEL }) {
       case "var": return lookupVar(env, node.name);
       case "vararg": return env && env.varargs && env.varargs.length > 0 ? env.varargs[0] : null;
       case "func":
-        return { [LUA_FUNC]: true, params: node.params, vararg: node.vararg, body: node.body, env };
+        return { [LUA_FUNC]: true, params: node.params, vararg: node.vararg, body: node.body, env, funcId: funcIdByNode.get(node) ?? -1 };
       case "table": {
         const t = makeTable();
         let nextIdx = 1;
@@ -1418,12 +1656,12 @@ function createP8VM({ globals, maxFuel = DEFAULT_MAX_FUEL }) {
       }
       case "localFunc": {
         env.vars.set(st.name, null);
-        env.vars.set(st.name, { [LUA_FUNC]: true, params: st.params, vararg: st.vararg, body: st.body, env });
+        env.vars.set(st.name, { [LUA_FUNC]: true, params: st.params, vararg: st.vararg, body: st.body, env, funcId: funcIdByNode.get(st) ?? -1 });
         return null;
       }
       case "funcDef": {
         const params = st.method ? ["self", ...st.params] : st.params;
-        const fn = { [LUA_FUNC]: true, params, vararg: st.vararg, body: st.body, env };
+        const fn = { [LUA_FUNC]: true, params, vararg: st.vararg, body: st.body, env, funcId: funcIdByNode.get(st) ?? -1 };
         if (st.path.length === 1 && !st.method) {
           assignVar(env, st.path[0], fn);
         } else {
@@ -1511,7 +1749,9 @@ function createP8VM({ globals, maxFuel = DEFAULT_MAX_FUEL }) {
         if (start === null || stop === null || step === null) {
           throw new P8Error("runtime_error", "for loop limits must be numbers");
         }
-        if (step === 0) throw new P8Error("runtime_error", "for loop step cannot be zero");
+        if (!Number.isFinite(step) || step === 0) {
+          throw new P8Error("runtime_error", "for loop step must be finite and non-zero");
+        }
         for (let v = start; step > 0 ? v <= stop : v >= stop; v += step) {
           tick(1);
           const scope = { parent: env, vars: new Map([[st.name, v]]), varargs: env.varargs };
@@ -1588,19 +1828,373 @@ function createP8VM({ globals, maxFuel = DEFAULT_MAX_FUEL }) {
     }
   }
 
+  const builtinById = new Map();
+  const idByBuiltin = new Map();
+  const initialGlobals = new Map();
+  const initialTableDefs = new Map();
+  const initialTableNameByObj = new Map();
+
+  function registerBuiltin(id, fn) {
+    const wrapped = makeNative(fn);
+    builtinById.set(id, wrapped);
+    idByBuiltin.set(wrapped, id);
+    return wrapped;
+  }
+
   for (const [k, v] of Object.entries(globals)) {
-    if (typeof v === "function") globalEnv.set(k, makeNative(v));
-    else if (v && typeof v === "object" && !Array.isArray(v)) {
+    if (typeof v === "function") {
+      const bi = registerBuiltin(k, v);
+      globalEnv.set(k, bi);
+      initialGlobals.set(k, bi);
+    } else if (v && typeof v === "object" && !Array.isArray(v)) {
       const lib = makeTable();
-      for (const [lk, lv] of Object.entries(v)) tableSet(lib, lk, typeof lv === "function" ? makeNative(lv) : lv);
+      const defEntries = [];
+      for (const [lk, lv] of Object.entries(v)) {
+        const entryVal = typeof lv === "function" ? registerBuiltin(`${k}.${lk}`, lv) : lv;
+        tableSet(lib, lk, entryVal);
+        defEntries.push([lk, entryVal]);
+      }
       globalEnv.set(k, lib);
-    } else globalEnv.set(k, v);
+      initialGlobals.set(k, lib);
+      initialTableDefs.set(k, defEntries);
+      initialTableNameByObj.set(lib, k);
+    } else {
+      globalEnv.set(k, v);
+      initialGlobals.set(k, v);
+    }
+  }
+
+  function isUnmodifiedBuiltinTable(t) {
+    const name = initialTableNameByObj.get(t);
+    if (!name) return false;
+    const def = initialTableDefs.get(name);
+    if (t.map.size !== def.length) return false;
+    for (const [k, v] of def) {
+      if (!t.map.has(k) || !Object.is(t.map.get(k), v)) return false;
+    }
+    return true;
+  }
+
+  function buildFreshBuiltinTable(name) {
+    const def = initialTableDefs.get(name);
+    const lib = makeTable();
+    for (const [k, v] of def) lib.map.set(k, v);
+    return lib;
+  }
+
+  function serializeState() {
+    const tables = [];
+    const tableIds = new Map();
+    const envs = [];
+    const envIds = new Map();
+    const closures = [];
+    const closureIds = new Map();
+
+    function encodeVal(v) {
+      if (v === null || v === undefined) return null;
+      if (typeof v === "boolean" || typeof v === "string") return v;
+      if (typeof v === "number") {
+        if (Number.isFinite(v)) return Object.is(v, -0) ? 0 : v;
+        if (Number.isNaN(v)) return ["num", "NaN"];
+        return ["num", v > 0 ? "Inf" : "-Inf"];
+      }
+      if (isLuaTable(v)) {
+        if (isUnmodifiedBuiltinTable(v)) return ["bitbl", initialTableNameByObj.get(v)];
+        return ["tbl", internTable(v)];
+      }
+      if (isLuaFunc(v)) {
+        if (v.native) {
+          const bi = idByBuiltin.get(v);
+          if (!bi) throw new P8Error("unserializable_state", "cannot snapshot dynamic native iterator/closure");
+          return ["bi", bi];
+        }
+        return ["cls", internClosure(v)];
+      }
+      throw new P8Error("unserializable_state", "unsupported VM value in snapshot");
+    }
+
+    function internTable(t) {
+      if (tableIds.has(t)) return tableIds.get(t);
+      const id = tables.length;
+      tableIds.set(t, id);
+      const entries = [];
+      tables.push(entries);
+      for (const [k, val] of t.map.entries()) entries.push([encodeVal(k), encodeVal(val)]);
+      return id;
+    }
+
+    function internEnv(e) {
+      if (!e) return -1;
+      if (envIds.has(e)) return envIds.get(e);
+      const id = envs.length;
+      envIds.set(e, id);
+      const rec = { parent: -1, vars: [], varargs: [] };
+      envs.push(rec);
+      rec.parent = internEnv(e.parent);
+      for (const [k, val] of e.vars.entries()) rec.vars.push([k, encodeVal(val)]);
+      if (e.varargs && e.varargs.length > 0) {
+        for (const va of e.varargs) rec.varargs.push(encodeVal(va));
+      }
+      return id;
+    }
+
+    function internClosure(fn) {
+      if (closureIds.has(fn)) return closureIds.get(fn);
+      if (!Number.isInteger(fn.funcId) || fn.funcId < 0 || fn.funcId >= funcList.length) {
+        throw new P8Error("unserializable_state", "closure missing valid AST funcId");
+      }
+      const id = closures.length;
+      closureIds.set(fn, id);
+      const rec = { envId: -1, funcId: fn.funcId };
+      closures.push(rec);
+      rec.envId = internEnv(fn.env);
+      return id;
+    }
+
+    const encodedGlobals = [];
+    const deletedGlobals = [];
+    for (const name of initialGlobals.keys()) {
+      if (!globalEnv.has(name)) deletedGlobals.push(name);
+    }
+    for (const [name, val] of globalEnv.entries()) {
+      if (initialGlobals.has(name)) {
+        const initVal = initialGlobals.get(name);
+        if (initVal === val) {
+          if (initialTableDefs.has(name)) {
+            if (isUnmodifiedBuiltinTable(val)) continue;
+          } else {
+            continue;
+          }
+        }
+      }
+      encodedGlobals.push([name, encodeVal(val)]);
+    }
+
+    return { globals: encodedGlobals, deletedGlobals, tables, envs, closures };
+  }
+
+  function restoreState(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return { ok: false, code: "invalid_payload", reason: "vmState must be an object" };
+    }
+    const { globals: rawGlobals, deletedGlobals, tables: rawTables, envs: rawEnvs, closures: rawClosures } = raw;
+    if (
+      !Array.isArray(rawGlobals) ||
+      !Array.isArray(deletedGlobals) ||
+      !Array.isArray(rawTables) ||
+      !Array.isArray(rawEnvs) ||
+      !Array.isArray(rawClosures)
+    ) {
+      return { ok: false, code: "invalid_payload", reason: "vmState missing required arrays" };
+    }
+    if (
+      rawGlobals.length > MAX_TABLE_ENTRIES ||
+      rawTables.length > MAX_TOTAL_TABLE_ENTRIES ||
+      rawEnvs.length > MAX_TOTAL_TABLE_ENTRIES ||
+      rawClosures.length > MAX_TOTAL_TABLE_ENTRIES ||
+      deletedGlobals.length > initialGlobals.size
+    ) {
+      return { ok: false, code: "invalid_payload", reason: "vmState pool exceeds bounds" };
+    }
+
+    const nextTables = rawTables.map(() => makeTable());
+    const nextEnvs = rawEnvs.map(() => ({ parent: null, vars: new Map(), varargs: [] }));
+    const nextClosures = new Array(rawClosures.length);
+    const builtinTableCache = new Map();
+
+    function decodeVal(v, isKey = false) {
+      if (v === null) {
+        if (isKey) return { ok: false, reason: "table key cannot be null" };
+        return { ok: true, value: null };
+      }
+      if (typeof v === "boolean") return { ok: true, value: v };
+      if (typeof v === "string") {
+        if (v.length > MAX_STRING_BYTES) return { ok: false, reason: "string exceeds max byte limit" };
+        return { ok: true, value: v };
+      }
+      if (typeof v === "number") {
+        if (!Number.isFinite(v)) return { ok: false, reason: "non-finite raw number in vmState" };
+        return { ok: true, value: Object.is(v, -0) ? 0 : v };
+      }
+      if (!Array.isArray(v) || v.length !== 2 || typeof v[0] !== "string") {
+        return { ok: false, reason: "invalid encoded VM value" };
+      }
+      const [tag, arg] = v;
+      if (tag === "num") {
+        if (arg === "Inf") return { ok: true, value: Infinity };
+        if (arg === "-Inf") return { ok: true, value: -Infinity };
+        if (arg === "NaN") {
+          if (isKey) return { ok: false, reason: "table key cannot be NaN" };
+          return { ok: true, value: NaN };
+        }
+        return { ok: false, reason: "invalid special number tag" };
+      }
+      if (tag === "tbl") {
+        if (!Number.isInteger(arg) || arg < 0 || arg >= nextTables.length) {
+          return { ok: false, reason: `invalid table id ${arg}` };
+        }
+        return { ok: true, value: nextTables[arg] };
+      }
+      if (tag === "cls") {
+        if (!Number.isInteger(arg) || arg < 0 || arg >= nextClosures.length) {
+          return { ok: false, reason: `invalid closure id ${arg}` };
+        }
+        return { ok: true, value: nextClosures[arg] };
+      }
+      if (tag === "bi") {
+        if (typeof arg !== "string" || !builtinById.has(arg)) {
+          return { ok: false, reason: `invalid builtin id '${String(arg)}'` };
+        }
+        return { ok: true, value: builtinById.get(arg) };
+      }
+      if (tag === "bitbl") {
+        if (typeof arg !== "string" || !initialTableDefs.has(arg)) {
+          return { ok: false, reason: `invalid builtin table '${String(arg)}'` };
+        }
+        if (!builtinTableCache.has(arg)) builtinTableCache.set(arg, buildFreshBuiltinTable(arg));
+        return { ok: true, value: builtinTableCache.get(arg) };
+      }
+      return { ok: false, reason: `unknown value tag '${tag}'` };
+    }
+
+    for (let i = 0; i < rawClosures.length; i++) {
+      const rec = rawClosures[i];
+      if (!rec || typeof rec !== "object" || Array.isArray(rec)) {
+        return { ok: false, code: "invalid_payload", reason: `invalid closure record at ${i}` };
+      }
+      if (rec.envId !== -1 && (!Number.isInteger(rec.envId) || rec.envId < 0 || rec.envId >= nextEnvs.length)) {
+        return { ok: false, code: "invalid_payload", reason: `invalid closure envId at ${i}` };
+      }
+      if (!Number.isInteger(rec.funcId) || rec.funcId < 0 || rec.funcId >= funcList.length) {
+        return { ok: false, code: "invalid_payload", reason: `invalid closure funcId at ${i}` };
+      }
+      const def = funcList[rec.funcId];
+      nextClosures[i] = {
+        [LUA_FUNC]: true,
+        params: def.params,
+        vararg: def.vararg,
+        body: def.body,
+        env: rec.envId === -1 ? null : nextEnvs[rec.envId],
+        funcId: rec.funcId,
+      };
+    }
+
+    for (let i = 0; i < rawEnvs.length; i++) {
+      const rec = rawEnvs[i];
+      if (!rec || typeof rec !== "object" || Array.isArray(rec)) {
+        return { ok: false, code: "invalid_payload", reason: `invalid env record at ${i}` };
+      }
+      if (rec.parent !== -1 && (!Number.isInteger(rec.parent) || rec.parent < 0 || rec.parent >= nextEnvs.length)) {
+        return { ok: false, code: "invalid_payload", reason: `invalid env parent at ${i}` };
+      }
+      if (!Array.isArray(rec.vars) || !Array.isArray(rec.varargs)) {
+        return { ok: false, code: "invalid_payload", reason: `invalid env vars/varargs at ${i}` };
+      }
+      nextEnvs[i].parent = rec.parent === -1 ? null : nextEnvs[rec.parent];
+    }
+    for (let i = 0; i < rawEnvs.length; i++) {
+      const seen = new Set();
+      let cur = nextEnvs[i];
+      while (cur) {
+        if (seen.has(cur)) return { ok: false, code: "invalid_payload", reason: "env parent cycle detected" };
+        seen.add(cur);
+        cur = cur.parent;
+      }
+    }
+
+    for (let i = 0; i < rawEnvs.length; i++) {
+      const rec = rawEnvs[i];
+      for (const pair of rec.vars) {
+        if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string") {
+          return { ok: false, code: "invalid_payload", reason: `invalid env var pair at ${i}` };
+        }
+        const dv = decodeVal(pair[1]);
+        if (!dv.ok) return { ok: false, code: "invalid_payload", reason: dv.reason };
+        nextEnvs[i].vars.set(pair[0], dv.value);
+      }
+      for (const va of rec.varargs) {
+        const dv = decodeVal(va);
+        if (!dv.ok) return { ok: false, code: "invalid_payload", reason: dv.reason };
+        nextEnvs[i].varargs.push(dv.value);
+      }
+    }
+
+    let nextTotalEntries = 0;
+    for (let i = 0; i < rawTables.length; i++) {
+      const entries = rawTables[i];
+      if (!Array.isArray(entries) || entries.length > MAX_TABLE_ENTRIES) {
+        return { ok: false, code: "invalid_payload", reason: `invalid table entries at ${i}` };
+      }
+      for (const pair of entries) {
+        if (!Array.isArray(pair) || pair.length !== 2) {
+          return { ok: false, code: "invalid_payload", reason: `invalid table entry pair at ${i}` };
+        }
+        const dk = decodeVal(pair[0], true);
+        if (!dk.ok) return { ok: false, code: "invalid_payload", reason: dk.reason };
+        const key = normKey(dk.value);
+        if (key === null) return { ok: false, code: "invalid_payload", reason: "invalid table key in vmState" };
+        const dv = decodeVal(pair[1]);
+        if (!dv.ok) return { ok: false, code: "invalid_payload", reason: dv.reason };
+        if (dv.value !== null && !nextTables[i].map.has(key)) {
+          nextTotalEntries += 1;
+          if (nextTotalEntries > MAX_TOTAL_TABLE_ENTRIES) {
+            return { ok: false, code: "invalid_payload", reason: "total table entries exceed limit" };
+          }
+          nextTables[i].map.set(key, dv.value);
+        }
+      }
+    }
+
+    const deletedSet = new Set();
+    for (const name of deletedGlobals) {
+      if (typeof name !== "string" || !initialGlobals.has(name)) {
+        return { ok: false, code: "invalid_payload", reason: `invalid deleted global '${String(name)}'` };
+      }
+      deletedSet.add(name);
+    }
+
+    const nextGlobalEnv = new Map();
+    for (const [name, initVal] of initialGlobals.entries()) {
+      if (deletedSet.has(name)) continue;
+      if (initialTableDefs.has(name)) {
+        if (!builtinTableCache.has(name)) builtinTableCache.set(name, buildFreshBuiltinTable(name));
+        nextGlobalEnv.set(name, builtinTableCache.get(name));
+      } else {
+        nextGlobalEnv.set(name, initVal);
+      }
+    }
+    const seenGlobalOverrides = new Set();
+    for (const pair of rawGlobals) {
+      if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string") {
+        return { ok: false, code: "invalid_payload", reason: "invalid global entry in vmState" };
+      }
+      if (seenGlobalOverrides.has(pair[0])) {
+        return { ok: false, code: "invalid_payload", reason: `duplicate global entry '${pair[0]}'` };
+      }
+      seenGlobalOverrides.add(pair[0]);
+      const dv = decodeVal(pair[1]);
+      if (!dv.ok) return { ok: false, code: "invalid_payload", reason: dv.reason };
+      if (dv.value === null) nextGlobalEnv.delete(pair[0]);
+      else nextGlobalEnv.set(pair[0], dv.value);
+    }
+    if (nextGlobalEnv.size > MAX_TABLE_ENTRIES) {
+      return { ok: false, code: "invalid_payload", reason: "globalEnv exceeds max entries" };
+    }
+
+    globalEnv.clear();
+    for (const [k, v] of nextGlobalEnv.entries()) globalEnv.set(k, v);
+    totalTableEntries = nextTotalEntries;
+    for (const [name, tbl] of builtinTableCache.entries()) {
+      initialGlobals.set(name, tbl);
+      initialTableNameByObj.set(tbl, name);
+    }
+    return { ok: true };
   }
 
   return {
     resetFuel(limit = maxFuel) { fuelUsed = 0; fuelLimit = limit; },
     getFuelUsed: () => fuelUsed,
-    runBlock(ast) { execBlock(ast, null); },
+    runBlock(astNode) { execBlock(astNode, null); },
     callGlobal(name, args = []) {
       const fn = globalEnv.get(name);
       if (!isLuaFunc(fn)) return false;
@@ -1608,6 +2202,8 @@ function createP8VM({ globals, maxFuel = DEFAULT_MAX_FUEL }) {
       return true;
     },
     hasGlobalFunc(name) { return isLuaFunc(globalEnv.get(name)); },
+    serializeState,
+    restoreState,
   };
 }
 
@@ -1636,7 +2232,7 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
   let loadedSha256 = null;
   let state = null;
 
-  function makeState(cart, preserveCartData = null) {
+  function makeState(cart, preserveCartData = null, ast = null) {
     const fb = new Uint8Array(FB_PIXELS);
     const prevFb = new Uint8Array(FB_PIXELS);
     const ram = new Uint8Array(RAM_BYTES);
@@ -1663,6 +2259,7 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
     let frameCount = 0;
     let targetHz = 30;
     let cartdataName = null;
+    let halted = false;
 
     const rngNext = () => {
       rng = (rng + 0x6d2b79f5) >>> 0;
@@ -1672,12 +2269,54 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
     };
     const rngSeed = (seed) => { rng = (Math.floor(seed * 65536) >>> 0) || 0x9e3779b9; };
 
+    function getClipBounds() {
+      const minX = Math.max(0, clipRect.x);
+      const minY = Math.max(0, clipRect.y);
+      const maxX = Math.min(WIDTH - 1, clipRect.x + clipRect.w - 1);
+      const maxY = Math.min(HEIGHT - 1, clipRect.y + clipRect.h - 1);
+      if (minX > maxX || minY > maxY) return null;
+      return { minX, minY, maxX, maxY };
+    }
+
+    function clipSegment(x0, y0, x1, y1, minX, minY, maxX, maxY) {
+      const dx = x1 - x0;
+      const dy = y1 - y0;
+      let t0 = 0;
+      let t1 = 1;
+      const tests = [
+        [-dx, x0 - minX],
+        [dx, maxX - x0],
+        [-dy, y0 - minY],
+        [dy, maxY - y0],
+      ];
+      for (const [p, q] of tests) {
+        if (p === 0) {
+          if (q < 0) return null;
+        } else {
+          const r = q / p;
+          if (p < 0) {
+            if (r > t1) return null;
+            if (r > t0) t0 = r;
+          } else {
+            if (r < t0) return null;
+            if (r < t1) t1 = r;
+          }
+        }
+      }
+      return [x0 + t0 * dx, y0 + t0 * dy, x0 + t1 * dx, y0 + t1 * dy];
+    }
+
+    function setScreenPix(sx, sy, col) {
+      if (!(sx >= clipRect.x && sy >= clipRect.y && sx < clipRect.x + clipRect.w && sy < clipRect.y + clipRect.h)) return;
+      if (!(sx >= 0 && sy >= 0 && sx < WIDTH && sy < HEIGHT)) return;
+      fb[sy * WIDTH + sx] = drawPal[col & 0x0f] & 0x0f;
+    }
+
     function setRawPix(x, y, col) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
       const sx = Math.floor(x) - camX;
       const sy = Math.floor(y) - camY;
-      if (sx < clipRect.x || sy < clipRect.y || sx >= clipRect.x + clipRect.w || sy >= clipRect.y + clipRect.h) return;
-      if (sx < 0 || sy < 0 || sx >= WIDTH || sy >= HEIGHT) return;
-      fb[sy * WIDTH + sx] = drawPal[col & 0x0f] & 0x0f;
+      setScreenPix(sx, sy, col);
     }
 
     function pickCol(col) {
@@ -1685,23 +2324,50 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
       return drawColor;
     }
 
+    function drawHLineScreen(x0, x1, sy, col) {
+      if (!Number.isFinite(x0) || !Number.isFinite(x1) || !Number.isFinite(sy)) return;
+      const b = getClipBounds();
+      if (!b) return;
+      const iy = Math.floor(sy);
+      if (iy < b.minY || iy > b.maxY) return;
+      const sx = Math.max(b.minX, Math.floor(Math.min(x0, x1)));
+      const ex = Math.min(b.maxX, Math.floor(Math.max(x0, x1)));
+      const mapped = drawPal[col & 0x0f] & 0x0f;
+      const rowOff = iy * WIDTH;
+      for (let x = sx; x <= ex; x++) fb[rowOff + x] = mapped;
+    }
+
     function drawHLine(x0, x1, y, col) {
-      const iy = Math.floor(y);
-      const sx = Math.floor(Math.min(x0, x1));
-      const ex = Math.floor(Math.max(x0, x1));
-      for (let x = sx; x <= ex; x++) setRawPix(x, iy, col);
+      if (!Number.isFinite(x0) || !Number.isFinite(x1) || !Number.isFinite(y)) return;
+      drawHLineScreen(x0 - camX, x1 - camX, y - camY, col);
     }
 
     function drawLine(x0, y0, x1, y1, col) {
-      let ix0 = Math.floor(x0), iy0 = Math.floor(y0);
-      const ix1 = Math.floor(x1), iy1 = Math.floor(y1);
+      if (!Number.isFinite(x0) || !Number.isFinite(y0) || !Number.isFinite(x1) || !Number.isFinite(y1)) return;
+      const b = getClipBounds();
+      if (!b) return;
+      let ix0 = Math.floor(x0) - camX;
+      let iy0 = Math.floor(y0) - camY;
+      let ix1 = Math.floor(x1) - camX;
+      let iy1 = Math.floor(y1) - camY;
+      const inside0 = ix0 >= b.minX && ix0 <= b.maxX && iy0 >= b.minY && iy0 <= b.maxY;
+      const inside1 = ix1 >= b.minX && ix1 <= b.maxX && iy1 >= b.minY && iy1 <= b.maxY;
+      if (!inside0 || !inside1) {
+        const clipped = clipSegment(ix0, iy0, ix1, iy1, b.minX, b.minY, b.maxX, b.maxY);
+        if (!clipped) return;
+        ix0 = Math.max(b.minX, Math.min(b.maxX, Math.round(clipped[0])));
+        iy0 = Math.max(b.minY, Math.min(b.maxY, Math.round(clipped[1])));
+        ix1 = Math.max(b.minX, Math.min(b.maxX, Math.round(clipped[2])));
+        iy1 = Math.max(b.minY, Math.min(b.maxY, Math.round(clipped[3])));
+      }
       const dx = Math.abs(ix1 - ix0);
       const dy = -Math.abs(iy1 - iy0);
       const sx = ix0 < ix1 ? 1 : -1;
       const sy = iy0 < iy1 ? 1 : -1;
       let err = dx + dy;
-      while (true) {
-        setRawPix(ix0, iy0, col);
+      const maxSteps = WIDTH + HEIGHT + 2;
+      for (let step = 0; step < maxSteps; step++) {
+        setScreenPix(ix0, iy0, col);
         if (ix0 === ix1 && iy0 === iy1) break;
         const e2 = 2 * err;
         if (e2 >= dy) { err += dy; ix0 += sx; }
@@ -1710,20 +2376,52 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
     }
 
     function drawCirc(cx, cy, r, col, filled) {
-      const icx = Math.floor(cx), icy = Math.floor(cy), ir = Math.floor(r);
+      if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(r)) return;
+      const b = getClipBounds();
+      if (!b) return;
+      const icx = Math.floor(cx) - camX;
+      const icy = Math.floor(cy) - camY;
+      const ir = Math.floor(r);
       if (ir < 0) return;
+      if (icx + ir < b.minX || icx - ir > b.maxX || icy + ir < b.minY || icy - ir > b.maxY) return;
+      if (ir > Math.max(WIDTH, HEIGHT) * 2) {
+        const r2 = ir * ir;
+        for (let py = b.minY; py <= b.maxY; py++) {
+          const dy = py - icy;
+          const rem = r2 - dy * dy;
+          if (rem < 0) continue;
+          const dx = Math.sqrt(rem);
+          if (filled) {
+            drawHLineScreen(icx - dx, icx + dx, py, col);
+          } else {
+            setScreenPix(Math.round(icx - dx), py, col);
+            setScreenPix(Math.round(icx + dx), py, col);
+          }
+        }
+        if (!filled) {
+          for (let px = b.minX; px <= b.maxX; px++) {
+            const dx = px - icx;
+            const rem = r2 - dx * dx;
+            if (rem < 0) continue;
+            const dy = Math.sqrt(rem);
+            setScreenPix(px, Math.round(icy - dy), col);
+            setScreenPix(px, Math.round(icy + dy), col);
+          }
+        }
+        return;
+      }
       let x = ir, y = 0, err = 1 - ir;
       while (x >= y) {
         if (filled) {
-          drawHLine(icx - x, icx + x, icy + y, col);
-          drawHLine(icx - x, icx + x, icy - y, col);
-          drawHLine(icx - y, icx + y, icy + x, col);
-          drawHLine(icx - y, icx + y, icy - x, col);
+          drawHLineScreen(icx - x, icx + x, icy + y, col);
+          drawHLineScreen(icx - x, icx + x, icy - y, col);
+          drawHLineScreen(icx - y, icx + y, icy + x, col);
+          drawHLineScreen(icx - y, icx + y, icy - x, col);
         } else {
-          setRawPix(icx + x, icy + y, col); setRawPix(icx + y, icy + x, col);
-          setRawPix(icx - y, icy + x, col); setRawPix(icx - x, icy + y, col);
-          setRawPix(icx - x, icy - y, col); setRawPix(icx - y, icy - x, col);
-          setRawPix(icx + y, icy - x, col); setRawPix(icx + x, icy - y, col);
+          setScreenPix(icx + x, icy + y, col); setScreenPix(icx + y, icy + x, col);
+          setScreenPix(icx - y, icy + x, col); setScreenPix(icx - x, icy + y, col);
+          setScreenPix(icx - x, icy - y, col); setScreenPix(icx - y, icy - x, col);
+          setScreenPix(icx + y, icy - x, col); setScreenPix(icx + x, icy - y, col);
         }
         y += 1;
         if (err < 0) err += 2 * y + 1;
@@ -1843,16 +2541,14 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
       },
       all: ([t], helpers) => {
         if (!isLuaTable(t)) return helpers.makeNative(() => [null]);
+        const snap = [];
+        const len = luaTableLen(t);
+        for (let k = 1; k <= len; k++) {
+          const v = helpers.tableGet(t, k);
+          if (v !== null) snap.push(v);
+        }
         let i = 0;
-        return helpers.makeNative(() => {
-          i += 1;
-          while (i <= luaTableLen(t)) {
-            const v = helpers.tableGet(t, i);
-            if (v !== null) return [v];
-            i += 1;
-          }
-          return [null];
-        });
+        return helpers.makeNative(() => (i < snap.length ? [snap[i++]] : [null]));
       },
       count: ([t, val], helpers) => {
         if (!isLuaTable(t)) return 0;
@@ -1921,12 +2617,19 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
       chr: (args, helpers) => helpers.checkString(args.map((a) => String.fromCharCode(Math.trunc(luaToNumber(a) ?? 0) & 0xff)).join("")),
       ord: ([s, i = 1, n = 1]) => {
         const str = luaToString(s);
-        const start = Math.max(1, Math.trunc(luaToNumber(i) ?? 1));
-        const count = Math.max(1, Math.trunc(luaToNumber(n) ?? 1));
+        const rawStart = luaToNumber(i) ?? 1;
+        if (!Number.isFinite(rawStart)) return [null];
+        const start = Math.max(1, Math.trunc(rawStart));
+        const startIdx = start - 1;
+        if (startIdx >= str.length) return [null];
+        const rawCount = luaToNumber(n) ?? 1;
+        const maxCount = Math.max(0, str.length - startIdx);
+        const count = Number.isFinite(rawCount)
+          ? Math.min(maxCount, Math.max(0, Math.trunc(rawCount)))
+          : (rawCount > 0 ? maxCount : 0);
         const out = [];
         for (let k = 0; k < count; k++) {
-          const idx = start - 1 + k;
-          if (idx >= 0 && idx < str.length) out.push(str.charCodeAt(idx));
+          out.push(str.charCodeAt(startIdx + k));
         }
         return out.length === 0 ? [null] : out;
       },
@@ -1970,6 +2673,10 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
       },
       palt: ([c, t]) => {
         if (c === undefined || c === null) { paltMask = 1; return null; }
+        if (t === undefined || t === null) {
+          paltMask = Math.trunc(luaToNumber(c) ?? 1) & 0xffff;
+          return null;
+        }
         const col = Math.floor(luaToNumber(c) ?? 0) & 0x0f;
         if (luaTruthy(t)) paltMask |= (1 << col);
         else paltMask &= ~(1 << col);
@@ -1979,7 +2686,7 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
       pget: ([x, y]) => {
         const ix = Math.floor(luaToNumber(x) ?? 0) - camX;
         const iy = Math.floor(luaToNumber(y) ?? 0) - camY;
-        if (ix < 0 || iy < 0 || ix >= WIDTH || iy >= HEIGHT) return 0;
+        if (!(ix >= 0 && iy >= 0 && ix < WIDTH && iy < HEIGHT)) return 0;
         return fb[iy * WIDTH + ix];
       },
       line: ([x0, y0, x1, y1, col]) => {
@@ -1988,22 +2695,41 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
       },
       rect: ([x0, y0, x1, y1, col]) => {
         const c = pickCol(col);
-        const lx = Math.floor(Math.min(luaToNumber(x0) ?? 0, luaToNumber(x1) ?? 0));
-        const rx = Math.floor(Math.max(luaToNumber(x0) ?? 0, luaToNumber(x1) ?? 0));
-        const ty = Math.floor(Math.min(luaToNumber(y0) ?? 0, luaToNumber(y1) ?? 0));
-        const by = Math.floor(Math.max(luaToNumber(y0) ?? 0, luaToNumber(y1) ?? 0));
-        drawHLine(lx, rx, ty, c);
-        drawHLine(lx, rx, by, c);
-        for (let y = ty; y <= by; y++) { setRawPix(lx, y, c); setRawPix(rx, y, c); }
+        const nx0 = luaToNumber(x0) ?? 0, ny0 = luaToNumber(y0) ?? 0;
+        const nx1 = luaToNumber(x1) ?? 0, ny1 = luaToNumber(y1) ?? 0;
+        if (!Number.isFinite(nx0) || !Number.isFinite(ny0) || !Number.isFinite(nx1) || !Number.isFinite(ny1)) return null;
+        const b = getClipBounds();
+        if (!b) return null;
+        const lx = Math.floor(Math.min(nx0, nx1)) - camX;
+        const rx = Math.floor(Math.max(nx0, nx1)) - camX;
+        const ty = Math.floor(Math.min(ny0, ny1)) - camY;
+        const by = Math.floor(Math.max(ny0, ny1)) - camY;
+        drawHLineScreen(lx, rx, ty, c);
+        drawHLineScreen(lx, rx, by, c);
+        const sy = Math.max(b.minY, ty);
+        const ey = Math.min(b.maxY, by);
+        const drawL = lx >= b.minX && lx <= b.maxX;
+        const drawR = rx >= b.minX && rx <= b.maxX;
+        for (let y = sy; y <= ey; y++) {
+          if (drawL) setScreenPix(lx, y, c);
+          if (drawR) setScreenPix(rx, y, c);
+        }
         return null;
       },
       rectfill: ([x0, y0, x1, y1, col]) => {
         const c = pickCol(col);
-        const lx = Math.floor(Math.min(luaToNumber(x0) ?? 0, luaToNumber(x1) ?? 0));
-        const rx = Math.floor(Math.max(luaToNumber(x0) ?? 0, luaToNumber(x1) ?? 0));
-        const ty = Math.floor(Math.min(luaToNumber(y0) ?? 0, luaToNumber(y1) ?? 0));
-        const by = Math.floor(Math.max(luaToNumber(y0) ?? 0, luaToNumber(y1) ?? 0));
-        for (let y = ty; y <= by; y++) drawHLine(lx, rx, y, c);
+        const nx0 = luaToNumber(x0) ?? 0, ny0 = luaToNumber(y0) ?? 0;
+        const nx1 = luaToNumber(x1) ?? 0, ny1 = luaToNumber(y1) ?? 0;
+        if (!Number.isFinite(nx0) || !Number.isFinite(ny0) || !Number.isFinite(nx1) || !Number.isFinite(ny1)) return null;
+        const b = getClipBounds();
+        if (!b) return null;
+        const lx = Math.floor(Math.min(nx0, nx1)) - camX;
+        const rx = Math.floor(Math.max(nx0, nx1)) - camX;
+        const ty = Math.floor(Math.min(ny0, ny1)) - camY;
+        const by = Math.floor(Math.max(ny0, ny1)) - camY;
+        const sy = Math.max(b.minY, ty);
+        const ey = Math.min(b.maxY, by);
+        for (let y = sy; y <= ey; y++) drawHLineScreen(lx, rx, y, c);
         return null;
       },
       circ: ([x, y, r = 4, col]) => {
@@ -2016,23 +2742,29 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
       },
       oval: ([x0, y0, x1, y1, col]) => {
         const c = pickCol(col);
+        const b = getClipBounds();
+        if (!b) return null;
         rasterizeEllipse(
-          luaToNumber(x0) ?? 0, luaToNumber(y0) ?? 0,
-          luaToNumber(x1) ?? 0, luaToNumber(y1) ?? 0,
+          (luaToNumber(x0) ?? 0) - camX, (luaToNumber(y0) ?? 0) - camY,
+          (luaToNumber(x1) ?? 0) - camX, (luaToNumber(y1) ?? 0) - camY,
           false,
-          (px, py) => setRawPix(px, py, c),
-          (ax, bx, py) => drawHLine(ax, bx, py, c)
+          (px, py) => setScreenPix(px, py, c),
+          (ax, bx, py) => drawHLineScreen(ax, bx, py, c),
+          b
         );
         return null;
       },
       ovalfill: ([x0, y0, x1, y1, col]) => {
         const c = pickCol(col);
+        const b = getClipBounds();
+        if (!b) return null;
         rasterizeEllipse(
-          luaToNumber(x0) ?? 0, luaToNumber(y0) ?? 0,
-          luaToNumber(x1) ?? 0, luaToNumber(y1) ?? 0,
+          (luaToNumber(x0) ?? 0) - camX, (luaToNumber(y0) ?? 0) - camY,
+          (luaToNumber(x1) ?? 0) - camX, (luaToNumber(y1) ?? 0) - camY,
           true,
-          (px, py) => setRawPix(px, py, c),
-          (ax, bx, py) => drawHLine(ax, bx, py, c)
+          (px, py) => setScreenPix(px, py, c),
+          (ax, bx, py) => drawHLineScreen(ax, bx, py, c),
+          b
         );
         return null;
       },
@@ -2195,7 +2927,7 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
       },
     };
 
-    const vm = createP8VM({ globals: p8Globals, maxFuel: descriptor.limits.maxFuelPerFrame });
+    const vm = createP8VM({ globals: p8Globals, maxFuel: descriptor.limits.maxFuelPerFrame, ast });
 
     return {
       cart,
@@ -2220,6 +2952,8 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
       setDrawColor: (v) => { drawColor = v & 0x0f; },
       getCam: () => [camX, camY],
       setCam: (x, y) => { camX = x | 0; camY = y | 0; },
+      getCursor: () => [cursorX, cursorY],
+      setCursor: (x, y) => { cursorX = x | 0; cursorY = y | 0; },
       getRng: () => rng,
       setRng: (v) => { rng = v >>> 0; },
       getFrameCount: () => frameCount,
@@ -2227,6 +2961,9 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
       getTargetHz: () => targetHz,
       setTargetHz: (hz) => { targetHz = hz; },
       getCartdataName: () => cartdataName,
+      setCartdataName: (name) => { cartdataName = name; },
+      isHalted: () => halted,
+      setHalted: (v) => { halted = Boolean(v); },
       snapshotDirty() {
         let dirty = false;
         for (let i = 0; i < FB_PIXELS; i++) {
@@ -2245,10 +2982,11 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
       parseP8Lua(parsed.source);
     } catch (err) {
       if (err instanceof P8Error) return { ok: false, code: err.code, reason: err.message };
-      throw err;
+      return { ok: false, code: "runtime_error", reason: err instanceof Error ? err.message : String(err) };
     }
     return {
       ok: true,
+      profileId: descriptor.profileId,
       digest: parsed.digest,
       sizeBytes: parsed.sizeBytes,
       sfxCount: parsed.sfxCount,
@@ -2272,11 +3010,12 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
         lastErrorCode = err.code;
         return { ok: false, code: err.code, reason: err.message };
       }
-      throw err;
+      lastErrorCode = "runtime_error";
+      return { ok: false, code: "runtime_error", reason: err instanceof Error ? err.message : String(err) };
     }
 
     const oldData = preserveCartData && state ? new Int32Array(state.cartdata) : null;
-    const next = makeState(parsed, oldData);
+    const next = makeState(parsed, oldData, ast);
     next.vm.resetFuel(descriptor.limits.maxFuelPerFrame);
     try {
       next.vm.runBlock(ast);
@@ -2284,12 +3023,13 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
       else next.setTargetHz(30);
       next.vm.callGlobal("_init", []);
     } catch (err) {
+      fuelUsed = next.vm.getFuelUsed();
       if (err instanceof P8Error) {
         lastErrorCode = err.code;
-        fuelUsed = next.vm.getFuelUsed();
         return { ok: false, code: err.code, reason: err.message };
       }
-      throw err;
+      lastErrorCode = "runtime_error";
+      return { ok: false, code: "runtime_error", reason: err instanceof Error ? err.message : String(err) };
     }
 
     state = next;
@@ -2313,6 +3053,9 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
     if (!loaded || !state) {
       return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
     }
+    if (state.isHalted()) {
+      return { ok: true, ran: false, frameCount: state.getFrameCount(), frameDirty: false };
+    }
     const t0 = performance.now();
     const tGuest0 = performance.now();
     state.vm.resetFuel(descriptor.limits.maxFuelPerFrame);
@@ -2325,6 +3068,7 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
       state.vm.callGlobal("_draw", []);
     } catch (err) {
       paused = true;
+      state.setHalted(true);
       fuelUsed = state.vm.getFuelUsed();
       if (err instanceof P8Error) {
         lastErrorCode = err.code;
@@ -2442,33 +3186,54 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
       if (!loaded || !state || !loadedSha256) {
         return { ok: false, code: "not_loaded", reason: "no active cartridge to snapshot" };
       }
-      const [camX, camY] = state.getCam();
-      const envelope = createSaveEnvelope({
-        systemId: descriptor.systemId,
-        profileId: descriptor.profileId,
-        cartId: loadedCartId,
-        sha256: loadedSha256,
-        stateVersion: 1,
-        payload: {
-          fbBase64: bytesToBase64(state.fb),
-          ramBase64: bytesToBase64(state.ram),
-          cartdataBase64: bytesToBase64(new Uint8Array(state.cartdata.buffer, state.cartdata.byteOffset, state.cartdata.byteLength)),
-          drawPalBase64: bytesToBase64(state.drawPal),
-          screenPalBase64: bytesToBase64(state.screenPal),
-          mapBase64: bytesToBase64(state.map),
-          flagsBase64: bytesToBase64(state.flags),
-          paltMask: state.getPaltMask(),
-          drawColor: state.getDrawColor(),
-          camX,
-          camY,
-          buttons: state.buttons[0] >>> 0,
-          prevButtons: state.prevButtons[0] >>> 0,
-          rng: state.getRng(),
-          frameCount: state.getFrameCount(),
-          paused,
-        },
-      });
-      return { ok: true, envelope };
+      try {
+        const [camX, camY] = state.getCam();
+        const [cursorX, cursorY] = state.getCursor();
+        const vmState = state.vm.serializeState();
+        const envelope = createSaveEnvelope({
+          systemId: descriptor.systemId,
+          profileId: descriptor.profileId,
+          cartId: loadedCartId,
+          sha256: loadedSha256,
+          stateVersion: 1,
+          payload: {
+            fbBase64: bytesToBase64(state.fb),
+            ramBase64: bytesToBase64(state.ram),
+            spritesBase64: bytesToBase64(state.sprites),
+            cartdataBase64: bytesToBase64(new Uint8Array(state.cartdata.buffer, state.cartdata.byteOffset, state.cartdata.byteLength)),
+            drawPalBase64: bytesToBase64(state.drawPal),
+            screenPalBase64: bytesToBase64(state.screenPal),
+            mapBase64: bytesToBase64(state.map),
+            flagsBase64: bytesToBase64(state.flags),
+            clipRect: { x: state.clipRect.x, y: state.clipRect.y, w: state.clipRect.w, h: state.clipRect.h },
+            paltMask: state.getPaltMask(),
+            drawColor: state.getDrawColor(),
+            camX,
+            camY,
+            cursorX,
+            cursorY,
+            targetHz: state.getTargetHz(),
+            cartdataName: state.getCartdataName(),
+            audioEvents: state.audioEvents.map((e) => ({ ...e })),
+            traceEntries: [...state.traceEntries],
+            buttons: state.buttons[0] >>> 0,
+            prevButtons: state.prevButtons[0] >>> 0,
+            rng: state.getRng(),
+            frameCount: state.getFrameCount(),
+            paused,
+            halted: state.isHalted(),
+            vmState,
+          },
+        });
+        return { ok: true, envelope };
+      } catch (err) {
+        if (err instanceof P8Error) {
+          lastErrorCode = err.code;
+          return { ok: false, code: err.code, reason: err.message };
+        }
+        lastErrorCode = "snapshot_failed";
+        return { ok: false, code: "snapshot_failed", reason: err instanceof Error ? err.message : String(err) };
+      }
     },
     restore(envelope) {
       if (!loaded || !state || !loadedSha256) {
@@ -2489,24 +3254,95 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
       }
       const p = envelope.payload;
       if (
-        !p ||
+        !p || typeof p !== "object" || Array.isArray(p) ||
         typeof p.fbBase64 !== "string" ||
         typeof p.ramBase64 !== "string" ||
+        typeof p.spritesBase64 !== "string" ||
         typeof p.cartdataBase64 !== "string" ||
         typeof p.drawPalBase64 !== "string" ||
         typeof p.screenPalBase64 !== "string" ||
         typeof p.mapBase64 !== "string" ||
         typeof p.flagsBase64 !== "string" ||
+        !Number.isInteger(p.paltMask) || p.paltMask < 0 || p.paltMask > 0xffff ||
+        !Number.isInteger(p.drawColor) || p.drawColor < 0 || p.drawColor > 15 ||
+        !Number.isInteger(p.camX) || !Number.isInteger(p.camY) ||
+        !Number.isInteger(p.cursorX) || !Number.isInteger(p.cursorY) ||
+        (p.targetHz !== 30 && p.targetHz !== 60) ||
+        (p.cartdataName !== null && (typeof p.cartdataName !== "string" || p.cartdataName.length > 64)) ||
+        !Number.isInteger(p.buttons) || p.buttons < 0 || p.buttons > 0xffffffff ||
+        !Number.isInteger(p.prevButtons) || p.prevButtons < 0 || p.prevButtons > 0xffffffff ||
+        !Number.isInteger(p.rng) || p.rng < 0 || p.rng > 0xffffffff ||
         !Number.isInteger(p.frameCount) || p.frameCount < 0 ||
-        typeof p.paused !== "boolean"
+        typeof p.paused !== "boolean" ||
+        typeof p.halted !== "boolean" ||
+        !p.clipRect || typeof p.clipRect !== "object" || Array.isArray(p.clipRect) ||
+        !Number.isInteger(p.clipRect.x) || !Number.isInteger(p.clipRect.y) ||
+        !Number.isInteger(p.clipRect.w) || !Number.isInteger(p.clipRect.h) ||
+        p.clipRect.x < 0 || p.clipRect.y < 0 || p.clipRect.w < 0 || p.clipRect.h < 0 ||
+        p.clipRect.x + p.clipRect.w > WIDTH || p.clipRect.y + p.clipRect.h > HEIGHT ||
+        !Array.isArray(p.audioEvents) || p.audioEvents.length > MAX_AUDIO_EVENTS ||
+        !Array.isArray(p.traceEntries) || p.traceEntries.length > MAX_TRACE_ENTRIES ||
+        !p.vmState || typeof p.vmState !== "object" || Array.isArray(p.vmState)
       ) {
         lastErrorCode = "invalid_payload";
-        return { ok: false, code: "invalid_payload", reason: "save payload missing required PICO-8 fields" };
+        return { ok: false, code: "invalid_payload", reason: "save payload missing or invalid PICO-8 fields" };
       }
-      let nextFb, nextRam, nextData, nextDP, nextSP, nextMap, nextFlags;
+
+      const nextAudioEvents = [];
+      for (const e of p.audioEvents) {
+        if (!e || typeof e !== "object" || Array.isArray(e) || e.muted !== true) {
+          lastErrorCode = "invalid_payload";
+          return { ok: false, code: "invalid_payload", reason: "invalid audio event in save payload" };
+        }
+        if (e.kind === "sfx") {
+          if (
+            !Number.isFinite(e.n) || !Number.isFinite(e.channel) ||
+            !Number.isFinite(e.offset) || !Number.isFinite(e.length) ||
+            !Number.isFinite(e.frame)
+          ) {
+            lastErrorCode = "invalid_payload";
+            return { ok: false, code: "invalid_payload", reason: "invalid sfx audio event fields" };
+          }
+          nextAudioEvents.push({
+            kind: "sfx",
+            n: Math.trunc(e.n),
+            channel: Math.trunc(e.channel),
+            offset: Math.trunc(e.offset),
+            length: Math.trunc(e.length),
+            frame: Math.trunc(e.frame),
+            muted: true,
+          });
+        } else if (e.kind === "music") {
+          if (!Number.isFinite(e.n) || !Number.isFinite(e.frame)) {
+            lastErrorCode = "invalid_payload";
+            return { ok: false, code: "invalid_payload", reason: "invalid music audio event fields" };
+          }
+          nextAudioEvents.push({
+            kind: "music",
+            n: Math.trunc(e.n),
+            frame: Math.trunc(e.frame),
+            muted: true,
+          });
+        } else {
+          lastErrorCode = "invalid_payload";
+          return { ok: false, code: "invalid_payload", reason: "unknown audio event kind in save payload" };
+        }
+      }
+
+      const nextTraceEntries = [];
+      for (const s of p.traceEntries) {
+        if (typeof s !== "string" || s.length > MAX_TRACE_BYTES) {
+          lastErrorCode = "invalid_payload";
+          return { ok: false, code: "invalid_payload", reason: "invalid trace entry in save payload" };
+        }
+        nextTraceEntries.push(s);
+      }
+
+      let nextFb, nextRam, nextSprites, nextData, nextDP, nextSP, nextMap, nextFlags;
       try {
         nextFb = base64ToBytes(p.fbBase64);
         nextRam = base64ToBytes(p.ramBase64);
+        nextSprites = base64ToBytes(p.spritesBase64);
         nextData = base64ToBytes(p.cartdataBase64);
         nextDP = base64ToBytes(p.drawPalBase64);
         nextSP = base64ToBytes(p.screenPalBase64);
@@ -2519,6 +3355,7 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
       if (
         nextFb.length !== FB_PIXELS ||
         nextRam.length !== RAM_BYTES ||
+        nextSprites.length !== SPRITES_BYTES ||
         nextData.length !== CARTDATA_SLOTS * 4 ||
         nextDP.length !== 16 ||
         nextSP.length !== 16 ||
@@ -2528,20 +3365,41 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
         lastErrorCode = "invalid_payload_size";
         return { ok: false, code: "invalid_payload_size", reason: "save buffer length mismatch" };
       }
+
+      // Validate & restore VM heap atomically before mutating any console buffers.
+      const vmRes = state.vm.restoreState(p.vmState);
+      if (!vmRes.ok) {
+        lastErrorCode = vmRes.code;
+        return vmRes;
+      }
+
       state.fb.set(nextFb);
       state.ram.set(nextRam);
+      state.sprites.set(nextSprites);
       new Uint8Array(state.cartdata.buffer, state.cartdata.byteOffset, state.cartdata.byteLength).set(nextData);
       state.drawPal.set(nextDP);
       state.screenPal.set(nextSP);
       state.map.set(nextMap);
       state.flags.set(nextFlags);
-      if (typeof p.paltMask === "number") state.setPaltMask(p.paltMask);
-      if (typeof p.drawColor === "number") state.setDrawColor(p.drawColor);
-      if (typeof p.camX === "number" && typeof p.camY === "number") state.setCam(p.camX, p.camY);
-      state.buttons[0] = (p.buttons ?? 0) >>> 0;
-      state.prevButtons[0] = (p.prevButtons ?? 0) >>> 0;
-      if (typeof p.rng === "number") state.setRng(p.rng);
+      state.clipRect.x = p.clipRect.x;
+      state.clipRect.y = p.clipRect.y;
+      state.clipRect.w = p.clipRect.w;
+      state.clipRect.h = p.clipRect.h;
+      state.setPaltMask(p.paltMask);
+      state.setDrawColor(p.drawColor);
+      state.setCam(p.camX, p.camY);
+      state.setCursor(p.cursorX, p.cursorY);
+      state.setTargetHz(p.targetHz);
+      state.setCartdataName(p.cartdataName);
+      state.audioEvents.length = 0;
+      for (const e of nextAudioEvents) state.audioEvents.push(e);
+      state.traceEntries.length = 0;
+      for (const s of nextTraceEntries) state.traceEntries.push(s);
+      state.buttons[0] = p.buttons >>> 0;
+      state.prevButtons[0] = p.prevButtons >>> 0;
+      state.setRng(p.rng);
       state.setFrameCount(p.frameCount);
+      state.setHalted(p.halted);
       paused = p.paused;
       frameDirty = state.snapshotDirty();
       lastErrorCode = null;
@@ -2567,7 +3425,7 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
         cycles: 0,
         timers: 0,
         audioUnderruns: 0,
-        halted: !loaded || paused,
+        halted: !loaded || paused || (state ? state.isHalted() : true),
         frameDirty,
         audioEvents: state ? state.audioEvents.length : 0,
         paused,

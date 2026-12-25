@@ -337,22 +337,22 @@ export function parseTicCartridge(rawInput, { maxRomBytes = MAX_ROM_BYTES } = {}
     return { ok: false, code: "missing_code_chunk", reason: "TIC-80 cartridge contains no CODE chunk (type 5)" };
   }
 
-  // Concatenate banks 0..7 deterministically.
+  // Concatenate banks 0..7 deterministically, separated by '\n' so directives/lines never merge.
   const orderedBanks = [...codeChunks.keys()].sort((a, b) => a - b);
-  let totalCodeBytes = 0;
+  let totalCodeBytes = Math.max(0, orderedBanks.length - 1);
   for (const bank of orderedBanks) totalCodeBytes += codeChunks.get(bank).length;
   const codeBytes = new Uint8Array(totalCodeBytes);
   let pos = 0;
-  for (const bank of orderedBanks) {
-    const part = codeChunks.get(bank);
+  for (let bIdx = 0; bIdx < orderedBanks.length; bIdx++) {
+    if (bIdx > 0) codeBytes[pos++] = 0x0a;
+    const part = codeChunks.get(orderedBanks[bIdx]);
     codeBytes.set(part, pos);
     pos += part.length;
   }
 
   const decoder = new TextDecoder("utf-8", { fatal: false });
   const source = decoder.decode(codeBytes).replace(/\0+$/, "");
-  const langMatch = source.match(/^\s*(?:--|\/\/|;|#)\s*script\s*:\s*([a-z0-9_-]+)/im);
-  const scriptLang = langMatch ? langMatch[1].toLowerCase() : "lua";
+  const scriptLang = findScriptLangDirective(source);
   if (scriptLang !== "lua") {
     return {
       ok: false,
@@ -377,6 +377,88 @@ export function parseTicCartridge(rawInput, { maxRomBytes = MAX_ROM_BYTES } = {}
     chunks,
     skippedChunks,
   };
+}
+
+function findScriptLangDirective(src) {
+  const n = src.length;
+  let i = 0;
+  let atLineStart = true;
+
+  function matchLongBracket(start) {
+    if (src[start] !== "[") return -1;
+    let eq = 0;
+    let p = start + 1;
+    while (p < n && src[p] === "=") { eq += 1; p += 1; }
+    return src[p] === "[" ? eq : -1;
+  }
+
+  function skipLongBracket(start, eq) {
+    const closer = "]" + "=".repeat(eq) + "]";
+    const endIdx = src.indexOf(closer, start + eq + 2);
+    return endIdx < 0 ? n : endIdx + closer.length;
+  }
+
+  while (i < n) {
+    const ch = src[i];
+    if (ch === "\n") {
+      atLineStart = true;
+      i += 1;
+      continue;
+    }
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\f" || ch === "\v") {
+      i += 1;
+      continue;
+    }
+    if (ch === "-" && src[i + 1] === "-") {
+      const eq = matchLongBracket(i + 2);
+      if (eq >= 0) {
+        i = skipLongBracket(i + 2, eq);
+        atLineStart = false;
+      } else {
+        const lineEnd = src.indexOf("\n", i + 2);
+        const end = lineEnd < 0 ? n : lineEnd;
+        if (atLineStart) {
+          const m = src.slice(i + 2, end).match(/^\s*script\s*:\s*([a-z0-9_-]+)/i);
+          if (m && m[1].toLowerCase() !== "lua") return m[1].toLowerCase();
+        }
+        i = end;
+        atLineStart = false;
+      }
+      continue;
+    }
+    if (atLineStart && ((ch === "/" && src[i + 1] === "/") || ch === ";" || ch === "#")) {
+      const startBody = ch === "/" ? i + 2 : i + 1;
+      const lineEnd = src.indexOf("\n", startBody);
+      const end = lineEnd < 0 ? n : lineEnd;
+      const m = src.slice(startBody, end).match(/^\s*script\s*:\s*([a-z0-9_-]+)/i);
+      if (m && m[1].toLowerCase() !== "lua") return m[1].toLowerCase();
+      i = end;
+      atLineStart = false;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const q = ch;
+      i += 1;
+      while (i < n && src[i] !== q) {
+        if (src[i] === "\\") i += 2;
+        else i += 1;
+      }
+      i = i < n ? i + 1 : n;
+      atLineStart = false;
+      continue;
+    }
+    if (ch === "[") {
+      const eq = matchLongBracket(i);
+      if (eq >= 0) {
+        i = skipLongBracket(i, eq);
+        atLineStart = false;
+        continue;
+      }
+    }
+    atLineStart = false;
+    i += 1;
+  }
+  return "lua";
 }
 
 // ---------- Sandboxed Lua-subset Interpreter (TIC-80) ----------
@@ -1023,11 +1105,116 @@ function parseLua(src) {
   return root;
 }
 
-function createLuaVM({ globals, maxFuel = DEFAULT_MAX_FUEL }) {
+function collectFuncRegistry(ast) {
+  const funcList = [];
+  const funcIdByNode = new Map();
+
+  function register(node, isMethod) {
+    if (funcIdByNode.has(node)) return funcIdByNode.get(node);
+    const id = funcList.length;
+    funcIdByNode.set(node, id);
+    funcList.push({
+      params: isMethod ? ["self", ...node.params] : node.params,
+      vararg: Boolean(node.vararg),
+      body: node.body,
+    });
+    return id;
+  }
+
+  function visit(node) {
+    if (!node || typeof node !== "object") return;
+    switch (node.type) {
+      case "block":
+        for (const s of node.stmts) visit(s);
+        break;
+      case "localFunc":
+        register(node, false);
+        visit(node.body);
+        break;
+      case "funcDef":
+        register(node, Boolean(node.method));
+        visit(node.body);
+        break;
+      case "func":
+        register(node, false);
+        visit(node.body);
+        break;
+      case "local":
+        for (const e of node.init) visit(e);
+        break;
+      case "assign":
+        for (const t of node.targets) visit(t);
+        for (const v of node.values) visit(v);
+        break;
+      case "exprStmt":
+        visit(node.expr);
+        break;
+      case "if":
+        for (const br of node.branches) { visit(br.cond); visit(br.body); }
+        if (node.elseBody) visit(node.elseBody);
+        break;
+      case "while":
+        visit(node.cond);
+        visit(node.body);
+        break;
+      case "repeat":
+        visit(node.body);
+        visit(node.cond);
+        break;
+      case "forNum":
+        visit(node.start);
+        visit(node.stop);
+        visit(node.step);
+        visit(node.body);
+        break;
+      case "forIn":
+        for (const e of node.exprs) visit(e);
+        visit(node.body);
+        break;
+      case "return":
+        for (const e of node.exprs) visit(e);
+        break;
+      case "table":
+        for (const f of node.fields) {
+          if (f.key) visit(f.key);
+          visit(f.value);
+        }
+        break;
+      case "index":
+        visit(node.obj);
+        visit(node.key);
+        break;
+      case "call":
+        visit(node.callee);
+        for (const a of node.args) visit(a);
+        break;
+      case "methodCall":
+        visit(node.obj);
+        for (const a of node.args) visit(a);
+        break;
+      case "paren":
+        visit(node.expr);
+        break;
+      case "unary":
+        visit(node.arg);
+        break;
+      case "bin":
+        visit(node.left);
+        visit(node.right);
+        break;
+    }
+  }
+
+  visit(ast);
+  return { funcList, funcIdByNode };
+}
+
+function createLuaVM({ globals, maxFuel = DEFAULT_MAX_FUEL, ast = null }) {
   let fuelUsed = 0;
   let fuelLimit = maxFuel;
   let callDepth = 0;
   let totalTableEntries = 0;
+  const { funcList, funcIdByNode } = collectFuncRegistry(ast);
 
   function tick(cost = 1) {
     fuelUsed += cost;
@@ -1149,7 +1336,7 @@ function createLuaVM({ globals, maxFuel = DEFAULT_MAX_FUEL }) {
       case "var": return lookupVar(env, node.name);
       case "vararg": return env && env.varargs && env.varargs.length > 0 ? env.varargs[0] : null;
       case "func":
-        return { [LUA_FUNC]: true, params: node.params, vararg: node.vararg, body: node.body, env };
+        return { [LUA_FUNC]: true, params: node.params, vararg: node.vararg, body: node.body, env, funcId: funcIdByNode.get(node) ?? -1 };
       case "table": {
         const t = makeTable();
         let nextIdx = 1;
@@ -1311,13 +1498,13 @@ function createLuaVM({ globals, maxFuel = DEFAULT_MAX_FUEL }) {
       }
       case "localFunc": {
         env.vars.set(st.name, null);
-        const fn = { [LUA_FUNC]: true, params: st.params, vararg: st.vararg, body: st.body, env };
+        const fn = { [LUA_FUNC]: true, params: st.params, vararg: st.vararg, body: st.body, env, funcId: funcIdByNode.get(st) ?? -1 };
         env.vars.set(st.name, fn);
         return null;
       }
       case "funcDef": {
         const params = st.method ? ["self", ...st.params] : st.params;
-        const fn = { [LUA_FUNC]: true, params, vararg: st.vararg, body: st.body, env };
+        const fn = { [LUA_FUNC]: true, params, vararg: st.vararg, body: st.body, env, funcId: funcIdByNode.get(st) ?? -1 };
         if (st.path.length === 1 && !st.method) {
           assignVar(env, st.path[0], fn);
         } else {
@@ -1391,7 +1578,9 @@ function createLuaVM({ globals, maxFuel = DEFAULT_MAX_FUEL }) {
         if (start === null || stop === null || step === null) {
           throw new LuaError("runtime_error", "for loop limits must be numbers");
         }
-        if (step === 0) throw new LuaError("runtime_error", "for loop step cannot be zero");
+        if (!Number.isFinite(step) || step === 0) {
+          throw new LuaError("runtime_error", "for loop step must be finite and non-zero");
+        }
         for (let v = start; step > 0 ? v <= stop : v >= stop; v += step) {
           tick(1);
           const scope = { parent: env, vars: new Map([[st.name, v]]), varargs: env.varargs };
@@ -1477,19 +1666,397 @@ function createLuaVM({ globals, maxFuel = DEFAULT_MAX_FUEL }) {
     }
   }
 
-  // Install globals via Map (zero JS prototype exposure).
+  // Install globals via Map (zero JS prototype exposure) and record deterministic builtin IDs.
+  const builtinById = new Map();
+  const idByBuiltin = new Map();
+  const initialGlobals = new Map();
+  const initialTableDefs = new Map();
+  const initialTableNameByObj = new Map();
+
+  function registerBuiltin(id, fn) {
+    const wrapped = makeNative(fn);
+    builtinById.set(id, wrapped);
+    idByBuiltin.set(wrapped, id);
+    return wrapped;
+  }
+
   for (const [k, v] of Object.entries(globals)) {
     if (typeof v === "function") {
-      globalEnv.set(k, makeNative(v));
+      const bi = registerBuiltin(k, v);
+      globalEnv.set(k, bi);
+      initialGlobals.set(k, bi);
     } else if (v && typeof v === "object" && !Array.isArray(v)) {
       const lib = makeTable();
+      const defEntries = [];
       for (const [lk, lv] of Object.entries(v)) {
-        tableSet(lib, lk, typeof lv === "function" ? makeNative(lv) : lv);
+        const entryVal = typeof lv === "function" ? registerBuiltin(`${k}.${lk}`, lv) : lv;
+        tableSet(lib, lk, entryVal);
+        defEntries.push([lk, entryVal]);
       }
       globalEnv.set(k, lib);
+      initialGlobals.set(k, lib);
+      initialTableDefs.set(k, defEntries);
+      initialTableNameByObj.set(lib, k);
     } else {
       globalEnv.set(k, v);
+      initialGlobals.set(k, v);
     }
+  }
+
+  function isUnmodifiedBuiltinTable(t) {
+    const name = initialTableNameByObj.get(t);
+    if (!name) return false;
+    const def = initialTableDefs.get(name);
+    if (t.map.size !== def.length) return false;
+    for (const [k, v] of def) {
+      if (!t.map.has(k) || !Object.is(t.map.get(k), v)) return false;
+    }
+    return true;
+  }
+
+  function buildFreshBuiltinTable(name) {
+    const def = initialTableDefs.get(name);
+    const lib = makeTable();
+    for (const [k, v] of def) {
+      lib.map.set(k, v);
+    }
+    return lib;
+  }
+
+  function serializeState() {
+    const tables = [];
+    const tableIds = new Map();
+    const envs = [];
+    const envIds = new Map();
+    const closures = [];
+    const closureIds = new Map();
+
+    function encodeVal(v) {
+      if (v === null || v === undefined) return null;
+      if (typeof v === "boolean" || typeof v === "string") return v;
+      if (typeof v === "number") {
+        if (Number.isFinite(v)) return Object.is(v, -0) ? 0 : v;
+        if (Number.isNaN(v)) return ["num", "NaN"];
+        return ["num", v > 0 ? "Inf" : "-Inf"];
+      }
+      if (isLuaTable(v)) {
+        if (isUnmodifiedBuiltinTable(v)) {
+          return ["bitbl", initialTableNameByObj.get(v)];
+        }
+        return ["tbl", internTable(v)];
+      }
+      if (isLuaFunc(v)) {
+        if (v.native) {
+          const bi = idByBuiltin.get(v);
+          if (!bi) {
+            throw new LuaError("unserializable_state", "cannot snapshot dynamic native iterator/closure");
+          }
+          return ["bi", bi];
+        }
+        return ["cls", internClosure(v)];
+      }
+      throw new LuaError("unserializable_state", "unsupported VM value in snapshot");
+    }
+
+    function internTable(t) {
+      if (tableIds.has(t)) return tableIds.get(t);
+      const id = tables.length;
+      tableIds.set(t, id);
+      const entries = [];
+      tables.push(entries);
+      for (const [k, val] of t.map.entries()) {
+        entries.push([encodeVal(k), encodeVal(val)]);
+      }
+      return id;
+    }
+
+    function internEnv(e) {
+      if (!e) return -1;
+      if (envIds.has(e)) return envIds.get(e);
+      const id = envs.length;
+      envIds.set(e, id);
+      const rec = { parent: -1, vars: [], varargs: [] };
+      envs.push(rec);
+      rec.parent = internEnv(e.parent);
+      for (const [k, val] of e.vars.entries()) {
+        rec.vars.push([k, encodeVal(val)]);
+      }
+      if (e.varargs && e.varargs.length > 0) {
+        for (const va of e.varargs) rec.varargs.push(encodeVal(va));
+      }
+      return id;
+    }
+
+    function internClosure(fn) {
+      if (closureIds.has(fn)) return closureIds.get(fn);
+      if (!Number.isInteger(fn.funcId) || fn.funcId < 0 || fn.funcId >= funcList.length) {
+        throw new LuaError("unserializable_state", "closure missing valid AST funcId");
+      }
+      const id = closures.length;
+      closureIds.set(fn, id);
+      const rec = { envId: -1, funcId: fn.funcId };
+      closures.push(rec);
+      rec.envId = internEnv(fn.env);
+      return id;
+    }
+
+    const encodedGlobals = [];
+    const deletedGlobals = [];
+    for (const name of initialGlobals.keys()) {
+      if (!globalEnv.has(name)) deletedGlobals.push(name);
+    }
+    for (const [name, val] of globalEnv.entries()) {
+      if (initialGlobals.has(name)) {
+        const initVal = initialGlobals.get(name);
+        if (initVal === val) {
+          if (initialTableDefs.has(name)) {
+            if (isUnmodifiedBuiltinTable(val)) continue;
+          } else {
+            continue;
+          }
+        }
+      }
+      encodedGlobals.push([name, encodeVal(val)]);
+    }
+
+    return {
+      globals: encodedGlobals,
+      deletedGlobals,
+      tables,
+      envs,
+      closures,
+    };
+  }
+
+  function restoreState(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return { ok: false, code: "invalid_payload", reason: "vmState must be an object" };
+    }
+    const { globals: rawGlobals, deletedGlobals, tables: rawTables, envs: rawEnvs, closures: rawClosures } = raw;
+    if (
+      !Array.isArray(rawGlobals) ||
+      !Array.isArray(deletedGlobals) ||
+      !Array.isArray(rawTables) ||
+      !Array.isArray(rawEnvs) ||
+      !Array.isArray(rawClosures)
+    ) {
+      return { ok: false, code: "invalid_payload", reason: "vmState missing required arrays" };
+    }
+    if (
+      rawGlobals.length > MAX_TABLE_ENTRIES ||
+      rawTables.length > MAX_TOTAL_TABLE_ENTRIES ||
+      rawEnvs.length > MAX_TOTAL_TABLE_ENTRIES ||
+      rawClosures.length > MAX_TOTAL_TABLE_ENTRIES ||
+      deletedGlobals.length > initialGlobals.size
+    ) {
+      return { ok: false, code: "invalid_payload", reason: "vmState pool exceeds bounds" };
+    }
+
+    // Pre-allocate pools so cyclic references resolve deterministically.
+    const nextTables = rawTables.map(() => makeTable());
+    const nextEnvs = rawEnvs.map(() => ({ parent: null, vars: new Map(), varargs: [] }));
+    const nextClosures = new Array(rawClosures.length);
+    const builtinTableCache = new Map();
+
+    function decodeVal(v, isKey = false) {
+      if (v === null) {
+        if (isKey) return { ok: false, reason: "table key cannot be null" };
+        return { ok: true, value: null };
+      }
+      if (typeof v === "boolean") return { ok: true, value: v };
+      if (typeof v === "string") {
+        if (v.length > MAX_STRING_BYTES) return { ok: false, reason: "string exceeds max byte limit" };
+        return { ok: true, value: v };
+      }
+      if (typeof v === "number") {
+        if (!Number.isFinite(v)) return { ok: false, reason: "non-finite raw number in vmState" };
+        return { ok: true, value: Object.is(v, -0) ? 0 : v };
+      }
+      if (!Array.isArray(v) || v.length !== 2 || typeof v[0] !== "string") {
+        return { ok: false, reason: "invalid encoded VM value" };
+      }
+      const [tag, arg] = v;
+      if (tag === "num") {
+        if (arg === "Inf") return { ok: true, value: Infinity };
+        if (arg === "-Inf") return { ok: true, value: -Infinity };
+        if (arg === "NaN") {
+          if (isKey) return { ok: false, reason: "table key cannot be NaN" };
+          return { ok: true, value: NaN };
+        }
+        return { ok: false, reason: "invalid special number tag" };
+      }
+      if (tag === "tbl") {
+        if (!Number.isInteger(arg) || arg < 0 || arg >= nextTables.length) {
+          return { ok: false, reason: `invalid table id ${arg}` };
+        }
+        return { ok: true, value: nextTables[arg] };
+      }
+      if (tag === "cls") {
+        if (!Number.isInteger(arg) || arg < 0 || arg >= nextClosures.length) {
+          return { ok: false, reason: `invalid closure id ${arg}` };
+        }
+        return { ok: true, value: nextClosures[arg] };
+      }
+      if (tag === "bi") {
+        if (typeof arg !== "string" || !builtinById.has(arg)) {
+          return { ok: false, reason: `invalid builtin id '${String(arg)}'` };
+        }
+        return { ok: true, value: builtinById.get(arg) };
+      }
+      if (tag === "bitbl") {
+        if (typeof arg !== "string" || !initialTableDefs.has(arg)) {
+          return { ok: false, reason: `invalid builtin table '${String(arg)}'` };
+        }
+        if (!builtinTableCache.has(arg)) {
+          builtinTableCache.set(arg, buildFreshBuiltinTable(arg));
+        }
+        return { ok: true, value: builtinTableCache.get(arg) };
+      }
+      return { ok: false, reason: `unknown value tag '${tag}'` };
+    }
+
+    // Validate & build closures first (so decodeVal("cls") yields populated objects).
+    for (let i = 0; i < rawClosures.length; i++) {
+      const rec = rawClosures[i];
+      if (!rec || typeof rec !== "object" || Array.isArray(rec)) {
+        return { ok: false, code: "invalid_payload", reason: `invalid closure record at ${i}` };
+      }
+      if (rec.envId !== -1 && (!Number.isInteger(rec.envId) || rec.envId < 0 || rec.envId >= nextEnvs.length)) {
+        return { ok: false, code: "invalid_payload", reason: `invalid closure envId at ${i}` };
+      }
+      if (!Number.isInteger(rec.funcId) || rec.funcId < 0 || rec.funcId >= funcList.length) {
+        return { ok: false, code: "invalid_payload", reason: `invalid closure funcId at ${i}` };
+      }
+      const def = funcList[rec.funcId];
+      nextClosures[i] = {
+        [LUA_FUNC]: true,
+        params: def.params,
+        vararg: def.vararg,
+        body: def.body,
+        env: rec.envId === -1 ? null : nextEnvs[rec.envId],
+        funcId: rec.funcId,
+      };
+    }
+
+    // Validate env parent pointers & reject parent cycles.
+    for (let i = 0; i < rawEnvs.length; i++) {
+      const rec = rawEnvs[i];
+      if (!rec || typeof rec !== "object" || Array.isArray(rec)) {
+        return { ok: false, code: "invalid_payload", reason: `invalid env record at ${i}` };
+      }
+      if (rec.parent !== -1 && (!Number.isInteger(rec.parent) || rec.parent < 0 || rec.parent >= nextEnvs.length)) {
+        return { ok: false, code: "invalid_payload", reason: `invalid env parent at ${i}` };
+      }
+      if (!Array.isArray(rec.vars) || !Array.isArray(rec.varargs)) {
+        return { ok: false, code: "invalid_payload", reason: `invalid env vars/varargs at ${i}` };
+      }
+      nextEnvs[i].parent = rec.parent === -1 ? null : nextEnvs[rec.parent];
+    }
+    for (let i = 0; i < rawEnvs.length; i++) {
+      const seen = new Set();
+      let cur = nextEnvs[i];
+      while (cur) {
+        if (seen.has(cur)) return { ok: false, code: "invalid_payload", reason: "env parent cycle detected" };
+        seen.add(cur);
+        cur = cur.parent;
+      }
+    }
+
+    // Populate envs.
+    for (let i = 0; i < rawEnvs.length; i++) {
+      const rec = rawEnvs[i];
+      for (const pair of rec.vars) {
+        if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string") {
+          return { ok: false, code: "invalid_payload", reason: `invalid env var pair at ${i}` };
+        }
+        const dv = decodeVal(pair[1]);
+        if (!dv.ok) return { ok: false, code: "invalid_payload", reason: dv.reason };
+        nextEnvs[i].vars.set(pair[0], dv.value);
+      }
+      for (const va of rec.varargs) {
+        const dv = decodeVal(va);
+        if (!dv.ok) return { ok: false, code: "invalid_payload", reason: dv.reason };
+        nextEnvs[i].varargs.push(dv.value);
+      }
+    }
+
+    // Populate tables & count entries.
+    let nextTotalEntries = 0;
+    for (let i = 0; i < rawTables.length; i++) {
+      const entries = rawTables[i];
+      if (!Array.isArray(entries) || entries.length > MAX_TABLE_ENTRIES) {
+        return { ok: false, code: "invalid_payload", reason: `invalid table entries at ${i}` };
+      }
+      for (const pair of entries) {
+        if (!Array.isArray(pair) || pair.length !== 2) {
+          return { ok: false, code: "invalid_payload", reason: `invalid table entry pair at ${i}` };
+        }
+        const dk = decodeVal(pair[0], true);
+        if (!dk.ok) return { ok: false, code: "invalid_payload", reason: dk.reason };
+        const key = normKey(dk.value);
+        if (key === null) return { ok: false, code: "invalid_payload", reason: "invalid table key in vmState" };
+        const dv = decodeVal(pair[1]);
+        if (!dv.ok) return { ok: false, code: "invalid_payload", reason: dv.reason };
+        if (dv.value !== null && !nextTables[i].map.has(key)) {
+          nextTotalEntries += 1;
+          if (nextTotalEntries > MAX_TOTAL_TABLE_ENTRIES) {
+            return { ok: false, code: "invalid_payload", reason: "total table entries exceed limit" };
+          }
+          nextTables[i].map.set(key, dv.value);
+        }
+      }
+    }
+
+    // Validate deletedGlobals.
+    const deletedSet = new Set();
+    for (const name of deletedGlobals) {
+      if (typeof name !== "string" || !initialGlobals.has(name)) {
+        return { ok: false, code: "invalid_payload", reason: `invalid deleted global '${String(name)}'` };
+      }
+      deletedSet.add(name);
+    }
+
+    // Build next globalEnv atomically with fresh copies of unmodified builtin tables.
+    const nextGlobalEnv = new Map();
+    for (const [name, initVal] of initialGlobals.entries()) {
+      if (deletedSet.has(name)) continue;
+      if (initialTableDefs.has(name)) {
+        if (!builtinTableCache.has(name)) {
+          builtinTableCache.set(name, buildFreshBuiltinTable(name));
+        }
+        nextGlobalEnv.set(name, builtinTableCache.get(name));
+      } else {
+        nextGlobalEnv.set(name, initVal);
+      }
+    }
+    const seenGlobalOverrides = new Set();
+    for (const pair of rawGlobals) {
+      if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string") {
+        return { ok: false, code: "invalid_payload", reason: "invalid global entry in vmState" };
+      }
+      if (seenGlobalOverrides.has(pair[0])) {
+        return { ok: false, code: "invalid_payload", reason: `duplicate global entry '${pair[0]}'` };
+      }
+      seenGlobalOverrides.add(pair[0]);
+      const dv = decodeVal(pair[1]);
+      if (!dv.ok) return { ok: false, code: "invalid_payload", reason: dv.reason };
+      if (dv.value === null) nextGlobalEnv.delete(pair[0]);
+      else nextGlobalEnv.set(pair[0], dv.value);
+    }
+    if (nextGlobalEnv.size > MAX_TABLE_ENTRIES) {
+      return { ok: false, code: "invalid_payload", reason: "globalEnv exceeds max entries" };
+    }
+
+    // Commit atomically.
+    globalEnv.clear();
+    for (const [k, v] of nextGlobalEnv.entries()) globalEnv.set(k, v);
+    totalTableEntries = nextTotalEntries;
+    // Update initialTableNameByObj so fresh builtin tables are recognized on subsequent snapshots.
+    for (const [name, tbl] of builtinTableCache.entries()) {
+      initialGlobals.set(name, tbl);
+      initialTableNameByObj.set(tbl, name);
+    }
+    return { ok: true };
   }
 
   return {
@@ -1498,8 +2065,8 @@ function createLuaVM({ globals, maxFuel = DEFAULT_MAX_FUEL }) {
       fuelLimit = limit;
     },
     getFuelUsed: () => fuelUsed,
-    runBlock(ast) {
-      execBlock(ast, null);
+    runBlock(astNode) {
+      execBlock(astNode, null);
     },
     callGlobal(name, args = []) {
       const fn = globalEnv.get(name);
@@ -1510,6 +2077,8 @@ function createLuaVM({ globals, maxFuel = DEFAULT_MAX_FUEL }) {
     hasGlobalFunc(name) {
       return isLuaFunc(globalEnv.get(name));
     },
+    serializeState,
+    restoreState,
   };
 }
 
@@ -1533,13 +2102,27 @@ function makeStandardLuaLibs(rngNext, rngSeed) {
       if (ch === "d" || ch === "i") {
         const n = Math.trunc(luaToNumber(val) ?? 0);
         const padMatch = spec.match(/^0(\d+)$/);
-        out += padMatch ? String(n).padStart(Number(padMatch[1]), "0") : String(n);
+        if (padMatch) {
+          const width = Number(padMatch[1]);
+          if (!Number.isFinite(width) || width > MAX_STRING_BYTES) {
+            throw new LuaError("memory_limit_exceeded", "formatted string too large");
+          }
+          out += String(n).padStart(width, "0");
+        } else {
+          out += String(n);
+        }
       } else if (ch === "u") {
         out += String((luaToNumber(val) ?? 0) >>> 0);
       } else if (ch === "x" || ch === "X") {
         let s = ((luaToNumber(val) ?? 0) >>> 0).toString(16);
         const padMatch = spec.match(/^0(\d+)$/);
-        if (padMatch) s = s.padStart(Number(padMatch[1]), "0");
+        if (padMatch) {
+          const width = Number(padMatch[1]);
+          if (!Number.isFinite(width) || width > MAX_STRING_BYTES) {
+            throw new LuaError("memory_limit_exceeded", "formatted string too large");
+          }
+          s = s.padStart(width, "0");
+        }
         out += ch === "X" ? s.toUpperCase() : s;
       } else if (ch === "f") {
         const precMatch = spec.match(/\.(\d+)/);
@@ -1651,8 +2234,18 @@ function makeStandardLuaLibs(rngNext, rngSeed) {
         if (args.length === 2) {
           helpers.tableSet(t, len + 1, args[1]);
         } else {
-          const idx = Math.trunc(luaToNumber(args[1]) ?? len + 1);
-          for (let i = len; i >= idx; i--) helpers.tableSet(t, i + 1, helpers.tableGet(t, i));
+          const rawIdx = luaToNumber(args[1]);
+          if (rawIdx === null || !Number.isFinite(rawIdx)) {
+            throw new LuaError("runtime_error", "table.insert position out of bounds");
+          }
+          const idx = Math.trunc(rawIdx);
+          if (idx < 1 || idx > len + 1) {
+            throw new LuaError("runtime_error", "table.insert position out of bounds");
+          }
+          for (let i = len; i >= idx; i--) {
+            helpers.tick(1);
+            helpers.tableSet(t, i + 1, helpers.tableGet(t, i));
+          }
           helpers.tableSet(t, idx, args[2]);
         }
         return null;
@@ -1661,20 +2254,39 @@ function makeStandardLuaLibs(rngNext, rngSeed) {
         if (!isLuaTable(t)) throw new LuaError("runtime_error", "table.remove expects a table");
         const len = luaTableLen(t);
         if (len === 0) return null;
-        const idx = pos === undefined || pos === null ? len : Math.trunc(luaToNumber(pos) ?? len);
+        let idx = len;
+        if (pos !== undefined && pos !== null) {
+          const rawIdx = luaToNumber(pos);
+          if (rawIdx === null || !Number.isFinite(rawIdx)) return null;
+          idx = Math.trunc(rawIdx);
+        }
+        if (idx < 1 || idx > len) return null;
         const removed = helpers.tableGet(t, idx);
-        for (let i = idx; i < len; i++) helpers.tableSet(t, i, helpers.tableGet(t, i + 1));
+        for (let i = idx; i < len; i++) {
+          helpers.tick(1);
+          helpers.tableSet(t, i, helpers.tableGet(t, i + 1));
+        }
         helpers.tableSet(t, len, null);
         return removed;
       },
       concat: ([t, sep = "", i = 1, j], helpers) => {
         if (!isLuaTable(t)) throw new LuaError("runtime_error", "table.concat expects a table");
-        const start = Math.trunc(luaToNumber(i) ?? 1);
-        const end = j === undefined || j === null ? luaTableLen(t) : Math.trunc(luaToNumber(j) ?? 0);
+        const rawStart = luaToNumber(i) ?? 1;
+        const rawEnd = j === undefined || j === null ? luaTableLen(t) : (luaToNumber(j) ?? 0);
+        if (!Number.isFinite(rawStart) || !Number.isFinite(rawEnd)) {
+          throw new LuaError("runtime_error", "table.concat range must be finite");
+        }
+        const start = Math.trunc(rawStart);
+        const end = Math.trunc(rawEnd);
+        if (start > end) return "";
+        if (end - start > MAX_TABLE_ENTRIES) {
+          throw new LuaError("memory_limit_exceeded", "table.concat range exceeds max table entries");
+        }
         const parts = [];
         let total = 0;
         const sepStr = luaToString(sep);
         for (let k = start; k <= end; k++) {
+          helpers.tick(1);
           const s = luaToString(helpers.tableGet(t, k));
           total += s.length + sepStr.length;
           if (total > MAX_STRING_BYTES) throw new LuaError("memory_limit_exceeded", "table.concat exceeds max string limit");
@@ -1718,11 +2330,17 @@ function makeStandardLuaLibs(rngNext, rngSeed) {
       },
       rep: ([s, count, sep = ""], helpers) => {
         const str = luaToString(s);
-        const n = Math.max(0, Math.trunc(luaToNumber(count) ?? 0));
+        const rawCount = luaToNumber(count) ?? 0;
+        if (!Number.isFinite(rawCount)) {
+          throw new LuaError("memory_limit_exceeded", "string.rep count must be finite");
+        }
+        const n = Math.trunc(rawCount);
         const sepStr = luaToString(sep);
-        if (n === 0) return "";
-        const est = n * str.length + Math.max(0, n - 1) * sepStr.length;
-        if (est > MAX_STRING_BYTES) throw new LuaError("memory_limit_exceeded", "string.rep exceeds max byte limit");
+        if (n <= 0 || (str.length === 0 && sepStr.length === 0)) return "";
+        const est = n * str.length + (n - 1) * sepStr.length;
+        if (!Number.isFinite(est) || est > MAX_STRING_BYTES) {
+          throw new LuaError("memory_limit_exceeded", "string.rep exceeds max byte limit");
+        }
         return helpers.checkString(Array(n).fill(str).join(sepStr));
       },
       byte: ([s, i = 1, j]) => {
@@ -1774,7 +2392,7 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
   let loadedSha256 = null;
   let state = null;
 
-  function makeState(cart, preservePmem = null) {
+  function makeState(cart, preservePmem = null, ast = null) {
     const pmem = new Int32Array(PMEM_SLOTS);
     if (preservePmem) pmem.set(preservePmem);
     const fb = new Uint8Array(FB_PIXELS);
@@ -1796,6 +2414,7 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
     let rng = (0x12345678 ^ parseInt(cart.digest.slice(0, 8), 16)) >>> 0;
     let frameCount = 0;
     let halted = false;
+    let pendingReset = false;
 
     const rngNext = () => {
       rng = (rng + 0x6d2b79f5) >>> 0;
@@ -1807,40 +2426,98 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
       rng = (seed >>> 0) || 0x12345678;
     };
 
+    function getClipBounds() {
+      const minX = Math.max(0, clipRect.x);
+      const minY = Math.max(0, clipRect.y);
+      const maxX = Math.min(WIDTH - 1, clipRect.x + clipRect.w - 1);
+      const maxY = Math.min(HEIGHT - 1, clipRect.y + clipRect.h - 1);
+      if (minX > maxX || minY > maxY) return null;
+      return { minX, minY, maxX, maxY };
+    }
+
+    function clipSegment(x0, y0, x1, y1, minX, minY, maxX, maxY) {
+      const dx = x1 - x0;
+      const dy = y1 - y0;
+      let t0 = 0;
+      let t1 = 1;
+      const tests = [
+        [-dx, x0 - minX],
+        [dx, maxX - x0],
+        [-dy, y0 - minY],
+        [dy, maxY - y0],
+      ];
+      for (const [p, q] of tests) {
+        if (p === 0) {
+          if (q < 0) return null;
+        } else {
+          const r = q / p;
+          if (p < 0) {
+            if (r > t1) return null;
+            if (r > t0) t0 = r;
+          } else {
+            if (r < t0) return null;
+            if (r < t1) t1 = r;
+          }
+        }
+      }
+      return [x0 + t0 * dx, y0 + t0 * dy, x0 + t1 * dx, y0 + t1 * dy];
+    }
+
     function putPix(x, y, col) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
       const ix = Math.floor(x);
       const iy = Math.floor(y);
-      if (ix < clipRect.x || iy < clipRect.y || ix >= clipRect.x + clipRect.w || iy >= clipRect.y + clipRect.h) return;
-      if (ix < 0 || iy < 0 || ix >= WIDTH || iy >= HEIGHT) return;
+      if (!(ix >= clipRect.x && iy >= clipRect.y && ix < clipRect.x + clipRect.w && iy < clipRect.y + clipRect.h)) return;
+      if (!(ix >= 0 && iy >= 0 && ix < WIDTH && iy < HEIGHT)) return;
       fb[iy * WIDTH + ix] = col & 0x0f;
     }
 
     function getPix(x, y) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return 0;
       const ix = Math.floor(x);
       const iy = Math.floor(y);
-      if (ix < 0 || iy < 0 || ix >= WIDTH || iy >= HEIGHT) return 0;
+      if (!(ix >= 0 && iy >= 0 && ix < WIDTH && iy < HEIGHT)) return 0;
       return fb[iy * WIDTH + ix];
     }
 
     function drawHLine(x0, x1, y, col) {
+      if (!Number.isFinite(x0) || !Number.isFinite(x1) || !Number.isFinite(y)) return;
+      const b = getClipBounds();
+      if (!b) return;
       const iy = Math.floor(y);
-      if (iy < 0 || iy >= HEIGHT) return;
-      const sx = Math.max(0, Math.floor(Math.min(x0, x1)));
-      const ex = Math.min(WIDTH - 1, Math.floor(Math.max(x0, x1)));
-      for (let x = sx; x <= ex; x++) putPix(x, iy, col);
+      if (iy < b.minY || iy > b.maxY) return;
+      const sx = Math.max(b.minX, Math.floor(Math.min(x0, x1)));
+      const ex = Math.min(b.maxX, Math.floor(Math.max(x0, x1)));
+      const c = col & 0x0f;
+      const rowOff = iy * WIDTH;
+      for (let x = sx; x <= ex; x++) fb[rowOff + x] = c;
     }
 
     function drawLine(x0, y0, x1, y1, col) {
+      if (!Number.isFinite(x0) || !Number.isFinite(y0) || !Number.isFinite(x1) || !Number.isFinite(y1)) return;
+      const b = getClipBounds();
+      if (!b) return;
       let ix0 = Math.floor(x0);
       let iy0 = Math.floor(y0);
-      const ix1 = Math.floor(x1);
-      const iy1 = Math.floor(y1);
+      let ix1 = Math.floor(x1);
+      let iy1 = Math.floor(y1);
+      const inside0 = ix0 >= b.minX && ix0 <= b.maxX && iy0 >= b.minY && iy0 <= b.maxY;
+      const inside1 = ix1 >= b.minX && ix1 <= b.maxX && iy1 >= b.minY && iy1 <= b.maxY;
+      if (!inside0 || !inside1) {
+        const clipped = clipSegment(ix0, iy0, ix1, iy1, b.minX, b.minY, b.maxX, b.maxY);
+        if (!clipped) return;
+        ix0 = Math.max(b.minX, Math.min(b.maxX, Math.round(clipped[0])));
+        iy0 = Math.max(b.minY, Math.min(b.maxY, Math.round(clipped[1])));
+        ix1 = Math.max(b.minX, Math.min(b.maxX, Math.round(clipped[2])));
+        iy1 = Math.max(b.minY, Math.min(b.maxY, Math.round(clipped[3])));
+      }
       const dx = Math.abs(ix1 - ix0);
       const dy = -Math.abs(iy1 - iy0);
       const sx = ix0 < ix1 ? 1 : -1;
       const sy = iy0 < iy1 ? 1 : -1;
       let err = dx + dy;
-      while (true) {
+      const maxSteps = WIDTH + HEIGHT + 2;
+      for (let step = 0; step < maxSteps; step++) {
         putPix(ix0, iy0, col);
         if (ix0 === ix1 && iy0 === iy1) break;
         const e2 = 2 * err;
@@ -1850,34 +2527,83 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
     }
 
     function drawRect(x, y, w, h, col) {
-      const ix = Math.floor(x);
-      const iy = Math.floor(y);
-      const iw = Math.floor(w);
-      const ih = Math.floor(h);
-      for (let py = iy; py < iy + ih; py++) {
-        for (let px = ix; px < ix + iw; px++) putPix(px, py, col);
-      }
-    }
-
-    function drawRectB(x, y, w, h, col) {
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h)) return;
+      const b = getClipBounds();
+      if (!b) return;
       const ix = Math.floor(x);
       const iy = Math.floor(y);
       const iw = Math.floor(w);
       const ih = Math.floor(h);
       if (iw <= 0 || ih <= 0) return;
-      drawHLine(ix, ix + iw - 1, iy, col);
-      drawHLine(ix, ix + iw - 1, iy + ih - 1, col);
-      for (let py = iy; py < iy + ih; py++) {
-        putPix(ix, py, col);
-        putPix(ix + iw - 1, py, col);
+      const sx = Math.max(b.minX, ix);
+      const ex = Math.min(b.maxX, ix + iw - 1);
+      const sy = Math.max(b.minY, iy);
+      const ey = Math.min(b.maxY, iy + ih - 1);
+      const c = col & 0x0f;
+      for (let py = sy; py <= ey; py++) {
+        const rowOff = py * WIDTH;
+        for (let px = sx; px <= ex; px++) fb[rowOff + px] = c;
+      }
+    }
+
+    function drawRectB(x, y, w, h, col) {
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h)) return;
+      const b = getClipBounds();
+      if (!b) return;
+      const ix = Math.floor(x);
+      const iy = Math.floor(y);
+      const iw = Math.floor(w);
+      const ih = Math.floor(h);
+      if (iw <= 0 || ih <= 0) return;
+      const rx = ix + iw - 1;
+      const by = iy + ih - 1;
+      drawHLine(ix, rx, iy, col);
+      drawHLine(ix, rx, by, col);
+      const sy = Math.max(b.minY, iy);
+      const ey = Math.min(b.maxY, by);
+      const drawLeft = ix >= b.minX && ix <= b.maxX;
+      const drawRight = rx >= b.minX && rx <= b.maxX;
+      for (let py = sy; py <= ey; py++) {
+        if (drawLeft) putPix(ix, py, col);
+        if (drawRight) putPix(rx, py, col);
       }
     }
 
     function drawCirc(cx, cy, r, col, filled) {
+      if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(r)) return;
+      const b = getClipBounds();
+      if (!b) return;
       const icx = Math.floor(cx);
       const icy = Math.floor(cy);
-      let ir = Math.floor(r);
+      const ir = Math.floor(r);
       if (ir < 0) return;
+      if (icx + ir < b.minX || icx - ir > b.maxX || icy + ir < b.minY || icy - ir > b.maxY) return;
+      if (ir > Math.max(WIDTH, HEIGHT) * 2) {
+        const r2 = ir * ir;
+        for (let py = b.minY; py <= b.maxY; py++) {
+          const dy = py - icy;
+          const rem = r2 - dy * dy;
+          if (rem < 0) continue;
+          const dx = Math.sqrt(rem);
+          if (filled) {
+            drawHLine(icx - dx, icx + dx, py, col);
+          } else {
+            putPix(Math.round(icx - dx), py, col);
+            putPix(Math.round(icx + dx), py, col);
+          }
+        }
+        if (!filled) {
+          for (let px = b.minX; px <= b.maxX; px++) {
+            const dx = px - icx;
+            const rem = r2 - dx * dx;
+            if (rem < 0) continue;
+            const dy = Math.sqrt(rem);
+            putPix(px, Math.round(icy - dy), col);
+            putPix(px, Math.round(icy + dy), col);
+          }
+        }
+        return;
+      }
       let x = ir;
       let y = 0;
       let err = 1 - ir;
@@ -1903,18 +2629,28 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
     }
 
     function drawTri(x1, y1, x2, y2, x3, y3, col) {
+      if (
+        !Number.isFinite(x1) || !Number.isFinite(y1) ||
+        !Number.isFinite(x2) || !Number.isFinite(y2) ||
+        !Number.isFinite(x3) || !Number.isFinite(y3)
+      ) return;
+      const b = getClipBounds();
+      if (!b) return;
       const pts = [
         [Math.floor(x1), Math.floor(y1)],
         [Math.floor(x2), Math.floor(y2)],
         [Math.floor(x3), Math.floor(y3)],
-      ].sort((a, b) => a[1] - b[1]);
+      ].sort((a, bPt) => a[1] - bPt[1]);
       const [[ax, ay], [bx, by], [cx, cy]] = pts;
+      if (cy < b.minY || ay > b.maxY) return;
       const totalH = cy - ay;
       if (totalH === 0) {
         drawHLine(Math.min(ax, bx, cx), Math.max(ax, bx, cx), ay, col);
         return;
       }
-      for (let y = ay; y <= cy; y++) {
+      const startY = Math.max(ay, b.minY);
+      const endY = Math.min(cy, b.maxY);
+      for (let y = startY; y <= endY; y++) {
         const secondHalf = y > by || by === ay;
         const segH = secondHalf ? cy - by : by - ay;
         const alpha = (y - ay) / totalH;
@@ -2131,7 +2867,7 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
       tstamp: () => Math.floor(frameCount / 60),
       pmem: ([index, val]) => {
         const idx = Math.floor(luaToNumber(index) ?? 0);
-        if (idx < 0 || idx >= PMEM_SLOTS) return 0;
+        if (!(idx >= 0 && idx < PMEM_SLOTS)) return 0;
         const prev = pmem[idx];
         if (val !== undefined && val !== null) {
           pmem[idx] = Math.trunc(luaToNumber(val) ?? 0) | 0;
@@ -2220,7 +2956,7 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
         return null;
       },
       reset: () => {
-        frameCount = 0;
+        pendingReset = true;
         return null;
       },
       exit: () => {
@@ -2229,7 +2965,7 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
       },
     };
 
-    const vm = createLuaVM({ globals: ticGlobals, maxFuel: descriptor.limits.maxFuelPerFrame });
+    const vm = createLuaVM({ globals: ticGlobals, maxFuel: descriptor.limits.maxFuelPerFrame, ast });
 
     return {
       cart,
@@ -2257,6 +2993,8 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
       setFrameCount: (v) => { frameCount = v; },
       isHalted: () => halted,
       setHalted: (v) => { halted = Boolean(v); },
+      isPendingReset: () => pendingReset,
+      clearPendingReset: () => { pendingReset = false; },
       snapshotDirty() {
         let dirty = false;
         for (let i = 0; i < FB_PIXELS; i++) {
@@ -2277,10 +3015,11 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
       if (err instanceof LuaError) {
         return { ok: false, code: err.code, reason: err.message };
       }
-      throw err;
+      return { ok: false, code: "runtime_error", reason: err instanceof Error ? err.message : String(err) };
     }
     return {
       ok: true,
+      profileId: descriptor.profileId,
       digest: parsed.digest,
       sizeBytes: parsed.sizeBytes,
       scriptLang: parsed.scriptLang,
@@ -2305,21 +3044,23 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
         lastErrorCode = err.code;
         return { ok: false, code: err.code, reason: err.message };
       }
-      throw err;
+      lastErrorCode = "runtime_error";
+      return { ok: false, code: "runtime_error", reason: err instanceof Error ? err.message : String(err) };
     }
 
     const oldPmem = preservePmem && state ? new Int32Array(state.pmem) : null;
-    const next = makeState(parsed, oldPmem);
+    const next = makeState(parsed, oldPmem, ast);
     next.vm.resetFuel(descriptor.limits.maxFuelPerFrame);
     try {
       next.vm.runBlock(ast);
     } catch (err) {
+      fuelUsed = next.vm.getFuelUsed();
       if (err instanceof LuaError) {
         lastErrorCode = err.code;
-        fuelUsed = next.vm.getFuelUsed();
         return { ok: false, code: err.code, reason: err.message };
       }
-      throw err;
+      lastErrorCode = "runtime_error";
+      return { ok: false, code: "runtime_error", reason: err instanceof Error ? err.message : String(err) };
     }
 
     state = next;
@@ -2376,6 +3117,24 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
       };
     }
     const tGuest1 = performance.now();
+    if (state.isPendingReset()) {
+      state.clearPendingReset();
+      const resetRes = loadInternal(pinnedBytes, { preservePmem: true, cartId: loadedCartId });
+      if (!resetRes.ok) return { ...resetRes, ran: false, frameCount: 0, frameDirty: false };
+      guestMs = tGuest1 - tGuest0;
+      frameMs = performance.now() - t0;
+      abiMs = Math.max(0, frameMs - guestMs);
+      return {
+        ok: true,
+        ran: true,
+        reset: true,
+        frameCount: state.getFrameCount(),
+        frameDirty: true,
+        guestMs,
+        abiMs,
+        frameMs,
+      };
+    }
     state.prevButtons[0] = state.buttons[0];
     state.prevKeys.set(state.keys);
     state.setFrameCount(state.getFrameCount() + 1);
@@ -2497,28 +3256,47 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
       if (!loaded || !state || !loadedSha256) {
         return { ok: false, code: "not_loaded", reason: "no active cartridge to snapshot" };
       }
-      const envelope = createSaveEnvelope({
-        systemId: descriptor.systemId,
-        profileId: descriptor.profileId,
-        cartId: loadedCartId,
-        sha256: loadedSha256,
-        stateVersion: 1,
-        payload: {
-          fbBase64: bytesToBase64(state.fb),
-          ramBase64: bytesToBase64(state.ram),
-          pmemBase64: bytesToBase64(new Uint8Array(state.pmem.buffer, state.pmem.byteOffset, state.pmem.byteLength)),
-          paletteBase64: bytesToBase64(state.palette),
-          mapBase64: bytesToBase64(state.map),
-          flagsBase64: bytesToBase64(state.flags),
-          buttons: state.buttons[0] >>> 0,
-          prevButtons: state.prevButtons[0] >>> 0,
-          rng: state.getRng(),
-          frameCount: state.getFrameCount(),
-          paused,
-          halted: state.isHalted(),
-        },
-      });
-      return { ok: true, envelope };
+      try {
+        const vmState = state.vm.serializeState();
+        const envelope = createSaveEnvelope({
+          systemId: descriptor.systemId,
+          profileId: descriptor.profileId,
+          cartId: loadedCartId,
+          sha256: loadedSha256,
+          stateVersion: 1,
+          payload: {
+            fbBase64: bytesToBase64(state.fb),
+            ramBase64: bytesToBase64(state.ram),
+            pmemBase64: bytesToBase64(new Uint8Array(state.pmem.buffer, state.pmem.byteOffset, state.pmem.byteLength)),
+            paletteBase64: bytesToBase64(state.palette),
+            tilesBase64: bytesToBase64(state.tiles),
+            spritesBase64: bytesToBase64(state.sprites),
+            mapBase64: bytesToBase64(state.map),
+            flagsBase64: bytesToBase64(state.flags),
+            sfxBase64: bytesToBase64(state.sfx),
+            keysBase64: bytesToBase64(state.keys),
+            prevKeysBase64: bytesToBase64(state.prevKeys),
+            clipRect: { x: state.clipRect.x, y: state.clipRect.y, w: state.clipRect.w, h: state.clipRect.h },
+            audioEvents: state.audioEvents.map((e) => ({ ...e })),
+            traceEntries: [...state.traceEntries],
+            buttons: state.buttons[0] >>> 0,
+            prevButtons: state.prevButtons[0] >>> 0,
+            rng: state.getRng(),
+            frameCount: state.getFrameCount(),
+            paused,
+            halted: state.isHalted(),
+            vmState,
+          },
+        });
+        return { ok: true, envelope };
+      } catch (err) {
+        if (err instanceof LuaError) {
+          lastErrorCode = err.code;
+          return { ok: false, code: err.code, reason: err.message };
+        }
+        lastErrorCode = "snapshot_failed";
+        return { ok: false, code: "snapshot_failed", reason: err instanceof Error ? err.message : String(err) };
+      }
     },
     restore(envelope) {
       if (!loaded || !state || !loadedSha256) {
@@ -2539,28 +3317,107 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
       }
       const p = envelope.payload;
       if (
-        !p ||
+        !p || typeof p !== "object" || Array.isArray(p) ||
         typeof p.fbBase64 !== "string" ||
         typeof p.ramBase64 !== "string" ||
         typeof p.pmemBase64 !== "string" ||
         typeof p.paletteBase64 !== "string" ||
+        typeof p.tilesBase64 !== "string" ||
+        typeof p.spritesBase64 !== "string" ||
         typeof p.mapBase64 !== "string" ||
         typeof p.flagsBase64 !== "string" ||
+        typeof p.sfxBase64 !== "string" ||
+        typeof p.keysBase64 !== "string" ||
+        typeof p.prevKeysBase64 !== "string" ||
+        !Number.isInteger(p.buttons) || p.buttons < 0 || p.buttons > 0xffffffff ||
+        !Number.isInteger(p.prevButtons) || p.prevButtons < 0 || p.prevButtons > 0xffffffff ||
+        !Number.isInteger(p.rng) || p.rng < 0 || p.rng > 0xffffffff ||
         !Number.isInteger(p.frameCount) || p.frameCount < 0 ||
         typeof p.paused !== "boolean" ||
-        typeof p.halted !== "boolean"
+        typeof p.halted !== "boolean" ||
+        !p.clipRect || typeof p.clipRect !== "object" || Array.isArray(p.clipRect) ||
+        !Number.isInteger(p.clipRect.x) || !Number.isInteger(p.clipRect.y) ||
+        !Number.isInteger(p.clipRect.w) || !Number.isInteger(p.clipRect.h) ||
+        p.clipRect.x < 0 || p.clipRect.y < 0 || p.clipRect.w < 0 || p.clipRect.h < 0 ||
+        p.clipRect.x + p.clipRect.w > WIDTH || p.clipRect.y + p.clipRect.h > HEIGHT ||
+        !Array.isArray(p.audioEvents) || p.audioEvents.length > MAX_AUDIO_EVENTS ||
+        !Array.isArray(p.traceEntries) || p.traceEntries.length > MAX_TRACE_ENTRIES ||
+        !p.vmState || typeof p.vmState !== "object" || Array.isArray(p.vmState)
       ) {
         lastErrorCode = "invalid_payload";
-        return { ok: false, code: "invalid_payload", reason: "save payload missing required TIC-80 fields" };
+        return { ok: false, code: "invalid_payload", reason: "save payload missing or invalid TIC-80 fields" };
       }
-      let nextFb, nextRam, nextPmem, nextPal, nextMap, nextFlags;
+
+      const nextAudioEvents = [];
+      for (const e of p.audioEvents) {
+        if (!e || typeof e !== "object" || Array.isArray(e) || e.muted !== true) {
+          lastErrorCode = "invalid_payload";
+          return { ok: false, code: "invalid_payload", reason: "invalid audio event in save payload" };
+        }
+        if (e.kind === "sfx") {
+          if (
+            !Number.isFinite(e.id) || !Number.isFinite(e.note) || !Number.isFinite(e.duration) ||
+            !Number.isFinite(e.channel) || !Number.isFinite(e.volume) || !Number.isFinite(e.speed) ||
+            !Number.isFinite(e.frame)
+          ) {
+            lastErrorCode = "invalid_payload";
+            return { ok: false, code: "invalid_payload", reason: "invalid sfx audio event fields" };
+          }
+          nextAudioEvents.push({
+            kind: "sfx",
+            id: Math.trunc(e.id),
+            note: Math.trunc(e.note),
+            duration: Math.trunc(e.duration),
+            channel: Math.trunc(e.channel),
+            volume: Math.trunc(e.volume),
+            speed: Math.trunc(e.speed),
+            frame: Math.trunc(e.frame),
+            muted: true,
+          });
+        } else if (e.kind === "music") {
+          if (
+            !Number.isFinite(e.track) || !Number.isFinite(e.frame) ||
+            !Number.isFinite(e.row) || typeof e.loop !== "boolean"
+          ) {
+            lastErrorCode = "invalid_payload";
+            return { ok: false, code: "invalid_payload", reason: "invalid music audio event fields" };
+          }
+          nextAudioEvents.push({
+            kind: "music",
+            track: Math.trunc(e.track),
+            frame: Math.trunc(e.frame),
+            row: Math.trunc(e.row),
+            loop: e.loop,
+            muted: true,
+          });
+        } else {
+          lastErrorCode = "invalid_payload";
+          return { ok: false, code: "invalid_payload", reason: "unknown audio event kind in save payload" };
+        }
+      }
+
+      const nextTraceEntries = [];
+      for (const s of p.traceEntries) {
+        if (typeof s !== "string" || s.length > MAX_TRACE_BYTES) {
+          lastErrorCode = "invalid_payload";
+          return { ok: false, code: "invalid_payload", reason: "invalid trace entry in save payload" };
+        }
+        nextTraceEntries.push(s);
+      }
+
+      let nextFb, nextRam, nextPmem, nextPal, nextTiles, nextSprites, nextMap, nextFlags, nextSfx, nextKeys, nextPrevKeys;
       try {
         nextFb = base64ToBytes(p.fbBase64);
         nextRam = base64ToBytes(p.ramBase64);
         nextPmem = base64ToBytes(p.pmemBase64);
         nextPal = base64ToBytes(p.paletteBase64);
+        nextTiles = base64ToBytes(p.tilesBase64);
+        nextSprites = base64ToBytes(p.spritesBase64);
         nextMap = base64ToBytes(p.mapBase64);
         nextFlags = base64ToBytes(p.flagsBase64);
+        nextSfx = base64ToBytes(p.sfxBase64);
+        nextKeys = base64ToBytes(p.keysBase64);
+        nextPrevKeys = base64ToBytes(p.prevKeysBase64);
       } catch {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "corrupt base64 in save payload" };
@@ -2570,23 +3427,50 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
         nextRam.length !== RAM_BYTES ||
         nextPmem.length !== PMEM_SLOTS * 4 ||
         nextPal.length !== PALETTE_BYTES ||
+        nextTiles.length !== TILES_BYTES ||
+        nextSprites.length !== SPRITES_BYTES ||
         nextMap.length !== MAP_BYTES ||
-        nextFlags.length !== FLAGS_BYTES
+        nextFlags.length !== FLAGS_BYTES ||
+        nextSfx.length !== SFX_BYTES ||
+        nextKeys.length !== 128 ||
+        nextPrevKeys.length !== 128
       ) {
         lastErrorCode = "invalid_payload_size";
         return { ok: false, code: "invalid_payload_size", reason: "save buffer length mismatch" };
       }
+
+      // Validate & restore VM heap atomically before mutating any console buffers.
+      const vmRes = state.vm.restoreState(p.vmState);
+      if (!vmRes.ok) {
+        lastErrorCode = vmRes.code;
+        return vmRes;
+      }
+
       state.fb.set(nextFb);
       state.ram.set(nextRam);
       new Uint8Array(state.pmem.buffer, state.pmem.byteOffset, state.pmem.byteLength).set(nextPmem);
       state.palette.set(nextPal);
+      state.tiles.set(nextTiles);
+      state.sprites.set(nextSprites);
       state.map.set(nextMap);
       state.flags.set(nextFlags);
-      state.buttons[0] = (p.buttons ?? 0) >>> 0;
-      state.prevButtons[0] = (p.prevButtons ?? 0) >>> 0;
-      if (typeof p.rng === "number") state.setRng(p.rng);
+      state.sfx.set(nextSfx);
+      state.keys.set(nextKeys);
+      state.prevKeys.set(nextPrevKeys);
+      state.clipRect.x = p.clipRect.x;
+      state.clipRect.y = p.clipRect.y;
+      state.clipRect.w = p.clipRect.w;
+      state.clipRect.h = p.clipRect.h;
+      state.audioEvents.length = 0;
+      for (const e of nextAudioEvents) state.audioEvents.push(e);
+      state.traceEntries.length = 0;
+      for (const s of nextTraceEntries) state.traceEntries.push(s);
+      state.buttons[0] = p.buttons >>> 0;
+      state.prevButtons[0] = p.prevButtons >>> 0;
+      state.setRng(p.rng);
       state.setFrameCount(p.frameCount);
       state.setHalted(p.halted);
+      state.clearPendingReset();
       paused = p.paused;
       frameDirty = state.snapshotDirty();
       lastErrorCode = null;

@@ -277,3 +277,214 @@ end`,
   assert.equal(a2.runFrame().ok, true);
   assert.equal(sha256Hex(a1.getFrame().rgba), sha256Hex(a2.getFrame().rgba));
 });
+
+test("TIC-80 post-restore runFrame matches direct execution without teleportation and rejects corrupt saves atomically (oracle: direct reference run)", () => {
+  // Reference run: frame 1 with RIGHT+A, release both, frame 2.
+  const ref = createTic80Adapter();
+  assert.equal(ref.load(beaconBytes, { cartId: "tic80/beacon" }).ok, true);
+  ref.keyDown("ArrowRight");
+  ref.keyDown("z");
+  assert.equal(ref.runFrame().ok, true);
+  ref.keyUp("ArrowRight");
+  ref.keyUp("z");
+  assert.equal(ref.runFrame().ok, true);
+  const refFrame2Hash = sha256Hex(ref.getFrame().rgba);
+
+  // Test run: frame 1 with RIGHT+A, snapshot, run frames 2 & 3 with RIGHT held, restore, release, frame 2.
+  const a = createTic80Adapter();
+  assert.equal(a.load(beaconBytes, { cartId: "tic80/beacon" }).ok, true);
+  a.keyDown("ArrowRight");
+  a.keyDown("z");
+  assert.equal(a.runFrame().ok, true);
+  const snap = a.snapshot();
+  assert.equal(snap.ok, true);
+  const wire = JSON.parse(JSON.stringify(snap.envelope));
+
+  // Advance frames 2 & 3 with movement still held so live x moves forward.
+  a.keyUp("z");
+  assert.equal(a.runFrame().ok, true);
+  assert.equal(a.runFrame().ok, true);
+  assert.equal(a.getDiagnostics().frameCount, 3);
+  const frame3Hash = sha256Hex(a.getFrame().rgba);
+  assert.notEqual(frame3Hash, refFrame2Hash);
+
+  // Reject corrupt buttons/rng and invalid VM heap IDs atomically without corrupting live state.
+  const badButtons = structuredClone(wire);
+  badButtons.payload.buttons = "bad";
+  assert.equal(a.restore(badButtons).code, "invalid_payload");
+  assert.equal(a.getDiagnostics().frameCount, 3);
+  assert.equal(sha256Hex(a.getFrame().rgba), frame3Hash);
+
+  const badRng = structuredClone(wire);
+  badRng.payload.rng = -1;
+  assert.equal(a.restore(badRng).code, "invalid_payload");
+  assert.equal(a.getDiagnostics().frameCount, 3);
+
+  const badFuncId = structuredClone(wire);
+  badFuncId.payload.vmState.closures[0].funcId = 9999;
+  assert.equal(a.restore(badFuncId).code, "invalid_payload");
+  assert.equal(a.getDiagnostics().frameCount, 3);
+
+  const badTableId = structuredClone(wire);
+  badTableId.payload.vmState.globals.push(["badtbl", ["tbl", 99]]);
+  assert.equal(a.restore(badTableId).code, "invalid_payload");
+  assert.equal(a.getDiagnostics().frameCount, 3);
+
+  const badEnvId = structuredClone(wire);
+  badEnvId.payload.vmState.closures[0].envId = 77;
+  assert.equal(a.restore(badEnvId).code, "invalid_payload");
+  assert.equal(a.getDiagnostics().frameCount, 3);
+
+  // Valid restore must rewind Lua globals (x, y, pings) so next frame matches reference byte-for-byte.
+  assert.equal(a.restore(wire).ok, true);
+  assert.equal(a.getDiagnostics().frameCount, 1);
+  a.keyUp("ArrowRight");
+  a.keyUp("z");
+  assert.equal(a.runFrame().ok, true);
+  assert.equal(a.getDiagnostics().frameCount, 2);
+  assert.equal(sha256Hex(a.getFrame().rgba), refFrame2Hash);
+});
+
+test("TIC-80 VM snapshot preserves cyclic tables, closures/upvalues, and unmodified builtin tables cleanly (oracle: Lua 5.3 state invariants)", () => {
+  const cart = makeTic([[
+    TIC_CHUNK.CODE,
+    `local function makeAcc(v)
+ return function(d) v = v + d return v end
+end
+acc = makeAcc(10)
+node = { val = 1 }
+node.self = node
+local m = math
+function TIC()
+ cls(0)
+ local n = acc(1)
+ node.val = m.floor(n)
+ poke(0, node.self.val & 0xff)
+ print(tostring(node.val), 0, 0, 12)
+end`,
+  ]]);
+  const a = createTic80Adapter();
+  assert.equal(a.load(cart).ok, true);
+  assert.equal(a.runFrame().ok, true); // acc -> 11
+  const snap = a.snapshot();
+  assert.equal(snap.ok, true);
+  const f1Hash = sha256Hex(a.getFrame().rgba);
+  const wire = JSON.parse(JSON.stringify(snap.envelope));
+
+  assert.equal(a.runFrame().ok, true); // acc -> 12
+  assert.equal(a.runFrame().ok, true); // acc -> 13
+  assert.equal(a.restore(wire).ok, true); // back to acc == 11
+  assert.equal(sha256Hex(a.getFrame().rgba), f1Hash);
+
+  // Next frame must advance 11 -> 12, matching frame 2 directly.
+  const ref = createTic80Adapter();
+  assert.equal(ref.load(cart).ok, true);
+  assert.equal(ref.runFrame().ok, true);
+  assert.equal(ref.runFrame().ok, true);
+  assert.equal(a.runFrame().ok, true);
+  assert.equal(sha256Hex(a.getFrame().rgba), sha256Hex(ref.getFrame().rgba));
+});
+
+test("TIC-80 clips extreme/non-finite draw calls, bounds table stdlib loops, and avoids uncaught RangeError (oracle: DoS & safety bounds)", () => {
+  const extremeCart = makeTic([[
+    TIC_CHUNK.CODE,
+    `function TIC()
+ cls(0)
+ line(-1e9, -1e9, 1e9, 1e9, 1)
+ line(0/0, 0, 10, 1/0, 2)
+ rect(-1e9, -1e9, 2e9, 2e9, 3)
+ rect(0/0, 0, 10, 10, 3)
+ rectb(-1e9, -1e9, 2e9, 2e9, 4)
+ circ(0, 0, 1e9, 5)
+ circb(0, 0, 1e9, 6)
+ tri(-1e9, -1e9, 1e9, 0, 0, 1e9, 7)
+ local t = {1, 2, 3}
+ assert(table.remove(t, -1e9) == nil)
+ assert(#t == 3)
+end`,
+  ]]);
+  const a1 = createTic80Adapter();
+  assert.equal(a1.load(extremeCart).ok, true);
+  const t0 = performance.now();
+  const r1 = a1.runFrame();
+  const elapsed = performance.now() - t0;
+  assert.equal(r1.ok, true);
+  assert.ok(elapsed < 250, `extreme draw/table calls took ${elapsed}ms`);
+
+  // string.format huge width must fail cleanly without uncaught RangeError.
+  const fmtBomb = makeTic([[TIC_CHUNK.CODE, 'local s = string.format("%0999999999d", 1)\nfunction TIC() end']]);
+  const a2 = createTic80Adapter();
+  const fmtRes = a2.load(fmtBomb);
+  assert.equal(fmtRes.ok, false);
+  assert.equal(fmtRes.code, "memory_limit_exceeded");
+
+  // string.rep with Infinity must fail cleanly without uncaught RangeError.
+  const repBomb = makeTic([[TIC_CHUNK.CODE, 'local s = string.rep("", 1/0)\nfunction TIC() end']]);
+  const a3 = createTic80Adapter();
+  const repRes = a3.load(repBomb);
+  assert.equal(repRes.ok, false);
+  assert.equal(repRes.code, "memory_limit_exceeded");
+
+  // table.insert out-of-range and table.concat huge range fail cleanly.
+  const insBad = makeTic([[TIC_CHUNK.CODE, "local t = {1}\ntable.insert(t, -1e9, 2)\nfunction TIC() end"]]);
+  assert.equal(createTic80Adapter().load(insBad).ok, false);
+  const catBad = makeTic([[TIC_CHUNK.CODE, 'local t = {"a"}\ntable.concat(t, ",", 1, 1e9)\nfunction TIC() end']]);
+  assert.equal(createTic80Adapter().load(catBad).code, "memory_limit_exceeded");
+});
+
+test("TIC-80 validate() returns profileId and enforces multi-bank script directive, NaN bounds, for step, and guest reset() (oracle: Contract #3 & Lua spec)", () => {
+  const adapter = createTic80Adapter();
+  const valRes = adapter.validate(beaconBytes);
+  assert.equal(valRes.ok, true);
+  assert.equal(valRes.profileId, "tic80-v1");
+
+  // Multi-bank CODE where bank 0 declares lua and bank 1 declares js must be rejected.
+  const multiLang = makeTic([
+    [TIC_CHUNK.CODE, "-- script: lua\nfunction TIC() end", 0],
+    [TIC_CHUNK.CODE, "-- script: js\n// rogue", 1],
+  ]);
+  assert.equal(adapter.validate(multiLang).code, "unsupported_script_language");
+
+  // Long string containing "-- script: js" must NOT be rejected.
+  const strLang = makeTic([
+    [TIC_CHUNK.CODE, '-- script: lua\nlocal s = [[\n-- script: js\n]]\nfunction TIC() end'],
+  ]);
+  assert.equal(adapter.validate(strLang).ok, true);
+
+  // NaN in pix/pmem returns 0 instead of nil.
+  const nanCart = makeTic([[
+    TIC_CHUNK.CODE,
+    `assert(pix(0/0, 0) == 0)
+assert(pmem(0/0) == 0)
+function TIC() cls(0) end`,
+  ]]);
+  const aNan = createTic80Adapter();
+  assert.equal(aNan.load(nanCart).ok, true);
+  assert.equal(aNan.runFrame().ok, true);
+
+  // for loop with NaN step fails cleanly.
+  const nanStep = makeTic([[TIC_CHUNK.CODE, "for i = 1, 10, 0/0 do end\nfunction TIC() end"]]);
+  assert.equal(createTic80Adapter().load(nanStep).code, "runtime_error");
+
+  // Guest reset() actually resets cart state and frameCount while preserving pmem.
+  const resetCart = makeTic([[
+    TIC_CHUNK.CODE,
+    `counter = 0
+function TIC()
+ counter = counter + 1
+ if counter == 2 then
+  pmem(0, 42)
+  reset()
+ end
+end`,
+  ]]);
+  const aRst = createTic80Adapter();
+  assert.equal(aRst.load(resetCart).ok, true);
+  assert.equal(aRst.runFrame().frameCount, 1);
+  const f2 = aRst.runFrame();
+  assert.equal(f2.ok, true);
+  assert.equal(f2.reset, true);
+  assert.equal(f2.frameCount, 0);
+  assert.equal(aRst.getPmem()[0], 42);
+});
+

@@ -286,3 +286,181 @@ end`);
   }
   assert.equal(sha256Hex(a1.getFrame().rgba), sha256Hex(a2.getFrame().rgba));
 });
+
+const CRC32_TABLE = new Uint32Array(256);
+for (let n = 0; n < 256; n++) {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+  CRC32_TABLE[n] = c >>> 0;
+}
+function testCrc32(bytes, start, end) {
+  let c = 0xffffffff;
+  for (let i = start; i < end; i++) c = CRC32_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function makeTestPng(width, height, idatPayload, { corruptCrc = false } = {}) {
+  const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const chunk = (type, data, bad = false) => {
+    const out = new Uint8Array(12 + data.length);
+    const v = new DataView(out.buffer);
+    v.setUint32(0, data.length, false);
+    for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+    out.set(data, 8);
+    const crc = testCrc32(out, 4, 8 + data.length) ^ (bad ? 1 : 0);
+    v.setUint32(8 + data.length, crc >>> 0, false);
+    return out;
+  };
+  const ihdr = new Uint8Array(13);
+  const iv = new DataView(ihdr.buffer);
+  iv.setUint32(0, width, false);
+  iv.setUint32(4, height, false);
+  ihdr[8] = 8; ihdr[9] = 6;
+  const parts = [sig, chunk("IHDR", ihdr, corruptCrc)];
+  if (idatPayload !== null) parts.push(chunk("IDAT", idatPayload));
+  parts.push(chunk("IEND", new Uint8Array(0)));
+  const total = parts.reduce((s, p) => s + p.length, 0);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) { out.set(p, off); off += p.length; }
+  return out;
+}
+
+test("PICO-8 post-restore runFrame matches direct execution without teleportation and rejects corrupt saves atomically (oracle: direct reference run)", () => {
+  const ref = createPico8Adapter();
+  assert.equal(ref.load(beaconBytes, { cartId: "pico8/beacon" }).ok, true);
+  ref.keyDown("ArrowRight");
+  ref.keyDown("z");
+  assert.equal(ref.runFrame().ok, true);
+  ref.keyUp("ArrowRight");
+  ref.keyUp("z");
+  assert.equal(ref.runFrame().ok, true);
+  const refFrame2Hash = sha256Hex(ref.getFrame().rgba);
+
+  const a = createPico8Adapter();
+  assert.equal(a.load(beaconBytes, { cartId: "pico8/beacon" }).ok, true);
+  a.keyDown("ArrowRight");
+  a.keyDown("z");
+  assert.equal(a.runFrame().ok, true);
+  const snap = a.snapshot();
+  assert.equal(snap.ok, true);
+  const wire = JSON.parse(JSON.stringify(snap.envelope));
+
+  a.keyUp("z");
+  assert.equal(a.runFrame().ok, true);
+  assert.equal(a.runFrame().ok, true);
+  assert.equal(a.getDiagnostics().frameCount, 3);
+  const frame3Hash = sha256Hex(a.getFrame().rgba);
+  assert.notEqual(frame3Hash, refFrame2Hash);
+
+  // Reject corrupt buttons, rng, and VM heap IDs atomically.
+  const badButtons = structuredClone(wire);
+  badButtons.payload.buttons = "bad";
+  assert.equal(a.restore(badButtons).code, "invalid_payload");
+  assert.equal(a.getDiagnostics().frameCount, 3);
+  assert.equal(sha256Hex(a.getFrame().rgba), frame3Hash);
+
+  const badRng = structuredClone(wire);
+  badRng.payload.rng = "nope";
+  assert.equal(a.restore(badRng).code, "invalid_payload");
+  assert.equal(a.getDiagnostics().frameCount, 3);
+
+  const badFuncId = structuredClone(wire);
+  badFuncId.payload.vmState.closures[0].funcId = 9999;
+  assert.equal(a.restore(badFuncId).code, "invalid_payload");
+  assert.equal(a.getDiagnostics().frameCount, 3);
+
+  const badTableId = structuredClone(wire);
+  badTableId.payload.vmState.globals.push(["badtbl", ["tbl", 42]]);
+  assert.equal(a.restore(badTableId).code, "invalid_payload");
+  assert.equal(a.getDiagnostics().frameCount, 3);
+
+  // Restore succeeds and next frame matches direct execution byte-for-byte.
+  assert.equal(a.restore(wire).ok, true);
+  assert.equal(a.getDiagnostics().frameCount, 1);
+  a.keyUp("ArrowRight");
+  a.keyUp("z");
+  assert.equal(a.runFrame().ok, true);
+  assert.equal(a.getDiagnostics().frameCount, 2);
+  assert.equal(sha256Hex(a.getFrame().rgba), refFrame2Hash);
+});
+
+test("PICO-8 clips extreme/non-finite draw calls including huge ovals and clamps ord() (oracle: DoS & latency bounds)", () => {
+  const cart = encodeP8(`function _draw()
+ cls(0)
+ line(-1e9, -1e9, 1e9, 1e9, 1)
+ line(0/0, 0, 10, 1/0, 2)
+ rect(-1e9, -1e9, 1e9, 1e9, 3)
+ rectfill(-1e9, -1e9, 1e9, 1e9, 4)
+ circ(0, 0, 1e9, 5)
+ circfill(0, 0, 1e9, 6)
+ oval(0, 0, 10, 1000000000, 7)
+ ovalfill(-1000000000, 0, 10, 10, 8)
+ local c = ord("a", 1, 1000000000)
+ if (c != 97) printh("bad_ord")
+end`);
+  const a = createPico8Adapter();
+  assert.equal(a.load(cart).ok, true);
+  const t0 = performance.now();
+  const res = a.runFrame();
+  const elapsed = performance.now() - t0;
+  assert.equal(res.ok, true);
+  assert.ok(elapsed < 250, `extreme PICO-8 draw/ord calls took ${elapsed}ms`);
+  assert.deepEqual(a.getTraceEntries(), []);
+});
+
+test("PICO-8 validate() returns profileId, step() halts after fuel_exhausted, and .p8.png rejects 0-IDAT, small-IDAT bomb, and bad CRC (oracle: Contract #3 & PNG spec)", () => {
+  const adapter = createPico8Adapter();
+  const v = adapter.validate(beaconBytes);
+  assert.equal(v.ok, true);
+  assert.equal(v.profileId, "pico8-v1");
+
+  // step() after fuel_exhausted returns { ok: true, ran: false } instead of re-burning fuel.
+  const aLoop = createPico8Adapter();
+  assert.equal(aLoop.load(infiniteLoopBytes).ok, true);
+  assert.equal(aLoop.runFrame().code, "fuel_exhausted");
+  assert.equal(aLoop.getDiagnostics().halted, true);
+  const afterStep = aLoop.step();
+  assert.equal(afterStep.ok, true);
+  assert.equal(afterStep.ran, false);
+
+  // .p8.png negative checks with real CRCs except the bad-CRC case.
+  assert.equal(adapter.validate(makeTestPng(16, 16, null)).code, "invalid_png");
+  assert.equal(adapter.validate(makeTestPng(1000, 1000, new Uint8Array(10))).code, "decompression_bomb");
+  assert.equal(adapter.validate(makeTestPng(160, 205, new Uint8Array(1024), { corruptCrc: true })).code, "invalid_png");
+  assert.equal(adapter.validate(makeTestPng(160, 205, new Uint8Array(1024))).code, "unsupported_p8_png");
+});
+
+test("PICO-8 parser and API handle long-bracket comments, inline #include, version anchor, bad hex/bin, scientific notation, palt(mask), if..end, pget NaN, and all()+del() (oracle: PICO-8 manual)", () => {
+  const adapter = createPico8Adapter();
+
+  // Inline #include rejected after stripping comments/strings.
+  assert.equal(adapter.validate(encodeP8("x=1; #include foo.p8")).code, "unsupported_multicart");
+  // #include inside --[=[ ... ]=] long comment is ignored.
+  assert.equal(adapter.validate(encodeP8("--[=[\n#include foo.p8\n]=]\nfunction _draw() cls(0) end")).ok, true);
+  // Trailing junk on version line rejected.
+  assert.equal(adapter.validate(new TextEncoder().encode("pico-8 cartridge\nversion 41 extra\n__lua__\n")).code, "invalid_header");
+  // Malformed 0x / 0b literals rejected.
+  assert.equal(adapter.validate(encodeP8("local a = 0x")).code, "syntax_error");
+  assert.equal(adapter.validate(encodeP8("local b = 0b")).code, "syntax_error");
+
+  // Scientific notation, 1-arg palt(mask), if (cond) stmt end, pget(0/0, 0)==0, all()+del() deleting every element.
+  const cart = encodeP8(`function _init()
+ local n1 = 1e3
+ local n2 = 1.5e-2
+ if (n1 == 1000) printh("sci_ok") end
+ if (n2 == 0.015) printh("sci2_ok") else printh("sci2_bad") end
+ if (pget(0/0, 0) == 0) printh("pget_nan_ok")
+ local t = {10, 20, 30, 40}
+ for v in all(t) do del(t, v) end
+ if (#t == 0) printh("all_del_ok")
+ palt(0x0002)
+end
+function _draw()
+ cls(0)
+end`);
+  const a = createPico8Adapter();
+  assert.equal(a.load(cart).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  assert.deepEqual(a.getTraceEntries(), ["sci_ok", "sci2_ok", "pget_nan_ok", "all_del_ok"]);
+});
+
