@@ -255,6 +255,12 @@ update = |model, _player, raw| {
             advance(model, horizon)
         } else if command == "plan" and count == 5 and running and arg(0) < 4 and arg(1) >= 1 and arg(1) <= 30 and arg(2) >= 1 and arg(2) <= 30 and arg(3) < arg(1) + arg(2) {
             set_plan(model, arg(0), { ns: arg(1), ew: arg(2), offset: arg(3) })
+        } else if command == "step" and count == 1 and running {
+            advance(model, 1)
+        } else if command == "finish" and count == 1 and running {
+            advance(model, horizon)
+        } else if command == "next" and count == 1 {
+            { ..init(model.seed + 1), plans: model.plans }
         } else if command == "reset" and count == 1 and model.tick > 0 {
             rerun(model)
         } else if command == "new" and count == 2 and arg(0) < 1000000 {
@@ -365,7 +371,10 @@ view = |m| {
     stats = "through ${m.exited.to_str()}  on the road ${List.len(m.cars).to_str()}  turned away ${m.turned.to_str()}  average wait ${(tenths / 10).to_str()}.${(tenths % 10).to_str()}  score ${score(m).to_str()}"
     plans = "plans (street/avenue+offset): ${Str.join_with(List.map_with_index(m.plans, |p, k| "#${k.to_str()} ${plan_text(p)}"), "  ")}"
     help = "tick [n], run, plan <0-3> <street 1-30> <avenue 1-30> <offset>, reset, new <seed>"
-    Str.join_with(List.concat(List.concat([head], rows_text(m)), [stats, plans, help]), "\n")
+    buttons = "[Step step] [Tick10 tick 10] [Finish finish] [Next next] [Reset reset]"
+    grade = if score(m) >= 2000 { "S" } else if score(m) >= 1700 { "A" } else if score(m) >= 1400 { "B" } else { "C" }
+    danger = if m.tick >= horizon { "Finished: grade ${grade} (S at 2000). Next keeps your plans in a new city." } else if m.turned >= 5 { "DANGER: ${m.turned.to_str()} arrivals turned away - entries are jammed, retime the signals!" } else if List.len(m.cars) >= 18 { "DANGER: congestion - ${List.len(m.cars).to_str()} cars on the road." } else { "Goal: move as many cars as you can in 400 ticks (grade S at 2000)." }
+    Str.join_with(List.concat(List.concat([head], rows_text(m)), [stats, plans, danger, buttons, help]), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -606,3 +615,12 @@ expect {
     v = view(init(0))
     Str.contains(v, "TRAFFIC FLOW seed=0 tick=0/400 (running)") and Str.contains(v, "....|.....|....") and Str.contains(v, "#0 8/8+0") and Str.contains(v, "score 0")
 }
+
+## Lane SW: step/finish aliases, next city keeping plans, grade/buttons.
+expect play(init(0), ["step"]) == play(init(0), ["tick"])
+expect play(init(0), ["finish"]) == play(init(0), ["run"])
+expect {
+    m = play(init(0), ["plan 0 3 13 0", "tick 30", "next"])
+    m.seed == 1 and m.tick == 0 and plan_of(m.plans, 0) == { ns: 3, ew: 13, offset: 0 }
+}
+expect Str.contains(view(play(init(0), ["run"])), "grade S") and Str.contains(view(init(0)), "[Next next]")

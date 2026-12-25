@@ -1773,6 +1773,8 @@ help_text =
         "  blueprint save <name>       Save 6x4 region at cursor",
         "  blueprint export [name]     Emit shareable ID-graph triples",
         "  undo | clear | reset        Undo edit, clear interior, or restart",
+        "  next | run                  Next contract after win/retry after loss; run = step 10",
+        "  up/down/left/right, ^v<>    Move cursor (same as w/s/a/d)",
         "  legend | help               Material table / this help",
     ], "\n")
 
@@ -1840,8 +1842,18 @@ update = |m, _pid, raw_line| {
             { ..m, overlay: legend_text, notice: "Showing material legend." }
         } else if cmd == "blueprints" {
             { ..m, overlay: blueprints_list_text(m.blueprints), notice: "${U64.to_str(List.len(m.blueprints))} blueprints available." }
-        } else if cmd == "w" or cmd == "a" or cmd == "s" or cmd == "d" {
-            move_cursor(m, cmd)
+        } else if cmd == "next" {
+            if m.mode == "contract" and m.phase == "won" {
+                init_contract(m.seed, m.contract_id % 4 + 1, m.blueprints)
+            } else if m.mode == "contract" and m.phase == "lost" {
+                init_contract(m.seed, m.contract_id, m.blueprints)
+            } else {
+                { ..m, notice: "Next opens after a contract is won (next contract) or lost (retry).", overlay: "" }
+            }
+        } else if cmd == "run" {
+            step_n(m, 10)
+        } else if cmd == "w" or cmd == "a" or cmd == "s" or cmd == "d" or cmd == "up" or cmd == "down" or cmd == "left" or cmd == "right" or cmd == "^" or cmd == "v" or cmd == "<" or cmd == ">" {
+            move_cursor(m, if cmd == "up" or cmd == "^" { "w" } else if cmd == "down" or cmd == "v" { "s" } else if cmd == "left" or cmd == "<" { "a" } else if cmd == "right" or cmd == ">" { "d" } else { cmd })
         } else if cmd == "x" or cmd == "place" {
             paint_at(m, m.tool, m.cursor_x, m.cursor_y)
         } else if cmd == "erase" {
@@ -1981,13 +1993,14 @@ view = |m| {
     }
     hud = "Budget ${if m.mode == "sandbox" { "INF" } else { U64.to_str(m.budget_left) }}  Tool ${mat_char(m.tool)}(${mat_name(m.tool)})  Brush ${U64.to_str(m.brush)}  Cursor (${U64.to_str(m.cursor_x)},${U64.to_str(m.cursor_y)})  Phase ${m.phase}"
     board = Str.join_with(List.map(range_u64(0, grid_h), |y| render_row(m, y)), "\n")
-    footer = "help | legend | blueprints | paint <m> <x> <y> | line | step [N] | mode sandbox"
+    footer = "[^ w] [v s] [< a] [> d] [Place x] [Step step] [Run run]\n[Undo undo] [Next next] [Reset reset]"
+    danger = if m.mode == "contract" and m.phase == "in_progress" and m.budget_left <= 5 { "DANGER: budget nearly spent (${U64.to_str(m.budget_left)} left) - erase is free, undo refunds the last edit." } else if m.mode == "contract" and m.phase == "in_progress" and m.tick > c.par_ticks { "Over par (${U64.to_str(c.par_ticks)}t): speed bonus gone, finish for completion + budget bonus." } else if m.phase == "won" { "Contract won! Next opens the next contract." } else if m.phase == "lost" { "Contract lost. Next retries it." } else { "Goal: meet the quota before hazards breach containment." }
     body = if Str.count_utf8_bytes(m.overlay) > 0 {
         "${board}\n${m.overlay}"
     } else {
         board
     }
-    "${title}\n${hud}\n${quota_line(m)}\n${body}\n${m.notice}\n${footer}"
+    "${title}\n${hud}\n${quota_line(m)}\n${body}\n${m.notice}\n${danger}\n${footer}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -2429,3 +2442,10 @@ expect {
     m2 = update(m1, 1, "undo")
     m1.has_undo == Bool.False and Str.contains(m2.notice, "Nothing to undo")
 }
+
+# Lane SW: next contract, arrow aliases, run, buttons/danger in view.
+expect update({ ..init(0), phase: "won" }, 1, "next").contract_id == 2
+expect update({ ..init(0), phase: "lost", contract_id: 3 }, 1, "next").contract_id == 3
+expect update(init(0), 1, "up").cursor_y == update(init(0), 1, "w").cursor_y
+expect update(init(0), 1, "run").tick == 10
+expect Str.contains(view(init(0)), "[Next next]") and Str.contains(view({ ..init(0), budget_left: 3 }), "DANGER: budget nearly spent")

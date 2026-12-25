@@ -75,3 +75,7 @@ Declared in `app.toml` (`id = "traffic-flow-sim"`, `name = "Traffic Flow"`, `ver
 - `node test-web.mjs` runs the browser WASM against an independent model
   for five seeds with plan edits, comparing every car after every tick, and
   checks that no car enters an intersection on red.
+
+Lane SW: `step`/`finish` aliases, `next` starts seed+1 keeping your
+signal plans, declared button row, congestion/turned-away DANGER
+warning, and a finished grade (S at score 2000).

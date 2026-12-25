@@ -57,3 +57,7 @@ roc check web/main.roc
 roc check stdio/main.roc
 python3 ../../scripts/roc_app_census.py --check --app stix-slice
 ```
+
+Lane SW: arrow-glyph moves (`^v<>`), declared button row in the view
+(default-controls deck / text box / Quake terminal drive it), DANGER
+fuse-line/last-life warning, and `next` after won/lost opens seed+1.
