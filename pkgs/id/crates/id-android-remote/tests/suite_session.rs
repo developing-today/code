@@ -249,8 +249,8 @@ async fn suite_passes_on_the_android_entry() {
 #[tokio::test]
 async fn suite_fails_when_the_statement_claims_a_message_the_session_lacks() {
     let mut statement = statement();
-    statement.sends.insert("chat".to_owned());
-    statement.workflow.push("chat".to_owned());
+    statement.sends.insert("document".to_owned());
+    statement.workflow.push("document".to_owned());
     let committed = std::fs::read_to_string(contract_dir().join("sessions/android.jsonl")).unwrap();
     let contract = ShellContract::embedded().unwrap();
     let verdicts = check_suite(
@@ -263,13 +263,13 @@ async fn suite_fails_when_the_statement_claims_a_message_the_session_lacks() {
     );
     assert!(
         !verdicts[0].passed(),
-        "a statement claiming `chat` must fail: the recorded session never sends it"
+        "a statement claiming `document` must fail: the recorded session never sends it"
     );
     assert!(
         verdicts[0]
             .failures
             .iter()
-            .any(|failure| failure.contains("chat")),
+            .any(|failure| failure.contains("document")),
         "the failure names the unexercised claim: {:?}",
         verdicts[0].failures
     );
