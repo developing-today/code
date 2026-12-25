@@ -10,6 +10,7 @@
 RFC 9691 defines an in-band RPKI digitally signed object for Trust Anchor Keys (TAKs), enabling Trust Anchor (TA) operators to signal current and successor public keys plus CA certificate locations to Relying Parties (RPs) without relying solely on out-of-band Trust Anchor Locator (TAL, RFC 8630) updates. A primary motivation is planned TA key rollover during Hardware Security Module (HSM) vendor migrations where private keys cannot be exported.
 
 Key normative object parameters from Sections 2, 3, and 11:
+
 - CMS Signed Object template: follows RFC 6488 (CMS wrapper per RFC 5652), DER-encoded ASN.1 (`RPKISignedTrustAnchorList-2021`, OID `1.2.840.113549.1.9.16.0.74`).
 - Content type OID (`id-ct-signedTAL`): `1.2.840.113549.1.9.16.1.50` (must appear in both `encapContentInfo.eContentType` and `signerInfo` content-type signed attribute).
 - File extension and media type: `.tak` in the RPKI Repository Name Schemes registry; media type `application/rpki-signed-tal`.
@@ -19,6 +20,7 @@ Key normative object parameters from Sections 2, 3, and 11:
 ## 2. Cell A893 - Key Rollover Lifecycle and Acceptance Timers
 
 RFC 9691 Sections 4, 5, 6, and 9 specify a four-phase planned TA key rollover with a mandatory 30-day acceptance timer:
+
 1. Phase 1 (Add TAK for Key Pair A): publish a TAK under key pair A listing only `current = A`.
 2. Phase 2 (Add Key Pair B): publish an equivalent repository under a separate directory (`id-ad-caRepository` / `id-ad-rpkiManifest`) for key pair B with identical IP/AS delegations. Update key pair A's TAK with `successor = B` and publish key pair B's TAK with `current = B, predecessor = A`.
 3. Relying Party cross-verification and 30-day acceptance timer (Section 4): when an RP sees a `successor`, it performs top-down validation of the successor TA, confirms mutual binding (`successor.current == initial.successor` and `successor.predecessor == initial.current`), starts a 30-day acceptance timer, and continues production validation with `current`. If the successor key and certificate URIs remain unchanged when the 30-day timer expires, the RP transitions its local TA state to `successor` (or alerts the operator in manual mode per Section 4.1).
@@ -28,6 +30,7 @@ RFC 9691 Sections 4, 5, 6, and 9 specify a four-phase planned TA key rollover wi
 ## 3. Cell A894 - Mapping to `developing-today/code` (`pkgs/id`)
 
 For `pkgs/id` trust-anchor and root-identity key management (Refs #21513, #18437):
+
 - In-band trust-anchor rotation: `pkgs/id` root key rotation can adopt RFC 9691's bidirectional `current`/`predecessor`/`successor` binding so peers verify mutual attestation across old and new trust anchors before switching.
 - Staged acceptance timer: a deterministic cooldown timer (analogous to the 30-day RP acceptance window) lets nodes test a staged successor trust anchor before cutting over, while cancelling the timer immediately if the successor changes or fails cross-validation.
 - Fail-closed URI handling: per Section 2.3, clients MUST NOT silently overwrite configured bootstrap URIs when `current` URIs drift; URI migrations should ride the explicit `successor` state transition (even when `subjectPublicKeyInfo` is unchanged).

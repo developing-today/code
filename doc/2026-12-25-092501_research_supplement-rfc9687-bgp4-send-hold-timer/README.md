@@ -16,13 +16,13 @@ IETF RFC 9687 updates RFC 4271 so the local BGP speaker actively detects outboun
 
 RFC 9687 adds two optional per-session attributes, one timer event, and explicit state-transition rules:
 
-| Element | Specification | Behavior |
-| --- | --- | --- |
-| Session Attributes 14 & 15 | `SendHoldTimer`, `SendHoldTime` | Configurable per peer; if non-zero, `SendHoldTime` MUST be strictly greater than negotiated `HoldTime`. |
-| Timer Event 29 | `SendHoldTimer_Expires` | Optional FSM event triggered when no BGP message can be sent for `SendHoldTime`. |
-| `OpenConfirm` -> `Established` | Event 26 (`KeepAliveMsg`) | Restarts `HoldTimer`, starts `SendHoldTimer` (if `SendHoldTime > 0`), enters `Established`. |
-| `Established` Send Activity | Any outbound BGP message | Restarts `SendHoldTimer` unless `SendHoldTime == 0` or negotiated `HoldTime == 0` (in which case stopped). |
-| `Established` -> `Idle` | Event 29 (`SendHoldTimer_Expires`) | Optionally sends NOTIFICATION (only if non-blocking), logs error, releases BGP resources, zeros `ConnectRetryTimer`, drops TCP, increments `ConnectRetryCounter`, optionally damps peer oscillation, transitions to `Idle`. |
+| Element                        | Specification                      | Behavior                                                                                                                                                                                                                    |
+| ------------------------------ | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Session Attributes 14 & 15     | `SendHoldTimer`, `SendHoldTime`    | Configurable per peer; if non-zero, `SendHoldTime` MUST be strictly greater than negotiated `HoldTime`.                                                                                                                     |
+| Timer Event 29                 | `SendHoldTimer_Expires`            | Optional FSM event triggered when no BGP message can be sent for `SendHoldTime`.                                                                                                                                            |
+| `OpenConfirm` -> `Established` | Event 26 (`KeepAliveMsg`)          | Restarts `HoldTimer`, starts `SendHoldTimer` (if `SendHoldTime > 0`), enters `Established`.                                                                                                                                 |
+| `Established` Send Activity    | Any outbound BGP message           | Restarts `SendHoldTimer` unless `SendHoldTime == 0` or negotiated `HoldTime == 0` (in which case stopped).                                                                                                                  |
+| `Established` -> `Idle`        | Event 29 (`SendHoldTimer_Expires`) | Optionally sends NOTIFICATION (only if non-blocking), logs error, releases BGP resources, zeros `ConnectRetryTimer`, drops TCP, increments `ConnectRetryCounter`, optionally damps peer oscillation, transitions to `Idle`. |
 
 ## 3. Defaults, Error Signaling, and IANA Allocation
 
@@ -31,4 +31,5 @@ RFC 9687 adds two optional per-session attributes, one timer event, and explicit
 - **Operational Visibility**: Because the TCP send buffer is likely full when `SendHoldTimer` fires, sending the NOTIFICATION is best-effort (`MAY`, never delaying TCP teardown); implementations MUST log the error locally and SHOULD expose it in operational state (such as `bgpPeerLastError` in RFC 4273).
 
 ### Relevance to `developing-today/code`
+
 - Directly applicable to long-lived bidirectional TCP/stream peer sessions (such as `id-sync` and federation relays): inbound liveness timers alone do not catch asymmetric backpressure stalls. Pairing an inbound receive timer with a strictly longer outbound send-progress timer (`max(floor, 2 * inbound_hold)`) and non-blocking teardown prevents zombie peers from wedging convergence.

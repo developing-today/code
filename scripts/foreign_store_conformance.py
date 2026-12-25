@@ -77,7 +77,10 @@ def run_conformance(make_adapter):
             a.delete("app/deleted")
             _expect(a.get("app/deleted") is None, "deleted key absent")
             _expect(a.list("app/") == ["app/retained"], "delete updates prefix listing")
-            _expect(a.get("app/retained") == b"neighbor", "delete preserves neighboring value")
+            _expect(
+                a.get("app/retained") == b"neighbor",
+                "delete preserves neighboring value",
+            )
 
     check("delete_absent", delete_absent)
     check(

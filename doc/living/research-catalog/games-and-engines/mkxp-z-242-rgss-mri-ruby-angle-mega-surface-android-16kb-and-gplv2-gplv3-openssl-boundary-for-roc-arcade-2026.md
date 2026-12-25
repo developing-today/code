@@ -13,7 +13,7 @@
 
 ## Executive Summary
 
-**`mkxp-z`** ([`mkxp-z/mkxp-z`](https://github.com/mkxp-z/mkxp-z), latest `2.4.2` per [Emulation General Wiki](https://emulation.gametechwiki.com/index.php/MKXP-Z)) is the primary open-source, cross-platform C++ reimplementation of Enterbrain's **RGSS1 / RGSS2 / RGSS3** runtimes for **RPG Maker XP, VX, and VX Ace** games — filling the exact generational gap right above EasyRPG Player (which targets RPG Maker 2000/2003). Heavily forked from Ancurio's original `mkxp`, `mkxp-z` was created to run Win32-heavy fangames like *Pokémon Essentials* and also powers native cross-platform ports of commercial indie games such as *OneShot*.
+**`mkxp-z`** ([`mkxp-z/mkxp-z`](https://github.com/mkxp-z/mkxp-z), latest `2.4.2` per [Emulation General Wiki](https://emulation.gametechwiki.com/index.php/MKXP-Z)) is the primary open-source, cross-platform C++ reimplementation of Enterbrain's **RGSS1 / RGSS2 / RGSS3** runtimes for **RPG Maker XP, VX, and VX Ace** games — filling the exact generational gap right above EasyRPG Player (which targets RPG Maker 2000/2003). Heavily forked from Ancurio's original `mkxp`, `mkxp-z` was created to run Win32-heavy fangames like _Pokémon Essentials_ and also powers native cross-platform ports of commercial indie games such as _OneShot_.
 
 For **ROC Arcade Catalog (`#28437`)**, comparing `mkxp-z` against EasyRPG Player and Solarus exposes four concrete architectural lessons:
 
@@ -24,12 +24,12 @@ For **ROC Arcade Catalog (`#28437`)**, comparing `mkxp-z` against EasyRPG Player
 
 ## 1. Architecture, Asset Handling, and Platform Trade-Offs
 
-| Subsystem | `mkxp-z` Implementation | Failure Modes & Trade-Offs |
-| --- | --- | --- |
-| **Scripting VM** | Embeds **MRI (CRuby)** exclusively; `mruby` and `null` bindings removed. | High compatibility with RPG Maker XP/VX/Ace Ruby scripts & native extensions, but makes browser/Wasm delivery impractical compared to pure-C++ EasyRPG or sandboxed Wasm cartridges. |
-| **Graphics & GPU Limits** | SDL2 + OpenGL (and **ANGLE -> Metal** on macOS Apple Silicon). Oversized tilesets fall back to RAM-backed **`mega surface`**. | Any non-blit operation on a `mega surface` raises an error; mobile GPUs (Mali 16 Ki px, PowerVR 8 Ki px) hit the fallback far earlier than desktop GPUs (32 Ki px). |
-| **Audio & Fonts** | MIDI requires a user-supplied SoundFont (e.g., public-domain `GMGSx.sf2`); `.wma` audio is unsupported. Fonts search `Fonts/` across game/RTP paths with compiled-in **Liberation Sans** silent fallback. | Missing system fonts never crash boot (eliminating Windows RMXP's font-install fragility), but unlicensed/missing SoundFonts leave MIDI games silent unless bundled. |
-| **Extensible Hooks & Config** | Per-game `mkxp.json` plus `Scripts/Preload/` (before game scripts) and `Scripts/Postload/` (after game scripts, RGSS3 only; [RetroBIOS `mkxp-z` profile citing PR #255](https://abdess.github.io/retrobios/emulators/mkxp_z/)). | Cleanly separates compatibility shims from unmodified game archives without binary patching. |
+| Subsystem                     | `mkxp-z` Implementation                                                                                                                                                                                                         | Failure Modes & Trade-Offs                                                                                                                                                           |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Scripting VM**              | Embeds **MRI (CRuby)** exclusively; `mruby` and `null` bindings removed.                                                                                                                                                        | High compatibility with RPG Maker XP/VX/Ace Ruby scripts & native extensions, but makes browser/Wasm delivery impractical compared to pure-C++ EasyRPG or sandboxed Wasm cartridges. |
+| **Graphics & GPU Limits**     | SDL2 + OpenGL (and **ANGLE -> Metal** on macOS Apple Silicon). Oversized tilesets fall back to RAM-backed **`mega surface`**.                                                                                                   | Any non-blit operation on a `mega surface` raises an error; mobile GPUs (Mali 16 Ki px, PowerVR 8 Ki px) hit the fallback far earlier than desktop GPUs (32 Ki px).                  |
+| **Audio & Fonts**             | MIDI requires a user-supplied SoundFont (e.g., public-domain `GMGSx.sf2`); `.wma` audio is unsupported. Fonts search `Fonts/` across game/RTP paths with compiled-in **Liberation Sans** silent fallback.                       | Missing system fonts never crash boot (eliminating Windows RMXP's font-install fragility), but unlicensed/missing SoundFonts leave MIDI games silent unless bundled.                 |
+| **Extensible Hooks & Config** | Per-game `mkxp.json` plus `Scripts/Preload/` (before game scripts) and `Scripts/Postload/` (after game scripts, RGSS3 only; [RetroBIOS `mkxp-z` profile citing PR #255](https://abdess.github.io/retrobios/emulators/mkxp_z/)). | Cleanly separates compatibility shims from unmodified game archives without binary patching.                                                                                         |
 
 ## 2. Android, 16 KB Page Alignment, and Mobile Touch Overlays (2025–2026)
 
@@ -48,8 +48,8 @@ While upstream `mkxp-z` focuses on Windows, Linux, and macOS, active community m
 ## References
 
 1. [`mkxp-z/mkxp-z` — Official GitHub Repository (Architecture, MRI Bindings, ANGLE, Mega Surface, Fonts, MIDI, GPLv2+/OpenSSL->GPLv3 Notice)](https://github.com/mkxp-z/mkxp-z)
-2. [Emulation General Wiki — *MKXP-Z* (`v2.4.2`, Jan 28, 2026)](https://emulation.gametechwiki.com/index.php/MKXP-Z)
+2. [Emulation General Wiki — _MKXP-Z_ (`v2.4.2`, Jan 28, 2026)](https://emulation.gametechwiki.com/index.php/MKXP-Z)
 3. [`BookerRues9/mkxp-z-android-reworked` — Android 4-ABI 16 KB Alignment, `mkxpz-touch.json`, and `mkxpz-compat.json`](https://github.com/BookerRues9/mkxp-z-android-reworked)
 4. [`thehatkid/mkxp-z-android` — Original Native Android Port & Android 10/11+ Storage Notes](https://github.com/thehatkid/mkxp-z-android)
 5. [RetroBIOS — `mkxp-z` Core Profile (`Fonts/`, `Scripts/Preload/`, `Scripts/Postload/`, PR #255)](https://abdess.github.io/retrobios/emulators/mkxp_z/)
-6. [Google Play — *Retrodex: Retro RPG Player* (`mkxp-z`-based GPLv3 Android Player, Dec 23, 2026)](https://play.google.com/store/apps/details?id=io.github.nelloascioneweb.retrodex&referrer=utm_source%3Dapkpure.com)
+6. [Google Play — _Retrodex: Retro RPG Player_ (`mkxp-z`-based GPLv3 Android Player, Dec 23, 2026)](https://play.google.com/store/apps/details?id=io.github.nelloascioneweb.retrodex&referrer=utm_source%3Dapkpure.com)

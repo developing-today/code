@@ -3400,8 +3400,7 @@ body.deck-top #controls {
   aspect-ratio: 1;
   border-radius: 50%;
   border: 2px solid var(--border, #3c5370);
-  background:
-    radial-gradient(circle at center, rgba(128, 241, 198, 0.14) 0%, rgba(16, 28, 44, 0.92) 72%);
+  background: radial-gradient(circle at center, rgba(128, 241, 198, 0.14) 0%, rgba(16, 28, 44, 0.92) 72%);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
   touch-action: none;
   user-select: none;
@@ -3519,10 +3518,18 @@ body.deck-top #controls {
   align-items: center;
   justify-items: stretch;
 }
-.virtual-dpad[data-mode="4way"] [data-dir="n"] { grid-area: n; }
-.virtual-dpad[data-mode="4way"] [data-dir="w"] { grid-area: w; }
-.virtual-dpad[data-mode="4way"] [data-dir="e"] { grid-area: e; }
-.virtual-dpad[data-mode="4way"] [data-dir="s"] { grid-area: s; }
+.virtual-dpad[data-mode="4way"] [data-dir="n"] {
+  grid-area: n;
+}
+.virtual-dpad[data-mode="4way"] [data-dir="w"] {
+  grid-area: w;
+}
+.virtual-dpad[data-mode="4way"] [data-dir="e"] {
+  grid-area: e;
+}
+.virtual-dpad[data-mode="4way"] [data-dir="s"] {
+  grid-area: s;
+}
 .virtual-dpad[data-mode="4way"] button {
   min-width: 44px;
   min-height: 44px;
@@ -3585,4 +3592,3 @@ body[data-cabinet="play"] .virtual-stick-knob {
   width: 40px;
   height: 40px;
 }
-

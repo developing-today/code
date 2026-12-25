@@ -25,19 +25,19 @@
 ES-DE separates **catalog topology**, **binary discovery**, and **user library state** into distinct XML layers so upgrades do not destroy local configuration ([ES-DE User Guide](https://docs.es-de.org/userguide/); [ES-DE FAQ](https://docs.es-de.org/faq/)):
 
 - **`es_systems.xml` (System & Launch Contract)**: Maps each system directory name (e.g., `arcade`, `snes`, `gc`, `triforce`) to supported file extensions (such as `.acgame`/`.arcadedef` for arcade/MAME, `.amazon` for GameNative Amazon on Android) and a list of default + alternative emulators/launchers (selectable system-wide or per-game).
-- **`es_find_rules.xml` (Host Binary Discovery)**: Decouples *which* emulator is invoked from *where* it lives on each OS — encoding Flatpak `systempath` rules, NixOS/Nixpkgs RetroArch core paths, macOS app bundles, Windows portable `Emulators/` directories, and Android package IDs.
+- **`es_find_rules.xml` (Host Binary Discovery)**: Decouples _which_ emulator is invoked from _where_ it lives on each OS — encoding Flatpak `systempath` rules, NixOS/Nixpkgs RetroArch core paths, macOS app bundles, Windows portable `Emulators/` directories, and Android package IDs.
 - **`~/ES-DE/custom_systems/` (Upgrade-Safe Override Layer)**: User edits to bundled `es_systems.xml` or `es_find_rules.xml` are wiped on upgrade; ES-DE instead overlays `custom_systems/` and tags overridden entries with `(custom system)` in generated `systems.txt` / `systeminfo.txt` reference files.
 - **`gamelist.xml` & Scraper Media Cache**: Stores per-system game metadata, favorites, play counts, play time (`3.5.0`), and media references scraped from **ScreenScraper** and **TheGamesDB** (boxart, screenshots, marquees, videos, PDF manuals, and composited PNG/WebP miximages).
 - **Standalone & PC Game Launching (`3.3`+)**: Extended beyond ROMs to launch standalone desktop applications, Windows/Microsoft Store games, Steam libraries, and Android apps/ports ([RetroHandhelds `3.3`](https://retrohandhelds.gg/es-de-launches-version-3-3-and-adds-new-fucntionality/)).
 
 ## 2. Comparison: ES-DE `3.5.0` vs. RomM, Handheld CFW Frontends, and RetroArch
 
-| Dimension | ES-DE `3.5.0` (Sep 2026) | `RomM` (Self-Hosted Web) | `muOS` / `Knulli` / `ROCKNIX` | `RetroArch` UI (Ozone/XMB) |
-| --- | --- | --- | --- | --- |
-| **Primary Role** | Local controller-first multi-system launcher (does not bundle emulators or ROMs) | Self-hosted web library, save sync, OIDC, & Zaparoo trigger hub | Complete embedded Linux handheld OS + curated launcher | Unified Libretro runtime + built-in playlist UI |
-| **License & Android Story** | **MIT** on desktop; **paid & partially closed source** on Android (Patreon / Galaxy Store / AppGallery; target SDK 36, 64-bit Android 10+) | Open-source web app (browser/PWA on Android) | Open-source Linux CFW (handheld SBCs, not Android) | GPLv3 (free, open-source across desktop & Android) |
-| **Discovery & Metadata** | `es_systems.xml` + `es_find_rules.xml` (incl. NixOS/Flatpak) + `gamelist.xml` + built-in scraper | Server-side IGDB/ScreenScraper DB + API + save sync | CFW-managed ROM folders + ES/custom themes | `.lpl` JSON playlists + Libretro core info + `rcheevos` |
-| **Dual-Screen / Marquee** | Via `ES-DE Companion` tailing `es_log.txt` (requires Debug Mode + browsing event toggles) | Web/API clients can subscribe to library state | Device-specific secondary-screen scripts | No native dual-screen launcher companion |
+| Dimension                   | ES-DE `3.5.0` (Sep 2026)                                                                                                                   | `RomM` (Self-Hosted Web)                                        | `muOS` / `Knulli` / `ROCKNIX`                          | `RetroArch` UI (Ozone/XMB)                              |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------- |
+| **Primary Role**            | Local controller-first multi-system launcher (does not bundle emulators or ROMs)                                                           | Self-hosted web library, save sync, OIDC, & Zaparoo trigger hub | Complete embedded Linux handheld OS + curated launcher | Unified Libretro runtime + built-in playlist UI         |
+| **License & Android Story** | **MIT** on desktop; **paid & partially closed source** on Android (Patreon / Galaxy Store / AppGallery; target SDK 36, 64-bit Android 10+) | Open-source web app (browser/PWA on Android)                    | Open-source Linux CFW (handheld SBCs, not Android)     | GPLv3 (free, open-source across desktop & Android)      |
+| **Discovery & Metadata**    | `es_systems.xml` + `es_find_rules.xml` (incl. NixOS/Flatpak) + `gamelist.xml` + built-in scraper                                           | Server-side IGDB/ScreenScraper DB + API + save sync             | CFW-managed ROM folders + ES/custom themes             | `.lpl` JSON playlists + Libretro core info + `rcheevos` |
+| **Dual-Screen / Marquee**   | Via `ES-DE Companion` tailing `es_log.txt` (requires Debug Mode + browsing event toggles)                                                  | Web/API clients can subscribe to library state                  | Device-specific secondary-screen scripts               | No native dual-screen launcher companion                |
 
 ## 3. Verified Failure Modes, Cross-Platform Caveats & Lessons
 
@@ -63,13 +63,13 @@ ES-DE separates **catalog topology**, **binary discovery**, and **user library s
 ## References
 
 1. [ES-DE Frontend Official Website (`3.5.0`, Sep 30, 2026)](https://es-de.org/)
-2. [ES-DE Frontend Documentation — *Changelog* (`3.5.0` / `3.5.0-65`)](https://docs.es-de.org/changelog/)
+2. [ES-DE Frontend Documentation — _Changelog_ (`3.5.0` / `3.5.0-65`)](https://docs.es-de.org/changelog/)
 3. [RetroDECK/ES-DE — `CHANGELOG.md` (Play time tracking, WebP miximages, AV1, NixOS/Nixpkgs rules, AArch64 AppImage, Android SDK 36)](https://github.com/RetroDECK/ES-DE/blob/retrodeck-main/CHANGELOG.md)
-4. [ES-DE Frontend Documentation — *User Guide* (`es_systems.xml`, `es_find_rules.xml`, `gamelist.xml`, `noload.txt`)](https://docs.es-de.org/userguide/)
-5. [ES-DE Frontend Documentation — *FAQ* (MIT desktop vs. paid/partially closed-source Android, `custom_systems/`, system-name differences)](https://docs.es-de.org/faq/)
-6. [ES-DE Frontend Documentation — *Translations & Licensing* (MIT license, Northwestern Software AB copyright)](https://docs.es-de.org/translations/)
-7. [Samsung Galaxy Store — *ES-DE Frontend* (`3.5.0-65`, `81.79 MB`, Oct 8, 2026)](https://galaxystore.samsung.com/detail/org.es_de.frontend.galaxy)
+4. [ES-DE Frontend Documentation — _User Guide_ (`es_systems.xml`, `es_find_rules.xml`, `gamelist.xml`, `noload.txt`)](https://docs.es-de.org/userguide/)
+5. [ES-DE Frontend Documentation — _FAQ_ (MIT desktop vs. paid/partially closed-source Android, `custom_systems/`, system-name differences)](https://docs.es-de.org/faq/)
+6. [ES-DE Frontend Documentation — _Translations & Licensing_ (MIT license, Northwestern Software AB copyright)](https://docs.es-de.org/translations/)
+7. [Samsung Galaxy Store — _ES-DE Frontend_ (`3.5.0-65`, `81.79 MB`, Oct 8, 2026)](https://galaxystore.samsung.com/detail/org.es_de.frontend.galaxy)
 8. [GitHub — `RobZombie9043/es-de-companion` (Dual-Screen Companion App & `es_log.txt` Sync)](https://github.com/RobZombie9043/es-de-companion)
-9. [GBAtemp — *ES-DE gets companion app for dual-screened Android handhelds* (Jan 2, 2026)](https://gbatemp.net/threads/es-de-gets-companion-app-for-dual-screened-android-handhelds.678554/)
-10. [Retro Replay — *ES-DE Version 3.4.1* (AArch64 Linux, Android Triforce/Xbox/Xbox 360, multi-user RetroArch, Sep 21, 2026)](https://retro-replay.com/es-de-version-3-4-1/)
-11. [RetroHandhelds — *ES-DE Launches Version 3.3 and Adds New Functionality* (Standalone PC/Steam games, Model 3, Jul 23, 2025)](https://retrohandhelds.gg/es-de-launches-version-3-3-and-adds-new-fucntionality/)
+9. [GBAtemp — _ES-DE gets companion app for dual-screened Android handhelds_ (Jan 2, 2026)](https://gbatemp.net/threads/es-de-gets-companion-app-for-dual-screened-android-handhelds.678554/)
+10. [Retro Replay — _ES-DE Version 3.4.1_ (AArch64 Linux, Android Triforce/Xbox/Xbox 360, multi-user RetroArch, Sep 21, 2026)](https://retro-replay.com/es-de-version-3-4-1/)
+11. [RetroHandhelds — _ES-DE Launches Version 3.3 and Adds New Functionality_ (Standalone PC/Steam games, Model 3, Jul 23, 2025)](https://retrohandhelds.gg/es-de-launches-version-3-3-and-adds-new-fucntionality/)
