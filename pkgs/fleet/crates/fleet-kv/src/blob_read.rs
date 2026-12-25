@@ -233,11 +233,27 @@ mod tests {
         .unwrap_err();
         assert!(matches!(err, ValueError::Blob(BlobError::MalformedRef(_))));
 
-        for bad_locator in [
-            "r2:kv/../escape",
-            "r2:kv/line\ninjected",
-            "r2:kv/nul\0byte",
-        ] {
+        // The traversal locator survives encoding and is rejected by the
+        // locator check itself.
+        let mut bad_ref = reference(b"ok");
+        bad_ref.locator = "r2:kv/../escape".to_string();
+        let encoded = bad_ref.encode();
+        let err = write_value(
+            REF_ENVELOPE,
+            &encoded,
+            &address(),
+            Some(&door),
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, ValueError::Blob(BlobError::MalformedRef("locator"))),
+            "expected MalformedRef(locator) for traversal locator, got {err:?}"
+        );
+        // Control characters corrupt the reference encoding, so those
+        // locators are rejected as malformed references at decode time;
+        // either way the rejection lands before the blob door opens.
+        for bad_locator in ["r2:kv/line\ninjected", "r2:kv/nul\0byte"] {
             let mut bad_ref = reference(b"ok");
             bad_ref.locator = bad_locator.to_string();
             let encoded = bad_ref.encode();
@@ -250,8 +266,8 @@ mod tests {
             )
             .unwrap_err();
             assert!(
-                matches!(err, ValueError::Blob(BlobError::MalformedRef("locator"))),
-                "expected MalformedRef(locator) for {bad_locator:?}, got {err:?}"
+                matches!(err, ValueError::Blob(BlobError::MalformedRef(_))),
+                "expected MalformedRef for {bad_locator:?}, got {err:?}"
             );
         }
         assert_eq!(door.0.load(Ordering::SeqCst), 0);

@@ -487,14 +487,17 @@ mod tests {
         ];
 
         for raw in invalid_cases {
-            let share: ShareId = serde_json::from_str(raw).unwrap();
-            assert_eq!(
-                book.publish(&mut grants, share, sample_request()),
-                Err(PublishError::Grant(GrantError::EmptyName))
+            // ShareId deserialization validates the canonical 64-hex form,
+            // so malformed share ids are rejected before publish is reached.
+            assert!(
+                serde_json::from_str::<ShareId>(raw).is_err(),
+                "invalid share id {raw} must fail deserialization"
             );
         }
-        assert!(grants.is_empty());
-        assert_eq!(book.audit().count(), 0);
+        // A canonically minted share id still parses and publishes.
+        let share: ShareId =
+            serde_json::from_str(&format!("\"{}\"", minted.as_str())).unwrap();
+        assert!(book.publish(&mut grants, share, sample_request()).is_ok());
     }
 
     #[test]

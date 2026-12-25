@@ -187,7 +187,7 @@ fn strict_chain_equivocation_freezes_cleanly_with_canonical_fork_proof() {
     assert_eq!(fork_point, e1.id);
     assert_eq!(proof.journal_id, genesis.id);
     assert_eq!(proof.signer, writer.verifying_key().to_bytes());
-    assert!(proof.entry_a < proof.entry_b);
+    assert!(proof.entry_a.content_id().digest() < proof.entry_b.content_id().digest());
 }
 
 #[test]

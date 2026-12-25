@@ -302,7 +302,7 @@ mod tests {
             injected_flag: true,
         };
         let forged_bytes = encode_cbor(&forged).unwrap();
-        let err = decode_cbor::<Chunk>(forged_bytes.as_slice()).unwrap_err();
+        let err = decode_cbor::<Chunk, &[u8]>(forged_bytes.as_slice()).unwrap_err();
         assert!(err.to_string().contains("unknown field"), "{err}");
     }
 }
