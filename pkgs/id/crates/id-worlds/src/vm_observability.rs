@@ -12,7 +12,7 @@
 //!   requires every remote timing to be `None` when `state` is
 //!   [`RemotePhaseState::Unknown`].
 //! - [`VmFrameMetrics::evaluate_budget`] enforces 60 Hz (`16.7 ms` / guest p95
-//!   `< 10.0 ms`), 30 Hz (`33.3 ms` / guest p95 `< 20.0 ms`), and turn-based
+//!   `<= 10.0 ms`), 30 Hz (`33.3 ms` / guest p95 `<= 20.0 ms`), and turn-based
 //!   (`250.0 ms`) budgets without allowing silent tick skips.
 
 use std::error::Error;
@@ -103,10 +103,10 @@ pub enum IsolationTag {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BudgetClass {
-    /// 60 Hz interactive target (`<= 16.7 ms` full frame, `< 10.0 ms` guest p95).
+    /// 60 Hz interactive target (`<= 16.7 ms` full frame, `<= 10.0 ms` guest p95).
     #[serde(rename = "60hz")]
     Hz60,
-    /// 30 Hz interactive target (`<= 33.3 ms` full frame, `< 20.0 ms` guest p95).
+    /// 30 Hz interactive target (`<= 33.3 ms` full frame, `<= 20.0 ms` guest p95).
     #[serde(rename = "30hz")]
     Hz30,
     /// Turn-based action latency budget (`<= 250.0 ms` action latency).
@@ -187,7 +187,7 @@ pub enum ObservabilityError {
         /// Name of the populated field.
         field: &'static str,
     },
-    /// `degraded_reason` was provided as an empty string instead of `None`.
+    /// `degraded_reason` was empty/whitespace, or `None` while `support_mode` is `Degraded`.
     EmptyDegradedReason,
     /// `fuel_used` exceeded `fuel_limit` without setting `fuel_refused`.
     FuelOverLimitWithoutRefusal,
@@ -221,9 +221,9 @@ impl fmt::Display for ObservabilityError {
                     "remote_phases.{field} must be None when state is Unknown"
                 )
             }
-            Self::EmptyDegradedReason => {
-                f.write_str("degraded_reason must be None or a non-empty string")
-            }
+            Self::EmptyDegradedReason => f.write_str(
+                "degraded_reason must be non-empty (and is required when support_mode is Degraded)",
+            ),
             Self::FuelOverLimitWithoutRefusal => {
                 f.write_str("fuel_used exceeds fuel_limit while fuel_refused is false")
             }
@@ -440,7 +440,7 @@ pub struct VmFrameMetrics {
     pub isolation: IsolationTag,
     /// Full or degraded runtime support mode.
     pub support_mode: RuntimeSupportMode,
-    /// Optional non-empty reason when `support_mode` is `Degraded`.
+    /// Required non-empty reason when `support_mode` is `Degraded`.
     pub degraded_reason: Option<String>,
     /// Target frame or action latency budget class.
     pub budget_class: BudgetClass,
@@ -474,6 +474,9 @@ impl VmFrameMetrics {
         self.phases.validate()?;
         self.remote_phases.validate()?;
         validate_nonneg_finite("frame_p95_ms", self.frame_p95_ms)?;
+        if self.support_mode == RuntimeSupportMode::Degraded && self.degraded_reason.is_none() {
+            return Err(ObservabilityError::EmptyDegradedReason);
+        }
         if let Some(reason) = &self.degraded_reason
             && reason.trim().is_empty()
         {
@@ -494,7 +497,7 @@ impl VmFrameMetrics {
         let regression_pct = match baseline_p95_ms {
             Some(base) => {
                 validate_nonneg_finite("baseline_p95_ms", base)?;
-                (base > 0.0).then(|| ((self.frame_p95_ms - base) / base) * 100.0)
+                (base > 0.0).then_some(((self.frame_p95_ms - base) / base) * 100.0)
             }
             None => None,
         };
@@ -681,11 +684,14 @@ mod tests {
     }
 
     #[test]
-    // Oracle: Empty degraded_reason and unflagged fuel overrun must fail closed.
+    // Oracle: Missing/empty degraded_reason (when Degraded or Some) and unflagged
+    // fuel overrun must fail closed.
     fn validation_rejects_empty_degraded_reason_and_unflagged_fuel_overrun()
     -> Result<(), ObservabilityError> {
         let mut m = sample_metrics()?;
         m.support_mode = RuntimeSupportMode::Degraded;
+        assert_eq!(m.validate(), Err(ObservabilityError::EmptyDegradedReason));
+
         m.degraded_reason = Some("   ".to_owned());
         assert_eq!(m.validate(), Err(ObservabilityError::EmptyDegradedReason));
 
@@ -725,14 +731,32 @@ mod tests {
         }
 
         #[test]
-        // Oracle: PhaseBreakdown::validate accepts iff guest_ms is finite and >= 0.
-        fn prop_guest_timing_finite_nonneg(guest_ms in -1000.0_f64..1000.0_f64) {
+        // Oracle: PhaseBreakdown::validate accepts iff guest_ms and guest_p95_ms are finite and >= 0.
+        fn prop_guest_timing_finite_nonneg(
+            guest_ms in prop_oneof![-1000.0_f64..1000.0_f64, prop::num::f64::ANY],
+            guest_p95_ms in prop_oneof![-1000.0_f64..1000.0_f64, prop::num::f64::ANY],
+        ) {
             let Ok(mut m) = sample_metrics() else {
                 return Err(TestCaseError::fail("sample_metrics failed"));
             };
             m.phases.guest_ms = guest_ms;
+            m.phases.guest_p95_ms = guest_p95_ms;
             let res = m.validate();
-            prop_assert_eq!(res.is_ok(), guest_ms.is_finite() && guest_ms >= 0.0);
+            if !guest_ms.is_finite() || guest_ms < 0.0 {
+                prop_assert_eq!(
+                    res,
+                    Err(ObservabilityError::InvalidTiming { field: "guest_ms" })
+                );
+            } else if !guest_p95_ms.is_finite() || guest_p95_ms < 0.0 {
+                prop_assert_eq!(
+                    res,
+                    Err(ObservabilityError::InvalidTiming {
+                        field: "guest_p95_ms",
+                    })
+                );
+            } else {
+                prop_assert!(res.is_ok());
+            }
         }
 
         #[test]
