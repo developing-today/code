@@ -19,6 +19,8 @@ final class GoogleExchange {
     // Credential Manager requests a token for the server. Android package
     // and signing-certificate registrations are maintained by Google.
     static final String WEB_CLIENT_ID = "709345419199-91gorg3mupd3m093vc1v7kiu7fv6546m.apps.googleusercontent.com";
+    static final int MAX_TOKEN_LENGTH = 16384;
+    static final int MAX_REPLY_BYTES = 8192;
     private static final Pattern SESSION = Pattern.compile("(?:^|;\\s*)__Host-launchpad=([a-f0-9]{64})(?=;|$)");
     private static final Pattern COOKIE = Pattern.compile(
             "__Host-launchpad=[0-9a-f]{64}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=604800");
@@ -28,6 +30,22 @@ final class GoogleExchange {
     static String session(String cookies) {
         Matcher match = SESSION.matcher(cookies == null ? "" : cookies);
         return match.find() ? match.group(1) : "";
+    }
+
+    static boolean isValidHexToken(String value) {
+        return value != null && HEX.matcher(value).matches();
+    }
+
+    static boolean isValidUserId(String id) {
+        return id != null && USER_ID.matcher(id).matches();
+    }
+
+    static boolean isValidSessionCookie(String header) {
+        return header != null && COOKIE.matcher(header).matches();
+    }
+
+    static boolean isRetryableError(String code) {
+        return "google_keys".equals(code) || "google_time".equals(code) || "google_nonce".equals(code);
     }
 
     static final class Challenge {
@@ -64,17 +82,21 @@ final class GoogleExchange {
 
     static Login finish(Challenge challenge, String token) throws IOException, JSONException {
         if (challenge == null || challenge.ticket == null) throw new JSONException("Invalid Google challenge");
-        if (token == null || token.isEmpty() || token.length() > 16384) throw new JSONException("Invalid token");
+        if (token == null || token.isEmpty() || token.length() > MAX_TOKEN_LENGTH) throw new JSONException("Invalid token");
         return post(new JSONObject().put("op", "finish").put("ticket", challenge.ticket)
                 .put("response", new JSONObject().put("id", token)), Login::new);
     }
 
     static final class Rejected extends IOException {
-        final boolean needsPairing;
+        private final String code;
 
         Rejected(String code) {
             super(messageFor(code));
-            needsPairing = "google_client".equals(code);
+            this.code = code == null ? "" : code;
+        }
+
+        String code() {
+            return code;
         }
     }
 
@@ -118,7 +140,7 @@ final class GoogleExchange {
                 byte[] chunk = new byte[1024];
                 int n;
                 while ((n = stream.read(chunk)) != -1) {
-                    if (result.size() + n > 8192) throw new IOException("Invalid reply");
+                    if (result.size() + n > MAX_REPLY_BYTES) throw new IOException("Invalid reply");
                     result.write(chunk, 0, n);
                 }
                 JSONObject body = new JSONObject(result.toString("UTF-8"));

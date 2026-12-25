@@ -24,8 +24,41 @@ final class LaunchGraph {
     static final Pattern ROOM = Pattern.compile("[a-z0-9][a-z0-9_-]{0,47}");
     private static final Pattern ID = Pattern.compile("content/raw-blake3-256\\.[0-9a-f]{64}");
     private static final String API = "/try/graph/api?";
+    static final int MAX_PACK_BYTES = (8 << 20);
+    static final int MAX_PAGE_CACHE_BYTES = (2 << 20);
+    static final int MAX_PACK_OBJECTS = 250;
     private static final String PACK = "id.graph-pack/v1\n";
+    static final int MAX_PACK_OBJECTS = 250;
+    static final int MAX_PAGE_CACHE_BYTES = 2 << 20;
     private static final char[] HEX_CHARS = "0123456789abcdef".toCharArray();
+
+    static boolean isValidRoomName(String name) {
+        return name != null && ROOM.matcher(name).matches();
+    }
+
+    static boolean isValidContentId(String id) {
+        return id != null && ID.matcher(id).matches();
+    }
+
+    static boolean isSupportedPackHeader(String header) {
+        return PACK.equals(header) || "id.graph-pack/v2\n".equals(header);
+    }
+
+    static String shortContentId(String id) {
+        return isValidContentId(id) ? id.substring(id.length() - 8) : "";
+    }
+
+    static String roomKey(String name) {
+        return "room:" + name;
+    }
+
+    static String packKey(String id) {
+        return "pack:" + id;
+    }
+
+    static String postKey(String room, String id) {
+        return "post:" + room + ":" + id;
+    }
     final Map<String, Node> nodes = new LinkedHashMap<>();
 
     static final class Node {
@@ -44,6 +77,18 @@ final class LaunchGraph {
 
         void link(String label, Node target) {
             links.put(label + '\0' + target.key, new Edge(label, target));
+        }
+
+        boolean hasLinks() {
+            return !links.isEmpty();
+        }
+
+        int linkCount() {
+            return links.size();
+        }
+
+        boolean isLaunchable() {
+            return launchable != null;
         }
     }
 
@@ -89,6 +134,22 @@ final class LaunchGraph {
         if ("connections".equals(room)) return "/try/graph/";
         String app = "chat".equals(room) ? "irc" : "phpbb";
         return "/try/player/?app=" + app + "&room=" + room;
+    }
+
+    static boolean isValidRoomName(String name) {
+        return name != null && ROOM.matcher(name).matches();
+    }
+
+    static boolean isValidContentId(String id) {
+        return id != null && ID.matcher(id).matches();
+    }
+
+    int nodeCount() {
+        return nodes.size();
+    }
+
+    boolean containsNode(String key) {
+        return key != null && nodes.containsKey(key);
     }
 
     Node room(String name) {
@@ -227,7 +288,7 @@ final class LaunchGraph {
     }
 
     private Node collection(String id, String title) {
-        Node n = node("pack:" + id, "Collection", title + " · " + id.substring(id.length() - 8));
+        Node n = node(packKey(id), "Collection", title + " · " + shortContentId(id));
         n.request = API + "pack=" + encode(id) + "&full=0";
         n.path = "/try/graph/?pack=" + encode(id);
         n.link("In room", room("connections"));
@@ -235,7 +296,7 @@ final class LaunchGraph {
     }
 
     private Node post(String room, String id, String text) {
-        Node n = node("post:" + room + ":" + id, "Public post", "Post · " + id.substring(id.length() - 8));
+        Node n = node(postKey(room, id), "Public post", "Post · " + shortContentId(id));
         n.request = API + "room=" + room + "&thread=" + encode(id);
         n.path = roomPath(room) + "&thread=" + encode(id);
         if (!text.isEmpty()) n.detail = text;
@@ -280,16 +341,16 @@ final class LaunchGraph {
 
     /** The API checks the canonical digest. Only parse references, never blobs. */
     static JSONObject readPack(byte[] bytes) throws IOException, JSONException {
-        if (bytes == null || bytes.length < PACK.length() + 4 || bytes.length > (8 << 20) + PACK.length() + 4)
+        if (bytes == null || bytes.length < PACK.length() + 4 || bytes.length > MAX_PACK_BYTES + PACK.length() + 4)
             throw new IOException("Invalid collection length");
         String header = new String(bytes, 0, PACK.length(), StandardCharsets.US_ASCII);
         ByteBuffer buf = ByteBuffer.wrap(bytes);
         buf.position(PACK.length());
-        if ((!PACK.equals(header) && !"id.graph-pack/v2\n".equals(header)) ||
+        if (!isSupportedPackHeader(header) ||
                 buf.getInt() != buf.remaining()) throw new IOException("Invalid references");
         JSONObject body = new JSONObject(StandardCharsets.UTF_8.newDecoder().decode(buf).toString());
         JSONObject objects = body.getJSONObject("objects");
-        if (body.getBoolean("full") || objects.length() > 250) throw new IOException("Expected references");
+        if (body.getBoolean("full") || objects.length() > MAX_PACK_OBJECTS) throw new IOException("Expected references");
         for (Iterator<String> ids = objects.keys(); ids.hasNext();) {
             String id = ids.next();
             if (!ID.matcher(id).matches()) throw new IOException("Unknown ID");
@@ -369,7 +430,7 @@ final class LaunchGraph {
         java.io.File tmp = new java.io.File(dir, target.getName() + ".tmp");
         try {
             byte[] bytes = page.toString().getBytes(StandardCharsets.UTF_8);
-            if (bytes.length > (2 << 20)) return;
+            if (bytes.length > MAX_PAGE_CACHE_BYTES) return;
             try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
                 out.write(bytes);
             }
@@ -383,12 +444,51 @@ final class LaunchGraph {
 
     static JSONObject loadPageCache(java.io.File cacheRoot, String key) {
         java.io.File target = pageCacheFile(cacheRoot, key);
-        if (target == null || !target.isFile() || target.length() > (2 << 20)) return null;
+        if (target == null || !target.isFile() || target.length() > MAX_PAGE_CACHE_BYTES) return null;
         try {
             byte[] bytes = java.nio.file.Files.readAllBytes(target.toPath());
             return new JSONObject(new String(bytes, StandardCharsets.UTF_8));
         } catch (IOException | JSONException | RuntimeException invalid) {
             return null;
         }
+    }
+
+    /** Total number of indexed nodes currently in this graph projection. */
+    int nodeCount() {
+        return nodes.size();
+    }
+
+    /** True when a node with the given canonical {@code key} is indexed. */
+    boolean hasNode(String key) {
+        return key != null && nodes.containsKey(key);
+    }
+
+    /** Ordered list of indexed nodes whose {@code kind} equals the requested value. */
+    List<Node> nodesByKind(String kind) {
+        List<Node> matches = new ArrayList<>();
+        if (kind == null) return matches;
+        for (Node n : nodes.values()) {
+            if (kind.equals(n.kind)) matches.add(n);
+        }
+        return matches;
+    }
+
+    /** Count of indexed nodes whose remote page or pack contents have been loaded. */
+    int loadedCount() {
+        int count = 0;
+        for (Node n : nodes.values()) {
+            if (n.loaded) count++;
+        }
+        return count;
+    }
+
+    /** True when {@code id} matches the canonical {@code content/raw-blake3-256.<64hex>} format. */
+    static boolean isValidGraphId(String id) {
+        return id != null && ID.matcher(id).matches();
+    }
+
+    /** True when {@code name} is a valid public room slug. */
+    static boolean isValidRoomName(String name) {
+        return name != null && ROOM.matcher(name).matches();
     }
 }

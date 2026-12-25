@@ -3,8 +3,10 @@ package today.developing.id.launchpad;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -16,6 +18,11 @@ import java.util.regex.Pattern;
 final class OfflineBundleDiff {
     static final String MANIFEST_FILE = "digests.tsv";
     private static final Pattern SHA256_HEX = Pattern.compile("[0-9a-f]{64}");
+    private static final RefreshPlan EMPTY_PLAN = new RefreshPlan(
+            Collections.<String>emptySet(),
+            Collections.<String>emptySet(),
+            Collections.<String>emptySet(),
+            Collections.<String>emptySet());
 
     /** Per-module status reported by a differential refresh plan or outcome. */
     enum ModuleState {
@@ -48,20 +55,382 @@ final class OfflineBundleDiff {
             return !toDownload.isEmpty();
         }
 
-        boolean hasChanges() {
-            return !toDownload.isEmpty() || !removed.isEmpty();
-        }
-
         boolean isUpToDate() {
             return toDownload.isEmpty() && removed.isEmpty();
         }
 
-        int downloadCount() {
-            return toDownload.size();
+        int totalTracked() {
+            return toDownload.size() + unchanged.size() + removed.size();
         }
 
-        int totalRemoteCount() {
-            return toDownload.size() + unchanged.size();
+        /** Newly missing module IDs (in {@code toDownload} but not {@code stale}). */
+        Set<String> missing() {
+            Set<String> result = new TreeSet<String>();
+            for (String id : toDownload) {
+                if (!stale.contains(id)) result.add(id);
+            }
+            return Collections.unmodifiableSet(result);
+        }
+
+        int staleCount() {
+            return stale.size();
+        }
+
+        int missingCount() {
+            return toDownload.size() - stale.size();
+        }
+
+        int removedCount() {
+            return removed.size();
+        }
+
+        int unchangedCount() {
+            return unchanged.size();
+        }
+
+        /** Returns the sorted set of remote module IDs not yet installed locally. */
+        Set<String> missing() {
+            if (toDownload.isEmpty()) return Collections.emptySet();
+            TreeSet<String> result = new TreeSet<String>(toDownload);
+            result.removeAll(stale);
+            return result.isEmpty() ? Collections.<String>emptySet() : Collections.unmodifiableSet(result);
+        }
+
+        /** Deterministic single-line summary for logs and refresh status banners. */
+        String formatSummary() {
+            if (isUpToDate()) {
+                int count = unchanged.size();
+                return "up to date (" + count + (count == 1 ? " module)" : " modules)");
+            }
+            return "download " + downloadCount()
+                    + " (" + missingCount() + " new, " + staleCount() + " stale), remove "
+                    + removedCount() + ", keep " + unchangedCount();
+        }
+
+        int staleCount() {
+            return stale.size();
+        }
+
+        int missingCount() {
+            return toDownload.size() - stale.size();
+        }
+
+        int removedCount() {
+            return removed.size();
+        }
+
+        int unchangedCount() {
+            return unchanged.size();
+        }
+
+        /** Returns the sorted set of remote module IDs not yet installed locally. */
+        Set<String> missing() {
+            if (toDownload.isEmpty()) return Collections.emptySet();
+            TreeSet<String> result = new TreeSet<String>(toDownload);
+            result.removeAll(stale);
+            return result.isEmpty() ? Collections.<String>emptySet() : Collections.unmodifiableSet(result);
+        }
+
+        /** Deterministic single-line summary for logs and refresh status banners. */
+        String formatSummary() {
+            if (isUpToDate()) {
+                int count = unchanged.size();
+                return "up to date (" + count + (count == 1 ? " module)" : " modules)");
+            }
+            return "download " + downloadCount()
+                    + " (" + missingCount() + " new, " + staleCount() + " stale), remove "
+                    + removedCount() + ", keep " + unchangedCount();
+        }
+
+        int staleCount() {
+            return stale.size();
+        }
+
+        int missingCount() {
+            return toDownload.size() - stale.size();
+        }
+
+        int removedCount() {
+            return removed.size();
+        }
+
+        int unchangedCount() {
+            return unchanged.size();
+        }
+
+        /** Returns the sorted set of remote module IDs not yet installed locally. */
+        Set<String> missing() {
+            if (toDownload.isEmpty()) return Collections.emptySet();
+            TreeSet<String> result = new TreeSet<String>(toDownload);
+            result.removeAll(stale);
+            return result.isEmpty() ? Collections.<String>emptySet() : Collections.unmodifiableSet(result);
+        }
+
+        /** Deterministic single-line summary for logs and refresh status banners. */
+        String formatSummary() {
+            if (isUpToDate()) {
+                int count = unchanged.size();
+                return "up to date (" + count + (count == 1 ? " module)" : " modules)");
+            }
+            return "download " + downloadCount()
+                    + " (" + missingCount() + " new, " + staleCount() + " stale), remove "
+                    + removedCount() + ", keep " + unchangedCount();
+        }
+
+        int staleCount() {
+            return stale.size();
+        }
+
+        int missingCount() {
+            return Math.max(0, toDownload.size() - stale.size());
+        }
+
+        int removedCount() {
+            return removed.size();
+        }
+
+        int unchangedCount() {
+            return unchanged.size();
+        }
+
+        /** Returns an unmodifiable sorted set of remote module IDs absent locally (toDownload minus stale). */
+        Set<String> missing() {
+            if (toDownload.isEmpty()) return Collections.emptySet();
+            TreeSet<String> result = new TreeSet<String>(toDownload);
+            result.removeAll(stale);
+            return result.isEmpty() ? Collections.<String>emptySet() : Collections.unmodifiableSet(result);
+        }
+
+        /** Formats a concise deterministic single-line summary for refresh telemetry and operator logs. */
+        String summary() {
+            if (isUpToDate()) {
+                return "up-to-date (" + unchanged.size() + " unchanged)";
+            }
+            return "refresh: " + toDownload.size() + " download ("
+                    + staleCount() + " stale, " + missingCount() + " missing), "
+                    + removed.size() + " removed, " + unchanged.size() + " unchanged";
+        }
+
+        int staleCount() {
+            return stale.size();
+        }
+
+        int missingCount() {
+            return Math.max(0, toDownload.size() - stale.size());
+        }
+
+        int removedCount() {
+            return removed.size();
+        }
+
+        int unchangedCount() {
+            return unchanged.size();
+        }
+
+        /** Returns an unmodifiable sorted set of remote module IDs absent locally (toDownload minus stale). */
+        Set<String> missing() {
+            if (toDownload.isEmpty()) return Collections.emptySet();
+            TreeSet<String> result = new TreeSet<String>(toDownload);
+            result.removeAll(stale);
+            return result.isEmpty() ? Collections.<String>emptySet() : Collections.unmodifiableSet(result);
+        }
+
+        /** Formats a concise deterministic single-line summary for refresh telemetry and operator logs. */
+        String summary() {
+            if (isUpToDate()) {
+                return "up-to-date (" + unchanged.size() + " unchanged)";
+            }
+            return "refresh: " + toDownload.size() + " download ("
+                    + staleCount() + " stale, " + missingCount() + " missing), "
+                    + removed.size() + " removed, " + unchanged.size() + " unchanged";
+        }
+
+        int staleCount() {
+            return stale.size();
+        }
+
+        int missingCount() {
+            return Math.max(0, toDownload.size() - stale.size());
+        }
+
+        int removedCount() {
+            return removed.size();
+        }
+
+        int unchangedCount() {
+            return unchanged.size();
+        }
+
+        /** Returns an unmodifiable sorted set of remote module IDs absent locally (toDownload minus stale). */
+        Set<String> missing() {
+            if (toDownload.isEmpty()) return Collections.emptySet();
+            TreeSet<String> result = new TreeSet<String>(toDownload);
+            result.removeAll(stale);
+            return result.isEmpty() ? Collections.<String>emptySet() : Collections.unmodifiableSet(result);
+        }
+
+        /** Formats a concise deterministic single-line summary for refresh telemetry and operator logs. */
+        String summary() {
+            if (isUpToDate()) {
+                return "up-to-date (" + unchanged.size() + " unchanged)";
+            }
+            return "refresh: " + toDownload.size() + " download ("
+                    + staleCount() + " stale, " + missingCount() + " missing), "
+                    + removed.size() + " removed, " + unchanged.size() + " unchanged";
+        }
+
+        int staleCount() {
+            return stale.size();
+        }
+
+        int missingCount() {
+            return Math.max(0, toDownload.size() - stale.size());
+        }
+
+        int removedCount() {
+            return removed.size();
+        }
+
+        int unchangedCount() {
+            return unchanged.size();
+        }
+
+        /** Returns an unmodifiable sorted set of remote module IDs absent locally (toDownload minus stale). */
+        Set<String> missing() {
+            if (toDownload.isEmpty()) return Collections.emptySet();
+            TreeSet<String> result = new TreeSet<String>(toDownload);
+            result.removeAll(stale);
+            return result.isEmpty() ? Collections.<String>emptySet() : Collections.unmodifiableSet(result);
+        }
+
+        /** Formats a concise deterministic single-line summary for refresh telemetry and operator logs. */
+        String summary() {
+            if (isUpToDate()) {
+                return "up-to-date (" + unchanged.size() + " unchanged)";
+            }
+            return "refresh: " + toDownload.size() + " download ("
+                    + staleCount() + " stale, " + missingCount() + " missing), "
+                    + removed.size() + " removed, " + unchanged.size() + " unchanged";
+        }
+
+        int missingCount() {
+            return Math.max(0, toDownload.size() - stale.size());
+        }
+
+        int staleCount() {
+            return stale.size();
+        }
+
+        int removedCount() {
+            return removed.size();
+        }
+
+        int unchangedCount() {
+            return unchanged.size();
+        }
+
+        /** Sorted unmodifiable set of remote module IDs absent locally (excluding stale updates). */
+        Set<String> missing() {
+            if (toDownload.isEmpty() || toDownload.size() <= stale.size()) return Collections.emptySet();
+            TreeSet<String> onlyMissing = new TreeSet<String>(toDownload);
+            onlyMissing.removeAll(stale);
+            return onlyMissing.isEmpty() ? Collections.<String>emptySet() : Collections.unmodifiableSet(onlyMissing);
+        }
+
+        int missingCount() {
+            return Math.max(0, toDownload.size() - stale.size());
+        }
+
+        int staleCount() {
+            return stale.size();
+        }
+
+        int removedCount() {
+            return removed.size();
+        }
+
+        int unchangedCount() {
+            return unchanged.size();
+        }
+
+        /** Sorted unmodifiable set of remote module IDs absent locally (excluding stale updates). */
+        Set<String> missing() {
+            if (toDownload.isEmpty() || toDownload.size() <= stale.size()) return Collections.emptySet();
+            TreeSet<String> onlyMissing = new TreeSet<String>(toDownload);
+            onlyMissing.removeAll(stale);
+            return onlyMissing.isEmpty() ? Collections.<String>emptySet() : Collections.unmodifiableSet(onlyMissing);
+        }
+
+        int missingCount() {
+            return Math.max(0, toDownload.size() - stale.size());
+        }
+
+        int staleCount() {
+            return stale.size();
+        }
+
+        int removedCount() {
+            return removed.size();
+        }
+
+        int unchangedCount() {
+            return unchanged.size();
+        }
+
+        /** Sorted unmodifiable set of remote module IDs absent locally (excluding stale updates). */
+        Set<String> missing() {
+            if (toDownload.isEmpty() || toDownload.size() <= stale.size()) return Collections.emptySet();
+            TreeSet<String> onlyMissing = new TreeSet<String>(toDownload);
+            onlyMissing.removeAll(stale);
+            return onlyMissing.isEmpty() ? Collections.<String>emptySet() : Collections.unmodifiableSet(onlyMissing);
+        }
+
+        int missingCount() {
+            return Math.max(0, toDownload.size() - stale.size());
+        }
+
+        int staleCount() {
+            return stale.size();
+        }
+
+        int removedCount() {
+            return removed.size();
+        }
+
+        int unchangedCount() {
+            return unchanged.size();
+        }
+
+        /** Sorted unmodifiable set of remote module IDs absent locally (excluding stale updates). */
+        Set<String> missing() {
+            if (toDownload.isEmpty() || toDownload.size() <= stale.size()) return Collections.emptySet();
+            TreeSet<String> onlyMissing = new TreeSet<String>(toDownload);
+            onlyMissing.removeAll(stale);
+            return onlyMissing.isEmpty() ? Collections.<String>emptySet() : Collections.unmodifiableSet(onlyMissing);
+        }
+
+        int missingCount() {
+            return Math.max(0, toDownload.size() - stale.size());
+        }
+
+        int staleCount() {
+            return stale.size();
+        }
+
+        int removedCount() {
+            return removed.size();
+        }
+
+        int unchangedCount() {
+            return unchanged.size();
+        }
+
+        /** Sorted unmodifiable set of remote module IDs absent locally (excluding stale updates). */
+        Set<String> missing() {
+            if (toDownload.isEmpty() || toDownload.size() <= stale.size()) return Collections.emptySet();
+            TreeSet<String> onlyMissing = new TreeSet<String>(toDownload);
+            onlyMissing.removeAll(stale);
+            return onlyMissing.isEmpty() ? Collections.<String>emptySet() : Collections.unmodifiableSet(onlyMissing);
         }
 
         ModuleState stateOf(String id) {
@@ -111,12 +480,32 @@ final class OfflineBundleDiff {
             this.error = error;
         }
 
-        boolean isUpToDate() {
-            return state == ModuleState.UNCHANGED && !hasError();
+        boolean isSuccess() {
+            return error == null;
         }
 
         boolean hasError() {
-            return error != null && !error.isEmpty();
+            return error != null;
+        }
+
+        /** True when a valid retained local module digest remains available for offline launch. */
+        boolean hasRetainedModule() {
+            return isValidDigest(retainedDigest);
+        }
+
+        /** True when a valid retained local module digest remains available for offline launch. */
+        boolean hasRetainedModule() {
+            return isValidDigest(retainedDigest);
+        }
+
+        /** True when a valid retained local module digest remains available for offline launch. */
+        boolean hasRetainedModule() {
+            return isValidDigest(retainedDigest);
+        }
+
+        /** True when a valid retained local module digest remains available for offline launch. */
+        boolean hasRetainedModule() {
+            return isValidDigest(retainedDigest);
         }
 
         @Override public boolean equals(Object other) {
@@ -146,6 +535,14 @@ final class OfflineBundleDiff {
 
     static boolean isValidDigest(String digest) {
         return digest != null && SHA256_HEX.matcher(digest).matches();
+    }
+
+    /** Trims and lowercases a 64-hex SHA-256 digest, or returns {@code null} when invalid. */
+    /** Normalizes a SHA-256 hex digest (trim + lowercase) and returns it if valid, or null otherwise. */
+    static String normalizeDigest(String digest) {
+        if (digest == null) return null;
+        String normalized = digest.trim().toLowerCase(Locale.ROOT);
+        return isValidDigest(normalized) ? normalized : null;
     }
 
     static MessageDigest newSha256() {
@@ -297,5 +694,50 @@ final class OfflineBundleDiff {
             if (!remote.containsKey(id)) removed.add(id);
         }
         return new RefreshPlan(toDownload, unchanged, removed, stale);
+    }
+
+    /** Return an immutable empty refresh plan representing an up-to-date empty bundle set. */
+    static RefreshPlan emptyPlan() {
+        return EMPTY_PLAN;
+    }
+
+    /**
+     * Produce an immutable sorted manifest by applying incremental updates and removals to a base manifest.
+     * Invalid entries in {@code base} are dropped (fail-closed); invalid entries in {@code updates} throw
+     * {@link IllegalArgumentException}.
+     */
+    static Map<String, String> mergeManifest(
+            Map<String, String> base,
+            Map<String, String> updates,
+            Set<String> removals) {
+        TreeMap<String, String> merged = new TreeMap<String, String>();
+        if (base != null) {
+            for (Map.Entry<String, String> entry : base.entrySet()) {
+                String id = entry.getKey();
+                String digest = entry.getValue();
+                if (OfflineBundleStore.validId(id) && isValidDigest(digest)) {
+                    merged.put(id, digest);
+                }
+            }
+        }
+        if (removals != null) {
+            for (String id : removals) {
+                if (id != null) merged.remove(id);
+            }
+        }
+        if (updates != null) {
+            for (Map.Entry<String, String> entry : updates.entrySet()) {
+                String id = entry.getKey();
+                String digest = entry.getValue();
+                if (!OfflineBundleStore.validId(id)) {
+                    throw new IllegalArgumentException("Invalid offline module ID in manifest update: " + id);
+                }
+                if (!isValidDigest(digest)) {
+                    throw new IllegalArgumentException("Invalid SHA-256 digest in manifest update for " + id);
+                }
+                merged.put(id, digest);
+            }
+        }
+        return merged.isEmpty() ? Collections.<String, String>emptyMap() : Collections.unmodifiableMap(merged);
     }
 }

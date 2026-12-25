@@ -22,22 +22,41 @@ import java.util.concurrent.RejectedExecutionException;
 
 /** One page, one port and at most one user-selected document at a time. */
 final class NotebookFiles {
+    static final int MAX_MESSAGE_CHARS = 6 * 1024 * 1024 + 2048;
+    static final int PICKER_MIN = 0x4500;
+    static final int PICKER_MAX = 0x7fff;
+
     private final Activity activity;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private WebMessagePort port;
     private volatile NotebookDocument pending;
-    private int picker = 0x4500;
+    private volatile boolean destroyed;
+    private int picker = PICKER_MIN;
 
     NotebookFiles(Activity activity) { this.activity = activity; }
 
+    static int nextPickerCode(int current) {
+        return current < PICKER_MIN || current >= PICKER_MAX ? PICKER_MIN : current + 1;
+    }
+
+    static boolean isPayloadWithinLimit(String data) {
+        return data != null && data.length() <= MAX_MESSAGE_CHARS;
+    }
+
+    boolean isDestroyed() { return destroyed; }
+
     void attach(WebView view, String url) {
-        if (!NotebookDocument.accepts(url) || !url.equals(view.getUrl()) || port != null) return;
+        if (destroyed || view == null || url == null || !NotebookDocument.accepts(url)
+                || !url.equals(view.getUrl()) || port != null) return;
         try {
             WebMessagePort[] pair = view.createWebMessageChannel();
+            if (pair == null || pair.length < 2 || pair[0] == null || pair[1] == null) return;
             port = pair[0];
             port.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
                 @Override public void onMessage(WebMessagePort sender, WebMessage message) {
-                    if (pair[0] == port && NotebookDocument.accepts(view.getUrl())) receive(message.getData());
+                    if (pair[0] == port && message != null && NotebookDocument.accepts(view.getUrl())) {
+                        receive(message.getData());
+                    }
                 }
             });
             view.postWebMessage(new WebMessage(NotebookDocument.PROTOCOL, new WebMessagePort[]{pair[1]}),
@@ -58,12 +77,13 @@ final class NotebookFiles {
     }
 
     void destroy() {
+        destroyed = true;
         detach();
         io.shutdownNow();
     }
 
     private void receive(String data) {
-        if (data == null || data.length() > 6 * 1024 * 1024 + 2048) return;
+        if (destroyed || activity == null || !isPayloadWithinLimit(data)) return;
         int id = 0;
         try {
             JSONObject fields = new JSONObject(data);
@@ -84,7 +104,7 @@ final class NotebookFiles {
             }
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             pending = request;
-            picker = picker == 0x7fff ? 0x4500 : picker + 1;
+            picker = nextPickerCode(picker);
             activity.startActivityForResult(intent, picker);
         } catch (JSONException | IOException invalid) {
             if (id != 0) send(id, "error", null, "Check the file type, UTF-8 text and 1 MiB export limit.");
@@ -98,6 +118,7 @@ final class NotebookFiles {
     }
 
     boolean result(int code, int result, Intent data) {
+        if (destroyed) return false;
         NotebookDocument request = pending;
         if (request == null || code != picker) return false;
         if (result != Activity.RESULT_OK) {
@@ -112,6 +133,13 @@ final class NotebookFiles {
         try {
             io.execute(() -> {
                 if (pending != request) return;
+        if (destroyed || activity == null) {
+            pending = null;
+            return true;
+        }
+        try {
+            io.execute(() -> {
+                if (destroyed || pending != request) return;
                 ContentResolver resolver = activity.getContentResolver();
                 try {
                     String text;
@@ -122,6 +150,7 @@ final class NotebookFiles {
                         }
                     } else {
                         try (OutputStream out = openWritableStream(resolver, document)) {
+                        try (OutputStream out = resolver.openOutputStream(document, "wt")) {
                             if (out == null) throw new IOException();
                             out.write(request.bytes);
                         }
@@ -138,6 +167,24 @@ final class NotebookFiles {
             });
         } catch (RejectedExecutionException shuttingDown) {
             if (pending == request) pending = null;
+                    }
+                    if (!destroyed && !activity.isDestroyed()) {
+                        activity.runOnUiThread(() -> finish(request, "ok", text, null));
+                    }
+                } catch (CharacterCodingException invalid) {
+                    if (!destroyed && !activity.isDestroyed()) {
+                        activity.runOnUiThread(() -> finish(request, "error", null, "Choose a UTF-8 notebook."));
+                    }
+                } catch (IOException | RuntimeException failure) {
+                    String message = request.bytes == null ? "Choose a readable notebook up to 256 KiB."
+                            : "Could not write the file. Try another location.";
+                    if (!destroyed && !activity.isDestroyed()) {
+                        activity.runOnUiThread(() -> finish(request, "error", null, message));
+                    }
+                }
+            });
+        } catch (RejectedExecutionException shuttingDown) {
+            pending = null;
         }
         return true;
     }

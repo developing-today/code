@@ -79,6 +79,21 @@ public final class TiltNavigation implements TiltSensor.Listener {
     /** Last accepted display rotation in degrees (0, 90, 180, 270), or -1 when reset/uninitialized. */
     public int lastRotationDegrees() { return lastAngle; }
 
+    /** Last accepted sample timestamp in microseconds since activation, or -1 when reset/uninitialized. */
+    public long lastTimestampUs() { return lastTime; }
+
+    /** True when a finite angular rate falls within this detector's neutral deadband. */
+    public boolean isWithinNeutral(double rateRadS) {
+        return !Double.isNaN(rateRadS) && !Double.isInfinite(rateRadS)
+                && Math.abs(rateRadS) <= neutralRadS;
+    }
+
+    /** True when a finite angular rate meets or exceeds this detector's trigger threshold. */
+    public boolean meetsTrigger(double rateRadS) {
+        return !Double.isNaN(rateRadS) && !Double.isInfinite(rateRadS)
+                && Math.abs(rateRadS) >= triggerRadS;
+    }
+
     static boolean isValidQuarterTurn(int angleDeg) {
         return angleDeg == 0 || angleDeg == 90 || angleDeg == 180 || angleDeg == 270;
     }
@@ -89,6 +104,7 @@ public final class TiltNavigation implements TiltSensor.Listener {
      * keep zero-valued axes free of residuals. Null for any other angle.
      */
     static Double screenVerticalRate(TiltSensor.Sample sample, int angleDeg) {
+        if (sample == null) return null;
         switch (angleDeg) {
             case 0: return sample.yRadS;
             case 90: return -sample.xRadS;
@@ -106,8 +122,14 @@ public final class TiltNavigation implements TiltSensor.Listener {
         return surfaceRotation >= 0 && surfaceRotation <= 3 ? surfaceRotation * 90 : -1;
     }
 
+    /** Inverse of {@link #degreesForSurfaceRotation}: maps 0/90/180/270 to 0..3, or -1 otherwise. */
+    static int surfaceRotationForDegrees(int angleDeg) {
+        return isValidQuarterTurn(angleDeg) ? angleDeg / 90 : -1;
+    }
+
     /** The keyboard focus direction a step stands for: Tab forward, Shift+Tab back. */
     static int focusDirection(Action action) {
+        if (action == null) throw new IllegalArgumentException("action");
         return action == Action.RIGHT ? FOCUS_FORWARD : FOCUS_BACKWARD;
     }
 
@@ -139,6 +161,21 @@ public final class TiltNavigation implements TiltSensor.Listener {
         if (!armed || magnitude < triggerRadS) return null;
         armed = false;
         return rate > 0 ? Action.RIGHT : Action.LEFT;
+    }
+
+    /** True when a neutral reading has armed the detector for the next gesture step. */
+    public boolean isArmed() {
+        return armed;
+    }
+
+    /** Last accepted display rotation in degrees, or {@code -1} when reset. */
+    public int lastAngleDegrees() {
+        return lastAngle;
+    }
+
+    /** Timestamp of the last accepted sample in microseconds, or {@code -1} when reset. */
+    public long lastTimestampUs() {
+        return lastTime;
     }
 
     /** Forget the motion so far; the next step needs a fresh neutral reading. */

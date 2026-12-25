@@ -10,6 +10,7 @@ import com.caverock.androidsvg.SVG;
 import android.view.View;
 import android.widget.Button;
 
+import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -78,13 +79,32 @@ final class AccountBadge {
         return cookie.isEmpty() ? AppSession.GUEST : AppSession.CHECKING;
     }
 
+    static AppSession effectiveSession(AppSession session) {
+        return session != null ? session : AppSession.UNVERIFIED;
+    }
+
     static boolean isSettled(AppSession session) {
         return session != null && session != AppSession.CHECKING;
     }
 
+    static boolean isSignedIn(AppSession session) {
+        return isSettled(session) && session != AppSession.GUEST && session != AppSession.UNVERIFIED;
+    }
+
+    static boolean shouldSkipRefresh(String cookie, String pendingCookie) {
+        return cookie != null && cookie.equals(pendingCookie);
+    }
+
+    static boolean shouldApplyResult(int request, int currentGeneration, boolean finishing, boolean destroyed) {
+        return request == currentGeneration && !finishing && !destroyed;
+    }
+
+    static boolean hasCookieChanged(String expectedCookie, String currentCookie) {
+        return expectedCookie == null ? currentCookie != null : !expectedCookie.equals(currentCookie);
+    }
+
     static String label(AppSession session) {
-        AppSession effective = session != null ? session : AppSession.UNVERIFIED;
-        return effective.label;
+        return effectiveSession(session).label;
     }
 
     void resume() {
@@ -107,7 +127,7 @@ final class AccountBadge {
     void refresh() {
         if (!resumed || closed || host == null || io.isShutdown()) return;
         String cookie = cookie();
-        if (cookie != null && cookie.equals(pending)) return;
+        if (shouldSkipRefresh(cookie, pending)) return;
         int request = ++generation;
         pending = null;
         AppSession initial = initialSessionForCookie(cookie);
@@ -122,10 +142,12 @@ final class AccountBadge {
                 AppSession result = AppSession.check(cookie);
                 Bitmap portrait = portrait(result);
                 host.runOnUiThread(() -> {
-                    if (request != generation || host.isFinishing() || host.isDestroyed()) return;
+                    if (!shouldApplyResult(request, generation, host.isFinishing(), host.isDestroyed())) return;
                     pending = null;
-                    if (!cookie.equals(cookie())) refresh();
-                    else show(result, portrait, cookie);
+                    if (hasCookieChanged(cookie, cookie())) refresh();
+                    else show(result);
+                    if (shouldRestartRefresh(cookie, cookie())) refresh();
+                    else show(result, portrait);
                 });
             });
         } catch (RejectedExecutionException closed) {
@@ -142,8 +164,10 @@ final class AccountBadge {
     }
 
     static String contentDescription(AppSession session) {
-        AppSession effective = session != null ? session : AppSession.UNVERIFIED;
-        return effective.description + (effective.signedIn ? " Open profile" : " Open app account");
+        return effectiveSession(session).description + " Open app account";
+    }
+
+    private void show(AppSession session) {
     }
 
     // Only the first-party profile endpoint supplies these generated shapes or 32x32 RGB pixels.
@@ -172,13 +196,12 @@ final class AccountBadge {
         return null;
     }
 
-    static boolean shouldClearSignedInCache(AppSession session, String verifiedCookie) {
-        return verifiedCookie == null || verifiedCookie.isEmpty()
-                || (session != null && session.confirmedSignedOut);
+    private void show(AppSession session) {
+        show(session, null);
     }
 
-    private void show(AppSession session, Bitmap portrait, String verifiedCookie) {
-        AppSession effective = session != null ? session : AppSession.UNVERIFIED;
+    private void show(AppSession session, Bitmap portrait) {
+        AppSession effective = effectiveSession(session);
         current = effective;
         if (effective.signedIn && verifiedCookie != null && !verifiedCookie.isEmpty()) {
             lastSignedInCookie = verifiedCookie;
@@ -188,15 +211,16 @@ final class AccountBadge {
         // A cookie recheck can show Checking before reporting the same account.
         // Only a changed, settled description should speak automatically.
         int mode = announcementMode(effective, lastSettledDescription);
-        if (isSettled(effective)) lastSettledDescription = effective.description;
+        lastSettledDescription = nextSettledDescription(effective, lastSettledDescription);
         if (button != null) {
             button.setAccessibilityLiveRegion(mode);
             BitmapDrawable icon = null;
             if (portrait != null) {
                 icon = new BitmapDrawable(button.getResources(), portrait);
-                int size = Math.round(22 * button.getResources().getDisplayMetrics().density);
+                float density = button.getResources().getDisplayMetrics().density;
+                int size = portraitIconSizePx(density);
                 icon.setBounds(0, 0, size, size);
-                button.setCompoundDrawablePadding(size / 6);
+                button.setCompoundDrawablePadding(portraitPaddingPx(density));
             }
             button.setCompoundDrawablesRelative(icon, null, null, null);
             button.setText(label(effective));

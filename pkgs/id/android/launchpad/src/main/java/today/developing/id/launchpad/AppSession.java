@@ -74,8 +74,11 @@ final class AppSession {
         return !signedIn && equals(UNVERIFIED);
     }
 
-    boolean isRevoked() {
-        return !signedIn && equals(REVOKED);
+    /** Returns the "#xxxxxxxx" account tail tag when signed in, or null otherwise. */
+    String accountTag() {
+        if (!signedIn || label == null) return null;
+        int hash = label.indexOf('#');
+        return hash >= 0 ? label.substring(hash) : null;
     }
 
     static boolean isValidUserId(String id) {
@@ -94,6 +97,51 @@ final class AppSession {
         return isValidSessionToken(session) ? SESSION_COOKIE_NAME + "=" + session : null;
     }
 
+    /** Extracts a validated session token from a Cookie header; fails closed on duplicates or invalid values. */
+    static String extractSessionTokenFromCookieHeader(String cookieHeader) {
+        if (cookieHeader == null || cookieHeader.isEmpty()) return null;
+        String found = null;
+        int start = 0;
+        int len = cookieHeader.length();
+        while (start <= len) {
+            int semi = cookieHeader.indexOf(';', start);
+            if (semi < 0) semi = len;
+            String part = cookieHeader.substring(start, semi).trim();
+            int eq = part.indexOf('=');
+            if (eq > 0) {
+                String name = part.substring(0, eq).trim();
+                if (SESSION_COOKIE_NAME.equals(name)) {
+                    String value = part.substring(eq + 1).trim();
+                    if (!isValidSessionToken(value)) return null;
+                    if (found != null && !found.equals(value)) return null;
+                    found = value;
+                }
+            }
+            if (semi == len) break;
+            start = semi + 1;
+        }
+        return found;
+    }
+
+    /** Builds the HTTPS profile endpoint URL for an origin, or null if origin is not a valid https:// base. */
+    static String profileEndpointUrl(String origin) {
+        if (origin == null) return null;
+        String trimmed = origin.trim();
+        if (!trimmed.startsWith("https://") || trimmed.length() <= "https://".length()) return null;
+        while (trimmed.endsWith("/")) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1);
+        }
+        if (trimmed.length() <= "https://".length()) return null;
+        return trimmed + PROFILE_PATH;
+    }
+
+    /** Constructs a signed-in AppSession from a validated user ID, or UNVERIFIED if invalid. */
+    static AppSession signedInForUserId(String userId) {
+        String tail = accountTail(userId);
+        if (tail == null) return UNVERIFIED;
+        return new AppSession("Account\n#" + tail, "Signed in to this app as #" + tail + ".", true);
+    }
+
     static AppSession fromJson(String raw) {
         if (raw == null || raw.isEmpty() || raw.length() > MAX_RESPONSE_BYTES) return UNVERIFIED;
         try {
@@ -108,14 +156,7 @@ final class AppSession {
         Object id = profile.opt("id");
         if (id == JSONObject.NULL) return GUEST;
         if (!(id instanceof String)) return UNVERIFIED;
-        String tail = accountTail((String) id);
-        if (tail == null) return UNVERIFIED;
-        String name = profile.optString("name", "").trim();
-        if (!name.matches("[\\p{L}\\p{N} ._-]{1,48}") || name.equals(id) || name.equals(tail)) name = "Player";
-        String symbol = profile.optString("symbol", "");
-        String label = symbol.matches("[🌱🦊🐙🦉🐝🐢🌻🪐🌙🌊🍄🦋]") ? symbol + " " + name : name;
-        return new AppSession(label, "Signed in to this app as " + name + ".", true, false,
-                profile.optString("svg", ""), profile.optString("rgb", ""), (String) id);
+        return signedInForUserId((String) id);
     }
 
     static AppSession check(String session) {

@@ -3,7 +3,10 @@ package today.developing.id.launchpad;
 import android.os.StatFs;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -34,7 +37,7 @@ final class StorageQuota {
                     if (id == null || bytes == null) continue;
                     long safe = Math.max(0L, bytes.longValue());
                     sorted.put(id, safe);
-                    total += safe;
+                    total = (Long.MAX_VALUE - total < safe) ? Long.MAX_VALUE : total + safe;
                 }
             }
             this.appBytes = Collections.unmodifiableMap(sorted);
@@ -54,6 +57,32 @@ final class StorageQuota {
 
         boolean isEmpty() {
             return appBytes.isEmpty();
+        }
+
+        boolean hasApp(String id) {
+            return id != null && appBytes.containsKey(id);
+        }
+
+        /** Returns the installed app ID consuming the most bytes, breaking ties lexicographically. */
+        String largestAppId() {
+            String bestId = null;
+            long bestBytes = -1L;
+            for (Map.Entry<String, Long> entry : appBytes.entrySet()) {
+                long value = entry.getValue().longValue();
+                if (bestId == null || value > bestBytes) {
+                    bestId = entry.getKey();
+                    bestBytes = value;
+                }
+            }
+            return bestId;
+        }
+
+        /** Returns how many additional bytes must be freed to reach {@code targetFreeBytes}. */
+        long bytesToReclaimFor(long targetFreeBytes) {
+            if (targetFreeBytes <= 0L || usableDeviceBytes >= targetFreeBytes) {
+                return 0L;
+            }
+            return targetFreeBytes - usableDeviceBytes;
         }
 
         @Override public boolean equals(Object other) {
@@ -115,6 +144,22 @@ final class StorageQuota {
     static boolean evictApp(OfflineBundleStore store, String id) {
         if (store == null || !OfflineBundleStore.validId(id)) return false;
         return store.remove(id);
+    }
+
+    /**
+     * Explicitly removes each valid, unique app ID in {@code ids} and returns the count removed.
+     * Ignores null, invalid, or duplicate IDs without throwing.
+     */
+    static int evictApps(OfflineBundleStore store, Collection<String> ids) {
+        if (store == null || ids == null || ids.isEmpty()) return 0;
+        HashSet<String> seen = new HashSet<String>();
+        int removed = 0;
+        for (String id : ids) {
+            if (id != null && seen.add(id) && evictApp(store, id)) {
+                removed++;
+            }
+        }
+        return removed;
     }
 
     /** Formats a byte count deterministically in {@link Locale#US} using SI decimal units. */

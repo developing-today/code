@@ -46,9 +46,20 @@ final class CatalogRouting {
     static boolean isOfflineEligible(boolean installed, String id, String kind, int shards,
                                      String launch, String room, boolean review) {
         return installed && room == null && !review && "app".equals(kind)
-                && id != null && OFFLINE_ID_PATTERN.matcher(id).matches() && shards == 1
+                && validId(id) && OFFLINE_ID_PATTERN.matcher(id).matches() && shards == 1
                 && launch != null
                 && (launch.equals("/try/player/?app=" + id) || launch.equals("/try/#" + id));
+    }
+
+    /** True iff launch is a normalized, control-free, traversal-free relative /try/ path. */
+    static boolean isSafeLaunchPath(String launch) {
+        if (launch == null || !launch.startsWith("/try/")) return false;
+        if (launch.contains("..") || launch.contains("//") || launch.contains("\\")) return false;
+        for (int i = 0; i < launch.length(); i++) {
+            char c = launch.charAt(i);
+            if (c <= 0x20 || c == 0x7f) return false;
+        }
+        return true;
     }
 
     static boolean isCourse(String id) {
@@ -92,7 +103,7 @@ final class CatalogRouting {
             return listingUrl(id);
         }
         String resolvedPath = safeLaunch;
-        if (validRoom(room) && supportsRoom(id)
+        if (validRoom(room) && isRoomCapableApp(id)
                 && resolvedPath.equals("/try/player/?app=" + id)) {
             resolvedPath += "&room=" + room;
         }
@@ -101,7 +112,7 @@ final class CatalogRouting {
 
     /** True when the listing ID supports optional room deep-links in the web player. */
     static boolean isRoomCapableApp(String id) {
-        return supportsRoom(id);
+        return "irc".equals(id) || "phpbb".equals(id);
     }
 
     /** True when a URL targets this Launchpad's hosted origin with a path separator. */
@@ -124,38 +135,28 @@ final class CatalogRouting {
         return ORIGIN + path;
     }
 
-    /** Extracts a validated listing ID from a hosted store URL, or null if unmatched or invalid. */
-    static String extractListingId(String url) {
-        if (url == null) return null;
+    /** Extracts a validated listing ID from a canonical store URL, or null on any spoof/mismatch. */
+    static String extractListingIdFromStoreUrl(String url) {
         String prefix = STORE + "?id=";
-        if (!url.startsWith(prefix)) return null;
+        if (url == null || !url.startsWith(prefix)) return null;
         String candidate = url.substring(prefix.length());
         return validId(candidate) ? candidate : null;
     }
 
-    /** True when the URL is a canonical hosted store listing URL with a valid listing ID. */
-    static boolean isStoreListingUrl(String url) {
-        return extractListingId(url) != null;
-    }
-
-    /** Extracts a validated app ID from a hosted player URL, or null if unmatched or invalid. */
-    static String extractPlayerAppId(String url) {
-        if (url == null) return null;
+    /** Extracts a validated app ID from a canonical hosted player URL (with optional valid room), or null. */
+    static String extractAppIdFromPlayerUrl(String url) {
         String prefix = ORIGIN + "/try/player/?app=";
-        if (!url.startsWith(prefix)) return null;
-        String rest = url.substring(prefix.length());
-        int amp = rest.indexOf('&');
-        String candidate = amp >= 0 ? rest.substring(0, amp) : rest;
-        return validId(candidate) ? candidate : null;
-    }
-
-    /** Extracts a validated room parameter from a hosted player URL when the app supports rooms. */
-    static String extractPlayerRoom(String url) {
-        String appId = extractPlayerAppId(url);
-        if (appId == null || !supportsRoom(appId)) return null;
-        String prefix = ORIGIN + "/try/player/?app=" + appId + "&room=";
-        if (!url.startsWith(prefix)) return null;
-        String candidate = url.substring(prefix.length());
-        return validRoom(candidate) ? candidate : null;
+        if (url == null || !url.startsWith(prefix)) return null;
+        String tail = url.substring(prefix.length());
+        int amp = tail.indexOf('&');
+        if (amp < 0) {
+            return validId(tail) ? tail : null;
+        }
+        String appId = tail.substring(0, amp);
+        if (!validId(appId) || !isRoomCapableApp(appId)) return null;
+        String rest = tail.substring(amp + 1);
+        if (!rest.startsWith("room=")) return null;
+        String room = rest.substring("room=".length());
+        return validRoom(room) ? appId : null;
     }
 }

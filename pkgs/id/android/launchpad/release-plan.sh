@@ -19,6 +19,16 @@ for required_var in GITHUB_EVENT_NAME GITHUB_REF GITHUB_REPOSITORY GITHUB_OUTPUT
 done
 name=$(sed -n 's/^versionName=//p' release.properties | tr -d '\r')
 code=$(sed -n 's/^versionCode=//p' release.properties | tr -d '\r')
+[[ -f release.properties ]] || { echo '::error::Missing release.properties.' >&2; exit 1; }
+: "${GITHUB_EVENT_NAME:?GITHUB_EVENT_NAME is required}"
+: "${GITHUB_REF:?GITHUB_REF is required}"
+: "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
+name=$(tr -d '\r' <release.properties | sed -n 's/^versionName=//p')
+code=$(tr -d '\r' <release.properties | sed -n 's/^versionCode=//p')
+[[ $(printf '%s\n' "$name" | wc -l) -eq 1 && $(printf '%s\n' "$code" | wc -l) -eq 1 ]] || {
+  echo '::error::release.properties must contain exactly one versionName and versionCode.' >&2
+  exit 1
+}
 part='(0|[1-9][0-9]{0,8})'
 if [[ ! $name =~ ^$part\.$part\.$part$ || ! $code =~ ^[1-9][0-9]{0,9}$ || $((10#$code)) -gt 2100000000 ]]; then
   echo '::error::Invalid versionName or versionCode in release.properties.' >&2
@@ -33,6 +43,11 @@ elif [[ $GITHUB_REF != refs/heads/main ]]; then
   echo 'android=false' >>"$GITHUB_OUTPUT"
   exit 0
 fi
+
+: "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
+for tool in curl jq; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "::error::Missing required tool: $tool" >&2; exit 1; }
+done
 
 # Check only our channel. The repository-wide latest release belongs to many products.
 tmp=$(mktemp)

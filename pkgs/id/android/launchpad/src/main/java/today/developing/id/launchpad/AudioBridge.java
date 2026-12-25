@@ -58,10 +58,6 @@ final class AudioBridge {
         return null;
     }
 
-    static double finiteOrDefault(double value, double fallback) {
-        return Double.isFinite(value) ? value : fallback;
-    }
-
     static boolean isAcceptablePayload(String raw) {
         return raw != null && !raw.isEmpty() && raw.length() <= MAX_MESSAGE_CHARS;
     }
@@ -140,8 +136,7 @@ final class AudioBridge {
                         JSONObject p = msg.optJSONObject("prefs");
                         if (p != null) {
                             AudioPreferences updated = AudioPreferences.decode(p.toString());
-                            if (updated != null && activity != null
-                                    && !activity.isFinishing() && !activity.isDestroyed()) {
+                            if (updated != null && activity != null) {
                                 activity.runOnUiThread(() -> audio.updatePreferences(updated));
                             }
                         }

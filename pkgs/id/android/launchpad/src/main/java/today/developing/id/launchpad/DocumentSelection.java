@@ -67,6 +67,13 @@ final class DocumentSelection {
         return "image/*".equals(mimeType(accept));
     }
 
+    static boolean hasAnyImageAccept(String[] accept) {
+        for (String token : normalizeAcceptTokens(accept)) {
+            if (isImageAccept(token)) return true;
+        }
+        return false;
+    }
+
     static <T> List<T> collect(boolean multiple, int count, IntFunction<T> item, Predicate<T> readable) {
         if (item == null || readable == null || !isWithinBounds(multiple, count)) {
             return Collections.emptyList();
@@ -93,5 +100,25 @@ final class DocumentSelection {
             }
         }
         return Collections.unmodifiableList(new ArrayList<>(accepted));
+    }
+
+    static boolean hasAnyAcceptToken(String[] accept) {
+        return !normalizeAcceptTokens(accept).isEmpty();
+    }
+
+    static boolean hasImageAccept(String[] accept) {
+        for (String token : normalizeAcceptTokens(accept)) {
+            if (isImageAccept(token)) return true;
+        }
+        return false;
+    }
+
+    static int excessCount(boolean multiple, int count) {
+        int max = maxCount(multiple);
+        return count > max ? count - max : 0;
+    }
+
+    static <T> int countReadable(boolean multiple, int count, IntFunction<T> item, Predicate<T> readable) {
+        return collectReadablePrefix(multiple, count, item, readable).size();
     }
 }

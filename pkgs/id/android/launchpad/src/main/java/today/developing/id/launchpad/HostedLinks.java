@@ -937,4 +937,28 @@ final class HostedLinks {
         if (!isIrohRelayHost(host)) return false;
         return "/ping".equals(uri.getRawPath());
     }
+
+    /** True when {@code value} is a valid compact {@code id:} URI safe for Store confirmation. */
+    static boolean isCompactId(String value) {
+        return compact(value) != null;
+    }
+
+    /** True when {@code value} previews to an {@link LinkKind#IN_LAUNCHPAD} destination. */
+    static boolean isInLaunchpad(String value) {
+        return previewLinkString(value).kind == LinkKind.IN_LAUNCHPAD;
+    }
+
+    /**
+     * Extract a validated target app ID from an {@code id:} or Launchpad URL.
+     * Returns {@code null} for external, invalid, or account/pairing handoff links.
+     */
+    static String extractAppId(String value) {
+        LinkPreview preview = previewLinkString(value);
+        return preview.kind == LinkKind.IN_LAUNCHPAD ? preview.targetApp : null;
+    }
+
+    /** Build the exact HTTPS {@code /ping} URL for an allowlisted Iroh relay host, or {@code null}. */
+    static String irohRelayPingUrl(String host) {
+        return isIrohRelayHost(host) ? "https://" + host + "/ping" : null;
+    }
 }
