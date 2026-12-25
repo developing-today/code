@@ -319,18 +319,45 @@ export function pickBall(balls,p) {
 
 function pool(root,api) {
   root.innerHTML=`<canvas width="1360" height="848" tabindex="0" aria-label="Pool table. Use arrows to aim and set power. Space takes a shot. In edit mode use Tab controls to select a ball and arrows to move it."></canvas>
-    <div class="br-tools"><button data-edit aria-pressed="false">Edit</button><button data-rack>Rack</button>
+    <div class="br-tools"><button type="button" data-edit aria-pressed="false">Edit</button><button type="button" data-rack>Rack</button>
+    <div class="br-aim-group" data-aim-controls>
+      <button type="button" data-aim="-1" aria-label="Aim counter-clockwise">↺</button>
+      <button type="button" data-fine aria-pressed="false">Fine</button>
+      <button type="button" data-aim="1" aria-label="Aim clockwise">↻</button>
+    </div>
     <label>Power <input aria-label="Power" type="range" min="3" max="100" value="85"></label>
-    <select aria-label="Ball" hidden></select><button data-hit>Strike</button></div>`
+    <select aria-label="Ball" hidden></select>
+    <div class="br-edit-pad" data-edit-pad hidden>
+      <button type="button" data-nudge="up" aria-label="Nudge ball up">↑</button>
+      <button type="button" data-nudge="left" aria-label="Nudge ball left">←</button>
+      <button type="button" data-nudge="down" aria-label="Nudge ball down">↓</button>
+      <button type="button" data-nudge="right" aria-label="Nudge ball right">→</button>
+    </div>
+    <button type="button" data-hit>Strike</button></div>`
   const find=s=>root.querySelector(s)
   const el=find('canvas'), ctx=el.getContext('2d')
   const portrait=matchMedia('(max-width: 590px) and (orientation: portrait)')
   const hit=find('[data-hit]'), editButton=find('[data-edit]'), rackButton=find('[data-rack]')
+  const aimControls=find('[data-aim-controls]'), aimLeft=find('[data-aim="-1"]'), aimRight=find('[data-aim="1"]'), fineButton=find('[data-fine]')
+  const editPad=find('[data-edit-pad]')
+  const nudgeUp=find('[data-nudge="up"]'), nudgeLeft=find('[data-nudge="left"]'), nudgeDown=find('[data-nudge="down"]'), nudgeRight=find('[data-nudge="right"]')
   const range=find('input'), select=find('select')
   for (let i=0;i<16;i++) select.add(new Option(i ? 'Ball '+i : 'Cue',String(i)))
-  let angle=0, edit=false, rolling=false, drag=null, activePointer=null, picked=-1, last=null
+  let angle=0, edit=false, fine=false, rolling=false, drag=null, activePointer=null, picked=-1, last=null
+  let repeatDelay=null, repeatTick=null, repeatPointer=null
   let balls=rack().balls
   const hostWindow=globalThis.window
+  const extraButtons=[aimLeft,aimRight,fineButton,nudgeUp,nudgeLeft,nudgeDown,nudgeRight].filter(Boolean)
+  const stopRepeat=()=>{
+    clearTimeout(repeatDelay); clearInterval(repeatTick)
+    repeatDelay=null; repeatTick=null; repeatPointer=null
+  }
+  const setRollingState=flag=>{
+    rolling=flag
+    hit.disabled=rackButton.disabled=editButton.disabled=flag
+    for (const btn of extraButtons) btn.disabled=flag
+    if (flag) stopRepeat()
+  }
   const draw=(layout=balls,racking=false)=>drawPool(ctx,layout,angle,+range.value/100,edit,+select.value,rolling,racking)
   const animator=createPoolAnimator({
     raf:cb=>requestAnimationFrame(cb),
@@ -338,13 +365,14 @@ function pool(root,api) {
     reducedMotion:()=>matchMedia('(prefers-reduced-motion: reduce)').matches,
     onFrame:(frame,_idx,meta)=>draw(frame,!!meta?.racked),
     onDone:()=>{
-      hit.disabled=rackButton.disabled=editButton.disabled=rolling=false
+      setRollingState(false)
       draw()
     }
   })
   const finishDrag=()=>{
     drag=null
     activePointer=null
+    stopRepeat()
     hostWindow?.removeEventListener?.('pointerup',onWindowUp)
     hostWindow?.removeEventListener?.('pointercancel',onWindowCancel)
     hostWindow?.removeEventListener?.('blur',onWindowCancel)
@@ -371,7 +399,12 @@ function pool(root,api) {
     draw()
   }
   portrait.addEventListener('change',orient)
-  api.onClose(()=>portrait.removeEventListener('change',orient))
+  hostWindow?.addEventListener?.('blur',stopRepeat)
+  api.onClose(()=>{
+    portrait.removeEventListener('change',orient)
+    hostWindow?.removeEventListener?.('blur',stopRepeat)
+    stopRepeat()
+  })
   const accept=(s,localFrames)=>{
     if (!validBalls(s?.balls) || s.id && last===s.id) return
     last=s.id
@@ -388,8 +421,7 @@ function pool(root,api) {
     }
     const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
     balls=s.balls
-    rolling=frames.length>1 && !reduced
-    hit.disabled=rackButton.disabled=editButton.disabled=rolling
+    setRollingState(frames.length>1 && !reduced)
     animator.play(frames,{racked:!!s.racked})
   }
   const saved=api.read('pool',rack())
@@ -413,11 +445,65 @@ function pool(root,api) {
     if (commit && next!==balls) save({balls:next})
     else draw(next)
   }
+  function stepAim(dir) {
+    if (rolling || edit) return
+    angle+=dir*(fine ? .01 : .06)
+    draw()
+  }
+  function nudgeBall(dx,dy) {
+    if (rolling || !edit) return
+    const [x,y]=balls[+select.value] || tray(+select.value)
+    if (portrait.matches) relocate(x+dy*6,y-dx*6,true)
+    else relocate(x+dx*6,y+dy*6,true)
+  }
+  function bindHoldButton(btn,action,rate=90) {
+    if (!btn) return
+    let pointerActed=false
+    btn.oncontextmenu=e=>e.preventDefault()
+    btn.onpointerdown=e=>{
+      if (rolling || (e.button!==undefined && e.button!==0)) return
+      stopRepeat()
+      pointerActed=true
+      repeatPointer=e.pointerId??0
+      try { btn.setPointerCapture?.(repeatPointer) } catch {}
+      e.preventDefault?.()
+      action()
+      repeatDelay=setTimeout(()=>{
+        repeatTick=setInterval(()=>{ if (rolling) stopRepeat(); else action() },rate)
+      },240)
+    }
+    const endHold=e=>{
+      if (repeatPointer!==null && (e?.pointerId===undefined || e.pointerId===repeatPointer)) stopRepeat()
+    }
+    btn.onpointerup=endHold
+    btn.onpointercancel=endHold
+    btn.onlostpointercapture=endHold
+    btn.onclick=e=>{
+      if (pointerActed && e?.detail) { pointerActed=false; return }
+      pointerActed=false
+      action()
+    }
+  }
+  bindHoldButton(aimLeft,()=>stepAim(-1),75)
+  bindHoldButton(aimRight,()=>stepAim(1),75)
+  if (fineButton) {
+    fineButton.onclick=()=>{
+      fine=!fine
+      fineButton.setAttribute('aria-pressed',String(fine))
+    }
+  }
+  bindHoldButton(nudgeUp,()=>nudgeBall(0,-1),110)
+  bindHoldButton(nudgeLeft,()=>nudgeBall(-1,0),110)
+  bindHoldButton(nudgeDown,()=>nudgeBall(0,1),110)
+  bindHoldButton(nudgeRight,()=>nudgeBall(1,0),110)
   editButton.onclick=()=>{
+    stopRepeat()
     edit=!edit
     editButton.textContent=edit ? 'Done' : 'Edit'
     editButton.setAttribute('aria-pressed',String(edit))
     hit.hidden=range.parentNode.hidden=edit
+    if (aimControls) aimControls.hidden=edit
+    if (editPad) editPad.hidden=!edit
     select.hidden=!edit
     draw()
   }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 import {test} from 'node:test'
 import {courtExplanation,advance,claim,decode,hoop,idle,over,passTurn,rallyGame,release,replayRally,serve,snapshot} from './rally.mjs'
 import {createRun,verifyRun} from './sdk.mjs'
@@ -352,3 +353,18 @@ test('Court explanation oracle • guest totals, sharing, paused and practice tu
   assert.match(courtExplanation({...valid,offline:true}),/Disconnected/)
   assert.match(courtExplanation(valid),/server checks/)
 })
+
+test('F20 Rally steer pad oracle • .r-pad buttons steer with valid direction -1/0/1 and stay hidden when idle',()=>{
+  const src=readFileSync(new URL('./rally.mjs',import.meta.url),'utf8')
+  assert.match(src,/class="r-pad" hidden/)
+  assert.match(src,/data-steer-left/)
+  assert.match(src,/data-steer-right/)
+  assert.match(src,/data-steer-stick/)
+  assert.match(src,/createVirtualStick/)
+  assert.match(src,/steerStick\?\.destroy\(\)/)
+  assert.equal(rallyGame.validInput({direction:-1}),true)
+  assert.equal(rallyGame.validInput({direction:0}),true)
+  assert.equal(rallyGame.validInput({direction:1}),true)
+  assert.equal(rallyGame.validInput({direction:0.5}),false)
+})
+

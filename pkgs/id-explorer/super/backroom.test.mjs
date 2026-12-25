@@ -824,3 +824,20 @@ test('oracle: actorName regression (#28296) handles object and function api.play
     assert.equal(table.graphEvents.at(-1).actor,expected,label+' checkers graph actor')
   }
 })
+
+test('ORA-BR-POOL-CONTROLS • F20 pool exposes Shoot aim controls (coarse/fine) and Edit 4-way nudge D-pad respecting rolling lock',()=>{
+  const src=readFileSync(new URL('./backroom.mjs',import.meta.url),'utf8')
+  const poolSrc=src.slice(src.indexOf('function pool('),src.indexOf('const color='))
+  assert.match(poolSrc,/data-aim-controls/)
+  assert.match(poolSrc,/data-aim="-1"/)
+  assert.match(poolSrc,/data-fine/)
+  assert.match(poolSrc,/data-aim="1"/)
+  assert.match(poolSrc,/data-edit-pad hidden/)
+  assert.match(poolSrc,/data-nudge="up"/)
+  assert.match(poolSrc,/data-nudge="left"/)
+  assert.match(poolSrc,/data-nudge="down"/)
+  assert.match(poolSrc,/data-nudge="right"/)
+  assert.match(poolSrc,/setRollingState/)
+  assert.match(poolSrc,/stopRepeat\(\)/)
+})
+
