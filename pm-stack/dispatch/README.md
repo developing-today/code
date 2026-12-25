@@ -698,3 +698,12 @@ recurring interval configured by `PM_DISPATCH_WORKTREE_SWEEP_SECONDS` in
 `pm-stack/dispatch/src/config.ts` (default `900` seconds; accepts an integer from `1` to
 `2147483`, or `off` to disable the timer). Update `doc/fleet-schedule-registry.md`
 (Surface 6) in the same pass whenever this interval or default changes.
+
+## Scheduled CI coverage
+
+In addition to the in-process worktree sweep above (Surface 6), two scheduled GitHub Actions workflows monitor and test `pm-stack/dispatch` and are tracked in `doc/fleet-schedule-registry.md` (Surface 4):
+
+- `.github/workflows/dispatch-health-probe.yml` runs every 30 minutes (`*/30 * * * *` UTC) and on `workflow_dispatch` (`concurrency.cancel-in-progress: false`, `timeout-minutes: 10`). From GitHub-hosted runners outside the host, it probes `GET https://dispatch.security.cab/health` (expecting HTTP `200`) and unauthenticated `POST https://dispatch.security.cab/v1/sessions` (expecting HTTP `401` rather than an edge `502`) across up to 3 attempts, opening or recovering an alert issue labeled `meta/dispatch-probe`.
+- `.github/workflows/pm-stack-tests.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger). Its `test` job (`timeout-minutes: 20`) runs the `aggregator + projector + dispatch + python suites + quota exporters` verification suite.
+
+Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever these scheduled workflow cadences or targets change.
