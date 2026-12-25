@@ -34,6 +34,7 @@ const MAX_GOSUB_DEPTH = 64;
 const MAX_LOOP_DEPTH = 32;
 const MAX_TOTAL_ARRAY_ELEMS = 16_384;
 const MAX_STRING_LEN = 4096;
+const MAX_IDENT_LEN = 256;
 const MAX_TOKENS_PER_LINE = 512;
 const STORAGE_BYTES = 4096;
 const BUDGET_MS = 1000 / 60;
@@ -290,8 +291,20 @@ function tokenizeLine(rawLine, lineNo) {
     // Identifier / keyword (optional trailing $)
     if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch === "_") {
       const start = i;
-      while (i < n && /[a-zA-Z0-9_]/.test(rawLine[i])) i++;
-      if (rawLine[i] === "$") i++;
+      while (i < n) {
+        const cc = rawLine.charCodeAt(i);
+        if (!((cc >= 97 && cc <= 122) || (cc >= 65 && cc <= 90) || (cc >= 48 && cc <= 57) || cc === 95)) break;
+        i++;
+        if (i - start > MAX_IDENT_LEN) {
+          throw makeError("syntax_error", `identifier exceeds maximum length (${MAX_IDENT_LEN}) at line ${lineNo}`);
+        }
+      }
+      if (rawLine[i] === "$") {
+        i++;
+        if (i - start > MAX_IDENT_LEN) {
+          throw makeError("syntax_error", `identifier exceeds maximum length (${MAX_IDENT_LEN}) at line ${lineNo}`);
+        }
+      }
       const raw = rawLine.slice(start, i);
       const upper = raw.toUpperCase();
       if (upper === "REM") break;

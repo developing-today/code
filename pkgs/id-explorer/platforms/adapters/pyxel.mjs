@@ -37,11 +37,12 @@ const DEFAULT_MAX_FUEL = 250_000;
 const MAX_CALL_DEPTH = 48;
 const MAX_AST_DEPTH = 48;
 const MAX_TOKENS = 65_536;
-const MAX_FSTRING_INTERPS = 4096;
+const MAX_FSTRING_INTERPS = 1024;
 const MAX_DEFLATE_BLOCKS_PER_ENTRY = 2048;
 const MAX_DEFLATE_ARCHIVE_WORK = 16_384;
 const MAX_CONSECUTIVE_EMPTY_DEFLATE_BLOCKS = 32;
 const MAX_STRING_LEN = 16_384;
+const MAX_IDENT_LEN = 256;
 const MAX_CONTAINER_LEN = 4096;
 const MAX_TOTAL_ALLOC = 16_384;
 const MAX_AUDIO_EVENTS = 128;
@@ -1123,7 +1124,14 @@ function lexPython(source, budget = null) {
     // Identifiers & keywords
     if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch === "_") {
       const start = i;
-      while (i < n && /[a-zA-Z0-9_]/.test(source[i])) i++;
+      while (i < n) {
+        const cc = source.charCodeAt(i);
+        if (!((cc >= 97 && cc <= 122) || (cc >= 65 && cc <= 90) || (cc >= 48 && cc <= 57) || cc === 95)) break;
+        i++;
+        if (i - start > MAX_IDENT_LEN) {
+          throw makeError("syntax_error", `identifier exceeds maximum length (${MAX_IDENT_LEN}) at line ${line}`);
+        }
+      }
       const word = source.slice(start, i);
       pushToken({ type: PY_KEYWORDS.has(word) ? "KW" : "ID", value: word, line });
       continue;
@@ -1880,7 +1888,7 @@ const BREAK_SIG = { sig: "break" };
 const CONTINUE_SIG = { sig: "continue" };
 
 function pyTruthy(v) {
-  if (v === null || v === false || v === 0 || v === "") return false;
+  if (v === null || v === undefined || v === false || v === 0 || v === "") return false;
   if (typeof v === "object") {
     if (v.kind === "list" || v.kind === "tuple") return v.items.length > 0;
     if (v.kind === "dict") return v.map.size > 0;
@@ -1945,7 +1953,7 @@ function pyEqual(a, b, onStep = null, state = null, depth = 0) {
 }
 
 function pyStr(v, seen = null, depth = 0, onStep = null) {
-  if (v === null) return "None";
+  if (v === null || v === undefined) return "None";
   if (v === true) return "True";
   if (v === false) return "False";
   if (typeof v === "number") return String(v);
@@ -2477,7 +2485,7 @@ function createPyxelVm(parsed, maxFuel) {
         if (typeof a[0] !== "string") {
           throw makeError("type_error", "int() can't convert non-string with explicit base");
         }
-        if (a[1] === null || typeof a[1] === "object") {
+        if (typeof a[1] !== "number" && typeof a[1] !== "boolean") {
           throw makeError("type_error", "int() base must be an integer");
         }
         if (a[0].length > 16) spendFuel(Math.ceil(a[0].length / 4));
@@ -2494,7 +2502,12 @@ function createPyxelVm(parsed, maxFuel) {
           if (s.startsWith("0x") || s.startsWith("0X")) { radix = 16; s = s.slice(2); }
           else if (s.startsWith("0b") || s.startsWith("0B")) { radix = 2; s = s.slice(2); }
           else if (s.startsWith("0o") || s.startsWith("0O")) { radix = 8; s = s.slice(2); }
-          else radix = 10;
+          else {
+            radix = 10;
+            if (s.length > 1 && s[0] === "0" && !/^0+$/.test(s)) {
+              throw makeError("value_error", "invalid int conversion");
+            }
+          }
         } else if (radix === 16 && (s.startsWith("0x") || s.startsWith("0X"))) {
           s = s.slice(2);
         } else if (radix === 2 && (s.startsWith("0b") || s.startsWith("0B"))) {
@@ -2769,6 +2782,7 @@ function createPyxelVm(parsed, maxFuel) {
     }
     if (obj && obj.kind === "list") {
       if (attr === "append") return { kind: "native", fn: (a) => {
+        if (a.length !== 1) throw makeError("type_error", "list.append() takes exactly one argument");
         if (obj.items.length >= MAX_CONTAINER_LEN) throw makeError("memory_limit", "list exceeds cap");
         chargeAlloc(1);
         obj.items.push(a[0]);
@@ -2785,10 +2799,11 @@ function createPyxelVm(parsed, maxFuel) {
     }
     if (obj && obj.kind === "dict") {
       if (attr === "get") return { kind: "native", fn: (a) => {
+        if (a.length < 1 || a.length > 2) throw makeError("type_error", "dict.get() takes 1 or 2 arguments");
         const k = a[0];
         meterKey(k);
         const v = obj.map.get(k);
-        return v !== undefined ? v : (a.length > 1 ? a[1] : null);
+        return v !== undefined ? v : (a.length >= 2 && a[1] !== undefined ? a[1] : null);
       } };
       if (attr === "keys") return { kind: "native", fn: () => {
         const n = obj.map.size;
@@ -2858,13 +2873,20 @@ function createPyxelVm(parsed, maxFuel) {
         if (callee.params.length > 0) spendFuel(callee.params.length);
         const fnEnv = makeEnv(null);
         const kwMap = new Map();
-        for (const kw of kwargs) kwMap.set(kw.name, kw.value);
+        for (const kw of kwargs) {
+          meterKey(kw.name);
+          kwMap.set(kw.name, kw.value);
+        }
         for (let i = 0; i < callee.params.length; i++) {
           const p = callee.params[i];
+          meterKey(p.name);
           if (i < args.length) fnEnv.vars.set(p.name, args[i]);
-          else if (kwMap.has(p.name)) fnEnv.vars.set(p.name, kwMap.get(p.name));
-          else if (p.default) fnEnv.vars.set(p.name, evalExpr(makeEnv(null), p.default));
-          else throw makeError("type_error", `missing argument '${p.name}' for '${callee.name}'`);
+          else {
+            const kv = kwMap.get(p.name);
+            if (kv !== undefined) fnEnv.vars.set(p.name, kv);
+            else if (p.default) fnEnv.vars.set(p.name, evalExpr(makeEnv(null), p.default));
+            else throw makeError("type_error", `missing argument '${p.name}' for '${callee.name}'`);
+          }
         }
         const res = execBlock(fnEnv, callee.body);
         if (res && res.sig === "return") return res.value;
@@ -3089,7 +3111,10 @@ function createPyxelVm(parsed, maxFuel) {
         case "Return": return { sig: "return", value: stmt.value ? evalExpr(env, stmt.value) : null };
         case "Global":
           if (stmt.names.length > 0) spendFuel(stmt.names.length);
-          for (const g of stmt.names) env.globals.add(g);
+          for (const g of stmt.names) {
+            meterKey(g);
+            env.globals.add(g);
+          }
           break;
         case "Import":
           if (stmt.entries.length > 0) spendFuel(stmt.entries.length);
@@ -3109,12 +3134,14 @@ function createPyxelVm(parsed, maxFuel) {
           break;
         case "Def": {
           const fn = astDefMap.get(stmt);
+          if (!fn) throw makeError("runtime_error", `unregistered function '${stmt.name}'`);
           envSet(env, stmt.name, fn);
           break;
         }
         case "Class": {
           if (stmt.body.length > 0) spendFuel(stmt.body.length);
           const cls = astClassMap.get(stmt);
+          if (!cls) throw makeError("runtime_error", `unregistered class '${stmt.name}'`);
           envSet(env, stmt.name, cls);
           break;
         }
@@ -3191,16 +3218,26 @@ function createPyxelVm(parsed, maxFuel) {
   const ast = parsePython(parsed.source);
   validateAstSecurity(ast);
 
-  function allocUniqueKey(map, baseName) {
-    if (!map.has(baseName)) return baseName;
-    let n = 2;
+  const funcNameCounters = new Map();
+  const classNameCounters = new Map();
+
+  function allocUniqueKey(map, counters, baseName) {
+    let n = counters.get(baseName);
+    if (n === undefined) {
+      if (!map.has(baseName)) {
+        counters.set(baseName, 2);
+        return baseName;
+      }
+      n = 2;
+    }
     while (map.has(`${baseName}#${n}`)) n++;
+    counters.set(baseName, n + 1);
     return `${baseName}#${n}`;
   }
 
   function registerClassNode(node) {
     if (astClassMap.has(node)) return;
-    const clsKey = allocUniqueKey(classesByName, node.name);
+    const clsKey = allocUniqueKey(classesByName, classNameCounters, node.name);
     const methods = new Map();
     for (const s of node.body) {
       if (s.type === "Def") {
@@ -3218,7 +3255,7 @@ function createPyxelVm(parsed, maxFuel) {
 
   function registerDefNode(node) {
     if (astDefMap.has(node)) return;
-    const fnKey = allocUniqueKey(funcsByName, node.name);
+    const fnKey = allocUniqueKey(funcsByName, funcNameCounters, node.name);
     const fn = Object.freeze({ kind: "func", name: fnKey, params: node.params, body: node.body });
     funcsByName.set(fnKey, fn);
     astDefMap.set(node, fn);

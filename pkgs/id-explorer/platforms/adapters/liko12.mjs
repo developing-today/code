@@ -33,6 +33,7 @@ const MAX_CALL_DEPTH = 48;
 const MAX_AST_DEPTH = 48;
 const MAX_TOKENS = 65_536;
 const MAX_STRING_LEN = 16_384;
+const MAX_IDENT_LEN = 256;
 const MAX_TABLE_ENTRIES = 4096;
 const MAX_TOTAL_ALLOC = 16_384;
 const MAX_AUDIO_EVENTS = 128;
@@ -452,7 +453,14 @@ function lexLua(source) {
     }
     if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch === "_") {
       const start = i;
-      while (i < n && /[a-zA-Z0-9_]/.test(source[i])) i++;
+      while (i < n) {
+        const cc = source.charCodeAt(i);
+        if (!((cc >= 97 && cc <= 122) || (cc >= 65 && cc <= 90) || (cc >= 48 && cc <= 57) || cc === 95)) break;
+        i++;
+        if (i - start > MAX_IDENT_LEN) {
+          throw makeError("syntax_error", `identifier exceeds maximum length (${MAX_IDENT_LEN}) at line ${line}`);
+        }
+      }
       const word = source.slice(start, i);
       tokens.push({ type: LUA_KEYWORDS.has(word) ? "KW" : "ID", value: word, line });
       continue;
@@ -1598,6 +1606,7 @@ function createLiko12Vm(disk, maxFuel) {
         if (callee.params.length > 0) spendFuel(callee.params.length * 2);
         const fnEnv = makeEnv(null);
         for (let i = 0; i < callee.params.length; i++) {
+          meterKey(callee.params[i]);
           fnEnv.vars.set(callee.params[i], args[i] !== undefined ? args[i] : null);
         }
         const res = execBlock(fnEnv, callee.body);
@@ -1727,6 +1736,7 @@ function createLiko12Vm(disk, maxFuel) {
           break;
         }
         case "LocalFunc": {
+          meterKey(stmt.name);
           env.vars.set(stmt.name, astFuncMap.get(stmt));
           break;
         }
@@ -1734,6 +1744,7 @@ function createLiko12Vm(disk, maxFuel) {
           const vals = stmt.values.map((v) => evalExpr(env, v));
           if (stmt.names.length > 0) spendFuel(stmt.names.length * 2);
           for (let i = 0; i < stmt.names.length; i++) {
+            meterKey(stmt.names[i]);
             env.vars.set(stmt.names[i], vals[i] !== undefined ? vals[i] : null);
           }
           break;
@@ -1791,6 +1802,7 @@ function createLiko12Vm(disk, maxFuel) {
           for (let v = start; step > 0 ? v <= stop : v >= stop; v += step) {
             spendFuel(1);
             const lenv = makeEnv(env);
+            meterKey(stmt.name);
             lenv.vars.set(stmt.name, v);
             const res = execBlock(lenv, stmt.body);
             if (res === BREAK_SIG) break;
@@ -1808,8 +1820,8 @@ function createLiko12Vm(disk, maxFuel) {
             while (iter.tbl.map.has(i)) {
               spendFuel(1);
               const lenv = makeEnv(env);
-              if (stmt.names[0]) lenv.vars.set(stmt.names[0], i);
-              if (stmt.names[1]) lenv.vars.set(stmt.names[1], iter.tbl.map.get(i));
+              if (stmt.names[0]) { meterKey(stmt.names[0]); lenv.vars.set(stmt.names[0], i); }
+              if (stmt.names[1]) { meterKey(stmt.names[1]); lenv.vars.set(stmt.names[1], iter.tbl.map.get(i)); }
               const res = execBlock(lenv, stmt.body);
               if (res === BREAK_SIG) break;
               if (res && res.sig === "return") return res;
@@ -1819,8 +1831,8 @@ function createLiko12Vm(disk, maxFuel) {
             for (const [k, v] of iter.tbl.map.entries()) {
               spendFuel(1);
               const lenv = makeEnv(env);
-              if (stmt.names[0]) lenv.vars.set(stmt.names[0], k);
-              if (stmt.names[1]) lenv.vars.set(stmt.names[1], v);
+              if (stmt.names[0]) { meterKey(stmt.names[0]); lenv.vars.set(stmt.names[0], k); }
+              if (stmt.names[1]) { meterKey(stmt.names[1]); lenv.vars.set(stmt.names[1], v); }
               const res = execBlock(lenv, stmt.body);
               if (res === BREAK_SIG) break;
               if (res && res.sig === "return") return res;

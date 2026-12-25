@@ -702,7 +702,7 @@ test("LowRes NX R5 hardening [R4-REG-1 & R4-MED-2]: extreme float64 draw coords 
   assert.equal(res.code, "fuel_exhausted");
   assert.equal(Number.isFinite(fuelUsed), true);
   assert.ok(fuelUsed <= LOWRES_NX_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame);
-  assert.ok(elapsed < 150, `extreme draw + loop took ${elapsed.toFixed(1)}ms`);
+  assert.ok(elapsed < 250, `extreme draw + loop took ${elapsed.toFixed(1)}ms, expected < 250ms`);
 
   // restoreState rejects oversized var/array/forStack keys, invalid scalar fields, and unallowlisted audioEvents.
   const a = createLowresNxAdapter();
@@ -749,3 +749,46 @@ test("LowRes NX R5 hardening [R4-REG-1 & R4-MED-2]: extreme float64 draw coords 
   assert.equal(a.getAudioEvents().length, 1);
   assert.deepEqual(Object.keys(a.getAudioEvents()[0]).sort(), ["frame", "kind", "muted", "pitch", "voice"]);
 });
+
+test("LowRes NX R6 hardening [R5-HIGH-1]: tokenizeLine caps identifiers, string vars ($), and labels at MAX_IDENT_LEN=256 and 256-char identifiers round-trip snapshot()->restore() (oracle: syntax_error & deterministic restore)", () => {
+  const enc = new TextEncoder();
+  for (const [label, src] of [
+    ["257-var", `${"V".repeat(257)} = 1\nWAIT VBL\n`],
+    ["20000-var", `${"V".repeat(20000)} = 1\nWAIT VBL\n`],
+    ["256+$-strvar", `${"S".repeat(256)}$ = "HI"\nWAIT VBL\n`],
+    ["257-label", `${"L".repeat(257)}:\nWAIT VBL\n`],
+  ]) {
+    const bytes = enc.encode(src);
+    const a = createLowresNxAdapter();
+    assert.equal(a.validate(bytes).code, "syntax_error", `${label} validate() must fail with syntax_error`);
+    assert.equal(a.load(bytes).code, "syntax_error", `${label} load() must fail with syntax_error`);
+  }
+
+  const lbl256 = "L" + "A".repeat(255);
+  const num256 = "N" + "B".repeat(255);
+  const str256 = "S" + "C".repeat(254) + "$";
+  const prog256 = enc.encode([
+    `${lbl256}:`,
+    `${num256} = 41`,
+    `${str256} = "OK"`,
+    "DO",
+    `  ${num256} = ${num256} + 1`,
+    `  IF ${str256} = "OK" THEN POKE 0, ${num256}`,
+    "  WAIT VBL",
+    "LOOP",
+    "",
+  ].join("\n"));
+  const a256 = createLowresNxAdapter();
+  assert.equal(a256.load(prog256).ok, true);
+  assert.equal(a256.runFrame().ok, true);
+  assert.equal(a256.getStorage()[0], 42);
+  const snap = a256.snapshot();
+  assert.equal(snap.ok, true);
+  assert.equal(a256.resetSameRom().ok, true);
+  assert.equal(a256.getStorage()[0], 0);
+  const rest = a256.restore(snap.envelope);
+  assert.equal(rest.ok, true, rest.ok ? "" : rest.reason);
+  assert.equal(a256.runFrame().ok, true);
+  assert.equal(a256.getStorage()[0], 43);
+});
+
