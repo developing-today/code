@@ -1486,7 +1486,7 @@ step_conveyor_drift = |m|
 
 tick : Model -> Model
 tick = |m|
-    if m.phase != "playing" or m.paused {
+    if m.phase != "playing" or m.paused or m.show_help {
         m
     } else {
         base = {
@@ -1533,12 +1533,12 @@ handle_token = |m, tok|
     } else if tok == "?" or tok == "h" or tok == "H" or tok == "help" or tok == "HELP" {
         { ..m, show_help: !m.show_help }
     } else if tok == "p" or tok == "P" {
-        if m.phase == "playing" { { ..m, paused: !m.paused } } else { m }
+        if m.phase == "playing" and !m.show_help { { ..m, paused: !m.paused } } else { m }
     } else if tok == "pause" or tok == "Pause" or tok == "PAUSE" {
         if m.phase == "playing" { { ..m, paused: Bool.True } } else { m }
     } else if tok == "resume" or tok == "Resume" or tok == "RESUME" {
         { ..m, paused: Bool.False }
-    } else if m.phase != "playing" or m.paused {
+    } else if m.phase != "playing" or m.paused or m.show_help {
         m
     } else if tok == "tick" {
         tick(m)
@@ -1581,6 +1581,7 @@ apply_key_events = |m, keys|
             Key.Right => handle_token(state, "right")
             Key.Up => handle_token(state, "up")
             Key.Down => handle_token(state, "down")
+            Key.Escape => if state.show_help { { ..state, show_help: Bool.False } } else { state }
             Key.Char(ch) => handle_token(state, ch)
             _ => state
         }
@@ -1589,7 +1590,9 @@ apply_key_events = |m, keys|
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     fresh = { ..m, cues: [] }
-    if raw == "tick"
+    if raw == "Escape" or raw == "esc" {
+        if fresh.show_help { { ..fresh, show_help: Bool.False } } else { fresh }
+    } else if raw == "tick"
         or raw == "a" or raw == "A" or raw == "left"
         or raw == "d" or raw == "D" or raw == "right"
         or raw == "w" or raw == "W" or raw == "up"
@@ -1723,7 +1726,7 @@ layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
 wants = |m|
-    if m.phase != "playing" or m.paused {
+    if m.phase != "playing" or m.paused or m.show_help {
         "{}"
     } else {
         base_ms = 260
@@ -2506,12 +2509,47 @@ expect {
     after.ape_pound == 3 and List.contains(after.cues, "boss") and List.len(after.hazards) == 1
 }
 
-# Oracle 34: Help toggle shows expanded objective text without freezing or mutating score/lives.
+# Oracle 34: Help overlay empties wants(), freezes ticks/gameplay, ignores p toggle, and dismisses on help/Esc/Escape/esc without leaking.
 expect {
     m = init(1)
     h = update(m, 1, "?")
+    ticked = update(h, 1, "tick")
+    jticked = update(h, 1, "{\"cap\":\"time.tick\"}")
+    p_in_help = update(h, 1, "p")
     c = update(h, 1, "help")
-    h.show_help and !c.show_help and Str.contains(view(h), "Help:") and h.score == m.score and h.lives == m.lives
+    esc_byte = update(h, 1, "\u(1b)")
+    esc_word = update(h, 1, "Escape")
+    on_lad = { ..m, px: 22, py: 17, climbing: Bool.True, hazards: [] }
+    lad_h = update(on_lad, 1, "?")
+    esc_short = update(lad_h, 1, "esc")
+    noop_word = update(on_lad, 1, "Escape")
+    noop_short = update(on_lad, 1, "esc")
+    paused_help = update(update(m, 1, "p"), 1, "?")
+    ph_dismiss = update(paused_help, 1, "\u(1b)")
+    h.show_help
+        and wants(h) == "{}"
+        and Str.contains(view(h), "Help:")
+        and h.score == m.score
+        and h.lives == m.lives
+        and ticked.ticks == h.ticks
+        and ticked.bonus_tick == h.bonus_tick
+        and ticked.lives == h.lives
+        and jticked.ticks == h.ticks
+        and !p_in_help.paused
+        and p_in_help.show_help
+        and !c.show_help
+        and !esc_byte.show_help
+        and !esc_byte.paused
+        and !esc_word.show_help
+        and !esc_word.paused
+        and !esc_short.show_help
+        and !esc_short.paused
+        and esc_short.py == 17
+        and update(on_lad, 1, "s").py == 18
+        and !noop_word.paused
+        and noop_short.py == 17
+        and !ph_dismiss.show_help
+        and ph_dismiss.paused
 }
 
 # Oracle 35: restore() rejects U64::MAX and out-of-range loop, ticks, score, and best_score cleanly.

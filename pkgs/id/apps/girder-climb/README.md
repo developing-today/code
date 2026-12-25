@@ -21,7 +21,7 @@ Four-stage arcade ladder-and-barrel platformer built on `roc-world` (also target
 ## Contracts & Data
 
 - **Sprites**: Exposes `Game.palette` (33-color Grove/id-sprites-compatible indexed palette, index `0` transparent), `Game.sprites` (8×8 indexed frames for `hero`, `ape`, `barrel`, `spark`, `hammer`, and `rivet`), and `Game.sprite_manifest_json`.
-- **Records**: Emits `stage`, `loop`, `lives`, `score`, `bonus`, `rivets_left`, `hammer_ticks`, `paused`, `phase`, `audio_cues` (per-transition SFX events: `jump`, `pickup`, `powerup`, `hit`, `explosion`, `boss`, `levelup`, `hurt`, `combo`, `score`), `mml`, `music` (`{ theme: "arcade", boss, intensity, mml }`), compact `scene` JSON summary, and `app_result`.
+- **Records**: Emits `stage`, `loop`, `lives`, `score`, `best_score`, `bonus`, `rivets_left`, `hammer_ticks`, `paused`, `phase`, `audio_cues` (per-transition SFX events: `jump`, `pickup`, `powerup`, `hit`, `explosion`, `boss`, `levelup`, `hurt`, `combo`, `score`), `mml`, `music` (`{ theme: "arcade", boss, intensity, mml }`), compact `scene` JSON summary, and `app_result`.
 - **Determinism & Persistence**: All coordinates use exact signed 64-bit integers (`I64`, zero floats) with `id-rng` xorshift64 transitions and strictly validated JSON `snapshot`/`restore`.
 
 ## Verification
