@@ -847,3 +847,81 @@ test('Android id.audio/v1 bridge oracle • handshake, setPrefs, mute, haptics, 
   env.dispose()
 })
 
+test('regression: Android adapter preserves channel mute/reducedMotion, rejects null/empty volumes, guards malformed/huge messages, clears onmessage, and skips muted/handled oscillators',t=>{
+  const oscillators=[]
+  const gainNodes=[]
+  for(const key of ['window','AudioContext','__idAudioPort','__idAudioPortStringMode']){
+    const old=Object.getOwnPropertyDescriptor(globalThis,key)
+    t.after(()=>{if(old)Object.defineProperty(globalThis,key,old);else delete globalThis[key]})
+  }
+  const win=new EventTarget()
+  globalThis.window=win
+  const mkParam=v=>({value:v,setValueAtTime(x){this.value=x},exponentialRampToValueAtTime(){},setTargetAtTime(x){this.value=x}})
+  globalThis.AudioContext=class{
+    state='running'
+    currentTime=0
+    createGain(){const g={gain:mkParam(1),connect(){}};gainNodes.push(g);return g}
+    createOscillator(){return {frequency:mkParam(440),connect(){},start(){oscillators.push(this.type)},stop(){}}}
+  }
+
+  // onWindowMessage must ignore >4096-char strings.
+  const env=atmosphere({player:{x:2480,y:770},objects:[],read:(k,d)=>d,local:(k,d)=>d,save(){}})
+  const ignoredPort={postMessage(){throw new Error('should not attach')},addEventListener(){},start(){}}
+  const hugeEvt=new Event('message')
+  hugeEvt.data=JSON.stringify({channel:'id.audio/v1',pad:'x'.repeat(4200)})
+  hugeEvt.ports=[ignoredPort]
+  win.dispatchEvent(hugeEvt)
+  assert.equal(env.androidStatus().attached,false)
+
+  // Attach object-mode onmessage-only port.
+  const sent=[]
+  const omPort={postMessage(m){sent.push(m)},onmessage:null}
+  env.attachAndroidPort(omPort,{stringMode:false})
+  assert.equal(env.androidStatus().stringMode,false)
+  assert.equal(typeof omPort.onmessage,'function')
+
+  // Malformed string must NOT flip stringMode.
+  omPort.onmessage({data:'{not json'})
+  assert.equal(env.androidStatus().stringMode,false)
+
+  // Unlock AudioContext.
+  win.dispatchEvent(new Event('pointerdown'))
+
+  // setPrefs with null / empty-string volumes preserves prior values.
+  omPort.onmessage({data:{type:'setPrefs',prefs:{sfx:false,music:true,sfxVolume:0.72,musicVolume:0.42,reducedMotion:true}}})
+  omPort.onmessage({data:{type:'setPrefs',prefs:{sfxVolume:null,musicVolume:''}}})
+  assert.equal(env.androidStatus().sfxVolume,0.72)
+  assert.equal(env.androidStatus().musicVolume,0.42)
+  assert.equal(env.androidStatus().sfx,false)
+  assert.equal(env.androidStatus().music,true)
+  assert.equal(env.androidStatus().reducedMotion,true)
+
+  // Local mute() double-toggle preserves Android sfx:false and reducedMotion:true.
+  env.mute()
+  assert.equal(env.muted(),true)
+  env.mute()
+  assert.equal(env.muted(),false)
+  assert.equal(env.androidStatus().sfx,false)
+  assert.equal(env.androidStatus().music,true)
+  const lastPrefs=sent.filter(m=>m.type==='prefs').at(-1)
+  assert.equal(lastPrefs.type,'prefs')
+  assert.equal(lastPrefs.prefs.sfx,false)
+  assert.equal(lastPrefs.prefs.music,true)
+  assert.equal(lastPrefs.prefs.reducedMotion,true)
+
+  // handlesSfx=true with android.sfx=false must allocate 0 wasted oscillators.
+  omPort.onmessage({data:{type:'hello',handlesSfx:true,handlesMusic:true}})
+  oscillators.length=0
+  env.sound('goal',1)
+  assert.equal(oscillators.length,0)
+
+  // handlesMusic=true suppresses music-bus oscillators in play() (den source at player x/y).
+  env.step(1/60)
+  assert.equal(oscillators.length,0)
+
+  // Detach clears onmessage and prevents post-detach mutation.
+  env.detachAndroidPort()
+  assert.equal(omPort.onmessage,null)
+  assert.equal(env.androidStatus().attached,false)
+  env.dispose()
+})

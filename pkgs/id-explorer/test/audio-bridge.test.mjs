@@ -333,3 +333,115 @@ test("audio-bridge boss, danger intensity, and expanded cue inference oracle", (
   assert.equal(engine.musicBoss, true);
   pa.destroy();
 });
+
+test("regression: invalid records.mml/records.music never latch activeMmlSpec and recover cleanly", () => {
+  const engine = makeFakeEngine();
+  const pa = createPlayerAudio({
+    id: "space-invaders",
+    engine,
+    installGestures: false,
+    mmlScheduleFn: () => 0,
+    mmlCancelFn: () => {},
+  });
+  pa.onInput("start");
+  assert.equal(engine.musicActive, true);
+  assert.equal(engine.musicTheme, "retro8bit");
+
+  // Invalid records.mml keeps procedural bed alive.
+  pa.onFrame({ mml: "INVALID!!!", score: 0, lives: 3 });
+  assert.equal(pa.mmlActive, false);
+  assert.equal(engine.musicActive, true);
+
+  // Invalid records.music string keeps procedural bed alive and does not latch.
+  pa.onFrame({ music: "{invalid json", score: 0, lives: 3 });
+  assert.equal(pa.mmlActive, false);
+  assert.equal(engine.musicActive, true);
+
+  // Valid string theme switches cleanly and calls syncMusic immediately.
+  pa.onFrame({ music: "arcade", score: 0, lives: 3 });
+  assert.equal(pa.theme, "arcade");
+  assert.equal(engine.musicActive, true);
+  assert.equal(engine.musicTheme, "arcade");
+
+  // Valid MML -> invalid records.music falls back to procedural -> valid string theme recovers.
+  pa.onFrame({ mml: "t120 c8 e8 g8", score: 0, lives: 3 });
+  assert.equal(pa.mmlActive, true);
+  assert.equal(engine.musicActive, false);
+
+  pa.onFrame({ music: "{invalid json", score: 0, lives: 3 });
+  assert.equal(pa.mmlActive, false);
+  assert.equal(engine.musicActive, true);
+
+  pa.onFrame({ music: "synthwave", score: 0, lives: 3 });
+  assert.equal(pa.theme, "synthwave");
+  assert.equal(engine.musicActive, true);
+  assert.equal(engine.musicTheme, "synthwave");
+  pa.destroy();
+});
+
+test("regression: string records.music syncs on first frame and boss/level transitions syncMusic once", () => {
+  const engine = makeFakeEngine();
+  const pa = createPlayerAudio({ id: "space-invaders", engine, installGestures: false });
+  pa.onInput("start");
+  assert.equal(engine.musicTheme, "retro8bit");
+
+  // First frame with string records.music must update activeTheme AND sync engine.
+  pa.onFrame({ music: "synthwave", score: 0, lives: 3, level: 1, boss_active: false });
+  assert.equal(pa.theme, "synthwave");
+  assert.equal(engine.musicTheme, "synthwave");
+
+  // Single boss transition emits exactly one music event.
+  const beforeBoss = engine.musicEvents.length;
+  pa.onFrame({ score: 0, lives: 3, level: 1, boss_active: true });
+  assert.equal(engine.musicEvents.length - beforeBoss, 1);
+  assert.equal(engine.musicBoss, true);
+
+  // Single level transition emits exactly one music event.
+  const beforeLevel = engine.musicEvents.length;
+  pa.onFrame({ score: 0, lives: 3, level: 2, boss_active: true });
+  assert.equal(engine.musicEvents.length - beforeLevel, 1);
+  assert.equal(engine.musicStage, 2);
+  pa.destroy();
+});
+
+test("regression: parseMml rejects doubled ties, v0 is silent, and null opts never throw", () => {
+  const badTie = parseMml("c8 & & c8");
+  assert.equal(badTie.ok, false);
+  assert.equal(badTie.error, "bad_tie");
+
+  assert.equal(parseMml("C4", null).ok, true);
+
+  const engine = makeFakeEngine();
+  const jobs = [];
+  const cancelled = new Set();
+  const player = createMmlPlayer(engine, {
+    scheduleFn: fn => { const id = jobs.length; jobs.push({ id, fn }); return id; },
+    cancelFn: id => cancelled.add(id),
+  });
+  const flush = () => {
+    for (const job of jobs.splice(0)) {
+      if (!cancelled.has(job.id)) job.fn();
+    }
+  };
+  assert.equal(player.start("C4", null), true);
+  flush();
+  assert.equal(engine.tones.at(-1).bus, "music");
+
+  // v0 emits zero playTone calls (truly silent).
+  const beforeV0 = engine.tones.length;
+  assert.equal(player.start("v0 c4 v10 e4", { loop: false }), true);
+  flush();
+  assert.equal(engine.tones.length - beforeV0, 1);
+  assert.equal(engine.tones.at(-1).bus, "music");
+  assert.ok(engine.tones.at(-1).freq > 300); // e4, not c4
+  player.stop();
+});
+
+test("regression: themeForApp uses Object.hasOwn and never leaks prototype properties", () => {
+  assert.equal(themeForApp("unknown-new-game", null, { primaryGenre: "__proto__" }), null);
+  assert.equal(themeForApp("unknown-new-game", null, { genres: ["__proto__"] }), null);
+  assert.equal(themeForApp("unknown-new-game", null, { primaryGenre: "constructor" }), null);
+  assert.equal(themeForApp("unknown-new-game", null, { genres: ["constructor"] }), null);
+  assert.equal(themeForApp("unknown-new-game", null, { primaryGenre: "toString" }), null);
+});
+

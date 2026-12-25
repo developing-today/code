@@ -353,18 +353,21 @@ const UTILITY_APPS = new Set([
 
 function themeFromGenreList(primaryGenre, genres) {
   if (typeof primaryGenre === "string" && primaryGenre && primaryGenre !== "indie") {
-    const direct = GENRE_THEME_MAP[primaryGenre.toLowerCase()];
+    const k = primaryGenre.toLowerCase();
+    const direct = Object.hasOwn(GENRE_THEME_MAP, k) ? GENRE_THEME_MAP[k] : null;
     if (direct) return direct;
   }
   if (Array.isArray(genres)) {
     for (const g of genres) {
       if (typeof g !== "string" || !g || g === "indie") continue;
-      const mapped = GENRE_THEME_MAP[g.toLowerCase()];
+      const k = g.toLowerCase();
+      const mapped = Object.hasOwn(GENRE_THEME_MAP, k) ? GENRE_THEME_MAP[k] : null;
       if (mapped) return mapped;
     }
   }
   if (typeof primaryGenre === "string" && primaryGenre) {
-    return GENRE_THEME_MAP[primaryGenre.toLowerCase()] || null;
+    const k = primaryGenre.toLowerCase();
+    return Object.hasOwn(GENRE_THEME_MAP, k) ? GENRE_THEME_MAP[k] : null;
   }
   return null;
 }
@@ -396,7 +399,7 @@ export function themeForApp(id, familyOrMeta = null, maybeMeta = null) {
 
   const knownGenre = Object.hasOwn(GAME_GENRE_MAP, id) ? GAME_GENRE_MAP[id] : null;
   if (knownGenre) {
-    const knownTheme = GENRE_THEME_MAP[knownGenre];
+    const knownTheme = Object.hasOwn(GENRE_THEME_MAP, knownGenre) ? GENRE_THEME_MAP[knownGenre] : null;
     if (knownTheme) return knownTheme;
   }
 
@@ -424,7 +427,8 @@ export function midiToFreq(midi) {
  * Never throws; returns `{ ok, error?, offset?, notes, tempo, durationSec, ticks }`.
  */
 export function parseMml(source, opts = {}) {
-  const defaultTempo = Math.max(20, Math.min(400, Number(opts.tempo) || 120));
+  const safeOpts = opts && typeof opts === "object" ? opts : {};
+  const defaultTempo = Math.max(20, Math.min(400, Number(safeOpts.tempo) || 120));
   const fail = (error, offset = 0) => ({
     ok: false,
     error,
@@ -557,7 +561,7 @@ export function parseMml(source, opts = {}) {
       continue;
     }
     if (ch === "&") {
-      if (!lastNote) return fail("bad_tie", opPos);
+      if (!lastNote || tiePending) return fail("bad_tie", opPos);
       tiePending = true;
       idx++;
       continue;
@@ -672,14 +676,14 @@ export function createMmlPlayer(engine, {
         if (!active) return;
         const prefs = engine.getPrefs?.();
         if (prefs && !prefs.music) return;
-        const mVol = prefs ? prefs.musicVolume : 0.42;
-        const gain = Math.max(0.005, Math.min(0.45, note.volume * gainScale * (mVol / 0.42)));
+        if (!(note.volume > 0)) return;
+        const gain = Math.max(0.005, Math.min(0.45, note.volume * gainScale));
         engine.playTone({
           freq: note.freq,
           duration: Math.max(0.03, note.durationSec * 0.92),
           wave,
           gain,
-          force: true,
+          bus: "music",
         });
       }, startMs);
       timers.push(handle);
@@ -699,9 +703,10 @@ export function createMmlPlayer(engine, {
     get key() { return key; },
     get track() { return currentTrack; },
     start(source, opts = {}) {
-      const nextKey = JSON.stringify([source, Number(opts.tempo) || 0, opts.wave || "square", opts.loop !== false]);
+      const safeOpts = opts && typeof opts === "object" ? opts : {};
+      const nextKey = JSON.stringify([source, Number(safeOpts.tempo) || 0, safeOpts.wave || "square", safeOpts.loop !== false]);
       if (active && nextKey === key) return true;
-      const parsed = parseMml(source, { tempo: opts.tempo });
+      const parsed = parseMml(source, { tempo: safeOpts.tempo });
       if (!parsed.ok) {
         this.stop();
         return false;
@@ -709,9 +714,9 @@ export function createMmlPlayer(engine, {
       key = nextKey;
       currentTrack = parsed;
       return scheduleLoop(parsed, {
-        wave: typeof opts.wave === "string" ? opts.wave : "square",
-        loop: opts.loop !== false,
-        gainScale: Number.isFinite(opts.gainScale) ? opts.gainScale : 0.08,
+        wave: typeof safeOpts.wave === "string" ? safeOpts.wave : "square",
+        loop: safeOpts.loop !== false,
+        gainScale: Number.isFinite(safeOpts.gainScale) ? safeOpts.gainScale : 0.08,
       });
     },
     stop() {
@@ -899,22 +904,62 @@ export function createPlayerAudio({
   cleanupFns.push(engine.onPrefs(() => syncMusic(prev?.raw ?? null)));
 
   function handleExplicitAudio(records) {
-    if (!records || typeof records !== "object") return false;
+    if (!records || typeof records !== "object") {
+      return { handled: false, musicChanged: false, musicSynced: false };
+    }
     let handled = false;
+    let musicChanged = false;
+    let musicSynced = false;
+    const prevTheme = activeTheme;
+    const prevMutedByRecord = musicMutedByRecord;
     const musicSpec = extractMusicSpec(records);
+    const themeChanged = activeTheme !== prevTheme;
+    const unmutedByRecord = prevMutedByRecord && !musicMutedByRecord;
+    const isThemeString = typeof records.music === "string" && MUSIC_THEME_SET.has(records.music.trim());
+
     if (musicSpec?.clear) {
       activeMmlSpec = null;
       mmlPlayer.stop();
       syncMusic(records);
+      musicSynced = true;
+      musicChanged = true;
     } else if (musicSpec) {
-      activeMmlSpec = musicSpec;
-      if (started && !paused && !ended && engine.getPrefs().music && !musicMutedByRecord) {
-        if (engine.musicActive) engine.stopMusic();
-        mmlPlayer.start(musicSpec.mml, musicSpec);
+      const parsed = parseMml(musicSpec.mml, { tempo: musicSpec.tempo });
+      if (parsed.ok) {
+        activeMmlSpec = musicSpec;
+        if (started && !paused && !ended && engine.getPrefs().music && !musicMutedByRecord) {
+          if (engine.musicActive) engine.stopMusic();
+          if (!mmlPlayer.start(musicSpec.mml, musicSpec)) {
+            activeMmlSpec = null;
+            syncMusic(records);
+          }
+          musicSynced = true;
+        }
+        musicChanged = true;
+      } else {
+        activeMmlSpec = null;
+        mmlPlayer.stop();
+        if (started && !paused && !ended && engine.getPrefs().music && !musicMutedByRecord) {
+          syncMusic(records);
+          musicSynced = true;
+        }
+        musicChanged = true;
       }
     } else if (musicMutedByRecord) {
       mmlPlayer.stop();
       if (engine.musicActive) engine.stopMusic();
+      musicSynced = true;
+      musicChanged = true;
+    } else if (isThemeString) {
+      activeMmlSpec = null;
+      mmlPlayer.stop();
+      musicChanged = true;
+    } else if (themeChanged || unmutedByRecord) {
+      musicChanged = true;
+      if (unmutedByRecord && activeMmlSpec) {
+        syncMusic(records);
+        musicSynced = true;
+      }
     }
 
     const list = Array.isArray(records.audio_cues) ? records.audio_cues
@@ -946,7 +991,7 @@ export function createPlayerAudio({
         handled = true;
       }
     }
-    return handled;
+    return { handled, musicChanged, musicSynced };
   }
 
   function extractSummary(records) {
@@ -978,20 +1023,26 @@ export function createPlayerAudio({
 
   function onFrame(records, { timer = false, steering = false, isCalculator = false } = {}) {
     if (!records || typeof records !== "object") return;
-    const explicit = handleExplicitAudio(records);
+    const { handled: explicit, musicChanged, musicSynced: initialMusicSynced } = handleExplicitAudio(records);
+    let musicSynced = initialMusicSynced;
     const cur = extractSummary(records);
 
     if (!prev) {
+      if (musicChanged && !musicSynced && started && !paused && !ended && !activeMmlSpec && !musicMutedByRecord) {
+        syncMusic(records);
+      }
       prev = cur;
       return;
     }
 
-    // Keep dynamic music theme, intensity, and boss state synced every frame.
-    if (started && !paused && !ended && !activeMmlSpec && !musicMutedByRecord) {
-      if (cur.boss !== prev.boss || (cur.level !== prev.level) || (cur.combo !== prev.combo) || (cur.lives !== prev.lives)) {
+    // Keep dynamic music theme, intensity, and boss state synced once per frame.
+    if (!musicSynced && started && !paused && !ended && !activeMmlSpec && !musicMutedByRecord) {
+      if (musicChanged || cur.boss !== prev.boss || (cur.level !== prev.level) || (cur.combo !== prev.combo) || (cur.lives !== prev.lives)) {
         syncMusic(records);
+        musicSynced = true;
       } else if (records.music && typeof records.music === "object" && (records.music.theme || records.music.intensity !== undefined || records.music.boss !== undefined)) {
         syncMusic(records);
+        musicSynced = true;
       }
     }
 
@@ -1022,17 +1073,24 @@ export function createPlayerAudio({
       } else if ((wasWin || wasLoss || wasDraw) && !isWin && !isLoss && !isDraw) {
         ended = false;
         syncMusic(records);
+        musicSynced = true;
         engine.play("start");
       } else if (cur.boss && !prev.boss) {
         engine.play("boss");
-        syncMusic(records);
+        if (!musicSynced) {
+          syncMusic(records);
+          musicSynced = true;
+        }
       } else if (cur.lives !== null && prev.lives !== null && cur.lives < prev.lives) {
         engine.play("hurt");
       } else if (cur.misses !== null && prev.misses !== null && cur.misses > prev.misses) {
         engine.play("invalid");
       } else if (cur.level !== null && prev.level !== null && cur.level > prev.level) {
         engine.play("levelup");
-        syncMusic(records);
+        if (!musicSynced) {
+          syncMusic(records);
+          musicSynced = true;
+        }
       } else if (cur.check && !prev.check) {
         engine.play("check");
       } else if (cur.coins !== null && prev.coins !== null && cur.coins > prev.coins) {

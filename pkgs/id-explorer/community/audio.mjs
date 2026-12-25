@@ -27,6 +27,7 @@ export const MUSIC_THEMES = Object.freeze([
 
 const MAX_VOICES = 24;
 const SAMPLE_RATE = 24000;
+const ANDROID_AUDIO_MAX_CHARS = 4096;
 
 const clamp01 = value => {
   const n = Number(value);
@@ -509,6 +510,8 @@ class SharedAudioEngine {
 
     // Android MessagePort bridge (`id.audio/v1`)
     this.androidPort = null;
+    this.androidStringMode = false;
+    this._androidMessageHandler = null;
     this.remoteState = { handlesSfx: false, handlesMusic: false };
 
     this.#bindStorageAndPort();
@@ -539,6 +542,7 @@ class SharedAudioEngine {
       let data = event.data;
       let stringMode = false;
       if (typeof data === "string") {
+        if (!data || data.length > ANDROID_AUDIO_MAX_CHARS) return;
         stringMode = true;
         if (data !== "id.audio/v1") {
           try { data = JSON.parse(data); } catch { return; }
@@ -557,12 +561,24 @@ class SharedAudioEngine {
 
   attachAndroidBridge(port, options = {}) {
     if (!port || typeof port.postMessage !== "function") return;
+    if (this.androidPort === port) {
+      if (options && "stringMode" in options) {
+        this.androidStringMode = Boolean(options.stringMode);
+      }
+      return port;
+    }
+    if (this.androidPort) this.detachAndroidBridge();
     this.androidPort = port;
     this.androidStringMode = Boolean(options?.stringMode);
+    const handler = event => {
+      if (this.androidPort !== port) return;
+      this.#handleAndroidMessage(event?.data);
+    };
+    this._androidMessageHandler = handler;
     if (typeof port.addEventListener === "function") {
-      port.addEventListener("message", event => this.#handleAndroidMessage(event.data));
+      port.addEventListener("message", handler);
     } else if ("onmessage" in port) {
-      port.onmessage = event => this.#handleAndroidMessage(event.data);
+      port.onmessage = handler;
     }
     try { port.start?.(); } catch {}
     this.#postAndroid({ type: "prefs", prefs: this.prefs });
@@ -570,6 +586,16 @@ class SharedAudioEngine {
   }
 
   detachAndroidBridge() {
+    const old = this.androidPort;
+    if (old && this._androidMessageHandler) {
+      if (typeof old.removeEventListener === "function") {
+        try { old.removeEventListener("message", this._androidMessageHandler); } catch {}
+      }
+      if ("onmessage" in old && old.onmessage === this._androidMessageHandler) {
+        try { old.onmessage = null; } catch {}
+      }
+    }
+    this._androidMessageHandler = null;
     this.androidPort = null;
     this.androidStringMode = false;
     this.remoteState = { handlesSfx: false, handlesMusic: false };
@@ -578,8 +604,9 @@ class SharedAudioEngine {
   #handleAndroidMessage(raw) {
     let msg = raw;
     if (typeof raw === "string") {
-      this.androidStringMode = true;
+      if (!raw || raw.length > ANDROID_AUDIO_MAX_CHARS) return;
       try { msg = JSON.parse(raw); } catch { return; }
+      if (msg && typeof msg === "object") this.androidStringMode = true;
     }
     if (!msg || typeof msg !== "object") return;
     if (msg.type === "hello") {
@@ -591,9 +618,10 @@ class SharedAudioEngine {
         this.#postAndroid({
           type: "music",
           state: "start",
-          theme: this.musicTheme,
+          theme: this.effectiveTheme,
           stage: this.musicStage,
           intensity: this.musicIntensity,
+          boss: this.musicBoss,
         });
       }
     } else if (msg.type === "setPrefs" && msg.prefs) {
@@ -792,29 +820,46 @@ class SharedAudioEngine {
   }
 
   playTone(opts = {}) {
-    const force = Boolean(opts.force);
-    if (!force && !this.prefs.sfx) return false;
-    const freq = Math.max(40, Math.min(4800, Number(opts.freq) || 440));
-    const duration = Math.max(0.02, Math.min(1.6, Number(opts.duration) || 0.14));
-    const gainLevel = Math.max(0.005, Math.min(0.6, Number(opts.gain) || 0.12));
-    const type = opts.wave || opts.type || "sine";
-    const delay = Math.max(0, Math.min(1.5, Number(opts.delay) || 0));
-    const pitchEnd = opts.pitchEnd ? Math.max(40, Math.min(4800, Number(opts.pitchEnd))) : null;
+    const safeOpts = opts && typeof opts === "object" ? opts : {};
+    const isMusic = safeOpts.bus === "music";
+    const force = Boolean(safeOpts.force);
+    if (!force && !(isMusic ? this.prefs.music : this.prefs.sfx)) return false;
+    const rawGain = Number(safeOpts.gain);
+    if (isMusic && Number.isFinite(rawGain) && rawGain <= 0) return false;
+    const rawFreq = Number(safeOpts.freq);
+    const freq = Math.max(40, Math.min(4800, Number.isFinite(rawFreq) && rawFreq > 0 ? rawFreq : 440));
+    const rawDuration = Number(safeOpts.duration);
+    const duration = Math.max(0.02, Math.min(1.6, Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : 0.14));
+    const gainLevel = Math.max(0.005, Math.min(0.6, Number.isFinite(rawGain) && rawGain > 0 ? rawGain : 0.12));
+    const type = typeof safeOpts.wave === "string" && safeOpts.wave
+      ? safeOpts.wave
+      : (typeof safeOpts.type === "string" && safeOpts.type ? safeOpts.type : "sine");
+    const rawDelay = Number(safeOpts.delay);
+    const delay = Math.max(0, Math.min(1.5, Number.isFinite(rawDelay) && rawDelay > 0 ? rawDelay : 0));
+    const rawPitchEnd = Number(safeOpts.pitchEnd);
+    const pitchEnd = safeOpts.pitchEnd && Number.isFinite(rawPitchEnd) && rawPitchEnd > 0
+      ? Math.max(40, Math.min(4800, rawPitchEnd))
+      : null;
 
-    this.#postAndroid({
-      type: "tone",
-      freq,
-      duration,
-      wave: type,
-      gain: gainLevel,
-      delay,
-      pitchEnd,
-    });
-    if (opts.caption) this.#emitCaption("buzz", opts.caption);
-    if (this.remoteState.handlesSfx) return true;
+    const handledByAndroid = isMusic ? this.remoteState.handlesMusic : this.remoteState.handlesSfx;
+    if (!isMusic || handledByAndroid) {
+      this.#postAndroid({
+        type: "tone",
+        ...(isMusic ? { bus: "music" } : {}),
+        freq,
+        duration,
+        wave: type,
+        gain: gainLevel,
+        delay,
+        pitchEnd,
+      });
+    }
+    if (safeOpts.caption) this.#emitCaption("buzz", safeOpts.caption);
+    if (handledByAndroid) return true;
 
     const ctx = this.unlock();
-    if (!ctx || !this.sfxGain) return false;
+    const targetGain = isMusic ? this.musicGain : this.sfxGain;
+    if (!ctx || !targetGain) return false;
     if (!this.#acquireVoice((delay + duration) * 1000)) return false;
 
     const now = ctx.currentTime + delay;
@@ -824,21 +869,23 @@ class SharedAudioEngine {
     osc.frequency.setValueAtTime(freq, now);
     if (pitchEnd) osc.frequency.exponentialRampToValueAtTime(Math.max(20, pitchEnd), now + duration);
 
-    const attack = Math.max(0.002, Math.min(0.04, Number(opts.attack) || 0.006));
+    const rawAttack = Number(safeOpts.attack);
+    const attack = Math.max(0.002, Math.min(0.04, Number.isFinite(rawAttack) && rawAttack > 0 ? rawAttack : 0.006));
     g.gain.setValueAtTime(0.0001, now);
     g.gain.linearRampToValueAtTime(gainLevel, now + attack);
     g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
     let tail = g;
-    if (opts.filterFreq && typeof ctx.createBiquadFilter === "function") {
+    const rawFilter = Number(safeOpts.filterFreq);
+    if (Number.isFinite(rawFilter) && rawFilter > 0 && typeof ctx.createBiquadFilter === "function") {
       const f = ctx.createBiquadFilter();
       f.type = "lowpass";
-      f.frequency.setValueAtTime(Number(opts.filterFreq), now);
+      f.frequency.setValueAtTime(Math.max(40, Math.min(20000, rawFilter)), now);
       f.connect(g);
       tail = f;
     }
     osc.connect(tail);
-    g.connect(this.sfxGain);
+    g.connect(targetGain);
     osc.start(now);
     osc.stop(now + duration + 0.02);
     return true;
@@ -846,7 +893,8 @@ class SharedAudioEngine {
 
   play(cue, opts = {}) {
     if (!cue) return false;
-    const force = Boolean(opts.force);
+    const safeOpts = opts && typeof opts === "object" ? opts : {};
+    const force = Boolean(safeOpts.force);
     if (!force && !this.prefs.sfx) return false;
 
     const nowMs = Date.now();
@@ -854,11 +902,13 @@ class SharedAudioEngine {
     if (minGapMs > 0 && nowMs - (this.lastPlayed.get(cue) || 0) < minGapMs) return false;
     this.lastPlayed.set(cue, nowMs);
 
-    const scale = Math.max(0.1, Math.min(2, Number(opts.scale) || 1));
-    const pitch = Math.max(0.5, Math.min(2, Number(opts.pitch) || 1));
-    const hapticMs = opts.hapticMs ?? (cue === "hurt" || cue === "explosion" ? 28 : cue === "win" || cue === "complete" ? 24 : 0);
+    const rawScale = Number(safeOpts.scale);
+    const scale = Math.max(0.1, Math.min(2, Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 1));
+    const rawPitch = Number(safeOpts.pitch);
+    const pitch = Math.max(0.5, Math.min(2, Number.isFinite(rawPitch) && rawPitch > 0 ? rawPitch : 1));
+    const hapticMs = safeOpts.hapticMs ?? (cue === "hurt" || cue === "explosion" ? 28 : cue === "win" || cue === "complete" ? 24 : 0);
     if (hapticMs) this.#vibrate(hapticMs);
-    this.#emitCaption(cue, opts.caption);
+    this.#emitCaption(cue, safeOpts.caption);
 
     this.#postAndroid({ type: "cue", name: cue, opts: { pitch, scale } });
     if (this.remoteState.handlesSfx) return true;
@@ -879,10 +929,10 @@ class SharedAudioEngine {
       g.gain.setValueAtTime(0.0001, startAt);
       g.gain.linearRampToValueAtTime(gain * scale, startAt + 0.006);
       g.gain.exponentialRampToValueAtTime(0.0001, startAt + dur);
-      if (filterFreq && typeof ctx.createBiquadFilter === "function") {
+      if (Number.isFinite(filterFreq) && filterFreq > 0 && typeof ctx.createBiquadFilter === "function") {
         const f = ctx.createBiquadFilter();
         f.type = "lowpass";
-        f.frequency.setValueAtTime(filterFreq, startAt);
+        f.frequency.setValueAtTime(Math.max(40, Math.min(20000, filterFreq)), startAt);
         osc.connect(f).connect(g);
       } else {
         osc.connect(g);
@@ -1005,11 +1055,17 @@ class SharedAudioEngine {
         noise(t, 440, 0.8, 0.28, 0.12);
         break;
       case "tick":
-        tone(t, opts.accent ? 987.77 : 740, opts.accent ? 987.77 : 740, 0.032, "triangle", opts.accent ? 0.12 : 0.085);
+        tone(t, safeOpts.accent ? 987.77 : 740, safeOpts.accent ? 987.77 : 740, 0.032, "triangle", safeOpts.accent ? 0.12 : 0.085);
         break;
-      case "buzz":
-        tone(t, opts.freq || 440, opts.freq || 440, Math.max(0.05, opts.duration || 0.12), opts.wave || "square", 0.075, 1400);
+      case "buzz": {
+        const rawBuzzFreq = Number(safeOpts.freq);
+        const buzzFreq = Math.max(40, Math.min(4800, Number.isFinite(rawBuzzFreq) && rawBuzzFreq > 0 ? rawBuzzFreq : 440));
+        const rawBuzzDur = Number(safeOpts.duration);
+        const buzzDur = Math.max(0.05, Math.min(1.6, Number.isFinite(rawBuzzDur) && rawBuzzDur > 0 ? rawBuzzDur : 0.12));
+        const buzzWave = typeof safeOpts.wave === "string" && safeOpts.wave ? safeOpts.wave : "square";
+        tone(t, buzzFreq, buzzFreq, buzzDur, buzzWave, 0.075, 1400);
         break;
+      }
       case "message":
         [587.33, 880].forEach((hz, i) => tone(t + i * 0.055, hz, hz, 0.09, "sine", 0.065));
         break;
@@ -1056,7 +1112,9 @@ class SharedAudioEngine {
         noise(t, 2600, 2.2, 0.055, 0.05);
         break;
       case "combo": {
-        const base = 523.25 * Math.pow(1.06, Math.min(12, Math.max(0, Number(opts.combo) || 1)));
+        const rawCombo = Number(safeOpts.combo);
+        const combo = Number.isFinite(rawCombo) ? rawCombo : 1;
+        const base = 523.25 * Math.pow(1.06, Math.min(12, Math.max(0, combo)));
         tone(t, base, base * 1.25, 0.10, "triangle", 0.10);
         tone(t + 0.045, base * 1.5, base * 1.5, 0.12, "sine", 0.085);
         break;

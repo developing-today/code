@@ -575,6 +575,7 @@ const ANDROID_AUDIO_PROTOCOL='id.audio/v1'
 const ANDROID_AUDIO_MAX_CHARS=4096
 
 function clampUnit(value,fallback=1){
+  if(value===null||value===undefined||typeof value==='boolean'||(typeof value==='string'&&value.trim()==='')) return fallback
   const n=Number(value)
   return Number.isFinite(n)?clamp(n,0,1):fallback
 }
@@ -590,6 +591,7 @@ function audio(api) {
     cues={...defaultCues,...nextSkin?.cues}
   }
   let context, gain, muted=!!api.local('muted',false),failed=false
+  let savedAndroidMute=null
   const levels={}
   const android={
     port:null,
@@ -631,7 +633,7 @@ function audio(api) {
     musicVolume:Math.round(clampUnit(prefs.music,0)*100)/100,
     haptics:android.haptics,
     captions:android.captions,
-    reducedMotion:Boolean(prefs.gentle),
+    reducedMotion:Boolean(prefs.gentle || android.reducedMotion),
   })
   const postAndroid=payload=>{
     if(!android.port) return false
@@ -649,8 +651,8 @@ function audio(api) {
     let msg=raw
     if(typeof raw==='string'){
       if(!raw||raw.length>ANDROID_AUDIO_MAX_CHARS) return
-      android.stringMode=true
       try { msg=JSON.parse(raw) } catch { return }
+      if(msg&&typeof msg==='object') android.stringMode=true
     }
     if(!msg||typeof msg!=='object') return
     if(msg.type==='hello'){
@@ -660,6 +662,7 @@ function audio(api) {
     }
     if(msg.type==='mute'){
       muted=true
+      savedAndroidMute=null
       android.sfx=false
       android.music=false
       api.save('muted',true)
@@ -676,6 +679,7 @@ function audio(api) {
       if(typeof p.captions==='boolean') android.captions=p.captions
       if(typeof p.reducedMotion==='boolean') android.reducedMotion=p.reducedMotion
       muted=!(android.sfx||android.music)
+      if(!muted) savedAndroidMute=null
       api.save('muted',muted)
       syncGains()
       return
@@ -687,10 +691,16 @@ function audio(api) {
   let boundPortHandler=null
   function detachAndroidPort(){
     const old=android.port
-    if(old && boundPortHandler && typeof old.removeEventListener==='function'){
-      try { old.removeEventListener('message',boundPortHandler) } catch {}
+    if(old && boundPortHandler){
+      if(typeof old.removeEventListener==='function'){
+        try { old.removeEventListener('message',boundPortHandler) } catch {}
+      }
+      if('onmessage' in old && old.onmessage===boundPortHandler){
+        try { old.onmessage=null } catch {}
+      }
     }
     boundPortHandler=null
+    savedAndroidMute=null
     android.port=null
     android.stringMode=false
     android.handlesSfx=false
@@ -699,6 +709,7 @@ function audio(api) {
     android.music=true
     android.sfxVolume=1
     android.musicVolume=1
+    android.reducedMotion=false
     syncGains()
   }
   function attachAndroidPort(port,options={}){
@@ -707,7 +718,10 @@ function audio(api) {
     if(android.port) detachAndroidPort()
     android.port=port
     android.stringMode=Boolean(options?.stringMode)
-    boundPortHandler=event=>handleAndroidMessage(event?.data)
+    boundPortHandler=event=>{
+      if(android.port!==port) return
+      handleAndroidMessage(event?.data)
+    }
     if(typeof port.addEventListener==='function') port.addEventListener('message',boundPortHandler)
     else if('onmessage' in port) port.onmessage=boundPortHandler
     try { port.start?.() } catch {}
@@ -721,6 +735,7 @@ function audio(api) {
     let data=event.data
     let stringMode=false
     if(typeof data==='string'){
+      if(!data||data.length>ANDROID_AUDIO_MAX_CHARS) return
       stringMode=true
       if(data!==ANDROID_AUDIO_PROTOCOL){
         try { data=JSON.parse(data) } catch { return }
@@ -801,7 +816,8 @@ function audio(api) {
     return ()=>{try{osc.stop()}catch{ /* voice already finished */ }}
   }
   const sound=(name,vol=1)=>{
-    if(android.port && !muted && android.sfx){
+    if(android.port){
+      if(muted || !android.sfx) return
       postAndroid({type:'cue',name:String(name||'click'),gain:clampUnit(vol*prefs.actions,1)})
       if(android.haptics && !gentle() && (name==='goal'||name==='kick'||name==='gate')){
         postAndroid({type:'haptic',style:name==='goal'?'medium':'light'})
@@ -833,6 +849,7 @@ function audio(api) {
     for(const [o,level] of field) {
       const bus=channel(o)
       if(!prefs[bus])continue
+      if(android.port && (bus==='music' ? (!android.music || android.handlesMusic) : !android.sfx)) continue
       const id=o.kind==='den'?(s.night?3:2):o.kind==='music'?4:o.kind==='jukebox'?api.read('music',0):0
       const rec=records[Number.isInteger(id)?id:0]??records[0]
       const beat=o.kind==='den'?stage.step:Math.floor(ms*rec.beat/15000)
@@ -915,15 +932,22 @@ function audio(api) {
     muted=!muted
     api.save('muted',muted)
     if(android.port){
-      android.sfx=!muted && (prefs.actions>0||prefs.ambience>0)
-      android.music=!muted && prefs.music>0
+      if(muted){
+        savedAndroidMute={sfx:android.sfx,music:android.music}
+        android.sfx=false
+        android.music=false
+      }else if(savedAndroidMute){
+        android.sfx=savedAndroidMute.sfx && (prefs.actions>0||prefs.ambience>0)
+        android.music=savedAndroidMute.music && prefs.music>0
+        savedAndroidMute=null
+      }else{
+        android.sfx=prefs.actions>0||prefs.ambience>0
+        android.music=prefs.music>0
+      }
       postAndroid({type:'prefs',prefs:toAndroidPrefs(),userInitiated:true})
     }
     unlock()
-    if(gain && !failed){
-      if(typeof gain.gain?.setTargetAtTime==='function') gain.gain.setTargetAtTime(muted?0:.6,context.currentTime,.015)
-      else if(gain.gain) gain.gain.value=muted?0:.6
-    }
+    syncGains()
   }}
 }
 
