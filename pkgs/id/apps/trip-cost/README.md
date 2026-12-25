@@ -40,3 +40,17 @@ bash web/build.sh             # builds web/trip-cost-web.wasm
 bash stdio/build.sh           # builds stdio/trip-cost-stdio
 node test-web.mjs             # web WASM adapter test
 ```
+
+## Challenge mode
+
+Type `play` for the 8-job arcade challenge: exact fuel cost in cents for eight escalating trips (miles, mpg and price per gallon given). Answer exactly with
+`answer <n>` (or a bare number, or set a pick with `+`/`-` then `answer`);
+too low falls short and too high overshoots. Three tries per job, three
+lives per campaign, streak bonuses, and three staged `hint`s per job that
+shave 15 points each off the award. `undo` takes back one move, `next`
+restarts after a win or loss (final grade S/A/B/C), and `quit` returns to
+the calculator, which is paused mid-job. The declared button row
+(`[Play] [Answer] [+] [-] [Hint] [Undo] [Next] [Quit] [Reset]`) and Panel
+actions drive the same commands as the text box and terminal. A running
+campaign is carried in the snapshot as a trailing `game ...` record;
+legacy calculator snapshots restore unchanged.

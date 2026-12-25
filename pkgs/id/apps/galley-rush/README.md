@@ -45,3 +45,10 @@ cd ../stdio && ./build.sh
 
 Build and test the compiled hosts on Fleet; no generated WebAssembly binaries
 are committed.
+
+Second pass (lane UB): `solo` toggles a CPU cook who locks with you
+(reads ticket names early, rush clues can fool it); `next` after service
+starts a new shift instead of replaying identical tickets; `hint`
+names the dish for 25 pts; goal/DANGER line tracks the 6-of-8 target;
+invalid text input explains the choices. Snapshot v3 carries solo;
+v1/v2 saves restore as two-cook.
