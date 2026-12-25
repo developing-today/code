@@ -108,6 +108,9 @@ class MainActivity : Activity() {
     private var directoryPoller: Runnable? = null
     // #32029: the receipt of the last small file put into the world.
     private var blobView: TextView? = null
+    // The system file picker covers this activity; while it is up the
+    // session keeps running, so the picked file has a session to go to.
+    private var pickingBlob = false
     private var shownBlob: String? = null
     private var ndefStatusView: TextView? = null
     private var ndefPreviewView: TextView? = null
@@ -956,9 +959,11 @@ class MainActivity : Activity() {
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType("*/*")
         try {
+            pickingBlob = true
             @Suppress("DEPRECATION")
             startActivityForResult(pick, REQUEST_PICK_BLOB)
         } catch (error: android.content.ActivityNotFoundException) {
+            pickingBlob = false
             status.text = "This phone has no file picker."
         }
     }
@@ -967,7 +972,9 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_PICK_BLOB || resultCode != RESULT_OK) return
+        if (requestCode != REQUEST_PICK_BLOB) return
+        pickingBlob = false
+        if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         val status = statusView
         val native = bridge
@@ -1383,6 +1390,12 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        // The file picker is in front: keep the session for the file it
+        // returns (#32029). Leaving the app any other way still stops it.
+        if (pickingBlob && !isFinishing) {
+            super.onStop()
+            return
+        }
         stopSession()
         statusView?.text = "Not connected"
         surfaceView?.text = "Remote app surface\n\nConnect to a live app to view its screen."
