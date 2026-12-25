@@ -21,8 +21,18 @@ REPOS = {
 TASKS = """
 SELECT id, priority, status,
        coalesce(last_error LIKE '%packet.priority%not on the design scale%',0) AS sparse,
-       EXISTS(SELECT 1 FROM events e WHERE e.task_id=t.id AND kind='claimed') AS claimed
-FROM tasks t WHERE id IN (28171,28513,28740,28856,28870) ORDER BY id
+       EXISTS(SELECT 1 FROM events e WHERE e.task_id=t.id AND kind='claimed') AS claimed,
+       CASE WHEN json_valid(ready_condition)
+            THEN json_extract(ready_condition, '$.kind')='external' END AS external_wait,
+       EXISTS(SELECT 1 FROM leases l WHERE l.task_id=t.id) AS leased,
+       (SELECT max(id) FROM events e WHERE e.task_id=t.id AND kind='claimed') AS last_claim,
+       (SELECT max(id) FROM events e WHERE e.task_id=t.id AND kind='blocked') AS last_block
+FROM tasks t WHERE id IN (28171,28513,28740,28856,28870)
+   OR (status='blocked' AND priority BETWEEN 1 AND 999
+       AND instr(last_error,'quarantined by claim path')=1
+       AND instr(last_error,'packet.priority')>0
+       AND instr(last_error,'not on the design scale')>0)
+ORDER BY id LIMIT 100
 """
 # Correlate each release to subsequent claims and rejections. An earlier
 # claim is not evidence that the current serving build accepts priority 15.
@@ -211,7 +221,8 @@ def main(argv=None):
             raise parity.ParityError(f"{labels.get(sql, 'unknown')}: {exc}") from None
 
     if plane == "d1":
-        print("incident_tasks", json.dumps(read(TASKS)))
+        for task in read(TASKS):
+            print("incident_task", json.dumps(task))
         for event in read(TRANSITIONS):
             print("incident_event", json.dumps(event))
         print("drain_cursors", json.dumps(read(DRAIN)))
