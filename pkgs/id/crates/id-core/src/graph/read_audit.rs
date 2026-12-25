@@ -130,12 +130,16 @@ impl ReadAudit {
 
     /// The entries made under `grant`, oldest first.
     pub fn for_grant<'a>(&'a self, grant: &'a [u8; 32]) -> impl Iterator<Item = &'a ReadEntry> {
-        self.entries.iter().filter(move |entry| &entry.grant == grant)
+        self.entries
+            .iter()
+            .filter(move |entry| &entry.grant == grant)
     }
 
     /// The entries made by `holder`, under any grant, oldest first.
     pub fn for_holder<'a>(&'a self, holder: &'a [u8; 32]) -> impl Iterator<Item = &'a ReadEntry> {
-        self.entries.iter().filter(move |entry| &entry.holder == holder)
+        self.entries
+            .iter()
+            .filter(move |entry| &entry.holder == holder)
     }
 
     /// What `grant` read, grouped by host and pair, in the order each group was first read.
@@ -330,7 +334,11 @@ mod tests {
         };
         assert_eq!(audited, plain, "auditing changes no answer");
         assert_eq!(audit.len(), plain.lookups);
-        assert!(audit.entries().all(|e| e.journal_seq == 41 && e.host == "host-a"));
+        assert!(
+            audit
+                .entries()
+                .all(|e| e.journal_seq == 41 && e.host == "host-a")
+        );
         let follows = audit
             .entries()
             .find(|e| e.subject == t("alice") && e.predicate == t("follows"))
@@ -345,7 +353,7 @@ mod tests {
         let mut audit = ReadAudit::default();
         {
             let source = AuditedSource::new(&store, GRANT, HOLDER, "host-a", &mut audit);
-            resolve(&request(), &source);
+            let _ = resolve(&request(), &source);
         }
         let exercised = audit.exercised(&GRANT);
         assert_eq!(exercised.len(), 1);
@@ -396,7 +404,7 @@ mod tests {
         audit.record(entry(GRANT, 3));
         assert_eq!(audit.forget_grant(&GRANT), 2);
         assert_eq!(audit.len(), 1);
-        assert!(audit.exercised(&GRANT).is_empty());
+        assert_eq!(audit.exercised(&GRANT), Vec::new());
         assert_eq!(audit.evicted(), 0);
     }
 }

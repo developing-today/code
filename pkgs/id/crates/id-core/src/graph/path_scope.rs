@@ -214,7 +214,10 @@ mod tests {
         .unwrap()
     }
 
-    fn scoped(store: &Store, hidden: HiddenHops) -> (super::super::path_set::PathSetResponse, Vec<OpaqueStub>) {
+    fn scoped(
+        store: &Store,
+        hidden: HiddenHops,
+    ) -> (super::super::path_set::PathSetResponse, Vec<OpaqueStub>) {
         let policy = open_only();
         let source = ScopedSource::new(store, &policy, hidden);
         let response = resolve(&request(), &source);
@@ -233,7 +236,10 @@ mod tests {
         ]);
         let (a, stubs_a) = scoped(&public, HiddenHops::Invisible);
         let (b, stubs_b) = scoped(&private, HiddenHops::Invisible);
-        assert_eq!(a, b, "the response, lookups included, must not depend on denied graphs");
+        assert_eq!(
+            a, b,
+            "the response, lookups included, must not depend on denied graphs"
+        );
         assert!(stubs_a.is_empty() && stubs_b.is_empty());
         assert_eq!(
             b.outcomes[0],
@@ -256,13 +262,13 @@ mod tests {
         let (a, _) = scoped(&public, HiddenHops::Invisible);
         let (b, _) = scoped(&private, HiddenHops::Invisible);
         assert_eq!(a, b);
-        assert!(!b
-            .outcomes
-            .iter()
-            .any(|o| *o == PathOutcome::Failed(PathFailure::FanOut)));
+        assert!(!b.outcomes.contains(&PathOutcome::Failed(PathFailure::FanOut)));
 
         let open = Policy(BTreeSet::from([OPEN, SECRET]));
-        let unscoped = resolve(&request(), &ScopedSource::new(&private, &open, HiddenHops::Invisible));
+        let unscoped = resolve(
+            &request(),
+            &ScopedSource::new(&private, &open, HiddenHops::Invisible),
+        );
         assert_eq!(
             unscoped.outcomes[1],
             PathOutcome::Failed(PathFailure::FanOut),
@@ -294,7 +300,10 @@ mod tests {
     fn a_reader_of_every_graph_sees_what_an_unscoped_read_sees() {
         let private = public_world().with(&[("alice", "follows", "mallory", SECRET)]);
         let all = Policy(BTreeSet::from([OPEN, SECRET]));
-        let scoped = resolve(&request(), &ScopedSource::new(&private, &all, HiddenHops::Invisible));
+        let scoped = resolve(
+            &request(),
+            &ScopedSource::new(&private, &all, HiddenHops::Invisible),
+        );
         assert_eq!(
             scoped.outcomes[1],
             PathOutcome::Values(vec![t("bob"), t("mallory")])

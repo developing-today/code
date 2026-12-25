@@ -27,8 +27,8 @@ use id_events::groups::policy::{
 };
 use id_events::groups::{Body, Delegate, GroupView, Key, MemberOp, Outcome, Projection};
 use id_groups::groups::actions::{Action, NewGroup};
-use id_groups::groups::log::{FILE_NAME, GroupLog, hash_from_hex, key_from_hex};
 use id_groups::groups::churn::{GroupStatus, readd_times};
+use id_groups::groups::log::{FILE_NAME, GroupLog, hash_from_hex, key_from_hex};
 
 /// The log a command reads and appends to: `--groups-log`, or the default file in the data directory.
 pub(crate) fn log_path(path: Option<PathBuf>) -> PathBuf {
@@ -251,8 +251,7 @@ fn evaluate_group(
     let readds = readd_times(projection, log.events(), group);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+        .map_or(0, |d| d.as_secs());
     let status = GroupStatus::at(members, &readds, now);
     (status.tier, status.readds, status.message())
 }

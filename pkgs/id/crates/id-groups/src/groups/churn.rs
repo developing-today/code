@@ -160,7 +160,7 @@ mod tests {
         let mut log = GroupLog::open(&dir.path().join("groups.jsonl")).unwrap();
         let group = group_with_two_members(&mut log);
         log.device_add(OWNER, group, DEVICE, Role::Read).unwrap();
-        assert!(times(&log, &group).is_empty(), "first authorization");
+        assert_eq!(times(&log, &group), Vec::<u64>::new(), "first authorization");
         for cycle in 1..=3 {
             log.device_revoke(OWNER, group, DEVICE).unwrap();
             log.device_add(OWNER, group, DEVICE, Role::Read).unwrap();
@@ -179,7 +179,7 @@ mod tests {
         log.device_add(OTHER, group, DEVICE, Role::Read).unwrap();
         log.device_revoke(OWNER, group, DEVICE).unwrap();
         log.device_add(OWNER, group, DEVICE, Role::Read).unwrap();
-        assert!(times(&log, &group).is_empty());
+        assert_eq!(times(&log, &group), Vec::<u64>::new());
     }
 
     #[test]
@@ -191,7 +191,7 @@ mod tests {
         log.device_add(OWNER, other, DEVICE, Role::Read).unwrap();
         log.device_revoke(OWNER, other, DEVICE).unwrap();
         log.device_add(OWNER, other, DEVICE, Role::Read).unwrap();
-        assert!(times(&log, &group).is_empty());
+        assert_eq!(times(&log, &group), Vec::<u64>::new());
         assert_eq!(times(&log, &other).len(), 1);
     }
 
@@ -229,6 +229,9 @@ mod tests {
         let message = status.message().unwrap();
         assert!(message.contains("reached 128 members"), "{message}");
         assert!(message.contains("4 device re-adds"), "{message}");
-        assert_eq!(GroupStatus::at(130, &[], now), GroupStatus::at(130, &[], now));
+        assert_eq!(
+            GroupStatus::at(130, &[], now),
+            GroupStatus::at(130, &[], now)
+        );
     }
 }

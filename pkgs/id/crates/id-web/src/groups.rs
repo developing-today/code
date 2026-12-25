@@ -155,7 +155,12 @@ fn render_group_churn(status: &GroupStatus) -> String {
     if status.churn() {
         line.push_str(&format!(
             " Warning: {}.",
-            html_escape(&Warning::Churn { readds: status.readds }.message())
+            html_escape(
+                &Warning::Churn {
+                    readds: status.readds
+                }
+                .message()
+            )
         ));
     }
     line.push_str("</p>");
@@ -263,8 +268,7 @@ pub async fn groups_page_handler(State(state): State<AppState>) -> Response {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
-    let read = read_events(&path)
-        .and_then(|events| Ok((fold(&events)?, events)));
+    let read = read_events(&path).and_then(|events| Ok((fold(&events)?, events)));
     match read {
         Ok((projection, events)) => {
             let content = render_groups_at(&projection, &events, now);
@@ -534,7 +538,10 @@ mod tests {
         let now = events.last().unwrap().at.unwrap();
         let projection = fold(&events).unwrap();
         let html = render_groups_at(&projection, &events, now);
-        assert!(!html.contains("re-adds"), "a first add is no re-add: {html}");
+        assert!(
+            !html.contains("re-adds"),
+            "a first add is no re-add: {html}"
+        );
 
         for _ in 0..4 {
             log.device_revoke(OWNER, group, device).unwrap();
