@@ -24,6 +24,10 @@ class DatabaseNameContractTests(unittest.TestCase):
     def test_readme_names_live_plane_and_backup_copy_separately(self):
         readme = _normalized(ROOT / "infra" / "fleet-queue-backup" / "README.md")
         self.assertTrue("live queue database is D1 `fleet-queue`" in readme)
+        self.assertTrue("c17186b0-e27f-4b0b-9429-54c1ecf2f4fb" in readme)
+        self.assertTrue(
+            "d1-gateway.developing-today.workers.dev/db/fleet-queue" in readme
+        )
         self.assertTrue("former live Turso `fleet-queue`" in readme)
         self.assertTrue("separate backup D1 database is `fleet-queue-backup`" in readme)
         self.assertTrue("was deleted on 2026-12-24" in readme)
@@ -41,7 +45,10 @@ class DatabaseNameContractTests(unittest.TestCase):
         self.assertTrue("former live Turso `fleet-queue` database" in runbook)
         self.assertTrue("was deleted on 2026-12-24" in runbook)
         self.assertTrue("restore into a fresh D1" in runbook)
-        self.assertFalse("re-enable the Turso export timer" in runbook)
+        self.assertFalse(
+            "Rollback is conditional on the queue itself being deliberately returned"
+            in runbook
+        )
 
     def test_schedule_registry_labels_export_source_and_backup_database(self):
         registry = _normalized(ROOT / "doc" / "fleet-schedule-registry.md")
@@ -54,9 +61,12 @@ class DatabaseNameContractTests(unittest.TestCase):
 
     def test_historical_turso_runbook_discloses_current_d1_state(self):
         cutover = _normalized(ROOT / "doc" / "fleet" / "queue-turso-cutover.md")
-        self.assertTrue("Historical Turso cutover record" in cutover)
-        self.assertTrue("D1 `fleet-queue` is the live queue source" in cutover)
-        self.assertTrue("former Turso `fleet-queue` database was deleted on 2026-12-24" in cutover)
+        self.assertTrue("historical Turso cutover record" in cutover)
+        self.assertTrue("The live queue source is now D1 `fleet-queue`" in cutover)
+        self.assertTrue(
+            "former live Turso `fleet-queue` database was deleted on 2026-12-24"
+            in cutover
+        )
 
 
 if __name__ == "__main__":

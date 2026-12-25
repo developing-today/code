@@ -157,22 +157,22 @@ Turso-to-D1 timer is retired. Do not export the stale Turso queue into
 the backup: it would replace the current backup with an older task
 snapshot and a divergent events stream.
 
-The cutover is active on the laptop: the D1 timer is enabled, the
-Turso timer is disabled, and the 2026-12-11 scheduled export completed
-with read-back counts matching (40 tables / 883,923 rows, exported at
+The live source is D1 `fleet-queue`. The former live Turso `fleet-queue`
+database was deleted on 2026-12-24. The 2026-12-11 scheduled export
+completed with read-back counts matching (40 tables / 883,923 rows, exported at
 2026-12-11T08:17:13Z). A scratch restore drill also passed on
 2026-12-11 against the prior backup record (39 tables / 912,498 rows).
 Check the latest wrapper record and meta row before relying on freshness;
 these dated counts are evidence of those runs, not a promise about later
-runs.
+runs or current timer status.
 
-Rollback is conditional on the queue itself being deliberately returned
-to the former live Turso store: disable the D1 export timer, then
-re-enable the Turso export timer only after confirming Turso is current
-and authoritative. The backup format is identical either way (same dump
-builder and meta table), so no data migration rides on the timer flip.
-Update `doc/fleet-schedule-registry.md` in the same pass as any timer
-change.
+The former live Turso store was deleted on 2026-12-24, so rollback to
+that queue is no longer available. If the live D1 plane is lost, restore
+from the D1 backup into a fresh D1 database, verify it, and then point
+the hosted queue door at the restored database as described below. The
+separate Turso backup home is a backup target, never the old live queue.
+Record any timer change in `doc/fleet-schedule-registry.md` in the same
+pass.
 
 **Restore drill against the D1 plane** (the CF-3 acceptance drill;
 also the disaster path if the live D1 plane is lost — restore into
