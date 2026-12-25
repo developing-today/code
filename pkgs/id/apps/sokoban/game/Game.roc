@@ -18,7 +18,20 @@ import lib.RocText
 ##
 ## Every command is a pure transition. An illegal command (a step into a
 ## wall, a push against a wall or another crate, nothing to undo, or a step
-## after the episode is cleared) returns the state unchanged.
+## after the episode is cleared or given up) is free: moves, pushes and
+## history are unchanged, and `notice` says why it was refused. Button
+## labels work exactly as typed, case-insensitively and with or without
+## their brackets; every alias is canonicalised before it reaches the
+## history tape, so snapshots only ever hold `u`/`d`/`l`/`r`, `undo`,
+## `restart`, `episode <k>`, `hint`, `giveup` and `next`.
+##
+## Legacy direction letters win their collisions: `d` is down and `l` is
+## left (the `u`/`d`/`l`/`r` run scheme), so WASD contributes W/A/S and
+## vim contributes H/J/K, with Right/`>` for right. `hint` is capped at
+## three per episode and each hint (and each undo) costs grade points;
+## hints and undos survive a reset of the same episode so neither can be
+## farmed away. `give up` loses the episode; `next` then (or after a
+## clear) advances, wrapping from the last episode back to the first.
 
 Level : { name : Str, rows : List(Str) }
 
@@ -39,6 +52,10 @@ Model : {
     history : List(Str),
     best : List(U64),
     won : Bool,
+    lost : Bool,
+    hints : U64,
+    undos : U64,
+    notice : Str,
     inspect : Str,
 }
 
@@ -102,6 +119,10 @@ init = |seed| {
         history: [],
         best: List.repeat(0, episode_count),
         won: Bool.False,
+        lost: Bool.False,
+        hints: 0,
+        undos: 0,
+        notice: "",
         inspect: "",
     }
     board(blank, seed % episode_count)
@@ -130,6 +151,10 @@ board = |model, ep| {
         pushes: 0,
         undo: [],
         won: Bool.False,
+        lost: Bool.False,
+        hints: 0,
+        undos: 0,
+        notice: "",
         inspect: "",
     }
 }
@@ -170,42 +195,124 @@ blocked = |model, pos, dir| match neighbor(model, pos, dir) {
 on_goals : Model -> U64
 on_goals = |model| List.len(List.keep_if(model.boxes, |b| is_goal(model, b)))
 
-## A crate off its goal with walls on two touching sides can never move.
+## A crate off its goal with walls on two touching sides can never move,
+## and neither can a crate locked in a solid 2x2 block of walls and crates
+## with any crate in the block off its goal.
 deadlocked : Model -> Bool
-deadlocked = |model| !(List.all(model.boxes, |b| {
-    cornered = (blocked(model, b, "u") or blocked(model, b, "d")) and (blocked(model, b, "l") or blocked(model, b, "r"))
-    is_goal(model, b) or !cornered
-}))
+deadlocked = |model| {
+    cornered = !(List.all(model.boxes, |b| {
+        corner = (blocked(model, b, "u") or blocked(model, b, "d")) and (blocked(model, b, "l") or blocked(model, b, "r"))
+        is_goal(model, b) or !corner
+    }))
+    solid = |pos| is_wall(model, pos) or List.contains(model.boxes, pos)
+    blocked_block = List.any(RocList.range(0, model.width * model.height), |i| {
+        x = i % model.width
+        y = i / model.width
+        cells = [i, i + 1, i + model.width, i + model.width + 1]
+        x + 1 < model.width and y + 1 < model.height and List.all(cells, solid) and List.any(cells, |c| List.contains(model.boxes, c) and !(is_goal(model, c)))
+    })
+    cornered or blocked_block
+}
+
+## A crate off its goal already hugging a wall: one careless push from a
+## corner, so the view flags it before it is fatal.
+wall_hug : Model -> Bool
+wall_hug = |model| List.any(model.boxes, |b| !(is_goal(model, b)) and (blocked(model, b, "u") or blocked(model, b, "d") or blocked(model, b, "l") or blocked(model, b, "r")))
 
 ## ---- moves -------------------------------------------------------------------
 
+## Refuse a command for free, saying why. Moves, pushes, board and
+## history are untouched; only the notice (and any trace/graph overlay)
+## changes.
+reject : Model, Str -> Model
+reject = |model, message| { ..model, notice: message, inspect: "" }
+
+dir_word : Str -> Str
+dir_word = |dir| if dir == "u" { "Up" } else if dir == "d" { "Down" } else if dir == "l" { "Left" } else { "Right" }
+
+## Every typed direction alias, canonicalised to one tape letter. `d`
+## stays down and `l` stays left (legacy runs); WASD adds w/a/s, vim
+## adds h/j/k, and `>`/Right covers right.
+dir_alias : Str -> Str
+dir_alias = |word|
+    if List.contains(["u", "up", "w", "k", "^", "north", "n", "arrowup", "↑"], word) {
+        "u"
+    } else if List.contains(["d", "down", "s", "j", "v", "south", "arrowdown", "↓"], word) {
+        "d"
+    } else if List.contains(["l", "left", "a", "h", "<", "west", "arrowleft", "←"], word) {
+        "l"
+    } else if List.contains(["r", "right", ">", "east", "e", "arrowright", "→"], word) {
+        "r"
+    } else {
+        ""
+    }
+
+## Strip button brackets and trailing punctuation from one typed word,
+## so `[Give Up]`, `(undo)` and `Hint!` all mean what the button says.
+strip_token : Str -> Str
+strip_token = |word| {
+    kept = List.keep_if(Str.to_utf8(word), |b| !(List.contains([91, 93, 40, 41, 44, 46, 33, 59, 58], b)))
+    RocText.lowercase(Str.from_utf8(kept) ?? "")
+}
+
+help_text : Str
+help_text = "Commands: Up/Left/Down/Right or u/d/l/r (runs like uurd, or words in a row), Undo, Reset, Hint (max 3), Give Up, Next (after a clear or give-up), episode <1-7>, new <seed>, trace, graph. Brackets and case do not matter."
+
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
-    args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
-    command = RocText.lowercase(List.get(args, 0) ?? "")
-    if command == "" {
-        model
+    trimmed = Str.trim(raw)
+    args = List.keep_if(List.map(List.keep_if(Str.split_on(trimmed, " "), |part| part != ""), strip_token), |part| part != "")
+    command = List.get(args, 0) ?? ""
+    single = List.len(args) == 1
+    if trimmed == "" {
+        reject(model, "Nothing typed. ${help_text}")
     } else if Str.contains(raw, "{") {
         update_pointer(model, raw)
-    } else if List.len(args) == 1 and command == "trace" {
-        { ..model, inspect: if model.inspect == "trace" { "" } else { "trace" } }
-    } else if List.len(args) == 1 and command == "graph" {
-        { ..model, inspect: if model.inspect == "graph" { "" } else { "graph" } }
-    } else if command == "new" and List.len(args) == 2 {
-        match U64.from_str(List.get(args, 1) ?? "") {
-            Ok(seed) => init(seed)
-            Err(_) => model
+    } else if trimmed == "\u(1b)[A" or trimmed == "\u(1b)[B" or trimmed == "\u(1b)[C" or trimmed == "\u(1b)[D" {
+        apply(model, if trimmed == "\u(1b)[A" { "u" } else if trimmed == "\u(1b)[B" { "d" } else if trimmed == "\u(1b)[D" { "l" } else { "r" })
+    } else if single and command == "trace" {
+        { ..model, notice: "", inspect: if model.inspect == "trace" { "" } else { "trace" } }
+    } else if single and command == "graph" {
+        { ..model, notice: "", inspect: if model.inspect == "graph" { "" } else { "graph" } }
+    } else if single and (command == "help" or command == "?") {
+        reject(model, help_text)
+    } else if command == "new" {
+        if List.len(args) != 2 {
+            reject(model, "Usage: new <seed> starts a fresh session (best scores cleared). Nothing changed.")
+        } else {
+            match U64.from_str(List.get(args, 1) ?? "") {
+                Ok(seed) => { ..init(seed), notice: "New session, seed ${seed.to_str()}: episode ${((seed % episode_count) + 1).to_str()}. Best scores cleared." }
+                Err(_) => reject(model, "new needs a whole-number seed, not '${List.get(args, 1) ?? ""}'. Nothing changed.")
+            }
         }
-    } else if List.len(args) == 1 and (command == "next" or command == "x") and model.won and model.episode + 1 < episode_count {
-        apply(model, "episode ${(model.episode + 2).to_str()}")
-    } else if List.len(args) == 1 and (command == "up" or command == "down" or command == "left" or command == "right" or command == "w" or command == "a" or command == "s") {
-        apply(model, if command == "up" or command == "w" { "u" } else if command == "down" or command == "s" { "d" } else if command == "left" or command == "a" { "l" } else { "r" })
-    } else if raw == "\u(1b)[A" or raw == "\u(1b)[B" or raw == "\u(1b)[C" or raw == "\u(1b)[D" {
-        apply(model, if raw == "\u(1b)[A" { "u" } else if raw == "\u(1b)[B" { "d" } else if raw == "\u(1b)[D" { "l" } else { "r" })
-    } else if List.len(args) == 1 and is_run(command) {
+    } else if args == ["give", "up"] or args == ["next", "episode"] {
+        apply(model, if command == "give" { "giveup" } else { "next" })
+    } else if command == "episode" or command == "level" or command == "ep" {
+        if List.len(args) != 2 {
+            reject(model, "Usage: episode <1-${episode_count.to_str()}>. Nothing changed.")
+        } else {
+            apply(model, "episode ${List.get(args, 1) ?? ""}")
+        }
+    } else if single and dir_alias(command) != "" {
+        apply(model, dir_alias(command))
+    } else if single and is_run(command) {
         apply(model, command)
+    } else if single and List.contains(["undo", "back", "takeback"], command) {
+        apply(model, "undo")
+    } else if single and List.contains(["reset", "restart", "retry"], command) {
+        apply(model, "restart")
+    } else if single and command == "hint" {
+        apply(model, "hint")
+    } else if single and List.contains(["giveup", "surrender", "concede", "quit"], command) {
+        apply(model, "giveup")
+    } else if single and List.contains(["next", "continue", "x"], command) {
+        apply(model, "next")
+    } else if !(List.is_empty(args)) and List.all(args, |word| dir_alias(word) != "" or is_run(word)) {
+        apply(model, Str.join_with(List.map(args, |word| if is_run(word) { word } else { dir_alias(word) }), ""))
+    } else if List.contains(["undo", "reset", "restart", "hint", "giveup", "next", "trace", "graph", "help"], command) {
+        reject(model, "'${command}' takes no extra words. Nothing changed. ${help_text}")
     } else {
-        apply(model, Str.join_with(List.map(args, RocText.lowercase), " "))
+        reject(model, "Unknown command '${command}'. Nothing changed. ${help_text}")
     }
 }
 
@@ -216,47 +323,160 @@ is_run = |text| {
     !(List.is_empty(bytes)) and List.all(bytes, |b| b == 117 or b == 100 or b == 108 or b == 114)
 }
 
-## Apply a canonical command and record it, or return the model unchanged.
-## A run of steps applies whole or not at all, and records one letter per
-## step.
+## Par for the current episode, from the recorded solution.
+par_moves : Model -> U64
+par_moves = |model| List.len(Str.to_utf8(List.get(solutions, model.episode) ?? ""))
+
+par_pushes : Model -> U64
+par_pushes = |model| List.get(solution_pushes, model.episode) ?? 0
+
+## Grade a clear by moves and pushes against par, with each hint costing
+## three points and each undo one, so neither can be farmed for a grade.
+grade : Model -> Str
+grade = |model| {
+    score = model.moves + model.pushes + 3 * model.hints + model.undos
+    par = par_moves(model) + par_pushes(model)
+    if score <= par {
+        "S"
+    } else if score <= par + 2 + par / 4 {
+        "A"
+    } else if score <= par + 2 + par / 2 {
+        "B"
+    } else if score <= 2 * par + 4 {
+        "C"
+    } else {
+        "D"
+    }
+}
+
+hint_cap : U64
+hint_cap = 3
+
+## A hint names the next step of the known solution when the board is
+## still on that line; off the line it says so instead of guessing.
+hint_text : Model -> Str
+hint_text = |model| {
+    start = board(model, model.episode)
+    run = letters(List.get(solutions, model.episode) ?? "")
+    found = List.fold(run, { sim: start, answer: "" }, |acc, dir| {
+        answer = if acc.answer == "" and acc.sim.player == model.player and acc.sim.boxes == model.boxes { dir } else { acc.answer }
+        next_sim = match step(acc.sim, dir) {
+            Ok(m) => m
+            Err(_) => acc.sim
+        }
+        { sim: next_sim, answer }
+    })
+    if found.answer != "" {
+        "Hint: go ${dir_word(found.answer)} next; you are on the known solution line."
+    } else {
+        off = List.len(model.boxes) - on_goals(model)
+        "Hint: ${off.to_str()} crate(s) still off a goal and you are off the known solution line. Undo or Reset to rejoin it, or push toward the nearest goal; never push a crate into a corner off its goal."
+    }
+}
+
+## Apply a canonical command and record it, or refuse it for free with a
+## notice. A run of steps applies whole or not at all, and records one
+## letter per step.
 apply : Model, Str -> Model
 apply = |model, command| {
     if is_run(command) {
-        letters = List.map(Str.to_utf8(command), |b| if b == 117 { "u" } else if b == 100 { "d" } else if b == 108 { "l" } else { "r" })
-        done = List.fold(letters, Ok(model), |acc, dir| match acc {
-            Ok(m) => step(m, dir)
+        indexed = List.map_with_index(letters(command), |dir, i| { dir, i })
+        done = List.fold(indexed, Ok(model), |acc, entry| match acc {
+            Ok(m) => match step(m, entry.dir) {
+                Ok(next_m) => Ok(next_m)
+                Err(reason) => Err({ at: entry.i, dir: entry.dir, reason })
+            }
             Err(e) => Err(e)
         })
         match done {
             Ok(m) => { ..m, inspect: "" }
-            Err(_) => model
+            Err(e) => reject(model, if List.len(indexed) == 1 {
+                "Not applied: ${dir_word(e.dir)} ${e.reason}. Nothing changed."
+            } else {
+                "Run not applied: step ${(e.at + 1).to_str()} (${dir_word(e.dir)}) ${e.reason}. No steps were taken."
+            })
         }
     } else if command == "undo" {
-        match List.last(model.undo) {
-            Ok(prev) => {
-                if model.won {
-                    model
-                } else {
-                    {
-                        ..model,
-                        player: prev.player,
-                        boxes: prev.boxes,
-                        moves: prev.moves,
-                        pushes: prev.pushes,
-                        undo: List.drop_last(model.undo, 1),
-                        history: List.append(model.history, "undo"),
-                        inspect: "",
-                    }
+        if model.won {
+            reject(model, "Episode already cleared; Undo is closed. Next, or Reset to beat your best.")
+        } else if model.lost {
+            reject(model, "Episode already lost; Undo is closed. Next, or Reset to try it again.")
+        } else {
+            match List.last(model.undo) {
+                Ok(prev) => {
+                    ..model,
+                    player: prev.player,
+                    boxes: prev.boxes,
+                    moves: prev.moves,
+                    pushes: prev.pushes,
+                    undo: List.drop_last(model.undo, 1),
+                    undos: model.undos + 1,
+                    history: List.append(model.history, "undo"),
+                    notice: "Undid one step (undo ${(model.undos + 1).to_str()}; each undo costs a grade point). Moves ${prev.moves.to_str()}.",
+                    inspect: "",
                 }
+                Err(_) => reject(model, "Nothing to undo yet. Nothing changed.")
             }
-            Err(_) => model
         }
     } else if command == "restart" {
-        if model.moves == 0 and List.is_empty(model.undo) {
-            model
+        if model.moves == 0 and List.is_empty(model.undo) and model.hints == 0 and model.undos == 0 and !(model.won) and !(model.lost) {
+            reject(model, "Already at the start of episode ${(model.episode + 1).to_str()}; Reset changed nothing.")
         } else {
             fresh = board(model, model.episode)
-            { ..fresh, history: List.append(model.history, "restart"), inspect: "" }
+            {
+                ..fresh,
+                hints: model.hints,
+                undos: model.undos,
+                history: List.append(model.history, "restart"),
+                notice: "Reset episode ${(model.episode + 1).to_str()} ${episode_name(model.episode)}: level, seed and best kept; hints and undos kept for grading.",
+                inspect: "",
+            }
+        }
+    } else if command == "hint" {
+        if model.won {
+            reject(model, "Episode already cleared; no hint needed. Next or Reset.")
+        } else if model.lost {
+            reject(model, "Episode already lost; hints are closed. Next or Reset.")
+        } else if deadlocked(model) {
+            reject(model, "No hint can save a cornered crate. Undo or Reset (free to ask; this cost no hint).")
+        } else if model.hints >= hint_cap {
+            reject(model, "Hints exhausted (${hint_cap.to_str()}/${hint_cap.to_str()} this episode). Nothing changed.")
+        } else {
+            {
+                ..model,
+                hints: model.hints + 1,
+                history: List.append(model.history, "hint"),
+                notice: "${hint_text(model)} (Hint ${(model.hints + 1).to_str()}/${hint_cap.to_str()}; each hint costs three grade points.)",
+                inspect: "",
+            }
+        }
+    } else if command == "giveup" {
+        if model.won {
+            reject(model, "Episode already cleared; nothing to give up. Next or Reset.")
+        } else if model.lost {
+            reject(model, "Episode already lost. Next, or Reset to try it again.")
+        } else {
+            {
+                ..model,
+                lost: Bool.True,
+                history: List.append(model.history, "giveup"),
+                notice: "EPISODE LOST: gave up on episode ${(model.episode + 1).to_str()} after ${model.moves.to_str()} moves and ${model.pushes.to_str()} pushes. Next for the next episode, or Reset to retry this one.",
+                inspect: "",
+            }
+        }
+    } else if command == "next" {
+        if !(model.won) and !(model.lost) {
+            reject(model, "Next unlocks after a clear or a give-up; episode ${(model.episode + 1).to_str()} is still in play. Nothing changed.")
+        } else {
+            target = if model.episode + 1 < episode_count { model.episode + 1 } else { 0 }
+            fresh = board(model, target)
+            wrapped = if target == 0 { " That was the last episode, so play wraps to the first." } else { "" }
+            {
+                ..fresh,
+                history: List.append(model.history, "next"),
+                notice: "Next: episode ${(target + 1).to_str()}/${episode_count.to_str()} ${episode_name(target)}.${wrapped} Best scores kept.",
+                inspect: "",
+            }
         }
     } else {
         args = Str.split_on(command, " ")
@@ -264,15 +484,22 @@ apply = |model, command| {
             match U64.from_str(List.get(args, 1) ?? "") {
                 Ok(k) => {
                     if k < 1 or k > episode_count {
-                        model
-                    } else if k - 1 == model.episode and model.moves == 0 and List.is_empty(model.undo) {
-                        model
+                        reject(model, "Episodes run 1-${episode_count.to_str()}; there is no episode ${k.to_str()}. Nothing changed.")
+                    } else if k - 1 == model.episode and model.moves == 0 and List.is_empty(model.undo) and !(model.lost) {
+                        reject(model, "Already at the start of episode ${k.to_str()}. Nothing changed.")
                     } else {
                         fresh = board(model, k - 1)
-                        { ..fresh, history: List.append(model.history, "episode ${k.to_str()}"), inspect: "" }
+                        {
+                            ..fresh,
+                            hints: if k - 1 == model.episode { model.hints } else { 0 },
+                            undos: if k - 1 == model.episode { model.undos } else { 0 },
+                            history: List.append(model.history, "episode ${k.to_str()}"),
+                            notice: "Episode ${k.to_str()}/${episode_count.to_str()} ${episode_name(k - 1)}. Best scores kept.",
+                            inspect: "",
+                        }
                     }
                 }
-                Err(_) => model
+                Err(_) => reject(model, "episode needs a number 1-${episode_count.to_str()}, not '${List.get(args, 1) ?? ""}'. Nothing changed.")
             }
         } else {
             model
@@ -281,32 +508,37 @@ apply = |model, command| {
 }
 
 ## One step of the player, pushing a crate when there is room behind it.
-step : Model, Str -> Try(Model, [Illegal])
+## A refusal names what blocks the step.
+step : Model, Str -> Try(Model, Str)
 step = |model, dir| {
     if model.won {
-        Err(Illegal)
+        Err("is refused: the episode is already cleared (Next or Reset)")
+    } else if model.lost {
+        Err("is refused: the episode is already lost (Next or Reset)")
     } else {
         match neighbor(model, model.player, dir) {
             Ok(next) => {
                 if is_wall(model, next) {
-                    Err(Illegal)
+                    Err("is blocked by a wall")
                 } else if List.contains(model.boxes, next) {
                     match neighbor(model, next, dir) {
                         Ok(beyond) => {
-                            if is_wall(model, beyond) or List.contains(model.boxes, beyond) {
-                                Err(Illegal)
+                            if is_wall(model, beyond) {
+                                Err("cannot push: a wall is behind the crate")
+                            } else if List.contains(model.boxes, beyond) {
+                                Err("cannot push: another crate is behind it")
                             } else {
                                 boxes = List.map(model.boxes, |b| if b == next { beyond } else { b })
                                 Ok(moved(model, dir, next, boxes, model.pushes + 1))
                             }
                         }
-                        Err(_) => Err(Illegal)
+                        Err(_) => Err("cannot push: the edge of the warehouse is behind the crate")
                     }
                 } else {
                     Ok(moved(model, dir, next, model.boxes, model.pushes))
                 }
             }
-            Err(_) => Err(Illegal)
+            Err(_) => Err("is blocked by the edge of the warehouse")
         }
     }
 }
@@ -315,18 +547,27 @@ moved : Model, Str, U64, List(U64), U64 -> Model
 moved = |model, dir, player, boxes, pushes| {
     prev = { player: model.player, boxes: model.boxes, moves: model.moves, pushes: model.pushes }
     moves = model.moves + 1
-    next = { ..model, player, boxes, moves, pushes, undo: List.append(model.undo, prev), history: List.append(model.history, dir), inspect: "" }
-    won = List.all(boxes, |b| is_goal(next, b))
+    stepped = { ..model, player, boxes, moves, pushes, undo: List.append(model.undo, prev), history: List.append(model.history, dir), inspect: "" }
+    won = List.all(boxes, |b| is_goal(stepped, b))
+    base = if pushes > model.pushes {
+        "Pushed a crate ${dir_word(dir)}: ${on_goals(stepped).to_str()}/${List.len(boxes).to_str()} crates on goals."
+    } else {
+        "Moved ${dir_word(dir)}."
+    }
     if won {
         old = List.get(model.best, model.episode) ?? 0
         record = if old == 0 or moves < old { moves } else { old }
-        { ..next, won, best: set_u64(model.best, model.episode, record) }
+        cleared = { ..stepped, won, best: set_u64(model.best, model.episode, record) }
+        { ..cleared, notice: "EPISODE CLEARED in ${moves.to_str()} moves and ${pushes.to_str()} pushes (par ${par_moves(model).to_str()}/${par_pushes(model).to_str()}). Grade ${grade(cleared)}. Next for the next episode, or Reset to beat your best." }
+    } else if deadlocked(stepped) {
+        { ..stepped, notice: "${base} DANGER: a crate is now cornered off its goal and can never move again. Undo or Reset, or Give Up." }
     } else {
-        next
+        { ..stepped, notice: base }
     }
 }
 
-## A click on a cell next to the player steps toward it.
+## A click on a cell next to the player steps toward it; any other click
+## is refused for free, saying why.
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
@@ -334,17 +575,19 @@ update_pointer = |model, raw| match RocJson.decode(raw) {
         valid = tap.release and tap.is_click and tap.button == "primary"
         x = tap.x
         y = tap.y
-        if !valid or x >= model.width or y >= model.height {
-            model
+        if !valid {
+            reject(model, "Ignored that pointer event; click a cell next to the player to step there.")
+        } else if x >= model.width or y >= model.height {
+            reject(model, "That click is outside the warehouse. Nothing changed.")
         } else {
             target = y * model.width + x
             match List.find_first(["u", "d", "l", "r"], |dir| neighbor(model, model.player, dir) == Ok(target)) {
                 Ok(dir) => apply(model, dir)
-                Err(_) => model
+                Err(_) => reject(model, "Too far: click a cell directly next to the player (@) to step there. Nothing changed.")
             }
         }
     }
-    Err(_) => model
+    Err(_) => reject(model, "Ignored malformed pointer input. Nothing changed.")
 }
 
 ## ---- replay overlay & graph export ---------------------------------------------
@@ -363,7 +606,7 @@ close_attempt = |m, num, frames, tick, fallback_cause| {
     outcome = if m.won {
         Cleared
     } else {
-        cause = if deadlocked(m) { "deadlock" } else { fallback_cause }
+        cause = if m.lost { "giveup" } else if deadlocked(m) { "deadlock" } else { fallback_cause }
         Failed({
             tick: tick,
             x: U64.to_i64_wrap(m.player % m.width),
@@ -394,7 +637,7 @@ build_timeline = |model| {
     done = List.fold(model.history, acc0, |acc, cmd| {
         if cmd == "restart" {
             finished = close_attempt(acc.sim, acc.attempt_num, acc.frames, acc.tick, "restart")
-            next_sim = board(acc.sim, acc.sim.episode)
+            next_sim = apply(acc.sim, "restart")
             {
                 sim: next_sim,
                 timeline: Overlay.add_attempt(acc.timeline, finished),
@@ -402,7 +645,7 @@ build_timeline = |model| {
                 tick: 0,
                 frames: [frame_of(next_sim, 0, "spawn")],
             }
-        } else if Str.starts_with(cmd, "episode ") {
+        } else if Str.starts_with(cmd, "episode ") or cmd == "next" {
             finished = close_attempt(acc.sim, acc.attempt_num, acc.frames, acc.tick, "episode_change")
             next_sim = apply(acc.sim, cmd)
             {
@@ -416,7 +659,9 @@ build_timeline = |model| {
             next_sim = apply(acc.sim, cmd)
             next_tick = acc.tick + 1
             state =
-                if cmd == "undo" { "undo" }
+                if cmd == "hint" { "hint" }
+                else if cmd == "giveup" { "gave_up" }
+                else if cmd == "undo" { "undo" }
                 else if next_sim.won { "cleared" }
                 else if deadlocked(next_sim) { "deadlock" }
                 else if next_sim.pushes > acc.sim.pushes { "push" }
@@ -447,6 +692,8 @@ graph_records_json = |model| {
         IntProperty("$0", "episode", U64.to_i64_wrap(model.episode + 1)),
         IntProperty("$0", "seed", U64.to_i64_wrap(model.seed)),
         BoolProperty("$0", "won", model.won),
+        BoolProperty("$0", "lost", model.lost),
+        IntProperty("$0", "hints", U64.to_i64_wrap(model.hints)),
         Link("$0", "produced_by", "sokoban", "attempt-trace", Bool.False),
     ]
     match Graph.plan(ops) {
@@ -482,6 +729,24 @@ episode_name = |ep| (List.get(episodes, ep) ?? { name: "", rows: [] }).name
 best_text : U64 -> Str
 best_text = |v| if v == 0 { "-" } else { v.to_str() }
 
+## State-aware button row: every label works exactly as typed, and only
+## buttons that can do something now are shown.
+buttons : Model -> Str
+buttons = |model| {
+    labels =
+        if model.won or model.lost {
+            ["[Next]", "[Reset]"]
+        } else if deadlocked(model) {
+            ["[Undo]", "[Reset]", "[Give Up]"]
+        } else {
+            List.concat(
+                List.concat(["[Up]", "[Left]", "[Down]", "[Right]"], if List.is_empty(model.undo) { [] } else { ["[Undo]"] }),
+                List.concat(["[Reset]"], List.concat(if model.hints >= hint_cap { [] } else { ["[Hint]"] }, ["[Give Up]"])),
+            )
+        }
+    "Buttons: ${Str.join_with(labels, " ")}"
+}
+
 view : Model -> Str
 view = |model| {
     if model.inspect == "trace" {
@@ -490,22 +755,31 @@ view = |model| {
         graph_records_json(model)
     } else {
         title = "SOKOBAN episode ${(model.episode + 1).to_str()}/${episode_count.to_str()} ${episode_name(model.episode)} seed=${model.seed.to_str()}"
-        counts = "Moves ${model.moves.to_str()} - pushes ${model.pushes.to_str()} - crates on goals ${on_goals(model).to_str()}/${List.len(model.boxes).to_str()}"
+        counts = "Moves ${model.moves.to_str()} (par ${par_moves(model).to_str()}) - pushes ${model.pushes.to_str()} (par ${par_pushes(model).to_str()}) - crates on goals ${on_goals(model).to_str()}/${List.len(model.boxes).to_str()} - hints ${model.hints.to_str()}/${hint_cap.to_str()} - undos ${model.undos.to_str()}"
         bests = "Best moves: ${Str.join_with(List.map_with_index(model.best, |v, i| "${(i + 1).to_str()}:${best_text(v)}"), " ")}"
+        goal_line = "GOAL: push every crate ($) onto a goal (.) to clear episode ${(model.episode + 1).to_str()}; par is ${par_moves(model).to_str()} moves / ${par_pushes(model).to_str()} pushes, hints and undos cost grade points."
+        danger_line =
+            if deadlocked(model) {
+                "DANGER: a crate is cornered off its goal and can never move again. Undo, Reset, or Give Up."
+            } else if wall_hug(model) {
+                "DANGER: a crate hugs a wall off its goal; one push into a corner makes it immovable forever."
+            } else {
+                "DANGER: crates can only be pushed, never pulled; a crate in a corner off its goal is stuck forever."
+            }
+        next_text = if model.episode + 1 < episode_count { "Next for episode ${(model.episode + 2).to_str()}" } else { "Next wraps to episode 1" }
         status =
             if model.won {
-                if model.episode + 1 < episode_count {
-                    "EPISODE CLEARED in ${model.moves.to_str()} moves! [Next episode] (next) or restart to beat your best."
-                } else {
-                    "EPISODE CLEARED in ${model.moves.to_str()} moves. That was the last episode."
-                }
+                "EPISODE CLEARED in ${model.moves.to_str()} moves and ${model.pushes.to_str()} pushes. Grade ${grade(model)} (par ${par_moves(model).to_str()}/${par_pushes(model).to_str()}, hints ${model.hints.to_str()}, undos ${model.undos.to_str()}). ${next_text}, or Reset to beat your best."
+            } else if model.lost {
+                "EPISODE LOST: gave up after ${model.moves.to_str()} moves and ${model.pushes.to_str()} pushes. ${next_text}, or Reset to retry episode ${(model.episode + 1).to_str()}."
             } else if deadlocked(model) {
-                "Stuck: a crate is pressed into a corner off its goal. Undo or restart."
+                "Stuck: a crate is pressed into a corner off its goal. Undo, Reset, or Give Up."
             } else {
                 "Push every crate ($) onto a goal (.)"
             }
-        help = "Buttons: [^] [<] [v] [>] [Undo] [Restart] [Next]. Keys WASD/arrows/u-d-l-r, click adjacent cell; text: run like uurd, episode <1-${episode_count.to_str()}>, trace, graph, new <seed> (~ terminal)"
-        Str.join_with(List.concat(List.concat([title], grid_rows(model)), [counts, bests, status, help]), "\n")
+        notice_lines = if model.notice == "" { [] } else { ["Notice: ${model.notice}"] }
+        help = "Type a button label (brackets/case optional), u/d/l/r runs like uurd, WASD W/A/S (D is down here; Right or > goes right), vim H/J/K (L is left here), arrows, or click an adjacent cell; also episode <1-${episode_count.to_str()}>, new <seed>, trace, graph (~ terminal)"
+        Str.join_with(List.concat(List.concat(List.concat([title], grid_rows(model)), [counts, bests, goal_line, danger_line, status]), List.concat(notice_lines, [buttons(model), help])), "\n")
     }
 }
 
@@ -542,6 +816,13 @@ records = |model| {
             { key: "on_goals", value: RocJson.Number(on_goals(model).to_str()) },
             { key: "crates", value: RocJson.Number(List.len(model.boxes).to_str()) },
             { key: "deadlock", value: RocJson.Bool(deadlocked(model)) },
+            { key: "lost", value: RocJson.Bool(model.lost) },
+            { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+            { key: "undos", value: RocJson.Number(model.undos.to_str()) },
+            { key: "par_moves", value: RocJson.Number(par_moves(model).to_str()) },
+            { key: "par_pushes", value: RocJson.Number(par_pushes(model).to_str()) },
+            { key: "grade", value: RocJson.String(if model.won { grade(model) } else { "" }) },
+            { key: "notice", value: RocJson.String(model.notice) },
             { key: "best", value: RocJson.Array(List.map(model.best, |v| RocJson.Number(v.to_str()))) },
             { key: "won", value: RocJson.Bool(model.won) },
             { key: "replay_trace", value: trace_val },
@@ -552,7 +833,7 @@ records = |model| {
                     { key: "app_id", value: RocJson.String("sokoban") },
                     { key: "result_kind", value: RocJson.String("completion") },
                     { key: "players", value: RocJson.Array([RocJson.String("player")]) },
-                    { key: "outcome", value: RocJson.String(if model.won { "won" } else { "in_progress" }) },
+                    { key: "outcome", value: RocJson.String(if model.won { "won" } else if model.lost { "lost" } else { "in_progress" }) },
                     { key: "summary", value: RocJson.String("episode ${(model.episode + 1).to_str()} in ${model.moves.to_str()} moves, ${model.pushes.to_str()} pushes") },
                 ]),
             },
@@ -564,8 +845,12 @@ records = |model| {
 ## ---- snapshot and restore ------------------------------------------------------
 
 ## Canonical complete state: the seed fixes the start, and the history
-## replays every step, undo, restart and episode change. The rest is kept as
-## a check on the replay.
+## replays every step, undo, restart, hint, give-up, next and episode
+## change. The rest is kept as a check on the replay. Pushes, hints, undos
+## and lost are additive version-1 fields: a legacy snapshot without them
+## still restores (hints/undos default to zero, lost to false), while a
+## snapshot that carries them must agree with the replay. A refusal notice
+## is not recorded, so restoring after a refused command drops the notice.
 snapshot : Model -> Str
 snapshot = |model| RocJson.encode_or(
     RocJson.Object([
@@ -575,7 +860,11 @@ snapshot = |model| RocJson.encode_or(
         { key: "episode", value: RocJson.Number((model.episode + 1).to_str()) },
         { key: "rows", value: RocJson.from_strings(grid_rows(model)) },
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
+        { key: "pushes", value: RocJson.Number(model.pushes.to_str()) },
+        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+        { key: "undos", value: RocJson.Number(model.undos.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
+        { key: "lost", value: RocJson.Bool(model.lost) },
     ]),
     "{}",
 )
@@ -593,7 +882,7 @@ restore = |text| match RocJson.decode(text) {
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            consistent = replayed.ok and RocJson.get_number_u64_or(doc, "episode", 0) == m.episode + 1 and RocJson.get_strings_or(doc, "rows", []) == grid_rows(m) and RocJson.get_number_u64_or(doc, "moves", 0) == m.moves and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
+            consistent = replayed.ok and RocJson.get_number_u64_or(doc, "episode", 0) == m.episode + 1 and RocJson.get_strings_or(doc, "rows", []) == grid_rows(m) and RocJson.get_number_u64_or(doc, "moves", 0) == m.moves and RocJson.get_bool_or(doc, "won", Bool.False) == m.won and RocJson.get_bool_or(doc, "lost", Bool.False) == m.lost and RocJson.get_number_u64_or(doc, "hints", 0) == m.hints and RocJson.get_number_u64_or(doc, "undos", 0) == m.undos and (!(RocJson.has_number_u64(doc, "pushes")) or RocJson.get_number_u64_or(doc, "pushes", 0) == m.pushes)
             if consistent { m } else { init(0) }
         }
     }
@@ -669,11 +958,18 @@ expect {
 expect update(start_of(0), 0, "LEFT").history == ["l"]
 expect update(start_of(0), 0, "r").pushes == 0
 
-## Illegal commands leave the state unchanged.
+## Illegal commands are free and noticed: board, counters and history
+## are unchanged, and the notice says why.
 expect {
     g = start_of(0)
-    List.all(["u", "d", "rr", "lllll", "undo", "restart", "episode 1", "episode 0", "episode 8", "episode x", "new", "new x", "jump", "up down", "{\"type\":\"pointer\"}"], |bad| update(g, 0, bad) == g)
+    List.all(["u", "d", "rr", "lllll", "undo", "restart", "reset", "next", "episode 1", "episode 0", "episode 8", "episode x", "episode", "new", "new x", "jump", "undo now", "hint please", "", "{\"type\":\"pointer\"}"], |bad| {
+        refused = update(g, 0, bad)
+        refused.notice != "" and refused.moves == g.moves and refused.pushes == g.pushes and refused.history == g.history and refused.player == g.player and refused.boxes == g.boxes and refused.episode == g.episode
+    })
 }
+expect Str.contains(update(start_of(0), 0, "u").notice, "blocked by a wall")
+expect Str.contains(update(start_of(0), 0, "next").notice, "Next unlocks")
+expect Str.contains(update(start_of(0), 0, "jump").notice, "Unknown command")
 expect {
     g = play(start_of(0), ["ll"])
     update(g, 0, "l") == play(start_of(0), ["lll"])
@@ -682,16 +978,19 @@ expect {
 ## A crate cannot be pushed into another crate or a wall.
 expect {
     g = update(start_of(0), 0, "lll")
-    g.won and update(g, 0, "r") == g
+    g.won and update(g, 0, "r").moves == g.moves and Str.contains(update(g, 0, "r").notice, "already cleared")
 }
 expect {
     g = start_of(1)
     pushed = update(g, 0, "l")
-    pushed.pushes == 1 and update(pushed, 0, "l") == pushed
+    pushed.pushes == 1 and update(pushed, 0, "l").moves == pushed.moves and Str.contains(update(pushed, 0, "l").notice, "wall is behind the crate")
 }
 
-## A run applies whole or not at all.
-expect update(start_of(2), 0, "lluuuuuu") == start_of(2)
+## A run applies whole or not at all, and says which step failed.
+expect {
+    refused = update(start_of(2), 0, "lluuuuuu")
+    refused.moves == 0 and refused.history == [] and Str.contains(refused.notice, "Run not applied: step")
+}
 
 ## Undo, restart and episode select.
 expect {
@@ -717,7 +1016,7 @@ expect {
     fast = play(slow, ["restart", "lll"])
     again = play(fast, ["restart", "rllll"])
     away = update(again, 0, "episode 2")
-    slow.won and slow.best == [5, 0, 0, 0, 0, 0, 0] and fast.best == [3, 0, 0, 0, 0, 0, 0] and again.best == [3, 0, 0, 0, 0, 0, 0] and away.best == again.best and !(away.won) and update(slow, 0, "undo") == slow and update(slow, 0, "l") == slow
+    slow.won and slow.best == [5, 0, 0, 0, 0, 0, 0] and fast.best == [3, 0, 0, 0, 0, 0, 0] and again.best == [3, 0, 0, 0, 0, 0, 0] and away.best == again.best and !(away.won) and update(slow, 0, "undo").moves == slow.moves and Str.contains(update(slow, 0, "undo").notice, "already cleared") and update(slow, 0, "l").moves == slow.moves
 }
 
 ## Corner deadlock warnings.
@@ -731,7 +1030,7 @@ expect {
     g = start_of(0)
     x = g.player % g.width
     y = g.player / g.width
-    update(g, 0, click(x - 1, y)) == update(g, 0, "l") and update(g, 0, click(x - 2, y)) == g and update(g, 0, click(x, y)) == g and update(g, 0, click(99, 0)) == g
+    update(g, 0, click(x - 1, y)) == update(g, 0, "l") and Str.contains(update(g, 0, click(x - 2, y)).notice, "Too far") and update(g, 0, click(x - 2, y)).moves == 0 and update(g, 0, click(x, y)).notice != "" and Str.contains(update(g, 0, click(99, 0)).notice, "outside the warehouse")
 }
 
 ## Snapshot and restore round-trip at every step, and a restored game
@@ -756,7 +1055,10 @@ expect {
     restore(tampered) == init(0)
 }
 expect restore("{\"version\":1,\"seed\":0,\"history\":[\"u\"],\"episode\":1,\"rows\":[],\"moves\":1,\"won\":false}") == init(0)
-expect update(update(start_of(4), 0, "u"), 0, "new 6") == init(6)
+expect {
+    fresh = update(update(start_of(4), 0, "u"), 0, "new 6")
+    fresh.episode == 6 and fresh.history == [] and fresh.best == List.repeat(0, 7) and Str.contains(fresh.notice, "New session")
+}
 
 ## The view and records show the board and the scores.
 expect Str.contains(view(start_of(0)), "SOKOBAN episode 1/7 Loading Dock seed=0")
@@ -807,3 +1109,118 @@ expect {
     and update(cleared, 0, "next").episode == 1
     and !(update(cleared, 0, "next").won)
 }
+
+## Buttons are verbatim and state-aware, and every label works as typed,
+## with or without brackets and in any case.
+expect Str.contains(view(start_of(0)), "Buttons: [Up] [Left] [Down] [Right] [Reset] [Hint] [Give Up]")
+expect Str.contains(view(update(start_of(0), 0, "r")), "Buttons: [Up] [Left] [Down] [Right] [Undo] [Reset] [Hint] [Give Up]")
+expect Str.contains(view(update(start_of(0), 0, "lll")), "Buttons: [Next] [Reset]")
+expect Str.contains(view(update(start_of(0), 0, "give up")), "Buttons: [Next] [Reset]")
+expect Str.contains(view(update(start_of(2), 0, "lu")), "Buttons: [Undo] [Reset] [Give Up]")
+expect {
+    g = start_of(0)
+    stepped = update(g, 0, "[Left]")
+    update(g, 0, "LEFT") == update(g, 0, "l")
+    and update(g, 0, "<") == update(g, 0, "l")
+    and update(g, 0, ">") == update(g, 0, "r")
+    and update(stepped, 0, "[Undo]").player == g.player
+    and update(stepped, 0, "ReSeT").moves == 0
+    and update(g, 0, "[Give Up]").lost
+    and update(g, 0, "GiVe Up").history == ["giveup"]
+    and update(update(g, 0, "lll"), 0, "[Next]").episode == 1
+}
+
+## Aliases canonicalise before the tape: WASD (w/a/s, d is down), vim
+## (h/j/k, l is left), symbols, words in a row and mixed runs.
+expect {
+    g = start_of(1)
+    update(g, 0, "w").history == ["u"]
+    and update(g, 0, "s").history == ["d"]
+    and update(g, 0, "d").history == ["d"]
+    and update(g, 0, "h").history == ["l"]
+    and update(g, 0, "j").history == ["d"]
+    and update(g, 0, "k").history == ["u"]
+    and update(g, 0, "l").history == ["l"]
+    and update(g, 0, "^").history == ["u"]
+    and update(g, 0, "v").history == ["d"]
+    and play(start_of(0), ["right left left left left"]).won
+    and update(start_of(0), 0, "LLL").won
+}
+
+## Win to completion with a grade, then Next escalates and wraps.
+expect {
+    cleared = update(start_of(0), 0, "lll")
+    slow = play(start_of(0), ["r", "l", "r", "l", "lll"])
+    last = update(start_of(6), 0, List.get(solutions, 6) ?? "")
+    cleared.won and grade(cleared) == "S" and Str.contains(view(cleared), "Grade S")
+    and Str.contains(records(cleared), "\"grade\":\"S\"")
+    and grade(slow) != "S"
+    and update(cleared, 0, "next").episode == 1
+    and last.won and update(last, 0, "next").episode == 0
+    and Str.contains(update(last, 0, "next").notice, "wraps")
+}
+
+## Lose to completion: give up ends the episode, steps and undo are
+## refused with notices, and Next and Reset both work from the loss.
+expect {
+    lost = play(start_of(0), ["r", "give up"])
+    lost.lost and !(lost.won)
+    and Str.contains(view(lost), "EPISODE LOST")
+    and Str.contains(records(lost), "\"outcome\":\"lost\"")
+    and update(lost, 0, "l").moves == lost.moves
+    and Str.contains(update(lost, 0, "l").notice, "already lost")
+    and Str.contains(update(lost, 0, "undo").notice, "already lost")
+    and Str.contains(update(lost, 0, "give up").notice, "already lost")
+    and update(lost, 0, "next").episode == 1
+    and update(lost, 0, "reset").episode == 0
+    and !(update(lost, 0, "reset").lost)
+    and restore(snapshot(lost)) == lost
+}
+
+## Hints are capped and costed, survive a reset, and name the next
+## solution step while the board is on the solution line.
+expect {
+    g = start_of(0)
+    one = update(g, 0, "HINT")
+    three = play(g, ["hint", "hint", "hint"])
+    reset = update(three, 0, "reset")
+    one.hints == 1 and Str.contains(one.notice, "Hint: go Left")
+    and one.history == ["hint"] and one.moves == 0
+    and three.hints == 3 and !(Str.contains(view(three), "[Hint]"))
+    and Str.contains(update(three, 0, "hint").notice, "Hints exhausted")
+    and update(three, 0, "hint").hints == 3
+    and reset.hints == 3 and reset.episode == 0
+    and grade(play(three, ["lll"])) != "S"
+    and restore(snapshot(three)) == three
+}
+
+## Undo costs a grade point and cannot be farmed away by resetting;
+## Reset preserves the level, seed and best scores.
+expect {
+    g = play(start_of(4), ["hint", "u", "undo"])
+    reset = update(g, 0, "reset")
+    g.undos == 1 and g.moves == 0
+    and reset.episode == 4 and reset.seed == g.seed and reset.best == g.best
+    and reset.hints == 1 and reset.undos == 1 and reset.moves == 0
+    and Str.contains(reset.notice, "level, seed and best kept")
+}
+
+## GOAL and DANGER lines are always present; a wall-hugging crate and a
+## cornered crate escalate the warning.
+expect Str.contains(view(start_of(0)), "GOAL: push every crate")
+expect Str.contains(view(start_of(0)), "DANGER: a crate hugs a wall")
+expect Str.contains(view(update(start_of(2), 0, "lu")), "DANGER: a crate is cornered")
+expect {
+    g = update(start_of(1), 0, "l")
+    wall_hug(g) and Str.contains(view(g), "hugs a wall")
+}
+
+## Legacy snapshots still restore, additive fields are checked against
+## the replay, and hint/giveup/next round-trip through the tape.
+expect restore("{\"version\":1,\"seed\":0,\"history\":[\"l\"],\"episode\":1,\"rows\":[\"########\",\"#. $@  #\",\"########\"],\"moves\":1,\"won\":false}") == update(start_of(0), 0, "l")
+expect {
+    g = play(start_of(0), ["hint", "lll", "next", "give up", "next"])
+    tampered = Str.join_with(Str.split_on(snapshot(g), "\"hints\":0"), "\"hints\":2")
+    g.episode == 2 and restore(snapshot(g)) == g and restore(tampered) == init(0)
+}
+expect restore("{\"version\":1,\"seed\":0,\"history\":[\"Up\"],\"episode\":1,\"rows\":[],\"moves\":0,\"won\":false}") == init(0)
