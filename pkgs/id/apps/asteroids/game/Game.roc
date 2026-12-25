@@ -22,6 +22,11 @@ import rng.Rng
 # so the declared Buttons rows, the text box and the terminal share one path.
 # Wave-1 opening physics & PRNG draws stay 100% backward-compatible; UFO saucers
 # (Large 200 pts / Small Hunter 1000 pts) spawn only at ticks >= 180.
+# Arcade quarter: grade S-F, win escalates tier / loss eases it, hint and
+# next_tick assists are capped and create debt repaid from score gains,
+# debt survives restart/next/restore, replaying a touched seed adds debt,
+# junk is ERROR with zero gameplay change, and snapshots carry an additive
+# integrity tag (legacy snapshots restore playable but assisted + in debt).
 
 Asteroid : {
     x : I64,
@@ -67,6 +72,10 @@ Model : {
     phase : Str, # "playing" | "won" | "lost"
     jumps : U64, # hyperspace charges left this wave (refilled on wave clear)
     notice : Str, # last feedback line; "" = none (derived goal line shown)
+    tier : I64, # difficulty -2..5: win +1 on [next], loss -1 (0 = legacy)
+    debt : U64, # assist/replay debt, repaid first from score gains
+    hints : U64, # hints used this run (cap 6, 25 debt each)
+    steps : U64, # next_tick steps used this run (cap 60, 5 debt each)
 }
 
 Game := {}.{
@@ -100,11 +109,54 @@ final_wave = 5
 jumps_per_wave : U64
 jumps_per_wave = 3
 
+max_hints : U64
+max_hints = 6
+
+max_steps : U64
+max_steps = 60
+
+jumps_for : I64 -> U64
+jumps_for = |tier| if tier >= 2 { 2 } else if tier < 0 { 4 } else { jumps_per_wave }
+
+lives_for : I64 -> U64
+lives_for = |tier| if tier < 0 { (3 - tier).to_u64_wrap() } else { 3 }
+
+min_u64 : U64, U64 -> U64
+min_u64 = |a, b| if a < b { a } else { b }
+
+next_seed : U64 -> U64
+next_seed = |seed| if seed >= 9223372036854775807 { 1 } else { seed + 1 }
+
+## Grade S-F from outcome, debt-adjusted score, wave and lives left.
+grade_of : Model -> Str
+grade_of = |model| {
+    eff = model.score - min_u64(model.score, model.debt)
+    if model.phase == "won" and eff >= 8000 and model.lives >= 2 {
+        "S"
+    } else if model.phase == "won" and eff >= 5500 {
+        "A"
+    } else if (model.phase == "won" and eff >= 3000) or (model.wave >= 5 and eff >= 4500) {
+        "B"
+    } else if model.phase == "won" or model.wave >= 4 or eff >= 2500 {
+        "C"
+    } else if model.wave >= 3 or eff >= 1000 {
+        "D"
+    } else if model.wave >= 2 or eff >= 200 or model.ticks >= 180 {
+        "E"
+    } else {
+        "F"
+    }
+}
+
 inactive_ufo : Ufo
 inactive_ufo = { active: Bool.False, kind: "large", x: 0, y: 0, vx: 0, vy: 0, fire_cd: 0 }
 
 init : U64 -> Model
-init = |seed| {
+init = |seed| init_tier(seed, 0)
+
+init_tier : U64, I64 -> Model
+init_tier = |seed, tier_in| {
+    tier = clamp_i64(tier_in, -2, 5)
     r0 = if seed == 0 { 2685821657736338717 } else { seed }
     r1 = Rng.step(r0)
     r2 = Rng.step(r1)
@@ -124,7 +176,7 @@ init = |seed| {
         vy: -5 - (r4 % 8).to_i64_wrap(),
         size: 3,
     }
-    {
+    base = {
         seed: seed,
         rng: r4,
         ship_x: 2000,
@@ -140,14 +192,61 @@ init = |seed| {
         asteroids: [a1, a2],
         score: 0,
         next_extra_life: 10000,
-        lives: 3,
+        lives: lives_for(tier),
         wave: 1,
         ticks: 0,
         paused: Bool.False,
         next_tick_assisted: Bool.False,
         phase: "playing",
-        jumps: jumps_per_wave,
+        jumps: jumps_for(tier),
         notice: "",
+        tier: tier,
+        debt: 0,
+        hints: 0,
+        steps: 0,
+    }
+    if tier == 0 {
+        base
+    } else {
+        field = spawn_wave_tier(1, tier, r4)
+        { ..base, asteroids: field.list, rng: field.rng }
+    }
+}
+
+## [restart] replays the same seed/tier: a touched run pays 50 debt and
+## keeps its assist counters, so reset cannot farm hints/steps/grade.
+restart_run : Model -> Model
+restart_run = |model| {
+    fresh = init_tier(model.seed, model.tier)
+    touched = model.ticks > 0 or model.score > 0 or model.wave > 1 or model.hints > 0 or model.steps > 0
+    total = model.debt + (if touched { 50 } else { 0 })
+    {
+        ..fresh,
+        debt: total,
+        hints: model.hints,
+        steps: model.steps,
+        next_tick_assisted: model.next_tick_assisted,
+        notice: if touched { "Replay same seed, tier ${model.tier.to_str()}: +50 debt (${total.to_str()} owed)." } else { "" },
+    }
+}
+
+## [next] after a run: a win escalates the tier, a loss eases it.
+## Debt carries into the new run and is repaid from its score gains.
+next_run : Model -> Model
+next_run = |model| {
+    tier2 =
+        if model.phase == "won" {
+            clamp_i64(model.tier + 1, -2, 5)
+        } else {
+            clamp_i64(model.tier - 1, -2, 5)
+        }
+    fresh = init_tier(next_seed(model.seed), tier2)
+    shift = if model.phase == "won" { "Win escalates" } else { "Loss eases" }
+    debt_note = if model.debt > 0 { " Debt ${model.debt.to_str()} carries." } else { "" }
+    {
+        ..fresh,
+        debt: model.debt,
+        notice: "${shift}: tier ${tier2.to_str()}, clear wave ${final_wave.to_str()} to win.${debt_note}",
     }
 }
 
@@ -185,13 +284,13 @@ is_movement = |cmd|
 help_text : Model -> Str
 help_text = |model|
     if model.phase == "won" {
-        "You cleared wave ${final_wave.to_str()}! [next] new run, [restart] same seed."
+        "Grade ${grade_of(model)}: wave ${final_wave.to_str()} cleared! [next] harder tier, [restart] replay (+debt)."
     } else if model.phase == "lost" {
-        "Run lost on wave ${model.wave.to_str()}. [next] new run, [restart] same seed."
+        "Grade ${grade_of(model)}: lost wave ${model.wave.to_str()}. [next] easier tier, [restart] replay (+debt)."
     } else if model.paused {
-        "Paused. [resume] play, [next_tick] step once (assisted), [restart] reset."
+        "Paused. [resume] play, [next_tick] step (5 debt), [restart] replay."
     } else {
-        "Clear wave ${final_wave.to_str()} to win. A/D turn, W thrust, S brake, space fire, H jump, P pause."
+        "GOAL clear wave ${final_wave.to_str()} (tier ${model.tier.to_str()}, debt ${model.debt.to_str()}). A/D turn W thrust S brake space fire H jump P pause; [hint] 25 debt."
     }
 
 ## Contextual hint: nearest rock, whether the nose is lined up on it,
@@ -234,9 +333,9 @@ hint_text = |model|
 fire_or_notice : Model -> Model
 fire_or_notice = |model|
     if model.cooldown > 0 {
-        { ..model, notice: "Guns recharging: wait a beat, then [fire]." }
+        { ..model, notice: "ERROR: guns recharging: wait a beat, then [fire]." }
     } else if List.len(model.shots) >= 4 {
-        { ..model, notice: "Four shots already out: let one land or fade." }
+        { ..model, notice: "ERROR: four shots already out: let one land or fade." }
     } else {
         { ..fire(model), notice: "" }
     }
@@ -244,7 +343,7 @@ fire_or_notice = |model|
 jump_or_notice : Model -> Model
 jump_or_notice = |model|
     if model.jumps == 0 {
-        { ..model, notice: "No jumps left this wave: turn, thrust or brake clear." }
+        { ..model, notice: "ERROR: no jumps left this wave: turn, thrust or brake clear." }
     } else {
         jumped = hyperspace(model)
         { ..jumped, notice: "Hyperspace! ${jumped.jumps.to_str()} jumps left this wave, shield up." }
@@ -261,22 +360,28 @@ handle_input = |model, ev|
             fire_or_notice(model)
         }
     } else if (ev == "\r" or ev == "\n") and model.phase != "playing" {
-        init(model.seed)
+        restart_run(model)
     } else {
         cmd = normalize_cmd(ev)
         if cmd == "" {
-            model
+            { ..model, notice: "ERROR: empty command. Try [fire] [thrust] [hint] [help]." }
         } else if cmd == "help" or cmd == "?" or cmd == "commands" {
             { ..model, notice: help_text(model) }
         } else if cmd == "hint" or cmd == "tip" {
-            { ..model, notice: hint_text(model) }
+            if model.phase != "playing" or model.paused {
+                { ..model, notice: hint_text(model) }
+            } else if model.hints >= max_hints {
+                { ..model, notice: "ERROR: hint cap ${max_hints.to_str()}/run reached; fly it yourself, pilot." }
+            } else {
+                { ..model, hints: model.hints + 1, debt: model.debt + 25, notice: "${hint_text(model)} [+25 debt]" }
+            }
         } else if cmd == "restart" or cmd == "reset" or cmd == "retry" or cmd == "r" {
-            init(model.seed)
+            restart_run(model)
         } else if cmd == "next" or cmd == "n" {
             if model.phase == "playing" {
-                { ..model, notice: "Next unlocks after the run: win wave ${final_wave.to_str()} or lose all ships first." }
+                { ..model, notice: "ERROR: [next] unlocks after the run: win wave ${final_wave.to_str()} or lose all ships first." }
             } else {
-                { ..init(model.seed + 1), notice: "New run: clear wave ${final_wave.to_str()} to win. Good hunting, pilot." }
+                next_run(model)
             }
         } else if cmd == "pause" or cmd == "p" {
             if model.phase != "playing" {
@@ -288,13 +393,15 @@ handle_input = |model, ev|
             if model.paused {
                 { ..model, paused: Bool.False, notice: "Resumed. Clear wave ${final_wave.to_str()} to win." }
             } else {
-                { ..model, notice: "Not paused: [pause] freezes the clock." }
+                { ..model, notice: "ERROR: not paused: [pause] freezes the clock." }
             }
         } else if cmd == "next_tick" or cmd == "next tick" or cmd == "step" {
             if model.phase != "playing" {
                 { ..model, notice: help_text(model) }
+            } else if model.steps >= max_steps {
+                { ..model, notice: "ERROR: next_tick cap ${max_steps.to_str()}/run reached; [resume] and fly." }
             } else {
-                tick({ ..model, next_tick_assisted: Bool.True })
+                tick({ ..model, next_tick_assisted: Bool.True, steps: model.steps + 1, debt: model.debt + 5 })
             }
         } else if model.phase != "playing" and is_movement(cmd) {
             { ..model, notice: help_text(model) }
@@ -319,18 +426,18 @@ handle_input = |model, ev|
             match U64.from_str(n_str) {
                 Ok(n) =>
                     if n == 0 {
-                        { ..model, notice: "tick 0 does nothing: use tick or tick N (1-60)." }
+                        { ..model, notice: "ERROR: tick 0 does nothing: use tick or tick N (1-60)." }
                     } else if n > 60 {
                         { ..advance_ticks(model, 60), notice: "Capped at tick 60 per command." }
                     } else {
                         advance_ticks(model, n)
                     }
-                Err(_) => { ..model, notice: "Use tick or tick N with N from 1 to 60." }
+                Err(_) => { ..model, notice: "ERROR: use tick or tick N with N from 1 to 60." }
             }
         } else if is_key_stream(cmd) {
             List.fold(Key.parse(RocText.trim(ev)), model, apply_key)
         } else {
-            { ..model, notice: "Unknown command \"${notice_chunk(RocText.trim(ev), 0)}\": try [fire] [thrust] [hint] [help]." }
+            { ..model, notice: "ERROR: unknown command \"${notice_chunk(RocText.trim(ev), 0)}\": try [fire] [thrust] [hint] [help]." }
         }
     }
 
@@ -339,13 +446,11 @@ handle_input = |model, ev|
 is_key_stream : Str -> Bool
 is_key_stream = |cmd| {
     bytes = Str.to_utf8(cmd)
-    !List.is_empty(bytes) and
+    len = List.len(bytes)
+    len >= 2 and len <= 8 and
     ((List.first(bytes) ?? 0) == 27 or
     List.all(bytes, |b|
-        b == 91 or b == 93 or b == 32 or b == 65 or b == 66 or
-        b == 67 or b == 68 or b == 72 or b == 70 or b == 126 or
-        b == 119 or b == 97 or b == 115 or b == 100 or b == 104 or
-        b == 112 or b == 114))
+        b == 32 or b == 119 or b == 97 or b == 115 or b == 100 or b == 104))
 }
 
 advance_ticks : Model, U64 -> Model
@@ -370,14 +475,14 @@ apply_key : Model, Key -> Model
 apply_key = |model, key|
     if model.phase != "playing" {
         match key {
-            Enter | Char("r") | Char("R") => init(model.seed)
-            Char("n") | Char("N") => { ..init(model.seed + 1), notice: "New run: clear wave ${final_wave.to_str()} to win. Good hunting, pilot." }
+            Enter | Char("r") | Char("R") => restart_run(model)
+            Char("n") | Char("N") => next_run(model)
             _ => model
         }
     } else {
         match key {
             Char("p") | Char("P") => toggle_pause(model)
-            Char("r") | Char("R") => init(model.seed)
+            Char("r") | Char("R") => restart_run(model)
             _ =>
                 if model.paused {
                     model
@@ -387,8 +492,8 @@ apply_key = |model, key|
                         Down | Char("s") | Char("S") => brake(model)
                         Left | Char("a") | Char("A") => rotate_left(model)
                         Right | Char("d") | Char("D") => rotate_right(model)
-                        Char(" ") => fire(model)
-                        Char("h") | Char("H") => hyperspace(model)
+                        Char(" ") => fire_or_notice(model)
+                        Char("h") | Char("H") => jump_or_notice(model)
                         _ => model
                     }
                 }
@@ -425,7 +530,7 @@ brake = |model|
 
 hyperspace : Model -> Model
 hyperspace = |model|
-    if model.phase != "playing" {
+    if model.phase != "playing" or model.jumps == 0 {
         model
     } else {
         r1 = Rng.step(model.rng)
@@ -602,19 +707,32 @@ remove_at = |asts, drop_idx|
         if i == drop_idx { acc } else { List.append(acc, ast) })
 
 spawn_wave : U64, U64 -> { list : List(Asteroid), rng : U64 }
-spawn_wave = |wave, rng_in| {
-    count = if wave >= 5 { 6 } else { wave + 1 }
+spawn_wave = |wave, rng_in| spawn_wave_tier(wave, 0, rng_in)
+
+spawn_wave_tier : U64, I64, U64 -> { list : List(Asteroid), rng : U64 }
+spawn_wave_tier = |wave, tier, rng_in| {
+    base_count = if wave >= 5 { 6 } else { wave + 1 }
+    count =
+        if tier > 0 {
+            base_count + min_u64(tier.to_u64_wrap(), 2)
+        } else if tier <= -2 and wave == 1 {
+            1
+        } else {
+            base_count
+        }
     List.fold_with_index(List.repeat(0, count), { list: [], rng: rng_in }, |acc, _, i| {
         r1 = Rng.step(acc.rng)
         r2 = Rng.step(r1)
         side : I64
         side = if i % 2 == 0 { 1 } else { -1 }
-        boost = ((wave - 1) * 3).to_i64_wrap()
+        boost = ((wave - 1) * 3).to_i64_wrap() + tier * 2
+        mag_x = 8 + boost + (r1 % 14).to_i64_wrap()
+        mag_y = 6 + boost + (r2 % 10).to_i64_wrap()
         a = {
-            x: (i.to_i64_wrap() * 650 + (r1 % 400).to_i64_wrap()),
+            x: wrap_i64(i.to_i64_wrap() * 650 + (r1 % 400).to_i64_wrap(), arena_w),
             y: 1000 - side * (600 + (r2 % 300).to_i64_wrap()),
-            vx: side * (8 + boost + (r1 % 14).to_i64_wrap()),
-            vy: side * (6 + boost + (r2 % 10).to_i64_wrap()),
+            vx: side * (if mag_x < 4 { 4 } else { mag_x }),
+            vy: side * (if mag_y < 3 { 3 } else { mag_y }),
             size: 3,
         }
         { list: List.append(acc.list, a), rng: r2 }
@@ -634,8 +752,8 @@ aim_angle_to = |fx, fy, tx, ty| {
     best.ang
 }
 
-step_ufo : Ufo, List(Shot), U64, U64, U64, I64, I64 -> { ufo : Ufo, ufo_shots : List(Shot), rng : U64 }
-step_ufo = |ufo, existing_shots, rng_in, next_ticks, wave, ship_x, ship_y| {
+step_ufo : Ufo, List(Shot), U64, U64, U64, I64, I64, I64 -> { ufo : Ufo, ufo_shots : List(Shot), rng : U64 }
+step_ufo = |ufo, existing_shots, rng_in, next_ticks, wave, ship_x, ship_y, tier| {
     # Advance existing UFO shots first
     moved_shots = List.fold(existing_shots, [], |acc, s|
         if s.ttl <= 1 {
@@ -652,11 +770,12 @@ step_ufo = |ufo, existing_shots, rng_in, next_ticks, wave, ship_x, ship_y| {
     if !ufo.active {
         # Spawn UFO ONLY when ticks >= 180 (wave-1 short traces are 100% untouched!);
         # late waves call them in more often.
-        interval = if wave >= 4 { 150 } else { 180 }
-        if next_ticks >= 180 and next_ticks % interval == 0 {
+        interval = if tier >= 2 { 120 } else if wave >= 4 or tier >= 1 { 150 } else { 180 }
+        start_tick = if tier >= 2 { 120 } else if tier < 0 { 240 } else { 180 }
+        if next_ticks >= start_tick and next_ticks % interval == 0 {
             r1 = Rng.step(rng_in)
             r2 = Rng.step(r1)
-            kind = if wave >= 3 and (r1 % 2 == 0) { "small" } else { "large" }
+            kind = if (wave >= 3 or tier >= 2) and (r1 % 2 == 0) { "small" } else { "large" }
             dir : I64
             dir = if r1 % 2 == 0 { 1 } else { -1 }
             spd : I64
@@ -741,8 +860,12 @@ tick = |model|
         }, advance_shot)
         moved = List.concat(List.map(volley.rocks, move_rock), volley.children)
         next_ticks = model.ticks + 1
-        ufo_step = step_ufo(volley.ufo, model.ufo_shots, volley.rng, next_ticks, model.wave, model.ship_x, model.ship_y)
-        life_check = award_extra_lives(volley.score, model.lives, model.next_extra_life)
+        ufo_step = step_ufo(volley.ufo, model.ufo_shots, volley.rng, next_ticks, model.wave, model.ship_x, model.ship_y, model.tier)
+        gain = volley.score - model.score
+        pay = min_u64(model.debt, gain)
+        score1 = volley.score - pay
+        debt1 = model.debt - pay
+        life_check = award_extra_lives(score1, model.lives, model.next_extra_life)
 
         next = {
             ..model,
@@ -756,7 +879,8 @@ tick = |model|
             shots: volley.shots,
             ufo: ufo_step.ufo,
             ufo_shots: ufo_step.ufo_shots,
-            score: volley.score,
+            score: score1,
+            debt: debt1,
             lives: life_check.lives,
             next_extra_life: life_check.next_extra_life,
             rng: ufo_step.rng,
@@ -765,7 +889,7 @@ tick = |model|
                 if ufo_step.ufo.active and !model.ufo.active {
                     "DANGER: UFO saucer inbound! Shoot it (200/1000 pts) or jump."
                 } else if life_check.lives > model.lives {
-                    "Extra ship at ${volley.score.to_str()} pts! Lives: ${life_check.lives.to_str()}."
+                    "Extra ship at ${score1.to_str()} pts! Lives: ${life_check.lives.to_str()}."
                 } else {
                     model.notice
                 },
@@ -773,13 +897,16 @@ tick = |model|
         if List.is_empty(moved) {
             wave = model.wave + 1
             wave_bonus = if model.wave >= 2 { model.wave * 100 } else { 0 }
-            bonus_score = next.score + wave_bonus
+            pay2 = min_u64(next.debt, wave_bonus)
+            bonus_score = next.score + wave_bonus - pay2
+            bonus_debt = next.debt - pay2
             bonus_lives = award_extra_lives(bonus_score, next.lives, next.next_extra_life)
             bonus_text = if wave_bonus > 0 { " +${wave_bonus.to_str()} bonus" } else { "" }
             if model.wave >= final_wave {
-                {
+                won_model = {
                     ..next,
                     score: bonus_score,
+                    debt: bonus_debt,
                     lives: bonus_lives.lives,
                     next_extra_life: bonus_lives.next_extra_life,
                     asteroids: [],
@@ -787,14 +914,17 @@ tick = |model|
                     ufo: inactive_ufo,
                     ufo_shots: [],
                     phase: "won",
-                    notice: "YOU WIN! Wave ${final_wave.to_str()} cleared, score ${bonus_score.to_str()}. [next] or [restart].",
+                    paused: Bool.False,
+                    notice: "",
                 }
+                { ..won_model, notice: "YOU WIN! Grade ${grade_of(won_model)}, wave ${final_wave.to_str()} cleared, score ${bonus_score.to_str()}. [next] harder or [restart]." }
             } else {
-                field_spawn = spawn_wave(wave, ufo_step.rng)
+                field_spawn = spawn_wave_tier(wave, model.tier, ufo_step.rng)
                 {
                     ..next,
                     wave: wave,
                     score: bonus_score,
+                    debt: bonus_debt,
                     lives: bonus_lives.lives,
                     next_extra_life: bonus_lives.next_extra_life,
                     asteroids: field_spawn.list,
@@ -802,7 +932,7 @@ tick = |model|
                     shots: [],
                     ufo_shots: [],
                     invuln: 60,
-                    jumps: jumps_per_wave,
+                    jumps: jumps_for(model.tier),
                     notice: "Wave ${model.wave.to_str()} cleared${bonus_text}! Wave ${wave.to_str()}/${final_wave.to_str()}: ${List.len(field_spawn.list).to_str()} rocks, faster. Jumps refilled.",
                 }
             }
@@ -816,16 +946,18 @@ tick = |model|
                 contact_circle(model.ship_x, model.ship_y, model.ship_vx, model.ship_vy, b.x, b.y, b.vx, b.vy, 55))
             if model.invuln == 0 and (rock_hit or ufo_hit or bolt_hit) {
                 if next.lives <= 1 {
-                    {
+                    lost_model = {
                         ..next,
                         lives: 0,
                         ship_vx: 0,
                         ship_vy: 0,
                         phase: "lost",
+                        paused: Bool.False,
                         shots: [],
                         ufo_shots: [],
-                        notice: "GAME OVER on wave ${model.wave.to_str()}/${final_wave.to_str()}, score ${next.score.to_str()}. [next] or [restart].",
+                        notice: "",
                     }
+                    { ..lost_model, notice: "GAME OVER grade ${grade_of(lost_model)} wave ${model.wave.to_str()}/${final_wave.to_str()}, score ${next.score.to_str()}. [next] easier or [restart]." }
                 } else {
                     {
                         ..next,
@@ -920,17 +1052,19 @@ nearest_rock_cells = |model| {
 status_line : Model -> Str
 status_line = |model|
     if model.phase == "won" {
-        "YOU WIN! Wave ${final_wave.to_str()} cleared, score ${model.score.to_str()}"
+        "YOU WIN! Grade ${grade_of(model)} score ${model.score.to_str()} tier ${model.tier.to_str()}"
     } else if model.phase == "lost" {
-        "GAME OVER wave ${model.wave.to_str()}/${final_wave.to_str()} score ${model.score.to_str()}"
+        "GAME OVER grade ${grade_of(model)} wave ${model.wave.to_str()}/${final_wave.to_str()} score ${model.score.to_str()}"
     } else if model.paused {
-        "PAUSED wave ${model.wave.to_str()}/${final_wave.to_str()}"
+        "PAUSED wave ${model.wave.to_str()}/${final_wave.to_str()} debt:${model.debt.to_str()}"
     } else if model.ufo.active {
         "DANGER: UFO firing! Shoot it or [hyperspace]"
     } else if model.invuln == 0 and nearest_rock_cells(model) <= 3 {
         "DANGER: rock close! Turn, thrust or [hyperspace]"
     } else {
-        "Goal: clear wave ${final_wave.to_str()} (wave ${model.wave.to_str()}/${final_wave.to_str()}) jumps:${model.jumps.to_str()}"
+        tier_note = if model.tier != 0 { " T${model.tier.to_str()}" } else { "" }
+        debt_note = if model.debt > 0 { " debt:${model.debt.to_str()}" } else { "" }
+        "GOAL clear wave ${final_wave.to_str()} (W${model.wave.to_str()}/${final_wave.to_str()}) j:${model.jumps.to_str()}${tier_note}${debt_note}"
     }
 
 ## Declared button rows: every label is an accepted command verbatim,
@@ -940,12 +1074,15 @@ button_rows = |model|
     if model.phase != "playing" {
         ["Buttons: [next] [restart] [hint] [help]"]
     } else if model.paused {
-        ["Buttons: [resume] [next_tick] [restart]", "Buttons: [hint] [help]"]
+        step_btn = if model.steps >= max_steps { "[help]" } else { "[next_tick]" }
+        ["Buttons: [resume] ${step_btn} [restart]", "Buttons: [hint] [help]"]
     } else {
+        jump_btn = if model.jumps > 0 { "[hyperspace]" } else { "[tick]" }
+        hint_btn = if model.hints >= max_hints { "[tick]" } else { "[hint]" }
         [
             "Buttons: [left] [right] [thrust] [brake]",
-            "Buttons: [fire] [hyperspace] [restart]",
-            "Buttons: [pause] [hint] [help]",
+            "Buttons: [fire] ${jump_btn} [restart]",
+            "Buttons: [pause] ${hint_btn} [help]",
         ]
     }
 
@@ -1040,14 +1177,18 @@ state_hash_hex = |model| {
         model.ticks,
         List.len(model.asteroids),
         if model.ufo.active { 1 } else { 0 },
+        (model.tier + 2).to_u64_wrap(),
+        model.debt,
+        model.hints,
+        model.steps,
     ]
     SimSnapshot.hex_u64(SimSnapshot.checksum_u64s(vals))
 }
 
 graph_proposal_json : Model -> Str
 graph_proposal_json = |model| {
-    run_id = "asteroids-s${model.seed.to_str()}-w${model.wave.to_str()}"
-    if model.phase != "playing" and !model.next_tick_assisted {
+    run_id = "asteroids-s${model.seed.to_str()}-t${model.tier.to_str()}-w${model.wave.to_str()}"
+    if model.phase != "playing" and !model.next_tick_assisted and model.debt == 0 {
         match RunGraph.plan_leaderboard_entry({
             app_id: "asteroids",
             run_id: run_id,
@@ -1084,7 +1225,7 @@ records = |model| {
         Err(_) => { x: 0, y: 0, vx: 0, vy: 0, size: 0 }
     }
     outcome = if model.phase == "lost" { "game_over" } else if model.phase == "won" { "won" } else { "in_progress" }
-    eligible = !model.next_tick_assisted
+    eligible = !model.next_tick_assisted and model.debt == 0
     milestone = model.phase != "playing" or (model.wave > 1 and model.invuln == 60)
     encode_or_crash(
         RocJson.Object([
@@ -1117,6 +1258,11 @@ records = |model| {
             { key: "phase", value: RocJson.String(model.phase) },
             { key: "goal_wave", value: RocJson.Number(final_wave.to_str()) },
             { key: "jumps", value: RocJson.Number(model.jumps.to_str()) },
+            { key: "grade", value: RocJson.String(grade_of(model)) },
+            { key: "tier", value: RocJson.Number(model.tier.to_str()) },
+            { key: "debt", value: RocJson.Number(model.debt.to_str()) },
+            { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+            { key: "steps", value: RocJson.Number(model.steps.to_str()) },
             { key: "notice", value: RocJson.String(model.notice) },
             { key: "run_schema", value: RocJson.String("id.run/v1") },
             { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -1142,6 +1288,37 @@ records = |model| {
 
 wants : Model -> Str
 wants = |_model| "{\"v\":1,\"subscribe\":[\"time.tick:33\"],\"requests\":[]}"
+
+## Integrity tag over every gameplay field. Additive: legacy snapshots
+## without it still restore, but as assisted + 100 debt (no leaderboard
+## farming from hand-crafted score/lives/wave), while tagged snapshots
+## round-trip exactly, debt and assist counters included.
+snapshot_tag : Model -> U64
+snapshot_tag = |model| {
+    base_vals = [
+        model.seed, model.rng,
+        model.ship_x.to_u64_wrap(), model.ship_y.to_u64_wrap(),
+        model.ship_vx.to_u64_wrap(), model.ship_vy.to_u64_wrap(),
+        model.angle, model.invuln, model.cooldown, model.score,
+        model.next_extra_life, model.lives, model.wave, model.ticks,
+        if model.paused { 1 } else { 0 },
+        if model.next_tick_assisted { 1 } else { 0 },
+        if model.phase == "won" { 2 } else if model.phase == "lost" { 1 } else { 0 },
+        model.jumps, (model.tier + 2).to_u64_wrap(), model.debt,
+        model.hints, model.steps, Str.count_utf8_bytes(model.notice),
+        if model.ufo.active { 1 } else { 0 },
+        if model.ufo.kind == "small" { 1 } else { 0 },
+        model.ufo.x.to_u64_wrap(), model.ufo.y.to_u64_wrap(),
+        model.ufo.vx.to_u64_wrap(), model.ufo.vy.to_u64_wrap(), model.ufo.fire_cd,
+    ]
+    with_rocks = List.fold(model.asteroids, base_vals, |acc, a|
+        List.concat(acc, [a.x.to_u64_wrap(), a.y.to_u64_wrap(), a.vx.to_u64_wrap(), a.vy.to_u64_wrap(), a.size]))
+    with_shots = List.fold(model.shots, with_rocks, |acc, sh|
+        List.concat(acc, [sh.x.to_u64_wrap(), sh.y.to_u64_wrap(), sh.vx.to_u64_wrap(), sh.vy.to_u64_wrap(), sh.ttl]))
+    all_vals = List.fold(model.ufo_shots, with_shots, |acc, sh|
+        List.concat(acc, [sh.x.to_u64_wrap(), sh.y.to_u64_wrap(), sh.vx.to_u64_wrap(), sh.vy.to_u64_wrap(), sh.ttl]))
+    SimSnapshot.checksum_u64s(all_vals)
+}
 
 snapshot : Model -> Str
 snapshot = |model| {
@@ -1170,17 +1347,24 @@ snapshot = |model| {
         { key: "phase", value: RocJson.String(model.phase) },
     ]
     with_jumps =
-        if model.jumps == jumps_per_wave {
+        if model.jumps == jumps_for(model.tier) {
             base
         } else {
             List.append(base, { key: "jumps", value: RocJson.Number(model.jumps.to_str()) })
         }
-    full =
+    with_notice =
         if model.notice == "" {
             with_jumps
         } else {
             List.append(with_jumps, { key: "notice", value: RocJson.String(model.notice) })
         }
+    # Tier/debt/assist counters are additive and omitted at their legacy
+    # defaults, so a pristine tier-0 snapshot gains only the tag key.
+    with_tier = if model.tier == 0 { with_notice } else { List.append(with_notice, { key: "tier", value: RocJson.Number(model.tier.to_str()) }) }
+    with_debt = if model.debt == 0 { with_tier } else { List.append(with_tier, { key: "debt", value: RocJson.Number(model.debt.to_str()) }) }
+    with_hints = if model.hints == 0 { with_debt } else { List.append(with_debt, { key: "hints", value: RocJson.Number(model.hints.to_str()) }) }
+    with_steps = if model.steps == 0 { with_hints } else { List.append(with_hints, { key: "steps", value: RocJson.Number(model.steps.to_str()) }) }
+    full = List.append(with_steps, { key: "tag", value: RocJson.Number(snapshot_tag(model).to_str()) })
     encode_or_crash(RocJson.Object(full))
 }
 
@@ -1208,9 +1392,9 @@ parse_ufo = |doc|
                 kind: k,
                 x: wrap_i64(i64_field(u, "x", 0), arena_w),
                 y: wrap_i64(i64_field(u, "y", 0), arena_h),
-                vx: clamp_i64(i64_field(u, "vx", 0), -60, 60),
-                vy: clamp_i64(i64_field(u, "vy", 0), -60, 60),
-                fire_cd: u64_field(u, "fire_cd", 0) % 100,
+                vx: clamp_i64(i64_field(u, "vx", 0), -48, 48),
+                vy: clamp_i64(i64_field(u, "vy", 0), -48, 48),
+                fire_cd: min_u64(u64_field(u, "fire_cd", 0), 48),
             }
         }
     }
@@ -1239,7 +1423,7 @@ parse_shot = |item|
         Err(_) => Err({})
         Ok(arr) => {
             ttl = parse_u64(List.get(arr, 4) ?? RocJson.Null, 0)
-            if ttl == 0 or ttl > 30 {
+            if ttl == 0 or ttl > 24 {
                 Err({})
             } else {
                 x = wrap_i64(parse_i64(List.get(arr, 0) ?? RocJson.Null, 0), arena_w)
@@ -1266,7 +1450,7 @@ restore = |text|
                     fresh = init(0)
                     raw_phase = RocJson.get_string_or(doc, "phase", "")
                     phase = if raw_phase == "lost" { "lost" } else if raw_phase == "won" { "won" } else { "playing" }
-                    asts = List.fold(RocJson.get_array_or(doc, "asteroids", []), [], |acc, item|
+                    asts = List.fold(List.take_first(RocJson.get_array_or(doc, "asteroids", []), 48), [], |acc, item|
                         match parse_ast(item) {
                             Ok(a) => List.append(acc, a)
                             Err(_) => acc
@@ -1281,41 +1465,54 @@ restore = |text|
                             Ok(s) => List.append(acc, s)
                             Err(_) => acc
                         })
-                    sc = u64_field(doc, "score", 0)
+                    sc = min_u64(u64_field(doc, "score", 0), 9999999)
+                    tier = clamp_i64(i64_field(doc, "tier", 0), -2, 5)
                     nel_raw = u64_field(doc, "next_extra_life", 10000)
                     # A threshold at/below the score would farm extra ships
                     # on the next tick; legit snapshots always sit above it
                     # (awards run in the same tick that raises the score).
                     nel = if nel_raw <= sc { (sc / 10000 + 1) * 10000 } else { nel_raw }
-                    raw_lives = u64_field(doc, "lives", 3)
+                    raw_lives = u64_field(doc, "lives", lives_for(tier))
                     raw_wave = u64_field(doc, "wave", 1)
                     raw_invuln = u64_field(doc, "invuln", 0)
-                    raw_jumps = u64_field(doc, "jumps", jumps_per_wave)
+                    raw_jumps = u64_field(doc, "jumps", jumps_for(tier))
                     raw_notice = RocJson.get_string_or(doc, "notice", "")
-                    {
-                        shots: shots,
+                    raw_rng = u64_field(doc, "rng", fresh.rng)
+                    restored = {
+                        shots: if phase == "won" { [] } else { shots },
                         cooldown: u64_field(doc, "cooldown", 0) % 7,
-                        ufo: parse_ufo(doc),
-                        ufo_shots: ufo_shots,
+                        ufo: if phase == "won" { inactive_ufo } else { parse_ufo(doc) },
+                        ufo_shots: if phase == "won" { [] } else { ufo_shots },
                         seed: u64_field(doc, "seed", fresh.seed),
-                        rng: u64_field(doc, "rng", fresh.rng),
+                        rng: if raw_rng == 0 { fresh.rng } else { raw_rng },
                         ship_x: wrap_i64(i64_field(doc, "ship_x", fresh.ship_x), arena_w),
                         ship_y: wrap_i64(i64_field(doc, "ship_y", fresh.ship_y), arena_h),
                         ship_vx: clamp_i64(i64_field(doc, "ship_vx", 0), 0 - max_speed, max_speed),
                         ship_vy: clamp_i64(i64_field(doc, "ship_vy", 0), 0 - max_speed, max_speed),
                         angle: u64_field(doc, "angle", 0) % 16,
                         invuln: if raw_invuln > 180 { 180 } else { raw_invuln },
-                        asteroids: asts,
+                        asteroids: if phase == "won" { [] } else { asts },
                         score: sc,
                         next_extra_life: nel,
-                        lives: if raw_lives > 9 { 9 } else if raw_lives == 0 and phase == "playing" { 1 } else { raw_lives },
-                        wave: if raw_wave == 0 { 1 } else if raw_wave > 99 { 99 } else { raw_wave },
-                        ticks: u64_field(doc, "ticks", 0),
-                        paused: RocJson.get_bool_or(doc, "paused", Bool.False),
+                        lives: if phase == "lost" { 0 } else if raw_lives > 9 { 9 } else if raw_lives == 0 { 1 } else { raw_lives },
+                        wave: if raw_wave == 0 { 1 } else if raw_wave > final_wave { final_wave } else { raw_wave },
+                        ticks: min_u64(u64_field(doc, "ticks", 0), 10000000),
+                        paused: phase == "playing" and RocJson.get_bool_or(doc, "paused", Bool.False),
                         next_tick_assisted: RocJson.get_bool_or(doc, "next_tick_assisted", Bool.False),
                         phase: phase,
-                        jumps: if raw_jumps > jumps_per_wave { jumps_per_wave } else { raw_jumps },
+                        jumps: min_u64(raw_jumps, jumps_for(tier)),
                         notice: if Str.count_utf8_bytes(raw_notice) > 160 { "" } else { raw_notice },
+                        tier: tier,
+                        debt: min_u64(u64_field(doc, "debt", 0), 100000),
+                        hints: min_u64(u64_field(doc, "hints", 0), max_hints),
+                        steps: min_u64(u64_field(doc, "steps", 0), max_steps),
+                    }
+                    if u64_field(doc, "tag", 0) == snapshot_tag(restored) and u64_field(doc, "tag", 0) != 0 {
+                        restored
+                    } else {
+                        # Legacy or hand-crafted snapshot: playable, but
+                        # assisted and in debt so it cannot farm records.
+                        { ..restored, next_tick_assisted: Bool.True, debt: if restored.debt < 100 { 100 } else { restored.debt } }
                     }
                 }
             }
@@ -1332,8 +1529,8 @@ parse_ast = |item|
             } else {
                 x = wrap_i64(parse_i64(List.get(arr, 0) ?? RocJson.Null, 0), arena_w)
                 y = wrap_i64(parse_i64(List.get(arr, 1) ?? RocJson.Null, 0), arena_h)
-                vx = clamp_i64(parse_i64(List.get(arr, 2) ?? RocJson.Null, 0), -200, 200)
-                vy = clamp_i64(parse_i64(List.get(arr, 3) ?? RocJson.Null, 0), -200, 200)
+                vx = clamp_i64(parse_i64(List.get(arr, 2) ?? RocJson.Null, 0), -64, 64)
+                vy = clamp_i64(parse_i64(List.get(arr, 3) ?? RocJson.Null, 0), -64, 64)
                 sz = parse_u64(List.get(arr, 4) ?? RocJson.Null, 1)
                 size = if sz >= 1 and sz <= 3 { sz } else { 1 }
                 Ok({ x: x, y: y, vx: vx, vy: vy, size: size })
@@ -1441,12 +1638,13 @@ expect {
     wrapped.ship_x == 30 and wrapped.ship_y == 1970 and
     respawn.lives == 2 and respawn.invuln == 90 and respawn.ship_x == 2000 and
     lost.phase == "lost" and lost.lives == 0 and tick(lost) == lost and
-    update(lost, 1, "r") == init(777)
+    update(lost, 1, "r").seed == 777 and update(lost, 1, "r").debt == 50
 }
 
 expect {
     old = restore("{\"v\":1,\"seed\":1,\"asteroids\":[[100,200,0,0,2]]}")
-    old.seed == 1 and old.cooldown == 0 and List.is_empty(old.shots) and count_size(old.asteroids, 2) == 1
+    old.seed == 1 and old.cooldown == 0 and List.is_empty(old.shots) and count_size(old.asteroids, 2) == 1 and
+    old.debt == 100 and old.next_tick_assisted
 }
 
 expect restore("<<<malformed>>>").phase == "playing"
@@ -1485,7 +1683,8 @@ expect {
     still_paused = update(paused, 0, tick_ev)
     stepped = update(paused, 1, "next_tick")
     paused.paused and still_paused.ticks == 0 and stepped.ticks == 1 and
-    stepped.next_tick_assisted and Str.contains(records(stepped), "\"leaderboard_eligible\":false")
+    stepped.next_tick_assisted and stepped.debt == 5 and stepped.steps == 1 and
+    Str.contains(records(stepped), "\"leaderboard_eligible\":false")
 }
 
 # Extra life granted at 10,000 pts
@@ -1517,8 +1716,10 @@ expect {
     Str.contains(records(won), "\"outcome\":\"won\"") and
     restore(snapshot(won)) == won and
     update(won, 1, "next").seed == 778 and update(won, 1, "next").phase == "playing" and
-    update(won, 1, "restart") == init(777) and
-    Str.contains(update(won, 1, "fire").notice, "cleared wave 5")
+    update(won, 1, "next").tier == 1 and List.len(update(won, 1, "next").asteroids) == 3 and
+    grade_of(won) == "C" and Str.contains(records(won), "\"grade\":\"C\"") and
+    update(won, 1, "restart").seed == 777 and update(won, 1, "restart").debt == 50 and
+    Str.contains(update(won, 1, "fire").notice, "wave 5 cleared")
 }
 
 # Wave escalation: clearing wave 4 spawns the 6-rock, faster wave 5
@@ -1544,8 +1745,9 @@ expect {
     hit1.lives == 2 and Str.contains(hit1.notice, "Ship destroyed") and
     hit2.lives == 1 and hit3.phase == "lost" and hit3.lives == 0 and
     Str.contains(hit3.notice, "GAME OVER") and tick(hit3) == hit3 and
-    Str.contains(update(hit3, 1, "thrust").notice, "Run lost") and
-    update(hit3, 1, "next").seed == 778 and update(hit3, 1, "restart") == init(777)
+    Str.contains(update(hit3, 1, "thrust").notice, "lost wave") and
+    update(hit3, 1, "next").seed == 778 and update(hit3, 1, "next").tier == -1 and
+    update(hit3, 1, "next").lives == 4 and update(hit3, 1, "restart").debt == 50
 }
 
 # Capitalised / bracketed / synonym word commands all drive the ship;
@@ -1559,13 +1761,13 @@ expect {
     update(range_start, 1, "Jump").jumps == 2 and
     update(range_start, 1, "PAUSE").paused and
     !update(update(range_start, 1, "pause"), 1, "Resume").paused and
-    Str.contains(update(range_start, 1, "frobnicate").notice, "Unknown command") and
+    Str.contains(update(range_start, 1, "frobnicate").notice, "ERROR: unknown command") and
     update(range_start, 1, "frobnicate").ticks == 0 and
     Str.contains(update(range_start, 1, "tick abc").notice, "tick N") and
     Str.contains(update(range_start, 1, "tick 0").notice, "tick 0") and
     update(range_start, 1, "tick 999").ticks == 60 and
     Str.contains(update(range_start, 1, "tick 999").notice, "Capped") and
-    Str.contains(update(range_start, 1, "next").notice, "Next unlocks")
+    Str.contains(update(range_start, 1, "next").notice, "[next] unlocks")
 }
 
 # Blocked actions explain themselves: gun cooldown, paused flight,
@@ -1578,7 +1780,7 @@ expect {
     List.len(refire.shots) == 1 and Str.contains(refire.notice, "recharging") and
     Str.contains(update(paused, 1, "fire").notice, "Paused") and
     List.is_empty(update(paused, 1, "fire").shots) and
-    Str.contains(update(no_jumps, 1, "hyperspace").notice, "No jumps left") and
+    Str.contains(update(no_jumps, 1, "hyperspace").notice, "no jumps left") and
     update(no_jumps, 1, "hyperspace").ship_x == 2000 and
     Str.contains(update(range_start, 1, "hyperspace").notice, "2 jumps left")
 }
@@ -1592,12 +1794,12 @@ expect {
     Str.contains(playing_view, "Buttons: [left] [right] [thrust] [brake]") and
     Str.contains(playing_view, "Buttons: [fire] [hyperspace] [restart]") and
     Str.contains(playing_view, "Buttons: [pause] [hint] [help]") and
-    Str.contains(playing_view, "Goal: clear wave 5") and
+    Str.contains(playing_view, "GOAL clear wave 5") and
     Str.contains(paused_view, "Buttons: [resume] [next_tick] [restart]") and
     !Str.contains(paused_view, "[fire]") and
     Str.contains(danger_view, "DANGER: rock close!") and
     Str.contains(update(range_start, 1, "hint").notice, "lined up") and
-    Str.contains(update(range_start, 1, "help").notice, "Clear wave 5 to win")
+    Str.contains(update(range_start, 1, "help").notice, "GOAL clear wave 5")
 }
 
 # UFO leaves after one crossing instead of wrapping forever, and a
@@ -1619,5 +1821,86 @@ expect {
     restore(snapshot(jumped)) == jumped and
     crafted.lives == 9 and crafted.wave == 1 and crafted.invuln == 180 and
     crafted.jumps == 3 and crafted.next_extra_life == 30000 and
+    crafted.debt == 100 and crafted.next_tick_assisted and
+    Str.contains(records(crafted), "\"leaderboard_eligible\":false") and
     tick({ ..range_start, score: 999950 }).lives == 9
+}
+
+# Junk is ERROR with zero gameplay change; key-stream mashes cannot
+# bypass the hyperspace cap or smuggle a restart ("hard" is junk).
+expect {
+    junked_q = update(range_start, 1, "frobnicate!!")
+    hard_q = update(range_start, 1, "hard")
+    dry_q = { ..range_start, jumps: 0 }
+    hh_q = update(dry_q, 1, "hh")
+    Str.starts_with(junked_q.notice, "ERROR:") and junked_q.ticks == 0 and
+    junked_q.score == 0 and junked_q.angle == range_start.angle and
+    junked_q.asteroids == range_start.asteroids and List.is_empty(junked_q.shots) and
+    Str.starts_with(hard_q.notice, "ERROR:") and hard_q.jumps == 3 and hard_q.seed == 777 and
+    hh_q.jumps == 0 and hh_q.ship_x == 2000 and Str.contains(hh_q.notice, "no jumps left") and
+    Str.starts_with(update(range_start, 1, "").notice, "ERROR:")
+}
+
+# Assists are capped and create debt; score gains repay debt first.
+expect {
+    hinted_q = update(range_start, 1, "hint")
+    capped_q = { ..range_start, hints: 6, debt: 150 }
+    repaid_q = advance(fire(hinted_q), 3)
+    stepcap_q = { ..range_start, steps: 60, paused: Bool.True }
+    hinted_q.hints == 1 and hinted_q.debt == 25 and
+    Str.starts_with(update(capped_q, 1, "hint").notice, "ERROR:") and
+    update(capped_q, 1, "hint").debt == 150 and
+    repaid_q.score == 0 and repaid_q.debt == 5 and
+    Str.starts_with(update(stepcap_q, 1, "next_tick").notice, "ERROR:") and
+    update(stepcap_q, 1, "next_tick").ticks == 0
+}
+
+# Debt and assist counters survive restart; untouched restart is free;
+# [next] carries debt while tier escalates on a win / eases on a loss.
+expect {
+    touched_q = { ..range_start, ticks: 40, hints: 2, steps: 3, debt: 35 }
+    replayed_q = update(touched_q, 1, "restart")
+    won_q = { ..range_start, phase: "won", debt: 30, asteroids: [] }
+    lost_q = { ..range_start, phase: "lost", lives: 0, tier: 2, debt: 30 }
+    replayed_q.debt == 85 and replayed_q.hints == 2 and replayed_q.steps == 3 and
+    update(init(777), 1, "restart") == init(777) and
+    update(won_q, 1, "next").tier == 1 and update(won_q, 1, "next").debt == 30 and
+    update(lost_q, 1, "next").tier == 1 and update(lost_q, 1, "next").debt == 30
+}
+
+# Grade ladder S-F, debt-adjusted; tier shapes the opening field.
+expect {
+    ace_q = { ..range_start, phase: "won", score: 9000, lives: 3, asteroids: [] }
+    indebted_q = { ..ace_q, debt: 4000 }
+    hard_q2 = init_tier(777, 2)
+    easy_q = init_tier(777, -2)
+    grade_of(ace_q) == "S" and grade_of(indebted_q) == "B" and
+    grade_of(init(777)) == "F" and grade_of({ ..range_start, wave: 3 }) == "D" and
+    List.len(hard_q2.asteroids) == 4 and hard_q2.jumps == 2 and
+    List.len(easy_q.asteroids) == 1 and easy_q.lives == 5 and easy_q.jumps == 4 and
+    List.len(spawn_wave_tier(5, 2, 123).list) == 8 and
+    List.all(spawn_wave_tier(5, 2, 123).list, |a| a.x >= 0 and a.x < 4000)
+}
+
+# Tagged snapshots round-trip tier/debt/counters exactly; oversized or
+# inconsistent crafted fields are capped/normalised and lose eligibility.
+expect {
+    tagged_q = { ..range_start, tier: 2, debt: 35, hints: 2, steps: 3, jumps: 2 }
+    swarm_q = restore(snapshot({ ..range_start, asteroids: List.repeat(target, 60) }))
+    inconsistent_q = restore("{\"v\":3,\"seed\":9,\"phase\":\"lost\",\"lives\":7,\"wave\":99,\"asteroids\":[[100,200,0,0,2]]}")
+    restore(snapshot(tagged_q)) == tagged_q and
+    Str.contains(snapshot(tagged_q), "\"tier\":2") and Str.contains(snapshot(tagged_q), "\"tag\"") and
+    !Str.contains(snapshot(range_start), "\"tier\"") and !Str.contains(snapshot(range_start), "\"debt\"") and
+    List.len(swarm_q.asteroids) == 48 and swarm_q.next_tick_assisted and
+    inconsistent_q.lives == 0 and inconsistent_q.wave == 5 and inconsistent_q.debt == 100
+}
+
+# Buttons swap out dead actions: no jumps -> [tick], hint cap -> [tick].
+expect {
+    dry_view_q = view({ ..range_start, jumps: 0 })
+    capped_view_q = view({ ..range_start, hints: 6 })
+    Str.contains(dry_view_q, "Buttons: [fire] [tick] [restart]") and
+    !Str.contains(dry_view_q, "[hyperspace]") and
+    Str.contains(capped_view_q, "Buttons: [pause] [tick] [help]") and
+    Str.contains(view({ ..range_start, debt: 25 }), "debt:25")
 }
