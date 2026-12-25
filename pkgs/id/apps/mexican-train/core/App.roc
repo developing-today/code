@@ -191,7 +191,7 @@ parse_tile = |text| {
 }
 
 sort_tiles : List(U64) -> List(U64)
-sort_tiles = |tiles| List.keep_if(all_tiles, |t| holds(tiles, t))
+sort_tiles = |tiles| List.keep_if(all_tiles, |t| List.contains(tiles, t))
 
 hand_pips : List(U64) -> U64
 hand_pips = |tiles| List.fold(tiles, 0.U64, |acc, t| acc + pips(t))
@@ -524,7 +524,7 @@ do_play = |model, seat, tile_text, train_text| {
     idx = if train_text == "" { if model.pending < none { model.pending } else { seat } } else { train_index(model, seat, train_text) }
     if tile == none {
         fail(model, "unknown_tile")
-    } else if !(holds(hand, tile)) {
+    } else if !(List.contains(hand, tile)) {
         fail(model, "not_in_hand")
     } else if idx == none {
         fail(model, "unknown_train")
@@ -848,9 +848,6 @@ at = |list, idx| List.get(list, idx) ?? 0
 
 bool_at : List(Bool), U64 -> Bool
 bool_at = |list, idx| List.get(list, idx) ?? Bool.False
-
-holds : List(U64), U64 -> Bool
-holds = |list, value| List.any(list, |x| x == value)
 
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }

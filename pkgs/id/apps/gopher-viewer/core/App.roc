@@ -463,7 +463,7 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
                 { ..m, net: idle_net(net.req) }
             } else if net.stage == "connect" {
                 socket = match RocJson.get(event, "value") {
-                    Ok(value) => json_u64_or(value, "socket", 0)
+                    Ok(value) => RocJson.get_digits_u64_or(value, "socket", 19, 0)
                     Err(_) => 0
                 }
                 next = { ..net, stage: "send", req: net.req + 1, socket: socket }
@@ -474,7 +474,7 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
             } else {
                 model
             }
-        } else if cap == "net" and net.socket != 0 and json_u64_or(event, "socket", 0) == net.socket {
+        } else if cap == "net" and net.socket != 0 and RocJson.get_digits_u64_or(event, "socket", 19, 0) == net.socket {
             kind = RocJson.get_string_or(event, "type", "")
             if kind == "data" {
                 chunk = b64_decode(RocJson.get_string_or(event, "data", ""))
@@ -1020,9 +1020,9 @@ restore = |raw| {
                         history: json_str_list_or(obj, "history"),
                         last_query: RocJson.get_string_or(obj, "last_query", ""),
                         degraded_count: 0,
-                        steps: json_u64_or(obj, "steps", 0),
+                        steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
                         last_msg: RocJson.get_string_or(obj, "last_msg", "READY"),
-                        net: idle_net(json_u64_or(obj, "net_req", 0)),
+                        net: idle_net(RocJson.get_digits_u64_or(obj, "net_req", 19, 0)),
                         challenge: restored_challenge,
                     }
                 } else {
@@ -1036,9 +1036,9 @@ restore = |raw| {
                         history: json_str_list_or(obj, "history"),
                         last_query: RocJson.get_string_or(obj, "last_query", ""),
                         degraded_count: parsed.degraded_count,
-                        steps: json_u64_or(obj, "steps", 0),
+                        steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
                         last_msg: RocJson.get_string_or(obj, "last_msg", "READY"),
-                        net: idle_net(json_u64_or(obj, "net_req", 0)),
+                        net: idle_net(RocJson.get_digits_u64_or(obj, "net_req", 19, 0)),
                         challenge: restored_challenge,
                     }
                 }
@@ -1148,9 +1148,6 @@ trim_end_idx = |bytes, end| {
 lowercase_bytes : List(U8) -> List(U8)
 lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
 
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
-
 json_str_list_or : RocJson, Str -> List(Str)
 json_str_list_or = |obj, key| match RocJson.get(obj, key) {
     Ok(v) => match RocJson.as_array(v) {
@@ -1255,7 +1252,6 @@ b64_decode_loop = |bytes, idx, len, acc| {
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
 
 # --- Arcade CHALLENGE mode ---
 #
@@ -1640,10 +1636,10 @@ restore_challenge = |obj| match RocJson.get(obj, "challenge") {
         if !RocJson.get_bool_or(cobj, "active", Bool.False) {
             idle_challenge
         } else {
-            raw_round = json_u64_or(cobj, "round", 0)
-            raw_lives = json_u64_or(cobj, "lives", 3)
-            raw_correct = json_u64_or(cobj, "correct", 0)
-            raw_level = json_u64_or(cobj, "level", 1)
+            raw_round = RocJson.get_digits_u64_or(cobj, "round", 19, 0)
+            raw_lives = RocJson.get_digits_u64_or(cobj, "lives", 19, 3)
+            raw_correct = RocJson.get_digits_u64_or(cobj, "correct", 19, 0)
+            raw_level = RocJson.get_digits_u64_or(cobj, "level", 19, 1)
             phase = if RocJson.get_string_or(cobj, "phase", "play") == "over" { "over" } else { "play" }
             round = if raw_round > 6 { 6 } else { raw_round }
             level = if raw_level == 0 { 1 } else { raw_level }
@@ -1653,11 +1649,11 @@ restore_challenge = |obj| match RocJson.get(obj, "challenge") {
                 active: Bool.True,
                 phase: phase,
                 round: round,
-                score: json_u64_or(cobj, "score", 0),
-                banked: json_u64_or(cobj, "banked", 0),
+                score: RocJson.get_digits_u64_or(cobj, "score", 19, 0),
+                banked: RocJson.get_digits_u64_or(cobj, "banked", 19, 0),
                 level: level,
                 lives: lives,
-                streak: json_u64_or(cobj, "streak", 0),
+                streak: RocJson.get_digits_u64_or(cobj, "streak", 19, 0),
                 correct: correct,
                 hint_used: RocJson.get_bool_or(cobj, "hint_used", Bool.False),
                 won: RocJson.get_bool_or(cobj, "won", Bool.False),

@@ -19,6 +19,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 CANON = {
+    "list_holds": (
+        "holds = |list, value| List.any(list, |x| x == value)\n",
+        "List.contains",
+    ),
+    "json_u64_or_alias": (
+        "json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)\n",
+        "RocJson.get_digits_u64_or",
+    ),
+    "json_str_field_alias": (
+        'str_field = |val, key| RocJson.get_string_or(val, key, "")\n',
+        "RocJson.get_string_or",
+    ),
     "campaign_save_prev": (
         "save_prev = |m| { ..m,\n    prev_level: m.game_level,\n    prev_score: m.game_score,\n    prev_lives: m.game_lives,\n    prev_tries: m.game_tries,\n    prev_pick: m.game_pick,\n    prev_hints: m.game_hints,\n    prev_streak: m.game_streak,\n    prev_status: m.game_status,\n    has_prev: Bool.True,\n}\n",
         "Campaign.save_prev",

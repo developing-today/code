@@ -552,7 +552,7 @@ restore = |raw| match RocJson.decode(raw) {
             words_ok = List.all(List.append(pile_texts, stock_text), |t| word_count(t) == List.len(cards_in(t)))
             shape_ok = seed > 0 and seed < 1000000007 and (suits == 1 or suits == 2 or suits == 4) and List.len(piles) == pile_count and List.len(down) == pile_count and List.len(stock) % pile_count == 0 and List.len(stock) <= 50 and List.len(done) <= 8 and score <= start_score + 800
             down_ok = List.all(RocList.indices(pile_count), |i| down_fits(List.len(list_at(piles, i)), at(down, i)))
-            done_ok = List.all(done, |s| holds(suit_set(suits), s))
+            done_ok = List.all(done, |s| List.contains(suit_set(suits), s))
             held = List.concat(List.concat(List.fold(piles, [], List.concat), stock), List.fold(done, [], |acc, s| List.concat(acc, List.map(RocList.indices(13), |r| s * 13 + r))))
             cards_ok = same_cards(held, full_deck(suits))
             if !shape_ok or !words_ok or !down_ok or !done_ok or !cards_ok {
@@ -628,7 +628,7 @@ cards_in : Str -> List(U64)
 cards_in = |text| List.keep_if(List.map(List.keep_if(Str.split_on(text, " "), |w| w != ""), parse_card), |c| c < 52)
 
 distinct : List(U64) -> U64
-distinct = |cards| List.len(List.fold(cards, [], |acc, c| if holds(acc, c) { acc } else { List.append(acc, c) }))
+distinct = |cards| List.len(List.fold(cards, [], |acc, c| if List.contains(acc, c) { acc } else { List.append(acc, c) }))
 
 # --- Small helpers -------------------------------------------------------------
 
@@ -639,9 +639,6 @@ list_at = |lists, idx| List.get(lists, idx) ?? []
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
-
-holds : List(U64), U64 -> Bool
-holds = |list, card| List.any(list, |x| x == card)
 
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
@@ -654,7 +651,6 @@ json_num = |v| match RocJson.as_number(v) {
     Ok(s) => RocText.digits_u64_or(s, 12, 99)
     Err(_) => 99
 }
-
 
 # --- Tests ---------------------------------------------------------------------
 
