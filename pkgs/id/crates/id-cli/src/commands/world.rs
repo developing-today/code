@@ -2540,10 +2540,26 @@ mod tests {
                 "normal share command failed: {issuer_error}"
             );
             let issued_text = String::from_utf8(issued.stdout).unwrap();
+            let safe_issued_text = issued_text
+                .lines()
+                .map(|line| {
+                    if let Some((prefix, _)) = line.split_once("idworld:invite:v1:") {
+                        format!("{prefix}idworld:invite:v1:<redacted>")
+                    } else if line.len() > 80 {
+                        "<long output line redacted>".to_owned()
+                    } else {
+                        line.to_owned()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\\n");
             let paste = issued_text
                 .lines()
-                .find(|line| line.starts_with("idworld:invite:v1:"))
-                .unwrap();
+                .find(|line| line.trim_start().starts_with("idworld:invite:v1:"))
+                .map(str::trim)
+                .unwrap_or_else(|| {
+                    panic!("normal share output omitted pasteable invitation: {safe_issued_text}")
+                });
             let invitation = invitation::WorldInvitation::decode(paste).unwrap();
             assert_eq!(invitation.publisher, bundle.manifest().author);
             assert_eq!(invitation.module_hash, bundle.manifest().content_hash);
