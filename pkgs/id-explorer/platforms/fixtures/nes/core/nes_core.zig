@@ -1315,6 +1315,7 @@ export fn nes_step_instruction() u32 {
         return 0;
     }
     last_error = ERR_NONE;
+    frame_dirty = false;
     if (stall_cycles > 0) {
         stall_cycles -= 1;
         total_cycles +%= 1;

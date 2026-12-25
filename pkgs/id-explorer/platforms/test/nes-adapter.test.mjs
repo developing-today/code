@@ -962,6 +962,10 @@ function makeHostileCoreWasm({
   sramLenBody = i32ConstBody(NES_SRAM_BYTES),
   stateLenBody = i32ConstBody(266656),
   loadRomBody = i32ConstBody(0),
+  runFrameBody = i32ConstBody(0),
+  stepBody = i32ConstBody(0),
+  saveStateBody = i32ConstBody(0),
+  withMutableGlobal = false,
   memMin = 32,
   memMax = 64,
 } = {}) {
@@ -972,9 +976,13 @@ function makeHostileCoreWasm({
   const type2 = [0x60, 1, 0x7f, 1, 0x7f];
   const typeSec = wasmSec(1, [3, ...type0, ...type1, ...type2]);
 
-  // Funcs: 0=default0, 1=abi, 2=romPtr, 3=romCap, 4=fbLen, 5=sramLen, 6=stateLen, 7=loadRom
-  const funcSec = wasmSec(3, [8, 0, 1, 0, 0, 0, 0, 0, 2]);
+  // Funcs: 0=default0, 1=abi, 2=romPtr, 3=romCap, 4=fbLen, 5=sramLen, 6=stateLen,
+  //        7=loadRom, 8=runFrame, 9=step, 10=saveState
+  const funcSec = wasmSec(3, [11, 0, 1, 0, 0, 0, 0, 0, 2, 2, 0, 0]);
   const memSec = wasmSec(5, [1, 0x01, ...encodeLebU32(memMin), ...encodeLebU32(memMax)]);
+  const globalSec = withMutableGlobal
+    ? wasmSec(6, [1, 0x7f, 0x01, 0x41, 0x00, 0x0b]) // 1 mutable i32 global initialized to 0
+    : [];
 
   const fnIndex = {
     plaza_abi_version: 1,
@@ -984,6 +992,9 @@ function makeHostileCoreWasm({
     nes_get_sram_len: 5,
     nes_get_state_len: 6,
     nes_load_rom: 7,
+    nes_run_frame: 8,
+    nes_step_instruction: 9,
+    nes_save_state: 10,
   };
   const exportPayload = [...encodeLebU32(1 + REQUIRED_CORE_EXPORTS.length)];
   const memName = [...Buffer.from("memory", "utf8")];
@@ -1003,13 +1014,24 @@ function makeHostileCoreWasm({
     sramLenBody,
     stateLenBody,
     loadRomBody,
+    runFrameBody,
+    stepBody,
+    saveStateBody,
   ];
   const codePayload = [bodies.length];
   for (const b of bodies) {
     codePayload.push(...encodeLebU32(b.length), ...b);
   }
   const codeSec = wasmSec(10, codePayload);
-  return Uint8Array.from([...header, ...typeSec, ...funcSec, ...memSec, ...exportSec, ...codeSec]);
+  return Uint8Array.from([
+    ...header,
+    ...typeSec,
+    ...funcSec,
+    ...memSec,
+    ...globalSec,
+    ...exportSec,
+    ...codeSec,
+  ]);
 }
 
 test("PBT: seeded randomized iNES 1.0 / NES 2.0 ROM validation matches Zig nes_load_rom 100% (600 cases)", () => {
@@ -1673,3 +1695,299 @@ test("R2 regressions: atomic core replacement, hostile WASM catching, eject hygi
   clamped.setInput({ gamepad1: Number.NaN, gamepad2: Number.POSITIVE_INFINITY });
   assert.equal(clamped.snapshot().envelope.payload.pad1, NES_BUTTON.A, "NaN must not zero pad1");
 });
+
+test("R3 regressions: Proxy/getter SHA-256 TOCTOU, multi-read NaN bypass, null-proto meta, atomic fb staging/traps, live lastErrorCode, step frame_dirty, custom section UTF-8", () => {
+  // Oracle: Contract #3 isolation, W3C WASM UTF-8 custom names, single-snapshot TOCTOU immunity,
+  //         and exact nes_step_instruction frame_dirty semantics.
+
+  // 1. Proxy over Uint8Array / ArrayBuffer rejected without invoking traps; meta.expectedSha256 getter cannot swap ROM bytes
+  let proxyTrapHit = false;
+  const romProxy = new Proxy(HOMEBREW_ROM, {
+    get(target, prop, receiver) {
+      proxyTrapHit = true;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const wasmProxy = new Proxy(CORE_WASM, {
+    get(target, prop, receiver) {
+      proxyTrapHit = true;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const abProxy = new Proxy(HOMEBREW_ROM.buffer, {
+    get(target, prop, receiver) {
+      proxyTrapHit = true;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.equal(validateNesRom(romProxy).code, "invalid_input");
+  assert.equal(validateNesRom(abProxy).code, "invalid_input");
+  assert.equal(validateNesCoreWasm(wasmProxy).code, "invalid_input");
+  assert.equal(createNesAdapter({ wasmBytes: CORE_WASM }).load(romProxy).code, "invalid_input");
+  assert.equal(createNesAdapter({ wasmBytes: wasmProxy }).load(HOMEBREW_ROM).code, "invalid_input");
+  assert.equal(proxyTrapHit, false, "intrinsic internal-slot check must reject Proxy without triggering traps");
+
+  // Getter mutating caller rom buffer during load() cannot swap executed 6502 code
+  const hbSha = sha256Hex(HOMEBREW_ROM);
+  const mutableRom = new Uint8Array(HOMEBREW_ROM);
+  const adToctou = createNesAdapter({ wasmBytes: CORE_WASM });
+  let mutated = false;
+  const swapRes = adToctou.load(mutableRom, {
+    cartId: "nes/homebrew",
+    get expectedSha256() {
+      if (!mutated) {
+        mutated = true;
+        // Overwrite caller buffer with attacker code: LDA #$42; STA $6000; JMP $C005
+        mutableRom.set([0xa9, 0x42, 0x8d, 0x00, 0x60, 0x4c, 0x05, 0xc0], 16);
+        mutableRom[16 + 0x3ffc] = 0x00;
+        mutableRom[16 + 0x3ffd] = 0xc0;
+      }
+      return hbSha;
+    },
+  });
+  assert.equal(swapRes.ok, true);
+  assert.equal(swapRes.digest, hbSha);
+  assert.equal(adToctou.runFrame().ok, true);
+  assert.equal(adToctou.getSram()[0], 0, "executed ROM must remain snapshotted homebrew.nes, not mutated 0x42 code");
+  assert.equal(adToctou.getDiagnostics().guestHash, hbSha);
+
+  // 2. Multi-read NaN getter cannot bypass validateNesCoreWasm, validateNesRom, buildDescriptor, load, or setInput
+  const bombWasm4GiB = Uint8Array.from([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x05, 0x08, 0x01, 0x01, 0xff, 0xff, 0x03, 0xff, 0xff, 0x03, // 65535 pages = 4 GiB
+  ]);
+  let wasmOptReads = 0;
+  const rBomb4G = validateNesCoreWasm(bombWasm4GiB, {
+    get maxMemoryBytes() {
+      wasmOptReads += 1;
+      return wasmOptReads <= 2 ? 65536 : Number.NaN;
+    },
+  });
+  assert.equal(rBomb4G.ok, false);
+  assert.equal(rBomb4G.code, "memory_too_large");
+  assert.equal(wasmOptReads, 1, "validateNesCoreWasm must read maxMemoryBytes at most once");
+
+  let wasmOptReads2 = 0;
+  assert.equal(
+    validateNesCoreWasm(readFixture("oversized-mem.wasm"), {
+      get maxMemoryBytes() {
+        wasmOptReads2 += 1;
+        return wasmOptReads2 <= 2 ? 65536 : Number.NaN;
+      },
+    }).code,
+    "memory_too_large"
+  );
+  assert.equal(wasmOptReads2, 1);
+
+  const bigRomOver1MiB = new Uint8Array(NES_MAX_ROM_BYTES + 16384);
+  bigRomOver1MiB.set([0x4e, 0x45, 0x53, 0x1a, 65, 0, 0, 0], 0);
+  let romOptReads = 0;
+  const rBigRom = validateNesRom(bigRomOver1MiB, {
+    get maxRomBytes() {
+      romOptReads += 1;
+      return romOptReads <= 2 ? NES_MAX_ROM_BYTES : Number.NaN;
+    },
+  });
+  assert.equal(rBigRom.ok, false);
+  assert.equal(rBigRom.code, "rom_too_large");
+  assert.equal(romOptReads, 1, "validateNesRom must read maxRomBytes at most once");
+
+  let fuelReads = 0;
+  const adSingleOpt = createNesAdapter({
+    wasmBytes: CORE_WASM,
+    get maxFuelPerFrame() {
+      fuelReads += 1;
+      return fuelReads <= 2 ? 60_000 : Number.NaN;
+    },
+  });
+  assert.equal(fuelReads, 1, "createNesAdapter must read maxFuelPerFrame exactly once");
+  assert.equal(adSingleOpt.describe().limits.maxFuelPerFrame, 60_000);
+
+  let loadProfReads = 0;
+  const loadProfRes = adSingleOpt.load(HOMEBREW_ROM, {
+    get profileId() {
+      loadProfReads += 1;
+      return loadProfReads === 1 ? "wrong-profile" : "ntsc-nrom-homebrew";
+    },
+  });
+  assert.equal(loadProfRes.code, "profile_mismatch");
+  assert.equal(loadProfReads, 1, "load() must read meta.profileId exactly once");
+
+  assert.equal(adSingleOpt.load(HOMEBREW_ROM).ok, true);
+  let pad1Reads = 0;
+  adSingleOpt.setInput({
+    get gamepad1() {
+      pad1Reads += 1;
+      return pad1Reads <= 2 ? NES_BUTTON.A : Number.NaN;
+    },
+  });
+  assert.equal(pad1Reads, 1, "setInput() must read gamepad1 exactly once");
+  assert.equal(adSingleOpt.snapshot().envelope.payload.pad1, NES_BUTTON.A);
+
+  // Throwing option / meta getters fail closed without uncaught exceptions
+  assert.equal(
+    validateNesCoreWasm(CORE_WASM, { get maxMemoryBytes() { throw new Error("boom"); } }).code,
+    "invalid_input"
+  );
+  assert.equal(
+    validateNesRom(HOMEBREW_ROM, { get profileId() { throw new Error("boom"); } }).code,
+    "invalid_input"
+  );
+  assert.equal(
+    adSingleOpt.load(HOMEBREW_ROM, { get expectedSha256() { throw new Error("boom"); } }).code,
+    "invalid_input"
+  );
+
+  // 3. Plain Object.create(null) and throwing-toString objects fail closed (no uncaught TypeError)
+  const nullProtoObj = Object.create(null);
+  const throwingToStr = { toString() { throw new Error("toString boom"); } };
+  assert.equal(adSingleOpt.validate(HOMEBREW_ROM, { expectedSha256: nullProtoObj }).code, "digest_mismatch");
+  assert.equal(adSingleOpt.validate(HOMEBREW_ROM, { profileId: nullProtoObj }).code, "profile_mismatch");
+  assert.equal(adSingleOpt.load(HOMEBREW_ROM, { expectedSha256: nullProtoObj }).code, "digest_mismatch");
+  assert.equal(adSingleOpt.load(HOMEBREW_ROM, { profileId: nullProtoObj }).code, "profile_mismatch");
+  assert.equal(adSingleOpt.validate(HOMEBREW_ROM, { expectedSha256: throwingToStr }).code, "digest_mismatch");
+  assert.equal(adSingleOpt.load(HOMEBREW_ROM, { profileId: throwingToStr }).code, "profile_mismatch");
+
+  // 4. Stateful shifting-fbLen & trapping-on-2nd-call replacement WASM preserves live core atomically; runtime traps return wasm_runtime_error
+  const liveAd = createNesAdapter({ wasmBytes: CORE_WASM });
+  assert.equal(liveAd.load(HOMEBREW_ROM, { cartId: "nes/homebrew" }).ok, true);
+  for (let i = 0; i < 6; i += 1) assert.equal(liveAd.runFrame().ok, true);
+  const liveFrameSha = sha256Hex(liveAd.getFrame().rgba);
+  const liveFcBefore = liveAd.getDiagnostics().frameCount;
+
+  // Call #1 (instantiateCore) returns 245760; Call #2 (staging readFramebufferFromCore) returns 245764
+  const shiftingFbLenBody = [
+    0x00,
+    0x23, 0x00,
+    0x45,
+    0x04, 0x7f,
+    0x41, 0x01,
+    0x24, 0x00,
+    0x41, ...encodeSlebI32(NES_FB_BYTES),
+    0x05,
+    0x41, ...encodeSlebI32(NES_FB_BYTES + 4),
+    0x0b,
+    0x0b,
+  ];
+  const shiftingFbWasm = makeHostileCoreWasm({ fbLenBody: shiftingFbLenBody, withMutableGlobal: true });
+  const shiftRes = liveAd.load(HOMEBREW_ROM, { wasmBytes: shiftingFbWasm });
+  assert.equal(shiftRes.ok, false);
+  assert.equal(shiftRes.code, "wasm_memory_bounds_error");
+  assert.equal(sha256Hex(liveAd.getFrame().rgba), liveFrameSha, "shifting fbLen must not corrupt live framebuffer");
+  assert.equal(liveAd.getDiagnostics().frameCount, liveFcBefore, "shifting fbLen must not eject live core");
+  assert.equal(liveAd.runFrame().ok, true, "live cartridge must remain runnable after failed hostile replacement");
+
+  // Call #1 returns 245760; Call #2 traps with unreachable
+  const trap2ndFbLenBody = [
+    0x00,
+    0x23, 0x00,
+    0x45,
+    0x04, 0x7f,
+    0x41, 0x01,
+    0x24, 0x00,
+    0x41, ...encodeSlebI32(NES_FB_BYTES),
+    0x05,
+    0x00, // unreachable
+    0x0b,
+    0x0b,
+  ];
+  const trap2ndFbWasm = makeHostileCoreWasm({ fbLenBody: trap2ndFbLenBody, withMutableGlobal: true });
+  const trap2ndRes = liveAd.load(HOMEBREW_ROM, { wasmBytes: trap2ndFbWasm });
+  assert.equal(trap2ndRes.ok, false);
+  assert.equal(trap2ndRes.code, "wasm_runtime_error");
+  assert.equal(liveAd.runFrame().ok, true, "live cartridge must survive trapping 2nd-call replacement core");
+
+  // Post-load runtime traps in nes_run_frame / nes_step_instruction / nes_save_state fail closed cleanly
+  const trapRuntimeWasm = makeHostileCoreWasm({
+    runFrameBody: [0, 0x00, 0x0b],
+    stepBody: [0, 0x00, 0x0b],
+    saveStateBody: [0, 0x00, 0x0b],
+  });
+  const adTrapRt = createNesAdapter({ wasmBytes: trapRuntimeWasm });
+  assert.equal(adTrapRt.load(HOMEBREW_ROM).ok, true);
+  assert.equal(adTrapRt.runFrame().code, "wasm_runtime_error");
+  assert.equal(adTrapRt.step().code, "wasm_runtime_error");
+  assert.equal(adTrapRt.snapshot().code, "wasm_runtime_error");
+
+  // 5. Failed replacement load() preserves live lastErrorCode on both healthy (null) and halted ("illegal_opcode") cartridges
+  const healthyAd = createNesAdapter({ wasmBytes: CORE_WASM });
+  assert.equal(healthyAd.load(HOMEBREW_ROM).ok, true);
+  assert.equal(healthyAd.runFrame().ok, true);
+  assert.equal(healthyAd.getDiagnostics().lastErrorCode, null);
+  assert.equal(healthyAd.load(readFixture("bad-magic.nes")).code, "invalid_magic");
+  assert.equal(healthyAd.getDiagnostics().lastErrorCode, null, "failed replacement load must preserve healthy null lastErrorCode");
+  assert.equal(healthyAd.load(HOMEBREW_ROM, { wasmBytes: new Uint8Array([0, 1]) }).code, "truncated_header");
+  assert.equal(healthyAd.getDiagnostics().lastErrorCode, null, "failed wasmBytes replacement must preserve healthy null lastErrorCode");
+
+  const haltedAd = createNesAdapter({ wasmBytes: CORE_WASM });
+  assert.equal(haltedAd.load(makeTestRom({ prgBanks: [Uint8Array.from([0x02])] })).ok, true);
+  assert.equal(haltedAd.runFrame().code, "illegal_opcode");
+  assert.equal(haltedAd.getDiagnostics().lastErrorCode, "illegal_opcode");
+  assert.equal(haltedAd.load(readFixture("bad-magic.nes")).code, "invalid_magic");
+  assert.equal(
+    haltedAd.getDiagnostics().lastErrorCode,
+    "illegal_opcode",
+    "failed replacement load must preserve halted illegal_opcode lastErrorCode"
+  );
+
+  // 6. nes_step_instruction() clears frame_dirty on non-rendering NOP and illegal opcode, while scanline-rendering step sets frameDirty: true
+  const adDirty = createNesAdapter({ wasmBytes: CORE_WASM });
+  assert.equal(adDirty.load(HOMEBREW_ROM).ok, true);
+  assert.equal(adDirty.runFrame().frameDirty, true);
+  // Single step right after frame completion (scanline=0, dot=0 -> 1 instruction does not finish scanline 0)
+  const nonRenderStep = adDirty.step();
+  assert.equal(nonRenderStep.ok, true);
+  assert.equal(nonRenderStep.frameDirty, false, "non-rendering step after dirty frame must report frameDirty: false");
+  assert.equal(adDirty.getDiagnostics().frameDirty, false);
+
+  // Step across scanline 0 boundary from fresh reset (first scanline paints palette RGBA onto zeroed fb -> frameDirty: true)
+  const adRenderStep = createNesAdapter({ wasmBytes: CORE_WASM });
+  assert.equal(adRenderStep.load(makeTestRom({ prgBanks: [new Uint8Array(200).fill(0xea)] })).ok, true);
+  let sawDirtyStep = false;
+  for (let i = 0; i < 80; i += 1) {
+    const sr = adRenderStep.step();
+    assert.equal(sr.ok, true);
+    if (sr.frameDirty) {
+      sawDirtyStep = true;
+      break;
+    }
+  }
+  assert.equal(sawDirtyStep, true, "stepping across a visible scanline boundary must still set frameDirty: true");
+
+  // Stepping onto illegal opcode 0x02 after a dirty frame must leave WASM frame_dirty = false across snapshot/restore
+  // Place JMP $C000 for 1 frame? Even simpler: 120 NOPs (240 cycles -> renders scanlines 0..2 -> dirty) then 0x02,
+  // stepped via runFrame(120*2) then step() onto 0x02!
+  const dirtyThenJam = new Uint8Array(121).fill(0xea);
+  dirtyThenJam[120] = 0x02;
+  const adJamDirty = createNesAdapter({ wasmBytes: CORE_WASM, maxFuelPerFrame: 240 });
+  assert.equal(adJamDirty.load(makeTestRom({ prgBanks: [dirtyThenJam] })).ok, true);
+  const partialDirty = adJamDirty.runFrame();
+  assert.equal(partialDirty.code, "fuel_exhausted");
+  assert.equal(partialDirty.frameDirty, true);
+  const jamStep = adJamDirty.step();
+  assert.equal(jamStep.ok, false);
+  assert.equal(jamStep.code, "illegal_opcode");
+  assert.equal(jamStep.frameDirty, false);
+  assert.equal(adJamDirty.getDiagnostics().frameDirty, false);
+  const jamSnap = adJamDirty.snapshot();
+  assert.equal(jamSnap.ok, true);
+  assert.equal(adJamDirty.restore(jamSnap.envelope).ok, true);
+  assert.equal(
+    adJamDirty.getDiagnostics().frameDirty,
+    false,
+    "snapshot()+restore() after illegal-opcode step must NOT resurrect stale frameDirty: true"
+  );
+
+  // 7. Invalid UTF-8 bytes in WASM custom section name rejected by validateNesCoreWasm()
+  const hdr = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+  const validMem = wasmSec(5, [1, 0x01, 1, 2]);
+  const badUtf8Custom = Uint8Array.from([...hdr, ...wasmSec(0, [2, 0xff, 0xfe]), ...validMem]);
+  const badUtf8Res = validateNesCoreWasm(badUtf8Custom);
+  assert.equal(badUtf8Res.ok, false);
+  assert.equal(badUtf8Res.code, "malformed_section");
+  assert.match(badUtf8Res.reason, /UTF-8/i);
+  // Valid multi-byte UTF-8 custom section name still accepted
+  const goodUtf8Custom = Uint8Array.from([...hdr, ...wasmSec(0, [3, 0xe2, 0x9c, 0x93]), ...validMem]);
+  assert.equal(validateNesCoreWasm(goodUtf8Custom).ok, true);
+});
+
