@@ -268,13 +268,14 @@ export function parseLk12Disk(inputBytes) {
   let curLines = [];
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
-    const secMatch = line.match(/^___(.+)___$/);
+    const secMatch = line.match(/^___(.*)___([ \t]*)$/);
     if (secMatch) {
       const name = secMatch[1];
+      const trailing = secMatch[2];
       if (hasUnsafePath(name)) {
         return { ok: false, code: "path_traversal", reason: `unsafe section name '${name}'` };
       }
-      if (!/^[a-zA-Z0-9_.-]+$/.test(name)) {
+      if (trailing.length > 0 || name === "" || name === "." || !/^[a-zA-Z0-9_.-]+$/.test(name)) {
         return { ok: false, code: "invalid_section", reason: `invalid section name '${name}'` };
       }
       if (curSection !== null) {
@@ -1191,10 +1192,16 @@ function createLiko12Vm(disk, maxFuel) {
     ["random", makeNative((a) => {
       const r = nextRng() / 0x100000000;
       if (a.length === 0) return r;
-      if (a.length === 1) return 1 + Math.floor(r * Math.trunc(requireFinite(Number(a[0]), "value_error")));
+      if (a.length === 1) {
+        const hi = Math.trunc(requireFinite(Number(a[0]), "value_error"));
+        if (hi < 1) throw makeError("value_error", "math.random interval is empty");
+        return requireFinite(1 + Math.floor(r * hi), "value_error");
+      }
       const lo = Math.trunc(requireFinite(Number(a[0]), "value_error"));
       const hi = Math.trunc(requireFinite(Number(a[1]), "value_error"));
-      return lo + Math.floor(r * (hi - lo + 1));
+      if (lo > hi) throw makeError("value_error", "math.random interval is empty");
+      const span = requireFinite(hi - lo + 1, "value_error");
+      return requireFinite(lo + Math.floor(r * span), "value_error");
     })],
   ], true, "math");
 
@@ -1297,7 +1304,12 @@ function createLiko12Vm(disk, maxFuel) {
     ["point", pointFn], ["pset", pointFn],
     ["pget", makeNative((a) => getPixel(Number(a[0]), Number(a[1])))],
     ["color", makeNative((a) => {
-      if (a.length > 0 && a[0] !== null) drawColor = ((Math.trunc(Number(a[0])) % 16) + 16) % 16;
+      if (a.length > 0 && a[0] !== null) {
+        const raw = Number(a[0]);
+        if (Number.isFinite(raw)) {
+          drawColor = ((Math.trunc(raw) % 16) + 16) % 16;
+        }
+      }
       return drawColor;
     })],
     ["rect", rectFn],
@@ -1311,9 +1323,13 @@ function createLiko12Vm(disk, maxFuel) {
       if (a.length === 0) {
         for (let i = 0; i < 16; i++) palMap[i] = i;
       } else if (a.length >= 2) {
-        const c0 = ((Math.trunc(Number(a[0])) % 16) + 16) % 16;
-        const c1 = ((Math.trunc(Number(a[1])) % 16) + 16) % 16;
-        palMap[c0] = c1;
+        const r0 = Number(a[0]);
+        const r1 = Number(a[1]);
+        if (Number.isFinite(r0) && Number.isFinite(r1)) {
+          const c0 = ((Math.trunc(r0) % 16) + 16) % 16;
+          const c1 = ((Math.trunc(r1) % 16) + 16) % 16;
+          palMap[c0] = c1;
+        }
       }
       return null;
     })],
@@ -1322,8 +1338,11 @@ function createLiko12Vm(disk, maxFuel) {
         paltMap.fill(0);
         paltMap[0] = 1;
       } else {
-        const c = ((Math.trunc(Number(a[0])) % 16) + 16) % 16;
-        paltMap[c] = a[1] === false ? 0 : 1;
+        const r = Number(a[0]);
+        if (Number.isFinite(r)) {
+          const c = ((Math.trunc(r) % 16) + 16) % 16;
+          paltMap[c] = a[1] === false ? 0 : 1;
+        }
       }
       return null;
     })],
@@ -1745,7 +1764,9 @@ function createLiko12Vm(disk, maxFuel) {
   function serializeState() {
     const heap = [];
     const objToId = new WeakMap();
-    function enc(val) {
+    const queue = [];
+
+    function encRef(val) {
       if (val === null || val === undefined) return { t: "nil" };
       if (typeof val === "boolean") return { t: "bool", v: val };
       if (typeof val === "number") return { t: "num", v: val };
@@ -1758,21 +1779,32 @@ function createLiko12Vm(disk, maxFuel) {
         const id = heap.length;
         objToId.set(val, id);
         heap.push(null);
-        const entries = [];
-        for (const [k, v] of val.map.entries()) {
-          const ev = enc(v);
-          if (ev.t !== "skip") entries.push([enc(k), ev]);
-        }
-        heap[id] = { t: "tbl", entries };
+        queue.push({ id, val });
         return { t: "ref", id };
       }
       return { t: "nil" };
     }
+
     const userGlobals = [];
     for (const [k, v] of globals.entries()) {
       if (initialGlobalMap.has(k) && initialGlobalMap.get(k) === v) continue;
-      const ev = enc(v);
+      const ev = encRef(v);
       if (ev.t !== "skip") userGlobals.push([k, ev]);
+    }
+
+    for (let qHead = 0; qHead < queue.length; qHead++) {
+      const { id, val } = queue[qHead];
+      const entries = [];
+      for (const [k, v] of val.map.entries()) {
+        if ((k && typeof k === "object" && k.kind === "native") ||
+            (v && typeof v === "object" && v.kind === "native")) {
+          continue;
+        }
+        const ek = encRef(k);
+        const ev = encRef(v);
+        if (ek.t !== "skip" && ev.t !== "skip") entries.push([ek, ev]);
+      }
+      heap[id] = { t: "tbl", entries };
     }
     return {
       fbBase64: base64FromBytes(fb),
@@ -1869,8 +1901,13 @@ function createLiko12Vm(disk, maxFuel) {
       }
     }
 
+    // Two-pass iterative heap decoding: Pass 1 creates shells for ALL 0..s.heap.length - 1 tables.
     const decHeap = new Map();
-    function dec(v) {
+    for (let id = 0; id < s.heap.length; id++) {
+      decHeap.set(id, makeTable());
+    }
+
+    function decLeafOrRef(v) {
       if (!v || typeof v !== "object") throw makeError("invalid_payload", "bad value tag");
       switch (v.t) {
         case "nil": return null;
@@ -1899,11 +1936,6 @@ function createLiko12Vm(disk, maxFuel) {
           if (!Number.isInteger(v.id) || v.id < 0 || v.id >= s.heap.length) {
             throw makeError("corrupt_heap_ref", "invalid heap ref");
           }
-          if (!decHeap.has(v.id)) {
-            const tbl = makeTable();
-            decHeap.set(v.id, tbl);
-            for (const [k, val] of s.heap[v.id].entries) tbl.map.set(dec(k), dec(val));
-          }
           return decHeap.get(v.id);
         }
         default:
@@ -1911,13 +1943,23 @@ function createLiko12Vm(disk, maxFuel) {
       }
     }
 
+    // Pass 2: iteratively populate and validate ALL 0..s.heap.length - 1 heap tables (including unreferenced) and userGlobals.
     const nextUserGlobals = new Map();
     try {
+      for (let id = 0; id < s.heap.length; id++) {
+        const tbl = decHeap.get(id);
+        for (const pair of s.heap[id].entries) {
+          if (!Array.isArray(pair) || pair.length !== 2) {
+            throw makeError("invalid_payload", "corrupt table entry in save");
+          }
+          tbl.map.set(decLeafOrRef(pair[0]), decLeafOrRef(pair[1]));
+        }
+      }
       for (const pair of s.userGlobals) {
         if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string") {
           throw makeError("invalid_payload", "bad userGlobal entry");
         }
-        nextUserGlobals.set(pair[0], dec(pair[1]));
+        nextUserGlobals.set(pair[0], decLeafOrRef(pair[1]));
       }
     } catch (err) {
       return { ok: false, code: err.code || "invalid_payload", reason: err.message };
@@ -2184,16 +2226,29 @@ export function createLiko12Adapter(options = {}) {
         });
         return { ok: true, envelope };
       } catch (err) {
+        if (err instanceof RangeError) {
+          return { ok: false, code: "payload_too_complex", reason: err.message };
+        }
         return { ok: false, code: "snapshot_failed", reason: err.message };
       }
     },
     restore(blob) {
       if (!loaded || !vm) return { ok: false, code: "not_loaded", reason: "load cartridge before restoring snapshot" };
-      const valid = validateSaveEnvelope(blob, {
-        systemId: descriptor.systemId,
-        profileId: descriptor.profileId,
-        sha256: loadedSha256,
-      });
+      let valid;
+      try {
+        valid = validateSaveEnvelope(blob, {
+          systemId: descriptor.systemId,
+          profileId: descriptor.profileId,
+          sha256: loadedSha256,
+        });
+      } catch (err) {
+        lastErrorCode = "invalid_payload";
+        return {
+          ok: false,
+          code: "invalid_payload",
+          reason: (err && err.message) || "save envelope validation failed",
+        };
+      }
       if (!valid.ok) { lastErrorCode = valid.code; return valid; }
       if (valid.value.stateVersion > 1) {
         lastErrorCode = "future_state_version";

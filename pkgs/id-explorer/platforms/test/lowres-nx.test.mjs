@@ -515,5 +515,109 @@ test("LowRes NX R2 PBT: seeded fuzz mutations of parseLowresNx/validate never th
   }
 });
 
+test("LowRes NX R3 hardening: DIM re-allocation floods and repeated/alternating UTF-8 var/array assignments halt cleanly under fuel cap (oracle: fuel_exhausted < 250ms & <= maxFuelPerFrame)", () => {
+  const enc = new TextEncoder();
+  const cjk1 = "中".repeat(4096);
+  const cjk2 = "文".repeat(4096);
+  const cases = [
+    { name: "DIM-numeric-16383", src: "WHILE 1\n  DIM A(16383)\nWEND\n" },
+    { name: "DIM-string-16383", src: "DO\n  DIM A$(16383)\nLOOP\n" },
+    { name: "DIM-unrolled-50x", src: `WHILE 1\n${"  DIM A(16383)\n".repeat(50)}WEND\n` },
+    { name: "setVar-utf8-repeat", src: `S$ = "${cjk1}"\nWHILE 1\n  T$ = S$\nWEND\n` },
+    { name: "setVar-utf8-alternating", src: `S1$ = "${cjk1}"\nS2$ = "${cjk2}"\nWHILE 1\n  T$ = S1$\n  T$ = S2$\nWEND\n` },
+    { name: "arrAssign-utf8-unrolled", src: `DIM A$(1)\nS$ = "${cjk1}"\nWHILE 1\n${"  A$(0) = S$\n".repeat(20)}WEND\n` },
+  ];
+  for (const tc of cases) {
+    const a = createLowresNxAdapter();
+    assert.equal(a.load(enc.encode(tc.src)).ok, true, `${tc.name} should load`);
+    const t0 = performance.now();
+    const res = a.runFrame();
+    const elapsed = performance.now() - t0;
+    const fuelUsed = a.getDiagnostics().fuelUsed;
+    assert.equal(res.ok, false, `${tc.name} should halt`);
+    assert.equal(res.code, "fuel_exhausted", `${tc.name} should hit fuel_exhausted`);
+    assert.ok(fuelUsed <= LOWRES_NX_SYSTEM_DESCRIPTOR.limits.maxFuelPerFrame, `${tc.name} fuelUsed ${fuelUsed} exceeded budget`);
+    assert.ok(elapsed < 250, `${tc.name} took ${elapsed.toFixed(1)}ms, expected < 250ms`);
+  }
+
+  // Exact UTF-8 byte accounting (including 3-byte CJK & 4-byte emoji surrogate pairs) across overwrites, reclaim, and restore.
+  const utf8CapProg = [
+    `S1$ = "${"😀".repeat(2000)}"`, // 8000 UTF-8 bytes (4000 UTF-16 code units)
+    `S2$ = "${"中".repeat(4000)}"`, // 12000 UTF-8 bytes
+    'S1$ = ""', // reclaims 8000 bytes
+    "S2$ = 42", // reclaims 12000 bytes on string->number overwrite
+    'DIM B$(2)',
+    `B$(0) = "${"😀".repeat(2000)}"`, // 8000 bytes
+    `B$(0) = "${"A".repeat(10)}"`, // reclaims 7990 bytes
+    "WAIT VBL",
+    `S3$ = "${"A".repeat(4000)}"`,
+    "CLS 11",
+    "WAIT VBL",
+    "",
+  ].join("\n");
+  const aUtf = createLowresNxAdapter();
+  assert.equal(aUtf.load(enc.encode(utf8CapProg)).ok, true);
+  assert.equal(aUtf.runFrame().ok, true);
+  const snap = aUtf.snapshot();
+  assert.equal(snap.ok, true);
+  assert.equal(aUtf.restore(snap.envelope).ok, true);
+  assert.equal(aUtf.runFrame().ok, true);
+  assert.deepEqual(pixelRgba(aUtf.getFrame(), 0, 0), [0x00, 0xe4, 0x36, 255]); // 11 green
+});
+
+test("LowRes NX R3 hardening: restoreState rejects duplicate vars/arrays keys, isStr mismatches, and hostile deep blob.payload (oracle: restore accounting invariants & fail-closed envelope)", () => {
+  const a = createLowresNxAdapter();
+  assert.equal(a.load(starboxBytes, { cartId: "lowres-nx/starbox" }).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  const snap = a.snapshot();
+  assert.equal(snap.ok, true);
+
+  // Duplicate s.vars key rejected.
+  const dupVars = JSON.parse(JSON.stringify(snap.envelope));
+  dupVars.payload.vmState.vars = [["S$", "A".repeat(4000)], ["S$", ""]];
+  assert.equal(a.restore(dupVars).code, "invalid_payload");
+
+  // Duplicate string & numeric s.arrays keys rejected.
+  const dupStrArr = JSON.parse(JSON.stringify(snap.envelope));
+  dupStrArr.payload.vmState.arrays = [
+    ["A$", { dims: [2], isStr: true, data: ["X".repeat(100), "Y"] }],
+    ["A$", { dims: [1], isStr: true, data: [""] }],
+  ];
+  assert.equal(a.restore(dupStrArr).code, "invalid_payload");
+
+  const dupNumArr = JSON.parse(JSON.stringify(snap.envelope));
+  dupNumArr.payload.vmState.arrays = [
+    ["A", { dims: [10], isStr: false, data: new Array(10).fill(0) }],
+    ["A", { dims: [1], isStr: false, data: [0] }],
+  ];
+  assert.equal(a.restore(dupNumArr).code, "invalid_payload");
+
+  // isStr !== name.endsWith("$") & non-boolean isStr rejected.
+  const badIsStrTrue = JSON.parse(JSON.stringify(snap.envelope));
+  badIsStrTrue.payload.vmState.arrays = [["A", { dims: [3], isStr: true, data: ["X", "Y", "Z"] }]];
+  assert.equal(a.restore(badIsStrTrue).code, "invalid_payload");
+
+  const badIsStrFalse = JSON.parse(JSON.stringify(snap.envelope));
+  badIsStrFalse.payload.vmState.arrays = [["A$", { dims: [2], isStr: false, data: [1, 2] }]];
+  assert.equal(a.restore(badIsStrFalse).code, "invalid_payload");
+
+  const badIsStrType = JSON.parse(JSON.stringify(snap.envelope));
+  badIsStrType.payload.vmState.arrays = [["A$", { dims: [1], isStr: 1, data: ["X"] }]];
+  assert.equal(a.restore(badIsStrType).code, "invalid_payload");
+
+  // Hostile 4000-deep nested JS object in blob.payload caught cleanly without uncaught RangeError.
+  let hostileNested = {};
+  let cursor = hostileNested;
+  for (let i = 0; i < 4000; i++) {
+    cursor.n = {};
+    cursor = cursor.n;
+  }
+  const deepRes = a.restore({ ...snap.envelope, payload: hostileNested });
+  assert.equal(deepRes.ok, false);
+  assert.equal(deepRes.code, "invalid_payload");
+  assert.equal(a.getDiagnostics().frameCount, 1);
+});
+
+
 
 

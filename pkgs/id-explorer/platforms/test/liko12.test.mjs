@@ -519,3 +519,149 @@ test("LIKO-12 R2 PBT: seeded fuzz mutations of parseLk12Disk/validate never thro
   }
 });
 
+test("LIKO-12 R3 hardening: color('abc') & math.random(-1e308, 1e308) prevent NaN/Infinity leaks and preserve restorable state (oracle: finite numeric invariant)", () => {
+  const enc = new TextEncoder();
+  const a = createLiko12Adapter();
+
+  const colorDisk = enc.encode([
+    "LK12;OSGame;name=col;",
+    "___luacode___",
+    'c0 = color(7)',
+    'c1 = color("abc")',
+    "c2 = color()",
+    "r_ok = math.random(5, 5)",
+    "function _draw()",
+    "  if c0 == 7 and c1 == 7 and c2 == 7 and r_ok == 5 then clear(11) else clear(8) end",
+    "end",
+    "",
+  ].join("\n"));
+  assert.equal(a.load(colorDisk).ok, true);
+  const snap = a.snapshot();
+  assert.equal(snap.ok, true);
+  assert.equal(snap.envelope.payload.vmState.drawColor, 7);
+  assert.equal(a.restore(snap.envelope).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  assert.deepEqual(pixelRgba(a.getFrame(), 0, 0), [0x6d, 0xaa, 0x2c, 255]); // 11 green
+
+  for (const call of [
+    "math.random(-1e308, 1e308)",
+    "math.random(1e308, -1e308)",
+    "math.random(10, 5)",
+    "math.random(0)",
+    "math.random(-5)",
+  ]) {
+    const disk = enc.encode(`LK12;OSGame;name=rnd;\n___luacode___\nx = ${call}\n`);
+    const res = a.load(disk);
+    assert.equal(res.ok, false, `${call} must fail`);
+    assert.equal(res.code, "value_error", `${call} must fail with value_error`);
+  }
+});
+
+test("LIKO-12 R3 hardening: native table keys are skipped cleanly and iterative serializeState/restoreState handle deep table chains (oracle: round-trip parity & payload_too_complex)", () => {
+  const enc = new TextEncoder();
+
+  // Native function used as table key & value must round-trip cleanly without emitting { t: "skip" }.
+  const nativeKeyDisk = enc.encode([
+    "LK12;OSGame;name=nkey;",
+    "___luacode___",
+    "t = {}",
+    "t[print] = 42",
+    't["keep"] = 9',
+    "t[1] = print",
+    "function _draw()",
+    '  if t["keep"] == 9 then clear(11) else clear(8) end',
+    "end",
+    "",
+  ].join("\n"));
+  const a1 = createLiko12Adapter();
+  assert.equal(a1.load(nativeKeyDisk).ok, true);
+  const snap1 = a1.snapshot();
+  assert.equal(snap1.ok, true);
+  const rest1 = a1.restore(snap1.envelope);
+  assert.equal(rest1.ok, true, rest1.ok ? "" : rest1.reason);
+  assert.equal(a1.runFrame().ok, true);
+  assert.deepEqual(pixelRgba(a1.getFrame(), 0, 0), [0x6d, 0xaa, 0x2c, 255]); // 11 green
+
+  // 1800-deep valid table chain fits inside save-envelope node cap and round-trips iteratively.
+  const deep1800Disk = enc.encode([
+    "LK12;OSGame;name=d1800;",
+    "___luacode___",
+    "chain = {}",
+    "for i = 1, 1800 do chain = { chain } end",
+    "function _draw()",
+    "  local cur = chain",
+    "  local depth = 0",
+    "  while cur[1] ~= nil do",
+    "    cur = cur[1]",
+    "    depth = depth + 1",
+    "  end",
+    "  if depth == 1800 then clear(11) else clear(8) end",
+    "end",
+    "",
+  ].join("\n"));
+  const a2 = createLiko12Adapter();
+  assert.equal(a2.load(deep1800Disk).ok, true);
+  const snap2 = a2.snapshot();
+  assert.equal(snap2.ok, true, snap2.ok ? "" : snap2.reason);
+  const a2Rest = createLiko12Adapter();
+  assert.equal(a2Rest.load(deep1800Disk).ok, true);
+  const rest2 = a2Rest.restore(snap2.envelope);
+  assert.equal(rest2.ok, true, rest2.ok ? "" : rest2.reason);
+  assert.equal(a2Rest.runFrame().ok, true);
+  assert.deepEqual(pixelRgba(a2Rest.getFrame(), 0, 0), [0x6d, 0xaa, 0x2c, 255]); // 11 green
+
+  // 5000-deep valid table chain must NEVER throw Maximum call stack size exceeded in enc() -> structured payload_too_complex.
+  const deep5kDisk = enc.encode("LK12;OSGame;name=d5k;\n___luacode___\na = {}\nfor i = 1, 5000 do a = { a } end\n");
+  const a5k = createLiko12Adapter();
+  assert.equal(a5k.load(deep5kDisk).ok, true);
+  const snap5k = a5k.snapshot();
+  assert.equal(snap5k.ok, false);
+  assert.equal(snap5k.code, "payload_too_complex");
+  assert.doesNotMatch(snap5k.reason, /Maximum call stack/i);
+});
+
+test("LIKO-12 R3 hardening: restoreState validates unreferenced heap tables, .lk12 rejects empty/dot/trailing-space sections, and hostile deep blob is caught (oracle: fail-closed parser & restore)", () => {
+  const enc = new TextEncoder();
+  const a = createLiko12Adapter();
+
+  // .lk12 section marker hardening.
+  const emptySec = enc.encode("LK12;OSGame;name=x;\n______\n___luacode___\nx=1\n");
+  const dotSec = enc.encode("LK12;OSGame;name=x;\n___.___\nfoo\n___luacode___\nx=1\n");
+  const travTrailSec = enc.encode("LK12;OSGame;name=x;\n___../evil___ \n___luacode___\nx=1\n");
+  const trailValidSec = enc.encode("LK12;OSGame;name=x;\n___luacode___   \nx=1\n");
+  assert.equal(a.validate(emptySec).code, "invalid_section");
+  assert.equal(a.load(emptySec).code, "invalid_section");
+  assert.equal(a.validate(dotSec).code, "invalid_section");
+  assert.equal(a.load(dotSec).code, "invalid_section");
+  assert.equal(a.validate(travTrailSec).code, "path_traversal");
+  assert.equal(a.load(travTrailSec).code, "path_traversal");
+  assert.equal(a.validate(trailValidSec).code, "invalid_section");
+  assert.equal(a.load(trailValidSec).code, "invalid_section");
+
+  // Unreferenced heap node tampering & hostile deep blob.payload.
+  assert.equal(a.load(scoutBytes, { cartId: "liko12/scout" }).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  const snap = a.snapshot();
+  assert.equal(snap.ok, true);
+
+  const badStdlib = JSON.parse(JSON.stringify(snap.envelope));
+  badStdlib.payload.vmState.heap.push({ t: "tbl", entries: [[{ t: "num", v: 1 }, { t: "stdlib", name: "io" }]] });
+  assert.equal(a.restore(badStdlib).code, "invalid_payload");
+
+  const badTag = JSON.parse(JSON.stringify(snap.envelope));
+  badTag.payload.vmState.heap.push({ t: "tbl", entries: [[{ t: "num", v: 1 }, { t: "bogus_tag" }]] });
+  assert.equal(a.restore(badTag).code, "invalid_payload");
+
+  let hostileNested = {};
+  let cursor = hostileNested;
+  for (let i = 0; i < 4000; i++) {
+    cursor.n = {};
+    cursor = cursor.n;
+  }
+  const deepRes = a.restore({ ...snap.envelope, payload: hostileNested });
+  assert.equal(deepRes.ok, false);
+  assert.equal(deepRes.code, "invalid_payload");
+  assert.equal(a.getDiagnostics().frameCount, 1);
+});
+
+

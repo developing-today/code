@@ -2349,16 +2349,32 @@ function createPyxelVm(parsed, maxFuel) {
         stop = Math.trunc(requireFinite(Number(a[1]), "value_error"));
         step = Math.trunc(requireFinite(Number(a[2]), "value_error"));
       }
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(stop) || !Number.isSafeInteger(step)) {
+        throw makeError("value_error", "range() bounds exceed safe integer precision");
+      }
       if (step === 0) throw makeError("value_error", "range() step cannot be zero");
-      const count = step > 0
-        ? (stop > start ? Math.ceil((stop - start) / step) : 0)
-        : (start > stop ? Math.ceil((start - stop) / (-step)) : 0);
-      if (count > MAX_CONTAINER_LEN) throw makeError("memory_limit", "range() exceeds container cap");
+      const bStart = BigInt(start);
+      const bStop = BigInt(stop);
+      const bStep = BigInt(step);
+      let bCount = 0n;
+      if (bStep > 0n) {
+        if (bStop > bStart) bCount = (bStop - bStart + bStep - 1n) / bStep;
+      } else if (bStart > bStop) {
+        bCount = (bStart - bStop + (-bStep) - 1n) / (-bStep);
+      }
+      if (bCount > BigInt(MAX_CONTAINER_LEN)) {
+        throw makeError("memory_limit", "range() exceeds container cap");
+      }
+      const count = Number(bCount);
       spendFuel(Math.max(1, Math.ceil(count / 8)));
       chargeAlloc(count);
-      const items = [];
-      for (let k = start; step > 0 ? k < stop : k > stop; k += step) {
-        items.push(k);
+      const items = new Array(count);
+      for (let idx = 0; idx < count; idx++) {
+        const v = Number(bStart + BigInt(idx) * bStep);
+        if (!Number.isSafeInteger(v)) {
+          throw makeError("value_error", "range() value exceeds safe integer precision");
+        }
+        items[idx] = v;
       }
       return { kind: "list", items };
     }],
@@ -2939,12 +2955,13 @@ function createPyxelVm(parsed, maxFuel) {
   totalAlloc = 0;
   execBlock(topEnv, ast.body);
 
-  // Serialize VM heap using explicit table IDs (Map-backed, cycle-safe).
+  // Serialize VM heap iteratively using explicit worklist queue (Map-backed, cycle-safe, O(1) call stack).
   function serializeState() {
     const heap = [];
     const objToId = new WeakMap();
+    const queue = [];
 
-    function enc(val) {
+    function encRef(val) {
       if (val === null) return { t: "none" };
       if (typeof val === "boolean") return { t: "bool", v: val };
       if (typeof val === "number") return { t: "num", v: val };
@@ -2954,7 +2971,7 @@ function createPyxelVm(parsed, maxFuel) {
         if (val.kind === "func") return { t: "fn", name: val.name };
         if (val.kind === "class") return { t: "cls", name: val.name };
         if (val.kind === "bound" && val.fn && val.fn.kind === "func" && val.self && val.self.kind === "instance") {
-          return { t: "bound", fn: val.fn.name, self: enc(val.self) };
+          return { t: "bound", fn: val.fn.name, self: encRef(val.self) };
         }
         if (val.kind !== "list" && val.kind !== "tuple" && val.kind !== "dict" && val.kind !== "instance") {
           return { t: "none" };
@@ -2963,19 +2980,7 @@ function createPyxelVm(parsed, maxFuel) {
         const id = heap.length;
         objToId.set(val, id);
         heap.push(null);
-        if (val.kind === "list") {
-          heap[id] = { t: "list", items: val.items.map(enc) };
-        } else if (val.kind === "tuple") {
-          heap[id] = { t: "tuple", items: val.items.map(enc) };
-        } else if (val.kind === "dict") {
-          const entries = [];
-          for (const [k, v] of val.map.entries()) entries.push([enc(k), enc(v)]);
-          heap[id] = { t: "dict", entries };
-        } else if (val.kind === "instance") {
-          const fields = [];
-          for (const [k, v] of val.fields.entries()) fields.push([k, enc(v)]);
-          heap[id] = { t: "inst", clsName: val.clsName, fields };
-        }
+        queue.push({ id, val });
         return { t: "ref", id };
       }
       return { t: "none" };
@@ -2985,17 +2990,34 @@ function createPyxelVm(parsed, maxFuel) {
       if (!cb || typeof cb !== "object") return null;
       if (cb.kind === "func") return { t: "fn", name: cb.name };
       if (cb.kind === "bound" && cb.fn && cb.fn.kind === "func" && cb.self && cb.self.kind === "instance") {
-        return { t: "bound", fn: cb.fn.name, self: enc(cb.self) };
+        return { t: "bound", fn: cb.fn.name, self: encRef(cb.self) };
       }
       return null;
     }
 
     const globalEntries = [];
     for (const [k, v] of globals.entries()) {
-      globalEntries.push([k, enc(v)]);
+      globalEntries.push([k, encRef(v)]);
     }
     const encodedUpdateFn = encCallback(updateFn);
     const encodedDrawFn = encCallback(drawFn);
+
+    for (let qHead = 0; qHead < queue.length; qHead++) {
+      const { id, val } = queue[qHead];
+      if (val.kind === "list" || val.kind === "tuple") {
+        const items = new Array(val.items.length);
+        for (let i = 0; i < val.items.length; i++) items[i] = encRef(val.items[i]);
+        heap[id] = { t: val.kind, items };
+      } else if (val.kind === "dict") {
+        const entries = [];
+        for (const [k, v] of val.map.entries()) entries.push([encRef(k), encRef(v)]);
+        heap[id] = { t: "dict", entries };
+      } else if (val.kind === "instance") {
+        const fields = [];
+        for (const [k, v] of val.fields.entries()) fields.push([k, encRef(v)]);
+        heap[id] = { t: "inst", clsName: val.clsName, fields };
+      }
+    }
 
     return {
       screenW,
@@ -3015,7 +3037,7 @@ function createPyxelVm(parsed, maxFuel) {
     };
   }
 
-  // Validate & deserialize VM state with O(N) 3-color DFS cycle check.
+  // Validate & deserialize VM state iteratively with O(N) 3-color DFS cycle check and full heap validation.
   function restoreState(s) {
     if (!s || typeof s !== "object") return { ok: false, code: "invalid_payload", reason: "missing vm state" };
     if (!Number.isInteger(s.screenW) || s.screenW < 1 || s.screenW > MAX_DIM ||
@@ -3065,40 +3087,23 @@ function createPyxelVm(parsed, maxFuel) {
       }
     }
 
-    // O(N) 3-color cycle check (0=unvisited, 1=visiting, 2=done) across heap graph.
+    // Iterative O(N) 3-color cycle check (0=unvisited, 1=visiting, 2=done) across heap graph.
     const color = new Uint8Array(s.heap.length);
-    function collectRefs(node, out) {
-      if (!node || typeof node !== "object") return true;
-      if (node.t === "ref") {
-        if (!Number.isInteger(node.id) || node.id < 0 || node.id >= s.heap.length) return false;
-        out.push(node.id);
+    function extractChildRef(val, out) {
+      if (!val || typeof val !== "object") return true;
+      if (val.t === "ref") {
+        if (!Number.isInteger(val.id) || val.id < 0 || val.id >= s.heap.length) return false;
+        out.push(val.id);
         return true;
       }
-      if (node.t === "bound") {
-        if (typeof node.fn !== "string" || !funcsByName.has(node.fn)) return false;
-        if (!node.self || typeof node.self !== "object" || node.self.t !== "ref") return false;
-        if (!Number.isInteger(node.self.id) || node.self.id < 0 || node.self.id >= s.heap.length) return false;
-        const targetNode = s.heap[node.self.id];
+      if (val.t === "bound") {
+        if (typeof val.fn !== "string" || !funcsByName.has(val.fn)) return false;
+        if (!val.self || typeof val.self !== "object" || val.self.t !== "ref") return false;
+        if (!Number.isInteger(val.self.id) || val.self.id < 0 || val.self.id >= s.heap.length) return false;
+        const targetNode = s.heap[val.self.id];
         if (!targetNode || targetNode.t !== "inst") return false;
-        out.push(node.self.id);
+        out.push(val.self.id);
         return true;
-      }
-      if (node.t === "list" || node.t === "tuple") {
-        if (!Array.isArray(node.items) || node.items.length > MAX_CONTAINER_LEN) return false;
-        for (const it of node.items) if (!collectRefs(it, out)) return false;
-      } else if (node.t === "dict") {
-        if (!Array.isArray(node.entries) || node.entries.length > MAX_CONTAINER_LEN) return false;
-        for (const pair of node.entries) {
-          if (!Array.isArray(pair) || pair.length !== 2) return false;
-          if (!collectRefs(pair[0], out) || !collectRefs(pair[1], out)) return false;
-        }
-      } else if (node.t === "inst") {
-        if (typeof node.clsName !== "string" || !classesByName.has(node.clsName)) return false;
-        if (!Array.isArray(node.fields) || node.fields.length > MAX_CONTAINER_LEN) return false;
-        for (const pair of node.fields) {
-          if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string") return false;
-          if (!collectRefs(pair[1], out)) return false;
-        }
       }
       return true;
     }
@@ -3110,9 +3115,32 @@ function createPyxelVm(parsed, maxFuel) {
       while (stack.length > 0) {
         const top = stack[stack.length - 1];
         if (top.edges === null) {
+          const node = s.heap[top.id];
           const edges = [];
-          if (!collectRefs(s.heap[top.id], edges)) {
-            return { ok: false, code: "corrupt_heap_ref", reason: "invalid heap reference in save" };
+          if (node.t === "list" || node.t === "tuple") {
+            for (const it of node.items) {
+              if (!extractChildRef(it, edges)) {
+                return { ok: false, code: "corrupt_heap_ref", reason: "invalid heap reference in save" };
+              }
+            }
+          } else if (node.t === "dict") {
+            for (const pair of node.entries) {
+              if (!Array.isArray(pair) || pair.length !== 2) {
+                return { ok: false, code: "invalid_payload", reason: "bad dict entry in save" };
+              }
+              if (!extractChildRef(pair[0], edges) || !extractChildRef(pair[1], edges)) {
+                return { ok: false, code: "corrupt_heap_ref", reason: "invalid heap reference in save" };
+              }
+            }
+          } else if (node.t === "inst") {
+            for (const pair of node.fields) {
+              if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string") {
+                return { ok: false, code: "invalid_payload", reason: "bad instance field in save" };
+              }
+              if (!extractChildRef(pair[1], edges)) {
+                return { ok: false, code: "corrupt_heap_ref", reason: "invalid heap reference in save" };
+              }
+            }
           }
           top.edges = edges;
         }
@@ -3149,8 +3177,18 @@ function createPyxelVm(parsed, maxFuel) {
       }
     }
 
+    // Two-pass iterative heap decoding: Pass 1 creates shells for ALL 0..s.heap.length - 1 nodes.
     const decodedHeap = new Map();
-    function dec(val) {
+    for (let id = 0; id < s.heap.length; id++) {
+      const node = s.heap[id];
+      if (node.t === "list") decodedHeap.set(id, { kind: "list", items: [] });
+      else if (node.t === "tuple") decodedHeap.set(id, { kind: "tuple", items: [] });
+      else if (node.t === "dict") decodedHeap.set(id, { kind: "dict", map: new Map() });
+      else if (node.t === "inst") decodedHeap.set(id, { kind: "instance", clsName: node.clsName, fields: new Map() });
+      else return { ok: false, code: "invalid_payload", reason: `unknown heap node tag '${String(node && node.t)}' in save` };
+    }
+
+    function decLeafOrRef(val) {
       if (!val || typeof val !== "object") throw makeError("invalid_payload", "bad encoded value");
       switch (val.t) {
         case "none": return null;
@@ -3198,35 +3236,17 @@ function createPyxelVm(parsed, maxFuel) {
           if (!cls || !val.fn.startsWith(prefix) || cls.methods.get(val.fn.slice(prefix.length)) !== fn) {
             throw makeError("invalid_payload", `bound method '${val.fn}' does not belong to class '${selfNode.clsName}'`);
           }
-          const selfObj = dec(val.self);
-          return { kind: "bound", fn, self: selfObj };
+          return { kind: "bound", fn, self: decodedHeap.get(val.self.id) };
         }
         case "ref": {
           if (!Number.isInteger(val.id) || val.id < 0 || val.id >= s.heap.length) {
             throw makeError("corrupt_heap_ref", "invalid heap ref");
           }
-          if (!decodedHeap.has(val.id)) decodedHeap.set(val.id, decHeapNode(val.id));
           return decodedHeap.get(val.id);
         }
         default:
           throw makeError("invalid_payload", `unknown tag ${val.t}`);
       }
-    }
-    function decHeapNode(id) {
-      const node = s.heap[id];
-      if (node.t === "list") return { kind: "list", items: node.items.map(dec) };
-      if (node.t === "tuple") return { kind: "tuple", items: node.items.map(dec) };
-      if (node.t === "dict") {
-        const map = new Map();
-        for (const [k, v] of node.entries) map.set(dec(k), dec(v));
-        return { kind: "dict", map };
-      }
-      if (node.t === "inst") {
-        const fields = new Map();
-        for (const [k, v] of node.fields) fields.set(k, dec(v));
-        return { kind: "instance", clsName: node.clsName, fields };
-      }
-      throw makeError("invalid_payload", `unknown heap node tag '${String(node && node.t)}'`);
     }
 
     function decodeCallback(raw, label) {
@@ -3237,20 +3257,44 @@ function createPyxelVm(parsed, maxFuel) {
         return fn;
       }
       if (raw && typeof raw === "object" && (raw.t === "fn" || raw.t === "bound")) {
-        return dec(raw);
+        return decLeafOrRef(raw);
       }
       throw makeError("invalid_payload", `invalid ${label}`);
     }
 
+    // Pass 2: iteratively populate and validate ALL 0..s.heap.length - 1 heap nodes (including unreferenced) and roots.
     const nextGlobals = new Map();
     let nextUpdate = null;
     let nextDraw = null;
     try {
+      for (let id = 0; id < s.heap.length; id++) {
+        const node = s.heap[id];
+        const shell = decodedHeap.get(id);
+        if (node.t === "list" || node.t === "tuple") {
+          for (let i = 0; i < node.items.length; i++) {
+            shell.items.push(decLeafOrRef(node.items[i]));
+          }
+        } else if (node.t === "dict") {
+          for (const pair of node.entries) {
+            if (!Array.isArray(pair) || pair.length !== 2) {
+              throw makeError("invalid_payload", "bad dict entry in save");
+            }
+            shell.map.set(decLeafOrRef(pair[0]), decLeafOrRef(pair[1]));
+          }
+        } else if (node.t === "inst") {
+          for (const pair of node.fields) {
+            if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string") {
+              throw makeError("invalid_payload", "bad instance field in save");
+            }
+            shell.fields.set(pair[0], decLeafOrRef(pair[1]));
+          }
+        }
+      }
       for (const pair of s.globals) {
         if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string") {
           throw makeError("invalid_payload", "bad global entry");
         }
-        nextGlobals.set(pair[0], dec(pair[1]));
+        nextGlobals.set(pair[0], decLeafOrRef(pair[1]));
       }
       nextUpdate = decodeCallback(s.updateFn, "updateFn");
       nextDraw = decodeCallback(s.drawFn, "drawFn");
@@ -3556,6 +3600,9 @@ export function createPyxelAdapter(options = {}) {
         });
         return { ok: true, envelope };
       } catch (err) {
+        if (err instanceof RangeError) {
+          return { ok: false, code: "payload_too_complex", reason: err.message };
+        }
         return { ok: false, code: "snapshot_failed", reason: err.message };
       }
     },
@@ -3563,11 +3610,21 @@ export function createPyxelAdapter(options = {}) {
       if (!loaded || !vm) {
         return { ok: false, code: "not_loaded", reason: "load cartridge before restoring snapshot" };
       }
-      const valid = validateSaveEnvelope(blob, {
-        systemId: descriptor.systemId,
-        profileId: descriptor.profileId,
-        sha256: loadedSha256,
-      });
+      let valid;
+      try {
+        valid = validateSaveEnvelope(blob, {
+          systemId: descriptor.systemId,
+          profileId: descriptor.profileId,
+          sha256: loadedSha256,
+        });
+      } catch (err) {
+        lastErrorCode = "invalid_payload";
+        return {
+          ok: false,
+          code: "invalid_payload",
+          reason: (err && err.message) || "save envelope validation failed",
+        };
+      }
       if (!valid.ok) {
         lastErrorCode = valid.code;
         return valid;

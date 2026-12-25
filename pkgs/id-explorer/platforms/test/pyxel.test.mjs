@@ -865,3 +865,170 @@ test("Pyxel R2 PBT: seeded fuzz mutations of parsePyxapp/validate never throw un
   }
 });
 
+test("Pyxel R3 hardening: range() rejects bounds beyond MAX_SAFE_INTEGER without hang/OOM and iterates safely (oracle: Number.isSafeInteger & bounded count)", () => {
+  const a = createPyxelAdapter();
+  for (const expr of [
+    "range(9007199254740992, 9007199254740994, 1)",
+    "range(9007199254740996, 9007199254740994, -1)",
+    "range(100000000000000000, 100000000000000016, 1)",
+    "range(100000000000000016, 100000000000000000, -1)",
+  ]) {
+    const zip = makeTestZip([
+      { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+      { name: "main.py", data: `import pyxel\nx = ${expr}\n`, method: 0 },
+    ]);
+    const t0 = performance.now();
+    const res = a.load(zip);
+    const elapsed = performance.now() - t0;
+    assert.equal(res.ok, false, `${expr} must fail`);
+    assert.equal(res.code, "value_error", `${expr} must fail with value_error`);
+    assert.ok(elapsed < 100, `${expr} took ${elapsed.toFixed(1)}ms, expected < 100ms`);
+  }
+
+  // Valid safe-integer boundary ranges (including span > MAX_SAFE_INTEGER with large step) succeed accurately.
+  const validZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    {
+      name: "main.py",
+      data: [
+        "import pyxel",
+        "pyxel.init(16, 16)",
+        "r1 = range(9007199254740989, 9007199254740991, 1)",
+        "r2 = range(-9007199254740991, 9007199254740991, 9007199254740991)",
+        "ok = (len(r1) == 2 and r1[0] == 9007199254740989 and r1[1] == 9007199254740990 and len(r2) == 2 and r2[1] == 0)",
+        "def u():",
+        "    pass",
+        "def dr():",
+        "    pyxel.cls(11 if ok else 8)",
+        "pyxel.run(u, dr)",
+        "",
+      ].join("\n"),
+      method: 0,
+    },
+  ]);
+  assert.equal(a.load(validZip).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  assert.deepEqual(pixelRgba(a.getFrame(), 0, 0), [0x70, 0xc6, 0xa9, 255]); // 11 lime
+});
+
+test("Pyxel R3 hardening: iterative serializeState/restoreState handle 2000-deep list chains and over-cap chains without stack overflow (oracle: O(1) stack & payload_too_complex)", () => {
+  const deep2kZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    {
+      name: "main.py",
+      data: [
+        "import pyxel",
+        "pyxel.init(16, 16)",
+        "chain = []",
+        "i = 0",
+        "while i < 2000:",
+        "    chain = [chain]",
+        "    i += 1",
+        "def u():",
+        "    pass",
+        "def dr():",
+        "    cur = chain",
+        "    depth = 0",
+        "    while len(cur) == 1:",
+        "        cur = cur[0]",
+        "        depth += 1",
+        "    pyxel.cls(11 if depth == 2000 else 8)",
+        "pyxel.run(u, dr)",
+        "",
+      ].join("\n"),
+      method: 0,
+    },
+  ]);
+  const a1 = createPyxelAdapter();
+  assert.equal(a1.load(deep2kZip).ok, true);
+  const snap = a1.snapshot();
+  assert.equal(snap.ok, true, snap.ok ? "" : snap.reason);
+  assert.equal(snap.envelope.payload.vmState.heap.length, 2001);
+
+  const a2 = createPyxelAdapter();
+  assert.equal(a2.load(deep2kZip).ok, true);
+  const rest = a2.restore(snap.envelope);
+  assert.equal(rest.ok, true, rest.ok ? "" : rest.reason);
+  assert.equal(a2.runFrame().ok, true);
+  assert.deepEqual(pixelRgba(a2.getFrame(), 0, 0), [0x70, 0xc6, 0xa9, 255]); // 11 lime
+
+  // 5000-deep chain exceeds save-envelope MAX_CLONE_NODES=10000 -> structured payload_too_complex (not stack overflow).
+  const deep5kZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    {
+      name: "main.py",
+      data: "import pyxel\npyxel.init(8, 8)\na = []\ni = 0\nwhile i < 5000:\n    a = [a]\n    i += 1\n",
+      method: 0,
+    },
+  ]);
+  const a5k = createPyxelAdapter();
+  assert.equal(a5k.load(deep5kZip).ok, true);
+  const snap5k = a5k.snapshot();
+  assert.equal(snap5k.ok, false);
+  assert.equal(snap5k.code, "payload_too_complex");
+  assert.doesNotMatch(snap5k.reason, /Maximum call stack/i);
+});
+
+test("Pyxel R3 hardening: restoreState validates unreferenced heap nodes and guards hostile deep blob.payload (oracle: full-heap validation & fail-closed restore)", () => {
+  const twoClassZip = makeTestZip([
+    { name: ".pyxapp_startup_script", data: "main.py\n", method: 0 },
+    {
+      name: "main.py",
+      data: [
+        "import pyxel",
+        "class A:",
+        "    def __init__(self):",
+        "        self.v = 1",
+        "class B:",
+        "    def bump(self):",
+        "        self.v = 2",
+        "pyxel.init(16, 16)",
+        "inst_a = A()",
+        "def u():",
+        "    pass",
+        "def dr():",
+        "    pyxel.cls(1)",
+        "pyxel.run(u, dr)",
+        "",
+      ].join("\n"),
+      method: 0,
+    },
+  ]);
+  const a = createPyxelAdapter();
+  assert.equal(a.load(twoClassZip).ok, true);
+  assert.equal(a.runFrame().ok, true);
+  const snap = a.snapshot();
+  assert.equal(snap.ok, true);
+  const idxA = snap.envelope.payload.vmState.heap.findIndex((n) => n.t === "inst" && n.clsName === "A");
+  assert.ok(idxA >= 0);
+
+  // Unreferenced heap node with cross-class bound method -> rejected.
+  const badBound = JSON.parse(JSON.stringify(snap.envelope));
+  badBound.payload.vmState.heap.push({ t: "list", items: [{ t: "bound", fn: "B.bump", self: { t: "ref", id: idxA } }] });
+  assert.equal(a.restore(badBound).code, "invalid_payload");
+
+  // Unreferenced heap node with forbidden module -> rejected.
+  const badMod = JSON.parse(JSON.stringify(snap.envelope));
+  badMod.payload.vmState.heap.push({ t: "list", items: [{ t: "mod", name: "os" }] });
+  assert.equal(a.restore(badMod).code, "invalid_payload");
+
+  // Unreferenced heap node with unknown value tag -> rejected.
+  const badTag = JSON.parse(JSON.stringify(snap.envelope));
+  badTag.payload.vmState.heap.push({ t: "list", items: [{ t: "bogus_tag" }] });
+  assert.equal(a.restore(badTag).code, "invalid_payload");
+
+  // Hostile 4000-deep nested JS object in blob.payload -> caught cleanly (no uncaught RangeError).
+  let hostileNested = {};
+  let cursor = hostileNested;
+  for (let i = 0; i < 4000; i++) {
+    cursor.n = {};
+    cursor = cursor.n;
+  }
+  const deepBlob = { ...snap.envelope, payload: hostileNested };
+  const deepRes = a.restore(deepBlob);
+  assert.equal(deepRes.ok, false);
+  assert.equal(deepRes.code, "invalid_payload");
+  assert.equal(a.getDiagnostics().frameCount, 1);
+});
+
+

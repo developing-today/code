@@ -45,7 +45,32 @@ const MAX_ARRAY_STR_BYTES = 131_072;
 const MAX_CURSOR_X = Math.floor(WIDTH / 4);
 const MAX_CURSOR_Y = Math.floor(HEIGHT / 6);
 const MAX_WAIT_FRAMES = 600;
-const UTF8_ENCODER = new TextEncoder();
+
+// Zero-allocation exact UTF-8 byte length matching WHATWG TextEncoder (surrogate-pair aware).
+function utf8ByteLength(str) {
+  let bytes = 0;
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    if (c <= 0x7f) {
+      bytes += 1;
+    } else if (c <= 0x7ff) {
+      bytes += 2;
+    } else if (c >= 0xd800 && c <= 0xdbff) {
+      if (i + 1 < str.length) {
+        const next = str.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          bytes += 4;
+          i++;
+          continue;
+        }
+      }
+      bytes += 3;
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
 
 // Default crisp 16-color LowRes NX-style RGB palette (mutable via PAL idx,r,g,b).
 const DEFAULT_PALETTE = new Uint8Array([
@@ -880,6 +905,7 @@ function createLowresNxVm(program, maxFuel) {
   const palette = new Uint8Array(DEFAULT_PALETTE);
   const storage = new Uint8Array(STORAGE_BYTES);
   const vars = new Map();
+  const varStrByteLen = new Map();
   const arrays = new Map();
   let totalArrayElems = 0;
   let totalVarStrBytes = 0;
@@ -927,14 +953,19 @@ function createLowresNxVm(program, maxFuel) {
     if (!hasPrev && vars.size >= MAX_VARS) {
       throw makeError("memory_limit", `variables exceed entry cap (${MAX_VARS})`);
     }
-    const prev = hasPrev ? vars.get(name) : undefined;
-    const prevBytes = typeof prev === "string" ? UTF8_ENCODER.encode(prev).byteLength : 0;
-    const nextBytes = typeof val === "string" ? UTF8_ENCODER.encode(val).byteLength : 0;
+    const prevBytes = varStrByteLen.get(name) ?? 0;
+    let nextBytes = 0;
+    if (typeof val === "string") {
+      if (val.length > 16) spendFuel(Math.ceil(val.length / 8));
+      nextBytes = utf8ByteLength(val);
+    }
     const nextTotal = totalVarStrBytes - prevBytes + nextBytes;
     if (nextTotal > MAX_VAR_STR_BYTES) {
       throw makeError("memory_limit", `variable strings exceed byte cap (${MAX_VAR_STR_BYTES})`);
     }
     totalVarStrBytes = nextTotal;
+    if (typeof val === "string") varStrByteLen.set(name, nextBytes);
+    else varStrByteLen.delete(name);
     vars.set(name, val);
   }
 
@@ -1392,10 +1423,17 @@ function createLowresNxVm(program, maxFuel) {
           if (!Number.isFinite(size) || size > MAX_TOTAL_ARRAY_ELEMS || nextTotal > MAX_TOTAL_ARRAY_ELEMS) {
             throw makeError("memory_limit", `DIM '${decl.name}' exceeds ${MAX_TOTAL_ARRAY_ELEMS} total element cap`);
           }
+          spendFuel(Math.max(1, Math.ceil(size / 8)));
           if (prev && prev.isStr) totalArrayStrBytes -= prev.strBytes;
           totalArrayElems = nextTotal;
           const isStr = decl.name.endsWith("$");
-          arrays.set(decl.name, { dims, isStr, data: new Array(size).fill(isStr ? "" : 0), strBytes: 0 });
+          arrays.set(decl.name, {
+            dims,
+            isStr,
+            data: new Array(size).fill(isStr ? "" : 0),
+            elemBytes: isStr ? new Uint16Array(size) : null,
+            strBytes: 0,
+          });
         }
         pc++;
         return false;
@@ -1416,14 +1454,16 @@ function createLowresNxVm(program, maxFuel) {
             if (val.length > MAX_STRING_LEN) {
               throw makeError("memory_limit", `string array '${s.name}' element exceeds length cap (${MAX_STRING_LEN})`);
             }
-            const prevBytes = UTF8_ENCODER.encode(arr.data[flat]).byteLength;
-            const nextBytes = UTF8_ENCODER.encode(val).byteLength;
+            if (val.length > 16) spendFuel(Math.ceil(val.length / 8));
+            const prevBytes = arr.elemBytes[flat];
+            const nextBytes = utf8ByteLength(val);
             const nextArrTotal = totalArrayStrBytes - prevBytes + nextBytes;
             if (nextArrTotal > MAX_ARRAY_STR_BYTES) {
               throw makeError("memory_limit", `array strings exceed byte cap (${MAX_ARRAY_STR_BYTES})`);
             }
             totalArrayStrBytes = nextArrTotal;
             arr.strBytes = arr.strBytes - prevBytes + nextBytes;
+            arr.elemBytes[flat] = nextBytes;
           } else {
             if (typeof val !== "number" || !Number.isFinite(val)) {
               throw makeError("type_error", `numeric array '${s.name}' requires finite number`);
@@ -1665,10 +1705,14 @@ function createLowresNxVm(program, maxFuel) {
       }
     }
     const nextVars = new Map();
+    const nextVarStrByteLen = new Map();
     let nextVarStrBytes = 0;
     for (const pair of s.vars) {
       if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string") {
         return { ok: false, code: "invalid_payload", reason: "invalid var entry in save" };
+      }
+      if (nextVars.has(pair[0])) {
+        return { ok: false, code: "invalid_payload", reason: `duplicate variable '${pair[0]}' in save` };
       }
       const v = pair[1];
       if (typeof v === "number") {
@@ -1679,10 +1723,12 @@ function createLowresNxVm(program, maxFuel) {
         if (v.length > MAX_STRING_LEN) {
           return { ok: false, code: "invalid_payload", reason: "string var exceeds length cap in save" };
         }
-        nextVarStrBytes += UTF8_ENCODER.encode(v).byteLength;
+        const b = utf8ByteLength(v);
+        nextVarStrBytes += b;
         if (nextVarStrBytes > MAX_VAR_STR_BYTES) {
           return { ok: false, code: "memory_limit", reason: `restored var strings exceed byte cap (${MAX_VAR_STR_BYTES})` };
         }
+        nextVarStrByteLen.set(pair[0], b);
       } else {
         return { ok: false, code: "invalid_payload", reason: "invalid var type in save" };
       }
@@ -1695,7 +1741,13 @@ function createLowresNxVm(program, maxFuel) {
       if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || !pair[1] || typeof pair[1] !== "object") {
         return { ok: false, code: "invalid_payload", reason: "invalid array entry in save" };
       }
+      if (nextArrays.has(pair[0])) {
+        return { ok: false, code: "invalid_payload", reason: `duplicate array '${pair[0]}' in save` };
+      }
       const { dims, isStr, data } = pair[1];
+      if (typeof isStr !== "boolean" || isStr !== pair[0].endsWith("$")) {
+        return { ok: false, code: "invalid_payload", reason: `array '${pair[0]}' isStr mismatch in save` };
+      }
       if (!Array.isArray(dims) || dims.length < 1 || dims.length > 2 || !Array.isArray(data)) {
         return { ok: false, code: "invalid_payload", reason: "invalid array shape in save" };
       }
@@ -1706,15 +1758,16 @@ function createLowresNxVm(program, maxFuel) {
       if (!Number.isInteger(expectedLen) || !Number.isFinite(expectedLen) || expectedLen > MAX_TOTAL_ARRAY_ELEMS || expectedLen !== data.length) {
         return { ok: false, code: "invalid_payload_size", reason: "array data length mismatch in save" };
       }
-      const strArr = Boolean(isStr);
       let arrStrBytes = 0;
+      const elemBytes = isStr ? new Uint16Array(expectedLen) : null;
       for (let i = 0; i < data.length; i++) {
         const el = data[i];
-        if (strArr) {
+        if (isStr) {
           if (typeof el !== "string" || el.length > MAX_STRING_LEN) {
             return { ok: false, code: "invalid_payload", reason: "invalid string array element in save" };
           }
-          const b = UTF8_ENCODER.encode(el).byteLength;
+          const b = utf8ByteLength(el);
+          elemBytes[i] = b;
           arrStrBytes += b;
           nextArrayStrBytes += b;
           if (nextArrayStrBytes > MAX_ARRAY_STR_BYTES) {
@@ -1730,7 +1783,7 @@ function createLowresNxVm(program, maxFuel) {
       if (nextTotal > MAX_TOTAL_ARRAY_ELEMS) {
         return { ok: false, code: "memory_limit", reason: "restored arrays exceed element cap" };
       }
-      nextArrays.set(pair[0], { dims: [...dims], isStr: strArr, data: [...data], strBytes: arrStrBytes });
+      nextArrays.set(pair[0], { dims: [...dims], isStr, data: [...data], elemBytes, strBytes: arrStrBytes });
     }
 
     const nextForStack = [];
@@ -1791,6 +1844,8 @@ function createLowresNxVm(program, maxFuel) {
     storage.set(nextStorage);
     vars.clear();
     for (const [k, v] of nextVars.entries()) vars.set(k, v);
+    varStrByteLen.clear();
+    for (const [k, b] of nextVarStrByteLen.entries()) varStrByteLen.set(k, b);
     arrays.clear();
     for (const [k, v] of nextArrays.entries()) arrays.set(k, v);
     totalArrayElems = nextTotal;
@@ -2025,16 +2080,29 @@ export function createLowresNxAdapter(options = {}) {
         });
         return { ok: true, envelope };
       } catch (err) {
+        if (err instanceof RangeError) {
+          return { ok: false, code: "payload_too_complex", reason: err.message };
+        }
         return { ok: false, code: "snapshot_failed", reason: err.message };
       }
     },
     restore(blob) {
       if (!loaded || !vm) return { ok: false, code: "not_loaded", reason: "load cartridge before restoring snapshot" };
-      const valid = validateSaveEnvelope(blob, {
-        systemId: descriptor.systemId,
-        profileId: descriptor.profileId,
-        sha256: loadedSha256,
-      });
+      let valid;
+      try {
+        valid = validateSaveEnvelope(blob, {
+          systemId: descriptor.systemId,
+          profileId: descriptor.profileId,
+          sha256: loadedSha256,
+        });
+      } catch (err) {
+        lastErrorCode = "invalid_payload";
+        return {
+          ok: false,
+          code: "invalid_payload",
+          reason: (err && err.message) || "save envelope validation failed",
+        };
+      }
       if (!valid.ok) { lastErrorCode = valid.code; return valid; }
       if (valid.value.stateVersion > 1) {
         lastErrorCode = "future_state_version";
