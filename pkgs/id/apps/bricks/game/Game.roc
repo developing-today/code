@@ -21,7 +21,8 @@ import lib.RocText
 #
 # Inputs: "a" and "d" move the paddle two columns, a pointer move (or a
 # click) centres the paddle on the pointer's column, and "time.tick"
-# events (or "tick") advance the ball. "reset" starts again.
+# events (or "tick") advance the ball. "p"/"pause"/"resume" toggles pause,
+# "help"/"?" toggles controls help, and "reset" starts again.
 
 Model : {
     seed : U64,
@@ -38,6 +39,8 @@ Model : {
     level : U64,
     combo : U64,
     best_combo : U64,
+    paused : Bool,
+    show_help : Bool,
 }
 
 Game := {}.{
@@ -85,7 +88,7 @@ full_wall = List.repeat(Bool.True, 40)
 init : U64 -> Model
 init = |seed| {
     start = if seed == 0 { 2685821657736338717 } else { seed }
-    serve({ seed: seed, rng: start, paddle: 17, x: 0, y: 0, rightward: Bool.True, downward: Bool.False, lives: 3, score: 0, ticks: 0, bricks: full_wall, level: 1, combo: 0, best_combo: 0 })
+    serve({ seed: seed, rng: start, paddle: 17, x: 0, y: 0, rightward: Bool.True, downward: Bool.False, lives: 3, score: 0, ticks: 0, bricks: full_wall, level: 1, combo: 0, best_combo: 0, paused: Bool.False, show_help: Bool.False })
 }
 
 ## Put the ball just above the paddle's centre, heading up, left or right
@@ -110,7 +113,17 @@ update = |model, _pid, ev| {
     trimmed = RocText.trim(ev)
     if trimmed == "reset" or trimmed == "RESET" {
         init(model.seed)
+    } else if trimmed == "help" or trimmed == "Help" or trimmed == "HELP" or trimmed == "?" {
+        { ..model, show_help: !model.show_help }
     } else if over(model) {
+        model
+    } else if trimmed == "p" or trimmed == "P" {
+        { ..model, paused: !model.paused }
+    } else if trimmed == "pause" or trimmed == "Pause" or trimmed == "PAUSE" {
+        { ..model, paused: Bool.True }
+    } else if trimmed == "resume" or trimmed == "Resume" or trimmed == "RESUME" {
+        { ..model, paused: Bool.False }
+    } else if model.paused {
         model
     } else {
         match RocJson.decode(trimmed) {
@@ -126,10 +139,10 @@ update = |model, _pid, ev| {
                     tick(model)
                 } else if trimmed == "a" {
                     left = if model.paddle < 2 { 0 } else { model.paddle - 2 }
-                    { ..model, paddle: left }
+                    { ..model, paddle: left, show_help: Bool.False }
                 } else if trimmed == "d" {
                     right = if model.paddle + 2 > paddle_max { paddle_max } else { model.paddle + 2 }
-                    { ..model, paddle: right }
+                    { ..model, paddle: right, show_help: Bool.False }
                 } else {
                     model
                 }
@@ -148,7 +161,7 @@ pointer = |model, doc| {
         column = RocJson.get_number_u64_or(doc, "x", 255)
         left = if column < 3 { 0 } else { column - 3 }
         clamped = if left > paddle_max { paddle_max } else { left }
-        { ..model, paddle: clamped }
+        { ..model, paddle: clamped, show_help: Bool.False }
     } else {
         model
     }
@@ -249,7 +262,8 @@ view = |model| {
         ""
     }
     combo_note = if model.combo >= 3 { " COMBO x${model.combo.to_str()}!" } else { "" }
-    head = "score ${model.score.to_str()} lives ${model.lives.to_str()} level ${model.level.to_str()}${result}${combo_note}"
+    paused_note = if model.paused { " PAUSED" } else { "" }
+    head = "score ${model.score.to_str()} lives ${model.lives.to_str()} level ${model.level.to_str()}${result}${paused_note}${combo_note}"
     finished = over(model)
     court = List.fold(
         rows,
@@ -280,7 +294,9 @@ view = |model| {
             "${text}\n${line}"
         },
     )
-    "${head}${court}\nA/D or point to move, T=${model.ticks.to_str()}"
+    pause_line = if model.paused { "\nPAUSED  [Resume] P/resume  [Reset] reset  [Help] ?" } else { "" }
+    help_line = if model.show_help { "\nHelp: A/D or point moves paddle; break bricks [==] for combos; P pause; ? help; reset restarts." } else { "" }
+    "${head}${court}${pause_line}${help_line}\nControls: A/D/point move  P pause  ? help  reset, T=${model.ticks.to_str()}"
 }
 
 columns : List(U64)
@@ -289,9 +305,14 @@ columns = List.map_with_index(List.repeat("", 40), |_z, i| i)
 rows : List(U64)
 rows = List.map_with_index(List.repeat("", 20), |_z, i| i)
 
-## The ball moves on the host's tick clock.
+## The ball moves on the host's tick clock while active and unpaused.
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
+wants = |model|
+    if model.paused or over(model) {
+        "{}"
+    } else {
+        "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
+    }
 
 ## This program renders the same layout at any viewport.
 layout : Model, U64, U64 -> Str
@@ -313,6 +334,7 @@ records = |model| {
             { key: "level", value: RocJson.Number(model.level.to_str()) },
             { key: "best_combo", value: RocJson.Number(model.best_combo.to_str()) },
             { key: "ticks", value: RocJson.Number(model.ticks.to_str()) },
+            { key: "paused", value: RocJson.Bool(model.paused) },
             {
                 key: "app_result",
                 value: RocJson.Object([
@@ -333,14 +355,17 @@ records = |model| {
 ## down), the lives, the level, combo and best combo as two digits each,
 ## the score as five digits, the ticks as ten, the forty bricks (1
 ## standing, 0 broken), then the generator state and the seed as twenty
-## digits each. Snapshots from before levels and combos (102 digits, no
-## prefix) still restore, as level 1 with no combo.
+## digits each. When paused, B3 appends one pause flag digit (1 paused).
+## Snapshots from before levels and combos (102 digits, no prefix) still
+## restore, as level 1 with no combo.
 snapshot : Model -> Str
 snapshot = |model| {
     right = if model.rightward { "1" } else { "0" }
     down = if model.downward { "1" } else { "0" }
     wall = List.fold(model.bricks, "", |acc, b| if b { "${acc}1" } else { "${acc}0" })
-    "B2${RocText.zero_pad(model.paddle, 2)}${RocText.zero_pad(model.x, 2)}${RocText.zero_pad(model.y, 2)}${right}${down}${model.lives.to_str()}${RocText.zero_pad(model.level, 2)}${RocText.zero_pad(model.combo, 2)}${RocText.zero_pad(model.best_combo, 2)}${RocText.zero_pad(model.score, 5)}${RocText.zero_pad(model.ticks, 10)}${wall}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}"
+    tag = if model.paused { "B3" } else { "B2" }
+    tail = if model.paused { "1" } else { "" }
+    "${tag}${RocText.zero_pad(model.paddle, 2)}${RocText.zero_pad(model.x, 2)}${RocText.zero_pad(model.y, 2)}${right}${down}${model.lives.to_str()}${RocText.zero_pad(model.level, 2)}${RocText.zero_pad(model.combo, 2)}${RocText.zero_pad(model.best_combo, 2)}${RocText.zero_pad(model.score, 5)}${RocText.zero_pad(model.ticks, 10)}${wall}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}${tail}"
 }
 
 ## A snapshot is only taken back if play could leave it: the paddle and
@@ -351,7 +376,9 @@ snapshot = |model| {
 restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
-    if List.len(bytes) == 112 and (List.get(bytes, 0) ?? 0) == 66 and (List.get(bytes, 1) ?? 0) == 50 {
+    is_b3 = List.len(bytes) == 113 and (List.get(bytes, 0) ?? 0) == 66 and (List.get(bytes, 1) ?? 0) == 51
+    is_b2 = List.len(bytes) == 112 and (List.get(bytes, 0) ?? 0) == 66 and (List.get(bytes, 1) ?? 0) == 50
+    if is_b3 or is_b2 {
         paddle = number_at(bytes, 2, 2)
         x = number_at(bytes, 4, 2)
         y = number_at(bytes, 6, 2)
@@ -366,14 +393,16 @@ restore = |text| {
         wall_digits = List.map(brick_offsets, |i| digit_at(bytes, 32 + i))
         rng = number_at(bytes, 72, 20)
         seed = number_at(bytes, 92, 20)
+        pause_digit = if is_b3 { digit_at(bytes, 112) } else { 0 }
+        pause_ok = pause_digit <= 1 and (pause_digit == 0 or lives >= 1)
         standing_count = List.len(List.keep_if(wall_digits, |d| d == 1))
         wall_ok = List.all(wall_digits, |d| d <= 1) and (lives == 0 or standing_count >= 1)
         ball_ok = x < width and y <= (if lives >= 1 { paddle_row } else { height })
-        shape_ok = paddle <= paddle_max and right <= 1 and down <= 1 and lives <= 5 and level >= 1 and combo <= 40 and best_combo <= 40 and best_combo >= combo and rng != 0
+        shape_ok = paddle <= paddle_max and right <= 1 and down <= 1 and lives <= 5 and level >= 1 and combo <= 40 and best_combo <= 40 and best_combo >= combo and rng != 0 and pause_ok
         if !shape_ok or !wall_ok or !ball_ok {
             init(0)
         } else {
-            { seed: seed, rng: rng, paddle: paddle, x: x, y: y, rightward: right == 1, downward: down == 1, lives: lives, score: score, ticks: ticks, bricks: List.map(wall_digits, |d| d == 1), level: level, combo: combo, best_combo: best_combo }
+            { seed: seed, rng: rng, paddle: paddle, x: x, y: y, rightward: right == 1, downward: down == 1, lives: lives, score: score, ticks: ticks, bricks: List.map(wall_digits, |d| d == 1), level: level, combo: combo, best_combo: best_combo, paused: pause_digit == 1, show_help: Bool.False }
         }
     } else if List.len(bytes) == 102 {
         paddle = number_at(bytes, 0, 2)
@@ -396,7 +425,7 @@ restore = |text| {
         if !shape_ok or !wall_ok or !score_ok or !ball_ok {
             init(0)
         } else {
-            { seed: seed, rng: rng, paddle: paddle, x: x, y: y, rightward: right == 1, downward: down == 1, lives: lives, score: score, ticks: ticks, bricks: List.map(wall_digits, |d| d == 1), level: 1, combo: 0, best_combo: 0 }
+            { seed: seed, rng: rng, paddle: paddle, x: x, y: y, rightward: right == 1, downward: down == 1, lives: lives, score: score, ticks: ticks, bricks: List.map(wall_digits, |d| d == 1), level: 1, combo: 0, best_combo: 0, paused: Bool.False, show_help: Bool.False }
         }
     } else {
         init(0)
@@ -451,7 +480,7 @@ move_to : U64 -> Str
 move_to = |column| "{\"environment\":\"android\",\"event\":\"move\",\"pointer_id\":0,\"type\":\"pointer\",\"x\":${column.to_str()},\"y\":19}"
 
 expect snapshot(init(2)) == "B217201800301000000000000000000011111111111111111111111111111111111111110000000000216453952200000000000000000002"
-expect view(init(2)) == "score 0 lives 3 level 1\n                                        \n                                        \n[==][==][==][==][==][==][==][==][==][==]\n[==][==][==][==][==][==][==][==][==][==]\n[==][==][==][==][==][==][==][==][==][==]\n[==][==][==][==][==][==][==][==][==][==]\n                                        \n                                        \n                                        \n                                        \n                                        \n                                        \n                                        \n                                        \n                                        \n                                        \n                                        \n                                        \n                    o                   \n                 ------                 \nA/D or point to move, T=0"
+expect view(init(2)) == "score 0 lives 3 level 1\n                                        \n                                        \n[==][==][==][==][==][==][==][==][==][==]\n[==][==][==][==][==][==][==][==][==][==]\n[==][==][==][==][==][==][==][==][==][==]\n[==][==][==][==][==][==][==][==][==][==]\n                                        \n                                        \n                                        \n                                        \n                                        \n                                        \n                                        \n                                        \n                                        \n                                        \n                                        \n                                        \n                    o                   \n                 ------                 \nControls: A/D/point move  P pause  ? help  reset, T=0"
 
 # The paddle moves two columns per key and stops at the walls; a pointer
 # centres it on the pointer's column.
@@ -530,4 +559,43 @@ expect {
 expect {
     third = tick({ ..init(2), level: 2, lives: 2, x: 19, y: 6, rightward: Bool.True, downward: Bool.False, bricks: List.map_with_index(full_wall, |_b, i| i == 35) })
     third.level == 3 and third.lives == 3
+}
+
+# Oracle: pause freezes ticks/keys/pointer, drops time.tick subscription,
+# round-trips via B3 snapshot, rejects invalid/forged B3, and help toggles cleanly.
+expect {
+    running = run(2, ["tick", "tick"])
+    paused = update(running, 1, "pause")
+    resumed = update(paused, 1, "resume")
+    toggled = update(resumed, 1, "P")
+    untoggled = update(toggled, 1, "p")
+    helped = update(paused, 1, "help")
+    closed = update(helped, 1, "?")
+    p_snap = snapshot(paused)
+    forged_lost = snapshot({ ..lost, paused: Bool.True })
+    bad_digit = "B3172018003010000000000000000000111111111111111111111111111111111111111100000000002164539522000000000000000000022"
+    paused.paused
+        and !resumed.paused
+        and toggled.paused
+        and !untoggled.paused
+        and update(paused, 1, "tick") == paused
+        and update(paused, 1, tick_ev) == paused
+        and update(paused, 1, "a") == paused
+        and update(paused, 1, move_to(5)) == paused
+        and wants(paused) == "{}"
+        and Str.contains(wants(running), "time.tick:100")
+        and wants(lost) == "{}"
+        and Str.contains(view(paused), "PAUSED")
+        and Str.contains(view(paused), "[Resume]")
+        and Str.contains(view(paused), "Controls:")
+        and Str.contains(records(paused), "\"paused\":true")
+        and helped.paused and helped.show_help
+        and Str.contains(view(helped), "Help:")
+        and Str.contains(view(helped), "PAUSED")
+        and closed == paused
+        and restore(p_snap) == paused
+        and restore(bad_digit) == init(0)
+        and restore(forged_lost) == init(0)
+        and update(paused, 1, "reset") == init(2)
+        and update(lost, 1, "pause") == lost
 }

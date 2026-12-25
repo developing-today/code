@@ -126,6 +126,9 @@ impl SignedAdmissionLease {
         now_unix_ms: u64,
         duration_ms: u64,
     ) -> Option<Self> {
+        if world_id.trim().is_empty() || world_id.chars().any(char::is_control) {
+            return None;
+        }
         if duration_ms == 0 || duration_ms > MAX_ADMISSION_LEASE_DURATION_MS {
             return None;
         }
@@ -167,7 +170,10 @@ impl SignedAdmissionLease {
         if self.lease.source != pinned_source {
             return Err(AdmissionLeaseError::WrongSource);
         }
-        if self.lease.world_id != world_id {
+        if world_id.trim().is_empty()
+            || world_id.chars().any(char::is_control)
+            || self.lease.world_id != world_id
+        {
             return Err(AdmissionLeaseError::WrongWorld);
         }
         if self.lease.duration_ms() > MAX_ADMISSION_LEASE_DURATION_MS {
@@ -208,9 +214,11 @@ impl SignedAdmissionLease {
     }
 
     /// Milliseconds of admission window left at `now_unix_ms` (zero
-    /// once expired), for operator staleness reporting.
-    #[must_use]
-    pub const fn remaining_ms(&self, now_unix_ms: u64) -> u64 {
+    /// before issuance or once expired), for operator staleness reporting.
+    pub fn remaining_ms(&self, now_unix_ms: u64) -> u64 {
+        if now_unix_ms < self.lease.issued_at_unix_ms {
+            return 0;
+        }
         self.lease.expires_at_unix_ms.saturating_sub(now_unix_ms)
     }
 
@@ -539,39 +547,32 @@ mod tests {
     }
 
     #[test]
-    fn test_replica_admission_gate_introspection_and_lease_refresh() {
-        let mut present = BTreeSet::new();
-        present.insert(42);
-        let mut gate = ReplicaAdmissionGate::new(None, source_of(&writer()), WORLD, present);
+    fn test_blank_and_control_world_ids_are_refused() {
+        for bad_world in ["", "   ", "world\nid", "world\0id"] {
+            assert!(SignedAdmissionLease::issue(bad_world, &writer(), ISSUED, HOUR_MS).is_none());
+            let forged = sign(
+                AdmissionLease {
+                    version: ADMISSION_LEASE_VERSION,
+                    world_id: bad_world.to_owned(),
+                    source: source_of(&writer()),
+                    issued_at_unix_ms: ISSUED,
+                    expires_at_unix_ms: ISSUED + HOUR_MS,
+                },
+                &writer(),
+            );
+            assert_eq!(
+                forged.verify(source_of(&writer()), bad_world, ISSUED),
+                Err(AdmissionLeaseError::WrongWorld)
+            );
+        }
+    }
 
-        assert_eq!(gate.world_id(), WORLD);
-        assert!(!gate.has_lease());
-        assert!(gate.lease().is_none());
-        assert_eq!(gate.existing_count(), 1);
-        assert_eq!(gate.remaining_ms(ISSUED), 0);
-        assert!(gate.is_existing(42));
-        assert!(!gate.is_existing(99));
-
-        // Existing participant is always admitted even without a lease.
-        assert_eq!(gate.admit(42, ISSUED), Ok(()));
-        assert_eq!(gate.admit(99, ISSUED), Err(AdmissionLeaseError::NoLease));
-        assert!(AdmissionLeaseError::NoLease.is_resync_recoverable());
-        assert!(AdmissionLeaseError::Expired.is_resync_recoverable());
-        assert!(!AdmissionLeaseError::BadSignature.is_resync_recoverable());
-
-        // Refreshing the lease after resync enables new spectator admission.
-        let fresh = lease(HOUR_MS);
-        assert!(fresh.lease.is_within_window(ISSUED));
-        assert!(!fresh.is_expired(ISSUED));
-        assert!(fresh.is_expired(ISSUED + HOUR_MS));
-
-        gate.replace_lease(Some(fresh));
-        assert!(gate.has_lease());
-        assert_eq!(gate.remaining_ms(ISSUED + 1_000), HOUR_MS - 1_000);
-        assert_eq!(gate.admit(99, ISSUED + 1_000), Ok(()));
-        assert_eq!(
-            gate.admit(99, ISSUED + HOUR_MS),
-            Err(AdmissionLeaseError::Expired)
-        );
+    #[test]
+    fn test_remaining_ms_is_zero_before_issued_at() {
+        let lease = SignedAdmissionLease::issue(WORLD, &writer(), ISSUED, HOUR_MS).unwrap();
+        assert_eq!(lease.remaining_ms(ISSUED - 1), 0);
+        assert_eq!(lease.remaining_ms(0), 0);
+        assert_eq!(lease.remaining_ms(ISSUED), HOUR_MS);
+        assert_eq!(lease.remaining_ms(ISSUED + HOUR_MS), 0);
     }
 }

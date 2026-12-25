@@ -45,3 +45,10 @@ bash apps/comet-rally/program/build.sh
 bash apps/comet-rally/web/build.sh
 bash apps/comet-rally/stdio/build.sh
 ```
+
+Second pass (lane UB): the declared `[Go] [Brake] [Boost] [Shift L/R]`
+buttons and arrow words now drive (`go/brake/boost/shift l/shift r/
+left/right/up/down` canonicalise to tape keys); `next` after a finish
+starts the mirror track keeping skill and ghost attempts; `reset` keeps
+the chosen skill; the hint line names the goal, next gate lane, and
+DANGER states (hull critical, rival pulling away).

@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Emulator Atlas-surface check for the ID Launchpad app (#31062).
 
-Drives the installed Launchpad app on a running emulator: opens the
-Atlas search surface directly, and asserts the screen renders one
-of its known states (AtlasSearchScreen). In CI the build is
+Drives the installed Launchpad app on a running emulator: opens
+the app at its launcher activity, taps the Atlas nav action to
+reach the search surface (the surface itself is exported=false by
+design — it takes the signed-in identity from LaunchpadActivity —
+so the shell cannot start it directly; run 51720065753 died on
+exactly that SecurityException), and asserts the screen renders
+one of its known states (AtlasSearchScreen). In CI the build is
 unconfigured — no door token is installed — so the expected state
 is the not-configured message; the check also types a query and
 taps Search, and the state must still render (no crash, no hang,
@@ -102,13 +106,39 @@ def wait_for_surface(name):
     return None
 
 
+def open_surface():
+    """Reach the Atlas surface through the app's own nav.
+
+    AtlasSearchActivity is exported=false by design, so the user
+    path is the only path: poll the launcher screen for the Atlas
+    nav action and tap it, until the surface's own state renders.
+    ANR dialogs are dismissed the way wait_for_surface does.
+    """
+    deadline = time.time() + 90
+    while time.time() < deadline:
+        xml = dump("ui-step0.xml")
+        if "isn't responding" in xml:
+            wait = center(xml, lambda n: re.search(r'text="Wait"', n) is not None)
+            if wait:
+                tap(wait)
+            time.sleep(3)
+            continue
+        if PACKAGE in xml and "Search Atlas" in xml and state_in(xml):
+            return dump("ui-step1.xml")
+        nav = center(xml, lambda n: 'text="Atlas"' in n)
+        if nav:
+            tap(nav)
+        time.sleep(3)
+    return None
+
+
 def main():
     if len(sys.argv) != 2:
         print('usage: emulator_atlas_check.py "<query>"')
         return 1
     query = sys.argv[1]
 
-    xml = wait_for_surface("ui-step1.xml")
+    xml = open_surface()
     if xml is None:
         print("FAIL: the Atlas surface never rendered a known state")
         return 1

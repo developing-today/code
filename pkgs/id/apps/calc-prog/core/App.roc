@@ -29,6 +29,7 @@ Model : {
     width : U64,
     signed : Bool,
     steps : U64,
+    game : Str,
     last_msg : Str,
 }
 
@@ -66,10 +67,10 @@ App := {}.{
 }
 
 init : U64 -> Model
-init = |_seed| { value: 0, width: 64, signed: Bool.False, steps: 0, last_msg: "READY calc-prog" }
+init = |_seed| { value: 0, width: 64, signed: Bool.False, steps: 0, game: "", last_msg: "READY calc-prog" }
 
 help_text : Str
-help_text = "COMMANDS: set <n> | and <n> | or <n> | xor <n> | not | add <n> | sub <n> | mul <n> | neg | shl <k> | shr <k> | rol <k> | ror <k> | flip <bit> | swap | width <8|16|32|64> | signed | unsigned | clear | reset | help | usage"
+help_text = "COMMANDS: set <n> | and <n> | or <n> | xor <n> | not | add <n> | sub <n> | mul <n> | neg | shl <k> | shr <k> | rol <k> | ror <k> | flip <bit> | swap | width <8|16|32|64> | signed | unsigned | clear | challenge | check | hint | next | reset | help | usage"
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
@@ -80,6 +81,10 @@ update = |model, _pid, raw_ev| {
     match cmd.command {
         "" => model
         "reset" => init(0)
+        "challenge" => challenge_cmd(model, "challenge")
+        "check" => challenge_cmd(model, "check")
+        "hint" => challenge_cmd(model, "hint")
+        "next" => challenge_cmd(model, "next")
         "help" => fail(model, help_text)
         "usage" => fail(model, help_text)
         "clear" => set_value(model, 0, "CLEARED")
@@ -103,14 +108,14 @@ update = |model, _pid, raw_ev| {
         "swap" => set_value(model, byte_swap(model.value, w / 8), "SWAP")
         "width" => match U64.from_str(arg) {
             Ok(nw) => if nw == 8 or nw == 16 or nw == 32 or nw == 64 {
-                { value: U64.bitwise_and(model.value, width_mask(nw)), width: nw, signed: model.signed, steps: model.steps + 1, last_msg: "WIDTH ${nw.to_str()}" }
+                { value: U64.bitwise_and(model.value, width_mask(nw)), width: nw, signed: model.signed, steps: model.steps + 1, game: model.game, last_msg: "WIDTH ${nw.to_str()}" }
             } else {
                 fail(model, "ERROR width must be 8, 16, 32 or 64")
             }
             Err(_) => fail(model, "ERROR width must be 8, 16, 32 or 64")
         }
-        "signed" => { value: model.value, width: w, signed: Bool.True, steps: model.steps + 1, last_msg: "SIGNED" }
-        "unsigned" => { value: model.value, width: w, signed: Bool.False, steps: model.steps + 1, last_msg: "UNSIGNED" }
+        "signed" => { value: model.value, width: w, signed: Bool.True, steps: model.steps + 1, game: model.game, last_msg: "SIGNED" }
+        "unsigned" => { value: model.value, width: w, signed: Bool.False, steps: model.steps + 1, game: model.game, last_msg: "UNSIGNED" }
         _ => fail(model, "ERROR unknown command")
     }
 }
@@ -118,11 +123,11 @@ update = |model, _pid, raw_ev| {
 set_value : Model, U64, Str -> Model
 set_value = |model, raw, label| {
     value = U64.bitwise_and(raw, width_mask(model.width))
-    { value, width: model.width, signed: model.signed, steps: model.steps + 1, last_msg: "${label} ${dec_text(value, model.width, model.signed)}" }
+    { value, width: model.width, signed: model.signed, steps: model.steps + 1, game: model.game, last_msg: "${label} ${dec_text(value, model.width, model.signed)}" }
 }
 
 fail : Model, Str -> Model
-fail = |model, msg| { value: model.value, width: model.width, signed: model.signed, steps: model.steps + 1, last_msg: msg }
+fail = |model, msg| { value: model.value, width: model.width, signed: model.signed, steps: model.steps + 1, game: model.game, last_msg: msg }
 
 with_number : Model, Str, (U64 -> Model) -> Model
 with_number = |model, text, apply| match parse_number(text) {
@@ -336,6 +341,104 @@ first_space = |bytes, idx, len| {
 mode_text : Model -> Str
 mode_text = |model| if model.signed { "signed" } else { "unsigned" }
 
+with_game : Model, Str, Str -> Model
+with_game = |model, game, msg| { value: model.value, width: model.width, signed: model.signed, steps: model.steps + 1, game, last_msg: msg }
+
+## ---- challenge mode (lane TR) -------------------------------------------
+## `game` encodes "round:score:lives:state" (state 0 playing, 1 won,
+## 2 lost; empty = calculator only). Use the calculator freely, then
+## `check` submits the current display for judging: a wrong check costs
+## a life, `hint` costs 25 points, `next` escalates after a win.
+game_num : Str, U64 -> U64
+game_num = |g, idx| U64.from_str(List.get(Str.split_on(g, ":"), idx) ?? "0") ?? 0
+
+game_round : Model -> U64
+game_round = |model| game_num(model.game, 0)
+
+game_score : Model -> U64
+game_score = |model| game_num(model.game, 1)
+
+game_lives : Model -> U64
+game_lives = |model| game_num(model.game, 2)
+
+game_state : Model -> U64
+game_state = |model| game_num(model.game, 3)
+
+make_game : U64, U64, U64, U64 -> Str
+make_game = |round, score, lives, state| "${round.to_str()}:${score.to_str()}:${lives.to_str()}:${state.to_str()}"
+
+challenge_line : Model -> Str
+challenge_line = |model| if model.game == "" {
+    "GOAL: press [Challenge] for a scored target round. [Challenge] [Check] [Hint] [Next] [Help]"
+} else if game_state(model) == 1 {
+    "GOAL round ${game_round(model).to_str()} WON score ${game_score(model).to_str()} - [Next] for a harder round. [Challenge] [Check] [Hint] [Next] [Help]"
+} else if game_state(model) == 2 {
+    "GOAL round ${game_round(model).to_str()} LOST score ${game_score(model).to_str()} - [Next] to retry. [Challenge] [Check] [Hint] [Next] [Help]"
+} else {
+    "GOAL round ${game_round(model).to_str()}: ${challenge_prompt(game_round(model))} Score ${game_score(model).to_str()} lives ${game_lives(model).to_str()}${if game_lives(model) == 1 { " DANGER last life" } else { "" }} [Challenge] [Check] [Hint] [Next] [Help]"
+}
+
+challenge_cmd : Model, Str -> Model
+challenge_cmd = |model, cmd| match cmd {
+    "challenge" => with_game(model, make_game(1, 0, 3, 0), "CHALLENGE round 1: ${challenge_prompt(1)} Then check.")
+    "next" => if model.game == "" or game_state(model) == 2 {
+        round = if model.game == "" { 1 } else { game_round(model) }
+        with_game(model, make_game(round, game_score(model), 3, 0), "CHALLENGE round ${round.to_str()}: ${challenge_prompt(round)} Then check.")
+    } else if game_state(model) == 1 {
+        round = game_round(model) + 1
+        with_game(model, make_game(round, game_score(model), 3, 0), "CHALLENGE round ${round.to_str()}: ${challenge_prompt(round)} Then check.")
+    } else {
+        with_game(model, model.game, "CHALLENGE still open: ${challenge_prompt(game_round(model))} Use check to submit.")
+    }
+    "hint" => if model.game != "" and game_state(model) == 0 {
+        score = if game_score(model) >= 25 { game_score(model) - 25 } else { 0 }
+        with_game(model, make_game(game_round(model), score, game_lives(model), 0), "HINT (-25): ${challenge_hint(game_round(model))}")
+    } else {
+        with_game(model, model.game, "HINT: start with challenge first.")
+    }
+    _ => if model.game == "" or game_state(model) != 0 {
+        with_game(model, model.game, "CHECK: no open challenge - start with challenge or next.")
+    } else if challenge_met(model) {
+        score = game_score(model) + 100 + 25 * game_lives(model)
+        with_game(model, make_game(game_round(model), score, game_lives(model), 1), "CHALLENGE WON round ${game_round(model).to_str()} score ${score.to_str()} - next for a harder round.")
+    } else if game_lives(model) <= 1 {
+        with_game(model, make_game(game_round(model), game_score(model), 0, 2), "CHALLENGE LOST round ${game_round(model).to_str()} score ${game_score(model).to_str()} - next to retry.")
+    } else {
+        lives = game_lives(model) - 1
+        with_game(model, make_game(game_round(model), game_score(model), lives, 0), "CHECK wrong - ${lives.to_str()} lives left. ${challenge_prompt(game_round(model))}")
+    }
+}
+
+challenge_prompt : U64 -> Str
+challenge_prompt = |round| match (round - 1) % 5 {
+    0 => "at width 8 reach HEX 0xA5, finishing with flip, xor or or (not set)."
+    1 => "at width 8 signed reach DEC -128, finishing with shl, rol or flip."
+    2 => "at width 16 reach HEX 0xBEEF, finishing with xor, or, flip or swap."
+    3 => "at width 8 reach 44 by wrapping addition (finish with add)."
+    _ => "at width 32 reach HEX 0x12345678 finishing with swap."
+}
+
+challenge_hint : U64 -> Str
+challenge_hint = |round| match (round - 1) % 5 {
+    0 => "width 8, set 0xA4, flip 0."
+    1 => "width 8, signed, set 1, shl 7."
+    2 => "width 16, set 0xBE00, or 0xEF."
+    3 => "width 8, set 200, add 100 wraps to 44."
+    _ => "width 32, set 0x78563412, swap."
+}
+
+finished_with : Model, List(Str) -> Bool
+finished_with = |model, labels| List.any(labels, |label| Str.starts_with(model.last_msg, label))
+
+challenge_met : Model -> Bool
+challenge_met = |model| match (game_round(model) - 1) % 5 {
+    0 => model.width == 8 and model.value == 165 and finished_with(model, ["FLIP", "XOR", "OR"])
+    1 => model.width == 8 and model.signed and model.value == 128 and finished_with(model, ["SHL", "ROL", "FLIP"])
+    2 => model.width == 16 and model.value == 48879 and finished_with(model, ["XOR", "OR", "FLIP", "SWAP"])
+    3 => model.width == 8 and model.value == 44 and finished_with(model, ["ADD"])
+    _ => model.width == 32 and model.value == 305419896 and finished_with(model, ["SWAP"])
+}
+
 view : Model -> Str
 view = |model| layout(model, 80, 24)
 
@@ -351,6 +454,7 @@ layout = |model, _w, _h| {
                 Ui.item_text("OCT ${oct_text(model)}"),
                 Ui.item_text("BIN ${bin_text(model)}"),
             ]),
+            Ui.text(challenge_line(model)),
             Ui.text("Status: ${model.last_msg}"),
         ]),
     ])
@@ -366,6 +470,10 @@ layout = |model, _w, _h| {
             Ui.action("unsigned", "unsigned", "Read as unsigned"),
             Ui.action("clear", "clear", "Clear value"),
             Ui.action("reset", "reset", "Reset calculator"),
+            Ui.action("challenge", "challenge", "Start a scored challenge"),
+            Ui.action("check", "check", "Submit register for judging"),
+            Ui.action("hint", "hint", "Hint for 25 points"),
+            Ui.action("next", "next", "Next challenge round"),
             Ui.action("help", "help", "Help"),
         ]),
     )
@@ -378,6 +486,7 @@ stdio_view = |model| Line.format_lines([
     "HEX ${hex_text(model)}",
     "OCT ${oct_text(model)}",
     "BIN ${bin_text(model)}",
+    challenge_line(model),
     model.last_msg,
 ])
 
@@ -389,6 +498,8 @@ records = |model| encode_or_empty(
         { key: "signed", value: RocJson.Bool(model.signed) },
         { key: "dec", value: RocJson.String(dec_text(model.value, model.width, model.signed)) },
         { key: "hex", value: RocJson.String(hex_text(model)) },
+        { key: "challenge_round", value: RocJson.Number(game_round(model).to_str()) },
+        { key: "challenge_score", value: RocJson.Number(game_score(model).to_str()) },
     ]),
 )
 
@@ -405,6 +516,7 @@ snapshot = |model| encode_or_empty(
         { key: "value", value: RocJson.String(model.value.to_str()) },
         { key: "width", value: RocJson.Number(model.width.to_str()) },
         { key: "signed", value: RocJson.Bool(model.signed) },
+        { key: "game", value: RocJson.String(model.game) },
     ]),
 )
 
@@ -433,9 +545,18 @@ restore = |text| match RocJson.decode(text) {
             width,
             signed,
             steps: RocJson.get_number_u64_or(doc, "steps", 0),
-            last_msg: "RESTORED",
+            game: str_field(doc, "game"), last_msg: "RESTORED",
         }
     }
+}
+
+str_field : RocJson, Str -> Str
+str_field = |doc, key| match RocJson.get(doc, key) {
+    Ok(v) => match RocJson.as_string(v) {
+        Ok(s) => Line.format_line(s)
+        Err(_) => ""
+    }
+    Err(_) => ""
 }
 
 encode_or_empty = |value| match RocJson.encode(value) {
@@ -507,3 +628,22 @@ expect {
     and Str.contains(view(init(0)), "\"help\"")
     and Str.contains(view(init(0)), "\"reset\"")
 }
+
+# Challenge mode (lane TR): scored target rounds over the register.
+expect run(["challenge", "width 8", "set 0xA4", "flip 0", "check"]).last_msg == "CHALLENGE WON round 1 score 175 - next for a harder round."
+expect run(["challenge", "width 8", "set 0xA5", "check"]).game == "1:0:2:0"
+expect {
+    m = run(["challenge", "check", "check", "check"])
+    game_state(m) == 2 and Str.contains(m.last_msg, "CHALLENGE LOST")
+}
+expect {
+    m = run(["challenge", "width 8", "set 0xA4", "flip 0", "check", "next", "signed", "set 1", "shl 7", "check"])
+    game_round(m) == 2 and game_state(m) == 1 and game_score(m) == 350
+}
+expect {
+    m = run(["challenge", "width 8", "set 0xA4", "flip 0", "check"])
+    r = restore(snapshot(m))
+    r.game == m.game and r.value == m.value
+}
+expect Str.contains(view(init(0)), "[Challenge] [Check] [Hint] [Next]")
+expect Str.contains(records(run(["challenge"])), "\"challenge_round\":1")

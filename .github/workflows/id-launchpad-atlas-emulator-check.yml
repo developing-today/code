@@ -6,8 +6,10 @@ name: id launchpad atlas emulator check
 # search surface (#31062): builds the Launchpad APK (unsigned
 # inputs; the app's real signing certificate is not what is under
 # test), signs it with a throwaway key, installs it on an Android
-# emulator, opens the Atlas surface, and asserts the screen
-# renders one of its known states. The CI build is unconfigured
+# emulator, opens the app and taps its Atlas nav action (the
+# surface is exported=false, so the shell cannot start it
+# directly), and asserts the screen renders one of its known
+# states. The CI build is unconfigured
 # (no door token secret is installed here), so the expected state
 # is the surface's not-configured message; a configured build
 # would render its sign-in or ready state instead. Exists because
@@ -108,7 +110,7 @@ jobs:
           # pkgs/id/android/launchpad/emulator_atlas_check.py.
           script: |
             adb install -r "$GITHUB_WORKSPACE/pkgs/id/android/launchpad/build/outputs/apk/release/launchpad-release-check.apk" || exit 1
-            adb shell am start -n today.developing.id.launchpad/.AtlasSearchActivity || exit 1
+            adb shell am start -n today.developing.id.launchpad/.LaunchpadActivity || exit 1
             sleep 5
             python3 "$GITHUB_WORKSPACE/pkgs/id/android/launchpad/emulator_atlas_check.py" "${{ inputs.query }}"
 

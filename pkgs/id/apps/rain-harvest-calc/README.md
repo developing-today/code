@@ -29,3 +29,17 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Challenge mode
+
+Type `play` for the 8-job arcade challenge: exact litres (and one barrel count) for eight escalating catchment, storage and first-flush jobs. Answer exactly with
+`answer <n>` (or a bare number, or set a pick with `+`/`-` then `answer`);
+too low falls short and too high overshoots. Three tries per job, three
+lives per campaign, streak bonuses, and three staged `hint`s per job that
+shave 15 points each off the award. `undo` takes back one move, `next`
+restarts after a win or loss (final grade S/A/B/C), and `quit` returns to
+the calculator, which is paused mid-job. The declared button row
+(`[Play] [Answer] [+] [-] [Hint] [Undo] [Next] [Quit] [Reset]`) and Panel
+actions drive the same commands as the text box and terminal. A running
+campaign is carried in the snapshot as a trailing `game ...` record;
+legacy calculator snapshots restore unchanged.

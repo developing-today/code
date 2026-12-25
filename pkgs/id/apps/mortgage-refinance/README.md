@@ -13,6 +13,10 @@ Enter `refi 300000 7 6 6000`: the balance, the current yearly rate, the new year
 
 Balances run from $1 to $10,000,000, closing costs from $0 to $1,000,000, rates from 0% to 25% with up to 3 decimals, and terms from 1 to 50 whole years. Both loans are fixed-rate with monthly payments; property taxes, insurance and mortgage insurance are left out, and the new loan's balance does not include costs rolled into it. A longer new term can lower the payment and still cost more in total, which the last line shows.
 
+## Challenge mode
+
+Type `challenge` (or tap `[Challenge]`) to play for points. Each level shows a loan and three refinance offers plus keeping the current loan; pick one with `pick 1`, `pick 2`, `pick 3` or `keep` before your moves run out. The goal is to save at least the level's target over the years you will stay in the house, judged on total cost over that horizon — every payment, the closing costs, and the balance still owed at the end — not on the monthly payment alone. One offer is sound, one hides huge closing costs behind the lowest rate, and one restarts the term clock so the payment drops while the balance barely moves; every fourth level no offer beats the target and keeping is the winning move. You start with 100 points; a wrong pick costs 25 points and a move, `hint` costs 15 points once per level and names the best move, and clearing a level banks an award that grows with the level, moves to spare, and how far past the target you land. `next` moves to a harder level (bigger balance and target, shorter horizon, fewer moves, offers rotated) or retries after a game over, `undo` takes back the last command, and `challenge` starts a fresh run. Aliases like `play`, `choose`, `clue`, `continue` and bare `1`–`4` work too, and the calculator keeps working mid-game without disturbing the score. Game snapshots are versioned command history (`v2;challenge;pick 1`); older calculator snapshots like `refi 300000 7 6 6000` still restore as before.
+
 Payments use the standard formula balance × r / (1 − (1 + r)^−n) with r the yearly rate over 12. The factor is built month by month in Roc `Dec` (18 decimal places) and the payment is rounded half up to the cent once. The totals multiply that rounded payment by the number of months, so they can differ by a few cents from a lender's schedule, which adjusts the final payment. It makes no network requests.
 
 ## Platforms and build
@@ -22,7 +26,7 @@ Declared in `app.toml` (`id = "mortgage-refinance"`, `version = "0.1.0"`, `prima
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/mortgage-refinance-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"`)
-- **Tests:** 32 inline `expect` tests in `core/App.roc` (`roc test core/main.roc`)
+- **Tests:** 68 inline `expect` tests in `core/App.roc` (`roc test core/main.roc`)
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

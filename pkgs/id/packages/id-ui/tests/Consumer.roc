@@ -56,8 +56,8 @@ expect match EmbedSlot.from_wire(wasm_wire) {
 }
 
 expect match EmbedSlot.from_wire({ ..wasm_wire, kind: "iframe" }) {
-    Err(InvalidEmbedKind) => Bool.True
-    Ok(_) => Bool.False
+    Err(UnknownKind) => Bool.True
+    _ => Bool.False
 }
 
 expect !EmbedSlot.is_valid({ ..wasm_spec, src: "" })

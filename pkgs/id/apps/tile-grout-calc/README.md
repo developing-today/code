@@ -6,6 +6,12 @@ Enter floor length and width in metres (0.01-99.99), a square tile size in centi
 
 Use `example` for the sample, `help` for usage, or `reset` to clear it. `core/App.roc` also includes `id-utility-kit` workspace commands (`samples`, `sample <name>`, `preset save|load|del <name>`, `presets`, `history`, `history clear`, `undo`, `redo`, `pin a|b|clear`, `compare`, and `export csv|md|json|graph`). Saved inputs store the last valid `tile <length> <width> <tile_cm> <waste> <joint_mm> <depth_mm> <per_box>` command string and restore the last valid calculation (non-`tile ` snapshots fall back to `init(0)`). The same local Roc program runs across all declared hosts.
 
+## Arcade challenge
+
+Type `play` (or tap **Play**) to start an 8-job tiling campaign: each job gives a floor size, tile size and waste percentage (some jobs ask for boxes at a given tiles-per-box), and you must order the exact count - too low leaves the floor short, too high over-orders. Tiles needed is `ceil(area / tile area x (1 + waste%))` and boxes is `ceil(tiles / per-box)`, the same rounding as the calculator. Jobs escalate from a 2 x 2 m floor in 50 cm tiles (16 tiles) through waste and box conversions to a 10 x 8 m floor in 45 cm tiles at 10% waste, 6 per box (435 tiles, 73 boxes).
+
+You get 3 tries per job and 3 lives per campaign: three misses on one job cost a life and retry it, and losing the last life ends the campaign. A correct answer scores `50 + 25 x job + 25 x unused tries + 10 x streak - 15 x hints`; a miss costs 10 points. Commit an answer with `answer <n>`, a bare number, or `+` / `-` to set your pick then `answer` (the button row `[Play] [Answer] [+] [-] [Hint] [Undo] [Next] [Quit] [Reset]` drives the same commands). `hint` gives up to 3 staged hints per job, `undo` takes back one move, `score` shows the standings, `next` restarts after a win or loss, and `quit` leaves the game. The calculator and workspace are paused mid-job - quit first - and using the calculator after a win or loss clears the campaign. Campaign state rides in a `game ...` suffix on the snapshot, so older snapshots without it restore exactly as before.
+
 ## Platforms and capabilities
 
 Declared in `app.toml`:
@@ -22,7 +28,7 @@ Declared in `app.toml`:
 Run in the pinned ID build environment from `pkgs/id/apps/tile-grout-calc/`:
 
 ```sh
-roc test core/main.roc        # 25 expect checks in core/App.roc
+roc test core/main.roc        # 28 expect checks in core/App.roc
 bash program/build.sh         # builds program/tile-grout-calc.wasm
 bash web/build.sh             # builds web/tile-grout-calc-web.wasm
 bash stdio/build.sh           # builds stdio/tile-grout-calc-stdio
