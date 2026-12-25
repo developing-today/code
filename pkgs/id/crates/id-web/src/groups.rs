@@ -24,7 +24,8 @@ use axum::response::{Html, IntoResponse, Response};
 use super::AppState;
 use super::templates::{html_escape, render_page};
 use id_events::groups::{Event, Key, Projection, Role, fold};
-use id_groups::groups::warnings::{SIZE_THRESHOLDS, size_tier};
+use id_groups::groups::churn::{GroupStatus, readd_times};
+use id_groups::groups::warnings::{SIZE_THRESHOLDS, Warning, size_tier};
 use id_store::note_checkpoints::{GroupRoles, NoteRole};
 use p2panda_core::Hash;
 
@@ -52,6 +53,16 @@ pub fn groups_log_path(state: &AppState) -> PathBuf {
 /// Fails if the file cannot be read, a complete line is not an event,
 /// or the events cannot be folded.
 pub fn read_projection(path: &Path) -> Result<Projection> {
+    Ok(fold(&read_events(path)?)?)
+}
+
+/// Reads the group log's events at `path`, with the same read-only,
+/// torn-tail rules as [`read_projection`], without folding them.
+///
+/// # Errors
+///
+/// Fails if the file cannot be read or a complete line is not an event.
+pub fn read_events(path: &Path) -> Result<Vec<Event>> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
@@ -79,7 +90,7 @@ pub fn read_projection(path: &Path) -> Result<Projection> {
             }
         }
     }
-    Ok(fold(&events)?)
+    Ok(events)
 }
 
 /// The note role a group grants `member` (#3819, #2048 Q2/Q3): the
@@ -133,6 +144,24 @@ fn render_group_size(members: usize) -> String {
     format!("<p>Members: {members}. Size tier: {label}.</p>")
 }
 
+/// The re-add churn line for a group's status (IDEA-0306): shown only
+/// when the group had device re-adds in the last day, with the churn
+/// warning text once the count reaches the threshold.
+fn render_group_churn(status: &GroupStatus) -> String {
+    if status.readds == 0 {
+        return String::new();
+    }
+    let mut line = format!("<p>Device re-adds in the last 24 hours: {}.", status.readds);
+    if status.churn() {
+        line.push_str(&format!(
+            " Warning: {}.",
+            html_escape(&Warning::Churn { readds: status.readds }.message())
+        ));
+    }
+    line.push_str("</p>");
+    line
+}
+
 fn key_hex(key: &Key) -> String {
     key.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -143,6 +172,12 @@ fn key_hex(key: &Key) -> String {
 /// it — via [`Projection::grants_in_force`], so a grant whose grantor
 /// was later removed still shows while it remains in force.
 pub fn render_groups(projection: &Projection) -> String {
+    render_groups_at(projection, &[], 0)
+}
+
+/// [`render_groups`] with the log's `events`, so each group also shows
+/// its device re-adds in the 24 hours before `now` (Unix seconds).
+pub fn render_groups_at(projection: &Projection, events: &[Event], now: u64) -> String {
     let grants: Vec<&id_events::groups::Grant> = projection.grants_in_force().collect();
     let mut html = String::from(
         "<h1>Groups</h1>\
@@ -166,6 +201,12 @@ pub fn render_groups(projection: &Projection) -> String {
             id, status
         ));
         html.push_str(&render_group_size(view.members.len()));
+        let readds = readd_times(projection, events, id);
+        html.push_str(&render_group_churn(&GroupStatus::at(
+            view.members.len(),
+            &readds,
+            now,
+        )));
         if view.members.is_empty() {
             html.push_str("<p>No members.</p>");
         } else {
@@ -219,9 +260,14 @@ pub fn render_groups(projection: &Projection) -> String {
 /// `GET /groups` — the read-only local groups and grants page.
 pub async fn groups_page_handler(State(state): State<AppState>) -> Response {
     let path = groups_log_path(&state);
-    match read_projection(&path) {
-        Ok(projection) => {
-            let content = render_groups(&projection);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let read = read_events(&path)
+        .and_then(|events| Ok((fold(&events)?, events)));
+    match read {
+        Ok((projection, events)) => {
+            let content = render_groups_at(&projection, &events, now);
             Html(render_page("Groups", &content, "", &state.assets)).into_response()
         }
         Err(error) => {
@@ -462,6 +508,51 @@ mod tests {
                 format!("<p>Members: {count}. Size tier: {tier}.</p>")
             );
         }
+    }
+
+    #[test]
+    fn web_group_status_shows_readd_churn_from_the_log() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join(id_groups::groups::log::FILE_NAME);
+        let mut log = GroupLog::open(&path).unwrap();
+        let group = log
+            .record(
+                OWNER,
+                None,
+                Body::Create(Create {
+                    template: Template::Custom,
+                    policy: Policy::default(),
+                    members: vec![(ANN, Role::Read)],
+                    admins_on_create: false,
+                }),
+            )
+            .unwrap()
+            .event;
+        let device = [200; 32];
+        log.device_add(OWNER, group, device, Role::Read).unwrap();
+        let events = read_events(&path).unwrap();
+        let now = events.last().unwrap().at.unwrap();
+        let projection = fold(&events).unwrap();
+        let html = render_groups_at(&projection, &events, now);
+        assert!(!html.contains("re-adds"), "a first add is no re-add: {html}");
+
+        for _ in 0..4 {
+            log.device_revoke(OWNER, group, device).unwrap();
+            log.device_add(OWNER, group, device, Role::Read).unwrap();
+        }
+        let events = read_events(&path).unwrap();
+        let now = events.last().unwrap().at.unwrap();
+        let projection = fold(&events).unwrap();
+        let html = render_groups_at(&projection, &events, now);
+        assert!(
+            html.contains("Device re-adds in the last 24 hours: 4. Warning: 4 device re-adds"),
+            "html: {html}"
+        );
+        // A day later the window is empty again.
+        let html = render_groups_at(&projection, &events, now + 24 * 60 * 60);
+        assert!(!html.contains("re-adds"), "html: {html}");
+        // Without events the page is as before.
+        assert!(!render_groups(&projection).contains("re-adds"));
     }
 
     #[test]
