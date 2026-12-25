@@ -209,7 +209,11 @@ mod tests {
             .unwrap();
         assert!(view.derived_from(&record));
         assert_eq!(view.derivation, "artifact-json-to-value/v1");
-        assert_eq!(record.original(), bytes.as_slice(), "the original is untouched");
+        assert_eq!(
+            record.original(),
+            bytes.as_slice(),
+            "the original is untouched"
+        );
     }
 
     #[test]

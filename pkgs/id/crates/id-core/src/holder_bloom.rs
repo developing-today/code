@@ -57,6 +57,7 @@ fn world_key(world: &str) -> [u8; 32] {
 /// Bits and hash count for `entries` at false-positive rate
 /// `1 / one_in`: `m = n log2(one_in) / ln 2`, `k = m / n * ln 2`.
 #[must_use]
+#[allow(clippy::cast_precision_loss)]
 pub fn sizing(entries: usize, one_in: u32) -> (u32, u8) {
     let entries = entries.max(1) as f64;
     let rate = 1.0 / f64::from(one_in.max(2));
