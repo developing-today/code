@@ -2352,12 +2352,12 @@ issues = [22232]
 [[idea]]
 id = "IDEA-0165"
 title = "Foreign-store adapter contract and conformance harness"
-statement = "One contract lets foreign stores stand behind ID's store ports, admitted by a conformance harness whose interop matrix CI is the record of which adapters pass (#5803)."
+statement = "One contract lets foreign stores stand behind ID's store ports, admitted by a conformance harness whose interop matrix CI is the record of which adapters pass (#5803). A standalone nine-check reference harness landed in #30672; live adapter wiring and the published CI admission matrix are not verified."
 area = "store-and-data"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "open-issue"
+status = "partially-landed"
 sources = ["pkgs/id/book/design/hosted-editions.md"]
 depends_on = "store ports, conformance fixtures (#10191)"
 unblocks = "Postgres-over-HTTP adapter, self-hosted tier, IndexedDB adapter"
