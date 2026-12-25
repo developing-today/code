@@ -172,7 +172,7 @@ deal = |model| {
     hand_no = model.hand_no + 1
     deck = shuffled(model.seed, hand_no)
     first = first_seat(hand_no)
-    hands = List.map(seq(4), |s| sort_cards(List.map(List.keep_if(seq(52), |k| (first + k) % 4 == s), |k| List.get(deck, k) ?? 0)))
+    hands = List.map(RocList.indices(4), |s| sort_cards(List.map(List.keep_if(RocList.indices(52), |k| (first + k) % 4 == s), |k| List.get(deck, k) ?? 0)))
     commit = commitment(hand_no, deck)
     base = {
         ..model,
@@ -408,7 +408,7 @@ end_hand = |model| {
     bags = List.map(results, |r| r.bags)
     hand = U64.to_str(model.hand_no)
     check = if commitment(model.hand_no, model.deck) == model.commit { "ok" } else { "mismatch" }
-    dealt_lines = List.map(seq(4), |s| "hand ${hand} reveal ${seat_name(s)} dealt ${deck_text(list_at(model.dealt, s))}")
+    dealt_lines = List.map(RocList.indices(4), |s| "hand ${hand} reveal ${seat_name(s)} dealt ${deck_text(list_at(model.dealt, s))}")
     revealed = List.fold(
         List.concat(["hand ${hand} reveal deck ${deck_text(model.deck)} commitment ${check}"], dealt_lines),
         model,
@@ -442,9 +442,9 @@ scores_text = |scores, bags| Str.join_with(List.map([0, 1], |t| "${team_name(t)}
 projection : Model, Str -> List(Str)
 projection = |model, viewer| {
     idx = seat_index(viewer)
-    counts = Str.join_with(List.map(seq(4), |s| "${seat_name(s)}=${U64.to_str(List.len(hand_of(model, s)))}"), " ")
-    bids = Str.join_with(List.map(seq(4), |s| "${seat_name(s)}=${bid_word(at(model.bids, s))}"), " ")
-    won = Str.join_with(List.map(seq(4), |s| "${seat_name(s)}=${U64.to_str(at(model.won, s))}"), " ")
+    counts = Str.join_with(List.map(RocList.indices(4), |s| "${seat_name(s)}=${U64.to_str(List.len(hand_of(model, s)))}"), " ")
+    bids = Str.join_with(List.map(RocList.indices(4), |s| "${seat_name(s)}=${bid_word(at(model.bids, s))}"), " ")
+    won = Str.join_with(List.map(RocList.indices(4), |s| "${seat_name(s)}=${U64.to_str(at(model.won, s))}"), " ")
     trick = if List.is_empty(model.trick) { "(empty)" } else { Str.join_with(List.map(model.trick, |p| "${seat_name(p.seat)} ${card_name(p.card)}"), ", ") }
     last = if List.is_empty(model.last_trick) {
         []
@@ -506,7 +506,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "phase", value: RocJson.String(model.phase) },
     { key: "turn", value: RocJson.String(seat_name(model.turn)) },
     { key: "commitment", value: RocJson.String(model.commit) },
-    { key: "cards_held", value: RocJson.Array(List.map(seq(4), |s| num(List.len(hand_of(model, s))))) },
+    { key: "cards_held", value: RocJson.Array(List.map(RocList.indices(4), |s| num(List.len(hand_of(model, s))))) },
     { key: "bids", value: RocJson.Array(List.map(model.bids, |b| RocJson.String(bid_word(b)))) },
     { key: "tricks_won", value: RocJson.Array(List.map(model.won, num)) },
     { key: "scores", value: RocJson.Array(List.map(model.scores, |s| RocJson.Number(I64.to_str(s)))) },
@@ -579,12 +579,12 @@ restore = |raw| match RocJson.decode(raw) {
                 init(0)
             } else {
                 dealt = deal({ ..new_match(seed, target, "n"), hand_no: hand_no - 1 })
-                hands = List.map(RocJson.get_array_or(obj, "hands", []), |v| parse_cards(json_as_str(v)))
+                hands = List.map(RocJson.get_array_or(obj, "hands", []), |v| parse_cards(RocJson.as_string_or(v, "")))
                 bids = List.map(RocJson.get_array_or(obj, "bids", []), |v| json_num_or(v, no_bid))
                 trick = parse_plays(RocJson.get_string_or(obj, "trick", ""))
                 last_trick = parse_plays(RocJson.get_string_or(obj, "last_trick", ""))
                 won = List.map(RocJson.get_array_or(obj, "won", []), |v| json_num(v))
-                scores = List.map(RocJson.get_array_or(obj, "scores", []), |v| parse_i64(json_as_str(v)))
+                scores = List.map(RocJson.get_array_or(obj, "scores", []), |v| parse_i64(RocJson.as_string_or(v, "")))
                 bags = List.map(RocJson.get_array_or(obj, "bags", []), |v| json_num(v))
                 tricks = RocJson.get_u64_or(obj, "tricks", 0)
                 held = List.fold(hands, List.map(trick, |p| p.card), |acc, h| List.concat(acc, h))
@@ -689,7 +689,7 @@ parse_card : Str -> U64
 parse_card = |text| Cards.parse_in(text, rank_chars, suit_chars) ?? 52
 
 sort_cards : List(U64) -> List(U64)
-sort_cards = |cards| List.keep_if(seq(52), |c| holds(cards, c))
+sort_cards = |cards| List.keep_if(RocList.indices(52), |c| holds(cards, c))
 
 distinct : List(U64) -> U64
 distinct = |cards| List.len(List.fold(cards, [], |acc, c| if holds(acc, c) { acc } else { List.append(acc, c) }))
@@ -697,7 +697,7 @@ distinct = |cards| List.len(List.fold(cards, [], |acc, c| if holds(acc, c) { acc
 # --- Seats and small helpers ---------------------------------------------------
 
 seat_index : Str -> U64
-seat_index = |name| List.fold(seq(4), 4, |found, i| if (List.get(seat_names, i) ?? "") == name { i } else { found })
+seat_index = |name| List.fold(RocList.indices(4), 4, |found, i| if (List.get(seat_names, i) ?? "") == name { i } else { found })
 
 seat_name : U64 -> Str
 seat_name = |idx| List.get(seat_names, idx) ?? "?"
@@ -719,15 +719,8 @@ holds = |list, value| List.any(list, |x| x == value)
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
 
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
-
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-json_as_str : RocJson -> Str
-json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
@@ -753,7 +746,7 @@ run = |model, lines| List.fold(lines, model, |m, line| update(m, 1, line))
 
 ## Every seat bids the same number in turn.
 bid_all : Model, Str -> Model
-bid_all = |model, word| List.fold(seq(4), model, |m, _| run(m, ["as ${seat_name(m.turn)}", "bid ${word}"]))
+bid_all = |model, word| List.fold(RocList.indices(4), model, |m, _| run(m, ["as ${seat_name(m.turn)}", "bid ${word}"]))
 
 ## The seat on turn plays its first legal card, `count` times.
 autoplay : Model, U64 -> Model
@@ -770,7 +763,7 @@ autoplay = |model, count| {
 expect Sha256.hash_bytes(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
 # Cards: names round-trip, 10 and T both read, junk is refused.
-expect List.all(seq(52), |c| parse_card(card_name(c)) == c)
+expect List.all(RocList.indices(52), |c| parse_card(card_name(c)) == c)
 expect parse_card("10s") == parse_card("TS") and suit(parse_card("as")) == spade_suit and parse_card("1S") == 52 and parse_card("") == 52
 
 # Bids: nil and 0 are nil, 1 to 13 are bids, the rest are refused.

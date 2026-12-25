@@ -7,6 +7,7 @@ become separators), preserve empty-vs-absent authority, validate
 bracketed IPv6 literals, and bound dot-segment removal so a path
 cannot traverse above its root.
 """
+
 from __future__ import annotations
 
 import ipaddress
@@ -61,8 +62,12 @@ def parse_uri(uri: str) -> UriParts:
             authority, path = after[:slash], after[slash:]
     else:
         path = rest
-    for where, part in (("path", path), ("query", query), ("fragment", fragment),
-                        ("authority", authority)):
+    for where, part in (
+        ("path", path),
+        ("query", query),
+        ("fragment", fragment),
+        ("authority", authority),
+    ):
         if part is not None:
             _check_pct(part, where)
     if authority:
@@ -77,7 +82,7 @@ def _validate_authority(authority: str) -> None:
         if end == -1:
             raise UriError("unterminated IP literal")
         literal = hostport[1:end]
-        rest = hostport[end + 1:]
+        rest = hostport[end + 1 :]
         zone = None
         if "%25" in literal:
             literal, zone = literal.split("%25", 1)

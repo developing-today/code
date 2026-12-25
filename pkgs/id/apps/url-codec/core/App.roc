@@ -85,9 +85,6 @@ layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 init : U64 -> Model
 init = |_seed| {
     command: "",
@@ -438,7 +435,7 @@ upsert_preset = |presets, name, cmd| {
 ## ---- Command Dispatch -------------------------------------------------------
 
 apply : Model, List(Str), U64 -> Model
-apply = |model, words, depth| match arg(words, 0) {
+apply = |model, words, depth| match Commands.arg(words, 0) {
     "encode" => {
         if List.len(words) < 2 {
             { ..model, ok: Bool.False, message: "Try encode a b&c to percent-encode a component." }
@@ -453,7 +450,7 @@ apply = |model, words, depth| match arg(words, 0) {
         if List.len(words) != 2 {
             { ..model, ok: Bool.False, message: "Try decode a%20b%26c to decode one component." }
         } else {
-            raw_arg = arg(words, 1)
+            raw_arg = Commands.arg(words, 1)
             match decode_text(raw_arg, Bool.False) {
                 Ok(decoded) => {
                     cmd = "decode ${raw_arg}"
@@ -477,7 +474,7 @@ apply = |model, words, depth| match arg(words, 0) {
         if List.len(words) != 2 {
             { ..model, ok: Bool.False, message: "Try decode-form a+b%26c to decode a form component (+ as space)." }
         } else {
-            raw_arg = arg(words, 1)
+            raw_arg = Commands.arg(words, 1)
             match decode_text(raw_arg, Bool.True) {
                 Ok(decoded) => {
                     cmd = "decode-form ${raw_arg}"
@@ -491,7 +488,7 @@ apply = |model, words, depth| match arg(words, 0) {
         if List.len(words) != 2 {
             { ..model, ok: Bool.False, message: "Try parse https://x.test/p?q=1#f to split a URL into its five parts." }
         } else {
-            url = arg(words, 1)
+            url = Commands.arg(words, 1)
             match parse_url_parts(url) {
                 Ok(parsed) => {
                     cmd = "parse ${url}"
@@ -506,8 +503,8 @@ apply = |model, words, depth| match arg(words, 0) {
         if List.len(words) != 3 {
             { ..model, ok: Bool.False, message: "Enter diff and two absolute URLs, e.g. diff https://a.test/p?x=1 https://a.test/p?x=2&y=3." }
         } else {
-            u1 = arg(words, 1)
-            u2 = arg(words, 2)
+            u1 = Commands.arg(words, 1)
+            u2 = Commands.arg(words, 2)
             match (parse_url_parts(u1), parse_url_parts(u2)) {
                 (Ok(p1), Ok(p2)) => {
                     cmd = "diff ${u1} ${u2}"
@@ -518,7 +515,7 @@ apply = |model, words, depth| match arg(words, 0) {
         }
     }
     "save" => {
-        name = arg(words, 1)
+        name = Commands.arg(words, 1)
         if List.len(words) != 2 or !is_valid_name(name) {
             { ..model, ok: Bool.False, message: "Use save <name> with 1 to 40 letters, digits, -, _ or .." }
         } else if model.command == "" {
@@ -531,7 +528,7 @@ apply = |model, words, depth| match arg(words, 0) {
         }
     }
     "load" => {
-        name = arg(words, 1)
+        name = Commands.arg(words, 1)
         if List.len(words) != 2 {
             fail(model, "Use load <name> to replay a saved preset.")
         } else if depth > 0 {
@@ -561,7 +558,7 @@ apply = |model, words, depth| match arg(words, 0) {
         }
     }
     "unsave" => {
-        name = arg(words, 1)
+        name = Commands.arg(words, 1)
         if List.len(words) != 2 {
             { ..model, ok: Bool.False, message: "Use unsave <name> to remove a preset." }
         } else if !List.any(model.presets, |p| p.name == name) {
@@ -610,12 +607,12 @@ apply_param = |model, words| {
             Err(_) => { ..model, ok: Bool.False, message: "Active URL could not be parsed." }
             Ok(parsed) => {
                 params = parse_query(parsed.query)
-                match arg(words, 1) {
+                match Commands.arg(words, 1) {
                     "set" => {
                         if List.len(words) < 4 {
                             { ..model, ok: Bool.False, message: "Use param set <key> <value>." }
                         } else {
-                            key = encode_text(arg(words, 2))
+                            key = encode_text(Commands.arg(words, 2))
                             val = encode_text(Str.join_with(List.drop_first(words, 3), " "))
                             updated = { ..parsed, query: render_query(set_param(params, key, val)) }
                             next_url = rebuild_url(updated)
@@ -627,7 +624,7 @@ apply_param = |model, words| {
                         if List.len(words) != 3 {
                             { ..model, ok: Bool.False, message: "Use param del <key>." }
                         } else {
-                            key = arg(words, 2)
+                            key = Commands.arg(words, 2)
                             updated = { ..parsed, query: render_query(List.keep_if(params, |p| p.key != key)) }
                             next_url = rebuild_url(updated)
                             cmd = "parse ${next_url}"

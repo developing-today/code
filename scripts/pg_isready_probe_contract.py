@@ -10,14 +10,15 @@ is starting up / rejecting connections from one that is unreachable.
 connections (e.g. still starting up), 2 no response (unreachable),
 3 no attempt was made (invalid parameters).
 """
+
 import shlex
 import sys
 
 EXIT_MEANINGS = {
     0: "accepting",
-    1: "rejecting",      # server up but not accepting yet (startup)
-    2: "unreachable",    # no response
-    3: "no-attempt",     # invalid parameters; probe itself is broken
+    1: "rejecting",  # server up but not accepting yet (startup)
+    2: "unreachable",  # no response
+    3: "no-attempt",  # invalid parameters; probe itself is broken
 }
 
 # Readiness mechanisms that either open a real session (log spam,
@@ -39,12 +40,24 @@ def build_probe(user, dbname, timeout=5, host=None, port=None):
         raise ValueError("timeout must be an integer number of seconds")
     if not 1 <= timeout <= 60:
         raise ValueError("timeout must be within [1, 60] seconds")
-    argv = ["pg_isready", "-q", "-U", _clean(user, "user"),
-            "-d", _clean(dbname, "dbname"), "-t", str(timeout)]
+    argv = [
+        "pg_isready",
+        "-q",
+        "-U",
+        _clean(user, "user"),
+        "-d",
+        _clean(dbname, "dbname"),
+        "-t",
+        str(timeout),
+    ]
     if host is not None:
         argv += ["-h", _clean(host, "host")]
     if port is not None:
-        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        if (
+            isinstance(port, bool)
+            or not isinstance(port, int)
+            or not 1 <= port <= 65535
+        ):
             raise ValueError("port must be within [1, 65535]")
         argv += ["-p", str(port)]
     return argv
@@ -69,7 +82,7 @@ def _tokens(command):
     text = str(command).strip()
     for prefix in ("ExecStartPre=", "ExecStart=", "CMD", "ENTRYPOINT"):
         if text.startswith(prefix):
-            text = text[len(prefix):].strip().lstrip("=").strip()
+            text = text[len(prefix) :].strip().lstrip("=").strip()
             break
     text = text.strip("[]")
     try:
@@ -93,7 +106,8 @@ def audit_readiness_commands(commands):
                 errors.append(
                     f"{label}: readiness must use pg_isready, not {banned} "
                     "(real sessions spam server logs; TCP checks prove "
-                    "only that a listener exists)")
+                    "only that a listener exists)"
+                )
         if "pg_isready" not in tokens[0]:
             if not any("pg_isready" in t for t in tokens):
                 errors.append(f"{label}: readiness command is not pg_isready")
@@ -101,19 +115,19 @@ def audit_readiness_commands(commands):
         if "-q" not in tokens and "--quiet" not in tokens:
             errors.append(f"{label}: pg_isready probe must pass -q/--quiet")
         for flag, long_flag, what in (
-                ("-U", "--username", "user (-U)"),
-                ("-d", "--dbname", "dbname (-d)"),
-                ("-t", "--timeout", "timeout (-t)")):
+            ("-U", "--username", "user (-U)"),
+            ("-d", "--dbname", "dbname (-d)"),
+            ("-t", "--timeout", "timeout (-t)"),
+        ):
             if flag not in tokens and not any(
-                    t.startswith(long_flag + "=") or t == long_flag
-                    for t in tokens):
+                t.startswith(long_flag + "=") or t == long_flag for t in tokens
+            ):
                 errors.append(f"{label}: pg_isready probe must set {what}")
         if "-t" in tokens:
             idx = tokens.index("-t")
             value = tokens[idx + 1] if idx + 1 < len(tokens) else ""
             if not value.isdigit() or not 1 <= int(value) <= 60:
-                errors.append(
-                    f"{label}: pg_isready -t must be an integer in [1, 60]")
+                errors.append(f"{label}: pg_isready -t must be an integer in [1, 60]")
     return errors
 
 

@@ -1,6 +1,12 @@
 # Roc world platform
 
 The platform (`platform.roc` + the freestanding Zig host adapter) that turns a
+pure Roc program into an `id` world module, alongside its capability-free
+sibling (`platform-pure.roc`, omitting `RocCap`/`wants`/`plaza_wants`), the
+platform-agnostic shared module package (`package.roc`, exposing 10 modules
+including `Viewer`), the negative-test fixture (`platform-no-caps.roc`), and
+native host build support (`build-native.sh`). Roc world apps reference this
+directory:
 pure Roc program into a `id` world module. Roc world apps reference this one
 copy:
 
@@ -53,6 +59,11 @@ and cropping remains the fallback for programs that return `view(model)`.
 
 `Key.parse` helper. Keyboard events are journaled exactly like other world
 input. Resize remains presentation-local and is not sent to shared game state.
+When a session has no viewport or a module does not implement `layout`, the host
+falls back to `view(model)` and crops a structured screen to each participant's
+connection-local viewport; modules implementing `layout : model, U64, U64 -> Str`
+receive the connection-local `(width, height)` dimensions during rendering
+without journaling a shared state transition.
 The host crops a structured screen to each participant's connection-local
 viewport; Roc apps still render at their declared dimensions and do not receive
 viewport metadata.
@@ -203,11 +214,27 @@ ROC=/path/to/roc ZIG=zig ./build-host.sh      # rebuilds targets/wasm32/host.was
 roc glue /path/to/roc/src/glue/src/ZigGlue.roc ./out platform.roc
 cp ./out/roc_platform_abi.zig host/src/roc_platform_abi.zig
 ```
+layout   : model, U64, U64 -> Str         # viewport-aware render (width, height); required by platform.roc
+wants    : model -> Str                   # optional: subscriptions and requests (omitted in platform-pure.roc)
+examples/roc-world/       platform (`platform.roc`, `platform-pure.roc`, `package.roc`) + host adapter
+layout   : model, U64, U64 -> Str         # viewport-sized rendering (width, height)
+records  : model -> Str                   # JSON object projection (stub "{}" if unused)
+wants    : model -> Str                   # subscriptions and requests (stub "{}" if unused)
 
 Keep the Roc compiler pinned to the nightly the bindings were generated with
 (see the top of `host/src/roc_platform_abi.zig`); the ABI is pre-1.0 and
 changes between nightlies.
 
+`Ui.roc` and `Line.roc` are also exposed by `platform.roc` (`pf.Ui` for
+semantic `WorldSurface::Semantic` UI trees and `pf.Line` for line-oriented
+render helpers).
+## Native `x64musl` worker (`host/src/native_worker.zig`)
+In addition to the `wasm32` host (`host/src/host.zig`), `platform.roc` supports
+the `x64musl` target using `host/src/native_worker.zig`. The worker speaks a
+length-prefixed binary frame protocol over stdin/stdout (big-endian `u32`
+length up to `MAX_PAYLOAD` = 1 MiB, 1-byte opcode `1..8` covering `init`,
+`update`, `view`, `records`, `wants`, `snapshot`, `restore`, `layout`; replies
+prefix `1` for success or `0` for failure; guest crashes exit with status `2`).
 After regenerating, `./build-host.sh` checks every symbol in the bindings
 against `host/src/host.zig` at compile time. A signature that no longer
 matches stops the build with one message per symbol, naming it, the
@@ -216,3 +243,14 @@ the ownership rule that symbol carries, instead of a bare linker or loader
 error later. Update the host function, or the `HostCalls` entry for an
 entrypoint, to match. `host/abi-diagnostics-test.sh` proves the check by
 mis-signing `roc_dbg` and `roc_init` in a copy of the host.
+`world.info`, plus the wider 65-entry `id_caps::world_caps` catalog — 50 runtime
+host providers, 13 `PlatformModule` entries, and 2 client providers — and the
+nine modules exposed by `platform.roc`: `Screen`, `Key`, `RocJson`, `RocGrid`,
+`RocCap`, `RocText`, `Term`, `Ui`, and `Line`).
+answered with `cap_denied` — never silently. See [ABI v1](ABI.md) and `id_caps::world_caps` (`PRODUCTION_CATALOG_ENTRIES` and
+`CLIENT_CATALOG_ENTRIES`) for the full catalog of 50 host providers and 2 client
+providers (`client.file.read`, `client.notify`) — including core capabilities
+such as `time.now`, `time.tick`, `random.u64`, `players`, `players.list`,
+and `world.info`. `platform.roc` exposes 9 platform modules (`Screen`, `Key`,
+`RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`, `Line`), and
+`package.roc` exposes all 10 shared modules (adding `Viewer`).

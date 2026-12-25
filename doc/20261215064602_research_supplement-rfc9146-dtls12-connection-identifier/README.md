@@ -24,3 +24,4 @@ In base DTLS 1.2 (RFC 6347), peers identify an active security association stric
 
 - RFC 9146: Connection Identifier for DTLS 1.2: https://www.rfc-editor.org/info/rfc9146/
 - IETF Datatracker (`draft-ietf-tls-dtls-connection-id`): https://datatracker.ietf.org/doc/draft-ietf-tls-dtls-connection-id/13/
+- **`connection_id(54)` extension**: Negotiated in `ClientHello` and `ServerHello` with `struct { opaque cid<0..2^8-1>; } ConnectionId;`. The CID value advertised by a peer is the identifier it wants the remote peer to place in records sent *to* it. A zero-length CID signals willingness to *send* a peer's CID without requesting one in the reverse direction.

@@ -114,8 +114,8 @@ wants = |_model| "{}"
 ## diamonds, hearts, spades within each rank.
 dealt : U64 -> List(List(U64))
 dealt = |deal_no| {
-    start = { left: seq(52), out: [], state: deal_no }
-    mixed = List.fold(seq(52), start, |acc, i| {
+    start = { left: RocList.indices(52), out: [], state: deal_no }
+    mixed = List.fold(RocList.indices(52), start, |acc, i| {
         state = (acc.state * 214013 + 2531011) % 2147483648
         remaining = 52 - i
         pick = (state / 65536) % remaining
@@ -123,7 +123,7 @@ dealt = |deal_no| {
         last = at(acc.left, remaining - 1)
         { left: RocList.replace_at(acc.left, pick, last), out: List.append(acc.out, card), state: state }
     })
-    List.map(seq(8), |col| List.map(List.keep_if(seq(52), |i| i % 8 == col), |i| from_generator(at(mixed.out, i))))
+    List.map(RocList.indices(8), |col| List.map(List.keep_if(RocList.indices(52), |i| i % 8 == col), |i| from_generator(at(mixed.out, i))))
 }
 
 ## The generator numbers a card `rank * 4 + suit`.
@@ -377,7 +377,7 @@ handle_auto = |model| {
 ## Send home, one at a time, each top card that no card still out could need.
 auto_home : Model, U64 -> Model
 auto_home = |model, guard| {
-    pick = List.fold(seq(12), no_place, |found, p| {
+    pick = List.fold(RocList.indices(12), no_place, |found, p| {
         if found == no_place and safe_home(model, top_at(model, p)) { p } else { found }
     })
     if guard == 0 or pick == no_place {
@@ -423,7 +423,7 @@ run_len = |col| {
     if n == 0 {
         0
     } else {
-        counted = List.fold(seq(n - 1), { len: 1, open: Bool.True }, |acc, k| {
+        counted = List.fold(RocList.indices(n - 1), { len: 1, open: Bool.True }, |acc, k| {
             if acc.open and fits_on(at(col, n - 1 - k), at(col, n - 2 - k)) {
                 { len: acc.len + 1, open: Bool.True }
             } else {
@@ -439,8 +439,8 @@ run_len = |col| {
 capacity : Model, U64 -> U64
 capacity = |model, to| {
     free = List.len(List.keep_if(model.cells, |c| c == no_card))
-    empty = List.len(List.keep_if(seq(8), |i| i != to and List.is_empty(list_at(model.columns, i))))
-    (free + 1) * List.fold(seq(empty), 1, |acc, _| acc * 2)
+    empty = List.len(List.keep_if(RocList.indices(8), |i| i != to and List.is_empty(list_at(model.columns, i))))
+    (free + 1) * List.fold(RocList.indices(empty), 1, |acc, _| acc * 2)
 }
 
 top_at : Model, U64 -> U64
@@ -472,9 +472,9 @@ place_name = |p| {
 
 projection : Model -> List(Str)
 projection = |model| {
-    cells = Str.join_with(List.map(seq(4), |i| "${cell_letter(i)}:${slot_text(at(model.cells, i))}"), " ")
-    home = Str.join_with(List.map(seq(4), |s| home_text(at(model.home, s), s)), " ")
-    cols = List.map(seq(8), |i| {
+    cells = Str.join_with(List.map(RocList.indices(4), |i| "${cell_letter(i)}:${slot_text(at(model.cells, i))}"), " ")
+    home = Str.join_with(List.map(RocList.indices(4), |s| home_text(at(model.home, s), s)), " ")
+    cols = List.map(RocList.indices(8), |i| {
         col = list_at(model.columns, i)
         cards = if List.is_empty(col) { "(empty)" } else { deck_text(col) }
         "${U64.to_str(i + 1)}: ${cards}"
@@ -586,7 +586,7 @@ restore = |raw| match RocJson.decode(raw) {
             words_ok = List.all(column_texts, |t| List.len(List.keep_if(Str.split_on(t, " "), |w| w != "")) == List.len(cards_in(t)))
             shape_ok = deal_no >= 1 and deal_no <= max_deal and List.len(columns) == 8 and List.len(cells) == 4 and List.len(home) == 4 and List.all(home, |h| h <= 13)
             cells_ok = List.all(List.map_with_index(cells, |c, i| { card: c, text: at_str(cell_texts, i) }), |s| s.card < 52 or s.text == "")
-            homed = List.join(List.map(seq(4), |s| List.map(seq(at(home, s)), |r| s * 13 + r)))
+            homed = List.join(List.map(RocList.indices(4), |s| List.map(RocList.indices(at(home, s)), |r| s * 13 + r)))
             held = List.concat(List.concat(List.join(columns), List.keep_if(cells, |c| c < 52)), homed)
             cards_ok = List.len(held) == 52 and distinct(held) == 52
             if !shape_ok or !words_ok or !cells_ok or !cards_ok {
@@ -662,10 +662,6 @@ holds = |list, card| List.any(list, |x| x == card)
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
 
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
-
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
 
@@ -686,8 +682,8 @@ table = |cols, cells, home| {
     start = init(1)
     {
         ..start,
-        columns: List.map(seq(8), |i| cards_in(at_str(cols, i))),
-        cells: List.map(seq(4), |i| slot_card(at_str(cells, i))),
+        columns: List.map(RocList.indices(8), |i| cards_in(at_str(cols, i))),
+        cells: List.map(RocList.indices(4), |i| slot_card(at_str(cells, i))),
         home: home,
     }
 }
@@ -699,7 +695,7 @@ quiet = |model| { ..model, last_msg: "", steps: 0 }
 ## Every card is somewhere exactly once.
 whole : Model -> Bool
 whole = |model| {
-    homed = List.join(List.map(seq(4), |s| List.map(seq(at(model.home, s)), |r| s * 13 + r)))
+    homed = List.join(List.map(RocList.indices(4), |s| List.map(RocList.indices(at(model.home, s)), |r| s * 13 + r)))
     held = List.concat(List.concat(List.join(model.columns), List.keep_if(model.cells, |c| c < 52)), homed)
     List.len(held) == 52 and distinct(held) == 52
 }
@@ -721,7 +717,7 @@ wander = |model, rng, n| {
 place_letter : U64 -> Str
 place_letter = |p| if p < 8 { U64.to_str(p + 1) } else if p < 12 { cell_letter(p - 8) } else { "h" }
 
-expect List.all(seq(52), |c| parse_card(card_name(c)) == c)
+expect List.all(RocList.indices(52), |c| parse_card(card_name(c)) == c)
 expect parse_place("1") == 0 and parse_place("8") == 7 and parse_place("a") == 8 and parse_place("D") == 11 and parse_place("h") == home_place and parse_place("9") == no_place and parse_place("") == no_place
 
 # Deal 1 is the classic deal 1: its first two rows are JD 2D 9H JC 5D 7H 7C

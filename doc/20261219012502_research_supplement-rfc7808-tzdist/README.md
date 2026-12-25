@@ -32,3 +32,10 @@ RFC 7808 defines TZDIST, an HTTP-based JSON API for distributing time zone rules
 1. **Decouple rule updates from application releases**: serving IANA TZDB updates over standard HTTP + `ETag` allows edge/CDN secondary caches to fan out emergency DST rule changes within minutes.
 2. **Treat aliases as first-class lookup keys while storing canonical IDs**: accepting aliases in `tzid` queries preserves backward compatibility with legacy calendar data.
 3. **Honor `Accept-Language` and `Cache-Control` together**: localized metadata responses must vary caching cleanly so clients in different locales do not receive mismatched zone labels.
+- **Primary Source**: M. Douglass & C. Daboo, *Time Zone Data Distribution Service*, RFC 7808 (Proposed Standard, March 2016), https://www.rfc-editor.org/info/rfc7808/
+| Concept | Definition in RFC 7808 |
+| --- | --- |
+| **Observance** | A contiguous period of time during which a time zone maintains a constant UTC offset. |
+| **Time Zone Metadata** | Auxiliary properties outside raw rule transitions: publisher name, version identifier, aliases, and localized names. |
+| **Time Zone Aliases** | Mappings from legacy/alternate names to canonical identifiers (e.g., `US/Eastern` -> `America/New_York`), accepted interchangeably in `tzid` URI template variables. |
+| **Localized Names** | Locale-specific display names negotiated via the HTTP `Accept-Language` header; matched alongside identifiers and aliases when searching via the `pattern` query parameter. |

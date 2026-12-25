@@ -34,20 +34,24 @@ def _check_segment(segment: dict, where: str) -> None:
     if not _HASH_RE.match(str(segment.get("bao_root", ""))):
         raise ManifestRefusal(f"{where}: bao_root must be 64 lowercase hex")
     start, end = segment.get("byte_start"), segment.get("byte_end")
-    if not isinstance(start, int) or not isinstance(end, int) \
-            or start < 0 or end <= start:
+    if (
+        not isinstance(start, int)
+        or not isinstance(end, int)
+        or start < 0
+        or end <= start
+    ):
         raise ManifestRefusal(f"{where}: invalid byte range {start}..{end}")
     if end - start > SINGLE_BLOB_CEILING:
         raise ManifestRefusal(
             f"{where}: segment {end - start} bytes exceeds the "
-            f"256 MiB single-blob ceiling; chunk it")
+            f"256 MiB single-blob ceiling; chunk it"
+        )
     duration = segment.get("duration_s")
     if not isinstance(duration, (int, float)) or duration <= 0:
         raise ManifestRefusal(f"{where}: duration_s must be > 0")
 
 
-def validate_manifest(manifest: dict, *,
-                      duration_tolerance_s: float = 1.0) -> dict:
+def validate_manifest(manifest: dict, *, duration_tolerance_s: float = 1.0) -> dict:
     """Validate a media.manifest/1 object; returns a summary dict."""
     if manifest.get("type") != "media.manifest/1":
         raise ManifestRefusal("type must be media.manifest/1")
@@ -60,8 +64,9 @@ def validate_manifest(manifest: dict, *,
     if any(not isinstance(b, int) or b <= 0 for b in bitrates):
         raise ManifestRefusal("every rendition needs bitrate_bps > 0")
     if bitrates != sorted(bitrates) or len(set(bitrates)) != len(bitrates):
-        raise ManifestRefusal("renditions must form a strictly ascending "
-                              "bitrate ladder")
+        raise ManifestRefusal(
+            "renditions must form a strictly ascending bitrate ladder"
+        )
     totals: list[float] = []
     stored: dict[str, int] = {}
     findings: list[str] = []
@@ -78,29 +83,33 @@ def validate_manifest(manifest: dict, *,
                 raise ManifestRefusal(
                     f"rendition {name} segment {index}: byte ranges must "
                     f"be contiguous (expected start {cursor}, got "
-                    f"{segment['byte_start']})")
+                    f"{segment['byte_start']})"
+                )
             cursor = segment["byte_end"]
             durations.append(segment["duration_s"])
-            stored.setdefault(segment["bao_root"],
-                              segment["byte_end"] - segment["byte_start"])
+            stored.setdefault(
+                segment["bao_root"], segment["byte_end"] - segment["byte_start"]
+            )
         totals.append(sum(durations))
         if max(durations) - min(durations) > duration_tolerance_s:
             findings.append(
                 f"rendition {name}: segment durations vary by "
                 f"{max(durations) - min(durations):.2f}s "
-                f"(HLS/DASH prefer uniform segments)")
+                f"(HLS/DASH prefer uniform segments)"
+            )
     if max(totals) - min(totals) > duration_tolerance_s:
         raise ManifestRefusal(
             f"rendition durations disagree: {totals} "
-            f"(tolerance {duration_tolerance_s}s)")
+            f"(tolerance {duration_tolerance_s}s)"
+        )
     for track in manifest.get("captions") or []:
         if not _LANG_RE.match(str(track.get("language", ""))):
             raise ManifestRefusal(
                 f"caption track language {track.get('language')!r} "
-                f"is not a language tag")
+                f"is not a language tag"
+            )
         if not track.get("cap_scope"):
-            raise ManifestRefusal(
-                "caption tracks must name a capability scope")
+            raise ManifestRefusal("caption tracks must name a capability scope")
         if not _HASH_RE.match(str(track.get("bao_root", ""))):
             raise ManifestRefusal("caption track bao_root must be 64 hex")
     return {
@@ -113,24 +122,40 @@ def validate_manifest(manifest: dict, *,
 
 
 def _segment(root_char: str, start: int, size: int, duration: float) -> dict:
-    return {"bao_root": root_char * 64, "byte_start": start,
-            "byte_end": start + size, "duration_s": duration}
+    return {
+        "bao_root": root_char * 64,
+        "byte_start": start,
+        "byte_end": start + size,
+        "duration_s": duration,
+    }
 
 
 def _self_check() -> None:
     manifest = {
-        "type": "media.manifest/1", "signer": "did:key:zExample",
+        "type": "media.manifest/1",
+        "signer": "did:key:zExample",
         "signature": "sig",
         "renditions": [
-            {"name": "360p", "bitrate_bps": 800_000, "segments": [
-                _segment("a", 0, 1_000_000, 4.0),
-                _segment("b", 1_000_000, 1_000_000, 4.0)]},
-            {"name": "720p", "bitrate_bps": 2_500_000, "segments": [
-                _segment("c", 0, 3_000_000, 4.0),
-                _segment("b", 3_000_000, 1_000_000, 4.0)]},
+            {
+                "name": "360p",
+                "bitrate_bps": 800_000,
+                "segments": [
+                    _segment("a", 0, 1_000_000, 4.0),
+                    _segment("b", 1_000_000, 1_000_000, 4.0),
+                ],
+            },
+            {
+                "name": "720p",
+                "bitrate_bps": 2_500_000,
+                "segments": [
+                    _segment("c", 0, 3_000_000, 4.0),
+                    _segment("b", 3_000_000, 1_000_000, 4.0),
+                ],
+            },
         ],
-        "captions": [{"language": "en", "cap_scope": "world.read",
-                      "bao_root": "d" * 64}],
+        "captions": [
+            {"language": "en", "cap_scope": "world.read", "bao_root": "d" * 64}
+        ],
     }
     summary = validate_manifest(manifest)
     assert summary["unique_segments"] == 3  # shared segment stored once

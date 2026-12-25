@@ -55,7 +55,7 @@ class MainActivity : Activity() {
         root.addView(title)
 
         val subtitle = TextView(this).apply {
-            text = "Atlas · Drive patch exchange · GitHub — one query, grouped results."
+            text = "Atlas (live) · Atlas Ledger · Drive patch exchange · GitHub — one query, grouped results."
             textSize = 13f
             setPadding(0, dp(2), 0, dp(10))
         }
@@ -144,7 +144,9 @@ class MainActivity : Activity() {
         val conn = url.openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
         conn.connectTimeout = 15_000
-        conn.readTimeout = 30_000
+        // 60 s: the door answers in ~4 s warm, but a first-ever cold
+        // snapshot build on the Drive source can take ~30 s (#30686).
+        conn.readTimeout = 60_000
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json")
         conn.setRequestProperty("Authorization", "Bearer ${BuildConfig.APP_TOKEN}")

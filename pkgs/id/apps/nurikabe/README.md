@@ -13,7 +13,9 @@ orthogonally connected piece, and no 2 by 2 block is all sea.
   `button: "primary"`, `is_click: true`, `x >= 4`, `y >= 1`, mapping
   `col = (x - 4) / 2` and `row = y - 1`) on the cell in the text view, cycles
   it from unknown to sea to island and back.
-- `undo` takes back the last mark change.
+- `undo` takes back the last mark change. `hint` paints one true sea cell.
+- The button row under the grid — `[Undo] [Hint] [New] [Reset]` — works by tap/click, no keyboard needed.
+- Live score: +10 per correct sea cell, +50 per completed island, +200 for the solve; wrong sea, pools and split sea cost points. Pool and island-overfull moves are called out in the message line, and overfull islands show `!` in the Islands line.
 - `new` deals the next puzzle from the current one; `reset` returns to the
   seed's first puzzle.
 

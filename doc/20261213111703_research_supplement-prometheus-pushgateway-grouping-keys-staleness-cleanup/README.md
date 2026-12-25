@@ -50,3 +50,8 @@ Unlike native Prometheus scrape targets (which automatically go stale when a tar
 
 - [Prometheus Pushgateway -- Official GitHub Documentation](https://github.com/prometheus/pushgateway)
 - [Prometheus Pushgateway in Production: Five Failure Patterns -- Perun Engineering](https://perun.au/insights/prometheus-pushgateway-production/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Stale batch metrics persist indefinitely | Pushgateway never auto-expires metrics after a job exits | Issue `DELETE /metrics/job/<job>/<labels>` on job teardown or alert on `time() - push_time_seconds` |
+| Unbounded cardinality / memory exhaustion | Putting unique `run_id` or timestamp values into the grouping key | Keep grouping keys bounded (e.g., `job` + stable `instance`/worker role) and never use per-run IDs |
+| Concurrent job runs overwrite each other | Multiple instances pushing with `PUT` to the same grouping key | Include a distinguishing `instance` label in the grouping key or use `POST` when updating disjoint metric names |

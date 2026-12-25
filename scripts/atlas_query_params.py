@@ -11,6 +11,7 @@ user's call, distinct from the automatic classifier's floor),
 resolved vector plus its versioned default-set name is what gets
 logged so a benchmark run is reproducible.
 """
+
 from __future__ import annotations
 
 KNOBS = {
@@ -45,7 +46,11 @@ def resolve(
         if key in KNOBS:
             vector[key] = value
     for key in ("per_shard_top_k", "global_top_k", "jaccard_depth", "rrf_k"):
-        if isinstance(vector[key], bool) or not isinstance(vector[key], int) or vector[key] <= 0:
+        if (
+            isinstance(vector[key], bool)
+            or not isinstance(vector[key], int)
+            or vector[key] <= 0
+        ):
             raise ValueError(f"{key} must be a positive integer")
     if vector["expand_n"] < 0:
         raise ValueError("expand_n must not be negative")
@@ -65,7 +70,5 @@ def resolve(
         "vector": vector,
         "stages": stages,
         # Explicit 0 is honoured: that signal is out for this query.
-        "active_signals": [
-            s for s in SIGNALS if vector[f"weight_{s}"] > 0
-        ],
+        "active_signals": [s for s in SIGNALS if vector[f"weight_{s}"] > 0],
     }

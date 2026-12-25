@@ -28,7 +28,7 @@ fn allowed_query_pairs_empty_ampersands_and_fragments_parse_cleanly() {
 #[test]
 fn empty_query_and_empty_fragment_parse_without_error() {
     let uri = IdUriV2::parse("id://node.example/obj?#").unwrap();
-    assert!(uri.query.is_empty());
+    assert_eq!(uri.query, [] as [(std::string::String, std::string::String); 0]);
     assert_eq!(uri.fragment.as_deref(), Some(""));
     assert_eq!(uri.to_string(), "id://node.example/obj#");
 }

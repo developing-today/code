@@ -34,3 +34,12 @@ By default, two log records are considered identical when their **body**, **reso
 1. **Normalize Variable Substrings Upstream**: Raw messages like `"Query completed, took 142ms"` vs. `"Query completed, took 287ms"` will not match as duplicates. Run `transformprocessor` (`replace_pattern`) ahead of `logdedupprocessor` to normalize volatile durations, request IDs, or ephemeral ports when collapsing high-volume noise.
 2. **Never Deduplicate Audit or Security Streams**: Security, billing, and compliance logs require individual event fidelity. Use `conditions` (or route via `routingconnector` into a separate pipeline) to exempt audit streams from deduplication.
 3. **Stateful Memory Bounding**: Because `logdedupprocessor` retains unique log keys in memory for the duration of `interval`, always place `memory_limiter` ahead of it and avoid large `interval` values on high-cardinality unstructured log streams.
+| Parameter | Default | Semantics and Operational Impact |
+| --- | --- | --- |
+| `interval` | `10s` | Aggregation window duration; counters reset after each flush. Longer intervals increase compression at the expense of delivery latency and Collector RAM. |
+| `conditions` | `[]` | Slice of OTTL expressions (using context-prefixed paths like `log.attributes["foo"]`, `resource.attributes["bar"]`). If empty, all logs are eligible; if set, only logs matching at least one condition are deduplicated while non-matching logs pass through untouched. |
+| `log_count_attribute` | `log_count` | Attribute key storing the collapsed record count. |
+| `include_fields` | `[]` | Dot-delimited list of body/attribute fields to include in equality matching (escape literal dots with `\`). Mutually exclusive with `exclude_fields`. |
+| `exclude_fields` | `[]` | Dot-delimited list of body/attribute fields ignored during matching. **Important**: excluded fields are also stripped from the emitted aggregated record. Mutually exclusive with `include_fields`. |
+| `timestamp_mode` | `aggregated` | `aggregated` sets emitted `Timestamp` to flush time (adding `first_event_timestamp`); `preserved` keeps the `Timestamp` of the first log received in the window. |
+| `timezone` | `UTC` | IANA timezone string (e.g., `America/New_York`) for emitted timestamp attributes. |

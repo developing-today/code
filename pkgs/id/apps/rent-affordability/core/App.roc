@@ -83,19 +83,13 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "${help} ${workspace_help}", { reset: init, example, apply })
-
-pair : U64 -> Str
-pair = |n| RocText.zero_pad(n, 2)
 
 hundredths : U64 -> Str
 hundredths = |n| {
     units = n / 100
-    "${units.to_str()}.${pair(n % 100)}"
+    "${units.to_str()}.${RocText.zero_pad(n % 100, 2)}"
 }
 
 init : U64 -> Model
@@ -122,12 +116,12 @@ apply = |model, words| match try_workspace(model, words) {
 
 parse_rent : List(Str) -> Try(RentParams, Str)
 parse_rent = |words| {
-    income = Portions.amount(arg(words, 1), 2)
-    pct = Portions.amount(arg(words, 2), 0)
-    deposit_months = Portions.amount(arg(words, 3), 0)
-    fees = Portions.amount(arg(words, 4), 2)
-    saving = Portions.amount(arg(words, 5), 2)
-    if arg(words, 0) != "rent" or List.len(words) != 6 {
+    income = Portions.amount(Commands.arg(words, 1), 2)
+    pct = Portions.amount(Commands.arg(words, 2), 0)
+    deposit_months = Portions.amount(Commands.arg(words, 3), 0)
+    fees = Portions.amount(Commands.arg(words, 4), 2)
+    saving = Portions.amount(Commands.arg(words, 5), 2)
+    if Commands.arg(words, 0) != "rent" or List.len(words) != 6 {
         Err(help)
     } else if income == 0 or income > 99999999 {
         Err("Enter a yearly income from $0.01 to $999999.99.")

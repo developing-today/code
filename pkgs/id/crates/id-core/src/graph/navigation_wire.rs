@@ -65,6 +65,7 @@ pub fn direction(name: &str) -> Option<Direction> {
 
 /// One node of a [`WireGraph`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireNode {
     /// The node's id.
     pub id: String,
@@ -76,6 +77,7 @@ pub struct WireNode {
 
 /// One edge of a [`WireGraph`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireEdge {
     /// The edge kind's record name.
     pub kind: String,
@@ -99,6 +101,7 @@ fn is_false(value: &bool) -> bool {
 
 /// A typed graph snapshot as JSON, with the viewer's hidden set.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireGraph {
     /// The nodes.
     #[serde(default)]
@@ -116,6 +119,7 @@ pub struct WireGraph {
 
 /// A disputed thread candidate for an object, without a canonical `talk-for` edge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireDisputedThread {
     /// Candidate chat-thread node ID.
     pub thread: String,
@@ -217,6 +221,7 @@ pub enum WireOp {
 
 /// One operation call.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireRequest {
     /// The operation.
     pub op: WireOp,
@@ -261,6 +266,7 @@ impl WireRequest {
 
 /// A node as an answer carries it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireNodeOut {
     /// The node's id.
     pub id: String,
@@ -286,6 +292,7 @@ impl From<&Node> for WireNodeOut {
 
 /// One step as an answer carries it: the edge and its far node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireStep {
     /// The edge kind's record name.
     pub edge: String,
@@ -331,6 +338,7 @@ pub enum WireItem {
 
 /// The truncation marker as an answer carries it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WireTruncation {
     /// The bound that cut the result.
     pub bound: WireBound,
@@ -382,7 +390,7 @@ pub enum WireErrorCode {
 
 /// One operation's answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "result", rename_all = "kebab-case")]
+#[serde(tag = "result", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum WireResponse {
     /// A page of a paged operation.
     Page {
@@ -975,6 +983,58 @@ mod tests {
         assert_eq!(
             render_text(&run(&wire, &WireRequest::new(WireOp::Neighbors, "nowhere"))),
             "error (not-found): no such node"
+        );
+    }
+
+    #[test]
+    fn serde_json_rejects_unknown_fields_on_navigation_wire_types() {
+        assert!(
+            serde_json::from_str::<WireNode>(
+                r#"{"id":"n1","kind":"note","created_at":1,"extra":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireEdge>(
+                r#"{"kind":"references","from":"a","to":"b","created_at":1,"extra":1}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireGraph>(
+                r#"{"nodes":[],"edges":[],"hidden":[],"bypass_hidden":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireDisputedThread>(
+                r#"{"thread":"t1","object":"o1","extra":"x"}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireRequest>(
+                r#"{"op":"neighbors","target":"n1","reveal_hidden":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireNodeOut>(
+                r#"{"id":"n1","kind":"note","created_at":1,"extra":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireTruncation>(
+                r#"{"bound":"depth","limit":1,"extra":0}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<WireResponse>(
+                r#"{"result":"error","code":"bad-request","message":"bad","extra":true}"#
+            )
+            .is_err()
         );
     }
 }

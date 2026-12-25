@@ -111,7 +111,7 @@ deal = |seed| {
 ## taking the high bits of each state.
 secret_of : U64 -> List(U64)
 secret_of = |seed| {
-    drawn = List.fold(seq(pegs), { state: seed, code: [] }, |acc, _| {
+    drawn = List.fold(RocList.indices(pegs), { state: seed, code: [] }, |acc, _| {
         state = (acc.state * 1103515245 + 12345) % 2147483648
         { state: state, code: List.append(acc.code, (state / 65536) % colours + 1) }
     })
@@ -122,8 +122,8 @@ secret_of = |seed| {
 ## wrong place, each colour counted no more often than the secret holds it.
 score : List(U64), List(U64) -> Score
 score = |secret, guess| {
-    black = List.len(List.keep_if(seq(pegs), |i| at(secret, i) == at(guess, i)))
-    common = List.sum(List.map(seq(colours), |k| {
+    black = List.len(List.keep_if(RocList.indices(pegs), |i| at(secret, i) == at(guess, i)))
+    common = List.sum(List.map(RocList.indices(colours), |k| {
         in_secret = count_of(secret, k + 1)
         in_guess = count_of(guess, k + 1)
         if in_secret < in_guess { in_secret } else { in_guess }
@@ -374,7 +374,7 @@ restore = |raw| match RocJson.decode(raw) {
             init(0)
         } else {
             seed = RocJson.get_u64_or(obj, "seed", 0)
-            guesses = List.map(RocJson.get_array_or(obj, "guesses", []), |g| parse_code(json_as_str(g)))
+            guesses = List.map(RocJson.get_array_or(obj, "guesses", []), |g| parse_code(RocJson.as_string_or(g, "")))
             resigned = RocJson.get_bool_or(obj, "resigned", Bool.False)
             shape_ok = seed >= 1 and seed <= max_seed and List.len(guesses) <= max_rows and List.all(guesses, |g| List.len(g) == pegs and !List.any(g, |c| c == 0))
             if !shape_ok {
@@ -408,15 +408,8 @@ at = |list, idx| List.get(list, idx) ?? 0
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
 
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
-
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-json_as_str : RocJson -> Str
-json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
@@ -451,9 +444,9 @@ expect {
 
 # Every secret is four pegs of the six colours, and all six turn up.
 expect {
-    secrets = List.map(List.map(seq(300), |s| s + 1), secret_of)
+    secrets = List.map(List.map(RocList.indices(300), |s| s + 1), secret_of)
     List.all(secrets, |c| List.len(c) == 4 and List.all(c, |p| p >= 1 and p <= 6))
-    and List.all(List.map(seq(6), |k| k + 1), |k| List.any(secrets, |c| List.any(c, |p| p == k)))
+    and List.all(List.map(RocList.indices(6), |k| k + 1), |k| List.any(secrets, |c| List.any(c, |p| p == k)))
 }
 
 # Scoring: black for place and colour, white for colour only, and no colour
@@ -507,7 +500,7 @@ expect {
 
 # Ten wrong guesses lose and show the secret; so does resigning.
 expect {
-    m = play(init(3), List.map(seq(10), |_| "guess RRRR"))
+    m = play(init(3), List.map(RocList.indices(10), |_| "guess RRRR"))
     r = play(init(3), ["guess RRRR", "resign"])
     lost(m)
     and m.last_msg == "LOST: the code was PGGY"
@@ -516,15 +509,15 @@ expect {
     and lost(r)
     and r.last_msg == "LOST: the code was PGGY"
     and Str.contains(records(r), "\"outcome\":\"lost\"")
-    and List.len(play(init(3), List.map(seq(9), |_| "guess RRRR")).guesses) == 9
-    and !over(play(init(3), List.map(seq(9), |_| "guess RRRR")))
+    and List.len(play(init(3), List.map(RocList.indices(9), |_| "guess RRRR")).guesses) == 9
+    and !over(play(init(3), List.map(RocList.indices(9), |_| "guess RRRR")))
 }
 
 # While the game goes on, the records and the view do not depend on the
 # secret: a different secret with the same scores reads the same.
 expect {
     script = ["guess RRRR", "guess OOOO", "guess YYYY", "guess GGGG", "guess BBBB"]
-    List.all(List.map(seq(List.len(script) + 1), |k| play(init(3), List.take_first(script, k))), |m| {
+    List.all(List.map(RocList.indices(List.len(script) + 1), |k| play(init(3), List.take_first(script, k))), |m| {
         blind = { ..m, secret: [6, 6, 6, 6] }
         !over(m) and records(blind) == records(m) and view(blind) == view(m) and !Str.contains(records(m), "PGGY")
     })
@@ -536,7 +529,7 @@ expect {
     start = init(42)
     script = ["guess RRRR", "help", "guess OOOO", "guess 1 2 3", "guess PPPP", "guess OPGP", "guess OPPG", "guess RRRR"]
     finish = play(start, script)
-    List.all(seq(List.len(script) + 1), |k| {
+    List.all(RocList.indices(List.len(script) + 1), |k| {
         s = play(start, List.take_first(script, k))
         restore(snapshot(s)) == s
     })
@@ -550,7 +543,7 @@ expect {
 expect {
     start = play(init(42), ["guess RRRR"])
     won_twice = { ..start, guesses: [codes("OPPG"), codes("RRRR")] }
-    too_many = { ..start, guesses: List.map(seq(11), |_| codes("RRRR")) }
+    too_many = { ..start, guesses: List.map(RocList.indices(11), |_| codes("RRRR")) }
     bad_colour = Str.join_with(Str.split_on(snapshot(start), "\"RRRR\""), "\"RRXR\"")
     restore(snapshot(won_twice)) == init(0)
     and restore(snapshot(too_many)) == init(0)
@@ -564,7 +557,7 @@ expect {
 # a score for each, and the game ends exactly when it should.
 expect {
     lines = ["guess RGBY", "g 6 5 4 3", "resign", "new", "guess OOPP", "restart", "guess Y", "guess YBGO", "new 7", "guess BYYR", "guess RRRR"]
-    List.all(seq(List.len(lines) + 1), |k| {
+    List.all(RocList.indices(List.len(lines) + 1), |k| {
         m = play(init(1), List.take_first(lines, k))
         List.len(m.guesses) <= 10 and List.len(m.scores) == List.len(m.guesses) and over(m) == (won(m) or lost(m))
     })

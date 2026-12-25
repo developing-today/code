@@ -1159,8 +1159,8 @@ mod list_tests {
         }
     }
 
-    #[test]
-    fn test_list_quotes_control_characters_in_names() {
+    #[tokio::test]
+    async fn test_list_quotes_control_characters_in_names() {
         let tmp = TempDir::new().unwrap();
         let test_file = tmp.path().join("test.list-control.txt");
         fs::write(&test_file, b"Control character list test").unwrap();
@@ -1171,7 +1171,31 @@ mod list_tests {
         // stdin auto-detect (a lone `path:name` spec does not exist
         // as a file, so it would be read as a stdin blob name and
         // parse_put_spec would never run).
-        run_cmd_success(&["put", &put_spec, test_file.to_str().unwrap()], tmp.path());
+        let put = run_cmd(&["put", &put_spec, test_file.to_str().unwrap()], tmp.path());
+        assert!(!put.status.success(), "put must reject the unsafe name");
+        let error = String::from_utf8_lossy(&put.stderr);
+        assert!(
+            error.contains("name must be a safe relative path"),
+            "{error}"
+        );
+
+        // Older stores can contain tags that current writes reject. Seed
+        // one directly, preserving the end-to-end list escaping check.
+        let store = id_store::store::open_store_at(tmp.path().join(id_store::store::STORE_PATH))
+            .await
+            .unwrap();
+        {
+            let api = store.as_store();
+            assert!(api.tags().get(name).await.unwrap().is_none());
+            let plain = api
+                .tags()
+                .get("test.list-control.txt")
+                .await
+                .unwrap()
+                .unwrap();
+            api.tags().set(name, plain.hash).await.unwrap();
+        }
+        store.shutdown().await.unwrap();
 
         let output = run_cmd_success_stdout(&["list"], tmp.path());
         let rows: Vec<_> = output.lines().filter(|line| line.contains('\t')).collect();

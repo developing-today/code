@@ -39,3 +39,8 @@ This supplement synthesizes manifest-level lint configuration, tool namespacing,
 
 - [RFC 3389: Manifest Lints (`3389-manifest-lint`) -- The Rust RFC Book](https://rust-lang.github.io/rfcs/3389-manifest-lint.html)
 - [Packages overriding inherited lints in `Cargo.toml` (#13157) -- rust-lang/cargo](https://github.com/rust-lang/cargo/issues/13157)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Individual lint override silently ignored by a lint group | Leaving a lint group (e.g., `all`, `pedantic`) and an individual lint at the same `priority = 0` | Assign negative `priority` (e.g., `priority = -1`) to lint groups so individual `priority = 0` overrides always emit later on the compiler command line |
+| Build failure when customizing one crate's lints in a workspace | Mixing `workspace = true` with extra keys under `[lints]` in a member `Cargo.toml` | Keep `workspace = true` clean and apply crate-specific relaxations via crate-root `#![allow(...)]` (avoiding `forbid` at workspace level if any crate needs an exception) |
+| Inconsistent lints across `cargo check`, `clippy`, and `rustdoc` | Duplicating crate attributes or ad-hoc `RUSTFLAGS` per CI job | Consolidate shared policies in `[workspace.lints.rust]`, `[workspace.lints.clippy]`, and `[workspace.lints.rustdoc]` |

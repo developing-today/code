@@ -37,7 +37,7 @@ Check your local code before you wire anything; this is a planning aid.
 
 ## Platforms and build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, web route `/awg-wire-drop`, `wasm_bundle = "web/awg-wire-drop-web.wasm"`, `purity = "pure"`, and `permissions = []` (`wants = |_model| "{}"`).
+`app.toml` declares `[app]` (`id = "awg-wire-drop"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/awg-wire-drop"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/awg-wire-drop-web.wasm"`, `purity = "pure"`, and `permissions = []`; `core/App.roc` implements `wants = |_model| "{}"` and 15 inline `expect` checks).
 
 Run these commands in the pinned ID build environment, starting in this app's directory:
 

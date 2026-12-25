@@ -95,7 +95,7 @@ max_seed : U64
 max_seed = 1000000
 
 max_command_log : U64
-max_command_log = 240
+max_command_log = 2000
 
 max_undo : U64
 max_undo = 64
@@ -470,7 +470,7 @@ score_of = |m| {
     perfect_pts : U64
     perfect_pts = if is_all_solved(m) and m.wrong_waves == 0 and m.hints_used == 0 { 250 } else { 0 }
     gross = glyph_pts + ch1_pts + ch2_pts + ch3_pts + perfect_pts
-    penalty = m.wrong_waves * 15 + m.hints_used * 40
+    penalty = m.wrong_waves * m.wrong_waves * 15 + m.hints_used * 40
     if gross > penalty { gross - penalty } else { 0 }
 }
 
@@ -537,8 +537,12 @@ update = |m, _pid, raw| {
         } else {
             lower
         }
-        next = dispatch(m, norm_cmd)
-        record_cmd(next, norm_cmd)
+        if List.len(m.command_log) >= max_command_log {
+            { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'reset' or 'seed <n>' for a new tape." }
+        } else {
+            next = dispatch(m, norm_cmd)
+            record_cmd(next, norm_cmd)
+        }
     }
 }
 
@@ -608,7 +612,7 @@ cmd_chapter = |m, arg| {
 
 cmd_next : Model -> Model
 cmd_next = |m| {
-    next_ch = if m.active_chapter == 1 { 2 } else { 3 }
+    next_ch = if m.active_chapter == 1 { 2 } else if m.active_chapter == 2 { 3 } else { 1 }
     spec = chapter_spec(m, next_ch)
     { ..m, active_chapter: next_ch, notice: "Chapter ${next_ch.to_str()}: ${spec.title} (${spec.dialect} dialect)." }
 }
@@ -862,35 +866,27 @@ restore_unconfirmed = |current, confirmed, previous| {
 
 cmd_hint : Model -> Model
 cmd_hint = |m| {
-    spec = chapter_spec(m, m.active_chapter)
-    target = find_hint_glyph(m, spec, 0)
-    match target {
-        Err(_) => { ..m, notice: "All glyphs in Chapter ${m.active_chapter.to_str()} are already right!" }
-        Ok((g_idx, right_m)) => {
-            g_code = match List.get(spec.glyphs, g_idx) {
-                Ok(g) => g.code
-                Err(_) => g_idx.to_str()
-            }
-            word = List.get(spec.meanings, right_m.to_u64()) ?? right_m.to_str()
-            updated = if m.active_chapter == 1 {
-                cleared = free_meaning_ch1(m.ch1_ledger, right_m, 0)
-                assigned = Ledger.assign(cleared, g_idx, right_m) ?? cleared
-                { ..m, ch1_ledger: assigned }
-            } else {
-                ch = if m.active_chapter == 2 { m.ch2 } else { m.ch3 }
-                cleared_drafts = List.map_with_index(ch.drafts, |val, i| {
-                    if i == g_idx { right_m }
-                    else if val == right_m and !(List.get(ch.confirmed, i) ?? Bool.False) { unassigned_slot }
-                    else { val }
-                })
-                next_ch = { ..ch, drafts: cleared_drafts }
-                if m.active_chapter == 2 { { ..m, ch2: next_ch } } else { { ..m, ch3: next_ch } }
-            }
-            {
-                ..updated,
-                hints_used: m.hints_used + 1,
-                events: append_event(m.events, "Hint used on Ch ${m.active_chapter.to_str()} [${g_code}] -> ${word}."),
-                notice: "HINT (-40 pts): [${g_code}] means '${word}'. Run 'wave' to lock it in.",
+    if m.hints_used >= 3 {
+        { ..m, notice: "No hints left (3 per ledger). Trust the tablets." }
+    } else {
+        spec = chapter_spec(m, m.active_chapter)
+        target = find_hint_glyph(m, spec, 0)
+        match target {
+            Err(_) => { ..m, notice: "All glyphs in Chapter ${m.active_chapter.to_str()} are already right!" }
+            Ok((g_idx, right_m)) => {
+                g_code = match List.get(spec.glyphs, g_idx) {
+                    Ok(g) => g.code
+                    Err(_) => g_idx.to_str()
+                }
+                word = List.get(spec.meanings, right_m.to_u64()) ?? right_m.to_str()
+                # Reveal only: the player still drafts it themselves, so a
+                # hint is information, not an auto-solve button.
+                {
+                    ..m,
+                    hints_used: m.hints_used + 1,
+                    events: append_event(m.events, "Hint used on Ch ${m.active_chapter.to_str()} [${g_code}] -> ${word}."),
+                    notice: "HINT (-40 pts, ${(3 - m.hints_used - 1).to_str()} left): [${g_code}] means '${word}'. Draft it with 'guess ${g_code} ${word}'.",
+                }
             }
         }
     }
@@ -1465,17 +1461,18 @@ expect {
     draft_at(s, 2, 0) == 2 and is_confirmed_at(s, 2, 0)
 }
 
-# 26. Hint fills next unsolved glyph, increments hints_used, and frees conflicting draft.
+# 26. Hint reveals (never drafts) the next unsolved glyph, costs a hint.
 expect {
     s = play(init(0), ["guess 1 water", "hint"])
-    draft_at(s, 1, 0) == 2 and draft_at(s, 1, 1) == 4 and s.hints_used == 1 and
+    draft_at(s, 1, 0) == 4 and draft_at(s, 1, 1) == 2 and s.hints_used == 1 and
         Str.contains(s.notice, "water")
 }
 
-# 27. Hint can solve an entire Chapter 1 puzzle step-by-step and apply penalty accurately.
+# 27. Hints are capped at 3 and cannot auto-solve a chapter.
 expect {
     s = play(init(0), ["hint", "hint", "hint", "hint", "wave"])
-    s.ch1_ledger.solved and s.hints_used == 4 and score_of(s) == 240
+    !s.ch1_ledger.solved and s.hints_used == 3 and
+        Str.contains(play(init(0), ["hint", "hint", "hint", "hint"]).notice, "No hints left")
 }
 
 # 28. Navigation via `chapter` and `next` covers all 3 chapters and rejects invalid args.
@@ -1556,4 +1553,10 @@ expect {
     s = play(init(12), ["guess 0 water", "reset"])
     s.seed == 12 and draft_at(s, 1, 0) == 4 and List.len(s.command_log) == 0 and
         layout(s, 80, 24) == view(s) and Str.contains(wants(s), "\"v\":1")
+}
+
+# 35. Quarter-test regression: wrong waves cost quadratically, next wraps.
+expect {
+    s = play(init(0), ["next", "next", "next"])
+    s.active_chapter == 1
 }

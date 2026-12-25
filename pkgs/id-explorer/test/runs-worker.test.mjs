@@ -18,7 +18,7 @@ import {
 import { WebWasmApp, computeWasmSha256 } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { subjectOf } from "../community/action-record.mjs";
-import { routeRuns, serveRuns, sweepRuns, verifyServerRun } from "../src/runs.mjs";
+import { queryRunsPublicRank, routeRuns, runsPublicSchemaSql, serveRuns, sweepRuns, verifyServerRun } from "../src/runs.mjs";
 import { rallyGame } from "../super/rally.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 import { origin, signIn, ok } from "./launchpad-fixture.mjs";
@@ -1130,4 +1130,1090 @@ test("Oracle: Iteration 6 R5-CHAL2-VERIFY-RAW worker /try/runs/:id/frames reject
     assert.match(body.error || "", /__idRunRaw/i);
   }
 });
+
+test("Oracle: R5-M1 omitted consent defaults publicGraph=true (Pool=false), explicit opt-out stays private, and /frames auto-verifies inline", async (t) => {
+  const wasmBytes = buildSyntheticRocWasmBytes();
+  const mf = await launchWorker(t, wasmBytes);
+  const alice = await signIn(mf);
+  const bob = await signIn(mf);
+
+  // 1. Omitted consent on non-Pool app defaults publicGraph=true and auto-verifies on run end
+  const rallyId = "r5m1-auto-rally-001";
+  const settings = { hz: 60, mode: "practice" };
+  const s = new RunSession({
+    runId: rallyId,
+    appId: "rally",
+    buildSha256: "rally-1",
+    modeRoot: "super",
+    seed: 21n,
+    settings,
+    guest: rallyGame,
+  });
+  s.start();
+  s.input({ direction: 1 });
+  s.tick({ interval: 16, mode: "play", now: s.header.startedAt + 16 });
+  s.end({ nowMs: s.header.startedAt + 32 });
+  const headerNoConsent = { ...s.header };
+  delete headerNoConsent.consent;
+
+  const startRes = await (await ok(api(mf, "/try/runs/start", {
+    method: "POST",
+    headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+    body: JSON.stringify(headerNoConsent),
+  }))).json();
+  assert.equal(startRes.ok, true);
+
+  const endRes = await (await ok(api(mf, `/try/runs/${rallyId}/frames`, {
+    method: "POST",
+    headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+    body: JSON.stringify({ frames: s.frames }),
+  }))).json();
+  assert.equal(endRes.ok, true);
+  assert.equal(endRes.runId, rallyId);
+  assert.equal(endRes.ended, true);
+  assert.equal(endRes.verified, true);
+  assert.equal(endRes.syncState, "synced");
+  assert.equal(endRes.run.trust, "verified");
+  assert.equal(endRes.run.replayed, true);
+  assert.ok(endRes.graphActionId, "auto-verify should publish app.run.v1 graphActionId");
+
+  // Visible immediately to anonymous reader without manual /verify
+  const anonGet = await ok(api(mf, `/try/runs/${rallyId}`));
+  const anonBundle = await anonGet.json();
+  assert.equal(anonBundle.header.consent.publicGraph, true);
+  assert.equal(anonBundle.summary.trust, "verified");
+
+  const pubList = await (await ok(api(mf, "/try/runs?appId=rally"))).json();
+  assert.ok(pubList.items.some((r) => r.runId === rallyId && r.trust === "verified"));
+
+  const actions = await (await ok(api(mf, `/try/graph/api?actionsFor=${encodeURIComponent(subjectOf("id:app/rally"))}&verb=app.run.v1`))).json();
+  assert.ok(actions.items.length >= 1, "auto-verify must publish app.run.v1");
+
+  // Calling /verify afterwards is idempotent
+  const vAgain = await (await ok(api(mf, `/try/runs/${rallyId}/verify`, {
+    method: "POST",
+    headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+    body: "{}",
+  }))).json();
+  assert.equal(vAgain.ok, true);
+  assert.equal(vAgain.verified, true);
+  assert.equal(vAgain.trust, "verified");
+  assert.equal(vAgain.syncState, "synced");
+  assert.equal(vAgain.runId, rallyId);
+
+  // 2. Omitted consent on Pool aliases still forces publicGraph=false (hard exclusion)
+  for (const poolApp of ["pool", "super-backroom-pool", "backroom-pool"]) {
+    const pid = `r5m1-pool-${poolApp.replace(/[^a-z0-9]/g, "")}-01`;
+    const pStart = await (await ok(api(mf, "/try/runs/start", {
+      method: "POST",
+      headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        format: "id.run/v1",
+        runId: pid,
+        appId: poolApp,
+        appVersion: "1",
+        buildSha256: "pool-1",
+        modeRoot: "super",
+        seed: "1",
+        settings: {},
+        settingsHash: hashSettingsSync({}),
+        startedAt: 1_700_000_000_000,
+        participants: [{ seat: 1, playerId: alice.actor }],
+        offline: false,
+      }),
+    }))).json();
+    assert.deepEqual(pStart.leaderboard, { disabled: true, reason: "pool_has_no_score" });
+    const pEnd = await (await ok(api(mf, `/try/runs/${pid}/frames`, {
+      method: "POST",
+      headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        frames: [
+          { seq: 1, kind: "start", dtMs: 0, seat: 0, offline: false, payload: { paused: false } },
+          { seq: 2, kind: "end", dtMs: 0, seat: 1, offline: false, payload: { app_result: { score: 999 } } },
+        ],
+      }),
+    }))).json();
+    assert.equal(pEnd.syncState, "synced");
+    assert.deepEqual(pEnd.leaderboard, { disabled: true, reason: "pool_has_no_score" });
+    const pOwner = await (await ok(api(mf, `/try/runs/${pid}`, { headers: { cookie: alice.cookie } }))).json();
+    assert.equal(pOwner.header.consent.publicGraph, false);
+    assert.equal((await api(mf, `/try/runs/${pid}`)).status, 404);
+  }
+
+  // 3. Explicit consent.publicGraph=false still keeps runs private (404 to anon/other)
+  const privId = "r5m1-explicit-priv-001";
+  const sPriv = new RunSession({
+    runId: privId,
+    appId: "rally",
+    buildSha256: "rally-1",
+    seed: 22n,
+    settings,
+    consent: { privateArchive: true, publicGraph: false },
+    guest: rallyGame,
+  });
+  sPriv.start();
+  sPriv.input({ direction: -1 });
+  sPriv.tick({ interval: 16, mode: "play", now: sPriv.header.startedAt + 16 });
+  sPriv.end({ nowMs: sPriv.header.startedAt + 32 });
+  await ok(api(mf, "/try/runs/start", {
+    method: "POST",
+    headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+    body: JSON.stringify(sPriv.header),
+  }));
+  const privEnd = await (await ok(api(mf, `/try/runs/${privId}/frames`, {
+    method: "POST",
+    headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+    body: JSON.stringify({ frames: sPriv.frames }),
+  }))).json();
+  assert.equal(privEnd.ok, true);
+  assert.equal(privEnd.verified, true);
+  assert.equal(privEnd.syncState, "synced");
+  assert.equal((await api(mf, `/try/runs/${privId}`)).status, 404);
+  assert.equal((await api(mf, `/try/runs/${privId}`, { headers: { cookie: bob.cookie } })).status, 404);
+
+  // 4. Tampered stateHash still gets HTTP 200 on /frames (replay retained), while /verify still returns 422
+  const tamperId = "r5m1-tamper-rally-001";
+  const sTamper = new RunSession({
+    runId: tamperId,
+    appId: "rally",
+    buildSha256: "rally-1",
+    seed: 23n,
+    settings,
+    guest: rallyGame,
+  });
+  sTamper.start();
+  sTamper.input({ direction: 1 });
+  sTamper.tick({ interval: 16, mode: "play", now: sTamper.header.startedAt + 16 });
+  sTamper.end({ nowMs: sTamper.header.startedAt + 32 });
+  const badFrames = structuredClone(sTamper.frames);
+  badFrames.at(-1).stateHash = "a".repeat(64);
+  const tamperHeader = { ...sTamper.header };
+  delete tamperHeader.consent;
+  await ok(api(mf, "/try/runs/start", {
+    method: "POST",
+    headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+    body: JSON.stringify(tamperHeader),
+  }));
+  const tamperEnd = await (await ok(api(mf, `/try/runs/${tamperId}/frames`, {
+    method: "POST",
+    headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+    body: JSON.stringify({ frames: badFrames }),
+  }))).json();
+  assert.equal(tamperEnd.ok, true);
+  assert.equal(tamperEnd.verified, false);
+  assert.equal(tamperEnd.verificationStatus, "diverged");
+  assert.equal(tamperEnd.syncState, "synced");
+  assert.equal(tamperEnd.ended, true);
+  // Owner replay frames are retained
+  const retained = await (await ok(api(mf, `/try/runs/${tamperId}`, { headers: { cookie: alice.cookie } }))).json();
+  assert.equal(retained.frames.length, badFrames.length);
+  // Non-scoreGame public tampered run is synced to D1 as status='ended' (not stuck at 'active') with replayed=false
+  const pubAfterTamper = await (await ok(api(mf, "/try/runs?appId=rally"))).json();
+  const tamperRow = pubAfterTamper.items.find((r) => r.runId === tamperId);
+  assert.ok(tamperRow, "tampered rally public run should be synced in runs_public");
+  assert.equal(tamperRow.status, "ended");
+  assert.equal(tamperRow.replayed, false);
+  assert.equal(tamperRow.frameCount, badFrames.length);
+  // Manual /verify still rejects 422 with exact divergence message
+  const vTamper = await api(mf, `/try/runs/${tamperId}/verify`, {
+    method: "POST",
+    headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+    body: "{}",
+  });
+  assert.equal(vTamper.status, 422);
+  assert.match((await vTamper.json()).error, /^State diverged at update \d+/);
+});
+
+test("Oracle: R5-M1 queryRunsPublicRank uses covering indexes with no TEMP B-TREE and computes exact rank/totalPlayers", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  for (const stmt of runsPublicSchemaSql) db.exec(stmt);
+
+  const insert = db.prepare(`
+    INSERT INTO runs_public(
+      run_id, owner, app_id, app_version, build_sha256, mode_root, world_id, cabinet_id, instance_id,
+      seed, settings_hash, started_at, ended_at, status, frame_count, total_bytes, ticks, rounds,
+      offline, next_tick_assisted, settings_changed, restarted, trust, replayed, score, metric,
+      final_state_hash, graph_action_id, header_json, updated_at
+    ) VALUES(?,?,?,?,?,?,NULL,NULL,NULL,'0',?,1000,2000,'ended',2,100,1,1,0,0,0,0,'verified',1,?,'points',NULL,NULL,'{}',?)
+  `);
+  const cohortA = "a".repeat(64);
+  const cohortB = "b".repeat(64);
+  db.exec("BEGIN");
+  for (let i = 1; i <= 150; i++) {
+    // Score 1000..1500 (step 10) for i=1..150, with a deliberate tie at i=149 & i=150
+    const score = i === 149 ? 1500 : i === 150 ? 1500 : i * 10;
+    insert.run(`r-a-${i}`, `u-${String(i).padStart(64, "0")}`, "bricks", "1", "c".repeat(64), "player", cohortA, score, 2000 + i);
+  }
+  for (let i = 1; i <= 10; i++) {
+    insert.run(`r-b-${i}`, `u-${String(i).padStart(64, "0")}`, "bricks", "1", "c".repeat(64), "player", cohortB, 5000 + i, 3000 + i);
+  }
+  db.exec("COMMIT");
+
+  const plans = [];
+  const d1 = {
+    prepare(sql) {
+      const make = (args) => ({
+        async first() {
+          plans.push(...db.prepare("EXPLAIN QUERY PLAN " + sql).all(...args).map((r) => r.detail));
+          return db.prepare(sql).get(...args);
+        },
+        async all() {
+          plans.push(...db.prepare("EXPLAIN QUERY PLAN " + sql).all(...args).map((r) => r.detail));
+          return { results: db.prepare(sql).all(...args) };
+        },
+      });
+      return { ...make([]), bind: (...args) => make(args) };
+    },
+  };
+
+  // Specific cohort rank (150 rows in cohortA, lowest score 10 -> #150, tie at 1500 -> #1)
+  const bottomA = await queryRunsPublicRank(d1, { appId: "bricks", settingsHash: cohortA, score: 10 });
+  assert.deepEqual(bottomA, { rank: 150, totalPlayers: 150 });
+  const topTieA = await queryRunsPublicRank(d1, { appId: "bricks", settingsHash: cohortA, score: 1500 });
+  assert.deepEqual(topTieA, { rank: 1, totalPlayers: 150 });
+
+  // All cohorts (150 + 10 = 160 rows; cohortB has 10 rows > 1500 so cohortA top score 1500 is #11)
+  const allRank = await queryRunsPublicRank(d1, { appId: "bricks", settingsHash: "all", score: 1500 });
+  assert.deepEqual(allRank, { rank: 11, totalPlayers: 160 });
+
+  // Empty board / unknown cohort / invalid scores / default & null settingsHash
+  assert.deepEqual(await queryRunsPublicRank(d1, { appId: "nonexistent-app", score: 100 }), { rank: null, totalPlayers: 0 });
+  assert.deepEqual(await queryRunsPublicRank(d1, { appId: "bricks", settingsHash: "f".repeat(64), score: 100 }), { rank: null, totalPlayers: 0 });
+  assert.deepEqual(await queryRunsPublicRank(d1, { appId: "bricks", settingsHash: null, score: 0 }), { rank: 161, totalPlayers: 160 });
+  assert.deepEqual(await queryRunsPublicRank(d1, { appId: "bricks", settingsHash: "default", score: 1500 }), { rank: 11, totalPlayers: 160 });
+  assert.deepEqual(await queryRunsPublicRank(d1, { appId: "bricks", settingsHash: cohortA, score: Number.NaN }), { rank: null, totalPlayers: 150 });
+  assert.deepEqual(await queryRunsPublicRank(d1, { appId: "bricks", settingsHash: cohortA, score: Number.POSITIVE_INFINITY }), { rank: null, totalPlayers: 150 });
+  assert.deepEqual(await queryRunsPublicRank(d1, { appId: "bricks", settingsHash: cohortA, score: null }), { rank: null, totalPlayers: 150 });
+
+  // Pool exclusion
+  assert.deepEqual(await queryRunsPublicRank(d1, { appId: "super-backroom-pool", score: 10 }), { rank: null, totalPlayers: 0 });
+  assert.deepEqual(await queryRunsPublicRank(null, { appId: "bricks", score: 10 }), { rank: null, totalPlayers: 0 });
+
+  // Every query plan uses COVERING INDEX with zero TEMP B-TREE
+  assert.ok(plans.length >= 6, `expected >= 6 query plans, got ${plans.length}`);
+  assert.ok(plans.every((p) => p.includes("COVERING INDEX")), `expected COVERING INDEX in all plans: ${JSON.stringify(plans)}`);
+  assert.ok(plans.every((p) => !p.includes("TEMP B-TREE")), `unexpected TEMP B-TREE in plans: ${JSON.stringify(plans)}`);
+});
+
+test("Oracle: R5-M1 POST /try/runs/{id}/verify returns numeric rank, totalPlayers, and syncState=synced for scored run", async (t) => {
+  const { generateKeyPairSync, sign, verify } = await import("node:crypto");
+  const { canonicalRunJson } = await import("../../id/examples/roc-web-wasm/web/live-session.mjs");
+  const terminal = {
+    score: 30, lives: 0, bricks_left: 37,
+    app_result: { app_id: "bricks", outcome: "finished", players: ["player"], result_kind: "score", score: 30 },
+  };
+  const bytes = buildSyntheticRocWasmBytes(terminal);
+  const buildSha256 = sha256HexSync(bytes);
+  const release = {
+    module: new WebAssembly.Module(bytes),
+    buildSha256,
+    validatorSha256: buildSha256,
+    revision: "1".repeat(40),
+    abi: "id.roc-web-wasm/v1",
+  };
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const msg = (s) => Buffer.from("id.run.receipt/v1\n" + s);
+
+  const doDb = new DatabaseSync(":memory:");
+  const d1 = new DatabaseSync(":memory:");
+  t.after(() => { doDb.close(); d1.close(); });
+  for (const stmt of runsPublicSchemaSql) d1.exec(stmt);
+
+  // Seed 149 higher scored runs in the same settings cohort so viewer's score=30 ranks #150
+  const seedSettings = { appVersion: "1" };
+  const seedSettingsHash = hashSettingsSync(seedSettings);
+  const ins = d1.prepare(`
+    INSERT INTO runs_public(
+      run_id, owner, app_id, app_version, build_sha256, mode_root, world_id, cabinet_id, instance_id,
+      seed, settings_hash, started_at, ended_at, status, frame_count, total_bytes, ticks, rounds,
+      offline, next_tick_assisted, settings_changed, restarted, trust, replayed, score, metric,
+      final_state_hash, graph_action_id, header_json, updated_at
+    ) VALUES(?,?,?,?,?,?,NULL,NULL,NULL,'0',?,1000,2000,'ended',2,100,1,1,0,0,0,0,'verified',1,?,'points',NULL,NULL,'{}',?)
+  `);
+  for (let i = 1; i <= 149; i++) {
+    ins.run(`seed-hi-${i}`, `u-${String(i).padStart(64, "0")}`, "bricks", "1", buildSha256, "player", seedSettingsHash, 100 + i, 2000 + i);
+  }
+
+  const sql = {
+    exec(query, ...params) {
+      const stmt = doDb.prepare(query);
+      const bound = params.map((p) => (p instanceof ArrayBuffer ? new Uint8Array(p) : p));
+      if (/^\s*(SELECT|PRAGMA)/i.test(query) || /\bRETURNING\b/i.test(query)) {
+        return { toArray: () => stmt.all(...bound) };
+      }
+      stmt.run(...bound);
+      return { toArray: () => [] };
+    },
+  };
+  const state = {
+    id: { toString: () => "do-rank-test" },
+    storage: {
+      sql,
+      async get() { return undefined; },
+      async put() {},
+      async getAlarm() { return null; },
+      async setAlarm() {},
+      async deleteAlarm() {},
+      transactionSync(fn) {
+        doDb.exec("BEGIN");
+        try { const out = fn(); doDb.exec("COMMIT"); return out; }
+        catch (err) { doDb.exec("ROLLBACK"); throw err; }
+      },
+    },
+  };
+  const owner = "u-" + "f".repeat(64);
+  const env = {
+    RUN_VALIDATORS: { bricks: release },
+    RUN_ISSUER: origin,
+    async signRunReceipt(text) {
+      return { algorithm: "Ed25519", keyId: "e".repeat(64), signature: sign(null, msg(text), privateKey).toString("hex") };
+    },
+    async verifyRunReceipt(text, sig) {
+      return verify(null, msg(text), publicKey, Buffer.from(sig.signature, "hex"));
+    },
+    async publishRunEvidence(object) {
+      return { id: sha256HexSync(canonicalRunJson(object)) };
+    },
+    GRAPH: {
+      async batch(stmts) { for (const st of stmts) await st.run(); },
+      prepare(query) {
+        const make = (args) => ({
+          async run() { return d1.prepare(query).run(...args); },
+          async all() { return { results: d1.prepare(query).all(...args) }; },
+          async first() { return d1.prepare(query).get(...args); },
+        });
+        return { ...make([]), bind: (...args) => make(args) };
+      },
+    },
+    STORE: {
+      idFromName: () => state.id,
+      get: () => ({ fetch: (url, init) => serveRuns(state, env, new Request(url, init)) }),
+    },
+  };
+  const post = (p, body) =>
+    routeRuns(
+      new Request(origin + "/try/runs/" + p, {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      env,
+      { id: owner, guest: false },
+    );
+
+  const session = new RunSession({
+    runId: "r5m1-scored-rank-150",
+    appId: "bricks",
+    appVersion: "1",
+    seed: 1n,
+    settings: seedSettings,
+    buildSha256,
+    modeRoot: "player",
+    startedAt: 1000,
+    participants: [{ seat: 1, playerId: "local" }],
+    guest: await WebWasmApp.fromModule(release.module, 1n, { buildSha256 }),
+  });
+  session.start();
+  session.input("d", { nowMs: 2000 });
+  session.input("a", { nowMs: 3000 });
+  session.end({ nowMs: 3200 });
+  const { header, frames } = session.exportBundle();
+  delete header.consent;
+  delete frames.at(-1).payload.app_result;
+
+  await ok(post("start", header));
+  const endRes = await (await ok(post("r5m1-scored-rank-150/frames", { frames }))).json();
+  assert.equal(endRes.ok, true);
+  assert.equal(endRes.verified, true);
+  assert.equal(endRes.score, 30);
+  assert.equal(endRes.rank, 150);
+  assert.equal(endRes.totalPlayers, 150);
+  assert.equal(endRes.syncState, "synced");
+
+  const verRes = await (await ok(post("r5m1-scored-rank-150/verify", {}))).json();
+  assert.equal(verRes.ok, true);
+  assert.equal(verRes.verified, true);
+  assert.equal(verRes.score, 30);
+  assert.equal(verRes.rank, 150);
+  assert.equal(verRes.totalPlayers, 150);
+  assert.equal(verRes.syncState, "synced");
+});
+
+test("Oracle: R5-M1 Iteration 2 hardening (consent validation, tampered bricks/rally D1, runs-verify rate limit, proof_json graphActionId, issuer_unavailable, D1 outage pending)", async (t) => {
+  const { generateKeyPairSync, sign, verify } = await import("node:crypto");
+  const { canonicalRunJson } = await import("../../id/examples/roc-web-wasm/web/live-session.mjs");
+  const terminal = {
+    score: 30, lives: 0, bricks_left: 37,
+    app_result: { app_id: "bricks", outcome: "finished", players: ["player"], result_kind: "score", score: 30 },
+  };
+  const bytes = buildSyntheticRocWasmBytes(terminal);
+  const buildSha256 = sha256HexSync(bytes);
+  const release = {
+    module: new WebAssembly.Module(bytes),
+    buildSha256,
+    validatorSha256: buildSha256,
+    revision: "2".repeat(40),
+    abi: "id.roc-web-wasm/v1",
+  };
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const msg = (s) => Buffer.from("id.run.receipt/v1\n" + s);
+
+  const doDb = new DatabaseSync(":memory:");
+  const d1 = new DatabaseSync(":memory:");
+  t.after(() => { doDb.close(); d1.close(); });
+  for (const stmt of runsPublicSchemaSql) d1.exec(stmt);
+
+  const sql = {
+    exec(query, ...params) {
+      const stmt = doDb.prepare(query);
+      const bound = params.map((p) => (p instanceof ArrayBuffer ? new Uint8Array(p) : p));
+      if (/^\s*(SELECT|PRAGMA)/i.test(query) || /\bRETURNING\b/i.test(query)) {
+        return { toArray: () => stmt.all(...bound) };
+      }
+      stmt.run(...bound);
+      return { toArray: () => [] };
+    },
+  };
+  const state = {
+    id: { toString: () => "do-iter2-test" },
+    storage: {
+      sql,
+      async get() { return undefined; },
+      async put() {},
+      async getAlarm() { return null; },
+      async setAlarm() {},
+      async deleteAlarm() {},
+      transactionSync(fn) {
+        doDb.exec("BEGIN");
+        try { const out = fn(); doDb.exec("COMMIT"); return out; }
+        catch (err) { doDb.exec("ROLLBACK"); throw err; }
+      },
+    },
+  };
+  const owner = "u-" + "e".repeat(64);
+  let failD1Writes = false;
+  let issuerEnabled = true;
+  const verifyRateCounts = new Map();
+  const admit = (key, limit) => {
+    if (key.startsWith("runs-verify:")) {
+      const next = (verifyRateCounts.get(key) ?? 0) + 1;
+      verifyRateCounts.set(key, next);
+      return next <= limit;
+    }
+    return true;
+  };
+  const env = {
+    RUN_VALIDATORS: { bricks: release },
+    get RUN_ISSUER() { return issuerEnabled ? origin : undefined; },
+    async signRunReceipt(text) {
+      return { algorithm: "Ed25519", keyId: "d".repeat(64), signature: sign(null, msg(text), privateKey).toString("hex") };
+    },
+    async verifyRunReceipt(text, sig) {
+      return verify(null, msg(text), publicKey, Buffer.from(sig.signature, "hex"));
+    },
+    async publishRunEvidence(object) {
+      return { id: sha256HexSync(canonicalRunJson(object)) };
+    },
+    GRAPH: {
+      async batch(stmts) { for (const st of stmts) await st.run(); },
+      prepare(query) {
+        const make = (args) => ({
+          async run() {
+            if (failD1Writes && /INSERT\s+INTO\s+runs_public/i.test(query)) {
+              throw new Error("Simulated D1 outage");
+            }
+            return d1.prepare(query).run(...args);
+          },
+          async all() { return { results: d1.prepare(query).all(...args) }; },
+          async first() { return d1.prepare(query).get(...args); },
+        });
+        return { ...make([]), bind: (...args) => make(args) };
+      },
+    },
+    STORE: {
+      idFromName: () => state.id,
+      get: () => ({ fetch: (url, init) => serveRuns(state, env, new Request(url, init)) }),
+    },
+  };
+  const post = (p, body) =>
+    routeRuns(
+      new Request(origin + "/try/runs/" + p, {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      env,
+      { id: owner, guest: false },
+      admit,
+    );
+  const get = (p) =>
+    routeRuns(
+      new Request(origin + "/try/runs/" + p, { method: "GET" }),
+      env,
+      { id: owner, guest: false },
+    );
+  const makeBricksRun = async (runId) => {
+    const s = new RunSession({
+      runId,
+      appId: "bricks",
+      appVersion: "1",
+      seed: 2n,
+      settings: { appVersion: "1" },
+      buildSha256,
+      modeRoot: "player",
+      startedAt: 1000,
+      participants: [{ seat: 1, playerId: "local" }],
+      guest: await WebWasmApp.fromModule(release.module, 2n, { buildSha256 }),
+    });
+    s.start();
+    s.input("d", { nowMs: 2000 });
+    s.end({ nowMs: 2500 });
+    const bundle = s.exportBundle();
+    delete bundle.header.consent;
+    delete bundle.frames.at(-1).payload.app_result;
+    return bundle;
+  };
+  const makeRallyRun = (runId, { tamper = false } = {}) => {
+    const s = new RunSession({
+      runId,
+      appId: "rally",
+      buildSha256: "rally-1",
+      seed: 31n,
+      settings: { hz: 60 },
+      guest: rallyGame,
+    });
+    s.start();
+    s.input({ direction: 1 });
+    s.tick({ interval: 16, mode: "play", now: s.header.startedAt + 16 });
+    s.end({ nowMs: s.header.startedAt + 32 });
+    const frames = structuredClone(s.frames);
+    if (tamper) frames.at(-1).stateHash = "b".repeat(64);
+    const header = { ...s.header };
+    delete header.consent;
+    return { header, frames };
+  };
+
+  // 1. Non-boolean consent.publicGraph / consent.privateArchive rejected with HTTP 400
+  const baseRally = makeRallyRun("iter2-consent-base-01");
+  for (const field of ["publicGraph", "privateArchive"]) {
+    for (const [idx, badVal] of [0, null, "false", ""].entries()) {
+      const badRes = await post("start", {
+        ...baseRally.header,
+        runId: `iter2-bad-${field}-${idx}`,
+        consent: { [field]: badVal },
+      });
+      assert.equal(badRes.status, 400, `expected 400 for consent.${field}=${JSON.stringify(badVal)}`);
+    }
+  }
+
+  // 2. Tampered bricks (scoreGame) run: /frames HTTP 200, keeps replay, excluded from runs_public, /verify 422
+  const badBricks = await makeBricksRun("iter2-tamper-bricks-01");
+  badBricks.frames.at(-1).stateHash = "c".repeat(64);
+  await ok(post("start", badBricks.header));
+  const bEnd = await (await ok(post("iter2-tamper-bricks-01/frames", { frames: badBricks.frames }))).json();
+  assert.equal(bEnd.ok, true);
+  assert.equal(bEnd.ended, true);
+  assert.equal(bEnd.verified, false);
+  assert.equal(bEnd.verificationStatus, "divergent");
+  const bOwned = await (await ok(get("iter2-tamper-bricks-01"))).json();
+  assert.equal(bOwned.frames.length, badBricks.frames.length);
+  assert.equal(
+    d1.prepare("SELECT COUNT(*) AS n FROM runs_public WHERE run_id = ?").get("iter2-tamper-bricks-01").n,
+    0,
+  );
+  const bVer = await post("iter2-tamper-bricks-01/verify", {});
+  assert.equal(bVer.status, 422);
+
+  // 3. HTTP 200 + verified:false emits verificationStatus='issuer_unavailable' on /frames
+  issuerEnabled = false;
+  const noIssuerBricks = await makeBricksRun("iter2-no-issuer-01");
+  await ok(post("start", noIssuerBricks.header));
+  const niEnd = await (await ok(post("iter2-no-issuer-01/frames", { frames: noIssuerBricks.frames }))).json();
+  assert.equal(niEnd.ok, true);
+  assert.equal(niEnd.verified, false);
+  assert.equal(niEnd.verificationStatus, "issuer_unavailable");
+  issuerEnabled = true;
+
+  // 4. D1 outage after DO mark_verified keeps verified:true and returns syncState:'pending'
+  failD1Writes = true;
+  const d1OutageBricks = await makeBricksRun("iter2-d1-outage-01");
+  await ok(post("start", d1OutageBricks.header));
+  const outEnd = await (await ok(post("iter2-d1-outage-01/frames", { frames: d1OutageBricks.frames }))).json();
+  assert.equal(outEnd.ok, true);
+  assert.equal(outEnd.verified, true);
+  assert.equal(outEnd.score, 30);
+  assert.equal(outEnd.rank, null);
+  assert.equal(outEnd.totalPlayers, null);
+  assert.equal(outEnd.syncState, "pending");
+  failD1Writes = false;
+
+  // 5. Idempotent proof_json fast path returns top-level graphActionId when present
+  doDb.prepare("UPDATE run_heads SET graph_action_id = ? WHERE run_id = ?").run("act-iter2-001", "iter2-d1-outage-01");
+  const idemVer = await (await ok(post("iter2-d1-outage-01/verify", {}))).json();
+  assert.equal(idemVer.ok, true);
+  assert.equal(idemVer.verified, true);
+  assert.equal(idemVer.graphActionId, "act-iter2-001");
+  assert.equal(idemVer.syncState, "synced");
+
+  // 6. Tampered rally run updates D1 runs_public to status='ended', replayed=0
+  const badRally = makeRallyRun("iter2-tamper-rally-01", { tamper: true });
+  await ok(post("start", badRally.header));
+  const rEnd = await (await ok(post("iter2-tamper-rally-01/frames", { frames: badRally.frames }))).json();
+  assert.equal(rEnd.ok, true);
+  assert.equal(rEnd.verified, false);
+  assert.equal(rEnd.verificationStatus, "diverged");
+  const rRow = d1.prepare("SELECT status, replayed, frame_count FROM runs_public WHERE run_id = ?").get("iter2-tamper-rally-01");
+  assert.equal(rRow.status, "ended");
+  assert.equal(rRow.replayed, 0);
+  assert.equal(rRow.frame_count, badRally.frames.length);
+
+  // 7. Inline auto-verify enforces runs-verify:<viewer> rate limit (30/min) while still syncing rally to D1
+  verifyRateCounts.set("runs-verify:" + owner, 30);
+  const rlRally = makeRallyRun("iter2-ratelimit-rally-31");
+  await ok(post("start", rlRally.header));
+  const rlEnd = await (await ok(post("iter2-ratelimit-rally-31/frames", { frames: rlRally.frames }))).json();
+  assert.equal(rlEnd.ok, true);
+  assert.equal(rlEnd.ended, true);
+  assert.equal(rlEnd.verified, false);
+  assert.equal(rlEnd.verificationStatus, "rate_limited");
+  assert.equal(rlEnd.score, null);
+  assert.equal(rlEnd.rank, null);
+  assert.equal(rlEnd.totalPlayers, null);
+  assert.equal(rlEnd.syncState, "synced");
+  const rlRow = d1.prepare("SELECT status, replayed, frame_count FROM runs_public WHERE run_id = ?").get("iter2-ratelimit-rally-31");
+  assert.equal(rlRow.status, "ended");
+  assert.equal(rlRow.replayed, 0);
+  assert.equal(rlRow.frame_count, rlRally.frames.length);
+});
+
+test("Oracle: R5-M1 Iteration 3 regression (forged app_result scores stripped on non-scoreGame runs, GRAPH_BLOBS throw safe, D1 outage pending on /start and non-final/dup-final /frames, scoreGame rate limit pending)", async (t) => {
+  const { generateKeyPairSync, sign, verify } = await import("node:crypto");
+  const { canonicalRunJson } = await import("../../id/examples/roc-web-wasm/web/live-session.mjs");
+  const terminal = {
+    score: 30, lives: 0, bricks_left: 37,
+    app_result: { app_id: "bricks", outcome: "finished", players: ["player"], result_kind: "score", score: 30 },
+  };
+  const bytes = buildSyntheticRocWasmBytes(terminal);
+  const buildSha256 = sha256HexSync(bytes);
+  const release = {
+    module: new WebAssembly.Module(bytes),
+    buildSha256,
+    validatorSha256: buildSha256,
+    revision: "3".repeat(40),
+    abi: "id.roc-web-wasm/v1",
+  };
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const msg = (s) => Buffer.from("id.run.receipt/v1\n" + s);
+
+  const doDb = new DatabaseSync(":memory:");
+  const d1 = new DatabaseSync(":memory:");
+  t.after(() => { doDb.close(); d1.close(); });
+  for (const stmt of runsPublicSchemaSql) d1.exec(stmt);
+
+  const sql = {
+    exec(query, ...params) {
+      const stmt = doDb.prepare(query);
+      const bound = params.map((p) => (p instanceof ArrayBuffer ? new Uint8Array(p) : p));
+      if (/^\s*(SELECT|PRAGMA)/i.test(query) || /\bRETURNING\b/i.test(query)) {
+        return { toArray: () => stmt.all(...bound) };
+      }
+      stmt.run(...bound);
+      return { toArray: () => [] };
+    },
+  };
+  const state = {
+    id: { toString: () => "do-iter3-test" },
+    storage: {
+      sql,
+      async get() { return undefined; },
+      async put() {},
+      async getAlarm() { return null; },
+      async setAlarm() {},
+      async deleteAlarm() {},
+      transactionSync(fn) {
+        doDb.exec("BEGIN");
+        try { const out = fn(); doDb.exec("COMMIT"); return out; }
+        catch (err) { doDb.exec("ROLLBACK"); throw err; }
+      },
+    },
+  };
+  const owner = "u-" + "d".repeat(64);
+  let failD1Writes = false;
+  let issuerEnabled = true;
+  let throwGraphBlobs = false;
+  let graphBlobThrowCount = 0;
+  const verifyRateCounts = new Map();
+  const admit = (key, limit) => {
+    if (key.startsWith("runs-verify:")) {
+      const next = (verifyRateCounts.get(key) ?? 0) + 1;
+      verifyRateCounts.set(key, next);
+      return next <= limit;
+    }
+    return true;
+  };
+  const doEnv = {
+    RUN_VALIDATORS: { bricks: release },
+    RUN_ISSUER: origin,
+    GRAPH_BLOBS: null,
+  };
+  const env = {
+    RUN_VALIDATORS: { bricks: release },
+    get RUN_ISSUER() { return issuerEnabled ? origin : undefined; },
+    get GRAPH_BLOBS() {
+      if (throwGraphBlobs) {
+        graphBlobThrowCount++;
+        throw new Error("Simulated GRAPH_BLOBS failure");
+      }
+      return null;
+    },
+    async signRunReceipt(text) {
+      return { algorithm: "Ed25519", keyId: "c".repeat(64), signature: sign(null, msg(text), privateKey).toString("hex") };
+    },
+    async verifyRunReceipt(text, sig) {
+      return verify(null, msg(text), publicKey, Buffer.from(sig.signature, "hex"));
+    },
+    async publishRunEvidence(object) {
+      return { id: sha256HexSync(canonicalRunJson(object)) };
+    },
+    GRAPH: {
+      async batch(stmts) { for (const st of stmts) await st.run(); },
+      prepare(query) {
+        const make = (args) => ({
+          async run() {
+            if (failD1Writes && /INSERT\s+INTO\s+runs_public/i.test(query)) {
+              throw new Error("Simulated D1 outage");
+            }
+            const res = d1.prepare(query).run(...args);
+            return { ...res, meta: { changes: res.changes } };
+          },
+          async all() { return { results: d1.prepare(query).all(...args) }; },
+          async first() { return d1.prepare(query).get(...args); },
+        });
+        return { ...make([]), bind: (...args) => make(args) };
+      },
+    },
+    STORE: {
+      idFromName: () => state.id,
+      get: () => ({ fetch: (url, init) => serveRuns(state, doEnv, new Request(url, init)) }),
+    },
+  };
+  doEnv.STORE = env.STORE;
+  const post = (p, body) =>
+    routeRuns(
+      new Request(origin + "/try/runs/" + p, {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      env,
+      { id: owner, guest: false },
+      admit,
+    );
+  const getAnon = (p) =>
+    routeRuns(new Request(origin + "/try/runs/" + p, { method: "GET" }), env, null, admit);
+  const makeRallyRun = (runId, { tamper = false, forgedScore = false } = {}) => {
+    const s = new RunSession({
+      runId,
+      appId: "rally",
+      buildSha256: "rally-1",
+      seed: 42n,
+      settings: { hz: 60 },
+      guest: rallyGame,
+    });
+    s.start();
+    s.input({ direction: 1 });
+    s.tick({ interval: 16, mode: "play", now: s.header.startedAt + 16 });
+    s.end({ nowMs: s.header.startedAt + 32 });
+    const frames = structuredClone(s.frames);
+    if (tamper) frames.at(-1).stateHash = "b".repeat(64);
+    if (forgedScore) frames.at(-1).payload.app_result = { score: 100, metric: "points" };
+    const header = { ...s.header };
+    delete header.consent;
+    return { header, frames };
+  };
+  const makeUnregisteredRun = (runId) => {
+    const startedAt = 1700000000000;
+    const settings = { hz: 60 };
+    const header = {
+      format: "id.run/v1",
+      runId,
+      appId: "unregistered-toy",
+      appVersion: "1",
+      buildSha256: "a".repeat(64),
+      modeRoot: "player",
+      seed: "7",
+      settings,
+      settingsHash: hashSettingsSync(settings),
+      startedAt,
+      participants: [{ seat: 1, playerId: owner }],
+      offline: false,
+    };
+    const frames = [
+      { seq: 1, kind: "start", dtMs: 0, nowMs: startedAt, seat: 1, offline: false, payload: {} },
+      { seq: 2, kind: "input", dtMs: 16, nowMs: startedAt + 16, seat: 1, offline: false, payload: { tap: 1 } },
+      { seq: 3, kind: "end", dtMs: 16, nowMs: startedAt + 32, seat: 1, offline: false, payload: { app_result: { score: 100, metric: "points" } } },
+    ];
+    return { header, frames };
+  };
+  const makeBricksRun = async (runId) => {
+    const s = new RunSession({
+      runId,
+      appId: "bricks",
+      appVersion: "1",
+      seed: 3n,
+      settings: { appVersion: "1" },
+      buildSha256,
+      modeRoot: "player",
+      startedAt: 1000,
+      participants: [{ seat: 1, playerId: "local" }],
+      guest: await WebWasmApp.fromModule(release.module, 3n, { buildSha256 }),
+    });
+    s.start();
+    s.input("d", { nowMs: 2000 });
+    s.end({ nowMs: 2500 });
+    const bundle = s.exportBundle();
+    delete bundle.header.consent;
+    delete bundle.frames.at(-1).payload.app_result;
+    return bundle;
+  };
+
+  // 1a. Forged app_result.{score:100, metric:"points"} on tampered rally -> null in D1 runs_public & response, unranked
+  const forgedTamperedRally = makeRallyRun("iter3-forged-tamper-01", { tamper: true, forgedScore: true });
+  await ok(post("start", forgedTamperedRally.header));
+  const ftRes = await (await ok(post("iter3-forged-tamper-01/frames", { frames: forgedTamperedRally.frames }))).json();
+  assert.equal(ftRes.ok, true);
+  assert.equal(ftRes.verified, false);
+  assert.equal(ftRes.verificationStatus, "diverged");
+  assert.equal(ftRes.score, null);
+  assert.equal(ftRes.run.score, null);
+  assert.equal(ftRes.run.metric, null);
+  const ftRow = d1.prepare("SELECT score, metric, status, replayed FROM runs_public WHERE run_id = ?").get("iter3-forged-tamper-01");
+  assert.equal(ftRow.score, null);
+  assert.equal(ftRow.metric, null);
+  assert.equal(ftRow.status, "ended");
+  assert.equal(ftRow.replayed, 0);
+  const ftAnon = await (await ok(getAnon("iter3-forged-tamper-01"))).json();
+  assert.equal(ftAnon.summary.score, null);
+  assert.equal(ftAnon.summary.metric, null);
+
+  // 1b. Forged app_result on rate-limited rally -> null in D1 runs_public & response, unranked
+  verifyRateCounts.set("runs-verify:" + owner, 30);
+  const forgedRlRally = makeRallyRun("iter3-forged-rl-01", { forgedScore: true });
+  await ok(post("start", forgedRlRally.header));
+  const frlRes = await (await ok(post("iter3-forged-rl-01/frames", { frames: forgedRlRally.frames }))).json();
+  assert.equal(frlRes.ok, true);
+  assert.equal(frlRes.verified, false);
+  assert.equal(frlRes.verificationStatus, "rate_limited");
+  assert.equal(frlRes.score, null);
+  assert.equal(frlRes.run.score, null);
+  assert.equal(frlRes.run.metric, null);
+  assert.equal(frlRes.syncState, "synced");
+  const frlRow = d1.prepare("SELECT score, metric, status, replayed FROM runs_public WHERE run_id = ?").get("iter3-forged-rl-01");
+  assert.equal(frlRow.score, null);
+  assert.equal(frlRow.metric, null);
+  assert.equal(frlRow.status, "ended");
+  assert.equal(frlRow.replayed, 0);
+  assert.deepEqual(await queryRunsPublicRank(env.GRAPH, { appId: "rally", settingsHash: forgedRlRally.header.settingsHash, score: 100 }), { rank: null, totalPlayers: 0 });
+  assert.equal(d1.prepare("SELECT COUNT(*) AS n FROM runs_public WHERE app_id = 'rally' AND score IS NOT NULL").get().n, 0);
+
+  // 4. Rate-limited scoreGame (bricks) -> syncState:'pending', stays out of runs_public
+  const rlBricks = await makeBricksRun("iter3-rl-bricks-01");
+  await ok(post("start", rlBricks.header));
+  const rlbRes = await (await ok(post("iter3-rl-bricks-01/frames", { frames: rlBricks.frames }))).json();
+  assert.equal(rlbRes.ok, true);
+  assert.equal(rlbRes.verified, false);
+  assert.equal(rlbRes.verificationStatus, "rate_limited");
+  assert.equal(rlbRes.score, null);
+  assert.equal(rlbRes.syncState, "pending");
+  assert.equal(d1.prepare("SELECT COUNT(*) AS n FROM runs_public WHERE run_id = ?").get("iter3-rl-bricks-01").n, 0);
+  verifyRateCounts.clear();
+
+  // 1c. Forged app_result on unregistered scoreless app -> null in DO mark_verified & D1 runs_public, unranked
+  const toy = makeUnregisteredRun("iter3-forged-toy-01");
+  await ok(post("start", toy.header));
+  const toyRes = await (await ok(post("iter3-forged-toy-01/frames", { frames: toy.frames }))).json();
+  assert.equal(toyRes.ok, true);
+  assert.equal(toyRes.verified, false);
+  assert.equal(toyRes.verificationStatus, "unverified_no_server_engine");
+  assert.equal(toyRes.score, null);
+  assert.equal(toyRes.run.score, null);
+  assert.equal(toyRes.run.metric, null);
+  const toyDoRow = doDb.prepare("SELECT score, metric FROM run_heads WHERE run_id = ?").get("iter3-forged-toy-01");
+  assert.equal(toyDoRow.score, null);
+  assert.equal(toyDoRow.metric, null);
+  const toyD1Row = d1.prepare("SELECT score, metric, status, replayed FROM runs_public WHERE run_id = ?").get("iter3-forged-toy-01");
+  assert.equal(toyD1Row.score, null);
+  assert.equal(toyD1Row.metric, null);
+  assert.deepEqual(await queryRunsPublicRank(env.GRAPH, { appId: "unregistered-toy", settingsHash: toy.header.settingsHash, score: 100 }), { rank: null, totalPlayers: 0 });
+  assert.equal(d1.prepare("SELECT COUNT(*) AS n FROM runs_public WHERE app_id = 'unregistered-toy' AND score IS NOT NULL").get().n, 0);
+
+  // 2. publishGraphRunAction throwing (env.GRAPH_BLOBS getter throws) during rally auto-verify AND manual /verify
+  throwGraphBlobs = true;
+  graphBlobThrowCount = 0;
+  const gbRally = makeRallyRun("iter3-graphblob-throw-01");
+  await ok(post("start", gbRally.header));
+  const gbEnd = await (await ok(post("iter3-graphblob-throw-01/frames", { frames: gbRally.frames }))).json();
+  assert.equal(gbEnd.ok, true);
+  assert.equal(gbEnd.verified, true);
+  assert.equal(gbEnd.run.replayed, true);
+  assert.equal(gbEnd.run.trust, "verified");
+  assert.equal(gbEnd.syncState, "synced");
+  assert.ok(graphBlobThrowCount >= 1, "expected publishGraphRunAction to hit throwing GRAPH_BLOBS getter during auto-verify");
+  const gbDoRow = doDb.prepare("SELECT replayed, trust FROM run_heads WHERE run_id = ?").get("iter3-graphblob-throw-01");
+  assert.equal(gbDoRow.replayed, 1);
+  assert.equal(gbDoRow.trust, "verified");
+
+  const throwsBeforeManual = graphBlobThrowCount;
+  const gbVerifyRes = await (await ok(post("iter3-graphblob-throw-01/verify", {}))).json();
+  assert.equal(gbVerifyRes.ok, true);
+  assert.equal(gbVerifyRes.verified, true);
+  assert.equal(gbVerifyRes.replayed, true);
+  assert.equal(gbVerifyRes.trust, "verified");
+  assert.ok(graphBlobThrowCount > throwsBeforeManual, "expected publishGraphRunAction to hit throwing GRAPH_BLOBS getter during manual /verify");
+  throwGraphBlobs = false;
+
+  // 3. Simulated D1 outage on syncPublicD1 during /start, non-final /frames, and duplicate final /frames
+  failD1Writes = true;
+  const outageRally = makeRallyRun("iter3-d1-outage-rally-01");
+  const outStart = await (await ok(post("start", outageRally.header))).json();
+  assert.equal(outStart.ok, true);
+  assert.equal(outStart.syncState, "pending");
+
+  const nonFinalFrames = outageRally.frames.slice(0, -1);
+  const outMid = await (await ok(post("iter3-d1-outage-rally-01/frames", { frames: nonFinalFrames }))).json();
+  assert.equal(outMid.ok, true);
+  assert.equal(outMid.syncState, "pending");
+
+  const finalFrame = outageRally.frames.slice(-1);
+  const outFinal = await (await ok(post("iter3-d1-outage-rally-01/frames", { frames: finalFrame }))).json();
+  assert.equal(outFinal.ok, true);
+  assert.equal(outFinal.verified, true);
+  assert.equal(outFinal.syncState, "pending");
+
+  const outDupFinal = await (await ok(post("iter3-d1-outage-rally-01/frames", { frames: finalFrame }))).json();
+  assert.equal(outDupFinal.ok, true);
+  assert.equal(outDupFinal.duplicate, true);
+  assert.equal(outDupFinal.syncState, "pending");
+
+  // Manual /verify intentionally keeps bestEffortSync: false so D1 outages surface loudly.
+  await assert.rejects(() => post("iter3-d1-outage-rally-01/verify", {}), /Simulated D1 outage/);
+  failD1Writes = false;
+
+  // 4. Iteration 4: Duplicate final /frames on verified bricks keeps syncState:'synced' and run.score === 30
+  const verBricks = await makeBricksRun("iter4-dup-verified-bricks-01");
+  await ok(post("start", verBricks.header));
+  const vbStartDupUnproved = await (await ok(post("start", verBricks.header))).json();
+  assert.equal(vbStartDupUnproved.ok, true);
+  assert.equal(vbStartDupUnproved.duplicate, true);
+  assert.equal(vbStartDupUnproved.syncState, "pending");
+  const vbNonFinal = verBricks.frames.slice(0, -1);
+  const vbFinal = verBricks.frames.slice(-1);
+  await ok(post("iter4-dup-verified-bricks-01/frames", { frames: vbNonFinal }));
+  const vbEnd = await (await ok(post("iter4-dup-verified-bricks-01/frames", { frames: vbFinal }))).json();
+  assert.equal(vbEnd.ok, true);
+  assert.equal(vbEnd.verified, true);
+  assert.equal(vbEnd.score, 30);
+  assert.equal(vbEnd.run.score, 30);
+  assert.equal(vbEnd.syncState, "synced");
+  const vbDup = await (await ok(post("iter4-dup-verified-bricks-01/frames", { frames: vbFinal }))).json();
+  assert.equal(vbDup.ok, true);
+  assert.equal(vbDup.duplicate, true);
+  assert.equal(vbDup.syncState, "synced");
+  assert.equal(vbDup.run.score, 30);
+  const vbStartDupVerified = await (await ok(post("start", verBricks.header))).json();
+  assert.equal(vbStartDupVerified.ok, true);
+  assert.equal(vbStartDupVerified.duplicate, true);
+  assert.equal(vbStartDupVerified.syncState, "synced");
+  assert.equal(vbStartDupVerified.run.score, 30);
+
+  // 5. Iteration 4: Unproved scoreGame (issuer_unavailable AND tampered divergent) returns syncState:'pending'
+  issuerEnabled = false;
+  const niBricks = await makeBricksRun("iter4-no-issuer-bricks-01");
+  await ok(post("start", niBricks.header));
+  const niEnd = await (await ok(post("iter4-no-issuer-bricks-01/frames", { frames: niBricks.frames }))).json();
+  assert.equal(niEnd.ok, true);
+  assert.equal(niEnd.verified, false);
+  assert.equal(niEnd.verificationStatus, "issuer_unavailable");
+  assert.equal(niEnd.syncState, "pending");
+  const niStartDup = await (await ok(post("start", niBricks.header))).json();
+  assert.equal(niStartDup.ok, true);
+  assert.equal(niStartDup.duplicate, true);
+  assert.equal(niStartDup.syncState, "pending");
+  issuerEnabled = true;
+
+  const divBricks = await makeBricksRun("iter4-divergent-bricks-01");
+  divBricks.frames.at(-1).stateHash = "c".repeat(64);
+  await ok(post("start", divBricks.header));
+  const divEnd = await (await ok(post("iter4-divergent-bricks-01/frames", { frames: divBricks.frames }))).json();
+  assert.equal(divEnd.ok, true);
+  assert.equal(divEnd.verified, false);
+  assert.equal(divEnd.verificationStatus, "divergent");
+  assert.equal(divEnd.score, null);
+  assert.equal(divEnd.run.score, null);
+  assert.equal(divEnd.syncState, "pending");
+  const divStartDup = await (await ok(post("start", divBricks.header))).json();
+  assert.equal(divStartDup.ok, true);
+  assert.equal(divStartDup.duplicate, true);
+  assert.equal(divStartDup.syncState, "pending");
+
+  // 6. Iteration 4: Cross-owner D1 conflict on /frames and /verify reports syncState:'pending', never 'synced'
+  const otherOwner = "u-" + "f".repeat(64);
+  const seedOtherOwnerRow = (runId, appId, settingsHash, startedAt) => {
+    d1.prepare(`
+      INSERT INTO runs_public(
+        run_id, owner, app_id, app_version, build_sha256, mode_root, world_id, cabinet_id, instance_id,
+        seed, settings_hash, started_at, ended_at, status, frame_count, total_bytes, ticks, rounds,
+        offline, next_tick_assisted, settings_changed, restarted, trust, replayed, score, metric,
+        final_state_hash, graph_action_id, header_json, updated_at
+      ) VALUES(?,?,?,?,?,?,NULL,NULL,NULL,?,?,?,NULL,'active',0,0,0,1,0,0,0,0,'self_reported',0,NULL,NULL,NULL,NULL,'{}',?)
+    `).run(runId, otherOwner, appId, "1", appId === "rally" ? "rally-1" : buildSha256, "player", "1", settingsHash, startedAt, startedAt);
+  };
+
+  // 6a. Cross-owner conflict on rally /start (dup), /frames (non-final, auto-verify final), and /verify
+  const conflictRally = makeRallyRun("iter4-conflict-rally-01");
+  // /start inserts the rally row into runs_public; reassign its owner to simulate a cross-owner D1 conflict on subsequent syncs.
+  await ok(post("start", conflictRally.header));
+  d1.prepare("UPDATE runs_public SET owner = ? WHERE run_id = ?").run(otherOwner, "iter4-conflict-rally-01");
+  const crStartDup = await post("start", conflictRally.header);
+  assert.equal(crStartDup.status, 409);
+  const crMid = await (await ok(post("iter4-conflict-rally-01/frames", { frames: conflictRally.frames.slice(0, -1) }))).json();
+  assert.equal(crMid.ok, true);
+  assert.equal(crMid.syncState, "pending");
+  const crEnd = await (await ok(post("iter4-conflict-rally-01/frames", { frames: conflictRally.frames.slice(-1) }))).json();
+  assert.equal(crEnd.ok, true);
+  assert.equal(crEnd.verified, true);
+  assert.equal(crEnd.syncState, "pending");
+  const crVer = await (await ok(post("iter4-conflict-rally-01/verify", {}))).json();
+  assert.equal(crVer.ok, true);
+  assert.equal(crVer.verified, true);
+  assert.equal(crVer.syncState, "pending");
+
+  // 6b. Cross-owner conflict on bricks /verify and duplicate final /frames (both D1 conflict and D1 outage)
+  const conflictBricks = await makeBricksRun("iter4-conflict-bricks-01");
+  await ok(post("start", conflictBricks.header));
+  seedOtherOwnerRow("iter4-conflict-bricks-01", "bricks", conflictBricks.header.settingsHash, conflictBricks.header.startedAt);
+  const cbEnd = await (await ok(post("iter4-conflict-bricks-01/frames", { frames: conflictBricks.frames }))).json();
+  assert.equal(cbEnd.ok, true);
+  assert.equal(cbEnd.verified, true);
+  assert.equal(cbEnd.syncState, "pending");
+  const cbDupConflict = await (await ok(post("iter4-conflict-bricks-01/frames", { frames: conflictBricks.frames }))).json();
+  assert.equal(cbDupConflict.ok, true);
+  assert.equal(cbDupConflict.duplicate, true);
+  assert.equal(cbDupConflict.syncState, "pending");
+  assert.equal(d1.prepare("SELECT owner FROM runs_public WHERE run_id = ?").get("iter4-conflict-bricks-01").owner, otherOwner);
+  failD1Writes = true;
+  const cbDupOutage = await (await ok(post("iter4-conflict-bricks-01/frames", { frames: conflictBricks.frames }))).json();
+  failD1Writes = false;
+  assert.equal(cbDupOutage.ok, true);
+  assert.equal(cbDupOutage.duplicate, true);
+  assert.equal(cbDupOutage.syncState, "pending");
+  assert.equal(d1.prepare("SELECT owner FROM runs_public WHERE run_id = ?").get("iter4-conflict-bricks-01").owner, otherOwner);
+  const cbVer = await (await ok(post("iter4-conflict-bricks-01/verify", {}))).json();
+  assert.equal(cbVer.ok, true);
+  assert.equal(cbVer.verified, true);
+  assert.equal(cbVer.syncState, "pending");
+});
+
+
 

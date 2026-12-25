@@ -193,6 +193,100 @@ Backoff := {}.{
             }
         }
     }
+
+    ## True when every scheduled retry uses the same delay (including immediate
+    ## policies and policies whose initial delay is already at or above ceiling).
+    is_fixed : Policy -> Bool
+    is_fixed = |policy| policy.initial == 0 or policy.initial >= policy.ceiling
+
+    ## Return the delay of the final scheduled attempt, or `Err(Exhausted)` when `retries == 0`.
+    last_delay : Policy -> Try(U64, [Exhausted])
+    last_delay = |policy| {
+        if policy.retries == 0 { Err(Exhausted) }
+        else { delay_for(policy, policy.retries - 1) }
+    }
+
+    ## Materialize up to 64 remaining retry delays starting at `used` in attempt order.
+    remaining_schedule : Policy, U64 -> Try(List(U64), [TooManyRetries])
+    remaining_schedule = |policy, used| {
+        rem = remaining(policy, used)
+        if rem > 64 { Err(TooManyRetries) }
+        else { Ok(build_schedule(policy.initial, policy.ceiling, policy.retries, used, List.with_capacity(rem))) }
+    }
+
+    ## Return the inclusive `[min, max]` range produced by `with_jitter(delay, _, max_jitter_pct)`.
+    jitter_bounds : U64, U64 -> { min : U64, max : U64 }
+    jitter_bounds = |delay, max_jitter_pct| {
+        pct = if max_jitter_pct > 100 { 100 } else { max_jitter_pct }
+        spread = (delay / 100) * pct + ((delay % 100) * pct) / 100
+        { min: delay - spread, max: delay }
+    }
+
+    ## Return the inclusive `[min, max]` range produced by `with_equal_jitter(delay, _)`.
+    equal_jitter_bounds : U64 -> { min : U64, max : U64 }
+    equal_jitter_bounds = |delay| { min: delay / 2, max: delay }
+
+    ## True when every scheduled retry in `policy` fits within total wait `budget`.
+    can_finish_within : Policy, U64 -> Bool
+    can_finish_within = |policy, budget| attempts_within(policy, budget) == policy.retries
+
+    ## Count how many remaining retries starting at `used` fit within total wait `budget`.
+    remaining_attempts_within : Policy, U64, U64 -> U64
+    remaining_attempts_within = |policy, used, budget| {
+        if used >= policy.retries {
+            0
+        } else {
+            count_within(policy.initial, policy.ceiling, policy.retries, used, budget) - used
+        }
+    }
+
+    ## Increase `policy.retries` by `extra`, saturating at U64 max on overflow.
+    add_retries : Policy, U64 -> Policy
+    add_retries = |policy, extra| {
+        retries = if extra > 18446744073709551615 - policy.retries {
+            18446744073709551615
+        } else {
+            policy.retries + extra
+        }
+        { initial: policy.initial, ceiling: policy.ceiling, retries }
+    }
+
+    ## Return a copy of `policy` with an updated `initial` delay.
+    with_initial : Policy, U64 -> Policy
+    with_initial = |policy, initial| {
+        initial,
+        ceiling: policy.ceiling,
+        retries: policy.retries,
+    }
+
+    ## Return a copy of `policy` with an updated `ceiling` delay.
+    with_ceiling : Policy, U64 -> Policy
+    with_ceiling = |policy, ceiling| {
+        initial: policy.initial,
+        ceiling,
+        retries: policy.retries,
+    }
+
+    ## Decrease `policy.retries` by `drop`, saturating at zero.
+    sub_retries : Policy, U64 -> Policy
+    sub_retries = |policy, drop| {
+        retries = if drop >= policy.retries { 0 } else { policy.retries - drop }
+        { initial: policy.initial, ceiling: policy.ceiling, retries }
+    }
+
+    ## Retry-count progress in permille (`0..1000`) without U64 overflow.
+    ## Returns `1000` when `policy.retries == 0` or `used >= policy.retries`.
+    progress_permille : Policy, U64 -> U64
+    progress_permille = |policy, used| {
+        if policy.retries == 0 or used >= policy.retries {
+            1000
+        } else if used <= 18446744073709551615 / 1000 {
+            (used * 1000) / policy.retries
+        } else {
+            q = used / (policy.retries / 1000)
+            if q > 1000 { 1000 } else { q }
+        }
+    }
 }
 
 sat_mul : U64, U64 -> U64
@@ -367,3 +461,66 @@ expect Backoff.with_decorrelated_jitter({ initial: 10, ceiling: 100, retries: 4 
 expect Backoff.with_decorrelated_jitter({ initial: 10, ceiling: 100, retries: 4 }, 50, 90) == 100
 expect Backoff.with_decorrelated_jitter({ initial: 10, ceiling: 100, retries: 4 }, 0, 20) == 30
 expect Backoff.with_decorrelated_jitter({ initial: 10, ceiling: 18446744073709551615, retries: 4 }, 18446744073709551615, 0) == 10
+expect Backoff.is_fixed(Backoff.none)
+expect Backoff.is_fixed(Backoff.fixed(25, 3))
+expect Backoff.is_fixed({ initial: 50, ceiling: 20, retries: 3 })
+expect !Backoff.is_fixed({ initial: 5, ceiling: 19, retries: 4 })
+expect Backoff.last_delay(Backoff.none) == Err(Exhausted)
+expect Backoff.last_delay({ initial: 5, ceiling: 19, retries: 4 }) == Ok(19)
+expect Backoff.last_delay({ initial: 5, ceiling: 100, retries: 2 }) == Ok(10)
+expect Backoff.remaining_schedule({ initial: 5, ceiling: 19, retries: 4 }, 1) == Ok([10, 19, 19])
+expect Backoff.remaining_schedule({ initial: 5, ceiling: 19, retries: 4 }, 4) == Ok([])
+expect Backoff.remaining_schedule({ initial: 5, ceiling: 19, retries: 100 }, 35) == Err(TooManyRetries)
+expect match Backoff.remaining_schedule({ initial: 5, ceiling: 19, retries: 100 }, 36) {
+    Ok(items) => List.len(items) == 64
+    Err(_) => Bool.False
+}
+expect {
+    b0 = Backoff.jitter_bounds(100, 0)
+    b20 = Backoff.jitter_bounds(100, 20)
+    b_clamped = Backoff.jitter_bounds(100, 150)
+    b_max = Backoff.jitter_bounds(18446744073709551615, 100)
+    b0.min == 100 and b0.max == 100
+        and b20.min == 80 and b20.max == 100
+        and b_clamped.min == 0 and b_clamped.max == 100
+        and b_max.min == 0 and b_max.max == 18446744073709551615
+}
+expect {
+    b0 = Backoff.equal_jitter_bounds(0)
+    b100 = Backoff.equal_jitter_bounds(100)
+    b101 = Backoff.equal_jitter_bounds(101)
+    b0.min == 0 and b0.max == 0
+        and b100.min == 50 and b100.max == 100
+        and b101.min == 50 and b101.max == 101
+}
+expect Backoff.can_finish_within(Backoff.none, 0)
+expect Backoff.can_finish_within({ initial: 5, ceiling: 19, retries: 4 }, 53)
+expect !Backoff.can_finish_within({ initial: 5, ceiling: 19, retries: 4 }, 52)
+expect Backoff.remaining_attempts_within({ initial: 5, ceiling: 19, retries: 4 }, 1, 9) == 0
+expect Backoff.remaining_attempts_within({ initial: 5, ceiling: 19, retries: 4 }, 1, 29) == 2
+expect Backoff.remaining_attempts_within({ initial: 5, ceiling: 19, retries: 4 }, 2, 1000) == 2
+expect Backoff.remaining_attempts_within({ initial: 5, ceiling: 19, retries: 4 }, 4, 100) == 0
+expect {
+    p1 = Backoff.add_retries({ initial: 5, ceiling: 19, retries: 4 }, 3)
+    p2 = Backoff.add_retries({ initial: 5, ceiling: 19, retries: 18446744073709551610 }, 10)
+    p1.initial == 5 and p1.ceiling == 19 and p1.retries == 7
+        and p2.retries == 18446744073709551615
+}
+
+expect {
+    base = { initial: 5, ceiling: 19, retries: 4 }
+    p_init = Backoff.with_initial(base, 12)
+    p_ceil = Backoff.with_ceiling(base, 40)
+    p_sub = Backoff.sub_retries(base, 2)
+    p_zero = Backoff.sub_retries(base, 99)
+    p_init.initial == 12 and p_init.ceiling == 19 and p_init.retries == 4
+        and p_ceil.initial == 5 and p_ceil.ceiling == 40 and p_ceil.retries == 4
+        and p_sub.retries == 2
+        and p_zero.retries == 0
+}
+expect Backoff.progress_permille(Backoff.none, 0) == 1000
+expect Backoff.progress_permille({ initial: 5, ceiling: 19, retries: 4 }, 0) == 0
+expect Backoff.progress_permille({ initial: 5, ceiling: 19, retries: 4 }, 1) == 250
+expect Backoff.progress_permille({ initial: 5, ceiling: 19, retries: 4 }, 4) == 1000
+expect Backoff.progress_permille({ initial: 5, ceiling: 19, retries: 4 }, 10) == 1000
+expect Backoff.progress_permille({ initial: 1, ceiling: 10, retries: 10000000000000000000 }, 5000000000000000000) == 500

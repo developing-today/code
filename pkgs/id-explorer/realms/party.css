@@ -1,5 +1,8 @@
 #privateWorld,
 #publicRealm {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   color: var(--mint);
   border: 1px solid #37585d;
   background: #102830;
@@ -8,11 +11,14 @@
   border-radius: 8px;
   font-size: 14px;
   font-weight: 650;
+  touch-action: manipulation;
 }
 #partyPanel {
   background: linear-gradient(115deg, #102838, #101b2b 76%);
   border: 1px solid #375965;
   margin-bottom: 12px;
+  padding-left: max(12px, env(safe-area-inset-left, 0px));
+  padding-right: max(12px, env(safe-area-inset-right, 0px));
 }
 #partyPanel p {
   max-width: 75ch;

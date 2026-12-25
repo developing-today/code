@@ -680,8 +680,9 @@ pub fn check_transcript(contract: &ShellContract, text: &str) -> anyhow::Result<
             continue;
         }
         let entry: TranscriptLine =
-            id_core::json_unique::from_slice_without_duplicate_keys(line.as_bytes())
-                .map_err(|error| anyhow::anyhow!("transcript line {}: {error}", number.saturating_add(1)))?;
+            id_core::json_unique::from_slice_without_duplicate_keys(line.as_bytes()).map_err(
+                |error| anyhow::anyhow!("transcript line {}: {error}", number.saturating_add(1)),
+            )?;
         match entry.from {
             Side::Client => check.client(&entry.frame),
             Side::Server => check.server(&entry.frame),

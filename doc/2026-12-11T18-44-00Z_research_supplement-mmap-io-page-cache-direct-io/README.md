@@ -54,3 +54,8 @@ SQLite supports optional memory-mapped reads (`PRAGMA mmap_size`) strictly for r
 3. [Linux Programmer's Manual: mmap(2)](https://man7.org/linux/man-pages/man2/mmap.2.html)
 4. [Linux Programmer's Manual: madvise(2)](https://man7.org/linux/man-pages/man2/madvise.2.html)
 5. [SQLite Memory-Mapped I/O Documentation](https://www.sqlite.org/mmap.html)
+| I/O Strategy | Crash / WAL Control | I/O Error Handling | Multi-Core Scaling (> RAM) | Best Fit in ID |
+| --- | --- | --- | --- | --- |
+| Writable `mmap` | Poor (unless CoW like LMDB) | `SIGBUS` signal | Degrades (TLB shootdowns) | Avoid for mutable journals |
+| Read-only `mmap` (immutable files) | N/A (immutable) | `SIGBUS` on disk error | Fast when hot in RAM | Immutable content-addressed index segments |
+| Explicit `pread`/`pwrite` + buffer pool | Full WAL ordering | Normal `Result<_, io::Error>` | Predictable, no TLB thrash | Primary mutable journals and WAL writes |

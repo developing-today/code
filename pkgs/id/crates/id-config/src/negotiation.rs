@@ -908,7 +908,10 @@ mod tests {
         assert!(!policy.is_allowlisted(&v19));
         assert!(policy.meets_floor(&v20));
         assert!(!policy.meets_floor(&v19));
-        assert_eq!(policy.capability_class("sig"), Some(CapabilityClass::Required));
+        assert_eq!(
+            policy.capability_class("sig"),
+            Some(CapabilityClass::Required)
+        );
         assert_eq!(
             policy.capability_class("compression"),
             Some(CapabilityClass::Optional)
@@ -961,7 +964,10 @@ mod tests {
 
         assert_eq!(NegotiationError::SessionClosed.code(), "session_closed");
         assert!(NegotiationError::SessionClosed.is_pre_evaluation_rejection());
-        assert_eq!(NegotiationError::NoCommonVersion.code(), "no_common_version");
+        assert_eq!(
+            NegotiationError::NoCommonVersion.code(),
+            "no_common_version"
+        );
         assert!(!NegotiationError::NoCommonVersion.is_downgrade());
     }
 }

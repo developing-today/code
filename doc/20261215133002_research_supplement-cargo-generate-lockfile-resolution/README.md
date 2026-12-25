@@ -38,3 +38,9 @@ Cargo's standard lockfile and network guards interact strictly with `cargo gener
 
 - Never run bare `cargo generate-lockfile` on an already-locked workspace unless a full compatible refresh of every crate is intended.
 - In air-gapped or reproducible build validation, pair `--frozen` with cached vendor/registry indices to detect undeclared manifest edits early.
+| Flag | Role |
+| --- | --- |
+| `--manifest-path <PATH>` | Target a specific `Cargo.toml` outside the current working directory. |
+| `--ignore-rust-version` | Bypass `package.rust-version` (MSRV) checks during dependency resolution. |
+| `--config KEY=VALUE` | Override Cargo configuration values for a single invocation without editing `.cargo/config.toml`. |
+| `+toolchain` | Select an explicit rustup toolchain for resolver version parity. |

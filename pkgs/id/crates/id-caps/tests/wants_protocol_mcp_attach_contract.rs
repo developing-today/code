@@ -144,9 +144,7 @@ fn detach_refusals_and_non_removable_config_protection_fail_closed() -> Result<(
         reg.detach("mcp:unknown"),
         Err(McpDetachRefusal::NotAttached)
     );
-    assert!(
-        format!("{}", McpDetachRefusal::NotAttached).contains("no MCP is attached")
-    );
+    assert!(format!("{}", McpDetachRefusal::NotAttached).contains("no MCP is attached"));
 
     reg.attach(["mcp:cfg"], AttachOrigin::Config, &PrefixResolver);
     reg.attach(["mcp:rt"], AttachOrigin::AdminRuntime, &PrefixResolver);

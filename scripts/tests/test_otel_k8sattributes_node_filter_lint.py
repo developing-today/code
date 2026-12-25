@@ -56,9 +56,7 @@ class K8sAttributesNodeFilterLintTests(unittest.TestCase):
         self.assertEqual(len(findings), 1)
 
     def test_both_node_sources_are_flagged(self):
-        processor = {
-            "filter": {"node": "node-a", "node_from_env_var": "K8S_NODE_NAME"}
-        }
+        processor = {"filter": {"node": "node-a", "node_from_env_var": "K8S_NODE_NAME"}}
         findings = lint.validate_config(config(processor))
         self.assertTrue(any("choose one node source" in f for f in findings))
 

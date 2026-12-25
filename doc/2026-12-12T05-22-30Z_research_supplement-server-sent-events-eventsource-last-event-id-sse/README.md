@@ -49,3 +49,9 @@ Primary references:
 3. **Tune `retry:` Dynamically on Overload**: Emit a larger `retry:` interval (e.g.,
    5000-15000 ms) before graceful shutdown or under shedding so reconnecting clients do
    not stampede the server.
+| Protocol Element | Behavior | Operational Detail |
+| --- | --- | --- |
+| **Directionality** | Strictly one-way (server -> client over HTTP) | Pair with standard HTTP `POST`/`PATCH` for client-to-server commands |
+| **`id:` Field & `Last-Event-ID`** | Sets the `EventSource` object's last event ID value | Automatically sent by the browser on reconnect so the server can replay missed events |
+| **`retry:` Field** | Reconnection wait time in milliseconds (must be an integer; non-integers are ignored) | Allows the server to dynamically tune client reconnect backoff under load |
+| **Unknown Fields / Comments** | Unknown field names are ignored; `:` comment lines act as keep-alives | Periodic comment heartbeats prevent idle NAT/proxy connection drops |

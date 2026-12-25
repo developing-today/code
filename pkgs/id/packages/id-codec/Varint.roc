@@ -160,6 +160,73 @@ Varint := {}.{
     count_list : List(U8) -> Try(U64, Failure)
     count_list = |bytes| count_list_next(bytes, 0, 0)
 
+
+    ## Map a signed 64-bit integer to its canonical ZigZag unsigned representation.
+    zigzag_encode : I64 -> U64
+    zigzag_encode = |value| {
+        if value < 0 { I64.to_u64_wrap(-(value + 1)) * 2 + 1 }
+        else { I64.to_u64_wrap(value) * 2 }
+    }
+
+    ## Recover a signed 64-bit integer from its ZigZag unsigned representation.
+    zigzag_decode : U64 -> I64
+    zigzag_decode = |encoded| {
+        half = U64.to_i64_wrap(encoded / 2)
+        if encoded % 2 == 0 { half } else { -half - 1 }
+    }
+
+    ## Exact encoded byte length of `encode_bytes_framed(payload)` without allocating.
+    encoded_bytes_framed_len : List(U8) -> U64
+    encoded_bytes_framed_len = |payload| {
+        len = List.len(payload)
+        encoded_len(len) + len
+    }
+
+    ## Exact encoded byte length of `encode_str_framed(text)` without allocating a framed buffer.
+    encoded_str_framed_len : Str -> U64
+    encoded_str_framed_len = |text| {
+        len = List.len(Str.to_utf8(text))
+        encoded_len(len) + len
+    }
+
+    ## True when `bytes` decodes cleanly as a contiguous buffer of canonical unsigned varints.
+    is_valid_list : List(U8) -> Bool
+    is_valid_list = |bytes| match count_list(bytes) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+
+    ## Advance past one canonical varint starting at `offset`, returning the next byte offset.
+    skip_prefix_at : List(U8), U64 -> Try(U64, Failure)
+    skip_prefix_at = |bytes, offset| match decode_prefix_at(bytes, offset) {
+        Err(reason) => Err(reason)
+        Ok(item) => Ok(offset + item.consumed)
+    }
+
+    ## Decode one standalone length-delimited byte frame, rejecting trailing bytes.
+    decode_bytes_framed_exact : List(U8) -> Try(List(U8), ExactFailure)
+    decode_bytes_framed_exact = |buffer| match decode_bytes_framed(buffer) {
+        Err(reason) => Err(ExactFailure.Prefix(reason))
+        Ok(frame) => if frame.consumed == List.len(buffer) { Ok(frame.bytes) }
+            else { Err(ExactFailure.TrailingBytes) }
+    }
+
+    ## Decode one standalone length-delimited UTF-8 string frame, rejecting trailing bytes.
+    decode_str_framed_exact : List(U8) -> Try(Str, [Frame(ExactFailure), BadUtf8])
+    decode_str_framed_exact = |buffer| match decode_bytes_framed_exact(buffer) {
+        Err(reason) => Err(Frame(reason))
+        Ok(bytes) => match Str.from_utf8(bytes) {
+            Ok(text) => Ok(text)
+            Err(_) => Err(BadUtf8)
+        }
+    }
+
+    ## True when `bytes` encodes exactly one canonical unsigned varint with no trailing bytes.
+    is_canonical_exact : List(U8) -> Bool
+    is_canonical_exact = |bytes| match decode_exact(bytes) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
 }
 
 encoded_len_next : U64, U64 -> U64
@@ -294,3 +361,27 @@ expect match Varint.count_list(Varint.encode_list([0, 300, 16384])) {
     Err(_) => Bool.False
 }
 expect (match Varint.count_list([128]) { Err(Varint.Failure.Truncated) => Bool.True, _ => Bool.False })
+expect Varint.zigzag_encode(0) == 0
+expect Varint.zigzag_encode(-1) == 1
+expect Varint.zigzag_encode(1) == 2
+expect Varint.zigzag_encode(-2) == 3
+expect Varint.zigzag_decode(Varint.zigzag_encode(9223372036854775807)) == 9223372036854775807
+expect Varint.zigzag_decode(Varint.zigzag_encode(-9223372036854775808)) == -9223372036854775808
+expect Varint.encoded_bytes_framed_len([10, 20, 30]) == List.len(Varint.encode_bytes_framed([10, 20, 30]))
+expect Varint.encoded_bytes_framed_len([]) == 1
+expect Varint.encoded_str_framed_len("hello") == List.len(Varint.encode_str_framed("hello"))
+expect Varint.encoded_str_framed_len("") == 1
+expect Varint.is_valid_list([])
+expect Varint.is_valid_list(Varint.encode_list([0, 300, 16384]))
+expect !Varint.is_valid_list([128])
+expect !Varint.is_valid_list([128, 0])
+expect (match Varint.skip_prefix_at(Varint.encode_list([0, 300, 16384]), 1) { Ok(n) => n == 3, _ => Bool.False })
+expect (match Varint.skip_prefix_at([1], 1) { Err(Varint.Failure.Truncated) => Bool.True, _ => Bool.False })
+expect (match Varint.decode_bytes_framed_exact(Varint.encode_bytes_framed([10, 20])) { Ok(bytes) => bytes == [10, 20], _ => Bool.False })
+expect (match Varint.decode_bytes_framed_exact([1, 10, 99]) { Err(Varint.ExactFailure.TrailingBytes) => Bool.True, _ => Bool.False })
+expect (match Varint.decode_str_framed_exact(Varint.encode_str_framed("roc")) { Ok(text) => text == "roc", _ => Bool.False })
+expect (match Varint.decode_str_framed_exact([1, 65, 66]) { Err(Frame(Varint.ExactFailure.TrailingBytes)) => Bool.True, _ => Bool.False })
+expect (match Varint.decode_str_framed_exact([1, 255]) { Err(BadUtf8) => Bool.True, _ => Bool.False })
+expect Varint.is_canonical_exact(Varint.encode(300))
+expect !Varint.is_canonical_exact([128, 0])
+expect !Varint.is_canonical_exact([1, 2])

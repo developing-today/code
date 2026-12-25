@@ -78,9 +78,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 4000, "Work out a race pace with pace followed by a finish time and distance in kilometres. ${help} ${workspace_help}", { reset: init, example, apply })
 
@@ -105,22 +102,22 @@ apply = |model, words| match try_workspace(model, words) {
 
 parse_pace_cmd : List(Str) -> Try(PaceParams, Str)
 parse_pace_cmd = |words| {
-    if arg(words, 0) == "pace" and List.len(words) == 3 {
-        match parse_time(arg(words, 1)) {
+    if Commands.arg(words, 0) == "pace" and List.len(words) == 3 {
+        match parse_time(Commands.arg(words, 1)) {
             Ok(secs) =>
-                match parse_km(arg(words, 2)) {
+                match parse_km(Commands.arg(words, 2)) {
                     Ok(km) => Ok({ secs, km, label: "pace", message: "Splits below." })
                     Err(_) => Err("Enter a whole distance in kilometres from 1 to 200 after the finish time.")
                 }
 
             Err(_) => Err("Enter a finish time as minutes:seconds (50:00) or hours:minutes:seconds (1:30:00).")
         }
-    } else if arg(words, 0) == "predict" and List.len(words) == 4 {
-        match parse_time(arg(words, 1)) {
+    } else if Commands.arg(words, 0) == "predict" and List.len(words) == 4 {
+        match parse_time(Commands.arg(words, 1)) {
             Ok(secs) =>
-                match parse_km(arg(words, 2)) {
+                match parse_km(Commands.arg(words, 2)) {
                     Ok(from_km) =>
-                        match parse_km(arg(words, 3)) {
+                        match parse_km(Commands.arg(words, 3)) {
                             Ok(to_km) => Ok({ secs: secs * to_km / from_km, km: to_km, label: "predict", message: "Even-pace prediction below." })
                             Err(_) => Err("Enter a whole target distance in kilometres from 1 to 200.")
                         }

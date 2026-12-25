@@ -83,19 +83,13 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "${help} ${workspace_help}", { reset: init, example, apply })
-
-pair : U64 -> Str
-pair = |n| RocText.zero_pad(n, 2)
 
 hundredths : U64 -> Str
 hundredths = |n| {
     units = n / 100
-    "${units.to_str()}.${pair(n % 100)}"
+    "${units.to_str()}.${RocText.zero_pad(n % 100, 2)}"
 }
 
 init : U64 -> Model
@@ -122,12 +116,12 @@ apply = |model, words| match try_workspace(model, words) {
 
 parse_dough : List(Str) -> Try(DoughParams, Str)
 parse_dough = |words| {
-    flour = Portions.amount(arg(words, 1), 0)
-    water = Portions.amount(arg(words, 2), 0)
-    starter = Portions.amount(arg(words, 3), 0)
-    starter_hydration = Portions.amount(arg(words, 4), 0)
-    target = Portions.amount(arg(words, 5), 0)
-    if arg(words, 0) != "dough" or List.len(words) != 6 {
+    flour = Portions.amount(Commands.arg(words, 1), 0)
+    water = Portions.amount(Commands.arg(words, 2), 0)
+    starter = Portions.amount(Commands.arg(words, 3), 0)
+    starter_hydration = Portions.amount(Commands.arg(words, 4), 0)
+    target = Portions.amount(Commands.arg(words, 5), 0)
+    if Commands.arg(words, 0) != "dough" or List.len(words) != 6 {
         Err(help)
     } else if flour == 0 or flour > 99999 {
         Err("Enter flour from 1 to 99999 grams.")

@@ -48,3 +48,8 @@ The OpenTelemetry Collector Contrib `syslogreceiver` ingests syslog messages ove
 
 - OpenTelemetry Collector Contrib `syslogreceiver` README: https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/syslogreceiver/README.md
 - OpenTelemetry Collector Contrib `syslogexporter` README: https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/exporter/syslogexporter/README.md
+| `protocol` | Wire Standard | Timestamp & Header Notes |
+| --- | --- | --- |
+| `rfc5424` | RFC 5424 (Syslog Protocol) | Parses PRI, version, RFC 3339 timestamp, hostname, app-name, procid, msgid, structured data (`[sd-id k="v"]`), and message body. |
+| `rfc3164` | RFC 3164 (BSD Syslog) | Legacy `Mmm dd hh:mm:ss` timestamp lacks a timezone; `location` (IANA TZ, default `UTC`) supplies the zone. Optional `allow_rfc3339_timestamp` and `allow_second_fractions` relax parsing for hybrid emitters. |
+| `none` | Experimental pass-through | Keeps message payload raw in the body while still applying transport framing (such as octet counting) and decoding a leading PRI header (e.g., `<34>`) when present. |

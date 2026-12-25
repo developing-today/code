@@ -57,9 +57,6 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Use 1 to 100 people and a whole tip percent. Omit currency and percent signs. ${help} ${workspace_help}", { reset: init, example, apply: run_words })
 
@@ -101,10 +98,10 @@ example = |model| apply(model, ["split", "42.50", "3", "18"])
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    cents = Portions.amount(arg(words, 1), 2)
-    people = Portions.amount(arg(words, 2), 0)
-    percent = Portions.amount(arg(words, 3), 0)
-    if arg(words, 0) != "split" or List.len(words) != 4 {
+    cents = Portions.amount(Commands.arg(words, 1), 2)
+    people = Portions.amount(Commands.arg(words, 2), 0)
+    percent = Portions.amount(Commands.arg(words, 3), 0)
+    if Commands.arg(words, 0) != "split" or List.len(words) != 4 {
         { ..model, ok: Bool.False, message: "Try split 42.50 3 18 for three people and an 18% tip." }
     } else if cents == Portions.invalid {
         { ..model, ok: Bool.False, message: "Enter a bill from 0 to 999999.99 with up to two decimal places." }
@@ -173,10 +170,10 @@ apply_domain_only = |model, text| {
         Ok({ cents: 0, people: 0, percent: 0, message: help, ok: Bool.True, workspace: model.workspace })
     } else {
         words = Str.split_on(text, " ")
-        cents = Portions.amount(arg(words, 1), 2)
-        people = Portions.amount(arg(words, 2), 0)
-        percent = Portions.amount(arg(words, 3), 0)
-        if arg(words, 0) != "split" or List.len(words) != 4 or cents == Portions.invalid or people < 1 or people > 100 or percent > 100 {
+        cents = Portions.amount(Commands.arg(words, 1), 2)
+        people = Portions.amount(Commands.arg(words, 2), 0)
+        percent = Portions.amount(Commands.arg(words, 3), 0)
+        if Commands.arg(words, 0) != "split" or List.len(words) != 4 or cents == Portions.invalid or people < 1 or people > 100 or percent > 100 {
             Err(BadState)
         } else {
             Ok({

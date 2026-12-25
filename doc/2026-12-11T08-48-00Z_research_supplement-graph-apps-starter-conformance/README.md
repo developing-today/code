@@ -59,3 +59,9 @@ Track F §1 proposes new app kinds that read and write graph entities outside th
 - **S4.** IANA Time Zone Database (TZDB): <https://www.iana.org/time-zones>
 - **S5.** Portable Game Notation (PGN) canonical move transcript overview: <https://en.wikipedia.org/wiki/Portable_Game_Notation>
 - **Repo primary:** `doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md` (§1, §2).
+| Precedent mechanism | Track F counterpart | Verdict for ID |
+| --- | --- | --- |
+| Exact decimal/rational math vs. IEEE 754 `libm` | §2.2 5-calculator conformance suite | **Steal** exact decimal/rational math for bit-exact cross-host replay |
+| RFC 5545 / 7986 `RRULE` + IANA TZDB version pin | §2.3 2-calendar conformance suite | **Steal** wall-clock + zone ID + explicit `tzdb_version` dependency pin |
+| PGN canonical move transcripts | §2.4 32-game conformance matrix | **Steal** pure deterministic move reducers with golden transcript vectors |
+| Scoped graph-predicate write manifests | §1 external-graph-manipulating apps | **Adapt** explicit predicate-scoped write caps + dry-run preview |

@@ -14,7 +14,7 @@ A solve scores 500, plus 25 for every shutter press under twice the shutter coun
 
 ## Platforms and build
 
-`app.toml` declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, web route `/window-tax`, `wasm_bundle = "web/window-tax-web.wasm"`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"`, and 29 inline `expect` tests in `game/Game.roc`.
+`app.toml` declares `id = "window-tax"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/window-tax` (`mode = "adapter"`), and all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/window-tax-web.wasm"`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"`, and 29 inline `expect` tests in `game/Game.roc`.
 
 Run these commands in the pinned ID build environment, starting in this app's directory:
 
@@ -24,3 +24,5 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Buttons/arrows move like WASD (`[^][<][v][>] [X shutter] [Z dot] [H hint] [Reset]`). Live score is 25 per satisfied row/column; `h` shutters one true room at a cost of three presses; `next` after a solve deals a new facade.

@@ -63,3 +63,14 @@ Track F §2.3 specifies a two-app Calendar conformance family (`cal-personal` an
 - **S8:** Interactive Fiction Technology Foundation, _Twine Official Site_ — <https://twinery.org/>
 - **S9:** Chris Klimas, _Twine 2 Source Repository_ — <https://github.com/klembot/twinejs>
 - **S10:** IETF, _RFC 5545: Internet Calendaring and Scheduling Core Object Specification (iCalendar)_ — <https://www.rfc-editor.org/info/rfc5545/>
+- **Five-tier User Level progression:** Users could move smoothly from *Browsing* -> *Typing* -> *Painting* -> *Authoring* -> *Scripting* (`HyperTalk`) without switching tools or recompiling a project (source S1).
+- **S1:** Wikipedia, *HyperCard* (architecture, message hierarchy, and user levels) — <https://en.wikipedia.org/wiki/HyperCard>
+- **S2:** Wikipedia, *OpenDoc* (compound document part architecture and Bento storage) — <https://en.wikipedia.org/wiki/OpenDoc>
+- **S3:** Wikipedia, *Croquet Project* (TeaTime replicated computation architecture) — <https://en.wikipedia.org/wiki/Croquet_Project>
+- **S4:** Croquet Corporation, *Croquet Official Repository* — <https://github.com/croquet/croquet>
+- **S5:** Graham Nelson, *Inform 7 Official Website* — <https://ganelson.github.io/inform-website/>
+- **S6:** Graham Nelson, *Inform 7 Source Repository* — <https://github.com/ganelson/inform>
+- **S7:** Andrew Plotkin, *Glk: A Portable Interface Standard for Interactive Fiction* — <https://www.eblong.com/zarf/glk/>
+- **S8:** Interactive Fiction Technology Foundation, *Twine Official Site* — <https://twinery.org/>
+- **S9:** Chris Klimas, *Twine 2 Source Repository* — <https://github.com/klembot/twinejs>
+- **S10:** IETF, *RFC 5545: Internet Calendaring and Scheduling Core Object Specification (iCalendar)* — <https://www.rfc-editor.org/info/rfc5545/>

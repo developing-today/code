@@ -43,3 +43,4 @@ RFC 7952's JSON encoding preserves RFC 7951 data node encoding unchanged and car
 ## 4. Verification Boundary
 
 This supplement is docs-only (`compiled_by_producer: false`). It summarizes RFC 7952 metadata annotation definitions and JSON encoding rules for configuration-protocol design without modifying repository code or claiming compiled verification.
+- **Primary Source**: IETF RFC 7952, *Defining and Using Metadata with YANG*, August 2016 (`https://www.rfc-editor.org/info/rfc7952/`)

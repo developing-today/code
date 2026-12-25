@@ -44,9 +44,7 @@ _POLICY_STMT = re.compile(
     re.IGNORECASE,
 )
 _GRANT_STMT = re.compile(r"\bgrant\s+([^;]*?)\s+to\s+([^;]+);", re.IGNORECASE)
-_ALLOW_ALL = re.compile(
-    r"\b(using|with\s+check)\s*\(\s*true\s*\)", re.IGNORECASE
-)
+_ALLOW_ALL = re.compile(r"\b(using|with\s+check)\s*\(\s*true\s*\)", re.IGNORECASE)
 _ELEVATED = ("bypassrls", "superuser", "replication")
 _RUNTIME_REQUIRED = ("nologin", "noinherit", "nobypassrls")
 
@@ -150,9 +148,7 @@ def audit_paths(paths):
             len(f["service_role_grants"]) for f in findings
         ),
         "runtime_defined": runtime_defined,
-        "runtime_membership": any(
-            f["runtime_membership"] for f in findings
-        ),
+        "runtime_membership": any(f["runtime_membership"] for f in findings),
     }
 
 

@@ -43,3 +43,8 @@ This supplement synthesizes IPv6 minimum link MTU, source-only fragmentation rul
 - [RFC 8200: Internet Protocol, Version 6 (IPv6) Specification -- RFC Editor](https://www.rfc-editor.org/info/rfc8200/)
 - [RFC 8504: IPv6 Node Requirements -- RFC Editor](https://www.rfc-editor.org/info/rfc8504/)
 - [RFC 8900: IP Fragmentation Considered Fragile -- RFC Editor](https://www.rfc-editor.org/info/rfc8900/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Silent IPv6 connection hangs ("PMTUD black holes") | Stateless firewalls blocking ICMPv6 Type 2 (`Packet Too Big`) messages | Always permit ICMPv6 `Packet Too Big` across firewalls/load balancers (with RFC 4443 rate limiting) and enable PLPMTUD/MSS clamping |
+| Dropped UDP/DNS-over-IPv6 responses | Sending >1280-byte IPv6 UDP datagrams across networks that drop IPv6 fragments | Cap unprobed IPv6 UDP datagram sizes at <=1280 octets (or use TCP / DPLPMTUD) per RFC 8900 |
+| IDS/firewall evasion via overlapping IPv6 fragments | Legacy reassembly engines accepting overlapping offsets | Enforce RFC 8200 silent discard of the entire datagram on any overlapping fragment |

@@ -61,6 +61,15 @@ export function parseOrderedListStart(raw: string | null): number {
 }
 
 /**
+ * Check only the content position immediately before the cursor. Copying
+ * `textContent.slice(0, parentOffset)` on every ArrowUp keypress made a
+ * long paragraph allocate and scan its full prefix just to test one char.
+ */
+export function isAtVisualLineStart(parent: Node, parentOffset: number): boolean {
+  return parentOffset === 0 || parent.textBetween(parentOffset - 1, parentOffset, "", "\n") === "\n";
+}
+
+/**
  * Read the Markdown list tightness mirrored by the rich editor schema.
  * Editor-authored DOM carries an explicit marker. Ordinary HTML has no
  * such marker, so paragraph-wrapped list items indicate a loose list.
@@ -976,10 +985,9 @@ export function initEditor(
         // Check if we're at the start of a visual line:
         // - parentOffset is 0 (start of block), OR
         // - character before cursor is a newline
-        const textBefore = $head.parent.textContent.slice(0, $head.parentOffset);
-        const isAtVisualLineStart = $head.parentOffset === 0 || textBefore.endsWith("\n");
+        const atVisualLineStart = isAtVisualLineStart($head.parent, $head.parentOffset);
 
-        if (isAtVisualLineStart) {
+        if (atVisualLineStart) {
           // Get current visual coordinates
           const coords = view.coordsAtPos($head.pos);
           const lineHeight = coords.bottom - coords.top;

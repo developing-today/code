@@ -186,6 +186,7 @@ async fn the_bridge_answers_a_live_form_and_the_host_accepts_it() {
                 RemoteSessionUpdate::FormStatus(status) => return status,
                 RemoteSessionUpdate::View(view) => surface = view.surface,
                 RemoteSessionUpdate::InputRefused(refusal) => panic!("refused: {refusal}"),
+                RemoteSessionUpdate::Event(_) => {}
             }
         }
     })
