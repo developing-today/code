@@ -1,0 +1,81 @@
+# Vircon32 platform declaration (Epic #31813, issue #31703).
+#
+# Written in the provider declaration format family (format_version = 1).
+# Clean-room host implementing a bounded 32-bit word-addressed CPU/GPU/Gamepad/
+# MemoryCard VM and V32-CART binary validator with zero proprietary BIOS or
+# third-party assets. Upstream ComputerSoftware (9b3f003acfa1) and
+# ConsoleSoftware (a1bb910e74b5) are BSD-3-Clause code / CC-BY-4.0 assets.
+
+format_version = 1
+kind = "platform"
+name = "vircon32"
+display_name = "Vircon32 virtual console (clean-room subset)"
+version = 1
+epoch = 1
+provenance = "host-attested-catalogue"
+
+companions = []
+
+[components.cpu]
+kind = "register-vm"
+word_bits = 32
+registers = 16
+instruction_step = true
+max_fuel_per_frame = 200000
+
+[components.memory]
+kind = "word-ram"
+bytes = 1048576
+words = 262144
+
+[components.display]
+kind = "framebuffer"
+width = 640
+height = 360
+bits_per_pixel = 32
+palette_colors = 0
+frame_rate_hz = 60
+
+[components.cartridge]
+kind = "rom"
+format = "v32"
+magic = "V32-CART"
+max_bytes = 4194304
+max_textures = 64
+max_sounds = 64
+
+[components.input]
+kind = "gamepad"
+players = 1
+buttons_per_pad = 10
+button_names = ["left", "right", "up", "down", "a", "b", "x", "y", "l", "r"]
+
+[components.audio]
+kind = "tone"
+channels = 16
+mode = "muted-metadata-ring"
+
+[components.storage]
+kind = "memory-card"
+bytes = 65536
+isolation = "per-rom-sha256"
+
+[capabilities]
+required = [
+  "display.framebuffer",
+  "input.gamepad",
+  "program.rom",
+  "step.instruction",
+]
+optional = [
+  "audio.tone",
+  "storage.memory-card",
+]
+
+[specializations]
+optional = ["audio.tone", "storage.memory-card"]
+
+[performance]
+class = "ecs-frame-locked"
+frame_rate_hz = 60
+iteration = "bounded-instruction-budget-per-frame"
