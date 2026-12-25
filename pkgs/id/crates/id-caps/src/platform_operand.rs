@@ -74,7 +74,11 @@ pub struct RequiredAbsent {
 
 impl fmt::Display for RequiredAbsent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "platform {} lacks required specialization", self.platform)?;
+        write!(
+            f,
+            "platform {} lacks required specialization",
+            self.platform
+        )?;
         for (index, degraded) in self.missing.iter().enumerate() {
             f.write_str(if index == 0 { " " } else { ", " })?;
             f.write_str(&degraded.component)?;
@@ -231,10 +235,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(composed.integrated, vec!["accelerator".to_owned()]);
-        assert!(composed.degraded.is_empty());
+        assert_eq!(composed.degraded, Vec::new());
         let unified = composed.outcome.unified.unwrap();
         assert!(unified.impure.contains("gpu.compute"));
-        assert!(!unified.is_pure(), "an impure specialization makes the integration impure");
+        assert!(
+            !unified.is_pure(),
+            "an impure specialization makes the integration impure"
+        );
     }
 
     #[test]
@@ -251,7 +258,7 @@ mod tests {
             &PROVIDER_REGISTRY,
         )
         .unwrap();
-        assert!(composed.integrated.is_empty());
+        assert_eq!(composed.integrated, Vec::<String>::new());
         assert_eq!(
             composed.degraded,
             vec![Degraded {
@@ -265,7 +272,10 @@ mod tests {
             &child,
             &PROVIDER_REGISTRY,
         );
-        assert_eq!(composed.outcome, plain, "degrading leaves exactly the plain composition");
+        assert_eq!(
+            composed.outcome, plain,
+            "degrading leaves exactly the plain composition"
+        );
     }
 
     #[test]
@@ -301,7 +311,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(composed.outcome.parent_effective, parent);
-        assert!(composed.outcome.child_effective.pure.contains("canvas.draw"));
+        assert!(
+            composed
+                .outcome
+                .child_effective
+                .pure
+                .contains("canvas.draw")
+        );
         assert!(composed.outcome.is_isolated());
     }
 

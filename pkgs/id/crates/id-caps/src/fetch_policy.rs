@@ -113,11 +113,16 @@ impl fmt::Display for FetchRefusal {
             Self::Policy(why) => write!(f, "fetch policy: {why}"),
             Self::BadUrl(why) => write!(f, "fetch url: {why}"),
             Self::PrivateAddress(host) => write!(f, "fetch to the host network refused: {host}"),
-            Self::NotAllowed { method, url } => write!(f, "no fetch_allow rule admits {method} {url}"),
+            Self::NotAllowed { method, url } => {
+                write!(f, "no fetch_allow rule admits {method} {url}")
+            }
             Self::Downgrade(url) => write!(f, "redirect downgrades to http: {url}"),
             Self::TooManyRedirects => write!(f, "more than {MAX_REDIRECT_HOPS} redirects"),
             Self::TooLarge { bytes, max_bytes } => {
-                write!(f, "response of {bytes} bytes is over the {max_bytes}-byte limit")
+                write!(
+                    f,
+                    "response of {bytes} bytes is over the {max_bytes}-byte limit"
+                )
             }
         }
     }
@@ -149,9 +154,7 @@ impl FetchPolicy {
         for mut rule in rules {
             rule.host = validate_http_fetch_entry(&rule.host)
                 .map_err(|error| FetchRefusal::Policy(error.to_string()))?;
-            if rule.schemes.is_empty()
-                || rule.schemes.iter().any(|s| s != "http" && s != "https")
-            {
+            if rule.schemes.is_empty() || rule.schemes.iter().any(|s| s != "http" && s != "https") {
                 return Err(FetchRefusal::Policy(format!(
                     "{}: schemes must be http or https",
                     rule.host
@@ -168,7 +171,8 @@ impl FetchPolicy {
                     rule.host
                 )));
             }
-            if rule.path_prefixes.is_empty() || rule.path_prefixes.iter().any(|p| !p.starts_with('/'))
+            if rule.path_prefixes.is_empty()
+                || rule.path_prefixes.iter().any(|p| !p.starts_with('/'))
             {
                 return Err(FetchRefusal::Policy(format!(
                     "{}: path prefixes must start with /",
@@ -212,7 +216,8 @@ impl FetchPolicy {
     /// [`FetchRefusal::BadUrl`], [`FetchRefusal::PrivateAddress`] or
     /// [`FetchRefusal::NotAllowed`].
     pub fn admit(&self, method: &str, url: &str) -> Result<&FetchAllowRule, FetchRefusal> {
-        let parsed = url::Url::parse(url).map_err(|_| FetchRefusal::BadUrl("malformed".to_owned()))?;
+        let parsed =
+            url::Url::parse(url).map_err(|error| FetchRefusal::BadUrl(error.to_string()))?;
         crate::http_fetch_url::validate_http_fetch_url(url)
             .map_err(|error| FetchRefusal::BadUrl(error.to_string()))?;
         let host = parsed
@@ -386,10 +391,10 @@ impl RedirectChain {
             return Err(FetchRefusal::TooManyRedirects);
         }
         let base = url::Url::parse(&self.current)
-            .map_err(|_| FetchRefusal::BadUrl("malformed".to_owned()))?;
+            .map_err(|error| FetchRefusal::BadUrl(error.to_string()))?;
         let next = base
             .join(location)
-            .map_err(|_| FetchRefusal::BadUrl("malformed redirect".to_owned()))?;
+            .map_err(|error| FetchRefusal::BadUrl(format!("redirect: {error}")))?;
         if base.scheme() == "https" && next.scheme() == "http" {
             return Err(FetchRefusal::Downgrade(next.to_string()));
         }
@@ -519,10 +524,20 @@ max_bytes = 16
     #[test]
     fn a_rule_admits_only_its_host_scheme_method_and_path() {
         let policy = policy();
-        assert_eq!(policy.rules()[0].host, "api.example.com", "the host is canonical");
-        let ok = policy.admit("GET", "https://api.example.com/v1/weather/today").unwrap();
+        assert_eq!(
+            policy.rules()[0].host,
+            "api.example.com",
+            "the host is canonical"
+        );
+        let ok = policy
+            .admit("GET", "https://api.example.com/v1/weather/today")
+            .unwrap();
         assert_eq!(ok.max_bytes, 1024);
-        assert!(policy.admit("GET", "https://api.example.com/v1/weather").is_ok());
+        assert!(
+            policy
+                .admit("GET", "https://api.example.com/v1/weather")
+                .is_ok()
+        );
         for (method, url) in [
             ("GET", "https://api.example.com/v1/weatherman"),
             ("GET", "https://api.example.com/v2/weather"),
@@ -533,18 +548,33 @@ max_bytes = 16
             ("GET", "https://upload.example.com:8443/"),
         ] {
             assert!(
-                matches!(policy.admit(method, url), Err(FetchRefusal::NotAllowed { .. })),
+                matches!(
+                    policy.admit(method, url),
+                    Err(FetchRefusal::NotAllowed { .. })
+                ),
                 "{method} {url}"
             );
         }
-        assert!(policy.admit("POST", "https://upload.example.com:8443/x").is_ok());
+        assert!(
+            policy
+                .admit("POST", "https://upload.example.com:8443/x")
+                .is_ok()
+        );
     }
 
     #[test]
     fn the_host_network_is_refused_whatever_the_rules_say() {
         let open: Vec<FetchAllowRule> = [
-            "127.0.0.1", "10.1.2.3", "169.254.169.254", "[::1]", "[fd00::1]", "localhost",
-            "db.internal", "printer.local", "0.0.0.0", "100.64.0.1",
+            "127.0.0.1",
+            "10.1.2.3",
+            "169.254.169.254",
+            "[::1]",
+            "[fd00::1]",
+            "localhost",
+            "db.internal",
+            "printer.local",
+            "0.0.0.0",
+            "100.64.0.1",
         ]
         .iter()
         .map(|host| FetchAllowRule {
@@ -571,12 +601,19 @@ max_bytes = 16
             "https://100.64.0.1/",
         ] {
             assert!(
-                matches!(policy.admit("GET", url), Err(FetchRefusal::PrivateAddress(_))),
+                matches!(
+                    policy.admit("GET", url),
+                    Err(FetchRefusal::PrivateAddress(_))
+                ),
                 "{url}"
             );
         }
-        assert!(resolved_address_is_host_network("192.168.1.1".parse().unwrap()));
-        assert!(!resolved_address_is_host_network("93.184.216.34".parse().unwrap()));
+        assert!(resolved_address_is_host_network(
+            "192.168.1.1".parse().unwrap()
+        ));
+        assert!(!resolved_address_is_host_network(
+            "93.184.216.34".parse().unwrap()
+        ));
     }
 
     #[test]
@@ -628,23 +665,54 @@ max_bytes = 16
         let upload = &policy.rules()[1];
         let mut store = RecordingStore::new();
         let url = "https://api.example.com/v1/weather/today";
-        let first = store.record(weather, "GET", url, 200, b"sunny", 1_000).unwrap();
+        let first = store
+            .record(weather, "GET", url, 200, b"sunny", 1_000)
+            .unwrap();
         store
-            .record(weather, "GET", "https://api.example.com/v1/weather/copy", 200, b"sunny", 1_000)
+            .record(
+                weather,
+                "GET",
+                "https://api.example.com/v1/weather/copy",
+                200,
+                b"sunny",
+                1_000,
+            )
             .unwrap();
         assert_eq!(store.body_count(), 1, "identical bodies are stored once");
-        assert_eq!(first.body_digest, blake3::hash(b"sunny").to_hex().to_string());
+        assert_eq!(
+            first.body_digest,
+            blake3::hash(b"sunny").to_hex().to_string()
+        );
 
         let (replayed, body) = store.replay(weather, "GET", url, 61_000).unwrap();
         assert_eq!(replayed, &first);
         assert_eq!(body, b"sunny");
-        assert!(store.replay(weather, "GET", url, 61_001).is_none(), "past the TTL");
-        assert!(store.replay(weather, "GET", url, 999).is_none(), "from the future");
-        assert!(store.replay(upload, "GET", url, 1_000).is_none(), "no TTL, no replay");
+        assert!(
+            store.replay(weather, "GET", url, 61_001).is_none(),
+            "past the TTL"
+        );
+        assert!(
+            store.replay(weather, "GET", url, 999).is_none(),
+            "from the future"
+        );
+        assert!(
+            store.replay(upload, "GET", url, 1_000).is_none(),
+            "no TTL, no replay"
+        );
 
         assert_eq!(
-            store.record(upload, "POST", "https://upload.example.com:8443/x", 200, &[0; 17], 0),
-            Err(FetchRefusal::TooLarge { bytes: 17, max_bytes: 16 })
+            store.record(
+                upload,
+                "POST",
+                "https://upload.example.com:8443/x",
+                200,
+                &[0; 17],
+                0
+            ),
+            Err(FetchRefusal::TooLarge {
+                bytes: 17,
+                max_bytes: 16
+            })
         );
     }
 
@@ -659,10 +727,16 @@ max_bytes = 16
             "[purity]\n[[purity.fetch_allow]]\nhost = \"a.example\"",
         ] {
             assert!(
-                matches!(FetchPolicy::from_manifest_toml(bad), Err(FetchRefusal::Policy(_))),
+                matches!(
+                    FetchPolicy::from_manifest_toml(bad),
+                    Err(FetchRefusal::Policy(_))
+                ),
                 "{bad}"
             );
         }
-        assert_eq!(FetchPolicy::from_manifest_toml("").unwrap().rules().len(), 0);
+        assert_eq!(
+            FetchPolicy::from_manifest_toml("").unwrap().rules().len(),
+            0
+        );
     }
 }
