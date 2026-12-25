@@ -336,7 +336,7 @@ const HAS_SETTINGS_IDS = new Set([
   "pacifism",
 ]);
 const HAS_PAUSE_NEXT_TICK_IDS = new Set([
-  "asteroids", "bloodline-ascent", "cart-runner", "defender-scroll", "echo-spire", "rogue-fov-dungeon", "sonar-hunt", "tempest-tunnel", "chain-blobs", "pacifism",
+  "asteroids", "bloodline-ascent", "defender-scroll", "echo-spire", "rogue-fov-dungeon", "sonar-hunt", "tempest-tunnel", "chain-blobs", "pacifism",
 ]);
 
 // Exact purity declarations extracted from checked-in pkgs/id/**/app.toml [platforms].purity.
