@@ -41,10 +41,12 @@ function asText(bytes) {
     return "(not printable UTF-8)";
   }
 }
-const buttonRow = "[Play] [Guess] [Hint] [Undo] [Next] [Quit] [Reset]";
+const buttonRow = "Buttons: [play] [guess] [hint] [undo] [next] [quit] [reset]";
+const goalLine = "GOAL: clear all 6 decode rounds (hex, base64, base32, base58, longer base64, longer hex). Type play to start.";
 function expected(bytes) {
-  if (bytes.length === 0) return ["Empty input, 0 bytes", buttonRow];
+  if (bytes.length === 0) return [goalLine, "Empty input, 0 bytes", buttonRow];
   return [
+    goalLine,
     size(bytes.length),
     "Text " + asText(bytes),
     "Hex " + bytes.toString("hex"),
@@ -70,7 +72,7 @@ function check(command, lines) {
 // The issue's worked example, and the fixture's base58 string, which is
 // "hello world".
 check("encode hello", expected(Buffer.from("hello")));
-assert.deepEqual(expected(Buffer.from("hello")).slice(3), ["Base32 NBSWY3DP", "Base58 Cn8eVZg", "Base64 aGVsbG8=", "Base64url aGVsbG8"]);
+assert.deepEqual(expected(Buffer.from("hello")).slice(4), ["Base32 NBSWY3DP", "Base58 Cn8eVZg", "Base64 aGVsbG8=", "Base64url aGVsbG8"]);
 check("base58 StV1DL6CwTryKyV", expected(Buffer.from("hello world")));
 // Every length to 120, with leading zero bytes for base58, decoded back
 // from each encoding.

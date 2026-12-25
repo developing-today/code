@@ -43,7 +43,10 @@ visible_lines : Model -> List(Str)
 visible_lines = |model| if model.game_status == 1 { [] } else { lines(model) }
 
 panel : Model -> Panel.Data
-panel = |model| { app_id, title, lines: List.concat(game_lines(model), List.append(visible_lines(model), button_row)), message: model.message, ok: model.ok }
+panel = |model| { app_id, title, lines: List.concat(List.prepend(game_lines(model), goal_line(model)), List.append(visible_lines(model), button_row)), message: model.message, ok: model.ok }
+
+goal_line : Model -> Str
+goal_line = |model| "GOAL: clear all 6 rounds (tier ${model.game_tier.to_str()}/3, banked ${model.game_banked.to_str()}) before losing 3 lives - WIN banks your score and raises the tier, LOSE keeps the bank and retries the tier."
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
@@ -77,6 +80,8 @@ Model : {
     prev_streak : U64,
     prev_status : U64,
     has_prev : Bool,
+    game_banked : U64,
+    game_tier : U64,
 }
 
 init : U64 -> Model
@@ -99,20 +104,23 @@ init = |_seed| {
     prev_streak: 0,
     prev_status: 0,
     has_prev: Bool.False,
+    game_banked: 0,
+    game_tier: 1,
 }
 
-button_row = "[Play] [Guess] [Hint] [Undo] [Next] [Quit] [Reset]"
+button_row = "Buttons: [play] [guess] [hint] [undo] [score] [next] [quit] [reset] [example] [help]"
 
 disclaimer = "Population estimate only - not medical advice."
 
 ## Legacy snapshots (no challenge ever started) keep the exact old
 ## format: the space-joined calculator words. A challenge state
-## appends " |game " plus fifteen numbers: level, score, lives,
-## tries, hints, streak, status, the seven prev_* mirrors, and
-## has_prev as 1/0.
+## appends " |game " plus seventeen numbers: level, score, lives,
+## tries, hints, streak, status, the seven prev_* mirrors,
+## has_prev as 1/0, then banked score and tier (additive: restore
+## still accepts the older fifteen-number form, banked 0, tier 1).
 snapshot : Model -> Str
 snapshot = |model| {
-    if model.game_status == 0 and model.game_level == 0 and model.game_score == 0 and model.game_lives == 3 and model.game_tries == 3 and model.game_hints == 0 and model.game_streak == 0 and !model.has_prev {
+    if model.game_status == 0 and model.game_level == 0 and model.game_score == 0 and model.game_lives == 3 and model.game_tries == 3 and model.game_hints == 0 and model.game_streak == 0 and !model.has_prev and model.game_banked == 0 and model.game_tier == 1 {
         Str.join_with(model.words, " ")
     } else {
         nums = [
@@ -131,6 +139,8 @@ snapshot = |model| {
             model.prev_streak.to_str(),
             model.prev_status.to_str(),
             if model.has_prev { "1" } else { "0" },
+            model.game_banked.to_str(),
+            model.game_tier.to_str(),
         ]
         "${Str.join_with(model.words, " ")} |game ${Str.join_with(nums, " ")}"
     }
@@ -155,10 +165,20 @@ decimal3 = |thousandths| {
 
 title = "Body Metrics Calculator"
 app_id = "body-metrics-calc"
-help = "Challenge: type play to estimate BMI, BMR and TDEE over 6 rounds without the calculator (it is paused and its last result hidden while a round runs). Guess a whole number with guess 23 or just 23; hint costs 15 points (max 2 per round, never refunded); undo only takes back a correct guess that advanced you - wrong guesses and hints reveal information, so they cannot be undone; there is no skip; score shows your standing; quit asks you to type quit again before leaving mid-round; next starts again after a win or loss; reset clears the calculator and the challenge. Commands and the [Play] [Guess] [Hint] [Undo] [Next] [Quit] [Reset] buttons work in any case. Population estimate only - not medical advice. Calculator: enter bmi 70 175 for weight in kilograms and height in centimetres, bmr m 70 175 30 for sex, weight, height and age, or tdee m 70 175 30 moderate to add an activity level."
+help = "GOAL: clear all 6 rounds before losing 3 lives. Type play to estimate BMI, BMR and TDEE without the calculator (paused, last result hidden, while a round runs). Guess a whole number with guess 23 or just 23; hint costs 15 points from the round award even at score 0 (max 2 per round, never refunded); undo only takes back a correct guess that advanced you; there is no skip; score shows your standing and grade pace. WIN: type next to bank your score and play the next tier (tighter tolerance, bigger awards, up to tier 3). LOSE: type next to retry the same tier, bank kept. quit asks twice mid-round; reset clears the campaign but keeps your calculator setup, bank and tier. Buttons: [play] [guess] [hint] [undo] [score] [next] [quit] [reset] [example] [help] - every label is the exact command, in any case. Population estimate only - not medical advice. Calculator: bmi 70 175, bmr m 70 175 30, tdee m 70 175 30 moderate."
 
+## Hand-rolled dispatch (mirroring Commands.dispatch) because the
+## dispatcher's reset step only receives a seed: reset here must
+## keep the calculator setup, bank and tier, so it needs the model.
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, raw, 400, "Use bmi, bmr or tdee. ${help}", { reset: init, example, apply })
+update = |model, _pid, raw| match Commands.read(raw, 400) {
+    TooLong => { ..model, ok: Bool.False, message: "Use at most 400 UTF-8 bytes. Enter help for an example." }
+    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
+    Help => { ..model, ok: Bool.True, message: "Use bmi, bmr or tdee. ${help}" }
+    Reset => reset_game(model)
+    Example => example(model)
+    Submit(words) => apply(model, words)
+}
 
 example : Model -> Model
 example = |model| {
@@ -172,54 +192,39 @@ example = |model| {
 paused_text : Model -> Str
 paused_text = |model| "Calculator paused during round ${model.game_level.to_str()}/6 - guess, hint, undo or quit first. No using the calculator to cheat."
 
-## Button labels arrive capitalised ([Play], [Guess], ...) and
-## terminal users type in any case, so canonicalise the command word
-## (and, below, the sex/activity arguments) instead of relying on
-## the dispatcher to lowercase. Stored calculator words are always
+## Button labels are the exact lowercase commands and terminal
+## users type in any case, so canonicalise by truly lowercasing the
+## command word (and, below, the sex/activity arguments) instead of
+## enumerating capitalisations. Stored calculator words are always
 ## the canonical lowercase forms, so lines/snapshot/restore agree.
+lower_str : Str -> Str
+lower_str = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
 canon_cmd : Str -> Str
-canon_cmd = |cmd| {
-    if cmd == "play" or cmd == "Play" or cmd == "PLAY" or cmd == "start" or cmd == "Start" or cmd == "START" or cmd == "begin" or cmd == "Begin" or cmd == "BEGIN" or cmd == "next" or cmd == "Next" or cmd == "NEXT" or cmd == "again" or cmd == "Again" or cmd == "AGAIN" {
-        "play"
-    } else if cmd == "guess" or cmd == "Guess" or cmd == "GUESS" {
-        "guess"
-    } else if cmd == "hint" or cmd == "Hint" or cmd == "HINT" or cmd == "clue" or cmd == "Clue" or cmd == "CLUE" {
-        "hint"
-    } else if cmd == "undo" or cmd == "Undo" or cmd == "UNDO" {
-        "undo"
-    } else if cmd == "quit" or cmd == "Quit" or cmd == "QUIT" or cmd == "stop" or cmd == "Stop" or cmd == "STOP" or cmd == "exit" or cmd == "Exit" or cmd == "EXIT" or cmd == "leave" or cmd == "Leave" or cmd == "LEAVE" or cmd == "giveup" or cmd == "Giveup" {
-        "quit"
-    } else if cmd == "score" or cmd == "Score" or cmd == "SCORE" or cmd == "scores" or cmd == "Scores" or cmd == "status" or cmd == "Status" or cmd == "STATUS" or cmd == "standing" or cmd == "Standing" {
-        "score"
-    } else if cmd == "skip" or cmd == "Skip" or cmd == "SKIP" or cmd == "pass" or cmd == "Pass" or cmd == "PASS" {
-        "skip"
-    } else if cmd == "bmi" or cmd == "Bmi" or cmd == "BMI" {
-        "bmi"
-    } else if cmd == "bmr" or cmd == "Bmr" or cmd == "BMR" {
-        "bmr"
-    } else if cmd == "tdee" or cmd == "Tdee" or cmd == "TDEE" {
-        "tdee"
-    } else if cmd == "help" or cmd == "Help" or cmd == "HELP" {
-        "help"
-    } else if cmd == "example" or cmd == "Example" or cmd == "EXAMPLE" {
-        "example"
-    } else if cmd == "reset" or cmd == "Reset" or cmd == "RESET" {
-        "reset"
-    } else {
-        cmd
-    }
+canon_cmd = |cmd| match lower_str(cmd) {
+    "play" | "start" | "begin" => "play"
+    "next" | "again" => "next"
+    "guess" => "guess"
+    "hint" | "clue" => "hint"
+    "undo" => "undo"
+    "quit" | "stop" | "exit" | "leave" | "giveup" => "quit"
+    "score" | "scores" | "status" | "standing" => "score"
+    "skip" | "pass" => "skip"
+    other => other
 }
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
     cmd = canon_cmd(Commands.arg(words, 0))
     single = List.len(words) == 1
-    if cmd == "give" and Commands.arg(words, 1) == "up" and List.len(words) == 2 {
+    if cmd == "give" and lower_str(Commands.arg(words, 1)) == "up" and List.len(words) == 2 {
         quit_game(model)
-    } else if (cmd == "play" or cmd == "hint" or cmd == "undo" or cmd == "quit" or cmd == "score" or cmd == "skip" or cmd == "help" or cmd == "example" or cmd == "reset") and !single {
+    } else if (cmd == "play" or cmd == "next" or cmd == "hint" or cmd == "undo" or cmd == "quit" or cmd == "score" or cmd == "skip" or cmd == "help" or cmd == "example" or cmd == "reset") and !single {
         { ..model, ok: Bool.False, message: "Type just ${cmd} on its own." }
     } else if cmd == "play" {
         play_game(model)
+    } else if cmd == "next" {
+        next_game(model)
     } else if cmd == "guess" {
         if List.len(words) == 2 {
             guess_game(model, Commands.arg(words, 1))
@@ -247,7 +252,7 @@ apply = |model, words| {
     } else if cmd == "example" {
         example(model)
     } else if cmd == "reset" {
-        init(0)
+        reset_game(model)
     } else if model.game_status == 1 and (cmd == "bmi" or cmd == "bmr" or cmd == "tdee") {
         { ..model, ok: Bool.False, message: paused_text(model) }
     } else if model.game_status == 1 and single and is_number(cmd) {
@@ -281,31 +286,20 @@ apply_bmi = |model, words| {
 }
 
 sex_name : Str -> Str
-sex_name = |sex| {
-    if sex == "m" or sex == "M" or sex == "male" or sex == "Male" or sex == "MALE" {
-        "m"
-    } else if sex == "f" or sex == "F" or sex == "female" or sex == "Female" or sex == "FEMALE" {
-        "f"
-    } else {
-        sex
-    }
+sex_name = |sex| match lower_str(sex) {
+    "m" | "male" => "m"
+    "f" | "female" => "f"
+    other => other
 }
 
 activity_name : Str -> Str
-activity_name = |level| {
-    if level == "sedentary" or level == "Sedentary" or level == "SEDENTARY" {
-        "sedentary"
-    } else if level == "light" or level == "Light" or level == "LIGHT" {
-        "light"
-    } else if level == "moderate" or level == "Moderate" or level == "MODERATE" {
-        "moderate"
-    } else if level == "active" or level == "Active" or level == "ACTIVE" {
-        "active"
-    } else if level == "athlete" or level == "Athlete" or level == "ATHLETE" {
-        "athlete"
-    } else {
-        level
-    }
+activity_name = |level| match lower_str(level) {
+    "sedentary" => "sedentary"
+    "light" => "light"
+    "moderate" => "moderate"
+    "active" => "active"
+    "athlete" => "athlete"
+    other => other
 }
 
 valid_person : List(Str), U64 -> Bool
@@ -446,18 +440,27 @@ Round : { prompt : Str, answer : U64, tol : U64, hint1 : Str }
 
 round_info : U64 -> Round
 round_info = |level| match level {
-    1 => { prompt: "Estimate the BMI of a person weighing 70 kg at 175 cm. Guess a whole number; within 2 counts.", answer: 23, tol: 2, hint1: "BMI = kg / (height in metres)^2, so divide 70 by 1.75 x 1.75." }
-    2 => { prompt: "Estimate the BMI of a person weighing 95 kg at 180 cm. Guess a whole number; within 2 counts.", answer: 29, tol: 2, hint1: "BMI = kg / (height in metres)^2, so divide 95 by 1.80 x 1.80." }
-    3 => { prompt: "Estimate the BMR (kcal/day) of a 30-year-old man, 70 kg, 175 cm. Guess a whole number; within about 10% counts.", answer: 1649, tol: 165, hint1: "Mifflin-St Jeor for men: 10 x kg + 6.25 x cm - 5 x age + 5." }
-    4 => { prompt: "Estimate the BMR (kcal/day) of a 45-year-old woman, 60 kg, 165 cm. Guess a whole number; within about 5% counts.", answer: 1245, tol: 62, hint1: "Mifflin-St Jeor for women: 10 x kg + 6.25 x cm - 5 x age - 161." }
-    5 => { prompt: "Estimate the TDEE (kcal/day) of a 40-year-old man, 80 kg, 180 cm, moderate activity (factor 1.55). Guess a whole number; within about 5% counts.", answer: 2682, tol: 134, hint1: "Work out his BMR first (10 x kg + 6.25 x cm - 5 x age + 5), then multiply by 1.55." }
-    _ => { prompt: "Estimate the TDEE (kcal/day) of a 25-year-old woman, 55 kg, 160 cm, active (factor 1.725). Guess a whole number; within about 3% counts.", answer: 2180, tol: 65, hint1: "Work out her BMR first (10 x kg + 6.25 x cm - 5 x age - 161), then multiply by 1.725." }
+    1 => { prompt: "Estimate the BMI of a person weighing 70 kg at 175 cm.", answer: 23, tol: 2, hint1: "BMI = kg / (height in metres)^2, so divide 70 by 1.75 x 1.75." }
+    2 => { prompt: "Estimate the BMI of a person weighing 95 kg at 180 cm.", answer: 29, tol: 2, hint1: "BMI = kg / (height in metres)^2, so divide 95 by 1.80 x 1.80." }
+    3 => { prompt: "Estimate the BMR (kcal/day) of a 30-year-old man, 70 kg, 175 cm.", answer: 1649, tol: 165, hint1: "Mifflin-St Jeor for men: 10 x kg + 6.25 x cm - 5 x age + 5." }
+    4 => { prompt: "Estimate the BMR (kcal/day) of a 45-year-old woman, 60 kg, 165 cm.", answer: 1245, tol: 62, hint1: "Mifflin-St Jeor for women: 10 x kg + 6.25 x cm - 5 x age - 161." }
+    5 => { prompt: "Estimate the TDEE (kcal/day) of a 40-year-old man, 80 kg, 180 cm, moderate activity (factor 1.55).", answer: 2682, tol: 134, hint1: "Work out his BMR first (10 x kg + 6.25 x cm - 5 x age + 5), then multiply by 1.55." }
+    _ => { prompt: "Estimate the TDEE (kcal/day) of a 25-year-old woman, 55 kg, 160 cm, active (factor 1.725).", answer: 2180, tol: 65, hint1: "Work out her BMR first (10 x kg + 6.25 x cm - 5 x age - 161), then multiply by 1.725." }
 }
 
-prompt_of : U64 -> Str
-prompt_of = |level| {
+## Tolerance shrinks per tier (tier 2: three quarters, tier 3:
+## half, at least 1) while awards grow - see award_for.
+tol_for : U64, U64 -> U64
+tol_for = |level, tier| {
+    base = round_info(level).tol
+    shrunk = if tier >= 3 { base / 2 } else if tier == 2 { base * 3 / 4 } else { base }
+    if shrunk < 1 { 1 } else { shrunk }
+}
+
+prompt_of : U64, U64 -> Str
+prompt_of = |level, tier| {
     final = if level == 6 { "Final round! " } else { "" }
-    "Round ${level.to_str()}/6: ${final}${round_info(level).prompt} ${disclaimer}"
+    "Round ${level.to_str()}/6: ${final}Tier ${tier.to_str()}. ${round_info(level).prompt} Guess a whole number; within ${tol_for(level, tier).to_str()} counts. ${disclaimer}"
 }
 
 danger_of : Model -> Str
@@ -473,14 +476,21 @@ danger_of = |model| {
     }
 }
 
-win_text : U64 -> Str
-win_text = |score| "YOU WIN! Final score: ${score.to_str()}. Type next to play again. ${disclaimer}"
+## Score grade against the tier's flawless maximum.
+grade_for : U64, U64 -> Str
+grade_for = |score, tier| {
+    pct = score * 100 / max_win(tier)
+    if pct >= 95 { "S" } else if pct >= 85 { "A" } else if pct >= 70 { "B" } else if pct >= 55 { "C" } else if pct >= 40 { "D" } else { "F" }
+}
 
-lost_text : U64, U64 -> Str
-lost_text = |level, score| "GAME OVER. The answer was ${round_info(level).answer.to_str()}. Final score: ${score.to_str()}. Type next to play again. ${disclaimer}"
+win_text : Model -> Str
+win_text = |model| "YOU WIN! Grade ${grade_for(model.game_score, model.game_tier)}. Final score: ${model.game_score.to_str()}. Type next to bank ${model.game_score.to_str()} points (banked ${model.game_banked.to_str()} so far) and play tier ${(if model.game_tier >= 3 { 3 } else { model.game_tier + 1 }).to_str()} - tighter tolerance, bigger awards. ${disclaimer}"
 
-quit_text : U64 -> Str
-quit_text = |score| "Left the challenge with score ${score.to_str()}. Calculator available again; type play to start again."
+lost_text : Model -> Str
+lost_text = |model| "GAME OVER - LOSE. Grade ${grade_for(model.game_score, model.game_tier)}. The answer was ${round_info(model.game_level).answer.to_str()}. Final score: ${model.game_score.to_str()}; banked ${model.game_banked.to_str()} kept. Type next to retry tier ${model.game_tier.to_str()}. ${disclaimer}"
+
+quit_text : Model -> Str
+quit_text = |model| "Left the challenge with score ${model.game_score.to_str()} (banked ${model.game_banked.to_str()}, tier ${model.game_tier.to_str()} kept). Calculator available again; type play to start again."
 
 ## Deterministic message for a game state, used by the score command
 ## and by restore, so a restored challenge reads the same as a fresh
@@ -489,15 +499,15 @@ status_text : Model -> Str
 status_text = |model| {
     if model.game_status == 1 {
         danger = danger_of(model)
-        if danger == "" { prompt_of(model.game_level) } else { "${prompt_of(model.game_level)} ${danger}" }
+        if danger == "" { prompt_of(model.game_level, model.game_tier) } else { "${prompt_of(model.game_level, model.game_tier)} ${danger}" }
     } else if model.game_status == 2 {
-        win_text(model.game_score)
+        win_text(model)
     } else if model.game_status == 3 {
-        lost_text(model.game_level, model.game_score)
+        lost_text(model)
     } else if model.game_level > 0 or model.game_score > 0 {
-        quit_text(model.game_score)
+        quit_text(model)
     } else {
-        "No challenge running. Type play to start the 6-round estimation challenge. Score: 0."
+        "No challenge running. Type play to start the 6-round estimation challenge at tier ${model.game_tier.to_str()} (banked ${model.game_banked.to_str()}). Score: 0."
     }
 }
 
@@ -505,24 +515,23 @@ game_lines : Model -> List(Str)
 game_lines = |model| {
     if model.game_status == 1 {
         base = [
-            "Round ${model.game_level.to_str()}/6  Score: ${model.game_score.to_str()}  Lives: ${model.game_lives.to_str()}  Tries: ${model.game_tries.to_str()}  Streak: ${model.game_streak.to_str()}  Hints: ${model.game_hints.to_str()}/2",
-            round_info(model.game_level).prompt,
-            "Goal: clear 6 rounds. Guess within tolerance; each hint costs 15 points.",
+            "Round ${model.game_level.to_str()}/6  Tier: ${model.game_tier.to_str()}/3  Score: ${model.game_score.to_str()}  Banked: ${model.game_banked.to_str()}  Lives: ${model.game_lives.to_str()}  Tries: ${model.game_tries.to_str()}  Streak: ${model.game_streak.to_str()}  Hints: ${model.game_hints.to_str()}/2",
+            "${round_info(model.game_level).prompt} Within ${tol_for(model.game_level, model.game_tier).to_str()} counts; each hint costs 15 points from the round award.",
             disclaimer,
         ]
         danger = danger_of(model)
         if danger == "" { base } else { List.append(base, danger) }
     } else if model.game_status == 2 {
-        ["YOU WIN! Final score: ${model.game_score.to_str()}", "Type next to play again.", disclaimer]
+        ["YOU WIN! Grade ${grade_for(model.game_score, model.game_tier)}  Final score: ${model.game_score.to_str()}  Banked: ${model.game_banked.to_str()}", "Type next to bank this score and play the harder tier.", disclaimer]
     } else if model.game_status == 3 {
         [
-            "GAME OVER. Final score: ${model.game_score.to_str()}",
+            "GAME OVER - LOSE. Grade ${grade_for(model.game_score, model.game_tier)}  Final score: ${model.game_score.to_str()}  Banked: ${model.game_banked.to_str()} kept",
             "The answer was ${round_info(model.game_level).answer.to_str()}.",
-            "Type next to play again.",
+            "Type next to retry this tier.",
             disclaimer,
         ]
     } else if model.game_score > 0 or model.game_level > 0 {
-        ["Challenge score: ${model.game_score.to_str()} (type play to start again)"]
+        ["Challenge score: ${model.game_score.to_str()}  Banked: ${model.game_banked.to_str()}  Tier: ${model.game_tier.to_str()}/3 (type play to start again)"]
     } else {
         []
     }
@@ -541,22 +550,83 @@ save_prev = |model| {
     has_prev: Bool.True,
 }
 
+start_campaign : Model, U64, U64 -> Model
+start_campaign = |model, banked, tier| {
+    ..model,
+    ok: Bool.True,
+    message: prompt_of(1, tier),
+    game_level: 1,
+    game_score: 0,
+    game_lives: 3,
+    game_tries: 3,
+    game_hints: 0,
+    game_streak: 0,
+    game_status: 1,
+    prev_level: 0,
+    prev_score: 0,
+    prev_lives: 3,
+    prev_tries: 3,
+    prev_hints: 0,
+    prev_streak: 0,
+    prev_status: 0,
+    has_prev: Bool.False,
+    game_banked: banked,
+    game_tier: tier,
+}
+
 play_game : Model -> Model
 play_game = |model| {
     if model.game_status == 1 {
         { ..model, ok: Bool.False, message: "Finish round ${model.game_level.to_str()}/6 first - guess, hint, undo or quit." }
+    } else if model.game_status == 2 {
+        { ..model, ok: Bool.False, message: "YOU WIN already - type next to bank ${model.game_score.to_str()} points and play the harder tier; play would forfeit the unbanked score." }
+    } else if model.game_status == 3 {
+        { ..model, ok: Bool.False, message: "GAME OVER - type next to retry tier ${model.game_tier.to_str()} (banked ${model.game_banked.to_str()} kept), or reset to clear the campaign." }
+    } else {
+        start_campaign(model, model.game_banked, model.game_tier)
+    }
+}
+
+## Next is the only way onward from a finished campaign: a win
+## banks its score and raises the tier (tighter tolerance, bigger
+## awards, capped at tier 3); a loss retries the same tier with
+## the bank intact, so losing cannot farm banked points.
+next_game : Model -> Model
+next_game = |model| {
+    if model.game_status == 2 {
+        tier = if model.game_tier >= 3 { 3 } else { model.game_tier + 1 }
+        banked = model.game_banked + model.game_score
+        fresh = start_campaign(model, banked, tier)
+        { ..fresh, message: "Banked ${model.game_score.to_str()} points (banked total ${banked.to_str()}). Tier ${tier.to_str()}: tighter tolerance, bigger awards. ${prompt_of(1, tier)}" }
+    } else if model.game_status == 3 {
+        fresh = start_campaign(model, model.game_banked, model.game_tier)
+        { ..fresh, message: "Retrying tier ${model.game_tier.to_str()} (banked ${model.game_banked.to_str()} kept). ${prompt_of(1, model.game_tier)}" }
+    } else if model.game_status == 1 {
+        { ..model, ok: Bool.False, message: "Finish round ${model.game_level.to_str()}/6 first - next only banks a win or retries a loss." }
+    } else {
+        { ..model, ok: Bool.False, message: "No finished campaign to advance - type play to start at tier ${model.game_tier.to_str()}." }
+    }
+}
+
+## Reset clears the campaign but keeps the setup: calculator words,
+## banked score and tier all survive. A win must be banked with
+## next first, so reset cannot silently forfeit (or farm) it.
+reset_game : Model -> Model
+reset_game = |model| {
+    if model.game_status == 2 {
+        { ..model, ok: Bool.False, message: "YOU WIN - type next to bank ${model.game_score.to_str()} points before resetting." }
     } else {
         {
             ..model,
             ok: Bool.True,
-            message: prompt_of(1),
-            game_level: 1,
+            message: "Reset: campaign cleared; calculator setup, banked ${model.game_banked.to_str()} and tier ${model.game_tier.to_str()} kept. Type play to start, or bmi 70 175 for the calculator.",
+            game_level: 0,
             game_score: 0,
             game_lives: 3,
             game_tries: 3,
             game_hints: 0,
             game_streak: 0,
-            game_status: 1,
+            game_status: 0,
             prev_level: 0,
             prev_score: 0,
             prev_lives: 3,
@@ -572,17 +642,22 @@ play_game = |model| {
 ## Quitting mid-round is two-step: the first quit only warns (the
 ## warning message itself is the pending state, so any other
 ## command, a snapshot restore, or a reset cancels it), the second
-## consecutive quit leaves. Quitting after a win/loss is immediate.
+## consecutive quit leaves. Quitting after a loss is immediate;
+## quitting after a win is refused so the unbanked score cannot be
+## forfeited by accident - next banks it first.
 ## Actually leaving clears the undo mirror, so quit-then-undo
 ## cannot resurrect the campaign.
 quit_game : Model -> Model
 quit_game = |model| {
     if model.game_status == 0 {
         { ..model, ok: Bool.False, message: "No challenge running. Type play to start." }
+    } else if model.game_status == 2 {
+        { ..model, ok: Bool.False, message: "YOU WIN - type next to bank ${model.game_score.to_str()} points and play the harder tier before leaving." }
     } else if model.game_status == 1 and !Str.starts_with(model.message, "Quit?") {
         { ..model, ok: Bool.False, message: "Quit? Type quit again to leave round ${model.game_level.to_str()}/6 - campaign progress will be lost (score ${model.game_score.to_str()} stays on the panel, calculator result is kept). Guess or hint to keep playing." }
     } else {
-        { ..model, ok: Bool.True, game_status: 0, has_prev: Bool.False, message: quit_text(model.game_score) }
+        left = { ..model, ok: Bool.True, game_status: 0, has_prev: Bool.False }
+        { ..left, message: quit_text(left) }
     }
 }
 
@@ -621,13 +696,14 @@ undo_game = |model| {
 ## after a snapshot restore instead of being silently dropped.
 ## Every answer exceeds twice its tolerance, so the range's lower
 ## bound cannot underflow.
-hint_body : U64, U64 -> Str
-hint_body = |level, which| {
+hint_body : U64, U64, U64 -> Str
+hint_body = |level, which, tier| {
     info = round_info(level)
+    tol = tol_for(level, tier)
     if which <= 1 {
         info.hint1
     } else {
-        "The answer is between ${(info.answer - 2 * info.tol).to_str()} and ${(info.answer + 2 * info.tol).to_str()}."
+        "The answer is between ${(info.answer - 2 * tol).to_str()} and ${(info.answer + 2 * tol).to_str()}."
     }
 }
 
@@ -640,20 +716,23 @@ hint_game = |model| {
     } else {
         base = save_prev(model)
         which = model.game_hints + 1
-        { ..base, ok: Bool.True, game_hints: which, message: "Hint ${which.to_str()}/2 (-15 points): ${hint_body(model.game_level, which)}" }
+        { ..base, ok: Bool.True, game_hints: which, message: "Hint ${which.to_str()}/2 (-15 points from this round award, even at score 0, never refunded): ${hint_body(model.game_level, which, model.game_tier)}" }
     }
 }
 
 ## Award for a correct guess: 100 per round level, plus a streak
 ## bonus of 10 per streak beyond the first, minus 15 per hint used
-## this round, floored at 10. A flawless run awards
-## 100 + 200 + 310 + 420 + 530 + 640 = 2200.
+## this round (charged against the award, so a hint is never free
+## even at score 0; the smallest gross is 100, so no floor is
+## needed), scaled by tier (x1, x1.25, x1.5). A flawless tier-1
+## run awards 100 + 200 + 310 + 420 + 530 + 640 = 2200; tier 2
+## awards 2749 and tier 3 awards 3300.
 award_for : Model -> U64
 award_for = |model| {
     streak_bonus = if model.game_streak > 0 { 10 * (model.game_streak - 1) } else { 0 }
     gross = 100 * model.game_level + streak_bonus
     hint_cost = 15 * model.game_hints
-    if gross > hint_cost + 10 { gross - hint_cost } else { 10 }
+    (gross - hint_cost) * (75 + 25 * model.game_tier) / 100
 }
 
 guess_game : Model, Str -> Model
@@ -670,11 +749,11 @@ guess_game = |model, text| {
                 info = round_info(model.game_level)
                 base = save_prev(model)
                 diff = if guess >= info.answer { guess - info.answer } else { info.answer - guess }
-                if diff <= info.tol {
+                if diff <= tol_for(model.game_level, model.game_tier) {
                     award = award_for(model)
                     new_score = model.game_score + award
                     if model.game_level >= 6 {
-                        {
+                        won = {
                             ..base,
                             ok: Bool.True,
                             game_score: new_score,
@@ -682,8 +761,8 @@ guess_game = |model, text| {
                             game_hints: 0,
                             game_tries: 3,
                             game_status: 2,
-                            message: win_text(new_score),
                         }
+                        { ..won, message: win_text(won) }
                     } else {
                         {
                             ..base,
@@ -693,7 +772,7 @@ guess_game = |model, text| {
                             game_streak: model.game_streak + 1,
                             game_hints: 0,
                             game_tries: 3,
-                            message: "Correct! +${award.to_str()} points. ${prompt_of(model.game_level + 1)}",
+                            message: "Correct! +${award.to_str()} points. ${prompt_of(model.game_level + 1, model.game_tier)}",
                         }
                     }
                 } else {
@@ -722,18 +801,18 @@ guess_game = |model, text| {
                             game_lives: lives_left,
                             game_tries: 3,
                             game_streak: 0,
-                            message: "Out of tries - aim ${direction}. You lose a life; lives left: ${lives_left.to_str()}, tries reset to 3.${danger} ${prompt_of(model.game_level)}",
+                            message: "Out of tries - aim ${direction}. You lose a life; lives left: ${lives_left.to_str()}, tries reset to 3.${danger} ${prompt_of(model.game_level, model.game_tier)}",
                         }
                     } else {
-                        {
+                        lost = {
                             ..base,
                             ok: Bool.False,
                             game_lives: 0,
                             game_tries: 0,
                             game_streak: 0,
                             game_status: 3,
-                            message: lost_text(model.game_level, model.game_score),
                         }
+                        { ..lost, message: lost_text(lost) }
                     }
                 }
                 }
@@ -777,19 +856,86 @@ num_at = |parts, idx| match parse_u64(Commands.arg(parts, idx)) {
     Err(_) => 999999
 }
 
-## Highest score reachable before clearing `level`: cumulative
-## flawless awards 100, +200, +310, +420, +530 (then +640 = 2200
-## for the win). Bounds tampered snapshots to reachable states.
-max_score_before : U64 -> U64
-max_score_before = |level| match level {
-    0 => 0
-    1 => 0
-    2 => 100
-    3 => 300
-    4 => 610
-    5 => 1030
-    _ => 1560
+## Score bounds per tier. Maxima are cumulative flawless awards
+## (tier 1: 100, +200, +310, +420, +530, then +640 = 2200; tier 2
+## x1.25 = 2749; tier 3 x1.5 = 3300). Floors are cumulative
+## minimum awards (2 hints, no streak bonus) for the rounds
+## already cleared. Bounds tampered snapshots to reachable states.
+max_score_before : U64, U64 -> U64
+max_score_before = |level, tier| {
+    if tier >= 3 {
+        match level {
+            0 => 0
+            1 => 0
+            2 => 150
+            3 => 450
+            4 => 915
+            5 => 1545
+            _ => 2340
+        }
+    } else if tier == 2 {
+        match level {
+            0 => 0
+            1 => 0
+            2 => 125
+            3 => 375
+            4 => 762
+            5 => 1287
+            _ => 1949
+        }
+    } else {
+        match level {
+            0 => 0
+            1 => 0
+            2 => 100
+            3 => 300
+            4 => 610
+            5 => 1030
+            _ => 1560
+        }
+    }
 }
+
+min_score_before : U64, U64 -> U64
+min_score_before = |level, tier| {
+    if tier >= 3 {
+        match level {
+            0 => 0
+            1 => 0
+            2 => 105
+            3 => 360
+            4 => 765
+            5 => 1320
+            _ => 2025
+        }
+    } else if tier == 2 {
+        match level {
+            0 => 0
+            1 => 0
+            2 => 87
+            3 => 299
+            4 => 636
+            5 => 1098
+            _ => 1685
+        }
+    } else {
+        match level {
+            0 => 0
+            1 => 0
+            2 => 70
+            3 => 240
+            4 => 510
+            5 => 880
+            _ => 1350
+        }
+    }
+}
+
+max_win : U64 -> U64
+max_win = |tier| if tier >= 3 { 3300 } else if tier == 2 { 2749 } else { 2200 }
+
+min_win : U64 -> U64
+min_win = |tier| if tier >= 3 { 2880 } else if tier == 2 { 2397 } else { 1920 }
 
 restore : Str -> Model
 restore = |text| {
@@ -815,16 +961,32 @@ restore = |text| {
         p_streak = num_at(nums, 12)
         p_status = num_at(nums, 13)
         p_flag = num_at(nums, 14)
+        ## Additive bank/tier: fifteen-number snapshots from before
+        ## banking restore as banked 0, tier 1.
+        banked = if List.len(nums) == 17 { num_at(nums, 15) } else { 0 }
+        tier = if List.len(nums) == 17 { num_at(nums, 16) } else { 1 }
+        canonical = List.all(nums, |n| match parse_u64(n) {
+            Ok(value) => value.to_str() == n
+            Err(_) => Bool.False
+        })
+        base = restore_tool(Commands.arg(parts, 0))
+        words_ok = Commands.arg(parts, 0) == "" or !List.is_empty(base.words)
         ## Reachable-state validation, not just ranges: a playing
         ## state has a round, a life and a try; a win is round 6
-        ## with tries/hints reset; a loss has no lives/tries/streak;
-        ## scores are capped at what the rounds cleared so far can
-        ## have awarded; a live undo mirror is always the playing
+        ## with tries/hints reset and a score between the minimum
+        ## and flawless win; a loss has no lives/tries/streak; an
+        ## idle state is either untouched or a quit campaign (the
+        ## legacy quit-after-win shape is the only idle state that
+        ## may hold a full win score); scores sit between the
+        ## floor and ceiling the cleared rounds can have awarded;
+        ## a live undo mirror exists only while playing and is the
         ## state just before the last guess/hint, at this round or
         ## the one before it, with no higher score. Anything else
-        ## (level 0 playing, fake wins, prev_level 0 undo targets)
         ## falls back to init instead of underflowing or leaking.
-        valid = List.len(nums) == 15
+        win_quit_shape = level == 6 and tries == 3 and hints == 0 and streak >= 1 and lives >= 1 and score <= max_win(tier)
+        valid = (List.len(nums) == 15 or List.len(nums) == 17)
+            and canonical
+            and words_ok
             and level <= 6
             and lives <= 3
             and tries <= 3
@@ -832,22 +994,25 @@ restore = |text| {
             and streak <= 6
             and status <= 3
             and p_level <= 6
-            and p_score <= 2200
             and p_lives <= 3
             and p_tries <= 3
             and p_hints <= 2
             and p_streak <= 6
             and p_status <= 3
             and p_flag <= 1
-            and score <= (if status == 2 or (status == 0 and level == 6) { 2200 } else { max_score_before(level) })
+            and tier >= 1
+            and tier <= 3
+            and banked <= 900000
+            and score >= (if status == 2 { min_win(tier) } else { min_score_before(level, tier) })
+            and score <= (if status == 2 { max_win(tier) } else if status == 0 and win_quit_shape { max_win(tier) } else { max_score_before(level, tier) })
             and (status != 1 or (level >= 1 and lives >= 1 and tries >= 1 and streak < level))
             and (status != 2 or (level == 6 and lives >= 1 and tries == 3 and hints == 0 and streak >= 1))
             and (status != 3 or (level >= 1 and lives == 0 and tries == 0 and streak == 0))
-            and (p_flag == 0 or (p_status == 1 and p_level >= 1 and p_lives >= 1 and p_tries >= 1 and p_streak < p_level and p_score <= max_score_before(p_level) and p_score <= score and (p_level == level or p_level + 1 == level)))
+            and (status != 0 or (if level == 0 { score == 0 and lives == 3 and tries == 3 and hints == 0 and streak == 0 } else { (lives >= 1 or (tries == 0 and streak == 0)) and streak <= level }))
+            and (p_flag == 0 or (status == 1 and p_status == 1 and p_level >= 1 and p_lives >= 1 and p_tries >= 1 and p_streak < p_level and p_score >= min_score_before(p_level, tier) and p_score <= max_score_before(p_level, tier) and p_score <= score and (p_level == level or p_level + 1 == level)))
         if !valid {
             init(0)
         } else {
-            base = restore_tool(Commands.arg(parts, 0))
             restored = {
                 ..base,
                 game_level: level,
@@ -865,12 +1030,14 @@ restore = |text| {
                 prev_streak: p_streak,
                 prev_status: p_status,
                 has_prev: p_flag == 1,
+                game_banked: banked,
+                game_tier: tier,
                 ok: status != 3,
             }
             paid_hints = if status == 1 and hints == 1 {
-                " Paid hint 1/2: ${hint_body(level, 1)}"
+                " Paid hint 1/2: ${hint_body(level, 1, tier)}"
             } else if status == 1 and hints == 2 {
-                " Paid hints: ${hint_body(level, 1)} ${hint_body(level, 2)}"
+                " Paid hints: ${hint_body(level, 1, tier)} ${hint_body(level, 2, tier)}"
             } else {
                 ""
             }
@@ -925,7 +1092,7 @@ expect update(win_run(update(init(0), 1, "play")), 1, "next").game_level == 1 an
 expect wrong_run(update(init(0), 1, "play")).game_status == 3 and wrong_run(update(init(0), 1, "play")).game_lives == 0
 expect restore(snapshot(update(init(0), 1, "play"))) == update(init(0), 1, "play")
 expect restore("bmi 70 175") == update(init(0), 1, "bmi 70 175")
-expect Str.contains(view(init(0)), "[Play] [Guess] [Hint] [Undo] [Next] [Quit] [Reset]")
+expect Str.contains(view(init(0)), "Buttons: [play] [guess] [hint] [undo] [score] [next] [quit] [reset] [example] [help]") and Str.contains(stdio_view(init(0)), "Buttons: [play] [guess] [hint] [undo] [score] [next] [quit] [reset] [example] [help]") and Str.contains(view(init(0)), "GOAL: clear all 6 rounds") and Str.contains(view(started), "GOAL: clear all 6 rounds")
 expect !update(init(0), 1, "guess 23").ok
 expect update(update(init(0), 1, "play"), 1, "23").game_level == 2
 expect update(update(init(0), 1, "play"), 1, "guess abc").game_tries == 3 and !update(update(init(0), 1, "play"), 1, "guess abc").ok
@@ -964,4 +1131,21 @@ expect restore(" |game 0 0 3 3 0 0 1 0 0 3 3 0 0 0 0") == init(0)
 expect restore("bmi 70 175 |game 1 500 3 3 0 0 1 0 0 3 3 0 0 0 0") == init(0)
 expect restore(" |game 1 0 3 3 0 0 2 0 0 3 3 0 0 0 0") == init(0)
 expect restore(" |game 2 100 3 3 0 1 1 0 0 3 3 0 0 1 1") == init(0)
-expect update(started, 1, "Reset").game_status == 0 and List.is_empty(update(update(init(0), 1, "bmi 70 175"), 1, "Reset").words)
+expect update(started, 1, "Reset").game_status == 0 and update(update(init(0), 1, "bmi 70 175"), 1, "Reset").words == ["bmi", "70", "175"] and lines(update(update(init(0), 1, "bmi 70 175"), 1, "reset")) == ["BMI: 22.9", "Category: healthy range (18.5 to 24.9)", "Population estimate only - not medical advice."]
+
+## Third-pass regressions: next banks harder, reset keeps setup,
+## grade, true case-insensitivity, hint charged at score 0 across
+## a lost life, legacy fifteen-number snapshots, tighter forgery
+## rejection, and no forfeiting an unbanked win.
+expect update(win_run(started), 1, "next").game_banked == 2200 and update(win_run(started), 1, "next").game_tier == 2 and update(win_run(started), 1, "next").game_score == 0 and win_run(update(win_run(started), 1, "next")).game_score == 2749 and update(win_run(update(win_run(started), 1, "next")), 1, "next").game_banked == 4949 and update(win_run(update(win_run(started), 1, "next")), 1, "next").game_tier == 3
+expect update(wrong_run(started), 1, "next").game_tier == 1 and update(wrong_run(started), 1, "next").game_banked == 0 and update(wrong_run(started), 1, "next").game_status == 1 and !update(started, 1, "next").ok and !update(init(0), 1, "next").ok
+expect guess_cmd(update(win_run(started), 1, "next"), 25).game_tries == 2 and guess_cmd(update(win_run(started), 1, "next"), 24).game_score == 125 and guess_cmd(update(win_run(started), 1, "next"), 24).game_level == 2
+expect Str.contains(win_run(started).message, "YOU WIN! Grade S") and Str.contains(wrong_run(started).message, "LOSE. Grade F") and Str.contains(view(win_run(started)), "Grade S")
+expect !update(win_run(started), 1, "play").ok and !update(win_run(started), 1, "quit").ok and !update(win_run(started), 1, "reset").ok and update(win_run(started), 1, "next").game_status == 1
+expect update(init(0), 1, "pLaY").game_status == 1 and update(started, 1, "GuEsS 23").game_level == 2 and snapshot(update(init(0), 1, "TdEe FeMaLe 70 175 30 MoDeRaTe")) == "tdee f 70 175 30 moderate" and update(started, 1, "GiVe Up").game_status == 1
+expect guess_cmd(guess_cmd(guess_cmd(guess_cmd(update(started, 1, "hint"), 1), 1), 1), 23).game_score == 85
+expect restore(" |game 1 0 3 3 0 0 1 0 0 3 3 0 0 0 0") == started
+expect snapshot(restore(snapshot(update(win_run(started), 1, "next")))) == snapshot(update(win_run(started), 1, "next")) and restore(snapshot(update(win_run(started), 1, "next"))).game_banked == 2200 and restore(snapshot(update(win_run(started), 1, "next"))).game_tier == 2
+expect restore(" |game 6 2200 3 1 0 6 0 0 0 3 3 0 0 0 0 0 1") == init(0) and restore(" |game 2 0 3 3 0 1 1 0 0 3 3 0 0 0 0 0 1") == init(0) and restore(" |game 6 100 3 3 0 6 2 0 0 3 3 0 0 0 0 0 1") == init(0)
+expect restore(" |game 1 0 3 3 0 0 1 0 0 3 3 0 0 0 0 0 9") == init(0) and restore("bogus 1 2 |game 1 0 3 3 0 0 1 0 0 3 3 0 0 0 0 0 1") == init(0) and restore(" |game 01 0 3 3 0 0 1 0 0 3 3 0 0 0 0 0 1") == init(0)
+expect update(update(update(init(0), 1, "bmi 70 175"), 1, "play"), 1, "reset").words == ["bmi", "70", "175"] and update(update(win_run(started), 1, "next"), 1, "reset").game_banked == 2200 and update(update(win_run(started), 1, "next"), 1, "reset").game_tier == 2 and update(update(win_run(started), 1, "next"), 1, "reset").game_status == 0

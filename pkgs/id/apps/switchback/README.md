@@ -1,18 +1,20 @@
 # Switchback
 
-Ride a narrow viaduct above the clouds. Reach row 64, collecting stars on the centreline for a high score. Odd seeds mirror the course.
+Ride a narrow viaduct above the clouds. **GOAL: reach row 64 alive** — that is a WIN, graded S/A/B/C/D by stars collected; falling off the edge or into a gap is a LOSE (grade D deep into the course, otherwise F). Collect stars on the centreline for combo points. Odd seeds mirror the course.
 
-- Press **w** to launch. **w** selects high gear (two rows per tick), **s** low gear (one). Use low gear in bends.
-- **a** or **d** queues one left or right move for the next tick. Steer before advancing. Each gear checks every crossed row.
-- **x** arms a two-row jump. When your rider reaches a JUMP marker, press **x** before the next tick. The landing must be on the road. Your glider recharges after nine rows.
-- **@** is the rider, **^** airborne, **~** a gap, **X** a fall. Stars are worth 20 points each. Every row earns 10 and every tick costs one.
-- **reset** returns to the starting line. A line host can issue **tick** manually. A running world subscribes to `time.tick:<300 - 2 * row>` (300 ms at row 0, accelerating by 2 ms per row).
+- **w** launches and selects high gear (two rows per tick), **s** low gear (one). Use low gear in bends. **a**/**d** queue one left/right move for the next tick, **e** queues straight; steer before advancing. Each gear checks every crossed row.
+- **x** arms a two-row jump. When your rider reaches a JUMP marker, press **x** before the next tick; the landing must be on the road. The glider recharges after nine rows (longer at higher levels). A `DANGER:` line warns about gaps, off-road queued lanes, edges and bad landings before the tick.
+- **@** is the rider, **^** airborne, **~** a gap, **X** a fall. Stars are worth 20 points times the current combo, edge riding +2, every row earns 10 and every tick costs one.
+- **hint** names the next move for 15 points (at most nine per run; it never moves the rider, and the charge is kept in snapshots so restoring cannot refund it). **p**/**pause**/**resume** pause and resume, **help** (or **?**) toggles help.
+- After a WIN or LOSE, **next** starts the next level (up to 9): ticks get faster, the glider recharges more slowly, and finishing pays a level bonus. **reset** retries the same level and course orientation — it never wipes your setup. **next** is locked mid-run.
+- Commands are case-insensitive and word aliases work (`W`, `left`, `jump`, `Reset`, ...); every spelling is canonicalised to the same command before it can touch the tape. Unknown or mistimed commands answer with a notice instead of failing silently. The view declares an exact-command row, e.g. `Buttons: [a] [d] [e] [w] [s] [x] [hint] [p] [help] [reset]` while riding, `Buttons: [next] [reset] [help]` after a WIN/LOSE — the text box and terminal accept the same commands.
+- A line host can issue **tick** manually. A running world subscribes to `time.tick:<ms>` starting at 300 ms at level 1 row 0, accelerating by 2 ms per row and 20 ms per extra level (floor 90 ms).
 
-For an even seed, send `w d tick d tick d tick d tick` as separate commands. The first star is at row four. A save includes a version, course orientation, pending controls and at most 64 input bytes. Restore replays the course with the same rules.
+For an even seed, send `w d tick d tick d tick d tick` as separate commands. The first star is at row four. Riding straight (`w tick tick tick`) falls at row three. A snapshot (v2) includes the course orientation, level, hints used, pause/help flags, pending control, at most 64 input bytes and the current notice; restore replays the course with the same rules, so a save cannot override collisions, jump charges, hints or score. Legacy v1 saves (`S1...`, trailing `P` for paused) still restore at level 1.
 
 ## Hosts and checks
 
-Declared in `app.toml` (`id = "switchback"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/switchback"`): supports `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/switchback-web.wasm`), and `roc-stdio` (`stdio/main.roc`), using `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, and `permissions = ["time.tick"]`. In `game/Game.roc`, `wants` emits `"{}"` when finished (`over(m)`) or before launch (`m.choice == 64`) and subscribes to `time.tick:${300 - 2 * m.row}` (starting at 300 ms and accelerating by 2 ms per row) while a run is active; `game/Game.roc` contains 15 `expect` checks.
+Declared in `app.toml` (`id = "switchback"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/switchback"`): supports `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/switchback-web.wasm`), and `roc-stdio` (`stdio/main.roc`), using `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, and `permissions = ["time.tick"]`. In `game/Game.roc`, `wants` emits `"{}"` when finished (`over(m)`), paused, or before launch (`m.choice == 64`) and subscribes to `time.tick:${tick_ms(m)}` while a run is active; `game/Game.roc` contains 22 `expect` checks, including full WIN (centreline summit, 15 stars, grade S) and LOSE (straight-line fall) playthroughs, alias canonicalisation, hint charging, DANGER warnings, next/reset level flow, and legacy-snapshot restore.
 
 From `pkgs/id/apps/switchback` inside the pinned ID build environment on a Fleet runner:
 

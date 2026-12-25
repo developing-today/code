@@ -4,8 +4,12 @@ import lib.RocText
 # One input byte per tick. The low trit chooses the lane change, the
 # next triplet selects high gear and the upper six codes request a jump.
 # '@' is stationary, 'A' through 'L' are the twelve driving choices.
+# Commands are canonicalised (case-insensitive, word aliases) before
+# they can touch the choice or the tape, so every spelling of a move
+# records the identical tape byte.
 Model : {
     mirror : Bool,
+    level : U64,
     row : U64,
     x : U64,
     air : U64,
@@ -16,6 +20,7 @@ Model : {
     tape : List(U8),
     combo : U64,
     points : U64,
+    hints : U64,
     notice : Str,
     paused : Bool,
     show_help : Bool,
@@ -37,9 +42,10 @@ Game := {}.{
     program = { init, update, view, layout, records, wants, snapshot, restore }
 }
 
-init : U64 -> Model
-init = |seed| {
-    mirror: seed % 2 == 1,
+init_with : Bool, U64 -> Model
+init_with = |mirror, level| {
+    mirror: mirror,
+    level: level,
     row: 0,
     x: 8,
     air: 0,
@@ -50,10 +56,14 @@ init = |seed| {
     tape: [],
     combo: 0,
     points: 0,
-    notice: "W to start. Aim for stars (*)",
+    hints: 0,
+    notice: "w to launch. Aim for stars (*)",
     paused: Bool.False,
     show_help: Bool.False,
 }
+
+init : U64 -> Model
+init = |seed| init_with(seed % 2 == 1, 1)
 
 # Two switchbacks with jump lanes on the straights.
 centre : Bool, U64 -> U64
@@ -85,6 +95,18 @@ can_jump = |m| m.cooldown == 0 and m.row <= 61
 valid : Model, U8 -> Bool
 valid = |m, code| code >= 65 and code <= 76 and (code < 71 or can_jump(m))
 
+# Higher levels recharge the glider more slowly (capped so the jump
+# lanes stay reachable) and tick faster; the course itself is fixed.
+recharge : Model -> U64
+recharge = |m| 9 + (if m.level >= 5 { 4 } else { m.level - 1 })
+
+tick_ms : Model -> U64
+tick_ms = |m| {
+    base = 300 - 2 * m.row
+    cut = 20 * (m.level - 1)
+    if base <= 90 + cut { 90 } else { base - cut }
+}
+
 # Walk each intermediate cell even in high gear. Two cells are airborne,
 # then the third must be on the road. A gap is never a valid landing.
 step : Model -> Model
@@ -101,9 +123,9 @@ step = |m|
         edge = !fell and m.air == 0 and (m.x + 2 == c or m.x == c + 2)
         points = m.points + (if earned == 1 { 20 * combo } else { 0 }) + (if edge { 2 } else { 0 })
         notice =
-            if fell and gap(row) { "Fell in the gap! X jumps - reset to retry" }
-            else if fell { "Off the edge! reset to retry" }
-            else if row == 64 { "Summit! reset for a new run" }
+            if fell and gap(row) { "LOSE - fell in the gap at row ${row.to_str()}! x jumps gaps; reset to retry, next for harder" }
+            else if fell { "LOSE - off the edge at row ${row.to_str()}! reset to retry, next for harder" }
+            else if row == 64 { "WIN - summit! next for a harder level, reset to ride again" }
             else if earned == 1 { "Star! Combo x${combo.to_str()}" }
             else if missed { "Star missed - combo lost" }
             else if edge { "Edge riding +2" }
@@ -127,7 +149,7 @@ drive = |m, code|
             ..m,
             x: x,
             air: if jump { 2 } else { m.air },
-            cooldown: if jump { 9 } else { m.cooldown },
+            cooldown: if jump { recharge(m) } else { m.cooldown },
             choice: (if fast(code) { 68 } else { 65 }) + steering,
             notice: if jump { "Airborne!" } else { m.notice },
             tape: List.append(m.tape, code),
@@ -135,52 +157,167 @@ drive = |m, code|
         if fast(code) { step(next) } else { next }
     }
 
+# Every spelling of a command collapses to one canonical token before
+# it is acted on, so aliases can never fork the tape or the snapshot.
+canonical : Str -> Str
+canonical = |key|
+    if key == "w" or key == "W" or key == "start" or key == "Start" or key == "START" or key == "W start" or key == "fast" or key == "Fast" or key == "FAST" or key == "up" or key == "Up" or key == "UP" { "w" }
+    else if key == "s" or key == "S" or key == "slow" or key == "Slow" or key == "SLOW" or key == "down" or key == "Down" or key == "DOWN" { "s" }
+    else if key == "a" or key == "A" or key == "left" or key == "Left" or key == "LEFT" { "a" }
+    else if key == "d" or key == "D" or key == "right" or key == "Right" or key == "RIGHT" { "d" }
+    else if key == "e" or key == "E" or key == "straight" or key == "Straight" or key == "STRAIGHT" or key == "centre" or key == "center" or key == "Centre" or key == "Center" { "e" }
+    else if key == "x" or key == "X" or key == "jump" or key == "Jump" or key == "JUMP" { "x" }
+    else if key == "p" or key == "P" or key == "P resume" { "p" }
+    else if key == "pause" or key == "Pause" or key == "PAUSE" { "pause" }
+    else if key == "resume" or key == "Resume" or key == "RESUME" { "resume" }
+    else if key == "help" or key == "Help" or key == "HELP" or key == "h" or key == "H" or key == "?" { "help" }
+    else if key == "hint" or key == "Hint" or key == "HINT" { "hint" }
+    else if key == "reset" or key == "Reset" or key == "RESET" or key == "retry" or key == "Retry" or key == "RETRY" or key == "again" or key == "Again" or key == "AGAIN" { "reset" }
+    else if key == "next" or key == "Next" or key == "NEXT" or key == "n" or key == "N" { "next" }
+    else if key == "tick" or key == "Tick" or key == "TICK" { "tick" }
+    else { key }
+
+# The queued steering applied to the current lane: where the next tick
+# actually puts the rider, which is what danger and hints judge.
+queued_x : Model -> U64
+queued_x = |m|
+    if m.choice < 65 { m.x }
+    else if (m.choice - 65) % 3 == 1 { down(m.x) }
+    else if (m.choice - 65) % 3 == 2 and m.x < 16 { m.x + 1 }
+    else { m.x }
+
+hint_text : Model -> Str
+hint_text = |m| {
+    row = m.row + 1
+    c = centre(m.mirror, row)
+    steer = if m.x < c { "d (steer right)" } else if m.x > c { "a (steer left)" } else { "e (straight)" }
+    if m.choice == 64 { "Hint: w launches; then steer d toward the first star" }
+    else if m.choice >= 71 { "Hint: jump armed - tick, then land near the centreline" }
+    else if m.air > 0 { "Hint: airborne - line up the landing with a/d" }
+    else if gap(row) {
+        if can_jump(m) { "Hint: x now - gap on the next row" } else { "Hint: gap next row and the glider is spent - steer for the edge and hope" }
+    }
+    else if gap(row + 1) { "Hint: advance one row, then x from the JUMP marker" }
+    else if star(row) { "Hint: ${steer} - star on the centreline next row" }
+    else { "Hint: ${steer} toward the centreline" }
+}
+
 update : Model, U64, Str -> Model
 update = |m, _pid, ev| {
-    key = if List.len(Str.to_utf8(ev)) <= 512 { RocText.trim(ev) } else { "" }
+    raw = if List.len(Str.to_utf8(ev)) <= 512 { RocText.trim(ev) } else { "" }
+    key = canonical(raw)
     code = m.choice
     if key == "reset" {
-        init(if m.mirror { 1 } else { 0 })
-    } else if key == "help" or key == "?" {
+        # Reset keeps the setup: same course orientation and level.
+        init_with(m.mirror, m.level)
+    } else if key == "next" {
+        if over(m) {
+            level = if m.level >= 9 { 9 } else { m.level + 1 }
+            { ..init_with(m.mirror, level), notice: "Level ${level.to_str()} - faster ticks, slower glider recharge. w to launch" }
+        } else {
+            { ..m, notice: "next unlocks after a WIN or LOSE - finish this run first", show_help: Bool.False }
+        }
+    } else if key == "help" {
         { ..m, show_help: !m.show_help }
     } else if over(m) {
-        m
+        # Host ticks after the finish are inert; anything else is told why.
+        match RocJson.decode(key) {
+            Ok(_) => m
+            Err(_) => if key == "tick" { m } else { { ..m, notice: "Run over - next for a harder level, reset to ride again", show_help: Bool.False } }
+        }
     } else if key == "pause" {
-        { ..m, paused: Bool.True, show_help: Bool.False }
+        if m.paused { { ..m, notice: "Already paused - p or resume to ride", show_help: Bool.False } }
+        else { { ..m, paused: Bool.True, show_help: Bool.False, notice: "Paused - p or resume to ride" } }
     } else if key == "resume" {
-        { ..m, paused: Bool.False, show_help: Bool.False }
-    } else if key == "p" or key == "P" {
-        { ..m, paused: !m.paused, show_help: Bool.False }
+        if m.paused { { ..m, paused: Bool.False, show_help: Bool.False, notice: "Resumed" } }
+        else { { ..m, notice: "Not paused - already riding", show_help: Bool.False } }
+    } else if key == "p" {
+        { ..m, paused: !m.paused, show_help: Bool.False, notice: if m.paused { "Resumed" } else { "Paused - p or resume to ride" } }
     } else if m.paused {
-        m
+        match RocJson.decode(key) {
+            Ok(_) => m
+            Err(_) => if key == "tick" { m } else { { ..m, notice: "Paused - p or resume first (reset restarts)", show_help: Bool.False } }
+        }
     } else if code == 64 {
-        if key == "w" { { ..m, choice: 65, show_help: Bool.False } } else { m }
+        if key == "w" { { ..m, choice: 65, show_help: Bool.False, notice: "Launched! a/d steer, w/s gears, x jumps gaps" } }
+        else if key == "hint" { { ..m, notice: hint_text(m), show_help: Bool.False } }
+        else if key == "tick" { { ..m, notice: "Not launched yet - w to launch", show_help: Bool.False } }
+        else {
+            match RocJson.decode(key) {
+                Ok(_) => m
+                Err(_) => { ..m, notice: "Not launched yet - w to launch (help lists commands)", show_help: Bool.False }
+            }
+        }
+    } else if key == "hint" {
+        # A hint costs 15 points and never touches the choice or tape;
+        # the charge is recorded in the snapshot, so restoring cannot
+        # refund it. Nine hints per run at most.
+        if m.hints >= 9 { { ..m, notice: "No hints left this run (9 used)", show_help: Bool.False } }
+        else { { ..m, hints: m.hints + 1, notice: "${hint_text(m)} (-15 pts)", show_help: Bool.False } }
     } else if key == "tick" {
         drive(m, code)
     } else if key == "a" or key == "d" {
         base = code - ((code - 65) % 3)
-        { ..m, choice: if key == "a" { base + 1 } else { base + 2 }, show_help: Bool.False }
-    } else if key == "w" and !fast(code) {
-        { ..m, choice: code + 3, show_help: Bool.False }
-    } else if key == "s" and fast(code) {
-        { ..m, choice: code - 3, show_help: Bool.False }
-    } else if key == "x" and code < 71 and can_jump(m) {
-        { ..m, choice: code + 6, show_help: Bool.False }
+        { ..m, choice: if key == "a" { base + 1 } else { base + 2 }, show_help: Bool.False, notice: if key == "a" { "Steering left queued for the next tick" } else { "Steering right queued for the next tick" } }
+    } else if key == "w" {
+        if fast(code) { { ..m, notice: "Already in high gear (two rows per tick)", show_help: Bool.False } }
+        else { { ..m, choice: code + 3, show_help: Bool.False, notice: "High gear - two rows per tick, mind the bends" } }
+    } else if key == "s" {
+        if fast(code) { { ..m, choice: code - 3, show_help: Bool.False, notice: "Low gear - one row per tick" } }
+        else { { ..m, notice: "Already in low gear (one row per tick)", show_help: Bool.False } }
+    } else if key == "x" {
+        if code >= 71 { { ..m, notice: "Jump already armed for the next tick", show_help: Bool.False } }
+        else if m.row > 61 { { ..m, notice: "Too late to jump - no room to land before the goal", show_help: Bool.False } }
+        else if m.cooldown > 0 { { ..m, notice: "Glider recharging - ready in ${m.cooldown.to_str()} rows", show_help: Bool.False } }
+        else { { ..m, choice: code + 6, show_help: Bool.False, notice: "Jump armed - next tick you are airborne for two rows" } }
     } else if key == "e" {
-        { ..m, choice: code - ((code - 65) % 3), show_help: Bool.False }
+        if (code - 65) % 3 == 0 { { ..m, notice: "Already steering straight", show_help: Bool.False } }
+        else { { ..m, choice: code - ((code - 65) % 3), show_help: Bool.False, notice: "Steering straight queued for the next tick" } }
     } else {
         match RocJson.decode(key) {
             Ok(doc) => if RocJson.get_string_or(doc, "cap", "") == "time.tick" { drive(m, code) } else { m }
-            Err(_) => m
+            Err(_) => { ..m, notice: "Unknown command - the Buttons row shows exact commands (help explains)", show_help: Bool.False }
         }
     }
 }
 
 score : Model -> U64
-score = |m| m.row * 10 + m.points - List.len(m.tape)
+score = |m| {
+    total = m.row * 10 + m.points + (if m.row == 64 { (m.level - 1) * 250 } else { 0 })
+    penalty = List.len(m.tape) + m.hints * 15
+    if total > penalty { total - penalty } else { 0 }
+}
+
+grade : Model -> Str
+grade = |m|
+    if m.row == 64 {
+        if m.stars >= 13 { "S" } else if m.stars >= 10 { "A" } else if m.stars >= 7 { "B" } else if m.stars >= 4 { "C" } else { "D" }
+    } else if m.fallen {
+        if m.row >= 48 { "D" } else { "F" }
+    } else { "-" }
 
 outcome : Model -> Str
 outcome = |m| if m.fallen { "fell" } else if m.row == 64 { "finished" } else { "in_progress" }
+
+danger_text : Model -> Str
+danger_text = |m| {
+    row = m.row + 1
+    c = centre(m.mirror, row)
+    qx = queued_x(m)
+    landing = if m.choice >= 71 { m.row + 3 } else if m.air > 0 { m.row + m.air + 1 } else { row }
+    lc = centre(m.mirror, landing)
+    if over(m) { "Ahead: run over" }
+    else if m.choice == 64 { "Ahead: the first bend - launch with w" }
+    else if landing != row and landing <= 64 and (gap(landing) or qx + 2 < lc or qx > lc + 2) { "DANGER: landing row ${landing.to_str()} is off the road - steer a/d now" }
+    else if m.choice >= 71 or m.air > 0 { "Ahead: airborne over the gap, landing row ${landing.to_str()}" }
+    else if gap(row) {
+        if can_jump(m) { "DANGER: gap on the next row - x to jump NOW" } else { "DANGER: gap on the next row and the glider is spent" }
+    }
+    else if gap(row + 1) { "DANGER: gap in two rows - x from the JUMP marker next row" }
+    else if qx + 2 < c or qx > c + 2 { "DANGER: queued lane leaves the road next row - steer a/d" }
+    else if qx + 2 == c or qx == c + 2 { "DANGER: queued lane rides the edge next row (+2 if you hold it)" }
+    else { "Ahead: clear" }
+}
 
 row_text : Model, U64 -> Str
 row_text = |m, row| {
@@ -213,24 +350,29 @@ view = |m| {
     gear = if m.choice == 64 { "N" } else if fast(m.choice) { "2" } else { "1" }
     lift = if m.choice >= 71 { "armed" } else if m.row > 61 { "landing" } else if can_jump(m) { "ready" } else { m.cooldown.to_str() }
     paused_tag = if m.paused { "   PAUSED" } else { "" }
-    controls = "Controls: W start/fast  S slow  A/D steer  E straight  X jump  P pause  ? help  reset"
+    next_level = if m.level >= 9 { 9 } else { m.level + 1 }
+    banner =
+        if m.row == 64 { "WIN - grade ${grade(m)}, ${score(m).to_str()} pts. next = level ${next_level.to_str()} harder, reset = ride level ${m.level.to_str()} again\n" }
+        else if m.fallen { "LOSE - grade ${grade(m)}, fell at row ${m.row.to_str()}/64, ${score(m).to_str()} pts. reset = retry level ${m.level.to_str()}, next = harder\n" }
+        else { "" }
+    controls = "Controls: w launch/high gear  s low gear  a/d steer  e straight  x jump  hint (-15)  p pause  help  reset (keeps level)  next (harder, after WIN/LOSE)"
     buttons =
-        if over(m) { "[Reset] [Help]" }
-        else if m.paused { "[P resume] [Help] [Reset]" }
-        else if m.choice == 64 { "[W start] [P pause] [Help] [Reset]" }
-        else { "[A][D][E][W fast][S slow][X jump][P pause][Help][Reset]" }
+        if over(m) { "Buttons: [next] [reset] [help]" }
+        else if m.paused { "Buttons: [p] [help] [reset]" }
+        else if m.choice == 64 { "Buttons: [w] [hint] [p] [help] [reset]" }
+        else { "Buttons: [a] [d] [e] [w] [s] [x] [hint] [p] [help] [reset]" }
     status =
-        if m.show_help { "Help: stay on road, jump ~ gaps (X), hit * stars. Send ? again to close." }
-        else if m.paused { "PAUSED — P/pause resume, reset restart" }
+        if m.show_help { "Help: stay on the road (| edges), x jumps ~ gaps from JUMP rows, * stars build combo. Steer before the tick; high gear crosses two rows. hint costs 15. Send help again to close." }
+        else if m.paused { "PAUSED - p/resume to ride, reset restarts this level" }
         else { m.notice }
-    "SWITCHBACK   ${m.row.to_str()}/64   ${score(m).to_str()} pts   stars ${m.stars.to_str()} combo x${m.combo.to_str()}${paused_tag}\n${board}\nGear ${gear}   Jump ${lift}\n${status}\n${controls}\n${buttons}"
+    "SWITCHBACK level ${m.level.to_str()}   ${m.row.to_str()}/64   ${score(m).to_str()} pts   stars ${m.stars.to_str()} combo x${m.combo.to_str()} hints ${m.hints.to_str()}${paused_tag}\nGOAL: reach row 64 alive - stars +combo, edge +2, tick -1, hint -15\n${banner}${board}\nGear ${gear}   Jump ${lift}   tick ${tick_ms(m).to_str()}ms\n${danger_text(m)}\n${status}\n${controls}\n${buttons}"
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |m| if over(m) or m.choice == 64 or m.paused { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:${(300 - 2 * m.row).to_str()}\"],\"requests\":[]}" }
+wants = |m| if over(m) or m.choice == 64 or m.paused { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:${tick_ms(m).to_str()}\"],\"requests\":[]}" }
 
 records : Model -> Str
 records = |m| {
@@ -238,42 +380,88 @@ records = |m| {
     points = score(m).to_str()
     row = m.row.to_str()
     paused_json = if m.paused { "true" } else { "false" }
-    "{\"row\":${row},\"stars\":${m.stars.to_str()},\"ticks\":${List.len(m.tape).to_str()},\"paused\":${paused_json},\"app_result\":{\"app_id\":\"switchback\",\"result_kind\":\"completion\",\"players\":[\"rider\"],\"score\":${points},\"outcome\":\"${result}\",\"summary\":\"${result} at ${row}/64, ${points} points\"}}"
+    "{\"row\":${row},\"level\":${m.level.to_str()},\"stars\":${m.stars.to_str()},\"hints\":${m.hints.to_str()},\"grade\":\"${grade(m)}\",\"ticks\":${List.len(m.tape).to_str()},\"paused\":${paused_json},\"app_result\":{\"app_id\":\"switchback\",\"result_kind\":\"completion\",\"players\":[\"rider\"],\"score\":${points},\"outcome\":\"${result}\",\"summary\":\"${result} grade ${grade(m)} level ${m.level.to_str()} at ${row}/64, ${points} points\"}}"
 }
 
-# Recompute the state from at most 64 choices. In particular, a save
-# cannot override collision results, spent jump charges or the score.
-# A trailing 'P' (byte 80) marks an in-progress paused game.
+digit_byte : U64 -> U8
+digit_byte = |n|
+    if n >= 9 { 57 } else if n == 8 { 56 } else if n == 7 { 55 } else if n == 6 { 54 }
+    else if n == 5 { 53 } else if n == 4 { 52 } else if n == 3 { 51 } else if n == 2 { 50 }
+    else if n == 1 { 49 } else { 48 }
+
+digit_value : U8 -> U64
+digit_value = |b|
+    if b == 57 { 9 } else if b == 56 { 8 } else if b == 55 { 7 } else if b == 54 { 6 }
+    else if b == 53 { 5 } else if b == 52 { 4 } else if b == 51 { 3 } else if b == 50 { 2 }
+    else if b == 49 { 1 } else { 0 }
+
+# Snapshot v2: "S2" mirror level hints flags choice tape-length tape
+# notice. Recompute the state from at most 64 choices: a save cannot
+# override collision results, spent jump charges, hints or the score.
+# Legacy v1 saves ("S1" mirror choice tape, trailing 'P' for paused)
+# still restore, at level 1 with no hints.
 snapshot : Model -> Str
 snapshot = |m| {
+    flags = (if m.paused { 1 } else { 0 }) + (if m.show_help { 2 } else { 0 })
+    tape_len = List.len(m.tape)
+    header = [83, 50, if m.mirror { 49 } else { 48 }, digit_byte(m.level), digit_byte(m.hints), digit_byte(flags), m.choice, digit_byte(tape_len / 10), digit_byte(tape_len % 10)]
+    RocText.text_of(List.concat(List.concat(header, m.tape), Str.to_utf8(m.notice)))
+}
+
+legacy_snapshot : Model -> Str
+legacy_snapshot = |m| {
     base = List.concat([83, 49, if m.mirror { 49 } else { 48 }, m.choice], m.tape)
     bytes = if m.paused { List.append(base, 80) } else { base }
     RocText.text_of(bytes)
 }
 
+finish_restore : Model, U8, U64, Bool, Bool, Str -> Model
+finish_restore = |replay, pending, hints, paused, help, notice| {
+    base = { ..replay, hints: hints, show_help: help, notice: notice }
+    chosen = if over(base) or !valid(base, pending) { base } else { { ..base, choice: pending } }
+    if paused and !over(chosen) { { ..chosen, paused: Bool.True } } else { chosen }
+}
+
 restore : Str -> Model
 restore = |text| {
     raw_bytes = Str.to_utf8(text)
-    raw_len = List.len(raw_bytes)
-    is_paused = raw_len >= 5 and (List.get(raw_bytes, raw_len - 1) ?? 0) == 80
-    bytes = if is_paused { List.drop_last(raw_bytes, 1) } else { raw_bytes }
-    match List.get(bytes, 3) {
-        Ok(pending) => {
-            tape = List.drop_first(bytes, 4)
-            side = match List.get(bytes, 2) {
-                Ok(value) => value
-                Err(_) => 48
-            }
-            if List.len(tape) > 64 or pending < 64 or pending > 76 or (pending == 64 and !List.is_empty(tape)) {
-                init(0)
-            } else {
-                replay = List.fold(tape, init(if side == 49 { 1 } else { 0 }), drive)
-                candidate = if over(replay) or !valid(replay, pending) { replay } else { { ..replay, choice: pending } }
-                resumed = if is_paused and !over(candidate) { { ..candidate, paused: Bool.True } } else { candidate }
-                if snapshot(resumed) == text { resumed } else { init(0) }
-            }
+    version = List.get(raw_bytes, 1) ?? 0
+    if version == 50 {
+        mirror_byte = List.get(raw_bytes, 2) ?? 0
+        level_byte = List.get(raw_bytes, 3) ?? 0
+        hints_byte = List.get(raw_bytes, 4) ?? 0
+        flags_byte = List.get(raw_bytes, 5) ?? 0
+        pending = List.get(raw_bytes, 6) ?? 0
+        tape_len = digit_value(List.get(raw_bytes, 7) ?? 0) * 10 + digit_value(List.get(raw_bytes, 8) ?? 0)
+        tape = List.map_with_index(List.repeat("", tape_len), |_z, i| List.get(raw_bytes, 9 + i) ?? 0)
+        notice = RocText.text_of(List.drop_first(raw_bytes, 9 + tape_len))
+        if List.len(raw_bytes) < 9 + tape_len or tape_len > 64 or (mirror_byte != 48 and mirror_byte != 49)
+            or level_byte < 49 or level_byte > 57 or hints_byte < 48 or hints_byte > 57
+            or flags_byte < 48 or flags_byte > 51 or pending < 64 or pending > 76
+            or (pending == 64 and !List.is_empty(tape)) {
+            init(0)
+        } else {
+            replay = List.fold(tape, init_with(mirror_byte == 49, digit_value(level_byte)), drive)
+            candidate = finish_restore(replay, pending, digit_value(hints_byte), flags_byte == 49 or flags_byte == 51, flags_byte >= 50, notice)
+            if snapshot(candidate) == text { candidate } else { init(0) }
         }
-        Err(_) => init(0)
+    } else if version == 49 {
+        raw_len = List.len(raw_bytes)
+        is_paused = raw_len >= 5 and (List.get(raw_bytes, raw_len - 1) ?? 0) == 80
+        bytes = if is_paused { List.drop_last(raw_bytes, 1) } else { raw_bytes }
+        mirror_byte = List.get(bytes, 2) ?? 0
+        pending = List.get(bytes, 3) ?? 0
+        tape = List.drop_first(bytes, 4)
+        if List.len(bytes) < 4 or List.len(tape) > 64 or (mirror_byte != 48 and mirror_byte != 49)
+            or pending < 64 or pending > 76 or (pending == 64 and !List.is_empty(tape)) {
+            init(0)
+        } else {
+            replay = List.fold(tape, init(if mirror_byte == 49 { 1 } else { 0 }), drive)
+            candidate = finish_restore(replay, pending, 0, is_paused, Bool.False, replay.notice)
+            if legacy_snapshot(candidate) == text { candidate } else { init(0) }
+        }
+    } else {
+        init(0)
     }
 }
 
@@ -282,7 +470,7 @@ run = |events| List.fold(events, init(0), |m, ev| update(m, 1, ev))
 
 # Rule oracles: three straight ticks overshoot the edge. A pit needs two
 # cells of airtime. Following the centreline collects all fifteen stars.
-expect run(["tick"]) == init(0)
+expect run(["tick"]).row == 0 and Str.contains(run(["tick"]).notice, "w to launch")
 expect run(["w", "tick"]) == run(["w", "{\"cap\":\"time.tick\"}"])
 expect run(["w", "tick", "tick", "tick"]).fallen
 expect run(["w", "w", "tick", "s", "d", "tick"]).row == 3
@@ -296,7 +484,8 @@ summit = List.fold(List.repeat("", 64), run(["w"]), |m, _z| {
 })
 
 expect outcome(summit) == "finished" and summit.stars == 15 and summit.combo == 15
-expect score(summit) == 2976
+expect score(summit) == 2976 and grade(summit) == "S"
+expect Str.contains(view(summit), "WIN") and Str.contains(view(summit), "Buttons: [next] [reset] [help]")
 expect update(summit, 1, "tick") == summit and wants(summit) == "{}"
 expect restore(snapshot(summit)) == summit
 expect restore("S10A?") == init(0)
@@ -310,6 +499,77 @@ expect {
 expect {
     pending = run(["w", "d", "tick", "x", "w", "d"])
     restore(snapshot(pending)) == pending
+}
+
+# Oracle: WIN/LOSE flow - next raises the level (faster ticks, slower
+# recharge), reset keeps the level and orientation, next is locked
+# mid-run, and a straight-line LOSE offers both ways back in.
+expect {
+    level2 = update(summit, 1, "next")
+    launched2 = update(level2, 1, "w")
+    lost = run(["w", "tick", "tick", "tick"])
+    level2.level == 2
+        and level2.row == 0
+        and update(level2, 1, "reset").level == 2
+        and update(run(["w", "tick"]), 1, "next").level == 1
+        and Str.contains(update(run(["w", "tick"]), 1, "next").notice, "next unlocks")
+        and Str.contains(wants(launched2), "time.tick:280")
+        and Str.contains(view(lost), "LOSE")
+        and grade(lost) == "F"
+        and update(lost, 1, "next").level == 2
+        and update(lost, 1, "reset") == init(0)
+        and Str.contains(update(lost, 1, "a").notice, "Run over")
+}
+
+# Oracle: aliases are canonicalised before the tape - case and word
+# spellings record identical state; unknown commands are never silent.
+expect {
+    run(["W", "D", "tick"]) == run(["w", "d", "tick"])
+        and run(["start", "right", "TICK"]) == run(["w", "d", "tick"])
+        and run(["W start", "Left", "tick"]).tape == run(["w", "a", "tick"]).tape
+        and Str.contains(run(["w", "bogus"]).notice, "Unknown command")
+        and run(["w", "bogus"]).tape == run(["w"]).tape
+        and Str.contains(run(["a"]).notice, "w to launch")
+        and Str.contains(run(["w", "s"]).notice, "Already in low gear")
+        and Str.contains(run(["w", "w", "w"]).notice, "Already in high gear")
+        and Str.contains(run(["w", "x", "x"]).notice, "already armed")
+        and Str.contains(run(["w", "e"]).notice, "Already steering straight")
+}
+
+# Oracle: hints cost 15, never move the rider, survive snapshots (no
+# refund by restore), and DANGER names the gap before it arrives.
+expect {
+    ramp = run(["w", "d", "tick", "d", "tick", "d", "tick", "d", "tick"])
+    hinted = update(ramp, 1, "hint")
+    marker = List.fold(List.repeat("", 5), update(ramp, 1, "e"), |m, _z| update(m, 1, "tick"))
+    score(ramp) == 56
+        and score(hinted) == 41
+        and hinted.hints == 1
+        and hinted.row == ramp.row
+        and hinted.choice == ramp.choice
+        and hinted.tape == ramp.tape
+        and restore(snapshot(hinted)) == hinted
+        and marker.row == 9
+        and Str.contains(view(marker), "DANGER: gap on the next row - x to jump NOW")
+        and Str.contains(update(marker, 1, "hint").notice, "x now")
+        and Str.contains(view(ramp), "GOAL: reach row 64")
+        and Str.contains(view(ramp), "Buttons: [a] [d] [e] [w] [s] [x] [hint] [p] [help] [reset]")
+}
+
+# Oracle: legacy v1 snapshots still restore (level 1, no hints), and a
+# v2 snapshot preserves level, hints, pause, help and the notice.
+expect {
+    legacy_summit = "S10A${RocText.text_of(summit.tape)}"
+    dressed = update(update(update(update(update(summit, 1, "next"), 1, "w"), 1, "hint"), 1, "pause"), 1, "help")
+    restore("S10@") == init(0)
+        and restore(legacy_summit) == summit
+        and restore("S10AP").paused
+        and restore("S10AP").choice == 65
+        and dressed.level == 2
+        and dressed.hints == 1
+        and dressed.paused
+        and dressed.show_help
+        and restore(snapshot(dressed)) == dressed
 }
 
 # Oracle: pause freezes ticks and steering, drops time.tick subscription,
@@ -326,16 +586,17 @@ expect {
         and !untoggled.paused
         and update(paused, 1, "tick") == paused
         and update(paused, 0, "{\"cap\":\"time.tick\"}") == paused
-        and update(paused, 1, "a") == paused
+        and Str.contains(update(paused, 1, "a").notice, "Paused")
+        and update(paused, 1, "a").choice == paused.choice
         and wants(paused) == "{}"
         and Str.contains(wants(active), "time.tick")
         and Str.contains(view(paused), "PAUSED")
-        and Str.contains(view(paused), "[P resume]")
+        and Str.contains(view(paused), "Buttons: [p] [help] [reset]")
         and Str.contains(records(paused), "\"paused\":true")
         and restore(snapshot(paused)) == paused
         and restore("S10APP") == init(0)
         and update(paused, 1, "reset") == init(0)
-        and update(summit, 1, "pause") == summit
+        and Str.contains(update(summit, 1, "pause").notice, "Run over")
 }
 
 # Oracle: help/legend/button row — help toggles without mutating run state and
@@ -352,14 +613,13 @@ expect {
         and q_closed == active
         and !cleared.show_help
         and cleared.choice == 67
-        and Str.contains(view(helped), "Help: stay on road")
+        and Str.contains(view(helped), "Help: stay on the road")
         and ph.paused
         and ph.show_help
-        and Str.contains(view(ph), "Help: stay on road")
+        and Str.contains(view(ph), "Help: stay on the road")
         and Str.contains(view(ph), "PAUSED")
         and view(ph) != view(p0)
-        and Str.contains(view(active), "Controls: W start/fast")
-        and Str.contains(view(active), "[P pause]")
-        and Str.contains(view(active), "[Reset]")
-        and Str.contains(view(init(0)), "[W start]")
+        and Str.contains(view(active), "Controls: w launch/high gear")
+        and Str.contains(view(active), "Buttons: [a]")
+        and Str.contains(view(init(0)), "Buttons: [w] [hint] [p] [help] [reset]")
 }
