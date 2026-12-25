@@ -118,6 +118,13 @@ jobs:
         working-directory: pm-stack/platform
         run: bun test
 
+      - name: Test and build the pm-search Worker release candidate
+        working-directory: pkgs/pm-search/worker
+        run: |
+          bun install --frozen-lockfile
+          bun test
+          bun run deploy -- --dry-run
+
       - name: Test CF-12 read-only tier probe observations
         run: python3 -I pm-stack/scripts/tier-drill-probe.test.py
 
