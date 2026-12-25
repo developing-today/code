@@ -10,7 +10,7 @@ A win scores 1000 plus 10 for every step the ghost still had to go; otherwise ea
 
 ## Platforms & Capabilities
 
-`app.toml` declares the runtime contract for `maze-race` (web adapter route `/maze-race`):
+`app.toml` declares the runtime contract for `maze-race` (`version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/maze-race"`; 16 inline `expect` checks in `game/Game.roc`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
