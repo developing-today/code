@@ -90,7 +90,15 @@ screen = |m, w, h| match m {
     Arcade(v) => {
         body = List.map(Surf.lines(v), |line| Ui.text(line))
         root = Ui.document([Ui.page("Wake Rush", body)])
-        Ui.render_json(Ui.doc("Wake Rush", root, [Ui.action("free", "ocean", "Free sail")]))
+        Ui.render_json(Ui.doc("Wake Rush", root, [
+            Ui.action("dash", "dash", "Dash"),
+            Ui.action("turbo", "turbo", "Upgrade turbo"),
+            Ui.action("armor", "armor", "Upgrade hull"),
+            Ui.action("magnet", "magnet", "Upgrade magnet"),
+            Ui.action("again", "again", "Next lap"),
+            Ui.action("rescue", "rescue", "Last Rescue"),
+            Ui.action("free", "ocean", "Free sail"),
+        ]))
     }
     Mission(v) => {
         name = "Last Rescue"
@@ -143,6 +151,7 @@ layout = |model, _w, _h| {
         Ui.action("west", "a", "West"),
         Ui.action("south", "s", "South"),
         Ui.action("east", "d", "East"),
+        Ui.action("go", "go", "Sail to light"),
         Ui.action("reset", "reset", "New voyage"),
         Ui.action("rescue", "rescue", "Last Rescue"),
         Ui.action("help", "help", "Help"),
@@ -246,16 +255,30 @@ arg : List(Str), U64 -> Str
 arg = |words, i| List.get(words, i) ?? ""
 
 help_text : Str
-help_text = "COMMANDS: w | a | s | d | sail <x> <y> | reset | rescue [seed] | surf <level> <seed> | ocean | help | usage"
+help_text = "COMMANDS: w a s d / north south east west / up down left right | go | sail <x> <y> | reset | rescue [seed] | surf <level> <seed> | ocean | help"
+
+# One step on the shortest wrapped course to the light, longer axis
+# first. It spends a normal step, so par and the chain still judge it.
+go : Model -> Model
+go = |m| {
+    ew = axis_distance(m.x, m.tx)
+    ns = axis_distance(m.y, m.ty)
+    if ew >= ns and ew > 0 {
+        advance(m, if (m.x + ew) % 4096 == m.tx { 1 } else { 3 })
+    } else if ns > 0 {
+        advance(m, if (m.y + ns) % 4096 == m.ty { 2 } else { 0 })
+    } else { m }
+}
 
 update : Model, U64, Str -> Model
 update = |m, _pid, text| {
     if text == "reset" { init(0) }
     else if text == "help" or text == "usage" { { ..m, ok: Bool.True, show_help: Bool.True } }
-    else if text == "w" { advance(m, 0) }
-    else if text == "d" { advance(m, 1) }
-    else if text == "s" { advance(m, 2) }
-    else if text == "a" { advance(m, 3) }
+    else if text == "go" or text == "auto" { go(m) }
+    else if text == "w" or text == "W" or text == "north" or text == "up" or text == "^" { advance(m, 0) }
+    else if text == "d" or text == "D" or text == "east" or text == "right" or text == ">" { advance(m, 1) }
+    else if text == "s" or text == "S" or text == "south" or text == "down" or text == "v" { advance(m, 2) }
+    else if text == "a" or text == "A" or text == "west" or text == "left" or text == "<" { advance(m, 3) }
     else if Str.count_utf8_bytes(text) > 24 { { ..m, ok: Bool.False, show_help: Bool.False } }
     else {
         words = Str.split_on(text, " ")
@@ -300,7 +323,8 @@ lines = |m| {
         "Score ${m.score.to_str()}   Lights ${m.visits.to_str()}   Bonus in ${(8 - m.visits % 8).to_str()}",
         "Recent ports   ${port_text(m.last)}   ${port_text(m.second)}   ${port_text(m.third)}",
         notice(m),
-        "Move w a s d   Jump sail X Y   Reset reset   Help help   Last Rescue rescue",
+        "Goal reach the light in par ${m.par.to_str()}   Distance ${distance(m).to_str()}   Grade ${if m.streak >= 4 { "S" } else if m.streak >= 2 { "A" } else if m.visits > 0 { "B" } else { "-" }}",
+        "[^ w] [< a] [v s] [> d] [Go go] [Reset reset] [Rescue rescue]",
     ]
 }
 
@@ -435,4 +459,17 @@ expect {
     and Str.contains(notice(bad), "Use w a s d")
     and update(helped, 1, "reset") == init(0)
     and Str.contains(view(init(0)), "\"help\"")
+}
+
+# Arcade pass: word/arrow aliases canonicalise and go sails the course.
+expect {
+    start = init(0)
+    delivered = List.fold(List.repeat("go", 4), start, |m, k| update(m, 1, k))
+    update(start, 1, "east") == update(start, 1, "d")
+    and update(start, 1, "W") == update(start, 1, "w")
+    and update(start, 1, ">") == update(start, 1, "d")
+    and delivered.visits == 1 and delivered.score == 125
+    and Str.contains(stdio_view(start), "[Go go]")
+    and Str.contains(stdio_view(start), "Goal reach the light")
+    and restore(snapshot(delivered)) == delivered
 }
