@@ -77,7 +77,10 @@ fn unlabeled_graphs_fail_closed_to_confidential_s2() {
     let empty: HashMap<LogicalGraphId, QuerySensitivity> = HashMap::new();
 
     let ctx_s1 = ClassifiedQueryContext::new(&empty, QuerySensitivity::S1, QueryOrigin::Local);
-    assert_eq!(ctx_s1.effective_sensitivity(&unlabeled), QuerySensitivity::S2);
+    assert_eq!(
+        ctx_s1.effective_sensitivity(&unlabeled),
+        QuerySensitivity::S2
+    );
     assert!(!ctx_s1.permits_classification(&unlabeled));
 
     let ctx_s2 = ClassifiedQueryContext::new(&empty, QuerySensitivity::S2, QueryOrigin::Remote);
