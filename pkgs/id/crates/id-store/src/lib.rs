@@ -120,6 +120,7 @@ pub mod name_candidates;
 pub mod name_lens;
 pub mod namespace_binding_resolution;
 pub mod namespace_registry;
+pub mod namespace_snapshot;
 pub mod namespace_stack;
 pub mod node_backup;
 pub mod note_blocks;
