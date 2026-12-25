@@ -2,7 +2,7 @@
 
 - Batch: `21513-b693` (Track F: `F916-F918`)
 - Issues: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- Primary Source: [RFC 9781](https://www.rfc-editor.org/info/rfc9781/) -- *A Concise Binary Object Representation (CBOR) Tag for Unprotected CBOR Web Token Claims Sets (UCCS)* (H. Birkholz, J. O'Donoghue, N. Cam-Winget, C. Bormann, IETF RATS WG, May 2025, Proposed Standard)
+- Primary Source: [RFC 9781](https://www.rfc-editor.org/info/rfc9781/) -- _A Concise Binary Object Representation (CBOR) Tag for Unprotected CBOR Web Token Claims Sets (UCCS)_ (H. Birkholz, J. O'Donoghue, N. Cam-Winget, C. Bormann, IETF RATS WG, May 2025, Proposed Standard)
 
 ## 1. Scope and Purpose
 
@@ -35,12 +35,12 @@ RFC 9781 defines the **Unprotected CWT Claims Set (UCCS)** and its JSON counterp
 
 ## 4. IANA Registrations
 
-| Registry | Value / Template | Details |
-|---|---|---|
-| **CBOR Tags** | **`601`** (1+2 size, Specification Required) | Data item: `map` (`Claims-Set` per Appendix A); Semantics: Unprotected CWT Claims Set |
-| **Media Types** | `application/uccs+cbor` | Binary CBOR data item; file extension `.uccs`; Intended usage: COMMON |
-| **Media Types** | `application/ujcs+json` | UTF-8 JSON; file extension `.ujcs`; Intended usage: COMMON |
-| **CoAP Content-Formats** | **`601`** | Content Type: `application/uccs+cbor`, Content Coding: `-` |
+| Registry                 | Value / Template                             | Details                                                                               |
+| ------------------------ | -------------------------------------------- | ------------------------------------------------------------------------------------- |
+| **CBOR Tags**            | **`601`** (1+2 size, Specification Required) | Data item: `map` (`Claims-Set` per Appendix A); Semantics: Unprotected CWT Claims Set |
+| **Media Types**          | `application/uccs+cbor`                      | Binary CBOR data item; file extension `.uccs`; Intended usage: COMMON                 |
+| **Media Types**          | `application/ujcs+json`                      | UTF-8 JSON; file extension `.ujcs`; Intended usage: COMMON                            |
+| **CoAP Content-Formats** | **`601`**                                    | Content Type: `application/uccs+cbor`, Content Coding: `-`                            |
 
 ## 5. Conformance Checklist and Implementation Invariants
 

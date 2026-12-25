@@ -31,12 +31,12 @@ With **`Iroh 1.0`** (released June 15, 2026) freezing both its wire protocol and
 
 ## Mechanics, Protocols & Topology Design
 
-| Tier / Component | Role in `id` Mesh | Hosting Target | Protocol & Hardening Controls |
-| :--- | :--- | :--- | :--- |
-| **Regional `iroh-relay`** | Stateless E2EE fallback relay + mandatory WebSocket bridge for Wasm browsers + QNT/STUN assist | Bare-metal `Fleet` / GCP VM (public IPv4+IPv6, UDP+TCP 443) | `ClientBuilder::auth_token` (`#4205`), `ClientRateLimit`, Let's Encrypt ACME (`#4166`), TLS 1.3 |
-| **Self-Hosted `iroh-dns-server`** | Signed Pkarr/DNS address lookup for `EndpointId`s without leaking LAN IPs to public DHT | Co-located with regional `iroh-relay` (`Fleet` / GCP) | Explicit `DnsConfig::new`, `StoreConfig`, `RateLimitConfig`, strict non-RFC1918 filtering |
-| **Always-On `id` Mesh Peer** | Store-and-forward replica holding encrypted `iroh-blobs` + CRDT/Keyhive ops for offline devices | Homelab `Talos` Threadripper (`Fleet`) + optional cloud standby | `EndpointHooks` device-revocation ACL, `iroh-blobs >= 0.105.0` (`observe` disabled), ZFS/NVMe |
-| **Cold Encrypted Archive** | Off-site durability for encrypted blob chunks & snapshots | Cloudflare R2 (via S3 API, never direct `iroh-relay`) | Client-side E2EE (`Keyhive` / BLAKE3-verified chunks); zero plaintext in cloud |
+| Tier / Component                  | Role in `id` Mesh                                                                               | Hosting Target                                                  | Protocol & Hardening Controls                                                                   |
+| :-------------------------------- | :---------------------------------------------------------------------------------------------- | :-------------------------------------------------------------- | :---------------------------------------------------------------------------------------------- |
+| **Regional `iroh-relay`**         | Stateless E2EE fallback relay + mandatory WebSocket bridge for Wasm browsers + QNT/STUN assist  | Bare-metal `Fleet` / GCP VM (public IPv4+IPv6, UDP+TCP 443)     | `ClientBuilder::auth_token` (`#4205`), `ClientRateLimit`, Let's Encrypt ACME (`#4166`), TLS 1.3 |
+| **Self-Hosted `iroh-dns-server`** | Signed Pkarr/DNS address lookup for `EndpointId`s without leaking LAN IPs to public DHT         | Co-located with regional `iroh-relay` (`Fleet` / GCP)           | Explicit `DnsConfig::new`, `StoreConfig`, `RateLimitConfig`, strict non-RFC1918 filtering       |
+| **Always-On `id` Mesh Peer**      | Store-and-forward replica holding encrypted `iroh-blobs` + CRDT/Keyhive ops for offline devices | Homelab `Talos` Threadripper (`Fleet`) + optional cloud standby | `EndpointHooks` device-revocation ACL, `iroh-blobs >= 0.105.0` (`observe` disabled), ZFS/NVMe   |
+| **Cold Encrypted Archive**        | Off-site durability for encrypted blob chunks & snapshots                                       | Cloudflare R2 (via S3 API, never direct `iroh-relay`)           | Client-side E2EE (`Keyhive` / BLAKE3-verified chunks); zero plaintext in cloud                  |
 
 ### Device-Key Custody, Rotation & Revocation Model
 
@@ -60,7 +60,7 @@ With **`Iroh 1.0`** (released June 15, 2026) freezing both its wire protocol and
 - **Relay WebSocket DoS & Timeout Hardening**: Self-hosted relays exposed on public port `443` face slowloris and WebSocket close-frame exhaustion attacks (cf. `iroh 1.4.2` WebSocket close DoS hardening `GHSA-9cgq-f6jg-g7w6`). Enforce `ClientRateLimit`, `auth_token` gating for private `Fleet`/`id` relays, and stay current on `iroh >= 1.4.2` patches.
 - **Single-Relay Bottleneck for Browser Clients**: Because Wasm clients cannot hole-punch even on the same LAN, routing two co-located browser tabs through a distant cloud relay adds full WAN RTT. Running a LAN-reachable homelab `iroh-relay` (advertised via split-horizon DNS or local relay config) keeps homelab browser sync fast.
 - **Public Relay Leakage**: Default `iroh` builders fall back to `n0`'s public relays unless explicitly overridden via `RelayMode::Custom`. Production `id` builds must explicitly configure `id`'s regional `RelayMap` so metadata and private-deployment traffic do not silently hit third-party dev relays.
-- **Always-On Peer as Metadata Aggregator**: Even though payloads are E2EE, an always-on store-and-forward peer sees *which* `EndpointId`s sync and *when*; hosting the always-on peer on the user's own `Fleet` Threadripper cluster keeps that metadata strictly self-hosted.
+- **Always-On Peer as Metadata Aggregator**: Even though payloads are E2EE, an always-on store-and-forward peer sees _which_ `EndpointId`s sync and _when_; hosting the always-on peer on the user's own `Fleet` Threadripper cluster keeps that metadata strictly self-hosted.
 
 ## Cross-Platform, Wasm & Android Implications
 

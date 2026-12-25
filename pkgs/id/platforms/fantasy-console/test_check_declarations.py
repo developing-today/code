@@ -202,6 +202,29 @@ class = "ecs-frame-locked"
         )
         self.assertEqual(MOD.extract_roc_imports(sample), ["real.Mod"])
 
+    def test_check_profile_rejects_bool_and_float_format_version_and_step_hz(self):
+        # Oracle: Python True == 1 and 60.0 == 60; check_profile must enforce
+        # strict is_int() on format_version and step.hz.
+        for bad_fmt in (True, 1.0):
+            profile = MOD.load("minimal-profile.toml")
+            profile["format_version"] = bad_fmt
+            MOD.failures.clear()
+            MOD.check_profile(profile)
+            self.assertTrue(
+                any("profile: format_version must be 1" in e for e in MOD.failures),
+                msg=f"expected format_version failure for {bad_fmt!r}",
+            )
+
+        for bad_hz in (60.0, True):
+            profile = MOD.load("minimal-profile.toml")
+            profile["step"]["hz"] = bad_hz
+            MOD.failures.clear()
+            MOD.check_profile(profile)
+            self.assertTrue(
+                any("profile: the step clock must be 60 Hz" in e for e in MOD.failures),
+                msg=f"expected step.hz failure for {bad_hz!r}",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -17,18 +17,18 @@ RFC 9767 extends the core Grant Negotiation and Authorization Protocol (GNAP, RF
 
 Each access token carries a unique wire `value` within an AS security domain, opaque to the client instance, and models the following attributes:
 
-| Model Attribute | JWT Claim | Introspection Field | Normative Notes |
-| --- | --- | --- | --- |
-| Issuer | `iss` | `iss` | Grant endpoint URL of issuing AS (REQUIRED in active introspection response) |
-| Audience | `aud` | `aud` | Intended RS identifier(s); `access[].locations` may further narrow audience |
-| Key Binding | `cnf` | `key` | Bound key plus proofing mechanism; MUST NOT be present for bearer tokens |
-| Flags | -- | `flags` | Processing hints (e.g., `bearer`, `durable`) |
-| Access Rights | -- | `access` | Subset of grant rights for this RS; may be filtered or empty array `[]` |
-| Validity Window | `iat`, `exp`, `nbf` | `iat`, `exp`, `nbf` | Integer seconds since UNIX Epoch |
-| Token Identifier | `jti` | -- | Unique internal identifier for stateless/structured tokens |
-| Resource Owner | `sub` | `sub` | Authorizing RO identity (distinct from End User when async approval occurs) |
-| Client Instance | `client_id` | `instance_id` | Client instance identifier issued the token |
-| Label | -- | `label` | Unique within a grant request, not globally unique |
+| Model Attribute  | JWT Claim           | Introspection Field | Normative Notes                                                              |
+| ---------------- | ------------------- | ------------------- | ---------------------------------------------------------------------------- |
+| Issuer           | `iss`               | `iss`               | Grant endpoint URL of issuing AS (REQUIRED in active introspection response) |
+| Audience         | `aud`               | `aud`               | Intended RS identifier(s); `access[].locations` may further narrow audience  |
+| Key Binding      | `cnf`               | `key`               | Bound key plus proofing mechanism; MUST NOT be present for bearer tokens     |
+| Flags            | --                  | `flags`             | Processing hints (e.g., `bearer`, `durable`)                                 |
+| Access Rights    | --                  | `access`            | Subset of grant rights for this RS; may be filtered or empty array `[]`      |
+| Validity Window  | `iat`, `exp`, `nbf` | `iat`, `exp`, `nbf` | Integer seconds since UNIX Epoch                                             |
+| Token Identifier | `jti`               | --                  | Unique internal identifier for stateless/structured tokens                   |
+| Resource Owner   | `sub`               | `sub`               | Authorizing RO identity (distinct from End User when async approval occurs)  |
+| Client Instance  | `client_id`         | `instance_id`       | Client instance identifier issued the token                                  |
+| Label            | --                  | `label`             | Unique within a grant request, not globally unique                           |
 
 ### AS-Specific Token Separation
 

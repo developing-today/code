@@ -85,7 +85,10 @@ fn coupling_directions_join_levels_and_warn_only_when_host_data_reaches_egress()
     let pure_eval = evaluate_embed(
         &host,
         &child_pure,
-        &[EmbedChannel::new("props.data", CouplingDirection::HostToChild)],
+        &[EmbedChannel::new(
+            "props.data",
+            CouplingDirection::HostToChild,
+        )],
         &BTreeSet::new(),
         &PROVIDER_REGISTRY,
     );
@@ -99,7 +102,13 @@ fn empty_channel_names_are_ignored_and_do_not_escalate_viewport_embed() {
     let child = profile(&["http.fetch"]);
     let channels = [EmbedChannel::new("", CouplingDirection::HostToChild)];
 
-    let eval = evaluate_embed(&host, &child, &channels, &BTreeSet::new(), &PROVIDER_REGISTRY);
+    let eval = evaluate_embed(
+        &host,
+        &child,
+        &channels,
+        &BTreeSet::new(),
+        &PROVIDER_REGISTRY,
+    );
     assert_eq!(eval.kind, EmbedKind::ViewportOnly);
     assert_eq!(eval.host_reducer_level, PurityLevel::L1Pure);
     assert!(eval.exfiltration_warnings.is_empty());
@@ -140,7 +149,13 @@ fn uncertified_host_or_child_scans_cannot_be_waived_and_report_both_sides() {
     let mut child = profile(&["layout.self"]);
     child.certified = false;
 
-    let eval = evaluate_embed(&host, &child, &[], &set(&["*", "layout.self"]), &PROVIDER_REGISTRY);
+    let eval = evaluate_embed(
+        &host,
+        &child,
+        &[],
+        &set(&["*", "layout.self"]),
+        &PROVIDER_REGISTRY,
+    );
     assert!(!eval.admitted());
     assert_eq!(
         eval.refusals,
@@ -157,7 +172,12 @@ fn uncertified_host_or_child_scans_cannot_be_waived_and_report_both_sides() {
 
 #[test]
 fn unannotated_names_helper_filters_registered_capabilities_accurately() {
-    let mixed = profile(&["layout.self", "http.fetch", "vendor.mystery.one", "vendor.mystery.two"]);
+    let mixed = profile(&[
+        "layout.self",
+        "http.fetch",
+        "vendor.mystery.one",
+        "vendor.mystery.two",
+    ]);
     let missing = unannotated_names(&mixed, &PROVIDER_REGISTRY);
     assert_eq!(missing, set(&["vendor.mystery.one", "vendor.mystery.two"]));
 }

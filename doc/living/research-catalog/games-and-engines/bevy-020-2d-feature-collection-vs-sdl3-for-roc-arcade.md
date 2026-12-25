@@ -34,14 +34,14 @@ Comparing **`Bevy 0.20`** (released **October 8, 2026**, patch `0.20.1` October 
 
 ## Mechanics, Protocols & State Models
 
-| Dimension | `Bevy 0.20` (`2D` + `UI` Features) | `SDL3` (`SDL_GPU` Host Shell) | Impact on `#28437` ROC Arcade |
-| :--- | :--- | :--- | :--- |
-| Host architecture | Full Rust ECS + `wgpu` + `bevy_ui` + `taffy` layout | Minimal C window/input/audio/GPU loop | `SDL3` maps 1:1 to a pure Roc fixed-timestep loop |
-| Cabinet gamepad UI nav | Built-in automatic 8-direction nearest-neighbor focus (`0.18+`) | Must hand-roll focus graph & layout | `Bevy 0.20` cuts launcher UI code dramatically |
-| 2D rendering pipeline | Unified sprite backend (`#25432`) + 2D Extended Materials | Custom `SDL_GPU` 2D batcher (or `SDL_Renderer`) | Both easily hit 60/120 FPS for 2D arcade titles |
-| API stability & churn | Breaking minor release every ~3–4 months (`0.16`→`0.20` in 18 mo) | Stable C ABI across `3.x` series | `Bevy` incurs recurring migration-guide maintenance |
-| Web / Wasm support | Native `wgpu` WebGPU + WebGL2 + HTTP Web Assets | Emscripten C/Wasm toolchain (`SDL3` web port) | Pure-Rust `wgpu` (with or without Bevy) avoids Emscripten |
-| Panic isolation | `0.20` panic-to-error fallback handler in ECS | Manual FFI boundary / `catch_unwind` | Both require Wasm sandboxing for untrusted Roc carts |
+| Dimension              | `Bevy 0.20` (`2D` + `UI` Features)                                | `SDL3` (`SDL_GPU` Host Shell)                   | Impact on `#28437` ROC Arcade                             |
+| :--------------------- | :---------------------------------------------------------------- | :---------------------------------------------- | :-------------------------------------------------------- |
+| Host architecture      | Full Rust ECS + `wgpu` + `bevy_ui` + `taffy` layout               | Minimal C window/input/audio/GPU loop           | `SDL3` maps 1:1 to a pure Roc fixed-timestep loop         |
+| Cabinet gamepad UI nav | Built-in automatic 8-direction nearest-neighbor focus (`0.18+`)   | Must hand-roll focus graph & layout             | `Bevy 0.20` cuts launcher UI code dramatically            |
+| 2D rendering pipeline  | Unified sprite backend (`#25432`) + 2D Extended Materials         | Custom `SDL_GPU` 2D batcher (or `SDL_Renderer`) | Both easily hit 60/120 FPS for 2D arcade titles           |
+| API stability & churn  | Breaking minor release every ~3–4 months (`0.16`→`0.20` in 18 mo) | Stable C ABI across `3.x` series                | `Bevy` incurs recurring migration-guide maintenance       |
+| Web / Wasm support     | Native `wgpu` WebGPU + WebGL2 + HTTP Web Assets                   | Emscripten C/Wasm toolchain (`SDL3` web port)   | Pure-Rust `wgpu` (with or without Bevy) avoids Emscripten |
+| Panic isolation        | `0.20` panic-to-error fallback handler in ECS                     | Manual FFI boundary / `catch_unwind`            | Both require Wasm sandboxing for untrusted Roc carts      |
 
 ## Benchmarks, Performance & Operational Constraints
 

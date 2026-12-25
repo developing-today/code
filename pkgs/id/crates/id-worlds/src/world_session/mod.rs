@@ -64,6 +64,10 @@ const DOCUMENTS_FETCH_FAILED_CODE: &str = "documents_fetch_failed";
 /// Identifies a failed `document` read in a joined session (#30953).
 const DOCUMENT_FETCH_FAILED_CODE: &str = "document_fetch_failed";
 
+/// Identifies a refused `attenuate` or `delegate_to_friend` in a joined
+/// session (#32141): the session stays up.
+const DELEGATION_FAILED_CODE: &str = "delegation_failed";
+
 /// Identifies a refused `blob_put` in a joined session (#32029): the
 /// session stays up, so a client shows the refusal and goes on.
 const BLOB_PUT_FAILED_CODE: &str = "blob_put_failed";
@@ -1493,7 +1497,13 @@ async fn handle_client_frame<I: SessionIo>(
             expires_at,
         } => {
             let Some(scopes) = WorldScopes::from_names(scopes.iter().map(String::as_str)) else {
-                return send_error(service.frame_meter(), io, "unknown scope").await;
+                return send_error_with_code(
+                    service.frame_meter(),
+                    io,
+                    Some(DELEGATION_FAILED_CODE),
+                    "unknown scope",
+                )
+                .await;
             };
             let bounds = CapabilityBounds {
                 expires_at,
@@ -1509,7 +1519,13 @@ async fn handle_client_frame<I: SessionIo>(
             expires_at,
         } => {
             let Some(scopes) = WorldScopes::from_names(scopes.iter().map(String::as_str)) else {
-                return send_error(service.frame_meter(), io, "unknown scope").await;
+                return send_error_with_code(
+                    service.frame_meter(),
+                    io,
+                    Some(DELEGATION_FAILED_CODE),
+                    "unknown scope",
+                )
+                .await;
             };
             let bounds = CapabilityBounds {
                 expires_at,

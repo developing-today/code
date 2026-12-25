@@ -19,7 +19,7 @@ related_items:
 
 ## Summary
 
-Evaluating **`LÖVE 12.0`**, **`Defold 1.12` (and its 2026 `1.14.x` trajectory)**, and a **lean Rust `wgpu` host** side by side clarifies the exact boundary between *guest authoring ergonomics* and *host runtime guarantees* for **`ROC Arcade`** (`#28437`). `LÖVE 12.0` sets the gold standard for zero-boilerplate 2D callbacks (`load`/`update`/`draw`) while modernizing to Vulkan 1.0+, Metal, and compute shaders, yet its open December 2026 milestone tail exposes how fragile OS-level HiDPI scaling and mobile window lifecycles remain (`#2155`, `#2264`, `#2060`). `Defold` demonstrates that a production 2D/2.5D engine can ship a `~1.06 MB` HTML5 Wasm runtime with WebGPU, Vulkan-by-default on Linux, DX12-by-default on Windows, and content-hashed web archives—at the cost of a heavier C++/Lua scene-graph and editor-centric workflow. For `ROC Arcade`, the highest-leverage architecture borrows **`LÖVE`'s minimal callback surface** for pure Roc guest cartridges while owning a **deterministic Rust `wgpu` + `naga` host** with explicit logical-vs-physical DPI contracts and WebGPU/WebGL2 browser parity.
+Evaluating **`LÖVE 12.0`**, **`Defold 1.12` (and its 2026 `1.14.x` trajectory)**, and a **lean Rust `wgpu` host** side by side clarifies the exact boundary between _guest authoring ergonomics_ and _host runtime guarantees_ for **`ROC Arcade`** (`#28437`). `LÖVE 12.0` sets the gold standard for zero-boilerplate 2D callbacks (`load`/`update`/`draw`) while modernizing to Vulkan 1.0+, Metal, and compute shaders, yet its open December 2026 milestone tail exposes how fragile OS-level HiDPI scaling and mobile window lifecycles remain (`#2155`, `#2264`, `#2060`). `Defold` demonstrates that a production 2D/2.5D engine can ship a `~1.06 MB` HTML5 Wasm runtime with WebGPU, Vulkan-by-default on Linux, DX12-by-default on Windows, and content-hashed web archives—at the cost of a heavier C++/Lua scene-graph and editor-centric workflow. For `ROC Arcade`, the highest-leverage architecture borrows **`LÖVE`'s minimal callback surface** for pure Roc guest cartridges while owning a **deterministic Rust `wgpu` + `naga` host** with explicit logical-vs-physical DPI contracts and WebGPU/WebGL2 browser parity.
 
 ## Architecture & Evolution
 
@@ -34,14 +34,14 @@ Evaluating **`LÖVE 12.0`**, **`Defold 1.12` (and its 2026 `1.14.x` trajectory)*
 
 ## Mechanics, State Models & 2D API Mapping
 
-| Dimension | `LÖVE 12.0` | `Defold 1.12–1.14` | Lean `wgpu` Host (`ROC Arcade`) |
-| :--- | :--- | :--- | :--- |
-| Guest language & state | Lua / LuaJIT mutable globals + closures | Lua / Teal message-passing (`go.property`, `msg.post`) | Pure Roc immutable `Model -> Input -> (Model, Cmd)` |
-| Primary 2D loop | `love.load`, `love.update(dt)`, `love.draw()` | `init(self)`, `update(self, dt)`, `on_input`, `on_message` | Fixed-timestep `init`, `step(model, input)`, `render(model) -> DrawList` |
-| Graphics backends | Vulkan 1.0+, Metal, GL 3.3+, GLES 3.0+ | DX12 (Win), Vulkan (Linux/Android), Metal, WebGPU/WebGL | Vulkan, Metal, DX12, WebGPU, WebGL2 via `wgpu` + `naga` |
-| HiDPI coordinate contract | Mixed logical/DPI-scale flags; active bugs `#2155`, `#2264` | Orthographic `Fixed` / `Auto Fit` / `Auto Cover` projections | Host-enforced virtual canvas (`W x H`) + explicit integer/fractional scale |
-| Official Wasm / Browser | Community Emscripten (`love.js`); not first-class | First-class HTML5 Wasm (`~1.06 MB` baseline) + WebGPU | First-class `wasm32-unknown-unknown` + WebGPU/WebGL2 |
-| Deterministic rollback fit | Low (GC pauses, mutable state, float `dt`) | Low–Medium (engine-owned physics/scene graph) | High (pure Roc state + fixed-point/fixed-step host) |
+| Dimension                  | `LÖVE 12.0`                                                 | `Defold 1.12–1.14`                                           | Lean `wgpu` Host (`ROC Arcade`)                                            |
+| :------------------------- | :---------------------------------------------------------- | :----------------------------------------------------------- | :------------------------------------------------------------------------- |
+| Guest language & state     | Lua / LuaJIT mutable globals + closures                     | Lua / Teal message-passing (`go.property`, `msg.post`)       | Pure Roc immutable `Model -> Input -> (Model, Cmd)`                        |
+| Primary 2D loop            | `love.load`, `love.update(dt)`, `love.draw()`               | `init(self)`, `update(self, dt)`, `on_input`, `on_message`   | Fixed-timestep `init`, `step(model, input)`, `render(model) -> DrawList`   |
+| Graphics backends          | Vulkan 1.0+, Metal, GL 3.3+, GLES 3.0+                      | DX12 (Win), Vulkan (Linux/Android), Metal, WebGPU/WebGL      | Vulkan, Metal, DX12, WebGPU, WebGL2 via `wgpu` + `naga`                    |
+| HiDPI coordinate contract  | Mixed logical/DPI-scale flags; active bugs `#2155`, `#2264` | Orthographic `Fixed` / `Auto Fit` / `Auto Cover` projections | Host-enforced virtual canvas (`W x H`) + explicit integer/fractional scale |
+| Official Wasm / Browser    | Community Emscripten (`love.js`); not first-class           | First-class HTML5 Wasm (`~1.06 MB` baseline) + WebGPU        | First-class `wasm32-unknown-unknown` + WebGPU/WebGL2                       |
+| Deterministic rollback fit | Low (GC pauses, mutable state, float `dt`)                  | Low–Medium (engine-owned physics/scene graph)                | High (pure Roc state + fixed-point/fixed-step host)                        |
 
 ### Mapping `LÖVE`'s Minimal Ergonomics onto `ROC Arcade`'s Platform API
 

@@ -1,7 +1,7 @@
 # RFC 9772: Active OAM for Generic Network Virtualization Encapsulation (Geneve)
 
 - **Batch**: `21513-b691` (Track G, cells `G913-G915`)
-- **Primary Source**: [RFC 9772](https://www.rfc-editor.org/info/rfc9772/) -- *Active Operations, Administration, and Maintenance (OAM) for Use in Generic Network Virtualization Encapsulation (Geneve)*, G. Mirsky, S. Boutros, D. Black, S. Pallagatti, NVO3 WG, Standards Track (Proposed Standard), May 2025.
+- **Primary Source**: [RFC 9772](https://www.rfc-editor.org/info/rfc9772/) -- _Active Operations, Administration, and Maintenance (OAM) for Use in Generic Network Virtualization Encapsulation (Geneve)_, G. Mirsky, S. Boutros, D. Black, S. Pallagatti, NVO3 WG, Standards Track (Proposed Standard), May 2025.
 - **Refs**: `#21513`, `#18437`, `#20785`
 
 ## 1. Scope and In-Band OAM Model
@@ -29,15 +29,15 @@ RFC 9772 defines requirements and an IP-encapsulation framework for active OAM p
 
 Encapsulation stack: `Outer IPvX -> Outer UDP -> Geneve Header -> Inner IPvX -> Inner UDP (or ICMP/ICMPv6) -> Active OAM Packet`.
 
-| Field | Normative Requirement |
-| :--- | :--- |
-| Geneve Protocol Type | MUST be `0x0800` (IPv4) or `0x86DD` (IPv6) for IP-encapsulated active OAM. |
-| Inner Destination IP (IPv4) | MUST be loopback `127.0.0.1/32`. |
-| Inner Destination IP (IPv6) | MUST be selected from the Dummy IPv6 Prefix `100:0:0:1::/64` (per RFC 9780), a source-only destination triggering local exception/reply handling. |
-| Inner Source IP | IP address of the originating NVE. |
-| Inner TTL / Hop Limit | MUST be set to `255` (GTSM, RFC 5082). |
-| Receiver TTL / Hop Limit Check | Receiver MUST drop any IP/UDP-encapsulated active OAM Geneve packet whose inner TTL/Hop Limit is not `255`. |
-| Inner UDP Destination Port | Identifies the specific active OAM protocol (e.g., BFD, STAMP). |
+| Field                          | Normative Requirement                                                                                                                             |
+| :----------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Geneve Protocol Type           | MUST be `0x0800` (IPv4) or `0x86DD` (IPv6) for IP-encapsulated active OAM.                                                                        |
+| Inner Destination IP (IPv4)    | MUST be loopback `127.0.0.1/32`.                                                                                                                  |
+| Inner Destination IP (IPv6)    | MUST be selected from the Dummy IPv6 Prefix `100:0:0:1::/64` (per RFC 9780), a source-only destination triggering local exception/reply handling. |
+| Inner Source IP                | IP address of the originating NVE.                                                                                                                |
+| Inner TTL / Hop Limit          | MUST be set to `255` (GTSM, RFC 5082).                                                                                                            |
+| Receiver TTL / Hop Limit Check | Receiver MUST drop any IP/UDP-encapsulated active OAM Geneve packet whose inner TTL/Hop Limit is not `255`.                                       |
+| Inner UDP Destination Port     | Identifies the specific active OAM protocol (e.g., BFD, STAMP).                                                                                   |
 
 ## 5. Security & IANA Considerations (Sections 3 & 4)
 

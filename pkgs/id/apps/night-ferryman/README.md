@@ -44,6 +44,6 @@ This route earns 658 points (500 rescues + 75 streak bonus + 58 beats left + 25 
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
 - **WebAssembly bundle:** `wasm_bundle = "web/night-ferryman-web.wasm"`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
-- **Host capability subscription (`wants`):** `game/Game.roc` emits `{"v":1,"subscribe":["time.tick:500"],"requests":[]}` while `m.phase == "in_progress"`, and `{"v":1,"subscribe":[],"requests":[]}` otherwise (44 inline `expect` checks in `game/Game.roc`).
+- **Host capability subscription (`wants`):** `game/Game.roc` emits `{"v":1,"subscribe":["time.tick:500"],"requests":[]}` while `m.phase == "in_progress"`, and `"{}"` otherwise (44 inline `expect` checks in `game/Game.roc`).
 
 Build each target from `pkgs/id` using `bash apps/night-ferryman/program/build.sh`, `bash apps/night-ferryman/web/build.sh`, and `bash apps/night-ferryman/stdio/build.sh`.

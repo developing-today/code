@@ -1,7 +1,7 @@
 # RFC 9773: ACME Renewal Information (ARI) Extension
 
 - **Batch**: `21513-b691` (Track H, cells `H913-H915`)
-- **Primary Source**: [RFC 9773](https://www.rfc-editor.org/info/rfc9773/) -- *ACME Renewal Information (ARI) Extension*, A. Gable, ACME WG, Standards Track (Proposed Standard), June 2025.
+- **Primary Source**: [RFC 9773](https://www.rfc-editor.org/info/rfc9773/) -- _ACME Renewal Information (ARI) Extension_, A. Gable, ACME WG, Standards Track (Proposed Standard), June 2025.
 - **Refs**: `#21513`, `#18437`, `#20785`
 
 ## 1. Motivation and Certificate Preconditions
@@ -9,6 +9,7 @@
 Static renewal schedules (fixed cron interval, fixed days-before-expiry, or fixed lifetime percentage) hinder CA lifetime changes and trigger synchronized renewal spikes or uncoordinated mass revocations. RFC 9773 extends ACME (RFC 8555) so CAs can suggest dynamic renewal windows and clients can signal when a new order replaces an existing certificate.
 
 Preconditions (Section 2):
+
 - "Renewal" encompasses Renewal, Re-Key, and Modification (RFC 3647).
 - Issued certificates are assumed to conform to RFC 5280 and carry an Authority Key Identifier (AKI) extension with a `keyIdentifier` field.
 

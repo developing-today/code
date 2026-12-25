@@ -29,13 +29,13 @@ Cross-architecture rollback netcode (`GGRS` / `GGPO`) across `x86_64`, `arm64` (
 
 Why naive IEEE 754 floating-point fails across `x86_64`, `arm64`, and `wasm32`:
 
-| Hazard Vector | Root Cause | Cross-Arch Impact | Mitigation |
-| :--- | :--- | :--- | :--- |
-| **Platform `libm` Transcendentals** | `f32::sin()`, `cos()`, `atan2()`, `powf()` delegate to OS `libm` (`glibc`, `musl`, Apple `libSystem`, Bionic) with 0.5–2 ULP implementation variance | Immediate divergence between Linux `x86_64`, Android `arm64`, and browser `wasm32` | Use integer fixed-point CORDIC/LUT trig in Roc, or pure-Rust `libm` / `nalgebra::ComplexField` in Rust |
-| **Wasm 3.0 Relaxed SIMD** | Wasm 3.0 Relaxed SIMD (`fma`, approx reciprocal/rsqrt, relaxed swizzle) intentionally permits hardware-dependent rounding (single vs. double rounding, x86 `RSQRTPS` LUTs) | Breaks cross-CPU rollback determinism in exchange for ~30% speedup | Disable `wasm_relaxed_simd` (or force deterministic profile); allow only fixed-width 128-bit Wasm SIMD (`v128`, 236 bit-exact instructions) |
-| **NaN Bit-Pattern Non-Determinism** | WebAssembly spec leaves quiet/signaling NaN payloads unspecified across CPUs | Breaks BLAKE3 raw-memory state hashing even when gameplay looks identical | Eliminate floats from hashed state, or enable Wasmtime `cranelift_nan_canonicalization` |
-| **SIMD Lane Width & Solver Order** | Rapier `0.36` `enhanced-determinism` is **incompatible with `simd8`** (lane width forms its own determinism domain) | `x86_64` AVX2 (`simd8`) diverges from `arm64` NEON (`simd4`) and scalar `wasm32` | Prefer integer fixed-point physics for arcade games; if using Rapier, disable `simd8` and enable `enhanced-determinism` |
-| **Dynamic Memory / Non-Deterministic Imports** | `memory.grow` OOM depends on host RAM; epoch-based interrupts fire asynchronously | Divergent allocation failure or trap timing during rollback | Pre-allocate fixed max memory/tables; use fuel-based metering and disable `memory_init_cow` in Wasmtime |
+| Hazard Vector                                  | Root Cause                                                                                                                                                                 | Cross-Arch Impact                                                                  | Mitigation                                                                                                                                  |
+| :--------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Platform `libm` Transcendentals**            | `f32::sin()`, `cos()`, `atan2()`, `powf()` delegate to OS `libm` (`glibc`, `musl`, Apple `libSystem`, Bionic) with 0.5–2 ULP implementation variance                       | Immediate divergence between Linux `x86_64`, Android `arm64`, and browser `wasm32` | Use integer fixed-point CORDIC/LUT trig in Roc, or pure-Rust `libm` / `nalgebra::ComplexField` in Rust                                      |
+| **Wasm 3.0 Relaxed SIMD**                      | Wasm 3.0 Relaxed SIMD (`fma`, approx reciprocal/rsqrt, relaxed swizzle) intentionally permits hardware-dependent rounding (single vs. double rounding, x86 `RSQRTPS` LUTs) | Breaks cross-CPU rollback determinism in exchange for ~30% speedup                 | Disable `wasm_relaxed_simd` (or force deterministic profile); allow only fixed-width 128-bit Wasm SIMD (`v128`, 236 bit-exact instructions) |
+| **NaN Bit-Pattern Non-Determinism**            | WebAssembly spec leaves quiet/signaling NaN payloads unspecified across CPUs                                                                                               | Breaks BLAKE3 raw-memory state hashing even when gameplay looks identical          | Eliminate floats from hashed state, or enable Wasmtime `cranelift_nan_canonicalization`                                                     |
+| **SIMD Lane Width & Solver Order**             | Rapier `0.36` `enhanced-determinism` is **incompatible with `simd8`** (lane width forms its own determinism domain)                                                        | `x86_64` AVX2 (`simd8`) diverges from `arm64` NEON (`simd4`) and scalar `wasm32`   | Prefer integer fixed-point physics for arcade games; if using Rapier, disable `simd8` and enable `enhanced-determinism`                     |
+| **Dynamic Memory / Non-Deterministic Imports** | `memory.grow` OOM depends on host RAM; epoch-based interrupts fire asynchronously                                                                                          | Divergent allocation failure or trap timing during rollback                        | Pre-allocate fixed max memory/tables; use fuel-based metering and disable `memory_init_cow` in Wasmtime                                     |
 
 ### Fixed-Point Arithmetic Design (`Q16.16` & `Q32.32` in Roc / Rust)
 
@@ -51,13 +51,13 @@ Why naive IEEE 754 floating-point fails across `x86_64`, `arm64`, and `wasm32`:
 
 At `60 Hz` (`16.67 ms` frame budget), a worst-case 7-frame rollback requires **1 state restore + up to 7 simulation ticks + 7 state saves** inside a single render interval (`~10–12 ms` CPU budget after rendering/audio).
 
-| Budget Component | Target Limit | Design Pattern |
-| :--- | :--- | :--- |
-| **Total Mutable State Snapshot** | **`< 16 KB`** (ideally `2–8 KB` for arcade titles) | Flat, fixed-capacity SoA/AoS struct; zero heap pointers (`Vec`/`HashMap` forbidden in sim state) |
-| **Snapshot Save/Load Time** | **`< 0.05 ms`** per frame | Contiguous `memcpy` / fixed-endian byte slice; no `serde_json` or reflection in hot loop |
-| **State Checksum (Desync Detection)** | **`< 0.02 ms`** per check | `BLAKE3` hash over canonical little-endian snapshot bytes exchanged every 15–30 frames |
-| **Cold / Immutable Assets** | **0 bytes in snapshot** | Tilemaps, sprite metadata, hitboxes, and audio banks live outside the rollback ring buffer |
-| **Ring Buffer Memory (8–16 frames)** | **`128 KB – 256 KB`** | Fits comfortably inside L2 cache on desktop `x86_64`, Android `arm64`, and browser Wasm |
+| Budget Component                      | Target Limit                                       | Design Pattern                                                                                   |
+| :------------------------------------ | :------------------------------------------------- | :----------------------------------------------------------------------------------------------- |
+| **Total Mutable State Snapshot**      | **`< 16 KB`** (ideally `2–8 KB` for arcade titles) | Flat, fixed-capacity SoA/AoS struct; zero heap pointers (`Vec`/`HashMap` forbidden in sim state) |
+| **Snapshot Save/Load Time**           | **`< 0.05 ms`** per frame                          | Contiguous `memcpy` / fixed-endian byte slice; no `serde_json` or reflection in hot loop         |
+| **State Checksum (Desync Detection)** | **`< 0.02 ms`** per check                          | `BLAKE3` hash over canonical little-endian snapshot bytes exchanged every 15–30 frames           |
+| **Cold / Immutable Assets**           | **0 bytes in snapshot**                            | Tilemaps, sprite metadata, hitboxes, and audio banks live outside the rollback ring buffer       |
+| **Ring Buffer Memory (8–16 frames)**  | **`128 KB – 256 KB`**                              | Fits comfortably inside L2 cache on desktop `x86_64`, Android `arm64`, and browser Wasm          |
 
 ---
 
@@ -71,8 +71,8 @@ At `60 Hz` (`16.67 ms` frame budget), a worst-case 7-frame rollback requires **1
 ## Trade-Offs, Failure Modes & Benchmarks
 
 - **Fixed-Point vs. Deterministic Float (`Rapier enhanced-determinism`)**:
-  - *Fixed-Point (`I32`/`I64`)*: 100% immune to FMA contraction, NaN payload drift, `libm` divergence, and Relaxed SIMD; trivially maps to Roc's `I32`/`I64` primitives without FFI marshaling. Trade-off: manual overflow discipline and bounded dynamic range.
-  - *Deterministic Float (`Rapier`)*: Rich 3D rigid-body/joint solvers out of the box, but brittle under compiler flags (`-ffast-math`, FMA, `simd8`, Wasm Relaxed SIMD) and larger heap-backed physics worlds that are expensive to snapshot at 60 Hz.
+  - _Fixed-Point (`I32`/`I64`)_: 100% immune to FMA contraction, NaN payload drift, `libm` divergence, and Relaxed SIMD; trivially maps to Roc's `I32`/`I64` primitives without FFI marshaling. Trade-off: manual overflow discipline and bounded dynamic range.
+  - _Deterministic Float (`Rapier`)_: Rich 3D rigid-body/joint solvers out of the box, but brittle under compiler flags (`-ffast-math`, FMA, `simd8`, Wasm Relaxed SIMD) and larger heap-backed physics worlds that are expensive to snapshot at 60 Hz.
 - **Common Rollback Failure Modes**:
   1. **Hidden Mutable State Outside Snapshot**: Static counters, particle RNGs, or `HashMap` iteration order (randomized `SipHash` in Rust std) cause instant desyncs; always use `BTreeMap` or fixed-index arrays.
   2. **Presentation Coupled to Simulation**: Playing sound effects or spawning cosmetic particles inside `step()` causes audio stuttering during 7-frame rollbacks; emit deterministic event diffs only on confirmed frames or deduplicate by `(frame_id, event_id)`.
@@ -91,15 +91,18 @@ At `60 Hz` (`16.67 ms` frame budget), a worst-case 7-frame rollback requires **1
 ## Epistemic Separation: Verified Facts vs. Vendor Claims vs. Speculation
 
 ### Verified Facts (Primary Specifications & Documentation)
+
 - Rapier `0.36`'s `enhanced-determinism` feature requires IEEE 754-2008 compliance, is incompatible with `simd8`, works with the `parallel` rayon solver, and requires pure-Rust `nalgebra::ComplexField` math rather than platform `f32::sin()`/`cos()` ([Rapier Determinism Guide](https://rapier.rs/docs/user_guides/rust/determinism)).
 - Wasm 3.0 Relaxed SIMD intentionally introduces local hardware-dependent non-determinism (such as single vs. double rounding in FMA and x86 `RSQRTPS` approximation tables) ([WebAssembly 3.0 Release](https://webassembly.org/news/2025-09-17-wasm-3.0/), [WebAssembly Design Issue #1401](https://github.com/WebAssembly/design/issues/1401)), whereas fixed-width 128-bit Wasm SIMD (`v128`, 236 instructions) is bit-exact across architectures ([Wasm SIMD Reference](https://www.testmuai.com/learning-hub/wasm-simd-browser-support/)).
 - Wasmtime's deterministic execution configuration requires deterministic host imports, `cranelift_nan_canonicalization`, disabling `wasm_relaxed_simd` (or forcing deterministic mode), pre-allocating max memory/tables, disabling `memory_init_cow`, and using fuel-based rather than epoch-based interruption ([Wasmtime Deterministic Execution](https://docs.wasmtime.dev/examples-deterministic-wasm-execution.html)).
 - Nethercore's deterministic Wasm + GGRS pattern targets `< 16 KB` state snapshots for 60 Hz 7-frame rollback budgets with BLAKE3 state-hash desync verification ([Nethercore GGRS Pattern](https://mcpmarket.com/es/tools/skills/nethercore-game-development)).
 
 ### Vendor Claims
+
 - WebAssembly Relaxed SIMD proposals cite up to ~30% throughput gains on SIMD-heavy workloads by allowing hardware-native approximation instructions ([WebAssembly Design Issue #1401](https://github.com/WebAssembly/design/issues/1401)).
 
 ### Speculation & Open Engineering Questions
+
 - **Roc Compiler Codegen Guarantees**: As Roc's Zig-based compiler backend matures across `x86_64`, `arm64`, and `wasm32`, CI should run a cross-arch golden replay test suite (executing 10,000 fixed-point physics ticks on Linux `x86_64`, macOS/Android `arm64`, and `wasm32`, asserting identical BLAKE3 hashes) to catch any backend lowering regressions automatically.
 
 ---
