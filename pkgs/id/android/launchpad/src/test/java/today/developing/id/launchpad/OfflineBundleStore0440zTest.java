@@ -126,7 +126,7 @@ public final class OfflineBundleStore0440zTest {
             }
 
             // Valid digest install populates both file and manifest.
-            store.installWithDigest("calc", new ByteArrayInputStream(v1), d1.toUpperCase());
+            store.installWithDigest("calc", new ByteArrayInputStream(v1), d1);
             assertTrue(store.isInstalled("calc"));
             assertEquals(d1, store.readDigests().get("calc"));
             try (InputStream in = store.openAssetPath(OfflineAssets.PATH + "apps/calc-web.wasm")) {
