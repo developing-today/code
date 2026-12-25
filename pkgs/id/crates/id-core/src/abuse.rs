@@ -689,7 +689,7 @@ impl CounterRegistry {
             .iter()
             .map(|(k, e)| (*k, e.counters.total()))
             .collect();
-        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        rows.sort_by_key(|a| a.0);
         rows
     }
 
@@ -711,7 +711,7 @@ impl CounterRegistry {
     #[must_use]
     pub fn snapshot_directional(&self) -> Vec<((NodeId, EndpointId), DirectionalCounters)> {
         let mut rows = self.copied_directional();
-        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        rows.sort_by_key(|a| a.0);
         rows
     }
 
