@@ -590,6 +590,10 @@ test("an uninstalled lib checkout dependency is installed and the OpenDesign kee
       env: {
         PATH: process.env.PATH ?? "",
         HOME: dir,
+        // `os.homedir()` follows the runner account, not this fixture's HOME.
+        // Pin the auth path so a runner's OpenCode service cannot bypass the
+        // keeper branch this test is exercising.
+        OPENCODE_AUTH_FILE: join(dir, "opencode-auth.json"),
         QUOTA_CURRENT_PATH: currentPath,
         QUOTA_HEARTBEAT_PATH: heartbeatPath,
         QUOTA_GATHERER_STATE_PATH: statePath,
@@ -971,6 +975,8 @@ test("the tick publishes the Stage-3 forecast product beside quota-current.json 
       env: {
         PATH: process.env.PATH ?? "",
         HOME: dir,
+        // Keep the fixture independent of the runner account's OpenCode auth.
+        OPENCODE_AUTH_FILE: join(dir, "opencode-auth.json"),
         QUOTA_CURRENT_PATH: currentPath,
         QUOTA_HEARTBEAT_PATH: heartbeatPath,
         QUOTA_GATHERER_STATE_PATH: statePath,
