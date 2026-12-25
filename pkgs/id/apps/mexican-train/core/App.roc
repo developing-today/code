@@ -43,7 +43,11 @@ import kit.Panel
 ##   through the same move list as a human seat's, so snapshots replay a
 ##   solo match exactly. `hint` names the viewer's best play, `auto` makes
 ##   it (or draws, or passes), and `next` starts another match once one
-##   is done.
+##   is done. `rematch` (or `again`) instead escalates the table: two more
+##   rounds up to thirteen, then another seat up to four. A p1 win streak
+##   carries across `next` and `rematch`. Word aliases (`put`, `skip`,
+##   `mexican`, `watch`, `?`, tiles like `12/5`) are canonicalised before
+##   they reach the move list, so snapshots only ever hold canonical moves.
 
 Model : {
     seed : U64,
@@ -67,6 +71,7 @@ Model : {
     steps : U64,
     last_msg : Str,
     cpu : Bool,
+    streak : U64,
 }
 
 App := {}.{
@@ -145,6 +150,7 @@ new_match = |seed, players, rounds, viewer| {
         steps: 0,
         last_msg: "",
         cpu: Bool.False,
+        streak: 0,
     }
     deal(blank)
 }
@@ -180,7 +186,8 @@ tile_name = |tile| "${U64.to_str(high(tile))}-${U64.to_str(low(tile))}"
 ## `12-5` or `5-12`. `none` when it is not a tile.
 parse_tile : Str -> U64
 parse_tile = |text| {
-    parts = Str.split_on(text, "-")
+    dashed = List.fold(["/", ".", ",", "x", ":"], text, |acc, sep| Str.join_with(Str.split_on(acc, sep), "-"))
+    parts = Str.split_on(dashed, "-")
     if List.len(parts) != 2 {
         none
     } else {
@@ -229,6 +236,11 @@ leader_of = |players, round| if round == 0 { 0 } else { (round - 1) % players }
 
 ## Deal the next round: fifteen tiles to each seat from the shuffled set,
 ## the centre double in the middle and every train starting at its pip.
+## The journal drops the lines that name a tile (a play, or the centre a
+## round started from): the set is redealt, so a tile that was public
+## last round may be hidden in a hand or the boneyard now, and neither
+## the view nor the records may name a hidden tile. Draws, passes and
+## round scores name no tile and stay as the match history.
 deal : Model -> Model
 deal = |model| {
     round = model.round + 1
@@ -239,6 +251,7 @@ deal = |model| {
     hands = List.map(RocList.indices(n), |s| sort_tiles(List.sublist(deck, { start: s * hand_size, len: hand_size })))
     base = {
         ..model,
+        journal: List.keep_if(model.journal, |line| !(Str.contains(line, " plays ")) and !(Str.contains(line, "starts from the"))),
         round: round,
         boneyard: List.drop_first(deck, n * hand_size),
         hands: hands,
@@ -258,11 +271,13 @@ deal = |model| {
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
-    cmd = Line.parse_line(raw)
-    acted = match cmd.command {
+    parsed = Line.parse_line(raw)
+    verb = canonical_verb(parsed.command)
+    args = if parsed.command == "watch" or parsed.command == "spectate" { ["spectator"] } else { parsed.args }
+    acted = match verb {
         "" => model
-        "as" => handle_as(model, arg(cmd.args, 0))
-        "play" => act(model, acting_seat(model), Str.join_with(List.prepend(cmd.args, "play"), " "))
+        "as" => handle_as(model, arg(args, 0))
+        "play" => act(model, acting_seat(model), Str.join_with(List.prepend(args, "play"), " "))
         "draw" => act(model, acting_seat(model), "draw")
         "pass" => act(model, acting_seat(model), "pass")
         "solo" => handle_solo(model)
@@ -270,27 +285,58 @@ update = |model, _pid, raw| {
         "hint" => handle_hint(model)
         "auto" => handle_auto(model)
         "next" => handle_next(model)
-        "new" => handle_new(model, cmd.args)
+        "rematch" => handle_rematch(model)
+        "new" => handle_new(model, args)
         "help" => { ..model, last_msg: help_text }
         "quit" => { ..model, last_msg: "BYE mexican-train" }
-        _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
+        _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(parsed.command)}" }
     }
-    next = maybe_drive(acted, cmd.command)
-    if cmd.command == "" { next } else { { ..next, steps: next.steps + 1 } }
+    next = maybe_drive(acted, verb)
+    if verb == "" { next } else { { ..next, steps: next.steps + 1 } }
+}
+
+## Word aliases for the canonical commands, so a typed `put`, `skip` or
+## `again` lands in the move list and the journal as `play`, `pass` or
+## `rematch` and snapshots never have to know the aliases existed.
+canonical_verb : Str -> Str
+canonical_verb = |word| {
+    if word == "put" or word == "place" or word == "lay" or word == "drop" {
+        "play"
+    } else if word == "d" {
+        "draw"
+    } else if word == "skip" {
+        "pass"
+    } else if word == "suggest" {
+        "hint"
+    } else if word == "autopilot" {
+        "auto"
+    } else if word == "again" or word == "replay" {
+        "rematch"
+    } else if word == "single" {
+        "solo"
+    } else if word == "computer" {
+        "cpu"
+    } else if word == "watch" or word == "spectate" {
+        "as"
+    } else if word == "h" or word == "?" or word == "commands" {
+        "help"
+    } else {
+        word
+    }
 }
 
 help_text : Str
-help_text = "COMMANDS: solo | as p1|p2|p3|p4|spectator | play <tile> [mine|mex|p1..p4] | draw | pass | hint | auto | next | new <seed> [players 2-4] [rounds 1-13] | quit. Tiles are two pips: 12-5"
+help_text = "COMMANDS: solo | as p1|p2|p3|p4|spectator (watch) | play <tile> [mine|mex|mexican|p1..p4] (put) | draw (d) | pass (skip) | hint | auto | rematch (again, escalates) | next | new <seed> [players 2-4] [rounds 1-13] | help (?) | quit. Tiles are two pips: 12-5 or 12/5; lowest total wins"
 
 ## After a move that can hand the table to a computer seat, let the
 ## computer seats play until the human is needed again. A command that
 ## only set the table up keeps its own message in front.
 maybe_drive : Model, Str -> Model
 maybe_drive = |model, command| {
-    drives = List.any(["play", "draw", "pass", "auto", "solo", "cpu", "new", "next"], |c| c == command)
+    drives = List.any(["play", "draw", "pass", "auto", "solo", "cpu", "new", "next", "rematch"], |c| c == command)
     if drives and model.cpu and !(Str.starts_with(model.last_msg, "ERROR")) {
         driven = drive_cpu(model, 500)
-        setup = List.any(["solo", "cpu", "new", "next"], |c| c == command)
+        setup = List.any(["solo", "cpu", "new", "next", "rematch"], |c| c == command)
         if setup and driven.last_msg != model.last_msg {
             { ..driven, last_msg: "${model.last_msg}; ${driven.last_msg}" }
         } else {
@@ -317,7 +363,25 @@ handle_next = |model| {
     } else {
         seed = if model.seed + 1 >= 1000000007 { 1 } else { model.seed + 1 }
         fresh = new_match(seed, model.players, model.rounds, model.viewer)
-        { ..fresh, cpu: model.cpu, last_msg: "NEXT match ${fresh.last_msg}" }
+        { ..fresh, cpu: model.cpu, streak: model.streak, last_msg: "NEXT match ${fresh.last_msg}" }
+    }
+}
+
+## Another match at a bigger table: two more rounds until the full
+## thirteen, then one more seat until four. Seed, cpu mode, viewer and
+## the p1 win streak carry over; at the full table it is a plain rerun.
+handle_rematch : Model -> Model
+handle_rematch = |model| {
+    if model.phase != "done" {
+        fail(model, "match_not_over")
+    } else {
+        seed = if model.seed + 1 >= 1000000007 { 1 } else { model.seed + 1 }
+        rounds2 = if model.rounds + 2 > max_rounds { max_rounds } else { model.rounds + 2 }
+        players2 = if model.rounds >= max_rounds and model.players < max_seats { model.players + 1 } else { model.players }
+        fresh = new_match(seed, players2, rounds2, model.viewer)
+        escalated = rounds2 > model.rounds or players2 > model.players
+        note = if escalated { "REMATCH escalated to ${U64.to_str(players2)} seats and ${U64.to_str(rounds2)} rounds" } else { "REMATCH full table: ${U64.to_str(players2)} seats and ${U64.to_str(rounds2)} rounds" }
+        { ..fresh, cpu: model.cpu, streak: model.streak, last_msg: "${note}; ${fresh.last_msg}" }
     }
 }
 
@@ -380,8 +444,23 @@ act = |model, seat, text| {
         if Str.starts_with(moved.last_msg, "ERROR") {
             moved
         } else {
-            { ..moved, moves: List.append(model.moves, "${seat_name(seat)} ${Str.join_with(words, " ")}") }
+            { ..moved, moves: List.append(model.moves, "${seat_name(seat)} ${canonical_move(model, seat, words)}") }
         }
+    }
+}
+
+## A move as it is kept: canonical tile and train names, so an alias
+## typed at the table (`put 12/3 mexican`) replays as `play 12-3 mex`.
+canonical_move : Model, U64, List(Str) -> Str
+canonical_move = |model, seat, words| {
+    tile = parse_tile(arg(words, 1))
+    idx = train_index(model, seat, arg(words, 2))
+    if arg(words, 0) == "play" and tile < none and arg(words, 2) != "" and idx < none {
+        "play ${tile_name(tile)} ${train_name(model, idx)}"
+    } else if arg(words, 0) == "play" and tile < none {
+        "play ${tile_name(tile)}"
+    } else {
+        Str.join_with(words, " ")
     }
 }
 
@@ -391,9 +470,9 @@ act = |model, seat, text| {
 ## seat's own. `none` when there is no such train.
 train_index : Model, U64, Str -> U64
 train_index = |model, seat, name| {
-    if name == "mine" {
+    if name == "mine" or name == "me" or name == "my" or name == "own" or name == "self" {
         seat
-    } else if name == "mex" {
+    } else if name == "mex" or name == "mexican" or name == "mexico" or name == "centre" or name == "center" or name == "middle" {
         model.players
     } else if seat_index(name) < model.players {
         seat_index(name)
@@ -448,12 +527,16 @@ best_play = |model, seat| {
     best.text
 }
 
+## How many legal tile-and-train plays `seat` has right now.
+legal_count : Model, U64 -> U64
+legal_count = |model, seat| List.fold(hand_of(model, seat), 0, |acc, tile| acc + List.fold(RocList.indices(model.players + 1), 0, |inner, idx| if legal(model, seat, tile, idx) { inner + 1 } else { inner }))
+
 ## What the viewer should do now. Nothing changes.
 handle_hint : Model -> Model
 handle_hint = |model| {
     seat = acting_seat(model)
     if model.phase == "done" {
-        { ..model, last_msg: "HINT match done; next starts another match" }
+        { ..model, last_msg: "HINT match done; rematch escalates the table, next repeats it" }
     } else if seat >= model.players {
         { ..model, last_msg: "HINT waiting for ${seat_name(model.turn)}" }
     } else if model.turn != seat {
@@ -461,11 +544,12 @@ handle_hint = |model| {
     } else {
         best = best_play(model, seat)
         if best != "" {
-            { ..model, last_msg: "HINT best play: ${best}" }
+            shed = pips(parse_tile(arg(Str.split_on(best, " "), 1)))
+            { ..model, last_msg: "HINT best play: ${best} (sheds ${U64.to_str(shed)} pips, ${U64.to_str(legal_count(model, seat))} legal plays)" }
         } else if !(model.drew) and !(List.is_empty(model.boneyard)) {
-            { ..model, last_msg: "HINT no play: draw" }
+            { ..model, last_msg: "HINT no play: draw (boneyard ${U64.to_str(List.len(model.boneyard))})" }
         } else {
-            { ..model, last_msg: "HINT no play: pass" }
+            { ..model, last_msg: "HINT no play: pass (your train opens)" }
         }
     }
 }
@@ -487,12 +571,17 @@ handle_auto = |model| {
         }
     } else {
         best = best_play(model, seat)
-        if best != "" {
+        acted = if best != "" {
             act(model, seat, best)
         } else if !(model.drew) and !(List.is_empty(model.boneyard)) {
             act(model, seat, "draw")
         } else {
             act(model, seat, "pass")
+        }
+        if Str.starts_with(acted.last_msg, "ERROR") {
+            acted
+        } else {
+            { ..acted, last_msg: "AUTO ${acted.last_msg}" }
         }
     }
 }
@@ -549,13 +638,15 @@ do_play = |model, seat, tile_text, train_text| {
         }
         said = "${seat_name(seat)} plays ${tile_name(tile)} on ${train_name(model, idx)}"
         logged = log(placed, said)
+        left_count = List.len(left)
+        note = if left_count == 1 { " WARNING one tile left" } else if left_count == 0 { "" } else { " (${U64.to_str(left_count)} tiles left)" }
         if List.is_empty(left) {
             end_round(logged, "${seat_name(seat)} went out")
         } else if is_double(tile) {
-            { ..logged, last_msg: "PLAY ${said} DOUBLE ${seat_name(seat)} covers it" }
+            { ..logged, last_msg: "PLAY ${said} DOUBLE ${seat_name(seat)} covers it${note}" }
         } else {
             nxt = next_seat(model, seat)
-            { ..logged, turn: nxt, last_msg: "PLAY ${said} TURN ${seat_name(nxt)}" }
+            { ..logged, turn: nxt, last_msg: "PLAY ${said}${note} TURN ${seat_name(nxt)}" }
         }
     }
 }
@@ -577,7 +668,8 @@ do_draw = |model, seat| {
                     drew: Bool.True,
                 }
                 logged = log(drawn, "${seat_name(seat)} draws")
-                { ..logged, last_msg: "DRAW ${seat_name(seat)} drew a tile" }
+                note = if has_play(drawn, seat) { "a play is open" } else { "still no play: pass" }
+                { ..logged, last_msg: "DRAW ${seat_name(seat)} drew a tile; ${note}" }
             }
         }
     }
@@ -597,7 +689,7 @@ do_pass = |model, seat| {
         if stuck {
             end_round(logged, "nobody can play")
         } else {
-            { ..logged, last_msg: "PASS ${seat_name(seat)} TURN ${seat_name(nxt)}" }
+            { ..logged, last_msg: "PASS ${seat_name(seat)} opens its train TURN ${seat_name(nxt)}" }
         }
     }
 }
@@ -613,12 +705,24 @@ end_round = |model, why| {
         best = List.fold(scores, none, |b, s| if s < b { s } else { b })
         lowest = List.keep_if(RocList.indices(model.players), |s| at(scores, s) == best)
         winner = if List.len(lowest) == 1 { List.first(lowest) ?? none } else { none }
-        result = if winner < none { "${seat_name(winner)} wins" } else { "tie between ${Str.join_with(List.map(lowest, seat_name), " ")}" }
-        done = log({ ..scored, phase: "done", winner: winner, pending: none }, "game over: ${result}")
-        { ..done, last_msg: "GAME ${result} ${scores_text(scores)}" }
+        streak = if winner == 0 { model.streak + 1 } else { 0 }
+        result = if winner < none { "${seat_name(winner)} wins by ${U64.to_str(win_margin(scores, winner))}" } else { "tie between ${Str.join_with(List.map(lowest, seat_name), " ")}" }
+        done = log({ ..scored, phase: "done", winner: winner, pending: none, streak: streak }, "game over: ${result}")
+        { ..done, last_msg: "GAME ${result} ${scores_text(scores)} p1 streak ${U64.to_str(streak)}; rematch escalates, next repeats" }
     } else {
         dealt = deal(scored)
-        { ..dealt, last_msg: "ROUND ${U64.to_str(model.round)} ${why} ${scores_text(scores)} ${dealt.last_msg}" }
+        { ..dealt, last_msg: "ROUND ${U64.to_str(model.round)} ${why} ${scores_text(scores)} (${leader_line(scored)}) ${dealt.last_msg}" }
+    }
+}
+
+## How far the winner finished ahead of the next-lowest total.
+win_margin : List(U64), U64 -> U64
+win_margin = |scores, winner| {
+    if winner >= none {
+        0
+    } else {
+        others = List.fold(RocList.indices(List.len(scores)), none, |b, i| if i == winner { b } else if at(scores, i) < b { at(scores, i) } else { b })
+        if others >= none or others <= at(scores, winner) { 0 } else { others - at(scores, winner) }
     }
 }
 
@@ -658,27 +762,76 @@ leader_line = |model| {
     }
 }
 
+## The finished match as one line, with the way onward.
+result_line : Model -> Str
+result_line = |model| {
+    if model.winner < none {
+        "result: ${seat_name(model.winner)} wins by ${U64.to_str(win_margin(model.scores, model.winner))} (${scores_text(model.scores)}); rematch escalates the table, next repeats it"
+    } else {
+        "result: tie (${scores_text(model.scores)}); rematch escalates the table, next repeats it"
+    }
+}
+
+## Where the viewer stands: gap to the leader and the pips its own hand
+## would add if the round ended now. Only ever shown to that seat.
+standing_line : Model, U64 -> Str
+standing_line = |model, idx| {
+    best = List.fold(model.scores, none, |b, s| if s < b { s } else { b })
+    own = at(model.scores, idx)
+    risks = hand_pips(hand_of(model, idx))
+    if own > best {
+        "standing: you trail the leader by ${U64.to_str(own - best)}; your hand risks ${U64.to_str(risks)} pips"
+    } else if List.len(List.keep_if(model.scores, |s| s == best)) > 1 {
+        "standing: tied for the lead; your hand risks ${U64.to_str(risks)} pips"
+    } else {
+        others = List.fold(RocList.indices(model.players), none, |b, i| if i == idx { b } else if at(model.scores, i) < b { at(model.scores, i) } else { b })
+        "standing: you lead by ${U64.to_str(if others >= none { 0 } else { others - own })}; your hand risks ${U64.to_str(risks)} pips"
+    }
+}
+
+## Every legal play the viewer has, capped so a wide-open table stays
+## one line. Only ever built from the viewer's own hand.
+playable_line : Model, U64 -> Str
+playable_line = |model, seat| {
+    plays = List.fold(hand_of(model, seat), [], |acc, tile| List.fold(RocList.indices(model.players + 1), acc, |inner, idx| if legal(model, seat, tile, idx) { List.append(inner, "${tile_name(tile)} ${train_name(model, idx)}") } else { inner }))
+    n = List.len(plays)
+    if n == 0 {
+        "playable: none"
+    } else if n > 8 {
+        "playable: ${Str.join_with(List.take_first(plays, 8), ", ")} +${U64.to_str(n - 8)} more"
+    } else {
+        "playable: ${Str.join_with(plays, ", ")}"
+    }
+}
+
 ## The lines one viewer may see: only that seat's hand.
 projection : Model, Str -> List(Str)
 projection = |model, viewer| {
     idx = seat_index(viewer)
-    warnings = List.map(List.keep_if(RocList.indices(model.players), |s| List.len(hand_of(model, s)) == 1), |s| "warning: ${seat_name(s)} holds one tile")
+    one_tile = List.map(List.keep_if(RocList.indices(model.players), |s| List.len(hand_of(model, s)) == 1), |s| "warning: ${seat_name(s)} holds one tile")
+    double_warn = if model.phase == "play" and model.pending < none { ["warning: double on ${train_name(model, model.pending)} must be covered by ${seat_name(model.turn)}"] } else { [] }
+    bone_warn = if model.phase == "play" and List.len(model.boneyard) <= 5 { ["warning: boneyard low (${U64.to_str(List.len(model.boneyard))} tiles)"] } else { [] }
+    final_warn = if model.phase == "play" and model.round >= model.rounds { ["warning: final round"] } else { [] }
+    warnings = List.concat(one_tile, List.concat(double_warn, List.concat(bone_warn, final_warn)))
+    result_lines = if model.phase == "done" { [result_line(model)] } else { [] }
+    streak_lines = if model.streak > 0 { ["p1 win streak: ${U64.to_str(model.streak)}"] } else { [] }
     public = List.concat(
         [
             "scores: ${scores_text(model.scores)} (lowest wins)",
             leader_line(model),
+            "goal: lowest total after round ${U64.to_str(model.rounds)} wins; ${U64.to_str(if model.round >= model.rounds { 0 } else { model.rounds - model.round })} rounds after this one",
             "round ${U64.to_str(model.round)} of ${U64.to_str(model.rounds)}, centre ${tile_name(make_tile(centre_pip(model.round), centre_pip(model.round)))}",
             "boneyard: ${U64.to_str(List.len(model.boneyard))} tiles",
             "tiles held: ${held_text(model)}",
         ],
-        List.concat(warnings, List.concat(List.map(RocList.indices(model.players + 1), |t| train_line(model, t)), ["[Solo] [Hint] [Auto] [Draw] [Pass] [Next]"])),
+        List.concat(result_lines, List.concat(streak_lines, List.concat(warnings, List.concat(List.map(RocList.indices(model.players + 1), |t| train_line(model, t)), ["[Solo] [Hint] [Auto] [Draw] [Pass] [Rematch] [Next] [Help]"])))),
     )
     if idx >= model.players {
         public
     } else {
         hand = hand_of(model, idx)
         prompt = if model.phase == "done" {
-            []
+            ["match done: rematch escalates the table, next repeats it"]
         } else if model.turn != idx {
             ["waiting for ${seat_name(model.turn)}"]
         } else if model.pending < none {
@@ -691,14 +844,16 @@ projection = |model, viewer| {
             ["your turn: no play, pass"]
         }
         hand_text = if List.is_empty(hand) { "(empty)" } else { Str.join_with(List.map(hand, tile_name), " ") }
-        List.concat(List.concat(["your hand: ${hand_text}"], prompt), public)
+        playable_lines = if model.phase == "play" and model.turn == idx { [playable_line(model, idx)] } else { [] }
+        standing_lines = if model.phase == "play" { [standing_line(model, idx)] } else { [] }
+        List.concat(List.concat(List.concat(["your hand: ${hand_text}"], prompt), List.concat(playable_lines, standing_lines)), public)
     }
 }
 
 status_line : Model -> Str
 status_line = |model| {
     state = if model.phase != "done" { "turn=${seat_name(model.turn)}" } else if model.winner < none { "winner=${seat_name(model.winner)}" } else { "winner=tie" }
-    "MEXTRAIN viewer=${model.viewer} round=${U64.to_str(model.round)}/${U64.to_str(model.rounds)} phase=${model.phase} ${state} ${scores_text(model.scores)}"
+    "MEXTRAIN viewer=${model.viewer} round=${U64.to_str(model.round)}/${U64.to_str(model.rounds)} phase=${model.phase} ${state} ${scores_text(model.scores)} streak=${U64.to_str(model.streak)}"
 }
 
 view : Model -> Str
@@ -725,7 +880,9 @@ layout = |model, width, height| {
         Ui.action("auto", "auto", "Play for me"),
         Ui.action("draw", "draw", "Draw"),
         Ui.action("pass", "pass", "Pass"),
+        Ui.action("rematch", "rematch", "Rematch, escalated"),
         Ui.action("next", "next", "Next match"),
+        Ui.action("spectator", "as spectator", "Spectate"),
         Ui.action("new", "new 1", "New match"),
         Ui.action("help", "help", "Help"),
     ]))
@@ -754,6 +911,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "cpu", value: RocJson.Bool(model.cpu) },
+    { key: "streak", value: num(model.streak) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
         key: "app_result",
@@ -784,6 +942,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "moves", value: RocJson.from_strings(model.moves) },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "cpu", value: RocJson.Bool(model.cpu) },
+    { key: "streak", value: num(model.streak) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
 ]), "{}")
@@ -811,6 +970,7 @@ restore = |raw| match RocJson.decode(raw) {
             rounds = RocJson.get_u64_or(obj, "rounds", 0)
             viewer = RocJson.get_string_or(obj, "viewer", "p1")
             cpu = RocJson.get_bool_or(obj, "cpu", Bool.False)
+            streak = RocJson.get_u64_or(obj, "streak", 0)
             moves = RocJson.get_strings_or(obj, "moves", [])
             steps = RocJson.get_u64_or(obj, "steps", 0)
             if seed == 0 or seed >= 1000000007 or players < 2 or players > max_seats or rounds < 1 or rounds > max_rounds or List.len(moves) > max_moves or !(seat_index(viewer) < players or viewer == "spectator") {
@@ -821,7 +981,7 @@ restore = |raw| match RocJson.decode(raw) {
                     init(0)
                 } else {
                     shown = if cpu and viewer != "spectator" { "p1" } else { viewer }
-                    { ..played, viewer: shown, cpu: cpu, steps: steps, last_msg: RocJson.get_string_or(obj, "last_msg", "") }
+                    { ..played, viewer: shown, cpu: cpu, streak: streak, steps: steps, last_msg: RocJson.get_string_or(obj, "last_msg", "") }
                 }
             }
         }
@@ -848,6 +1008,7 @@ at = |list, idx| List.get(list, idx) ?? 0
 
 bool_at : List(Bool), U64 -> Bool
 bool_at = |list, idx| List.get(list, idx) ?? Bool.False
+
 
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
@@ -1097,11 +1258,11 @@ expect {
     played = run(m, ["auto"])
     stuck = table(["1-0", "3-3"], [12, 12, 12], "9-9 8-1")
     best_play(m, 0) == "play 12-11 p1"
-    and run(m, ["hint"]).last_msg == "HINT best play: play 12-11 p1"
+    and run(m, ["hint"]).last_msg == "HINT best play: play 12-11 p1 (sheds 23 pips, 4 legal plays)"
     and run(m, ["hint"]).hands == m.hands
     and played.ends == [11, 12, 12] and played.turn == 1 and played.moves == ["p1 play 12-11 p1"]
     and best_play(stuck, 0) == ""
-    and run(stuck, ["hint"]).last_msg == "HINT no play: draw"
+    and run(stuck, ["hint"]).last_msg == "HINT no play: draw (boneyard 2)"
     and List.len(hand_of(run(stuck, ["auto"]), 0)) == 2
 }
 
@@ -1112,7 +1273,7 @@ expect {
     lines = projection(m, "p1")
     List.any(lines, |l| l == "leader: p2 (lowest score 3)")
     and List.any(lines, |l| l == "warning: p2 holds one tile")
-    and List.any(lines, |l| l == "[Solo] [Hint] [Auto] [Draw] [Pass] [Next]")
+    and List.any(lines, |l| l == "[Solo] [Hint] [Auto] [Draw] [Pass] [Rematch] [Next] [Help]")
     and List.any(projection(table(["12-3", "3-3"], [12, 12, 12], ""), "spectator"), |l| Str.starts_with(l, "leaders: p1 p2"))
 }
 
@@ -1150,5 +1311,78 @@ expect {
     and snapshot(restore(snapshot(done))) == snapshot(done)
     and again.cpu and again.phase == "play" and again.round == 1 and again.seed == 43
     and again.players == 2 and again.rounds == 1 and again.viewer == "p1"
-    and !(legacy.cpu) and legacy.phase == "play" and legacy.seed == 42
+    and !(legacy.cpu) and legacy.phase == "play" and legacy.seed == 42 and legacy.streak == 0
+}
+
+# Aliases are canonicalised: `put 12/3 mexican` is kept as
+# `play 12-3 mex`, `watch` spectates, `?` helps, `suggest` hints with
+# the pips shed, and `d` then `skip` draw and pass. A draw says whether
+# a play opened without ever naming the drawn tile.
+expect {
+    m = table(["12-3 4-4", "3-3"], [12, 12, 12], "9-9")
+    put = run(m, ["put 12/3 mexican"])
+    opens = run(table(["1-0", "3-3"], [12, 12, 12], "12-1 8-8"), ["d"])
+    stuck = run(table(["1-0", "3-3"], [12, 12, 12], "9-9 8-8"), ["d"])
+    skipped = run(stuck, ["skip"])
+    put.ends == [12, 12, 3] and put.moves == ["p1 play 12-3 mex"]
+    and run(m, ["watch"]).viewer == "spectator"
+    and Str.starts_with(run(m, ["?"]).last_msg, "COMMANDS:")
+    and Str.contains(run(m, ["suggest"]).last_msg, "HINT best play: play 12-3 p1 (sheds 15 pips, 2 legal plays)")
+    and Str.contains(opens.last_msg, "a play is open") and !(Str.contains(opens.last_msg, "12-1"))
+    and Str.contains(stuck.last_msg, "still no play: pass")
+    and skipped.turn == 1 and skipped.open == [Bool.True, Bool.False]
+    and Str.contains(skipped.last_msg, "opens its train")
+}
+
+# The projection carries the goal, the viewer's standing and playable
+# plays, and warns about the final round and a low boneyard. A
+# spectator gets the goal but no standing or playable line.
+expect {
+    m = { ..table(["12-3 4-4", "3-3"], [12, 12, 12], "9-9"), scores: [10, 3] }
+    lines = projection(m, "p1")
+    last_round = projection({ ..m, rounds: 1 }, "p1")
+    watching = projection(m, "spectator")
+    List.any(lines, |l| Str.starts_with(l, "goal: lowest total after round 13 wins"))
+    and List.any(lines, |l| l == "standing: you trail the leader by 7; your hand risks 23 pips")
+    and List.any(lines, |l| l == "playable: 12-3 p1, 12-3 mex")
+    and List.any(last_round, |l| l == "warning: final round")
+    and List.any(last_round, |l| Str.starts_with(l, "warning: boneyard low"))
+    and List.any(watching, |l| Str.starts_with(l, "goal:"))
+    and !(List.any(watching, |l| Str.starts_with(l, "standing:")))
+    and !(List.any(watching, |l| Str.starts_with(l, "playable:")))
+}
+
+# Winning names the margin and grows the p1 streak; `again` rematches
+# at an escalated table (more rounds, then more seats, then the full
+# table), keeping seed+1 and the streak. Rematch before the end fails.
+expect {
+    m = table(["12-3", "6-2 5-5"], [12, 12, 12], "9-9")
+    won = run({ ..m, rounds: 1, scores: [40, 30], streak: 2 }, ["play 12-3"])
+    rematch = run(won, ["again"])
+    bigger = run({ ..won, rounds: 13 }, ["rematch"])
+    full = run({ ..won, rounds: 13, players: 4 }, ["rematch"])
+    won.streak == 3 and Str.contains(won.last_msg, "p1 wins by 8")
+    and Str.contains(won.last_msg, "p1 streak 3")
+    and List.any(projection(won, "p1"), |l| Str.starts_with(l, "result: p1 wins by 8"))
+    and List.any(projection(won, "spectator"), |l| l == "p1 win streak: 3")
+    and rematch.phase == "play" and rematch.rounds == 3 and rematch.players == 2
+    and rematch.seed == 8 and rematch.streak == 3
+    and Str.starts_with(rematch.last_msg, "REMATCH escalated to 2 seats and 3 rounds")
+    and bigger.players == 3 and bigger.rounds == 13
+    and Str.starts_with(full.last_msg, "REMATCH full table: 4 seats and 13 rounds")
+    and run(init(1), ["rematch"]).last_msg == "ERROR: match_not_over"
+}
+
+# A solo match played to completion with `auto`, then an escalated
+# rematch also played to completion; snapshots replay both exactly.
+expect {
+    start = run(init(1), ["new 42 2 1", "solo"])
+    done = auto_until_done(start, 1000)
+    rematch = run(done, ["rematch"])
+    done2 = auto_until_done(rematch, 1000)
+    done.phase == "done" and rematch.cpu and rematch.viewer == "p1"
+    and rematch.rounds == 3 and rematch.streak == done.streak
+    and done2.phase == "done" and done2.round == 3 and hides_hands(done2)
+    and snapshot(restore(snapshot(done2))) == snapshot(done2)
+    and records(restore(snapshot(done2))) == records(done2)
 }

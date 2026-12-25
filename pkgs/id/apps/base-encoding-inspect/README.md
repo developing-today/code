@@ -15,6 +15,12 @@ The encodings come from the pure Roc package [id-encoding](../../packages/id-enc
 
 The issue's fixture lists `StV1DL6CwTryKyV` as base58 for `hello`; that string is the base58 of `hello world`, and `base58 StV1DL6CwTryKyV` decodes to it.
 
+## Decode challenge
+
+`play` (also `start`, `begin`, `next` or `again`) starts a 6-round arcade game: each round shows one encoded word — hex, base64, base32, base58, a longer base64, then a longer hex — and `guess <word>`, or just the word on its own, answers it. Guesses ignore case. You have 3 lives with 3 tries each; a wrong guess spends a try, running out of tries spends a life and resets the tries on the same round, and running out of lives ends the game and reveals the word. A correct guess scores 100 points a round, plus a streak bonus from the third straight correct guess on, less 25 for each try spent and 15 for each hint taken, so a clean run scores 2200. `hint` (or `clue`) gives up to 2 hints a round — first a tip about the encoding, then the first letter and length — at 15 points each. `undo` takes back the last guess or hint, `score` reports the state, and `quit` ends the game early; `next` after a win or loss starts again.
+
+While a game is running the inspector commands (`encode`, `hex`, `base32`, `base58`, `base64`, `base64url`, `detect`, and `example`) are paused, so the tool cannot decode the round for you; `help` and `reset` still work. The panel always ends with the button row `[Play] [Guess] [Hint] [Undo] [Next] [Quit] [Reset]`. With no game running the inspector behaves exactly as before, and old snapshots (the inspector command alone) still restore; a game in progress is saved after the command as a `|game` suffix.
+
 ## Platforms and build
 
 `app.toml` (`id = "base-encoding-inspect"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/base-encoding-inspect`) declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `core/App.roc`), and `wasm_bundle = "web/base-encoding-inspect-web.wasm"`.
@@ -22,7 +28,7 @@ The issue's fixture lists `StV1DL6CwTryKyV` as base58 for `hello`; that string i
 From this app's directory inside the `pkgs/id` Nix development shell:
 
 ```sh
-roc test core/main.roc        # 24 inline expect checks in core/App.roc
+roc test core/main.roc        # 38 inline expect checks in core/App.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
