@@ -119,6 +119,34 @@ function buildKeyLabelMap(availableKeys) {
  * Pure and idempotent: safe for null/undefined/non-string input, preserves
  * non-hint prose, and never emits broken punctuation or "undefined"/"null".
  */
+function stripKeyboardParentheticals(text) {
+  let out = "";
+  let i = 0;
+  const re = /\(Keyboard:/gi;
+  while (i < text.length) {
+    re.lastIndex = i;
+    const m = re.exec(text);
+    if (!m) {
+      out += text.slice(i);
+      break;
+    }
+    let start = m.index;
+    while (start > i && (text[start - 1] === " " || text[start - 1] === "\t")) start--;
+    out += text.slice(i, start);
+    let end = m.index + m[0].length;
+    let depth = 1;
+    while (end < text.length && depth > 0) {
+      const ch = text[end++];
+      if (ch === "(") depth++;
+      else if (ch === ")") depth--;
+    }
+    // Consume a single trailing period (not an ellipsis like "...").
+    if (text[end] === "." && text[end + 1] !== ".") end++;
+    i = end;
+  }
+  return out;
+}
+
 export function normalizeControlsHint(text, { touch = false, availableKeys = null } = {}) {
   if (typeof text !== "string") return "";
   if (!touch) return text;
@@ -128,7 +156,6 @@ export function normalizeControlsHint(text, { touch = false, availableKeys = nul
   const labelFor = (key, fallback) => labels.get(String(key).toLowerCase()) || fallback;
 
   const rules = [
-    [/\s*\(Keyboard:[^)]*\)\.?/gi, ""],
     [/\s*B auto is for practice in the terminal\.?/gi, ""],
     [/\bX starts the engine and X again cuts it\b/gi, () => `Hold or tap ${labelFor("x", "Engine")} to climb; release or tap again to fall`],
     [/\bX toggles the engine\b/gi, () => `Tap ${labelFor("x", "Engine")} to toggle thrust`],
@@ -155,16 +182,47 @@ export function normalizeControlsHint(text, { touch = false, availableKeys = nul
     [/\bX boost\b/gi, () => `${labelFor("x", "Boost")} for speed`],
     [/\bX engine\b/gi, () => `Tap ${labelFor("x", "Engine")}`],
     [/\bV (level|skill) before play\b/gi, (_, kind) => `Choose ${labelFor("v", kind[0].toUpperCase() + kind.slice(1).toLowerCase())} before play`],
-    [/\bPress Enter to ([a-z]+)\b/gi, (_, verb) => `Tap ${labelFor("enter", "Confirm")} to ${verb}`],
+    [/\bPress Enter to ([a-z]+)\b/gi, (_, verb) => {
+      const lbl = labelFor("enter", "Confirm");
+      return lbl.toLowerCase() === verb.toLowerCase() ? `Tap ${lbl}` : `Tap ${lbl} to ${verb}`;
+    }],
     [/\bPress Enter\b/gi, "Tap the button"],
     [/\bPress Space to ([a-z]+)\b/gi, (_, verb) => `Tap ${labelFor(" ", "Action")} to ${verb}`],
     [/\bPress ([A-Z0-9]) to ([a-z]+)\b/gi, (_, key, verb) => `Tap ${labelFor(key, key.toUpperCase())} to ${verb}`],
   ];
 
-  let out = text;
-  for (const [pattern, replacement] of rules) {
-    out = out.replace(pattern, replacement);
+  // Single-pass unified alternation prevents later rules from rewriting custom availableKeys labels.
+  const compiled = [];
+  let nextGroup = 1;
+  for (const [re, replacement] of rules) {
+    const captureCount = new RegExp(`${re.source}|`).exec("").length - 1;
+    compiled.push({ start: nextGroup, count: captureCount, replacement });
+    nextGroup += 1 + captureCount;
   }
+  const combinedRe = new RegExp(rules.map(([re]) => `(${re.source})`).join("|"), "gi");
+
+  let out = stripKeyboardParentheticals(text).replace(combinedRe, (...args) => {
+    const match = args[0];
+    const offset = args[args.length - 2];
+    const src = args[args.length - 1];
+    for (const rule of compiled) {
+      if (args[rule.start] === undefined) continue;
+      const subArgs = [match, ...args.slice(rule.start + 1, rule.start + 1 + rule.count)];
+      const result = typeof rule.replacement === "function"
+        ? rule.replacement(...subArgs)
+        : rule.replacement;
+      if (result === "") return "";
+      const before = src.slice(0, offset);
+      const after = src.slice(offset + match.length);
+      if (/^Tap\s+/i.test(result) && /\bTap\s+$/i.test(before)) return match;
+      const suffixMatch = result.match(/(\s+(?:to\s+(?:climb; release or tap again to fall|toggle thrust|accelerate|slow down|shift|move|steer|turn|descend|drop|[a-z]+)|for\s+speed))$/i);
+      if (suffixMatch && after.toLowerCase().startsWith(suffixMatch[1].toLowerCase())) {
+        return match;
+      }
+      return result;
+    }
+    return match;
+  });
 
   // Clean line-by-line while preserving deliberate newlines and double-space columns.
   out = out
@@ -172,7 +230,7 @@ export function normalizeControlsHint(text, { touch = false, availableKeys = nul
     .map(line => line
       .replace(/[ \t]{3,}/g, "  ")
       .replace(/\s+([,.;:!?])/g, "$1")
-      .replace(/([,;:!?])\s*([,.;:!?])/g, (m, a, b) => (a === "." && b === "." ? m : a))
+      .replace(/([,;:!?])(?:\s*[,.;:!?])+/g, "$1")
       .replace(/^\s*[,;:]\s*/, "")
       .replace(/[,;:]\s*$/, "")
       .trim())

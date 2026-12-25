@@ -68,4 +68,20 @@ test("oracle: safeText and jobCommands safely handle throwing toString and null-
 
   const job = readJob("Pack: pack {Volts|3.7} {Note*|ok}");
   assert.deepEqual(jobCommands(job, [bomb(), nullProto]), ["pack"]);
+
+  const throwingStartField = {};
+  Object.defineProperty(throwingStartField, "start", { get() { throw new Error("start boom"); } });
+  const throwingLinesField = {};
+  Object.defineProperty(throwingLinesField, "lines", { get() { throw new Error("lines boom"); } });
+  const throwingLargeField = {};
+  Object.defineProperty(throwingLargeField, "large", { get() { throw new Error("large boom"); } });
+  const hostileJob = {
+    name: "Hostile",
+    fields: [throwingStartField, throwingLinesField, throwingLargeField],
+    commands: [
+      ["run ", 0, " ", nullProto, " ", bomb(), " ", 1, " ", 2],
+    ],
+  };
+  assert.deepEqual(jobCommands(hostileJob), ["run"]);
+  assert.deepEqual(jobCommands(hostileJob, ["a", "b", "c"]), ["run a   b c"]);
 });

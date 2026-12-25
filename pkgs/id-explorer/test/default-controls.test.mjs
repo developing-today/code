@@ -611,7 +611,7 @@ test("oracle: normalizeControlsHint rewrites raw keyboard hints on touch and lea
       "Q/E shift  A/D steer+go  W go  S brake  X boost\nV skill before play  retry  trace  graph",
       "Tap Q/E to shift  Left/Right steer and go  Go to accelerate  Brake to slow down  Boost for speed\nChoose Skill before play  retry  trace  graph",
     ],
-    ["Press Enter to confirm. Press F to fire.", "Tap Confirm to confirm. Tap F to fire."],
+    ["Press Enter to confirm. Press F to fire.", "Tap Confirm. Tap F to fire."],
     ["Use WASD to move. Use arrow keys to steer.", "Use the directional buttons to move. Use the arrow buttons to steer."],
     ["(Keyboard: X, V.)", "Tap the controls below to play."],
   ];
@@ -733,5 +733,37 @@ test("PBT oracle: normalizeControlsHint is idempotent, preserves prose, never em
     for (const p of chosenProse) {
       assert.ok(once.includes(p), `seed ${i}: lost prose "${p}" in ${JSON.stringify(once)}`);
     }
+  }
+});
+
+test("oracle: normalizeControlsHint balances nested (Keyboard: ...), cleans ellipses, and stays single-pass idempotent with custom availableKeys", () => {
+  assert.equal(normalizeControlsHint("(Keyboard: a (b)) c", { touch: true }), "c");
+  assert.equal(normalizeControlsHint("Use WASD (Keyboard: WASD, arrows (hjkl)). Jump!", { touch: true }), "Use WASD Jump!");
+
+  for (const [input, expected] of [
+    ["Wait, (Keyboard: WASD)... ok?", "Wait, ok?"],
+    ["foo: ... ok", "foo: ok"],
+  ]) {
+    const once = normalizeControlsHint(input, { touch: true });
+    assert.equal(once, expected, `unexpected output for ${JSON.stringify(input)}`);
+    assert.equal(normalizeControlsHint(once, { touch: true }), once, `not idempotent for ${JSON.stringify(input)}`);
+  }
+
+  const customCases = [
+    ["Press Enter to go", [["enter", "Press Enter"]], "Tap Press Enter to go"],
+    ["X engine", [["x", "X engine"]], "Tap X engine"],
+    ["X toggles the engine", [["x", "X toggles the engine"]], "Tap X toggles the engine to toggle thrust"],
+    ["W go", [["w", "W go"]], "W go to accelerate"],
+    [
+      "A/D move, W rotates, S descends and X drops",
+      [["w", "W rotates"], ["x", "X drops"]],
+      "Tap Left/Right to move, W rotates to turn, Down to descend, and X drops to drop",
+    ],
+  ];
+  for (const [input, availableKeys, expected] of customCases) {
+    const once = normalizeControlsHint(input, { touch: true, availableKeys });
+    const twice = normalizeControlsHint(once, { touch: true, availableKeys });
+    assert.equal(once, expected, `single-pass mismatch for ${JSON.stringify(input)}`);
+    assert.equal(twice, once, `not idempotent for ${JSON.stringify(input)} -> ${JSON.stringify(once)}`);
   }
 });

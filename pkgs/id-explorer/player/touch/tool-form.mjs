@@ -14,7 +14,7 @@ function safeErrorMessage(err, fallback = "Command failed.") {
     if (typeof err === "string") return err.trim() || fallback;
     if (typeof err === "object") {
       const msg = safeText(err.message, "").trim();
-      if (msg) return msg;
+      if (msg && msg !== "[object Object]") return msg;
     }
     const text = safeText(err, "").trim();
     return text && text !== "[object Object]" ? text : fallback;
@@ -229,6 +229,7 @@ export function createToolForm(id, send, options = {}) {
 
   form.addEventListener("submit", event => {
     event.preventDefault();
+    const seq = ++submitSeq;
     const job = jobs[current];
     const invalid = validateJob(job, filled[current]);
     if (invalid) {
@@ -243,7 +244,6 @@ export function createToolForm(id, send, options = {}) {
     setError("");
     if (isCoarsePointer()) document.activeElement?.blur?.();
     if (typeof send !== "function") return;
-    const seq = ++submitSeq;
     try {
       const result = send(commands);
       if (result && typeof result.then === "function") {

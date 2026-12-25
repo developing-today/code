@@ -662,4 +662,72 @@ test("oracle: normalizeJobDescriptor skips non-string non-array entry.commands i
     commands: [{}, 123, true, null, undefined, bomb, Object.create(null)],
   });
   assert.equal(allBad, null);
+
+  // Inner command arrays reject non-string/non-number pieces and empty/all-bomb commands.
+  assert.equal(normalizeJobDescriptor({
+    name: "BadInner",
+    fields: [{ label: "A", start: "1" }],
+    commands: [[0, {}, null, true, "ok"]],
+  }), null);
+  assert.equal(normalizeJobDescriptor({
+    name: "EmptyInner",
+    fields: [{ label: "A", start: "1" }],
+    commands: [[bomb], [""], ["   "]],
+  }), null);
+
+  // normalizeOptions safely skips Object.create(null) values via safeString sentinel (matching line 415).
+  const optJob = normalizeJobDescriptor({
+    name: "Opt",
+    fields: [{ label: "Pick", options: [{ value: Object.create(null), label: "BadVal" }] }],
+  });
+  assert.ok(optJob);
+  assert.equal(optJob.fields[0].options, null);
+});
+
+test("oracle: safeErrorMessage filters { message: {} } and validation increments submitSeq before async settle", async () => {
+  const restore = createFakeDom();
+  try {
+    let rejectFirst;
+    let callCount = 0;
+    const root = createToolForm(
+      "validation-race",
+      () => {
+        callCount++;
+        if (callCount === 1) {
+          return new Promise((_, reject) => { rejectFirst = reject; });
+        }
+        throw { message: {} };
+      },
+      {
+        schema: {
+          name: "Race",
+          fields: [{ label: "Count", start: "5", optional: false }],
+        },
+      },
+    );
+    const form = root.querySelector("form");
+    const input = form.querySelector("input");
+    const errorBox = root.querySelector(".tool-form-error");
+
+    // First submit is in-flight.
+    form.dispatch("submit");
+    // Second submit fails local validation.
+    input.value = "";
+    input.dispatch("input");
+    form.dispatch("submit");
+    assert.match(errorBox.textContent, /Enter Count/i);
+
+    // First async rejection arrives late and must NOT overwrite the validation error.
+    rejectFirst(new Error("STALE ASYNC ERROR"));
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.match(errorBox.textContent, /Enter Count/i);
+
+    // Object with non-descriptive object `.message` must fall back instead of "[object Object]".
+    input.value = "7";
+    input.dispatch("input");
+    form.dispatch("submit");
+    assert.equal(errorBox.textContent, "Command failed.");
+  } finally {
+    restore();
+  }
 });

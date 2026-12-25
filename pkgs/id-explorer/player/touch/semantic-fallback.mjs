@@ -268,7 +268,13 @@ function normalizeOptions(raw) {
         const text = item.trim();
         if (text) out.push({ value: text, name: text });
       } else if (item && typeof item === "object") {
-        const value = item.value !== undefined && item.value !== null ? String(item.value) : "";
+        let value = "";
+        if (item.value !== undefined && item.value !== null) {
+          const bad = Symbol("bad");
+          const coerced = safeString(item.value, bad);
+          if (coerced === bad) continue;
+          value = coerced;
+        }
         const name = safeLabel(item.name ?? item.label, value || "Option");
         out.push({ value, name });
       }
@@ -357,7 +363,7 @@ export function normalizeJobDescriptor(entry) {
       commands = [];
       for (const part of entry.commands) {
         if (!Array.isArray(part)) {
-          if (typeof part === "string" && part.length) commands.push([part]);
+          if (typeof part === "string" && part.trim().length) commands.push([part]);
           continue;
         }
         let valid = true;
@@ -369,11 +375,16 @@ export function normalizeJobDescriptor(entry) {
               break;
             }
             cleanPart.push(piece);
+          } else if (typeof piece === "string") {
+            cleanPart.push(piece);
           } else {
-            cleanPart.push(safeString(piece));
+            valid = false;
+            break;
           }
         }
-        if (valid && cleanPart.length) commands.push(cleanPart);
+        if (valid && cleanPart.length && cleanPart.some(p => typeof p === "number" || p.trim().length > 0)) {
+          commands.push(cleanPart);
+        }
       }
       if (!commands.length) return null;
     } else {

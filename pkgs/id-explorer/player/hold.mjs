@@ -169,24 +169,49 @@ export function installHold(pad, id, send, active, options = {}) {
 
     if (thrustKeys && thrustKeys.includes(key)) {
       button.dataset.hold = "thrust";
-      let handled = false;
-      let lastPointer = null;
+      const activePointers = new Set();
+      const lostPointers = new Set();
+      let suppressClicks = 0;
+      let clickClearTimer = null;
       const state = {};
+      const cancelClickTimer = () => {
+        if (clickClearTimer !== null) {
+          win.clearTimeout(clickClearTimer);
+          clickClearTimer = null;
+        }
+      };
       const clearHandledState = () => {
-        handled = false;
-        lastPointer = null;
+        cancelClickTimer();
+        activePointers.clear();
+        lostPointers.clear();
+        suppressClicks = 0;
         pendingStates.delete(state);
+      };
+      const scheduleClickClear = () => {
+        cancelClickTimer();
+        if (suppressClicks > 0 && !activeThrust.has(key) && typeof win?.setTimeout === "function") {
+          clickClearTimer = win.setTimeout(() => {
+            clickClearTimer = null;
+            clearHandledState();
+            maybeReleaseGlobal();
+          }, 400);
+        }
       };
       clearStaleHandlers.push(clearHandledState);
       button.addEventListener("pointerdown", event => {
         if (event.button !== 0) return;
-        clearHandledState();
+        const keepingActive = activeThrust.get(key)?.button === button;
+        if (!keepingActive) clearHandledState();
         if (resolveMode(modeOption) !== "hold") return;
         if (doc.hidden || !active()) return;
         try { button.setPointerCapture(event.pointerId); }
         catch { return; }
-        handled = true;
-        lastPointer = null;
+        cancelClickTimer();
+        lostPointers.delete(event.pointerId);
+        if (!activePointers.has(event.pointerId)) {
+          activePointers.add(event.pointerId);
+          suppressClicks++;
+        }
         pendingStates.add(state);
         event.preventDefault();
         ensureGlobal();
@@ -196,7 +221,8 @@ export function installHold(pad, id, send, active, options = {}) {
           pointer: event.pointerId,
           clearHandled: clearHandledState,
           rememberPointer: () => {
-            lastPointer = event.pointerId;
+            activePointers.delete(event.pointerId);
+            lostPointers.add(event.pointerId);
             pendingStates.add(state);
           },
         });
@@ -208,20 +234,44 @@ export function installHold(pad, id, send, active, options = {}) {
           const clearHandled = type === "pointercancel" || type === "pointerleave";
           const entry = activeThrust.get(key);
           if (entry?.button === button && entry.pointer === event.pointerId) {
-            releaseThrust(key, clearHandled, type === "lostpointercapture");
-          } else if (lastPointer !== null && event.pointerId === lastPointer) {
             if (clearHandled) {
-              clearHandledState();
+              activePointers.delete(event.pointerId);
+              lostPointers.delete(event.pointerId);
+              if (suppressClicks > 0) suppressClicks--;
+            } else if (type === "pointerup") {
+              activePointers.delete(event.pointerId);
+              lostPointers.delete(event.pointerId);
+            }
+            const clearAll = clearHandled && suppressClicks === 0 && activePointers.size === 0;
+            releaseThrust(key, clearAll, type === "lostpointercapture");
+            if (type === "pointerup" && !activeThrust.has(key) && suppressClicks > 0) {
+              scheduleClickClear();
+            }
+            maybeReleaseGlobal();
+          } else if (lostPointers.has(event.pointerId)) {
+            lostPointers.delete(event.pointerId);
+            if (clearHandled) {
+              if (suppressClicks > 0) suppressClicks--;
+              if (suppressClicks === 0 && !activeThrust.has(key)) clearHandledState();
               maybeReleaseGlobal();
             } else if (type === "pointerup") {
-              lastPointer = null;
+              scheduleClickClear();
+            }
+          } else if (activePointers.has(event.pointerId)) {
+            activePointers.delete(event.pointerId);
+            if (clearHandled && suppressClicks > 0) {
+              suppressClicks--;
+              if (suppressClicks === 0 && !activeThrust.has(key)) clearHandledState();
+              maybeReleaseGlobal();
             }
           }
         }, buttonOptions);
       }
       button.addEventListener("click", event => {
-        if (handled && event.detail > 0) {
-          clearHandledState();
+        if (suppressClicks > 0 && event.detail > 0) {
+          suppressClicks--;
+          if (suppressClicks === 0) clearHandledState();
+          else scheduleClickClear();
           event.stopImmediatePropagation();
           maybeReleaseGlobal();
         }
@@ -234,11 +284,29 @@ export function installHold(pad, id, send, active, options = {}) {
     button.dataset.hold = "";
     let handled = false;
     let lastPointer = null;
+    let clickClearTimer = null;
     const state = {};
+    const cancelClickTimer = () => {
+      if (clickClearTimer !== null) {
+        win.clearTimeout(clickClearTimer);
+        clickClearTimer = null;
+      }
+    };
     const clearHandledState = () => {
+      cancelClickTimer();
       handled = false;
       lastPointer = null;
       pendingStates.delete(state);
+    };
+    const scheduleClickClear = () => {
+      cancelClickTimer();
+      if (handled && !held.has(lane) && typeof win?.setTimeout === "function") {
+        clickClearTimer = win.setTimeout(() => {
+          clickClearTimer = null;
+          clearHandledState();
+          maybeReleaseGlobal();
+        }, 400);
+      }
     };
     clearStaleHandlers.push(clearHandledState);
     button.addEventListener("pointerdown", event => {
@@ -288,6 +356,7 @@ export function installHold(pad, id, send, active, options = {}) {
             maybeReleaseGlobal();
           } else if (type === "pointerup") {
             lastPointer = null;
+            scheduleClickClear();
           }
         }
       }, buttonOptions);
