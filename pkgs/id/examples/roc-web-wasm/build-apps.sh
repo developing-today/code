@@ -5,6 +5,8 @@
 # Scans `../../apps/*/web/build.sh` automatically (supporting all 41+ apps
 # as they are added), or builds only the app IDs passed as arguments.
 # Builds run ID_WEB_BUILD_JOBS at a time (default: the number of CPUs).
+# With --shard K/N it builds every Nth app from the Kth, as CI's catalog
+# shards do.
 #
 # ABI reference: staged `.wasm` modules target `./platform.roc` and `./ABI.md`
 # (`web_*` ABI v1, 14 exports + linear memory, `web_abi_version() -> 1`) linked
@@ -19,17 +21,36 @@ if [ ! -f targets/wasm32/host.wasm ]; then
   bash ./build-host.sh >/dev/null
 fi
 
+index=0
+count=1
+if [[ ${1:-} == --shard ]]; then
+  if [[ $# -ne 2 || ! $2 =~ ^([0-9]+)/([1-9][0-9]*)$ ]]; then
+    echo "Usage: build-apps.sh [--shard K/N | APP...]" >&2
+    exit 2
+  fi
+  index=${BASH_REMATCH[1]}
+  count=${BASH_REMATCH[2]}
+  if ((index >= count)); then
+    echo "build-apps.sh: shard K must be below N" >&2
+    exit 2
+  fi
+  shift 2
+fi
+
 apps=()
 if [ "$#" -gt 0 ]; then
   apps=("$@")
 else
-  while IFS= read -r build_script; do
-    app_dir="$(dirname "$(dirname "$build_script")")"
-    app_id="$(basename "$app_dir")"
-    apps+=("$app_id")
-  done < <(find ../../apps -mindepth 3 -maxdepth 3 -path '../../apps/*/web/build.sh' -type f | LC_ALL=C sort)
+  # Every app with a web/ directory in C-locale order, the same order and
+  # filter test/web-contract.mjs uses, so building and checking the same
+  # K/N covers the same apps. One without web/build.sh is skipped below.
+  position=0
+  while IFS= read -r app_id; do
+    if ((position % count == index)); then apps+=("$app_id"); fi
+    position=$((position + 1))
+  done < <(find ../../apps -mindepth 2 -maxdepth 2 -path '../../apps/*/web' -type d |
+    awk -F/ '{print $4}' | LC_ALL=C sort)
 fi
-
 if [ "${#apps[@]}" -eq 0 ]; then
   echo "No apps with web/build.sh found under ../../apps/" >&2
   exit 1

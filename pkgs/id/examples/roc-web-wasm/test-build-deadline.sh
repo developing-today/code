@@ -43,4 +43,10 @@ if ID_WEB_BUILD_JOBS=2 bash "$web/build-apps.sh" sample other >"$root/par.log" 2
 grep -qx ok "$web/web/apps/sample-web.wasm"
 grep -q "Failed apps (1): other" "$root/par.log"
 if ID_WEB_BUILD_JOBS=0 bash "$web/build-apps.sh" sample 2>/dev/null; then exit 1; fi
+# Shards take every Nth app in C-locale order: other is shard 0, sample 1.
+rm -f "$web/web/apps/sample-web.wasm"
+bash "$web/build-apps.sh" --shard 1/2 >"$root/shard.log" 2>&1
+grep -qx ok "$web/web/apps/sample-web.wasm"
+! grep -q "Built other" "$root/shard.log"
+if bash "$web/build-apps.sh" --shard 2/2 2>/dev/null; then exit 1; fi
 echo "Catalog deadline checks passed"
