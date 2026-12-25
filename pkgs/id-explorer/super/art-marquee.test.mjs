@@ -84,6 +84,55 @@ test('wrapCabinetLabel PBT oracle • all ~375 catalog app titles + edge cases s
   assert.equal(wrapCabinetLabel('CRANK CASTLE',NaN).join(' '),'CRANK CASTLE')
 })
 
+test('wrapCabinetLabel regression oracle • empty fallbacks respect effCap and grapheme clusters never split mid-sequence',()=>{
+  const seg=new Intl.Segmenter(undefined,{granularity:'grapheme'})
+  const gSplit=s=>Array.from(seg.segment(s),x=>x.segment)
+  const gLen=s=>gSplit(s).length
+  const caps=[0,-1,1,2,3,4,5,6,11]
+  for(const empty of ['', '   \t\n  ', null, undefined]){
+    for(const rawCap of caps){
+      const effCap=Math.max(4,Math.floor(rawCap))
+      const lines=wrapCabinetLabel(empty,rawCap)
+      assert.equal(lines.length,1,`empty=${JSON.stringify(empty)} cap=${rawCap}`)
+      assert.ok(gLen(lines[0])<=effCap,`fallback ${JSON.stringify(lines[0])} exceeds effCap=${effCap}`)
+      assert.equal(hasLoneSurrogate(lines[0]),false)
+      const expected=effCap===4?'ARC…':effCap===5?'ARCA…':'ARCADE'
+      assert.equal(lines[0],expected,`empty=${JSON.stringify(empty)} cap=${rawCap}`)
+    }
+  }
+  const family='👨‍👩‍👧‍👦'
+  // 3 ZWJ family emojis are 3 graphemes (<= 4), so all 3 stay intact without truncation.
+  assert.deepEqual(wrapCabinetLabel(family.repeat(3),4),[family.repeat(3)])
+  // 6 ZWJ family emojis truncate to 3 whole families + ellipsis without splitting U+200D.
+  const famTrunc=wrapCabinetLabel(family.repeat(6),4)
+  assert.deepEqual(famTrunc,[family.repeat(3)+'…'])
+  assert.equal(gLen(famTrunc[0]),4)
+  assert.deepEqual(gSplit(famTrunc[0]),[family,family,family,'…'])
+  assert.equal(famTrunc[0].endsWith('\u200D…'),false)
+  // Skin-tone modifiers stay attached to their base emoji.
+  const wave='👋🏽'
+  const waveTrunc=wrapCabinetLabel(wave.repeat(5),4)
+  assert.deepEqual(waveTrunc,[wave.repeat(3)+'…'])
+  assert.equal(gLen(waveTrunc[0]),4)
+  assert.deepEqual(gSplit(waveTrunc[0]),[wave,wave,wave,'…'])
+  // Combining marks stay attached to their base character (e + U+0301).
+  const eAcute='e\u0301'
+  const markTrunc=wrapCabinetLabel(eAcute.repeat(6),4)
+  assert.deepEqual(markTrunc,[eAcute.repeat(3)+'…'])
+  assert.equal(gLen(markTrunc[0]),4)
+  assert.deepEqual(gSplit(markTrunc[0]),[eAcute,eAcute,eAcute,'…'])
+  assert.deepEqual(wrapCabinetLabel(`caf${eAcute} bar`,4),[`caf${eAcute}`,'bar'])
+  // Line-2 ellipsis truncation preserves full grapheme clusters.
+  const twoLine=wrapCabinetLabel(`${family.repeat(2)} ${eAcute.repeat(4)} extra`,4)
+  assert.deepEqual(twoLine,[family.repeat(2),eAcute.repeat(3)+'…'])
+  assert.ok(twoLine.every(l=>gLen(l)<=4&&!hasLoneSurrogate(l)))
+  // Regional indicator flag pairs stay intact.
+  const flags=['🇺🇸','🇯🇵','🇬🇧','🇩🇪','🇫🇷']
+  const flagTrunc=wrapCabinetLabel(flags.join(''),4)
+  assert.deepEqual(flagTrunc,[flags.slice(0,3).join('')+'…'])
+  assert.equal(gLen(flagTrunc[0]),4)
+})
+
 test('cabinet marquee oracle • long titles render static whole-word 2-line plates, crisp LIVE separation, and optional hovered pill',t=>{
   let now=1000
   t.mock.method(Date,'now',()=>now)

@@ -27,8 +27,16 @@ const ink='#181328',ivory='#fff4d3',slate='#433858'
 const box=(c,x,y,w,h,color)=>{c.fillStyle=color;c.fillRect(x,y,w,h)}
 const dot=(c,x,y,color)=>box(c,x,y,2,2,color)
 
+const graphemeSegmenter=typeof Intl!=='undefined'&&typeof Intl.Segmenter==='function'
+  ? new Intl.Segmenter(undefined,{granularity:'grapheme'})
+  : null
+function splitGraphemes(str){
+  if(!str)return []
+  if(graphemeSegmenter)return Array.from(graphemeSegmenter.segment(str),s=>s.segment)
+  return Array.from(str)
+}
 function splitLongToken(word,cap){
-  if(Array.from(word).length<=cap||!word.includes('-'))return [word]
+  if(splitGraphemes(word).length<=cap||!word.includes('-'))return [word]
   const parts=word.split('-')
   const out=[]
   for(let i=0;i<parts.length;i++){
@@ -37,35 +45,37 @@ function splitLongToken(word,cap){
   }
   return out.length?out:[word]
 }
-function truncateCodePoints(word,cap){
-  const chars=Array.from(word)
-  return chars.length>cap?chars.slice(0,cap-1).join('')+'…':word
+function truncateGraphemes(word,cap){
+  const chars=splitGraphemes(word)
+  if(chars.length<=cap)return word
+  return cap<=1?chars.slice(0,Math.max(0,cap)).join(''):chars.slice(0,cap-1).join('')+'…'
 }
-// Word-boundary 2-line marquee wrapper (code-point safe for emoji/surrogates, hyphen-aware).
+// Word-boundary 2-line marquee wrapper (grapheme-cluster safe for ZWJ emoji/modifiers/marks, hyphen-aware).
 // Mirrors tube.mjs fitLabel's whole-word wrapping without chopping titles to 10 scrolling chars.
 export function wrapCabinetLabel(title,maxCharsPerLine=11){
   const cap=Math.max(4,Math.floor(Number.isFinite(maxCharsPerLine)?maxCharsPerLine:11))
+  const fallbackLabel=()=>truncateGraphemes('ARCADE',cap)
   const clean=String(title??'').trim().replace(/\s+/g,' ')
-  if(!clean)return ['ARCADE']
+  if(!clean)return [fallbackLabel()]
   const tokens=clean.split(' ').flatMap(w=>splitLongToken(w,cap))
   const lines=[]
   let current=''
-  const cpLen=s=>Array.from(s).length
+  const gLen=s=>splitGraphemes(s).length
   for(let i=0;i<tokens.length;i++){
     const tok=tokens[i]
     if(!current){
-      current=truncateCodePoints(tok,cap)
+      current=truncateGraphemes(tok,cap)
       continue
     }
     const sep=current.endsWith('-')?'':' '
-    if(cpLen(current)+sep.length+cpLen(tok)<=cap){
+    if(gLen(current)+sep.length+gLen(tok)<=cap){
       current+=sep+tok
     }else if(lines.length<1){
       lines.push(current)
-      current=truncateCodePoints(tok,cap)
+      current=truncateGraphemes(tok,cap)
     }else{
       if(!current.endsWith('…')){
-        const chars=Array.from(current)
+        const chars=splitGraphemes(current)
         lines.push(chars.length<cap?current+'…':chars.slice(0,cap-1).join('')+'…')
       }else{
         lines.push(current)
@@ -74,7 +84,7 @@ export function wrapCabinetLabel(title,maxCharsPerLine=11){
     }
   }
   if(current)lines.push(current)
-  return lines.length?lines.slice(0,2):['ARCADE']
+  return lines.length?lines.slice(0,2):[fallbackLabel()]
 }
 
 const RACING_HINT_RE=/(?:^|[\s_-])(rac(?:ing|er|e)|rally|drift|kart|sled|grand-prix|circuit|slalom|speedway)(?:$|[\s_-])/i
@@ -859,7 +869,7 @@ export function art(api,onReady) {
       const full=String(title).trim().replace(/\s+/g,' ')
       if(full){
         const pillY=live?-106:-95
-        const pillW=Math.min(180,Math.max(66,Array.from(full).length*7+14))
+        const pillW=Math.min(180,Math.max(66,splitGraphemes(full).length*7+14))
         r(-pillW/2-1,pillY-8,pillW+2,16,color)
         r(-pillW/2,pillY-7,pillW,14,'#181328f2')
         c.font='bold 10px monospace'
