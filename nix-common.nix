@@ -1,10 +1,7 @@
-# Shared Nix configuration for shell.nix and flake.nix
+# Shared Nix configuration for shell.nix
 #
-# This file ensures both environments have identical packages, environment
-# variables, and shell hooks. The flake.lock provides exact version pinning.
-#
-# Usage in flake.nix:
-#   nixCommon = import ./nix-common.nix { inherit pkgs; };
+# This file provides common packages, environment variables and shell hooks.
+# The flake.lock provides exact version pinning for the shell's dependencies.
 #
 # Usage in shell.nix:
 #   nixCommon = import ./nix-common.nix { inherit pkgs; };

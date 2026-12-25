@@ -81,8 +81,10 @@ title = "Race Pace & Split Calculator"
 app_id = "race-pace-splits"
 help = "Enter pace 50:00 10 for the per-kilometre splits of a 50:00 10 km race, or predict 50:00 10 20 for an even-pace 20 km prediction from a 10 km time. Type challenge for Pace Call, an arcade pace-guessing game."
 workspace_help = "Workspace: preset save/load/del <name>, presets, history [clear], pin a|b, compare, undo, redo, export csv|md|json|graph."
-challenge_help = "Pace Call: challenge starts a run, answer <m:ss> (or bare m:ss/seconds) guesses the pace, hint costs 30 points, next starts a harder run after a win or loss, quit returns to the calculator."
-button_row = "[Challenge] [Hint] [Next] [Quit] [Help]"
+challenge_help = "Pace Call: challenge starts a run, answer <m:ss> (or bare m:ss/seconds) guesses the pace, hint costs 30 points from the round award, next starts a harder run after a win or loss, reset restarts the run keeping your calculation, quit returns to the calculator. Commands are case-insensitive."
+button_row = "Buttons: [Hint] [Quit] [Help] [Reset]"
+finished_button_row = "Buttons: [Next] [Challenge] [Quit] [Help] [Reset]"
+calc_button_row = "Buttons: [Challenge] [Example] [Help] [Reset]"
 
 wants : Model -> Str
 wants = |_model| "{}"
@@ -102,8 +104,48 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
+## Reset/example/help are intercepted here (case-insensitively, so the
+## declared Buttons row dispatches exactly as typed text does) instead
+## of falling to Commands.dispatch, whose reset is init(0): that wiped
+## the calculation, workspace, seed, and any live run, and whose
+## example overwrote the calculator view mid-round. Here reset
+## restarts a run at the same difficulty with a fresh seed while
+## keeping the calculation and workspace, example is refused while a
+## run is live or finished (it must not become a side door out of the
+## round), and help never disturbs the current mode.
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, raw, 4000, "Work out a race pace with pace followed by a finish time and distance in kilometres. ${help} ${workspace_help} ${challenge_help}", { reset: init, example, apply })
+update = |model, _pid, raw| {
+    word = lower_ascii(Str.trim(raw))
+    if word == "reset" {
+        apply_reset(model)
+    } else if word == "example" {
+        if model.challenge.phase == Idle {
+            example(model)
+        } else {
+            usage_error(model, "Example is paused during Pace Call: answer, hint, next, reset, or quit first.")
+        }
+    } else if word == "help" or word == "?" {
+        { ..model, ok: Bool.True, message: "${help} ${workspace_help} ${challenge_help}" }
+    } else {
+        Commands.dispatch(model, raw, 4000, "Work out a race pace with pace followed by a finish time and distance in kilometres. ${help} ${workspace_help} ${challenge_help}", { reset: init, example, apply })
+    }
+}
+
+apply_reset : Model -> Model
+apply_reset = |model| {
+    c = model.challenge
+    if c.phase == Idle {
+        { ..model, mode: Calc, ok: Bool.True, message: "Reset - back to the calculator; calculation, workspace, and Pace Call seed kept." }
+    } else {
+        restarted = start_run(model, c.difficulty, c.seed + 17)
+        { ..restarted, message: "Run reset at difficulty ${c.difficulty.to_str()} with fresh rounds - calculation and workspace kept." }
+    }
+}
+
+## ASCII-lowercase a command word so dispatch is case-insensitive
+## (button labels, text box, and terminal all behave the same).
+lower_ascii : Str -> Str
+lower_ascii = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 
 init : U64 -> Model
 init = |seed| {
@@ -135,14 +177,30 @@ initial_challenge = |seed| {
 example : Model -> Model
 example = |model| apply(model, ["pace", "50:00", "10"])
 
+## Command words (and workspace subcommands) dispatch
+## case-insensitively; arguments such as preset names keep their case.
+normalize_words : List(Str) -> List(Str)
+normalize_words = |words| {
+    first = lower_ascii(Commands.arg(words, 0))
+    rest = List.drop_first(words, 1)
+    if List.len(words) >= 2 and (first == "preset" or first == "history" or first == "export" or first == "pin" or first == "quit") {
+        List.concat([first, lower_ascii(Commands.arg(words, 1))], List.drop_first(words, 2))
+    } else {
+        List.concat([first], rest)
+    }
+}
+
 apply : Model, List(Str) -> Model
-apply = |model, words| match try_challenge(model, words) {
-    Ok(next) => next
-    Err(NotChallenge) =>
-        match try_workspace(model, words) {
-            Ok(next) => next
-            Err(NotWorkspace) => apply_calc(model, words)
-        }
+apply = |model, raw_words| {
+    words = if List.is_empty(raw_words) { raw_words } else { normalize_words(raw_words) }
+    match try_challenge(model, words) {
+        Ok(next) => next
+        Err(NotChallenge) =>
+            match try_workspace(model, words) {
+                Ok(next) => next
+                Err(NotWorkspace) => apply_calc(model, words)
+            }
+    }
 }
 
 parse_pace_cmd : List(Str) -> Try(PaceParams, Str)
@@ -332,7 +390,7 @@ lines : Model -> List(Str)
 lines = |model| match model.mode {
     Calc => {
         if model.km == 0 {
-            []
+            [calc_button_row]
         } else {
             base = model.secs / model.km
             rem = model.secs % model.km
@@ -341,7 +399,7 @@ lines = |model| match model.mode {
                 "Target pace: ${pace_label_for(model.secs, model.km)}",
             ]
             splits = split_lines(model.km, base, rem, 1, 0, [])
-            List.concat(List.concat(header, splits), ["Total: ${fmt(model.secs)}"])
+            List.concat(List.concat(header, splits), ["Total: ${fmt(model.secs)}", calc_button_row])
         }
     }
     Presets => {
@@ -394,11 +452,20 @@ split_lines = |km, base, rem, k, cum, acc| {
 ## Later rounds (and higher difficulties, via `next`) use longer
 ## distances, faster paces, and a tighter tolerance. Correct answers
 ## score 100 + 25 per spare try + 10 per streak + 50 per difficulty
-## above the first; a hint costs 30 points and narrows the pace to a
-## +/-30s range, then +/-10s (at most two hints per round).
+## above the first, minus 30 per hint used that round (so a hint is
+## never free, even at score 0: it is charged against the round award,
+## floored at 10 points); a hint narrows the pace to a +/-30s range,
+## then +/-10s (at most two hints per round). While a run is live or
+## finished every other command (pace/predict as an exact-answer
+## oracle, undo/preset/example as a refund or escape) is refused with
+## a notice; the calculator is untouched underneath and returns on
+## quit. Difficulty caps at 5 and grade thresholds scale with goal
+## and difficulty, so later runs cannot inflate the grade.
 
-cmd_is : Str, Str, Str -> Bool
-cmd_is = |word, lower, upper| word == lower or word == upper
+## Words arrive normalized to lowercase (see normalize_words), so a
+## single comparison covers every casing of a button label.
+cmd_is : Str, Str -> Bool
+cmd_is = |word, lower| word == lower
 
 usage_error : Model, Str -> Model
 usage_error = |model, msg| { ..model, ok: Bool.False, message: msg }
@@ -435,37 +502,39 @@ start_run = |model, difficulty, seed| {
 try_challenge : Model, List(Str) -> Try(Model, [NotChallenge])
 try_challenge = |model, words| {
     first = Commands.arg(words, 0)
-    if cmd_is(first, "challenge", "Challenge") {
-        if List.len(words) == 1 {
+    if cmd_is(first, "challenge") {
+        if List.len(words) == 1 and model.challenge.phase == Playing {
+            Ok(usage_error(model, "Run already live: answer, hint, reset to restart it, or quit first."))
+        } else if List.len(words) == 1 {
             Ok(start_run(model, 1, model.challenge.seed + 1))
         } else {
             Ok(usage_error(model, "Type challenge on its own to start Pace Call."))
         }
-    } else if cmd_is(first, "answer", "Answer") {
+    } else if cmd_is(first, "answer") {
         if List.len(words) == 2 {
             Ok(apply_answer(model, Commands.arg(words, 1)))
         } else {
             Ok(usage_error(model, "Type answer followed by a pace, e.g. answer 5:00."))
         }
-    } else if cmd_is(first, "hint", "Hint") {
+    } else if cmd_is(first, "hint") {
         if List.len(words) == 1 {
             Ok(apply_hint(model))
         } else {
-            Ok(usage_error(model, "Type hint on its own for a pace range (-30 points)."))
+            Ok(usage_error(model, "Type hint on its own for a pace range (-30 from the round award)."))
         }
-    } else if cmd_is(first, "next", "Next") {
+    } else if cmd_is(first, "next") {
         if List.len(words) == 1 {
             Ok(apply_next(model))
         } else {
             Ok(usage_error(model, "Type next on its own after a win or loss."))
         }
-    } else if cmd_is(first, "quit", "Quit") {
-        if List.len(words) == 1 or (List.len(words) == 2 and cmd_is(Commands.arg(words, 1), "challenge", "Challenge")) {
+    } else if cmd_is(first, "quit") {
+        if List.len(words) == 1 or (List.len(words) == 2 and cmd_is(Commands.arg(words, 1), "challenge")) {
             Ok(apply_quit(model))
         } else {
             Ok(usage_error(model, "Type quit to return to the calculator."))
         }
-    } else if cmd_is(first, "help", "Help") and List.len(words) == 1 {
+    } else if cmd_is(first, "help") and List.len(words) == 1 {
         Ok({ ..model, ok: Bool.True, message: "${help} ${challenge_help}" })
     } else if model.challenge.phase == Playing and List.len(words) == 1 and is_answer_text(first) {
         # A bare pace (5:00 or 300) is an answer while a round is live;
@@ -499,7 +568,12 @@ apply_next : Model -> Model
 apply_next = |model| {
     c = model.challenge
     if c.phase == Won or c.phase == Lost {
-        start_run(model, c.difficulty + 1, c.seed + 17)
+        if c.difficulty >= 5 {
+            capped = start_run(model, 5, c.seed + 17)
+            { ..capped, message: "Max difficulty 5 - fresh run with new rounds, calculation kept." }
+        } else {
+            start_run(model, c.difficulty + 1, c.seed + 17)
+        }
     } else if c.phase == Playing {
         usage_error(model, "Finish this round first: answer, hint, or quit.")
     } else {
@@ -515,16 +589,12 @@ apply_hint = |model| {
     } else if c.hints >= 2 {
         usage_error(model, "No hints left this round.")
     } else {
-        hinted = {
-            ..c,
-            hints: c.hints + 1,
-            score: if c.score >= 30 { c.score - 30 } else { 0 },
-        }
+        hinted = { ..c, hints: c.hints + 1 }
         {
             ..model,
             mode: Challenge,
             ok: Bool.True,
-            message: "Hint (-30): pace is ${hint_range_text(hinted)}/km.",
+            message: "Hint (-30 from this round's award): pace is ${hint_range_text(hinted)}/km.",
             challenge: hinted,
         }
     }
@@ -581,7 +651,8 @@ judge_answer = |model, guess| {
     if abs_diff(guess, pace) <= challenge_tolerance(c) {
         spare = if c.tries > 0 { c.tries - 1 } else { 0 }
         level = if c.difficulty > 0 { c.difficulty - 1 } else { 0 }
-        points = 100 + spare * 25 + c.streak * 10 + level * 50
+        gross = 100 + spare * 25 + c.streak * 10 + level * 50
+        points = if gross > c.hints * 30 + 10 { gross - c.hints * 30 } else { 10 }
         new_streak = c.streak + 1
         scored = {
             ..c,
@@ -595,7 +666,7 @@ judge_answer = |model, guess| {
                 ..model,
                 mode: Challenge,
                 ok: Bool.True,
-                message: "Correct! +${points.to_str()} points - you win, grade ${challenge_grade(scored.score)}!",
+                message: "Correct! +${points.to_str()} points - you win, grade ${challenge_grade(scored)}!",
                 challenge: { ..scored, phase: Won },
             }
         } else {
@@ -635,13 +706,16 @@ judge_answer = |model, guess| {
     }
 }
 
-challenge_grade : U64 -> Str
-challenge_grade = |score| {
-    if score >= 650 {
+## Grade thresholds scale with the goal and the per-round difficulty
+## bonus, so a longer/harder run must actually score more for an S.
+challenge_grade : Challenge -> Str
+challenge_grade = |c| {
+    level = if c.difficulty > 0 { c.difficulty - 1 } else { 0 }
+    if c.score >= c.goal * 140 + level * c.goal * 50 {
         "S"
-    } else if score >= 500 {
+    } else if c.score >= c.goal * 110 + level * c.goal * 50 {
         "A"
-    } else if score >= 350 {
+    } else if c.score >= c.goal * 80 + level * c.goal * 50 {
         "B"
     } else {
         "C"
@@ -747,7 +821,7 @@ challenge_lines : Model -> List(Str)
 challenge_lines = |model| {
     c = model.challenge
     match c.phase {
-        Idle => ["Type challenge to start Pace Call.", button_row]
+        Idle => ["Type challenge to start Pace Call.", calc_button_row]
         Playing => {
             header = [
                 "PACE CALL Round ${c.round.to_str()} | Cleared ${c.cleared.to_str()}/${c.goal.to_str()} | Lives ${c.lives.to_str()}",
@@ -763,25 +837,25 @@ challenge_lines = |model| {
             } else {
                 []
             }
-            footer = ["answer <m:ss> | hint (-30) | quit", button_row]
+            footer = ["answer <m:ss> | hint (-30 award) | quit", button_row]
             List.concat(
                 List.concat(List.concat(header, challenge_question_lines(c)), List.concat(hint_lines, danger_lines)),
                 footer,
             )
         }
         Won => [
-            "PACE CALL - YOU WIN! Grade ${challenge_grade(c.score)}",
+            "PACE CALL - YOU WIN! Grade ${challenge_grade(c)}",
             "Score ${c.score.to_str()} | Lives left ${c.lives.to_str()} | Best streak ${c.best_streak.to_str()}",
             "Cleared ${c.cleared.to_str()}/${c.goal.to_str()} rounds at difficulty ${c.difficulty.to_str()}.",
             "Type next for a harder run, or quit for the calculator.",
-            button_row,
+            finished_button_row,
         ]
         Lost => [
-            "PACE CALL - OUT OF LIVES - Grade ${challenge_grade(c.score)}",
+            "PACE CALL - OUT OF LIVES - Grade ${challenge_grade(c)}",
             "Score ${c.score.to_str()} | Cleared ${c.cleared.to_str()}/${c.goal.to_str()} | Best streak ${c.best_streak.to_str()}",
             "Difficulty ${c.difficulty.to_str()} run over at round ${c.round.to_str()}.",
             "Type next for a harder run, or quit for the calculator.",
-            button_row,
+            finished_button_row,
         ]
     }
 }
@@ -855,7 +929,7 @@ snapshot_num = |words, index| match parse_count(List.get(words, index) ?? "") {
 parse_challenge_snapshot : Str -> Try(Challenge, [Invalid])
 parse_challenge_snapshot = |text| {
     words = Str.split_on(text, " ")
-    if List.len(words) < 13 or Commands.arg(words, 0) != "challenge" {
+    if List.len(words) != 13 or Commands.arg(words, 0) != "challenge" {
         Err(Invalid)
     } else {
         restored = {
@@ -881,21 +955,31 @@ parse_challenge_snapshot = |text| {
         match phase {
             Err(_) => Err(Invalid)
             Ok(parsed_phase) => {
+                # Counters must be mutually reachable in a real run,
+                # not merely in range: goal is fixed by difficulty,
+                # round is cleared + lost rounds (+1 while playing),
+                # streaks cannot exceed rounds cleared, and the score
+                # cannot exceed the maximum award for rounds cleared.
+                # A forged suffix (goal 1, 9 lives, score 999999)
+                # therefore falls back to the plain calculator state.
+                max_score = restored.cleared * (150 + (if restored.difficulty > 0 { restored.difficulty - 1 } else { 0 }) * 50) + 10 * restored.cleared * restored.cleared
                 counts_ok = restored.seed <= 9999 and
-                    restored.difficulty >= 1 and restored.difficulty <= 99 and
-                    restored.round >= 1 and restored.round <= 99 and
-                    restored.goal >= 1 and restored.goal <= 20 and
+                    restored.difficulty >= 1 and restored.difficulty <= 5 and
+                    restored.goal == goal_for(restored.difficulty) and
                     restored.cleared <= restored.goal and
-                    restored.lives <= 9 and
+                    restored.lives <= 3 and
                     restored.tries <= 3 and
-                    restored.score <= 999999 and
-                    restored.streak <= 99 and
-                    restored.best_streak <= 99 and
+                    restored.score <= max_score and
+                    restored.streak <= restored.cleared and
+                    restored.best_streak >= restored.streak and
+                    restored.best_streak <= restored.cleared and
+                    (restored.cleared == 0 or restored.best_streak >= 1) and
                     restored.hints <= 2
+                lost_rounds = if restored.lives <= 3 { 3 - restored.lives } else { 99 }
                 phase_ok = match parsed_phase {
-                    Playing => restored.lives >= 1 and restored.tries >= 1 and restored.cleared < restored.goal
-                    Won => restored.cleared >= restored.goal
-                    Lost => restored.lives == 0
+                    Playing => restored.lives >= 1 and restored.tries >= 1 and restored.cleared < restored.goal and restored.round == restored.cleared + lost_rounds + 1
+                    Won => restored.cleared == restored.goal and restored.lives >= 1 and restored.tries >= 1 and restored.round == restored.cleared + lost_rounds
+                    Lost => restored.lives == 0 and restored.tries == 0 and restored.cleared < restored.goal and restored.round == restored.cleared + 3
                     Idle => Bool.False
                 }
                 if counts_ok and phase_ok {
@@ -913,9 +997,9 @@ parse_challenge_snapshot = |text| {
 ## even-pace prediction (50:00 for 10 km predicts 1:40:00 for 20 km at
 ## the same 5:00/km), remainder distribution (10 seconds over 3 km is
 ## 4, 3, 3), typed errors, and the snapshot round-trip.
-expect lines(example(init(0))) == ["Finish: 50:00 for 10 km", "Target pace: 5:00 per km", "Km 1: 5:00", "Km 2: 10:00", "Km 3: 15:00", "Km 4: 20:00", "Km 5: 25:00", "Km 6: 30:00", "Km 7: 35:00", "Km 8: 40:00", "Km 9: 45:00", "Km 10: 50:00", "Total: 50:00"]
-expect lines(update(init(0), 1, "predict 50:00 10 20")) == ["Finish: 1:40:00 for 20 km", "Target pace: 5:00 per km", "Km 1: 5:00", "Km 2: 10:00", "Km 3: 15:00", "Km 4: 20:00", "Km 5: 25:00", "Km 6: 30:00", "Km 7: 35:00", "Km 8: 40:00", "Km 9: 45:00", "Km 10: 50:00", "Km 11: 55:00", "Km 12: 1:00:00", "Km 13: 1:05:00", "Km 14: 1:10:00", "Km 15: 1:15:00", "Km 16: 1:20:00", "Km 17: 1:25:00", "Km 18: 1:30:00", "Km 19: 1:35:00", "Km 20: 1:40:00", "Total: 1:40:00"]
-expect lines(update(init(0), 1, "pace 0:10 3")) == ["Finish: 0:10 for 3 km", "Target pace: 0:03-0:04 per km", "Km 1: 0:04", "Km 2: 0:07", "Km 3: 0:10", "Total: 0:10"]
+expect lines(example(init(0))) == ["Finish: 50:00 for 10 km", "Target pace: 5:00 per km", "Km 1: 5:00", "Km 2: 10:00", "Km 3: 15:00", "Km 4: 20:00", "Km 5: 25:00", "Km 6: 30:00", "Km 7: 35:00", "Km 8: 40:00", "Km 9: 45:00", "Km 10: 50:00", "Total: 50:00", calc_button_row]
+expect lines(update(init(0), 1, "predict 50:00 10 20")) == ["Finish: 1:40:00 for 20 km", "Target pace: 5:00 per km", "Km 1: 5:00", "Km 2: 10:00", "Km 3: 15:00", "Km 4: 20:00", "Km 5: 25:00", "Km 6: 30:00", "Km 7: 35:00", "Km 8: 40:00", "Km 9: 45:00", "Km 10: 50:00", "Km 11: 55:00", "Km 12: 1:00:00", "Km 13: 1:05:00", "Km 14: 1:10:00", "Km 15: 1:15:00", "Km 16: 1:20:00", "Km 17: 1:25:00", "Km 18: 1:30:00", "Km 19: 1:35:00", "Km 20: 1:40:00", "Total: 1:40:00", calc_button_row]
+expect lines(update(init(0), 1, "pace 0:10 3")) == ["Finish: 0:10 for 3 km", "Target pace: 0:03-0:04 per km", "Km 1: 0:04", "Km 2: 0:07", "Km 3: 0:10", "Total: 0:10", calc_button_row]
 expect !update(init(0), 1, "pace").ok
 expect !update(init(0), 1, "pace ten 10").ok
 expect !update(init(0), 1, "pace 50:00 0").ok
@@ -1056,22 +1140,27 @@ expect {
         Str.contains(view(m10), "OUT OF LIVES")
 }
 
-## Pace Call oracle: hints cost 30 points each, narrow the range,
-## and stop after two per round.
+## Pace Call oracle: hints narrow the range, stop after two per
+## round, and cost 30 each from the round award -- including at
+## score 0, where the old immediate deduction made them free.
 expect {
     m1 = update(init(0), 1, "challenge")
+    free1 = update(m1, 1, "hint")
+    free2 = update(free1, 1, "hint")
+    free3 = update(free2, 1, "answer ${fmt(challenge_pace_secs(free2.challenge))}")
     m2 = update(m1, 1, "answer ${fmt(challenge_pace_secs(m1.challenge))}")
     m3 = update(m2, 1, "hint")
     m4 = update(m3, 1, "hint")
     m5 = update(m4, 1, "hint")
-    m2.challenge.score == 150 and
+    m6 = update(m4, 1, "answer ${fmt(challenge_pace_secs(m4.challenge))}")
+    free1.ok and
+        free3.challenge.score == 90 and
+        m2.challenge.score == 150 and
         m3.ok and
-        m3.challenge.score == 120 and
         Str.contains(view(m3), "Hint range:") and
-        m4.challenge.score == 90 and
         m4.challenge.hints == 2 and
         !m5.ok and
-        m5.challenge.score == 90
+        m6.challenge.score == 250
 }
 
 ## Pace Call oracle: next after a win starts a harder run (higher
@@ -1134,5 +1223,131 @@ expect {
         !update(init(0), 1, "answer 5:00").ok and
         m3.challenge.phase == Idle and
         m3.mode == Calc and
-        lines(m4) == ["Finish: 20:00 for 5 km", "Target pace: 4:00 per km", "Km 1: 4:00", "Km 2: 8:00", "Km 3: 12:00", "Km 4: 16:00", "Km 5: 20:00", "Total: 20:00"]
+        lines(m4) == ["Finish: 20:00 for 5 km", "Target pace: 4:00 per km", "Km 1: 4:00", "Km 2: 8:00", "Km 3: 12:00", "Km 4: 16:00", "Km 5: 20:00", "Total: 20:00", calc_button_row]
+}
+
+## Second-pass oracle: the calculator is not a mid-round oracle and
+## workspace/example/challenge cannot refund or escape a live run;
+## every refusal is a notice that leaves the run untouched. Undo
+## after a loss does not un-lose it.
+expect {
+    m1 = update(example(init(0)), 1, "challenge")
+    oracle = update(m1, 1, "pace ${fmt(challenge_finish_secs(m1.challenge))} ${challenge_km(m1.challenge).to_str()}")
+    predict_oracle = update(m1, 1, "predict 50:00 10 20")
+    undone = update(m1, 1, "undo")
+    exemplified = update(m1, 1, "Example")
+    rerolled = update(m1, 1, "challenge")
+    skipped = update(m1, 1, "next")
+    !oracle.ok and oracle.challenge == m1.challenge and oracle.secs == 3000 and
+        !predict_oracle.ok and predict_oracle.challenge == m1.challenge and
+        !undone.ok and undone.challenge == m1.challenge and
+        !exemplified.ok and exemplified.challenge == m1.challenge and exemplified.mode == Challenge and
+        !rerolled.ok and rerolled.challenge == m1.challenge and
+        !skipped.ok and skipped.challenge == m1.challenge
+}
+
+## Second-pass oracle: declared Buttons rows are verbatim and every
+## label dispatches case-insensitively, exactly as typed text does,
+## in the calculator and through a win into next/quit.
+expect {
+    calc = update(init(0), 1, "EXAMPLE")
+    m1 = update(calc, 1, "Challenge")
+    m2 = update(m1, 1, "HINT")
+    m3 = update(m2, 1, "ANSWER ${fmt(challenge_pace_secs(m2.challenge))}")
+    m4 = update(m3, 1, "answer ${fmt(challenge_pace_secs(m3.challenge))}")
+    m5 = update(m4, 1, "answer ${fmt(challenge_pace_secs(m4.challenge))}")
+    m6 = update(m5, 1, "answer ${fmt(challenge_pace_secs(m5.challenge))}")
+    m7 = update(m6, 1, "answer ${fmt(challenge_pace_secs(m6.challenge))}")
+    m8 = update(m7, 1, "answer ${fmt(challenge_pace_secs(m7.challenge))}")
+    m9 = update(m8, 1, "Next")
+    m10 = update(m9, 1, "Quit")
+    helped = update(m10, 1, "HELP")
+    List.any(lines(calc), |l| l == "Buttons: [Challenge] [Example] [Help] [Reset]") and
+        Str.contains(view(m1), "Buttons: [Hint] [Quit] [Help] [Reset]") and
+        m2.challenge.hints == 1 and
+        m8.challenge.phase == Won and
+        Str.contains(view(m8), "Buttons: [Next] [Challenge] [Quit] [Help] [Reset]") and
+        m9.challenge.phase == Playing and m9.challenge.difficulty == 2 and
+        m9.secs == 3000 and m9.km == 10 and
+        m10.challenge.phase == Idle and m10.mode == Calc and
+        helped.ok and helped.mode == Calc and
+        update(init(0), 1, "PACE 50:00 10").km == 10
+}
+
+## Second-pass oracle: reset restarts a run at the same difficulty
+## with fresh rounds while preserving the calculation and workspace;
+## reset in the calculator preserves the setup too. Invalid and
+## empty input are notices that consume no try.
+expect {
+    m1 = update(example(init(7)), 1, "preset save tenk")
+    m2 = update(m1, 1, "challenge")
+    m3 = update(m2, 1, "answer ${fmt(challenge_pace_secs(m2.challenge) + 120)}")
+    m4 = update(m3, 1, "RESET")
+    m5 = update(m4, 1, "quit")
+    m6 = update(m5, 1, "Reset")
+    bad = update(m2, 1, "answer banana")
+    empty = update(m2, 1, "")
+    m3.challenge.tries == 2 and
+        m4.challenge.phase == Playing and
+        m4.challenge.difficulty == 1 and
+        m4.challenge.round == 1 and m4.challenge.tries == 3 and
+        m4.challenge.lives == 3 and m4.challenge.score == 0 and
+        m4.challenge.seed != m2.challenge.seed and
+        m4.secs == 3000 and m4.km == 10 and
+        List.len(Workspace.list_presets(m4.workspace)) == 1 and
+        m6.secs == 3000 and m6.km == 10 and
+        List.len(Workspace.list_presets(m6.workspace)) == 1 and
+        !bad.ok and bad.challenge == m2.challenge and
+        !empty.ok and empty.challenge == m2.challenge
+}
+
+## Second-pass oracle: forged snapshot suffixes (tiny goal, extra
+## lives, inflated score, unreachable round/streak, trailing junk)
+## are rejected to the plain calculator state, while a genuine run
+## still round-trips and legacy snapshots restore exactly.
+expect {
+    forged_goal = restore("pace 50:00 10 | challenge 1 1 1 0 1 3 3 0 0 0 0 playing")
+    forged_lives = restore("challenge 1 1 1 0 6 9 3 0 0 0 0 playing")
+    forged_score = restore("challenge 1 1 2 1 6 3 3 999999 1 1 0 playing")
+    forged_round = restore("challenge 1 1 3 5 6 3 3 500 5 5 0 playing")
+    forged_won = restore("challenge 1 1 6 6 6 3 3 9999 6 6 0 won")
+    forged_junk = restore("challenge 1 1 1 0 6 3 3 0 0 0 0 playing extra")
+    m1 = update(example(init(0)), 1, "challenge")
+    genuine = restore(snapshot(m1))
+    forged_goal.challenge.phase == Idle and forged_goal.secs == 3000 and
+        forged_lives.challenge.phase == Idle and
+        forged_score.challenge.phase == Idle and
+        forged_round.challenge.phase == Idle and
+        forged_won.challenge.phase == Idle and
+        forged_junk.challenge.phase == Idle and
+        genuine.challenge == m1.challenge and
+        restore("pace 50:00 10") == example(init(0))
+}
+
+## Second-pass oracle: the init seed actually varies the rounds, a
+## loss offers next/reset/quit (no dead end, no undo un-losing), and
+## difficulty caps at 5 with grade thresholds scaled to the run.
+expect {
+    seed_a = update(init(0), 1, "challenge")
+    seed_b = update(init(1), 1, "challenge")
+    m1 = update(example(init(0)), 1, "challenge")
+    m2 = update(m1, 1, "answer ${fmt(challenge_pace_secs(m1.challenge) + 120)}")
+    m3 = update(m2, 1, "answer ${fmt(challenge_pace_secs(m2.challenge) + 120)}")
+    m4 = update(m3, 1, "answer ${fmt(challenge_pace_secs(m3.challenge) + 120)}")
+    m5 = update(m4, 1, "answer ${fmt(challenge_pace_secs(m4.challenge) + 120)}")
+    m6 = update(m5, 1, "answer ${fmt(challenge_pace_secs(m5.challenge) + 120)}")
+    m7 = update(m6, 1, "answer ${fmt(challenge_pace_secs(m6.challenge) + 120)}")
+    m8 = update(m7, 1, "answer ${fmt(challenge_pace_secs(m7.challenge) + 120)}")
+    m9 = update(m8, 1, "answer ${fmt(challenge_pace_secs(m8.challenge) + 120)}")
+    m10 = update(m9, 1, "answer ${fmt(challenge_pace_secs(m9.challenge) + 120)}")
+    undone = update(m10, 1, "undo")
+    nxt = update(m10, 1, "next")
+    capped = apply_next({ ..m10, challenge: { ..m10.challenge, difficulty: 5, goal: goal_for(5) } })
+    challenge_pace_secs(seed_a.challenge) != challenge_pace_secs(seed_b.challenge) and
+        m10.challenge.phase == Lost and
+        !undone.ok and undone.challenge.phase == Lost and
+        nxt.challenge.phase == Playing and nxt.challenge.difficulty == 2 and
+        nxt.secs == 3000 and nxt.km == 10 and
+        capped.challenge.difficulty == 5 and capped.challenge.phase == Playing and
+        challenge_grade({ ..m10.challenge, difficulty: 5, goal: 8, score: 900 }) == "C"
 }

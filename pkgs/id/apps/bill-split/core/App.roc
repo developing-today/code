@@ -39,7 +39,8 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 ## Declared controls for deck / auto text box / terminal surfaces.
-button_row = "[Challenge] [Hint] [Next] [Reset]"
+## Labels are verbatim working commands.
+button_row = "Buttons: [challenge] [hint] [next] [reset] [example] [help]"
 
 panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
@@ -67,45 +68,111 @@ records = |model| Panel.records(panel(model))
 ## first word is rewritten, so preset names like "play" survive intact.
 canonical_word : Str -> Str
 canonical_word = |word|
-    if List.contains(["challenge", "[challenge]", "Challenge", "[Challenge]", "CHALLENGE", "play", "[play]", "Play", "[Play]", "start", "game"], word) {
+    if List.contains(["challenge", "[challenge]", "Challenge", "[Challenge]", "CHALLENGE", "[CHALLENGE]", "play", "[play]", "Play", "[Play]", "PLAY", "start", "Start", "START", "game", "Game", "GAME"], word) {
         "challenge"
-    } else if List.contains(["hint", "[hint]", "Hint", "[Hint]", "HINT", "h", "clue"], word) {
+    } else if List.contains(["hint", "[hint]", "Hint", "[Hint]", "HINT", "[HINT]", "h", "H", "clue", "Clue", "CLUE"], word) {
         "hint"
-    } else if List.contains(["next", "[next]", "Next", "[Next]", "NEXT", "skip", "n"], word) {
+    } else if List.contains(["next", "[next]", "Next", "[Next]", "NEXT", "[NEXT]", "skip", "Skip", "SKIP", "n", "N"], word) {
         "next"
-    } else if List.contains(["reset", "[reset]", "Reset", "[Reset]", "RESET", "restart"], word) {
+    } else if List.contains(["reset", "[reset]", "Reset", "[Reset]", "RESET", "[RESET]", "restart", "Restart", "RESTART"], word) {
         "reset"
-    } else if List.contains(["example", "[example]", "Example", "[Example]", "demo"], word) {
+    } else if List.contains(["example", "[example]", "Example", "[Example]", "EXAMPLE", "[EXAMPLE]", "demo", "Demo", "DEMO"], word) {
         "example"
-    } else if List.contains(["divide", "share", "Split"], word) {
+    } else if List.contains(["split", "[split]", "Split", "[Split]", "SPLIT", "[SPLIT]", "divide", "Divide", "DIVIDE", "share", "Share", "SHARE"], word) {
         "split"
-    } else if List.contains(["[help]", "Help"], word) {
+    } else if List.contains(["help", "[help]", "Help", "[Help]", "HELP", "[HELP]"], word) {
         "help"
+    } else if List.contains(["preset", "Preset", "PRESET"], word) {
+        "preset"
+    } else if List.contains(["presets", "Presets", "PRESETS"], word) {
+        "presets"
+    } else if List.contains(["history", "History", "HISTORY"], word) {
+        "history"
+    } else if List.contains(["pin", "Pin", "PIN"], word) {
+        "pin"
+    } else if List.contains(["compare", "Compare", "COMPARE"], word) {
+        "compare"
+    } else if List.contains(["undo", "Undo", "UNDO"], word) {
+        "undo"
+    } else if List.contains(["redo", "Redo", "REDO"], word) {
+        "redo"
+    } else if List.contains(["export", "Export", "EXPORT"], word) {
+        "export"
+    } else {
+        word
+    }
+
+## Second-word subcommands are canonicalised too (preset SAVE, pin A,
+## export CSV, history CLEAR); later words such as preset names keep
+## their exact spelling and case.
+canonical_second : Str, Str -> Str
+canonical_second = |first, word|
+    if first == "preset" and List.contains(["save", "Save", "SAVE"], word) {
+        "save"
+    } else if first == "preset" and List.contains(["load", "Load", "LOAD"], word) {
+        "load"
+    } else if first == "preset" and List.contains(["del", "Del", "DEL", "delete", "Delete", "DELETE"], word) {
+        "del"
+    } else if first == "export" and List.contains(["csv", "Csv", "CSV"], word) {
+        "csv"
+    } else if first == "export" and List.contains(["md", "Md", "MD", "markdown", "Markdown", "MARKDOWN"], word) {
+        "md"
+    } else if first == "export" and List.contains(["json", "Json", "JSON"], word) {
+        "json"
+    } else if first == "export" and List.contains(["graph", "Graph", "GRAPH"], word) {
+        "graph"
+    } else if first == "history" and List.contains(["clear", "Clear", "CLEAR"], word) {
+        "clear"
+    } else if first == "pin" and word == "A" {
+        "a"
+    } else if first == "pin" and word == "B" {
+        "b"
     } else {
         word
     }
 
 canonical_raw : Str -> Str
 canonical_raw = |raw| {
-    words = List.keep_if(Str.split_on(raw, " "), |w| w != "")
+    normalized = Str.join_with(Str.split_on(raw, "\t"), " ")
+    words = List.keep_if(Str.split_on(normalized, " "), |w| w != "")
     if List.is_empty(words) {
         raw
     } else if List.len(words) == 1 {
         canonical_word(Commands.arg(words, 0))
     } else {
-        "${canonical_word(Commands.arg(words, 0))} ${Str.join_with(List.drop_first(words, 1), " ")}"
+        first = canonical_word(Commands.arg(words, 0))
+        second = canonical_second(first, Commands.arg(words, 1))
+        rest = List.drop_first(words, 2)
+        if List.is_empty(rest) {
+            "${first} ${second}"
+        } else {
+            "${first} ${second} ${Str.join_with(rest, " ")}"
+        }
     }
 }
 
+## Reset clears progress and workspace but keeps the seed setup, so a
+## seeded run restarts the same campaign instead of silently reseeding.
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, canonical_raw(raw), 160, "Use 1 to 100 people and a whole tip percent. Omit currency and percent signs. ${help} ${workspace_help}", { reset: init, example, apply: run_words })
+update = |model, _pid, raw| Commands.dispatch(model, canonical_raw(raw), 160, "Use 1 to 100 people and a whole tip percent. Omit currency and percent signs. ${help} ${workspace_help}", { reset: |_seed| init(model.seed), example, apply: run_words })
 
 run_words : Model, List(Str) -> Model
-run_words = |model, words| match apply_challenge(model, words) {
-    Handled(next) => next
-    NotChallenge => match apply_workspace(model, words) {
-        Handled(next) => next
-        NotWorkspace => apply(model, words)
+run_words = |model, words| {
+    cmd = Commands.arg(words, 0)
+    live = model.round > 0 and !model.cleared and !model.failed and model.fails < fail_limit
+    if live and List.contains(["history", "export", "compare"], cmd) {
+        ## History/export/compare echo pinned or saved inputs verbatim;
+        ## during a live round that is a free answer peek, so they lock
+        ## until the round is cleared, lost, or skipped.
+        { ..model, ok: Bool.False, message: "Locked during a live round: history/export/compare would reveal saved splits for free. Clear, lose, or [next] first." }
+    } else {
+        match apply_challenge(model, words) {
+            Handled(next) => next
+            NotChallenge => match apply_workspace(model, words) {
+                Handled(next) => next
+                NotWorkspace => apply(model, words)
+            }
+        }
     }
 }
 
@@ -123,6 +190,9 @@ Model : {
     hints : U64,
     streak : U64,
     cleared : Bool,
+    seed : U64,
+    fails : U64,
+    failed : Bool,
 }
 
 title = "Bill Split"
@@ -130,11 +200,18 @@ app_id = "bill-split"
 help = "Enter bill, people and tip, or challenge for a graded round. Try split 42.50 3 18"
 workspace_help = "Workspace: preset save/load/del <name>, presets, history [clear], pin a|b, compare, undo, redo, export csv|md|json|graph."
 
+## Arcade limits: five scored attempts per round, three lost rounds end
+## the campaign. Correct on the fifth attempt still clears.
+attempt_limit : U64
+attempt_limit = 5
+fail_limit : U64
+fail_limit = 3
+
 empty_workspace : Workspace.State
 empty_workspace = Workspace.initial(Workspace.default_history_cap)
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
     cents: 0,
     people: 0,
     percent: 0,
@@ -148,17 +225,30 @@ init = |_seed| {
     hints: 0,
     streak: 0,
     cleared: Bool.False,
+    seed: seed % 1000000,
+    fails: 0,
+    failed: Bool.False,
 }
 
+## The example is a fixed known split; during a live (or lost) round it
+## would hand over a candidate answer for free, so it locks until the
+## round is cleared. In free mode and after a clear it works as before.
 example : Model -> Model
-example = |model| apply(model, ["split", "42.50", "3", "18"])
+example = |model|
+    if model.round > 0 and !model.cleared {
+        { ..model, ok: Bool.False, message: "Example is locked during a challenge round. Use [hint] (charged) or [next] to skip." }
+    } else {
+        apply(model, ["split", "42.50", "3", "18"])
+    }
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
     cents = Portions.amount(Commands.arg(words, 1), 2)
     people = Portions.amount(Commands.arg(words, 2), 0)
     percent = Portions.amount(Commands.arg(words, 3), 0)
-    if Commands.arg(words, 0) != "split" or List.len(words) != 4 {
+    if Commands.arg(words, 0) == "split" and List.len(words) != 4 {
+        { ..model, ok: Bool.False, message: "Use split <bill> <people> <tip_pct>, e.g. split 42.50 3 18. No currency or percent signs." }
+    } else if Commands.arg(words, 0) != "split" {
         { ..model, ok: Bool.False, message: "Unknown command. Try split 42.50 3 18, or challenge / hint / next." }
     } else if cents == Portions.invalid {
         { ..model, ok: Bool.False, message: "Enter a bill from 0 to 999999.99 with up to two decimal places." }
@@ -169,23 +259,42 @@ apply = |model, words| {
     } else {
         tip = (cents * percent + 50) / 100
         total = cents + tip
-        ch = challenge_for(model.round)
-        exact = model.round > 0 and !model.cleared and cents == ch.bill and people == ch.people and total == ch.target
-        attempts_after = if model.round > 0 and !model.cleared { model.attempts + 1 } else { model.attempts }
+        ch = challenge_for(model.seed, model.round)
+        live = model.round > 0 and !model.cleared and !model.failed and model.fails < fail_limit
+        exact = live and cents == ch.bill and people == ch.people and total == ch.target
+        attempts_after = if live { model.attempts + 1 } else { model.attempts }
+        failed_now = live and !exact and attempts_after >= attempt_limit
+        fails_after = if failed_now { model.fails + 1 } else { model.fails }
+        solved_after = if exact { model.solved + 1 } else { model.solved }
+        score_after = if exact { model.score + points_for(model, attempts_after) } else { model.score }
         points = points_for(model, attempts_after)
+        champion = exact and model.round == 8 and solved_after == 8
+        lose_message = if fails_after >= fail_limit {
+            "DANGER: out of attempts (${attempts_after.to_str()}/${attempt_limit.to_str()}). GAME OVER - ${fail_limit.to_str()} failed rounds, final score ${score_after.to_str()}. Press [reset] to restart."
+        } else {
+            "DANGER: out of attempts (${attempts_after.to_str()}/${attempt_limit.to_str()}). Round ${model.round.to_str()} lost (fail ${fails_after.to_str()}/${fail_limit.to_str()}), streak reset. Press [next]."
+        }
         message = if model.round == 0 {
             "Bill: $${decimal(cents)} before a ${percent.to_str()}% tip."
+        } else if model.fails >= fail_limit {
+            "GAME OVER - campaign ended at score ${model.score.to_str()}. Splitter still works; press [reset] to play again."
+        } else if model.failed {
+            "Round ${model.round.to_str()} already lost (fail ${model.fails.to_str()}/${fail_limit.to_str()}). Press [next] or [reset]; no late clear."
         } else if model.cleared {
-            "Already cleared R${model.round.to_str()}. Press [Next] for a harder round."
+            "Already cleared R${model.round.to_str()}. Press [next] for a harder round."
+        } else if champion {
+            "CHAMPION! Campaign cleared R8/8. Grade ${grade_for(points, base_points(model))} +${points.to_str()} pts, final grade ${campaign_grade(score_after)} (${score_after.to_str()}/800). Press [next] for Lv2 endless."
+        } else if failed_now {
+            lose_message
         } else if exact {
             uneven = if total % people > 0 { " Shares uneven by 1c." } else { " Even shares." }
-            "Cleared R${model.round.to_str()}! Grade ${grade_for(points)} +${points.to_str()} pts.${uneven} Press [Next]."
+            "Cleared R${model.round.to_str()}! Grade ${grade_for(points, base_points(model))} +${points.to_str()} pts.${uneven} Press [next]."
         } else if cents != ch.bill or people != ch.people {
-            "Danger: challenge is $${decimal(ch.bill)} / ${ch.people.to_str()} people (attempt ${attempts_after.to_str()}). Wrong bill/people."
+            "Danger: challenge is $${decimal(ch.bill)} / ${ch.people.to_str()} people (attempt ${attempts_after.to_str()}/${attempt_limit.to_str()}). Wrong bill/people."
         } else if total > ch.target {
-            "Danger: OVER target by $${decimal(total - ch.target)} (attempt ${attempts_after.to_str()}). Lower the tip."
+            "Danger: OVER target by $${decimal(total - ch.target)} (attempt ${attempts_after.to_str()}/${attempt_limit.to_str()}). Lower the tip."
         } else {
-            "Warning: under target by $${decimal(ch.target - total)} (attempt ${attempts_after.to_str()}). Raise the tip."
+            "Warning: under target by $${decimal(ch.target - total)} (attempt ${attempts_after.to_str()}/${attempt_limit.to_str()}). Raise the tip."
         }
         base = {
             ..model,
@@ -195,10 +304,12 @@ apply = |model, words| {
             ok: Bool.True,
             message: message,
             attempts: attempts_after,
-            score: if exact { model.score + points } else { model.score },
-            solved: if exact { model.solved + 1 } else { model.solved },
-            streak: if exact { model.streak + 1 } else { model.streak },
+            score: score_after,
+            solved: solved_after,
+            streak: if exact { model.streak + 1 } else if failed_now { 0 } else { model.streak },
             cleared: model.cleared or exact,
+            failed: model.failed or failed_now,
+            fails: fails_after,
             workspace: model.workspace,
         }
         input = legacy_snapshot(base)
@@ -249,51 +360,77 @@ lines = |model|
     }
 
 ## Rotating challenge table: find the whole tip percent that lands the
-## total exactly on target for the stated bill and headcount. Rounds
-## escalate (bigger bills, uneven shares, a half-cent tip rounding);
-## after round 8 the table rotates at a higher level worth more points.
+## total exactly on target for the stated bill and headcount. The seed
+## rotates the table and nudges bills, so seeded runs are not identical
+## replays; each level past 8 multiplies bills and raises tip percents
+## instead of replaying the same rounds for inflated points. Target is
+## always computed from bill and tip, so an exact whole-percent answer
+## always exists. Seed 0 level 1 is the original table.
 challenge_level : U64 -> U64
 challenge_level = |round| if round == 0 { 1 } else { (round - 1) / 8 + 1 }
 
-challenge_for : U64 -> { bill : U64, people : U64, tip : U64, target : U64 }
-challenge_for = |round| {
-    idx = if round == 0 { 0 } else { (round - 1) % 8 }
-    if idx == 0 {
-        { bill: 4000, people: 4, tip: 20, target: 4800 }
+challenge_for : U64, U64 -> { bill : U64, people : U64, tip : U64, target : U64 }
+challenge_for = |seed, round| {
+    idx = if round == 0 { 0 } else { ((round - 1) % 8 + seed % 8) % 8 }
+    base = if idx == 0 {
+        { bill: 4000, people: 4, tip: 20 }
     } else if idx == 1 {
-        { bill: 6000, people: 3, tip: 15, target: 6900 }
+        { bill: 6000, people: 3, tip: 15 }
     } else if idx == 2 {
-        { bill: 7500, people: 5, tip: 20, target: 9000 }
+        { bill: 7500, people: 5, tip: 20 }
     } else if idx == 3 {
-        { bill: 5000, people: 4, tip: 18, target: 5900 }
+        { bill: 5000, people: 4, tip: 18 }
     } else if idx == 4 {
-        { bill: 4250, people: 3, tip: 18, target: 5015 }
+        { bill: 4250, people: 3, tip: 18 }
     } else if idx == 5 {
-        { bill: 12000, people: 6, tip: 22, target: 14640 }
+        { bill: 12000, people: 6, tip: 22 }
     } else if idx == 6 {
-        { bill: 9999, people: 4, tip: 15, target: 11499 }
+        { bill: 9999, people: 4, tip: 15 }
     } else {
-        { bill: 20000, people: 8, tip: 25, target: 25000 }
+        { bill: 20000, people: 8, tip: 25 }
     }
+    level = challenge_level(round)
+    bill = (base.bill + (seed % 7) * 125) * level
+    tip_raw = base.tip + 3 * (level - 1)
+    tip = if tip_raw > 100 { 100 } else { tip_raw }
+    { bill, people: base.people, tip, target: bill + (bill * tip + 50) / 100 }
 }
 
 ## 100 pts at level 1 (+25 per extra level), -15 per hint, -10 per
-## extra attempt, floor 10. Grades: S >= 100, A >= 85, B >= 70, else C.
+## extra attempt, floor 10. Grades are relative to the level base, so
+## level 2 does not hand out S for a hinted clear: S = full base,
+## A = base-15, B = base-30, else C (100/85/70 at level 1).
+base_points : Model -> U64
+base_points = |model| 100 + 25 * (challenge_level(model.round) - 1)
+
 points_for : Model, U64 -> U64
 points_for = |model, attempts| {
-    base = 100 + 25 * (challenge_level(model.round) - 1)
+    base = base_points(model)
     extra_attempts = if attempts > 1 { attempts - 1 } else { 0 }
     deductions = 15 * model.hints + 10 * extra_attempts
     if base > deductions + 10 { base - deductions } else { 10 }
 }
 
-grade_for : U64 -> Str
-grade_for = |points|
-    if points >= 100 {
+grade_for : U64, U64 -> Str
+grade_for = |points, base|
+    if points >= base {
         "S"
-    } else if points >= 85 {
+    } else if points >= base - 15 {
         "A"
-    } else if points >= 70 {
+    } else if points >= base - 30 {
+        "B"
+    } else {
+        "C"
+    }
+
+## Campaign final grade over the eight level-1 rounds (800 max).
+campaign_grade : U64 -> Str
+campaign_grade = |score|
+    if score >= 760 {
+        "S"
+    } else if score >= 680 {
+        "A"
+    } else if score >= 560 {
         "B"
     } else {
         "C"
@@ -301,25 +438,29 @@ grade_for = |points|
 
 goal_line : Model -> Str
 goal_line = |model| {
-    ch = challenge_for(model.round)
+    ch = challenge_for(model.seed, model.round)
     "Goal R${model.round.to_str()}/8 Lv${challenge_level(model.round).to_str()}: split $${decimal(ch.bill)} among ${ch.people.to_str()} to hit $${decimal(ch.target)} total."
 }
 
 score_line : Model -> Str
-score_line = |model| "Score: ${model.score.to_str()}  Solved: ${model.solved.to_str()}  Streak: ${model.streak.to_str()}  Attempts: ${model.attempts.to_str()}  Hints: ${model.hints.to_str()}"
+score_line = |model| "Score: ${model.score.to_str()}  Solved: ${model.solved.to_str()}  Streak: ${model.streak.to_str()}  Attempts: ${model.attempts.to_str()}/${attempt_limit.to_str()}  Hints: ${model.hints.to_str()}  Fails: ${model.fails.to_str()}/${fail_limit.to_str()}"
 
 warning_line : Model -> Str
 warning_line = |model| {
-    ch = challenge_for(model.round)
+    ch = challenge_for(model.seed, model.round)
     tip = (model.cents * model.percent + 50) / 100
     total = model.cents + tip
-    if model.cleared and model.people == 0 {
-        "Cleared: exact total hit. Press [Next]."
+    if model.fails >= fail_limit {
+        "Danger: GAME OVER (${fail_limit.to_str()} failed rounds). Press [reset] to restart."
+    } else if model.failed {
+        "Danger: round lost - out of attempts. Press [next]."
+    } else if model.cleared and model.people == 0 {
+        "Cleared: exact total hit. Press [next]."
     } else if model.cleared {
         if total % model.people > 0 {
-            "Cleared: exact total, shares uneven by 1c. Press [Next]."
+            "Cleared: exact total, shares uneven by 1c. Press [next]."
         } else {
-            "Cleared: exact and even. Press [Next]."
+            "Cleared: exact and even. Press [next]."
         }
     } else if model.people == 0 {
         "Warning: no split yet - find the tip % that hits the target."
@@ -336,8 +477,12 @@ warning_line = |model| {
 
 status_message : Model -> Str
 status_message = |model|
-    if model.cleared {
-        "Cleared R${model.round.to_str()}! Press [Next] for the next challenge."
+    if model.fails >= fail_limit {
+        "GAME OVER - final score ${model.score.to_str()}. Press [reset] to restart."
+    } else if model.failed {
+        "Round ${model.round.to_str()} lost (fail ${model.fails.to_str()}/${fail_limit.to_str()}). Press [next]."
+    } else if model.cleared {
+        "Cleared R${model.round.to_str()}! Press [next] for the next challenge."
     } else {
         goal_line(model)
     }
@@ -361,10 +506,14 @@ apply_challenge = |model, words| {
 start_challenge : Model -> Model
 start_challenge = |model| {
     if model.round == 0 {
-        next = { ..model, round: 1, attempts: 0, hints: 0, cleared: Bool.False, cents: 0, people: 0, percent: 0, ok: Bool.True, message: "" }
+        next = { ..model, round: 1, attempts: 0, hints: 0, cleared: Bool.False, failed: Bool.False, cents: 0, people: 0, percent: 0, ok: Bool.True, message: "" }
         { ..next, message: goal_line(next) }
+    } else if model.fails >= fail_limit {
+        { ..model, ok: Bool.False, message: "GAME OVER - final score ${model.score.to_str()}. Press [reset] to restart the campaign." }
+    } else if model.failed {
+        { ..model, ok: Bool.False, message: "Round ${model.round.to_str()} lost. Press [next] for the next round or [reset] to restart." }
     } else if model.cleared {
-        { ..model, ok: Bool.True, message: "Round ${model.round.to_str()} cleared. Press [Next] for a harder round." }
+        { ..model, ok: Bool.True, message: "Round ${model.round.to_str()} cleared. Press [next] for a harder round." }
     } else {
         { ..model, ok: Bool.True, message: goal_line(model) }
     }
@@ -374,17 +523,23 @@ give_hint : Model -> Model
 give_hint = |model| {
     if model.round == 0 {
         { ..model, ok: Bool.False, message: "No challenge yet. Enter challenge to start round 1." }
+    } else if model.fails >= fail_limit {
+        { ..model, ok: Bool.False, message: "GAME OVER. Press [reset] to restart the campaign." }
+    } else if model.failed {
+        { ..model, ok: Bool.False, message: "Round lost - no hints after the fact. Press [next]." }
     } else if model.cleared {
-        { ..model, ok: Bool.False, message: "Already cleared. Press [Next] for a harder round." }
+        { ..model, ok: Bool.False, message: "Already cleared. Press [next] for a harder round." }
     } else {
-        ch = challenge_for(model.round)
+        ch = challenge_for(model.seed, model.round)
         low = if ch.tip >= 5 { ch.tip - 5 } else { 0 }
         high = if ch.tip + 5 > 100 { 100 } else { ch.tip + 5 }
         hints = if model.hints < 2 { model.hints + 1 } else { 2 }
         message = if model.hints == 0 {
             "Hint: tip is between ${low.to_str()}% and ${high.to_str()}%. Target total $${decimal(ch.target)}."
-        } else {
+        } else if model.hints == 1 {
             "Hint: tip is exactly ${ch.tip.to_str()}%. Enter split ${decimal(ch.bill)} ${ch.people.to_str()} ${ch.tip.to_str()}."
+        } else {
+            "Hint already revealed: tip is exactly ${ch.tip.to_str()}% (no extra charge; both hints already paid)."
         }
         { ..model, hints: hints, ok: Bool.True, message: message }
     }
@@ -394,6 +549,10 @@ next_challenge : Model -> Model
 next_challenge = |model| {
     if model.round == 0 {
         { ..model, ok: Bool.False, message: "No challenge yet. Enter challenge to start round 1." }
+    } else if model.fails >= fail_limit {
+        { ..model, ok: Bool.False, message: "GAME OVER - final score ${model.score.to_str()}. Press [reset] to restart the campaign." }
+    } else if model.round >= 1000 {
+        { ..model, ok: Bool.False, message: "Round cap reached at R${model.round.to_str()}. Press [reset] for a fresh campaign." }
     } else {
         next = {
             ..model,
@@ -401,6 +560,7 @@ next_challenge = |model| {
             attempts: 0,
             hints: 0,
             cleared: Bool.False,
+            failed: Bool.False,
             cents: 0,
             people: 0,
             percent: 0,
@@ -408,7 +568,7 @@ next_challenge = |model| {
             ok: Bool.True,
             message: "",
         }
-        prefix = if model.cleared { "Next round." } else { "Skipped. Streak reset." }
+        prefix = if model.cleared { "Next round." } else if model.failed { "Round lost. Next round." } else { "Skipped. Streak reset." }
         { ..next, message: "${prefix} ${goal_line(next)}" }
     }
 }
@@ -427,7 +587,7 @@ legacy_snapshot = |model| if model.people == 0 { "" } else { "split ${decimal(mo
 apply_domain_only : Model, Str -> Try(Model, [BadState])
 apply_domain_only = |model, text| {
     if text == "" {
-        Ok({ ..model, cents: 0, people: 0, percent: 0, message: help, ok: Bool.True })
+        Ok({ ..model, cents: 0, people: 0, percent: 0, message: if model.round > 0 { status_message(model) } else { help }, ok: Bool.True })
     } else {
         words = Str.split_on(text, " ")
         cents = Portions.amount(Commands.arg(words, 1), 2)
@@ -436,13 +596,38 @@ apply_domain_only = |model, text| {
         if Commands.arg(words, 0) != "split" or List.len(words) != 4 or cents == Portions.invalid or people < 1 or people > 100 or percent > 100 {
             Err(BadState)
         } else {
+            ## Replaying a saved split during a live round reveals its
+            ## over/under/exact verdict in the warning line, so a replay
+            ## that changes the calculation costs one scored attempt,
+            ## exactly like submitting it. Replaying the identical
+            ## calculation reveals nothing and is free. A replay never
+            ## clears the round by itself.
+            live = model.round > 0 and !model.cleared and !model.failed and model.fails < fail_limit
+            changed = cents != model.cents or people != model.people or percent != model.percent
+            charged = live and changed
+            attempts_after = if charged { model.attempts + 1 } else { model.attempts }
+            failed_now = charged and attempts_after >= attempt_limit
+            fails_after = if failed_now { model.fails + 1 } else { model.fails }
+            message = if failed_now and fails_after >= fail_limit {
+                "DANGER: replay used the last attempt (${attempts_after.to_str()}/${attempt_limit.to_str()}). GAME OVER - press [reset]."
+            } else if failed_now {
+                "DANGER: replay used the last attempt (${attempts_after.to_str()}/${attempt_limit.to_str()}). Round lost (fail ${fails_after.to_str()}/${fail_limit.to_str()}). Press [next]."
+            } else if charged {
+                "Replay counts as attempt ${attempts_after.to_str()}/${attempt_limit.to_str()}. Bill: $${decimal(cents)} before a ${percent.to_str()}% tip."
+            } else {
+                "Bill: $${decimal(cents)} before a ${percent.to_str()}% tip."
+            }
             Ok({
                 ..model,
                 cents,
                 people,
                 percent,
                 ok: Bool.True,
-                message: "Bill: $${decimal(cents)} before a ${percent.to_str()}% tip.",
+                message,
+                attempts: attempts_after,
+                failed: model.failed or failed_now,
+                fails: fails_after,
+                streak: if failed_now { 0 } else { model.streak },
             })
         }
     }
@@ -489,11 +674,12 @@ compare_slots = |model| {
 ## command; legacy snapshots without it restore as a free splitter.
 challenge_suffix : Model -> Str
 challenge_suffix = |model| {
-    if model.round == 0 and model.score == 0 {
+    if model.round == 0 and model.score == 0 and model.seed == 0 and model.fails == 0 {
         ""
     } else {
         cleared01 = if model.cleared { "1" } else { "0" }
-        ";ch=${model.round.to_str()},${model.score.to_str()},${model.solved.to_str()},${model.attempts.to_str()},${model.hints.to_str()},${model.streak.to_str()},${cleared01}"
+        failed01 = if model.failed { "1" } else { "0" }
+        ";ch=${model.round.to_str()},${model.score.to_str()},${model.solved.to_str()},${model.attempts.to_str()},${model.hints.to_str()},${model.streak.to_str()},${cleared01},${model.seed.to_str()},${model.fails.to_str()},${failed01}"
     }
 }
 
@@ -545,11 +731,39 @@ decode_ws_snapshot = |text| match Workspace.decode_lines(text, empty_workspace) 
                     hints = Portions.amount(Commands.arg(fields, 4), 0)
                     streak = Portions.amount(Commands.arg(fields, 5), 0)
                     cleared01 = Portions.amount(Commands.arg(fields, 6), 0)
-                    if List.len(fields) != 7 or round < 1 or round == Portions.invalid or score == Portions.invalid or solved == Portions.invalid or attempts == Portions.invalid or hints == Portions.invalid or streak == Portions.invalid or cleared01 > 1 {
+                    ## Legacy suffixes have seven fields; seed/fails/failed
+                    ## default to a fresh unseeded campaign.
+                    seed = if List.len(fields) == 10 { Portions.amount(Commands.arg(fields, 7), 0) } else { 0 }
+                    fails = if List.len(fields) == 10 { Portions.amount(Commands.arg(fields, 8), 0) } else { 0 }
+                    failed01 = if List.len(fields) == 10 { Portions.amount(Commands.arg(fields, 9), 0) } else { 0 }
+                    cleared = cleared01 == 1
+                    failed = failed01 == 1
+                    ## Tamper checks: every field must be reachable in
+                    ## real play, so a hand-edited snapshot cannot mint
+                    ## score, solved rounds, streak, or a clear, and no
+                    ## field is large enough to overflow later arithmetic.
+                    round_capped = if round > 1000 { 1000 } else { round }
+                    solved_capped = if solved > 1000 { 1000 } else { solved }
+                    max_score = solved_capped * (100 + 25 * (challenge_level(round_capped) - 1))
+                    shape_ok = (List.len(fields) == 7 or List.len(fields) == 10) and
+                        round != Portions.invalid and round <= 1000 and
+                        score != Portions.invalid and solved != Portions.invalid and
+                        attempts != Portions.invalid and attempts <= 100 and
+                        hints <= 2 and streak != Portions.invalid and
+                        cleared01 <= 1 and seed != Portions.invalid and seed < 1000000 and
+                        fails <= fail_limit and failed01 <= 1
+                    state_ok = solved <= round and streak <= solved and
+                        score <= max_score and score >= 10 * solved_capped and
+                        !(cleared and failed) and
+                        (!cleared or (solved >= 1 and streak >= 1 and attempts >= 1)) and
+                        (!failed or (fails >= 1 and attempts >= attempt_limit)) and
+                        (fails < fail_limit or failed) and
+                        (round > 0 or (score == 0 and solved == 0 and attempts == 0 and hints == 0 and streak == 0 and fails == 0 and !cleared and !failed))
+                    if !(shape_ok and state_ok) {
                         Err(BadSnapshot)
                     } else {
-                        next = { ..domain, workspace: saved.state, round: round, score: score, solved: solved, attempts: attempts, hints: hints, streak: streak, cleared: cleared01 == 1, message: "" }
-                        Ok({ ..next, message: status_message(next) })
+                        next = { ..domain, workspace: saved.state, round, score, solved, attempts, hints, streak, cleared, seed, fails, failed, message: "" }
+                        Ok({ ..next, message: if round > 0 { status_message(next) } else { domain.message } })
                     }
                 } else {
                     Err(BadSnapshot)
@@ -650,9 +864,13 @@ expect {
     m7 = update(update(m6, 1, "next"), 1, "split 99.99 4 15")
     m8 = update(update(m7, 1, "next"), 1, "split 200 8 25")
     m9 = update(m8, 1, "next")
+    m9s = update(m9, 1, "split 80 4 23")
     m1.cleared and m1.score == 100 and Str.contains(m1.message, "Grade S") and
         m8.solved == 8 and m8.score == 800 and m8.streak == 8 and
-        m9.round == 9 and !m9.cleared and Str.contains(goal_line(m9), "Lv2")
+        Str.contains(m8.message, "CHAMPION") and Str.contains(m8.message, "final grade S") and
+        m9.round == 9 and !m9.cleared and Str.contains(goal_line(m9), "Lv2") and
+        Str.contains(goal_line(m9), "$80.00") and
+        m9s.cleared and m9s.score == 925 and Str.contains(m9s.message, "Grade S")
 }
 expect {
     m0 = update(init(0), 1, "challenge")
@@ -681,7 +899,7 @@ expect {
     a0.round == 1 and a1.hints == 1 and a2.cleared and a2.score == 85 and
         Str.contains(a2.message, "Grade A") and a3.round == 2 and
         snapshot(a3) == snapshot(c3) and
-        Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Reset]") and
+        Str.contains(view(init(0)), "Buttons: [challenge] [hint] [next] [reset] [example] [help]") and
         Str.contains(view(a3), "Goal R2/8")
 }
 expect {
@@ -742,4 +960,96 @@ expect {
         solved.cleared and solved.score == 90 and Str.contains(solved.message, "Grade A") and
         !late_hint.ok and late_hint.hints == 0 and
         m2.round == 2 and m2.attempts == 0 and m2.hints == 0
+}
+
+## Arcade second pass: lose to completion, seed, anti-peek, tamper checks.
+expect {
+    r1 = update(init(0), 1, "challenge")
+    w1 = update(update(update(update(update(r1, 1, "split 40 4 0"), 1, "split 40 4 1"), 1, "split 40 4 2"), 1, "split 40 4 3"), 1, "split 40 4 4")
+    late = update(w1, 1, "split 40 4 20")
+    late_hint = update(w1, 1, "hint")
+    r2 = update(w1, 1, "next")
+    w2 = update(update(update(update(update(r2, 1, "split 60 3 0"), 1, "split 60 3 1"), 1, "split 60 3 2"), 1, "split 60 3 3"), 1, "split 60 3 4")
+    r3 = update(w2, 1, "next")
+    w3 = update(update(update(update(update(r3, 1, "split 75 5 0"), 1, "split 75 5 1"), 1, "split 75 5 2"), 1, "split 75 5 3"), 1, "split 75 5 4")
+    no_next = update(w3, 1, "next")
+    no_challenge = update(w3, 1, "challenge")
+    restarted = update(w3, 1, "[reset]")
+    w1.failed and w1.fails == 1 and w1.attempts == 5 and w1.streak == 0 and
+        Str.contains(w1.message, "Round 1 lost") and
+        !late.cleared and late.score == 0 and late.attempts == 5 and
+        !late_hint.ok and r2.round == 2 and !r2.failed and
+        w3.failed and w3.fails == 3 and Str.contains(w3.message, "GAME OVER") and
+        !no_next.ok and no_next.round == 3 and !no_challenge.ok and
+        restarted.round == 0 and restarted.fails == 0 and !restarted.failed and
+        update(restarted, 1, "challenge").round == 1
+}
+expect {
+    seeded = update(init(1), 1, "challenge")
+    plain = update(init(0), 1, "challenge")
+    restored = restore(snapshot(seeded))
+    reset_seeded = update(seeded, 1, "reset")
+    replayed = update(reset_seeded, 1, "challenge")
+    goal_line(seeded) != goal_line(plain) and
+        restored.seed == 1 and restored.round == 1 and goal_line(restored) == goal_line(seeded) and
+        reset_seeded.seed == 1 and reset_seeded.round == 0 and
+        goal_line(replayed) == goal_line(seeded)
+}
+expect {
+    c = update(init(0), 1, "challenge")
+    ex = update(c, 1, "example")
+    saved = update(update(init(0), 1, "split 40 4 20"), 1, "preset save answer")
+    live = update(saved, 1, "challenge")
+    locked_history = update(live, 1, "history")
+    locked_export = update(live, 1, "export csv")
+    locked_compare = update(live, 1, "compare")
+    peeked = update(live, 1, "preset load answer")
+    solved = update(peeked, 1, "split 40 4 20")
+    !ex.ok and ex.attempts == 0 and ex.people == 0 and
+        !locked_history.ok and !locked_export.ok and !locked_compare.ok and
+        locked_history.attempts == 0 and
+        peeked.attempts == 1 and !peeked.cleared and
+        solved.cleared and solved.attempts == 2 and solved.score == 90
+}
+expect {
+    c = update(update(init(0), 1, "challenge"), 1, "split 40 4 20")
+    head = Commands.arg(Str.split_on(snapshot(c), ";ch="), 0)
+    minted = restore("${head};ch=1,999999,1,1,0,1,1,0,0,0")
+    fake_clear = restore("${head};ch=1,0,0,1,0,0,1,0,0,0")
+    fake_hints = restore("${head};ch=1,0,0,0,99,0,0,0,0,0")
+    huge_round = restore("${head};ch=999999,0,0,0,0,0,0,0,0,0")
+    legacy = restore(encode_ws_snapshot("split 40 4 20;ch=1,100,1,1,0,1,1", empty_workspace))
+    minted.round == 0 and minted.score == 0 and
+        fake_clear.round == 0 and fake_hints.round == 0 and huge_round.round == 0 and
+        legacy.round == 1 and legacy.cleared and legacy.score == 100 and legacy.seed == 0 and !legacy.failed
+}
+expect {
+    caps = update(update(update(init(0), 1, "PLAY"), 1, "HINT"), 1, "SPLIT 40 4 20")
+    saved = update(example(init(0)), 1, "Preset SAVE Dinner")
+    listed = update(saved, 1, "PRESETS")
+    pinned = update(update(saved, 1, "Pin A"), 1, "split 100 4 20")
+    compared = update(update(pinned, 1, "pin B"), 1, "COMPARE")
+    tabbed = update(init(0), 1, "split\t40\t4\t20")
+    caps.cleared and caps.score == 85 and
+        saved.ok and Str.contains(listed.message, "Dinner") and
+        compared.ok and Str.contains(compared.message, "$120.00") and
+        tabbed.ok and tabbed.people == 4
+}
+expect {
+    c = update(init(0), 1, "challenge")
+    h3 = update(update(update(c, 1, "hint"), 1, "hint"), 1, "hint")
+    solved = update(h3, 1, "split 40 4 20")
+    lost = update(update(update(update(update(c, 1, "split 40 4 0"), 1, "split 40 4 1"), 1, "split 40 4 2"), 1, "split 40 4 3"), 1, "split 40 4 4")
+    lost_restored = restore(snapshot(lost))
+    h3.hints == 2 and Str.contains(h3.message, "no extra charge") and
+        solved.cleared and solved.score == 70 and
+        lost_restored.failed and lost_restored.fails == 1 and lost_restored.attempts == 5 and lost_restored.round == 1
+}
+expect {
+    help_ok = update(init(0), 1, "help")
+    bracket_help = update(init(0), 1, "[help]")
+    arity = update(init(0), 1, "split 40 4")
+    help_ok.ok and bracket_help.ok and
+        Str.contains(view(init(0)), "Buttons: [challenge] [hint] [next] [reset] [example] [help]") and
+        !arity.ok and Str.contains(arity.message, "split <bill> <people> <tip_pct>")
 }
