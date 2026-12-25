@@ -90,7 +90,7 @@ test('SQLite authority oracle • vacancy before rotation, rejected writes, tail
   t.after(()=>db.close())
   let reads=0
   const sql={exec:(query,...args)=>{
-    if(query.includes('json_extract')) {
+    if(query.includes('json_extract')&&query.includes('$.player.game')) { // tail-seek reads only; chat-log backfill also uses json_extract
       reads++
       const plan=db.prepare('EXPLAIN QUERY PLAN '+query).all(...args)
       assert.ok(plan.some(r=>/SEARCH events USING INTEGER PRIMARY KEY.*rowid>/.test(r.detail)))

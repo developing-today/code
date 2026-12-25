@@ -314,7 +314,7 @@ const HAS_SEED_IDS = new Set([
   "hnefatafl", "holdem", "honey-run", "horde-survival", "horde-vanguard", "ice-crown",
   "joust-flap", "kakuro", "kenken", "killer-sudoku", "knight-tour", "koi-koi", "kuromasu",
   "lantern-lanes", "lantern-logic", "lemming-rescue", "letter-lattice", "lexicon-ledger",
-  "liars-dice", "light-trails", "lights-out", "loomdeep", "lunar-lander", "mahjong-solitaire",
+  "liars-dice", "light-trails", "lights-out", "loom-loop", "loomdeep", "lunar-lander", "mahjong-solitaire",
   "marble-roll", "mastermind", "masyu", "maze-race", "mexican-train", "minesweeper",
   "mini-crossword", "mirror-lasers", "mirror-market", "missile-command", "moon-wheel", "night-ferryman", "nonogram-picross",
   "nurikabe", "oh-hell", "orb-merge", "orbit-arcade", "orbit-sweep", "orchard-eights",
@@ -336,7 +336,7 @@ const HAS_SETTINGS_IDS = new Set([
   "pacifism",
 ]);
 const HAS_PAUSE_NEXT_TICK_IDS = new Set([
-  "asteroids", "bloodline-ascent", "defender-scroll", "echo-spire", "rogue-fov-dungeon", "sonar-hunt",
+  "asteroids", "bloodline-ascent", "defender-scroll", "echo-spire", "rogue-fov-dungeon", "sonar-hunt", "tempest-tunnel",
 ]);
 
 // Exact purity declarations extracted from checked-in pkgs/id/**/app.toml [platforms].purity.
