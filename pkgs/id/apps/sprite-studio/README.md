@@ -139,3 +139,15 @@ Public descriptors carry a content-addressed blob, dimensions, frame count, slot
 - **WebAssembly bundle:** `web/sprite-studio-web.wasm`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (pixel editing itself stays pure inside the Roc model, while playback requests the host timer capability)
 - **Host capability subscription (`wants`):** `core/App.roc` emits `{"v":1,"subscribe":["time.tick:50"],"requests":[]}` while `m.playing` is true, and `{"v":1,"subscribe":[],"requests":[]}` when stopped.
+
+## Copy-the-target challenge (game)
+
+`challenge` blanks the canvas and shows a target pattern to copy into the
+top-left corner (target grid printed under the canvas in stdio). Paint it
+exactly with the usual draw commands, then `check`. Five levels grow the
+target 3x3 to 7x7; the move budget is 3x the painted cells (running out
+loses the level), `hint` parks the cursor on the first wrong cell with
+the right ink set (-25 from the level bonus), and `next` advances after a
+win or retries after a loss. Clearing level 5 wins the campaign with a
+grade. Buttons: `[challenge] [check] [hint]`. Challenge state rides in
+records and the IDSP1 snapshot (older patches restore with it off).
