@@ -143,3 +143,5 @@ export PATH="/home/antigravity/.local/bin:$PATH"
 roc test pkgs/id/apps/deck-delver/game/main.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app deck-delver
 ```
+
+`hint` names an affordable play (or the screen's options) and totals telegraphed incoming damage against your block/HP; combat view shows that danger line live. `undo` rewinds the last logged command by replay. Every screen declares its button row (`[play N] [end] [hint] [undo]`, `[pick N]`, `[go 1] [go 2]`, …) for the default button deck.

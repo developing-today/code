@@ -10,10 +10,11 @@ The view shows the grid, the cursor, both clue lists with their lengths and a ta
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "mini-crossword"`, `version = "0.1.0"`, web route `/mini-crossword`):
+Declared in `app.toml` (`id = "mini-crossword"`, `name = "Mini Crossword"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`):
 
+- **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/mini-crossword"`
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/mini-crossword-web.wasm`), `roc-stdio` (`stdio/main.roc`), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & execution:** `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`
+- **Surface, capabilities & tests:** `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{}"` in `game/Game.roc` (`42` inline `expect` tests)
 
 ## Build and test
 

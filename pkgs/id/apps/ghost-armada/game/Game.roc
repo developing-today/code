@@ -1183,6 +1183,7 @@ dispatch = |m, cmd| {
         match verb {
             "engage" => cmd_engage(base)
             "run" => cmd_engage(base)
+            "next" => cmd_rival(base, U64.to_str(m.active_rival % 4 + 1))
             "step" => cmd_step(base)
             "rival" => cmd_rival(base, arg1)
             "mirror" => cmd_rival(base, "self")
@@ -1524,7 +1525,7 @@ view_main = |m| {
     p_alive = living_count(m.battle.player_ships)
     r_alive = living_count(m.battle.rival_ships)
     stats = "Tick ${m.battle.tick.to_str()} | You ${p_alive.to_str()} | Foe ${r_alive.to_str()} | FOV ${fog.visible.to_str()}v/${fog.explored.to_str()}e | LOS ${m.battle.los_blocks.to_str()} Neb ${m.battle.nebula_hits.to_str()}"
-    hint = "Cmd: engage|step|rival|stance|order|add|overlay|graph|export|help"
+    hint = "[Engage engage] [Step step] [Next next] [Help help]"
     short_notice = clip_ascii(m.notice, 76)
     lines = List.concat(
         [header, col_hdr, top],
@@ -2195,3 +2196,6 @@ expect {
     s = play(init(0), ["step", "order kite", "step"])
     s.battle.tick == 2 and order_code(s.order) == "kite"
 }
+
+expect Str.contains(view(init(0)), "[Engage engage]")
+expect update(init(0), 1, "next").active_rival == init(0).active_rival + 1

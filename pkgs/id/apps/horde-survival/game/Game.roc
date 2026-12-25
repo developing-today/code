@@ -321,21 +321,42 @@ pick = |m, key| {
     }
 }
 
+
+## Arrow escapes, direction words and space map onto the tape keys, so
+## buttons/keyboard/text all record identically. Pause is tape parity:
+## an odd count of p in the path means paused (snapshot-safe, no field).
+canon : Str -> Str
+canon = |key|
+    if key == "up" or key == "\u(1b)[A" { "w" }
+    else if key == "left" or key == "\u(1b)[D" { "a" }
+    else if key == "down" or key == "\u(1b)[B" { "s" }
+    else if key == "right" or key == "\u(1b)[C" { "d" }
+    else if key == " " or key == "space" { "x" }
+    else { key }
+
+paused : Model -> Bool
+paused = |m| List.len(List.keep_if(Str.to_utf8(m.path), |b| b == 112)) % 2 == 1
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, raw| {
+    key = canon(raw)
     if key == "reset" { init(m.seed) }
+    else if key == "next" and m.phase != "in_progress" { start(m.seed + 1) }
     else if m.phase != "in_progress" { m }
+    else if key == "p" or key == "pause" { capped({ ..m, path: "${m.path}p" }) }
+    else if paused(m) { m }
     else if RocCap.is_beat(key) { if m.path == "" or List.len(m.offer) > 0 { m } else { capped(tick(m)) } }
     else if key == "w" { walk(m, 0, -1, key) }
     else if key == "s" { walk(m, 0, 1, key) }
     else if key == "a" { walk(m, -1, 0, key) }
     else if key == "d" { walk(m, 1, 0, key) }
-    else if key == "x" { walk(m, 0, 0, key) }
+    else if key == "x" or key == "stop" { walk(m, 0, 0, "x") }
     else if key == "1" or key == "2" or key == "3" { pick(m, key) }
     else { m }
+}
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and List.len(m.offer) == 0, 250)
+wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and List.len(m.offer) == 0 and !(paused(m)), 250)
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -362,7 +383,9 @@ notice = |m|
     if m.phase == "won" { "You outlasted the horde! Reset to play again." }
     else if m.phase == "lost" and m.event == "Out of moves." { "Out of moves. Reset to retry." }
     else if m.phase == "lost" { "The horde overran you. Reset to retry." }
+    else if paused(m) { "PAUSED. P resumes." }
     else if List.len(m.offer) > 0 { "Level up! Pick: ${offer_line(m)}" }
+    else if m.hp <= 3 { "DANGER: HP low - keep away from the horde!" }
     else if m.path == "" { "W A S D walk, X stops. Your weapons fire on their own. Last ${goal.to_str()} beats." }
     else if m.event != "" { m.event }
     else { "Keep moving and gather the gems." }
@@ -370,8 +393,8 @@ notice = |m|
 view : Model -> Str
 view = |m| {
     head = "HORDE SURVIVAL  Beat ${m.beat.to_str()} of ${goal.to_str()}  HP ${m.hp.to_str()}/${m.max_hp.to_str()}  Level ${m.level.to_str()}  XP ${m.xp.to_str()}/${(5 * m.level).to_str()}  Kills ${m.kills.to_str()}"
-    gear = "Wand ${m.wand.to_str()}  Whip ${m.whip.to_str()}  Garlic ${m.garlic.to_str()}  Magnet ${m.magnet.to_str()}"
-    "${head}\n${Str.join_with(board_rows(m), "\n")}\n${gear}\n${notice(m)}\nW A S D walk  X stop  1-3 pick"
+    gear = "Wand ${m.wand.to_str()}  Whip ${m.whip.to_str()}  Garlic ${m.garlic.to_str()}  Magnet ${m.magnet.to_str()}  Foes ${List.len(m.enemies).to_str()}  Score ${(m.kills * 10 + m.beat).to_str()}"
+    "${head}\n${Str.join_with(board_rows(m), "\n")}\n${gear}\n${notice(m)}\n[<][^][v][>] [Stop X] [Pause P] [1] [2] [3] [Reset]"
 }
 
 layout : Model, U64, U64 -> Str
@@ -492,3 +515,13 @@ expect restore("${snapshot(play(init(0), "d."))}q") == init(0)
 expect restore("HS1") == init(0) and restore("HS100d.") == init(0) and restore("bad") == init(0) and restore("HS199") == init(89)
 expect Str.contains(records(play(init(5), route_five)), "\"outcome\":\"won\"") and Str.contains(records(init(0)), "\"board\":[\"")
 expect Str.contains(wants(play(init(0), "d")), "time.tick:250") and !Str.contains(wants(init(0)), "time.tick")
+
+expect update(init(0), 1, "\u(1b)[C") == update(init(0), 1, "d") and update(init(0), 1, " ") == update(init(0), 1, "x")
+expect {
+    held = play(init(0), "dp")
+    paused(held) and update(held, 1, "tick") == held and !(paused(play(held, "p"))) and restore(snapshot(held)) == held
+}
+expect {
+    idle = play(init(0), idle_zero)
+    update(idle, 1, "next") == start(1) and Str.contains(view(init(0)), "[Stop X]") and Str.contains(view({ ..init(0), hp: 2, path: "d" }), "DANGER")
+}

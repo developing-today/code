@@ -14,6 +14,9 @@ Model : {
     fallen : Bool,
     choice : U8,
     tape : List(U8),
+    combo : U64,
+    points : U64,
+    notice : Str,
 }
 
 Game := {}.{
@@ -43,6 +46,9 @@ init = |seed| {
     fallen: Bool.False,
     choice: 64,
     tape: [],
+    combo: 0,
+    points: 0,
+    notice: "W to start. Aim for stars (*)",
 }
 
 # Two switchbacks with jump lanes on the straights.
@@ -86,7 +92,23 @@ step = |m|
         c = centre(m.mirror, row)
         fell = m.air == 0 and (gap(row) or m.x + 2 < c or m.x > c + 2)
         earned = if m.air == 0 and star(row) and m.x == c { 1 } else { 0 }
-        { ..m, row: row, air: down(m.air), cooldown: down(m.cooldown), fallen: fell, stars: m.stars + earned }
+        missed = star(row) and earned == 0
+        combo = if earned == 1 { m.combo + 1 } else if missed { 0 } else { m.combo }
+        edge = !fell and m.air == 0 and (m.x + 2 == c or m.x == c + 2)
+        points = m.points + (if earned == 1 { 20 * combo } else { 0 }) + (if edge { 2 } else { 0 })
+        notice =
+            if fell and gap(row) { "Fell in the gap! X jumps - reset to retry" }
+            else if fell { "Off the edge! reset to retry" }
+            else if row == 64 { "Summit! reset for a new run" }
+            else if earned == 1 { "Star! Combo x${combo.to_str()}" }
+            else if missed { "Star missed - combo lost" }
+            else if edge { "Edge riding +2" }
+            else { m.notice }
+        {
+            ..m, row: row, air: down(m.air), cooldown: down(m.cooldown),
+            fallen: fell, stars: m.stars + earned,
+            combo: combo, points: points, notice: notice,
+        }
     }
 
 drive : Model, U8 -> Model
@@ -102,7 +124,8 @@ drive = |m, code|
             x: x,
             air: if jump { 2 } else { m.air },
             cooldown: if jump { 9 } else { m.cooldown },
-            choice: if fast(code) { 68 } else { 65 },
+            choice: (if fast(code) { 68 } else { 65 }) + steering,
+            notice: if jump { "Airborne!" } else { m.notice },
             tape: List.append(m.tape, code),
         })
         if fast(code) { step(next) } else { next }
@@ -129,6 +152,8 @@ update = |m, _pid, ev| {
         { ..m, choice: code - 3 }
     } else if key == "x" and code < 71 and can_jump(m) {
         { ..m, choice: code + 6 }
+    } else if key == "e" {
+        { ..m, choice: code - ((code - 65) % 3) }
     } else {
         match RocJson.decode(key) {
             Ok(doc) => if RocJson.get_string_or(doc, "cap", "") == "time.tick" { drive(m, code) } else { m }
@@ -138,7 +163,7 @@ update = |m, _pid, ev| {
 }
 
 score : Model -> U64
-score = |m| m.row * 10 + m.stars * 20 - List.len(m.tape)
+score = |m| m.row * 10 + m.points - List.len(m.tape)
 
 outcome : Model -> Str
 outcome = |m| if m.fallen { "fell" } else if m.row == 64 { "finished" } else { "in_progress" }
@@ -173,15 +198,15 @@ view = |m| {
     board = Str.join_with(rows, "\n")
     gear = if m.choice == 64 { "N" } else if fast(m.choice) { "2" } else { "1" }
     lift = if m.choice >= 71 { "armed" } else if m.row > 61 { "landing" } else if can_jump(m) { "ready" } else { m.cooldown.to_str() }
-    status = if m.fallen { "Fell! reset to retry" } else if m.row == 64 { "Summit! reset for a new run" } else if m.choice == 64 { "W to start. Aim for stars (*)" } else { "A/D steer W/S gear X jump gaps" }
-    "SWITCHBACK   ${m.row.to_str()}/64   ${score(m).to_str()} pts\n${board}\nGear ${gear}   Jump ${lift}\n${status}"
+    status = if over(m) or m.choice == 64 { m.notice } else { "${m.notice}  |  A/D steer (sticks) E straight W/S gear X jump" }
+    "SWITCHBACK   ${m.row.to_str()}/64   ${score(m).to_str()} pts   stars ${m.stars.to_str()} combo x${m.combo.to_str()}\n${board}\nGear ${gear}   Jump ${lift}\n${status}"
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |m| if over(m) or m.choice == 64 { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:300\"],\"requests\":[]}" }
+wants = |m| if over(m) or m.choice == 64 { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:${(300 - 2 * m.row).to_str()}\"],\"requests\":[]}" }
 
 records : Model -> Str
 records = |m| {
@@ -232,11 +257,12 @@ expect run(["w", "x", "a", "reset"]) == init(0)
 summit : Model
 summit = List.fold(List.repeat("", 64), run(["w"]), |m, _z| {
     p = m.row % 32
-    key = if p < 4 or p >= 28 { "d" } else if p >= 12 and p < 20 { "a" } else if p % 16 == 9 { "x" } else { "" }
+    key = if p < 4 or p >= 28 { "d" } else if p >= 12 and p < 20 { "a" } else if p % 16 == 9 { "x" } else { "e" }
     update(update(m, 1, key), 0, "tick")
 })
 
-expect outcome(summit) == "finished" and summit.stars == 15 and score(summit) == 876
+expect outcome(summit) == "finished" and summit.stars == 15 and summit.combo == 15
+expect score(summit) == 2976
 expect update(summit, 1, "tick") == summit and wants(summit) == "{}"
 expect restore(snapshot(summit)) == summit
 expect restore("S10A?") == init(0)
@@ -244,7 +270,7 @@ expect restore("S10AAAAA") == init(0)
 expect restore("S10GG") == init(0)
 expect restore(snapshot(init(1))) == init(1)
 expect {
-    ramp = run(["w", "d", "tick", "d", "tick", "d", "tick", "d", "tick", "tick", "tick", "tick", "tick", "tick"])
+    ramp = run(["w", "d", "tick", "d", "tick", "d", "tick", "d", "tick", "e", "tick", "tick", "tick", "tick", "tick"])
     update(ramp, 0, "tick").fallen and !update(update(ramp, 1, "x"), 0, "tick").fallen
 }
 expect {

@@ -47,6 +47,7 @@ Model : {
     retries : U64,
     notice : Str,
     panel : Str,
+    solo : Bool,
 }
 
 Game := {}.{
@@ -180,6 +181,7 @@ init_mode = |mode, undos, retries| {
         retries,
         notice: "",
         panel: "",
+        solo: Bool.False,
     }
 }
 
@@ -407,6 +409,7 @@ resolve_beat = |m| {
         retries: m.retries,
         notice,
         panel: "",
+        solo: m.solo,
     }
 }
 
@@ -444,6 +447,11 @@ normalize_single = |key|
     else if key == "U" { "u" }
     else if key == "R" { "r" }
     else if key == "H" { "h" }
+    else if key == "left" or key == "<" { "a" }
+    else if key == "right" or key == ">" { "d" }
+    else if key == "brake" or key == "v" { "s" }
+    else if key == "hook" { "x" }
+    else if key == "coil" or key == "^" { "w" }
     else { key }
 
 is_amber_cmd : Str -> Bool
@@ -483,6 +491,28 @@ undo_step = |m|
         }
     }
 
+# Solo CPU plays Blue cooperatively: hook/coil when the floor will
+# land under Blue's ring, otherwise wind toward whichever ring is
+# still open (Amber's first), braking to hold position/drift.
+cpu_order : Model -> Str
+cpu_order = |m| {
+    spec = current_floor(m)
+    target = if !m.amber { spec.left } else { spec.right }
+    # Floor position if Blue brakes: the baseline Amber alone produces.
+    held = position({ ..m, b: "k" })
+    if !m.blue and held == spec.right {
+        "m"
+    } else if !m.blue and m.amber and abs_diff(held, spec.right) == 1 and m.charges > 0 {
+        "i"
+    } else if held < target {
+        "l"
+    } else if held > target {
+        "j"
+    } else {
+        "k"
+    }
+}
+
 update : Model, U64, Str -> Model
 update = |m, _pid, raw_key|
     if List.len(Str.to_utf8(raw_key)) > 512 {
@@ -491,17 +521,20 @@ update = |m, _pid, raw_key|
         key = normalize_single(raw_key)
         if key == "reset" {
             init(0)
+        } else if key == "solo" or key == "cpu" {
+            next = { ..m, solo: !m.solo, notice: if m.solo { "Two players: Blue is human" } else { "Solo: CPU plays Blue" }, panel: "" }
+            if next.solo and next.a != "-" and !over(next) { { ..next, b: cpu_order(next) } } else { next }
         } else if key == "retry" or key == "r" {
-            init_mode(m.mode, m.undos, m.retries + 1)
+            { ..init_mode(m.mode, m.undos, m.retries + 1), solo: m.solo }
         } else if key == "classic" or key == "mode classic" or key == "mode 0" {
-            init_mode(0, 0, 0)
+            { ..init_mode(0, 0, 0), solo: m.solo }
         } else if key == "clockwork" or key == "mode clockwork" or key == "mode 1" {
-            init_mode(1, 0, 0)
+            { ..init_mode(1, 0, 0), solo: m.solo }
         } else if key == "master" or key == "mode master" or key == "mode 2" {
-            init_mode(2, 0, 0)
+            { ..init_mode(2, 0, 0), solo: m.solo }
         } else if key == "mode" {
             next_mode = if m.mode == 0 { 1 } else if m.mode == 1 { 2 } else { 0 }
-            init_mode(next_mode, 0, 0)
+            { ..init_mode(next_mode, 0, 0), solo: m.solo }
         } else if key == "hint" or key == "?" {
             { ..m, panel: "hint" }
         } else if key == "help" or key == "h" {
@@ -515,7 +548,8 @@ update = |m, _pid, raw_key|
         } else if over(m) {
             m
         } else if is_amber_cmd(key) {
-            { ..m, a: key, notice: "", panel: "" }
+            queued = { ..m, a: key, notice: "", panel: "" }
+            if m.solo { { ..queued, b: cpu_order(queued) } } else { queued }
         } else if is_blue_cmd(key) {
             { ..m, b: key, notice: "", panel: "" }
         } else if !idle(m) and clock(raw_key) {
@@ -698,7 +732,7 @@ view = |m| {
     score_line = "Score ${total_score(m).to_str()}  Rank ${rank_label(m)}  Par ${spec.par_beats.to_str()}  A[${m.a}] B[${m.b}]"
     mod_line = modifier_label(fspec)
 
-    header_row = "| ${pad_line("AMBER: A/S/D X/W", 29)} | ${pad_line("BLUE: J/K/L M/I", 30)} |"
+    header_row = "| ${pad_line("AMBER: A/S/D X/W", 29)} | ${pad_line(if m.solo { "BLUE: CPU (solo)" } else { "BLUE: J/K/L M/I" }, 30)} |"
     board_rows = List.map([0, 1, 2, 3], |row| {
         a_lane = lane_row(m, row, "A", fspec.left, m.amber or all_done, Bool.True)
         b_lane = lane_row(m, row, "B", fspec.right, m.blue or all_done, Bool.False)
@@ -718,6 +752,7 @@ view = |m| {
         idx_row,
         border_split,
         box_row(status_tip(m)),
+        box_row("[left] [brake] [right] [hook] [coil] [solo] [hint] [undo]"),
     ]
     extra = panel_lines(m)
     footer = [border_heavy]
@@ -753,7 +788,12 @@ records = |m| {
 # Legacy CC1 format is also accepted strictly in Classic mode for compatibility.
 
 snapshot : Model -> Str
-snapshot = |m| "CC2${m.mode.to_str()}:${m.undos.to_str()}:${m.retries.to_str()}:${m.tape}${m.a}${m.b}"
+snapshot = |m|
+    if m.solo {
+        "CC3${m.mode.to_str()}:${m.undos.to_str()}:${m.retries.to_str()}:1:${m.tape}${m.a}${m.b}"
+    } else {
+        "CC2${m.mode.to_str()}:${m.undos.to_str()}:${m.retries.to_str()}:${m.tape}${m.a}${m.b}"
+    }
 
 legacy_cc1 : Model -> Str
 legacy_cc1 = |m| "CC1${m.tape}${m.a}${m.b}"
@@ -906,6 +946,50 @@ restore_cc2 = |text, bytes| {
     }
 }
 
+restore_cc3 : Str, List(U8) -> Model
+restore_cc3 = |text, bytes| {
+    # CC3 = CC2 fields plus a solo flag field before the script.
+    if List.len(bytes) < 12 or List.len(bytes) > 202 {
+        init(0)
+    } else {
+        after_hdr = List.drop_first(bytes, 3)
+        match split_once_colon(after_hdr) {
+            Err(_) => init(0)
+            Ok(p1) => match parse_u64_strict(p1.head) {
+                Err(_) => init(0)
+                Ok(mode) =>
+                    if mode > 2 {
+                        init(0)
+                    } else {
+                        match split_once_colon(p1.tail) {
+                            Err(_) => init(0)
+                            Ok(p2) => match parse_u64_strict(p2.head) {
+                                Err(_) => init(0)
+                                Ok(undos) => match split_once_colon(p2.tail) {
+                                    Err(_) => init(0)
+                                    Ok(p3) => match parse_u64_strict(p3.head) {
+                                        Err(_) => init(0)
+                                        Ok(retries) => match split_once_colon(p3.tail) {
+                                            Err(_) => init(0)
+                                            Ok(p4) =>
+                                                if p4.head != [49] or undos > 999 or retries > 999 or List.len(p4.tail) > mode_spec(mode).max_beats * 3 + 2 or !validate_script(p4.tail) {
+                                                    init(0)
+                                                } else {
+                                                    start = { ..init_mode(mode, undos, retries), solo: Bool.True }
+                                                    candidate = List.fold(p4.tail, start, |prior, b| send_raw(prior, b))
+                                                    if snapshot(candidate) == text { candidate } else { init(0) }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
@@ -914,6 +998,8 @@ restore = |text| {
         restore_cc1(text, bytes)
     } else if prefix == Str.to_utf8("CC2") {
         restore_cc2(text, bytes)
+    } else if prefix == Str.to_utf8("CC3") {
+        restore_cc3(text, bytes)
     } else {
         init(0)
     }
@@ -1140,3 +1226,19 @@ expect all_ascii_and_narrow(view(update(chimes, 1, "status")))
 expect update(init(0), 1, Str.join_with(List.repeat("a", 513), "")) == init(0)
 # 33. Classic seed invariance and non-empty wants while active
 expect init(0) == init(42) and wants(pending) != "{}" and wants(chimes) == "{}"
+
+# Lane RY oracles: solo CPU queues Blue, words canonicalise, CC3
+# round-trips and CC2 legacy still restores solo-off.
+expect {
+    solo_game = update(init(0), 1, "solo")
+    queued = update(solo_game, 1, "left")
+    solo_game.solo and queued.a == "a" and queued.b != "-"
+}
+expect update(init(0), 1, "left").a == "a" and update(init(0), 1, "hook").a == "x"
+expect {
+    played = play(update(init(0), 1, "solo"), "a.d.x.")
+    restore(snapshot(played)) == played and played.solo
+}
+expect restore(snapshot(first_floor)) == first_floor and !first_floor.solo
+expect str_contains(view(update(init(0), 1, "solo")), "BLUE: CPU (solo)")
+expect str_contains(view(init(0)), "[solo]")

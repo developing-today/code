@@ -164,10 +164,24 @@ advance = |m, key| {
     { ..next, phase: phase, journal: "${m.journal}${key}${coords(m.pos)}" }
 }
 
+# Arrow glyphs / words from on-screen buttons normalize to tape keys.
+normalize : Str -> Str
+normalize = |key|
+    if key == "^" or key == "up" { "w" }
+    else if key == "<" or key == "left" { "a" }
+    else if key == "v" or key == "down" { "s" }
+    else if key == ">" or key == "right" { "d" }
+    else if key == "work" or key == "dig" or key == "bank" or key == "enter" or key == " " { "x" }
+    else if key == "wait" { "z" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, raw_key| {
+    key = normalize(raw_key)
     if key == "reset" {
         init(m.valley)
+    } else if key == "next" and m.phase == "irrigated" {
+        init(m.valley + 1)
     } else if m.phase != "in_progress" {
         m
     } else if key == "x" {
@@ -178,6 +192,7 @@ update = |m, _pid, key|
     } else {
         { ..m, pos: step(m.pos, key) }
     }
+}
 
 score : Model -> U64
 score = |m| {
@@ -187,11 +202,12 @@ score = |m| {
 
 view : Model -> Str
 view = |m| {
-    title = "DELTA WORKS  Turn ${m.turn.to_str()}/18  Jobs ${m.works.to_str()}/6"
+    title = "DELTA WORKS  Turn ${m.turn.to_str()}/18  Jobs ${m.works.to_str()}/6  Score ${score(m).to_str()}"
     status =
-        if m.phase == "irrigated" { "Valley saved!  Score ${score(m).to_str()}" }
-        else if m.phase == "flooded" { "Village flooded!  reset to retry" }
-        else if m.phase == "drought" { "Drought!  reset to retry" }
+        if m.phase == "irrigated" { "Valley saved!  Score ${score(m).to_str()}  [next] new valley" }
+        else if m.phase == "flooded" { "Village flooded!  [reset] to retry" }
+        else if m.phase == "drought" { "Drought!  [reset] to retry" }
+        else if List.any(m.front, |i| List.any(neighbours(i), |n| at(m.cells, n) == "V")) { "DANGER: water at the village gate - bank it off!" }
         else if m.turn < 3 { "Dam breaks on turn 3. Protect V!" }
         else { "Water moves one tile per turn." }
     labels = [
@@ -221,7 +237,7 @@ view = |m| {
         else if tile == ":" or tile == "=" { "x dig channel" }
         else { "No work here" }
     info = "Ponds ${m.ponds.to_str()}/2   @ on ${tile}   ${hint}"
-    "${title}\n${status}${board}\n${info}\nwasd move   x work   z wait\nWork or wait costs one turn."
+    "${title}\n${status}${board}\n${info}\n[^][<][v][>] move   [X work]   [Z wait]   [reset]\nWork or wait costs one turn."
 }
 
 layout : Model, U64, U64 -> Str
@@ -394,5 +410,8 @@ expect List.all([0, 1, 2, 3], |seed| {
     mid = play(init(seed), "xzzzzdaaw")
     restore(snapshot(mid)) == mid
 })
+expect play(init(0), ">v") == play(init(0), "ds") and update(init(0), 1, "work") == play(init(0), "x")
+expect update(won, 1, "next") == init(1) and Str.contains(view(won), "[next]")
+expect Str.contains(view(play(init(0), "zzzzzzzzzzzz")), "DANGER")
 expect restore("D1100x00") == init(0) and restore("D2100") == init(0) and restore("D11c9") == init(0)
 expect restore("${snapshot(won)}z97") == init(0) and restore("D11") == init(0)
