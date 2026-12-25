@@ -704,7 +704,10 @@ export function createMmlPlayer(engine, {
     get track() { return currentTrack; },
     start(source, opts = {}) {
       const safeOpts = opts && typeof opts === "object" ? opts : {};
-      const nextKey = JSON.stringify([source, Number(safeOpts.tempo) || 0, safeOpts.wave || "square", safeOpts.loop !== false]);
+      const wave = typeof safeOpts.wave === "string" && safeOpts.wave ? safeOpts.wave : "square";
+      const loop = safeOpts.loop !== false;
+      const gainScale = Number.isFinite(safeOpts.gainScale) ? safeOpts.gainScale : 0.08;
+      const nextKey = JSON.stringify([source, Number(safeOpts.tempo) || 0, wave, loop, gainScale]);
       if (active && nextKey === key) return true;
       const parsed = parseMml(source, { tempo: safeOpts.tempo });
       if (!parsed.ok) {
@@ -713,11 +716,7 @@ export function createMmlPlayer(engine, {
       }
       key = nextKey;
       currentTrack = parsed;
-      return scheduleLoop(parsed, {
-        wave: typeof safeOpts.wave === "string" ? safeOpts.wave : "square",
-        loop: safeOpts.loop !== false,
-        gainScale: Number.isFinite(safeOpts.gainScale) ? safeOpts.gainScale : 0.08,
-      });
+      return scheduleLoop(parsed, { wave, loop, gainScale });
     },
     stop() {
       active = false;
@@ -934,6 +933,10 @@ export function createPlayerAudio({
             syncMusic(records);
           }
           musicSynced = true;
+        } else if (musicMutedByRecord) {
+          mmlPlayer.stop();
+          if (engine.musicActive) engine.stopMusic();
+          musicSynced = true;
         }
         musicChanged = true;
       } else {
@@ -1072,8 +1075,10 @@ export function createPlayerAudio({
         engine.play("draw");
       } else if ((wasWin || wasLoss || wasDraw) && !isWin && !isLoss && !isDraw) {
         ended = false;
-        syncMusic(records);
-        musicSynced = true;
+        if (!musicSynced) {
+          syncMusic(records);
+          musicSynced = true;
+        }
         engine.play("start");
       } else if (cur.boss && !prev.boss) {
         engine.play("boss");

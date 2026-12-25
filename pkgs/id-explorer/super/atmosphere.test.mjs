@@ -925,3 +925,66 @@ test('regression: Android adapter preserves channel mute/reducedMotion, rejects 
   assert.equal(env.androidStatus().attached,false)
   env.dispose()
 })
+
+test('regression (r3): savedAndroidMute syncs setPrefs while muted, detach resets haptics/captions, stringMode checks type, and clampUnit rejects arrays',t=>{
+  for(const key of ['window','AudioContext']){
+    const old=Object.getOwnPropertyDescriptor(globalThis,key)
+    t.after(()=>{if(old)Object.defineProperty(globalThis,key,old);else delete globalThis[key]})
+  }
+  globalThis.window=new EventTarget()
+  const mkParam=v=>({value:v,setValueAtTime(x){this.value=x},exponentialRampToValueAtTime(){},setTargetAtTime(x){this.value=x}})
+  globalThis.AudioContext=class{
+    state='running'
+    currentTime=0
+    createGain(){return {gain:mkParam(1),connect(){}}}
+    createOscillator(){return {frequency:mkParam(440),connect(){},start(){},stop(){}}}
+  }
+
+  const sent1=[]
+  const port1={postMessage(m){sent1.push(m)},onmessage:null}
+  const env=atmosphere({player:{x:2480,y:770},objects:[],read:(k,d)=>d,local:(k,d)=>d,save(){}})
+  env.attachAndroidPort(port1,{stringMode:false})
+
+  // Arrays and objects without string type must NOT flip stringMode.
+  for(const payload of ['[]',JSON.stringify([{type:'hello'}]),'{}',JSON.stringify({foo:1})]){
+    port1.onmessage({data:payload})
+    assert.equal(env.androidStatus().stringMode,false,`payload ${payload} must not flip stringMode`)
+  }
+
+  // Valid protocol JSON message flips stringMode.
+  port1.onmessage({data:JSON.stringify({type:'hello',handlesSfx:false,handlesMusic:false})})
+  assert.equal(env.androidStatus().stringMode,true)
+
+  // clampUnit must reject arrays ([] -> 0, [0.4] -> 0.4).
+  port1.onmessage({data:{type:'setPrefs',prefs:{sfxVolume:0.72,musicVolume:0.42}}})
+  port1.onmessage({data:{type:'setPrefs',prefs:{sfxVolume:[],musicVolume:[0.4]}}})
+  assert.equal(env.androidStatus().sfxVolume,0.72)
+  assert.equal(env.androidStatus().musicVolume,0.42)
+
+  // savedAndroidMute must reflect Android setPrefs({sfx:false,music:false}) sent while locally muted.
+  port1.onmessage({data:{type:'setPrefs',prefs:{sfx:false,music:true,haptics:false,captions:true,reducedMotion:true}}})
+  env.mute()
+  assert.equal(env.muted(),true)
+  port1.onmessage({data:{type:'setPrefs',prefs:{sfx:false,music:false}}})
+  env.mute()
+  assert.equal(env.androidStatus().sfx,false)
+  assert.equal(env.androidStatus().music,false)
+
+  // Detach resets haptics, captions, and reducedMotion so the next port receives defaults.
+  env.detachAndroidPort()
+  assert.equal(env.androidStatus().haptics,true)
+  assert.equal(env.androidStatus().captions,false)
+  assert.equal(env.androidStatus().reducedMotion,false)
+
+  const sent2=[]
+  const port2={postMessage(m){sent2.push(m)},onmessage:null}
+  env.attachAndroidPort(port2,{stringMode:false})
+  assert.equal(sent2[0].type,'prefs')
+  assert.equal(sent2[0].prefs.haptics,true)
+  assert.equal(sent2[0].prefs.captions,false)
+  assert.equal(sent2[0].prefs.reducedMotion,false)
+
+  env.detachAndroidPort()
+  env.dispose()
+})
+

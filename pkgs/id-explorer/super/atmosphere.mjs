@@ -575,7 +575,8 @@ const ANDROID_AUDIO_PROTOCOL='id.audio/v1'
 const ANDROID_AUDIO_MAX_CHARS=4096
 
 function clampUnit(value,fallback=1){
-  if(value===null||value===undefined||typeof value==='boolean'||(typeof value==='string'&&value.trim()==='')) return fallback
+  if(typeof value!=='number'&&typeof value!=='string') return fallback
+  if(typeof value==='string'&&value.trim()==='') return fallback
   const n=Number(value)
   return Number.isFinite(n)?clamp(n,0,1):fallback
 }
@@ -652,7 +653,7 @@ function audio(api) {
     if(typeof raw==='string'){
       if(!raw||raw.length>ANDROID_AUDIO_MAX_CHARS) return
       try { msg=JSON.parse(raw) } catch { return }
-      if(msg&&typeof msg==='object') android.stringMode=true
+      if(msg&&typeof msg==='object'&&!Array.isArray(msg)&&typeof msg.type==='string') android.stringMode=true
     }
     if(!msg||typeof msg!=='object') return
     if(msg.type==='hello'){
@@ -680,6 +681,10 @@ function audio(api) {
       if(typeof p.reducedMotion==='boolean') android.reducedMotion=p.reducedMotion
       muted=!(android.sfx||android.music)
       if(!muted) savedAndroidMute=null
+      else if(savedAndroidMute){
+        if(typeof p.sfx==='boolean') savedAndroidMute.sfx=p.sfx
+        if(typeof p.music==='boolean') savedAndroidMute.music=p.music
+      }
       api.save('muted',muted)
       syncGains()
       return
@@ -709,6 +714,8 @@ function audio(api) {
     android.music=true
     android.sfxVolume=1
     android.musicVolume=1
+    android.haptics=true
+    android.captions=false
     android.reducedMotion=false
     syncGains()
   }

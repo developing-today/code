@@ -562,7 +562,7 @@ class SharedAudioEngine {
   attachAndroidBridge(port, options = {}) {
     if (!port || typeof port.postMessage !== "function") return;
     if (this.androidPort === port) {
-      if (options && "stringMode" in options) {
+      if (options && typeof options === "object" && "stringMode" in options) {
         this.androidStringMode = Boolean(options.stringMode);
       }
       return port;
@@ -606,7 +606,9 @@ class SharedAudioEngine {
     if (typeof raw === "string") {
       if (!raw || raw.length > ANDROID_AUDIO_MAX_CHARS) return;
       try { msg = JSON.parse(raw); } catch { return; }
-      if (msg && typeof msg === "object") this.androidStringMode = true;
+      if (msg && typeof msg === "object" && !Array.isArray(msg) && typeof msg.type === "string") {
+        this.androidStringMode = true;
+      }
     }
     if (!msg || typeof msg !== "object") return;
     if (msg.type === "hello") {

@@ -445,3 +445,80 @@ test("regression: themeForApp uses Object.hasOwn and never leaks prototype prope
   assert.equal(themeForApp("unknown-new-game", null, { primaryGenre: "toString" }), null);
 });
 
+test("regression (r3): createMmlPlayer handles circular wave, empty wave, and gainScale updates", () => {
+  const engine = makeFakeEngine();
+  const jobs = [];
+  const cancelled = new Set();
+  let nextId = 0;
+  const player = createMmlPlayer(engine, {
+    scheduleFn: fn => { const id = nextId++; jobs.push({ id, fn }); return id; },
+    cancelFn: id => cancelled.add(id),
+  });
+  const flush = () => {
+    for (const job of jobs.splice(0)) {
+      if (!cancelled.has(job.id)) job.fn();
+    }
+  };
+
+  // Circular opts.wave must not throw and falls back to "square".
+  const circular = {};
+  circular.self = circular;
+  let before = engine.tones.length;
+  assert.doesNotThrow(() => assert.equal(player.start("v15 c4", { wave: circular, loop: false }), true));
+  flush();
+  assert.equal(engine.tones.length - before, 1);
+  assert.equal(engine.tones.at(-1).wave, "square");
+
+  // Empty wave string also normalizes consistently to "square".
+  before = engine.tones.length;
+  assert.equal(player.start("v15 d4", { wave: "", loop: false }), true);
+  flush();
+  assert.equal(engine.tones.length - before, 1);
+  assert.equal(engine.tones.at(-1).wave, "square");
+
+  // Changing gainScale alone must invalidate the key and update playback gain.
+  before = engine.tones.length;
+  assert.equal(player.start("v15 c4", { gainScale: 0.05, loop: false }), true);
+  flush();
+  assert.equal(engine.tones.length - before, 1);
+  assert.ok(Math.abs(engine.tones.at(-1).gain - 0.05) < 1e-6);
+
+  before = engine.tones.length;
+  assert.equal(player.start("v15 c4", { gainScale: 0.30, loop: false }), true);
+  flush();
+  assert.equal(engine.tones.length - before, 1);
+  assert.ok(Math.abs(engine.tones.at(-1).gain - 0.30) < 1e-6);
+  player.stop();
+});
+
+test("regression (r3): restart from frame-1 loss emits 1 music event and mute_music stops active MML", () => {
+  const engine = makeFakeEngine();
+  const pa = createPlayerAudio({
+    id: "space-invaders",
+    engine,
+    installGestures: false,
+    mmlScheduleFn: () => 0,
+    mmlCancelFn: () => {},
+  });
+  pa.onInput("start");
+
+  // Frame-1 loss followed by playing restart must emit exactly 1 music event.
+  pa.onFrame({ outcome: "loss", level: 3, boss_active: true });
+  const beforeRestart = engine.musicEvents.length;
+  pa.onFrame({ outcome: "playing", level: 1, boss_active: false });
+  assert.equal(engine.musicEvents.length - beforeRestart, 1);
+
+  // Valid MML playing, then mute_music:true with valid MML must stop active MML playback.
+  pa.onFrame({ music: { mml: "t120 c8 e8" }, score: 0, lives: 3 });
+  assert.equal(pa.mmlActive, true);
+  pa.onFrame({ music: { mute_music: true, mml: "t120 c8 e8" }, score: 0, lives: 3 });
+  assert.equal(pa.mmlActive, false);
+  assert.equal(engine.musicActive, false);
+
+  // Unmuting on next frame resumes MML cleanly.
+  pa.onFrame({ music: { mute_music: false, mml: "t120 c8 e8" }, score: 0, lives: 3 });
+  assert.equal(pa.mmlActive, true);
+  pa.destroy();
+});
+
+

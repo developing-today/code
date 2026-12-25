@@ -575,3 +575,39 @@ test("regression: playTone and play safely handle null opts and non-finite filte
   assert.doesNotThrow(() => shared.play("buzz", { freq: "abc", duration: Infinity }));
   assert.doesNotThrow(() => shared.play("buzz", { freq: Infinity, duration: "bad" }));
 });
+
+test("regression (r3): same-port re-attach ignores primitive options and androidStringMode requires plain object with string type", t => {
+  const mock = installMockAudioContext();
+  t.after(() => mock.restore());
+
+  const listeners = new Set();
+  const port = {
+    postMessage() {},
+    addEventListener(type, fn) { if (type === "message") listeners.add(fn); },
+    removeEventListener(type, fn) { if (type === "message") listeners.delete(fn); },
+    start() {},
+  };
+
+  const shared = getSharedAudio();
+  shared.setPrefs({ sfx: true, music: true });
+  shared.attachAndroidBridge(port, { stringMode: false });
+
+  // Same-port re-attach with truthy primitives must never throw or mutate stringMode.
+  for (const badOpts of ["true", 42, true, Symbol("x"), null]) {
+    assert.doesNotThrow(() => shared.attachAndroidBridge(port, badOpts));
+    assert.equal(shared.androidStringMode, false);
+  }
+
+  // Non-protocol JSON payloads must NOT flip androidStringMode.
+  const [handler] = [...listeners];
+  for (const payload of ["[]", JSON.stringify([{ type: "hello" }]), "{}", JSON.stringify({ foo: 1 })]) {
+    handler({ data: payload });
+    assert.equal(shared.androidStringMode, false, `payload ${payload} must not flip androidStringMode`);
+  }
+
+  // Valid protocol object message flips androidStringMode.
+  handler({ data: JSON.stringify({ type: "hello", handlesSfx: false, handlesMusic: false }) });
+  assert.equal(shared.androidStringMode, true);
+  shared.detachAndroidBridge();
+});
+
