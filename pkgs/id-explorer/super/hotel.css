@@ -478,13 +478,13 @@ body:has(#compose:not([hidden])) :is(#controls, #keys, #hint, #motion-note) {
     border-radius: 11px;
   }
   #hint {
-    top: calc(max(8px, env(safe-area-inset-top)) + 52px);
+    top: calc(max(8px, env(safe-area-inset-top)) + 60px);
     padding: 5px 10px;
     font-size: 12px;
     max-width: calc(100vw - 16px);
   }
   #hud:has(#recover:not([hidden])) ~ #hint {
-    top: calc(104px + env(safe-area-inset-top));
+    top: calc(116px + env(safe-area-inset-top));
   }
   #controls {
     left: max(8px, env(safe-area-inset-left));
@@ -495,7 +495,7 @@ body:has(#compose:not([hidden])) :is(#controls, #keys, #hint, #motion-note) {
     font-size: 11px;
   }
   #motion-note {
-    bottom: calc(136px + env(safe-area-inset-bottom));
+    bottom: calc(146px + env(safe-area-inset-bottom));
   }
 }
 @media (max-width: 480px), (max-height: 520px) {

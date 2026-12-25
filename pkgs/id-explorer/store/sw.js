@@ -1,6 +1,6 @@
 // Offline shell and stale-while-revalidate asset cache for ID Launchpad.
 // Never intercept APIs, authentication, downloads, WebSockets, or override targets.
-const SHELL_CACHE = "id-launchpad-shell-v9";
+const SHELL_CACHE = "id-launchpad-shell-v10";
 const ASSET_CACHE = "id-launchpad-assets-v4";
 
 const PRECACHE_URLS = [
@@ -12,14 +12,24 @@ const PRECACHE_URLS = [
   "/try/community/audio.css",
   "/try/community/audio.mjs",
   "/try/community/follow.css",
+  "/try/community/id-open.css",
+  "/try/community/id-open.mjs",
   "/try/community/palette.mjs",
   "/try/community/panel.css",
   "/try/community/target.mjs",
+  "/try/store/store.css",
+  "/try/store/store.mjs",
+  "/try/store/account.mjs",
+  "/try/store/device-id.mjs",
+  "/try/store/pairing-recovery.mjs",
+  "/try/store/publish.css",
+  "/try/store/publish.mjs",
+  "/try/store/collections.mjs",
+  "/try/store/showcase.mjs",
+  "/try/store/wasm-preview.mjs",
   "/try/store/manifest.webmanifest",
   "/try/store/icon.svg",
   "/try/store/cabinet-icons/genres/default.svg",
-  "/try/store/publish.mjs",
-  "/try/store/collections.mjs",
 ];
 
 const OVERRIDE_KEYS = ["iroh_id", "iroh", "dns", "peer", "server", "graph"];
@@ -262,12 +272,13 @@ self.addEventListener("fetch", (event) => {
             return response;
           })
           .catch(() => null);
-        if (ui) return (await update) || cached || Response.error();
+        const shellFallback = () => caches.match(request, { cacheName: SHELL_CACHE });
+        if (ui) return (await update) || cached || (await shellFallback()) || Response.error();
         if (cached) {
           event.waitUntil(update);
           return cached;
         }
-        return (await update) || Response.error();
+        return (await update) || (await shellFallback()) || Response.error();
       }),
     );
   }
