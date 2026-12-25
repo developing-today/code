@@ -219,7 +219,7 @@ init = |seed| {
     turn_dice: "",
     ledger: [],
     phase: "in_progress",
-    notice: "R1 starts! First to 30 wins the round (best of 3). P1 rolls first.",
+    notice: "R1: first to 30 wins the round (best of 3). Solo? Pick an AI rival below, then Roll.",
     path: "",
 }
 
@@ -266,9 +266,10 @@ finish_round = |m, p1_score, p2_score, last_note| {
             else if p1_final > p2_final { "p1" }
             else if p2_final > p1_final { "p2" }
             else { "draw" }
+        winner = if phase == "p1" { "P1" } else { "P2" }
         notice =
-            if phase == "draw" { "${round_summary} | Match DRAW (${p1_final.to_str()}-${p2_final.to_str()} w/ acorns)! RESET to replay." }
-            else { "${round_summary} | ${phase} wins match (${p1_rounds.to_str()}-${p2_rounds.to_str()} rds)! RESET to replay." }
+            if phase == "draw" { "${round_summary} | MATCH DRAW (${p1_final.to_str()}-${p2_final.to_str()} w/ acorns)! [Next N] rematch." }
+            else { "${round_summary} | ${winner} WINS MATCH (${p1_rounds.to_str()}-${p2_rounds.to_str()} rds)! [Next N] rematch." }
         {
             ..m,
             p1: p1_score,
@@ -301,7 +302,7 @@ finish_round = |m, p1_score, p2_score, last_note| {
             ledger: ledger,
             next_starter: next_starter,
             phase: "round_over",
-            notice: "${last_note} ${round_summary}. Press N (or X) for R${(m.round + 1).to_str()} (target ${next_target.to_str()}, P${next_starter.to_str()} leads).",
+            notice: "${last_note} ${round_summary}. [Next N] for R${(m.round + 1).to_str()} (target ${next_target.to_str()}, P${next_starter.to_str()} leads).",
         }
     }
 }
@@ -580,48 +581,80 @@ reset_match = |m| {
     }
 }
 
+# Word and arrow aliases from the on-screen buttons, text box, or terminal
+# normalize to the canonical tape letters, so snapshots stay P2-compatible.
+lower_ascii : Str -> Str
+lower_ascii = |text|
+    RocText.text_of(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
+canonical_key : Str -> Str
+canonical_key = |raw| {
+    key = lower_ascii(raw)
+    if key == "x" or key == "roll" or key == "right" or key == "arrowright" or key == ">" or key == " " { "x" }
+    else if key == "z" or key == "pack" or key == "bank" or key == "up" or key == "arrowup" or key == "^" { "z" }
+    else if key == "a" or key == "shield" or key == "acorn" or key == "left" or key == "arrowleft" or key == "<" { "a" }
+    else if key == "n" or key == "next" or key == "continue" or key == "down" or key == "arrowdown" or key == "v" { "n" }
+    else if key == "h" or key == "hotseat" or key == "2p" { "h" }
+    else if key == "c" or key == "cautious" { "c" }
+    else if key == "g" or key == "greedy" { "g" }
+    else if key == "d" or key == "adaptive" { "d" }
+    else if key == "reset" or key == "restart" or key == "again" or key == "rematch" or key == "new" { "reset" }
+    else { key }
+}
+
+apply_rival_switch : Model, Rival -> Model
+apply_rival_switch = |m, new_rival|
+    if new_rival == m.rival or m.mode_switches >= max_mode_switches {
+        m
+    } else {
+        switched = {
+            ..m,
+            rival: new_rival,
+            mode_switches: m.mode_switches + 1,
+            path: "${m.path}${rival_key(new_rival)}",
+            notice: "Rival set to ${rival_name(new_rival)}.",
+        }
+        maybe_run_ai(switched)
+    }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" or key == "RESET" {
+update = |m, _pid, raw_key| {
+    key = canonical_key(raw_key)
+    match_over = m.phase != "in_progress" and m.phase != "round_over"
+    if key == "reset" or (match_over and (key == "n" or key == "x")) {
         reset_match(m)
     } else if !path_has_room(m) {
         m
     } else if m.phase == "round_over" {
-        if key == "n" or key == "N" or key == "x" or key == "X" {
+        if key == "n" or key == "x" {
             maybe_run_ai(start_next_round({ ..m, path: "${m.path}n" }))
         } else {
-            m
+            match parse_rival(key) {
+                Ok(new_rival) => apply_rival_switch(m, new_rival)
+                Err(_) => m
+            }
         }
-    } else if m.phase != "in_progress" {
-        m
+    } else if match_over {
+        match parse_rival(key) {
+            Ok(new_rival) => apply_rival_switch(m, new_rival)
+            Err(_) => m
+        }
     } else {
         match parse_rival(key) {
-            Ok(new_rival) =>
-                if new_rival == m.rival or m.mode_switches >= max_mode_switches {
-                    m
-                } else {
-                    k = rival_key(new_rival)
-                    switched = {
-                        ..m,
-                        rival: new_rival,
-                        mode_switches: m.mode_switches + 1,
-                        path: "${m.path}${k}",
-                        notice: "Rival set to ${rival_name(new_rival)}.",
-                    }
-                    maybe_run_ai(switched)
-                }
+            Ok(new_rival) => apply_rival_switch(m, new_rival)
             Err(_) =>
-                if (key == "x" or key == "X") {
+                if key == "x" {
                     maybe_run_ai(apply_roll({ ..m, path: "${m.path}x" }))
-                } else if (key == "z" or key == "Z") and m.basket > 0 {
+                } else if key == "z" and m.basket > 0 {
                     maybe_run_ai(apply_pack({ ..m, path: "${m.path}z" }))
-                } else if (key == "a" or key == "A") and m.basket > 0 and !m.shield and active_acorns(m) > 0 {
+                } else if key == "a" and m.basket > 0 and !m.shield and active_acorns(m) > 0 {
                     apply_shield({ ..m, path: "${m.path}a" })
                 } else {
                     m
                 }
         }
     }
+}
 
 join_lines : List(Str) -> Str
 join_lines = |lines|
@@ -631,23 +664,27 @@ next_hint : Model -> Str
 next_hint = |m| {
     target = round_target(m.round)
     if m.phase == "round_over" {
-        "Press N (or X) to begin Round ${(m.round + 1).to_str()} (target ${round_target(m.round + 1).to_str()})."
+        "[Next N] begins Round ${(m.round + 1).to_str()} (target ${round_target(m.round + 1).to_str()})."
     } else if m.phase != "in_progress" {
-        "Match complete. Press RESET to replay seed ${m.seed.to_str()}."
+        "Match complete. [Next N] or [Reset] for a rematch (seed ${m.seed.to_str()})."
+    } else if m.basket == 0 and m.total_rolls == 0 and m.rival == Hotseat {
+        "Solo? [Cautious C]/[Greedy G]/[Adaptive D] for AI, else [Roll X]."
     } else if m.basket == 0 {
-        "Press X to roll (Z unlocks once basket > 0)."
+        "[Roll X] to roll ([Pack Z] unlocks once basket > 0)."
     } else {
         raw = active_score(m) + m.basket
         b_bonus = basket_bonus_for(m.basket)
         ms = milestone_bonus(active_score(m), raw, target)
         if ms.note != "" {
-            "Pack NOW (Z) -> ${ms.note}!"
+            "Pack NOW [Pack Z] -> ${ms.note}!"
         } else if b_bonus > 0 {
-            "Pack NOW (Z) -> ${raw.to_str()} +${b_bonus.to_str()} Basket Bonus!"
+            "Pack NOW [Pack Z] -> ${raw.to_str()} +${b_bonus.to_str()} Basket Bonus!"
         } else if active_acorns(m) > 0 and !m.shield and (hazard_info(m)).pct >= 33 {
-            "High hazard! Press A (Acorn Shield), Z (pack), or X (risk)."
+            "WARNING hazard ${(hazard_info(m)).pct.to_str()}%! [Shield A], [Pack Z], or risk [Roll X]."
+        } else if !m.shield and (hazard_info(m)).pct >= 33 {
+            "WARNING hazard ${(hazard_info(m)).pct.to_str()}%, no shield: [Pack Z] banks ${m.basket.to_str()}, [Roll X] risks it."
         } else {
-            "Press Z to pack -> ${(raw + b_bonus).to_str()}, or X to roll."
+            "[Pack Z] banks -> ${(raw + b_bonus).to_str()}, or [Roll X] again."
         }
     }
 }
@@ -677,6 +714,13 @@ layout = |m, _width, height| {
     p1_ms = total_match_with_acorns(m.p1_match_score, m.p1_acorns)
     p2_ms = total_match_with_acorns(m.p2_match_score, m.p2_acorns)
     header = "PIG PICNIC  [R${m.round.to_str()}/${max_rounds.to_str()}  Target ${target.to_str()}]  vs ${rival_name(m.rival)}"
+    goal_line = "Goal: reach ${target.to_str()} to win the round; first to 2 rounds wins."
+    banner =
+        if m.phase == "p1" { "*** P1 WINS MATCH ***  [Next N] rematch" }
+        else if m.phase == "p2" { "*** P2 WINS MATCH ***  [Next N] rematch" }
+        else if m.phase == "draw" { "*** MATCH DRAW ***  [Next N] rematch" }
+        else if m.phase == "round_over" { "*** ROUND OVER ***  [Next N] for Round ${(m.round + 1).to_str()}" }
+        else { "SCORE P1 ${m.p1.to_str()} - ${m.p2.to_str()} P2  (target ${target.to_str()}, basket ${m.basket.to_str()} at risk)" }
     rounds_line = "Rounds: P1 ${m.p1_rounds.to_str()} - ${m.p2_rounds.to_str()} P2   Rolls: ${m.round_rolls.to_str()}/${max_round_rolls.to_str()} (Total ${m.total_rolls.to_str()})"
     p1_line = "P1: ${m.p1.to_str()} pts  Acorns ${m.p1_acorns.to_str()}  Best ${m.p1_best.to_str()}  Match ${p1_ms.to_str()}"
     p2_line = "P2: ${m.p2.to_str()} pts  Acorns ${m.p2_acorns.to_str()}  Best ${m.p2_best.to_str()}  Match ${p2_ms.to_str()}"
@@ -686,10 +730,13 @@ layout = |m, _width, height| {
     hint_line = "  Next: ${next_hint(m)}"
     status_line = "  ${m.notice}"
     sep = "--------------------------------------------------"
-    controls1 = "Keys: X roll  Z pack  A shield(1 acorn)  N next round"
-    controls2 = "Mode: H hotseat  C cautious  G greedy  D adaptive  RESET"
+    controls1 = "[Roll X] [Pack Z] [Shield A] [Next N] [Reset]"
+    controls2 = "[Hotseat H] [Cautious C] [Greedy G] [Adaptive D]"
+    controls3 = "Words/arrows work too: roll pack shield next, right/up/left/down"
     join_lines([
         header,
+        goal_line,
+        banner,
         rounds_line,
         p1_line,
         p2_line,
@@ -705,6 +752,7 @@ layout = |m, _width, height| {
         sep,
         controls1,
         controls2,
+        controls3,
     ])
 }
 
@@ -994,6 +1042,7 @@ expect {
 }
 
 # Full 2-round seeded match replay completes cleanly and verifies snapshot/restore invariants.
+# X after the match now starts a rematch instead of sitting in the old dead end.
 expect {
     picnic = play(init(0), "xxxxzxxxzxnxxxxxzxxxzxxxzxxzxzx")
     picnic.phase == "p1"
@@ -1003,7 +1052,7 @@ expect {
     and picnic.p1 == 36
     and picnic.p2 == 9
     and picnic.total_rolls == 23
-    and play(picnic, "xz") == picnic
+    and play(picnic, "x") == init(0)
     and update(picnic, 1, "reset") == init(0)
     and restore(snapshot(picnic)) == picnic
     and restore("${snapshot(picnic)}x") == init(0)
@@ -1020,4 +1069,49 @@ expect {
     and restore("P29999") == init(0)
     and restore("P21000z") == init(0)
     and restore("short") == init(0)
+}
+
+# Word and arrow aliases normalize to the canonical tape, so saves stay P2.
+expect {
+    a1 = update(init(0), 1, "roll")
+    a2 = update(a1, 1, "ROLL")
+    a3 = update(a2, 1, "right")
+    a4 = update(a3, 1, "ArrowRight")
+    a5 = update(a4, 1, "pack")
+    a5 == play(init(0), "xxxxz")
+    and a5.path == "xxxxz"
+    and restore(snapshot(a5)) == a5
+    and update(play(init(2453), "x"), 1, "shield") == play(init(2453), "xa")
+    and update(play(init(2453), "x"), 1, "left") == play(init(2453), "xa")
+    and update(init(0), 1, "cautious") == play(init(0), "c")
+    and update(init(0), 1, "Greedy") == play(init(0), "g")
+    and update(init(0), 1, "adaptive") == play(init(0), "d")
+    and update(play(init(0), "c"), 1, "hotseat") == play(init(0), "ch")
+}
+
+# Button row, goal, live score, and pack hint are visible in the view.
+expect {
+    start_view = view(init(0))
+    hot = view(play(init(0), "xxxx"))
+    Str.contains(start_view, "Goal: reach 30")
+    and Str.contains(start_view, "SCORE P1 0 - 0 P2")
+    and Str.contains(start_view, "[Roll X] [Pack Z] [Shield A] [Next N] [Reset]")
+    and Str.contains(start_view, "[Hotseat H] [Cautious C] [Greedy G] [Adaptive D]")
+    and Str.contains(start_view, "Solo?")
+    and Str.contains(hot, "SCORE P1 0 - 0 P2")
+    and Str.contains(hot, "Pack NOW [Pack Z]")
+}
+
+# Round-over and match-end banners offer Next; Next progresses, never dead-ends.
+expect {
+    won_r1 = finish_round(play(init(0), "xxxxzx"), 30, 10, "P1 reached 30.")
+    picnic = play(init(0), "xxxxzxxxzxnxxxxxzxxxzxxxzxxzxzx")
+    Str.contains(view(won_r1), "ROUND OVER")
+    and update(won_r1, 1, "next") == update(won_r1, 1, "n")
+    and (update(won_r1, 1, "down")).round == 2
+    and Str.contains(view(picnic), "P1 WINS MATCH")
+    and update(picnic, 1, "next") == init(0)
+    and update(picnic, 1, "again") == init(0)
+    and update(picnic, 1, "cautious") != picnic
+    and (update(update(picnic, 1, "cautious"), 1, "next")).rival == Cautious
 }

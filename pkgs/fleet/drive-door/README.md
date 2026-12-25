@@ -11,10 +11,13 @@ door: a standalone Worker in the fleet-conductor-hosted shape
 
 ## Surface
 
-- `GET /health` — unauthenticated: Worker version + whether the
-  Drive credential is configured. Health always answers: an
-  unconfigured door is a deployed door, not a down one.
-- `GET /version` — unauthenticated: `{ ok, service, version }`.
+- `GET /health` (alias `GET /`) — unauthenticated: Worker version
+  (`VERSION` var, falling back to `CF_VERSION_METADATA.id` from the
+  `[version_metadata]` binding or `"unknown"`) + whether the Drive
+  credential is configured. Health always answers: an unconfigured
+  door is a deployed door, not a down one.
+- `GET /version` — unauthenticated: `{ ok, service, version }` (same
+  `VERSION` / `CF_VERSION_METADATA.id` resolution).
 - `GET /v1/roots` — authenticated (route `drive:read`): the four
   exchange roots the door serves (antigravity, code, published,
   fleet — ids in `src/index.ts`).

@@ -111,6 +111,10 @@ The browser verifies the graph bytes and hashes. The pure Roc code checks the re
 | `Sprites.valid(asset)`                                           | Structural check (`1–512` px per side, `1–256` frames, `<= 1,048,576` total pixels, non-empty `slot`, `1–60,000` ms/frame, pixel indices `0–32`) |
 | `Sprites.compatible(base, candidate)`                            | Matching `slot`, dimensions, and frame count plus `Sprites.valid(candidate)`                                                                     |
 | `Sprites.duration(asset)`                                        | Total clip period in milliseconds (each frame clamped to `1–60,000` ms)                                                                          |
+| `Sprites.frame_count(asset)`, `Sprites.is_animated(asset)` | Frame count and whether the asset has more than one frame |
+| `Sprites.pixel_count(asset)` | Pixel footprint (`width * height`) of each frame in the asset |
+| `Sprites.opaque_pixel_count(frame)`, `Sprites.has_transparency(frame)` | Non-transparent (`!= 0`) pixel count and whether any pixel is transparent (`0`) |
+| `Sprites.once_layer(asset, x, y, start_ms)` | Non-looping `Layer` anchored at `start_ms` for one-shot effects |
 | `Sprites.tile("grass", Sprites.mask(n, e, s, w))`                | Terrain for matching neighbors. NESW uses bits 1, 2, 4 and 8                                                                                     |
 | `Sprites.palette("grove")`                                       | 33 strings. Zero is clear and 1–32 are six-digit RGB hex colors (unrecognized themes fall back to `"grove"`)                                     |
 | `Sprites.tint_rows(theme, width, frame)`                         | Two terminal columns per pixel and one text row per pixel row                                                                                    |

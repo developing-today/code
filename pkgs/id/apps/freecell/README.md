@@ -10,7 +10,7 @@ The app is pure: it reads no clock and no random source. Deal N comes from the c
 2. Four free cells each hold one card. Four home piles build each suit up from the ace to the king.
 3. A column takes a card one rank lower and of the other colour. An empty column takes any card.
 4. Only the top card of a column or a free cell moves, but a run in order can move as one supermove. A supermove carries up to (free cells + 1) × 2^(empty columns) cards, not counting the column it moves to.
-5. The deal is won when every home pile reaches its king.
+5. The deal is won when every home pile reaches its king, and stuck when no legal move remains; both are announced at once, and `undo`, `restart` or `new` is the way out of a dead end. Reaching 13, 26 or 39 cards home is announced with the score.
 
 A refused move changes nothing and says why, for example `ERROR: does_not_fit 5H on 6H` or `ERROR: too_many_cards 6 capacity 5`.
 
@@ -20,8 +20,11 @@ A refused move changes nothing and says why, for example `ERROR: does_not_fit 5H
 | -------------------------- | ------------------------------------------------------ |
 | `move <from> <to> [count]` | Move cards; `m` is short for `move`                    |
 | `move <from><to>`          | The same, written as one word: `move 3a`, `move 1h`    |
-| `auto`                     | Send home every card that no card still out could need |
-| `new [deal]`               | Start deal 1 to 1000000, or the next deal              |
+| `auto` (`a`)               | Send home every card that no card still out could need |
+| `undo` (`u`)               | Reverse the last move (one card of an `auto` run)      |
+| `hint` (`tip`)             | Name a legal move: home first, then a fitting column   |
+| `score`                    | Show the score: 100/card home + 500 won − 2/move       |
+| `new [deal]` (`next`)      | Start deal 1 to 1000000, or the next deal              |
 | `restart`                  | Deal the same number again                             |
 | `help`, `quit`             | Show the commands, or end the session                  |
 
@@ -40,7 +43,7 @@ A snapshot holds the same table. A restore refuses a snapshot that does not hold
 - **App ID / Route:** `freecell` (`FreeCell`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/freecell`)
 - **Supported platforms (8):** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/freecell-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 13 inline `expect` tests in `core/App.roc`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 18 inline `expect` tests in `core/App.roc`)
 
 ## Build and test
 

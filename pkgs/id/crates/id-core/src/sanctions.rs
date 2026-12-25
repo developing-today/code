@@ -866,7 +866,7 @@ mod tests {
                 added in prop::collection::vec(entry_strategy(), 1..6),
                 country in "[A-Z]{2}",
             ) {
-                let mut v2_entries = base.clone();
+                let mut v2_entries = base;
                 v2_entries.extend(added.iter().cloned());
                 v2_entries.push(SanctionsEntry::Country { code: country.clone() });
                 let v2 = list(2, v2_entries);

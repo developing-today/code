@@ -206,20 +206,6 @@ TickLoop := {}.{
         ], ",")
     }
 
-    ## Whether the run is currently in Playing mode.
-    is_playing : State -> Bool
-    is_playing = |state| match state.run_mode {
-        Playing => Bool.True
-        _ => Bool.False
-    }
-
-    ## Whether the run has reached the terminal Ended mode.
-    is_ended : State -> Bool
-    is_ended = |state| match state.run_mode {
-        Ended => Bool.True
-        _ => Bool.False
-    }
-
     ## Whether the run has no next_tick assists, runtime adjustments, or offline flag.
     is_unmodified : State -> Bool
     is_unmodified = |state| !state.next_tick_assisted and !state.adjusted and !state.offline

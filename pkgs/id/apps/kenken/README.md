@@ -16,12 +16,26 @@ Commands are ASCII case-insensitive and capped at 200 UTF-8 bytes (inputs over
   pointer release click (`{"type":"pointer","event":"release","button":"primary","is_click":true,"x":...,"y":...}`)
   on a grid cell (`x >= 2`, `y >= 3`, `(x - 2) / 7 < 6`, `(y - 3) / 3 < 6`)
   selects that cell.
+- `hint` fills the first empty-or-wrong cell (in reading order) with its
+  solution digit, through the ordinary placement path: it counts a move, can
+  be undone (without refunding the hint), and can solve the puzzle. It costs
+  150 score (below) and is refused once the puzzle is solved.
 - `undo` takes back the last change to a value or its pencil marks.
+- `next` deals the following puzzle, but only after solving; before a win it
+  is a no-op that leaves the model (and its history) untouched.
 - `new` deals the next puzzle from the current one; `reset` returns to the
   seed's first puzzle.
 
-Once the grid is solved, further moves, notes and undos are refused until a
-new puzzle is dealt. `stdio/main.roc` exposes `Game.stdio_program` directly.
+The view shows a `[Hint] [Undo] [Next] [Reset]` button row and a live score
+in its status line: **25 per filled cell, -50 per conflict cell, -150 per
+hint, +500 for solving** (signed; it can go negative). The score is derived
+from the public grid and the hint count, never the solution. Solving reports
+a grade by hints spent: **S** for none, **A** for up to 2, **B** for up to 5,
+**C** beyond that.
+
+Once the grid is solved, further moves, notes, hints and undos are refused
+until a new puzzle is dealt (`next` or `new`). `stdio/main.roc` exposes
+`Game.stdio_program` directly.
 
 ## Generation
 
@@ -39,7 +53,8 @@ cages from the same number.
   clock or capability requests).
 - **`records`**: Emits JSON with `app_id` (`"kenken"`), `seed`, `puzzle`
   (string), `cages`, `values`, `notes`, `selected` (cell name or `null`),
-  `filled`, `conflicts`, `moves`, `won`, `message`, `board`, `hash` (string),
+  `filled`, `conflicts`, `moves`, `score`, `hints`, `grade` (`"S"`–`"C"` once
+  won, else `null`), `won`, `message`, `board`, `hash` (string),
   `history_length`, and `app_result` (`app_id: "kenken"`,
   `result_kind: "puzzle"`, `players: ["player"]`,
   `outcome` in `"won" | "in_progress"`, `summary`). The solution never appears
@@ -72,7 +87,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/kenken/program/build.sh
 node pkgs/id/apps/kenken/test-web.mjs
 ```
 
-- `roc test pkgs/id/apps/kenken/game/main.roc` runs the 14 inline `expect`
+- `roc test pkgs/id/apps/kenken/game/main.roc` runs the 23 inline `expect`
   tests in `game/Game.roc`.
 - `program/build.sh` outputs `program/kenken.wasm` and `web/build.sh` outputs
   `web/kenken-web.wasm` (`--target=wasm32 --wasm-memory=8454144`,

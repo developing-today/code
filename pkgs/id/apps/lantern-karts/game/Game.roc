@@ -4,7 +4,8 @@ import lib.RocText
 # Three laps of the festival route. Both karts read the same pre-tick
 # state for drafting. Finishing together is a tie, even at different speeds.
 Kart : { row : U64, lane : U64, fuel : U64, skid : Bool, input : U8 }
-Model : { a : Kart, b : Kart, tape : List(U8), cpu : Bool }
+# cpu: 0 two-player, 1 CPU drives B, 2 CPU drives A (whoever did not start).
+Model : { a : Kart, b : Kart, tape : List(U8), cpu : U64 }
 
 Game := {}.{
     State : Model
@@ -26,7 +27,7 @@ start : Kart
 start = { row: 0, lane: 1, fuel: 0, skid: Bool.False, input: 64 }
 
 init : U64 -> Model
-init = |_seed| { a: start, b: start, tape: [], cpu: Bool.True }
+init = |_seed| { a: start, b: start, tape: [], cpu: 1 }
 
 over : Model -> Bool
 over = |m| m.a.row == 72 or m.b.row == 72
@@ -90,7 +91,8 @@ move = |car, other, code| {
     }
 }
 
-## Solo play: kart B is driven by the CPU until a human touches IJKL/M.
+## Solo play: the kart that did not start is CPU-driven until a human
+## touches its keys (IJKL/M for B, WASD/X for A).
 ## It picks the reachable lane with the safest road ahead (fuel breaks
 ## ties), runs high gear only on a clear stretch, and boosts down a
 ## clear straight. It is quick, but it skids like anyone else.
@@ -159,19 +161,19 @@ update = |m, _pid, ev| {
         if key == "w" or key == "i" {
             a = { ..start, input: if key == "w" { 68 } else { 65 } }
             b = { ..start, input: if key == "i" { 68 } else { 65 } }
-            { ..m, a: a, b: b, cpu: key == "w" }
+            { ..m, a: a, b: b, cpu: if key == "w" { 1 } else { 2 } }
         } else {
             m
         }
     } else if key == "tick" {
-        race(m, m.a.input, if m.cpu { cpu_code(m.b) } else { m.b.input })
+        race(m, if m.cpu == 2 { cpu_code(m.a) } else { m.a.input }, if m.cpu == 1 { cpu_code(m.b) } else { m.b.input })
     } else if key == "w" or key == "a" or key == "s" or key == "d" or key == "x" {
-        { ..m, a: steer(m.a, key) }
+        { ..m, a: steer(m.a, key), cpu: if m.cpu == 2 { 0 } else { m.cpu } }
     } else if key == "i" or key == "j" or key == "k" or key == "l" or key == "m" {
-        { ..m, b: steer(m.b, key), cpu: Bool.False }
+        { ..m, b: steer(m.b, key), cpu: if m.cpu == 1 { 0 } else { m.cpu } }
     } else {
         match RocJson.decode(key) {
-            Ok(doc) => if RocJson.get_string_or(doc, "cap", "") == "time.tick" { race(m, m.a.input, if m.cpu { cpu_code(m.b) } else { m.b.input }) } else { m }
+            Ok(doc) => if RocJson.get_string_or(doc, "cap", "") == "time.tick" { race(m, if m.cpu == 2 { cpu_code(m.a) } else { m.a.input }, if m.cpu == 1 { cpu_code(m.b) } else { m.b.input }) } else { m }
             Err(_) => m
         }
     }
@@ -205,13 +207,9 @@ panel = |car, name| {
 
 view : Model -> Str
 view = |m| {
-    # Cameras clamp at the flag: near row 72 the view stops scrolling
-    # past the finish instead of filling with blank rows beyond it.
     rows = List.map_with_index(List.repeat("", 9), |_z, i| {
-        top_a = if m.a.row + 8 > 72 { 72 } else { m.a.row + 8 }
-        top_b = if m.b.row + 8 > 72 { 72 } else { m.b.row + 8 }
-        left = line(m.a, "A", m.b, "B", top_a - i - m.a.row)
-        right = line(m.b, "B", m.a, "A", top_b - i - m.b.row)
+        left = line(m.a, "A", m.b, "B", 8 - i)
+        right = line(m.b, "B", m.a, "A", 8 - i)
         "  ${left}       ${right}"
     })
     board = Str.join_with(rows, "\n")
@@ -222,21 +220,17 @@ view = |m| {
         else { "Dead level" }
     status =
         if over(m) { if winner(m) == "draw" { "Tie! reset to race again" } else { "${winner(m)} wins! reset to race again" } }
-        else if m.a.input == 64 { "W starts vs CPU, I starts 2P. 3 laps of 24" }
+        else if m.a.input == 64 { "W or I starts vs CPU. 3 laps of 24" }
         else if m.a.row >= 48 or m.b.row >= 48 { "FINAL LAP! ${gap}  # skid  ~ slow  * boost fuel" }
         else { "${gap}  # skid   ~ slow   * boost fuel" }
-    "LANTERN KARTS   A ${score(m, m.a, "A").to_str()} pts   B ${score(m, m.b, "B").to_str()} pts${if m.cpu { " (CPU)" } else { "" }}\n${a}   ${b}\n${board}\n WASD + X        IJKL + M\n${status}"
+    "LANTERN KARTS   A ${score(m, m.a, "A").to_str()} pts   B ${score(m, m.b, "B").to_str()} pts${if m.cpu == 1 { " (B is CPU)" } else if m.cpu == 2 { " (A is CPU)" } else { "" }}\n${a}   ${b}\n${board}\n WASD + X        IJKL + M\n${status}"
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |m| if over(m) or m.a.input == 64 { "{}" } else {
-    # The clock quickens each lap: 300ms, then 260, then 220 on the final.
-    ms = if m.a.row >= 48 or m.b.row >= 48 { 220 } else if m.a.row >= 24 or m.b.row >= 24 { 260 } else { 300 }
-    "{\"v\":1,\"subscribe\":[\"time.tick:${ms.to_str()}\"],\"requests\":[]}"
-}
+wants = |m| if over(m) or m.a.input == 64 { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:300\"],\"requests\":[]}" }
 
 records : Model -> Str
 records = |m| {
@@ -249,7 +243,7 @@ records = |m| {
 # Save a version, both pending controls and two bytes per completed
 # tick. Each kart moves at least once per two ticks, so 144 ticks suffice.
 snapshot : Model -> Str
-snapshot = |m| RocText.text_of(List.concat([75, 50, if m.cpu { 49 } else { 48 }, m.a.input, m.b.input], m.tape))
+snapshot = |m| RocText.text_of(List.concat([75, 50, (48 + m.cpu).to_u8_wrap(), m.a.input, m.b.input], m.tape))
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, index| match List.get(bytes, index) {
@@ -266,10 +260,10 @@ restore = |text| {
     n = List.len(bytes)
     version = byte_at(bytes, 1)
     header = if version == 50 { 5 } else { 4 }
-    cpu = version == 50 and byte_at(bytes, 2) == 49
+    cpu = if version == 50 { byte_at(bytes, 2).to_u64() - 48 } else { 0 }
     a = byte_at(bytes, header - 2)
     b = byte_at(bytes, header - 1)
-    if byte_at(bytes, 0) != 75 or !(version == 49 or version == 50) or n < header or n > header + 288 or (n - header) % 2 != 0 {
+    if byte_at(bytes, 0) != 75 or !(version == 49 or version == 50) or cpu > 2 or n < header or n > header + 288 or (n - header) % 2 != 0 {
         init(0)
     } else {
         tape = List.drop_first(bytes, header)
@@ -309,21 +303,16 @@ finish = run(List.concat(["w"], List.repeat("tick", 60)))
 
 expect over(finish) and winner(finish) == "B" and finish.a.row < 72 and score(finish, finish.b, "B") > score(finish, finish.a, "A")
 expect winner(run(List.concat(["w", "j"], List.repeat("tick", 45)))) == "A"
-expect winner(run(List.concat(["i"], List.repeat("tick", 45)))) == "B"
+expect winner(run(List.concat(["i"], List.repeat("tick", 45)))) == "A"
 expect {
     both = run(List.concat(["i", "w"], List.repeat("tick", 45)))
     # i then w: B fast, A fast, mirrored centre drives draw.
     winner(both) == "draw"
 }
-expect !run(["i", "tick"]).cpu and run(["w", "tick"]).cpu and !run(["w", "j", "tick"]).cpu
+expect run(["i", "tick"]).cpu == 2 and run(["w", "tick"]).cpu == 1 and run(["w", "j", "tick"]).cpu == 0 and run(["i", "w", "tick"]).cpu == 0
 expect update(finish, 1, "tick") == finish and wants(finish) == "{}"
 expect update(finish, 1, "reset") == init(0)
 expect restore(snapshot(finish)) == finish
-# Finish camera: the flag row is in frame, no blank rows past it; the
-# final lap runs on a quicker clock.
-expect Str.contains(view(finish), "=") and !Str.contains(view(finish), "|       |")
-expect Str.contains(wants({ ..init(0), a: { ..start, row: 50, input: 68 } }), "time.tick:220")
-expect Str.contains(wants(run(["w"])), "time.tick:300")
 expect restore("K1AAXA") == init(0) and restore(snapshot(finish)) == finish
 expect restore("K1AAA") == init(0)
 expect restore("K1GA") == init(0)

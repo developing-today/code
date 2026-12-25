@@ -176,10 +176,50 @@ close_day = |m, key| {
     }
 }
 
+# Buttons, arrows and plain words canonicalise to the tape keys, so
+# snapshots/replays stay byte-identical however the order was given.
+canonical : Str -> Str
+canonical = |key|
+    if key == "^" or key == "north" or key == "up" { "w" }
+    else if key == "<" or key == "west" or key == "left" { "a" }
+    else if key == "v" or key == "south" or key == "down" { "s" }
+    else if key == ">" or key == "east" or key == "right" { "d" }
+    else if key == "shift" or key == "crew" { "x" }
+    else if key == "forge" { "f" }
+    else if key == "build" or key == "wall" { "b" }
+    else if key == "hothouse" { "h" }
+    else if key == "wait" or key == "pass" { "p" }
+    else { key }
+
+# Undo replays the journal minus its last shift; the crew assignment
+# the player had set for the undone shift is kept.
+undo : Model -> Model
+undo = |m| {
+    bytes = Str.to_utf8(m.journal)
+    n = List.len(bytes)
+    if n < 2 {
+        m
+    } else {
+        kept = match Str.from_utf8(List.take_first(bytes, n - 2)) {
+            Ok(text) => text
+            Err(_) => ""
+        }
+        replayed = restore("E1${m.valley.to_str()}${kept}${digit(bytes, n - 2).to_str()}")
+        if replayed.journal == kept { replayed } else { m }
+    }
+}
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, raw_key| {
+    key = canonical(raw_key)
     if key == "reset" {
         init(m.valley)
+    } else if key == "next" {
+        # After a verdict, sail to the next valley instead of replaying
+        # the same seed; mid-game next is a no-op.
+        if m.phase == "in_progress" { m } else { init(m.valley + 1) }
+    } else if key == "undo" or key == "u" {
+        undo(m)
     } else if m.phase != "in_progress" {
         m
     } else if key == "x" {
@@ -190,17 +230,46 @@ update = |m, _pid, key|
         next = work(m, key)
         if next == m { m } else { close_day(next, key) }
     }
+}
 
 season : U64 -> Str
 season = |day|
     if day < 6 { "Spring" } else if day < 12 { "Summer" } else if day < 18 { "Autumn" } else { "Winter" }
 
+score_of : Model -> U64
+score_of = |m| m.day + 25 * m.walls + (if m.phase == "survived" { 100 } else { 0 })
+
+# Name tonight's danger before the player commits the day.
+warning : Model -> Str
+warning = |m|
+    if m.phase != "in_progress" {
+        ""
+    } else {
+        tonight = m.food + m.farmers * yield_per_farmer(m.day) + (if m.house { 2 } else { 0 })
+        deadline = if m.day + 1 == 12 and m.walls < 1 {
+            "DANGER: quake tonight, wall needed!"
+        } else if m.day + 1 == 18 and m.walls < 2 {
+            "DANGER: avalanche tonight, 2 walls needed!"
+        } else if m.day + 1 == 24 and m.walls < 3 {
+            "DANGER: flood tonight, 3 walls needed!"
+        } else if tonight < 3 {
+            "DANGER: crew starves tonight - more farmers!"
+        } else if m.day >= 18 and m.coal == 0 {
+            "DANGER: no coal for tonight's cold!"
+        } else if m.day >= 15 and m.coal <= 24 - m.day {
+            "Low coal: winter needs ${ (24 - m.day).to_str() } more nights"
+        } else {
+            ""
+        }
+        deadline
+    }
+
 forecast : Model -> Str
 forecast = |m|
     if m.phase == "survived" {
-        "You held the pass!  reset to replay"
+        "You held the pass!  next valley or reset"
     } else if m.phase != "in_progress" {
-        "Lost: ${m.phase}  reset to replay"
+        "Lost: ${m.phase}  undo, next valley, or reset"
     } else if m.day < 12 {
         "Day 12 quake: need 1 wall"
     } else if m.day < 18 {
@@ -230,12 +299,15 @@ view = |m| {
     })
     miners = 3 - m.farmers
     warm = if m.house { "+2 house" } else { "" }
-    title = "EMBERHOLD  ${season(m.day)}  ${m.day.to_str()}/24 days"
+    title = "EMBERHOLD  ${season(m.day)}  ${m.day.to_str()}/24 days  Score ${score_of(m).to_str()}"
     pantry = "Meals ${m.food.to_str()}/24  Coal ${m.coal.to_str()}  ${warm}"
     stores = "Stone ${m.stone.to_str()}  Ore ${m.ore.to_str()}  Bars ${m.bars.to_str()}  Walls ${m.walls.to_str()}/3"
     crew = "x Shift: ${m.farmers.to_str()} farm / ${miners.to_str()} mine"
-    help = "wasd dig   p wait   -3 meals/day\nf Bar: 2 ore + 1 coal\nb Wall: 3 stone + 1 bar\nh Hothouse: 3 stone + 1 ore (+2/day)"
-    "${title}\n${forecast(m)}${board}\n${pantry}\n${stores}\n${crew}\n${help}"
+    help = "wasd/arrows dig   p wait   -3 meals/day\nf Bar: 2 ore + 1 coal\nb Wall: 3 stone + 1 bar\nh Hothouse: 3 stone + 1 ore (+2/day)"
+    buttons = "[^] [<] [v] [>] [shift] [forge] [build] [hothouse] [wait] [undo] [next] [reset]"
+    warn = warning(m)
+    warn_line = if warn == "" { "" } else { "\n${warn}" }
+    "${title}\n${forecast(m)}${warn_line}${board}\n${pantry}\n${stores}\n${crew}\n${help}\n${buttons}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -246,7 +318,7 @@ wants = |_m| "{}"
 
 records : Model -> Str
 records = |m| {
-    score = m.day + 25 * m.walls + (if m.phase == "survived" { 100 } else { 0 })
+    score = score_of(m)
     summary = "Emberhold: ${m.phase} after ${m.day.to_str()} days with ${m.walls.to_str()} walls"
     result = RocJson.Object([
         { key: "app_id", value: RocJson.String("emberhold") },
@@ -369,3 +441,20 @@ expect restore(snapshot(thaw)) == thaw and List.len(Str.to_utf8(snapshot(thaw)))
 expect play(restore(snapshot(summer)), "xxfbfbawawdwpp") == thaw
 expect restore("E111b1") == init(0) and restore("E113") == init(0) and restore("E214") == init(0)
 expect restore("E111p") == init(0) and restore("bad") == init(0)
+
+# Lane RY oracles: aliases canonicalise, undo rewinds one shift,
+# next only after a verdict, warnings name tonight's danger.
+expect update(init(0), 1, "east") == play(init(0), "d")
+expect play(init(0), ">") == play(init(0), "d")
+expect {
+    camp = play(init(0), "dd")
+    undone = update(camp, 1, "undo")
+    undone.day == 1 and undone.journal == "1d" and update(undone, 1, "undo").day == 0
+}
+expect update(init(0), 1, "undo") == init(0)
+expect update(init(0), 1, "next") == init(0)
+expect update(thaw, 1, "next") == init(1)
+expect Str.contains(view(init(0)), "[forge]") and Str.contains(view(init(0)), "Score 0")
+expect Str.contains(view({ ..init(0), day: 11, walls: 0 }), "DANGER: quake tonight")
+expect Str.contains(view({ ..init(0), food: 0, farmers: 0 }), "starves tonight")
+expect restore(snapshot(update(update(init(0), 1, "east"), 1, "shift"))) == play(init(0), "dx")

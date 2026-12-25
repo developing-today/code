@@ -749,7 +749,7 @@ impl NamespaceDefinition {
         }
         if !handler_supported(&definition.handler, definition.schema_version) {
             return Ok(RecordRead::Unresolved(UnresolvedRecord {
-                namespace: Some(definition.namespace.clone()),
+                namespace: Some(definition.namespace),
                 reason: UnresolvedReason::UnknownHandler,
                 raw: bytes.to_vec(),
             }));
