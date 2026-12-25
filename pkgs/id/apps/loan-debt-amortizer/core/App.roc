@@ -41,7 +41,7 @@ GameStatus : [Playing, Won, Lost]
 
 Prev : { balance : U64, month : U64, interest : U64, paid : U64, score : U64, banked : U64, status : GameStatus }
 
-Game : { level : U64, balance : U64, rate : U64, budget : U64, deadline : U64, cap : U64, month : U64, interest : U64, paid : U64, score : U64, banked : U64, status : GameStatus, hints : U64, history : List(Prev) }
+Game : { level : U64, balance : U64, rate : U64, budget : U64, deadline : U64, cap : U64, month : U64, interest : U64, paid : U64, score : U64, banked : U64, status : GameStatus, hints : U64, retries : U64, history : List(Prev) }
 
 Model : { loan : [NoLoan, Loan(Loan)], debts : List(Debt), budget : U64, start : [Unset, From(U64)], showing : [Schedule, Payoff, Challenge], game : [NoGame, Game(Game)], seed : U64, message : Str, ok : Bool }
 
@@ -50,7 +50,7 @@ Plan : { months : U64, interest : U64, order : List(Str), finished : Bool }
 
 title = "Loan & Debt Amortizer"
 app_id = "loan-debt-amortizer"
-help = "Enter loan <amount> <APR%> <months> for a payment and schedule, like loan 1000 12% 12. For several debts, enter debt <name> <balance> <APR%> <minimum> for each and budget <monthly amount>; debts compares avalanche (highest APR first) with snowball (smallest balance first). Also: drop <name>, start <YYYY-MM> for dates, schedule to go back to the loan. Game: challenge starts or resumes a level; pay <amount> (or pay max) each month to clear the debt before the deadline and interest cap; hint costs 50 points the first time and 100 the second (at most two a level, never refunded by undo, restart or retry), undo takes back a month, restart retries the level, next after a win raises the level. The calculator is locked while a level is in play so it cannot work the payment out for you. Reset clears the calculator and challenge and rotates the seed; restart keeps your setup and banked score."
+help = "Enter loan <amount> <APR%> <months> for a payment and schedule, like loan 1000 12% 12. For several debts, enter debt <name> <balance> <APR%> <minimum> for each and budget <monthly amount>; debts compares avalanche (highest APR first) with snowball (smallest balance first). Also: drop <name>, start <YYYY-MM> for dates, schedule to go back to the loan. Game: challenge starts or resumes a level; pay <amount> (or pay max) each month to clear the debt before the deadline and interest cap; paying more than the amount needed to clear in time costs 2 points per $1 over, so pay max wins fast but grades poorly; hint costs 50 points the first time and 100 the second (at most two a level, never refunded by undo, restart or retry) and names that needed amount, undo takes back a month for 25 points, restart retries the level for 50 points a retry, next after a win raises the level. The calculator is locked while a level is in play or lost awaiting its retry so it cannot work the payment out for you. Reset clears the calculator and challenge and rotates the seed; restart keeps your setup and banked score."
 
 ## The declared button row the player deck drives; each label is a
 ## verbatim command the parser accepts, and only commands that can
@@ -128,7 +128,9 @@ init : U64 -> Model
 init = |seed| { loan: NoLoan, debts: [], budget: 0, start: Unset, showing: Schedule, game: NoGame, seed: seed % 1000000, message: help, ok: Bool.True }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, limit) {
+update = |model, _pid, raw| if junk_kit_word(raw) {
+    Commands.fail(model, "help, example and reset take no extra words. Enter one on its own. Nothing changed.")
+} else match Commands.read(raw, limit) {
     TooLong => Commands.fail(model, "Use at most 512 bytes. Enter help for an example.")
     Multiline => Commands.fail(model, "Enter one command at a time.")
     Help => { ..model, ok: Bool.True, message: help }
@@ -137,11 +139,12 @@ update = |model, _pid, raw| match Commands.read(raw, limit) {
     Submit(words) => apply(model, words)
 }
 
-## The calculator example, keeping any finished challenge and its
-## banked score; refused while a level is in play (oracle leak).
+## The calculator example, keeping any won challenge and its banked
+## score; refused while a level is in play or lost awaiting its
+## retry, when it would be an oracle for the retry (oracle leak).
 example_state : Model -> Model
 example_state = |model| match model.game {
-    Game(game) if game.status == Playing => Commands.fail(model, "The example is locked while level ${game.level.to_str()} is in play, so it cannot work the payment out for you. Finish the level first; nothing changed.")
+    Game(game) if game.status != Won => Commands.fail(model, "The example is locked while level ${game.level.to_str()} is in play or awaiting its retry, so it cannot work the payment out for you. Win the level first; nothing changed.")
     _ => {
         shown = List.fold(
             [["debt", "card", "5000", "24.99%", "150"], ["debt", "loan", "1200", "7%", "60"], ["debt", "store", "800", "19.99%", "35"], ["budget", "600"], ["loan", "1000", "12%", "12"]],
@@ -165,6 +168,18 @@ reset_state = |model| {
 ## whatever case the deck or terminal sends ("Challenge", "PAY max").
 lower_ascii : Str -> Str
 lower_ascii = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
+## Whether the raw line is a kit-intercepted word (help, example,
+## reset) with extra words after it. The kit may normalise such a
+## line to the bare command before `apply` can refuse the extra
+## words, so `update` refuses it first: junk must never reset a
+## banked score or load the example over a level.
+junk_kit_word : Str -> Bool
+junk_kit_word = |raw| {
+    spaced = Str.from_utf8_lossy(List.map(Str.to_utf8(lower_ascii(raw)), |b| if b == 9 { 32 } else { b }))
+    words = List.keep_if(Str.split_on(spaced, " "), |word| word != "")
+    List.len(words) > 1 and List.contains(["help", "example", "reset"], List.first(words) ?? "")
+}
 
 ## Word aliases for the game commands, canonicalised before dispatch so
 ## buttons, keyboard words and synonyms all reach the same handler.
@@ -206,17 +221,19 @@ apply = |model, words| {
     } else if (head == "loan" and count != 4) or (head == "debt" and count != 5) or ((head == "drop" or head == "budget" or head == "start") and count != 2) {
         Commands.fail(model, "Use loan <amount> <APR%> <months>, debt <name> <balance> <APR%> <minimum>, drop <name>, budget <amount>, or start <YYYY-MM>. Nothing changed.")
     } else if calculator_locked(model) and List.contains(["loan", "debt", "drop", "budget", "schedule", "debts", "example"], head) {
-        Commands.fail(model, "The calculator is locked while a level is in play, so it cannot work the payment out for you. Pay, hint, undo or restart; finish the level to use ${head} again. Nothing changed.")
+        Commands.fail(model, "The calculator is locked while a level is in play or awaiting its retry, so it cannot work the payment out for you. Pay, hint, undo or restart; win the level to use ${head} again. Nothing changed.")
     } else {
         apply_words(model, typed)
     }
 }
 
-## While a level is in play the calculator (and its schedule and
-## payoff views) would be a free oracle for the hint's answer.
+## While a level is in play, or lost awaiting a retry of the same
+## level, the calculator (and its schedule and payoff views) would
+## be a free oracle for the hint's answer: losing on purpose must
+## not unlock the exact clearing payment for the retry.
 calculator_locked : Model -> Bool
 calculator_locked = |model| match model.game {
-    Game(game) => game.status == Playing
+    Game(game) => game.status != Won
     NoGame => Bool.False
 }
 
@@ -647,7 +664,7 @@ challenge_lines = |game| [
     "Balance ${money(game.balance)} at ${percent(game.rate)} APR; budget ${money(game.budget)} a month",
     "Month ${game.month.to_str()} of ${game.deadline.to_str()}; interest ${money(game.interest)} of ${money(game.cap)}; paid ${money(game.paid)}; hints used ${game.hints.to_str()} of 2",
     status_line(game),
-    "pay <amount> or pay max each month; hint -50 then -100 (2 max); undo; restart; next after a win",
+    "pay <amount> or pay max each month (overpaying the needed amount costs points); hint -50 then -100 (2 max); undo -25; restart -50 a retry; next after a win",
 ]
 
 ## The score a level starts with, before deductions and bonuses.
@@ -655,11 +672,13 @@ start_score : U64 -> U64
 start_score = |level| 1000 + (level - 1) * 100
 
 ## Letter grade for the live or final score, S down to F. A lost
-## level is always F; the rest is the score as a share of the
+## level is always F and an unstarted level has no grade yet (the
+## starting score is not an earned S); the rest is the score as a share of the
 ## level's starting score (a win bonus can push it over 100%).
 grade_of : Game -> Str
 grade_of = |game| match game.status {
     Lost => "F"
+    Playing if game.month == 0 => "-"
     _ => {
         share = game.score * 100 // start_score(game.level)
         if share >= 90 { "S" } else if share >= 80 { "A" } else if share >= 65 { "B" } else if share >= 50 { "C" } else if share >= 35 { "D" } else if share >= 20 { "E" } else { "F" }
@@ -687,21 +706,35 @@ needed_payment = |game| payment_for({ principal: game.balance, rate: game.rate, 
 
 # --- Challenge game ---
 
-## A level is seeded by its number and the session seed: the seed
-## picks one of four variants (seed 0 is the original level: $50
-## more owed, 1 point more APR, $10 more budget and $5 more cap per
-## variant step), and reset rotates the seed. Each level owes $100
-## more at 3 points more APR (capped at 36%). From level 3 the
-## budget and the interest cap grow more slowly than the balance,
-## so the share of the budget that must be paid rises every level;
-## the starting score grows with the level so interest deductions
-## and hints stay in reach. `hints` carried into a retry or restart
-## keeps the hint cap and its cost from being refunded by a do-over:
-## the fresh score is docked what those hints cost.
-new_game : U64, U64, U64, U64 -> Game
-new_game = |level, banked, seed, hints| {
-    variant = seed % 4
-    penalty = if hints == 0 { 0 } else if hints == 1 { 50 } else { 150 }
+## A level is seeded by its number and the session seed. Seed 0 is
+## the original level at every level number; any other seed picks
+## one of seven steps (seed 1 level 1 is step 1: $50 more owed, 1
+## point more APR, $10 more budget and $5 more cap per step), and
+## the step moves with the level so the same seed does not repeat
+## the same offset, and reset rotates the seed. Each level owes
+## $100 more at 3 points more APR (capped at 36%). From level 3
+## the budget and the interest cap grow more slowly than the
+## balance, so the share of the budget that must be paid rises
+## every level; the starting score grows with the level so
+## interest deductions and hints stay in reach. `hints` and
+## `retries` carried into a retry or restart keep the hint cap and
+## its cost, and the 50-points-a-retry cost, from being refunded
+## by a do-over: the fresh score is docked what they cost (never
+## below 100, so a much-retried level is still worth finishing).
+variant_step : U64, U64 -> U64
+variant_step = |seed, level| if seed == 0 { 0 } else { 1 + ((seed - 1) * 5 + (level - 1) * 3) % 7 }
+
+hint_penalty : U64 -> U64
+hint_penalty = |hints| if hints == 0 { 0 } else if hints == 1 { 50 } else { 150 }
+
+## The score a fresh copy of a level starts with, after the hint
+## and retry debt it carries in.
+fresh_score : U64, U64, U64 -> U64
+fresh_score = |level, hints, retries| start_score(level) - lesser(hint_penalty(hints) + retries * 50, start_score(level) - 100)
+
+new_game : U64, U64, U64, U64, U64 -> Game
+new_game = |level, banked, seed, hints, retries| {
+    variant = variant_step(seed, level)
     {
         level,
         balance: 50000 + level * 10000 + variant * 5000,
@@ -712,10 +745,11 @@ new_game = |level, banked, seed, hints| {
         month: 0,
         interest: 0,
         paid: 0,
-        score: start_score(level) - penalty,
+        score: fresh_score(level, hints, retries),
         banked,
         status: Playing,
         hints,
+        retries,
         history: [],
     }
 }
@@ -733,37 +767,39 @@ prev_of = |game| { balance: game.balance, month: game.month, interest: game.inte
 start_challenge : Model -> Model
 start_challenge = |model| match model.game {
     NoGame => {
-        game = new_game(1, 0, model.seed, 0)
+        game = new_game(1, 0, model.seed, 0, 0)
         Commands.succeed({ ..model, game: Game(game), showing: Challenge }, challenge_intro(game))
     }
     Game(game) => match game.status {
         Won => advance(model, game)
         Lost => {
-            retry = new_game(game.level, game.banked, model.seed, game.hints)
-            Commands.succeed({ ..model, game: Game(retry), showing: Challenge }, "Retry. ${challenge_intro(retry)}")
+            retry = new_game(game.level, game.banked, model.seed, game.hints, game.retries + 1)
+            Commands.succeed({ ..model, game: Game(retry), showing: Challenge }, "Retry (-50). ${challenge_intro(retry)}")
         }
         Playing => Commands.succeed({ ..model, showing: Challenge }, "Back to level ${game.level.to_str()}: balance ${money(game.balance)}, score ${game.score.to_str()}, month ${game.month.to_str()} of ${game.deadline.to_str()}. Enter restart to start this level over.")
     }
 }
 
 ## Restart is the deliberate do-over: a fresh copy of the level in
-## progress or just lost, keeping banked points. A won level cannot
-## be restarted and re-banked; next moves up.
+## progress or just lost, keeping banked points, at 50 points a
+## retry (cumulative, like the hint debt) so probing a level and
+## restarting it is never free. A won level cannot be restarted
+## and re-banked; next moves up.
 restart_challenge : Model -> Model
 restart_challenge = |model| match model.game {
     NoGame => start_challenge(model)
     Game(game) => match game.status {
         Won => Commands.fail(model, "Level ${game.level.to_str()} is already won and banked. Enter next for level ${(game.level + 1).to_str()}.")
         _ => {
-            fresh = new_game(game.level, game.banked, model.seed, game.hints)
-            Commands.succeed({ ..model, game: Game(fresh), showing: Challenge }, "Restarted. ${challenge_intro(fresh)}")
+            fresh = new_game(game.level, game.banked, model.seed, game.hints, game.retries + 1)
+            Commands.succeed({ ..model, game: Game(fresh), showing: Challenge }, "Restarted (-50). ${challenge_intro(fresh)}")
         }
     }
 }
 
 advance : Model, Game -> Model
 advance = |model, game| {
-    next_game = new_game(game.level + 1, game.banked, model.seed, 0)
+    next_game = new_game(game.level + 1, game.banked, model.seed, 0, 0)
     Commands.succeed({ ..model, game: Game(next_game), showing: Challenge }, "Banked ${game.banked.to_str()}. ${challenge_intro(next_game)}")
 }
 
@@ -802,9 +838,13 @@ pay_challenge = |model, amount_text| match model.game {
 }
 
 ## One month passes: interest accrues, the payment lands (capped at
-## what is owed), score drops for the month and its interest, and the
-## level is judged: cap broken, debt cleared, deadline hit, or a
-## balance even the full budget can no longer clear in time.
+## what is owed), score drops for the month, its interest, and any
+## overpayment past the amount needed to clear in time (2 points
+## per $1 over, so paying the full budget every month wins fast
+## but grades poorly and the hint's needed amount is worth buying),
+## and the level is judged: cap broken, debt cleared, deadline
+## hit, or a balance even the full budget can no longer clear in
+## time. A win bonuses months to spare and interest cap to spare.
 settle_month : Model, Game, U64 -> Model
 settle_month = |model, game, amount| {
     charge = interest_on(game.balance, game.rate)
@@ -813,13 +853,14 @@ settle_month = |model, game, amount| {
     balance = owed - paid_now
     month = game.month + 1
     interest = game.interest + charge
-    deduction = 25 + charge // 20
+    overpaid = if paid_now > needed_payment(game) { paid_now - needed_payment(game) } else { 0 }
+    deduction = 25 + charge // 20 + overpaid // 50
     score = if game.score > deduction { game.score - deduction } else { 0 }
     settled = { ..game, balance, month, interest, paid: game.paid + paid_now, score, history: List.concat([prev_of(game)], game.history) }
     if interest > game.cap {
         Commands.fail({ ..model, game: Game({ ..settled, score: 0, status: Lost }), showing: Challenge }, "LOSE: interest ${money(interest)} broke the ${money(game.cap)} cap in month ${month.to_str()}. Enter challenge to retry level ${game.level.to_str()}, or undo. Grade F.")
     } else if balance == 0 {
-        bonus = (game.deadline - month) * 100 + (game.cap - interest) // 20
+        bonus = (game.deadline - month) * 50 + (game.cap - interest) // 5
         final = score + bonus
         won = { ..settled, score: final, banked: game.banked + final, status: Won }
         Commands.succeed({ ..model, game: Game(won), showing: Challenge }, "WIN! Debt-free in ${plural(month, "month")}, interest ${money(interest)}. Score ${final.to_str()} (grade ${grade_of(won)}) banked; total ${won.banked.to_str()}. Enter next for level ${(game.level + 1).to_str()}.")
@@ -887,7 +928,7 @@ hint_challenge = |model| match model.game {
                 # count lives outside the history, so hint-then-undo
                 # cannot make the hint free or restore the cap.
                 hinted = { ..game, score: game.score - cost, hints: game.hints + 1, history: List.concat([{ ..prev_of(game), score: game.score - cost }], game.history) }
-                Commands.succeed({ ..model, game: Game(hinted), showing: Challenge }, "Hint (-${cost.to_str()}, score ${hinted.score.to_str()}, ${(2 - hinted.hints).to_str()} left): pay at least ${money(needed_payment(game))} a month for ${plural(game.deadline - game.month, "month")} to clear it; ${money(game.budget)} saves most interest.")
+                Commands.succeed({ ..model, game: Game(hinted), showing: Challenge }, "Hint (-${cost.to_str()}, score ${hinted.score.to_str()}, ${(2 - hinted.hints).to_str()} left): pay at least ${money(needed_payment(game))} a month for ${plural(game.deadline - game.month, "month")} to clear it; paying more clears sooner but costs 2 points per $1 over that amount.")
             }
         }
     }
@@ -900,8 +941,13 @@ undo_challenge = |model| match model.game {
     Game(game) => match List.first(game.history) {
         Err(_) => Commands.fail(model, "Nothing to undo yet this level.")
         Ok(prev) => {
-            restored = { ..game, balance: prev.balance, month: prev.month, interest: prev.interest, paid: prev.paid, score: prev.score, banked: prev.banked, status: prev.status, history: List.drop_first(game.history, 1) }
-            Commands.succeed({ ..model, game: Game(restored), showing: Challenge }, "Undone. Month ${prev.month.to_str()}, balance ${money(prev.balance)}, score ${prev.score.to_str()}.")
+            # Undo is not a free probe: each one costs 25 points on
+            # top of whatever the restored entry already carries
+            # (including a hint deduction), so pay-see-undo cycles
+            # and undoing a loss both leave a mark on the score.
+            restored_score = if prev.score > 25 { prev.score - 25 } else { 0 }
+            restored = { ..game, balance: prev.balance, month: prev.month, interest: prev.interest, paid: prev.paid, score: restored_score, banked: prev.banked, status: prev.status, history: List.drop_first(game.history, 1) }
+            Commands.succeed({ ..model, game: Game(restored), showing: Challenge }, "Undone (-25). Month ${prev.month.to_str()}, balance ${money(prev.balance)}, score ${restored_score.to_str()}.")
         }
     }
 }
@@ -939,7 +985,11 @@ snapshot = |model| {
         Game(game) if game.hints > 0 => ["hints ${game.hints.to_str()}"]
         _ => []
     }
-    Str.join_with(List.concat(List.concat(List.concat(["loan-debt-amortizer 1", loan_line, "budget ${model.budget.to_str()}", start_line, showing_line, ok_line, "message ${model.message}"], debt_lines), game_lines), List.concat(seed_lines, hint_lines)), "\n")
+    retry_lines = match model.game {
+        Game(game) if game.retries > 0 => ["retries ${game.retries.to_str()}"]
+        _ => []
+    }
+    Str.join_with(List.concat(List.concat(List.concat(["loan-debt-amortizer 1", loan_line, "budget ${model.budget.to_str()}", start_line, showing_line, ok_line, "message ${model.message}"], debt_lines), game_lines), List.concat(List.concat(seed_lines, hint_lines), retry_lines)), "\n")
 }
 
 restore : Str -> Model
@@ -977,6 +1027,7 @@ restore = |text| {
             prev_texts = List.keep_if(rest, |line| Str.starts_with(line, "prev "))
             seed_texts = List.keep_if(rest, |line| Str.starts_with(line, "seed "))
             hint_texts = List.keep_if(rest, |line| Str.starts_with(line, "hints "))
+            retry_texts = List.keep_if(rest, |line| Str.starts_with(line, "retries "))
             seed = match seed_texts {
                 [] => Ok(0)
                 [line] => match Str.split_on(line, " ") {
@@ -999,6 +1050,17 @@ restore = |text| {
                 }
                 _ => Err(Invalid)
             }
+            retries = match retry_texts {
+                [] => Ok(0)
+                [line] => match Str.split_on(line, " ") {
+                    ["retries", n] => match number(n) {
+                        Ok(v) if v >= 1 and v <= 999 => Ok(v)
+                        _ => Err(Invalid)
+                    }
+                    _ => Err(Invalid)
+                }
+                _ => Err(Invalid)
+            }
             debts = List.fold(debt_texts, Ok([]), |acc, line| match (acc, debt_of(line)) {
                 (Ok(found), Ok(entry)) => Ok(List.append(found, entry))
                 _ => Err(Invalid)
@@ -1007,16 +1069,16 @@ restore = |text| {
                 (Ok(found), Ok(entry)) => Ok(List.append(found, entry))
                 _ => Err(Invalid)
             })
-            game = match (game_texts, history, seed, hints) {
-                ([], Ok([]), Ok(_), Ok(0)) => Ok(NoGame)
-                ([line], Ok(entries), Ok(seed_value), Ok(hint_count)) => match game_from(line, entries, seed_value, hint_count) {
+            game = match (game_texts, history, seed, hints, retries) {
+                ([], Ok([]), Ok(_), Ok(0), Ok(0)) => Ok(NoGame)
+                ([line], Ok(entries), Ok(seed_value), Ok(hint_count), Ok(retry_count)) => match game_from(line, entries, seed_value, hint_count, retry_count) {
                     Ok(entry) => Ok(Game(entry))
                     Err(e) => Err(e)
                 }
                 _ => Err(Invalid)
             }
             match (loan, budget, start, showing, debts, game, seed) {
-                (Ok(l), Ok(b), Ok(s), Ok(v), Ok(list), Ok(g), Ok(seed_value)) if Str.starts_with(message_line, "message ") and (ok_line == "ok 1" or ok_line == "ok 0") and List.len(list) <= max_debts and !duplicate_names(list) and List.len(rest) == List.len(debt_texts) + List.len(game_texts) + List.len(prev_texts) + List.len(seed_texts) + List.len(hint_texts) and (v != Challenge or g != NoGame) => Ok({ loan: l, budget: b, start: s, showing: v, debts: list, game: g, seed: seed_value, ok: ok_line == "ok 1", message: Str.from_utf8_lossy(List.drop_first(Str.to_utf8(message_line), 8)) })
+                (Ok(l), Ok(b), Ok(s), Ok(v), Ok(list), Ok(g), Ok(seed_value)) if Str.starts_with(message_line, "message ") and (ok_line == "ok 1" or ok_line == "ok 0") and List.len(list) <= max_debts and !duplicate_names(list) and List.len(rest) == List.len(debt_texts) + List.len(game_texts) + List.len(prev_texts) + List.len(seed_texts) + List.len(hint_texts) + List.len(retry_texts) and (v != Challenge or g != NoGame) => Ok({ loan: l, budget: b, start: s, showing: v, debts: list, game: g, seed: seed_value, ok: ok_line == "ok 1", message: Str.from_utf8_lossy(List.drop_first(Str.to_utf8(message_line), 8)) })
                 _ => Err(Invalid)
             }
         }
@@ -1083,18 +1145,23 @@ at : List(U64), U64 -> U64
 at = |numbers, index| List.get(numbers, index) ?? 0
 
 ## A restored game must be one play can reach: its rate, budget,
-## deadline and cap are exactly the seeded level's, its balance,
-## paid, score and banked are within what that level can produce,
+## deadline and cap are exactly the seeded level's, the accounting
+## identity (starting balance + interest = balance + paid) holds
+## for the game and every history entry, interest is at least what
+## paying the full budget every month would have charged, the
+## score is no more than the deductions and bonuses allow, every
+## history entry carries the banked score play would have left it,
 ## and its history is no longer than its months plus its hints.
 ## Anything else is forged or corrupt and the snapshot is rejected.
-game_from : Str, List(Prev), U64, U64 -> Try(Game, [Invalid])
-game_from = |line, history, seed, hints| {
+game_from : Str, List(Prev), U64, U64, U64 -> Try(Game, [Invalid])
+game_from = |line, history, seed, hints, retries| {
     fields = Str.split_on(line, " ")
     match (numbers_of(List.drop_first(List.take_first(fields, 12), 1)), status_from(List.last(fields) ?? "")) {
         (Ok(n), Ok(status)) if List.len(fields) == 13 and at(n, 0) >= 1 and at(n, 0) <= 999 => {
-            template = new_game(at(n, 0), 0, seed, hints)
-            if at(n, 2) == template.rate and at(n, 3) == template.budget and at(n, 4) == template.deadline and at(n, 5) == template.cap and at(n, 1) <= template.balance + template.cap + 10000 and at(n, 6) <= at(n, 4) and at(n, 7) <= template.cap + 10000 and at(n, 8) <= template.budget * at(n, 6) and score_plausible(status, at(n, 0), at(n, 5), at(n, 9)) and at(n, 10) <= at(n, 0) * (start_score(at(n, 0)) + 600) and (status != Won or at(n, 10) >= at(n, 9)) and List.len(history) <= at(n, 6) + hints + 2 and status_consistent(status, at(n, 1), at(n, 4), at(n, 5), at(n, 6), at(n, 7)) and List.all(history, |prev| prev.balance >= 1 and prev.balance <= template.balance + template.cap + 10000 and prev.month < at(n, 4) and prev.month <= at(n, 6) and prev.interest <= at(n, 5) and prev.paid <= template.budget * prev.month and prev.score <= start_score(at(n, 0)) and prev.banked <= at(n, 10)) {
-                Ok({ level: at(n, 0), balance: at(n, 1), rate: at(n, 2), budget: at(n, 3), deadline: at(n, 4), cap: at(n, 5), month: at(n, 6), interest: at(n, 7), paid: at(n, 8), score: at(n, 9), banked: at(n, 10), status, hints, history })
+            template = new_game(at(n, 0), 0, seed, hints, retries)
+            banked_before = if status == Won and at(n, 10) >= at(n, 9) { at(n, 10) - at(n, 9) } else { at(n, 10) }
+            if at(n, 2) == template.rate and at(n, 3) == template.budget and at(n, 4) == template.deadline and at(n, 5) == template.cap and template.balance + at(n, 7) == at(n, 1) + at(n, 8) and at(n, 6) <= at(n, 4) and at(n, 8) >= at(n, 6) and at(n, 8) <= template.budget * at(n, 6) and at(n, 7) >= min_interest(template, if status == Won { at(n, 6) - 1 } else { at(n, 6) }) and score_plausible(status, at(n, 0), at(n, 4), at(n, 5), at(n, 6), at(n, 7), hints, retries, at(n, 9)) and at(n, 10) <= at(n, 0) * (start_score(at(n, 0)) + 600) and (status != Won or at(n, 10) >= at(n, 9)) and List.len(history) <= at(n, 6) + hints and status_consistent(status, at(n, 1), at(n, 4), at(n, 5), at(n, 6), at(n, 7)) and List.all(history, |prev| prev.balance >= 1 and template.balance + prev.interest == prev.balance + prev.paid and prev.month < at(n, 4) and prev.month <= at(n, 6) and prev.interest <= at(n, 5) and prev.interest >= min_interest(template, prev.month) and prev.paid >= prev.month and prev.paid <= template.budget * prev.month and prev.score <= score_ceiling(at(n, 0), prev.month, prev.interest, 0, retries) and prev.banked == banked_before) {
+                Ok({ level: at(n, 0), balance: at(n, 1), rate: at(n, 2), budget: at(n, 3), deadline: at(n, 4), cap: at(n, 5), month: at(n, 6), interest: at(n, 7), paid: at(n, 8), score: at(n, 9), banked: at(n, 10), status, hints, retries, history })
             } else {
                 Err(Invalid)
             }
@@ -1103,12 +1170,43 @@ game_from = |line, history, seed, hints| {
     }
 }
 
-## Playing scores only fall from the start; a win adds at most the
-## month and interest bonuses; a loss zeroes the score.
-score_plausible : GameStatus, U64, U64, U64 -> Bool
-score_plausible = |status, level, cap, score| match status {
-    Playing => score <= start_score(level)
-    Won => score <= start_score(level) + 500 + cap // 20
+## The least interest `months` months of a level can charge: paying
+## the full budget every month, which no payment can beat.
+min_interest : Game, U64 -> U64
+min_interest = |template, months| min_interest_from(template.balance, template.rate, template.budget, months)
+
+min_interest_from : U64, U64, U64, U64 -> U64
+min_interest_from = |balance, rate, budget, months| {
+    if months == 0 or balance == 0 {
+        0
+    } else {
+        charge = interest_on(balance, rate)
+        owed = balance + charge
+        paid = lesser(budget, owed)
+        charge + min_interest_from(owed - paid, rate, budget, months - 1)
+    }
+}
+
+## The most score a level can still hold after `month` months
+## charging `interest` in total: the fresh score (after hint and
+## retry debt) less the least the month and interest deductions
+## can have taken. Overpayment and undo deductions only lower it
+## further, and the floor at 0 only raises it to 0.
+score_ceiling : U64, U64, U64, U64, U64 -> U64
+score_ceiling = |level, month, interest, hints, retries| {
+    fresh = fresh_score(level, hints, retries)
+    interest_part = if interest > 19 * month { (interest - 19 * month) // 20 } else { 0 }
+    deductions = 25 * month + interest_part
+    if fresh > deductions { fresh - deductions } else { 0 }
+}
+
+## Playing scores only fall from the fresh score; a win adds at
+## most the month and interest bonuses on top of what is left; a
+## loss zeroes the score.
+score_plausible : GameStatus, U64, U64, U64, U64, U64, U64, U64, U64 -> Bool
+score_plausible = |status, level, deadline, cap, month, interest, hints, retries, score| match status {
+    Playing => score <= score_ceiling(level, month, interest, hints, retries)
+    Won => interest <= cap and score <= score_ceiling(level, month, interest, hints, retries) + (deadline - month) * 50 + (cap - interest) // 5
     Lost => score == 0
 }
 
@@ -1212,28 +1310,30 @@ expect restore("loan-debt-amortizer 1\nloan none\nbudget 0\nstart none\nview deb
 # Challenge mode: level 1 is $600 at 12% APR, $150 a month for 6 months,
 # at most $30 interest, starting score 1000.
 expect lines(update(init(0), 1, "challenge")) == [
-    "CHALLENGE level 1  Score 1000  Grade S  Banked 0  Total 1000",
+    "CHALLENGE level 1  Score 1000  Grade -  Banked 0  Total 1000",
     "GOAL: debt-free in 6 months, interest at most $30.00; pay up to $150.00 a month",
     "DANGER: none yet; interest $0.00 of the $30.00 cap, 6 months left.",
     "Balance $600.00 at 12% APR; budget $150.00 a month",
     "Month 0 of 6; interest $0.00 of $30.00; paid $0.00; hints used 0 of 2",
     "Playing: 6 months left to clear $600.00.",
-    "pay <amount> or pay max each month; hint -50 then -100 (2 max); undo; restart; next after a win",
+    "pay <amount> or pay max each month (overpaying the needed amount costs points); hint -50 then -100 (2 max); undo -25; restart -50 a retry; next after a win",
 ]
 expect update(init(0), 1, "challenge").message == "Level 1: clear $600.00 at 12% APR in 6 months, interest at most $30.00. Pay up to $150.00 a month; score 1000."
 expect Str.contains(view(init(0)), "Buttons: [challenge] [example] [help] [reset]")
 expect List.contains(panel(update(init(0), 1, "challenge")).lines, "Buttons: [pay max] [hint] [restart] [help]")
 
 # Paying the full budget clears level 1 in 5 months: interest $15.46,
-# score 1000 - 200 for the months and their interest + 172 bonus = 972.
+# but overpaying the needed amount costs 2 points per $1 over, so
+# score 1000 - 747 for the months, interest and overpayment + 340
+# bonus = 593, grade C. Pay max wins; it no longer grades S.
 expect {
     won = enter(init(0), ["challenge", "pay 150", "pay 150", "pay 150", "pay 150", "pay 150"])
     match won.game {
-        Game(game) => game.status == Won and game.month == 5 and game.balance == 0 and game.interest == 1546 and game.paid == 61546 and game.score == 972 and game.banked == 972
+        Game(game) => game.status == Won and game.month == 5 and game.balance == 0 and game.interest == 1546 and game.paid == 61546 and game.score == 593 and game.banked == 593
         NoGame => Bool.False
     }
 }
-expect enter(init(0), ["challenge", "pay 150", "pay 150", "pay 150", "pay 150", "pay 150"]).message == "WIN! Debt-free in 5 months, interest $15.46. Score 972 (grade S) banked; total 972. Enter next for level 2."
+expect enter(init(0), ["challenge", "pay 150", "pay 150", "pay 150", "pay 150", "pay 150"]).message == "WIN! Debt-free in 5 months, interest $15.46. Score 593 (grade C) banked; total 593. Enter next for level 2."
 
 # Paying $100 a month runs out of deadline with $21.71 still owed; the
 # month before, the last-chance warning flags it without naming
@@ -1249,19 +1349,19 @@ expect {
 expect enter(init(0), ["challenge", "pay 100", "pay 100", "pay 100", "pay 100", "pay 100", "pay 100"]).message == "LOSE: $21.71 left after 6 months. Enter challenge to retry level 1, or undo. Grade F."
 
 # Next after a win escalates to $700 at 15% APR on $175 a month with a
-# $45 cap, keeping the 972 banked; challenge after a win does the same
+# $45 cap, keeping the 593 banked; challenge after a win does the same
 # rather than farming level 1, and next before a win is refused.
 expect {
     level2 = enter(init(0), ["challenge", "pay 150", "pay 150", "pay 150", "pay 150", "pay 150", "next"])
     match level2.game {
-        Game(game) => game.level == 2 and game.balance == 70000 and game.rate == 15000 and game.budget == 17500 and game.cap == 4500 and game.score == 1100 and game.banked == 972 and game.status == Playing
+        Game(game) => game.level == 2 and game.balance == 70000 and game.rate == 15000 and game.budget == 17500 and game.cap == 4500 and game.score == 1100 and game.banked == 593 and game.status == Playing
         NoGame => Bool.False
     }
 }
 expect {
     again = enter(init(0), ["challenge", "pay 150", "pay 150", "pay 150", "pay 150", "pay 150", "challenge"])
     match again.game {
-        Game(game) => game.level == 2 and game.banked == 972
+        Game(game) => game.level == 2 and game.banked == 593
         NoGame => Bool.False
     }
 }
@@ -1269,27 +1369,28 @@ expect !update(update(init(0), 1, "challenge"), 1, "next").ok
 
 # A hint costs 50 points and names the smallest clearing payment
 # (which the status line no longer gives away free); undo does not
-# refund it, and undo after a loss revives the month before.
-expect enter(init(0), ["challenge", "hint"]).message == "Hint (-50, score 950, 1 left): pay at least $103.53 a month for 6 months to clear it; $150.00 saves most interest."
+# refund it and costs 25 more, and undo after a loss revives the
+# month before at the same 25-point cost.
+expect enter(init(0), ["challenge", "hint"]).message == "Hint (-50, score 950, 1 left): pay at least $103.53 a month for 6 months to clear it; paying more clears sooner but costs 2 points per $1 over that amount."
 expect {
     hinted = enter(init(0), ["challenge", "hint"])
     undone = update(hinted, 1, "undo")
     match (hinted.game, undone.game) {
-        (Game(before), Game(after)) => before.score == 950 and after.score == 950 and after.month == 0 and after.balance == 60000
+        (Game(before), Game(after)) => before.score == 950 and after.score == 925 and after.month == 0 and after.balance == 60000
         _ => Bool.False
     }
 }
 expect {
     revived = enter(init(0), ["challenge", "pay 100", "pay 100", "pay 100", "pay 100", "pay 100", "pay 100", "undo"])
     match revived.game {
-        Game(game) => game.status == Playing and game.month == 5 and game.balance == 12050 and game.score == 775
+        Game(game) => game.status == Playing and game.month == 5 and game.balance == 12050 and game.score == 750
         NoGame => Bool.False
     }
 }
 expect {
     retried = enter(init(0), ["challenge", "pay 100", "pay 100", "pay 100", "pay 100", "pay 100", "pay 100", "challenge"])
     match retried.game {
-        Game(game) => game.level == 1 and game.status == Playing and game.balance == 60000 and game.score == 1000 and game.banked == 0
+        Game(game) => game.level == 1 and game.status == Playing and game.balance == 60000 and game.score == 950 and game.banked == 0 and game.retries == 1
         NoGame => Bool.False
     }
 }
@@ -1306,7 +1407,7 @@ expect List.all(["pay 150", "hint", "undo", "next"], |command| !update(init(0), 
 expect {
     aliased = enter(init(0), ["play", "payment 150", "tip", "back"])
     match aliased.game {
-        Game(game) => game.month == 1 and game.balance == 45600 and game.score == 895
+        Game(game) => game.month == 1 and game.balance == 45600 and game.score == 778
         NoGame => Bool.False
     }
 }
@@ -1318,7 +1419,7 @@ expect {
     mixed = enter(init(0), ["challenge", "pay 150", "loan 600 12% 6"])
     resumed = update(mixed, 1, "challenge")
     match resumed.game {
-        Game(game) => !mixed.ok and Str.contains(mixed.message, "calculator is locked") and mixed.loan == NoLoan and resumed.showing == Challenge and game.month == 1 and game.balance == 45600 and game.score == 945
+        Game(game) => !mixed.ok and Str.contains(mixed.message, "calculator is locked") and mixed.loan == NoLoan and resumed.showing == Challenge and game.month == 1 and game.balance == 45600 and game.score == 853
         NoGame => Bool.False
     }
 }
@@ -1343,7 +1444,7 @@ expect {
     buttons_won = enter(init(0), ["challenge", "pay max", "pay max", "pay max", "pay max", "pay max"])
     typed_won = enter(init(0), ["Challenge", "PAY MAX", "Pay Max", "pay max", "pay max", "pay max"])
     match (buttons_won.game, typed_won.game) {
-        (Game(a), Game(b)) => a.status == Won and b.status == Won and a.banked == 972 and b.banked == 972
+        (Game(a), Game(b)) => a.status == Won and b.status == Won and a.banked == 593 and b.banked == 593
         _ => Bool.False
     }
 }
@@ -1356,7 +1457,7 @@ expect {
     resumed = enter(init(0), ["challenge", "pay 150", "challenge"])
     restarted = update(resumed, 1, "restart")
     match (resumed.game, restarted.game) {
-        (Game(a), Game(b)) => a.month == 1 and a.balance == 45600 and b.month == 0 and b.balance == 60000 and b.score == 1000
+        (Game(a), Game(b)) => a.month == 1 and a.balance == 45600 and b.month == 0 and b.balance == 60000 and b.score == 950 and b.retries == 1
         _ => Bool.False
     }
 }
@@ -1364,7 +1465,7 @@ expect {
     won = enter(init(0), ["challenge", "pay max", "pay max", "pay max", "pay max", "pay max"])
     refused = update(won, 1, "restart")
     match refused.game {
-        Game(game) => !refused.ok and game.status == Won and game.banked == 972
+        Game(game) => !refused.ok and game.status == Won and game.banked == 593
         NoGame => Bool.False
     }
 }
@@ -1376,18 +1477,19 @@ expect Str.contains(Str.join_with(lines(enter(init(0), ["challenge", "pay 100", 
 
 # Escalation: winning levels 1 and 2 with pay max reaches level 3,
 # where the budget ($197) and cap ($59) have grown more slowly than
-# the $800 balance; pay max still wins it, banking 3199 in total.
+# the $800 balance; pay max still wins it (poor grade each time),
+# banking 2134 in total.
 expect {
     level3 = enter(init(0), ["challenge", "pay max", "pay max", "pay max", "pay max", "pay max", "next", "pay max", "pay max", "pay max", "pay max", "pay max", "next"])
     match level3.game {
-        Game(game) => game.level == 3 and game.balance == 80000 and game.rate == 18000 and game.budget == 19700 and game.cap == 5900 and game.score == 1200 and game.banked == 2047 and game.status == Playing
+        Game(game) => game.level == 3 and game.balance == 80000 and game.rate == 18000 and game.budget == 19700 and game.cap == 5900 and game.score == 1200 and game.banked == 1319 and game.status == Playing
         NoGame => Bool.False
     }
 }
 expect {
     level3_won = enter(init(0), ["challenge", "pay max", "pay max", "pay max", "pay max", "pay max", "next", "pay max", "pay max", "pay max", "pay max", "pay max", "next", "pay max", "pay max", "pay max", "pay max", "pay max"])
     match level3_won.game {
-        Game(game) => game.level == 3 and game.status == Won and game.month == 5 and game.interest == 3184 and game.score == 1152 and game.banked == 3199
+        Game(game) => game.level == 3 and game.status == Won and game.month == 5 and game.interest == 3184 and game.score == 815 and game.banked == 2134
         NoGame => Bool.False
     }
 }
@@ -1428,7 +1530,7 @@ expect {
 expect {
     restarted = enter(init(0), ["challenge", "hint", "restart"])
     match restarted.game {
-        Game(game) => game.hints == 1 and game.score == 950 and game.month == 0 and game.balance == 60000
+        Game(game) => game.hints == 1 and game.retries == 1 and game.score == 900 and game.month == 0 and game.balance == 60000
         NoGame => Bool.False
     }
 }
@@ -1439,7 +1541,7 @@ expect List.all(["frobnicate", "loan 1000 12%", "debt card 5000", "budget", "dro
     before = enter(init(0), ["challenge", "pay 150"])
     after_state = update(before, 1, command)
     match after_state.game {
-        Game(game) => !after_state.ok and game.month == 1 and game.balance == 45600 and game.score == 945 and (Str.contains(after_state.message, "Nothing changed") or Str.contains(after_state.message, "nothing changed"))
+        Game(game) => !after_state.ok and game.month == 1 and game.balance == 45600 and game.score == 853 and (Str.contains(after_state.message, "Nothing changed") or Str.contains(after_state.message, "nothing changed"))
         NoGame => Bool.False
     }
 })
@@ -1457,12 +1559,12 @@ expect {
     won = enter(init(0), ["challenge", "pay max", "pay max", "pay max", "pay max", "pay max"])
     refused = update(won, 1, "undo")
     match refused.game {
-        Game(game) => !refused.ok and game.status == Won and game.banked == 972
+        Game(game) => !refused.ok and game.status == Won and game.banked == 593
         NoGame => Bool.False
     }
 }
 
-# The seed picks the variant (seed 1 owes $650 at 13% on $160) and
+# The seed picks the variant step (seed 1 owes $650 at 13% on $160) and
 # pay max still wins it; reset clears the challenge and rotates
 # the seed to the next variant, restart preserves the setup.
 expect {
@@ -1485,3 +1587,66 @@ expect {
 }
 expect restore("loan-debt-amortizer 1\nloan none\nbudget 0\nstart none\nview challenge\nok 1\nmessage hi\ngame 1 60000 12000 999999 6 3000 0 0 0 1000 0 playing") == init(0)
 expect restore("loan-debt-amortizer 1\nloan none\nbudget 0\nstart none\nview challenge\nok 1\nmessage hi\ngame 1 60000 12000 15000 6 3000 0 0 0 99999 0 playing") == init(0)
+
+# Third pass: paying the hint's needed amount (not pay max) is the
+# S line: six payments of $103.53 clear level 1 in 6 months with
+# $21.16 interest, score 921 grade S banked.
+expect {
+    precise = enter(init(0), ["challenge", "pay 103.53", "pay 103.53", "pay 103.53", "pay 103.53", "pay 103.53", "pay 103.53"])
+    match precise.game {
+        Game(game) => game.status == Won and game.month == 6 and game.interest == 2116 and game.score == 921 and game.banked == 921 and grade_of(game) == "S"
+        NoGame => Bool.False
+    }
+}
+
+# Losing does not unlock the calculator or the example for the
+# retry of the same level (that was a free oracle for the exact
+# clearing payment); both refusals change nothing.
+expect List.all(["loan 600 12% 6", "example", "debts", "schedule"], |command| {
+    lost = enter(init(0), ["challenge", "pay 100", "pay 100", "pay 100", "pay 100", "pay 100", "pay 100"])
+    after_state = update(lost, 1, command)
+    match after_state.game {
+        Game(game) => !after_state.ok and game.status == Lost and game.balance == 2171 and after_state.loan == NoLoan and List.is_empty(after_state.debts)
+        NoGame => Bool.False
+    }
+})
+
+# Kit-intercepted words with junk after them never act: reset junk
+# keeps the level and its score, help/example junk change nothing.
+expect List.all(["reset junk", "help please", "example now", "Reset  junk"], |command| {
+    before = enter(init(0), ["challenge", "pay 150"])
+    after_state = update(before, 1, command)
+    match after_state.game {
+        Game(game) => !after_state.ok and game.month == 1 and game.balance == 45600 and game.score == 853 and List.is_empty(after_state.debts)
+        NoGame => Bool.False
+    }
+})
+
+# Retries accumulate: restart after restart docks 50 a time on top
+# of any hint debt, and the retry count round-trips a snapshot
+# (the additive retries line is omitted while it is 0).
+expect {
+    twice = enter(init(0), ["challenge", "restart", "restart"])
+    match twice.game {
+        Game(game) => game.retries == 2 and game.score == 900 and restore(snapshot(twice)) == twice
+        NoGame => Bool.False
+    }
+}
+expect !Str.contains(snapshot(update(init(0), 1, "challenge")), "retries")
+
+# The seed step moves with the seed and the level: seed 2 level 1
+# is step 6 ($900 at 18% on $210, $60 cap), a different level from
+# both seed 0 and seed 1, and pay max still wins it.
+expect {
+    seeded = enter(init(2), ["challenge", "pay max", "pay max", "pay max", "pay max", "pay max"])
+    match seeded.game {
+        Game(game) => game.status == Won and game.rate == 18000 and game.budget == 21000 and game.cap == 6000 and game.banked > 0
+        NoGame => Bool.False
+    }
+}
+
+# Forged snapshots that break the accounting identity or invent
+# banked history are rejected whole: a 1-cent balance at month 0,
+# and a history entry carrying banked points play never left it.
+expect restore("loan-debt-amortizer 1\nloan none\nbudget 0\nstart none\nview challenge\nok 1\nmessage hi\ngame 1 1 12000 15000 6 3000 0 0 0 1000 0 playing") == init(0)
+expect restore("loan-debt-amortizer 1\nloan none\nbudget 0\nstart none\nview challenge\nok 1\nmessage hi\ngame 1 45600 12000 15000 6 3000 1 600 15000 853 0 playing\nprev 60000 0 0 0 1000 500 playing") == init(0)

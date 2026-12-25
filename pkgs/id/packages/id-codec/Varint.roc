@@ -1,3 +1,9 @@
+# ABI scope: pure Roc varint codec module (`Varint`) in `pkgs/id/packages/id-codec`.
+# Operates strictly on in-memory `List(U8)` buffers; outside the Wasm32 guest FFI
+# boundaries in `../../examples/roc-world/ABI.md` (Plaza ABI v1),
+# `../../examples/roc-web-wasm/ABI.md` (Web Wasm ABI v1), and
+# `../../examples/roc-stdio/platform.roc`; defines no direct FFI or host shims.
+
 ## Canonical unsigned base-128 integers for bounded in-memory byte buffers.
 Varint := {}.{
     Decoded := { value : U64, consumed : U64 }.{}
