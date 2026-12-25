@@ -66,7 +66,7 @@ shrine_target : U64
 shrine_target = 3
 
 help_text : Str
-help_text = "move q1,r1 q2,r2 | attack q1,r1 q2,r2 | end | bot | reset"
+help_text = "move q1,r1 q2,r2 | attack q1,r1 q2,r2 | end | hint | auto | bot | next | reset"
 
 init : U64 -> Model
 init = |seed| {
@@ -109,6 +109,8 @@ update = |model, pid, raw| {
             lower = RocText.lowercase(trimmed)
             if lower == "reset" or lower == "restart" {
                 init(model.seed)
+            } else if (lower == "next" or lower == "n") and model.outcome != "in_progress" {
+                { ..init(model.seed + 1), bot_enabled: model.bot_enabled }
             } else if model.outcome != "in_progress" {
                 { ..model, message: "Match finished (${model.outcome}). Send reset for a new game." }
             } else {
@@ -131,6 +133,11 @@ apply_parts = |model, parts| match parts {
     }
     ["end"] => finish_turn(model, Bool.True, Bool.True)
     ["pass"] => finish_turn(model, Bool.True, Bool.True)
+    ["e"] => finish_turn(model, Bool.True, Bool.True)
+    ["hint"] => hint_command(model)
+    ["h"] => hint_command(model)
+    ["auto"] => auto_command(model)
+    ["solo"] => apply_parts(model, ["bot"])
     ["bot"] => {
         enabled = !model.bot_enabled
         toggled = {
@@ -440,6 +447,47 @@ run_bot_turn = |model| {
     }
 }
 
+## Live score: 10 per remaining HP, 25 per living unit, 15 per shrine round.
+score_side : Model, Str -> U64
+score_side = |m, side|
+    side_hp(m.units, side) * 10
+        + List.len(side_units(m.units, side)) * 25
+        + (if m.shrine_holder == side { m.shrine_hold * 15 } else { 0 })
+
+## Hint names the bot's best action for the side to act without playing it.
+hint_command : Model -> Model
+hint_command = |model| {
+    ids = List.map(side_units(model.units, model.turn), |u| u.id)
+    suggestion = List.fold(ids, "", |acc, id|
+        if acc != "" {
+            acc
+        } else {
+            match List.find_first(model.units, |u| u.id == id and u.hp > 0) {
+                Err(_) => acc
+                Ok(u) => match best_attack_for(model, u) {
+                    Ok(target) => if u.attacked { "" } else { "attack ${fmt_hex(unit_hex(u))} ${fmt_hex(target)}" }
+                    Err(_) => match best_move_for(model, u) {
+                        Ok(dest) => if u.moved { "" } else { "move ${fmt_hex(unit_hex(u))} ${fmt_hex(dest)}" }
+                        Err(_) => ""
+                    }
+                }
+            }
+        })
+    text = if suggestion == "" { "end" } else { suggestion }
+    { ..model, message: "Hint for Side ${model.turn}: ${text}", history: List.append(model.history, "hint") }
+}
+
+## Auto lets the bot play the current side's whole turn (solo convenience).
+auto_command : Model -> Model
+auto_command = |model| {
+    played = run_bot_turn({ ..model, history: List.append(model.history, "auto") })
+    if played.bot_enabled and played.turn == "B" and played.outcome == "in_progress" {
+        run_bot_turn(played)
+    } else {
+        played
+    }
+}
+
 cell_glyph : Model, Hex -> Str
 cell_glyph = |m, h| match unit_at(m.units, h) {
     Ok(u) => u.id
@@ -485,12 +533,23 @@ view = |m| {
     rows = List.map([-3, -2, -1, 0, 1, 2, 3], |r| render_row(m, r))
     header = "HEX TACTICS  seed=${m.seed.to_str()}  round=${m.round.to_str()}/${max_rounds.to_str()}  turn=${m.turn}  ${shrine_s}  [${mode_s}]"
     outcome_s = if m.outcome == "in_progress" { "" } else { "  WINNER: ${m.outcome}" }
+    danger = if m.outcome == "in_progress" and m.shrine_hold + 1 >= shrine_target and m.shrine_holder != "" {
+        "DANGER: Side ${m.shrine_holder} wins next round if it keeps the shrine."
+    } else if m.outcome == "in_progress" and m.round + 2 >= max_rounds {
+        "DANGER: round cap near; remaining HP decides."
+    } else if List.any(living_units(m), |u| u.hp == 1) {
+        "DANGER: a unit is at 1 HP."
+    } else {
+        ""
+    }
     Str.join_with(List.join([
         ["${header}${outcome_s}"],
+        ["Goal: eliminate the rival squad or hold the shrine ${shrine_target.to_str()} rounds.  Score A ${score_side(m, "A").to_str()}  B ${score_side(m, "B").to_str()}"],
         rows,
         [roster_line(m.units, "A"), roster_line(m.units, "B")],
         ["Legend: S=shrine H=hill F=forest .=plain  i=infantry a=archer r=rider"],
-        [m.message, help_text],
+        if danger == "" { [] } else { [danger] },
+        [m.message, "[End] [Hint] [Auto] [Bot] [Next] [Reset]", help_text],
     ]), "\n")
 }
 
@@ -588,6 +647,8 @@ records = |m| {
         "\"bot_enabled\":${if m.bot_enabled { "true" } else { "false" }}",
         "\"outcome\":${Line.json_quote(m.outcome)}",
         "\"hp_a\":${side_hp(m.units, "A").to_str()}",
+        "\"score_a\":${score_side(m, "A").to_str()}",
+        "\"score_b\":${score_side(m, "B").to_str()}",
         "\"hp_b\":${side_hp(m.units, "B").to_str()}",
         "\"history_length\":${List.len(m.history).to_str()}",
         "\"state_hash\":${Line.json_quote(hash_s)}",
@@ -715,3 +776,21 @@ expect {
         and Str.contains(rec, "instances/hex-tactics/graph-proposal.json")
         and !List.any(Str.to_utf8(view(init(4))), |b| b == 27)
 }
+
+# Hint/auto/score/buttons/next (lane SP).
+expect {
+    hinted = update(init(4), 1, "hint")
+    Str.contains(hinted.message, "Hint for Side A:") and hinted.units == init(4).units
+        and restore(snapshot(hinted)) == hinted
+}
+expect {
+    autoed = update(init(4), 1, "auto")
+    autoed.turn == "B" and restore(snapshot(autoed)) == autoed
+}
+expect score_side(init(4), "A") == 175 and Str.contains(view(init(4)), "[Hint]")
+expect {
+    won = play_cmds(4, ["move 1,1 0,0", "end", "end", "end", "end", "end", "end"])
+    nxt = update(won, 1, "next")
+    won.outcome == "A" and nxt.seed == 5 and nxt.outcome == "in_progress" and nxt.round == 1
+}
+expect update(init(4), 1, "solo").bot_enabled
