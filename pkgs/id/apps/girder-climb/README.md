@@ -32,6 +32,6 @@ roc check pkgs/id/apps/girder-climb/game/main.roc
 roc check pkgs/id/apps/girder-climb/program/main.roc
 roc check pkgs/id/apps/girder-climb/stdio/main.roc
 roc check pkgs/id/apps/girder-climb/web/main.roc
-roc test pkgs/id/apps/girder-climb/game/Game.roc
+roc test pkgs/id/apps/girder-climb/game/main.roc
 python3 -I pkgs/id/scripts/roc_app_ux_conformance.py --check
 ```

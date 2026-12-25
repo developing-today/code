@@ -76,6 +76,7 @@ Model : {
     jump_over_count : U64,
     lives : U64,
     score : U64,
+    best_score : U64,
     bonus : U64,
     bonus_tick : U64,
     hammer_ticks : U64,
@@ -87,6 +88,8 @@ Model : {
     ape_pound : U64,
     elev_a_y : I64,
     elev_b_y : I64,
+    elev_a_dir : I64,
+    elev_b_dir : I64,
     hazards : List(Hazard),
     hammers : List(Pos),
     pickups : List(Pickup),
@@ -147,6 +150,21 @@ max_fall_safe = 4
 
 hammer_duration : U64
 hammer_duration = 28
+
+max_loop : U64
+max_loop = 9999
+
+max_ticks : U64
+max_ticks = 1_000_000_000
+
+max_score : U64
+max_score = 1_000_000_000
+
+elev_min_y : I64
+elev_min_y = 6
+
+elev_max_y : I64
+elev_max_y = 20
 
 default_seed : U64
 default_seed = 2685821657736338717
@@ -639,9 +657,9 @@ stage_spawn = |st|
 stage_hammers : U64 -> List(Pos)
 stage_hammers = |st|
     if st == 1 { [{ x: 17, y: 16 }, { x: 3, y: 7 }] }
-    else if st == 2 { [{ x: 20, y: 15 }, { x: 8, y: 7 }] }
-    else if st == 3 { [{ x: 12, y: 14 }] }
-    else { [{ x: 13, y: 13 }, { x: 4, y: 8 }] }
+    else if st == 2 { [{ x: 20, y: 15 }, { x: 9, y: 7 }] }
+    else if st == 3 { [{ x: 11, y: 13 }] }
+    else { [{ x: 13, y: 13 }, { x: 13, y: 8 }] }
 
 stage_pickups : U64 -> List(Pickup)
 stage_pickups = |st|
@@ -712,6 +730,7 @@ start_stage = |seed, rng, st, loop, lives, score, ticks, cues, notice| {
         jump_over_count: 0,
         lives,
         score,
+        best_score: score,
         bonus: 5000,
         bonus_tick: 0,
         hammer_ticks: 0,
@@ -723,6 +742,8 @@ start_stage = |seed, rng, st, loop, lives, score, ticks, cues, notice| {
         ape_pound: 0,
         elev_a_y: 16,
         elev_b_y: 10,
+        elev_a_dir: -1,
+        elev_b_dir: 1,
         hazards: initial_hazards(st, loop),
         hammers: stage_hammers(st),
         pickups: stage_pickups(st),
@@ -948,10 +969,10 @@ move_spring : Hazard -> Option(Hazard)
 move_spring = |h| {
     nx = h.x + h.dir
     if nx >= 26 {
-        ny = h.y + 2
+        ny = h.y + 1
         if ny >= board_h { None } else { Some({ ..h, x: nx, y: ny, dir: 0, bounce: h.bounce + 1 }) }
     } else if h.dir == 0 {
-        ny = h.y + 2
+        ny = h.y + 1
         if ny >= board_h { None } else { Some({ ..h, y: ny, bounce: h.bounce + 1 }) }
     } else {
         nb = h.bounce + 1
@@ -1081,11 +1102,22 @@ step_ape = |m| {
 
 # --- collisions, pickups, rivets, jump-over scoring --------------------------
 
+add_score : Model, U64 -> { score : U64, best_score : U64 }
+add_score = |m, pts| {
+    capped = if m.score < max_score and max_score - m.score > pts {
+        m.score + pts
+    } else {
+        max_score
+    }
+    best = if capped > m.best_score { capped } else { m.best_score }
+    { score: capped, best_score: best }
+}
+
 check_pickups_and_hammers : Model -> Model
 check_pickups_and_hammers = |m| {
-    # Grab Iron Hammer within 1 tile (walk or jump up to it).
+    # Grab Iron Hammer on exact tile match so mandatory ladders/corridors never auto-grab.
     h_res = List.fold(m.hammers, { keep: [], picked: Bool.False }, |acc, hm|
-        if !acc.picked and abs_i64(m.px - hm.x) <= 1 and abs_i64(m.py - hm.y) <= 1 {
+        if !acc.picked and m.px == hm.x and m.py == hm.y {
             { keep: acc.keep, picked: Bool.True }
         } else {
             { ..acc, keep: List.append(acc.keep, hm) }
@@ -1114,10 +1146,12 @@ check_pickups_and_hammers = |m| {
         }
     )
     if p_res.gained > 0 {
+        sc = add_score(with_hammer, p_res.gained)
         {
             ..with_hammer,
             pickups: p_res.keep,
-            score: with_hammer.score + p_res.gained,
+            score: sc.score,
+            best_score: sc.best_score,
             cues: push_cue(push_cue(with_hammer.cues, "pickup"), "score"),
             notice: "Picked up ${p_res.label}! +${p_res.gained.to_str()}",
         }
@@ -1128,12 +1162,12 @@ check_pickups_and_hammers = |m| {
 
 check_rivets : Model -> Model
 check_rivets = |m|
-    if m.stage != 4 {
+    if m.stage != 4 or m.climbing or m.jump_ticks > 0 or !floor_under(m, m.px, m.py) {
         m
     } else {
         r_res = List.fold(m.rivets, { keep: [], knocked: 0 }, |acc, rv|
-            # Standing directly on top of a rivet (y == rv.y - 1) or jumping over its column knocks it loose.
-            if abs_i64(m.px - rv.x) == 0 and m.py >= rv.y - 2 and m.py <= rv.y {
+            # Only knock loose a rivet when grounded directly on its own tier (y == rv.y - 1).
+            if m.px == rv.x and m.py == rv.y - 1 {
                 { keep: acc.keep, knocked: acc.knocked + 1 }
             } else {
                 { ..acc, keep: List.append(acc.keep, rv) }
@@ -1143,18 +1177,22 @@ check_rivets = |m|
             m
         } else {
             pts = r_res.knocked * 200
+            sc = add_score(m, pts)
             left = List.len(r_res.keep)
             c1 = push_cue(push_cue(m.cues, "pickup"), "score")
             c2 = if left <= 2 and left > 0 { push_cue(c1, "boss") } else { c1 }
             {
                 ..m,
                 rivets: r_res.keep,
-                score: m.score + pts,
+                score: sc.score,
+                best_score: sc.best_score,
+                coyote_ticks: 2,
+                fall_start_y: m.py,
                 cues: c2,
                 notice: if left == 0 {
                     "All rivets pulled! Tower collapsing!"
                 } else {
-                    "Rivet knocked out! +${pts.to_str()} (${left.to_str()} left)"
+                    "Rivet knocked out! +${pts.to_str()} — step clear! (${left.to_str()} left)"
                 },
             }
         }
@@ -1186,12 +1224,14 @@ award_landing_jump_bonus = |m| {
         { ..m, hazards: cleared }
     } else {
         pts = if m.jump_over_count == 1 { 100 } else if m.jump_over_count == 2 { 300 } else { 500 }
+        sc = add_score(m, pts)
         c1 = push_cue(m.cues, "score")
         c2 = if m.jump_over_count >= 2 { push_cue(c1, "combo") } else { c1 }
         {
             ..m,
             hazards: cleared,
-            score: m.score + pts,
+            score: sc.score,
+            best_score: sc.best_score,
             jump_over_count: 0,
             cues: c2,
             notice: if m.jump_over_count >= 2 {
@@ -1254,13 +1294,15 @@ check_hazard_collisions = |m| {
         if res.smashed > 0 {
             next_combo = m.hammer_combo + res.smashed
             pts = if next_combo == 1 { 300 } else if next_combo == 2 { 500 } else { 800 }
+            sc = add_score(m, pts)
             c1 = push_cue(push_cue(m.cues, "hit"), "score")
             c2 = if next_combo >= 2 { push_cue(c1, "combo") } else { c1 }
             {
                 ..m,
                 hazards: res.keep,
                 hammer_combo: next_combo,
-                score: m.score + pts,
+                score: sc.score,
+                best_score: sc.best_score,
                 cues: c2,
                 notice: "SMASH x${next_combo.to_str()}! +${pts.to_str()}",
             }
@@ -1290,19 +1332,21 @@ check_stage_clear = |m|
     } else if m.stage == 4 {
         if List.is_empty(m.rivets) {
             clear_pts = 1000 * m.loop + m.bonus
+            sc = add_score(m, clear_pts)
             cues = push_cue(push_cue(push_cue(push_cue(m.cues, "boss"), "explosion"), "levelup"), "score")
-            next_loop = m.loop + 1
-            start_stage(
+            next_loop = if m.loop < max_loop { m.loop + 1 } else { max_loop }
+            next_m = start_stage(
                 m.seed,
                 m.rng,
                 1,
                 next_loop,
                 m.lives,
-                m.score + clear_pts,
+                sc.score,
                 m.ticks,
                 cues,
                 "Iron Ape defeated! +${clear_pts.to_str()} — Loop ${next_loop.to_str()}!",
             )
+            { ..next_m, best_score: sc.best_score }
         } else {
             m
         }
@@ -1310,19 +1354,21 @@ check_stage_clear = |m|
         # Reach the captive on the summit deck!
         if m.py == 1 and m.px >= 11 and m.px <= 16 {
             clear_pts = 500 * m.stage + m.bonus
+            sc = add_score(m, clear_pts)
             cues = push_cue(push_cue(m.cues, "levelup"), "score")
             next_stage = m.stage + 1
-            start_stage(
+            next_m = start_stage(
                 m.seed,
                 m.rng,
                 next_stage,
                 m.loop,
                 m.lives,
-                m.score + clear_pts,
+                sc.score,
                 m.ticks,
                 cues,
                 "Stage cleared! +${clear_pts.to_str()} — ${stage_title(next_stage)}!",
             )
+            { ..next_m, best_score: sc.best_score }
         } else {
             m
         }
@@ -1330,21 +1376,45 @@ check_stage_clear = |m|
 
 # --- main tick & update ------------------------------------------------------
 
+step_one_elevator : I64, I64 -> { y : I64, dir : I64 }
+step_one_elevator = |y, dir|
+    if y + dir < elev_min_y {
+        { y: elev_min_y + 1, dir: 1 }
+    } else if y + dir > elev_max_y {
+        { y: elev_max_y - 1, dir: -1 }
+    } else {
+        { y: y + dir, dir }
+    }
+
 step_elevators : Model -> Model
 step_elevators = |m|
     if m.stage != 3 or (m.ticks % 2 != 0) {
         m
     } else {
-        # Elevator A moves UP (20 -> 4), Elevator B moves DOWN (4 -> 20).
-        riding_a = on_elevator_a(m.stage, m.elev_a_y, m.px, m.py + 1)
-        riding_b = on_elevator_b(m.stage, m.elev_b_y, m.px, m.py + 1)
-        next_a = if m.elev_a_y <= 4 { 20 } else { m.elev_a_y - 1 }
-        next_b = if m.elev_b_y >= 20 { 4 } else { m.elev_b_y + 1 }
+        # Bounce smoothly between y=6 and y=20 (never overlapping the solid y=5 girder or wrapping).
+        riding_a = !m.climbing
+            and m.jump_ticks == 0
+            and on_elevator_a(m.stage, m.elev_a_y, m.px, m.py + 1)
+            and !has_girder(m.stage, m.px, m.py + 1, m.rivets)
+        riding_b = !m.climbing
+            and m.jump_ticks == 0
+            and on_elevator_b(m.stage, m.elev_b_y, m.px, m.py + 1)
+            and !has_girder(m.stage, m.px, m.py + 1, m.rivets)
+        ea = step_one_elevator(m.elev_a_y, m.elev_a_dir)
+        eb = step_one_elevator(m.elev_b_y, m.elev_b_dir)
         ny =
-            if riding_a { next_a - 1 }
-            else if riding_b { next_b - 1 }
+            if riding_a { ea.y - 1 }
+            else if riding_b { eb.y - 1 }
             else { m.py }
-        { ..m, elev_a_y: next_a, elev_b_y: next_b, py: ny, fall_start_y: if riding_a or riding_b { ny } else { m.fall_start_y } }
+        {
+            ..m,
+            elev_a_y: ea.y,
+            elev_b_y: eb.y,
+            elev_a_dir: ea.dir,
+            elev_b_dir: eb.dir,
+            py: ny,
+            fall_start_y: if riding_a or riding_b { ny } else { m.fall_start_y },
+        }
     }
 
 step_player_vertical : Model -> Model
@@ -1368,7 +1438,7 @@ step_player_vertical = |m|
         landed = !rising and floor_under(m, m.px, ny)
         if landed or nt == 0 {
             moved = { ..m, py: ny, jump_ticks: 0, fall_start_y: if landed { ny } else { m.fall_start_y } }
-            award_landing_jump_bonus(moved)
+            if landed { award_landing_jump_bonus(moved) } else { moved }
         } else {
             { ..m, py: ny, jump_ticks: nt }
         }
@@ -1380,20 +1450,23 @@ step_player_vertical = |m|
             buffered
         }
     } else {
-        # Gravity fall!
-        ny = m.py + 1
-        next_coyote = if m.coyote_ticks > 0 { m.coyote_ticks - 1 } else { 0 }
-        if ny >= board_h {
-            lose_life(m, "Fell down the shaft!")
-        } else if floor_under(m, m.px, ny) {
-            drop = ny - m.fall_start_y
-            if drop > max_fall_safe {
-                lose_life(m, "Hard fall!")
-            } else {
-                award_landing_jump_bonus({ ..m, py: ny, coyote_ticks: 0, fall_start_y: ny })
-            }
+        # Gravity fall (brief coyote grace before dropping so rivet pulls and ledges feel fair).
+        if m.coyote_ticks > 0 {
+            { ..m, coyote_ticks: m.coyote_ticks - 1 }
         } else {
-            { ..m, py: ny, coyote_ticks: next_coyote }
+            ny = m.py + 1
+            if ny >= board_h {
+                lose_life(m, "Fell down the shaft!")
+            } else if floor_under(m, m.px, ny) {
+                drop = ny - m.fall_start_y
+                if drop > max_fall_safe {
+                    lose_life(m, "Hard fall!")
+                } else {
+                    award_landing_jump_bonus({ ..m, py: ny, coyote_ticks: 0, fall_start_y: ny })
+                }
+            } else {
+                { ..m, py: ny }
+            }
         }
     }
 
@@ -1418,7 +1491,7 @@ tick = |m|
     } else {
         base = {
             ..m,
-            ticks: m.ticks + 1,
+            ticks: if m.ticks < max_ticks { m.ticks + 1 } else { max_ticks },
             hammer_ticks: if m.hammer_ticks > 0 { m.hammer_ticks - 1 } else { 0 },
             jump_buffer: if m.jump_buffer > 0 { m.jump_buffer - 1 } else { 0 },
         }
@@ -1456,7 +1529,7 @@ tick = |m|
 handle_token : Model, Str -> Model
 handle_token = |m, tok|
     if tok == "r" or tok == "R" or tok == "reset" or tok == "RESET" or tok == "restart" {
-        init(m.seed)
+        { ..init(m.seed), best_score: m.best_score }
     } else if tok == "?" or tok == "h" or tok == "H" or tok == "help" or tok == "HELP" {
         { ..m, show_help: !m.show_help }
     } else if tok == "p" or tok == "P" {
@@ -1634,7 +1707,7 @@ view = |m| {
     rivet_tag = if m.stage == 4 { "  Rivets:${List.len(m.rivets).to_str()}" } else { "" }
     help_line =
         if m.show_help {
-            "\nHelp: Move a/d (Left/Right), climb H ladders w/s (Up/Down), jump space/j/z. Jump over O barrels (+100/+300). Grab T hammer to smash (locks ladders). Pull all 8 R rivets on Stage 4 to drop K Iron Ape."
+            "\nHelp: Move a/d (Left/Right), climb H ladders w/s (Up/Down), jump space/j/z. Jump over O barrels (+100/+300). Grab T hammer to smash (locks ladders). Pull all 8 R rivets on Stage 4 to drop K Iron Ape (step clear after pulling!)."
         } else {
             ""
         }
@@ -1642,7 +1715,7 @@ view = |m| {
         if m.phase == "lost" { "GAME OVER  [Reset] r/reset" }
         else if m.paused { "PAUSED  [Resume] p/resume  [Reset] r  [Help] ?" }
         else { m.notice }
-    "GIRDER CLIMB  L${m.loop.to_str()}-S${m.stage.to_str()} ${stage_title(m.stage)}${paused_tag}\nScore:${m.score.to_str()}  Bonus:${m.bonus.to_str()}  Lives:${m.lives.to_str()}${rivet_tag}${hammer_tag}${board}\n${status_line}${help_line}\nControls: a/d move  w/s climb  space/j/z jump  p pause  ? help  r restart"
+    "GIRDER CLIMB  L${m.loop.to_str()}-S${m.stage.to_str()} ${stage_title(m.stage)}${paused_tag}\nScore:${m.score.to_str()}  Best:${m.best_score.to_str()}  Bonus:${m.bonus.to_str()}  Lives:${m.lives.to_str()}${rivet_tag}${hammer_tag}${board}\n${status_line}${help_line}\nControls: a/d move  w/s climb  space/j/z jump  p pause  ? help  r restart"
 }
 
 layout : Model, U64, U64 -> Str
@@ -1661,7 +1734,7 @@ wants = |m|
 
 encode_str_array : List(Str) -> Str
 encode_str_array = |items|
-    "[${Str.join_with(List.map(items, |s| "\"${s}\""), ",")}]"
+    RocJson.encode_or(RocJson.from_strings(items), "[]")
 
 encode_scene_hazards : List(Hazard) -> Str
 encode_scene_hazards = |hazards| {
@@ -1687,7 +1760,7 @@ records = |m| {
     cp = captive_pos(m.stage)
     rivets_left = List.len(m.rivets)
     scene = "{\"w\":${board_w.to_str()},\"h\":${board_h.to_str()},\"stage\":${m.stage.to_str()},\"loop\":${m.loop.to_str()},\"player\":{\"x\":${m.px.to_str()},\"y\":${m.py.to_str()},\"facing\":\"${m.facing}\",\"climbing\":${if m.climbing { "true" } else { "false" }},\"jumping\":${if m.jump_ticks > 0 { "true" } else { "false" }},\"hammer\":${m.hammer_ticks.to_str()}},\"ape\":{\"x\":${ap.x.to_str()},\"y\":${ap.y.to_str()},\"pound\":${m.ape_pound.to_str()}},\"captive\":{\"x\":${cp.x.to_str()},\"y\":${cp.y.to_str()}},\"rivets\":${rivets_left.to_str()},\"elevators\":[${m.elev_a_y.to_str()},${m.elev_b_y.to_str()}],\"hazards\":${encode_scene_hazards(m.hazards)},\"hammers\":${encode_pos_array(m.hammers)},\"sprites\":\"grove-8x8\"}"
-    "{\"stage\":${m.stage.to_str()},\"loop\":${m.loop.to_str()},\"lives\":${m.lives.to_str()},\"score\":${m.score.to_str()},\"bonus\":${m.bonus.to_str()},\"rivets_left\":${rivets_left.to_str()},\"hammer_ticks\":${m.hammer_ticks.to_str()},\"paused\":${paused_json},\"phase\":\"${m.phase}\",\"audio_cues\":${encode_str_array(m.cues)},\"mml\":\"${mml}\",\"music\":{\"theme\":\"arcade\",\"boss\":${boss_json},\"intensity\":${intensity_str(m)},\"mml\":\"${mml}\"},\"scene\":${scene},\"app_result\":{\"app_id\":\"girder-climb\",\"result_kind\":\"score\",\"players\":[\"climber\"],\"score\":${m.score.to_str()},\"outcome\":\"${outcome}\",\"summary\":\"Loop ${m.loop.to_str()} Stage ${m.stage.to_str()} (${stage_title(m.stage)})\"}}"
+    "{\"stage\":${m.stage.to_str()},\"loop\":${m.loop.to_str()},\"lives\":${m.lives.to_str()},\"score\":${m.score.to_str()},\"best_score\":${m.best_score.to_str()},\"bonus\":${m.bonus.to_str()},\"rivets_left\":${rivets_left.to_str()},\"hammer_ticks\":${m.hammer_ticks.to_str()},\"paused\":${paused_json},\"phase\":\"${m.phase}\",\"audio_cues\":${encode_str_array(m.cues)},\"mml\":\"${mml}\",\"music\":{\"theme\":\"arcade\",\"boss\":${boss_json},\"intensity\":${intensity_str(m)},\"mml\":\"${mml}\"},\"scene\":${scene},\"app_result\":{\"app_id\":\"girder-climb\",\"result_kind\":\"score\",\"players\":[\"climber\"],\"score\":${m.score.to_str()},\"outcome\":\"${outcome}\",\"summary\":\"Loop ${m.loop.to_str()} Stage ${m.stage.to_str()} (${stage_title(m.stage)})\"}}"
 }
 
 # --- snapshot / restore (strict validated JSON roundtrip) --------------------
@@ -1739,6 +1812,7 @@ snapshot = |m| {
         { key: "jump_over_count", value: RocJson.Number(m.jump_over_count.to_str()) },
         { key: "lives", value: RocJson.Number(m.lives.to_str()) },
         { key: "score", value: RocJson.Number(m.score.to_str()) },
+        { key: "best_score", value: RocJson.Number(m.best_score.to_str()) },
         { key: "bonus", value: RocJson.Number(m.bonus.to_str()) },
         { key: "bonus_tick", value: RocJson.Number(m.bonus_tick.to_str()) },
         { key: "hammer_ticks", value: RocJson.Number(m.hammer_ticks.to_str()) },
@@ -1750,6 +1824,8 @@ snapshot = |m| {
         { key: "ape_pound", value: RocJson.Number(m.ape_pound.to_str()) },
         { key: "elev_a_y", value: RocJson.Number(m.elev_a_y.to_str()) },
         { key: "elev_b_y", value: RocJson.Number(m.elev_b_y.to_str()) },
+        { key: "elev_a_dir", value: RocJson.Number(m.elev_a_dir.to_str()) },
+        { key: "elev_b_dir", value: RocJson.Number(m.elev_b_dir.to_str()) },
         { key: "hazards", value: RocJson.Array(List.map(m.hazards, to_json_hazard)) },
         { key: "hammers", value: RocJson.Array(List.map(m.hammers, to_json_pos)) },
         { key: "pickups", value: RocJson.Array(List.map(m.pickups, to_json_pickup)) },
@@ -1759,6 +1835,19 @@ snapshot = |m| {
     ])
     RocJson.encode_or(doc, "{}")
 }
+
+is_valid_cue : Str -> Bool
+is_valid_cue = |s|
+    s == "jump"
+        or s == "pickup"
+        or s == "powerup"
+        or s == "hit"
+        or s == "explosion"
+        or s == "boss"
+        or s == "levelup"
+        or s == "hurt"
+        or s == "combo"
+        or s == "score"
 
 parse_i64_field : RocJson, Str, I64 -> I64
 parse_i64_field = |doc, key, fallback|
@@ -1774,6 +1863,13 @@ parse_i64_field = |doc, key, fallback|
 strict_bool_ok : RocJson, Str -> Bool
 strict_bool_ok = |doc, key|
     match RocJson.get_bool(doc, key) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+
+strict_str_ok : RocJson, Str -> Bool
+strict_str_ok = |doc, key|
+    match RocJson.get_string(doc, key) {
         Ok(_) => Bool.True
         Err(_) => Bool.False
     }
@@ -1812,7 +1908,7 @@ decode_pickup_list = |doc, key|
                         y = parse_i64_field(item, "y", -99)
                         pts = RocJson.get_number_u64_or(item, "pts", 0)
                         label = RocJson.get_string_or(item, "label", "")
-                        if x >= 0 and x < board_w and y >= 0 and y < board_h and pts > 0 and pts <= 5000 and label != "" {
+                        if x >= 0 and x < board_w and y >= 0 and y < board_h and pts > 0 and pts <= 5000 and label != "" and List.len(Str.to_utf8(label)) <= 40 {
                             Ok(List.append(list, { x, y, pts, label }))
                         } else {
                             Err
@@ -1838,10 +1934,10 @@ decode_hazard_list = |doc, key|
                             x = parse_i64_field(item, "x", -99)
                             y = parse_i64_field(item, "y", -99)
                             dir = parse_i64_field(item, "dir", -99)
-                            bounce = RocJson.get_number_u64_or(item, "bounce", 0)
+                            bounce = RocJson.get_number_u64_or(item, "bounce", max_ticks + 1)
                             kind_ok = kind == "barrel" or kind == "tub" or kind == "spring" or kind == "spark"
                             dir_ok = dir == -1 or dir == 0 or dir == 1
-                            if kind_ok and dir_ok and strict_bool_ok(item, "jumped") and x >= 0 and x < board_w and y >= 0 and y < board_h {
+                            if kind_ok and dir_ok and strict_bool_ok(item, "jumped") and bounce <= max_ticks and x >= 0 and x < board_w and y >= 0 and y < board_h {
                                 Ok(List.append(list, {
                                     kind,
                                     x,
@@ -1872,7 +1968,12 @@ decode_str_list = |doc, key|
                         Err => Err
                         Ok(list) =>
                             match RocJson.as_string(item) {
-                                Ok(s) => Ok(List.append(list, s))
+                                Ok(s) =>
+                                    if is_valid_cue(s) {
+                                        Ok(List.append(list, s))
+                                    } else {
+                                        Err
+                                    }
                                 Err(_) => Err
                             }
                     }
@@ -1880,79 +1981,134 @@ decode_str_list = |doc, key|
             }
     }
 
+valid_rivets : U64, List(Pos) -> Bool
+valid_rivets = |stage, rivets|
+    if stage != 4 {
+        List.is_empty(rivets)
+    } else {
+        check = List.fold(rivets, { seen: [], ok: Bool.True }, |acc, rv|
+            if !acc.ok {
+                acc
+            } else if !has_pos(initial_rivets, rv.x, rv.y) or has_pos(acc.seen, rv.x, rv.y) {
+                { ..acc, ok: Bool.False }
+            } else {
+                { seen: List.append(acc.seen, rv), ok: Bool.True }
+            }
+        )
+        check.ok
+    }
+
 valid_model : Model -> Bool
 valid_model = |m|
     m.stage >= 1 and m.stage <= 4
-        and m.loop >= 1
+        and m.loop >= 1 and m.loop <= max_loop
+        and m.ticks <= max_ticks
         and m.px >= 0 and m.px < board_w
         and m.py >= 0 and m.py < board_h
         and (m.facing == "<" or m.facing == ">")
         and m.jump_ticks <= 4
         and m.coyote_ticks <= 2
         and m.jump_buffer <= 2
+        and m.fall_start_y >= 0 and m.fall_start_y < board_h
+        and m.jump_over_count <= max_hazards
         and m.lives <= 5
+        and m.score <= max_score
+        and m.best_score <= max_score
+        and m.best_score >= m.score
         and m.bonus <= 5000
+        and m.bonus_tick <= 12
         and m.hammer_ticks <= hammer_duration
+        and m.hammer_combo <= 1_000_000
+        and !(m.climbing and m.hammer_ticks > 0)
         and (m.phase == "playing" or m.phase == "lost")
-        and m.elev_a_y >= 4 and m.elev_a_y <= 20
-        and m.elev_b_y >= 4 and m.elev_b_y <= 20
+        and (m.phase == "lost") == (m.lives == 0)
+        and m.ape_tick <= 1000
+        and m.ape_pound <= 10
+        and m.elev_a_y >= elev_min_y and m.elev_a_y <= elev_max_y
+        and m.elev_b_y >= elev_min_y and m.elev_b_y <= elev_max_y
+        and (m.elev_a_dir == -1 or m.elev_a_dir == 1)
+        and (m.elev_b_dir == -1 or m.elev_b_dir == 1)
         and List.len(m.hazards) <= max_hazards
         and List.len(m.hammers) <= 2
         and List.len(m.pickups) <= 3
         and List.len(m.rivets) <= 8
+        and valid_rivets(m.stage, m.rivets)
+        and List.len(Str.to_utf8(m.notice)) <= 200
 
 restore : Str -> Model
 restore = |text|
     match RocJson.decode_bounded(text, 4096) {
         Err(_) => init(0)
         Ok(doc) => {
-            v = RocJson.get_number_u64_or(doc, "v", 0)
-            bools_ok = strict_bool_ok(doc, "climbing")
+            scalars_ok = RocJson.get_number_u64_or(doc, "v", 0) == 1
+                and RocJson.has_number_u64(doc, "seed")
+                and RocJson.has_number_u64(doc, "rng")
+                and strict_bool_ok(doc, "climbing")
                 and strict_bool_ok(doc, "paused")
                 and strict_bool_ok(doc, "show_help")
-            if v != 1 or !bools_ok {
+                and strict_str_ok(doc, "notice")
+            if !scalars_ok {
                 init(0)
             } else {
-                match (decode_hazard_list(doc, "hazards"), decode_pos_list(doc, "hammers"), decode_pickup_list(doc, "pickups"), decode_pos_list(doc, "rivets"), decode_str_list(doc, "cues")) {
-                    (Ok(hazards), Ok(hammers), Ok(pickups), Ok(rivets), Ok(cues)) => {
-                        m = {
-                            seed: RocJson.get_number_u64_or(doc, "seed", 0),
-                            rng: RocJson.get_number_u64_or(doc, "rng", default_seed),
-                            stage: RocJson.get_number_u64_or(doc, "stage", 0),
-                            loop: RocJson.get_number_u64_or(doc, "loop", 0),
-                            ticks: RocJson.get_number_u64_or(doc, "ticks", 0),
-                            px: parse_i64_field(doc, "px", -99),
-                            py: parse_i64_field(doc, "py", -99),
-                            facing: RocJson.get_string_or(doc, "facing", ""),
-                            jump_ticks: RocJson.get_number_u64_or(doc, "jump_ticks", 99),
-                            coyote_ticks: RocJson.get_number_u64_or(doc, "coyote_ticks", 99),
-                            jump_buffer: RocJson.get_number_u64_or(doc, "jump_buffer", 99),
-                            fall_start_y: parse_i64_field(doc, "fall_start_y", -99),
-                            climbing: RocJson.get_bool_or(doc, "climbing", Bool.False),
-                            jump_over_count: RocJson.get_number_u64_or(doc, "jump_over_count", 0),
-                            lives: RocJson.get_number_u64_or(doc, "lives", 99),
-                            score: RocJson.get_number_u64_or(doc, "score", 0),
-                            bonus: RocJson.get_number_u64_or(doc, "bonus", 99999),
-                            bonus_tick: RocJson.get_number_u64_or(doc, "bonus_tick", 0),
-                            hammer_ticks: RocJson.get_number_u64_or(doc, "hammer_ticks", 99),
-                            hammer_combo: RocJson.get_number_u64_or(doc, "hammer_combo", 0),
-                            phase: RocJson.get_string_or(doc, "phase", ""),
-                            paused: RocJson.get_bool_or(doc, "paused", Bool.False),
-                            show_help: RocJson.get_bool_or(doc, "show_help", Bool.False),
-                            ape_tick: RocJson.get_number_u64_or(doc, "ape_tick", 0),
-                            ape_pound: RocJson.get_number_u64_or(doc, "ape_pound", 0),
-                            elev_a_y: parse_i64_field(doc, "elev_a_y", -99),
-                            elev_b_y: parse_i64_field(doc, "elev_b_y", -99),
-                            hazards,
-                            hammers,
-                            pickups,
-                            rivets,
-                            cues,
-                            notice: RocJson.get_string_or(doc, "notice", ""),
+                match decode_hazard_list(doc, "hazards") {
+                    Err => init(0)
+                    Ok(hazards) =>
+                        match decode_pos_list(doc, "hammers") {
+                            Err => init(0)
+                            Ok(hammers) =>
+                                match decode_pickup_list(doc, "pickups") {
+                                    Err => init(0)
+                                    Ok(pickups) =>
+                                        match decode_pos_list(doc, "rivets") {
+                                            Err => init(0)
+                                            Ok(rivets) =>
+                                                match decode_str_list(doc, "cues") {
+                                                    Err => init(0)
+                                                    Ok(cues) => {
+                                                        m = {
+                                                            seed: RocJson.get_number_u64_or(doc, "seed", 0),
+                                                            rng: RocJson.get_number_u64_or(doc, "rng", default_seed),
+                                                            stage: RocJson.get_number_u64_or(doc, "stage", 0),
+                                                            loop: RocJson.get_number_u64_or(doc, "loop", 0),
+                                                            ticks: RocJson.get_number_u64_or(doc, "ticks", max_ticks + 1),
+                                                            px: parse_i64_field(doc, "px", -99),
+                                                            py: parse_i64_field(doc, "py", -99),
+                                                            facing: RocJson.get_string_or(doc, "facing", ""),
+                                                            jump_ticks: RocJson.get_number_u64_or(doc, "jump_ticks", 99),
+                                                            coyote_ticks: RocJson.get_number_u64_or(doc, "coyote_ticks", 99),
+                                                            jump_buffer: RocJson.get_number_u64_or(doc, "jump_buffer", 99),
+                                                            fall_start_y: parse_i64_field(doc, "fall_start_y", -99),
+                                                            climbing: RocJson.get_bool_or(doc, "climbing", Bool.False),
+                                                            jump_over_count: RocJson.get_number_u64_or(doc, "jump_over_count", 99),
+                                                            lives: RocJson.get_number_u64_or(doc, "lives", 99),
+                                                            score: RocJson.get_number_u64_or(doc, "score", max_score + 1),
+                                                            best_score: RocJson.get_number_u64_or(doc, "best_score", max_score + 1),
+                                                            bonus: RocJson.get_number_u64_or(doc, "bonus", 99999),
+                                                            bonus_tick: RocJson.get_number_u64_or(doc, "bonus_tick", 99),
+                                                            hammer_ticks: RocJson.get_number_u64_or(doc, "hammer_ticks", 99),
+                                                            hammer_combo: RocJson.get_number_u64_or(doc, "hammer_combo", 1_000_001),
+                                                            phase: RocJson.get_string_or(doc, "phase", ""),
+                                                            paused: RocJson.get_bool_or(doc, "paused", Bool.False),
+                                                            show_help: RocJson.get_bool_or(doc, "show_help", Bool.False),
+                                                            ape_tick: RocJson.get_number_u64_or(doc, "ape_tick", 1001),
+                                                            ape_pound: RocJson.get_number_u64_or(doc, "ape_pound", 99),
+                                                            elev_a_y: parse_i64_field(doc, "elev_a_y", -99),
+                                                            elev_b_y: parse_i64_field(doc, "elev_b_y", -99),
+                                                            elev_a_dir: parse_i64_field(doc, "elev_a_dir", -99),
+                                                            elev_b_dir: parse_i64_field(doc, "elev_b_dir", -99),
+                                                            hazards,
+                                                            hammers,
+                                                            pickups,
+                                                            rivets,
+                                                            cues,
+                                                            notice: RocJson.get_string_or(doc, "notice", ""),
+                                                        }
+                                                        if valid_model(m) { m } else { init(0) }
+                                                    }
+                                                }
+                                        }
+                                }
                         }
-                        if valid_model(m) { m } else { init(0) }
-                    }
-                    _ => init(0)
                 }
             }
         }
@@ -2042,12 +2198,12 @@ expect {
     res.score >= 100 and res.jump_over_count == 0
 }
 
-# Oracle 8: Jumping over two barrels simultaneously awards +300 double-jump bonus and "combo" cue.
+# Oracle 8: Jumping over two barrels simultaneously awards +300 double-jump bonus and "combo" cue on landing.
 expect {
     m = {
         ..init(1),
         px: 10,
-        py: 21,
+        py: 19,
         jump_ticks: 2,
         jump_over_count: 2,
         hazards: [
@@ -2056,7 +2212,11 @@ expect {
         ],
     }
     landed = step_player_vertical(step_player_vertical(m))
-    landed.score == 300 and List.contains(landed.cues, "combo") and List.contains(landed.cues, "score")
+    landed.py == 21
+        and landed.score == 300
+        and landed.best_score == 300
+        and List.contains(landed.cues, "combo")
+        and List.contains(landed.cues, "score")
 }
 
 # Oracle 9: Coyote jump works for 1 tick after stepping off a ledge without losing jump responsiveness.
@@ -2067,14 +2227,16 @@ expect {
     off_ledge.coyote_ticks == 2 and jumped.jump_ticks == 4 and List.contains(jumped.cues, "jump")
 }
 
-# Oracle 10: Hammer pickup grants powerup duration, emits "powerup" cue, and locks ladder climbing.
+# Oracle 10: Hammer pickup grants powerup duration, emits "powerup" cue, and locks ladder climbing while grounded.
 expect {
-    m = { ..init(1), px: 22, py: 20, hammers: [{ x: 22, y: 19 }], hazards: [] }
-    grabbed = update(m, 1, "space")
-    climb_attempt = update(grabbed, 1, "w")
+    m = { ..init(1), px: 22, py: 20, hammers: [{ x: 22, y: 20 }], hazards: [] }
+    grabbed = check_pickups_and_hammers(m)
+    cleared_notice = { ..grabbed, notice: "" }
+    climb_attempt = update(cleared_notice, 1, "w")
     grabbed.hammer_ticks == hammer_duration
         and List.contains(grabbed.cues, "powerup")
         and List.is_empty(grabbed.hammers)
+        and climb_attempt.jump_ticks == 0
         and climb_attempt.py == grabbed.py
         and !climb_attempt.climbing
         and Str.contains(climb_attempt.notice, "locked")
@@ -2119,7 +2281,7 @@ expect {
     s1 = step_hazards(m)
     # Rolls off x=24 -> x=25 (air), then drops and reverses dir upon landing on Tier 0.
     dropped = play(s1, ["tick", "tick", "tick", "tick", "tick", "tick", "tick", "tick"])
-    List.any(dropped.hazards, |h| h.y >= 18)
+    List.any(dropped.hazards, |h| h.y >= 18 and h.dir == -1)
 }
 
 # Oracle 14: Barrel reaching the oil drum on Stage 1 ignites and spawns a Spark chaser.
@@ -2185,12 +2347,13 @@ expect {
     y_of(s1) == 3 and y_of(s2) == 2 and y_of(s3) == 3 and y_of(s4) == 4
 }
 
-# Oracle 21: Stage 4 golden rivet removal opens a girder gap and awards +200 pts.
+# Oracle 21: Stage 4 golden rivet removal opens a girder gap, awards +200 pts, and grants coyote grace.
 expect {
     m = { ..start_stage(9, 9, 4, 1, 3, 0, 0, [], ""), px: 5, py: 19, hazards: [] }
     pulled = update(m, 1, "d")
     List.len(pulled.rivets) == 7
         and pulled.score == 200
+        and pulled.coyote_ticks == 2
         and !has_girder(4, 6, 20, pulled.rivets)
         and List.contains(pulled.cues, "pickup")
 }
@@ -2209,6 +2372,7 @@ expect {
     won.loop == 2
         and won.stage == 1
         and won.score == 1400 + 200 + 1000 + 2000
+        and won.best_score == won.score
         and List.contains(won.cues, "boss")
         and List.contains(won.cues, "levelup")
         and List.contains(won.cues, "explosion")
@@ -2223,9 +2387,9 @@ expect {
 
 # Oracle 24: Excessive free-fall (5+ rows) causes a fatal life loss; 0 lives enters "lost" phase.
 expect {
-    m_hard = { ..init(1), stage: 3, px: 2, py: 18, elev_a_y: 5, fall_start_y: 12, hazards: [] }
+    m_hard = { ..init(1), stage: 3, px: 2, py: 18, elev_a_y: 6, fall_start_y: 12, hazards: [] }
     hard = step_player_vertical(m_hard)
-    m_pit = { ..init(1), stage: 3, px: 7, py: 22, elev_a_y: 5, fall_start_y: 18, hazards: [] }
+    m_pit = { ..init(1), stage: 3, px: 7, py: 22, elev_a_y: 6, fall_start_y: 18, hazards: [] }
     pit = step_player_vertical(m_pit)
     m_last = { ..init(1), lives: 1, hazards: [{ kind: "barrel", x: 6, y: 21, dir: 1, bounce: 0, jumped: Bool.False }] }
     over = check_hazard_collisions(m_last)
@@ -2261,12 +2425,13 @@ expect {
         and !resumed.paused
 }
 
-# Oracle 27: Restart (`r` / `reset`) restores initial stage, score, lives, and preserves seed.
+# Oracle 27: Restart (`r` / `reset`) restores initial stage, score, lives, and preserves seed and best_score.
 expect {
-    progressed = { ..start_stage(77, 999, 3, 2, 1, 4500, 88, [], "mid"), paused: Bool.True }
+    progressed = { ..start_stage(77, 999, 3, 2, 1, 4500, 88, [], "mid"), best_score: 6200, paused: Bool.True }
     r1 = update(progressed, 1, "r")
     r2 = update(progressed, 1, "reset")
-    r1 == init(77) and r2 == init(77)
+    expected = { ..init(77), best_score: 6200 }
+    r1 == expected and r2 == expected
 }
 
 # Oracle 28: Exact snapshot/restore roundtrip preserves gameplay state, hazards, rivets, pause, and rejects bad JSON.
@@ -2277,6 +2442,7 @@ expect {
         py: 14,
         paused: Bool.True,
         hammer_ticks: 11,
+        best_score: 4100,
         rivets: [{ x: 6, y: 20 }, { x: 21, y: 5 }],
     }
     snap = snapshot(mid)
@@ -2300,12 +2466,14 @@ expect {
     mml_s1 = mml_for(init(1))
     mml_s4 = mml_for(m4)
     Str.contains(rec, "\"audio_cues\":[\"jump\"]")
+        and Str.contains(rec, "\"best_score\":200")
         and Str.contains(rec, "\"theme\":\"arcade\"")
         and Str.contains(rec, "\"boss\":true")
         and Str.contains(rec, "\"scene\":{")
         and Str.contains(rec, "\"app_id\":\"girder-climb\"")
         and !Str.contains(mml_s1, "&&")
         and !Str.contains(mml_s4, "&&")
+        and Str.contains(txt, "Best:200")
         and Str.contains(txt, "Controls:")
         and Str.contains(txt, "p pause")
         and Str.contains(txt, "r restart")
@@ -2345,3 +2513,173 @@ expect {
     c = update(h, 1, "help")
     h.show_help and !c.show_help and Str.contains(view(h), "Help:") and h.score == m.score and h.lives == m.lives
 }
+
+# Oracle 35: restore() rejects U64::MAX and out-of-range loop, ticks, score, and best_score cleanly.
+expect {
+    base = init(42)
+    bad_loop_max = restore(snapshot({ ..base, loop: 18446744073709551615 }))
+    bad_loop_hi = restore(snapshot({ ..base, loop: 10000 }))
+    bad_ticks_max = restore(snapshot({ ..base, ticks: 18446744073709551615 }))
+    bad_score_max = restore(snapshot({ ..base, score: 18446744073709551615, best_score: 18446744073709551615 }))
+    bad_best_lt = restore(snapshot({ ..base, score: 500, best_score: 100 }))
+    fallback = init(0)
+    bad_loop_max == fallback
+        and bad_loop_hi == fallback
+        and bad_ticks_max == fallback
+        and bad_score_max == fallback
+        and bad_best_lt == fallback
+}
+
+# Oracle 36: restore() enforces phase/lives, climbing/hammer, fall_start_y, bonus_tick, strict numeric types, and rivet validity.
+expect {
+    base = init(42)
+    s4 = start_stage(42, 42, 4, 1, 3, 0, 0, [], "")
+    bad_l0_play = restore(snapshot({ ..base, lives: 0, phase: "playing" }))
+    bad_l5_lost = restore(snapshot({ ..base, lives: 5, phase: "lost" }))
+    bad_climb_ham = restore(snapshot({ ..base, climbing: Bool.True, hammer_ticks: 28 }))
+    bad_fall = restore(snapshot({ ..base, fall_start_y: -99999 }))
+    bad_btick = restore(snapshot({ ..base, bonus_tick: 13 }))
+    bad_dup_rv = restore(snapshot({ ..s4, rivets: [{ x: 6, y: 20 }, { x: 6, y: 20 }] }))
+    bad_s1_rv = restore(snapshot({ ..base, rivets: [{ x: 6, y: 20 }] }))
+    bad_non_rv = restore(snapshot({ ..s4, rivets: [{ x: 10, y: 20 }] }))
+    corrupt_score = restore("{\"v\":1,\"seed\":42,\"rng\":42,\"stage\":1,\"loop\":1,\"ticks\":0,\"px\":6,\"py\":21,\"facing\":\">\",\"jump_ticks\":0,\"coyote_ticks\":0,\"jump_buffer\":0,\"fall_start_y\":21,\"climbing\":false,\"jump_over_count\":0,\"lives\":3,\"score\":\"CORRUPT\",\"best_score\":0,\"bonus\":5000,\"bonus_tick\":0,\"hammer_ticks\":0,\"hammer_combo\":0,\"phase\":\"playing\",\"paused\":false,\"show_help\":false,\"ape_tick\":0,\"ape_pound\":0,\"elev_a_y\":16,\"elev_b_y\":10,\"elev_a_dir\":-1,\"elev_b_dir\":1,\"hazards\":[],\"hammers\":[],\"pickups\":[],\"rivets\":[],\"cues\":[],\"notice\":\"\"}")
+    neg_score = restore("{\"v\":1,\"seed\":42,\"rng\":42,\"stage\":1,\"loop\":1,\"ticks\":0,\"px\":6,\"py\":21,\"facing\":\">\",\"jump_ticks\":0,\"coyote_ticks\":0,\"jump_buffer\":0,\"fall_start_y\":21,\"climbing\":false,\"jump_over_count\":0,\"lives\":3,\"score\":-5,\"best_score\":0,\"bonus\":5000,\"bonus_tick\":0,\"hammer_ticks\":0,\"hammer_combo\":0,\"phase\":\"playing\",\"paused\":false,\"show_help\":false,\"ape_tick\":0,\"ape_pound\":0,\"elev_a_y\":16,\"elev_b_y\":10,\"elev_a_dir\":-1,\"elev_b_dir\":1,\"hazards\":[],\"hammers\":[],\"pickups\":[],\"rivets\":[],\"cues\":[],\"notice\":\"\"}")
+    fallback = init(0)
+    bad_l0_play == fallback
+        and bad_l5_lost == fallback
+        and bad_climb_ham == fallback
+        and bad_fall == fallback
+        and bad_btick == fallback
+        and bad_dup_rv == fallback
+        and bad_s1_rv == fallback
+        and bad_non_rv == fallback
+        and corrupt_score == fallback
+        and neg_score == fallback
+}
+
+# Oracle 37: restore() rejects non-allowlisted audio cues AND records() JSON-escapes cue strings cleanly.
+expect {
+    bad_cue = restore(snapshot({ ..init(42), cues: ["foo\"bar"] }))
+    raw_rec = records({ ..init(42), cues: ["foo\"bar\\baz"] })
+    bad_cue == init(0)
+        and Str.contains(raw_rec, "\"audio_cues\":[\"foo\\\"bar\\\\baz\"]")
+        and match RocJson.decode(raw_rec) {
+            Ok(_) => Bool.True
+            Err(_) => Bool.False
+        }
+}
+
+# Oracle 38: Stage 3 elevators bounce smoothly within [6, 20] without wrapping or snatching players off the solid y=5 girder.
+expect {
+    top_a = { ..start_stage(7, 7, 3, 1, 3, 0, 1, [], ""), px: 7, py: 5, elev_a_y: 6, elev_a_dir: -1, elev_b_y: 20, elev_b_dir: 1, hazards: [] }
+    bounced_a = update(top_a, 1, "tick")
+    bot_b = { ..start_stage(7, 7, 3, 1, 3, 0, 1, [], ""), px: 18, py: 19, elev_a_y: 6, elev_a_dir: -1, elev_b_y: 20, elev_b_dir: 1, hazards: [] }
+    bounced_b = update(bot_b, 1, "tick")
+    on_solid = { ..start_stage(7, 7, 3, 1, 3, 0, 1, [], ""), px: 7, py: 4, elev_a_y: 5, elev_a_dir: -1, elev_b_y: 10, elev_b_dir: 1, hazards: [] }
+    after_solid = step_elevators({ ..on_solid, ticks: 2 })
+    bounced_a.elev_a_y == 7
+        and bounced_a.elev_a_dir == 1
+        and bounced_a.py == 6
+        and bounced_b.elev_b_y == 19
+        and bounced_b.elev_b_dir == -1
+        and bounced_b.py == 18
+        and after_solid.py == 4
+}
+
+# Oracle 39: Stage 3 Coil Spring falls at dy=1 and hits standing players on odd Y rows (26, 19) and (26, 9).
+expect {
+    s_hit_19 = {
+        ..start_stage(7, 7, 3, 1, 3, 0, 0, [], ""),
+        px: 26,
+        py: 19,
+        hazards: [{ kind: "spring", x: 26, y: 18, dir: 0, bounce: 20, jumped: Bool.False }],
+    }
+    s_hit_9 = {
+        ..start_stage(7, 7, 3, 1, 3, 0, 0, [], ""),
+        px: 26,
+        py: 9,
+        hazards: [{ kind: "spring", x: 26, y: 8, dir: 0, bounce: 10, jumped: Bool.False }],
+    }
+    after_19 = update(s_hit_19, 1, "tick")
+    after_9 = update(s_hit_9, 1, "tick")
+    after_19.lives == 2 and after_9.lives == 2
+}
+
+# Oracle 40: Mandatory corridors and ladders on Stages 1, 3, and 4 do NOT auto-grab hammers or lock ladders.
+expect {
+    # Stage 1 walk across Tier 1 from x=22 to x=14 underneath (17, 16) hammer.
+    s1_start = { ..start_stage(1, 1, 1, 1, 3, 0, 0, [], ""), px: 22, py: 17, hazards: [] }
+    s1_walked = play(s1_start, ["a", "a", "a", "a", "a", "a", "a", "a"])
+    # Stage 3 climb center ladder x=13 past (11, 13) hammer.
+    s3_start = { ..start_stage(1, 1, 3, 1, 3, 0, 0, [], ""), px: 13, py: 19, hazards: [] }
+    s3_climbed = play(s3_start, ["w", "w", "w", "w", "w", "w", "w"])
+    # Stage 4 climb left ladder x=3 past (13, 8) hammer.
+    s4_start = { ..start_stage(1, 1, 4, 1, 3, 0, 0, [], ""), px: 3, py: 14, hazards: [] }
+    s4_climbed = play(s4_start, ["w", "w", "w", "w", "w", "w", "w"])
+    s1_walked.hammer_ticks == 0
+        and s1_walked.px == 14
+        and s3_climbed.hammer_ticks == 0
+        and s3_climbed.py == 12
+        and s4_climbed.hammer_ticks == 0
+        and s4_climbed.py == 7
+}
+
+# Oracle 41: Stage 4 falling through a removed (6, 15) rivet does NOT remove the lower (6, 20) rivet mid-air.
+expect {
+    s4_removed_upper = List.drop_if(initial_rivets, |rv| rv.x == 6 and rv.y == 15)
+    falling = {
+        ..start_stage(9, 9, 4, 1, 3, 0, 0, [], ""),
+        px: 6,
+        py: 17,
+        fall_start_y: 14,
+        rivets: s4_removed_upper,
+        hazards: [],
+    }
+    mid_air = check_rivets({ ..falling, py: 18 })
+    has_pos(mid_air.rivets, 6, 20) and List.len(mid_air.rivets) == 7
+}
+
+# Oracle 42: Stage 4 rivet pull allows 2 grace ticks to step clear without instant death, then falls on tick 3.
+expect {
+    m = { ..start_stage(9, 9, 4, 1, 3, 0, 0, [], ""), px: 5, py: 19, hazards: [] }
+    pulled = update(m, 1, "d")
+    t1 = update(pulled, 1, "tick")
+    t2 = update(t1, 1, "tick")
+    escaped = update(t2, 1, "d")
+    dropped = update(t2, 1, "tick")
+    t1.py == 19
+        and t1.lives == 3
+        and t2.py == 19
+        and t2.lives == 3
+        and escaped.px == 7
+        and escaped.py == 19
+        and escaped.lives == 3
+        and dropped.py == 20
+}
+
+# Oracle 43: step_player_vertical does NOT award jump_over_count bonus mid-air when nt == 0 over a gap.
+expect {
+    m = {
+        ..start_stage(1, 1, 3, 1, 3, 0, 0, [], ""),
+        px: 6,
+        py: 18,
+        jump_ticks: 1,
+        jump_over_count: 2,
+        fall_start_y: 19,
+        hazards: [],
+    }
+    airborne = step_player_vertical(m)
+    airborne.jump_ticks == 0 and airborne.score == 0 and airborne.jump_over_count == 2
+}
+
+# Oracle 44: best_score tracks peak score and survives stage clear and restart.
+expect {
+    m = { ..init(1), px: 14, py: 2, climbing: Bool.True, bonus: 3000, hazards: [] }
+    cleared = update(m, 1, "w")
+    restarted = update(cleared, 1, "r")
+    cleared.best_score == 3500
+        and restarted.score == 0
+        and restarted.best_score == 3500
+        and restore(snapshot(restarted)) == restarted
+}
+
