@@ -37,12 +37,29 @@ Model : {
     message : Str,
     ok : Bool,
     workspace : Workspace.State,
+    game_level : U64,
+    game_score : U64,
+    game_lives : U64,
+    game_tries : U64,
+    game_pick : U64,
+    game_hints : U64,
+    game_streak : U64,
+    game_status : U64,
+    prev_level : U64,
+    prev_score : U64,
+    prev_lives : U64,
+    prev_tries : U64,
+    prev_pick : U64,
+    prev_hints : U64,
+    prev_streak : U64,
+    prev_status : U64,
+    has_prev : Bool,
 }
 
 title = "Compost Ratio Calculator"
 app_id = "compost-ratio"
-help = "Enter mix grass 2 leaves 1 to estimate the pile's carbon-to-nitrogen ratio."
-extra_help = "Also: materials, scale <total-parts>, balance."
+help = "Type play to balance 8 piles, or enter mix grass 2 leaves 1 to estimate the pile's carbon-to-nitrogen ratio."
+extra_help = "Game: add <parts> (or + / - then add), hint, undo, next, quit. Also: materials, scale <total-parts>, balance."
 workspace_help = "Workspace: preset <n|name>, preset save|load|del <name>, presets, history [clear], pin [a|b|clear], compare, undo, redo, export csv|md|json|graph."
 materials = "grass, leaves, straw, coffee, scraps, manure, wood or cardboard"
 
@@ -67,10 +84,16 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 panel : Model -> Panel.Data
-panel = |model| { app_id, title, lines: lines(model), message: sanitize_ascii(model.message), ok: model.ok }
+panel = |model| { app_id, title, lines: display_lines(model), message: sanitize_ascii(model.message), ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| sanitize_ascii(Panel.with_help(panel(model), "Try an example"))
+layout = |model, _w, _h| sanitize_ascii(Panel.with_actions(panel(model), "Try an example", [
+    { id: "play", action: "play", label: "Play" },
+    { id: "add", action: "add", label: "Add" },
+    { id: "hint", action: "hint", label: "Hint" },
+    { id: "next", action: "next", label: "Next" },
+    { id: "help", action: "help", label: "How to use" },
+]))
 
 stdio_view : Model -> Str
 stdio_view = |model| {
@@ -88,7 +111,7 @@ records : Model -> Str
 records = |model| Panel.records(panel(model))
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, raw, 300, "Mix materials by volume parts. ${help} ${extra_help} ${workspace_help}", { reset: init, example, apply: run_words })
+update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 300, "Game: play, then add <parts> (or + / - then add) to land in the target C:N band. hint costs 15 award points; undo takes back one move; next restarts after a win or loss; quit leaves the game. Calculator: mix materials by volume parts. ${help} ${extra_help} ${workspace_help}", { reset: init, example, apply: run_words })
 
 run_words : Model, List(Str) -> Model
 run_words = |model, words| match apply_workspace(model, words) {
@@ -97,7 +120,29 @@ run_words = |model, words| match apply_workspace(model, words) {
 }
 
 init : U64 -> Model
-init = |_seed| { words: [], message: help, ok: Bool.True, workspace: empty_workspace }
+init = |_seed| {
+    words: [],
+    message: help,
+    ok: Bool.True,
+    workspace: empty_workspace,
+    game_level: 0,
+    game_score: 0,
+    game_lives: 3,
+    game_tries: 3,
+    game_pick: 1,
+    game_hints: 0,
+    game_streak: 0,
+    game_status: 0,
+    prev_level: 0,
+    prev_score: 0,
+    prev_lives: 0,
+    prev_tries: 0,
+    prev_pick: 1,
+    prev_hints: 0,
+    prev_streak: 0,
+    prev_status: 0,
+    has_prev: Bool.False,
+}
 
 example : Model -> Model
 example = |model| apply(model, ["mix", "grass", "2", "leaves", "1"])
@@ -105,7 +150,27 @@ example = |model| apply(model, ["mix", "grass", "2", "leaves", "1"])
 apply : Model, List(Str) -> Model
 apply = |model, words| {
     verb = Commands.arg(words, 0)
-    if verb == "materials" and List.len(words) == 1 {
+    if verb == "play" or verb == "start" or verb == "begin" or verb == "next" or verb == "again" {
+        handle_next(model, words)
+    } else if verb == "add" or verb == "guess" or verb == "order" {
+        handle_add(model, words)
+    } else if verb == "enter" or verb == "go" or verb == "submit" {
+        handle_add(model, ["add"])
+    } else if verb == "hint" or verb == "clue" {
+        handle_hint(model, words)
+    } else if verb == "+" or verb == "up" or verb == "right" or verb == "more" or verb == "w" or verb == "d" {
+        adjust_pick(model, Bool.True)
+    } else if verb == "-" or verb == "down" or verb == "left" or verb == "less" or verb == "s" or verb == "a" {
+        adjust_pick(model, Bool.False)
+    } else if verb == "score" {
+        { ..model, ok: Bool.True, message: score_text(model) }
+    } else if verb == "quit" or verb == "stop" {
+        quit_game(model)
+    } else if model.game_status == 1 and List.len(words) == 1 and is_pick_word(verb) {
+        handle_add(model, ["add", verb])
+    } else if model.game_status == 1 {
+        { ..model, ok: Bool.False, message: "The calculator is paused during pile ${model.game_level.to_str()}/8 - add, hint, undo, or quit first." }
+    } else if verb == "materials" and List.len(words) == 1 {
         { ..model, ok: Bool.True, message: "C:N ratios — Greens: grass 19:1, coffee 20:1, scraps 15:1, manure 15:1 | Browns: leaves 60:1, straw 80:1, cardboard 350:1, wood 400:1." }
     } else if verb == "scale" {
         apply_scale(model, words)
@@ -116,7 +181,7 @@ apply = |model, words| {
         if List.len(pairs) < 2 or List.len(pairs) % 2 != 0 {
             { ..model, ok: Bool.False, message: "Enter mix followed by material and parts pairs, like mix grass 2 leaves 1." }
         } else if valid_pairs(pairs) {
-            base = { words, ok: Bool.True, message: "Mix estimated.", workspace: model.workspace }
+            base = { ..model, words, ok: Bool.True, message: "Mix estimated." }
             input = Str.join_with(words, " ")
             summary = calc_summary(words)
             next_ws = Workspace.finish_calculation(model.workspace, calc_label(words), { input, summary })
@@ -312,14 +377,14 @@ active_entry = |model| {
 apply_domain_only : Model, Str -> Try(Model, [BadState])
 apply_domain_only = |model, text| {
     if text == "" {
-        Ok({ words: [], message: help, ok: Bool.True, workspace: model.workspace })
+        Ok({ ..model, words: [], message: help, ok: Bool.True })
     } else {
         words = Str.split_on(text, " ")
         pairs = List.drop_first(words, 1)
         if Commands.arg(words, 0) != "mix" or List.len(pairs) < 2 or List.len(pairs) % 2 != 0 or !valid_pairs(pairs) {
             Err(BadState)
         } else {
-            Ok({ words, message: "Mix estimated.", ok: Bool.True, workspace: model.workspace })
+            Ok({ ..model, words, message: "Mix estimated.", ok: Bool.True })
         }
     }
 }
@@ -350,7 +415,13 @@ apply_workspace = |model, words| {
     } else if cmd == "compare" and List.len(words) == 1 {
         Handled(compare_slots(model))
     } else if cmd == "undo" {
-        Handled(handle_undo(model, words))
+        ## Game undo wins while a campaign move can be taken back;
+        ## otherwise undo steps the calculator workspace as before.
+        if model.has_prev and model.game_status != 0 and List.len(words) == 1 {
+            Handled(game_undo(model))
+        } else {
+            Handled(handle_undo(model, words))
+        }
     } else if cmd == "redo" {
         Handled(handle_redo(model, words))
     } else if cmd == "export" {
@@ -546,25 +617,445 @@ compare_slots = |model| {
     }
 }
 
+## --- Compost pile challenge -------------------------------------------
+## Eight escalating piles: a starting heap plus one material to add by
+## volume parts. Land the combined C:N ratio inside the target band,
+## which narrows as the piles grow trickier. Three tries per pile,
+## three lives per campaign, hints shave the award.
+## Status: 0 idle, 1 playing, 2 won, 3 lost.
+
+pile_base_name : U64 -> Str
+pile_base_name = |level| if level == 1 { "grass" } else if level == 2 { "scraps" } else if level == 3 { "leaves" } else if level == 4 { "manure" } else if level == 5 { "straw" } else if level == 6 { "grass" } else if level == 7 { "leaves" } else { "coffee" }
+
+pile_base_parts : U64 -> U64
+pile_base_parts = |level| if level == 1 { 4 } else if level == 2 { 6 } else if level == 3 { 3 } else if level == 4 { 10 } else if level == 5 { 2 } else if level == 6 { 12 } else if level == 7 { 6 } else { 30 }
+
+pile_add_name : U64 -> Str
+pile_add_name = |level| if level == 1 { "leaves" } else if level == 2 { "straw" } else if level == 3 { "grass" } else if level == 4 { "leaves" } else if level == 5 { "coffee" } else if level == 6 { "straw" } else if level == 7 { "scraps" } else { "cardboard" }
+
+## Target band edges in tenths of the C:N ratio.
+pile_lo : U64 -> U64
+pile_lo = |level| if level == 1 { 250 } else if level == 2 { 260 } else if level == 3 { 290 } else if level == 4 { 285 } else if level == 5 { 295 } else if level == 6 { 290 } else if level == 7 { 295 } else { 295 }
+
+pile_hi : U64 -> U64
+pile_hi = |level| if level == 1 { 350 } else if level == 2 { 340 } else if level == 3 { 320 } else if level == 4 { 325 } else if level == 5 { 315 } else if level == 6 { 320 } else if level == 7 { 320 } else { 315 }
+
+## Combined ratio in tenths after adding pick parts, rounded once.
+pile_tenths : U64, U64 -> U64
+pile_tenths = |level, pick| {
+    weighted = ratio(pile_base_name(level)) * pile_base_parts(level) + ratio(pile_add_name(level)) * pick
+    parts = pile_base_parts(level) + pick
+    (weighted * 10 + parts / 2) / parts
+}
+
+pile_in_band : U64, U64 -> Bool
+pile_in_band = |level, pick| {
+    tenths = pile_tenths(level, pick)
+    tenths >= pile_lo(level) and tenths <= pile_hi(level)
+}
+
+## First winning add for a pile, revealed when a life is lost.
+pile_solution : U64 -> U64
+pile_solution = |level| pile_solution_from(level, 1)
+
+pile_solution_from : U64, U64 -> U64
+pile_solution_from = |level, pick| {
+    if pick > 99 or pile_in_band(level, pick) {
+        pick
+    } else {
+        pile_solution_from(level, pick + 1)
+    }
+}
+
+pile_brief : U64 -> Str
+pile_brief = |level| "add ${pile_add_name(level)} to ${pile_base_parts(level).to_str()} parts ${pile_base_name(level)}, target ${decimal1(pile_lo(level))}:1 to ${decimal1(pile_hi(level))}:1"
+
+is_pick_word : Str -> Bool
+is_pick_word = |word| {
+    n = Portions.amount(word, 0)
+    n >= 1 and n <= 99
+}
+
+score_text : Model -> Str
+score_text = |m| if m.game_status == 1 {
+    "Score: ${m.game_score.to_str()}  Pile: ${m.game_level.to_str()}/8  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}"
+} else if m.game_status == 2 {
+    "YOU WIN! Final score: ${m.game_score.to_str()}. Type next to play again."
+} else if m.game_status == 3 {
+    "GAME OVER. Final score: ${m.game_score.to_str()}. Type next to retry."
+} else {
+    "No game running. Type play to start the 8-pile challenge."
+}
+
+save_prev : Model -> Model
+save_prev = |m| { ..m,
+    prev_level: m.game_level,
+    prev_score: m.game_score,
+    prev_lives: m.game_lives,
+    prev_tries: m.game_tries,
+    prev_pick: m.game_pick,
+    prev_hints: m.game_hints,
+    prev_streak: m.game_streak,
+    prev_status: m.game_status,
+    has_prev: Bool.True,
+}
+
+game_undo : Model -> Model
+game_undo = |m| {
+    back = { ..m,
+        game_level: m.prev_level,
+        game_score: m.prev_score,
+        game_lives: m.prev_lives,
+        game_tries: m.prev_tries,
+        game_pick: m.prev_pick,
+        game_hints: m.prev_hints,
+        game_streak: m.prev_streak,
+        game_status: m.prev_status,
+        has_prev: Bool.False,
+        ok: Bool.True,
+        message: "Undid the last move.",
+    }
+    { ..back, message: "Undid the last move. ${score_text(back)}" }
+}
+
+start_campaign : Model -> Model
+start_campaign = |m| { ..m,
+    game_level: 1,
+    game_score: 0,
+    game_lives: 3,
+    game_tries: 3,
+    game_pick: 1,
+    game_hints: 0,
+    game_streak: 0,
+    game_status: 1,
+    has_prev: Bool.False,
+    ok: Bool.True,
+    message: "Pile 1/8: ${pile_brief(1)}. + / - sets your pick, add commits it.",
+}
+
+handle_next : Model, List(Str) -> Model
+handle_next = |model, words| {
+    if List.len(words) != 1 {
+        { ..model, ok: Bool.False, message: "Type play or next on its own to start a campaign." }
+    } else if model.game_status == 1 {
+        { ..model, ok: Bool.False, message: "Finish pile ${model.game_level.to_str()}/8 first: add, hint, undo, or quit. Next restarts after a win or loss." }
+    } else {
+        start_campaign(model)
+    }
+}
+
+quit_game : Model -> Model
+quit_game = |m| if m.game_status == 0 {
+    { ..m, ok: Bool.False, message: "No game running. Type play to start the 8-pile challenge." }
+} else {
+    { ..m,
+        game_level: 0,
+        game_score: 0,
+        game_lives: 3,
+        game_tries: 3,
+        game_pick: 1,
+        game_hints: 0,
+        game_streak: 0,
+        game_status: 0,
+        has_prev: Bool.False,
+        ok: Bool.True,
+        message: "Left the game at pile ${m.game_level.to_str()}/8 with score ${m.game_score.to_str()}. Type play to start again, or use the calculator.",
+    }
+}
+
+adjust_pick : Model, Bool -> Model
+adjust_pick = |model, up| {
+    if model.game_status != 1 {
+        { ..model, ok: Bool.False, message: "Type play first, then + / - sets your pick." }
+    } else {
+        pick = if up { model.game_pick + 1 } else if model.game_pick > 1 { model.game_pick - 1 } else { 1 }
+        if pick == model.game_pick or pick > 99 {
+            { ..model, ok: Bool.False, message: "Pick stays at ${model.game_pick.to_str()} parts; the pick range is 1 to 99." }
+        } else {
+            base = save_prev(model)
+            { ..base,
+                game_pick: pick,
+                ok: Bool.True,
+                message: "Pick: ${pick.to_str()} parts ${pile_add_name(model.game_level)} (target ${decimal1(pile_lo(model.game_level))}:1 to ${decimal1(pile_hi(model.game_level))}:1). Add to commit.",
+            }
+        }
+    }
+}
+
+hint_text : Model, U64 -> Str
+hint_text = |m, which| {
+    level = m.game_level
+    add_name = pile_add_name(level)
+    add_ratio = ratio(add_name)
+    weighted = ratio(pile_base_name(level)) * pile_base_parts(level)
+    if which == 1 {
+        if add_ratio > 35 {
+            "Hint 1/3: ${add_name} (${add_ratio.to_str()}:1) is a brown - adding it raises the ratio."
+        } else {
+            "Hint 1/3: ${add_name} (${add_ratio.to_str()}:1) is a green - adding it lowers the ratio."
+        }
+    } else if which == 2 {
+        "Hint 2/3: the start weighs ${weighted.to_str()} over ${pile_base_parts(level).to_str()} parts; each part added adds ${add_ratio.to_str()}."
+    } else {
+        mid = (pile_lo(level) + pile_hi(level)) / 2
+        "Hint 3/3: solve (${weighted.to_str()} + ${add_ratio.to_str()}*x) / (${pile_base_parts(level).to_str()} + x) near ${decimal1(mid)}:1, then add x."
+    }
+}
+
+handle_hint : Model, List(Str) -> Model
+handle_hint = |model, words| {
+    if List.len(words) != 1 {
+        { ..model, ok: Bool.False, message: "Type hint on its own." }
+    } else if model.game_status != 1 {
+        { ..model, ok: Bool.False, message: "Type play first; hints belong to a running pile." }
+    } else if model.game_hints >= 3 {
+        { ..model, ok: Bool.True, message: "${hint_text(model, 3)} No hints left on this pile." }
+    } else {
+        hints = model.game_hints + 1
+        base = save_prev(model)
+        { ..base,
+            game_hints: hints,
+            ok: Bool.True,
+            message: "${hint_text(model, hints)} Each hint takes 15 points off this pile's award.",
+        }
+    }
+}
+
+handle_add : Model, List(Str) -> Model
+handle_add = |model, words| {
+    if model.game_status != 1 {
+        { ..model, ok: Bool.False, message: "Type play to start a pile, then add parts to hit the target band." }
+    } else if List.len(words) > 2 {
+        { ..model, ok: Bool.False, message: "Add 1 to 99 parts: add <n>, or + / - then add." }
+    } else {
+        pick = if List.len(words) == 1 { model.game_pick } else { Portions.amount(Commands.arg(words, 1), 0) }
+        if pick < 1 or pick > 99 {
+            { ..model, ok: Bool.False, message: "Add 1 to 99 parts: add <n>, or + / - then add. That try was not used." }
+        } else {
+            settle_add(save_prev(model), pick)
+        }
+    }
+}
+
+settle_add : Model, U64 -> Model
+settle_add = |model, pick| {
+    level = model.game_level
+    tenths = pile_tenths(level, pick)
+    if pile_in_band(level, pick) {
+        award = 100 * level + 25 * (model.game_tries - 1) + 10 * model.game_streak - 15 * model.game_hints
+        score = model.game_score + award
+        if level >= 8 {
+            { ..model,
+                game_pick: pick,
+                game_score: score,
+                game_streak: model.game_streak + 1,
+                game_status: 2,
+                ok: Bool.True,
+                message: "Balanced at ${decimal1(tenths)}:1! +${award.to_str()} points. YOU WIN with ${score.to_str()} points! Type next to play again or reset to clear.",
+            }
+        } else {
+            { ..model,
+                game_level: level + 1,
+                game_pick: 1,
+                game_score: score,
+                game_tries: 3,
+                game_hints: 0,
+                game_streak: model.game_streak + 1,
+                ok: Bool.True,
+                message: "Balanced at ${decimal1(tenths)}:1! +${award.to_str()} points. Pile ${(level + 1).to_str()}/8: ${pile_brief(level + 1)}.",
+            }
+        }
+    } else {
+        tries = model.game_tries - 1
+        score = if model.game_score >= 10 { model.game_score - 10 } else { 0 }
+        adding_brown = ratio(pile_add_name(level)) > 35
+        miss = if tenths < pile_lo(level) {
+            advice = if adding_brown { "add more ${pile_add_name(level)}" } else { "add fewer ${pile_add_name(level)}" }
+            "Too green at ${decimal1(tenths)}:1 (target ${decimal1(pile_lo(level))}:1 to ${decimal1(pile_hi(level))}:1) - ${advice}."
+        } else {
+            advice = if adding_brown { "add fewer ${pile_add_name(level)}" } else { "add more ${pile_add_name(level)}" }
+            "Too brown at ${decimal1(tenths)}:1 (target ${decimal1(pile_lo(level))}:1 to ${decimal1(pile_hi(level))}:1) - ${advice}."
+        }
+        tries_word = if tries == 1 { "try" } else { "tries" }
+        if tries > 0 {
+            danger = if tries == 1 { " DANGER: last try on this pile - a miss costs a life!" } else { "" }
+            { ..model,
+                game_pick: pick,
+                game_score: score,
+                game_tries: tries,
+                ok: Bool.True,
+                message: "${miss} -10 points, ${tries.to_str()} ${tries_word} left on pile ${level.to_str()}/8.${danger}",
+            }
+        } else if model.game_lives > 1 {
+            lives = model.game_lives - 1
+            { ..model,
+                game_pick: 1,
+                game_score: score,
+                game_tries: 3,
+                game_hints: 0,
+                game_streak: 0,
+                game_lives: lives,
+                ok: Bool.True,
+                message: "${miss} Out of tries - adding ${pile_solution(level).to_str()} parts would have balanced it. That costs a life; ${lives.to_str()} left. Retry pile ${level.to_str()}/8.",
+            }
+        } else {
+            { ..model,
+                game_pick: pick,
+                game_score: score,
+                game_tries: 0,
+                game_streak: 0,
+                game_lives: 0,
+                game_status: 3,
+                ok: Bool.True,
+                message: "${miss} Out of tries and out of lives - adding ${pile_solution(level).to_str()} parts would have balanced it. GAME OVER with ${score.to_str()} points. Type next to retry or reset to clear.",
+            }
+        }
+    }
+}
+
+button_row = "[Play] [Add] [+] [-] [Hint] [Undo] [Next] [Reset]"
+
+game_lines : Model -> List(Str)
+game_lines = |m| {
+    if m.game_status == 1 {
+        level = m.game_level
+        head = [
+            "Pile ${level.to_str()}/8  Score: ${m.game_score.to_str()}  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Hints: ${m.game_hints.to_str()}/3",
+            "Start: ${pile_base_parts(level).to_str()} parts ${pile_base_name(level)} (${ratio(pile_base_name(level)).to_str()}:1). Add ${pile_add_name(level)} (${ratio(pile_add_name(level)).to_str()}:1) by volume parts.",
+            "Target C:N ${decimal1(pile_lo(level))}:1 to ${decimal1(pile_hi(level))}:1. Pick: ${m.game_pick.to_str()} parts ${pile_add_name(level)}. Add to commit!",
+        ]
+        if m.game_tries == 1 {
+            List.append(head, "DANGER: last try on this pile - a miss costs a life!")
+        } else {
+            head
+        }
+    } else if m.game_status == 2 {
+        [
+            "YOU WIN! Balanced 8/8 piles. Final score: ${m.game_score.to_str()}.",
+            "Type next to play again, reset to clear, or use the calculator.",
+        ]
+    } else if m.game_status == 3 {
+        [
+            "GAME OVER on pile ${m.game_level.to_str()}/8. Final score: ${m.game_score.to_str()}.",
+            "Type next to retry the campaign, or reset to clear.",
+        ]
+    } else {
+        [
+            "Goal: balance 8 piles into their target C:N band.",
+            "Type play to start. Calculator: mix grass 2 leaves 1",
+        ]
+    }
+}
+
+## What every host shows: game status, then calculator rows (suppressed
+## mid-game so a stale mix cannot answer the pile), then the button row
+## the default-controls deck, text box and terminal all drive.
+display_lines : Model -> List(Str)
+display_lines = |m| {
+    rows = if m.game_status == 1 { [] } else { lines(m) }
+    List.append(List.concat(game_lines(m), rows), button_row)
+}
+
+## Legacy snapshots stay exactly "mix ..." (or "" / the ws1 workspace
+## form). A running/finished campaign appends one "game ..." record
+## carrying score, lives, tries, pick, hints, streak, status and the
+## one-step undo state, so host saves restore the whole game.
+game_text : Model -> Str
+game_text = |m| {
+    prev_flag = if m.has_prev { "1" } else { "0" }
+    "game ${m.game_level.to_str()} ${m.game_score.to_str()} ${m.game_lives.to_str()} ${m.game_tries.to_str()} ${m.game_pick.to_str()} ${m.game_hints.to_str()} ${m.game_streak.to_str()} ${m.game_status.to_str()} ${m.prev_level.to_str()} ${m.prev_score.to_str()} ${m.prev_lives.to_str()} ${m.prev_tries.to_str()} ${m.prev_pick.to_str()} ${m.prev_hints.to_str()} ${m.prev_streak.to_str()} ${m.prev_status.to_str()} ${prev_flag}"
+}
+
+game_valid : List(Str), U64 -> Bool
+game_valid = |words, start| {
+    level = Portions.amount(Commands.arg(words, start + 1), 0)
+    score = Portions.amount(Commands.arg(words, start + 2), 0)
+    lives = Portions.amount(Commands.arg(words, start + 3), 0)
+    tries = Portions.amount(Commands.arg(words, start + 4), 0)
+    pick = Portions.amount(Commands.arg(words, start + 5), 0)
+    hints = Portions.amount(Commands.arg(words, start + 6), 0)
+    streak = Portions.amount(Commands.arg(words, start + 7), 0)
+    status = Portions.amount(Commands.arg(words, start + 8), 0)
+    List.len(words) == start + 18
+        and Commands.arg(words, start) == "game"
+        and level >= 1 and level <= 8 and score <= 100000
+        and lives <= 3 and tries <= 3 and pick >= 1 and pick <= 99
+        and hints <= 3 and streak <= 8 and status >= 1 and status <= 3
+        and Portions.amount(Commands.arg(words, start + 9), 0) <= 8
+        and Portions.amount(Commands.arg(words, start + 10), 0) <= 100000
+        and Portions.amount(Commands.arg(words, start + 11), 0) <= 3
+        and Portions.amount(Commands.arg(words, start + 12), 0) <= 3
+        and Portions.amount(Commands.arg(words, start + 13), 0) >= 1
+        and Portions.amount(Commands.arg(words, start + 13), 0) <= 99
+        and Portions.amount(Commands.arg(words, start + 14), 0) <= 3
+        and Portions.amount(Commands.arg(words, start + 15), 0) <= 8
+        and Portions.amount(Commands.arg(words, start + 16), 0) <= 3
+        and Portions.amount(Commands.arg(words, start + 17), 0) <= 1
+        and (status != 1 or (lives >= 1 and tries >= 1))
+        and (status != 2 or level == 8)
+        and (status != 3 or (lives == 0 and tries == 0))
+}
+
+with_game : Model, List(Str), U64 -> Model
+with_game = |m, words, start| {
+    applied = { ..m,
+        game_level: Portions.amount(Commands.arg(words, start + 1), 0),
+        game_score: Portions.amount(Commands.arg(words, start + 2), 0),
+        game_lives: Portions.amount(Commands.arg(words, start + 3), 0),
+        game_tries: Portions.amount(Commands.arg(words, start + 4), 0),
+        game_pick: Portions.amount(Commands.arg(words, start + 5), 0),
+        game_hints: Portions.amount(Commands.arg(words, start + 6), 0),
+        game_streak: Portions.amount(Commands.arg(words, start + 7), 0),
+        game_status: Portions.amount(Commands.arg(words, start + 8), 0),
+        prev_level: Portions.amount(Commands.arg(words, start + 9), 0),
+        prev_score: Portions.amount(Commands.arg(words, start + 10), 0),
+        prev_lives: Portions.amount(Commands.arg(words, start + 11), 0),
+        prev_tries: Portions.amount(Commands.arg(words, start + 12), 0),
+        prev_pick: Portions.amount(Commands.arg(words, start + 13), 0),
+        prev_hints: Portions.amount(Commands.arg(words, start + 14), 0),
+        prev_streak: Portions.amount(Commands.arg(words, start + 15), 0),
+        prev_status: Portions.amount(Commands.arg(words, start + 16), 0),
+        has_prev: Portions.amount(Commands.arg(words, start + 17), 0) == 1,
+        ok: Bool.True,
+    }
+    { ..applied, message: score_text(applied) }
+}
+
 snapshot : Model -> Str
 snapshot = |model| {
     legacy = Str.join_with(model.words, " ")
-    if legacy == "" and Workspace.is_pristine(model.workspace) {
+    combined = if model.game_status == 0 {
+        legacy
+    } else if legacy == "" {
+        game_text(model)
+    } else {
+        "${legacy} ${game_text(model)}"
+    }
+    if combined == "" and Workspace.is_pristine(model.workspace) {
         ""
     } else if legacy != "" and Workspace.is_single_calculation(model.workspace, legacy) {
-        legacy
+        combined
+    } else if legacy == "" and Workspace.is_pristine(model.workspace) {
+        combined
     } else {
-        encode_ws_snapshot(legacy, model.workspace)
+        encode_ws_snapshot(combined, model.workspace)
     }
 }
 
 restore : Str -> Model
 restore = |text| {
+    words = Str.split_on(text, " ")
     if Str.starts_with(text, "ws1\n") {
         match decode_ws_snapshot(text) {
             Ok(restored) => restored
             Err(_) => init(0)
         }
+    } else if Str.starts_with(text, "game ") and game_valid(words, 0) {
+        with_game(init(0), words, 0)
+    } else if Str.starts_with(text, "mix ") and List.len(words) > 18 and game_valid(words, List.len(words) - 18) {
+        prefix = Str.join_with(List.sublist(words, { start: 0, len: List.len(words) - 18 }), " ")
+        next = update(init(0), 1, prefix)
+        if next.ok { with_game(next, words, List.len(words) - 18) } else { init(0) }
     } else if Str.starts_with(text, "mix ") {
         next = update(init(0), 1, text)
         if next.ok { next } else { init(0) }
@@ -578,11 +1069,29 @@ encode_ws_snapshot = |command, ws| Workspace.encode_lines(command, ws)
 
 decode_ws_snapshot : Str -> Try(Model, [BadSnapshot])
 decode_ws_snapshot = |text| match Workspace.decode_lines(text, empty_workspace) {
-    Ok(saved) => match apply_domain_only(init(0), saved.command) {
+    Ok(saved) => match apply_saved_command(saved.command) {
         Ok(domain) => Ok({ ..domain, workspace: saved.state })
         Err(_) => Err(BadSnapshot)
     }
     Err(_) => Err(BadSnapshot)
+}
+
+## A saved command is "", a legacy "mix ...", either with a trailing
+## "game ..." record, or a bare "game ..." record with no mix.
+apply_saved_command : Str -> Try(Model, [BadState])
+apply_saved_command = |command| {
+    words = Str.split_on(command, " ")
+    if Str.starts_with(command, "game ") and game_valid(words, 0) {
+        Ok(with_game(init(0), words, 0))
+    } else if List.len(words) > 18 and game_valid(words, List.len(words) - 18) {
+        prefix = Str.join_with(List.sublist(words, { start: 0, len: List.len(words) - 18 }), " ")
+        match apply_domain_only(init(0), prefix) {
+            Ok(domain) => Ok(with_game(domain, words, List.len(words) - 18))
+            Err(_) => Err(BadState)
+        }
+    } else {
+        apply_domain_only(init(0), command)
+    }
 }
 
 sanitize_ascii : Str -> Str
@@ -799,4 +1308,129 @@ expect {
         has_no_esc_and_fits_78(stdio_view(m_md)) and
         Str.contains(records(m1), "32.7:1") and
         Str.contains(view(m1), "Compost Ratio Calculator")
+}
+
+## 22. Game oracle: the eight piles escalate and a clean playthrough
+## wins the campaign (4280 points), then next restarts fresh.
+expect [pile_solution(1), pile_solution(2), pile_solution(3), pile_solution(4), pile_solution(5), pile_solution(6), pile_solution(7), pile_solution(8)] == [1, 2, 7, 5, 9, 3, 10, 1]
+expect {
+    m1 = update(init(0), 1, "play")
+    m2 = update(m1, 1, "add 2")
+    m3 = update(m2, 1, "add 2")
+    m4 = update(m3, 1, "add 8")
+    m5 = update(m4, 1, "add 5")
+    m6 = update(m5, 1, "add 10")
+    m7 = update(m6, 1, "add 3")
+    m8 = update(m7, 1, "add 12")
+    won = update(m8, 1, "add 1")
+    again = update(won, 1, "next")
+    m1.game_status == 1 and m1.game_level == 1 and m2.game_score == 150
+        and Str.contains(m2.message, "Balanced at 32.7:1")
+        and won.game_status == 2 and won.game_score == 4280 and won.game_streak == 8
+        and Str.contains(view(won), "YOU WIN")
+        and Str.contains(view(m1), "[Play] [Add] [+] [-] [Hint] [Undo] [Next] [Reset]")
+        and Str.contains(stdio_view(m1), "Pile 1/8")
+        and again.game_status == 1 and again.game_level == 1 and again.game_score == 0 and again.game_lives == 3
+}
+## 23. Game oracle: nine misses burn three lives and lose; the last
+## try warns DANGER; next retries fresh.
+expect {
+    m0 = update(init(0), 1, "play")
+    m1 = update(m0, 1, "add 99")
+    m2 = update(m1, 1, "add 99")
+    m3 = update(m2, 1, "add 99")
+    m4 = update(m3, 1, "add 99")
+    m5 = update(m4, 1, "add 99")
+    m6 = update(m5, 1, "add 99")
+    m7 = update(m6, 1, "add 99")
+    m8 = update(m7, 1, "add 99")
+    lost = update(m8, 1, "add 99")
+    retry = update(lost, 1, "next")
+    Str.contains(m1.message, "Too brown") and Str.contains(m2.message, "DANGER")
+        and m3.game_lives == 2 and m3.game_tries == 3 and m3.game_level == 1
+        and Str.contains(m3.message, "adding 1 parts would have balanced it")
+        and lost.game_status == 3 and lost.game_lives == 0 and lost.game_score == 0
+        and Str.contains(view(lost), "GAME OVER")
+        and retry.game_status == 1 and retry.game_lives == 3 and retry.game_score == 0
+}
+## 24. Game oracle: aliases, hint, one-step undo (game undo beats
+## workspace undo), too-green feedback, bare-number add, refused next
+## mid-pile, paused calculator, invalid adds spend no try.
+expect {
+    m1 = update(init(0), 1, "start")
+    m2 = update(m1, 1, "+")
+    m3 = update(m2, 1, "hint")
+    m4 = update(m3, 1, "undo")
+    m5 = update(m4, 1, "add 3")
+    m6 = update(m5, 1, "undo")
+    bad = update(m6, 1, "add 0")
+    bad2 = update(m6, 1, "add abc")
+    refused = update(m6, 1, "next")
+    paused = update(m6, 1, "mix grass 2 leaves 1")
+    done = update(m6, 1, "2")
+    green = update(done, 1, "add 1")
+    m2.game_pick == 2 and m3.game_hints == 1 and Str.contains(m3.message, "brown")
+        and m4.game_hints == 0 and m4.game_pick == 2
+        and m5.game_tries == 2 and Str.contains(m5.message, "Too brown at 36.6:1")
+        and m6.game_tries == 3 and m6.game_score == 0
+        and !bad.ok and bad.game_tries == 3 and !bad2.ok and bad2.game_tries == 3
+        and !refused.ok and refused.game_level == 1
+        and !paused.ok and Str.contains(paused.message, "paused")
+        and done.game_level == 2 and done.game_score == 150
+        and green.game_tries == 2 and Str.contains(green.message, "Too green at 24.3:1")
+        and Str.contains(green.message, "add more straw")
+}
+## 25. Game oracle: hints cap at three and shave the award
+## (100 + 50 for spare tries - 45 in hints = 105).
+expect {
+    m1 = update(init(0), 1, "play")
+    m2 = update(m1, 1, "hint")
+    m3 = update(m2, 1, "hint")
+    m4 = update(m3, 1, "hint")
+    m5 = update(m4, 1, "hint")
+    done = update(m5, 1, "add 2")
+    m5.game_hints == 3 and Str.contains(m5.message, "No hints left")
+        and done.game_level == 2 and done.game_score == 105
+}
+## 26. Game oracle: snapshot round-trips calculator+game, game-only
+## (undo state included) and ws1+game states; legacy snapshots and
+## corrupt game records fall back cleanly; quit clears the game.
+expect {
+    g1 = update(example(init(0)), 1, "play")
+    g2 = update(g1, 1, "add 3")
+    g_snap = snapshot(g2)
+    g_back = restore(g_snap)
+    h1 = update(init(0), 1, "play")
+    h2 = update(h1, 1, "add 3")
+    h3 = update(h2, 1, "hint")
+    h_snap = snapshot(h3)
+    h_back = restore(h_snap)
+    h_undone = update(h_back, 1, "undo")
+    w1 = update(example(init(0)), 1, "preset save yard")
+    w2 = update(w1, 1, "play")
+    w3 = update(w2, 1, "add 3")
+    w_snap = snapshot(w3)
+    w_back = restore(w_snap)
+    quit = update(h1, 1, "quit")
+    Str.starts_with(g_snap, "mix grass 2 leaves 1 game 1 ")
+        and snapshot(g_back) == g_snap and g_back.game_tries == 2 and g_back.words == g2.words
+        and Str.starts_with(h_snap, "game 1 ") and snapshot(h_back) == h_snap
+        and h_back.game_hints == 1 and h_undone.game_hints == 0
+        and Str.starts_with(w_snap, "ws1\n") and snapshot(w_back) == w_snap
+        and w_back.game_tries == 2 and w_back.workspace == w3.workspace
+        and restore("mix grass 2 leaves 1") == example(init(0))
+        and restore("game 9 0 3 3 1 0 0 1 0 0 0 0 1 0 0 0 0") == init(0)
+        and quit.game_status == 0 and snapshot(quit) == ""
+        and Str.contains(update(quit, 1, "score").message, "No game running")
+}
+## 27. Game oracle: escape-free view fits 78 columns mid-game, on the
+## DANGER last try, and after a win.
+expect {
+    m1 = update(init(0), 1, "play")
+    m2 = update(m1, 1, "add 3")
+    m3 = update(m2, 1, "add 3")
+    has_no_esc_and_fits_78(stdio_view(m1)) and
+        has_no_esc_and_fits_78(stdio_view(m3)) and
+        Str.contains(stdio_view(m3), "DANGER: last try") and
+        Str.contains(stdio_view(m1), "[Play] [Add] [+] [-] [Hint] [Undo] [Next] [Reset]")
 }
