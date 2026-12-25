@@ -57,6 +57,26 @@ class T(unittest.TestCase):
         with self.assertRaises(ExportError):
             r.apply(3, {"kind": "move", "id": "b", "x": 0, "y": 0})
 
+    def test_incomplete_replacement_preserves_checkpoint_for_retry(self):
+        replay = Replay(10, ROWS, LIVE)
+        initial = replay.snapshot()
+        action = {"kind": "replace", "id": "a", "generation": 3, "x": 9, "tick": 11}
+
+        with self.assertRaisesRegex(ExportError, "replacement missing field 'y'"):
+            replay.apply(1, action)
+
+        self.assertEqual(replay.snapshot(), initial)
+        self.assertEqual(replay.live, LIVE)
+        self.assertEqual(replay.next_seq, 1)
+        self.assertEqual(replay.tick, 10)
+
+        retry = dict(action, y=8)
+        self.assertTrue(replay.apply(1, retry))
+        self.assertFalse(replay.apply(1, retry))
+        self.assertEqual(replay.live["a"], 3)
+        self.assertEqual(replay.snapshot()[0], dict(ROWS[1], generation=3, x=9, y=8))
+        self.assertEqual(replay.tick, 11)
+
     def test_keep_existing_when_overlap_or_unbounded(self):
         self.assertTrue(keep_existing_path((10, 20), (15, 25)))
         self.assertTrue(keep_existing_path((10, 20), (1, 5), replay_bounded=False))

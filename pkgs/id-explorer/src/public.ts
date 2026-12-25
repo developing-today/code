@@ -636,10 +636,9 @@ export class PublicLaunchpad {
       }
       if (reqUrl.origin === "https://catalog.internal" && request.headers.get("x-super-auth-lookup") === "1") {
         const actor = await this.accounts.actor(request);
-        const rootAdmin = !actor.guest && (
-          actor.admin === true ||
-          this.accounts.isSuperRootAdmin(actor.id, this.env?.SUPER_ADMIN_EMAILS)
-        );
+        const rootAdmin =
+          !actor.guest &&
+          (actor.admin === true || this.accounts.isSuperRootAdmin(actor.id, this.env?.SUPER_ADMIN_EMAILS));
         return Response.json(
           { id: actor.guest ? null : actor.id, rootAdmin },
           { headers: { "cache-control": "private, no-store" } },

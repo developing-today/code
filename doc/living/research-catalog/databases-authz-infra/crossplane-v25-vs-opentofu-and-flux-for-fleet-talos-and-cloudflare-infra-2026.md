@@ -22,14 +22,14 @@ With **Crossplane `v2.5`** (Dec 2026; `v1.20` EOL in Nov 2026, `v2.6` in develop
 
 ## 2. Control-Plane Comparison Matrix
 
-| Dimension | Crossplane `v2.5` | OpenTofu (CI / CLI) | Flux / ArgoCD (GitOps) |
-| --- | --- | --- | --- |
-| **Reconciliation Model** | Continuous Kubernetes controller loop (+ alpha one-shot `Operation`/`CronOperation`/`WatchOperation`) | Explicit human/CI `plan` → `apply` | Continuous Git → Kubernetes API sync |
-| **Bootstrap Dependency** | Requires a running Kubernetes cluster + API server | Zero cluster dependency (bootstraps Talos/Cloudflare/GCP from scratch) | Runs inside cluster; manages post-bootstrap K8s state |
-| **Multi-Tenant Self-Service** | Native (`scope: Namespaced` XRs + MRs + K8s RBAC; no v1 Claims) | Requires external wrapper (Atlantis, Terragrunt, custom CI) | Namespace-scoped K8s manifests + `Kustomization` RBAC |
-| **API Server & RAM Overhead** | Medium–high (provider pods + composition functions; mitigated by selective MRDs) | Zero in-cluster RAM/CPU; zero CRDs | Low (small Go controllers; handful of CRDs) |
-| **Drift Handling & Ownership** | Continuous self-healing; alpha `Operations` use SSA force ownership | Drift detected on scheduled `plan`; explicit state file | Continuous Git-to-cluster reconciliation via SSA |
-| **Best Role for `developing-today/code`** | Future `fleet` / `Super` self-service tenant XR APIs | Cloudflare DNS/R2, GCP IAM/Ultra credits, Talos bootstrap | In-cluster Talos addons & `fleet`/`id`/`Super` deployments |
+| Dimension                                 | Crossplane `v2.5`                                                                                     | OpenTofu (CI / CLI)                                                    | Flux / ArgoCD (GitOps)                                     |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------- |
+| **Reconciliation Model**                  | Continuous Kubernetes controller loop (+ alpha one-shot `Operation`/`CronOperation`/`WatchOperation`) | Explicit human/CI `plan` → `apply`                                     | Continuous Git → Kubernetes API sync                       |
+| **Bootstrap Dependency**                  | Requires a running Kubernetes cluster + API server                                                    | Zero cluster dependency (bootstraps Talos/Cloudflare/GCP from scratch) | Runs inside cluster; manages post-bootstrap K8s state      |
+| **Multi-Tenant Self-Service**             | Native (`scope: Namespaced` XRs + MRs + K8s RBAC; no v1 Claims)                                       | Requires external wrapper (Atlantis, Terragrunt, custom CI)            | Namespace-scoped K8s manifests + `Kustomization` RBAC      |
+| **API Server & RAM Overhead**             | Medium–high (provider pods + composition functions; mitigated by selective MRDs)                      | Zero in-cluster RAM/CPU; zero CRDs                                     | Low (small Go controllers; handful of CRDs)                |
+| **Drift Handling & Ownership**            | Continuous self-healing; alpha `Operations` use SSA force ownership                                   | Drift detected on scheduled `plan`; explicit state file                | Continuous Git-to-cluster reconciliation via SSA           |
+| **Best Role for `developing-today/code`** | Future `fleet` / `Super` self-service tenant XR APIs                                                  | Cloudflare DNS/R2, GCP IAM/Ultra credits, Talos bootstrap              | In-cluster Talos addons & `fleet`/`id`/`Super` deployments |
 
 ## 3. Mechanics & Key `v2.5` Trade-Offs
 

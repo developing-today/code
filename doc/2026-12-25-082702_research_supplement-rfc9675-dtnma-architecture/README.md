@@ -1,7 +1,7 @@
 # Research Supplement: RFC 9675 - Delay-Tolerant Networking Management Architecture (DTNMA)
 
 - **Batch / Track**: 21513-b670 / Track D (D886-D888)
-- **Primary Source**: IETF RFC 9675, *Delay-Tolerant Networking Management Architecture (DTNMA)*, Informational, November 2024
+- **Primary Source**: IETF RFC 9675, _Delay-Tolerant Networking Management Architecture (DTNMA)_, Informational, November 2024
 - **Authors / Area**: E. Birrane, III, S. Heiner, E. Annis, DTN Working Group / Internet Area (INT)
 - **Canonical URL**: https://www.rfc-editor.org/info/rfc9675/ (DOI: 10.17487/RFC9675)
 - **References**: Refs #21513, Refs #18437, Refs #20785

@@ -19,11 +19,11 @@ operational record), [#30769](https://github.com/developing-today/code/issues/30
 Three Atlas corpora stopped updating in one window, all verified by direct
 reads on 2026-12-24:
 
-| Corpus | Last update | Evidence |
-|---|---|---|
-| `atlas` Turso monolith (live Atlas data) | newest session 2026-10-26 | monolith `MAX(created_at)`; canonical store on the laptop identical (18,325 sessions, frozen the same day) |
-| 28 `atlas-core-internal-*` shards + secret tier | materialized 2026-11-04 | every shard's `atlas_manifest` (`created_at 2026-11-04`, `restore: shard-restore-2026-11-04`) |
-| Atlas ops-ledger snapshots (`atlas-ledger-snapshots` bucket) | one export, 2026-11-05 | the publisher's own exports ledger; fixed separately under #30597 (daily cron `ask-ledger-export-daily`) |
+| Corpus                                                       | Last update               | Evidence                                                                                                   |
+| ------------------------------------------------------------ | ------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `atlas` Turso monolith (live Atlas data)                     | newest session 2026-10-26 | monolith `MAX(created_at)`; canonical store on the laptop identical (18,325 sessions, frozen the same day) |
+| 28 `atlas-core-internal-*` shards + secret tier              | materialized 2026-11-04   | every shard's `atlas_manifest` (`created_at 2026-11-04`, `restore: shard-restore-2026-11-04`)              |
+| Atlas ops-ledger snapshots (`atlas-ledger-snapshots` bucket) | one export, 2026-11-05    | the publisher's own exports ledger; fixed separately under #30597 (daily cron `ask-ledger-export-daily`)   |
 
 ## Diagnosis: there was no machine to restart
 
@@ -62,13 +62,13 @@ store was taken first (`atlas.db.pre-revival-20261224.bak`, 1,492,127,744 B).
 
 `atlas-ingest.py ingest all` with a per-machine `locations.json`:
 
-| Client | Result |
-|---|---|
-| opencode | 53,065 sessions processed; +142,858 new chunks (242,150 duplicates skipped); newest session created 2026-12-24 (same day, live fleet lanes) |
-| codex | 147,454 sessions; +248,355 new chunks |
-| claude-code | +2 sessions, +1 chunk |
-| antigravity | +33 sessions, 0 new chunks |
-| copilot | 0 |
+| Client      | Result                                                                                                                                      |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| opencode    | 53,065 sessions processed; +142,858 new chunks (242,150 duplicates skipped); newest session created 2026-12-24 (same day, live fleet lanes) |
+| codex       | 147,454 sessions; +248,355 new chunks                                                                                                       |
+| claude-code | +2 sessions, +1 chunk                                                                                                                       |
+| antigravity | +33 sessions, 0 new chunks                                                                                                                  |
+| copilot     | 0                                                                                                                                           |
 
 Canonical store after ingest: **217,614 sessions / 859,655 messages /
 498,653 chunks** (was 18,325 / 122,115 / 107,439).
@@ -274,7 +274,7 @@ re-frozen the corpus:
 2. **A zero-delta cycle destroyed the vector index.** vec-drop dropped
    the monolith's DiskANN index, publish-vecs published nothing, and
    vec-create failed after ~2h (`vector index: unable to update global
-   metadata table`), leaving no index object in `sqlite_master`. A
+metadata table`), leaving no index object in `sqlite_master`. A
    standalone vec-create restored it in 0s (the failed build's shadow
    was intact). Fixed: the cycle now runs the whole vector block only
    when the staged delta is non-empty

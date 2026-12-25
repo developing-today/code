@@ -345,8 +345,8 @@ test.describe("File Search", () => {
     await page.goto("/files");
 
     // Both files should be visible
-    await expect(page.locator(`text=${file1}`)).toBeVisible({ timeout: 5_000 });
-    await expect(page.locator(`text=${file2}`)).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByRole("link", { name: file1, exact: true })).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByRole("link", { name: file2, exact: true })).toBeVisible({ timeout: 5_000 });
 
     // Search for "alpha" — should filter to just file1
     // Use fill + keyup dispatch since search listens on 'keyup' not 'input'
@@ -354,8 +354,8 @@ test.describe("File Search", () => {
     await page.locator("#file-search").dispatchEvent("keyup");
 
     // Wait for debounce (300ms) + fetch
-    await expect(page.locator(`text=${file1}`)).toBeVisible({ timeout: 5_000 });
-    await expect(page.locator(`text=${file2}`)).not.toBeVisible({ timeout: 5_000 });
+    await expect(page.getByRole("link", { name: file1, exact: true })).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByRole("link", { name: file2, exact: true })).not.toBeVisible({ timeout: 5_000 });
   });
 
   test("clearing search shows all files again", async ({ page }) => {
@@ -371,15 +371,15 @@ test.describe("File Search", () => {
     // Search for "one"
     await page.fill("#file-search", "one");
     await page.locator("#file-search").dispatchEvent("keyup");
-    await expect(page.locator(`text=${file2}`)).not.toBeVisible({ timeout: 5_000 });
+    await expect(page.getByRole("link", { name: file2, exact: true })).not.toBeVisible({ timeout: 5_000 });
 
     // Clear search
     await page.fill("#file-search", "");
     await page.locator("#file-search").dispatchEvent("keyup");
 
     // Both should be visible again
-    await expect(page.locator(`text=${file1}`)).toBeVisible({ timeout: 5_000 });
-    await expect(page.locator(`text=${file2}`)).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByRole("link", { name: file1, exact: true })).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByRole("link", { name: file2, exact: true })).toBeVisible({ timeout: 5_000 });
   });
 
   test("search with no results shows empty state", async ({ page }) => {

@@ -459,6 +459,16 @@ describe("current release proof", () => {
     build.release_manifest = JSON.stringify(manifest);
     await expect(verifyCurrentReleasePayload(unsupported, moduleBytes)).rejects.toThrow(/unsupported/);
 
+    // Even excluded console providers are part of the signed platform bound.
+    const stale = structuredClone(proof) as Record<string, any>;
+    const staleBuild = stale.active_module_provenance.build;
+    const staleManifest = JSON.parse(staleBuild.release_manifest);
+    const release = staleManifest.capability_release;
+    expect(release.platform_bound).toContain("netplay.rollback");
+    release.platform_bound = release.platform_bound.filter((name: string) => name !== "netplay.rollback");
+    staleBuild.release_manifest = JSON.stringify(staleManifest);
+    await expect(verifyCurrentReleasePayload(stale, moduleBytes)).rejects.toThrow(/message set/);
+
     const underdeclared = structuredClone(proof) as Record<string, any>;
     const underdeclaredManifest = JSON.parse(underdeclared.active_module_provenance.build.release_manifest);
     underdeclaredManifest.capability_release.message_set = ["chat.write"];

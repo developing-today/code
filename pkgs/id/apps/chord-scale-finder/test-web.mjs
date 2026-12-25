@@ -128,7 +128,7 @@ function diagram(frets) {
   }
   return lines;
 }
-const HELP = "Try chord C, chord F#m7, chord Bb maj7, scale A minor or scale D dorian.";
+const HELP = "Try chord C, chord F#m7, chord Bb maj7, scale A minor or scale D dorian. Or play the arcade challenge: challenge starts a seeded 9-round quiz. GOAL: reach the tier goal (1200 points on the standard tier) in 9 rounds. DANGER: a wrong answer costs one of 3 lives and hint costs 25 points.";
 function parseChord(words) {
   const joined = words.slice(1).join("");
   const r = parseRoot(joined); if (!r) return null;
@@ -171,16 +171,18 @@ function scaleLines(root, s) {
 
 const roots = [];
 for (let letter = 0; letter < 7; letter++) for (const acc of [-1, 0, 1]) roots.push({ letter, acc });
+const stripButtons = lines => lines.filter(line => !line.startsWith("Buttons: "));
 const run = line => {
   app.update(1, "reset");
   app.update(1, line);
-  return app.records();
+  const rec = app.records();
+  return { ...rec, lines: stripButtons(rec.lines) };
 };
 const roundTrip = lines => {
   const snap = app.snapshot();
   app.update(1, "reset");
   app.restore(snap);
-  assert.deepEqual(app.records().lines, lines, snap);
+  assert.deepEqual(stripButtons(app.records().lines), lines, snap);
 };
 let checks = 0;
 assert.deepEqual(run("example").lines.slice(0, 3), ["C: C major triad, C E G", "Intervals: 1 3 5 (semitones 0 4 7)", "Fingering: x 3 2 0 1 0, open position"]);
@@ -230,18 +232,18 @@ for (const root of roots) {
 assert.deepEqual(run("scale C").lines, scaleLines({ letter: 0, acc: 0 }, SCALES[0]));
 // Mistakes keep the last answer and say so.
 app.update(1, "chord G");
-const kept = app.records().lines;
+const kept = stripButtons(app.records().lines);
 for (const bad of ["chord H", "chord Cmaj9", "chord", "chord #", "scale Am", "scale C bebop", "scale", "notes C", "chord C\nchord D", "x".repeat(201)]) {
   app.update(1, bad);
   const { ok, lines } = app.records();
   assert.equal(ok, false, bad);
-  assert.deepEqual(lines, kept, bad);
+  assert.deepEqual(stripButtons(lines), kept, bad);
   checks++;
 }
 for (const bad of ["", "help", "chord Q", "scale"]) {
   app.update(1, "chord G");
   app.restore(bad);
-  assert.deepEqual(app.records().lines, [], bad);
+  assert.deepEqual(stripButtons(app.records().lines), [], bad);
   checks++;
 }
 console.log(`Chord & Scale Finder web WASM matched the reference after ${checks} checks`);

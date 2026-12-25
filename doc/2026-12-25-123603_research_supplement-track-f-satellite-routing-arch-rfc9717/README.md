@@ -2,7 +2,7 @@
 
 - **Batch**: 21513-b679 (Track F: F898-F900)
 - **Program Refs**: Refs #21513, Refs #18437, Refs #20785
-- **Primary Standard**: RFC 9717, *A Routing Architecture for Satellite Networks* (January 2025, Informational, Independent Submission Stream)
+- **Primary Standard**: RFC 9717, _A Routing Architecture for Satellite Networks_ (January 2025, Informational, Independent Submission Stream)
 - **Author**: T. Li
 - **Source URL**: https://www.rfc-editor.org/info/rfc9717/
 - **DOI**: https://doi.org/10.17487/RFC9717
@@ -22,9 +22,9 @@ To avoid flat-IGP flooding collapse at constellation scale, RFC 9717 partitions 
 
 Applying **IS-IS Area Proxy (RFC 9666)** collapses each L1 stripe into a single L2 Link-State PDU (LSP) and an Area SID:
 
-| Constellation Scale | Stripes | Satellites / Stripe | L1 LSDB Entries | L2 LSDB Entries |
-| --- | --- | --- | --- | --- |
-| 1,000,000 satellites | 1,000 | 1,000 | 1,000 | 1,000 |
+| Constellation Scale  | Stripes | Satellites / Stripe | L1 LSDB Entries | L2 LSDB Entries |
+| -------------------- | ------- | ------------------- | --------------- | --------------- |
+| 1,000,000 satellites | 1,000   | 1,000               | 1,000           | 1,000           |
 
 - **On-Stripe Forwarding**: Uses a single `Node SID`.
 - **Off-Stripe Forwarding**: Uses a 2-label stack `(Area SID, Node SID)` toward a destination satellite, or `(Area SID', Gateway SID)` for return traffic to a ground gateway.

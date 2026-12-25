@@ -18,8 +18,8 @@ RIFT avoids full-fabric flooding by relying on default routes southbound and lin
 
 - **Horizontal E-W Links**: Used strictly as last-resort northbound protection links; rings below the ToF tier do not provide general ring-protection semantics.
 - **South Reflection**: Enables nodes to detect asymmetric failures without flooding the entire fabric southwards:
-  - *Single-link failure* (RFC 9696 Fig. 4): Detects and mitigates suboptimal routing / bow-tying across spine-leaf boundaries.
-  - *Double-link failure* (RFC 9696 Fig. 5): Prevents 50% black-holing when a spine loses all southbound connectivity to a specific leaf or PoD.
+  - _Single-link failure_ (RFC 9696 Fig. 4): Detects and mitigates suboptimal routing / bow-tying across spine-leaf boundaries.
+  - _Double-link failure_ (RFC 9696 Fig. 5): Prevents 50% black-holing when a spine loses all southbound connectivity to a specific leaf or PoD.
 
 ## 3. Zero Touch Provisioning (ZTP) and Miscabling Safeguards
 
@@ -31,10 +31,10 @@ RIFT automates level derivation across Clos tiers while enforcing explicit guard
 
 ## 4. Positive vs. Negative Disaggregation Trade-Offs
 
-| Disaggregation Mode | Applicable Fabric Topology | ToF Ring Requirement | Operational Trade-Off |
-| --- | --- | --- | --- |
-| **Positive Disaggregation** | Non-partitioned single-plane Clos | Not required | Lower control-plane churn; advertises more-specific prefixes only when a spine retains reachability others lost. |
-| **Negative Disaggregation** | Multi-plane / partitioned Clos | Requires ToF spanning ring | Handles plane-wide partitioning accurately, but operators must account for transient incast during rapid convergence. |
+| Disaggregation Mode         | Applicable Fabric Topology        | ToF Ring Requirement       | Operational Trade-Off                                                                                                 |
+| --------------------------- | --------------------------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| **Positive Disaggregation** | Non-partitioned single-plane Clos | Not required               | Lower control-plane churn; advertises more-specific prefixes only when a spine retains reachability others lost.      |
+| **Negative Disaggregation** | Multi-plane / partitioned Clos    | Requires ToF spanning ring | Handles plane-wide partitioning accurately, but operators must account for transient incast during rapid convergence. |
 
 ## 5. Advanced Operational Patterns (Section 5)
 
