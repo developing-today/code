@@ -23,6 +23,14 @@ export const ALLOWED_SYSTEM_STATUSES = Object.freeze([
   "ineligible",
 ]);
 
+// A cartridge execution target is a machine profile until the ordinary ID
+// app catalog has measured evidence that it is a Roc app platform.
+export const ALLOWED_SYSTEM_KINDS = Object.freeze([
+  "roc-app-platform/v1",
+  "machine-runtime/v1",
+  "fixture-subset/v1",
+]);
+
 export const ALLOWED_STEP_MODES = Object.freeze([
   "instruction",
   "frame",
@@ -36,6 +44,7 @@ export const ALLOWED_DISPLAY_MODES = Object.freeze([
 ]);
 
 const ALLOWED_STATUS_SET = new Set(ALLOWED_SYSTEM_STATUSES);
+const ALLOWED_SYSTEM_KIND_SET = new Set(ALLOWED_SYSTEM_KINDS);
 const ALLOWED_STEP_MODE_SET = new Set(ALLOWED_STEP_MODES);
 const ALLOWED_DISPLAY_MODE_SET = new Set(ALLOWED_DISPLAY_MODES);
 
@@ -163,6 +172,66 @@ export function validateSystemDescriptor(descriptor) {
   if (!isNonEmptyString(d.adapterModule)) {
     errors.push("adapterModule must be a non-empty string");
   }
+  const kind = d.kind === undefined ? "machine-runtime/v1" : d.kind;
+  if (!ALLOWED_SYSTEM_KIND_SET.has(kind)) {
+    errors.push(`kind must be one of: ${ALLOWED_SYSTEM_KINDS.join(", ")}`);
+  }
+  if (kind === "roc-app-platform/v1") {
+    const evidence = d.appCompatibility;
+    if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)) {
+      errors.push("appCompatibility is required for roc-app-platform/v1");
+    } else {
+      if (!isNonEmptyString(evidence.catalog)) {
+        errors.push("appCompatibility.catalog must name the measured ordinary app catalog");
+      }
+      if (!Number.isSafeInteger(evidence.eligibleCount) || evidence.eligibleCount < 1) {
+        errors.push("appCompatibility.eligibleCount must be a positive integer");
+      }
+      if (!Number.isSafeInteger(evidence.runnableCount) || evidence.runnableCount < 0) {
+        errors.push("appCompatibility.runnableCount must be a non-negative integer");
+      }
+      if (!Array.isArray(evidence.exclusions)) {
+        errors.push("appCompatibility.exclusions must list a reason and count for each exclusion group");
+      } else if (
+        evidence.exclusions.some(
+          (entry) =>
+            !entry ||
+            typeof entry !== "object" ||
+            !isNonEmptyString(entry.reason) ||
+            !Number.isSafeInteger(entry.count) ||
+            entry.count < 1
+        )
+      ) {
+        errors.push("appCompatibility.exclusions entries need a non-empty reason and positive integer count");
+      }
+      if (!isNonEmptyString(evidence.evidenceRef)) {
+        errors.push("appCompatibility.evidenceRef must identify the conformance evidence");
+      }
+      if (
+        Number.isSafeInteger(evidence.eligibleCount) &&
+        evidence.eligibleCount > 0 &&
+        Number.isSafeInteger(evidence.runnableCount) &&
+        evidence.runnableCount >= 0
+      ) {
+        if (evidence.runnableCount > evidence.eligibleCount) {
+          errors.push("appCompatibility.runnableCount cannot exceed eligibleCount");
+        }
+        if (evidence.runnableCount * 2 <= evidence.eligibleCount) {
+          errors.push("appCompatibility must show more than half of eligible apps runnable");
+        }
+        if (
+          Array.isArray(evidence.exclusions) &&
+          evidence.exclusions.every((entry) => Number.isSafeInteger(entry?.count) && entry.count > 0) &&
+          evidence.exclusions.reduce((sum, entry) => sum + entry.count, 0) !==
+            evidence.eligibleCount - evidence.runnableCount
+        ) {
+          errors.push("appCompatibility exclusion counts must account for every non-runnable eligible app");
+        }
+      }
+    }
+  } else if (d.appCompatibility !== undefined) {
+    errors.push("appCompatibility is only valid for roc-app-platform/v1");
+  }
   if (!ALLOWED_STATUS_SET.has(d.status)) {
     errors.push(`status must be one of: ${ALLOWED_SYSTEM_STATUSES.join(", ")}`);
   }
@@ -256,7 +325,7 @@ export function validateSystemDescriptor(descriptor) {
   if (errors.length > 0) {
     return { ok: false, errors };
   }
-  return { ok: true, value: deepFreeze(clonePlain(d)) };
+  return { ok: true, value: deepFreeze({ ...clonePlain(d), kind }) };
 }
 
 /**
@@ -296,6 +365,7 @@ export function createSystemRegistry(descriptors = []) {
 export const BUILTIN_SYSTEMS = Object.freeze([
   deepFreeze({
     systemId: "wasm4",
+    kind: "machine-runtime/v1",
     profileId: "wasm4-v1",
     displayName: "WASM-4",
     runtimeId: "wasm4",

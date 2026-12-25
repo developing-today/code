@@ -3,6 +3,28 @@
 This document defines the shared portable contract implemented by console and VM
 adapters under `pkgs/id-explorer/platforms/` (Epic #31813, M1 pilot).
 
+## 0. Target kinds and Roc app compatibility
+
+The system registry exposes a versioned `kind` for each target:
+
+- `roc-app-platform/v1` means a target runs most of the ordinary ID app
+  catalog. The descriptor must include `appCompatibility` with the measured
+  catalog name, eligible and runnable counts, grouped exclusion reasons whose
+  counts account for every non-runnable eligible app, and a reference to the
+  conformance evidence. The runnable count must be **more than half** of the
+  eligible count. Use the existing #21467 conformance work for that measurement.
+- `machine-runtime/v1` means a VM, emulator or cartridge execution profile
+  runs its supported guest format. This is the compatibility default for
+  existing descriptors, so saved system IDs and cartridge manifests keep
+  working while callers migrate.
+- `fixture-subset/v1` means a fixture, preview or deliberately limited
+  implementation. Its guest limitations belong in its public description.
+
+A cartridge declaration, adapter or fixture alone cannot establish
+`roc-app-platform/v1`; keep it a machine runtime until the catalog evidence
+passes the gate. The host ABI and cartridge routes below describe execution
+interfaces and do not imply Roc app compatibility.
+
 ## 1. Relationship to Plaza ABI v1
 
 Native ID world/app guests (`pkgs/id/examples/roc-world/ABI.md`) expose:

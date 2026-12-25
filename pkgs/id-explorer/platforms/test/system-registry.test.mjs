@@ -23,6 +23,7 @@ function sampleDescriptor(overrides = {}) {
 test("defaultRegistry exposes immutable wasm4 pilot descriptor (oracle: Contract #1)", () => {
   const wasm4 = defaultRegistry.get("wasm4");
   assert.ok(wasm4);
+  assert.equal(wasm4.kind, "machine-runtime/v1");
   assert.equal(wasm4.systemId, "wasm4");
   assert.equal(wasm4.profileId, "wasm4-v1");
   assert.equal(wasm4.status, "active");
@@ -46,6 +47,77 @@ test("defaultRegistry exposes immutable wasm4 pilot descriptor (oracle: Contract
   assert.throws(() => {
     wasm4.limits.width = 999;
   }, TypeError);
+});
+
+test("legacy descriptors normalize to a machine runtime and Roc app platforms require measured majority evidence (oracle: #32083 acceptance)", () => {
+  const legacy = validateSystemDescriptor(sampleDescriptor());
+  assert.equal(legacy.ok, true);
+  assert.equal(legacy.value.kind, "machine-runtime/v1");
+
+  const unmeasured = validateSystemDescriptor(
+    sampleDescriptor({ kind: "roc-app-platform/v1" })
+  );
+  assert.equal(unmeasured.ok, false);
+  assert.match(unmeasured.errors.join(" "), /appCompatibility/);
+
+  const fixture = validateSystemDescriptor(
+    sampleDescriptor({ kind: "fixture-subset/v1" })
+  );
+  assert.equal(fixture.ok, true);
+  assert.equal(fixture.value.kind, "fixture-subset/v1");
+
+  const unknownKind = validateSystemDescriptor(
+    sampleDescriptor({ kind: "roc-platform" })
+  );
+  assert.equal(unknownKind.ok, false);
+
+  const notMajority = validateSystemDescriptor(
+    sampleDescriptor({
+      kind: "roc-app-platform/v1",
+      appCompatibility: {
+        catalog: "ordinary-id-apps/v1",
+        eligibleCount: 10,
+        runnableCount: 5,
+        exclusions: [],
+        evidenceRef: "https://example.test/conformance/1",
+      },
+    })
+  );
+  assert.equal(notMajority.ok, false);
+  assert.match(notMajority.errors.join(" "), /more than half/);
+
+  const platform = validateSystemDescriptor(
+    sampleDescriptor({
+      kind: "roc-app-platform/v1",
+      appCompatibility: {
+        catalog: "ordinary-id-apps/v1",
+        eligibleCount: 10,
+        runnableCount: 7,
+        exclusions: [
+          { reason: "requires camera capability", count: 2 },
+          { reason: "requires network capability", count: 1 },
+        ],
+        evidenceRef: "https://example.test/conformance/2",
+      },
+    })
+  );
+  assert.equal(platform.ok, true);
+  assert.equal(platform.value.kind, "roc-app-platform/v1");
+
+  const mismatchedExclusions = validateSystemDescriptor(
+    sampleDescriptor({
+      kind: "roc-app-platform/v1",
+      appCompatibility: {
+        catalog: "ordinary-id-apps/v1",
+        eligibleCount: 10,
+        runnableCount: 7,
+        exclusions: [{ reason: "requires camera capability", count: 1 }],
+        evidenceRef: "https://example.test/conformance/3",
+      },
+    })
+  );
+  assert.equal(mismatchedExclusions.ok, false);
+  assert.match(mismatchedExclusions.errors.join(" "), /account for every/);
 });
 
 test("validateSystemDescriptor rejects non-kebab ids, bad routes, enums, and limits (oracle: Contract #1)", () => {
