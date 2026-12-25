@@ -4,10 +4,11 @@
 # measured optimized size plus 10% headroom, rounded up to 64 KiB. Shrinking
 # a bundle should lower its row; growing past it fails the build.
 abyss-ledger 17301504 # measured 15678590 bytes, 2026-12-24
-aquarium-stocking 524288 # measured 430194 bytes, 2026-12-23
+aquarium-stocking 655360 # measured 576786 bytes, 2026-12-25
 archivists-conspiracy 655360 # measured 563559 bytes, 2026-12-23
 bastion-turn 917504 # measured 826461 bytes, 2026-12-23
-bloodline-ascent 17891328 # measured 16234904 bytes, 2026-12-24
+bloodline-ascent 20971520 # measured 19035302 bytes, 2026-12-25
+burrow 524288 # measured 434853 bytes, 2026-12-25
 cal-personal 720896 # measured 621927 bytes, 2026-12-23
 calc-sci-rpn 524288 # measured 434922 bytes, 2026-12-23
 canasta 655360 # measured 582861 bytes, 2026-12-25
@@ -26,6 +27,7 @@ diplomacy-at-dawn 1966080 # measured 1743528 bytes, 2026-12-23
 dragon-inn-door 1310720 # measured 1164918 bytes, 2026-12-23
 ember-engine-idle 655360 # measured 588922 bytes, 2026-12-23
 fence-post-calc 524288 # measured 466684 bytes, 2026-12-24
+frame-mitre-calc 655360 # measured 592729 bytes, 2026-12-25
 futoshiki 589824 # measured 493774 bytes, 2026-12-23
 ghost-armada 1441792 # measured 1258479 bytes, 2026-12-24
 gin-rummy 524288 # measured 458250 bytes, 2026-12-25
