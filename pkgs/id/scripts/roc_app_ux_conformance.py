@@ -270,7 +270,8 @@ def analyze_app(app_dir: Path, metadata: dict[str, dict[str, Any]]) -> dict[str,
             raw = kf.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        if KIT_MARKER_RE.search(raw):
+        uncommented = "\n".join(strip_roc_comment(line) for line in raw.splitlines())
+        if KIT_MARKER_RE.search(uncommented):
             uses_kit = True
             break
 
@@ -400,6 +401,70 @@ def compare_with_baseline(
     }
 
 
+class _UniqueStoreTrueAction(argparse.Action):
+    """store_true action that rejects duplicate flags with exit 2 (#3352)."""
+
+    def __init__(
+        self,
+        option_strings: list[str],
+        dest: str,
+        default: bool = False,
+        help: str | None = None,
+    ) -> None:
+        super().__init__(
+            option_strings=option_strings,
+            dest=dest,
+            nargs=0,
+            default=default,
+            help=help,
+        )
+        self._seen = False
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        if self._seen:
+            parser.error(f"duplicate option: {option_string}")
+        self._seen = True
+        setattr(namespace, self.dest, True)
+
+
+class _UniqueStoreAction(argparse.Action):
+    """store action that rejects duplicate flags with exit 2 (#3352)."""
+
+    def __init__(
+        self,
+        option_strings: list[str],
+        dest: str,
+        default: Any = None,
+        help: str | None = None,
+    ) -> None:
+        super().__init__(
+            option_strings=option_strings,
+            dest=dest,
+            nargs=None,
+            default=default,
+            help=help,
+        )
+        self._seen = False
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: str | None = None,
+    ) -> None:
+        if self._seen:
+            parser.error(f"duplicate option: {option_string}")
+        self._seen = True
+        setattr(namespace, self.dest, values)
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Strictly parse CLI args per #3352 before any I/O."""
     parser = StrictArgumentParser(
@@ -409,26 +474,28 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--check",
-        action="store_true",
+        action=_UniqueStoreTrueAction,
         help="verify zero regressions against the baseline JSON (default)",
     )
     mode.add_argument(
         "--write-baseline",
-        action="store_true",
+        action=_UniqueStoreTrueAction,
         help="write the current scan results as the baseline JSON",
     )
     parser.add_argument(
         "--json",
-        action="store_true",
+        action=_UniqueStoreTrueAction,
         help="emit structured JSON output",
     )
     parser.add_argument(
         "--repo-root",
+        action=_UniqueStoreAction,
         default=None,
         help="repository root containing pkgs/id/apps (defaults to this repo)",
     )
     parser.add_argument(
         "--baseline",
+        action=_UniqueStoreAction,
         default=None,
         help="path to baseline JSON file (defaults to <repo-root>/pkgs/id/scripts/roc_app_ux_baseline.json)",
     )

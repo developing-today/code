@@ -117,6 +117,16 @@ class TestArgContract3352(unittest.TestCase):
         """Oracle (#3352): mutually exclusive --check and --write-baseline exit 2."""
         self._expect_usage_error(["--check", "--write-baseline"], "--write-baseline")
 
+    def test_oracle_rejects_duplicate_flags(self) -> None:
+        """Oracle (#3352): duplicate occurrences of any flag exit 2 before I/O."""
+        self._expect_usage_error(["--check", "--check"], "--check")
+        self._expect_usage_error(["--write-baseline", "--write-baseline"], "--write-baseline")
+        self._expect_usage_error(["--json", "--json"], "--json")
+        self._expect_usage_error(["--repo-root", "A", "--repo-root", "A"], "--repo-root")
+        self._expect_usage_error(["--repo-root=A", "--repo-root", "B"], "--repo-root")
+        self._expect_usage_error(["--baseline", "A", "--baseline", "A"], "--baseline")
+        self._expect_usage_error(["--baseline=A", "--baseline=B"], "--baseline")
+
     def test_oracle_accepts_opt_equals_value(self) -> None:
         """Oracle (#3352): --opt=value parses identically to --opt value."""
         a = ux.parse_args(["--repo-root=/tmp/r", "--baseline=/tmp/b.json", "--json"])
@@ -212,6 +222,61 @@ class TestUxScanAndRatchet(unittest.TestCase):
         self.assertEqual(scan["gaps"]["non_game_missing_reset"], ["bare-util"])
         self.assertEqual(scan["gaps"]["realtime_missing_pause"], [])
         self.assertEqual(scan["gaps"]["realtime_missing_legend"], [])
+
+    def test_oracle_comment_only_kit_mention_does_not_grant_credit(self) -> None:
+        """Oracle: comment-only id-app-kit / id-utility-kit mentions grant zero credit."""
+        write_app(
+            self.root,
+            "comment-kit",
+            category="utility",
+            core_main="# TODO: adopt id-app-kit someday\n",
+            core_code="# maybe id-utility-kit later\nupdate = |m, _, _| m\n",
+        )
+        scan = ux.scan_repo(self.root)
+        self.assertEqual(scan["summary"]["kit_credited_apps"], 0)
+        self.assertEqual(scan["summary"]["non_games_missing_help"], 1)
+        self.assertEqual(scan["summary"]["non_games_missing_reset"], 1)
+        self.assertEqual(scan["gaps"]["non_game_missing_help"], ["comment-kit"])
+        self.assertEqual(scan["gaps"]["non_game_missing_reset"], ["comment-kit"])
+
+    def test_oracle_real_utility_kit_import_still_credited(self) -> None:
+        """Oracle: genuine id-utility-kit package import receives help/reset credit."""
+        write_app(
+            self.root,
+            "real-util-kit",
+            category="utility",
+            core_main='packages { util: "../../../packages/id-utility-kit/package.roc" }\n',
+            core_code="update = |m, _, _| m\n",
+        )
+        write_app(
+            self.root,
+            "real-app-kit",
+            category="utility",
+            core_main='packages { kit: "../../../packages/id-app-kit/package.roc" }\n',
+            core_code="update = |m, _, _| m\n",
+        )
+        scan = ux.scan_repo(self.root)
+        self.assertEqual(scan["summary"]["kit_credited_apps"], 2)
+        self.assertEqual(scan["summary"]["non_games_missing_help"], 0)
+        self.assertEqual(scan["summary"]["non_games_missing_reset"], 0)
+
+    def test_oracle_duplicate_write_baseline_exits_2_without_writing(self) -> None:
+        """Oracle (#3352): duplicate --write-baseline exits 2 and writes no file."""
+        target = self.root / "out.json"
+        err = io.StringIO()
+        with redirect_stderr(err):
+            with self.assertRaises(SystemExit) as ctx:
+                ux.main([
+                    "--write-baseline",
+                    "--write-baseline",
+                    "--repo-root",
+                    str(self.root),
+                    "--baseline",
+                    str(target),
+                ])
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("--write-baseline", err.getvalue())
+        self.assertFalse(target.exists())
 
     def test_oracle_ratchet_detects_regression_and_improvement(self) -> None:
         """Oracle: new gap fails check (exit 1); fixed gap passes check (exit 0) and logs improvement."""
