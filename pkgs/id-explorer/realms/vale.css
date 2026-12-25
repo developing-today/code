@@ -647,8 +647,8 @@ body[data-vale] {
     left: 10px;
   }
   #valeGame .v-brand small {
-    font-size: 9px;
-    letter-spacing: 0.07em;
+    font-size: 11px;
+    letter-spacing: 0.04em;
   }
   #valeGame h1 {
     font-size: clamp(19px, 5.8vw, 22px);
@@ -663,7 +663,7 @@ body[data-vale] {
   }
   .v-stats span {
     letter-spacing: 0.02em;
-    font-size: 10px;
+    font-size: 11px;
   }
   .v-stats strong {
     font-size: 12px;
@@ -860,4 +860,31 @@ body[data-vale] {
   #valeGame .v-tools button {
     font-size: 13px;
   }
+}
+
+/* Keep Vale's dark harbor chrome and gold action buttons readable when
+   community/appearance.css is injected with a light Launchpad theme. */
+html[data-id-theme][data-id-theme] #valeGame,
+html[data-id-theme][data-id-theme] #valeGate {
+  color-scheme: dark;
+  --v-ink: #081b22;
+  --v-wall: #132c31;
+  --v-edge: #355459;
+  --v-note: #b5cbc7;
+  --v-paper: #fff3d4;
+  --v-gold: #ffd27a;
+  --v-sea: #8eefcf;
+  color: #fff3d4;
+}
+html[data-id-theme][data-id-theme] #valeGame :is(button.primary, #valeAct),
+html[data-id-theme][data-id-theme] #valeGame :is(button.primary, #valeAct):hover,
+html[data-id-theme][data-id-theme] #valeGate #playVale {
+  color: #30270f;
+  background: linear-gradient(#ffdf8b, #eeb95c);
+  border-color: #ffd983;
+}
+html[data-id-theme][data-id-theme] #valeGame :focus-visible,
+html[data-id-theme][data-id-theme] #valeGate :focus-visible {
+  outline: 3px solid #ffd27a;
+  outline-offset: 2px;
 }
