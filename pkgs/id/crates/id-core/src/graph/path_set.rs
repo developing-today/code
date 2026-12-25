@@ -196,16 +196,20 @@ fn resolve_path(
     PathOutcome::Values(frontier)
 }
 
-/// Combines several hosts' answers to one request: for each path, the
-/// success read at the highest journal sequence, or the failure from the
-/// freshest host when no host succeeded. The merged answer's sequence is
+/// Combines several hosts' answers to one request.
+///
+/// For each path it takes the success read at the highest journal
+/// sequence, or the failure from the freshest host when no host succeeded. The merged answer's sequence is
 /// the highest any host read at. Returns `None` for no responses or
 /// responses of different shapes.
 #[must_use]
 pub fn merge(responses: &[PathSetResponse]) -> Option<PathSetResponse> {
     let first = responses.first()?;
     let width = first.outcomes.len();
-    if responses.iter().any(|response| response.outcomes.len() != width) {
+    if responses
+        .iter()
+        .any(|response| response.outcomes.len() != width)
+    {
         return None;
     }
     let as_of_seq = responses.iter().map(|response| response.as_of_seq).max()?;
