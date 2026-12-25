@@ -1144,8 +1144,9 @@ export function computePlayhouseBoardLayout({
   };
 }
 
-function defaultBoard(scene, id, lines, style) {
-  if (!Array.isArray(lines) || lines.length < 4) return null;
+function defaultBoard(scene, id, rawLines, style) {
+  if (!Array.isArray(rawLines) || rawLines.length < 4) return null;
+  const lines = rawLines.map(v => (typeof v === "string" ? v : (typeof v === "number" || typeof v === "boolean" ? String(v) : "")));
 
   const isBracketGame = id === "pipe-puzzle" || id === "tents-and-trees" || id === "shikaku" ||
     id === "window-tax" || id === "lantern-logic";
@@ -1474,7 +1475,8 @@ function defaultBoard(scene, id, lines, style) {
 }
 
 export function draw(c,id,lines,style) {
-  const t=Object.hasOwn(themes,style?.tiles)?themes[style.tiles]:themes.dusk;
+  const themeKey=typeof style?.tiles==="string"?style.tiles:"";
+  const t=Object.hasOwn(themes,themeKey)?themes[themeKey]:themes.dusk;
   const avatars=animals.map((fallback,i)=>{
     const name=style?.avatars?.[i];
     return animals.includes(name)?name:fallback;

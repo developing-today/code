@@ -187,3 +187,14 @@ test("oracle: prototype keys on base/hat/frame/crest produce clean SVG with zero
   assert.doesNotMatch(coercible, leakPattern);
 });
 
+test("oracle: portraitV3 throws RangeError (not TypeError) on null/primitive/inherited source or non-iterable retain, and accepts retain=null", () => {
+  assert.throws(() => portraitV3(id, 0, null, ["base"]), RangeError);
+  assert.throws(() => portraitV3(id, 0, 42, ["base"]), RangeError);
+  assert.throws(() => portraitV3(id, 0, Object.create({ base: "Otter" }), ["base"]), RangeError);
+  assert.throws(() => portraitV3(id, 0, {}, 123), RangeError);
+  const p = portraitV3(id, 0, {}, null);
+  assert.equal(typeof p.base, "string");
+  assert.equal(typeof p.crest, "string");
+});
+
+

@@ -412,11 +412,12 @@ export function declaredDeckUpdate(current, text, taken = []) {
  * Consecutive identical views collapse; trims are named in the text.
  */
 export function createTranscript(limit = 1000) {
+  const cap = Number.isFinite(limit) && limit >= 0 ? Math.floor(limit) : 1000;
   const entries = [];
   let trimmed = 0;
   const push = entry => {
     entries.push(entry);
-    while (entries.length > limit) { entries.shift(); trimmed++; }
+    while (entries.length > cap) { entries.shift(); trimmed++; }
   };
   return {
     command(text) {
@@ -559,24 +560,56 @@ export function createTerminal({ send, view = () => "", title = "Terminal", open
   place(lastPos);
 
   let drag = null;
-  bar.addEventListener("pointerdown", event => {
-    if (event.target.closest?.("button") || event.button > 0) return;
-    const rect = panel.getBoundingClientRect();
-    drag = { dx: event.clientX - rect.left, dy: event.clientY - rect.top };
-    try { bar.setPointerCapture?.(event.pointerId); } catch {}
-  });
-  bar.addEventListener("pointermove", event => {
-    if (drag) place({ x: event.clientX - drag.dx, y: event.clientY - drag.dy });
-  });
-  const drop = () => {
+  const onDragMove = event => {
     if (!drag) return;
-    drag = null;
-    const rect = panel.getBoundingClientRect();
-    const at = place({ x: rect.left, y: rect.top });
-    store.set(TERMINAL_POSITION_KEY, JSON.stringify(at));
+    const pid = event.pointerId ?? 0;
+    if (pid !== drag.id) return;
+    place({ x: event.clientX - drag.dx, y: event.clientY - drag.dy });
   };
-  bar.addEventListener("pointerup", drop);
-  bar.addEventListener("pointercancel", drop);
+  const detachDragListeners = () => {
+    win?.removeEventListener?.("pointermove", onDragMove);
+    win?.removeEventListener?.("pointerup", onDragEnd);
+    win?.removeEventListener?.("pointercancel", onDragEnd);
+    win?.removeEventListener?.("blur", onDragCancel);
+    win?.removeEventListener?.("pagehide", onDragCancel);
+    doc?.removeEventListener?.("visibilitychange", onDragVisibility);
+  };
+  const drop = (persist = true) => {
+    if (!drag) return;
+    const pid = drag.id;
+    drag = null;
+    detachDragListeners();
+    try { bar.releasePointerCapture?.(pid); } catch {}
+    if (persist) {
+      const rect = panel.getBoundingClientRect();
+      const at = place({ x: rect.left, y: rect.top });
+      store.set(TERMINAL_POSITION_KEY, JSON.stringify(at));
+    }
+  };
+  const onDragEnd = event => {
+    if (!drag) return;
+    if (event && event.pointerId !== undefined && event.pointerId !== drag.id) return;
+    drop(true);
+  };
+  const onDragCancel = () => drop(true);
+  const onDragVisibility = () => { if (doc?.hidden) drop(true); };
+  bar.addEventListener("pointerdown", event => {
+    if (drag || event.target.closest?.("button") || event.button > 0) return;
+    const rect = panel.getBoundingClientRect();
+    const pid = event.pointerId ?? 0;
+    drag = { id: pid, dx: event.clientX - rect.left, dy: event.clientY - rect.top };
+    win?.addEventListener?.("pointermove", onDragMove);
+    win?.addEventListener?.("pointerup", onDragEnd);
+    win?.addEventListener?.("pointercancel", onDragEnd);
+    win?.addEventListener?.("blur", onDragCancel);
+    win?.addEventListener?.("pagehide", onDragCancel);
+    doc?.addEventListener?.("visibilitychange", onDragVisibility);
+    try { bar.setPointerCapture?.(pid); } catch {}
+  });
+  bar.addEventListener("pointermove", onDragMove);
+  bar.addEventListener("pointerup", onDragEnd);
+  bar.addEventListener("pointercancel", onDragEnd);
+  bar.addEventListener("lostpointercapture", onDragEnd);
 
   // Full transcript, not a view tail: commands, whole responses, and
   // every distinct painted view (via note()), copyable and capped.
@@ -650,7 +683,7 @@ export function createTerminal({ send, view = () => "", title = "Terminal", open
       place(parseTerminalPosition(store.get(TERMINAL_POSITION_KEY)) ?? lastPos);
       input.focus?.({ preventScroll: true });
     } else {
-      drag = null;
+      drop(false);
       detachOpenListeners();
       if (wasOpen) {
         const target = opener && opener.isConnected ? opener : lastOpener;
@@ -670,7 +703,7 @@ export function createTerminal({ send, view = () => "", title = "Terminal", open
     panel,
     get open() { return !panel.hidden; },
     destroy() {
-      drag = null;
+      drop(false);
       detachOpenListeners();
       panel.remove();
     },

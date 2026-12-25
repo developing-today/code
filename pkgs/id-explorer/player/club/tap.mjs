@@ -236,8 +236,12 @@ export function classifyGesture(start, end, durationMs) {
 export function wireBoard(canvas,id,viewFn,send) {
   function point(event) {
     const r=canvas.getBoundingClientRect();
+    if(!r || !Number.isFinite(r.left) || !Number.isFinite(r.top) ||
+       !Number.isFinite(r.width) || !Number.isFinite(r.height) ||
+       r.width<=0 || r.height<=0 ||
+       !Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return null;
     const scale=Math.min(r.width/480,r.height/288);
-    if(!scale) return null;
+    if(!Number.isFinite(scale) || scale<=0) return null;
     const x=240+(event.clientX-r.left-r.width/2)/scale;
     const y=144+(event.clientY-r.top-r.height/2)/scale;
     return x<0 || x>=480 || y<0 || y>=288 ? null : {x,y};
@@ -257,10 +261,13 @@ export function wireBoard(canvas,id,viewFn,send) {
   // Touch and pen presses go through the gesture path; the click that a
   // touch press synthesises afterwards must not dispatch a second time.
   let press=null, suppressClickUntil=0;
+  const win=canvas.ownerDocument?.defaultView ?? (typeof window!=="undefined" ? window : null);
   function pressStart(event) {
     if(event.pointerType==="mouse" || press) return;
     const at=point(event);
-    press=at ? {at,time:performance.now(),pointerId:event.pointerId} : null;
+    if(!at) { press=null; return; }
+    press={at,time:performance.now(),pointerId:event.pointerId};
+    try { canvas.setPointerCapture?.(event.pointerId); } catch {}
   }
   function pressEnd(event) {
     if(event.pointerType==="mouse" || !press) return;
@@ -277,7 +284,10 @@ export function wireBoard(canvas,id,viewFn,send) {
   }
   function pressCancel(event) {
     if(!press) return;
-    if(press.pointerId===undefined || event.pointerId===undefined || event.pointerId===press.pointerId) press=null;
+    if(!event || event.type==="blur" || event.type==="lostpointercapture" ||
+       press.pointerId===undefined || event.pointerId===undefined || event.pointerId===press.pointerId) {
+      press=null;
+    }
   }
   function click(event) {
     if(performance.now()<suppressClickUntil) return;
@@ -288,10 +298,19 @@ export function wireBoard(canvas,id,viewFn,send) {
   canvas.addEventListener("pointerdown",pressStart);
   canvas.addEventListener("pointerup",pressEnd);
   canvas.addEventListener("pointercancel",pressCancel);
+  canvas.addEventListener("lostpointercapture",pressCancel);
+  win?.addEventListener?.("pointerup",pressEnd);
+  win?.addEventListener?.("pointercancel",pressCancel);
+  win?.addEventListener?.("blur",pressCancel);
   return ()=>{
+    press=null;
     canvas.removeEventListener("click",click);
     canvas.removeEventListener("pointerdown",pressStart);
     canvas.removeEventListener("pointerup",pressEnd);
     canvas.removeEventListener("pointercancel",pressCancel);
+    canvas.removeEventListener("lostpointercapture",pressCancel);
+    win?.removeEventListener?.("pointerup",pressEnd);
+    win?.removeEventListener?.("pointercancel",pressCancel);
+    win?.removeEventListener?.("blur",pressCancel);
   };
 }

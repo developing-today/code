@@ -1049,4 +1049,55 @@ test("oracle: composeDeckCancelHold.destroy destroys arcadeControls with zero li
   }
 });
 
+test("oracle: createTranscript bounds negative/zero/NaN limits and createTerminal isolates drag by pointerId & clears on lostpointercapture/blur", () => {
+  const trNeg = createTranscript(-1);
+  for (let i = 0; i < 5; i++) trNeg.command(`c${i}`);
+  assert.equal(trNeg.size, 5);
+
+  const trZero = createTranscript(0);
+  trZero.command("x");
+  assert.equal(trZero.size, 0);
+
+  const trNaN = createTranscript(NaN);
+  for (let i = 0; i < 1020; i++) trNaN.command(`k${i}`);
+  assert.equal(trNaN.size, 1000);
+
+  const dom = createFakeDom();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = dom.doc;
+  globalThis.window = dom.win;
+  try {
+    const term = createTerminal({ send: () => {}, view: () => "" });
+    term.toggle(true);
+    term.panel.style.left = "100px";
+    term.panel.style.top = "100px";
+    term.panel.getBoundingClientRect = () => {
+      const left = parseFloat(term.panel.style.left) || 0;
+      const top = parseFloat(term.panel.style.top) || 0;
+      return { left, top, width: 320, height: 220, right: left + 320, bottom: top + 220 };
+    };
+    const bar = term.panel.children[0];
+    bar.dispatchEvent(Object.assign(new Event("pointerdown", { bubbles: true }), { pointerId: 1, button: 0, clientX: 120, clientY: 120 }));
+    bar.dispatchEvent(Object.assign(new Event("pointermove", { bubbles: true }), { pointerId: 2, clientX: 500, clientY: 300 }));
+    assert.equal(term.panel.style.left, "100px");
+    bar.dispatchEvent(Object.assign(new Event("pointerup", { bubbles: true }), { pointerId: 2, clientX: 500, clientY: 300 }));
+    bar.dispatchEvent(Object.assign(new Event("pointermove", { bubbles: true }), { pointerId: 1, clientX: 150, clientY: 140 }));
+    assert.equal(term.panel.style.left, "130px");
+    bar.dispatchEvent(Object.assign(new Event("lostpointercapture", { bubbles: true }), { pointerId: 1 }));
+    bar.dispatchEvent(Object.assign(new Event("pointermove", { bubbles: true }), { pointerId: 1, clientX: 300, clientY: 300 }));
+    assert.equal(term.panel.style.left, "130px");
+
+    bar.dispatchEvent(Object.assign(new Event("pointerdown", { bubbles: true }), { pointerId: 3, button: 0, clientX: 150, clientY: 140 }));
+    dom.win.dispatchEvent(new Event("blur"));
+    bar.dispatchEvent(Object.assign(new Event("pointermove", { bubbles: true }), { pointerId: 3, clientX: 350, clientY: 350 }));
+    assert.equal(term.panel.style.left, "130px");
+    term.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+
 

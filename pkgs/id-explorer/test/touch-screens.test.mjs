@@ -365,7 +365,7 @@ test("oracle: twinstick-arena stick teardown (game-over paint, stop) and inactiv
     surface.remove();
   }
 
-  // Case C: releasing held stick while active() === false emits zero commands; normal active pointerup still emits ["move stop"]
+  // Case C: releasing a stick that was held while active still emits ["move stop"] if active() flips false (preventing stuck movement on unpause), while dragging while inactive emits zero commands and never poisons lastSector
   {
     const sent = [];
     let isActive = true;
@@ -376,19 +376,26 @@ test("oracle: twinstick-arena stick teardown (game-over paint, stop) and inactiv
     const sticks = surface.querySelectorAll(".virtual-stick");
     sticks[0].setBoundingClientRect({ left: 0, top: 0, width: 100, height: 100 });
 
-    // Hold while active, flip active() -> false, then release -> zero commands
+    // Hold while active ("move e" sent), flip active() -> false, then release -> must emit ["move stop"]
     sticks[0].dispatchEvent(ptr("pointerdown", { pointerId: 1, clientX: 90, clientY: 50 }));
+    assert.deepEqual(sent.at(-1), ["move e"]);
     isActive = false;
     const beforeInactiveUp = sent.length;
     sticks[0].dispatchEvent(ptr("pointerup", { pointerId: 1, clientX: 90, clientY: 50 }));
-    assert.deepEqual(sent.slice(beforeInactiveUp), [], "releasing held stick while active() === false emits zero commands");
+    assert.deepEqual(sent.slice(beforeInactiveUp), [["move stop"]], "releasing an already-moving stick while paused/inactive must emit ['move stop']");
 
-    // Re-enable active() -> true, hold and release normally -> emits ["move stop"]
-    isActive = true;
-    const beforeActiveGesture = sent.length;
+    // Start while active() === false -> zero commands, and lastSector is NOT poisoned
+    const beforeInactiveDown = sent.length;
     sticks[0].dispatchEvent(ptr("pointerdown", { pointerId: 2, clientX: 90, clientY: 50 }));
     sticks[0].dispatchEvent(ptr("pointerup", { pointerId: 2, clientX: 90, clientY: 50 }));
-    assert.deepEqual(sent.slice(beforeActiveGesture).at(-1), ["move stop"], "active pointerup still emits ['move stop']");
+    assert.deepEqual(sent.slice(beforeInactiveDown), [], "starting/releasing while inactive emits zero commands");
+
+    // Re-enable active() -> true, hold in the SAME sector ("e") and release -> emits ["move e"] and ["move stop"]
+    isActive = true;
+    const beforeActiveGesture = sent.length;
+    sticks[0].dispatchEvent(ptr("pointerdown", { pointerId: 3, clientX: 90, clientY: 50 }));
+    sticks[0].dispatchEvent(ptr("pointerup", { pointerId: 3, clientX: 90, clientY: 50 }));
+    assert.deepEqual(sent.slice(beforeActiveGesture), [["move e"], ["move stop"]], "active gesture after inactive release emits move and stop cleanly");
 
     touch.stop();
     assert.equal(win.listenerCount(), 0);

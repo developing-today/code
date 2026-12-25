@@ -449,9 +449,16 @@ export function installHold(pad, id, send, active, options = {}) {
       function press(delay) {
         if (held.get(lane) !== entry) return;
         if (resolveMode(modeOption) !== "hold" || doc.hidden || !active() || !button.isConnected) return stop(lane, true);
+        try {
+          emit(key, button);
+        } catch (err) {
+          stop(lane, true);
+          throw err;
+        }
+        if (held.get(lane) !== entry) return;
+        if (resolveMode(modeOption) !== "hold" || doc.hidden || !active() || !button.isConnected) return stop(lane, true);
         // Never catch up a backlog of orders after a slow frame.
         entry.timer = win.setTimeout(() => press(repeatDelay), delay);
-        emit(key, button);
       }
       press(initialDelay);
     }, buttonOptions);
@@ -557,7 +564,7 @@ const arcade = new Map([
 ]);
 const opposite={a:"d",d:"a",w:"s",s:"w",i:"k",k:"i"};
 
-function makeStick(pad,keys) {
+function makeStick(pad,keys,signal) {
   const doc=pad.ownerDocument;
   const controls=doc.createElement("div");
   controls.className="flight-deck";
@@ -570,15 +577,18 @@ function makeStick(pad,keys) {
   stick.append(knob);
   const arrows=doc.createElement("div");
   arrows.className="direction-pad";
+  const moved=[];
   for (const [key,label] of [["w","Up"],["a","Left"],["s","Down"],["d","Right"]]) {
     const button=keys.get(key);
+    if (!button) continue;
+    moved.push(button);
     button.setAttribute("aria-label","Fly "+label);
     arrows.append(button);
   }
   controls.append(stick,arrows);
   pad.prepend(controls);
-  stick.addEventListener("contextmenu",e=>e.preventDefault());
-  return {stick,knob};
+  stick.addEventListener("contextmenu",e=>e.preventDefault(),{signal});
+  return {controls,stick,knob,moved};
 }
 
 const arcadeSticks = new Map([
@@ -596,8 +606,14 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
   if (!repeat) return;
   const doc=pad.ownerDocument, win=doc.defaultView;
   const keys=new Map([...pad.querySelectorAll("button[data-key]")].map(b=>[b.dataset.key,b]));
+  const lifetime=new AbortController();
+  const signal=lifetime.signal;
+  let destroyed=false;
   const analog=id==="pacifism";
-  const {stick,knob}=analog ? makeStick(pad,keys) : {};
+  const stickParts=analog ? makeStick(pad,keys,signal) : {};
+  let flightDeck=stickParts.controls ?? null;
+  const movedButtons=stickParts.moved ?? [];
+  const {stick,knob}=stickParts;
   // Multiple sources may own the same key. Releasing a finger cannot
   // release the other finger or a keyboard direction held at the same time.
   const owners=new Map(), held=new Map();
@@ -622,7 +638,10 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
   }
   function cancel() {
     stop();
-    for (const key of held.keys()) delete keys.get(key).dataset.held;
+    for (const key of held.keys()) {
+      const btn=keys.get(key);
+      if (btn) delete btn.dataset.held;
+    }
     held.clear();
     owners.clear();
     resetStick();
@@ -633,7 +652,7 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
     if (vector) send(JSON.stringify(vector),repeated);
   }
   function pulse() {
-    if (!active() || doc.hidden || !pad.isConnected) return cancel();
+    if (destroyed || !active() || doc.hidden || !pad.isConnected) return cancel();
     if (analog) return sample(true);
     for (const [key,delay] of held) {
       if (delay>1) held.set(key,delay-1);
@@ -644,15 +663,16 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
     }
   }
   function start() {
-    if (timer!==undefined) return;
+    if (destroyed || timer!==undefined) return;
     timer=win.setInterval(pulse,25);
     if (analog) sample(false);
   }
   function press(source,key) {
-    if (owners.has(source) || doc.hidden || !begin()) return false;
+    if (destroyed || owners.has(source) || doc.hidden || !begin()) return false;
     owners.set(source,key);
     if (held.has(key)) return true;
-    keys.get(key).dataset.held="";
+    const btn=keys.get(key);
+    if (btn) btn.dataset.held="";
     held.set(key,id==="trio-drop" && key!=="s" ? 12 : repeat[key]);
     start();
     if (!analog && !held.has(opposite[key])) send(key,false);
@@ -664,7 +684,8 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
     owners.delete(source);
     if ([...owners.values()].includes(key)) return;
     held.delete(key);
-    delete keys.get(key).dataset.held;
+    const btn=keys.get(key);
+    if (btn) delete btn.dataset.held;
     if (!held.size && pointer===undefined) stop();
   }
   for (const [key,button] of keys) {
@@ -672,18 +693,19 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
     button.dataset.hold="";
     let captured=false;
     button.addEventListener("pointerdown",e=>{
-      if (e.button!==0) return;
+      if (destroyed || e.button!==0) return;
       captured=false;
       try { button.setPointerCapture(e.pointerId); } catch { return; }
       if (!press(e.pointerId,key)) return;
       captured=true;
       e.preventDefault();
       surface.focus({preventScroll:true});
-    });
+    },{signal});
     for (const type of ["pointerup","pointercancel","lostpointercapture"]) {
-      button.addEventListener(type,e=>release(e.pointerId));
+      button.addEventListener(type,e=>release(e.pointerId),{signal});
     }
     button.addEventListener("click",e=>{
+      if (destroyed) return;
       // Keyboard activation and a failed pointer capture still click.
       if (captured && e.detail>0) e.stopImmediatePropagation();
       else if (analog && vertical()) {
@@ -692,12 +714,21 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
         e.stopImmediatePropagation();
         if (press("click",key)) release("click");
       }
-    },true);
+    },{capture:true,signal});
   }
   if (stick) {
     function aim(e) {
-      if (e.pointerId!==pointer) return;
+      if (destroyed || e.pointerId!==pointer) return;
       const rect=stick.getBoundingClientRect();
+      if (!rect || !Number.isFinite(rect.width) || rect.width<=0 ||
+          !Number.isFinite(rect.height) || rect.height<=0 ||
+          !Number.isFinite(rect.left) || !Number.isFinite(rect.top) ||
+          !Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) {
+        x=0;
+        y=0;
+        knob.style.transform="";
+        return;
+      }
       const dx=e.clientX-rect.left-rect.width/2, dy=e.clientY-rect.top-rect.height/2;
       const range=rect.width*0.33, distance=Math.hypot(dx,dy);
       const travel=Math.min(1,distance/range);
@@ -712,24 +743,24 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
       if ((x || y) && timer===undefined && begin()) start();
     }
     stick.addEventListener("pointerdown",e=>{
-      if (e.button!==0 || pointer!==undefined || doc.hidden) return;
+      if (destroyed || e.button!==0 || pointer!==undefined || doc.hidden) return;
       try { stick.setPointerCapture(e.pointerId); } catch { return; }
       e.preventDefault();
       pointer=e.pointerId;
       stick.dataset.held="";
       surface.focus({preventScroll:true});
       aim(e);
-    });
-    stick.addEventListener("pointermove",aim);
+    },{signal});
+    stick.addEventListener("pointermove",aim,{signal});
     stick.addEventListener("touchstart",e=>{
       if (pointer!==undefined && e.cancelable) e.preventDefault();
-    },{passive:false});
+    },{passive:false,signal});
     for (const type of ["pointerup","pointercancel","lostpointercapture"]) {
       stick.addEventListener(type,e=>{
         if (pointer!==e.pointerId) return;
         resetStick();
         if (!held.size) stop();
-      });
+      },{signal});
     }
   }
   if (!analog && arcadeSticks.has(id) && typeof doc?.createElement === "function" && typeof pad?.prepend === "function") {
@@ -745,8 +776,9 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
         mode: spec.mode,
         labels: spec.labels,
         className: spec.className,
-        active: () => !doc.hidden && Boolean(active() || begin()),
+        active: () => !destroyed && !doc.hidden && Boolean(active() || begin()),
         onChange(state) {
+          if (destroyed) return;
           const nextKey = state.sector ? spec.map[state.sector] : null;
           if (nextKey === entry.activeKey) return;
           if (entry.activeKey) {
@@ -765,10 +797,8 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
     }
     pad.prepend(stickBar);
   }
-  const lifetime=new AbortController();
-  const signal=lifetime.signal;
   win.addEventListener("keydown",e=>{
-    if (e.defaultPrevented || e.isComposing || e.metaKey || e.altKey || e.ctrlKey ||
+    if (destroyed || e.defaultPrevented || e.isComposing || e.metaKey || e.altKey || e.ctrlKey ||
         (e.target!==surface && e.target!==doc.body) || doc.querySelector("dialog[open]")) return;
     const key=encode(e.key.length===1 ? e.key.toLowerCase() : e.key);
     if (!Object.hasOwn(repeat,key)) return;
@@ -781,12 +811,20 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response,
   return {
     cancel,
     destroy(){
+      destroyed=true;
       cancel();
       lifetime.abort();
       for (const entry of vsticks) entry.ctrl.destroy();
       vsticks.length = 0;
       stickBar?.remove?.();
       stickBar = null;
+      if (flightDeck) {
+        for (const button of movedButtons) {
+          if (typeof pad.append === "function") pad.append(button);
+        }
+        flightDeck.remove?.();
+        flightDeck = null;
+      }
     },
   };
 }

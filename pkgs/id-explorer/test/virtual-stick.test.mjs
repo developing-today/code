@@ -1440,4 +1440,27 @@ test("oracle: canRun()/active() re-entrancy leaks zero timers, zero pointer capt
   }
 });
 
+test("oracle: reusing the same pointerup event object across sequential gestures resets Gesture 2 cleanly with zero timers", () => {
+  const { win, makeNode } = makeFakeDom();
+  const container = makeNode("div");
+  const stick = createVirtualStick({
+    container,
+    mode: "4way",
+    repeatMs: 80,
+    onStep: () => {},
+  });
+  const sharedUp = { type: "pointerup", pointerId: 1, clientX: 215, clientY: 260, preventDefault() {} };
+
+  stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 215, clientY: 260 });
+  for (const entry of [...(stick.element._listeners.get("pointerup") || [])]) entry.fn(sharedUp);
+  assert.equal(win.pendingTimers(), 0);
+
+  stick.element.dispatch("pointerdown", { pointerId: 1, button: 0, clientX: 215, clientY: 260 });
+  for (const entry of [...(stick.element._listeners.get("pointerup") || [])]) entry.fn(sharedUp);
+  assert.equal(win.pendingTimers(), 0, "Gesture 2 must reset cleanly even when pointerup event object is reused");
+  assert.equal("held" in stick.element.dataset, false);
+  stick.destroy();
+});
+
+
 

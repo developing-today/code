@@ -219,3 +219,39 @@ test("oracle: extractTextGrid handles 3-row Sokoban episode 1 via records.rows",
   assert.equal(grid.rows.length,3);
   assert.equal(grid.rows[0].length,8);
 });
+
+test("oracle: playhouse draw() falls back to dusk for non-string/null-proto/TOCTOU themes and tolerates non-string lines", () => {
+  const caveLines = [
+    "CAVE COPTER  Normal  0 pts",
+    "########################",
+    "#......................#",
+    "#..H...................#",
+    "#......................#",
+    "########################",
+  ];
+  const dusk = recorder();
+  draw(dusk.c, "cave-copter", caveLines, { tiles: "dusk" });
+  dusk.balanced();
+  const expected = [...dusk.colors].sort();
+
+  let calls = 0;
+  for (const badTheme of [
+    ["mint"],
+    { toString: () => "ember" },
+    Object.create(null),
+    { toString() { throw new Error("boom"); } },
+    { toString() { return calls++ === 0 ? "mint" : "missing"; } },
+    "__proto__",
+    "constructor",
+  ]) {
+    const rec = recorder();
+    assert.doesNotThrow(() => draw(rec.c, "cave-copter", caveLines, { tiles: badTheme }));
+    rec.balanced();
+    assert.deepEqual([...rec.colors].sort(), expected);
+  }
+
+  const hostileRec = recorder();
+  assert.doesNotThrow(() => draw(hostileRec.c, "cave-copter", [Object.create(null), ...caveLines.slice(1), Symbol("s")], { tiles: "dusk" }));
+  hostileRec.balanced();
+});
+

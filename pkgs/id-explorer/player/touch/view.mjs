@@ -429,12 +429,15 @@ export function createTouch(id, { send, active = () => true }) {
         ? next => {
             if (next.sector === cfg.lastSector) return;
             const prev = cfg.lastSector;
-            cfg.lastSector = next.sector;
-            if (!isActive()) return;
             if (next.sector) {
+              if (!isActive()) return;
+              cfg.lastSector = next.sector;
               sendStickItem(cfg.map[next.sector]);
-            } else if (prev !== null && cfg.map.mid) {
-              sendStickItem(cfg.map.mid);
+            } else {
+              cfg.lastSector = null;
+              if (prev !== null && cfg.map.mid) {
+                sendStickItem(cfg.map.mid);
+              }
             }
           }
         : undefined,

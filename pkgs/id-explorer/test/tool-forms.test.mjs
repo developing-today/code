@@ -107,3 +107,26 @@ test("oracle: F19 collectQuickActions extracts 1-tap actions across single-enum 
   }
 });
 
+test("oracle: fieldType requires non-empty array options and collectQuickActions falls back on whitespace/Symbol opt.name", () => {
+  assert.equal(fieldType({ options: [] }), "text");
+  assert.equal(fieldType({ options: {} }), "text");
+  assert.equal(fieldType({ options: "yes" }), "text");
+  assert.equal(fieldType({ options: [{ value: "x", name: "X" }] }), "select");
+
+  const actions = collectQuickActions([{
+    name: "Act",
+    fields: [{
+      name: "act",
+      label: "Action",
+      start: "check",
+      options: [
+        { value: "check", name: "   " },
+        { value: "fold", name: Symbol("bad") },
+      ],
+    }],
+    commands: [[0]],
+  }]);
+  assert.deepEqual(actions.map(a => a.label), ["Check", "Fold"]);
+});
+
+

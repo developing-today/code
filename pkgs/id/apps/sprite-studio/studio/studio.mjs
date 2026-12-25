@@ -70,6 +70,7 @@ function resetLook() {
   $('theme').value='grove';$('effect').value='natural';$('shift').value=0;$('degrees').textContent='0°';
 }
 function select(newBase, edited=newBase, indexes, parent=ancestry.get(newBase.name)??null, shared=false) {
+  endDrag();
   if(dirty&&!confirm('Leave this edit? Save a copy first to keep it.'))return;
   abortDrag();
   base=newBase; sprite=clone(edited);
@@ -102,7 +103,9 @@ function localPilot(name){
   $('playLocal').onclick=guard(()=>playInPacifism('localSprite',name));
 }
 function playInPacifism(type,name){
-  if(!name||!online||dirty&&!confirm('Leave this edit? Save a copy first to keep it.'))return;
+  if(!name||!online)return;
+  endDrag();
+  if(dirty&&!confirm('Leave this edit? Save a copy first to keep it.'))return;
   sessionStorage.setItem('id.studio.pilot.v1',name);
   location.assign('/try/player/?app=pacifism#'+type);
 }
@@ -517,7 +520,13 @@ on('copy',()=>insert(false));on('blank',()=>insert(true));
 on('del',()=>edit(()=>{sprite.frames.splice(frame,1);sources.splice(frame,1);frame=Math.max(0,frame-1);}));
 function move(n){edit(()=>{for(const list of [sprite.frames,sources])[list[frame],list[frame+n]]=[list[frame+n],list[frame]];frame+=n;});}
 on('left',()=>move(-1));on('right',()=>move(1));
-$('ms').onchange=()=>{const v=Math.max(20,Math.min(10000,Math.round(+$('ms').value)));edit(()=>sprite.frames[frame].ms=v);};
+$('ms').onchange=()=>{
+  const text=String($('ms').value??'').trim();
+  const raw=text?Number(text):NaN;
+  if(!Number.isFinite(raw)){$('ms').value=sprite.frames[frame].ms;return;}
+  const v=Math.max(20,Math.min(10000,Math.round(raw)));
+  edit(()=>sprite.frames[frame].ms=v);
+};
 on('clear',()=>edit(()=>sprite.frames[frame].pixels.fill('')));
 on('mirror',()=>edit(()=>{
   const {width:w}=sprite,p=sprite.frames[frame].pixels;
@@ -1175,7 +1184,9 @@ on('more',()=>gallery([...earlier,cursor]));
 on('backPage',()=>gallery(earlier.slice(0,-1)));
 on('removeLocal',async()=>{
   const item=base;
-  if(saved.get(item.name)!==item || !confirm('Delete '+item.name+(globalThis.idSaveStorage?' and its private backup?':' from this device?')))return;
+  if(saved.get(item.name)!==item)return;
+  endDrag();
+  if(!confirm('Delete '+item.name+(globalThis.idSaveStorage?' and its private backup?':' from this device?')))return;
   await deleteDrawing(item.name);
   saved.delete(item.name);ancestry.delete(item.name);
   lib.entries.delete(item.name);lib.pins.delete(await hashOf(item));

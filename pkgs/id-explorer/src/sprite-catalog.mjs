@@ -7,6 +7,7 @@ export const catalogVersion='id-sprites-2026-12-25-v2';
 let local;
 let town;
 export async function catalogSprite(name,env){
+  if(typeof name!=='string'||!name)return null;
   if(!name.startsWith('kenney/')){
     if(!local){
       const {art}=await import('../../id/packages/id-sprites/web/art.mjs');

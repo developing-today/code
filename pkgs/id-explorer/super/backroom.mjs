@@ -140,7 +140,8 @@ export function createPoolAnimator({
   reducedMotion=()=>false
 }={}) {
   let frames=[], meta=null, start=null, job=0, running=false, lastIndex=-1
-  const rate=fps/1000
+  const safeFps=Number.isFinite(fps) && fps>0 ? fps : 60
+  const rate=safeFps/1000
   function stop(drawRest=false) {
     if (job) caf(job)
     job=0
@@ -346,25 +347,31 @@ function pool(root,api) {
   const range=find('input'), select=find('select')
   for (let i=0;i<16;i++) select.add(new Option(i ? 'Ball '+i : 'Cue',String(i)))
   let angle=0, edit=false, fine=false, rolling=false, closed=false, drag=null, activePointer=null, picked=-1, last=null
-  let repeatDelay=null, repeatTick=null, repeatPointer=null
+  let repeatDelay=null, repeatTick=null, repeatPointer=null, repeatButton=null
+  const resetHoldClicks=[]
   let balls=rack().balls
   const hostWindow=globalThis.window
   const hostDocument=hostWindow?.document || globalThis.document
   const extraButtons=[aimLeft,aimRight,fineButton,nudgeUp,nudgeLeft,nudgeDown,nudgeRight].filter(Boolean)
   const onRepeatWindowEnd=e=>{
-    if (repeatPointer!==null && (e?.pointerId===undefined || e.pointerId===repeatPointer)) stopRepeat()
+    if (repeatPointer!==null && (e?.pointerId===undefined || e.pointerId===repeatPointer)) {
+      const clearClick=e?.type==='pointercancel' || (repeatButton!==null && e?.target!==repeatButton)
+      stopRepeat(clearClick)
+    }
   }
-  const stopRepeat=()=>{
+  const stopRepeat=(clearClick=false)=>{
     clearTimeout(repeatDelay); clearInterval(repeatTick)
-    repeatDelay=null; repeatTick=null; repeatPointer=null
+    repeatDelay=null; repeatTick=null; repeatPointer=null; repeatButton=null
+    if (clearClick) for (const fn of resetHoldClicks) fn()
     hostWindow?.removeEventListener?.('pointerup',onRepeatWindowEnd)
     hostWindow?.removeEventListener?.('pointercancel',onRepeatWindowEnd)
   }
+  const onBlurStopRepeat=()=>stopRepeat(true)
   const setRollingState=flag=>{
     rolling=flag
     hit.disabled=rackButton.disabled=editButton.disabled=flag
     for (const btn of extraButtons) btn.disabled=flag
-    if (flag) stopRepeat()
+    if (flag) stopRepeat(true)
   }
   const draw=(layout=balls,racking=false)=>drawPool(ctx,layout,angle,+range.value/100,edit,+select.value,rolling,racking)
   const animator=createPoolAnimator({
@@ -380,7 +387,7 @@ function pool(root,api) {
   const finishDrag=({keepRepeat=false}={})=>{
     drag=null
     activePointer=null
-    if (!keepRepeat) stopRepeat()
+    if (!keepRepeat) stopRepeat(true)
     hostWindow?.removeEventListener?.('pointerup',onWindowUp)
     hostWindow?.removeEventListener?.('pointercancel',onWindowCancel)
     hostWindow?.removeEventListener?.('blur',onWindowCancel)
@@ -413,13 +420,13 @@ function pool(root,api) {
     if (hostDocument?.hidden) finishDrag()
   }
   portrait.addEventListener('change',orient)
-  hostWindow?.addEventListener?.('blur',stopRepeat)
+  hostWindow?.addEventListener?.('blur',onBlurStopRepeat)
   hostWindow?.addEventListener?.('pagehide',onPageHide)
   hostDocument?.addEventListener?.('visibilitychange',onVisibilityChange)
   api.onClose(()=>{
     closed=true
     portrait.removeEventListener('change',orient)
-    hostWindow?.removeEventListener?.('blur',stopRepeat)
+    hostWindow?.removeEventListener?.('blur',onBlurStopRepeat)
     hostWindow?.removeEventListener?.('pagehide',onPageHide)
     hostDocument?.removeEventListener?.('visibilitychange',onVisibilityChange)
     finishDrag()
@@ -479,6 +486,7 @@ function pool(root,api) {
   function bindHoldButton(btn,action,rate=90) {
     if (!btn) return
     let pointerActed=false
+    resetHoldClicks.push(()=>{ pointerActed=false })
     btn.oncontextmenu=e=>e.preventDefault()
     btn.onpointerdown=e=>{
       if (closed || hostDocument?.hidden || rolling || (e.button!==undefined && e.button!==0)) return
@@ -486,30 +494,35 @@ function pool(root,api) {
       pointerActed=true
       const pid=e.pointerId??0
       repeatPointer=pid
+      repeatButton=btn
       hostWindow?.addEventListener?.('pointerup',onRepeatWindowEnd)
       hostWindow?.addEventListener?.('pointercancel',onRepeatWindowEnd)
       try { btn.setPointerCapture?.(pid) } catch {}
       e.preventDefault?.()
       action()
       if (closed || hostDocument?.hidden || repeatPointer!==pid || rolling) {
-        if (repeatPointer===pid) stopRepeat()
+        if (repeatPointer===pid) stopRepeat(true)
         return
       }
       repeatDelay=setTimeout(()=>{
         repeatDelay=null
-        if (closed || hostDocument?.hidden || repeatPointer!==pid || rolling) { stopRepeat(); return }
+        if (closed || hostDocument?.hidden || repeatPointer!==pid || rolling) { stopRepeat(true); return }
         repeatTick=setInterval(()=>{
-          if (closed || hostDocument?.hidden || repeatPointer!==pid || rolling) { stopRepeat(); return }
+          if (closed || hostDocument?.hidden || repeatPointer!==pid || rolling) { stopRepeat(true); return }
           action()
         },rate)
       },240)
     }
-    const endHold=e=>{
+    btn.onpointerup=e=>{
       if (repeatPointer!==null && (e?.pointerId===undefined || e.pointerId===repeatPointer)) stopRepeat()
     }
-    btn.onpointerup=endHold
-    btn.onpointercancel=endHold
-    btn.onlostpointercapture=endHold
+    btn.onpointercancel=e=>{
+      pointerActed=false
+      if (repeatPointer!==null && (e?.pointerId===undefined || e.pointerId===repeatPointer)) stopRepeat(true)
+    }
+    btn.onlostpointercapture=e=>{
+      if (repeatPointer!==null && (e?.pointerId===undefined || e.pointerId===repeatPointer)) stopRepeat(true)
+    }
     btn.onclick=e=>{
       if (closed || hostDocument?.hidden) return
       if (pointerActed && e?.detail) { pointerActed=false; return }

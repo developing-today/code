@@ -41,7 +41,7 @@ export function fieldType(field) {
     try { large = field.large; } catch { large = false; }
   }
   const text = safeText(start);
-  if (options) return "select";
+  if (Array.isArray(options) && options.length > 0) return "select";
   if (large) return "textarea";
   if (colour) return "color";
   if (/^\d{4}-\d\d-\d\d$/.test(text)) return "date";
@@ -90,7 +90,7 @@ function control(field, value, inputId) {
 function validateJob(job, values) {
   for (let i = 0; i < job.fields.length; i++) {
     const field = job.fields[i];
-    if (field.optional || field.options) continue;
+    if (field.optional || (Array.isArray(field.options) && field.options.length > 0)) continue;
     const raw = safeText(values[i]);
     if (!raw.trim()) {
       return { index: i, message: `Enter ${field.label}.` };
@@ -131,7 +131,7 @@ export function collectQuickActions(jobs, source = "fallback") {
       const key = commands.join("\n");
       if (seen.has(key)) continue;
       seen.add(key);
-      const rawName = safeText(opt?.name || value).trim();
+      const rawName = (typeof opt?.name === "string" ? opt.name.trim() : "") || value;
       const pretty = rawName.replace(/^./, c => c.toUpperCase());
       const label = !isBare && /^\d+$/.test(rawName) && job.name
         ? `${job.name}: ${rawName}`
@@ -232,10 +232,12 @@ export function createToolForm(id, send, options = {}) {
       label.htmlFor = inputId;
       name.textContent = field.label + (field.optional ? " (optional)" : "");
       if (field.large) label.className = "wide";
-      node.addEventListener("input", () => {
+      const syncValue = () => {
         filled[index][i] = node.value;
         if (!errorBox.hidden) setError("");
-      });
+      };
+      node.addEventListener("input", syncValue);
+      node.addEventListener("change", syncValue);
       fieldNodes.push(node);
       label.append(name, node);
       return label;

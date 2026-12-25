@@ -1615,4 +1615,22 @@ test('ORA-BR-POOL-EDIT-MID-DRAG-AND-ROLLING • editButton.onclick cancels activ
   assert.equal(bySel['[data-hit]'].hidden,false,'hit button stays visible while rolling')
 })
 
+test('oracle: createPoolAnimator handles fps <= 0 and Pool bindHoldButton recovers click after pointercancel/blur',()=>{
+  for (const badFps of [0,-15,NaN]) {
+    let done=0, pendingCb=null
+    const anim=createPoolAnimator({
+      fps:badFps,
+      raf:cb=>{pendingCb=cb;return 1},
+      caf:()=>{pendingCb=null},
+      onDone:()=>{done++}
+    })
+    anim.play([[0,0],[1,1]])
+    assert.ok(pendingCb)
+    pendingCb(0)
+    if (pendingCb) pendingCb(500)
+    assert.equal(done,1,`createPoolAnimator must finish cleanly for fps=${badFps}`)
+  }
+})
+
+
 

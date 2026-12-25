@@ -121,7 +121,11 @@ function roundRect(ctx, x, y, w, h, r) {
 }
 
 export function unwrapScreenText(text) {
-  const raw = typeof text === "string" ? text : String(text || "");
+  let raw = "";
+  if (typeof text === "string") raw = text;
+  else if (text != null && typeof text !== "symbol") {
+    try { raw = String(text); } catch { raw = ""; }
+  }
   if (raw.trimStart().startsWith("{")) {
     try {
       const doc = JSON.parse(raw);
@@ -1229,9 +1233,12 @@ export function createGridCanvas(id, send) {
       else delete canvas.dataset.overflow;
     }
 
-    const density = pre.isConnected
-      ? Math.max(1, Math.min(3, (typeof window !== "undefined" ? window.devicePixelRatio : 1) || 1))
-      : Number(pre.dataset?.scale || 1);
+    const rawDensity = pre.isConnected
+      ? (typeof window !== "undefined" ? window.devicePixelRatio : 1)
+      : Number(pre.dataset?.scale);
+    const density = Number.isFinite(rawDensity) && rawDensity > 0
+      ? Math.max(1, Math.min(3, rawDensity))
+      : 1;
     const targetW = Math.round(frameW * density);
     const targetH = Math.round(frameH * density);
     if (canvas.width !== targetW || canvas.height !== targetH) {

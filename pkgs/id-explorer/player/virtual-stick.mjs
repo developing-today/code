@@ -482,6 +482,8 @@ export function createVirtualStick({
     applyState(next, radius);
   }
 
+  let dispatchDepth = 0;
+
   function reset() {
     stateEpoch += 1;
     stopTimer();
@@ -489,6 +491,7 @@ export function createVirtualStick({
     pointerId = null;
     wasConnected = false;
     lastSector = null;
+    if (dispatchDepth === 0) lastEvent = null;
     detachGlobals();
     setHeld(false);
     if (pid !== null && typeof element.releasePointerCapture === "function") {
@@ -512,7 +515,12 @@ export function createVirtualStick({
     if (pointerId === null || pid !== pointerId) return;
     if (e === lastEvent) return;
     lastEvent = e;
-    evaluatePointer(e);
+    dispatchDepth += 1;
+    try {
+      evaluatePointer(e);
+    } finally {
+      dispatchDepth -= 1;
+    }
   }
 
   function onPointerEnd(e) {
@@ -520,7 +528,12 @@ export function createVirtualStick({
     if (pointerId === null || pid !== pointerId) return;
     if (e === lastEvent) return;
     lastEvent = e;
-    reset();
+    dispatchDepth += 1;
+    try {
+      reset();
+    } finally {
+      dispatchDepth -= 1;
+    }
   }
 
   function onVisibilityChange() {
@@ -571,6 +584,7 @@ export function createVirtualStick({
       return;
     }
     e.preventDefault?.();
+    if (dispatchDepth === 0) lastEvent = null;
     pointerId = pid;
     wasConnected = element.isConnected === true;
     setHeld(true);

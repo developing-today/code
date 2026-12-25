@@ -88,3 +88,56 @@ test("oracle: wireBoard ignores interleaved second pointerdown inside or outside
   assert.deepEqual(sent, ["d", "s"]);
   detach();
 });
+
+test("oracle: wireBoard recovers from off-canvas lift/lostpointercapture/blur, rejects non-positive rects, and removes window listeners on unwire", async () => {
+  const { wireBoard } = await import("../player/club/tap.mjs");
+  const canvasHandlers = new Map();
+  const winHandlers = new Map();
+  let rect = { left: 0, top: 0, width: 480, height: 288 };
+  const fakeWin = {
+    addEventListener(type, fn) { winHandlers.set(type, fn); },
+    removeEventListener(type, fn) { if (winHandlers.get(type) === fn) winHandlers.delete(type); },
+  };
+  const canvas = {
+    ownerDocument: { defaultView: fakeWin },
+    classList: { add() {} },
+    midwayFigures: [{ kind: "cell", value: "0,0", selected: true, x: 240, y: 144, w: 80, h: 80 }],
+    getBoundingClientRect: () => rect,
+    setPointerCapture() {},
+    addEventListener(type, fn) { canvasHandlers.set(type, fn); },
+    removeEventListener(type) { canvasHandlers.delete(type); },
+  };
+  const sent = [];
+  const unwire = wireBoard(canvas, "test-board", () => "", key => sent.push(key));
+
+  // Off-canvas window pointerup unblocks subsequent touch taps
+  canvasHandlers.get("pointerdown")({ pointerType: "touch", pointerId: 1, clientX: 240, clientY: 144 });
+  winHandlers.get("pointerup")({ pointerType: "touch", pointerId: 1, clientX: 900, clientY: 900 });
+  canvasHandlers.get("pointerdown")({ pointerType: "touch", pointerId: 2, clientX: 240, clientY: 144 });
+  canvasHandlers.get("pointerup")({ pointerType: "touch", pointerId: 2, clientX: 240, clientY: 144 });
+  assert.deepEqual(sent, ["x"]);
+
+  // lostpointercapture and window blur also clear active press
+  canvasHandlers.get("pointerdown")({ pointerType: "touch", pointerId: 3, clientX: 240, clientY: 144 });
+  canvasHandlers.get("lostpointercapture")({ type: "lostpointercapture", pointerId: 3 });
+  canvasHandlers.get("pointerdown")({ pointerType: "touch", pointerId: 4, clientX: 200, clientY: 144 });
+  canvasHandlers.get("pointerup")({ pointerType: "touch", pointerId: 4, clientX: 260, clientY: 144 });
+  assert.deepEqual(sent, ["x", "d"]);
+
+  canvasHandlers.get("pointerdown")({ pointerType: "touch", pointerId: 5, clientX: 240, clientY: 144 });
+  winHandlers.get("blur")({ type: "blur" });
+  canvasHandlers.get("pointerdown")({ pointerType: "touch", pointerId: 6, clientX: 240, clientY: 144 });
+  canvasHandlers.get("pointerup")({ pointerType: "touch", pointerId: 6, clientX: 240, clientY: 144 });
+  assert.deepEqual(sent, ["x", "d", "x"]);
+
+  // Negative/NaN rects dispatch nothing
+  rect = { left: 0, top: 0, width: -480, height: -288 };
+  canvasHandlers.get("click")({ pointerType: "mouse", clientX: -240, clientY: -144 });
+  rect = { left: 0, top: 0, width: NaN, height: 288 };
+  canvasHandlers.get("click")({ pointerType: "mouse", clientX: 240, clientY: 144 });
+  assert.deepEqual(sent, ["x", "d", "x"]);
+
+  unwire();
+  assert.equal(winHandlers.size, 0, "unwire() must remove all window listeners");
+});
+

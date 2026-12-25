@@ -84,3 +84,45 @@ test("oracle: test/midway-browser.sh stages all static imports of player/player.
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("oracle: build-starter.sh and live/stage.sh stage all static imports of reach/ and live/races/ (including player/virtual-stick.mjs)", () => {
+  const liveStage = readFileSync(join(root, "live/stage.sh"), "utf8");
+  const irohStage = readFileSync(join(root, "stage-iroh.mjs"), "utf8");
+  assert.ok(irohStage.includes("iroh-web.mjs") && irohStage.includes("iroh-relays.mjs"));
+  const generated = new Set([
+    ...[...script.matchAll(/--outfile="\$dest\/([^"]+)"/g)].map(m => m[1]),
+    "player/club/iroh-web.mjs",
+    "player/club/iroh-worker.mjs",
+    "player/club/iroh-relays.mjs",
+  ]);
+  const dir = mkdtempSync(join(tmpdir(), "staged-reach-live-"));
+  try {
+    const copies = [
+      ...script.split("\n").map(line => line.trim()).filter(line =>
+        /^(?:mkdir -p "\$dest\/(?:player|reach)|cp -r community\/|cp (?:player|reach|src)\/)/.test(line)),
+      ...liveStage.split("\n").map(line => line.trim()).filter(line =>
+        /^(?:mkdir "\$dest\/live|cp live\/races\/)/.test(line)),
+    ];
+    execFileSync("bash", ["-euo", "pipefail", "-c",
+      'dest="$1"; mkdir -p "$dest"/{community,player,reach}\n' + copies.join("\n"),
+      "stage-reach-live", dir], { cwd: root });
+
+    const out = [];
+    for (const page of ["reach", "live/races"]) {
+      for (const entry of readdirSync(join(dir, page)).filter(n => n.endsWith(".mjs"))) {
+        const file = join(dir, page, entry);
+        const text = readFileSync(file, "utf8");
+        for (const [, spec] of text.matchAll(/^\s*(?:import|export)\b(?!\s*\()[^;'"()]*?(?:\bfrom\s*)?["'](\.{1,2}\/[^"'?]+)(?:\?[^"']*)?["']/gm)) {
+          const target = relative(dir, resolve(dirname(file), spec));
+          if (!target.startsWith("player/") && !target.startsWith("reach/") && !target.startsWith("live/races/")) continue;
+          if (!generated.has(target) && !existsSync(join(dir, target))) out.push(relative(dir, file) + " -> " + target);
+        }
+      }
+    }
+    assert.deepEqual([...new Set(out)].sort(), [], "reach/ and live/races/ static imports must all be staged");
+    assert.equal(existsSync(join(dir, "player/virtual-stick.mjs")), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+

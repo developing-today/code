@@ -723,5 +723,38 @@ test('oracle: Space (Play), filmstrip frame-switch, and tool switch mid-drag end
   selectBrush('Pen');
 });
 
+test('oracle: select() calls endDrag() before confirm() and non-numeric #ms input restores finite duration without NaN', () => {
+  const draw = getEl('draw');
+  const msInput = getEl('ms');
+  const grid = getEl('grid');
+  draw._setRect({ left: 0, top: 0, width: 240, height: 240 });
+  selectBrush('Pen');
+
+  // 1. Non-numeric #ms restores finite value instead of poisoning sprite.frames[frame].ms with NaN
+  const beforeMs = Number(msInput.value);
+  assert.ok(Number.isFinite(beforeMs) && beforeMs >= 20);
+  msInput.value = 'abc';
+  msInput.onchange();
+  assert.equal(Number(msInput.value), beforeMs, 'non-numeric #ms must restore previous finite ms');
+
+  // 2. Active drag + select() when confirm() returns false must still end drag cleanly
+  const prevConfirm = globalThis.confirm;
+  let confirmCalls = 0;
+  globalThis.confirm = () => { confirmCalls++; return false; };
+  try {
+    draw.onpointerdown({ isPrimary: true, button: 0, pointerId: 95, clientX: 20, clientY: 20, preventDefault() {} });
+    const other = grid.children.find(b => !b.classList.contains('active'));
+    if (other) other.onclick();
+    assert.ok(confirmCalls >= 1, 'select() should prompt confirm() when dirty');
+    assert.equal(winListeners.get('pointerup')?.size ?? 0, 0, 'endDrag() must run before confirm()');
+    draw._resetPutCount();
+    draw.onpointermove({ isPrimary: true, pointerId: 95, clientX: 180, clientY: 180 });
+    assert.equal(draw._getPutCount(), 0, 'pointermove after cancelled select() must not paint');
+  } finally {
+    globalThis.confirm = prevConfirm;
+  }
+});
+
+
 
 

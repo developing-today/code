@@ -2278,5 +2278,162 @@ test("MBT oracle: clock-stepping pointer suppression enforces TTL, cap <= 2, los
   }
 });
 
+test("oracle: installArcade.destroy() removes button/stick listeners & .flight-deck, guards 0x0/NaN rect and missing buttons, and installHold cleans up on throwing/deactivating emit", () => {
+  // 1. installArcade pacifism: 0x0 / NaN rect never emits NaN or breaks keyboard steering; destroy() cleans .flight-deck & listeners
+  {
+    const timers = new Map();
+    let nextTimer = 1;
+    const win = trackedTarget({
+      setInterval(fn) { const id = nextTimer++; timers.set(id, fn); return id; },
+      clearInterval(id) { timers.delete(id); },
+    });
+    const doc = trackedTarget({
+      defaultView: win,
+      hidden: false,
+      querySelector: () => null,
+      createElement(tag) {
+        const node = trackedTarget({
+          tagName: tag.toUpperCase(),
+          className: "",
+          dataset: {},
+          style: {},
+          children: [],
+          attrs: new Map(),
+          setAttribute(k, v) { this.attrs.set(k, v); },
+          append(...els) { for (const el of els) { el.parentNode = this; this.children.push(el); } },
+          remove() {
+            if (this.parentNode) {
+              this.parentNode.children = this.parentNode.children.filter(c => c !== this);
+              this.parentNode = null;
+            }
+          },
+          setPointerCapture() {},
+          getBoundingClientRect() { return this._rect ?? { left: 0, top: 0, width: 100, height: 100 }; },
+        });
+        return node;
+      },
+    });
+    const buttons = ["w", "a", "s", "d"].map(k => {
+      const b = doc.createElement("button");
+      b.dataset.key = k;
+      return b;
+    });
+    const pad = trackedTarget({
+      ownerDocument: doc,
+      isConnected: true,
+      children: [...buttons],
+      querySelectorAll: () => buttons,
+      prepend(el) { el.parentNode = this; this.children.unshift(el); },
+      append(el) { el.parentNode = this; if (!this.children.includes(el)) this.children.push(el); },
+    });
+    const surface = { focus() {} };
+    const sent = [];
+    const ctrl = installArcade({
+      id: "pacifism",
+      pad,
+      surface,
+      encode: k => k,
+      send: (k, rep) => sent.push({ k, rep }),
+      begin: () => true,
+      active: () => true,
+    });
+    const flightDeck = pad.children.find(c => c.className === "flight-deck");
+    assert.ok(flightDeck, "pacifism creates .flight-deck");
+    const stick = flightDeck.children[0];
+    const knob = stick.children[0];
+    stick._rect = { left: 0, top: 0, width: 0, height: 0 };
+    stick.dispatchEvent(Object.assign(new Event("pointerdown", { cancelable: true }), { button: 0, pointerId: 1, clientX: 0, clientY: 0 }));
+    stick.dispatchEvent(Object.assign(new Event("pointermove", { cancelable: true }), { button: 0, pointerId: 1, clientX: 10, clientY: 0 }));
+    assert.ok(!String(knob.style.transform || "").includes("NaN"));
+    assert.equal(sent.length, 0);
+    // Keyboard KeyD still works while collapsed stick is held
+    const kd = new Event("keydown", { cancelable: true });
+    Object.defineProperty(kd, "target", { value: surface });
+    Object.assign(kd, { key: "d", code: "KeyD" });
+    win.dispatchEvent(kd);
+    assert.equal(sent.at(-1)?.k, '{"cap":"steer","dx":36,"dy":0}');
+
+    ctrl.destroy();
+    assert.equal(pad.children.some(c => c.className === "flight-deck"), false, ".flight-deck removed on destroy()");
+    assert.equal(buttons[0].listenerCount("pointerdown"), 0, "button listeners removed on destroy()");
+    assert.equal(stick.listenerCount("pointerdown"), 0, "stick listeners removed on destroy()");
+    assert.equal(timers.size, 0);
+    const beforePost = sent.length;
+    buttons[3].dispatchEvent(Object.assign(new Event("pointerdown", { cancelable: true }), { button: 0, pointerId: 9 }));
+    assert.equal(timers.size, 0, "post-destroy press starts 0 timers");
+    assert.equal(sent.length, beforePost, "post-destroy press emits 0 commands");
+  }
+
+  // 2. installArcade space-invaders with missing " " button in pad does not throw
+  {
+    const win = trackedTarget({ setInterval: () => 1, clearInterval() {} });
+    const doc = trackedTarget({ defaultView: win, hidden: false, querySelector: () => null });
+    const surface = { focus() {} };
+    const sent = [];
+    const ctrl = installArcade({
+      id: "space-invaders",
+      pad: { ownerDocument: doc, isConnected: true, querySelectorAll: () => [] },
+      surface,
+      encode: k => k,
+      send: k => sent.push(k),
+      begin: () => true,
+      active: () => true,
+    });
+    const kd = new Event("keydown", { cancelable: true });
+    Object.defineProperty(kd, "target", { value: surface });
+    Object.assign(kd, { key: " ", code: "Space" });
+    assert.doesNotThrow(() => win.dispatchEvent(kd));
+    assert.deepEqual(sent, [" "]);
+    ctrl.destroy();
+  }
+
+  // 3. installHold cleans timers and data-held when emit throws or deactivates active()
+  {
+    const pending = new Map();
+    const win = trackedTarget({
+      setTimeout(fn) { pending.set(fn, true); return fn; },
+      clearTimeout(fn) { pending.delete(fn); },
+    });
+    const doc = trackedTarget({ defaultView: win, hidden: false });
+    let capturedDown = null;
+    const btn = Object.assign(new EventTarget(), {
+      dataset: { key: "w" },
+      isConnected: true,
+      setPointerCapture() {},
+    });
+    const origAdd = btn.addEventListener.bind(btn);
+    btn.addEventListener = (type, fn, opts) => {
+      if (type === "pointerdown") capturedDown = fn;
+      return origAdd(type, fn, opts);
+    };
+    const cancel = installHold(
+      { ownerDocument: doc, querySelectorAll: () => [btn] },
+      "bomber-arena",
+      () => { throw new Error("emit boom"); },
+      () => true,
+      { mode: "hold" },
+    );
+    assert.throws(() => capturedDown(Object.assign(new Event("pointerdown", { cancelable: true }), { button: 0, pointerId: 1 })), /emit boom/);
+    assert.equal(pending.size, 0);
+    assert.equal("held" in btn.dataset, false);
+    cancel.destroy();
+
+    let isAct = true;
+    const btn2 = Object.assign(new EventTarget(), { dataset: { key: "w" }, isConnected: true, setPointerCapture() {} });
+    const cancel2 = installHold(
+      { ownerDocument: doc, querySelectorAll: () => [btn2] },
+      "bomber-arena",
+      () => { isAct = false; },
+      () => isAct,
+      { mode: "hold" },
+    );
+    btn2.dispatchEvent(Object.assign(new Event("pointerdown", { cancelable: true }), { button: 0, pointerId: 2 }));
+    assert.equal(pending.size, 0);
+    assert.equal("held" in btn2.dataset, false);
+    cancel2.destroy();
+  }
+});
+
+
 
 

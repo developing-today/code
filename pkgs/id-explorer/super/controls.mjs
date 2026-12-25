@@ -148,13 +148,15 @@ export function pollGamepad(prefs=defaults,getGamepads=()=>globalThis.navigator?
   const idle={x:0,y:0,fast:false,sprint:false,jump:false,action:false}
   let pads
   try{pads=typeof getGamepads==='function'?getGamepads():[]}catch{return idle}
-  if(!pads)return idle
+  if(!pads || typeof pads[Symbol.iterator]!=='function')return idle
   let pad=null
-  for(const candidate of pads){
-    if(candidate&&candidate.connected!==false&&(Array.isArray(candidate.axes)||typeof candidate.axes?.length==='number'||Array.isArray(candidate.buttons)||typeof candidate.buttons?.length==='number')){
-      pad=candidate;break
+  try{
+    for(const candidate of pads){
+      if(candidate&&candidate.connected!==false&&(Array.isArray(candidate.axes)||typeof candidate.axes?.length==='number'||Array.isArray(candidate.buttons)||typeof candidate.buttons?.length==='number')){
+        pad=candidate;break
+      }
     }
-  }
+  }catch{return idle}
   if(!pad)return idle
   const cfg=prefs&&typeof prefs==='object'?prefs:defaults
   const deadzone=Number.isFinite(cfg.gamepadDeadzone)?Math.max(0,Math.min(0.9,cfg.gamepadDeadzone)):defaults.gamepadDeadzone

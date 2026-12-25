@@ -50,10 +50,15 @@ export function portraitV3(id, seed=0, source={}, retain=[]) {
     const choices = edition3[key];
     return [key, choices[mix(id,key,seed,3) % choices.length]];
   }));
-  for (const key of retain) {
-    if (!keys3.includes(key) || !edition3[key].includes(source[key]))
+  const src = source && typeof source === "object" ? source : {};
+  const keep = retain == null ? [] : retain;
+  if (typeof keep[Symbol.iterator] !== "function") {
+    throw new RangeError("Cannot inherit portrait trait.");
+  }
+  for (const key of keep) {
+    if (!keys3.includes(key) || !Object.hasOwn(src, key) || !edition3[key].includes(src[key]))
       throw new RangeError("Cannot inherit portrait trait.");
-    result[key] = source[key];
+    result[key] = src[key];
   }
   return result;
 }
