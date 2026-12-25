@@ -89,7 +89,12 @@ export async function handleLogRoute(
     }
     const m = url.pathname.match(/^\/v1\/log\/groups\/([^/]+)(?:\/(poll|commit|seek))?$/);
     if (m === null) throw new FailClosed(404, "not_found", "no such log route");
-    const group = decodeURIComponent(m[1]!);
+    let group: string;
+    try {
+      group = decodeURIComponent(m[1]!);
+    } catch {
+      throw new FailClosed(400, "invalid_group", "group name has malformed percent-encoding");
+    }
     const action = m[2];
     if (action === undefined && req.method === "PUT") {
       const body = await readObject(req);
@@ -187,5 +192,55 @@ function groupJson(g: {
     lag: g.lag,
     lease_holder: g.leaseHolder,
     lease_until: g.leaseUntil,
+  };
+}
+
+/** Serialized consumer group snapshot returned by /v1/log/groups. */
+export interface LogGroupSnapshot {
+  group: string;
+  committed: number;
+  head: number;
+  lag: number;
+  lease_holder: string | null;
+  lease_until: number | null;
+}
+
+/** Fleet-facing lag and lease health summary across a tenant's consumer groups. */
+export interface LogGroupsSummary {
+  groupCount: number;
+  totalLag: number;
+  maxLag: number;
+  laggingGroups: number;
+  activeLeases: number;
+  expiredLeases: number;
+}
+
+/** Summarize lag and lease state across consumer group snapshots without throwing. */
+export function summarizeLogGroups(
+  groups: readonly LogGroupSnapshot[],
+  nowMs: number = Date.now(),
+): LogGroupsSummary {
+  let totalLag = 0;
+  let maxLag = 0;
+  let laggingGroups = 0;
+  let activeLeases = 0;
+  let expiredLeases = 0;
+  for (const g of groups) {
+    const lag = typeof g.lag === "number" && Number.isFinite(g.lag) && g.lag > 0 ? g.lag : 0;
+    totalLag += lag;
+    if (lag > maxLag) maxLag = lag;
+    if (lag > 0) laggingGroups++;
+    if (g.lease_until !== null && typeof g.lease_until === "number" && Number.isFinite(g.lease_until)) {
+      if (g.lease_until > nowMs) activeLeases++;
+      else expiredLeases++;
+    }
+  }
+  return {
+    groupCount: groups.length,
+    totalLag,
+    maxLag,
+    laggingGroups,
+    activeLeases,
+    expiredLeases,
   };
 }

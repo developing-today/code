@@ -33,7 +33,7 @@ fn decision_log_entry_records_deduped_classes_and_never_leaks_raw_values() {
             minimum_assurance: BoundaryAssurance::ProviderVerified,
             accepted_sources: BTreeSet::new(),
         },
-        enforcement: [EnforcementPoint::BridgeFederation].into_iter().collect(),
+        enforcement: std::iter::once(EnforcementPoint::BridgeFederation).collect(),
         failure: FailureBehaviour::Deny,
         data_ref: None,
         enabled: true,
@@ -47,7 +47,7 @@ fn decision_log_entry_records_deduped_classes_and_never_leaks_raw_values() {
     let mut pol = Policy::new(["root".to_owned()])
         .allow(Plane::Transport, &["eu-secret-region"], &["secret-res-42"])
         .trust_evidence_source(Plane::Transport, "control-plane");
-    pol.required = [Plane::Transport].into_iter().collect();
+    pol.required = std::iter::once(Plane::Transport).collect();
 
     let weak_claim = SubjectEvidence {
         subject: "secret-alice".into(),

@@ -25,7 +25,7 @@ fn base_declaration() -> IntranetDeclaration {
             minimum_assurance: AssuranceLevel::SelfDeclared,
             accepted_sources: BTreeSet::new(),
         },
-        enforcement: [EnforcementPoint::Login].into_iter().collect(),
+        enforcement: std::iter::once(EnforcementPoint::Login).collect(),
         failure: FailureBehaviour::Deny,
         data_ref: None,
         enabled: true,
@@ -46,15 +46,14 @@ fn base_declaration() -> IntranetDeclaration {
         required_points: BTreeSet::new(),
         required: BTreeSet::new(),
         ip_ranges: vec!["10.0.0.0/8".to_owned()],
-        overlay_peers: ["peer-alice".to_owned()].into_iter().collect(),
-        mtls_identities: ["spiffe://corp.example/alice".to_owned()]
-            .into_iter()
+        overlay_peers: std::iter::once("peer-alice".to_owned()).collect(),
+        mtls_identities: std::iter::once("spiffe://corp.example/alice".to_owned())
             .collect(),
-        idp_issuers: ["idp.corp.example".to_owned()].into_iter().collect(),
+        idp_issuers: std::iter::once("idp.corp.example".to_owned()).collect(),
         idp_min_assurance: AssuranceLevel::OrgAttested,
         failure: FailureBehaviour::Deny,
         step_up: StepUpPolicy {
-            events: [StepUpEvent::AdminAction].into_iter().collect(),
+            events: std::iter::once(StepUpEvent::AdminAction).collect(),
             window_seconds: 600,
         },
         degraded: Some(DegradedOutcome::FailClosed),

@@ -3,6 +3,8 @@ import { test } from "node:test";
 import {
   clampTerminalPosition,
   createTerminal,
+  createTranscript,
+  declaredDeckUpdate,
   declaredActions,
   deckPosition,
   defaultDeck,
@@ -555,4 +557,42 @@ test("oracle: M2-B3 Escape inside an unrelated open <dialog> does not hijack or 
     globalThis.document = prevDoc;
     globalThis.localStorage = prevStorage;
   }
+});
+
+test("declared actions re-parse on paint and diff against the deck", () => {
+  // Mid-game declaration: Fire appears only after the pickup.
+  const before = declaredDeckUpdate([], "A dark cave. Type 'inv' to close.");
+  assert.equal(before.changed, true);
+  assert.deepEqual(before.keys, ["inv"]);
+  const same = declaredDeckUpdate(before.keys, "A dark cave. Type 'inv' to close.");
+  assert.equal(same.changed, false);
+  const after = declaredDeckUpdate(before.keys, "Blaster ready. Press F to fire. Type 'inv' to close.");
+  assert.equal(after.changed, true);
+  assert.deepEqual(after.declared, [["inv", "inv"], ["f", "Fire"]]);
+  // A declaration never duplicates a key already on the deck (reset).
+  const dup = declaredDeckUpdate([], "Press R to reset.", ["reset", "r"]);
+  assert.deepEqual(dup.keys, []);
+  assert.equal(dup.changed, false);
+  // Losing a declaration is a change too.
+  assert.equal(declaredDeckUpdate(["f"], "A dark cave.").changed, true);
+});
+
+test("terminal transcript keeps commands and full views, deduped and capped", () => {
+  const t = createTranscript(4);
+  t.view("Cave\nScore 0");
+  t.view("Cave\nScore 0"); // repaint collapses
+  t.command("north");
+  t.view("Tunnel\nScore 10\nA bat!");
+  assert.equal(t.text(), "Cave\nScore 0\n> north\nTunnel\nScore 10\nA bat!");
+  t.command("  ");
+  t.view("");
+  assert.equal(t.size, 3);
+  t.command("south");
+  t.view("Cave again");
+  // Cap trims oldest and names the trim.
+  assert.match(t.text(), /^… 1 earlier entry trimmed …/);
+  assert.ok(!t.text().includes("Score 0"));
+  t.clear();
+  assert.equal(t.text(), "");
+  assert.equal(t.size, 0);
 });

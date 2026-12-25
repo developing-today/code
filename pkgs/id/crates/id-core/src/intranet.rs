@@ -1024,7 +1024,7 @@ mod tests {
                 minimum_assurance: AssuranceLevel::SelfDeclared,
                 accepted_sources: BTreeSet::new(),
             },
-            enforcement: [EnforcementPoint::Login].into_iter().collect(),
+            enforcement: std::iter::once(EnforcementPoint::Login).collect(),
             failure: FailureBehaviour::Deny,
             data_ref: None,
             enabled: true,
@@ -1045,13 +1045,13 @@ mod tests {
             required_points: BTreeSet::new(),
             required: BTreeSet::new(),
             ip_ranges: vec!["10.0.0.0/8".to_owned()],
-            overlay_peers: ["peer-alice".to_owned()].into_iter().collect(),
+            overlay_peers: std::iter::once("peer-alice".to_owned()).collect(),
             mtls_identities: BTreeSet::new(),
-            idp_issuers: ["idp.example".to_owned()].into_iter().collect(),
+            idp_issuers: std::iter::once("idp.example".to_owned()).collect(),
             idp_min_assurance: AssuranceLevel::OrgAttested,
             failure: FailureBehaviour::Deny,
             step_up: StepUpPolicy {
-                events: [StepUpEvent::AdminAction].into_iter().collect(),
+                events: std::iter::once(StepUpEvent::AdminAction).collect(),
                 window_seconds: 600,
             },
             degraded: Some(DegradedOutcome::FailClosed),
@@ -1316,7 +1316,7 @@ mod tests {
     #[test]
     fn step_up_new_network_only_for_unseen_contexts() {
         let policy = StepUpPolicy {
-            events: [StepUpEvent::NewNetwork].into_iter().collect(),
+            events: std::iter::once(StepUpEvent::NewNetwork).collect(),
             window_seconds: 60,
         };
         let mut state = StepUpState::default();

@@ -13,6 +13,7 @@ Command : [
     Reset,
     NewPuzzle,
     Hint,
+    Undo,
     Move(U64, U64, U64),
     Turn(U64, U64),
     Flip(U64),
@@ -84,7 +85,7 @@ dir_names : List(Str)
 dir_names = ["e", "ne", "n", "nw", "w", "sw", "s", "se"]
 
 help_line : Str
-help_line = "L1 L2 M S1 S2 Q P, then e/ne/n/nw/w/sw/s/se [1-12], turn [cw], or flip; hint, new, reset"
+help_line = "L1 L2 M S1 S2 Q P, then e/ne/n/nw/w/sw/s/se [1-12], turn [cw], or flip; hint, undo, new/next, reset\n[Hint] [Undo] [Next] [Reset]"
 
 # --- exact numbers a + b*sqrt(2) ----------------------------------------------------
 
@@ -489,6 +490,7 @@ update = |model, _player, raw| {
     } else {
         match command {
             Reset => next
+            Undo => next
             _ => { ..next, history: List.append(model.history, canonical(command)) }
         }
     }
@@ -509,6 +511,7 @@ settle = |model, poses, message| {
 apply : Model, Command -> Model
 apply = |model, command| match command {
     Reset => init(model.seed)
+    Undo => if List.is_empty(model.history) { model } else { List.fold(List.drop_last(model.history, 1), init(model.seed), |m, entry| update(m, 0, entry)) }
     NewPuzzle => new_puzzle(model.seed, Rng.step(model.puzzle))
     Invalid => model
     _ => if model.solved { model } else { play(model, command) }
@@ -556,6 +559,7 @@ canonical = |command| match command {
     Reset => "reset"
     NewPuzzle => "new"
     Hint => "hint"
+    Undo => "undo"
     Move(i, d, n) => if n > 1 { "${name_at(names, i)} ${name_at(dir_names, d)} ${n.to_str()}" } else { "${name_at(names, i)} ${name_at(dir_names, d)}" }
     Turn(i, by) => if by == 7 { "${name_at(names, i)} turn cw" } else { "${name_at(names, i)} turn" }
     Flip(i) => "${name_at(names, i)} flip"
@@ -591,7 +595,9 @@ parse_command = |raw| {
         d = direction(verb)
         if n == 1 and head == "hint" {
             Hint
-        } else if n == 1 and head == "new" {
+        } else if n == 1 and head == "undo" {
+            Undo
+        } else if n == 1 and (head == "new" or head == "next") {
             NewPuzzle
         } else if n == 1 and head == "reset" {
             Reset
@@ -649,6 +655,15 @@ trim_end = |text| {
     bytes_to_str(List.take_first(bytes, keep), "")
 }
 
+## Arcade score: 100 per piece inside, overlap/hint penalties, solve bonus.
+score : Model -> U64
+score = |model| {
+    p = progress(model)
+    base = p.inside * 100 + (if model.solved { 500 } else { 0 })
+    penalty = p.overlaps * 25 + model.hints * 30
+    if base > penalty { base - penalty } else { 0 }
+}
+
 view : Model -> Str
 view = |model| {
     p = progress(model)
@@ -658,7 +673,7 @@ view = |model| {
         board_lines(model),
     )
     Str.join_with(List.concat(lines, [
-        "Inside the outline ${p.inside.to_str()}/7 · Overlaps ${p.overlaps.to_str()} · Moves ${model.moves.to_str()} · Hints ${model.hints.to_str()}",
+        "Score ${score(model).to_str()} · Inside the outline ${p.inside.to_str()}/7 · Overlaps ${p.overlaps.to_str()} · Moves ${model.moves.to_str()} · Hints ${model.hints.to_str()}",
         model.message,
         help_line,
     ]), "\n")
@@ -762,7 +777,7 @@ expect line_at(init(0), 7) == "                                            LLLLL
 
 expect line_at(init(0), 20) == "     .............."
 
-expect line_at(init(0), 23) == "Inside the outline 0/7 · Overlaps 0 · Moves 0 · Hints 0"
+expect line_at(init(0), 23) == "Score 0 · Inside the outline 0/7 · Overlaps 0 · Moves 0 · Hints 0"
 
 expect pose_text(2, pose_at(init(0).poses, 2)) == "M turn 1 flip 0 at 144,56"
 
@@ -800,6 +815,11 @@ expect {
 }
 
 expect run(0, ["L1 w 3", "reset"]) == init(0)
+expect {
+    m = run(0, ["L1 w 3", "hint"])
+    back = update(m, 0, "undo")
+    back == run(0, ["L1 w 3"]) and score(run(0, hints_all)) == 990 and Str.contains(view(m), "[Hint] [Undo] [Next] [Reset]") and update(init(0), 0, "undo") == init(0) and update(run(0, hints_all), 0, "next").puzzle == run(0, ["new"]).puzzle
+}
 
 expect {
     exact = List.all(seq(7), |i| area2(corners(i, pose_at(tray, i))) == area2(corners(i, pose_at(square, i))))
