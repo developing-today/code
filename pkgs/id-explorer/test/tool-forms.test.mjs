@@ -279,7 +279,12 @@ test("oracle: restored snapshot commands select matching tool jobs and inputs", 
       const root = createToolForm(id, () => {}, { initialCommand: command });
       const active = root.querySelectorAll("button").find(button => button.getAttribute("aria-pressed") === "true");
       assert.equal(active?.textContent, jobName, id + " active job");
-      assert.deepEqual(root.querySelectorAll("input").map(input => input.value), values, id + " restored inputs");
+      const controls = [
+        ...root.querySelectorAll("input"),
+        ...root.querySelectorAll("select"),
+        ...root.querySelectorAll("textarea"),
+      ];
+      assert.deepEqual(controls.map(control => control.value), values, id + " restored inputs");
     }
   } finally {
     if (oldDoc) Object.defineProperty(globalThis, "document", oldDoc);
