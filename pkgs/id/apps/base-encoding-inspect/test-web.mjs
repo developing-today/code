@@ -41,8 +41,9 @@ function asText(bytes) {
     return "(not printable UTF-8)";
   }
 }
+const buttonRow = "[Play] [Guess] [Hint] [Undo] [Next] [Quit] [Reset]";
 function expected(bytes) {
-  if (bytes.length === 0) return ["Empty input, 0 bytes"];
+  if (bytes.length === 0) return ["Empty input, 0 bytes", buttonRow];
   return [
     size(bytes.length),
     "Text " + asText(bytes),
@@ -51,6 +52,7 @@ function expected(bytes) {
     "Base58 " + base58(bytes),
     "Base64 " + bytes.toString("base64"),
     "Base64url " + bytes.toString("base64url"),
+    buttonRow,
   ];
 }
 let checked = 0;
