@@ -1,0 +1,74 @@
+# Game Boy (DMG) homebrew platform declaration (Epic #31813, issue #31717).
+#
+# Written in the provider declaration format family (format_version = 1).
+# Clean-room MIT Sharp SM83 / LR35902 emulator compiled with Zig 0.16.0 to
+# import-free wasm32-freestanding WebAssembly (shared core with gbc.toml).
+# Firmware-free post-boot initialization — zero proprietary Nintendo boot ROM
+# or trademarked header logo bytes.
+
+format_version = 1
+kind = "platform"
+name = "gb"
+display_name = "Game Boy (DMG) Homebrew"
+version = 1
+epoch = 1
+provenance = "host-attested-catalogue"
+
+companions = []
+
+[components.display]
+kind = "framebuffer"
+width = 160
+height = 144
+bits_per_pixel = 2
+palette_colors = 4
+frame_rate_hz = 60
+
+[components.cpu]
+kind = "processor"
+architecture = "sm83"
+clock_hz = 4194304
+t_cycles_per_frame = 70224
+boot_mode = "firmware-free"
+
+[components.cartridge]
+kind = "program"
+format = "gb"
+max_bytes = 2097152
+max_sram_bytes = 32768
+mappers = ["rom-only", "mbc1", "mbc3", "mbc5"]
+profile_id = "dmg-homebrew"
+rejects_cgb_only = true
+
+[components.memory]
+kind = "linear-memory"
+bytes = 16777216
+wram_bytes = 8192
+vram_bytes = 8192
+
+[components.input]
+kind = "gamepad"
+players = 1
+buttons_per_pad = 8
+button_names = ["right", "left", "up", "down", "a", "b", "select", "start"]
+
+[components.storage]
+kind = "battery-sram"
+max_bytes = 32768
+
+[capabilities]
+required = [
+  "display.framebuffer",
+  "input.gamepad",
+  "program.cartridge",
+  "storage.sram",
+]
+optional = []
+
+[specializations]
+optional = []
+
+[performance]
+class = "ecs-frame-locked"
+frame_rate_hz = 60
+iteration = "bounded-step-per-cycle"
