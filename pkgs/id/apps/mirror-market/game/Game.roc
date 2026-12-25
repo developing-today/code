@@ -316,7 +316,7 @@ notice = |m|
 
 view : Model -> Str
 view = |m| {
-    hint = if m.phase == "won" { "[Next N] [Reset]  N next street (harder), Reset replay." }
+    controls = if m.phase == "won" { "[Next N] [Reset]  N next street (harder), Reset replay." }
         else if m.path == "" { "[<] [>] [Trade X] [Hint H] [Undo U] [Level V]  A/D move, X pick/trade, H hint." }
         else { "[<] [>] [Trade X] [Hint H] [Undo U] [Reset]  A/D move, X pick/trade, H hint, U undo." }
     lines = [
@@ -328,7 +328,7 @@ view = |m| {
         match_text(m),
         "Trades ${trades(m).to_str()}  Par ${m.par.to_str()}  Hints ${m.hints.to_str()}  Matching ${matching(m).to_str()} of ${stalls(m).to_str()}${if trades(m) > m.par and m.phase == "in_progress" { "  DANGER: over par" } else { "" }}",
         notice(m),
-        hint,
+        controls,
     ]
     Str.join_with(lines, "\n")
 }
