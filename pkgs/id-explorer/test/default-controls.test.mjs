@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  classifyDirectionalDeck,
   clampTerminalPosition,
   createTerminal,
   createTranscript,
@@ -13,6 +14,7 @@ import {
   HOLD_MODE_KEY,
   installDefaultHold,
   normalizeControlsHint,
+  PAD_STYLE_KEY,
   parseTerminalPosition,
   setHoldMode,
   TERMINAL_POSITION_KEY,
@@ -767,3 +769,49 @@ test("oracle: normalizeControlsHint balances nested (Keyboard: ...), cleans elli
     assert.equal(twice, once, `not idempotent for ${JSON.stringify(input)} -> ${JSON.stringify(once)}`);
   }
 });
+
+test("oracle: defaultDeck exposes padStyleKey/stickMode and classifyDirectionalDeck classifies 4way, 2way-x, and exclusions", () => {
+  const deck = defaultDeck({ adapted: false, kind: "text", text: "" });
+  assert.equal(deck.padStyleKey, PAD_STYLE_KEY);
+  assert.equal(deck.stickMode, "4way");
+
+  const arrowSpec = classifyDirectionalDeck(deck.keys, { isDefaultDeck: true });
+  assert.equal(arrowSpec.mode, "4way");
+  assert.deepEqual(arrowSpec.map, { n: "ArrowUp", w: "ArrowLeft", s: "ArrowDown", e: "ArrowRight" });
+
+  const wasdSpec = classifyDirectionalDeck([
+    { key: "w", label: "↑" }, { key: "a", label: "←" }, { key: "s", label: "↓" }, { key: "d", label: "→" }, { key: "x", label: "Fire" },
+  ], { id: "berzerk-rooms", holdCapable: true });
+  assert.equal(wasdSpec.mode, "4way");
+  assert.deepEqual(wasdSpec.map, { n: "w", w: "a", s: "s", e: "d" });
+
+  const hjklSpec = classifyDirectionalDeck([
+    { key: "h", label: "←" }, { key: "j", label: "↓" }, { key: "k", label: "↑" }, { key: "l", label: "→" },
+  ], { id: "territory", holdCapable: true });
+  assert.equal(hjklSpec.mode, "4way");
+  assert.deepEqual(hjklSpec.map, { n: "k", w: "h", s: "j", e: "l" });
+
+  const burrowSpec = classifyDirectionalDeck([
+    { key: "walk-n", label: "Walk ↑" }, { key: "walk-w", label: "Walk ←" },
+    { key: "walk-s", label: "Walk ↓" }, { key: "walk-e", label: "Walk →" },
+  ], { id: "burrow", holdCapable: true });
+  assert.equal(burrowSpec.mode, "4way");
+  assert.deepEqual(burrowSpec.map, { n: "w", w: "a", s: "s", e: "d" });
+
+  const twoWaySpec = classifyDirectionalDeck([
+    { key: "a", label: "Left" }, { key: "d", label: "Right" }, { key: "w", label: "Jump" }, { key: "s", label: "Wait" },
+  ], { id: "volt-vault", holdCapable: true });
+  assert.equal(twoWaySpec.mode, "2way-x");
+  assert.deepEqual(twoWaySpec.map, { w: "a", e: "d" });
+
+  for (const excluded of ["light-trails", "pacifism", "bricks", "paddle-ball", "abyss-ledger", "chip8", "crank-castle", "rhythm-lanes"]) {
+    assert.equal(
+      classifyDirectionalDeck([
+        { key: "w", label: "↑" }, { key: "a", label: "←" }, { key: "s", label: "↓" }, { key: "d", label: "→" },
+      ], { id: excluded, holdCapable: true }),
+      null,
+      `${excluded} must be excluded from virtual-deck wrapping`,
+    );
+  }
+});
+

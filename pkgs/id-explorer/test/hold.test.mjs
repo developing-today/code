@@ -1280,3 +1280,68 @@ test("oracle: pointerdown early returns release global listeners and preserve un
     r.cancel.destroy();
   }
 });
+
+test("oracle: F18 22 newly added games are hold-capable while drift-salvage/faultline/loomdeep remain tap-only", () => {
+  const added = [
+    "berzerk-rooms", "bomber-arena", "centipede-trail", "defender-scroll", "night-ferryman",
+    "volt-vault", "bellhop-peak", "pinwheel-pier", "crank-castle", "lemming-rescue",
+    "lunar-lander", "tempest-tunnel", "snake-arena", "rogue-fov-dungeon", "sonar-hunt",
+    "tide-merge", "territory", "light-trails",
+    "tunnel-digger", "chomper-maze", "burrow", "colony",
+  ];
+  for (const id of added) {
+    assert.equal(isHoldCapable(id), true, `${id} must be hold-capable`);
+  }
+  for (const tapOnly of ["drift-salvage", "faultline", "loomdeep"]) {
+    assert.equal(isHoldCapable(tapOnly), false, `${tapOnly} must remain tap-only`);
+  }
+
+  function makeCustomPad(keys) {
+    const pending = new Map();
+    const win = Object.assign(new EventTarget(), {
+      setTimeout(fn, delay) { pending.set(fn, delay); return fn; },
+      clearTimeout(fn) { pending.delete(fn); },
+    });
+    const doc = Object.assign(new EventTarget(), { defaultView: win, hidden: false });
+    const buttons = new Map(keys.map(key => [key, Object.assign(new EventTarget(), {
+      dataset: { key }, isConnected: true, setPointerCapture() {},
+    })]));
+    const padEl = { ownerDocument: doc, querySelectorAll: () => [...buttons.values()] };
+    const fire = (key, type, pointerId = 1) => {
+      buttons.get(key).dispatchEvent(Object.assign(new Event(type), { button: 0, pointerId, detail: 1 }));
+    };
+    return { pad: padEl, buttons, pending, fire };
+  }
+
+  // Multi-char command keys (burrow/colony) repeat cleanly.
+  const sent = [];
+  const bRig = makeCustomPad(["walk-n", "dig-e", "reset"]);
+  const cancelBurrow = installHold(bRig.pad, "burrow", k => sent.push(k), () => true, { mode: "hold" });
+  bRig.fire("walk-n", "pointerdown", 1);
+  assert.deepEqual(sent, ["walk-n"]);
+  assert.equal(bRig.pending.size, 1, "multi-char burrow key must schedule hold repeat");
+  cancelBurrow.destroy();
+  assert.equal(bRig.pending.size, 0);
+
+  // Territory uses 4-way cadence (320ms) and single lane for h/j/k/l.
+  const tSent = [];
+  const tRig = makeCustomPad(["h", "j", "k", "l"]);
+  const cancelTerr = installHold(tRig.pad, "territory", k => tSent.push(k), () => true, { mode: "hold" });
+  tRig.fire("j", "pointerdown", 1);
+  tRig.fire("h", "pointerdown", 2);
+  assert.equal(tRig.pending.size, 1, "territory j and h share single lane 1");
+  assert.equal([...tRig.pending.values()][0], 320, "territory uses 4-way 320ms initial delay");
+  cancelTerr.destroy();
+
+  // Light-trails supports 4 independent simultaneous rider lanes (w, i, t, up).
+  const ltSent = [];
+  const ltRig = makeCustomPad(["w", "i", "t", "up"]);
+  const cancelLt = installHold(ltRig.pad, "light-trails", k => ltSent.push(k), () => true, { mode: "hold" });
+  ltRig.fire("w", "pointerdown", 1);
+  ltRig.fire("i", "pointerdown", 2);
+  ltRig.fire("t", "pointerdown", 3);
+  ltRig.fire("up", "pointerdown", 4);
+  assert.equal(ltRig.pending.size, 4, "light-trails must give all 4 riders independent lanes");
+  cancelLt.destroy();
+});
+

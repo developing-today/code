@@ -86,7 +86,7 @@ cargo test -p id-tui-shell   # full TUI shell, default-view, and world-mux test 
 - **Full integration test suite — landed**: `tests/app.rs`,
   `tests/app_contract.rs`, `tests/behavioral.rs`, `tests/blob_path.rs`,
   `tests/capability_statement.rs`, `tests/default_view_contract.rs`,
-  `tests/form.rs`, `tests/frames_and_session.rs`,
+  `tests/form.rs`, `tests/form_contract.rs`, `tests/frames_and_session.rs`,
   `tests/frames_contract.rs`, `tests/keys.rs`, `tests/keys_contract.rs`,
   `tests/present.rs`, `tests/present_contract.rs`,
   `tests/release_contract.rs`, `tests/release_preflight.rs`,
