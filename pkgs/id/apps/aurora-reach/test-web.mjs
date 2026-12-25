@@ -61,7 +61,7 @@ move("sail 72 72");
 assert.equal(live.records().score,score);
 assert.equal(live.records().streak,0);
 const before=live.snapshot();
-for(const cmd of ["sail -1 -1","sail 1 4096","sail 1 2 3","sail 1\nreset","sail 1 1.0","S","x".repeat(1000)]) {
+for(const cmd of ["sail -1 -1","sail 1 4096","sail 1 2 3","sail 1\nreset","sail 1 1.0","S!","x".repeat(1000)]) {
   move(cmd);
   assert.equal(live.records().ok,false,cmd);
   assert.equal(live.snapshot(),before);
