@@ -298,7 +298,7 @@ impl RuntimeProfile {
         }
     }
 
-    fn cache_salt(self) -> &'static str {
+    const fn cache_salt(self) -> &'static str {
         match self {
             Self::LegacyV1 => MODULE_CACHE_SALT,
             Self::PooledHubV1 => "cfg3-pooled-hub-v1",
