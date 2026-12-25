@@ -1847,6 +1847,28 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
         restorePrevStateBuf();
       };
 
+      const didCoreStateMutate = () => {
+        try {
+          const rawCurLen = core.exports.gba_save_state();
+          const curLen = rawCurLen >>> 0;
+          if (rawCurLen !== expectedLen || curLen !== expectedLen) {
+            return true;
+          }
+          const curView = sliceWasmBytes(core, ptr, expectedLen);
+          if (curView === null || curView.length !== prevLiveState.length) {
+            return true;
+          }
+          for (let i = 0; i < prevLiveState.length; i += 1) {
+            if (curView[i] !== prevLiveState[i]) {
+              return true;
+            }
+          }
+          return false;
+        } catch {
+          return true;
+        }
+      };
+
       // Re-slice state_buf after gba_save_state() in case WASM memory grew.
       memView = sliceWasmBytes(core, ptr, expectedLen);
       if (!memView) {
@@ -1863,7 +1885,7 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
         memView.set(rawState);
         rc = core.exports.gba_load_state(rawState.length);
       } catch (err) {
-        rollbackRestore(true);
+        rollbackRestore(didCoreStateMutate());
         return {
           ok: false,
           code: "wasm_trap",
@@ -1871,7 +1893,7 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
         };
       }
       if (rc !== 0) {
-        rollbackRestore(true);
+        rollbackRestore(didCoreStateMutate());
         const errIdx = typeof rc === "number" && Number.isInteger(rc) ? -rc : -1;
         const code = CORE_ERROR_CODES[errIdx] || "bad_state_header";
         return { ok: false, code, reason: `GBA core rejected save state (error ${errIdx})` };

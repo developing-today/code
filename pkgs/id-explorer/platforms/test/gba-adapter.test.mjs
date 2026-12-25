@@ -3641,3 +3641,166 @@ test("Regression R6-1 (R5-1-F1 + R5-1-O1): Pre-restore gba_save_state fail-close
   assert.equal(adapter.load(homebrewBytes, { cartId: undefined }).ok, true);
   assert.equal(adapter.snapshot().envelope.cartId, "gba/custom");
 });
+
+// ---------- 13. Round 7 Real-Core Rejected-Restore Rollback Fidelity Regression Test (Test 34) ----------
+
+test("Regression R7-1 (R6-2-F1): real gba_core.wasm rejected restore (-8) preserves live fb_rgba & frame_dirty across step() and mid-frame runFrame()", () => {
+  // Oracle:
+  // 1. Reproducer 1 (post-load -8 reject across bad magic, all 5 banked SPSRs, invalid CPSR mode,
+  //    unaligned ARM PC, and invalid HLE trampoline): rejecting an invalid save state on the real
+  //    gba_core.wasm + homebrew.gba MUST NOT reload prevLiveState or invoke renderFrame()/frame_dirty=true;
+  //    the subsequent step() MUST match an untouched control adapter bit-for-bit (frameDirty === false,
+  //    all 153,600 RGBA bytes identical and [0,0,0,0] rather than forced-blank [255,255,255,255]).
+  // 2. Reproducer 2 (mid-frame homebrew.gba stepped to vcount >= 150 pre-VBlank -> -8 reject -> runFrame()):
+  //    rejecting bad_state_header MUST NOT prematurely overwrite WASM fb_rgba; the subsequent runFrame()
+  //    MUST still report frameDirty === true (along with getFrame().dirty === true and
+  //    getDiagnostics().frameDirty === true), matching the untouched control bit-for-bit in all
+  //    153,600 RGBA bytes and 64 KiB SRAM.
+  // 3. Static-frame check: after a steady-state frame where runFrame() reports frameDirty === false,
+  //    rejecting bad_state_header MUST keep the next step().frameDirty === false matching control.
+  const makeMutatedHeaderEnv = (baseEnv, mutator) => {
+    const raw = new Uint8Array(Buffer.from(baseEnv.payload.stateBase64, "base64"));
+    const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+    mutator(raw, dv);
+    const sramSha256 = sha256Hex(raw.subarray(raw.length - 65536));
+    return createSaveEnvelope({
+      systemId: baseEnv.systemId,
+      profileId: baseEnv.profileId,
+      cartId: baseEnv.cartId,
+      sha256: baseEnv.sha256,
+      stateVersion: 1,
+      payload: {
+        stateBase64: Buffer.from(raw).toString("base64"),
+        sramSha256,
+        paused: true,
+        inputMask: GBA_BUTTON.B,
+      },
+    });
+  };
+
+  // --- 1) Reproducer 1: Post-load -8 reject across all 9 header invariants -> step() parity ---
+  const snapHelper1 = createGbaAdapter({ coreWasmBytes });
+  assert.equal(snapHelper1.load(homebrewBytes, { cartId: "gba/r7-repro1" }).ok, true);
+  const baseEnv1 = snapHelper1.snapshot().envelope;
+
+  const badHeaderCases = [
+    ["bad_magic", (_b, dv) => dv.setUint32(0, 0xdeadbeef, true)],
+    ["bad_spsr_irq", (_b, dv) => dv.setUint32(96, 0x00, true)],
+    ["bad_spsr_svc", (_b, dv) => dv.setUint32(108, 0x00, true)],
+    ["bad_spsr_fiq", (_b, dv) => dv.setUint32(216, 0x00, true)],
+    ["bad_spsr_abt", (_b, dv) => dv.setUint32(228, 0x00, true)],
+    ["bad_spsr_und", (_b, dv) => dv.setUint32(240, 0x00, true)],
+    ["bad_cpsr_mode", (_b, dv) => dv.setUint32(12, dv.getUint32(12, true) & ~0x1f, true)],
+    ["unaligned_arm_pc", (_b, dv) => dv.setUint32(76, dv.getUint32(76, true) | 1, true)],
+    [
+      "invalid_hle_trampoline",
+      (_b, dv) => {
+        dv.setUint32(76, 0x00000138, true);
+        dv.setUint32(156, 0, true);
+      },
+    ],
+  ];
+
+  for (const [label, mutator] of badHeaderCases) {
+    const a = createGbaAdapter({ coreWasmBytes });
+    const b = createGbaAdapter({ coreWasmBytes });
+    assert.equal(a.load(homebrewBytes, { cartId: "gba/r7-repro1" }).ok, true);
+    assert.equal(b.load(homebrewBytes, { cartId: "gba/r7-repro1" }).ok, true);
+
+    const badEnv = makeMutatedHeaderEnv(baseEnv1, mutator);
+    const rst = a.restore(badEnv);
+    assert.equal(rst.ok, false, `${label}: restore must fail`);
+    assert.equal(rst.code, "bad_state_header", `${label}: expected bad_state_header, got ${rst.code}`);
+    assert.equal(a.getDiagnostics().lastErrorCode, null, `${label}: lastErrorCode must stay null`);
+    assert.equal(a.getDiagnostics().frameDirty, false, `${label}: diagnostics.frameDirty before step`);
+
+    const stepA = a.step();
+    const stepB = b.step();
+    assert.equal(stepA.ok, true, `${label}: stepA ok`);
+    assert.equal(stepB.ok, true, `${label}: stepB ok`);
+    assert.equal(stepB.frameDirty, false, `${label}: control stepB.frameDirty must be false`);
+    assert.equal(stepA.frameDirty, false, `${label}: stepA.frameDirty must remain false`);
+    assert.equal(a.getFrame().dirty, false, `${label}: a.getFrame().dirty must remain false`);
+    assert.equal(b.getFrame().dirty, false, `${label}: b.getFrame().dirty must remain false`);
+
+    const fbA = a.getFrame().rgba;
+    const fbB = b.getFrame().rgba;
+    assert.equal(fbA.length, GBA_FB_BYTES, `${label}: framebuffer length`);
+    assert.deepEqual(Array.from(fbA.subarray(0, 4)), [0, 0, 0, 0], `${label}: pixel(0,0) must remain [0,0,0,0]`);
+    assert.deepEqual(fbA, fbB, `${label}: full 153,600-byte framebuffer must match control`);
+  }
+
+  // --- 2) Reproducer 2: Mid-frame homebrew.gba (vcount >= 150) -> -8 reject -> runFrame() ---
+  const snapHelper2 = createGbaAdapter({ coreWasmBytes });
+  assert.equal(snapHelper2.load(homebrewBytes, { cartId: "gba/r7-repro2" }).ok, true);
+  const badEnv2 = makeMutatedHeaderEnv(snapHelper2.snapshot().envelope, (_b, dv) => {
+    dv.setUint32(96, 0x00, true); // invalid spsr_irq mode -> -8
+  });
+
+  const midA = createGbaAdapter({ coreWasmBytes });
+  const midB = createGbaAdapter({ coreWasmBytes });
+  assert.equal(midA.load(homebrewBytes, { cartId: "gba/r7-repro2" }).ok, true);
+  assert.equal(midB.load(homebrewBytes, { cartId: "gba/r7-repro2" }).ok, true);
+
+  let steps = 0;
+  while (midA.getDiagnostics().timers < 150 && steps < 50_000) {
+    assert.equal(midA.step().ok, true);
+    assert.equal(midB.step().ok, true);
+    steps += 1;
+  }
+  assert.ok(midA.getDiagnostics().timers >= 150 && midA.getDiagnostics().timers < 160, "reached mid-frame vcount");
+  assert.equal(midA.getDiagnostics().frameCount, 0, "still pre-VBlank before Frame 1 completes");
+  assert.deepEqual(Array.from(midA.getFrame().rgba.subarray(0, 4)), [0, 0, 0, 0]);
+
+  const rstMid = midA.restore(badEnv2);
+  assert.equal(rstMid.ok, false);
+  assert.equal(rstMid.code, "bad_state_header");
+  assert.equal(midA.getDiagnostics().lastErrorCode, null);
+
+  const f1a = midA.runFrame();
+  const f1b = midB.runFrame();
+  assert.equal(f1a.ok, true);
+  assert.equal(f1b.ok, true);
+  assert.equal(f1b.frameDirty, true, "control mid-frame runFrame() must report frameDirty: true");
+  assert.equal(f1a.frameDirty, true, "rejected restore mid-frame must NOT drop runFrame().frameDirty to false");
+  assert.equal(midA.getFrame().dirty, true, "midA.getFrame().dirty must match control (true)");
+  assert.equal(midB.getFrame().dirty, true, "midB.getFrame().dirty must be true");
+  assert.equal(midA.getDiagnostics().frameDirty, true, "midA.getDiagnostics().frameDirty must be true");
+  assert.equal(midB.getDiagnostics().frameDirty, true, "midB.getDiagnostics().frameDirty must be true");
+  assert.deepEqual(midA.getFrame().rgba, midB.getFrame().rgba, "153,600-byte RGBA framebuffer must match control");
+  assert.equal(midA.getFrame().rgba[3], 255, "rendered Mode 3 frame has opaque alpha");
+  assert.deepEqual(midA.getSramBytes(), midB.getSramBytes(), "64 KiB SRAM must match control");
+
+  // --- 3) Bonus check: Static steady-state frame -> -8 reject -> step() keeps frameDirty === false ---
+  const snapHelper3 = createGbaAdapter({ coreWasmBytes });
+  assert.equal(snapHelper3.load(homebrewBytes, { cartId: "gba/r7-repro3" }).ok, true);
+  const badEnv3 = makeMutatedHeaderEnv(snapHelper3.snapshot().envelope, (_b, dv) => {
+    dv.setUint32(0, 0xbad00bad, true); // bad magic -> -8
+  });
+
+  const stA = createGbaAdapter({ coreWasmBytes });
+  const stB = createGbaAdapter({ coreWasmBytes });
+  assert.equal(stA.load(homebrewBytes, { cartId: "gba/r7-repro3" }).ok, true);
+  assert.equal(stB.load(homebrewBytes, { cartId: "gba/r7-repro3" }).ok, true);
+
+  // Frame 1 renders initial screen (dirty=true); Frame 2 with no input is steady-state (dirty=false).
+  assert.equal(stA.runFrame().frameDirty, true);
+  assert.equal(stB.runFrame().frameDirty, true);
+  assert.equal(stA.runFrame().frameDirty, false);
+  assert.equal(stB.runFrame().frameDirty, false);
+
+  const rstStatic = stA.restore(badEnv3);
+  assert.equal(rstStatic.ok, false);
+  assert.equal(rstStatic.code, "bad_state_header");
+
+  const stepStA = stA.step();
+  const stepStB = stB.step();
+  assert.equal(stepStA.ok, true);
+  assert.equal(stepStB.ok, true);
+  assert.equal(stepStB.frameDirty, false, "control static step must report frameDirty: false");
+  assert.equal(stepStA.frameDirty, false, "rejected restore after static frame must preserve step().frameDirty: false");
+  assert.equal(stA.getFrame().dirty, false);
+  assert.equal(stA.getDiagnostics().frameDirty, false);
+  assert.deepEqual(stA.getFrame().rgba, stB.getFrame().rgba);
+  assert.deepEqual(stA.getSramBytes(), stB.getSramBytes());
+});
