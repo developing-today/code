@@ -70,25 +70,30 @@ export function openAdminMenu(api, helpers = {}) {
   }
   const status = el(root, 'p', '', 'admin-status')
   status.setAttribute('role', 'status')
-  const setStatus = msg => { status.textContent = msg }
+  const setStatus = msg => { if (!closed) status.textContent = msg }
 
   let closed = false
   api.onClose?.(() => { closed = true })
 
   let reqChain = Promise.resolve()
-  function enqueue(command) {
-    const next = reqChain.then(() => api.admin.request(command), () => api.admin.request(command))
+  function enqueue(cmdOrFactory) {
+    const exec = () => {
+      const command = typeof cmdOrFactory === 'function' ? cmdOrFactory() : cmdOrFactory
+      return api.admin.request(command)
+    }
+    const next = reqChain.then(exec, exec)
     reqChain = next.catch(() => {})
     return next
   }
 
-  async function run(command, okMessage) {
+  async function run(cmdOrFactory, okMessage) {
     setStatus('Working…')
     try {
-      const res = await enqueue(command)
+      const res = await enqueue(cmdOrFactory)
       if (closed) return res
+      const msg = typeof okMessage === 'function' ? okMessage(res) : okMessage
       if (res?.error) setStatus(res.error)
-      else setStatus(okMessage || 'Done.')
+      else setStatus(msg || 'Done.')
       return res
     } catch {
       if (!closed) setStatus('Admin request failed.')
@@ -107,14 +112,20 @@ export function openAdminMenu(api, helpers = {}) {
     }
   }
 
-  async function patchFlags(patch, label) {
-    const cur = currentFlags()
-    const next = {
-      ...cur,
-      ...patch,
-      lightsOff: { ...cur.lightsOff, ...(patch.lightsOff || {}) },
-    }
-    return run({ op: 'fixture', key: 'adminFlags', value: next }, label)
+  async function patchFlags(patchOrMutator, label) {
+    return run(() => {
+      const cur = currentFlags()
+      if (typeof patchOrMutator === 'function') {
+        patchOrMutator(cur)
+        return { op: 'fixture', key: 'adminFlags', value: cur }
+      }
+      const next = {
+        ...cur,
+        ...patchOrMutator,
+        lightsOff: { ...cur.lightsOff, ...(patchOrMutator.lightsOff || {}) },
+      }
+      return { op: 'fixture', key: 'adminFlags', value: next }
+    }, label)
   }
 
   // --- Teleport ---
@@ -180,8 +191,7 @@ export function openAdminMenu(api, helpers = {}) {
   }
   for (const [key, title, defClosed] of GATE_CONTROLS) {
     const b = btn(gateGrid, labelForGate(key, title, defClosed), async () => {
-      const nextVal = !api.read(key, defClosed)
-      await run({ op: 'fixture', key, value: nextVal }, `${title} updated.`)
+      await run(() => ({ op: 'fixture', key, value: !api.read(key, defClosed) }), `${title} updated.`)
       refreshGateButtons()
     })
     gateButtons.set(key, [b, title, defClosed])
@@ -275,8 +285,12 @@ export function openAdminMenu(api, helpers = {}) {
 
   const miscRow = el(worldSec, 'div', '', 'admin-grid')
   btn(miscRow, 'Toggle Fridge', () => {
-    const cur = api.read('fridge', { open: false })
-    run({ op: 'fixture', key: 'fridge', value: { open: !cur?.open } }, `Fridge ${cur?.open ? 'closed' : 'opened'}.`)
+    let opened = false
+    run(() => {
+      const cur = api.read('fridge', { open: false })
+      opened = !cur?.open
+      return { op: 'fixture', key: 'fridge', value: { open: opened } }
+    }, () => `Fridge ${opened ? 'opened' : 'closed'}.`)
   })
   btn(miscRow, 'Rotate Arcade games', () => run({ op: 'rotate-arcade' }, 'Arcade lineup rotated.'))
   const festRow = el(worldSec, 'div', '', 'admin-row')
@@ -289,10 +303,12 @@ export function openAdminMenu(api, helpers = {}) {
     if (curFest?.[0] === val) opt.selected = true
   }
   btn(festRow, 'Set festival', () => {
-    const latestFest = api.read('festival', [0, 0, 0])
     const plan = Number(festSelect.value) || 0
-    const next = [plan, latestFest?.[1] ?? 0, latestFest?.[2] ?? 0]
-    run({ op: 'fixture', key: 'festival', value: next }, 'Festival plan updated.')
+    run(() => {
+      const latestFest = api.read('festival', [0, 0, 0])
+      const next = [plan, latestFest?.[1] ?? 0, latestFest?.[2] ?? 0]
+      return { op: 'fixture', key: 'festival', value: next }
+    }, 'Festival plan updated.')
   })
 
   // --- Admins Group ---
@@ -301,6 +317,7 @@ export function openAdminMenu(api, helpers = {}) {
   const memberBox = el(groupSec, 'div', '', 'admin-members')
   const isOwner = Boolean(api.admin?.isOwner?.())
   function renderMembers(members = []) {
+    if (closed) return
     memberBox.replaceChildren()
     if (!members.length) {
       el(memberBox, 'p', 'No enrolled admins yet.')
@@ -312,7 +329,7 @@ export function openAdminMenu(api, helpers = {}) {
       if (isOwner) {
         btn(row, 'Remove', async () => {
           const res = await run({ op: 'group-remove', actor: m.actor }, 'Member removed.')
-          if (Array.isArray(res?.members)) renderMembers(res.members)
+          if (!closed && Array.isArray(res?.members)) renderMembers(res.members)
         })
       }
     }
@@ -328,7 +345,7 @@ export function openAdminMenu(api, helpers = {}) {
       const actor = idInput.value.trim()
       if (!/^u-[a-f0-9]{32}$/.test(actor)) { setStatus('Enter a valid hotel ID (u- + 32 hex).'); return }
       const res = await run({ op: 'group-add', actor, role: roleSelect.value }, 'Added to admins group.')
-      if (Array.isArray(res?.members)) { idInput.value = ''; renderMembers(res.members) }
+      if (!closed && Array.isArray(res?.members)) { idInput.value = ''; renderMembers(res.members) }
     })
   }
   Promise.resolve(enqueue({ op: 'group-list' })).then(res => {

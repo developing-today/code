@@ -131,3 +131,18 @@ test("oracle: Flower crest uses local coordinates, partial trim emits no undefin
   assert.ok(narwhalBack.indexOf("M46 39L13 12 34 48Z") < narwhalBack.indexOf('<ellipse cx="60" cy="61"'));
 });
 
+test("oracle: portraitSVG and portraitBackSVG coalesce null and non-object traits safely", async () => {
+  const { portraitBackSVG } = await import("../community/portraits.mjs");
+  const expectedFront = portraitSVG(id);
+  const expectedBack = portraitBackSVG(id);
+  for (const bad of [null, undefined, "invalid", 42, false]) {
+    const front = portraitSVG(id, bad);
+    const back = portraitBackSVG(id, bad);
+    assert.ok(front.startsWith("<svg ") && front.endsWith("</svg>"));
+    assert.ok(back.startsWith("<svg ") && back.endsWith("</svg>"));
+    assert.doesNotMatch(front, /undefined|NaN/);
+    assert.doesNotMatch(back, /undefined|NaN/);
+    assert.equal(front, expectedFront);
+    assert.equal(back, expectedBack);
+  }
+});

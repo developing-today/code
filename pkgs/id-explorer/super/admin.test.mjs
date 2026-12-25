@@ -131,3 +131,217 @@ test('wardrobe skin() and marks chrome() handle harvest_moon, arcade_anniversary
   assert.deepEqual(chrome('arcade_anniversary'), THEME_PRESETS.arcade_anniversary.uiChrome)
 })
 
+function findAll(node, pred, out = []) {
+  if (!node || typeof node === 'string') return out
+  if (pred(node)) out.push(node)
+  for (const child of node.children ?? []) findAll(child, pred, out)
+  return out
+}
+
+function deferred() {
+  let resolve, reject
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
+test('oracle: openAdminMenu does not mutate idInput or memberBox after panel closes during group-add or group-remove', async t => {
+  const prevDoc = globalThis.document
+  globalThis.document = { createElement: tag => makeNode(tag) }
+  t.after(() => { globalThis.document = prevDoc })
+
+  const uA = 'u-' + 'a'.repeat(32)
+  const uB = 'u-' + 'b'.repeat(32)
+  const uC = 'u-' + 'c'.repeat(32)
+
+  // Case 1: group-add resolves after panel closes
+  {
+    let closeCb = null
+    let pendingAdd = null
+    const panel = makeNode('div')
+    openAdminMenu({
+      panel: () => panel,
+      player: { id: uA, x: 0, y: 0 },
+      people: () => [],
+      read: (_k, f) => f,
+      onClose: cb => { closeCb = cb },
+      admin: {
+        isAdmin: () => true,
+        isOwner: () => true,
+        request: cmd => {
+          if (cmd.op === 'group-list') return Promise.resolve({ ok: true, members: [{ actor: uA, role: 'admin' }] })
+          if (cmd.op === 'group-add') { pendingAdd = deferred(); return pendingAdd.promise }
+          return Promise.resolve({ ok: true })
+        },
+      },
+    })
+    await new Promise(r => setImmediate(r))
+    const memberBox = findAll(panel, n => n.className === 'admin-members')[0]
+    const idInput = findAll(panel, n => n.tagName === 'INPUT' && n.placeholder === 'Hotel ID (u-...)')[0]
+    const addBtn = findAll(panel, n => n.tagName === 'BUTTON' && n.textContent === 'Add to admins')[0]
+    assert.equal(memberBox.children.length, 1)
+
+    idInput.value = uC
+    const clickDone = addBtn.onclick()
+    await new Promise(r => setImmediate(r))
+    assert.ok(pendingAdd, 'group-add request should be in-flight')
+
+    closeCb()
+    pendingAdd.resolve({ ok: true, members: [{ actor: uA, role: 'admin' }, { actor: uC, role: 'member' }] })
+    await clickDone
+
+    assert.equal(idInput.value, uC, 'idInput.value must not be cleared after panel close')
+    assert.equal(memberBox.children.length, 1, 'memberBox must not be mutated after panel close')
+  }
+
+  // Case 2: group-remove resolves after panel closes
+  {
+    let closeCb = null
+    let pendingRemove = null
+    const panel = makeNode('div')
+    openAdminMenu({
+      panel: () => panel,
+      player: { id: uA, x: 0, y: 0 },
+      people: () => [],
+      read: (_k, f) => f,
+      onClose: cb => { closeCb = cb },
+      admin: {
+        isAdmin: () => true,
+        isOwner: () => true,
+        request: cmd => {
+          if (cmd.op === 'group-list') {
+            return Promise.resolve({ ok: true, members: [{ actor: uA, role: 'admin' }, { actor: uB, role: 'member' }] })
+          }
+          if (cmd.op === 'group-remove') { pendingRemove = deferred(); return pendingRemove.promise }
+          return Promise.resolve({ ok: true })
+        },
+      },
+    })
+    await new Promise(r => setImmediate(r))
+    const memberBox = findAll(panel, n => n.className === 'admin-members')[0]
+    const removeBtns = findAll(memberBox, n => n.tagName === 'BUTTON' && n.textContent === 'Remove')
+    assert.equal(memberBox.children.length, 2)
+    assert.equal(removeBtns.length, 2)
+
+    const clickDone = removeBtns[1].onclick()
+    await new Promise(r => setImmediate(r))
+    assert.ok(pendingRemove, 'group-remove request should be in-flight')
+
+    closeCb()
+    pendingRemove.resolve({ ok: true, members: [{ actor: uA, role: 'admin' }] })
+    await clickDone
+
+    assert.equal(memberBox.children.length, 2, 'memberBox must not shrink after panel close')
+  }
+})
+
+test('oracle: rapid concurrent patchFlags and read-modify-write clicks read fresh post-previous-request state', async t => {
+  const prevDoc = globalThis.document
+  globalThis.document = { createElement: tag => makeNode(tag) }
+  t.after(() => { globalThis.document = prevDoc })
+
+  const store = {
+    adminFlags: { lightsOff: {}, timeOverride: 'auto', weatherOverride: 'auto', themeOverride: '' },
+    arcade: false,
+    fridge: { open: false },
+    festival: [0, 1, 2],
+  }
+  const pending = []
+  const sent = []
+  const panel = makeNode('div')
+  openAdminMenu({
+    panel: () => panel,
+    player: { id: 'u-' + 'a'.repeat(32), x: 0, y: 0 },
+    people: () => [],
+    read: (k, f) => (k in store ? store[k] : f),
+    onClose: () => {},
+    admin: {
+      isAdmin: () => true,
+      isOwner: () => true,
+      request: cmd => {
+        sent.push(cmd)
+        if (cmd.op === 'group-list') return Promise.resolve({ ok: true, members: [] })
+        const gate = deferred()
+        pending.push({ cmd, gate })
+        return gate.promise
+      },
+    },
+  })
+  await new Promise(r => setImmediate(r))
+
+  // Locate Arcade lights: OFF and Den lights: OFF buttons
+  const rows = findAll(panel, n => n.className === 'admin-row')
+  const arcadeRow = rows.find(r => r.children[0]?.textContent === 'Arcade lights:')
+  const denRow = rows.find(r => r.children[0]?.textContent === 'Den lights:')
+  const arcadeOff = findAll(arcadeRow, n => n.tagName === 'BUTTON' && n.textContent === 'OFF')[0]
+  const denOff = findAll(denRow, n => n.tagName === 'BUTTON' && n.textContent === 'OFF')[0]
+
+  // Rapidly trigger both before request 1 settles
+  const p1 = arcadeOff.onclick()
+  const p2 = denOff.onclick()
+  await new Promise(r => setImmediate(r))
+  assert.equal(pending.length, 1, 'second patchFlags must wait in reqChain until first finishes')
+  assert.equal(pending[0].cmd.value.lightsOff.arcade, 'off')
+
+  // Apply and resolve request 1; request 2 should now build against updated store
+  store[pending[0].cmd.key] = pending[0].cmd.value
+  pending[0].gate.resolve({ ok: true })
+  await new Promise(r => setImmediate(r))
+  assert.equal(pending.length, 2, 'second patchFlags should dispatch after first resolves')
+
+  store[pending[1].cmd.key] = pending[1].cmd.value
+  pending[1].gate.resolve({ ok: true })
+  await Promise.all([p1, p2])
+
+  assert.equal(store.adminFlags.lightsOff.arcade, 'off', 'arcade light flag must not be clobbered')
+  assert.equal(store.adminFlags.lightsOff.den, 'off', 'den light flag must be applied')
+
+  // Rapid double-click on gate toggle should flip false -> true -> false (not send true twice)
+  const arcadeGateBtn = findAll(panel, n => n.tagName === 'BUTTON' && n.textContent.startsWith('Arcade shutter:'))[0]
+  const g1 = arcadeGateBtn.onclick()
+  const g2 = arcadeGateBtn.onclick()
+  await new Promise(r => setImmediate(r))
+  assert.equal(pending.length, 3)
+  assert.equal(pending[2].cmd.value, true)
+  store.arcade = pending[2].cmd.value
+  pending[2].gate.resolve({ ok: true })
+  await new Promise(r => setImmediate(r))
+  assert.equal(pending.length, 4)
+  assert.equal(pending[3].cmd.value, false, 'second rapid gate click must read fresh state')
+  store.arcade = pending[3].cmd.value
+  pending[3].gate.resolve({ ok: true })
+  await Promise.all([g1, g2])
+
+  // Rapid double-click on Toggle Fridge should flip false -> true -> false
+  const fridgeBtn = findAll(panel, n => n.tagName === 'BUTTON' && n.textContent === 'Toggle Fridge')[0]
+  fridgeBtn.onclick()
+  fridgeBtn.onclick()
+  await new Promise(r => setImmediate(r))
+  assert.equal(pending.length, 5)
+  assert.deepEqual(pending[4].cmd.value, { open: true })
+  store.fridge = pending[4].cmd.value
+  pending[4].gate.resolve({ ok: true })
+  await new Promise(r => setImmediate(r))
+  assert.equal(pending.length, 6)
+  assert.deepEqual(pending[5].cmd.value, { open: false })
+  store.fridge = pending[5].cmd.value
+  pending[5].gate.resolve({ ok: true })
+  await new Promise(r => setImmediate(r))
+
+  // Set festival queued behind another request reads latest slots [1] and [2] at dispatch time
+  const festRow = rows.find(r => findAll(r, n => n.tagName === 'BUTTON' && n.textContent === 'Set festival').length)
+  const festSelect = findAll(festRow, n => n.tagName === 'SELECT')[0]
+  const setFestBtn = findAll(festRow, n => n.tagName === 'BUTTON' && n.textContent === 'Set festival')[0]
+  fridgeBtn.onclick() // hold chain open
+  festSelect.value = '2'
+  setFestBtn.onclick()
+  await new Promise(r => setImmediate(r))
+  assert.equal(pending.length, 7)
+  // Simulate concurrent update to festival[1..2] before queued Set festival runs
+  store.festival = [0, 42, 99]
+  pending[6].gate.resolve({ ok: true })
+  await new Promise(r => setImmediate(r))
+  assert.equal(pending.length, 8)
+  assert.deepEqual(pending[7].cmd.value, [2, 42, 99])
+  pending[7].gate.resolve({ ok: true })
+  await new Promise(r => setImmediate(r))
+})

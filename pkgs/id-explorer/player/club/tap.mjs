@@ -258,7 +258,7 @@ export function wireBoard(canvas,id,viewFn,send) {
   // touch press synthesises afterwards must not dispatch a second time.
   let press=null, suppressClickUntil=0;
   function pressStart(event) {
-    if(event.pointerType==="mouse") return;
+    if(event.pointerType==="mouse" || press) return;
     const at=point(event);
     press=at ? {at,time:performance.now(),pointerId:event.pointerId} : null;
   }

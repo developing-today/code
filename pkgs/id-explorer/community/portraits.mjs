@@ -387,8 +387,9 @@ function trim({frame,crest},[p,s,a,b,d]) {
 }
 
 export function portraitSVG(id,traits=portraitFor(id),hue,mode) {
-  const colors=portraitColors(id,traits,hue,mode);
-  const {base,hat,outfit,gear,pose,effect,background}=traits;
+  const t=traits && typeof traits==="object" ? traits : portraitFor(id);
+  const colors=portraitColors(id,t,hue,mode);
+  const {base,hat,outfit,gear,pose,effect,background}=t;
   const tilt=[0,11,-6,-3,5,0,-11,7][catalog.pose.indexOf(pose)] || 0;
   const lift=pose==="Surprised"?-4:pose==="Proud"?-2:pose==="Shy"?3:0;
   const face=animal(base,pose,colors)+headwear(hat,colors);
@@ -396,7 +397,7 @@ export function portraitSVG(id,traits=portraitFor(id),hue,mode) {
     'stroke="'+ink+'" stroke-linecap="round" stroke-linejoin="round">'+
     scenery(background,colors)+coat(outfit,colors)+
     move("translate(0 "+lift+") rotate("+tilt+" 60 68)",face)+
-    '<g class="id-portrait-effect">'+effects(effect,colors)+'</g>'+prop(gear,colors)+trim(traits,colors)+'</svg>';
+    '<g class="id-portrait-effect">'+effects(effect,colors)+'</g>'+prop(gear,colors)+trim(t,colors)+'</svg>';
 }
 
 // Back-of-head silhouettes matching every edition-2/3 species and hat.
@@ -516,8 +517,9 @@ function headwearBack(key,[p,s,a,b,d]) {
 }
 
 export function portraitBackSVG(id,traits=portraitFor(id),hue,mode) {
-  const colors=portraitColors(id,traits,hue,mode);
-  const {base,hat}=traits;
+  const t=traits && typeof traits==="object" ? traits : portraitFor(id);
+  const colors=portraitColors(id,t,hue,mode);
+  const {base,hat}=t;
   const face=animalBack(base,colors)+headwearBack(hat,colors);
   return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" aria-hidden="true" '+
     'stroke="'+ink+'" stroke-linecap="round" stroke-linejoin="round">'+

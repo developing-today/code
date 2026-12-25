@@ -59,3 +59,32 @@ test("oracle: wireBoard ignores mismatched pointerId and clears state on pointer
   detach();
 });
 
+test("oracle: wireBoard ignores interleaved second pointerdown inside or outside canvas while pointer 1 is active", async () => {
+  const { wireBoard } = await import("../player/club/tap.mjs");
+  const handlers = new Map();
+  const canvas = {
+    classList: { add() {} },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 480, height: 288 }),
+    addEventListener(type, fn) { handlers.set(type, fn); },
+    removeEventListener(type) { handlers.delete(type); },
+  };
+  const sent = [];
+  const detach = wireBoard(canvas, "domino-docks", () => "", key => sent.push(key));
+
+  // Interleaved pointer 2 inside canvas bounds must not clobber pointer 1's right swipe.
+  handlers.get("pointerdown")({ pointerType: "touch", pointerId: 1, clientX: 50, clientY: 50 });
+  handlers.get("pointerdown")({ pointerType: "touch", pointerId: 2, clientX: 300, clientY: 50 });
+  handlers.get("pointerup")({ pointerType: "touch", pointerId: 2, clientX: 300, clientY: 50 });
+  assert.deepEqual(sent, []);
+  handlers.get("pointerup")({ pointerType: "touch", pointerId: 1, clientX: 200, clientY: 50 });
+  assert.deepEqual(sent, ["d"]);
+
+  // Interleaved pointer 4 outside canvas bounds must not clear pointer 3's down swipe.
+  handlers.get("pointerdown")({ pointerType: "touch", pointerId: 3, clientX: 50, clientY: 50 });
+  handlers.get("pointerdown")({ pointerType: "touch", pointerId: 4, clientX: 999, clientY: 999 });
+  handlers.get("pointercancel")({ pointerType: "touch", pointerId: 4 });
+  assert.deepEqual(sent, ["d"]);
+  handlers.get("pointerup")({ pointerType: "touch", pointerId: 3, clientX: 50, clientY: 200 });
+  assert.deepEqual(sent, ["d", "s"]);
+  detach();
+});
