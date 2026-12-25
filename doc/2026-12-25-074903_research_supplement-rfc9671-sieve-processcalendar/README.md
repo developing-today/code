@@ -1,7 +1,7 @@
 # Research Supplement: RFC 9671 - Sieve Extension for Processing Calendar Attachments
 
 - **Batch / Track**: 21513-b669 / Track A (A886-A888)
-- **Primary Source**: IETF RFC 9671, *Sieve Email Filtering: Extension for Processing Calendar Attachments*, Proposed Standard, October 2024
+- **Primary Source**: IETF RFC 9671, _Sieve Email Filtering: Extension for Processing Calendar Attachments_, Proposed Standard, October 2024
 - **Authors**: K. Murchison, R. Signes, M. Horsfall
 - **Canonical URL**: https://www.rfc-editor.org/info/rfc9671/ (DOI: 10.17487/RFC9671)
 - **References**: Refs #21513, Refs #18437, Refs #20785

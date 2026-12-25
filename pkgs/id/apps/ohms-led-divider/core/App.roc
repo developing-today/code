@@ -20,7 +20,9 @@ import lib.RocText
 ## - `save` keeps the last result in a list of saved entries.
 ## - `challenge` plays Circuit Bench: size the resistor for LED and
 ##   divider rounds within a tightening tolerance, with lives, streaks,
-##   hints and a grade. The calculator keeps working during a run.
+##   hints (charged as debt when the score cannot cover them) and a
+##   grade. The calculator is locked during a run so it cannot hand
+##   over the exact answer; quitting pauses, quitting again abandons.
 
 Entry : { input : Str, result : Str }
 
@@ -31,8 +33,9 @@ Model : {
     journal : List(Str),
     steps : U64,
     last_msg : Str,
-    # Circuit Bench challenge state. Flags are 0 or 1 so they ride in
-    # snapshots as plain numbers; legacy snapshots restore the defaults.
+    # Circuit Bench challenge state, plain numbers in snapshots;
+    # legacy snapshots restore the defaults. game_on is 0 off, 1 live,
+    # 2 paused. game_hint is 0 unused, 1 paid, or 1 + unpaid hint debt.
     game_on : U64,
     game_over : U64,
     game_won : U64,
@@ -115,39 +118,89 @@ wants = |_model| "{}"
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
-    cmd = Line.parse_line(raw)
-    result = match cmd.command {
-        "" => model
-        "ohm" => calculated(model, cmd)
-        "led" => calculated(model, cmd)
-        "divider" => calculated(model, cmd)
-        "div" => calculated(model, cmd)
-        "save" => handle_save(model)
-        "clear" => { ..model, input: "", result: "", last_msg: "CLEARED" }
-        "challenge" => start_challenge(model, model.game_level)
-        "restart" => start_challenge(model, model.game_level)
-        "answer" => handle_answer(model, answer_text(cmd))
-        "hint" => handle_hint(model)
-        "next" => handle_next(model)
-        "help" => { ..model, last_msg: help_text }
-        "quit" => if model.game_on == 1 { exit_challenge(model) } else { { ..model, last_msg: "BYE ohms-led-divider" } }
-        "exit" => if model.game_on == 1 { exit_challenge(model) } else { { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" } }
-        _ =>
-            if model.game_on == 1 and model.game_over == 0 and looks_like_value(cmd.command) == 1 {
-                handle_answer(model, cmd.command)
-            } else {
-                { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
-            }
+    parsed = Line.parse_line(raw)
+    # Commands and parameter keys are case-insensitive; values are not
+    # (20mA and 20MA differ, and a bare 1M must not become 1m), so only
+    # a letter-led command word and the keys are folded to lowercase.
+    cmd = {
+        ..parsed,
+        command: lower_command(parsed.command),
+        params: List.map(parsed.params, |param| { key: ascii_lower(param.key), value: param.value }),
     }
+    result =
+        if is_no_arg(cmd.command) == 1 and (!List.is_empty(cmd.args) or !List.is_empty(cmd.params)) {
+            { ..model, last_msg: "ERROR: ${cmd.command} takes no extra words" }
+        } else {
+            match cmd.command {
+                "" => model
+                "ohm" => calculated(model, cmd)
+                "led" => calculated(model, cmd)
+                "divider" => calculated(model, cmd)
+                "div" => calculated(model, cmd)
+                "save" => handle_save(model)
+                "clear" => { ..model, input: "", result: "", last_msg: "CLEARED" }
+                "challenge" => handle_challenge(model)
+                "restart" => start_challenge(model, model.game_level, if model.game_on == 0 { 0 } else { 1 })
+                "answer" => handle_answer_cmd(model, cmd)
+                "hint" => handle_hint(model)
+                "next" => handle_next(model)
+                "help" => { ..model, last_msg: help_text }
+                "quit" => handle_quit(model)
+                "exit" => handle_quit(model)
+                _ =>
+                    if model.game_on != 0 and looks_like_value(cmd.command) == 1 {
+                        handle_answer(model, cmd.command)
+                    } else {
+                        { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
+                    }
+            }
+        }
     if cmd.command == "" { result } else { { ..result, steps: result.steps + 1 } }
 }
 
+## Commands that take no arguments at all; extra words are refused
+## rather than silently ignored, so `quit now` cannot quit.
+is_no_arg : Str -> U64
+is_no_arg = |command| {
+    if command == "save" or command == "clear" or command == "challenge" or command == "restart" or command == "hint" or command == "next" or command == "help" or command == "quit" or command == "exit" {
+        1
+    } else {
+        0
+    }
+}
+
+ascii_lower : Str -> Str
+ascii_lower = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
+## A letter-led command word lowercased; a bare value such as 10K or
+## 1M is left exactly as typed.
+lower_command : Str -> Str
+lower_command = |command| {
+    first = List.first(Str.to_utf8(command)) ?? 0
+    if (first >= 65 and first <= 90) or (first >= 97 and first <= 122) {
+        ascii_lower(command)
+    } else {
+        command
+    }
+}
+
 help_text : Str
-help_text = "COMMANDS: ohm with two of v= i= r= p= | led supply= vf= i= [count=] | divider vin= r1= r2= [load=] | save | clear | challenge | answer <ohms> | hint | next | quit. Values take u m k M prefixes, as in 20mA or 10k."
+help_text = "COMMANDS: ohm with two of v= i= r= p= | led supply= vf= i= [count=] | divider vin= r1= r2= [load=] | save | clear | challenge (start or resume) | restart (fresh run, new cases) | answer <ohms> | hint (-30, debt if broke) | next (harder after a win, retry after a loss) | quit (pause a run, quit again to abandon). The calculator is locked during a run. Values take u m k M prefixes, as in 20mA or 10k."
 
 ## Run a calculation and show it, or refuse it and change nothing.
 calculated : Model, Line.Command -> Model
 calculated = |model, cmd| {
+    if model.game_on != 0 and model.game_over == 0 {
+        # Locked while a run is live or paused: led/divider/ohm would
+        # otherwise be a free exact-answer oracle for the round.
+        { ..model, last_msg: "ERROR: calculator locked during Circuit Bench (answer, hint, or quit to pause; quit again to abandon)" }
+    } else {
+        calculated_open(model, cmd)
+    }
+}
+
+calculated_open : Model, Line.Command -> Model
+calculated_open = |model, cmd| {
     input = canonical(cmd)
     match compute(cmd) {
         Ok(text) => {
@@ -194,8 +247,12 @@ handle_save = |model| {
 # seed, level and round, so a run is fully deterministic and replayable.
 # Three tries per round; running out of tries costs a life and resets the
 # tries on the same round. Clear every round to win; lose all three lives
-# and the bench wins. `next` after a win or a loss starts a harder run:
-# more rounds, tighter tolerance, a fresh seed.
+# and the bench wins. `next` after a win starts a harder run (more
+# rounds, tighter tolerance, a fresh seed); after a loss it retries the
+# same level on fresh cases. Restarting, replaying or abandoning a run
+# also deals fresh cases, so a memorised set cannot be farmed. `quit`
+# pauses a live run (game_on 2, calculator still locked) and `challenge`
+# resumes it exactly; a second `quit` abandons it.
 
 ## One bench case. For an LED round a/b/c are supply, vf and current in
 ## mA; for a divider round they are vin, r1 and the wanted vout. `ohms`
@@ -245,8 +302,12 @@ tolerance = |model| {
             0.07
         } else if model.game_level == 3 {
             0.05
-        } else {
+        } else if model.game_level == 4 {
             0.03
+        } else if model.game_level == 5 {
+            0.025
+        } else {
+            0.02
         }
     if model.game_round >= 5 { base - 0.01 } else { base }
 }
@@ -277,9 +338,13 @@ grade_for = |score, total| {
     }
 }
 
-start_challenge : Model, U64 -> Model
-start_challenge = |model, level| {
+## Start a fresh run. `advance` reshuffles the seed first, so a
+## restarted, replayed or retried run never deals the identical set
+## the player just saw (and may have memorised or hinted).
+start_challenge : Model, U64, U64 -> Model
+start_challenge = |model, level, advance| {
     lvl = if level == 0 { 1 } else if level > 20 { 20 } else { level }
+    seed = if advance == 1 { (model.game_seed + 37) % 997 } else { model.game_seed }
     fresh = {
         ..model,
         game_on: 1,
@@ -291,23 +356,58 @@ start_challenge = |model, level| {
         game_lives: 3,
         game_tries: 3,
         game_streak: 0,
+        game_seed: seed,
         game_hint: 0,
     }
     logged = log(fresh, "challenge start level=${U64.to_str(lvl)}")
     { ..logged, last_msg: "CHALLENGE START Circuit Bench level=${U64.to_str(lvl)} round=1/${U64.to_str(rounds_total(lvl))} lives=3 score=0" }
 }
 
-exit_challenge : Model -> Model
-exit_challenge = |model| {
-    logged = log({ ..model, game_on: 0, game_over: 0 }, "challenge exit score=${U64.to_str(model.game_score)}")
-    { ..logged, last_msg: "CHALLENGE EXITED score=${U64.to_str(model.game_score)} back to calculator" }
+## `challenge` starts a run, resumes a paused one exactly where it
+## left off, or replays a finished level on fresh cases. It never
+## silently wipes a live run; that is what `restart` is for.
+handle_challenge : Model -> Model
+handle_challenge = |model| {
+    if model.game_on == 2 {
+        resumed = { ..model, game_on: 1 }
+        logged = log(resumed, "challenge resume level=${U64.to_str(model.game_level)} round=${U64.to_str(model.game_round)}")
+        { ..logged, last_msg: "CHALLENGE RESUMED level=${U64.to_str(model.game_level)} round=${U64.to_str(model.game_round)}/${U64.to_str(rounds_total(model.game_level))} score=${U64.to_str(model.game_score)} lives=${U64.to_str(model.game_lives)}" }
+    } else if model.game_on == 1 and model.game_over == 0 {
+        { ..model, last_msg: "ERROR: challenge already running (restart abandons it for fresh cases)" }
+    } else if model.game_on == 1 {
+        start_challenge(model, model.game_level, 1)
+    } else {
+        start_challenge(model, model.game_level, 0)
+    }
+}
+
+## `quit` pauses a live run without discarding it, abandons a paused
+## run (level kept, cases reshuffled, calculator freed), leaves a
+## finished run, or ends the session when no run exists.
+handle_quit : Model -> Model
+handle_quit = |model| {
+    if model.game_on == 1 and model.game_over == 0 {
+        logged = log({ ..model, game_on: 2 }, "challenge pause score=${U64.to_str(model.game_score)}")
+        { ..logged, last_msg: "CHALLENGE PAUSED score=${U64.to_str(model.game_score)} round=${U64.to_str(model.game_round)}/${U64.to_str(rounds_total(model.game_level))} - challenge resumes, quit again abandons" }
+    } else if model.game_on == 2 {
+        left = { ..model, game_on: 0, game_over: 0, game_won: 0, game_round: 1, game_score: 0, game_lives: 3, game_tries: 3, game_streak: 0, game_seed: (model.game_seed + 37) % 997, game_hint: 0 }
+        logged = log(left, "challenge abandon score=${U64.to_str(model.game_score)}")
+        { ..logged, last_msg: "CHALLENGE ABANDONED score=${U64.to_str(model.game_score)} level=${U64.to_str(model.game_level)} kept, back to calculator" }
+    } else if model.game_on == 1 {
+        left = { ..model, game_on: 0, game_over: 0, game_won: 0, game_round: 1, game_score: 0, game_lives: 3, game_tries: 3, game_streak: 0, game_seed: (model.game_seed + 37) % 997, game_hint: 0 }
+        logged = log(left, "challenge exit score=${U64.to_str(model.game_score)}")
+        { ..logged, last_msg: "CHALLENGE EXITED score=${U64.to_str(model.game_score)} level=${U64.to_str(model.game_level)} kept, back to calculator" }
+    } else {
+        { ..model, last_msg: "BYE ohms-led-divider" }
+    }
 }
 
 handle_next : Model -> Model
 handle_next = |model| {
     if model.game_on == 1 and model.game_over == 1 {
-        lvl = if model.game_level >= 20 { 20 } else { model.game_level + 1 }
-        start_challenge({ ..model, game_seed: (model.game_seed + 37) % 997 }, lvl)
+        # Only a win escalates; a loss retries the same level.
+        lvl = if model.game_won == 1 and model.game_level < 20 { model.game_level + 1 } else { model.game_level }
+        start_challenge(model, lvl, 1)
     } else {
         { ..model, last_msg: "ERROR: next is for after a win or loss (challenge starts a run)" }
     }
@@ -336,12 +436,27 @@ looks_like_value = |text| match value_of(text) {
     Err(_) => 0
 }
 
+## `answer` takes exactly one value; extra words are refused, not
+## ignored, and a stray parameter key is named.
+handle_answer_cmd : Model, Line.Command -> Model
+handle_answer_cmd = |model, cmd| {
+    if List.len(cmd.args) + List.len(cmd.params) != 1 {
+        { ..model, last_msg: "ERROR: answer takes exactly one value, as in answer 150 or answer 10k" }
+    } else if List.any(cmd.params, |param| param.key != "answer" and param.key != "r") {
+        { ..model, last_msg: "ERROR: answer takes a value, not parameters (answer 150 or answer r=150)" }
+    } else {
+        handle_answer(model, answer_text(cmd))
+    }
+}
+
 handle_answer : Model, Str -> Model
 handle_answer = |model, text| {
     if model.game_on == 0 {
         { ..model, last_msg: "ERROR: no_challenge (type challenge to start Circuit Bench)" }
+    } else if model.game_on == 2 {
+        { ..model, last_msg: "ERROR: challenge paused (type challenge to resume, quit to abandon)" }
     } else if model.game_over == 1 {
-        { ..model, last_msg: "ERROR: challenge_over (type next for a harder run, or quit)" }
+        { ..model, last_msg: "ERROR: challenge_over (type next, restart, or quit)" }
     } else if text == "" {
         { ..model, last_msg: "ERROR: answer needs a value, as in answer 150 or answer 10k" }
     } else {
@@ -367,14 +482,20 @@ judge_correct : Model -> Model
 judge_correct = |model| {
     tries_now = if model.game_tries == 0 { 1 } else { model.game_tries }
     level_bonus = if model.game_level <= 1 { 0 } else { (model.game_level - 1) * 25 }
-    points = 100 + (tries_now - 1) * 25 + model.game_streak * 10 + level_bonus
+    gross = 100 + (tries_now - 1) * 25 + model.game_streak * 10 + level_bonus
+    # game_hint is 0 unused, 1 paid in full, or 1 + the unpaid hint
+    # debt; the debt comes off this round's points (always >= 100).
+    debt = if model.game_hint > 1 { model.game_hint - 1 } else { 0 }
+    debt_note = if debt > 0 { " (hint debt -${U64.to_str(debt)})" } else { "" }
+    next_level = if model.game_level < 20 { model.game_level + 1 } else { 20 }
+    points = gross - debt
     score = model.game_score + points
     streak = model.game_streak + 1
     total = rounds_total(model.game_level)
     if model.game_round >= total {
         done = { ..model, game_over: 1, game_won: 1, game_score: score, game_streak: streak, game_hint: 0 }
         logged = log(done, "challenge win level=${U64.to_str(model.game_level)} score=${U64.to_str(score)}")
-        { ..logged, last_msg: "WIN! Circuit Bench cleared grade=${grade_for(score, total)} score=${U64.to_str(score)} lives=${U64.to_str(model.game_lives)}" }
+        { ..logged, last_msg: "WIN! Circuit Bench cleared grade=${grade_for(score, total)} score=${U64.to_str(score)} lives=${U64.to_str(model.game_lives)} - next for level ${U64.to_str(next_level)}, restart to replay, quit to exit" }
     } else {
         round = model.game_round + 1
         {
@@ -384,7 +505,7 @@ judge_correct = |model| {
             game_streak: streak,
             game_tries: 3,
             game_hint: 0,
-            last_msg: "CORRECT +${U64.to_str(points)} score=${U64.to_str(score)} streak=${U64.to_str(streak)} round=${U64.to_str(round)}/${U64.to_str(total)}",
+            last_msg: "CORRECT +${U64.to_str(points)}${debt_note} score=${U64.to_str(score)} streak=${U64.to_str(streak)} round=${U64.to_str(round)}/${U64.to_str(total)}",
         }
     }
 }
@@ -405,7 +526,7 @@ judge_wrong = |model, guess, ohms| {
     } else {
         done = { ..model, game_over: 1, game_won: 0, game_lives: 0, game_tries: 0, game_streak: 0 }
         logged = log(done, "challenge lose level=${U64.to_str(model.game_level)} score=${U64.to_str(model.game_score)}")
-        { ..logged, last_msg: "LOSE! Circuit Bench over grade=C score=${U64.to_str(model.game_score)} round=${U64.to_str(model.game_round)}/${U64.to_str(rounds_total(model.game_level))}" }
+        { ..logged, last_msg: "LOSE! Circuit Bench over grade=C score=${U64.to_str(model.game_score)} round=${U64.to_str(model.game_round)}/${U64.to_str(rounds_total(model.game_level))} - next retries level ${U64.to_str(model.game_level)} on fresh cases, restart, or quit" }
     }
 }
 
@@ -413,13 +534,20 @@ handle_hint : Model -> Model
 handle_hint = |model| {
     if model.game_on == 0 {
         { ..model, last_msg: "ERROR: no_challenge (type challenge to start Circuit Bench)" }
+    } else if model.game_on == 2 {
+        { ..model, last_msg: "ERROR: challenge paused (type challenge to resume, quit to abandon)" }
     } else if model.game_over == 1 {
-        { ..model, last_msg: "ERROR: challenge_over (type next for a harder run, or quit)" }
-    } else if model.game_hint == 1 {
-        { ..model, last_msg: "HINT already used this round: ${hint_range(model)}" }
+        { ..model, last_msg: "ERROR: challenge_over (type next, restart, or quit)" }
+    } else if model.game_hint != 0 {
+        { ..model, last_msg: "HINT already used this round: ${hint_formula(model)}, ${hint_range(model)}" }
     } else {
-        score = if model.game_score >= 30 { model.game_score - 30 } else { 0 }
-        { ..model, game_score: score, game_hint: 1, last_msg: "HINT (-30): ${hint_formula(model)}, ${hint_range(model)}" }
+        # Never free: whatever the score cannot cover is recorded as
+        # debt (game_hint = 1 + debt) and deducted from the points
+        # for clearing this round.
+        paid = if model.game_score >= 30 { 30 } else { model.game_score }
+        debt = 30 - paid
+        debt_note = if debt > 0 { ", debt ${U64.to_str(debt)} off this round" } else { "" }
+        { ..model, game_score: model.game_score - paid, game_hint: 1 + debt, last_msg: "HINT (-30${debt_note}): ${hint_formula(model)}, ${hint_range(model)}" }
     }
 }
 
@@ -432,13 +560,23 @@ hint_formula = |model| {
     }
 }
 
-## A range a little wider than the tolerance band, so a hint narrows
-## the search without handing over the answer.
+## The answer's magnitude only. A symmetric range around the answer
+## would average out to the exact value, so the hint names the
+## decade and leaves the arithmetic to the player.
 hint_range : Model -> Str
 hint_range = |model| {
-    bench = bench_case(model)
-    spread = tolerance(model) + 0.15
-    "between ${eng(bench.ohms * (1.0 - spread), "ohm")} and ${eng(bench.ohms * (1.0 + spread), "ohm")}"
+    ohms = bench_case(model).ohms
+    if ohms < 10.0 {
+        "single-digit ohms"
+    } else if ohms < 100.0 {
+        "tens of ohms"
+    } else if ohms < 1000.0 {
+        "hundreds of ohms"
+    } else if ohms < 10000.0 {
+        "thousands of ohms"
+    } else {
+        "tens of thousands of ohms"
+    }
 }
 
 ## The two prompt lines for the current round.
@@ -466,11 +604,12 @@ challenge_lines = |model| {
     } else {
         total = rounds_total(model.game_level)
         status = "CIRCUIT BENCH level=${U64.to_str(model.game_level)} round=${U64.to_str(model.game_round)}/${U64.to_str(total)} score=${U64.to_str(model.game_score)} lives=${U64.to_str(model.game_lives)} streak=${U64.to_str(model.game_streak)} tries=${U64.to_str(model.game_tries)}"
-        goal = "Goal: clear ${U64.to_str(total)} rounds, tolerance +/-${round3(tolerance(model) * 100.0)}%. 3 tries a round."
-        buttons = "[Challenge] [Hint] [Next] [Help]"
+        goal = "Goal: clear ${U64.to_str(total)} rounds, tolerance +/-${round3(tolerance(model) * 100.0)}%. 3 tries a round, hint -30 (debt if broke), calculator locked."
+        buttons = "Buttons: [challenge] [hint] [next] [restart] [quit] [help]"
         if model.game_over == 1 {
             outcome = if model.game_won == 1 { "WIN grade=${grade_for(model.game_score, total)}" } else { "LOSE grade=C" }
-            [status, goal, "Circuit Bench over: ${outcome} score=${U64.to_str(model.game_score)}", "Type next for a harder run, challenge to replay, quit to exit.", buttons]
+            next_note = if model.game_won == 1 { "next for a harder run" } else { "next retries this level on fresh cases" }
+            [status, goal, "Circuit Bench over: ${outcome} score=${U64.to_str(model.game_score)}", "Type ${next_note}, restart to replay fresh, quit to exit.", buttons]
         } else {
             danger =
                 if model.game_lives == 1 and model.game_tries == 1 {
@@ -563,6 +702,15 @@ prefix_scale = |b| {
 ## Any two of voltage, current, resistance and power give the other two.
 ohm : Line.Command -> Try(Str, Str)
 ohm = |cmd| {
+    if params_ok(cmd, ["v", "i", "r", "p"]) == 0 {
+        Err("usage: ohm with exactly two of v= i= r= p= and no extra words")
+    } else {
+        ohm_checked(cmd)
+    }
+}
+
+ohm_checked : Line.Command -> Try(Str, Str)
+ohm_checked = |cmd| {
     named = [read(cmd, "v"), read(cmd, "i"), read(cmd, "r"), read(cmd, "p")]
     bad = List.keep_if(List.map(named, bad_text), |t| t != "")
     given = List.len(List.keep_if(named, |x| x != Absent))
@@ -598,6 +746,15 @@ ohm = |cmd| {
 ## least twice that power.
 led : Line.Command -> Try(Str, Str)
 led = |cmd| {
+    if params_ok(cmd, ["supply", "vf", "i", "count"]) == 0 {
+        Err("usage: led supply= vf= i= [count=] and no extra words")
+    } else {
+        led_checked(cmd)
+    }
+}
+
+led_checked : Line.Command -> Try(Str, Str)
+led_checked = |cmd| {
     named = [read(cmd, "supply"), read(cmd, "vf"), read(cmd, "i"), read(cmd, "count")]
     bad = List.keep_if(List.map(named, bad_text), |t| t != "")
     missing = List.keep_if(["supply", "vf", "i"], |k| at_read_key(named, k) == Absent)
@@ -632,6 +789,15 @@ led = |cmd| {
 ## across R2.
 divider : Line.Command -> Try(Str, Str)
 divider = |cmd| {
+    if params_ok(cmd, ["vin", "r1", "r2", "load"]) == 0 {
+        Err("usage: divider vin= r1= r2= [load=] and no extra words")
+    } else {
+        divider_checked(cmd)
+    }
+}
+
+divider_checked : Line.Command -> Try(Str, Str)
+divider_checked = |cmd| {
     named = [read(cmd, "vin"), read(cmd, "r1"), read(cmd, "r2"), read(cmd, "load")]
     bad = List.keep_if(List.map(named, bad_text), |t| t != "")
     missing = List.keep_if(["vin", "r1", "r2"], |k| at_read_key(named, k) == Absent)
@@ -654,6 +820,25 @@ divider = |cmd| {
         }
     }
 }
+
+## 1 when the command carries only allowed parameter keys, each at
+## most once, and no bare extra words; unknown or duplicated keys
+## are refused instead of silently ignored.
+params_ok : Line.Command, List(Str) -> U64
+params_ok = |cmd, allowed| {
+    if !List.is_empty(cmd.args) {
+        0
+    } else if List.any(cmd.params, |param| !List.any(allowed, |key| key == param.key)) {
+        0
+    } else if List.any(cmd.params, |param| count_key(cmd.params, param.key) > 1) {
+        0
+    } else {
+        1
+    }
+}
+
+count_key : List({ key : Str, value : Str }), Str -> U64
+count_key = |params, key| List.fold(params, 0, |acc, param| if param.key == key { acc + 1 } else { acc })
 
 bad_text : Read -> Str
 bad_text = |x| match x {
@@ -779,6 +964,8 @@ layout = |model, width, height| {
         Ui.action("challenge", "challenge", "Challenge"),
         Ui.action("hint", "hint", "Hint"),
         Ui.action("next", "next", "Next"),
+        Ui.action("restart", "restart", "Restart"),
+        Ui.action("quit", "quit", "Quit"),
         Ui.action("save", "save", "Save"),
         Ui.action("clear", "clear", "Clear"),
         Ui.action("help", "help", "Help"),
@@ -790,15 +977,22 @@ bench_panel_lines : Model -> List(Str)
 bench_panel_lines = |model| {
     if model.game_on == 1 {
         challenge_lines(model)
+    } else if model.game_on == 2 {
+        [
+            "Circuit Bench paused: level=${U64.to_str(model.game_level)} round=${U64.to_str(model.game_round)}/${U64.to_str(rounds_total(model.game_level))} score=${U64.to_str(model.game_score)} lives=${U64.to_str(model.game_lives)}",
+            "challenge resumes it, quit abandons it. Calculator locked while paused.",
+            "Buttons: [challenge] [restart] [quit] [help]",
+        ]
     } else {
-        ["Type challenge to play Circuit Bench: size the resistor.", "[Challenge] [Help]"]
+        ["Type challenge to play Circuit Bench: size the resistor.", "Buttons: [challenge] [help]"]
     }
 }
 
 stdio_view : Model -> Str
 stdio_view = |model| {
     body = List.map(saved_lines(model), |l| "  saved ${l}")
-    Line.format_lines(List.append(List.concat(List.concat(["OHMS ${result_line(model)}"], challenge_lines(model)), body), model.last_msg))
+    bench = if model.game_on == 2 { bench_panel_lines(model) } else { challenge_lines(model) }
+    Line.format_lines(List.append(List.concat(List.concat(["OHMS ${result_line(model)}"], bench), body), model.last_msg))
 }
 
 # --- Records, snapshot, restore -------------------------------------------------
@@ -880,9 +1074,24 @@ restore = |raw| match RocJson.decode(raw) {
                     Err(_) => init(0)
                     Ok(result) => {
                         # Challenge fields are additive: a legacy snapshot
-                        # without them restores the init defaults, and
-                        # out-of-range values are clamped to a playable run.
+                        # without them restores the init defaults. Present
+                        # fields are validated as a run the game could
+                        # actually have produced, not merely clamped: a
+                        # forged terminal state is downgraded to a live
+                        # run, an off bench carries no progress, and the
+                        # score is capped at the most the cleared rounds
+                        # could have paid (150 + level bonus a round,
+                        # plus the streak ladder 10+20+...).
                         lvl = clamp_u64(RocJson.get_u64_or(obj, "game_level", 1), 1, 20)
+                        total = rounds_total(lvl)
+                        on = clamp_u64(RocJson.get_u64_or(obj, "game_on", 0), 0, 2)
+                        round_c = clamp_u64(RocJson.get_u64_or(obj, "game_round", 1), 1, total)
+                        lives_raw = RocJson.get_u64_or(obj, "game_lives", 3)
+                        valid_win = if on == 1 and flag_of(RocJson.get_u64_or(obj, "game_over", 0)) == 1 and flag_of(RocJson.get_u64_or(obj, "game_won", 0)) == 1 and round_c == total { 1 } else { 0 }
+                        valid_loss = if on == 1 and flag_of(RocJson.get_u64_or(obj, "game_over", 0)) == 1 and flag_of(RocJson.get_u64_or(obj, "game_won", 0)) == 0 and lives_raw == 0 { 1 } else { 0 }
+                        cleared = if valid_win == 1 { total } else { round_c - 1 }
+                        level_bonus = if lvl <= 1 { 0 } else { (lvl - 1) * 25 }
+                        score_cap = if cleared == 0 { 0 } else { cleared * (150 + level_bonus) + 5 * cleared * (cleared - 1) }
                         {
                             input: input,
                             result: result,
@@ -890,17 +1099,17 @@ restore = |raw| match RocJson.decode(raw) {
                             journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(RocJson.as_string_or(v, ""))), max_journal),
                             steps: RocJson.get_u64_or(obj, "steps", 0),
                             last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY ohms-led-divider")),
-                            game_on: flag_of(RocJson.get_u64_or(obj, "game_on", 0)),
-                            game_over: flag_of(RocJson.get_u64_or(obj, "game_over", 0)),
-                            game_won: flag_of(RocJson.get_u64_or(obj, "game_won", 0)),
+                            game_on: on,
+                            game_over: if valid_win == 1 or valid_loss == 1 { 1 } else { 0 },
+                            game_won: valid_win,
                             game_level: lvl,
-                            game_round: clamp_u64(RocJson.get_u64_or(obj, "game_round", 1), 1, rounds_total(lvl)),
-                            game_score: clamp_u64(RocJson.get_u64_or(obj, "game_score", 0), 0, 1000000),
-                            game_lives: clamp_u64(RocJson.get_u64_or(obj, "game_lives", 3), 0, 3),
-                            game_tries: clamp_u64(RocJson.get_u64_or(obj, "game_tries", 3), 0, 3),
-                            game_streak: clamp_u64(RocJson.get_u64_or(obj, "game_streak", 0), 0, 99),
+                            game_round: if on == 0 { 1 } else { round_c },
+                            game_score: if on == 0 { 0 } else { clamp_u64(RocJson.get_u64_or(obj, "game_score", 0), 0, score_cap) },
+                            game_lives: if on == 0 { 3 } else if valid_loss == 1 { 0 } else { clamp_u64(lives_raw, 1, 3) },
+                            game_tries: if on == 0 { 3 } else if valid_loss == 1 { 0 } else { clamp_u64(RocJson.get_u64_or(obj, "game_tries", 3), 1, 3) },
+                            game_streak: if on == 0 { 0 } else { clamp_u64(RocJson.get_u64_or(obj, "game_streak", 0), 0, cleared) },
                             game_seed: RocJson.get_u64_or(obj, "game_seed", 0) % 997,
-                            game_hint: flag_of(RocJson.get_u64_or(obj, "game_hint", 0)),
+                            game_hint: if on == 0 { 0 } else { clamp_u64(RocJson.get_u64_or(obj, "game_hint", 0), 0, 31) },
                         }
                     }
                 }
@@ -1075,7 +1284,9 @@ expect {
 }
 
 # Nine wrong answers burn three lives (three tries each) and lose;
-# next still escalates, and the last life warns DANGER on the way.
+# next retries the same level on fresh cases (seed 37 deals a 12 V
+# first round, not the memorised 3.3 V one), and the last life warns
+# DANGER on the way.
 expect {
     hurt = play(init(0), ["challenge", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1"])
     m = play(hurt, ["answer 1", "answer 1", "answer 1"])
@@ -1087,9 +1298,11 @@ expect {
     and m.game_lives == 0
     and Str.contains(m.last_msg, "LOSE")
     and Str.contains(m.last_msg, "grade=C")
-    and n.game_level == 2
+    and n.game_level == 1
     and n.game_lives == 3
     and n.game_over == 0
+    and Str.contains(stdio_view(n), "round=1/5")
+    and Str.contains(stdio_view(n), "supply=12 V")
 }
 
 # Answers land within tolerance; outside it they cost a try and say
@@ -1106,33 +1319,72 @@ expect {
     and Str.contains(low.last_msg, "too low")
 }
 
-# A hint costs 30 once per round, repeats free, and never below zero.
+# A hint costs 30 once per round and repeats free. At score 0 the
+# whole 30 is debt (game_hint 31), not a free hint, and the hint
+# names only the magnitude: no symmetric range to average out.
 expect {
     broke = play(init(0), ["challenge", "hint"])
     m = play(init(0), ["challenge", "answer 130", "hint"])
     again = update(m, 1, "hint")
     broke.game_score == 0
+    and broke.game_hint == 31
+    and Str.contains(broke.last_msg, "debt 30")
     and m.game_score == 120
     and m.game_hint == 1
     and Str.contains(m.last_msg, "HINT (-30)")
-    and Str.contains(m.last_msg, "between 262.5 ohm and 437.5 ohm")
+    and Str.contains(m.last_msg, "hundreds of ohms")
     and again.game_score == 120
     and Str.contains(again.last_msg, "already used")
 }
 
-# Bare numbers answer while a run is on; the calculator still works
-# during and after it, and quit leaves the bench before it says BYE.
+# Hint debt comes off the round's points: a perfect first round pays
+# 100 + 50 tries bonus = 150, minus 30 debt = 120. A part-paid hint
+# (score 10, debt 20, game_hint 21) nets 150 - 20 = 130 on round 2.
 expect {
-    m = play(init(0), ["challenge", "130", "ohm v=5 r=150"])
+    full = play(init(0), ["challenge", "hint", "answer 130"])
+    part = restore("{\"v\":\"OHMS1\",\"input\":\"\",\"saved\":[],\"journal\":[],\"steps\":0,\"last_msg\":\"x\",\"game_on\":1,\"game_level\":1,\"game_round\":2,\"game_score\":10,\"game_lives\":3,\"game_tries\":3,\"game_streak\":0,\"game_seed\":0,\"game_hint\":0}")
+    hinted = update(part, 1, "hint")
+    done = update(hinted, 1, "answer 350")
+    full.game_score == 120
+    and full.game_hint == 0
+    and Str.contains(full.last_msg, "hint debt -30")
+    and hinted.game_score == 0
+    and hinted.game_hint == 21
+    and done.game_score == 130
+    and done.game_round == 3
+}
+
+# Bare numbers answer while a run is on. The calculator is locked
+# during a live or paused run (it would be an exact-answer oracle);
+# quit pauses without discarding the run, challenge resumes it, a
+# second quit abandons it and frees the calculator, and only then
+# does quit say BYE. exit behaves the same as quit.
+expect {
+    m = play(init(0), ["challenge", "130"])
+    locked = update(m, 1, "led supply=9 vf=3 i=20mA")
     q = update(m, 1, "quit")
+    still_locked = update(q, 1, "ohm v=5 r=150")
+    resumed = update(q, 1, "challenge")
+    abandoned = update(q, 1, "quit")
     m.game_round == 2
-    and m.game_on == 1
-    and m.result == "V=5 V I=33.333 mA R=150 ohm P=166.667 mW"
-    and q.game_on == 0
-    and Str.contains(q.last_msg, "CHALLENGE EXITED")
-    and update(q, 1, "quit").last_msg == "BYE ohms-led-divider"
-    and update(m, 1, "exit").game_on == 0
-    and play(q, ["led supply=5 vf=2 i=20mA"]).result == "R=150 ohm P=60 mW rating=0.125 W"
+    and Str.contains(locked.last_msg, "calculator locked")
+    and locked.result == ""
+    and locked.game_round == 2
+    and q.game_on == 2
+    and q.game_score == 150
+    and Str.contains(q.last_msg, "CHALLENGE PAUSED")
+    and Str.contains(still_locked.last_msg, "calculator locked")
+    and resumed.game_on == 1
+    and resumed.game_round == 2
+    and resumed.game_score == 150
+    and Str.contains(resumed.last_msg, "CHALLENGE RESUMED")
+    and abandoned.game_on == 0
+    and abandoned.game_score == 0
+    and Str.contains(abandoned.last_msg, "CHALLENGE ABANDONED")
+    and play(abandoned, ["led supply=5 vf=2 i=20mA"]).result == "R=150 ohm P=60 mW rating=0.125 W"
+    and update(abandoned, 1, "quit").last_msg == "BYE ohms-led-divider"
+    and update(m, 1, "exit").game_on == 2
+    and update(init(0), 1, "exit").last_msg == "BYE ohms-led-divider"
 }
 
 # Challenge commands refuse cleanly with no run, mid-run, or bad input.
@@ -1142,22 +1394,52 @@ expect {
     Str.contains(update(init(0), 1, "answer 150").last_msg, "no_challenge")
     and Str.contains(update(init(0), 1, "hint").last_msg, "no_challenge")
     and Str.contains(update(playing, 1, "next").last_msg, "ERROR: next is for after a win or loss")
-    and Str.contains(update(playing, 1, "answer").last_msg, "answer needs a value")
+    and Str.contains(update(playing, 1, "answer").last_msg, "answer takes exactly one value")
     and Str.contains(bad.last_msg, "ERROR: answer is not a number")
     and bad.game_tries == 3
     and bad.game_round == 1
 }
 
-# Restarting a run resets it; the view carries status, prompt, buttons.
+# challenge never wipes a live run; restart resets it onto fresh
+# cases (seed 37: 12 V supply, answer (12-2)/20mA = 500 ohm, so the
+# memorised 130 is now wrong). The view carries status, prompt and a
+# verbatim lowercase button row.
 expect {
-    m = play(init(0), ["challenge", "answer 130", "challenge"])
+    playing = play(init(0), ["challenge", "answer 130"])
+    refused = update(playing, 1, "challenge")
+    m = update(playing, 1, "restart")
     fresh = play(init(0), ["challenge"])
-    m.game_round == 1
+    refused.game_round == 2
+    and refused.game_score == 150
+    and Str.contains(refused.last_msg, "already running")
+    and m.game_round == 1
     and m.game_score == 0
+    and Str.contains(stdio_view(m), "supply=12 V")
+    and update(m, 1, "answer 500").game_round == 2
+    and update(m, 1, "answer 130").game_tries == 2
     and Str.contains(stdio_view(fresh), "CIRCUIT BENCH level=1 round=1/5 score=0 lives=3")
     and Str.contains(stdio_view(fresh), "LED bench: supply=3.3 V vf=2 V i=10 mA")
-    and Str.contains(stdio_view(fresh), "[Challenge] [Hint] [Next] [Help]")
+    and Str.contains(stdio_view(fresh), "Buttons: [challenge] [hint] [next] [restart] [quit] [help]")
+    and !Str.contains(stdio_view(fresh), "[Challenge]")
     and Str.contains(view(fresh), "Circuit Bench")
+}
+
+# Replaying a won run with challenge also deals fresh cases at the
+# same level, and a paused run keeps its hint debt across the pause.
+expect {
+    won = play(init(0), ["challenge", "answer 130", "answer 350", "answer 10k", "answer 1100", "answer 150"])
+    replay = update(won, 1, "challenge")
+    paused = play(init(0), ["challenge", "hint", "quit"])
+    resumed = update(paused, 1, "challenge")
+    replay.game_level == 1
+    and replay.game_round == 1
+    and replay.game_score == 0
+    and Str.contains(stdio_view(replay), "supply=12 V")
+    and paused.game_on == 2
+    and paused.game_hint == 31
+    and restore(snapshot(paused)) == paused
+    and resumed.game_hint == 31
+    and update(resumed, 1, "answer 130").game_score == 120
 }
 
 # A legacy snapshot with no challenge fields restores with the bench
@@ -1181,3 +1463,75 @@ expect grade_for(600, 5) == "A"
 expect grade_for(450, 5) == "B"
 expect grade_for(449, 5) == "C"
 expect rounds_total(1) == 5 and rounds_total(2) == 6 and rounds_total(9) == 10
+
+# Extra words are refused, never silently ignored: `quit now` does
+# not quit or pause, `hint now` charges nothing, a second answer
+# value does not judge, and unknown or duplicated calculator keys
+# (or a bare word) refuse the calculation.
+expect {
+    playing = play(init(0), ["challenge"])
+    calc = play(init(0), ["ohm v=5 r=150"])
+    Str.contains(update(playing, 1, "quit now").last_msg, "takes no extra words")
+    and update(playing, 1, "quit now").game_on == 1
+    and update(playing, 1, "hint now").game_hint == 0
+    and update(playing, 1, "answer 130 350").game_round == 1
+    and update(playing, 1, "answer 130 350").game_tries == 3
+    and Str.contains(update(playing, 1, "answer bogus=130").last_msg, "not parameters")
+    and update(playing, 1, "restart now").game_round == 1
+    and update(init(0), 1, "challenge now").game_on == 0
+    and List.is_empty(update(calc, 1, "save now").saved)
+    and update(calc, 1, "clear now").result == calc.result
+    and Str.starts_with(update(calc, 1, "ohm v=5 r=150 bogus=1").last_msg, "ERROR: usage: ohm")
+    and Str.starts_with(update(calc, 1, "ohm v=5 v=6").last_msg, "ERROR: usage: ohm")
+    and Str.starts_with(update(calc, 1, "ohm 5 r=150").last_msg, "ERROR: usage: ohm")
+    and Str.starts_with(update(calc, 1, "led supply=5 vf=2 i=20mA watts=1").last_msg, "ERROR: usage: led")
+    and Str.starts_with(update(calc, 1, "divider vin=9 r1=10k r1=1k r2=10k").last_msg, "ERROR: usage: divider")
+    and update(calc, 1, "ohm v=5 r=150 bogus=1").result == calc.result
+}
+
+# Commands and parameter keys are case-insensitive, values are not:
+# the button row's lowercase commands and their capitalised forms
+# both work, and a bare 10K still reads as ten thousand.
+expect {
+    m = play(init(0), ["Challenge", "HINT", "Answer 130", "answer 350", "10K"])
+    play(init(0), ["OHM V=5 R=150"]).result == "V=5 V I=33.333 mA R=150 ohm P=166.667 mW"
+    and m.game_round == 4
+    and m.game_score == 120 + 160 + 170
+}
+
+# A tampered snapshot cannot forge a run: scores cap at what the
+# cleared rounds could have paid (a perfect level-1 run is
+# 150+160+170+180+190 = 850), an early "win" or a loss with lives
+# left downgrades to a live run, and an off bench holds no progress.
+expect {
+    forged_win = restore("{\"v\":\"OHMS1\",\"input\":\"\",\"saved\":[],\"journal\":[],\"steps\":0,\"last_msg\":\"x\",\"game_on\":1,\"game_over\":1,\"game_won\":1,\"game_level\":1,\"game_round\":5,\"game_score\":999999,\"game_lives\":3,\"game_tries\":3,\"game_streak\":5,\"game_seed\":0,\"game_hint\":0}")
+    forged_active = restore("{\"v\":\"OHMS1\",\"input\":\"\",\"saved\":[],\"journal\":[],\"steps\":0,\"last_msg\":\"x\",\"game_on\":1,\"game_level\":1,\"game_round\":1,\"game_score\":500,\"game_lives\":9,\"game_tries\":9,\"game_streak\":9,\"game_seed\":0,\"game_hint\":99}")
+    forged_off = restore("{\"v\":\"OHMS1\",\"input\":\"\",\"saved\":[],\"journal\":[],\"steps\":0,\"last_msg\":\"x\",\"game_on\":0,\"game_level\":3,\"game_round\":5,\"game_score\":500,\"game_lives\":1,\"game_tries\":1,\"game_streak\":4,\"game_seed\":0,\"game_hint\":31}")
+    early_win = restore("{\"v\":\"OHMS1\",\"input\":\"\",\"saved\":[],\"journal\":[],\"steps\":0,\"last_msg\":\"x\",\"game_on\":1,\"game_over\":1,\"game_won\":1,\"game_level\":1,\"game_round\":2,\"game_score\":999,\"game_lives\":3,\"game_tries\":3,\"game_streak\":1,\"game_seed\":0,\"game_hint\":0}")
+    fake_loss = restore("{\"v\":\"OHMS1\",\"input\":\"\",\"saved\":[],\"journal\":[],\"steps\":0,\"last_msg\":\"x\",\"game_on\":1,\"game_over\":1,\"game_won\":0,\"game_level\":1,\"game_round\":3,\"game_score\":999,\"game_lives\":2,\"game_tries\":3,\"game_streak\":0,\"game_seed\":0,\"game_hint\":0}")
+    forged_win.game_won == 1
+    and forged_win.game_score == 850
+    and forged_active.game_score == 0
+    and forged_active.game_lives == 3
+    and forged_active.game_tries == 3
+    and forged_active.game_streak == 0
+    and forged_active.game_hint == 31
+    and forged_off.game_score == 0
+    and forged_off.game_round == 1
+    and forged_off.game_level == 3
+    and forged_off.game_hint == 0
+    and early_win.game_over == 0
+    and early_win.game_won == 0
+    and early_win.game_score == 150
+    and fake_loss.game_over == 0
+    and fake_loss.game_lives == 2
+    and fake_loss.game_score == 310
+}
+
+# Tolerance keeps tightening past level 4 instead of going flat.
+expect {
+    m = init(0)
+    tolerance({ ..m, game_level: 4, game_round: 1 }) == 0.03
+    and tolerance({ ..m, game_level: 5, game_round: 1 }) == 0.025
+    and tolerance({ ..m, game_level: 6, game_round: 5 }) == 0.01
+}
