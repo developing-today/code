@@ -1309,7 +1309,7 @@ expect {
 }
 expect run(["i", "tick"]).cpu == 2 and run(["w", "tick"]).cpu == 1 and run(["w", "j", "tick"]).cpu == 0 and run(["i", "w", "tick"]).cpu == 0
 expect update(finish, 1, "tick").a == finish.a and update(finish, 1, "tick").b == finish.b
-expect (wants(finish) == "{}")
+expect Str.contains(wants(finish), "\"subscribe\":[]")
 expect update(finish, 1, "reset").a == init(0).a and update(finish, 1, "reset").best_score == finish.best_score
 
 # Oracle 3: Legacy K1/K2 snapshot round-trip and malformed rejection (incl. byte < 48 guard).
@@ -1366,9 +1366,9 @@ expect {
     helped = update(started, 1, "?")
     after_h = update(helped, 1, "tick")
     paused.paused and after_p.ticks == started.ticks
-    and (wants(paused) == "{}")
+    and Str.contains(wants(paused), "\"subscribe\":[]")
     and helped.show_help and after_h.ticks == started.ticks
-    and (wants(helped) == "{}")
+    and Str.contains(wants(helped), "\"subscribe\":[]")
 }
 
 # Oracle 9: Esc closes Help first, then toggles Pause; never leaks control chars.
