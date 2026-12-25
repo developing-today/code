@@ -55,7 +55,9 @@ game.
 
 ## Platforms and targets
 
-`app.toml` declares `id = "paddle-ball"` (`version = "0.1.0"`), `[interfaces.web]`
+`app.toml` declares `id = "paddle-ball"` (`name = "Paddle Ball"`, `version = "0.1.0"`,
+`primary_genre = "arcade"`, `genres = ["arcade", "action"]`),
+`[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web]`
 with `mode = "adapter"` and `route = "/paddle-ball"`,
 `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`,
 `default_surface = "text"`, `line_mode = false`,

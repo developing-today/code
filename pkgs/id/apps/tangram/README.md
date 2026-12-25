@@ -104,5 +104,5 @@ build with an independent JavaScript port after every command.
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "text"`, `line_mode = true`
 - **Web WASM bundle:** `web/tangram-web.wasm`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` `wants` returns `{"v":1,"subscribe":[],"requests":[]}`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` `wants` returns `"{}"`)
 - **Inline tests:** `game/Game.roc` contains 24 inline `expect` checks executed via `roc test pkgs/id/apps/tangram/game/main.roc`.
