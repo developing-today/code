@@ -1,3 +1,4 @@
+## Superseded by id-runtime RateLimit (#32030); new code should import that instead.
 ## Pure deterministic token-bucket rate shaper portable across CLI, desktop, web, Android, and cloud Roc hosts.
 ## Uses integer refill rates (`refill_tokens` per `refill_period_ms`) and explicit `now_ms` clocks so all hosts agree.
 TokenBucket := {}.{

@@ -1,3 +1,4 @@
+import foundation.Sat
 ## NPC definitions, schedule-driven locations, disposition/reputation, conditioned dialogue, vendor stock, and quest-giver hooks.
 Npc := {}.{
     ScheduleEntry : {
@@ -176,7 +177,7 @@ Npc := {}.{
     talk = |state, ctx| {
         match lookup_dialogue(state, ctx) {
             Err(e) => Err(e)
-            Ok(line) => Ok({ state: { ..state, talked_count: sat_add(state.talked_count, 1) }, line })
+            Ok(line) => Ok({ state: { ..state, talked_count: Sat.add(state.talked_count, 1) }, line })
         }
     }
 
@@ -240,7 +241,7 @@ Npc := {}.{
                 Ok(idx) => match List.get(state.stock, idx) {
                     Err(_) => Err(ItemNotFound)
                     Ok(item) => {
-                        next_item = { ..item, stock: sat_add(item.stock, quantity) }
+                        next_item = { ..item, stock: Sat.add(item.stock, quantity) }
                         Ok({ ..state, stock: set_vendor_at(state.stock, idx, next_item) })
                     }
                 }
@@ -275,16 +276,10 @@ Npc := {}.{
     })
 }
 
-max_u64 : U64
-max_u64 = 18446744073709551615
-
-sat_add : U64, U64 -> U64
-sat_add = |a, b| if max_u64 - a < b { max_u64 } else { a + b }
-
 checked_mul : U64, U64 -> Try(U64, [Overflow])
 checked_mul = |a, b| {
     if a == 0 or b == 0 { Ok(0) }
-    else if max_u64 / a < b { Err(Overflow) }
+    else if Sat.u64_max / a < b { Err(Overflow) }
     else { Ok(a * b) }
 }
 

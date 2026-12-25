@@ -9,6 +9,7 @@ import runtime.Lease
 import runtime.RetryBudget
 import runtime.Semaphore
 import runtime.TokenBucket
+import runtime.SlidingWindow
 
 Consumer := {}.{}
 
@@ -158,3 +159,6 @@ expect Lease.is_expired(Lease.vacant, 0) and Lease.remaining_ms(Lease.vacant, 10
 expect RetryBudget.new(0, 0, 2000, 2) == Err(InvalidWindow)
 expect Semaphore.init(0) == Err(InvalidCapacity)
 expect TokenBucket.init(0, 2, 1000, 0) == Err(InvalidCapacity)
+
+## SlidingWindow: one public behaviour each, through the package.
+expect SlidingWindow.init(0, 1000, 0) == Err(InvalidLimit)

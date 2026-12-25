@@ -145,6 +145,7 @@ pub mod residency_inventory;
 pub mod sanctions;
 pub mod sanctions_store;
 pub mod schema_lens;
+pub mod schema_version_reader;
 pub mod seed_phrase;
 pub mod setup_ceremony;
 pub mod setup_statement;

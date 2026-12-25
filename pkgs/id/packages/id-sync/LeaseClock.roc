@@ -1,12 +1,12 @@
 ## Pure deterministic sync lease and freshness tracker portable across CLI, desktop, web, Android, and cloud Roc hosts.
 ## Tracks peer sync leases, renewal windows, and checkpoint lag using explicit `now_ms` timestamps.
 LeaseClock := {}.{
-    State := {
+    State : {
         acquired_at_ms : U64,
         ttl_ms : U64,
         renew_before_ms : U64,
         last_sync_ms : U64,
-    }.{}
+    }
 
     ## Create a sync lease starting at `now_ms` with `ttl_ms > 0` and `renew_before_ms <= ttl_ms`.
     init : U64, U64, U64 -> Try(State, [InvalidTtl, InvalidRenewWindow])
@@ -94,9 +94,9 @@ expect LeaseClock.init(10_000, 2_000, 1_000) == Ok({ acquired_at_ms: 1_000, ttl_
 expect LeaseClock.expires_at_ms({ acquired_at_ms: 1_000, ttl_ms: 10_000, renew_before_ms: 2_000, last_sync_ms: 1_000 }) == 11_000
 expect LeaseClock.remaining_ms({ acquired_at_ms: 1_000, ttl_ms: 10_000, renew_before_ms: 2_000, last_sync_ms: 1_000 }, 4_000) == 7_000
 expect LeaseClock.remaining_ms({ acquired_at_ms: 1_000, ttl_ms: 10_000, renew_before_ms: 2_000, last_sync_ms: 1_000 }, 12_000) == 0
-expect LeaseClock.is_expired({ acquired_at_ms: 1_000, ttl_ms: 10_000, renew_before_ms: 2_000, last_sync_ms: 1_000 }, 11_000) == Bool.true
-expect LeaseClock.needs_renewal({ acquired_at_ms: 1_000, ttl_ms: 10_000, renew_before_ms: 2_000, last_sync_ms: 1_000 }, 9_500) == Bool.true
-expect LeaseClock.needs_renewal({ acquired_at_ms: 1_000, ttl_ms: 10_000, renew_before_ms: 2_000, last_sync_ms: 1_000 }, 5_000) == Bool.false
+expect LeaseClock.is_expired({ acquired_at_ms: 1_000, ttl_ms: 10_000, renew_before_ms: 2_000, last_sync_ms: 1_000 }, 11_000) == Bool.True
+expect LeaseClock.needs_renewal({ acquired_at_ms: 1_000, ttl_ms: 10_000, renew_before_ms: 2_000, last_sync_ms: 1_000 }, 9_500) == Bool.True
+expect LeaseClock.needs_renewal({ acquired_at_ms: 1_000, ttl_ms: 10_000, renew_before_ms: 2_000, last_sync_ms: 1_000 }, 5_000) == Bool.False
 expect LeaseClock.sync_lag_ms({ acquired_at_ms: 1_000, ttl_ms: 10_000, renew_before_ms: 2_000, last_sync_ms: 3_000 }, 2_000) == 0
 expect LeaseClock.mark_synced({ acquired_at_ms: 1_000, ttl_ms: 10_000, renew_before_ms: 2_000, last_sync_ms: 3_000 }, 6_000).last_sync_ms == 6_000
 expect LeaseClock.health({ acquired_at_ms: 0, ttl_ms: 10_000, renew_before_ms: 2_000, last_sync_ms: 0 }, 3_000, 5_000) == Healthy

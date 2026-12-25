@@ -1,19 +1,19 @@
 ## Pure deterministic resource quota and warning/critical threshold tracker portable across CLI, desktop, web, Android, and cloud Roc hosts.
 ## Uses integer basis points (`0..10_000`) for utilization thresholds to eliminate floating-point drift across targets.
 Quota := {}.{
-    State := {
+    State : {
         used : U64,
         limit : U64,
         warn_bps : U64,
         crit_bps : U64,
-    }.{}
+    }
 
     ## Create a quota with `limit > 0` and ordered thresholds (`warn_bps <= crit_bps <= 10_000`).
     init : U64, U64, U64 -> Try(State, [InvalidLimit, InvalidThresholds])
     init = |limit, warn_bps, crit_bps| {
         if limit == 0 {
             Err(InvalidLimit)
-        } else if warn_bps > crit_bps || crit_bps > 10_000 {
+        } else if warn_bps > crit_bps or crit_bps > 10_000 {
             Err(InvalidThresholds)
         } else {
             Ok({ used: 0, limit: limit, warn_bps: warn_bps, crit_bps: crit_bps })
@@ -66,7 +66,7 @@ Quota := {}.{
     ## Utilization in basis points (`0..10_000`, capped at `10_000` if `used >= limit`).
     usage_bps : State -> U64
     usage_bps = |state| {
-        if state.limit == 0 || state.used >= state.limit {
+        if state.limit == 0 or state.used >= state.limit {
             10_000
         } else {
             (state.used * 10_000) // state.limit
@@ -103,7 +103,7 @@ expect Quota.init(1000, 7_500, 10_001) == Err(InvalidThresholds)
 expect Quota.init(1000, 7_500, 9_000) == Ok({ used: 0, limit: 1000, warn_bps: 7_500, crit_bps: 9_000 })
 expect Quota.remaining({ used: 300, limit: 1000, warn_bps: 7_500, crit_bps: 9_000 }) == 700
 expect Quota.overage({ used: 1250, limit: 1000, warn_bps: 7_500, crit_bps: 9_000 }) == 250
-expect Quota.is_exhausted({ used: 1000, limit: 1000, warn_bps: 7_500, crit_bps: 9_000 }) == Bool.true
+expect Quota.is_exhausted({ used: 1000, limit: 1000, warn_bps: 7_500, crit_bps: 9_000 }) == Bool.True
 expect Quota.try_consume({ used: 800, limit: 1000, warn_bps: 7_500, crit_bps: 9_000 }, 200) == Ok({ used: 1000, limit: 1000, warn_bps: 7_500, crit_bps: 9_000 })
 expect Quota.try_consume({ used: 800, limit: 1000, warn_bps: 7_500, crit_bps: 9_000 }, 201) == Err(QuotaExceeded)
 expect Quota.release({ used: 150, limit: 1000, warn_bps: 7_500, crit_bps: 9_000 }, 500) == { used: 0, limit: 1000, warn_bps: 7_500, crit_bps: 9_000 }

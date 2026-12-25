@@ -98,13 +98,17 @@ class Replay:
             gen = self.live[old] + 1
             if action.get("generation", gen) != gen:
                 raise ExportError("replacement generation must advance by 1")
+            try:
+                replacement = {
+                    **self.rows[old],
+                    "generation": gen,
+                    "x": action["x"],
+                    "y": action["y"],
+                }
+            except KeyError as exc:
+                raise ExportError(f"replacement missing field {exc.args[0]!r}") from exc
             self.live[old] = gen
-            self.rows[old] = {
-                **self.rows[old],
-                "generation": gen,
-                "x": action["x"],
-                "y": action["y"],
-            }
+            self.rows[old] = replacement
         elif kind == "move":
             if action["id"] not in self.live:
                 raise ExportError("move of non-live id")

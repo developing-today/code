@@ -581,6 +581,15 @@ mod tests {
         .await;
         let refused = next_reply(&mut peer).await;
         assert_eq!(refused["type"], "error");
+        // The refusal is coded and the session stays up (#32029).
+        assert_eq!(refused["code"], "blob_put_failed");
+        peer.say(serde_json::json!({
+            "type": "blob_put",
+            "hash": hash,
+            "data_base64": crate::world::blob_encode(&bytes),
+        }))
+        .await;
+        assert_eq!(next_reply(&mut peer).await["type"], "blob_stored");
         peer.close().await;
     }
 
