@@ -23,3 +23,5 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Solo by default: the CPU plays O (best score-swing build, doubles included); `c` toggles 2P hotseat. Buttons/words (`[build]`, `[double]`, `[undo]`, `[cpu]`) canonicalise to keys; undo removes a full round vs the CPU; `next` rematches after a result. Snapshots are C2 with the CPU flag; C1 snapshots still restore as hotseat.
