@@ -35,7 +35,7 @@ Model : {
     seed : U64, difficulty : U64, room : U64, entry : U64, cells : List(U8),
     robots : List(U64), at : U64, alive : Bool, facing : U64, shots : List(Shot),
     otto : U64, rbeats : U64, beats : U64, kills : U64, score : U64, intent : Str,
-    phase : Str, path : Str,
+    phase : Str, path : Str, paused : Bool,
 }
 
 Game := {}.{
@@ -200,7 +200,7 @@ start = |seed, difficulty| {
     {
         seed: s, difficulty, room: 0, entry: 0, cells: first.cells, robots: first.robots,
         at: first.at, alive: Bool.True, facing: 3, shots: [], otto: gone, rbeats: 0, beats: 0,
-        kills: 0, score: 0, intent: "", phase: "in_progress", path: "",
+        kills: 0, score: 0, intent: "", phase: "in_progress", path: "", paused: Bool.False,
     }
 }
 
@@ -375,6 +375,7 @@ canon = |key|
     else if key == "down" { "s" }
     else if key == "right" { "d" }
     else if key == "fire" { "x" }
+    else if key == "pause" { "p" }
     else { key }
 
 update : Model, U64, Str -> Model
@@ -386,6 +387,8 @@ update = |m, _pid, raw| {
         capped({ ..fresh, score: m.score, kills: m.kills, path: "${m.path}n" })
     }
     else if m.phase != "in_progress" { m }
+    else if key == "p" { capped({ ..m, paused: !m.paused, path: "${m.path}p" }) }
+    else if m.paused { m }
     else if RocCap.is_beat(key) { if m.path == "" { m } else { capped(tick(m)) } }
     else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
     else if key == "w" or key == "a" or key == "s" or key == "d" or key == "x" { capped({ ..m, intent: key, path: "${m.path}${key}" }) }
@@ -393,7 +396,7 @@ update = |m, _pid, raw| {
 }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 250)
+wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 250)
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -429,6 +432,7 @@ notice = |m|
     else if m.phase == "lost" and Str.count_utf8_bytes(m.path) >= max_path { "Out of moves. Reset to retry." }
     else if m.phase == "lost" and m.alive { "Time is up. Reset to retry." }
     else if m.phase == "lost" { "Zapped. Reset to retry." }
+    else if m.paused { "Paused. P or [Pause] to resume." }
     else if m.path == "" { "WASD steps and X fires the way you face. Walls are live; leave by a door." }
     else if m.otto != gone { "Otto is in the room. Get out!" }
     else { "Shots turn back once off a wall. Robots that bump into walls are gone." }
@@ -538,4 +542,11 @@ expect {
     again = update(won, 1, "next")
     won.phase == "won" and again.phase == "in_progress" and again.room == 0 and again.score == won.score
     and restore(snapshot(again)) == again
+}
+
+## Lane RS union: pause freezes beats and round-trips through snapshot.
+expect {
+    paused = play(init(0), "dp")
+    paused.paused and update(paused, 1, "tick") == paused and restore(snapshot(paused)) == paused
+        and !(Str.contains(wants(paused), "time.tick"))
 }
