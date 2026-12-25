@@ -28,7 +28,7 @@ The programme's epic is #1817; the wider home lab build-out (racking, switches, 
 
 | Title                              | Status   | Intent                                                                                                        | Links                      |
 | ---------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------- | -------------------------- |
-| Cozystack platform                 | proposed | Install Cozystack on the Talos cluster and settle its upgrade path.                                           | #1087                      |
+| Cozystack platform                 | proposed | Install Cozystack on the Talos cluster and settle its upgrade path. The version and upgrade policy is in [cozystack-upgrade-policy.md](../cozystack-upgrade-policy.md). | #1087                      |
 | Platform services                  | proposed | CNPG Postgres, RustFS (against Cozystack's bundled SeaweedFS), NATS, FluxCD, Cloudflare tunnel and Tailscale. | #1088                      |
 | Observability, backup and recovery | proposed | Metrics, an etcd and TALM recovery vault, restore drills, and a power-return boot order.                      | #1090                      |
 | First workload: the ID app         | proposed | Run the `id` app on FluxCD as the cluster's first real workload.                                              | #1092; [id roadmap](id.md) |
