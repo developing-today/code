@@ -98,3 +98,13 @@ predate the claimant change (e.g. OpenChamber's own saved
 scheduled-task prompts) inherit only the repo `AGENTS.md`
 discipline, and ad-hoc interactive cargo runs are unrouted by
 definition.
+
+## Tests & CI
+
+```sh
+python3 -m unittest discover -s infra/cargo-target-broker/tests -v
+```
+
+CI runs this suite nightly in `.github/workflows/cargo-target-broker-tests.yml`
+(`23 7 * * *`, daily 07:23 UTC, plus `workflow_dispatch`; #11417), tracked in
+`doc/fleet-schedule-registry.md` (Surface 4).
