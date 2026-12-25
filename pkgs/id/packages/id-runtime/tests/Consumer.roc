@@ -15,6 +15,7 @@ import runtime.TimeoutBudget
 import runtime.Cooldown
 import runtime.HeartbeatWatch
 import runtime.HedgeTimer
+import runtime.ConcurrencyCap
 
 Consumer := {}.{}
 
@@ -177,3 +178,6 @@ expect Cooldown.init(0) == Err(InvalidInterval)
 expect HeartbeatWatch.init(0, 5_000, 100) == Err(InvalidConfig)
 
 expect HedgeTimer.init(100, 0, 1_000) == Err(InvalidConfig)
+
+## ConcurrencyCap: one public behaviour each, through the package.
+expect ConcurrencyCap.init(0, 10, 1, 5_000) == Err(InvalidConfig)

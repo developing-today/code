@@ -16,6 +16,7 @@ import sync.RetryWindow
 import sync.BatchCursor
 import sync.CheckpointWindow
 import sync.CompactionPlan
+import sync.QuorumVote
 
 Consumer := {}.{}
 
@@ -461,3 +462,6 @@ expect BatchCursor.init(100, 0) == Err(InvalidConfig)
 expect CheckpointWindow.init(0) == Err(InvalidMaxLag)
 
 expect CompactionPlan.init(10, 10_001) == Err(InvalidPolicy)
+
+## QuorumVote: one public behaviour each, through the package.
+expect QuorumVote.init(0, 1) == Err(InvalidQuorum)

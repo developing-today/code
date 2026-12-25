@@ -11,6 +11,7 @@ import interaction.ScrollAnchor
 import interaction.StepFlow
 import interaction.SplitPane
 import interaction.DragThreshold
+import interaction.LongPress
 
 ## Verify externally imported interaction APIs with data-only inputs.
 Consumer := {}.{}
@@ -309,3 +310,6 @@ expect StepFlow.init(0) == Err(EmptyFlow)
 expect SplitPane.init(5_000, 6_000, 4_000) == Err(InvalidBounds)
 
 expect DragThreshold.is_dragging(DragThreshold.update(DragThreshold.init(10, 10, 5), 13, 8))
+
+## LongPress: one public behaviour each, through the package.
+expect LongPress.init(100, 200, 1_000, 0, 8) == Err(InvalidConfig)
