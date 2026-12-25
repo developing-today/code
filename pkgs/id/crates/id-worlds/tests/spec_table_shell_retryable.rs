@@ -1,3 +1,5 @@
+#![allow(clippy::panic)]
+
 //! Spec table (#20793): revision 30 of `pkgs/id/contract/shell-contract.v1.json`,
 //! at 662f321635e08ec143f1ec76f5e6fdf4eabd5a35, declares
 //! `server_frames.error.fields.retryable` as `bool?`.

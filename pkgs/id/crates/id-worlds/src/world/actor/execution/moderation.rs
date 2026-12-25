@@ -323,6 +323,7 @@ fn governance_names(bits: u16) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::governance_refusal;
     use id_caps::governance::GovernanceScopes;

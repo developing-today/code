@@ -63,6 +63,7 @@ fn single_line(value: &str) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::render_anchor_header;
     use id_store::chat_anchor::LinkState;

@@ -491,6 +491,7 @@ pub async fn discover_world_updates(
     Ok((installed, discovery))
 }
 #[cfg(test)]
+#[allow(clippy::panic)]
 mod tests {
     use super::*;
     use proptest::prelude::*;
