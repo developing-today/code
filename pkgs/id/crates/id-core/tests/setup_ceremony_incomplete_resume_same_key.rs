@@ -119,7 +119,7 @@ fn incomplete_ceremony_resumes_with_same_key() {
     let mut entropy = Counter(6);
 
     let first =
-        match SetupCeremony::begin(custody.clone(), publisher.clone(), &mut entropy).unwrap() {
+        match SetupCeremony::begin(custody.clone(), publisher, &mut entropy).unwrap() {
             Begin::Fresh(c) => *c,
             other => panic!("expected Fresh, got {other:?}"),
         };
@@ -127,7 +127,7 @@ fn incomplete_ceremony_resumes_with_same_key() {
     let (custody, publisher) = first.finish();
 
     let incomplete =
-        match SetupCeremony::begin(custody.clone(), publisher.clone(), &mut entropy).unwrap() {
+        match SetupCeremony::begin(custody, publisher, &mut entropy).unwrap() {
             Begin::Incomplete(inc) => inc,
             other => panic!("expected Incomplete, got {other:?}"),
         };

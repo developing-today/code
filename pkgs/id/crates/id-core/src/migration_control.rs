@@ -364,7 +364,7 @@ impl MigrationRecord {
             return Err(MigrationError::EmptyJurisdiction);
         }
         if source == target {
-            return Err(MigrationError::SameJurisdiction(source.0.clone()));
+            return Err(MigrationError::SameJurisdiction(source.0));
         }
         if lease_ttl_ms == 0 {
             return Err(MigrationError::ZeroLeaseTtl);
