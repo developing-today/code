@@ -311,6 +311,13 @@ export const RANGE_TOTAL_SCHEMA: string[] = [
        ${["fa", "fb", "fc", "fd"].map((c) => `${c} = ${sqlXor(c, `OLD.${c}`)}`).join(", ")} WHERE k = 1; END`,
 ];
 
+/** Seeds the kept total from the buckets, once: one statement, so it
+ * sees one state of the bucket table, and the triggers carry every
+ * later change. */
+export const RANGE_TOTAL_SEED = `INSERT OR IGNORE INTO bridge_range_total (k, count, fa, fb, fc, fd)
+  SELECT 1, COALESCE(SUM(count), 0), ${["fa", "fb", "fc", "fd"].map((c) => `COALESCE(${xorAggregate(c)}, 0)`).join(", ")}
+    FROM bridge_range_buckets`;
+
 /** The kept count, or a count of the rows where it is missing. */
 export const EVENT_COUNT_READ = `SELECT COALESCE((SELECT n FROM bridge_event_count WHERE k = 1),
   (SELECT COUNT(*) FROM bridge_events)) AS n`;
@@ -889,11 +896,7 @@ export class BridgeStore {
     let rows = this.sql.exec("SELECT count, fa, fb, fc, fd FROM bridge_range_total WHERE k = 1").toArray();
     if (rows.length === 0) {
       // Synchronous, so no bucket write interleaves with the seed.
-      this.sql.exec(
-        `INSERT INTO bridge_range_total (k, count, fa, fb, fc, fd)
-         SELECT 1, COALESCE(SUM(count), 0), ${["fa", "fb", "fc", "fd"].map((c) => `COALESCE(${xorAggregate(c)}, 0)`).join(", ")}
-           FROM bridge_range_buckets`,
-      );
+      this.sql.exec(RANGE_TOTAL_SEED);
       rows = this.sql.exec("SELECT count, fa, fb, fc, fd FROM bridge_range_total WHERE k = 1").toArray();
     }
     const r = rows[0]!;
