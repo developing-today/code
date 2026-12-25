@@ -469,6 +469,10 @@ body:has(#compose:not([hidden])) :is(#controls, #keys, #hint, #motion-note) {
 #controls[data-pad="on"] {
   display: flex;
 }
+#pad-toggle[aria-pressed="true"] {
+  border-color: var(--mint);
+  color: var(--mint);
+}
 @media (max-width: 580px) {
   #hud > .sign {
     flex: 1 1 0;

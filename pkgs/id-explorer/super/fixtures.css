@@ -235,6 +235,65 @@
   margin: auto;
   overflow-wrap: anywhere;
 }
+.rally .r-pad {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 8px auto 2px;
+  touch-action: none;
+}
+.rally .r-pad button {
+  min-width: 52px;
+  min-height: 46px;
+  font-size: 18px;
+  touch-action: none;
+}
+.rally .r-stick-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.rally .r-pad .virtual-stick--2way-x {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 148px;
+  height: 48px;
+  border-radius: 999px;
+  border: 2px solid #57717b;
+  background: #16242b;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.rally .r-pad .virtual-stick--2way-x[data-held] {
+  border-color: #94e4c7;
+}
+.rally .r-pad .virtual-stick-knob {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: #94e4c7;
+  pointer-events: none;
+}
+.rally .r-pad .virtual-stick-mark {
+  position: absolute;
+  font-size: 12px;
+  color: #cfe0e6;
+  pointer-events: none;
+}
+.rally .r-pad .virtual-stick-mark[data-mark="w"] {
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.rally .r-pad .virtual-stick-mark[data-mark="e"] {
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+}
 @media (orientation: landscape) and (max-height: 540px) {
   .rally {
     display: grid;
@@ -245,9 +304,10 @@
   .rally canvas {
     width: min(100%, calc((95dvh - 92px) * 1.333));
     grid-column: 1;
-    grid-row: 1 / 5;
+    grid-row: 1 / 6;
   }
   .rally .r-status,
+  .rally .r-pad,
   .rally .r-overview,
   .rally .r-guide,
   .rally .r-tools,
@@ -255,6 +315,9 @@
   .rally details {
     grid-column: 2;
     justify-content: center;
+  }
+  .rally .r-pad .virtual-stick--2way-x {
+    width: 112px;
   }
   .rally .r-tools {
     gap: 4px;
@@ -349,6 +412,35 @@
 .br-fixture button {
   cursor: pointer;
   touch-action: manipulation;
+}
+.br-aim-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.br-aim-group button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.br-edit-pad {
+  display: grid;
+  grid-template-columns: repeat(3, 44px);
+  grid-template-areas:
+    ". up ."
+    "left . right"
+    ". down .";
+  gap: 4px;
+  align-items: center;
+  justify-items: stretch;
+}
+.br-edit-pad [data-nudge="up"] { grid-area: up; }
+.br-edit-pad [data-nudge="left"] { grid-area: left; }
+.br-edit-pad [data-nudge="right"] { grid-area: right; }
+.br-edit-pad [data-nudge="down"] { grid-area: down; }
+.br-edit-pad button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px;
 }
 .br-board {
   display: grid;
