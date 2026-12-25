@@ -93,7 +93,7 @@
           "records",
           "resize"
         ],
-        "workflow": ["join", "pointer", "resize", "paste"]
+        "workflow": ["join", "pointer", "resize", "paste", "chat", "records"]
       }
     }
   ],

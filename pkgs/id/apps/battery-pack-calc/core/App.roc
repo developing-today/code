@@ -60,14 +60,31 @@ append_all = |acc, extra, idx| {
 ## shown (any case) drives the same command through the aliases.
 button_row : Model -> Str
 button_row = |model| {
+    spec = spec_for(model)
+    example_fits = spec.cell_v == 370 and spec.cell_ah == 300 and spec.need_s == 4 and spec.need_p == 2
     if model.over {
         "Buttons: [Reset] [Status] [Help]"
     } else if solved_pack(model) {
         "Buttons: [Next] [Status] [Reset] [Help]"
-    } else if model.demo and exact_fit(model) {
-        "Buttons: [Status] [Reset] [Help]"
+    } else if model.demo {
+        ## Example is already loaded (and Next/Hint cannot act on a
+        ## fitting demo), so only live commands are declared.
+        if model.hints < 3 and !exact_fit(model) {
+            "Buttons: [Hint] [Status] [Reset] [Help]"
+        } else {
+            "Buttons: [Status] [Reset] [Help]"
+        }
+    } else if model.hints >= 3 {
+        ## No Hint left; Example too is dead where it would show the
+        ## exact fit, because that reveal is refused once spent.
+        if example_fits {
+            "Buttons: [Status] [Reset] [Help]"
+        } else {
+            "Buttons: [Status] [Reset] [Example] [Help]"
+        }
     } else {
-        "Buttons: [Hint] [Next] [Status] [Reset] [Example] [Help]"
+        ## Next is locked until solved, so it is not declared here.
+        "Buttons: [Hint] [Status] [Reset] [Example] [Help]"
     }
 }
 
@@ -174,14 +191,26 @@ alias_word = |word| {
     }
 }
 
-Model : { cell_v : U64, cell_ah : U64, series : U64, parallel : U64, crate : U64, round : U64, solved : U64, best : U64, hints : U64, tries : U64, banked : U64, demo : Bool, over : Bool, message : Str, ok : Bool }
+Model : { cell_v : U64, cell_ah : U64, series : U64, parallel : U64, crate : U64, round : U64, solved : U64, best : U64, hints : U64, tries : U64, banked : U64, demo : Bool, over : Bool, variant : U64, relief : U64, message : Str, ok : Bool }
 
 title = "Battery Pack Calculator"
 app_id = "battery-pack-calc"
-help = "Use pack <cell V> <cell Ah> <series> <parallel> [C-rate]; also hint (-15 banked pts each), next, status, example (demo only, -15 where it fits), help, reset (restart round, keep banked/hints/attempts), reset all (fresh game)."
+help = "Use pack <cell V> <cell Ah> <series> <parallel> [C-rate]; also hint (-15 banked pts each, 3 max), next, status, example (demo only, full hint debt where it fits), help, reset (restart round, keep banked/hints/attempts; loss grants relief), reset all (fresh game, same variant, hint debt kept)."
 
+## Seed picks one of four target variants; variant 0 (seed 0, 4, ...)
+## is exactly the legacy game, the others shift the required
+## series/parallel counts so memorised pack commands miss.
 init : U64 -> Model
-init = |_seed| { cell_v: 0, cell_ah: 0, series: 0, parallel: 0, crate: 0, round: 1, solved: 0, best: 0, hints: 0, tries: 0, banked: 0, demo: Bool.False, over: Bool.False, message: "Hit the goal with the fewest cells; 6 correct-cell misses lose the round. ${help}", ok: Bool.True }
+init = |seed| {
+    variant = seed % 4
+    {
+        cell_v: 0, cell_ah: 0, series: 0, parallel: 0, crate: 0,
+        round: 1, solved: 0, best: 0, hints: 0, tries: 0, banked: 0,
+        demo: Bool.False, over: Bool.False, variant, relief: 0,
+        message: if variant == 0 { "Hit the goal with the fewest cells; 6 correct-cell misses lose the round. ${help}" } else { "Seed variant ${variant.to_str()}: targets are shifted from the legacy game. Hit the GOAL with the fewest cells. ${help}" },
+        ok: Bool.True,
+    }
+}
 
 ## The worked example is a demo, never a free solve: it sets no best
 ## score, uses no attempt, and cannot be banked with next. Typing the
@@ -198,13 +227,15 @@ example = |model| {
     } else {
         candidate = { ..model, cell_v: 370, cell_ah: 300, series: 4, parallel: 2, crate: 0, demo: Bool.True, ok: Bool.True, message: "" }
         ## Where the demo is the exact fit it is an answer key, so it
-        ## is charged exactly like a hint and refused once hints are
-        ## spent; in rounds it does not fit it stays a free demo.
+        ## is charged the FULL hint debt (all three tiers, less any
+        ## already spent) and refused once hints are spent; in rounds
+        ## it does not fit it stays a free demo.
         if exact_fit(candidate) and model.hints >= 3 {
-            { ..model, ok: Bool.False, message: "Example would show the exact fit and no hints are left - work it out from the goal line." }
+            { ..model, ok: Bool.False, message: "Example would show the exact fit and no hints are left - work it out from the GOAL line." }
         } else if exact_fit(candidate) {
-            charged = { ..candidate, hints: model.hints + 1 }
-            { ..charged, message: "${pack_message(charged)} (-${hint_cost.to_str()} banked pts: example shows the exact fit)" }
+            charged = { ..candidate, hints: 3 }
+            debt = (3 - model.hints) * hint_cost
+            { ..charged, message: "${pack_message(charged)} (-${debt.to_str()} banked pts, full hint debt: example shows the exact fit)" }
         } else {
             { ..candidate, message: pack_message(candidate) }
         }
@@ -215,12 +246,22 @@ example = |model| {
 ## round, solved total, banked points, best score, and crucially
 ## the hints and attempts already spent - otherwise reset would
 ## refund hint costs and refill the miss allowance for free. A
-## lost round can still be solved after reset, but one more miss
-## loses it again. Only "reset all" returns to a fresh game.
+## lost round eases with +2 relief misses per loss (cap +4) while
+## keeping its debt. Only "reset all" returns to a fresh game,
+## and even that keeps the seed variant and any hint debt.
 restart_model : Model -> Model
 restart_model = |model| {
-    restarted = { ..model, cell_v: 0, cell_ah: 0, series: 0, parallel: 0, crate: 0, demo: Bool.False, over: Bool.False, ok: Bool.True, message: "" }
-    { ..restarted, message: "Round ${model.round.to_str()} restarted - solved, banked, hints and attempts kept. ${goal_line(restarted)}" }
+    ## Loss eases: restarting a lost round grants +2 misses of
+    ## relief (capped at +4 per round). Tries and hints are kept,
+    ## so the miss/hint debt still comes off the banked points -
+    ## losing on purpose cannot refund anything.
+    relief = if model.over and model.relief < 4 { model.relief + 2 } else { model.relief }
+    restarted = { ..model, cell_v: 0, cell_ah: 0, series: 0, parallel: 0, crate: 0, demo: Bool.False, over: Bool.False, relief, ok: Bool.True, message: "" }
+    if model.over {
+        { ..restarted, message: "Round ${model.round.to_str()} restarted - loss relief: ${tries_limit(restarted).to_str()} misses now; solved, banked, hint and attempt debt kept. ${goal_line(restarted)}" }
+    } else {
+        { ..restarted, message: "Round ${model.round.to_str()} restarted - solved, banked, hints and attempts kept. ${goal_line(restarted)}" }
+    }
 }
 
 ## Parse a non-negative decimal with at most `places` fraction digits into
@@ -280,8 +321,11 @@ max_tries = 6
 ## Later laps escalate instead of replaying identically for the
 ## same money: from the second lap (12 solved) a round allows
 ## only 4 misses and banks at most 50 points.
+base_tries : Model -> U64
+base_tries = |model| if model.solved >= max_round { 4 } else { max_tries }
+
 tries_limit : Model -> U64
-tries_limit = |model| if model.solved >= max_round { 4 } else { max_tries }
+tries_limit = |model| base_tries(model) + model.relief
 
 hint_cost : U64
 hint_cost = 15
@@ -317,14 +361,30 @@ challenge = |round| {
     }
 }
 
+## Variant offsets on the legacy round spec: 1 = +1S/+1P,
+## 2 = +2S, 3 = +2P. Variant 0 is the legacy spec unchanged.
+spec_for : Model -> { cell_v : U64, cell_ah : U64, need_s : U64, need_p : U64 }
+spec_for = |model| {
+    base = challenge(model.round)
+    if model.variant == 1 {
+        { ..base, need_s: base.need_s + 1, need_p: base.need_p + 1 }
+    } else if model.variant == 2 {
+        { ..base, need_s: base.need_s + 2 }
+    } else if model.variant == 3 {
+        { ..base, need_p: base.need_p + 2 }
+    } else {
+        base
+    }
+}
+
 goal_v : Model -> U64
-goal_v = |model| challenge(model.round).cell_v * challenge(model.round).need_s
+goal_v = |model| spec_for(model).cell_v * spec_for(model).need_s
 
 goal_ah : Model -> U64
-goal_ah = |model| challenge(model.round).cell_ah * challenge(model.round).need_p
+goal_ah = |model| spec_for(model).cell_ah * spec_for(model).need_p
 
 budget_cells : Model -> U64
-budget_cells = |model| challenge(model.round).need_s * challenge(model.round).need_p
+budget_cells = |model| spec_for(model).need_s * spec_for(model).need_p
 
 pack_volts : Model -> U64
 pack_volts = |model| model.cell_v * model.series
@@ -336,7 +396,7 @@ cell_count : Model -> U64
 cell_count = |model| model.series * model.parallel
 
 correct_cell : Model -> Bool
-correct_cell = |model| model.cell_v == challenge(model.round).cell_v and model.cell_ah == challenge(model.round).cell_ah
+correct_cell = |model| model.cell_v == spec_for(model).cell_v and model.cell_ah == spec_for(model).cell_ah
 
 exact_fit : Model -> Bool
 exact_fit = |model| model.series > 0 and correct_cell(model) and pack_volts(model) >= goal_v(model) and pack_amps(model) >= goal_ah(model) and cell_count(model) <= budget_cells(model)
@@ -385,8 +445,8 @@ grade_of = |model| {
 
 goal_line : Model -> Str
 goal_line = |model| {
-    spec = challenge(model.round)
-    "Goal R${model.round.to_str()}/${max_round.to_str()}: >=${fmt_scaled(goal_v(model), 2)} V, >=${fmt_scaled(goal_ah(model), 2)} Ah, ${fmt_scaled(spec.cell_v, 2)} V/${fmt_scaled(spec.cell_ah, 2)} Ah cells, <=${budget_cells(model).to_str()} cells, ${tries_limit(model).to_str()} misses"
+    spec = spec_for(model)
+    "GOAL R${model.round.to_str()}/${max_round.to_str()}: >=${fmt_scaled(goal_v(model), 2)} V, >=${fmt_scaled(goal_ah(model), 2)} Ah, ${fmt_scaled(spec.cell_v, 2)} V/${fmt_scaled(spec.cell_ah, 2)} Ah cells, <=${budget_cells(model).to_str()} cells, ${tries_limit(model).to_str()} misses"
 }
 
 score_line : Model -> Str
@@ -394,7 +454,7 @@ score_line = |model| "Score: ${score_of(model).to_str()}/100 Grade: ${grade_of(m
 
 warning_line : Model -> Str
 warning_line = |model| {
-    spec = challenge(model.round)
+    spec = spec_for(model)
     if model.over {
         "DANGER: GAME OVER - out of attempts. Press [Reset] to retry this round."
     } else if model.demo and exact_fit(model) {
@@ -446,7 +506,7 @@ pack_message = |model| {
 
 solution_command : Model -> Str
 solution_command = |model| {
-    spec = challenge(model.round)
+    spec = spec_for(model)
     "pack ${fmt_scaled(spec.cell_v, 2)} ${fmt_scaled(spec.cell_ah, 2)} ${spec.need_s.to_str()} ${spec.need_p.to_str()}"
 }
 
@@ -456,7 +516,7 @@ solution_command = |model| {
 ## explains itself without burning another hint.
 hint_model : Model -> Model
 hint_model = |model| {
-    spec = challenge(model.round)
+    spec = spec_for(model)
     if model.over {
         { ..model, ok: Bool.False, message: "GAME OVER - press [Reset] to restart round ${model.round.to_str()}; banked points are kept." }
     } else if solved_pack(model) {
@@ -464,7 +524,7 @@ hint_model = |model| {
     } else if model.demo and exact_fit(model) {
         { ..model, ok: Bool.False, message: "That demo already fits - type that pack yourself to solve it." }
     } else if model.hints >= 3 {
-        { ..model, ok: Bool.False, message: "No more hints - the exact command was ${solution_command(model)}." }
+        { ..model, ok: Bool.False, message: "No more hints - all three are spent; use the GOAL and warning lines." }
     } else {
         text = if model.hints == 0 {
             "Hint: series adds volts, parallel adds amp-hours; divide targets by cell."
@@ -503,6 +563,7 @@ next_model = |model| {
             solved: model.solved + 1,
             hints: 0,
             tries: 0,
+            relief: 0,
             banked: model.banked + points,
             demo: Bool.False,
             over: Bool.False,
@@ -527,7 +588,7 @@ apply = |model, words| {
     cmd = Commands.arg(words, 0)
     if cmd == "hint" or cmd == "next" or cmd == "status" {
         if List.len(words) != 1 {
-            { ..model, ok: Bool.False, message: "${cmd} takes no arguments. Just type ${cmd}." }
+            { ..model, ok: Bool.False, message: "ERROR: ${cmd} takes no arguments. Just type ${cmd}." }
         } else if cmd == "hint" {
             hint_model(model)
         } else if cmd == "next" {
@@ -536,40 +597,47 @@ apply = |model, words| {
             { ..model, ok: Bool.True, message: "${goal_line(model)} | ${score_line(model)} | ${warning_line(model)}" }
         }
     } else if cmd == "" {
-        { ..model, ok: Bool.False, message: "Enter a command: pack, hint, next, status, example, help, or reset." }
+        { ..model, ok: Bool.False, message: "ERROR: enter a command: pack, hint, next, status, example, help, or reset." }
     } else if cmd == "reset" {
         ## Bare reset is handled by the dispatcher step; only "reset all"
         ## reaches here, anything else is refused with the fix.
         if List.len(words) == 2 and Commands.arg(words, 1) == "all" {
-            init(0)
+            ## Fresh game, but the seed variant and any hint debt
+            ## survive: hint-then-reset-all cannot refund the reveal.
+            fresh = init(model.variant)
+            if model.hints == 0 {
+                fresh
+            } else {
+                { ..fresh, hints: model.hints, message: "Fresh game on variant ${model.variant.to_str()} - hint debt kept: ${model.hints.to_str()} hint(s) already spent. ${goal_line(fresh)}" }
+            }
         } else {
-            { ..model, ok: Bool.False, message: "reset restarts this round and keeps banked points; reset all starts a fresh game." }
+            { ..model, ok: Bool.False, message: "ERROR: reset restarts this round and keeps banked points; reset all starts a fresh game (hint debt kept)." }
         }
     } else if cmd == "example" or cmd == "help" {
-        { ..model, ok: Bool.False, message: "${cmd} takes no arguments. Just type ${cmd}." }
+        { ..model, ok: Bool.False, message: "ERROR: ${cmd} takes no arguments. Just type ${cmd}." }
     } else if cmd != "pack" {
-        { ..model, ok: Bool.False, message: "Unknown '${cmd}'. Try pack, hint, next, status, example, help, reset." }
+        { ..model, ok: Bool.False, message: "ERROR: unknown '${cmd}'. Try pack, hint, next, status, example, help, reset." }
+    } else if List.len(words) != 5 and List.len(words) != 6 {
+        { ..model, ok: Bool.False, message: "ERROR: try pack <cell V> <cell Ah> <series> <parallel> [C-rate]." }
+    } else if cell_v < 10 or cell_v > 9999 {
+        { ..model, ok: Bool.False, message: "ERROR: enter a cell voltage from 0.10 to 99.99 volts." }
+    } else if cell_ah < 1 or cell_ah > 99999 {
+        { ..model, ok: Bool.False, message: "ERROR: enter a cell capacity from 0.01 to 999.99 amp-hours." }
+    } else if series < 1 or series > 99 or parallel < 1 or parallel > 99 {
+        { ..model, ok: Bool.False, message: "ERROR: choose series and parallel counts from 1 to 99." }
+    } else if List.len(words) == 6 and (crate < 1 or crate > 500) {
+        { ..model, ok: Bool.False, message: "ERROR: enter a discharge rate from 0.1 to 50.0 C." }
     } else if model.over {
         { ..model, ok: Bool.False, message: "GAME OVER - press [Reset] to restart round ${model.round.to_str()}; banked points are kept." }
     } else if solved_pack(model) {
         { ..model, ok: Bool.False, message: "Already solved - press [Next] to bank it, or [Reset] to retry the round." }
-    } else if List.len(words) != 5 and List.len(words) != 6 {
-        { ..model, ok: Bool.False, message: "Try pack <cell V> <cell Ah> <series> <parallel> [C-rate]." }
-    } else if cell_v < 10 or cell_v > 9999 {
-        { ..model, ok: Bool.False, message: "Enter a cell voltage from 0.10 to 99.99 volts." }
-    } else if cell_ah < 1 or cell_ah > 99999 {
-        { ..model, ok: Bool.False, message: "Enter a cell capacity from 0.01 to 999.99 amp-hours." }
-    } else if series < 1 or series > 99 or parallel < 1 or parallel > 99 {
-        { ..model, ok: Bool.False, message: "Choose series and parallel counts from 1 to 99." }
-    } else if List.len(words) == 6 and (crate < 1 or crate > 500) {
-        { ..model, ok: Bool.False, message: "Enter a discharge rate from 0.1 to 50.0 C." }
     } else if !model.demo and model.series > 0 and cell_v == model.cell_v and cell_ah == model.cell_ah and series == model.series and parallel == model.parallel and crate != model.crate {
         ## Same pack, new discharge rate: a calculator update, not
         ## another attempt at the round.
         updated = { ..model, crate, ok: Bool.True, message: "" }
         { ..updated, message: pack_message(updated) }
     } else if !model.demo and model.series > 0 and cell_v == model.cell_v and cell_ah == model.cell_ah and series == model.series and parallel == model.parallel and crate == model.crate {
-        { ..model, ok: Bool.False, message: "Same pack as current - no attempt used. Change series or parallel." }
+        { ..model, ok: Bool.False, message: "ERROR: same pack as current - no attempt used. Change series or parallel." }
     } else {
         candidate = {
             ..model,
@@ -677,7 +745,8 @@ flag_bits = |model| (if model.demo { 1 } else { 0 }) + (if model.over { 2 } else
 ## Snapshot the validated input, never the calculated result. The
 ## legacy pack command stays first and unchanged; challenge state is
 ## an additive " | challenge <round> <solved> <best> <hints> <tries>
-## <banked> <flags>" suffix (flags: 1 = demo pack, 2 = game over),
+## <banked> <flags> <variant> <relief>" suffix (flags: 1 = demo
+## pack, 2 = game over),
 ## or a bare "challenge ..." line when no pack is set yet, and a
 ## final " | msg <ok> <message>" suffix so even hint, refusal and
 ## game-over states restore exactly instead of regaining attempts
@@ -690,7 +759,7 @@ snapshot = |model| {
         ""
     } else {
         flags = flag_bits(model)
-        state = "${model.round.to_str()} ${model.solved.to_str()} ${model.best.to_str()} ${model.hints.to_str()} ${model.tries.to_str()} ${model.banked.to_str()} ${flags.to_str()}"
+        state = "${model.round.to_str()} ${model.solved.to_str()} ${model.best.to_str()} ${model.hints.to_str()} ${model.tries.to_str()} ${model.banked.to_str()} ${flags.to_str()} ${model.variant.to_str()} ${model.relief.to_str()}"
         base = if model.series == 0 {
             "challenge ${state}"
         } else if model.crate > 0 {
@@ -704,7 +773,7 @@ snapshot = |model| {
 }
 
 ## Restore accepts the new suffixed form, the bare challenge form,
-## older 4-field challenge suffixes, and legacy snapshots that are
+## older 4- and 7-field challenge suffixes, and legacy snapshots that are
 ## just a pack command (round 1, best recomputed from that pack, no
 ## attempt charged for replaying it). Corrupt challenge fields -
 ## wrong field count or non-numeric values - and anything else fall
@@ -764,11 +833,12 @@ join_words = |words, idx, out| {
     }
 }
 
-## Exactly the legacy 4 fields or the current 7, all numeric.
+## Exactly the legacy 4 fields, the previous 7, or the current
+## 9 (adding variant and relief), all numeric.
 challenge_words_valid : List(Str), U64 -> Bool
 challenge_words_valid = |words, offset| {
     count = if List.len(words) > offset { List.len(words) - offset } else { 0 }
-    (count == 4 or count == 7) and all_digits_from(words, offset)
+    (count == 4 or count == 7 or count == 9) and all_digits_from(words, offset)
 }
 
 all_digits_from : List(Str), U64 -> Bool
@@ -787,7 +857,8 @@ all_digits_from = |words, idx| {
 ## of 100, banked points lie between the 10-pt floor and the
 ## per-round ceiling (100, then 50 on later laps) for the solved
 ## total, and game over implies the miss allowance was spent.
-## Legacy 4-field suffixes state no tries/banked/flags, so only
+## Legacy 4-field suffixes state no tries/banked/flags/variant/
+## relief (7-field state no variant/relief), so only
 ## the fields they do state are checked.
 challenge_plausible : List(Str), U64 -> Bool
 challenge_plausible = |words, offset| {
@@ -799,10 +870,13 @@ challenge_plausible = |words, offset| {
     tries_raw = whole_num(Commands.arg(words, offset + 4))
     banked_raw = whole_num(Commands.arg(words, offset + 5))
     flags_raw = whole_num(Commands.arg(words, offset + 6))
+    variant_raw = whole_num(Commands.arg(words, offset + 7))
+    relief_raw = whole_num(Commands.arg(words, offset + 8))
     capped_solved = if solved_raw > 9999 { 9999 } else { solved_raw }
     bank_ceiling = if capped_solved <= max_round { capped_solved * 100 } else { max_round * 100 + (capped_solved - max_round) * 50 }
-    limit = if solved_raw >= max_round { 4 } else { max_tries }
-    round_raw >= 1 and round_raw <= max_round and solved_raw <= 9999 and solved_raw % max_round == round_raw - 1 and best_raw <= 100 and (solved_raw == 0 or best_raw == 100) and hints_raw <= 3 and (count == 4 or (tries_raw <= max_tries and banked_raw >= solved_raw * 10 and banked_raw <= bank_ceiling and flags_raw <= 3 and ((flags_raw / 2) % 2 == 0 or tries_raw >= limit)))
+    base_limit = if solved_raw >= max_round { 4 } else { max_tries }
+    limit = base_limit + (if count == 9 { relief_raw } else { 0 })
+    round_raw >= 1 and round_raw <= max_round and solved_raw <= 9999 and solved_raw % max_round == round_raw - 1 and best_raw <= 100 and (solved_raw == 0 or best_raw == 100) and hints_raw <= 3 and (count == 4 or (tries_raw <= max_tries + 4 and banked_raw >= solved_raw * 10 and banked_raw <= bank_ceiling and flags_raw <= 3 and ((flags_raw / 2) % 2 == 0 or tries_raw >= limit))) and (count != 9 or (variant_raw <= 3 and relief_raw <= 4 and relief_raw % 2 == 0 and (relief_raw == 0 or tries_raw >= base_limit)))
 }
 
 ## Apply "<round> <solved> <best> <hints> [<tries> <banked> <flags>]"
@@ -822,6 +896,8 @@ with_state = |model, words, offset| {
     tries_raw = whole_num(Commands.arg(words, offset + 4))
     banked_raw = whole_num(Commands.arg(words, offset + 5))
     flags_raw = whole_num(Commands.arg(words, offset + 6))
+    variant_raw = whole_num(Commands.arg(words, offset + 7))
+    relief_raw = whole_num(Commands.arg(words, offset + 8))
     best_capped = if best_raw > 100 { 100 } else { best_raw }
     {
         ..model,
@@ -833,6 +909,8 @@ with_state = |model, words, offset| {
         banked: if banked_raw > 999999 { 999999 } else { banked_raw },
         demo: model.series > 0 and flags_raw % 2 == 1,
         over: (flags_raw / 2) % 2 == 1,
+        variant: if variant_raw <= 3 { variant_raw } else { 0 },
+        relief: if relief_raw > 4 { 4 } else { relief_raw },
     }
 }
 
@@ -907,14 +985,14 @@ expect canonical("[Reset]") == "reset"
 expect canonical("score") == "status"
 expect canonical("?") == "help"
 expect canonical("BUILD   3.7 3.0 4 2") == "pack 3.7 3.0 4 2"
-expect Str.contains(view(init(0)), "[Hint] [Next] [Status] [Reset] [Example] [Help]")
-expect Str.contains(view(init(0)), "Goal R1/12: >=14.8 V, >=6.0 Ah, 3.7 V/3.0 Ah cells, <=8 cells, 6 misses")
+expect Str.contains(view(init(0)), "[Hint] [Status] [Reset] [Example] [Help]")
+expect Str.contains(view(init(0)), "GOAL R1/12: >=14.8 V, >=6.0 Ah, 3.7 V/3.0 Ah cells, <=8 cells, 6 misses")
 expect Str.contains(view(init(0)), "Score: 0/100 Grade: - Best: 0 Banked: 0 Solved: 0 Hints: 0 Tries: 0/6")
-expect Str.contains(stdio_view(init(0)), "[Hint] [Next] [Status] [Reset] [Example] [Help]")
-expect Str.contains(records(example(init(0))), "Goal R1/12")
+expect Str.contains(stdio_view(init(0)), "[Hint] [Status] [Reset] [Example] [Help]")
+expect Str.contains(records(example(init(0))), "GOAL R1/12")
 expect score_of(example(init(0))) == 100
 expect grade_of(example(init(0))) == "S"
-expect score_line(example(init(0))) == "Score: 100/100 Grade: S Best: 0 Banked: 0 Solved: 0 Hints: 1 Tries: 0/6"
+expect score_line(example(init(0))) == "Score: 100/100 Grade: S Best: 0 Banked: 0 Solved: 0 Hints: 3 Tries: 0/6"
 expect warning_line(example(init(0))) == "Demo pack fits - type it yourself to solve; [Next] will not bank a demo."
 expect warning_line(solve1) == "Exact fit - SOLVED. Press [Next] to bank 100 pts."
 expect score_of(update(init(0), 1, "pack 3.7 3.0 4 1")) == 77
@@ -946,7 +1024,7 @@ expect update(solve1, 1, "next").solved == 1
 expect update(solve1, 1, "next").series == 0
 expect update(solve1, 1, "next").best == 100
 expect update(solve1, 1, "next").banked == 100
-expect Str.contains(view(update(solve1, 1, "next")), "Goal R2/12: >=22.2 V, >=9.0 Ah, 3.7 V/3.0 Ah cells, <=18 cells, 6 misses")
+expect Str.contains(view(update(solve1, 1, "next")), "GOAL R2/12: >=22.2 V, >=9.0 Ah, 3.7 V/3.0 Ah cells, <=18 cells, 6 misses")
 expect score_of(update(update(solve1, 1, "next"), 1, "pack 3.7 3.0 6 3")) == 100
 expect update(update(update(solve1, 1, "next"), 1, "pack 3.7 3.0 6 3"), 1, "next").round == 3
 expect update(update(update(solve1, 1, "next"), 1, "pack 3.7 3.0 6 3"), 1, "next").banked == 200
@@ -964,16 +1042,16 @@ expect update(update(solve1, 1, "next"), 1, "reset all") == init(0)
 expect update(init(0), 1, "?") == update(init(0), 1, "help")
 expect Str.contains(update(solve1, 1, "score").message, "Score: 100/100 Grade: S")
 expect !update(init(0), 1, "frobnicate").ok
-expect Str.contains(update(init(0), 1, "frobnicate").message, "Unknown 'frobnicate'")
+expect Str.contains(update(init(0), 1, "frobnicate").message, "ERROR: unknown 'frobnicate'")
 expect update(example(init(0)), 1, "bogus").cell_v == 370
 expect !update(init(0), 1, "next please").ok
 expect snapshot(init(0)) == ""
-expect snapshot(example(init(0))) == "pack 3.7 3.0 4 2 | challenge 1 0 0 1 0 0 1 | msg 1 4S2P pack of 3.7 V, 3.0 Ah cells. Demo only - type this pack yourself to solve it. (-15 banked pts: example shows the exact fit)"
-expect snapshot(solve1) == "pack 3.7 3.0 4 2 | challenge 1 0 100 0 0 0 0 | msg 1 4S2P pack of 3.7 V, 3.0 Ah cells. SOLVED - press [Next] to bank 100 pts."
+expect snapshot(example(init(0))) == "pack 3.7 3.0 4 2 | challenge 1 0 0 3 0 0 1 0 0 | msg 1 4S2P pack of 3.7 V, 3.0 Ah cells. Demo only - type this pack yourself to solve it. (-45 banked pts, full hint debt: example shows the exact fit)"
+expect snapshot(solve1) == "pack 3.7 3.0 4 2 | challenge 1 0 100 0 0 0 0 0 0 | msg 1 4S2P pack of 3.7 V, 3.0 Ah cells. SOLVED - press [Next] to bank 100 pts."
 expect restore("pack 3.7 3.0 4 2") == solve1
 expect restore("pack 3.7 3.0 4 2") != example(init(0))
 expect restore("pack 3.7 3.0 4 2 10") == update(init(0), 1, "pack 3.7 3.0 4 2 10")
-expect snapshot(update(solve1, 1, "next")) == "challenge 2 1 100 0 0 100 0 | msg 1 Banked 100 pts (total 100). Goal R2/12: >=22.2 V, >=9.0 Ah, 3.7 V/3.0 Ah cells, <=18 cells, 6 misses"
+expect snapshot(update(solve1, 1, "next")) == "challenge 2 1 100 0 0 100 0 0 0 | msg 1 Banked 100 pts (total 100). GOAL R2/12: >=22.2 V, >=9.0 Ah, 3.7 V/3.0 Ah cells, <=18 cells, 6 misses"
 expect restore(snapshot(update(solve1, 1, "next"))) == update(solve1, 1, "next")
 expect restore(snapshot(update(update(solve1, 1, "next"), 1, "pack 3.7 3.0 6 3"))) == update(update(solve1, 1, "next"), 1, "pack 3.7 3.0 6 3")
 expect restore("") == init(0)
@@ -987,8 +1065,8 @@ expect restore("challenge 99 0 0 0").round == 1
 expect !update(example(init(0)), 1, "next").ok
 expect update(example(init(0)), 1, "next").banked == 0
 expect solved_pack(update(example(init(0)), 1, "pack 3.7 3.0 4 2"))
-expect update(example(init(0)), 1, "pack 3.7 3.0 4 2").hints == 1
-expect update(update(example(init(0)), 1, "pack 3.7 3.0 4 2"), 1, "next").banked == 85
+expect update(example(init(0)), 1, "pack 3.7 3.0 4 2").hints == 3
+expect update(update(example(init(0)), 1, "pack 3.7 3.0 4 2"), 1, "next").banked == 55
 expect !update(solve1, 1, "example").ok
 expect !update(solve1, 1, "example").demo
 expect update(update(update(update(init(0), 1, "hint"), 1, "hint"), 1, "hint"), 1, "hint").hints == 3
@@ -1079,7 +1157,7 @@ expect !restore("challenge 1 0 0 0 6 0 0").over
 ## the exact fit, reset preserving spent hints/attempts, harder
 ## later laps, crate-only updates burning no attempt, forged
 ## snapshots refused, and invalid input always answered.
-expect Str.contains(view(init(0)), "Buttons: [Hint] [Next] [Status] [Reset] [Example] [Help]")
+expect Str.contains(view(init(0)), "Buttons: [Hint] [Status] [Reset] [Example] [Help]")
 expect Str.contains(view(solve1), "Buttons: [Next] [Status] [Reset] [Help]")
 expect Str.contains(view(example(init(0))), "Buttons: [Status] [Reset] [Help]")
 expect Str.contains(view(play_packs(init(0), ["pack 3.7 3.0 4 1", "pack 3.7 3.0 3 2", "pack 3.7 3.0 5 2", "pack 3.7 3.0 4 3", "pack 3.7 3.0 3 1", "pack 3.7 3.0 6 2"], 0)), "Buttons: [Reset] [Status] [Help]")
@@ -1087,16 +1165,16 @@ expect update(init(0), 1, "[HINT]") == update(init(0), 1, "hint")
 expect update(solve1, 1, "[NEXT]") == update(solve1, 1, "next")
 expect update(init(0), 1, "[EXAMPLE]") == example(init(0))
 expect update(init(0), 1, "[STATUS]").ok
-expect example(init(0)).hints == 1
+expect example(init(0)).hints == 3
 expect !update(example(init(0)), 1, "example").ok
-expect update(example(init(0)), 1, "example").hints == 1
+expect update(example(init(0)), 1, "example").hints == 3
 expect !update(play_packs(init(0), ["hint", "hint", "hint"], 0), 1, "example").ok
 expect update(play_packs(init(0), ["hint", "hint", "hint"], 0), 1, "example").series == 0
 expect update(update(init(0), 1, "hint"), 1, "reset").hints == 1
 expect update(update(init(0), 1, "pack 3.7 3.0 4 1"), 1, "reset").tries == 1
 expect update(play_packs(init(0), ["pack 3.7 3.0 4 1", "pack 3.7 3.0 3 2", "pack 3.7 3.0 5 2", "pack 3.7 3.0 4 3", "pack 3.7 3.0 3 1", "pack 3.7 3.0 6 2"], 0), 1, "reset").tries == 6
 expect solved_pack(update(update(play_packs(init(0), ["pack 3.7 3.0 4 1", "pack 3.7 3.0 3 2", "pack 3.7 3.0 5 2", "pack 3.7 3.0 4 3", "pack 3.7 3.0 3 1", "pack 3.7 3.0 6 2"], 0), 1, "reset"), 1, "pack 3.7 3.0 4 2"))
-expect update(update(play_packs(init(0), ["pack 3.7 3.0 4 1", "pack 3.7 3.0 3 2", "pack 3.7 3.0 5 2", "pack 3.7 3.0 4 3", "pack 3.7 3.0 3 1", "pack 3.7 3.0 6 2"], 0), 1, "reset"), 1, "pack 3.7 3.0 4 1").over
+expect !update(update(play_packs(init(0), ["pack 3.7 3.0 4 1", "pack 3.7 3.0 3 2", "pack 3.7 3.0 5 2", "pack 3.7 3.0 4 3", "pack 3.7 3.0 3 1", "pack 3.7 3.0 6 2"], 0), 1, "reset"), 1, "pack 3.7 3.0 4 1").over
 expect play_lap(init(0), 24).banked == 1800
 expect play_lap(init(0), 24).solved == 24
 expect Str.contains(play_lap(init(0), 12).message, "Harder lap: 4 misses, 50-pt rounds.")
@@ -1116,3 +1194,45 @@ expect !update(init(0), 1, "reset all please").ok
 expect !update(init(0), 1, "").ok
 expect update(init(0), 1, "pack 3.70 3.00 4 2") == solve1
 expect !update(init(0), 1, "pack .7 3.0 4 2").ok
+
+## Arcade-quarter regressions: seed variants (0 = legacy), no dead
+## Buttons, example/hint reveal debt surviving reset and restore,
+## loss relief easing without refunding debt, junk ERROR
+## zero-change, and forged variant/relief snapshots refused.
+expect init(4) == init(0)
+expect init(5).variant == 1
+expect Str.contains(view(init(1)), "GOAL R1/12: >=18.5 V, >=9.0 Ah, 3.7 V/3.0 Ah cells, <=15 cells, 6 misses")
+expect Str.contains(view(init(2)), "GOAL R1/12: >=22.2 V, >=6.0 Ah, 3.7 V/3.0 Ah cells, <=12 cells, 6 misses")
+expect Str.contains(view(init(3)), "GOAL R1/12: >=14.8 V, >=12.0 Ah, 3.7 V/3.0 Ah cells, <=16 cells, 6 misses")
+expect !solved_pack(update(init(1), 1, "pack 3.7 3.0 4 2"))
+expect update(init(1), 1, "pack 3.7 3.0 4 2").tries == 1
+expect solved_pack(update(init(1), 1, "pack 3.7 3.0 5 3"))
+expect play_lap(init(1), 12).banked == 1200
+expect Str.contains(play_lap(init(3), 12).message, "WIN")
+expect List.all(panel_lines(play_lap(init(1), 11)), |line| Str.count_utf8_bytes(line) <= 78)
+expect restore(snapshot(init(1))) == init(1)
+expect restore(snapshot(update(init(2), 1, "hint"))) == update(init(2), 1, "hint")
+expect restore("pack 3.7 3.0 4 2 | challenge 1 0 100 0 0 0 0") == solve1
+expect restore("challenge 1 0 0 0 0 0 0 9 0") == init(0)
+expect restore("challenge 1 0 0 0 0 0 0 0 2") == init(0)
+expect Str.contains(view(play_packs(init(0), ["hint", "hint", "hint"], 0)), "Buttons: [Status] [Reset] [Help]")
+expect Str.contains(view(example(init(1))), "Buttons: [Hint] [Status] [Reset] [Help]")
+expect example(init(1)).hints == 0
+expect !Str.contains(update(play_packs(init(0), ["hint", "hint", "hint"], 0), 1, "hint").message, "pack 3.7")
+expect update(update(init(0), 1, "hint"), 1, "example").hints == 3
+expect update(play_packs(init(0), ["hint", "hint", "reset all"], 0), 1, "pack 3.7 3.0 4 2").hints == 2
+expect update(play_packs(init(0), ["hint", "hint", "reset all", "pack 3.7 3.0 4 2"], 0), 1, "next").banked == 70
+expect play_packs(init(1), ["hint", "reset all"], 0).variant == 1
+expect play_packs(init(1), ["hint", "reset all"], 0).hints == 1
+expect restore(snapshot(play_packs(init(1), ["hint", "reset all"], 0))) == play_packs(init(1), ["hint", "reset all"], 0)
+expect update(play_packs(init(0), ["pack 3.7 3.0 4 1", "pack 3.7 3.0 3 2", "pack 3.7 3.0 5 2", "pack 3.7 3.0 4 3", "pack 3.7 3.0 3 1", "pack 3.7 3.0 6 2"], 0), 1, "reset").relief == 2
+expect play_packs(init(0), ["pack 3.7 3.0 4 1", "pack 3.7 3.0 3 2", "pack 3.7 3.0 5 2", "pack 3.7 3.0 4 3", "pack 3.7 3.0 3 1", "pack 3.7 3.0 6 2", "reset", "pack 3.7 3.0 4 1", "pack 3.7 3.0 3 2"], 0).over
+expect update(play_packs(init(0), ["pack 3.7 3.0 4 1", "pack 3.7 3.0 3 2", "pack 3.7 3.0 5 2", "pack 3.7 3.0 4 3", "pack 3.7 3.0 3 1", "pack 3.7 3.0 6 2", "reset", "pack 3.7 3.0 4 1", "pack 3.7 3.0 3 2"], 0), 1, "reset").relief == 4
+expect restore(snapshot(update(play_packs(init(0), ["pack 3.7 3.0 4 1", "pack 3.7 3.0 3 2", "pack 3.7 3.0 5 2", "pack 3.7 3.0 4 3", "pack 3.7 3.0 3 1", "pack 3.7 3.0 6 2"], 0), 1, "reset"))) == update(play_packs(init(0), ["pack 3.7 3.0 4 1", "pack 3.7 3.0 3 2", "pack 3.7 3.0 5 2", "pack 3.7 3.0 4 3", "pack 3.7 3.0 3 1", "pack 3.7 3.0 6 2"], 0), 1, "reset")
+expect grade_of(update(init(0), 1, "pack 3.7 3.0 1 1")) == "F"
+expect Str.contains(update(play_packs(init(0), ["hint", "pack 3.7 3.0 4 1"], 0), 1, "bogus").message, "ERROR:")
+expect update(play_packs(init(0), ["hint", "pack 3.7 3.0 4 1"], 0), 1, "bogus").hints == 1
+expect update(play_packs(init(0), ["hint", "pack 3.7 3.0 4 1"], 0), 1, "bogus").tries == 1
+expect update(play_packs(init(0), ["hint", "pack 3.7 3.0 4 1"], 0), 1, "pack 99 99 99 100").series == 4
+expect Str.contains(update(solve1, 1, "pack x").message, "ERROR:")
+expect update(solve1, 1, "pack x").series == 4

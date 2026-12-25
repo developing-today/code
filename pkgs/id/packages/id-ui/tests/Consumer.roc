@@ -1,5 +1,7 @@
 import layout.Layout
 import ui.EmbedSlot
+import ui.FocusRing
+import ui.Viewport
 
 ## Consumer-level examples for the typed embed-slot contract.
 Consumer := {}.{}
@@ -71,3 +73,7 @@ expect EmbedSlot.is_valid({
     caps: [],
     fallback: "",
 })
+
+## FocusRing, Viewport: one public behaviour each, through the package.
+expect FocusRing.current(FocusRing.init([])) == Err(NoFocus)
+expect Viewport.classify_width(360) == Compact

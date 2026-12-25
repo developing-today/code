@@ -10,8 +10,8 @@
   },
   "shared": {
     "toolchain.rust": {
-      "globs": ["rust-toolchain", "rust-toolchain.toml", "pkgs/fleet/rust-toolchain.toml", "pkgs/rust-toolchain/**"],
-      "explain": "Rust toolchain pins affect Rust binaries and crates.",
+      "globs": ["rust-toolchain", "rust-toolchain.toml", "pkgs/fleet/rust-toolchain.toml", "pkgs/rust-toolchain/**", ".cargo/config.toml"],
+      "explain": "Rust toolchain pins and Cargo configuration affect Rust binaries and crates.",
       "affects": "users"
     },
     "nix.flake": {
@@ -2851,7 +2851,11 @@
       "id": "porkbun-dns",
       "kind": "iac",
       "owner": "infra",
-      "paths": ["infra/dns/**"],
+      "paths": [
+        "infra/dns/**",
+        "infra/dns-cutover/**",
+        "doc/2026-12-24T13-11-36Z_plan_cloudflare-cutover-developing-today/supplements/staged-code/**"
+      ],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
@@ -3684,9 +3688,9 @@
       "reason": "PM stack top-level docs and examples."
     },
     {
-      "globs": ["pm-stack/platform/*.test.ts"],
+      "globs": ["pm-stack/platform/*.test.ts", "tests/**"],
       "class": "tests",
-      "reason": "Platform metadata schema tests (non-deployable)."
+      "reason": "Repository guard and platform metadata tests (non-deployable)."
     },
     {
       "globs": [".*", "*", "archive", "documents", "nixpkgs", "packages", "scratch", "script", "sources", "src"],
