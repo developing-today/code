@@ -549,9 +549,9 @@ struct Lexer<'a> {
 }
 
 const OPS: &[&str] = &[
-    "...", "..", "==", "!=", "=>", "->", "<-", "|>", ":=", "<=", ">=", "&&", "||", "//", "??", "(",
-    ")", "{", "}", "[", "]", ",", ":", "|", "=", ".", "+", "-", "*", "/", "%", "<", ">", "!", "&",
-    "^", "?", "\\", "@", "$", ";", "~",
+    "...", "..", "==", "!=", "=>", "->", "<-", "|>", ":=", "::", "<=", ">=", "&&", "||", "//",
+    "??", "(", ")", "{", "}", "[", "]", ",", ":", "|", "=", ".", "+", "-", "*", "/", "%", "<", ">",
+    "!", "&", "^", "?", "\\", "@", "$", ";", "~",
 ];
 
 const fn is_ident_start(c: char) -> bool {
@@ -839,10 +839,34 @@ struct Module {
     /// Nominal type names declared here (they alias the module itself).
     types: BTreeSet<String>,
     defs: BTreeMap<String, Def>,
+    /// Earlier definitions overwritten by a same-name definition in this module
+    /// (retained so reachability never drops edges or capabilities on collisions).
+    shadowed_defs: BTreeMap<String, Vec<Def>>,
     /// Definition names defined or exposed more than once in this module
     /// (duplicate top-level defs, top-level + nominal-member collisions, or
     /// multiple nominal types defining the same member name).
     ambiguous_defs: BTreeSet<String>,
+}
+
+impl Module {
+    fn insert_def(&mut self, def: Def) {
+        let name = def.name.clone();
+        if let Some(prev) = self.defs.insert(name.clone(), def) {
+            self.ambiguous_defs.insert(name.clone());
+            self.shadowed_defs.entry(name).or_default().push(prev);
+        }
+    }
+
+    fn defs_named(&self, name: &str) -> impl Iterator<Item = &Def> {
+        self.defs
+            .get(name)
+            .into_iter()
+            .chain(self.shadowed_defs.get(name).into_iter().flatten())
+    }
+
+    fn has_member_def(&self, name: &str) -> bool {
+        self.defs_named(name).any(|d| d.member)
+    }
 }
 
 fn qname(stem: &str, def: &str) -> String {
@@ -933,14 +957,44 @@ fn split_commas(tokens: &[Token]) -> Vec<&[Token]> {
     parts
 }
 
+/// For a top-level item starting at `i`, return the index of its declaration
+/// operator (`=`, `:`, `:=`, or `::`), skipping any generic parameter list
+/// `(a, ...)` on an uppercase type head. Returns `None` if an uppercase type
+/// head opens `(` without a matching `)`.
+fn top_item_op_idx(tokens: &[Token], i: usize) -> Option<usize> {
+    if ident(tokens.get(i)).is_some_and(|name| is_upper_ident(name) && !name.contains('.'))
+        && op(tokens.get(i + 1), "(")
+    {
+        let mut depth = 0usize;
+        for (j, t) in tokens.iter().enumerate().skip(i + 1) {
+            match t.tok {
+                Tok::Op("(") => depth += 1,
+                Tok::Op(")") => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return Some(j + 1);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    } else {
+        Some(i + 1)
+    }
+}
+
 /// Whether the item starting at `i` (a line-start token) begins a new
 /// definition, annotation, type declaration or import.
 fn starts_item(tokens: &[Token], i: usize) -> bool {
     match ident(tokens.get(i)) {
         Some("import" | "expect") => true,
-        Some(name) if !name.contains('.') => {
-            op(tokens.get(i + 1), "=") || op(tokens.get(i + 1), ":") || op(tokens.get(i + 1), ":=")
-        }
+        Some(name) if !name.contains('.') => top_item_op_idx(tokens, i).is_some_and(|op_idx| {
+            op(tokens.get(op_idx), "=")
+                || op(tokens.get(op_idx), ":")
+                || op(tokens.get(op_idx), ":=")
+                || op(tokens.get(op_idx), "::")
+        }),
         _ => false,
     }
 }
@@ -978,6 +1032,7 @@ fn parse_module(path: &Path, text: &str) -> Result<Module, UsedCapsError> {
         exposed_names: BTreeMap::new(),
         types: BTreeSet::new(),
         defs: BTreeMap::new(),
+        shadowed_defs: BTreeMap::new(),
         ambiguous_defs: BTreeSet::new(),
     };
     let mut i = 0;
@@ -1029,32 +1084,31 @@ fn parse_module(path: &Path, text: &str) -> Result<Module, UsedCapsError> {
             end += 1;
         }
         let item = &tokens[i..end];
-        match (ident(item.first()), item.get(1).map(|t| &t.tok)) {
+        let op_idx = top_item_op_idx(item, 0);
+        let op_tok = op_idx.and_then(|k| item.get(k)).map(|t| &t.tok);
+        match (ident(item.first()), op_tok) {
             (Some("import"), _) => module_import(&mut module, item)?,
-            (Some(name), Some(Tok::Op("="))) if is_lower_ident(name) => {
+            (Some("expect"), _) => {}
+            (Some(name), Some(Tok::Op("="))) if is_lower_ident(name) && !name.contains('.') => {
                 let body = item[2..].to_vec();
-                if module
-                    .defs
-                    .insert(
-                        name.to_owned(),
-                        Def {
-                            name: name.to_owned(),
-                            params: lambda_params(&body),
-                            body,
-                            member: false,
-                        },
-                    )
-                    .is_some()
-                {
-                    module.ambiguous_defs.insert(name.to_owned());
+                module.insert_def(Def {
+                    name: name.to_owned(),
+                    params: lambda_params(&body),
+                    body,
+                    member: false,
+                });
+            }
+            (Some(name), Some(Tok::Op(":=" | "::")))
+                if is_upper_ident(name) && !name.contains('.') =>
+            {
+                module.types.insert(name.to_owned());
+                if let Some(op_idx) = op_idx {
+                    nominal_members(&mut module, item, op_idx, path)?;
                 }
             }
-            (Some(name), Some(Tok::Op(":="))) if is_upper_ident(name) => {
-                module.types.insert(name.to_owned());
-                nominal_members(&mut module, item, path)?;
-            }
-            // Annotations, type aliases and inline tests (never entry points).
-            (Some(_), Some(Tok::Op(":"))) | (Some("expect"), _) => {}
+            // Value annotations and type aliases (never entry points).
+            (Some(name), Some(Tok::Op(":")))
+                if !name.contains('.') && (is_lower_ident(name) || is_upper_ident(name)) => {}
             _ => return Err(unparseable(t, "unrecognised top-level item")),
         }
         i = end;
@@ -1063,11 +1117,16 @@ fn parse_module(path: &Path, text: &str) -> Result<Module, UsedCapsError> {
 }
 
 /// The members of a nominal type's `.{ … }` block.
-fn nominal_members(module: &mut Module, item: &[Token], path: &Path) -> Result<(), UsedCapsError> {
+fn nominal_members(
+    module: &mut Module,
+    item: &[Token],
+    op_idx: usize,
+    path: &Path,
+) -> Result<(), UsedCapsError> {
     // Find `.` `{` at depth 0 after the backing type.
     let mut depth = 0usize;
     let mut open = None;
-    for (k, t) in item.iter().enumerate().skip(2) {
+    for (k, t) in item.iter().enumerate().skip(op_idx + 1) {
         match t.tok {
             Tok::Op("(" | "[" | "{") => {
                 if depth == 0 && k > 0 && op(item.get(k - 1), ".") && t.tok == Tok::Op("{") {
@@ -1084,6 +1143,12 @@ fn nominal_members(module: &mut Module, item: &[Token], path: &Path) -> Result<(
         return Ok(());
     };
     let close = close_of(item, open) - 1;
+    if close <= open || !op(item.get(close), "}") {
+        return Err(UsedCapsError::Unparseable {
+            file: path.to_path_buf(),
+            detail: format!("line {}: unterminated type block", item[open].line),
+        });
+    }
     let block = &item[open + 1..close];
     let Some(first) = block.first() else {
         return Ok(());
@@ -1117,21 +1182,12 @@ fn nominal_members(module: &mut Module, item: &[Token], path: &Path) -> Result<(
             && is_lower_ident(name)
         {
             let body = member[2..].to_vec();
-            if module
-                .defs
-                .insert(
-                    name.to_owned(),
-                    Def {
-                        name: name.to_owned(),
-                        params: lambda_params(&body),
-                        body,
-                        member: true,
-                    },
-                )
-                .is_some()
-            {
-                module.ambiguous_defs.insert(name.to_owned());
-            }
+            module.insert_def(Def {
+                name: name.to_owned(),
+                params: lambda_params(&body),
+                body,
+                member: true,
+            });
         }
         k = end;
     }
@@ -1151,22 +1207,25 @@ fn module_import(module: &mut Module, item: &[Token]) -> Result<(), UsedCapsErro
     } else {
         target.rsplit('.').next().unwrap_or(target).to_owned()
     };
-    module.imports.insert(alias, PathBuf::from(target));
     if let Some(k) = item.iter().position(|t| ident(Some(t)) == Some("exposing"))
         && op(item.get(k + 1), "[")
     {
         let end = close_of(item, k + 1);
-        for t in &item[k + 2..end.saturating_sub(1)] {
-            if let Tok::Ident(name) = &t.tok
-                && module
-                    .exposed_names
-                    .insert(name.clone(), PathBuf::from(target))
-                    .is_some()
-            {
-                module.ambiguous_defs.insert(name.clone());
+        let close = end.saturating_sub(1);
+        if close > k + 1 {
+            for t in &item[k + 2..close] {
+                if let Tok::Ident(name) = &t.tok
+                    && module
+                        .exposed_names
+                        .insert(name.clone(), PathBuf::from(&alias))
+                        .is_some()
+                {
+                    module.ambiguous_defs.insert(name.clone());
+                }
             }
         }
     }
+    module.imports.insert(alias, PathBuf::from(target));
     Ok(())
 }
 
@@ -1324,9 +1383,8 @@ fn load_closure(sources: &dyn RocSources, entry: &Path) -> Result<Closure, UsedC
             resolved.insert(alias, target);
         }
         for (name, raw) in std::mem::take(&mut module.exposed_names) {
-            let raw = raw.to_string_lossy().into_owned();
-            let alias = raw.rsplit('.').next().unwrap_or_default();
-            if let Some(target) = resolved.get(alias) {
+            let alias = raw.to_string_lossy();
+            if let Some(target) = resolved.get(alias.as_ref()) {
                 module.exposed_names.insert(name, target.clone());
             }
         }
@@ -1355,11 +1413,13 @@ impl<'c> Scanner<'c> {
     fn new(closure: &'c Closure) -> Self {
         let mut members: BTreeMap<String, Vec<Node>> = BTreeMap::new();
         for (m, module) in closure.modules.iter().enumerate() {
-            for def in module.defs.values().filter(|d| d.member) {
-                members
-                    .entry(def.name.clone())
-                    .or_default()
-                    .push((m, def.name.clone()));
+            for name in module.defs.keys() {
+                if module.has_member_def(name) {
+                    members
+                        .entry(name.clone())
+                        .or_default()
+                        .push((m, name.clone()));
+                }
             }
         }
         Self { closure, members }
@@ -1415,10 +1475,7 @@ impl<'c> Scanner<'c> {
 
     fn facts(&self, node: &Node) -> Result<Facts, UsedCapsError> {
         let module = &self.closure.modules[node.0];
-        let def = &module.defs[&node.1];
         let label = self.label(node);
-        let body = &def.body;
-        let own_cap_param = def.params.iter().any(|p| p == "cap");
         let mut facts = Facts::default();
         let unresolved = |reference: String| UsedCapsError::UnresolvedReference {
             definition: label.clone(),
@@ -1435,87 +1492,115 @@ impl<'c> Scanner<'c> {
                 })
             }
         };
-        // A capability-position expression: a literal, a forwarded `cap`
-        // parameter, or a computed name (R4).
-        let cap_expr = |expr: &[Token]| -> Option<Option<String>> {
-            let inner = match expr {
-                [f, open, rest @ .., close]
-                    if ident(Some(f)).is_some_and(|f| f.ends_with(".String"))
-                        && open.tok == Tok::Op("(")
-                        && close.tok == Tok::Op(")") =>
-                {
-                    rest
-                }
-                other => other,
-            };
-            match inner {
-                [
-                    Token {
-                        tok: Tok::Str(Some(s)),
-                        ..
-                    },
-                ] if !s.contains(INTERPOLATION_MARKER) => Some(Some(s.clone())),
-                [one] if own_cap_param && ident(Some(one)) == Some("cap") => Some(None),
-                _ => None,
-            }
-        };
 
-        for (k, t) in body.iter().enumerate() {
-            match &t.tok {
-                Tok::Ident(name) => {
-                    // A record label or local annotation is not a reference.
-                    if !name.contains('.') && op(body.get(k + 1), ":") {
-                        continue;
+        for def in module.defs_named(&node.1) {
+            let body = &def.body;
+            let own_cap_param = def.params.iter().any(|p| p == "cap");
+            // A capability-position expression: a literal, a forwarded `cap`
+            // parameter, or a computed name (R4).
+            let cap_expr = |expr: &[Token]| -> Option<Option<String>> {
+                let inner = match expr {
+                    [f, open, rest @ .., close]
+                        if ident(Some(f)).is_some_and(|f| f.ends_with(".String"))
+                            && open.tok == Tok::Op("(")
+                            && close.tok == Tok::Op(")") =>
+                    {
+                        rest
                     }
-                    let applied = op(body.get(k + 1), "(");
-                    let head_lower = is_lower_ident(name);
-                    if head_lower && applied && name.contains('.') {
-                        let method = name.rsplit('.').next().unwrap_or_default();
-                        self.method_edges(method, &mut facts);
-                    }
-                    let Some(target) = self.resolve(node.0, name).map_err(unresolved)? else {
-                        continue;
-                    };
-                    // (a): literals passed where the callee takes `cap`.
-                    if applied && !(head_lower && name.contains('.')) {
-                        let callee = &self.closure.modules[target.0].defs[&target.1];
-                        if callee.params.iter().any(|p| p == "cap") {
+                    other => other,
+                };
+                match inner {
+                    [
+                        Token {
+                            tok: Tok::Str(Some(s)),
+                            ..
+                        },
+                    ] if !s.contains(INTERPOLATION_MARKER) => Some(Some(s.clone())),
+                    [one] if own_cap_param && ident(Some(one)) == Some("cap") => Some(None),
+                    _ => None,
+                }
+            };
+
+            for (k, t) in body.iter().enumerate() {
+                match &t.tok {
+                    Tok::Ident(name) => {
+                        // A record label or local annotation is not a reference.
+                        if !name.contains('.') && op(body.get(k + 1), ":") {
+                            continue;
+                        }
+                        let applied = op(body.get(k + 1), "(");
+                        let head_lower = is_lower_ident(name);
+                        if head_lower && applied && name.contains('.') {
+                            let method = name.rsplit('.').next().unwrap_or_default();
+                            self.method_edges(method, &mut facts);
+                        }
+                        let Some(target) = self.resolve(node.0, name).map_err(unresolved)? else {
+                            continue;
+                        };
+                        let mut targets = vec![target];
+                        if !name.contains('.')
+                            && let Some(path) = module.exposed_names.get(name)
+                            && let Some(&exp_mod) = self.closure.by_path.get(path)
+                            && self.closure.modules[exp_mod].defs.contains_key(name)
+                        {
+                            let exp_target = (exp_mod, name.to_owned());
+                            if exp_target != targets[0] {
+                                targets.push(exp_target);
+                            }
+                        }
+                        // (a): literals passed where the callee takes `cap`.
+                        if applied
+                            && !(head_lower && name.contains('.'))
+                            && targets.iter().any(|t_node| {
+                                self.closure.modules[t_node.0]
+                                    .defs_named(&t_node.1)
+                                    .any(|c| c.params.iter().any(|p| p == "cap"))
+                            })
+                        {
                             let end = close_of(body, k + 1);
                             let args = split_commas(&body[k + 2..end - 1]);
-                            for (idx, arg) in args.iter().enumerate() {
-                                if callee.params.get(idx).map(String::as_str) != Some("cap") {
-                                    continue;
-                                }
-                                match cap_expr(arg) {
-                                    Some(Some(lit)) => use_name(&mut facts, lit)?,
-                                    Some(None) => {}
-                                    None if self.is_numeric_cap_arg(node.0, def, arg) => {}
-                                    None => facts.dynamic = true,
+                            for t_node in &targets {
+                                for callee in self.closure.modules[t_node.0].defs_named(&t_node.1) {
+                                    if !callee.params.iter().any(|p| p == "cap") {
+                                        continue;
+                                    }
+                                    for (idx, arg) in args.iter().enumerate() {
+                                        if callee.params.get(idx).map(String::as_str) != Some("cap")
+                                        {
+                                            continue;
+                                        }
+                                        match cap_expr(arg) {
+                                            Some(Some(lit)) => use_name(&mut facts, lit)?,
+                                            Some(None) => {}
+                                            None if self.is_numeric_cap_arg(node.0, def, arg) => {}
+                                            None => facts.dynamic = true,
+                                        }
+                                    }
                                 }
                             }
                         }
+                        facts.edges.extend(targets);
                     }
-                    facts.edges.insert(target);
+                    Tok::DotIdent(method) if op(body.get(k + 1), "(") => {
+                        self.method_edges(method, &mut facts);
+                    }
+                    Tok::Op("{") => {
+                        let end = close_of(body, k);
+                        Self::document_entry(
+                            &body[k + 1..end - 1],
+                            &cap_expr,
+                            &mut facts,
+                            &mut use_name,
+                        )?;
+                    }
+                    Tok::Str(Some(text)) => {
+                        Self::serialized_document(text, &mut facts, &mut use_name)?;
+                    }
+                    Tok::InterpolatedStr(text) => {
+                        Self::serialized_document(text, &mut facts, &mut use_name)?;
+                    }
+                    _ => {}
                 }
-                Tok::DotIdent(method) if op(body.get(k + 1), "(") => {
-                    self.method_edges(method, &mut facts);
-                }
-                Tok::Op("{") => {
-                    let end = close_of(body, k);
-                    Self::document_entry(
-                        &body[k + 1..end - 1],
-                        &cap_expr,
-                        &mut facts,
-                        &mut use_name,
-                    )?;
-                }
-                Tok::Str(Some(text)) => {
-                    Self::serialized_document(text, &mut facts, &mut use_name)?;
-                }
-                Tok::InterpolatedStr(text) => {
-                    Self::serialized_document(text, &mut facts, &mut use_name)?;
-                }
-                _ => {}
             }
         }
         Ok(facts)
@@ -1553,6 +1638,10 @@ impl<'c> Scanner<'c> {
                     if target.ambiguous_defs.contains(&def_name)
                         || target.types.contains(head)
                         || target.types.contains(&target.stem)
+                        || (m != caller_mod
+                            && (target.kind.as_deref() != Some("module")
+                                || target.exposed_names.contains_key(&def_name)
+                                || !header_exposes(&target.header).contains(&def_name)))
                     {
                         return false;
                     }
@@ -1574,7 +1663,13 @@ impl<'c> Scanner<'c> {
                         return false;
                     }
                     let target = &self.closure.modules[m];
-                    if target.ambiguous_defs.contains(&def_name) {
+                    if target.ambiguous_defs.contains(&def_name)
+                        || (m != caller_mod
+                            && (target.kind.as_deref() != Some("module")
+                                || target.types.contains(&target.stem)
+                                || target.exposed_names.contains_key(&def_name)
+                                || !header_exposes(&target.header).contains(&def_name)))
+                    {
                         return false;
                     }
                     let d = &target.defs[&def_name];
@@ -1717,6 +1812,7 @@ fn is_roc_keyword(ident: &str) -> bool {
     matches!(
         ident,
         "for"
+            | "while"
             | "if"
             | "else"
             | "match"
@@ -1773,9 +1869,8 @@ fn all_occurrences_are_safe_uses(def: &Def, name: &str) -> bool {
         }
 
         // (A) Direct argument of a non-keyword lowercase-ending function call.
-        let safe_call_arg = matches!(prev, Tok::Op("(" | ","))
-            && matches!(next, Tok::Op("," | ")"))
-            && {
+        let safe_call_arg =
+            matches!(prev, Tok::Op("(" | ",")) && matches!(next, Tok::Op("," | ")")) && {
                 let mut depth = 0isize;
                 let mut j = idx;
                 let mut open_idx = None;
@@ -1815,8 +1910,11 @@ fn all_occurrences_are_safe_uses(def: &Def, name: &str) -> bool {
                         let callee_tok = &body[open - 1];
                         let close_idx = close_of(body, open);
                         let close_is_binding = body.get(close_idx).is_some_and(|t| {
-                            matches!(&t.tok, Tok::Op("="))
-                                || matches!(&t.tok, Tok::Ident(id) if matches!(id.as_str(), "in" | "as"))
+                            matches!(&t.tok, Tok::Op("=" | "=>" | "->" | "|" | ":"))
+                                || matches!(
+                                    &t.tok,
+                                    Tok::Ident(id) if matches!(id.as_str(), "in" | "as" | "if")
+                                )
                         });
                         matches!(
                             &callee_tok.tok,
@@ -1896,12 +1994,16 @@ fn declared_entry_points(
                     app.path.display()
                 )));
             }
-            let program = app.defs.get(&value).ok_or_else(|| {
-                UsedCapsError::EntryPoints(format!(
-                    "{} has no {value} definition",
-                    app.path.display()
-                ))
-            })?;
+            let program = app
+                .defs_named(&value)
+                .find(|d| !d.member)
+                .or_else(|| app.defs.get(&value))
+                .ok_or_else(|| {
+                    UsedCapsError::EntryPoints(format!(
+                        "{} has no {value} definition",
+                        app.path.display()
+                    ))
+                })?;
             // The program record may be written inline, or the app may
             // re-export a package module's record with one reference
             // (`program = Game.program` — the starter apps' shape, whose
@@ -1996,9 +2098,11 @@ fn declared_entry_points(
                         })?;
                 // A type module exposes its nominal type's members; its
                 // top-level definitions are private to it.
-                for def in closure.modules[m].defs.values().filter(|d| d.member) {
-                    let node = (m, def.name.clone());
-                    out.insert(scanner.label(&node), node);
+                for name in closure.modules[m].defs.keys() {
+                    if closure.modules[m].has_member_def(name) {
+                        let node = (m, name.clone());
+                        out.insert(scanner.label(&node), node);
+                    }
                 }
             }
         }
@@ -2595,6 +2699,196 @@ Cap := { next : U64 }.{
             )
             .unwrap(),
         );
+    }
+
+    #[test]
+    fn opaque_generic_headerless_and_aliased_exposing_modules_fail_closed_and_keep_edges() {
+        let assert_fails_closed = |label: &str, used: UsedCaps| {
+            assert!(
+                used.used().contains(UNKNOWN_CAP_USAGE_KEY),
+                "{label}: expected <unknown> in used caps, got {:?}",
+                used.used()
+            );
+            assert!(!used.certified(), "{label}: expected certified == false");
+        };
+
+        // GAP 1: Opaque nominal type `Other :: [A].{ hint_cap = pick_other(0) }` + private `hint_cap = 3`
+        // across qualified `Other.hint_cap`, aliased `O.hint_cap`, and `import Other exposing [hint_cap]`.
+        let opaque_other = "Other :: [A].{\n\thint_cap : Str\n\thint_cap = pick_other(0)\n}\n\npick_other : U64 -> Str\npick_other = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n\nhint_cap : U64\nhint_cap = 3\n";
+        for (label, import_stmt, arg_expr) in [
+            ("gap1_opaque_qualified", "import Other", "Other.hint_cap"),
+            ("gap1_opaque_aliased", "import Other as O", "O.hint_cap"),
+            (
+                "gap1_opaque_exposing",
+                "import Other exposing [hint_cap]",
+                "hint_cap",
+            ),
+        ] {
+            let mut sources = tree(&format!(
+                "{import_stmt}\n\n{}",
+                app(&format!(
+                    "init = |_seed| Cap.issue(Cap.empty, {arg_expr})\n"
+                ))
+            ));
+            sources.insert(PathBuf::from("/fx/app/Other.roc"), opaque_other.to_owned());
+            assert_fails_closed(
+                label,
+                derive_used_caps(&sources, Path::new("/fx/app/main.roc"), None).unwrap(),
+            );
+        }
+
+        // GAP 1 (static capability): static cap inside same-module opaque nominal type `Real :: [A].{ ... }`,
+        // plus cross-module opaque nominal type whose member shares a name with a private top-level decoy.
+        let opaque_static = scan(
+            "Real :: [A].{\n\tdo_chat = |id| Cap.chat_request(id)\n}\n\ninit = |_seed| Real.do_chat(\"r0\")\n",
+        )
+        .unwrap();
+        assert_eq!(opaque_static.used(), &names(&["chat.say"]));
+        assert!(opaque_static.certified());
+
+        {
+            let mut sources = tree(&format!(
+                "import Other\n\n{}",
+                app("init = |_seed| Other.do_chat(\"r0\")\n")
+            ));
+            sources.insert(
+                PathBuf::from("/fx/app/Other.roc"),
+                "import pf.Cap\n\nOther :: [A].{\n\tdo_chat = |id| Cap.chat_request(id)\n}\n\ndo_chat = |_id| \"\"\n"
+                    .to_owned(),
+            );
+            let used = derive_used_caps(&sources, Path::new("/fx/app/main.roc"), None).unwrap();
+            assert_eq!(used.used(), &names(&["chat.say"]));
+            assert!(used.certified());
+        }
+
+        // GAP 2: Generic nominal type `Other(a) := ...` and `Other(a) :: ...` preceded by `Dummy : U64`
+        // + private `hint_cap = 3`, across qualified, aliased, and `exposing`.
+        for (op_label, op_sym) in [("nominal", ":="), ("opaque", "::")] {
+            let generic_other = format!(
+                "Dummy : U64\n\nOther(a) {op_sym} [A(a)].{{\n\thint_cap : Str\n\thint_cap = pick_other(0)\n}}\n\npick_other : U64 -> Str\npick_other = |n| if n == 0 {{ \"chat.say\" }} else {{ \"time.now\" }}\n\nhint_cap : U64\nhint_cap = 3\n"
+            );
+            for (form, import_stmt, arg_expr) in [
+                ("qualified", "import Other", "Other.hint_cap"),
+                ("aliased", "import Other as O", "O.hint_cap"),
+                ("exposing", "import Other exposing [hint_cap]", "hint_cap"),
+            ] {
+                let mut sources = tree(&format!(
+                    "{import_stmt}\n\n{}",
+                    app(&format!(
+                        "init = |_seed| Cap.issue(Cap.empty, {arg_expr})\n"
+                    ))
+                ));
+                sources.insert(PathBuf::from("/fx/app/Other.roc"), generic_other.clone());
+                assert_fails_closed(
+                    &format!("gap2_generic_{op_label}_{form}"),
+                    derive_used_caps(&sources, Path::new("/fx/app/main.roc"), None).unwrap(),
+                );
+            }
+        }
+
+        // GAP 2 (static capability): generic nominal type after a type alias keeps static cap edge.
+        let generic_static = scan(
+            "Dummy : U64\n\nReal(a) := [A(a)].{\n\tdo_chat = |id| Cap.chat_request(id)\n}\n\ninit = |_seed| Real.do_chat(\"r0\")\n",
+        )
+        .unwrap();
+        assert_eq!(generic_static.used(), &names(&["chat.say"]));
+        assert!(generic_static.certified());
+
+        // GAP 3: Headerless module without `module [...]` header cannot exempt private top-level
+        // `hint_cap = 3` via `import Other exposing [hint_cap]` or `Other.hint_cap`.
+        let headerless_other = "hint_cap : U64\nhint_cap = 3\n";
+        for (label, import_stmt, arg_expr) in [
+            (
+                "gap3_headerless_exposing",
+                "import Other exposing [hint_cap]",
+                "hint_cap",
+            ),
+            (
+                "gap3_headerless_qualified",
+                "import Other",
+                "Other.hint_cap",
+            ),
+        ] {
+            let mut sources = tree(&format!(
+                "{import_stmt}\n\n{}",
+                app(&format!(
+                    "init = |seed| clamp_u64(seed, {arg_expr})\n\nclamp_u64 = |n, cap| if n > cap {{ cap }} else {{ n }}\n"
+                ))
+            ));
+            sources.insert(
+                PathBuf::from("/fx/app/Other.roc"),
+                headerless_other.to_owned(),
+            );
+            assert_fails_closed(
+                label,
+                derive_used_caps(&sources, Path::new("/fx/app/main.roc"), None).unwrap(),
+            );
+        }
+
+        // GAP 3 positive control: explicit `module [hint_cap]` certifies across both `exposing` and `as ... exposing`.
+        for import_stmt in [
+            "import Consts exposing [hint_cap]",
+            "import Consts as C exposing [hint_cap]",
+        ] {
+            let mut sources = tree(&format!(
+                "{import_stmt}\n\n{}",
+                app(
+                    "init = |seed| clamp_u64(seed, hint_cap)\n\nclamp_u64 = |n, cap| if n > cap { cap } else { n }\n"
+                )
+            ));
+            sources.insert(
+                PathBuf::from("/fx/app/Consts.roc"),
+                "module [hint_cap]\n\nhint_cap : U64\nhint_cap = 3\n".to_owned(),
+            );
+            let used = derive_used_caps(&sources, Path::new("/fx/app/main.roc"), None).unwrap();
+            assert!(used.used().is_empty(), "{import_stmt}: {:?}", used.used());
+            assert!(used.certified(), "{import_stmt}: expected certified");
+        }
+
+        // GAP 4: `import Secret as S exposing [do_chat]` preserves static `"chat.say"` edge,
+        // even alongside a local decoy nominal member, and dynamic exposed imports still fail closed.
+        {
+            let mut sources = tree(&format!(
+                "import Secret as S exposing [do_chat]\n\n{}",
+                app(
+                    "Decoy := [B].{\n\tdo_chat = |_id| \"\"\n}\n\ninit = |_seed| do_chat(\"r0\")\n"
+                )
+            ));
+            sources.insert(
+                PathBuf::from("/fx/app/Secret.roc"),
+                "module [do_chat]\n\nimport pf.Cap\n\ndo_chat = |id| Cap.chat_request(id)\n"
+                    .to_owned(),
+            );
+            let used = derive_used_caps(&sources, Path::new("/fx/app/main.roc"), None).unwrap();
+            assert_eq!(used.used(), &names(&["chat.say"]));
+            assert!(used.certified());
+        }
+        {
+            let mut sources = tree(&format!(
+                "import Secret as S exposing [hint_cap]\n\n{}",
+                app("init = |_seed| Cap.issue(Cap.empty, hint_cap)\n")
+            ));
+            sources.insert(
+                PathBuf::from("/fx/app/Secret.roc"),
+                "module [hint_cap]\n\npick_other = |n| if n == 0 { \"chat.say\" } else { \"time.now\" }\n\nhint_cap = pick_other(0)\n"
+                    .to_owned(),
+            );
+            assert_fails_closed(
+                "gap4_aliased_exposing_dynamic",
+                derive_used_caps(&sources, Path::new("/fx/app/main.roc"), None).unwrap(),
+            );
+        }
+
+        // Malformed unclosed `(` in generic type head and unterminated `.{` block fail closed without panicking.
+        assert!(matches!(
+            parse_module(Path::new("/fx/app/Broken.roc"), "Broken(a := [A]\n"),
+            Err(UsedCapsError::Unparseable { .. })
+        ));
+        assert!(matches!(
+            parse_module(Path::new("/fx/app/Broken.roc"), "Broken := [A].{\n"),
+            Err(UsedCapsError::Unparseable { .. })
+        ));
+        assert!(scan("Broken(a := [A]\n\ninit = |_seed| 0\n").is_err());
     }
 
     #[test]
