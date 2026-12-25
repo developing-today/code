@@ -145,7 +145,7 @@ max_cloak_charges : U64
 max_cloak_charges = 2
 
 max_command_log : U64
-max_command_log = 240
+max_command_log = 2000
 
 max_event_log : U64
 max_event_log = 24
@@ -451,6 +451,7 @@ load_vault_into_model = |m, idx, bp| {
         ..m,
         mode: Breach,
         run_state: Active,
+        phase: "in_progress",
         vault_index: idx,
         vault_name: bp.name,
         vault_slug: bp.slug,
@@ -797,6 +798,10 @@ update = |m, _pid, raw| {
             }
             Err(_) => { ..m, notice: "Usage: seed <non-negative integer>" }
         }
+    } else if List.len(m.command_log) >= max_command_log {
+        # Never execute a command the snapshot tape cannot record: replay
+        # would silently restore an earlier state.
+        { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'reset' or 'seed <n>' for a new tape." }
     } else {
         next = dispatch(m, cmd)
         record_cmd(next, cmd)
@@ -968,7 +973,6 @@ cmd_pulse = |m| {
         if m2.run_state == Active {
             {
                 ..m2,
-                score: m2.score + 5,
                 events: append_event(m2.events, "Pulse FOV r=6 (${m2.last_fov_cost.to_str()} rays)."),
                 notice: "Pulse r=6: ${m2.visible_count.to_str()} visible, ${m2.last_fov_cost.to_str()} rays.",
             }
@@ -1050,10 +1054,12 @@ cmd_hack = |m| {
         # Priority 1: Core Vault (V)
         match find_adjacent_tile(m.tiles, m.disabled_nodes, m.player_x, m.player_y, Core) {
             Ok((cx, cy)) => {
-                bonus = 100 + m.trace_left * 10
+                already_cleared = List.any(m.cleared_slugs, |cs| cs == m.vault_slug)
+                bonus = if already_cleared { 0 } else { 100 + m.trace_left * 10 }
                 next_turn = m.turn + 1
                 next_cleared_slugs = mark_vault_cleared(m.cleared_slugs, m.vault_slug)
-                next_cleared_count = List.len(next_cleared_slugs)
+                next_cleared_count = List.len(List.keep_if(next_cleared_slugs, |cs|
+                    List.any(["cold-node", "mirror-gate", "ghost-ring", "citadel-core"], |ps| ps == cs)))
                 preset_cleared_all = List.all(["cold-node", "mirror-gate", "ghost-ring", "citadel-core"], |s|
                     List.any(next_cleared_slugs, |cs| cs == s))
                 next_phase = if preset_cleared_all { "won" } else { "in_progress" }
@@ -1357,17 +1363,22 @@ cmd_build_publish = |m| {
                 tiles: m.build_tiles,
                 ices: m.build_ices,
             }
+            changed = !m.custom_published or bp.tiles != m.custom_vault.tiles or bp.ices != m.custom_vault.ices or bp.max_trace != m.custom_vault.max_trace
             {
                 ..m,
                 custom_vault: bp,
                 custom_published: Bool.True,
-                vaults_published: m.vaults_published + 1,
+                vaults_published: if changed { m.vaults_published + 1 } else { m.vaults_published },
                 valid_vault: Bool.True,
                 valid_path_len: check.path_len,
                 valid_reason: check.reason,
-                score: m.score + 40,
+                score: if changed { m.score + 40 } else { m.score },
                 events: append_event(m.events, "Published custom vault (${check.path_len.to_str()} steps)."),
-                notice: "PUBLISHED! ${check.reason}. Type 'custom' to breach.",
+                notice: if changed {
+                    "PUBLISHED! ${check.reason}. Type 'custom' to breach."
+                } else {
+                    "Already published unchanged (no bonus). Edit tiles, then publish."
+                },
             }
         }
     }
@@ -2055,4 +2066,26 @@ expect {
     List.all(views, |v| no_escape_bytes(v) and all_lines_fit(v, 78)) and
         layout(s0, 80, 24) == view(s0) and
         Str.contains(wants(s0), "\"v\":1")
+}
+
+# 35. Quarter-test regressions: publish/re-clear cannot farm score, phase
+# resets on vault load, cleared count is preset-only, tape-full refuses.
+expect {
+    s0 = init(0)
+    pub1 = play(s0, ["mode build", "publish"])
+    pub2 = update(pub1, 1, "publish")
+    pub1.score == 40 and pub2.score == 40 and pub2.vaults_published == 1
+}
+expect {
+    s0 = init(0)
+    busted = play(s0, List.repeat("wait", 25))
+    nxt = update(busted, 1, "next")
+    busted.phase == "busted" and nxt.phase == "in_progress" and nxt.run_state == Active
+}
+expect {
+    s0 = init(0)
+    full = { ..s0, command_log: List.repeat("wait", max_command_log) }
+    refused = update(full, 1, "d")
+    refused.player_x == full.player_x and Str.contains(refused.notice, "tape full") and
+        same_model(restore(snapshot(full)), restore(snapshot(refused)))
 }

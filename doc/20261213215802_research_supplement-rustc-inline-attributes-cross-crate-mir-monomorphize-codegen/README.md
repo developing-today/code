@@ -39,3 +39,8 @@ This supplement synthesizes `rustc` inline attribute semantics, cross-crate MIR 
 - [Code Generation Attributes -- The Rust Reference](https://doc.rust-lang.org/reference/attributes/codegen.html)
 - [`rustc_passes::reachable` -- Rustc Dev / Nightly Docs](https://doc.rust-lang.org/beta/nightly-rustc/rustc_passes/reachable/index.html)
 - [`rustc_monomorphize::collector` -- Rustc Dev / Nightly Docs](https://doc.rust-lang.org/beta/nightly-rustc/rustc_monomorphize/collector/index.html)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Missing hot-path inlining across workspace crates without LTO | Small monomorphic helper functions in library crates omit `#[inline]`, preventing MIR export | Mark small, frequently called cross-crate getters/wrappers `#[inline]` (prefer plain `#[inline]` over `#[inline(always)]`) |
+| Compile-time & binary bloat from indiscriminate `#[inline]` | Exporting MIR for large functions causes every downstream caller CGU to re-codegen them | Reserve `#[inline]` for small hot functions; use `#[inline(never)]` on cold error-formatting paths to shrink hot callers |
+| Misplaced `#[inline]` on trait declarations expecting impls to inherit it | Trait-level `#[inline]` only affects the default method body, never concrete `impl` overrides | Place `#[inline]` directly on the concrete `impl` method bodies where cross-crate inlining is desired |

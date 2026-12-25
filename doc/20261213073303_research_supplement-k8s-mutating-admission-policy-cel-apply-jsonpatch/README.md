@@ -42,3 +42,8 @@ Every `MutatingAdmissionPolicy` declares a non-empty ordered `mutations` array w
 - [Mutating Admission Policy -- Kubernetes Documentation](https://kubernetes.io/docs/reference/access-authn-authz/mutating-admission-policy/)
 - [MutatingAdmissionPolicy (`admissionregistration.k8s.io/v1`) -- Kubernetes API Reference](https://kubernetes.io/docs/reference/kubernetes-api/admissionregistration/mutating-admission-policy-v1/)
 - [Kubernetes API Reference (`reinvocationPolicy` / `mutations`)](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.37/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Invalid JSON Pointer paths on annotation/label keys | Keys containing `/` or `~` interpolated directly into `JSONPatch` `path` | Always wrap dynamic keys with `jsonpatch.escapeKey()` or prefer `ApplyConfiguration` (SSA merge) |
+| Policy silently does nothing after creation | `MutatingAdmissionPolicy` created without a corresponding `MutatingAdmissionPolicyBinding` | Always deploy policy + binding pairs together and verify `matchConditions` against test objects |
+| Non-idempotent mutations looping or duplicating list entries | Using `reinvocationPolicy: IfNeeded` with append-only `JSONPatch` operations | Guard `matchConditions` to check whether the target field/sidecar already exists, or use idempotent `ApplyConfiguration` |

@@ -41,3 +41,6 @@ Kubernetes models storage snapshots in direct analogy to `PersistentVolume` / `P
 
 - [Volume Snapshots - Kubernetes Documentation](https://kubernetes.io/docs/concepts/storage/volume-snapshots/)
 - [Volume Snapshot Classes - Kubernetes Documentation](https://kubernetes.io/docs/concepts/storage/volume-snapshot-classes/)
+  - *Pre-provisioned*: An admin creates `VolumeSnapshotContent` objects pointing to existing storage snapshots; a user's `VolumeSnapshot` binds 1:1 to a matching content object (remaining unbound until it exists).
+  - *Dynamic*: A user creates a `VolumeSnapshot` referencing a source `PersistentVolumeClaim` (PVC), and the snapshot controller dynamically takes the snapshot via the CSI driver and binds a 1:1 `VolumeSnapshotContent`.
+- **Per-CSI-driver default classes**: Setting `snapshot.storage.kubernetes.io/is-default-class: "true"` designates a default `VolumeSnapshotClass`. Multiple defaults may coexist in a cluster *provided each targets a unique CSI driver*. When a `VolumeSnapshot` omits `volumeSnapshotClassName`, Kubernetes matches the default class whose CSI `driver` matches the source PVC's `StorageClass` driver. Defining two default classes for the *same* CSI driver causes snapshot creation to fail.

@@ -40,3 +40,8 @@ Track H §1.1 identifies **Cliff 1 (Graph Query Fan-Out & Live Subscriptions)** 
 - **S3:** PostgreSQL Documentation — _Logical Replication_: <https://www.postgresql.org/docs/current/logical-replication.html>
 - **S4:** WHATWG HTML Living Standard — _Server-Sent Events_: <https://html.spec.whatwg.org/multipage/server-sent-events.html>
 - **S5:** NATS Documentation — _Queue Groups & Core Pub/Sub_: <https://docs.nats.io/nats-concepts/core-nats/queue>
+- **S1:** Jon Gjengset et al. (USENIX OSDI '18) — *Noria: dynamic, partially-stateful data-flow for high-performance web applications*: <https://www.usenix.org/conference/osdi18/presentation/gjengset>
+- **S2:** TimelyDataflow — *Differential Dataflow*: <https://github.com/TimelyDataflow/differential-dataflow>
+- **S3:** PostgreSQL Documentation — *Logical Replication*: <https://www.postgresql.org/docs/current/logical-replication.html>
+- **S4:** WHATWG HTML Living Standard — *Server-Sent Events*: <https://html.spec.whatwg.org/multipage/server-sent-events.html>
+- **S5:** NATS Documentation — *Queue Groups & Core Pub/Sub*: <https://docs.nats.io/nats-concepts/core-nats/queue>

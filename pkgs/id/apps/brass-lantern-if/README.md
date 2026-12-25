@@ -29,7 +29,7 @@ Pure, zero-I/O, deterministic, escape-free (`0x1B`-free, <= 78 columns) line-mod
 | `look` / `l`                                       | Describe the current room (no oil burned)                                                           |
 | `go <dir>` / `n`/`s`/`e`/`w`/`u`/`d`               | Move between rooms (`north`/`south`/`east`/`west`/`up`/`down`)                                      |
 | `take <item>` / `get <item>`                       | Pick up an item (`lantern`, `oil`, `wheel`, `line`/`rope`)                                          |
-| `drop <item>`                                      | Guarded drop preserving episode invariants                                                          |
+| `drop <item>` | Guarded refusal (quest items are never left behind) |
 | `use <item>`                                       | Context-sensitive action (`lamp`, `bell`, `note`, `wheel`, `pump`, `gate`, `keeper`, `log`, `line`) |
 | `examine <item>` / `x <item>`                      | Inspect room objects & unlock up to 12 discoveries (+5 pts each)                                    |
 | `inv` / `i` / `inventory`                          | Show inventory, oil remaining, and cleared episodes                                                 |

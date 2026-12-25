@@ -19,6 +19,23 @@ class T(unittest.TestCase):
         self.assertEqual(g.validate({**g.GOOD,**{'staging_cap_bytes':3000000000}}), ['staging-cap-over-bound'])
     def test_prune_unlanded(self):
         self.assertEqual(g.validate({**g.GOOD,**{'prune_unlanded_staging':True}}), ['prune-may-delete-unlanded'])
+    def test_required_and_retired_conflict(self):
+        self.assertEqual(
+            g.validate({
+                **g.GOOD,
+                'retired_timers': [{'name': 'autocommit.timer', 'enabled': False, 'active': False}],
+            }),
+            ['timer-both-required-and-retired:autocommit.timer'],
+        )
+    def test_good_matches_init_sh_restored_backup_timers(self):
+        import pathlib, re
+        init_sh = (pathlib.Path(__file__).resolve().parents[2] / 'scripts' / 'muse' / 'init.sh').read_text(encoding='utf-8')
+        restored = set(re.findall(r'systemctl is-active --quiet (sandbox-(?:state|home)-backup\.timer)', init_sh))
+        self.assertEqual(restored, {'sandbox-state-backup.timer', 'sandbox-home-backup.timer'})
+        req_names = {t['name'] for t in g.GOOD['required_timers']}
+        ret_names = {t['name'] for t in g.GOOD['retired_timers']}
+        self.assertTrue(restored.issubset(req_names))
+        self.assertTrue(restored.isdisjoint(ret_names))
 
 if __name__=='__main__':
     unittest.main()

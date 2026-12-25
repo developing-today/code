@@ -158,7 +158,8 @@ jobs:
           export RCLONE_CONFIG_GDRIVE_CLIENT_ID="$BACKUP_DRIVE_CLIENT_ID"
           export RCLONE_CONFIG_GDRIVE_CLIENT_SECRET="$BACKUP_DRIVE_CLIENT_SECRET"
           export RCLONE_CONFIG_GDRIVE_SCOPE=drive
-          export RCLONE_CONFIG_GDRIVE_TOKEN="$(python3 -c 'import json,sys; print(json.dumps({"access_token": sys.argv[1], "token_type": "Bearer", "refresh_token": sys.argv[2], "expiry": sys.argv[3]}))' "$access_token" "$BACKUP_DRIVE_REFRESH_TOKEN" "$expiry")"
+          RCLONE_CONFIG_GDRIVE_TOKEN="$(python3 -c 'import json,sys; print(json.dumps({"access_token": sys.argv[1], "token_type": "Bearer", "refresh_token": sys.argv[2], "expiry": sys.argv[3]}))' "$access_token" "$BACKUP_DRIVE_REFRESH_TOKEN" "$expiry")"
+          export RCLONE_CONFIG_GDRIVE_TOKEN
           python3 infra/github-backup/bin/bundle_drive_all.py --root "$HOSTED_BACKUP_ROOT"
 
       - name: Publish verified rehost packs

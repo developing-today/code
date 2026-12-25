@@ -1,5 +1,5 @@
 // Cache only the public, unpersonalized hotel shell. Never intercept API, account or chat traffic.
-const cacheName='id-super-shell-42'
+const cacheName='id-super-shell-43'
 const files=['./','hotel.css','fixtures.css','main.mjs','camera.mjs','controls.mjs','touch.mjs','walk.mjs','cabinet.mjs','arcade-games.mjs','cabinet-registry.mjs','cards.mjs','contacts.mjs','places.mjs','room-text.mjs','art.mjs','expressions.mjs','avatars/actions.mjs','marks.mjs','boards.mjs','wardrobe.mjs','atmosphere.mjs','backroom.mjs','curation.mjs','events.mjs','floor.mjs','graph-sync.mjs','history.mjs','labels.mjs','music-jukebox.mjs','play.mjs','postcards.mjs','rally.mjs','lanterns.mjs','scores.mjs','sdk.mjs','segments.mjs','safety.mjs','sync.mjs','theme-dag.mjs','tube.mjs','../community/portraits.mjs','../player/club/identity.mjs','../graph/pack.mjs']
 const urls=new Set(files.map(f=>new URL(f,self.location).href))
 

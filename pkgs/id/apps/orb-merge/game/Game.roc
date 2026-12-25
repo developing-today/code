@@ -499,7 +499,9 @@ apply_target_progression = |best, target, cleared| {
         bonus = target * 25
         next = apply_target_progression(best, target + 1, cleared + 1)
         { target: next.target, cleared: next.cleared, bonus: bonus + next.bonus }
-    } else if best == 10 and target == 10 {
+    } else if best == 10 and target == 10 and cleared < 7 {
+        # Final target bonus is paid once: targets 4..10 are 7 clears, so a
+        # later merge at tier 10 (cleared already 7) must not re-pay it.
         { target: 10, cleared: cleared + 1, bonus: 250 }
     } else {
         { target, cleared, bonus: 0 }
@@ -508,10 +510,10 @@ apply_target_progression = |best, target, cleared| {
 
 compute_phase : Bool, U64, U64 -> Str
 compute_phase = |is_over, turns, best| {
-    if is_over {
-        if turns >= max_turns { "turn_limit" } else { "top_out" }
-    } else if best >= 10 {
+    if best >= 10 {
         "won"
+    } else if is_over {
+        if turns >= max_turns { "turn_limit" } else { "top_out" }
     } else {
         "playing"
     }
@@ -581,7 +583,7 @@ do_drop = |m, drop_x, canonical_cmd| {
                         best = max_orb_tier(turn.state.orbs)
                         new_best = if best > m.best_tier { best } else { m.best_tier }
                         danger = check_danger(turn.state.orbs)
-                        turn_done = turn.state.turns >= max_turns
+                        turn_done = turn.state.turns >= max_turns or new_best >= 10
                         phase = compute_phase(turn_done, turn.state.turns, new_best)
                         frame : Overlay.Frame
                         frame = {
@@ -642,7 +644,7 @@ do_drop = |m, drop_x, canonical_cmd| {
                         new_score = m.score + drop_points + prog.bonus
                         extra_chains = if extra.steps > 1 { extra.steps - 1 } else { 0 }
                         danger = check_danger(extra.orbs)
-                        turn_done = settled_core.turns >= max_turns
+                        turn_done = settled_core.turns >= max_turns or new_best >= 10
                         phase = compute_phase(turn_done, settled_core.turns, new_best)
                         f_state = if extra.steps > 1 { "chain" } else { "merge" }
                         frame : Overlay.Frame
@@ -656,6 +658,7 @@ do_drop = |m, drop_x, canonical_cmd| {
                         combo_txt = if next_combo > 1 { " (combo x${next_combo.to_str()})" } else { "" }
                         target_txt = if prog.bonus > 0 { " TARGET! +${prog.bonus.to_str()}!" } else { "" }
                         danger_tag = if danger { " [DANGER]" } else { "" }
+                        win_tag = if new_best >= 10 { " NOVA! You win — final score ${new_score.to_str()}. Use 'reset' or 'seed <n>'." } else { "" }
                         {
                             ..m,
                             core: settled_core,
@@ -677,7 +680,7 @@ do_drop = |m, drop_x, canonical_cmd| {
                             current_frames: List.append(m.current_frames, frame),
                             command_log: log_cmd(m, canonical_cmd),
                             inspect: "",
-                            notice: "MERGE${chain_txt} -> T${extra.highest_merged_tier.to_str()} +${drop_points.to_str()}${combo_txt}.${target_txt}${danger_tag}",
+                            notice: "MERGE${chain_txt} -> T${extra.highest_merged_tier.to_str()} +${drop_points.to_str()}${combo_txt}.${target_txt}${danger_tag}${win_tag}",
                         }
                     }
                 }
@@ -1486,4 +1489,27 @@ expect {
     })
     capped = resolve_chain([at_orb(1, 10, 400, 400), at_orb(2, 10, 400, 400)], max_chain_steps, 0, 0, 0, 1)
     radii_ok and capped.steps == 0 and List.len(capped.orbs) == 2
+}
+
+# 37. Reaching tier 10 (Nova) ends the run: phase "won", over, bonus paid once,
+#     and further drops change neither score nor turns (no +250 farm).
+expect {
+    base = init(0)
+    staged : Model
+    staged = {
+        ..base,
+        best_tier: 10,
+        target_tier: 10,
+        targets_cleared: 7,
+        core: { ..base.core, turns: 1, orbs: [at_orb(1, 10, 400, 540)] },
+    }
+    after = update(staged, 1, "drop 100")
+    again = update(after, 1, "drop 200")
+    # Unit-level: progression pays the final bonus exactly once.
+    once = apply_target_progression(10, 10, 6)
+    twice = apply_target_progression(10, 10, once.cleared)
+    once.bonus == 250 and once.cleared == 7 and twice.bonus == 0 and twice.cleared == 7 and
+        compute_phase(Bool.True, 3, 10) == "won" and
+        after.over and after.phase == "won" and
+        again.score == after.score and again.core.turns == after.core.turns
 }

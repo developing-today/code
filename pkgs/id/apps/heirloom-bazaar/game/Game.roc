@@ -141,8 +141,18 @@ sale_fee_bps = 500
 auction_duration_days : U64
 auction_duration_days = 2
 
+# Quarter-test endgame: reach the net-worth target before the season ends.
+net_worth_goal : U64
+net_worth_goal = 3000
+
+season_last_day : U64
+season_last_day = 30
+
+deed_fee : U64
+deed_fee = 25
+
 max_command_log : U64
-max_command_log = 240
+max_command_log = 2000
 
 max_event_log : U64
 max_event_log = 24
@@ -906,6 +916,10 @@ update = |m, _tick, raw_cmd| {
                 }
                 Err(_) => { ..m, notice: "Usage: seed <non-negative integer>" }
             }
+        } else if List.len(m.command_log) >= max_command_log {
+            { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'reset' or 'seed <n>' for a new tape." }
+        } else if m.phase != "active" and List.any(["mint", "import", "list", "sell", "bid", "buyout", "buy", "cancel", "settle", "trade", "accept", "deed", "nextday", "day"], |h| h == head) {
+            { ..m, notice: "Season over (${m.phase}). Type 'records' for the result or 'reset' to play again." }
         } else {
             cleared = if head == "records" or head == "graph" or head == "help" or head == "legend" or head == "market" or head == "inv" or head == "chat" or head == "guild" or head == "audit" {
                 m
@@ -913,7 +927,14 @@ update = |m, _tick, raw_cmd| {
                 { ..m, inspect: "", inspect_arg: "" }
             }
             next = dispatch(cleared, parts, head, lower)
-            { ..next, command_log: append_cmd(m.command_log, clean) }
+            ended = if next.phase == "active" and player_net_worth(next) >= net_worth_goal {
+                { ..next, phase: "won", notice: "Bazaar champion! Net worth ${player_net_worth(next).to_str()}g reached the ${net_worth_goal.to_str()}g goal on day ${next.day.to_str()}." }
+            } else if next.phase == "active" and next.day > season_last_day {
+                { ..next, phase: "lost", notice: "Season ended on day ${next.day.to_str()} at ${player_net_worth(next).to_str()}g of ${net_worth_goal.to_str()}g. Type 'reset' to retry." }
+            } else {
+                next
+            }
+            { ..ended, command_log: append_cmd(m.command_log, clean) }
         }
     }
 }
@@ -1031,14 +1052,21 @@ cmd_mint = |m, raw_name, raw_slot| {
                         }
                         next_relics = List.append(m.relics, relic)
                         val = appraise_relic(relic, m.demand).total_value
-                        {
-                            ..m,
-                            rng: r3,
-                            player_inv: next_inv,
-                            relics: next_relics,
-                            next_relic_num: m.next_relic_num + 1,
-                            events: append_event(m.events, "Minted ${id} ${display} (${rarity_label(rarity)}, ${slot_label(slot)})."),
-                            notice: "Minted ${id}: ${display} [${rarity_label(rarity)} ${slot_label(slot)}] est ${val.to_str()}g.",
+                        import_fee = val * 60 / 100
+                        if player_gold(m) < import_fee {
+                            { ..m, notice: "Import fee ${import_fee.to_str()}g for ${display} exceeds your ${player_gold(m).to_str()}g. Trade first." }
+                        } else {
+                            next_bank = Currency.transfer(m.auction.bank, currency_code, player_acct, fee_acct, import_fee, "mint import fee") ?? m.auction.bank
+                            {
+                                ..m,
+                                rng: r3,
+                                auction: { ..m.auction, bank: next_bank },
+                                player_inv: next_inv,
+                                relics: next_relics,
+                                next_relic_num: m.next_relic_num + 1,
+                                events: append_event(m.events, "Minted ${id} ${display} (${rarity_label(rarity)}, ${slot_label(slot)}) for ${import_fee.to_str()}g import fee."),
+                                notice: "Minted ${id}: ${display} [${rarity_label(rarity)} ${slot_label(slot)}] est ${val.to_str()}g, import fee ${import_fee.to_str()}g.",
+                            }
                         }
                     }
                 }
@@ -1572,7 +1600,10 @@ cmd_deed = |m, raw_id, raw_deed| {
                     clean_deed = RocText.lowercase(raw_deed)
                     if List.any(r.deeds, |d| d == clean_deed) {
                         { ..m, notice: "Deed '${clean_deed}' is already inscribed on ${r.id}." }
+                    } else if player_gold(m) < deed_fee {
+                        { ..m, notice: "Inscribing a deed costs ${deed_fee.to_str()}g; you have ${player_gold(m).to_str()}g." }
                     } else {
+                        next_bank = Currency.transfer(m.auction.bank, currency_code, player_acct, fee_acct, deed_fee, "deed inscription fee") ?? m.auction.bank
                         next_relics = update_relic(m.relics, r.id, |x| {
                             hop : ProvenanceHop
                             hop = { day: m.day, from_owner: player_acct, to_owner: player_acct, price: 0, deed: clean_deed, event: "deed" }
@@ -1580,9 +1611,10 @@ cmd_deed = |m, raw_id, raw_deed| {
                         })
                         {
                             ..m,
+                            auction: { ..m.auction, bank: next_bank },
                             relics: next_relics,
-                            events: append_event(m.events, "Inscribed deed '${clean_deed}' on ${r.id}."),
-                            notice: "Inscribed '${clean_deed}' on ${r.id}! Lineage & deed value rose.",
+                            events: append_event(m.events, "Inscribed deed '${clean_deed}' on ${r.id} for ${deed_fee.to_str()}g."),
+                            notice: "Inscribed '${clean_deed}' on ${r.id} (-${deed_fee.to_str()}g)! Lineage & deed value rose.",
                         }
                     }
                 }
@@ -1632,9 +1664,11 @@ cmd_nextday = |m| {
         demand: rolled.curve,
         clock_ms: m.clock_ms + 1000,
     }
-    after_bids = run_npc_bidding(base)
+    expired_ids = List.map(List.keep_if(base.auction.listings, |l| l.status == Active and l.ends_at <= next_day), |l| l.id)
+    settled = List.fold(expired_ids, base, |acc, lot_id| cmd_settle(acc, lot_id.to_str()))
+    after_bids = run_npc_bidding(settled)
     after_lists = ensure_merchant_listings(after_bids)
-    bid_note = if List.len(after_bids.events) > List.len(base.events) { " NPC bids placed!" } else { "" }
+    bid_note = if List.len(after_bids.events) > List.len(settled.events) { " NPC bids placed!" } else { "" }
     msg = "Day ${next_day.to_str()} dawns! Demand shifted.${bid_note}"
     {
         ..after_lists,
@@ -2045,7 +2079,7 @@ graph_triples = |m| {
 }
 
 score_of : Model -> U64
-score_of = |m| player_net_worth(m) + m.lots_settled * 50 + m.trades_executed * 40 + total_provenance_links(m.relics) * 10
+score_of = |m| player_net_worth(m) + m.lots_settled * 50 + m.trades_executed * 40 + min_u64(total_provenance_links(m.relics), 60) * 10
 
 records : Model -> Str
 records = |m| {
@@ -2322,8 +2356,8 @@ expect {
         Ok(r) =>
             r.owner == player_acct and
                 !r.in_escrow and
-                s1.lots_settled == 1 and
-                s2.lots_settled == 1 and
+                s1.lots_settled >= 1 and
+                s2.lots_settled == s1.lots_settled and
                 Str.contains(s2.notice, "already settled") and
                 audit_ok(s1)
         Err(_) => Bool.False
@@ -2521,4 +2555,25 @@ expect {
     List.all(views, all_lines_ok) and
         layout(s0, 78, 24) == view(s0) and
         Str.contains(wants(s0), "\"v\":1")
+}
+
+# 37. Quarter-test regressions: mint/deed charge fees, expired lots
+# auto-settle at dawn, season ends in a loss after the last day.
+expect {
+    s0 = init(0)
+    s1 = update(s0, 1, "mint Sunforged_Spear weapon")
+    s2 = update(s0, 1, "deed r1 felled-hydra")
+    player_gold(s1) < player_gold(s0) and player_gold(s2) == player_gold(s0) - deed_fee and
+        audit_ok(s1) and audit_ok(s2)
+}
+expect {
+    s = play(init(0), ["bid 1 150", "nextday", "nextday"])
+    match find_relic(s.relics, "r3") {
+        Ok(r) => r.owner == player_acct and s.lots_settled >= 1 and audit_ok(s)
+        Err(_) => Bool.False
+    }
+}
+expect {
+    s = play(init(0), List.repeat("nextday", 31))
+    s.phase == "lost" and Str.contains(update(s, 1, "mint X weapon").notice, "Season over")
 }
