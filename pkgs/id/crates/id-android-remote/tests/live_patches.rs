@@ -24,17 +24,34 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 const WIDTH: usize = 20;
 const HEIGHT: usize = 4;
 
-/// The counter's screen: a 20x4 grid of dots with the count's last digit
-/// in the first cell, so each tick changes one cell.
+/// The counter's screen rows: a 20x4 grid of dots with the count's last
+/// digit in the first cell, so each tick changes one cell.
+fn rows(count: u32) -> Vec<String> {
+    (0..HEIGHT)
+        .map(|row| {
+            let mut line = ".".repeat(WIDTH);
+            if row == 0 {
+                line.replace_range(0..1, &(count % 10).to_string());
+            }
+            line
+        })
+        .collect()
+}
+
+/// The screen document the program presents, in the guest's rows form.
+fn presented(count: u32) -> String {
+    json!({"kind": "screen", "version": 1, "width": WIDTH, "height": HEIGHT, "rows": rows(count)})
+        .to_string()
+}
+
+/// The surface the host sends for `count`: the rows as default-styled
+/// cells.
 fn screen(count: u32) -> Value {
-    let cells: Vec<Value> = (0..WIDTH * HEIGHT)
-        .map(|index| {
-            let symbol = if index == 0 {
-                char::from_digit(count % 10, 10).unwrap().to_string()
-            } else {
-                ".".to_owned()
-            };
-            json!({"symbol": symbol, "fg": 2, "bg": 0, "bold": index == 0, "columns": 1})
+    let cells: Vec<Value> = rows(count)
+        .iter()
+        .flat_map(|line| line.chars().collect::<Vec<_>>())
+        .map(|symbol| {
+            json!({"symbol": symbol.to_string(), "fg": 0, "bg": 0, "bold": false, "columns": 1})
         })
         .collect();
     json!({"kind": "screen", "version": 1, "width": WIDTH, "height": HEIGHT, "cells": cells})
@@ -47,7 +64,7 @@ struct Counter {
 
 impl WorldProgram for Counter {
     fn view(&mut self, _viewer: &Participant) -> anyhow::Result<Option<String>> {
-        Ok(Some(screen(*self.count.lock().unwrap()).to_string()))
+        Ok(Some(presented(*self.count.lock().unwrap())))
     }
 
     fn update(&mut self, event: &WorldEvent) -> anyhow::Result<()> {
