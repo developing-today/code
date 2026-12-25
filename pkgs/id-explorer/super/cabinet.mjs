@@ -479,12 +479,54 @@ export function replayOverlayURL(game){
   return '/try/player/replays/?app='+encodeURIComponent(id)+'&overlay=1'
 }
 
+// Back-capture protocol: a framed app may arm capture while it has its own
+// back-able state (menu, pause, options). The first Back press then goes to
+// the app instead of exiting the cabinet. Capture is capped at
+// maxConsecutive presses with no intervening user gesture, so a greedy or
+// broken app can never trap the user: by the next press the launchpad takes
+// over and exits the cabinet. Apps arm/disarm via postMessage
+// {type:'id-cabinet-back-arm'|'id-cabinet-back-disarm'} and receive
+// {type:'id-cabinet-back'} for each captured press.
+export function createBackCapture({maxConsecutive=2}={}){
+  const cap=Number.isSafeInteger(maxConsecutive)&&maxConsecutive>0?maxConsecutive:2
+  let armed=false,consecutive=0
+  return {
+    arm(){armed=true},
+    disarm(){armed=false},
+    gesture(){consecutive=0},
+    press(){
+      if(armed&&consecutive<cap){consecutive++;armed=false;return 'app'}
+      return 'launchpad'
+    },
+    get armed(){return armed},
+    get consecutive(){return consecutive},
+  }
+}
+
+// Side rail (the floating …/X tab) dock + position helpers. The rail docks
+// to whichever half of the screen it is dropped in; its vertical position
+// persists as a ratio of viewport height so rotation/resize keeps it sane.
+export function railDock(x,width){
+  return Number.isFinite(x)&&Number.isFinite(width)&&width>0&&x<width/2?'left':'right'
+}
+export function railTopRatio(y,height){
+  if(!Number.isFinite(y)||!Number.isFinite(height)||height<=0)return .3
+  return Math.min(.9,Math.max(.04,y/height))
+}
+export function normalizeRailPrefs(raw){
+  if(!raw||typeof raw!=='object')return {side:'right',top:.3}
+  return {
+    side:raw.side==='left'?'left':'right',
+    top:Number.isFinite(raw.top)?Math.min(.9,Math.max(.04,raw.top)):.3,
+  }
+}
+
 // Keep WebView Back inside this document. The cabinet owns exactly one
 // history entry. Closing via X releases it without reloading the hotel.
 const pendingDeferredBacks=new WeakMap()
 const pendingVisibleBacks=new WeakMap()
 
-export function cabinetBack(api,host=globalThis.window){
+export function cabinetBack(api,host=globalThis.window,opts={}){
   const history=host?.history
   if(!history?.pushState||!host.addEventListener)return
   const key=crypto.randomUUID()
@@ -539,6 +581,15 @@ export function cabinetBack(api,host=globalThis.window){
       return
     }
     if(history.state?.superCabinet===key)return
+    // App capture: hand this Back press to the app and re-arm the cabinet
+    // history entry so the next press is still ours to adjudicate. The
+    // capture machine caps consecutive captures, so the launchpad always
+    // regains Back and exits the cabinet (never un-fullscreens Super).
+    if(opts.capture?.press()==='app'){
+      try{history.pushState({...history.state,superCabinet:key},'')}catch{}
+      opts.onAppBack?.()
+      return
+    }
     popped=true
     clearDeferred()
     api.close()
@@ -591,7 +642,13 @@ export function cabinetBack(api,host=globalThis.window){
 }
 
 export function cabinetView(api,dialog,frame,prefs,game=null){
-  cabinetBack(api)
+  const backCapture=createBackCapture()
+  cabinetBack(api,undefined,{
+    capture:backCapture,
+    onAppBack:()=>{
+      try{frame?.contentWindow?.postMessage({type:'id-cabinet-back'},globalThis.location?.origin)}catch{}
+    },
+  })
   const activeGame=game??api?.currentGame??null
   const header=dialog.querySelector('header'),exit=header.querySelector('#exit')
   let disposed=false,owned=false
@@ -706,24 +763,51 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     scoresBtn.setAttribute('aria-label','Toggle leaderboard and replays')
   }
   let drawer=null,drawerTab='leaderboard',loaded=null,loadingMore=false
-  const fullscreen=()=>document.fullscreenElement===document.documentElement
-  const original=fullscreen()
+  // Cabinet fullscreen is its own state, distinct from Super's. Opening an
+  // app defaults to cabinet-fullscreen: the dialog fills the viewport (CSS)
+  // and, when nothing is natively fullscreen yet, native fullscreen is
+  // requested on the dialog itself. When Super is already fullscreen the
+  // cabinet fills Super; the Window button then windows the cabinet inside
+  // Super and must never exit Super's fullscreen. (Previously fullscreen
+  // targeted document.documentElement, so Window exited Super and the
+  // cabinet had no window/fullscreen state of its own.)
+  let cabinetFull=prefs.fullScreen!==false
+  let hadNative=false
+  const nativeCabinet=()=>document.fullscreenElement===dialog
   function update(){
-    expand.hidden=!document.fullscreenEnabled||!!(document.fullscreenElement&&!fullscreen())
-    expand.textContent=fullscreen()?'Window':'Full screen'
-    expand.setAttribute('aria-label',fullscreen()?'Exit full screen':'Enter full screen')
+    expand.hidden=false
+    expand.textContent=cabinetFull?'Window':'Full screen'
+    expand.setAttribute('aria-label',cabinetFull?'Window the game (exit cabinet full screen)':'Full screen the game')
+    expand.setAttribute('aria-pressed',String(cabinetFull))
+  }
+  function applyCabinetFull(){
+    dialog.classList.toggle('cabinet-windowed',!cabinetFull)
+    update()
   }
   function leave(){
-    if(owned&&fullscreen())document.exitFullscreen().catch(()=>{})
+    // Closing the cabinet only ever exits the cabinet's own native
+    // fullscreen; Super's fullscreen is left exactly as found.
+    if(nativeCabinet())document.exitFullscreen?.().catch(()=>{})
     owned=false
   }
   async function enter(){
-    try{
-      await document.documentElement.requestFullscreen()
-      owned=!original
-      if(disposed)leave()
-    }catch{} // Browser denied the request. The viewport layout is independent.
+    cabinetFull=true
+    applyCabinetFull()
+    if(!document.fullscreenElement&&document.fullscreenEnabled&&dialog.requestFullscreen){
+      try{
+        await dialog.requestFullscreen()
+        owned=nativeCabinet()
+        hadNative=owned
+        if(disposed)leave()
+      }catch{} // Denied: CSS cabinet-fullscreen still fills the viewport.
+    }
     update()
+  }
+  function windowCabinet(){
+    cabinetFull=false
+    applyCabinetFull()
+    if(nativeCabinet())document.exitFullscreen?.().catch(()=>{})
+    owned=false
   }
   function renderDrawer(){
     if(!drawer)return
@@ -994,14 +1078,18 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     refresh()
   }
   expand.onclick=()=>{
-    if(fullscreen())document.exitFullscreen().catch(()=>{})
+    if(cabinetFull)windowCabinet()
     else enter()
   }
   if(frame){
-    frame.addEventListener('load',()=>{
+    let detachFrame=null
+    const onFrameLoad=()=>{
+      detachFrame?.()
+      detachFrame=null
       if(disposed)return
       try{
         const win=frame.contentWindow
+        if(!win)return
         let awaitingRank=false
         const finished=()=>{
           if(disposed)return
@@ -1020,52 +1108,142 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
           awaitingRank=false
           refresh()
         }
+        const onKeydown=e=>{
+          if(!disposed&&e.key==='Escape'&&!e.defaultPrevented&&!e.isComposing&&!document.fullscreenElement){
+            e.preventDefault();api.close()
+          }
+        }
         if(!hideScores){
           win.addEventListener('id-sync-state',synced)
           win.addEventListener('id-cabinet-finished',finished)
           win.addEventListener('id-cabinet-ready',refresh)
-          api.onClose(()=>{
-            win.removeEventListener('id-sync-state',synced)
-            win.removeEventListener('id-cabinet-finished',finished)
-            win.removeEventListener('id-cabinet-ready',refresh)
-          })
         }
-        win.addEventListener('keydown',e=>{
-          if(!disposed&&e.key==='Escape'&&!e.defaultPrevented&&!e.isComposing&&!document.fullscreenElement){
-            e.preventDefault();api.close()
-          }
-        })
+        win.addEventListener('pointerdown',onGesture,true)
+        win.addEventListener('keydown',onGesture,true)
+        win.addEventListener('keydown',onKeydown)
+        detachFrame=()=>{
+          try{
+            if(!hideScores){
+              win.removeEventListener('id-sync-state',synced)
+              win.removeEventListener('id-cabinet-finished',finished)
+              win.removeEventListener('id-cabinet-ready',refresh)
+            }
+            win.removeEventListener('pointerdown',onGesture,true)
+            win.removeEventListener('keydown',onGesture,true)
+            win.removeEventListener('keydown',onKeydown)
+          }catch{}
+        }
         if(document.activeElement===exit||document.activeElement===dialog||document.activeElement===document.body)win.focus()
       }catch{} // The return control remains available even if a frame navigates.
-    },{once:true})
+    }
+    frame.addEventListener('load',onFrameLoad)
+    api.onClose(()=>{
+      frame.removeEventListener('load',onFrameLoad)
+      detachFrame?.()
+      detachFrame=null
+    })
   }
   const onCabinetMessage=e=>{
     if(disposed||!frame)return
     if(!e.origin||e.origin==='null'||e.origin!==globalThis.location?.origin)return
     if(!e.source||!frame.contentWindow||e.source!==frame.contentWindow)return
     if(e.data?.type==='id-cabinet-close')api.close()
+    else if(e.data?.type==='id-cabinet-back-arm')backCapture.arm()
+    else if(e.data?.type==='id-cabinet-back-disarm')backCapture.disarm()
   }
   if(frame&&globalThis.addEventListener)globalThis.addEventListener('message',onCabinetMessage)
+  // A real user gesture ends any consecutive-capture run: the cap only
+  // stops back-to-back captures with no interaction in between.
+  const onGesture=()=>backCapture.gesture()
+  document.addEventListener?.('pointerdown',onGesture,true)
+  document.addEventListener?.('keydown',onGesture,true)
+  // Game options live in the … overflow, not as a button row over the game.
+  // The framed player toggles its options/tools view on this message.
+  const optionsBtn=document.createElement('button')
+  optionsBtn.type='button'
+  optionsBtn.className='cabinet-options-toggle'
+  optionsBtn.textContent='Options'
+  optionsBtn.setAttribute('aria-label','Game options')
+  optionsBtn.onclick=()=>{
+    tools(false)
+    try{frame?.contentWindow?.postMessage({type:'id-cabinet-options'},globalThis.location?.origin)}catch{}
+  }
+  // Draggable side rail: grip drags the …/X tab vertically and docks it to
+  // either screen edge; side + height persist across cabinets and visits.
+  const grip=document.createElement('button')
+  grip.type='button'
+  grip.className='cabinet-rail-grip'
+  grip.textContent='⠿'
+  grip.setAttribute('aria-label','Drag to move cabinet controls')
+  let rail=normalizeRailPrefs(null)
+  try{rail=normalizeRailPrefs(api.local?.('cabinet.rail',null))}catch{}
+  const applyRail=()=>{
+    dialog.classList.toggle('rail-left',rail.side==='left')
+    dialog.classList.toggle('rail-right',rail.side!=='left')
+    if(header.style)header.style.top=(rail.top*100)+'%'
+  }
+  const saveRail=()=>{
+    try{api.save?.('cabinet.rail',rail)}catch{}
+  }
+  grip.addEventListener?.('pointerdown',e=>{
+    if(disposed||dialog.classList.contains('tools-open'))return
+    e.preventDefault?.()
+    const startY=e.clientY,startTop=rail.top,height=globalThis.innerHeight||1
+    grip.setPointerCapture?.(e.pointerId)
+    const move=ev=>{
+      rail={side:railDock(ev.clientX,globalThis.innerWidth||0),
+        top:railTopRatio(startTop*height+(ev.clientY-startY),height)}
+      applyRail()
+    }
+    const up=()=>{
+      grip.removeEventListener?.('pointermove',move)
+      grip.removeEventListener?.('pointerup',up)
+      grip.removeEventListener?.('pointercancel',up)
+      saveRail()
+    }
+    grip.addEventListener?.('pointermove',move)
+    grip.addEventListener?.('pointerup',up)
+    grip.addEventListener?.('pointercancel',up)
+  })
   dialog.classList.add('game-view')
   dialog.classList.toggle('framed',!!frame)
   if(headerIcon)header.insertBefore(headerIcon,header.firstChild||exit)
   if(watchLink)header.insertBefore(watchLink,exit)
   if(!hideScores)header.insertBefore(scoresBtn,exit)
+  if(frame)header.insertBefore(optionsBtn,exit)
   header.insertBefore(expand,exit)
   header.insertBefore(menu,exit)
+  header.insertBefore(grip,exit)
   const oldLabel=exit.getAttribute('aria-label')
   exit.setAttribute('aria-label','Close game and return to hotel')
-  document.addEventListener('fullscreenchange',update)
-  update()
+  const onFullscreenChange=()=>{
+    // Native exit (Esc / system gesture) of the cabinet's own fullscreen
+    // windows the cabinet; Super entering/leaving fullscreen changes
+    // nothing about cabinet state.
+    if(hadNative&&!document.fullscreenElement&&cabinetFull){
+      cabinetFull=false
+      applyCabinetFull()
+    }
+    hadNative=nativeCabinet()
+    update()
+  }
+  document.addEventListener('fullscreenchange',onFullscreenChange)
+  applyRail()
+  applyCabinetFull()
   api.onClose(()=>{
     disposed=true
     request?.abort()
     closeReplaySheet()
     globalThis.removeEventListener?.('message',onCabinetMessage)
     globalThis.removeEventListener?.('online',refresh)
+    document.removeEventListener?.('pointerdown',onGesture,true)
+    document.removeEventListener?.('keydown',onGesture,true)
     menu.remove()
-    dialog.classList.remove('tools-open')
-    document.removeEventListener('fullscreenchange',update)
+    grip.remove()
+    optionsBtn.remove()
+    dialog.classList.remove('tools-open','cabinet-windowed','rail-left','rail-right')
+    if(header.style)header.style.top=''
+    document.removeEventListener('fullscreenchange',onFullscreenChange)
     if(headerIcon)headerIcon.onerror=null
     headerIcon?.remove()
     watchLink?.remove()
@@ -1076,5 +1254,8 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     exit.setAttribute('aria-label',oldLabel)
     leave()
   })
-  if(prefs.fullScreen!==false&&!document.fullscreenElement&&document.fullscreenEnabled&&navigator.userActivation?.isActive!==false)enter()
+  // Opening an app defaults to cabinet fullscreen. Native fullscreen is
+  // requested on the dialog when nothing is fullscreen yet and the opening
+  // gesture is still active; inside fullscreen Super the CSS fill applies.
+  if(cabinetFull&&navigator.userActivation?.isActive!==false)enter()
 }
