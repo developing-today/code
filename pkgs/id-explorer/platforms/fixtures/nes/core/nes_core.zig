@@ -287,6 +287,36 @@ fn cpuRead(addr: u16) u8 {
     }
 }
 
+// Side-effect-free memory peek matching cpuRead for exact cycle-cost prediction.
+fn cpuPeek(addr: u16) u8 {
+    if (addr < 0x2000) {
+        return wram[@as(usize, addr) & 0x07FF];
+    } else if (addr < 0x4000) {
+        switch (addr & 0x0007) {
+            2 => return ppu_status,
+            4 => return oam[@as(usize, oam_addr)],
+            7 => {
+                const a = ppu_addr & 0x3FFF;
+                if (a >= 0x3F00) {
+                    return palette_ram[mirrorPaletteAddr(a)];
+                }
+                return ppu_read_buf;
+            },
+            else => return 0,
+        }
+    } else if (addr == 0x4016) {
+        return if (pad_strobe) (pad1_buttons & 0x01) else (pad1_shift & 0x01);
+    } else if (addr == 0x4017) {
+        return if (pad_strobe) (pad2_buttons & 0x01) else (pad2_shift & 0x01);
+    } else if (addr < 0x6000) {
+        return 0;
+    } else if (addr < 0x8000) {
+        return sram[@as(usize, addr - 0x6000)];
+    } else {
+        return cpuReadPrg(addr);
+    }
+}
+
 fn cpuWrite(addr: u16, val: u8) void {
     if (addr < 0x2000) {
         wram[@as(usize, addr) & 0x07FF] = val;
@@ -530,6 +560,88 @@ fn serviceIrq() u32 {
     setFlag(FLAG_I, true);
     reg_pc = cpuRead16(0xFFFE);
     return 7;
+}
+
+inline fn peekBranchCycles(cond: bool) u32 {
+    if (!cond) return 2;
+    const rel: i8 = @bitCast(cpuPeek(reg_pc +% 1));
+    const old_pc: u16 = reg_pc +% 2;
+    const target: u16 = @bitCast(@as(i16, @bitCast(old_pc)) +% @as(i16, rel));
+    return if ((old_pc & 0xFF00) != (target & 0xFF00)) 4 else 3;
+}
+
+inline fn peekAbsIndexedCrossed(idx: u8) bool {
+    const lo: u16 = cpuPeek(reg_pc +% 1);
+    const hi: u16 = cpuPeek(reg_pc +% 2);
+    const base: u16 = lo | (hi << 8);
+    const addr: u16 = base +% @as(u16, idx);
+    return (base & 0xFF00) != (addr & 0xFF00);
+}
+
+inline fn peekIzYCrossed() bool {
+    const zp: u8 = cpuPeek(reg_pc +% 1);
+    const lo: u16 = cpuPeek(zp);
+    const hi: u16 = cpuPeek(zp +% 1);
+    const base: u16 = lo | (hi << 8);
+    const addr: u16 = base +% @as(u16, reg_y);
+    return (base & 0xFF00) != (addr & 0xFF00);
+}
+
+// Predict exact cycle cost of the next execOneInstruction() call with zero side effects.
+fn peekNextStepCycles() u32 {
+    if (nmi_pending) return 7;
+    if (irq_pending and !getFlag(FLAG_I)) return 7;
+    const op = cpuPeek(reg_pc);
+    return switch (op) {
+        // 7 cycles
+        0x00, 0x1E, 0x5E, 0x3E, 0x7E, 0xFE, 0xDE => 7,
+        // 6 cycles
+        0x20, 0x40, 0x60,
+        0x01, 0x21, 0x41, 0x61, 0xE1, 0xC1, 0xA1, 0x81, 0x91,
+        0x16, 0x56, 0x36, 0x76, 0xF6, 0xD6,
+        0x0E, 0x4E, 0x2E, 0x6E, 0xEE, 0xCE,
+        => 6,
+        // 5 cycles
+        0x6C,
+        0x06, 0x46, 0x26, 0x66, 0xE6, 0xC6,
+        0x9D, 0x99,
+        => 5,
+        // 4 cycles
+        0x15, 0x35, 0x55, 0x75, 0xF5, 0xD5, 0xB5, 0x95, 0xB6, 0xB4, 0x96, 0x94,
+        0x0D, 0x2D, 0x4D, 0x6D, 0xED, 0xCD, 0xEC, 0xCC, 0x2C, 0xAD, 0xAE, 0xAC, 0x8D, 0x8E, 0x8C,
+        0x68, 0x28,
+        => 4,
+        // 3 cycles
+        0x4C,
+        0x05, 0x25, 0x45, 0x65, 0xE5, 0xC5, 0xE4, 0xC4, 0x24, 0xA5, 0xA6, 0xA4, 0x85, 0x86, 0x84,
+        0x48, 0x08,
+        => 3,
+        // 2 cycles
+        0x09, 0x29, 0x49, 0x69, 0xE9, 0xC9, 0xE0, 0xC0, 0xA9, 0xA2, 0xA0,
+        0x0A, 0x4A, 0x2A, 0x6A,
+        0xE8, 0xC8, 0xCA, 0x88,
+        0xAA, 0xA8, 0x8A, 0x98, 0xBA, 0x9A,
+        0x18, 0x38, 0x58, 0x78, 0xB8, 0xD8, 0xF8,
+        0xEA,
+        => 2,
+        // Page-cross 4/5 cycles (abs,X)
+        0x1D, 0x3D, 0x5D, 0x7D, 0xFD, 0xDD, 0xBD, 0xBC => if (peekAbsIndexedCrossed(reg_x)) 5 else 4,
+        // Page-cross 4/5 cycles (abs,Y)
+        0x19, 0x39, 0x59, 0x79, 0xF9, 0xD9, 0xB9, 0xBE => if (peekAbsIndexedCrossed(reg_y)) 5 else 4,
+        // Page-cross 5/6 cycles ((ind),Y)
+        0x11, 0x31, 0x51, 0x71, 0xF1, 0xD1, 0xB1 => if (peekIzYCrossed()) 6 else 5,
+        // Branches 2/3/4 cycles
+        0x10 => peekBranchCycles(!getFlag(FLAG_N)),
+        0x30 => peekBranchCycles(getFlag(FLAG_N)),
+        0x50 => peekBranchCycles(!getFlag(FLAG_V)),
+        0x70 => peekBranchCycles(getFlag(FLAG_V)),
+        0x90 => peekBranchCycles(!getFlag(FLAG_C)),
+        0xB0 => peekBranchCycles(getFlag(FLAG_C)),
+        0xD0 => peekBranchCycles(!getFlag(FLAG_Z)),
+        0xF0 => peekBranchCycles(getFlag(FLAG_Z)),
+        // Illegal opcode halts with 0 cycles
+        else => 0,
+    };
 }
 
 fn execOneInstruction() u32 {
@@ -1034,22 +1146,25 @@ fn computeStateChecksum(buf: []const u8) u32 {
     return hash;
 }
 
+inline fn failRomLoad(code: u32) u32 {
+    if (!loaded) {
+        last_error = code;
+    }
+    return code;
+}
+
 fn parseAndApplyRom(len: u32) u32 {
     if (len > ROM_CAP) {
-        last_error = ERR_ROM_TOO_LARGE;
-        return ERR_ROM_TOO_LARGE;
+        return failRomLoad(ERR_ROM_TOO_LARGE);
     }
     if (len < MIN_ROM_LEN) {
         if (len >= 4 and (rom_buf[0] != 0x4E or rom_buf[1] != 0x45 or rom_buf[2] != 0x53 or rom_buf[3] != 0x1A)) {
-            last_error = ERR_INVALID_MAGIC;
-            return ERR_INVALID_MAGIC;
+            return failRomLoad(ERR_INVALID_MAGIC);
         }
-        last_error = ERR_TRUNCATED_ROM;
-        return ERR_TRUNCATED_ROM;
+        return failRomLoad(ERR_TRUNCATED_ROM);
     }
     if (rom_buf[0] != 0x4E or rom_buf[1] != 0x45 or rom_buf[2] != 0x53 or rom_buf[3] != 0x1A) {
-        last_error = ERR_INVALID_MAGIC;
-        return ERR_INVALID_MAGIC;
+        return failRomLoad(ERR_INVALID_MAGIC);
     }
 
     const flags6 = rom_buf[6];
@@ -1057,16 +1172,13 @@ fn parseAndApplyRom(len: u32) u32 {
     const nes2 = (flags7 & 0x0C) == 0x08;
 
     if ((flags6 & 0x04) != 0) {
-        last_error = ERR_UNSUPPORTED_TRAINER;
-        return ERR_UNSUPPORTED_TRAINER;
+        return failRomLoad(ERR_UNSUPPORTED_TRAINER);
     }
     if ((flags6 & 0x08) != 0) {
-        last_error = ERR_UNSUPPORTED_FLAGS;
-        return ERR_UNSUPPORTED_FLAGS;
+        return failRomLoad(ERR_UNSUPPORTED_FLAGS);
     }
     if ((flags7 & 0x03) != 0) {
-        last_error = ERR_UNSUPPORTED_FLAGS;
-        return ERR_UNSUPPORTED_FLAGS;
+        return failRomLoad(ERR_UNSUPPORTED_FLAGS);
     }
 
     var mapper: u16 = @as(u16, flags6 >> 4) | @as(u16, flags7 & 0xF0);
@@ -1074,8 +1186,7 @@ fn parseAndApplyRom(len: u32) u32 {
         mapper |= @as(u16, rom_buf[8] & 0x0F) << 8;
     }
     if (mapper != 0 and mapper != 2 and mapper != 3) {
-        last_error = ERR_UNSUPPORTED_MAPPER;
-        return ERR_UNSUPPORTED_MAPPER;
+        return failRomLoad(ERR_UNSUPPORTED_MAPPER);
     }
 
     var prg_bytes: u64 = 0;
@@ -1086,8 +1197,7 @@ fn parseAndApplyRom(len: u32) u32 {
             const exp: u6 = @truncate((rom_buf[4] >> 2) & 0x3F);
             const mult: u64 = @as(u64, rom_buf[4] & 0x03) * 2 + 1;
             if (exp > 19) {
-                last_error = ERR_NES2_UNSUPPORTED_SIZE;
-                return ERR_NES2_UNSUPPORTED_SIZE;
+                return failRomLoad(ERR_NES2_UNSUPPORTED_SIZE);
             }
             prg_bytes = (@as(u64, 1) << exp) * mult;
         } else {
@@ -1100,8 +1210,7 @@ fn parseAndApplyRom(len: u32) u32 {
             const exp: u6 = @truncate((rom_buf[5] >> 2) & 0x3F);
             const mult: u64 = @as(u64, rom_buf[5] & 0x03) * 2 + 1;
             if (exp > 19) {
-                last_error = ERR_NES2_UNSUPPORTED_SIZE;
-                return ERR_NES2_UNSUPPORTED_SIZE;
+                return failRomLoad(ERR_NES2_UNSUPPORTED_SIZE);
             }
             chr_bytes = (@as(u64, 1) << exp) * mult;
         } else {
@@ -1114,25 +1223,20 @@ fn parseAndApplyRom(len: u32) u32 {
     }
 
     if (prg_bytes == 0) {
-        last_error = ERR_TRUNCATED_ROM;
-        return ERR_TRUNCATED_ROM;
+        return failRomLoad(ERR_TRUNCATED_ROM);
     }
     if (prg_bytes > ROM_CAP or chr_bytes > ROM_CAP) {
-        last_error = ERR_ROM_TOO_LARGE;
-        return ERR_ROM_TOO_LARGE;
+        return failRomLoad(ERR_ROM_TOO_LARGE);
     }
     if (prg_bytes < 16384 or (prg_bytes % 16384) != 0) {
-        last_error = ERR_NES2_UNSUPPORTED_SIZE;
-        return ERR_NES2_UNSUPPORTED_SIZE;
+        return failRomLoad(ERR_NES2_UNSUPPORTED_SIZE);
     }
     if (chr_bytes != 0 and (chr_bytes % 8192) != 0) {
-        last_error = ERR_NES2_UNSUPPORTED_SIZE;
-        return ERR_NES2_UNSUPPORTED_SIZE;
+        return failRomLoad(ERR_NES2_UNSUPPORTED_SIZE);
     }
     const required: u64 = 16 + prg_bytes + chr_bytes;
     if (required > @as(u64, len)) {
-        last_error = ERR_TRUNCATED_ROM;
-        return ERR_TRUNCATED_ROM;
+        return failRomLoad(ERR_TRUNCATED_ROM);
     }
 
     prg_offset = 16;
@@ -1207,11 +1311,13 @@ export fn nes_step_instruction() u32 {
     }
     if (halted) {
         fuel_used = 0;
+        frame_dirty = false;
         return 0;
     }
+    last_error = ERR_NONE;
     if (stall_cycles > 0) {
         stall_cycles -= 1;
-        total_cycles += 1;
+        total_cycles +%= 1;
         fuel_used = 1;
         _ = advancePpu(1);
         return 1;
@@ -1221,7 +1327,7 @@ export fn nes_step_instruction() u32 {
         fuel_used = 0;
         return 0;
     }
-    total_cycles += cyc;
+    total_cycles +%= cyc;
     fuel_used = cyc;
     _ = advancePpu(cyc);
     return cyc;
@@ -1232,10 +1338,15 @@ export fn nes_run_frame(max_fuel: u32) u32 {
         last_error = ERR_NOT_LOADED;
         return 0;
     }
-    if (halted) return 0;
+    if (halted) {
+        fuel_used = 0;
+        frame_dirty = false;
+        return 0;
+    }
 
     if (max_fuel == 0) {
         fuel_used = 0;
+        frame_dirty = false;
         last_error = ERR_FUEL_EXHAUSTED;
         return 0;
     }
@@ -1246,22 +1357,24 @@ export fn nes_run_frame(max_fuel: u32) u32 {
 
     while (true) {
         if (halted) break;
+        if (used >= budget) {
+            fuel_used = used;
+            last_error = ERR_FUEL_EXHAUSTED;
+            return 0;
+        }
         if (stall_cycles > 0) {
-            if (used + 1 > budget) {
-                fuel_used = used;
-                last_error = ERR_FUEL_EXHAUSTED;
-                return 0;
-            }
             stall_cycles -= 1;
             used += 1;
-            total_cycles += 1;
+            total_cycles +%= 1;
             if (advancePpu(1)) {
                 fuel_used = used;
+                last_error = ERR_NONE;
                 return 1;
             }
             continue;
         }
-        if (used + 2 > budget) {
+        const next_cost = peekNextStepCycles();
+        if (budget - used < next_cost) {
             fuel_used = used;
             last_error = ERR_FUEL_EXHAUSTED;
             return 0;
@@ -1271,17 +1384,11 @@ export fn nes_run_frame(max_fuel: u32) u32 {
             fuel_used = used;
             return 0;
         }
-        if (used + cyc > budget) {
-            fuel_used = used + cyc;
-            total_cycles += cyc;
-            _ = advancePpu(cyc);
-            last_error = ERR_FUEL_EXHAUSTED;
-            return 0;
-        }
         used += cyc;
-        total_cycles += cyc;
+        total_cycles +%= cyc;
         if (advancePpu(cyc)) {
             fuel_used = used;
+            last_error = ERR_NONE;
             return 1;
         }
     }
@@ -1388,6 +1495,40 @@ export fn nes_load_state(len: u32) u32 {
     if (state_buf[29] > 1 or state_buf[35] > 1 or state_buf[36] > 1 or state_buf[37] > 1 or state_buf[38] > 1 or state_buf[39] > 1) {
         return ERR_INVALID_STATE;
     }
+    const next_stall_cycles = readU32Le(&state_buf, 48);
+    if (next_stall_cycles > 514) {
+        return ERR_INVALID_STATE;
+    }
+    const next_fuel_used = readU32Le(&state_buf, 64);
+    if (next_fuel_used > MAX_FUEL_PER_FRAME) {
+        return ERR_INVALID_STATE;
+    }
+    const next_last_error = readU32Le(&state_buf, 68);
+    if (next_last_error > ERR_INVALID_ARG) {
+        return ERR_INVALID_STATE;
+    }
+    const next_prg_bank = state_buf[19];
+    if (mapper_id == 2) {
+        if (@as(u32, next_prg_bank) >= num_prg_16k) {
+            return ERR_INVALID_STATE;
+        }
+    } else if (next_prg_bank != 0) {
+        return ERR_INVALID_STATE;
+    }
+    const next_chr_bank = state_buf[20];
+    if (mapper_id == 3 and num_chr_8k > 0) {
+        if (@as(u32, next_chr_bank) >= num_chr_8k) {
+            return ERR_INVALID_STATE;
+        }
+    } else if (next_chr_bank != 0) {
+        return ERR_INVALID_STATE;
+    }
+    var r_i: usize = 76;
+    while (r_i < STATE_HEADER_LEN) : (r_i += 1) {
+        if (state_buf[r_i] != 0) {
+            return ERR_INVALID_STATE;
+        }
+    }
 
     reg_a = state_buf[12];
     reg_x = state_buf[13];
@@ -1395,8 +1536,8 @@ export fn nes_load_state(len: u32) u32 {
     reg_sp = state_buf[15];
     reg_p = state_buf[16];
     reg_pc = @as(u16, state_buf[17]) | (@as(u16, state_buf[18]) << 8);
-    prg_bank = state_buf[19];
-    chr_bank = state_buf[20];
+    prg_bank = next_prg_bank;
+    chr_bank = next_chr_bank;
     ppu_ctrl = state_buf[21];
     ppu_mask = state_buf[22];
     ppu_status = state_buf[23];
@@ -1417,12 +1558,12 @@ export fn nes_load_state(len: u32) u32 {
     frame_dirty = state_buf[39] != 0;
 
     total_cycles = readU64Le(&state_buf, 40);
-    stall_cycles = readU32Le(&state_buf, 48);
+    stall_cycles = next_stall_cycles;
     scanline = next_scanline;
     scanline_dot = next_dot;
     frame_count = readU32Le(&state_buf, 60);
-    fuel_used = readU32Le(&state_buf, 64);
-    last_error = readU32Le(&state_buf, 68);
+    fuel_used = next_fuel_used;
+    last_error = next_last_error;
 
     var off: usize = STATE_HEADER_LEN;
     @memcpy(&wram, state_buf[off .. off + WRAM_LEN]);
@@ -1462,4 +1603,6 @@ export fn nes_eject() void {
     resetMachine(false);
     prg_len = 0;
     chr_len = 0;
+    @memset(&rom_buf, 0);
+    @memset(&state_buf, 0);
 }

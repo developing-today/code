@@ -26,7 +26,7 @@ assembled 6502 homebrew ROM (`homebrew.nes`) and negative validation fixtures.
 - **Audio (APU):** intentionally omitted in v1 (`capabilities.audio = "none"`).
 
 ## Core Limits
-- Linear memory: 2 MiB initial, 4 MiB max (within 16 MiB descriptor cap).
+- Linear memory: 2 MiB initial, 4 MiB max (matches `nes.toml` and `NES_MAX_MEMORY_BYTES` 4 MiB cap).
 - Imports: **0** (verified pre-compile and via `WebAssembly.Module.imports()`).
 - Display: `256 × 240` RGBA8888 (`245,760` bytes), 64-entry NTSC palette.
 - Battery SRAM: 8 KiB (`$6000-$7FFF`), persisted in `id.vm-save/v1` snapshots.

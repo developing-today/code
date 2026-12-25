@@ -5,17 +5,17 @@
 set -euo pipefail
 
 if [[ $# -ne 0 ]]; then
-  echo "usage: build.sh  (takes no arguments)" >&2
+  echo "usage: build.sh (takes no arguments; unexpected argument: $1)" >&2
   exit 2
 fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CORE_SRC="$HERE/core/nes_core.zig"
-CORE_OUT="$HERE/core/nes_core.wasm"
+CORE_SRC="${HERE}/core/nes_core.zig"
+CORE_OUT="${HERE}/core/nes_core.wasm"
 
-mkdir -p "$HERE/core"
+mkdir -p "${HERE}/core"
 
-zig build-exe "$CORE_SRC" \
+zig build-exe "${CORE_SRC}" \
   -target wasm32-freestanding \
   -fno-entry \
   -O ReleaseSmall \
@@ -57,8 +57,8 @@ zig build-exe "$CORE_SRC" \
   --export=nes_get_is_nes2 \
   --export=nes_get_scanline \
   --export=nes_eject \
-  -femit-bin="$CORE_OUT"
+  -femit-bin="${CORE_OUT}"
 
-node "$HERE/build_fixtures.mjs"
+node "${HERE}/build_fixtures.mjs"
 
-ls -lh "$CORE_OUT" "$HERE"/*.nes "$HERE"/*.wasm "$HERE/manifest.json"
+ls -lh "${CORE_OUT}" "${HERE}"/*.nes "${HERE}"/*.wasm "${HERE}/manifest.json"

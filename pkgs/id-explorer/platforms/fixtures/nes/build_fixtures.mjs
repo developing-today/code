@@ -10,20 +10,22 @@
 //   - truncated.nes         (valid header claiming 32 KiB PRG, truncated body)
 //   - trainer-flag.nes      (sets trainer bit 0x04 in header byte 6)
 //   - bad-import.wasm       (WASM declaring an import section id 2)
-//   - oversized-mem.wasm    (WASM declaring memory exceeding 16 MiB descriptor cap)
+//   - oversized-mem.wasm    (WASM declaring memory exceeding 4 MiB descriptor cap)
 //   - start-section.wasm    (WASM declaring a start section id 8)
 //   - manifest.json         (id.cartridge-manifest/v1 array)
 // Argument contract (#3352): takes NO arguments; any argument exits 2.
-
-if (process.argv.length > 2) {
-  console.error("usage: build_fixtures.mjs  (takes no arguments)");
-  process.exit(2);
-}
 
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+if (process.argv.length > 2) {
+  console.error(
+    `usage: build_fixtures.mjs (takes no arguments; unexpected argument: ${process.argv[2]})`
+  );
+  process.exit(2);
+}
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const NOTICE_PATH = "pkgs/id-explorer/platforms/notices/nes.json";
@@ -736,7 +738,7 @@ function main() {
   ]);
   writeFixture("bad-import.wasm", badImport);
 
-  // 2. oversized-mem.wasm: memory section (id 5) declaring max = 512 pages (32 MiB > 16 MiB cap)
+  // 2. oversized-mem.wasm: memory section (id 5) declaring max = 512 pages (32 MiB > 4 MiB cap)
   const oversizedMem = Buffer.concat([
     wasmHeader,
     wasmSection(5, Buffer.from([1, 0x01, 0x80, 0x02, 0x80, 0x04])), // min=256 (16 MiB), max=512 (32 MiB)
