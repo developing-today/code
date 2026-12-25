@@ -106,7 +106,7 @@ async function plaza(p) {
 }
 
 async function webGuest(p) {
-  const app = await WebWasmApp.load(p.file);
+  let app = await WebWasmApp.load(p.file);
   const update = value=>app.update(1,value);
   let draw;
   const send = value=>{ update(value); draw(); };
@@ -120,26 +120,55 @@ async function webGuest(p) {
     button("Previous",()=>send("prev"));
     line("Enter a quote command",send);
   } else if (p.type === "study") {
-    const deck = await (await get("si-prefixes.json")).json();
-    update("import "+JSON.stringify(deck));
-    update("next");
+    const storageKey = "id-explorer.study-preview.v1."+p.id;
+    let storageBlocked = false;
+    let storageMessage = "";
+    const seed = async () => {
+      const deck = await (await get("si-prefixes.json")).json();
+      update("import "+JSON.stringify(deck));
+      update("next");
+    };
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (saved) {
+        app.restore(saved);
+        if (app.records()?.last_msg !== "RESUMED study") throw new Error("Study snapshot was not accepted.");
+      } else await seed();
+    } catch {
+      storageBlocked = true;
+      storageMessage = "Saved preview could not be restored; existing saved data was left untouched.";
+      app = await WebWasmApp.load(p.file);
+      await seed();
+    }
+    const persist = command => {
+      const previous = JSON.stringify(app.records());
+      update(command);
+      const current = app.records();
+      if (!storageBlocked && current && !/^(?:ERR|ERROR)\b/i.test(current.last_msg || "") &&
+          JSON.stringify(current) !== previous) {
+        try { localStorage.setItem(storageKey,app.snapshot()); }
+        catch { storageBlocked = true; storageMessage = "Browser storage unavailable; this session will not be saved."; }
+      }
+      draw();
+    };
     draw = () => {
       const r = app.records();
-      output("Day "+r.day+" · "+r.due_today+" due\n"+(r.front || "No cards due today.")+"\n"+r.answer,r);
+      if (!r) { output("Study module did not start.",{}); return; }
+      output("Day "+r.day+" · "+r.due_today+" due\n"+(r.front || "No cards due today.")+"\n"+r.answer+(storageMessage ? "\n\n"+storageMessage : ""),r);
     };
     const commands = {r:"show",k:"remember",m:"miss",n:"next"};
-    button("Reveal / hide",()=>send("show"));
-    button("Remembered",()=>send("remember"));
-    button("Missed",()=>send("miss"));
-    button("Next due",()=>send("next"));
-    const advance = ()=>send("day "+(app.records().day+1));
+    button("Reveal / hide",()=>persist("show"));
+    button("Remembered",()=>persist("remember"));
+    button("Missed",()=>persist("miss"));
+    button("Next due",()=>persist("next"));
+    const advance = ()=>persist("day "+(app.records().day+1));
     button("Advance day",advance);
-    if (p.id === "roc-egui") line("add question | answer",send);
+    if (p.id === "roc-egui") line("add question | answer",value=>persist(value));
     else document.addEventListener("keydown",event=>{
       if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
       const key = event.key.toLowerCase();
       if (key === "d") advance();
-      else if (Object.hasOwn(commands,key)) send(commands[key]);
+      else if (Object.hasOwn(commands,key)) persist(commands[key]);
     });
   } else {
     const sample = "load 600170011202";
