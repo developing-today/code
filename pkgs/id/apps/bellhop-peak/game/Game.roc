@@ -65,6 +65,23 @@ floor_at = |x, y|
 over : Model -> Bool
 over = |m| m.bells == 5 or m.lives == 0
 
+# Escalation: every bell rung makes the flight tick faster.
+tick_ms : Model -> U64
+tick_ms = |m| if m.bells >= 5 { 220 } else { 320 - 20 * m.bells }
+
+# Final grade. A win scores 800..1250 (only the first two roofs are
+# wide enough for a non-centre landing), so the bands split that range.
+grade : Model -> Str
+grade = |m|
+    if m.bells == 5 {
+        if m.score >= 1250 { "S" }
+        else if m.score >= 1100 { "A" }
+        else if m.score >= 950 { "B" }
+        else { "C" }
+    } else if m.lives == 0 {
+        if m.bells >= 4 { "D" } else { "F" }
+    } else { "-" }
+
 tick : Model -> Model
 tick = |m|
     if m.frame == 0 or over(m) or m.paused {
@@ -79,7 +96,9 @@ tick = |m|
             {
                 ..m, x: center(m.bells), y: 1 + 2 * m.bells,
                 lives: m.lives - 1, frame: 0, streak: 0,
-                notice: "Splash! ${(m.lives - 1).to_str()} lives left",
+                notice: if m.lives <= 1 { "Splash! Out of lives" }
+                    else if m.streak > 0 { "Splash! ${(m.lives - 1).to_str()} lives left, streak lost" }
+                    else { "Splash! ${(m.lives - 1).to_str()} lives left" },
             }
         } else {
             y = m.y - 1
@@ -99,46 +118,103 @@ tick = |m|
             } else {
                 {
                     ..m, x: x, y: y, frame: 0, streak: 0,
-                    notice: "Back on a rung ledge - aim for *",
+                    notice: "Lower ledge - no bell, streak lost. Aim for *",
                 }
             }
         }
     }
 
+# Commands are case-insensitive and trimmed, so the declared button
+# labels ([Left] [Right] [Brake] [Jump] [Pause] [Help] [Reset], plus
+# [Resume] while paused), single keys, word aliases, and the same words
+# typed in a text box / terminal all mean the same thing.
+lower_ascii : Str -> Str
+lower_ascii = |text|
+    match Str.from_utf8(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
+        Ok(lowered) => lowered
+        Err(_) => text
+    }
+
+is_reset : Str -> Bool
+is_reset = |cmd| cmd == "reset" or cmd == "restart" or cmd == "again" or cmd == "retry" or cmd == "replay"
+
+is_help : Str -> Bool
+is_help = |cmd| cmd == "help" or cmd == "?" or cmd == "h" or cmd == "commands"
+
+is_left : Str -> Bool
+is_left = |cmd| cmd == "a" or cmd == "left" or cmd == "west" or cmd == "<" or cmd == "arrowleft"
+
+is_right : Str -> Bool
+is_right = |cmd| cmd == "d" or cmd == "right" or cmd == "east" or cmd == ">" or cmd == "arrowright"
+
+is_brake : Str -> Bool
+is_brake = |cmd| cmd == "s" or cmd == "brake" or cmd == "stop" or cmd == "straight" or cmd == "|" or cmd == "arrowdown"
+
+is_jump : Str -> Bool
+is_jump = |cmd| cmd == "x" or cmd == "w" or cmd == "jump" or cmd == "launch" or cmd == "leap" or cmd == "up" or cmd == "arrowup"
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" or key == "RESET" {
+update = |m, _pid, key| {
+    cmd = lower_ascii(Str.trim(key))
+    if is_reset(cmd) {
         init(0)
-    } else if key == "help" or key == "Help" or key == "HELP" or key == "?" {
+    } else if is_help(cmd) {
         { ..m, show_help: !m.show_help }
     } else if over(m) {
+        # Frozen end state: the view offers only [Reset] and [Help].
         m
-    } else if key == "p" or key == "P" {
-        { ..m, paused: !m.paused }
-    } else if key == "pause" or key == "Pause" or key == "PAUSE" {
-        { ..m, paused: Bool.True }
-    } else if key == "resume" or key == "Resume" or key == "RESUME" {
-        { ..m, paused: Bool.False }
+    } else if cmd == "p" {
+        if m.paused {
+            { ..m, paused: Bool.False, notice: "Resumed - steer or Brake in the air" }
+        } else {
+            { ..m, paused: Bool.True, notice: "Flight frozen - Resume when ready" }
+        }
+    } else if cmd == "pause" {
+        if m.paused {
+            { ..m, notice: "Already paused - Resume to continue" }
+        } else {
+            { ..m, paused: Bool.True, notice: "Flight frozen - Resume when ready" }
+        }
+    } else if cmd == "resume" or cmd == "unpause" {
+        if m.paused {
+            { ..m, paused: Bool.False, notice: "Resumed - steer or Brake in the air" }
+        } else {
+            { ..m, notice: "Not paused - Pause freezes the flight" }
+        }
     } else if m.paused {
+        # Frozen while paused: [Resume] [Reset] [Help] are the buttons.
         m
-    } else if key == "d" {
-        { ..m, aim: ">", show_help: Bool.False }
-    } else if key == "a" {
-        { ..m, aim: "<", show_help: Bool.False }
-    } else if key == "s" {
-        { ..m, aim: "|", show_help: Bool.False }
-    } else if (key == "x" or key == "w") and m.frame == 0 {
-        { ..m, frame: 1, show_help: Bool.False }
-    } else if key == "tick" {
-        tick(m)
+    } else if is_left(cmd) {
+        { ..m, aim: "<", show_help: Bool.False, notice: if m.frame == 0 { "Aim < (left) - Jump when ready" } else { "Steering left" } }
+    } else if is_right(cmd) {
+        { ..m, aim: ">", show_help: Bool.False, notice: if m.frame == 0 { "Aim > (right) - Jump when ready" } else { "Steering right" } }
+    } else if is_brake(cmd) {
+        { ..m, aim: "|", show_help: Bool.False, notice: if m.frame == 0 { "Aim | (brake, straight up) - Jump when ready" } else { "Braking - dropping straight" } }
+    } else if is_jump(cmd) {
+        if m.frame == 0 {
+            { ..m, frame: 1, show_help: Bool.False, notice: "Launched! Steer or Brake in the air" }
+        } else {
+            { ..m, notice: "Already airborne - steer or Brake" }
+        }
+    } else if cmd == "tick" or cmd == "step" {
+        if m.frame == 0 {
+            { ..m, notice: "On a ledge - Jump first, tick only flies" }
+        } else {
+            tick(m)
+        }
     } else if List.len(Str.to_utf8(key)) <= 512 {
-        match RocJson.decode(key) {
-            Ok(doc) => if RocJson.get_string_or(doc, "cap", "") == "time.tick" { tick(m) } else { m }
-            Err(_) => m
+        match RocJson.decode(Str.trim(key)) {
+            Ok(doc) => if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
+                if m.frame == 0 { { ..m, notice: "On a ledge - Jump first, tick only flies" } } else { tick(m) }
+            } else {
+                { ..m, notice: "Unknown command - Left Right Brake Jump Pause Help Reset" }
+            }
+            Err(_) => { ..m, notice: "Unknown command - Left Right Brake Jump Pause Help Reset" }
         }
     } else {
-        m
+        { ..m, notice: "Command too long - Left Right Brake Jump Pause Help Reset" }
     }
+}
 
 glyph : Model, U64, U64 -> Str
 glyph = |m, x, y| {
@@ -159,12 +235,57 @@ cols = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
 
 status : Model -> Str
 status = |m|
-    if m.bells == 5 { "Summit reached!  reset to replay" }
-    else if m.lives == 0 { "Out of lives.  reset to retry" }
-    else if m.paused { "PAUSED  [Resume] P/resume  [Reset] reset  [Help] ?" }
-    else if m.frame == 0 { m.notice }
+    if m.bells == 5 { "Summit reached! Grade ${grade(m)} - Reset to replay" }
+    else if m.lives == 0 { "Out of lives. Grade ${grade(m)} - Reset to retry" }
+    else if m.paused { "PAUSED" }
+    else if m.frame == 0 { "On a ledge - aim, then Jump" }
     else if m.frame <= 3 { "Rising" }
     else { "Falling" }
+
+# Next-step hint. A jump to the next roof lasts four horizontal steps
+# (three rising, one falling onto it), so a centre landing is: head
+# toward * for `dist` steps, then Brake for the rest. More than four
+# columns away cannot be reached in one jump at all.
+hint : Model -> Str
+hint = |m|
+    if m.bells == 5 {
+        "All 5 bells rung. Grade ${grade(m)} at ${m.score.to_str()} pts (1250 is perfect) - Reset / again to replay."
+    } else if m.lives == 0 {
+        "The surf wins at ${m.bells.to_str()}/5 bells, grade ${grade(m)}. Reset / again to retry - centre landings build the streak."
+    } else if m.paused {
+        "Paused - Resume to continue, Reset to restart, Help for controls."
+    } else {
+        target = center(m.bells + 1)
+        dist = if target >= m.x { target - m.x } else { m.x - target }
+        dir = if target > m.x { "right" } else if target < m.x { "left" } else { "straight" }
+        need = if target > m.x { ">" } else if target < m.x { "<" } else { "|" }
+        aim_warn = if m.aim == need { "" } else { " Aim is ${m.aim} - switch first!" }
+        if m.frame == 0 {
+            if dist > 4 {
+                "Next bell * is ${dist.to_str()} ${dir} - too far for one jump (max 4). Re-centre: jump toward this ledge centre and Brake to land back on it.${aim_warn}"
+            } else if dist == 0 {
+                "Next bell * is straight above - Brake, then Jump and drop on centre for PERFECT.${aim_warn}"
+            } else if dist == 4 {
+                "Next bell * is 4 ${dir} - aim ${dir}, Jump, no braking: land centre for PERFECT.${aim_warn}"
+            } else {
+                "Next bell * is ${dist.to_str()} ${dir} - aim ${dir}, Jump, Brake after ${dist.to_str()} tick(s) to drop on centre for PERFECT.${aim_warn}"
+            }
+        } else if m.frame > 3 and m.y <= 2 {
+            "Danger: water below! Steer for any ledge - a lower roof beats a splash and a lost life."
+        } else if dist == 0 {
+            "Over * - Brake to drop straight on centre."
+        } else {
+            "Next bell * is ${dist.to_str()} ${dir} - steer ${dir}, then Brake over centre.${aim_warn}"
+        }
+    }
+
+# Declared buttons, verbatim: every label shown works as a command in
+# the state that shows it.
+buttons : Model -> Str
+buttons = |m|
+    if over(m) { "[Reset] [Help]" }
+    else if m.paused { "[Resume] [Reset] [Help]" }
+    else { "[Left] [Right] [Brake] [Jump] [Pause] [Help] [Reset]" }
 
 view : Model -> Str
 view = |m| {
@@ -173,22 +294,26 @@ view = |m| {
         "${acc}\n|${line}|"
     })
     paused_note = if m.paused { "  PAUSED" } else { "" }
-    help_line = if m.show_help { "\nHelp: a/d steer left/right, s brake straight, x/w jump to *, p pause, ? help, reset restarts." } else { "" }
-    "BELLHOP PEAK   ${m.bells.to_str()}/5   ${m.score.to_str()} pts${paused_note}\nLives ${m.lives.to_str()}   Streak x${m.streak.to_str()}   Aim ${m.aim}${board}\n|~~~~~~~~~~~~~~~~~|\n${status(m)}${help_line}\nControls: a/d steer  s brake  x/w jump  p pause  ? help  reset"
+    help_line = if m.show_help { "\nHelp: Goal - ring all 5 bells (*) before 3 splashes. Left/Right (a/d) steer, Brake (s) drops straight, Jump (x/w) launches from a ledge, Pause (p) freezes, Help (?) toggles this, Reset restarts. Words, keys and button labels all work, any case. Centre landings are PERFECT: 100 + 50 x streak. Each bell speeds the tick up. Missing every roof costs a life; a lower roof keeps your bells but loses the streak." } else { "" }
+    "BELLHOP PEAK   ${m.bells.to_str()}/5 bells   ${m.score.to_str()} pts${paused_note}\nGoal: ring 5 bells before 3 splashes - centre = PERFECT\nLives ${m.lives.to_str()}   Streak x${m.streak.to_str()}   Aim ${m.aim}   Tick ${tick_ms(m).to_str()}ms (faster each bell)${board}\n|~~~~~~~~~~~~~~~~~|\n${status(m)} - ${m.notice}\nHint: ${hint(m)}${help_line}\nControls: ${buttons(m)}  (a/d/s/x/w/p/? or words work too)"
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
+# Only subscribe while airborne: on a ledge a tick does nothing, and
+# unsubscribing lets a manual tick/step report that instead of the
+# automatic tick silently overwriting the notice while aiming.
 wants : Model -> Str
 wants = |m|
-    if over(m) or m.paused { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:${(320 - 20 * m.bells).to_str()}\"],\"requests\":[]}" }
+    if over(m) or m.paused or m.frame == 0 { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:${tick_ms(m).to_str()}\"],\"requests\":[]}" }
 
 records : Model -> Str
 records = |m| {
     outcome = if m.bells == 5 { "won" } else if m.lives == 0 { "lost" } else { "in_progress" }
     paused_json = if m.paused { "true" } else { "false" }
-    "{\"bells\":${m.bells.to_str()},\"lives\":${m.lives.to_str()},\"paused\":${paused_json},\"app_result\":{\"app_id\":\"bellhop-peak\",\"result_kind\":\"completion\",\"players\":[\"courier\"],\"score\":${m.score.to_str()},\"outcome\":\"${outcome}\",\"summary\":\"${m.bells.to_str()} of 5 bells rung\"}}"
+    summary = if over(m) { "${m.bells.to_str()} of 5 bells rung, grade ${grade(m)}" } else { "${m.bells.to_str()} of 5 bells rung" }
+    "{\"bells\":${m.bells.to_str()},\"lives\":${m.lives.to_str()},\"paused\":${paused_json},\"grade\":\"${grade(m)}\",\"app_result\":{\"app_id\":\"bellhop-peak\",\"result_kind\":\"completion\",\"players\":[\"courier\"],\"score\":${m.score.to_str()},\"outcome\":\"${outcome}\",\"summary\":\"${summary}\"}}"
 }
 
 snapshot : Model -> Str
@@ -279,7 +404,7 @@ expect third.bells == 3 and third.x == 14 and third.y == 7
 expect summit.bells == 5 and summit.lives == 3 and summit.x == 9
 expect third.score == 600 and summit.score == 1250 and summit.streak == 5
 expect Str.contains(view(summit), "1250 pts")
-expect Str.contains(wants(third), "time.tick:260")
+expect wants(third) == "{}" and Str.contains(wants(play(third, ["x"])), "time.tick:260")
 expect Str.contains(records(summit), "\"outcome\":\"won\"")
 expect play(summit, ["a", "tick", "x"]) == summit
 expect play(summit, ["reset"]) == init(0)
@@ -335,4 +460,102 @@ expect {
         and restore(forged_won) == init(0)
         and update(paused, 1, "reset") == init(0)
         and update(summit, 1, "pause") == summit
+}
+
+# Declared buttons work verbatim, and keys / words / symbols / arrows,
+# in any case with surrounding space, are the same commands.
+expect {
+    paused_ledge = play(init(0), ["Jump", "Pause"])
+    play(init(0), ["Left"]).aim == "<"
+        and play(init(0), ["Right"]).aim == ">"
+        and play(init(0), ["Brake"]).aim == "|"
+        and play(init(0), ["Jump"]).frame == 1
+        and play(init(0), ["A"]).aim == "<"
+        and play(init(0), ["D"]).aim == ">"
+        and play(init(0), ["S"]).aim == "|"
+        and play(init(0), ["X"]).frame == 1
+        and play(init(0), ["W"]).frame == 1
+        and play(init(0), ["  launch  "]).frame == 1
+        and play(init(0), ["ArrowLeft"]).aim == "<"
+        and play(init(0), ["<"]).aim == "<"
+        and play(init(0), ["STOP"]).aim == "|"
+        and paused_ledge.paused
+        and Str.contains(view(paused_ledge), "[Resume] [Reset] [Help]")
+        and !update(paused_ledge, 1, "Resume").paused
+        and update(paused_ledge, 1, "Reset") == init(0)
+        and update(paused_ledge, 1, "Help").show_help
+        and play(init(0), ["Help"]).show_help
+        and update(third, 1, "Reset") == init(0)
+}
+
+# Invalid or inapplicable input explains itself instead of going silent.
+expect {
+    Str.contains(play(init(0), ["bogus"]).notice, "Unknown command")
+        and Str.contains(play(init(0), ["tick"]).notice, "Jump first")
+        and Str.contains(play(init(0), ["step"]).notice, "Jump first")
+        and play(init(0), ["Jump", "Jump"]).frame == 1
+        and Str.contains(play(init(0), ["Jump", "Jump"]).notice, "Already airborne")
+        and Str.contains(update(init(0), 1, "resume").notice, "Not paused")
+        and play(init(0), ["Pause", "Pause"]).paused
+        and Str.contains(play(init(0), ["Pause", "Pause"]).notice, "Already paused")
+        and Str.contains(play(init(0), ["{\"cap\":\"nope\"}"]).notice, "Unknown command")
+}
+
+# Goal, next-bell hint with brake timing, aim warning, grade, buttons.
+expect {
+    edge = { ..init(0), x: 9, y: 5, bells: 2 }
+    Str.contains(view(init(0)), "Goal: ring 5 bells before 3 splashes")
+        and Str.contains(view(init(0)), "[Left] [Right] [Brake] [Jump] [Pause] [Help] [Reset]")
+        and Str.contains(view(init(0)), "Next bell * is 4 right")
+        and Str.contains(view(init(0)), "Tick 320ms")
+        and Str.contains(view(third), "Next bell * is 2 left")
+        and Str.contains(view(third), "Brake after 2 tick")
+        and Str.contains(view(third), "Aim is > - switch first")
+        and Str.contains(view(edge), "too far for one jump")
+        and Str.contains(view(edge), "Re-centre")
+        and grade(summit) == "S"
+        and grade({ ..summit, score: 800 }) == "C"
+        and Str.contains(view(summit), "Grade S")
+        and Str.contains(view(summit), "[Reset] [Help]")
+        and Str.contains(records(summit), "\"grade\":\"S\"")
+}
+
+# Win to completion using only button labels and tick.
+expect {
+    jump_words = ["Jump", "tick", "tick", "tick", "tick"]
+    won_words = play(play(play(play(init(0), jump_words), jump_words), jump_words), ["Left", "Jump", "tick", "tick", "Brake", "tick", "tick", "Left", "Jump", "tick", "tick", "tick", "Brake", "tick"])
+    won_words.bells == 5
+        and won_words.lives == 3
+        and won_words.score == 1250
+        and Str.contains(records(won_words), "\"outcome\":\"won\"")
+        and update(won_words, 1, "Replay") == init(0)
+}
+
+# Lose to completion: three splashes from the third bell.
+expect {
+    miss_words = List.concat(["Right", "Jump"], List.repeat("tick", 15))
+    lost = play(play(play(third, miss_words), miss_words), miss_words)
+    lost.lives == 0
+        and lost.bells == 3
+        and Str.contains(lost.notice, "Out of lives")
+        and Str.contains(records(lost), "\"outcome\":\"lost\"")
+        and Str.contains(view(lost), "Grade F")
+        and Str.contains(view(lost), "[Reset] [Help]")
+        and !Str.contains(view(lost), "[Jump]")
+        and wants(lost) == "{}"
+        and update(lost, 1, "again") == init(0)
+}
+
+# Legacy v1 snapshots still restore, feedback notices round-trip in v2,
+# and the off-centre re-centre jump the hint describes really lands.
+expect {
+    bogus = play(init(0), ["bogus"])
+    edge = { ..init(0), x: 9, y: 5, bells: 2 }
+    recentred = play(edge, ["Right", "Jump", "tick", "Brake", "tick", "tick", "tick", "tick", "tick"])
+    restore(snapshot_v1(third)) == { ..third, score: 0, streak: 0, notice: "Land on * to ring the next bell" }
+        and restore(snapshot(bogus)) == bogus
+        and recentred.x == 10
+        and recentred.y == 5
+        and recentred.bells == 2
+        and recentred.frame == 0
 }
