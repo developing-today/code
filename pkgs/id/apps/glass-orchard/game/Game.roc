@@ -147,8 +147,41 @@ numbered = |m, ev| {
     }
 }
 
+cpu_seat : U64
+cpu_seat = 424242
+
+# Greedy pane: the legal placement leaving the mover furthest ahead.
+best_code : Model -> U64
+best_code = |m| {
+    codes = List.map_with_index(List.repeat("", 50), |_v, i| i)
+    scored = List.map(codes, |code| {
+        next = place(m, code)
+        gain = if List.len(next.moves) == List.len(m.moves) { 0 }
+            else if turn(m) == "A" { next.score.amber + 100 - next.score.blue }
+            else { next.score.blue + 100 - next.score.amber }
+        { code: code, gain: gain }
+    })
+    List.fold(scored, { code: 0, gain: 0 }, |best, e| if e.gain > best.gain { e } else { best }).code
+}
+
+cpu_reply : Model -> Model
+cpu_reply = |m|
+    if m.second == cpu_seat and List.len(m.moves) < 12 and turn(m) == "B" {
+        place(m, best_code(m))
+    } else { m }
+
 update : Model, U64, Str -> Model
-update = |m, pid, ev| {
+update = |m, pid, raw| {
+    ev = match raw {
+        "left" | "A" => "a"
+        "right" | "D" => "d"
+        "up" | "W" => "w"
+        "down" | "S" => "s"
+        "pane-x" | "X" | "enter" => "x"
+        "pane-z" | "Z" | "space" => "z"
+        "pair" | "P" => "p"
+        _ => raw
+    }
     empty = List.len(m.moves) == 0
     done = List.len(m.moves) == 12
     paired = m.first != 0
@@ -159,15 +192,19 @@ update = |m, pid, ev| {
         if !paired { { ..m, first: pid } }
         else if m.first != pid and m.second == 0 { { ..m, second: pid } }
         else { m }
-    } else if ev == "reset" {
-        if !paired or ((empty or done) and (pid == m.first or pid == m.second)) { init(0) }
+    } else if ev == "cpu" and empty and !paired {
+        { ..m, first: pid, second: cpu_seat }
+    } else if ev == "reset" or (ev == "next" and done) {
+        if !paired or ((empty or done) and (pid == m.first or pid == m.second or m.second == cpu_seat)) { init(0) }
         else { m }
-    } else if done or (paired and (m.second == 0 or pid != owner)) {
+    } else if done or (paired and m.second != cpu_seat and (m.second == 0 or pid != owner)) {
         m
+    } else if ev == "hint" {
+        { ..m, cursor: best_code(m) % 25 }
     } else if ev == "x" {
-        place(m, m.cursor)
+        cpu_reply(place(m, m.cursor))
     } else if ev == "z" {
-        place(m, m.cursor + 25)
+        cpu_reply(place(m, m.cursor + 25))
     } else if ev == "a" and m.cursor % 5 > 0 {
         { ..m, cursor: m.cursor - 1 }
     } else if ev == "d" and m.cursor % 5 < 4 {
@@ -177,7 +214,7 @@ update = |m, pid, ev| {
     } else if ev == "s" and m.cursor < 20 {
         { ..m, cursor: m.cursor + 5 }
     } else {
-        numbered(m, ev)
+        cpu_reply(numbered(m, ev))
     }
 }
 
@@ -221,10 +258,11 @@ view = |m| {
     } else {
         "Paired"
     }
+    best = best_code(m)
     hint = if List.len(m.moves) == 12 {
-        "Harvest complete / reset to replay"
+        "Harvest complete / [Next] rematch  [Reset] replay"
     } else {
-        "WASD move []  cell ${m.cursor.to_str()}\n${offer(m, Bool.False)}   ${offer(m, Bool.True)}"
+        "[Left] [Right] [Up] [Down] [Pane-X] [Pane-Z] [Hint] [Cpu]\nWASD move []  cell ${m.cursor.to_str()}  best pane ${if best >= 25 { "z" } else { "x" }} at ${(best % 25).to_str()}\n${offer(m, Bool.False)}   ${offer(m, Bool.True)}"
     }
     "GLASS ORCHARD  ${summary(m)}\n${mode}\nA Amber ${m.score.amber.to_str()}   B Blue ${m.score.blue.to_str()}${grid}\nTop color scores the fruit\n${hint}"
 }
@@ -358,3 +396,13 @@ expect restore(snapshot({ ..finish, moves: [0, 20] })) == init(0)
 expect restore(snapshot({ ..finish, first: 7, second: 7 })) == init(0)
 expect restore(snapshot({ ..finish, cursor: 25 })) == init(0)
 expect restore(snapshot({ ..finish, moves: List.append(finish.moves, 0) })) == init(0)
+
+expect {
+    solo = update(init(0), 7, "cpu")
+    after = update(solo, 7, "x")
+    List.len(after.moves) == 2 and restore(snapshot(after)) == after
+}
+expect update(init(0), 1, "right") == update(init(0), 1, "d")
+expect update(init(0), 1, "hint").cursor == best_code(init(0)) % 25
+expect Str.contains(view(init(0)), "[Pane-X]")
+expect update(finish, 1, "next") == init(0)

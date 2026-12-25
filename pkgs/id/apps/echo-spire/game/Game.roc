@@ -1242,6 +1242,8 @@ update = |m, _pid, raw| {
                 init(m.seed)
             } else if cmd == "retry" {
                 cmd_retry(m)
+            } else if cmd == "next" and m.phase == "won" {
+                init(m.seed + 1)
             } else if cmd == "next" {
                 cmd_next(m)
             } else if cmd == "room" {
@@ -1751,3 +1753,5 @@ expect {
 }
 expect Str.contains(view(init(0)), "[dash]") and Str.contains(view(init(0)), "Grade -")
 expect grade_label({ ..init(0), cleared_rooms: [1, 2, 3, 4] }) == "C"
+
+expect update({ ..init(0), phase: "won" }, 1, "next") == init(1)

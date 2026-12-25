@@ -1198,8 +1198,8 @@ push_cmd = |m, raw| { ..m, cmd_log: List.append(m.cmd_log, raw) }
 cmd_combat : Model, Str, Str, Try(Str, [NotFound]), Try(Str, [NotFound]) -> Model
 cmd_combat = |m, raw, cmd, arg1, arg2| {
     if (cmd == "end" or cmd == "e") { push_cmd(apart(m, end_turn), raw) }
-    else if (cmd == "play" or cmd == "p") {
-        match arg1 {
+    else if (cmd == "play" or cmd == "p" or List.contains(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"], cmd)) {
+        match (if cmd == "play" or cmd == "p" { arg1 } else { Ok(cmd) }) {
             Ok(s) => match parse_u64(s) {
                 Ok(n) => if n == 0 { m } else {
                     t_idx = match arg2 {
@@ -1207,7 +1207,7 @@ cmd_combat = |m, raw, cmd, arg1, arg2| {
                         Err(_) => 0
                     }
                     match play_card(m, n - 1, t_idx) {
-                        Ok(nm) => push_cmd(nm, raw)
+                        Ok(nm) => push_cmd(nm, if cmd == "play" or cmd == "p" { raw } else { "play ${cmd}" })
                         Err(NoEnergy) => { ..m, log_line: "Not enough energy!" }
                         Err(_) => m
                     }
@@ -1862,3 +1862,5 @@ expect {
     Str.contains(view(m0), "[end]") and Str.contains(view(m0), "[hint]")
 }
 expect incoming_damage(init(7)) >= 0
+
+expect update(init(0), 1, "1") == update(init(0), 1, "play 1")
