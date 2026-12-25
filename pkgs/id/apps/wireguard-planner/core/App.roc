@@ -1,3 +1,4 @@
+import kit.Campaign
 import kit.Commands
 import kit.Panel
 
@@ -635,19 +636,6 @@ score_text = |m| if m.game_status == 1 {
     "No game running. Type play to start the 8-job challenge."
 }
 
-save_prev : Model -> Model
-save_prev = |m| { ..m,
-    prev_level: m.game_level,
-    prev_score: m.game_score,
-    prev_lives: m.game_lives,
-    prev_tries: m.game_tries,
-    prev_pick: m.game_pick,
-    prev_hints: m.game_hints,
-    prev_streak: m.game_streak,
-    prev_status: m.game_status,
-    has_prev: Bool.True,
-}
-
 game_undo : Model -> Model
 game_undo = |m| {
     back = { ..m,
@@ -741,7 +729,7 @@ adjust_pick = |model, up| {
         if pick == model.game_pick or pick > 99999 {
             { ..model, ok: Bool.False, message: "Pick stays at ${model.game_pick.to_str()}; the pick range is 1 to 99999." }
         } else {
-            base = save_prev(model)
+            base = Campaign.save_prev(model)
             { ..base,
                 game_pick: pick,
                 ok: Bool.True,
@@ -761,7 +749,7 @@ handle_hint = |model, words| {
         { ..model, ok: Bool.True, message: "Hint 3/3: ${job_hint(model.game_level, 3)} No hints left on this job." }
     } else {
         hints = model.game_hints + 1
-        base = save_prev(model)
+        base = Campaign.save_prev(model)
         { ..base,
             game_hints: hints,
             ok: Bool.True,
@@ -781,7 +769,7 @@ handle_answer = |model, words| {
         if pick < 1 or pick > 99999 {
             { ..model, ok: Bool.False, message: "Answer 1 to 99999: answer <n>, or + / - then answer. That try was not used." }
         } else {
-            settle_answer(save_prev(model), pick)
+            settle_answer(Campaign.save_prev(model), pick)
         }
     }
 }
@@ -902,18 +890,6 @@ display_lines = |m| if m.game_status == 0 {
     List.append(game_lines(m), button_row)
 }
 
-## Legacy snapshots stay exactly the planner snapshot. A running or
-## finished campaign appends one "game ..." record carrying the level,
-## score, lives, tries, pick, hints, streak, status and the one-step
-## undo state, so host saves restore the whole game. The base snapshot
-## already carries the message and ok flag, so with_game keeps them and
-## a campaign snapshot restores the exact model it was taken from.
-game_text : Model -> Str
-game_text = |m| {
-    prev_flag = if m.has_prev { "1" } else { "0" }
-    "game ${m.game_level.to_str()} ${m.game_score.to_str()} ${m.game_lives.to_str()} ${m.game_tries.to_str()} ${m.game_pick.to_str()} ${m.game_hints.to_str()} ${m.game_streak.to_str()} ${m.game_status.to_str()} ${m.prev_level.to_str()} ${m.prev_score.to_str()} ${m.prev_lives.to_str()} ${m.prev_tries.to_str()} ${m.prev_pick.to_str()} ${m.prev_hints.to_str()} ${m.prev_streak.to_str()} ${m.prev_status.to_str()} ${prev_flag}"
-}
-
 game_valid : List(Str) -> Bool
 game_valid = |words| {
     level = game_amount(Commands.arg(words, 1))
@@ -980,7 +956,7 @@ snapshot = |model| {
     if model.game_status == 0 {
         base
     } else {
-        "${base}\n${game_text(model)}"
+        "${base}\n${Campaign.text(model)}"
     }
 }
 
