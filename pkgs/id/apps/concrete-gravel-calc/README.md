@@ -35,7 +35,7 @@ All arithmetic uses whole numbers: volumes are computed in cubic millimetres (po
 From this app's directory inside the `pkgs/id` Nix development shell:
 
 ```sh
-roc test core/main.roc        # 38 inline expect checks in core/App.roc
+roc test core/main.roc        # 45 inline expect checks in core/App.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
@@ -44,4 +44,4 @@ node test-web.mjs
 
 ## Challenge campaign
 
-Type `play` for an 8-pour arcade campaign: order the exact bag count for each slab, footing and post-hole job. Three tries per job, three lives, staged `hint`s that shave the award, `undo` for one move, `next` after a win or loss, `quit` to leave. `+`/`-` sets your pick and `answer` commits it (or `answer <n>`, or a bare number); the button row and Panel actions drive the same commands as the text box. The calculator is paused mid-job so a stale result cannot answer it, and using the calculator after a campaign clears it. Campaign state rides in the snapshot after the calculator command; legacy snapshots restore unchanged.
+Type `play` for an 8-pour arcade campaign: order the exact bag count for each slab, footing and post-hole job. Three tries per job, three lives, staged `hint`s (15 points each) that shave the award, `undo` for one move, and `quit`/`off` to leave to the exact idle screen. `+`/`-` sets your pick and `answer` commits it (or `answer <n>`, or a bare number); a mistyped bare answer (`0`, `1000`, `60.5`) is refused without using a try, as are extra words after `quit`, `undo`, `score` or `+`/`-`. A `DANGER` line warns on the last try, the last life, or both. Clearing all 8 jobs grades the score S/A/B/C/D (a perfect set is 1980, grade S); `next` then banks the score into a harder set — 2 tries a job, 2 lives, 25-point hints, undoable banking — while `play` starts fresh and `next` after a loss retries fresh. The in-game button row and declared Panel actions (Play, Answer, +, -, Hint, Undo, Next, Quit, plus the standard example/reset) drive the same commands as the text box; the idle layout is unchanged. The calculator is paused mid-job so a stale result cannot answer it, and using the calculator after a campaign clears it. Campaign state rides in the snapshot after the calculator command; legacy snapshots restore unchanged (the harder set is marked by the snapshot's capped streak of 8, so no format change).
