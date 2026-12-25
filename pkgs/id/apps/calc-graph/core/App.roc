@@ -19,6 +19,22 @@ import lib.RocJson
 ## - `pan left|right|up|down`   move the window a quarter of its span
 ## - `reset`                    window back to [-10, 10] x [-10, 10]
 ## - `clear`                    forget the function
+## - `challenge`                start the challenge game (see below)
+## - `answer <number>`          answer the current challenge question
+## - `hint`                     buy a clue for 5 points
+## - `next`                     after a win/loss, a harder challenge
+## - `quit`                     leave the challenge, back to the plotter
+##
+## Challenge mode: reach the goal score before 3 strikes (lives). Questions
+## cycle deterministically (a counter, no randomness) through evaluating
+## f(x), reading a slope, reading a y-intercept and finding a root of a
+## line, and the coefficients grow every cycle of four and every level.
+## A correct answer scores 20 points plus a streak bonus (5 per streak,
+## capped at 20) plus 5 per level above the first; a wrong answer is a
+## strike and resets the streak. Either way the next round's question is
+## posed. `next` after a win or loss keeps the banked score, raises the
+## level and sets a higher goal; `quit` returns to the calculator with
+## the plot untouched.
 ##
 ## Precedence follows the usual rules: `-x^2` is `-(x^2)` and `2^3^2` is
 ## `2^9`. A point where f is undefined (division by zero, overflow, a
@@ -39,7 +55,27 @@ Model : {
     win : Window,
     steps : U64,
     last_msg : Str,
+    game : Game,
 }
+
+## Challenge-mode state. `status` is "idle", "playing", "won" or "lost";
+## `counter` counts questions posed so far and deterministically drives
+## the next question, so a restored game continues the same sequence.
+Game : {
+    status : Str,
+    score : U64,
+    goal : U64,
+    lives : U64,
+    streak : U64,
+    round_no : U64,
+    level : U64,
+    counter : U64,
+    question : Str,
+    hint_text : Str,
+    expected : Dec,
+}
+
+ChallengeQuestion : { text : Str, hint_text : Str, expected : Dec }
 
 cols : U64
 cols = 40
@@ -107,10 +143,10 @@ App := {}.{
 }
 
 init : U64 -> Model
-init = |_seed| { expr: "", win: default_window, steps: 0, last_msg: "READY calc-graph" }
+init = |_seed| { expr: "", win: default_window, steps: 0, last_msg: "READY calc-graph", game: idle_game }
 
 help_text : Str
-help_text = "Commands: plot <expr> | view <xmin> <xmax> <ymin> <ymax> | zoom in|out | pan left|right|up|down | reset | clear | help"
+help_text = "Commands: plot <expr> | view <xmin> <xmax> <ymin> <ymax> | zoom in|out | pan left|right|up|down | reset | clear | challenge | answer <number> | hint | next | quit | help"
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
@@ -119,7 +155,7 @@ update = |model, _pid, raw_ev| {
     match cmd.command {
         "" => model
         "plot" => plot(model, Str.trim(rest_after_command(line)))
-        "clear" => { expr: "", win: model.win, steps: model.steps + 1, last_msg: "CLEARED" }
+        "clear" => { expr: "", win: model.win, steps: model.steps + 1, last_msg: "CLEARED", game: model.game }
         "reset" => set_window(model, default_window, "VIEW")
         "help" | "usage" => with_msg(model, help_text)
         "view" => match parse_window(cmd.args) {
@@ -150,12 +186,17 @@ update = |model, _pid, raw_ev| {
                 fail(model, "ERROR pan left, right, up or down")
             }
         }
+        "challenge" => start_challenge(model)
+        "answer" => answer_challenge(model, cmd.args)
+        "hint" => hint_challenge(model)
+        "next" => next_challenge(model)
+        "quit" => quit_challenge(model)
         _ => fail(model, "ERROR unknown command")
     }
 }
 
 with_msg : Model, Str -> Model
-with_msg = |model, msg| { expr: model.expr, win: model.win, steps: model.steps + 1, last_msg: msg }
+with_msg = |model, msg| { expr: model.expr, win: model.win, steps: model.steps + 1, last_msg: msg, game: model.game }
 
 ## Exactly four decimal arguments: xmin xmax ymin ymax.
 parse_window : List(Str) -> Try(Window, Str)
@@ -189,11 +230,11 @@ dec_arg = |args, idx| match List.get(args, idx) {
 }
 
 fail : Model, Str -> Model
-fail = |model, msg| { expr: model.expr, win: model.win, steps: model.steps + 1, last_msg: msg }
+fail = |model, msg| { expr: model.expr, win: model.win, steps: model.steps + 1, last_msg: msg, game: model.game }
 
 plot : Model, Str -> Model
 plot = |model, expr| match compile(expr) {
-    Ok(_) => { expr, win: model.win, steps: model.steps + 1, last_msg: "PLOT y = ${expr}" }
+    Ok(_) => { expr, win: model.win, steps: model.steps + 1, last_msg: "PLOT y = ${expr}", game: model.game }
     Err(code) => fail(model, error_msg(code))
 }
 
@@ -207,6 +248,7 @@ set_window = |model, w, word| {
             win: w,
             steps: model.steps + 1,
             last_msg: "${word} x ${fmt_dec(w.xmin)}..${fmt_dec(w.xmax)} y ${fmt_dec(w.ymin)}..${fmt_dec(w.ymax)}",
+            game: model.game,
         }
     }
 }
@@ -232,6 +274,296 @@ pan = |w, sx, sy| {
     dx = (w.xmax - w.xmin) / 4.0 * sx
     dy = (w.ymax - w.ymin) / 4.0 * sy
     { xmin: w.xmin + dx, xmax: w.xmax + dx, ymin: w.ymin + dy, ymax: w.ymax + dy }
+}
+
+## ---- challenge mode ---------------------------------------------------------
+
+idle_game : Game
+idle_game = {
+    status: "idle",
+    score: 0,
+    goal: 100,
+    lives: 3,
+    streak: 0,
+    round_no: 0,
+    level: 1,
+    counter: 0,
+    question: "",
+    hint_text: "",
+    expected: 0.0,
+}
+
+## A fresh game at `level` with `score` banked towards `goal`, posing the
+## next deterministic question after `counter_before`.
+playing_game : U64, U64, U64, U64 -> Game
+playing_game = |counter_before, level, score, goal| {
+    counter = counter_before + 1
+    q = make_question(counter, level)
+    {
+        status: "playing",
+        score,
+        goal,
+        lives: 3,
+        streak: 0,
+        round_no: 1,
+        level,
+        counter,
+        question: q.text,
+        hint_text: q.hint_text,
+        expected: q.expected,
+    }
+}
+
+## The same game one round on, posing the next deterministic question.
+advance_game : Game, U64, U64, U64 -> Game
+advance_game = |game, score, streak, lives| {
+    counter = game.counter + 1
+    q = make_question(counter, game.level)
+    {
+        status: "playing",
+        score,
+        goal: game.goal,
+        lives,
+        streak,
+        round_no: game.round_no + 1,
+        level: game.level,
+        counter,
+        question: q.text,
+        hint_text: q.hint_text,
+        expected: q.expected,
+    }
+}
+
+finished_game : Game, Str, U64, U64, U64 -> Game
+finished_game = |game, status, score, streak, lives| {
+    status,
+    score,
+    goal: game.goal,
+    lives,
+    streak,
+    round_no: game.round_no,
+    level: game.level,
+    counter: game.counter,
+    question: "",
+    hint_text: "",
+    expected: 0.0,
+}
+
+with_game : Model, Game, Str -> Model
+with_game = |model, game, msg| {
+    expr: model.expr,
+    win: model.win,
+    steps: model.steps + 1,
+    last_msg: msg,
+    game,
+}
+
+start_challenge : Model -> Model
+start_challenge = |model| {
+    game = playing_game(model.game.counter, 1, 0, 100)
+    with_game(model, game, "CHALLENGE level 1: reach goal 100 points before 3 strikes. Round 1: ${game.question} Answer with: answer <number>")
+}
+
+answer_challenge : Model, List(Str) -> Model
+answer_challenge = |model, args| {
+    if model.game.status != "playing" {
+        fail(model, "ERROR no challenge in progress; type challenge to start")
+    } else {
+        match dec_arg(args, 0) {
+            Err(_) => fail(model, "ERROR answer needs a number, e.g. answer 7")
+            Ok(given) => {
+                if abs_dec(given - model.game.expected) <= 0.000001 {
+                    correct_answer(model)
+                } else {
+                    wrong_answer(model)
+                }
+            }
+        }
+    }
+}
+
+correct_answer : Model -> Model
+correct_answer = |model| {
+    game = model.game
+    streak = game.streak + 1
+    points = 20 + streak_bonus(game.streak) + level_bonus(game.level)
+    score = game.score + points
+    if score >= game.goal {
+        won = finished_game(game, "won", score, streak, game.lives)
+        with_game(model, won, "CORRECT +${points.to_str()} points. Challenge won! Score ${score.to_str()} reached goal ${game.goal.to_str()}. Type next for a harder challenge or quit.")
+    } else {
+        next_game = advance_game(game, score, streak, game.lives)
+        with_game(model, next_game, "CORRECT +${points.to_str()} points. Score ${score.to_str()} of goal ${game.goal.to_str()}, streak ${streak.to_str()}. Round ${next_game.round_no.to_str()}: ${next_game.question}")
+    }
+}
+
+wrong_answer : Model -> Model
+wrong_answer = |model| {
+    game = model.game
+    lives = if game.lives <= 1 { 0 } else { game.lives - 1 }
+    if lives == 0 {
+        lost = finished_game(game, "lost", game.score, 0, 0)
+        with_game(model, lost, "WRONG strike 3 of 3. Challenge lost with score ${game.score.to_str()} of goal ${game.goal.to_str()}; the answer was ${fmt_dec(game.expected)}. Type next for a harder challenge or quit.")
+    } else {
+        next_game = advance_game(game, game.score, 0, lives)
+        with_game(model, next_game, "WRONG strike ${(3 - lives).to_str()} of 3, lives left ${lives.to_str()}, streak reset. Round ${next_game.round_no.to_str()}: ${next_game.question}")
+    }
+}
+
+hint_challenge : Model -> Model
+hint_challenge = |model| {
+    game = model.game
+    if game.status != "playing" {
+        fail(model, "ERROR no challenge in progress; type challenge to start")
+    } else {
+        score = if game.score >= 5 { game.score - 5 } else { 0 }
+        hinted = {
+            status: game.status,
+            score,
+            goal: game.goal,
+            lives: game.lives,
+            streak: game.streak,
+            round_no: game.round_no,
+            level: game.level,
+            counter: game.counter,
+            question: game.question,
+            hint_text: game.hint_text,
+            expected: game.expected,
+        }
+        with_game(model, hinted, "${game.hint_text} (-5 points, score ${score.to_str()} of goal ${game.goal.to_str()})")
+    }
+}
+
+next_challenge : Model -> Model
+next_challenge = |model| {
+    game = model.game
+    if game.status == "won" or game.status == "lost" {
+        level = cap_u64(game.level + 1, 99)
+        goal = game.score + 100 + 50 * (level - 1)
+        next_game = playing_game(game.counter, level, game.score, goal)
+        with_game(model, next_game, "CHALLENGE level ${level.to_str()}: banked score ${game.score.to_str()}, new goal ${goal.to_str()} points before 3 strikes. Round 1: ${next_game.question} Answer with: answer <number>")
+    } else {
+        fail(model, "ERROR next is available after winning or losing a challenge")
+    }
+}
+
+quit_challenge : Model -> Model
+quit_challenge = |model| {
+    game = model.game
+    if game.status == "idle" {
+        fail(model, "ERROR no challenge to quit")
+    } else {
+        idle = {
+            status: "idle",
+            score: game.score,
+            goal: game.goal,
+            lives: 3,
+            streak: 0,
+            round_no: 0,
+            level: 1,
+            counter: game.counter,
+            question: "",
+            hint_text: "",
+            expected: 0.0,
+        }
+        with_game(model, idle, "QUIT challenge. Back to the calculator. Banked score ${game.score.to_str()}.")
+    }
+}
+
+streak_bonus : U64 -> U64
+streak_bonus = |streak| if streak >= 4 { 20 } else { streak * 5 }
+
+level_bonus : U64 -> U64
+level_bonus = |level| if level >= 5 { 20 } else if level <= 1 { 0 } else { (level - 1) * 5 }
+
+cap_u64 : U64, U64 -> U64
+cap_u64 = |value, cap| if value > cap { cap } else { value }
+
+## Small whole numbers as Dec, by counting up (callers cap the input).
+dec_of_u64 : U64 -> Dec
+dec_of_u64 = |n| if n == 0 { 0.0 } else { 1.0 + dec_of_u64(n - 1) }
+
+## The deterministic question for `counter` (1-based) at `level`. Kinds
+## cycle evaluate / slope / y-intercept / root; every cycle of four (the
+## tier) and every level grows the coefficients, so rounds escalate.
+make_question : U64, U64 -> ChallengeQuestion
+make_question = |counter, level| {
+    tier = cap_u64((counter - 1) / 4, 20)
+    level_growth = cap_u64(level - 1, 20)
+    slope_mag = 2.0 + dec_of_u64(counter % 3) + dec_of_u64(tier) + 2.0 * dec_of_u64(level_growth)
+    slope = if counter % 5 == 4 { 0.0 - slope_mag } else { slope_mag }
+    base_const = match counter % 8 {
+        1 => 2.0
+        2 => 0.0 - 3.0
+        3 => 1.0
+        4 => 0.0 - 4.0
+        5 => 0.0
+        6 => 4.0
+        7 => 0.0 - 1.0
+        _ => 3.0
+    }
+    growth = dec_of_u64(tier + level_growth)
+    const_term = if base_const > 0.0 {
+        base_const + growth
+    } else if base_const < 0.0 {
+        base_const - growth
+    } else {
+        growth
+    }
+    line = line_text(slope, const_term)
+    match (counter - 1) % 4 {
+        0 => {
+            at_x = 2.0 + dec_of_u64(counter % 3) + dec_of_u64(tier)
+            {
+                text: "Evaluate f(${fmt_dec(at_x)}) for f(x) = ${line}.",
+                hint_text: "Hint: substitute x = ${fmt_dec(at_x)} into f(x) = ${line}; multiply ${fmt_dec(slope)} by ${fmt_dec(at_x)} first, then apply the constant term.",
+                expected: slope * at_x + const_term,
+            }
+        }
+        1 => {
+            text: "What is the slope of y = ${line}?",
+            hint_text: "Hint: in y = mx + c, the slope m is the coefficient of x; find the number multiplying x.",
+            expected: slope,
+        }
+        2 => {
+            text: "What is the y-intercept of y = ${line}?",
+            hint_text: "Hint: set x = 0; the y-intercept is the constant term c in y = mx + c.",
+            expected: const_term,
+        }
+        _ => {
+            root_at = dec_of_u64(counter % 5) - 2.0 + dec_of_u64(tier) + dec_of_u64(level_growth)
+            root_line = line_text(slope, 0.0 - slope * root_at)
+            {
+                text: "What is the root (x-intercept) of y = ${root_line}?",
+                hint_text: "Hint: set y = 0 in y = ${root_line}, move the constant term to the other side, then divide by the coefficient of x.",
+                expected: root_at,
+            }
+        }
+    }
+}
+
+## "3x + 2" / "-3x - 4" / "2x + 0" for slope and constant term.
+line_text : Dec, Dec -> Str
+line_text = |slope, const_term| {
+    if const_term >= 0.0 {
+        "${fmt_dec(slope)}x + ${fmt_dec(const_term)}"
+    } else {
+        "${fmt_dec(slope)}x - ${fmt_dec(0.0 - const_term)}"
+    }
+}
+
+## Challenge status, prompt and button row, shared by both views.
+challenge_lines : Model -> List(Str)
+challenge_lines = |model| {
+    game = model.game
+    status_line = "Challenge: status ${game.status} goal ${game.goal.to_str()} score ${game.score.to_str()} lives ${game.lives.to_str()} streak ${game.streak.to_str()} round ${game.round_no.to_str()} level ${game.level.to_str()}"
+    prompt = match game.status {
+        "playing" => "Question: ${game.question} (answer <number>, hint costs 5 points, quit leaves)"
+        "won" => "Challenge won! Type next for a harder challenge keeping your banked score, or quit."
+        "lost" => "Challenge lost. Type next for a harder challenge keeping your banked score, or quit."
+        _ => "Type challenge to start: reach the goal score before 3 strikes."
+    }
+    [status_line, prompt, "[Challenge] [Hint] [Next]"]
 }
 
 error_msg : Str -> Str
@@ -851,15 +1183,22 @@ layout = |model, _w, _h| {
         Ok(toks) => List.map(table(toks, model.win), |r| Ui.row([Ui.data_cell(r.x), Ui.data_cell(r.y)]))
     }
     root = Ui.document([
-        Ui.page("Function plotter", [
-            Ui.heading(1, "Function plotter"),
-            Ui.text("Window: ${window_text(model.win)}"),
-            Ui.card("Plot", plot_items),
-            Ui.list("unordered", List.map(analysis_lines(model), |l| Ui.item_text(l))),
-            Ui.table("Samples", List.concat([Ui.row([Ui.header_cell("x"), Ui.header_cell("f(x)")])], table_rows)),
-            Ui.text("Status: ${model.last_msg}"),
-            Ui.text(help_text),
-        ]),
+        Ui.page(
+            "Function plotter",
+            List.concat(
+                [
+                    Ui.heading(1, "Function plotter"),
+                    Ui.text("Window: ${window_text(model.win)}"),
+                    Ui.card("Plot", plot_items),
+                    Ui.list("unordered", List.map(analysis_lines(model), |l| Ui.item_text(l))),
+                    Ui.table("Samples", List.concat([Ui.row([Ui.header_cell("x"), Ui.header_cell("f(x)")])], table_rows)),
+                ],
+                List.concat(
+                    List.map(challenge_lines(model), |l| Ui.text(l)),
+                    [Ui.text("Status: ${model.last_msg}"), Ui.text(help_text)],
+                ),
+            ),
+        ),
     ])
     Ui.render_json(
         Ui.doc("Function plotter", root, [
@@ -869,6 +1208,10 @@ layout = |model, _w, _h| {
             Ui.action("pan-left", "pan left", "Pan left"),
             Ui.action("pan-right", "pan right", "Pan right"),
             Ui.action("reset", "reset", "Reset the window"),
+            Ui.action("challenge", "challenge", "Start the challenge game"),
+            Ui.action("hint", "hint", "Buy a hint for 5 points"),
+            Ui.action("next", "next", "Next harder challenge after a win or loss"),
+            Ui.action("quit", "quit", "Quit the challenge"),
             Ui.action("clear", "clear", "Clear the function"),
             Ui.action("help", "help", "Show help"),
         ]),
@@ -878,7 +1221,7 @@ layout = |model, _w, _h| {
 stdio_view : Model -> Str
 stdio_view = |model| {
     header = "GRAPH ${window_text(model.win)}"
-    lines = List.concat(List.concat(List.concat([header], plot_lines(model)), analysis_lines(model)), table_lines(model))
+    lines = List.concat(List.concat(List.concat(List.concat([header], plot_lines(model)), analysis_lines(model)), table_lines(model)), challenge_lines(model))
     Line.format_lines(List.append(lines, model.last_msg))
 }
 
@@ -888,14 +1231,26 @@ records = |model| {
         Err(_) => []
         Ok(toks) => List.map(roots(toks, samples(toks, model.win)), |r| RocJson.String(round6(r)))
     }
-    encode_or_empty(
-        RocJson.Object([
-            { key: "app_id", value: RocJson.String("calc-graph") },
-            { key: "expr", value: RocJson.String(model.expr) },
-            { key: "window", value: window_json(model.win) },
-            { key: "roots", value: RocJson.Array(root_values) },
-        ]),
-    )
+    base_fields = [
+        { key: "app_id", value: RocJson.String("calc-graph") },
+        { key: "expr", value: RocJson.String(model.expr) },
+        { key: "window", value: window_json(model.win) },
+        { key: "roots", value: RocJson.Array(root_values) },
+    ]
+    game_fields = if model.game.counter == 0 {
+        []
+    } else {
+        [
+            { key: "score", value: RocJson.Number(model.game.score.to_str()) },
+            { key: "goal", value: RocJson.Number(model.game.goal.to_str()) },
+            { key: "lives", value: RocJson.Number(model.game.lives.to_str()) },
+            { key: "streak", value: RocJson.Number(model.game.streak.to_str()) },
+            { key: "round", value: RocJson.Number(model.game.round_no.to_str()) },
+            { key: "level", value: RocJson.Number(model.game.level.to_str()) },
+            { key: "challenge_status", value: RocJson.String(model.game.status) },
+        ]
+    }
+    encode_or_empty(RocJson.Object(List.concat(base_fields, game_fields)))
 }
 
 window_json : Window -> RocJson
@@ -917,6 +1272,17 @@ snapshot = |model| encode_or_empty(
         { key: "steps", value: RocJson.Number(model.steps.to_str()) },
         { key: "expr", value: RocJson.String(model.expr) },
         { key: "window", value: window_json(model.win) },
+        { key: "game_status", value: RocJson.String(model.game.status) },
+        { key: "game_score", value: RocJson.Number(model.game.score.to_str()) },
+        { key: "game_goal", value: RocJson.Number(model.game.goal.to_str()) },
+        { key: "game_lives", value: RocJson.Number(model.game.lives.to_str()) },
+        { key: "game_streak", value: RocJson.Number(model.game.streak.to_str()) },
+        { key: "game_round", value: RocJson.Number(model.game.round_no.to_str()) },
+        { key: "game_level", value: RocJson.Number(model.game.level.to_str()) },
+        { key: "game_counter", value: RocJson.Number(model.game.counter.to_str()) },
+        { key: "game_question", value: RocJson.String(model.game.question) },
+        { key: "game_hint", value: RocJson.String(model.game.hint_text) },
+        { key: "game_answer", value: RocJson.String(fmt_dec(model.game.expected)) },
     ]),
 )
 
@@ -941,7 +1307,29 @@ restore = |text| match RocJson.decode(text) {
             }
             Err(_) => default_window
         }
-        { expr, win: w, steps: RocJson.get_number_u64_or(doc, "steps", 0), last_msg: "RESTORED" }
+        raw_status = str_field(doc, "game_status")
+        question = str_field(doc, "game_question")
+        status = if (raw_status == "playing" or raw_status == "won" or raw_status == "lost") and !(raw_status == "playing" and question == "") {
+            raw_status
+        } else {
+            "idle"
+        }
+        goal_raw = RocJson.get_number_u64_or(doc, "game_goal", 100)
+        level_raw = RocJson.get_number_u64_or(doc, "game_level", 1)
+        game = {
+            status,
+            score: cap_u64(RocJson.get_number_u64_or(doc, "game_score", 0), 1000000),
+            goal: if goal_raw == 0 { 100 } else { cap_u64(goal_raw, 1000000) },
+            lives: cap_u64(RocJson.get_number_u64_or(doc, "game_lives", 3), 3),
+            streak: cap_u64(RocJson.get_number_u64_or(doc, "game_streak", 0), 100000),
+            round_no: cap_u64(RocJson.get_number_u64_or(doc, "game_round", 0), 100000),
+            level: if level_raw == 0 { 1 } else { cap_u64(level_raw, 99) },
+            counter: cap_u64(RocJson.get_number_u64_or(doc, "game_counter", 0), 100000),
+            question,
+            hint_text: str_field(doc, "game_hint"),
+            expected: dec_field(doc, "game_answer"),
+        }
+        { expr, win: w, steps: RocJson.get_number_u64_or(doc, "steps", 0), last_msg: "RESTORED", game }
     }
 }
 
@@ -1060,6 +1448,55 @@ expect Str.contains(view(init(0)), "\"kind\":\"semantic\"")
 expect !Line.has_escape(stdio_view(run(["plot x\u(001b)[31m"])))
 expect Str.contains(records(run(["plot x - 3"])), "\"roots\":[\"3\"]")
 
+expect {
+    m = run(["challenge"])
+    m.game.status == "playing" and m.game.score == 0 and m.game.goal == 100 and m.game.lives == 3 and m.game.streak == 0 and m.game.round_no == 1 and Str.contains(m.game.question, "Evaluate f(3) for f(x) = 3x + 2")
+}
+expect {
+    # Four correct answers (evaluate, slope, intercept, root) reach the goal.
+    m = run(["challenge", "answer 11", "answer 4", "answer 1", "answer 2"])
+    m.game.status == "won" and m.game.score == 110 and m.game.streak == 4 and m.game.lives == 3 and Str.contains(m.last_msg, "Challenge won")
+}
+expect {
+    m = run(["challenge", "answer 999", "answer 999", "answer 999"])
+    m.game.status == "lost" and m.game.lives == 0 and m.game.score == 0 and m.game.streak == 0 and Str.contains(m.last_msg, "Challenge lost")
+}
+expect {
+    m = run(["challenge", "answer 11", "hint"])
+    m.game.score == 15 and m.game.status == "playing" and Str.contains(m.last_msg, "Hint:") and Str.contains(m.last_msg, "coefficient of x")
+}
+expect {
+    # next after a win: harder level, banked score kept, higher goal.
+    m = run(["challenge", "answer 11", "answer 4", "answer 1", "answer 2", "next"])
+    m.game.status == "playing" and m.game.level == 2 and m.game.score == 110 and m.game.goal == 260 and m.game.lives == 3 and m.game.round_no == 1 and Str.contains(m.game.question, "7x + 2")
+}
+expect {
+    m = run(["challenge", "answer 999", "answer 999", "answer 999", "next"])
+    m.game.status == "playing" and m.game.level == 2 and m.game.score == 0 and m.game.goal == 150 and m.game.lives == 3
+}
+expect {
+    m = run(["plot x^2", "challenge", "answer 11", "quit", "plot x - 1"])
+    m.game.status == "idle" and m.expr == "x - 1" and m.game.score == 20 and Str.contains(m.last_msg, "PLOT")
+}
+expect run(["challenge", "answer nope"]).game.lives == 3
+expect {
+    m = run(["challenge", "answer 999", "answer 4"])
+    m.game.lives == 2 and m.game.streak == 1 and m.game.score == 20 and m.game.round_no == 3
+}
+expect {
+    # Legacy snapshot without any game_* keys restores as an idle game.
+    r = restore("{\"steps\":2,\"expr\":\"x - 3\",\"window\":{\"xmin\":\"-10\",\"xmax\":\"10\",\"ymin\":\"-10\",\"ymax\":\"10\"}}")
+    r.expr == "x - 3" and r.steps == 2 and r.game.status == "idle" and r.game.score == 0 and r.game.goal == 100 and r.game.lives == 3
+}
+expect {
+    m = run(["challenge", "answer 11", "hint"])
+    r = restore(snapshot(m))
+    r.game.status == "playing" and r.game.score == 15 and r.game.goal == 100 and r.game.counter == 2 and r.game.question == m.game.question and r.game.expected == m.game.expected
+}
+expect Str.contains(records(run(["challenge", "answer 11"])), "\"score\":20") and !Str.contains(records(init(0)), "\"score\"")
+expect {
+    text = stdio_view(run(["challenge"]))
+    Str.contains(text, "[Challenge] [Hint] [Next]") and Str.contains(text, "goal 100") and Str.contains(text, "score 0") and Str.contains(text, "lives 3") and Str.contains(text, "streak 0") and Str.contains(text, "round 1") and Str.contains(view(run(["challenge"])), "[Challenge] [Hint] [Next]")
 ## UX conformance oracle: help/usage preserve expr/win without leaking across mutations; semantic view exposes help, clear, and reset.
 expect {
     m_plot = run(["plot x^2 - 2", "zoom in"])

@@ -26,9 +26,21 @@ Algebraic mode (`alg`) evaluates expressions such as `2 + 3 * 4`, `-2^2`, `hypot
 - `journal`: count the journal's entries
 - `reset`: clear the stack and variables
 
+## Challenge game
+
+`challenge` starts a game of escalating rounds drawn from a deterministic counter (the same tier and round always ask the same question). Questions cycle through powers (`2^5`), roots (`sqrt(49)`), `hypot`, exact trig values in degrees (`sin(30 degrees)`), base-10 logs and RPN stack results (`6 7 + 3 *`), with operands growing as rounds and tiers advance. The calculator stays fully usable while playing, so you can work the answer out on the stack.
+
+- Goal: score 80 points before 3 strikes. A correct answer scores 10 points plus round, tier and streak bonuses and advances to the next round; a wrong answer is a strike, resets the streak, and retries the same question. Three strikes lose.
+- `answer <n>`: answer directly (within 0.001). Or leave the result on the stack and `submit` it; the stack is left untouched.
+- `hint`: a real clue (method or bracket, never the answer) for 5 points, charged once per round and never below a score of 0.
+- `next`: after a win or a loss, start the next, harder tier — bigger operands, a goal 80-plus points above your banked score — keeping the score you banked.
+- `quit`: abandon the game and return to the plain calculator.
+
+The view shows the goal, score, lives, streak and round, the current question, and a `[Challenge] [Hint] [Next]` button row (also real actions, with `submit` and `quit`). Game state lives in the journaled state, so `undo`/`redo`, snapshots and restore all carry it; `records` reports the challenge status, score, goal, tier, round, streak and lives.
+
 ## Journal
 
-Every change, including mode and angle switches, is a journal entry holding the line that made it. `undo` and `redo` move along the journal, and a new line clears what was undone. The journal keeps the last 64 entries; older ones fold into the starting state. A snapshot stores that starting state and the journal's lines, and restore replays them, so the restored state is exactly the one the journal describes.
+Every change, including mode and angle switches, is a journal entry holding the line that made it. `undo` and `redo` move along the journal, and a new line clears what was undone. The journal keeps the last 64 entries; older ones fold into the starting state. A snapshot stores that starting state and the journal's lines, and restore replays them, so the restored state is exactly the one the journal describes. The challenge game is an additive `game` object in that starting state; snapshots written before it existed have no such object and restore with no game running.
 
 The design's host-backed `journal.append` / `journal.read` capability is not yet wired for Roc apps, so this slice keeps the journal in the app's own state and declares no permissions.
 
@@ -50,4 +62,4 @@ Build outputs are gitignored.
 - **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input:** `default_surface = "semantic"`, `line_mode = true`
 - **Web Interface:** `route = "/calc-sci-rpn"`, `wasm_bundle = "web/calc-sci-rpn-web.wasm"`
-- **Purity, Permissions & Tests:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 63 inline `expect` checks in `core/App.roc`)
+- **Purity, Permissions & Tests:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 80 inline `expect` checks in `core/App.roc`)

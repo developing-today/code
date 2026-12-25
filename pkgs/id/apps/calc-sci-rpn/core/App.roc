@@ -29,10 +29,29 @@ import lib.RocJson
 ## - `rpn` / `alg` switch mode; `deg` / `rad` switch angle units
 ## - `eval <expr>` evaluates algebraically in either mode
 ## - `undo`, `redo`, `journal`, `reset`
+## - challenge game: `challenge` starts escalating rounds (powers, roots,
+##   hypot, exact trig values, logs, RPN stack results) from a deterministic
+##   counter; reach the goal score before 3 strikes. Answer with
+##   `answer <n>`, or leave the result on the stack and `submit`. `hint`
+##   costs points, `next` after a win or loss starts a harder tier keeping
+##   the banked score, `quit` returns to the plain calculator
 
 Var : { name : Str, value : Dec }
 
-State : { stack : List(Dec), vars : List(Var), angle : Str, mode : Str }
+## Challenge game state; status is "off", "playing", "won" or "lost".
+## It lives inside State so journal undo/redo and snapshot replay carry it.
+Game : {
+    status : Str,
+    tier : U64,
+    round : U64,
+    score : U64,
+    goal : U64,
+    strikes : U64,
+    streak : U64,
+    hint_used : U64,
+}
+
+State : { stack : List(Dec), vars : List(Var), angle : Str, mode : Str, game : Game }
 
 Snap : { id : U64, line : Str, state : State }
 
@@ -111,8 +130,11 @@ App := {}.{
     }
 }
 
+no_game : Game
+no_game = { status: "off", tier: 1, round: 0, score: 0, goal: 80, strikes: 0, streak: 0, hint_used: 0 }
+
 empty_state : State
-empty_state = { stack: [], vars: [], angle: "rad", mode: "rpn" }
+empty_state = { stack: [], vars: [], angle: "rad", mode: "rpn", game: no_game }
 
 init : U64 -> Model
 init = |_seed| { base: empty_state, journal: [], undone: [], next_id: 1, steps: 0, last_msg: "READY calc-sci-rpn" }
@@ -124,7 +146,7 @@ current = |model| match List.last(model.journal) {
 }
 
 help_text : Str
-help_text = "Commands: RPN (<nums> + - * / ^ hypot swap neg inv sqrt sq abs sin cos tan asin acos atan ln log exp dup drop sum mean sd pi e sto <n> rcl <n>) | rpn | alg | deg | rad | eval <expr> | undo | redo | journal | clear | reset | help"
+help_text = "Commands: RPN (<nums> + - * / ^ hypot swap neg inv sqrt sq abs sin cos tan asin acos atan ln log exp dup drop sum mean sd pi e sto <n> rcl <n>) | rpn | alg | deg | rad | eval <expr> | undo | redo | journal | clear | reset | challenge | answer <number> | submit | hint | next | quit | help"
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
@@ -140,12 +162,18 @@ update = |model, _pid, raw_ev| {
             "undo" => undo(model)
             "redo" => redo(model)
             "journal" => fail(model, "JOURNAL ${U64.to_str(List.len(model.journal))} entries, ${U64.to_str(List.len(model.undone))} to redo")
-            "reset" => commit(model, line, { stack: [], vars: [], angle: st.angle, mode: st.mode }, "RESET")
-            "clear" => commit(model, line, { stack: [], vars: st.vars, angle: st.angle, mode: st.mode }, "STACK (empty)")
-            "deg" => commit(model, line, { stack: st.stack, vars: st.vars, angle: "deg", mode: st.mode }, "ANGLE deg")
-            "rad" => commit(model, line, { stack: st.stack, vars: st.vars, angle: "rad", mode: st.mode }, "ANGLE rad")
-            "rpn" => commit(model, line, { stack: st.stack, vars: st.vars, angle: st.angle, mode: "rpn" }, "MODE rpn")
-            "alg" => commit(model, line, { stack: st.stack, vars: st.vars, angle: st.angle, mode: "alg" }, "MODE alg")
+            "reset" => commit(model, line, { stack: [], vars: [], angle: st.angle, mode: st.mode, game: st.game }, "RESET")
+            "clear" => commit(model, line, { stack: [], vars: st.vars, angle: st.angle, mode: st.mode, game: st.game }, "STACK (empty)")
+            "deg" => commit(model, line, { stack: st.stack, vars: st.vars, angle: "deg", mode: st.mode, game: st.game }, "ANGLE deg")
+            "rad" => commit(model, line, { stack: st.stack, vars: st.vars, angle: "rad", mode: st.mode, game: st.game }, "ANGLE rad")
+            "rpn" => commit(model, line, { stack: st.stack, vars: st.vars, angle: st.angle, mode: "rpn", game: st.game }, "MODE rpn")
+            "alg" => commit(model, line, { stack: st.stack, vars: st.vars, angle: st.angle, mode: "alg", game: st.game }, "MODE alg")
+            "challenge" => start_challenge(model, line, st)
+            "answer" => answer_cmd(model, line, st)
+            "submit" => submit_cmd(model, line, st)
+            "hint" => hint_cmd(model, line, st)
+            "next" => next_cmd(model, line, st)
+            "quit" => quit_cmd(model, line, st)
             "eval" => apply_result(model, line, alg_line(Str.trim(rest_after_command(line)), st))
             _ => {
                 outcome = if st.mode == "alg" { alg_line(line, st) } else { rpn_line(line, st) }
@@ -221,6 +249,221 @@ result_msg : List(Dec) -> Str
 result_msg = |stack| match List.last(stack) {
     Ok(top) => "RESULT ${fmt10(top)}"
     Err(_) => "STACK (empty)"
+}
+
+## ---- challenge game --------------------------------------------------------
+
+Question : { prompt : Str, answer : Dec, hint : Str }
+
+dec_of : U64 -> Dec
+dec_of = |n| Dec.from_str(U64.to_str(n)) ?? 0.0
+
+min_u64 : U64, U64 -> U64
+min_u64 = |a, b| if a < b { a } else { b }
+
+lives_of : Game -> U64
+lives_of = |game| if game.strikes >= 3 { 0 } else { 3 - game.strikes }
+
+score_text : Game -> Str
+score_text = |game| "Goal: score ${U64.to_str(game.goal)} points. Score: ${U64.to_str(game.score)} Lives: ${U64.to_str(lives_of(game))} Streak: ${U64.to_str(game.streak)} Round: ${U64.to_str(game.round)}"
+
+challenge_text : Game -> Str
+challenge_text = |game| {
+    if game.status == "playing" {
+        "Challenge tier ${U64.to_str(game.tier)}: ${score_text(game)} Question: ${(question_for(game)).prompt}"
+    } else if game.status == "won" {
+        "Challenge won! ${score_text(game)} Type next for a harder tier keeping your banked score, or quit."
+    } else if game.status == "lost" {
+        "Challenge lost (3 strikes). ${score_text(game)} Type next for a harder tier keeping your banked score, or quit."
+    } else {
+        "Challenge: off. ${score_text(game)} Type challenge to start; answer with answer <n> or leave the result on the stack and submit."
+    }
+}
+
+## Deterministic counter: q grows with round and tier, cycling power, root,
+## hypot, exact trig, log and RPN-stack questions with growing operands.
+question_for : Game -> Question
+question_for = |game| {
+    q = (game.tier - 1) * 6 + game.round
+    kind = q % 6
+    if kind == 1 {
+        exp_u = min_u64(q + 4, 16)
+        value = match pow_int(2.0, exp_u, 1.0) {
+            Ok(v) => v
+            Err(_) => 0.0
+        }
+        {
+            prompt: "Compute 2^${U64.to_str(exp_u)}",
+            answer: value,
+            hint: "Repeated doubling: multiply 2 by itself once per unit of exponent, and count the factors carefully.",
+        }
+    } else if kind == 2 {
+        root_val = q + 5
+        {
+            prompt: "Compute sqrt(${U64.to_str(root_val * root_val)})",
+            answer: dec_of(root_val),
+            hint: "Find the whole number whose square this is; it is bracketed by the squares ${U64.to_str((root_val - 2) * (root_val - 2))} and ${U64.to_str((root_val + 2) * (root_val + 2))}.",
+        }
+    } else if kind == 3 {
+        {
+            prompt: "Compute hypot(${U64.to_str(3 * q)}, ${U64.to_str(4 * q)})",
+            answer: dec_of(5 * q),
+            hint: "Square both legs, add, then take the square root; look for a scaled 3-4-5 triangle.",
+        }
+    } else if kind == 4 {
+        idx = (q / 6) % 6
+        if idx == 0 {
+            trig_question("sin", 30)
+        } else if idx == 1 {
+            trig_question("cos", 60)
+        } else if idx == 2 {
+            trig_question("tan", 45)
+        } else if idx == 3 {
+            trig_question("sin", 90)
+        } else if idx == 4 {
+            trig_question("cos", 30)
+        } else {
+            trig_question("tan", 60)
+        }
+    } else if kind == 5 {
+        exp_u = min_u64(q - 2, 12)
+        {
+            prompt: "Compute log10(1${Str.join_with(List.repeat("0", exp_u), "")})",
+            answer: dec_of(exp_u),
+            hint: "log10 asks which power of ten this is; each extra factor of ten adds one.",
+        }
+    } else {
+        {
+            prompt: "Compute the RPN stack result: ${U64.to_str(q)} ${U64.to_str(q + 1)} + 3 *",
+            answer: dec_of((q + (q + 1)) * 3),
+            hint: "Apply the RPN words left to right: add the first pair, then multiply that stack top by the last number.",
+        }
+    }
+}
+
+trig_question : Str, U64 -> Question
+trig_question = |name, angle| {
+    value = match apply_unary(name, dec_of(angle), "deg") {
+        Ok(v) => v
+        Err(_) => 0.0
+    }
+    clue = if name == "tan" {
+        "Use the special-angle triangle: tan is opposite over adjacent; deg mode on the calculator checks it."
+    } else {
+        "Use the special-angle triangle ratios (30-60-90 or the unit circle); deg mode on the calculator checks it."
+    }
+    { prompt: "Compute ${name}(${U64.to_str(angle)} degrees)", answer: value, hint: clue }
+}
+
+with_game : State, Game -> State
+with_game = |st, game| { stack: st.stack, vars: st.vars, angle: st.angle, mode: st.mode, game }
+
+not_playing_msg : Game -> Str
+not_playing_msg = |game| if game.status == "off" {
+    "ERROR no challenge running; type challenge to start"
+} else {
+    "ERROR challenge is ${game.status}; type next for a harder tier or quit"
+}
+
+start_challenge : Model, Str, State -> Model
+start_challenge = |model, line, st| {
+    if st.game.status == "playing" {
+        fail(model, "CHALLENGE already running. ${challenge_text(st.game)}")
+    } else if st.game.status == "won" or st.game.status == "lost" {
+        fail(model, "CHALLENGE ${st.game.status}. ${score_text(st.game)} Type next for a harder tier keeping your banked score, or quit to start fresh later.")
+    } else {
+        game = { status: "playing", tier: 1, round: 1, score: 0, goal: 80, strikes: 0, streak: 0, hint_used: 0 }
+        commit(model, line, with_game(st, game), "CHALLENGE started. Reach the goal before 3 strikes. ${challenge_text(game)} [Challenge] [Hint] [Next]")
+    }
+}
+
+answer_cmd : Model, Str, State -> Model
+answer_cmd = |model, line, st| {
+    if st.game.status != "playing" {
+        fail(model, not_playing_msg(st.game))
+    } else {
+        match Dec.from_str(Str.trim(rest_after_command(line))) {
+            Ok(given) => if abs_dec(given) > limit { fail(model, "ERROR overflow") } else { judge(model, line, st, given) }
+            Err(_) => fail(model, "ERROR answer needs a number, for example answer 42")
+        }
+    }
+}
+
+submit_cmd : Model, Str, State -> Model
+submit_cmd = |model, line, st| {
+    if st.game.status != "playing" {
+        fail(model, not_playing_msg(st.game))
+    } else {
+        match List.last(st.stack) {
+            Ok(given) => judge(model, line, st, given)
+            Err(_) => fail(model, "ERROR stack is empty; compute a result, leave it on the stack, then submit")
+        }
+    }
+}
+
+judge : Model, Str, State, Dec -> Model
+judge = |model, line, st, given| {
+    game = st.game
+    question = question_for(game)
+    if abs_dec(given - question.answer) <= 0.001 {
+        points = 10 + (game.tier - 1) * 5 + (game.round - 1) * 2 + game.streak * 2
+        score = game.score + points
+        streak = game.streak + 1
+        if score >= game.goal {
+            won = { status: "won", tier: game.tier, round: game.round, score, goal: game.goal, strikes: game.strikes, streak, hint_used: 0 }
+            commit(model, line, with_game(st, won), "CORRECT +${U64.to_str(points)} points. CHALLENGE WON! ${score_text(won)} Type next for a harder tier keeping your banked score, or quit.")
+        } else {
+            next_game = { status: "playing", tier: game.tier, round: game.round + 1, score, goal: game.goal, strikes: game.strikes, streak, hint_used: 0 }
+            commit(model, line, with_game(st, next_game), "CORRECT +${U64.to_str(points)} points. ${challenge_text(next_game)}")
+        }
+    } else {
+        strikes = game.strikes + 1
+        if strikes >= 3 {
+            lost = { status: "lost", tier: game.tier, round: game.round, score: game.score, goal: game.goal, strikes, streak: 0, hint_used: 0 }
+            commit(model, line, with_game(st, lost), "WRONG. Strike 3 of 3. CHALLENGE LOST. ${score_text(lost)} Type next for a harder tier keeping your banked score, or quit.")
+        } else {
+            retry = { status: "playing", tier: game.tier, round: game.round, score: game.score, goal: game.goal, strikes, streak: 0, hint_used: game.hint_used }
+            commit(model, line, with_game(st, retry), "WRONG. Strike ${U64.to_str(strikes)} of 3, streak reset. ${challenge_text(retry)}")
+        }
+    }
+}
+
+hint_cmd : Model, Str, State -> Model
+hint_cmd = |model, line, st| {
+    game = st.game
+    if game.status != "playing" {
+        fail(model, not_playing_msg(game))
+    } else if game.hint_used == 1 {
+        fail(model, "HINT (already paid this round): ${(question_for(game)).hint} ${score_text(game)}")
+    } else {
+        cost = min_u64(5, game.score)
+        hinted = { status: game.status, tier: game.tier, round: game.round, score: game.score - cost, goal: game.goal, strikes: game.strikes, streak: game.streak, hint_used: 1 }
+        commit(model, line, with_game(st, hinted), "HINT (-${U64.to_str(cost)} points): ${(question_for(game)).hint} ${score_text(hinted)}")
+    }
+}
+
+next_cmd : Model, Str, State -> Model
+next_cmd = |model, line, st| {
+    game = st.game
+    if game.status == "playing" {
+        fail(model, "ERROR finish this challenge first, or quit. ${challenge_text(game)}")
+    } else if game.status == "off" {
+        fail(model, "ERROR no challenge to advance; type challenge to start")
+    } else {
+        tier = game.tier + 1
+        goal = game.score + 80 + (tier - 1) * 20
+        next_game = { status: "playing", tier, round: 1, score: game.score, goal, strikes: 0, streak: 0, hint_used: 0 }
+        commit(model, line, with_game(st, next_game), "NEXT challenge tier ${U64.to_str(tier)} (harder questions, higher goal), banked score kept. ${challenge_text(next_game)} [Challenge] [Hint] [Next]")
+    }
+}
+
+quit_cmd : Model, Str, State -> Model
+quit_cmd = |model, line, st| {
+    if st.game.status == "off" {
+        fail(model, "ERROR no challenge running; type challenge to start")
+    } else {
+        commit(model, line, with_game(st, no_game), "QUIT challenge (score was ${U64.to_str(st.game.score)}). Back to the calculator. ${stack_text(st.stack)}")
+    }
 }
 
 ## ---- RPN -------------------------------------------------------------------
@@ -346,7 +589,7 @@ push : State, Dec -> Try(State, Str)
 push = |st, v| if List.len(st.stack) >= max_stack { Err("ERROR stack is full (64)") } else { Ok(with_stack(st, List.append(st.stack, v))) }
 
 with_stack : State, List(Dec) -> State
-with_stack = |st, stack| { stack, vars: st.vars, angle: st.angle, mode: st.mode }
+with_stack = |st, stack| { stack, vars: st.vars, angle: st.angle, mode: st.mode, game: st.game }
 
 get_var : State, Str -> Try(Dec, Str)
 get_var = |st, name| match List.first(List.keep_if(st.vars, |v| v.name == name)) {
@@ -360,7 +603,7 @@ set_var = |st, name, value| {
         Err("ERROR a name is 1 to 16 letters and not a function or constant")
     } else {
         vars = List.append(List.keep_if(st.vars, |v| v.name != name), { name, value })
-        Ok({ stack: st.stack, vars, angle: st.angle, mode: st.mode })
+        Ok({ stack: st.stack, vars, angle: st.angle, mode: st.mode, game: st.game })
     }
 }
 
@@ -368,7 +611,7 @@ valid_name : Str -> Bool
 valid_name = |name| {
     bytes = Str.to_utf8(name)
     n = List.len(bytes)
-    reserved = is_unary(name) or is_binary(name) or List.any(["pi", "e", "ans", "sto", "rcl", "push", "dup", "drop", "swap", "sum", "mean", "sd", "clear", "undo", "redo", "journal", "reset", "deg", "rad", "rpn", "alg", "eval"], |r| r == name)
+    reserved = is_unary(name) or is_binary(name) or List.any(["pi", "e", "ans", "sto", "rcl", "push", "dup", "drop", "swap", "sum", "mean", "sd", "clear", "undo", "redo", "journal", "reset", "deg", "rad", "rpn", "alg", "eval", "challenge", "answer", "submit", "hint", "next", "quit"], |r| r == name)
     n >= 1 and n <= max_name and List.all(bytes, |b| b >= 97 and b <= 122) and !reserved
 }
 
@@ -1013,6 +1256,7 @@ layout = |model, _w, _h| {
         Ui.page("Scientific calculator", [
             Ui.heading(1, "Scientific calculator"),
             Ui.text("Mode: ${st.mode}, angles in ${st.angle}"),
+            Ui.card("Challenge", [Ui.text(challenge_text(st.game)), Ui.text("[Challenge] [Hint] [Next]")]),
             Ui.card("Stack (top first)", [Ui.list("ordered", stack_items)]),
             Ui.card("Variables", if List.is_empty(var_items) { [Ui.text("(none)")] } else { [Ui.list("unordered", var_items)] }),
             Ui.card("Journal", if List.is_empty(journal_items) { [Ui.text("(empty)")] } else { [Ui.list("unordered", journal_items)] }),
@@ -1029,6 +1273,11 @@ layout = |model, _w, _h| {
             Ui.action("rad", "rad", "Angles in radians"),
             Ui.action("alg", "alg", "Algebraic mode"),
             Ui.action("rpn", "rpn", "RPN mode"),
+            Ui.action("challenge", "challenge", "Start the challenge game"),
+            Ui.action("hint", "hint", "Buy a hint for points"),
+            Ui.action("next", "next", "Harder tier after a win or loss"),
+            Ui.action("submit", "submit", "Submit the stack top as the answer"),
+            Ui.action("quit", "quit", "Quit the challenge"),
             Ui.action("reset", "reset", "Reset calculator"),
             Ui.action("help", "help", "Show help"),
         ]),
@@ -1045,7 +1294,7 @@ stdio_view : Model -> Str
 stdio_view = |model| {
     st = current(model)
     header = "SCI ${st.mode} ${st.angle} ${stack_text(st.stack)}"
-    Line.format_lines([header, model.last_msg])
+    Line.format_lines([header, challenge_text(st.game), "[Challenge] [Hint] [Next]", model.last_msg])
 }
 
 state_json : State -> RocJson
@@ -1060,6 +1309,19 @@ state_json = |st| RocJson.Object([
     },
     { key: "angle", value: RocJson.String(st.angle) },
     { key: "mode", value: RocJson.String(st.mode) },
+    {
+        key: "game",
+        value: RocJson.Object([
+            { key: "status", value: RocJson.String(st.game.status) },
+            { key: "tier", value: RocJson.Number(U64.to_str(st.game.tier)) },
+            { key: "round", value: RocJson.Number(U64.to_str(st.game.round)) },
+            { key: "score", value: RocJson.Number(U64.to_str(st.game.score)) },
+            { key: "goal", value: RocJson.Number(U64.to_str(st.game.goal)) },
+            { key: "strikes", value: RocJson.Number(U64.to_str(st.game.strikes)) },
+            { key: "streak", value: RocJson.Number(U64.to_str(st.game.streak)) },
+            { key: "hint_used", value: RocJson.Number(U64.to_str(st.game.hint_used)) },
+        ]),
+    },
 ])
 
 records : Model -> Str
@@ -1072,6 +1334,13 @@ records = |model| {
             { key: "journal_len", value: RocJson.Number(U64.to_str(List.len(model.journal))) },
             { key: "mode", value: RocJson.String(st.mode) },
             { key: "angle", value: RocJson.String(st.angle) },
+            { key: "challenge", value: RocJson.String(st.game.status) },
+            { key: "score", value: RocJson.Number(U64.to_str(st.game.score)) },
+            { key: "goal", value: RocJson.Number(U64.to_str(st.game.goal)) },
+            { key: "tier", value: RocJson.Number(U64.to_str(st.game.tier)) },
+            { key: "round", value: RocJson.Number(U64.to_str(st.game.round)) },
+            { key: "streak", value: RocJson.Number(U64.to_str(st.game.streak)) },
+            { key: "lives", value: RocJson.Number(U64.to_str(lives_of(st.game))) },
         ]),
     )
 }
@@ -1137,7 +1406,35 @@ decode_state = |doc| {
     })
     angle = if str_field(doc, "angle") == "deg" { "deg" } else { "rad" }
     mode = if str_field(doc, "mode") == "alg" { "alg" } else { "rpn" }
-    { stack, vars, angle, mode }
+    game = match RocJson.get(doc, "game") {
+        Ok(g) => decode_game(g)
+        Err(_) => no_game
+    }
+    { stack, vars, angle, mode, game }
+}
+
+## Additive snapshot field: snapshots written before the challenge game
+## have no "game" object and restore as no_game (see decode_state).
+decode_game : RocJson -> Game
+decode_game = |doc| {
+    raw_status = str_field(doc, "status")
+    status = if raw_status == "playing" or raw_status == "won" or raw_status == "lost" { raw_status } else { "off" }
+    raw_tier = RocJson.get_number_u64_or(doc, "tier", 1)
+    tier = if raw_tier == 0 { 1 } else { raw_tier }
+    raw_round = RocJson.get_number_u64_or(doc, "round", 0)
+    round = if status == "playing" and raw_round == 0 { 1 } else { raw_round }
+    raw_goal = RocJson.get_number_u64_or(doc, "goal", 80)
+    goal = if raw_goal == 0 { 80 } else { raw_goal }
+    {
+        status,
+        tier,
+        round,
+        score: RocJson.get_number_u64_or(doc, "score", 0),
+        goal,
+        strikes: min_u64(RocJson.get_number_u64_or(doc, "strikes", 0), 3),
+        streak: RocJson.get_number_u64_or(doc, "streak", 0),
+        hint_used: min_u64(RocJson.get_number_u64_or(doc, "hint_used", 0), 1),
+    }
 }
 
 str_field_value : RocJson -> Str
@@ -1242,6 +1539,52 @@ expect reverse_dec([1.0, 2.0, 3.0], []) == [3.0, 2.0, 1.0]
 expect !Line.has_escape(stdio_view(run(["3\u(001b)[31m"])))
 expect Str.contains(records(run(["3 4 hypot"])), "\"stack\":[\"5\"]")
 
+## Challenge game expects.
+expect current(run(["challenge"])).game.status == "playing" and current(run(["challenge"])).game.round == 1 and Str.contains(msg_of(["challenge"]), "Compute 2^5")
+expect {
+    m = run(["challenge", "answer 32", "answer 7", "answer 15", "answer 0.5", "answer 3"])
+    g = current(m).game
+    g.status == "won" and g.score == 90 and g.goal == 80 and g.streak == 5 and g.strikes == 0 and Str.contains(m.last_msg, "CHALLENGE WON")
+}
+expect {
+    m = run(["challenge", "answer 0", "answer 0", "answer 0"])
+    g = current(m).game
+    g.status == "lost" and g.strikes == 3 and lives_of(g) == 0 and Str.contains(m.last_msg, "CHALLENGE LOST")
+}
+expect {
+    m = run(["challenge", "2 5 ^", "submit"])
+    g = current(m).game
+    g.status == "playing" and g.round == 2 and g.score == 10 and current(m).stack == [32.0]
+}
+expect {
+    g = current(run(["challenge", "answer 32", "answer 0"])).game
+    g.strikes == 1 and g.streak == 0 and g.round == 2 and g.score == 10 and lives_of(g) == 2
+}
+expect Str.contains(msg_of(["challenge", "answer 32", "hint"]), "HINT (-5 points)") and Str.contains(msg_of(["challenge", "answer 32", "hint"]), "squares 25 and 81")
+expect current(run(["challenge", "answer 32", "hint", "hint"])).game.score == 5
+expect {
+    m = run(["challenge", "answer 32", "answer 7", "answer 15", "answer 0.5", "answer 3", "next"])
+    g = current(m).game
+    g.status == "playing" and g.tier == 2 and g.round == 1 and g.score == 90 and g.goal == 190 and Str.contains(m.last_msg, "Compute 2^11")
+}
+expect current(run(["challenge", "answer 32", "answer 7", "answer 15", "answer 0.5", "answer 3", "next", "answer 2048"])).game.score == 105
+expect {
+    g = current(run(["challenge", "answer 32", "answer 0", "answer 0", "answer 0", "next"])).game
+    g.status == "playing" and g.tier == 2 and g.score == 10 and g.goal == 110 and g.strikes == 0
+}
+expect current(run(["challenge", "quit"])).game.status == "off" and msg_of(["challenge", "quit", "3 4 hypot"]) == "RESULT 5"
+expect msg_of(["hint"]) == "ERROR no challenge running; type challenge to start" and msg_of(["next"]) == "ERROR no challenge to advance; type challenge to start"
+expect current(run(["challenge", "answer 32", "undo"])).game.score == 0 and current(run(["challenge", "answer 32", "undo"])).game.round == 1
+expect Str.contains(view(run(["challenge"])), "[Challenge] [Hint] [Next]") and Str.contains(view(run(["challenge"])), "Goal: score 80") and Str.contains(view(run(["challenge"])), "Lives: 3") and Str.contains(view(run(["challenge"])), "Streak: 0") and Str.contains(view(run(["challenge"])), "Round: 1")
+expect Str.contains(stdio_view(run(["challenge"])), "[Challenge] [Hint] [Next]") and Str.contains(records(run(["challenge", "answer 32"])), "\"score\":10")
+expect {
+    m = run(["challenge", "answer 32", "hint"])
+    r = restore(snapshot(m))
+    current(r).game == current(m).game and current(r).game.score == 5 and current(r).game.round == 2
+}
+expect {
+    r = restore("{\"steps\":3,\"first_id\":1,\"base\":{\"stack\":[\"3\"],\"vars\":[{\"name\":\"r\",\"value\":\"5\"}],\"angle\":\"deg\",\"mode\":\"rpn\"},\"lines\":[\"4 +\"]}")
+    current(r).stack == [7.0] and current(r).angle == "deg" and current(r).game.status == "off" and current(r).game.score == 0 and r.steps == 3
 ## UX conformance oracle: help/usage preserve state & journal without leaking across mutations; reset clears stack & vars; semantic view exposes help and reset.
 expect {
     m_calc = run(["deg", "5 sto r", "3 4 hypot"])

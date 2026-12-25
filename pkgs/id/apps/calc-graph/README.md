@@ -18,6 +18,15 @@ The same line protocol works on every surface:
 - `pan left|right|up|down`: move the window by a quarter of its span
 - `reset`: the window goes back to x and y from -10 to 10
 - `clear`: forget the function
+- `challenge`: start (or restart) the challenge game
+- `answer <number>`: answer the current challenge question
+- `hint`: buy a clue for 5 points
+- `next`: after winning or losing, start a harder challenge keeping the banked score
+- `quit`: leave the challenge and return to the calculator (the plot is untouched)
+
+## Challenge mode
+
+`challenge` starts a game at level 1: reach the goal of 100 points before 3 strikes. Questions are deterministic (driven by a counter, no randomness) and cycle through evaluating `f(x)`, reading the slope of a line, reading its y-intercept, and finding its root; coefficients grow every cycle of four rounds and again at each level, so rounds escalate. A correct answer scores 20 points plus a streak bonus (5 per current streak, capped at 20) plus 5 per level above the first; a wrong answer is a strike (a life lost) and resets the streak. Either way the next round's question is posed, and a malformed `answer` costs nothing. `hint` costs 5 points (never taking the score below 0) and gives a method clue, not the answer. Reaching the goal wins; the third strike loses. `next` is then available: it keeps the banked score, raises the level, resets lives/streak/round, and sets the goal to the banked score plus 100 plus 50 per level above the first. Both views always show the challenge status (goal, score, lives, streak, round, level), the current question while playing, and a `[Challenge] [Hint] [Next]` button row; the semantic view also exposes challenge/hint/next/quit actions. Plotting, zooming, panning and clearing keep working during a game and do not disturb it.
 
 Points where f is undefined (division by zero, overflow, a fractional exponent) are left blank, and the line breaks there.
 
@@ -31,13 +40,13 @@ Below the plot the app lists up to four roots in the window, found where a sampl
 
 ## Records and snapshots
 
-- `records` emits JSON with `app_id` (`"calc-graph"`), `expr`, `window` (`{ xmin, xmax, ymin, ymax }` encoded as exact `Dec` strings), and `roots` (array of up to 4 root strings rounded to 6 decimal places).
-- `snapshot` emits JSON `{ steps, expr, window }` with `Dec` bounds stored as exact decimal strings.
-- `restore` decodes JSON and falls back to `init(0)` on malformed JSON; on valid JSON it clears `expr` to `""` if `expr` fails syntax compilation, resets `window` to `[-10, 10] x [-10, 10]` if bounds are invalid, preserves `steps`, and sets `last_msg` to `"RESTORED"`.
+- `records` emits JSON with `app_id` (`"calc-graph"`), `expr`, `window` (`{ xmin, xmax, ymin, ymax }` encoded as exact `Dec` strings), and `roots` (array of up to 4 root strings rounded to 6 decimal places). Once a challenge has been played it also includes `score`, `goal`, `lives`, `streak`, `round`, `level` and `challenge_status`.
+- `snapshot` emits JSON `{ steps, expr, window }` plus additive `game_*` fields (status, score, goal, lives, streak, round, level, question counter, question, hint, and the expected answer as an exact decimal string), with `Dec` bounds stored as exact decimal strings.
+- `restore` decodes JSON and falls back to `init(0)` on malformed JSON; on valid JSON it clears `expr` to `""` if `expr` fails syntax compilation, resets `window` to `[-10, 10] x [-10, 10]` if bounds are invalid, preserves `steps`, sanitizes the `game_*` fields (unknown status or a playing game with no question becomes idle, lives/level/counter are capped), and sets `last_msg` to `"RESTORED"`. Legacy snapshots without `game_*` keys restore as an idle challenge with goal 100.
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path; `core/App.roc` contains 61 `expect` tests):
+From the repository root (remote CI is the supported verification path; `core/App.roc` contains 74 `expect` tests):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/calc-graph/core/main.roc

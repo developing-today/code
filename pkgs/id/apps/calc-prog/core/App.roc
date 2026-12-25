@@ -23,6 +23,17 @@ import lib.RocJson
 ## - `width 8|16|32|64`               change width (truncates the value)
 ## - `signed` / `unsigned`            change how DEC reads the bits
 ## - `clear`                          set the register to 0
+##
+## Challenge game (additive; every calculator command above keeps working,
+## including mid-run, so the register can be used to work an answer out):
+## - `challenge`   start a run of escalating base-conversion / bitwise
+##                 questions (deterministic counter in the model)
+## - `answer <n>`  submit an answer (`eval <n>` / `guess <n>` also work);
+##                 correct scores 10 + streak bonus, wrong is a strike
+## - `hint`        a real clue for 5 points, once per question
+## - `next`        after a win/lose, a harder run keeping the banked score
+## - `quit`        leave the run and return to the plain calculator
+## Reach the goal (banked score + 100) to win; 3 strikes loses the run.
 
 Model : {
     value : U64,
@@ -30,7 +41,22 @@ Model : {
     signed : Bool,
     steps : U64,
     last_msg : Str,
+    game_mode : U64,
+    score : U64,
+    game_goal : U64,
+    strikes : U64,
+    streak : U64,
+    game_round : U64,
+    game_level : U64,
+    counter : U64,
+    expected : U64,
+    q_kind : U64,
+    q_a : U64,
+    q_b : U64,
+    hint_used : Bool,
 }
+
+## game_mode: 0 calculator, 1 playing, 2 won, 3 lost.
 
 max_u64 : U64
 max_u64 = 18446744073709551615
@@ -66,10 +92,10 @@ App := {}.{
 }
 
 init : U64 -> Model
-init = |_seed| { value: 0, width: 64, signed: Bool.False, steps: 0, last_msg: "READY calc-prog" }
+init = |_seed| { value: 0, width: 64, signed: Bool.False, steps: 0, last_msg: "READY calc-prog", game_mode: 0, score: 0, game_goal: 100, strikes: 0, streak: 0, game_round: 0, game_level: 1, counter: 0, expected: 0, q_kind: 0, q_a: 0, q_b: 0, hint_used: Bool.False }
 
 help_text : Str
-help_text = "COMMANDS: set <n> | and <n> | or <n> | xor <n> | not | add <n> | sub <n> | mul <n> | neg | shl <k> | shr <k> | rol <k> | ror <k> | flip <bit> | swap | width <8|16|32|64> | signed | unsigned | clear | reset | help | usage"
+help_text = "COMMANDS: set <n> | and <n> | or <n> | xor <n> | not | add <n> | sub <n> | mul <n> | neg | shl <k> | shr <k> | rol <k> | ror <k> | flip <bit> | swap | width <8|16|32|64> | signed | unsigned | clear | challenge | answer <n> | hint | next | quit | reset | help | usage"
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
@@ -83,6 +109,14 @@ update = |model, _pid, raw_ev| {
         "help" => fail(model, help_text)
         "usage" => fail(model, help_text)
         "clear" => set_value(model, 0, "CLEARED")
+        "challenge" => challenge_cmd(model)
+        "play" => challenge_cmd(model)
+        "answer" => answer_cmd(model, arg)
+        "eval" => answer_cmd(model, arg)
+        "guess" => answer_cmd(model, arg)
+        "hint" => hint_cmd(model)
+        "next" => next_cmd(model)
+        "quit" => quit_cmd(model)
         "set" => with_number(model, arg, |n| set_value(model, n, "SET"))
         "and" => with_number(model, arg, |n| set_value(model, U64.bitwise_and(model.value, n), "AND"))
         "or" => with_number(model, arg, |n| set_value(model, U64.bitwise_or(model.value, n), "OR"))
@@ -103,14 +137,14 @@ update = |model, _pid, raw_ev| {
         "swap" => set_value(model, byte_swap(model.value, w / 8), "SWAP")
         "width" => match U64.from_str(arg) {
             Ok(nw) => if nw == 8 or nw == 16 or nw == 32 or nw == 64 {
-                { value: U64.bitwise_and(model.value, width_mask(nw)), width: nw, signed: model.signed, steps: model.steps + 1, last_msg: "WIDTH ${nw.to_str()}" }
+                { value: U64.bitwise_and(model.value, width_mask(nw)), width: nw, signed: model.signed, steps: model.steps + 1, last_msg: "WIDTH ${nw.to_str()}", game_mode: model.game_mode, score: model.score, game_goal: model.game_goal, strikes: model.strikes, streak: model.streak, game_round: model.game_round, game_level: model.game_level, counter: model.counter, expected: model.expected, q_kind: model.q_kind, q_a: model.q_a, q_b: model.q_b, hint_used: model.hint_used }
             } else {
                 fail(model, "ERROR width must be 8, 16, 32 or 64")
             }
             Err(_) => fail(model, "ERROR width must be 8, 16, 32 or 64")
         }
-        "signed" => { value: model.value, width: w, signed: Bool.True, steps: model.steps + 1, last_msg: "SIGNED" }
-        "unsigned" => { value: model.value, width: w, signed: Bool.False, steps: model.steps + 1, last_msg: "UNSIGNED" }
+        "signed" => { value: model.value, width: w, signed: Bool.True, steps: model.steps + 1, last_msg: "SIGNED", game_mode: model.game_mode, score: model.score, game_goal: model.game_goal, strikes: model.strikes, streak: model.streak, game_round: model.game_round, game_level: model.game_level, counter: model.counter, expected: model.expected, q_kind: model.q_kind, q_a: model.q_a, q_b: model.q_b, hint_used: model.hint_used }
+        "unsigned" => { value: model.value, width: w, signed: Bool.False, steps: model.steps + 1, last_msg: "UNSIGNED", game_mode: model.game_mode, score: model.score, game_goal: model.game_goal, strikes: model.strikes, streak: model.streak, game_round: model.game_round, game_level: model.game_level, counter: model.counter, expected: model.expected, q_kind: model.q_kind, q_a: model.q_a, q_b: model.q_b, hint_used: model.hint_used }
         _ => fail(model, "ERROR unknown command")
     }
 }
@@ -118,11 +152,11 @@ update = |model, _pid, raw_ev| {
 set_value : Model, U64, Str -> Model
 set_value = |model, raw, label| {
     value = U64.bitwise_and(raw, width_mask(model.width))
-    { value, width: model.width, signed: model.signed, steps: model.steps + 1, last_msg: "${label} ${dec_text(value, model.width, model.signed)}" }
+    { value, width: model.width, signed: model.signed, steps: model.steps + 1, last_msg: "${label} ${dec_text(value, model.width, model.signed)}", game_mode: model.game_mode, score: model.score, game_goal: model.game_goal, strikes: model.strikes, streak: model.streak, game_round: model.game_round, game_level: model.game_level, counter: model.counter, expected: model.expected, q_kind: model.q_kind, q_a: model.q_a, q_b: model.q_b, hint_used: model.hint_used }
 }
 
 fail : Model, Str -> Model
-fail = |model, msg| { value: model.value, width: model.width, signed: model.signed, steps: model.steps + 1, last_msg: msg }
+fail = |model, msg| { value: model.value, width: model.width, signed: model.signed, steps: model.steps + 1, last_msg: msg, game_mode: model.game_mode, score: model.score, game_goal: model.game_goal, strikes: model.strikes, streak: model.streak, game_round: model.game_round, game_level: model.game_level, counter: model.counter, expected: model.expected, q_kind: model.q_kind, q_a: model.q_a, q_b: model.q_b, hint_used: model.hint_used }
 
 with_number : Model, Str, (U64 -> Model) -> Model
 with_number = |model, text, apply| match parse_number(text) {
@@ -135,6 +169,166 @@ with_count = |model, text, apply| match U64.from_str(text) {
     Ok(k) => if k <= 64 { apply(k) } else { fail(model, "ERROR shift count must be 0 to 64") }
     Err(_) => fail(model, "ERROR expected a shift count")
 }
+
+
+## ---- Challenge game -------------------------------------------------------
+## Questions are derived from a deterministic counter in the model (no host
+## randomness), escalating with round + level. The calculator register is
+## untouched by the game, and calculator commands keep working mid-run.
+
+challenge_cmd : Model -> Model
+challenge_cmd = |model| {
+    if model.game_mode == 1 {
+        fail(model, "ERROR challenge already running; answer <n>, hint, or quit")
+    } else if model.game_mode == 2 or model.game_mode == 3 {
+        start_run(model, model.game_level + 1)
+    } else {
+        start_run(model, model.game_level)
+    }
+}
+
+next_cmd : Model -> Model
+next_cmd = |model| {
+    if model.game_mode == 2 or model.game_mode == 3 {
+        start_run(model, model.game_level + 1)
+    } else if model.game_mode == 1 {
+        fail(model, "ERROR finish this run first (win or 3 strikes), or quit")
+    } else {
+        fail(model, "ERROR no finished run; type challenge to start")
+    }
+}
+
+quit_cmd : Model -> Model
+quit_cmd = |model| {
+    if model.game_mode == 0 {
+        fail(model, "ERROR no challenge running; type challenge to start")
+    } else {
+        { value: model.value, width: model.width, signed: model.signed, steps: model.steps + 1, last_msg: "QUIT challenge; banked score ${model.score.to_str()} kept. Calculator ready.", game_mode: 0, score: model.score, game_goal: model.game_goal, strikes: model.strikes, streak: model.streak, game_round: model.game_round, game_level: model.game_level, counter: model.counter, expected: model.expected, q_kind: model.q_kind, q_a: model.q_a, q_b: model.q_b, hint_used: model.hint_used }
+    }
+}
+
+start_run : Model, U64 -> Model
+start_run = |model, lvl| {
+    n = model.counter + 1
+    q = make_question(n, 1, lvl)
+    goal = model.score + 100
+    { value: model.value, width: model.width, signed: model.signed, steps: model.steps + 1, last_msg: "CHALLENGE level ${lvl.to_str()} goal ${goal.to_str()} score ${model.score.to_str()} lives 3 round 1: ${question_text(q.kind, q.a, q.b)} Answer with answer <n> (calculator commands still work).", game_mode: 1, score: model.score, game_goal: goal, strikes: 0, streak: 0, game_round: 1, game_level: lvl, counter: n, expected: q.expected, q_kind: q.kind, q_a: q.a, q_b: q.b, hint_used: Bool.False }
+}
+
+answer_cmd : Model, Str -> Model
+answer_cmd = |model, arg| {
+    if model.game_mode != 1 {
+        fail(model, "ERROR no active challenge; type challenge to start")
+    } else {
+        match parse_number(arg) {
+            Err(_) => fail(model, "ERROR expected a number")
+            Ok(given) => {
+                if given == model.expected {
+                    bonus = if model.streak * 2 > 10 { 10 } else { model.streak * 2 }
+                    points = 10 + bonus
+                    advance(model, model.score + points, model.streak + 1, model.strikes, "CORRECT +${points.to_str()} points (streak ${(model.streak + 1).to_str()}).")
+                } else {
+                    advance(model, model.score, 0, model.strikes + 1, "WRONG strike ${(model.strikes + 1).to_str()}/3; correct answer was ${model.expected.to_str()}.")
+                }
+            }
+        }
+    }
+}
+
+## Move to the next question, or end the run on goal / 3 strikes.
+advance : Model, U64, U64, U64, Str -> Model
+advance = |model, new_score, new_streak, new_strikes, prefix| {
+    if new_strikes >= 3 {
+        { value: model.value, width: model.width, signed: model.signed, steps: model.steps + 1, last_msg: "${prefix} LOSE final score ${new_score.to_str()} goal ${model.game_goal.to_str()}. Type next for a harder run keeping your banked score, or quit.", game_mode: 3, score: new_score, game_goal: model.game_goal, strikes: new_strikes, streak: new_streak, game_round: model.game_round, game_level: model.game_level, counter: model.counter, expected: model.expected, q_kind: model.q_kind, q_a: model.q_a, q_b: model.q_b, hint_used: model.hint_used }
+    } else if new_score >= model.game_goal {
+        { value: model.value, width: model.width, signed: model.signed, steps: model.steps + 1, last_msg: "${prefix} WIN score ${new_score.to_str()} reached goal ${model.game_goal.to_str()} at level ${model.game_level.to_str()}. Type next for a harder run keeping your banked score, or quit.", game_mode: 2, score: new_score, game_goal: model.game_goal, strikes: new_strikes, streak: new_streak, game_round: model.game_round, game_level: model.game_level, counter: model.counter, expected: model.expected, q_kind: model.q_kind, q_a: model.q_a, q_b: model.q_b, hint_used: model.hint_used }
+    } else {
+        n = model.counter + 1
+        next_round = model.game_round + 1
+        q = make_question(n, next_round, model.game_level)
+        { value: model.value, width: model.width, signed: model.signed, steps: model.steps + 1, last_msg: "${prefix} Score ${new_score.to_str()}/${model.game_goal.to_str()} lives ${(3 - new_strikes).to_str()} round ${next_round.to_str()}: ${question_text(q.kind, q.a, q.b)}", game_mode: 1, score: new_score, game_goal: model.game_goal, strikes: new_strikes, streak: new_streak, game_round: next_round, game_level: model.game_level, counter: n, expected: q.expected, q_kind: q.kind, q_a: q.a, q_b: q.b, hint_used: Bool.False }
+    }
+}
+
+hint_cmd : Model -> Model
+hint_cmd = |model| {
+    if model.game_mode != 1 {
+        fail(model, "ERROR no active challenge; type challenge to start")
+    } else if model.hint_used {
+        fail(model, "ERROR hint already used for this question")
+    } else {
+        charged = if model.score >= 5 { model.score - 5 } else { 0 }
+        { value: model.value, width: model.width, signed: model.signed, steps: model.steps + 1, last_msg: "HINT (-5 points, score ${charged.to_str()}): ${hint_text(model)} Question: ${question_text(model.q_kind, model.q_a, model.q_b)}", game_mode: model.game_mode, score: charged, game_goal: model.game_goal, strikes: model.strikes, streak: model.streak, game_round: model.game_round, game_level: model.game_level, counter: model.counter, expected: model.expected, q_kind: model.q_kind, q_a: model.q_a, q_b: model.q_b, hint_used: Bool.True }
+    }
+}
+
+## kind: 0 hex->dec, 1 AND, 2 XOR, 3 8-bit shift-left, 4 8-bit NOT, 5 bin->dec.
+make_question : U64, U64, U64 -> { kind : U64, a : U64, b : U64, expected : U64 }
+make_question = |n, round_no, lvl| {
+    span = if round_no + lvl <= 3 { 48 } else if round_no + lvl <= 5 { 96 } else if round_no + lvl <= 7 { 192 } else { 384 }
+    a0 = 5 + (n * 37 + round_no * 17 + lvl * 13) % span
+    b0 = 3 + (n * 53 + round_no * 29 + lvl * 7) % span
+    kind = n % 6
+    match kind {
+        0 => { kind, a: a0, b: 0, expected: a0 }
+        1 => { kind, a: a0, b: b0, expected: U64.bitwise_and(a0, b0) }
+        2 => { kind, a: a0, b: b0, expected: U64.bitwise_xor(a0, b0) }
+        3 => { kind, a: a0 % 256, b: 1 + n % 4, expected: shift_left(a0 % 256, 1 + n % 4, 8) }
+        4 => { kind, a: a0 % 256, b: 0, expected: 255 - a0 % 256 }
+        _ => { kind, a: a0, b: 0, expected: a0 }
+    }
+}
+
+question_text : U64, U64, U64 -> Str
+question_text = |kind, a, b| match kind {
+    0 => "What is 0x${radix(a, 16, 2)} in decimal?"
+    1 => "What is ${a.to_str()} AND ${b.to_str()} in decimal?"
+    2 => "What is ${a.to_str()} XOR ${b.to_str()} in decimal?"
+    3 => "In 8 bits (wrapping), what is ${a.to_str()} << ${b.to_str()} in decimal?"
+    4 => "In 8 bits, what is NOT ${a.to_str()} in decimal?"
+    _ => "What is 0b${radix(a, 2, 1)} in decimal?"
+}
+
+parity_text : U64 -> Str
+parity_text = |n| if n % 2 == 0 { "even" } else { "odd" }
+
+popcount : U64 -> U64
+popcount = |n| if n == 0 { 0 } else { n % 2 + popcount(n / 2) }
+
+## A real clue (method / parity / set-bit count), never the answer itself.
+hint_text : Model -> Str
+hint_text = |model| match model.q_kind {
+    0 => "split the hex into nibbles: high nibble times 16 plus low nibble; the answer is ${parity_text(model.expected)}."
+    1 => "work one bit column at a time (1 only where both have 1); the result has ${popcount(model.expected).to_str()} set bit(s) and is ${parity_text(model.expected)}."
+    2 => "work one bit column at a time (1 only where the bits differ); the result has ${popcount(model.expected).to_str()} set bit(s) and is ${parity_text(model.expected)}."
+    3 => "each left shift doubles the value; drop any bits pushed past bit 7; the answer is ${parity_text(model.expected)}."
+    4 => "8-bit NOT flips every bit, so it equals 255 minus the shown value."
+    _ => "read binary place values from the right (1, 2, 4, 8, ...), adding only where a 1 sits; the answer is ${parity_text(model.expected)}."
+}
+
+game_mode_text : Model -> Str
+game_mode_text = |model| match model.game_mode {
+    1 => "playing"
+    2 => "won"
+    3 => "lost"
+    _ => "calculator"
+}
+
+game_status_text : Model -> Str
+game_status_text = |model| {
+    if model.game_mode == 1 {
+        "Challenge round ${model.game_round.to_str()}: ${question_text(model.q_kind, model.q_a, model.q_b)}"
+    } else if model.game_mode == 2 {
+        "Challenge won at level ${model.game_level.to_str()} - type next for a harder run, or quit."
+    } else if model.game_mode == 3 {
+        "Challenge lost at level ${model.game_level.to_str()} - type next for a harder run, or quit."
+    } else {
+        "Challenge: type challenge to start a run (goal ${model.game_goal.to_str()})."
+    }
+}
+
+score_line : Model -> Str
+score_line = |model| "Score: ${model.score.to_str()}  Goal: ${model.game_goal.to_str()}  Lives: ${(3 - model.strikes).to_str()}  Streak: ${model.streak.to_str()}  Round: ${model.game_round.to_str()}  Level: ${model.game_level.to_str()}"
 
 ## 2^n for n in 0..63.
 pow2 : U64 -> U64
@@ -345,6 +539,9 @@ layout = |model, _w, _h| {
         Ui.page("Programmer calculator", [
             Ui.heading(1, "Programmer calculator"),
             Ui.text("Width: ${model.width.to_str()} bits, ${mode_text(model)}"),
+            Ui.text(score_line(model)),
+            Ui.text(game_status_text(model)),
+            Ui.text("[Challenge] [Hint] [Next] [Quit] [Answer]"),
             Ui.list("unordered", [
                 Ui.item_text("DEC ${dec_text(model.value, model.width, model.signed)}"),
                 Ui.item_text("HEX ${hex_text(model)}"),
@@ -365,6 +562,11 @@ layout = |model, _w, _h| {
             Ui.action("signed", "signed", "Read as signed"),
             Ui.action("unsigned", "unsigned", "Read as unsigned"),
             Ui.action("clear", "clear", "Clear value"),
+            Ui.action("challenge", "challenge", "Start challenge"),
+            Ui.action("hint", "hint", "Hint (-5 points)"),
+            Ui.action("next", "next", "Next harder run"),
+            Ui.action("quit", "quit", "Quit challenge"),
+            Ui.action("answer", "answer", "Answer challenge (answer <n>)"),
             Ui.action("reset", "reset", "Reset calculator"),
             Ui.action("help", "help", "Help"),
         ]),
@@ -378,6 +580,9 @@ stdio_view = |model| Line.format_lines([
     "HEX ${hex_text(model)}",
     "OCT ${oct_text(model)}",
     "BIN ${bin_text(model)}",
+    score_line(model),
+    game_status_text(model),
+    "[Challenge] [Hint] [Next] [Quit] [Answer]",
     model.last_msg,
 ])
 
@@ -389,6 +594,13 @@ records = |model| encode_or_empty(
         { key: "signed", value: RocJson.Bool(model.signed) },
         { key: "dec", value: RocJson.String(dec_text(model.value, model.width, model.signed)) },
         { key: "hex", value: RocJson.String(hex_text(model)) },
+        { key: "score", value: RocJson.Number(model.score.to_str()) },
+        { key: "goal", value: RocJson.Number(model.game_goal.to_str()) },
+        { key: "lives", value: RocJson.Number((3 - model.strikes).to_str()) },
+        { key: "streak", value: RocJson.Number(model.streak.to_str()) },
+        { key: "round", value: RocJson.Number(model.game_round.to_str()) },
+        { key: "level", value: RocJson.Number(model.game_level.to_str()) },
+        { key: "game_mode", value: RocJson.String(game_mode_text(model)) },
     ]),
 )
 
@@ -405,9 +617,24 @@ snapshot = |model| encode_or_empty(
         { key: "value", value: RocJson.String(model.value.to_str()) },
         { key: "width", value: RocJson.Number(model.width.to_str()) },
         { key: "signed", value: RocJson.Bool(model.signed) },
+        { key: "game_mode", value: RocJson.Number(model.game_mode.to_str()) },
+        { key: "score", value: RocJson.Number(model.score.to_str()) },
+        { key: "game_goal", value: RocJson.Number(model.game_goal.to_str()) },
+        { key: "strikes", value: RocJson.Number(model.strikes.to_str()) },
+        { key: "streak", value: RocJson.Number(model.streak.to_str()) },
+        { key: "game_round", value: RocJson.Number(model.game_round.to_str()) },
+        { key: "game_level", value: RocJson.Number(model.game_level.to_str()) },
+        { key: "counter", value: RocJson.Number(model.counter.to_str()) },
+        { key: "expected", value: RocJson.Number(model.expected.to_str()) },
+        { key: "q_kind", value: RocJson.Number(model.q_kind.to_str()) },
+        { key: "q_a", value: RocJson.Number(model.q_a.to_str()) },
+        { key: "q_b", value: RocJson.Number(model.q_b.to_str()) },
+        { key: "hint_used", value: RocJson.Bool(model.hint_used) },
     ]),
 )
 
+## Snapshots are additive: fields absent in a legacy snapshot restore to
+## calculator-mode defaults (score 0, goal 100, level 1).
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
@@ -421,21 +648,40 @@ restore = |text| match RocJson.decode(text) {
             }
             Err(_) => "0"
         }
-        signed = match RocJson.get(doc, "signed") {
-            Ok(v) => match RocJson.as_bool(v) {
-                Ok(b) => b
-                Err(_) => Bool.False
-            }
-            Err(_) => Bool.False
-        }
+        signed = bool_or(doc, "signed")
+        raw_mode = RocJson.get_number_u64_or(doc, "game_mode", 0)
+        raw_goal = RocJson.get_number_u64_or(doc, "game_goal", 0)
+        raw_strikes = RocJson.get_number_u64_or(doc, "strikes", 0)
+        raw_level = RocJson.get_number_u64_or(doc, "game_level", 0)
         {
             value: U64.bitwise_and(U64.from_str(value_text) ?? 0, width_mask(width)),
             width,
             signed,
             steps: RocJson.get_number_u64_or(doc, "steps", 0),
             last_msg: "RESTORED",
+            game_mode: if raw_mode <= 3 { raw_mode } else { 0 },
+            score: RocJson.get_number_u64_or(doc, "score", 0),
+            game_goal: if raw_goal > 0 { raw_goal } else { 100 },
+            strikes: if raw_strikes <= 3 { raw_strikes } else { 3 },
+            streak: RocJson.get_number_u64_or(doc, "streak", 0),
+            game_round: RocJson.get_number_u64_or(doc, "game_round", 0),
+            game_level: if raw_level >= 1 { raw_level } else { 1 },
+            counter: RocJson.get_number_u64_or(doc, "counter", 0),
+            expected: RocJson.get_number_u64_or(doc, "expected", 0),
+            q_kind: RocJson.get_number_u64_or(doc, "q_kind", 0),
+            q_a: RocJson.get_number_u64_or(doc, "q_a", 0),
+            q_b: RocJson.get_number_u64_or(doc, "q_b", 0),
+            hint_used: bool_or(doc, "hint_used"),
         }
     }
+}
+
+bool_or = |doc, key| match RocJson.get(doc, key) {
+    Ok(v) => match RocJson.as_bool(v) {
+        Ok(b) => b
+        Err(_) => Bool.False
+    }
+    Err(_) => Bool.False
 }
 
 encode_or_empty = |value| match RocJson.encode(value) {
@@ -506,4 +752,124 @@ expect {
     and Str.starts_with(bad.last_msg, "ERROR")
     and Str.contains(view(init(0)), "\"help\"")
     and Str.contains(view(init(0)), "\"reset\"")
+}
+
+# Challenge game: start, answer correctly to a win, next keeps banked score.
+answer_right : Model -> Model
+answer_right = |m| update(m, 1, "answer ${m.expected.to_str()}")
+
+answer_wrong : Model -> Model
+answer_wrong = |m| update(m, 1, "answer ${(m.expected + 1).to_str()}")
+
+expect {
+    started = run(["challenge"])
+    won = List.fold(List.repeat(0, 12), started, |m, _| if m.game_mode == 1 { answer_right(m) } else { m })
+    harder = update(won, 1, "next")
+    started.game_mode == 1
+    and started.game_goal == 100
+    and started.game_round == 1
+    and Str.contains(started.last_msg, "CHALLENGE")
+    and won.game_mode == 2
+    and won.score >= won.game_goal
+    and Str.contains(won.last_msg, "WIN")
+    and harder.game_mode == 1
+    and harder.game_level == 2
+    and harder.score == won.score
+    and harder.game_goal == won.score + 100
+    and harder.strikes == 0
+    and harder.game_round == 1
+}
+
+# Challenge game: three wrong answers lose; next starts a harder run.
+expect {
+    started = run(["challenge"])
+    one = answer_wrong(started)
+    lost = answer_wrong(answer_wrong(one))
+    harder = update(lost, 1, "next")
+    one.strikes == 1
+    and one.streak == 0
+    and Str.contains(one.last_msg, "WRONG strike 1/3")
+    and lost.game_mode == 3
+    and lost.strikes == 3
+    and Str.contains(lost.last_msg, "LOSE")
+    and harder.game_mode == 1
+    and harder.game_level == 2
+    and harder.score == lost.score
+    and harder.strikes == 0
+    and Str.starts_with(update(started, 1, "next").last_msg, "ERROR")
+}
+
+# Hint costs 5 points once per question and gives a clue, not the answer.
+expect {
+    started = run(["challenge"])
+    scored = answer_right(started)
+    hinted = update(scored, 1, "hint")
+    again = update(hinted, 1, "hint")
+    scored.score == 10
+    and hinted.score == 5
+    and hinted.hint_used
+    and Str.contains(hinted.last_msg, "HINT (-5 points")
+    and !Str.contains(hinted.last_msg, "answer was")
+    and again.score == 5
+    and Str.starts_with(again.last_msg, "ERROR")
+    and Str.starts_with(update(init(0), 1, "hint").last_msg, "ERROR")
+}
+
+# Calculator commands keep working mid-run; quit returns to the calculator.
+expect {
+    started = run(["challenge"])
+    used = update(started, 1, "set 0xFF")
+    quit = update(used, 1, "quit")
+    used.value == 255
+    and used.game_mode == 1
+    and used.expected == started.expected
+    and quit.game_mode == 0
+    and Str.contains(quit.last_msg, "QUIT")
+    and update(quit, 1, "add 1").value == 256
+    and Str.starts_with(update(init(0), 1, "answer 1").last_msg, "ERROR")
+    and Str.starts_with(update(init(0), 1, "quit").last_msg, "ERROR")
+}
+
+# Answers accept hex via answer/eval; view/records expose the game state.
+expect {
+    started = run(["challenge"])
+    via_hex = update(started, 1, "eval 0x${radix(started.expected, 16, 1)}")
+    via_hex.score == 10
+    and via_hex.streak == 1
+    and Str.contains(view(started), "[Challenge] [Hint] [Next] [Quit]")
+    and Str.contains(view(started), "Score:")
+    and Str.contains(view(started), "Goal:")
+    and Str.contains(view(started), "Lives:")
+    and Str.contains(view(started), "Streak:")
+    and Str.contains(view(started), "Round:")
+    and Str.contains(stdio_view(started), "[Challenge]")
+    and Str.contains(records(started), "\"score\"")
+    and Str.contains(help_text, "challenge")
+    and Str.contains(help_text, "answer <n>")
+}
+
+# Snapshot round-trips a mid-run game; a legacy snapshot restores defaults.
+expect {
+    mid = answer_right(run(["width 8", "set 0x5A", "challenge"]))
+    back = restore(snapshot(mid))
+    back.game_mode == 1
+    and back.score == mid.score
+    and back.game_goal == mid.game_goal
+    and back.expected == mid.expected
+    and back.counter == mid.counter
+    and back.q_kind == mid.q_kind
+    and back.value == 90
+    and back.width == 8
+}
+expect {
+    legacy = restore("{\"steps\":3,\"value\":\"255\",\"width\":8,\"signed\":true}")
+    legacy.value == 255
+    and legacy.width == 8
+    and legacy.signed
+    and legacy.steps == 3
+    and legacy.game_mode == 0
+    and legacy.score == 0
+    and legacy.game_goal == 100
+    and legacy.game_level == 1
+    and legacy.strikes == 0
 }
