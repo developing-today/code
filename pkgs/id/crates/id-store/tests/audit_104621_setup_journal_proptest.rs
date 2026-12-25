@@ -19,9 +19,8 @@ use tempfile::tempdir;
 fn build_genesis(key_seed: [u8; 32], code_salt: u8, day_secs: u64) -> GenesisArtefacts {
     let key = SigningKey::from_bytes(&key_seed);
     let identity = key.verifying_key().to_bytes();
-    let codes = GeneratedRecoveryCodes::from_entropy(&identity, |slot| {
-        [code_salt ^ slot.index(); 13]
-    });
+    let codes =
+        GeneratedRecoveryCodes::from_entropy(&identity, |slot| [code_salt ^ slot.index(); 13]);
     GenesisArtefacts::sign(
         &key,
         CustodyVariant::B,

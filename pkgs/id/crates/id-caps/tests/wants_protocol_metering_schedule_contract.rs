@@ -63,7 +63,10 @@ fn work_sample_accumulates_duplicates_with_saturation() {
         ],
     );
     assert_eq!(sample.provider, "graph");
-    assert_eq!(sample.work.get(&WorkDimension::RowsVisited), Some(&u64::MAX));
+    assert_eq!(
+        sample.work.get(&WorkDimension::RowsVisited),
+        Some(&u64::MAX)
+    );
     assert_eq!(sample.work.get(&WorkDimension::BytesHashed), Some(&7));
 }
 
@@ -71,7 +74,10 @@ fn work_sample_accumulates_duplicates_with_saturation() {
 fn schedule_from_toml_pricing_rounding_and_error_refusals() -> TestResult {
     let schedule = MeteringSchedule::from_toml(SAMPLE_TOML)?;
     assert_eq!(schedule.version(), 1);
-    assert_eq!(schedule.rate("graph", WorkDimension::RowsVisited), Some(250));
+    assert_eq!(
+        schedule.rate("graph", WorkDimension::RowsVisited),
+        Some(250)
+    );
     assert_eq!(schedule.rate("graph", WorkDimension::BytesWritten), None);
 
     // 10 * 250 + 1 * 1 = 2501 milli-units -> ceil(2501 / 1000) = 3 host units.
@@ -91,10 +97,7 @@ fn schedule_from_toml_pricing_rounding_and_error_refusals() -> TestResult {
     );
 
     // Exact multiple of 1000 does not round up; empty work costs 0.
-    let exact = schedule.price(&WorkSample::new(
-        "graph",
-        [(WorkDimension::RowsVisited, 4)],
-    ))?;
+    let exact = schedule.price(&WorkSample::new("graph", [(WorkDimension::RowsVisited, 4)]))?;
     assert_eq!(exact.units, HostUnits(1));
     assert_eq!(
         schedule.price(&WorkSample::new("graph", []))?.units,

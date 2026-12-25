@@ -52,7 +52,7 @@ Aliases are normalized to one canonical command before they reach history, so sn
 
 ## Build and test
 
-All rules, projections, and 27 inline `expect` tests live in `core/App.roc`, including a full solo playthrough to completion, the next-round escalation, alias canonicalization, snapshot roundtrips (current and legacy), and the hidden-information oracles. `program/main.roc` is the `roc-world` source entrypoint (there is no `program/build.sh`). From `pkgs/id`, in the Roc toolchain environment:
+All rules, projections, and 30 inline `expect` tests live in `core/App.roc`, including a full solo playthrough to completion, the next-round escalation, alias canonicalization, snapshot roundtrips (current and legacy), and the hidden-information oracles. `program/main.roc` is the `roc-world` source entrypoint (there is no `program/build.sh`). From `pkgs/id`, in the Roc toolchain environment:
 
 ```sh
 roc test apps/codenames/core/main.roc

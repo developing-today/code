@@ -334,8 +334,12 @@ export function publishForm(container, data, submit, existing, apiCall) {
       listing.primaryGenre = primaryGenre;
       listing.genres = [primaryGenre, ...extraGenres];
       for (const key of ["image", "video", "launch"]) {
-        if (listing[key] && new URL(listing[key]).protocol !== "https:") {
-          invalid(field(key), "Use an HTTPS address for hosted apps and media.");
+        if (listing[key]) {
+          let parsed = null;
+          try { parsed = new URL(listing[key]); } catch {}
+          if (!parsed || parsed.protocol !== "https:") {
+            invalid(field(key), "Use an HTTPS address for hosted apps and media.");
+          }
         }
       }
       for (const key of ["platforms", "required", "optional"]) listing[key] = listOf(field(key));

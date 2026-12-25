@@ -263,18 +263,19 @@ fn shared_edit_queue_offer_approve_deny_expire_and_no_ceiling_drift() -> TestRes
         draft: draft("needs approval"),
     };
     assert_eq!(
-        surfaces.create_item(
-            &registry,
-            &editor,
-            BOARD,
-            draft("needs approval"),
-            T0 + 1,
-        ),
+        surfaces.create_item(&registry, &editor, BOARD, draft("needs approval"), T0 + 1,),
         Err(SurfaceError::NotPermitted)
     );
 
     assert_eq!(
-        queue.offer(&surfaces, &registry, OWNER, &owner_actor(), op.clone(), T0 + 1),
+        queue.offer(
+            &surfaces,
+            &registry,
+            OWNER,
+            &owner_actor(),
+            op.clone(),
+            T0 + 1
+        ),
         Err(OfferRefusal::NotAnAgent)
     );
     assert_eq!(
@@ -591,7 +592,10 @@ fn surface_spend_and_spend_charger_attribution_handoff_and_idempotency() -> Test
     let mut ledgers = BTreeMap::from([
         (agent_hex(1), open_ledger(1, WORLD, "participant", 10)),
         (agent_hex(2), open_ledger(2, WORLD, "participant", 1)),
-        (agent_hex(3), open_ledger(3, "other-world", "archivist-editor", 10)),
+        (
+            agent_hex(3),
+            open_ledger(3, "other-world", "archivist-editor", 10),
+        ),
     ]);
     let mut charger = SpendCharger::new();
     let unpaid = charger.charge(
@@ -603,11 +607,15 @@ fn surface_spend_and_spend_charger_attribution_handoff_and_idempotency() -> Test
     );
     assert_eq!(charger.cursor(), surfaces.events().len());
     assert_eq!(
-        ledgers.get(&agent_hex(1)).map(|l| l.spend_at(T0 + 9).tool_calls),
+        ledgers
+            .get(&agent_hex(1))
+            .map(|l| l.spend_at(T0 + 9).tool_calls),
         Some(3)
     );
     assert_eq!(
-        ledgers.get(&agent_hex(2)).map(|l| l.spend_at(T0 + 9).tool_calls),
+        ledgers
+            .get(&agent_hex(2))
+            .map(|l| l.spend_at(T0 + 9).tool_calls),
         Some(1)
     );
     let pairs: Vec<(&str, &str)> = unpaid
@@ -628,7 +636,9 @@ fn surface_spend_and_spend_charger_attribution_handoff_and_idempotency() -> Test
     );
     assert!(second_pass.is_empty());
     assert_eq!(
-        ledgers.get(&agent_hex(1)).map(|l| l.spend_at(T0 + 10).tool_calls),
+        ledgers
+            .get(&agent_hex(1))
+            .map(|l| l.spend_at(T0 + 10).tool_calls),
         Some(3)
     );
     Ok(())

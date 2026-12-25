@@ -10,6 +10,8 @@ import runtime.RetryBudget
 import runtime.Semaphore
 import runtime.TokenBucket
 import runtime.SlidingWindow
+import runtime.HealthGate
+import runtime.TimeoutBudget
 
 Consumer := {}.{}
 
@@ -162,3 +164,7 @@ expect TokenBucket.init(0, 2, 1000, 0) == Err(InvalidCapacity)
 
 ## SlidingWindow: one public behaviour each, through the package.
 expect SlidingWindow.init(0, 1000, 0) == Err(InvalidLimit)
+
+## HealthGate, TimeoutBudget: one public behaviour each, through the package.
+expect HealthGate.init(0, 2, 5_000, 100) == Err(InvalidThreshold)
+expect TimeoutBudget.init(0, 1_000) == Err(InvalidBudget)

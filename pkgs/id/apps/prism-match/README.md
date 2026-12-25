@@ -25,7 +25,7 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78-column) line-mode design support
 
 `app.toml` declares app ID `prism-match` (`name = "Prism Match"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "match-3", "casual"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/prism-match` (`mode = "adapter"`, `wasm_bundle = "web/prism-match-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
 
-`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` and carries 64 inline `expect` checks.
+`game/Game.roc` returns `"{}"` from `wants` (no host subscriptions or capability requests), `layout` delegates directly to `view`, and the module carries 64 inline `expect` checks.
 
 ## Tile Palette
 
@@ -102,11 +102,12 @@ Commands are recorded on the tape in canonical spelling only (aliases, arrow/wor
 
 ## Verification
 
+From the repository root (remote CI is the supported verification path; `roc test` runs the 64 inline `expect` checks in `game/Game.roc`):
+
 ```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/prism-match/game/main.roc
-roc check pkgs/id/apps/prism-match/program/main.roc
-roc check pkgs/id/apps/prism-match/web/main.roc
-roc check pkgs/id/apps/prism-match/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/prism-match/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/prism-match/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/prism-match/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/prism-match/stdio/main.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app prism-match
 ```

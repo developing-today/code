@@ -51,7 +51,7 @@ import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGri
 import { createTouch } from "./touch/view.mjs";
 import { createToolForm } from "./touch/tool-form.mjs";
 import { createVirtualStick, getPadStyle, setPadStyle } from "./virtual-stick.mjs";
-import { classifyDirectionalDeck, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, textBoxWanted } from "./default-controls.mjs";
+import { classifyDirectionalDeck, composeDeckCancelHold, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, textBoxWanted } from "./default-controls.mjs";
 
 const SEMANTIC_CLI_HIDDEN_APPS = new Set(["obsidian", "checklist", "todo", "notebook", "sheets"]);
 
@@ -1969,10 +1969,8 @@ function controls(kind) {
       wrappedCancel.destroy = () => { virtualStick?.destroy(); };
       cancelHold = wrappedCancel;
     }
-  } else if (deck && virtualStick) {
-    const wrappedCancel = () => { virtualStick?.reset(); };
-    wrappedCancel.destroy = () => { virtualStick?.destroy(); };
-    cancelHold = wrappedCancel;
+  } else if (deck) {
+    cancelHold = composeDeckCancelHold(cancelDeckHold, virtualStick, arcadeControls);
   }
   if (pad?.keys.length && !game && navigator.getGamepads) {
     // Gamepad parity (#26276): poll the first connected standard pad and

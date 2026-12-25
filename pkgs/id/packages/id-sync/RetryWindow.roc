@@ -40,7 +40,7 @@ RetryWindow := {}.{
     ## True when another attempt is allowed at `now_ms`.
     can_retry_at : State, U64 -> Bool
     can_retry_at = |state, now_ms| {
-        (not is_exhausted(state)) and now_ms >= state.next_retry_at_ms
+        !is_exhausted(state) and now_ms >= state.next_retry_at_ms
     }
 
     ## Record a failed sync attempt at `now_ms` and schedule the next capped backoff delay.
