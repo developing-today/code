@@ -149,7 +149,6 @@ export async function attachmentPageWithMetrics(
         "malformed",
         `concurrency must be an integer from 1 to ${MAX_ATTACHMENT_PAGE_LIMIT}`,
       ),
-      refusal: verificationRefusal("malformed", `concurrency must be an integer from 1 to ${MAX_ATTACHMENT_PAGE_LIMIT}`),
     };
   }
   const clock = opts.now ?? Date.now;
