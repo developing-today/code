@@ -264,7 +264,7 @@ apply = |model, words| {
     } else {
         cmd = Str.join_with(words, " ")
         workspace = Workspace.finish_calculation(model.workspace, cmd, { input: cmd, summary: summary_for(words) })
-        { ..clear_game(model), words, extra_lines: [], workspace, ok: Bool.True, message: ok_message(Commands.arg(words, 0)) }
+        { ..Campaign.cleared(model), words, extra_lines: [], workspace, ok: Bool.True, message: ok_message(Commands.arg(words, 0)) }
     }
     }
 }

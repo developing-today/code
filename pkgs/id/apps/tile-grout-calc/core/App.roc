@@ -277,7 +277,7 @@ apply = |model, words| if model.game_status == 1 {
     Err(msg) => { ..model, ok: Bool.False, extra_lines: [], message: msg }
     Ok(spec) => {
         next = {
-            ..clear_game(model),
+            ..Campaign.cleared(model),
             length_m: spec.length_m,
             width_m: spec.width_m,
             tile_cm: spec.tile_cm,

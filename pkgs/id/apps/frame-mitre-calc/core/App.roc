@@ -223,7 +223,7 @@ apply = |model, words| if model.game_status == 1 {
     Err(msg) => { ..model, ok: Bool.False, extra_lines: [], message: msg }
     Ok(f) => {
         next = {
-            ..clear_game(model),
+            ..Campaign.cleared(model),
             art_w: f.art_w,
             art_h: f.art_h,
             frame_w: f.frame_w,
@@ -252,7 +252,7 @@ apply_workspace_snapshot = |model, workspace, msg| {
     } else {
         match parse_frame_words(Str.split_on(parts.base, " ")) {
             Ok(f) => {
-                ..clear_game(model),
+                ..Campaign.cleared(model),
                 art_w: f.art_w,
                 art_h: f.art_h,
                 frame_w: f.frame_w,

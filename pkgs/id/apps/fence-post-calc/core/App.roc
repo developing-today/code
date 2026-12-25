@@ -243,7 +243,7 @@ apply_posts : Model, List(Str) -> Model
 apply_posts = |model, words| match parse_calc_words(words) {
     Err(msg) => { ..model, ok: Bool.False, extra_lines: [], message: msg }
     Ok(calc) => {
-        next = { ..clear_game(model), calc, ok: Bool.True, extra_lines: [], message: "Spacing computed." }
+        next = { ..Campaign.cleared(model), calc, ok: Bool.True, extra_lines: [], message: "Spacing computed." }
         commit_calc(model, next)
     }
 }
@@ -252,7 +252,7 @@ apply_balusters : Model, List(Str) -> Model
 apply_balusters = |model, words| match parse_calc_words(words) {
     Err(msg) => { ..model, ok: Bool.False, extra_lines: [], message: msg }
     Ok(calc) => {
-        next = { ..clear_game(model), calc, ok: Bool.True, extra_lines: [], message: "Balusters computed." }
+        next = { ..Campaign.cleared(model), calc, ok: Bool.True, extra_lines: [], message: "Balusters computed." }
         commit_calc(model, next)
     }
 }
@@ -272,7 +272,7 @@ apply_workspace_snapshot = |model, workspace, msg| {
         { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
     } else {
         match parse_calc_words(Str.split_on(parts.base, " ")) {
-            Ok(calc) => { ..clear_game(model), calc, workspace, ok: Bool.True, extra_lines: [], message: msg }
+            Ok(calc) => { ..Campaign.cleared(model), calc, workspace, ok: Bool.True, extra_lines: [], message: msg }
             Err(_) => { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
         }
     }

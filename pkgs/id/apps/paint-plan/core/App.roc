@@ -195,7 +195,7 @@ apply = |model, words| {
     } else if extra > 100 {
         { ..model, ok: Bool.False, extra_lines: [], message: "Choose a whole extra percentage from 0 to 100." }
     } else {
-        next = { ..clear_game(model), area, coats, coverage, extra, ok: Bool.True, extra_lines: [], message: "Measure area and coverage in the same square units." }
+        next = { ..Campaign.cleared(model), area, coats, coverage, extra, ok: Bool.True, extra_lines: [], message: "Measure area and coverage in the same square units." }
         commit_calc(model, next)
     }
 }

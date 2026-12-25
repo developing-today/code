@@ -160,7 +160,7 @@ apply_pitch = |model, words| {
     } else if run == Portions.invalid or run < 1 or run > 10000 {
         { ..model, ok: Bool.False, message: "Enter a run from 1 to 10000, whole numbers only." }
     } else {
-        { ..clear_game(model), words, ok: Bool.True, message: "Pitch computed." }
+        { ..Campaign.cleared(model), words, ok: Bool.True, message: "Pitch computed." }
     }
 }
 
@@ -178,7 +178,7 @@ apply_rafter = |model, words| {
     } else if overhang == Portions.invalid or overhang > 1000 {
         { ..model, ok: Bool.False, message: "Enter an overhang from 0 to 1000, whole numbers only." }
     } else {
-        { ..clear_game(model), words, ok: Bool.True, message: "Rafter length computed." }
+        { ..Campaign.cleared(model), words, ok: Bool.True, message: "Rafter length computed." }
     }
 }
 
@@ -196,7 +196,7 @@ apply_area = |model, words| {
     } else if waste == Portions.invalid or waste > 100 {
         { ..model, ok: Bool.False, message: "Enter a waste percent from 0 to 100, whole numbers only." }
     } else {
-        { ..clear_game(model), words, ok: Bool.True, message: "Roof area computed." }
+        { ..Campaign.cleared(model), words, ok: Bool.True, message: "Roof area computed." }
     }
 }
 

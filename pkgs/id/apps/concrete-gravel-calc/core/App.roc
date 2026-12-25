@@ -115,7 +115,7 @@ example : Model -> Model
 example = |model| apply(Campaign.cleared(model), ["slab", "4", "3", "100", "20"])
 
 done : Model, List(Str), List(Str), Str -> Model
-done = |model, words, result, message| { ..clear_game(model), lines: result, command: Str.join_with(words, " "), ok: Bool.True, message }
+done = |model, words, result, message| { ..Campaign.cleared(model), lines: result, command: Str.join_with(words, " "), ok: Bool.True, message }
 
 within : U64, U64, U64 -> Bool
 within = |value, low, high| value != Portions.invalid and value >= low and value <= high

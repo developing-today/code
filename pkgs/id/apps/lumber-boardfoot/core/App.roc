@@ -115,7 +115,7 @@ example : Model -> Model
 example = |model| apply(Campaign.cleared(model), ["board", "2", "6", "8"])
 
 done : Model, List(Str), List(Str), Str -> Model
-done = |model, words, result, message| { ..clear_game(model), lines: result, command: Str.join_with(words, " "), ok: Bool.True, message }
+done = |model, words, result, message| { ..Campaign.cleared(model), lines: result, command: Str.join_with(words, " "), ok: Bool.True, message }
 
 ## A whole number of at most six digits, or `Portions.invalid`.
 whole : Str -> U64
