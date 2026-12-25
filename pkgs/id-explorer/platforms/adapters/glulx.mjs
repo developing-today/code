@@ -17,6 +17,8 @@ export const GLULX_DEFAULT_FUEL_PER_TURN = 100_000;
 export const GLULX_MAX_CALL_DEPTH = 64;
 export const GLULX_MAX_OUTPUT_CHARS = 65_536;
 export const GLULX_MAX_INPUT_HISTORY = 256;
+export const GLULX_MAX_INPUT_LINE_CHARS = 1024;
+export const GLULX_MAX_ARGC = 256;
 export const GLULX_PREVIEW_WIDTH = 320;
 export const GLULX_PREVIEW_HEIGHT = 200;
 
@@ -432,19 +434,32 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
     if (state.callDepth >= GLULX_MAX_CALL_DEPTH) {
       throw new Error("call_stack_overflow");
     }
+    if (funcAddr < 0 || funcAddr >= state.mem.length) {
+      throw new Error("invalid_function_address");
+    }
     const funcType = readMem8(funcAddr);
+    if (funcType !== 0xc0 && funcType !== 0xc1) {
+      throw new Error("invalid_function_type");
+    }
     let cursor = funcAddr + 1;
     const localsSpec = [];
     let localsBytes = 0;
+    let terminated = false;
     while (cursor + 1 < state.mem.length) {
       const lType = readMem8(cursor++);
       const lCount = readMem8(cursor++);
-      if (lType === 0 && lCount === 0) break;
+      if (lType === 0 && lCount === 0) {
+        terminated = true;
+        break;
+      }
       if (lType !== 4) {
         throw new Error("unsupported_local_type");
       }
       localsSpec.push({ lType, lCount });
       localsBytes += lCount * 4;
+    }
+    if (!terminated) {
+      throw new Error("unterminated_locals");
     }
 
     const frameStart = state.sp;
@@ -707,11 +722,13 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
       case 0x002f: // glk_set_window
         state.activeWin = args[0] >>> 0;
         return 0;
-      case 0x0047: // glk_window_get_stream
-        return args[0] >>> 0;
-      case 0x0048: // glk_stream_set_current
-        state.activeStream = args[0] >>> 0;
+      case 0x002c: // glk_window_get_stream
+        return (args[0] ?? 0) >>> 0;
+      case 0x0047: // glk_stream_set_current
+        state.activeStream = (args[0] ?? 0) >>> 0;
         return 0;
+      case 0x0048: // glk_stream_get_current
+        return state.activeStream >>> 0;
       case 0x0080: // glk_put_char
       case 0x0081: { // glk_put_char_stream
         const ch = (selector === 0x0080 ? args[0] : args[1]) & 0xff;
@@ -864,6 +881,12 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
         const addr = loadOperand(m[0]);
         const argc = loadOperand(m[1]);
         const dst = decodeStoreOperand(m[2]);
+        if (!Number.isInteger(argc) || argc < 0 || argc > GLULX_MAX_ARGC) {
+          throw new Error("invalid_argc");
+        }
+        if (state.sp - argc * 4 < state.va) {
+          throw new Error("stack_underflow");
+        }
         const args = [];
         for (let i = 0; i < argc; i++) args.push(popStk32());
         doCall(addr, args, dst.destType, dst.destAddr);
@@ -1005,6 +1028,12 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
         const selector = loadOperand(m[0]);
         const argc = loadOperand(m[1]);
         const dst = decodeStoreOperand(m[2]);
+        if (!Number.isInteger(argc) || argc < 0 || argc > GLULX_MAX_ARGC) {
+          throw new Error("invalid_argc");
+        }
+        if (state.sp - argc * 4 < state.va) {
+          throw new Error("stack_underflow");
+        }
         const args = [];
         for (let i = 0; i < argc; i++) args.push(popStk32());
         const r = handleGlk(selector, args);
@@ -1114,7 +1143,8 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
     const mem = new Uint8Array(val.endMem);
     mem.set(storySlice.subarray(0, Math.min(storySlice.length, val.endMem)));
 
-    state = {
+    const prevState = state;
+    const nextState = {
       mem,
       ramStart: val.ramStart,
       extStart: val.extStart,
@@ -1143,7 +1173,15 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
       cycles: 0,
       fuelUsed: 0,
     };
-    enterFunction(val.startFunc, []);
+    state = nextState;
+    try {
+      enterFunction(val.startFunc, []);
+    } catch (err) {
+      state = prevState;
+      const code = err && err.message ? err.message : "invalid_start_function";
+      lastErrorCode = code;
+      return { ok: false, code, reason: `Glulx STARTFUNC failed: ${code}` };
+    }
 
     pinnedRawBytes = clonedRaw;
     loadedSha256 = val.digest;
@@ -1208,12 +1246,15 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
       if (typeof line !== "string") {
         return { ok: false, code: "invalid_input", reason: "text input must be a string" };
       }
+      if (paused) {
+        return { ok: false, code: "paused", reason: "VM is paused" };
+      }
       if (!state.waitingForInput) {
         return { ok: false, code: "not_waiting", reason: "VM is not awaiting Glk input" };
       }
       const clean = line.replace(/\r?\n/g, "");
       if (state.inputHistory.length >= GLULX_MAX_INPUT_HISTORY) state.inputHistory.shift();
-      state.inputHistory.push(clean);
+      state.inputHistory.push(clean.slice(0, GLULX_MAX_INPUT_LINE_CHARS));
 
       let written = 0;
       if (state.lineRequest) {
@@ -1328,11 +1369,26 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
         typeof p.stackBase64 !== "string" ||
         !Number.isInteger(p.pc) ||
         !Number.isInteger(p.sp) ||
+        !Number.isInteger(p.fp) ||
+        !Number.isInteger(p.localsPos) ||
+        !Number.isInteger(p.va) ||
+        !Number.isInteger(p.callDepth) ||
+        !Number.isInteger(p.iosysMode) ||
+        !Number.isInteger(p.iosysRock) ||
+        !Number.isInteger(p.nextWinId) ||
+        !Number.isInteger(p.activeWin) ||
+        !Number.isInteger(p.activeStream) ||
+        !Number.isInteger(p.pendingSelectAddr) ||
+        !Array.isArray(p.windows) ||
+        !p.windows.every((w) => Number.isInteger(w) && w >= 0) ||
         typeof p.textOutput !== "string" ||
         !Array.isArray(p.inputHistory) ||
+        !p.inputHistory.every((h) => typeof h === "string") ||
         typeof p.waitingForInput !== "boolean" ||
         typeof p.halted !== "boolean" ||
         !Number.isInteger(p.frameCount) ||
+        p.frameCount < 0 ||
+        (p.cycles !== undefined && (!Number.isInteger(p.cycles) || p.cycles < 0)) ||
         typeof p.paused !== "boolean"
       ) {
         lastErrorCode = "invalid_payload";
@@ -1346,10 +1402,52 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "corrupt base64 in Glulx save payload" };
       }
-      if (nextMem.length > maxMem || nextStack.length !== state.stack.length) {
+      if (
+        nextMem.length < state.extStart ||
+        nextMem.length > maxMem ||
+        (nextMem.length & 0xff) !== 0 ||
+        nextStack.length !== state.stack.length
+      ) {
         lastErrorCode = "invalid_payload_size";
         return { ok: false, code: "invalid_payload_size", reason: "Glulx save buffer size mismatch" };
       }
+      const lineReqValid =
+        p.lineRequest === null ||
+        p.lineRequest === undefined ||
+        (typeof p.lineRequest === "object" &&
+          !Array.isArray(p.lineRequest) &&
+          Number.isInteger(p.lineRequest.win) &&
+          p.lineRequest.win >= 0 &&
+          Number.isInteger(p.lineRequest.bufAddr) &&
+          p.lineRequest.bufAddr >= 0 &&
+          p.lineRequest.bufAddr <= nextMem.length &&
+          Number.isInteger(p.lineRequest.maxLen) &&
+          p.lineRequest.maxLen >= 0);
+      if (
+        p.pc < 0 ||
+        p.pc >= nextMem.length ||
+        p.fp < 0 ||
+        p.fp > nextStack.length ||
+        p.localsPos < p.fp ||
+        p.localsPos > nextStack.length ||
+        p.va < p.localsPos ||
+        p.va > p.sp ||
+        p.sp > nextStack.length ||
+        (p.sp & 3) !== 0 ||
+        p.callDepth < 0 ||
+        p.callDepth > GLULX_MAX_CALL_DEPTH ||
+        p.iosysMode < 0 ||
+        p.nextWinId < 1 ||
+        p.activeWin < 0 ||
+        p.activeStream < 0 ||
+        p.pendingSelectAddr < 0 ||
+        p.pendingSelectAddr > nextMem.length ||
+        !lineReqValid
+      ) {
+        lastErrorCode = "invalid_payload";
+        return { ok: false, code: "invalid_payload", reason: "Glulx save registers out of bounds" };
+      }
+      // Atomic commit after all validation passes.
       state.mem = nextMem;
       state.stack.set(nextStack);
       state.sp = p.sp;
@@ -1361,15 +1459,19 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
       state.iosysMode = p.iosysMode;
       state.iosysRock = p.iosysRock;
       state.nextWinId = p.nextWinId;
-      state.windows = Array.isArray(p.windows) ? [...p.windows] : [];
+      state.windows = [...p.windows];
       state.activeWin = p.activeWin;
       state.activeStream = p.activeStream;
-      state.lineRequest = p.lineRequest ? { ...p.lineRequest } : null;
+      state.lineRequest = p.lineRequest
+        ? { win: p.lineRequest.win, bufAddr: p.lineRequest.bufAddr, maxLen: p.lineRequest.maxLen }
+        : null;
       state.pendingSelectAddr = p.pendingSelectAddr;
       state.waitingForInput = p.waitingForInput;
       state.halted = p.halted;
       state.textOutput = p.textOutput.slice(-GLULX_MAX_OUTPUT_CHARS);
-      state.inputHistory = p.inputHistory.slice(-GLULX_MAX_INPUT_HISTORY);
+      state.inputHistory = p.inputHistory
+        .slice(-GLULX_MAX_INPUT_HISTORY)
+        .map((h) => h.slice(0, GLULX_MAX_INPUT_LINE_CHARS));
       state.frameCount = p.frameCount;
       state.cycles = Number.isInteger(p.cycles) ? p.cycles : 0;
       paused = p.paused;

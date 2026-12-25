@@ -2,11 +2,17 @@
 // Reproducible clean-room Z-machine fixture generator (#31698).
 // Produces beacon.z3, beacon.z5, negative fixtures, and manifest.json.
 // Zero commercial Infocom story files.
+// CLI contract (#3352): accepts zero arguments; any argument exits 2.
 
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sha256Hex } from "../../sha256.mjs";
+
+if (process.argv.length > 2) {
+  process.stderr.write("usage: node build_fixtures.mjs\n");
+  process.exit(2);
+}
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const A0 = "abcdefghijklmnopqrstuvwxyz";

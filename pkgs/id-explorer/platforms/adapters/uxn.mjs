@@ -1195,26 +1195,35 @@ export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
         typeof p.bgBase64 !== "string" ||
         typeof p.fgBase64 !== "string" ||
         !Number.isInteger(p.wstPtr) ||
+        p.wstPtr < 0 ||
+        p.wstPtr > 0xff ||
         !Number.isInteger(p.rstPtr) ||
+        p.rstPtr < 0 ||
+        p.rstPtr > 0xff ||
         !Number.isInteger(p.pc) ||
+        p.pc < 0 ||
+        p.pc > 0xffff ||
         !Number.isInteger(p.frameCount) ||
+        p.frameCount < 0 ||
         !Number.isInteger(p.cycles) ||
+        p.cycles < 0 ||
         typeof p.vectorActive !== "boolean" ||
         typeof p.halted !== "boolean" ||
         typeof p.exited !== "boolean" ||
         typeof p.paused !== "boolean"
       ) {
         lastErrorCode = "invalid_payload";
-        return { ok: false, code: "invalid_payload", reason: "Uxn save payload missing required fields" };
+        return { ok: false, code: "invalid_payload", reason: "Uxn save payload missing required fields or out of bounds" };
       }
+      const hasAnyPal = p.palR !== undefined || p.palG !== undefined || p.palB !== undefined;
+      const hasAllPal = p.palR !== undefined && p.palG !== undefined && p.palB !== undefined;
       const validPal = (arr) =>
         Array.isArray(arr) &&
         arr.length === 4 &&
         arr.every((v) => Number.isInteger(v) && v >= 0 && v <= 255);
       if (
-        (p.palR !== undefined && !validPal(p.palR)) ||
-        (p.palG !== undefined && !validPal(p.palG)) ||
-        (p.palB !== undefined && !validPal(p.palB))
+        hasAnyPal &&
+        (!hasAllPal || !validPal(p.palR) || !validPal(p.palG) || !validPal(p.palB))
       ) {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "Uxn save palette array invalid" };
@@ -1249,9 +1258,9 @@ export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
       state.dev.set(nextDev);
       state.bg.set(nextBg);
       state.fg.set(nextFg);
-      state.wstPtr = p.wstPtr & 0xff;
-      state.rstPtr = p.rstPtr & 0xff;
-      if (p.palR && p.palG && p.palB) {
+      state.wstPtr = p.wstPtr;
+      state.rstPtr = p.rstPtr;
+      if (hasAllPal) {
         state.palR.set(p.palR);
         state.palG.set(p.palG);
         state.palB.set(p.palB);
@@ -1260,7 +1269,7 @@ export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
         state.palG.set(DEFAULT_PALETTE_G);
         state.palB.set(DEFAULT_PALETTE_B);
       }
-      state.pc = p.pc & 0xffff;
+      state.pc = p.pc;
       state.vectorActive = p.vectorActive;
       state.vectorKind = p.vectorKind === "reset" || p.vectorKind === "controller" || p.vectorKind === "mouse" ? p.vectorKind : "screen";
       state.resetDone = Boolean(p.resetDone);
@@ -1269,7 +1278,7 @@ export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
       state.halted = p.halted;
       state.frameCount = p.frameCount;
       state.cycles = p.cycles;
-      state.fuelUsed = Number.isInteger(p.fuelUsed) ? p.fuelUsed : 0;
+      state.fuelUsed = Number.isInteger(p.fuelUsed) && p.fuelUsed >= 0 ? p.fuelUsed : 0;
       paused = p.paused;
       state.frameDirty = true;
       lastErrorCode = null;

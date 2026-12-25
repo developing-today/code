@@ -199,3 +199,34 @@ test("Uxn fixtures manifest matches schema and on-disk SHA-256 digests (oracle: 
     assert.equal(entry.sha256, sha256Hex(bytes));
   }
 });
+
+test("Uxn restore() rejects negative frameCount/cycles, out-of-range pc/wstPtr/rstPtr, and partial palette atomically (oracle: state invariants)", () => {
+  const adapter = createUxnAdapter();
+  assert.equal(adapter.load(beaconRom, { cartId: "uxn/beacon" }).ok, true);
+  assert.equal(adapter.runFrame().ok, true);
+  const snap = adapter.snapshot();
+  assert.equal(snap.ok, true);
+  const baseline = adapter.getDiagnostics();
+
+  const cases = [
+    ["negative frameCount", (p) => { p.frameCount = -1; }],
+    ["negative cycles", (p) => { p.cycles = -5; }],
+    ["pc > 0xffff", (p) => { p.pc = 0x10000; }],
+    ["pc < 0", (p) => { p.pc = -1; }],
+    ["wstPtr > 0xff", (p) => { p.wstPtr = 256; }],
+    ["rstPtr < 0", (p) => { p.rstPtr = -1; }],
+    ["partial palette (palR only)", (p) => { delete p.palG; delete p.palB; }],
+    ["palette length mismatch", (p) => { p.palR = [0, 1, 2]; }],
+  ];
+  for (const [name, mutate] of cases) {
+    const env = structuredClone(snap.envelope);
+    mutate(env.payload);
+    const res = adapter.restore(env);
+    assert.equal(res.ok, false, `expected reject for ${name}`);
+    assert.equal(res.code, "invalid_payload", `expected invalid_payload for ${name}`);
+    assert.equal(adapter.getDiagnostics().frameCount, baseline.frameCount);
+    assert.equal(adapter.getDiagnostics().pc, baseline.pc);
+    assert.equal(adapter.getDiagnostics().cycles, baseline.cycles);
+  }
+});
+

@@ -138,3 +138,150 @@ test("Z-machine manifest validates against schema and disk SHA-256 digests (orac
     assert.equal(entry.sha256, sha256Hex(files[entry.cartridgeId]));
   }
 });
+
+function buildMiniZStory(version, codeBytes, { abbrevSetup = null } = {}) {
+  const mult = version === 3 ? 2 : version === 5 ? 4 : 8;
+  const headerLen = 64;
+  const globalsAddr = 0x40; // 480 bytes -> 0x220
+  const abbrevAddr = 0x220; // 64 bytes -> 0x260
+  const staticMemBase = 0x260;
+  const highMemBase = 0x260;
+  const totalLen = Math.ceil((0x280 + codeBytes.length) / mult) * mult;
+  const mem = new Uint8Array(Math.max(totalLen, 0x400));
+  const view = new DataView(mem.buffer);
+  mem[0] = version;
+  view.setUint16(0x04, highMemBase, false);
+  view.setUint16(0x06, 0x280, false);
+  view.setUint16(0x0c, globalsAddr, false);
+  view.setUint16(0x0e, staticMemBase, false);
+  if (abbrevSetup) {
+    view.setUint16(0x18, abbrevAddr, false);
+    abbrevSetup(mem, view, abbrevAddr);
+  }
+  mem.set(codeBytes, 0x280);
+  return mem;
+}
+
+test("Z-machine bounds self-referential nested abbreviations quickly via shared decode budget (oracle: DoS cap)", () => {
+  // Place self-referencing abbreviation string at word address 0x180 (byte 0x300).
+  // Encode 16 repetitions of (abbrev 0) -> (c=1, idx=0, c=1) etc.
+  const code = [
+    0x87, 0x03, 0x00, // print_addr 0x0300 (1OP large)
+    0xba,             // quit
+  ];
+  const story = buildMiniZStory(5, code, {
+    abbrevSetup(mem, view, abbrevAddr) {
+      const strByteAddr = 0x300;
+      view.setUint16(abbrevAddr, strByteAddr / 2, false);
+      // 30 words each containing (1, 0, 1) -> abbrev 0 refs; ends with end bit.
+      for (let i = 0; i < 30; i++) {
+        const end = i === 29 ? 0x8000 : 0;
+        const w = end | (1 << 10) | (0 << 5) | 1;
+        view.setUint16(strByteAddr + i * 2, w, false);
+      }
+    },
+  });
+  const adapter = createZmachineAdapter();
+  assert.equal(adapter.load(story, { cartId: "zmachine/abbrev-bomb" }).ok, true);
+  const t0 = performance.now();
+  const res = adapter.runFrame();
+  const elapsed = performance.now() - t0;
+  assert.equal(res.ok, true);
+  assert.ok(elapsed < 100, `nested abbreviation bomb took ${elapsed.toFixed(2)}ms (>= 100ms)`);
+});
+
+test("Z-machine restore() validates frames/stack/pc atomically before mutating state (oracle: atomic restore)", () => {
+  const adapter = createZmachineAdapter();
+  assert.equal(adapter.load(beaconZ5, { cartId: "zmachine/beacon-z5" }).ok, true);
+  assert.equal(adapter.runFrame().ok, true);
+  const snap = adapter.snapshot();
+  assert.equal(snap.ok, true);
+  const priorPc = adapter.getDiagnostics().pc;
+
+  for (const badFrames of [
+    [null],
+    [{ returnPc: 100, storeVar: null, stackBase: 0, locals: null, argCount: 0 }],
+    [{ returnPc: -1, storeVar: null, stackBase: 0, locals: [], argCount: 0 }],
+  ]) {
+    const mutated = structuredClone(snap.envelope);
+    mutated.payload.frames = badFrames;
+    const res = adapter.restore(mutated);
+    assert.equal(res.ok, false);
+    assert.equal(res.code, "invalid_payload");
+    assert.equal(adapter.getDiagnostics().pc, priorPc);
+  }
+
+  const badPc = structuredClone(snap.envelope);
+  badPc.payload.pc = 0x100000;
+  assert.equal(adapter.restore(badPc).code, "invalid_payload");
+  assert.equal(adapter.getDiagnostics().pc, priorPc);
+
+  // Pause guard + 1024-char cap on inputHistory.
+  adapter.pause();
+  assert.equal(adapter.sendText("look").code, "paused");
+  adapter.resume();
+  assert.equal(adapter.sendText("z".repeat(2500)).ok, true);
+  assert.equal(adapter.getInputHistory()[0].length, 1024);
+});
+
+test("Z-machine var-0 peek/replace cannot read or corrupt caller frame, log_shift/art_shift guard |places|>=16, and copy_table handles overlap (oracle: Z-Machine Spec 1.1)", () => {
+  // v5 routine layout:
+  // 0x280 (main): push 0x1234; call_1s 0x2c0/4 -> g0; print_num g0; print_char ','; pull g1; print_num g1; print_char ',';
+  //               log_shift 0x8001, 16 -> g2; log_shift 0x8001, -16 -> g3; art_shift 0x8001, -16 -> g4; art_shift 0x8001, 32 -> g5;
+  //               copy_table overlap test -> quit.
+  // Callee @ 0x300 (packed = 0x00c0 in v5): 0 locals; load 0 -> g6; store 0, 99; ret g6
+  const code = [
+    // push 0x1234 (VAR 0x08 -> 0xe8, types 0x3f = large, omit, omit, omit)
+    0xe8, 0x3f, 0x12, 0x34,
+    // call_1s 0x00c0 -> global 0 (0x10): 1OP large 0x88
+    0x88, 0x00, 0xc0, 0x10,
+    // print_num g0 (VAR 0x06 -> 0xe6, var=0xbf)
+    0xe6, 0xbf, 0x10,
+    // print_char ',' (0xe5, small=0x7f)
+    0xe5, 0x7f, 44,
+    // pull g1 (0x11) (VAR 0x09 -> 0xe9, small=0x7f)
+    0xe9, 0x7f, 0x11,
+    // print_num g1
+    0xe6, 0xbf, 0x11,
+    // print_char ','
+    0xe5, 0x7f, 44,
+    // EXT log_shift 0x8001, 16 -> g2 (0x12): 0xbe, 0x02, 0x1f (large, small)
+    0xbe, 0x02, 0x1f, 0x80, 0x01, 16, 0x12,
+    // EXT log_shift 0x8001, -16 -> g3 (0x13): 0xbe, 0x02, 0x0f (large, large)
+    0xbe, 0x02, 0x0f, 0x80, 0x01, 0xff, 0xf0, 0x13,
+    // EXT art_shift 0x8001, -16 -> g4 (0x14)
+    0xbe, 0x03, 0x0f, 0x80, 0x01, 0xff, 0xf0, 0x14,
+    // EXT art_shift 0x8001, 32 -> g5 (0x15)
+    0xbe, 0x03, 0x1f, 0x80, 0x01, 32, 0x15,
+    // print_num g2,g3,g4,g5
+    0xe6, 0xbf, 0x12, 0xe5, 0x7f, 44,
+    0xe6, 0xbf, 0x13, 0xe5, 0x7f, 44,
+    0xe6, 0xbf, 0x14, 0xe5, 0x7f, 44,
+    0xe6, 0xbf, 0x15, 0xe5, 0x7f, 44,
+    // copy_table 0x0100 -> 0x0101 size -3 (overlapping forward): 0xfd, 0x03 (large, large, large, omit)
+    0xfd, 0x03, 0x01, 0x00, 0x01, 0x01, 0xff, 0xfd,
+    // loadb 0x0102, 0 -> g7 (0x17) (0x10 = long 2OP small,small)
+    0xd0, 0x1f, 0x01, 0x02, 0, 0x17,
+    // print_num g7
+    0xe6, 0xbf, 0x17,
+    0xba, // quit
+  ];
+  const story = buildMiniZStory(5, code);
+  // Seed overlapping source bytes at 0x100: [11, 22, 33].
+  story[0x100] = 11; story[0x101] = 22; story[0x102] = 33;
+  // Callee @ 0x300: 0 locals; load 0 -> g6 (0x16); store 0, 99; ret g6
+  story.set([
+    0,                 // 0 locals
+    0x9e, 0x00, 0x16,  // load 0 -> g6
+    0x0d, 0x00, 99,    // store 0, 99 (must NOT overwrite caller's 0x1234!)
+    0xab, 0x16,        // ret g6 (0xab = 1OP var ret)
+  ], 0x300);
+
+  const adapter = createZmachineAdapter();
+  assert.equal(adapter.load(story, { cartId: "zmachine/regression-ops" }).ok, true);
+  assert.equal(adapter.runFrame().ok, true);
+  // Expected: callee peeked 0 (not 0x1234=4660), caller pulled 4660,
+  // shifts: 0, 0, -1 (0xffff), 0, copy_table overlap byte[0x102] = 22 (not 11!).
+  assert.equal(adapter.getTextOutput(), "0,4660,0,0,-1,0,22");
+});
+

@@ -408,11 +408,22 @@ export function validateMicrow8Binary(
         const flags = bytes[state.pos++];
         const minRes = readLebU32(bytes, state, secEnd);
         if (!minRes.ok) return minRes;
-        let maxVal = minRes.value;
-        if ((flags & 0x01) !== 0) {
-          const maxRes = readLebU32(bytes, state, secEnd);
-          if (!maxRes.ok) return maxRes;
-          maxVal = maxRes.value;
+        if ((flags & 0x01) === 0) {
+          return {
+            ok: false,
+            code: "memory_limit_exceeded",
+            reason: "guest memory section must declare a maximum page limit",
+          };
+        }
+        const maxRes = readLebU32(bytes, state, secEnd);
+        if (!maxRes.ok) return maxRes;
+        const maxVal = maxRes.value;
+        if (minRes.value === 0) {
+          return {
+            ok: false,
+            code: "memory_too_small",
+            reason: "guest memory must declare at least 1 page",
+          };
         }
         if (minRes.value > maxPages || maxVal > maxPages || minRes.value > maxVal) {
           return {
@@ -485,8 +496,9 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
   function makeSafeImports(memoryRef) {
     const getMem = () => new Uint8Array(memoryRef.current.buffer);
     const setPx = (x, y, c) => {
-      const xi = x | 0;
-      const yi = y | 0;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      const xi = Math.trunc(x);
+      const yi = Math.trunc(y);
       if (xi < 0 || xi >= MW8_WIDTH || yi < 0 || yi >= MW8_HEIGHT) return;
       const mem = getMem();
       const addr = MW8_FB_ADDR + yi * MW8_WIDTH + xi;
@@ -554,6 +566,7 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
         }
       },
       rectangle(x, y, w, h, color) {
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h)) return;
         const x0 = Math.max(0, Math.trunc(x));
         const y0 = Math.max(0, Math.trunc(y));
         const x1 = Math.min(MW8_WIDTH, Math.trunc(x + w));
@@ -568,37 +581,56 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
         }
       },
       rectangleOutline(x, y, w, h, color) {
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h)) return;
+        const wi = Math.trunc(w);
+        const hi = Math.trunc(h);
+        if (wi <= 0 || hi <= 0) return;
         const x0 = Math.trunc(x);
         const y0 = Math.trunc(y);
-        const x1 = Math.trunc(x + w) - 1;
-        const y1 = Math.trunc(y + h) - 1;
-        drawHline(x0, x1, y0, color);
-        drawHline(x0, x1, y1, color);
-        for (let py = y0; py <= y1; py++) {
-          setPx(x0, py, color);
-          setPx(x1, py, color);
+        const x1 = Math.trunc(x + wi) - 1;
+        const y1 = Math.trunc(y + hi) - 1;
+        if (x1 < 0 || x0 >= MW8_WIDTH || y1 < 0 || y0 >= MW8_HEIGHT) return;
+        const hx0 = Math.max(0, x0);
+        const hx1 = Math.min(MW8_WIDTH - 1, x1);
+        drawHline(hx0, hx1, y0, color);
+        if (y1 !== y0) drawHline(hx0, hx1, y1, color);
+        const vy0 = Math.max(0, y0);
+        const vy1 = Math.min(MW8_HEIGHT - 1, y1);
+        const drawLeft = x0 >= 0 && x0 < MW8_WIDTH;
+        const drawRight = x1 >= 0 && x1 < MW8_WIDTH && x1 !== x0;
+        if (drawLeft || drawRight) {
+          for (let py = vy0; py <= vy1; py++) {
+            if (drawLeft) setPx(x0, py, color);
+            if (drawRight) setPx(x1, py, color);
+          }
         }
       },
       circle(cx, cy, r, color) {
-        const ri = Math.trunc(r);
-        if (ri <= 0) return;
+        if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(r) || r <= 0) return;
         const cxi = Math.trunc(cx);
         const cyi = Math.trunc(cy);
+        const ri = Math.min(Math.floor(r), MW8_WIDTH + MW8_HEIGHT);
         const r2 = ri * ri;
-        for (let dy = -ri; dy <= ri; dy++) {
+        const dyStart = Math.max(-ri, -cyi);
+        const dyEnd = Math.min(ri, MW8_HEIGHT - 1 - cyi);
+        for (let dy = dyStart; dy <= dyEnd; dy++) {
           const dx = Math.floor(Math.sqrt(Math.max(0, r2 - dy * dy)));
-          drawHline(cxi - dx, cxi + dx, cyi + dy, color);
+          const x0 = Math.max(0, cxi - dx);
+          const x1 = Math.min(MW8_WIDTH - 1, cxi + dx);
+          if (x0 <= x1) drawHline(x0, x1, cyi + dy, color);
         }
       },
       circleOutline(cx, cy, r, color) {
-        const ri = Math.trunc(r);
-        if (ri < 0) return;
+        if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(r) || r < 0) return;
         const cxi = Math.trunc(cx);
         const cyi = Math.trunc(cy);
+        const ri = Math.min(Math.floor(r), MW8_WIDTH + MW8_HEIGHT);
         let x = ri;
         let y = 0;
         let err = 1 - x;
-        while (x >= y) {
+        let guard = 0;
+        const maxIter = ri + 1;
+        while (x >= y && guard++ < maxIter) {
           setPx(cxi + x, cyi + y, color);
           setPx(cxi + y, cyi + x, color);
           setPx(cxi - y, cyi + x, color);
@@ -649,13 +681,19 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
         lastErrorCode = "disallowed_import";
         return { ok: false, code: "disallowed_import", reason: `disallowed module '${imp.module}'` };
       }
-      if (imp.kind === "function" && !MICROW8_ALLOWED_FUNC_IMPORTS.has(imp.name)) {
+      if (imp.kind === "function") {
+        if (!MICROW8_ALLOWED_FUNC_IMPORTS.has(imp.name)) {
+          lastErrorCode = "disallowed_import";
+          return { ok: false, code: "disallowed_import", reason: `disallowed function '${imp.name}'` };
+        }
+      } else if (imp.kind === "memory") {
+        if (imp.name !== "memory") {
+          lastErrorCode = "disallowed_import";
+          return { ok: false, code: "disallowed_import", reason: `disallowed memory '${imp.name}'` };
+        }
+      } else {
         lastErrorCode = "disallowed_import";
-        return { ok: false, code: "disallowed_import", reason: `disallowed function '${imp.name}'` };
-      }
-      if (imp.kind === "memory" && imp.name !== "memory") {
-        lastErrorCode = "disallowed_import";
-        return { ok: false, code: "disallowed_import", reason: `disallowed memory '${imp.name}'` };
+        return { ok: false, code: "disallowed_import", reason: `disallowed import kind '${imp.kind}'` };
       }
     }
 
@@ -687,8 +725,8 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
     }
     memoryRef.current = guestMemory;
 
-    const memBytes = new Uint8Array(guestMemory.buffer);
-    ensurePalette(memBytes);
+    const memBytesInitial = new Uint8Array(guestMemory.buffer);
+    ensurePalette(memBytesInitial);
 
     if (typeof instance.exports.start === "function") {
       try {
@@ -699,11 +737,18 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
       }
     }
 
+    if (guestMemory.buffer.byteLength > descriptor.limits.maxMemoryBytes) {
+      lastErrorCode = "memory_too_large";
+      return { ok: false, code: "memory_too_large", reason: "guest memory exceeds 256 KiB cap" };
+    }
+    const memBytes = new Uint8Array(guestMemory.buffer);
+    const memView = new DataView(guestMemory.buffer);
+
     active = {
       instance,
       memory: guestMemory,
       memBytes,
-      memView: new DataView(guestMemory.buffer),
+      memView,
       prevFb: new Uint8Array(MW8_FB_BYTES),
       buttons: 0,
       mouseX: 0,
@@ -735,13 +780,19 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
       return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
     }
     const t0 = performance.now();
+    if (active.memBytes.buffer !== active.memory.buffer || active.memory.buffer.byteLength !== active.memBytes.length) {
+      active.memBytes = new Uint8Array(active.memory.buffer);
+      active.memView = new DataView(active.memory.buffer);
+    }
     // Write deterministic input/time registers before calling upd().
     const timeMs = Math.round((active.frameCount * 1000) / 60);
-    active.memView.setUint32(MW8_TIME_MS_ADDR, timeMs >>> 0, true);
-    active.memView.setUint32(MW8_BUTTONS_ADDR, active.buttons >>> 0, true);
-    active.memView.setInt16(MW8_MOUSE_X_ADDR, active.mouseX | 0, true);
-    active.memView.setInt16(MW8_MOUSE_Y_ADDR, active.mouseY | 0, true);
-    active.memView.setUint32(MW8_MOUSE_BUTTONS_ADDR, active.mouseButtons >>> 0, true);
+    if (active.memView.byteLength >= MW8_MOUSE_BUTTONS_ADDR + 4) {
+      active.memView.setUint32(MW8_TIME_MS_ADDR, timeMs >>> 0, true);
+      active.memView.setUint32(MW8_BUTTONS_ADDR, active.buttons >>> 0, true);
+      active.memView.setInt16(MW8_MOUSE_X_ADDR, active.mouseX | 0, true);
+      active.memView.setInt16(MW8_MOUSE_Y_ADDR, active.mouseY | 0, true);
+      active.memView.setUint32(MW8_MOUSE_BUTTONS_ADDR, active.mouseButtons >>> 0, true);
+    }
 
     const tg0 = performance.now();
     try {
@@ -756,7 +807,7 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
     const tg1 = performance.now();
 
     // Refresh view in case guest grew memory within max pages.
-    if (active.memory.buffer.byteLength !== active.memBytes.length) {
+    if (active.memBytes.buffer !== active.memory.buffer || active.memory.buffer.byteLength !== active.memBytes.length) {
       active.memBytes = new Uint8Array(active.memory.buffer);
       active.memView = new DataView(active.memory.buffer);
     }

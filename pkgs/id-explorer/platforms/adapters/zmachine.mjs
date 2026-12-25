@@ -17,6 +17,7 @@ export const ZM_MAX_CALL_DEPTH = 64;
 export const ZM_MAX_EVAL_STACK = 1024;
 export const ZM_MAX_OUTPUT_CHARS = 65_536;
 export const ZM_MAX_INPUT_HISTORY = 256;
+export const ZM_MAX_INPUT_LINE_CHARS = 1024;
 export const ZM_PREVIEW_WIDTH = 320;
 export const ZM_PREVIEW_HEIGHT = 200;
 
@@ -420,7 +421,8 @@ export function createZmachineAdapter(systemDescriptor = ZMACHINE_SYSTEM_DESCRIP
     const v = num & 0xff;
     if (v === 0) {
       if (peek) {
-        return state.stack.length > 0 ? state.stack[state.stack.length - 1] & 0xffff : 0;
+        const frameBase = state.frames.length > 0 ? state.frames[state.frames.length - 1].stackBase : 0;
+        return state.stack.length > frameBase ? state.stack[state.stack.length - 1] & 0xffff : 0;
       }
       return popEval();
     }
@@ -436,8 +438,13 @@ export function createZmachineAdapter(systemDescriptor = ZMACHINE_SYSTEM_DESCRIP
     const v = num & 0xff;
     const masked = val & 0xffff;
     if (v === 0) {
-      if (replaceTop && state.stack.length > 0) {
-        state.stack[state.stack.length - 1] = masked;
+      if (replaceTop) {
+        const frameBase = state.frames.length > 0 ? state.frames[state.frames.length - 1].stackBase : 0;
+        if (state.stack.length > frameBase) {
+          state.stack[state.stack.length - 1] = masked;
+        } else {
+          pushEval(masked);
+        }
       } else {
         pushEval(masked);
       }
@@ -532,14 +539,15 @@ export function createZmachineAdapter(systemDescriptor = ZMACHINE_SYSTEM_DESCRIP
     }
   }
 
-  function decodeZString(startAddr, depth = 0) {
-    if (depth > 4) return { text: "", endAddr: startAddr };
+  function decodeZString(startAddr, depth = 0, budget = { remaining: 4096 }) {
+    if (depth > 4 || budget.remaining <= 0) return { text: "", endAddr: startAddr };
     const zchars = [];
     let addr = startAddr;
     let guard = 0;
-    while (addr + 1 < state.mem.length && guard < 1024) {
+    while (addr + 1 < state.mem.length && guard < 1024 && budget.remaining > 0) {
       const w = readWord(addr);
       addr += 2;
+      budget.remaining -= 1;
       zchars.push((w >> 10) & 0x1f, (w >> 5) & 0x1f, w & 0x1f);
       if (w & 0x8000) break;
       guard += 1;
@@ -547,7 +555,7 @@ export function createZmachineAdapter(systemDescriptor = ZMACHINE_SYSTEM_DESCRIP
     let out = "";
     let alpha = 0;
     let i = 0;
-    while (i < zchars.length) {
+    while (i < zchars.length && out.length < ZM_MAX_OUTPUT_CHARS) {
       const c = zchars[i++];
       if (c === 0) {
         out += " ";
@@ -555,9 +563,10 @@ export function createZmachineAdapter(systemDescriptor = ZMACHINE_SYSTEM_DESCRIP
       } else if (c >= 1 && c <= 3) {
         if (i >= zchars.length) break;
         const idx = 32 * (c - 1) + zchars[i++];
-        if (state.abbrevAddr !== 0) {
+        if (state.abbrevAddr !== 0 && budget.remaining > 0) {
+          budget.remaining -= 1;
           const abAddr = readWord(state.abbrevAddr + idx * 2) * 2;
-          out += decodeZString(abAddr, depth + 1).text;
+          out += decodeZString(abAddr, depth + 1, budget).text;
         }
         alpha = 0;
       } else if (c === 4) {
@@ -846,13 +855,29 @@ export function createZmachineAdapter(systemDescriptor = ZMACHINE_SYSTEM_DESCRIP
           break;
         case 2: { // log_shift
           const places = toI16(b);
-          const res = places >= 0 ? (a << places) & 0xffff : (a >>> -places) & 0xffff;
+          let res;
+          if (places >= 16 || places <= -16) {
+            res = 0;
+          } else if (places >= 0) {
+            res = (a << places) & 0xffff;
+          } else {
+            res = ((a & 0xffff) >>> -places) & 0xffff;
+          }
           storeResult(res);
           break;
         }
         case 3: { // art_shift
           const places = toI16(b);
-          const res = places >= 0 ? (a << places) & 0xffff : (toI16(a) >> -places) & 0xffff;
+          let res;
+          if (places >= 16) {
+            res = 0;
+          } else if (places <= -16) {
+            res = toI16(a) < 0 ? 0xffff : 0;
+          } else if (places >= 0) {
+            res = (a << places) & 0xffff;
+          } else {
+            res = (toI16(a) >> -places) & 0xffff;
+          }
           storeResult(res);
           break;
         }
@@ -1226,7 +1251,11 @@ export function createZmachineAdapter(systemDescriptor = ZMACHINE_SYSTEM_DESCRIP
           for (let i = 0; i < size; i++) writeByte(b + i, tmp[i]);
         } else {
           const n = -size;
-          for (let i = 0; i < n; i++) writeByte(b + i, readByte(a + i));
+          if (b > a && b < a + n) {
+            for (let i = n - 1; i >= 0; i--) writeByte(b + i, readByte(a + i));
+          } else {
+            for (let i = 0; i < n; i++) writeByte(b + i, readByte(a + i));
+          }
         }
         break;
       }
@@ -1378,6 +1407,9 @@ export function createZmachineAdapter(systemDescriptor = ZMACHINE_SYSTEM_DESCRIP
       if (typeof line !== "string") {
         return { ok: false, code: "invalid_input", reason: "text input must be a string" };
       }
+      if (paused) {
+        return { ok: false, code: "paused", reason: "VM is paused" };
+      }
       if (!state.waitingForInput || !state.readState) {
         return { ok: false, code: "not_waiting", reason: "VM is not awaiting line input" };
       }
@@ -1385,7 +1417,7 @@ export function createZmachineAdapter(systemDescriptor = ZMACHINE_SYSTEM_DESCRIP
       if (state.inputHistory.length >= ZM_MAX_INPUT_HISTORY) {
         state.inputHistory.shift();
       }
-      state.inputHistory.push(clean);
+      state.inputHistory.push(clean.slice(0, ZM_MAX_INPUT_LINE_CHARS));
 
       const { textBuf, parseBuf, storeVar } = state.readState;
       const maxLen = Math.max(0, readByte(textBuf));
@@ -1506,9 +1538,13 @@ export function createZmachineAdapter(systemDescriptor = ZMACHINE_SYSTEM_DESCRIP
         !Array.isArray(p.frames) ||
         typeof p.textOutput !== "string" ||
         !Array.isArray(p.inputHistory) ||
+        !p.inputHistory.every((h) => typeof h === "string") ||
         typeof p.waitingForInput !== "boolean" ||
         typeof p.halted !== "boolean" ||
         !Number.isInteger(p.frameCount) ||
+        p.frameCount < 0 ||
+        (p.cycles !== undefined && (!Number.isInteger(p.cycles) || p.cycles < 0)) ||
+        (p.rngState !== undefined && !Number.isFinite(p.rngState)) ||
         typeof p.paused !== "boolean"
       ) {
         lastErrorCode = "invalid_payload";
@@ -1525,22 +1561,80 @@ export function createZmachineAdapter(systemDescriptor = ZMACHINE_SYSTEM_DESCRIP
         lastErrorCode = "invalid_payload_size";
         return { ok: false, code: "invalid_payload_size", reason: "Z-machine save memory length mismatch" };
       }
+      if (p.pc < 0 || p.pc >= nextMem.length) {
+        lastErrorCode = "invalid_payload";
+        return { ok: false, code: "invalid_payload", reason: "Z-machine save PC out of bounds" };
+      }
+      if (p.stack.length > ZM_MAX_EVAL_STACK || !p.stack.every((x) => Number.isInteger(x))) {
+        lastErrorCode = "invalid_payload";
+        return { ok: false, code: "invalid_payload", reason: "Z-machine save eval stack invalid" };
+      }
+      const nextStack = p.stack.map((x) => x & 0xffff);
+      if (p.frames.length > ZM_MAX_CALL_DEPTH) {
+        lastErrorCode = "invalid_payload";
+        return { ok: false, code: "invalid_payload", reason: "Z-machine save call stack exceeds limit" };
+      }
+      const nextFrames = [];
+      for (const f of p.frames) {
+        if (
+          !f ||
+          typeof f !== "object" ||
+          Array.isArray(f) ||
+          !Number.isInteger(f.returnPc) ||
+          f.returnPc < 0 ||
+          f.returnPc > nextMem.length ||
+          !(f.storeVar === null || (Number.isInteger(f.storeVar) && f.storeVar >= 0 && f.storeVar <= 255)) ||
+          !Number.isInteger(f.stackBase) ||
+          f.stackBase < 0 ||
+          f.stackBase > nextStack.length ||
+          !Array.isArray(f.locals) ||
+          f.locals.length > 15 ||
+          !f.locals.every((x) => Number.isInteger(x)) ||
+          !Number.isInteger(f.argCount) ||
+          f.argCount < 0
+        ) {
+          lastErrorCode = "invalid_payload";
+          return { ok: false, code: "invalid_payload", reason: "Z-machine save call frame invalid" };
+        }
+        nextFrames.push({
+          returnPc: f.returnPc,
+          storeVar: f.storeVar,
+          stackBase: f.stackBase,
+          locals: f.locals.map((x) => x & 0xffff),
+          argCount: f.argCount,
+        });
+      }
+      const rsValid =
+        p.readState === null ||
+        p.readState === undefined ||
+        (typeof p.readState === "object" &&
+          !Array.isArray(p.readState) &&
+          Number.isInteger(p.readState.textBuf) &&
+          p.readState.textBuf >= 0 &&
+          p.readState.textBuf < nextMem.length &&
+          Number.isInteger(p.readState.parseBuf) &&
+          p.readState.parseBuf >= 0 &&
+          p.readState.parseBuf <= nextMem.length &&
+          (p.readState.storeVar === null ||
+            (Number.isInteger(p.readState.storeVar) && p.readState.storeVar >= 0 && p.readState.storeVar <= 255)));
+      if (!rsValid) {
+        lastErrorCode = "invalid_payload";
+        return { ok: false, code: "invalid_payload", reason: "Z-machine save readState invalid" };
+      }
       // Atomic commit after all validation passes.
       state.mem.set(nextMem);
       state.pc = p.pc >>> 0;
-      state.stack = p.stack.slice(0, ZM_MAX_EVAL_STACK);
-      state.frames = p.frames.slice(0, ZM_MAX_CALL_DEPTH).map((f) => ({
-        returnPc: f.returnPc,
-        storeVar: f.storeVar,
-        stackBase: f.stackBase,
-        locals: [...f.locals],
-        argCount: f.argCount,
-      }));
+      state.stack = nextStack;
+      state.frames = nextFrames;
       state.rngState = (p.rngState >>> 0) || 1;
       state.textOutput = p.textOutput.slice(-ZM_MAX_OUTPUT_CHARS);
-      state.inputHistory = p.inputHistory.slice(-ZM_MAX_INPUT_HISTORY);
+      state.inputHistory = p.inputHistory
+        .slice(-ZM_MAX_INPUT_HISTORY)
+        .map((h) => h.slice(0, ZM_MAX_INPUT_LINE_CHARS));
       state.waitingForInput = p.waitingForInput;
-      state.readState = p.readState ? { ...p.readState } : null;
+      state.readState = p.readState
+        ? { textBuf: p.readState.textBuf, parseBuf: p.readState.parseBuf, storeVar: p.readState.storeVar }
+        : null;
       state.halted = p.halted;
       state.frameCount = p.frameCount;
       state.cycles = Number.isInteger(p.cycles) ? p.cycles : 0;

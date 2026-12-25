@@ -1,10 +1,16 @@
 #!/usr/bin/env node
 // Generates MicroW8 .uw8 wrapper, negative anti-bomb / WASM fixtures, and manifest.json (#31700).
+// CLI contract (#3352): accepts zero arguments; any argument exits 2.
 
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sha256Hex } from "../../sha256.mjs";
+
+if (process.argv.length > 2) {
+  process.stderr.write("usage: node generate_negative_fixtures.mjs\n");
+  process.exit(2);
+}
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const beaconWasm = new Uint8Array(fs.readFileSync(path.join(here, "beacon.wasm")));

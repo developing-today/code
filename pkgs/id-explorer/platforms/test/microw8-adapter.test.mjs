@@ -140,3 +140,114 @@ test("MicroW8 manifest validates against schema and disk SHA-256 digests (oracle
     assert.equal(entry.sha256, sha256Hex(files[entry.cartridgeId]));
   }
 });
+
+// Helper to encode a minimal valid WASM v1 module from section byte arrays.
+function buildWasm(sections) {
+  const encodeU32 = (n) => {
+    const out = [];
+    let v = n >>> 0;
+    do {
+      let b = v & 0x7f;
+      v >>>= 7;
+      if (v !== 0) b |= 0x80;
+      out.push(b);
+    } while (v !== 0);
+    return out;
+  };
+  const bytes = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+  for (const [id, payload] of sections) {
+    bytes.push(id, ...encodeU32(payload.length), ...payload);
+  }
+  return new Uint8Array(bytes);
+}
+
+test("MicroW8 validator rejects unbounded guest memory, 0-page memory, and global/table imports (oracle: W3C WASM spec + 4-page cap)", () => {
+  // Guest memory section (id=5): count=1, flags=0x00 (no max!), min=1.
+  const noMaxMem = buildWasm([[5, [1, 0x00, 0x01]]]);
+  assert.equal(validateMicrow8Binary(noMaxMem).code, "memory_limit_exceeded");
+
+  // Guest memory section (id=5): count=1, flags=0x01, min=0, max=2.
+  const zeroPageMem = buildWasm([[5, [1, 0x01, 0x00, 0x02]]]);
+  assert.equal(validateMicrow8Binary(zeroPageMem).code, "memory_too_small");
+
+  // Global import (kind=3) from env.
+  const envBytes = [3, 0x65, 0x6e, 0x76]; // "env"
+  const gName = [1, 0x67]; // "g"
+  const globalImport = buildWasm([[2, [1, ...envBytes, ...gName, 0x03, 0x7f, 0x00]]]);
+  assert.equal(validateMicrow8Binary(globalImport).code, "disallowed_import");
+
+  // Table import (kind=1) from env.
+  const tName = [1, 0x74]; // "t"
+  const tableImport = buildWasm([[2, [1, ...envBytes, ...tName, 0x01, 0x70, 0x00, 0x01]]]);
+  assert.equal(validateMicrow8Binary(tableImport).code, "disallowed_import");
+});
+
+test("MicroW8 clips huge rectangleOutline/circle/circleOutline args to framebuffer bounds in <50ms (oracle: 320x240 bounds)", () => {
+  const encStr = (s) => [s.length, ...Array.from(s, (c) => c.charCodeAt(0))];
+  const i32Const = (v) => {
+    const out = [0x41];
+    let n = v | 0;
+    while (true) {
+      let b = n & 0x7f;
+      n >>= 7;
+      if ((n === 0 && (b & 0x40) === 0) || (n === -1 && (b & 0x40) !== 0)) {
+        out.push(b);
+        break;
+      }
+      out.push(b | 0x80);
+    }
+    return out;
+  };
+  // Type 0: (i32, i32, i32, i32, i32) -> ()
+  // Type 1: (i32, i32, i32, i32) -> ()
+  // Type 2: () -> ()
+  const typeSec = [3, 0x60, 5, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0, 0x60, 4, 0x7f, 0x7f, 0x7f, 0x7f, 0, 0x60, 0, 0];
+  const importSec = [
+    3,
+    ...encStr("env"), ...encStr("rectangleOutline"), 0, 0,
+    ...encStr("env"), ...encStr("circle"), 0, 1,
+    ...encStr("env"), ...encStr("circleOutline"), 0, 1,
+  ];
+  const funcSec = [1, 2]; // func 3 is type () -> ()
+  const memSec = [1, 0x01, 0x02, 0x04]; // min=2, max=4
+  const exportSec = [2, ...encStr("memory"), 2, 0, ...encStr("upd"), 0, 3];
+  const body = [
+    0, // 0 locals
+    ...i32Const(0), ...i32Const(0), ...i32Const(0x3fffffff), ...i32Const(0x3fffffff), ...i32Const(1), 0x10, 0,
+    ...i32Const(160), ...i32Const(120), ...i32Const(0x3fffffff), ...i32Const(2), 0x10, 1,
+    ...i32Const(160), ...i32Const(120), ...i32Const(0x3fffffff), ...i32Const(3), 0x10, 2,
+    0x0b,
+  ];
+  const codeSec = [1, body.length, ...body];
+  const wasm = buildWasm([[1, typeSec], [2, importSec], [3, funcSec], [5, memSec], [7, exportSec], [10, codeSec]]);
+
+  const adapter = createMicrow8Adapter();
+  assert.equal(adapter.load(wasm, { cartId: "microw8/dos-clip-test" }).ok, true);
+  const t0 = performance.now();
+  const res = adapter.runFrame();
+  const elapsed = performance.now() - t0;
+  assert.equal(res.ok, true);
+  assert.ok(elapsed < 50, `drawing with 0x3fffffff args took ${elapsed.toFixed(2)}ms (>= 50ms)`);
+});
+
+test("MicroW8 refreshes memBytes/memView after start() calls memory.grow(1) (oracle: WASM detached buffer)", () => {
+  const encStr = (s) => [s.length, ...Array.from(s, (c) => c.charCodeAt(0))];
+  const typeSec = [1, 0x60, 0, 0];
+  const importSec = [0];
+  const funcSec = [2, 0, 0]; // start, upd
+  const memSec = [1, 0x01, 0x01, 0x04]; // min=1, max=4
+  const exportSec = [3, ...encStr("memory"), 2, 0, ...encStr("start"), 0, 0, ...encStr("upd"), 0, 1];
+  const startBody = [0, 0x41, 0x01, 0x40, 0x00, 0x1a, 0x0b]; // drop(memory.grow(1))
+  const updBody = [0, 0x41, 0xf8, 0x00, 0x41, 0x05, 0x3a, 0x00, 0x00, 0x0b]; // i32.store8(0x78, 5)
+  const codeSec = [2, startBody.length, ...startBody, updBody.length, ...updBody];
+  const wasm = buildWasm([[1, typeSec], [2, importSec], [3, funcSec], [5, memSec], [7, exportSec], [10, codeSec]]);
+
+  const adapter = createMicrow8Adapter();
+  assert.equal(adapter.load(wasm, { cartId: "microw8/grow-in-start" }).ok, true);
+  assert.equal(adapter.getDiagnostics().memBytes, 2 * 65536);
+  const f1 = adapter.runFrame();
+  assert.equal(f1.ok, true);
+  assert.equal(f1.frameCount, 1);
+  assert.equal(f1.frameDirty, true);
+});
+

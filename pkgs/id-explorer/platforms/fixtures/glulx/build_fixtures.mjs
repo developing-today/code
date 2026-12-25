@@ -1,11 +1,17 @@
 #!/usr/bin/env node
 // Reproducible clean-room Glulx fixture generator (#31698).
 // Produces beacon.ulx, beacon.gblorb, negative fixtures, and manifest.json.
+// CLI contract (#3352): accepts zero arguments; any argument exits 2.
 
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sha256Hex } from "../../sha256.mjs";
+
+if (process.argv.length > 2) {
+  process.stderr.write("usage: node build_fixtures.mjs\n");
+  process.exit(2);
+}
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
