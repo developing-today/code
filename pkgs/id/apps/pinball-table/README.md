@@ -2,6 +2,8 @@
 
 One pinball table in fixed-point physics (#26006): two flippers, three
 bumpers, three rollover lanes, a ramp and a lock hole that starts multiball.
+Three balls make a game: reach the table goal before they run out to win,
+or drain the last one and lose.
 
 ## The table
 
@@ -18,7 +20,24 @@ bumpers, three rollover lanes, a ramp and a lock hole that starts multiball.
 The table is 2000 by 3200 units, shown in cells of 100. Physics runs in
 sixteenths of a unit, so every position and speed is an integer, and the same
 seed and inputs always replay the same game. The seed only sets the small
-sideways spin each ball leaves the plunger with.
+sideways spin each ball leaves the plunger with (wider on higher tables);
+it is not shown in the view.
+
+## Goal, danger and grades
+
+The goal is 2500 on table 1, then 3500, 5000, 7000, … — each table's step
+up costs 500 more than the last. An extra ball is awarded once, at three
+fifths of the goal (1500 on table 1). From table 3 the table also tilts on
+the second nudge instead of the third, and launch spin widens a step a
+table. The status line always shows `GOAL score/target` and calls out the
+danger that matters most: a tilt or one nudge from it, a low falling ball,
+or the last ball.
+
+A win grades **S** (3+ balls left), **A** (2) or **B** (0–1); a loss grades
+**C** (90% of the goal), **D** (60%) or **F**. After either ending,
+`rematch` replays the same table and seed, and `next` moves to the next,
+harder table. `restart` also keeps the current table and seed; only
+`new <seed>` goes back to table 1.
 
 ## Physics
 
@@ -36,35 +55,67 @@ A tick is four substeps. In each, a held flipper rises a fifth of its swing
    coming out at the top left;
 5. falls into the lock hole, or drains past the flippers.
 
-Balls pass through each other.
+Balls pass through each other. A plunge too weak to leave the plunger lane
+(power 6–9 reaches the table) rolls back and is served again free; once a
+ball has entered the table, draining costs a ball wherever it goes.
 
 ## Scoring
 
 Bumpers score 100, a lane 50, all three lanes 1000 (and the multiplier goes
-up by one, to at most 5), the ramp 500, each times the multiplier. The first
-ball to lock is held and the next ball is served free; the second lock sends
-both locked balls back out at once. When the last ball in play drains you
-lose a ball and the multiplier. Three balls make a game.
+up by one, to at most 5), the ramp 500, each times the multiplier. Lit lanes
+and locks persist between balls; the multiplier resets when the last ball in
+play drains. The first ball to lock is held and the next ball is served
+free; the second lock sends both locked balls back out at once. If one
+multiball drains, the rest play on — and if the table was tilted, the
+flippers come back, one nudge from tilting again.
 
 ## Commands
 
-- `launch <1-9>` (or just `launch` for 9): plunge the waiting ball.
-- `l`, `r`, `b` (or `left`, `right`, `both`): hold flippers for one tick.
-- `.` or `wait`: a tick with no flippers held. The host clock ticks every
-  50 ms while a ball is in play.
-- `restart`, `new <seed>`: start again.
+Every rejection answers with a notice and spends no tick. The last view line
+is a state-aware button row whose labels are the verbatim commands they
+send, so the button deck, the text box and the terminal all drive the same
+game, and the core loop is playable button-only:
 
-While a ball waits, a click launches it at full power. In play, a click on
-the left half of the table holds the left flipper and on the right half the
-right one; a secondary click holds both.
+- serve: `Buttons: [launch 6] [launch 9] [help] [restart]`
+- play: `Buttons: [left] [right] [both] [wait] [nudge]`
+- won/over: `Buttons: [rematch] [next] [help]`
+
+Typed commands:
+
+- `launch <1-9>` (or just `launch`/`plunge`/`shoot`/`fire` for 9): plunge
+  the waiting ball.
+- `l`/`a`/`left`, `r`/`d`/`right`, `b`/`both`, `flip left|right|both`: hold
+  flippers for one tick. `.`/`wait`/`hold`/`pass`: a tick with none held.
+  Flippers, wait and nudge need a ball in play; before the launch they
+  answer instead of spending a tick.
+- `nudge`/`n`/`shake` shoves every ball right, `nudge left`/`nl` shoves
+  left. The last allowed nudge (third, or second from table 3) tilts the
+  table and kills the flippers until a ball drains.
+- `help`/`status`/`goal`/`score`/`grade`: the goal/danger line, free.
+- `restart`/`rematch` (same table and seed), `next` (after a win or loss),
+  `new <seed>` (table 1, seed under 1000000).
+
+While a ball waits, a click on the table launches it at full power. In play,
+a click on the left half of the table holds the left flipper and on the
+right half the right one; a secondary click holds both. The Buttons row is
+also clickable exactly where each label is drawn. The host clock ticks
+every 50 ms while a ball is in play.
 
 ## Records and snapshots
 
 `records` reports every ball (`[id, x, y, vx, vy]` in sixteenths), the
-flippers' positions (0 at rest to 4 raised), lanes, multiplier, locks, balls
-left, score, phase and the table row by row, with an `app_result` score. A
-snapshot holds the seed and the actions so far; restoring replays them and
-checks the tick and score, so an edited snapshot restores a fresh game.
+flippers' positions (0 at rest to 4 raised), lanes, multiplier, locks,
+nudges, balls left, score, table, target, grade, phase and the table row by
+row, with an `app_result` score, outcome and grade. A snapshot holds the
+seed, table and actions so far, plus additive `phase`, `balls_left`,
+`grade` and `rules` fields; restoring replays the actions and checks every
+field the snapshot carries, so an edited or unreachable state (a forged
+score, phase or grade, an action that could not be taken then, an action
+after the winning tick) restores a fresh game. Legacy snapshots — no table
+key (table 1), or none of the additive fields — still restore under the
+rules they were saved with (goal +1000 a table, three nudges, narrow spin,
+a weak plunge drains); `restart`/`rematch`/`next` then start a
+current-rules table.
 
 ## Platforms & Manifest
 
@@ -72,14 +123,13 @@ Declared in `app.toml` (`id = "pinball-table"`, `version = "0.1.0"`, `primary_ge
 
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/pinball-table-web.wasm"`
-- **Purity & permissions**: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` subscribes to `time.tick:50` while `m.phase == "play"` and emits `{"v":1,"subscribe":[],"requests":[]}` otherwise)
-- **Build scripts & tests**: `program/build.sh`, `web/build.sh`, `stdio/build.sh`, and 17 `expect` checks in `game/Game.roc`
+- **Purity & permissions**: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` subscribes to `time.tick:50` while a ball is in play and emits `{}` otherwise)
+- **Build scripts & tests**: `program/build.sh`, `web/build.sh`, `stdio/build.sh`, and 34 `expect` checks in `game/Game.roc`
 
 ## Tests
 
 `roc test game/main.roc` checks the arithmetic, the table, a launch, the
-ramp, a lane bonus, a bumper, the flippers, multiball, two whole bot games,
-snapshots and input. `test-web.mjs` runs the web build against an
-independent fixed-point model, renderer and bot.
-
-Nudge with N (or the [Nudge] button): it shoves the ball sideways, but the third nudge on one ball tilts the table and kills the flippers until it drains. Extra ball at 5000. Buttons under the table: [Launch] [Left] [Both] [Right] [Nudge].
+ramp, a lane bonus, a bumper, the flippers, multiball, whole bot games won
+and lost button-only, the weak-plunge return, tilt and grades, escalation,
+snapshots (current, forged and legacy) and input. `test-web.mjs` runs the
+web build against an independent fixed-point model, renderer and bot.

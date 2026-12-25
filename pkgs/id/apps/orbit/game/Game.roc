@@ -3,18 +3,26 @@ import lib.Screen
 
 # Orbit Arcade: deterministic lockstep shooter on a 4x4 board.
 #
-# Goal: blast every invader (T) before one descends onto your row (A).
-# Clearing a wave wins it; Next starts a harder wave (more invaders,
-# lower starts, faster formation, richer hits) keeping score and tick.
-# An invader landing on the cannon row is an overrun: you lose the wave,
-# Next retries it, Reset starts a fresh run at wave 1.
+# GOAL: blast every invader (T) before one descends onto your row (A).
+# DANGER: the formation shifts, then descends at the wall; a T landing
+# on the cannon row overruns you, costs one of 3 hull, and rolls score
+# back to the start of the wave (so a failed wave cannot be farmed).
+# Next retries while hull remains; at zero hull the run is lost.
+# Clearing wave 5 wins the campaign (grade shown); Next then plays
+# endless harder waves. Reset starts a fresh run with the same seed
+# setup, preserving the monotonic tick and folded order ids.
+# The seed rotates each formation, so a memorised opening only works
+# for one seed in four. Hints are limited to 3 per run and lower the
+# grade; only one shot may be airborne at a time.
 #
-# Humans play with plain words/buttons (left/right/fire/step/hint/next/
-# reset/help, case-insensitive, a/d/f/s aliases, "left fire" combos).
-# A plain move/fire canonicalises to a deterministic QueueControls order
-# (id "pilot-<tick+1>") for the next tick and immediately runs that tick,
-# so replaying the same words reproduces the same model. Step runs the
-# next tick alone, applying any order already queued for it.
+# Humans play with plain words/buttons. The view declares a verbatim
+# state-aware "Buttons: [...]" row (only commands that can act now);
+# labels, typed words and JSON all drive the same commands, so
+# button-only play completes the core loop. A plain move/fire
+# canonicalises to a deterministic QueueControls order
+# (id "pilot-<tick+1>") for the next tick and immediately runs that
+# tick, so replaying the same words reproduces the same model. Step
+# runs the next tick alone, applying any order already queued for it.
 #
 # The JSON lockstep protocol is unchanged: controls are queued for
 # tick + 1 via QueueControls, redelivered idempotently via Redeliver,
@@ -40,6 +48,12 @@ Model : {
     wave : U64,
     wave_tick : U64,
     message : Str,
+    seed : U64,
+    lives : U64,
+    wave_start_score : U64,
+    hints : U64,
+    shots_fired : U64,
+    hits : U64,
 }
 
 Game := {}.{
@@ -70,13 +84,23 @@ cannon_row = 3
 folded_limit : U64
 folded_limit = 32
 
+hint_limit : U64
+hint_limit = 3
+
+max_lives : U64
+max_lives = 3
+
+campaign_wave : U64
+campaign_wave = 5
+
 # Formation pace and scoring escalate with the wave. Wave 1 keeps the
-# original every-4-ticks pace and 10 points per hit.
+# original every-4-ticks pace and 10 points per hit; endless waves
+# keep speeding up and adding invaders instead of flattening out.
 formation_move_every : U64 -> U64
 formation_move_every = |wave|
     if wave <= 3 {
         4
-    } else if wave <= 5 {
+    } else if wave <= 6 {
         3
     } else {
         2
@@ -85,38 +109,162 @@ formation_move_every = |wave|
 score_per_hit : U64 -> U64
 score_per_hit = |wave| 10 * (if wave > 9 { 9 } else { wave })
 
-# Deterministic wave table. Wave 1 is the original single low invader;
-# later waves add invaders, a second rank, then a low front rank.
-# Waves past 5 repeat the wave-5 formation at the fastest pace.
-wave_enemies : U64 -> List(Piece)
-wave_enemies = |wave|
+enemies_total : U64 -> U64
+enemies_total = |wave|
     if wave <= 1 {
-        [{ id: "T", x: 3, y: 2 }]
+        1
     } else if wave == 2 {
-        [{ id: "a", x: 0, y: 1 }, { id: "b", x: 2, y: 1 }]
+        2
     } else if wave == 3 {
-        [{ id: "a", x: 0, y: 1 }, { id: "b", x: 2, y: 1 }, { id: "c", x: 1, y: 0 }]
-    } else if wave == 4 {
-        [
-            { id: "a", x: 0, y: 1 },
-            { id: "b", x: 2, y: 1 },
-            { id: "c", x: 0, y: 0 },
-            { id: "d", x: 2, y: 0 },
-        ]
+        3
+    } else if wave <= 5 {
+        4
+    } else if wave <= 8 {
+        5
     } else {
-        [
-            { id: "a", x: 1, y: 2 },
-            { id: "b", x: 3, y: 2 },
-            { id: "c", x: 0, y: 1 },
-            { id: "d", x: 2, y: 1 },
-        ]
+        6
     }
 
-initial : Model
-initial = {
+# Score a run must hold on entering a wave: every earlier wave was
+# cleared in full, and a failed wave rolls back, so this is exact.
+cumulative_start_score : U64 -> U64
+cumulative_start_score = |wave|
+    if wave <= 1 {
+        0
+    } else if wave == 2 {
+        10
+    } else if wave == 3 {
+        50
+    } else if wave == 4 {
+        140
+    } else if wave == 5 {
+        300
+    } else if wave == 6 {
+        500
+    } else if wave == 7 {
+        800
+    } else if wave == 8 {
+        1150
+    } else if wave == 9 {
+        1550
+    } else {
+        1550 + (wave - 9) * 540
+    }
+
+cumulative_enemies_before : U64 -> U64
+cumulative_enemies_before = |wave|
+    if wave <= 1 {
+        0
+    } else if wave == 2 {
+        1
+    } else if wave == 3 {
+        3
+    } else if wave == 4 {
+        6
+    } else if wave == 5 {
+        10
+    } else if wave == 6 {
+        14
+    } else if wave == 7 {
+        19
+    } else if wave == 8 {
+        24
+    } else if wave == 9 {
+        29
+    } else {
+        29 + (wave - 9) * 6
+    }
+
+wave_ids : U64 -> List(Str)
+wave_ids = |wave|
+    if wave <= 1 {
+        ["T"]
+    } else if wave == 2 {
+        ["a", "b"]
+    } else if wave == 3 {
+        ["a", "b", "c"]
+    } else if wave <= 5 {
+        ["a", "b", "c", "d"]
+    } else if wave <= 8 {
+        ["a", "b", "c", "d", "e"]
+    } else {
+        ["a", "b", "c", "d", "e", "f"]
+    }
+
+# Seed rotates the whole formation by 0..3 columns (seed 1 is the
+# original layout), so openings cannot simply be memorised.
+seed_shift : U64 -> I64
+seed_shift = |seed|
+    if seed % 4 == 1 {
+        0
+    } else if seed % 4 == 2 {
+        1
+    } else if seed % 4 == 3 {
+        2
+    } else {
+        3
+    }
+
+shift_piece : Piece, U64 -> Piece
+shift_piece = |p, seed| {
+    nx = p.x + seed_shift(seed)
+    { id: p.id, x: (if nx >= board_w { nx - board_w } else { nx }), y: p.y }
+}
+
+# Deterministic wave table, rotated by the seed. Every campaign wave
+# is winnable with single button presses; wave 5 staggers its ranks
+# (the old twin low rank descended onto the cannon before both low
+# invaders could possibly be shot). Endless waves add a fifth, then
+# a sixth invader and the fastest formation pace.
+wave_enemies : U64, U64 -> List(Piece)
+wave_enemies = |wave, seed| {
+    base =
+        if wave <= 1 {
+            [{ id: "T", x: 3, y: 2 }]
+        } else if wave == 2 {
+            [{ id: "a", x: 0, y: 1 }, { id: "b", x: 2, y: 1 }]
+        } else if wave == 3 {
+            [{ id: "a", x: 0, y: 1 }, { id: "b", x: 2, y: 1 }, { id: "c", x: 1, y: 0 }]
+        } else if wave == 4 {
+            [
+                { id: "a", x: 0, y: 1 },
+                { id: "b", x: 2, y: 1 },
+                { id: "c", x: 0, y: 0 },
+                { id: "d", x: 2, y: 0 },
+            ]
+        } else if wave == 5 {
+            [
+                { id: "a", x: 0, y: 1 },
+                { id: "b", x: 2, y: 1 },
+                { id: "c", x: 1, y: 0 },
+                { id: "d", x: 3, y: 0 },
+            ]
+        } else if wave <= 8 {
+            [
+                { id: "a", x: 0, y: 1 },
+                { id: "b", x: 2, y: 1 },
+                { id: "c", x: 0, y: 0 },
+                { id: "d", x: 1, y: 0 },
+                { id: "e", x: 2, y: 0 },
+            ]
+        } else {
+            [
+                { id: "a", x: 0, y: 1 },
+                { id: "b", x: 1, y: 1 },
+                { id: "c", x: 2, y: 1 },
+                { id: "d", x: 0, y: 0 },
+                { id: "e", x: 1, y: 0 },
+                { id: "f", x: 2, y: 0 },
+            ]
+        }
+    List.map(base, |p| shift_piece(p, seed))
+}
+
+initial_for : U64 -> Model
+initial_for = |seed| {
     tick: 0,
     cannon: 2,
-    enemies: wave_enemies(1),
+    enemies: wave_enemies(1, seed),
     heading: 1,
     shots: [],
     pending: [],
@@ -126,16 +274,29 @@ initial = {
     folded: [],
     wave: 1,
     wave_tick: 0,
-    message: "Your move: Right, then Fire - or type hint for a nudge.",
+    message: "Goal: blast every T before one lands on your row. Hull 3.",
+    seed: seed,
+    lives: max_lives,
+    wave_start_score: 0,
+    hints: 0,
+    shots_fired: 0,
+    hits: 0,
 }
 
+initial : Model
+initial = initial_for(1)
+
 init : U64 -> Model
-init = |_seed| initial
+init = |seed| initial_for(seed)
 
 update : Model, U64, Str -> Model
 update = |model, pid, ev|
     if pid == 0 {
-        model
+        {
+            ..model,
+            outcome: "refused",
+            message: "Refused: player id 0 cannot act - no tick spent.",
+        }
     } else if Str.starts_with(Str.trim(ev), "{") {
         update_json(model, ev)
     } else {
@@ -160,7 +321,11 @@ update_json = |model, ev|
             } else if kind == "Tick" {
                 advance_tick(model, cmd)
             } else if kind == "RenderFrames" {
-                { ..model, outcome: "presentation-only" }
+                {
+                    ..model,
+                    outcome: "presentation-only",
+                    message: "Presentation only - simulation unchanged, no tick spent.",
+                }
             } else if kind == "NewWave" or kind == "Next" {
                 new_wave(model)
             } else if kind == "Reset" {
@@ -173,7 +338,7 @@ update_json = |model, ev|
                 {
                     ..model,
                     outcome: "refused",
-                    message: "Unknown JSON kind. Use QueueControls, Tick, NewWave, Reset.",
+                    message: "Unknown JSON kind. Use QueueControls, Redeliver, Tick, RenderFrames, NewWave, Reset, Help, Hint.",
                 }
             }
         }
@@ -187,7 +352,7 @@ canonical = |raw| {
     bytes = List.map(Str.to_utf8(Str.trim(raw)), |b|
         if b >= 65 and b <= 90 {
             b + 32
-        } else if b == 9 or b == 33 or b == 44 or b == 46 or b == 59 or b == 91 or b == 93 {
+        } else if b == 9 or b == 33 or b == 44 or b == 46 or b == 58 or b == 59 or b == 91 or b == 93 {
             32
         } else {
             b
@@ -207,8 +372,10 @@ plain_command = |model, cmd|
             outcome: "refused",
             message: "No command given. Try left, right, fire, step or help.",
         }
-    } else if cmd == "help" or cmd == "?" or cmd == "commands" {
+    } else if cmd == "help" or cmd == "?" or cmd == "commands" or cmd == "buttons" {
         help_model(model)
+    } else if cmd == "grade" or cmd == "score" {
+        grade_model(model)
     } else if cmd == "hint" or cmd == "clue" {
         hint_model(model)
     } else if cmd == "reset" or cmd == "restart" or cmd == "new" {
@@ -246,6 +413,12 @@ plain_action : Model, I64, Bool -> Model
 plain_action = |model, steer, fire|
     if model.phase != "active" {
         { ..model, outcome: "refused-phase", message: phase_message(model) }
+    } else if fire and steer == 0 and !List.is_empty(model.shots) {
+        {
+            ..model,
+            outcome: "refused-airborne",
+            message: "Refused: a shot is already climbing - Step lets it fly.",
+        }
     } else if List.any(model.pending, |q| q.for_tick == model.tick + 1) {
         {
             ..model,
@@ -271,11 +444,33 @@ help_model : Model -> Model
 help_model = |model| {
     ..model,
     outcome: "help",
-    message: "Help: Left/Right move, Fire shoots, Step waits one tick.",
+    message: "Help: blast every T before it lands on A. Move/Fire/Step = 1 tick; one shot airborne; Hint 3/run; Next/Reset as shown.",
 }
 
+grade_model : Model -> Model
+grade_model = |model| {
+    ..model,
+    outcome: "grade",
+    message: "Grade ${grade_of(model)} - score ${model.score.to_str()}, wave ${model.wave.to_str()}, hull ${model.lives.to_str()}, accuracy ${model.hits.to_str()}/${model.shots_fired.to_str()}, hints ${model.hints.to_str()}/${hint_limit.to_str()}.",
+}
+
+# Hints are a scarce resource, not an oracle: 3 per run, direction
+# only (no target column), and each one lowers the final grade.
+# Asking in a dead phase or with controls queued costs nothing and
+# only explains the state, so it cannot be farmed either.
 hint_model : Model -> Model
-hint_model = |model| { ..model, outcome: "hint", message: hint_text(model) }
+hint_model = |model|
+    if model.phase == "active" and !List.any(model.pending, |q| q.for_tick == model.tick + 1) and model.hints >= hint_limit {
+        {
+            ..model,
+            outcome: "refused-hint",
+            message: "Refused: no hints left this run (${hint_limit.to_str()} used) - trust the board, pilot.",
+        }
+    } else if model.phase == "active" and !List.any(model.pending, |q| q.for_tick == model.tick + 1) and !List.is_empty(model.enemies) {
+        { ..model, outcome: "hint", hints: model.hints + 1, message: hint_text(model) }
+    } else {
+        { ..model, outcome: "hint", message: hint_text(model) }
+    }
 
 hint_text : Model -> Str
 hint_text = |model|
@@ -293,14 +488,17 @@ hint_text = |model|
                     } else {
                         best
                     })
+                left_hints = hint_limit - model.hints - 1
                 if model.cannon < target.x {
-                    "Hint: move Right toward column ${(target.x + 1).to_str()}, then Fire."
+                    "Hint: move Right toward the low invader, then Fire. (${left_hints.to_str()} left)"
                 } else if model.cannon > target.x {
-                    "Hint: move Left toward column ${(target.x + 1).to_str()}, then Fire."
-                } else if target.y >= 2 {
-                    "Hint: Fire now - a direct hit on the low invader!"
+                    "Hint: move Left toward the low invader, then Fire. (${left_hints.to_str()} left)"
+                } else if !List.is_empty(model.shots) {
+                    "Hint: Step - your shot is already climbing. (${left_hints.to_str()} left)"
+                } else if moves_in(model) == 1 and !descends_next(model) {
+                    "Hint: formation shifts next tick - lead the low invader or Step. (${left_hints.to_str()} left)"
                 } else {
-                    "Hint: Fire - the shot climbs one row each tick."
+                    "Hint: Fire - you are lined up under the low invader. (${left_hints.to_str()} left)"
                 }
             }
         }
@@ -308,17 +506,29 @@ hint_text = |model|
 
 phase_message : Model -> Str
 phase_message = |model|
-    if model.phase == "wave-clear" {
+    if model.phase == "wave-clear" and model.wave == campaign_wave {
+        "Victory already - Next for endless wave ${(model.wave + 1).to_str()}, or Reset."
+    } else if model.phase == "wave-clear" {
         "Wave clear already - Next for a harder wave, or Reset."
+    } else if model.lives == 0 {
+        "Game over - Reset starts a new run with the same setup."
     } else {
-        "Overrun - Next retries this wave, Reset restarts."
+        "Overrun - Next retries this wave (hull ${model.lives.to_str()}), Reset restarts."
     }
 
+# Reset preserves the setup (seed formation) and the lockstep history
+# (monotonic tick, folded ids) so orders cannot be replayed into the
+# new run; score, wave, hull, hints and accuracy start fresh.
 reset_run : Model -> Model
-reset_run = |_model| {
-    ..initial,
-    outcome: "reset",
-    message: "New run - wave 1. Move Right, then Fire.",
+reset_run = |model| {
+    base = initial_for(model.seed)
+    {
+        ..base,
+        tick: model.tick,
+        folded: model.folded,
+        outcome: "reset",
+        message: "New run, same setup - wave 1, hull ${max_lives.to_str()}. Blast every T before it lands.",
+    }
 }
 
 knows : Model, Str -> Bool
@@ -393,8 +603,9 @@ redeliver = |model, cmd| {
 }
 
 # Next after a clear escalates to the following wave; Next after an
-# overrun retries the same wave. Score, tick and folded ids are kept,
-# so the run (and its lockstep history) continues either way.
+# overrun retries the same wave while hull remains, and is refused
+# once the run is lost. Score (already rolled back on overrun), tick,
+# seed, hull, hints and folded ids are kept either way.
 new_wave : Model -> Model
 new_wave = |model|
     if model.phase == "active" {
@@ -403,9 +614,15 @@ new_wave = |model|
             outcome: "refused-phase",
             message: "Refused: clear this wave first - or Reset the run.",
         }
+    } else if model.phase == "overrun" and model.lives == 0 {
+        {
+            ..model,
+            outcome: "refused-phase",
+            message: "Refused: game over, grade ${grade_of(model)} - Reset starts a new run.",
+        }
     } else {
         wave = if model.phase == "wave-clear" { model.wave + 1 } else { model.wave }
-        enemies = wave_enemies(wave)
+        enemies = wave_enemies(wave, model.seed)
         {
             ..model,
             cannon: initial.cannon,
@@ -417,7 +634,8 @@ new_wave = |model|
             outcome: "new-wave",
             wave: wave,
             wave_tick: 0,
-            message: "Wave ${wave.to_str()}: ${List.len(enemies).to_str()} invader(s), formation every ${formation_move_every(wave).to_str()} ticks.",
+            wave_start_score: (if model.phase == "wave-clear" { model.score } else { model.wave_start_score }),
+            message: "Wave ${wave.to_str()}: ${List.len(enemies).to_str()} invader(s), formation every ${formation_move_every(wave).to_str()} ticks, hull ${model.lives.to_str()}.",
         }
     }
 
@@ -459,22 +677,34 @@ step_simulation = |model, number| {
     later = List.keep_if(model.pending, |o| o.for_tick != number)
     wave_tick = model.wave_tick + 1
 
+    # One shot airborne at a time: a Fire order while a shot climbs
+    # still spends its tick (and still steers) but spawns nothing,
+    # and the message below says so instead of silently stacking.
     applied = List.fold(
         due,
-        { cannon: model.cannon, shots: model.shots, folded: model.folded },
+        { cannon: model.cannon, shots: model.shots, folded: model.folded, shots_fired: model.shots_fired, fire_blocked: Bool.False, bumped: Bool.False },
         |acc, order| {
             steered = clamp_i64(acc.cannon + order.steer, 0, board_w - 1)
+            can_fire = order.fire and List.is_empty(acc.shots)
             next_shots =
-                if order.fire {
+                if can_fire {
                     List.append(acc.shots, { id: order.id, x: steered, y: cannon_row })
                 } else {
                     acc.shots
                 }
             next_folded = append_folded(acc.folded, order.id)
-            { cannon: steered, shots: next_shots, folded: next_folded }
+            {
+                cannon: steered,
+                shots: next_shots,
+                folded: next_folded,
+                shots_fired: acc.shots_fired + (if can_fire { 1 } else { 0 }),
+                fire_blocked: acc.fire_blocked or (order.fire and !List.is_empty(acc.shots)),
+                bumped: acc.bumped or (order.steer < 0 and acc.cannon == 0) or (order.steer > 0 and acc.cannon >= board_w - 1),
+            }
         },
     )
 
+    missed = List.len(List.keep_if(applied.shots, |s| s.y - 1 < 0))
     moved_shots = List.keep_if(
         List.map(applied.shots, |s| { id: s.id, x: s.x, y: s.y - 1 }),
         |s| s.y >= 0,
@@ -503,11 +733,14 @@ step_simulation = |model, number| {
             { enemies: model.enemies, heading: model.heading, moved_tag: "" }
         }
 
+    # A shot hits the cell it ends in, and also an invader that
+    # descends through it (they swap cells in one tick); a sideways
+    # shift still dodges, so leading a shifting formation matters.
     collided = List.fold(
         moved_shots,
         { enemies: moved_form.enemies, remaining_shots: [], hits: [] },
         |acc, shot|
-            match find_enemy(acc.enemies, shot.x, shot.y) {
+            match find_hit(acc.enemies, model.enemies, applied.shots, shot) {
                 Ok(hit_enemy) => {
                     kept_enemies = remove_first_enemy(acc.enemies, hit_enemy.id)
                     { enemies: kept_enemies, remaining_shots: acc.remaining_shots, hits: List.append(acc.hits, hit_enemy.id) }
@@ -522,7 +755,6 @@ step_simulation = |model, number| {
     )
 
     points = List.len(collided.hits) * score_per_hit(model.wave)
-    next_score = model.score + points
     next_phase =
         if List.is_empty(collided.enemies) {
             "wave-clear"
@@ -531,10 +763,26 @@ step_simulation = |model, number| {
         } else {
             "active"
         }
+    # Overrun rolls score back to the wave start (no farming a wave
+    # you keep failing) and costs hull; clearing restores one hull.
+    next_score = if next_phase == "overrun" { model.wave_start_score } else { model.score + points }
+    next_lives =
+        if next_phase == "overrun" {
+            if model.lives > 0 { model.lives - 1 } else { 0 }
+        } else if next_phase == "wave-clear" and model.lives < max_lives {
+            model.lives + 1
+        } else {
+            model.lives
+        }
+    next_hits = model.hits + List.len(collided.hits)
+    grade = grade_letter(next_score, model.wave, next_lives, model.hints, applied.shots_fired, next_hits)
+    lowest_after = List.fold(collided.enemies, -1, |acc, t| if t.y > acc { t.y } else { acc })
 
     hit_str = Str.join_with(collided.hits, "-")
     outcome =
-        if !List.is_empty(collided.hits) and next_phase == "wave-clear" {
+        if next_phase == "overrun" and next_lives == 0 {
+            "game-over"
+        } else if !List.is_empty(collided.hits) and next_phase == "wave-clear" {
             "hit-${hit_str}-and-clear"
         } else if !List.is_empty(collided.hits) {
             "hit-${hit_str}"
@@ -549,16 +797,26 @@ step_simulation = |model, number| {
         }
 
     message =
-        if next_phase == "overrun" {
-            "Overrun - you lose. Next retries wave ${model.wave.to_str()}; Reset restarts."
+        if next_phase == "overrun" and next_lives == 0 {
+            "GAME OVER - overrun on wave ${model.wave.to_str()}, grade ${grade}, score ${next_score.to_str()}. Reset for a new run."
+        } else if next_phase == "overrun" {
+            "Overrun - hull ${next_lives.to_str()} left, score back to ${next_score.to_str()}. Next retries wave ${model.wave.to_str()}."
+        } else if next_phase == "wave-clear" and model.wave == campaign_wave {
+            "VICTORY! Campaign clear, grade ${grade}, score ${next_score.to_str()}. Next: endless wave ${(model.wave + 1).to_str()}."
         } else if next_phase == "wave-clear" and points > 0 {
-            "Hit! +${points.to_str()} - wave clear, you win! Next is harder."
+            "Hit! +${points.to_str()} - wave clear, you win! Hull ${next_lives.to_str()}. Next is harder."
         } else if next_phase == "wave-clear" {
-            "Wave clear - you win! Next starts a harder wave."
+            "Wave clear - you win! Hull ${next_lives.to_str()}. Next starts a harder wave."
         } else if points > 0 {
             "Hit! +${points.to_str()} points. ${List.len(collided.enemies).to_str()} invader(s) left."
         } else if moved_form.moved_tag == "descend" {
-            "Formation descended! Kill the low invader soon."
+            "Formation descended! Lowest T row ${(lowest_after + 1).to_str()} - kill it before it lands."
+        } else if applied.bumped {
+            "Bumped the wall - tick spent, cannon holds column ${(applied.cannon + 1).to_str()}."
+        } else if applied.fire_blocked {
+            "Fire blocked: a shot is already climbing - tick spent."
+        } else if missed > 0 {
+            "Shot missed and left the board - line up under a T, then Fire."
         } else if moved_form.moved_tag == "shift" {
             if moved_form.heading > 0 {
                 "Formation shifted east. Lead your shots."
@@ -585,14 +843,41 @@ step_simulation = |model, number| {
         wave: model.wave,
         wave_tick: wave_tick,
         message: message,
+        seed: model.seed,
+        lives: next_lives,
+        wave_start_score: model.wave_start_score,
+        hints: model.hints,
+        shots_fired: applied.shots_fired,
+        hits: next_hits,
     }
 }
 
-find_enemy : List(Piece), I64, I64 -> Try(Piece, {})
-find_enemy = |enemies, x, y|
-    match List.first(List.keep_if(enemies, |t| t.x == x and t.y == y)) {
+find_piece : List(Piece), Str -> Try(Piece, {})
+find_piece = |pieces, id|
+    match List.first(List.keep_if(pieces, |p| p.id == id)) {
         Ok(p) => Ok(p)
         Err(_) => Err({})
+    }
+
+find_hit : List(Piece), List(Piece), List(Piece), Piece -> Try(Piece, {})
+find_hit = |enemies_after, enemies_before, shots_before, shot| {
+    prev_y = match find_piece(shots_before, shot.id) {
+        Ok(p) => p.y
+        Err(_) => cannon_row
+    }
+    match List.first(List.keep_if(enemies_after, |t|
+        (t.x == shot.x and t.y == shot.y) or is_swap(enemies_before, t, shot, prev_y))) {
+        Ok(p) => Ok(p)
+        Err(_) => Err({})
+    }
+}
+
+is_swap : List(Piece), Piece, Piece, I64 -> Bool
+is_swap = |enemies_before, enemy_after, shot, prev_y|
+    match find_piece(enemies_before, enemy_after.id) {
+        Ok(before) =>
+            before.x == enemy_after.x and before.x == shot.x and before.y == shot.y and enemy_after.y == prev_y
+        Err(_) => Bool.False
     }
 
 remove_first_enemy : List(Piece), Str -> List(Piece)
@@ -638,6 +923,40 @@ parse_order = |cmd| {
 plain : { fg : U8, bg : U8, bold : Bool }
 plain = { fg: 0, bg: 0, bold: Bool.False }
 
+# Grade rewards score, waves survived, remaining hull and perfect
+# accuracy; each hint spent lowers it. Derived, never stored, so a
+# snapshot cannot forge a better grade than the run earned.
+grade_letter : U64, U64, U64, U64, U64, U64 -> Str
+grade_letter = |score, wave, lives, hints, shots_fired, hits| {
+    wave_bonus = if wave > 0 { (wave - 1) * 10 } else { 0 }
+    perfect_bonus = if shots_fired > 0 and hits == shots_fired { 10 } else { 0 }
+    base = score + lives * 10 + wave_bonus + perfect_bonus
+    penalty = hints * 5
+    points = if base >= penalty { base - penalty } else { 0 }
+    if points >= 350 {
+        "S"
+    } else if points >= 250 {
+        "A"
+    } else if points >= 150 {
+        "B"
+    } else if points >= 75 {
+        "C"
+    } else if points >= 30 {
+        "D"
+    } else {
+        "F"
+    }
+}
+
+grade_of : Model -> Str
+grade_of = |model| grade_letter(model.score, model.wave, model.lives, model.hints, model.shots_fired, model.hits)
+
+is_victory : Model -> Bool
+is_victory = |model| model.phase == "wave-clear" and model.wave == campaign_wave
+
+is_game_over : Model -> Bool
+is_game_over = |model| model.phase == "overrun" and model.lives == 0
+
 moves_in : Model -> U64
 moves_in = |model| formation_move_every(model.wave) - (model.wave_tick % formation_move_every(model.wave))
 
@@ -653,8 +972,12 @@ descends_next = |model|
 
 formation_line : Model -> Str
 formation_line = |model|
-    if model.phase == "wave-clear" {
+    if is_victory(model) {
+        "VICTORY - campaign clear, grade ${grade_of(model)}. Next plays endless waves."
+    } else if model.phase == "wave-clear" {
         "No invaders left - the orbit is yours, pilot."
+    } else if is_game_over(model) {
+        "GAME OVER - hull gone, grade ${grade_of(model)}. Reset starts a new run."
     } else if model.phase == "overrun" {
         "An invader landed on your row and overran the cannon."
     } else if in_danger(model) and descends_next(model) {
@@ -667,29 +990,68 @@ formation_line = |model|
 
 guidance_line : Model -> Str
 guidance_line = |model|
-    if model.phase == "wave-clear" {
-        "WAVE CLEAR - you win! [Next] wave ${(model.wave + 1).to_str()} harder, [Reset] new run."
+    if is_victory(model) {
+        "VICTORY - you win the campaign! Next: endless wave ${(model.wave + 1).to_str()}; Reset: new run."
+    } else if model.phase == "wave-clear" {
+        "WAVE CLEAR - you win! Next: wave ${(model.wave + 1).to_str()} harder; Reset: new run."
+    } else if is_game_over(model) {
+        "GAME OVER - you lose the run, grade ${grade_of(model)}. Reset: new run, same setup."
     } else if model.phase == "overrun" {
-        "OVERRUN - you lose. [Next] retry wave ${model.wave.to_str()}, [Reset] new run."
+        "OVERRUN - you lose the wave. Next: retry wave ${model.wave.to_str()}; Reset: new run."
     } else {
-        "Aim under a T, then Fire. Step waits; Hint suggests a move."
+        "Aim under a T, then Fire. Step waits; Hint is scarce (3/run)."
     }
+
+# The declared controls: only commands that can act in this state,
+# verbatim in the view so the button deck, text box and terminal all
+# drive the same words. Button-only play completes the core loop.
+buttons_list : Model -> List(Str)
+buttons_list = |model|
+    if model.phase == "wave-clear" {
+        ["Next", "Reset", "Help"]
+    } else if model.phase == "overrun" {
+        if model.lives > 0 {
+            ["Next", "Reset", "Help"]
+        } else {
+            ["Reset", "Help"]
+        }
+    } else if List.any(model.pending, |q| q.for_tick == model.tick + 1) {
+        ["Step", "Help"]
+    } else if !List.is_empty(model.shots) {
+        if model.hints < hint_limit {
+            ["Left", "Right", "Step", "Hint", "Help"]
+        } else {
+            ["Left", "Right", "Step", "Help"]
+        }
+    } else if model.hints < hint_limit {
+        ["Left", "Right", "Fire", "Left Fire", "Right Fire", "Step", "Hint", "Help"]
+    } else {
+        ["Left", "Right", "Fire", "Left Fire", "Right Fire", "Step", "Help"]
+    }
+
+buttons_row : Model -> Str
+buttons_row = |model| {
+    labels = List.map(buttons_list(model), |b| "[${b}]")
+    joined = Str.join_with(labels, " ")
+    "Buttons: ${joined}"
+}
 
 view : Model -> Str
 view = |model| {
-    s0 = Screen.put_text(Screen.new(64, 13), 0, 0, "Orbit Arcade - wave ${model.wave.to_str()}", plain)
+    s0 = Screen.put_text(Screen.new(112, 14), 0, 0, "Orbit Arcade - wave ${model.wave.to_str()} of ${campaign_wave.to_str()} (then endless)", plain)
     s1 = Screen.put_text(s0, 0, 1, "Goal: blast every T before one lands on your bottom row.", plain)
-    s2 = Screen.put_text(s1, 0, 2, "1 2 3 4   T=invader  |=shot  A=you (bottom row)", plain)
-    s3 = List.fold([0, 1, 2, 3], s2, |screen, y|
-        Screen.put_text(screen, 0, y + 3, row_text(model, y.to_i64_wrap()), plain))
+    s2 = Screen.put_text(s1, 0, 2, "Danger: formation shifts, descends at the wall; a landing T costs 1 hull (of ${max_lives.to_str()}).", plain)
+    s3 = Screen.put_text(s2, 0, 3, "1 2 3 4   T=invader  |=shot  A=you (bottom row)", plain)
+    s4 = List.fold([0, 1, 2, 3], s3, |screen, y|
+        Screen.put_text(screen, 0, y + 4, row_text(model, y.to_i64_wrap()), plain))
     dir_str = if model.heading > 0 { "E" } else { "W" }
-    s4 = Screen.put_text(s3, 0, 7, "Wave ${model.wave.to_str()}  Score ${model.score.to_str()}  Tick ${model.tick.to_str()}  Invaders ${List.len(model.enemies).to_str()}  Dir ${dir_str}", plain)
-    s5 = Screen.put_text(s4, 0, 8, formation_line(model), plain)
+    s5 = Screen.put_text(s4, 0, 8, "Wave ${model.wave.to_str()}  Score ${model.score.to_str()}  Tick ${model.tick.to_str()}  Invaders ${List.len(model.enemies).to_str()}  Dir ${dir_str}  Hull ${model.lives.to_str()}/${max_lives.to_str()}  Grade ${grade_of(model)}", plain)
+    s6 = Screen.put_text(s5, 0, 9, formation_line(model), plain)
     msg = if model.message == "" { initial.message } else { model.message }
-    s6 = Screen.put_text(s5, 0, 9, msg, plain)
-    s7 = Screen.put_text(s6, 0, 10, guidance_line(model), plain)
-    s8 = Screen.put_text(s7, 0, 11, "[Left] [Right] [Fire] [Step] [Hint] [Next] [Reset] [Help]", plain)
-    Screen.render_json(Screen.put_text(s8, 0, 12, "Type: left right fire step hint next reset help (a/d/f/s too)", plain))
+    s7 = Screen.put_text(s6, 0, 10, msg, plain)
+    s8 = Screen.put_text(s7, 0, 11, guidance_line(model), plain)
+    s9 = Screen.put_text(s8, 0, 12, buttons_row(model), plain)
+    Screen.render_json(Screen.put_text(s9, 0, 13, "Type button words (a/d/f/s too). Accuracy ${model.hits.to_str()}/${model.shots_fired.to_str()}  Hints left ${(hint_limit - model.hints).to_str()}", plain))
 }
 
 row_text : Model, I64 -> Str
@@ -712,7 +1074,7 @@ layout = |model, _width, _height| view(model)
 
 result_summary : Model -> Str
 result_summary = |model|
-    "Orbit Arcade wave ${model.wave.to_str()} tick ${model.tick.to_str()} score ${model.score.to_str()} (${model.phase})"
+    "Orbit Arcade wave ${model.wave.to_str()} tick ${model.tick.to_str()} score ${model.score.to_str()} grade ${grade_of(model)} hull ${model.lives.to_str()} (${model.phase})"
 
 records : Model -> Str
 records = |model| encode_or_crash(
@@ -731,6 +1093,16 @@ records = |model| encode_or_crash(
         { key: "message", value: RocJson.String(model.message) },
         { key: "formation_moves_in", value: RocJson.Number(moves_in(model).to_str()) },
         { key: "danger", value: RocJson.Bool(in_danger(model)) },
+        { key: "seed", value: RocJson.Number(model.seed.to_str()) },
+        { key: "lives", value: RocJson.Number(model.lives.to_str()) },
+        { key: "hints_used", value: RocJson.Number(model.hints.to_str()) },
+        { key: "hints_left", value: RocJson.Number((hint_limit - model.hints).to_str()) },
+        { key: "shots_fired", value: RocJson.Number(model.shots_fired.to_str()) },
+        { key: "hits", value: RocJson.Number(model.hits.to_str()) },
+        { key: "grade", value: RocJson.String(grade_of(model)) },
+        { key: "victory", value: RocJson.Bool(is_victory(model)) },
+        { key: "game_over", value: RocJson.Bool(is_game_over(model)) },
+        { key: "buttons", value: RocJson.from_strings(buttons_list(model)) },
         {
             key: "app_result",
             value: RocJson.Object([
@@ -748,9 +1120,13 @@ records = |model| encode_or_crash(
 wants : Model -> Str
 wants = |_model| "{}"
 
-# Snapshot stays v1; wave/wave_tick/message are additive keys. Legacy
-# snapshots without them restore as wave 1 with wave_tick = tick (which
-# reproduces the original global-tick formation pace for wave 1).
+# Snapshot stays v1; wave/wave_tick/message/seed/lives/
+# wave_start_score/hints/shots_fired/hits are additive keys. Legacy
+# snapshots without them restore as wave 1, seed 1, full hull (2 after
+# a legacy overrun), with wave_tick = tick, reproducing the original
+# global-tick formation pace for wave 1. Restore validates that the
+# state is actually reachable (see restore_doc); forged snapshots
+# fall back to a fresh run instead of being clamped into play.
 snapshot : Model -> Str
 snapshot = |model| encode_or_crash(
     RocJson.Object([
@@ -768,6 +1144,12 @@ snapshot = |model| encode_or_crash(
         { key: "wave", value: RocJson.Number(model.wave.to_str()) },
         { key: "wave_tick", value: RocJson.Number(model.wave_tick.to_str()) },
         { key: "message", value: RocJson.String(model.message) },
+        { key: "seed", value: RocJson.Number(model.seed.to_str()) },
+        { key: "lives", value: RocJson.Number(model.lives.to_str()) },
+        { key: "wave_start_score", value: RocJson.Number(model.wave_start_score.to_str()) },
+        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+        { key: "shots_fired", value: RocJson.Number(model.shots_fired.to_str()) },
+        { key: "hits", value: RocJson.Number(model.hits.to_str()) },
     ]),
 )
 
@@ -775,86 +1157,192 @@ restore : Str -> Model
 restore = |text|
     match RocJson.decode(text) {
         Err(_) => initial
-        Ok(doc) =>
-            match opt_u64_field(doc, "v") {
-                Err(_) => initial
-                Ok(ver) =>
-                    if ver != 1 {
-                        initial
-                    } else {
-                        tick = match opt_u64_field(doc, "tick") {
-                            Ok(n) => n
-                            Err(_) => 0
-                        }
-                        cannon = match RocJson.as_array(RocJson.get_or_null(doc, "cannon")) {
-                            Ok(items) =>
-                                match List.get(items, 0) {
-                                    Ok(c0) => clamp_i64(parse_i64(c0, 2), 0, board_w - 1)
-                                    Err(_) => 2
-                                }
+        Ok(doc) => restore_doc(doc)
+    }
 
-                            Err(_) => 2
-                        }
-                        heading = if RocJson.get_string_or(doc, "formation_direction", "") == "W" { -1 } else { 1 }
-                        raw_phase = RocJson.get_string_or(doc, "phase", "")
-                        phase = if raw_phase == "wave-clear" or raw_phase == "overrun" { raw_phase } else { "active" }
-                        score = match opt_u64_field(doc, "score") {
-                            Ok(s) => s
-                            Err(_) => 0
-                        }
-                        wave = match opt_u64_field(doc, "wave") {
-                            Ok(w) => if w == 0 { 1 } else if w > 999 { 999 } else { w }
-                            Err(_) => 1
-                        }
-                        wave_tick = match opt_u64_field(doc, "wave_tick") {
-                            Ok(n) => n
-                            Err(_) => tick
-                        }
-                        raw_message = RocJson.get_string_or(doc, "message", "")
-                        message = if raw_message == "" { initial.message } else { raw_message }
-                        enemies = List.fold(RocJson.get_array_or(doc, "targets", []), [], |acc, item|
-                            match parse_piece(item) {
-                                Ok(p) => List.append(acc, p)
-                                Err(_) => acc
-                            })
-                        shots = List.fold(RocJson.get_array_or(doc, "shots", []), [], |acc, item|
-                            match parse_piece(item) {
-                                Ok(p) => List.append(acc, p)
-                                Err(_) => acc
-                            })
-                        pending = List.fold(RocJson.get_array_or(doc, "pending", []), [], |acc, item|
-                            match parse_order(item) {
-                                Ok(o) => List.append(acc, o)
-                                Err(_) => acc
-                            })
-                        folded = List.take_first(
-                            List.keep_if(
-                                List.map(RocJson.get_array_or(doc, "folded", []), |item|
-                                    match RocJson.as_string(item) {
-                                        Ok(s) => s
-                                        Err(_) => ""
-                                    }),
-                                |s| s != "",
-                            ),
-                            folded_limit,
-                        )
-                        {
-                            tick: tick,
-                            cannon: cannon,
-                            enemies: enemies,
-                            heading: heading,
-                            shots: shots,
-                            pending: pending,
-                            score: score,
-                            phase: phase,
-                            outcome: RocJson.get_string_or(doc, "outcome", ""),
-                            folded: folded,
-                            wave: wave,
-                            wave_tick: wave_tick,
-                            message: message,
-                        }
-                    }
-            }
+# Reachable-state validation: a snapshot is only honoured if every
+# field could have arisen from play (or from a legacy snapshot, whose
+# missing additive fields take the defaults below). Anything forged
+# or inconsistent - impossible score, phase/enemy mismatch, duplicate
+# ids or cells, pending orders for the wrong tick, hull/hint/accuracy
+# counts no run could reach - restores as a fresh run, never clamped
+# into a playable advantage.
+restore_doc : RocJson -> Model
+restore_doc = |doc| {
+    ver = required_u64(doc, "v")
+    tick_f = required_u64(doc, "tick")
+    score_f = required_u64(doc, "score")
+    wave_f = field_u64(doc, "wave", 1)
+    wave_tick_f = field_u64(doc, "wave_tick", tick_f.value)
+    seed_f = field_u64(doc, "seed", 1)
+    hints_f = field_u64(doc, "hints", 0)
+    phase = RocJson.get_string_or(doc, "phase", "")
+    lives_f = field_u64(doc, "lives", (if phase == "overrun" { 2 } else { max_lives }))
+    wave_start_f = field_u64(doc, "wave_start_score", cumulative_start_score(wave_f.value))
+    heading_raw = RocJson.get_string_or(doc, "formation_direction", "")
+    heading = if heading_raw == "W" { -1 } else { 1 }
+    cannon_items = RocJson.get_array_or(doc, "cannon", [])
+    cannon_x = match List.get(cannon_items, 0) {
+        Ok(v) => parse_i64(v, 99)
+        Err(_) => 99
+    }
+    cannon_y = match List.get(cannon_items, 1) {
+        Ok(v) => parse_i64(v, 99)
+        Err(_) => 99
+    }
+    enemies_raw = RocJson.get_array_or(doc, "targets", [])
+    enemies = List.fold(enemies_raw, [], |acc, item|
+        match parse_piece(item) {
+            Ok(piece) => List.append(acc, piece)
+            Err(_) => acc
+        })
+    shots_raw = RocJson.get_array_or(doc, "shots", [])
+    shots = List.fold(shots_raw, [], |acc, item|
+        match parse_piece(item) {
+            Ok(piece) => List.append(acc, piece)
+            Err(_) => acc
+        })
+    pending_raw = RocJson.get_array_or(doc, "pending", [])
+    pending = List.fold(pending_raw, [], |acc, item|
+        match parse_order(item) {
+            Ok(order) => List.append(acc, order)
+            Err(_) => acc
+        })
+    folded_raw = RocJson.get_array_or(doc, "folded", [])
+    folded = List.keep_if(
+        List.map(folded_raw, |item|
+            match RocJson.as_string(item) {
+                Ok(text) => text
+                Err(_) => ""
+            }),
+        |text| text != "",
+    )
+    total = enemies_total(wave_f.value)
+    kills = if total >= List.len(enemies) { total - List.len(enemies) } else { 0 }
+    expected_score =
+        if phase == "overrun" {
+            cumulative_start_score(wave_f.value)
+        } else {
+            cumulative_start_score(wave_f.value) + kills * score_per_hit(wave_f.value)
+        }
+    expected_hits = cumulative_enemies_before(wave_f.value) + kills
+    hits_f = field_u64(doc, "hits", expected_hits)
+    shots_fired_f = field_u64(doc, "shots_fired", expected_hits + List.len(shots))
+    raw_message = RocJson.get_string_or(doc, "message", "")
+    message = if raw_message == "" { initial.message } else { raw_message }
+    valid = List.fold(
+        [
+            ver.ok and ver.value == 1,
+            tick_f.ok and score_f.ok and wave_f.ok and wave_tick_f.ok,
+            seed_f.ok and hints_f.ok and lives_f.ok and wave_start_f.ok,
+            hits_f.ok and shots_fired_f.ok,
+            wave_f.value >= 1 and wave_f.value <= 999,
+            wave_tick_f.value <= tick_f.value,
+            tick_f.value >= (if wave_f.value > 0 { wave_f.value - 1 } else { 0 }) + wave_tick_f.value,
+            field_present(doc, "cannon") and List.len(cannon_items) == 2,
+            cannon_x >= 0 and cannon_x < board_w and cannon_y == cannon_row,
+            (heading_raw == "E" or heading_raw == "W"),
+            (phase == "active" or phase == "wave-clear" or phase == "overrun"),
+            field_present(doc, "targets") and field_present(doc, "shots"),
+            field_present(doc, "pending") and field_present(doc, "folded"),
+            List.len(enemies_raw) == List.len(enemies),
+            List.len(shots_raw) == List.len(shots),
+            List.len(pending_raw) == List.len(pending),
+            List.len(folded_raw) == List.len(folded),
+            List.len(enemies) <= total,
+            !has_dup(List.map(enemies, |e| e.id)),
+            !has_dup(List.map(enemies, |e| "${e.x.to_str()},${e.y.to_str()}")),
+            !List.any(enemies, |e| !List.any(wave_ids(wave_f.value), |id| id == e.id)),
+            phase_enemies_ok(phase, enemies),
+            (phase == "active" or wave_tick_f.value >= 1),
+            score_f.value == expected_score,
+            wave_start_f.value == cumulative_start_score(wave_f.value),
+            lives_f.value <= max_lives,
+            (if phase == "overrun" { lives_f.value <= max_lives - 1 } else { lives_f.value >= 1 }),
+            hints_f.value <= hint_limit,
+            hits_f.value >= expected_hits,
+            shots_fired_f.value >= hits_f.value,
+            shots_fired_f.value <= tick_f.value + List.len(shots),
+            List.len(shots) <= 4,
+            !has_dup(List.map(shots, |shot| shot.id)),
+            !has_dup(List.map(shots, |shot| "${shot.x.to_str()},${shot.y.to_str()}")),
+            !List.any(shots, |shot| shot.y >= cannon_row),
+            !List.any(shots, |shot| List.any(enemies, |e| e.x == shot.x and e.y == shot.y)),
+            List.len(pending) <= 1,
+            !List.any(pending, |o| o.for_tick != tick_f.value + 1 or phase != "active" or List.any(folded, |id| id == o.id)),
+            List.len(folded) <= folded_limit,
+            !has_dup(folded),
+        ],
+        Bool.True,
+        |acc, cond| acc and cond,
+    )
+    if valid {
+        {
+            tick: tick_f.value,
+            cannon: cannon_x,
+            enemies: enemies,
+            heading: heading,
+            shots: shots,
+            pending: pending,
+            score: score_f.value,
+            phase: phase,
+            outcome: RocJson.get_string_or(doc, "outcome", ""),
+            folded: folded,
+            wave: wave_f.value,
+            wave_tick: wave_tick_f.value,
+            message: message,
+            seed: seed_f.value,
+            lives: lives_f.value,
+            wave_start_score: wave_start_f.value,
+            hints: hints_f.value,
+            shots_fired: shots_fired_f.value,
+            hits: hits_f.value,
+        }
+    } else {
+        initial
+    }
+}
+
+phase_enemies_ok : Str, List(Piece) -> Bool
+phase_enemies_ok = |phase, enemies|
+    if phase == "active" {
+        !List.is_empty(enemies) and !List.any(enemies, |e| e.y >= cannon_row)
+    } else if phase == "wave-clear" {
+        List.is_empty(enemies)
+    } else {
+        !List.is_empty(enemies) and List.any(enemies, |e| e.y >= cannon_row)
+    }
+
+has_dup : List(Str) -> Bool
+has_dup = |items|
+    List.fold(items, { seen: [], dup: Bool.False }, |acc, item|
+        if List.any(acc.seen, |s| s == item) {
+            { seen: acc.seen, dup: Bool.True }
+        } else {
+            { seen: List.append(acc.seen, item), dup: acc.dup }
+        }).dup
+
+field_present : RocJson, Str -> Bool
+field_present = |doc, key|
+    match RocJson.get(doc, key) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+
+required_u64 : RocJson, Str -> { value : U64, ok : Bool }
+required_u64 = |doc, key|
+    match opt_u64_field(doc, key) {
+        Ok(n) => { value: n, ok: Bool.True }
+        Err(_) => { value: 0, ok: Bool.False }
+    }
+
+# Additive field: absent takes the legacy default, present must parse.
+field_u64 : RocJson, Str, U64 -> { value : U64, ok : Bool }
+field_u64 = |doc, key, fallback|
+    if field_present(doc, key) {
+        required_u64(doc, key)
+    } else {
+        { value: fallback, ok: Bool.True }
     }
 
 # --- helpers ---------------------------------------------------------------
@@ -879,6 +1367,7 @@ order_json = |o| RocJson.Object([
     { key: "fire", value: RocJson.Bool(o.fire) },
 ])
 
+# Strict: out-of-board pieces are forged, not clamped into play.
 parse_piece : RocJson -> Try(Piece, {})
 parse_piece = |item| {
     id = RocJson.get_string_or(item, "id", "")
@@ -888,14 +1377,18 @@ parse_piece = |item| {
         match RocJson.as_array(RocJson.get_or_null(item, "at")) {
             Ok(at) => {
                 x = match List.get(at, 0) {
-                    Ok(v) => clamp_i64(parse_i64(v, 0), 0, board_w - 1)
-                    Err(_) => 0
+                    Ok(v) => parse_i64(v, 99)
+                    Err(_) => 99
                 }
                 y = match List.get(at, 1) {
-                    Ok(v) => clamp_i64(parse_i64(v, 0), 0, board_h - 1)
-                    Err(_) => 0
+                    Ok(v) => parse_i64(v, 99)
+                    Err(_) => 99
                 }
-                Ok({ id: id, x: x, y: y })
+                if List.len(at) == 2 and x >= 0 and x < board_w and y >= 0 and y < board_h {
+                    Ok({ id: id, x: x, y: y })
+                } else {
+                    Err({})
+                }
             }
 
             Err(_) => Err({})
@@ -975,6 +1468,7 @@ o3 = update(o2, 1, "{\"kind\":\"Tick\",\"number\":1,\"event\":\"t1\"}")
 
 expect o1.outcome == "queued"
 expect o2.outcome == "presentation-only" and o2.tick == 0 and o2.score == 0
+expect Str.contains(o2.message, "simulation unchanged")
 expect o3.tick == 1 and o3.score == 10 and o3.outcome == "hit-T-and-clear" and o3.phase == "wave-clear"
 
 o_neg1 = update(init(1), 1, "{\"kind\":\"QueueControls\",\"id\":\"q1\",\"for_tick\":1,\"steer\":1,\"fire\":false}")
@@ -986,6 +1480,9 @@ expect update(o_t1, 1, "{\"kind\":\"Tick\",\"number\":1,\"event\":\"t1-dup\"}").
 expect update(o_t1, 1, "{\"kind\":\"QueueControls\",\"id\":\"q-past\",\"for_tick\":1,\"steer\":0,\"fire\":false}").outcome == "refused-tick"
 expect restore(snapshot(o3)) == o3
 expect restore("<<<malformed>>>") == initial
+expect update(init(1), 0, "right").outcome == "refused" and update(init(1), 0, "right").tick == 0
+expect Str.contains(update(init(1), 1, "{\"kind\":\"Dance\"}").message, "QueueControls")
+expect update(init(1), 1, "").outcome == "refused" and update(init(1), 1, "grade").outcome == "grade"
 
 # Plain words/buttons play the whole game; aliases canonicalise identically.
 expect update(init(1), 1, "LEFT") == update(init(1), 1, "[left]")
@@ -993,61 +1490,186 @@ expect update(init(1), 1, "a") == update(init(1), 1, "Left")
 expect update(init(1), 1, "SHOOT") == update(init(1), 1, "Fire")
 expect update(init(1), 1, "dance").outcome == "refused" and update(init(1), 1, "dance").tick == 0
 expect Str.contains(update(init(1), 1, "dance").message, "Unknown command")
-expect Str.contains(update(init(1), 1, "help").message, "Left/Right move")
+expect Str.contains(update(init(1), 1, "help").message, "blast every T")
 expect Str.contains(update(init(1), 1, "hint").message, "Right")
 expect update(init(1), 1, "next").outcome == "refused-phase"
-expect Str.contains(view(init(1)), "[Left] [Right] [Fire] [Step] [Hint] [Next] [Reset] [Help]")
+expect Str.contains(view(init(1)), "Buttons: [Left] [Right] [Fire] [Left Fire] [Right Fire] [Step] [Hint] [Help]")
 expect Str.contains(view(init(1)), "Goal: blast every T")
+expect Str.contains(view(init(1)), "Danger:")
 expect Str.contains(view(init(1)), "DANGER")
+expect Str.contains(view(init(1)), "Hull 3/3")
+expect !Str.contains(init(1).message, "Right")
 
-# Play to completion, plain words only: clear wave 1, Next into the
-# escalated wave 2 (2 invaders, 20 points a hit), clear it too.
-p1 = update(init(1), 1, "right")
-p2 = update(p1, 1, "fire")
-expect p2.phase == "wave-clear" and p2.score == 10 and p2.tick == 2
-p3 = update(p2, 1, "next")
+# Seed rotates the formation: the memorised opening fails elsewhere,
+# and button labels alone still clear each seed's first wave.
+expect init(2).enemies == [{ id: "T", x: 0, y: 2 }]
+expect init(3).enemies == [{ id: "T", x: 1, y: 2 }]
+expect init(5).enemies == init(1).enemies and init(5).seed == 5
+seed2_clear = update(update(update(init(2), 1, "Left"), 1, "Left"), 1, "Fire")
+expect seed2_clear.phase == "wave-clear" and seed2_clear.score == 10
+expect update(init(3), 1, "[Left Fire]").phase == "wave-clear"
+expect update(init(1), 1, "Right Fire").phase == "wave-clear"
+
+# Hints are scarce, direction-only, and cannot be farmed.
+h1 = update(init(1), 1, "hint")
+h2 = update(h1, 1, "hint")
+h3 = update(h2, 1, "hint")
+h4 = update(h3, 1, "hint")
+expect h3.hints == 3 and h3.tick == 0 and !Str.contains(h1.message, "column")
+expect h4.outcome == "refused-hint" and h4.hints == 3 and h4.tick == 0
+expect !Str.contains(view(h3), "[Hint]")
+expect restore(snapshot(h3)) == h3
+
+# One shot airborne; wall bumps and misses are explained, not silent.
+air1 = update(init(1), 1, "Fire")
+expect update(air1, 1, "Fire").outcome == "refused-airborne" and update(air1, 1, "Fire").tick == 1
+expect Str.contains(view(air1), "Buttons: [Left] [Right] [Step] [Hint] [Help]")
+air2 = update(air1, 1, "Left Fire")
+expect air2.tick == 2 and air2.shots_fired == 1 and Str.contains(air2.message, "Fire blocked")
+bump = update(update(update(init(1), 1, "Left"), 1, "Left"), 1, "Left")
+expect bump.cannon == 0 and bump.tick == 3 and Str.contains(bump.message, "Bumped the wall")
+miss = List.fold([1, 2, 3], update(init(2), 1, "Fire"), |m, _n| update(m, 1, "Step"))
+expect miss.tick == 4 and Str.contains(miss.message, "Shot missed") and miss.phase == "active"
+
+# Play waves 1-2, plain button labels only.
+p1 = update(init(1), 1, "Right")
+p2 = update(p1, 1, "Fire")
+expect p2.phase == "wave-clear" and p2.score == 10 and p2.tick == 2 and p2.lives == 3
+expect Str.contains(view(p2), "Buttons: [Next] [Reset] [Help]") and !Str.contains(view(p2), "[Fire]")
+p3 = update(p2, 1, "Next")
 expect p3.wave == 2 and p3.phase == "active" and List.len(p3.enemies) == 2 and p3.score == 10 and p3.tick == 2
-p4 = update(p3, 1, "fire")
-p5 = update(p4, 1, "step")
+p4 = update(p3, 1, "Fire")
+p5 = update(p4, 1, "Step")
 expect p5.score == 30 and List.len(p5.enemies) == 1
-p6 = update(p5, 1, "left")
-p7 = update(p6, 1, "fire")
-p8 = update(p7, 1, "step")
+p6 = update(p5, 1, "Left")
+p7 = update(p6, 1, "Fire")
+p8 = update(p7, 1, "Step")
 expect p8.phase == "wave-clear" and p8.score == 50 and p8.wave == 2
 p9 = update(p8, 1, "Next")
 expect p9.wave == 3 and List.len(p9.enemies) == 3 and p9.score == 50
 expect Str.contains(records(p9), "\"wave\":3")
+expect Str.contains(records(p9), "\"grade\":")
 expect restore(snapshot(p9)) == p9
-expect update(p9, 1, "reset").wave == 1 and update(p9, 1, "reset").score == 0 and update(p9, 1, "reset").tick == 0
 
-# Combo move+fire clears wave 1 in one tick, like the JSON order did.
-c1 = update(init(1), 1, "right fire")
-expect c1.phase == "wave-clear" and c1.score == 10 and c1.tick == 1
+# Reset preserves setup and lockstep history; folded ids stay folded.
+p_reset = update(p9, 1, "Reset")
+expect p_reset.wave == 1 and p_reset.score == 0 and p_reset.tick == 7 and p_reset.lives == 3 and p_reset.seed == 1
+expect update(p_reset, 1, "{\"kind\":\"Redeliver\",\"ref\":\"pilot-1\"}").outcome == "already-folded"
+seed2_reset = update(update(init(2), 1, "Right"), 1, "Reset")
+expect seed2_reset.seed == 2 and seed2_reset.enemies == init(2).enemies and seed2_reset.tick == 1
 
-# Lose path: idling lets the formation descend onto the cannon row;
-# Next retries the same wave and it can still be won.
-l1 = update(init(1), 1, "step")
-l2 = update(l1, 1, "step")
-l3 = update(l2, 1, "step")
+# A failed wave cannot be farmed: kill one invader, idle into an
+# overrun, and score rolls back to the wave start with hull lost.
+farm = List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30], p5, |m, _n| update(m, 1, "Step"))
+expect farm.phase == "overrun" and farm.score == 10 and farm.lives == 2
+farm_retry = update(farm, 1, "Next")
+expect farm_retry.wave == 2 and farm_retry.score == 10 and List.len(farm_retry.enemies) == 2 and farm_retry.lives == 2
+
+# Win the whole campaign button-only: waves 3, 4 and 5 in sequence.
+w3a = update(p9, 1, "Fire")
+w3b = update(w3a, 1, "Step")
+w3c = update(w3b, 1, "Left")
+w3d = update(w3c, 1, "Fire")
+w3e = update(w3d, 1, "Step")
+w3f = update(w3e, 1, "Right")
+w3g = update(w3f, 1, "Fire")
+w3h = update(w3g, 1, "Step")
+w3i = update(w3h, 1, "Step")
+w3j = update(w3i, 1, "Right")
+w3k = update(w3j, 1, "Fire")
+w3_clear = update(w3k, 1, "Step")
+expect w3_clear.phase == "wave-clear" and w3_clear.wave == 3 and w3_clear.score == 140 and w3_clear.tick == 19
+w4_start = update(w3_clear, 1, "Next")
+w4a = update(w4_start, 1, "Fire")
+w4b = update(w4a, 1, "Step")
+w4c = update(w4b, 1, "Step")
+w4d = update(w4c, 1, "Left Fire")
+w4e = update(w4d, 1, "Step")
+w4f = update(w4e, 1, "Right")
+w4g = update(w4f, 1, "Step")
+w4h = update(w4g, 1, "Fire")
+w4i = update(w4h, 1, "Step")
+w4j = update(w4i, 1, "Left")
+w4k = update(w4j, 1, "Left")
+w4_clear = update(w4k, 1, "Fire")
+expect w4_clear.phase == "wave-clear" and w4_clear.wave == 4 and w4_clear.score == 300 and w4_clear.tick == 31
+w5_start = update(w4_clear, 1, "Next")
+expect List.len(w5_start.enemies) == 4 and w5_start.lives == 3
+w5a = update(w5_start, 1, "Fire")
+w5b = update(w5a, 1, "Step")
+w5c = update(w5b, 1, "Left")
+w5d = update(w5c, 1, "Left")
+w5e = update(w5d, 1, "Fire")
+w5f = update(w5e, 1, "Right")
+w5g = update(w5f, 1, "Fire")
+w5h = update(w5g, 1, "Step")
+w5i = update(w5h, 1, "Left Fire")
+w5j = update(w5i, 1, "Right Fire")
+victory = update(w5j, 1, "Right Fire")
+expect victory.phase == "wave-clear" and victory.wave == 5 and victory.score == 500 and victory.tick == 42
+expect Str.contains(victory.message, "VICTORY") and Str.contains(victory.message, "grade S")
+expect Str.contains(view(victory), "Buttons: [Next] [Reset] [Help]")
+expect Str.contains(records(victory), "\"victory\":true")
+expect restore(snapshot(victory)) == victory
+endless = update(victory, 1, "Next")
+expect endless.wave == 6 and List.len(endless.enemies) == 5 and endless.score == 500 and endless.phase == "active"
+expect formation_move_every(7) == 2 and enemies_total(9) == 6 and score_per_hit(9) == 90
+
+# Lose the whole run: three overruns exhaust hull, Next is refused,
+# Reset (same setup, tick preserved) makes it winnable again.
+l1 = update(init(1), 1, "Step")
+l2 = update(l1, 1, "Step")
+l3 = update(l2, 1, "Step")
 expect Str.contains(view(l3), "DANGER: descent next tick")
-l4 = update(l3, 1, "step")
-expect l4.phase == "overrun" and l4.score == 0 and l4.tick == 4
+l4 = update(l3, 1, "Step")
+expect l4.phase == "overrun" and l4.score == 0 and l4.tick == 4 and l4.lives == 2
 expect Str.contains(view(l4), "you lose")
-l5 = update(l4, 1, "next")
-expect l5.wave == 1 and l5.phase == "active" and List.len(l5.enemies) == 1 and l5.tick == 4
-l6 = update(update(l5, 1, "right"), 1, "fire")
-expect l6.phase == "wave-clear" and l6.score == 10
+l5 = update(l4, 1, "Next")
+expect l5.wave == 1 and l5.phase == "active" and List.len(l5.enemies) == 1 and l5.tick == 4 and l5.lives == 2
+l6 = List.fold([1, 2, 3, 4], l5, |m, _n| update(m, 1, "Step"))
+expect l6.phase == "overrun" and l6.lives == 1 and l6.tick == 8
+l7 = update(l6, 1, "Next")
+game_over = List.fold([1, 2, 3, 4], l7, |m, _n| update(m, 1, "Step"))
+expect game_over.phase == "overrun" and game_over.lives == 0 and game_over.outcome == "game-over" and game_over.tick == 12
+expect Str.contains(game_over.message, "GAME OVER") and Str.contains(game_over.message, "grade")
+expect Str.contains(view(game_over), "Buttons: [Reset] [Help]") and !Str.contains(view(game_over), "[Next]")
+expect update(game_over, 1, "Next").outcome == "refused-phase"
+expect restore(snapshot(game_over)) == game_over
+l_reset = update(game_over, 1, "Reset")
+expect l_reset.lives == 3 and l_reset.wave == 1 and l_reset.tick == 12 and l_reset.phase == "active"
+l_win = update(update(l_reset, 1, "Right"), 1, "Fire")
+expect l_win.phase == "wave-clear" and l_win.score == 10
+
+# A descending invader swaps cells with a climbing shot: that hits
+# instead of tunnelling through into an overrun.
+swap_save = update(l3, 1, "Right Fire")
+expect swap_save.phase == "wave-clear" and swap_save.score == 10 and swap_save.lives == 3
 
 # Plain actions respect a JSON-queued order instead of stealing its tick;
 # Step then runs that queued order. Folded pilot ids stay idempotent.
 q1 = update(init(1), 1, "{\"kind\":\"QueueControls\",\"id\":\"q1\",\"for_tick\":1,\"steer\":1,\"fire\":false}")
 expect update(q1, 1, "left").outcome == "refused-occupied" and update(q1, 1, "left").tick == 0
+expect Str.contains(view(q1), "Buttons: [Step] [Help]")
 expect update(q1, 1, "step").cannon == 3
 expect update(p1, 1, "{\"kind\":\"Redeliver\",\"ref\":\"pilot-1\"}").outcome == "already-folded"
 
 # JSON NewWave after a clear now escalates instead of replaying wave 1.
 expect update(o3, 1, "{\"kind\":\"NewWave\"}").wave == 2
 
-# Legacy v1 snapshot (no wave/wave_tick/message keys) still restores.
+# Legacy v1 snapshots (no additive keys) still restore, including one
+# with a shot in flight.
 legacy = restore("{\"v\":1,\"tick\":2,\"cannon\":[3,3],\"targets\":[{\"id\":\"T\",\"at\":[3,2]}],\"formation_direction\":\"E\",\"shots\":[],\"pending\":[],\"score\":0,\"phase\":\"active\",\"outcome\":\"advanced\",\"folded\":[\"q1\"]}")
 expect legacy.wave == 1 and legacy.wave_tick == 2 and legacy.tick == 2 and legacy.cannon == 3
+expect legacy.seed == 1 and legacy.lives == 3 and legacy.hints == 0
+legacy_shot = restore("{\"v\":1,\"tick\":1,\"cannon\":[2,3],\"targets\":[{\"id\":\"T\",\"at\":[3,2]}],\"formation_direction\":\"E\",\"shots\":[{\"id\":\"q1\",\"at\":[2,2]}],\"pending\":[],\"score\":0,\"phase\":\"active\",\"outcome\":\"advanced\",\"folded\":[\"q1\"]}")
+expect legacy_shot.shots_fired == 1 and List.len(legacy_shot.shots) == 1 and legacy_shot.phase == "active"
+
+# Forged snapshots are rejected whole, never clamped into an advantage.
+expect restore("{\"v\":1,\"tick\":2,\"cannon\":[3,3],\"targets\":[{\"id\":\"T\",\"at\":[3,2]}],\"formation_direction\":\"E\",\"shots\":[],\"pending\":[],\"score\":999,\"phase\":\"active\",\"outcome\":\"advanced\",\"folded\":[\"q1\"]}") == initial
+expect restore("{\"v\":1,\"tick\":2,\"cannon\":[3,3],\"targets\":[{\"id\":\"T\",\"at\":[3,2]}],\"formation_direction\":\"E\",\"shots\":[],\"pending\":[],\"score\":10,\"phase\":\"wave-clear\",\"outcome\":\"clear\",\"folded\":[\"q1\"]}") == initial
+expect restore("{\"v\":1,\"tick\":2,\"cannon\":[3,3],\"targets\":[{\"id\":\"T\",\"at\":[3,3]}],\"formation_direction\":\"E\",\"shots\":[],\"pending\":[],\"score\":0,\"phase\":\"active\",\"outcome\":\"advanced\",\"folded\":[\"q1\"]}") == initial
+expect restore("{\"v\":1,\"tick\":2,\"cannon\":[9,3],\"targets\":[{\"id\":\"T\",\"at\":[3,2]}],\"formation_direction\":\"E\",\"shots\":[],\"pending\":[],\"score\":0,\"phase\":\"active\",\"outcome\":\"advanced\",\"folded\":[\"q1\"]}") == initial
+expect restore("{\"v\":1,\"tick\":2,\"cannon\":[3,3],\"targets\":[{\"id\":\"T\",\"at\":[3,2]}],\"formation_direction\":\"E\",\"shots\":[],\"pending\":[],\"score\":0,\"phase\":\"active\",\"outcome\":\"advanced\",\"folded\":[\"q1\",\"q1\"]}") == initial
+expect restore("{\"v\":1,\"tick\":2,\"cannon\":[3,3],\"targets\":[{\"id\":\"T\",\"at\":[3,2]}],\"formation_direction\":\"E\",\"shots\":[],\"pending\":[{\"id\":\"q2\",\"for_tick\":99,\"steer\":0,\"fire\":false}],\"score\":0,\"phase\":\"active\",\"outcome\":\"advanced\",\"folded\":[\"q1\"]}") == initial
+expect restore("{\"v\":1,\"tick\":2,\"cannon\":[3,3],\"targets\":[{\"id\":\"z\",\"at\":[3,2]}],\"formation_direction\":\"E\",\"shots\":[],\"pending\":[],\"score\":0,\"phase\":\"active\",\"outcome\":\"advanced\",\"folded\":[\"q1\"],\"lives\":9}") == initial
+expect restore("{\"v\":1,\"tick\":2,\"cannon\":[3,3],\"targets\":[{\"id\":\"T\",\"at\":[3,2]}],\"formation_direction\":\"E\",\"shots\":[],\"pending\":[],\"score\":0,\"phase\":\"active\",\"outcome\":\"advanced\",\"folded\":[\"q1\"],\"hints\":4}") == initial
