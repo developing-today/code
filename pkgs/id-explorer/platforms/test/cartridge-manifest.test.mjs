@@ -94,4 +94,15 @@ test("validateCartridgeManifest rejects non-object quirks, dangerous keys, non-h
     validateCartridgeManifest({ ...base, releaseDate: "2026-02-30" }, wasm4).ok,
     false
   );
+
+  const nestedProtoQuirks = JSON.parse(`{"nested":{"__proto__":{"polluted":"yes"}}}`);
+  const nestedRes = validateCartridgeManifest({ ...base, quirks: nestedProtoQuirks }, wasm4);
+  assert.equal(nestedRes.ok, false);
+  assert.ok(nestedRes.errors.some((e) => e.includes("__proto__")));
+
+  const circularQuirks = { note: "loop" };
+  circularQuirks.self = circularQuirks;
+  const circRes = validateCartridgeManifest({ ...base, quirks: circularQuirks }, wasm4);
+  assert.equal(circRes.ok, false);
+  assert.ok(circRes.errors.some((e) => e.includes("circular reference")));
 });

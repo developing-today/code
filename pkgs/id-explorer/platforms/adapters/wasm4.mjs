@@ -222,7 +222,10 @@ function readUtf8Name(bytes, state, end, decoder) {
  * Runs BEFORE WebAssembly.Module compilation to fail closed on disallowed
  * imports, oversized memory, guest-defined memory, start sections, or corruption.
  */
-export function validateWasm4Binary(input, { maxRomBytes = MAX_ROM_BYTES } = {}) {
+export function validateWasm4Binary(
+  input,
+  { maxRomBytes = MAX_ROM_BYTES, profileId = BUILTIN_SYSTEMS[0].profileId } = {}
+) {
   let bytes;
   if (input instanceof Uint8Array) {
     bytes = input;
@@ -399,7 +402,7 @@ export function validateWasm4Binary(input, { maxRomBytes = MAX_ROM_BYTES } = {})
 
   return {
     ok: true,
-    profileId: "default",
+    profileId,
     digest: sha256Hex(bytes),
     sizeBytes: bytes.length,
     hasMemoryImport,
@@ -803,7 +806,10 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
 
   function compileAndInstantiate(bytes, { preserveDisk = false } = {}) {
     const startMs = performance.now();
-    const validation = validateWasm4Binary(bytes, { maxRomBytes: descriptor.limits.maxRomBytes });
+    const validation = validateWasm4Binary(bytes, {
+      maxRomBytes: descriptor.limits.maxRomBytes,
+      profileId: descriptor.profileId,
+    });
     if (!validation.ok) {
       lastErrorCode = validation.code;
       return validation;
@@ -904,7 +910,7 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
     paused = false;
     lastErrorCode = null;
     loadMs = performance.now() - startMs;
-    return { ok: true, digest: loadedSha256, sizeBytes: bytes.length };
+    return { ok: true, digest: loadedSha256, sizeBytes: validation.sizeBytes };
   }
 
   function executeOneFrame() {
@@ -962,7 +968,11 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
 
   return Object.freeze({
     describe: () => descriptor,
-    validate: (bytes) => validateWasm4Binary(bytes, { maxRomBytes: descriptor.limits.maxRomBytes }),
+    validate: (bytes) =>
+      validateWasm4Binary(bytes, {
+        maxRomBytes: descriptor.limits.maxRomBytes,
+        profileId: descriptor.profileId,
+      }),
     load(bytes, meta = {}) {
       const res = compileAndInstantiate(bytes, { preserveDisk: false });
       if (res.ok) {

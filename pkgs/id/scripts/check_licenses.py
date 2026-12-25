@@ -38,6 +38,7 @@ import re
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_NOTICES_DIR = REPO_ROOT / "pkgs" / "id-explorer" / "platforms" / "notices"
@@ -93,6 +94,7 @@ FORBIDDEN_FAMILY_PATTERNS = (
 )
 
 TOKEN_RE = re.compile(r"\(|\)|[^\s()]+")
+CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
 class PolicyError(ValueError):
@@ -210,7 +212,12 @@ def resolve_license_text(entry: dict[str, Any], label: str, repo_root: Path) -> 
             raise PolicyError(f"{label}: licenseFile {rel_file!r} escapes repo root") from exc
         if not candidate.is_file():
             raise PolicyError(f"{label}: licenseFile {rel_file!r} does not exist")
-        file_text = candidate.read_text(encoding="utf-8").strip()
+        try:
+            file_text = candidate.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError) as exc:
+            raise PolicyError(
+                f"{label}: failed to read licenseFile {rel_file!r} ({exc})"
+            ) from exc
         if not file_text:
             raise PolicyError(f"{label}: licenseFile {rel_file!r} is empty")
 
@@ -244,6 +251,19 @@ def validate_notice(
     for str_field in ("systemId", "component", "upstreamUrl", "revision", "attribution", "evidence"):
         if not _is_nonempty_str(entry[str_field]):
             raise PolicyError(f"{label}: field {str_field!r} must be a non-empty string")
+
+    for header_field in ("systemId", "component", "spdx", "attribution"):
+        val = entry.get(header_field)
+        if isinstance(val, str) and CONTROL_CHAR_RE.search(val):
+            raise PolicyError(
+                f"{label}: field {header_field!r} must not contain newlines or control characters"
+            )
+
+    parsed_url = urlparse(entry["upstreamUrl"].strip())
+    if parsed_url.scheme not in ("http", "https") or not parsed_url.netloc:
+        raise PolicyError(
+            f"{label}: field 'upstreamUrl' must be a valid http:// or https:// URL"
+        )
 
     if entry["commercialUse"] is not True:
         raise PolicyError(f"{label}: commercialUse must be strictly true")
@@ -321,6 +341,9 @@ def validate_notice(
         "correspondingSourceNote": entry.get("correspondingSourceNote", "").strip()
         if isinstance(entry.get("correspondingSourceNote"), str)
         else "",
+        "shareAlikeNote": entry.get("shareAlikeNote", "").strip()
+        if isinstance(entry.get("shareAlikeNote"), str)
+        else "",
         "licenseText": license_text,
     }
 
@@ -345,7 +368,7 @@ def load_and_validate_notices(
         label = path.name
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             errors.append(f"{label}: failed to parse JSON ({exc})")
             continue
         try:
@@ -405,6 +428,8 @@ def render_third_party_notices(records: list[dict[str, Any]]) -> str:
             lines.append(
                 f"- **Corresponding source note:** {rec['correspondingSourceNote']}"
             )
+        if rec.get("shareAlikeNote"):
+            lines.append(f"- **Share-alike note:** {rec['shareAlikeNote']}")
         fence = _markdown_fence(rec["licenseText"])
         lines.extend(
             [

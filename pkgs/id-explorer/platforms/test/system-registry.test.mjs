@@ -77,6 +77,13 @@ test("validateSystemDescriptor rejects non-kebab ids, bad routes, enums, and lim
     sampleDescriptor({ limits: { ...BUILTIN_SYSTEMS[0].limits, maxRomBytes: 0 } })
   );
   assert.equal(badLimit.ok, false);
+
+  const badUrl = validateSystemDescriptor(
+    sampleDescriptor({
+      license: { ...BUILTIN_SYSTEMS[0].license, upstreamUrl: "javascript:alert(1)" },
+    })
+  );
+  assert.equal(badUrl.ok, false);
 });
 
 test("SPDX policy rejects NC, GPL, LGPL, AGPL, SSPL, BUSL, and compound leaks (oracle: #31678 C3)", () => {

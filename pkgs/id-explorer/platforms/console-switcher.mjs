@@ -8,6 +8,7 @@ import { assertAdapterContract } from "./adapter-contract.mjs";
 import { createMemorySaveStore } from "./save-envelope.mjs";
 
 const KEBAB_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const SHA256_RE = /^[0-9a-f]{64}$/;
 const SHA256_PREFIX_RE = /^[0-9a-f]{8,64}$/;
 
 /**
@@ -209,10 +210,26 @@ export function createConsoleSwitcher({
       }
 
       const nextAdapter = factory(targetSys);
+      if (activeAdapter && nextAdapter === activeAdapter) {
+        return {
+          ok: false,
+          code: "reused_adapter_instance",
+          reason: "adapterFactory must return a distinct staging adapter instance for atomic switching",
+        };
+      }
       assertAdapterContract(nextAdapter);
 
       // Validate target ROM BEFORE touching or ejecting the active console.
-      const validation = nextAdapter.validate(romBytes);
+      let validation;
+      try {
+        validation = nextAdapter.validate(romBytes);
+      } catch (err) {
+        return {
+          ok: false,
+          code: "validate_threw",
+          reason: err instanceof Error ? err.message : "adapter threw during validate()",
+        };
+      }
       if (!validation || !validation.ok) {
         return {
           ok: false,
@@ -229,6 +246,12 @@ export function createConsoleSwitcher({
             reason: `ROM digest '${String(validation.digest)}' does not match manifest '${targetCart.sha256}'`,
           };
         }
+      } else if (typeof validation.digest !== "string" || !SHA256_RE.test(validation.digest)) {
+        return {
+          ok: false,
+          code: "invalid_digest",
+          reason: `ROM digest '${String(validation.digest)}' must be 64 lowercase hex chars`,
+        };
       }
 
       // Load new ROM on nextAdapter BEFORE saving/pausing/ejecting activeAdapter.
@@ -288,14 +311,22 @@ export function createConsoleSwitcher({
     },
     saveActive: () => saveCurrentIfActive(),
     ejectActive() {
-      saveCurrentIfActive();
-      if (activeAdapter) {
-        activeAdapter.pause();
-        activeAdapter.eject();
+      if (!activeAdapter) {
+        activeSystem = null;
+        activeCart = null;
+        return { ok: true, ejected: false };
       }
+      const saveRes = saveCurrentIfActive();
+      activeAdapter.pause();
+      activeAdapter.eject();
       activeAdapter = null;
       activeSystem = null;
       activeCart = null;
+      return {
+        ok: true,
+        ejected: true,
+        ...(saveRes.ok ? {} : { saveError: { code: saveRes.code, reason: saveRes.reason } }),
+      };
     },
   });
 }

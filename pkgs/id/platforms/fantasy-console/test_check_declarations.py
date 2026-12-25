@@ -168,6 +168,40 @@ class = "ecs-frame-locked"
             MOD.profile_gaps(profile, float_hz),
         )
 
+    def test_check_format_and_profile_gaps_reject_bool_float_and_string_values(self):
+        # Oracle: strict is_int() checks reject format_version=True, audio.channels=4.0,
+        # and storage.bytes="bad" without raising TypeError.
+        profile = MOD.load("minimal-profile.toml")
+        decl = MOD.load("wasm4.toml")
+        decl["format_version"] = True
+        MOD.failures.clear()
+        MOD.check_format(decl, "bool-fmt")
+        self.assertTrue(any("format_version must be 1" in e for e in MOD.failures))
+
+        float_ch = MOD.load("wasm4.toml")
+        float_ch["components"]["audio"]["channels"] = 4.0
+        self.assertIn(
+            "no tone synth with the profile's channel count",
+            MOD.profile_gaps(profile, float_ch),
+        )
+
+        str_storage = MOD.load("wasm4.toml")
+        str_storage["components"]["storage"]["bytes"] = "bad"
+        gaps = MOD.profile_gaps(profile, str_storage)
+        self.assertIn("save slot missing or larger than the bound", gaps)
+        self.assertIn("memory or storage bytes invalid", gaps)
+
+    def test_import_extractor_ignores_hash_inside_quotes_before_triple_quote(self):
+        # Oracle: '#' inside a quoted string must not strip the opening '"""'
+        # on the same line, so subsequent multiline string content is ignored.
+        sample = (
+            'x = "#" ++ """\n'
+            "import io.Stdout\n"
+            '"""\n'
+            "import real.Mod\n"
+        )
+        self.assertEqual(MOD.extract_roc_imports(sample), ["real.Mod"])
+
 
 if __name__ == "__main__":
     unittest.main()

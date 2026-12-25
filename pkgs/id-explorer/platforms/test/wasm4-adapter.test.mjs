@@ -273,7 +273,9 @@ test("Contract #3 validate() returns profileId/digest and getDiagnostics() inclu
   const adapter = createWasm4Adapter();
   const v = adapter.validate(beaconBytes);
   assert.equal(v.ok, true);
-  assert.equal(v.profileId, "default");
+  assert.equal(v.profileId, adapter.describe().profileId);
+  assert.equal(v.profileId, adapter.getDiagnostics().profileId);
+  assert.equal(v.profileId, "wasm4-v1");
   assert.equal(v.digest, crypto.createHash("sha256").update(beaconBytes).digest("hex"));
   assert.equal(v.sizeBytes, beaconBytes.length);
 
@@ -477,4 +479,21 @@ test("restore() rejects invalid frameCount and non-boolean paused atomically (or
   // Prior live frameCount remained untouched.
   assert.equal(adapter.getDiagnostics().frameCount, 1);
   assert.equal(adapter.getDiagnostics().paused, false);
+});
+
+test("validate() and load() accept ArrayBuffer input with exact sizeBytes and profileId (oracle: Contract #3 binary input parity)", () => {
+  const buf = beaconBytes.buffer.slice(
+    beaconBytes.byteOffset,
+    beaconBytes.byteOffset + beaconBytes.byteLength
+  );
+  const adapter = createWasm4Adapter();
+  const v = adapter.validate(buf);
+  assert.equal(v.ok, true);
+  assert.equal(v.profileId, "wasm4-v1");
+  assert.equal(v.sizeBytes, beaconBytes.byteLength);
+
+  const loadRes = adapter.load(buf, { cartId: "wasm4/beacon" });
+  assert.equal(loadRes.ok, true);
+  assert.equal(loadRes.sizeBytes, beaconBytes.byteLength);
+  assert.equal(adapter.getDiagnostics().profileId, "wasm4-v1");
 });

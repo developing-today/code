@@ -76,14 +76,41 @@ def extract_roc_imports(game_src):
             m = re.match(r"^\s*import\s+([\w.-]+)", line)
             if m:
                 imports.add(m.group(1))
-        scan = line if in_triple else line.split("#", 1)[0]
-        if scan.count('"""') % 2 == 1:
-            in_triple = not in_triple
+        i = 0
+        in_string = False
+        n = len(line)
+        while i < n:
+            if in_triple:
+                if line.startswith('"""', i):
+                    in_triple = False
+                    i += 3
+                    continue
+                i += 1
+            elif in_string:
+                if line[i] == "\\":
+                    i += 2
+                    continue
+                if line[i] == '"':
+                    in_string = False
+                i += 1
+            else:
+                if line[i] == "#":
+                    break
+                if line.startswith('"""', i):
+                    in_triple = True
+                    i += 3
+                    continue
+                if line[i] == '"':
+                    in_string = True
+                    i += 1
+                    continue
+                i += 1
     return sorted(imports)
 
 
 def check_format(decl, label):
-    check(decl.get("format_version") == 1, f"{label}: format_version must be 1")
+    fmt = decl.get("format_version")
+    check(is_int(fmt) and fmt == 1, f"{label}: format_version must be 1")
     check(decl.get("kind") == "platform", f"{label}: kind must be 'platform'")
     check(
         decl.get("provenance") == "host-attested-catalogue",
@@ -238,20 +265,23 @@ def profile_gaps(profile, decl):
     ):
         gaps.append("gamepads outside the bounds")
     audio = comps.get("audio", {})
-    if audio.get("kind") != "tone" or audio.get("channels") != b["tone_channels"]:
+    channels = audio.get("channels")
+    if audio.get("kind") != "tone" or not (is_int(channels) and channels == b["tone_channels"]):
         gaps.append("no tone synth with the profile's channel count")
     store = comps.get("storage", {})
-    if (
-        store.get("kind") != "disk"
-        or store.get("bytes", b["save_slot_max_bytes"] + 1) > b["save_slot_max_bytes"]
+    store_bytes = store.get("bytes")
+    if store.get("kind") != "disk" or not (
+        is_int(store_bytes) and 0 <= store_bytes <= b["save_slot_max_bytes"]
     ):
         gaps.append("save slot missing or larger than the bound")
     mem_bytes = comps.get("memory", {}).get("bytes", 0)
-    store_bytes = store.get("bytes", 0)
-    if not (is_int(mem_bytes) and is_int(store_bytes) and mem_bytes >= 0 and store_bytes >= 0):
+    mem_store_bytes = store.get("bytes", 0)
+    if not (
+        is_int(mem_bytes) and is_int(mem_store_bytes) and mem_bytes >= 0 and mem_store_bytes >= 0
+    ):
         gaps.append("memory or storage bytes invalid")
     else:
-        state_bytes = mem_bytes + store_bytes
+        state_bytes = mem_bytes + mem_store_bytes
         if state_bytes > profile["snapshot"]["max_bytes"]:
             gaps.append(f"machine state of {state_bytes} bytes exceeds one snapshot")
     return gaps

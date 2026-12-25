@@ -112,6 +112,7 @@ export function checkSpdxPolicy(spdx) {
 
 export function deepFreeze(value) {
   if (value === null || typeof value !== "object") return value;
+  if (ArrayBuffer.isView(value)) return value;
   if (Object.isFrozen(value)) return value;
   for (const key of Object.keys(value)) {
     deepFreeze(value[key]);
@@ -225,6 +226,16 @@ export function validateSystemDescriptor(descriptor) {
     if (!spdxRes.ok) errors.push(`license.${spdxRes.reason}`);
     if (!isNonEmptyString(lic.upstreamUrl)) {
       errors.push("license.upstreamUrl must be a non-empty string");
+    } else {
+      let parsedUrl = null;
+      try {
+        parsedUrl = new URL(lic.upstreamUrl);
+      } catch {
+        parsedUrl = null;
+      }
+      if (!parsedUrl || (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:")) {
+        errors.push("license.upstreamUrl must be a valid http:// or https:// URL");
+      }
     }
     if (!isNonEmptyString(lic.revision)) {
       errors.push("license.revision must be a non-empty string");

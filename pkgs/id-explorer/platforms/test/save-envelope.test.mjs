@@ -170,3 +170,48 @@ test("save-envelope accepts non-circular DAG payloads, validates maxEntries, and
   assert.throws(() => createMemorySaveStore({ maxEntries: -5 }), RangeError);
   assert.throws(() => createMemorySaveStore({ maxEntries: 1.5 }), RangeError);
 });
+
+test("save-envelope handles depth-25 DAG payloads fast without hanging and supports Uint8Array payloads (oracle: bounded DAG traversal and typed-array safety)", () => {
+  let dag = { leaf: 1 };
+  for (let i = 0; i < 25; i++) {
+    dag = { a: dag, b: dag };
+  }
+  const t0 = performance.now();
+  assert.throws(
+    () =>
+      createSaveEnvelope({
+        systemId: "wasm4",
+        profileId: "wasm4-v1",
+        cartId: "wasm4/dag-bomb",
+        sha256: SHA_A,
+        stateVersion: 1,
+        payload: dag,
+      }),
+    RangeError
+  );
+  const validateRes = validateSaveEnvelope({
+    schema: SAVE_SCHEMA,
+    systemId: "wasm4",
+    profileId: "wasm4-v1",
+    cartId: "wasm4/dag-bomb",
+    sha256: SHA_A,
+    stateVersion: 1,
+    payload: dag,
+  });
+  const elapsedMs = performance.now() - t0;
+  assert.equal(validateRes.ok, false);
+  assert.equal(validateRes.code, "payload_too_complex");
+  assert.ok(elapsedMs < 100, `depth-25 DAG took too long: ${elapsedMs}ms`);
+
+  const rawBytes = new Uint8Array([1, 2, 3, 4]);
+  const env = createSaveEnvelope({
+    systemId: "wasm4",
+    profileId: "wasm4-v1",
+    cartId: "wasm4/bytes",
+    sha256: SHA_A,
+    stateVersion: 1,
+    payload: { disk: rawBytes },
+  });
+  assert.deepEqual(Array.from(env.payload.disk), [1, 2, 3, 4]);
+  assert.notEqual(env.payload.disk, rawBytes);
+});

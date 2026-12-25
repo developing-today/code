@@ -12,38 +12,58 @@ const KEBAB_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
-function assertNoDangerousKeys(value, seen = new Set()) {
+const MAX_CLONE_NODES = 10_000;
+
+function assertNoDangerousKeys(value, activeStack = new Set(), safeVisited = new Set()) {
   if (value === null || typeof value !== "object") return { ok: true };
-  if (seen.has(value)) return { ok: false, code: "circular_payload", reason: "payload contains circular reference" };
-  seen.add(value);
+  if (activeStack.has(value)) {
+    return { ok: false, code: "circular_payload", reason: "payload contains circular reference" };
+  }
+  if (safeVisited.has(value)) return { ok: true };
+  activeStack.add(value);
   try {
+    if (ArrayBuffer.isView(value)) {
+      for (const key of DANGEROUS_KEYS) {
+        if (Object.prototype.hasOwnProperty.call(value, key)) {
+          return { ok: false, code: "forbidden_key", reason: `forbidden key '${key}' in save envelope` };
+        }
+      }
+      safeVisited.add(value);
+      return { ok: true };
+    }
     if (Array.isArray(value)) {
       for (const item of value) {
-        const res = assertNoDangerousKeys(item, seen);
+        const res = assertNoDangerousKeys(item, activeStack, safeVisited);
         if (!res.ok) return res;
       }
+      safeVisited.add(value);
       return { ok: true };
     }
     for (const key of Object.getOwnPropertyNames(value)) {
       if (DANGEROUS_KEYS.has(key)) {
         return { ok: false, code: "forbidden_key", reason: `forbidden key '${key}' in save envelope` };
       }
-      const res = assertNoDangerousKeys(value[key], seen);
+      const res = assertNoDangerousKeys(value[key], activeStack, safeVisited);
       if (!res.ok) return res;
     }
+    safeVisited.add(value);
     return { ok: true };
   } finally {
-    seen.delete(value);
+    activeStack.delete(value);
   }
 }
 
-function safeClone(value) {
+function safeClone(value, state = { count: 0 }) {
   if (value === null || typeof value !== "object") return value;
+  state.count += 1;
+  if (state.count > MAX_CLONE_NODES) {
+    throw new RangeError(`payload exceeds max clone nodes (${MAX_CLONE_NODES})`);
+  }
   if (value instanceof Uint8Array) return new Uint8Array(value);
-  if (Array.isArray(value)) return value.map(safeClone);
+  if (Array.isArray(value)) return value.map((item) => safeClone(item, state));
   const out = {};
   for (const key of Object.keys(value)) {
-    out[key] = safeClone(value[key]);
+    out[key] = safeClone(value[key], state);
   }
   return out;
 }
@@ -171,7 +191,14 @@ export function validateSaveEnvelope(blob, expected = {}) {
     };
   }
 
-  return { ok: true, value: deepFreeze(safeClone(blob)) };
+  try {
+    return { ok: true, value: deepFreeze(safeClone(blob)) };
+  } catch (err) {
+    if (err instanceof RangeError) {
+      return { ok: false, code: "payload_too_complex", reason: err.message };
+    }
+    throw err;
+  }
 }
 
 /**

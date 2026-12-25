@@ -334,6 +334,44 @@ class CheckLicensesTests(unittest.TestCase):
         rendered = MOD.render_third_party_notices([rec])
         self.assertIn("````text\nHeader\n```\ninside\n```\nFooter\n````", rendered)
 
+    def test_share_alike_note_is_rendered(self):
+        # Oracle: shareAlikeNote provided on a CC-BY-SA / dual notice must appear
+        # verbatim in rendered THIRD_PARTY_NOTICES.md.
+        rec = MOD.validate_notice(
+            valid_notice(
+                spdx="MPL-2.0 AND CC-BY-SA-4.0",
+                copyleftFamily="weak-mpl2",
+                sourceOfferUrl="https://example.org/source.tar.gz",
+                shareAlikeNote="Icon set adaptations remain under CC-BY-SA-4.0.",
+            ),
+            "dual-sa-note.json",
+        )
+        rendered = MOD.render_third_party_notices([rec])
+        self.assertIn(
+            "- **Share-alike note:** Icon set adaptations remain under CC-BY-SA-4.0.",
+            rendered,
+        )
+
+    def test_binary_license_file_raises_policy_error(self):
+        # Oracle: non-UTF-8 licenseFile must convert UnicodeDecodeError into PolicyError.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "LICENSE.bin").write_bytes(b"\xff\xfe\x00\x80")
+            doc = valid_notice(licenseFile="LICENSE.bin")
+            del doc["licenseText"]
+            with self.assertRaises(MOD.PolicyError):
+                MOD.validate_notice(doc, "binary.json", repo_root=root)
+
+    def test_upstream_url_scheme_and_header_newline_injection_rejected(self):
+        # Oracle: upstreamUrl must be http/https and single-line header fields
+        # must reject newlines/control characters to prevent Markdown injection.
+        for bad_url in ("javascript:alert(1)", "ftp://example.org/file", "not-a-url"):
+            with self.assertRaises(MOD.PolicyError, msg=f"should reject {bad_url}"):
+                MOD.validate_notice(valid_notice(upstreamUrl=bad_url), "badurl.json")
+        for field in ("systemId", "component", "spdx", "attribution"):
+            with self.assertRaises(MOD.PolicyError, msg=f"should reject newline in {field}"):
+                MOD.validate_notice(valid_notice(**{field: "safe\n## Injected"}), "inject.json")
+
 
 if __name__ == "__main__":
     unittest.main()

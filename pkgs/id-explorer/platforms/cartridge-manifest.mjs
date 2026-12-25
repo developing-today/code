@@ -39,6 +39,33 @@ function hasDangerousOwnKey(obj) {
   return Object.getOwnPropertyNames(obj).some((k) => DANGEROUS_KEYS.has(k));
 }
 
+function checkNestedObject(value, activeStack = new Set(), safeVisited = new Set()) {
+  if (value === null || typeof value !== "object") return null;
+  if (activeStack.has(value)) return "circular reference";
+  if (safeVisited.has(value)) return null;
+  activeStack.add(value);
+  try {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const err = checkNestedObject(item, activeStack, safeVisited);
+        if (err) return err;
+      }
+    } else {
+      for (const key of Object.getOwnPropertyNames(value)) {
+        if (DANGEROUS_KEYS.has(key)) {
+          return `forbidden key (${key})`;
+        }
+        const err = checkNestedObject(value[key], activeStack, safeVisited);
+        if (err) return err;
+      }
+    }
+    safeVisited.add(value);
+    return null;
+  } finally {
+    activeStack.delete(value);
+  }
+}
+
 function isValidCalendarDate(str) {
   if (typeof str !== "string" || !DATE_RE.test(str)) return false;
   const [yStr, mStr, dStr] = str.split("-");
@@ -186,8 +213,11 @@ export function validateCartridgeManifest(entry, systemDescriptor = null) {
 
   if (!entry.quirks || typeof entry.quirks !== "object" || Array.isArray(entry.quirks)) {
     errors.push("quirks must be a plain object");
-  } else if (hasDangerousOwnKey(entry.quirks)) {
-    errors.push("quirks contains forbidden key (__proto__, constructor, or prototype)");
+  } else {
+    const quirksErr = checkNestedObject(entry.quirks);
+    if (quirksErr) {
+      errors.push(`quirks contains ${quirksErr}`);
+    }
   }
 
   if (!entry.keyMap || typeof entry.keyMap !== "object" || Array.isArray(entry.keyMap)) {

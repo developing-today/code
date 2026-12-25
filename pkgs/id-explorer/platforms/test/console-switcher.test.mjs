@@ -233,3 +233,116 @@ test("consoleSwitcher surfaces saveError on store_full instead of silently dropp
   assert.equal(s2.ok, true);
   assert.equal(s2.saveError?.code, "store_full");
 });
+
+test("consoleSwitcher fails closed on reused singleton adapter, throwing validate(), and custom ROM missing digest (oracle: Contract #3 atomic switch invariants)", () => {
+  const catalog = createCartridgeCatalog(manifest, defaultRegistry);
+  const singleton = createWasm4Adapter(defaultRegistry.get("wasm4"));
+  const singletonSwitcher = createConsoleSwitcher({
+    registry: defaultRegistry,
+    catalog,
+    adapterFactories: { wasm4: () => singleton },
+  });
+  assert.equal(
+    singletonSwitcher.switchTo({
+      systemId: "wasm4",
+      cartridgeId: "wasm4/beacon",
+      romBytes: beaconBytes,
+    }).ok,
+    true
+  );
+  const reused = singletonSwitcher.switchTo({
+    systemId: "wasm4",
+    cartridgeId: "wasm4/counter-save",
+    romBytes: counterBytes,
+  });
+  assert.equal(reused.ok, false);
+  assert.equal(reused.code, "reused_adapter_instance");
+  assert.equal(singletonSwitcher.getState().cartridge?.cartridgeId, "wasm4/beacon");
+
+  let shouldThrow = false;
+  let omitDigest = false;
+  const switcher = createConsoleSwitcher({
+    registry: defaultRegistry,
+    catalog,
+    adapterFactories: {
+      wasm4: (sys) => {
+        const inner = createWasm4Adapter(sys);
+        return {
+          ...inner,
+          validate: (bytes) => {
+            if (shouldThrow) throw new Error("boom in validate");
+            if (omitDigest) return { ok: true, profileId: sys.profileId };
+            return inner.validate(bytes);
+          },
+        };
+      },
+    },
+  });
+  assert.equal(
+    switcher.switchTo({
+      systemId: "wasm4",
+      cartridgeId: "wasm4/beacon",
+      romBytes: beaconBytes,
+    }).ok,
+    true
+  );
+
+  shouldThrow = true;
+  const threwRes = switcher.switchTo({
+    systemId: "wasm4",
+    cartridgeId: null,
+    romBytes: counterBytes,
+  });
+  assert.equal(threwRes.ok, false);
+  assert.equal(threwRes.code, "validate_threw");
+  assert.equal(switcher.getState().cartridge?.cartridgeId, "wasm4/beacon");
+
+  shouldThrow = false;
+  omitDigest = true;
+  const missingDigestRes = switcher.switchTo({
+    systemId: "wasm4",
+    cartridgeId: null,
+    romBytes: counterBytes,
+  });
+  assert.equal(missingDigestRes.ok, false);
+  assert.equal(missingDigestRes.code, "invalid_digest");
+  assert.equal(switcher.getState().cartridge?.cartridgeId, "wasm4/beacon");
+});
+
+test("consoleSwitcher ejectActive() surfaces saveError on store_full and reports ejected=false when idle (oracle: save store error propagation)", async () => {
+  const { createMemorySaveStore } = await import("../save-envelope.mjs");
+  const catalog = createCartridgeCatalog(manifest, defaultRegistry);
+  const tinyStore = createMemorySaveStore({ maxEntries: 1 });
+  const switcher = createConsoleSwitcher({
+    registry: defaultRegistry,
+    catalog,
+    saveStore: tinyStore,
+    adapterFactories: { wasm4: (sys) => createWasm4Adapter(sys) },
+  });
+
+  assert.deepEqual(switcher.ejectActive(), { ok: true, ejected: false });
+
+  assert.equal(
+    switcher.switchTo({
+      systemId: "wasm4",
+      cartridgeId: "wasm4/beacon",
+      romBytes: beaconBytes,
+    }).ok,
+    true
+  );
+  assert.equal(
+    switcher.switchTo({
+      systemId: "wasm4",
+      cartridgeId: "wasm4/counter-save",
+      romBytes: counterBytes,
+    }).ok,
+    true
+  );
+  assert.equal(tinyStore.size(), 1);
+
+  const ejectRes = switcher.ejectActive();
+  assert.equal(ejectRes.ok, true);
+  assert.equal(ejectRes.ejected, true);
+  assert.equal(ejectRes.saveError?.code, "store_full");
+  assert.equal(switcher.getState().adapter, null);
+});
