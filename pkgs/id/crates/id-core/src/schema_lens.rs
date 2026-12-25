@@ -1424,7 +1424,10 @@ mod tests {
     #[test]
     fn defaults_are_bounded() {
         let big = Value::String("x".repeat(MAX_DEFAULT_BYTES));
-        assert_eq!(AddLens::new("a", big), Err(FieldLensError::InvalidDeclaration));
+        assert_eq!(
+            AddLens::new("a", big),
+            Err(FieldLensError::InvalidDeclaration)
+        );
         assert_eq!(
             RemoveLens::new("", json!(null)),
             Err(FieldLensError::InvalidDeclaration)
