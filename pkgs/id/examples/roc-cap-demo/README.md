@@ -42,3 +42,15 @@ just recipe and flake check) runs:
 
 Each negative test pins _why_ it fails (asserted error content), not
 just that it fails.
+
+## Host ABI & Platform Contract
+
+- Targets the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1: `init`, `update`,
+  `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) and its
+  capability protocol (`pid == 0` host `{"cap":"result",...}` delivery)
+  specified in [`../roc-world/ABI.md`](../roc-world/ABI.md) via
+  [`../roc-world/platform.roc`](../roc-world/platform.roc).
+- Distinct from the Web Wasm contract in
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (`web_*`, v1) and the
+  native `x64musl` 3-callback stdio platform in
+  [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc).

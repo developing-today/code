@@ -67,7 +67,12 @@ pub enum SubjectClass {
 /// The unit that owns a boundary: a server, a world, or an account (§2.2).
 /// Assigned locally; a peer cannot remove it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "id", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(
+    tag = "kind",
+    content = "id",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
 pub enum ScopeRef {
     /// A server scope, identified locally.
     Server(String),
@@ -369,9 +374,10 @@ fn validate(body: &BoundaryDeclarationBody) -> Result<(), DeclarationError> {
         return Err(DeclarationError::EmptyIdentity("declared_by"));
     }
     if let Some(data_ref) = &body.data_ref
-        && data_ref.id.trim().is_empty() {
-            return Err(DeclarationError::EmptyIdentity("data_ref"));
-        }
+        && data_ref.id.trim().is_empty()
+    {
+        return Err(DeclarationError::EmptyIdentity("data_ref"));
+    }
     Ok(())
 }
 

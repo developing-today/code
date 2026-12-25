@@ -2441,7 +2441,10 @@ mod tests {
             three_pane_regions(Rect::new(0, 0, 90, 2), ThreePaneFocus::Tree),
             [Some(Rect::new(0, 0, 90, 2)), None, None]
         );
-        assert_eq!(three_pane_regions(Rect::new(0, 0, 0, 0), ThreePaneFocus::Tree), [None, None, None]);
+        assert_eq!(
+            three_pane_regions(Rect::new(0, 0, 0, 0), ThreePaneFocus::Tree),
+            [None, None, None]
+        );
     }
 
     #[test]
@@ -2462,13 +2465,20 @@ mod tests {
                 .unwrap();
             let buf = terminal.backend().buffer();
             (0..8)
-                .map(|row| (0..cols).map(|col| buf[(col, row)].symbol()).collect::<String>())
+                .map(|row| {
+                    (0..cols)
+                        .map(|col| buf[(col, row)].symbol())
+                        .collect::<String>()
+                })
                 .collect::<Vec<_>>()
                 .join("\n")
         };
         let wide = render(90, ThreePaneFocus::List);
         for needle in ["Tree", "List", "Detail", "world-a", "item-1", "detail-body"] {
-            assert!(wide.contains(needle), "wide render missing {needle}:\n{wide}");
+            assert!(
+                wide.contains(needle),
+                "wide render missing {needle}:\n{wide}"
+            );
         }
         let narrow = render(40, ThreePaneFocus::Detail);
         assert!(narrow.contains("Detail") && narrow.contains("detail-body"));

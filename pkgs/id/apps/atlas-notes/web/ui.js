@@ -624,3 +624,102 @@ openSession(reader.value).then(() => {
 }).catch(() => {
   status.textContent = "Could not open the ID session.";
 });
+
+// Arcade challenge: mirrors challenge.py. Local only; no session or note access.
+const CHALLENGE_ROUNDS = [
+  ["Round 1: Which word finds both sample notes when you search?", ["orchard"], "It is in both sample sentences."],
+  ["Round 2: Which note can Reader A grant to Reader B? (note-a or note-b)", ["note-a", "a"], "Note B stays with Reader A."],
+  ["Round 3: After the grant, which revision of note-a can Reader B open? (like r2)", ["r2", "note-a@r2", "note-a r2"], "The current spring-grafts revision."],
+  ["Round 4: Reader B downloaded a copy, then Reader A revoked. Can revocation recall that copy? (yes or no)", ["no", "cannot", "can't", "never"], "Downloaded snapshots stay with recipients."],
+  ["Round 5: What selector type does a citation use to quote a passage?", ["textquoteselector", "text quote selector"], "From the Web Annotation model."],
+  ["Round 6: Revealing a Study Card rechecks what before showing the answer?", ["access", "current access", "permission", "grant"], "The reader, publication, revision, digest and selector are checked again."],
+  ["Round 7 DANGER: A copy-answer file holds the answer in plaintext. Does revoking the source remove that copy? (yes or no)", ["no", "cannot", "can't", "never"], "Anyone with the file can still read it."],
+  ["Round 8 DANGER: A note is replaced with identical words. Is an earlier card reference still available? (available or unavailable)", ["unavailable", "no", "not available"], "Replacement makes the earlier reference unavailable, even with identical words."],
+];
+const challengeStatus = document.querySelector("#challenge-status");
+const challengeAnswer = document.querySelector("#challenge-answer");
+const challengeSnapshot = document.querySelector("#challenge-snapshot");
+let game = null;
+const challengeMax = () => CHALLENGE_ROUNDS.reduce((sum, _r, i) => sum + 100 + 75 * i, 0);
+const challengeGrade = () => {
+  const ratio = game.score / challengeMax();
+  return ratio >= 0.9 ? "S" : ratio >= 0.75 ? "A" : ratio >= 0.55 ? "B"
+    : ratio >= 0.35 ? "C" : ratio >= 0.15 ? "D" : "F";
+};
+function showChallenge(extra) {
+  if (!game) { challengeStatus.textContent = "Press Start challenge. Goal: survive all eight rounds."; return; }
+  const head = "Score " + game.score + " · Streak " + game.streak + " · Lives " +
+    game.lives + " · Round " + Math.min(game.round + 1, 8) + "/8";
+  let body;
+  if (game.phase === "won") body = "You win! Grade " + challengeGrade() + ". Press Restart to play again.";
+  else if (game.phase === "lost") body = "Out of lives — you lose. Grade " + challengeGrade() + ". Press Restart to retry.";
+  else if (game.phase === "feedback") body = game.last + " Press Next to continue.";
+  else body = CHALLENGE_ROUNDS[game.round][0];
+  const danger = game.lives === 1 && game.phase !== "won" ? " DANGER: one life left!" : "";
+  challengeStatus.textContent = head + danger + " — " + (extra ? extra + " " : "") + body;
+}
+function startChallenge() {
+  game = { round: 0, score: 0, streak: 0, best_streak: 0, lives: 3,
+           correct: 0, phase: "playing", hint_used: false, last: "" };
+  challengeAnswer.value = "";
+  showChallenge();
+}
+document.querySelector("#challenge-start").addEventListener("click", () => {
+  if (!game || game.phase === "won" || game.phase === "lost") startChallenge();
+  else showChallenge();
+});
+document.querySelector("#challenge-restart").addEventListener("click", startChallenge);
+document.querySelector("#challenge-submit").addEventListener("click", () => {
+  if (!game) { showChallenge(); return; }
+  if (game.phase !== "playing") { showChallenge(); return; }
+  const given = challengeAnswer.value.trim().toLowerCase().replace(/\s+/g, " ");
+  const accepted = CHALLENGE_ROUNDS[game.round][1];
+  if (accepted.includes(given)) {
+    let points = 100 + 50 * game.round + 25 * game.streak;
+    if (game.hint_used) points = Math.floor(points / 2);
+    game.score += points; game.streak += 1; game.correct += 1;
+    game.best_streak = Math.max(game.best_streak, game.streak);
+    game.last = "Correct! +" + points + " points.";
+  } else {
+    game.lives -= 1; game.streak = 0;
+    game.last = "Wrong — that costs a life. Accepted: " + accepted[0] + ".";
+  }
+  game.hint_used = false;
+  challengeAnswer.value = "";
+  game.phase = game.lives <= 0 ? "lost" : "feedback";
+  showChallenge();
+});
+document.querySelector("#challenge-hint").addEventListener("click", () => {
+  if (!game || game.phase !== "playing") { showChallenge(); return; }
+  game.hint_used = true;
+  showChallenge("Hint (this round is worth half): " + CHALLENGE_ROUNDS[game.round][2]);
+});
+document.querySelector("#challenge-next").addEventListener("click", () => {
+  if (!game) { showChallenge(); return; }
+  if (game.phase !== "feedback") { showChallenge(game.phase === "playing" ? "Answer the current round first." : ""); return; }
+  game.round += 1; game.last = "";
+  if (game.round >= 8) { game.round = 7; game.phase = "won"; } else game.phase = "playing";
+  showChallenge();
+});
+document.querySelector("#challenge-save").addEventListener("click", () => {
+  if (!game) { showChallenge(); return; }
+  challengeSnapshot.value = JSON.stringify({ format: "id.atlas-challenge.v2", ...game });
+});
+document.querySelector("#challenge-restore").addEventListener("click", () => {
+  try {
+    const data = JSON.parse(challengeSnapshot.value);
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("bad snapshot");
+    const clamp = (v, d, lo, hi) => Number.isFinite(Number(v)) && v !== undefined && v !== ""
+      ? Math.max(lo, Math.min(hi, Math.trunc(Number(v)))) : d;
+    game = { round: clamp(data.round, 0, 0, 7), score: clamp(data.score, 0, 0, challengeMax()),
+      streak: clamp(data.streak, 0, 0, 8), best_streak: clamp(data.best_streak, 0, 0, 8),
+      lives: clamp(data.lives, 3, 0, 3), correct: clamp(data.correct, 0, 0, 8),
+      phase: ["playing", "feedback", "won", "lost"].includes(data.phase) ? data.phase : "playing",
+      hint_used: data.hint_used === true, last: typeof data.last === "string" ? data.last : "" };
+    if (game.lives === 0 && (game.phase === "playing" || game.phase === "feedback")) game.phase = "lost";
+    showChallenge("Snapshot restored.");
+  } catch { challengeStatus.textContent = "That snapshot is not valid challenge JSON."; }
+});
+challengeAnswer.addEventListener("keydown", event => {
+  if (event.key === "Enter") document.querySelector("#challenge-submit").click();
+});

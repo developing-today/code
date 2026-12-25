@@ -18,9 +18,20 @@ Converts text into Sentence, Title, camelCase, PascalCase, snake_case, kebab-cas
 - `export csv|md|json|graph` — export workspace state.
 - `example`, `reset`, `help` — standard actions.
 
+## Case Challenge
+
+Type `play` for a 6-round arcade conversion challenge; the converter above is unchanged whenever no game is running, and is paused while a game is in progress.
+
+- Each round asks you to convert a phrase into a named format (slug, `snake_case`, `camelCase`, `PascalCase`, `SCREAMING_SNAKE`, then a final slug). Answer with `guess <answer>` — exact case and separators matter, so `Hello-World-App` does not count as a slug.
+- You have 3 tries per round and 3 lives. A wrong guess costs a try; running out of tries costs a life and retries the same round; running out of lives ends the game and reveals the answer.
+- Scoring: 100 points per round level, plus a streak bonus for consecutive correct answers, minus 25 per wrong try that round and 15 per hint. A clean run scores 2200.
+- `hint` (or `clue`) gives up to two hints per round: first the format rule, then the answer's first three characters and its length.
+- `undo` while playing undoes your last game move (one step); with no game running it is the usual workspace undo. `score` reports the current state, `quit` abandons the game and returns to the converter, and `next`/`again` (or `play`) starts a fresh game after a win or loss — they refuse while a game is already in progress.
+- Game state is included in snapshots, so a game in progress survives save/restore; snapshots taken with no game are byte-identical to the plain converter's.
+
 ## Manifest, Build, and Test
 
 - **App ID & Route:** `case-slug-convert` (`version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/case-slug-convert`, `wasm_bundle = "web/case-slug-convert-web.wasm"`).
 - **Supported Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
 - **Purity & Wants:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`).
-- **Tests & Build:** `roc test core/main.roc` (20 inline `expect` tests in `core/App.roc`), `bash program/build.sh`, `bash web/build.sh`, and `bash stdio/build.sh` (from `pkgs/id/apps/case-slug-convert/`).
+- **Tests & Build:** `roc test core/main.roc` (32 inline `expect` tests in `core/App.roc`), `bash program/build.sh`, `bash web/build.sh`, and `bash stdio/build.sh` (from `pkgs/id/apps/case-slug-convert/`).

@@ -1,3 +1,4 @@
+import lib.RocText
 import lib.RocJson
 
 # Copper Current is a deterministic, manually stepped magnetic-rail puzzle.
@@ -252,11 +253,11 @@ snapshot = |model| {
 restore : Str -> Model
 restore = |saved| {
     bytes = Str.to_utf8(saved)
-    legacy = List.len(bytes) == 7 and byte_at(bytes, 2) == 49
+    legacy = List.len(bytes) == 7 and RocText.byte_at(bytes, 2) == 49
     if (legacy or List.len(bytes) == 10)
-        and byte_at(bytes, 0) == 67
-        and byte_at(bytes, 1) == 67
-        and byte_at(bytes, 3) == 58
+        and RocText.byte_at(bytes, 0) == 67
+        and RocText.byte_at(bytes, 1) == 67
+        and RocText.byte_at(bytes, 3) == 58
     {
         level = if legacy { 1 } else { digit_at(bytes, 4) }
         base = if legacy { 4 } else { 6 }
@@ -281,14 +282,8 @@ restore = |saved| {
 
 digit_at : List(U8), U64 -> U64
 digit_at = |bytes, index| {
-    byte = byte_at(bytes, index)
+    byte = RocText.byte_at(bytes, index)
     if byte >= 48 and byte <= 57 { (byte - 48).to_u64() } else { 255 }
-}
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, index| match List.get(bytes, index) {
-    Ok(value) => value
-    Err(_) => 0
 }
 
 records : Model -> Str

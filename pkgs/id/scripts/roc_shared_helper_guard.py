@@ -19,6 +19,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 CANON = {
+    "bytes_to_str_bs": (
+        'bytes_to_str = |bs| match Str.from_utf8(bs) {\n    Ok(s) => s\n    Err(_) => ""\n}\n',
+        "RocText.text_of",
+    ),
+    "byte_at_idx": (
+        "byte_at = |bytes, idx| List.get(bytes, idx) ?? 0\n",
+        "RocText.byte_at",
+    ),
+    "byte_at_index": (
+        "byte_at = |bytes, index| List.get(bytes, index) ?? 0\n",
+        "RocText.byte_at",
+    ),
     "list_holds": (
         "holds = |list, value| List.any(list, |x| x == value)\n",
         "List.contains",
@@ -393,9 +405,26 @@ CANON = {
 ALLOWED: dict[tuple[str, str], str] = {}
 
 
-def violations(root):
+def scanned(root, files):
+    """Every app .roc file, or only those of ``files`` under ``root/apps``."""
+    apps = (root / "apps").resolve()
+    if files is None:
+        return sorted(apps.glob("**/*.roc"))
+    picked = set()
+    for name in files:
+        path = Path(name)
+        for candidate in (path, root / path, root.parent.parent / path):
+            full = candidate.resolve()
+            if full.is_file() and full.suffix == ".roc" and apps in full.parents:
+                picked.add(full)
+                break
+    return sorted(picked)
+
+
+def violations(root, files=None):
     found = []
-    for path in sorted((root / "apps").glob("**/*.roc")):
+    root = root.resolve()
+    for path in scanned(root, files):
         text = path.read_text(encoding="utf-8", errors="replace")
         rel = str(path.relative_to(root))
         for name, (body, shared) in CANON.items():
@@ -411,14 +440,21 @@ def main(argv):
     parser.add_argument(
         "--root", type=Path, default=ROOT, help="the pkgs/id directory to scan"
     )
+    parser.add_argument(
+        "files",
+        nargs="*",
+        help="check only these .roc files under apps/, given from the repository "
+        "root or from pkgs/id (other paths are ignored); default: every app file",
+    )
     args = parser.parse_args(argv)
-    found = violations(args.root)
+    found = violations(args.root, args.files if args.files else None)
     for rel, name, shared in found:
         print(f"{rel}: copies `{name}`; call {shared} instead")
     if found:
         print(f"{len(found)} copied helper(s) found", file=sys.stderr)
         return 1
-    print(f"no copies of the {len(CANON)} shared helpers found")
+    scope = f" in {len(args.files)} named file(s)" if args.files else ""
+    print(f"no copies of the {len(CANON)} shared helpers found{scope}")
     return 0
 
 

@@ -35,6 +35,9 @@ pub mod chat;
 /// A joined world's records for the Android shell (#30665).
 pub mod records;
 
+/// A joined world's documents for the Android shell (#30953).
+pub mod documents;
+
 pub use resume::{
     RESUME_BACKOFF, ResumeExhausted, SessionDropped, is_session_drop, resume_with_backoff,
 };
@@ -205,6 +208,12 @@ pub enum RemoteSessionUpdate {
     /// The host's `records` reply to a query the session sent (#30665),
     /// as the contract-checked frame; [`records::records_page`] reads it.
     Records(Value),
+    /// The host's `documents` reply to a listing the session sent
+    /// (#30953); [`documents::documents_page`] reads it.
+    Documents(Value),
+    /// The host's `document` reply to a read the session sent (#30953);
+    /// [`documents::document_text`] reads it.
+    Document(Value),
 }
 
 /// Parse a server frame into a displayable session update.
@@ -237,6 +246,12 @@ pub fn parse_session_update(frame: &Value) -> Result<Option<RemoteSessionUpdate>
     if kind == "records" {
         return Ok(Some(RemoteSessionUpdate::Records(frame.clone())));
     }
+    if kind == "documents" {
+        return Ok(Some(RemoteSessionUpdate::Documents(frame.clone())));
+    }
+    if kind == "document" {
+        return Ok(Some(RemoteSessionUpdate::Document(frame.clone())));
+    }
     if kind == "error"
         && let Some(refusal) = nonfatal_error(frame)
     {
@@ -265,12 +280,26 @@ fn nonfatal_error(frame: &Value) -> Option<RemoteInputRefusal> {
     let event = match code {
         Some("rate_limited") => "chat",
         Some("records_fetch_failed") => "records",
+        Some("documents_fetch_failed") => "documents",
+        Some("document_fetch_failed") => "document",
         _ if retryable => "request",
         _ => return None,
     };
+    // A document refusal says why in the shell's own words ("document
+    // not found"); the code alone tells the reader nothing more than the
+    // event does (#30953).
+    let message = frame
+        .get("message")
+        .and_then(Value::as_str)
+        .filter(|message| {
+            matches!(event, "documents" | "document")
+                && !message.trim().is_empty()
+                && message.chars().count() <= 120
+                && !message.chars().any(char::is_control)
+        });
     Some(RemoteInputRefusal {
         event: event.to_owned(),
-        reason: code.unwrap_or("retry_later").to_owned(),
+        reason: message.or(code).unwrap_or("retry_later").to_owned(),
     })
 }
 
@@ -400,6 +429,47 @@ impl RemoteWorldSession {
         Ok(())
     }
 
+    /// List the joined world's public documents (#30953): a contract-checked
+    /// `documents` frame for an optional name prefix and page cursor. The
+    /// reply arrives as [`RemoteSessionUpdate::Documents`]; a refused
+    /// listing as an [`RemoteSessionUpdate::InputRefused`] for
+    /// `documents`, and the session stays up.
+    ///
+    /// # Errors
+    ///
+    /// When the frame cannot be built or the send fails.
+    pub async fn send_documents_query(
+        &mut self,
+        capability: &str,
+        prefix: Option<&str>,
+        after: Option<&str>,
+    ) -> Result<()> {
+        let frame = documents::documents_frame(capability, prefix, after)?;
+        self.client
+            .send_json(&frame)
+            .await
+            .context(SessionDropped::Send)?;
+        self.record("client", &frame);
+        Ok(())
+    }
+
+    /// Read one of the joined world's documents (#30953). The reply
+    /// arrives as [`RemoteSessionUpdate::Document`]; a refused read as an
+    /// [`RemoteSessionUpdate::InputRefused`] for `document`.
+    ///
+    /// # Errors
+    ///
+    /// When the frame cannot be built or the send fails.
+    pub async fn send_document_read(&mut self, capability: &str, name: &str) -> Result<()> {
+        let frame = documents::document_frame(capability, name)?;
+        self.client
+            .send_json(&frame)
+            .await
+            .context(SessionDropped::Send)?;
+        self.record("client", &frame);
+        Ok(())
+    }
+
     /// Ask the host which module is active (`info`, answered by
     /// `module_info`), for the join to name it.
     async fn active_module(&mut self, capability: &str) -> Result<ActiveModule> {
@@ -437,7 +507,7 @@ impl RemoteWorldSession {
         if frame.get("capability").is_some()
             && matches!(
                 frame.get("type").and_then(Value::as_str),
-                Some("join" | "info" | "records")
+                Some("join" | "info" | "records" | "documents" | "document")
             )
         {
             frame["capability"] = Value::String(RECORDED_CAPABILITY_PLACEHOLDER.to_owned());
@@ -747,6 +817,40 @@ mod tests {
                     reason: "capacity_overload".to_owned(),
                 }
             ))
+        );
+        let missing = json!({
+            "type": "error", "message": "document not found", "code": "document_fetch_failed",
+        });
+        assert_eq!(
+            super::parse_session_update(&missing).unwrap(),
+            Some(super::RemoteSessionUpdate::InputRefused(
+                super::RemoteInputRefusal {
+                    event: "document".to_owned(),
+                    reason: "document not found".to_owned(),
+                }
+            ))
+        );
+        let unlisted = json!({
+            "type": "error", "message": "bad\nwords", "code": "documents_fetch_failed",
+        });
+        assert_eq!(
+            super::parse_session_update(&unlisted).unwrap(),
+            Some(super::RemoteSessionUpdate::InputRefused(
+                super::RemoteInputRefusal {
+                    event: "documents".to_owned(),
+                    reason: "documents_fetch_failed".to_owned(),
+                }
+            ))
+        );
+        let listing = json!({"type": "documents", "names": ["a.md"]});
+        assert_eq!(
+            super::parse_session_update(&listing).unwrap(),
+            Some(super::RemoteSessionUpdate::Documents(listing.clone()))
+        );
+        let read = json!({"type": "document", "name": "a.md", "size": 1, "text": "a"});
+        assert_eq!(
+            super::parse_session_update(&read).unwrap(),
+            Some(super::RemoteSessionUpdate::Document(read.clone()))
         );
         let reply = json!({"type": "records", "sequence": 2, "records": {"a": 1}});
         assert_eq!(

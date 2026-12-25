@@ -7,8 +7,7 @@
 //! and completion error paths.
 
 use id_sync::federation::slices::b20_request_identity::{
-    Classification, DedupError, DedupLedger, PeerKey, QueryBinding, RequestId,
-    RequestIdentity,
+    Classification, DedupError, DedupLedger, PeerKey, QueryBinding, RequestId, RequestIdentity,
 };
 use proptest::prelude::*;
 
@@ -24,15 +23,15 @@ fn arb_binding() -> impl Strategy<Value = QueryBinding> {
         1u64..100_000u64,
         0u32..64u32,
     )
-        .prop_map(|(query_digest, scope, issued_at, ttl, initial_max_hops)| {
-            QueryBinding {
+        .prop_map(
+            |(query_digest, scope, issued_at, ttl, initial_max_hops)| QueryBinding {
                 query_digest,
                 scope,
                 issued_at,
                 expires_at: issued_at.saturating_add(ttl),
                 initial_max_hops,
-            }
-        })
+            },
+        )
 }
 
 proptest! {

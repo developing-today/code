@@ -476,9 +476,6 @@ digits = |bytes, most| {
     }
 }
 
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, index| List.get(bytes, index) ?? 0
-
 number_at : List(U8), U64, U64 -> { ok : Bool, value : U64 }
 number_at = |bytes, start, len| {
     if start + len > List.len(bytes) { { ok: Bool.False, value: 0 } } else { digits(List.sublist(bytes, { start, len }), len) }
@@ -530,7 +527,7 @@ parse_date = |text| {
     year = number_at(bytes, 0, 4)
     month = number_at(bytes, 5, 2)
     date = number_at(bytes, 8, 2)
-    shaped = List.len(bytes) == 10 and byte_at(bytes, 4) == 45 and byte_at(bytes, 7) == 45 and year.ok and month.ok and date.ok
+    shaped = List.len(bytes) == 10 and RocText.byte_at(bytes, 4) == 45 and RocText.byte_at(bytes, 7) == 45 and year.ok and month.ok and date.ok
     if !shaped or year.value < 1900 or month.value < 1 or month.value > 12 or date.value < 1 or date.value > days_in_month(year.value, month.value) {
         { ok: Bool.False, value: 0 }
     } else {

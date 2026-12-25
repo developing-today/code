@@ -1300,7 +1300,8 @@ mod tests {
         let err = IdBundleV1::from_bytes_verified(&extra_envelope).unwrap_err();
         assert!(matches!(err, IdBundleError::DecodeError(_)), "{err:?}");
 
-        let bad_entry = r#"{"name":"a.txt","media_type":"text/plain","blake3":"00","bytes":[],"extra":1}"#;
+        let bad_entry =
+            r#"{"name":"a.txt","media_type":"text/plain","blake3":"00","bytes":[],"extra":1}"#;
         assert!(serde_json::from_str::<IdBundleEntry>(bad_entry).is_err());
     }
 }

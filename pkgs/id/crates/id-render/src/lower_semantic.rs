@@ -710,11 +710,7 @@ fn write_html_titled_region(
     let _ = write!(out, "</{tag}>");
 }
 
-fn lower_html_node(
-    node: &SemanticDocNode,
-    opts: &HtmlLowerOptions,
-    out: &mut String,
-) {
+fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut String) {
     match node {
         SemanticDocNode::Text(s) => out.push_str(&escape_html(s)),
         SemanticDocNode::Element {
@@ -787,14 +783,7 @@ fn lower_html_node(
                     .unwrap_or(2)
                     .clamp(1, 6);
                 let tag = format!("h{lvl}");
-                write_html_wrapped(
-                    &tag,
-                    "",
-                    text.as_deref(),
-                    children,
-                    opts,
-                    out,
-                );
+                write_html_wrapped(&tag, "", text.as_deref(), children, opts, out);
             }
             "link" => {
                 let href = attr(attrs, "to")
@@ -1026,14 +1015,7 @@ fn lower_html_node(
                 };
                 write_html_wrapped(tag, "", None, children, opts, out);
             }
-            "item" => write_html_wrapped(
-                "li",
-                "",
-                text.as_deref(),
-                children,
-                opts,
-                out,
-            ),
+            "item" => write_html_wrapped("li", "", text.as_deref(), children, opts, out),
             "table" => {
                 out.push_str("<table>");
                 if let Some(title) = attr(attrs, "title") {
@@ -1143,30 +1125,9 @@ fn lower_html_node(
                 }
                 out.push_str("</div>");
             }
-            "strong" => write_html_wrapped(
-                "strong",
-                "",
-                text.as_deref(),
-                children,
-                opts,
-                out,
-            ),
-            "emphasis" => write_html_wrapped(
-                "em",
-                "",
-                text.as_deref(),
-                children,
-                opts,
-                out,
-            ),
-            "code" | "pre" => write_html_wrapped(
-                kind,
-                "",
-                text.as_deref(),
-                children,
-                opts,
-                out,
-            ),
+            "strong" => write_html_wrapped("strong", "", text.as_deref(), children, opts, out),
+            "emphasis" => write_html_wrapped("em", "", text.as_deref(), children, opts, out),
+            "code" | "pre" => write_html_wrapped(kind, "", text.as_deref(), children, opts, out),
             "alert" => write_html_wrapped(
                 "div",
                 " role=\"alert\" class=\"id-alert\"",

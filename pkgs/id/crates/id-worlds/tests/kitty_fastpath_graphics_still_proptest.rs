@@ -187,11 +187,23 @@ fn fastpath_sync_placeholder_and_frame_rect_invariants() {
     assert_eq!(SYNC_QUERY, "\x1b[?2026$p");
     assert_eq!(POP_KEYBOARD_FLAGS, "\x1b[<u");
 
-    assert_eq!(parse_sync_reply(b"\x1b[?2026;0$y"), Some(SyncSupport::NotRecognised));
+    assert_eq!(
+        parse_sync_reply(b"\x1b[?2026;0$y"),
+        Some(SyncSupport::NotRecognised)
+    );
     assert_eq!(parse_sync_reply(b"\x1b[?2026;1$y"), Some(SyncSupport::Set));
-    assert_eq!(parse_sync_reply(b"\x1b[?2026;2$y"), Some(SyncSupport::Reset));
-    assert_eq!(parse_sync_reply(b"\x1b[?2026;3$y"), Some(SyncSupport::PermanentlySet));
-    assert_eq!(parse_sync_reply(b"\x1b[?2026;4$y"), Some(SyncSupport::PermanentlyReset));
+    assert_eq!(
+        parse_sync_reply(b"\x1b[?2026;2$y"),
+        Some(SyncSupport::Reset)
+    );
+    assert_eq!(
+        parse_sync_reply(b"\x1b[?2026;3$y"),
+        Some(SyncSupport::PermanentlySet)
+    );
+    assert_eq!(
+        parse_sync_reply(b"\x1b[?2026;4$y"),
+        Some(SyncSupport::PermanentlyReset)
+    );
     assert_eq!(parse_sync_reply(b"\x1b[?2026;9$y"), None);
     assert_eq!(parse_sync_reply(b"\x1b[?1000;1$y"), None);
 
@@ -217,7 +229,14 @@ fn fastpath_sync_placeholder_and_frame_rect_invariants() {
         Err(FastpathError::InvalidRect(_))
     ));
 
-    let pl = encode_placement(nz(10), Placement { columns: Some(8), rows: Some(4), ..Placement::default() });
+    let pl = encode_placement(
+        nz(10),
+        Placement {
+            columns: Some(8),
+            rows: Some(4),
+            ..Placement::default()
+        },
+    );
     assert!(pl.contains(",c=8,r=4"));
     let del = encode_delete(nz(10));
     assert!(del.contains("i=10"));
@@ -226,7 +245,10 @@ fn fastpath_sync_placeholder_and_frame_rect_invariants() {
 #[test]
 fn png_info_and_prepare_still_reject_empty_and_non_png() {
     assert_eq!(PngInfo::parse(&[]), Err(KittyGraphicsError::EmptyPayload));
-    assert_eq!(PngInfo::parse(b"not a png"), Err(KittyGraphicsError::NotPng));
+    assert_eq!(
+        PngInfo::parse(b"not a png"),
+        Err(KittyGraphicsError::NotPng)
+    );
 
     let mut gate = GraphicsGate::new(true);
     // Gate with no accepted classes returns Ok(None).

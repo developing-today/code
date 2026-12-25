@@ -3,8 +3,8 @@ id = "stunt-bike-trials"
 name = "Stunt Bike Trials"
 version = "0.1.0"
 description = "A deterministic side-view bike trials course with throttle, brake and lean over fixed-point terrain, checkpoints, head-contact crashes and a best-run ghost, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh."
-primary_genre = "indie"
-genres = ["indie", "strategy"]
+primary_genre = "arcade"
+genres = ["arcade", "simulation"]
 
 [program]
 kind = "roc-world"

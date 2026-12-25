@@ -1101,18 +1101,20 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action",
+      "maze"
     ],
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "maze",
       "real-time",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -1416,18 +1418,20 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action",
+      "maze"
     ],
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "maze",
       "real-time",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -2724,18 +2728,18 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action"
     ],
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
       "real-time",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -4822,18 +4826,18 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action"
     ],
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
       "real-time",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -8754,18 +8758,20 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action",
+      "platform"
     ],
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "platform",
       "real-time",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -10215,18 +10221,18 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "simulation"
     ],
     "tags": [
+      "arcade",
       "cli",
       "game",
-      "indie",
       "real-time",
+      "simulation",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -15835,15 +15841,15 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
+      "arcade",
       "strategy"
     ],
     "tags": [
+      "arcade",
       "cli",
       "game",
-      "indie",
       "real-time",
       "solo",
       "strategy",
@@ -15988,15 +15994,15 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
+      "arcade",
       "strategy"
     ],
     "tags": [
+      "arcade",
       "cli",
       "game",
-      "indie",
       "live-multiplayer",
       "multiplayer",
       "strategy",
@@ -16078,7 +16084,7 @@
     "id": "space-invaders",
     "title": "Space Invaders",
     "version": "0.1.0",
-    "description": "A single-player Roc world arcade game.",
+    "description": "Marching 4x8 alien formation shooter on a 40x20 field with accelerating waves, descending bombs, wave bonuses, extra lives, and deterministic replay.",
     "service": false,
     "permissions": [
       "time.tick"
@@ -16434,6 +16440,60 @@
     "cabinetIcon": "/try/store/cabinet-icons/star-sector-bbs.svg"
   },
   {
+    "id": "star-swarm",
+    "title": "Star Swarm",
+    "version": "0.1.0",
+    "description": "Galaga-inspired formation shooter with swooping Drones, Wasps, and Flagship Commanders, tractor-beam ship capture and Dual-Fighter rescue, non-lethal Challenge bonus stages, a multi-phase Swarm Queen boss, power-ups, EMP bombs, combo multipliers, sprite definitions, and adaptive MML chiptune music.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh",
+      "roc-stdio"
+    ],
+    "surface": "screen",
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": [
+      "arcade",
+      "shooter"
+    ],
+    "tags": [
+      "arcade",
+      "canvas-screen",
+      "cli",
+      "game",
+      "real-time",
+      "shooter",
+      "solo",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "boss-waves",
+      "high-score",
+      "power-ups",
+      "waves"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/star-swarm.svg"
+  },
+  {
     "id": "sticky-didit",
     "title": "Sticky Did-It",
     "version": "0.1.0",
@@ -16719,18 +16779,18 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "simulation"
     ],
     "tags": [
+      "arcade",
       "cli",
       "game",
-      "indie",
       "real-time",
+      "simulation",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -17119,17 +17179,17 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action"
     ],
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -17936,19 +17996,21 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "action",
+      "maze"
     ],
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "maze",
       "real-time",
       "seeded",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"
@@ -18650,19 +18712,21 @@
     ],
     "surface": "text",
     "category": "game",
-    "primaryGenre": "indie",
+    "primaryGenre": "arcade",
     "genres": [
-      "indie",
-      "strategy"
+      "arcade",
+      "platform",
+      "action"
     ],
     "tags": [
+      "action",
+      "arcade",
       "cli",
       "game",
-      "indie",
+      "platform",
       "real-time",
       "seeded",
       "solo",
-      "strategy",
       "terminal-text",
       "wasm",
       "world"

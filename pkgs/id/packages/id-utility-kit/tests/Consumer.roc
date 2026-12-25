@@ -678,6 +678,28 @@ expect {
         and Workspace.current_entry(model.workspace, "12 m", "x").seq == 1
 }
 
+## pin_history also pins a history entry by number and clears both slots.
+expect {
+    base = Workspace.initial(Workspace.default_history_cap)
+    model = { workspace: Workspace.record_entry(base, "fence", "12 m", "7 posts"), ok: Bool.False, message: "", extra_lines: [], note: "kept" }
+    entry_of = |current| Workspace.current_entry(model.workspace, current, "7 posts")
+    by_seq = WorkspaceCommands.pin_history(model, ["pin", "b", "1"], "", entry_of)
+    missing = WorkspaceCommands.pin_history(model, ["pin", "a", "9"], "", entry_of)
+    zero = WorkspaceCommands.pin_history(model, ["pin", "a", "0"], "", entry_of)
+    none = WorkspaceCommands.pin_history(model, ["pin", "a"], "", entry_of)
+    now = WorkspaceCommands.pin_history(model, ["pin", "a"], "12 m", entry_of)
+    cleared = WorkspaceCommands.pin_history(now, ["pin", "clear"], "", entry_of)
+    bad = WorkspaceCommands.pin_history(model, ["pin", "c"], "12 m", entry_of)
+    by_seq.ok and by_seq.message == "Pinned #1 to slot B." and by_seq.note == "kept"
+        and !missing.ok and missing.message == "History entry #9 not found."
+        and zero.message == "Enter a positive history sequence number after pin a."
+        and none.message == "Run a calculation before pinning a slot."
+        and now.message == "Pinned current calculation to slot A."
+        and WorkspaceCommands.compare(cleared, ["compare"]).extra_lines == ["Slot A: (empty)", "Slot B: (empty)"]
+        and cleared.message == "Cleared comparison slots A and B."
+        and bad.message == "Use pin a, pin b, pin a <seq>, pin b <seq>, or pin clear."
+}
+
 ViewModel : { workspace : Workspace.State, workspace_view : [Calc, Lines(List(Str))], ok : Bool, message : Str, input : Str }
 
 view_snapshot : ViewModel -> Str

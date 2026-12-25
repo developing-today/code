@@ -1087,9 +1087,6 @@ cmd_tick = |m| {
 # Pure Byte-Based String Helpers (Wasm32 safe — avoids Str.split_on reuse)
 # ---------------------------------------------------------------------------
 
-is_space : U8 -> Bool
-is_space = |b| b == 32 or b == 9 or b == 10 or b == 13
-
 ascii_lower_byte : U8 -> U8
 ascii_lower_byte = |b| if b >= 65 and b <= 90 { b + 32 } else { b }
 
@@ -1104,7 +1101,7 @@ trim_left_bytes = |bytes, idx| {
     match List.get(bytes, idx) {
         Err(_) => []
         Ok(b) =>
-            if is_space(b) {
+            if RocText.is_space(b) {
                 trim_left_bytes(bytes, idx + 1)
             } else {
                 List.drop_first(bytes, idx)
@@ -1120,7 +1117,7 @@ trim_right_bytes = |bytes, end| {
         match List.get(bytes, end - 1) {
             Err(_) => []
             Ok(b) =>
-                if is_space(b) {
+                if RocText.is_space(b) {
                     trim_right_bytes(bytes, end - 1)
                 } else {
                     List.take_first(bytes, end)

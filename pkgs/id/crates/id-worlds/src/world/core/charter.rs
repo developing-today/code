@@ -258,7 +258,8 @@ mod tests {
             .prepare_charter_amendment(&proposal, tally, t0 + day_ms, None)
             .unwrap_err();
         assert!(
-            err.to_string().contains("charter version counter exhausted"),
+            err.to_string()
+                .contains("charter version counter exhausted"),
             "{err}"
         );
     }

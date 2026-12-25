@@ -464,17 +464,18 @@ export class BridgeRevocationRegistry {
     if (!Number.isSafeInteger(atMs) || atMs < 0) {
       throw new FailClosed(400, "bridge_revocation_clock_invalid", "revocation clock must be a nonnegative safe integer");
     }
-    const { snapshot, bySubject, byKey } = this.loadIndexed();
+    const { snapshot, byKey } = this.loadIndexed();
     const active = (record: B02BridgeRevocation): boolean =>
       atMs >= record.effectiveFromMs && (record.effectiveUntilMs === null || atMs < record.effectiveUntilMs);
     let activeRecords = 0;
+    const activePeerSubjects = new Set<string>();
     for (const record of snapshot.records) {
-      if (active(record)) activeRecords += 1;
+      if (active(record)) {
+        activeRecords += 1;
+        if (record.subject.kind === "peer") activePeerSubjects.add(record.subject.value);
+      }
     }
-    let activeRevokedPeers = 0;
-    for (const matches of bySubject.values()) {
-      if (matches.some(active)) activeRevokedPeers += 1;
-    }
+    const activeRevokedPeers = activePeerSubjects.size;
     let activeRevokedKeys = 0;
     for (const matches of byKey.values()) {
       if (matches.some(active)) activeRevokedKeys += 1;
