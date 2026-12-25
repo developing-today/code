@@ -115,8 +115,19 @@ proptest! {
         pin_a in 1u32..10,
         pin_b in 1u32..10,
     ) {
-        let ma = LibraryManifest::parse(&manifest_kdl("lib-a", "1.0.0", Some(pin_a))).expect("ma");
-        let mb = LibraryManifest::parse(&manifest_kdl("lib-b", "1.0.0", Some(pin_b))).expect("mb");
+        // Requirement pins are bound to the catalog at parse time:
+        // "time.now" carries catalog version 1, so any other pin is
+        // refused by parse itself and the merge below only ever sees
+        // the catalog pin. (PinConflict between two parsed manifests
+        // is unreachable through this path in the current design.)
+        let ma = LibraryManifest::parse(&manifest_kdl("lib-a", "1.0.0", Some(pin_a)));
+        let mb = LibraryManifest::parse(&manifest_kdl("lib-b", "1.0.0", Some(pin_b)));
+        if pin_a != 1 || pin_b != 1 {
+            prop_assert!(ma.is_err() || mb.is_err());
+            return Ok(());
+        }
+        let ma = ma.expect("ma");
+        let mb = mb.expect("mb");
         let mut manifests = BTreeMap::new();
         manifests.insert("hash-a".to_owned(), (ma, vec!["hash-b".to_owned()]));
         manifests.insert("hash-b".to_owned(), (mb, Vec::new()));
@@ -130,15 +141,8 @@ proptest! {
             source: ImportSource::Registry,
         };
         let rec = resolve_import(&reg, &req, None);
-        if pin_a == pin_b {
-            prop_assert!(rec.is_resolved());
-            prop_assert_eq!(rec.pinned_version("time.now"), Some(pin_a));
-        } else {
-            prop_assert!(matches!(
-                rec.outcome,
-                ResolutionOutcome::Refused(ResolutionRefusal::PinConflict { .. })
-            ), "expected ResolutionOutcome::Refused");
-        }
+        prop_assert!(rec.is_resolved());
+        prop_assert_eq!(rec.pinned_version("time.now"), Some(pin_a));
     }
 
     #[test]

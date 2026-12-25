@@ -210,7 +210,8 @@ proptest! {
             prop_assert_eq!(eff.scopes, WorldScopes::EMPTY);
             prop_assert!(!eff.allows(WorldScopes::EMPTY, earliest.saturating_sub(1)));
         } else if parent_ban {
-            prop_assert_eq!(eff.banned_by.as_deref(), Some(domain_ref("outer").as_str()));
+            let outer_ref = domain_ref("outer");
+            prop_assert_eq!(eff.banned_by.as_deref(), Some(outer_ref.as_str()));
             prop_assert_eq!(eff.scopes, WorldScopes::EMPTY);
             prop_assert!(!eff.allows(WorldScopes::EMPTY, earliest.saturating_sub(1)));
         } else {

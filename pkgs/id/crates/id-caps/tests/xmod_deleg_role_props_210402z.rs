@@ -95,7 +95,7 @@ proptest! {
         prop_assert_eq!(join_grant.scopes, delegated_scopes);
         prop_assert_eq!(join_grant.expires_at, T0.saturating_add(lifetime));
 
-        let edge_str = format!("world:{WORLD}:role:participant");
+        let edge_str = format!("world:{WORLD} role:participant");
         let edge = EdgeScopes::parse(&edge_str).unwrap();
         let edge_grant =
             authorize_edge(&edge, Some(&binding), Some(&delegation), now_valid).unwrap();

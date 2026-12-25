@@ -245,7 +245,7 @@ proptest! {
 
         // Assigned participant claims the task. Agent acts now require
         // the acting agent's own quota ledger (one tool_call per act).
-        let participant_ledger = AgentQuotaLedger::open(
+        let mut participant_ledger = AgentQuotaLedger::open(
             agent_id.0,
             &world,
             "participant",
@@ -263,7 +263,7 @@ proptest! {
             &mut surfaces,
             &registry,
             &participant_actor,
-            Some(&participant_ledger),
+            Some(&mut participant_ledger),
             "work",
             item_id,
             1,
