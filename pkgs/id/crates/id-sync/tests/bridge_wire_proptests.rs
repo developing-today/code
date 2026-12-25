@@ -119,8 +119,7 @@ proptest! {
         let t_a = auth_transcript(&binding_a, &nonce, &context, &hash_a);
         let t_b = auth_transcript(&binding_b, &nonce, &context, &hash_b);
         let text_a = std::str::from_utf8(&t_a).unwrap();
-        let lines: Vec<&str> = text_a.split('
-').collect();
+        let lines: Vec<&str> = text_a.split('\n').collect();
         prop_assert_eq!(lines.len(), 5);
         prop_assert_eq!(lines[0], "id.bridge-auth.v1");
         prop_assert_eq!(lines[1], binding_a.as_str());
