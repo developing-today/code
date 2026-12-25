@@ -45,8 +45,8 @@ Legacy Kubernetes device plugins force per-container integer device counts, cann
 - [Dynamic Resource Allocation -- Kubernetes Documentation](https://kubernetes.io/docs/concepts/resource-management/dynamic-resource-allocation/)
 - [How DRA Works -- Kubernetes Documentation](https://kubernetes.io/docs/concepts/resource-management/dynamic-resource-allocation/how-dra-works/)
 - [Allocate Devices to Workloads with DRA -- Kubernetes Documentation](https://kubernetes.io/docs/tasks/configure-pod-container/assign-resources/allocate-devices-dra/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Pods stuck `Pending` on named `ResourceClaim` | Referenced `ResourceClaim` was never created or lives in another namespace | Prefer `ResourceClaimTemplate` for per-Pod lifecycles; validate standalone `ResourceClaim` existence in manifests |
-| High-priority workload blocked waiting for GPU/accelerator | Conflicting Pod still holds the DRA allocation | Plan explicit drain/eviction policies or budget spare device capacity for priority workloads |
-| RBAC denial when discovering available device attributes | Workload operators lack `get`/`list` permission on `DeviceClass` | Grant read-only `DeviceClass` visibility to workload namespaces so teams can author valid CEL filters |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Pods stuck `Pending` on named `ResourceClaim` | Referenced `ResourceClaim` was never created or lives in another namespace | Prefer `ResourceClaimTemplate` for per-Pod lifecycles; validate standalone `ResourceClaim` existence in manifests |
+  | High-priority workload blocked waiting for GPU/accelerator | Conflicting Pod still holds the DRA allocation | Plan explicit drain/eviction policies or budget spare device capacity for priority workloads |
+  | RBAC denial when discovering available device attributes | Workload operators lack `get`/`list` permission on `DeviceClass` | Grant read-only `DeviceClass` visibility to workload namespaces so teams can author valid CEL filters |

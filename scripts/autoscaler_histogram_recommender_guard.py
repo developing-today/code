@@ -8,6 +8,7 @@ selection by argmin slack — never recommending memory below the
 trailing maximum, which is how slack minimization triggers OOM
 kills. Pure core; the live autoscaler stays with the umbrella.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -15,7 +16,7 @@ from dataclasses import dataclass
 BUCKET_MINUTES = 5
 CPU_HALF_LIFE_H = 12.0
 MEM_HALF_LIFE_H = 48.0
-MAX_SLACK_RATIO = 2.0   # recommendation above 2x trailing max is waste
+MAX_SLACK_RATIO = 2.0  # recommendation above 2x trailing max is waste
 MAX_MARGIN = 0.5
 
 
@@ -40,8 +41,7 @@ class Recommendation:
     recommended_mem: float = 1126.0
     previous_mem: float = 1024.0
     margin: float = 0.1
-    models: tuple = (ModelCandidate(0.5, 0.1, 0.12),
-                     ModelCandidate(0.25, 0.2, 0.30))
+    models: tuple = (ModelCandidate(0.5, 0.1, 0.12), ModelCandidate(0.25, 0.2, 0.30))
     chosen_slack: float = 0.12
     hysteresis: bool = True
     oom_kills_in_window: int = 0
@@ -58,8 +58,9 @@ def decayed_peak(samples, half_life_h: float) -> float:
     """Trailing maximum with decay: max over (age_h, value) samples
     of value * decay_weight(age). Recent peaks dominate; old peaks
     fade instead of pinning the recommendation forever."""
-    return max((value * decay_weight(age, half_life_h)
-                for age, value in samples), default=0.0)
+    return max(
+        (value * decay_weight(age, half_life_h) for age, value in samples), default=0.0
+    )
 
 
 def choose_model(models):
@@ -76,42 +77,51 @@ def validate(items) -> list:
     for it in items:
         p = f"{it.workload}:"
         if it.bucket_minutes != BUCKET_MINUTES:
-            f.append(f"{p} histogram bucket {it.bucket_minutes}m != "
-                     f"{BUCKET_MINUTES}m")
-        if it.cpu_half_life_h != CPU_HALF_LIFE_H or \
-                it.mem_half_life_h != MEM_HALF_LIFE_H:
-            f.append(f"{p} half-lives must be asymmetric CPU "
-                     f"{CPU_HALF_LIFE_H}h / memory {MEM_HALF_LIFE_H}h, "
-                     f"got {it.cpu_half_life_h}h/{it.mem_half_life_h}h")
+            f.append(f"{p} histogram bucket {it.bucket_minutes}m != {BUCKET_MINUTES}m")
+        if (
+            it.cpu_half_life_h != CPU_HALF_LIFE_H
+            or it.mem_half_life_h != MEM_HALF_LIFE_H
+        ):
+            f.append(
+                f"{p} half-lives must be asymmetric CPU "
+                f"{CPU_HALF_LIFE_H}h / memory {MEM_HALF_LIFE_H}h, "
+                f"got {it.cpu_half_life_h}h/{it.mem_half_life_h}h"
+            )
         if it.recommended_mem < it.trailing_max_mem:
-            f.append(f"{p} recommended memory {it.recommended_mem} below "
-                     f"trailing maximum {it.trailing_max_mem} (OOM risk)")
+            f.append(
+                f"{p} recommended memory {it.recommended_mem} below "
+                f"trailing maximum {it.trailing_max_mem} (OOM risk)"
+            )
         if it.recommended_cpu < it.cpu_p95:
-            f.append(f"{p} recommended CPU {it.recommended_cpu} below "
-                     f"p95 {it.cpu_p95}")
-        if it.trailing_max_mem > 0 and \
-                it.recommended_mem > MAX_SLACK_RATIO * it.trailing_max_mem:
-            f.append(f"{p} recommended memory more than "
-                     f"{MAX_SLACK_RATIO}x trailing maximum (slack not "
-                     f"minimized)")
+            f.append(f"{p} recommended CPU {it.recommended_cpu} below p95 {it.cpu_p95}")
+        if (
+            it.trailing_max_mem > 0
+            and it.recommended_mem > MAX_SLACK_RATIO * it.trailing_max_mem
+        ):
+            f.append(
+                f"{p} recommended memory more than "
+                f"{MAX_SLACK_RATIO}x trailing maximum (slack not "
+                f"minimized)"
+            )
         if not 0 <= it.margin <= MAX_MARGIN:
             f.append(f"{p} margin {it.margin} outside 0..{MAX_MARGIN}")
         if len(it.models) < 2:
-            f.append(f"{p} parallel model selection needs at least 2 "
-                     f"(decay, margin) candidates")
+            f.append(
+                f"{p} parallel model selection needs at least 2 "
+                f"(decay, margin) candidates"
+            )
         else:
             best = choose_model(it.models)
             if best is None:
                 f.append(f"{p} every model candidate carries OOM risk")
             elif abs(it.chosen_slack - best.slack) > 1e-9:
-                f.append(f"{p} chosen slack {it.chosen_slack} is not the "
-                         f"argmin {best.slack}")
+                f.append(
+                    f"{p} chosen slack {it.chosen_slack} is not the argmin {best.slack}"
+                )
         if not it.hysteresis:
             f.append(f"{p} trailing-maximum hysteresis disabled")
-        if it.oom_kills_in_window > 0 and \
-                it.recommended_mem <= it.previous_mem:
-            f.append(f"{p} OOM kills in window but memory recommendation "
-                     f"not raised")
+        if it.oom_kills_in_window > 0 and it.recommended_mem <= it.previous_mem:
+            f.append(f"{p} OOM kills in window but memory recommendation not raised")
     return f
 
 

@@ -40,8 +40,8 @@ This supplement synthesizes standardized syslog header encoding, `STRUCTURED-DAT
 - [RFC 5424: The Syslog Protocol -- RFC Editor](https://www.rfc-editor.org/info/rfc5424/)
 - [RFC 5425: Transport Layer Security (TLS) Transport Mapping for Syslog -- RFC Editor](https://www.rfc-editor.org/info/rfc5425/)
 - [RFC 6587: Transmission of Syslog Messages over TCP -- RFC Editor](https://www.rfc-editor.org/info/rfc6587/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Multi-line stack traces split into corrupt log entries | Using legacy newline-delimited non-transparent TCP framing | Configure collectors and forwarders for RFC 5425 / RFC 6587 **octet-counting** framing |
-| Log injection or tampering on untrusted networks | Sending plaintext UDP (RFC 5426) or plain TCP (RFC 6587) syslog | Transport syslog over RFC 5425 TLS (port 6514) with mutual certificate verification |
-| Downstream parser breakage on schema drift | Mutating existing `SD-ID` / `PARAM-NAME` semantics in place | Follow RFC 5424 Section 6.3.4: only add optional params or version with a new `SD-ID` |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Multi-line stack traces split into corrupt log entries | Using legacy newline-delimited non-transparent TCP framing | Configure collectors and forwarders for RFC 5425 / RFC 6587 **octet-counting** framing |
+  | Log injection or tampering on untrusted networks | Sending plaintext UDP (RFC 5426) or plain TCP (RFC 6587) syslog | Transport syslog over RFC 5425 TLS (port 6514) with mutual certificate verification |
+  | Downstream parser breakage on schema drift | Mutating existing `SD-ID` / `PARAM-NAME` semantics in place | Follow RFC 5424 Section 6.3.4: only add optional params or version with a new `SD-ID` |

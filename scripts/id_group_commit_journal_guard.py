@@ -7,6 +7,7 @@ before the commit covering its entry is durable (zero loss), entry
 order is preserved, and compaction streams with a buffer bound that
 does not grow with journal size.
 """
+
 import sys
 
 MAX_BUFFER_BYTES = 8 * 1024 * 1024

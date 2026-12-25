@@ -4,6 +4,7 @@
 > **Verified**: 2026-12-24
 > **Primary Targets**: `id`, `atlas`, `fleet`, `launchpad` (embedded local-first Rust SQLite storage, concurrent write scaling, file-boundary tenant/dataset isolation, and pre-1.0 operational guardrails)
 > **Related Catalog Entries**:
+>
 > - [Turso `0.8.4` and Turso Cloud: MVCC `BEGIN CONCURRENT`, Native Encryption & BYOK (2026)](./turso-084-and-turso-cloud-mvcc-begin-concurrent-native-encryption-and-byok-2026.md)
 > - [Turso / Limbo Rust SQLite and Cloudflare D1 Read Replication (2026)](./turso-limbo-rust-sqlite-and-cloudflare-d1-read-replication-2026.md)
 > - [Turso Rust SQLite vs. Cloudflare D1 for `id` and `launchpad` (Starter)](./turso-rust-sqlite-vs-cloudflare-d1-for-id-and-launchpad-starter.md)
@@ -21,23 +22,23 @@ Two primary engineering reports published by Turso and Cognee in late 2026 clari
 
 Unlike stock SQLite's page-level WAL single-writer lock, Turso's MVCC path decouples in-memory row-version concurrency from durable page-file checkpoints ([Turso group commit](https://turso.tech/blog/turso-group-commit)):
 
-| Component | Storage Layer | Mechanism & Guarantees |
-| :--- | :--- | :--- |
-| **`MVStore`** | Memory (`SkipMap<Rowid, Mutex<RowVersions>>`) | Lock-free skip map of per-row version chains. Readers and writers never block one another while `Active`; superseded versions are garbage-collected after visibility drains. |
-| **Transaction Lifecycle** | Memory (`Active → Preparing → Committed`) | `Active` transactions read a snapshot and keep mutations private. At commit, `Preparing` validates whether another committed transaction modified the same rows (aborting on write-write conflict). |
-| **Logical Log** | Disk (append-only, replayed on restart) | Records **only changed rows**, never full database pages. A `BEGIN CONCURRENT` transaction never writes pages directly; background/later checkpoints fold committed logical-log rows into the standard SQLite page file. |
-| **Leader Group Commit (`0.8`)** | Commit coordinator | `Preparing` transactions enqueue their log records and receive a ticket. One elected leader writes all queued transactions' rows to the logical log and issues a **single `fsync`**; parked followers wake and flip to `Committed` once the leader's `fsync` covers their ticket. |
-| **MVCC Full-Text Search (`0.8`)** | Transactional FTS indexes | `0.8` added transactional FTS indexes compatible with `BEGIN CONCURRENT` (`#8425`), leaner index layouts (`#8085`), and write-path segment merging (`#8611`) so segments do not accumulate unboundedly ([Turso 0.8](https://turso.tech/blog/turso-0.8.0)). |
+| Component                         | Storage Layer                                 | Mechanism & Guarantees                                                                                                                                                                                                                                                            |
+| :-------------------------------- | :-------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`MVStore`**                     | Memory (`SkipMap<Rowid, Mutex<RowVersions>>`) | Lock-free skip map of per-row version chains. Readers and writers never block one another while `Active`; superseded versions are garbage-collected after visibility drains.                                                                                                      |
+| **Transaction Lifecycle**         | Memory (`Active → Preparing → Committed`)     | `Active` transactions read a snapshot and keep mutations private. At commit, `Preparing` validates whether another committed transaction modified the same rows (aborting on write-write conflict).                                                                               |
+| **Logical Log**                   | Disk (append-only, replayed on restart)       | Records **only changed rows**, never full database pages. A `BEGIN CONCURRENT` transaction never writes pages directly; background/later checkpoints fold committed logical-log rows into the standard SQLite page file.                                                          |
+| **Leader Group Commit (`0.8`)**   | Commit coordinator                            | `Preparing` transactions enqueue their log records and receive a ticket. One elected leader writes all queued transactions' rows to the logical log and issues a **single `fsync`**; parked followers wake and flip to `Committed` once the leader's `fsync` covers their ticket. |
+| **MVCC Full-Text Search (`0.8`)** | Transactional FTS indexes                     | `0.8` added transactional FTS indexes compatible with `BEGIN CONCURRENT` (`#8425`), leaner index layouts (`#8085`), and write-path segment merging (`#8611`) so segments do not accumulate unboundedly ([Turso 0.8](https://turso.tech/blog/turso-0.8.0)).                        |
 
 ### Verified Benchmark Summary (Vendor-Published, Reproducible Open-Source Harness)
 
-| Workload / Metric | Stock SQLite | Turso `0.7` (MVCC, no group commit) | Turso `0.8` (MVCC + group commit) | Source |
-| :--- | :--- | :--- | :--- | :--- |
-| **Single-connection throughput** | Faster than Turso (`~1,370 TPS` ceiling across connection counts) | — | Overtakes SQLite starting at **2 connections** | [Turso 0.8](https://turso.tech/blog/turso-0.8.0) |
-| **64-connection write throughput** | `~1,370 TPS` (flat) | Did not scale due to per-tx `fsync` | **`9,500 TPS`** (`~7x` SQLite) | [Turso 0.8](https://turso.tech/blog/turso-0.8.0) |
-| **32-connection `p99.9` latency** | `1.2 s` (retry sleep backoff) | **`157 s`** (severe `fsync` queueing) | **`2.4 ms`** (`~500x` lower than SQLite) | [Turso 0.8](https://turso.tech/blog/turso-0.8.0), [Group Commit](https://turso.tech/blog/turso-group-commit) |
+| Workload / Metric                  | Stock SQLite                                                      | Turso `0.7` (MVCC, no group commit)   | Turso `0.8` (MVCC + group commit)              | Source                                                                                                       |
+| :--------------------------------- | :---------------------------------------------------------------- | :------------------------------------ | :--------------------------------------------- | :----------------------------------------------------------------------------------------------------------- |
+| **Single-connection throughput**   | Faster than Turso (`~1,370 TPS` ceiling across connection counts) | —                                     | Overtakes SQLite starting at **2 connections** | [Turso 0.8](https://turso.tech/blog/turso-0.8.0)                                                             |
+| **64-connection write throughput** | `~1,370 TPS` (flat)                                               | Did not scale due to per-tx `fsync`   | **`9,500 TPS`** (`~7x` SQLite)                 | [Turso 0.8](https://turso.tech/blog/turso-0.8.0)                                                             |
+| **32-connection `p99.9` latency**  | `1.2 s` (retry sleep backoff)                                     | **`157 s`** (severe `fsync` queueing) | **`2.4 ms`** (`~500x` lower than SQLite)       | [Turso 0.8](https://turso.tech/blog/turso-0.8.0), [Group Commit](https://turso.tech/blog/turso-group-commit) |
 
-*Note*: Figures above are Turso's published benchmark numbers (the benchmark harness is open-source for independent hardware verification). Single-writer workloads with 1 connection remain faster on stock SQLite.
+_Note_: Figures above are Turso's published benchmark numbers (the benchmark harness is open-source for independent hardware verification). Single-writer workloads with 1 connection remain faster on stock SQLite.
 
 ## 2. Production Lessons from Cognee's 4-Store Agent-Memory Migration (Dec 6, 2026)
 

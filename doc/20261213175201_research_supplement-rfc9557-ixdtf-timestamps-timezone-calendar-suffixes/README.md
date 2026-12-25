@@ -40,7 +40,7 @@ This supplement synthesizes Internet Extended Date/Time Format (IXDTF) timestamp
 ## 5. Sources
 
 - [RFC 9557: Date and Time on the Internet: Timestamps with Additional Information -- RFC Editor](https://www.rfc-editor.org/info/rfc9557/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Downstream parser silently drops required calendar/zone semantics | Emitting an unflagged suffix when strict interpretation is mandatory | Prefix mandatory suffixes with the RFC 9557 critical flag (`[!...]`) so non-supporting parsers fail closed |
-| Ambiguous UTC origin vs. unknown local offset | Treating `Z` and `-00:00` interchangeably when logging user-originated timestamps | Follow RFC 9557 semantics: use `-00:00` when the instant is UTC and local offset is unknown |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Downstream parser silently drops required calendar/zone semantics | Emitting an unflagged suffix when strict interpretation is mandatory | Prefix mandatory suffixes with the RFC 9557 critical flag (`[!...]`) so non-supporting parsers fail closed |
+  | Ambiguous UTC origin vs. unknown local offset | Treating `Z` and `-00:00` interchangeably when logging user-originated timestamps | Follow RFC 9557 semantics: use `-00:00` when the instant is UTC and local offset is unknown |

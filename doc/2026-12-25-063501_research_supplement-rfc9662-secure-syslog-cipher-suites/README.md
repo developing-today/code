@@ -2,7 +2,7 @@
 
 - **Track / Cells**: Track I (`I880-I882`)
 - **Batch**: `21513-b667` (`code-producer-seat`)
-- **Primary Source**: IETF RFC 9662, *Updates to the Cipher Suites in Secure Syslog* (October 2024, Standards Track), https://www.rfc-editor.org/info/rfc9662/
+- **Primary Source**: IETF RFC 9662, _Updates to the Cipher Suites in Secure Syslog_ (October 2024, Standards Track), https://www.rfc-editor.org/info/rfc9662/
 - **References**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Executive Summary

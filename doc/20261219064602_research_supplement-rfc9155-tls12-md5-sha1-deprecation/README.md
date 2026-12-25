@@ -24,4 +24,4 @@ RFC 9155 enforces the deprecation across four handshake messages and extensions:
 
 - **TLS SignatureScheme Registry**: RFC 9155 updates the recommended status of `rsa_pkcs1_sha1` (`0x0201`) and `ecdsa_sha1` (`0x0203`) to `N` (not recommended) per RFC 8447, and adds RFC 9155 as a reference on the `TLS SignatureAlgorithm` and `TLS HashAlgorithm` registries alongside RFCs 5246 and 8447.
 - **Fallback Prevention**: Requiring clients to always send `signature_algorithms` without MD5/SHA-1 and requiring peers to abort with `illegal_parameter` prevents downgrade/fallback paths to weak signature hashes during TLS 1.2/DTLS 1.2 negotiation.
-- Primary Source: L. Velvindron, K. Moriarty, and A. Ghedini, *Deprecating MD5 and SHA-1 Signature Hashes in TLS 1.2 and DTLS 1.2*, IETF RFC 9155 (Proposed Standard, December 2021; updates RFC 5246).
+- Primary Source: L. Velvindron, K. Moriarty, and A. Ghedini, _Deprecating MD5 and SHA-1 Signature Hashes in TLS 1.2 and DTLS 1.2_, IETF RFC 9155 (Proposed Standard, December 2021; updates RFC 5246).

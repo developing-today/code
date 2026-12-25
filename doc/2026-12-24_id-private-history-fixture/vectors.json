@@ -9,19 +9,13 @@
         "authorized": true,
         "exists": true,
         "cut": "c3",
-        "retained": [
-          "c2",
-          "c3"
-        ],
+        "retained": ["c2", "c3"],
         "reason": null
       },
       "expect": {
         "status": "available",
         "cut": "c3",
-        "retained": [
-          "c2",
-          "c3"
-        ]
+        "retained": ["c2", "c3"]
       }
     },
     {
@@ -30,19 +24,13 @@
         "authorized": true,
         "exists": true,
         "cut": "c1",
-        "retained": [
-          "c2",
-          "c3"
-        ],
+        "retained": ["c2", "c3"],
         "reason": "pruned-locally"
       },
       "expect": {
         "status": "irreconstructible",
         "cut": "c1",
-        "retained": [
-          "c2",
-          "c3"
-        ],
+        "retained": ["c2", "c3"],
         "reason": "pruned-locally"
       }
     },
@@ -52,19 +40,13 @@
         "authorized": true,
         "exists": true,
         "cut": "c4",
-        "retained": [
-          "c2",
-          "c3"
-        ],
+        "retained": ["c2", "c3"],
         "reason": "missing-causal-parent"
       },
       "expect": {
         "status": "irreconstructible",
         "cut": "c4",
-        "retained": [
-          "c2",
-          "c3"
-        ],
+        "retained": ["c2", "c3"],
         "reason": "missing-causal-parent"
       }
     },
@@ -74,10 +56,7 @@
         "authorized": false,
         "exists": true,
         "cut": "c3",
-        "retained": [
-          "c2",
-          "c3"
-        ],
+        "retained": ["c2", "c3"],
         "reason": null
       },
       "expect": {
@@ -103,10 +82,7 @@
         "authorized": false,
         "exists": true,
         "cut": "c1",
-        "retained": [
-          "c2",
-          "c3"
-        ],
+        "retained": ["c2", "c3"],
         "reason": "pruned-locally"
       },
       "expect": {

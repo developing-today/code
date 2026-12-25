@@ -22,11 +22,11 @@
 
 ## 3. Design Trade-offs: Flat Markdown vs. Vector RAG vs. Structure-Graph Wiki
 
-| Pattern | Index Cost | Retrieval Precision | Auditability & Git Diffs | Scaling Ceiling |
-| --- | --- | --- | --- | --- |
-| **Flat `llm-wiki` (`index.md` + `log.md`)** | LLM tokens on ingest; zero vector infra | High up to ~100–300 pages | Native Git history, PRs, human-editable | Context-window bound on `index.md` |
-| **Naive Vector RAG** | Embedding compute + vector DB ops | Prone to chunk-boundary loss & weak multi-hop reasoning | Opaque embeddings; hard to diff | High corpus size, lower structural fidelity |
-| **Deterministic Graph-Indexed `llm-wiki`** | Zero LLM tokens to sync graph from Markdown | Multi-hop traversal + BM25/FTS + centrality | Git Markdown remains source of truth; graph is derived & idempotent | Thousands+ docs shared across many agents |
+| Pattern                                     | Index Cost                                  | Retrieval Precision                                     | Auditability & Git Diffs                                            | Scaling Ceiling                             |
+| ------------------------------------------- | ------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------- |
+| **Flat `llm-wiki` (`index.md` + `log.md`)** | LLM tokens on ingest; zero vector infra     | High up to ~100–300 pages                               | Native Git history, PRs, human-editable                             | Context-window bound on `index.md`          |
+| **Naive Vector RAG**                        | Embedding compute + vector DB ops           | Prone to chunk-boundary loss & weak multi-hop reasoning | Opaque embeddings; hard to diff                                     | High corpus size, lower structural fidelity |
+| **Deterministic Graph-Indexed `llm-wiki`**  | Zero LLM tokens to sync graph from Markdown | Multi-hop traversal + BM25/FTS + centrality             | Git Markdown remains source of truth; graph is derived & idempotent | Thousands+ docs shared across many agents   |
 
 ## 4. Failure Modes & Operational Hazards
 
@@ -37,7 +37,7 @@
 
 ## 5. Benchmarks & Empirical Signals
 
-- **Vectorless Structural Retrieval (Reported):** Industry analyses comparing graph/structure navigation against naive vector RAG cite benchmarks such as PageIndex's Mafin 2.5 reporting `98.7%` on FinanceBench vs. `~50%` for naive vector RAG, reinforcing that explicit hierarchical/link navigation beats flat chunk similarity on structured corpora ([Neo4j — Scaling Karpathy's LLM Wiki](https://neo4j.com/blog/agentic-ai/scaling-karpathy-llm-wiki-graph/)). *(Vendor/third-party reported figure; verify on repo-specific queries.)*
+- **Vectorless Structural Retrieval (Reported):** Industry analyses comparing graph/structure navigation against naive vector RAG cite benchmarks such as PageIndex's Mafin 2.5 reporting `98.7%` on FinanceBench vs. `~50%` for naive vector RAG, reinforcing that explicit hierarchical/link navigation beats flat chunk similarity on structured corpora ([Neo4j — Scaling Karpathy's LLM Wiki](https://neo4j.com/blog/agentic-ai/scaling-karpathy-llm-wiki-graph/)). _(Vendor/third-party reported figure; verify on repo-specific queries.)_
 
 ## 6. Cross-Platform, Local-First & Wasm Implications
 

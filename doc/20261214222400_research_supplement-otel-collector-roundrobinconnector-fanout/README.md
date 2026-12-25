@@ -35,4 +35,4 @@ This supplement synthesizes the OpenTelemetry Collector Contrib documentation an
 - [OpenTelemetry FYI: Roundrobin Connector (`round_robin`)](https://otel.fyi/components/connector/roundrobinconnector)
 - [GitHub Release: `opentelemetry-collector-contrib` v0.100.0 (`roundrobinconnector` #32853)](https://newreleases.io/project/github/open-telemetry/opentelemetry-collector-contrib/release/v0.100.0)
 - [GitHub: `opentelemetry-collector-contrib` `versions.yaml`](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/versions.yaml)
-- **Load splitting, not broadcast**: Unlike listing multiple exporters directly in a pipeline (which broadcasts a copy of every batch to *every* exporter), `round_robin` sends each batch to **only one** downstream pipeline in rotation.
+- **Load splitting, not broadcast**: Unlike listing multiple exporters directly in a pipeline (which broadcasts a copy of every batch to _every_ exporter), `round_robin` sends each batch to **only one** downstream pipeline in rotation.

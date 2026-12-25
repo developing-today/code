@@ -35,7 +35,9 @@
         <button id="audio-prefs" type="button" aria-haspopup="dialog">
           Audio
         </button>
-        <button type="button" id="publish" class="primary" disabled>+ Publish</button>
+        <button type="button" id="publish" class="primary" disabled>
+          + Publish
+        </button>
       </div>
     </header>
     <main id="main-content" tabindex="-1">
@@ -66,10 +68,18 @@
       ></section>
       <div class="tools">
         <nav aria-label="Browse">
-          <button type="button" aria-pressed="true" data-tab="all">Discover</button>
-          <button type="button" aria-pressed="false" data-tab="featured">Featured</button>
-          <button type="button" aria-pressed="false" data-tab="platform">Platforms</button>
-          <button type="button" aria-pressed="false" data-tab="saved">Library</button>
+          <button type="button" aria-pressed="true" data-tab="all">
+            Discover
+          </button>
+          <button type="button" aria-pressed="false" data-tab="featured">
+            Featured
+          </button>
+          <button type="button" aria-pressed="false" data-tab="platform">
+            Platforms
+          </button>
+          <button type="button" aria-pressed="false" data-tab="saved">
+            Library
+          </button>
         </nav>
         <input
           type="search"
@@ -106,7 +116,8 @@
       <div class="layout">
         <aside>
           <div class="rail">
-            <button type="button"
+            <button
+              type="button"
               id="all-apps"
               aria-haspopup="dialog"
               aria-controls="directory"
@@ -114,7 +125,8 @@
             >
               All apps
             </button>
-            <button type="button"
+            <button
+              type="button"
               id="games"
               aria-haspopup="dialog"
               aria-controls="directory"
@@ -124,8 +136,16 @@
             </button>
             <button id="random-app" type="button" disabled>Surprise me</button>
             <span id="step-listing" hidden>
-              <button type="button" id="prev" aria-label="Previous listing"></button>
-              <button type="button" id="next" aria-label="Next listing"></button>
+              <button
+                type="button"
+                id="prev"
+                aria-label="Previous listing"
+              ></button>
+              <button
+                type="button"
+                id="next"
+                aria-label="Next listing"
+              ></button>
             </span>
             <span id="count" role="status"></span>
           </div>
@@ -138,7 +158,8 @@
         <article id="detail" aria-live="polite"></article>
       </div>
       <footer>
-        <span id="identity"></span><button type="button" id="copy" hidden>Copy my ID</button>
+        <span id="identity"></span
+        ><button type="button" id="copy" hidden>Copy my ID</button>
       </footer>
     </main>
     <dialog id="directory" aria-labelledby="directory-title">
@@ -179,7 +200,8 @@
     </dialog>
     <dialog id="player" aria-label="Current session">
       <div class="bar">
-        <strong id="playing"></strong><button type="button" id="stop">End session</button>
+        <strong id="playing"></strong
+        ><button type="button" id="stop">End session</button>
       </div>
       <iframe title="Running app" id="session" hidden></iframe>
       <p id="external" hidden></p>

@@ -18,12 +18,13 @@ Local-first offline continuity in `developing-today/code` (`id`, Launchpad, Supe
 
 ## 2. Four-Layer Continuity Contract
 
-| Layer | Implemented / Target Mechanism | Failure Mode Prevented |
-| :--- | :--- | :--- |
-| **1. Shell & Bundle Cache** | Service Worker atomic cache-generation swap (`doc/super/bench/shell-upgrade.mjs`); validate MIME/hash before activating new generation | Captive portals or CDN errors returning HTTP 200 HTML for JS/Wasm modules bricking offline boot |
-| **2. Local Mutation & Audit** | Optimistic local writes + CRDT/op-log (e.g., Loro 1.0 / Automerge) or quantized step log (`id.leaderboard/v1` `offlineStep`); UI marks unverified offline actions with `*` | Silent data loss or players mistaking unverified offline scores for attested standings |
-| **3. Verified Blob & Archive Restore** | BLAKE3 Bao prefix verification (`iroh-blobs` / R2 `id.blob/v1`) + encrypted private archive snapshots (`#27943`) | Corrupted or truncated partial downloads during intermittent mobile handoffs |
-| **4. Reconnect Revalidation** | Replay offline steps/ticks against server anchor; merge convergent CRDT ops or present explicit conflict/rollback UI | Split-brain state divergence or silent last-write-wins clobbering |
+| Layer                                  | Implemented / Target Mechanism                                                                                                                                             | Failure Mode Prevented                                                                          |
+| :------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------- |
+| **1. Shell & Bundle Cache**            | Service Worker atomic cache-generation swap (`doc/super/bench/shell-upgrade.mjs`); validate MIME/hash before activating new generation                                     | Captive portals or CDN errors returning HTTP 200 HTML for JS/Wasm modules bricking offline boot |
+| **2. Local Mutation & Audit**          | Optimistic local writes + CRDT/op-log (e.g., Loro 1.0 / Automerge) or quantized step log (`id.leaderboard/v1` `offlineStep`); UI marks unverified offline actions with `*` | Silent data loss or players mistaking unverified offline scores for attested standings          |
+| **3. Verified Blob & Archive Restore** | BLAKE3 Bao prefix verification (`iroh-blobs` / R2 `id.blob/v1`) + encrypted private archive snapshots (`#27943`)                                                           | Corrupted or truncated partial downloads during intermittent mobile handoffs                    |
+| **4. Reconnect Revalidation**          | Replay offline steps/ticks against server anchor; merge convergent CRDT ops or present explicit conflict/rollback UI                                                       | Split-brain state divergence or silent last-write-wins clobbering                               |
+
 ## 2. Architecture, Mechanics & Reconnect Boundaries
 
 - **Atomic Cache-Generation Swaps:** Service worker upgrades must preserve the previous playable cache generation if a replacement module fails validation or returns HTML on HTTP 200.
@@ -35,7 +36,7 @@ Local-first offline continuity in `developing-today/code` (`id`, Launchpad, Supe
 
 - **Chromium SW Bypass**: Setting Playwright/DevTools page offline mode does **not** reliably block Service Worker background fetches in Chromium (`#28175`). Authentic offline harness tests must disconnect or blackhole the origin socket/router itself.
 - **Truncated Stream Drills**: Mirroring `iroh-blobs` `#297`/`#298`, offline-interruption tests should cut HTTP `206` and QUIC streams mid-flight and assert that clients reject incomplete payloads rather than caching truncated bytes as `Ok`.
-Comparable to Ink & Switch local-first software principles, Linear sync engine, Figma offline conflict reconciliation, and Zanzibar causal-token (`ZedToken`) consistency fencing.
+  Comparable to Ink & Switch local-first software principles, Linear sync engine, Figma offline conflict reconciliation, and Zanzibar causal-token (`ZedToken`) consistency fencing.
 
 ## 4. Open Gaps & Actionable Next Steps
 

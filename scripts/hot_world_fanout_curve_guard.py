@@ -6,6 +6,7 @@ Bounded slice: a cap above 256 active capabilities needs a complete
 and batched-append throughput) measured at one commit on one host
 class. Live benchmarking stays open.
 """
+
 from __future__ import annotations
 
 import sys
@@ -35,17 +36,27 @@ def validate_curve(records: list[dict], proposed_cap: int) -> list[str]:
         if not rec.get("sustained_input"):
             findings.append(f"{members}-member run was not sustained-input")
         p50, p95, p99 = rec.get("p50_ms"), rec.get("p95_ms"), rec.get("p99_ms")
-        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
-                   for v in (p50, p95, p99)):
-            findings.append(f"{members}-member latency percentiles missing/non-positive")
+        if not all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+            for v in (p50, p95, p99)
+        ):
+            findings.append(
+                f"{members}-member latency percentiles missing/non-positive"
+            )
         elif not p50 <= p95 <= p99:
-            findings.append(f"{members}-member percentiles not monotone: "
-                            f"p50={p50} p95={p95} p99={p99}")
+            findings.append(
+                f"{members}-member percentiles not monotone: "
+                f"p50={p50} p95={p95} p99={p99}"
+            )
         batch = rec.get("batched_append_per_sec")
         if not isinstance(batch, (int, float)) or isinstance(batch, bool) or batch <= 0:
-            findings.append(f"{members}-member batched-append throughput missing/non-positive")
+            findings.append(
+                f"{members}-member batched-append throughput missing/non-positive"
+            )
         if not rec.get("batch_size") or rec["batch_size"] < 2:
-            findings.append(f"{members}-member append was not batched (batch_size >= 2)")
+            findings.append(
+                f"{members}-member append was not batched (batch_size >= 2)"
+            )
     if proposed_cap > CURRENT_CAP and findings:
         findings.append(f"raising cap to {proposed_cap} refused: curve incomplete")
     if proposed_cap <= 0:
@@ -54,10 +65,17 @@ def validate_curve(records: list[dict], proposed_cap: int) -> list[str]:
 
 
 def _record(members: int) -> dict:
-    return {"members": members, "commit": "abc123", "host_class": "host-a",
-            "sustained_input": True, "p50_ms": members / 10,
-            "p95_ms": members / 5, "p99_ms": members / 2,
-            "batched_append_per_sec": 1000.0, "batch_size": 32}
+    return {
+        "members": members,
+        "commit": "abc123",
+        "host_class": "host-a",
+        "sustained_input": True,
+        "p50_ms": members / 10,
+        "p95_ms": members / 5,
+        "p99_ms": members / 2,
+        "batched_append_per_sec": 1000.0,
+        "batch_size": 32,
+    }
 
 
 def _self_check() -> int:

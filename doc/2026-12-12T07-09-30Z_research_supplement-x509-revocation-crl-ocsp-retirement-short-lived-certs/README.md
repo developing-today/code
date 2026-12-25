@@ -51,8 +51,8 @@ Primary references:
 3. **Prefer Short-Lived Credentials for Internal mTLS**: For internal service-to-
    service identities, pair short certificate TTLs (hours to days) with automated
    rotation rather than operating high-availability internal OCSP responders.
-| Mechanism | Operational Model | Current Web PKI Direction |
-| --- | --- | --- |
-| **OCSP / OCSP Must-Staple** | Real-time responder lookup or server-stapled signed status | **Retired at Let's Encrypt (2025)**: OCSP Must-Staple rejected (May 7, 2025), OCSP URLs dropped from certificates, OCSP responders shut down (August 6, 2025) |
-| **CRLs (CRL Distribution Points)** | Periodic CA-published revocation lists aggregated by browsers/clients | Primary revocation publication channel for standard certificates; avoids per-visit privacy leakage to CA responders |
-| **Short-Lived Certificates (< 7 days, e.g. 6-day profile)** | Validity window short enough that expiry bounds exposure | Increasingly preferred for automated ACME workloads; eliminates revocation-check latency once root-program rules align |
+   | Mechanism | Operational Model | Current Web PKI Direction |
+   | --- | --- | --- |
+   | **OCSP / OCSP Must-Staple** | Real-time responder lookup or server-stapled signed status | **Retired at Let's Encrypt (2025)**: OCSP Must-Staple rejected (May 7, 2025), OCSP URLs dropped from certificates, OCSP responders shut down (August 6, 2025) |
+   | **CRLs (CRL Distribution Points)** | Periodic CA-published revocation lists aggregated by browsers/clients | Primary revocation publication channel for standard certificates; avoids per-visit privacy leakage to CA responders |
+   | **Short-Lived Certificates (< 7 days, e.g. 6-day profile)** | Validity window short enough that expiry bounds exposure | Increasingly preferred for automated ACME workloads; eliminates revocation-check latency once root-program rules align |

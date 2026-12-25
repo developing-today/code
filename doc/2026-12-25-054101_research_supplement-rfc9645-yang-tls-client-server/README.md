@@ -2,7 +2,7 @@
 
 - **Track / Cells**: Track A (`A880-A882`)
 - **Batch**: `21513-b665` (`code-producer-seat`)
-- **Primary Source**: IETF RFC 9645, *YANG Groupings for TLS Clients and TLS Servers* (October 2024, Standards Track), https://www.rfc-editor.org/info/rfc9645/
+- **Primary Source**: IETF RFC 9645, _YANG Groupings for TLS Clients and TLS Servers_ (October 2024, Standards Track), https://www.rfc-editor.org/info/rfc9645/
 - **References**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Executive Summary

@@ -48,8 +48,10 @@ def check(record: dict) -> list[str]:
 def _store() -> dict:
     return {
         "backup_destinations": ["local", "r2", "drive"],
-        "daily_retention_days": 30, "monthly_retention_months": 12,
-        "cold_restore_hours": 2.5, "laptop_off_drill": True,
+        "daily_retention_days": 30,
+        "monthly_retention_months": 12,
+        "cold_restore_hours": 2.5,
+        "laptop_off_drill": True,
         "restore_counts_verified": True,
     }
 

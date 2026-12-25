@@ -31,8 +31,8 @@ A defining design decision of WAS is enforcing **bit-wise identical replicas** u
 - **Load-Driven RangePartition Splitting**: The Partition Master monitors traffic hot spots across the Blob, Table, and Queue internal Object Index Tables and dynamically splits hot key ranges into thousands of `RangePartitions` along `PartitionKey` boundaries, reassigning partitions across Partition Servers to absorb spikes.
 - **Single-Owner Strong Consistency**: Because each `RangePartition` has a single active Partition Server writing sequentially to replicated Stream Layer logs and checkpoints, WAS delivers strong read-after-write consistency without cross-server distributed lock contention on the hot path.
 - **Two-Tier Replication Split**: Intra-stamp replication is synchronous at the Stream Layer (protecting against disk/node/rack loss with zero data loss), while inter-stamp geo-replication is asynchronous at the Partition Layer (shipping transaction logs across regions for disaster recovery without adding WAN RTT to every write).
-| Layer | Responsibility | Key Invariant |
-| --- | --- | --- |
-| **Front-End (FE)** | Stateless request authentication, authorization, and routing | Caches the `PartitionMap` to forward client operations directly to the owning Partition Server. |
-| **Stream Layer** | Append-only distributed file system storing immutable/appendable **extents** | Replicates every extent 3x across fault and upgrade domains; checksums all stored data and re-replicates on disk/node/rack failure or checksum mismatch. |
-A defining design decision of WAS is enforcing **bit-wise identical replicas** up to an extent's committed length so the Partition Layer can store direct `(extent, offset)` pointers and read safely from *any* replica:
+  | Layer | Responsibility | Key Invariant |
+  | --- | --- | --- |
+  | **Front-End (FE)** | Stateless request authentication, authorization, and routing | Caches the `PartitionMap` to forward client operations directly to the owning Partition Server. |
+  | **Stream Layer** | Append-only distributed file system storing immutable/appendable **extents** | Replicates every extent 3x across fault and upgrade domains; checksums all stored data and re-replicates on disk/node/rack failure or checksum mismatch. |
+  A defining design decision of WAS is enforcing **bit-wise identical replicas** up to an extent's committed length so the Partition Layer can store direct `(extent, offset)` pointers and read safely from _any_ replica:

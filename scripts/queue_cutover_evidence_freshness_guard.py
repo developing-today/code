@@ -6,6 +6,7 @@ must be fresh, bound to the head it certifies, complete across both
 legs (legacy and d1), and produced by a named producer. Stale or
 partial evidence cannot certify the cutover.
 """
+
 from __future__ import annotations
 
 import sys
@@ -13,8 +14,9 @@ import sys
 REQUIRED_LEGS = ("legacy", "d1")
 
 
-def validate_evidence(bundle: dict, now_epoch: int, head_sha: str,
-                      max_age_seconds: int = 86400) -> list[str]:
+def validate_evidence(
+    bundle: dict, now_epoch: int, head_sha: str, max_age_seconds: int = 86400
+) -> list[str]:
     errors: list[str] = []
     produced = bundle.get("produced_at_epoch")
     if produced is None:
@@ -24,8 +26,7 @@ def validate_evidence(bundle: dict, now_epoch: int, head_sha: str,
         if age < 0:
             errors.append("evidence produced in the future")
         elif age > max_age_seconds:
-            errors.append(
-                f"evidence age {age}s over bound {max_age_seconds}s")
+            errors.append(f"evidence age {age}s over bound {max_age_seconds}s")
     if (bundle.get("head_sha") or "") != head_sha:
         errors.append("evidence head_sha does not match certified head")
     if not (bundle.get("producer") or "").strip():
@@ -43,11 +44,13 @@ def validate_evidence(bundle: dict, now_epoch: int, head_sha: str,
 
 
 def main() -> int:
-    bundle = {"produced_at_epoch": 1000, "head_sha": "a" * 40,
-              "producer": "fleet queue cutover evidence",
-              "legs": {"legacy": {"result": "pass"},
-                       "d1": {"result": "pass"}},
-              "certified": True}
+    bundle = {
+        "produced_at_epoch": 1000,
+        "head_sha": "a" * 40,
+        "producer": "fleet queue cutover evidence",
+        "legs": {"legacy": {"result": "pass"}, "d1": {"result": "pass"}},
+        "certified": True,
+    }
     errs = validate_evidence(bundle, 2000, "a" * 40)
     print("queue_cutover_evidence_freshness_guard self-check:", errs or "ok")
     return 1 if errs else 0

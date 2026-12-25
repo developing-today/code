@@ -38,4 +38,4 @@ This supplement synthesizes [PostgreSQL Documentation: F.39. `pg_walinspect`](ht
 - [PostgreSQL Documentation: F.39. `pg_walinspect` -- Low-Level WAL Inspection](https://www.postgresql.org/docs/current/pgwalinspect.html)
 - [PostgreSQL 16 Release Notes (Section E.17)](https://www.postgresql.org/docs/16/release-16.html)
 - [PostgreSQL Doxygen: `contrib/pg_walinspect/pg_walinspect.c`](https://doxygen.postgresql.org/pg__walinspect_8c.html)
-- **Post-record LSN nuance**: Functions like `pg_logical_emit_message` return the LSN *after* the inserted record; passing that LSN as `in_lsn` or `start_lsn` inspects the *next* record instead.
+- **Post-record LSN nuance**: Functions like `pg_logical_emit_message` return the LSN _after_ the inserted record; passing that LSN as `in_lsn` or `start_lsn` inspects the _next_ record instead.

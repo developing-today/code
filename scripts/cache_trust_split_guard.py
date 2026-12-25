@@ -8,9 +8,11 @@ cache consumers from protected-branch cache publishers across Nix
 hermeticity rebuild audits. validate(record) returns named findings;
 empty means satisfied. The umbrella stays open for live enforcement.
 """
+
 import sys
 
 CACHE_KINDS = {"nix-narinfo", "reapi-cas"}
+
 
 def validate(record):
     f = []
@@ -22,7 +24,11 @@ def validate(record):
         f.append("PR jobs hold no cache publish credential")
     if record.get("publisher_source") != "protected-branch":
         f.append("only protected-branch runs publish to shared caches")
-    if not record.get("publisher_identity") or not record.get("pr_identity") or record.get("publisher_identity") == record.get("pr_identity"):
+    if (
+        not record.get("publisher_identity")
+        or not record.get("pr_identity")
+        or record.get("publisher_identity") == record.get("pr_identity")
+    ):
         f.append("publisher identity is distinct from the PR identity")
     if record.get("pr_artifacts_promoted") is not False:
         f.append("PR-built artifacts are never promoted into the trusted cache")
@@ -34,6 +40,7 @@ def validate(record):
     if record.get("audit_failure_blocks_publish") is not True:
         f.append("a failed hermeticity audit blocks further publishing")
     return f
+
 
 GOOD = {
     "cache_kinds": ["nix-narinfo", "reapi-cas"],
@@ -48,12 +55,16 @@ GOOD = {
     "audit_failure_blocks_publish": True,
 }
 
+
 def _self_check():
     assert validate(GOOD) == [], validate(GOOD)
     for key in GOOD:
-        broken = dict(GOOD); broken[key] = None
+        broken = dict(GOOD)
+        broken[key] = None
         assert validate(broken), key
     print("cache_trust_split_guard: self-check OK")
 
+
 if __name__ == "__main__":
-    _self_check(); sys.exit(0)
+    _self_check()
+    sys.exit(0)

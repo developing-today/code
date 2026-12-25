@@ -9,6 +9,7 @@ frees unleased durable worlds, so concurrent leases cap at
 default and its eviction behaviour stay deliberate (#557).
 Pure decision core; the bench re-run stays with the umbrella.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -42,39 +43,44 @@ def validate(hubs) -> list:
                 f"{h.hub_id}: bench hub must not use "
                 f"HubLimits::default() (max_open_worlds="
                 f"{PRODUCTION_DEFAULT_MAX_OPEN}); tier-sized "
-                f"limits required")
+                f"limits required"
+            )
         if h.max_open_worlds < active:
             findings.append(
                 f"{h.hub_id}: max_open_worlds {h.max_open_worlds} "
                 f"below {h.tier} active leases {active}; tier "
-                f"unreachable (eviction frees only unleased worlds)")
+                f"unreachable (eviction frees only unleased worlds)"
+            )
         if h.active_leases > active:
             findings.append(
                 f"{h.hub_id}: active leases {h.active_leases} "
-                f"exceed {h.tier} tier size {active}")
+                f"exceed {h.tier} tier size {active}"
+            )
         if h.idle_worlds > idle:
             findings.append(
                 f"{h.hub_id}: idle worlds {h.idle_worlds} exceed "
-                f"{h.tier} tier size {idle}")
+                f"{h.tier} tier size {idle}"
+            )
         if not h.eviction_enabled:
             findings.append(
                 f"{h.hub_id}: raising the cap must not remove "
-                f"eviction (#557 memory budgets)")
+                f"eviction (#557 memory budgets)"
+            )
         if h.evicts_leased_worlds:
             findings.append(
                 f"{h.hub_id}: eviction frees unleased durable "
-                f"worlds only, never leased worlds")
+                f"worlds only, never leased worlds"
+            )
         if not h.limits_recorded_in_run:
             findings.append(
-                f"{h.hub_id}: hub limits must be recorded in "
-                f"the bench run record")
+                f"{h.hub_id}: hub limits must be recorded in the bench run record"
+            )
     return findings
 
 
 def _self_check() -> None:
     assert validate([BenchHub("h1")]) == []
-    assert validate([BenchHub("h2", uses_production_default=True,
-                              max_open_worlds=256)])
+    assert validate([BenchHub("h2", uses_production_default=True, max_open_worlds=256)])
     print("hub_tier_limit_guard self-check ok")
 
 

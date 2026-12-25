@@ -2,7 +2,7 @@
 
 - **Track / Cells**: Track G (`G880-G882`)
 - **Batch**: `21513-b666` (`offset-producer-seat`)
-- **Primary Source**: IETF RFC 9653, *Zero Checksum for the Stream Control Transmission Protocol* (September 2024, Standards Track), https://www.rfc-editor.org/info/rfc9653/
+- **Primary Source**: IETF RFC 9653, _Zero Checksum for the Stream Control Transmission Protocol_ (September 2024, Standards Track), https://www.rfc-editor.org/info/rfc9653/
 - **References**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Executive Summary

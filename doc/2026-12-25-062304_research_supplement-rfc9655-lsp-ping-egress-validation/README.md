@@ -2,7 +2,7 @@
 
 - **Track / Cells**: Track H (`H880-H882`)
 - **Batch**: `21513-b666` (`offset-producer-seat`)
-- **Primary Source**: IETF RFC 9655, *Egress Validation in Label Switched Path Ping and Traceroute Mechanisms* (November 2024, Standards Track), https://www.rfc-editor.org/info/rfc9655/
+- **Primary Source**: IETF RFC 9655, _Egress Validation in Label Switched Path Ping and Traceroute Mechanisms_ (November 2024, Standards Track), https://www.rfc-editor.org/info/rfc9655/
 - **References**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Executive Summary
