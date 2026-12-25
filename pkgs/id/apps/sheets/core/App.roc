@@ -960,7 +960,7 @@ is_sandbox_forbidden : Str -> Bool
 is_sandbox_forbidden = |expr| {
     bytes = Str.to_utf8(expr)
     clean = RocText.text_of(bytes)
-    low = RocText.text_of(lowercase_bytes(bytes))
+    low = RocText.text_of(RocText.lowercase_bytes(bytes))
     Str.contains(clean, "__import__")
         or Str.contains(clean, "__builtins__")
         or Str.contains(clean, "__subclasses__")
@@ -2079,17 +2079,11 @@ drop_prefix_bytes = |s, n| {
 upper_byte : U8 -> U8
 upper_byte = |b| if b >= 97 and b <= 122 { b - 32 } else { b }
 
-lower_byte : U8 -> U8
-lower_byte = |b| if b >= 65 and b <= 90 { b + 32 } else { b }
-
 upper_ascii : Str -> Str
 upper_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), upper_byte))
 
 lower_ascii : Str -> Str
-lower_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), lower_byte))
-
-lowercase_bytes : List(U8) -> List(U8)
-lowercase_bytes = |bs| List.map(bs, lower_byte)
+lower_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), RocText.lower_byte))
 
 is_digit : U8 -> Bool
 is_digit = |b| b >= 48 and b <= 57

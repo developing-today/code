@@ -507,7 +507,7 @@ compute_d1_carrier_text = |uri, mode| {
     stripped = List.sublist(bytes, { start: 0, len: cut })
     match mode {
         Alphanumeric => RocText.text_of(uppercase_bytes(stripped))
-        _ => RocText.text_of(lowercase_bytes(stripped))
+        _ => RocText.text_of(RocText.lowercase_bytes(stripped))
     }
 }
 
@@ -1169,7 +1169,7 @@ split_command_and_rest = |raw| {
             List.sublist(bytes, { start: rest_start, len: len - rest_start })
         }
         {
-            cmd: RocText.text_of(lowercase_bytes(cmd_clean)),
+            cmd: RocText.text_of(RocText.lowercase_bytes(cmd_clean)),
             rest: RocText.text_of(rest_bytes),
         }
     }
@@ -1305,10 +1305,7 @@ trim_end_idx = |bytes, end| {
 }
 
 lowercase_ascii : Str -> Str
-lowercase_ascii = |s| RocText.text_of(lowercase_bytes(Str.to_utf8(s)))
-
-lowercase_bytes : List(U8) -> List(U8)
-lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
+lowercase_ascii = |s| RocText.text_of(RocText.lowercase_bytes(Str.to_utf8(s)))
 
 uppercase_bytes : List(U8) -> List(U8)
 uppercase_bytes = |bytes| List.map(bytes, |b| if b >= 97 and b <= 122 { b - 32 } else { b })

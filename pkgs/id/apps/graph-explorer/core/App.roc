@@ -2186,11 +2186,8 @@ skip_non_sp : List(U8), U64, U64 -> U64
 skip_non_sp = |bytes, idx, len|
     if idx >= len { len } else if RocText.byte_at(bytes, idx) != 32 and RocText.byte_at(bytes, idx) != 9 { skip_non_sp(bytes, idx + 1, len) } else { idx }
 
-lower_byte : U8 -> U8
-lower_byte = |b| if b >= 65 and b <= 90 { b + 32 } else { b }
-
 lower_ascii : Str -> Str
-lower_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), lower_byte))
+lower_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), RocText.lower_byte))
 
 # --- Unit Expect Tests -----------------------------------------------------
 
