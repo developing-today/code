@@ -302,6 +302,8 @@ for node in nodes[:60]:
   adb logcat -d -b crash 2>/dev/null | tail -80 || true
   echo "--- app and runtime log"
   adb logcat -d 2>/dev/null | grep -aE "IdRemote|AndroidRuntime|DEBUG  |libc  |linker|$pkg" | grep -av uiautomator | tail -60 || true
+  echo "--- process deaths and memory kills"
+  adb logcat -d -b all 2>/dev/null | grep -aE "has died|lowmemorykiller|lmkd|Killing [0-9]+:|am_kill|am_proc_died|Force removing" | tail -30 || true
 }
 
 # dismiss_system_dialogs: on a slow first boot the emulator's own apps,
@@ -425,6 +427,9 @@ drive() {
   # Ask Android not to show crash and "isn't responding" dialogs over the
   # app; dismiss_system_dialogs handles any that still appear.
   adb shell settings put global hide_error_dialogs 1 || true
+  # The default log buffer rotates within seconds under uiautomator's
+  # polling, which lost the line saying why the app's process died.
+  adb logcat -G 16M || true
   adb install -r "$apk"
   adb logcat -c
   adb shell am start -W -n "$pkg/.MainActivity"
