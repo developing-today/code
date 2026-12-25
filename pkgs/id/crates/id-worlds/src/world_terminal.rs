@@ -1506,7 +1506,11 @@ mod tests {
         assert!(outcome.replay.is_empty());
 
         let feature_only = b"\x1b_Gi=45,e=T,U=1;OK\x1b\\";
-        assert!(!parse_transcript(feature_only).profile.kitty_unicode_placeholders);
+        assert!(
+            !parse_transcript(feature_only)
+                .profile
+                .kitty_unicode_placeholders
+        );
     }
 
     #[test]
