@@ -451,6 +451,11 @@ test(
     assert.match(chip8DetailText, /Cartridge machine runtime/i);
     assert.match(chip8DetailText, /Not an ID\/Roc app platform/i);
     assert.match(chip8DetailText, /#21467/);
+    assert.equal(
+      (chip8DetailText.match(/not an id\/roc app/gi) || []).length,
+      1,
+      `chip-8 store detail repeated non-platform wording: ${chip8DetailText}`,
+    );
     const consoleHref = await page
       .locator('#detail a.action-link[href*="/try/system/chip8/"]')
       .getAttribute("href");
@@ -544,7 +549,15 @@ test(
       assert.match(await page.locator("#target").innerText(), expectedTargetRe, id);
       assert.equal(await page.locator("#classification").getAttribute("data-runtime-kind"), expectedRuntimeKind, id);
       assert.equal(await page.locator("#classification").getAttribute("data-roc-app-platform"), expectedRoc, id);
-      assert.match(await page.locator("#classification").innerText(), expectedClsRe, id);
+      const clsText = await page.locator("#classification").innerText();
+      assert.match(clsText, expectedClsRe, id);
+      if (expectedRoc === "false") {
+        assert.equal(
+          (clsText.match(/not an id\/roc app/gi) || []).length,
+          1,
+          `${id} platform preview repeated non-platform wording: ${clsText}`,
+        );
+      }
       if (id === "chip-8") {
         assert.equal(await page.locator('#actions a[href="/try/system/chip8/"]').count(), 1);
       } else if (id === "wasm-4") {
@@ -657,6 +670,102 @@ test(
       assert.ok(
         metrics.docScrollW <= metrics.innerW,
         `Horizontal overflow at width=${width}: scrollWidth=${metrics.docScrollW} > innerWidth=${metrics.innerW}`,
+      );
+      for (const b of metrics.buttons) {
+        assert.ok(
+          b.scrollW <= b.clientW,
+          `Clipped button '${b.text}' at width=${width}: scrollW=${b.scrollW} > clientW=${b.clientW}`,
+        );
+        assert.equal(
+          b.rectCount,
+          1,
+          `Wrapped label '${b.text}' at width=${width}: getClientRects=${b.rectCount}`,
+        );
+      }
+      if (width >= 768) {
+        const tops = metrics.buttons.map((b) => b.top);
+        assert.ok(
+          Math.max(...tops) - Math.min(...tops) <= 2,
+          `Desktop width=${width} must keep all 5 tabs on a single row (got tops=${JSON.stringify(tops)})`,
+        );
+      }
+    }
+
+    const seenCsp = await page.evaluate(() => window.__cspViolations || []);
+    for (const v of seenCsp) cspViolations.push(v);
+    assert.deepEqual(cspViolations, [], `unexpected CSP violations: ${cspViolations.join("; ")}`);
+    assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join("; ")}`);
+  },
+);
+
+test(
+  "live Chromium E2E: non-public workspace Launchpad 5-tab nav has zero overflow, zero clipping, single-line labels, and usable #search width (>=140px) across 320..1280px (oracle: #32083 R3 + store-browser.mjs:128-132)",
+  { timeout: 60000 },
+  async (t) => {
+    const pw = await loadPlaywright();
+    assert.ok(pw, "Playwright driver must be available in this environment");
+    const chromeBin =
+      process.env.CHROME_BIN ||
+      (existsSync("/usr/bin/google-chrome") ? "/usr/bin/google-chrome" : undefined);
+
+    const server = await startExplorerTestServer({ publicStore: false });
+    t.after(() => server.close());
+
+    const browser = await pw.chromium.launch({
+      headless: true,
+      ...(chromeBin ? { executablePath: chromeBin } : {}),
+      args: ["--no-sandbox", "--disable-dev-shm-usage"],
+    });
+    t.after(() => browser.close());
+
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const pageErrors = [];
+    const cspViolations = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+    await page.addInitScript(() => {
+      window.__cspViolations = [];
+      document.addEventListener("securitypolicyviolation", (ev) => {
+        window.__cspViolations.push(`${ev.violatedDirective}:${ev.blockedURI}`);
+      });
+    });
+
+    await page.goto(`${server.origin}/try/store/`, { waitUntil: "networkidle" });
+    await page.locator("#cards button").first().waitFor({ state: "visible", timeout: 15000 });
+
+    for (const width of [320, 360, 540, 768, 920, 921, 925, 1000, 1120, 1121, 1200, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      const metrics = await page.evaluate(() => {
+        const docScrollW = document.documentElement.scrollWidth;
+        const innerW = window.innerWidth;
+        const hasPublicStore = document.body.classList.contains("public-store");
+        const searchEl = document.querySelector("#search");
+        const searchWidth = searchEl ? Math.round(searchEl.getBoundingClientRect().width) : 0;
+        const buttons = Array.from(document.querySelectorAll(".tools nav button")).map((button) => {
+          const range = document.createRange();
+          range.selectNodeContents(button);
+          const rect = button.getBoundingClientRect();
+          return {
+            tab: button.dataset.tab,
+            text: button.textContent.trim(),
+            scrollW: button.scrollWidth,
+            clientW: button.clientWidth,
+            rectCount: range.getClientRects().length,
+            top: Math.round(rect.top),
+            height: Math.round(rect.height),
+          };
+        });
+        return { docScrollW, innerW, hasPublicStore, searchWidth, buttons };
+      });
+
+      assert.equal(metrics.hasPublicStore, false, `expected non-public store at width=${width}`);
+      assert.equal(metrics.buttons.length, 5, `expected 5 browse tabs at width=${width}`);
+      assert.ok(
+        metrics.docScrollW <= metrics.innerW,
+        `Horizontal overflow at width=${width}: scrollWidth=${metrics.docScrollW} > innerWidth=${metrics.innerW}`,
+      );
+      assert.ok(
+        metrics.searchWidth >= 140,
+        `#search too narrow at width=${width}: width=${metrics.searchWidth}px < 140px`,
       );
       for (const b of metrics.buttons) {
         assert.ok(

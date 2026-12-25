@@ -244,6 +244,8 @@ async function exercise(browser, width) {
     assert.ok(!(await cardIds()).includes("notebook"));
     assert.ok(!(await cardIds()).includes("chip-8"));
     assert.ok(!(await cardIds()).includes("wasm-4"));
+    assert.ok(!(await cardIds()).includes("roc-egui"));
+    assert.ok(!(await cardIds()).includes("roc-iced"));
     await page.selectOption("#platform","@machine");
     assert.deepEqual(await cardIds(),releases.filter(x=>x.namespace==="id" && x.kind==="cartridge-machine").map(x=>x.id).sort());
     await page.selectOption("#platform","@offline");

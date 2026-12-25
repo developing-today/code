@@ -2001,8 +2001,13 @@ function launchGuide(x) {
   }
   if ((presenter || cartridgeMachine || fixturePreview) && x.degraded) panel.append(el("p",x.degraded));
   if (cartridgeMachine || fixturePreview) {
-    if (x.compatibilityScope) panel.append(el("p",x.compatibilityScope));
-    panel.append(el("p","Not an ID/Roc app platform — promotion requires #21467 conformance."));
+    const trimmedScope = String(x.compatibilityScope || "")
+      .trim()
+      .replace(/(?:[.;]\s*|\s+|^)not an ID\/Roc app(?: execution)? platform\.?\s*$/i,"")
+      .trim();
+    const cleanScope = trimmedScope ? (/[.!?]$/.test(trimmedScope) ? trimmedScope : trimmedScope+".") : "";
+    if (cleanScope) panel.append(el("p",cleanScope));
+    panel.append(el("p","Not an ID/Roc app platform (promotion requires #21467 conformance)."));
     if (x.consoleRoute && /^\/try\/system\/[a-z0-9-]+\/$/.test(x.consoleRoute)) {
       const consoleLink = link("Open full "+(x.upstreamName || x.title)+" console →",withTarget(x.consoleRoute));
       consoleLink.className = "action-link";

@@ -409,9 +409,32 @@ class = "ecs-frame-locked"
             )
 
     def test_placeholder_evidence_ref_and_malformed_non_table_sections_fail_cleanly(self):
-        # Oracle (#32083 R2): placeholder evidence_ref tokens and malformed non-table
-        # TOML sections emit clean FAIL diagnostics without raising unhandled tracebacks.
-        for bad_ref in ("none", "TODO", "TBD", "N/A", "pending", "unknown", "placeholder", "214670"):
+        # Oracle (#32083 R2/R3): standalone and composite placeholder evidence_ref tokens
+        # fail closed while genuine #21467 refs pass; malformed non-table TOML sections
+        # emit clean FAIL diagnostics without raising unhandled tracebacks.
+        for bad_ref in (
+            "none",
+            "TODO",
+            "TBD",
+            "N/A",
+            "pending",
+            "unknown",
+            "placeholder",
+            "TODO #21467",
+            "none #21467",
+            "TBD #21467",
+            "N/A #21467",
+            "pending #21467",
+            "unknown #21467",
+            "placeholder #21467",
+            "TODO: id-platform-conformance",
+            "none (platform_conformance_kit.rs)",
+            "#21467 TODO",
+            "#21467 placeholder",
+            "#21467 (pending)",
+            "TBD - run #21467 later",
+            "214670",
+        ):
             decl = valid_roc_platform_decl()
             decl["conformance"]["evidence_ref"] = bad_ref
             MOD.failures.clear()
@@ -419,6 +442,22 @@ class = "ecs-frame-locked"
             self.assertTrue(
                 any("evidence_ref" in e for e in MOD.failures),
                 msg=f"expected reject for evidence_ref={bad_ref!r}",
+            )
+
+        for good_ref in (
+            "#21467",
+            "id-platform-conformance",
+            "platform_conformance_kit.rs",
+            "issue #21467 platform_conformance_kit report digest sha256:abc",
+        ):
+            decl = valid_roc_platform_decl()
+            decl["conformance"]["evidence_ref"] = good_ref
+            MOD.failures.clear()
+            MOD.check_format(decl, "good-ref")
+            self.assertEqual(
+                MOD.failures,
+                [],
+                msg=f"expected pass for evidence_ref={good_ref!r}, got {MOD.failures}",
             )
 
         for field in ("capabilities", "performance", "specializations"):
@@ -456,6 +495,66 @@ class = "ecs-frame-locked"
             tic80["components"]["cartridge"]["unsupported_script_modes"],
             ["wasm", "js", "wren", "fennel", "janet", "python"],
         )
+
+    def test_missing_and_malformed_minimal_profile_fail_cleanly_without_tracebacks(self):
+        # Oracle (#32083 R3): missing minimal-profile.toml, invalid TOML syntax,
+        # and non-table sections (e.g. capabilities = "bad") must record clean
+        # FAIL diagnostics with zero uncaught exceptions.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            for name in ("wasm4.toml", "chip8.toml"):
+                shutil.copy2(HERE / name, tmp_path / name)
+
+            # 1. Missing minimal-profile.toml
+            _, errs = MOD.run_checks(declarations_dir=tmp_path, id_root=MOD.ID_ROOT)
+            self.assertTrue(
+                any("minimal-profile.toml" in e for e in errs),
+                msg=f"expected clean FAIL for missing minimal-profile.toml, got {errs}",
+            )
+
+            # 2. Broken TOML syntax in minimal-profile.toml
+            (tmp_path / "minimal-profile.toml").write_text("[[[broken profile\n", encoding="utf-8")
+            _, errs = MOD.run_checks(declarations_dir=tmp_path, id_root=MOD.ID_ROOT)
+            self.assertTrue(
+                any("minimal-profile.toml" in e for e in errs),
+                msg=f"expected clean FAIL for broken TOML syntax, got {errs}",
+            )
+
+            # 3. Non-table sections in minimal-profile.toml (capabilities = "bad", etc.)
+            for bad_body, expected_substr in (
+                (
+                    'format_version = 1\nkind = "profile"\nversion = 1\ncapabilities = "bad"\n',
+                    "[capabilities] table is required",
+                ),
+                (
+                    'format_version = 1\nkind = "profile"\nversion = 1\n'
+                    'capabilities = "bad"\nbounds = "bad"\nstep = "bad"\nsnapshot = "bad"\nforbidden = "bad"\n',
+                    "[bounds] table is required",
+                ),
+            ):
+                (tmp_path / "minimal-profile.toml").write_text(bad_body, encoding="utf-8")
+                _, errs = MOD.run_checks(declarations_dir=tmp_path, id_root=MOD.ID_ROOT)
+                self.assertTrue(
+                    any(expected_substr in e for e in errs),
+                    msg=f"expected clean FAIL containing {expected_substr!r}, got {errs}",
+                )
+
+            # 4. Direct profile_gaps() call with malformed profile sections returns gap strings, never raises.
+            wasm4 = MOD.load("wasm4.toml")
+            gaps = MOD.profile_gaps(
+                {
+                    "capabilities": "bad",
+                    "forbidden": "bad",
+                    "bounds": "bad",
+                    "step": "bad",
+                    "snapshot": "bad",
+                },
+                wasm4,
+            )
+            self.assertTrue(any("capabilities.required is malformed" in g for g in gaps), msg=gaps)
+            self.assertTrue(any("forbidden.capability_prefixes is malformed" in g for g in gaps), msg=gaps)
+            self.assertTrue(any("bounds table is malformed" in g for g in gaps), msg=gaps)
+            self.assertTrue(any("snapshot.max_bytes is malformed" in g for g in gaps), msg=gaps)
 
 
 if __name__ == "__main__":

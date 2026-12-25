@@ -235,15 +235,25 @@ async function main() {
   if (clsEl) {
     clsEl.dataset.runtimeKind = profile.runtimeKind || profile.kind || "platform";
     clsEl.dataset.rocAppPlatform = String(Boolean(isRocPlatform));
+    const stripDuplicateNonPlatformClause = (scope) => {
+      const trimmed = String(scope || "")
+        .trim()
+        .replace(/(?:[.;]\s*|\s+|^)not an ID\/Roc app(?: execution)? platform\.?\s*$/i, "")
+        .trim();
+      return trimmed ? (/[.!?]$/.test(trimmed) ? trimmed : trimmed + ".") : "";
+    };
     if (isCartridgeMachine) {
+      const cleanScope = stripDuplicateNonPlatformClause(profile.compatibilityScope);
       clsEl.textContent =
         "Cartridge machine ("+(profile.compatibilityTier || "cartridge-runtime")+
-        ") · Not an ID/Roc app platform (promotion requires #21467 conformance). "+
-        (profile.compatibilityScope || "");
+        ") · Not an ID/Roc app platform (promotion requires #21467 conformance)."+
+        (cleanScope ? " "+cleanScope : "");
     } else if (!isRocPlatform) {
+      const cleanScope = stripDuplicateNonPlatformClause(profile.compatibilityScope);
       clsEl.textContent =
         (isGuestSdk ? "Plaza ABI v1 guest SDK" : isDesktopPreview ? "Single-app desktop preview" : "Fixture preview")+
-        " · Not an ID/Roc app platform. "+(profile.compatibilityScope || "");
+        " · Not an ID/Roc app platform (promotion requires #21467 conformance)."+
+        (cleanScope ? " "+cleanScope : "");
     } else {
       clsEl.textContent = "ID/Roc app platform · "+(profile.compatibilityScope || "");
     }

@@ -611,6 +611,19 @@ test("validateSystemDescriptor backward-defaults legacy descriptors and enforces
     sampleConformance({ evidenceRef: "pending" }),
     sampleConformance({ evidenceRef: "unknown" }),
     sampleConformance({ evidenceRef: "placeholder" }),
+    sampleConformance({ evidenceRef: "TODO #21467" }),
+    sampleConformance({ evidenceRef: "none #21467" }),
+    sampleConformance({ evidenceRef: "TBD #21467" }),
+    sampleConformance({ evidenceRef: "N/A #21467" }),
+    sampleConformance({ evidenceRef: "pending #21467" }),
+    sampleConformance({ evidenceRef: "unknown #21467" }),
+    sampleConformance({ evidenceRef: "placeholder #21467" }),
+    sampleConformance({ evidenceRef: "TODO: id-platform-conformance" }),
+    sampleConformance({ evidenceRef: "none (platform_conformance_kit.rs)" }),
+    sampleConformance({ evidenceRef: "#21467 TODO" }),
+    sampleConformance({ evidenceRef: "#21467 placeholder" }),
+    sampleConformance({ evidenceRef: "#21467 (pending)" }),
+    sampleConformance({ evidenceRef: "TBD - run #21467 later" }),
     sampleConformance({ evidenceRef: "trust me bro" }),
     sampleConformance({ evidenceRef: "x" }),
     sampleConformance({ evidenceRef: "214670" }),
@@ -624,6 +637,23 @@ test("validateSystemDescriptor backward-defaults legacy descriptors and enforces
       })
     );
     assert.equal(res.ok, false, `expected reject for conformance=${JSON.stringify(badConf)}`);
+  }
+
+  for (const goodRef of [
+    "#21467",
+    "id-platform-conformance",
+    "platform_conformance_kit.rs",
+    "issue #21467 platform_conformance_kit report digest sha256:abc",
+  ]) {
+    const res = validateSystemDescriptor(
+      sampleDescriptor({
+        runtimeKind: "id-roc-platform",
+        rocAppPlatform: true,
+        compatibility: catalogCompat,
+        rocPlatformConformance: sampleConformance({ evidenceRef: goodRef }),
+      })
+    );
+    assert.equal(res.ok, true, `expected pass for evidenceRef=${JSON.stringify(goodRef)}: ${JSON.stringify(res)}`);
   }
 
   // 6. Invalid compatibility fields and bidirectional id-roc-catalog tier contradictions fail closed.

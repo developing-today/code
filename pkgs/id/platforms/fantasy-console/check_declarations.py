@@ -36,6 +36,10 @@ ALLOWED_COMPATIBILITY_TIERS = (
 )
 CONFORMANCE_GATE_NAME = "id-platform-conformance"
 CONFORMANCE_GATE_ISSUE = 21467
+PLACEHOLDER_EVIDENCE_TOKEN_RE = re.compile(
+    r"(?:^|[^a-z0-9])(?:none|todo|tbd|n/a|pending|unknown|placeholder)(?:$|[^a-z0-9])",
+    re.IGNORECASE,
+)
 NON_FIXED_BYTECODE_MACHINES = (
     ("pyxel", "Python engine, not a fixed bytecode VM"),
     ("liko12", "DiskOS Lua subset interpreter, not a fixed bytecode VM"),
@@ -250,7 +254,7 @@ def check_conformance_gate(decl, label):
     evidence_lower = evidence_ref.strip().lower() if isinstance(evidence_ref, str) else ""
     check(
         is_non_empty_str(evidence_ref)
-        and evidence_lower not in {"none", "todo", "tbd", "n/a", "pending", "unknown", "placeholder"}
+        and not PLACEHOLDER_EVIDENCE_TOKEN_RE.search(evidence_lower)
         and (
             bool(re.search(rf"(?:^|[^0-9]){CONFORMANCE_GATE_ISSUE}(?:$|[^0-9])", evidence_lower))
             or CONFORMANCE_GATE_NAME in evidence_lower
@@ -434,10 +438,35 @@ def check_profile(profile):
             "profile: the cartridge must never see a wall clock",
         )
     snap = profile.get("snapshot")
-    check(
-        isinstance(snap, dict) and snap.get("required") is True,
-        "profile: whole-machine snapshots must be required",
-    )
+    if not isinstance(snap, dict):
+        check(False, "profile: [snapshot] table is required")
+    else:
+        check(
+            snap.get("required") is True,
+            "profile: whole-machine snapshots must be required",
+        )
+        check(
+            is_int(snap.get("max_bytes")) and snap["max_bytes"] >= 1,
+            "profile: snapshot.max_bytes must be a positive integer",
+        )
+    bounds = profile.get("bounds")
+    if not isinstance(bounds, dict):
+        check(False, "profile: [bounds] table is required")
+    else:
+        for key in (
+            "framebuffer_max_width",
+            "framebuffer_max_height",
+            "framebuffer_max_colors",
+            "gamepads_min",
+            "gamepads_max",
+            "tone_channels",
+            "save_slot_max_bytes",
+        ):
+            val = bounds.get(key)
+            check(
+                is_int(val) and val >= 1,
+                f"profile: bounds.{key} must be a positive integer",
+            )
     forbidden = profile.get("forbidden")
     prefixes = forbidden.get("capability_prefixes", []) if isinstance(forbidden, dict) else []
     if not isinstance(prefixes, list) or not all(isinstance(p, str) for p in prefixes):
@@ -464,73 +493,119 @@ def check_profile(profile):
 def profile_gaps(profile, decl):
     """Return the reasons decl does not satisfy profile; empty when it does."""
     gaps = []
+    if not isinstance(profile, dict):
+        return ["profile is malformed"]
+    if not isinstance(decl, dict):
+        return ["declaration is malformed"]
     caps = decl.get("capabilities")
     if not isinstance(caps, dict):
         caps = {}
     req_list = caps.get("required") if isinstance(caps.get("required"), list) else []
     opt_list = caps.get("optional") if isinstance(caps.get("optional"), list) else []
     offered = {c for c in req_list + opt_list if isinstance(c, str)}
-    missing = sorted(set(profile["capabilities"]["required"]) - offered)
-    if missing:
-        gaps.append(f"missing {missing}")
-    prefixes = profile["forbidden"]["capability_prefixes"]
-    ambient = sorted(
-        c for c in req_list if isinstance(c, str) and any(c.startswith(p) for p in prefixes)
+
+    p_caps = profile.get("capabilities")
+    p_req = p_caps.get("required") if isinstance(p_caps, dict) else None
+    if not isinstance(p_req, list) or not all(isinstance(c, str) for c in p_req):
+        gaps.append("profile capabilities.required is malformed")
+    else:
+        missing = sorted(set(p_req) - offered)
+        if missing:
+            gaps.append(f"missing {missing}")
+
+    p_forbidden = profile.get("forbidden")
+    prefixes = (
+        p_forbidden.get("capability_prefixes")
+        if isinstance(p_forbidden, dict)
+        else None
     )
-    if ambient:
-        gaps.append(f"requires forbidden {ambient}")
+    if not isinstance(prefixes, list) or not all(isinstance(p, str) for p in prefixes):
+        gaps.append("profile forbidden.capability_prefixes is malformed")
+    else:
+        ambient = sorted(
+            c for c in req_list if isinstance(c, str) and any(c.startswith(p) for p in prefixes)
+        )
+        if ambient:
+            gaps.append(f"requires forbidden {ambient}")
+
     comps = decl.get("components")
     if not isinstance(comps, dict):
         comps = {}
-    b = profile["bounds"]
+    b = profile.get("bounds")
+    if not isinstance(b, dict):
+        gaps.append("profile bounds table is malformed")
+        b = {}
+    fb_max_w = b.get("framebuffer_max_width")
+    fb_max_h = b.get("framebuffer_max_height")
+    fb_max_c = b.get("framebuffer_max_colors")
     disp = comps.get("display")
     if not isinstance(disp, dict):
         disp = {}
     w, h, colors = disp.get("width"), disp.get("height"), disp.get("palette_colors")
     if disp.get("kind") != "framebuffer" or not (
-        is_int(w)
+        is_int(fb_max_w)
+        and is_int(fb_max_h)
+        and is_int(fb_max_c)
+        and is_int(w)
         and is_int(h)
         and is_int(colors)
-        and 0 < w <= b["framebuffer_max_width"]
-        and 0 < h <= b["framebuffer_max_height"]
-        and 0 < colors <= b["framebuffer_max_colors"]
+        and 0 < w <= fb_max_w
+        and 0 < h <= fb_max_h
+        and 0 < colors <= fb_max_c
     ):
         gaps.append("display outside the framebuffer bounds")
+
+    p_step = profile.get("step")
+    step_hz = p_step.get("hz") if isinstance(p_step, dict) else None
     frame_rate_hz = disp.get("frame_rate_hz")
-    if not is_int(frame_rate_hz) or frame_rate_hz != profile["step"]["hz"]:
+    if not (is_int(step_hz) and is_int(frame_rate_hz) and frame_rate_hz == step_hz):
         gaps.append("display frame rate is not the profile step rate")
+
     pad = comps.get("input")
     if not isinstance(pad, dict):
         pad = {}
     players = pad.get("players", 0)
+    gp_min = b.get("gamepads_min")
+    gp_max = b.get("gamepads_max")
     if pad.get("kind") != "gamepad" or not (
-        is_int(players) and b["gamepads_min"] <= players <= b["gamepads_max"]
+        is_int(gp_min) and is_int(gp_max) and is_int(players) and gp_min <= players <= gp_max
     ):
         gaps.append("gamepads outside the bounds")
+
     audio = comps.get("audio")
     if not isinstance(audio, dict):
         audio = {}
     channels = audio.get("channels")
-    if audio.get("kind") != "tone" or not (is_int(channels) and channels == b["tone_channels"]):
+    tone_ch = b.get("tone_channels")
+    if audio.get("kind") != "tone" or not (
+        is_int(tone_ch) and is_int(channels) and channels == tone_ch
+    ):
         gaps.append("no tone synth with the profile's channel count")
+
     store = comps.get("storage")
     if not isinstance(store, dict):
         store = {}
     store_bytes = store.get("bytes")
+    save_max = b.get("save_slot_max_bytes")
     if store.get("kind") != "disk" or not (
-        is_int(store_bytes) and 0 <= store_bytes <= b["save_slot_max_bytes"]
+        is_int(save_max) and is_int(store_bytes) and 0 <= store_bytes <= save_max
     ):
         gaps.append("save slot missing or larger than the bound")
+
     mem = comps.get("memory")
     mem_bytes = mem.get("bytes", 0) if isinstance(mem, dict) else 0
     mem_store_bytes = store.get("bytes", 0)
+    p_snap = profile.get("snapshot")
+    snap_max = p_snap.get("max_bytes") if isinstance(p_snap, dict) else None
     if not (
         is_int(mem_bytes) and is_int(mem_store_bytes) and mem_bytes >= 0 and mem_store_bytes >= 0
     ):
         gaps.append("memory or storage bytes invalid")
+    elif not is_int(snap_max):
+        gaps.append("profile snapshot.max_bytes is malformed")
     else:
         state_bytes = mem_bytes + mem_store_bytes
-        if state_bytes > profile["snapshot"]["max_bytes"]:
+        if state_bytes > snap_max:
             gaps.append(f"machine state of {state_bytes} bytes exceeds one snapshot")
     return gaps
 
@@ -722,18 +797,25 @@ def run_checks(declarations_dir=HERE, id_root=ID_ROOT):
             )
 
     # The minimal fantasy-console profile (#23024).
-    profile = load_path(Path(declarations_dir) / PROFILE_FILENAME)
-    check_profile(profile)
-    if wasm4 is not None:
-        check(
-            not profile_gaps(profile, wasm4),
-            f"profile: wasm4 must satisfy fantasy-console-minimal ({profile_gaps(profile, wasm4)})",
-        )
-    if chip8 is not None:
-        check(
-            bool(profile_gaps(profile, chip8)),
-            "profile: chip8 must not satisfy fantasy-console-minimal (keypad and beeper only)",
-        )
+    profile_path = Path(declarations_dir) / PROFILE_FILENAME
+    try:
+        profile = load_path(profile_path)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        check(False, f"profile: failed to load {PROFILE_FILENAME} ({exc})")
+        profile = None
+    if profile is not None:
+        check_profile(profile)
+        if wasm4 is not None:
+            wasm4_gaps = profile_gaps(profile, wasm4)
+            check(
+                not wasm4_gaps,
+                f"profile: wasm4 must satisfy fantasy-console-minimal ({wasm4_gaps})",
+            )
+        if chip8 is not None:
+            check(
+                bool(profile_gaps(profile, chip8)),
+                "profile: chip8 must not satisfy fantasy-console-minimal (keypad and beeper only)",
+            )
 
     return sorted(decls.keys()), list(failures)
 

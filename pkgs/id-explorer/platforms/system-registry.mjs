@@ -58,7 +58,8 @@ const ALLOWED_RUNTIME_KIND_SET = new Set(ALLOWED_RUNTIME_KINDS);
 const ALLOWED_COMPATIBILITY_TIER_SET = new Set(ALLOWED_COMPATIBILITY_TIERS);
 const CONFORMANCE_GATE_NAME = "id-platform-conformance";
 const CONFORMANCE_GATE_ISSUE = 21467;
-const PLACEHOLDER_EVIDENCE_TOKEN_RE = /^(?:none|todo|tbd|n\/a|pending|unknown|placeholder)$/i;
+const PLACEHOLDER_EVIDENCE_TOKEN_RE =
+  /(?:^|[^a-z0-9])(?:none|todo|tbd|n\/a|pending|unknown|placeholder)(?:$|[^a-z0-9])/i;
 const CONFORMANCE_EVIDENCE_REF_RE =
   /(?:^|[^0-9])21467(?:$|[^0-9])|id-platform-conformance|platform_conformance/i;
 
