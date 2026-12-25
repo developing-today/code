@@ -1,8 +1,9 @@
 # Reviewed per-app ceilings for the shared WASM size budget (#26091).
 # Format: <app-id> <ceiling-bytes> # measured size and date
 # The default ceiling is 409600 bytes (400 KiB). Each ceiling below is the
-# measured optimized size plus 10% headroom, rounded up to 64 KiB. Shrinking
-# a bundle should lower its row; growing past it fails the build.
+# measured optimized size plus 10% to 20% headroom, rounded up to 64 KiB
+# (reviewed rows use 10%, the fleet's budget bumper 15%). Shrinking a bundle
+# should lower its row; growing past it fails the build.
 abyss-ledger 19202048 # measured 17405398 bytes, 2026-12-25
 aquarium-stocking 655360 # measured 576786 bytes, 2026-12-25
 archivists-conspiracy 655360 # measured 563559 bytes, 2026-12-23
