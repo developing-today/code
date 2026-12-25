@@ -1,7 +1,7 @@
 # Research Supplement: IETF RFC 9678 -- Forward Secrecy Extension to EAP-AKA' (EAP-AKA' FS)
 
 - **Batch / Track / Cells**: `21513-b671` / Track H / `H886-H888`
-- **Primary Source**: IETF RFC 9678, *Forward Secrecy Extension to the Improved Extensible Authentication Protocol Method for Authentication and Key Agreement (EAP-AKA' FS)* (https://www.rfc-editor.org/info/rfc9678/)
+- **Primary Source**: IETF RFC 9678, _Forward Secrecy Extension to the Improved Extensible Authentication Protocol Method for Authentication and Key Agreement (EAP-AKA' FS)_ (https://www.rfc-editor.org/info/rfc9678/)
 - **Metadata**: Proposed Standard | March 2025 | Authors: J. Arkko, K. Norrman, J. Preuss Mattsson (Ericsson) | WG: EAP Method Update (EMU), Security Area | DOI: `10.17487/RFC9678` | Updates: RFC 5448, RFC 9048
 - **Issue References**: Refs #21513, Refs #18437, Refs #20785
 
@@ -12,6 +12,7 @@ RFC 9678 defines an optional ephemeral Elliptic Curve Diffie-Hellman (ECDHE) ext
 ## 2. Protocol Architecture and Wire Attributes
 
 ### 2.1 Backwards-Compatible Extension Model
+
 - Deployed strictly at the EAP endpoints (mobile terminal / Peer and home network EAP Server); the USIM-to-terminal interface and 3GPP Authentication Database (AD) remain unchanged.
 - Uses two new skippable attributes in the `EAP-AKA and EAP-SIM Parameters` space (128-255) carried in `EAP-Request/AKA'-Challenge` and `EAP-Response/AKA'-Challenge`:
   - **`AT_PUB_ECDHE` (Type 152)**: Carries the sender's fresh ephemeral ECDHE public key (32 bytes for X25519 per RFC 7748 Section 5; 33 bytes compressed point for NIST P-256 per SEC 1 Section 2.3.3, zero-padded to a 4-byte multiple).
@@ -19,12 +20,12 @@ RFC 9678 defines an optional ephemeral Elliptic Curve Diffie-Hellman (ECDHE) ext
 
 ### 2.2 Mandatory ECDHE Groups and IANA `AT_KDF_FS` Registry
 
-| `AT_KDF_FS` Value | Description | Group / Wire Encoding | Implementation Requirement |
-| --- | --- | --- | --- |
-| `0` | Reserved | N/A | Reserved |
-| `1` | EAP-AKA' with ECDHE and X25519 | Curve25519 (RFC 7748), 32-byte key | REQUIRED |
-| `2` | EAP-AKA' with ECDHE and P-256 | NIST P-256 / secp256r1 (SP 800-186), 33-byte compressed key | REQUIRED |
-| `3-65535` | Unassigned | Specification Required (RFC 8126) | Future extension |
+| `AT_KDF_FS` Value | Description                    | Group / Wire Encoding                                       | Implementation Requirement |
+| ----------------- | ------------------------------ | ----------------------------------------------------------- | -------------------------- |
+| `0`               | Reserved                       | N/A                                                         | Reserved                   |
+| `1`               | EAP-AKA' with ECDHE and X25519 | Curve25519 (RFC 7748), 32-byte key                          | REQUIRED                   |
+| `2`               | EAP-AKA' with ECDHE and P-256  | NIST P-256 / secp256r1 (SP 800-186), 33-byte compressed key | REQUIRED                   |
+| `3-65535`         | Unassigned                     | Specification Required (RFC 8126)                           | Future extension           |
 
 Both curves align with 3GPP TS 33.501 Appendix C.3.4 SUCI encryption profiles.
 

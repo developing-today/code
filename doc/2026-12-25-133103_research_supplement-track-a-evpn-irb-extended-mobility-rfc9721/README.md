@@ -2,7 +2,7 @@
 
 - **Batch**: 21513-b680 (Track A: A901-A903)
 - **Program Refs**: Refs #21513, Refs #18437, Refs #20785
-- **Primary Standard**: RFC 9721, *Extended Mobility Procedures for Ethernet VPN Integrated Routing and Bridging (EVPN-IRB)* (April 2025, Proposed Standard, BESS WG / RTG Area)
+- **Primary Standard**: RFC 9721, _Extended Mobility Procedures for Ethernet VPN Integrated Routing and Bridging (EVPN-IRB)_ (April 2025, Proposed Standard, BESS WG / RTG Area)
 - **Authors**: N. Malhotra (Ed.), A. Sajassi, A. Pattekar, J. Rabadan, A. Lingala, J. Drake
 - **Source URL**: https://www.rfc-editor.org/info/rfc9721/
 - **DOI**: https://doi.org/10.17487/RFC9721

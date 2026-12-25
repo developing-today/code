@@ -13,10 +13,12 @@ RFC 9736 resolves a long-standing protocol extensibility bottleneck in the BGP M
 ## 2. Normative Protocol & Registry Split (D904)
 
 ### 2.1 Length-Delimited UTF-8 String TLVs (Section 2)
+
 - A String TLV carries a free-form sequence of UTF-8 characters whose byte length is strictly determined by the 2-byte `Information Length` field.
 - Strings do NOT require NULL termination (or any sentinel character); when multiple String TLVs appear in a message, their ordering MUST be preserved when reported.
 
 ### 2.2 Initiation vs. Peer Up Information TLVs (Sections 3.1-3.3)
+
 - **Initiation Information TLV** (renamed from RFC 7854 Section 4.4 "Information TLV", used exclusively in Initiation messages):
   - `Type = 0`: String (administratively assigned UTF-8, ordering preserved).
   - `Type = 1`: `sysDescr` (ASCII matching MIB-II `sysDescr`, RFC 1213).
@@ -29,7 +31,9 @@ RFC 9736 resolves a long-standing protocol extensibility bottleneck in the BGP M
   - `Type = 4`: `Admin Label` (free-form UTF-8 string, length-delimited; migrated from RFC 8671).
 
 ### 2.3 IANA Registration Procedures (Section 4)
+
 RFC 9736 creates the `BMP Peer Up Message TLVs` registry and renames `BMP Initiation and Peer Up Information TLVs` to `BMP Initiation Information TLVs`:
+
 - `0, 3-32767`: Standards Action
 - `32768-65530`: First Come First Served
 - `65531-65534`: Experimental
@@ -38,6 +42,7 @@ RFC 9736 creates the `BMP Peer Up Message TLVs` registry and renames `BMP Initia
 ## 3. Backward-Compatible Namespace Migration Pattern (D905)
 
 RFC 9736 illustrates a clean zero-breakage evolution pattern for wire protocols that initially over-shared a TLV registry:
+
 1. **Reserve Legacy Cross-Over Codepoints**: Marking `1-2` Reserved in Peer Up and `3-4` Reserved in Initiation guarantees that legacy parsers reading either message type cannot misinterpret newly allocated TLVs.
 2. **Preserve Ordering Guarantees**: Explicitly stating that repeated `Type = 0` String TLVs MUST preserve order eliminates silent telemetry corruption in collectors that map TLVs into unordered hash maps.
 3. **Explicit Length Bounds**: Constraining `VRF/Table Name` to `1..255` UTF-8 bytes while allowing unbounded (16-bit length) free-form `Admin Label` strings gives decoders concrete validation bounds.

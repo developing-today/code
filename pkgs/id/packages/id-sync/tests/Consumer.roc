@@ -10,6 +10,7 @@ import sync.VectorClock
 import sync.ConflictPolicy
 import sync.DeltaBatch
 import sync.Tombstone
+import sync.LeaseClock
 
 Consumer := {}.{}
 
@@ -442,3 +443,6 @@ expect VectorClock.tick_of(VectorClock.empty, 1) == 0 and VectorClock.node_count
 expect ConflictPolicy.resolve(PreferLocal, { revision: 1, updated_at_ms: 100, node_rank: 1 }, { revision: 9, updated_at_ms: 900, node_rank: 9 }) == KeepLocal
 expect DeltaBatch.empty(0, 1024) == Err(InvalidLimit)
 expect Tombstone.new("", 1000, 1) == Err(EmptyKey)
+
+## LeaseClock: one public behaviour each, through the package.
+expect LeaseClock.init(0, 1000, 0) == Err(InvalidTtl)

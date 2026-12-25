@@ -25,12 +25,12 @@ Between April 2025 and December 2026, **NATS** resolved its single biggest adopt
 
 ## 1. JetStream `2.12+` Primitives vs. Kafka & AMQP Brokers
 
-| Capability | NATS JetStream (`2.12+` / `2.15.x`) | Trade-Off vs. Kafka / LavinMQ (AMQP) |
-| --- | --- | --- |
-| **Atomic Batch Publishing (`2.12+`)** | Publishes a multi-message batch atomically into a stream. | Closes a major gap vs. Kafka, though still not full multi-topic distributed Kafka transactions. |
-| **Distributed Counter CRDT (`2.12+`)** | Native replicated counter primitive inside JetStream without external Redis/DynamoDB coordination. | Eliminates sidecar Redis counters for rate-limiting, quotas, and `Fleet` telemetry rollups. |
-| **Delayed Message Scheduling (`2.12+`)** | Native scheduled/delayed delivery without custom timer loops. | Previously a key reason teams kept RabbitMQ/LavinMQ delayed exchanges alongside NATS. |
-| **Protocol Portability** | Proprietary NATS wire protocol (+ MQTT and WebSocket frontends; no AMQP/STOMP). | Single static Go binary with built-in NKeys/JWT/mTLS/auth-callout multi-tenancy, but migrating off NATS requires rewriting client messaging code ([FAUN 2026](https://faun.dev/toolbox/lavinmq-vs-nats/)). |
+| Capability                               | NATS JetStream (`2.12+` / `2.15.x`)                                                                | Trade-Off vs. Kafka / LavinMQ (AMQP)                                                                                                                                                                       |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Atomic Batch Publishing (`2.12+`)**    | Publishes a multi-message batch atomically into a stream.                                          | Closes a major gap vs. Kafka, though still not full multi-topic distributed Kafka transactions.                                                                                                            |
+| **Distributed Counter CRDT (`2.12+`)**   | Native replicated counter primitive inside JetStream without external Redis/DynamoDB coordination. | Eliminates sidecar Redis counters for rate-limiting, quotas, and `Fleet` telemetry rollups.                                                                                                                |
+| **Delayed Message Scheduling (`2.12+`)** | Native scheduled/delayed delivery without custom timer loops.                                      | Previously a key reason teams kept RabbitMQ/LavinMQ delayed exchanges alongside NATS.                                                                                                                      |
+| **Protocol Portability**                 | Proprietary NATS wire protocol (+ MQTT and WebSocket frontends; no AMQP/STOMP).                    | Single static Go binary with built-in NKeys/JWT/mTLS/auth-callout multi-tenancy, but migrating off NATS requires rewriting client messaging code ([FAUN 2026](https://faun.dev/toolbox/lavinmq-vs-nats/)). |
 
 ## 2. Concrete Relevance to `Fleet`, `Super`, `id`, and Homelab
 
@@ -40,8 +40,8 @@ Between April 2025 and December 2026, **NATS** resolved its single biggest adopt
 
 ## References
 
-1. [Synadia Blog — *Looking Ahead with Clarity and Purpose for NATS.io* (Apr 25, 2025)](https://www.synadia.com/blog/synadia-response-to-cncf)
-2. [FAUN — *LavinMQ vs NATS (2026): May 2025 CNCF/Synadia Apache-2.0 & Trademark Agreement and Nov 2026 CNCF Graduation*](https://faun.dev/toolbox/lavinmq-vs-nats/)
+1. [Synadia Blog — _Looking Ahead with Clarity and Purpose for NATS.io_ (Apr 25, 2025)](https://www.synadia.com/blog/synadia-response-to-cncf)
+2. [FAUN — _LavinMQ vs NATS (2026): May 2025 CNCF/Synadia Apache-2.0 & Trademark Agreement and Nov 2026 CNCF Graduation_](https://faun.dev/toolbox/lavinmq-vs-nats/)
 3. [NewReleases — `nats-io/nats-server v2.12.5` (`CVE-2026-29785`, `CVE-2026-27889`, `meta_compact_sync: true` Warning, `v2.15.2` / `v2.14.9` Latest Lines)](https://newreleases.io/project/github/nats-io/nats-server/release/v2.12.5)
 4. [NPMscan — `CVE-2026-27571` (`GHSA-qrvq-68c2-7grw`, Pre-Auth WebSocket Compression Bomb) & `CVE-2026-58250` (Dec 9, 2026 Pre-Auth Leafnode `INFO` DoS)](https://npmscan.io/vuln/GHSA-qrvq-68c2-7grw)
-5. [Medium — *NATS 2.11–2.12+ JetStream Primitives: Atomic Batch Publishing, Distributed Counter CRDT, Delayed Scheduling & Priority Groups* (Apr 6, 2026)](https://medium.com/@jainal/i-replaced-kafka-redis-and-rabbitmq-with-one-tool-heres-what-i-learned-b9f0b5ca94ed)
+5. [Medium — _NATS 2.11–2.12+ JetStream Primitives: Atomic Batch Publishing, Distributed Counter CRDT, Delayed Scheduling & Priority Groups_ (Apr 6, 2026)](https://medium.com/@jainal/i-replaced-kafka-redis-and-rabbitmq-with-one-tool-heres-what-i-learned-b9f0b5ca94ed)

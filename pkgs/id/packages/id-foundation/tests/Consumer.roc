@@ -9,6 +9,10 @@ import foundation.Slug
 import foundation.Pagination
 import foundation.Percent
 import foundation.Interval
+import foundation.Ascii
+import foundation.JsonString
+import foundation.Sat
+import foundation.Quota
 
 Consumer := {}.{}
 
@@ -146,3 +150,11 @@ expect Slug.normalize("Hello, Roc World!") == Ok("hello-roc-world")
 expect Pagination.total_pages(0, 10) == 1
 expect Percent.from_bps(0) == Ok(0)
 expect Interval.new(10, 5) == Err(InvertedBounds)
+
+## Ascii, JsonString and Sat: the primitives that sibling packages import instead of copying.
+expect Ascii.trim("  id \t") == "id" and Ascii.byte_at([7], 3) == 0
+expect JsonString.quote("say \"hi\"\n") == "\"say \\\"hi\\\"\\n\""
+expect Sat.add(Sat.u64_max, 1) == Sat.u64_max and Sat.sub(1, 2) == 0 and Sat.max(3, 8) == 8
+
+## Quota: one public behaviour each, through the package.
+expect Quota.init(0, 7_500, 9_000) == Err(InvalidLimit)

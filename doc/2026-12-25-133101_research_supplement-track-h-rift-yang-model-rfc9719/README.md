@@ -2,7 +2,7 @@
 
 - **Batch**: 21513-b680 (Track H: H898-H900)
 - **Program Refs**: Refs #21513, Refs #18437, Refs #20785
-- **Primary Standard**: RFC 9719, *YANG Data Model for Routing in Fat Trees (RIFT)* (April 2025, Proposed Standard, RIFT WG / RTG Area)
+- **Primary Standard**: RFC 9719, _YANG Data Model for Routing in Fat Trees (RIFT)_ (April 2025, Proposed Standard, RIFT WG / RTG Area)
 - **Authors**: Z. Zhang, Y. Wei, S. Ma, X. Liu, B. Rijsman
 - **Source URL**: https://www.rfc-editor.org/info/rfc9719/
 - **DOI**: https://doi.org/10.17487/RFC9719
@@ -22,13 +22,13 @@ It augments `/rt:routing/rt:control-plane-protocols/rt:control-plane-protocol` (
 
 The `ietf-rift` module organizes protocol management into five operational areas:
 
-| Subtree | Purpose and Key Defaults / Types |
-| --- | --- |
-| `global` | `system-id` (64-bit hex `XXXX.XXXX.XXXX.XXXX`), `level` (`0..24`), `pod`, `overload`, `rx-lie-multicast-addr` (`224.0.0.121` / `ff02::a1f7`), `lie-tx-port` (`914`), `hop-limit` (`1` or `255`, default `1`), `algorithm-type` (`spf` / `all-path`), `hal`, `miscabled-links` |
-| `interfaces` | `rx-flood-port` (`915`), `holdtime` (`3` s), `link-direction-type` (`south`, `north`, `east-west`), `security-checking` (`no-checking`, `permissive`, `loose`, `strict`), LIE FSM `state` (`one-way`, `two-way`, `three-way`, `multiple-neighbors-wait`), neighbor ZTP offers and BFD state |
-| `statistics` | North/south route counts, `spf-statistics` (`n-spf`, `s-spf`), interface flap/LIE drop counters, per-neighbor TIE/TIDE/TIRE queues and security drop counters |
-| `database` | `ties` keyed by `(tie-direction-type, originator, tie-type, tie-number)` with IEEE 802.1AS timestamps, node capabilities, `same-plane-tofs`, prefix monotonic clocks (RFC 8505 TID), and binary `key-value` entries |
-| `error-set` (notification) | Emits `tie-level-error` (undefined level in LIEs) and `neighbor-error` (wrong neighbor level on an interface) |
+| Subtree                    | Purpose and Key Defaults / Types                                                                                                                                                                                                                                                            |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `global`                   | `system-id` (64-bit hex `XXXX.XXXX.XXXX.XXXX`), `level` (`0..24`), `pod`, `overload`, `rx-lie-multicast-addr` (`224.0.0.121` / `ff02::a1f7`), `lie-tx-port` (`914`), `hop-limit` (`1` or `255`, default `1`), `algorithm-type` (`spf` / `all-path`), `hal`, `miscabled-links`               |
+| `interfaces`               | `rx-flood-port` (`915`), `holdtime` (`3` s), `link-direction-type` (`south`, `north`, `east-west`), `security-checking` (`no-checking`, `permissive`, `loose`, `strict`), LIE FSM `state` (`one-way`, `two-way`, `three-way`, `multiple-neighbors-wait`), neighbor ZTP offers and BFD state |
+| `statistics`               | North/south route counts, `spf-statistics` (`n-spf`, `s-spf`), interface flap/LIE drop counters, per-neighbor TIE/TIDE/TIRE queues and security drop counters                                                                                                                               |
+| `database`                 | `ties` keyed by `(tie-direction-type, originator, tie-type, tie-number)` with IEEE 802.1AS timestamps, node capabilities, `same-plane-tofs`, prefix monotonic clocks (RFC 8505 TID), and binary `key-value` entries                                                                         |
+| `error-set` (notification) | Emits `tie-level-error` (undefined level in LIEs) and `neighbor-error` (wrong neighbor level on an interface)                                                                                                                                                                               |
 
 YANG actions allow operators to clear a single neighbor (`clear-neighbor`), all neighbors on an interface (`clear-all-neighbors`), or SPF/interface/neighbor statistics (`clear-spf-statistics`, `clear-intf-statistics`, `clear-nbr-statistics`).
 

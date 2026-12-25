@@ -6,6 +6,7 @@ runtime compiled to a strictly **import-free** Zig `0.16.0`
 assembled 6502 homebrew ROM (`homebrew.nes`) and negative validation fixtures.
 
 ## Licensing & Provenance
+
 - **License:** MIT (matching repository `NOTICE`).
 - **Audit reference:** `lukexor/tetanes` (`tetanes-core` MIT OR Apache-2.0 @
   `9f18232fc64a756aacb2ef6b75e0d9ea97434431`, audited in M0 — `vendored/`
@@ -15,6 +16,7 @@ assembled 6502 homebrew ROM (`homebrew.nes`) and negative validation fixtures.
 - Zero GPL/LGPL/AGPL/NC code, zero proprietary BIOS/firmware, zero commercial ROMs.
 
 ## Supported Cartridge Formats & Mapper Allowlist
+
 - **Formats:** iNES 1.0 and NES 2.0 (min `16 + 16,384` B, max `1,048,576` B / 1 MiB).
 - **Mapper allowlist:**
   - `0` — NROM (16 KiB mirrored or 32 KiB PRG, CHR-ROM or 8 KiB CHR-RAM)
@@ -26,6 +28,7 @@ assembled 6502 homebrew ROM (`homebrew.nes`) and negative validation fixtures.
 - **Audio (APU):** intentionally omitted in v1 (`capabilities.audio = "none"`).
 
 ## Core Limits
+
 - Linear memory: 2 MiB initial, 4 MiB max (matches `nes.toml` and `NES_MAX_MEMORY_BYTES` 4 MiB cap).
 - Imports: **0** (verified pre-compile and via `WebAssembly.Module.imports()`).
 - Display: `256 × 240` RGBA8888 (`245,760` bytes), 64-entry NTSC palette.
@@ -35,7 +38,9 @@ assembled 6502 homebrew ROM (`homebrew.nes`) and negative validation fixtures.
   deterministically with `illegal_opcode`.
 
 ## Homebrew Fixture (`homebrew.nes`)
+
 Mapper 0 (NROM-128, vertical mirroring, battery SRAM flag set).
+
 - Renders a bordered arena with a decorative center pillar and a 16×16 beacon
   metasprite controlled via `$4016`:
   - Arrow keys: move beacon
@@ -45,6 +50,7 @@ Mapper 0 (NROM-128, vertical mirroring, battery SRAM flag set).
   - Coordinates persisted at `$6002` (X) and `$6003` (Y)
 
 ## Reproducible Build
+
 `build.sh` obeys the `#3352` argument contract (accepts zero arguments; any
 argument exits `2`):
 

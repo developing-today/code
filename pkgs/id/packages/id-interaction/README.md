@@ -87,6 +87,8 @@ anchor and keeps the cursor visible when a final page disappears.
 - **`Form`**: `Entry`, `Failure`.
 - **`Selection`**: `Range`, `Bounds`.
 - **`Page`**: `Window`.
+- **`Toast`**: `Severity` (`Info`, `Success`, `Warning`, `Error`), `Item`, `Queue`; bounded FIFO notification queue with `init` (`InvalidCapacity`), `push` (`EmptyMessage`, `Exhausted`), `dismiss`, `dismiss_all`, `prune_expired`, `count`, `is_empty`, `has_severity`, and `next_expiry_ms` (`NoneScheduled`).
+- **`Pagination`**: 1-indexed pager state with `new` (`InvalidPageSize`), `total_pages`, `offset`, `item_count_on_page`, `has_prev`, `has_next`, `go_to_page`, `next_page`, `prev_page`, `with_total_items`, and `page_window` (`{ start_page, end_page }`).
 
 The importing test package exercises the public API with `roc test
 pkgs/id/packages/id-interaction/tests/package.roc` on the repository's remote runner.
