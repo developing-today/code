@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 /// One app-declared bounded request. ID order also determines budget order.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Request {
     /// Requested record IDs in deterministic priority order.
     pub ids: Vec<String>,
@@ -22,6 +23,7 @@ pub struct Request {
 
 /// Request-scoped authorization and local readback facts for one ID.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Observation {
     /// Requested ID.
     pub id: String,
@@ -62,6 +64,7 @@ pub enum SelectedStatus {
 
 /// The status-only portion of a `selected_records` response.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct SelectedOutcome {
     pub id: String,
     pub status: SelectedStatus,
@@ -226,6 +229,7 @@ impl Status {
 
 /// One ID/status result; never contains a record value or denial metadata.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Item {
     /// Selected ID.
     pub id: String,
@@ -235,6 +239,7 @@ pub struct Item {
 
 /// Aggregate counts from one request-scoped readiness projection.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Plan {
     /// Results in request order.
     pub items: Vec<Item>,
