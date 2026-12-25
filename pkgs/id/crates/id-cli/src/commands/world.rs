@@ -2543,8 +2543,8 @@ mod tests {
             let safe_issued_text = issued_text
                 .lines()
                 .map(|line| {
-                    if let Some((prefix, _)) = line.split_once("idworld:invite:v1:") {
-                        format!("{prefix}idworld:invite:v1:<redacted>")
+                    if let Some((prefix, _)) = line.split_once("id://ticket/") {
+                        format!("{prefix}id://ticket/<redacted>")
                     } else if line.len() > 80 {
                         "<long output line redacted>".to_owned()
                     } else {
@@ -2555,7 +2555,7 @@ mod tests {
                 .join("\\n");
             let paste = issued_text
                 .lines()
-                .find(|line| line.trim_start().starts_with("idworld:invite:v1:"))
+                .find(|line| line.trim_start().starts_with("id://ticket/"))
                 .map(str::trim)
                 .unwrap_or_else(|| {
                     panic!("normal share output omitted pasteable invitation: {safe_issued_text}")
